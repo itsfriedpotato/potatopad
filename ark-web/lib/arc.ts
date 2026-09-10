@@ -161,6 +161,41 @@ const DEPLOYED_PORTALS = [
   /// ARGUS_LAUNCH_PORTAL takes, so moving an address up this list moves where
   /// every new launch goes.
   ///
+  /// 🔴 PORTAL #5, THE SETTABLE-POINTER PORTAL. Deployed 2026-09-10 at block
+  /// 20,081,606, tx 0xf4276c97. EVERY NEW LAUNCH GOES HERE.
+  ///
+  /// WHAT IS NEW, AND IT IS THE FIRST PRIVILEGED ROLE THIS LINE HAS EVER HAD.
+  /// Three of its pointers can be changed after deploy: `hookStore`,
+  /// `splitterImpl` and `lockerImpl`. `tokenImpl` cannot; it is immutable, so
+  /// the settable set is three and not four. A change is queued on chain, is
+  /// visible as a `PointerQueued` event the moment it is queued, and CANNOT
+  /// execute for four hours. Verified against the deployed contract rather
+  /// than the source: `admin()` is 0xf5A088fd (a 2-of-3 Safe, v1.4.1) and
+  /// `timelockDelay()` is 0x3840, which is 14,400 seconds.
+  ///
+  /// 🔴 IT CANNOT REACH A TOKEN THAT HAS ALREADY LAUNCHED, and that is the
+  /// sentence the docs page turns on. All three pointers are read once, inside
+  /// `launch()`. What a launched token holds afterwards are DEPLOYED addresses:
+  /// its hook is a CREATE2 contract and its splitter and locker are EIP-1167
+  /// clones with the implementation baked into their own runtime. A pointer
+  /// moved next month reaches next month's launches and cannot follow an old
+  /// one. The only forward-looking reader of the current `splitterImpl` is
+  /// `predictSplitter`, which exists to answer "where WILL a launch land" for
+  /// the salt miner.
+  ///
+  /// THE DELAY IS A ONE-WAY RATCHET. `raiseTimelockDelay` refuses anything not
+  /// strictly greater and there is no lowering function anywhere in the
+  /// contract, so four hours is the LOWEST it can ever be for the life of this
+  /// Portal. It can go up to thirty days at any time. Chosen low deliberately
+  /// while the implementations are still moving.
+  ///
+  /// The other permanent values, read back off chain: treasuryBps 1000 (10%),
+  /// devBuyMaxBps 10000 - which is NO CAP, not a 10000bps cap: the guard
+  /// becomes `tokensOut > supply` and is unreachable, so a creator may take
+  /// their whole supply inside the launch transaction. Reviewed and chosen.
+  /// DEV_BUY_MAX_TICK_MOVE at 4.00x of price travel is what actually bounds it.
+  "0x07a688a001f416cC433c68Ff56Aa26bC5131Cc6E",
+  ///
   /// 🔴 THE BONDED v4 HOOKED PORTAL, deployed 2026-09-07 at block
   /// 19,690,658, tx 0x1cedd8c2. Every new launch goes here.
   ///
@@ -315,6 +350,11 @@ if (ARGUS_PORTALS.length === 0) {
 /// endpoint will not answer a historical `eth_getCode`. With neither, it reports
 /// the total as unknown rather than as a smaller number.
 export const PORTAL_DEPLOY_BLOCKS: Readonly<Record<string, bigint>> = {
+  // Portal #5. BISECTED on 2026-09-10 against rpc.arc-scan.org, not read off
+  // the deploy log, per the paragraph above. The two agree: the log says the
+  // Portal was created in block 20,081,606 and the bisection puts its first
+  // code there too, at 20,652 bytes, which is the Portal's compiled size.
+  "0x07a688a001f416cc433c68ff56aa26bc5131cc6e": 20_081_606n,
   "0xa36c443a797771df82533b8b4a86f0affd970862": 19_690_658n,
   "0x7a17ab0106c46c0be30623f3eb7f299cc0058338": 19_674_154n,
   "0xbed9880a0ba12722ba4b8791c0b6f8c74338246c": 19_056_397n,

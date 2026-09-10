@@ -78,12 +78,23 @@ const DEFAULT_RPC = "https://rpc.arc-scan.org";
  * `at` is one live example and `perLaunch` says so.
  */
 const CONTRACTS = [
-  {name: "ArgusV4HookedPortal", role: "singleton", at: "0xa36c443A797771Df82533B8B4A86F0AFfd970862"},
-  {name: "ArgusV4LaunchConfig", role: "singleton", at: "0x9b7045a47a2884AFDC214B98828093D9611f744b"},
-  {name: "ArgusV4LaunchToken", role: "implementation", at: "0x0d8b98C33C80d7f376e503d5801fBf9717b682Da"},
-  {name: "ArgusV4HookedLocker", role: "implementation", at: "0x602A6bb75C26d6f8B17d83e9A0a4F66D7AA0a13D"},
-  {name: "ArgusV4HookedSplitter", role: "implementation", at: "0x8557DF2c0aa88218e581cD455421D2F52a572854"},
-  {name: "ArgusV4RewardTracker", role: "implementation", at: "0x9691c9a7f56F0A453BA26a8C6a75A306e6f581d9"},
+  // Portal #5's set, deployed 2026-09-10 at block 20,081,606. Every address
+  // here except the hook was read back off the Portal by the deploy script.
+  {name: "ArgusV4HookedPortal", role: "singleton", at: "0x07a688a001f416cC433c68Ff56Aa26bC5131Cc6E"},
+  {name: "ArgusV4LaunchConfig", role: "singleton", at: "0x71555a0674529A2BF7288193047Aa1E06D267157"},
+  {name: "ArgusV4LaunchToken", role: "implementation", at: "0xf55478e0f8ba603c79F5aA36E74Ed4829F0C18C1"},
+  {name: "ArgusV4HookedLocker", role: "implementation", at: "0xb2eD8112Db1bc11F7e7AB7969C2a9d1f819Cfc6A"},
+  {name: "ArgusV4HookedSplitter", role: "implementation", at: "0x05e9a405657D5Ec4EAE423170cdf7f07aD7844df"},
+  {name: "ArgusV4RewardTracker", role: "implementation", at: "0x9c7799E6cA7f7fa1A7E7A2A30c17549670448731"},
+  // 🔴 A PORTAL #4 HOOK, ON PURPOSE, AND IT IS STILL THE RIGHT CHECK. The hook
+  // is perLaunch: it is CREATE2'd when somebody launches, so Portal #5 has no
+  // hook instance until the first launch through it and there is no #5 address
+  // to put here yet. Verifying against a #4 instance is not a compromise,
+  // because the hook's CREATION CODE DID NOT MOVE between the two Portals:
+  // keccak 0x20806181287d15cdaffed9d21305db8ee98fdcbfe3c8bb252884e912d3db85ae
+  // at 6,078 bytes, printed by Portal #5's own deploy as its hook provenance
+  // and identical to the value in the freeze record. Replace this with a #5
+  // hook after the first launch anyway, so the address and the Portal agree.
   {name: "ArgusV4TaxHook", role: "perLaunch", at: "0xe6D9817363fc91cD15Eb0e9CeeBa038913e12044"},
 ];
 
@@ -325,9 +336,9 @@ function build() {
     },
 
     addresses: {
-      portal: "0xa36c443a797771df82533b8b4a86f0affd970862",
-      launchConfig: "0x9b7045a47a2884afdc214b98828093d9611f744b",
-      rewardTrackerImpl: "0x9691c9a7f56f0a453ba26a8c6a75a306e6f581d9",
+      portal: "0x07a688a001f416cc433c68ff56aa26bc5131cc6e",
+      launchConfig: "0x71555a0674529a2bf7288193047aa1e06d267157",
+      rewardTrackerImpl: "0x9c7799e6ca7f7fa1a7e7a2a30c17549670448731",
       treasury: "0x934dea9ab179de155db10519aa89a8c418c50705",
       quoteAsset: "0x3600000000000000000000000000000000000000",
       poolManager: "0x8366a39cc670b4001a1121b8f6a443a643e40951",
@@ -337,21 +348,43 @@ function build() {
     },
 
     /**
-     * Every Portal that has ever launched a live token, newest first. All four
-     * are immutable with no owner, so an old one is never superseded: its
-     * tokens keep pointing at it forever. Index all four.
+     * Every Portal that has ever launched a live token, newest first. Index
+     * ALL of them: an old Portal is never superseded in the sense that
+     * matters, because its tokens keep pointing at it forever.
+     *
+     * 🔴 "ALL ARE IMMUTABLE WITH NO OWNER" STOPPED BEING TRUE AT PORTAL #5.
+     * The four below it have no privileged role of any kind. #5 has an
+     * `admin()`. What that admin can do is bounded and is described on its
+     * entry; what matters to an indexer is that it CANNOT change anything
+     * about a token that has already launched.
      *
      * `launchStructWords` is the discriminator's answer, and it is the field
      * that stops a silent mis-decode. See `decoding` below.
      */
     portals: [
       {
-        address: "0xa36c443a797771df82533b8b4a86f0affd970862",
+        address: "0x07a688a001f416cc433c68ff56aa26bc5131cc6e",
         line: "hooked-v4",
         current: true,
         launchStructWords: 10,
+        deployBlock: 20081606,
+        note:
+          "Every new launch goes here. THE FIRST PORTAL ON THIS LINE WITH A " +
+          "PRIVILEGED ROLE: admin() is a 2-of-3 Safe that can change hookStore, " +
+          "splitterImpl and lockerImpl behind a four hour timelock, for FUTURE " +
+          "launches only. Those three are read once inside launch(), so a token " +
+          "already launched holds deployed addresses a later change cannot " +
+          "follow. tokenImpl is immutable. An indexer needs nothing new for it, " +
+          "but should watch PointerQueued and PointerChanged if it caches which " +
+          "implementation a launch will get.",
+      },
+      {
+        address: "0xa36c443a797771df82533b8b4a86f0affd970862",
+        line: "hooked-v4",
+        current: false,
+        launchStructWords: 10,
         deployBlock: 19690658,
-        note: "Every new launch goes here.",
+        note: "Superseded by Portal #5. Its tokens keep pointing at it forever.",
       },
       {
         address: "0x7a17ab0106c46c0be30623f3eb7f299cc0058338",

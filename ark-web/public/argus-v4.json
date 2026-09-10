@@ -3,7 +3,7 @@
   "description": "ABIs and addresses for reading Argus launches on Arc. Generated from compiled artifacts by contracts-ark/tools/abi-bundle.mjs; every address is re-read from the Portal by its --verify pass.",
   "version": 1,
   "portalDeployBlock": 19690658,
-  "generatedAt": "2026-09-07",
+  "generatedAt": "2026-09-10",
   "docs": "https://arguspad.io/docs",
   "chain": {
     "chainId": 5042,
@@ -22,9 +22,9 @@
     ]
   },
   "addresses": {
-    "portal": "0xa36c443a797771df82533b8b4a86f0affd970862",
-    "launchConfig": "0x9b7045a47a2884afdc214b98828093d9611f744b",
-    "rewardTrackerImpl": "0x9691c9a7f56f0a453ba26a8c6a75a306e6f581d9",
+    "portal": "0x07a688a001f416cc433c68ff56aa26bc5131cc6e",
+    "launchConfig": "0x71555a0674529a2bf7288193047aa1e06d267157",
+    "rewardTrackerImpl": "0x9c7799e6ca7f7fa1a7e7a2a30c17549670448731",
     "treasury": "0x934dea9ab179de155db10519aa89a8c418c50705",
     "quoteAsset": "0x3600000000000000000000000000000000000000",
     "poolManager": "0x8366a39cc670b4001a1121b8f6a443a643e40951",
@@ -34,12 +34,20 @@
   },
   "portals": [
     {
-      "address": "0xa36c443a797771df82533b8b4a86f0affd970862",
+      "address": "0x07a688a001f416cc433c68ff56aa26bc5131cc6e",
       "line": "hooked-v4",
       "current": true,
       "launchStructWords": 10,
+      "deployBlock": 20081606,
+      "note": "Every new launch goes here. THE FIRST PORTAL ON THIS LINE WITH A PRIVILEGED ROLE: admin() is a 2-of-3 Safe that can change hookStore, splitterImpl and lockerImpl behind a four hour timelock, for FUTURE launches only. Those three are read once inside launch(), so a token already launched holds deployed addresses a later change cannot follow. tokenImpl is immutable. An indexer needs nothing new for it, but should watch PointerQueued and PointerChanged if it caches which implementation a launch will get."
+    },
+    {
+      "address": "0xa36c443a797771df82533b8b4a86f0affd970862",
+      "line": "hooked-v4",
+      "current": false,
+      "launchStructWords": 10,
       "deployBlock": 19690658,
-      "note": "Every new launch goes here."
+      "note": "Superseded by Portal #5. Its tokens keep pointing at it forever."
     },
     {
       "address": "0x7a17ab0106c46c0be30623f3eb7f299cc0058338",
@@ -135,7 +143,7 @@
   },
   "contracts": {
     "ArgusV4HookedPortal": {
-      "address": "0xa36c443a797771df82533b8b4a86f0affd970862",
+      "address": "0x07a688a001f416cc433c68ff56aa26bc5131cc6e",
       "role": "singleton",
       "abi": [
         {
@@ -190,6 +198,11 @@
               "name": "devBuyMaxBps_",
               "type": "uint16",
               "internalType": "uint16"
+            },
+            {
+              "name": "admin_",
+              "type": "address",
+              "internalType": "address"
             }
           ],
           "stateMutability": "nonpayable"
@@ -229,6 +242,19 @@
               "name": "",
               "type": "uint16",
               "internalType": "uint16"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "MAX_TIMELOCK_DELAY",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint32",
+              "internalType": "uint32"
             }
           ],
           "stateMutability": "view"
@@ -313,6 +339,19 @@
         },
         {
           "type": "function",
+          "name": "admin",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
           "name": "allTokens",
           "inputs": [
             {
@@ -332,6 +371,24 @@
         },
         {
           "type": "function",
+          "name": "cancelPointer",
+          "inputs": [
+            {
+              "name": "kind",
+              "type": "uint8",
+              "internalType": "enum ArgusV4HookedPortal.Pointer"
+            },
+            {
+              "name": "value",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
           "name": "devBuyMaxBps",
           "inputs": [],
           "outputs": [
@@ -342,6 +399,24 @@
             }
           ],
           "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "executePointer",
+          "inputs": [
+            {
+              "name": "kind",
+              "type": "uint8",
+              "internalType": "enum ArgusV4HookedPortal.Pointer"
+            },
+            {
+              "name": "value",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
         },
         {
           "type": "function",
@@ -617,6 +692,49 @@
         },
         {
           "type": "function",
+          "name": "pointerEta",
+          "inputs": [
+            {
+              "name": "op",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "eta",
+              "type": "uint64",
+              "internalType": "uint64"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "pointerOp",
+          "inputs": [
+            {
+              "name": "kind",
+              "type": "uint8",
+              "internalType": "enum ArgusV4HookedPortal.Pointer"
+            },
+            {
+              "name": "value",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            }
+          ],
+          "stateMutability": "pure"
+        },
+        {
+          "type": "function",
           "name": "poolIdFor",
           "inputs": [
             {
@@ -769,6 +887,54 @@
         },
         {
           "type": "function",
+          "name": "queueHookCode",
+          "inputs": [
+            {
+              "name": "hookCode",
+              "type": "bytes",
+              "internalType": "bytes"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "store",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "eta",
+              "type": "uint64",
+              "internalType": "uint64"
+            }
+          ],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "queuePointer",
+          "inputs": [
+            {
+              "name": "kind",
+              "type": "uint8",
+              "internalType": "enum ArgusV4HookedPortal.Pointer"
+            },
+            {
+              "name": "value",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "eta",
+              "type": "uint64",
+              "internalType": "uint64"
+            }
+          ],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
           "name": "quoteAsset",
           "inputs": [],
           "outputs": [
@@ -779,6 +945,19 @@
             }
           ],
           "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "raiseTimelockDelay",
+          "inputs": [
+            {
+              "name": "newDelay",
+              "type": "uint32",
+              "internalType": "uint32"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
         },
         {
           "type": "function",
@@ -802,6 +981,19 @@
               "name": "",
               "type": "address",
               "internalType": "contract IV4StateView"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "timelockDelay",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint32",
+              "internalType": "uint32"
             }
           ],
           "stateMutability": "view"
@@ -1050,6 +1242,31 @@
         },
         {
           "type": "event",
+          "name": "HookCodeStored",
+          "inputs": [
+            {
+              "name": "store",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "length",
+              "type": "uint256",
+              "indexed": false,
+              "internalType": "uint256"
+            },
+            {
+              "name": "codeHash",
+              "type": "bytes32",
+              "indexed": false,
+              "internalType": "bytes32"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
           "name": "PartsDeployed",
           "inputs": [
             {
@@ -1075,6 +1292,94 @@
               "type": "address",
               "indexed": false,
               "internalType": "address"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "PointerCancelled",
+          "inputs": [
+            {
+              "name": "kind",
+              "type": "uint8",
+              "indexed": true,
+              "internalType": "enum ArgusV4HookedPortal.Pointer"
+            },
+            {
+              "name": "value",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "PointerChanged",
+          "inputs": [
+            {
+              "name": "kind",
+              "type": "uint8",
+              "indexed": true,
+              "internalType": "enum ArgusV4HookedPortal.Pointer"
+            },
+            {
+              "name": "previous",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "value",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "PointerQueued",
+          "inputs": [
+            {
+              "name": "kind",
+              "type": "uint8",
+              "indexed": true,
+              "internalType": "enum ArgusV4HookedPortal.Pointer"
+            },
+            {
+              "name": "value",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "eta",
+              "type": "uint64",
+              "indexed": false,
+              "internalType": "uint64"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "TimelockDelayRaised",
+          "inputs": [
+            {
+              "name": "previous",
+              "type": "uint32",
+              "indexed": false,
+              "internalType": "uint32"
+            },
+            {
+              "name": "current",
+              "type": "uint32",
+              "indexed": false,
+              "internalType": "uint32"
             }
           ],
           "anonymous": false
@@ -1142,6 +1447,16 @@
         },
         {
           "type": "error",
+          "name": "DelayAboveCeiling",
+          "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "DelayNotRaised",
+          "inputs": []
+        },
+        {
+          "type": "error",
           "name": "DevBuyExceedsCap",
           "inputs": []
         },
@@ -1153,6 +1468,11 @@
         {
           "type": "error",
           "name": "FailedDeployment",
+          "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "HookCodeMustBeSubmitted",
           "inputs": []
         },
         {
@@ -1175,6 +1495,21 @@
               "internalType": "uint160"
             }
           ]
+        },
+        {
+          "type": "error",
+          "name": "HookStoreDeployFailed",
+          "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "HookStoreMalformed",
+          "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "HookStoreUnreadable",
+          "inputs": []
         },
         {
           "type": "error",
@@ -1214,7 +1549,22 @@
         },
         {
           "type": "error",
+          "name": "NotAdmin",
+          "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "NotQueued",
+          "inputs": []
+        },
+        {
+          "type": "error",
           "name": "NotSingleSided",
+          "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "PointerUnchanged",
           "inputs": []
         },
         {
@@ -1305,6 +1655,17 @@
         },
         {
           "type": "error",
+          "name": "TimelockNotElapsed",
+          "inputs": [
+            {
+              "name": "eta",
+              "type": "uint64",
+              "internalType": "uint64"
+            }
+          ]
+        },
+        {
+          "type": "error",
           "name": "UnexpectedCallback",
           "inputs": []
         },
@@ -1323,12 +1684,17 @@
         "CurveOpened(address,bytes32,address,uint256,uint128,int24,int24)": "0x55e45784ac0f1201c142dd0d2119dd11980e98f34cb682c49340d5c28c3a9aa0",
         "DevBuy(address,address,uint256,uint256)": "0x84d429ed8af1c9cfe8bb07b556e4120e976c9f4c9232a7f50a15d31d83e232a9",
         "FeeConfigured(address,address,uint16,uint16,uint16,uint16,uint16,uint16,uint16,uint16)": "0xabe14607f311bb63e5b35c469f88100e8fb2ff250876e2364a402e2f2679e8aa",
+        "HookCodeStored(address,uint256,bytes32)": "0xc232815a16d706b93eccd45431d300c7d2cffac5149e901ffee49a9a35774f79",
         "PartsDeployed(address,address,address,address)": "0xa54419a494ae20a1807712ab7a33ff0928b9a0e6e03e4562885aedb8e8fcd4da",
+        "PointerCancelled(uint8,address)": "0xa80731a27b9c9dc9f95182235d1f6d435cd0fb424f5c3c6500bfef839b37c4fb",
+        "PointerChanged(uint8,address,address)": "0xa20344f1346efdd24aca123de7aae715f6a452d016c14df5ec453ee11b75a113",
+        "PointerQueued(uint8,address,uint64)": "0x20fb9cc48cb993f0938b25adb4ac3666933fd404ef34163a44e29084a4ae8c75",
+        "TimelockDelayRaised(uint32,uint32)": "0x61d8d51f3ca7367041e0fd69e18b82c422927bb3853fd8bb068f872fb6a621d6",
         "TokenCreated(address,address,string,string,bytes32,string,string,string,string)": "0x1d8917231579f8ce39407f0d616f36f357b07329b0ce5164d0754ac15145ce0a"
       }
     },
     "ArgusV4LaunchConfig": {
-      "address": "0x9b7045a47a2884afdc214b98828093d9611f744b",
+      "address": "0x71555a0674529a2bf7288193047aa1e06d267157",
       "role": "singleton",
       "abi": [
         {
@@ -1435,7 +1801,7 @@
       }
     },
     "ArgusV4LaunchToken": {
-      "address": "0x0d8b98c33c80d7f376e503d5801fbf9717b682da",
+      "address": "0xf55478e0f8ba603c79f5aa36e74ed4829f0c18c1",
       "role": "implementation",
       "note": "EIP-1167 clone target. Each launch has its own clone; this ABI describes every one.",
       "abi": [
@@ -2035,7 +2401,7 @@
       }
     },
     "ArgusV4HookedLocker": {
-      "address": "0x602a6bb75c26d6f8b17d83e9a0a4f66d7aa0a13d",
+      "address": "0xb2ed8112db1bc11f7e7ab7969c2a9d1f819cfc6a",
       "role": "implementation",
       "note": "EIP-1167 clone target. Each launch has its own clone; this ABI describes every one.",
       "abi": [
@@ -2552,7 +2918,7 @@
       }
     },
     "ArgusV4HookedSplitter": {
-      "address": "0x8557df2c0aa88218e581cd455421d2f52a572854",
+      "address": "0x05e9a405657d5ec4eae423170cdf7f07ad7844df",
       "role": "implementation",
       "note": "EIP-1167 clone target. Each launch has its own clone; this ABI describes every one.",
       "abi": [
@@ -2625,7 +2991,13 @@
         {
           "type": "function",
           "name": "claim",
-          "inputs": [],
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
           "outputs": [
             {
               "name": "amountUsdc6",
@@ -3206,6 +3578,31 @@
         },
         {
           "type": "event",
+          "name": "Accrued",
+          "inputs": [
+            {
+              "name": "to",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "currency",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "amount",
+              "type": "uint256",
+              "indexed": false,
+              "internalType": "uint256"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
           "name": "BurnFailed",
           "inputs": [
             {
@@ -3671,6 +4068,7 @@
         }
       ],
       "events": {
+        "Accrued(address,address,uint256)": "0x25963a1429417a86986b3c9b49e532b39cf61128506dbcd415f9f3420b10af30",
         "BurnFailed(uint256)": "0x9cf69db40279be61555395a5eb8de7c863055ddb64bb25ec5085cc5279e8bb07",
         "Burned(uint256)": "0xd83c63197e8e676d80ab0122beba9a9d20f3828839e9a1d6fe81d242e9cd7e6e",
         "Claimed(address,address,uint256)": "0xf7a40077ff7a04c7e61f6f26fb13774259ddf1b6bce9ecf26a8276cdd3992683",
@@ -3692,7 +4090,7 @@
       }
     },
     "ArgusV4RewardTracker": {
-      "address": "0x9691c9a7f56f0a453ba26a8c6a75a306e6f581d9",
+      "address": "0x9c7799e6ca7f7fa1a7e7a2a30c17549670448731",
       "role": "implementation",
       "note": "EIP-1167 clone target. Each launch has its own clone; this ABI describes every one.",
       "abi": [
