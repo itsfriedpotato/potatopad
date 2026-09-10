@@ -3,6 +3,7 @@ pragma solidity 0.8.24;
 
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
@@ -22,10 +23,8 @@ import {ArgusV4HookedSplitter, SplitterConfig} from "./ArgusV4HookedSplitter.sol
 import {ArgusV4HookFlags, ArgusV4TaxHook} from "./ArgusV4TaxHook.sol";
 import {ArgusV4Curve} from "./libraries/ArgusV4Curve.sol";
 import {ArgusV4DevBuyERC20} from "./libraries/ArgusV4DevBuyERC20.sol";
-import {GuardsLib} from "./libraries/GuardsLib.sol";
 import {TickMath} from "./libraries/TickMath.sol";
 import {ArgusConstants, ArgusErrors} from "./types/ArgusTypes.sol";
-import {QuoteClass, QuoteRef, IArgusV4QuotePolicy} from "./types/Portal6Types.sol";
 
 /// @notice Everything a creator chooses for one HOOKED v4 launch.
 ///
@@ -81,17 +80,15 @@ struct V4HookedLaunchParams {
     ///      {ArgusV4DevBuyERC20}, uniformly, rather than branching on whether
     ///      the quote is native-mirrored. Zero means no opening buy.
     uint256 devBuyQuote;
-    /// @notice The quote asset this launch is admitted under, and the proof
-    ///         {GuardsLib} checks it against when it is not
-    ///         {ArgusV4Portal6-defaultQuoteAsset}. Nested here rather than a
-    ///         sibling top-level parameter of {ArgusV4Portal6-launch} -
-    ///         bisecting the constructor's stack-too-deep fault (see
-    ///         {Portal6Extras}) ruled out `launch`'s own parameter shape as
-    ///         the cause, so this nesting is no longer load-bearing for
-    ///         compilation. Kept anyway: one struct the creator already
-    ///         assembles is a smaller ABI surface than a fifth top-level
-    ///         parameter for no functional gain.
-    QuoteRef quoteRef;
+    /// @notice The quote asset this launch trades against. MUST be on
+    ///         {ArgusV4Portal6-quoteApproved}, or the launch reverts
+    ///         `QuoteNotApproved` whoever calls it.
+    ///
+    /// @dev A bare address where the two-class build carried a `QuoteRef`, a
+    ///      reference market for guards G2-G6 to check. Those guards are gone
+    ///      (SPEC_PORTAL6_ADMISSION.md §0), so the address is all a launch
+    ///      has to name.
+    address quoteAsset;
 }
 
 /// @notice The two values this Portal reads off the launch token - one on the
@@ -128,29 +125,36 @@ interface IArgusV4LaunchTokenView {
 ///      carries over verbatim and is not repeated here.
 ///
 ///      ------------------------------------------------------------------
-///      WHAT IS ACTUALLY NEW: SPEC_PORTAL6_ADMISSION.md's TWO-CLASS GUARDS
+///      WHAT IS ACTUALLY NEW: A GOVERNED QUOTE-TOKEN ALLOWLIST
 ///      ------------------------------------------------------------------
-///      Portal #5 pins `quoteAsset` to `ArgusUnits.USDC` in its constructor
-///      and never asks the question this contract exists to ask: is THIS
-///      launch's chosen quote asset one the Portal should accept. Every
-///      launch here carries a {QuoteRef} and is admitted one of two ways:
+///      Portal #5 pins `quoteAsset` to `ArgusUnits.USDC` in its constructor.
+///      Here each launch names its quote, and the quote must be on
+///      {quoteApproved}. An unapproved quote cannot launch, whoever calls.
 ///
-///        CLASS A (`QuoteClass.ALLOWLISTED`) - the CREATOR is on
-///        {issuerAllowlist}, an owner-gated mapping empty at deploy. Trust by
-///        identity: G2-G6 (the market-reference battery, {GuardsLib}) do not
-///        run, because there is no reference market to name and nothing in
-///        `ref` beyond `quoteAsset` is read.
+///      GOVERNANCE APPROVES TOKENS, NOT LAUNCHERS, for a reason no launch-time
+///      check can answer. A quote that can pause or blacklist turns every
+///      sell into a revert - the hook settles its tax inside the swap, so a
+///      refusing quote is a dead market (SPEC_PORTAL6.md §2.4) - and it can
+///      acquire that power in any later block. The only defence is refusing
+///      such tokens by name, so a person reads each one before it is admitted:
 ///
-///        CLASS B (`QuoteClass.PERMISSIONLESS`, the default for every
-///        address not on the allowlist) - the full G1-G6 battery runs,
-///        proving the quote has a live, locked reference market on a venue
-///        this Portal trusts. See {GuardsLib} for what each guard does and
-///        does not catch; nothing here re-derives that table.
+///        {queueQuoteApproval}    admin, behind {timelockDelay}
+///        {executeQuoteApproval}  admin, after the eta
+///        {cancelQuoteApproval}   admin
+///        {revokeQuote}           admin, INSTANT
 ///
-///      BOTH CLASSES run G1 (quote shape) and the fee-on-transfer probe on
-///      the dev-buy pull ({ArgusV4DevBuyERC20-FeeOnTransferQuote}) - neither
-///      is a trust judgement, both are mechanical correctness checks the
-///      Portal's own accounting depends on regardless of who is launching.
+///      Approving waits because it widens what can launch; revoking does not
+///      because it only narrows it, and a quote that has just turned hostile
+///      is the case it exists for. Revoking touches no launch that already
+///      exists. {defaultQuoteAsset} is approved in the constructor and cannot
+///      be revoked - see {revokeQuote}.
+///
+///      TWO MECHANICAL CHECKS STAY, because the Portal's own accounting needs
+///      them whoever approved the token: G1 ({_assertQuoteShape}: code, and
+///      `decimals() <= 18`) at queue, at execute and at every launch; and the
+///      fee-on-transfer probe on the dev-buy pull
+///      ({ArgusV4DevBuyERC20-FeeOnTransferQuote}). SPEC_PORTAL6_ADMISSION.md
+///      records the two-class model this replaced and the ruling that did.
 ///
 ///      🔴 THE LOUD LIMITATION, NAMED RATHER THAN LEFT SILENT: this contract
 ///      and {ArgusV4DevBuyERC20} correctly pull, swap and refund an
@@ -167,9 +171,8 @@ interface IArgusV4LaunchTokenView {
 ///      is not part of this round. A launch admitted under a non-mirrored
 ///      quote opens correctly and its dev buy settles correctly; ongoing
 ///      LP-fee and tax payouts to its creator and treasury are NOT fund-safe
-///      until that pair ships. Deploy-time policy is expected to keep
-///      {issuerAllowlist} and the guard-admitted population to
-///      native-mirrored quotes until it does.
+///      until that pair ships. The allowlist is where that is held: approve
+///      only native-mirrored quotes until it does.
 ///
 ///      🔴 ONE THING NO LONGER CARRIES OVER, AND IT IS THE SENTENCE EVERY AUDIT
 ///      OF THIS LINE HAS QUOTED. `ArgusV4Portal`'s header reads "no owner, no
@@ -182,14 +185,11 @@ interface IArgusV4LaunchTokenView {
 ///      WHAT THE ADMIN CAN AND CANNOT DO
 ///      ------------------------------------------------------------------
 ///      {admin} is a Safe, set once in the constructor, with no transfer and no
-///      renounce. It can queue and, twelve hours later, install exactly four
-///      values: {lockerImpl}, {splitterImpl}, the hook blob, and {policy}
-///      ({Pointer-POLICY}, new on this contract - see §3.4 of
-///      SPEC_PORTAL6.md, whose plan for a fourth pointer this reuses). It can
-///      also, WITHOUT any timelock, add or remove an address from
-///      {issuerAllowlist} - see {addIssuer}/{removeIssuer} for why that one
-///      is deliberately not behind the same twelve-hour delay. That is the
-///      whole of it.
+///      renounce. Behind {timelockDelay} it can install three values
+///      ({lockerImpl}, {splitterImpl}, the hook blob), approve a quote token,
+///      and raise {timelockDelay} itself. WITHOUT a delay it can revoke a
+///      quote other than {defaultQuoteAsset}, and cancel anything queued.
+///      That is the whole of it.
 ///
 ///      IT CANNOT: pause, upgrade, sweep, mint, move any token or any native
 ///      balance, change {treasury} or {treasuryBps}, change {tokenImpl},
@@ -495,9 +495,10 @@ contract ArgusV4Portal6 is ReentrancyGuard {
     ///
     ///      🔴 FOUR, NOT TWELVE, AND IT IS A FLOOR RATHER THAN A SETTING. It was
     ///      12 hours until 2026-09-09, lowered before Portal #5 was deployed so
-    ///      the line can be iterated on while it is new. {raiseTimelockDelay} is
-    ///      a one-way ratchet, so THIS NUMBER IS THE LOWEST THE DELAY CAN EVER
-    ///      BE for the life of the Portal: it can be taken up to
+    ///      the line can be iterated on while it is new. The raise
+    ///      ({queueTimelockDelay}) is a one-way ratchet, so THIS NUMBER IS THE
+    ///      LOWEST THE DELAY CAN EVER BE for the life of the Portal: it can be
+    ///      taken up to
     ///      {MAX_TIMELOCK_DELAY} later and can never come back down. Choosing it
     ///      is choosing the permanent floor, not the current value.
     ///
@@ -511,8 +512,8 @@ contract ArgusV4Portal6 is ReentrancyGuard {
     /// @notice The furthest the ratchet may be raised. Thirty days.
     ///
     /// @dev 🔴 THE CEILING EXISTS SO THE RATCHET CANNOT BE USED AS A RENOUNCE.
-    ///      Raising the delay is the safe direction and needs no timelock of its
-    ///      own, but an UNBOUNDED raise is a one-way door: an admin who sets a
+    ///      A raise now waits the current delay ({queueTimelockDelay}), but an
+    ///      UNBOUNDED raise would still be a one-way door: an admin who sets a
     ///      hundred years has permanently frozen all three pointers, which is
     ///      exactly the state a renounce would produce - and the renounce was
     ///      argued and withdrawn deliberately. A ceiling keeps the ratchet a
@@ -528,46 +529,23 @@ contract ArgusV4Portal6 is ReentrancyGuard {
 
     // ------------------------------------------------------- the pointer set --
 
-    /// @notice Which of the four settable pointers an operation names.
+    /// @notice Which of the three settable pointers an operation names.
     ///
-    /// @dev FOUR ON THIS CONTRACT, NOT THREE. `tokenImpl` is still deliberately
-    ///      absent and stays immutable - see its declaration for the
-    ///      measurement, and `POINTER_SETTABLE_SET.md` §4.5 for the four values
-    ///      one `tokenImpl` write would move; that argument is untouched by
-    ///      this round. `POLICY` is new - SPEC_PORTAL6.md §3.4 scoped a fourth
-    ///      pointer for exactly this, and reusing the existing queue/execute/
-    ///      timelock machinery rather than building a parallel governance path
-    ///      for one more address is the whole reason it is added here instead
-    ///      of beside {issuerAllowlist}.
+    /// @dev THREE, AS ON PORTAL #5. `tokenImpl` is still deliberately absent
+    ///      and stays immutable - see its declaration for the measurement, and
+    ///      `POINTER_SETTABLE_SET.md` §4.5 for the four values one `tokenImpl`
+    ///      write would move. The two-class build's fourth pointer, `POLICY`,
+    ///      went with the Class-B guards it configured; quote admission is
+    ///      {quoteApproved}, behind its own queue on the same {timelockDelay}.
     ///
-    ///      AN ENUM RATHER THAN A `uint8`, so a fifth value cannot be named at
-    ///      all: the ABI decoder refuses anything above 3 with `Panic(0x21)`
-    ///      before a line of this contract runs. That is a refusal without a
-    ///      selector, a branch or a byte of runtime.
+    ///      AN ENUM RATHER THAN A `uint8`, so a fourth value cannot be named at
+    ///      all: the ABI decoder refuses anything above 2 before a line of this
+    ///      contract runs. That is a refusal without a selector, a branch or a
+    ///      byte of runtime.
     enum Pointer {
         LOCKER_IMPL,
         SPLITTER_IMPL,
-        HOOK_STORE,
-        POLICY
-    }
-
-    /// @dev The three constructor arguments this contract adds over
-    ///      {ArgusV4HookedPortal}'s eleven, bundled rather than three more
-    ///      loose top-level parameters. MEASURED, not guessed: the loose
-    ///      form (fourteen top-level constructor parameters) failed to
-    ///      compile under legacy codegen - `AsmCodeGen.cpp` "stack too deep",
-    ///      inside the inline assembly {_deployHookStore}/{_readHookCode}
-    ///      the constructor calls for the hook-store round-trip proof -
-    ///      and bisecting confirmed it: removing every line touching
-    ///      admission (`QuoteRef`, {GuardsLib}, {ArgusV4DevBuyERC20}) left the
-    ///      failure unchanged, while reducing the constructor from fourteen
-    ///      parameters to eleven (these three hardcoded) made it disappear.
-    ///      A `memory` struct argument costs the constructor ONE pointer
-    ///      instead of three live scalars, which is enough headroom.
-    struct Portal6Extras {
-        address v3Factory;
-        address v3PositionManager;
-        address policy;
+        HOOK_STORE
     }
 
     // ----------------------------------------------------------- immutables --
@@ -619,19 +597,11 @@ contract ArgusV4Portal6 is ReentrancyGuard {
     address public immutable admin;
 
     /// @notice What {tokenImpl}, {lockerImpl} and {splitterImpl} were built
-    ///         for, and the quote every launch gets when it does not name a
-    ///         {QuoteRef} of its own - Arc's `0x3600` ERC-20 view of USDC on
-    ///         every deployment this repository has shipped. NOT the only
+    ///         for - Arc's `0x3600` ERC-20 view of USDC on every deployment
+    ///         this repository has shipped. On {quoteApproved} from the
+    ///         constructor, PERMANENTLY: {revokeQuote} refuses it. NOT the only
     ///         quote a launch may use; see the header's admission section.
     address public immutable defaultQuoteAsset;
-
-    /// @notice The canonical Uniswap v3 factory a Class-B G2 reference pool
-    ///         must resolve on. See {GuardsLib}.
-    address public immutable v3Factory;
-
-    /// @notice The v3 NonfungiblePositionManager a Class-B G5 reference lock
-    ///         is read through. See {GuardsLib}.
-    address public immutable v3PositionManager;
 
     /// @notice Protocol destination for its share of BOTH revenue streams.
     address public immutable treasury;
@@ -725,9 +695,8 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         ///      strictly below it when it is currency1, because a rise in
         ///      dollars is a fall in pool terms in a reversed pair.
         int24 tickBond;
-        /// @dev Word 11. The quote asset THIS launch was admitted under -
-        ///      {defaultQuoteAsset} for the overwhelming majority of launches,
-        ///      something else only when a {QuoteRef} was admitted for it.
+        /// @dev Word 11. The approved quote asset THIS launch trades against.
+        ///      A later {revokeQuote} changes neither this nor the launch.
         address quoteAsset;
 
     }
@@ -745,12 +714,13 @@ contract ArgusV4Portal6 is ReentrancyGuard {
     // them OUT of the runtime code and into slots 2-5, which is a change to where
     // they live and not to what they mean.
     //
-    // THE LAUNCH STRUCT IS UNTOUCHED. `Launch` still has ten fields in the same
-    // order, {LAUNCH_STRUCT_WORDS} is still 10, and `launches(address)` still
-    // returns ten words. `ark-web/lib/board.ts` reads `LAUNCH_STRUCT_WORDS()` for
-    // WHETHER it answered and never for WHAT, so a reordering here would decode
-    // into plausible garbage rather than failing - which is exactly why this
-    // change appends storage and touches no field of that struct.
+    // THE LAUNCH STRUCT IS APPENDED TO, NEVER REORDERED. `Launch` has eleven
+    // fields - Portal #5's ten in the same order, then `quoteAsset` - so
+    // {LAUNCH_STRUCT_WORDS} is 11 and `launches(address)` returns eleven words.
+    // `ark-web/lib/board.ts` reads `LAUNCH_STRUCT_WORDS()` for WHETHER it
+    // answered and never for WHAT, so a reordering here would decode into
+    // plausible garbage rather than failing - which is exactly why storage is
+    // appended and no existing field of that struct moved.
 
     /// @notice The clone target for every FUTURE launch's LP locker.
     ///
@@ -763,13 +733,14 @@ contract ArgusV4Portal6 is ReentrancyGuard {
 
     /// @notice How long a queued pointer change must wait, in seconds.
     ///
-    /// @dev A RATCHET: {raiseTimelockDelay} is the only writer and it refuses
+    /// @dev A RATCHET: {executeTimelockDelay} is the only writer, and
+    ///      {queueTimelockDelay} - itself behind the CURRENT delay - refuses
     ///      anything not strictly greater than the current value. Starts at
     ///      {INITIAL_TIMELOCK_DELAY} and is bounded above by
-    ///      {MAX_TIMELOCK_DELAY}.
+    ///      {MAX_TIMELOCK_DELAY}. Quote approvals wait the same delay.
     ///
     ///      PACKED WITH `lockerImpl` DELIBERATELY - 20 bytes plus 4 leaves 8
-    ///      spare in slot 2, and the pair is written by two functions that are
+    ///      spare in slot 2, and the pair is written by functions that are
     ///      called approximately never, so there is no read-modify-write cost on
     ///      any hot path. `uint32` is 136 years; the ceiling is 30 days.
     uint32 public timelockDelay;
@@ -818,28 +789,25 @@ contract ArgusV4Portal6 is ReentrancyGuard {
     ///      first, which is a queue that forgets what it advertised.
     mapping(bytes32 op => uint64 eta) public pointerEta;
 
-    /// @notice The Class-B policy adapter. Behind {Pointer-POLICY}: settable,
-    ///         behind the admin and the twelve-hour timelock, never zero after
-    ///         construction. See {IArgusV4QuotePolicy} and SPEC_PORTAL6.md §3.
-    address public policy;
+    /// @dev The delay raise waiting for its own timelock, and when it lands.
+    ///      Both zero when nothing is pending. ONE PENDING RAISE AT A TIME, on
+    ///      purpose: a queue of raises would be a queue of one-way doors, and
+    ///      {queueTimelockDelay} overwriting is how a compromised raise is taken
+    ///      back down before it lands. Read through {pendingTimelockDelay}.
+    uint32 private pendingDelay;
+    uint64 private pendingDelayEta;
 
-    /// @notice Class-A admission: an issuer on this list launches under
-    ///         {QuoteClass-ALLOWLISTED} and skips {GuardsLib}'s G2-G6.
-    ///
-    /// @dev EMPTY AT DEPLOY, DELIBERATELY - no address is proposed or added by
-    ///      this round. Gated by {onlyAdmin} with NO TIMELOCK: adding an
-    ///      issuer is instantly reversible by removing them, unlike a pointer
-    ///      swap, which replaces code every future launch is built from and
-    ///      cannot be undone without a second swap. Trust-by-identity is a
-    ///      per-address decision with a per-address undo; it does not need the
-    ///      delay that protects an irreversible one.
-    mapping(address issuer => bool allowed) public issuerAllowlist;
+    /// @notice Whether a launch may name `quote`. See the header's admission
+    ///         section.
+    /// @dev Written true by the constructor (for {defaultQuoteAsset} only) and
+    ///      by {executeQuoteApproval}; written false only by {revokeQuote}.
+    mapping(address quote => bool approved) public quoteApproved;
 
-    /// @notice Written by {_deployParts} for every locker THIS Portal clones.
-    ///         Read by {GuardsLib}'s G5 for "our own locker" - a position
-    ///         locked in a locker this Portal deployed is trustworthy by
-    ///         construction, with no admin allowlisting required.
-    mapping(address locker => bool ours) public isOwnLocker;
+    /// @notice When a queued approval of `quote` becomes executable. Zero
+    ///         means "not queued".
+    /// @dev Keyed by the token itself, so unlike {pointerEta} there is no
+    ///      preimage for a watcher to reconstruct.
+    mapping(address quote => uint64 eta) public quoteApprovalEta;
 
     // --------------------------------------------------------------- events --
 
@@ -894,10 +862,11 @@ contract ArgusV4Portal6 is ReentrancyGuard {
     );
 
     /// @notice A pointer change was queued and becomes executable at `eta`.
-    /// @dev The whole point of the delay is that this log exists twelve hours
-    ///      before anything is built from `value`. `eta` is in the event because
-    ///      it is fixed at QUEUE time: a later {raiseTimelockDelay} does not
-    ///      move an in-flight one, so the log is the authority on when this
+    /// @dev The whole point of the delay is that this log exists a full
+    ///      {timelockDelay} before anything is built from `value`. `eta` is in
+    ///      the event because it is fixed at QUEUE time: a later
+    ///      {executeTimelockDelay} does not move an in-flight one, so the log
+    ///      is the authority on when this
     ///      particular change can land and the current {timelockDelay} is not.
     event PointerQueued(Pointer indexed kind, address indexed value, uint64 eta);
 
@@ -920,11 +889,27 @@ contract ArgusV4Portal6 is ReentrancyGuard {
     /// @notice The timelock was raised. It can never be lowered.
     event TimelockDelayRaised(uint32 previous, uint32 current);
 
-    /// @notice `issuer` was added to Class A ({issuerAllowlist}).
-    event IssuerAllowlisted(address indexed issuer);
+    /// @notice A raise of the timelock was queued and becomes executable at
+    ///         `eta`, a full CURRENT delay from now.
+    event TimelockDelayQueued(uint32 previous, uint32 pending, uint64 eta);
 
-    /// @notice `issuer` was removed from Class A.
-    event IssuerDelisted(address indexed issuer);
+    /// @notice A queued raise was withdrawn without being installed.
+    event TimelockDelayCancelled(uint32 pending);
+
+    /// @notice Approval of `quote` was queued and becomes executable at `eta`.
+    event QuoteApprovalQueued(address indexed quote, uint64 eta);
+
+    /// @notice A queued approval was withdrawn without being executed.
+    event QuoteApprovalCancelled(address indexed quote);
+
+    /// @notice A launch may now name `quote`. Also emitted by the constructor
+    ///         for {defaultQuoteAsset}, so the approved set can be rebuilt from
+    ///         logs alone.
+    event QuoteApproved(address indexed quote);
+
+    /// @notice No future launch may name `quote`. Launches that already use it
+    ///         are untouched.
+    event QuoteRevoked(address indexed quote);
 
     // --------------------------------------------------------------- errors --
 
@@ -942,14 +927,33 @@ contract ArgusV4Portal6 is ReentrancyGuard {
     ///      rather than only that it is too early.
     error TimelockNotElapsed(uint64 eta);
 
-    /// @dev {raiseTimelockDelay} was called with a value at or below the current
+    /// @dev {queueTimelockDelay} was called with a value at or below the current
     ///      one. THE RATCHET. Equal is refused as well as lower: a no-op write
     ///      that emits {TimelockDelayRaised} would be a log saying something
     ///      happened when nothing did.
+    ///
+    ///      ALSO {executeTimelockDelay}'s refusal when the pending value is not
+    ///      the one the caller named - the same statement one step later.
     error DelayNotRaised();
 
-    /// @dev {raiseTimelockDelay} was called above {MAX_TIMELOCK_DELAY}.
+    /// @dev {queueTimelockDelay} was called above {MAX_TIMELOCK_DELAY}.
     error DelayAboveCeiling();
+
+    /// @dev A launch named a quote that is not on {quoteApproved}, or
+    ///      {revokeQuote} named one that is not approved.
+    error QuoteNotApproved();
+
+    /// @dev {queueQuoteApproval} named a quote that is already approved.
+    ///      Refused for {PointerUnchanged}'s reason: a no-op that emits
+    ///      {QuoteApproved} tells every watcher something moved when it did not.
+    error QuoteAlreadyApproved();
+
+    /// @dev {revokeQuote} named {defaultQuoteAsset}. See {revokeQuote}.
+    error DefaultQuoteNotRevocable();
+
+    /// @dev G1: the quote has no code, its `decimals()` reverted, or it
+    ///      reported more than 18. Checked at queue, at execute and at launch.
+    error QuoteShape();
 
     /// @dev The queued value is already what the pointer holds. Refused rather
     ///      than performed, at BOTH queue and execute: a no-op that emits
@@ -1013,8 +1017,16 @@ contract ArgusV4Portal6 is ReentrancyGuard {
     ///      {ArgusV4HookFlags-REQUIRED}. See H-1.
     error HookSaltInvalid(address produced, uint160 mask);
 
-    /// @dev CREATE2 produced nothing - the address is already occupied.
+    /// @dev CREATE2 produced nothing - the constructor reverted, or the address
+    ///      is already occupied.
     error HookDeployFailed();
+
+    /// @dev The CREATE2 SUCCEEDED and produced an account with NO RUNTIME: the
+    ///      installed blob's constructor returned nothing. `create2` returns a
+    ///      non-zero address whenever the constructor returns, so
+    ///      {HookDeployFailed} cannot see this. Carries the address so the
+    ///      failure can be looked at on chain. See {_deployHook}.
+    error HookHasNoCode(address hook);
 
     /// @dev The hook-code store could not be created at all - `CREATE` returned
     ///      the zero address, or the hook's creation code is longer than the
@@ -1110,12 +1122,8 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         address treasury_,
         uint16 treasuryBps_,
         uint16 devBuyMaxBps_,
-        address admin_,
-        Portal6Extras memory extras
+        address admin_
     ) {
-        address v3Factory_ = extras.v3Factory;
-        address v3PositionManager_ = extras.v3PositionManager;
-        address policy_ = extras.policy;
         if (
             address(poolManager_) == address(0) || address(positionManager_) == address(0)
                 || address(stateView_) == address(0) || tokenImpl_ == address(0)
@@ -1162,11 +1170,9 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         // `ArgusV4LaunchToken`'s own constructor already requires its
         // `launchConfig` to have code rather than merely to be non-zero. This
         // codebase knew the fix.
-        if (
-            tokenImpl_.code.length == 0 || lockerImpl_.code.length == 0
-                || splitterImpl_.code.length == 0 || v3Factory_.code.length == 0
-                || v3PositionManager_.code.length == 0 || policy_.code.length == 0
-        ) revert InvalidConfig();
+        if (tokenImpl_.code.length == 0 || lockerImpl_.code.length == 0 || splitterImpl_.code.length == 0) {
+            revert InvalidConfig();
+        }
         // 🔴 F-2. THE BOUND IS `[1, 3000]`, NOT `[0, 10000]`, AND BOTH ENDS OF
         // THE OLD RANGE WERE MEASURED TO BE LEGAL AND PERMANENT.
         //
@@ -1227,8 +1233,8 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         // tick under any quote, since {ArgusV4Curve-tickForFdv} is a function
         // of `supply` and the FDV alone. This contract does not remove that
         // risk, it MOVES it from "an argument the deployer might get wrong
-        // once" to "an admission decision made once per launch, in the open,
-        // by {GuardsLib} or {issuerAllowlist}" - see the header. The
+        // once" to "an approval made once per QUOTE, in the open, behind
+        // {timelockDelay}" - see the header. The
         // deployer still names one DEFAULT quote below; unlike Portal #5's
         // immutable, it is not the only one a launch may use.
         //
@@ -1274,10 +1280,15 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         treasuryBps = treasuryBps_;
         devBuyMaxBps = devBuyMaxBps_;
         admin = admin_;
-        v3Factory = v3Factory_;
-        v3PositionManager = v3PositionManager_;
-        policy = policy_;
         timelockDelay = INITIAL_TIMELOCK_DELAY;
+
+        // THE DEFAULT QUOTE IS THE ONE APPROVAL THAT SKIPS THE QUEUE. It is
+        // what `tokenImpl` was cross-checked against above, so it must pass G1
+        // or this Portal does not exist; and it is logged like any other
+        // approval, so the approved set can be rebuilt from events alone.
+        _assertQuoteShape(defaultQuoteAsset_);
+        quoteApproved[defaultQuoteAsset_] = true;
+        emit QuoteApproved(defaultQuoteAsset_);
 
         // 🔴 THE HOOK'S CREATION CODE LEAVES THIS CONTRACT'S RUNTIME HERE.
         //
@@ -1456,38 +1467,73 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         _;
     }
 
-    // --------------------------------------------------- class-A admission --
+    // ------------------------------------------------------ quote admission --
     //
-    // SPEC_PORTAL6_ADMISSION.md §2. Deliberately NOT behind {Pointer} or the
-    // timelock - see {issuerAllowlist}'s own declaration for why a per-address
-    // trust decision does not need the delay that protects an irreversible
-    // pointer swap.
+    // SPEC_PORTAL6_ADMISSION.md §0, the ruling. The header says why approval
+    // is per TOKEN and why only the approval waits.
 
-    /// @notice Admit `issuer` to Class A: their launches skip {GuardsLib}'s
-    ///         G2-G6 for any quote asset they name.
-    /// @dev Idempotent - adding an already-allowlisted issuer is a no-op write,
-    ///      not refused, because unlike {PointerUnchanged} there is no watcher
-    ///      story this could mislead: {issuerAllowlist} is read live, not
-    ///      logged as a diff someone is meant to notice.
-    function addIssuer(address issuer) external onlyAdmin {
-        if (issuer == address(0)) revert ArgusErrors.ZeroAddress();
-        issuerAllowlist[issuer] = true;
-        emit IssuerAllowlisted(issuer);
+    /// @notice Queue `quote` for approval. A launch may name it only after
+    ///         {executeQuoteApproval}, a full {timelockDelay} from now.
+    /// @return eta The timestamp at which {executeQuoteApproval} will accept it.
+    ///
+    /// @dev G1 RUNS HERE so a token with no code or an impossible `decimals()`
+    ///      costs one reverted transaction instead of a timelock's worth of a
+    ///      watcher's attention. It runs again at execute and at every launch.
+    ///
+    ///      A RE-QUEUE RESTARTS THE CLOCK, as {_queue} does for a pointer: the
+    ///      eta that counts is the latest one logged.
+    function queueQuoteApproval(address quote) external onlyAdmin returns (uint64 eta) {
+        if (quoteApproved[quote]) revert QuoteAlreadyApproved();
+        _assertQuoteShape(quote);
+        // `uint64` is safe for the same reason it is in {_queue}.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        eta = uint64(block.timestamp + timelockDelay);
+        quoteApprovalEta[quote] = eta;
+        emit QuoteApprovalQueued(quote, eta);
     }
 
-    /// @notice Remove `issuer` from Class A. Takes effect on their NEXT
-    ///         launch; nothing already launched is affected.
-    function removeIssuer(address issuer) external onlyAdmin {
-        issuerAllowlist[issuer] = false;
-        emit IssuerDelisted(issuer);
+    /// @notice Approve a queued quote whose delay has elapsed.
+    /// @dev GATED EXACTLY AS {executePointer}: admin-only, one-shot (the entry
+    ///      is deleted before anything is written), and the candidate is
+    ///      re-validated - G1 again, for that function's measured reason. A
+    ///      token can be created, queued and SELFDESTRUCTed in one
+    ///      transaction, so code seen at queue time promises nothing here.
+    function executeQuoteApproval(address quote) external onlyAdmin {
+        uint64 eta = quoteApprovalEta[quote];
+        if (eta == 0) revert NotQueued();
+        if (block.timestamp < eta) revert TimelockNotElapsed(eta);
+        delete quoteApprovalEta[quote];
+        _assertQuoteShape(quote);
+        quoteApproved[quote] = true;
+        emit QuoteApproved(quote);
     }
 
-    /// @notice Which admission path `issuer` launches under.
-    /// @dev `PERMISSIONLESS` (0) is the default for every address not
-    ///      explicitly added - see {issuerAllowlist}'s own note on why that
-    ///      default is the safe one.
-    function quoteClass(address issuer) public view returns (QuoteClass) {
-        return issuerAllowlist[issuer] ? QuoteClass.ALLOWLISTED : QuoteClass.PERMISSIONLESS;
+    /// @notice Withdraw a queued approval without executing it.
+    function cancelQuoteApproval(address quote) external onlyAdmin {
+        if (quoteApprovalEta[quote] == 0) revert NotQueued();
+        delete quoteApprovalEta[quote];
+        emit QuoteApprovalCancelled(quote);
+    }
+
+    /// @notice Stop every FUTURE launch naming `quote`. Instant.
+    ///
+    /// @dev NO TIMELOCK, BECAUSE IT ONLY NARROWS. The delay protects the
+    ///      direction that widens what can launch. This exists for a quote
+    ///      that has just acquired a pause or a blacklist, and every hour it
+    ///      stays approved is an hour a creator can open a market that will
+    ///      not sell. Launches that already use `quote` are untouched: nothing
+    ///      a launch deploys reads this contract again (the header's bound).
+    ///
+    ///      🔴 {defaultQuoteAsset} IS REFUSED. `tokenImpl`, `lockerImpl` and
+    ///      `splitterImpl` were built for it, so revoking it would halt every
+    ///      launch the deployment was made for. That is a pause, and this
+    ///      admin cannot pause. If the default ever turns against the line,
+    ///      the remedy is a new Portal, as it is for `tokenImpl`.
+    function revokeQuote(address quote) external onlyAdmin {
+        if (quote == defaultQuoteAsset) revert DefaultQuoteNotRevocable();
+        if (!quoteApproved[quote]) revert QuoteNotApproved();
+        quoteApproved[quote] = false;
+        emit QuoteRevoked(quote);
     }
 
     /// @notice The key `pointerEta` is stored under for one `(kind, value)` pair.
@@ -1555,13 +1601,17 @@ contract ArgusV4Portal6 is ReentrancyGuard {
     ///      store by address would mean accepting an address rather than bytes,
     ///      which is the thing {queuePointer} refuses.
     function queueHookCode(bytes calldata hookCode) external onlyAdmin returns (address store, uint64 eta) {
-        // A zero-length blob passes both guards - the store is a lone STOP byte
-        // and reads back as nothing - and produces a Portal whose every future
-        // launch CREATE2s the nine encoded arguments with no program in front of
-        // them. No fund is at risk and every launch fails, which is a bricking
-        // and not a theft; it is refused here because a queue that accepts it is
-        // twelve hours of a watcher's attention spent on a typo.
-        if (hookCode.length == 0) revert InvalidConfig();
+        // A TYPO SCREEN, NOT THE BOUND (audit F-3; `90bba5a` on Portal #5's
+        // source). Refused: a zero-length blob, and any blob whose FIRST BYTE
+        // IS `STOP` - which includes `hex"00"`, the one-byte blob the audit
+        // measured installing. Init code that begins with STOP halts before it
+        // can return anything, so it ALWAYS deploys an empty runtime; that much
+        // is decidable from the bytes. What bytes produce in general is not
+        // decidable without running them, and this hook refuses to run anywhere
+        // but a mined address, so the BOUND is the post-deploy code check in
+        // {_deployHook} ({HookHasNoCode}). This line only stops the obvious case
+        // a timelock earlier.
+        if (hookCode.length == 0 || hookCode[0] == bytes1(0)) revert InvalidConfig();
 
         store = _deployHookStore(hookCode);
         _assertHookStore(store, hookCode);
@@ -1649,27 +1699,72 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         emit PointerChanged(kind, previous, value);
     }
 
-    /// @notice Raise the timelock. It can never be lowered.
+    /// @notice The raise waiting for its own delay, and when it lands. Both
+    ///         zero when nothing is pending.
+    function pendingTimelockDelay() external view returns (uint32 delay, uint64 eta) {
+        return (pendingDelay, pendingDelayEta);
+    }
+
+    /// @notice Queue a raise of the timelock. It can never be lowered.
+    /// @return eta The timestamp at which {executeTimelockDelay} will accept it.
     ///
-    /// @dev NO TIMELOCK ON THE RAISE ITSELF, and that is the ratchet's whole
-    ///      shape: the delay exists to slow changes DOWN, so making it longer is
-    ///      the safe direction and delaying the safe direction buys nothing.
-    ///      Lowering is not "the same operation with a smaller number" - it is
-    ///      the operation that would let a compromised admin shorten its own
-    ///      window, so it does not exist at all rather than existing behind a
-    ///      delay.
+    /// @dev 🔴 QUEUED, BEHIND THE CURRENT DELAY. Portal #5's carryover
+    ///      (REMEDIATE_PORTAL_SETTABLE_POINTERS.md §2.1; the shape is
+    ///      `c8095fb`'s, without `queuedCount`). The one-call raise was the
+    ///      only admin action that was instant and irreversible, and it floors
+    ///      every later remediation: a compromised key raises to thirty days,
+    ///      the owners rotate the Safe, and every corrective change waits a
+    ///      month with no way back down. A longer delay is safe against a
+    ///      hostile POINTER and unsafe against a hostile RAISE, so the raise
+    ///      now gives the same notice a pointer change does.
     ///
-    ///      🔴 IT DOES NOT EXTEND AN IN-FLIGHT QUEUE, AND THAT IS DELIBERATE
-    ///      RATHER THAN AN OVERSIGHT. `eta` is fixed when {queuePointer} runs and
-    ///      is in the {PointerQueued} log; a raise that moved it would make the
-    ///      published `eta` a lie. The direction that matters is closed anyway:
-    ///      nothing here can make an in-flight change land SOONER.
-    function raiseTimelockDelay(uint32 newDelay) external onlyAdmin {
+    ///      OVERWRITING IS THE WAY BACK DOWN. One pending slot, not a queue: a
+    ///      second call replaces the value and restarts the clock, and
+    ///      {cancelTimelockDelay} removes it outright.
+    ///
+    ///      A RAISE STILL DOES NOT MOVE AN IN-FLIGHT ETA, a pointer's or a quote
+    ///      approval's: each is fixed at queue time and published in its log.
+    ///      Lowering does not exist at all.
+    function queueTimelockDelay(uint32 newDelay) external onlyAdmin returns (uint64 eta) {
         uint32 previous = timelockDelay;
         if (newDelay <= previous) revert DelayNotRaised();
         if (newDelay > MAX_TIMELOCK_DELAY) revert DelayAboveCeiling();
+
+        // `uint64` is safe for the same reason it is in {_queue}.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        eta = uint64(block.timestamp + previous);
+        pendingDelay = newDelay;
+        pendingDelayEta = eta;
+        emit TimelockDelayQueued(previous, newDelay, eta);
+    }
+
+    /// @notice Install a queued raise whose delay has elapsed.
+    /// @dev TAKES THE VALUE IT EXPECTS, so an admin racing its own overwrite
+    ///      gets {DelayNotRaised} rather than a surprise. The ratchet is not
+    ///      re-checked: this is the only writer of {timelockDelay} and there is
+    ///      one pending slot, so `newDelay > timelockDelay` still holds.
+    function executeTimelockDelay(uint32 expected) external onlyAdmin {
+        uint64 eta = pendingDelayEta;
+        if (eta == 0) revert NotQueued();
+        if (block.timestamp < eta) revert TimelockNotElapsed(eta);
+        uint32 newDelay = pendingDelay;
+        if (newDelay != expected) revert DelayNotRaised();
+
+        delete pendingDelay;
+        delete pendingDelayEta;
+
+        uint32 previous = timelockDelay;
         timelockDelay = newDelay;
         emit TimelockDelayRaised(previous, newDelay);
+    }
+
+    /// @notice Withdraw a queued raise without installing it.
+    function cancelTimelockDelay() external onlyAdmin {
+        uint32 pending = pendingDelay;
+        if (pendingDelayEta == 0) revert NotQueued();
+        delete pendingDelay;
+        delete pendingDelayEta;
+        emit TimelockDelayCancelled(pending);
     }
 
     function _queue(Pointer kind, address value) private returns (uint64 eta) {
@@ -1705,10 +1800,23 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         if (value == _currentPointer(kind)) revert PointerUnchanged();
     }
 
+    /// @dev G1, the one quote check the ruling kept: the token exists, and its
+    ///      `decimals()` answers with at most 18, so any scaling to 18
+    ///      decimals multiplies rather than truncates. A lying `decimals()` is
+    ///      out of scope (SPEC_PORTAL6.md §1.3). `try`, so a token with no
+    ///      `decimals()` is refused under this contract's own error.
+    function _assertQuoteShape(address quote) private view {
+        if (quote.code.length == 0) revert QuoteShape();
+        try IERC20Metadata(quote).decimals() returns (uint8 d) {
+            if (d > 18) revert QuoteShape();
+        } catch {
+            revert QuoteShape();
+        }
+    }
+
     function _currentPointer(Pointer kind) private view returns (address) {
         if (kind == Pointer.LOCKER_IMPL) return lockerImpl;
         if (kind == Pointer.SPLITTER_IMPL) return splitterImpl;
-        if (kind == Pointer.POLICY) return policy;
         return hookStore;
     }
 
@@ -1729,9 +1837,6 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         } else if (kind == Pointer.SPLITTER_IMPL) {
             previous = splitterImpl;
             splitterImpl = value;
-        } else if (kind == Pointer.POLICY) {
-            previous = policy;
-            policy = value;
         } else {
             previous = hookStore;
             hookStore = value;
@@ -1801,30 +1906,18 @@ contract ArgusV4Portal6 is ReentrancyGuard {
             uint256(p.creatorBps) + p.burnBps + p.dividendBps + p.liquidityBps != ArgusConstants.BPS
         ) revert InvalidAllocation();
 
-        // 🔴 THE ADMISSION DECISION, SPEC_PORTAL6_ADMISSION.md §2. The default
-        // quote needs no proof - `defaultQuoteAsset` is what every implementation
-        // this Portal deploys against was built and cross-checked for at
-        // construction. Any OTHER quote is admitted by {GuardsLib}, which
-        // itself branches on {quoteClass}: an allowlisted issuer (Class A)
-        // trusts THIS creator's identity and never reads `ref` beyond
-        // `quoteAsset`; anyone else (Class B, the default for every address)
-        // must prove a live, locked reference market. G1 and the dev-buy
-        // fee-on-transfer probe below run regardless of class or default -
-        // see {GuardsLib-check} and {ArgusV4DevBuyERC20-FeeOnTransferQuote}.
-        //
-        // CARVED INTO ITS OWN FUNCTION, not inlined here, for the same
-        // reason {_initSplitter} exists two functions later: fewer live
-        // locals sharing one frame. The stack-too-deep fault this branch
-        // actually hit was in the CONSTRUCTOR ({Portal6Extras}'s own note
-        // has the measurement) - this extraction predates that finding and
-        // is kept because it is good practice regardless, not because it
-        // was the fix.
-        _admitQuote(p.quoteRef);
+        // 🔴 THE ADMISSION DECISION, SPEC_PORTAL6_ADMISSION.md §0. The quote
+        // must be approved - by the constructor for {defaultQuoteAsset}, by
+        // {executeQuoteApproval} for anything else - whoever is calling. G1
+        // runs again because the approval judged the token at one moment and
+        // this is a later block.
+        if (!quoteApproved[p.quoteAsset]) revert QuoteNotApproved();
+        _assertQuoteShape(p.quoteAsset);
 
         Built memory b;
         b.supply = p.totalSupply;
         b.logoURI = meta.imageURI;
-        b.quoteAsset = p.quoteRef.quoteAsset;
+        b.quoteAsset = p.quoteAsset;
 
         // THE FLOOR, taken before anything is spent and excluding the creator's
         // own money. Read BEFORE the dev-buy pull, so this Portal's own
@@ -1898,25 +1991,6 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         return b.token;
     }
 
-    /// @dev No-op for {defaultQuoteAsset}; otherwise runs {GuardsLib-check}
-    ///      under `ref`'s class. See the call site in {launch} for why this is
-    ///      its own function.
-    function _admitQuote(QuoteRef calldata ref) private view {
-        if (ref.quoteAsset == defaultQuoteAsset) return;
-        GuardsLib.check(
-            quoteClass(msg.sender),
-            msg.sender,
-            ref,
-            GuardsLib.Venues({
-                policy: policy,
-                v3Factory: v3Factory,
-                npm: v3PositionManager,
-                posm: address(positionManager),
-                stateView: address(stateView)
-            })
-        );
-    }
-
     /// @dev Five contracts in the order H-2 forces.
     function _deployParts(
         Built memory b,
@@ -1945,11 +2019,6 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         b.locker = Clones.clone(lockerImpl);
         ArgusV4HookedLocker(b.locker)
             .initialize(IV4PositionManager(address(positionManager)), b.hook, b.splitter, b.quoteAsset);
-        // {GuardsLib}'s G5 state 3 ("our own locker") reads this back through
-        // {isOwnLocker} - written here, once, for every locker this Portal has
-        // ever cloned, so recognising a self-locked reference position never
-        // depends on the admin having remembered to allowlist anything.
-        isOwnLocker[b.locker] = true;
 
         // 4. TOKEN.
         (address predicted, bytes32 tokenSalt) = _grindSalt(msg.sender, salt, b.hook, b.quoteAsset);
@@ -2237,8 +2306,15 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         //
         // So the refusal belongs here rather than at the queue: no floor on the
         // blob catches every malformed program, and this catches all of them at
-        // once, including whatever the next one is.
-        if (hook.code.length == 0) revert HookDeployFailed();
+        // once, including whatever the next one is. {queueHookCode} screens
+        // only the decidable case, a blob that begins with STOP.
+        //
+        // UNDER ITS OWN NAME, as `90bba5a` put it on Portal #5's source.
+        // {HookDeployFailed} means the CREATE2 itself failed - a reverting
+        // constructor or an occupied address - and a creator reading it would
+        // re-mine a salt. This one means the installed blob is not a program,
+        // which only the admin can fix, and it carries the address.
+        if (hook.code.length == 0) revert HookHasNoCode(hook);
 
         uint160 mask = uint160(hook) & ArgusV4HookFlags.ALL_MASK;
         if (mask != ArgusV4HookFlags.REQUIRED) revert HookSaltInvalid(hook, mask);

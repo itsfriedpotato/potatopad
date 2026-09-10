@@ -1,4 +1,8 @@
-# SPEC/IMPLEMENTATION — PORTAL #6: TWO-CLASS QUOTE ADMISSION
+# SPEC/IMPLEMENTATION — PORTAL #6: QUOTE ADMISSION BY GOVERNED ALLOWLIST
+
+> **2026-09-10: the two-class model is SUPERSEDED by §0.** §0b and §1-§9 record the
+> two-class build as it landed (`e7ee538`) and are kept as history. Where they disagree
+> with §0 or with the source, §0 and the source win.
 
 Specification and landed implementation, in one document, because they were written
 together and diverged from each other twice during the build - see §8 for both times.
@@ -13,7 +17,99 @@ specific case where an earlier report's claims did not match this tree at all.
 
 ---
 
-## 0. WHAT THIS ROUND IS, AND WHAT IT IS NOT
+## 0. THE RULING: GOVERNANCE APPROVES QUOTE TOKENS, NOT LAUNCHERS
+
+The owner ruled against the two-class model. Final:
+
+1. **The admin (the 2-of-3 Safe) approves each quote TOKEN.** An unapproved token cannot
+   launch, whoever calls. A quote that can pause or blacklist turns every sell into a revert
+   (a dead market, `SPEC_PORTAL6.md` §2.4), it can gain that power in any later block, and no
+   launch-time guard sees a later block. The only defence is refusing such tokens by name.
+2. **Approving waits the timelock; revoking is instant.** The eta is
+   `block.timestamp + timelockDelay`, the same delay the pointers use (4 hours at deploy; a
+   raise slows approvals with it).
+3. **The default quote is approved at construction and cannot be revoked** (§0.3).
+
+§6's limitation is unchanged: a quote that is not native-mirrored is not fund-safe through
+the current `lockerImpl`/`splitterImpl`, so approve only native-mirrored quotes until the
+ERC-20 splitter and token land.
+
+### 0.1 Removed
+
+`issuerAllowlist`, `addIssuer`, `removeIssuer`, `quoteClass`, `IssuerAllowlisted`,
+`IssuerDelisted`; `GuardsLib.sol` (G2-G6, the market-reference battery); `Portal6Types.sol`
+(`QuoteRef`, `QuoteClass`, `IArgusV4QuotePolicy`); `Pointer.POLICY` and the `policy` slot;
+the `v3Factory` and `v3PositionManager` immutables; `Portal6Extras`, so the constructor is
+back to Portal #5's eleven arguments; `isOwnLocker`, whose only reader was G5, so its SSTORE
+leaves every launch; and `raiseTimelockDelay`. `V4HookedLaunchParams.quoteRef` is now
+`address quoteAsset`.
+
+### 0.2 Added
+
+| function | gate | does |
+|---|---|---|
+| `queueQuoteApproval(quote) → eta` | admin | G1; `QuoteAlreadyApproved` if approved; eta = now + `timelockDelay`; `QuoteApprovalQueued` |
+| `executeQuoteApproval(quote)` | admin | as `executePointer`: `NotQueued`, `TimelockNotElapsed(eta)`, one-shot, G1 re-run; `QuoteApproved` |
+| `cancelQuoteApproval(quote)` | admin | `NotQueued`, else delete; `QuoteApprovalCancelled` |
+| `revokeQuote(quote)` | admin, instant | `DefaultQuoteNotRevocable`, `QuoteNotApproved`; `QuoteRevoked` |
+| `quoteApproved`, `quoteApprovalEta` | view | public mappings |
+| `launch` | anyone | `QuoteNotApproved` unless approved, then G1 |
+
+G1 (`_assertQuoteShape`: code, `decimals() <= 18`, error `QuoteShape`) now lives in the
+Portal and runs at queue, at execute, at every launch, and on the default in the
+constructor. The fee-on-transfer probe in `ArgusV4DevBuyERC20` is unchanged.
+
+### 0.3 The default quote cannot be revoked
+
+`revokeQuote(defaultQuoteAsset)` reverts `DefaultQuoteNotRevocable`. `tokenImpl`,
+`lockerImpl` and `splitterImpl` are built for it, so revoking it halts every launch the
+deployment exists for. That is a pause, and the admin cannot pause. If the default ever
+turns against the line, the remedy is a new Portal, as it is for `tokenImpl`. The
+constructor emits `QuoteApproved(default)`, so the approved set can be rebuilt from logs.
+
+### 0.4 The two Portal #5 carryovers (`REMEDIATE_PORTAL_SETTABLE_POINTERS.md`, PR #53)
+
+- **The timelock raise is queued.** `raiseTimelockDelay` is deleted. In its place is
+  `c8095fb`'s shape without `queuedCount`: `queueTimelockDelay(newDelay) → eta` (behind the
+  CURRENT delay; one pending slot, a re-queue overwrites and restarts the clock),
+  `executeTimelockDelay(expected)`, `cancelTimelockDelay()`, `pendingTimelockDelay()`.
+- **The hook blob.** The post-deploy code check was already in `_deployHook` on this
+  branch, inherited from `arc-chain`, but under `HookDeployFailed`. It now reverts
+  `HookHasNoCode(hook)` as `90bba5a` has it, so "the CREATE2 failed" and "the blob is not
+  a program" read differently. `queueHookCode` also refuses any blob whose first byte is
+  STOP (`hex"00"` included), which always deploys empty. That is a typo screen; the
+  post-deploy check stays the bound.
+
+### 0.5 Size and tests
+
+`forge build src/ArgusV4Portal6.sol --sizes`, forge 1.5.1-stable, `foundry.toml` unchanged:
+
+| | runtime | margin |
+|---|---|---|
+| before (`e7ee538`, two-class) | 21,978 | 2,598 |
+| two-class admission removed, nothing added | 20,298 | 4,278 |
+| after (allowlist and both carryovers) | 22,753 | 1,823 |
+
+Removing the two-class admission freed 1,680 bytes; the allowlist, inline G1 and the two
+carryovers cost 2,455. The before figure matches §9 exactly, on forge 1.5.1 where §9 ran 1.7.1.
+
+`test/unit/ArgusV4Portal6Admission.t.sol`: 24 tests, all green. `Portal6QuoteAllowlistTest`
+(22) drives a real constructed Portal, including a launch built on a `RETURN(0,0)` blob that
+reverts `HookHasNoCode(<predicted hook>)`, controlled by the audited blob's
+`HookDeployFailed`. `DevBuyERC20FeeOnTransferTest` (2) is unchanged.
+
+### 0.6 Where the earlier documents did not match the source
+
+- PR #53 says `queueHookCode` accepts zero-length code. This branch already refused it; only
+  `hex"00"` got through. #53 also says `_deployHook` has no code check; this branch had one.
+  #53 describes the deployed Portal #5, not this source.
+- §2.2 and the contract header say "twelve hours"; `INITIAL_TIMELOCK_DELAY` is 4 hours.
+- The contract's storage comment said `Launch` had ten fields and `LAUNCH_STRUCT_WORDS` was
+  10. Both are 11; the comment is fixed.
+
+---
+
+## 0b. THE TWO-CLASS ROUND: WHAT IT WAS, AND WHAT IT WAS NOT (SUPERSEDED BY §0)
 
 The client's ruling: Portal #6 admits a quote asset one of two ways.
 

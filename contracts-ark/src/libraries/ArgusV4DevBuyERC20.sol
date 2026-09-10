@@ -30,12 +30,12 @@ library ArgusV4DevBuyERC20 {
     /// @dev SPEC_PORTAL6.md §1.4 named fee-on-transfer as "only measurable by
     ///      a probe transfer, which needs quote the Portal never holds" and
     ///      accepted it unchecked. That reasoning no longer applies here: this
-    ///      library's whole job under the two-class model is to PULL the
-    ///      quote via `safeTransferFrom` before it does anything else, which
-    ///      makes the probe free - the pull IS the probe. Checked for BOTH
-    ///      admission classes (SPEC_PORTAL6_ADMISSION.md §3): it is a
-    ///      correctness check on what actually arrived, not a trust judgement
-    ///      about who is launching.
+    ///      library's whole job is to PULL the quote via `safeTransferFrom`
+    ///      before it does anything else, which makes the probe free - the
+    ///      pull IS the probe. Checked for EVERY approved quote, the default
+    ///      included (SPEC_PORTAL6_ADMISSION.md §0): it is a correctness check
+    ///      on what actually arrived, which governance approving the token
+    ///      says nothing about.
     error FeeOnTransferQuote();
 
     uint24 private constant POOL_FEE = 10_000;
