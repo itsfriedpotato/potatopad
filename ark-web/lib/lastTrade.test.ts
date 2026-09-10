@@ -396,11 +396,16 @@ describe("keeping a whole page of v4 swaps for the tape", () => {
 
   it("decodes the real log into one row with both legs", () => {
     const [row] = v4TapeTrades([V4_LOG], tokenIsToken0).get(V4_POOL) ?? [];
-    // token0 is the leg leaving the pool in this log, so with the token on side
-    // zero this is a buy. The figures are the log's own two words; the
-    // orientation is chosen to exercise the path rather than because it is this
-    // pool's real one, exactly as the `newestV4Trades` block above notes.
-    assert.equal(row.side, "buy");
+    // 🔴 token0 is NEGATIVE in this log, and on v4 that is the leg the SWAPPER
+    // PAID - not the leg that left the pool. With the token on side zero, the
+    // swapper paid the token, so this is a SELL. This assertion said "buy"
+    // until the convention was measured; see lib/v4.ts, which pins a real Arc
+    // pair proving it from `sqrtPriceX96`.
+    //
+    // The figures are the log's own two words; the orientation is chosen to
+    // exercise the path rather than because it is this pool's real one, exactly
+    // as the `newestV4Trades` block above notes.
+    assert.equal(row.side, "sell");
     assert.equal(row.token18, 10_640_014n);
     assert.equal(row.usdc6, 7_416_074_408_123_315_864_183n);
     assert.equal(row.block, 0x1204565);
@@ -410,10 +415,11 @@ describe("keeping a whole page of v4 swaps for the tape", () => {
   it("swaps both legs AND the side when the orientation inverts", () => {
     // 🔴 THE SHARPEST EDGE ON THIS LINE. The same log, one boolean different,
     // and every number in the row moves to the other column while the row still
-    // renders perfectly. `readSwapLegs` owns this and lib/v4.ts tests it against
-    // a real Arc log, because a hand-decode of that same log had it backwards.
+    // renders perfectly. `readSwapLegs` owns this, and it owns the VENUE too:
+    // lib/v4.ts pins a real Arc v4 pair because the shared convention this once
+    // used was measured wrong.
     const [row] = v4TapeTrades([V4_LOG], () => false).get(V4_POOL) ?? [];
-    assert.equal(row.side, "sell");
+    assert.equal(row.side, "buy");
     assert.equal(row.token18, 7_416_074_408_123_315_864_183n);
     assert.equal(row.usdc6, 10_640_014n);
   });

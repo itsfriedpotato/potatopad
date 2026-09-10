@@ -141,10 +141,17 @@ export type LastTrade = {
 /// one row per venue. This is the rest of them, and it costs nothing: same
 /// requests, same pages, same decode. See `readLastTrades`.
 ///
-/// 🔴 `side` IS THE SIGN OF THE DOLLAR LEG AND NOTHING ELSE. `usdc6` off the
-/// decode is signed from the POOL's point of view, so positive is dollars
-/// entering the pool, which is somebody buying. No transaction is read to
-/// establish it and none needs to be.
+/// 🔴 `side` IS THE SIGN OF THE DOLLAR LEG AND NOTHING ELSE. No transaction is
+/// read to establish it and none needs to be.
+///
+/// 🔴 BUT THE TWO VENUES DO NOT AGREE ON WHAT THAT SIGN MEANS, so only ONE of
+/// them may hand `tapeRow` a raw decoded word. v3 signs from the pool's side, so
+/// `tapeTradesFrom` passes `decodePage`'s `usdc6` straight through and positive
+/// is dollars entering the pool, which is a buy. v4 signs from the SWAPPER's
+/// side, so `v4TapeTrades` puts the sign back from `readSwapLegs` - which was
+/// told the venue - instead of forwarding the raw word. Forwarding it there
+/// would print BUY over every v4 sell, which is what this tape did until the
+/// convention was measured. See lib/v4.ts.
 export type TapeTrade = {
   /// The venue key this swap belongs to, lowercased - see `venueKey`. It joins
   /// back to a `BoardEntry` through that same function, which is how the tape
@@ -308,9 +315,10 @@ export function venueKey(e: {pool: string; poolId: string | null}): string {
 /// topics[1] and that is the key.
 ///
 /// `readSwapLegs` owns the sign convention rather than this function reading the
-/// words itself. v4 signs from the POOL's perspective - negative is leaving the
-/// pool - and lib/v4.ts carries a test against a real Arc log for it because a
-/// hand-decode of that same log had it backwards. A zero quote leg is skipped,
+/// words itself, and it is told the venue. 🔴 v4 SIGNS FROM THE SWAPPER'S SIDE,
+/// not the pool's, which is the opposite of v3 and the opposite of what this
+/// comment claimed until it was measured over 48 consecutive Arc swap pairs.
+/// See lib/v4.ts, which pins a real pair. A zero quote leg is skipped,
 /// matching the v3 rule: a swap that moved no dollars is the pool's own internal
 /// move, not a trade.
 export function newestV4Trades(
@@ -328,7 +336,7 @@ export function newestV4Trades(
     // the answer, exactly as decodePage does for the v3 side.
     const side = tokenIsToken0(key);
     if (side === undefined) continue;
-    if (readSwapLegs(d.amount0, d.amount1, side).quoteAmount === 0n) continue;
+    if (readSwapLegs(d.amount0, d.amount1, side, "v4").quoteAmount === 0n) continue;
     const block = Number(BigInt(lg.blockNumber));
     const held = out.get(key);
     if (!held || block >= held.block) {
@@ -418,7 +426,7 @@ export function v4TapeTrades(
     const key = d.poolId.toLowerCase();
     const side = tokenIsToken0(key);
     if (side === undefined) continue;
-    const legs = readSwapLegs(d.amount0, d.amount1, side);
+    const legs = readSwapLegs(d.amount0, d.amount1, side, "v4");
     if (legs.quoteAmount === 0n) continue;
     const list = out.get(key) ?? [];
     list.push(

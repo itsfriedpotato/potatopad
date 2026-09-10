@@ -159,7 +159,7 @@ const ARCASH_BUY: TradeLog = {
 /// says nothing and `topics[1]` - the pool id - is the only thing that makes
 /// this $LOCK's swap rather than any other v4 pool's on the chain. `topics[2]`
 /// is the UniversalRouter, which carried every v4 swap measured on this chain.
-const LOCK_BUY: TradeLog = {
+const LOCK_SELL: TradeLog = {
   address: "0x8366a39cc670b4001a1121b8f6a443a643e40951",
   topics: [
     V4_SWAP_TOPIC,
@@ -182,7 +182,7 @@ const LOCK_BUY: TradeLog = {
 
 /// $GARC, block 19,884,699. Same emitter as $LOCK, different pool id - which is
 /// the whole reason the v4 decoder buckets on the topic.
-const GARC_SELL: TradeLog = {
+const GARC_BUY: TradeLog = {
   address: "0x8366a39cc670b4001a1121b8f6a443a643e40951",
   topics: [
     V4_SWAP_TOPIC,
@@ -289,9 +289,30 @@ test("a v3 page drops a log from a pool the caller did not ask about", () => {
 
 /* ----------------------------------- v4 ----------------------------------- */
 
-test("a REAL v4 buy decodes, from the singleton PoolManager", () => {
-  const t = only(decodeV4Trades([LOCK_BUY], LOCK));
-  assert.equal(t.side, "buy");
+/// 🔴 THESE TWO FIXTURES WERE NAMED FOR THE WRONG SIDE UNTIL 2026-09-09, and
+/// the tests asserted the wrong name back. The decoder shared one sign
+/// convention between v3 and v4, and v4 does not use it - so every hooked
+/// launch on the pad showed its buys as sells and its sells as buys, on the
+/// token page, on the tape, and in `argus_fills.kind`.
+///
+/// The sides below are now established from the ERC-20 `Transfer` logs in the
+/// SAME transaction - where the token actually went - which is independent of
+/// the `Swap` event's amount signs and therefore cannot be wrong in the same
+/// way as the thing it is checking. Both were read off Arc mainnet:
+///
+///   0x7c49a2ac  trader 0xde317b11 PAID 28,771,823,211,713,832,182,852,541
+///               $LOCK and RECEIVED 362,482,020 USDC   -> a SELL
+///   0xc026d644  trader 0xec57c016 PAID 148,500,000 USDC and RECEIVED $GARC
+///               -> a BUY. The swap leg is the GROSS 6,270,447,092,939,567,
+///               934,561,710; the trader got 6,207,742,622,010,172,255,216,093
+///               and the hook's 1% went to the splitter. The two sum exactly,
+///               which is what proves it is this trade and not a neighbour.
+///
+/// Check a decoder change against these AND against $ARCASH: ARCASH is a v3
+/// canary and cannot see a v4 convention error at all.
+test("a REAL v4 sell decodes: the trader paid the token and took dollars", () => {
+  const t = only(decodeV4Trades([LOCK_SELL], LOCK));
+  assert.equal(t.side, "sell");
   assert.equal(t.usdc6, 377_467_478n);
   assert.equal(t.token18, 28_771_823_211_713_832_182_852_541n);
   assert.equal(t.priceWad, 13_119_345_104_495_226_882n);
@@ -301,9 +322,9 @@ test("a REAL v4 buy decodes, from the singleton PoolManager", () => {
   assert.equal(t.logIndex, 3);
 });
 
-test("a REAL v4 sell decodes as a sell", () => {
-  const t = only(decodeV4Trades([GARC_SELL], GARC));
-  assert.equal(t.side, "sell");
+test("a REAL v4 buy decodes: the trader paid dollars and took the token", () => {
+  const t = only(decodeV4Trades([GARC_BUY], GARC));
+  assert.equal(t.side, "buy");
   assert.equal(t.usdc6, 148_500_000n);
   assert.equal(t.token18, 6_270_447_092_939_567_934_561_710n);
   assert.equal(t.priceWad, 23_682_521_804_100_514_034n);
@@ -314,22 +335,22 @@ test("v4 buckets by POOL ID, not by the address every v4 pool shares", () => {
   // would hand $GARC's orientation to $LOCK's swap and count both as one pool's
   // - which is fine today with two hooked launches priced similarly, and stops
   // being fine the moment one of them sorts the other side of the quote.
-  assert.equal(LOCK_BUY.address, GARC_SELL.address);
-  const page = decodeV4Trades([LOCK_BUY, GARC_SELL], LOCK);
+  assert.equal(LOCK_SELL.address, GARC_BUY.address);
+  const page = decodeV4Trades([LOCK_SELL, GARC_BUY], LOCK);
   assert.equal(page.trades.length, 1);
-  assert.equal(page.trades[0].txHash, LOCK_BUY.transactionHash);
+  assert.equal(page.trades[0].txHash, LOCK_SELL.transactionHash);
 });
 
 test("neither venue's decoder accepts the other's log, because the events differ entirely", () => {
   // Same event NAME, different topic0, different word widths. A v4 log fed to
   // the v3 decoder must not produce an int256 read of two int128 fields.
-  assert.equal(decodeV3Trades([LOCK_BUY], {...ARGUS, pool: LOCK_BUY.address as `0x${string}`}).trades.length, 0);
+  assert.equal(decodeV3Trades([LOCK_SELL], {...ARGUS, pool: LOCK_SELL.address as `0x${string}`}).trades.length, 0);
   assert.equal(decodeV4Trades([ARGUS_BUY], {...LOCK, poolId: ARGUS_BUY.topics![1] as `0x${string}`}).trades.length, 0);
 });
 
 test("the dispatcher sends each venue to its own decoder", () => {
   assert.equal(decodeTradePage([ARGUS_BUY], ARGUS).trades.length, 1);
-  assert.equal(decodeTradePage([LOCK_BUY], LOCK).trades.length, 1);
+  assert.equal(decodeTradePage([LOCK_SELL], LOCK).trades.length, 1);
   assert.equal(decodeTradePage([ARGUS_BUY], LOCK).trades.length, 0);
 });
 
@@ -671,8 +692,8 @@ test("each trade's price agrees with the pool price the SAME log reports", () =>
     ["ARGUS buy", ARGUS_BUY, ARGUS],
     ["ARGUS sell", ARGUS_SELL, ARGUS],
     ["ARCASH buy", ARCASH_BUY, ARCASH],
-    ["LOCK buy", LOCK_BUY, LOCK],
-    ["GARC sell", GARC_SELL, GARC],
+    ["LOCK buy", LOCK_SELL, LOCK],
+    ["GARC sell", GARC_BUY, GARC],
   ];
 
   for (const [name, log, venue] of cases) {

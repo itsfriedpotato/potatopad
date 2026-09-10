@@ -378,6 +378,13 @@ export type WindowSwap = {
   pool: string;
   block: number;
   tsSec: number | null;
+  /// The dollar leg, SIGNED, exactly as the log wrote it.
+  ///
+  /// 🔴 THE SIGN MEANS OPPOSITE THINGS PER VENUE AND IS NOT A DIRECTION.
+  /// `decodePage` (v3) signs from the pool's side; `decodeV4Page` (v4) signs
+  /// from the swapper's. Every reader in this file takes `abs()` of it, which is
+  /// why platform volume was never wrong. A reader that wants buy-or-sell must
+  /// go through `readSwapLegs` with the venue, never through `usdc6 > 0n`.
   usdc6: bigint;
   /// The OTHER leg of the same log, as a magnitude in the token's own base
   /// units. Named for the 18 decimals every Argus launch has, matching
@@ -497,7 +504,7 @@ export function decodePage(
     // and they are magnitudes, so recovering the sign would take `isBuy`, which
     // reads the TOKEN leg - and on the one log where the token leg is exactly
     // zero that flips a positive dollar leg to negative. Nothing else moved.
-    const {tokenAmount} = readSwapLegs(d.amount0, d.amount1, !side);
+    const {tokenAmount} = readSwapLegs(d.amount0, d.amount1, !side, "v3");
     const swap: WindowSwap = {
       pool,
       block: Number(BigInt(lg.blockNumber)),
@@ -524,8 +531,13 @@ export function decodePage(
 /// at 40.2% of pools on this chain. The wrong side does not error, it sums
 /// token units as though they were dollars.
 ///
-/// The amounts are `int128` here rather than `int256`, and they are signed from
-/// the POOL's point of view exactly as v3's are: one side in, one side out. They
+/// The amounts are `int128` here rather than `int256`. 🔴 THEY ARE NOT SIGNED
+/// THE SAME WAY AS v3's: v4 signs from the SWAPPER's side, so a leg negative
+/// here is what the swapper PAID, the opposite of `decodePage` above. It does
+/// not change this function's answer - `volumeUsdc6` takes `abs()` and
+/// `token18` is already a magnitude - but `usdc6` is stored SIGNED, and any
+/// future reader that takes its sign for a direction must negate it on this
+/// venue. See lib/v4.ts, which measured it. They
 /// arrive sign-extended to a full word, so reading one unsigned turns the
 /// negative leg into a number near 1.16e77 - the same trap `toInt256` exists for
 /// on the older line. `decodeSwapLog` is v4.ts's tested decoder and it also
@@ -553,7 +565,7 @@ export function decodeV4Page(
     // Same inversion, same reason, and it matters more on this line: v4 is where
     // `readSwapLegs` lives and where the convention was got backwards by hand
     // once already. See the note in `decodePage`.
-    const {tokenAmount} = readSwapLegs(d.amount0, d.amount1, !side);
+    const {tokenAmount} = readSwapLegs(d.amount0, d.amount1, !side, "v4");
     const swap: WindowSwap = {
       pool: key,
       block: Number(BigInt(lg.blockNumber)),

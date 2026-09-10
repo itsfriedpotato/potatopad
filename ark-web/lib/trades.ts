@@ -56,6 +56,13 @@
 /// been checked at all. `lib/trades.test.ts` pins a real $ARCASH log for exactly
 /// this reason.
 ///
+/// 🔴 $ARCASH IS A v3 CANARY AND IS NOT SUFFICIENT ON ITS OWN. It catches a
+/// wrong `tokenIsToken0`; it cannot catch a wrong VENUE convention, because it
+/// only ever runs the v3 path. Trusting it alone is precisely what let v4 ship
+/// with its sides inverted. `lib/v4.test.ts` pins a real Arc v4 PAIR beside it -
+/// a pair rather than a log, because one log cannot say which way the pool
+/// moved. Check a decoder change against BOTH or it has not been checked.
+///
 /// 🔴 THE 1e12 TRAP, WHICH THIS REPOSITORY HAS PAID FOR SEVERAL TIMES. USDC on
 /// Arc is the gas token at 18 decimals AND an ERC-20 view at `0x3600…` at 6, one
 /// balance exactly 1e12 apart. Pool legs are the 6-decimal view. `usdc6` here is
@@ -280,11 +287,12 @@ export function classifyVia(
 
 /// One trade, as a table row.
 export type Trade = {
-  /// FROM THE TRADER'S SIDE, not the pool's. A buy is the trader paying USDC and
-  /// receiving the token, which is the leg where the token LEAVES the pool - the
-  /// signs on the log are the pool's. Both `readSwapLegs` (v4) and the v3 decode
-  /// below reduce to this, and it is stated in one direction here so that the
-  /// two paths cannot end up meaning opposite things by the same word.
+  /// FROM THE TRADER'S SIDE, not the pool's. A buy is the trader paying USDC
+  /// and receiving the token. 🔴 WHICH RAW SIGN THAT IS DEPENDS ON THE VENUE:
+  /// the token leg is negative on a v3 buy (it left the pool) and POSITIVE on a
+  /// v4 buy (the swapper received it). `readSwapLegs` takes the venue and
+  /// reduces both to this one word, which is stated in a single direction here
+  /// so the two paths cannot end up meaning opposite things by it.
   side: "buy" | "sell";
   /// The USDC leg as a magnitude, in the 6-decimal ERC-20 view the pools quote.
   /// NOT native 18dp. See the header.
@@ -494,13 +502,13 @@ export function decodeV3Trades(
       signViolations++;
       continue;
     }
-    // `readSwapLegs` owns the sign convention for BOTH venues rather than this
-    // reading the words itself. v3 and v4 sign identically - from the POOL's
-    // side, negative is leaving - and lib/v4.ts carries a test against a real
-    // Arc log for it because a hand-decode of that same log had it backwards.
-    // Two copies of one convention is how the two paths would end up disagreeing
-    // about which side of the book a row is on.
-    const legs = readSwapLegs(d.amount0, d.amount1, venue.tokenIsToken0);
+    // `readSwapLegs` owns the sign convention, and the venue is passed to it
+    // rather than assumed. 🔴 v3 AND v4 DO NOT SIGN THE SAME WAY: v3 signs from
+    // the pool's side, v4 from the swapper's, measured on 217 and 48 consecutive
+    // Arc swap pairs respectively. Sharing one decoder between the two WITHOUT
+    // that argument is what labelled every v4 buy a sell for months, so the
+    // sharing is only safe while the argument is there. See lib/v4.ts.
+    const legs = readSwapLegs(d.amount0, d.amount1, venue.tokenIsToken0, "v3");
     // No dollar leg is the pool's own internal move, not a trade anybody made.
     if (legs.quoteAmount === 0n) continue;
     const row = rowFrom(lg, legs, venue.decimals);
@@ -540,7 +548,7 @@ export function decodeV4Trades(
       signViolations++;
       continue;
     }
-    const legs = readSwapLegs(d.amount0, d.amount1, venue.tokenIsToken0);
+    const legs = readSwapLegs(d.amount0, d.amount1, venue.tokenIsToken0, "v4");
     if (legs.quoteAmount === 0n) continue;
     const row = rowFrom(lg, legs, venue.decimals);
     if (row) trades.push(row);

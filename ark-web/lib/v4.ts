@@ -251,24 +251,52 @@ export function fdvUsdc6(priceWad: bigint, totalSupply: bigint, tokenDecimals = 
     return (priceWad * totalSupply * 1_000_000n) / (tokenUnit * WAD);
 }
 
-/// Which side of a v4 `Swap` the trader gave, from the pool's point of view.
+/// Which side of a `Swap` the trader took, for either venue.
 ///
-/// v4 signs its amounts from the POOL's perspective: negative is leaving the
-/// pool, positive is entering it. So a buy of the token is the leg where the
-/// token amount is negative. Callers get the quote and token legs already
-/// oriented, as unsigned magnitudes plus a direction, because every place this
-/// app previously did that inline got the sign convention slightly different.
+/// 🔴 THE TWO VENUES SIGN THEIR AMOUNTS FROM OPPOSITE SIDES, AND `venue` IS
+/// REQUIRED BECAUSE OF IT. This function shipped with one convention for both
+/// and was wrong about v4 for every hooked launch on the pad: the token page
+/// labelled buys SELL, the tape did the same, and the PnL keeper wrote the
+/// inverted word into `argus_fills.kind`, so cost basis was folded backwards.
+///
+///   v3  signs from the POOL's side.    A negative leg LEFT the pool.
+///   v4  signs from the SWAPPER's side. A negative leg is what the SWAPPER PAID.
+///
+/// So a buy of the token is `tokenRaw < 0` on v3 and `tokenRaw > 0` on v4, and
+/// the two are exact inverses - which is why nothing threw and nothing looked
+/// broken until somebody read a price column next to a side column.
+///
+/// 🔴 MEASURED, NOT READ OFF A DOC. `sqrtPriceX96` is emitted INSIDE the swap
+/// log, so the direction the pool actually moved is knowable from the logs
+/// alone, with no opinion about which token is which. Liquidity changes do not
+/// move it, so the change across two consecutive swaps in one pool is that
+/// swap's own impact. Correlating `sign(amount0)` against that direction on Arc
+/// mainnet:
+///
+///   v4  48 consecutive pairs over 13 pools:  48 swapper, 0 pool
+///   v3 217 consecutive pairs over 67 pools:   0 swapper, 217 pool
+///
+/// Unanimous both ways, and `v4.test.ts` pins a real Arc pair so the claim is
+/// re-checkable rather than a number in a comment. Do not "simplify" the
+/// parameter away: it is the compiler's job to make a new call site answer this
+/// question, because a default is exactly how the wrong answer survived.
+///
+/// Callers get the quote and token legs already oriented, as unsigned
+/// magnitudes plus a direction, because every place this app previously did
+/// that inline got the sign convention slightly different.
 export function readSwapLegs(
     amount0: bigint,
     amount1: bigint,
     tokenIsToken0: boolean,
+    venue: "v3" | "v4",
 ): {isBuy: boolean; tokenAmount: bigint; quoteAmount: bigint} {
     const tokenRaw = tokenIsToken0 ? amount0 : amount1;
     const quoteRaw = tokenIsToken0 ? amount1 : amount0;
     const abs = (x: bigint) => (x < 0n ? -x : x);
     return {
-        // Tokens leaving the pool is somebody buying them.
-        isBuy: tokenRaw < 0n,
+        // v3: tokens leaving the pool is somebody buying them.
+        // v4: the swapper RECEIVING tokens is the same event, opposite sign.
+        isBuy: venue === "v3" ? tokenRaw < 0n : tokenRaw > 0n,
         tokenAmount: abs(tokenRaw),
         quoteAmount: abs(quoteRaw),
     };

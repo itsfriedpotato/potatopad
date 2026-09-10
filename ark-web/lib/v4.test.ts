@@ -116,17 +116,45 @@ test("zero and absent inputs answer zero rather than throwing", () => {
     assert.equal(fdvUsdc6(1n, 0n), 0n);
 });
 
-test("swap legs follow v4's sign convention, from the POOL's side", () => {
-    // Token is currency0. Tokens leaving the pool is a buy.
-    const buy = readSwapLegs(-500n, 1_000n, true);
+test("v3 legs read from the POOL's side: a negative token leg is a buy", () => {
+    // Token is currency0. On v3 the signs are the pool's, so tokens leaving the
+    // pool is somebody buying them.
+    const buy = readSwapLegs(-500n, 1_000n, true, "v3");
     assert.deepEqual(buy, {isBuy: true, tokenAmount: 500n, quoteAmount: 1_000n});
 
-    const sell = readSwapLegs(500n, -1_000n, true);
+    const sell = readSwapLegs(500n, -1_000n, true, "v3");
     assert.deepEqual(sell, {isBuy: false, tokenAmount: 500n, quoteAmount: 1_000n});
 
     // Same trade, token as currency1: the legs swap and the verdict does not.
-    const buyFlipped = readSwapLegs(1_000n, -500n, false);
+    const buyFlipped = readSwapLegs(1_000n, -500n, false, "v3");
     assert.deepEqual(buyFlipped, {isBuy: true, tokenAmount: 500n, quoteAmount: 1_000n});
+});
+
+test("v4 legs read from the SWAPPER's side, the exact inverse of v3", () => {
+    // 🔴 THE SAME WORDS, THE OPPOSITE VERDICT. This is the whole defect: one
+    // decoder served both venues, so every v4 buy was labelled a sell on the
+    // token page, on the tape, and in `argus_fills.kind`.
+    assert.equal(
+        readSwapLegs(-500n, 1_000n, true, "v3").isBuy,
+        true,
+        "v3: the token left the pool, so somebody bought it",
+    );
+    assert.equal(
+        readSwapLegs(-500n, 1_000n, true, "v4").isBuy,
+        false,
+        "v4: the swapper PAID the token, so they sold it",
+    );
+
+    // Magnitudes are the trade either way and must not move with the verdict.
+    assert.deepEqual(readSwapLegs(-500n, 1_000n, true, "v4"), {
+        isBuy: false,
+        tokenAmount: 500n,
+        quoteAmount: 1_000n,
+    });
+
+    // And it inverts in both orientations, not only when the token is currency0.
+    assert.equal(readSwapLegs(1_000n, -500n, false, "v3").isBuy, true);
+    assert.equal(readSwapLegs(1_000n, -500n, false, "v4").isBuy, false);
 });
 
 test("poolId hashes the struct, not a packed concatenation", () => {
@@ -231,13 +259,107 @@ test("the log filter selects one pool by topic, not by sifting the chain", () =>
 
 test("a real swap's legs read as a trade in both orientations", () => {
     const s = decodeSwapLog(REAL_SWAP)!;
-    // amount0 is negative, so currency0 left the pool. Whoever holds currency0
-    // as "the token" was bought; whoever holds currency1 as the token was sold.
-    assert.equal(readSwapLegs(s.amount0, s.amount1, true).isBuy, true);
-    assert.equal(readSwapLegs(s.amount0, s.amount1, false).isBuy, false);
-    // The magnitudes are the same trade either way round.
-    const a = readSwapLegs(s.amount0, s.amount1, true);
-    const b = readSwapLegs(s.amount0, s.amount1, false);
+    // amount0 is negative. On v4 that is the leg the SWAPPER PAID, so whoever
+    // holds currency0 as "the token" sold it, and the currency1 holder bought.
+    assert.equal(readSwapLegs(s.amount0, s.amount1, true, "v4").isBuy, false);
+    assert.equal(readSwapLegs(s.amount0, s.amount1, false, "v4").isBuy, true);
+    // The magnitudes are the same trade either way round, and do not depend on
+    // the venue at all - only the verdict does.
+    const a = readSwapLegs(s.amount0, s.amount1, true, "v4");
+    const b = readSwapLegs(s.amount0, s.amount1, false, "v4");
     assert.equal(a.tokenAmount, b.quoteAmount);
     assert.equal(a.quoteAmount, b.tokenAmount);
+    const asV3 = readSwapLegs(s.amount0, s.amount1, true, "v3");
+    assert.equal(asV3.tokenAmount, a.tokenAmount);
+    assert.equal(asV3.quoteAmount, a.quoteAmount);
+});
+
+// ---------------------------------------------------------------------------
+// 🔴 The venue convention, pinned against the chain rather than asserted.
+// ---------------------------------------------------------------------------
+
+/// Two CONSECUTIVE real Arc v4 swaps from one pool, and a PAIR rather than a
+/// single log because ONE LOG CANNOT SAY WHICH WAY THE POOL MOVED.
+///
+/// `sqrtPriceX96` is token1-per-token0 and is emitted INSIDE the log, so the
+/// direction is knowable from the logs alone - no opinion about which token is
+/// which, no external price source, nothing that could be inverted in the same
+/// way as the thing under test. Liquidity changes do not move it, so the change
+/// from one swap to the next in the same pool is that swap's own impact.
+///
+/// Pool 0x9c9e978b..., blocks 20,048,704 -> 20,050,747, with no other swap of
+/// this pool in between: the walk that found it read every swap in the window.
+/// The same correlation ran unanimous over 48 pairs on 13 v4 pools, and the
+/// opposite way over 217 pairs on 67 v3 pools.
+///
+/// Words split programmatically from the raw logs, never retyped: the first
+/// fixture in this file was hand-transcribed and dropped a character.
+const V4_PAIR = {
+    prev: {
+        topics: [
+            V4_SWAP_TOPIC,
+            "0x9c9e978bd4e232cdad1a9074edaf4ff9f49d39e412c8e15bb06512d07b3beb1b",
+            "0x0000000000000000000000004fca4a51ab4f23a7447b3284fbd7d73289a89fb1",
+        ],
+        data:
+            "0x" +
+            "ffffffffffffffffffffffffffffffffffffffffffffffffd4e3ac80831d0c00" +
+            "0000000000000000000000000000000000000000000004af351b795b987bf717" +
+            "00000000000000000000000000000000000000547cd3c0d0f00f54095d55ccd1" +
+            "00000000000000000000000000000000000000000001d9e79e047aeb7538a714" +
+            "0000000000000000000000000000000000000000000000000000000000015aa0" +
+            "00000000000000000000000000000000000000000000000000000000000009c4",
+    },
+    cur: {
+        topics: [
+            V4_SWAP_TOPIC,
+            "0x9c9e978bd4e232cdad1a9074edaf4ff9f49d39e412c8e15bb06512d07b3beb1b",
+            "0x000000000000000000000000786c4c8fe7ae4a882f1b3525781d07296701bf49",
+        ],
+        data:
+            "0x" +
+            "fffffffffffffffffffffffffffffffffffffffffffffffe34a3c192cca90000" +
+            "0000000000000000000000000000000000000000000031d89c192afadb499960" +
+            "000000000000000000000000000000000000005461e68fdcc5f25275a2481f8d" +
+            "00000000000000000000000000000000000000000001d9e79e047aeb7538a714" +
+            "0000000000000000000000000000000000000000000000000000000000015a87" +
+            "00000000000000000000000000000000000000000000000000000000000009c4",
+    },
+};
+
+test("a real Arc v4 pair proves the SWAPPER convention, from the log alone", () => {
+    const prev = decodeSwapLog(V4_PAIR.prev);
+    const cur = decodeSwapLog(V4_PAIR.cur);
+    assert.ok(prev, "the pinned pair must decode");
+    assert.ok(cur, "the pinned pair must decode");
+
+    // The pool moved DOWN across the second swap: token0 got cheaper in token1.
+    // The tick is a second, independent reading of the same fact from the same
+    // log, so a mis-sliced sqrt word cannot quietly agree with itself.
+    assert.ok(cur.sqrtPriceX96 < prev.sqrtPriceX96, "sqrt should have fallen");
+    assert.ok(cur.tick < prev.tick, "the tick should have fallen with it");
+
+    // Token0 getting CHEAPER means token0 became more abundant in the pool,
+    // which means token0 ENTERED it. And `amount0` on that same log is NEGATIVE.
+    assert.ok(cur.amount0 < 0n, "amount0 is negative on the swap that moved it");
+    assert.ok(cur.amount1 > 0n, "amount1 is positive on the same swap");
+
+    // 🔴 THEREFORE a negative leg on v4 is what the SWAPPER PAID, not what left
+    // the pool. Under the pool convention this same log would have had to RAISE
+    // the price, and it did not.
+    //
+    // Read as a trade: the swapper paid token0 and received token1, so whoever
+    // holds token0 as "the token" SOLD it.
+    assert.equal(readSwapLegs(cur.amount0, cur.amount1, true, "v4").isBuy, false);
+    assert.equal(readSwapLegs(cur.amount0, cur.amount1, false, "v4").isBuy, true);
+
+    // 🔴 THE MUTATION GUARD. Restoring the old shared convention - `tokenRaw <
+    // 0n` for v4, which is what "v3" now means - makes the verdict disagree with
+    // the price the pool itself printed. If these two ever agree, the venue
+    // argument has been defaulted away again and the bug is back.
+    assert.notEqual(
+        readSwapLegs(cur.amount0, cur.amount1, true, "v3").isBuy,
+        readSwapLegs(cur.amount0, cur.amount1, true, "v4").isBuy,
+        "the two venues must disagree on this log, or the fix is gone",
+    );
 });
