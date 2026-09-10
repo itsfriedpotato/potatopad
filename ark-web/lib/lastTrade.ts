@@ -448,6 +448,58 @@ export function v4TapeTrades(
   return out;
 }
 
+/// The smallest dollar leg the TAPE will print, in USDC's own base units.
+///
+/// 🔴 SIX DECIMALS, NOT EIGHTEEN. USDC on Arc is a 6dp token and every dollar
+/// leg in this file is that 6dp view - `decodePage` hands one back and
+/// `readSwapLegs` hands one back - so a dollar is 1_000_000 here and never 1e18.
+/// Retyping it as 1e18 does not error and does not empty the tape in any way a
+/// reader could see: it raises the floor to a trillion dollars and the strip
+/// simply goes quiet, which looks exactly like a pad nobody is trading. That
+/// slip has shipped in this repo before, which is why the number is a named
+/// constant with this paragraph attached rather than a literal at a call site.
+///
+/// ONE DOLLAR, BECAUSE THAT IS EXACTLY THE BAND THAT RENDERED AS "<$1".
+/// `formatCompactUsd` in lib/arc.ts prints the literal string "<$1" for
+/// 0 < n < 1 and "$1" at n === 1, so `>= TAPE_MIN_USDC6` is the precise
+/// complement of the range that produced the rows this drop exists to remove.
+/// Measured on the live board before the change: 2 of 19 rows on `/` were in
+/// that band, both of them sub-cent swaps wearing a full-size row.
+export const TAPE_MIN_USDC6 = 1_000_000n;
+
+/// Is this row worth a row? The tape's dust rule, as one predicate.
+///
+/// 🔴 IT MAY ONLY EVER BE APPLIED TO THE TAPE, and this file holds three places
+/// that look like they would take it and must not:
+///
+///   `newestTrades` / `newestV4Trades`  These build `byVenue`, which is what
+///     `byLastTrade` orders the board with and what `lastTradeLabel` prints. A
+///     dust drop there changes which token sorts first and turns a pool that
+///     traded into a pool reading "No trade in the last 2h". The tape would then
+///     be describing a different set of swaps from the board beside it.
+///
+///   `tapeTradesFrom` / `v4TapeTrades`  These are the per-venue builders, and
+///     `v4TapeTrades`' own docstring pins the invariant a drop here would break:
+///     its drops match `newestV4Trades` line for line so that a swap cannot be
+///     on the tape and absent from the board's recency reading. That invariant
+///     is worth more than what filtering earlier would buy.
+///
+///   `orderTape`  Pure sort plus the completeness floor, and both are exercised
+///     by tests that build rows with a nominal `usdc6`. The rule sits at its one
+///     call site instead, which is the same step of the same pipeline.
+///
+/// A ROW THIS DROPS STILL COSTS ITS SLOT IN THE PER-PAGE CACHE, and that is the
+/// one visible cost of putting the rule this late. `readLastTrades` keeps the
+/// newest `PER_PAGE_KEEP` rows per pool per page, and that slice runs on the
+/// unfiltered list, so a pool that took 40 sub-dollar swaps in one page can push
+/// a real trade out of the cache before this ever sees it. Filtering in the
+/// builders would fix it and is barred above for a reason that outweighs it: the
+/// failure here is a tape one row short, and the failure there is a tape and a
+/// board disagreeing about whether a pool traded at all.
+export function aboveTapeDust(t: {usdc6: bigint}): boolean {
+  return t.usdc6 >= TAPE_MIN_USDC6;
+}
+
 /// The newest `limit` trades across the whole pad, newest first.
 ///
 /// 🔴 `fromBlock` IS NOT A WINDOW, IT IS A COMPLETENESS FLOOR, and dropping it
@@ -466,6 +518,12 @@ export function v4TapeTrades(
 /// wrong. Newest first means DESCENDING, and an ascending sort does not error -
 /// it prints the oldest trade on the pad in the position a reader reads as "just
 /// now".
+///
+/// IT DOES NOT APPLY THE DUST RULE. The floor here is about COMPLETENESS - which
+/// blocks the walk can vouch for - and the size of a trade has nothing to do
+/// with that. `aboveTapeDust` is the size rule and it is applied at this
+/// function's one call site, one step above; keeping the two apart is what lets
+/// each say what it is for.
 export function orderTape(trades: TapeTrade[], fromBlock: number, limit: number): TapeTrade[] {
   return trades
     .filter((t) => t.block >= fromBlock)
@@ -577,8 +635,14 @@ export type LastTrades = {
   /// entry. A venue absent from the map had no trade inside the lookback; it is
   /// not a claim that the token has never traded.
   byVenue: Map<string, LastTrade>;
-  /// EVERY trade the walk saw inside the span it can vouch for, newest first,
-  /// capped at `RECENT_MAX`. Empty is a real answer: nothing traded.
+  /// Every trade the walk saw inside the span it can vouch for that moved at
+  /// least `TAPE_MIN_USDC6`, newest first, capped at `RECENT_MAX`.
+  ///
+  /// 🔴 EMPTY IS A REAL ANSWER AND IT IS NO LONGER "NOTHING TRADED". Since the
+  /// dust rule it is "nothing over a dollar traded", which is a weaker claim,
+  /// and the strip has to word it that way - a pad taking sub-cent swaps and
+  /// printing "no trades" would be saying something false about the pad. See
+  /// {Note} in components/TradeTape.tsx.
   ///
   /// It is the same logs `byVenue` is built from, kept instead of discarded. The
   /// two are different questions about one fetch - "when did each token last
@@ -686,7 +750,8 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
   // head read above is what makes even that carry a real `nowSec`.
   let pending = [...usdcIsToken0.keys(), ...poolIds.keys()];
 
-  /// Every tape row read on any page, unfiltered. `orderTape` applies the floor.
+  /// Every tape row read on any page, unfiltered. The completeness floor and the
+  /// dust rule are both applied where this is read, at the return below.
   const seen: TapeTrade[] = [];
   const venueCount = pending.length;
   /// 🔴 THE DEEPEST PAGE ON WHICH EVERY VENUE WAS ASKED, as an index, or -1 for
@@ -826,7 +891,13 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
 
   return {
     byVenue,
-    recent: orderTape(seen, recentFromBlock, RECENT_MAX),
+    // 🔴 THE DUST DROP HAPPENS HERE AND NOWHERE ELSE IN THIS FILE, one step
+    // before the sort. `seen` is read by this expression and by nothing else, so
+    // this is the whole of the tape and none of the board: `byVenue` above was
+    // built from `entry.buy`, which never passes through here, and its ordering
+    // and its "last traded" sentence are untouched by what the strip shows. See
+    // `aboveTapeDust` for the three neighbouring places that must not take it.
+    recent: orderTape(seen.filter(aboveTapeDust), recentFromBlock, RECENT_MAX),
     // The floor's distance from head at Arc's measured cadence. An estimate, and
     // floored by `formatSpan` so it under-claims rather than over-claims.
     //

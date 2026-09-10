@@ -4,6 +4,7 @@ import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
 import type {BoardEntry} from "@/lib/board";
 import {
   RECENT_MAX,
+  TAPE_MIN_USDC6,
   tradeAgeLabel,
   venueKey,
   type LastTrades,
@@ -47,6 +48,59 @@ import {TokenAvatar} from "@/components/TokenAvatar";
  * hashes and nothing else. It would also need `transactionHash` retained through
  * `decodePage`, which this change did not need and did not add.
  */
+
+/// THE SIZE FLOOR AS THE STRIP SAYS IT, built by the same formatter that draws
+/// the rows.
+///
+/// `formatCompactUsd` is what printed "<$1" over every sub-dollar swap, which is
+/// the row `TAPE_MIN_USDC6` now removes, so running the threshold back through
+/// it is what makes the sentence and the rule one claim rather than two that
+/// happen to agree today. Writing "$1" inline instead would be a second copy of
+/// the number, and the copy that does not move is the one a reader believes.
+const DUST_FLOOR_LABEL = formatCompactUsd(TAPE_MIN_USDC6);
+
+/// THE STRIP SCROLLS, THE BAR IS NOT PAINTED.
+///
+/// BOTH RULES ARE NEEDED, they are not alternatives. `scrollbar-width` is the
+/// standard property and it is recent - Firefox 64, Chrome 121, Safari 18.2 -
+/// and `::-webkit-scrollbar` is what covers every Blink and WebKit build older
+/// than that, which is most of the phones in the wild. Shipping either one alone
+/// leaves the bar drawn on a large share of readers and looks fixed on the
+/// machine it was written on.
+///
+/// WHY THE BAR IS THE WRONG THING HERE SPECIFICALLY. The band is a fixed 34px,
+/// pinned so the four states below cannot shift the page (see the height). A
+/// classic Windows scrollbar is about 15px of that, so it was taking close to
+/// half the strip and painting a grey track directly under a single line of
+/// text: at that size it does not read as a scroll affordance, it reads as a
+/// rule drawn across the bottom of the tape. Overlay scrollbars - macOS, iOS,
+/// Android - never drew it, which is why this only looked broken on some
+/// screens and not others.
+///
+/// 🔴 SCROLLING IS UNTOUCHED, and that is the whole difference between this and
+/// `overflow: hidden`. Wheel, trackpad, drag and keyboard all still work and
+/// nothing is clipped. The keyboard case is the one hiding a bar can break, and
+/// it does not break here because every row is a `<Link>`: Tab walks the rows in
+/// order and the browser scrolls each focused one into view, so the content past
+/// the fold is reachable without the bar. No `tabindex` is set in either
+/// direction. A `0` would add an unnamed stop in front of twenty named ones for
+/// no gain, and a `-1` is the move that would turn a hidden scrollbar into
+/// hidden content.
+///
+/// NO COLOUR IS NAMED, so there is no contrast pair to compute in either theme.
+/// This removes a painted element and puts nothing in its place; light and dark
+/// are identical here by construction rather than by measurement.
+const TAPE_SCROLL_CSS = `
+.ark-tape-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.ark-tape-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+`;
 
 /// One tape row's token, resolved from the board it was read against.
 ///
@@ -147,9 +201,11 @@ function Row({
 ///
 /// An empty strip is not one fact:
 ///
-///   nothing traded    we read the span and it holds no trades. The only one of
-///                     the three that supports an absence, and even then it is
-///                     about the SPAN, not about the pad's history.
+///   nothing traded    we read the span and it holds no trade this strip shows.
+///                     The only one of the three that supports an absence, and
+///                     even then it is about the SPAN, not about the pad's
+///                     history - and since the dust rule, not even about every
+///                     swap in that span. See the wording below.
 ///   unread            the walk failed. We have no reading at all, and saying
 ///                     "no trades" here would tell the reader something false
 ///                     about the pad instead of something true about us.
@@ -170,8 +226,18 @@ function Note({kind, span}: {kind: "empty" | "unread" | "nothing"; span?: string
   if (kind === "nothing") {
     return <p className="flex items-center px-3 text-[12px] text-muted">No launches read</p>;
   }
+  // 🔴 "OVER $1" IS LOAD-BEARING, NOT A DETAIL, and it is what stops the dust
+  // rule from collapsing this state into a claim it cannot support. The strip
+  // drops every swap under `TAPE_MIN_USDC6`, so `rows.length === 0` is now
+  // reachable on a pad that HAS traded, with every trade in the span sitting
+  // under a dollar. "No trades in the last 1h" would then be a false sentence
+  // about the pad rather than a true one about the strip. Naming the floor makes
+  // the sentence true in both cases: it still holds when there were literally no
+  // swaps, and it never overstates when there were only small ones.
   return (
-    <p className="flex items-center px-3 text-[12px] text-muted">No trades in the last {span}</p>
+    <p className="flex items-center px-3 text-[12px] text-muted">
+      No trades over {DUST_FLOOR_LABEL} in the last {span}
+    </p>
   );
 }
 
@@ -215,6 +281,16 @@ export function TradeTape({
        is no keyframe to reach for without touching a file this change does not
        own. The hover is a colour transition, not movement. */
     <section aria-label="Recent trades across the pad" className="border-y border-line bg-nav">
+      {/* HOISTED AND DEDUPED BY `href`, which is React 19's own rule for a style
+          tag and the same pattern components/TokenIndex.tsx uses for its tick
+          animation. It is here rather than in app/globals.css because the rule
+          has exactly one user and belongs beside it, and because the strip is
+          not the only thing on the page with `overflow-x-auto` - a global
+          `.no-scrollbar` would invite the next scroller to take it without the
+          keyboard argument above ever being read. */}
+      <style href="ark-tape-scroll" precedence="default">
+        {TAPE_SCROLL_CSS}
+      </style>
       {/* A FIXED HEIGHT, so the four states below do not shift the page under
           the reader. The strip is replaced every 20 seconds and the notes are a
           line of text where the rows are a line of text plus a 16px disc; left
@@ -238,8 +314,10 @@ export function TradeTape({
         </div>
 
         {/* The strip scrolls INSIDE its own box. The page body must never scroll
-            sideways, and a tape is as wide as the pad is busy. */}
-        <div className="flex min-w-0 flex-1 items-stretch overflow-x-auto">
+            sideways, and a tape is as wide as the pad is busy. `ark-tape-scroll`
+            hides the bar and keeps the scrolling; see {TAPE_SCROLL_CSS} for why
+            the bar is wrong at 34px and why no `tabindex` goes with it. */}
+        <div className="ark-tape-scroll flex min-w-0 flex-1 items-stretch overflow-x-auto">
           {entries.length === 0 ? (
             <Note kind="nothing" />
           ) : trades === null ? (
