@@ -12,7 +12,23 @@ export const metadata: Metadata = {
 ///
 /// 🔴 THIS PAGE DESCRIBES THE HOOKED LINE, Portal
 /// 0xa36c443A797771Df82533B8B4A86F0AFfd970862, which is where every new launch
-/// goes. Three older Portals are still live and still serving the tokens they
+/// goes.
+///
+/// 🔴 THE "Fixed at launch" SECTION IS WRITTEN FOR PORTAL #5 AND MUST SHIP WITH
+/// IT, NOT BEFORE. Portal #5 is the first on this line to have an admin: a
+/// 2-of-3 Safe that can change `hookStore`, `splitterImpl` and `lockerImpl`
+/// behind a four hour timelock, for FUTURE launches only. Every Portal live
+/// today, this one included, has no admin, so publishing that section while
+/// 0xa36c443A is still the current Portal would describe a role that does not
+/// exist yet. It goes live in the same push that repoints
+/// NEXT_PUBLIC_ARGUS_PORTALS at Portal #5.
+///
+/// The claims in it were read off the contract rather than a design doc: five
+/// `onlyAdmin` functions (queuePointer, queueHookCode, cancelPointer,
+/// executePointer, raiseTimelockDelay) and nothing else; `treasury`,
+/// `treasuryBps`, `devBuyMaxBps` and `admin` all `immutable` with no setters;
+/// the three pointers read only inside `launch()`, so a launched token holds
+/// deployed addresses that a later change cannot follow. Three older Portals are still live and still serving the tokens they
 /// launched, and they are DIFFERENT PRODUCTS rather than older builds of this
 /// one: they carry a transfer tax, a creator who can lower it, and a three-way
 /// split. A reader who arrived from one of those tokens' pages would otherwise
@@ -493,11 +509,40 @@ export default function DocsPage() {
             <p>
               There is no pause switch, so trading cannot be halted. There is no blacklist, so
               no wallet can be frozen or singled out. There is no mint function, so the supply
-              you see is the supply. The contracts are not upgradeable, so there is no proxy
-              standing by to swap the rules out later. The Portal itself has no owner, which is
-              also why nothing already launched can ever be patched: a fix ships as a new
-              Portal, and the tokens already out there keep exactly what they have.
+              you see is the supply. Your token is not upgradeable and nothing stands behind it
+              waiting to swap the rules out: the tax rates, the hook, the splitter and the fee
+              locker it launched with are the ones it keeps for as long as it exists.
             </p>
+            <p>
+              The Portal that launches new tokens does have an admin, and it is worth being
+              exact about it, because it is the only privileged role anywhere on this line. It
+              is a Safe that needs two of its three owners to agree. It can change three things,
+              and all three are about tokens that have not launched yet: the hook code future
+              launches are built from, and the two implementations they clone for the splitter
+              and the fee locker.
+            </p>
+            <p>
+              It cannot reach your token. Those three settings are read once, inside the launch
+              transaction, and what your token keeps afterwards are deployed contracts at fixed
+              addresses. A change made next month reaches next month&rsquo;s launches and cannot
+              follow yours. There is also no function anywhere to change a tax, halt trading,
+              freeze a wallet, mint, move a balance, or hand the admin role to somebody else,
+              and the treasury address, the fee split and the dev-buy ceiling are set once when
+              the Portal is deployed with no way to change them at all.
+            </p>
+            <p>
+              A change is announced on chain the moment it is queued, and it cannot be executed
+              for at least four hours after that. Anybody can watch for it. That delay can be
+              raised later, up to thirty days, and there is no function that lowers it, so four
+              hours is the least notice you will ever get and it can only ever get longer.
+            </p>
+            <Older>
+              The four Portals before this one have no admin at all. On those, nothing could be
+              changed for anyone, which sounds stronger and in practice meant a fix could only
+              ship as an entirely new Portal while everyone already launched stayed on the old
+              code. That is the trade being made here, and it is made only for launches that
+              have not happened yet.
+            </Older>
             <p>
               This is unaudited software holding real money. It has been reviewed hard,
               including adversarially, and it is still unaudited. Nothing on this page is a
