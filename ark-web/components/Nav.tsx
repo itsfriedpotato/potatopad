@@ -168,12 +168,51 @@ function WalletControl() {
 
   // Both "not read yet" and "the read failed" have no number to format, and they
   // are deliberately not the same glyph: one is a process, the other a failure.
-  /// The face and the name the profile page shows, derived from the address so
-  /// the chip needs no read and cannot disagree with the page it links to.
-  /// Both tolerate a null address and answer with a fallback rather than
-  /// throwing, so this sits above the connected/disconnected branch below
-  /// without a second guard.
-  const handle = account ? deriveUsername(account) : "";
+  /// 🔴 THE CHIP SHOWED A NAME NOBODY CHOSE, AND "cannot disagree with the page
+  /// it links to" WAS THE BUG RATHER THAN THE GUARANTEE.
+  ///
+  /// This was `deriveUsername(account)` alone, with a note saying the chip
+  /// "needs no read and cannot disagree with the page it links to". Both halves
+  /// were wrong once profiles became editable. `deriveUsername` is a
+  /// deterministic function OF THE ADDRESS, so it answers the same thing
+  /// forever: a user who set a username saw their old derived name in the nav
+  /// and their new one on their profile, which is precisely the disagreement
+  /// the note claimed was impossible. Reported as "updated username but the
+  /// navbar still doesn't update? even after refresh" - and a refresh could
+  /// never have helped, because nothing was being read.
+  ///
+  /// The derived name stays as the FALLBACK, which is what it is good at: a
+  /// wallet with no profile still gets a stable, pronounceable name rather than
+  /// a truncated hex address.
+  ///
+  /// `cache: "no-store"`, because the whole failure being fixed is a stale name.
+  /// A 404 is the ordinary case for an address that has never saved a profile,
+  /// so it falls back silently rather than logging.
+  const derived = account ? deriveUsername(account) : "";
+  const [saved, setSaved] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!account) {
+      setSaved(null);
+      return;
+    }
+    let live = true;
+    fetch(`/api/profile?address=${account}`, {cache: "no-store"})
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (live) setSaved(typeof j?.username === "string" && j.username ? j.username : null);
+      })
+      .catch(() => {
+        // A profile read that fails is a nav that shows the derived name, which
+        // is what it showed before this existed. Never a reason to blank it.
+        if (live) setSaved(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [account]);
+
+  const handle = saved ?? derived;
   const face = avatarSrc(account);
 
   const money =
