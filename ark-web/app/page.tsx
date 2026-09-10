@@ -1027,14 +1027,31 @@ export default async function BoardPage() {
             aria-hidden="true"
             className="absolute inset-0 -z-10 bg-[image:var(--hero-art)] bg-cover bg-center bg-no-repeat"
           />
-          {/* THE SCRIM, AND IT IS WHAT KEEPS THE HEADLINE LEGIBLE OVER ART.
+          {/* 🔴 EVERY OPACITY HERE IS A MULTIPLE OF FIVE, AND THAT IS A HARD
+              CONSTRAINT RATHER THAN A STYLE. This shipped as `via-page/78` and
+              `sm:via-page/72`, and Tailwind DID NOT GENERATE EITHER CLASS: its
+              opacity scale is 0-100 in fives, `page` is a custom colour, and an
+              off-scale value produces no rule at all.
+
+              IT DOES NOT FAIL LOUDLY, IT FAILS AS A DIFFERENT GRADIENT. The
+              `from-*` rule sets `--tw-gradient-stops` to the TWO-stop form, and
+              with no `via-*` rule to overwrite it the middle stop simply never
+              exists - so this painted a straight two-stop ramp, lightest exactly
+              where the stats strip sits. Verified in the DEPLOYED stylesheet:
+              `.from-page\/95`, `.to-page\/45` and `.via-45\%` are all present
+              and `.via-page\/78` is absent.
+
+              A dev server renders it correctly, so this is invisible without
+              building - which is how it reached production.
+
+              THE SCRIM, AND IT IS WHAT KEEPS THE HEADLINE LEGIBLE OVER ART.
               Vertical on narrow screens, where the headline sits over the middle
               of the plate, and horizontal from `sm` up, where it sits left and
               the crown card sits right over the flatter end. */}
           <div
             aria-hidden="true"
-            className="absolute inset-0 -z-10 bg-gradient-to-t from-page/95 via-page/78 via-45% to-page/45
-              sm:bg-gradient-to-r sm:from-page/95 sm:via-page/72 sm:via-50% sm:to-page/30"
+            className="absolute inset-0 -z-10 bg-gradient-to-t from-page/95 via-page/80 via-45% to-page/45
+              sm:bg-gradient-to-r sm:from-page/95 sm:via-page/70 sm:via-50% sm:to-page/30"
           />
           {/* Monochrome grain, so the plate reads as canvas rather than screen. */}
           <div
