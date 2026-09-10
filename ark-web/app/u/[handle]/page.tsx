@@ -6,11 +6,11 @@ import {deriveUsername, firstFreeUsername, normalizeUsername} from "@/lib/profil
 import {suggestionCandidates, visibleTo, type ProfileRow} from "@/lib/profile/edit";
 import {profileStore} from "@/lib/profile/store";
 import {launchesBy, readAllLaunches, resolveLogo} from "@/lib/board";
+import {FeeClaimCard} from "@/components/FeeClaimCard";
 import {balancesOf} from "@/lib/portfolio/balances";
 import {foldPortfolio, sweepableTokens} from "@/lib/portfolio/holdings";
 import {foldCashSeries} from "@/lib/portfolio/fills";
 import {cashChartView, type CashChartView} from "@/lib/portfolio/cashChart";
-import {CashChart} from "@/components/CashChart";
 import {foldBasis, foldPnl, type Pnl} from "@/lib/portfolio/basis";
 import {basisFillsFrom, fillStore, keeperHealth, type KeeperHealth} from "@/lib/portfolio/fills";
 import {publicClient} from "@/lib/swap";
@@ -564,6 +564,28 @@ export default async function ProfilePage({
                   )}
                 </Stat>
               </Link>
+
+              {/* 🔴 THE CLAIM CARD, AND `creatorPaid` IS DELIBERATELY NOT PASSED.
+                  That prop is the launch's LIFETIME creator income, and its own
+                  docstring says what it costs: "an eighteen-page eth_getLogs walk
+                  today and one page more every twelve hours". One walk per
+                  launch, on every profile view, for a figure that is history
+                  rather than the thing somebody came here to do. On a creator
+                  with twenty launches that is twenty walks to render a list.
+
+                  Omitted, so this costs the server NOTHING. The card defaults it
+                  to null and still does its real job: it reads `claimableQuote6`
+                  from the chain in the visitor's own browser and offers the
+                  claim. The lifetime figure stays on the token page, where one
+                  walk serves one token and the reader asked for that token.
+
+                  🔴 IT IS OUTSIDE THE <Link>, NOT INSIDE IT. A button nested in
+                  an anchor is a click the browser resolves in the anchor's
+                  favour: pressing Claim would navigate to the token page instead
+                  of claiming, and it would do it silently. */}
+              <div className="border-t border-line/60 px-5 pb-4 sm:px-6 [&>section]:rounded-none [&>section]:border-0 [&>section]:bg-transparent">
+                <FeeClaimCard token={e.address as `0x${string}`} symbol={e.symbol} />
+              </div>
             </li>
           ))}
         </ul>
@@ -776,18 +798,19 @@ export default async function ProfilePage({
             </p>
           ) : null}
 
-          {/* 🔴 CASH OVER TIME, AND IT IS NOT THE FIGURE ABOVE IT. The total is
-              cash PLUS tokens valued at today's prices; this line is cash only,
-              because that is the one number the snapshot pass records. Drawing a
-              whole-portfolio history would need each token's price at each past
-              block, which is a different table that does not exist. The chart
-              titles itself "Cash history" for that reason: anyone subtracting it
-              from the total above should find the token holdings, and be right.
+          {/* 🔴 THE CASH HISTORY CHART IS GONE, ON REQUEST, and it is worth
+              saying what it was so nobody rebuilds it by accident. It drew CASH
+              ONLY - not the portfolio - because the daily snapshot pass records
+              one number per wallet per day and nothing else. A whole-portfolio
+              history would need every token's price at every past block, which
+              is a table that does not exist.
 
-              It renders NOTHING at all until the snapshot keeper is scheduled.
-              See `cashChartView`, which refuses on the snapshot pass's own
-              heartbeat rather than on `keeperHealth`. */}
-          {view.showPositions ? <CashChart view={cashView} /> : null}
+              What it actually showed on a young pad was "One reading so far:
+              $174.81 on 2026-09-10", which is a chart announcing it has one
+              point. That is honest and it is not worth a section. The snapshot
+              pass still runs and still records, so the data is accumulating; if
+              this comes back it should come back when there is a line to draw.
+              `cashChartView` and components/CashChart.tsx are both still here. */}
         </div>
       </section>
 

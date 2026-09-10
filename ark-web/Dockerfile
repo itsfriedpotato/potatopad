@@ -72,5 +72,11 @@ COPY --from=build /app/tsconfig.json ./tsconfig.json
 
 # Railway injects PORT. The fallback matches the dev server so a local
 # `docker run` with no PORT lands where the rest of the tooling expects.
+COPY --from=build /app/tools/container-entrypoint.sh /app/container-entrypoint.sh
+RUN chmod +x /app/container-entrypoint.sh
+
 EXPOSE 3100
-CMD ["sh", "-c", "npx next start -p ${PORT:-3100} -H 0.0.0.0"]
+# The entrypoint reads SERVICE_ROLE and becomes either the website or the PnL
+# keeper. See tools/container-entrypoint.sh for why that is a variable rather
+# than a second railway config file.
+CMD ["/app/container-entrypoint.sh"]
