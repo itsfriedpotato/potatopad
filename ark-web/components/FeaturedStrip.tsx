@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import {formatCompactUsd} from "@/lib/arc";
 import {TokenAvatar} from "@/components/TokenAvatar";
 import type {BoardEntry} from "@/lib/board";
 
@@ -49,7 +50,7 @@ import type {BoardEntry} from "@/lib/board";
 /// somebody to have called the older Portal directly to exist at all. The newest
 /// rows - the only ones this strip prints - are right regardless, because every
 /// new launch goes to ARGUS_PORTALS[0].
-const FEATURED = 4;
+const FEATURED = 5;
 
 /// 🔴 THE FLOOR SURVIVES THE RULE CHANGE, AND ITS JUSTIFICATION DOES NOT.
 /// The number is deliberately unchanged at eight. The ARGUMENT for it is
@@ -77,9 +78,44 @@ const MIN_LAUNCHES = 8;
 /// does not grow a second opinion about what "featured" means. It does not sort:
 /// see the header for why `entries` is already in launch order and why re-sorting
 /// it here would be inventing an ordering the board deliberately refuses to claim.
+/// The biggest launches by market cap, largest first.
+///
+/// 🔴 THIS WAS "NEWEST" AND THE OWNER CHANGED IT, SO THE ARGUMENT AGAINST IT IS
+/// RECORDED RATHER THAN DELETED. The first version of this strip picked the four
+/// newest launches specifically because market cap was the rule the OLD strip
+/// used, and that rule made the strip duplicate two of its own neighbours: King
+/// of the Hill is largest-by-market-cap, so under a cap rule this section's first
+/// card is the crown's token by construction, in the same screenful. That is a
+/// real cost and it is still real.
+///
+/// It is overridden anyway, because "featured" means the ones worth looking at
+/// and the owner said so plainly: "why just launched?". A section nobody reads
+/// the way it was meant is not saved by being defensible.
+///
+/// WHAT THE OVERLAP ACTUALLY COSTS, MEASURED RATHER THAN FEARED: exactly one
+/// card. The crown shows rank 1; this shows ranks 1 through 5, so four of the
+/// five are things the crown cannot tell you. The board below is sorted by LAST
+/// TRADE, not by cap, so this strip is not a restatement of the first board row
+/// either - a $669K token that has not traded in an hour sits well down that
+/// board and first here.
+///
+/// SORTED HERE RATHER THAN RELIED ON FROM `lib/board.ts`, which walks each
+/// Portal's `allTokens` downward and therefore hands over launch order. A `sort`
+/// on a copy, never in place: `entries` is the same array the board renders and
+/// sorting it here would silently reorder the board.
 export function pickFeatured(entries: BoardEntry[]): BoardEntry[] {
   if (entries.length < MIN_LAUNCHES) return [];
-  return entries.slice(0, FEATURED);
+  return [...entries]
+    .sort((a, b) => {
+      // Market cap is a 6dp bigint in a string. Compared as BigInt, never as
+      // Number: a $1M cap is 1e12 in these units, which is inside Number's safe
+      // range today and stops being so at a $9.007M cap - a figure this pad is
+      // one good launch away from.
+      const av = BigInt(a.marketCapUsdc6 ?? 0);
+      const bv = BigInt(b.marketCapUsdc6 ?? 0);
+      return av === bv ? 0 : av > bv ? -1 : 1;
+    })
+    .slice(0, FEATURED);
 }
 
 /// A labelled, bounded section: title, count, one line of rule, then the cards.
@@ -142,13 +178,13 @@ export function FeaturedStrip({
           costs 15px and buys the sentence that keeps this section honest. */}
       <div className="flex items-baseline gap-2">
         <h2 id="featured-heading" className="font-display text-[15px] leading-none text-bone">
-          Just launched
+          Top by market cap
         </h2>
         {/* 🔴 "4 OF 25" AND NOT "25", BECAUSE A BARE COUNT BESIDE THIS TITLE
             STATES SOMETHING FALSE. pons.fun's pill is the size of the CATEGORY -
             "Graduated / 869" is genuinely 869 graduated tokens - and that works
             because the title names a set the number can be the size of. This
-            title names a WINDOW. "Just launched 25" reads as twenty-five things
+            title names a WINDOW. "Top by market cap 25" reads as twenty-five things
             having just launched, which is not true of a pad whose oldest launch
             is months old, and the fact that a source comment called the number a
             denominator does nothing for the reader looking at it.
@@ -183,7 +219,7 @@ export function FeaturedStrip({
           exactly the viewport with the least room to give. Measured at 11px
           against the 264px inner width the panel has at 320. */}
       <p className="mt-1.5 text-[11px] leading-snug text-muted">
-        Newest first. The board sorts by last trade.
+        Largest first. The board below sorts by last trade, not by size.
       </p>
 
       {/* 🔴 TWO ACROSS UNTIL `lg`, AND THE BREAKPOINT IS 1024 RATHER THAN 640
@@ -310,8 +346,33 @@ export function FeaturedStrip({
                     rather than a second line, because a second line on one card
                     makes that card taller than the three beside it and the row
                     stops ending level. */}
-                <span className="mt-1 block truncate text-[11px] leading-none text-muted">
-                  {t.name || t.symbol}
+                {/* 🔴 THE MARKET CAP, BECAUSE IT IS THE FIGURE THE ORDER IS
+                    MADE OF. This line was the token NAME while the section was
+                    ordered by recency, and the long note above explains why it
+                    could not be the launch age instead. The section is now
+                    ordered by market cap, which changes the answer: a section
+                    headed "Top by market cap" that prints no cap is a ranking
+                    with its own evidence withheld, and a reader has to take the
+                    order on faith. That is the same mistake the age line avoided,
+                    pointing the other way.
+
+                    THE WIDTH OBJECTION ABOVE DOES NOT APPLY TO THIS FIGURE AND
+                    THE DIFFERENCE IS MEASURED. That paragraph is about a PRICE:
+                    this pad's opening price is the twelve characters
+                    "$0.000002500" and a token 10x below it is thirteen, against a
+                    ladder measured safe to 13 and not 14. A compact cap is not
+                    that. Measured through `formatCompactUsd` on real values from
+                    this board: "$669.0K" and "$378.9K" are 7 characters, "$15.1K"
+                    is 6, "$2.5K" and "$1.2M" are 5. Seven characters at 11px is
+                    about 45px in an 85px column. The price stays off this card;
+                    the cap goes on it.
+
+                    `truncate` is kept even though the string cannot realistically
+                    overflow, for the reason the note above gives: a second line on
+                    one card makes that card taller than the four beside it and
+                    the row stops ending level. */}
+                <span className="mt-1 block truncate font-mono text-[11px] leading-none tabular-nums text-muted">
+                  {formatCompactUsd(BigInt(t.marketCapUsdc6))}
                 </span>
               </span>
             </Link>
