@@ -161,6 +161,57 @@ export type VisibilityValues = {
 /// subject authorised. That is not a hole, because the server mints the cookie
 /// either way and could have minted a longer one regardless, but it is the sort
 /// of thing that gets discovered during an incident rather than read here.
+///
+/// DEFERRED ON PURPOSE, AND HERE IS THE DESIGN SO THE NEXT READER STARTS FROM A
+/// DECISION RATHER THAN A QUESTION. What closing it buys is CONSENT AND
+/// VISIBILITY and not a boundary: the user would see the duration before signing,
+/// and a TTL increase would need fresh signatures instead of applying silently to
+/// sessions already open. It does not constrain a compromised server, for the
+/// reason the paragraph above gives. Priced at about an hour and judged not to
+/// clear the bar while contracts that custody real money are mid deploy prep.
+///
+/// THE TRIGGER TO DO IT: anybody proposing to raise `SESSION_TTL_MS`. That is
+/// the moment the reason is in front of you.
+///
+/// THE SHAPE, when it is picked up:
+///
+///   1. Add `expiresAt` here and fold it into the `session` subject in
+///      `subjectFor` below, via `hashFields` like every other bound value.
+///   2. Have the session route clamp the minted cookie's `exp` TO THE SIGNED
+///      VALUE rather than computing it from `SESSION_TTL_MS` a second time. Two
+///      expiries derived independently can disagree, and the signature would
+///      then fail to cover the one that actually governs the cookie.
+///   3. Have `GET /api/profile/nonce` return the exact `expiresAt` the server
+///      intends to honour, and have the client sign THAT. It removes client
+///      clock skew instead of clamping around it.
+///
+/// 🔴 IT CANNOT LAND ALONE, AND HALF OF IT IS AN OUTAGE. lib/profile/useSession.ts
+/// lines 77 to 84 build the client half of this message. A subject the client
+/// does not sign means the two ends stop agreeing, so shipping the server half
+/// by itself does not degrade anything, it breaks EVERY session sign-in for
+/// EVERYBODY. The two files have different owners and must land together. That
+/// risk, and not the signature count, is why this was deferred.
+///
+/// 🔴 THE OTHER TRAP. `buildMessage` is SHARED, so adding an `Expires At:` LINE
+/// to it changes the bytes for `profile` and `visibility` too, and every
+/// signature in flight over those stops verifying. Binding the value in the
+/// session SUBJECT only, as step 1 does, avoids that entirely. Prefer the
+/// subject.
+///
+/// AND NOT EIP-4361, WHICH WAS CONSIDERED AND COSTED. SIWE carries a structured
+/// `Expiration Time` and renders as a recognised sign-in card on MetaMask and
+/// Rainbow, but it needs the domain to be origin-derived and allowlisted, which
+/// inverts the rule written at `AUTH_DOMAIN` above. It also buys nothing on
+/// Rabby, where an unresolved bug (RabbyHub/Rabby #2109, #2969) shows "Unknown
+/// Signature Type" for compliant SIWE too. Rabby fails to CLASSIFY a signature,
+/// not to DISPLAY one: it prints this message verbatim, line by line. So a value
+/// in our own format reaches that user as text, where SIWE's structured field
+/// would reach a parser that does not run.
+///
+/// Costs no live session either way. A cookie is an HMAC over `{address, exp}`
+/// and carries no memory of the message that opened it, so changing this subject
+/// signs nobody out; the blast radius is sign-ins caught inside the ten minute
+/// nonce window, which retry once.
 export type SessionValues = {
   address: string;
 };

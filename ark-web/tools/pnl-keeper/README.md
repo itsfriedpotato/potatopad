@@ -34,6 +34,8 @@ npx tsx tools/pnl-keeper/index.ts --token 0xABC --windows 2 --dry-run --verbose
 | `--dry-run` | decode and print, write nothing |
 | `--loop <seconds>` | run forever, sleeping between passes |
 | `--verbose` | print every window |
+| `--no-snapshots` | skip the daily cash sample. A day skipped is a day lost forever |
+| `--snapshots-only` | sample cash and walk no logs |
 
 | environment | |
 | --- | --- |
@@ -127,6 +129,56 @@ forever.
 The checkpoint is a contiguous claim - every block up to it has been read - so
 carrying on past a failure would advance it over blocks nobody looked at.
 
+## The daily cash snapshot
+
+Every run also samples each known wallet's USDC once per UTC day into
+`argus_wallet_cash_daily`. It is on by default, and that default is a correctness
+choice rather than a convenience.
+
+**This is the only irreversible thing the keeper does.** Every other series here
+comes out of swap logs that are still on chain, so a walk reconstructs it whenever
+somebody asks. This one cannot: on Arc the gas token IS USDC, so a wallet's cash
+moves by transfers and by gas as well as by trading, the fills index only ever sees
+the USDC leg of a swap, and `eth_getBalance` answers for the current block. A day
+nobody sampled is gone. That is why the sample runs even when the log walk errored,
+and why `--no-snapshots` carries a warning.
+
+**It is a sample, not a close.** The keeper reads whenever it runs, so `block` and
+`ts_sec` are stored and a reader can see an 03:00 sample beside a 23:00 one. Nothing
+should label it a daily close.
+
+**A failed read writes no row.** Never a zero. Absent means nobody looked; zero
+means they held nothing. `foldCashSeries` returns those days in `gaps` so a chart
+breaks the line rather than drawing a cliff to the floor, and the heartbeat carries
+`snapshot_failures` so an operator can tell a quiet day from a failing endpoint.
+
+🔴 **The wallet set is the bound, and a chart must say so.** The pass samples the
+wallets the FILLS index has seen. Two consequences, both artefacts of this indexer
+rather than facts about anybody's money:
+
+- A wallet that has never swapped has **no history at all**, however long it has
+  held. `foldCashSeries` returns `state: "never-observed"` for it, which is not the
+  same as an empty chart: an empty axis says the wallet has always held nothing.
+- Every wallet's history starts the day it first **appeared**, not the day it first
+  held anything. `observedFrom` is carried out of the fold as its own field for
+  exactly this reason, because a chart deriving its axis from the rows silently
+  states that the wallet was empty before the first sample.
+
+That is the same rule as a gap, one level up, and it is the easier of the two to
+get wrong because there is no null to trip over, only an axis that starts where the
+data does.
+
+**Cost.** One `eth_getBalance` per wallet, batched 25 at a time, and wallets already
+sampled today are skipped, so a `--loop` pass is free after the first of the day.
+Measured 2026-09-10: 136 wallets in 8 requests, under 3 seconds. The 566 wallets of
+a full $ARCASH backfill would be about 25.
+
+**Verified 2026-09-10.** 136 wallets sampled, 0 failures. A second pass the same day
+reported `sampled=0 already=136`. The scale checked against the chain directly:
+`eth_getBalance` returned `3189041168887335843911` native 18dp and the stored row
+reads `3189041168` in 6dp, which is the `toUsdc6` 1e12 exactly. A wallet the index
+has never seen folded to `never-observed`, not to an empty series.
+
 ## What it does not index, and how that stays visible
 
 **Transfers.** Only swaps are indexed. A wallet that received tokens by airdrop, by
@@ -176,6 +228,13 @@ into three states and a page must print one of them rather than implying live da
 
 `lastRunFinishedAt` is set even when some tokens errored, and the error count sits
 beside it. A run that walked nine of ten launches did run.
+
+`keeperHealth` answers about the FILLS only. The cash series has its own half of the
+heartbeat - `last_snapshot_day`, `snapshot_wallets`, `snapshot_failures` - because
+the two passes fail independently: a keeper walking logs happily while every balance
+read is refused leaves a fresh run timestamp sitting over a cash series that stopped
+days ago. A cash chart must consult `last_snapshot_day` itself, and must not be
+drawn at all when it is null.
 
 ## Verified
 

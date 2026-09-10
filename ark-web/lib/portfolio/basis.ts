@@ -349,6 +349,39 @@ export type Pnl = {
   excludesCash: true;
 };
 
+/* ------------------------------------------------------------------------- *
+ * 🔴 THERE IS DELIBERATELY NO PERIOD PnL ON THE TYPE ABOVE, AND THIS IS WHERE
+ * SOMEBODY WILL TRY TO ADD ONE.
+ *
+ * The reference design the profile page is built from carries a headline like
+ * "-$27.40 - -9.9% PNL - 1D", so a `periodUsdc6` and `changePct` pair beside
+ * `unrealisedUsdc6` looks like the one obviously missing field. It was
+ * considered with the owner on 2026-09-09 and REFUSED, and the reason is not
+ * that the inputs are expensive to fetch.
+ *
+ * IT LOSES THE GUARD THAT MAKES THE TOTAL SAFE. Every honest number on this type
+ * rests on one check: the fills must reproduce the live balance, `driftQty === 0`
+ * - see {Position.driftQty}. When they do not, the position refuses to produce
+ * an unrealised figure and the page says which positions it lost. That check is
+ * WHOLE-HISTORY. It can say a movement was missed. It cannot say WHEN.
+ *
+ * A window figure needs exactly the fact the check cannot supply. Value at the
+ * start of the window against value now is a GAIN only if nothing entered or
+ * left the wallet in between, and a deposit inside the window is
+ * indistinguishable from a rise. Somebody who tops up reads as up 9.9% on money
+ * they just put in. There is no partial version to degrade into either: it is
+ * ONE number, either right or silently wrong, with no honest null to return.
+ * Every other figure on this type has a visible failure mode. This one has none,
+ * which is what makes it worse than absent.
+ *
+ * WHAT WOULD ACTUALLY FIX IT is a per-wallet FLOW record - deposits and
+ * withdrawals per period - not a longer price series and not a balance snapshot.
+ * `CashSnapshot` in lib/portfolio/fills.ts is a SAMPLE of the balance and says
+ * nothing about what moved it, so pointing a period figure at that table
+ * produces precisely the wrong number described above, with a chart underneath
+ * it making it look researched. Bring the flows first, or leave this out.
+ * ------------------------------------------------------------------------- */
+
 /// Fold a portfolio and a set of bases into a PnL.
 ///
 /// `bases` is keyed by LOWERCASED token address, matching `BalanceSweep.answered`

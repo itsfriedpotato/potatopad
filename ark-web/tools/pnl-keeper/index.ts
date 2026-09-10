@@ -34,7 +34,7 @@
  */
 import type {Address, Hex} from "viem";
 
-import {ARGUS_PORTALS, PORTAL_DEPLOY_BLOCKS} from "@/lib/arc";
+import {ARGUS_PORTALS, PORTAL_DEPLOY_BLOCKS, toUsdc6} from "@/lib/arc";
 import {readBoardWith, type BoardEntry} from "@/lib/board";
 import {rpcUrl} from "@/lib/rpc";
 import {publicClient} from "@/lib/swap";
@@ -53,6 +53,8 @@ import {
   fillStore,
   fillStoreFor,
   chooseFillDriver,
+  utcDay,
+  type CashSnapshot,
   type Fill,
   type FillSource,
   type FillStore,
@@ -101,6 +103,8 @@ type Args = {
   reset: boolean;
   loopSeconds: number | null;
   verbose: boolean;
+  snapshots: boolean;
+  snapshotsOnly: boolean;
 };
 
 function parseArgs(argv: readonly string[]): Args {
@@ -114,6 +118,12 @@ function parseArgs(argv: readonly string[]): Args {
     reset: false,
     loopSeconds: null,
     verbose: false,
+    // ON BY DEFAULT, and that is the one default in this file that is a
+    // correctness choice rather than a convenience. A day nobody sampled can
+    // never be recovered, so an operator who forgets a flag must lose requests
+    // rather than lose a day of everybody's history.
+    snapshots: true,
+    snapshotsOnly: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
@@ -127,6 +137,8 @@ function parseArgs(argv: readonly string[]): Args {
     else if (k === "--dry-run") a.dryRun = true;
     else if (k === "--reset") a.reset = true;
     else if (k === "--verbose") a.verbose = true;
+    else if (k === "--no-snapshots") a.snapshots = false;
+    else if (k === "--snapshots-only") a.snapshotsOnly = true;
     else if (k === "--help" || k === "-h") {
       console.log(USAGE);
       process.exit(0);
@@ -149,6 +161,9 @@ pnl-keeper - walks Argus launch swap logs and writes wallet fills.
   --dry-run              Decode and print. Write nothing.
   --loop <seconds>       Run forever, sleeping between passes.
   --verbose              Print every window.
+  --no-snapshots         Skip the daily cash sample. A day skipped is a day lost
+                         forever: eth_getBalance answers only for now.
+  --snapshots-only       Sample cash and walk no logs.
 
 Environment:
   ARC_RPC_URL                 The endpoint. Defaults to https://rpc.arc-scan.org.
@@ -598,6 +613,112 @@ async function walkToken(
   return res;
 }
 
+/* ------------------------------ cash snapshots ---------------------------- */
+
+/// Balances asked for in one JSON-RPC batch. Same 25 as the transaction
+/// lookups, and the same reason: 50 is the cap our own /api/rpc proxy enforces
+/// and this leaves room, so one refusal costs a chunk rather than the pass.
+const BALANCE_BATCH = 25;
+
+type SnapshotResult = {
+  day: string;
+  wallets: number;
+  sampled: number;
+  skipped: number;
+  failures: number;
+};
+
+/// Sample every known wallet's USDC once for today.
+///
+/// 🔴 `eth_getBalance`, NOT `balanceOf` ON THE 6dp VIEW, and it is not a style
+/// preference. On Arc the gas token IS USDC: the native 18dp balance and the
+/// ERC-20 view at 0x3600 are ONE balance exactly 1e12 apart. `balanceOf` is an
+/// `eth_call`, which Arc meters SEPARATELY and has been seen refusing outright
+/// while every other method answered (measured 2026-09-02; lib/portfolio/
+/// balances.ts reads the same figure the same way). `eth_getBalance` is not on
+/// that budget and returns the same number. `toUsdc6` owns the 1e12.
+///
+/// 🔴 A FAILED READ WRITES NO ROW. Never a zero. Absent is "we did not look",
+/// zero is "they held nothing", and a chart that drops to the floor because an
+/// endpoint hiccuped is worse than one with a visible break. The failures are
+/// counted onto the heartbeat so the difference is legible to an operator too.
+///
+/// SKIPS WALLETS ALREADY SAMPLED TODAY, which is what makes a `--loop` pass free
+/// after the first of the day. Re-reading a few thousand balances every five
+/// minutes is how an endpoint starts answering 429 to everything, the log walk
+/// included.
+async function snapshotCash(store: FillStore, args: Args, nowMs: number): Promise<SnapshotResult> {
+  const day = utcDay(nowMs);
+  const res: SnapshotResult = {day, wallets: 0, sampled: 0, skipped: 0, failures: 0};
+
+  const wallets = await store.knownWallets();
+  res.wallets = wallets.length;
+  if (wallets.length === 0) return res;
+
+  const already = args.reset ? new Set<string>() : await store.snapshottedOn(day);
+  const todo = wallets.filter((w) => !already.has(w));
+  res.skipped = wallets.length - todo.length;
+  if (todo.length === 0) return res;
+
+  // ONE BLOCK FOR THE WHOLE PASS, read once and stored on every row. The pass
+  // takes minutes over a few thousand wallets, so the balances are not all from
+  // one block in truth - but recording the block each read happened at would
+  // need a second call per wallet to learn it. This is the block the pass
+  // STARTED at, which is what the field means and is close enough to audit a
+  // row against; anything wanting exactness wants an archive node and a
+  // different design.
+  const block = Number(await rpc<string>("eth_blockNumber", [], args.delayMs));
+  const tsSec = Math.floor(nowMs / 1_000);
+  const rows: CashSnapshot[] = [];
+
+  const take = (address: string, raw: unknown) => {
+    // A non-hex answer is a failed read, not a zero balance. `BigInt` on a
+    // malformed string throws, so it is guarded rather than caught downstream
+    // where it would be indistinguishable from an empty wallet.
+    if (typeof raw !== "string" || !/^0x[0-9a-fA-F]*$/.test(raw)) {
+      res.failures++;
+      return;
+    }
+    rows.push({address, day, usdc6: toUsdc6(BigInt(raw)).toString(), block, tsSec});
+  };
+
+  let batchWorks = true;
+  for (let i = 0; i < todo.length; i += BALANCE_BATCH) {
+    const chunk = todo.slice(i, i + BALANCE_BATCH);
+    if (batchWorks) {
+      const answered = await rpcBatch(
+        chunk.map((w) => ({method: "eth_getBalance", params: [w, "latest"]})),
+        args.delayMs,
+      );
+      if (answered) {
+        for (let k = 0; k < chunk.length; k++) {
+          const v = answered.get(k + 1);
+          // Absent from the map is an entry that failed on its own. Counted,
+          // never written as zero.
+          if (v === undefined) res.failures++;
+          else take(chunk[k], v);
+        }
+        continue;
+      }
+      // Latched off for the rest of the pass, exactly as the transaction
+      // lookups do: an endpoint that refused one batch refuses them all, and
+      // re-asking per chunk spends a round trip to be told the same thing.
+      batchWorks = false;
+    }
+    for (const w of chunk) {
+      try {
+        take(w, await rpc<string>("eth_getBalance", [w, "latest"], args.delayMs));
+      } catch {
+        res.failures++;
+      }
+    }
+  }
+
+  res.sampled = rows.length;
+  if (!args.dryRun && rows.length > 0) await store.writeSnapshots(rows);
+  return res;
+}
+
 /* ---------------------------------- run ----------------------------------- */
 
 function fmtUsd(usdc6: string): string {
@@ -631,10 +752,12 @@ async function runOnce(args: Args): Promise<number> {
     console.error("could not read the board: no Portal answered. Nothing was indexed.");
     return 1;
   }
-  const wanted = args.tokens.length
-    ? board.entries.filter((e) => args.tokens.includes(e.address.toLowerCase()))
-    : board.entries;
-  if (wanted.length === 0) {
+  const wanted = args.snapshotsOnly
+    ? []
+    : args.tokens.length
+      ? board.entries.filter((e) => args.tokens.includes(e.address.toLowerCase()))
+      : board.entries;
+  if (wanted.length === 0 && !args.snapshotsOnly) {
     console.error("no launches matched. Check --token, or the Portal list.");
     return 1;
   }
@@ -642,15 +765,25 @@ async function runOnce(args: Args): Promise<number> {
   // The previous finish is CARRIED FORWARD rather than cleared at the start of
   // a run. A run that dies must not turn "last completed an hour ago" into
   // "never ran": those are different sentences and only one of them means the
-  // ledger on screen is unusable.
+  // ledger on screen is unusable. The snapshot fields carry forward for the same
+  // reason and independently: a run that walked logs and never reached the
+  // sample must not report today as sampled.
   const prior = await store.readHeartbeat().catch(() => null);
-  const beat = (finished: string | null, tokens: number, errors: number): KeeperHeartbeat => ({
+  const beat = (
+    finished: string | null,
+    tokens: number,
+    errors: number,
+    snap?: SnapshotResult,
+  ): KeeperHeartbeat => ({
     lastRunStartedAt: startedAt,
     lastRunFinishedAt: finished,
     headBlock: Number(head),
     safeHeadBlock: Number(safeHead),
     tokens,
     errors,
+    lastSnapshotDay: snap ? snap.day : (prior?.lastSnapshotDay ?? null),
+    snapshotWallets: snap ? snap.sampled + snap.skipped : (prior?.snapshotWallets ?? 0),
+    snapshotFailures: snap ? snap.failures : (prior?.snapshotFailures ?? 0),
     driver: store.driver,
   });
   if (!args.dryRun) await store.writeHeartbeat(beat(prior?.lastRunFinishedAt ?? null, wanted.length, 0));
@@ -675,13 +808,29 @@ async function runOnce(args: Args): Promise<number> {
 
   const errors = results.filter((r) => r.error).length;
   const behind = results.filter((r) => !r.error && BigInt(r.throughBlock) < safeHead).length;
+
+  // 🔴 THE SAMPLE RUNS AFTER THE WALK AND IS NOT SKIPPED WHEN THE WALK FAILED.
+  // The two passes are independent, and this one is the only irreversible thing
+  // the keeper does: a token window that errored is re-walked on the next pass
+  // from logs that are still on chain, while a day nobody sampled is gone. So a
+  // bad run must still take today's sample.
+  let snap: SnapshotResult | undefined;
+  if (args.snapshots) {
+    snap = await snapshotCash(store, args, Date.now());
+    console.log(
+      `\ncash ${snap.day}  wallets=${snap.wallets} sampled=${snap.sampled} ` +
+        `already=${snap.skipped} failed=${snap.failures}` +
+        (snap.failures ? "  (no row written for those, they render as gaps)" : ""),
+    );
+  }
+
   if (!args.dryRun) {
     // 🔴 `lastRunFinishedAt` IS SET EVEN WHEN TOKENS FAILED, and the errors are
     // counted beside it. A run that walked nine of ten launches DID run, and
     // reporting it as never-run would send somebody to start a process that is
     // already going. `keeperHealth` reads staleness off the CHECKPOINTS, which
     // is where a failed token actually shows.
-    await store.writeHeartbeat(beat(new Date().toISOString(), wanted.length, errors));
+    await store.writeHeartbeat(beat(new Date().toISOString(), wanted.length, errors, snap));
   }
   console.log(
     `\n${requests} requests. ${results.reduce((n, r) => n + r.written, 0)} fills, ` +

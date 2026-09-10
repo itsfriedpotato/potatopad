@@ -209,6 +209,133 @@ export type TokenCheckpoint = {
   updatedAt: string;
 };
 
+/* ------------------------------------------------------------------ *
+ * The daily cash snapshot
+ * ------------------------------------------------------------------ */
+
+/// One wallet's USDC on one day.
+///
+/// 🔴 THE ONE SERIES IN THIS DIRECTORY THAT CANNOT BE BACKFILLED, WHICH IS THE
+/// ENTIRE REASON IT IS WRITTEN DAILY RATHER THAN DERIVED ON DEMAND. Everything
+/// else here comes out of swap logs that are still on chain, so a walk can
+/// reconstruct it whenever somebody asks. This cannot: on Arc the gas token IS
+/// USDC, so a wallet's cash moves by transfers and by gas as well as by trading,
+/// and the fills index only ever sees the USDC leg of a swap. `eth_getBalance`
+/// answers for the current block. So a day that goes unsampled is gone, and
+/// every day nobody runs the keeper is a hole no later run can fill.
+///
+/// 🔴 IT IS A SAMPLE, NOT A CLOSE. The keeper reads whenever it happens to run,
+/// so a row says "this wallet held this much at this block", not "at end of
+/// day". `block` and `tsSec` are stored so a reader can see an 03:00 sample
+/// beside a 23:00 one instead of assuming a daily boundary, and anything
+/// labelling this a close is making a claim the sampling does not support.
+export type CashSnapshot = {
+  /// Lowercase wallet.
+  address: string;
+  /// `YYYY-MM-DD`, UTC. See {utcDay}.
+  day: string;
+  /// The balance in 6dp USDC, as a decimal string.
+  ///
+  /// 🔴 CONVERTED FROM A NATIVE 18dp `eth_getBalance` WITH `toUsdc6`, never read
+  /// off the ERC-20 view at 0x3600. The two are one balance exactly 1e12 apart,
+  /// so getting it wrong here is a chart a trillion times too tall, and there is
+  /// nothing downstream that could notice.
+  usdc6: string;
+  /// The block the balance was read at, so a row is auditable against the chain
+  /// rather than only against the keeper.
+  block: number;
+  /// When it was read. Unix seconds.
+  tsSec: number;
+};
+
+/// The UTC day an instant falls in, `YYYY-MM-DD`.
+///
+/// 🔴 UTC AND NEVER LOCAL. The day is half the primary key, so a keeper on a
+/// laptop in one zone and a keeper on Railway in UTC would disagree about which
+/// day a 23:30 sample belongs to: they would write two rows for one day's
+/// sample, or silently overwrite each other's. It is the same trap
+/// `username_set_at` carries one level down, and here it corrupts a series
+/// rather than a cooldown.
+export function utcDay(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+const DAY_MS = 86_400_000;
+const dayNumber = (day: string) => Math.floor(Date.parse(`${day}T00:00:00.000Z`) / DAY_MS);
+
+/// What a cash chart may honestly draw, out of the rows there are.
+///
+/// 🔴 THE LEFT EDGE IS AN OBSERVATION START, NOT A HOLDINGS START, AND THAT IS
+/// WHY THIS FOLD EXISTS RATHER THAN A CHART READING ROWS DIRECTLY. An axis
+/// derived from the rows begins at the first sample and thereby states that the
+/// wallet held nothing before it. It did not: nobody was looking. TWO separate
+/// things bound that edge and BOTH are artefacts of this indexer rather than
+/// facts about anybody's money:
+///
+///   1. The day the keeper first sampled at all. Nothing before it exists for
+///      any wallet, because the balance read answers only for the current block.
+///   2. The day this wallet entered the FILLS index, because that index is what
+///      the snapshot pass enumerates. A wallet that has never swapped has no
+///      history at all, and one that first swapped last week has none from
+///      before it - however long it has actually held.
+///
+/// So `observedFrom` comes out as its own field and a chart must render the
+/// space to its left as unobserved and say why. This is the same rule as a
+/// missing day inside the series - see `gaps` - one level up, and it is the
+/// easier of the two to get wrong, because there is no null to trip over, only
+/// an axis that quietly starts where the data does.
+export type CashSeries = {
+  /// Oldest first, one point per day successfully sampled.
+  points: CashSnapshot[];
+  /// The first day sampled for this wallet, or null when none ever was. Read
+  /// the note above before drawing an axis from it.
+  observedFrom: string | null;
+  observedTo: string | null;
+  /// 🔴 DAYS INSIDE THE SPAN WITH NO ROW. A failed read writes no row rather
+  /// than a zero, so these are days nobody looked, and a line drawn straight
+  /// across them asserts a balance that was never read. They must render as
+  /// breaks. The days themselves rather than a count, so a chart can break in
+  /// the right places.
+  gaps: string[];
+  /// NEVER SAMPLED IS ITS OWN STATE AND IT IS NOT AN EMPTY CHART. It means
+  /// either this wallet has never appeared in the fills index or the keeper has
+  /// never run a snapshot pass, and both are statements about the indexer.
+  /// Drawing an empty axis for it says the wallet has always held nothing.
+  state: "never-observed" | "observed";
+};
+
+/// Fold snapshot rows into what a chart may draw.
+///
+/// PURE AND EXPORTED, because every honest thing about this series is a value
+/// rather than a shape: the left edge, the holes, and the difference between a
+/// wallet with no history and a wallet with an empty one. A chart deriving those
+/// from the rows gets all three wrong in the same direction, which is to imply
+/// the wallet was empty.
+///
+/// DE-DUPLICATES BY DAY, keeping the last row seen. The store's key is
+/// (address, day) so two rows for one day cannot survive a write; this is the
+/// backstop for a hand-edited file, where two points on one day would draw a
+/// vertical segment.
+export function foldCashSeries(rows: readonly CashSnapshot[]): CashSeries {
+  const byDay = new Map<string, CashSnapshot>();
+  for (const r of rows) byDay.set(r.day, r);
+  const points = [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
+
+  if (points.length === 0) {
+    return {points, observedFrom: null, observedTo: null, gaps: [], state: "never-observed"};
+  }
+
+  const observedFrom = points[0].day;
+  const observedTo = points[points.length - 1].day;
+  const have = new Set(points.map((p) => p.day));
+  const gaps: string[] = [];
+  for (let d = dayNumber(observedFrom) + 1; d < dayNumber(observedTo); d++) {
+    const day = utcDay(d * DAY_MS);
+    if (!have.has(day)) gaps.push(day);
+  }
+  return {points, observedFrom, observedTo, gaps, state: "observed"};
+}
+
 /// The keeper's own run record.
 ///
 /// SEPARATE FROM THE CHECKPOINTS, because they answer different questions. The
@@ -235,6 +362,27 @@ export type KeeperHeartbeat = {
   /// Tokens the last run walked, and how many of them ended in an error.
   tokens: number;
   errors: number;
+  /// 🔴 THE LAST DAY A SNAPSHOT PASS COMPLETED, AND IT IS A SEPARATE FACT FROM
+  /// `lastRunFinishedAt`. The two passes fail independently: a keeper walking
+  /// logs happily while every balance read is refused leaves a fresh run
+  /// timestamp over a cash series that stopped days ago. Null means no snapshot
+  /// pass has ever finished, which is the state where a cash chart must not be
+  /// drawn at all.
+  ///
+  /// OPTIONAL BECAUSE A ROW CAN PREDATE THE COLUMN. The snapshot columns were
+  /// added to `argus_keeper_heartbeat` after the table shipped, so a heartbeat
+  /// written by an earlier keeper, or read from a database where the migration
+  /// has not run, genuinely has no value here rather than a null one. It reads
+  /// as `undefined` and MEANS THE SAME THING AS NULL - never sampled - which is
+  /// why it is safe for the two to collapse. Nothing else on this type is
+  /// optional and nothing else should become optional for convenience.
+  lastSnapshotDay?: string | null;
+  /// Wallets sampled on that day, and how many reads were refused. The refusals
+  /// ARE the gaps: those wallets have no row for the day, so this is what lets
+  /// an operator tell a quiet day from a failing endpoint. Optional for the same
+  /// migration reason as the day above; absent reads as zero.
+  snapshotWallets?: number;
+  snapshotFailures?: number;
   /// Which driver wrote this. See the header.
   driver: DriverName;
 };
@@ -371,6 +519,29 @@ export interface FillStore {
   /// say how far back a basis reaches.
   readCheckpoints(): Promise<TokenCheckpoint[]>;
 
+  /// Every wallet the fills index has ever seen, lowercase.
+  ///
+  /// THIS IS THE SNAPSHOT PASS'S UNIVERSE, and therefore the bound on the whole
+  /// cash series - see {CashSeries}. A wallet absent here gets no history, and
+  /// that is a fact about what this indexer looks at rather than about the
+  /// wallet.
+  knownWallets(): Promise<string[]>;
+
+  /// One wallet's cash snapshots, oldest first. Hand them to {foldCashSeries}
+  /// rather than charting them directly.
+  readSnapshots(address: string): Promise<CashSnapshot[]>;
+  /// Upsert on (address, day). Returns how many were NEW, so a second pass on
+  /// one day reports zero.
+  writeSnapshots(rows: readonly CashSnapshot[]): Promise<number>;
+  /// Which wallets already have a row for this day.
+  ///
+  /// NOT AN OPTIMISATION. It is what makes a `--loop` pass idempotent and free:
+  /// the snapshot is one row per wallet per day, so a keeper looping every five
+  /// minutes must sample nobody twice, and re-reading a few thousand balances
+  /// every five minutes is how an endpoint starts answering 429 to everything
+  /// including the log walk.
+  snapshottedOn(day: string): Promise<Set<string>>;
+
   readHeartbeat(): Promise<KeeperHeartbeat | null>;
   writeHeartbeat(hb: KeeperHeartbeat): Promise<void>;
 }
@@ -389,8 +560,19 @@ export interface FillStore {
 type FileShape = {
   fills: Record<string, Fill>;
   checkpoints: Record<string, TokenCheckpoint>;
+  /// Keyed `<address>:<day>`, which is the same idempotency argument as the
+  /// fills: the keeper is restarted, double-run and caught mid-pass, and a
+  /// second write for one wallet on one day must update rather than append. Two
+  /// points on one day would draw a vertical segment through a chart.
+  snapshots: Record<string, CashSnapshot>;
   heartbeat: KeeperHeartbeat | null;
 };
+
+/// The identity of a snapshot. PURE AND EXPORTED so both drivers derive it
+/// identically, exactly as {fillKey} is.
+export function snapshotKey(s: Pick<CashSnapshot, "address" | "day">): string {
+  return `${s.address.toLowerCase()}:${s.day}`;
+}
 
 /**
  * The JSON backend.
@@ -431,7 +613,7 @@ class FileFillStore implements FillStore {
       // directory where a file should be - is the store being unreachable and
       // must throw rather than read as an empty ledger.
       if ((e as NodeJS.ErrnoException)?.code === "ENOENT") {
-        return {fills: {}, checkpoints: {}, heartbeat: null};
+        return {fills: {}, checkpoints: {}, snapshots: {}, heartbeat: null};
       }
       throw e;
     }
@@ -439,6 +621,7 @@ class FileFillStore implements FillStore {
       const parsed = JSON.parse(raw) as Partial<FileShape>;
       return {
         fills: parsed.fills ?? {},
+        snapshots: parsed.snapshots ?? {},
         checkpoints: parsed.checkpoints ?? {},
         heartbeat: parsed.heartbeat ?? null,
       };
@@ -504,6 +687,44 @@ class FileFillStore implements FillStore {
     return Object.values(this.load().checkpoints);
   }
 
+  async knownWallets(): Promise<string[]> {
+    const out = new Set<string>();
+    for (const f of Object.values(this.load().fills)) out.add(f.address);
+    return [...out];
+  }
+
+  async readSnapshots(address: string): Promise<CashSnapshot[]> {
+    const who = (address ?? "").toLowerCase();
+    const out: CashSnapshot[] = [];
+    for (const s of Object.values(this.load().snapshots)) {
+      if (s.address === who) out.push(s);
+    }
+    out.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
+    return out;
+  }
+
+  async writeSnapshots(rows: readonly CashSnapshot[]): Promise<number> {
+    if (rows.length === 0) return 0;
+    const db = this.load();
+    let added = 0;
+    for (const row of rows) {
+      const s = {...row, address: row.address.toLowerCase()};
+      const key = snapshotKey(s);
+      if (!(key in db.snapshots)) added++;
+      db.snapshots[key] = s;
+    }
+    this.write(db);
+    return added;
+  }
+
+  async snapshottedOn(day: string): Promise<Set<string>> {
+    const out = new Set<string>();
+    for (const s of Object.values(this.load().snapshots)) {
+      if (s.day === day) out.add(s.address);
+    }
+    return out;
+  }
+
   async readHeartbeat(): Promise<KeeperHeartbeat | null> {
     return this.load().heartbeat;
   }
@@ -522,6 +743,19 @@ class FileFillStore implements FillStore {
 const FILLS_TABLE = "argus_fills";
 const CHECKPOINTS_TABLE = "argus_fill_checkpoints";
 const HEARTBEAT_TABLE = "argus_keeper_heartbeat";
+const SNAPSHOTS_TABLE = "argus_wallet_cash_daily";
+/// A view, `select distinct address from argus_fills`. See fills.sql, where its
+/// `security_invoker` setting is the load-bearing line.
+const WALLETS_VIEW = "argus_fill_wallets";
+
+/// Rows per PostgREST page when reading a whole collection.
+///
+/// PostgREST caps a response server-side anyway (1,000 by default on Supabase),
+/// and a request that hits the cap comes back TRUNCATED rather than refused - so
+/// a reader that does not page gets a silently short answer. That is the failure
+/// this constant exists to prevent: a short wallet list means wallets that
+/// quietly stop being sampled, and a gap in a series nobody can backfill.
+const PAGE_ROWS = 1_000;
 
 /// The single row of the heartbeat table. One row, one id, upserted forever.
 const HEARTBEAT_ID = "pnl";
@@ -557,6 +791,15 @@ type CheckpointRowJson = {
   updated_at: string;
 };
 
+type SnapshotRowJson = {
+  snapshot_key: string;
+  address: string;
+  day: string;
+  usdc6: string;
+  block: number;
+  ts_sec: number;
+};
+
 type HeartbeatRowJson = {
   id: string;
   last_run_started_at: string | null;
@@ -565,6 +808,9 @@ type HeartbeatRowJson = {
   safe_head_block: number;
   tokens: number;
   errors: number;
+  last_snapshot_day: string | null;
+  snapshot_wallets: number;
+  snapshot_failures: number;
   driver: DriverName;
 };
 
@@ -717,6 +963,85 @@ class SupabaseFillStore implements FillStore {
     return rows.map(checkpointFrom);
   }
 
+  /// Every row of a collection, paged.
+  ///
+  /// 🔴 PAGED BECAUSE A TRUNCATED POSTGREST RESPONSE LOOKS EXACTLY LIKE A
+  /// COMPLETE ONE. Supabase caps a response at 1,000 rows by default and returns
+  /// the first 1,000 with a 200, so a single unpaged request for the wallet list
+  /// silently stops sampling everybody past the cap - and a day nobody sampled
+  /// is a day no later run can recover. A short page is the terminator, so a
+  /// server cap LOWER than `PAGE_ROWS` still terminates correctly, just in more
+  /// requests.
+  private async allRows<T>(path: string, order: string): Promise<T[]> {
+    const out: T[] = [];
+    for (let offset = 0; ; offset += PAGE_ROWS) {
+      const sep = path.includes("?") ? "&" : "?";
+      const page = await this.rows<T>(
+        `${path}${sep}order=${order}&limit=${PAGE_ROWS}&offset=${offset}`,
+      );
+      out.push(...page);
+      if (page.length < PAGE_ROWS) return out;
+    }
+  }
+
+  async knownWallets(): Promise<string[]> {
+    // A VIEW rather than a `select=address` over every fill, because the fills
+    // table is the largest thing here and the distinct wallet count is a small
+    // fraction of it. Postgres does the DISTINCT.
+    const rows = await this.allRows<{address: string}>(
+      `${WALLETS_VIEW}?select=address`,
+      "address.asc",
+    );
+    return rows.map((r) => r.address);
+  }
+
+  async readSnapshots(address: string): Promise<CashSnapshot[]> {
+    const a = encodeURIComponent((address ?? "").toLowerCase());
+    const rows = await this.allRows<SnapshotRowJson>(
+      `${SNAPSHOTS_TABLE}?address=eq.${a}&select=*`,
+      "day.asc",
+    );
+    return rows.map((r) => ({
+      address: r.address,
+      day: r.day,
+      usdc6: r.usdc6,
+      block: r.block,
+      tsSec: r.ts_sec,
+    }));
+  }
+
+  async writeSnapshots(rows: readonly CashSnapshot[]): Promise<number> {
+    if (rows.length === 0) return 0;
+    const body: SnapshotRowJson[] = rows.map((row) => {
+      const s = {...row, address: row.address.toLowerCase()};
+      return {
+        snapshot_key: snapshotKey(s),
+        address: s.address,
+        day: s.day,
+        usdc6: s.usdc6,
+        block: s.block,
+        ts_sec: s.tsSec,
+      };
+    });
+    await this.call(SNAPSHOTS_TABLE, {
+      method: "POST",
+      prefer: "resolution=merge-duplicates,return=minimal",
+      body: JSON.stringify(body),
+    });
+    // An upper bound, not a count of inserts: a PostgREST upsert cannot say
+    // which rows it replaced. The same caveat `writeFills` carries.
+    return body.length;
+  }
+
+  async snapshottedOn(day: string): Promise<Set<string>> {
+    const d = encodeURIComponent(day);
+    const rows = await this.allRows<{address: string}>(
+      `${SNAPSHOTS_TABLE}?day=eq.${d}&select=address`,
+      "address.asc",
+    );
+    return new Set(rows.map((r) => r.address));
+  }
+
   async readHeartbeat(): Promise<KeeperHeartbeat | null> {
     const rows = await this.rows<HeartbeatRowJson>(
       `${HEARTBEAT_TABLE}?id=eq.${HEARTBEAT_ID}&select=*&limit=1`,
@@ -730,6 +1055,13 @@ class SupabaseFillStore implements FillStore {
       safeHeadBlock: r.safe_head_block,
       tokens: r.tokens,
       errors: r.errors,
+      // `?? null` and `?? 0`, because a database where the snapshot migration
+      // has not run returns no such key at all. Undefined reaching a caller
+      // means the same thing here, but normalising at the boundary keeps the
+      // "did this run" test to one comparison rather than two.
+      lastSnapshotDay: r.last_snapshot_day ?? null,
+      snapshotWallets: r.snapshot_wallets ?? 0,
+      snapshotFailures: r.snapshot_failures ?? 0,
       driver: r.driver,
     };
   }
@@ -747,6 +1079,9 @@ class SupabaseFillStore implements FillStore {
           safe_head_block: hb.safeHeadBlock,
           tokens: hb.tokens,
           errors: hb.errors,
+          last_snapshot_day: hb.lastSnapshotDay,
+          snapshot_wallets: hb.snapshotWallets,
+          snapshot_failures: hb.snapshotFailures,
           driver: hb.driver,
         },
       ]),

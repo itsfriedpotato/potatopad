@@ -8,6 +8,9 @@ import {profileStore} from "@/lib/profile/store";
 import {launchesBy, readAllLaunches, resolveLogo} from "@/lib/board";
 import {balancesOf} from "@/lib/portfolio/balances";
 import {foldPortfolio, sweepableTokens} from "@/lib/portfolio/holdings";
+import {foldCashSeries} from "@/lib/portfolio/fills";
+import {cashChartView, type CashChartView} from "@/lib/portfolio/cashChart";
+import {CashChart} from "@/components/CashChart";
 import {foldBasis, foldPnl, type Pnl} from "@/lib/portfolio/basis";
 import {basisFillsFrom, fillStore, keeperHealth, type KeeperHealth} from "@/lib/portfolio/fills";
 import {publicClient} from "@/lib/swap";
@@ -17,6 +20,8 @@ import {TokenAvatar} from "@/components/TokenAvatar";
 import {CopyAddress} from "@/app/token/[address]/CopyAddress";
 
 import {isXStatus, xConfig, xStatusMessage, X_STATUS_PARAM} from "@/lib/profile/x";
+import {PANEL_PARAM, profilePanelFor} from "@/lib/profile/panels";
+import {ProfilePanels} from "./ProfilePanels";
 import {EditProfile} from "./EditProfile";
 import {XConnect, XGlyph} from "./XConnect";
 
@@ -125,7 +130,13 @@ export default async function ProfilePage({
 
   // Narrowed by `isXStatus`, never trusted: it is a value off a URL that anyone
   // can type, so an unknown one renders nothing rather than being echoed back.
-  const rawStatus = (await searchParams)[X_STATUS_PARAM];
+  const query = await searchParams;
+  // Which section is showing. Off the URL so a panel is shareable and survives
+  // a reload; `profilePanelFor` falls back rather than throwing, because this is
+  // a value a visitor typed.
+  const panel = profilePanelFor(query[PANEL_PARAM]);
+
+  const rawStatus = query[X_STATUS_PARAM];
   // Hoisted rather than narrowed inline: a type predicate narrows the VARIABLE
   // it is handed, so `isXStatus(cond ? raw : null)` checks the right value and
   // narrows nothing. A repeated `?x=a&x=b` arrives as an array and is dropped.
@@ -241,14 +252,30 @@ export default async function ProfilePage({
   // never run, from the reader's point of view, and both say so.
   let pnl: Pnl | null = null;
   let health: KeeperHealth = {state: "never-ran", asOfBlock: null, behindBlocks: null, ageMs: null};
+
+  // 🔴 THE CASH SERIES HAS ITS OWN HEARTBEAT AND `keeperHealth` WILL LIE ABOUT
+  // IT. That function answers about the FILLS pass: its heartbeat, its
+  // checkpoints, its block. The snapshot pass is a separate walk that fails on
+  // its own - a refused balance sweep, a migration that never ran, a schedule
+  // nobody set - so `keeperHealth` can read `current` while this series has been
+  // dead for a week. `cashChartView` consults `lastSnapshotDay` itself and
+  // refuses to draw when it is null, which is the state of every deployment
+  // until the snapshot keeper is actually scheduled.
+  let cashView: CashChartView = {kind: "not-collecting"};
+
   if (portfolio && sweep && board) {
     try {
       const store = fillStore();
-      const [rows, heartbeat, checkpoints] = await Promise.all([
+      const [rows, heartbeat, checkpoints, snapshots] = await Promise.all([
         store.readFills(who),
         store.readHeartbeat(),
         store.readCheckpoints(),
+        // Only for the owner's own eyes? No: a balance history is exactly as
+        // public as the holdings above it, and `showPositions` already gated
+        // this whole branch. One rule for both.
+        store.readSnapshots(who),
       ]);
+      cashView = cashChartView(foldCashSeries(snapshots), heartbeat, Date.now());
       health = keeperHealth(heartbeat, checkpoints, Date.now());
       if (health.state !== "never-ran") {
         const byToken = new Map<string, typeof rows>();
@@ -297,164 +324,421 @@ export default async function ProfilePage({
         realisedUsdc6: null as bigint | null,
       }));
 
+  /* ------------------------------- the panels ----------------------------- */
+
+  // 🔴 BOTH PANELS ARE BUILT, whichever is showing. `ProfilePanels` toggles
+  // markup that is already in the DOM rather than navigating, which is the fix
+  // the token page had to make after the owner reported its tabs as "it takes
+  // time to load, why is it not smooth". Building only the active one would put
+  // that round trip straight back.
+  //
+  // It costs nothing extra to read: both halves come from the SAME
+  // `readAllLaunches()` above, so this is two renders of one fetch.
+  const positionsPanel = (
+    <section className="rounded-b-card border border-t-0 border-line bg-card">
+      {!view.showPositions ? (
+        <div className="px-6 py-12 text-center">
+          <p className="text-[13px] text-bone">Hidden by the owner.</p>
+          <p className="mt-1.5 text-[12px] text-muted">Balances stay public on Arc.</p>
+        </div>
+      ) : portfolio === null ? (
+        <div className="px-6 py-12 text-center">
+          <p className="text-[13px] text-loss">Holdings unread.</p>
+        </div>
+      ) : (
+        <>
+          {/* CASH FIRST, and always drawn. On Arc the gas token IS USDC, so this
+              is the wallet's cash rather than a position, and a wallet holding
+              no pad tokens still has an answer here. It carries no PnL and no
+              market cap, because neither means anything about cash. */}
+          <div className="grid gap-x-4 gap-y-3 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:px-6">
+            <span className="flex min-w-0 items-center gap-3">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--surface-2)] text-[11px] font-medium text-muted">
+                $
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-[14px] text-bone">USDC</span>
+                <span className="block truncate font-mono text-[11px] text-muted">Cash</span>
+              </span>
+            </span>
+
+            {/* 🔴 THE SAME COLUMN WIDTHS AS A TOKEN ROW, INCLUDING THE ONES THIS
+                ROW LEAVES EMPTY. Cash sat in a plain flex row, so its figure
+                landed hard against the right edge while every token's Value sat
+                a couple of hundred pixels further left. The first number in the
+                list was the one out of line with all the others.
+
+                The empty cells are BLANK, not "Unavailable". Cash has no cost
+                basis and no market cap: those figures are not missing, they do
+                not apply, and printing a refusal where there is no question is
+                its own small untruth. `aria-hidden` keeps them out of the
+                reading order, because a screen reader should hear a cash balance
+                and then stop. */}
+            <span className="flex items-start gap-5 pl-11 sm:justify-end sm:pl-0">
+              <Stat label="Value" w="w-[86px]">
+                {portfolio.cashUsdc6 === null ? (
+                  <span className="text-loss">Unread</span>
+                ) : (
+                  formatUsd(portfolio.cashUsdc6)
+                )}
+              </Stat>
+              {pnl ? <span aria-hidden className="w-[92px] shrink-0" /> : null}
+              <span aria-hidden className="hidden w-[76px] shrink-0 sm:block" />
+            </span>
+          </div>
+
+          {/* 🔴 THE PnL VIEW IS A SUPERSET, WHICH IS WHY IT REPLACES THE LIST
+              RATHER THAN DECORATING IT. `foldPnl` returns the holdings AND the
+              tokens this wallet has fully exited, and a closed position is
+              exactly where a realised figure lives. Rendering holdings and
+              hanging PnL off them would drop every trade a person finished. */}
+          {rows.length > 0 ? (
+            <ul className="divide-y divide-line/60 border-t border-line/60">
+              {rows.map((h) => (
+                <li key={h.entry.address}>
+                  <Link
+                    href={`/token/${h.entry.address}`}
+                    className="grid gap-x-4 gap-y-3 px-5 py-4 transition-colors hover:bg-[color-mix(in_srgb,var(--surface-2)_60%,transparent)] sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:px-6"
+                  >
+                    <span className="flex min-w-0 items-center gap-3">
+                      <TokenAvatar
+                        src={h.entry.logo}
+                        symbol={h.entry.symbol}
+                        size={32}
+                        address={h.entry.address}
+                      />
+                      <span className="min-w-0">
+                        <span className="block truncate text-[14px] text-bone">{h.entry.name}</span>
+                        <span className="block truncate font-mono text-[11px] text-muted">
+                          {h.balanceUnreadable
+                            ? "Balance unread"
+                            : `${tokenAmount(h.raw, h.entry.decimals)} ${h.entry.symbol}`}
+                        </span>
+                      </span>
+                    </span>
+
+                    {/* THE LABEL SITS ABOVE ITS VALUE rather than in a table
+                        header, so a row reads on its own on a phone where the
+                        header has scrolled away. Fixed widths keep the columns
+                        aligned down the list without a table element. */}
+                    <span className="flex items-start gap-5 pl-11 sm:justify-end sm:pl-0">
+                      <Stat label="Value" w="w-[86px]">
+                        {h.balanceUnreadable ? (
+                          <span className="text-muted">Unavailable</span>
+                        ) : (
+                          formatUsd(h.marketValueUsdc6)
+                        )}
+                      </Stat>
+
+                      {/* 🔴 THE COLUMN IS ABSENT WHEN THE WHOLE FEATURE IS, AND
+                          "Unavailable" ONLY WHEN THIS ONE ROW CANNOT ANSWER.
+                          With no fills index at all every row would read
+                          Unavailable, which is a column of noise restating one
+                          fact the footnote already states once. With an index
+                          running, a row that cannot produce a figure has to say
+                          so, because a blank under a PnL label reads as broken
+                          and a zero would claim a break-even nobody measured. */}
+                      {pnl ? (
+                        <Stat label="PnL" w="w-[92px]">
+                          {h.unrealisedUsdc6 !== null ? (
+                            <span className={signedUsd(h.unrealisedUsdc6).tone}>
+                              {signedUsd(h.unrealisedUsdc6).text}
+                            </span>
+                          ) : h.realisedUsdc6 !== null && h.raw === 0n ? (
+                            // A closed position has no unrealised figure to
+                            // give, and its realised one is why it is listed.
+                            <span className={signedUsd(h.realisedUsdc6).tone}>
+                              {signedUsd(h.realisedUsdc6).text}
+                            </span>
+                          ) : (
+                            <span className="text-muted">Unavailable</span>
+                          )}
+                        </Stat>
+                      ) : null}
+
+                      {/* CURRENT market cap, and labelled as such. The reference
+                          also carries an ENTRY market cap; that needs the price
+                          of a token at the block somebody bought it, which is
+                          the hourly price table being built elsewhere and does
+                          not exist yet. A column headed "Entry" filled from
+                          anything we hold today would be a number, and it would
+                          not be the number it claims to be. */}
+                      <Stat label="Mcap" w="w-[76px]" hideOnPhone>
+                        {h.entry.marketCapUsdc6 ? (
+                          formatCompactUsd(BigInt(h.entry.marketCapUsdc6))
+                        ) : (
+                          <span className="text-muted">Unavailable</span>
+                        )}
+                      </Stat>
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="border-t border-line/60 px-6 py-10 text-center">
+              <p className="text-[13px] text-bone">No pad tokens held.</p>
+            </div>
+          )}
+
+          {/* WHAT THE FIGURES ABOVE DO NOT COVER, in one line rather than a
+              paragraph. The unreadable count is what makes the total a floor
+              instead of a claim, and it prints only when it is not zero.
+              🔴 WHY A FIGURE IS MISSING, NOT JUST THAT IT IS. Three causes and
+              they send a reader three different places: the keeper has not
+              walked a token yet, its fills are demonstrably short for one, or a
+              `balanceOf` was refused this render and fixes itself on the next. */}
+          <p className="border-t border-line/60 px-5 py-3 text-[11px] text-muted sm:px-6">
+            {portfolio.checked} launch{portfolio.checked === 1 ? "" : "es"} checked
+            {portfolio.unreadable > 0 ? `, ${portfolio.unreadable} unreadable` : ""}.{" "}
+            {health.state === "never-ran"
+              ? "Cost basis is not indexed yet, so no PnL."
+              : // formatAge is (then, now) in SECONDS and carries its own "ago",
+                // so an age in milliseconds becomes the gap from zero. Reused
+                // rather than re-rounded, because the board's "3m ago" and this
+                // one must not disagree about what 3m is.
+                `PnL as of ${formatAge(0, Math.floor(health.ageMs / 1000))}${
+                  health.state === "stale" ? ", which is behind" : ""
+                }.`}
+            {pnl && pnl.unindexed > 0 ? ` ${pnl.unindexed} not indexed.` : ""}
+            {pnl && pnl.incomplete > 0 ? ` ${pnl.incomplete} incomplete.` : ""}
+            {pnl && pnl.unreadableBalances > 0
+              ? ` ${pnl.unreadableBalances} balance${pnl.unreadableBalances === 1 ? "" : "s"} unread.`
+              : ""}
+          </p>
+        </>
+      )}
+    </section>
+  );
+
+  const launchesPanel = (
+    <section className="rounded-b-card border border-t-0 border-line bg-card">
+      {!view.showLaunches ? (
+        <div className="px-6 py-12 text-center">
+          {/* HIDDEN, NEVER "none". This wallet may have launched twenty tokens;
+              the owner asked us not to list them. */}
+          <p className="text-[13px] text-bone">Hidden by the owner.</p>
+          <p className="mt-1.5 text-[12px] text-muted">Launches stay public on chain.</p>
+        </div>
+      ) : board === null ? (
+        <div className="px-6 py-12 text-center">
+          <p className="text-[13px] text-loss">Launches unread.</p>
+        </div>
+      ) : mine.length === 0 ? (
+        <div className="px-6 py-12 text-center">
+          <p className="text-[13px] text-bone">No launches yet.</p>
+        </div>
+      ) : (
+        <ul className="divide-y divide-line/60">
+          {mine.map((e) => (
+            <li key={e.address}>
+              <Link
+                href={`/token/${e.address}`}
+                className="flex items-center gap-3 px-5 py-4 transition-colors hover:bg-[color-mix(in_srgb,var(--surface-2)_60%,transparent)] sm:px-6"
+              >
+                <TokenAvatar src={e.logo} symbol={e.symbol} size={32} address={e.address} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14px] text-bone">{e.name}</span>
+                  <span className="block truncate font-mono text-[11px] text-muted">
+                    ${e.symbol}
+                  </span>
+                </span>
+                <Stat label="Mcap">
+                  {e.marketCapUsdc6 ? (
+                    formatCompactUsd(BigInt(e.marketCapUsdc6))
+                  ) : (
+                    <span className="text-muted">Unavailable</span>
+                  )}
+                </Stat>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+
   return (
     <main className="mx-auto max-w-[1180px] px-4 py-12 sm:px-10">
-      <header className="flex flex-wrap items-start gap-x-5 gap-y-6">
-        <div className="grid h-[88px] w-[88px] shrink-0 place-items-center overflow-hidden rounded-card border border-line bg-card">
-          {face ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={face} alt="" width={88} height={88} className="h-full w-full object-cover" />
-          ) : null}
-        </div>
-
-        <div className="min-w-0 flex-1">
-          {/* 🔴 NOTHING IS SAID WHEN NOTHING IS WRONG. A line reading "Public
-              Argus profile" sat here on every public page and the owner cut it:
-              public is the default, so the words told a reader what they were
-              already looking at. Private is NOT the default and changes what the
-              two sections below can be trusted to show, so it keeps a marker,
-              and the marker is a pill beside the name rather than a sentence
-              under it. Nobody reads a sentence that is absent most of the time.
-              The pill carries no explanation because the sections it affects
-              each say "Hidden by the owner." where the rows would have been. */}
-          {/* THE NAME, ITS STATE AND ITS HANDLE ON ONE LINE. The owner asked for
-              X to sit next to the username and that is also where it belongs: a
-              claimed X handle is the same claim the name is, so the two read as
-              one identity rather than as a field buried in a settings panel.
-              ONE ROW, not a row inside a row: two edits landed on this block at
-              once and left an identical flex wrapper nested in itself. */}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <h1 className="break-words font-display text-[34px] leading-none text-bone">{name}</h1>
-            {view.isPrivate ? (
-              <span className="rounded-[4px] border border-line bg-nav px-2 py-1 text-[10px] uppercase tracking-[0.09em] text-muted">
-                Private
-              </span>
+      {/* ONE CARD FOR WHO THIS IS, with the money nested inside it rather than
+          sitting in a card of its own further down. The identity and the balance
+          are one answer to one question and the reference groups them that way;
+          two sibling cards made the page read as two unrelated readouts. */}
+      <section className="rounded-card border border-line bg-card p-5 sm:p-7">
+        <header className="flex flex-wrap items-start gap-x-5 gap-y-5">
+          <div className="grid h-[76px] w-[76px] shrink-0 place-items-center overflow-hidden rounded-card border border-line bg-page sm:h-[88px] sm:w-[88px]">
+            {face ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={face} alt="" width={88} height={88} className="h-full w-full object-cover" />
             ) : null}
-            {view.x_handle ? (
-              // 🔴 SERVER RENDERED, and `rel` is not decoration: `noopener`
-              // stops x.com reaching back through window.opener, and a profile
-              // page carries a handle the page's owner typed.
-              <a
-                href={`https://x.com/${view.x_handle}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-[5px] border border-line bg-nav px-2.5 py-1.5
-                  text-[12px] text-bone transition-colors hover:border-gold-lo"
+          </div>
+
+          <div className="min-w-0 flex-1">
+            {/* 🔴 NOTHING IS SAID WHEN NOTHING IS WRONG. A line reading "Public
+                Argus profile" sat here on every public page and the owner cut
+                it: public is the default, so the words told a reader what they
+                were already looking at. Private is NOT the default and changes
+                what the panels below can be trusted to show, so it keeps a
+                marker, and the marker is a pill beside the name rather than a
+                sentence under it. Nobody reads a sentence that is absent most of
+                the time. The pill carries no explanation because each panel says
+                "Hidden by the owner." where its rows would have been.
+
+                THE NAME, ITS STATE AND ITS HANDLE ON ONE LINE. The owner asked
+                for X to sit next to the username and that is where it belongs: a
+                claimed X handle is the same kind of claim the name is, so the
+                two read as one identity rather than as a field buried in a
+                settings panel. */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <h1 className="break-words font-display text-[30px] leading-none text-bone sm:text-[34px]">
+                {name}
+              </h1>
+              {view.isPrivate ? (
+                <span className="rounded-[4px] border border-line bg-nav px-2 py-1 text-[10px] uppercase tracking-[0.09em] text-muted">
+                  Private
+                </span>
+              ) : null}
+              {view.x_handle ? (
+                // 🔴 SERVER RENDERED, and `rel` is not decoration: `noopener`
+                // stops x.com reaching back through window.opener, and this page
+                // carries a handle its own owner typed.
+                <a
+                  href={`https://x.com/${view.x_handle}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-[5px] border border-line bg-nav px-2.5 py-1.5
+                    text-[12px] text-bone transition-colors hover:border-gold-lo"
+                >
+                  <XGlyph />
+                  <span>@{view.x_handle}</span>
+                  {/* The count is a FACT WITH A DATE, and the date is the link.
+                      It was true when the handle was connected; X does not tell
+                      us when it changes. Absent rather than zero when unknown. */}
+                  {view.x_followers !== null ? (
+                    <span className="tabular-nums text-muted">{followers(view.x_followers)}</span>
+                  ) : null}
+                </a>
+              ) : (
+                // 🔴 `xConfig`, NOT A DIRECT ENV READ. The flow needs a client
+                // id AND a key to sign its state cookie with, and that key falls
+                // back to the client secret when `X_STATE_SECRET` is unset. The
+                // rule lives in one function; reading `TWITTER_CLIENT_ID` here
+                // would enable the button on a deployment with an id and no
+                // signable cookie, and the failure would arrive at the far end
+                // of an OAuth round trip instead of at this button.
+                <XConnect address={who} ready={xConfig(process.env).ok} />
+              )}
+            </div>
+
+            {/* WHAT CAME BACK FROM X, in the one line `xStatusMessage` owns.
+                Three tones for three kinds of outcome, and they must not
+                collapse: connected is good news, cancelled is a DECISION the
+                user made and is not a failure, and everything else went wrong
+                and should look like it. `denied` painted red would tell somebody
+                who changed their mind that they broke something. */}
+            {xStatus ? (
+              <p
+                className={`mt-2 text-[12px] ${
+                  xStatus === "linked"
+                    ? "text-bone"
+                    : xStatus === "denied"
+                      ? "text-muted"
+                      : "text-loss"
+                }`}
               >
-                <XGlyph />
-                <span>@{view.x_handle}</span>
-                {/* The count is a FACT WITH A DATE, and the date is the link.
-                    It was true when the handle was connected; X does not tell us
-                    when it changes. Absent rather than zero when unknown. */}
-                {view.x_followers !== null ? (
-                  <span className="tabular-nums text-muted">{followers(view.x_followers)}</span>
-                ) : null}
-              </a>
-            ) : (
-              // The credentials live on the server and the decision does too.
-              //
-              // 🔴 `xConfig`, NOT A DIRECT ENV READ. The flow needs a client id
-              // AND a key to sign its state cookie with, and the cookie key
-              // falls back to the client secret when `X_STATE_SECRET` is unset.
-              // That rule lives in one function; reading `TWITTER_CLIENT_ID`
-              // here would enable the button on a deployment that has the id and
-              // no signable cookie, and the failure would arrive at the far end
-              // of an OAuth round trip instead of at this button.
-              <XConnect address={who} ready={xConfig(process.env).ok} />
-            )}
+                {xStatusMessage(xStatus)}
+              </p>
+            ) : null}
+
+            {/* THE ADDRESS AS A CONTROL, not as text. The same button the token
+                header uses, so the two cannot drift into different affordances
+                for one act. */}
+            <div className="mt-2.5">
+              <CopyAddress address={who} label="wallet address" />
+            </div>
+
+            {view.bio ? (
+              <p className="mt-3 max-w-[640px] whitespace-pre-line text-[14px] leading-relaxed text-bone">
+                {view.bio}
+              </p>
+            ) : null}
+
+            {/* The one state that is neither public nor private: we did not
+                reach the store, so the name and face above are the DERIVED ones
+                and a claimed profile may exist that this page is not showing. */}
+            {!storeRead ? (
+              <p className="mt-2 text-[12px] text-loss">Profile could not be read.</p>
+            ) : null}
           </div>
 
-          {/* WHAT CAME BACK FROM X, in the one line `xStatusMessage` owns.
-              Three tones for three kinds of outcome, and they must not collapse:
-              connected is good news, cancelled is a DECISION the user made and
-              is not a failure, and everything else went wrong and should look
-              like it. `denied` painted red would tell somebody who changed their
-              mind that they broke something. */}
-          {xStatus ? (
-            <p
-              className={`mt-2 text-[12px] ${
-                xStatus === "linked"
-                  ? "text-bone"
-                  : xStatus === "denied"
-                    ? "text-muted"
-                    : "text-loss"
-              }`}
-            >
-              {xStatusMessage(xStatus)}
-            </p>
-          ) : null}
+          {/* Rendered for everyone and drawn for nobody but the owner. The
+              button is a DISPLAY decision: app/api/profile/route.ts authorises
+              the write on its own and does not trust this. */}
+          <EditProfile
+            address={who}
+            initial={row}
+            suggested={suggested}
+            storedAvatar={storedFace}
+            defaultAvatar={defaultFace}
+            driver={store.driver}
+            note={store.note}
+          />
+        </header>
 
-          {/* THE ADDRESS AS A CONTROL, not as text. The owner asked for it to be
-              copyable and this is the same button the token header uses, so the
-              two cannot drift into different affordances for the same act. */}
-          <div className="mt-2">
-            <CopyAddress address={who} label="wallet address" />
-          </div>
-          {view.bio ? (
-            <p className="mt-3 max-w-[640px] whitespace-pre-line text-[14px] leading-relaxed text-bone">
-              {view.bio}
-            </p>
-          ) : null}
-          {/* The one state that is neither public nor private: we did not reach
-              the store, so the name and face above are the DERIVED ones and a
-              claimed profile may exist that this page is not showing. */}
-          {!storeRead ? (
-            <p className="mt-2 text-[12px] text-loss">Profile could not be read.</p>
-          ) : null}
-        </div>
-
-        {/* Rendered for everyone and drawn for nobody but the owner. The button
-            is a DISPLAY decision: app/api/profile/route.ts authorises the write
-            on its own and does not trust this. */}
-        <EditProfile
-          address={who}
-          initial={row}
-          suggested={suggested}
-          storedAvatar={storedFace}
-          defaultAvatar={defaultFace}
-          driver={store.driver}
-          note={store.note}
-        />
-      </header>
-
-      {/* ------------------------------- HOLDINGS ------------------------------ */}
-      <section className="mt-10 rounded-card border border-line bg-card">
-        {/* THE TOTAL IS THE HEADLINE, which is the shape the sibling Argus
-            portfolio got right: a label, one large figure, and the split under
-            it. A row of names with a small number in the corner makes a reader
-            add up their own money. */}
-        <div className="border-b border-line px-6 py-5">
+        {/* THE MONEY, NESTED. A label, one large figure, and what it is made of
+            underneath. A row of names with a small number in the corner makes a
+            reader add up their own money. */}
+        <div className="mt-6 rounded-card border border-line bg-page px-5 py-5 sm:px-6">
           <p className="text-[10px] uppercase tracking-[0.12em] text-gold">Total on Arc</p>
           {portfolio === null ? (
-            <p className="mt-1.5 font-display text-[34px] leading-none text-muted">Hidden</p>
+            <p className="mt-2 font-display text-[36px] leading-none text-muted sm:text-[48px]">
+              Hidden
+            </p>
           ) : portfolio.totalUsdc6 !== null ? (
-            <p className="mt-1.5 font-display text-[34px] leading-none tabular-nums text-bone sm:text-[44px]">
+            <p className="mt-2 font-display text-[36px] leading-none tabular-nums text-bone sm:text-[48px]">
               {formatUsd(portfolio.totalUsdc6)}
             </p>
           ) : (
             // 🔴 NOT A FIGURE. The cash leg never arrived, so any number here
             // would be the token subtotal wearing the word "total".
-            <p className="mt-1.5 font-display text-[34px] leading-none text-loss">Unread</p>
+            <p className="mt-2 font-display text-[36px] leading-none text-loss sm:text-[48px]">
+              Unread
+            </p>
           )}
+
+          {/* WHAT THE FIGURE IS MADE OF, and how many things it is spread
+              across. The count comes from the rows actually listed, so it can
+              never disagree with the list underneath it. */}
           {portfolio ? (
-            <p className="mt-2 text-[12px] tabular-nums text-muted">
-              {portfolio.cashUsdc6 === null ? "Cash unread" : `${formatUsd(portfolio.cashUsdc6)} cash`}
+            <p className="mt-2.5 text-[12px] tabular-nums text-muted">
+              {portfolio.cashUsdc6 === null
+                ? "Cash unread"
+                : `${formatUsd(portfolio.cashUsdc6)} cash`}
               {" and "}
               {formatUsd(portfolio.tokensUsdc6)} in tokens
+              {view.showPositions ? (
+                <>
+                  {" across "}
+                  {rows.length} position{rows.length === 1 ? "" : "s"}
+                </>
+              ) : null}
             </p>
           ) : null}
 
           {/* THE PnL, and only once there is an index behind it. Unrealised is
               null the moment any one position cannot produce one, following the
-              same rule the total above follows for its cash leg. Realised
-              survives that, because an unindexed token contributes no sells. */}
-          {/* 🔴 A ZERO IS NOT A RESULT HERE, IT IS AN ABSENCE. "$0.00 realised"
-              on a wallet that has never sold anything reads as a measured
-              break-even, and next to "Unrealised unavailable" it made a line
-              that said nothing twice. Each half prints only when it has
-              something to say, and the line disappears when neither does. The
-              reason a figure is missing still prints, in the footnote, where it
-              belongs. */}
+              rule the total above follows for its cash leg. Realised survives
+              that, because an unindexed token contributes no sells.
+              🔴 A ZERO IS NOT A RESULT HERE, IT IS AN ABSENCE. "$0.00 realised"
+              on a wallet that has never sold reads as a measured break-even, and
+              beside "Unrealised unavailable" it made a line that said nothing
+              twice. Each half prints only when it has something to say.
+              🔴 AND THERE IS NO PERIOD FIGURE. The reference carries a windowed
+              PnL. The drift check that lets a position refuse to answer is
+              whole-history and cannot say WHEN tokens moved, so a windowed
+              number reads a deposit inside the window as a gain and has no
+              partial form to degrade into. One number, no way to refuse, and it
+              looks correct. That is worse than a gap. */}
           {pnl && (pnl.unrealisedUsdc6 !== null || pnl.realisedUsdc6 !== 0n) ? (
             <p className="mt-1.5 text-[12px] tabular-nums">
               {pnl.unrealisedUsdc6 !== null ? (
@@ -472,178 +756,62 @@ export default async function ProfilePage({
               ) : null}
             </p>
           ) : null}
+
+          {/* 🔴 CASH OVER TIME, AND IT IS NOT THE FIGURE ABOVE IT. The total is
+              cash PLUS tokens valued at today's prices; this line is cash only,
+              because that is the one number the snapshot pass records. Drawing a
+              whole-portfolio history would need each token's price at each past
+              block, which is a different table that does not exist. The chart
+              titles itself "Cash history" for that reason: anyone subtracting it
+              from the total above should find the token holdings, and be right.
+
+              It renders NOTHING at all until the snapshot keeper is scheduled.
+              See `cashChartView`, which refuses on the snapshot pass's own
+              heartbeat rather than on `keeperHealth`. */}
+          {view.showPositions ? <CashChart view={cashView} /> : null}
         </div>
-
-        {!view.showPositions ? (
-          <div className="px-6 py-10 text-center">
-            <p className="text-[13px] text-bone">Hidden by the owner.</p>
-            <p className="mt-1.5 text-[12px] text-muted">Balances stay public on Arc.</p>
-          </div>
-        ) : portfolio === null ? (
-          <div className="px-6 py-10 text-center">
-            <p className="text-[13px] text-loss">Holdings unread.</p>
-          </div>
-        ) : (
-          <>
-            {/* CASH FIRST, and always drawn. On Arc the gas token IS USDC, so
-                this is the wallet's cash rather than a position, and a wallet
-                with no launches in it still has an answer here. */}
-            <div className="flex items-center gap-3 px-6 py-3.5">
-              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[var(--surface-2)] text-[11px] font-medium text-muted">
-                $
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] text-bone">USDC</span>
-                <span className="block truncate font-mono text-[11px] text-muted">Cash</span>
-              </span>
-              <span className="shrink-0 text-[13px] tabular-nums text-bone">
-                {portfolio.cashUsdc6 === null ? (
-                  <span className="text-loss">Unread</span>
-                ) : (
-                  formatUsd(portfolio.cashUsdc6)
-                )}
-              </span>
-            </div>
-
-            {/* 🔴 THE PnL VIEW IS A SUPERSET, WHICH IS WHY IT REPLACES THE
-                LIST RATHER THAN DECORATING IT. `foldPnl` returns the holdings
-                AND the tokens this wallet has fully exited, and a closed
-                position is exactly where a realised figure lives. Rendering
-                holdings and hanging PnL off them would drop every trade a
-                person actually finished. Same order either way: value first,
-                closed last. */}
-            {rows.length > 0 ? (
-              <ul className="divide-y divide-line/60 border-t border-line/60">
-                {rows.map((h) => (
-                  <li key={h.entry.address}>
-                    <Link
-                      href={`/token/${h.entry.address}`}
-                      className="flex items-center gap-3 px-6 py-3 transition-colors hover:bg-[color-mix(in_srgb,var(--surface-2)_60%,transparent)]"
-                    >
-                      <TokenAvatar
-                        src={h.entry.logo}
-                        symbol={h.entry.symbol}
-                        size={28}
-                        address={h.entry.address}
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13px] text-bone">{h.entry.name}</span>
-                        <span className="block truncate font-mono text-[11px] text-muted">
-                          {h.balanceUnreadable
-                            ? "Balance unread"
-                            : `${tokenAmount(h.raw, h.entry.decimals)} ${h.entry.symbol}`}
-                        </span>
-                      </span>
-                      <span className="shrink-0 text-right">
-                        <span className="block text-[13px] tabular-nums text-bone">
-                          {h.balanceUnreadable ? "" : formatUsd(h.marketValueUsdc6)}
-                        </span>
-                        {h.unrealisedUsdc6 !== null ? (
-                          <span
-                            className={`block text-[11px] tabular-nums ${signedUsd(h.unrealisedUsdc6).tone}`}
-                          >
-                            {signedUsd(h.unrealisedUsdc6).text}
-                          </span>
-                        ) : h.realisedUsdc6 !== null && h.raw === 0n ? (
-                          // A closed position has no unrealised figure to give,
-                          // and its realised one is the only reason it is here.
-                          <span
-                            className={`block text-[11px] tabular-nums ${signedUsd(h.realisedUsdc6).tone}`}
-                          >
-                            {signedUsd(h.realisedUsdc6).text} realised
-                          </span>
-                        ) : null}
-                      </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <div className="border-t border-line/60 px-6 py-8 text-center">
-                <p className="text-[13px] text-bone">No pad tokens held.</p>
-              </div>
-            )}
-
-            {/* WHAT THE FIGURES ABOVE DO NOT COVER, in one line rather than a
-                paragraph. The unreadable count is what makes the total a floor
-                instead of a claim, and it prints only when it is not zero. */}
-            {/* 🔴 WHY A FIGURE IS MISSING, NOT JUST THAT IT IS. Three causes
-                and they send a reader to three different places: the keeper has
-                not walked a token yet, the keeper's fills are demonstrably
-                short for one, or a `balanceOf` was refused this render and
-                fixes itself on the next. A page that said only "no PnL" would
-                send somebody to look at an indexer that is working. */}
-            <p className="border-t border-line/60 px-6 py-3 text-[11px] text-muted">
-              {portfolio.checked} launch{portfolio.checked === 1 ? "" : "es"} checked
-              {portfolio.unreadable > 0 ? `, ${portfolio.unreadable} unreadable` : ""}.{" "}
-              {health.state === "never-ran"
-                ? "Cost basis is not indexed yet, so no PnL."
-                : // formatAge is (then, now) in SECONDS and carries its own
-                  // "ago", so an age in milliseconds becomes the gap from zero.
-                  // Reused rather than re-rounded here, because the board's
-                  // "3m ago" and this one must not disagree about what 3m is.
-                  `PnL as of ${formatAge(0, Math.floor(health.ageMs / 1000))}${
-                    health.state === "stale" ? ", which is behind" : ""
-                  }.`}
-              {pnl && pnl.unindexed > 0 ? ` ${pnl.unindexed} not indexed.` : ""}
-              {pnl && pnl.incomplete > 0 ? ` ${pnl.incomplete} incomplete.` : ""}
-              {pnl && pnl.unreadableBalances > 0
-                ? ` ${pnl.unreadableBalances} balance${pnl.unreadableBalances === 1 ? "" : "s"} unread.`
-                : ""}
-            </p>
-          </>
-        )}
       </section>
 
-      <section className="mt-10 rounded-card border border-line bg-card">
-        <div className="flex items-center justify-between border-b border-line px-6 py-5">
-          <h2 className="font-display text-[17px] leading-none text-bone">Launches</h2>
-          {view.showLaunches ? (
-            <span className="text-[12px] tabular-nums text-muted">{mine.length}</span>
-          ) : null}
-        </div>
-
-        {!view.showLaunches ? (
-          <div className="px-6 py-10 text-center">
-            {/* HIDDEN, NEVER "none". This wallet may have launched twenty
-                tokens; the owner asked us not to list them. */}
-            <p className="text-[13px] text-bone">Hidden by the owner.</p>
-            <p className="mt-1.5 text-[12px] text-muted">Launches stay public on chain.</p>
-          </div>
-        ) : board === null ? (
-          <div className="px-6 py-10 text-center">
-            <p className="text-[13px] text-loss">Launches unread.</p>
-          </div>
-        ) : mine.length === 0 ? (
-          <div className="px-6 py-10 text-center">
-            <p className="text-[13px] text-bone">No launches yet.</p>
-          </div>
-        ) : (
-          <ul className="divide-y divide-line/60">
-            {mine.map((e) => (
-              <li key={e.address}>
-                <Link
-                  href={`/token/${e.address}`}
-                  className="flex items-center gap-3 px-6 py-3 transition-colors hover:bg-[color-mix(in_srgb,var(--surface-2)_60%,transparent)]"
-                >
-                  <TokenAvatar src={e.logo} symbol={e.symbol} size={28} address={e.address} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13px] text-bone">{e.name}</span>
-                    <span className="block truncate font-mono text-[11px] text-muted">
-                      ${e.symbol}
-                    </span>
-                  </span>
-                  <span className="shrink-0 text-[13px] tabular-nums text-bone">
-                    {e.marketCapUsdc6 ? formatCompactUsd(BigInt(e.marketCapUsdc6)) : ""}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <ProfilePanels
+        handle={handle}
+        initial={panel}
+        positions={positionsPanel}
+        launches={launchesPanel}
+      />
 
       <p className="mt-6 text-[12px] text-muted">Activity arrives with the ledger index.</p>
     </main>
+  );
+}
+
+/// A figure with its name over it.
+///
+/// 🔴 THE LABEL IS PER VALUE RATHER THAN A TABLE HEADER, which is what lets a
+/// row be read on its own. On a phone the header of a table has scrolled off by
+/// the third row, and a column of bare numbers under nothing is a guess.
+///
+/// `w` fixes the column so figures line up down the list without a table
+/// element. Without it every row sizes to its own content and the page reads as
+/// ragged, which is the specific thing that made the old single-number rows look
+/// unfinished.
+function Stat({
+  label,
+  children,
+  w = "",
+  hideOnPhone = false,
+}: {
+  label: string;
+  children: React.ReactNode;
+  w?: string;
+  /// For the column that is nice to have and not worth a line break on a narrow
+  /// screen. Hidden with a utility rather than dropped from the markup, so the
+  /// value is still there for anyone reading the page another way.
+  hideOnPhone?: boolean;
+}) {
+  return (
+    <span className={`${hideOnPhone ? "hidden sm:block" : "block"} ${w} shrink-0`}>
+      <span className="block text-[10px] uppercase tracking-[0.08em] text-hint">{label}</span>
+      <span className="mt-1 block text-[13px] tabular-nums text-bone">{children}</span>
+    </span>
   );
 }

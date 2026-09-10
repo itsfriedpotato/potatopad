@@ -26,6 +26,19 @@
 /// public client (or `verifyHash`, which handles ERC-6492 for accounts not yet
 /// deployed) - a chain call, in a module that is allowed one.
 ///
+/// 🔴 WHOEVER MAKES THAT CALL IS ADDING THIS PATH'S FIRST SELECTOR, and should
+/// read the sentence above as a warning as much as an instruction. ERC-1271
+/// means invoking `isValidSignature` on a wallet contract, so a path that today
+/// depends on nothing but arithmetic would acquire a dependency on somebody
+/// else's deployed code and on the shape that code has THIS WEEK. Two defects of
+/// exactly that kind were found in this repo on one day: a keeper asserting
+/// `claim()` pays `msg.sender`, and a fee card hardcoding a selector that a
+/// pending PR replaces rather than adds beside. Both read as correct, because
+/// the comment beside each recorded a real measurement with no expiry written on
+/// it. So when it comes: simulate before writing, take the selector from an ABI
+/// rather than pinning it, and give the note you leave behind a CONDITION that
+/// makes it false when the world moves, not just a date.
+///
 /// WHAT IS PURE HERE AND WHAT IS NOT. Everything in this file is storage-free:
 /// the nonce STORE is the persistence track's, and it arrives as an interface.
 /// The decisions about a nonce - is it this address's, is it spent, is it still

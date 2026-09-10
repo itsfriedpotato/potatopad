@@ -31,6 +31,8 @@ import {BaseError, UserRejectedRequestError} from "viem";
 
 import {
   driverNote,
+  hyphenHint,
+  hyphenSuggestion,
   profileSubjectValues,
   visibilitySubjectValues,
   type DriverName,
@@ -38,7 +40,7 @@ import {
 } from "@/lib/profile/edit";
 import {BIO_MAX, USERNAME_MAX, usernameError} from "@/lib/profile/name";
 import {useWallet} from "@/lib/wallet";
-import {useWalletSession} from "@/lib/profile/useSession";
+import {SESSION_PROMISE, SESSION_WAITING, useWalletSession} from "@/lib/profile/useSession";
 
 const FOCUS =
   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi";
@@ -84,7 +86,7 @@ export function EditProfile(props: EditProfileProps) {
   const {address, initial, suggested, storedAvatar, defaultAvatar, driver, note} = props;
   const router = useRouter();
   const {account} = useWallet();
-  const {sessionFor, ensureSession} = useWalletSession();
+  const {willPrompt, ensureSession} = useWalletSession();
 
   const [open, setOpen] = useState(false);
   const [username, setUsername] = useState(initial?.username ?? suggested);
@@ -106,6 +108,36 @@ export function EditProfile(props: EditProfileProps) {
   const dialog = useRef<HTMLDialogElement>(null);
 
   const [busy, setBusy] = useState<null | "save" | "upload" | "private">(null);
+
+  /// WHICH LEG OF A TWO LEG ACTION IS RUNNING.
+  ///
+  /// 🔴 A LABEL THAT NAMES THE WRONG LEG IS HOW A SIGNATURE GETS READ AS THE
+  /// ACTION ITSELF. `save()` opens a wallet dialog before it saves anything, and
+  /// while that dialog sat open this button read "Saving...". Somebody looking
+  /// at a signature request in front of a page that claims to be saving
+  /// concludes the signature IS the save, which is the confusion reported
+  /// against the Connect X button in the same words: "it opens a trx? thats
+  /// confusing. we shouldn't sign a trx for these."
+  ///
+  /// Nothing was actually wrong with the request. The page was describing it
+  /// wrongly, which is the cheaper bug to have and the harder one to notice.
+  const [phase, setPhase] = useState<null | "signing" | "working">(null);
+
+  /// Run the session leg with the label telling the truth about it.
+  ///
+  /// The phase starts at "working" when no dialog is coming, so somebody who
+  /// signed last week is never told to check a wallet that stays shut. That is
+  /// why `willPrompt` has to be the session hook's own comparison rather than a
+  /// second guess made here.
+  const withSession = useCallback(
+    async <T,>(run: () => Promise<T>): Promise<T> => {
+      setPhase(willPrompt ? "signing" : "working");
+      await ensureSession();
+      setPhase("working");
+      return run();
+    },
+    [willPrompt, ensureSession],
+  );
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
 
@@ -136,6 +168,18 @@ export function EditProfile(props: EditProfileProps) {
   const provedX = initial?.x_verified ? (initial.x_handle ?? null) : null;
 
   const nameFault = useMemo(() => usernameError(username, provedX), [username, provedX]);
+
+  /// The way out, when the hyphen rule is what bit and nothing else is wrong.
+  ///
+  /// 🔴 THE BROWSER KNOWS NOTHING ABOUT WHAT IS TAKEN, so the default empty set
+  /// is passed and the offer may name something somebody already holds. The save
+  /// then refuses with "That name is taken.", which is one visible step rather
+  /// than a debounced lookup on every keystroke. Same degradation `SUGGEST_DEPTH`
+  /// documents for the server's own suggestion.
+  const hyphenOffer = useMemo(
+    () => hyphenSuggestion(username, undefined, provedX),
+    [username, provedX],
+  );
 
   /* The sign-once session lives in `lib/profile/useSession.ts` rather than
      here, because the Connect X button needs exactly the same thing and shipped
@@ -202,14 +246,15 @@ export function EditProfile(props: EditProfileProps) {
       // Signed over the SAME values that are sent, produced by the same function
       // the route calls on the values it is about to write.
       const values = profileSubjectValues(account, edit);
-      await ensureSession();
-      await post({
-        action: "profile",
-        address: account,
-        username: values.displayName,
-        bio: values.bio,
-        avatarUrl: values.avatarUrl,
-      });
+      await withSession(() =>
+        post({
+          action: "profile",
+          address: account,
+          username: values.displayName,
+          bio: values.bio,
+          avatarUrl: values.avatarUrl,
+        }),
+      );
       setSaved(true);
       setPicked((old) => {
         if (old) URL.revokeObjectURL(old);
@@ -220,8 +265,9 @@ export function EditProfile(props: EditProfileProps) {
       if (!rejected(e)) setError(e instanceof Error ? e.message : "Save failed.");
     } finally {
       setBusy(null);
+      setPhase(null);
     }
-  }, [account, username, bio, avatarUrl, ensureSession, post, router]);
+  }, [account, username, bio, avatarUrl, withSession, post, router]);
 
   const togglePrivate = useCallback(
     async (next: boolean) => {
@@ -230,17 +276,19 @@ export function EditProfile(props: EditProfileProps) {
       setSaved(false);
       setBusy("private");
       try {
-        await ensureSession();
-        await post({action: "visibility", address: account, isPrivate: next});
+        await withSession(() =>
+          post({action: "visibility", address: account, isPrivate: next}),
+        );
         setPrivate(next);
         router.refresh();
       } catch (e) {
         if (!rejected(e)) setError(e instanceof Error ? e.message : "Could not change that.");
       } finally {
         setBusy(null);
+        setPhase(null);
       }
     },
-    [account, ensureSession, post, router],
+    [account, withSession, post, router],
   );
 
   /* ------------------------------- rendering ------------------------------ */
@@ -359,7 +407,28 @@ export function EditProfile(props: EditProfileProps) {
             placeholder={suggested}
             className={inputClass}
           />
-          {nameFault ? (
+          {hyphenOffer ? (
+            // 🔴 A NAME, NOT A LECTURE. `usernameError`'s line for this case is
+            // correct and is a dead end: it states the rule, gives an example
+            // nobody can use, and leaves the person to invent something. The
+            // owner met it as "is that normal? i have to setup hyphens?". The
+            // offer below is built from the word they typed, so accepting it
+            // costs one click and keeps the name they came here for.
+            //
+            // The RULE is untouched. `hyphenSuggestion` returns null unless the
+            // hyphen rule is the only thing wrong, so this branch cannot swallow
+            // any other message.
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="text-[12px] text-muted">{hyphenHint(hyphenOffer)}</span>
+              <button
+                type="button"
+                onClick={() => setUsername(hyphenOffer.suggestion)}
+                className={`text-[12px] text-gold transition-colors hover:text-gold-hi ${FOCUS}`}
+              >
+                Take {hyphenOffer.suggestion}
+              </button>
+            </div>
+          ) : nameFault ? (
             <p className="mt-1.5 text-[12px] text-loss">{nameFault}</p>
           ) : provedX && username.trim().toLowerCase() !== provedX.toLowerCase() ? (
             // 🔴 OFFERED, NEVER TAKEN. Connecting X sets the handle and the
@@ -420,8 +489,14 @@ export function EditProfile(props: EditProfileProps) {
             />
             Private profile
           </label>
+          {/* 🔴 THE TOGGLE OPENS A WALLET DIALOG TOO, and this line used to say
+              nothing about it: the checkbox simply went disabled while a prompt
+              nobody had been warned about appeared. Silence is the same defect
+              as the wrong label on Save, minus the label. */}
           <span className="text-[12px] text-muted">
-            Hides launches and holdings. Name and face stay.
+            {busy === "private" && phase === "signing"
+              ? SESSION_WAITING
+              : "Hides launches and holdings. Name and face stay."}
           </span>
         </div>
 
@@ -432,7 +507,11 @@ export function EditProfile(props: EditProfileProps) {
             disabled={working || nameFault !== null}
             className={`rounded-[6px] bg-gold px-5 py-2.5 text-[13px] font-medium text-gold-on transition-opacity hover:opacity-90 disabled:opacity-40 ${FOCUS}`}
           >
-            {busy === "save" ? "Saving..." : "Save"}
+            {busy !== "save"
+              ? "Save"
+              : phase === "signing"
+                ? SESSION_WAITING
+                : "Saving..."}
           </button>
           {saved ? <span className="text-[12px] text-bone">Saved.</span> : null}
           {/* 🔴 SAID ONCE, WHEN IT IS TRUE. The first save opens a session and
@@ -440,8 +519,8 @@ export function EditProfile(props: EditProfileProps) {
               standing "you will be asked to sign" would be wrong six days out
               of seven, and "Sign to confirm" is what made a reader think a
               checkbox was about to spend money. */}
-          {!sessionFor ? (
-            <span className="text-[12px] text-muted">Signs in once. Free, no transaction.</span>
+          {willPrompt ? (
+            <span className="text-[12px] text-muted">{SESSION_PROMISE}</span>
           ) : null}
           {/* Where a save actually goes. A file beside a dev server and a
               database are both "saved" and only one of them survives a deploy. */}

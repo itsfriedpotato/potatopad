@@ -12,10 +12,14 @@ import {
   fillDriverNote,
   fillKey,
   fillStoreFor,
+  foldCashSeries,
   keeperHealth,
   normaliseFill,
+  snapshotKey,
   STALE_BLOCKS,
   STALE_MS,
+  utcDay,
+  type CashSnapshot,
   type Fill,
   type KeeperHeartbeat,
   type TokenCheckpoint,
@@ -85,6 +89,17 @@ function checkpoint(over: Partial<TokenCheckpoint> = {}): TokenCheckpoint {
   };
 }
 
+function snapshot(over: Partial<CashSnapshot> = {}): CashSnapshot {
+  return {
+    address: ALICE,
+    day: "2026-09-09",
+    usdc6: (145n * 1_000_000n).toString(),
+    block: 19_990_000,
+    tsSec: 1_760_000_000,
+    ...over,
+  };
+}
+
 function heartbeat(over: Partial<KeeperHeartbeat> = {}): KeeperHeartbeat {
   return {
     lastRunStartedAt: "2026-09-09T12:00:00.000Z",
@@ -93,6 +108,9 @@ function heartbeat(over: Partial<KeeperHeartbeat> = {}): KeeperHeartbeat {
     safeHeadBlock: 19_990_008,
     tokens: 4,
     errors: 0,
+    lastSnapshotDay: "2026-09-09",
+    snapshotWallets: 566,
+    snapshotFailures: 0,
     driver: "file",
     ...over,
   };
@@ -404,6 +422,187 @@ describe("what a page should say about the ledger", () => {
     // stale half, not the checkpoint. Zero, not a negative.
     const h = keeperHealth(heartbeat(), [checkpoint({throughBlock: 20_000_000})], now);
     assert.equal(h.behindBlocks, 0);
+  });
+});
+
+describe("the day a sample belongs to", () => {
+  it("🔴 is UTC, because the day is half the key", () => {
+    // A keeper on a laptop in one zone and a keeper on Railway in UTC must not
+    // disagree about which day a 23:30 sample belongs to: they would write two
+    // rows for it, or overwrite each other.
+    assert.equal(utcDay(Date.parse("2026-09-09T23:30:00.000Z")), "2026-09-09");
+    assert.equal(utcDay(Date.parse("2026-09-09T00:00:00.000Z")), "2026-09-09");
+    assert.equal(utcDay(Date.parse("2026-09-10T00:00:00.000Z")), "2026-09-10");
+  });
+
+  it("puts the wallet and the day in the snapshot key, and lowercases", () => {
+    assert.equal(
+      snapshotKey({address: ALICE.toUpperCase().replace("0X", "0x"), day: "2026-09-09"}),
+      `${ALICE}:2026-09-09`,
+    );
+    assert.notEqual(
+      snapshotKey({address: ALICE, day: "2026-09-09"}),
+      snapshotKey({address: ALICE, day: "2026-09-10"}),
+    );
+  });
+});
+
+describe("a cash snapshot round trips through a file", () => {
+  it("writes and reads one wallet's series, oldest first", async () => {
+    const s = store(tmp());
+    assert.equal(
+      await s.writeSnapshots([snapshot({day: "2026-09-10"}), snapshot({day: "2026-09-08"})]),
+      2,
+    );
+    const rows = await s.readSnapshots(ALICE);
+    assert.deepEqual(rows.map((r) => r.day), ["2026-09-08", "2026-09-10"]);
+  });
+
+  it("🔴 is idempotent per (address, day)", async () => {
+    // The keeper is restarted, double-run and caught mid-pass. A second write
+    // for one wallet on one day must update, not append: two points on a day
+    // would draw a vertical segment through the chart.
+    const s = store(tmp());
+    assert.equal(await s.writeSnapshots([snapshot()]), 1);
+    assert.equal(await s.writeSnapshots([snapshot({usdc6: "999000000"})]), 0);
+    const rows = await s.readSnapshots(ALICE);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].usdc6, "999000000", "the later read replaced the earlier one");
+  });
+
+  it("keeps two wallets' series apart", async () => {
+    const s = store(tmp());
+    await s.writeSnapshots([snapshot({address: ALICE}), snapshot({address: BOB})]);
+    assert.equal((await s.readSnapshots(ALICE)).length, 1);
+    assert.equal((await s.readSnapshots(BOB)).length, 1);
+  });
+
+  it("answers which wallets already have a row for a day", async () => {
+    // What makes a --loop pass free after the first sample of the day, and
+    // therefore what keeps the endpoint from being asked for a few thousand
+    // balances every five minutes.
+    const s = store(tmp());
+    await s.writeSnapshots([snapshot({address: ALICE, day: "2026-09-09"})]);
+    assert.deepEqual([...(await s.snapshottedOn("2026-09-09"))], [ALICE]);
+    assert.equal((await s.snapshottedOn("2026-09-10")).size, 0);
+  });
+
+  it("names every wallet the fills index has seen, and only those", async () => {
+    // 🔴 This set IS the bound on the whole cash series. A wallet absent from
+    // the fills index gets no history at all, however long it has held.
+    const s = store(tmp());
+    await s.writeFills([fill({address: ALICE}), fill({address: BOB, logIndex: 9})]);
+    assert.deepEqual((await s.knownWallets()).sort(), [ALICE, BOB].sort());
+  });
+
+  it("is an empty series for a wallet never sampled, not a throw", async () => {
+    assert.deepEqual(await store(tmp()).readSnapshots(BOB), []);
+  });
+});
+
+describe("what a cash chart may honestly draw", () => {
+  it("🔴 says NEVER OBSERVED rather than handing back an empty chart", () => {
+    // An empty axis says the wallet has always held nothing. The truth is that
+    // either it never appeared in the fills index or the keeper never ran.
+    const s = foldCashSeries([]);
+    assert.equal(s.state, "never-observed");
+    assert.equal(s.observedFrom, null);
+  });
+
+  it("🔴 carries the left edge out as an OBSERVATION start", () => {
+    // The field exists so a chart cannot derive its axis from the rows and
+    // thereby state that the wallet held nothing before the first sample. It
+    // held something or it did not; nobody was looking.
+    const s = foldCashSeries([snapshot({day: "2026-09-08"}), snapshot({day: "2026-09-09"})]);
+    assert.equal(s.observedFrom, "2026-09-08");
+    assert.equal(s.observedTo, "2026-09-09");
+    assert.equal(s.state, "observed");
+  });
+
+  it("🔴 reports a missing day as a GAP rather than closing over it", () => {
+    // A failed read writes no row, so a day with none is a day nobody looked.
+    // A line drawn straight across asserts a balance that was never read.
+    const s = foldCashSeries([
+      snapshot({day: "2026-09-07"}),
+      snapshot({day: "2026-09-10"}),
+    ]);
+    assert.deepEqual(s.gaps, ["2026-09-08", "2026-09-09"]);
+  });
+
+  it("has no gaps in a contiguous series", () => {
+    const s = foldCashSeries([
+      snapshot({day: "2026-09-07"}),
+      snapshot({day: "2026-09-08"}),
+      snapshot({day: "2026-09-09"}),
+    ]);
+    assert.deepEqual(s.gaps, []);
+  });
+
+  it("crosses a month boundary without inventing days", () => {
+    // Date arithmetic on YYYY-MM-DD strings is where an off-by-one lives. Aug
+    // 31 to Sep 2 has exactly one day between it.
+    const s = foldCashSeries([snapshot({day: "2026-08-31"}), snapshot({day: "2026-09-02"})]);
+    assert.deepEqual(s.gaps, ["2026-09-01"]);
+  });
+
+  it("sorts, so a store answering out of order does not invert the axis", () => {
+    const s = foldCashSeries([snapshot({day: "2026-09-10"}), snapshot({day: "2026-09-08"})]);
+    assert.deepEqual(s.points.map((p) => p.day), ["2026-09-08", "2026-09-10"]);
+  });
+
+  it("collapses two rows for one day rather than drawing a vertical segment", () => {
+    const s = foldCashSeries([snapshot({usdc6: "1"}), snapshot({usdc6: "2"})]);
+    assert.equal(s.points.length, 1);
+    assert.equal(s.points[0].usdc6, "2");
+  });
+
+  it("keeps a real zero balance, which is not the same as a gap", () => {
+    // A sampled zero is a wallet that spent everything, and it must draw at the
+    // floor. Only an ABSENT day is a gap.
+    const s = foldCashSeries([snapshot({day: "2026-09-08", usdc6: "0"})]);
+    assert.equal(s.state, "observed");
+    assert.equal(s.points[0].usdc6, "0");
+    assert.deepEqual(s.gaps, []);
+  });
+});
+
+describe("the snapshot half of the heartbeat", () => {
+  const now = Date.parse("2026-09-09T12:05:00.000Z");
+
+  it("🔴 is a SEPARATE fact from the log walk finishing", async () => {
+    // The two passes fail independently. A keeper walking logs happily while
+    // every balance read is refused leaves a fresh run timestamp sitting over a
+    // cash series that stopped days ago.
+    const s = store(tmp());
+    await s.writeHeartbeat(heartbeat({lastSnapshotDay: null}));
+    const hb = await s.readHeartbeat();
+    assert.equal(hb?.lastRunFinishedAt !== null, true, "the walk finished");
+    assert.equal(hb?.lastSnapshotDay ?? null, null, "and the sample never has");
+    // The fills health fold is deliberately unaffected: it answers about the
+    // ledger, and a cash chart must consult the snapshot day itself.
+    assert.equal(keeperHealth(hb, [checkpoint({throughBlock: 19_990_008})], now).state, "current");
+  });
+
+  it("carries the sampled and failed counts, which are what make a gap legible", async () => {
+    const s = store(tmp());
+    await s.writeHeartbeat(
+      heartbeat({lastSnapshotDay: "2026-09-09", snapshotWallets: 566, snapshotFailures: 4}),
+    );
+    const hb = await s.readHeartbeat();
+    assert.equal(hb?.snapshotWallets, 566);
+    assert.equal(hb?.snapshotFailures, 4, "four wallets have no row for the day");
+  });
+
+  it("reads a heartbeat written before the snapshot columns existed", async () => {
+    // A row from an earlier keeper, or a database where the migration has not
+    // run. Absent means never sampled, which is the same thing null means.
+    const s = store(tmp());
+    const {lastSnapshotDay, snapshotWallets, snapshotFailures, ...old} = heartbeat();
+    void lastSnapshotDay, void snapshotWallets, void snapshotFailures;
+    await s.writeHeartbeat(old as KeeperHeartbeat);
+    const hb = await s.readHeartbeat();
+    assert.equal(hb?.lastSnapshotDay ?? null, null);
+    assert.equal(hb?.snapshotWallets ?? 0, 0);
   });
 });
 

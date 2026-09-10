@@ -3,7 +3,7 @@
 import {useState} from "react";
 
 import {useWallet} from "@/lib/wallet";
-import {useWalletSession} from "@/lib/profile/useSession";
+import {SESSION_PROMISE, SESSION_WAITING, useWalletSession} from "@/lib/profile/useSession";
 
 /**
  * THE "CONNECT X" CONTROL, AND ONLY WHEN THERE IS SOMETHING TO CONNECT.
@@ -33,7 +33,7 @@ type Phase = null | "signing" | "opening";
 
 export function XConnect({address, ready}: {address: string; ready: boolean}) {
   const {account} = useWallet();
-  const {sessionFor, ensureSession} = useWalletSession();
+  const {willPrompt, ensureSession} = useWalletSession();
   const [phase, setPhase] = useState<Phase>(null);
   const [error, setError] = useState("");
 
@@ -45,14 +45,18 @@ export function XConnect({address, ready}: {address: string; ready: boolean}) {
   /// wallet when the session is already this account's, so announcing a
   /// signature there would describe a prompt that never opens.
   ///
-  /// 🔴 `sessionFor` IS NULL BOTH WHILE THE FIRST READ IS IN FLIGHT AND WHEN
-  /// THERE IS GENUINELY NO SESSION, and lib/profile/useSession.ts says so: the
-  /// two are not distinguished because nothing acted on the difference until
-  /// now. So somebody who HAS a session sees this line until that read lands.
-  /// Erring that way deliberately, because the two mistakes are not equal: a
-  /// warning that appears and resolves is a flicker, and a missing one is the
-  /// surprise being fixed here.
-  const needsSignature = sessionFor === null || sessionFor.toLowerCase() !== account.toLowerCase();
+  /// 🔴 THE HOOK'S OWN COMPARISON, not a second copy of it. This was computed
+  /// here and again in ./EditProfile.tsx, and the two spellings had already
+  /// drifted: one tested `!sessionFor` and so went quiet after a WALLET SWITCH,
+  /// which is precisely when a prompt is coming. `willPrompt` is derived beside
+  /// the early return it predicts, so a caller cannot promise silence and then
+  /// interrupt.
+  ///
+  /// It stays true while the first session read is in flight, because
+  /// `sessionFor` does not distinguish "not read yet" from "no session". That
+  /// erring is deliberate: a warning that appears and resolves is a flicker, a
+  /// missing one is the surprise being fixed here.
+  const needsSignature = willPrompt;
 
   // 🔴 AN ENABLED BUTTON THAT 404s IS WORSE THAN A DISABLED ONE. Without X
   // credentials the route cannot start an OAuth flow, and a live looking button
@@ -120,19 +124,25 @@ export function XConnect({address, ready}: {address: string; ready: boolean}) {
           focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
       >
         <XGlyph />
-        {phase === "signing" ? "Check your wallet..." : phase === "opening" ? "Opening X..." : "Connect X"}
+        {phase === "signing" ? SESSION_WAITING : phase === "opening" ? "Opening X..." : "Connect X"}
       </button>
       {/* 🔴 SAID BEFORE THE CLICK, NOT AFTER IT. The prompt cannot be removed:
           the route binds an X handle to a wallet, so the server has to know the
-          caller controls that wallet or anyone could link their X account to
-          somebody else's address. What it CAN stop being is a surprise, and the
-          two words that kill the fear are the two the wallet does not say. It
-          costs one dialog per browser per week, so this is not a standing tax
-          the copy would be understating. */}
+          caller controls that wallet, or anyone could link their X account to
+          somebody else's address. What it can stop being is a SURPRISE. "No
+          transaction" carries the whole load, because the report was "it opens a
+          trx? thats confusing" and a wallet heading it "Unknown Signature Type"
+          says nothing to contradict that.
+          🔴 ONE CONSTANT, NOT TWO MATCHING LITERALS. It is the SAME signature
+          opening the SAME session, so a user who signs here does not sign again
+          to save, and two spellings of one promise read as two different
+          prompts. It was kept in step by a comment asking the next reader to be
+          careful; it is now `SESSION_PROMISE`, beside the hook that owns the
+          session. */}
       {error ? (
         <span className="text-[12px] text-loss">{error}</span>
       ) : needsSignature && phase === null ? (
-        <span className="text-[12px] text-muted">One signature to prove the wallet is yours. Free, not a transaction.</span>
+        <span className="text-[12px] text-muted">{SESSION_PROMISE}</span>
       ) : null}
     </span>
   );
