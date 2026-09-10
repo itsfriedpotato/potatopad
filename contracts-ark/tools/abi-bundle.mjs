@@ -391,6 +391,7 @@ function build() {
         line: "hooked-v4",
         current: false,
         launchStructWords: 9,
+        deployBlock: 19674154,
         note: "LAUNCH_STRUCT_WORDS() reverts. Same struct without tickBond; confirmed 288 bytes on chain.",
       },
       {
@@ -406,6 +407,7 @@ function build() {
         line: "legacy-v3",
         current: false,
         launchStructWords: 10,
+        deployBlock: 18817867,
         note: "The first Portal. Launched ARGUS at 0xece5ca8bf9220718e5727754026757512212cb3c, which is a TOKEN and not a Portal.",
       },
     ],
@@ -421,7 +423,7 @@ function build() {
         signature: "LAUNCH_STRUCT_WORDS()",
         selector: `0x${keccak_256("LAUNCH_STRUCT_WORDS()").slice(0, 8)}`,
         returns: "uint8",
-        answers10On: "0xa36c443a797771df82533b8b4a86f0affd970862",
+        answers10On: "0x07a688a001f416cc433c68ff56aa26bc5131cc6e",
         onOlderPortals:
           "Reverts. On Arc a missing selector answers 0x with trace[0].error == 'Reverted' rather than a revert string, so treat 'no usable answer' as 'not the current line' and pick the decoder from the Portal address.",
       },
@@ -441,8 +443,20 @@ function build() {
         "bonded() lives on the HOOK, which is word 4. Also bondTick() and bondBound(). The hook latches the flag inside afterSwap, in the same transaction as the swap that crosses tickBond. There is no bond() and no bondable() anywhere on this line.",
       poolId:
         "keccak256(abi.encode(currency0, currency1, fee, tickSpacing, hooks)). THE HOOK IS PART OF THE KEY; omitting it yields a different, empty pool id. Every Argus v4 launch uses fee 10000 and tickSpacing 200. Prefer reading it from TokenCreated.poolId or hook.poolId() over rebuilding the key.",
-      swapLogs:
-        "Swap is emitted by the PoolManager singleton, so the pool id in topic 1 is the only thing separating your token's trades from every other v4 trade on Arc. Filtering by address alone returns the whole chain. The data is SIX words: v3's five plus a trailing uint24 fee. Amounts are int128 but sign-extended across the full word, so a v3 decoder reads them correctly after truncating to five words.",
+      swapLogs: {
+        emitter:
+          "Swap is emitted by the PoolManager singleton, so the pool id in topic 1 is the only thing separating your token's trades from every other v4 trade on Arc. Filtering by address alone returns the whole chain. The data is SIX words: v3's five plus a trailing uint24 fee. Amounts are int128 but sign-extended across the full word, so a v3 decoder reads them correctly after truncating to five words.",
+        // 🔴 THE SINGLE MOST EXPENSIVE THING AN INDEXER CAN GET WRONG HERE, and
+        // it is invisible: no decode fails, every row renders, and every buy is
+        // labelled a sell. We shipped this bug ourselves and it reached
+        // production.
+        signConvention:
+          "🔴 v4 SIGNS ITS AMOUNTS FROM THE SWAPPER'S SIDE, WHICH IS THE OPPOSITE OF UNISWAP v3. On v3 a negative leg is the amount that LEFT the pool. On v4 a negative leg is what the SWAPPER PAID. So a buy of the token is `tokenAmount < 0` on v3 and `tokenAmount > 0` on v4, and a decoder shared between the two labels every trade backwards on one of them. Nothing throws and nothing looks wrong: the magnitudes are identical either way and only the side flips.",
+        signConventionEvidence:
+          "Measured on Arc mainnet, not read off a doc. sqrtPriceX96 is emitted INSIDE the swap log, so the direction the pool moved is knowable from the logs alone with no opinion about which token is which, and liquidity changes do not move it. Correlating sign(amount0) against that direction across consecutive swaps in one pool: v4, 48 pairs over 13 pools, 48 swapper / 0 pool. v3, 217 pairs over 67 pools, 0 swapper / 217 pool. Unanimous both ways.",
+        sideRule:
+          "isBuy = tokenLeg > 0 on v4. Take magnitudes with abs() for size and volume: those are identical under either convention, which is why a volume figure can look perfectly correct while every side is inverted.",
+      },
       legacyTokenCreated: {
         note: "The legacy line's TokenCreated is a DIFFERENT event with a different body: its fifth field is `address pool`, not `bytes32 poolId`. Decoding a legacy log against the hooked parameter list does not throw; it returns whichever strings happen to line up. Match on topic0.",
         hooked: `0x${keccak_256("TokenCreated(address,address,string,string,bytes32,string,string,string,string)")}`,
