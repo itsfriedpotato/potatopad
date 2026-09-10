@@ -5,7 +5,10 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 
 import {V4PoolKey} from "../ArgusV4FeeLocker.sol";
-import {IV4PoolManager, IV4StateView, V4SwapParams} from "../ArgusV4Portal.sol";
+// 🔴 NOT `../ArgusV4Portal.sol`, which is where these three used to be declared.
+// This library is on the HOOKED line and that file is not, so importing from it
+// made the hookless Portal a compile-time dependency of the shipping build.
+import {IV4PoolManager, IV4StateView, V4SwapParams} from "../types/ArgusV4Types.sol";
 import {ArgusUnits} from "./ArgusUnits.sol";
 import {TickMath} from "./TickMath.sol";
 import {ArgusConstants} from "../types/ArgusTypes.sol";
