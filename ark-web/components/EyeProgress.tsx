@@ -116,17 +116,43 @@ const UNKNOWN_APERTURE = 0.5;
 export function eyeMark(stage: LaunchStage, boardingBps: number | null): EyeMark {
   const bps = boardingBps === null ? null : Math.max(0, Math.min(10_000, boardingBps));
 
-  // 🔴 A TRAVELLING STAGE WITH NO READING FALLS BACK TO UNKNOWN rather than to
-  // zero. `launchStage` never returns "boarding" or "curve" for a null
-  // `boardingBps`, so this is a caller having passed a stage and a figure that
-  // came from different rows, and drawing a shut eye for it would announce
-  // "Boarding, 0%" for a token that may be anywhere on its curve. The board
-  // already made this exact mistake once, with the card announcing "Boarding,
-  // 0%" for a v4 line that has no curve at all.
-  const travelling = stage === "boarding" || stage === "curve";
-  if (travelling && bps === null) return unknownMark();
+  if (stage === "boarding" || stage === "curve") {
+    // 🔴 A TRAVELLING STAGE WITH NO READING FALLS BACK TO UNKNOWN rather
+    // than to zero. `launchStage` never returns "boarding" or "curve" for a
+    // null `boardingBps`, so this is a caller having taken the stage from one
+    // row and the number from another, and drawing a shut eye for it would
+    // announce "Boarding, 0%" for a token that may be anywhere on its curve.
+    // The board already made this exact mistake once, with the card announcing
+    // "Boarding, 0%" for a v4 line that has no curve at all.
+    if (bps === null) return unknownMark();
 
-  if (stage === "unknown") return unknownMark();
+    // The two travelling stages are one mark on purpose: at 40% the hooked
+    // line and the bonding line are making the same claim about where the
+    // price is, and what differs is where they END, which is the branches
+    // below. A second travelling mark would be a distinction with nothing
+    // behind it at the moment a reader looks.
+    const h = OPEN_H * (bps / 10_000);
+    return {
+      // 🔴 NOT ROUNDED, AND THE TEST CAUGHT THIS ONE. `round2` on the ratio
+      // sends 9,999bps to exactly 1, which is the drawn form of the bug that
+      // put "BOARDING 100%" on $ARCASH: a token whose flag is still false
+      // reporting the same aperture as one that is done. Rounding belongs to
+      // the path coordinates, where a hundredth of a unit is a hundredth of a
+      // pixel, and nowhere near the number anything else compares against 1.
+      aperture: bps / 10_000,
+      d: lidPath(round2(h)),
+      pupil: "disc",
+      // The pupil is never wider than the opening, which is what buys the mark
+      // its way out of a clipPath. It caps at PUPIL_R around 83% so the last
+      // sixth of the curve is the lid moving alone.
+      pupilR: round2(Math.min(PUPIL_R, h * 0.6)),
+      tone: "gold",
+      label:
+        stage === "curve"
+          ? `On the curve, ${boardingLabel(bps).spoken} to the milestone`
+          : `Boarding, ${boardingLabel(bps).spoken}`,
+    };
+  }
 
   if (stage === "bonded") {
     return {
@@ -177,32 +203,17 @@ export function eyeMark(stage: LaunchStage, boardingBps: number | null): EyeMark
     };
   }
 
-  // Travelling, on either line. The two are one mark on purpose: at 40% the
-  // hooked line and the bonding line are making the same claim about where the
-  // price is, and what differs is where they END, which is the two branches
-  // above. A second travelling mark would be a distinction with nothing behind
-  // it at the moment a reader looks.
-  const h = OPEN_H * ((bps as number) / 10_000);
-  return {
-    // 🔴 NOT ROUNDED, AND THE TEST CAUGHT THIS ONE. `round2` on the ratio
-    // sends 9,999bps to exactly 1, which is the drawn form of the bug that put
-    // "BOARDING 100%" on $ARCASH: a token whose flag is still false reporting
-    // the same aperture as one that is done. Rounding belongs to the path
-    // coordinates, where a hundredth of a unit is a hundredth of a pixel, and
-    // nowhere near the number anything else compares against 1.
-    aperture: (bps as number) / 10_000,
-    d: lidPath(round2(h)),
-    pupil: "disc",
-    // The pupil is never wider than the opening, which is what buys the mark
-    // its way out of a clipPath. It caps at PUPIL_R around 83% so the last
-    // sixth of the curve is the lid moving alone.
-    pupilR: round2(Math.min(PUPIL_R, h * 0.6)),
-    tone: "gold",
-    label:
-      stage === "curve"
-        ? `On the curve, ${boardingLabel(bps as number).spoken} to the milestone`
-        : `Boarding, ${boardingLabel(bps as number).spoken}`,
-  };
+  if (stage === "unknown") return unknownMark();
+
+  // 🔴 EXHAUSTIVE ON PURPOSE. All six return above, so this line stops
+  // COMPILING if lib/board.ts grows a seventh state. That matters more here
+  // than in most places: the sixth was added to a board whose four surfaces
+  // each carried their own ternary, and the state a surface had not been
+  // taught inherited whichever branch happened to be last. A new state must
+  // not silently inherit a drawn eye.
+  const drawn: never = stage;
+  void drawn;
+  return unknownMark();
 }
 
 function unknownMark(): EyeMark {
@@ -237,7 +248,13 @@ export type EyeProgressProps = {
   /// From {launchStage}, at the call site, alongside the words the cell prints.
   stage: LaunchStage;
   boardingBps: number | null;
-  /// Box side in px. 22 in a table cell, 40 on the King of the Hill card.
+  /// Box side in px. 20 in the board's Curve cell, which is what app/page.tsx
+  /// passes, and 40 on the King of the Hill card.
+  ///
+  /// The eye spans 20 of the 24 units, so 20px draws it at 16.7px wide and a
+  /// 1.5px stroke. That is the smallest size checked against every state; the
+  /// empty lens, the terminus and the bar all still resolve there. Below it the
+  /// centres start to merge and the mark stops carrying anything.
   size?: number;
   className?: string;
 };

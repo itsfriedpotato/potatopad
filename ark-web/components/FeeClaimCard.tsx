@@ -114,7 +114,20 @@ const splitterFeeAbi = parseAbi([
   /// `claim()`, selector 0x4e71d92d, and it pays `msg.sender`. Confirmed on
   /// chain: `claim(address)` against a live splitter reverts as an unknown
   /// function, and `claim()` reverts `NothingToClaim()` from every caller.
+  ///
+  /// 🔴 AND THAT CONFIRMATION HAS AN EXPIRY DATE, WHICH IS THE DAY PORTAL #5
+  /// SHIPS. The splitter build for Portal #5 does not ADD `claim(address)`
+  /// beside this one, it REPLACES this one with it: permissionless, paying the
+  /// named account rather than the caller. So on a Portal #5 launch the button
+  /// below would send a selector that splitter does not declare, and every
+  /// creator's claim would revert as an unknown function.
+  ///
+  /// Both are declared here and the handler picks by SIMULATING, because a
+  /// splitter carries exactly one of them and which one is a property of the
+  /// launch rather than of this file. The keeper reached the same conclusion
+  /// from the other side; see `probeClaimRoute` in tools/keeper/lib/plan.mjs.
   "function claim() returns (uint256 amountUsdc6, uint256 amount18)",
+  "function claim(address account) returns (uint256 amountUsdc6, uint256 amount18)",
 ]);
 
 const lockerAbi = parseAbi([
@@ -875,11 +888,35 @@ export function FeeClaimCard({
       await ensureArc(walletClient(chosen?.provider));
       const wc = walletClient(chosen?.provider);
       setBusy("Claiming");
+
+      // 🔴 ASK WHICH CLAIM THIS SPLITTER HAS, DO NOT ASSUME. Two generations are
+      // live at once from Portal #5 onward and they do not share a selector, so
+      // a hardcoded choice is wrong for half the pad. Simulation is free, needs
+      // no signature, and answers definitively: the wrong selector reverts here
+      // rather than after the reader has approved a transaction in their wallet.
+      //
+      // `claim(address)` is tried FIRST and named with the creator's own
+      // address. It is the newer shape, it is permissionless, and naming the
+      // creator is what makes it correct for a creator who cannot call at all.
+      const sim = publicClient();
+      const claimFor = await sim
+        .simulateContract({
+          account,
+          address: splitter,
+          abi: splitterFeeAbi,
+          functionName: "claim",
+          args: [view.creator],
+          chain: arc,
+        })
+        .then(() => true)
+        .catch(() => false);
+
       const hash = await wc.writeContract({
         account,
         address: splitter,
         abi: splitterFeeAbi,
         functionName: "claim",
+        ...(claimFor ? {args: [view.creator] as const} : {}),
         chain: arc,
       });
       setTxHash(hash);
