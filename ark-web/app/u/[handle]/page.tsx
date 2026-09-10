@@ -1,10 +1,12 @@
 import type {Metadata} from "next";
+import {cookies} from "next/headers";
 import Link from "next/link";
 
 import {avatarSrc} from "@/lib/avatar/assign";
 import {deriveUsername, firstFreeUsername, normalizeUsername} from "@/lib/profile/name";
 import {suggestionCandidates, visibleTo, type ProfileRow} from "@/lib/profile/edit";
 import {profileStore} from "@/lib/profile/store";
+import {SESSION_COOKIE, readSession, sessionSecret} from "@/lib/auth/session";
 import {launchesBy, readAllLaunches, resolveLogo} from "@/lib/board";
 import {FeeClaimCard} from "@/components/FeeClaimCard";
 import {balancesOf} from "@/lib/portfolio/balances";
@@ -187,7 +189,23 @@ export default async function ProfilePage({
     );
   }
 
-  const view = visibleTo(row);
+  // 🔴 THE VIEWER IS READ FROM A SIGNED COOKIE, NOT FROM A WALLET. A private
+  // profile stays fully visible to the wallet it belongs to, and that decision
+  // is made HERE, before any row is rendered, so a stranger's HTML never
+  // contains the launches or the holdings at all. Revealing them client side
+  // once `window.ethereum` matched would hide nothing: the rows would be sitting
+  // in the response of every visitor who looked, and anyone can claim any
+  // address in a browser. `readSession` verifies a signature; that is the only
+  // thing that counts as knowing who is asking.
+  //
+  // A signed-out visitor is `null`, which is the same as a stranger, which is
+  // what it should be: not being able to prove who you are and being somebody
+  // else are the same thing to a privacy gate.
+  const viewer = readSession(
+    (await cookies()).get(SESSION_COOKIE)?.value ?? null,
+    {nowMs: Date.now(), secret: sessionSecret(process.env).secret},
+  )?.address ?? null;
+  const view = visibleTo(row, viewer);
   const name = view.username ?? deriveUsername(who);
   const defaultFace = avatarSrc(who);
   const storedFace = resolveLogo(view.avatar_url);
@@ -628,9 +646,29 @@ export default async function ProfilePage({
               <h1 className="break-words font-display text-[30px] leading-none text-bone sm:text-[34px]">
                 {name}
               </h1>
+              {/* 🔴 THE OWNER'S BADGE SAYS SOMETHING DIFFERENT, AND IT HAS TO.
+                  A private profile is now fully visible to the wallet it belongs
+                  to, so its owner sees their launches and holdings exactly as a
+                  public profile would show them. Without a word to the contrary
+                  that reads as the toggle having failed, and the reasonable next
+                  move is to toggle it again - which is somebody turning their
+                  privacy OFF because the UI would not tell them it was on.
+
+                  So: strangers see "Private" and no rows. The owner sees "Private
+                  - only you" and every row. Same flag, two sentences, because
+                  the two readers are asking different questions: one wants to
+                  know why the page is bare, the other wants to know whether
+                  anyone else can see this. */}
               {view.isPrivate ? (
-                <span className="rounded-[4px] border border-line bg-nav px-2 py-1 text-[10px] uppercase tracking-[0.09em] text-muted">
-                  Private
+                <span
+                  className="rounded-[4px] border border-line bg-nav px-2 py-1 text-[10px] uppercase tracking-[0.09em] text-muted"
+                  title={
+                    view.isOwnerView
+                      ? "Your launches and holdings are hidden from everyone else. You can always see them here."
+                      : undefined
+                  }
+                >
+                  {view.isOwnerView ? "Private · only you" : "Private"}
                 </span>
               ) : null}
               {view.x_handle ? (

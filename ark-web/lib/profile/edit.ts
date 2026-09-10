@@ -473,6 +473,12 @@ export type ProfileView = {
   /// the board already lists, holdings are somebody's money - and a single flag
   /// doing two jobs is what makes that change unsafe.
   showPositions: boolean;
+  /// True when the wallet looking at this page is the one it belongs to, proved
+  /// by a signed session rather than announced by a browser. Only interesting
+  /// while `isPrivate` is also true: that pair is "you are seeing something
+  /// nobody else can", which the page has to SAY, or the owner reads their own
+  /// visible holdings as the toggle having failed.
+  isOwnerView: boolean;
   /// The linked X handle, and NULL UNLESS IT IS VERIFIED.
   ///
   /// 🔴 A HANDLE IS A CLAIM ABOUT SOMEBODY ELSE'S ACCOUNT. Shown without the
@@ -498,14 +504,27 @@ export type ProfileView = {
  * recognisable at all, and a page that hid them would be a 404 wearing a
  * profile. What it hides is the launch list and the holdings.
  *
- * 🔴 THERE IS NO VIEWER PARAMETER, AND THAT IS THE HONEST SHAPE RATHER THAN A
- * MISSING FEATURE. The profile page is server rendered and there is no session,
- * so the server cannot tell the owner from a stranger; the only thing that knows
- * an address is the browser's own wallet. So a private profile hides its
- * launches from EVERYONE, its owner included, and the owner turns the flag off
- * to see them again. The tempting alternative is to render the rows and reveal
- * them client side once the wallet matches, and that hides nothing at all: the
- * list would be sitting in the HTML of every visitor who looked.
+ * 🔴 THE VIEWER IS KNOWN NOW, AND THIS PARAGRAPH USED TO SAY IT COULD NOT BE.
+ * It read: "there is no session, so the server cannot tell the owner from a
+ * stranger... a private profile hides its launches from EVERYONE, its owner
+ * included, and the owner turns the flag off to see them again." That was true
+ * when it was written and stopped being true when sign-once sessions shipped.
+ * `readSession` verifies a signed `argus_session` cookie SERVER SIDE, so the
+ * owner is identifiable before a single row is rendered.
+ *
+ * Leaving it as it was made the toggle mean the wrong thing. Private is a
+ * statement about who ELSE may look, not an instruction to hide a wallet from
+ * itself, and an owner who had to make their profile public to read their own
+ * holdings was being asked to pay in exposure for access to their own data.
+ *
+ * 🔴 THE OTHER HALF OF THAT OLD PARAGRAPH STILL BINDS AND IS THE REASON THIS
+ * TAKES A VIEWER RATHER THAN A FLAG THE CLIENT SETS. "The tempting alternative
+ * is to render the rows and reveal them client side once the wallet matches,
+ * and that hides nothing at all: the list would be sitting in the HTML of every
+ * visitor who looked." Still exactly right. The decision is made here, from a
+ * SIGNED cookie, and a stranger's HTML never contains the rows at all. A
+ * connected wallet is not evidence of anything - anyone can claim any address in
+ * a browser - so it is the signature that decides, never `window.ethereum`.
  *
  * And it hides them ON THIS SITE ONLY. Every launch is a public event on a
  * public chain and every balance is a public read, so anyone with an explorer
@@ -513,15 +532,32 @@ export type ProfileView = {
  * one page that gathers a wallet's launches and holdings into a portrait - and
  * the UI must say that rather than implying the data left the world.
  */
-export function visibleTo(row: ProfileRow | null): ProfileView {
+export function visibleTo(
+  row: ProfileRow | null,
+  /// The address the VIEWER proved with a signed session, lowercased, or null
+  /// for a signed-out visitor. Never a wallet address the browser merely
+  /// announced: see the note above.
+  viewer?: string | null,
+): ProfileView {
   const isPrivate = row?.is_private ?? false;
+  // A private profile is still fully visible to the wallet it belongs to.
+  // Compared lowercased on both sides because one source is a checksummed
+  // address off the chain and the other is a database column, and this file has
+  // paid for that mismatch before.
+  const isOwner =
+    !!viewer && !!row?.address && viewer.toLowerCase() === row.address.toLowerCase();
+  const hide = isPrivate && !isOwner;
   return {
     username: row?.username ?? null,
     avatar_url: row?.avatar_url ?? null,
     bio: row?.bio ?? "",
     isPrivate,
-    showLaunches: !isPrivate,
-    showPositions: !isPrivate,
+    showLaunches: !hide,
+    showPositions: !hide,
+    /// True only when the owner is looking at their own private profile, so the
+    /// page can say "only you can see this" instead of showing the rows with no
+    /// explanation and letting them think the toggle failed.
+    isOwnerView: isOwner,
     x_handle: row?.x_verified ? (row.x_handle ?? null) : null,
     x_followers: row?.x_verified ? (row.x_followers ?? null) : null,
   };
