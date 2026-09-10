@@ -25,9 +25,14 @@ import type {ProfileValues, VisibilityValues} from "../auth/message";
 import {
   bioError,
   cooldownRemainingMs,
+  firstFreeUsername,
   formatCooldown,
+  isReservedForX,
   normalizeUsername,
   usernameError,
+  USERNAME_MIN,
+  USERNAME_NOUNS,
+  type TakenUsernames,
 } from "./name";
 
 /// One profile, exactly as a row is stored.
@@ -209,6 +214,112 @@ export function suggestionCandidates(base: string): string[] {
   const out = [b];
   for (let n = 2; n <= SUGGEST_DEPTH; n++) out.push(`${b}${n}`);
   return out;
+}
+
+/* ------------------------------------------------------------------ *
+ * The way out of the hyphen rule
+ * ------------------------------------------------------------------ */
+
+/// The longest handle X will issue. `[A-Za-z0-9_]{1,15}`.
+///
+/// 🔴 DUPLICATED FROM lib/profile/x.ts ON PURPOSE, AND THIS IS THE REASON.
+/// `x.ts` imports `ProfileRow` from this file, so importing `xHandleError` back
+/// would be a cycle. The bound is one integer that X has published for fifteen
+/// years, and it is used here for ONE thing: deciding whether a typed name is
+/// short enough that a real account could hold it. Getting it wrong makes a
+/// sentence slightly less specific; it changes no rule and lets no name through.
+const X_HANDLE_MAX = 15;
+
+/// A way out of the hyphen rule, offered rather than described.
+export type NameSuggestion = {
+  /// A valid name built from what the person actually typed, free as far as
+  /// `taken` knows. Never a name from somewhere else: the point is that they
+  /// keep the word they came here to use.
+  suggestion: string;
+  /// The X handle the typed name is being held for, or null when X could not
+  /// issue that handle at all and the reservation is the blanket rule rather
+  /// than one account. Naming an account that cannot exist would be inventing
+  /// a fact to make a sentence read better.
+  reservedFor: string | null;
+};
+
+/**
+ * "potato is taken by a rule" turned into "take potato-arc".
+ *
+ * 🔴 WHY THIS EXISTS. `usernameError` returns a correct sentence that is also a
+ * dead end: it states the rule, gives `wishful-cynical` as an example, and
+ * leaves the person to invent something. The example is not a name they asked
+ * for and not a name they can have, so the only move left is to guess, and a
+ * deliberate namespace policy reads as a chore. Observed, from the owner typing
+ * `potato`: "is that normal? i have to setup hyphens?"
+ *
+ * NULL IS THE GATE, AND IT MEANS "THE HYPHEN RULE IS NOT WHAT BIT". A caller
+ * renders this instead of `usernameError`'s line only when it is non-null, so
+ * nothing here has to re-decide which message a name deserves. Null covers
+ * every other case: a name that is already valid, one that is too short, one
+ * carrying characters the class refuses, one so long that no suffix fits, and
+ * one whose owner has PROVED the X handle and may now take it un-hyphenated.
+ *
+ * THE SUFFIX IS THE FIRST NOUN THAT FITS, in list order, with no hash. Shortest
+ * first is not laziness: `USERNAME_NOUNS` runs 3 characters to 9, so the head of
+ * the list is both the least noisy suffix and the one most likely to fit under
+ * `USERNAME_MAX` behind a long stem. Everyone typing `potato` gets
+ * `potato-arc`, which is stable, predictable, and still unique per stem.
+ *
+ * A DIFFERENT WORD BEATS A NUMBER. Every noun is tried before the numbering in
+ * `firstFreeUsername` is allowed to produce `potato-arc2`, because `potato-ark`
+ * is a name and `potato-arc2` is a queue ticket.
+ *
+ * Pure. `taken` is whatever the caller knows, and it is allowed to know
+ * nothing: the browser has no store, so it passes the empty set and may offer a
+ * name somebody else holds. The save then refuses with "That name is taken.",
+ * which is the same honest degradation `SUGGEST_DEPTH` documents above.
+ */
+export function hyphenSuggestion(
+  typed: string,
+  taken: TakenUsernames = new Set<string>(),
+  provedXHandle?: string | null,
+): NameSuggestion | null {
+  const stem = normalizeUsername(typed);
+
+  // Already legal, so there is nothing to route around. This is also what makes
+  // the proved-X bypass work without being restated here: `usernameError` says
+  // null for a handle its owner has proved, and this returns null with it.
+  if (usernameError(stem, provedXHandle) === null) return null;
+  // It has a hyphen, so whatever is wrong with it is not the hyphen rule.
+  if (!isReservedForX(stem)) return null;
+  // The message they are being shown is the length one. Answering it with a
+  // suffix would be answering a question they did not ask.
+  if (stem.length < USERNAME_MIN) return null;
+
+  const reservedFor = stem.length <= X_HANDLE_MAX ? stem : null;
+
+  let numbered: string | null = null;
+  for (const noun of USERNAME_NOUNS) {
+    const candidate = `${stem}-${noun}`;
+    // `firstFreeUsername` validates before it searches, so a candidate that is
+    // too long or carries a character the class refuses comes back null and is
+    // skipped. That is why nothing here re-implements the character rules: a
+    // stem like `pot@to` poisons every candidate and this returns null.
+    const free = firstFreeUsername(candidate, taken);
+    if (free === null) continue;
+    if (free === candidate) return {suggestion: candidate, reservedFor};
+    numbered ??= free;
+  }
+
+  return numbered === null ? null : {suggestion: numbered, reservedFor};
+}
+
+/// The one line to show above the offer.
+///
+/// "Reserved" rather than "taken" or "not allowed", because it is reserved FOR
+/// somebody rather than withheld from everybody: the person typing it can have
+/// it by proving they hold the handle. Wording that implied otherwise would be
+/// more absolute than the rule actually is.
+export function hyphenHint(s: NameSuggestion): string {
+  return s.reservedFor === null
+    ? "Names without a hyphen are reserved for X handles."
+    : `Reserved for @${s.reservedFor} on X. Connect X to claim it.`;
 }
 
 /// What an edit is judged against: the row as it stands, who else holds the

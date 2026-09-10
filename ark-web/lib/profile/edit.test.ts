@@ -2,7 +2,7 @@ import {describe, it} from "node:test";
 import assert from "node:assert/strict";
 
 import {subjectFor} from "../auth/message";
-import {USERNAME_COOLDOWN_MS, firstFreeUsername} from "./name";
+import {USERNAME_COOLDOWN_MS, USERNAME_NOUNS, firstFreeUsername, usernameError} from "./name";
 import {
   applyEdit,
   applyVisibility,
@@ -10,6 +10,8 @@ import {
   chooseDriver,
   driverNote,
   editError,
+  hyphenHint,
+  hyphenSuggestion,
   normalizeBio,
   profileSubjectValues,
   suggestionCandidates,
@@ -574,5 +576,162 @@ describe("normalizeBio keeps what a bio is allowed to contain", () => {
 
   it("tolerates absent input", () => {
     assert.equal(normalizeBio(undefined as unknown as string), "");
+  });
+});
+
+/*//////////////////////////////////////////////////////////////////////////
+    THE WAY OUT OF THE HYPHEN RULE
+
+    The rule is right and is not under test here; `name.test.ts` owns it. What
+    is under test is that a person who hits it is handed a name rather than a
+    lecture, that the name is built from THEIR word, and that the offer never
+    appears in front of a problem a hyphen would not fix.
+//////////////////////////////////////////////////////////////////////////*/
+
+describe("a rejected name is answered with one that works", () => {
+  it("keeps the word the person actually typed", () => {
+    // 🔴 The whole point. Offering `wishful-cynical` is what the validator's
+    // message already does, and it is a name they did not ask for and cannot
+    // have. `potato-arc` is the name they asked for, spelled legally.
+    const s = hyphenSuggestion("potato");
+    assert.equal(s?.suggestion, "potato-arc");
+    assert.ok(s!.suggestion.startsWith("potato-"));
+  });
+
+  it("offers a name the validator accepts", () => {
+    // A suggestion that would be refused on save is worse than none: it moves
+    // the dead end one click further away.
+    for (const typed of ["potato", "elon", "argus", "a1b2c3", "x".repeat(15)]) {
+      const s = hyphenSuggestion(typed);
+      assert.ok(s !== null, `no suggestion for ${typed}`);
+      assert.equal(usernameError(s!.suggestion), null, `${s!.suggestion} would be refused`);
+    }
+  });
+
+  it("normalises before it builds", () => {
+    assert.equal(hyphenSuggestion("  POTATO  ")?.suggestion, "potato-arc");
+  });
+
+  it("is stable, so the offer does not dance while somebody reads it", () => {
+    assert.equal(hyphenSuggestion("potato")?.suggestion, hyphenSuggestion("potato")?.suggestion);
+  });
+});
+
+describe("the offer is absent whenever a hyphen is not the answer", () => {
+  it("says nothing about a name that is already valid", () => {
+    assert.equal(hyphenSuggestion("gold-arcadia"), null);
+  });
+
+  it("says nothing when the name is too short", () => {
+    // The message on screen is "At least 3 characters." Answering that with a
+    // suffix answers a question nobody asked.
+    assert.equal(hyphenSuggestion("ab"), null);
+    assert.equal(hyphenSuggestion(""), null);
+  });
+
+  it("says nothing when the characters are the problem", () => {
+    // 🔴 No character rules are re-implemented here. A poisoned stem poisons
+    // every candidate, `firstFreeUsername` refuses each one, and the loop falls
+    // out with nothing. This is the test that holds that reasoning up.
+    assert.equal(hyphenSuggestion("pot@to"), null);
+    assert.equal(hyphenSuggestion("PotÄto"), null);
+    assert.equal(hyphenSuggestion("pot ato"), null);
+  });
+
+  it("says nothing when the fault is a hyphen already misplaced", () => {
+    assert.equal(hyphenSuggestion("-potato"), null);
+    assert.equal(hyphenSuggestion("potato-"), null);
+    assert.equal(hyphenSuggestion("pot--ato"), null);
+  });
+
+  it("says nothing when no suffix could fit", () => {
+    // 20 characters is the ceiling, so there is no room for "-arc" and the
+    // honest answer is the plain error rather than a truncated name. A
+    // shortened name is a DIFFERENT identity, which name.ts refuses to invent.
+    const s = hyphenSuggestion("a".repeat(20));
+    assert.equal(s, null);
+    assert.equal(hyphenSuggestion("a".repeat(17)), null, "17 + '-arc' is 21");
+    assert.equal(hyphenSuggestion("a".repeat(16))?.suggestion, `${"a".repeat(16)}-arc`);
+  });
+
+  it("🔴 says nothing to a wallet that has PROVED the handle", () => {
+    // The un-hyphenated half is reserved FOR its owner, and once they have
+    // proved it `usernameError` returns null. Offering them `potato-arc` at
+    // that moment would be talking them out of the name they just earned.
+    assert.equal(hyphenSuggestion("potato", new Set(), "potato"), null);
+    assert.equal(hyphenSuggestion("potato", new Set(), "PoTaTo"), null, "casing is not identity");
+    // Proving one handle does not unlock a different name.
+    assert.equal(hyphenSuggestion("tomato", new Set(), "potato")?.suggestion, "tomato-arc");
+  });
+});
+
+describe("the offer avoids names that are already held", () => {
+  it("moves to another word rather than to a number", () => {
+    // 🔴 `potato-ark` is a name. `potato-arc2` is a queue ticket. Every noun is
+    // tried before the numbering is allowed to run.
+    const s = hyphenSuggestion("potato", new Set(["potato-arc"]));
+    assert.equal(s?.suggestion, "potato-ark");
+  });
+
+  it("walks past several taken words", () => {
+    const s = hyphenSuggestion("potato", new Set(["potato-arc", "potato-ark", "potato-arch"]));
+    assert.equal(s?.suggestion, "potato-barc");
+  });
+
+  it("numbers only when every word is gone", () => {
+    const all = new Set(USERNAME_NOUNS.map((n) => `potato-${n}`));
+    const s = hyphenSuggestion("potato", all);
+    assert.equal(s?.suggestion, "potato-arc2");
+  });
+
+  it("does not care how the taken set is cased", () => {
+    assert.equal(hyphenSuggestion("potato", new Set(["POTATO-ARC"]))?.suggestion, "potato-ark");
+  });
+
+  it("accepts a predicate as well as a set", () => {
+    const s = hyphenSuggestion("potato", (n) => n === "potato-arc");
+    assert.equal(s?.suggestion, "potato-ark");
+  });
+});
+
+describe("the line above the offer says who the name is being held for", () => {
+  it("names the X account when X could actually issue that handle", () => {
+    const s = hyphenSuggestion("potato")!;
+    assert.equal(s.reservedFor, "potato");
+    assert.equal(hyphenHint(s), "Reserved for @potato on X. Connect X to claim it.");
+  });
+
+  it("🔴 names no account when X could not issue one", () => {
+    // X handles stop at 15 characters, so a 16 character name is reserved by
+    // the blanket rule and by nothing else. Saying "reserved for @aaaa...aaaa
+    // on X" would be inventing an account that cannot exist to make a sentence
+    // read better, which is the one thing this codebase will not do.
+    const s = hyphenSuggestion("a".repeat(16))!;
+    assert.equal(s.reservedFor, null);
+    assert.equal(hyphenHint(s), "Names without a hyphen are reserved for X handles.");
+  });
+
+  it("puts the boundary exactly at 15", () => {
+    assert.equal(hyphenSuggestion("a".repeat(15))!.reservedFor, "a".repeat(15));
+    assert.equal(hyphenSuggestion("a".repeat(16))!.reservedFor, null);
+  });
+
+  it("says reserved rather than refused, because they can still have it", () => {
+    // Wording that implied "you cannot have this" would be more absolute than
+    // the rule: connecting X is the way through, and the line has to say so.
+    const line = hyphenHint(hyphenSuggestion("potato")!);
+    assert.match(line, /Reserved/);
+    assert.match(line, /Connect X/);
+    assert.ok(!/cannot|not allowed|forbidden/i.test(line));
+  });
+
+  it("stays on one line, in both shapes", () => {
+    // House rule: one short line per state, no paragraphs.
+    for (const typed of ["potato", "a".repeat(16)]) {
+      const line = hyphenHint(hyphenSuggestion(typed)!);
+      assert.ok(line.length <= 80, `${line.length} chars: ${line}`);
+      assert.ok(!line.includes("\n"));
+      assert.ok(!/—|--/.test(line), "no em dashes or double hyphens");
+    }
   });
 });

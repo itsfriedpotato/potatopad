@@ -19,14 +19,40 @@ import {useWalletSession} from "@/lib/profile/useSession";
  * somewhere with an address in the query would be a request anybody could forge.
  */
 
+/// Which leg is running, because the two look nothing alike to the person
+/// watching and one label cannot describe both.
+///
+/// 🔴 THE BUG THIS TYPE EXISTS TO PREVENT. `busy` was a boolean set BEFORE
+/// `ensureSession()`, so the page behind an open wallet dialog read
+/// "Opening X...". Somebody staring at a signature request on a page that claims
+/// to be opening X concludes the signature IS the X step, and a wallet heading it
+/// "Unknown Signature Type" completes the picture: a free `personal_sign` reads
+/// as a transaction they are being charged for. It was reported in exactly those
+/// words.
+type Phase = null | "signing" | "opening";
+
 export function XConnect({address, ready}: {address: string; ready: boolean}) {
   const {account} = useWallet();
-  const {ensureSession} = useWalletSession();
-  const [busy, setBusy] = useState(false);
+  const {sessionFor, ensureSession} = useWalletSession();
+  const [phase, setPhase] = useState<Phase>(null);
   const [error, setError] = useState("");
 
   const isOwner = account !== null && account.toLowerCase() === address.toLowerCase();
   if (!isOwner) return null;
+
+  /// Whether a wallet dialog is actually coming, which is the only thing that
+  /// makes the warning below true. `ensureSession` returns without touching the
+  /// wallet when the session is already this account's, so announcing a
+  /// signature there would describe a prompt that never opens.
+  ///
+  /// 🔴 `sessionFor` IS NULL BOTH WHILE THE FIRST READ IS IN FLIGHT AND WHEN
+  /// THERE IS GENUINELY NO SESSION, and lib/profile/useSession.ts says so: the
+  /// two are not distinguished because nothing acted on the difference until
+  /// now. So somebody who HAS a session sees this line until that read lands.
+  /// Erring that way deliberately, because the two mistakes are not equal: a
+  /// warning that appears and resolves is a flicker, and a missing one is the
+  /// surprise being fixed here.
+  const needsSignature = sessionFor === null || sessionFor.toLowerCase() !== account.toLowerCase();
 
   // 🔴 AN ENABLED BUTTON THAT 404s IS WORSE THAN A DISABLED ONE. Without X
   // credentials the route cannot start an OAuth flow, and a live looking button
@@ -51,7 +77,10 @@ export function XConnect({address, ready}: {address: string; ready: boolean}) {
   }
 
   async function connect() {
-    setBusy(true);
+    // The label starts on the leg that is about to run, never on the one after
+    // it. Straight to "opening" when the session is already open, so a user who
+    // signed last week is not told to check a wallet that stays shut.
+    setPhase(needsSignature ? "signing" : "opening");
     setError("");
     try {
       // 🔴 OPEN A SESSION FIRST. This shipped without it and told somebody whose
@@ -60,6 +89,9 @@ export function XConnect({address, ready}: {address: string; ready: boolean}) {
       // wallet is a browser state and a session is a server one. The route was
       // right to refuse; the caller had never asked for the thing it wanted.
       await ensureSession();
+      // The signature is done and the flow is genuinely leaving for X now. This
+      // is the earliest honest moment for that label.
+      setPhase("opening");
       const res = await fetch("/api/auth/x", {cache: "no-store"});
       const body = (await res.json().catch(() => ({}))) as {url?: string; error?: string};
       if (!res.ok || !body.url) throw new Error(body.error || "Could not start.");
@@ -73,24 +105,35 @@ export function XConnect({address, ready}: {address: string; ready: boolean}) {
       // than showing an error for something the user chose.
       const msg = e instanceof Error ? e.message : "";
       setError(/user rejected|denied|rejected the request/i.test(msg) ? "" : msg || "Could not start.");
-      setBusy(false);
+      setPhase(null);
     }
   }
 
   return (
-    <span className="inline-flex items-center gap-2">
+    <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
       <button
         type="button"
         onClick={() => void connect()}
-        disabled={busy}
+        disabled={phase !== null}
         className="inline-flex items-center gap-1.5 rounded-[5px] border border-line bg-nav px-2.5 py-1.5
           text-[12px] text-muted transition-colors hover:border-gold-lo hover:text-bone disabled:opacity-40
           focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
       >
         <XGlyph />
-        {busy ? "Opening X..." : "Connect X"}
+        {phase === "signing" ? "Check your wallet..." : phase === "opening" ? "Opening X..." : "Connect X"}
       </button>
-      {error ? <span className="text-[12px] text-loss">{error}</span> : null}
+      {/* 🔴 SAID BEFORE THE CLICK, NOT AFTER IT. The prompt cannot be removed:
+          the route binds an X handle to a wallet, so the server has to know the
+          caller controls that wallet or anyone could link their X account to
+          somebody else's address. What it CAN stop being is a surprise, and the
+          two words that kill the fear are the two the wallet does not say. It
+          costs one dialog per browser per week, so this is not a standing tax
+          the copy would be understating. */}
+      {error ? (
+        <span className="text-[12px] text-loss">{error}</span>
+      ) : needsSignature && phase === null ? (
+        <span className="text-[12px] text-muted">One signature to prove the wallet is yours. Free, not a transaction.</span>
+      ) : null}
     </span>
   );
 }
