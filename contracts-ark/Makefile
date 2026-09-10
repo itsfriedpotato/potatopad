@@ -1,4 +1,9 @@
-.PHONY: setup build test test-fork fmt clean census prove verify anchors
+# `keeper` was missing from this list and has been since it was written. It is
+# added here rather than silently: a phony target that is not declared works
+# until the day a file of that name appears, and `keeper/` is a plausible
+# directory name in a repo that already has `tools/keeper/`.
+.PHONY: setup build test test-fork fork-preflight fmt clean census prove verify \
+        verify-no-rpc anchors keeper
 
 # Dependencies are gitignored (see .gitignore). Versions are pinned so both
 # toolchains in this monorepo agree on bytecode: OZ 5.6.1 is the same version
@@ -70,8 +75,47 @@ test:
 # client, across processes, so two clones running fork tests at once will still
 # rate-limit each other however this is set. Deleting this flag is a supported
 # decision if the warm-cache cost matters more than the cold-cache coverage.
-test-fork:
+#
+# THE RETRY IS NOT HERE AND THAT IS DELIBERATE. `.github/workflows/contracts-ark.yml`
+# retries this target, at most twice, and ONLY when the output carries the
+# endpoint's signature. A retry belongs on the always-cold runner and not in the
+# target a developer types, because a target that re-runs itself cannot be told
+# apart from one that passed, and the table above says the rate-limit count
+# varies 9 against 109 at fixed settings - which is exactly the condition under
+# which "run it again" quietly becomes the test strategy.
+test-fork: fork-preflight
 	forge test --match-path 'test/fork/*' -j 4
+
+# ------------------------------------------------------- fork preflight --
+# MILLISECONDS, AND IT EXISTS SO THAT A CONFIGURATION MISTAKE DOES NOT ARRIVE
+# DRESSED AS 930 CODE FAILURES. With no `ARC_RPC_URL` every fork test dies in
+# `setUp` on `vm.envString`, `-j 4` multiplies that into a wall of identical
+# reverts, and in `verify` it lands AFTER the census has spent two and a half
+# minutes on a forced build to learn nothing.
+#
+# 🔴 IT CHECKS BOTH PLACES, AND ONE THAT CHECKED ONLY THE SHELL WOULD BE WORSE
+# THAN NO PREFLIGHT AT ALL. foundry loads `.env` from the project root itself,
+# so a value reaching `vm.envString` does NOT imply it is exported here: on this
+# machine the fork lane runs green while `echo $ARC_RPC_URL` prints nothing.
+# Refusing that tree would be a false red on a working configuration, which is
+# the same class of defect as the green gate this item is closing, pointed the
+# other way.
+#
+# It reads whether the variable is SET, never what it contains, so nothing in
+# `.env` is echoed. See `.env.example` for the endpoints.
+fork-preflight:
+	@if [ -n "$$ARC_RPC_URL" ]; then exit 0; fi; \
+	if grep -qE '^[[:space:]]*ARC_RPC_URL[[:space:]]*=[[:space:]]*[^[:space:]#]' .env 2>/dev/null; then exit 0; fi; \
+	echo "ARC_RPC_URL is set in neither this shell nor ./.env."; \
+	echo ""; \
+	echo "  The fork lane is 930 of this repository's 1,565 tests. Without an"; \
+	echo "  endpoint the gate cannot see test/fork/* at all, and that hole is"; \
+	echo "  what let AuditHookedPortalStrandedCostTest.test_V3 sit red on"; \
+	echo "  arc-chain across four recorded readings while 'make verify' exited 0."; \
+	echo ""; \
+	echo "  export ARC_RPC_URL=...        # endpoints are listed in .env.example"; \
+	echo "  make verify-no-rpc            # the gate WITHOUT the fork lane, 635 of 1,565"; \
+	exit 1
 
 # ---------------------------------------------------------------- census --
 # THE ORDERING AND RESTORATION CENSUS. Decides, from the compiled AST and for
@@ -256,6 +300,13 @@ census:
 # two constructor guards was run by nobody. Twelve cases, ONE MINUTE AND TWENTY
 # SECONDS measured on this tree, no fork and no RPC.
 #
+# (HALF OF THAT SENTENCE EXPIRED ON 2026-09-09. There IS a runner now,
+# `.github/workflows/contracts-ark.yml`, and it runs `verify-no-rpc` and
+# `test-fork`. It does NOT run `prove`, so the clause that matters here is
+# still true: `prove` is typed by a human or it does not happen. The reason is
+# below - these provers mutate `src/` transiently, and a runner that edits the
+# tree it is checking out is a worse idea than an untriggered target.)
+#
 # WHY IT IS HERE AND NOT IN `verify`, since the cost would allow either: it
 # EDITS `src/ArgusV4HookedPortal.sol` transiently, and `verify` is the target a
 # reviewer runs while a change is being written. That is the same reason the
@@ -364,16 +415,63 @@ keeper:
 	node tools/keeper/prove-rpc-fakes.mjs
 	node tools/keeper/prove-guards.mjs
 
-# What a reviewer should run. NOTE: this repo has NO CI RUNNER - there is not a
-# single workflow file outside vendored lib/ - so nothing runs this
-# automatically. "It runs in CI" means "it runs here, when someone types it".
+# What a reviewer should run. It is now also what a runner runs: as of
+# 2026-09-09 there IS a workflow, `.github/workflows/contracts-ark.yml`, and it
+# is the first one this repository has ever had outside vendored `lib/`. The
+# sentence that used to sit here - "'It runs in CI' means 'it runs here, when
+# someone types it'" - was true for the whole life of the hooked line and is
+# kept in the record for `prove`, which is still exactly that.
 #
-# `anchors` is FIRST and that is deliberate. It is the cheapest thing here by
-# three orders of magnitude, and a rotted anchor makes every mutation result
-# downstream of it a smaller number that still reads as a pass.
+# 🔴 `test-fork` IS IN THIS TARGET NOW, AND THE REASON IS A MEASUREMENT RATHER
+# THAN A PRINCIPLE. `verify` was `anchors census keeper test`, and `test` is
+# `forge test --no-match-path 'test/fork/*'`. The fork lane had its own target
+# and that target was in NO aggregate, so 930 of 1,565 tests sat outside every
+# gate this repository has. What lived in the gap:
+# `AuditHookedPortalStrandedCostTest.test_V3` was RED on arc-chain across four
+# recorded readings (2,129,366 / 2,130,139 / 2,123,073 / 2,123,843, see
+# `EXTRACTION_REPORT.md:617-645`) and `make verify` exited 0 the entire time.
+# MEASURED HERE ON 2026-09-09, BOTH SIDES OF THE CHANGE. Before: this target
+# exit 0 and the unit lane 635/635 green, while `test_V3` reproduced red on its
+# own in 302ms at 2,123,843. After: `forge test` is 234 suites, 1,565 tests,
+# 1,565 passed, 0 failed, exit 0, and this target is exit 0 with `test-fork`
+# inside it. A gate that is structurally incapable of seeing a standing red is
+# not a gate.
+#
+# 🔴 THE COUNTS MOVED AND BOTH ARE WRITTEN DOWN, BECAUSE THE OLD ONE IS ALREADY
+# QUOTED IN TWO COMMITTED DOCUMENTS. `EXTRACTION_REPORT.md:617-645` and
+# `AUDIT_UNION.md:11` say 916 fork and 1,551 union, and they are right about
+# `90c1273`. HEAD is 33 commits past it and reads 930 and 1,565. The only file
+# dirty under `test/` when this was measured was the one this change edits, so
+# the +14 is committed branch movement and not somebody's working tree. Anybody
+# quoting 916 is quoting `90c1273`.
+#
+# ORDER, AND EVERY POSITION IS ARGUED.
+# `fork-preflight` is FIRST. It is the only failure in this list that is a
+#   configuration mistake rather than a code one, it costs milliseconds, and
+#   learning it after the census's forced build costs two and a half minutes to
+#   learn nothing.
+# `anchors` keeps second place for the reason written above it: cheapest by
+#   three orders of magnitude, and a rotted anchor makes every mutation result
+#   downstream of it a smaller number that still reads as a pass.
 # `keeper` sits between `census` and `test` because it needs neither forge nor a
-# fork, so it fails in seconds rather than after the suite.
-verify: anchors census keeper test
+#   fork, so it fails in seconds rather than after the suite.
+# `test-fork` is LAST. It is the slowest, it is the only entry that needs a
+#   network, and it is the only one whose failures are not all about this
+#   repository - see the `edge_rate_limited` table above `test-fork`, which is
+#   why a red here has to be read before it is believed.
+verify: fork-preflight anchors census keeper test test-fork
+
+# THE OLD `verify`, KEPT AND NAMED FOR WHAT IT CANNOT SEE. Somebody with no Arc
+# endpoint has to be able to run something; what they must not be able to do is
+# run it and believe they ran the gate. 635 of 1,565 tests, and the 930 it skips
+# are the ones that touch a real PoolManager, a real PositionManager and real
+# USDC.
+#
+# 🔴 THE WORKFLOW DOES NOT FALL BACK TO THIS TARGET WHEN THE SECRET IS MISSING.
+# It fails the fork job instead. "The gate ran and it was green" is the exact
+# sentence that let `test_V3` stand, and a CI that degrades to the smaller lane
+# on a missing secret re-creates the hole in a place where nobody is looking.
+verify-no-rpc: anchors census keeper test
 
 fmt:
 	forge fmt

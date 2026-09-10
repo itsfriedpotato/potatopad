@@ -1,0 +1,294 @@
+# =============================================================================
+# contracts-ark: the first CI this repository has ever had.
+#
+# WHY IT EXISTS, AS A MEASUREMENT AND NOT A PREFERENCE. `make verify` was
+# `anchors census keeper test`, and `test` is `forge test --no-match-path
+# 'test/fork/*'`. The fork lane had its own target, `test-fork`, and that target
+# was in no aggregate. So 930 of the repository's 1,565 tests sat outside every
+# gate it had, and nothing ran any of it on a schedule because there was no
+# workflow file outside vendored `lib/`.
+#
+# What lived in that gap: `AuditHookedPortalStrandedCostTest.test_V3` was RED on
+# `arc-chain` across four recorded readings, and `make verify` exited 0 the whole
+# time. Measured on 2026-09-09 immediately before the fix: `make verify` exit 0,
+# unit lane 635/635 green, and `test_V3` red on its own at 2,123,843. After it:
+# `forge test` is 1,565 passed of 1,565, exit 0.
+#
+# THE COUNTS: 930 and 1,565 are HEAD. `EXTRACTION_REPORT.md` and `AUDIT_UNION.md`
+# say 916 and 1,551 and are right about `90c1273`, 33 commits back. Both are
+# recorded so the next reader can tell a drift from a disagreement.
+#
+# 🔴 INFERRED, NOT VERIFIED, AND SAID PLAINLY AT THE TOP RATHER THAN IN A
+# FOOTNOTE. This file has never been executed. GitHub Actions cannot be run from
+# the machine it was written on, so what IS verified is only what that machine
+# could check: every `make` target this file invokes was run locally and its exit
+# code recorded (`verify-no-rpc` exit 0, `fork-preflight` exit 0 with a
+# configuration present and exit 1 with it removed, `test-fork` green), and the
+# retry predicate's regex is copied verbatim from
+# `tools/nonce-ledger/prove-nonce-mutants.mjs:196` rather than invented here. The
+# action versions, the cache behaviour and the YAML itself are INFERRED. Treat
+# the first run as the test of this file, not as a test of the tree.
+#
+# WHAT IS DELIBERATELY NOT HERE: `make prove`. Three of its five entries mutate
+# `src/` transiently, and a runner that edits the tree it is checking out is a
+# worse idea than an untriggered target. The Makefile's own note above `prove`
+# says the same thing and now carries the correction that half of it expired.
+# =============================================================================
+
+name: contracts-ark
+
+on:
+  push:
+    branches:
+      - arc-chain
+      - main
+      - claude/uniswap-v3-launchpad-mjilmm
+    paths:
+      - 'contracts-ark/**'
+      - '.github/workflows/contracts-ark.yml'
+  # 🔴 NO `paths:` FILTER ON PULL REQUESTS, AND THE OMISSION IS THE POINT. A
+  # required check that is filtered out of a pull request does not run, and a
+  # check that does not run is reported as pending or configured to pass - which
+  # is the same shape as the hole this file exists to close, moved from the
+  # Makefile to the branch protection page. The cost is real and is accepted:
+  # a pull request touching only `ark-web/` pays for the fork lane. Minutes are
+  # cheaper than a gate whose coverage depends on which files somebody edited.
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      deep_fuzz:
+        description: 'Run the gate under FOUNDRY_PROFILE=ci (5000 fuzz runs instead of 512). Never applied to the fork lane.'
+        type: boolean
+        default: false
+
+# One run per ref. The Makefile records that `-j` cannot help against a SECOND
+# forge process because Cloudflare's `scope: client` is per client across
+# processes. That argument is about one machine and it does NOT transfer here:
+# two GitHub runners have two egress addresses. INFERRED, not measured, so this
+# is set for the ordinary reason (do not spend runner minutes on a superseded
+# commit) and not as a rate-limit control.
+concurrency:
+  group: contracts-ark-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: contracts-ark
+
+env:
+  # PINNED FOR THE REASON `make setup` PINS `forge-std` TO v1.16.2, one level up.
+  # That pin exists because "a cheatcode whose behaviour changed between releases
+  # is a green suite here and a red one on the reviewer's clone with no diff to
+  # point at". An unpinned runner is the same failure with a wider blast radius:
+  # it decides what `make verify` MEANS for everybody. v1.5.1-stable is the
+  # version every number committed in `test/fork/AuditV4HookedPortal.t.sol` was
+  # measured against.
+  FOUNDRY_VERSION: v1.5.1
+  NODE_VERSION: '24'
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # THE LANE THAT NEEDS NO NETWORK. anchors, census, keeper, 635 unit tests.
+  # This is the old `make verify` under its new, honest name.
+  # ---------------------------------------------------------------------------
+  gate:
+    name: gate (anchors, census, keeper, 635 unit tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+          # This action's own cache is the RPC cache, which the fork job keys on
+          # the fork pins instead. Two things writing one cache is how a stale
+          # block ends up answering for a new pin.
+          cache: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      # The tools under `tools/` import only `node:` builtins - checked with a
+      # grep for non-builtin imports across every `.mjs` in that tree, which
+      # returns nothing - so there is no `npm ci` step and no lockfile to drift.
+      - name: Record the toolchain this run measured against
+        run: |
+          forge --version
+          node --version
+
+      # `lib/` is gitignored and anchored (`.gitignore:48`), so a fresh checkout
+      # has no dependencies at all. `make setup` fetches both at pinned tags.
+      - name: make setup
+        run: make setup
+
+      - name: make verify-no-rpc
+        env:
+          # The `ci` profile exists in `foundry.toml` and raises fuzz runs 512 ->
+          # 5000. It is OPT-IN rather than the default here because it was
+          # written for a CI that never existed and has therefore never been
+          # timed; turning it on by default would make the first run of this file
+          # a test of two changes at once.
+          FOUNDRY_PROFILE: ${{ inputs.deep_fuzz && 'ci' || 'default' }}
+        run: make verify-no-rpc
+
+  # ---------------------------------------------------------------------------
+  # THE FORK LANE. 930 tests against live Arc mainnet at the pinned blocks.
+  # ---------------------------------------------------------------------------
+  fork:
+    name: fork lane (930 tests, needs ARC_RPC_URL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # 🔴 REFUSE, DO NOT DEGRADE. The tempting shape here is "skip the fork job
+      # when the secret is absent", and it is the same shape as the hole this
+      # whole file closes: a green check over a lane nobody ran. A missing
+      # endpoint is a RED with an instruction, and the consequence is stated
+      # rather than discovered - a pull request from a fork of this repository
+      # gets no secrets from GitHub and will fail here until somebody either adds
+      # the secret to that context or runs `make test-fork` locally and says so
+      # in the pull request.
+      - name: Refuse rather than degrade when the endpoint is missing
+        env:
+          ARC_RPC_URL: ${{ secrets.ARC_RPC_URL }}
+        run: |
+          if [ -z "$ARC_RPC_URL" ]; then
+            echo "::error title=ARC_RPC_URL is not available to this event::The fork lane is 930 of 1565 tests and it is the lane that carries every launch, every pool and every hook. This job fails rather than skipping, because a skipped fork lane is indistinguishable from a passing one on the checks page. Set the ARC_RPC_URL secret (endpoints are listed in contracts-ark/.env.example) or run 'make test-fork' locally and record the result in the pull request."
+            exit 1
+          fi
+          echo "endpoint configured"
+
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: ${{ env.FOUNDRY_VERSION }}
+          cache: false
+
+      # TWO SEPARATE THINGS KEEP THIS LANE ALIVE AND THE MAKEFILE MEASURED BOTH,
+      # SO THEY ARE NOT CONFLATED HERE. Its table above `test-fork`:
+      #
+      #   COLD, default parallelism   218 rate-limit responses, 110 FAILED,
+      #                               147 of 462 tests never ran
+      #   COLD, -j 4                  9 rate-limit responses, 3 failed, all ran
+      #   WARM, either                green
+      #
+      # `-j 4` is what turns 110 cold failures into 3. THE CACHE is what turns
+      # cold into warm. A runner is always cold on the first run of a key, so it
+      # needs both: `-j 4` lives inside `make test-fork`, which is why this job
+      # calls the make target and must never call `forge test` directly, and the
+      # cache is this step.
+      #
+      # 🔴 KEYED ON THE FORK PINS AND NOT ON THE SOURCE. Keying on `hashFiles`
+      # over `test/**` would evict a multi-gigabyte cache on every test edit;
+      # keying on nothing would serve block 18,050,000's accounts to a suite that
+      # has moved to 19,370,000. The pins are extracted from the tree, so a pin
+      # that moves changes the key on its own, and `restore-keys` still starts
+      # from the previous cache because foundry's RPC cache is per block and the
+      # blocks that did not move are still hits.
+      - name: Collect the fork pins into a cache key
+        id: pins
+        run: |
+          grep -rhoE '\b(PIN|FORK_BLOCK|HOOK_FORK_BLOCK|PAD_FORK_BLOCK)\b *= *[0-9_]+' test \
+            | tr -d ' ' | sort -u > "$RUNNER_TEMP/fork-pins.txt"
+          echo "the pins this key covers:"
+          cat "$RUNNER_TEMP/fork-pins.txt"
+          echo "hash=$(sha256sum "$RUNNER_TEMP/fork-pins.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Arc RPC cache (chain 5042)
+        uses: actions/cache@v4
+        with:
+          path: ~/.foundry/cache/rpc/5042
+          key: arc-rpc-5042-${{ steps.pins.outputs.hash }}
+          restore-keys: |
+            arc-rpc-5042-
+
+      - name: make setup
+        run: make setup
+
+      # RETRY, AND ONLY ON THE ENDPOINT'S OWN SIGNATURE. The Makefile records
+      # that the rate-limit count varies 9 against 109 at FIXED settings, so one
+      # bad minute at `rpc.arc-scan.org` is a real and repeating event and a
+      # single attempt would make this job a coin flip.
+      #
+      # 🔴 THE PREDICATE IS COPIED, NOT INVENTED.
+      # `tools/nonce-ledger/prove-nonce-mutants.mjs:196` already decides this
+      # question for the mutation lane, and it must not be answered two different
+      # ways in one repository - a retry that is wider than that regex starts
+      # re-running real reds until they pass. Anything outside it exits
+      # immediately, with the log kept.
+      #
+      # AND EXHAUSTING THE RETRIES IS A FAILURE, NOT A PASS. Three attempts that
+      # all hit the rate limit means this lane did not run, and "did not run" is
+      # never green here. That is the entire thesis of this file.
+      - name: make test-fork
+        env:
+          ARC_RPC_URL: ${{ secrets.ARC_RPC_URL }}
+          RATE_LIMIT_SIGNATURE: 'edge_rate_limited|rate limiting requests|database error: failed to get account'
+        run: |
+          set -o pipefail
+          attempt=1
+          max=3
+          while :; do
+            echo "::group::fork lane, attempt $attempt of $max"
+            if make test-fork 2>&1 | tee "fork-attempt-$attempt.log"; then
+              echo "::endgroup::"
+              echo "fork lane green on attempt $attempt"
+              exit 0
+            fi
+            echo "::endgroup::"
+
+            if ! grep -qE "$RATE_LIMIT_SIGNATURE" "fork-attempt-$attempt.log"; then
+              echo "::error title=The fork lane is RED and it is not the endpoint::No line in the output matched the rate-limit signature, so this is a failing test and not a throttled one. Read fork-attempt-$attempt.log in this run's artifacts. The discriminator is the MESSAGE, not the test name: 'database error: failed to get account' or 'edge_rate_limited' is environment; an assertion message carrying a measured number is code."
+              exit 1
+            fi
+
+            if [ "$attempt" -ge "$max" ]; then
+              echo "::error title=The fork lane never got a clean run::All $max attempts carried the endpoint's rate-limit signature, so the lane did not execute. This is a FAILURE and not a skip: 930 tests were not run. Re-run the job once the endpoint recovers, or point ARC_RPC_URL at one of the alternates in contracts-ark/.env.example."
+              exit 1
+            fi
+
+            echo "attempt $attempt hit the endpoint's rate limit; sleeping 60s"
+            attempt=$((attempt + 1))
+            sleep 60
+          done
+
+      - name: Keep the logs when it went red
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fork-lane-logs
+          path: contracts-ark/fork-attempt-*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # ONE CHECK TO REQUIRE IN BRANCH PROTECTION. Without this, protecting only
+  # `gate` re-creates the exact hole: a required check that cannot see the fork
+  # lane. `if: always()` plus an explicit result test is load-bearing - a plain
+  # `needs:` job is SKIPPED when a dependency fails, and a skipped required check
+  # can be configured to pass.
+  # ---------------------------------------------------------------------------
+  verify:
+    name: verify (both lanes, 1565 tests)
+    runs-on: ubuntu-latest
+    needs: [gate, fork]
+    if: always()
+    # This job never checks the tree out, so the workflow-level
+    # `working-directory: contracts-ark` would point at a directory that does not
+    # exist and every step here would fail for a reason unrelated to either lane.
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Both lanes or nothing
+        run: |
+          echo "gate: ${{ needs.gate.result }}"
+          echo "fork: ${{ needs.fork.result }}"
+          if [ "${{ needs.gate.result }}" != "success" ] || [ "${{ needs.fork.result }}" != "success" ]; then
+            echo "::error title=make verify would not exit 0 on this commit::Both lanes must be green. 'gate' is anchors, census, keeper and the 635 unit tests; 'fork' is the 930 tests under test/fork. A red or skipped fork lane is a red verify, which is the whole point of this workflow."
+            exit 1
+          fi
+          echo "1565 tests, both lanes green"

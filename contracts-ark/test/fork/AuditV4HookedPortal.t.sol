@@ -2238,37 +2238,243 @@ contract AuditHookedPortalStrandedCostTest is AuditBase {
     ///      upgrade path, and the previous round's headline figure was quoted the
     ///      same way from a probe that was deleted. Once was enough.
     ///
-    ///      ⚠️ FORK GAS, NOT LIVE GAS.
+    ///      FORK GAS, NOT LIVE GAS.
+    ///
+    ///      ==================================================================
+    ///      THE `1_500_000 / 2_000_000` BAND IS REPLACED. IT WAS NOT WIDENED. IT
+    ///      WAS PROFILED FIRST, AND THE PROFILE IS WHY THE CEILING IS NO LONGER
+    ///      A CONSTANT AT ALL.
+    ///      ==================================================================
+    ///
+    ///      THE HISTORY THIS CLOSES. The ceiling fired on four different
+    ///      readings - 2,129,366, 2,130,139, 2,123,073, 2,123,843 - and
+    ///      `EXTRACTION_REPORT.md:645` records that nobody had looked at WHY.
+    ///      Widening it a fifth time is the move that assertion message has been
+    ///      asking somebody not to make.
+    ///
+    ///      THE PROFILE, VERIFIED. `forge test --match-test
+    ///      test_V3_whatTheRefusalCostsAndWhichSelectorComesBack -vvvv`, this
+    ///      tree, `PIN` 19_370_000, forge 1.5.1-stable. The refused `launch`
+    ///      frame is 2,119,211 of the 2,123,841 this test reads; the other 4,630
+    ///      is calldata and CALL overhead in the test's own frame. Its direct
+    ///      children, every one of which appears EXACTLY ONCE:
+    ///
+    ///        1,037,981   48.9%   CREATE2 of {ArgusV4TaxHook}
+    ///          745,976   35.1%   the token clone's `initialize`
+    ///          165,779    7.8%   the Portal's own opcodes and CREATE/CALL bases
+    ///          138,367    6.5%   the locker clone's `initialize`
+    ///           27,093    1.3%   three clone deployments at 9,031 each
+    ///            4,015    0.2%   `getSlot0` in the salt grind, `rewardTracker()`
+    ///
+    ///      HALF THE BILL IS ONE PROTOCOL CONSTANT AND NOT CODE ANYBODY WROTE.
+    ///      1,035,000 of the hook's 1,037,981 is code deposit: 5,175 runtime
+    ///      bytes at 200 gas each. The constructor and its CODECOPY are the
+    ///      remaining 2,981. Corroborated from a fixture sharing no setup with
+    ///      this one: `test_MEASURE_2` mines its own salt and CREATE2s a hook
+    ///      with no Portal in the loop, and logs 1,071,607.
+    ///
+    ///      THE SECOND TERM IS THE TRACKER THIS LAUNCH IS ABOUT TO REFUSE. Of
+    ///      the token's 745,976, exactly 319,980 is the reward tracker: clone
+    ///      9,031, `initialize` 307,767 (ten cold SSTOREs and a USDC
+    ///      `decimals()`), `setShare` 3,182. The other 425,996 is the token's own
+    ///      strings, five exemptions and the mint. Top two terms are 84.0%.
+    ///      NOTHING HERE IS A REGRESSION: there is no repeated work, no loop and
+    ///      no redundant external call anywhere in the trace.
+    ///
+    ///      SO THE DRIFT HAS ONE CAUSE, AND IT RECONCILES TO 2.5%. The band was
+    ///      GREEN when it was written: `ARGUS_V4_PORTAL_CEILING_EVIDENCE.md:321`
+    ///      records the fork lane at 528/0 at `5b784c0` and :207 quotes this test
+    ///      at 1,748,791. The unmodified test read 2,123,843 before this change,
+    ///      so +375,052. At `5b784c0` the ONLY commit that had ever touched
+    ///      `src/ArgusV4TaxHook.sol` was `7dbed1b`, established by
+    ///      `git log 5b784c0 -- src/ArgusV4TaxHook.sol` returning ONE row, and
+    ///      `7dbed1b` is the commit that wrote "3,346 bytes of runtime" into
+    ///      `ARGUS_V4_HOOKED_LINE_REPORT.md:172`.
+    ///      `ARGUS_V4_HOOKED_SPLITTER_REWORK.md:721`, an ancestor of `5b784c0`,
+    ///      independently records 3,346 B unchanged. `forge build --sizes` reads
+    ///      5,175 now. (5,175 - 3,346) x 200 = 365,800, which is 97.5% OF THE
+    ///      ENTIRE DRIFT. The remaining 9,252 gas is the other 2.5% and is spread
+    ///      across the token, the tracker and the Portal.
+    ///
+    ///      The six commits that grew the hook are all deliberate features and
+    ///      not one of them touches this path: `a60bf78` the opening tax,
+    ///      `f8c74e3` the snipe tax taken rather than lent, `e5ab247` two tax
+    ///      legs, `6cb6176` the 10% ceiling, `87138d9` the milestone latch,
+    ///      `2419510` the latch that cannot take the pool down with it.
+    ///
+    ///      (This test now reads 2,123,841 rather than 2,123,843. TWO GAS, and
+    ///      it is this change's: capturing `minedHook` off `_mineHook` moves one
+    ///      local in the test's own frame. The `launch` frame and every child in
+    ///      the table above are byte-for-byte the same in both traces.)
+    ///
+    ///      WHICH IS EXACTLY WHY A CONSTANT CEILING CANNOT SURVIVE HERE. The
+    ///      hook has 19,401 bytes of EIP-170 headroom left. Every byte it gains
+    ///      moves this number by 200 gas and moves NOTHING about the property the
+    ///      assertion claims to hold. {ArgusV4HookedPortal}'s own permanent
+    ///      natspec already says so, "the absolute moves with everything upstream
+    ///      of the guard while the RATIO does not", and the test under it was
+    ///      pinning the absolute. THE FOUR BANDS BELOW ARE THAT SENTENCE, TURNED
+    ///      INTO ASSERTIONS.
+    ///
+    ///      REPORTED, NOT FIXED, BECAUSE THIS ROUND DOES NOT OWN `src/`. That
+    ///      natspec's "about 72%" is a CROSS-MODE ratio and is the wrong number
+    ///      for this test. Its numerator is `test_V3` under `RewardMode.QUOTE`,
+    ///      which pays the 319,980 tracker chain; its denominator is
+    ///      `test_MEASURE_2` under `RewardMode.NONE`, which does not. Metered
+    ///      same-mode here, against the one-basis-point remedy the error itself
+    ///      names, the ratio is 64%, not 72%. Same defect class as the retracted
+    ///      `test_V1b` figures above: an internally consistent measurement of the
+    ///      wrong shape.
+    ///
+    ///      WHY METERING THE REMEDY SECOND IS SAFE, MEASURED RATHER THAN
+    ///      ASSUMED. The refused launch REVERTS, so EIP-2929 rolls its access
+    ///      list back along with its state and the remedy pays cold prices
+    ///      anyway. Two throwaway probes on this fixture, one launching
+    ///      first-in-frame and one launching after a refusal, read 3,268,065 and
+    ///      3,268,074. NINE GAS on 3.27M. This is the file that got burned by a
+    ///      warm-slot shape once already (see `test_V1b`), so the ordering is
+    ///      measured and not reasoned about.
     function test_V3_whatTheRefusalCostsAndWhichSelectorComesBack() public {
         _setMode(RewardMode.QUOTE, 0);
 
         bytes32 s = _saltFor(creator, true);
-        (bytes32 hs,,) = _mineHook(creator, s, 500);
+        (bytes32 hs, address minedHook,) = _mineHook(creator, s, 500);
 
-        vm.prank(creator);
-        uint256 g0 = gasleft();
-        try portal.launch(_params(500, [uint16(4000), 2000, 0, 4000]), _meta(), s, hs) returns (address) {
-            revert("the refused launch succeeded");
-        } catch (bytes memory err) {
-            uint256 burned = g0 - gasleft();
-            console2.log("--- V-3: the refusal ---");
-            console2.log("  gas burned by the refused launch :", burned);
-            console2.log("  revert data length (bytes)       :", err.length);
+        uint256 burned;
+        {
+            vm.prank(creator);
+            uint256 g0 = gasleft();
+            try portal.launch(_params(500, [uint16(4000), 2000, 0, 4000]), _meta(), s, hs) returns (address) {
+                revert("the refused launch succeeded");
+            } catch (bytes memory err) {
+                burned = g0 - gasleft();
+                console2.log("--- V-3: the refusal ---");
+                console2.log("  gas burned by the refused launch :", burned);
+                console2.log("  revert data length (bytes)       :", err.length);
 
-            assertEq(err.length, 4, "the refusal carries an argument now - update the front-end note");
-            assertEq(
-                bytes4(err),
-                ArgusV4HookedPortal.RewardTrackerWithoutDividend.selector,
-                "the mirror guard did not name itself"
-            );
-
-            // The band, not a pin: this is a whole launch's execution up to the
-            // guard and it moves with any change to the path above it. What must
-            // stay true is that it is EXPENSIVE - most of a launch, not a cheap
-            // early input check.
-            assertGt(burned, 1_500_000, "the refusal got cheap - re-read the front-end note in the report");
-            assertLt(burned, 2_000_000, "the refusal got expensive - re-measure before quoting it");
+                assertEq(err.length, 4, "the refusal carries an argument now - update the front-end note");
+                assertEq(
+                    bytes4(err),
+                    ArgusV4HookedPortal.RewardTrackerWithoutDividend.selector,
+                    "the mirror guard did not name itself"
+                );
+            }
         }
+
+        // THE DENOMINATOR IS THE REMEDY, NOT ANOTHER FIXTURE'S LAUNCH. Same
+        // creator, same reward mode, SAME `s` and SAME `hs`: the refusal
+        // deployed nothing, so the salt is unconsumed and the mined hook address
+        // still resolves. The only difference between these two transactions is
+        // one basis point of dividend, which is precisely the fix
+        // {RewardTrackerWithoutDividend} exists to name. That makes the ratio
+        // below the creator's real question, what fraction of a launch did I pay
+        // for and not get, rather than a quotient of two unrelated fixtures.
+        uint256 remedied;
+        uint256 hookBytes;
+        {
+            vm.prank(creator);
+            uint256 g1 = gasleft();
+            address token = portal.launch(_params(500, [uint16(4000), 2000, 1, 3999]), _meta(), s, hs);
+            remedied = g1 - gasleft();
+
+            (,,,, address hook,,,,,) = portal.launches(token);
+            // THE RESIDUAL BELOW SUBTRACTS *THIS* HOOK'S DEPOSIT FROM THE
+            // REFUSED LAUNCH'S GAS, WHICH IS ONLY LEGITIMATE IF IT IS THE SAME
+            // HOOK. It is: the init code is a function of (splitter, buyTaxBps,
+            // sellTaxBps) alone and all three are identical across the two
+            // calls. Asserted rather than argued.
+            assertEq(hook, minedHook, "the remedy deployed a different hook - the residual is meaningless");
+            hookBytes = hook.code.length;
+        }
+
+        // BAND 1'S POSITIVE CONTROL, SO "NOT A CHEAP EARLY INPUT CHECK" IS A
+        // MEASUREMENT AND NOT A FIGURE OF SPEECH. Allocations summing to 9,999
+        // die at {InvalidAllocation}, which is the LAST of the five input checks
+        // and still sits above the first deployment. Metered last on purpose:
+        // it disturbs neither number above, and the consumed salt is irrelevant
+        // because {LaunchGriefed} is checked inside `_deployParts`, downstream
+        // of the check this trips.
+        uint256 inputCheck;
+        {
+            vm.prank(creator);
+            uint256 g2 = gasleft();
+            try portal.launch(_params(500, [uint16(4000), 2000, 0, 3999]), _meta(), s, hs) returns (address) {
+                revert("a malformed allocation launched");
+            } catch (bytes memory cheapErr) {
+                inputCheck = g2 - gasleft();
+                // WHICH refusal fired is the whole control. The remedy above
+                // consumed `s`, so this call is ALSO a repeated salt, and
+                // {LaunchGriefed} is a refusal from INSIDE `_deployParts` -
+                // past the point this is supposed to be measuring. Naming the
+                // selector is what makes "an input check" a fact rather than an
+                // inference from a small number.
+                assertEq(
+                    bytes4(cheapErr),
+                    ArgusV4HookedPortal.InvalidAllocation.selector,
+                    "the control refused for the wrong reason - it is not metering an input check"
+                );
+            }
+        }
+
+        uint256 deposit = 200 * hookBytes;
+        uint256 residual = burned - deposit;
+        uint256 pct = (burned * 100) / remedied;
+
+        console2.log("  the same launch, remedied at 1bp:", remedied);
+        console2.log("  hook runtime bytes              :", hookBytes);
+        console2.log("  of which code deposit (200/byte):", deposit);
+        console2.log("  refusal minus that deposit      :", residual);
+        console2.log("  refusal as pct of the remedy    :", pct);
+        console2.log("  an input-check refusal, control :", inputCheck);
+        console2.log("  ratio of the two refusals       :", burned / inputCheck);
+
+        // BAND 1, THE ONE THAT DID NOT MOVE, AND ITS CONTROL. What must stay
+        // true is that the refusal is EXPENSIVE, most of a launch and not a
+        // cheap early input check. The floor is the same 1_500_000 written at
+        // `5b784c0`; the second assertion is what makes it mean something,
+        // because it compares against a real early refusal in the same fixture
+        // rather than against a remembered constant. Measured: the input
+        // check costs 9,955 and this refusal is 213x it, so the 100x bound is
+        // not tight and the two shapes really are two orders apart. (9,955 and
+        // not the 9,850 an earlier draft read: naming the selector means the
+        // catch clause copies returndata, and those 105 gas are inside the
+        // meter. Recorded rather than rounded, because a number that moved is
+        // how this test got here.)
+        assertGt(burned, 1_500_000, "the refusal got cheap - re-read the front-end note in the report");
+        assertGt(
+            burned / inputCheck, 100, "the refusal is no longer orders above an input check - has it moved?"
+        );
+
+        // BAND 2, AND IT IS THE OLD CEILING, MEASURED INSTEAD OF TYPED. The
+        // refused path is a strict PREFIX of the successful one: the same four
+        // deployments, then a revert where the remedy carries on to the pool. So
+        // the launch it would have been is the only ceiling here that is a fact
+        // about the contract rather than about the day somebody wrote it down.
+        // It cannot drift, because both sides move together.
+        assertLt(burned, remedied, "the refusal cost more than the launch it is a prefix of");
+
+        // BAND 3, THE PROPERTY THE PORTAL'S NATSPEC ACTUALLY CLAIMS. 64% today.
+        // The floor catches the guard migrating UP the launch path toward the
+        // input checks, where the refusal would stop being expensive; the
+        // ceiling catches it migrating DOWN past `_openPool` and `_mintCurve`,
+        // where the creator would be paying for a pool as well. Both sides
+        // survive the hook DOUBLING in size, which is the event that broke the
+        // constant: at 10,350 bytes this reads 73%.
+        assertGt(pct, 55, "the refusal is no longer most of a launch - has the guard moved earlier?");
+        assertLt(pct, 80, "the refusal now reaches past the deployments - has the guard moved later?");
+
+        // BAND 4, THE ABSOLUTE, WITH THE TERM THAT DRIFTS TAKEN OUT. 1,088,841
+        // today. This is every cold SSTORE and every clone the refusal pays for
+        // once the one line that is 48.9% of it is removed, so it is the band
+        // that can still see a real regression in the token, the tracker, the
+        // locker or the Portal. The tracker chain alone is 319,980 of it, so a
+        // doubling anywhere in that half fires this and nothing else here would.
+        assertGt(residual, 900_000, "the deployments got cheap - four contracts should not fit in this");
+        assertLt(
+            residual,
+            1_300_000,
+            "something OTHER than the hook's size grew - re-run the -vvvv profile in the natspec"
+        );
     }
 
     /// @notice V-3 CONTROL. THE SAME LAUNCH SUCCEEDS ONCE THE CONFIG IS CLEARED,
