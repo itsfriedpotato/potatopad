@@ -270,6 +270,17 @@ export const SEL = {
   // Where a failed creator push parks on this line. 6dp QUOTE, where the frozen
   // locker parks 18dp native in `claimableNative18`.
   claimableQuote6: sig4("claimableQuote6(address)"),
+  // 🔴 TWO CLAIM SELECTORS, BECAUSE TWO SPLITTER GENERATIONS ARE LIVE AT ONCE.
+  // The frozen splitters carry `claim()`, which pays `msg.sender`. The build in
+  // PR #44 REPLACES it with `claim(address)`, which is permissionless and pays
+  // the named account. They are different functions with different selectors,
+  // not an overload of one: a splitter has exactly one of them, and calling the
+  // wrong one hits the fallback and reverts with no data.
+  //
+  // So the keeper may not hardcode either. It probes for the one that exists
+  // and says which it found. See {probeClaimRoute}.
+  claimFor: sig4("claim(address)"),
+  claimSelf: sig4("claim()"),
   claimableToken18: sig4("claimableToken18(address)"),
   splitterLocker: sig4("locker()"),
   // 🔴 THE THIRD MEANING OF `(0, 0)`. `distribute()` spends a parked principal

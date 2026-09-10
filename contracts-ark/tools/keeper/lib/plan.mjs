@@ -149,6 +149,83 @@ export async function quoteSide(rpc, kind, locker) {
  * The refusal below could not fire. See `SEL.trackerMode` in `lib/abi.mjs` for
  * the two declarations and their selectors.
  */
+/**
+ * CAN THE PARKED CREATOR SHARE ACTUALLY BE DELIVERED, AND BY US?
+ *
+ * 🔴 THIS PROBES INSTEAD OF ASSERTING, AND THAT IS THE WHOLE POINT OF IT. The
+ * refusal this function feeds used to state, as a fact about the deployed
+ * bytecode, that "claim() pays msg.sender and the tracker cannot call it". The
+ * keeper never checked. It happened to be true of every splitter that existed
+ * when the sentence was written, and it stops being true the day a splitter
+ * carrying `claim(address)` is launched from Portal #5 - at which point the
+ * keeper would go on refusing to crank a creator that anyone can now pay.
+ *
+ * 🔴 AND THE ANSWER IS NOT ONE FACT, IT IS TWO, WHICH THE OLD SENTENCE FUSED.
+ * "Nobody can call it for them" and "the money cannot reach them" are separate
+ * failures with separate fixes, and `claim(address)` only kills the first:
+ *
+ *   - `claim(address)` is permissionless and pays the NAMED account, so the
+ *     creator no longer has to be able to originate a call. That releases the
+ *     class the splitter's own docstring names, "a DAO treasury, a vault, a
+ *     4337 account, which are exactly the addresses holding the largest
+ *     balances" - contracts whose `receive()` merely costs more than the old
+ *     100,000 gas stipend. Those are payable NOW, at full gas, by us.
+ *   - It still ends `if (!ok) revert TransferFailed()`. A creator with no
+ *     working native receive path - an IN_KIND reward tracker declares no
+ *     `receive()` at all - reverts the claim too. That money stays stuck, and
+ *     the refusal must survive for it, wearing the true reason.
+ *
+ * An `eth_call` separates them for free: no gas, no broadcast, no key. A
+ * simulated claim that SUCCEEDS is proof the money moves, which is a stronger
+ * statement than any amount of reading the ABI.
+ *
+ * `from` is the zero address deliberately. It is nobody, which is exactly the
+ * claim under test: that a stranger can pay this creator. Passing the keeper's
+ * own address would prove something narrower and would also mean the answer
+ * changed with the operator.
+ */
+export async function probeClaimRoute(rpc, subject, creator) {
+  const out = {claimSelector: null, claimable: null, why: null};
+  if (!subject || !creator) return {...out, why: "no subject or no creator to probe"};
+
+  const ZERO = "0x0000000000000000000000000000000000000000";
+  const forData = SEL.claimFor + encAddr(creator);
+  const r = await rpc.call(subject, forData, ZERO);
+
+  if (r.ok) {
+    // The simulation returned. The money moves, and a stranger moved it.
+    return {claimSelector: "claim(address)", claimable: true, why: null};
+  }
+
+  const rev = describeRevert(r.data);
+
+  // 🔴 NO DATA IS THE OLD GENERATION, NOT A REFUSAL. A splitter without
+  // `claim(address)` has no fallback that matches, so the call reverts empty.
+  // That is a different fact from a splitter that has the function and refused,
+  // and reading it as a refusal would strand every frozen launch on the pad.
+  if (rev.kind === "empty") {
+    return {
+      claimSelector: "claim()",
+      claimable: false,
+      why:
+        "this splitter predates claim(address): the probe reverted with no data, which is what an " +
+        "unmatched selector does. Only the creator can call claim() here, and it pays msg.sender.",
+    };
+  }
+
+  // Nothing parked is not a failure. It is the ordinary state of a creator who
+  // has already been paid, and the keeper must not report it as stranding.
+  if (rev.text && /NothingToClaim/i.test(rev.text)) {
+    return {claimSelector: "claim(address)", claimable: true, why: "nothing parked to claim right now"};
+  }
+
+  return {
+    claimSelector: "claim(address)",
+    claimable: false,
+    why: `the claim reverted for this creator (${rev.text}), so the parked share cannot be delivered to it`,
+  };
+}
+
 export async function inspectCreatorRoute(rpc, launch) {
   const {locker, kind} = launch;
   const L = line(kind);
@@ -253,6 +330,35 @@ export async function inspectCreatorRoute(rpc, launch) {
   const where = `${L.creatorSource} ${subject}`;
   const parkedField = L.parkedIsQuote6 ? "claimableQuote6" : "claimableNative18";
   if (mode === 2) {
+    // 🔴 ASK THE CHAIN BEFORE REFUSING. This branch used to state that nothing
+    // could ever claim the parked share, as a fact about bytecode the keeper had
+    // never looked at. `claim(address)` is permissionless and pays the named
+    // account, so on a splitter carrying it the correct action is to crank and
+    // then claim, not to refuse. See {probeClaimRoute} for why the old sentence
+    // fused two different failures into one.
+    const claimRoute = await probeClaimRoute(rpc, subject, creator);
+    row.claimSelector = claimRoute.claimSelector;
+    row.claimable = claimRoute.claimable;
+
+    if (claimRoute.claimable) {
+      return {
+        ...row,
+        ok: true,
+        route: "tracker-in-kind-claimable",
+        strands: false,
+        // The keeper cranks AND claims. Two permissionless calls, and the money
+        // lands with the creator rather than with whoever made them.
+        claimFor: creator,
+        why:
+          `the creator on this ${L.creatorSource} is an IN_KIND reward tracker (${creator}, mode=2, ` +
+          `${where}), so the push still parks into ${parkedField} - but this ${L.creatorSource} carries ` +
+          `claim(address), which is permissionless and pays the NAMED account, and a simulated claim ` +
+          `from the zero address SUCCEEDS. The share is deliverable. The keeper will crank collect() ` +
+          `and then call claim(${creator}) to deliver it. Parked now: ` +
+          `${usdc(row.parkedNative18 ?? 0n)} USDC.`,
+      };
+    }
+
     return {
       ...row,
       ok: false,
@@ -261,9 +367,8 @@ export async function inspectCreatorRoute(rpc, launch) {
       why:
         `🔴 THE CREATOR ON THIS ${L.creatorSource.toUpperCase()} IS AN IN_KIND REWARD TRACKER ` +
         `(${creator}, mode=2, ${where}). Its receive() REVERTS on native, the push never reverts, so ` +
-        `every creator share of every harvest parks in ${parkedField} and NOTHING CAN EVER CLAIM IT - ` +
-        `claim() pays msg.sender and the tracker cannot call it. Already parked: ` +
-        `${usdc(row.parkedNative18 ?? 0n)} USDC. ` +
+        `every creator share of every harvest parks in ${parkedField} and CANNOT BE DELIVERED: ` +
+        `${claimRoute.why}. Already parked: ${usdc(row.parkedNative18 ?? 0n)} USDC. ` +
         `The keeper will NOT crank collect() on this locker. Cranking is permissionless, so anybody can ` +
         `still do it by hand; each crank delivers the treasury share and destroys the creator share.`,
     };

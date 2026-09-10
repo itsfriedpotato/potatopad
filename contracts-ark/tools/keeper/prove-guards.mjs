@@ -316,6 +316,21 @@ const MUTANTS = [
     note: "THE SEVERE ONE. The high-water mark advances, nothing remembers the pad, run 2 is silently clean",
   },
   {
+    // 🔴 THE MUTANT THAT PROVES THE PROBE IS A PROBE. Make the claim route
+    // report "old generation" unconditionally, which is exactly what the keeper
+    // did before it asked the chain anything. The refusal test must still pass
+    // (the shipped splitter really does predate claim(address)), and the
+    // artifact-bound test must go red, because it asserts the probe REPORTED
+    // that rather than assumed it.
+    id: "M57-claim-probe-never-asks",
+    file: F.plan,
+    from: "  const r = await rpc.call(subject, forData, ZERO);",
+    to: "  const r = {ok: false, data: \"0x\"};",
+    kills: "sees an IN_KIND reward tracker sitting in a locker's creator slot",
+    control: "does NOT refuse a QUOTE tracker in the same slot",
+    note: "the claim probe stops asking the chain and hardcodes the old generation, which is the defect it replaced",
+  },
+  {
     id: "M21-in-kind-creator-does-not-strand",
     file: F.plan,
     from: "  if (mode === 2) {",

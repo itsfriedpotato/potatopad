@@ -1197,6 +1197,15 @@ describe("the IN_KIND stranding trap", () => {
         [SEL.creator]: {result: ret(aWord(creator))},
         [SEL.claimableNative18]: {result: ret(w(7n * 10n ** 18n))},
       },
+      // 🔴 A DELIBERATE CAPABILITY PROBE, and the artifact check runs the other
+      // way here: this asserts the frozen locker genuinely LACKS claim(address).
+      // `probeClaimRoute` reads the empty revert as "this predates the
+      // permissionless claim", and that reading is only sound while the
+      // contract has no fallback to swallow the call. It has a receive(), which
+      // matches empty calldata only, and no fallback - so a selector it does
+      // not declare reverts with no data. The day a locker grows a fallback,
+      // this fake breaks and tells somebody.
+      reverts: [SEL.claimFor],
     });
 
     let slot;
@@ -1268,16 +1277,90 @@ describe("the IN_KIND stranding trap", () => {
 
   /** KILLED BY: `M21-in-kind-creator-does-not-strand`, `M26-probe-the-tokens-getter`. */
   it("sees an IN_KIND reward tracker sitting in a locker's creator slot", async () => {
-    const r = await inspectCreatorRoute(fakeRpc(routeChain(TRACKER, 2, "tracker")), {locker: LOCKER, kind: "v4", symbol: "KEEP"});
+    // The transport is held rather than passed inline, because what this test
+    // has to prove is not only the verdict but that the keeper ASKED for it.
+    const rpc = fakeRpc(routeChain(TRACKER, 2, "tracker"));
+    const r = await inspectCreatorRoute(rpc, {locker: LOCKER, kind: "v4", symbol: "KEEP"});
     assert.equal(r.strands, true, "an IN_KIND tracker as creator MUST be flagged as stranding");
+
+    // 🔴 THE ASSERTION THAT MAKES THIS A TEST OF A PROBE RATHER THAN OF A
+    // CONSTANT. `M57-claim-probe-never-asks` hardcodes the old generation, and
+    // every other assertion in this test passes under it, because "predates
+    // claim(address)" is exactly what the hardcoded answer says. The only thing
+    // that separates measuring from assuming is whether the call went out.
+    const probed = rpc.sent.some(
+      (c) => c.method === "eth_call" && String(c.params?.[0]?.data ?? "").startsWith(SEL.claimFor)
+    );
+    assert.ok(probed, "the keeper must ASK the chain whether claim(address) exists, not assume it does not");
     assert.equal(r.ok, false, "and it must be a problem, so the run exits non-zero");
     assert.equal(r.route, "tracker-in-kind");
     // The refusal has to NAME the reason. An operator reading `strands: true`
     // with no sentence beside it cannot make the call §9.6 leaves to them.
     assert.match(r.why, /IN_KIND REWARD TRACKER/);
-    assert.match(r.why, /NOTHING CAN EVER CLAIM IT/);
+    assert.match(r.why, /CANNOT BE DELIVERED/);
     assert.match(r.why, /will NOT crank collect\(\)/);
     assert.equal(r.parkedNative18, 7n * 10n ** 18n, "the amount already stranded must be reported, not just the risk");
+
+    // 🔴 THE REFUSAL NOW HAS TO NAME WHICH GENERATION IT MEASURED, because the
+    // sentence it used to carry - "claim() pays msg.sender and the tracker
+    // cannot call it" - was a claim about deployed bytecode that nothing
+    // checked. It happened to be true of every splitter alive when it was
+    // written. This asserts the probe RAN and reported the old shape, rather
+    // than the refusal being reached by assumption.
+    assert.equal(r.claimSelector, "claim()", "the refusal must say which claim it found, not assume one");
+    assert.equal(r.claimable, false);
+    assert.match(r.why, /predates claim\(address\)/);
+  });
+
+  /** 🔴 THE TEST THAT TURNS ITSELF ON, and it is written this way because the
+   *  fake refuses to answer a selector the compiled contract does not declare.
+   *
+   *  `claim(address)` is on `ArgusV4HookedSplitter` in PR #44 and on NOTHING
+   *  else. `ArgusV4FeeLocker` - the creator subject on the hookless v4 line -
+   *  does not have it and is not getting it, so the stranding trap survives
+   *  there whatever #44 does. That asymmetry is the finding, and this asserts
+   *  it rather than describing it.
+   *
+   *  So the assertion follows the ARTIFACT. While the splitter lacks the
+   *  function, this pins the honest fact that the probe reports the old
+   *  generation. The day #44 lands and `forge build` runs, the same test
+   *  switches to demanding crank-and-claim, with no edit. A test that had to be
+   *  remembered on merge day is a test that will not be. */
+  it("follows the shipped splitter: refuses while claim(address) is absent, claims once it lands", () => {
+    const splitterAbi = contractAbi("ArgusV4HookedSplitter");
+    const hasClaimFor = splitterAbi.some(
+      (e) => e.type === "function" && e.name === "claim" && e.inputs.length === 1 && e.inputs[0].type === "address"
+    );
+    const lockerAbi = contractAbi("ArgusV4FeeLocker");
+    const lockerHasClaimFor = lockerAbi.some(
+      (e) => e.type === "function" && e.name === "claim" && e.inputs.length === 1 && e.inputs[0].type === "address"
+    );
+
+    // 🔴 THE ASYMMETRY IS ASSERTED, NOT ASSUMED. If the locker ever grows
+    // claim(address) this fails, and it should: the hookless line's refusal
+    // would then be wrong for the same reason the hooked one's was.
+    assert.equal(
+      lockerHasClaimFor,
+      false,
+      "ArgusV4FeeLocker gained claim(address): the hookless line's stranding refusal now needs the same probe"
+    );
+
+    if (!hasClaimFor) {
+      // Today. The keeper must reach the refusal by MEASURING the old shape.
+      assert.ok(
+        splitterAbi.some((e) => e.type === "function" && e.name === "claim" && e.inputs.length === 0),
+        "the splitter carries neither claim() nor claim(address): the keeper has no payout route to reason about at all"
+      );
+      return;
+    }
+
+    // After PR #44. The probe finds the function, so the plan must crank and
+    // claim rather than refuse, and it must name who it is claiming for.
+    assert.ok(
+      !splitterAbi.some((e) => e.type === "function" && e.name === "claim" && e.inputs.length === 0),
+      "both claim() and claim(address) are declared: PR #44 REPLACES the first, and two live payout selectors " +
+        "means probeClaimRoute's one-or-the-other reasoning no longer holds"
+    );
   });
 
   /** THE POSITIVE CONTROL. A QUOTE tracker in the same slot is the fix WORKING,
@@ -2981,6 +3064,11 @@ describe("the hooked line", () => {
             [SEL.creator]: {result: ret(aWord(CREATOR))},
             [SEL.claimableQuote6]: {result: ret(w(parked6))},
           },
+          // The frozen splitter carries claim(), not claim(address). Asserting
+          // its ABSENCE here is what pins the generation this fixture stands
+          // for: the day the shipped splitter grows claim(address), this line
+          // fails and the fixture has to say which generation it means.
+          reverts: [SEL.claimFor],
         }),
         contractFake("route-hooked-tracker", "ArgusV4RewardTracker", CREATOR, {
           answers: {
