@@ -1114,12 +1114,34 @@ has no setter, and it is the one that receives the money.
 
 **VERIFIED, the gates.** `tools/v4-hooked-deploy/freeze-tree-selftest.mjs`
 clones the repository into a temp directory, breaks it one way at a time and
-reads the gate name back: **39 of 39 cases behaved** at commit `951e54e`. It
+reads the gate name back: **50 of 50 cases behaved** at commit `4942a89`. It
 never writes to the checkout it clones from, and `lib/`, `out/` and `.env` are
 copied rather than linked, because a link into a live checkout is a directory
 that `rm -rf` deletes through. The clone's `origin` is the repository on disk,
 so G3 runs a real `ls-remote` and the pass case is a genuine pass rather than a
 skipped gate.
+
+⚠️ **G1's labels are asserted, not just its gate, and that is a correction
+rather than an addition.** G1 classified each dirty path by its directory and
+printed the result as if it were a fact about the compilation unit. It now
+consults the 35 files solc named, and when `out/` is absent it falls back to the
+prefix test and says in the header that the labels are a path class rather than
+a membership test. Two cases a prefix test gets wrong in opposite directions are
+both asserted by the suite: `test/` looks like source and solc never reads it,
+and `src/ArgusV4Portal.sol` is the HOOKLESS Portal, under `src/` and in no
+shipping artifact's source set on this line. `script/` gets a label of its own,
+because "solc did not read it" is true of the deploy script and would be read as
+harmless about the file that decides which contracts are deployed and with what
+permanent constructor arguments.
+
+**VERIFIED, and it is the Makefile's claim confirmed from the other side.** Each
+dependency in the record carries `used_in_compilation`, measured against the
+manifest, and **two of the three are false**. `forge-std` contributes ZERO of
+the 35 sources, which is exactly what the Makefile's pinning note says from the
+other direction: it reaches four artifacts under `script/` and none under
+`src/`, so it cannot move a shipping byte. `lib/lib` is a stray 16MB directory
+with no version that contributes nothing; it is listed rather than filtered,
+because filtering would hide that it is sitting there.
 
 **VERIFIED, end to end.** A clone at `951e54e` with `lib/` restored and a full
 `forge build` produces a complete record, exit 0. What it says:
