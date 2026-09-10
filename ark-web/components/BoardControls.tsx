@@ -564,14 +564,17 @@ export function BoardControls({
 
             {pageCount > 1 && (
               <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-3">
-                {/* The true total, stated. A reader should never have to infer how
-                    many tokens exist from the number on the last page button. */}
-                <p className="text-[12px] text-muted">
-                  {visible.length.toLocaleString("en-US")} tokens
-                  {" · "}showing {(start + 1).toLocaleString("en-US")}-
-                  {(start + pageRows.length).toLocaleString("en-US")}
-                </p>
+                {/* 🔴 THE "N tokens - showing X-Y" LINE IS GONE, ON REQUEST, and
+                    the reason it was here is worth keeping so it is not re-added
+                    by reflex: a reader should not have to infer how many tokens
+                    exist from the number on the last page button.
 
+                    That still holds, and the hero answers it better. "LAUNCHED
+                    25" sits at the top of the same page, which is the true total
+                    stated once rather than restated under every board. The range
+                    half was never load-bearing: the page buttons say which page
+                    this is, and nobody needs to be told they are looking at rows
+                    1 to 20 of a list they can see. */}
                 <nav aria-label="Pagination" className="ml-auto flex items-center gap-1">
                   <PagerButton onClick={() => setPage(current - 1)} disabled={current <= 1} label="Previous page">
                     Prev

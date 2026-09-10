@@ -448,12 +448,49 @@ function rampDollars(usdc6: bigint): number {
 /// contradiction this codebase refuses. The cost is a young launch losing its
 /// line until it has a full day behind it, which is visible and self-correcting.
 /// The fix belongs in the tolerances in lib/change24h.ts, which is not this file.
+/// 🔴 THE STALENESS GATE MOVED FROM THE TOKEN TO THE INDEX, AND THAT IS THE
+/// WHOLE OF THE CHANGE.
+///
+/// `change24hPct` and `spark24h` used to refuse whenever the newest point was
+/// over three hours old, and `figures.test.ts` defended that with a genuinely
+/// good argument: "four hours past the last trade, which on a running keeper
+/// means the token is quiet and on a stopped one means nobody looked. The two
+/// are the same shape in the data, which is why this refuses rather than
+/// guessing."
+///
+/// THAT IS TRUE OF THE FILLS ALONE AND FALSE OF WHAT THIS FUNCTION CAN SEE. The
+/// fold already computes `keeperHealth` one line above the call - it has the
+/// heartbeat and the checkpoint - so the two cases are NOT the same shape here.
+/// A stopped keeper is `state: "stale"` or `"never-ran"`; a quiet token under a
+/// running one is `"current"` with an old last fill. Refusing on the token's own
+/// silence threw away the distinction the fold was already holding.
+///
+/// WHAT IT COST, measured on the live board: the 24h column read "—" on 23 of 25
+/// tokens while Volume and Traders beside it were populated. Not because the
+/// data was missing - $ARCASH had 567 traders and $17.4K of 24h volume - but
+/// because nothing had traded in the last three hours, which for most tokens on
+/// this pad is most of the time. It would have read that way with a perfectly
+/// healthy keeper, forever.
+///
+/// So: the INDEX must be current, and then a quiet token's last trade is taken
+/// as its current price, which is what it is. A price nobody traded is a price
+/// that did not move.
 function pairedMove(
   series: SeriesPoint[],
   nowSec: number,
+  /// From {keeperHealth}. Anything but "current" means the index cannot speak
+  /// for now, and neither figure is offered - which is the same refusal as
+  /// before, moved to the thing that actually knows.
+  keeper: "never-ran" | "stale" | "current",
 ): {pct: number | null; spark: number[] | null} {
-  const pct = change24hPct(series, nowSec);
-  const spark = spark24h(series, nowSec);
+  if (keeper !== "current") return {pct: null, spark: null};
+  // "events", because `series` here is FILLS and not the sampled index
+  // `change24hPct` defaults for. See the rule's own docstring: the default
+  // demands a point within three hours of exactly a day ago, which an
+  // event-driven series has no reason to contain, and it was returning null for
+  // all but two of the board's twenty-five tokens.
+  const pct = change24hPct(series, nowSec, "events");
+  const spark = spark24h(series, nowSec, 24, "events");
   if (pct === null || spark === null) return {pct: null, spark: null};
   return {pct, spark};
 }
@@ -571,7 +608,7 @@ export function foldFigures(
     if (a.traders.size > maxTraders) maxTraders = a.traders.size;
 
     // Both unchanged, fed this token's own fills, and then PAIRED. See {pairedMove}.
-    const move = pairedMove(a.series, nowSec);
+    const move = pairedMove(a.series, nowSec, h.state);
 
     board[t] = {
       token: t,

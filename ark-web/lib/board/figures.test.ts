@@ -276,12 +276,36 @@ describe("change and spark", () => {
     assert.deepEqual(b.byToken[A].spark24h, a.byToken[A].spark24h);
   });
 
-  it("refuses both together when the newest fill is too old to speak for now", () => {
-    // Four hours past the last trade, which on a running keeper means the token
-    // is quiet and on a stopped one means nobody looked. The two are the same
-    // shape in the data, which is why this refuses rather than guessing.
+  it("🔴 a QUIET token still shows a move, because the INDEX is what has to be fresh", () => {
+    // Four hours past the last trade. This used to refuse, on the argument that
+    // "on a running keeper this means the token is quiet and on a stopped one it
+    // means nobody looked, and the two are the same shape in the data".
+    //
+    // They are the same shape in the FILLS and they are not the same shape here:
+    // the fold computes `keeperHealth` from the heartbeat and the checkpoint one
+    // line before it asks for the move. The distinction was already in hand and
+    // was being thrown away.
+    //
+    // It mattered. On the live board this rule put a dash in the 24h column for
+    // 23 of 25 tokens while Volume and Traders beside it were populated - and it
+    // would have done so with a perfectly healthy keeper, because most tokens on
+    // this pad do not trade every three hours.
     const rows = [day(A, 1, 86_400 + 4 * 3_600), day(A, 1.1, 4 * 3_600)];
     const r = ok(foldFigures(read({rows, checkpoints: [checkpoint({token: A})]}), [A], NOW_MS));
+    assert.equal(r.byToken[A].change24hPct, 10);
+    assert.ok(r.byToken[A].spark24h, "a quiet token under a current keeper still draws");
+  });
+
+  it("🔴 but a STALE keeper still refuses both, which is the case that test protected", () => {
+    // The same fills, the same silence, and the one difference that matters: the
+    // keeper has not finished a run recently, so the index cannot speak for now.
+    // This is the refusal the rule above used to make for the wrong reason, kept
+    // and made for the right one.
+    const hb = heartbeat({lastRunFinishedAt: new Date(NOW_MS - 6 * 3_600 * 1_000).toISOString()});
+    const rows = [day(A, 1, 86_400 + 4 * 3_600), day(A, 1.1, 4 * 3_600)];
+    const r = ok(
+      foldFigures(read({rows, heartbeat: hb, checkpoints: [checkpoint({token: A})]}), [A], NOW_MS),
+    );
     assert.equal(r.byToken[A].change24hPct, null);
     assert.equal(r.byToken[A].spark24h, null);
   });

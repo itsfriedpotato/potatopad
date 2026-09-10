@@ -309,17 +309,19 @@ export function TradeTape({
               step and the dimmest thing on the page; this is the sentence that
               stops the strip claiming more than it looked at, so it is read at
               the same weight as the label it qualifies. */}
-          {/* 🔴 "48m WINDOW", NOT "last 48m". The figure is the SPAN this
-                strip covers, and the owner read it as the age of the newest
-                trade: "trades says last 48m ago but its not correct", with the
-                first row beside it saying 5m ago. Both readings are
-                grammatical, which is the whole problem - "last 48m" is a window
-                in one and an age in the other, and every row on this strip
-                prints an age, so the ambiguous reading is the one that wins.
-                "window" cannot be read as an age. */}
-          {trades !== null && entries.length > 0 && (
-                        <span className="text-[11px] text-muted">{trades.recentSpanLabel} window</span>
-          )}
+          {/* 🔴 THE SPAN LABEL IS GONE, ON REQUEST. It read "last 48m", then
+              "48m window" after the owner pointed out the first form was being
+              read as the age of the newest trade with a 5m row beside it. The
+              second form was unambiguous and still unwanted: "remove 1h 2m
+              window from trades not needed".
+
+              WHAT IS LOST, SO NOBODY RE-ADDS IT BLIND: the strip no longer says
+              how far back it looked. Every row still carries its own age, so a
+              reader can see the oldest one; what they cannot see is whether the
+              strip stopped because trading stopped or because the window ended.
+              The empty state still names the span - "No trades over $1 in the
+              last {span}" - which is the case where the distinction actually
+              changes what somebody would conclude. */}
         </div>
 
         {/* The strip scrolls INSIDE its own box. The page body must never scroll
