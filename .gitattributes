@@ -22,3 +22,11 @@
 *.pdf binary
 *.zip binary
 *.docx binary
+
+# 🔴 SHELL SCRIPTS ARE LF, ALWAYS, AND THIS IS NOT STYLE. A .sh checked out with
+# CRLF on Windows and copied into a Linux image has a shebang of "#!/bin/sh".
+# The kernel then looks for an interpreter named "/bin/sh", does not find one,
+# and the container exits with "no such file or directory" - naming the script,
+# not the shebang, so it reads as a missing file. ark-web/tools/container-entrypoint.sh
+# was written with CRLF and would have crash-looped the keeper service on boot.
+*.sh text eol=lf
