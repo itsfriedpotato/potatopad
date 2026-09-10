@@ -50,7 +50,19 @@ import type {BoardEntry} from "@/lib/board";
 /// somebody to have called the older Portal directly to exist at all. The newest
 /// rows - the only ones this strip prints - are right regardless, because every
 /// new launch goes to ARGUS_PORTALS[0].
-const FEATURED = 5;
+/// 🔴 FOUR AND NOT FIVE, AND THE REASON IS THE GRID BELOW RATHER THAN THE RULE
+/// ABOVE. The strip lays out `lg:grid-cols-4`, so a fifth card cannot share the
+/// row: it wraps alone and leaves three empty columns beside it, which is the
+/// single largest piece of dead space on the page. The owner: "maybe just top 4?
+/// because this space gap is annoying!"
+///
+/// SO THIS CONSTANT AND THAT GRID ARE ONE DECISION IN TWO PLACES. Changing
+/// either alone re-opens the hole - five here, or three columns there, both put
+/// an orphan on a second row. If a fifth card is ever wanted, the grid moves to
+/// five columns in the same edit, and at that point the 85px text column this
+/// card is measured against gets narrower and the market cap line has to be
+/// re-measured. It is not a free number.
+const FEATURED = 4;
 
 /// 🔴 THE FLOOR SURVIVES THE RULE CHANGE, AND ITS JUSTIFICATION DOES NOT.
 /// The number is deliberately unchanged at eight. The ARGUMENT for it is
@@ -93,8 +105,8 @@ const MIN_LAUNCHES = 8;
 /// the way it was meant is not saved by being defensible.
 ///
 /// WHAT THE OVERLAP ACTUALLY COSTS, MEASURED RATHER THAN FEARED: exactly one
-/// card. The crown shows rank 1; this shows ranks 1 through 5, so four of the
-/// five are things the crown cannot tell you. The board below is sorted by LAST
+/// card. The crown shows rank 1; this shows ranks 1 through 4, so three of the
+/// four are things the crown cannot tell you. The board below is sorted by LAST
 /// TRADE, not by cap, so this strip is not a restatement of the first board row
 /// either - a $669K token that has not traded in an hour sits well down that
 /// board and first here.
