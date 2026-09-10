@@ -225,15 +225,64 @@ try {
       true,
       record.secrets_policy.names_present_but_never_read.includes("ARC_RPC_URL"),
     );
+    // A dependency directory that contributes no source must not read as a
+    // third dependency of the build. `lib/lib` exists on this checkout, 16MB,
+    // and nothing in the manifest comes out of it.
+    expect(
+      "pass: every used dependency contributes sources",
+      true,
+      record.dependencies
+        .filter((d) => d.used_in_compilation)
+        .every((d) => record.sources.manifest.some((r) => r.startsWith(`lib/${d.name}/`))),
+    );
+    expect(
+      "pass: unused dependencies are flagged, not hidden",
+      true,
+      record.dependencies.every(
+        (d) => d.used_in_compilation === record.sources.manifest.some((r) => r.startsWith(`lib/${d.name}/`)),
+      ),
+    );
+  }
+
+  // --------------------------------------------------------------- --out ----
+  // The write path has its own mkdir, its own gitignore probe and its own
+  // stderr line, and none of them is exercised by a run that prints to stdout.
+  {
+    const outFile = path.join(WORK, "nested", "freeze-record.json");
+    const r = freeze(["--out", outFile]);
+    expect("--out: writes and exits 0", 0, r.code);
+    expect("--out: creates the file", true, fs.existsSync(outFile));
+    if (fs.existsSync(outFile)) {
+      const written = JSON.parse(fs.readFileSync(outFile, "utf8"));
+      expect("--out: round-trips the same SHA", record ? record.git.freeze_sha : null, written.git.freeze_sha);
+      expect("--out: nothing on stdout", "", r.stdout.trim());
+    }
+    // 🔴 The self-defeating case: an output file left inside the tree makes the
+    // NEXT freeze refuse. It must warn on the way in and be legible on the way
+    // back out.
+    const inside = path.join(CLONE_CONTRACTS, "freeze-record.json");
+    const r2 = freeze(["--out", inside]);
+    expect("--out: warns when written inside the tree", true, /WARNING/.test(r2.stderr));
+    const r3 = freeze();
+    expect("--out: and the next freeze refuses on it", "G1", r3.gate);
+    expect("--out: naming it as this tool's own output", true, /OWN OUTPUT/.test(r3.stderr));
+    fs.unlinkSync(inside);
   }
 
   // ------------------------------------------------------------------ G1 ----
+  // 🔴 THE LABELS ARE ASSERTED, NOT JUST THE GATE. G1 used to classify a dirty
+  // path by its directory and print that as if it were a fact about the
+  // compilation unit. The two cases below are the ones a prefix test gets wrong
+  // in opposite directions: `test/` looks like source and solc never reads it,
+  // and `src/ArgusV4Portal.sol` is the HOOKLESS Portal, which is under `src/`
+  // and is not in any shipping artifact's source set on this line.
   const testFile = path.join(CLONE_CONTRACTS, "test", "fork", "AuditV4HookedPortal.t.sol");
   if (fs.existsSync(testFile)) {
     fs.appendFileSync(testFile, "\n// selftest\n");
     const r = freeze();
     expect("G1: a dirty test file refuses", "G1", r.gate);
-    expect("G1: names it as record-only dirt", true, /record only/.test(r.stderr));
+    expect("G1: says solc did not read it", true, /solc did not read it/.test(r.stderr));
+    expect("G1: counts against the measured set", true, /files solc named/.test(r.stderr));
     sh("git", ["checkout", "--", `${PREFIX}/test/fork/AuditV4HookedPortal.t.sol`], CLONE);
   }
   const srcFile = path.join(CLONE_CONTRACTS, "src", "ArgusV4HookedPortal.sol");
@@ -241,7 +290,7 @@ try {
   {
     const r = freeze();
     expect("G1: a dirty src file refuses", "G1", r.gate);
-    expect("G1: names it as bytecode-moving dirt", true, /MOVES BYTECODE/.test(r.stderr));
+    expect("G1: says solc READ it", true, /solc READ THIS FILE/.test(r.stderr));
   }
   sh("git", ["checkout", "--", `${PREFIX}/src/ArgusV4HookedPortal.sol`], CLONE);
   {
@@ -249,6 +298,7 @@ try {
     fs.writeFileSync(untracked, "// selftest\n");
     const r = freeze();
     expect("G1: an UNTRACKED .sol refuses", "G1", r.gate);
+    expect("G1: calls it new and unseen by solc", true, /solc has not seen it yet/.test(r.stderr));
     fs.unlinkSync(untracked);
   }
   expect("G1: clean again", 0, freeze().code);

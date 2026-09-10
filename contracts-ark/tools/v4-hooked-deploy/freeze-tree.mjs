@@ -233,9 +233,40 @@ function hashSource(file, want) {
   return {match: null, keccak: hex(raw)};
 }
 
+/**
+ * The set of source paths solc actually named, or null when it cannot be read.
+ *
+ * 🔴 THIS EXISTS SO G1 CAN CLASSIFY A DIRTY PATH BY MEASUREMENT RATHER THAN BY
+ * ITS PREFIX, and it returns null rather than guessing when it cannot. The two
+ * are not the same set and the difference is not academic: `src/ArgusV4Portal.sol`
+ * lives under `src/` and is the HOOKLESS Portal, `test/` never enters a shipping
+ * compilation unit at all, and `lib/` contributes 19 files while holding
+ * thousands. A file's directory is a hint about whether solc read it. The
+ * artifact metadata is the answer.
+ *
+ * Parsed here and again in {readArtifacts} rather than cached, because this one
+ * must survive a missing or broken artifact by returning null while that one
+ * must refuse. Two reads of the same JSON is a cheap price for the two functions
+ * disagreeing about nothing.
+ */
+function trySourceSet() {
+  try {
+    const set = new Set();
+    for (const s of SHIPPING) {
+      const abs = path.join(CONTRACTS_DIR, "out", `${s.name}.sol`, `${s.name}.json`);
+      if (!fs.existsSync(abs)) return null;
+      const m = JSON.parse(fs.readFileSync(abs, "utf8")).metadata;
+      for (const p of Object.keys(m.sources)) set.add(p);
+    }
+    return set.size ? set : null;
+  } catch {
+    return null;
+  }
+}
+
 /* ------------------------------------------------------------- G1, G2 git -- */
 
-function resolveGit(remote) {
+function resolveGit(remote, sourceSet) {
   const head = git(["rev-parse", "HEAD"]).trim();
 
   // G1. Dirt INSIDE contracts-ark is a refusal: it is source that would compile
@@ -264,18 +295,50 @@ function resolveGit(remote) {
     // would ship uncommitted CODE, a dirty `test/` file is a deploy whose
     // RECORD would be wrong, and on a branch two workers share the second is by
     // far the more common and the easier to misread as harmless.
-    const compiles = (p) =>
-      /^(src|script)\//.test(p) || p === "foundry.toml" || p === "remappings.txt" || p.startsWith("lib/");
+    //
+    // 🔴 AND THE LABEL SAYS WHICH OF TWO QUESTIONS IT ANSWERED. With artifacts
+    // present it is the measured one, membership in the 35 files solc named,
+    // and an untracked file is never in that set because solc has not seen it
+    // yet, so it is reported as new-and-uncompiled rather than as harmless.
+    // Without artifacts it falls back to the path prefix and SAYS SO, because a
+    // guess presented as a measurement is the one thing this file must not
+    // produce. G5 is the gate that reads the real list either way.
+    const measured = sourceSet !== null;
     const rel = (line) => {
       const body = line.slice(3);
       const p = (body.includes(" -> ") ? body.split(" -> ").pop() : body).replace(/^"|"$/g, "");
       return p.slice(CONTRACTS_PREFIX.length + 1);
     };
-    const code = inside.filter((l) => compiles(rel(l)));
+    const untracked = (line) => line.startsWith("??");
+    const label = (line) => {
+      const p = rel(line);
+      // A previous freeze's own output is the likeliest untracked file in here,
+      // and the one an operator is most likely to stare at without recognising.
+      if (/(^|\/)freeze-[^/]*\.(json|md)$/.test(p)) return "PROBABLY THIS TOOL'S OWN OUTPUT, move it outside the repo";
+      if (measured) {
+        if (sourceSet.has(p)) return "solc READ THIS FILE  ";
+        // 🔴 A THIRD CASE, BECAUSE "solc did not read it" WOULD BE TRUE AND
+        // MISLEADING HERE. A shipping artifact's source set never contains the
+        // deploy script, so the script tests as "not read" while being the file
+        // that decides WHICH contracts are deployed and with WHAT permanent
+        // constructor arguments. It cannot move a byte of bytecode and it can
+        // still change the deploy completely.
+        if (/^script\//.test(p)) return "NOT in the shipping set, but it IS the deploy";
+        if (untracked(line) && /\.sol$/.test(p)) return "NEW .sol, solc has not seen it yet";
+        return "solc did not read it ";
+      }
+      return /^(src|script)\//.test(p) || p === "foundry.toml" || p === "remappings.txt" || p.startsWith("lib/")
+        ? "path class only: compiles"
+        : "path class only: other  ";
+    };
+    const code = measured ? inside.filter((l) => sourceSet.has(rel(l))) : [];
+    const how = measured
+      ? `${code.length} of them among the ${sourceSet.size} files solc named`
+      : `no artifacts in out/, so the labels below are a PATH CLASS and not a membership test`;
     throw new Refusal(
       "G1",
-      `${CONTRACTS_PREFIX}/ is dirty: ${inside.length} path(s), ${code.length} of them in the compilation unit. A freeze record says "this SHA is this tree", and it is not.`,
-      inside.map((l) => `${compiles(rel(l)) ? "MOVES BYTECODE " : "record only   "} ${l}`),
+      `${CONTRACTS_PREFIX}/ is dirty: ${inside.length} path(s), ${how}. A freeze record says "this SHA is this tree", and it is not.`,
+      inside.map((l) => `${label(l)} ${l}`),
     );
   }
 
@@ -592,10 +655,20 @@ function sourceManifest(sources) {
   };
 }
 
-/** Dependency identity, recorded because `lib/` is in no commit. Advisory: the
- *  version in a package.json is a claim by the package, and {sourceManifest} is
- *  the measurement. Both are printed so a mismatch between them is visible. */
-function dependencies() {
+/**
+ * Dependency identity, recorded because `lib/` is in no commit.
+ *
+ * 🔴 `used_in_compilation` IS THE FIELD TO READ, AND IT IS WHY THIS LISTS
+ * EVERYTHING RATHER THAN FILTERING. A version in a package.json is a claim by
+ * the package; the manifest is the measurement. This checkout carries a stray
+ * `lib/lib` directory, 16MB, no version, and NOTHING in the 35 sources comes
+ * from it. Filtering it out would hide that it is sitting there; printing it
+ * without the flag would read as a third dependency of the build. It is neither.
+ */
+function dependencies(sourcePaths) {
+  const used = new Set(
+    sourcePaths.filter((p) => p.startsWith("lib/")).map((p) => p.split("/")[1]),
+  );
   const out = [];
   const dir = path.join(CONTRACTS_DIR, "lib");
   if (!fs.existsSync(dir)) return out;
@@ -609,7 +682,13 @@ function dependencies() {
         version = null;
       }
     }
-    out.push({name, version, gitignored: true, pinned_by: "Makefile setup target"});
+    out.push({
+      name,
+      version,
+      used_in_compilation: used.has(name),
+      gitignored: true,
+      pinned_by: "Makefile setup target",
+    });
   }
   return out;
 }
@@ -750,7 +829,10 @@ function readImmutables() {
 /* ------------------------------------------------------------------ output -- */
 
 function buildRecord(remote) {
-  const g = resolveGit(remote);
+  // Read the source set BEFORE the first gate, so G1 can classify a dirty path
+  // by what solc actually read. Null when out/ is missing or unreadable, which
+  // G1 handles by falling back to a path class and saying that is what it did.
+  const g = resolveGit(remote, trySourceSet());
   const remoteProof = checkRemote(g);
   const {contracts, sources, compiler} = readArtifacts();
   const declared = checkFoundryToml(compiler);
@@ -776,7 +858,7 @@ function buildRecord(remote) {
       note: "lib/ and remappings.txt are gitignored. manifest_keccak is what pins them; the freeze SHA does not.",
       manifest: manifest.manifest,
     },
-    dependencies: dependencies(),
+    dependencies: dependencies(manifest.manifest.map((r) => r.split(" ")[0])),
     contracts,
     hook_provenance: {
       // The one number that says which hook every token from this Portal will
@@ -890,7 +972,7 @@ function main(argv) {
       }
       if (!ignored) {
         process.stderr.write(
-          `WARNING: ${abs} is inside ${CONTRACTS_PREFIX}/ and is not gitignored. Writing it here dirties the tree this record just froze, and the NEXT freeze will refuse on G1. Write it outside the repo, or paste the --format md block into DEPLOYED.md instead.\n`,
+          `WARNING: ${abs} is inside ${CONTRACTS_PREFIX}/ and is not gitignored. Writing it here dirties the tree this record just froze, and the NEXT freeze will refuse on G1 with this file in the list. G1 names a freeze-*.json or freeze-*.md back to this tool so the reason is legible, but the refusal is still real. Write it outside the repo, or paste the --format md block into DEPLOYED.md instead.\n`,
         );
       }
     }
