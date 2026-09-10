@@ -1882,15 +1882,25 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
     ///           NOT CLAIMED: how much value that was worth. The window is shown
     ///           to be usable; no end-to-end extraction was built or priced.
     ///
-    ///      🔴 AND IT COSTS SOMETHING PERMANENT. `creator` is
+    ///      ⚠️ AND IT USED TO COST SOMETHING PERMANENT. THIS PARAGRAPH IS KEPT
+    ///      AND CORRECTED RATHER THAN DELETED, BECAUSE IT WAS TRUE WHEN IT WAS
+    ///      WRITTEN AND IT IS WHAT THE FIX WAS BUILT FROM. It read: `creator` is
     ///      `ArgusV4HookedPortal.launch`'s `msg.sender`, written once in
     ///      {initialize}, with no setter here, no owner, and no rescue path
-    ///      anywhere on this contract. The Portal does not require an EOA. So a
+    ///      anywhere on this contract; the Portal does not require an EOA; so a
     ///      creator address that can RECEIVE but cannot ORIGINATE a call was
     ///      paid automatically under the push and is now permanently unable to
-    ///      be paid at all. Claim-only raises the requirement on that address
-    ///      from "can accept a transfer" to "can make a call", forever, on a
-    ///      contract that cannot be patched.
+    ///      be paid at all.
+    ///
+    ///      🔴 EVERY CLAUSE OF THAT IS STILL TRUE EXCEPT THE LAST ONE, AND THE
+    ///      LAST ONE IS THE DEFECT. `creator` is still unchangeable and there is
+    ///      still no owner and no rescue. What changed is that {claim} names its
+    ///      beneficiary: it is `claim(address account)`, permissionless and
+    ///      full-gas, so ANYBODY can settle a creator that cannot call - the
+    ///      keeper that already cranks {distribute} included. The requirement on
+    ///      a creator address is back to "can accept a transfer", which is what
+    ///      the push required and what the create page's probe actually measures.
+    ///      Claim-only's custody change survives; its stranding does not.
     ///
     ///      THE ACCOUNTING IS THE PARK PATH'S, UNCHANGED. Both fields move
     ///      together, exactly as {_pushQuote}'s failure branch moves them, so
@@ -1948,31 +1958,143 @@ contract ArgusV4HookedSplitter is ReentrancyGuard {
         }
     }
 
-    /// @notice Withdraw a parked payout. Pays `msg.sender` and nobody else.
-    /// @dev Pull-only and self-service, so it cannot be used to force funds at an
-    ///      address that already refused them. Zeroed before the send; shares
-    ///      its reentrancy guard with {distribute}.
-    function claim() external nonReentrant returns (uint256 amountUsdc6, uint256 amount18) {
-        amountUsdc6 = claimableQuote6[msg.sender];
-        amount18 = claimableToken18[msg.sender];
+    /// @notice Withdraw a parked payout to the account it belongs to.
+    ///         PERMISSIONLESS - the money goes to `account` whoever calls - and
+    ///         forwards all gas, so a contract wallet that was too expensive for
+    ///         the push still gets paid here.
+    ///
+    /// @dev 🔴 THIS REPLACED A NO-ARG `claim()` THAT PAID `msg.sender`, AND THE
+    ///      REPLACEMENT IS THE WHOLE POINT. Under claim-only, {_accrueQuote} is
+    ///      the creator's ONLY payout path, and `creator` is
+    ///      `ArgusV4HookedPortal.launch`'s `msg.sender`, written once in
+    ///      {initialize} behind `AlreadyInitialized`, with no setter, no owner
+    ///      and no rescue anywhere on this contract - and `splitterImpl` is
+    ///      `immutable` on the Portal, so there is no upgrade above it either.
+    ///      A self-service `claim()` therefore raised the requirement on that
+    ///      address from "can accept a transfer" to "can ORIGINATE A CALL",
+    ///      permanently. An address that can receive but cannot call accrued
+    ///      forever and could never withdraw.
+    ///
+    ///      TWO SHAPES REACH THAT STATE THROUGH A REAL `launch()`: a
+    ///      narrow-surface launcher whose only outbound call is the launch
+    ///      itself, and - the one no check at launch time can see - an
+    ///      `Ownable`/timelock executor that launches and LATER renounces, loses
+    ///      its key, or has the role revoked. The second passes every probe that
+    ///      exists or could be written, because the authority is present when it
+    ///      is measured and absent when the money is due.
+    ///
+    ///      🔴 THIS IS THE ESTATE'S OWN SHAPE, NOT A NEW ONE. Copied from
+    ///      {ArgusTaxProcessor-claim} (`:396`) and {ArgusDividendTracker-claim}
+    ///      (`:804`), which have carried a permissionless, full-gas, REVERTING
+    ///      `claim(address)` since before the v4 line existed;
+    ///      {ArgusV4RewardTracker-withdrawFor} (`:601`) is the third. The
+    ///      splitter was the one payout contract on the estate that required its
+    ///      beneficiary to originate a call AND the only one whose named
+    ///      recipient is unchangeable. Reverting rather than re-parking is that
+    ///      pattern too, for its reason: a caller who asked for a specific payout
+    ///      is entitled to learn that it did not arrive.
+    ///
+    ///      🔴 IT RETURNS EXACTLY ONE OF CLAIM-ONLY'S TWO PROPERTIES, AND THE
+    ///      ONE IT KEEPS IS THE SECURITY ONE. The property given up is that the
+    ///      creator's money stops moving on a stranger's crank - a preference
+    ///      about scheduling. The property KEPT is that {distribute} never hands
+    ///      untrusted creator code an execution window: the 79,679-gas v4
+    ///      `unlock`/`swap`/`settle` round trip `test/fork/MeasureStipendWindow.t.sol`
+    ///      measured inside the old 100,000-gas push stipend ran BETWEEN the
+    ///      `sqrtPriceX96` {_readPool} snapshot and the {_deliverPrincipal} that
+    ///      sizes the liquidity add against it. A withdrawal is its own
+    ///      transaction: no snapshot is live, and `nonReentrant` is shared with
+    ///      {distribute}, so the payout callback cannot re-enter the crank. The
+    ///      window stays closed.
+    ///
+    ///      🔴 AND THERE IS A THIRD PROPERTY, WHICH THE FIRST WRITING OF THIS
+    ///      HEADER DID NOT NAME: WHO DECIDES WHEN CREATOR CODE RUNS, AND WITH
+    ///      HOW MUCH GAS. Across the three generations of this payout:
+    ///
+    ///        push, {_pushQuote}  - a stranger (the crank) schedules it, on the
+    ///                              100,000-gas `PUSH_GAS_STIPEND`, and a
+    ///                              failure PARKS rather than reverting;
+    ///        claim-only `claim()`- the CREATOR schedules it, at full gas, and a
+    ///                              failure reverts;
+    ///        `claim(address)`    - a STRANGER schedules it, at FULL GAS, and a
+    ///                              failure reverts.
+    ///
+    ///      Stranger-scheduled AND full-gas is a combination neither predecessor
+    ///      had, and it is a capability against the CREATOR rather than against
+    ///      the protocol: a creator whose `receive()` does anything
+    ///      price-sensitive - an auto-swap, an internal mark, a paymaster
+    ///      top-up - can now have that code run in a block an attacker picks,
+    ///      wrapped in the attacker's own transaction. It is not reachable from
+    ///      inside {distribute} (property 2 above is what says so), and it is the
+    ///      unavoidable price of paying a beneficiary that cannot call: any
+    ///      mechanism that settles for a creator lets somebody else time it.
+    ///
+    ///      THE MIRROR OF IT IS A GRIEF IN THE OTHER DIRECTION, AND IT IS
+    ///      MEASURED: a hostile creator whose `receive()` burns gas and then
+    ///      reverts costs its claimer 29,066,406 gas against a control of
+    ///      13,817, and costs itself nothing. Deliberately unbounded - see
+    ///      {claim}'s full-gas comment for why a stipend here is the stranding
+    ///      this function exists to remove.
+    ///
+    ///      NO ZERO-ADDRESS CHECK, AND THAT IS DELIBERATE RATHER THAN OMITTED.
+    ///      {initialize} rejects a zero `creator` and a zero `treasury`, and
+    ///      those two are the only addresses either mapping can ever credit -
+    ///      {_accrueQuote} is called once, with `creator`, and {_pushQuote} once,
+    ///      with `treasury`. So `claim(address(0))` is unreachable as anything
+    ///      but an empty account and already reverts `NothingToClaim`; a check
+    ///      here would be a branch no state can enter. {ArgusTaxProcessor-claim}
+    ///      omits it for the same reason. {ArgusDividendTracker-claim} carries
+    ///      one because it runs `_settle(user)` - a state write - BEFORE reading
+    ///      the balance, and there is no write here to guard.
+    ///
+    ///      THREE LINES STOP A DOUBLE PAYMENT HERE, NOT TWO, AND THE THIRD WAS
+    ///      LOAD-BEARING BEFORE ANYTHING SAID SO. The two that are usually
+    ///      named are the shared `nonReentrant` and the zero-before-send
+    ///      ordering. The third is `accountedQuote6 -= amountUsdc6`, which
+    ///      reads as bookkeeping and behaves as a defence: it is decremented
+    ///      BEFORE the value call, so a re-entrant claim reaches its own
+    ///      decrement with nothing left to subtract and takes the whole
+    ///      transaction down on an underflow. An adversarial round measured
+    ///      that - with the guard removed AND the ordering inverted, an
+    ///      over-funded splitter still could not be drained, and this line was
+    ///      the only reason. Each of the three is graded separately:
+    ///      {ArgusV4HookedSplitterClaimFor-test_N6} the guard by its selector,
+    ///      {ArgusV4HookedSplitterClaimFor-test_N7} the ordering by reading this
+    ///      state from inside the payout callback, and
+    ///      {ArgusV4HookedSplitterClaimFor-test_N8} the outcome on a splitter
+    ///      rich enough to have paid twice.
+    ///
+    ///      Zeroed before the send. Shares its reentrancy guard with
+    ///      {distribute}.
+    function claim(address account) external nonReentrant returns (uint256 amountUsdc6, uint256 amount18) {
+        amountUsdc6 = claimableQuote6[account];
+        amount18 = claimableToken18[account];
         if (amountUsdc6 == 0 && amount18 == 0) revert NothingToClaim();
 
         if (amountUsdc6 != 0) {
-            claimableQuote6[msg.sender] = 0;
+            claimableQuote6[account] = 0;
+            // BOTH WRITES ARE BEFORE THE SEND, AND BOTH ARE DEFENCES. The
+            // second one is the third defence described in the header: moving
+            // it below the value call leaves the account's share still counted
+            // as owed while the balance backing it has already gone, which both
+            // opens the drain this decrement closes and underflows
+            // {distribute}'s `balanceOf(quoteAsset) - accountedQuote6` - the
+            // second of those masks the first as an unrelated panic.
             accountedQuote6 -= amountUsdc6;
-            // Full gas, unlike the pushes in {distribute}: the caller chose to
-            // make this call and is paying for it, so there is nobody to grief
-            // but themselves.
-            (bool ok,) = msg.sender.call{value: ArgusUnits.toNative18(amountUsdc6)}("");
+            // Full gas, unlike the pushes in {distribute}: this is its own
+            // transaction, the caller is paying for it, and the recipient is
+            // named rather than assumed - so a `receive()` that costs more than
+            // the old 100,000-gas stipend is payable here and nowhere else.
+            (bool ok,) = account.call{value: ArgusUnits.toNative18(amountUsdc6)}("");
             if (!ok) revert TransferFailed();
-            emit Claimed(msg.sender, quoteAsset, amountUsdc6);
+            emit Claimed(account, quoteAsset, amountUsdc6);
         }
 
         if (amount18 != 0) {
-            claimableToken18[msg.sender] = 0;
+            claimableToken18[account] = 0;
             accountedToken18 -= amount18;
-            if (!_transfer(token, msg.sender, amount18)) revert TransferFailed();
-            emit Claimed(msg.sender, token, amount18);
+            if (!_transfer(token, account, amount18)) revert TransferFailed();
+            emit Claimed(account, token, amount18);
         }
     }
 

@@ -500,10 +500,21 @@ export function parkedNote(input: {
 /// Whether the card may offer to withdraw a parked payout, and what the control
 /// says.
 ///
-/// 🔴 `claim()` PAYS `msg.sender` AND NOBODY ELSE. The hooked splitter's
-/// claim takes NO ARGUMENTS - `claim()`, selector 0x4e71d92d - unlike the v3
-/// processor's `claim(address)`, which names its beneficiary and is therefore
-/// safe to offer to a passing visitor. Here a stranger pressing it sends a
+/// 🔴 `claim()` PAYS `msg.sender` AND NOBODY ELSE - ON EVERY SPLITTER THAT IS
+/// ON CHAIN TODAY, WHICH IS WHAT THIS GATE IS ABOUT. The four deployed
+/// `ArgusV4HookedSplitter` implementations take NO ARGUMENTS - `claim()`,
+/// selector 0x4e71d92d - unlike the v3 processor's `claim(address)`, which
+/// names its beneficiary and is therefore safe to offer to a passing visitor.
+///
+/// ⚠️ THE SPLITTER IN `src/` NOW TAKES THE ACCOUNT TOO, so on a claim-only
+/// Portal the reason below stops applying: a stranger pressing it would pay the
+/// CREATOR rather than read its own empty balance, and would be doing the
+/// creator a favour. THE GATE IS KEPT ANYWAY AND THE REASON IS NOT THE
+/// CONTRACT'S. Whether this card invites a visitor to spend gas settling
+/// somebody else's fees is a product question, and `DEPLOYED_CLAIM_ONLY_PORTALS`
+/// is still empty, so loosening it today would widen a control over a
+/// population of zero. `FeeClaimCard.claimParked` dispatches on the build and
+/// records the same gap at its own definition. Here a stranger pressing it sends a
 /// transaction that reads THEIR empty balance, reverts `NothingToClaim()`, and
 /// costs them gas to learn nothing. Verified on chain by `eth_call` against
 /// $LOCK's splitter from three different addresses: all three revert with

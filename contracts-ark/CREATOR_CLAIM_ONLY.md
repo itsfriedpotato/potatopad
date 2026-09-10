@@ -299,6 +299,20 @@ Headroom to EIP-170 (24,576): **6,988 bytes**. It grew despite deleting a call
 site because `_pushQuote` remains (the treasury still uses it) and `_accrueQuote`
 plus the `Accrued` topic are additive.
 
+> ⚠️ **THAT 6,988 IS STALE, AND IT IS ALSO SIX BYTES FROM A DIFFERENT
+> CONTRACT'S FIGURE, WHICH IS HOW IT GOT QUOTED AT THE WRONG ONE.** It was
+> correct at runtime 17,588. `daaa586` then removed `_postTreasury` and the last
+> `_pushToken` call site, so the splitter fell to **17,258 B / 7,318 B** - and
+> the `ArgusV4HookedPortal`'s margin at that same commit is **6,982 B**, six
+> bytes away, which is the number that has been circulating in briefs as "the
+> splitter's headroom". They are two different contracts and only one of them is
+> where a splitter change lands.
+>
+> **Current, measured on `feat/splitter-claim-for` with `forge build --sizes
+> --skip 'test/**'`:** the splitter is **17,313 B**, margin **7,263 B**, after
+> `claim()` was replaced by `claim(address account)` (+55 B). The Portal is
+> unchanged at 17,594 B / 6,982 B. See `REMEDIATE_SPLITTER_CLAIM_FOR.md` §2.
+
 ---
 
 ## 6. THE FROZEN LINE

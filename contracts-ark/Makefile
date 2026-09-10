@@ -7,7 +7,7 @@
 # added `verify-full` and `frozen`, arc-chain added `fork-preflight` and
 # `verify-no-rpc`, and dropping either set would leave a declared-phony gap of
 # exactly the kind the paragraph above is about.
-.PHONY: setup build test test-fork fork-preflight fmt clean census prove verify \
+.PHONY: setup build test test-fork fork-preflight fmt clean census prove prove-hooked verify \
         verify-no-rpc verify-full anchors keeper frozen
 
 # Dependencies are gitignored (see .gitignore). Versions are pinned so both
@@ -477,6 +477,19 @@ keeper:
 # with the read-only gates, not with the mutators. It also renders a verdict
 # about `src/` rather than about an instrument, which is the other half of what
 # separates the two lanes.
+# 🔴 RESTORED FROM origin/arc-chain IN THE MERGE, NOT WRITTEN HERE. This
+# target only ever existed on the remote. Both sides of the local merge grew a
+# Makefile and neither carried it, so a straight "take ours" on that conflict
+# would have silently dropped a mutant prover whose script is still in the tree
+# (tools/hooked-line/prove-hooked-mutants.mjs) and which would then have been in
+# no target at all. That is precisely the failure `frozen` below documents at
+# length: AN UNRUN GATE IS NOT A GATE.
+#
+# IN NEITHER `verify` NOR `verify-full`, for the reason every entry in the
+# `prove` lane is out: it EDITS src/ transiently.
+prove-hooked: build
+	node tools/hooked-line/prove-hooked-mutants.mjs
+
 frozen:
 	bash tools/hooked-splitter/audit-frozen-bytecode.sh
 

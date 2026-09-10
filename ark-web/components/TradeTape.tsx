@@ -19,7 +19,8 @@ import {TokenAvatar} from "@/components/TokenAvatar";
  * SERVER-RENDERED, AND IT COSTS NOTHING. `/` already reads every swap on every
  * pool - `readLastTrades` issues at most two `eth_getLogs` for the whole board,
  * one per venue, and one in the ordinary case - and it used to keep one row per
- * pool and throw the rest away. This renders the rest. No route, no client fetch,
+ * pool and throw the rest away. This renders the rest, less the sub-dollar swaps
+ * `TAPE_MIN_USDC6` removes - see {Note} and lib/lastTrade.ts. No route, no client fetch,
  * no poll: `components/LiveRefresh.tsx` already calls `router.refresh()` on a
  * 20-second visibility-guarded timer and anything server-rendered on `/` rides
  * it. Adding an endpoint here would have bought a second copy of an answer the

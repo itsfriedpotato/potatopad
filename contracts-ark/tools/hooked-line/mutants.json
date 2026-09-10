@@ -378,7 +378,7 @@
       "test_W6_aSecondCrankDoesNotRepaySomebodyElsesParkedMoney"
     ],
     "mustPass": [
-      "test_W5_aParkedPayoutIsClaimableOnlyByItsOwner"
+      "test_W5_aParkedPayoutIsClaimableForItsOwnerAndByNobodyElse"
     ],
     "mustSay": [
       "re-split money that was already owed",
@@ -433,16 +433,16 @@
     "id": "MS8",
     "contract": "HookedCustodyTest",
     "matchTest": "test_W5|test_W4",
-    "why": "claim reads the CREATOR's parked balance rather than the caller's - a stranger drains it",
+    "why": "claim reads the CREATOR's parked balance rather than the ACCOUNT it was asked for - so claim(attacker) drains the creator. Re-anchored when claim() became claim(address): the pre-fix wording said `rather than the caller's`, which stopped being the property once the beneficiary was an argument rather than msg.sender.",
     "edits": [
       [
         "src/ArgusV4HookedSplitter.sol",
-        "        amountUsdc6 = claimableQuote6[msg.sender];\n        amount18 = claimableToken18[msg.sender];",
+        "        amountUsdc6 = claimableQuote6[account];\n        amount18 = claimableToken18[account];",
         "        amountUsdc6 = claimableQuote6[creator];\n        amount18 = claimableToken18[creator];"
       ]
     ],
     "mustFail": [
-      "test_W5_aParkedPayoutIsClaimableOnlyByItsOwner"
+      "test_W5_aParkedPayoutIsClaimableForItsOwnerAndByNobodyElse"
     ],
     "mustPass": [
       "test_W4_onlyThePortalMayBindOrInitialize"
@@ -1438,12 +1438,12 @@
     "id": "MW5",
     "contract": "AuditV4TaxHookAntiSnipeTest",
     "matchTest": "test_F1|test_F2|test_F3",
-    "why": "the split rounded the other way, so the TREASURY takes the remainder and the creator is shorted by up to rate-1 units on every swap inside the window. The totals still reconcile, which is what makes it invisible without a boundary assertion",
+    "why": "the split rounded the other way, so the TREASURY takes the remainder and the creator is shorted by up to rate-1 units on every swap inside the window. The totals still reconcile, which is what makes it invisible without a boundary assertion. (This mutant DID NOT COMPILE until 2026-09-09: it named `taxBps`, which exists only in this hook\u0027s COMMENTS - the local is `rate`, and the creator\u0027s leg after the snipe add is `rate - snipeBps`. Graded by nothing for its whole life.)",
     "edits": [
       [
         "src/ArgusV4TaxHook.sol",
         "uint256 toTreasury = snipeBps == 0 ? 0 : (fee * snipeBps) / rate;\n        fee -= toTreasury;",
-        "uint256 toTreasury = snipeBps == 0 ? 0 : fee - (fee * taxBps) / rate;\n        fee -= toTreasury;"
+        "uint256 toTreasury = snipeBps == 0 ? 0 : fee - (fee * (rate - snipeBps)) / rate;\n        fee -= toTreasury;"
       ]
     ],
     "mustFail": [
@@ -1458,12 +1458,12 @@
     "id": "MW6",
     "contract": "ArgusV4SnipeWindowTest",
     "matchTest": "test_S3",
-    "why": "the early return moved back to taxBps == 0 - a zero-tax launch gets no anti-snipe at all, which is the launch most worth sniping",
+    "why": "the early return moved back to the BASE tax - a zero-tax launch gets no anti-snipe at all, which is the launch most worth sniping. (This mutant DID NOT COMPILE until 2026-09-09, for the same reason as MW5: `taxBps` is a name from the comments, not a variable. `rate - snipeBps` is the base tax at that point, which is exactly what the source\u0027s own comment at :874-877 says must NOT be tested there.)",
     "edits": [
       [
         "src/ArgusV4TaxHook.sol",
         "if (rate == 0) return (this.afterSwap.selector, 0);",
-        "if (taxBps == 0) return (this.afterSwap.selector, 0);"
+        "if (rate - snipeBps == 0) return (this.afterSwap.selector, 0);"
       ]
     ],
     "mustFail": [

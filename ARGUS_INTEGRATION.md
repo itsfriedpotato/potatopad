@@ -520,10 +520,31 @@ This is a **third** shape, and it is neither of the two the v3 line has:
 | legacy, newer | credited to `claimable(creatorWallet)` on the processor | read `claimable(creatorWallet)` |
 | legacy, older | sent straight to the wallet during `dispatch()` | watch `PayoutSent` |
 
-On the hooked line `claim()` takes **no arguments and pays `msg.sender` only**. It is
-park recovery, not the normal path. This inverts the v3 line's `claim(address)`, which is
-permissionless and pays its named account: **you cannot deliver a hooked-line creator's
-payout for them.**
+On the hooked line the recovery call is **`claim(address account)`** — permissionless, and it
+pays the account it names rather than its caller. It is park recovery, not the normal path.
+**Anybody can deliver a hooked-line creator's payout for them**, and the money can only reach
+`account`: a caller cannot take a wei of it, and a failed transfer reverts and moves nothing.
+
+⚠️ **THIS IS AN ABI BREAK AGAINST THE SPLITTER ALREADY ON CHAIN, AND IT FAILS LOUD IN BOTH
+DIRECTIONS.** Measured on Arc (chain 5042) against `0x8557DF2c0aa88218e581cD455421D2F52a572854`,
+the address the live launch Portal's `splitterImpl()` returns:
+
+| call | selector | result |
+|---|---|---|
+| `claim()` | `0x4e71d92d` | reverts `0x969bf728` = `NothingToClaim()` — **the function is there** |
+| `claim(address)` | `0x1e83409a` | reverts with **empty data** — unknown function, and there is no `fallback()` |
+
+The new build is the mirror image: `claim(address)` is present and `claim()` is **gone** from
+the ABI entirely. Neither contract has a `fallback()`, so calling the wrong one reverts rather
+than silently doing nothing — but it *does* revert. **Read `splitterImpl()` on the Portal that
+launched the token and dispatch on which implementation it is; do not assume either selector
+from the line alone.**
+
+*Superseded text, kept so an integrator who read it can find the correction: this section
+previously said `claim()` "takes no arguments and pays `msg.sender` only … you cannot deliver
+a hooked-line creator's payout for them." That was true of the claim-only build and is false of
+this one. An integrator does not get a revert from a wrong sentence — they make a product
+decision on it — which is why the old wording is quoted here rather than deleted.*
 
 "Burn" means **sent to `0x000000000000000000000000000000000000dEaD`**. It does **not** call
 `burn()` and `totalSupply` does not change. Those tokens are out of circulation and still

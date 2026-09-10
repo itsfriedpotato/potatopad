@@ -19,9 +19,14 @@ import fs from "node:fs";
 const TRACKER = "src/ArgusV4RewardTracker.sol";
 const TOML = "foundry.toml";
 const TOKEN = "src/ArgusV4LaunchToken.sol";
+// The hooked splitter joined this harness with `claim(address)`. Every CF case
+// below mutates it, so it has to be in the restore check too - a file that is
+// mutated but not fingerprinted is exactly the leak the check exists to catch.
+const SPLITTER = "src/ArgusV4HookedSplitter.sol";
 const sha = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex").slice(0, 16);
 const AUDIT_T = "test/unit/AuditV4LaunchToken.t.sol";
 const pristine = new Map([[TRACKER, sha(TRACKER)], [TOML, sha(TOML)], [TOKEN, sha(TOKEN)],
+  [SPLITTER, sha(SPLITTER)],
   // M9c mutates a TEST file, so the restore check has to watch one too.
   [AUDIT_T, sha(AUDIT_T)]]);
 
@@ -43,10 +48,23 @@ for (const dir of ["src", "test/unit"]) {
 
 function apply(edits) {
   const backups = [];
-  for (const [p] of edits) {
-    const bak = p + ".mutbak";
-    if (fs.existsSync(bak)) throw new Error(`REFUSING: ${bak} exists`);
-    fs.copyFileSync(p, bak); backups.push([p, bak]);
+  // 🔴 ONE BACKUP PER FILE, NOT PER EDIT. A case may apply several edits to the
+  // SAME source - CF1 rewrites four separate anchors in the splitter - and
+  // backing the file up once per edit made the second one collide with its own
+  // first backup. Worse, that collision threw BEFORE `undo` was defined, so the
+  // backup already written leaked and every later case then refused to start:
+  // one case's bug reported as eight. Found by CF1 the day it grew a second
+  // edit; the same shape the comment below already describes for anchors.
+  const paths = [...new Set(edits.map(([p]) => p))];
+  try {
+    for (const p of paths) {
+      const bak = p + ".mutbak";
+      if (fs.existsSync(bak)) throw new Error(`REFUSING: ${bak} exists`);
+      fs.copyFileSync(p, bak); backups.push([p, bak]);
+    }
+  } catch (e) {
+    for (const [q, bak] of backups) { if (fs.existsSync(bak)) { fs.copyFileSync(bak, q); fs.unlinkSync(bak); } }
+    throw e;
   }
   // Undo is defined BEFORE the first edit, and a failure to apply runs it.
   // Without this an anchor that stops matching leaves a `.mutbak` behind, and
@@ -79,6 +97,34 @@ function runTests(matchContract) {
     return {failed: true, out: (e.stdout || "") + (e.stderr || "")};
   }
 }
+
+// The three reentrancy anchors, named once and shared by CF6/CF7/CF8 so a
+// source edit that moves them breaks every case at the same time rather than
+// leaving one silently un-applied.
+const CLAIM_GUARDED = `    function claim(address account) external nonReentrant returns (uint256 amountUsdc6, uint256 amount18) {`;
+const CLAIM_UNGUARDED = `    function claim(address account) external returns (uint256 amountUsdc6, uint256 amount18) {`;
+const WRITES_BEFORE_SEND = `            claimableQuote6[account] = 0;
+            // BOTH WRITES ARE BEFORE THE SEND, AND BOTH ARE DEFENCES. The
+            // second one is the third defence described in the header: moving
+            // it below the value call leaves the account's share still counted
+            // as owed while the balance backing it has already gone, which both
+            // opens the drain this decrement closes and underflows
+            // {distribute}'s \`balanceOf(quoteAsset) - accountedQuote6\` - the
+            // second of those masks the first as an unrelated panic.
+            accountedQuote6 -= amountUsdc6;
+            // Full gas, unlike the pushes in {distribute}: this is its own
+            // transaction, the caller is paying for it, and the recipient is
+            // named rather than assumed - so a \`receive()\` that costs more than
+            // the old 100,000-gas stipend is payable here and nowhere else.
+            (bool ok,) = account.call{value: ArgusUnits.toNative18(amountUsdc6)}("");
+            if (!ok) revert TransferFailed();`;
+const WRITES_AFTER_SEND = `            (bool ok,) = account.call{value: ArgusUnits.toNative18(amountUsdc6)}("");
+            if (!ok) revert TransferFailed();
+            claimableQuote6[account] = 0;
+            accountedQuote6 -= amountUsdc6;`;
+const WRITES_AFTER_SEND_NO_ACCOUNTING = `            (bool ok,) = account.call{value: ArgusUnits.toNative18(amountUsdc6)}("");
+            if (!ok) revert TransferFailed();
+            claimableQuote6[account] = 0;`;
 
 const CASES = [
   {
@@ -256,6 +302,202 @@ const CASES = [
       "test_R4_noBranchOwnedFileCitesALineNumberIntoTheTracker"],
     mustPass: [],
     mustSay: [],
+  },
+
+  // ------------------------------------------------------------------------
+  // `claim(address account)` ON THE HOOKED SPLITTER. FIVE CASES, ONE PER LINE
+  // THE CHANGE ADDED OR MOVED, AND EACH ONE NAMES A DIFFERENT PROPERTY.
+  //
+  // The splitter's contract regex covers BOTH suites on purpose. The positive
+  // control for most of these is not a second assertion inside the same test -
+  // it is the SIBLING suite, `HookedSplitterCreatorClaimTest`, which measures
+  // the self-service case the fix did not change. A mutation that breaks the
+  // permissionless path while leaving the self-service one green is the
+  // strongest available evidence that the new tests are reading the new
+  // behaviour rather than the payout in general.
+  // ------------------------------------------------------------------------
+  {
+    id: "CF1", contract: "HookedSplitterClaimForTest|HookedSplitterCreatorClaimTest",
+    why: "THE DEFECT RESTORED: claim reads, zeroes AND PAYS `msg.sender` again, so a beneficiary that cannot originate a call is stranded",
+    // 🔴 THE EDIT USED TO STOP HALF WAY, AND AN AUDIT CAUGHT IT. It rewrote the
+    // two reads and the first zeroing to `msg.sender` and left the value call
+    // and the whole token branch paying `account` - a shape that has never
+    // existed on this contract, so the case graded correctly while its `why`
+    // described a mutant it was not applying. A reader auditing coverage from
+    // this manifest would have concluded the pre-fix behaviour was under test.
+    // It now is: every `account` in the function body becomes `msg.sender`,
+    // which IS the old `claim()`.
+    edits: [[SPLITTER,
+      `        amountUsdc6 = claimableQuote6[account];
+        amount18 = claimableToken18[account];
+        if (amountUsdc6 == 0 && amount18 == 0) revert NothingToClaim();`,
+      `        amountUsdc6 = claimableQuote6[msg.sender];
+        amount18 = claimableToken18[msg.sender];
+        if (amountUsdc6 == 0 && amount18 == 0) revert NothingToClaim();`],
+      [SPLITTER,
+      `            claimableQuote6[account] = 0;
+            // BOTH WRITES`,
+      `            claimableQuote6[msg.sender] = 0;
+            // BOTH WRITES`],
+      [SPLITTER,
+      `            (bool ok,) = account.call{value: ArgusUnits.toNative18(amountUsdc6)}("");
+            if (!ok) revert TransferFailed();
+            emit Claimed(account, quoteAsset, amountUsdc6);`,
+      `            (bool ok,) = msg.sender.call{value: ArgusUnits.toNative18(amountUsdc6)}("");
+            if (!ok) revert TransferFailed();
+            emit Claimed(msg.sender, quoteAsset, amountUsdc6);`],
+      [SPLITTER,
+      `            claimableToken18[account] = 0;
+            accountedToken18 -= amount18;
+            if (!_transfer(token, account, amount18)) revert TransferFailed();
+            emit Claimed(account, token, amount18);`,
+      `            claimableToken18[msg.sender] = 0;
+            accountedToken18 -= amount18;
+            if (!_transfer(token, msg.sender, amount18)) revert TransferFailed();
+            emit Claimed(msg.sender, token, amount18);`]],
+    mustFail: ["test_N1_aStrangerCanPayTheCreatorAndCannotPayItself",
+      "test_N2_aCreatorThatLosesItsAuthorityAfterLaunchIsStillPaid",
+      "test_N2b_aReceiveOnlyCreatorIsNoLongerStranded",
+      "test_N3_aReceiverTooExpensiveForTheOldStipendIsPaidAtFullGas",
+      "test_C5_aReceiveOnlyCreatorIsNotCrankPaidButIsClaimableByAnybody"],
+    // 🔴 THE CONTROL THAT MAKES THIS CASE MEAN ANYTHING. `test_C2` is the
+    // SELF-SERVICE claim - the creator pranking as itself - which is exactly
+    // what this mutant restores, so it must stay GREEN. If it went red too,
+    // the mutant would only be showing that a broken claim breaks everything.
+    mustPass: ["test_C2_claimPaysExactlyTheParkedAmountAndOnlyTheCreator",
+      "test_C1_theCreatorAccruesAndTheTreasuryIsStillPushed"],
+    // The stranded beneficiary's claim finds the CALLER's empty account. That
+    // revert IS the defect, and it is what these tests exist to refuse.
+    mustSay: ["NothingToClaim"],
+  },
+  {
+    id: "CF2", contract: "HookedSplitterClaimForTest",
+    why: "a failed payout RE-PARKS and returns success instead of reverting - the house pattern's choice, inverted",
+    edits: [[SPLITTER,
+      `            (bool ok,) = account.call{value: ArgusUnits.toNative18(amountUsdc6)}("");
+            if (!ok) revert TransferFailed();
+            emit Claimed(account, quoteAsset, amountUsdc6);`,
+      `            (bool ok,) = account.call{value: ArgusUnits.toNative18(amountUsdc6)}("");
+            if (!ok) {
+                claimableQuote6[account] = amountUsdc6;
+                accountedQuote6 += amountUsdc6;
+                amountUsdc6 = 0;
+            } else {
+                emit Claimed(account, quoteAsset, amountUsdc6);
+            }`]],
+    mustFail: ["test_N4_aCreatorThatCannotReceiveRevertsAndKeepsTheCredit"],
+    mustPass: ["test_N1_aStrangerCanPayTheCreatorAndCannotPayItself",
+      "test_N2_aCreatorThatLosesItsAuthorityAfterLaunchIsStillPaid"],
+    mustSay: ["a claim to an account that cannot receive returned success instead of reverting"],
+  },
+  {
+    id: "CF3", contract: "HookedSplitterClaimForTest",
+    why: "🔴 THE ONE THAT WOULD MAKE THIS CHANGE WRONG: the guard comes off claim, so the payout callback can re-enter distribute",
+    edits: [[SPLITTER,
+      `    function claim(address account) external nonReentrant returns (uint256 amountUsdc6, uint256 amount18) {`,
+      `    function claim(address account) external returns (uint256 amountUsdc6, uint256 amount18) {`]],
+    // 🔴 N7 GOES RED TOO NOW, AND THE OLD NOTE HERE SAYING IT SHOULD NOT WAS
+    // THE F-1 DEFECT WRITTEN DOWN. It read: "N7 STAYS GREEN AND THAT IS THE
+    // FINDING, NOT AN OVERSIGHT ... N6 against the shared guard, N7 against the
+    // zero-before-send ordering, which this mutation does not touch." The first
+    // half was a correct observation of what the old N7 did. The conclusion was
+    // wrong: N7 was not graded against the ordering either - it was graded
+    // against a splitter holding exactly one payout, which refuses a second
+    // send for want of money. N7 now asserts the SELECTOR of the refusal, and
+    // with the guard gone the ordering alone answers `NothingToClaim`, which is
+    // a different defence and says so.
+    mustFail: ["test_N6_thePayoutCallbackCannotReenterDistribute",
+      "test_N7_thePayoutCallbackCannotReenterClaim"],
+    // N8 stays green and THAT is the honest asymmetry: it grades the outcome,
+    // and with the ordering still in place no double payment happens. A mutant
+    // that took all three down would mean the three are one test.
+    mustPass: ["test_N8_oneCreditPaysExactlyOnceOnASplitterThatCouldPayTwice",
+      "test_N1_aStrangerCanPayTheCreatorAndCannotPayItself"],
+    mustSay: ["the payout callback re-entered distribute: the window is open again",
+      "NOT by the reentrancy guard"],
+  },
+  {
+    id: "CF4", contract: "HookedSplitterClaimForTest",
+    why: "the 100,000-gas push stipend reintroduced on the withdrawal, so an expensive receive() becomes unpayable again",
+    edits: [[SPLITTER,
+      `            (bool ok,) = account.call{value: ArgusUnits.toNative18(amountUsdc6)}("");`,
+      `            (bool ok,) = account.call{value: ArgusUnits.toNative18(amountUsdc6), gas: 100_000}("");`]],
+    mustFail: ["test_N3_aReceiverTooExpensiveForTheOldStipendIsPaidAtFullGas"],
+    // The CHEAP receivers still get paid under the stipend, which is what makes
+    // N3 a statement about the receiver's cost rather than about the payout.
+    mustPass: ["test_N1_aStrangerCanPayTheCreatorAndCannotPayItself",
+      "test_N2b_aReceiveOnlyCreatorIsNoLongerStranded"],
+    mustSay: ["TransferFailed"],
+  },
+  {
+    id: "CF5", contract: "HookedSplitterClaimForTest|HookedSplitterCreatorClaimTest",
+    why: "the claim stops releasing accountedQuote6, so paid-out money stays counted as owed and the next crank cannot see it",
+    edits: [[SPLITTER, "\n            accountedQuote6 -= amountUsdc6;\n            // Full gas,",
+      "\n            // Full gas,"]],
+    mustFail: ["test_N1_aStrangerCanPayTheCreatorAndCannotPayItself",
+      "test_N7_thePayoutCallbackCannotReenterClaim"],
+    mustPass: ["test_C1_theCreatorAccruesAndTheTreasuryIsStillPushed",
+      "test_N5_anEmptyAccountAndTheZeroAddressBothRevertNothingToClaim"],
+    mustSay: ["the accounting was not released"],
+  },
+  // -------------------------------------------------------------------------
+  // CF6 / CF7 / CF8 - THE THREE CASES AN ADVERSARIAL AUDIT USED TO SHOW THAT
+  // THIS SUITE GRADED NEITHER OF THE DEFENCES IT NAMED.
+  //
+  // CF3 alone (the guard off) was the only reentrancy mutant here, and the
+  // audit's finding was that a SECOND edit in the same function silences it:
+  // with the two state writes moved below the send, `accountedQuote6` is stale
+  // against a balance that has already fallen, {distribute} reverts Panic 0x11
+  // on `balanceOf - accountedQuote6`, and a test asserting only "the re-entry
+  // did not succeed" reads that as a guard. Guard off AND zeroing after left
+  // all 643 unit tests green - measured, not argued.
+  //
+  // The three below are that audit's AX2, AX1 and AX5 promoted into this
+  // manifest, so the mask is a permanently graded case rather than a paragraph
+  // in a report.
+  // -------------------------------------------------------------------------
+  {
+    id: "CF6", contract: "HookedSplitterClaimForTest",
+    why: "the ordering alone: both state writes move BELOW the send, guard untouched",
+    edits: [[SPLITTER, WRITES_BEFORE_SEND, WRITES_AFTER_SEND]],
+    // Only N7 can see this, and only from inside the payout callback: after the
+    // claim returns the mapping reads zero either way. That is why the old N7
+    // could not see it and why the new one reads the splitter mid-send.
+    mustFail: ["test_N7_thePayoutCallbackCannotReenterClaim"],
+    // N6 MUST stay green: the guard is intact, so the window really is shut.
+    // N8 MUST stay green: no double payment happens while the guard holds.
+    mustPass: ["test_N6_thePayoutCallbackCannotReenterDistribute",
+      "test_N8_oneCreditPaysExactlyOnceOnASplitterThatCouldPayTwice",
+      "test_N1_aStrangerCanPayTheCreatorAndCannotPayItself"],
+    mustSay: ["the zero-before-send ordering is gone"],
+  },
+  {
+    id: "CF7", contract: "HookedSplitterClaimForTest",
+    why: "🔴 THE AUDIT'S F-1 EXACTLY: guard off AND zeroing after the send - the pair that used to leave 643/643 green",
+    edits: [[SPLITTER, CLAIM_GUARDED, CLAIM_UNGUARDED], [SPLITTER, WRITES_BEFORE_SEND, WRITES_AFTER_SEND]],
+    mustFail: ["test_N6_thePayoutCallbackCannotReenterDistribute",
+      "test_N7_thePayoutCallbackCannotReenterClaim",
+      "test_N8_oneCreditPaysExactlyOnceOnASplitterThatCouldPayTwice"],
+    // 🔴 THE CONTROL THAT MAKES THIS CASE MEAN SOMETHING RATHER THAN EVERYTHING.
+    // If the pair simply broke the contract, every claim test would go red and
+    // this would be a statement about a broken tree. An ordinary claim is
+    // unaffected: it pays the right account exactly once.
+    mustPass: ["test_N1_aStrangerCanPayTheCreatorAndCannotPayItself",
+      "test_N2b_aReceiveOnlyCreatorIsNoLongerStranded"],
+    mustSay: ["the window is open again", "the claim itself reverted"],
+  },
+  {
+    id: "CF8", contract: "HookedSplitterClaimForTest",
+    why: "CF7 plus the accounting release deleted - the only combination that actually drains the splitter",
+    edits: [[SPLITTER, CLAIM_GUARDED, CLAIM_UNGUARDED], [SPLITTER, WRITES_BEFORE_SEND, WRITES_AFTER_SEND_NO_ACCOUNTING]],
+    mustFail: ["test_N6_thePayoutCallbackCannotReenterDistribute",
+      "test_N7_thePayoutCallbackCannotReenterClaim",
+      "test_N8_oneCreditPaysExactlyOnceOnASplitterThatCouldPayTwice"],
+    mustPass: ["test_N2b_aReceiveOnlyCreatorIsNoLongerStranded"],
+    // 🔴 THIS STRING IS THE WHOLE POINT OF THE CASE. The audit's words were
+    // "no assertion anywhere in the tree ever observes a double payment". This
+    // is that assertion, going red, on an over-funded splitter, naming money.
+    mustSay: ["THE ACCOUNT WAS PAID TWICE OUT OF ONE CREDIT"],
   },
 ];
 
