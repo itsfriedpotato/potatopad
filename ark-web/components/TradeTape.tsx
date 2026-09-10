@@ -309,8 +309,16 @@ export function TradeTape({
               step and the dimmest thing on the page; this is the sentence that
               stops the strip claiming more than it looked at, so it is read at
               the same weight as the label it qualifies. */}
+          {/* 🔴 "48m WINDOW", NOT "last 48m". The figure is the SPAN this
+                strip covers, and the owner read it as the age of the newest
+                trade: "trades says last 48m ago but its not correct", with the
+                first row beside it saying 5m ago. Both readings are
+                grammatical, which is the whole problem - "last 48m" is a window
+                in one and an age in the other, and every row on this strip
+                prints an age, so the ambiguous reading is the one that wins.
+                "window" cannot be read as an age. */}
           {trades !== null && entries.length > 0 && (
-            <span className="text-[11px] text-muted">last {trades.recentSpanLabel}</span>
+                        <span className="text-[11px] text-muted">{trades.recentSpanLabel} window</span>
           )}
         </div>
 
@@ -318,7 +326,30 @@ export function TradeTape({
             sideways, and a tape is as wide as the pad is busy. `ark-tape-scroll`
             hides the bar and keeps the scrolling; see {TAPE_SCROLL_CSS} for why
             the bar is wrong at 34px and why no `tabindex` goes with it. */}
-        <div className="ark-tape-scroll flex min-w-0 flex-1 items-stretch overflow-x-auto">
+        {/* 🔴 THE EDGE MASK FIXES SOMETHING REAL RATHER THAN DECORATING.
+            The strip scrolls horizontally, so whatever row straddles the right
+            edge is CUT, mid-glyph, against a hard border. The owner circled that
+            sliver: "there's a space here that is weird". It is not a space, it
+            is a row sliced in half, and at the width it usually lands it shows
+            two or three pixels of a character with no way to tell it is one.
+
+            Fading the last 24px to nothing makes a clipped row read as
+            CONTINUING rather than as broken, which is also the honest signal,
+            because it does continue and the strip does scroll. It replaces the
+            affordance the hidden scrollbar took away.
+
+            `mask-image` rather than a gradient overlay: an overlay needs a
+            COLOUR, and this strip sits on `--nav` in one theme and over the hero
+            plate's edge in the other, so any fixed colour is wrong in one of
+            them. A mask removes alpha and cannot be wrong about its backdrop.
+            Both spellings, because WebKit still wants the prefix. */}
+          <div
+            className="ark-tape-scroll flex min-w-0 flex-1 items-stretch overflow-x-auto"
+            style={{
+              maskImage: "linear-gradient(to right, #000 calc(100% - 24px), transparent 100%)",
+              WebkitMaskImage: "linear-gradient(to right, #000 calc(100% - 24px), transparent 100%)",
+            }}
+          >
           {entries.length === 0 ? (
             <Note kind="nothing" />
           ) : trades === null ? (

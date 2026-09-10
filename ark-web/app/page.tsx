@@ -984,7 +984,65 @@ export default async function BoardPage() {
 
             The tagline survives as one line above the module rather than as a
             band of its own. It is a good line; it was not worth 320px. */}
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-stretch">
+        {/* 🔴 THE ARTWORK IS BACK AND THE GRADIENT IS NOT. Those were removed in
+            one commit and only one of them was the template tell. What signalled
+            "marketing site" was a violet-to-transparent wash behind a centred
+            headline, which every launchpad has. The plates are painted for this
+            product and nothing else has them.
+
+            WHAT THE BAND LOOKED LIKE WITHOUT THEM, in the owner's words: "doesn't
+            look aligned... there's a gap in the middle idk looks off", with an
+            arrow drawn at the empty space between the headline and the crown
+            card. That gap is what a two-column flex row looks like when the
+            columns do not fill it, and no amount of spacing tuning fixes it,
+            because the problem is that nothing is there.
+
+            CONTENT-HEIGHT, NOT THE OLD FIXED 180/215/255 STEPS. The stats strip
+            and King of the Hill live in this band now and did not when those
+            numbers were chosen: at 320px the crown card alone is 260x162, and a
+            fixed height either clips it or reopens the hole. The plate stretches
+            to whatever the content is.
+
+            `isolate` IS LOAD-BEARING, NOT TIDINESS. The grain below blends with
+            `mix-blend-overlay`, and with no stacking context of its own that
+            blend reaches past the band into `body::before`, which is the fixed
+            page artwork. Without it the grain reads the page backdrop rather
+            than the plate it is meant to sit on.
+
+            NO backdrop-blur and NO gradient wash. The crown card dropped its
+            blur in the same commit that dropped the plate and it is not coming
+            back with it: at 2px it was compositing cost for an effect below the
+            threshold where frosting reads as a material. */}
+        <div className="relative isolate overflow-hidden rounded-[12px] border border-line px-4 py-5 sm:px-6">
+          {/* A CSS background rather than next/image, and the reason is the
+              SECOND PLATE. There are two heroes, one built for a dark ground and
+              one for a light one, and two <Image> tags toggled by CSS would
+              DOWNLOAD BOTH - roughly 900KB to show 400KB of it. A
+              background-image resolves `--hero-art` and fetches only the plate
+              the current theme names. What that costs is next/image's srcset and
+              format negotiation, which this element barely used: it is a fixed
+              decorative banner with no alt text, rendered at one size inside a
+              1180px column. */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 -z-10 bg-[image:var(--hero-art)] bg-cover bg-center bg-no-repeat"
+          />
+          {/* THE SCRIM, AND IT IS WHAT KEEPS THE HEADLINE LEGIBLE OVER ART.
+              Vertical on narrow screens, where the headline sits over the middle
+              of the plate, and horizontal from `sm` up, where it sits left and
+              the crown card sits right over the flatter end. */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 -z-10 bg-gradient-to-t from-page/95 via-page/78 via-45% to-page/45
+              sm:bg-gradient-to-r sm:from-page/95 sm:via-page/72 sm:via-50% sm:to-page/30"
+          />
+          {/* Monochrome grain, so the plate reads as canvas rather than screen. */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 -z-10 opacity-[0.04] mix-blend-overlay"
+            style={{backgroundImage: HERO_GRAIN}}
+          />
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-stretch">
           <div className="min-w-0 flex-1">
             <p className="text-[11px] uppercase tracking-[0.14em] text-muted">A place for your next idea</p>
             <h1 className="mt-2 font-display text-[26px] leading-[1.05] tracking-[-0.01em] text-cream sm:text-[32px]">
@@ -1020,6 +1078,7 @@ export default async function BoardPage() {
               <KingOfTheHill token={king} />
             </div>
           )}
+          </div>
         </div>
 
       </section>

@@ -176,51 +176,9 @@ export function FeaturedStrip({
           a row on a 10px caption and pushed the rule out to the right where it
           read as a caption of its own; stacking the description under the title
           costs 15px and buys the sentence that keeps this section honest. */}
-      <div className="flex items-baseline gap-2">
-        <h2 id="featured-heading" className="font-display text-[15px] leading-none text-bone">
+      <h2 id="featured-heading" className="font-display text-[15px] leading-none text-bone">
           Top by market cap
         </h2>
-        {/* 🔴 "4 OF 25" AND NOT "25", BECAUSE A BARE COUNT BESIDE THIS TITLE
-            STATES SOMETHING FALSE. pons.fun's pill is the size of the CATEGORY -
-            "Graduated / 869" is genuinely 869 graduated tokens - and that works
-            because the title names a set the number can be the size of. This
-            title names a WINDOW. "Top by market cap 25" reads as twenty-five things
-            having just launched, which is not true of a pad whose oldest launch
-            is months old, and the fact that a source comment called the number a
-            denominator does nothing for the reader looking at it.
-
-            Both halves is the smallest honest form: it keeps the section-panel
-            language the rest of this file is introducing, and it says what the
-            four cards are four OF. It falls back to the bare count when no total
-            is supplied, which is the only case where the two numbers agree.
-
-            `gold-hi` INK, NEVER `gold`. The note in app/page.tsx's TaxWithSplit
-            records why: `gold` on a card measures 4.62:1, a pass by 0.12 at a
-            size where the floor exists precisely because small text is hard, and
-            it is violet-on-violet so the two separate almost entirely by
-            lightness. Measured for THIS pairing, ink and ring on the washed
-            panel: 8.69 and 4.20 in light, 10.97 and 4.40 in dark. Border and
-            text, no fill, so it cannot compete with the art in the cards. */}
-        <span className="shrink-0 rounded-[5px] border border-gold-lo px-1.5 py-[3px] text-[11px] leading-none tabular-nums text-gold-hi">
-          {total != null && total > tokens.length ? `${tokens.length} of ${total}` : tokens.length}
-        </span>
-      </div>
-      {/* THE SECTION STATES ITS OWN RULE, AND NAMES THE BOARD'S. Four cards with
-          no explanation are read as an editorial pick - somebody chose these -
-          and nothing here is chosen. Naming the board's order in the same breath
-          is what stops a reader seeing two lists of tokens and assuming the top
-          one is a louder copy of the bottom one. It is also the sentence that
-          would have to change if anyone ever re-pointed this strip at market cap,
-          which makes the duplication visible in the diff.
-
-          IT IS KEPT TO ONE LINE AT 320, WHICH IS A HEIGHT DECISION AS WELL AS A
-          COPY ONE. The first wording ran to "The board below opens on last trade"
-          and wrapped to a second line at the narrowest tier, costing 15px on
-          exactly the viewport with the least room to give. Measured at 11px
-          against the 264px inner width the panel has at 320. */}
-      <p className="mt-1.5 text-[11px] leading-snug text-muted">
-        Largest first. The board below sorts by last trade, not by size.
-      </p>
 
       {/* 🔴 TWO ACROSS UNTIL `lg`, AND THE BREAKPOINT IS 1024 RATHER THAN 640
           BECAUSE 640 WAS MEASURED AND FAILED. The height saving comes from the
