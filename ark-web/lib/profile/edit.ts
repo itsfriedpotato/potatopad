@@ -498,11 +498,32 @@ export type ProfileView = {
 };
 
 /**
- * 🔴 WHAT PRIVATE HIDES, AND WHAT IT CANNOT HIDE.
+ * 🔴 WHAT PRIVATE HIDES: THE IDENTITY, NOT THE STATS. THIS IS THE OPPOSITE OF
+ * WHAT IT USED TO DO, AND THE OLD WAY PROTECTED NOTHING.
  *
- * A private profile keeps its NAME and its FACE. Those are how a link to it is
- * recognisable at all, and a page that hid them would be a 404 wearing a
- * profile. What it hides is the launch list and the holdings.
+ * It used to hide the launch list and the holdings while KEEPING the name and
+ * the face. The argument against that is in this file's own history: "it hides
+ * them ON THIS SITE ONLY. Every launch is a public event on a public chain and
+ * every balance is a public read, so anyone with an explorer can rebuild both in
+ * a minute." A toggle whose whole effect is undone by opening a block explorer
+ * is not privacy, it is the appearance of it, which is worse than none because
+ * somebody relies on it.
+ *
+ * The thing that exists NOWHERE BUT OUR DATABASE is the link between a wallet
+ * and a person: their chosen name, their face, their bio, their X account. That
+ * link is the only thing we are actually able to withhold, so that is what the
+ * toggle withholds.
+ *
+ *   private  ->  the page is an ADDRESS with stats. No username, no avatar, no
+ *                bio, no X handle, anywhere in the app.
+ *   public   ->  the wallet wears the name.
+ *
+ * Anyone can still type any address and read its launches and holdings, which is
+ * the point: those are public facts about a public chain and pretending
+ * otherwise was the old bug. What they cannot learn is WHOSE wallet it is.
+ *
+ * The owner still sees their own identity while signed in, because a wallet must
+ * not be hidden from itself.
  *
  * 🔴 THE VIEWER IS KNOWN NOW, AND THIS PARAGRAPH USED TO SAY IT COULD NOT BE.
  * It read: "there is no session, so the server cannot tell the owner from a
@@ -532,6 +553,37 @@ export type ProfileView = {
  * one page that gathers a wallet's launches and holdings into a portrait - and
  * the UI must say that rather than implying the data left the world.
  */
+/// The row as a given viewer is allowed to see it, for anything that returns a
+/// PROFILE rather than rendering one.
+///
+/// 🔴 THE PAGE AND THE API MUST AGREE, AND THIS IS WHY IT IS ONE FUNCTION. The
+/// profile page redacts through {visibleTo}; `GET /api/profile` returns a row.
+/// If those two decided separately, closing a leak in one would leave it open in
+/// the other, and the API is the easier of the two to forget because nothing
+/// visibly breaks.
+///
+/// `is_private` is deliberately NOT redacted: the page shows a Private badge to
+/// everybody, so the flag is not a secret, and the owner's own client needs it
+/// to draw the toggle in the right position.
+export function redactForViewer(
+  row: ProfileRow | null,
+  viewer?: string | null,
+): ProfileRow | null {
+  if (!row) return null;
+  const isOwner =
+    !!viewer && !!row.address && viewer.toLowerCase() === row.address.toLowerCase();
+  if (!row.is_private || isOwner) return row;
+  return {
+    ...row,
+    username: null,
+    avatar_url: null,
+    bio: null,
+    x_handle: null,
+    x_followers: null,
+    x_verified: false,
+  };
+}
+
 export function visibleTo(
   row: ProfileRow | null,
   /// The address the VIEWER proved with a signed session, lowercased, or null
@@ -546,20 +598,30 @@ export function visibleTo(
   // paid for that mismatch before.
   const isOwner =
     !!viewer && !!row?.address && viewer.toLowerCase() === row.address.toLowerCase();
-  const hide = isPrivate && !isOwner;
+  // Private conceals the IDENTITY and never the chain data. `hideIdentity` is
+  // the whole of what the flag now does.
+  const hideIdentity = isPrivate && !isOwner;
   return {
-    username: row?.username ?? null,
-    avatar_url: row?.avatar_url ?? null,
-    bio: row?.bio ?? "",
+    username: hideIdentity ? null : (row?.username ?? null),
+    avatar_url: hideIdentity ? null : (row?.avatar_url ?? null),
+    bio: hideIdentity ? "" : (row?.bio ?? ""),
     isPrivate,
-    showLaunches: !hide,
-    showPositions: !hide,
+    // 🔴 ALWAYS TRUE NOW, AND THE FIELDS SURVIVE ON PURPOSE. Launches and
+    // holdings are public on chain, so withholding them here bought nothing.
+    // The flags are kept rather than deleted because they are the seam a future
+    // "hide my holdings too" would use, and re-adding a removed gate is how a
+    // page ends up reading a stale row while it is being wired.
+    showLaunches: true,
+    showPositions: true,
     /// True only when the owner is looking at their own private profile, so the
     /// page can say "only you can see this" instead of showing the rows with no
     /// explanation and letting them think the toggle failed.
     isOwnerView: isOwner,
-    x_handle: row?.x_verified ? (row.x_handle ?? null) : null,
-    x_followers: row?.x_verified ? (row.x_followers ?? null) : null,
+    // Verified AND not concealed. An X handle is the strongest identity link on
+    // the page - it names a real account - so it is the first thing private has
+    // to take away.
+    x_handle: !hideIdentity && row?.x_verified ? (row.x_handle ?? null) : null,
+    x_followers: !hideIdentity && row?.x_verified ? (row.x_followers ?? null) : null,
   };
 }
 

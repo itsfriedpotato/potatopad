@@ -19,6 +19,7 @@ import {
   visibilitySubjectValues,
   visibleTo,
   VISIBILITY_TARGET,
+  redactForViewer,
   type ProfileRow,
 } from "./edit";
 
@@ -426,28 +427,61 @@ describe("connecting X unlocks the one name it proves you own", () => {
   });
 });
 
-describe("private hides the launches and keeps the identity", () => {
-  const hidden = row({username: "gold-arcadia", avatar_url: `ipfs://${CID}`, is_private: true});
+describe("private hides the IDENTITY and never the chain data", () => {
+  const OWNER = "0x1111111111111111111111111111111111111111";
+  const hidden = row({
+    address: OWNER,
+    username: "gold-arcadia",
+    avatar_url: `ipfs://${CID}`,
+    bio: "hello",
+    x_handle: "someone",
+    x_verified: true,
+    is_private: true,
+  });
 
-  it("keeps the name and the face", () => {
-    // 🔴 A page that hid these would be a 404 wearing a profile. A link has to
-    // stay recognisable or privacy has deleted the profile rather than hidden
-    // part of it.
+  // 🔴 THESE ASSERTIONS ARE THE REVERSE OF WHAT THEY USED TO BE, ON PURPOSE.
+  // The old model hid the launches and holdings and KEPT the name and face. Its
+  // own source comment is the argument against it: "it hides them ON THIS SITE
+  // ONLY. Every launch is a public event on a public chain and every balance is
+  // a public read, so anyone with an explorer can rebuild both in a minute."
+  //
+  // So the old toggle protected nothing an explorer does not hand over, while
+  // withholding the one thing that exists NOWHERE BUT OUR DATABASE - the link
+  // between a wallet and a person. That link is now what it protects.
+
+  it("takes away the name, the face, the bio and the X handle", () => {
     const v = visibleTo(hidden);
+    assert.equal(v.username, null, "a stranger must not learn the chosen name");
+    assert.equal(v.avatar_url, null);
+    assert.equal(v.bio, "");
+    assert.equal(v.x_handle, null, "an X handle names a real account: the strongest link on the page");
+    assert.equal(v.x_followers, null);
+    assert.equal(v.isPrivate, true, "the flag itself is not a secret; the badge shows it");
+  });
+
+  it("🔴 leaves the launches and the holdings alone, because they are public anyway", () => {
+    const v = visibleTo(hidden);
+    assert.equal(v.showLaunches, true);
+    assert.equal(v.showPositions, true);
+  });
+
+  it("shows the owner their own identity, proved by session and not by a claim", () => {
+    const v = visibleTo(hidden, OWNER);
     assert.equal(v.username, "gold-arcadia");
     assert.equal(v.avatar_url, `ipfs://${CID}`);
-    assert.equal(v.isPrivate, true);
+    assert.equal(v.x_handle, "someone");
+    assert.equal(v.isOwnerView, true, "the page needs this to say 'only you'");
   });
 
-  it("hides the launches from everyone, owner included", () => {
-    // 🔴 There is no viewer to make an exception for. The page is server
-    // rendered with no session, and revealing the rows client side once a
-    // wallet matches would leave the whole list in every visitor's HTML.
-    assert.equal(visibleTo(hidden).showLaunches, false);
+  it("is case-insensitive about the owner, because one side is checksummed", () => {
+    assert.equal(visibleTo(hidden, OWNER.toUpperCase()).username, "gold-arcadia");
   });
 
-  it("hides the holdings too, which is the half that is somebody's money", () => {
-    assert.equal(visibleTo(hidden).showPositions, false);
+  it("treats a DIFFERENT signed-in wallet exactly like a stranger", () => {
+    const other = "0x2222222222222222222222222222222222222222";
+    const v = visibleTo(hidden, other);
+    assert.equal(v.username, null);
+    assert.equal(v.isOwnerView, false);
   });
 
   it("shows everything when nothing is hidden", () => {
@@ -455,6 +489,22 @@ describe("private hides the launches and keeps the identity", () => {
     assert.equal(visibleTo(row({username: "gold-arcadia"})).showPositions, true);
     assert.equal(visibleTo(null).showLaunches, true);
     assert.equal(visibleTo(null).showPositions, true);
+    assert.equal(visibleTo(row({username: "gold-arcadia"})).username, "gold-arcadia");
+  });
+
+  it("🔴 redactForViewer and visibleTo agree, because the API is the easier leak to forget", () => {
+    // The page renders through visibleTo; GET /api/profile returns a row through
+    // redactForViewer. If those disagreed, closing a leak in one would leave it
+    // open in the other, and nothing about the API visibly breaks when it leaks.
+    const asStranger = redactForViewer(hidden, null);
+    assert.equal(asStranger?.username, null);
+    assert.equal(asStranger?.avatar_url, null);
+    assert.equal(asStranger?.x_handle, null);
+    assert.equal(asStranger?.x_verified, false);
+    assert.equal(asStranger?.is_private, true, "the flag stays: the owner's client needs it");
+
+    const asOwner = redactForViewer(hidden, OWNER);
+    assert.equal(asOwner?.username, "gold-arcadia");
   });
 
   it("🔴 refuses to show an unverified handle, which is impersonation with our styling on it", () => {
@@ -466,13 +516,30 @@ describe("private hides the launches and keeps the identity", () => {
     assert.equal(visibleTo(claimed).x_followers, null);
   });
 
-  it("shows a verified handle even on a private profile", () => {
-    // Private hides the aggregation, not the identity. A name and a face people
-    // recognise is what makes a private profile a profile rather than a 404.
-    const v = visibleTo(row({is_private: true, x_handle: "argus", x_verified: true, x_followers: 1234}));
-    assert.equal(v.x_handle, "argus");
-    assert.equal(v.x_followers, 1234);
-    assert.equal(v.showPositions, false);
+  it("🔴 HIDES a verified handle on a private profile, which reverses this test", () => {
+    // This asserted the opposite and its reason was "private hides the
+    // aggregation, not the identity". That is the model that was replaced: the
+    // aggregation is public on chain and could never be hidden, and the identity
+    // is the only thing that could. An X handle NAMES A REAL ACCOUNT, so it is
+    // the single strongest wallet-to-person link on the page and the first thing
+    // private has to take away.
+    const hidden = row({
+      address: "0x1111111111111111111111111111111111111111",
+      is_private: true,
+      x_handle: "argus",
+      x_verified: true,
+      x_followers: 1234,
+    });
+    const v = visibleTo(hidden);
+    assert.equal(v.x_handle, null);
+    assert.equal(v.x_followers, null);
+    // And the holdings that used to be hidden are shown, because they are public.
+    assert.equal(v.showPositions, true);
+
+    // The owner still sees their own.
+    const own = visibleTo(hidden, "0x1111111111111111111111111111111111111111");
+    assert.equal(own.x_handle, "argus");
+    assert.equal(own.x_followers, 1234);
   });
 
   it("reports no followers rather than zero when the count is unknown", () => {

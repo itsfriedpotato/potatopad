@@ -206,7 +206,19 @@ export default async function ProfilePage({
     {nowMs: Date.now(), secret: sessionSecret(process.env).secret},
   )?.address ?? null;
   const view = visibleTo(row, viewer);
-  const name = view.username ?? deriveUsername(who);
+  // 🔴 A CONCEALED PROFILE WEARS ITS ADDRESS, NOT A DERIVED NAME. `visibleTo`
+  // nulls the username for a stranger looking at a private wallet, and falling
+  // back to `deriveUsername` here would hand that stranger a stable, memorable
+  // label for the very wallet whose identity is meant to be withheld - worse
+  // than the real name in one respect, because it looks chosen.
+  //
+  // The address is the honest label: it says "this is a wallet" and nothing
+  // about who holds it. Shortened for the heading only; the full value is in the
+  // copy control directly beneath it.
+  const concealed = view.isPrivate && !view.isOwnerView;
+  const name = concealed
+    ? `${who.slice(0, 6)}...${who.slice(-4)}`
+    : (view.username ?? deriveUsername(who));
   const defaultFace = avatarSrc(who);
   const storedFace = resolveLogo(view.avatar_url);
   const face = storedFace ?? defaultFace;

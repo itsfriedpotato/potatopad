@@ -69,6 +69,7 @@ import {
   normalizeBio,
   profileSubjectValues,
   visibilitySubjectValues,
+  redactForViewer,
   type ProfileEdit,
   type ProfileRow,
 } from "@/lib/profile/edit";
@@ -132,7 +133,26 @@ export async function GET(req: Request) {
     return Response.json({error: "could not read the profile"}, {status: 503});
   }
 
-  return Response.json({driver: store.driver, note: store.note, profile});
+  // 🔴 THIS ROUTE IS THE LEAK PRIVATE HAS TO CLOSE. It used to return the whole
+  // row to anyone who asked, so a private wallet's username, avatar, bio and X
+  // handle were one query away no matter what the profile PAGE rendered. The
+  // Nav reads this route by address, which is exactly the shape an attacker
+  // would use to de-anonymise a list of wallets.
+  //
+  // The owner is identified the same way the page does it - a signed
+  // `argus_session` cookie, never a claimed address - and sees their own row
+  // whole.
+  const viewer =
+    readSession(readCookie(req.headers.get("cookie"), SESSION_COOKIE), {
+      nowMs: Date.now(),
+      secret: sessionSecret(process.env).secret,
+    })?.address ?? null;
+
+  // `is_private` STAYS in the response, deliberately. It is not a secret - the
+  // page shows a Private badge to everyone - and the owner's own client needs it
+  // to render the toggle in the right position.
+  const safe = redactForViewer(profile, viewer);
+  return Response.json({driver: store.driver, note: store.note, profile: safe});
 }
 
 /* ------------------------------------------------------------------ *

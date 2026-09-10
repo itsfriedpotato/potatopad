@@ -524,7 +524,7 @@ export function EditProfile(props: EditProfileProps) {
           <span className="text-[12px] text-muted">
             {busy === "private" && phase === "signing"
               ? SESSION_WAITING
-              : "Hides launches and holdings. Name and face stay."}
+              : "Hides your name, face and X from everyone else. Your wallet's trades stay public on chain either way."}
           </span>
         </div>
 
