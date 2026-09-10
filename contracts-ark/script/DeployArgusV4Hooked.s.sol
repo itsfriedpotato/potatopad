@@ -428,7 +428,7 @@ contract DeployArgusV4Hooked is Script {
     ///      the deployed value against a number in a file somebody reviewed
     ///      rather than against the contract's own copy of it, which would be an
     ///      assertion that cannot fail.
-    uint32 internal constant INTENDED_TIMELOCK_DELAY = 12 hours;
+    uint32 internal constant INTENDED_TIMELOCK_DELAY = 4 hours;
 
     /// @notice The most of its own supply a creator may buy inside `launch()`.
     ///         10000 bps: the supply cap is DELIBERATELY DISABLED on this line.
@@ -986,7 +986,7 @@ contract DeployArgusV4Hooked is Script {
         //    ever be: read it here and every later reading is >= this one.
         require(
             p.timelockDelay() == INTENDED_TIMELOCK_DELAY,
-            "portal.timelockDelay() is not the 12 hours this deploy was reviewed for"
+            "portal.timelockDelay() is not the 4 hours this deploy was reviewed for"
         );
     }
 

@@ -79,7 +79,12 @@ contract PortalSettablePointersTest is Test {
     ///      `PortalHookStoreGuards`.
     address internal stub;
 
-    uint32 internal constant TWELVE_HOURS = 12 hours;
+    /// @dev The delay a Portal is deployed with, and therefore the LOWEST it
+    ///      can ever be: `raiseTimelockDelay` is one-way. Named for what it is
+    ///      rather than for its magnitude, because it was `INITIAL_DELAY` until
+    ///      the magnitude changed and a constant named after a number is a
+    ///      comment that cannot be compiled.
+    uint32 internal constant INITIAL_DELAY = 4 hours;
 
     ArgusV4HookedPortal.Pointer internal constant LOCKER = ArgusV4HookedPortal.Pointer.LOCKER_IMPL;
     ArgusV4HookedPortal.Pointer internal constant SPLITTER = ArgusV4HookedPortal.Pointer.SPLITTER_IMPL;
@@ -132,7 +137,7 @@ contract PortalSettablePointersTest is Test {
     function test_A0_theAdminIsTheEleventhArgumentAndIsNotTheTreasury() public view {
         assertEq(portal.admin(), ADMIN, "admin is not the eleventh constructor argument");
         assertTrue(portal.admin() != portal.treasury(), "admin and treasury are the same address");
-        assertEq(portal.timelockDelay(), TWELVE_HOURS, "the deployed delay is not twelve hours");
+        assertEq(portal.timelockDelay(), INITIAL_DELAY, "the deployed delay is not the initial delay");
     }
 
     /// @notice All five admin entry points refuse a stranger, BY NAME.
@@ -186,7 +191,7 @@ contract PortalSettablePointersTest is Test {
 
         vm.prank(ADMIN);
         uint64 eta = portal.queuePointer(LOCKER, candidate);
-        assertEq(eta, uint64(block.timestamp + TWELVE_HOURS), "eta is not now plus twelve hours");
+        assertEq(eta, uint64(block.timestamp + INITIAL_DELAY), "eta is not now plus the initial delay");
 
         vm.prank(ADMIN);
         portal.queueHookCode(type(ArgusV4TaxHook).creationCode);
@@ -298,7 +303,7 @@ contract PortalSettablePointersTest is Test {
 
         vm.prank(ADMIN);
         uint64 second = portal.queuePointer(LOCKER, candidate);
-        assertEq(second, uint64(block.timestamp + TWELVE_HOURS), "the re-queue did not restart the clock");
+        assertEq(second, uint64(block.timestamp + INITIAL_DELAY), "the re-queue did not restart the clock");
         assertGt(second, first, "the re-queue kept the old eta");
 
         // CONTROL: cancelling something not queued is itself refused, so the
@@ -353,13 +358,13 @@ contract PortalSettablePointersTest is Test {
 
         vm.prank(ADMIN);
         vm.expectRevert(ArgusV4HookedPortal.DelayNotRaised.selector);
-        portal.raiseTimelockDelay(TWELVE_HOURS);
+        portal.raiseTimelockDelay(INITIAL_DELAY);
 
         vm.prank(ADMIN);
         vm.expectRevert(ArgusV4HookedPortal.DelayNotRaised.selector);
         portal.raiseTimelockDelay(0);
 
-        assertEq(portal.timelockDelay(), TWELVE_HOURS, "the delay moved on a refused raise");
+        assertEq(portal.timelockDelay(), INITIAL_DELAY, "the delay moved on a refused raise");
     }
 
     /// @notice 🔴 IT IS A RATCHET, NOT A SETTER: after a raise, the OLD value is
@@ -375,7 +380,7 @@ contract PortalSettablePointersTest is Test {
 
         vm.prank(ADMIN);
         vm.expectRevert(ArgusV4HookedPortal.DelayNotRaised.selector);
-        portal.raiseTimelockDelay(TWELVE_HOURS);
+        portal.raiseTimelockDelay(INITIAL_DELAY);
         assertEq(portal.timelockDelay(), 2 days, "the ratchet went backwards");
     }
 

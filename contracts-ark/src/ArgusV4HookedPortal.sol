@@ -408,14 +408,28 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
     ///      creator's splitter salt can never collide with their token salt.
     bytes32 private constant SPLITTER_SALT_DOMAIN = "ARGUS_V4_HOOKED_SPLITTER";
 
-    /// @dev The delay every pointer change waits, as deployed. Twelve hours.
+    /// @dev The delay every pointer change waits, as deployed. Four hours.
     ///
     ///      `internal`, so it costs no external selector: {timelockDelay} reads
     ///      the live value and is what anybody should be asking, and the deploy
     ///      script asserts it equals this at deploy time. A published constant
     ///      that the ratchet can move away from is a number that reads as a
     ///      promise and is not one.
-    uint32 internal constant INITIAL_TIMELOCK_DELAY = 12 hours;
+    ///
+    ///      🔴 FOUR, NOT TWELVE, AND IT IS A FLOOR RATHER THAN A SETTING. It was
+    ///      12 hours until 2026-09-09, lowered before Portal #5 was deployed so
+    ///      the line can be iterated on while it is new. {raiseTimelockDelay} is
+    ///      a one-way ratchet, so THIS NUMBER IS THE LOWEST THE DELAY CAN EVER
+    ///      BE for the life of the Portal: it can be taken up to
+    ///      {MAX_TIMELOCK_DELAY} later and can never come back down. Choosing it
+    ///      is choosing the permanent floor, not the current value.
+    ///
+    ///      WHAT IT COSTS, SAID PLAINLY: this is the window in which somebody
+    ///      watching {PointerQueued} can see a hostile change and react before it
+    ///      can be executed. Four hours is a third of what the security argument
+    ///      in POINTER_SETTABLE_SET.md was written against. Raise it once the
+    ///      implementations stop moving.
+    uint32 internal constant INITIAL_TIMELOCK_DELAY = 4 hours;
 
     /// @notice The furthest the ratchet may be raised. Thirty days.
     ///

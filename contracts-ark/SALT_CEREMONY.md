@@ -68,8 +68,8 @@ splitter pointer on Tuesday, gets a revert. Nothing tells them why. Their salt w
 correct for the Portal as it stood when they mined it, and mining is work they
 paid for.
 
-The 12 hour timelock is the mitigation and it is only a mitigation if somebody
-uses it: a queued change is visible for 12 hours before it can execute. That
+The 4 hour timelock is the mitigation and it is only a mitigation if somebody
+uses it: a queued change is visible for 4 hours before it can execute. That
 window is worth nothing unless the miner tooling reads the queue and the launch
 path refuses early with a sentence naming the reason.
 
@@ -86,7 +86,7 @@ Three things follow, and none of them is written anywhere yet:
    sentence that says so, rather than reverting on a CREATE2 collision or an
    invalid-flags check that reads as the creator's fault.
 3. A pointer change should be announced to anyone with an unspent salt. The
-   queue's 12 hours is the only warning that exists.
+   queue's 4 hours is the only warning that exists.
 
 ---
 

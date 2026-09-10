@@ -223,7 +223,7 @@ deploy it.** The requirement above binds it and it satisfies it, for both
 
 🔴 **The fourth row is not a naming difference, it is a difference in what the
 two Portals ARE.** The hooked Portal now has an `admin` — a Safe that can queue
-and, twelve hours later, install `lockerImpl`, `splitterImpl` and the hook blob.
+and, four hours later, install `lockerImpl`, `splitterImpl` and the hook blob.
 **§0's sentence on this page — "there is no owner, no pause, no upgrade path and
 no setter anywhere in the set" — is about the five contracts THIS page deploys
 and remains true of them. It is not true of the hooked Portal and must not be

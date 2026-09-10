@@ -26,6 +26,29 @@ This round does not write the pointer. It produces the list someone else builds 
 
 ---
 
+
+> ## 🔴 THE WINDOW THIS DOCUMENT ARGUES FROM IS NOW FOUR HOURS, NOT TWELVE
+>
+> `INITIAL_TIMELOCK_DELAY` was lowered from 12 hours to **4 hours** on
+> 2026-09-09, before Portal #5 was deployed, so the line can be iterated on while
+> it is new. Every security argument below rests on a window in which a queued
+> hostile change is visible on chain before it can execute, and **that window is
+> now a third of what these sections were written against.**
+>
+> Nothing about the SHAPE of the argument changes: the change is still announced
+> by `PointerQueued`, still cannot execute early, and still cannot reach a token
+> that has already launched. What changes is how long a defender has to notice
+> and react, and the answer is four hours rather than half a day. If nobody is
+> actually watching the queue, the number was never the protection anyway.
+>
+> It is a one-way ratchet, so **4 hours is now the permanent floor** for this
+> Portal. `raiseTimelockDelay` can take it up to 30 days at any time, with no
+> timelock on the raise itself, and there is no function to bring it back down.
+> The intended path is to raise it once the implementations stop moving.
+>
+> The byte-count tables further down are left labelled as they were measured.
+> They measure a code increment, and the constant's value does not move them.
+
 ## 0. WHAT WAS MEASURED, AND WITH WHAT
 
 Three instruments, each with a control that fires.
@@ -238,10 +261,10 @@ describing a dependency that is already carrying live launches.
 🔴 **THE CONSEQUENCE FOR A TIMELOCK, AND IT CUTS THE OTHER WAY FROM EVERYTHING ELSE IN §3.** Every
 row in the table above is excluded because it is *safe* to leave fixed. This one is excluded because
 it is **fixed whether anyone likes it or not**, and that is a weaker guarantee than it looks. A
-settable `splitterImpl` is visible on chain for twelve hours before it can be used (§3's narrow
+settable `splitterImpl` is visible on chain for four hours before it can be used (§3's narrow
 sentence). A change to `ArgusV4DevBuy` is not visible at all through any Portal state — it arrives as
 a **new Portal**, and whoever is reading `tokenImpl()` and `splitterImpl()` to detect admin action
-will not see it. **A spec that promises "every implementation change is visible for twelve hours"
+will not see it. **A spec that promises "every implementation change is visible for four hours"
 must exclude the library from that promise by name, or the promise is false.**
 
 🔴 **AND THE TRAP THAT MAKES THAT WORSE, MEASURED BY #32: THE LIBRARY'S CREATE2 ADDRESS MOVES WHEN A
@@ -263,13 +286,13 @@ claims only what §3 is for: that a settable-implementation design neither force
 nor is blocked by it, and that the library's immutability is a *fact about the deploy*, not a
 guarantee the admin surface provides.
 
-🔴 **THE SENTENCE THAT JUSTIFIES THE 12-HOUR TIMELOCK SURVIVES, BUT ONLY IN A NARROWER FORM, AND THE
+🔴 **THE SENTENCE THAT JUSTIFIES THE TIMELOCK SURVIVES, BUT ONLY IN A NARROWER FORM, AND THE
 SPEC MUST SAY THE NARROW ONE.** "A compromised admin cannot reach anyone's money" is **true for every
 launch that already exists** — §4 proves that, and it is the strongest form of the claim available. It is
 **not** true for money that future launches will generate: `splitterImpl` *is* the program that receives
 `treasury` and `treasuryBps` and decides what to do with them, and a malicious replacement could ignore
 both. That is not a defect in the design; it is what "WIDE" means. **What the timelock buys is the
-twelve hours in which a queued malicious `splitterImpl` is visible on chain before any launch is built
+four hours in which a queued malicious `splitterImpl` is visible on chain before any launch is built
 from it.** A spec that keeps the wide sentence is claiming more than the code supports.
 
 🔴 **A SECOND HAZARD, IF THE EXCLUSION LIST IS EVER RELAXED.** `:761` asserts
@@ -804,15 +827,15 @@ to compare against. What survives is only the weaker half:
   bytes.
 
 The measured variant in §6 implements exactly that: `queueHookCode(bytes calldata)` deploys the store,
-runs both checks *against the admin's own submission*, and queues `(store, length)` behind the 12h delay.
+runs both checks *against the admin's own submission*, and queues `(store, length)` behind the delay.
 It is honest about what it proves.
 
 **The consequence to put in front of whoever decides:** for I-1 through I-3, the timelock is what makes a
-malicious swap *visible* for 12 hours. For I-4 it is **the only thing that makes it visible at all**,
+malicious swap *visible* for the delay window. For I-4 it is **the only thing that makes it visible at all**,
 because the contract can no longer tell an audited blob from an arbitrary one. `ArgusV4TaxHook` is the
 contract that runs on every trade, computes the tax, and settles the token leg inside `PoolManager.swap`.
 **I-4 is a different risk class from I-1/I-2/I-3 and should be decided separately**, with the honest
-statement being: *the 12-hour window plus an off-chain hash pin (`test/HookCreationCodePin.t.sol`, which
+statement being: *the delay window plus an off-chain hash pin (`test/HookCreationCodePin.t.sol`, which
 `DEPLOYED.md` records as carrying the hash before each broadcast) is the whole control.*
 
 The alternative that keeps the constructor's proof is the status quo: a hook change stays a new Portal,

@@ -155,7 +155,7 @@ assumed: `assertSaltStillValid` in `tools/hook-salt-miner/hook-salt-miner.mjs` a
 been redeployed. Re-read `hookInitCodeHash` and mine again."* It was written for a redeploy and
 covers a pointer change unchanged, because both move the same quantity. `HOOK_SALT_MINING.md` §5.2
 gains a **fifth row** for it — the first invalidation cause that is not something the user did — and
-the note that the re-mine is ~8 ms of Keccak, with twelve hours of on-chain notice via
+the note that the re-mine is ~8 ms of Keccak, with four hours of on-chain notice via
 `PointerQueued`.
 
 **What the front end must do, and it is already required for another reason:** re-read

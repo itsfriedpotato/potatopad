@@ -101,7 +101,7 @@ body, argument by argument:
 `ArgusV4HookedPortal` used to be quotable alongside the frozen Portal's "no
 owner, no pause, no upgrade, no fee switch". **Three of those four still hold and
 the first does not.** The Portal now carries an `admin` — a Safe — which can
-queue and, twelve hours later, install exactly three values: `lockerImpl`,
+queue and, four hours later, install exactly three values: `lockerImpl`,
 `splitterImpl`, and the hook blob. It cannot pause, upgrade, sweep, move value,
 change `treasury`, `treasuryBps` or `tokenImpl`, or reach any launch that has
 already returned. The contract's own header is the long form; this section is
@@ -138,7 +138,8 @@ and it belongs in §8's by-hand list, not in a `require`.
 ### 2.2 A twelfth permanent value that is NOT a constructor argument
 
 `timelockDelay` is written by the Portal itself, from its own
-`INITIAL_TIMELOCK_DELAY` (12 hours). The postflight reads it back against
+`INITIAL_TIMELOCK_DELAY` (4 hours, lowered from 12 before Portal #5; it is a
+ratchet, so this is the permanent floor). The postflight reads it back against
 `INTENDED_TIMELOCK_DELAY` in this script rather than against the Portal's own
 constant, because an assertion that compares a contract with itself cannot fail.
 

@@ -302,7 +302,7 @@ hook blob is the init code itself. Either change invalidates **every** salt mine
 **The consequence is a re-mine and not a loss.** The mine is ~8 ms of Keccak (§6), the front end
 reads both values off the Portal rather than reconstructing them (§1.2), and a salt that has gone
 stale reverts `HookDeployFailed()` rather than launching something wrong. It also cannot happen
-without twelve hours' notice on chain: the Portal emits `PointerQueued` at queue time and
+without four hours' notice on chain: the Portal emits `PointerQueued` at queue time and
 `PointerChanged` at install.
 
 🟢 **AND THE GUARD FOR IT WAS ALREADY WRITTEN.** `assertSaltStillValid` in
