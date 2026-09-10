@@ -259,3 +259,45 @@ falling size, and this wallet folds by hand:
 A second pass over the same range reported `new=0` and left the checkpoint's fill
 count at 323 rather than 646. A `--from` past that checkpoint was refused with the
 number of blocks it would have left unread.
+
+## Running it on Railway
+
+🔴 **IT IS A SECOND SERVICE OFF THE SAME IMAGE AS THE WEB APP, NOT A CRON.** The
+web `railway.json` and `railway.keeper.json` build the identical Dockerfile and
+differ only in `startCommand`. That is deliberate: a keeper built from its own
+Dockerfile drifts from the app whose `lib/` it imports, and the first symptom is
+a decoder that disagrees with the site about what a trade was.
+
+Create the service in the Railway project that already holds the web app, point
+it at `ark-web/`, and set its config file to `railway.keeper.json`. Then give it
+these variables. They are the same values the web service has; nothing here is
+keeper-specific:
+
+```
+ARC_RPC_URL                 https://rpc.arc-scan.org
+SUPABASE_URL
+SUPABASE_SERVICE_ROLE_KEY
+```
+
+🔴 **`ARC_RPC_URL` MUST NOT BE THE INFURA URL.** Infura REFUSES JSON-RPC batches
+on Arc: measured at 444 requests for three windows against 286 for ninety-seven
+on `rpc.arc-scan.org`. The keeper is batch-heavy by design and on Infura it does
+not fail, it just costs roughly fifteen times the requests and falls behind.
+
+**No healthcheck and no port.** It serves no HTTP. `restartPolicyType: ALWAYS`
+rather than `ON_FAILURE`, because a keeper that exits cleanly for any reason
+still needs to come back: a stopped keeper is not a visible outage, it is a board
+whose 24h column quietly empties three hours later.
+
+### Why it has to run at all
+
+`lib/board/figures.ts` gates the 24h change and the sparkline on
+`keeperHealth(...) === "current"`. That is not decoration. A stale index and a
+quiet token look identical in the fills, so the fold refuses rather than serving
+old numbers as live - which means **a stopped keeper does not degrade the board
+gracefully, it blanks the whole 24h column**, correctly, about three hours after
+the last pass. Volume and Traders keep rendering, which is what makes it look
+like a broken column rather than a stopped process.
+
+`--loop 300` is a pass every five minutes. The first run after a long gap is the
+expensive one; after that each pass reads one window per token.

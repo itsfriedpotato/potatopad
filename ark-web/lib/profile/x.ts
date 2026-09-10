@@ -592,7 +592,16 @@ export type XStatus =
 export function xStatusMessage(status: XStatus): string {
   switch (status) {
     case "linked":
-      return "X connected.";
+      // 🔴 EMPTY ON PURPOSE, AND THE PAGE MUST DROP THE LINE RATHER THAN RENDER
+      // A BLANK ONE. "X connected." sat directly under a handle badge that
+      // already showed the X mark, the @handle and a follower count, so it
+      // said a fourth time what three things above it had established. The
+      // owner: "remove 'X connected' not needed".
+      //
+      // Every OTHER status keeps its sentence, because those are the ones a
+      // reader cannot see for themselves: a quota failure, a cancelled connect
+      // and an expired link all look identical to never having tried.
+      return "";
     case "quota":
       return "X is not answering right now. Nothing was changed.";
     case "denied":

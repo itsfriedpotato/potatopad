@@ -636,7 +636,13 @@ export default async function ProfilePage({
                 user made and is not a failure, and everything else went wrong
                 and should look like it. `denied` painted red would tell somebody
                 who changed their mind that they broke something. */}
-            {xStatus ? (
+            {/* 🔴 `xStatusMessage(...)` AND NOT JUST `xStatus`. The linked case
+                now returns an empty string on purpose - the handle badge above
+                already carries the X mark, the @handle and the follower count -
+                and an empty <p> here would still paint its `mt-2`, leaving a
+                12px gap under the name that reads as a layout fault rather than
+                as nothing to say. Testing the MESSAGE drops the element. */}
+            {xStatus && xStatusMessage(xStatus) ? (
               <p
                 className={`mt-2 text-[12px] ${
                   xStatus === "linked"

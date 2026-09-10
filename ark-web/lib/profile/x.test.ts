@@ -660,13 +660,27 @@ describe("the callback always lands on a profile page", () => {
     assert.equal(xReturnUrl("https://argus.example", "  ", "mismatch"), "https://argus.example/?x=mismatch");
   });
 
-  it("has a line for every status, and narrows one off a URL", () => {
+  it("has a line for every status that needs one, and narrows one off a URL", () => {
     const all = ["linked", "denied", "expired", "mismatch", "taken", "failed", "unconfigured"] as const;
     for (const s of all) {
       assert.equal(isXStatus(s), true);
-      assert.notEqual(xStatusMessage(s), "");
       // Compact copy: one line under a button, never a paragraph.
       assert.equal(xStatusMessage(s).length < 80, true, `${s} is too long for the panel`);
+    }
+
+    // 🔴 "linked" IS THE ONE STATUS WITH NO LINE, AND THAT IS THE RULE RATHER
+    // THAN AN OMISSION. It used to say "X connected." directly under a badge
+    // already showing the X mark, the @handle and a follower count - a fourth
+    // statement of what three things above it had established. The owner asked
+    // for it gone.
+    //
+    // Every OTHER status keeps its sentence, and the reason is the asymmetry:
+    // success is VISIBLE on the page, and a quota failure, a cancelled connect
+    // and an expired link are not. Those three look identical to never having
+    // tried, so the only way a reader learns which happened is this line.
+    assert.equal(xStatusMessage("linked"), "", "linked says nothing; the badge already did");
+    for (const s of all.filter((x) => x !== "linked")) {
+      assert.notEqual(xStatusMessage(s), "", `${s} is invisible without a line`);
     }
     assert.equal(isXStatus("something-else"), false);
     assert.equal(isXStatus(null), false);

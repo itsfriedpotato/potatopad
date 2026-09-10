@@ -39,6 +39,32 @@ COPY --from=build /app/public ./public
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/next.config.js ./next.config.js
 
+# 🔴 SOURCE, FOR THE KEEPER SERVICE, AND ONE IMAGE SERVES BOTH.
+#
+# The PnL keeper is `tools/pnl-keeper/index.ts`, it imports `@/lib/*`, and it
+# runs under tsx rather than being compiled. None of those three files is needed
+# by `next start`, so this block is pure weight for the WEB service - about a
+# megabyte of TypeScript - and it is paid deliberately, because the alternative
+# is a second Dockerfile that drifts from this one.
+#
+# Railway runs them as two services off the same image, differing only in their
+# start command:
+#
+#   web     npx next start -p ${PORT:-3100} -H 0.0.0.0      (the CMD below)
+#   keeper  npx tsx tools/pnl-keeper/index.ts --loop 300     (railway.keeper.json)
+#
+# `tsconfig.json` is here for the `@/*` path alias. Without it tsx resolves
+# nothing and the keeper dies on its first import, which looks like a missing
+# module rather than a missing config.
+#
+# 🔴 `tsx` MOVED FROM devDependencies TO dependencies FOR THIS. The deps stage
+# runs `npm ci --omit=dev`, so a dev-only tsx is simply absent here and
+# `npx tsx` would try to FETCH it at container start - a keeper that needs the
+# npm registry to be up before it can index a chain.
+COPY --from=build /app/tools ./tools
+COPY --from=build /app/lib ./lib
+COPY --from=build /app/tsconfig.json ./tsconfig.json
+
 # `public/` is 32MB, 26MB of which is the vendored TradingView charting library.
 # It is copied whole rather than pruned because AdvancedChart loads it from
 # /charting_library at runtime on the Arc token pages, and a partial copy fails

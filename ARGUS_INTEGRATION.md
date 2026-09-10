@@ -65,7 +65,7 @@ slot, a bool read as an address. Nothing throws. It renders.
 Worked example, current line, verified on chain:
 
 ```
-$ cast call 0xa36c443A797771Df82533B8B4A86F0AFfd970862 \
+$ cast call 0x07a688a001f416cC433c68Ff56Aa26bC5131Cc6E \
     "launches(address)" 0xA4824D1927ccC6B562a2d3BD5f7FBeC4ca045629 --rpc-url https://rpc.arc-scan.org
 0x000000000000000000000000ec57c01609cd12813f473e8cbef0e704b2a9fa62   creator
   0000000000000000000000000000000000000000000000000000000000062f98   tickStart      405400
@@ -123,15 +123,48 @@ const progress = Number(tick - tickStart) / Number(tickBond - tickStart);
 
 **Watch the Portal, not the implementations.** Token creation is emitted by the Portal.
 
-Every Portal is immutable with no owner, so a new deployment cannot replace an old one:
-tokens keep pointing at the Portal that launched them, forever. Index all four.
+A new deployment cannot replace an old one: tokens keep pointing at the Portal
+that launched them, forever. Index all five.
+
+🔴 **"EVERY PORTAL IS IMMUTABLE WITH NO OWNER" WAS TRUE UNTIL 2026-09-10 AND THIS
+LINE USED TO SAY IT.** The four below the top row have no privileged role of any
+kind. Portal #5 has an `admin()`. What it can and cannot do is the section under
+this table, and the short version is that it reaches FUTURE launches only.
 
 | Portal | Line | `LAUNCH_STRUCT_WORDS()` | Deployed |
 |---|---|---|---|
-| `0xa36c443A797771Df82533B8B4A86F0AFfd970862` | **hooked v4, current, watch this** | `10` | block 19,690,658 |
+| `0x07a688a001f416cC433c68Ff56Aa26bC5131Cc6E` | **hooked v4, current, watch this** | `10` | block 20,081,606 |
+| `0xa36c443A797771Df82533B8B4A86F0AFfd970862` | hooked v4, superseded | `10` | block 19,690,658 |
 | `0x7A17Ab0106C46C0be30623F3EB7F299CC0058338` | hooked v4, older | reverts | |
 | `0xBed9880A0ba12722ba4b8791c0B6F8c74338246C` | legacy v3 | reverts | block 19,056,397 |
 | `0x0F1C7Cb26D6cD36BD4189E41947658b39437587A` | legacy v3, first | reverts | |
+
+### 🔴 Portal #5 is the first one with a privileged role, and it is bounded
+
+Every Portal before it has no owner and no setter of any kind. Portal #5 has an
+`admin()`, a 2-of-3 Safe, and it can change exactly three addresses: `hookStore`,
+`splitterImpl` and `lockerImpl`. `tokenImpl` is immutable, so the settable set is
+three and not four.
+
+**A change is announced on chain and cannot be rushed.** It emits
+`PointerQueued(kind, value, eta)` when queued, cannot execute before `eta`, which
+is at least four hours out, and emits `PointerChanged(kind, previous, value)`
+when it lands. The delay is a one-way ratchet: `raiseTimelockDelay` refuses
+anything not strictly greater and no lowering function exists, so four hours is
+the floor for the life of the Portal.
+
+**It cannot reach a token that has already launched, and this is the part that
+decides your integration's shape.** All three pointers are read ONCE, inside
+`launch()`. A launched token holds deployed addresses from then on: its hook is a
+CREATE2 contract and its splitter and locker are EIP-1167 clones with the
+implementation baked into their own runtime.
+
+So: **read a token's hook, splitter and locker off its own launch record, never
+by re-deriving them from the Portal's current pointers.** The wrong version works
+perfectly until the first pointer change and then silently returns the wrong
+address for every token launched before it. If you cache which implementation a
+FUTURE launch will get, watch `PointerQueued` and `PointerChanged`; if you only
+read what a token already has, you can ignore both events entirely.
 
 `0xeCe5cA8bf9220718E5727754026757512212cb3c` is **the ARGUS token**, launched by the
 Portal on the last row. It is a 45-byte EIP-1167 clone, not a Portal, and it is
@@ -147,7 +180,7 @@ Chain addresses the current Portal uses, all readable from it as immutables:
 | Uniswap V4 UniversalRouter | `0x4fca4a51ab4f23a7447b3284fbd7d73289a89fb1` |
 | **USDC, the quote asset** (see section 4) | `0x3600000000000000000000000000000000000000` |
 | Treasury (protocol fee recipient) | `0x934DEA9Ab179De155db10519aA89a8C418C50705` |
-| Reward registry (see section 7) | `0x9b7045a47a2884AFDC214B98828093D9611f744b` |
+| Reward registry (see section 7) | `0x71555a0674529A2BF7288193047Aa1E06D267157` |
 
 The canonical Uniswap v4 mainnet addresses (`0x000000000004444c…`, `0x66a9893cC0…`) are
 **empty on Arc**. Probing those and concluding v4 is not deployed is a documented waste of
@@ -157,9 +190,9 @@ Implementation contracts, if you need to verify a clone's target:
 
 | | |
 |---|---|
-| tokenImpl | `0x0d8b98C33C80d7f376e503d5801fBf9717b682Da` |
-| lockerImpl | `0x602A6bb75C26d6f8B17d83e9A0a4F66D7AA0a13D` |
-| splitterImpl | `0x8557DF2c0aa88218e581cD455421D2F52a572854` |
+| tokenImpl | `0xf55478e0f8ba603c79F5aA36E74Ed4829F0C18C1` |
+| lockerImpl | `0xb2eD8112Db1bc11F7e7AB7969C2a9d1f819Cfc6A` |
+| splitterImpl | `0x05e9a405657D5Ec4EAE423170cdf7f07aD7844df` |
 
 The token, locker and splitter are EIP-1167 minimal proxy clones, so the bytecode at those
 addresses is 45 bytes of proxy. **The hook is not.** It is deployed with CREATE2 at an
@@ -526,7 +559,7 @@ pays the account it names rather than its caller. It is park recovery, not the n
 `account`: a caller cannot take a wei of it, and a failed transfer reverts and moves nothing.
 
 ⚠️ **THIS IS AN ABI BREAK AGAINST THE SPLITTER ALREADY ON CHAIN, AND IT FAILS LOUD IN BOTH
-DIRECTIONS.** Measured on Arc (chain 5042) against `0x8557DF2c0aa88218e581cD455421D2F52a572854`,
+DIRECTIONS.** Measured on Arc (chain 5042) against `0x05e9a405657D5Ec4EAE423170cdf7f07aD7844df`,
 the address the live launch Portal's `splitterImpl()` returns:
 
 | call | selector | result |
@@ -559,7 +592,7 @@ Holder rewards are configured **before** the launch, in a registry keyed by the 
 own address:
 
 ```solidity
-// ArgusV4LaunchConfig at 0x9b7045a47a2884AFDC214B98828093D9611f744b
+// ArgusV4LaunchConfig at 0x71555a0674529A2BF7288193047Aa1E06D267157
 enum RewardMode { NONE, QUOTE, IN_KIND }
 function setConfig(RewardConfig calldata cfg) external;              // caller writes their own
 function configFor(address creator) external view
@@ -773,7 +806,7 @@ on the hook, or `currentTaxes()` on a legacy token.
 | Chain | Arc mainnet, **5042** |
 | RPC | `https://rpc.arc-scan.org` |
 | Explorer | `https://arc-scan.org` |
-| Portal (hooked v4, current) | `0xa36c443A797771Df82533B8B4A86F0AFfd970862` |
+| Portal (hooked v4, current) | `0x07a688a001f416cC433c68Ff56Aa26bC5131Cc6E` |
 | Portal (hooked v4, older) | `0x7A17Ab0106C46C0be30623F3EB7F299CC0058338` |
 | Portal (legacy v3) | `0xBed9880A0ba12722ba4b8791c0B6F8c74338246C`, `0x0F1C7Cb26D6cD36BD4189E41947658b39437587A` |
 | Which line? | `LAUNCH_STRUCT_WORDS()` = `10` here, reverts on the rest |

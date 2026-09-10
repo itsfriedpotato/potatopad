@@ -171,7 +171,7 @@ export default function DocsPage() {
             <p>
               New launches open on Uniswap v4, and the tax that pays creators, burns and holders
               is taken by a hook attached to the pool. That one change decides most of what the
-              rest of this page says, so it is worth stating up front: the tax applies to{" "}
+              rest of this page says, so: the tax applies to{" "}
               <span className="text-gold">trades</span>, and only to trades. Sending the token
               from one wallet to another is untaxed, because the token itself does not know what
               a tax is.
@@ -241,7 +241,7 @@ export default function DocsPage() {
             </p>
             <p>
               The tax is taken by a hook bound to the pool, inside the swap. This is the change
-              worth understanding, because it moves what gets taxed. A transfer tax lives in the
+              the change that moves what gets taxed. A transfer tax lives in the
               token and charges every movement of it. A hook lives at the pool and charges the
               trade. So on this line, sending the token to a friend, to a cold wallet or to a
               multisig costs nothing beyond gas.
@@ -286,7 +286,7 @@ export default function DocsPage() {
               way to read it wrongly.
             </p>
             <p>
-              What is worth knowing is how it gets recorded. The hook checks the price at the
+              How it gets recorded: the hook checks the price at the
               end of every swap it handles, and the moment a swap carries the price across the
               milestone the flag is written in that same transaction. Not the next block, not
               when somebody notices. The same transaction as the trade that did it.
@@ -306,7 +306,7 @@ export default function DocsPage() {
               has bonded has bonded permanently, whatever the price does afterwards.
             </p>
             <p>
-              The one caveat worth stating. The check does nothing until the milestone has been
+              One caveat. The check does nothing until the milestone has been
               written into the hook, and that write happens inside the launch transaction
               itself, so on any token this Portal launched there is no window in which a trade
               could slip past unrecorded. That is a property of how the launch is ordered rather
@@ -380,7 +380,7 @@ export default function DocsPage() {
               </div>
             </dl>
             <p>
-              Argus takes 10 percent off the top before that split, and it is worth saying
+              Argus takes 10 percent off the top before that split, and it is said
               plainly because it is ten times what the older line took. It is fixed in the
               contract at deployment with no function to change it, so it is the same 10 percent
               on every token this Portal launches, and it cannot be raised on a token later.
@@ -414,7 +414,7 @@ export default function DocsPage() {
                 false precision on a shape this paragraph already conveys. If a
                 later round measures them against a live launch, quote those. */}
             <p>
-              One thing worth knowing about that step. It sells at whatever the price is in the
+              One thing about that step. It sells at whatever the price is in the
               block it lands in, so a large sell arriving just before it makes it yield less,
               roughly in proportion to how far that sell pushed the price down. There is a floor
               under the fill, but the floor is measured against the price at that moment, so it
@@ -441,7 +441,7 @@ export default function DocsPage() {
               it there can let several payouts run at the price he chose, and he pays to move it
               once rather than once per payout. Nothing in the contract caps what that adds up
               to, and we would rather say so than imply a limit that is not there. What it costs
-              him is the part worth knowing: he funds the displacement for every block it
+              him is the part that matters: he funds the displacement for every block it
               stands, he pays trading fees both times, and anyone can trade against him the
               whole while.
             </p>
@@ -511,7 +511,7 @@ export default function DocsPage() {
               no wallet can be frozen or singled out. There is no mint function, so the supply
               you see is the supply. Your token is not upgradeable and nothing stands behind it
               waiting to swap the rules out: the tax rates, the hook, the splitter and the fee
-              locker it launched with are the ones it keeps for as long as it exists.
+              locker it launched with are the ones it keeps.
             </p>
             <p>
               The Portal that launches new tokens does have an admin, and it is worth being
@@ -543,11 +543,6 @@ export default function DocsPage() {
               code. That is the trade being made here, and it is made only for launches that
               have not happened yet.
             </Older>
-            <p>
-              This is unaudited software holding real money. It has been reviewed hard,
-              including adversarially, and it is still unaudited. Nothing on this page is a
-              claim that any token launched here is worth anything.
-            </p>
           </Section>
 
           {/* THE FILE IS THE POINT OF THIS SECTION, not the prose. A terminal or
@@ -668,7 +663,7 @@ export default function DocsPage() {
               </div>
             </dl>
             <p>
-              The one worth repeating here. Ask the Portal{" "}
+              One more time, because it is the trap that fails silently. Ask the Portal{" "}
               <code className="text-gold">LAUNCH_STRUCT_WORDS()</code> before you decode a
               launch record. The current line returns ten words, the older hooked Portal returns
               nine, and the two oldest return ten of different types in a different order. A
