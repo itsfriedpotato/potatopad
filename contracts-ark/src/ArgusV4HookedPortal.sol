@@ -1409,28 +1409,51 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
         if (block.timestamp < eta) revert TimelockNotElapsed(eta);
         delete pointerEta[op];
 
-        // 🔴 NOT RE-VALIDATED HERE, AND THE FIRST DRAFT OF THIS FUNCTION WAS.
-        // Re-running {_assertCandidate} looks like defence in depth and is a
-        // guard nothing can reach, which is worse than no guard: its mutant
-        // survives and the coverage it appears to add is imaginary. Each of the
-        // three conditions, and why none can become true between queue and
-        // execute:
+        // 🔴 RE-VALIDATED HERE, AND THE ARGUMENT FOR NOT DOING SO WAS REFUTED
+        // BY MEASUREMENT. An earlier draft removed this call and argued the
+        // guard was unreachable. Audit finding A-1 built the reachable path and
+        // it passes: `test_POC1_codelessLockerImplInstalledThroughAValidQueue`.
         //
-        //   ZERO / NO CODE - `value` is fixed in the op key, and code cannot
-        //   leave an account. Post-Cancun `SELFDESTRUCT` deletes code only in
-        //   the transaction that created the account, and no candidate here is
-        //   created in the transaction that executes it.
+        // THE SENTENCE THAT WAS WRONG NAMED THE WRONG TRANSACTION. It read
+        // "SELFDESTRUCT deletes code only in the transaction that created the
+        // account, and no candidate here is created in the transaction that
+        // EXECUTES it". True and irrelevant. EIP-6780 requires create and
+        // destroy to share a transaction; it says nothing about the execute
+        // transaction. So: create the candidate, queue it, and destroy it all
+        // inside the QUEUEING transaction. `queuePointer` sees code and passes.
+        // The account is deleted when that transaction ends. Twelve hours later
+        // `executePointer` installs an address with `code.length == 0`, because
+        // it had stopped looking.
         //
-        //   POINTER UNCHANGED - this is the one that looks reachable and is not.
-        //   `pointerEta` is keyed by `keccak256(kind, value)`, so two queued
-        //   operations on the same pointer NECESSARILY name different values,
-        //   and executing one therefore cannot make the other's value current.
-        //   The only writer of the three pointers is {_writePointer}, reached
-        //   only from here, only through a queue entry.
+        // With the real 2-of-3 that is one `execTransaction` with
+        // `operation = DELEGATECALL` into a deploy helper: the helper runs in
+        // the Safe's context, so the CREATE is the Safe's and the call to
+        // `queuePointer` carries `msg.sender == Safe`. Ordinary MultiSend. Three
+        // separate Safe transactions would NOT work, because EIP-6780 needs one.
         //
-        // WHAT DOES PROTECT THE ORDER is the `delete` above: the entry is
+        // THE HARM IF IT LANDS IS F-5 EXACTLY, this repository's own measured
+        // result: a Portal with a codeless `lockerImpl` launches GREEN with the
+        // entire locked supply permanently unreachable, because an EIP-1167
+        // clone of a codeless implementation initialises successfully and
+        // `extcodesize` on the clone cannot see it.
+        //
+        // Admin-only, so a footgun rather than an exploit. It is guarded anyway:
+        // the cost is tens of runtime bytes against 3,977 of margin, and the
+        // thing it prevents is unrecoverable.
+        //
+        // 🔴 ONE LEG OF THE OLD ARGUMENT DID HOLD, and it is kept because it
+        // explains why this is cheap rather than redundant. `PointerUnchanged`
+        // genuinely cannot become true between queue and execute: `pointerEta`
+        // is keyed by `keccak256(kind, value)`, `_writePointer` is the only
+        // writer of the three pointers and is reached only from here, through a
+        // queue entry it deletes first. The build was right about the condition
+        // it thought was hard and wrong about the one it treated as obvious.
+        //
+        // WHAT ALSO PROTECTS THE ORDER is the `delete` above: the entry is
         // consumed before anything is written, so a change is one-shot and a
         // second call gets {NotQueued}.
+        _assertCandidate(kind, value);
+
         address previous = _writePointer(kind, value);
         emit PointerChanged(kind, previous, value);
     }
@@ -1945,6 +1968,26 @@ contract ArgusV4HookedPortal is ReentrancyGuard {
             hook := create2(0, add(initCode, 0x20), mload(initCode), create2Salt)
         }
         if (hook == address(0)) revert HookDeployFailed();
+
+        // 🔴 THE HOOK MUST HAVE A PROGRAM IN IT, AND THIS IS THE ONLY PLACE THAT
+        // CAN TELL. Audit finding B-3: the blob refusal at {queueHookCode}
+        // bounds a LENGTH, and a length can never validate a program.
+        // `queueHookCode(hex"00")` was accepted, because the store's runtime is
+        // then `0x00 0x00`, length 2, which clears the floor. What that installs
+        // is a single STOP, so every future launch CREATE2s one STOP byte
+        // followed by the nine encoded arguments.
+        //
+        // A CREATE2 whose init code begins with STOP SUCCEEDS. It returns a
+        // non-zero address with an empty runtime, so the address check above
+        // passes and the mask check below passes, because the address is real
+        // and was mined. The launch then dies three contracts later, when v4's
+        // `Hooks` library fails to decode a selector from an account with no
+        // code, with a revert that names none of this.
+        //
+        // So the refusal belongs here rather than at the queue: no floor on the
+        // blob catches every malformed program, and this catches all of them at
+        // once, including whatever the next one is.
+        if (hook.code.length == 0) revert HookDeployFailed();
 
         uint160 mask = uint160(hook) & ArgusV4HookFlags.ALL_MASK;
         if (mask != ArgusV4HookFlags.REQUIRED) revert HookSaltInvalid(hook, mask);
