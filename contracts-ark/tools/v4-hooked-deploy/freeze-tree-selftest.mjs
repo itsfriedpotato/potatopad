@@ -126,6 +126,34 @@ try {
   const setEnv = (text) => fs.writeFileSync(envPath, text);
   const restoreEnv = () => setEnv(cleanEnv);
 
+  // ------------------------------------------------------------ PRECONDITION -
+  // 🔴 THE ONE STATE THAT MAKES THIS FILE LIE, AND IT IS NOT RARE. Every case
+  // below needs a clone where only the thing under test is broken. The clone
+  // carries the COMMITTED sources and an `out/` copied from the source
+  // checkout, so if somebody ran `forge build` there against uncommitted edits,
+  // G5 fires on every case and 12 of them report the wrong gate. That is not a
+  // flake and it is not this file's business to work around: it is the exact
+  // condition the tool exists to refuse, happening in the checkout the test is
+  // reading. It gets ONE clear message and exit 2, because it is a fact about
+  // the environment rather than a verdict about the tool.
+  //
+  // Seen for real on arc-chain: a second worker ran a build against a dirty
+  // tree four minutes into this file's first green run, and out/ went from
+  // matching HEAD to matching a working tree with one source in no commit.
+  {
+    const probe = freeze();
+    if (probe.gate === "G5") {
+      say("");
+      say("PRECONDITION FAILED. The source checkout's out/ was not built from its HEAD commit,");
+      say("so a clone of HEAD cannot be a clean baseline. This is the tool working, not failing.");
+      say("");
+      say(probe.stderr.trim());
+      say("");
+      say("Commit or stash the source edits, run 'forge build', then re-run this file.");
+      process.exit(2);
+    }
+  }
+
   say("");
   say("CASE                                           expected   actual");
 

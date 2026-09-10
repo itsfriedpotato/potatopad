@@ -970,6 +970,196 @@ gitignored and is not in the repository or in a clean clone, so the extcodehash
 abbreviations it is supposed to expand cannot be expanded from here. The full
 values are readable from the chain instead: `cast code <addr> | cast keccak`.
 
+## THE FREEZE, AND THE PROGRAM THAT NOW REFUSES WITHOUT ONE
+
+The section above ends by saying the remedy is one procedural step and that it
+has been taken zero times out of four. That advice has been in this file, in
+those words, since Portal #2. It is now
+`tools/v4-hooked-deploy/freeze-tree.mjs`, because prose has lost this argument
+four times and an exit code has not yet had a turn.
+
+```
+node tools/v4-hooked-deploy/freeze-tree.mjs --out ../freeze-portal5.json   # exit 1 stops here
+forge build
+forge script script/DeployArgusV4Hooked.s.sol ... --broadcast --slow
+node tools/v4-hooked-deploy/freeze-tree.mjs --format md                    # paste beside the addresses
+```
+
+🔴 **THE ORDER IS THE WHOLE POINT AND IT IS THE HALF THAT KEEPS GETTING LOST.**
+Portal #4's problem was never that nobody wrote a SHA down afterwards; it was
+that the tree which broadcast had never been committed, so by the time anyone
+looked there was no SHA to write. Freezing AFTER the broadcast records whatever
+the worktree happens to hold, which is the same mistake with an extra step. Run
+it first, and let it refuse.
+
+### The ten gates, every one an exit 1, and no flag turns one off
+
+| gate | refuses when |
+|---|---|
+| G1 | `contracts-ark/` is dirty. Each path is labelled MOVES BYTECODE or record only, and both refuse |
+| G2 | the SHA does not resolve to the tree on disk |
+| G3 | the SHA is not on the remote |
+| G4 | a shipping artifact is missing from `out/` |
+| G5 | `out/` was not built from the files on disk |
+| G6 | the artifacts disagree with each other, or with `foundry.toml` |
+| G7 | one of the three permanent immutables is unset |
+| G8 | an immutable has the wrong shape |
+| G9 | a shell export disagrees with `.env` |
+| G10 | a bps disagrees with the script constant it is double-entered against |
+
+Dirt OUTSIDE `contracts-ark/` is RECORDED AND ALLOWED, not refused. `arc-chain`
+carries `ark-web/` too and both are committed to it, so refusing on frontend
+dirt would make the tool unrunnable in exactly the case it was written for.
+
+### Which SHA it records, and why that is not `HEAD`
+
+`HEAD` moved three times during one 15 minute audit of this file, all three of
+them `ark-web/` work that cannot change a byte of any artifact here. A SHA read
+off the tip at broadcast time names a commit chosen by whoever pushed last. The
+tool takes **the last commit that touched `contracts-ark/`**, then PROVES that
+commit resolves to the same tree object as `HEAD` does. The proof is not
+decoration: `git log -- <path>` applies history simplification and can omit a
+merge that changed the path, so without the tree comparison the narrowing could
+silently skip a real change.
+
+Three fields go into the record, and the second is the load-bearing one:
+
+```
+freeze_sha       the last commit touching contracts-ark/
+contracts_tree   git rev-parse HEAD:contracts-ark, invariant to frontend commits
+head             context only
+```
+
+### 🔴 What a commit SHA cannot capture here, which is most of the compilation unit
+
+`contracts-ark/lib/` is GITIGNORED. forge-std and OpenZeppelin are installed
+with `--no-git` as plain directories, so **of the 35 source files behind the
+nine artifacts this line ships, 19 are in no commit at all.** `remappings.txt`
+is gitignored too. A freeze that recorded only a SHA would be pinning about half
+of what solc read.
+
+What closes it is solc's own metadata: it records a keccak256 per source,
+`lib/` included, and that set of digests is precisely what the CBOR trailer
+summarises. So the record carries a **manifest keccak** over the sorted
+`path keccak` list, and G5 re-hashes all 35 files off disk and refuses on any
+miss. Matching that one field is what makes a rebuild byte-identical rather than
+merely functionally identical, which is the exact gap the four deployed Portals
+fell through.
+
+⚠️ **19 of those files are CRLF on a Windows checkout and solc recorded the LF
+form.** `forge install` clones, and a clone on Windows writes CRLF. Hashing raw
+bytes reports 15 of 34 matching and looks exactly like a stale `out/`. The tool
+tries raw FIRST and falls back to LF only on a miss, so a file that genuinely
+contains a bare CR is never quietly rewritten into a match; neither form
+matching is a refusal.
+
+### Nine artifacts, not the six the script prints
+
+*A LINE IS EIGHT CONTRACTS* above counts what a deploy RUN puts on chain. The
+freeze counts what the TREE determines, which is nine: those eight plus
+`ArgusV4TaxHook`, whose creation code the Portal carries and CREATE2s once per
+launch. The hook is never deployed by the script and is the single most
+consequential hash on the line, because it is the one number that says which
+hook every token from this Portal will ever get.
+
+`ArgusV4Liquidity` is deliberately absent from the nine. It compiles to 85 bytes
+of runtime, has no external function, is inlined, and no artifact on this line
+carries a link reference to it, so it has no deployed bytecode to freeze. Its
+SOURCE is frozen anyway, by the manifest, because it sits in the compilation
+unit of the contracts that inline it.
+
+Creation-code hashes are of the **unlinked** object, placeholders and all,
+because that is the form the tree determines: passing `--libraries` for ONE
+library moves the CREATE2 address of BOTH and of the hook, with no change in
+byte length. The link references sit beside the hash so the linked form stays
+derivable. Runtime hashes carry their `immutableReferences` offsets, because
+forge zeroes immutables in an artifact and the chain does not, so a runtime hash
+from `out/` will NEVER equal an `extcodehash` for a contract with immutables
+until both sides are masked.
+
+### 🔴 The three immutables, and how a value that may be recorded is told from one that may not
+
+They live in `.env`, which is gitignored, so no SHA captures them and the freeze
+has to copy them out. The rule is an **allowlist**, and it is an allowlist
+because a denylist cannot be right: a list of secret-looking names is a guess
+about names nobody has written yet.
+
+**No value is read unless its name is one of exactly three literals, AND the
+value has the shape that name requires.** Both, or nothing.
+
+| variable | shape required | second source |
+|---|---|---|
+| `ARGUS_V4_HOOKED_TREASURY` | `^0x[0-9a-fA-F]{40}$`, non-zero | **NONE** |
+| `ARGUS_V4_HOOKED_TREASURY_BPS` | integer 0 to 3000 | script constant `INTENDED_TREASURY_BPS` |
+| `ARGUS_V4_HOOKED_DEV_BUY_MAX_BPS` | integer 1 to 10000 | script constant `INTENDED_DEV_BUY_MAX_BPS` |
+
+Every other name in `.env` reaches the output **by name only**, so drift stays
+visible and a value cannot leak. `ARC_RPC_URL` is on that list and is never read
+even though it looks harmless: `.env.example` documents an Infura alternate
+carrying an API key in its path, and the endpoint cannot move a byte of bytecode
+or an immutable, so reading it would be risk with no product.
+
+A shape failure is a **refusal, not a redaction**, and the offending value is
+not echoed into the message. A 66 character `0x`-hex in the treasury slot is a
+private key somebody pasted into the wrong variable, and the correct response to
+finding one is to stop.
+
+🔴 **The treasury ADDRESS is the only permanent constructor argument on this
+line with no second source anywhere.** The two bps are double-entered against
+reviewed constants in a committed source file, and `_preflight` refuses a
+mismatch by name. The address is reviewed by nothing but the operator's eyes, it
+has no setter, and it is the one that receives the money.
+
+### What was measured, on this branch, today
+
+**VERIFIED.** `tools/v4-hooked-deploy/freeze-tree-selftest.mjs` clones the repo
+into a temp directory, breaks it one way at a time and reads the gate name back:
+**39 of 39 cases behaved** at commit `ba2e8ec`. It never writes to the checkout
+it clones from, and `lib/`, `out/` and `.env` are copied rather than linked,
+because a link into a live checkout is a directory that `rm -rf` deletes
+through. The clone's `origin` is the repository on disk, so G3 runs a real
+`ls-remote` with no network and the pass case is a genuine pass rather than a
+skipped gate.
+
+**VERIFIED, and it is a true positive rather than a demonstration.** Four
+minutes after that green run, a second worker on this branch ran `forge build`
+against a dirty tree. Re-measured immediately, 2026-09-09:
+
+```
+sources in the nine artifacts        35
+matching the WORKING TREE            35 of 35
+matching HEAD (ba2e8ec)              32 of 35
+  src/ArgusV4Portal.sol              differs
+  src/libraries/ArgusV4DevBuy.sol    differs
+  src/types/ArgusV4Types.sol         IN NO COMMIT AT ALL
+```
+
+**That is Portal #4's failure, reproduced live, inside four minutes.** A
+broadcast from that checkout would have compiled a file that exists in no
+commit, the metadata digest would point at source nobody could recover, and
+Portal #5 would have been the fifth irreproducible Portal for the same reason as
+the first four. G5 caught it, and the selftest now aborts on that state with one
+message instead of twelve confusing failures.
+
+**VERIFIED.** Run against this working tree the tool exits 1 on G1 and names all
+seven dirty paths, four of them in the compilation unit.
+
+### What this does NOT do, stated plainly
+
+- It has **never been run for a real deploy**, because there has not been one.
+  Nothing here is evidence about Portal #5; it is evidence about the instrument.
+- It cannot make a deploy reproducible. It can only make an irreproducible one
+  refuse to start. Building and broadcasting from the frozen tree, in that
+  order, is still a human step and still the step that has failed four times.
+- **G3 refuses on this branch right now, correctly.** `arc-chain` is **14
+  commits ahead of `origin/arc-chain`**, so the SHA the tool would record today,
+  `ba2e8ec`, is **not on the remote** and resolves to nothing for anyone else.
+  `3f2571a` is on `origin/arc-chain` and is the last contracts SHA that is.
+  **Push before freezing, or the record is private.**
+- It says nothing about any address. Every hash in the record comes from
+  artifacts; addresses exist only after a broadcast and belong beside those
+  hashes in this file.
+
 ## Still outstanding
 
 0. 🔴 **None of the four deployed Portals is byte-for-byte reproducible from a
@@ -982,6 +1172,16 @@ values are readable from the chain instead: `cast code <addr> | cast keccak`.
    remedy is one procedural step at deploy time: commit, build from the committed
    tree, broadcast, and write the commit SHA into the provenance block beside the
    hash. Nothing in the code has to change.
+
+   ⚠️ **STILL OPEN, BUT THE REMEDY IS NO LONGER ADVICE.**
+   `tools/v4-hooked-deploy/freeze-tree.mjs` refuses the deploy that would repeat
+   this, on ten gates, and **THE FREEZE** above records what it does and what it
+   does not. Two things keep this item open rather than closed. It has never run
+   for a real deploy, so it is an instrument with a green selftest and no
+   fieldwork. And its own G3 refuses on `arc-chain` today, because the branch is
+   14 commits ahead of `origin/arc-chain` and a SHA that is only local is a SHA a
+   reviewer resolves to nothing. **Push, then freeze, then build, then
+   broadcast.**
 
 1. **The treasury holds a balance and is confirmed reachable.**
    `0x934DEA9Ab179De155db10519aA89a8C418C50705` is an EOA (code `0x`, re-read
