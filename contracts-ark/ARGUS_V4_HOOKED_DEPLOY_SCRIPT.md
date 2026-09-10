@@ -187,24 +187,40 @@ again read back off the deployed Portal - four `require`s over two values, so a
 swap fails by a message saying which one moved. `test_C9c` builds the transposed
 Portal, asserts that it constructs, and then watches the script refuse it.
 
-### 🔴 `INTENDED_DEV_BUY_MAX_BPS` is 2000 and nobody has reviewed that number
+### `INTENDED_DEV_BUY_MAX_BPS` is 10000, and that is now a decision rather than a default
 
-`INTENDED_TREASURY_BPS` is 1000 because the client stated 10% as the floor.
-There is no equivalent statement for the dev-buy ceiling on this line. The 2000
-in the script is carried across from `DEPLOY_V4.md` §3's worked `.env` for the
-**hookless** line, and a value taken from a sibling product is not a decision
-anyone made about this one.
+**REVIEWED AND CONFIRMED BY THE OWNER, 2026-09-10, for Portal #5.** This section
+asked for exactly one thing - that a human look at this number before it became
+permanent - and that has now happened. It is recorded here rather than in a chat
+log because the value has no setter and nobody can ask again later.
 
-It is set rather than left absent because both alternatives are worse: a script
-with no intended value cannot refuse a mistyped one, and a script defaulting to
-`10000` would ship the least conservative setting - a creator taking their entire
-supply before the pool is visible to anyone - as the thing that happens when
-nobody chooses.
+**What was decided: 10000, which is NO CAP.** Not "a ceiling of 10000 basis
+points". The guard is `tokensOut > (supply * devBuyMaxBps) / BPS`, so at 10000 it
+reads `tokensOut > supply`, which no swap can satisfy. The branch is unreachable
+rather than loose, and a creator may take their entire supply inside the launch
+transaction, before the pool is visible to anyone.
 
-**Before the first broadcast, confirm 2000 or change it, in a commit somebody
-reads, and re-run the rehearsal.** An operator who means something else cannot
-proceed by editing `.env`; the preflight refuses any value that disagrees with
-the constant. That refusal is the review being asked for.
+**What still bounds it**, because "no cap" overstates the practical position:
+`DEV_BUY_MAX_TICK_MOVE` allows 4.00x of price travel and then stops the swap and
+refunds the remainder rather than reverting the launch. That is the better
+behaved of the two instruments and it is the one actually doing the limiting on
+this line.
+
+**The history, kept because it explains the number's shape.** The script shipped
+with 2000, carried across from `DEPLOY_V4.md` §3's worked `.env` for the
+**hookless** line, and this section used to say - correctly - that a value taken
+from a sibling product is not a decision anyone made about this one. It was later
+changed to 10000 in the source while this page still said 2000, so for a period
+the script and its own runbook disagreed and the disagreement was invisible: the
+preflight compares the script's constant against `.env`, and both were 10000.
+`AUDIT_SALVAGE_2026-09-09.md` records that gap.
+
+**It is still set rather than left absent**, for the original reason: a script
+with no intended value cannot refuse a mistyped one. Changing it means changing
+the constant AND `.env` together, in a commit somebody reads - the preflight
+refuses any value that disagrees with the constant, and that refusal is the
+review being asked for. Zero remains rejected by the constructor and again by the
+preflight, because it reads as a bound and behaves as a feature switch.
 
 ### The token implementation's four immutables
 

@@ -246,9 +246,13 @@ Two differences worth knowing before you read that runbook:
   `lockerTreasuryBps` and does not read back `devBuyMaxBps` at all, which is why
   §6 item 6 asks you to do it by hand.
 - `ARGUS_V4_HOOKED_DEV_BUY_MAX_BPS`'s reviewed constant in that script is
-  `2000`, carried across from §3's worked example on this page. **Nobody has
-  chosen that number for the hooked line.** Confirm or change it, in a commit
-  somebody reads, before the first broadcast.
+  **`10000`, which is NO CAP AT ALL** - the guard becomes `tokensOut > supply`
+  and is unreachable. It was `2000`, carried across from §3's worked example on
+  this page, and this bullet used to say nobody had chosen it. **The owner
+  confirmed 10000 for Portal #5 on 2026-09-10.** What still bounds a dev buy is
+  `DEV_BUY_MAX_TICK_MOVE`, 4.00x of price travel, which stops the swap and
+  refunds the rest rather than reverting the launch. See
+  `ARGUS_V4_HOOKED_DEPLOY_SCRIPT.md` §2.
 
 ### 2.1.2 🔴 The hooked line has an eleventh and a twelfth permanent value, and both arrive through `--libraries`
 
