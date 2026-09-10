@@ -1,6 +1,7 @@
 import Link from "next/link";
 import {BoardControls, type BoardRow} from "@/components/BoardControls";
 import {TradeTape} from "@/components/TradeTape";
+import {FeaturedStrip, pickFeatured} from "@/components/FeaturedStrip";
 import {boardFigures, type TokenFigures} from "@/lib/board/figures";
 import {EyeProgress} from "@/components/EyeProgress";
 import {Spark} from "@/components/Spark";
@@ -625,13 +626,49 @@ function TokenCard({
               `preserveAspectRatio="none"` was already on the component, and
               `vectorEffect="non-scaling-stroke"` keeps the stroke at 1.25px
               however far it stretches. */}
-          {figures?.spark24h && figures.change24hPct != null ? (
-            <Spark
-              points={figures.spark24h}
-              up={figures.change24hPct >= 0}
-              className="mt-2 h-4 w-full"
-            />
-          ) : null}
+          {/* 🔴 THE BOX IS ALWAYS THERE; ONLY THE LINE INSIDE IT IS
+              CONDITIONAL, which is the fix the age row below already carries and
+              it is here for the same reason. The spark was rendered or not
+              rendered at all, so a token with no 24h series lost the 8px margin
+              and the 16px box it occupies - 24px of height every card beside it
+              still spends - and the row stopped lining up. $CFA is the live
+              case: it prints a dash for 24h, a volume and a traders count, and
+              then ends 24px early, so it does not read as a token nobody traded
+              today, it reads as a broken card.
+
+              THE HEIGHT HAS TO LIVE HERE AND NOT IN THE COMPONENT. Spark returns
+              null under two points on purpose - its own "NULL RATHER THAN A FLAT
+              LINE" note - so rendering <Spark> unconditionally still emits
+              nothing. Making the component hold its own box instead would change
+              the other caller: TokenListRow puts it inline beside the percentage
+              in a table cell, where a 64x16 hole where a line should be is
+              wrong. One renderer, two callers, and only one of them wants the
+              space reserved.
+
+              THE WRAPPER ALSO COVERS A PATH THE CONDITION NEVER DID.
+              `figures.spark24h` is a truthiness test and `[]` is truthy, so an
+              empty or one-point series passed it and Spark then returned null
+              anyway - a third way to lose the 24px that no tightening of this
+              condition catches. A box that owns the height covers all of them.
+
+              `h-4` rather than the age row's `&nbsp;`, and the difference is
+              real: an empty <p> at auto height collapses to zero, while a block
+              with an explicit height does not self-collapse and needs no filler
+              character. 16px is what the line already drew at, because `h-4`
+              overrides the svg's intrinsic height of 20. Nothing paints into the
+              box - no border, no background - so an empty one is invisible in
+              both themes rather than a hole. NO WIDTH CHANGES: the wrapper is a
+              plain block at the card's own width, which is what `w-full` on the
+              svg already resolved to, and the money row above is untouched. */}
+          <div className="mt-2 h-4">
+            {figures?.spark24h && figures.change24hPct != null ? (
+              <Spark
+                points={figures.spark24h}
+                up={figures.change24hPct >= 0}
+                className="h-full w-full"
+              />
+            ) : null}
+          </div>
 
           {/* THE AGE, in the corner it was asked for. It rode on the Tax row
               until the tax moved up beside the ticker; on its own line it is
@@ -1041,17 +1078,32 @@ export default async function BoardPage() {
         </div>
       ) : (
         <>
-          {/* 🔴 THE FEATURED STRIP IS GONE, and it was the single biggest thing
-              between a visitor and the product. Measured before removal: 283px
-              on desktop and 453px on a 386px phone, where it was more than
-              twice the height of the hero. Every pixel of it repeated the four
-              tokens the board printed immediately underneath, because it sorted
-              by market cap and so did the board's own default view of the same
-              rows. A band that restates the next band is not a summary.
+          {/* 🔴 THE FEATURED STRIP IS BACK, ON TERMS THAT ANSWER WHY IT LEFT.
+              It was removed at 283px on desktop and 453px on a 386px phone,
+              where it was more than twice the height of the hero, and every
+              pixel of it repeated the four tokens the board printed immediately
+              underneath - because it sorted by market cap and so did the
+              board's own view of the same rows. A band that restates the next
+              band is not a summary.
 
-              The tape takes the slot instead, and earns it by saying something
-              the board cannot: what is happening right now, rather than what is
-              biggest. */}
+              🔴 AND IT DUPLICATED THE CROWN, NOT ONLY THE BOARD. King of the
+              Hill is largest-by-market-cap, which was the strip's own rule, so
+              the strip's first card was the crown's token by construction.
+
+              It now selects the NEWEST launches, which is the one rule disjoint
+              from all three modules around it: the crown is largest-by-cap, the
+              tape is most-recent-trade, and the board opens on last trade -
+              where `lastTradeBlock` is null for a token nobody has bought in
+              the lookback and null sorts to the END. So a launch twenty minutes
+              old that nobody has touched is the board's last row and this
+              strip's first card. Anti-correlated, not merely different.
+
+              Re-measured after the rewrite: 136px at 1440 and 160px at 375,
+              against 283 and 453. See components/FeaturedStrip.tsx.
+
+              The tape keeps its slot directly below, and earns it by saying
+              something neither can: what is happening right now. */}
+          <FeaturedStrip tokens={pickFeatured(entries)} total={entries.length} />
           <TradeTape entries={entries} trades={buys} />
           {/* Both before the board's markup, so the attribute is set and the
               rules are in force before the browser has anything to paint. */}
