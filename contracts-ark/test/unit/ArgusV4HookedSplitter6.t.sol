@@ -10,6 +10,7 @@ import {ArgusV4HookedSplitter, SplitterConfig} from "../../src/ArgusV4HookedSpli
 import {ArgusV4HookedSplitter6} from "../../src/ArgusV4HookedSplitter6.sol";
 import {ArgusUnits} from "../../src/libraries/ArgusUnits.sol";
 import {TickMath} from "../../src/libraries/TickMath.sol";
+import {ArgusErrors} from "../../src/types/ArgusTypes.sol";
 
 // Imported, not copied, for `ArgusV4HookedSplitterClaimFor.t.sol`'s reason: two
 // copies of a fixture can drift, and then two files measure two different
@@ -729,6 +730,24 @@ contract HookedSplitter6Test is Test {
         assertEq(uint256(s.burnBps()), 3000, "burnBps");
         assertEq(uint256(s.dividendBps()), 2000, "dividendBps");
         assertEq(uint256(s.liquidityBps()), 1000, "liquidityBps");
+    }
+
+    /// @notice The implementation Portal #6's `splitterImpl` will point at is
+    ///         locked, and a clone initializes exactly once.
+    /// @dev The constructor came across from #5 unchanged; this is the one
+    ///      property of the deployed artifact itself that no other case reads.
+    ///      CONTROL: the same call shape initializes a fresh clone, so the
+    ///      revert on the implementation is the lock and not the call.
+    function test_A3_theImplementationIsLockedAndACloneInitializesOnce() public {
+        MockQuote q = new MockQuote(6);
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
+        ArgusV4HookedSplitter(payable(address(impl6))).initialize(_cfg(address(q), TREASURY, CREATOR));
+
+        ArgusV4HookedSplitter6 s = _mk6(address(q), TREASURY, CREATOR);
+        assertEq(s.quoteAsset(), address(q), "CONTROL DEAD: the same call did not initialize a clone");
+        vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
+        ArgusV4HookedSplitter(payable(address(s))).initialize(_cfg(address(q), STRANGER, STRANGER));
+        assertEq(s.treasury(), TREASURY, "a second initialize rewrote the treasury");
     }
 
     /*//////////////////////////////////////////////////////////////
