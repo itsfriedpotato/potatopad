@@ -365,7 +365,11 @@ function checkRemote(g) {
   const notHeld = [];
   for (const h of heads) {
     try {
-      git(["cat-file", "-e", `${h.sha}^{commit}`]);
+      // stderr swallowed on purpose: `cat-file -e` on an object this clone has
+      // never fetched prints "fatal: Not a valid object name", which is the
+      // ANSWER here rather than a fault, and letting it through puts a fatal in
+      // front of a refusal message that is about something else.
+      git(["cat-file", "-e", `${h.sha}^{commit}`], REPO_ROOT, {stdio: ["ignore", "ignore", "ignore"]});
       held.push(h);
     } catch {
       notHeld.push(h);

@@ -47,6 +47,34 @@ const CLONE_CONTRACTS = path.join(CLONE, PREFIX);
 const results = [];
 const say = (s) => process.stdout.write(s + "\n");
 
+/**
+ * 🔴 `process.exit` DOES NOT RUN A `finally`, AND THIS FILE MAKES A 15MB
+ * DIRECTORY. Every exit here used to skip the cleanup block below it, so a green
+ * run leaked its clone into the temp directory exactly like a red one. Found by
+ * counting the leftovers rather than by reading the code: four runs, four
+ * workspaces, including the ones that had reported success and said nothing.
+ * `cleanup` is idempotent so the `finally` and an explicit `bail` can both call
+ * it, and `bail` is the only way out of this file.
+ */
+let cleaned = false;
+function cleanup() {
+  if (cleaned) return;
+  cleaned = true;
+  if (KEEP) {
+    say(`kept ${WORK}`);
+    return;
+  }
+  try {
+    fs.rmSync(WORK, {recursive: true, force: true, maxRetries: 3});
+  } catch {
+    say(`could not remove ${WORK}`);
+  }
+}
+function bail(code) {
+  cleanup();
+  process.exit(code);
+}
+
 function sh(cmd, args, cwd) {
   const r = spawnSync(cmd, args, {cwd, encoding: "utf8", env: {...process.env, GIT_TERMINAL_PROMPT: "0"}});
   if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed in ${cwd}:\n${r.stderr || r.stdout}`);
@@ -150,7 +178,7 @@ try {
       say(probe.stderr.trim());
       say("");
       say("Commit or stash the source edits, run 'forge build', then re-run this file.");
-      process.exit(2);
+      bail(2);
     }
   }
 
@@ -342,20 +370,12 @@ try {
   say(`${results.length - failed.length}/${results.length} cases behaved.`);
   if (failed.length) {
     for (const f of failed) say(`  FAILED ${f.name}: wanted ${f.want}, got ${f.got}`);
-    process.exit(1);
+    bail(1);
   }
-  process.exit(0);
+  bail(0);
 } catch (e) {
   say(`selftest broke: ${e.stack || e}`);
-  process.exit(2);
+  bail(2);
 } finally {
-  if (!KEEP) {
-    try {
-      fs.rmSync(WORK, {recursive: true, force: true, maxRetries: 3});
-    } catch {
-      say(`could not remove ${WORK}`);
-    }
-  } else {
-    say(`kept ${WORK}`);
-  }
+  cleanup();
 }
