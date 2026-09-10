@@ -38,6 +38,38 @@ case "${SERVICE_ROLE:-web}" in
       }).listen(process.env.PORT || 3100, "0.0.0.0");
     ' &
 
+    # 🔴 THE KEEPER WRITES, SO IT ONLY RUNS WHERE WRITING IS INTENDED.
+    #
+    # This exists because of how staging gets made: `railway environment new
+    # --duplicate production` copies the services AND their variables, so a
+    # staging environment is born holding the production SUPABASE_SERVICE_ROLE_KEY
+    # and starts a second keeper against the live database within a minute. Two
+    # keepers is not the danger. The danger is that the staging one runs
+    # UNREVIEWED BRANCH CODE, and the keeper's whole job is deciding what a trade
+    # was: a decoder bug on a branch would rewrite production fills with wrong
+    # values, upserting cleanly over the right ones. That is the buy/sell
+    # inversion again, arriving through a deploy nobody thought was a deploy.
+    #
+    # Guarding on an opt-in variable would not help, because duplication copies
+    # variables too - the guard would be copied along with the key it guards.
+    # RAILWAY_ENVIRONMENT_NAME is injected by the platform per environment and
+    # cannot be inherited, so it is the one signal that survives being cloned.
+    #
+    # KEEPER_ALLOW_WRITES=1 is the escape hatch for running this image somewhere
+    # Railway did not name, and it has to be set deliberately by somebody who
+    # read this paragraph.
+    env_name="${RAILWAY_ENVIRONMENT_NAME:-local}"
+    if [ "$env_name" != "production" ] && [ "${KEEPER_ALLOW_WRITES:-}" != "1" ]; then
+      echo "[entrypoint] REFUSING TO INDEX from environment '${env_name}'."
+      echo "[entrypoint] The keeper writes to the shared database and this is not production."
+      echo "[entrypoint] Serving health only. Set KEEPER_ALLOW_WRITES=1 to override."
+      # Stay alive rather than exit: exiting under restartPolicyType ALWAYS is a
+      # crash loop, and a loop is how a deliberate refusal gets mistaken for a
+      # broken container.
+      while true; do sleep 3600; done
+    fi
+
+    echo "[entrypoint] indexing from '${env_name}', loop ${KEEPER_LOOP_SECONDS:-300}s"
     # `exec` so the keeper is PID 1: it receives SIGTERM directly on a redeploy
     # and gets to finish the window it is writing instead of being killed
     # through a shell that forwards nothing.

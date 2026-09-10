@@ -73,7 +73,16 @@ COPY --from=build /app/tsconfig.json ./tsconfig.json
 # Railway injects PORT. The fallback matches the dev server so a local
 # `docker run` with no PORT lands where the rest of the tooling expects.
 COPY --from=build /app/tools/container-entrypoint.sh /app/container-entrypoint.sh
-RUN chmod +x /app/container-entrypoint.sh
+# 🔴 STRIP CR AT BUILD TIME, BECAUSE .gitattributes IS NOT ENOUGH ON ITS OWN.
+# `*.sh text eol=lf` is in .gitattributes and the file STILL came back CRLF on a
+# Windows working tree - 82 of 82 lines - after being fixed once. A shebang of
+# "#!/bin/sh" makes the kernel hunt for an interpreter named "/bin/sh" and
+# the container dies with "no such file or directory", naming the SCRIPT rather
+# than the shebang, which sends the reader to the COPY above instead.
+#
+# The image is the last place that can be sure, so it makes sure. This costs one
+# sed and removes an entire class of "works on my machine" from the deploy.
+RUN sed -i 's/$//' /app/container-entrypoint.sh && chmod +x /app/container-entrypoint.sh
 
 EXPOSE 3100
 # The entrypoint reads SERVICE_ROLE and becomes either the website or the PnL
