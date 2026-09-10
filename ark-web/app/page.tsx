@@ -382,7 +382,19 @@ function TaxWithSplit({
   );
 }
 
-function TokenCard({token, age}: {token: BoardEntry; age: string | null}) {
+function TokenCard({
+  token,
+  age,
+  figures,
+}: {
+  token: BoardEntry;
+  age: string | null;
+  /// 24h change, volume, traders and the spark series, or null when the fills
+  /// index has nothing for this token yet. NULLABLE ON PURPOSE and every field
+  /// is rendered through its own null check: a launch younger than a day has a
+  /// market cap and no 24h move, and printing a 0% there would be a claim.
+  figures: TokenFigures | null;
+}) {
   const {address, name, symbol: ticker, graduated, logo} = token;
   const stage = launchStage(token);
   const bps = token.boardingBps ?? 0;
@@ -539,6 +551,87 @@ function TokenCard({token, age}: {token: BoardEntry; age: string | null}) {
               </div>
             </div>
           </div>
+
+          {/* 🔴 A SEPARATE ROW, NOT MORE COLUMNS IN THE MONEY ROW ABOVE, AND
+              THAT IS THE WHOLE REASON THIS IS SHAPED LIKE THIS. The money row
+              is a 50/50 split whose track is about (column - 53) / 2, and
+              BoardControls.tsx:390-470 measured it as safe to a 13-character
+              price and NOT to 14 - where the floors are the NARROW tiers, 640
+              going to -8.7 and 1-up at 320 to -0.7. Adding a third or fourth
+              figure beside the price re-creates exactly the production defect
+              that file records, where the two values painted as the single
+              string "$130.4K$0.0001303".
+
+              These three are safe where a price is not, because they are short
+              and BOUNDED: a percentage, a compact dollar figure and a count.
+              Three across a 1-up card at 320 gives each about 89px against the
+              ~52px "+42.24%" costs at 14px.
+
+              EVERY ONE IS NULL-CHECKED SEPARATELY. They come from the fills
+              index and a token can have volume with no 24h move, so a shared
+              guard would blank a figure that exists. An em dash says "not
+              known"; a zero would say "measured, and it was zero". */}
+          {figures ? (
+            <div className="mt-3 flex items-end gap-x-2">
+              <div className="min-w-0 grow">
+                <div className="text-[10px] text-muted">24h</div>
+                <div className="mt-1 truncate text-[13px] font-medium tabular-nums">
+                  {figures.change24hPct == null ? (
+                    <span className="text-hint">&#8212;</span>
+                  ) : (
+                    <span className={figures.change24hPct >= 0 ? "text-gain" : "text-loss"}>
+                      {figures.change24hPct >= 0 ? "+" : "-"}
+                      {Math.abs(figures.change24hPct).toFixed(2)}%
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="min-w-0 grow text-center">
+                <div className="text-[10px] text-muted">Volume</div>
+                <div className="mt-1 truncate text-[13px] font-medium tabular-nums text-bone">
+                  {figures.volume24hUsdc6 == null ? (
+                    <span className="text-hint">&#8212;</span>
+                  ) : (
+                    formatCompactUsd(BigInt(figures.volume24hUsdc6))
+                  )}
+                </div>
+              </div>
+              {/* "Traders", NEVER "holders". They are different numbers and only
+                  one of them is cheap: this is how many wallets have ever
+                  swapped this token, folded from the fills index for free. A
+                  holder count needs a Transfer walk plus a live balanceOf per
+                  candidate, which is one log walk per card. */}
+              <div className="min-w-0 grow text-right">
+                <div className="text-[10px] text-muted">Traders</div>
+                <div className="mt-1 truncate text-[13px] font-medium tabular-nums text-muted">
+                  {figures.traders == null ? (
+                    <span className="text-hint">&#8212;</span>
+                  ) : (
+                    figures.traders
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {/* FULL WIDTH, AND THAT IS A MEASUREMENT RATHER THAN A LOOK. The list
+              row puts the 64px spark inline beside the percentage, which does
+              not fit here: 64 + an 8px gap + the ~52px of "+42.24%" is 124px
+              against a track of about 121px at a 320px viewport. Stretched
+              across the card it has no width risk at all, and it reads better -
+              a full-width line is a shape, a 64px stub beside a number is
+              punctuation.
+
+              `preserveAspectRatio="none"` was already on the component, and
+              `vectorEffect="non-scaling-stroke"` keeps the stroke at 1.25px
+              however far it stretches. */}
+          {figures?.spark24h && figures.change24hPct != null ? (
+            <Spark
+              points={figures.spark24h}
+              up={figures.change24hPct >= 0}
+              className="mt-2 h-4 w-full"
+            />
+          ) : null}
 
           {/* THE AGE, in the corner it was asked for. It rode on the Tax row
               until the tax moved up beside the ticker; on its own line it is
@@ -970,7 +1063,12 @@ export default async function BoardPage() {
             cards={Object.fromEntries(
               entries.map((t) => [
                 t.address,
-                <TokenCard key={t.address} token={t} age={ageOf(t)} />,
+                <TokenCard
+                  key={t.address}
+                  token={t}
+                  age={ageOf(t)}
+                  figures={figures?.ok ? (figures.byToken[t.address.toLowerCase()] ?? null) : null}
+                />,
               ])
             )}
             listRows={Object.fromEntries(

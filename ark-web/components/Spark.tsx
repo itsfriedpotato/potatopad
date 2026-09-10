@@ -24,7 +24,21 @@
  * description would be noise. That also means this may NEVER be the only thing
  * on the row saying which way a token went, which is WCAG 1.4.1 at Level A.
  */
-export function Spark({points, up}: {points: number[] | null; up: boolean}) {
+export function Spark({
+  points,
+  up,
+  className,
+}: {
+  points: number[] | null;
+  up: boolean;
+  /// Overrides the intrinsic 64x20 box. `preserveAspectRatio="none"` is already
+  /// set, so a caller passing `w-full` stretches the line horizontally without
+  /// distorting the stroke - `vectorEffect="non-scaling-stroke"` keeps that at
+  /// 1.25px however far it is stretched. The board card uses this because the
+  /// card's own money row is measured to the pixel (see BoardControls.tsx:390)
+  /// and a fixed 64px sparkline beside a value does not fit at 320px.
+  className?: string;
+}) {
   if (!points || points.length < 2) return null;
   const W = 64;
   const H = 20;
@@ -45,7 +59,7 @@ export function Spark({points, up}: {points: number[] | null; up: boolean}) {
       height={H}
       preserveAspectRatio="none"
       aria-hidden="true"
-      className={`block ${up ? "text-gain" : "text-loss"}`}
+      className={`block ${up ? "text-gain" : "text-loss"} ${className ?? ""}`}
     >
       <path
         d={d}
