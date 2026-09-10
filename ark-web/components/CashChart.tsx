@@ -41,7 +41,7 @@ export function CashChart({view}: {view: CashChartView}) {
       <div className="mt-5 border-t border-line pt-4">
         <p className="text-[10px] uppercase tracking-[0.12em] text-hint">Cash history</p>
         <p className="mt-1.5 text-[12px] text-muted">
-          Not sampled yet. History starts once this wallet appears in the index.
+          No history yet. This chart fills in from the first day the wallet is seen.
         </p>
       </div>
     );

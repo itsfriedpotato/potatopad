@@ -489,10 +489,23 @@ export default async function ProfilePage({
               walked a token yet, its fills are demonstrably short for one, or a
               `balanceOf` was refused this render and fixes itself on the next. */}
           <p className="border-t border-line/60 px-5 py-3 text-[11px] text-muted sm:px-6">
+            {/* 🔴 NO "INDEX", NO "LEDGER", NO "KEEPER" IN ANYTHING A VISITOR
+                READS. The owner: "in profile that 'index' word is a lot there
+                makes it look cheap", and earlier "it mentions things like
+                indexers which doesn't look good on the website". Those words are
+                accurate and they describe OUR plumbing, which is not what a
+                reader is asking about. They want to know whether the number is
+                trustworthy and whether waiting will help.
+
+                The distinction the copy still has to keep: "we have not worked
+                this out yet" is a DIFFERENT claim from "you have no profit and
+                loss", and collapsing them would be the page lying about somebody
+                money. So the sentence still says the figure is coming, it just
+                stops naming the machine that brings it. */}
             {portfolio.checked} launch{portfolio.checked === 1 ? "" : "es"} checked
             {portfolio.unreadable > 0 ? `, ${portfolio.unreadable} unreadable` : ""}.{" "}
             {health.state === "never-ran"
-              ? "Cost basis is not indexed yet, so no PnL."
+              ? "Profit and loss is still being worked out. Check back shortly."
               : // formatAge is (then, now) in SECONDS and carries its own "ago",
                 // so an age in milliseconds becomes the gap from zero. Reused
                 // rather than re-rounded, because the board's "3m ago" and this
@@ -500,7 +513,7 @@ export default async function ProfilePage({
                 `PnL as of ${formatAge(0, Math.floor(health.ageMs / 1000))}${
                   health.state === "stale" ? ", which is behind" : ""
                 }.`}
-            {pnl && pnl.unindexed > 0 ? ` ${pnl.unindexed} not indexed.` : ""}
+            {pnl && pnl.unindexed > 0 ? ` ${pnl.unindexed} still being worked out.` : ""}
             {pnl && pnl.incomplete > 0 ? ` ${pnl.incomplete} incomplete.` : ""}
             {pnl && pnl.unreadableBalances > 0
               ? ` ${pnl.unreadableBalances} balance${pnl.unreadableBalances === 1 ? "" : "s"} unread.`
@@ -785,7 +798,7 @@ export default async function ProfilePage({
         launches={launchesPanel}
       />
 
-      <p className="mt-6 text-[12px] text-muted">Activity arrives with the ledger index.</p>
+      <p className="mt-6 text-[12px] text-muted">No trades to show yet.</p>
     </main>
   );
 }

@@ -216,6 +216,33 @@ export function EditProfile(props: EditProfileProps) {
         if (old) URL.revokeObjectURL(old);
         return URL.createObjectURL(file);
       });
+
+      // 🔴 PRE-WARM THE GATEWAY, AND THIS IS WHY THE SAVED FACE USED TO FLICKER.
+      // The modal previews from the local file, so the picture here is instant
+      // and looks finished. What is NOT warm is the gateway copy, and that is
+      // the one the PAGE and the NAV render after saving: the profile stores the
+      // bare `ipfs://CID`, `resolveLogo` turns it into a Pinata gateway URL, and
+      // the browser then fetches a freshly-pinned CID for the very first time -
+      // cold, from a gateway that has never been asked for it. Reported as
+      // "saved a new pfp, saved. it flickered. took some time to update".
+      //
+      // Asking for it HERE moves that fetch into the seconds the user spends
+      // looking at the modal and deciding to save, so by the time the page
+      // re-renders the object is in the browser's HTTP cache and the gateway has
+      // it hot. It does not make the first fetch faster; it makes it happen
+      // somewhere nobody is waiting.
+      //
+      // Fire and forget on purpose: `new Image()` starts the request and needs
+      // no await, no state and no cleanup, and a failure here must never surface
+      // as an upload error - the upload SUCCEEDED, this is only about latency.
+      // The transformation mirrors `resolveLogo` in lib/board.ts, inlined rather
+      // than imported because that module pulls the chain client into what is a
+      // small client component. If the gateway there ever changes, change it
+      // here too; there is no third copy.
+      if (typeof window !== "undefined" && body.uri.startsWith("ipfs://")) {
+        const cid = body.uri.slice("ipfs://".length).replace(/^ipfs\//, "");
+        if (cid) new window.Image().src = `https://gateway.pinata.cloud/ipfs/${cid}`;
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Upload failed.");
     } finally {
