@@ -54,14 +54,29 @@ import {ArcPrecompiles} from "../utils/Fixtures.sol";
        {RehearsalHarness-rehearse}, which is the real script's own internals and
        not a copy of them.
     2. THE MAINNET LIBRARY ADDRESSES. Under `forge test`, forge deploys and
-       links `ArgusV4Curve` and `ArgusV4DevBuy` itself; the real deploy passes
-       `--libraries` with addresses from a separate library deploy. Those are
-       different addresses, and moving either MOVES THE HOOK: a `--libraries`
-       map changes the CREATE2 address of both libraries and of every hook the
-       Portal will ever mine, with no change in byte length. So section T proves
-       the SHAPE of the link - that the deployed Portal delegatecalls to the two
-       addresses this compilation resolved, and that the code at both is this
-       tree's - and says nothing about which addresses mainnet will produce.
+       links `ArgusV4Curve` and `ArgusV4DevBuy` itself, and the real deploy does
+       the SAME THING: it passes no `--libraries` map at all.
+
+       🔴 AN EARLIER VERSION OF THIS PARAGRAPH SAID THE REAL DEPLOY PASSES
+       `--libraries`, AND THAT WAS THE EXACT OPPOSITE OF THE PROCEDURE. It is
+       corrected here rather than softened, because a rehearsal that misdescribes
+       the run it rehearses is worse than no rehearsal: an operator reading this
+       file to learn what the deploy does would have reached for the one flag
+       DEPLOY_V4.md 2.1.2 forbids in bold, and the script's own P0 preflight
+       (`_refuseLinkedLibraryOverride`) now refuses to run under.
+
+       Why the flag is forbidden, since this file is where somebody will look:
+       passing it moves the hook's creation-code hash WITH NO CHANGE IN BYTE
+       LENGTH, because solc records the link map in `settings.libraries` and the
+       metadata trailer hashes the settings. The hook neither uses nor imports
+       either library; the flag alone is enough. Every mined salt dies and the
+       byte count printed beside the hash is identical, so nothing catches it.
+
+       So section T proves the SHAPE of the link - that the deployed Portal
+       delegatecalls to the two addresses this compilation resolved, and that the
+       code at both is this tree's. What it still cannot say is which addresses
+       MAINNET will produce, because those follow the deployer's nonces on the
+       real chain rather than this fork's.
     3. CREATE ADDRESSES. Every address here follows this fork's nonces. Nothing
        from a rehearsal run may be recorded in `DEPLOYED.md`; `_report` prints
        that warning itself on every non-broadcast run, and this suite executes
@@ -110,11 +125,20 @@ contract RehearsalHarness is DeployArgusV4Hooked {
         return _readConfig();
     }
 
-    /// @dev The script's own library guard, exposed so section T EXECUTES it
-    ///      rather than asserting that it exists. It covers `ArgusV4DevBuy` and
-    ///      only `ArgusV4DevBuy`; see {test_T2}.
+    /// @dev The script's own library guards, exposed so section T EXECUTES them
+    ///      rather than asserting that they exist. See {test_T2}.
+    ///
+    ///      🔴 TWO OF THEM, AND THE SECOND ONE IS THE POINT. When this file was
+    ///      written the script guarded `ArgusV4DevBuy` and nothing else, while
+    ///      the Portal delegatecalls TWO permanent libraries. `_assertCurveLibrary`
+    ///      closed that. Executing both here is what makes deleting either one a
+    ///      RED TEST rather than a silent narrowing of what the deploy checks.
     function assertDevBuyLibrary(address lib) external view {
         _assertDevBuyLibrary(lib);
+    }
+
+    function assertCurveLibrary(address lib) external view {
+        _assertCurveLibrary(lib);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -586,9 +610,41 @@ contract DeployRehearsalLineTest is DeployRehearsalBase {
             "the address linked as ArgusV4DevBuy does not hold this repository's ArgusV4DevBuy"
         );
 
-        // THE SCRIPT'S OWN GUARD, EXECUTED. It reverts by name rather than
-        // returning false, so reaching the next line is the assertion.
+        // 🔴 THE SCRIPT'S OWN GUARDS, EXECUTED, AND BOTH OF THEM. They revert by
+        // name rather than returning false, so reaching the next line is the
+        // assertion.
+        //
+        // An audit found this test could not fail: under `forge test` the two
+        // `assertTrue`s above compare the address forge linked against the code
+        // forge compiled from this same tree, which is true by construction, so
+        // deleting the Curve guard from the script left all fourteen green. The
+        // guard the test exists to protect was not being run.
+        //
+        // Executing both is the fix. `_assertCurveLibrary` is not optional here:
+        // the Portal delegatecalls two permanent libraries and the deploy guarded
+        // one of them for six commits.
+        //
+        // 🔴 WHAT THIS DOES AND DOES NOT PROTECT, MEASURED RATHER THAN CLAIMED,
+        // because overstating it would recreate the defect in a new place.
+        //
+        //   DELETING THE GUARD FUNCTION: caught. `forge build` fails with
+        //   "Undeclared identifier" before any test runs, verified by deleting
+        //   `_assertCurveLibrary` and watching the compile fail.
+        //
+        //   DELETING ITS CALL FROM `_preflight`: NOT caught. Verified the same
+        //   way: comment out the call site and all fourteen stay green, because
+        //   the harness reaches the function directly. The guard would then
+        //   exist, be tested here, and never run on a real deploy.
+        //
+        // The gap is structural rather than lazy. Making the call site testable
+        // needs `_preflight` to fail against a WRONG library address, and the
+        // library is linked at compile time, so there is no wrong address to
+        // hand it from inside a test. Closing it properly means taking the
+        // library addresses as parameters rather than reading the linked
+        // symbols, which is a change to the script's shape and not to this file.
+        // Until then P0 and the preflight ordering are reviewed, not tested.
         harness.assertDevBuyLibrary(address(ArgusV4DevBuy));
+        harness.assertCurveLibrary(address(ArgusV4Curve));
 
         // CONTROLS. A contract with code that is not the library, and the two
         // libraries against each other's reference runtime - so "holds this
