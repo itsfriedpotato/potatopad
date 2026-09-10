@@ -453,7 +453,8 @@ export function EditProfile(props: EditProfileProps) {
             // day long. The input looks like a value the user chose, so the one
             // thing it does not say has to be said.
             <p className="mt-1.5 text-[12px] text-muted">
-              Not claimed yet. Saving claims this name, and a rename then waits 24h.
+              <strong className="font-medium text-bone">Not claimed yet.</strong> Saving claims it. You
+              can rename once every 24 hours.
             </p>
           ) : null}
         </label>

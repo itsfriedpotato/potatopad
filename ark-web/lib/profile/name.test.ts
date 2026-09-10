@@ -60,13 +60,25 @@ function sequentialAddresses(count: number): string[] {
   return out;
 }
 
-/// Every name the vocabulary can produce, mapped back to the pair that made it.
-function crossProduct(): Map<string, {adjective: string; noun: string}> {
-  const out = new Map<string, {adjective: string; noun: string}>();
+/// Every name the vocabulary can produce, mapped back to the parts that made it.
+///
+/// 🔴 THREE PARTS NOW, AND THE SECOND ADJECTIVE IS NEVER THE FIRST. Two parts
+/// gave 44 x 28 = 1,232 names, which the birthday bound puts at a first
+/// duplicate around 44 users and a 98.4% chance of some collision by 100. The
+/// shape is "adjective-adjective-noun" and the generator steps over the
+/// adjective it already used, so this cross product must skip it too or the
+/// tests would accept a name the generator cannot produce.
+function crossProduct(): Map<string, {adjective: string; adjective2: string; noun: string}> {
+  const out = new Map<string, {adjective: string; adjective2: string; noun: string}>();
   for (const adjective of USERNAME_ADJECTIVES) {
-    // Joined with the hyphen the generator uses. See IMPOSSIBLE_ON_X: an
-    // un-hyphenated name is reserved for whoever owns it on X.
-    for (const noun of USERNAME_NOUNS) out.set(`${adjective}-${noun}`, {adjective, noun});
+    for (const adjective2 of USERNAME_ADJECTIVES) {
+      if (adjective2 === adjective) continue;
+      // Joined with the hyphens the generator uses. See IMPOSSIBLE_ON_X: an
+      // un-hyphenated name is reserved for whoever owns it on X.
+      for (const noun of USERNAME_NOUNS) {
+        out.set(`${adjective}-${adjective2}-${noun}`, {adjective, adjective2, noun});
+      }
+    }
   }
   return out;
 }
@@ -192,14 +204,19 @@ describe("the cooldown needs an instant, and a zone-less string is not one", () 
 });
 
 describe("every name the vocabulary can produce is a name that can be saved", () => {
-  it("accepts all 1,232 bare names through the real validator", () => {
-    assert.equal(PAIRS.size, USERNAME_ADJECTIVES.length * USERNAME_NOUNS.length);
+  it("accepts every derived name through the real validator", () => {
+    // 44 x 43 x 28. The middle term is 43 and not 44 because the generator never
+    // repeats the first adjective, so the cross product must not either.
+    assert.equal(
+      PAIRS.size,
+      USERNAME_ADJECTIVES.length * (USERNAME_ADJECTIVES.length - 1) * USERNAME_NOUNS.length,
+    );
     for (const name of PAIRS.keys()) {
       assert.equal(usernameError(name), null, `derived name "${name}" fails the validator that saves it`);
     }
   });
 
-  it("accepts all 1,232 names still carrying the largest reserved suffix", () => {
+  it("accepts every derived name still carrying the largest reserved suffix", () => {
     // The promise USERNAME_SUFFIX_DIGITS makes: every derived name has room to
     // be numbered up to "99" without breaching the cap. Without this, a
     // collision on the longest pair would hand back a name that fails to save,
@@ -249,11 +266,25 @@ describe("every name the vocabulary can produce is a name that can be saved", ()
     const adjectives = new Set<string>(USERNAME_ADJECTIVES);
     const nouns = new Set<string>(USERNAME_NOUNS);
 
+    // 🔴 THREE-WAY NOW, AND THE HYPHEN POSITIONS ARE NOT ASSUMED. The name is
+    // adjective-adjective-noun, so ambiguity means two DIFFERENT triples
+    // spelling one string. Both cut points are searched independently rather
+    // than splitting on "-" and trusting the count: a word containing a hyphen
+    // would break that assumption silently, and this test exists precisely to
+    // catch the vocabulary growing a shape nobody checked.
     for (const name of PAIRS.keys()) {
       let splits = 0;
-      for (let cut = 1; cut < name.length; cut++) {
-        if (name[cut] !== "-") continue;
-        if (adjectives.has(name.slice(0, cut)) && nouns.has(name.slice(cut + 1))) splits++;
+      for (let c1 = 1; c1 < name.length; c1++) {
+        if (name[c1] !== "-") continue;
+        if (!adjectives.has(name.slice(0, c1))) continue;
+        for (let c2 = c1 + 2; c2 < name.length; c2++) {
+          if (name[c2] !== "-") continue;
+          const mid = name.slice(c1 + 1, c2);
+          // The generator never repeats the first adjective, so a triple that
+          // does is not one it could have produced and must not be counted.
+          if (mid === name.slice(0, c1)) continue;
+          if (adjectives.has(mid) && nouns.has(name.slice(c2 + 1))) splits++;
+        }
       }
       assert.equal(
         splits,
@@ -316,18 +347,30 @@ describe("deriveUsername spreads across the whole vocabulary", () => {
     );
   });
 
-  it("uses every word in both lists rather than a favoured corner", () => {
+  it("uses every word in every position rather than a favoured corner", () => {
     // A draw that reads too few bits can be perfectly stable, pass every test
     // above, and still never once say "archivist".
+    //
+    // 🔴 BOTH ADJECTIVE POSITIONS ARE CHECKED SEPARATELY. The two adjectives
+    // come from the SAME list but from different bits of the hash, so a second
+    // draw that read a narrow slice would still put all 44 words in position one
+    // and a handful in position two. Asserting the union would hide that
+    // entirely; asserting each position is what catches it.
     const adjectives = new Set<string>();
+    const adjectives2 = new Set<string>();
     const nouns = new Set<string>();
     for (const a of randomAddresses(20_000, 0xf00d)) {
-      const pair = PAIRS.get(deriveUsername(a));
-      assert.ok(pair, `derived a name that is not in the cross product: ${deriveUsername(a)}`);
-      adjectives.add(pair.adjective);
-      nouns.add(pair.noun);
+      const parts = PAIRS.get(deriveUsername(a));
+      assert.ok(parts, `derived a name that is not in the cross product: ${deriveUsername(a)}`);
+      adjectives.add(parts.adjective);
+      adjectives2.add(parts.adjective2);
+      nouns.add(parts.noun);
+      // The generator promises these differ; a doubled word is a wasted slot and
+      // a name nobody would pick for themselves.
+      assert.notEqual(parts.adjective, parts.adjective2, "the two adjectives must differ");
     }
-    assert.equal(adjectives.size, USERNAME_ADJECTIVES.length);
+    assert.equal(adjectives.size, USERNAME_ADJECTIVES.length, "position 1 misses a word");
+    assert.equal(adjectives2.size, USERNAME_ADJECTIVES.length, "position 2 misses a word");
     assert.equal(nouns.size, USERNAME_NOUNS.length);
   });
 });

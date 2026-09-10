@@ -2,7 +2,7 @@ import {describe, it} from "node:test";
 import assert from "node:assert/strict";
 
 import {subjectFor} from "../auth/message";
-import {USERNAME_COOLDOWN_MS, USERNAME_NOUNS, firstFreeUsername, usernameError} from "./name";
+import {USERNAME_COOLDOWN_MS, USERNAME_MAX, USERNAME_NOUNS, firstFreeUsername, usernameError} from "./name";
 import {
   applyEdit,
   applyVisibility,
@@ -645,13 +645,19 @@ describe("the offer is absent whenever a hyphen is not the answer", () => {
   });
 
   it("says nothing when no suffix could fit", () => {
-    // 20 characters is the ceiling, so there is no room for "-arc" and the
-    // honest answer is the plain error rather than a truncated name. A
-    // shortened name is a DIFFERENT identity, which name.ts refuses to invent.
-    const s = hyphenSuggestion("a".repeat(20));
-    assert.equal(s, null);
-    assert.equal(hyphenSuggestion("a".repeat(17)), null, "17 + '-arc' is 21");
-    assert.equal(hyphenSuggestion("a".repeat(16))?.suggestion, `${"a".repeat(16)}-arc`);
+    // There is no room for "-arc" past the ceiling, and the honest answer is the
+    // plain error rather than a truncated name. A shortened name is a DIFFERENT
+    // identity, which name.ts refuses to invent.
+    //
+    // 🔴 DERIVED FROM USERNAME_MAX, NOT TYPED. This test hardcoded 20 and went
+    // red when the ceiling moved to 24 for the three-part derivation - which is
+    // the test rotting rather than the code breaking, because its subject is
+    // "one character too many", not "twenty-one characters". `-arc` is 4, so the
+    // longest name that can still take it is USERNAME_MAX - 4.
+    const fits = USERNAME_MAX - 4;
+    assert.equal(hyphenSuggestion("a".repeat(USERNAME_MAX)), null, "at the ceiling");
+    assert.equal(hyphenSuggestion("a".repeat(fits + 1)), null, `${fits + 1} + '-arc' overflows`);
+    assert.equal(hyphenSuggestion("a".repeat(fits))?.suggestion, `${"a".repeat(fits)}-arc`);
   });
 
   it("🔴 says nothing to a wallet that has PROVED the handle", () => {
