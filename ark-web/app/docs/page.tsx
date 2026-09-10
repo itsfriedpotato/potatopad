@@ -572,7 +572,15 @@ export default function DocsPage() {
                 could see it, so somebody arriving to integrate had to download a
                 JSON bundle to learn the one address the rest of the page is about.
                 Four addresses is the whole of what most integrators need to start;
-                the file is for the rest. */}
+                the file is for the rest.
+
+                🔴 THIS IS PORTAL #5, DEPLOYED 2026-09-10 AT BLOCK 20,081,606.
+                The address above changed on that date. FOUR OLDER PORTALS ARE
+                STILL LIVE and are not deprecated in any sense that matters to an
+                indexer: they are immutable, they have no owner, and the tokens
+                they launched keep pointing at them forever. Index all five. The
+                full list, with the `launchStructWords` discriminator that stops
+                a silent mis-decode across generations, is in argus-v4.json. */}
             <div className="my-6 rounded border border-line bg-nav/40 p-4">
               <p className="mb-3 font-sans text-[11px] font-semibold uppercase tracking-[0.14em] text-gold">
                 Start from these
@@ -581,9 +589,31 @@ export default function DocsPage() {
                 <div className="flex flex-wrap items-baseline gap-x-3">
                   <dt className="w-[104px] shrink-0 text-muted">Portal</dt>
                   <dd className="break-all font-mono text-bone">
-                    0xa36c443A797771Df82533B8B4A86F0AFfd970862
+                    0x07a688a001f416cC433c68Ff56Aa26bC5131Cc6E
                   </dd>
                 </div>
+
+            {/* WRITTEN FOR SOMEBODY BUILDING AGAINST THIS, NOT FOR SOMEBODY
+                READING ABOUT IT. The two facts below are the ones that change an
+                integration's shape, and neither is discoverable from the ABI. */}
+            <p>
+              Two things about this Portal that an ABI will not tell you. First, three of its
+              addresses can change: the hook code future launches are built from, and the
+              implementations they clone for the splitter and the fee locker. A change is
+              announced on chain as <code className="font-mono text-[12px] text-bone">PointerQueued</code>{" "}
+              and cannot execute for at least four hours, then lands as{" "}
+              <code className="font-mono text-[12px] text-bone">PointerChanged</code>. If you cache
+              which implementation a future launch will get, watch those two events. If you only
+              read what a token already has, you can ignore them entirely.
+            </p>
+            <p>
+              Second, and it is the reason the first one is safe: those pointers are read once,
+              inside the launch transaction. A launched token holds deployed addresses from then
+              on, so a pointer moved next month reaches next month&rsquo;s launches and cannot
+              reach anything already on chain. Read a token&rsquo;s own hook, splitter and locker
+              off its launch record rather than re-deriving them from the Portal&rsquo;s current
+              pointers, and a pointer change costs you nothing.
+            </p>
                 <div className="flex flex-wrap items-baseline gap-x-3">
                   <dt className="w-[104px] shrink-0 text-muted">PoolManager</dt>
                   <dd className="break-all font-mono text-bone">
