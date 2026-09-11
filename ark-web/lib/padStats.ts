@@ -109,7 +109,7 @@ import {parseAbi, type Address} from "viem";
 
 import {BLOCK_SECONDS, SWAP_TOPIC, decodeSwap} from "@/lib/candles";
 import {ARGUS_TOKEN, DEAD, formatCompactUsd} from "@/lib/arc";
-import {fullyDilutedUsdc6, pricedUsdc6, readBoard, type BoardEntry} from "@/lib/board";
+import {fullyDilutedUsdc6, pricedUsdc6, readAllLaunches, type BoardEntry} from "@/lib/board";
 import {graduationFrom, venuesFrom, type Venue} from "@/lib/padVenues";
 import {rpcUrl} from "@/lib/rpc";
 import {publicClient, USDC} from "@/lib/swap";
@@ -159,7 +159,29 @@ export type DailyBucket = {
 
 export type PadStats = {
   /// Every launch on every Portal, hooked line included.
+  ///
+  /// 🔴 IT IS THE PORTALS' OWN COUNT, NOT THE LENGTH OF THE ROW LIST, AND IT
+  /// USED TO BE THE SECOND THING. `readBoard` caps at MAX_ROWS = 60 and drops a
+  /// launch it cannot price, so this figure was `rows.length` and quietly meant
+  /// "the newest sixty launches that happen to be quoted in USDC". Measured
+  /// 2026-09-11: the Portals reported 55 launches and this printed 54, and at
+  /// the pad's several-a-day it had about six launches left before the cap
+  /// started taking real ones off the top of the number with nothing said.
+  ///
+  /// A COUNT NEEDS NO PRICE, which is the whole argument for reading it from a
+  /// different place than the dollar figures below. `Board.reported` is the sum
+  /// of every readable Portal's `tokenCount` - a chain fact, already read, that
+  /// no cap and no quote can shrink. The priced totals stay over the rows,
+  /// because a row is what carries a price, and they say what they left out.
   tokensLaunched: number;
+  /// How many of `tokensLaunched` have no USD price here, and are therefore in
+  /// the count above and in NONE of the dollar figures below.
+  ///
+  /// Zero on any pad whose launches are all quoted in Arc USDC. One today. It
+  /// is carried so a hint can name the gap between the two sets rather than
+  /// leaving a reader to assume they are the same launches - see `padFigures`,
+  /// which states it on every figure the exclusion touches.
+  unpricedLaunches: number;
   /// Launches whose bond flag is latched. A COUNT, not a rate: at one launch
   /// that has graduated this reads 1 of 1, and the page must not let that be
   /// read as a 100% graduation rate.
@@ -192,7 +214,16 @@ export type PadStats = {
   /// `readBoard` does not gate on pool depth the way the arc-tokens indexer
   /// does, so one token priced off a dust pool would dominate this sum. Moot at
   /// one launch, and worth knowing before there are sixty.
-  marketCapUsdc6: bigint;
+  ///
+  /// NULL WHEN A LAUNCH THAT SHOULD BE IN IT IS MISSING - see `Board.omitted`.
+  /// A row trimmed by a cap, or one whose own reads failed, leaves this sum
+  /// real, smaller than the truth, and indistinguishable from a correct one.
+  ///
+  /// THE UNPRICED LAUNCHES DO NOT NULL IT, and that is the one distinction this
+  /// field turns on. There are no dollars to add for a launch quoted in
+  /// something else, so their absence is stated in the hint rather than treated
+  /// as a failure to read.
+  marketCapUsdc6: bigint | null;
   /// USDC sitting in the v3 launch pools, or null when the read failed. See
   /// `readBalances` for what this does and does not claim.
   ///
@@ -1016,7 +1047,27 @@ async function readSwaps(
 ///
 /// React-cached, so a page that also reads the board pays for the Portal once.
 export const readPadStats = cache(async (): Promise<PadStats | null> => {
-  const board = await readBoard();
+  // 🔴 `readAllLaunches`, NOT `readBoard`, AND THE DIFFERENCE IS THE ROW CAP.
+  // Every figure on this page is a TOTAL, and `readBoard` hands back the newest
+  // MAX_ROWS = 60 launches with nothing said about the rest - so on the day the
+  // pad crossed sixty, every total here would have started shrinking silently
+  // under a label that says "every launch". The pad was at 55 and launching
+  // several a day when this was changed.
+  //
+  // MEASURED BEFORE IT WAS CHANGED, on 2026-09-11 against rpc.arc-scan.org:
+  // the capped and uncapped reads of the live board are the SAME read at 55
+  // launches - 54 rows, 10 requests, 282.7 KB of request body, ~2.1s - because
+  // 54 is under the cap. The cost of uncapping is therefore zero today, and it
+  // grows at 0.094 requests per launch: the four dependency PHASES do not move,
+  // only the last one's payload, and viem splits a multicall into another
+  // `eth_call` about every eleventh launch. ~14 requests at 100 launches, ~99
+  // at 1,000. Wall time was flat across every cap measured, because it is
+  // round-trip latency rather than payload.
+  //
+  // So the row count is not where this page breaks. `ALLTIME_MAX_PAGES` is:
+  // the log walk grows ~19 pages a day and gives up at 2,000, about 100 days of
+  // Arc, and it already returns null and says so rather than walking less.
+  const board = await readAllLaunches();
   if (board === null) return null;
 
   // A PARTIAL BOARD IS NOT A PARTIAL STATISTIC. The board may render a short
@@ -1030,6 +1081,21 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
   // the two failures it was.
   if (board.unreadable.length > 0) return null;
   const rows = board.entries;
+
+  // 🔴 A LAUNCH THAT SHOULD HAVE A ROW AND HAS NOT. Uncapping removed one of
+  // the two ways this happens; the other is a row whose own reads failed -
+  // an address that would not resolve, a record that would not decode, a
+  // `slot0` that did not answer - and `readBoardWith` drops each of those
+  // silently, which is the same silent shortfall one level down. Every dollar
+  // figure below is summed over `rows`, so each one is short by exactly this
+  // many launches, and each one goes NULL rather than smaller.
+  //
+  // NOT `unpriced`. Those launches are real and counted, they simply have no
+  // dollars to contribute - see `Board.unpriced`. Nulling a market cap because
+  // one launch is quoted in ARGUS would be refusing a figure that is correct
+  // about every launch it can price, which is why the two are separate fields
+  // and only one of them is a failure.
+  const short = board.omitted > 0;
 
   // 🔴 WHICH LINE EACH LAUNCH IS ON, BEFORE ANYTHING IS SUMMED. This used to be
   // one filter - drop the rows whose pool is the zero address, because asking an
@@ -1076,19 +1142,27 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
   // A cutoff of 0 and a floor of 0 mean "keep everything", which is exactly
   // right here: the walk's own floor already IS the pad's genesis, so nothing
   // older than the pad can be in this array to let through.
+  //
+  // `short` takes the walk down with it, and not because the walk failed. The
+  // walk is addressed to the venues of the rows that were built, so a launch
+  // missing from `rows` is a launch whose pool was never asked for logs - its
+  // swaps are ABSENT rather than failed, and nothing downstream could tell.
+  // That is the same wrong-but-plausible total as a dropped page, so it gets
+  // the same answer.
+  const usable = short ? null : walked;
   const window =
-    walked === null
+    usable === null
       ? null
       : foldWindow(
-          walked.swaps,
-          walked.head.tsSec - WINDOW_HOURS * 3_600,
-          walked.head.block > WINDOW_BLOCKS ? walked.head.block - WINDOW_BLOCKS : 0n
+          usable.swaps,
+          usable.head.tsSec - WINDOW_HOURS * 3_600,
+          usable.head.block > WINDOW_BLOCKS ? usable.head.block - WINDOW_BLOCKS : 0n
         );
-  const allTime = walked === null ? null : foldWindow(walked.swaps, 0, 0n);
+  const allTime = usable === null ? null : foldWindow(usable.swaps, 0, 0n);
   // Same array again. The walk already reaches the pad's genesis, so the daily
   // series costs nothing beyond the arithmetic.
   const daily =
-    walked === null ? [] : foldDaily(walked.swaps, walked.head.tsSec || Math.floor(Date.now() / 1000));
+    usable === null ? [] : foldDaily(usable.swaps, usable.head.tsSec || Math.floor(Date.now() / 1000));
 
   // GRADUATION IS COUNTED AGAINST THE LINE, NOT THE PAD, and it is counted by
   // the SAME function the board's hero calls. This used to be an inline filter
@@ -1098,17 +1172,29 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
   // impossible rather than unlikely. See {graduationFrom}.
   const graduation = graduationFrom(rows);
   return {
-    tokensLaunched: rows.length,
-    graduated: graduation.graduated,
-    bondable: graduation.bondable,
-    marketCapUsdc6: rows.reduce((a, e) => a + fullyDilutedUsdc6(e), 0n),
+    // THE PORTALS' OWN COUNT. It survives a failed row and a launch with no
+    // price, both of which shorten `rows`, because neither is evidence about
+    // how many coins have launched. See the field.
+    tokensLaunched: board.reported,
+    unpricedLaunches: board.unpriced.length,
+    // BOTH HALVES OF THE BONDING PAIR ARE FOLDED OVER `rows`, so a missing row
+    // shortens them exactly as it shortens the market cap, and they take the
+    // same answer. `graduationFrom` already nulls when the lines cannot be told
+    // apart; this is the other way the pair can be short.
+    graduated: short ? null : graduation.graduated,
+    bondable: short ? null : graduation.bondable,
+    marketCapUsdc6: short ? null : rows.reduce((a, e) => a + fullyDilutedUsdc6(e), 0n),
     // NULL RATHER THAN THE ZERO `readBalances` WOULD HAND BACK. With no venues
     // there are no pools to ask, so that read sums an empty list and returns a
     // perfectly well-formed $0 - a claim that the launch pools hold nothing,
     // made on the strength of not having asked. `balanceOf` failing is a
     // different thing and is already null by then.
-    liquidityUsdc6V3Only: byToken === null ? null : balances.liquidityUsdc6V3Only,
-    burnedValueUsdc6: balances.burnedValueUsdc6,
+    liquidityUsdc6V3Only: byToken === null || short ? null : balances.liquidityUsdc6V3Only,
+    // The pad-wide burn total is summed over `rows` like the market cap, so it
+    // is short by a missing launch in the same way. `burnedByToken` below is
+    // NOT: it is scoped to ARGUS and is a per-token fact rather than a total,
+    // so a launch missing elsewhere says nothing about it.
+    burnedValueUsdc6: short ? null : balances.burnedValueUsdc6,
     burnedByToken: balances.burnedByToken,
     window,
     allTime,
@@ -1158,7 +1244,9 @@ export type Figure = {label: string; known: string | null; hint: string; empty: 
 /// before it leaves bigint, the same way the token page's own burn share does.
 export function burnedSharePct(stats: PadStats): string | null {
   const burned = stats.burnedValueUsdc6;
-  if (burned === null || burned === 0n || stats.marketCapUsdc6 === 0n) return null;
+  // The market cap is null when a launch is missing from it, and a share of a
+  // number we declined to state is not a number either.
+  if (burned === null || burned === 0n || !stats.marketCapUsdc6) return null;
   return (Number((burned * 10_000n) / stats.marketCapUsdc6) / 100).toFixed(2);
 }
 
@@ -1172,6 +1260,21 @@ export function padFigures(stats: PadStats): Figure[] {
   const w = stats.window;
   const a = stats.allTime;
 
+  // 🔴 THE COUNT AND THE DOLLAR FIGURES COVER DIFFERENT SETS OF LAUNCHES, SO
+  // EVERY FIGURE SAYS WHICH. A launch quoted in something other than Arc USDC
+  // is a real launch with no price here: it belongs in "Coins launched" and it
+  // cannot belong in a sum of dollars. Printing both sets under a row of
+  // figures that each say "every launch" is how "54" and "55" end up on one
+  // page meaning the same thing.
+  //
+  // NOTHING AT ALL WHEN THERE IS NOTHING TO SAY. A hint reading "leaves out 0
+  // launches" is a caveat about a thing that did not happen, and it would be on
+  // screen for every pad whose launches are all quoted in USDC.
+  const n = stats.unpricedLaunches;
+  const launches = `${n} launch${n === 1 ? "" : "es"}`;
+  const unpricedNote =
+    n === 0 ? "" : ` Leaves out ${launches} with no USD price, which the launch count still includes.`;
+
   return [
     // LIQUIDITY IS GONE FROM THIS PAGE, deliberately. It was the pools' USDC
     // balance, which is not the thing its label made people expect: it counts
@@ -1183,7 +1286,13 @@ export function padFigures(stats: PadStats): Figure[] {
     {
       label: "Coins launched",
       known: count(stats.tokensLaunched),
-      hint: "Read off every Portal, old line and hooked, not a list.",
+      // 🔴 A COUNT, SO IT COUNTS EVERY LAUNCH. It is the Portals' own
+      // `tokenCount`, not the length of the row list the dollar figures are
+      // summed over, and the hint says so whenever the two differ.
+      hint:
+        n === 0
+          ? "Read off every Portal, old line and hooked, not a list."
+          : `Read off every Portal, old line and hooked, not a list. Includes ${launches} with no USD price, which the dollar figures below leave out.`,
       empty: stats.tokensLaunched === 0,
     },
     {
@@ -1216,7 +1325,7 @@ export function padFigures(stats: PadStats): Figure[] {
       // launch on both lines.
       label: "Total market cap",
       known: usd(stats.marketCapUsdc6),
-      hint: "Every launch on both lines, priced at full supply from its own pool.",
+      hint: "Every launch on both lines, priced at full supply from its own pool." + unpricedNote,
       empty: !stats.marketCapUsdc6,
     },
     // BURNED IS NOT A CARD ANY MORE. One pad-wide dollar total said nothing
@@ -1230,7 +1339,7 @@ export function padFigures(stats: PadStats): Figure[] {
       // grows every day the pad exists, so it is an offline job.
       label: `Volume, ${stats.windowHours}h`,
       known: usd(w ? w.volumeUsdc6 : null),
-      hint: "Both sides of every swap, on the USDC leg, in v3 pools and v4 alike.",
+      hint: "Both sides of every swap, on the USDC leg, in v3 pools and v4 alike." + unpricedNote,
       empty: !w?.volumeUsdc6,
     },
     {
@@ -1242,7 +1351,9 @@ export function padFigures(stats: PadStats): Figure[] {
       // from the page, so the reason has to fit on the figure. On Arc the
       // address a pool sees is nearly always a router rather than a person,
       // which is why counting them would be counting contracts.
-      hint: "Swap events on both lines, not people. On Arc the caller is usually a router.",
+      hint:
+        "Swap events on both lines, not people. On Arc the caller is usually a router." +
+        unpricedNote,
       empty: !w?.swapCount,
     },
     // THE ALL-TIME PAIR, and they sit last because they are the figures a
@@ -1257,13 +1368,15 @@ export function padFigures(stats: PadStats): Figure[] {
     {
       label: "Volume, all time",
       known: usd(a ? a.volumeUsdc6 : null),
-      hint: "Both sides of every swap, on the USDC leg, in v3 pools and v4 alike, since the first launch.",
+      hint:
+        "Both sides of every swap, on the USDC leg, in v3 pools and v4 alike, since the first launch." +
+        unpricedNote,
       empty: !a?.volumeUsdc6,
     },
     {
       label: "Swaps, all time",
       known: count(a ? a.swapCount : null),
-      hint: "Every swap the launch pools have seen, on the same counting as above.",
+      hint: "Every swap the launch pools have seen, on the same counting as above." + unpricedNote,
       empty: !a?.swapCount,
     },
   ];

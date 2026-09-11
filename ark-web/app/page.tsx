@@ -930,6 +930,26 @@ export default async function BoardPage() {
   // board silently missing a Portal's launches is the exact shape of the keeper
   // that pointed at a retired pad and did nothing without erroring.
   const unreadable = board?.unreadable ?? [];
+  // 🔴 HOW MANY LAUNCHES THERE ACTUALLY ARE, WHICH IS NOT `entries.length`.
+  // The list below is capped at MAX_ROWS and drops any launch it cannot price,
+  // so the hero's counters were folded over a set that is already short and
+  // would go on shrinking silently as the pad grows. `reported` is the sum of
+  // every readable Portal's own `tokenCount`, already read in the board's first
+  // multicall; `omitted` is what the row list lost to the cap or to a failed
+  // read; `unpriced` is the launches that are real and simply have no dollars
+  // to contribute. See lib/board.ts.
+  const reported = board?.reported ?? 0;
+  const omitted = board?.omitted ?? 0;
+  const unpricedCount = board?.unpriced.length ?? 0;
+  // A sum over the rows is short by every launch that never became one, and a
+  // short sum looks exactly like a correct one. The unpriced launches are not
+  // in this: they have no price to add, which is a sentence the hint says
+  // rather than a failure that nulls the figure.
+  const capShort = unreadable.length > 0 || omitted > 0;
+  const unpricedNote =
+    unpricedCount === 0
+      ? ""
+      : ` Leaves out ${unpricedCount} launch${unpricedCount === 1 ? "" : "es"} with no USD price here.`;
 
   // AFTER the board, not beside it, because it needs the board's pools to ask
   // about. It is the only read on this page that is not a contract call: one
@@ -1087,7 +1107,23 @@ export default async function BoardPage() {
                 a day, on a page LiveRefresh re-renders every 20 seconds. */}
             <dl className="mt-5 flex flex-wrap gap-x-8 gap-y-3">
               {[
-                ["Launched", String(entries.length)],
+                // 🔴 THE PORTALS' OWN COUNT, NOT THE LENGTH OF THE LIST BELOW.
+                // This was `entries.length`, which is the capped, priced row
+                // list: it read one short of the truth already, because a
+                // launch quoted in ARGUS has no row here, and it would have
+                // begun losing real launches the moment the pad passed
+                // MAX_ROWS. /stats now counts the same thing off the same
+                // field, so the two pages cannot print different totals for one
+                // pad - which is the failure lib/pages.test.ts already guards
+                // for the graduation figure one line down.
+                //
+                // A DASH when a Portal could not be asked: the sum is then
+                // missing that Portal's launches by an amount nothing knows.
+                [
+                  "Launched",
+                  unreadable.length > 0 ? "-" : String(reported),
+                  "Every launch every Portal reports, including any this board has no price for.",
+                ],
                 // 🔴 THE SAME FOLD /stats USES, AND IT WAS AN INLINE FILTER
                 // OVER EVERY ROW. `entries.filter(e => e.graduated)` counts
                 // launches that could never bond, and on the day the board
@@ -1098,12 +1134,31 @@ export default async function BoardPage() {
                 // A DASH, NOT A NUMBER, when the lines could not be told apart.
                 // A count that quietly dropped the rows it failed to classify
                 // would be smaller than the truth and look exactly like it.
-                ["Graduated", graduation.graduated === null ? "-" : String(graduation.graduated)],
-                ["Total cap", formatCompactUsd(entries.reduce((a, e) => a + BigInt(e.marketCapUsdc6), 0n))],
-              ].map(([label, value]) => (
-                <div key={label}>
+                [
+                  "Graduated",
+                  graduation.graduated === null ? "-" : String(graduation.graduated),
+                  "Launches whose bond flag is latched, among those that could latch at all.",
+                ],
+                // A DASH RATHER THAN A SHORT SUM, for the same reason the count
+                // above stopped being `entries.length`: this is summed over the
+                // rows, so a launch the board could not build is a launch this
+                // total is quietly missing.
+                [
+                  "Total cap",
+                  capShort
+                    ? "-"
+                    : formatCompactUsd(entries.reduce((a, e) => a + BigInt(e.marketCapUsdc6), 0n)),
+                  "Full supply at each pool's own price." + unpricedNote,
+                ],
+              ].map(([label, value, hint]) => (
+                // The hint rides the same `title` plus `sr-only` pair /stats
+                // uses on its cards: a pointer gets it, a screen reader always
+                // does, and the hero keeps three numbers rather than three
+                // paragraphs.
+                <div key={label} title={hint}>
                   <dt className="text-[10px] uppercase tracking-[0.12em] text-muted">{label}</dt>
                   <dd className="mt-1 font-display text-[20px] leading-none tabular-nums text-bone">{value}</dd>
+                  <span className="sr-only">{hint}</span>
                 </div>
               ))}
             </dl>
@@ -1143,6 +1198,25 @@ export default async function BoardPage() {
             : `${unreadable.length} Portals could not be read just now`}
           , so any coin launched through {unreadable.length === 1 ? "it" : "them"} is missing from
           the board below. This is a failed read, not an empty pad.
+        </p>
+      )}
+      {/* 🔴 A SHORT LIST, SAYING IT IS SHORT. lib/board.ts has promised this
+          since the cap was written - "a board is a LIST, and a short list is
+          honest only while it says it is short" - and nothing on the page ever
+          said it. Three things trim the rows below: the newest-first cap, a
+          launch with no USD price, and a row whose own reads failed. All three
+          leave a grid that looks complete. It matters more now that the hero
+          counts every launch, because a reader would otherwise see 55 above a
+          board of 54 with nothing explaining the gap. */}
+      {board !== null && unreadable.length === 0 && entries.length < reported && (
+        <p
+          role="status"
+          className="mt-10 rounded-[8px] border border-line bg-nav px-5 py-4 text-[13px] leading-relaxed text-muted"
+        >
+          Showing {entries.length} of {reported} launches.
+          {unpricedCount > 0 &&
+            ` ${unpricedCount === 1 ? "One trades" : `${unpricedCount} trade`} against something other than USDC, so there is no price to put on a card.`}
+          {omitted > 0 && ` ${omitted} more could not be read just now.`}
         </p>
       )}
       {board === null ? (

@@ -356,6 +356,7 @@ describe("counting the pad's graduations", () => {
 
     const zero: PadStats = {
       tokensLaunched: rows.length,
+      unpricedLaunches: 0,
       graduated: g.graduated,
       bondable: g.bondable,
       marketCapUsdc6: 0n,

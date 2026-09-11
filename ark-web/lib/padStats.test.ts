@@ -273,6 +273,7 @@ describe("folding a window", () => {
 describe("what the page is willing to say", () => {
   const stats = (over: Partial<PadStats> = {}): PadStats => ({
     tokensLaunched: 0,
+    unpricedLaunches: 0,
     graduated: 0,
     bondable: 0,
     marketCapUsdc6: 0n,
@@ -322,6 +323,58 @@ describe("what the page is willing to say", () => {
     assert.equal(find(s, "Volume, all time")?.known, null);
     assert.equal(find(s, "Swaps, all time")?.known, null);
     assert.equal(find(s, "Coins launched")?.known, "1");
+  });
+
+  it("counts a launch with no USD price, and keeps it out of the dollar figures", () => {
+    // The pad has one: 0xe4894e..., quoted in ARGUS rather than USDC. It is a
+    // REAL launch, so a count that left it out was simply wrong - /stats read
+    // "54 coins launched" on a pad of 55. It has no dollars to contribute, so
+    // the sums are right to exclude it, and what was missing was any figure
+    // saying that the two sets are not the same launches.
+    const s = stats({tokensLaunched: 55, unpricedLaunches: 1, marketCapUsdc6: 1_000_000n});
+    assert.equal(find(s, "Coins launched")?.known, "55");
+    assert.match(find(s, "Coins launched")?.hint ?? "", /1 launch with no USD price/);
+    for (const label of [
+      "Total market cap",
+      "Volume, 24h",
+      "Swaps, 24h",
+      "Volume, all time",
+      "Swaps, all time",
+    ]) {
+      assert.match(find(s, label)?.hint ?? "", /Leaves out 1 launch with no USD price/, label);
+    }
+  });
+
+  it("says nothing about unpriced launches when every launch has one", () => {
+    // A hint reading "leaves out 0 launches" is a caveat about a thing that did
+    // not happen, and it would sit on every figure of every ordinary pad.
+    for (const f of padFigures(stats({tokensLaunched: 3, marketCapUsdc6: 5n}))) {
+      assert.ok(!/leaves out/i.test(f.hint), `${f.label}: ${f.hint}`);
+      assert.ok(!/no USD price/i.test(f.hint), `${f.label}: ${f.hint}`);
+    }
+  });
+
+  it("nulls a total whose launch is missing rather than shrinking it, and still counts", () => {
+    // 🔴 THE ASYMMETRY IS THE POINT. A launch that should have a row and has
+    // not - trimmed by a cap, or a row whose own reads failed - leaves every
+    // sum over the rows short by exactly that launch, so each one goes to a
+    // dash. The COUNT comes from the Portals' own `tokenCount` and cannot be
+    // shortened by a row that would not build, so it still answers.
+    const s = stats({
+      tokensLaunched: 55,
+      marketCapUsdc6: null,
+      graduated: null,
+      bondable: null,
+      window: null,
+      allTime: null,
+    });
+    assert.equal(find(s, "Total market cap")?.known, null);
+    assert.equal(find(s, "Graduated")?.known, null);
+    assert.equal(find(s, "Volume, all time")?.known, null);
+    assert.equal(find(s, "Coins launched")?.known, "55");
+    // Never a zero. "$0" is a claim that every launch on the pad is worthless,
+    // and a row that failed to read is not evidence for it.
+    assert.notEqual(find(s, "Total market cap")?.known, "$0");
   });
 
   it("takes both window figures down together, never one at a time", () => {
