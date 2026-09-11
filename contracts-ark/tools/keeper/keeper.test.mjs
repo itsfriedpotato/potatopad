@@ -42,7 +42,7 @@ import {
   usdc,
 } from "./lib/economics.mjs";
 import {readOwed, scanHolderCandidates, toNative18, updateSkipLedger} from "./lib/holders.mjs";
-import {NOTHING_DEPOSITED, accrualPerHour, inspectCreatorRoute, planCollect, planDistribute, planSplitterDistribute, planSync, quoteSide} from "./lib/plan.mjs";
+import {NOTHING_DEPOSITED, NOTHING_TO_CLAIM, accrualPerHour, inspectCreatorRoute, planCollect, planCreatorClaim, planDistribute, planSplitterDistribute, planSync, quoteSide} from "./lib/plan.mjs";
 import {broadcast, receiptOutcome, recheckVerdict} from "./lib/broadcast.mjs";
 import {armed, walletFlags} from "./lib/send.mjs";
 
@@ -3961,6 +3961,179 @@ describe("Portal #6: the launch names its own quote", () => {
     const tenWord = await readQuoteAsset(nothing, "v4hooked", {kind: "v4hooked", launchWords: 10, token: TOKEN6});
     assert.deepEqual(tenWord, {fields: {}, problems: []});
   });
+
+  // --- the third hop: the creator's credited share --------------------------
+
+  /** A splitter answering `claim(address)` with `step`. The ref is passed at
+   *  each call site, so `"<id>", "<Contract>"` appears verbatim in this file. */
+  const claimSplitter = (id, ref, step) => {
+    const r = fakeRpc(chainOf([contractFake(id, ref, SPLITTER6, {answers: {[SEL.claimFor]: () => step}})]));
+    r.estimateGas = async () => ({ok: true, gas: 60_000n});
+    return r;
+  };
+  const claimCtx = (route) => ({...ctx, minPayoutMultiple: 2n, creatorRoute: route});
+  const EOA_ROUTE = {ok: true, route: "eoa", creator: CREATOR6};
+  const CLAIM_COST = 60_000n * ctx.gasPriceWei; // 2.4e15 wei = 0.0024 USDC
+  const claims = (amountRaw) => ({result: ret(w(amountRaw), w(0))});
+
+  it("claims a Portal #6 creator's parked USDC when it clears the payout bar, and holds it when it does not", async () => {
+    const usdcLaunch = launchIn(USDC6, 6, "USDC");
+
+    // ABOVE: 500 USDC parked against a 0.0024 USDC claim.
+    const above = await planCreatorClaim(
+      claimSplitter("portal6-claim-splitter", "ArgusV4HookedSplitter", claims(500n * 10n ** 6n)),
+      usdcLaunch,
+      claimCtx(EOA_ROUTE)
+    );
+    assert.equal(above.ok, true, `${above.why}`);
+    assert.equal(above.act, true, "a creator owed far more than the claim costs must be paid");
+    assert.equal(above.splitter, SPLITTER6, "the claim goes to the splitter");
+    assert.equal(above.creator, CREATOR6);
+    assert.equal(above.calldata, SEL.claimFor + aWord(CREATOR6), "claim(address) names the creator, so it pays them whoever sends it");
+    assert.equal(above.quoteNative18, 500n * 10n ** 18n);
+    assert.equal(above.cost, CLAIM_COST);
+
+    // THE BAR, pinned on both sides: `selectPayable` pays at >= 2x the claim's
+    // own cost. 2 x 2.4e15 wei is 4.8e15 wei, which is 4,800 raw at six decimals.
+    const atBar = await planCreatorClaim(
+      claimSplitter("portal6-claim-splitter", "ArgusV4HookedSplitter", claims(4_800n)),
+      usdcLaunch,
+      claimCtx(EOA_ROUTE)
+    );
+    assert.equal(atBar.act, true, "exactly at the bar is paid, as a holder at the bar is");
+    const below = await planCreatorClaim(
+      claimSplitter("portal6-claim-splitter", "ArgusV4HookedSplitter", claims(4_799n)),
+      usdcLaunch,
+      claimCtx(EOA_ROUTE)
+    );
+    assert.equal(below.ok, true);
+    assert.equal(below.act, false, "one raw unit under the bar is held");
+    assert.equal(below.calldata, undefined);
+    assert.match(below.why, /under 2x/);
+
+    // NOTHING PARKED is an ordinary hold, told apart from every other revert by
+    // its selector, never by its text.
+    const none = await planCreatorClaim(
+      claimSplitter("portal6-claim-splitter", "ArgusV4HookedSplitter", {error: {code: 3, message: "execution reverted", data: NOTHING_TO_CLAIM}}),
+      usdcLaunch,
+      claimCtx(EOA_ROUTE)
+    );
+    assert.equal(none.ok, true);
+    assert.equal(none.act, false);
+    assert.match(none.why, /NothingToClaim/);
+    const broken = await planCreatorClaim(
+      claimSplitter("portal6-claim-splitter", "ArgusV4HookedSplitter", {error: {code: 3, message: "execution reverted", data: sig4("TransferFailed()")}}),
+      usdcLaunch,
+      claimCtx(EOA_ROUTE)
+    );
+    assert.equal(broken.ok, false, "a claim that reverts for any other reason means the creator cannot be paid");
+  });
+
+  it("does not ask a Portal #5 splitter to claim, though it declares claim(address)", async () => {
+    // The in-tree splitter IS #5's, and it DOES declare claim(address): the
+    // fake would answer it with a fortune. The gate is the Portal, not the
+    // selector, so not one call is made on any earlier shape.
+    for (const [kind, words] of [["v4hooked", 10], ["v4hooked", 9], ["v4hooked", 8], ["v4", 5], ["v3", 10]]) {
+      const rpc = claimSplitter("portal5-claim-splitter", "ArgusV4HookedSplitter", claims(10n ** 12n));
+      const r = await planCreatorClaim(rpc, {kind, launchWords: words, symbol: "FIVE", token: TOKEN6, splitter: SPLITTER6}, claimCtx(EOA_ROUTE));
+      assert.equal(r.ok, true);
+      assert.equal(r.act, false, `${kind}[${words}] must not be claimed for`);
+      assert.match(r.why, /not a Portal #6 launch/);
+      assert.equal(rpc.sent.length, 0, `${kind}[${words}]: the keeper asked a pre-#6 splitter something`);
+    }
+    // A row that never went through `readLaunch` is not assumed to be #6 either.
+    const bare = claimSplitter("portal5-claim-splitter", "ArgusV4HookedSplitter", claims(10n ** 12n));
+    const r = await planCreatorClaim(bare, {kind: "v4hooked", symbol: "FIVE", splitter: SPLITTER6}, claimCtx(EOA_ROUTE));
+    assert.equal(r.act, false);
+    assert.equal(bare.sent.length, 0);
+  });
+
+  it("will not auto-claim in a quote that is not the gas token, or into a tracker that cannot pay it out", async () => {
+    // A thousand WETH parked, and no auto-claim: the collect rule, for the same reason.
+    const weth = await planCreatorClaim(
+      claimSplitter("portal6-claim-splitter", "ArgusV4HookedSplitter", claims(1000n * 10n ** 18n)),
+      launchIn(WETH, 18, "WETH"),
+      claimCtx(EOA_ROUTE)
+    );
+    assert.equal(weth.ok, true, "nothing failed to read; the decision is withheld");
+    assert.equal(weth.act, false);
+    assert.equal(weth.quoteIsGasToken, false);
+    assert.equal(weth.calldata, undefined);
+    assert.match(weth.why, /not Arc's gas token/);
+    assert.match(weth.why, /1000\.0{18} WETH/);
+
+    // 🔴 AN IN_KIND REWARD TRACKER AS THE CREATOR. On #6 the claim is an
+    // ERC-20 transfer, which that tracker accepts and can never pay out, so a
+    // claim would destroy the share. Refused before anything is simulated.
+    const inKindRoute = {
+      ok: true,
+      route: "tracker-in-kind-claimable",
+      creator: TRACKER6,
+      creatorIsRewardTracker: true,
+      creatorRewardMode: 2,
+      creatorPayoutAsset: TOKEN6,
+    };
+    const trap = claimSplitter("portal6-claim-splitter", "ArgusV4HookedSplitter", claims(500n * 10n ** 6n));
+    const inKind = await planCreatorClaim(trap, launchIn(USDC6, 6, "USDC"), claimCtx(inKindRoute));
+    assert.equal(inKind.ok, false, "a claim that destroys the creator's share is reported, not quietly skipped");
+    assert.equal(inKind.act, false);
+    assert.match(inKind.why, /CANNOT PAY THIS OUT/);
+    assert.equal(trap.sent.length, 0, "and it is refused before the claim is even simulated");
+
+    // CONTROL: a QUOTE tracker paid in this same quote is a real recipient; the
+    // share funds holder rewards.
+    const quoteRoute = {...inKindRoute, route: "tracker-quote", creatorRewardMode: 1, creatorPayoutAsset: USDC6};
+    const funds = await planCreatorClaim(
+      claimSplitter("portal6-claim-splitter", "ArgusV4HookedSplitter", claims(500n * 10n ** 6n)),
+      launchIn(USDC6, 6, "USDC"),
+      claimCtx(quoteRoute)
+    );
+    assert.equal(funds.act, true, `${funds.why}`);
+
+    // And a creator nobody could read is not an account to pay.
+    const unknown = await planCreatorClaim(
+      claimSplitter("portal6-claim-splitter", "ArgusV4HookedSplitter", claims(500n * 10n ** 6n)),
+      launchIn(USDC6, 6, "USDC"),
+      claimCtx({ok: false, why: "splitter.creator() unreadable: reverted"})
+    );
+    assert.equal(unknown.ok, false);
+    assert.match(unknown.why, /COULD NOT BE ESTABLISHED/);
+  });
+
+  it("re-checks a creator claim before sending it, and sends it to the splitter", async () => {
+    const planned = {
+      action: "creator-claim",
+      ok: true,
+      act: true,
+      symbol: "SIX",
+      splitter: SPLITTER6,
+      creator: CREATOR6,
+      cost: CLAIM_COST,
+      calldata: SEL.claimFor + aWord(CREATOR6),
+    };
+    // Lost the race: the creator, or anybody, claimed first. Ordinary.
+    const raced = recheckVerdict(planned, {ok: false, data: NOTHING_TO_CLAIM, err: "execution reverted"});
+    assert.equal(raced.send, false);
+    assert.equal(raced.problem, undefined, "losing this race is not a fault");
+    assert.match(raced.why, /claimed between the plan and the send/);
+    // Any other revert is a problem.
+    const failed = recheckVerdict(planned, {ok: false, data: "0xdeadbeef", err: "execution reverted"});
+    assert.equal(failed.send, false);
+    assert.ok(failed.problem);
+    // Shrunk below its own cost: not sent. Still worth it: sent.
+    assert.equal(recheckVerdict(planned, {ok: true, ret: ret(w(1n), w(0))}).send, false);
+    assert.equal(recheckVerdict(planned, {ok: true, ret: ret(w(500n * 10n ** 6n), w(0))}).send, true);
+
+    // Through the send path, rehearsed so nothing is sent: the target is the
+    // SPLITTER, not a tracker this row does not carry.
+    const shared = {calls: 0, async call() { return {ok: true, ret: ret(w(500n * 10n ** 6n), w(0))}; }};
+    const problems = [];
+    const a = {...planned};
+    await broadcast({actions: [a], rpc: shared, url: "http://x", rpcEnvName: "R", flags: {real: [], shown: []}, quiet: true, problems, rehearse: true});
+    assert.deepEqual(problems, []);
+    assert.equal(a.rehearsed?.[0]?.to, SPLITTER6);
+    assert.equal(a.rehearsed[0].calldata, planned.calldata);
+  });
 });
 
 describe("the rehearsal", () => {
@@ -4075,10 +4248,13 @@ describe("the RPC fake roster", () => {
       "padkind-v3",
       "padkind-v4",
       "padkind-v4bond",
+      // A #5 splitter that declares claim(address) and must never be asked it.
+      "portal5-claim-splitter",
       // Portal #6's parts. Its token, splitter and hook are bound to the in-tree
       // contracts whose selectors #6's own compiled ABIs (763b8fd) keep for
       // every call the keeper makes; its locker IS `ArgusV4HookedLocker`, and
       // its quote is any ERC-20 that answers `decimals()`.
+      "portal6-claim-splitter",
       "portal6-hook",
       "portal6-locker",
       "portal6-owed-tracker",

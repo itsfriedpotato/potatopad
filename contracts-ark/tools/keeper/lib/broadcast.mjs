@@ -49,7 +49,7 @@
  */
 
 import {TOPIC, describeRevert, word} from "./abi.mjs";
-import {NOTHING_DEPOSITED, SIM_FROM} from "./plan.mjs";
+import {NOTHING_DEPOSITED, NOTHING_TO_CLAIM, SIM_FROM} from "./plan.mjs";
 import {castSend} from "./send.mjs";
 import {toNative18} from "./holders.mjs";
 import {quoteOf} from "./lines.mjs";
@@ -85,6 +85,41 @@ export function recheckVerdict(action, recheck) {
     const amount = word(recheck.ret, 0);
     if (amount === 0n) return {send: false, why: "nothing left unaccounted at the tracker; not sent"};
     return {send: true, why: `${amount} payout units still unaccounted`};
+  }
+
+  if (action.action === "creator-claim") {
+    // THE PORTAL #6 CLAIM RACES LIKE `syncDeposit()`: losing it REVERTS, with
+    // `NothingToClaim()`, because the creator or anybody else claimed first.
+    // That revert is ordinary; every other one is a problem.
+    if (!recheck.ok) {
+      if (recheck.data && recheck.data.startsWith(NOTHING_TO_CLAIM)) {
+        return {send: false, why: "the creator's share was claimed between the plan and the send (NothingToClaim)"};
+      }
+      const d = describeRevert(recheck.data);
+      return {
+        send: false,
+        why: `state moved under the plan: claim(address) now reverts ${d.text}`,
+        problem: `creator claim re-simulation reverted with ${d.text}, which is not NothingToClaim(); not sent`,
+      };
+    }
+    if (recheck.ret.length < 2 + 64 * 2) {
+      return {send: false, why: "claim(address) re-simulation returned fewer than two words", problem: "creator claim re-simulation returned a short answer; not sent"};
+    }
+    const q = quoteOf(action);
+    if (!q.ok) return {send: false, why: q.why, problem: `creator claim re-simulation could not be scaled: ${q.why}; not sent`};
+    if (!q.isGasToken) {
+      return {
+        send: false,
+        why: `this claim is denominated in ${q.symbol}, not the gas token, and there is no price to weigh it against gas`,
+        problem: `a creator claim in ${q.symbol} reached the sender, which planCreatorClaim never plans; not sent`,
+      };
+    }
+    const quoteNative18 = toNative18(word(recheck.ret, 0), q.decimals);
+    const cost = action.cost ?? 0n;
+    if (cost > 0n && quoteNative18 < BigInt(cost)) {
+      return {send: false, why: `what is parked for the creator shrank to ${quoteNative18} wei against a ${cost} wei claim cost`};
+    }
+    return {send: true, why: `${quoteNative18} wei of quote still parked for the creator`};
   }
 
   if (!recheck.ok) {
@@ -264,7 +299,7 @@ export async function broadcast({actions, rpc, url, rpcEnvName, flags, quiet, pr
     const target =
       a.action === "collect"
         ? a.locker
-        : a.action === "splitter-distribute"
+        : a.action === "splitter-distribute" || a.action === "creator-claim"
           ? a.splitter
           : a.tracker;
     if (!target) {

@@ -32,7 +32,7 @@
 import {SEL, addrWord, describeRevert, encAddr, encAddrArray, sig4, word} from "./abi.mjs";
 import {ARC_BLOCK_TIME_S, GAS, batchPlan, collectDecision, maxIdleBand, perHolderGasV4, perHolderSizingGasV4, selectPayable, usdc} from "./economics.mjs";
 import {toNative18} from "./holders.mjs";
-import {FIXED_QUOTE, line, quoteFields, quoteOf} from "./lines.mjs";
+import {FIXED_QUOTE, line, quoteFields, quoteOf, shape} from "./lines.mjs";
 
 /** The v3 line's quote, for its pool-ordering question only. See {quoteSide}. */
 const USDC = FIXED_QUOTE.asset;
@@ -73,6 +73,14 @@ export const SIM_FROM = "0x1111111111111111111111111111111111111111";
  * run if the hash function that produced it is wrong.
  */
 export const NOTHING_DEPOSITED = sig4("NothingDeposited()");
+
+/**
+ * `NothingToClaim()`, the one `claim(address)` revert that means "nothing is
+ * parked for this account" rather than "something is wrong". Declared by the
+ * #5 splitter and by #6's, and matched on the SELECTOR, like
+ * {NOTHING_DEPOSITED}, never on revert text.
+ */
+export const NOTHING_TO_CLAIM = sig4("NothingToClaim()");
 
 /**
  * Which leg of a locker's `(amount0, amount1)` is the quote asset.
@@ -1102,4 +1110,182 @@ export async function planSplitterDistribute(rpc, launch, ctx) {
         `them. Not decided on value; distribute() would allocate them across burn, dividend and liquidity.`
       : d.reason + parityNote(q);
   return {...row, ok: true, act: d.act, why, value: d.value, cost: d.cost, calldata: SEL.splitterDistribute};
+}
+
+/**
+ * THE THIRD HOP ON PORTAL #6: DELIVERING THE CREATOR'S SHARE.
+ *
+ * 🔴 ON #6 THE CREATOR'S QUOTE SHARE IS CREDITED, NOT PUSHED.
+ * `ArgusV4HookedSplitter6` books it with `_accrueQuote(creator, …)` into
+ * `claimableQuote6[creator]` and pays it only through `claim(address account)`,
+ * which has no caller check and pays `account` and nobody else. So after
+ * `collect()` and `splitter.distribute()` the creator's money is one call short
+ * of the creator, and nothing makes that call unless the creator does. This
+ * plans it, on what is parked NOW: a share this run's splitter crank accrues is
+ * claimed on the next run.
+ *
+ * GATED ON THE SHAPE, NOT ON THE SELECTOR. The in-tree #5 splitter declares
+ * `claim(address)` too, and it is NOT asked: a launch decoded at any shape
+ * without a quote word gets an inert row and not one call, so Portals #1 to #5
+ * are planned exactly as before.
+ *
+ * DECIDED LIKE A HOLDER PAYOUT, BECAUSE IT IS ONE: one account, paid when what
+ * it is owed clears `minPayoutMultiple` times what paying it costs - the
+ * `selectPayable` rule {planDistribute} uses - priced from the claim's own
+ * simulation and gas estimate. The simulation is also the measurement: the
+ * claim RETURNS what it would pay, as `collect()` does. Only the quote leg is
+ * valued; a parked token leg rides along unpriced.
+ *
+ * THREE REFUSALS COME BEFORE ANY VALUE:
+ *   - a quote whose scale is unknown ({quoteOf}): `ok: false`;
+ *   - a creator that is a reward tracker whose payout asset is not this quote
+ *     (IN_KIND, NONE, or QUOTE paid in another asset): `ok: false`. On #6 a
+ *     claim is an ERC-20 transfer, which such a tracker accepts and can never
+ *     pay out, so claiming would destroy the share this plan exists to
+ *     deliver. Parked, it is at least still in the splitter;
+ *   - a quote that is not Arc's gas token: `ok: true`, `act: false`, tagged
+ *     REFUSED in the report - {planCollect}'s rule, because "worth its gas"
+ *     would compare two currencies.
+ */
+export async function planCreatorClaim(rpc, launch, ctx) {
+  const splitter = launch.splitter ?? null;
+  const row = {kind: launch.kind, symbol: launch.symbol, token: launch.token, splitter, action: "creator-claim"};
+  const S = launch.launchWords === undefined ? null : shape(launch.kind, launch.launchWords);
+  if (!S || S.quoteAssetWord === null) {
+    return {...row, ok: true, act: false, why: "not a Portal #6 launch: this keeper does not claim creator shares on Portals #1 to #5"};
+  }
+  if (!splitter) {
+    return {
+      ...row,
+      ok: false,
+      act: false,
+      why: "this Portal #6 launch's struct gave splitter == address(0), so there is nowhere to claim the creator's share from",
+    };
+  }
+  const q = quoteOf(launch);
+  if (!q.ok) return {...row, ok: false, act: false, why: q.why};
+  Object.assign(row, quoteFields(q));
+
+  // WHO IS BEING PAID, AND WHETHER PAYING THEM DELIVERS ANYTHING. From
+  // {inspectCreatorRoute}, which already read `creator()` off this splitter
+  // and probed it. A route that was not measured is not "an EOA".
+  const route = ctx.creatorRoute ?? null;
+  if (!route || !route.creator) {
+    return {
+      ...row,
+      ok: false,
+      act: false,
+      why:
+        `the creator of this splitter COULD NOT BE ESTABLISHED (${route?.why ?? "its creator route was not measured"}), ` +
+        `so there is no account to claim for`,
+    };
+  }
+  const creator = route.creator;
+  row.creator = creator;
+  row.creatorRoute = route.route ?? null;
+  if (route.creatorIsRewardTracker) {
+    const payout = route.creatorPayoutAsset ?? null;
+    const sameAsset = payout !== null && payout.toLowerCase() === q.asset.toLowerCase();
+    if (route.creatorRewardMode !== 1 || !sameAsset) {
+      return {
+        ...row,
+        ok: false,
+        act: false,
+        why:
+          `🔴 THE CREATOR IS A REWARD TRACKER THAT CANNOT PAY THIS OUT (${creator}, mode=${route.creatorRewardMode}, ` +
+          `pays ${payout ?? "an unreadable asset"}). On Portal #6 claim(address) is an ERC-20 transfer of ${q.symbol}, ` +
+          `which that tracker accepts and has no path to pay to anyone, so claiming would destroy the creator's ` +
+          `share. The keeper will NOT claim it. Parked in claimableQuote6 it is at least still in the splitter.`,
+      };
+    }
+  }
+
+  const data = SEL.claimFor + encAddr(creator);
+  const sim = await rpc.call(splitter, data, SIM_FROM);
+  if (!sim.ok) {
+    if (sim.data && sim.data.startsWith(NOTHING_TO_CLAIM)) {
+      return {
+        ...row,
+        ok: true,
+        act: false,
+        why: "nothing is parked for the creator (the splitter answered NothingToClaim())",
+        revertKind: "NothingToClaim",
+      };
+    }
+    const d = describeRevert(sim.data);
+    return {
+      ...row,
+      ok: false,
+      act: false,
+      why:
+        `claim(${creator}) reverts in simulation with ${d.text}, which is NOT NothingToClaim() ` +
+        `(${NOTHING_TO_CLAIM}): what is parked for the creator cannot be delivered by this call`,
+      revert: sim.data,
+    };
+  }
+  if (sim.ret.length < 2 + 64 * 2) {
+    return {...row, ok: false, act: false, why: `claim(address) returned ${(sim.ret.length - 2) / 64} words, expected 2`};
+  }
+  // Named legs, `(amountUsdc6, amount18)`: the first is in the launch's own
+  // quote decimals whatever its ABI name says, as on the splitter row.
+  row.quoteUsdc6 = word(sim.ret, 0);
+  row.tokenAmount18 = word(sim.ret, 1);
+  row.quoteNative18 = toNative18(row.quoteUsdc6, q.decimals);
+
+  const est = await rpc.estimateGas(splitter, data, SIM_FROM);
+  if (!est.ok) return {...row, ok: false, act: false, why: `claim(address) estimateGas failed: ${est.err}`};
+  row.gas = est.gas;
+  const cost = est.gas * BigInt(ctx.gasPriceWei);
+
+  if (!q.isGasToken) {
+    return {
+      ...row,
+      ok: true,
+      act: false,
+      cost,
+      why:
+        `this launch trades against ${q.symbol} (${q.asset}), not Arc's gas token, so "is this claim worth its ` +
+        `gas" would compare two assets and this keeper has no price between them. It will NOT auto-claim: ` +
+        `${inQuote(row.quoteNative18, q)} + ${row.tokenAmount18} token units are parked for ${creator} and the ` +
+        `gas is ${usdc(cost)} USDC. claim(address) pays the creator whoever sends it; crank it by hand.`,
+    };
+  }
+  if (row.quoteUsdc6 === 0n) {
+    return {
+      ...row,
+      ok: true,
+      act: false,
+      cost,
+      why:
+        `no QUOTE is parked for the creator, but ${row.tokenAmount18} token units are, and this tool has no ` +
+        `price for them. Not decided on value.`,
+    };
+  }
+
+  const {pay, costPerHolder} = selectPayable([{address: creator, owedNative18: row.quoteNative18}], {
+    perHolderGas: est.gas,
+    gasPriceWei: ctx.gasPriceWei,
+    minMultiple: ctx.minPayoutMultiple,
+  });
+  if (pay.length === 0) {
+    return {
+      ...row,
+      ok: true,
+      act: false,
+      cost,
+      why:
+        `${inQuote(row.quoteNative18, q)} is parked for the creator ${creator}, under ${ctx.minPayoutMultiple}x ` +
+        `the ${usdc(costPerHolder)} USDC a claim costs, the bar every holder payout is held to. Held until it clears.`,
+    };
+  }
+  return {
+    ...row,
+    ok: true,
+    act: true,
+    cost,
+    why:
+      `${inQuote(row.quoteNative18, q)} is parked for the creator ${creator}, at least ${ctx.minPayoutMultiple}x ` +
+      `the ${usdc(costPerHolder)} USDC a claim costs. claim(address) pays the creator and nobody else, whoever sends it.`,
+    calldata: data,
+  };
 }
