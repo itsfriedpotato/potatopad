@@ -23,9 +23,11 @@
     "0x056B278ebB887561249bb05315CEbbb1736CEadF",
     "0xfA6d6aB94D60e460e977eFD805d4b7912af607e2",
     "0x7A17Ab0106C46C0be30623F3EB7F299CC0058338",
-    "0xa36c443A797771Df82533B8B4A86F0AFfd970862"
+    "0xa36c443A797771Df82533B8B4A86F0AFfd970862",
+    "0xA5628A11c412596E1f63b75a2C0284F843C549d6"
   ],
   "provenance": {
+    "0xA5628A11c412596E1f63b75a2C0284F843C549d6": "DEPLOYED.md - ArgusV4Portal6, deployed 2026-09-10 block 20,240,260 (bisected), by the listed deployer",
     "0x0F1C7Cb26D6cD36BD4189E41947658b39437587A": "DEPLOYED.md - ArgusPortal, deployed 2026-09-02 block 18,817,852",
     "0x31198FF00ADE358Ce533e8eA728e25E4810d5756": "DEPLOYED.md - ArkPortal, retired 2026-09-02, tokenCount 0",
     "0xBed9880A0ba12722ba4b8791c0B6F8c74338246C": "ARGUS_INTEGRATION.md and argus-abi.json ONLY. Absent from DEPLOYED.md, tools/checkup.mjs, tools/measure/*. Live, with one launch (ARCASH) and a live fee locker.",

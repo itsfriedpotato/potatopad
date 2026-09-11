@@ -49,9 +49,10 @@
  */
 
 import {TOPIC, describeRevert, word} from "./abi.mjs";
-import {NOTHING_DEPOSITED, SIM_FROM} from "./plan.mjs";
+import {NOTHING_DEPOSITED, NOTHING_TO_CLAIM, SIM_FROM} from "./plan.mjs";
 import {castSend} from "./send.mjs";
 import {toNative18} from "./holders.mjs";
+import {quoteOf} from "./lines.mjs";
 
 /**
  * Does the state still support the plan?
@@ -86,6 +87,41 @@ export function recheckVerdict(action, recheck) {
     return {send: true, why: `${amount} payout units still unaccounted`};
   }
 
+  if (action.action === "creator-claim") {
+    // THE PORTAL #6 CLAIM RACES LIKE `syncDeposit()`: losing it REVERTS, with
+    // `NothingToClaim()`, because the creator or anybody else claimed first.
+    // That revert is ordinary; every other one is a problem.
+    if (!recheck.ok) {
+      if (recheck.data && recheck.data.startsWith(NOTHING_TO_CLAIM)) {
+        return {send: false, why: "the creator's share was claimed between the plan and the send (NothingToClaim)"};
+      }
+      const d = describeRevert(recheck.data);
+      return {
+        send: false,
+        why: `state moved under the plan: claim(address) now reverts ${d.text}`,
+        problem: `creator claim re-simulation reverted with ${d.text}, which is not NothingToClaim(); not sent`,
+      };
+    }
+    if (recheck.ret.length < 2 + 64 * 2) {
+      return {send: false, why: "claim(address) re-simulation returned fewer than two words", problem: "creator claim re-simulation returned a short answer; not sent"};
+    }
+    const q = quoteOf(action);
+    if (!q.ok) return {send: false, why: q.why, problem: `creator claim re-simulation could not be scaled: ${q.why}; not sent`};
+    if (!q.isGasToken) {
+      return {
+        send: false,
+        why: `this claim is denominated in ${q.symbol}, not the gas token, and there is no price to weigh it against gas`,
+        problem: `a creator claim in ${q.symbol} reached the sender, which planCreatorClaim never plans; not sent`,
+      };
+    }
+    const quoteNative18 = toNative18(word(recheck.ret, 0), q.decimals);
+    const cost = action.cost ?? 0n;
+    if (cost > 0n && quoteNative18 < BigInt(cost)) {
+      return {send: false, why: `what is parked for the creator shrank to ${quoteNative18} wei against a ${cost} wei claim cost`};
+    }
+    return {send: true, why: `${quoteNative18} wei of quote still parked for the creator`};
+  }
+
   if (!recheck.ok) {
     const d = describeRevert(recheck.data);
     return {
@@ -104,12 +140,25 @@ export function recheckVerdict(action, recheck) {
     }
     const a0 = word(recheck.ret, 0);
     const a1 = word(recheck.ret, 1);
-    const quote6 = action.quoteIsToken0 ? a0 : a1;
+    const quoteRaw = action.quoteIsToken0 ? a0 : a1;
     const token18 = action.quoteIsToken0 ? a1 : a0;
-    if (quote6 === 0n && token18 === 0n) {
+    if (quoteRaw === 0n && token18 === 0n) {
       return {send: false, why: "another keeper harvested this position between the plan and the send; it would now move nothing"};
     }
-    const quoteNative18 = toNative18(quote6, 6);
+    // The quote leg in the LAUNCH's own decimals, carried on the plan row
+    // because this function is pure and cannot see the launch.
+    const q = quoteOf(action);
+    if (!q.ok) return {send: false, why: q.why, problem: `collect re-simulation could not be scaled: ${q.why}; not sent`};
+    // `planCollect` never plans one of these. This is the sender refusing to be
+    // the place where "worth its gas" gets decided across two assets.
+    if (!q.isGasToken) {
+      return {
+        send: false,
+        why: `this collect is denominated in ${q.symbol}, not the gas token, and there is no price to weigh it against gas`,
+        problem: `a collect in ${q.symbol} reached the sender, which planCollect never plans; not sent`,
+      };
+    }
+    const quoteNative18 = toNative18(quoteRaw, q.decimals);
     const cost = action.cost ?? 0n;
     if (cost > 0n && quoteNative18 < BigInt(cost)) {
       return {
@@ -136,10 +185,12 @@ export function recheckVerdict(action, recheck) {
         problem: "splitter distribute re-simulation returned a short answer; not sent",
       };
     }
-    const quote6 = word(recheck.ret, 0);
+    const quoteRaw = word(recheck.ret, 0);
     const token18 = word(recheck.ret, 1);
-    if (quote6 !== 0n || token18 !== 0n) {
-      return {send: true, why: `${toNative18(quote6, 6)} wei of quote and ${token18} token units still unaccounted`};
+    if (quoteRaw !== 0n || token18 !== 0n) {
+      const q = quoteOf(action);
+      if (!q.ok) return {send: false, why: q.why, problem: `splitter distribute re-simulation could not be scaled: ${q.why}; not sent`};
+      return {send: true, why: `${toNative18(quoteRaw, q.decimals)} wei of quote and ${token18} token units still unaccounted`};
     }
     // (0,0). WHICH OF THE TWO IS IT? A plan made on REVENUE that now shows none
     // lost the race, plainly. A plan made on PARKED PRINCIPAL is genuinely
@@ -218,6 +269,17 @@ export function receiptOutcome(action, receipt) {
       why: payFailed > 0 ? `split, with ${paid} paid and ${payFailed} PARKED` : `split, ${paid} paid`,
     };
   }
+  if (action.action === "creator-claim") {
+    // A claim emits `Claimed(account, asset, amount)` for each leg it pays -
+    // not `Paid` - and reverts rather than parking (`NothingToClaim`,
+    // `TransferFailed`). So a status-1 claim with no `Claimed` moved nothing,
+    // which its own code says cannot happen: reported, not assumed.
+    const claimed = count(TOPIC.claimed);
+    if (claimed === 0) {
+      return {paid: 0, payFailed, why: "this claim emitted no Claimed event: nothing reached the creator", problem: true};
+    }
+    return {paid: claimed, payFailed, why: `claimed: ${claimed} leg(s) paid to the creator`};
+  }
   if (action.action !== "distribute") return {paid, payFailed, why: null};
   if (paid === 0 && payFailed === 0) {
     return {paid, payFailed, why: "this batch emitted neither Paid nor PayFailed: it paid NOBODY", problem: true};
@@ -248,7 +310,7 @@ export async function broadcast({actions, rpc, url, rpcEnvName, flags, quiet, pr
     const target =
       a.action === "collect"
         ? a.locker
-        : a.action === "splitter-distribute"
+        : a.action === "splitter-distribute" || a.action === "creator-claim"
           ? a.splitter
           : a.tracker;
     if (!target) {

@@ -602,7 +602,7 @@ const MUTANTS = [
     to: "  const S = shape(kind, words) ?? line(kind).shapes[String(line(kind).abiPinnedWidth)];\n  if (false) {\n    return {\n      ok: false,\n      words,\n      widthSource,",
     kills: "refuses a pad whose launches() width no shape describes",
     control: "decodes a hooked pad at the width the PAD returns, not the width the line pins",
-    note: "an 11-word Portal decoded at 10 yields a positionId that is a real position belonging to another launch",
+    note: "a 12-word Portal decoded at 10 yields a positionId that is a real position belonging to another launch",
   },
   {
     id: "M47-per-token-width-not-checked-against-the-pad",

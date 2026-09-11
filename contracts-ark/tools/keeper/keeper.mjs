@@ -62,8 +62,9 @@ import {Rpc} from "./lib/rpc.mjs";
 import {discover} from "./lib/discover.mjs";
 import {gwei, usdc} from "./lib/economics.mjs";
 import {birthBlock, readOwed, scanHolderCandidates, toNative18, updateSkipLedger} from "./lib/holders.mjs";
-import {inspectCreatorRoute, planCollect, planDistribute, planSplitterDistribute, planSync} from "./lib/plan.mjs";
+import {inspectCreatorRoute, planCollect, planCreatorClaim, planDistribute, planSplitterDistribute, planSync} from "./lib/plan.mjs";
 import {broadcast} from "./lib/broadcast.mjs";
+import {quoteOf} from "./lib/lines.mjs";
 import {armed} from "./lib/send.mjs";
 import {TOPIC} from "./lib/abi.mjs";
 
@@ -382,6 +383,13 @@ async function main() {
       // milestone at all, and that is a third fact again.
       if (L.hookBonded !== undefined) row.hookBonded = L.hookBonded;
       if (L.hookBondBound !== undefined) row.hookBondBound = L.hookBondBound;
+      // PORTAL #6 ONLY: the quote this launch trades against. `undefined` on
+      // every other shape, whose quote is `0x3600` by construction.
+      if (L.quoteAsset !== undefined) {
+        row.quoteAsset = L.quoteAsset;
+        row.quoteSymbol = L.quoteSymbol ?? null;
+        row.quoteDecimals = L.quoteDecimals ?? null;
+      }
 
       if (L.locker) {
         let lc;
@@ -451,6 +459,19 @@ async function main() {
       } catch (e) {
         problems.push(`${L.symbol ?? L.token} splitter distribute COULD NOT BE MEASURED: ${e.message}`);
         out.actions.push({action: "splitter-distribute", symbol: L.symbol, splitter: L.splitter ?? null, ok: false, why: e.message});
+      }
+
+      // 🔴 THE THIRD HOP, PORTAL #6 ONLY. The creator's share is CREDITED to
+      // `claimableQuote6` by the splitter and reaches the creator only through
+      // `claim(address)`, which pays the named account whoever sends it. The
+      // plan is inert on every earlier Portal and gets no row there.
+      try {
+        const cl = await planCreatorClaim(rpc, L, {...ctx, creatorRoute: route});
+        if (!cl.ok) problems.push(`${L.symbol ?? L.token} creator claim: ${cl.why}`);
+        if (L.quoteAsset !== undefined || !cl.ok) out.actions.push(cl);
+      } catch (e) {
+        problems.push(`${L.symbol ?? L.token} creator claim COULD NOT BE MEASURED: ${e.message}`);
+        out.actions.push({action: "creator-claim", symbol: L.symbol, splitter: L.splitter ?? null, ok: false, why: e.message});
       }
 
       if (opts.holders) {
@@ -556,6 +577,8 @@ async function holderReader(rpc, tracker, launch, head, state) {
       tracker,
       rewardMode: launch.rewardMode,
       payoutDecimals: launch.payoutDecimals,
+      quoteAsset: launch.quoteAsset,
+      quoteDecimals: launch.quoteDecimals,
     },
     [...known]
   );
@@ -625,6 +648,9 @@ function printReport(o) {
     if (L.buyTaxBps !== undefined || L.sellTaxBps !== undefined) {
       line(`      tax     buy ${L.buyTaxBps ?? "?"} bps / sell ${L.sellTaxBps ?? "?"} bps   hook ${L.hook ?? "none"}`);
     }
+    if (L.quoteAsset !== undefined) {
+      line(`      quote   ${L.quoteSymbol ?? "?"} ${L.quoteAsset ?? "none"}  ${L.quoteDecimals ?? "UNKNOWN"} decimals`);
+    }
     if (L.secondsSinceLastCollect !== undefined && L.secondsSinceLastCollect !== null) {
       line(`      last collect ${(L.secondsSinceLastCollect / 3600).toFixed(1)} h ago (block ${L.lastCollectBlock})`);
     } else if (L.locker) {
@@ -634,9 +660,22 @@ function printReport(o) {
   line();
   line("  actions:");
   for (const a of o.actions) {
-    const tag = !a.ok ? "UNREADABLE" : a.act ? "CRANK     " : "hold      ";
+    // A collect withheld because its quote has no price against gas is not an
+    // ordinary hold, and it is tagged so it cannot be read as one.
+    const refused = (a.action === "collect" || a.action === "creator-claim") && a.quoteIsGasToken === false;
+    const tag = !a.ok ? "UNREADABLE" : a.act ? "CRANK     " : refused ? "REFUSED   " : "hold      ";
+    // The unit every QUOTE figure on this row is printed in: `0x3600` at six on
+    // every Portal before #6, which prints exactly what it always printed. Gas
+    // figures stay USDC whatever the quote, because gas is paid in USDC.
+    const q = quoteOf(a);
+    const qdp = q.ok ? q.decimals : 6;
+    const qsym = q.ok ? q.symbol : "(quote of UNKNOWN scale)";
     const where =
-      a.action === "collect" ? a.locker : a.action === "splitter-distribute" ? a.splitter : a.tracker;
+      a.action === "collect"
+        ? a.locker
+        : a.action === "splitter-distribute" || a.action === "creator-claim"
+          ? a.splitter
+          : a.tracker;
     line(`    ${tag} ${a.action.padEnd(13)} ${a.symbol ?? "?"} ${where ?? ""}`);
     // 🔴 TWO ACTIONS CARRY A `quoteNative18` AND THEY DO NOT MEAN THE SAME
     // THING, so they must not print the same sentence. `collect()` returns the
@@ -649,25 +688,32 @@ function printReport(o) {
     // chain state, on the exact row this stage was added to make honest.
     if (a.action === "splitter-distribute" && a.quoteNative18 !== undefined) {
       line(
-        `               splits ${usdc(a.quoteNative18)} USDC` +
+        `               splits ${usdc(a.quoteNative18, qdp)} ${qsym}` +
           ` + ${a.tokenAmount18} token units across treasury / creator / burn / dividend / liquidity` +
           ` (the token leg is unpriced here)`
       );
       if (a.pendingPrincipalQuote6 || a.pendingPrincipalToken18) {
         line(
-          `               parked principal ${usdc(toNative18(a.pendingPrincipalQuote6 ?? 0n, 6))} USDC` +
+          `               parked principal ${usdc(toNative18(a.pendingPrincipalQuote6 ?? 0n, qdp), qdp)} ${qsym}` +
             ` + ${a.pendingPrincipalToken18 ?? 0n} token units, from a liquidity add that failed earlier`
         );
       }
+    } else if (a.action === "creator-claim" && a.quoteNative18 !== undefined) {
+      // Not the collect sentence: a claim moves parked money to ONE account
+      // and burns nothing.
+      line(
+        `               claims ${usdc(a.quoteNative18, qdp)} ${qsym} + ${a.tokenAmount18} token units` +
+          ` for the creator ${a.creator}`
+      );
     } else if (a.quoteNative18 !== undefined) {
       line(
-        `               harvest ${usdc(a.quoteNative18)} USDC` +
+        `               harvest ${usdc(a.quoteNative18, qdp)} ${qsym}` +
           ` + ${a.tokenRaw18} token units, which collect() BURNS (unpriced here)`
       );
     }
     if (a.gas) line(`               gas ${a.gas} = ${usdc(a.cost ?? 0n)} USDC`);
     if (a.accrualPerHourNative18) {
-      line(`               this locker earns ${usdc(a.accrualPerHourNative18)} USDC/hour, from its own harvest history`);
+      line(`               this locker earns ${usdc(a.accrualPerHourNative18, qdp)} ${qsym}/hour, from its own harvest history`);
     }
     // WHERE `--max-idle` COULD DECIDE ANYTHING. Printed on every locker whether
     // or not it fired, because "this is a product decision" is only an honest
