@@ -8,12 +8,14 @@ import {
   anyParked,
   canClaim,
   claimParkedButton,
+  creatorPaidRead,
   feeButton,
   feeFigures,
   hasPaidHistory,
   hasPending,
   isCreator,
   paidFigures,
+  paidFromRead,
   paidLifetimeNote,
   paidNote,
   parkedNote,
@@ -28,6 +30,7 @@ import {
   type CreatorPayout,
   type FeeButtonAction,
   type LockerView,
+  type QuoteUnit,
 } from "./fees";
 
 /* --------------------------------------------------------------------------- *
@@ -762,7 +765,11 @@ describe("yoursNote", () => {
 /// from a launch that had never paid anybody.
 function payout(over: Partial<CreatorPayout> = {}): CreatorPayout {
   return {
-    paidQuote6: 197_803_814n,
+    paidUsdc6: 197_803_814n,
+    // A USDC launch: its whole quote leg is `paidUsdc6`, so there is no second
+    // quote bucket and no unit to name for one.
+    paidQuoteRaw: 0n,
+    paidQuote: null,
     paidToken18: 0n,
     // Thirteen distinct transactions, which is what $LOCK's splitter had really
     // paid its creator when this was written.
@@ -783,14 +790,14 @@ describe("hasPaidHistory", () => {
     // NOT "there are no payments". A partial walk returns null and the block
     // does not render, because a partial sum is a smaller, plausible, wrong
     // number - measured at a fourteenth of the truth on a live launch.
-    assert.equal(hasPaidHistory(payout({paidQuote6: null})), false);
+    assert.equal(hasPaidHistory(payout({paidUsdc6: null})), false);
   });
 
   it("is true for a complete walk that found nothing", () => {
     // Zero is a finding. "This launch has paid out nothing yet" is exactly the
     // news a creator opening a fresh launch needs, and it is the opposite news
     // from "we could not look".
-    assert.equal(hasPaidHistory(payout({paidQuote6: 0n, paidToken18: 0n})), true);
+    assert.equal(hasPaidHistory(payout({paidUsdc6: 0n, paidToken18: 0n})), true);
   });
 });
 
@@ -807,17 +814,17 @@ describe("paidNote is the CLAIMABLE tile's line, and separates the two zeros", (
     // What the launch has paid over its LIFE is the other tile's job. Splitting
     // them is what lets each figure carry its own explanation instead of one
     // sentence trying to cover both.
-    const note = paidNote(payout({paidQuote6: 0n, paidToken18: 0n}));
+    const note = paidNote(payout({paidUsdc6: 0n, paidToken18: 0n}));
     assert.match(note, /^Nothing waiting$/i);
   });
 
   it("gives those two states different sentences", () => {
     // The whole feature is that these two "$0.00 to claim" cards do not read
     // the same. An edit that collapses them passes every other test here.
-    assert.notEqual(paidNote(payout()), paidNote(payout({paidQuote6: 0n, paidToken18: 0n})));
+    assert.notEqual(paidNote(payout()), paidNote(payout({paidUsdc6: 0n, paidToken18: 0n})));
     assert.notEqual(
       paidLifetimeNote(payout()),
-      paidLifetimeNote(payout({paidQuote6: 0n, paidToken18: 0n}))
+      paidLifetimeNote(payout({paidUsdc6: 0n, paidToken18: 0n}))
     );
   });
 
@@ -846,10 +853,10 @@ describe("paidNote is the CLAIMABLE tile's line, and separates the two zeros", (
     // the site as broken.
     for (const p of [
       payout(),
-      payout({paidQuote6: 0n, paidToken18: 0n}),
+      payout({paidUsdc6: 0n, paidToken18: 0n}),
       payout({parkedNative18: 5n}),
       payout({parkedNative18: null}),
-      payout({creatorBps: 0, paidQuote6: 0n, paidToken18: 0n}),
+      payout({creatorBps: 0, paidUsdc6: 0n, paidToken18: 0n}),
     ]) {
       assert.doesNotMatch(paidNote(p), /\bclaim (it|them|now|here)\b|press|button|connect/i);
     }
@@ -875,14 +882,14 @@ describe("paidNote is the CLAIMABLE tile's line, and separates the two zeros", (
   });
 
   it("is silent when there is no history to talk about", () => {
-    assert.equal(paidNote(payout({paidQuote6: null})), "");
+    assert.equal(paidNote(payout({paidUsdc6: null})), "");
   });
 
   it("stays silent when the lifetime tile already explains the zero", () => {
     // A launch that pays its creator nothing has TWO zeros and one reason. The
     // reason belongs beside the lifetime figure; repeating it here would fill
     // the card with two sentences saying the same thing.
-    assert.equal(paidNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 0})), "");
+    assert.equal(paidNote(payout({paidUsdc6: 0n, paidToken18: 0n, creatorBps: 0})), "");
   });
 });
 
@@ -938,9 +945,9 @@ describe("the claim-only line, where a waiting balance is not a failure", () => 
     // the very launches that are working correctly.
     for (const over of [
       {},
-      {paidQuote6: 0n, paidToken18: 0n},
-      {creatorBps: 0, paidQuote6: 0n, paidToken18: 0n},
-      {paidQuote6: null},
+      {paidUsdc6: 0n, paidToken18: 0n},
+      {creatorBps: 0, paidUsdc6: 0n, paidToken18: 0n},
+      {paidUsdc6: null},
       {parkedNative18: null, parkedToken18: null},
     ] as Partial<CreatorPayout>[]) {
       assert.equal(
@@ -1135,7 +1142,7 @@ describe("paidLifetimeNote says what the lifetime figure counts", () => {
     // dividends. The block read "$0.00 - nothing has been paid out yet, your
     // fees are sent to you automatically once the first ones come in", on a
     // launch where the first ones can never come. Seen on the real page.
-    const note = paidLifetimeNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 0}));
+    const note = paidLifetimeNote(payout({paidUsdc6: 0n, paidToken18: 0n, creatorBps: 0}));
     assert.match(note, /pays its creator nothing/i);
     assert.doesNotMatch(note, /yet/i);
   });
@@ -1151,13 +1158,13 @@ describe("paidLifetimeNote says what the lifetime figure counts", () => {
     // the tracker null that told a token paying 100% dividends that it pays
     // none.
     assert.equal(
-      paidLifetimeNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: null})),
-      paidLifetimeNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 5_000}))
+      paidLifetimeNote(payout({paidUsdc6: 0n, paidToken18: 0n, creatorBps: null})),
+      paidLifetimeNote(payout({paidUsdc6: 0n, paidToken18: 0n, creatorBps: 5_000}))
     );
   });
 
   it("is silent when there is no history", () => {
-    assert.equal(paidLifetimeNote(payout({paidQuote6: null})), "");
+    assert.equal(paidLifetimeNote(payout({paidUsdc6: null})), "");
   });
 });
 
@@ -1171,8 +1178,8 @@ describe("the three zero-states stay distinguishable as pairs", () => {
 
   it("tells apart already-paid, nothing-yet, and never", () => {
     const alreadyPaid = pair(payout());
-    const nothingYet = pair(payout({paidQuote6: 0n, paidToken18: 0n}));
-    const never = pair(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 0}));
+    const nothingYet = pair(payout({paidUsdc6: 0n, paidToken18: 0n}));
+    const never = pair(payout({paidUsdc6: 0n, paidToken18: 0n, creatorBps: 0}));
     assert.notEqual(alreadyPaid, nothingYet);
     assert.notEqual(nothingYet, never);
     assert.notEqual(alreadyPaid, never);
@@ -1182,8 +1189,8 @@ describe("the three zero-states stay distinguishable as pairs", () => {
     // A zero with no words beside it is the exact state a creator misread as a
     // broken site. Whichever of the two lines carries it, SOMETHING must.
     for (const p of [
-      payout({paidQuote6: 0n, paidToken18: 0n}),
-      payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 0}),
+      payout({paidUsdc6: 0n, paidToken18: 0n}),
+      payout({paidUsdc6: 0n, paidToken18: 0n, creatorBps: 0}),
       payout({parkedNative18: 5n}),
       payout({parkedNative18: null, parkedToken18: null}),
     ]) {
@@ -1212,13 +1219,84 @@ describe("paidFigures", () => {
   });
 
   it("shows a dash, not a dollar figure, for anything unread", () => {
-    const f = paidFigures(payout({paidQuote6: null, parkedNative18: null}));
+    const f = paidFigures(payout({paidUsdc6: null, parkedNative18: null}));
     assert.equal(f.paid, "-");
     assert.equal(f.parked, "-");
   });
 
   it("names a sub-cent total rather than rounding it away to $0.00", () => {
-    assert.equal(paidFigures(payout({paidQuote6: 500n})).paid, "<$0.01");
+    assert.equal(paidFigures(payout({paidUsdc6: 500n})).paid, "<$0.01");
+  });
+});
+
+describe("a payout in three currencies: USDC, the launch's quote, and the token", () => {
+  const ARGUS: QuoteUnit = {symbol: "ARGUS", decimals: 18};
+  /// 5,723.58 ARGUS, the creator share the BABYARGUS fee-path simulation
+  /// accrued and `claim` paid in full (SPEC_QUOTE_AUTO_ADMISSION.md 8.1).
+  const ARGUS_PAID = 5_723_580_000_000_000_000_000n;
+
+  it("heads with the quote amount when the quote is all a Portal #6 launch ever paid", () => {
+    // "$0.00" over ARGUS payments reads as no money. It is not converted to
+    // dollars either: ARGUS paid last week is not worth today's price.
+    const f = paidFigures(payout({paidUsdc6: 0n, paidQuoteRaw: ARGUS_PAID, paidQuote: ARGUS}));
+    assert.equal(f.paid, "5,723.58 ARGUS");
+    assert.equal(f.alsoPaidInQuote, "");
+  });
+
+  it("heads with dollars when Portal #7 paid USDC too, and names the quote leg beside it", () => {
+    const f = paidFigures(payout({paidUsdc6: 12_500_000n, paidQuoteRaw: ARGUS_PAID, paidQuote: ARGUS}));
+    assert.equal(f.paid, "$12.50");
+    assert.equal(f.alsoPaidInQuote, "5,723.58 ARGUS");
+  });
+
+  it("never reads the 18dp quote leg as 6dp dollars", () => {
+    // The trap the old two-bucket sum walked into: 5,723.58 ARGUS read as USDC
+    // is $5,723,580,000,000,000.
+    const f = paidFigures(payout({paidUsdc6: 0n, paidQuoteRaw: ARGUS_PAID, paidQuote: ARGUS}));
+    assert.doesNotMatch(f.paid, /\$/);
+  });
+
+  it("counts a quote-only payout as paid in both sub-lines", () => {
+    const p = payout({paidUsdc6: 0n, paidQuoteRaw: ARGUS_PAID, paidQuote: ARGUS, paidToken18: 0n});
+    assert.equal(paidNote(p), "All sent, nothing waiting");
+    assert.equal(paidLifetimeNote(p), "Across 13 payments");
+  });
+
+  it("keeps a USDC launch exactly as it was", () => {
+    const f = paidFigures(payout());
+    assert.equal(f.paid, "$197.80");
+    assert.equal(f.alsoPaidInQuote, "");
+  });
+
+  it("crosses to the card with the quote's unit riding beside its amount", () => {
+    const read = creatorPaidRead(
+      {usdc6: 1n, quoteRaw: ARGUS_PAID, token18: 2n, payments: 3},
+      ARGUS
+    );
+    assert.deepEqual(read, {usdc6: "1", quoteRaw: ARGUS_PAID.toString(), token18: "2", payments: 3, quote: ARGUS});
+    assert.deepEqual(paidFromRead(read), {
+      paidUsdc6: 1n,
+      paidQuoteRaw: ARGUS_PAID,
+      paidQuote: ARGUS,
+      paidToken18: 2n,
+      payments: 3,
+    });
+  });
+
+  it("withholds a quote leg nothing can name the unit of, rather than print a raw number", () => {
+    assert.equal(creatorPaidRead({usdc6: 0n, quoteRaw: 1n, token18: 0n, payments: 1}, null), null);
+    // No quote leg, no unit needed: a USDC launch the site cannot name is fine.
+    assert.notEqual(creatorPaidRead({usdc6: 5n, quoteRaw: 0n, token18: 0n, payments: 1}, null), null);
+  });
+
+  it("reads an absent walk as every figure unknown, never as zeros", () => {
+    assert.deepEqual(paidFromRead(null), {
+      paidUsdc6: null,
+      paidQuoteRaw: null,
+      paidQuote: null,
+      paidToken18: null,
+      payments: null,
+    });
   });
 });
 

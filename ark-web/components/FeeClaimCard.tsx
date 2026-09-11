@@ -12,6 +12,7 @@ import {
   isCreator as isCreatorOf,
   claimParkedButton,
   paidFigures,
+  paidFromRead,
   paidLifetimeNote,
   paidNote,
   parkedNote,
@@ -20,6 +21,7 @@ import {
   usd,
   usdFromNative18,
   yoursNote,
+  type CreatorPaidRead,
   type CreatorPayout,
   type LockerView,
   type ParkedClaim,
@@ -376,11 +378,13 @@ function PaidHistory({
         <Tile label="Still to be claimed" value={lifetime.parked} note={paidNote(payout)} />
       </div>
 
-      {/* The token legs, under both tiles rather than inside either, because
-          they are the same two facts in a currency that is not money and a
-          22px token quantity beside a dollar figure reads as a second price. */}
-      {(paidToken18 > 0n || parkedToken18 > 0n) && (
+      {/* The other legs, under both tiles rather than inside either, because
+          a 22px quantity of a second currency beside a dollar figure reads as
+          a second price. The quote's leg is here only when the headline is
+          dollars; `paidFigures` heads with it when it is all there is. */}
+      {(lifetime.alsoPaidInQuote || paidToken18 > 0n || parkedToken18 > 0n) && (
         <p className="mt-3 text-[10px] leading-relaxed text-muted">
+          {lifetime.alsoPaidInQuote && <>Plus {lifetime.alsoPaidInQuote} paid in the quote. </>}
           {paidToken18 > 0n && <>Plus {tokens(paidToken18)} paid in the token itself. </>}
           {parkedToken18 > 0n && <>{tokens(parkedToken18)} of the token is also waiting.</>}
         </p>
@@ -443,7 +447,7 @@ export function FeeClaimCard({
 }: {
   token: Address;
   symbol: string;
-  creatorPaid?: {quote6: string; token18: string; payments: number} | null;
+  creatorPaid?: CreatorPaidRead | null;
   creatorTaxBps?: number | null;
 }) {
   /// Read from the shared context in lib/wallet.tsx, not held here. This card
@@ -1119,14 +1123,13 @@ export function FeeClaimCard({
   const btn = feeButton({view: v, account, yoursNative18, busy});
 
   // The server's log walk and the card's own live reads, joined into the one
-  // shape lib/fees.ts decides from. The strings are parsed here rather than in
-  // `lib/fees` so every figure that file reasons about is a bigint with its
-  // scale in its name: `quote6` is SIX decimals off `Paid`, `parkedNative18` is
+  // shape lib/fees.ts decides from. The strings are parsed by `paidFromRead`
+  // so every figure that file reasons about is a bigint with its scale in its
+  // name: `paidUsdc6` is SIX decimals off `Paid`, `paidQuoteRaw` is the
+  // quote's own raw units with the unit beside it, `parkedNative18` is
   // eighteen off `claimableQuote6 * 1e12`, and mixing them is the 1e12 error.
   const payout: CreatorPayout = {
-    paidQuote6: creatorPaid ? BigInt(creatorPaid.quote6) : null,
-    paidToken18: creatorPaid ? BigInt(creatorPaid.token18) : null,
-    payments: creatorPaid ? creatorPaid.payments : null,
+    ...paidFromRead(creatorPaid),
     parkedNative18: v.parkedCreatorNative18,
     parkedToken18: v.parkedCreatorToken18,
     creatorBps: creatorTaxBps,
