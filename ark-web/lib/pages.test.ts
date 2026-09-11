@@ -374,19 +374,29 @@ test("the board's hero folds graduation with the same function /stats uses", () 
 test("the daily bars say on screen that today is not among them", () => {
   // The bars are complete UTC days and the grid above them is a rolling 24
   // hours, so on a busy day they are far apart with nothing saying why.
-  // Measured 2026-09-11: VOLUME 24H $437.1K over a newest bar of $54.8K, where
-  // the window was $435.5K of today plus a $2.1K tail of the day before.
+  // Measured 2026-09-11 at head block 20,387,561: VOLUME 24H $443.3K over a
+  // newest bar of $54.8K, where the window was $442.5K of the day IN PROGRESS
+  // plus a tail of the day before. Both figures were right.
   const src = readFileSync(new URL("../app/stats/page.tsx", import.meta.url), "utf8");
-  // JSX comments come out FIRST. The comment above that caption explains the
-  // change by quoting the old wording, so a regex over raw source finds the
+  // JSX comments come out FIRST. The comment above that sentence explains the
+  // change by quoting the measurement, so a regex over raw source finds the
   // explanation before it finds the sentence a reader actually sees - which is
   // exactly how this assertion failed on its first run.
   const code = src.replace(/\{\/\*[\s\S]*?\*\/\}/g, " ");
-  const caption = code.match(/Complete UTC days[^<{]*/)?.[0] ?? "";
-  assert.ok(caption.length > 0, "the daily chart lost its caption");
+  // The sentence moved off the per-chart caption and onto the section, so it is
+  // said ONCE for both charts rather than twice. It also now carries the other
+  // half of the reconciliation - that the cards above are a rolling window -
+  // which is the part that makes the gap explicable rather than merely
+  // disclosed.
+  const caption = code.match(/The 24h figures above[^<{]*/)?.[0] ?? "";
+  assert.ok(caption.length > 0, "the daily bars lost the sentence reconciling them with the cards");
+  assert.ok(
+    /rolling window/i.test(caption),
+    `the sentence does not say the cards are a rolling window: "${caption}"`,
+  );
   assert.ok(
     /today is not here yet/i.test(caption),
-    `the caption does not say today is excluded: "${caption}"`,
+    `the sentence does not say today is excluded: "${caption}"`,
   );
 });
 

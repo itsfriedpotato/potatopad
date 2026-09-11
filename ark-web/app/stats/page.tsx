@@ -9,7 +9,9 @@ import {
   type DailyBucket,
   type Figure,
 } from "@/lib/padStats";
+import {dailySeries, dayShortUtc, type DailySeries} from "@/lib/dailyBars";
 import {formatCompactUsd} from "@/lib/arc";
+import {DailyBars} from "@/components/DailyBars";
 import {TokenAvatar} from "@/components/TokenAvatar";
 
 export const metadata: Metadata = {
@@ -70,122 +72,62 @@ export default async function StatsPage() {
   );
 }
 
-/// One metric, one bar per completed UTC day, newest on the right.
+/// One metric, one bar per completed UTC day, oldest left to newest right.
+///
+/// 🔴 THE FIGURE IN THE CORNER IS THE PERIOD TOTAL, AND IT USED TO BE THE LAST
+/// BAR. That is the defect this card was rebuilt for. A card headed "Volume"
+/// printed $54.8K - the newest bar alone - beside a card headed "Volume, 24h"
+/// printing $443.3K, and both were correct: one is a calendar day, the other a
+/// rolling window ending now that was almost entirely the day in progress. Two
+/// numbers eight times apart under near-identical labels read as a site that
+/// cannot add up. The total is the one figure a reader can check against the
+/// bars underneath it by eye.
+///
+/// THE WINDOW IS STATED UNDER THE FIGURE, because this page now carries three
+/// volumes: a rolling 24 hours, an all-time sum, and this. `padFigures` already
+/// refuses a bare "Volume" for exactly that reason - it reads as all-time - so
+/// a total that named no window would be the same mistake one card over.
 ///
 /// SCALED TO ITS OWN MAXIMUM, with no y-axis. The tallest bar is that metric's
-/// best day and every other bar is read against it; putting numbers up the side
-/// would invite reading a value off a 96px column when the figure that matters
-/// is already printed in the corner. The tallest day is labelled, so the scale
-/// is stated once rather than implied by a grid.
+/// best day and every other bar is read against it. The per-bar figures are in
+/// the hover readout, so the peak is no longer printed in the caption: putting
+/// numbers up the side would invite reading a value off a 160px column.
 ///
-/// THE NEWEST BAR IS HIGHLIGHTED, which is the one thing a reader is looking
-/// for - it is the most recent complete day and the number in the corner.
-///
-/// A ZERO DAY DRAWS A HAIRLINE rather than nothing. A day the pad did not trade
-/// is a fact, and a gap in a row of bars reads as missing data.
-function DailyChart({
-  title,
-  daily,
-  value,
-  format,
-}: {
-  title: string;
-  daily: DailyBucket[];
-  value: (b: DailyBucket) => bigint;
-  format: (v: bigint) => string;
-}) {
-  const vals = daily.map(value);
-  const max = vals.reduce((a, b) => (b > a ? b : a), 0n);
-  const latest = vals[vals.length - 1] ?? 0n;
-  const day = (sec: number) =>
-    new Date(sec * 1000).toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      timeZone: "UTC",
-    });
+/// Everything it draws is computed by `dailySeries`, which is where the rules
+/// that a typecheck cannot see are asserted. See lib/dailyBars.ts.
+function DailyCard({title, series}: {title: string; series: DailySeries | null}) {
+  // Null is an empty series, which happens both for a pad with no complete day
+  // and for a log walk that failed. Neither is "nothing traded", so there is no
+  // card rather than a $0 headline over an empty row.
+  if (series === null) return null;
+  const oldest = series.marks[0];
+  const newest = series.marks[series.latestIndex];
 
   return (
     <div className="rounded-card border border-line bg-card p-4">
-      <div className="flex items-baseline justify-between gap-3">
-        <h3 className="text-[10px] uppercase tracking-[0.09em] text-gold">{title}</h3>
-        <span className="text-[15px] tabular-nums text-cream">{format(latest)}</span>
-      </div>
-      {/* 🔴 IT SAYS TODAY IS MISSING, because the bars and the grid above are
-          eight hours apart on a busy day and nothing said why. Measured on
-          2026-09-11: the grid read "Volume, 24h $437.1K" over a newest bar of
-          $54.8K, and the reason is entirely that the 24h window is $435.5K of
-          TODAY plus a $2.1K tail of the day before, while the bars stop at
-          midnight. "Complete UTC days" was true and nobody reads it as "so the
-          big number above is not on this chart". */}
-      <p className="mt-1 text-[10px] text-muted">
-        Complete UTC days, so today is not here yet. Latest{" "}
-        {day(daily[daily.length - 1].dayStartSec)}, peak {format(max)}.
-      </p>
-
-      {/* 🔴 TALLER AND NARROWER, AND THE HEIGHT IS THE POINT. At 96px with
-          seven days the bars were wide slabs and a good day looked like a
-          slightly taller slab: the shape carried almost none of the growth the
-          numbers show. Height is what a bar chart encodes with, so giving it
-          more room is giving the data more room, not decoration.
-
-          The width cap does the other half. `flex-1` alone spreads seven bars
-          across the full card, so each is far wider than it is tall and the
-          series reads as a block. Capped and centred, the bars stay bars at
-          seven days and still fill the space at thirty. */}
-      <div className="mt-4 flex h-[160px] items-end gap-[6px]">
-        {daily.map((b, i) => {
-          const v = value(b);
-          // Percentages against a bigint max, kept in bigint until the last
-          // step: these are 6dp dollar amounts and a busy day can pass 2^53.
-          const pct = max === 0n ? 0 : Number((v * 1000n) / max) / 10;
-          const newest = i === daily.length - 1;
-          return (
-            <div
-              key={b.dayStartSec}
-              title={`${day(b.dayStartSec)} UTC: ${format(v)}`}
-              className="group/bar flex h-full flex-1 items-end justify-center"
-            >
-              <div
-                className={`w-full max-w-[34px] rounded-[3px] transition-colors ${
-                  // 🔴 ONE COLOUR AT TWO OPACITIES, NOT TWO COLOURS. This was
-                  // `gold` for the newest bar and `gold-lo` for the rest, which
-                  // reads as a highlight in dark - where `gold` is the LIGHTER
-                  // of the two - and inverts in light, where it is the darker.
-                  // Worse, in light the pair sits about 1.2 apart: too close to
-                  // look deliberate, far enough to look like a mistake, which
-                  // is exactly how it was reported.
-                  //
-                  // Opacity holds the relationship in both themes because it is
-                  // a relationship rather than a second value: the newest bar is
-                  // always the solid one and the rest are always the same hue
-                  // stepped back from it, whichever way round the palette runs.
-                  // 🔴 /75, NOT /45, AND IT WAS MEASURED IN DARK. At /45 the
-                  // older bars blended to rgb(103,92,146) over the dark card and
-                  // measured 2.06:1, under the 3:1 a non-text mark needs. The
-                  // newest bar was fine at 4.51:1, which is how it passed a look
-                  // in light and shipped: the eye checks the bright one.
-                  //
-                  // Opacity over a card is not a colour. It resolves against
-                  // `--card`, which differs per theme, so one number cannot be
-                  // assumed to hold in both and has to be read off the rendered
-                  // pixels in each.
-                  newest ? "bg-gold" : "bg-gold/75 group-hover/bar:bg-gold"
-                }`}
-                // A hairline for a zero day. min-height cannot do this: the
-                // element also has to be able to be exactly 100%.
-                style={{height: `${Math.max(1.5, pct)}%`}}
-              />
-            </div>
-          );
-        })}
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          {/* A PLAIN TITLE, not the gold micro-label the figure grid above uses.
+              These two cards are a different kind of object from the eight
+              counters - they carry a shape rather than a number - and the
+              typographic difference is what says so before the copy does. */}
+          <h3 className="text-[13px] text-bone">{title}</h3>
+          <p className="mt-1 text-[10px] leading-relaxed text-muted">
+            Recent daily context with the latest completed day highlighted.
+          </p>
+        </div>
+        <div className="shrink-0 text-right">
+          <div className="text-[15px] tabular-nums text-cream">{series.total}</div>
+          <div className="mt-1 text-[10px] tabular-nums text-muted">{series.days}-day total</div>
+        </div>
       </div>
 
-      {/* Ends only. A label under every bar is unreadable at this width, and the
-          two that matter are where the window starts and where it stops. */}
-      <div className="mt-2 flex justify-between text-[10px] tabular-nums text-muted">
-        <span>{day(daily[0].dayStartSec)}</span>
-        <span>{day(daily[daily.length - 1].dayStartSec)}</span>
-      </div>
+      <DailyBars
+        className="mt-4"
+        marks={series.marks}
+        leftLabel={dayShortUtc(oldest.dayStartSec)}
+        rightLabel={dayShortUtc(newest.dayStartSec)}
+      />
     </div>
   );
 }
@@ -261,19 +203,38 @@ function StatsBody({
           Absent below two days, because a bar chart of one bar is a rectangle.
           The pad is days old, so this fills in on its own. */}
       {daily.length >= 2 && (
-        <section className="mt-10 grid gap-3 sm:grid-cols-2">
-          <DailyChart
-            title="Volume"
-            daily={daily}
-            value={(b) => b.volumeUsdc6}
-            format={(v) => formatCompactUsd(v)}
-          />
-          <DailyChart
-            title="Swaps"
-            daily={daily}
-            value={(b) => BigInt(b.swapCount)}
-            format={(v) => Number(v).toLocaleString("en-US")}
-          />
+        <section className="mt-10">
+          <h2 className="font-display text-[20px] leading-none text-bone">By day</h2>
+          {/* 🔴 THE ONE SENTENCE THAT RECONCILES THE TWO HALVES OF THIS PAGE,
+              and it is said once, here, rather than on each card. The grid
+              above is a rolling window ending now and the bars are calendar
+              days, so on a busy day they are eight times apart with nothing
+              saying why. Measured 2026-09-11: VOLUME 24H $443.3K over a newest
+              bar of $54.8K, where the window was $442.5K of the day IN PROGRESS
+              plus a tail of the day before. Both figures were right. The page
+              did not say they were different measurements.
+
+              lib/pages.test.ts asserts this sentence off the source, because
+              its absence is invisible to a typecheck and to a 200. */}
+          <p className="mt-2 max-w-[62ch] text-[12px] leading-relaxed text-muted">
+            The 24h figures above measure a rolling window ending now; these bars are complete UTC
+            days, so today is not here yet.
+          </p>
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <DailyCard
+              title="Volume"
+              series={dailySeries(daily, (b) => b.volumeUsdc6, formatCompactUsd)}
+            />
+            <DailyCard
+              title="Swaps"
+              series={dailySeries(
+                daily,
+                (b) => BigInt(b.swapCount),
+                (v) => Number(v).toLocaleString("en-US")
+              )}
+            />
+          </div>
         </section>
       )}
 
