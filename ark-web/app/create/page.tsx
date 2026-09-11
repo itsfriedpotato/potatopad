@@ -936,10 +936,11 @@ export default function CreatePage() {
           setPayout({
             asset,
             // Arc USDC's 6dp view is the only quote this screen launches
-            // against today, so both sides of this are USDC. It is written as a
-            // comparison rather than as the constant so that the day a quote
-            // picker ships, the note below states what the chain said.
-            symbol: asset.toLowerCase() === LAUNCH_QUOTE.toLowerCase() ? "USDC" : "USDC",
+            // against today, so the payout is USDC whichever way the Portal
+            // answered: it is either the quote itself or the default, and both
+            // are USDC. The day a quote picker ships, the keep-listed case
+            // reads that quote's own symbol here.
+            symbol: "USDC",
             expectConvert: expectConvertFor({quote: LAUNCH_QUOTE, payoutAsset: asset}),
           });
         }

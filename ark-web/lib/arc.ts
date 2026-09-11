@@ -170,8 +170,12 @@ export const ARGUS_TOKEN: `0x${string}` = "0xeCe5cA8bf9220718E572775402675751221
 /// PAIRING quote, so a #7 launch decodes exactly as a #6 one and the board, the
 /// token page and the hook's `bonded()` read need no change. What tells them
 /// apart is `registry()`, which answers on #7 and reverts on #6 - see
-/// lib/portals.ts. The payout asset is NOT in the record: read it from the
-/// launch's splitter (`converts()`) or its tracker (`payoutAsset()`).
+/// lib/portals.ts. The payout asset is NOT in the record, and each page asks for
+/// it only where it needs it: the token page reads the tracker's
+/// `payoutAsset()`, and the create page asks the registry's `payoutAssetFor`
+/// before a launch. The fee card asks neither - a non-null registry is all it
+/// needs to know the third bucket exists - and nothing here reads the splitter's
+/// `converts()`, which is the other place the chain keeps the same fact.
 type Portal7Deploy = {
   launchOnPortal7: boolean;
   portal: string | null;
@@ -206,8 +210,14 @@ function deployAddress(value: string | null, field: string): `0x${string}` | nul
 }
 
 export const PORTAL7_ADDRESS = deployAddress(PORTAL7.portal, "portal");
-export const PORTAL7_REGISTRY = deployAddress(PORTAL7.registry, "registry");
 export const PORTAL7_DEPLOY_BLOCK = PORTAL7.deployBlock === null ? null : BigInt(PORTAL7.deployBlock);
+
+/// The registry is validated but NOT exported, and that is deliberate: the
+/// create page reads it from the Portal itself (`registry()`), which is also
+/// how it knows the Portal is #7 at all. An exported constant would be a second
+/// answer to that question, and the one that drifted would still look like an
+/// address.
+deployAddress(PORTAL7.registry, "registry");
 
 /// 🔴 AN ADDRESS WITHOUT ITS BLOCK IS A SILENT UNDERCOUNT, so the pair is
 /// refused rather than half-used. `lib/payouts.ts` walks a creator's lifetime
@@ -581,10 +591,9 @@ export function portalIsClaimOnly(portal: string | null | undefined): boolean {
 /// sets NEXT_PUBLIC_ARGUS_PORTALS to its own deployments, where neither the
 /// hardcoded #6 address nor a #7 placeholder means anything, and launching must
 /// go where that environment points.
+///
+/// WHICH ENCODING A LAUNCH TAKES IS NOT READ FROM HERE. The create page asks
+/// the Portal itself (`registry()`), so a switch flipped against an address
+/// that is not #7 cannot send #7's calldata: the page refuses instead.
 export const ARGUS_LAUNCH_PORTAL: `0x${string}` =
   configured.length > 0 ? ARGUS_PORTALS[0] : PORTAL7.launchOnPortal7 && PORTAL7_ADDRESS ? PORTAL7_ADDRESS : PORTAL_6;
-
-/// Whether a new launch goes to Portal #7, which decides which `launch`
-/// encoding the create page uses. The Portal is asked for `registry()` as well,
-/// so a flipped switch cannot by itself send #7's calldata to #6.
-export const LAUNCHING_ON_PORTAL7 = ARGUS_LAUNCH_PORTAL.toLowerCase() === PORTAL7_ADDRESS?.toLowerCase();

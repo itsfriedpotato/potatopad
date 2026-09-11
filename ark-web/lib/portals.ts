@@ -140,9 +140,10 @@ export function recordShape(words: number | null): RecordShape {
 /// in. `registry()` answers on #7 and reverts on #6.
 ///
 /// It costs no extra round trip: it rides the multicall that was already being
-/// made. At six Portals the calldata crosses viem's 1,024-byte chunk and the
-/// call splits in two, sent in parallel - separate `eth_call`s, NOT a JSON-RPC
-/// batch, which Arc's endpoints refuse outright.
+/// made. At 152 calldata bytes a Portal - four `launches(address)` at 36, and
+/// the two no-argument probes at 4 - SEVEN Portals cross viem's 1,024-byte
+/// chunk and the call splits in two, sent in parallel. Those are separate
+/// `eth_call`s, NOT a JSON-RPC batch, which Arc's endpoints refuse outright.
 export const LAUNCH_READS_PER_PORTAL = 6;
 
 export const portalsAbi = parseAbi([
@@ -182,9 +183,11 @@ export type HookedExtras = {
   /// 🔴 THE PAIRING, NEVER THE PAYOUT, AND ON PORTAL #7 THEY DIFFER. #7 pays
   /// out in USDC for a quote that is not keep-listed while the pool still
   /// trades against that quote, so word 10 answers "what is this token priced
-  /// in" and says nothing about what its creator and holders are paid in. Read
-  /// that from the launch's splitter (`converts()`) or its tracker
-  /// (`payoutAsset()`); it is not in the record and not in `TokenCreated`.
+  /// in" and says nothing about what its creator and holders are paid in. It is
+  /// not in the record and not in `TokenCreated`: the token page reads the
+  /// tracker's `payoutAsset()` and the create page asks the registry's
+  /// `payoutAssetFor`. The splitter's `converts()` is the same fact a third way,
+  /// and nothing here reads it.
   quoteAsset: Address;
   /// The quote-route registry this launch's Portal was built against, and
   /// therefore WHICH PORTAL LINE launched it: non-null means Portal #7, null

@@ -26,6 +26,7 @@ import {
   encodeAbiParameters,
   encodeFunctionData,
   parseAbi,
+  toEventSelector,
   toFunctionSelector,
   type Abi,
   type AbiFunction,
@@ -34,6 +35,7 @@ import {
   type Hex,
 } from "viem";
 
+import {readBoardWith, type BoardReader} from "./board.js";
 import {claimParkedButton, feeFigures, paidFigures, parkedRows, type CreatorPayout, type LockerView} from "./fees.js";
 import {SELECTORS} from "./hookSalt/portal-reads.mjs";
 import {PAID_TOPIC, sumByCurrency} from "./payouts.js";
@@ -204,6 +206,107 @@ describe("Portal #7 is told from #6 by registry(), never by the record", () => {
     );
     if (found.kind !== "found") return assert.fail("not found");
     assert.equal(found.hooked?.quoteAsset.toLowerCase(), ARGUS);
+  });
+});
+
+describe("the board needs no Portal #7 branch", () => {
+  it("asks a #7 Portal exactly what it asks #6, and never registry()", async () => {
+    // 🔴 THE BOARD HAS ITS OWN DISCRIMINATOR AND ITS OWN STRIDE, separate from
+    // `resolveLaunch`'s: `tokenCount`, `splitterImpl` and
+    // `LAUNCH_STRUCT_WORDS`, three reads per Portal. #7 answers all three
+    // exactly as #6 does - 11 words, a splitter implementation - so the board
+    // needs no #7 branch at all, and this pins that rather than assuming it. A
+    // future edit that teaches the board about #7 shows up here as a fourth
+    // read, and a stride mismatch in that file has silently dropped a whole
+    // Portal's tokens from the board before.
+    const asked: string[] = [];
+    let launchOutputs = -1;
+    const ok = (result: unknown) => ({status: "success" as const, result});
+    const fail = (why: string) => ({status: "failure" as const, error: new Error(why)});
+    const board = await readBoardWith(
+      {
+        async multicall({contracts}: {contracts: readonly Call[]}) {
+          return contracts.map((c) => {
+            asked.push(c.functionName);
+            switch (c.functionName) {
+              case "tokenCount":
+                return ok(1n);
+              // #7 is hooked, exactly as #6 is.
+              case "splitterImpl":
+                return ok(SPLITTER);
+              case "LAUNCH_STRUCT_WORDS":
+                return ok(11);
+              case "allTokens":
+                return ok(TOKEN);
+              case "launches": {
+                // Which width the board CHOSE, which is the whole question.
+                const fn = (c.abi as readonly AbiFunction[]).find((x) => x.name === "launches");
+                launchOutputs = fn?.outputs.length ?? -1;
+                const data = encodeAbiParameters(ELEVEN, eleven(CREATOR, USDC_6) as never);
+                return ok(decodeFunctionResult({abi: c.abi as Abi, functionName: "launches", data}));
+              }
+              case "name":
+                return ok("Seven");
+              case "symbol":
+                return ok("SVN");
+              case "decimals":
+                return ok(18);
+              case "totalSupply":
+                return ok(1_000_000_000n * 10n ** 18n);
+              case "getSlot0":
+                return ok([79228162514264337593543950336n, TICK_START + 2_000, 0, 0]);
+              case "logo":
+                return ok("");
+              // The hooked token carries both tax legs in the record itself.
+              case "currentTaxes":
+                return fail("function does not exist");
+              case "creatorBps":
+                return ok(10_000);
+              case "dividendBps":
+              case "burnBps":
+                return ok(0);
+              // Asked of the HOOK, not the Portal: on a v4 line the bond flag is
+              // the hook's. #7's hook answers it exactly as #6's does.
+              case "bonded":
+                return ok(true);
+              default:
+                return fail(`unexpected read: ${c.functionName}`);
+            }
+          });
+        },
+        async readContract(args: {functionName: string}) {
+          throw new Error(`readContract(${args.functionName}): the board reads through multicall only`);
+        },
+      } as unknown as BoardReader,
+      [P7]
+    );
+
+    assert.deepEqual(
+      asked.slice(0, 3),
+      ["tokenCount", "splitterImpl", "LAUNCH_STRUCT_WORDS"],
+      "a fourth phase-1 read means the board grew a #7 branch"
+    );
+    assert.ok(!asked.includes("registry"), "the board must not pay for a read it has no use for");
+    assert.equal(launchOutputs, 11, "#7 is decoded at eleven words, chosen by its own declaration");
+    assert.deepEqual(
+      board?.entries.map((e) => e.address.toLowerCase()),
+      [TOKEN]
+    );
+    assert.deepEqual(board?.unreadable, []);
+    const row = board!.entries[0];
+    assert.deepEqual([row.buyTaxBps, row.sellTaxBps], [100, 300]);
+    assert.equal(row.graduated, true, "the bond flag comes off the hook on #7 as on #6");
+    assert.notEqual(row.boardingBps, null, "word 9 is a real tickBond on #7 too");
+  });
+
+  it("emits the same TokenCreated the create page already decodes", () => {
+    // The create page reads the launched token's address out of this log with
+    // `portalAbi`, which carries #6's declaration. A #7 event with the same name
+    // and different parameters would not throw - it would decode whichever
+    // fields happened to line up - so the topics are compared instead.
+    const topic = (f: {abi: Abi}) =>
+      toEventSelector(f.abi.find((x) => x.type === "event" && x.name === "TokenCreated") as never);
+    assert.equal(topic(PORTAL7_ABI), topic(fixture("ArgusV4Portal6")));
   });
 });
 

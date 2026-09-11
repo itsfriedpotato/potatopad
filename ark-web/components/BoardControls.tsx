@@ -36,7 +36,11 @@ export type BoardRow = {
   /// list. Nothing short of a per-token block lookup could reconcile them.
   ///
   /// What survives is the part people actually read: every new launch goes to
-  /// ARGUS_PORTALS[0], so the newest rows are right, and so are the oldest. The
+  /// ARGUS_LAUNCH_PORTAL, so the newest rows are right, and so are the oldest.
+  /// That is normally ARGUS_PORTALS[0] and need not be: between the day a newer
+  /// Portal's address is filled in and the day its switch is flipped, it leads
+  /// this list while launches still go to the older one. It has launched nothing
+  /// in that window, so it contributes no rows and the order holds. The
   /// divergence is at the Portal boundary in the middle, and it needs someone to
   /// have called the older Portal directly after 2026-09-07 to exist at all.
   order: number;
