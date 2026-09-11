@@ -4292,7 +4292,7 @@ describe("Portal #6: pricing a quote that is not the gas token", () => {
    * @param v4     {poolId: {sqrt: {height: sqrtP} | sqrtP, lpFee, liq}}
    * @param logs   what `eth_getLogs` returns (the v4 Swap page)
    */
-  function priceChain({v3 = {}, v4 = {}, logs = [], blockTs = PIN_TS, venue = true} = {}) {
+  function priceChain({v3 = {}, v4 = {}, logs = [], blockTs = PIN_TS, venue = true, padPoolId = BABY_POOL_ID} = {}) {
     const at = (sq, h) => (typeof sq === "object" ? sq[h] : sq);
     const pools = Object.values(v3);
     const fakes = (h) => [
@@ -4348,7 +4348,7 @@ describe("Portal #6: pricing a quote that is not the gas token", () => {
         answers: {
           [SEL.stateView]: {result: ret(aWord(venue ? STATE_VIEW : ZEROA))},
           [SEL.poolManager]: {result: ret(aWord(POOL_MANAGER))},
-          [SEL.poolIdFor]: {result: BABY_POOL_ID},
+          [SEL.poolIdFor]: {result: padPoolId},
         },
       }),
       contractFake("price-baby-locker", "ArgusV4HookedLocker", BABY_LOCKER, {
@@ -4477,6 +4477,10 @@ describe("Portal #6: pricing a quote that is not the gas token", () => {
     const drift = {...ARGUS_SQRT, [PIN - 10n]: (ARGUS_SQRT[PIN] * 1010n) / 1000n};
     const ok = await priceQuoteInUsdc(priceChain({v3: {10000: {...ARGUS_V3[10000], sqrt: drift}}}), ARGUS_Q, {at: PIN, venue: VENUE});
     assert.equal(ok.ok, true, ok.why);
+    // And it is valued at the LOWEST read, which here is the one ten blocks
+    // back: a higher sqrtP is fewer USDC per ARGUS when ARGUS is token1.
+    assert.ok(ok.usdcPerQuoteX18 < ok.samples[0].priceX18, "valued at the lowest of the three, not the newest");
+    assert.equal(ok.usdcPerQuoteX18, ok.samples[1].priceX18);
 
     // THE REAL ONE. ARGUS at 20,360,454, six seconds after a sell moved it
     // 15.7%: two reads say one price and the third another, and it is refused.
@@ -4588,11 +4592,16 @@ describe("Portal #6: pricing a quote that is not the gas token", () => {
     assert.match(still.why, /wei of USDC/);
     const dust = recheckVerdict(r, {ok: true, ret: ret(w(0), w(1n))});
     assert.equal(dust.send, false, "a harvest another keeper took down to dust is not sent");
+    // One ARGUS left is 1e18 wei: about seventy times the gas at parity, and
+    // under a tenth of it in USDC. Re-valued at the plan's price, not sent.
+    const oneArgus = recheckVerdict(r, {ok: true, ret: ret(w(0), w(10n ** 18n))});
+    assert.equal(oneArgus.send, false, `one ARGUS is worth less than the collect's gas in USDC: ${oneArgus.why}`);
     const unpriced = {...r, quotePrice: undefined};
     const refused = recheckVerdict(unpriced, {ok: true, ret: ret(w(BABY_COLLECT[0]), w(BABY_COLLECT[1]))});
     assert.equal(refused.send, false);
     assert.match(refused.problem, /never plans/);
-    const failedPrice = {...r, quotePrice: {ok: false, why: "stale"}};
+    // A price that FAILED is no price, even carrying a number: the flag decides.
+    const failedPrice = {...r, quotePrice: {ok: false, why: "stale", usdcPerQuoteX18: 10n ** 18n}};
     assert.equal(recheckVerdict(failedPrice, {ok: true, ret: ret(w(1), w(BABY_COLLECT[1]))}).send, false);
   });
 
@@ -4614,22 +4623,47 @@ describe("Portal #6: pricing a quote that is not the gas token", () => {
     }
   });
 
-  it("says a token-only harvest is a harvest, in USDC, and does not trigger on it", async () => {
-    const {ctx: c} = await pricedCtx();
+  /** The same chain with BABYARGUS's locker answering another harvest. */
+  const harvesting = (baby, argus) => {
     const rpc = priceChain({v3: ARGUS_V3});
-    // The same locker, answering a harvest whose ARGUS leg is empty.
     rpc.send = ((orig) => async (method, params) => {
       if (method === "eth_call" && params[0].to === BABY_LOCKER && params[0].data === SEL.collect) {
         rpc.calls++;
-        return ret(w(BABY_COLLECT[0]), w(0));
+        return ret(w(baby), w(argus));
       }
       return orig(method, params);
     })(rpc.send);
-    const r = await planCollect(rpc, BABYARGUS, c);
+    return rpc;
+  };
+
+  it("says a token-only harvest is a harvest, in USDC, and does not trigger on it", async () => {
+    const {ctx: c} = await pricedCtx();
+    const r = await planCollect(harvesting(BABY_COLLECT[0], 0n), BABYARGUS, c);
     assert.equal(r.ok, true);
     assert.equal(r.act, false);
     assert.match(r.why, /no QUOTE accrued, but \d+ token units have, worth [\d.]+ USDC by two hops/);
     assert.ok(r.tokenValueUsdc18 > 0n);
+
+    // THE PRICE DECIDES, NOT THE COUNT. Five ARGUS is 370 times the gas read
+    // one-for-one, and under half of it in USDC: held, as a USDC launch would be.
+    const five = await planCollect(harvesting(0n, 5n * 10n ** 18n), BABYARGUS, c);
+    assert.equal(five.ok, true);
+    assert.equal(five.act, false, `five ARGUS is not worth ${five.cost} wei of gas: ${five.why}`);
+    assert.match(five.why, /below its own gas cost/);
+    const thousand = await planCollect(harvesting(0n, 1000n * 10n ** 18n), BABYARGUS, c);
+    assert.equal(thousand.act, false, "1,000 ARGUS is about 91x its gas in USDC, under the 100x bar");
+    const twoThousand = await planCollect(harvesting(0n, 2000n * 10n ** 18n), BABYARGUS, c);
+    assert.equal(twoThousand.act, true, `2,000 ARGUS clears 100x: ${twoThousand.why}`);
+
+    // AND THE BABY LEG'S FIRST HOP NEEDS ITS TWO NAMES FOR THE POOL TO AGREE.
+    const wrongId = "0x" + "11".repeat(32);
+    const split = await priceLaunchToken(priceChain({v3: ARGUS_V3, padPoolId: wrongId}), BABYARGUS, {at: PIN, venue: VENUE});
+    assert.equal(split.ok, false);
+    assert.match(split.why, /two reads disagree/);
+    const r2 = await planCollect(harvesting(BABY_COLLECT[0], BABY_COLLECT[1]), BABYARGUS, {...c, tokenPrice: split});
+    assert.equal(r2.act, true, "an unpriced token leg refuses nothing: it is not in the trigger");
+    assert.equal(r2.tokenValueUsdc18, undefined);
+    assert.match(r2.tokenUnpriced, /disagree/);
   });
 
   it("weighs BABYARGUS's creator claim in USDC, and refuses it without a price", async () => {
