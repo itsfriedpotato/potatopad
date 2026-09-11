@@ -367,6 +367,24 @@ partners' indexers may read.
 kills every sell in every market paired against it, because the hook moves the quote inside
 the swap.
 
+**The planned keep-list, measured on Arc (block 20,354,546, every token ever minted):**
+
+| asset | on Arc | who controls it | USDC depth (2% move) |
+|---|---|---|---|
+| xBTC, xSOL | **do not exist** (nearest BTC is Circle's cirBTC `0x171a4217…`, 0.0033 BTC, no USDC pool) | n/a | n/a |
+| SPY `0x0c3282e5…`, CRCL `0x2ba0f44b…`, WETH `0xd02d2b38…` | yes, but **not issuer tokens**: bridged copies of Robinhood Chain stock tokens, run by two private wallets (owner `0xb053c334…`, keeper `0x0d8e72ec…`); this CRCL is not Circle's | either wallet can **pause** (every transfer reverts `EnforcedPause()` in simulation); only the owner unpauses; the owner can raise `maxSupply` without limit | $0.72 SPY, $29.45 CRCL, $1.57 WETH |
+
+- 36 memecoins use the CRCL ticker and 5 fake cirBTCs exist, so a keep-list names ADDRESSES.
+- The WETH in Uniswap's interface (`0x128c…`) has no pool; the one with a pool prices ETH at
+  $1,266.82 against Chainlink's Arc ETH/USD feed (`0x50FCDD99…`) at $2,546.19.
+- No issuer (Circle, Dinari, Kraken xStocks) has announced Arc; Arc's public mainnet is
+  2026-09-16, so this can change.
+
+**So the keep-list starts EMPTY.** None of these is safe to pair against (a pause freezes
+every paired market until the owner key resumes), and none has depth to pay out in. Paying
+fees in USDC is the only option that works today. The registry exists so a real issuer
+asset can be added later by the Safe.
+
 ---
 
 ## 6. DECISIONS (owner, 2026-09-11)
