@@ -246,14 +246,14 @@ function priced(c, quote, sqrtPriceX96, liquidity) {
 async function readV3(rpc, pool, quote, fee, at) {
   const U = USDC_LEGS[0];
   const reads = {};
-  for (const [k, sel, n] of [
-    ["t0", SEL.token0, 1],
-    ["t1", SEL.token1, 1],
-    ["fee", SEL.v3Fee, 1],
-    ["slot0", SEL.v3Slot0, 3],
-    ["liq", SEL.v3Liquidity, 1],
+  for (const [k, sel, n, name] of [
+    ["t0", SEL.token0, 1, "token0"],
+    ["t1", SEL.token1, 1, "token1"],
+    ["fee", SEL.v3Fee, 1, "fee"],
+    ["slot0", SEL.v3Slot0, 3, "slot0"],
+    ["liq", SEL.v3Liquidity, 1, "liquidity"],
   ]) {
-    const r = await need(rpc, pool, sel, at, n, `${k === "slot0" ? "slot0" : k}() on v3 pool ${pool}`);
+    const r = await need(rpc, pool, sel, at, n, `${name}() on v3 pool ${pool}`);
     if (!r.ok) return {ok: false, why: r.why};
     reads[k] = r.ret;
   }
