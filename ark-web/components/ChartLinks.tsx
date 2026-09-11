@@ -15,7 +15,7 @@ export function ChartLinks({address}: {address: string}) {
           alt=""
           width={14}
           height={14}
-          className="h-3.5 w-3.5 shrink-0 rounded-[3px]"
+          className="dexview-mark h-3.5 w-3.5 shrink-0 rounded-full"
         />
         <span>DexView</span>
       </a>

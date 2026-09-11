@@ -907,3 +907,8 @@ body::before {
    next-liquidation bar on the token page. */
 .ark-bar { height: 3px; background: var(--bar-track); border-radius: 2px; overflow: hidden; }
 .ark-bar > i { display: block; height: 100%; background: var(--gold); }
+
+/* DexView's mark is a black disc with the cat cut out (transparent), so on the
+   dark pill both halves read as dark and the mark vanishes. Inverted, the disc
+   turns white and the cutout shows the pill: the same shape, readable. */
+:root[data-theme="dark"] .dexview-mark { filter: invert(1); }
