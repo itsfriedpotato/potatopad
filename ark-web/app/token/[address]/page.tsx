@@ -16,6 +16,7 @@ import {ChartRange} from "./ChartRange";
 import {mergeParams, type TokenParams} from "@/lib/tokenParams";
 import {LiveRefresh} from "@/components/LiveRefresh";
 import {AddressPill, CopyAddress} from "./CopyAddress";
+import {ChartLinks} from "@/components/ChartLinks";
 import {NotListed} from "./NotListed";
 import {panelFor} from "./PanelTabs";
 import {PanelSwitch} from "./PanelSwitch";
@@ -1305,6 +1306,9 @@ function ArgusLaunch({
               what="creator wallet"
             />
           </div>
+
+          {/* Third-party chart sites, directly under the contract they chart. */}
+          <ChartLinks address={read.address} />
 
           {/* The creator's own links, under the addresses because that is what
               they are: another way to identify who is behind this, sitting with

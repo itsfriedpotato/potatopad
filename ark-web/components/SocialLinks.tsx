@@ -1,3 +1,4 @@
+import {linkPill} from "@/lib/linkPill";
 import type {TokenSocials} from "@/lib/tokenSocials";
 
 /// 🔴 EVERY VALUE HERE WAS TYPED BY A STRANGER AND IS ABOUT TO BECOME AN `href`.
@@ -40,10 +41,7 @@ function safeHandle(raw: string | null, max: number): string | null {
   return new RegExp(`^[A-Za-z0-9_]{1,${max}}$`).test(stripped) ? stripped : null;
 }
 
-const pill =
-  "inline-flex items-center gap-1.5 rounded-[6px] border border-line bg-nav px-2.5 py-1 " +
-  "text-[12px] text-muted transition-colors hover:bg-card hover:text-bone " +
-  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold";
+const pill = linkPill;
 
 function Icon({d, label}: {d: string; label: string}) {
   return (
