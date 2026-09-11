@@ -47,6 +47,11 @@
  *      trusted. Those are the two numbers an indexer builds its log walk and
  *      its decoder from, and until Portal #6 both were typed by hand.
  *
+ *   6. THE PORTAL #5 LINE, under the keys bundle v1 gave it. Checks 1 to 3 are
+ *      asked of Portal #5 for `CONTRACTS_5` exactly as v1 asked them, its own
+ *      linked libraries included, and the `ArgusV4LaunchConfig` artifact is
+ *      checked against #5's registry as well as #6's.
+ *
  * WHAT IS STILL ONLY TRANSCRIBED, said plainly because "verified" should not be
  * read as covering it:
  *
@@ -93,9 +98,9 @@ const PORTAL = "ArgusV4Portal6";
  * `src/`. Libraries, test doubles and the v3 line are excluded: a bundle that
  * ships everything makes the reader work out which seven of thirty matter.
  *
- * ONLY THE CURRENT PORTAL'S SET. The older Portals are in `portals` with the
- * shape of their launch record, which is what reading an old launch needs; their
- * implementations are not re-verified here.
+ * THE CURRENT PORTAL'S SET. The Portal #5 line sits beside it in `CONTRACTS_5`,
+ * under its v1 names. Older Portals are in `portals` with the shape of their
+ * launch record; their implementations are not re-verified here.
  *
  * `at` is where a canonical instance lives, and its ROLE differs by contract.
  * For the Portal and the registry it is THE address - there is one, and calls
@@ -104,20 +109,48 @@ const PORTAL = "ArgusV4Portal6";
  * clone and the address is only there to be verified against. For the hook
  * there is no implementation at all: each launch CREATE2-deploys its own, so
  * `at` is one live example and `perLaunch` says so.
+ *
+ * `decodes` names the Portals whose launches an ABI reads, on each key that
+ * has a counterpart in the other line. It is a key of its own because the v1
+ * entries must keep their v1 content, `note` included.
  */
+const PORTALS_6 = "Portal #6 0xa5628a11c412596e1f63b75a2c0284f843c549d6";
+const PORTALS_4_5 =
+  "Portal #4 0xa36c443a797771df82533b8b4a86f0affd970862 and Portal #5 0x07a688a001f416cc433c68ff56aa26bc5131cc6e";
+
 const CONTRACTS = [
   // Portal #6's set, deployed 2026-09-11 (UTC) at block 20,240,260. Every
   // address here except the hook is re-read off the Portal by `--verify`.
-  {name: "ArgusV4Portal6", role: "singleton", at: "0xA5628A11c412596E1f63b75a2C0284F843C549d6"},
+  {
+    name: "ArgusV4Portal6",
+    role: "singleton",
+    at: "0xA5628A11c412596E1f63b75a2C0284F843C549d6",
+    decodes: `Launches on ${PORTALS_6}. Portal #4 and #5 launches: ArgusV4HookedPortal.`,
+  },
   // A NEW registry, not Portal #5's `0x71555a06…`. A creator's reward mode is
   // read from the registry of the Portal they launch on.
   {name: "ArgusV4LaunchConfig", role: "singleton", at: "0x8Bf56C35faEA89D81E8eEe45c2FfB3994148A840"},
-  {name: "ArgusV4LaunchToken6", role: "implementation", at: "0x84d4704d8A62a47c3F0A19Ab4642Bf77ad0e9C1f"},
+  {
+    name: "ArgusV4LaunchToken6",
+    role: "implementation",
+    at: "0x84d4704d8A62a47c3F0A19Ab4642Bf77ad0e9C1f",
+    decodes: `Launches on ${PORTALS_6}. Portal #4 and #5 launches: ArgusV4LaunchToken.`,
+  },
   // REUSED FROM PORTAL #5, not redeployed: #6's `lockerImpl()` answers #5's
   // implementation, and step 2 finds it identical to this tree.
   {name: "ArgusV4HookedLocker", role: "implementation", at: "0xb2eD8112Db1bc11F7e7AB7969C2a9d1f819Cfc6A"},
-  {name: "ArgusV4HookedSplitter6", role: "implementation", at: "0x6c8f50b8895d5a22c97E611B8F9678a09d045B16"},
-  {name: "ArgusV4RewardTracker6", role: "implementation", at: "0x3F50eC8966dd9B9C9120A419B6F839f692D83470"},
+  {
+    name: "ArgusV4HookedSplitter6",
+    role: "implementation",
+    at: "0x6c8f50b8895d5a22c97E611B8F9678a09d045B16",
+    decodes: `Launches on ${PORTALS_6}. Portal #4 and #5 launches: ArgusV4HookedSplitter.`,
+  },
+  {
+    name: "ArgusV4RewardTracker6",
+    role: "implementation",
+    at: "0x3F50eC8966dd9B9C9120A419B6F839f692D83470",
+    decodes: `Launches on ${PORTALS_6}. Portal #4 and #5 launches: ArgusV4RewardTracker.`,
+  },
   // 🔴 A PORTAL #4 HOOK, ON PURPOSE, AND IT IS STILL THE RIGHT CHECK. The hook
   // is perLaunch: it is CREATE2'd when somebody launches, and Portal #6 had no
   // launch when this was written (`tokenCount()` 0 at block 20,242,094), so
@@ -137,6 +170,70 @@ const FROM_PORTAL = {
   lockerImpl: "ArgusV4HookedLocker",
   splitterImpl: "ArgusV4HookedSplitter6",
 };
+
+/**
+ * 🔴 THE PORTAL #5 LINE, UNDER THE KEYS BUNDLE v1 GAVE IT. v2 first shipped
+ * these four renamed to their #6 counterparts, and partners had parsed v1
+ * hours before. They still index #4 and #5 launches, and those decode with
+ * THESE ABIs - a ten-word `launches()`, the older token and splitter - not
+ * #6's. So each v1 key holds its v1 content, verified against Portal #5 as v1
+ * verified it, and the #6 set sits beside it under its own name. Never alias
+ * one line's key to the other's ABI.
+ *
+ * #4 READS WITH THESE TOO, MEASURED RATHER THAN ASSUMED. Its token and tracker
+ * are this build byte for byte. Its Portal and splitter are not, but every
+ * event they declare (source `2419510`, per DEPLOYED.md) is in these ABIs, and
+ * what #4's runtimes lack is surface #5 added: the admin and timelock entries
+ * and `HookCodeStored` on the Portal (`DevBuy` is there, in its linked
+ * library), `claim(address)` and `Accrued` on the splitter. `--verify` does not
+ * re-check #4; this was measured once, against chain, on 2026-09-11 (UTC).
+ */
+const PORTAL_5 = "ArgusV4HookedPortal";
+const CONTRACTS_5 = [
+  {
+    name: "ArgusV4HookedPortal",
+    role: "singleton",
+    at: "0x07a688a001f416cC433c68Ff56Aa26bC5131Cc6E",
+    decodes:
+      `Launches on ${PORTALS_4_5}. #4 has no admin, timelock or HookCodeStored entries. ` +
+      "Portal #6 launches: ArgusV4Portal6.",
+  },
+  {
+    name: "ArgusV4LaunchToken",
+    role: "implementation",
+    at: "0xf55478e0f8ba603c79F5aA36E74Ed4829F0C18C1",
+    decodes: `Launches on ${PORTALS_4_5}, the same build on both. Portal #6 launches: ArgusV4LaunchToken6.`,
+  },
+  {
+    name: "ArgusV4HookedSplitter",
+    role: "implementation",
+    at: "0x05e9a405657D5Ec4EAE423170cdf7f07aD7844df",
+    decodes:
+      `Launches on ${PORTALS_4_5}. #4's splitter has no claim(address) and no Accrued. ` +
+      "Portal #6 launches: ArgusV4HookedSplitter6.",
+  },
+  {
+    name: "ArgusV4RewardTracker",
+    role: "implementation",
+    at: "0x9c7799E6cA7f7fa1A7E7A2A30c17549670448731",
+    decodes: `Launches on ${PORTALS_4_5}, the same build on both. Portal #6 launches: ArgusV4RewardTracker6.`,
+  },
+];
+
+/** The same re-derivation, asked of Portal #5. #5 and #6 clone one locker. */
+const FROM_PORTAL_5 = {
+  tokenImpl: "ArgusV4LaunchToken",
+  lockerImpl: "ArgusV4HookedLocker",
+  splitterImpl: "ArgusV4HookedSplitter",
+};
+
+/**
+ * Portal #5's reward registry, which v1's `ArgusV4LaunchConfig` pointed at. It
+ * is not a key of its own: the registry is one build deployed once per Portal,
+ * and that key now carries #6's. `--verify` checks the artifact against this
+ * one too, so the one ABI is proven to read both.
+ */
+const LAUNCH_CONFIG_5 = "0x71555a0674529A2BF7288193047Aa1E06D267157";
 
 // --------------------------------------------------------------- signatures --
 
@@ -175,7 +272,14 @@ async function rpc(url, method, params) {
   return j.result;
 }
 
-const getCode = (url, a, block = "latest") => rpc(url, "eth_getCode", [a, block]);
+// Memoized: steps 2 and 3 read the same runtimes, and arc-scan rate limits a
+// run that asks for each one twice.
+const codeCache = new Map();
+const getCode = (url, a, block = "latest") => {
+  const k = `${url} ${a.toLowerCase()} ${block}`;
+  if (!codeCache.has(k)) codeCache.set(k, rpc(url, "eth_getCode", [a, block]));
+  return codeCache.get(k);
+};
 const call = (url, to, data) => rpc(url, "eth_call", [{to, data}, "latest"]);
 const addrAt = (hex) => `0x${hex.slice(-40)}`;
 const hexBlock = (n) => `0x${n.toString(16)}`;
@@ -267,6 +371,24 @@ async function verify(url, bundle) {
     else note(`Portal.${getter}() agrees with addresses.${key}`);
   }
 
+  // 1a. The Portal #5 line under its v1 keys, asked of Portal #5 as v1 asked.
+  const portal5 = bundle.contracts[PORTAL_5].address;
+  for (const [getter, name] of Object.entries(FROM_PORTAL_5)) {
+    const got = addrAt(await call(url, portal5, selector({name: getter, inputs: []})));
+    const want = bundle.contracts[name].address.toLowerCase();
+    if (got !== want) problems.push(`Portal #5.${getter}() = ${got}, bundle says ${name} ${want}`);
+    else note(`Portal #5.${getter}() agrees with ${name}`);
+  }
+  const tokenImpl5 = bundle.contracts[FROM_PORTAL_5.tokenImpl].address;
+  for (const [getter, want] of [
+    ["launchConfig", LAUNCH_CONFIG_5.toLowerCase()],
+    ["trackerImpl", bundle.contracts.ArgusV4RewardTracker.address],
+  ]) {
+    const got = addrAt(await call(url, tokenImpl5, selector({name: getter, inputs: []})));
+    if (got !== want) problems.push(`#5 tokenImpl.${getter}() = ${got}, bundle says ${want}`);
+    else note(`#5 tokenImpl.${getter}() agrees`);
+  }
+
   // 1b. The numbers. These are the one block of this file that is TYPED rather
   //     than derived, so they are the one block that can be wrong while every
   //     other check passes. Redeploy the Portal at a different treasuryBps and
@@ -331,32 +453,43 @@ async function verify(url, bundle) {
     } else note(`${p.address}.LAUNCH_STRUCT_WORDS() ${got ?? "reverts"}`);
   }
 
-  // 2. The artifact is the deployed build.
-  for (const c of CONTRACTS) {
+  // 2. The artifact is the deployed build. The registry is checked at #5's
+  //    address as well as #6's: one key, one ABI, for both.
+  for (const c of [
+    ...CONTRACTS,
+    ...CONTRACTS_5,
+    {name: "ArgusV4LaunchConfig", at: LAUNCH_CONFIG_5, label: "ArgusV4LaunchConfig at #5's registry"},
+  ]) {
+    const label = c.label ?? c.name;
     const dep = artifact(c.name).deployedBytecode;
     const art = dep.object.replace(/^0x/, "").toLowerCase();
     const chain = (await getCode(url, c.at)).replace(/^0x/, "").toLowerCase();
     if (art.length !== chain.length) {
-      problems.push(`${c.name}: ${art.length / 2} bytes compiled, ${chain.length / 2} on chain`);
+      problems.push(`${label}: ${art.length / 2} bytes compiled, ${chain.length / 2} on chain`);
       continue;
     }
     const ok = mutableBytes(dep);
     const bad = new Set();
     for (let i = 0; i < art.length; i++) if (art[i] !== chain[i] && !ok.has(i >> 1)) bad.add(i >> 1);
-    if (bad.size) problems.push(`${c.name}: ${bad.size} bytes differ outside immutables and links`);
-    else note(`${c.name} is the deployed build (${art.length / 2} bytes)`);
+    if (bad.size) problems.push(`${label}: ${bad.size} bytes differ outside immutables and links`);
+    else note(`${label} is the deployed build (${art.length / 2} bytes)`);
   }
 
   // 3. Every selector resolves. Libraries count: an external library's code is
-  //    where its own emits and internals live.
-  const libs = [];
-  const portalCode = (await getCode(url, portal)).replace(/^0x/, "");
-  for (const file of Object.values(artifact(PORTAL).deployedBytecode.linkReferences ?? {})) {
-    for (const sites of Object.values(file)) {
-      const at = `0x${portalCode.slice(sites[0].start * 2, (sites[0].start + 20) * 2)}`;
-      libs.push((await getCode(url, at)).toLowerCase());
+  //    where its own emits and internals live. Each line searches ITS OWN
+  //    Portal's libraries, read off that Portal's artifact and runtime: #5's
+  //    `DevBuy` is emitted from a different library than #6's.
+  const libsOf = async (name, at) => {
+    const libs = [];
+    const code = (await getCode(url, at)).replace(/^0x/, "");
+    for (const file of Object.values(artifact(name).deployedBytecode.linkReferences ?? {})) {
+      for (const sites of Object.values(file)) {
+        const lib = `0x${code.slice(sites[0].start * 2, (sites[0].start + 20) * 2)}`;
+        libs.push((await getCode(url, lib)).toLowerCase());
+      }
     }
-  }
+    return libs;
+  };
   // The constant as solc writes it: the whole value, or, when it starts with
   // zero bytes, the shortest PUSH that holds it. See the header.
   const present = (h, hex) => {
@@ -364,19 +497,24 @@ async function verify(url, bundle) {
     if (body.length === hex.length) return h.includes(hex);
     return h.includes(`${(0x5f + body.length / 2).toString(16)}${body}`);
   };
-  for (const c of CONTRACTS) {
-    const chain = (await getCode(url, c.at)).toLowerCase();
-    const haystack = [chain, ...libs];
-    const abi = bundle.contracts[c.name].abi;
-    const miss = [];
-    for (const i of abi.filter((x) => x.type === "function")) {
-      if (!haystack.some((h) => present(h, selector(i).slice(2)))) miss.push(sigOf(i));
+  for (const [line, libs] of [
+    [CONTRACTS, await libsOf(PORTAL, portal)],
+    [CONTRACTS_5, await libsOf(PORTAL_5, portal5)],
+  ]) {
+    for (const c of line) {
+      const chain = (await getCode(url, c.at)).toLowerCase();
+      const haystack = [chain, ...libs];
+      const abi = bundle.contracts[c.name].abi;
+      const miss = [];
+      for (const i of abi.filter((x) => x.type === "function")) {
+        if (!haystack.some((h) => present(h, selector(i).slice(2)))) miss.push(sigOf(i));
+      }
+      for (const i of abi.filter((x) => x.type === "event")) {
+        if (!haystack.some((h) => present(h, topic0(i).slice(2)))) miss.push(`event ${sigOf(i)}`);
+      }
+      if (miss.length) problems.push(`${c.name}: not found on chain: ${miss.join(", ")}`);
+      else note(`${c.name}: all selectors resolve`);
     }
-    for (const i of abi.filter((x) => x.type === "event")) {
-      if (!haystack.some((h) => present(h, topic0(i).slice(2)))) miss.push(`event ${sigOf(i)}`);
-    }
-    if (miss.length) problems.push(`${c.name}: not found on chain: ${miss.join(", ")}`);
-    else note(`${c.name}: all selectors resolve`);
   }
 
   console.log("");
@@ -392,7 +530,7 @@ async function verify(url, bundle) {
 
 function build() {
   const contracts = {};
-  for (const c of CONTRACTS) {
+  for (const c of [...CONTRACTS, ...CONTRACTS_5]) {
     const a = artifact(c.name);
     contracts[c.name] = {
       address: c.at.toLowerCase(),
@@ -403,6 +541,7 @@ function build() {
       ...(c.role === "perLaunch"
         ? {note: "One CREATE2 deployment per launch, address mined for Uniswap's permission bits. The address here is one live example; read yours from launches(token) word 4."}
         : {}),
+      ...(c.decodes ? {decodes: c.decodes} : {}),
       abi: a.abi,
       events: Object.fromEntries(a.abi.filter((i) => i.type === "event").map((i) => [sigOf(i), topic0(i)])),
     };
@@ -532,7 +671,8 @@ function build() {
     // and a parser comparing a string field against an address reads an array
     // in its place as "no match" and picks the wrong decoder without a sound.
     // Add a new key; never retype an old one. `answers10On` is the one this
-    // nearly happened to.
+    // nearly happened to. Never rename one either: the four v1 contract keys
+    // were renamed to their #6 names and had to come back. See `CONTRACTS_5`.
     version: 2,
     // The Portal's deploy block doubles as the bundle's identity: a consumer
     // comparing this number against the Portal it is talking to knows whether
@@ -753,7 +893,7 @@ const bundle = build();
 mkdirSync(dirname(out), {recursive: true});
 writeFileSync(out, `${JSON.stringify(bundle, null, 2)}\n`);
 const bytes = readFileSync(out).length;
-console.log(`wrote ${out} (${(bytes / 1024).toFixed(1)} KB, ${CONTRACTS.length} ABIs)`);
+console.log(`wrote ${out} (${(bytes / 1024).toFixed(1)} KB, ${Object.keys(bundle.contracts).length} ABIs)`);
 
 if (argv.includes("--verify")) {
   const ok = await verify(flag("--rpc", DEFAULT_RPC), bundle);
