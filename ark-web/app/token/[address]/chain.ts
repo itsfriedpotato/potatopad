@@ -148,6 +148,12 @@ const splitterRangeAbi = parseAbi([
 /// points at.
 const tokenTrackerAbi = parseAbi(["function rewardTracker() view returns (address)"]);
 
+/// The v4 line's bond flag, which lives on the launch's HOOK, not the Portal:
+/// the hook latches it inside the swap that crosses `bondTick` (see
+/// `ARGUS_PORTALS` in lib/arc.ts). The first hooked Portal's hooks have no such
+/// getter, so a failed read there is the honest "no milestone on this line".
+const hookBondedAbi = parseAbi(["function bonded() view returns (bool)"]);
+
 /// What the dividend tracker has actually moved, as opposed to the share the
 /// allocation promises it.
 ///
@@ -667,6 +673,8 @@ export async function readTokenWith(
             functionName: "getBlockNumber" as const,
           },
           {address: hooked.splitter, abi: splitterCreatorAbi, functionName: "creator" as const},
+          // LAST, so every positional read above keeps its index.
+          {address: hooked.hook, abi: hookBondedAbi, functionName: "bonded" as const},
         ],
       });
     } catch {
@@ -674,7 +682,7 @@ export async function readTokenWith(
     }
 
     // Destructured positionally, so the order here must match the array above.
-    const [slotR, liqR, loR, hiR, divR, creR, burR, lqbR, trkR, blkR, splitterCreatorR] = v4;
+    const [slotR, liqR, loR, hiR, divR, creR, burR, lqbR, trkR, blkR, splitterCreatorR, bondedR] = v4;
     if (slotR.status !== "success") {
       return {...base, dividendBps: null, allocation: null, boardingBps: null, poolRead: {kind: "unreadable"}, block: null};
     }
@@ -762,6 +770,13 @@ export async function readTokenWith(
 
     return {
       ...base,
+      // 🔴 READ OFF THE HOOK. This was a flat null on the whole hooked line, so
+      // a launch the hook had already latched as bonded (POTATO, Portal #4)
+      // rendered as unbonded: "anyone can call bond()" above the milestone, on
+      // a Portal that has no bond(), and a bare percentage once the price fell
+      // back. Null only where the hook has no getter (the first hooked Portal)
+      // or the read failed.
+      bonded: bondedR?.status === "success" ? (bondedR.result as boolean) : null,
       // The tracker comes off the TOKEN on this line. `base` carries the zero
       // the hooked normalisation put in the Portal struct's tracker slot.
       tracker: trkR.status === "success" ? (trkR.result as Address) : base.tracker,

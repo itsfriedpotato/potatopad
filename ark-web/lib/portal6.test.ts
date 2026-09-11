@@ -328,7 +328,13 @@ type BoardPortal = ChainPortal & {tokens: readonly Address[]; hooked: boolean};
 /// The board's reader over the same Portals. `onLaunches` is told, per Portal,
 /// how many outputs the ABI the board CHOSE for its `launches` has, which is
 /// the choice this file exists to pin.
-function boardReader(chain: Record<string, BoardPortal>, onLaunches?: (portal: string, outputs: number) => void) {
+/// `latched` names the hooks whose `bonded()` answers true; omitted, the hook
+/// has no such getter at all, as on the first hooked Portal.
+function boardReader(
+  chain: Record<string, BoardPortal>,
+  onLaunches?: (portal: string, outputs: number) => void,
+  latched?: ReadonlySet<string>
+) {
   const ok = (result: unknown) => ({status: "success" as const, result});
   const fail = (why: string) => ({status: "failure" as const, error: new Error(why)});
   const impl = {
@@ -371,6 +377,9 @@ function boardReader(chain: Record<string, BoardPortal>, onLaunches?: (portal: s
           case "dividendBps":
           case "burnBps":
             return ok(0);
+          // Asked of the HOOK, not the Portal, which is why `p` is not used.
+          case "bonded":
+            return latched ? ok(latched.has(c.address.toLowerCase())) : fail("function does not exist");
           default:
             return fail(`unexpected read: ${c.functionName}`);
         }
@@ -384,6 +393,29 @@ function boardReader(chain: Record<string, BoardPortal>, onLaunches?: (portal: s
   // hand-written double cannot satisfy. The shape is asserted by the tests.
   return impl as unknown as BoardReader;
 }
+
+describe("the board reads the v4 bond flag off the hook", () => {
+  // POTATO (Portal #4): the hook latched `bonded` inside the swap that crossed
+  // $45k, and the board kept calling it unbonded, because every hooked row was
+  // built with `bonded: false` and nothing asked the hook.
+  const chain = () => ({[P6]: {...portal6({[TOKEN]: eleven(CREATOR)}), tokens: [TOKEN], hooked: true}});
+
+  it("calls a launch bonded when its hook says so, whatever the price is doing", async () => {
+    const board = await readBoardWith(boardReader(chain(), undefined, new Set([HOOK.toLowerCase()])), [P6]);
+    assert.equal(board?.entries[0]?.graduated, true);
+  });
+
+  it("leaves it unbonded when the hook says not yet", async () => {
+    const board = await readBoardWith(boardReader(chain(), undefined, new Set()), [P6]);
+    assert.equal(board?.entries[0]?.graduated, false);
+  });
+
+  it("leaves it unbonded, and still lists it, when the hook has no bonded() at all", async () => {
+    const board = await readBoardWith(boardReader(chain()), [P6]);
+    assert.equal(board?.entries.length, 1, "a hook without the getter must not drop the row");
+    assert.equal(board?.entries[0]?.graduated, false);
+  });
+});
 
 describe("the board reads Portal #6", () => {
   it("decodes #6 at eleven words and #5 at ten, each by its own declaration", async () => {

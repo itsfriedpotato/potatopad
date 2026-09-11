@@ -165,6 +165,11 @@ const erc20Abi = parseAbi([
 /// allowed to fail on its own without taking the row with it.
 const logoAbi = parseAbi(["function logo() view returns (string)"]);
 
+/// The v4 line's bond flag. It lives on each launch's HOOK, which latches it
+/// inside the swap that crosses `bondTick`; the Portal's record has no slot for
+/// it. The first hooked Portal's hooks have no such getter and simply fail.
+const hookBondedAbi = parseAbi(["function bonded() view returns (bool)"]);
+
 /// The LIVE tax, not the configured one, and the distinction is the whole
 /// reason this reads `currentTaxes` rather than `config`. A launch can set an
 /// expiry, and `reduceTaxes` is down-only but reaches zero - so the number in
@@ -528,6 +533,9 @@ async function readBoardWith(
     /// which does not exist on v4, and the two tax legs come out of the launch
     /// record itself - so the hooked path needs no extra call for either.
     poolId: `0x${string}` | null;
+    /// v4 HOOKED ONLY. Asked for `bonded()`, because on this line the flag is
+    /// the hook's and `bonded` above is always false.
+    hook: Address | null;
     buyTaxBps: number | null;
     sellTaxBps: number | null;
     quoteAsset: Address;
@@ -558,7 +566,7 @@ async function readBoardWith(
         ];
       pending.push({
         address, creator, tickStart, tickBond, tokenIsToken0, bonded, pool, processor,
-        poolId: null, buyTaxBps: null, sellTaxBps: null, quoteAsset: USDC_6,
+        poolId: null, hook: null, buyTaxBps: null, sellTaxBps: null, quoteAsset: USDC_6,
       });
       return;
     }
@@ -642,6 +650,7 @@ async function readBoardWith(
           hooks: hook,
           quote,
         }).id,
+        hook,
         buyTaxBps,
         sellTaxBps,
         quoteAsset: quote,
@@ -656,6 +665,30 @@ async function readBoardWith(
   /// in the multicall that was already being made. They are what lets the card
   /// answer "3% to whom" on hover instead of only "3%".
   const READS_PER_TOKEN = 10;
+
+  // 🔴 THE v4 BOND FLAG, FROM THE HOOK. Every hooked row above carries
+  // `bonded: false`, because the Portal's record has no slot for it, so a
+  // launch the hook had latched (POTATO, Portal #4) showed as unbonded
+  // forever: "Past the milestone" while above it, a bare percentage once the
+  // price fell back. A SEPARATE multicall rather than an eleventh read per
+  // token, so the ten-wide stride below is untouched, and STARTED before the
+  // details call is awaited, so the board pays no extra round trip. A failure
+  // leaves the row as it was: unbonded is what it showed before this existed.
+  const hookRows = pending.flatMap((p, i) => (p.hook === null ? [] : [{i, hook: p.hook}]));
+  const latchedP =
+    hookRows.length === 0
+      ? Promise.resolve(null)
+      : pc
+          .multicall({
+            allowFailure: true,
+            contracts: hookRows.map(({hook}) => ({
+              address: hook,
+              abi: hookBondedAbi,
+              functionName: "bonded" as const,
+            })),
+          })
+          .catch(() => null);
+
   const details = pending.length === 0 ? [] : await pc.multicall({
     allowFailure: true,
     contracts: pending.flatMap(({address, pool, processor, poolId}) => [
@@ -681,6 +714,13 @@ async function readBoardWith(
       {address: processor, abi: splitAbi, functionName: "dividendBps" as const},
       {address: processor, abi: splitAbi, functionName: "burnBps" as const},
     ]),
+  });
+
+  const latched = await latchedP;
+  const hookBonded = new Set<number>();
+  hookRows.forEach(({i}, k) => {
+    const r = latched?.[k];
+    if (r?.status === "success" && r.result === true) hookBonded.add(i);
   });
 
   const entries = pending.map((p, i): BoardEntry | null => {
@@ -771,7 +811,7 @@ async function readBoardWith(
       priceUsdc6X18: priceX18.toString(),
       poolId: p.poolId,
       boardingBps,
-      graduated: p.bonded,
+      graduated: p.bonded || hookBonded.has(i),
       pool: p.pool,
       tokenIsToken0: p.tokenIsToken0,
       logo: resolveLogo(logoUri),

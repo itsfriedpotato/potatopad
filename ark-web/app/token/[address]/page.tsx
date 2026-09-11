@@ -1209,23 +1209,24 @@ function ArgusLaunch({
             // identical expression lib/board.ts uses so this page and the board
             // card cannot disagree about the same token.
             //
-            // 100% WITHOUT `bonded` IS ITS OWN STATE and it is why this is not
-            // simply a number. `bond()` is permissionless, latches a flag and
-            // moves no funds, so nothing calls it automatically unless a keeper
-            // is running and scoped to include it - ARGUS sat past its own tick
-            // for a while before anything cranked it. Printing "100%" there
-            // reads as "nearly there" when the truth is "done, waiting for
-            // anyone at all to press the button", so it says that instead.
+            // 100% WITHOUT `bonded` IS ITS OWN STATE, and it differs by line.
+            // On the v3 line `bond()` is a crank the sweeper calls, so it is
+            // "Ready to bond". On the v4 line (`read.splitter` set) the hook
+            // latches the flag inside the crossing swap and there is NO bond()
+            // to call, so this row only shows at 100% when the milestone was
+            // never bound - the same "Past the milestone" the board card says.
+            //
+            // 🔴 NEVER A NOTE TELLING A HOLDER TO CALL bond(). It said "anyone
+            // can call bond()" on POTATO, a Portal #4 launch whose Portal has
+            // no bond() at all and whose hook had already latched it.
             value:
               read.boardingBps === null
                 ? "Unavailable"
                 : read.boardingBps >= 10_000
-                  ? "Ready to bond"
+                  ? read.splitter
+                    ? "Past the milestone"
+                    : "Ready to bond"
                   : `${(read.boardingBps / 100).toFixed(read.boardingBps % 100 === 0 ? 0 : 1)}%`,
-            note:
-              read.boardingBps !== null && read.boardingBps >= 10_000
-                ? "Past the milestone; anyone can call bond()"
-                : undefined,
           },
         ]),
   ];
