@@ -26,8 +26,16 @@ import {
   QUOTED_LAUNCH_ERRORS,
   QUOTED_LAUNCH_SIGNATURES,
   approvalShortfall,
+  atomicSupportOn,
+  batchOutcome,
+  devBuyPath,
+  isRejection,
   quoteTokenAbi,
+  quotedLaunchBatch,
   quotedLaunchParams,
+  type AtomicSupport,
+  type DevBuyPath,
+  type ReceiptLog,
 } from "@/lib/quotedLaunch";
 
 /// The deployed Portal, and the fee split recorded from it in
@@ -1199,6 +1207,12 @@ export default function CreatePage() {
     });
     setPhase({kind: "busy", step: "Preparing"});
 
+    // Read by the catch below. `approvalStands` is true while a #6 dev buy's
+    // approval has landed and the launch that would spend it has not;
+    // `batchRefused` is true once the wallet has refused the one-confirmation
+    // batch and this submit has fallen back to two transactions.
+    let approvalStands = false;
+    let batchRefused = false;
     try {
       // 1. Wallet and chain, before anything irreversible or billable.
       // The CHOSEN provider, not window.ethereum. See lib/providers.ts.
@@ -1383,7 +1397,7 @@ export default function CreatePage() {
       }
       const hookSalt = mined.hookSalt as `0x${string}`;
 
-      // 5b. THE APPROVAL, #6 ONLY, AND ONLY WHAT IS MISSING.
+      // 5b. HOW THE DEV BUY IS APPROVED, #6 ONLY, AND ONLY WHAT IS MISSING.
       //
       //     #6 pulls the dev buy with `transferFrom(creator, portal, amount)`,
       //     so the Portal needs an allowance on USDC first. The allowance is
@@ -1397,7 +1411,17 @@ export default function CreatePage() {
       //     nothing the form lets through: `devBuyDust` already refuses any
       //     amount under one 6dp unit, and whatever part of a larger amount
       //     sits below 0.000001 USDC is left unspent rather than rounded up.
+      //
+      //     WHEN AN APPROVAL IS NEEDED, THE WALLET IS ASKED WHETHER IT CAN SEND
+      //     IT AND THE LAUNCH AS ONE. The owner kept the contract as it is,
+      //     approve then launch, and had the site bundle the two where the
+      //     wallet can: EIP-5792's `wallet_sendCalls`, one confirmation, both
+      //     calls landing or neither. The choice is `devBuyPath`, where a test
+      //     holds it; this only gathers its three inputs. The wallet is not
+      //     asked at all when nothing needs approving, so a launch with no dev
+      //     buy never meets the question.
       const devBuyQuote6 = toUsdc6(devBuyNative18 ?? 0n);
+      let path: DevBuyPath = "launch";
       if (quoted && devBuyQuote6 > 0n) {
         setPhase({kind: "busy", step: "Checking your USDC approval"});
         const allowance = await pc.readContract({
@@ -1406,129 +1430,263 @@ export default function CreatePage() {
           functionName: "allowance",
           args: [addr, ARGUS_LAUNCH_PORTAL],
         });
+        let atomic: AtomicSupport = "unsupported";
         if (approvalShortfall(allowance, devBuyQuote6)) {
-          setPhase({
-            kind: "busy",
-            step: "Approve USDC for the dev buy",
-            note: "Lets the Portal take exactly this amount.",
-          });
-          const approveSim = await pc.simulateContract({
-            address: LAUNCH_QUOTE,
-            abi: quoteTokenAbi,
-            functionName: "approve",
-            args: [ARGUS_LAUNCH_PORTAL, devBuyQuote6],
-            account: addr,
-          });
-          const approveHash = await wc.writeContract(approveSim.request);
-          // The wallet is asked first and the wait is timed, for the reason
-          // the launch's own receipt wait gives below.
-          const approved = await (walletPublicClient(chosen?.provider) ?? pc)
-            .waitForTransactionReceipt({hash: approveHash, timeout: 120_000})
-            .catch(() => null);
-          if (!approved || approved.status !== "success") {
-            throw new Error("The USDC approval did not confirm, so nothing was launched. Try again.");
-          }
+          // Asked for Arc by id through the raw request rather than viem's
+          // `getCapabilities({chainId})`, which returns the one chain's entry
+          // and drops the `0x0` entry a wallet files all-chain support under;
+          // `atomicSupportOn` reads both. A wallet without the method throws,
+          // and one that never answers gets ten seconds rather than the
+          // launch. Either reads as unsupported, which costs a creator one
+          // extra confirmation and nothing else.
+          const capabilities = await Promise.race([
+            wc.request({method: "wallet_getCapabilities", params: [addr, [toHex(arc.id)]]}),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 10_000)),
+          ]).catch(() => null);
+          atomic = atomicSupportOn(capabilities, arc.id);
         }
+        path = devBuyPath({devBuy: devBuyQuote6, allowance, atomic});
       }
 
-      // 6. Simulate first. This is where a revert becomes a NAME instead of a
-      //    failed transaction the creator has already paid for. `account` is
-      //    passed because the salt grind keys off `msg.sender`, so simulating
-      //    anonymously would predict a different token address.
-      setPhase({kind: "busy", step: "Checking the launch"});
-      let hash: Hex;
-      let predicted: Address;
-      if (quoted) {
-        // #6. NO `value`, AND ITS ABSENCE IS THE POINT: `launch` is not
-        // payable, so a value would revert it. The dev buy rides
-        // `devBuyQuote` and was approved above, and zero there runs no dev buy
-        // at all, exactly as a zero `msg.value` does on #5.
-        const sim = await pc.simulateContract({
+      // 6. THE LAUNCH, BY THE PATH ABOVE. Every path ends by handing step 7
+      //    the same two things: the token address the simulation predicted,
+      //    and the logs to read the Portal's own answer from.
+      let landed: {predicted: Address; logs: readonly ReceiptLog[]} | null = null;
+
+      // 6a. ONE CONFIRMATION: [approve, launch] as one atomic batch.
+      //
+      //     🔴 THE PRE-FLIGHT SIMULATES THE LAUNCH WITH NO DEV BUY. The real
+      //     launch cannot be simulated here: the allowance is short by
+      //     definition on this path, so its `transferFrom` would revert the
+      //     simulation of a batch that would succeed. At zero the simulation
+      //     still checks everything the creator's inputs decide - the salt,
+      //     the hook salt, the allocation, the reward mode, the ticks - and
+      //     still predicts the token address, which comes from the creator and
+      //     the salt and not from the buy. The dev-buy leg is left to the
+      //     wallet's own simulation and to the chain. Its likeliest failure, a
+      //     balance that cannot cover it, is refused by the form before this
+      //     runs (`devBuyOverBalance`), and a leg that fails anyway fails the
+      //     WHOLE batch, approval included, because it is sent atomic.
+      if (path === "batch") {
+        setPhase({kind: "busy", step: "Checking the launch"});
+        const preflight = await pc.simulateContract({
           address: ARGUS_LAUNCH_PORTAL,
           abi: quotedPortalAbi,
           functionName: "launch",
-          args: [quotedLaunchParams(params, devBuyQuote6, LAUNCH_QUOTE), meta, salt, hookSalt],
+          args: [quotedLaunchParams(params, 0n, LAUNCH_QUOTE), meta, salt, hookSalt],
           account: addr,
         });
-        setPhase({kind: "busy", step: "Confirm in your wallet"});
-        hash = await wc.writeContract(sim.request);
-        predicted = sim.result;
-      } else {
-        const sim = await pc.simulateContract({
-          address: ARGUS_LAUNCH_PORTAL,
-          abi: portalAbi,
-          functionName: "launch",
-          args: [params, meta, salt, hookSalt],
-          account: addr,
-          // 🔴 `msg.value` IS THE OPENING BUY. This was a hardcoded `0n`
-          // under a comment saying this screen offered none, and that stopped
-          // being true when the field above shipped.
-          //
-          // An empty field is still exactly the old launch, and by the
-          // contract's own construction rather than by resemblance: `launch`
-          // reaches the buy only through `if (msg.value != 0)
-          // ArgusV4DevBuy.devBuy(...)`, so a zero here does not run a cheaper
-          // dev buy, it runs none.
-          //
-          // STATED ON THE SIMULATION, WHICH IS WHERE IT EARNS ITS SECOND JOB.
-          // The value rides `sim.request` into `writeContract`, so it is
-          // written once and the two cannot disagree - and an amount the
-          // wallet cannot actually cover fails HERE, as a message, instead of
-          // at the wallet after the image has already been pinned and paid for.
-          value: devBuyNative18 ?? 0n,
+        setPhase({
+          kind: "busy",
+          step: "Confirm in your wallet",
+          note: "One confirmation approves the dev buy and launches.",
         });
-        setPhase({kind: "busy", step: "Confirm in your wallet"});
-        hash = await wc.writeContract(sim.request);
-        predicted = sim.result;
+        // `forceAtomic` is what rules out a batch failing half way for a wallet
+        // that honours it: viem sends `atomicRequired: true`, and a wallet that
+        // cannot keep that promise has to refuse the batch rather than send the
+        // two calls one after the other.
+        //
+        // 🔴 ANY REFUSAL BUT THE CREATOR'S FALLS BACK TO TWO TRANSACTIONS, IN
+        // THIS SAME SUBMIT. What makes that safe is the chain, not the wallet:
+        // the fallback launches with the SAME token salt, and the Portal
+        // reverts `LaunchGriefed` when `predictSplitter(creator, salt)` already
+        // has code. So a wallet that errored AFTER sending the batch still
+        // cannot turn one submit into two tokens. `isRejection` is the
+        // creator's no, and it stops everything. A creator declining the
+        // account upgrade a `ready` wallet asks for (5750) is not that: it is a
+        // no to the upgrade, and the two plain transactions need none.
+        const sent = await wc
+          .sendCalls({
+            account: addr,
+            forceAtomic: true,
+            calls: quotedLaunchBatch({
+              portal: ARGUS_LAUNCH_PORTAL,
+              quote: LAUNCH_QUOTE,
+              devBuy: devBuyQuote6,
+              params,
+              meta,
+              salt,
+              hookSalt,
+            }),
+          })
+          .catch((err: unknown) => {
+            if (isRejection(err)) throw err;
+            return null;
+          });
+        if (sent) {
+          setPhase({kind: "busy", step: "Launching", note: "Waiting for the approval and the launch to be mined."});
+          // Timed, for the reason the receipt wait below gives. A failed batch
+          // RESOLVES here rather than throwing, and `batchOutcome` reads it;
+          // only the timeout throws, and it arrives as null.
+          const outcome = batchOutcome(
+            await wc
+              .waitForCallsStatus({id: sent.id, timeout: 120_000, pollingInterval: 1_000})
+              .catch(() => null)
+          );
+          if (outcome.kind === "failed") {
+            throw new Error(
+              "The approval and the launch failed together, so nothing was approved and nothing was launched."
+            );
+          }
+          if (outcome.kind === "approvedOnly") {
+            approvalStands = true;
+            throw new Error("Your wallet landed the USDC approval but not the launch, so no token was created.");
+          }
+          if (outcome.kind === "unknown") {
+            throw new Error(
+              "The launch was sent but we could not confirm it from here. Check your wallet's activity to see whether it landed before launching again. Sending it twice would create two tokens."
+            );
+          }
+          // A wallet may report success with no receipts, so there may be no
+          // hash to link. The token then comes from the prediction.
+          if (outcome.hash) setTxHash(outcome.hash);
+          landed = {predicted: preflight.result, logs: outcome.logs};
+        } else {
+          batchRefused = true;
+          path = "approve-then-launch";
+        }
       }
-      setTxHash(hash);
 
-      setPhase({kind: "busy", step: "Launching", note: "Waiting for the transaction to be mined."});
-      /*
-       * The WALLET is asked about the wallet's own transaction, and the wait is
-       * TIMED. Nothing else in this handler changes.
-       *
-       * This was `pc.waitForTransactionReceipt({hash})` with no timeout: our
-       * proxy is one upstream behind /api/rpc, and a single `null` for a receipt
-       * that exists leaves the wait polling forever with nothing to stop it. The
-       * screen then sits on "Launching" while the wallet has long since shown
-       * the transaction mined. The wallet broadcast it, so it is the one witness
-       * guaranteed to have it; the proxy stays as the fallback rather than the
-       * only asker.
-       *
-       * 120s rather than the swap paths' 90s. A launch deploys the parts, opens
-       * the pool and mints the position - the heaviest transaction this pad
-       * sends - and the cost of giving up early is worse here than on a swap,
-       * because the reader's next instinct is to press launch again and that
-       * would create a second token.
-       */
-      const receiptOn = walletPublicClient(chosen?.provider) ?? pc;
-      const receipt = await receiptOn
-        .waitForTransactionReceipt({hash, timeout: 120_000})
-        .catch(() => null);
-      if (!receipt) {
-        throw new Error(
-          "The launch was sent but we could not confirm it from here. Open the transaction to see whether it landed before launching again - sending it twice would create two tokens."
-        );
-      }
-      if (receipt.status !== "success") {
-        throw new Error("The launch transaction reverted on chain. No token was created.");
+      // 6b. TWO CONFIRMATIONS: the approval on its own, for a wallet that
+      //     cannot batch and for one that just refused to.
+      if (path === "approve-then-launch") {
+        setPhase({
+          kind: "busy",
+          step: "Approve USDC for the dev buy",
+          note: batchRefused
+            ? "Your wallet could not bundle this, so the launch follows as a second step."
+            : "Lets the Portal take exactly this amount.",
+        });
+        const approveSim = await pc.simulateContract({
+          address: LAUNCH_QUOTE,
+          abi: quoteTokenAbi,
+          functionName: "approve",
+          args: [ARGUS_LAUNCH_PORTAL, devBuyQuote6],
+          account: addr,
+        });
+        const approveHash = await wc.writeContract(approveSim.request);
+        // The wallet is asked first and the wait is timed, for the reason
+        // the launch's own receipt wait gives below.
+        const approved = await (walletPublicClient(chosen?.provider) ?? pc)
+          .waitForTransactionReceipt({hash: approveHash, timeout: 120_000})
+          .catch(() => null);
+        if (!approved || approved.status !== "success") {
+          throw new Error("The USDC approval did not confirm, so nothing was launched. Try again.");
+        }
+        // From here until the launch lands, a failure leaves this approval
+        // standing, and the catch tells the creator so.
+        approvalStands = true;
       }
 
-      // 5. The token address, from the Portal's own log. Filtered by EMITTER
+      // 6c. THE LAUNCH ON ITS OWN, for every path but a batch that landed.
+      if (!landed) {
+        // Simulate first. This is where a revert becomes a NAME instead of a
+        // failed transaction the creator has already paid for. `account` is
+        // passed because the salt grind keys off `msg.sender`, so simulating
+        // anonymously would predict a different token address.
+        setPhase({kind: "busy", step: "Checking the launch"});
+        let hash: Hex;
+        let predicted: Address;
+        if (quoted) {
+          // #6. NO `value`, AND ITS ABSENCE IS THE POINT: `launch` is not
+          // payable, so a value would revert it. The dev buy rides
+          // `devBuyQuote` and was approved above, and zero there runs no dev
+          // buy at all, exactly as a zero `msg.value` does on #5.
+          const sim = await pc.simulateContract({
+            address: ARGUS_LAUNCH_PORTAL,
+            abi: quotedPortalAbi,
+            functionName: "launch",
+            args: [quotedLaunchParams(params, devBuyQuote6, LAUNCH_QUOTE), meta, salt, hookSalt],
+            account: addr,
+          });
+          setPhase({kind: "busy", step: "Confirm in your wallet"});
+          hash = await wc.writeContract(sim.request);
+          predicted = sim.result;
+        } else {
+          const sim = await pc.simulateContract({
+            address: ARGUS_LAUNCH_PORTAL,
+            abi: portalAbi,
+            functionName: "launch",
+            args: [params, meta, salt, hookSalt],
+            account: addr,
+            // 🔴 `msg.value` IS THE OPENING BUY. This was a hardcoded `0n`
+            // under a comment saying this screen offered none, and that stopped
+            // being true when the field above shipped.
+            //
+            // An empty field is still exactly the old launch, and by the
+            // contract's own construction rather than by resemblance: `launch`
+            // reaches the buy only through `if (msg.value != 0)
+            // ArgusV4DevBuy.devBuy(...)`, so a zero here does not run a cheaper
+            // dev buy, it runs none.
+            //
+            // STATED ON THE SIMULATION, WHICH IS WHERE IT EARNS ITS SECOND JOB.
+            // The value rides `sim.request` into `writeContract`, so it is
+            // written once and the two cannot disagree - and an amount the
+            // wallet cannot actually cover fails HERE, as a message, instead of
+            // at the wallet after the image has already been pinned and paid for.
+            value: devBuyNative18 ?? 0n,
+          });
+          setPhase({kind: "busy", step: "Confirm in your wallet"});
+          hash = await wc.writeContract(sim.request);
+          predicted = sim.result;
+        }
+        setTxHash(hash);
+
+        setPhase({kind: "busy", step: "Launching", note: "Waiting for the transaction to be mined."});
+        /*
+         * The WALLET is asked about the wallet's own transaction, and the wait is
+         * TIMED. Nothing else in this handler changes.
+         *
+         * This was `pc.waitForTransactionReceipt({hash})` with no timeout: our
+         * proxy is one upstream behind /api/rpc, and a single `null` for a receipt
+         * that exists leaves the wait polling forever with nothing to stop it. The
+         * screen then sits on "Launching" while the wallet has long since shown
+         * the transaction mined. The wallet broadcast it, so it is the one witness
+         * guaranteed to have it; the proxy stays as the fallback rather than the
+         * only asker.
+         *
+         * 120s rather than the swap paths' 90s. A launch deploys the parts, opens
+         * the pool and mints the position - the heaviest transaction this pad
+         * sends - and the cost of giving up early is worse here than on a swap,
+         * because the reader's next instinct is to press launch again and that
+         * would create a second token.
+         */
+        const receiptOn = walletPublicClient(chosen?.provider) ?? pc;
+        const receipt = await receiptOn
+          .waitForTransactionReceipt({hash, timeout: 120_000})
+          .catch(() => null);
+        if (!receipt) {
+          // Unknown either way, so nothing is said about the approval either:
+          // if the launch landed, it spent it.
+          approvalStands = false;
+          throw new Error(
+            "The launch was sent but we could not confirm it from here. Open the transaction to see whether it landed before launching again - sending it twice would create two tokens."
+          );
+        }
+        if (receipt.status !== "success") {
+          // A revert undoes the dev buy's `transferFrom`, so an approval made
+          // for it still stands, and the catch still says so.
+          throw new Error("The launch transaction reverted on chain. No token was created.");
+        }
+        approvalStands = false;
+        landed = {predicted, logs: receipt.logs};
+      }
+
+      // 7. The token address, from the Portal's own log. Filtered by EMITTER
       //    first: a launch also emits the pool's Initialize and Mint, four
       //    ERC-20 Transfers and the position NFT's, and trying to decode each
       //    as TokenCreated is a try/catch storm that can only get luckier than
-      //    it deserves.
+      //    it deserves. A batch's logs come from the wallet's call receipts,
+      //    which type `topics` as a plain array, hence the cast.
       let token: Address | null = null;
-      for (const log of receipt.logs) {
+      for (const log of landed.logs) {
         if (log.address.toLowerCase() !== ARGUS_LAUNCH_PORTAL.toLowerCase()) continue;
         try {
           const ev = decodeEventLog({
             abi: portalAbi,
             eventName: "TokenCreated",
             data: log.data,
-            topics: log.topics,
+            topics: log.topics as [Hex, ...Hex[]],
           });
           token = ev.args.token;
           break;
@@ -1537,7 +1695,7 @@ export default function CreatePage() {
         }
       }
 
-      const launched = token ?? predicted;
+      const launched = token ?? landed.predicted;
 
       // 🔴 THE CREATOR GOES TO THEIR TOKEN NOW. This used to end here, on
       // /create, with a link out to the block explorer, because
@@ -1573,7 +1731,21 @@ export default function CreatePage() {
       });
       router.push(`/token/${launched}`);
     } catch (err) {
-      const message = launchErrorMessage(err);
+      // `LaunchGriefed` after a refused batch is the one revert that may mean
+      // the batch DID land: the fallback reused its salt, which is the guard
+      // against a second token, and the guard firing is what this reads. The
+      // usual copy says "submit again", which here could make that second
+      // token, so this is the one place it is not used.
+      const said =
+        batchRefused && revertName(err) === "LaunchGriefed"
+          ? "Your wallet may have launched this token already from the bundled request. Check your wallet's activity before launching again."
+          : launchErrorMessage(err);
+      // An approval that landed on its own is the one thing a failed launch
+      // leaves behind, and a creator told "nothing was launched" after signing
+      // one would not believe the rest of the sentence.
+      const message = approvalStands
+        ? `${said} Your USDC approval stands, so retrying the same dev buy asks only for the launch.`
+        : said;
       // WHY launches fail is the question this answers, and it is the one the
       // funnel cannot: a drop-off between started and completed says nothing
       // about whether the wallet was rejected, the chain refused the params, or

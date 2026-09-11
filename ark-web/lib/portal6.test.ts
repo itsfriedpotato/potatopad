@@ -21,6 +21,10 @@ import {dirname, join} from "node:path";
 import {describe, it} from "node:test";
 import {fileURLToPath} from "node:url";
 import {
+  AtomicReadyWalletRejectedUpgradeError,
+  AtomicityNotSupportedError,
+  BaseError,
+  UserRejectedRequestError,
   decodeFunctionData,
   decodeFunctionResult,
   encodeAbiParameters,
@@ -45,11 +49,17 @@ import {
   resolveLaunch,
   type LaunchReader,
 } from "./portals.js";
+import {arc} from "./arc.js";
 import {
   LAUNCH_QUOTE,
   approvalShortfall,
+  atomicSupportOn,
+  batchOutcome,
+  devBuyPath,
+  isRejection,
   quoteTokenAbi,
   quotedLaunchAbi,
+  quotedLaunchBatch,
   quotedLaunchParams,
 } from "./quotedLaunch.js";
 import {USDC_6, V4_POOL_FEE, V4_TICK_SPACING, poolIdFor} from "./v4.js";
@@ -440,32 +450,33 @@ describe("the board reads Portal #6", () => {
 
 /* -------------------------------------------------------------------------- */
 
-describe("Portal #6's launch encodes as the compiled Portal decodes it", () => {
-  const BASE = {
-    name: "Six",
-    symbol: "SIX",
-    totalSupply: 1_000_000_000n * 10n ** 18n,
-    startFdvUsdc6: 2_500n * 10n ** 6n,
-    bondFdvUsdc6: 45_000n * 10n ** 6n,
-    buyTaxBps: 100,
-    sellTaxBps: 300,
-    creatorBps: 5_000,
-    burnBps: 2_000,
-    dividendBps: 2_000,
-    liquidityBps: 1_000,
-  } as const;
-  const META = {
-    imageURI: "ipfs://bafy",
-    website: "https://argus.example",
-    twitter: "argus",
-    telegram: "argus",
-    description: "six",
-  } as const;
-  const SALT = `0x${"11".repeat(32)}` as Hex;
-  const HOOK_SALT = `0x${"22".repeat(32)}` as Hex;
-  /// $12.345678, in USDC's own six decimals.
-  const DEV_BUY = 12_345_678n;
+/// One launch, shared by the encoding tests and the batch tests below it.
+const BASE = {
+  name: "Six",
+  symbol: "SIX",
+  totalSupply: 1_000_000_000n * 10n ** 18n,
+  startFdvUsdc6: 2_500n * 10n ** 6n,
+  bondFdvUsdc6: 45_000n * 10n ** 6n,
+  buyTaxBps: 100,
+  sellTaxBps: 300,
+  creatorBps: 5_000,
+  burnBps: 2_000,
+  dividendBps: 2_000,
+  liquidityBps: 1_000,
+} as const;
+const META = {
+  imageURI: "ipfs://bafy",
+  website: "https://argus.example",
+  twitter: "argus",
+  telegram: "argus",
+  description: "six",
+} as const;
+const SALT = `0x${"11".repeat(32)}` as Hex;
+const HOOK_SALT = `0x${"22".repeat(32)}` as Hex;
+/// $12.345678, in USDC's own six decimals.
+const DEV_BUY = 12_345_678n;
 
+describe("Portal #6's launch encodes as the compiled Portal decodes it", () => {
   it("is byte-identical to an encode through the forge artifact's ABI", () => {
     const args = [quotedLaunchParams(BASE, DEV_BUY, LAUNCH_QUOTE), META, SALT, HOOK_SALT] as const;
     const ours = encodeFunctionData({abi: quotedLaunchAbi, functionName: "launch", args});
@@ -551,5 +562,224 @@ describe("the dev buy's approval", () => {
     const approve = quoteTokenAbi.find((x) => x.name === "approve")!;
     assert.equal(toFunctionSelector(approve), "0x095ea7b3");
     assert.equal(approve.outputs.length, 0);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+
+/// The owner's ruling on #6's dev buy: approve then launch, bundled into ONE
+/// confirmation where the wallet can send the two atomically (EIP-5792), two
+/// transactions where it cannot, and no approval at all where none is needed.
+/// `devBuyPath` is the only place that choice is made, so it is tested here
+/// against every input the create page can hand it.
+describe("the dev buy's path", () => {
+  const WALLETS = ["supported", "ready", "unsupported"] as const;
+
+  it("is a plain launch when there is no dev buy, whatever the wallet can do", () => {
+    for (const atomic of WALLETS) {
+      assert.equal(devBuyPath({devBuy: 0n, allowance: 0n, atomic}), "launch", atomic);
+    }
+  });
+
+  it("is a plain launch when the allowance already covers the dev buy, whatever the wallet can do", () => {
+    for (const atomic of WALLETS) {
+      assert.equal(devBuyPath({devBuy: DEV_BUY, allowance: DEV_BUY, atomic}), "launch", atomic);
+      assert.equal(devBuyPath({devBuy: DEV_BUY, allowance: 10n ** 30n, atomic}), "launch", atomic);
+    }
+  });
+
+  it("is one batch when the allowance is short and the wallet can send atomically, now or after an upgrade", () => {
+    assert.equal(devBuyPath({devBuy: DEV_BUY, allowance: 0n, atomic: "supported"}), "batch");
+    assert.equal(devBuyPath({devBuy: DEV_BUY, allowance: DEV_BUY - 1n, atomic: "ready"}), "batch");
+  });
+
+  it("is two transactions when the allowance is short and the wallet cannot batch", () => {
+    assert.equal(devBuyPath({devBuy: DEV_BUY, allowance: 0n, atomic: "unsupported"}), "approve-then-launch");
+    assert.equal(
+      devBuyPath({devBuy: DEV_BUY, allowance: DEV_BUY - 1n, atomic: "unsupported"}),
+      "approve-then-launch"
+    );
+  });
+
+  it("follows what the wallet answered, the way the create page chains the two", () => {
+    const choose = (answer: unknown) =>
+      devBuyPath({devBuy: DEV_BUY, allowance: 0n, atomic: atomicSupportOn(answer, arc.id)});
+    assert.equal(choose({"0x13b2": {atomic: {status: "supported"}}}), "batch");
+    assert.equal(choose({"0x0": {atomic: {status: "ready"}}}), "batch");
+    assert.equal(choose({"0x1": {atomic: {status: "supported"}}}), "approve-then-launch");
+    // The page hands over null for a wallet that threw or never answered.
+    assert.equal(choose(null), "approve-then-launch");
+  });
+});
+
+describe("reading a wallet's atomic support on Arc", () => {
+  it("is asked about chain 5042", () => {
+    assert.equal(arc.id, 5042);
+  });
+
+  it("reads EIP-5792 v2's status under Arc's id, in hex from the wallet or decimal from viem", () => {
+    for (const status of ["supported", "ready", "unsupported"] as const) {
+      assert.equal(atomicSupportOn({"0x13b2": {atomic: {status}}}, arc.id), status);
+      assert.equal(atomicSupportOn({5042: {atomic: {status}}}, arc.id), status);
+    }
+  });
+
+  it("falls back to the all-chain 0x0 entry, and Arc's own entry wins over it", () => {
+    assert.equal(atomicSupportOn({"0x0": {atomic: {status: "supported"}}}, arc.id), "supported");
+    assert.equal(
+      atomicSupportOn({"0x0": {atomic: {status: "supported"}}, "0x13b2": {atomic: {status: "unsupported"}}}, arc.id),
+      "unsupported"
+    );
+    assert.equal(
+      atomicSupportOn({"0x0": {atomic: {status: "unsupported"}}, "0x13b2": {atomic: {status: "ready"}}}, arc.id),
+      "ready"
+    );
+    // An Arc entry that says nothing about atomicity does not override 0x0.
+    assert.equal(
+      atomicSupportOn({"0x0": {atomic: {status: "supported"}}, "0x13b2": {paymasterService: {supported: true}}}, arc.id),
+      "supported"
+    );
+  });
+
+  it("reads nothing into another chain's support", () => {
+    assert.equal(
+      atomicSupportOn({"0x1": {atomic: {status: "supported"}}, "0x2105": {atomic: {status: "supported"}}}, arc.id),
+      "unsupported"
+    );
+  });
+
+  it("reads the pre-v2 atomicBatch spelling", () => {
+    assert.equal(atomicSupportOn({"0x13b2": {atomicBatch: {supported: true}}}, arc.id), "supported");
+    assert.equal(atomicSupportOn({"0x13b2": {atomicBatch: {supported: false}}}, arc.id), "unsupported");
+  });
+
+  it("reads anything it cannot parse as unsupported", () => {
+    const answers: unknown[] = [
+      null,
+      undefined,
+      "0x13b2",
+      5042,
+      [],
+      {},
+      {"0x13b2": null},
+      {"0x13b2": {atomic: "supported"}},
+      {"0x13b2": {atomic: {status: "yes"}}},
+      {"": {atomic: {status: "supported"}}},
+    ];
+    for (const answer of answers) {
+      assert.equal(atomicSupportOn(answer, arc.id), "unsupported", JSON.stringify(answer) ?? String(answer));
+    }
+  });
+});
+
+describe("the one-confirmation batch", () => {
+  const PORTAL = "0x00000000000000000000000000000000000000a6" as Address;
+  const batch = quotedLaunchBatch({
+    portal: PORTAL,
+    quote: LAUNCH_QUOTE,
+    devBuy: DEV_BUY,
+    params: BASE,
+    meta: META,
+    salt: SALT,
+    hookSalt: HOOK_SALT,
+  });
+
+  it("is two calls, the approval first, because the launch spends it", () => {
+    assert.equal(batch.length, 2);
+    assert.equal(batch[0].to, LAUNCH_QUOTE);
+    assert.equal(batch[1].to, PORTAL);
+  });
+
+  it("approves exactly the dev buy, with the Portal as the spender", () => {
+    const {functionName, args} = decodeFunctionData({abi: quoteTokenAbi, data: batch[0].data});
+    assert.equal(functionName, "approve");
+    assert.equal((args[0] as Address).toLowerCase(), PORTAL);
+    assert.equal(args[1], DEV_BUY);
+  });
+
+  it("launches with the dev buy it approved, as the compiled Portal decodes it", () => {
+    const {functionName, args} = decodeFunctionData({abi: FIXTURE.abi, data: batch[1].data});
+    assert.equal(functionName, "launch");
+    const p = args?.[0] as {devBuyQuote: bigint; quoteAsset: Address};
+    assert.equal(p.devBuyQuote, DEV_BUY);
+    assert.equal(p.quoteAsset.toLowerCase(), LAUNCH_QUOTE.toLowerCase());
+  });
+
+  it("sends the launch calldata the two-transaction path sends", () => {
+    const alone = encodeFunctionData({
+      abi: quotedLaunchAbi,
+      functionName: "launch",
+      args: [quotedLaunchParams(BASE, DEV_BUY, LAUNCH_QUOTE), META, SALT, HOOK_SALT],
+    });
+    assert.equal(batch[1].data, alone);
+  });
+
+  it("carries no value on either call, because #6 is not payable", () => {
+    for (const call of batch) assert.ok(!("value" in call));
+  });
+});
+
+describe("a finished batch", () => {
+  const H1 = `0x${"a1".repeat(32)}` as Hex;
+  const H2 = `0x${"a2".repeat(32)}` as Hex;
+  const LOG = {address: LAUNCH_QUOTE, data: "0x" as Hex, topics: [`0x${"b1".repeat(32)}` as Hex]};
+
+  it("is a launch on 200, with the last receipt's hash and every receipt's logs", () => {
+    const out = batchOutcome({
+      statusCode: 200,
+      receipts: [
+        {transactionHash: H1, status: "success", logs: [LOG]},
+        {transactionHash: H2, status: "success", logs: [LOG, LOG]},
+      ],
+    });
+    assert.equal(out.kind, "launched");
+    assert.equal(out.kind === "launched" ? out.hash : null, H2);
+    assert.equal(out.kind === "launched" ? out.logs.length : null, 3);
+  });
+
+  it("is a launch with no hash when the wallet reports success without receipts", () => {
+    assert.deepEqual(batchOutcome({statusCode: 200}), {kind: "launched", hash: null, logs: []});
+  });
+
+  it("is not a launch when a 200's own receipts say reverted", () => {
+    const out = batchOutcome({statusCode: 200, receipts: [{transactionHash: H1, status: "reverted", logs: []}]});
+    assert.equal(out.kind, "unknown");
+  });
+
+  it("is a failure with nothing applied on 4xx and 5xx", () => {
+    for (const statusCode of [400, 500]) {
+      assert.equal(batchOutcome({statusCode}).kind, "failed", String(statusCode));
+    }
+  });
+
+  it("is an approval without a launch on 6xx, never a launch", () => {
+    assert.equal(batchOutcome({statusCode: 600}).kind, "approvedOnly");
+    const withReceipt = batchOutcome({
+      statusCode: 600,
+      receipts: [{transactionHash: H1, status: "success", logs: [LOG]}],
+    });
+    assert.equal(withReceipt.kind, "approvedOnly");
+  });
+
+  it("claims nothing when the wait timed out, the batch is pending, or the code is not EIP-5792's", () => {
+    for (const status of [null, undefined, {}, {statusCode: 100}, {statusCode: 300}, {statusCode: 700}]) {
+      assert.equal(batchOutcome(status).kind, "unknown", JSON.stringify(status) ?? "undefined");
+    }
+  });
+});
+
+describe("a creator's no", () => {
+  it("is 4001, however deep viem wrapped it", () => {
+    const no = new UserRejectedRequestError(new Error("User denied"));
+    assert.equal(isRejection(no), true);
+    assert.equal(isRejection(new BaseError("wallet_sendCalls failed", {cause: no})), true);
+    assert.equal(isRejection({code: 4001, message: "User rejected"}), true);
+  });
+
+  it("is not the wallet refusing the batch, so those fall back to two transactions", () => {
+    assert.equal(isRejection(new AtomicityNotSupportedError(new Error("x"))), false);
+    assert.equal(isRejection(new AtomicReadyWalletRejectedUpgradeError(new Error("x"))), false);
+    assert.equal(isRejection(new Error("the method wallet_sendCalls does not exist")), false);
+    assert.equal(isRejection({code: -32601}), false);
   });
 });
