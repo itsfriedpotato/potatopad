@@ -43,6 +43,7 @@ const F = {
   plan: path.join(HERE, "lib", "plan.mjs"),
   send: path.join(HERE, "lib", "send.mjs"),
   broadcast: path.join(HERE, "lib", "broadcast.mjs"),
+  price: path.join(HERE, "lib", "price.mjs"),
 };
 
 const sha = (p) => crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex");
@@ -732,6 +733,171 @@ const MUTANTS = [
     kills: "reads the bond milestone off the hook, and will not call an unbound hook 'not bonded'",
     control: "decodes the LIVE CURVE record off 0xa36c443A, field for field, and still refuses it as nine words",
     note: "0x586824bF… (JOAN's hook, the nine-word revision) reverts on bonded(); asking it turns 'this hook predates the feature' into a problem on every launch of that pad",
+  },
+
+  // --- pricing a quote that is not the gas token (lib/price.mjs) ------------
+  //
+  // Each of these was run through a pattern-filtered copy of this runner when
+  // the guards were written, and each turned its named test red. This runner
+  // itself cannot execute them while the suite's baseline is red (it refuses a
+  // red baseline), which it was at 589d5c0 for a reason unrelated to pricing:
+  // the `hookedRoute` fixture asserts `claim(address)` is absent from a
+  // splitter that now declares it, and the roster cascades from that.
+  {
+    id: "M57-price-no-depth-floor",
+    file: F.price,
+    from: "  if (best.depthUsdc18 < o.minDepthUsdc18) {",
+    to: "  if (false) {",
+    kills: "refuses a pool under the depth floor, a factory that disagrees with its pool, and two markets that disagree",
+    control: "derives BABYARGUS's pool id from its key, and prices ARGUS off the tick as well as off sqrtP",
+    note: "a dust pool prices the quote; BARC's empty v3 pool implied $676k against a true $522k",
+  },
+  {
+    id: "M58-price-virtual-depth-only",
+    file: F.price,
+    from: "  c.depthUsdc18 = c.virtualDepthUsdc18 < c.heldDepthUsdc18 ? c.virtualDepthUsdc18 : c.heldDepthUsdc18;",
+    to: "  c.depthUsdc18 = c.virtualDepthUsdc18;",
+    kills: "refuses a pool under the depth floor, a factory that disagrees with its pool, and two markets that disagree",
+    control: "derives BABYARGUS's pool id from its key, and prices ARGUS off the tick as well as off sqrtP",
+    note: "a narrow position clears the floor on virtual depth with little USDC behind it",
+  },
+  {
+    id: "M59-price-venues-never-disagree",
+    file: F.price,
+    from: "    if (s === null || s > o.maxSpreadBps) {",
+    to: "    if (false) {",
+    kills: "refuses a pool under the depth floor, a factory that disagrees with its pool, and two markets that disagree",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "two markets 23% apart and the deeper one is trusted without a word",
+  },
+  {
+    id: "M60-price-reads-never-disagree",
+    file: F.price,
+    from: "  if (spread === null || spread > o.maxSpreadBps) {",
+    to: "  if (false) {",
+    kills: "refuses a stale price, and one whose three reads disagree",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "a price pushed for one block, or the real 15.7% spike at 20,360,454, is priced",
+  },
+  {
+    id: "M61-price-newest-not-lowest",
+    file: F.price,
+    from: "  const low = samples.reduce((a, b) => (b.priceX18 < a.priceX18 ? b : a)).priceX18;",
+    to: "  const low = samples[0].priceX18;",
+    kills: "refuses a stale price, and one whose three reads disagree",
+    control: "refuses a quote with no USDC pool at all",
+    note: "the harvest is valued at the newest read, which a pump inside the window sets",
+  },
+  {
+    id: "M62-price-never-stale",
+    file: F.price,
+    from: "  if (age.ageSeconds > o.maxAgeSeconds) {",
+    to: "  if (false) {",
+    kills: "refuses a stale price, and one whose three reads disagree",
+    control: "refuses a quote with no USDC pool at all",
+    note: "a pool nobody has traded in for a day prices the harvest",
+  },
+  {
+    id: "M63-price-v4-no-swap-is-fresh",
+    file: F.price,
+    from: "  if (logs.length === 0) {",
+    to: "  if (false) {",
+    kills: "refuses a pool under the depth floor, a factory that disagrees with its pool, and two markets that disagree",
+    control: "refuses a quote with no USDC pool at all",
+    note: "a v4 pool with no swap in the last page is dated from a log that is not there",
+  },
+  {
+    id: "M64-price-native-leg-dropped",
+    file: F.price,
+    from: '  Object.freeze({asset: NATIVE, decimals: 18, label: "native USDC"}),\n',
+    to: "",
+    kills: "refuses a pool under the depth floor, a factory that disagrees with its pool, and two markets that disagree",
+    control: "refuses a quote with no USDC pool at all",
+    note: "a deeper v4 pool against native USDC is never found, so 'deepest' is a claim about half a search",
+  },
+  {
+    id: "M65-price-factory-trusted-over-pool",
+    file: F.price,
+    from: "  if (!pairOk || f !== fee) {",
+    to: "  if (false) {",
+    kills: "refuses a pool under the depth floor, a factory that disagrees with its pool, and two markets that disagree",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "a pool that says it is another pair is priced as the quote's",
+  },
+  {
+    id: "M66-price-token-pool-ids-trusted",
+    file: F.price,
+    from: "  if (id !== lockerId) {",
+    to: "  if (false) {",
+    kills: "says a token-only harvest is a harvest, in USDC, and does not trigger on it",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "the token leg is priced off a pool the Portal and the locker disagree about",
+  },
+  {
+    id: "M67-collect-decided-at-parity",
+    file: F.plan,
+    from: "      quoteValueNative18: row.quoteValueUsdc18,",
+    to: "      quoteValueNative18: row.quoteNative18,",
+    kills: "says a token-only harvest is a harvest, in USDC, and does not trigger on it",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "one ARGUS weighed as one USDC: five ARGUS cranks at 370x when it is worth under half its gas",
+  },
+  {
+    id: "M68-claim-decided-at-parity",
+    file: F.plan,
+    from: "    owedNative18 = row.quoteValueUsdc18;",
+    to: "    owedNative18 = row.quoteNative18;",
+    kills: "weighs BABYARGUS's creator claim in USDC, and refuses it without a price",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "a creator claim clears the payout bar on a count of ARGUS, not on its value",
+  },
+  {
+    id: "M69-collect-failed-price-used",
+    file: F.plan,
+    from:
+      "    if (!px || !px.ok) {\n      const noPrice = px\n        ? `and no price between them could be established: ${px.why}`\n" +
+      "        : \"and this keeper has no price between them\";\n      return {\n        ...row,\n        ok: true,\n" +
+      "        act: false,\n        // What the report tags REFUSED: withheld for want of a price, which is\n" +
+      "        // not the same row as one that simply found nothing to do.\n        priceRefused: true,\n        cost,\n" +
+      "        why:\n          `this launch trades against ${q.symbol} (${q.asset}), not Arc's gas token, so \"is this harvest ` +",
+    to:
+      "    if (!px) {\n      const noPrice = px\n        ? `and no price between them could be established: ${px.why}`\n" +
+      "        : \"and this keeper has no price between them\";\n      return {\n        ...row,\n        ok: true,\n" +
+      "        act: false,\n        // What the report tags REFUSED: withheld for want of a price, which is\n" +
+      "        // not the same row as one that simply found nothing to do.\n        priceRefused: true,\n        cost,\n" +
+      "        why:\n          `this launch trades against ${q.symbol} (${q.asset}), not Arc's gas token, so \"is this harvest ` +",
+    kills: "keeps today's refusal for BABYARGUS whenever its price is refused or was never read",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "a price that failed its tests is decided on anyway",
+  },
+  {
+    id: "M70-recheck-ignores-the-ok-flag",
+    file: F.broadcast,
+    from: "  if (!p || p.ok !== true) return null;",
+    to: "  if (!p) return null;",
+    kills: "collects BABYARGUS when its ARGUS harvest is worth its gas in USDC, and values the BABY leg by two hops",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "the sender re-values at a price the planner refused",
+  },
+  {
+    id: "M71-recheck-at-parity",
+    file: F.broadcast,
+    from:
+      "    const quoteNative18 = toNative18(quoteRaw, q.decimals);\n" +
+      "    const value = px === null ? quoteNative18 : (quoteNative18 * px) / 10n ** 18n;",
+    to: "    const quoteNative18 = toNative18(quoteRaw, q.decimals);\n    const value = quoteNative18;",
+    kills: "collects BABYARGUS when its ARGUS harvest is worth its gas in USDC, and values the BABY leg by two hops",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "one ARGUS left after a lost race is sent as if it were one USDC",
+  },
+  {
+    id: "M72-recheck-refuses-every-priced-row",
+    file: F.broadcast,
+    from: "  return px > 0n ? px : null;",
+    to: "  return null;",
+    kills: "collects BABYARGUS when its ARGUS harvest is worth its gas in USDC, and values the BABY leg by two hops",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "the planner cranks BABYARGUS and the sender never will",
   },
 ];
 

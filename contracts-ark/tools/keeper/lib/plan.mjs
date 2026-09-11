@@ -703,15 +703,16 @@ export async function planCollect(rpc, launch, ctx) {
       gasBudgetMultiple: ctx.gasBudgetMultiple,
     });
     // The band relates gas to accrual. The accrual history is in the quote, so
-    // it is converted at TODAY's price: an approximation, and labelled as one.
-    row.accrualPriceNote = "the accrual rate is the quote's, converted at this run's price";
+    // it is converted at THIS RUN's price - an approximation - and the converted
+    // rate rides on the row so the report prints it beside the quote's own.
+    row.accrualPerHourUsdc18 =
+      row.accrualPerHourNative18 === null ? null : valueX18(row.accrualPerHourNative18, px.usdcPerQuoteX18);
     row.maxIdle = maxIdleBand({
       gasEstimate: est.gas,
       gasPriceWei: ctx.gasPriceWei,
       maxIdleSeconds: ctx.maxIdleSeconds,
       gasBudgetMultiple: ctx.gasBudgetMultiple,
-      accrualPerHourNative18:
-        row.accrualPerHourNative18 === null ? null : valueX18(row.accrualPerHourNative18, px.usdcPerQuoteX18),
+      accrualPerHourNative18: row.accrualPerHourUsdc18,
     });
     return {
       ...row,

@@ -796,7 +796,15 @@ function printReport(o) {
     }
     if (a.gas) line(`               gas ${a.gas} = ${usdc(a.cost ?? 0n)} USDC`);
     if (a.accrualPerHourNative18) {
-      line(`               this locker earns ${usdc(a.accrualPerHourNative18, qdp)} ${qsym}/hour, from its own harvest history`);
+      line(
+        `               this locker earns ${usdc(a.accrualPerHourNative18, qdp)} ${qsym}/hour, from its own harvest history` +
+          // A priced non-gas row: the band below is in USDC, so say what the
+          // rate is in USDC and at which price, rather than set ARGUS/hour
+          // beside a USDC/hour band with nothing between them.
+          (a.accrualPerHourUsdc18 !== undefined && a.accrualPerHourUsdc18 !== null
+            ? ` = ${usdc(a.accrualPerHourUsdc18)} USDC/hour at this run's ${qsym} price`
+            : "")
+      );
     }
     // WHERE `--max-idle` COULD DECIDE ANYTHING. Printed on every locker whether
     // or not it fired, because "this is a product decision" is only an honest

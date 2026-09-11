@@ -4627,7 +4627,16 @@ describe("Portal #6: pricing a quote that is not the gas token", () => {
   it("tags only a row withheld for want of a price REFUSED, not a priced hold or an empty claim", async () => {
     const {printReport} = await import("./keeper.mjs");
     const {rpc, ctx: c} = await pricedCtx();
-    const priced = await planCollect(rpc, BABYARGUS, c);
+    // A harvest history: one FeesCollected an hour after another, ARGUS in word 1.
+    const collectLogs = [
+      {blockNumber: "0x0", data: ret(w(0), w(0))},
+      {blockNumber: "0x" + (7_115).toString(16), data: ret(w(BABY_COLLECT[0]), w(BABY_COLLECT[1]))},
+    ];
+    const priced = await planCollect(rpc, {...BABYARGUS, collectLogs}, c);
+    const perHour = accrualPerHour(collectLogs, false, 0.506, 18);
+    assert.equal(priced.accrualPerHourNative18, perHour, "the locker's rate, in ARGUS");
+    assert.equal(priced.accrualPerHourUsdc18, valueX18(perHour, c.quotePrice.usdcPerQuoteX18), "and in USDC at this run's price");
+    assert.equal(priced.maxIdle.accrualPerHour, priced.accrualPerHourUsdc18, "the USDC band is set against the USDC rate");
     const refused = await planCollect(rpc, BABYARGUS, {...ctx});
     const emptyClaim = {action: "creator-claim", ok: true, act: false, symbol: "BABYARGUS", splitter: BABY_SPLITTER, quoteAsset: ARGUS, quoteDecimals: 18, quoteSymbol: "ARGUS", quoteIsGasToken: false, why: "nothing is parked for the creator (the splitter answered NothingToClaim())"};
     const lines = [];
@@ -4649,6 +4658,10 @@ describe("Portal #6: pricing a quote that is not the gas token", () => {
     assert.ok(lines.some((l) => /price {2}1 ARGUS = 0\.\d{8} USDC, the lowest of 3 reads/.test(l)));
     assert.ok(lines.some((l) => /value {2}quote leg [\d.]+ USDC {2}<- the trigger/.test(l)));
     assert.ok(lines.some((l) => /value {2}token leg [\d.]+ ARGUS = [\d.]+ USDC \(two hops/.test(l)));
+    assert.ok(
+      lines.some((l) => /earns [\d.]+ ARGUS\/hour, from its own harvest history = [\d.]+ USDC\/hour at this run's ARGUS price/.test(l)),
+      "an ARGUS/hour rate is never printed above a USDC/hour band without its USDC figure"
+    );
   });
 
   /** The same chain with BABYARGUS's locker answering another harvest. */
