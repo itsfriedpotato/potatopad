@@ -99,7 +99,9 @@ echo    v2 factory       0x89e5DB8B5aA49aA85AC63f691524311AEB649eba  route valid
 echo.
 echo    ArgusV4LaunchConfig     NEW     this line's own reward registry, NOT Portal #6's
 echo    ArgusV4LaunchToken7     NEW     its constructor creates ArgusV4RewardTracker6
-echo    ArgusQuoteRouteRegistry NEW     keep-list and routes, admin the Safe, deployed EMPTY
+echo    ArgusKeeperForwarder    NEW     the keeper every launch freezes, keys rotated by the Safe
+echo    ArgusQuoteRouteRegistry NEW     keep-list, routes and tiers, admin the Safe, deployed EMPTY
+echo                                    but for one seeded tier: v3 at 1%%, 5,000 ppm
 echo    ArgusUsdcConverter      NEW     stateless second hop
 echo    ArgusV4HookedSplitter7  NEW     bound to the registry and converter above
 echo    ArgusV4Portal7          NEW     its constructor deploys its own hook code store
@@ -217,13 +219,18 @@ echo   2. Re-read the live deployment against this tree, read-only:
 echo        forge script script\DeployPortal7.s.sol --rpc-url arc --sig "verify(address)" PORTAL
 echo        node tools\v4-hooked-deploy\verify-portal7-bytecode.mjs --rpc ARC_RPC --portal PORTAL
 echo      The second compares every deployed byte with this tree's artifacts.
-echo   3. THE SAFE WIRES THE REGISTRY. It is deployed empty: setKeeper, then
-echo      queueRoute for each non-keep quote, wait 4 hours, executeRoute, and
-echo      approveQuote on the Portal. Until then only USDC launches work.
+echo   3. THE SAFE WIRES THE REGISTRY. It is deployed empty. The script's report
+echo      prints every call: registry.setKeeper(FORWARDER) - the forwarder,
+echo      never a key - then forwarder.setKeeper(KEY, true), then queueRoute
+echo      with the printed ARGUS seed calldata, wait 4 hours, executeRoute with
+echo      the printed hash, and approveQuote on the Portal. Until then only
+echo      USDC launches work. Re-measure the seed's ceiling first if the
+echo      ARGUS pool has moved: test\fork\Portal7CeilingSizing.t.sol.
 echo   4. Portal #7's launch() is a different ABI from Portal #6's - the params
 echo      gain expectConvert. Do NOT put it first in DEPLOYED_PORTALS in
 echo      ark-web/lib/arc.ts until ark-web speaks it, and the keeper must learn
-echo      convert(amountIn, minOut) before any non-keep launch is made.
+echo      forwarder.convert(splitter, amountIn, minOut) before any non-keep
+echo      launch is made.
 echo   5. node tools\abi-bundle.mjs --verify
 echo   6. Deploy the frontend from ark-web\ (NOT the repo root - the root
 echo      deploys over potato.fm), then launch one throwaway USDC token.

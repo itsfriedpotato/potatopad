@@ -56,7 +56,7 @@
  *   node tools/v4-hooked-deploy/freeze-tree.mjs --remote origin  default origin
  *   node tools/v4-hooked-deploy/freeze-tree.mjs --json-summary   gates only
  *   node tools/v4-hooked-deploy/freeze-tree.mjs --line portal6   Portal #6's nine
- *   node tools/v4-hooked-deploy/freeze-tree.mjs --line portal7   Portal #7's eleven
+ *   node tools/v4-hooked-deploy/freeze-tree.mjs --line portal7   Portal #7's twelve
  *                                         artifacts, script and four immutables
  *
  * There is no flag that turns a gate off. A freeze with a gate disabled is the
@@ -160,9 +160,10 @@ const SHIPPING_PORTAL6 = [
 ];
 
 /**
- * PORTAL #7'S ELEVEN, selected by `--line portal7`. Portal #6's nine with the
- * token, splitter and Portal moved to their #7 copies, plus the two contracts
- * #7 adds: the route registry and the converter, both deployed by the script.
+ * PORTAL #7'S TWELVE, selected by `--line portal7`. Portal #6's nine with the
+ * token, splitter and Portal moved to their #7 copies, plus the three contracts
+ * #7 adds: the keeper forwarder, the route registry and the converter, all
+ * deployed by the script.
  * `ArgusV4DevBuyERC20` stays `linker`: its init code is #6's, so forge links
  * the copy #6's run already put at its CREATE2 address.
  */
@@ -171,7 +172,8 @@ const SHIPPING_PORTAL7 = [
   {name: "ArgusV4RewardTracker6", role: "token", note: "created by ArgusV4LaunchToken7's constructor, cloned per launch"},
   {name: "ArgusV4LaunchToken7", role: "script", note: "implementation, cloned per launch, payout asset separate"},
   {name: "ArgusV4HookedLocker", role: "reused", note: "Portal #5's and #6's implementation 0xb2eD8112..., not redeployed"},
-  {name: "ArgusQuoteRouteRegistry", role: "script", note: "the keep-list and route book, admin the Safe"},
+  {name: "ArgusKeeperForwarder", role: "script", note: "the keeper every launch freezes, keys rotated by the Safe"},
+  {name: "ArgusQuoteRouteRegistry", role: "script", note: "the keep-list, route book and tier list, admin the Safe"},
   {name: "ArgusUsdcConverter", role: "script", note: "stateless, the splitter's second hop"},
   {name: "ArgusV4HookedSplitter7", role: "script", note: "implementation, cloned per launch, converts non-keep quotes"},
   {name: "ArgusV4Portal7", role: "script", note: "the Portal itself"},
