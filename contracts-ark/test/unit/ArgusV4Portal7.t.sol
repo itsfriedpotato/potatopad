@@ -6,7 +6,7 @@ import {Test, Vm} from "forge-std/Test.sol";
 import {ArgusV4Portal7, V4HookedLaunchParams7} from "../../src/ArgusV4Portal7.sol";
 import {ArgusV4Portal6} from "../../src/ArgusV4Portal6.sol";
 import {IV4PoolManager, IV4PositionManagerPad, IV4StateView, V4TokenMeta} from "../../src/ArgusV4Portal.sol";
-import {IArgusQuoteRouteRegistry} from "../../src/interfaces/IArgusQuoteRoutes.sol";
+import {IArgusQuoteRouteRegistry, QuoteRoute, QuoteVenue} from "../../src/interfaces/IArgusQuoteRoutes.sol";
 
 // #6's doubles, imported so the two suites construct their Portals alike.
 import {
@@ -22,24 +22,43 @@ import {P7MockRegistry} from "../utils/Portal7Mocks.sol";
        the hook-blob screen and bound. Each launch here stops at or before
        `_deployHook`, as in #6's suite.
     B  THE REGISTRY BINDING: the registry must convert into the default, and
-       `splitterImpl` must name the same registry and default, at
-       construction and on every splitter candidate.
+       `splitterImpl` must name the same registry and default, and its
+       converter the same USDC, PoolManager and StateView (review A, L-1),
+       at construction and on every splitter candidate.
     P  THE PAYOUT READ: the default never calls the registry; any other quote
-       reads it fail-closed; `expectConvert` refuses a surprise.
+       reads it fail-closed and, when it converts, must be convertible before
+       anything is deployed (review A, L-2); `expectConvert` refuses a
+       surprise, and a value above 2 (review A, N-1).
 
     Where the payout reaches the TOKEN (the tracker paying USDC on an ARGUS
     pool) needs a real launch: `test/fork/Portal7Fork.t.sol`.
 //////////////////////////////////////////////////////////////////////////*/
 
-/// @dev A code-bearing `splitterImpl` stand-in that answers the two binding
+/// @dev A code-bearing `splitterImpl` stand-in that answers the three binding
 ///      getters Portal #7 reads.
 contract Splitter7Stub {
     address public registry;
     address public defaultQuoteAsset;
+    address public converter;
 
-    constructor(address r, address d) {
+    constructor(address r, address d, address c) {
         registry = r;
         defaultQuoteAsset = d;
+        converter = c;
+    }
+}
+
+/// @dev The converter a `Splitter7Stub` names: the three immutables Portal #7
+///      binds it to.
+contract Converter7Stub {
+    address public usdc;
+    address public poolManager;
+    address public stateView;
+
+    constructor(address u, address p, address s) {
+        usdc = u;
+        poolManager = p;
+        stateView = s;
     }
 }
 
@@ -49,6 +68,7 @@ abstract contract Portal7Base is Test {
     ImplStub internal tokenImpl;
     ImplStub internal lockerStub;
     Splitter7Stub internal splitterStub;
+    Converter7Stub internal conv;
     P7MockRegistry internal reg;
     PointedStateView internal sv;
     MockQuote internal usdc;
@@ -73,8 +93,34 @@ abstract contract Portal7Base is Test {
         // inside `_deploy`'s argument list would take it.
         sv = new PointedStateView(address(pm));
         reg = new P7MockRegistry(address(usdc));
-        splitterStub = new Splitter7Stub(address(reg), address(usdc));
+        conv = new Converter7Stub(address(usdc), address(pm), address(sv));
+        splitterStub = _stub(address(reg), address(usdc));
         portal = _deploy(address(splitterStub), address(reg));
+        _convertible(address(other));
+    }
+
+    /// @dev What the Safe does before a non-keep quote can launch: a route for
+    ///      it on the seeded tier, and a keeper (review A, L-2).
+    function _convertible(address q) internal {
+        reg.setRoute(
+            q,
+            QuoteRoute({
+                venue: QuoteVenue.V3,
+                quote: q,
+                pool: address(0x3333),
+                usdc: address(usdc),
+                fee: 10_000,
+                tickSpacing: 0,
+                surchargeBps: 0,
+                maxPerWindow: 1
+            })
+        );
+        reg.setKeeper(address(0x4EE9));
+    }
+
+    /// @dev A splitter stand-in naming the bound converter.
+    function _stub(address r, address d) internal returns (Splitter7Stub) {
+        return new Splitter7Stub(r, d, address(conv));
     }
 
     function _deploy(address splitter, address registry) internal returns (ArgusV4Portal7) {
@@ -290,7 +336,7 @@ contract Portal7BindingTest is Portal7Base {
         assertEq(address(portal.registry()), address(reg), "registry");
 
         P7MockRegistry wrong = new P7MockRegistry(address(other));
-        Splitter7Stub s = new Splitter7Stub(address(wrong), address(usdc));
+        Splitter7Stub s = _stub(address(wrong), address(usdc));
         vm.expectRevert(ArgusV4Portal7.InvalidConfig.selector);
         _deploy(address(s), address(wrong));
 
@@ -303,8 +349,8 @@ contract Portal7BindingTest is Portal7Base {
     ///     binding getters), are refused at construction.
     function test_B2_theSplitterMustBeBoundAtConstruction() public {
         P7MockRegistry otherReg = new P7MockRegistry(address(usdc));
-        Splitter7Stub elsewhere = new Splitter7Stub(address(otherReg), address(usdc));
-        Splitter7Stub otherDefault = new Splitter7Stub(address(reg), address(other));
+        Splitter7Stub elsewhere = _stub(address(otherReg), address(usdc));
+        Splitter7Stub otherDefault = _stub(address(reg), address(other));
         vm.expectRevert(ArgusV4Portal7.SplitterRegistryMismatch.selector);
         _deploy(address(elsewhere), address(reg));
 
@@ -319,12 +365,12 @@ contract Portal7BindingTest is Portal7Base {
     ///     and again at execute; a bound candidate is the control.
     function test_B3_aSplitterCandidateMustBeBound() public {
         P7MockRegistry otherReg = new P7MockRegistry(address(usdc));
-        Splitter7Stub unbound = new Splitter7Stub(address(otherReg), address(usdc));
+        Splitter7Stub unbound = _stub(address(otherReg), address(usdc));
         vm.expectRevert(ArgusV4Portal7.SplitterRegistryMismatch.selector);
         vm.prank(admin);
         portal.queuePointer(ArgusV4Portal7.Pointer.SPLITTER_IMPL, address(unbound));
 
-        Splitter7Stub bound = new Splitter7Stub(address(reg), address(usdc));
+        Splitter7Stub bound = _stub(address(reg), address(usdc));
         vm.prank(admin);
         uint64 eta = portal.queuePointer(ArgusV4Portal7.Pointer.SPLITTER_IMPL, address(bound));
         vm.warp(eta);
@@ -335,6 +381,36 @@ contract Portal7BindingTest is Portal7Base {
         // The locker pointer is not a splitter and is not asked.
         vm.prank(admin);
         portal.queuePointer(ArgusV4Portal7.Pointer.LOCKER_IMPL, address(tokenImpl));
+    }
+
+    /// @notice B5. THE SPLITTER'S CONVERTER IS BOUND TOO (review A, L-1). A
+    ///     splitter whose converter was built against another USDC, another
+    ///     PoolManager or another StateView is refused at construction and as a
+    ///     candidate; so is one naming a converter with no code. The bound
+    ///     converter is the control.
+    function test_B5_theSplittersConverterMustBeBound() public {
+        Converter7Stub[3] memory bad = [
+            new Converter7Stub(address(other), address(pm), address(sv)),
+            new Converter7Stub(address(usdc), address(0xBAD), address(sv)),
+            new Converter7Stub(address(usdc), address(pm), address(0xBAD))
+        ];
+        for (uint256 i; i < bad.length; ++i) {
+            Splitter7Stub s = new Splitter7Stub(address(reg), address(usdc), address(bad[i]));
+            vm.expectRevert(ArgusV4Portal7.SplitterRegistryMismatch.selector);
+            _deploy(address(s), address(reg));
+            vm.expectRevert(ArgusV4Portal7.SplitterRegistryMismatch.selector);
+            vm.prank(admin);
+            portal.queuePointer(ArgusV4Portal7.Pointer.SPLITTER_IMPL, address(s));
+        }
+
+        Splitter7Stub codeless = new Splitter7Stub(address(reg), address(usdc), address(0xC0DE1E55));
+        vm.expectRevert(ArgusV4Portal7.SplitterRegistryMismatch.selector);
+        vm.prank(admin);
+        portal.queuePointer(ArgusV4Portal7.Pointer.SPLITTER_IMPL, address(codeless));
+
+        Splitter7Stub bound = _stub(address(reg), address(usdc));
+        vm.prank(admin);
+        portal.queuePointer(ArgusV4Portal7.Pointer.SPLITTER_IMPL, address(bound));
     }
 
     /// @notice B4. A HOOK SALT MINED BEFORE A SPLITTER POINTER MOVE FAILS AFTER
@@ -353,7 +429,7 @@ contract Portal7BindingTest is Portal7Base {
         assertTrue(validBefore, "fixture: the mined salt is not valid before the move");
         assertEq(hookBefore, _hookAt(hashBefore, oldSalt), "fixture: the miner disagrees with predictHook");
 
-        Splitter7Stub next = new Splitter7Stub(address(reg), address(usdc));
+        Splitter7Stub next = _stub(address(reg), address(usdc));
         vm.prank(admin);
         uint64 eta = portal.queuePointer(ArgusV4Portal7.Pointer.SPLITTER_IMPL, address(next));
         vm.warp(eta);
@@ -425,7 +501,8 @@ contract Portal7PayoutTest is Portal7Base {
 
     /// @notice P3. expectConvert, every cell. A non-keep quote pays USDC; a
     ///     kept one and the default pay in themselves. A mismatch names the
-    ///     payout asset; a match and `0` proceed; a value above 2 reads as 0.
+    ///     payout asset; a match and `0` proceed; a value above 2 REVERTS
+    ///     (review A, N-1), on every quote.
     function test_P3_expectConvertRefusesASurprise() public {
         _approve(address(other));
 
@@ -433,7 +510,10 @@ contract Portal7PayoutTest is Portal7Base {
         _refused(address(other), 1, address(usdc));
         _proceeds(address(other), 2);
         _proceeds(address(other), 0);
-        _proceeds(address(other), 7);
+        vm.expectRevert(ArgusV4Portal7.ExpectConvertOutOfRange.selector);
+        _launch(creator, address(other), 7);
+        vm.expectRevert(ArgusV4Portal7.ExpectConvertOutOfRange.selector);
+        _launch(creator, address(usdc), 3);
 
         // other, kept: pays in kind.
         reg.setKeep(address(other), true);
@@ -453,6 +533,45 @@ contract Portal7PayoutTest is Portal7Base {
         assertEq(reg.payoutAssetFor(address(other)), address(usdc), "page reads USDC");
         reg.setKeep(address(other), true);
         _refused(address(other), 2, address(other));
+    }
+
+    /// @notice P5. A NON-KEEP QUOTE MUST BE CONVERTIBLE BEFORE ANYTHING IS
+    ///     DEPLOYED (review A, L-2). No route, no keeper, a route on a tier with
+    ///     no cap, and a route naming another quote each refuse at the payout
+    ///     read with `QuoteNotConvertible`, never deep inside the splitter's
+    ///     `initialize`. Keep-listing the same quote launches it in kind, and
+    ///     restoring its route restores the converting launch (the controls).
+    function test_P5_aNonKeepQuoteMustBeConvertibleUpFront() public {
+        MockQuote q = new MockQuote("Q", 18);
+        _approve(address(q));
+        _notConvertible(address(q)); // no route at all
+
+        _convertible(address(q));
+        reg.setKeeper(address(0));
+        _notConvertible(address(q)); // no keeper
+        reg.setKeeper(address(0x4EE9));
+
+        reg.setTierCap(QuoteVenue.V3, 10_000, 0);
+        _notConvertible(address(q)); // the route's tier has no cap
+        reg.setTierCap(QuoteVenue.V3, 10_000, 5_000);
+
+        QuoteRoute memory stray;
+        stray.venue = QuoteVenue.V3;
+        stray.quote = address(other);
+        stray.fee = 10_000;
+        reg.setRoute(address(q), stray);
+        _notConvertible(address(q)); // a route written for another quote
+
+        reg.setKeep(address(q), true);
+        _proceeds(address(q), 1);
+        reg.setKeep(address(q), false);
+        _convertible(address(q));
+        _proceeds(address(q), 2);
+    }
+
+    function _notConvertible(address q) internal {
+        vm.expectRevert(ArgusV4Portal7.QuoteNotConvertible.selector);
+        _launch(creator, q, 0);
     }
 
     function _refused(address q, uint8 expect, address payout) internal {

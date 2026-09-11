@@ -21,7 +21,7 @@ import {ArgusV4HookedLocker} from "./ArgusV4HookedLocker.sol";
 import {ArgusV4HookedSplitter, SplitterConfig} from "./ArgusV4HookedSplitter.sol";
 import {ArgusV4HookFlags, ArgusV4TaxHook} from "./ArgusV4TaxHook.sol";
 import {IArgusV4LaunchToken7} from "./interfaces/IArgusV4LaunchToken7.sol";
-import {IArgusQuoteRouteRegistry} from "./interfaces/IArgusQuoteRoutes.sol";
+import {IArgusQuoteRouteRegistry, QuoteRoute, QuoteVenue} from "./interfaces/IArgusQuoteRoutes.sol";
 import {ArgusV4Curve} from "./libraries/ArgusV4Curve.sol";
 import {ArgusV4DevBuyERC20} from "./libraries/ArgusV4DevBuyERC20.sol";
 import {TickMath} from "./libraries/TickMath.sol";
@@ -105,8 +105,9 @@ struct V4HookedLaunchParams7 {
     ///      is instant, so a flip between page load and transaction would
     ///      otherwise change what everyone is paid in without the creator's
     ///      consent. A mismatch reverts {ArgusV4Portal7-PayoutAssetChanged}
-    ///      before anything is deployed. `0` opts out; any value above 2 is read
-    ///      as `0`.
+    ///      before anything is deployed. `0` opts out; any value above 2 reverts
+    ///      {ArgusV4Portal7-ExpectConvertOutOfRange} (review A, N-1), so an
+    ///      encoding bug on a page cannot silently switch the check off.
     ///
     ///      Appending it moves `launch`'s selector, which is the loud kind of
     ///      break: #6's encoding does not reach this Portal at all.
@@ -131,14 +132,31 @@ interface IArgusV4LaunchToken7View {
     function rewardTracker() external view returns (address);
 }
 
-/// @notice The two immutables a `splitterImpl` must share with this Portal.
+/// @notice The immutables a `splitterImpl` must share with this Portal, and the
+///         converter it names.
 /// @dev {ArgusV4HookedSplitter7} decides keep-or-convert from ITS registry, and
 ///      this Portal decides the token's payout asset from ITS registry. Two
 ///      registries would let the two disagree about one launch, so the pair is
-///      checked at construction and on every splitter candidate.
+///      checked at construction and on every splitter candidate. `converter()`
+///      is read so {IArgusUsdcConverterBinding} can be asked of it.
 interface IArgusV4Splitter7Binding {
     function registry() external view returns (address);
     function defaultQuoteAsset() external view returns (address);
+    function converter() external view returns (address);
+}
+
+/// @notice The three immutables a splitter's converter must share with this
+///         Portal (review A, L-1).
+/// @dev The converter is an immutable of the splitter implementation, so one
+///      built against another USDC, PoolManager or StateView would be permanent
+///      for every launch cloned from that splitter: its USDC delta would read
+///      zero, and every conversion would either pay nobody or park until the
+///      seven-day fallback. The deploy script checks the first converter; this
+///      checks every one, the timelocked SPLITTER_IMPL swap included.
+interface IArgusUsdcConverterBinding {
+    function usdc() external view returns (address);
+    function poolManager() external view returns (address);
+    function stateView() external view returns (address);
 }
 
 /// @title ArgusV4Portal7
@@ -164,7 +182,8 @@ interface IArgusV4Splitter7Binding {
 ///           that refuses a launch whose payout asset is not the one the
 ///           creator was shown ({PayoutAssetChanged}).
 ///        4. `splitterImpl` must name the SAME registry and default quote as
-///           this Portal, at construction and on every candidate
+///           this Portal, and its converter the same USDC, PoolManager and
+///           StateView, at construction and on every candidate
 ///           ({SplitterRegistryMismatch}). The splitter is
 ///           {ArgusV4HookedSplitter7}, which freezes the route at launch and
 ///           converts through {ArgusUsdcConverter}.
@@ -1084,8 +1103,19 @@ contract ArgusV4Portal7 is ReentrancyGuard {
     error PayoutAssetChanged(address payoutAsset);
 
     /// @dev #7. A `splitterImpl` (at construction, or a queued candidate) does
-    ///      not name this Portal's registry and default quote.
+    ///      not name this Portal's registry and default quote, or its converter
+    ///      does not name this Portal's default, PoolManager and StateView.
     error SplitterRegistryMismatch();
+
+    /// @dev #7, review A L-2. A quote that is not keep-listed has no route for
+    ///      it, a route whose tier carries no cap, or no keeper: its splitter
+    ///      would refuse it, so the launch is refused here, before anything is
+    ///      deployed, instead of inside the splitter's `initialize`.
+    error QuoteNotConvertible();
+
+    /// @dev #7, review A N-1. `expectConvert` above 2 is not a choice a page
+    ///      can mean; read as `0` it would switch the check off silently.
+    error ExpectConvertOutOfRange();
 
     // 🔴 NO `RefundFailed()` HERE. Portal #5 declared one for a NATIVE
     // `call{value:}` refund that could revert on a contract with no payable
@@ -1352,7 +1382,9 @@ contract ArgusV4Portal7 is ReentrancyGuard {
         // name the same registry and the same default, or a launch could pay
         // its holders in one asset while its splitter queued for another.
         if (address(registry_).code.length == 0 || registry_.usdc() != defaultQuoteAsset_) revert InvalidConfig();
-        _assertSplitterBinding(splitterImpl_, address(registry_), defaultQuoteAsset_);
+        _assertSplitterBinding(
+            splitterImpl_, address(registry_), defaultQuoteAsset_, address(poolManager_), address(stateView_)
+        );
         registry = registry_;
 
         // A DYNAMIC FEE IS REFUSED AT CONSTRUCTION EVEN THOUGH A HOOKED POOL MAY
@@ -1865,29 +1897,46 @@ contract ArgusV4Portal7 is ReentrancyGuard {
         if (value.code.length < (kind == Pointer.HOOK_STORE ? 2 : 1)) revert InvalidConfig();
 
         // #7. A splitter candidate must be bound to THIS Portal's registry and
-        // default, as the constructor required of the first one. Checked at
+        // default, and its converter to this Portal's default, PoolManager and
+        // StateView, as the constructor required of the first one. Checked at
         // queue and at execute, like everything here.
-        if (kind == Pointer.SPLITTER_IMPL) _assertSplitterBinding(value, address(registry), defaultQuoteAsset);
+        if (kind == Pointer.SPLITTER_IMPL) {
+            _assertSplitterBinding(
+                value, address(registry), defaultQuoteAsset, address(poolManager), address(stateView)
+            );
+        }
 
         if (value == _currentPointer(kind)) revert PointerUnchanged();
     }
 
     /// @dev `splitter` answers {IArgusV4Splitter7Binding} with exactly this
-    ///      registry and default. Takes both as arguments because the
-    ///      constructor calls it before either immutable can be read. `try`, so
-    ///      a candidate without the getters - Portal #6's splitter, say - is
-    ///      refused under this contract's own error.
-    function _assertSplitterBinding(address splitter, address registry_, address default_) private view {
-        try IArgusV4Splitter7Binding(splitter).registry() returns (address r) {
-            if (r != registry_) revert SplitterRegistryMismatch();
-        } catch {
-            revert SplitterRegistryMismatch();
-        }
-        try IArgusV4Splitter7Binding(splitter).defaultQuoteAsset() returns (address d) {
-            if (d != default_) revert SplitterRegistryMismatch();
-        } catch {
-            revert SplitterRegistryMismatch();
-        }
+    ///      registry and default, and the converter it names answers
+    ///      {IArgusUsdcConverterBinding} with this Portal's default, PoolManager
+    ///      and StateView (review A, L-1). Takes all five as arguments because
+    ///      the constructor calls it before any immutable can be read. Every
+    ///      read goes through {_addressAt}, so a candidate without the getters -
+    ///      Portal #6's splitter, say - a converter with no code, or a getter
+    ///      that reverts is refused under this contract's own error.
+    function _assertSplitterBinding(address splitter, address registry_, address default_, address pm, address sv)
+        private
+        view
+    {
+        address c = _addressAt(splitter, IArgusV4Splitter7Binding.converter.selector);
+        if (
+            _addressAt(splitter, IArgusV4Splitter7Binding.registry.selector) != registry_
+                || _addressAt(splitter, IArgusV4Splitter7Binding.defaultQuoteAsset.selector) != default_
+                || _addressAt(c, IArgusUsdcConverterBinding.usdc.selector) != default_
+                || _addressAt(c, IArgusUsdcConverterBinding.poolManager.selector) != pm
+                || _addressAt(c, IArgusUsdcConverterBinding.stateView.selector) != sv
+        ) revert SplitterRegistryMismatch();
+    }
+
+    /// @dev One address-returning getter, answered or refused. A target with no
+    ///      code answers nothing, so the length check is also the code check.
+    function _addressAt(address target, bytes4 selector) private view returns (address) {
+        (bool ok, bytes memory ret) = target.staticcall(abi.encodeWithSelector(selector));
+        if (!ok || ret.length != 32) revert SplitterRegistryMismatch();
+        return abi.decode(ret, (address));
     }
 
     /// @dev G1, the one quote check the ruling kept: the token exists, and its
@@ -2361,14 +2410,31 @@ contract ArgusV4Portal7 is ReentrancyGuard {
     ///      and transaction costs a cheap revert rather than most of a launch.
     ///
     ///      {defaultQuoteAsset} is answered here without a call: a USDC launch
-    ///      never reaches the registry. Any other quote asks it, and a registry
-    ///      that cannot answer reverts the launch (fail closed). The splitter
-    ///      asks the same registry, bound by {SplitterRegistryMismatch}, in the
-    ///      same transaction, so the two answers cannot differ.
+    ///      never reaches the registry. Any other quote asks `statusFor`, and a
+    ///      registry that cannot answer reverts the launch (fail closed). The
+    ///      splitter asks the same registry, bound by {SplitterRegistryMismatch},
+    ///      in the same transaction, so the two answers cannot differ.
+    ///
+    ///      A QUOTE THAT CONVERTS MUST BE CONVERTIBLE NOW (review A, L-2): a
+    ///      route naming it, on a tier with a cap, and a keeper. The splitter
+    ///      refuses the same three (`NoRoute`, `TierDisabled`, `NoKeeper`), but
+    ///      only after the token, hook, locker and splitter exist; asking here
+    ///      turns that into a cheap revert. The splitter's checks stay, as the
+    ///      backstop.
     function _payoutAssetFor(V4HookedLaunchParams7 calldata p) private view returns (address payout) {
-        address quote = p.quoteAsset;
-        payout = quote == defaultQuoteAsset ? quote : registry.payoutAssetFor(quote);
         uint8 want = p.expectConvert;
+        if (want > 2) revert ExpectConvertOutOfRange();
+        address quote = p.quoteAsset;
+        payout = quote;
+        if (quote != defaultQuoteAsset) {
+            (bool keep, QuoteRoute memory r, address k, uint32 cap) = registry.statusFor(quote);
+            if (!keep) {
+                if (r.venue == QuoteVenue.NONE || r.quote != quote || cap == 0 || k == address(0)) {
+                    revert QuoteNotConvertible();
+                }
+                payout = defaultQuoteAsset;
+            }
+        }
         bool converted = payout != quote;
         if ((want == 1 && converted) || (want == 2 && !converted)) revert PayoutAssetChanged(payout);
     }
