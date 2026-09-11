@@ -58,6 +58,15 @@ Portal and runs at approval, at every launch, and on the default in the construc
 mainnet's `0x3600` passes: 1,798 bytes of code, `decimals()` 6). The fee-on-transfer probe
 in `ArgusV4DevBuyERC20` is unchanged.
 
+The surface, from `forge inspect ArgusV4Portal6 methods` after the wiring (48 methods): the
+quote functions are `approveQuote`, `revokeQuote`, `quoteApproved` and `defaultQuoteAsset`,
+and the delay functions are `queueTimelockDelay`, `executeTimelockDelay`,
+`cancelTimelockDelay`, `pendingTimelockDelay`, `timelockDelay` and `MAX_TIMELOCK_DELAY`.
+Every other queue, execute, cancel or eta name belongs to pointers and hook code, and no name
+contains issuer, policy or raise. This listing is what shows there is no quote queue. The
+unit tests only check that the four removed queue selectors and the removed raise no longer
+dispatch, and a queue under a new name would pass them.
+
 ### 0.3 The default quote cannot be revoked
 
 `revokeQuote(defaultQuoteAsset)` reverts `DefaultQuoteNotRevocable`. `tokenImpl`,
@@ -94,8 +103,10 @@ constructor emits `QuoteApproved(default)`, so the approved set can be rebuilt f
 Removing the two-class admission freed 1,680 bytes; the instant allowlist, inline G1 and the
 two carryovers cost 1,702. Instant approval is 753 smaller than the queued version. The
 before figure matches §9 exactly, on forge 1.5.1 where §9 ran 1.7.1. A whole-project
-`forge build --sizes` (122 files) at `0e76ef2` compiles clean and exits 1 only because
-`IdentityPortal`, a Portal #5 test double, is 28,001 bytes (pre-existing; see
+`forge build --sizes` (122 files) at `0e76ef2` compiles clean. At `88a809e`, after the token
+merge, it reported every artifact current and printed the table: `ArgusV4LaunchToken6`
+5,334, `ArgusV4RewardTracker6` 8,686. Both runs exit 1 only because `IdentityPortal`, a
+Portal #5 test double, is 28,001 bytes (pre-existing; see
 `REMEDIATE_PORTAL_SETTABLE_POINTERS.md` §5).
 
 `test/unit/ArgusV4Portal6Admission.t.sol`: 23 tests, all green. `Portal6QuoteAllowlistTest`

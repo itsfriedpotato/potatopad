@@ -338,9 +338,11 @@ contract Portal6QuoteAllowlistTest is Test {
         vm.stopPrank();
     }
 
-    /// @notice No quote queue and no eta: the two-step approval's selectors
-    ///         are gone, not left beside the instant one.
-    function test_noQuoteQueue() public {
+    /// @notice The four removed queue selectors no longer dispatch. This sees
+    ///         THOSE selectors only: a queue added under another name would
+    ///         pass it. The surface check is `forge inspect ArgusV4Portal6
+    ///         methods`, recorded in SPEC_PORTAL6_ADMISSION.md §0.2.
+    function test_removedQueueSelectors_doNotDispatch() public {
         bytes[4] memory calls = [
             abi.encodeWithSignature("queueQuoteApproval(address)", address(other)),
             abi.encodeWithSignature("executeQuoteApproval(address)", address(other)),
@@ -544,8 +546,9 @@ contract Portal6QuoteAllowlistTest is Test {
         vm.stopPrank();
     }
 
-    /// @notice DELETED, not deprecated: the one-call ratchet has no selector.
-    function test_raise_oneCallFormIsGone() public {
+    /// @notice The deleted one-call ratchet's selector no longer dispatches.
+    ///         Like the queue-selector test, it sees that one selector only.
+    function test_raise_removedSelectorDoesNotDispatch() public {
         vm.prank(admin);
         (bool ok,) =
             address(portal).call(abi.encodeWithSignature("raiseTimelockDelay(uint32)", uint32(8 hours)));
