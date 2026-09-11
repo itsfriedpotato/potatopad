@@ -60,7 +60,7 @@ unchanged. EIP-170 is 24,576 bytes.
 | `ArgusV4HookedSplitter7` | 23,620 | 956 | Splitter6 16,672 (7,904) |
 | `ArgusQuoteRouteRegistry` | 10,773 | 13,803 | new |
 | `ArgusUsdcConverter` | 8,709 | 15,867 | new |
-| `ArgusKeeperForwarder` | 4,252 | 20,324 | new |
+| `ArgusKeeperForwarder` | 4,828 | 19,748 | new |
 | `ArgusV4LaunchToken7` | 5,530 | 19,046 | Token6 5,334 |
 | `ArgusV4RewardTracker6` | 8,686 | 15,890 | unchanged, created by Token7 |
 
@@ -70,8 +70,10 @@ convertibility read) 485, and its N-1 (a strict `expectConvert`) 37, leaving 731
 splitter was 23,335 (1,241) before the owner's decisions: the frozen tier cap, its getter
 and the `TierDisabled` refusal cost 189, and review B's minimum conversion 96, leaving 956.
 Both are the tightest numbers in the build, and the next feature on either should expect to
-move code out first. The registry and the forwarder have room: review B's per-route window
-put 3.3 KB into the forwarder, which is the point of it being there.
+move code out first. The registry and the forwarder have room, which is the point of the
+window being there: review B's per-route window, review C's reentrancy guard (+185) and the
+keeper's budget view (+391) put 3.9 KB into the forwarder, none of it into the two contracts
+that have none to spare.
 
 Two legacy-codegen stack limits were hit and measured:
 
@@ -211,15 +213,29 @@ live launches.
 - `admin` is the Safe, an immutable with no transfer, no renounce and no upgrade.
 - `setKeeper(key, allowed)` is Safe-only and INSTANT. More than one key may be accepted at
   once, so a rotation adds the new key before it refuses the old one and never leaves a gap.
-- `convert(splitter, amountIn, minOut)` is accepted-keys-only. It reads the splitter's
-  frozen route, clamps the offer to what that ROUTE's window leaves, calls the splitter's
-  crank as its frozen keeper, and meters what the splitter reports as spent. The splitter's
-  result and its reverts come back unchanged.
+- `convert(splitter, amountIn, minOut)` is accepted-keys-only and `nonReentrant`. It reads
+  the splitter's frozen route, clamps the offer to what that ROUTE's window leaves, calls
+  the splitter's crank as its frozen keeper, and meters what the splitter reports as spent,
+  re-reading the window after the call. The splitter's result and its reverts come back
+  unchanged. `minOut` is passed through UNCHANGED while `amountIn` may be clamped here, so
+  the caller sizes `minOut` for what will actually be sold (read `ceilingFor` and `windowOf`
+  first); a `minOut` sized for the full offer parks fail-closed and meters nothing
+  (review C, N-2).
 - `lowerRouteCeiling(routeKey, ceiling)` is INSTANT; `queueRouteCeiling` then
   `executeRouteCeiling` (four hours, the route delay) is every other change. The cap can
   only NARROW: the effective ceiling is the minimum of it and what the launch froze.
 - Any `splitter` may be named: a contract that did not freeze this forwarder refuses it
   (`NotKeeper`), and nothing else trusts the forwarder.
+- **What a keeper plans against**: `remainingFor(splitter)` answers, in one call and one
+  `route()` read, what that splitter's ROUTE may still spend in the window open now, the
+  ceiling in force, what has been metered and when the window opened; `windowOf(routeKey)`
+  is the raw window and `ceilingFor(splitter)` the ceiling alone. A window whose hour has
+  passed reads as untouched, which is what the next `convert` treats it as. These are PLAIN
+  views: no guard, no lock read, so they answer the same inside a `convert` frame as
+  outside one, and the spend a call is making is metered only after its crank returns
+  (`test_W8` pins the view against what the next crank gets, rollover included; `test_W9`
+  pins the two frames). Without them a keeper has to sum each launch's own frozen window,
+  which under-uses the route.
 
 **Why the window is here** (review B, M-1). The ceiling is a property of the POOL: the
 sandwich ladder prices one victim trade per route per window (§6.1, §6.3). Metered per
@@ -242,12 +258,31 @@ fallback (§9, decision 3); the Safe choosing when it fires is the power that co
 Conversely a key converting more often than every seven days keeps the fallback from ever
 firing. This is stated, not removed.
 
-**What the window does not bound.** `quoteSpent` is what the named splitter REPORTS. A real
-Portal #7 splitter reports its own measured balance delta and is the only kind of contract
-that trusts this forwarder, so a lie moves no money; but a key naming a contract of its own
-can burn a real route's window by reporting a spend it never made. That is a denial of
-conversions by a key the Safe accepted, which rotation ends and the seven-day fallback
-outlives (§9, open 3).
+**🔴 The meter only ever rises, and that took a guard** (review C, M-1r). The window is read
+before the crank and written after it. Without a guard an accepted key that is a CONTRACT
+(or a 7702-delegated EOA) could name a splitter of its own, re-enter through the key to
+crank a real launch, and report one wei: the outer write, built from the total read BEFORE
+the call, erased the inner crank's. The re-review measured 299.99 sold against a ceiling of
+100 with 3 wei metered, in one block, unbounded by repetition, and `test_K7` missed it
+because its three cranks are top-level. `convert` is `nonReentrant` now, and the write
+re-reads the window after the call rather than trusting the local taken before it: both,
+because the clamp is computed from that same local. `test_W7` is the PoC's shape.
+
+**What a lie can still do.** `quoteSpent` is what the named splitter REPORTS. A real Portal
+#7 splitter reports its own measured balance delta and is the only kind of contract that
+trusts this forwarder, so a lie moves no money. A key naming a contract of its own can BURN
+a real route's window by reporting a spend it never made: a denial of conversions by a key
+the Safe accepted, which rotation ends and the seven-day fallback outlives (§9, open 3). It
+can no longer erase one.
+
+**One more thing the phrase "one ceiling per route" hides** (review C, N-1). `routeKeyOf`
+leaves `maxPerWindow` out of the key, so one pool has one window, but the ceiling that
+window is measured against is the CALLING launch's frozen value. The route's real budget is
+therefore the largest ceiling any live launch on it froze: if the Safe re-registers a route
+with a bigger ceiling, a launch built after that can spend the larger figure on the shared
+window. It is bounded and monotonic in the Safe's own choices, and `lowerRouteCeiling` caps
+every launch on the route at once, instantly. The usual fixed-window boundary doubling
+applies as it always did (a ceiling at `WINDOW - 1` and another at `WINDOW`).
 
 ---
 
@@ -502,15 +537,15 @@ if the pool has moved; M1 fails when the constant and the measurement at its pin
 | `test/unit/ArgusUsdcConverter.t.sol` | 17 (one fuzz, 512 runs) | pass |
 | `test/unit/ArgusV4HookedSplitter7.t.sol` | 33 (three fuzz, 512 runs each) | pass |
 | `test/unit/ArgusV4Portal7.t.sol` | 21 | pass |
-| `test/unit/ArgusKeeperForwarder.t.sol` | 6 | pass |
-| **unit, new** | **127** | **127 pass** |
+| `test/unit/ArgusKeeperForwarder.t.sol` | 9 | pass |
+| **unit, new** | **130** | **130 pass** |
 | `test/fork/Portal7Fork.t.sol` | 6 | pass |
 | `test/fork/Portal7RouteSandwich.t.sol` | 4 | pass |
 | `test/fork/Portal7CeilingSizing.t.sol` | 2 | pass |
 | `test/fork/DeployPortal7Script.t.sol` | 7 | pass |
 | **fork, new** | **19** | **19 pass** |
 
-The full unit suite is 874 of 874 (80 suites).
+The full unit suite is 877 of 877 (80 suites).
 
 The qa-11 §6.3 list, where each item lives:
 
@@ -611,6 +646,21 @@ Nothing in the design was found impossible.
 | B N-6, a mistaken route ceiling is unbounded | FIXED: refused above the quote's `totalSupply()` (§4.1), and the deploy script's preflight asks the same of the ARGUS seed |
 | B N-7, the sender-surcharge brick is unreachable for ARGUS | NOTED. Admission's job for a future quote, as on #6 |
 
+Review C re-reviewed those fixes and found one Medium in the fix itself:
+
+| finding | disposition |
+|---|---|
+| C M-1r, the route window was a LOST UPDATE across the forwarder's own external call, so M-1's attack came back unbounded (299.99 sold against a ceiling of 100, 3 wei metered) | FIXED. `convert` is `nonReentrant` and the write re-reads the window after the crank (§3.5). `test_W7` is the PoC's shape: the re-entrant crank is refused, the real splitter is never cranked, and the meter rises by the fabricated wei. +185 bytes |
+| C N-1, "one ceiling per route" is really "the largest ceiling any live launch on that route froze" | DOCUMENTED, in `ceilingFor` and §3.5. `lowerRouteCeiling` caps every launch on a route at once, which is the lever for it |
+| C N-2, the clamp shrinks `amountIn` but passes `minOut` through | DOCUMENTED as the caller's job, in `convert` and §3.5. It is fail-closed: an oversized `minOut` parks and meters nothing. The keeper reads `remainingFor` first |
+| C N-3, `ConversionTooSmall` is well sized for ARGUS | NOTED, no change. Worth re-checking when the second tier is measured |
+| C N-4, `_addressAt` reverts untyped on dirty upper bits | NOTED. Admin-only, cosmetic |
+| C N-5, `convert` read `route()` twice | FIXED: one read, used for both the key and the ceiling, so a splitter cannot answer differently to each |
+
+The keeper's budget view (`remainingFor`, §3.5) was added after review C, at the keeper
+author's request, with the constraint that it carry no guard and agree inside and outside a
+`convert` frame (`test_W8`, `test_W9`). +391 bytes.
+
 ---
 
 ## 9. OWNER DECISIONS, AND WHAT IS STILL OPEN
@@ -643,7 +693,9 @@ Nothing in the design was found impossible.
    naming a contract of its own that reports a spend (§3.5). Alerting on the forwarder's
    `Converted` events by key is keeper-side work and is not built.
 4. **The keeper still has to learn `forwarder.convert(splitter, amountIn, minOut)`**, with
-   an off-chain `minOut`. The owner has said that wiring follows the deploy.
+   an off-chain `minOut`, and to read `remainingFor(splitter)` before sizing it: the
+   forwarder clamps the offer to the route's window, and a `minOut` sized for the full
+   offer parks (review C, N-2). The owner has said that wiring follows the deploy.
 
 ---
 
@@ -654,9 +706,9 @@ Nothing in the design was found impossible.
 pins are now 24/9/80, with the groups recorded apart in the Makefile. 292 paths, 0
 violations. The 26 new unexamined rows are all `via:` rows in the converter (9, each a send
 that reverts) and Splitter7 (17, eleven of them Splitter6's rows on the copied code),
-diffed over the full table; none left. Neither the forwarder's per-route window, the
-registry's supply check nor the splitter's minimum conversion adds an unexamined row: each
-reads every result it takes.
+diffed over the full table; none left. Nothing the reviews added moves a row: the
+forwarder's per-route window, its reentrancy guard and budget views, the registry's supply
+check and the splitter's minimum conversion each read every result they take.
 
 **The keeper gates pass on this branch**: `keeper.test.mjs` 107 of 107, `prove-rpc-fakes.mjs`
 and `prove-guards.mjs` exit 0. They failed at the old base `8e33272` (92 of 94, a fake that

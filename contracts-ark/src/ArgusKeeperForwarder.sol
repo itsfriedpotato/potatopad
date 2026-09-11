@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
 import {QuoteRoute} from "./interfaces/IArgusQuoteRoutes.sol";
 import {ArgusErrors} from "./types/ArgusTypes.sol";
 
@@ -50,13 +52,26 @@ interface IArgusConvertingSplitter {
 ///      what limits one launch on a route whose depth has fallen, while this one
 ///      is absolute and shared.
 ///
-///      WHAT IT DOES NOT BOUND. `quoteSpent` is what the named splitter
-///      REPORTS. A real Portal #7 splitter reports its own measured balance
-///      delta, and it is the only kind of contract that trusts this forwarder,
-///      so a lie moves no money. A key that names a contract of its own can
-///      still burn a real route's window by reporting a spend it did not make;
-///      that is a denial of conversions by a key the Safe accepted, which key
-///      rotation ends and the seven-day fallback outlives.
+///      🔴 THE METER ONLY EVER RISES, AND THAT TOOK A GUARD (review C, M-1r).
+///      `quoteSpent` is what the named splitter REPORTS, and the window is read
+///      before that call and written after it. Without a guard an accepted key
+///      that is a CONTRACT (or a 7702-delegated EOA) could name a splitter of
+///      its own, re-enter through the key to crank a real launch, and then
+///      report one wei: the outer write, built from the total taken BEFORE the
+///      call, erased the inner crank's. The reviewer measured 299.99 sold
+///      against a ceiling of 100 with 3 wei metered, in one block, unbounded by
+///      repetition. {convert} is `nonReentrant` now, so no call can run inside
+///      another, and the write re-reads the window after the call rather than
+///      trusting the local taken before it. Both, because the clamp is computed
+///      from that same local.
+///
+///      WHAT A LIE CAN STILL DO. A real Portal #7 splitter reports its own
+///      measured balance delta, and it is the only kind of contract that trusts
+///      this forwarder, so a lie moves no money. A key that names a contract of
+///      its own can BURN a real route's window by reporting a spend it did not
+///      make: a denial of conversions by a key the Safe accepted, which key
+///      rotation ends and the seven-day fallback outlives. It can no longer
+///      erase one.
 ///
 ///      ------------------------------------------------------------------
 ///      WHAT THE SAFE GAINS, AND WHAT IT DOES NOT
@@ -83,7 +98,7 @@ interface IArgusConvertingSplitter {
 ///      entry point and no upgrade path, and {admin} is an immutable with no
 ///      transfer and no renounce, the registry's and Portal #6's reasons
 ///      verbatim: a Safe rotates its owners without changing its address.
-contract ArgusKeeperForwarder {
+contract ArgusKeeperForwarder is ReentrancyGuard {
     // ------------------------------------------------------------ constants --
 
     /// @notice How long a route's budget is a budget for. One hour, the
@@ -244,16 +259,34 @@ contract ArgusKeeperForwarder {
     ///      reverts come back unchanged; only what it reports as spent is
     ///      metered, so a conversion that parked (`quoteSpent == 0`) costs the
     ///      window nothing, exactly as it costs the launch's own budget nothing.
+    ///
+    ///      🔴 `nonReentrant`, AND THE WRITE RE-READS THE WINDOW (review C,
+    ///      M-1r). The honest path never re-enters: a keeper cranking N launches
+    ///      makes N top-level calls, and a real conversion reaches a pool, token
+    ///      transfers and `syncDeposit`, none of which call a keeper. See the
+    ///      header for what re-entry did before the guard.
+    ///
+    ///      `minOut` IS PASSED THROUGH UNCHANGED while `amountIn` may be
+    ///      clamped here, so a caller that sized `minOut` for the full offer
+    ///      gets `BelowMinOut` inside the converter, which the splitter catches
+    ///      and parks: nothing is spent and nothing is metered. That is
+    ///      fail-closed, and it is the CALLER's job to size `minOut` for what
+    ///      will actually be sold: read {ceilingFor} and {windowOf} first (and
+    ///      the launch's own `convertWindow`, which clamps again).
     function convert(address splitter, uint256 amountIn, uint256 minOut)
         external
+        nonReentrant
         returns (uint256 quoteSpent, uint256 usdcOut)
     {
         if (!isKeeper[msg.sender]) revert NotKeeper();
 
-        bytes32 key = routeKeyOf(IArgusConvertingSplitter(splitter).route());
-        uint256 ceiling = ceilingFor(splitter);
-        RouteWindow memory w = routeWindow[key];
-        uint256 spentInWindow = (w.openedAt != 0 && block.timestamp - w.openedAt < WINDOW) ? w.spent : 0;
+        // ONE `route()` read, used for both the key and the ceiling (review C,
+        // N-5): a splitter that answered two different routes in one call
+        // cannot make the clamp and the meter disagree.
+        QuoteRoute memory r = IArgusConvertingSplitter(splitter).route();
+        bytes32 key = routeKeyOf(r);
+        uint256 ceiling = _ceilingOf(r, key);
+        uint256 spentInWindow = _spentInWindow(key);
         if (spentInWindow >= ceiling) revert RouteWindowExhausted();
 
         uint256 left = ceiling - spentInWindow;
@@ -261,15 +294,25 @@ contract ArgusKeeperForwarder {
         (quoteSpent, usdcOut) = IArgusConvertingSplitter(splitter).convert(amountIn, minOut);
 
         if (quoteSpent != 0) {
-            if (spentInWindow == 0) {
+            // RE-READ, never the local taken before the call above.
+            uint256 spentNow = _spentInWindow(key);
+            if (spentNow == 0) {
                 // A new window, anchored HERE, on the spend.
                 // forge-lint: disable-next-line(unsafe-typecast)
                 routeWindow[key].openedAt = uint64(block.timestamp);
             }
-            uint256 spent = spentInWindow + quoteSpent;
+            uint256 spent = spentNow + quoteSpent;
             routeWindow[key].spent = spent;
             emit Converted(key, splitter, quoteSpent, usdcOut, spent);
         }
+    }
+
+    /// @dev What `routeKey` has spent inside the window that is open for it,
+    ///      and zero once that window has rolled. Read on both sides of the
+    ///      crank, so no total outlives the call it was taken before.
+    function _spentInWindow(bytes32 routeKey) private view returns (uint256) {
+        RouteWindow memory w = routeWindow[routeKey];
+        return (w.openedAt != 0 && block.timestamp - w.openedAt < WINDOW) ? w.spent : 0;
     }
 
     // ---------------------------------------------------------------- views --
@@ -290,9 +333,56 @@ contract ArgusKeeperForwarder {
 
     /// @notice What this splitter's route may spend per window: the smaller of
     ///         the ceiling it froze and the Safe's cap for that route.
+    /// @dev 🔴 SO THE ROUTE'S BUDGET IS THE LARGEST CEILING ANY LIVE LAUNCH ON
+    ///      IT FROZE, not a single number (review C, N-1). {routeKeyOf} leaves
+    ///      `maxPerWindow` out of the key on purpose, so one pool has one
+    ///      window, but the ceiling that window is measured against is the
+    ///      CALLING launch's. If the Safe re-registers a route with a bigger
+    ///      ceiling, a launch built after that can spend the larger figure on
+    ///      the shared window. It is bounded and monotonic in the Safe's own
+    ///      choices, and {lowerRouteCeiling} caps every launch on the route at
+    ///      once, instantly, which is the lever for exactly this.
     function ceilingFor(address splitter) public view returns (uint256) {
         QuoteRoute memory r = IArgusConvertingSplitter(splitter).route();
-        uint256 cap = routeCeiling[routeKeyOf(r)];
+        return _ceilingOf(r, routeKeyOf(r));
+    }
+
+    /// @notice What `splitter`'s ROUTE may still spend in the window open for it
+    ///         NOW, the ceiling that is measured against, what the window has
+    ///         already metered, and when it opened. Zeros for a window whose
+    ///         hour has passed, because that is what the next {convert} will
+    ///         treat it as.
+    ///
+    /// @dev 🔴 A PLAIN VIEW, DELIBERATELY: no `nonReentrant`, no read of the
+    ///      guard's lock, no state written. It therefore answers the SAME
+    ///      inside a {convert} frame as outside one - the spend that call is
+    ///      making is metered only after the crank returns - which is what lets
+    ///      a keeper read a route's budget once per pass and plan against it
+    ///      instead of summing each launch's own frozen window and under-using
+    ///      the route. One `route()` read, so it is cheap enough to call per
+    ///      launch per pass. `test_W8` pins it against what the next crank
+    ///      actually gets, rollover included; `test_W9` pins the two frames.
+    function remainingFor(address splitter)
+        external
+        view
+        returns (uint256 remaining, uint256 ceiling, uint256 spent, uint64 openedAt)
+    {
+        QuoteRoute memory r = IArgusConvertingSplitter(splitter).route();
+        bytes32 key = routeKeyOf(r);
+        ceiling = _ceilingOf(r, key);
+
+        RouteWindow memory w = routeWindow[key];
+        if (w.openedAt != 0 && block.timestamp - w.openedAt < WINDOW) {
+            spent = w.spent;
+            openedAt = w.openedAt;
+        }
+        remaining = spent >= ceiling ? 0 : ceiling - spent;
+    }
+
+    /// @dev The effective ceiling for a route already read: the smaller of the
+    ///      Safe's cap and the ceiling the calling launch froze.
+    function _ceilingOf(QuoteRoute memory r, bytes32 routeKey) private view returns (uint256) {
+        uint256 cap = routeCeiling[routeKey];
         return (cap != 0 && cap < r.maxPerWindow) ? cap : r.maxPerWindow;
     }
 

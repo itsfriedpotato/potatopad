@@ -3,6 +3,8 @@ pragma solidity 0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
 import {ArgusKeeperForwarder} from "../../src/ArgusKeeperForwarder.sol";
 import {QuoteRoute, QuoteVenue} from "../../src/interfaces/IArgusQuoteRoutes.sol";
 import {ArgusErrors} from "../../src/types/ArgusTypes.sol";
@@ -50,6 +52,81 @@ contract RecordingSplitter {
     }
 }
 
+/// @dev Review C's PoC in miniature: an accepted key that is a CONTRACT, and a
+///      "splitter" of its own that answers a real route and re-enters the
+///      forwarder through that key mid-crank, then reports one wei.
+contract ReentrantKey {
+    ArgusKeeperForwarder public immutable fwd;
+    bool public reentered;
+    bytes public innerError;
+
+    constructor(ArgusKeeperForwarder f) {
+        fwd = f;
+    }
+
+    function attack(address evil, uint256 amountIn) external returns (uint256 spent) {
+        (spent,) = fwd.convert(evil, amountIn, 0);
+    }
+
+    /// @dev Called by the evil splitter, from inside the outer `convert`.
+    function reenter(address realSplitter, uint256 amountIn) external returns (bool ok) {
+        reentered = true;
+        try fwd.convert(realSplitter, amountIn, 0) returns (uint256, uint256) {
+            return true;
+        } catch (bytes memory err) {
+            innerError = err;
+            return false;
+        }
+    }
+}
+
+/// @dev The key's own "splitter": a real route, a re-entrant crank, one wei
+///      reported as spent.
+contract EvilSplitter {
+    ReentrantKey internal immutable key;
+    address internal immutable real;
+    QuoteRoute internal _route;
+
+    constructor(ReentrantKey k, address realSplitter, QuoteRoute memory r) {
+        key = k;
+        real = realSplitter;
+        _route = r;
+    }
+
+    function route() external view returns (QuoteRoute memory) {
+        return _route;
+    }
+
+    function convert(uint256, uint256) external returns (uint256, uint256) {
+        key.reenter(real, type(uint128).max);
+        return (1, 0);
+    }
+}
+
+/// @dev Reads the forwarder's budget view from INSIDE its own crank, so a test
+///      can compare the two frames.
+contract PeekingSplitter {
+    ArgusKeeperForwarder public immutable fwd;
+    QuoteRoute internal _route;
+    uint256 public seenRemaining;
+    uint256 public seenCeiling;
+    uint256 public seenSpent;
+
+    constructor(ArgusKeeperForwarder f, QuoteRoute memory r) {
+        fwd = f;
+        _route = r;
+    }
+
+    function route() external view returns (QuoteRoute memory) {
+        return _route;
+    }
+
+    function convert(uint256 amountIn, uint256) external returns (uint256, uint256) {
+        (seenRemaining, seenCeiling, seenSpent,) = fwd.remainingFor(address(this));
+        return (amountIn, 0);
+    }
+}
+
 /*//////////////////////////////////////////////////////////////////////////
     THE KEEPER FORWARDER (SPEC_PORTAL7.md §3.5)
 
@@ -57,7 +134,8 @@ contract RecordingSplitter {
     splitters, run in `ArgusV4HookedSplitter7.t.sol` K5, K6 and K7. These are
     the forwarder's own: who may write, who may call, that a call is passed
     through intact, that one route's window is shared by every splitter on it
-    (review B, M-1), and the Safe's ceiling controls (review B, L-1).
+    (review B, M-1), the Safe's ceiling controls (review B, L-1), and that
+    re-entry cannot erase the meter (review C, M-1r).
 //////////////////////////////////////////////////////////////////////////*/
 
 contract ArgusKeeperForwarderTest is Test {
@@ -283,6 +361,113 @@ contract ArgusKeeperForwarderTest is Test {
         vm.expectRevert(ArgusKeeperForwarder.Unchanged.selector);
         vm.prank(SAFE);
         fwd.queueRouteCeiling(key, 500e18);
+    }
+
+    /// @notice W7. RE-ENTRY CANNOT ERASE THE METER (review C, M-1r). An
+    ///     accepted key that is a CONTRACT names a splitter of its own, which
+    ///     answers the REAL route and re-enters the forwarder through that key
+    ///     to crank a real splitter, then reports one wei. Before the guard the
+    ///     outer write, built from the total read before the call, erased the
+    ///     inner crank's spend, without bound by repetition: the reviewer
+    ///     measured 299.99 sold against a ceiling of 100 with 3 wei metered.
+    ///     Now the inner call is refused, the real splitter is never cranked,
+    ///     and the meter rises by the wei that was fabricated.
+    function test_W7_aReentrantKeyCannotEraseTheWindow() public {
+        ReentrantKey key = new ReentrantKey(fwd);
+        EvilSplitter evil = new EvilSplitter(key, address(sp), sp.route());
+        _accept(address(key));
+        bytes32 routeKey = fwd.routeKeyOfSplitter(address(sp));
+        assertEq(routeKey, fwd.routeKeyOfSplitter(address(evil)), "fixture: the evil route is not the real one");
+
+        uint256 spent = key.attack(address(evil), 100e18);
+
+        assertTrue(key.reentered(), "fixture: the evil splitter never re-entered");
+        assertEq(
+            bytes4(key.innerError()),
+            ReentrancyGuard.ReentrancyGuardReentrantCall.selector,
+            "the re-entrant crank was not refused by the guard"
+        );
+        assertEq(sp.lastIn(), 0, "a real splitter was cranked from inside another convert");
+        assertEq(spent, 1, "the outer call did not report the wei it fabricated");
+
+        (, uint256 metered) = fwd.windowOf(routeKey);
+        assertEq(metered, 1, "the window was erased rather than raised");
+
+        // And the route's budget is intact: an honest top-level crank still has
+        // the rest of the ceiling, not a refilled one.
+        _accept(KEY);
+        vm.prank(KEY);
+        (uint256 honest,) = fwd.convert(address(sp), type(uint256).max, 0);
+        assertEq(honest, 100e18 - 1, "the honest crank did not get exactly the rest of the ceiling");
+    }
+
+    /// @notice W8. THE BUDGET VIEW IS WHAT THE NEXT CRANK WILL ALLOW. An
+    ///     untouched route reads as its whole ceiling; a crank takes exactly
+    ///     what the view promised; a partly spent window reads as the rest; an
+    ///     exhausted one reads zero; and IMMEDIATELY AFTER THE HOUR ROLLS it
+    ///     reads full again, which is what the next crank then gets.
+    function test_W8_theBudgetViewAgreesWithTheNextCrank() public {
+        _accept(KEY);
+        (uint256 remaining, uint256 ceiling, uint256 spent, uint64 openedAt) = fwd.remainingFor(address(sp));
+        assertEq(ceiling, 100e18, "the ceiling in force");
+        assertEq(remaining, 100e18, "an untouched route does not read as its whole ceiling");
+        assertEq(spent, 0, "an untouched window reports a spend");
+        assertEq(openedAt, 0, "an unopened window reports a start");
+
+        vm.prank(KEY);
+        (uint256 first,) = fwd.convert(address(sp), 60e18, 0);
+        assertEq(first, 60e18, "fixture: the first crank was clamped");
+        (remaining, ceiling, spent, openedAt) = fwd.remainingFor(address(sp));
+        assertEq(remaining, 40e18, "the view does not report the rest of the window");
+        assertEq(spent, 60e18, "the view does not report what was metered");
+        assertEq(openedAt, uint64(block.timestamp), "the view does not report the window start");
+
+        vm.prank(KEY);
+        (uint256 second,) = fwd.convert(address(sp), type(uint256).max, 0);
+        assertEq(second, 40e18, "the crank did not take exactly what the view promised");
+        (remaining,,,) = fwd.remainingFor(address(sp));
+        assertEq(remaining, 0, "an exhausted window does not read as empty");
+
+        vm.warp(block.timestamp + fwd.WINDOW());
+        (remaining, ceiling, spent, openedAt) = fwd.remainingFor(address(sp));
+        assertEq(remaining, 100e18, "a rolled window does not read as full");
+        assertEq(spent, 0, "a rolled window still reports a spend");
+        assertEq(openedAt, 0, "a rolled window still reports a start");
+        vm.prank(KEY);
+        (uint256 third,) = fwd.convert(address(sp), type(uint256).max, 0);
+        assertEq(third, 100e18, "the crank after the roll did not get the whole ceiling");
+    }
+
+    /// @notice W9. THE BUDGET VIEW CARRIES NO GUARD (the keeper author's
+    ///     constraint): read from inside a `convert` frame it answers exactly
+    ///     what it answers outside one, apart from the spend that call has not
+    ///     metered yet. A view sharing the reentrancy guard, or reading its
+    ///     lock, would answer differently in the two frames and break the
+    ///     planner's arithmetic.
+    function test_W9_theBudgetViewAgreesInsideAndOutsideAConvert() public {
+        PeekingSplitter peek = new PeekingSplitter(fwd, sp.route());
+        _accept(KEY);
+        assertEq(
+            fwd.routeKeyOfSplitter(address(peek)),
+            fwd.routeKeyOfSplitter(address(sp)),
+            "fixture: the peeking splitter is on another route"
+        );
+
+        vm.prank(KEY);
+        fwd.convert(address(sp), 30e18, 0);
+        (uint256 outRemaining, uint256 outCeiling, uint256 outSpent,) = fwd.remainingFor(address(peek));
+        assertEq(outSpent, 30e18, "fixture: the first crank was not metered");
+
+        vm.prank(KEY);
+        fwd.convert(address(peek), 10e18, 0);
+
+        assertEq(peek.seenRemaining(), outRemaining, "the view answered a different remaining inside a convert");
+        assertEq(peek.seenCeiling(), outCeiling, "the view answered a different ceiling inside a convert");
+        assertEq(peek.seenSpent(), outSpent, "the view metered the in-flight crank before it returned");
+
+        // And the in-flight crank IS metered once it returns.
+        (, , uint256 afterSpent,) = fwd.remainingFor(address(peek));
+        assertEq(afterSpent, 40e18, "the crank was not metered after it returned");
     }
 
     function _startsWith(bytes memory s, bytes memory p) internal pure returns (bool) {
