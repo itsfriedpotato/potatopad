@@ -55,6 +55,8 @@
  *   node tools/v4-hooked-deploy/freeze-tree.mjs --out <path>     write a file
  *   node tools/v4-hooked-deploy/freeze-tree.mjs --remote origin  default origin
  *   node tools/v4-hooked-deploy/freeze-tree.mjs --json-summary   gates only
+ *   node tools/v4-hooked-deploy/freeze-tree.mjs --line portal6   Portal #6's nine
+ *                                         artifacts, script and four immutables
  *
  * There is no flag that turns a gate off. A freeze with a gate disabled is the
  * note this tool exists to replace.
@@ -127,6 +129,35 @@ const SHIPPING = [
   {name: "ArgusV4TaxHook", role: "portal", note: "CREATE2'd per launch from the Portal's hook store"},
 ];
 
+/**
+ * PORTAL #6'S NINE, selected by `--line portal6`. The table above stays the
+ * default AND stays spelled `const SHIPPING = [`: freeze-tree-selftest.mjs reads
+ * that literal out of this file by regex, so folding it into {LINES} would break
+ * the selftest's parse rather than any freeze.
+ *
+ * Two roles are new here, and both answer "who puts this on chain":
+ *
+ *   token     created by ArgusV4LaunchToken6's OWN constructor. Permanent, and
+ *             never a transaction of the deploy script.
+ *   reused    already on chain and NOT deployed by this run. The script pins its
+ *             address and refuses to broadcast unless the code there equals this
+ *             artifact's runtime, so this hash is what the chain must hold.
+ *
+ * `ArgusV4Curve` stays `linker`: forge links the copy already on chain because
+ * its init code has not moved, and would deploy it only if it had.
+ */
+const SHIPPING_PORTAL6 = [
+  {name: "ArgusV4LaunchConfig", role: "script", note: "the registry, this line's own"},
+  {name: "ArgusV4RewardTracker6", role: "token", note: "created by ArgusV4LaunchToken6's constructor, cloned per launch"},
+  {name: "ArgusV4LaunchToken6", role: "script", note: "implementation, cloned per launch"},
+  {name: "ArgusV4HookedLocker", role: "reused", note: "Portal #5's implementation 0xb2eD8112..., cloned per launch, not redeployed"},
+  {name: "ArgusV4HookedSplitter6", role: "script", note: "implementation, cloned per launch, pays in ERC-20"},
+  {name: "ArgusV4Portal6", role: "script", note: "the Portal itself"},
+  {name: "ArgusV4Curve", role: "linker", note: "delegatecall library, 3 sites in the Portal, already on chain"},
+  {name: "ArgusV4DevBuyERC20", role: "linker", note: "delegatecall library, 2 sites in the Portal"},
+  {name: "ArgusV4TaxHook", role: "portal", note: "CREATE2'd per launch from the Portal's hook store"},
+];
+
 /* ------------------------------------------------- the immutables and .env -- */
 
 /**
@@ -161,6 +192,7 @@ const IMMUTABLES = [
     name: "ARGUS_V4_HOOKED_TREASURY",
     kind: "address",
     shape: /^0x[0-9a-fA-F]{40}$/,
+    shapeText: "^0x[0-9a-fA-F]{40}$, non-zero",
     intended: null,
     what: "receives the treasury share of locked LP fees. Immutable, no setter.",
   },
@@ -169,6 +201,7 @@ const IMMUTABLES = [
     kind: "bps",
     shape: /^(0|[1-9][0-9]{0,4})$/,
     max: 3000, // TREASURY_BPS_CEILING in the deploy script
+    shapeText: "decimal integer, 0 to 3000 (TREASURY_BPS_CEILING)",
     intended: "INTENDED_TREASURY_BPS",
     what: "treasury share of LP fees, bps of 10000. Creator gets the remainder.",
   },
@@ -178,10 +211,45 @@ const IMMUTABLES = [
     shape: /^(0|[1-9][0-9]{0,4})$/,
     max: 10000, // DEV_BUY_MAX_BPS_CEILING. 10000 disables the cap; zero is refused.
     min: 1,
+    shapeText: "decimal integer, 1 to 10000 (DEV_BUY_MAX_BPS_CEILING)",
     intended: "INTENDED_DEV_BUY_MAX_BPS",
     what: "ceiling on the creator's opening buy, bps of supply. 10000 is uncapped.",
   },
 ];
+
+/**
+ * PORTAL #6'S FOUR. The three above under the same NAMES, because the values are
+ * meant to be Portal #5's and the deploy script proves they still are, plus the
+ * admin, which is as permanent as the treasury and was never recorded here.
+ *
+ * 🔴 THE TREASURY GAINS A SECOND SOURCE. On Portal #5 it had none. For Portal #6
+ * the intended address was known before the run - it is #5's - so the script
+ * pins it as INTENDED_TREASURY and G10 double-enters it like the two bps.
+ */
+const IMMUTABLES_PORTAL6 = [
+  {...IMMUTABLES[0], intended: "INTENDED_TREASURY"},
+  IMMUTABLES[1],
+  IMMUTABLES[2],
+  {
+    name: "ARGUS_V4_HOOKED_ADMIN",
+    kind: "address",
+    shape: /^0x[0-9a-fA-F]{40}$/,
+    shapeText: "^0x[0-9a-fA-F]{40}$, non-zero",
+    intended: "INTENDED_ADMIN",
+    what: "the pointer admin, a 2-of-3 Safe. Immutable, no transfer, no renounce.",
+  },
+];
+
+/**
+ * Which deploy a freeze describes. `portal5` is the default and is exactly what
+ * this tool froze before `--line` existed.
+ */
+const LINES = {
+  portal5: {script: "DeployArgusV4Hooked.s.sol", portal: "ArgusV4HookedPortal", shipping: SHIPPING, immutables: IMMUTABLES},
+  portal6: {script: "DeployPortal6.s.sol", portal: "ArgusV4Portal6", shipping: SHIPPING_PORTAL6, immutables: IMMUTABLES_PORTAL6},
+};
+let LINE_NAME = "portal5";
+let LINE = LINES[LINE_NAME];
 
 /* ------------------------------------------------------------- primitives -- */
 
@@ -252,7 +320,7 @@ function hashSource(file, want) {
 function trySourceSet() {
   try {
     const set = new Set();
-    for (const s of SHIPPING) {
+    for (const s of LINE.shipping) {
       const abs = path.join(CONTRACTS_DIR, "out", `${s.name}.sol`, `${s.name}.json`);
       if (!fs.existsSync(abs)) return null;
       const m = JSON.parse(fs.readFileSync(abs, "utf8")).metadata;
@@ -474,7 +542,7 @@ function readArtifacts() {
   const settings = new Set();
   let compiler = null;
 
-  for (const s of SHIPPING) {
+  for (const s of LINE.shipping) {
     const rel = path.join("out", `${s.name}.sol`, `${s.name}.json`);
     const abs = path.join(CONTRACTS_DIR, rel);
     // G4. `out/` is gitignored and regenerated, so a missing artifact means
@@ -553,7 +621,7 @@ function readArtifacts() {
   // means `out/` is a mixture of two builds, and half of these hashes describe a
   // tree nobody has.
   if (settings.size !== 1) {
-    throw new Refusal("G6", `the ${SHIPPING.length} shipping artifacts do not agree on compiler settings`, [
+    throw new Refusal("G6", `the ${LINE.shipping.length} shipping artifacts do not agree on compiler settings`, [
       ...settings,
     ]);
   }
@@ -712,14 +780,19 @@ function parseEnvFile(file) {
   return map;
 }
 
-/** The two `INTENDED_*` constants, read out of the deploy script's source, so
+/** The `INTENDED_*` constants, read out of the line's deploy script source, so
  *  the double entry the script performs at preflight is performed here BEFORE a
  *  build rather than after gas has been spent. */
 function readIntended() {
-  const src = fs.readFileSync(path.join(CONTRACTS_DIR, "script", "DeployArgusV4Hooked.s.sol"), "utf8");
+  const src = fs.readFileSync(path.join(CONTRACTS_DIR, "script", LINE.script), "utf8");
   const out = {};
   for (const m of src.matchAll(/uint16\s+internal\s+constant\s+(INTENDED_[A-Z_]+)\s*=\s*([0-9_]+)\s*;/g)) {
     out[m[1]] = Number(m[2].replace(/_/g, ""));
+  }
+  // Addresses, for a line that pins one. G10 compares them case-insensitively:
+  // the script's copy is EIP-55 checksummed and nothing makes .env's so.
+  for (const m of src.matchAll(/address\s+internal\s+constant\s+(INTENDED_[A-Z_]+)\s*=\s*(0x[0-9a-fA-F]{40})\s*;/g)) {
+    out[m[1]] = m[2];
   }
   return out;
 }
@@ -728,10 +801,10 @@ function readImmutables() {
   const envPath = path.join(CONTRACTS_DIR, ".env");
   const file = parseEnvFile(envPath);
   const intended = readIntended();
-  const allow = new Set(IMMUTABLES.map((i) => i.name));
+  const allow = new Set(LINE.immutables.map((i) => i.name));
   const values = [];
 
-  for (const spec of IMMUTABLES) {
+  for (const spec of LINE.immutables) {
     const fromFile = file.get(spec.name);
     const fromShell = process.env[spec.name];
 
@@ -779,9 +852,11 @@ function readImmutables() {
     if (spec.intended) {
       const want = intended[spec.intended];
       if (want === undefined) {
-        throw new Refusal("G10", `${spec.intended} not found in script/DeployArgusV4Hooked.s.sol. The double entry this value depends on is gone.`);
+        throw new Refusal("G10", `${spec.intended} not found in script/${LINE.script}. The double entry this value depends on is gone.`);
       }
-      if (Number(value) !== want) {
+      const agrees =
+        spec.kind === "address" ? String(want).toLowerCase() === value.toLowerCase() : Number(value) === want;
+      if (!agrees) {
         throw new Refusal(
           "G10",
           `${spec.name} is ${value} but ${spec.intended} in the deploy script is ${want}. The script refuses this at preflight; refusing here costs no gas.`,
@@ -813,11 +888,7 @@ function readImmutables() {
       env_file: ".env (gitignored, so no commit SHA captures it)",
       rule: "allowlist by exact name, then shape. A value is recorded only if BOTH pass.",
       recorded_names: [...allow].sort(),
-      shapes: {
-        ARGUS_V4_HOOKED_TREASURY: "^0x[0-9a-fA-F]{40}$, non-zero",
-        ARGUS_V4_HOOKED_TREASURY_BPS: "decimal integer, 0 to 3000 (TREASURY_BPS_CEILING)",
-        ARGUS_V4_HOOKED_DEV_BUY_MAX_BPS: "decimal integer, 1 to 10000 (DEV_BUY_MAX_BPS_CEILING)",
-      },
+      shapes: Object.fromEntries(LINE.immutables.map((i) => [i.name, i.shapeText])),
       shape_failure: "REFUSAL, not redaction. A 66 character 0x-hex in the treasury slot is a private key in the wrong variable.",
       names_present_but_never_read: notRead,
       why_arc_rpc_url_is_not_read:
@@ -840,13 +911,14 @@ function buildRecord(remote) {
   const imm = readImmutables();
 
   const hook = contracts.find((c) => c.name === "ArgusV4TaxHook");
-  const portal = contracts.find((c) => c.name === "ArgusV4HookedPortal");
+  const portal = contracts.find((c) => c.name === LINE.portal);
 
   return {
     schema: SCHEMA,
     tool: `${CONTRACTS_PREFIX}/tools/v4-hooked-deploy/${TOOL}`,
     frozen_at: new Date().toISOString(),
     chain: {id: 5042, name: "Arc mainnet"},
+    line: {name: LINE_NAME, script: `script/${LINE.script}`, portal: LINE.portal},
     git: {...g, remote_proof: remoteProof},
     compiler: {...compiler, foundry_toml_declares: declared},
     sources: {
@@ -924,14 +996,15 @@ function toMarkdown(r) {
   L.push(`creation code     ${r.hook_provenance.creation_code_length} bytes`);
   L.push("```");
   L.push("");
-  L.push("**The three permanent constructor immutables**, which live in a gitignored `.env` and which no SHA captures:");
+  const count = ["zero", "one", "two", "three", "four", "five"][r.immutables.length] ?? String(r.immutables.length);
+  L.push(`**The ${count} permanent constructor immutables**, which live in a gitignored \`.env\` and which no SHA captures:`);
   L.push("");
   L.push("| variable | value | second source |");
   L.push("|---|---|---|");
   for (const i of r.immutables) L.push(`| \`${i.name}\` | \`${i.value}\` | ${i.second_source} |`);
   L.push("");
   L.push(
-    "Recorded because the name is on a three entry allowlist AND the value has the shape that name requires. Every other name in `.env` is listed by name only and its value is never read.",
+    `Recorded because the name is on a ${count} entry allowlist AND the value has the shape that name requires. Every other name in \`.env\` is listed by name only and its value is never read.`,
   );
   return L.join("\n");
 }
@@ -951,6 +1024,13 @@ function main(argv) {
   const format = flag("--format", "json");
   const remote = flag("--remote", "origin");
   const out = flag("--out", null);
+  const line = flag("--line", "portal5");
+  if (!Object.hasOwn(LINES, line)) {
+    process.stderr.write(`${TOOL}: unknown --line '${line}'. Known: ${Object.keys(LINES).join(", ")}.\n`);
+    return 2;
+  }
+  LINE_NAME = line;
+  LINE = LINES[line];
 
   const record = buildRecord(remote);
   const body = format === "md" ? toMarkdown(record) : JSON.stringify(record, null, 2);
