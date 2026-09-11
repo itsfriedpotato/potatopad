@@ -50,10 +50,13 @@ interface IArgusV4Portal6Values {
 ///        ArgusV4LaunchConfig      NEW, this line's own reward registry
 ///        ArgusV4LaunchToken7      NEW, its constructor creates the
 ///                                 ArgusV4RewardTracker6 it clones
-///        ArgusKeeperForwarder     NEW, admin the Safe, accepting no key yet
 ///        ArgusQuoteRouteRegistry  NEW, admin the Safe, EMPTY but for its one
 ///                                 constructor-seeded tier (v3 at 1%, 5,000
-///                                 ppm): no keep-list, no route, no keeper
+///                                 ppm): no keep-list, no route
+///        ArgusKeeperForwarder     NEW, CREATED BY THE REGISTRY'S CONSTRUCTOR at
+///                                 its nonce 1 and fixed as its keeper; admin
+///                                 the Safe, accepting no key yet, and the
+///                                 place each ROUTE's window is metered
 ///        ArgusUsdcConverter       NEW, stateless
 ///        ArgusV4HookedSplitter7   NEW, bound to the registry and converter
 ///        ArgusV4Portal7           NEW, its constructor CREATEs its hook store
@@ -75,14 +78,15 @@ interface IArgusV4Portal6Values {
 ///      ------------------------------------------------------------------
 ///      THE REGISTRY IS DEPLOYED EMPTY, AND WIRING IT IS THE SAFE'S
 ///      ------------------------------------------------------------------
-///      After this run nothing converts: no quote has a route and there is no
-///      keeper, so a non-keep launch refuses at the splitter's `initialize`
-///      (`NoRoute`, `NoKeeper`). The Safe then points the registry's keeper at
-///      the forwarder this run deployed, accepts its keeper key on the
-///      forwarder, queues each route (four hours), executes it, and approves
-///      each quote on the Portal. {_reportByHand} lists the calls and prints
-///      the ARGUS route seed ({argusRouteSeed}) as calldata with its hash.
-///      USDC launches work from block one.
+///      After this run nothing converts: no quote has a route, so a non-keep
+///      launch refuses at the splitter's `initialize` (`NoRoute`), and the
+///      forwarder accepts no key. The keeper itself needs no wiring: it is the
+///      forwarder the registry created, and nothing can change that. The Safe
+///      accepts its keeper key on the forwarder, queues each route (four
+///      hours), executes it, and approves each quote on the Portal.
+///      {_reportByHand} lists the calls and prints the ARGUS route seed
+///      ({argusRouteSeed}) as calldata with its hash. USDC launches work from
+///      block one.
 ///
 ///      ------------------------------------------------------------------
 ///      HOW TO RUN IT
@@ -267,7 +271,7 @@ contract DeployPortal7 is Script {
         d.lockerImpl = p.lockerImpl();
         d.splitterImpl = p.splitterImpl();
         d.registry = ArgusQuoteRouteRegistry(address(p.registry()));
-        // Zero until the Safe wires the registry; {_assertForwarder} says so.
+        // The registry's own CREATE, fixed; {_assertForwarder} proves it.
         d.forwarder = ArgusKeeperForwarder(d.registry.keeper());
         d.converter = ArgusUsdcConverter(payable(ArgusV4HookedSplitter7(d.splitterImpl).converter()));
         d.launchConfig = ArgusV4LaunchToken7(d.tokenImpl).launchConfig();
@@ -366,6 +370,13 @@ contract DeployPortal7 is Script {
             "ARGUS's sell tax is above the seed's surcharge buffer: every conversion would be refused"
         );
         require(r.surchargeBps <= 1_000 && r.maxPerWindow != 0, "the ARGUS seed's buffer or ceiling");
+        // The registry's own ceiling rule (review B, N-6), asked here first.
+        (bool okSupply, bytes memory supply) = ARGUS.staticcall(abi.encodeWithSignature("totalSupply()"));
+        require(okSupply && supply.length >= 32, "ARGUS does not report its supply");
+        require(
+            r.maxPerWindow <= abi.decode(supply, (uint256)),
+            "the ARGUS seed's ceiling is above ARGUS's whole supply"
+        );
     }
 
     function _assertSameAsPortal6() internal view {
@@ -400,17 +411,17 @@ contract DeployPortal7 is Script {
                                  DEPLOY
     //////////////////////////////////////////////////////////////*/
 
-    /// @dev SEVEN `new` EXPRESSIONS, in dependency order: the reward registry
+    /// @dev SIX `new` EXPRESSIONS, in dependency order: the reward registry
     ///      before the token that names it; the route registry and converter
     ///      before the splitter that names them; everything before the Portal.
-    ///      The forwarder names nothing and nothing names it: the Safe wires it
-    ///      in as the registry's keeper after this run.
+    ///      The forwarder is not one of them: the registry's constructor
+    ///      creates it and fixes it as the keeper, so it is read back here.
     function _deploy(Config memory c) internal returns (Deployed memory d) {
         d.launchConfig = new ArgusV4LaunchConfig();
         d.tokenImpl = address(new ArgusV4LaunchToken7(POOL_MANAGER, DEFAULT_QUOTE, d.launchConfig));
         d.lockerImpl = REUSED_LOCKER_IMPL;
-        d.forwarder = new ArgusKeeperForwarder(c.admin);
         d.registry = new ArgusQuoteRouteRegistry(c.admin, DEFAULT_QUOTE, V3_FACTORY, V2_FACTORY, STATE_VIEW);
+        d.forwarder = ArgusKeeperForwarder(d.registry.keeper());
         d.converter = new ArgusUsdcConverter(DEFAULT_QUOTE, POOL_MANAGER, STATE_VIEW);
         d.splitterImpl = address(new ArgusV4HookedSplitter7(address(d.registry), address(d.converter), DEFAULT_QUOTE));
         d.portal = _deployPortal(d, c);
@@ -440,7 +451,6 @@ contract DeployPortal7 is Script {
     //////////////////////////////////////////////////////////////*/
 
     function _postflight(Deployed memory d, Config memory c) internal view {
-        require(address(d.forwarder) != address(0), "this run deployed no keeper forwarder");
         _postflightChecks(d, c);
         _assertOwnLaunchConfig(d, c);
     }
@@ -486,18 +496,19 @@ contract DeployPortal7 is Script {
         require(p.LAUNCH_STRUCT_WORDS() == INTENDED_LAUNCH_STRUCT_WORDS, "portal.LAUNCH_STRUCT_WORDS() is not 11");
     }
 
-    /// @notice The keeper forwarder: the Safe its admin, this tree's runtime.
-    /// @dev In {verify} it is read from `registry.keeper()`. Before the Safe
-    ///      wires the registry that is zero and there is nothing to check yet.
-    ///      After, it MUST be a forwarder: a plain key there would be frozen,
-    ///      unrotatable, into every launch built under it (SPEC_PORTAL7.md §3.5).
+    /// @notice The keeper forwarder: the registry's own CREATE, the Safe its
+    ///         admin, this tree's runtime.
+    /// @dev The registry creates it in its constructor and has no setter, so
+    ///      `registry.keeper()` can only ever be the address at the registry's
+    ///      nonce 1 (SPEC_PORTAL7.md §3.5, D9). Identity is checked FIRST, so a
+    ///      record naming any other contract fails as the wrong address before
+    ///      any byte is compared.
     function _assertForwarder(Deployed memory d, Config memory c) internal view {
         address f = address(d.forwarder);
-        if (f == address(0)) {
-            console2.log("registry.keeper() is unset: no forwarder is wired yet, so none is checked");
-            return;
-        }
-        require(f.code.length > 0, "the registry's keeper is not a contract: a plain key cannot be rotated");
+        require(
+            f == vm.computeCreateAddress(address(d.registry), 1) && f == d.registry.keeper(),
+            "the registry's keeper is not the forwarder it created at its nonce 1"
+        );
         require(
             d.forwarder.admin() == c.admin && d.forwarder.admin() == INTENDED_ADMIN,
             "forwarder.admin() is not the reviewed Safe"
@@ -599,7 +610,6 @@ contract DeployPortal7 is Script {
             require(!d.forwarder.isKeeper(sample[i]), "the forwarder accepts a key at birth");
         }
         require(!d.forwarder.isKeeper(c.admin), "the forwarder accepts the Safe as a key at birth");
-        require(d.registry.keeper() == address(0), "the route registry has a keeper at birth");
     }
 
     /// @notice Compare `deployed`'s runtime with the artifact's, byte for byte,
@@ -782,9 +792,13 @@ contract DeployPortal7 is Script {
         console2.log("1. RECORD the addresses in DEPLOYED.md, then verify(address) and");
         console2.log("   node tools/v4-hooked-deploy/verify-portal7-bytecode.mjs --rpc <url> --portal <portal>.");
         console2.log("2. THE REGISTRY IS EMPTY. Until the Safe wires it only USDC launches work:");
-        console2.log("     registry.setKeeper(forwarder)                   instant; the forwarder, NEVER a key");
-        console2.log("       forwarder:", address(d.forwarder));
         console2.log("     forwarder.setKeeper(<keeper key>, true)         instant; rotate the same way");
+        console2.log("       forwarder (the registry's own, fixed):", address(d.forwarder));
+        console2.log("     the forwarder meters a window PER ROUTE, so every launch on one pool shares");
+        console2.log("     one ceiling. To cut a route's rate later, instantly:");
+        console2.log("       forwarder.lowerRouteCeiling(routeKey, ceiling)");
+        console2.log("     Raising it again is queueRouteCeiling then executeRouteCeiling, 4 hours.");
+        console2.log("     A cap can only narrow what a launch froze; routeKey is forwarder.routeKeyOf(route).");
         console2.log("     registry.queueRoute(ARGUS, seed)                then wait 4 hours");
         console2.log("       calldata:", vm.toString(abi.encodeCall(ArgusQuoteRouteRegistry.queueRoute, (ARGUS, seed))));
         console2.log("     registry.executeRoute(ARGUS, routeHash)");

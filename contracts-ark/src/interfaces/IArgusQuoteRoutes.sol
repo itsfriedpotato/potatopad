@@ -56,7 +56,7 @@ interface IArgusQuoteRouteRegistry {
 
     /// @dev Everything a launch freezes, in one call: whether `quote` is paid in
     ///      kind, its current route (venue NONE when there is none), the keeper
-    ///      that may convert (the Safe points it at an `ArgusKeeperForwarder`),
+    ///      that may convert (the `ArgusKeeperForwarder` the registry created),
     ///      and the conversion cap of the route's `(venue, fee)` tier in ppm of
     ///      depth, zero when that tier is not enabled.
     function statusFor(address quote)

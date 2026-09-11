@@ -99,7 +99,7 @@ echo    v2 factory       0x89e5DB8B5aA49aA85AC63f691524311AEB649eba  route valid
 echo.
 echo    ArgusV4LaunchConfig     NEW     this line's own reward registry, NOT Portal #6's
 echo    ArgusV4LaunchToken7     NEW     its constructor creates ArgusV4RewardTracker6
-echo    ArgusKeeperForwarder    NEW     the keeper every launch freezes, keys rotated by the Safe
+echo    ArgusKeeperForwarder    NEW     created BY THE REGISTRY below, its fixed keeper; keys rotated by the Safe
 echo    ArgusQuoteRouteRegistry NEW     keep-list, routes and tiers, admin the Safe, deployed EMPTY
 echo                                    but for one seeded tier: v3 at 1%%, 5,000 ppm
 echo    ArgusUsdcConverter      NEW     stateless second hop
@@ -220,8 +220,8 @@ echo        forge script script\DeployPortal7.s.sol --rpc-url arc --sig "verify(
 echo        node tools\v4-hooked-deploy\verify-portal7-bytecode.mjs --rpc ARC_RPC --portal PORTAL
 echo      The second compares every deployed byte with this tree's artifacts.
 echo   3. THE SAFE WIRES THE REGISTRY. It is deployed empty. The script's report
-echo      prints every call: registry.setKeeper(FORWARDER) - the forwarder,
-echo      never a key - then forwarder.setKeeper(KEY, true), then queueRoute
+echo      prints every call: forwarder.setKeeper(KEY, true) on the registry's
+echo      own forwarder - the keeper itself is fixed - then queueRoute
 echo      with the printed ARGUS seed calldata, wait 4 hours, executeRoute with
 echo      the printed hash, and approveQuote on the Portal. Until then only
 echo      USDC launches work. Re-measure the seed's ceiling first if the

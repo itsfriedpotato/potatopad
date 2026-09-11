@@ -162,8 +162,8 @@ const SHIPPING_PORTAL6 = [
 /**
  * PORTAL #7'S TWELVE, selected by `--line portal7`. Portal #6's nine with the
  * token, splitter and Portal moved to their #7 copies, plus the three contracts
- * #7 adds: the keeper forwarder, the route registry and the converter, all
- * deployed by the script.
+ * #7 adds: the route registry and the converter, deployed by the script, and
+ * the keeper forwarder, created by the registry's constructor.
  * `ArgusV4DevBuyERC20` stays `linker`: its init code is #6's, so forge links
  * the copy #6's run already put at its CREATE2 address.
  */
@@ -172,7 +172,7 @@ const SHIPPING_PORTAL7 = [
   {name: "ArgusV4RewardTracker6", role: "token", note: "created by ArgusV4LaunchToken7's constructor, cloned per launch"},
   {name: "ArgusV4LaunchToken7", role: "script", note: "implementation, cloned per launch, payout asset separate"},
   {name: "ArgusV4HookedLocker", role: "reused", note: "Portal #5's and #6's implementation 0xb2eD8112..., not redeployed"},
-  {name: "ArgusKeeperForwarder", role: "script", note: "the keeper every launch freezes, keys rotated by the Safe"},
+  {name: "ArgusKeeperForwarder", role: "registry", note: "created by ArgusQuoteRouteRegistry's constructor at its nonce 1, its fixed keeper"},
   {name: "ArgusQuoteRouteRegistry", role: "script", note: "the keep-list, route book and tier list, admin the Safe"},
   {name: "ArgusUsdcConverter", role: "script", note: "stateless, the splitter's second hop"},
   {name: "ArgusV4HookedSplitter7", role: "script", note: "implementation, cloned per launch, converts non-keep quotes"},

@@ -8,6 +8,7 @@ import {ArgusV4Portal7, V4HookedLaunchParams7} from "../../src/ArgusV4Portal7.so
 import {V4TokenMeta} from "../../src/ArgusV4Portal.sol";
 import {ArgusV4HookedSplitter7} from "../../src/ArgusV4HookedSplitter7.sol";
 import {ArgusQuoteRouteRegistry} from "../../src/ArgusQuoteRouteRegistry.sol";
+import {ArgusKeeperForwarder} from "../../src/ArgusKeeperForwarder.sol";
 import {ArgusV4LaunchConfig, RewardConfig, RewardMode} from "../../src/ArgusV4LaunchConfig.sol";
 import {ArgusV4LaunchToken7} from "../../src/ArgusV4LaunchToken7.sol";
 import {ArgusV4RewardTracker6} from "../../src/ArgusV4RewardTracker6.sol";
@@ -61,10 +62,12 @@ contract DeployPortal7Harness is DeployPortal7 {
       D3  the masked runtime check refuses the wrong contract (the control)
       D4  the negative splitter check refuses Portal #6's splitter by name
       D5  the Safe's post-deploy wiring, from the script's own ARGUS route
-          seed and forwarder, then a first ARGUS launch that converts through
-          the forwarder at the seeded tier's cap and the seed's ceiling
-      D6  verify() after the wiring checks the forwarder through the
-          registry's keeper, and refuses a registry wired to a plain key
+          seed, then a first ARGUS launch that converts through the
+          registry's own forwarder at the seeded tier's cap and the seed's
+          ceiling
+      D6  verify() reads the forwarder back through the registry's keeper
+          and proves it is the registry's own CREATE; a record naming any
+          other contract is refused (the control)
       D7  the seed's preflight check refuses a sell tax above its buffer
           (the control that the check is not vacuous)
 //////////////////////////////////////////////////////////////////////////*/
@@ -119,7 +122,12 @@ contract DeployPortal7ScriptTest is Test {
         assertEq(r.splitterImpl, d.splitterImpl, "splitter read back");
         assertEq(r.tokenImpl, d.tokenImpl, "token read back");
         assertEq(r.trackerImpl, d.trackerImpl, "tracker read back");
-        assertEq(address(r.forwarder), address(0), "a forwarder read back before the Safe wired one");
+        assertEq(address(r.forwarder), address(d.forwarder), "the forwarder did not read back from the registry");
+        assertEq(
+            address(d.forwarder),
+            vm.computeCreateAddress(address(d.registry), 1),
+            "the forwarder is not the registry's own CREATE at nonce 1"
+        );
         assertEq(address(d.registry.admin()), SAFE, "the registry's admin is not the Safe");
         assertEq(d.forwarder.admin(), SAFE, "the forwarder's admin is not the Safe");
     }
@@ -142,12 +150,11 @@ contract DeployPortal7ScriptTest is Test {
     }
 
     /// @dev The Safe's wiring, exactly as the report prints it: the registry's
-    ///      keeper is the forwarder, the forwarder accepts one key, the seed is
-    ///      queued, executed by its hash, and ARGUS approved.
+    ///      own forwarder accepts one key, the seed is queued, executed by its
+    ///      hash, and ARGUS approved. There is no keeper to point anywhere.
     function _wire(DeployPortal7.Deployed memory d) internal returns (QuoteRoute memory r) {
         r = harness.argusRouteSeed();
         vm.startPrank(SAFE);
-        d.registry.setKeeper(address(d.forwarder));
         d.forwarder.setKeeper(KEY, true);
         d.registry.queueRoute(ARGUS, r);
         d.portal.approveQuote(ARGUS);
@@ -164,7 +171,7 @@ contract DeployPortal7ScriptTest is Test {
     function test_D5_theSafeWiresTheRegistryThenAnArgusLaunchConverts() public {
         DeployPortal7.Deployed memory d = _deployed();
         ArgusV4Portal7 p = d.portal;
-        assertEq(d.registry.keeper(), address(0), "the registry has a keeper at birth");
+        assertEq(d.registry.keeper(), address(d.forwarder), "the registry's keeper is not its own forwarder at birth");
         assertFalse(p.quoteApproved(ARGUS), "ARGUS is approved at birth");
 
         QuoteRoute memory r = _wire(d);
@@ -188,11 +195,12 @@ contract DeployPortal7ScriptTest is Test {
         );
     }
 
-    /// @notice D6. verify() once the Safe has wired the registry reads the
-    ///     forwarder back through `registry.keeper()` and checks it. A registry
-    ///     the Safe pointed at a plain key instead is refused: that key would be
-    ///     frozen, unrotatable, into every launch.
-    function test_D6_verifyChecksTheWiredForwarderAndRefusesAPlainKey() public {
+    /// @notice D6. verify() reads the forwarder back through `registry.keeper()`
+    ///     and checks it is the registry's own CREATE, the Safe's, and this
+    ///     tree's runtime. The control: a record naming another contract as the
+    ///     forwarder (the converter) is refused by the identity check, before
+    ///     any byte is compared.
+    function test_D6_verifyChecksTheRegistrysOwnForwarder() public {
         DeployPortal7.Deployed memory d = _deployed();
         _wire(d);
         DeployPortal7.Deployed memory r = harness.readBack(d.portal);
@@ -201,10 +209,8 @@ contract DeployPortal7ScriptTest is Test {
         vm.prank(address(harness));
         harness.postflightChecks(r, _config());
 
-        vm.prank(SAFE);
-        d.registry.setKeeper(KEY);
-        r = harness.readBack(d.portal);
-        vm.expectRevert(bytes("the registry's keeper is not a contract: a plain key cannot be rotated"));
+        r.forwarder = ArgusKeeperForwarder(address(d.converter));
+        vm.expectRevert(bytes("the registry's keeper is not the forwarder it created at its nonce 1"));
         vm.prank(address(harness));
         harness.postflightChecks(r, _config());
     }

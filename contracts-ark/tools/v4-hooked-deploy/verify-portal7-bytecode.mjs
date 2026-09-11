@@ -6,15 +6,15 @@
  * `verify-portal6-bytecode.mjs` re-aimed at Portal #7. Three rows are new: the
  * ArgusQuoteRouteRegistry (read off the Portal's `registry()`), the
  * ArgusUsdcConverter (read off the splitter's `converter()`) and the
- * ArgusKeeperForwarder (read off the registry's `keeper()`, once the Safe has
- * wired one). All three carry immutables, as do the splitter and the token now,
- * and all are masked the way the Portal and the token already were. NOT RUN
- * against a deployment: there is no Portal #7 on chain.
+ * ArgusKeeperForwarder (read off the registry's `keeper()`). All three carry
+ * immutables, as do the splitter and the token now, and all are masked the way
+ * the Portal and the token already were. NOT RUN against a deployment: there is
+ * no Portal #7 on chain.
  *
- * THE KEEPER ROW. Before the Safe wires the registry its keeper is zero, and the
- * row says so without failing. After, whatever the keeper is MUST be this tree's
- * forwarder: a plain key there is frozen, unrotatable, into every launch built
- * under it, so a key reads as a DIFFER (NO CODE) and the exit code is 1.
+ * THE KEEPER ROWS. The registry creates its forwarder in its constructor and has
+ * no setter, so `keeper()` must be the registry's own CREATE at nonce 1. That
+ * identity is its own row, checked before the bytes: a keeper at any other
+ * address is a DIFFER even if its code is a forwarder's.
  *
  * WHY THIS EXISTS. DEPLOYED.md's UNRECONCILED FACT: none of the four hooked
  * Portals before #5 rebuilds byte for byte, and nobody could say so until a
@@ -218,14 +218,13 @@ async function main(argv) {
   await check("converter", "ArgusUsdcConverter", await addressOf(splitterImpl, "converter()"),
     expectedRuntime(converterArt), immutableRanges(converterArt));
   const keeper = await addressOf(registry, "keeper()");
-  let keeperNote = null;
-  if (/^0x0{40}$/.test(keeper)) {
-    keeperNote = "registry.keeper() is unset: no forwarder is wired yet, so none is compared";
-  } else {
-    const forwarderArt = artifact("ArgusKeeperForwarder");
-    await check("forwarder", "ArgusKeeperForwarder", keeper, expectedRuntime(forwarderArt),
-      immutableRanges(forwarderArt));
-  }
+  const ownForwarder = createAddress(registry, 1);
+  rows.push({label: "keeper", name: "registry nonce 1", address: keeper, bytes: 0, masked: 0,
+    identical: keeper.toLowerCase() === ownForwarder.toLowerCase(),
+    why: `registry.keeper() is not ${ownForwarder}, the registry's own CREATE at nonce 1`});
+  const forwarderArt = artifact("ArgusKeeperForwarder");
+  await check("forwarder", "ArgusKeeperForwarder", keeper, expectedRuntime(forwarderArt),
+    immutableRanges(forwarderArt));
 
   // The hook store is the constructor's only CREATE, so it sits at nonce 1. It
   // is the CURRENT store only until the admin installs another through the
@@ -246,7 +245,6 @@ async function main(argv) {
   out.write("\nlibraries the Portal is linked to, read off its own link sites:\n");
   for (const [lib, addrs] of Object.entries(sitesByLib)) out.write(`  ${lib.padEnd(20)} ${addrs[0]}  at ${addrs.length} site(s)\n`);
   out.write(`\nhook creation code keccak, out/   ${keccakHex(hookCreation)}  (${hookCreation.length} bytes)\n`);
-  if (keeperNote) out.write(`\n${keeperNote}\n`);
 
   const bad = rows.filter((r) => !r.identical);
   out.write(

@@ -4,6 +4,7 @@ pragma solidity 0.8.24;
 import {IUniswapV3Factory} from "./interfaces/IUniswapV3.sol";
 import {IArgusQuoteRouteRegistry, QuoteRoute, QuoteVenue} from "./interfaces/IArgusQuoteRoutes.sol";
 import {V4PoolKey} from "./ArgusV4FeeLocker.sol";
+import {ArgusKeeperForwarder} from "./ArgusKeeperForwarder.sol";
 import {ArgusErrors} from "./types/ArgusTypes.sol";
 
 /// @notice The one v2 factory read the registry makes.
@@ -25,6 +26,12 @@ interface IArgusTaxesMin {
     function currentTaxes() external view returns (uint16 buyTaxBps, uint16 sellTaxBps);
 }
 
+/// @notice The one ERC-20 read the registry makes: a per-window ceiling above a
+///         quote's entire supply is a typo, not a rate limit (review B, N-6).
+interface IERC20SupplyMin {
+    function totalSupply() external view returns (uint256);
+}
+
 /// @title ArgusQuoteRouteRegistry
 /// @notice Which Portal #7 quotes are paid out in kind, how every other quote
 ///         reaches USDC, which pool tiers a route may use and at what cap, and
@@ -37,8 +44,8 @@ interface IArgusTaxesMin {
 ///      SPEC_QUOTE_AUTO_ADMISSION.md §5b: a launch pays treasury, creator and
 ///      holders in USDC unless its quote is on a keep-list. This contract is the
 ///      keep-list, the route book for the quotes that are not on it, the tier
-///      list those routes must sit on, and the keeper address that may run
-///      their conversions.
+///      list those routes must sit on, and the creator of the one keeper that
+///      may run their conversions.
 ///
 ///      {ArgusV4HookedSplitter7} copies `keep`, the route, the route's tier cap
 ///      and the keeper into its own clone storage in `initialize`, and
@@ -60,9 +67,14 @@ interface IArgusTaxesMin {
 ///                       next launch, and Portal #7's `expectConvert` lets a
 ///                       creator refuse a flip that lands between page load and
 ///                       transaction.
-///        {setKeeper}    INSTANT. Future launches freeze the keeper, so a change
-///                       reaches only them. The Safe points it at its
-///                       `ArgusKeeperForwarder`; see {keeper}.
+///        {keeper}       NO SETTER. The `ArgusKeeperForwarder` this contract
+///                       creates in its constructor. The Safe rotates the keys
+///                       it accepts, on the forwarder; never the keeper itself.
+///        {setKeeperOffline}
+///                       INSTANT. Makes {statusFor} answer a zero keeper, so a
+///                       FUTURE non-keep launch refuses (`NoKeeper`). The other
+///                       half of "the forwarder or zero" (review B, L-2). It
+///                       cannot reach a launch that already exists.
 ///        {queueRoute}   FOUR HOURS, then {executeRoute}. A route is frozen into
 ///                       every launch built while it is current, so it is "what
 ///                       future launches are built from", the same reach as
@@ -73,7 +85,17 @@ interface IArgusTaxesMin {
 ///                       launch built on it while it is current.
 ///
 ///      IT CANNOT: move any token, touch a launch that has returned, change a
-///      frozen route, tier cap or keeper, or pause anything.
+///      frozen route, tier cap or keeper, or name any keeper but its own
+///      forwarder.
+///
+///      🔴 WHAT THE SAFE DOES DECIDE, STATED BECAUSE IT REACHES HOLDERS'
+///      MONEY (review B, L-3). It cannot move a launch's money, but it does
+///      decide whether conversions happen at all: with no key accepted on the
+///      forwarder, every live launch's queue sits until the splitter's
+///      seven-day fallback pays the treasury and the creator IN KIND and folds
+///      the holders' dividend share into liquidity principal, which the locker
+///      mostly cannot add. The owner chose that fallback (SPEC_PORTAL7.md §9,
+///      decision 3); this is the power that comes with it.
 ///
 ///      ------------------------------------------------------------------
 ///      🔴 THE TIER LIST: WHICH POOLS A ROUTE MAY USE, AND AT WHAT CAP
@@ -161,6 +183,22 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
     /// @notice v4's read-only mirror, for "does this key's pool exist".
     address public immutable stateView;
 
+    /// @notice The only address any launch will let convert: the
+    ///         `ArgusKeeperForwarder` this contract created in its constructor.
+    /// @dev 🔴 CREATED HERE, WITH NO SETTER, SO NO LAUNCH CAN FREEZE ANYTHING
+    ///      ELSE (SPEC_PORTAL7.md §3.5, D9). `new ArgusKeeperForwarder(admin_)`
+    ///      puts the forwarder's creation code inside this contract's own, so
+    ///      verifying this contract's bytecode verifies the forwarder's, and
+    ///      its admin is this contract's admin by construction: nothing is
+    ///      passed in, so nothing can be passed in wrong. A setter guarded by a
+    ///      code hash would have to be TOLD the hash (the forwarder's admin is
+    ///      an immutable, so its runtime hash depends on it), which is the
+    ///      configuration trust this removes. Every launch freezes this
+    ///      address; the KEYS behind it are the Safe's to rotate on the
+    ///      forwarder, instantly, on every live launch. It sits at this
+    ///      contract's CREATE nonce 1.
+    address public immutable keeper;
+
     // forge-lint: disable-end(screaming-snake-case-immutable)
 
     // -------------------------------------------------------------- storage --
@@ -169,18 +207,9 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
     ///         listed converts.
     mapping(address quote => bool) public keep;
 
-    /// @notice The only address a FUTURE launch will let convert.
-    /// @dev 🔴 FROZEN PER LAUNCH, SO THE SAFE POINTS IT AT A FORWARDER. The
-    ///      splitter copies it at `initialize` and never reads it here again, so
-    ///      a new value reaches only launches built after the write. The value
-    ///      the Safe sets is its `ArgusKeeperForwarder`: every launch freezes the
-    ///      forwarder, and the KEYS the forwarder accepts are the Safe's to
-    ///      rotate, instantly, on every live launch. That rotation narrows only
-    ///      who may call a crank each launch already bounds by its cap and
-    ///      ceiling; it gives the Safe no power over any launch's money.
-    ///      Nothing here checks that the value is a forwarder: a plain key set
-    ///      here would be frozen unrotatable into every launch built under it.
-    address public keeper;
+    /// @notice Whether {keeper} is withheld from FUTURE launches. See
+    ///         {setKeeperOffline}.
+    bool public keeperOffline;
 
     mapping(address quote => QuoteRoute) private _route;
     mapping(address quote => QuoteRoute) private _pending;
@@ -205,7 +234,7 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
     // --------------------------------------------------------------- events --
 
     event KeepSet(address indexed quote, bool keep);
-    event KeeperSet(address indexed previous, address indexed keeper);
+    event KeeperOfflineSet(bool offline);
     event RouteQueued(address indexed quote, QuoteVenue venue, address pool, bytes32 routeHash, uint64 eta);
     event RouteCancelled(address indexed quote, bytes32 routeHash);
     event RouteSet(address indexed quote, QuoteVenue venue, address pool, bytes32 routeHash);
@@ -230,6 +259,7 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
     error RouteV2FeeMismatch();
     error RouteTierDisabled();
     error RouteCeilingZero();
+    error RouteCeilingAboveSupply();
     error RouteSurchargeTooHigh();
     error RouteSurchargeBelowTax(uint16 sellTaxBps);
     error TierInvalid();
@@ -248,6 +278,8 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
         v3Factory = v3Factory_;
         v2Factory = v2Factory_;
         stateView = stateView_;
+        // The keeper: this contract's own CREATE, nonce 1. See {keeper}.
+        keeper = address(new ArgusKeeperForwarder(admin_));
 
         // The one measured tier, from constants a reviewer reads in this file
         // rather than from constructor calldata.
@@ -273,16 +305,18 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
         emit KeepSet(quote, keep_);
     }
 
-    /// @notice The keeper FUTURE launches freeze: the Safe's
-    ///         `ArgusKeeperForwarder`. Instant. See {keeper}.
-    /// @dev Zero is accepted: it makes every future non-keep launch refuse at
-    ///      the splitter's `initialize`, which is a fail-closed state rather
-    ///      than a hazard.
-    function setKeeper(address keeper_) external onlyAdmin {
-        address previous = keeper;
-        if (keeper_ == previous) revert Unchanged();
-        keeper = keeper_;
-        emit KeeperSet(previous, keeper_);
+    /// @notice Withhold {keeper} from FUTURE launches (`true`), or offer it
+    ///         again (`false`). Instant.
+    /// @dev The other half of "the forwarder or zero" (review B, L-2): the only
+    ///      two values any launch can freeze are this contract's own forwarder
+    ///      and nothing. Zero makes a future non-keep launch refuse at the
+    ///      splitter's `initialize` (`NoKeeper`), which is fail-closed rather
+    ///      than a hazard. IT CANNOT REACH A LIVE LAUNCH: that one froze the
+    ///      forwarder's address, and only the forwarder's key set stops it.
+    function setKeeperOffline(bool offline) external onlyAdmin {
+        if (keeperOffline == offline) revert Unchanged();
+        keeperOffline = offline;
+        emit KeeperOfflineSet(offline);
     }
 
     // --------------------------------------------------------------- routes --
@@ -393,7 +427,7 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
     {
         keep_ = quote == usdc || keep[quote];
         route_ = _route[quote];
-        keeper_ = keeper;
+        keeper_ = keeperOffline ? address(0) : keeper;
         capPpm_ = tierCapPpm[route_.venue][route_.fee];
     }
 
@@ -423,6 +457,17 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
     function _validate(QuoteRoute memory r) private view {
         if (r.maxPerWindow == 0) revert RouteCeilingZero();
         if (r.surchargeBps > MAX_SURCHARGE_BPS) revert RouteSurchargeTooHigh();
+
+        // REVIEW B, N-6. The ceiling is frozen into every launch built while
+        // this route is current, and the forwarder's route window is capped by
+        // it; above it only the JIT-inflatable ppm cap is left. One above the
+        // quote's WHOLE SUPPLY is a fat finger, not a rate limit. A quote that
+        // does not answer `totalSupply()` is not refused, the same posture as
+        // `currentTaxes()` below.
+        (bool okSupply, bytes memory supply) = r.quote.staticcall(abi.encodeCall(IERC20SupplyMin.totalSupply, ()));
+        if (okSupply && supply.length >= 32 && r.maxPerWindow > abi.decode(supply, (uint256))) {
+            revert RouteCeilingAboveSupply();
+        }
 
         if (r.venue == QuoteVenue.V3) {
             if (r.usdc != usdc || r.tickSpacing != 0) revert RouteUsdcMismatch();

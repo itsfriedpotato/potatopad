@@ -71,12 +71,15 @@ import {ArgusConstants, ArgusErrors} from "./types/ArgusTypes.sol";
 ///
 ///        - KEEPER-ONLY, because `minOut` means nothing if a stranger can pass
 ///          zero. The keeper sets it from an off-chain reference price. The
-///          frozen keeper is the Safe's `ArgusKeeperForwarder`, so the key
-///          behind it rotates on live launches without this contract changing.
+///          frozen keeper is the registry's own `ArgusKeeperForwarder`, so the
+///          key behind it rotates on live launches without this contract
+///          changing.
 ///        - CAPPED per {CONVERT_WINDOW} at min({convertCapPpm} of the route's
 ///          spot depth, the route's absolute ceiling), the cap frozen from the
-///          route's registry tier. The cap is what bounds a stolen key until
-///          the Safe rotates it out.
+///          route's registry tier. THIS BOUND IS PER LAUNCH; the keeper
+///          forwarder holds the second one, per ROUTE, so N launches on one
+///          pool cannot sell N ceilings in a block (review B, M-1). Together
+///          they are what bounds a stolen key until the Safe rotates it out.
 ///        - THROUGH THE ISOLATED {ArgusUsdcConverter}, in a try/catch. A failure
 ///          PARKS: nothing is debited, nothing is spent, and the keeper retries.
 ///        - ALLOCATED FROM REALISED OUTPUT. The quote this contract's balance
@@ -592,15 +595,24 @@ contract ArgusV4HookedSplitter7 is ReentrancyGuard {
     ///      after the first conversion. Keyed on emptiness, a launch idle for a
     ///      week would then see its NEXT revenue releasable in kind the moment it
     ///      arrived, with no chance to convert. Keyed on the first queue after a
-    ///      conversion, every new arrival gets the full {STALE_AFTER} and a dead
-    ///      route still reaches the fallback that long after its last success.
+    ///      conversion, a dead route reaches the fallback {STALE_AFTER} after
+    ///      its last success.
+    ///
+    ///      WHAT THAT MEANS FOR A LATER ARRIVAL, SAID EXACTLY (review B, N-1):
+    ///      the clock is the QUEUE's, not each arrival's. Revenue that lands
+    ///      while the queue is already waiting inherits the running clock, so a
+    ///      share queued an hour before the seven days elapse can be released in
+    ///      kind an hour after it arrived. The alternative, restarting on every
+    ///      arrival, would let a trickle of revenue hold a dead route's backlog
+    ///      past the fallback for ever. `test_T4` pins the inherited clock.
     uint64 public convertClock;
 
     /// @notice The only address that may {convert}. Frozen from the registry in
     ///         {initialize}; there is no setter here or anywhere.
-    /// @dev The Safe points the registry's keeper at an `ArgusKeeperForwarder`,
-    ///      so what is frozen here is the forwarder, and the KEYS that may call
-    ///      through it are the Safe's to rotate, instantly, on every live launch.
+    /// @dev The registry's keeper is the `ArgusKeeperForwarder` it created in
+    ///      its own constructor and cannot replace, so what is frozen here is
+    ///      that forwarder, and the KEYS that may call through it are the
+    ///      Safe's to rotate, instantly, on every live launch.
     address public keeper;
 
     /// @notice The conversion's size cap, in ppm of the ROUTE's quote-side
@@ -635,6 +647,12 @@ contract ArgusV4HookedSplitter7 is ReentrancyGuard {
     /// @notice The sum of {claimableUsdc6}: the USDC this contract holds that is
     ///         owed to somebody. This contract never splits a USDC balance, so
     ///         it is a solvency figure rather than a revenue fence.
+    /// @dev 🔴 USDC SENT HERE BY ANYONE ELSE IS STRANDED (review B, N-5).
+    ///      `distribute` splits the QUOTE and the token and never looks at a
+    ///      USDC balance, and the only USDC this contract recognises is what a
+    ///      conversion realised, which is allocated in the same call. A donation
+    ///      is not revenue, cannot be swept, and belongs to nobody. On a
+    ///      defaultQuoteAsset launch USDC IS the quote and nothing here applies.
     uint256 public accountedUsdc6;
 
     // --------------------------------------------------------------- events --
@@ -786,6 +804,12 @@ contract ArgusV4HookedSplitter7 is ReentrancyGuard {
 
     /// @dev The window's budget, by depth or by the route ceiling, is spent.
     error ConvertCapExhausted();
+
+    /// @dev The offer is below one ppm of the route's depth, the smallest slice
+    ///      the window can meter (review B, N-2). Without it a run of dust
+    ///      conversions, each rounded up to 1 ppm, could spend the hour's cap
+    ///      without selling anything, and keep {convertClock} alive with it.
+    error ConversionTooSmall();
 
     /// @dev This contract's quote balance fell by more than it offered. The
     ///      converter refuses that itself; this is the receipt-side check, and
@@ -2145,6 +2169,12 @@ contract ArgusV4HookedSplitter7 is ReentrancyGuard {
         if (allowed == 0) revert ConvertCapExhausted();
         bool capped = allowed < amountIn;
         if (capped) amountIn = allowed;
+
+        // REVIEW B, N-2. {_commitConvertBudget} rounds the ppm UP, so anything
+        // smaller than one ppm of depth would cost the window a ppm it did not
+        // use. Refusing it keeps a run of dust from spending the hour's cap, and
+        // from holding {convertClock} open with conversions that sell nothing.
+        if (amountIn < Math.ceilDiv(depth, PPM)) revert ConversionTooSmall();
 
         // 2 and 3. THE SWAP, ISOLATED, AND ITS RECEIPTS.
         (bool swapped, uint256 spent, uint256 got) = _swapThroughConverter(r, amountIn, minOut);

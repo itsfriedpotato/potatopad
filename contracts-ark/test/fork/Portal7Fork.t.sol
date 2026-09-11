@@ -36,9 +36,9 @@ import {HookedSwapper} from "./ArgusV4HookedLine.t.sol";
 
     Every `0x3600` move runs through the `ArcNativeUsdcShim`, so USDC gas is
     shim gas. ARGUS is the REAL `ArgusTaxToken` clone, with its seller
-    surcharge and its clamp live. The registry's keeper is a real
-    `ArgusKeeperForwarder`, as the Safe will wire it, and every conversion
-    below goes through it.
+    surcharge and its clamp live. The registry's keeper is the
+    `ArgusKeeperForwarder` the registry created, as on chain, and every
+    conversion below goes through it.
 
       F1  a Portal #7 launch against real ARGUS on its real v3 route: trade,
           collect, distribute, convert; named recipients receive USDC, the
@@ -121,13 +121,12 @@ abstract contract Portal7ForkBase is ArcPoolFixture {
         tokenImpl = new ArgusV4LaunchToken7(ArcV4.POOL_MANAGER, USDC, cfgReg);
         lockerImpl = new ArgusV4HookedLocker();
         registry = new ArgusQuoteRouteRegistry(admin, USDC, Arc.V3_FACTORY, V2_FACTORY, ArcV4.STATE_VIEW);
-        forwarder = new ArgusKeeperForwarder(admin);
+        forwarder = ArgusKeeperForwarder(registry.keeper());
         converter = new ArgusUsdcConverter(USDC, ArcV4.POOL_MANAGER, ArcV4.STATE_VIEW);
         splitterImpl = new ArgusV4HookedSplitter7(address(registry), address(converter), USDC);
         portal = _portal(address(splitterImpl), IArgusQuoteRouteRegistry(address(registry)));
 
         vm.startPrank(admin);
-        registry.setKeeper(address(forwarder));
         forwarder.setKeeper(keeper, true);
         portal.approveQuote(ARGUS);
         registry.queueRoute(ARGUS, argusRoute());

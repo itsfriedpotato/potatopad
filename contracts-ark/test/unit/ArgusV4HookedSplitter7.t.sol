@@ -778,12 +778,13 @@ contract Splitter7ConvertTest is Splitter7Base {
         assertLe(spent, 25e18, "the ceiling did not bind");
         assertGt(spent, 24e18, "the ceiling was not used");
 
-        // One unit of ceiling is left (the converter keeps one unit back), and a
-        // one-unit conversion is too small to run: it PARKS rather than spend.
+        // A unit or two of ceiling is left (the converter keeps one back), which
+        // is below one ppm of the route's depth, so the next crank is REFUSED
+        // rather than spending a whole ppm on dust (review B, N-2).
         uint256 queued = _queued(s);
-        (uint256 again,) = _convert(s, 1e18, 0);
-        assertEq(again, 0, "the ceiling's last unit converted");
-        assertEq(_queued(s), queued, "a parked conversion moved the queue");
+        vm.expectRevert(ArgusV4HookedSplitter7.ConversionTooSmall.selector);
+        _convert(s, 1e18, 0);
+        assertEq(_queued(s), queued, "a refused conversion moved the queue");
     }
 
     /// @notice K3. A STOLEN KEEPER, minOut 0, at a price 1,000,000x against the
@@ -893,6 +894,36 @@ contract Splitter7ConvertTest is Splitter7Base {
         assertEq(_queued(t), 0, "CONTROL: the idle keep-back was not releasable");
     }
 
+    /// @notice T4. THE CLOCK IS THE QUEUE'S, NOT EACH ARRIVAL'S (review B,
+    ///     N-1). A conversion restarts it and the first arrival after one
+    ///     starts it, but revenue that lands while that queue is still waiting
+    ///     INHERITS the running clock: a share queued an hour before the seven
+    ///     days elapse is released in kind an hour later, not seven days later.
+    ///     The alternative, restarting on every arrival, would let a trickle of
+    ///     revenue hold a dead route's backlog past the fallback for ever.
+    function test_T4_aLaterArrivalInheritsTheRunningClock() public {
+        ArgusV4HookedSplitter7 s = _launchAndQueue(1_000e18);
+        _convert(s, type(uint256).max, 0);
+        uint256 converted = s.convertClock();
+
+        vm.warp(block.timestamp + 1 days);
+        q.mint(address(s), 10e18);
+        s.distribute();
+        uint256 started = s.convertClock();
+        assertEq(started, block.timestamp, "the first arrival after a conversion did not start the clock");
+        assertGt(started, converted, "the clock did not move");
+
+        vm.warp(started + 7 days - 1 hours);
+        q.mint(address(s), 500e18);
+        s.distribute();
+        assertEq(s.convertClock(), started, "a later arrival restarted the clock");
+        assertGt(_queued(s), 0, "nothing queued");
+
+        vm.warp(started + 7 days);
+        s.releaseStale();
+        assertEq(_queued(s), 0, "the fallback did not release the queue the later arrival joined");
+    }
+
     // ------------------------------------------------------------- L: claim
 
     /// @notice L1. A treasury the USDC refuses (blacklisted) parks to
@@ -938,8 +969,8 @@ contract Splitter7KeeperForwarderTest is Splitter7Base {
 
     function setUp() public override {
         super.setUp();
-        // What the Safe does: the registry's keeper is the forwarder, so
-        // every launch below freezes the forwarder and never a key.
+        // What the real registry does: its keeper is the forwarder it
+        // created, so every launch below freezes the forwarder, never a key.
         fwd = new ArgusKeeperForwarder(SAFE);
         reg.setKeeper(address(fwd));
         q = new P7Token("ARGUS", 18);
@@ -1022,6 +1053,52 @@ contract Splitter7KeeperForwarderTest is Splitter7Base {
         fwd.convert(address(s), type(uint256).max, 0);
         assertEq(_queued(s), afterRotation, "the rotated-out key moved the queue");
         assertEq(s.keeper(), address(fwd), "the rotation changed the launch");
+    }
+
+    /// @notice K7. THE WINDOW IS THE ROUTE'S, NOT THE LAUNCH'S (review B, M-1).
+    ///     Three launches on ONE route, cranked in one block by one key at
+    ///     minOut 0: TOGETHER they sell at most the route's ceiling, where
+    ///     per-launch metering allowed three of them (the review measured
+    ///     14,999 ppm of one route's depth against a 5,000 ppm ceiling). A
+    ///     fourth crank in the same window moves nothing, and after the hour
+    ///     the route may spend a ceiling again (the control).
+    function test_K7_threeLaunchesOnOneRouteShareOneRouteCeiling() public {
+        pool = _routed(q, 1, 1e12, 0, 40e18);
+        ArgusV4HookedSplitter7[3] memory all =
+            [_launchAndQueue(1_000e18), _launchAndQueue(1_000e18), _launchAndQueue(1_000e18)];
+        // Per launch the ppm budget is 100e18, well above the route's 40e18
+        // ceiling, so only the route's own window can bind here.
+        pool.setDepth(uint160(1 << 96), 20_000e18);
+        vm.prank(SAFE);
+        fwd.setKeeper(KEY_A, true);
+
+        uint256 queuedBefore;
+        uint256 total;
+        for (uint256 i; i < 3; ++i) {
+            queuedBefore += _queued(all[i]);
+            vm.prank(KEY_A);
+            try fwd.convert(address(all[i]), type(uint256).max, 0) returns (uint256 spent, uint256) {
+                total += spent;
+            } catch {}
+        }
+        assertLe(total, 40e18, "three launches on one route sold more than the route's ceiling");
+        assertGt(total, 39e18, "fixture: the route's window went unused");
+
+        uint256 queuedAfter = _queued(all[0]) + _queued(all[1]) + _queued(all[2]);
+        assertEq(queuedBefore - queuedAfter, total, "the queues fell by other than what was sold");
+
+        vm.prank(KEY_A);
+        try fwd.convert(address(all[0]), type(uint256).max, 0) returns (uint256 more, uint256) {
+            assertEq(more, 0, "a fourth crank in the same window spent more");
+        } catch {}
+        assertEq(
+            _queued(all[0]) + _queued(all[1]) + _queued(all[2]), queuedAfter, "a fourth crank moved a queue"
+        );
+
+        vm.warp(block.timestamp + 1 hours);
+        vm.prank(KEY_A);
+        (uint256 again,) = fwd.convert(address(all[1]), type(uint256).max, 0);
+        assertGt(again, 0, "the route's window did not refill after the hour");
     }
 }
 

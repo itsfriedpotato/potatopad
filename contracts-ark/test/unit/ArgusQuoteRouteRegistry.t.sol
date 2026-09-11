@@ -4,6 +4,7 @@ pragma solidity 0.8.24;
 import {Test} from "forge-std/Test.sol";
 
 import {ArgusQuoteRouteRegistry} from "../../src/ArgusQuoteRouteRegistry.sol";
+import {ArgusKeeperForwarder} from "../../src/ArgusKeeperForwarder.sol";
 import {QuoteRoute, QuoteVenue} from "../../src/interfaces/IArgusQuoteRoutes.sol";
 import {ArgusErrors} from "../../src/types/ArgusTypes.sol";
 
@@ -13,7 +14,8 @@ import {P7Token, P7SurchargeQuote, P7V3Factory, P7V2Factory, P7V4Manager} from "
     THE KEEP-LIST AND ROUTE BOOK
 
     A  the admin: an immutable Safe, every write gated, nothing to transfer
-    K  keep and keeper: instant, and USDC is never a quote here
+    K  keep is instant and USDC is never a quote here; the keeper is the
+       registry's own forwarder, and nothing can replace it (D9)
     Q  the route queue: four hours, a hash on execute, cancel, overwrite
     V  validation per venue (qa-11 §4.3), each refusal beside its control
     T  the tier list: seeded with (v3, 1%) at 5,000 ppm and nothing else,
@@ -43,6 +45,9 @@ contract QuoteRouteRegistryTest is Test {
         v2f = new P7V2Factory();
         sv = new P7V4Manager();
         reg = new ArgusQuoteRouteRegistry(SAFE, address(usdc), address(v3f), address(v2f), address(sv));
+        // A supply to size a ceiling against: the registry refuses a ceiling
+        // above the quote's whole supply (review B, N-6).
+        quote.mint(address(this), 1e27);
         v3f.set(address(quote), address(usdc), 10_000, V3POOL);
         v3f.set(address(quote), address(usdc), 3_000, address(0x3000));
         v2f.set(address(quote), address(usdc), V2PAIR);
@@ -120,7 +125,7 @@ contract QuoteRouteRegistryTest is Test {
         QuoteRoute memory r = _v3();
         bytes[8] memory calls = [
             abi.encodeCall(ArgusQuoteRouteRegistry.setKeep, (address(quote), true)),
-            abi.encodeCall(ArgusQuoteRouteRegistry.setKeeper, (address(0xBEEF))),
+            abi.encodeCall(ArgusQuoteRouteRegistry.setKeeperOffline, (true)),
             abi.encodeCall(ArgusQuoteRouteRegistry.queueRoute, (address(quote), r)),
             abi.encodeCall(ArgusQuoteRouteRegistry.cancelRoute, (address(quote))),
             abi.encodeCall(ArgusQuoteRouteRegistry.executeRoute, (address(quote), bytes32(0))),
@@ -136,7 +141,7 @@ contract QuoteRouteRegistryTest is Test {
         }
         vm.startPrank(SAFE);
         reg.setKeep(address(quote), true);
-        reg.setKeeper(address(0xBEEF));
+        reg.setKeeperOffline(true);
         reg.queueRoute(address(quote), r);
         reg.cancelRoute(address(quote));
         reg.queueTier(QuoteVenue.V3, 3_000, 1_000);
@@ -212,18 +217,63 @@ contract QuoteRouteRegistryTest is Test {
         }
     }
 
-    /// @notice K3. The keeper is instant, may be zero (every future non-keep
-    ///     launch then refuses), and an unchanged write is refused.
-    function test_K3_theKeeperIsInstant() public {
+    /// @notice K3. THE KEEPER IS THE REGISTRY'S OWN FORWARDER AND NOTHING CAN
+    ///     REPLACE IT (SPEC_PORTAL7.md D9). It sits at this registry's CREATE
+    ///     nonce 1 with the Safe as its admin; the compiled ABI carries no
+    ///     keeper setter; and a call to the old `setKeeper(address)` selector,
+    ///     from the Safe itself, reverts for a plain EOA, for an unrelated
+    ///     contract, and for a GENUINE `ArgusKeeperForwarder` deployed
+    ///     elsewhere, the case that shows the guarantee is identity, not type.
+    function test_K3_theKeeperIsTheRegistrysOwnForwarderAndCannotBeSet() public {
+        address f = reg.keeper();
+        assertEq(f, vm.computeCreateAddress(address(reg), 1), "the keeper is not the registry's own CREATE");
+        assertGt(f.code.length, 0, "the keeper has no code");
+        assertEq(ArgusKeeperForwarder(f).admin(), SAFE, "the forwarder's admin is not the registry's");
+
+        string[] memory fns = vm.parseJsonKeys(
+            vm.readFile("out/ArgusQuoteRouteRegistry.sol/ArgusQuoteRouteRegistry.json"), ".methodIdentifiers"
+        );
+        assertGt(fns.length, 10, "CONTROL DEAD: the method list is nearly empty");
+        for (uint256 i; i < fns.length; ++i) {
+            // The exact signature: `setKeeperOffline(bool)` is the "or zero"
+            // switch (K4) and sets no address.
+            assertFalse(_startsWith(bytes(fns[i]), "setKeeper(address)"), "a keeper setter exists");
+        }
+
+        address[3] memory candidates =
+            [address(0xBEEF), address(new P7Token("OTHER", 18)), address(new ArgusKeeperForwarder(SAFE))];
+        for (uint256 i; i < candidates.length; ++i) {
+            vm.prank(SAFE);
+            (bool ok,) = address(reg).call(abi.encodeWithSignature("setKeeper(address)", candidates[i]));
+            assertFalse(ok, "the Safe set a keeper");
+            assertEq(reg.keeper(), f, "the keeper moved");
+        }
+    }
+
+    /// @notice K4. THE KEEPER IS THE FORWARDER OR ZERO (review B, L-2). The
+    ///     Safe can withhold it from FUTURE launches: `statusFor` then answers
+    ///     a zero keeper while `keeper()` still names the forwarder this
+    ///     registry created. Instant, the Safe's alone, and not idempotent.
+    function test_K4_theKeeperCanBeTakenOfflineForFutureLaunchesOnly() public {
+        (,, address k,) = reg.statusFor(address(quote));
+        assertEq(k, reg.keeper(), "the keeper is not the registry's forwarder");
+
         vm.prank(SAFE);
-        reg.setKeeper(address(0xBEEF));
-        assertEq(reg.keeper(), address(0xBEEF), "not instant");
+        reg.setKeeperOffline(true);
+        (,, k,) = reg.statusFor(address(quote));
+        assertEq(k, address(0), "offline did not answer a zero keeper");
+        assertEq(
+            reg.keeper(), vm.computeCreateAddress(address(reg), 1), "keeper() moved: it is supposed to be immutable"
+        );
+
         vm.expectRevert(ArgusQuoteRouteRegistry.Unchanged.selector);
         vm.prank(SAFE);
-        reg.setKeeper(address(0xBEEF));
+        reg.setKeeperOffline(true);
+
         vm.prank(SAFE);
-        reg.setKeeper(address(0));
-        assertEq(reg.keeper(), address(0), "zero refused");
+        reg.setKeeperOffline(false);
+        (,, k,) = reg.statusFor(address(quote));
+        assertEq(k, reg.keeper(), "the keeper did not come back");
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -295,6 +345,7 @@ contract QuoteRouteRegistryTest is Test {
     ///     above the buffer during the delay is refused at execute.
     function test_Q5_executeRevalidates() public {
         P7SurchargeQuote sq = new P7SurchargeQuote(100);
+        sq.mint(address(this), 1e27);
         v3f.set(address(sq), address(usdc), 10_000, V3POOL);
         QuoteRoute memory r = _v3();
         r.quote = address(sq);
@@ -388,6 +439,22 @@ contract QuoteRouteRegistryTest is Test {
         QuoteRoute memory r = _v3();
         r.maxPerWindow = 0;
         _expectQueueRevert(r, ArgusQuoteRouteRegistry.RouteCeilingZero.selector);
+    }
+
+    /// @notice V5. A CEILING ABOVE THE QUOTE'S WHOLE SUPPLY IS A TYPO, NOT A
+    ///     RATE LIMIT (review B, N-6): refused on queue, with the supply itself
+    ///     as the control. A quote that does not answer `totalSupply()` is not
+    ///     refused, the posture `currentTaxes()` already had.
+    function test_V5_aCeilingAboveTheQuotesSupplyIsRefused() public {
+        uint256 supply = quote.totalSupply();
+        assertGt(supply, 0, "fixture: the quote has no supply");
+
+        QuoteRoute memory r = _v3();
+        r.maxPerWindow = supply + 1;
+        _expectQueueRevert(r, ArgusQuoteRouteRegistry.RouteCeilingAboveSupply.selector);
+
+        r.maxPerWindow = supply;
+        _queue(r);
     }
 
     /*//////////////////////////////////////////////////////////////
@@ -523,6 +590,7 @@ contract QuoteRouteRegistryTest is Test {
         _expectQueueRevert(r, ArgusQuoteRouteRegistry.RouteSurchargeTooHigh.selector);
 
         P7SurchargeQuote sq = new P7SurchargeQuote(100);
+        sq.mint(address(this), 1e27);
         v3f.set(address(sq), address(usdc), 10_000, V3POOL);
         r = _v3();
         r.quote = address(sq);
@@ -548,8 +616,6 @@ contract QuoteRouteRegistryTest is Test {
     ///     converted quote, with the installed route, its tier cap and keeper.
     function test_R1_theViews() public {
         _install(_v3());
-        vm.prank(SAFE);
-        reg.setKeeper(address(0xBEEF));
 
         (bool k, QuoteRoute memory r, address kp, uint32 cap) = reg.statusFor(address(usdc));
         assertTrue(k, "USDC reported as converting");
@@ -561,7 +627,8 @@ contract QuoteRouteRegistryTest is Test {
         assertFalse(k, "an unlisted quote reported kept");
         assertEq(uint8(r.venue), uint8(QuoteVenue.V3), "route");
         assertEq(r.pool, V3POOL, "pool");
-        assertEq(kp, address(0xBEEF), "keeper");
+        assertEq(kp, reg.keeper(), "keeper");
+        assertEq(kp, vm.computeCreateAddress(address(reg), 1), "the keeper is not the registry's own forwarder");
         assertEq(cap, 5_000, "the route's tier cap");
         assertEq(reg.payoutAssetFor(address(quote)), address(usdc), "converted payout");
 
