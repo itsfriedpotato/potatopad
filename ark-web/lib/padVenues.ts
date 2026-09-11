@@ -49,7 +49,12 @@ export type Venue =
   | {kind: "v3"; pool: Address}
   /// A Uniswap v4 pool: a row in the PoolManager singleton. Logs are selected
   /// by that singleton's address plus this id as topic 1.
-  | {kind: "v4"; poolId: Hex}
+  ///
+  /// `bondTick` is the launch's OWN bond milestone, or null on the first hooked
+  /// Portal, whose launches have none anywhere on chain. It rides along because
+  /// it is the only thing separating a hooked launch that can bond from one
+  /// that never could, and {canBond} is its one reader.
+  | {kind: "v4"; poolId: Hex; bondTick: number | null}
   /// Launched, and there is no pool anywhere to read. Not reachable from the
   /// live chain today; the older Portal's record permits a zero pool, so it is
   /// stated rather than assumed away.
@@ -79,6 +84,10 @@ export type VenueRow = {
   /// 6dp USDC per whole token scaled by 1e18, as a decimal string. Read only as
   /// a zero test, and only on the hooked line - see below.
   priceUsdc6X18: string;
+  /// The launch's own bond milestone, or null when it recorded none. Read only
+  /// on the hooked line, where it is what tells Portal #3's launches from #4,
+  /// #5 and #6's. See the `v4` case of {Venue} and {canBond}.
+  bondTick: number | null;
 };
 
 const isZeroAddress = (a: string) => /^0x0{40}$/i.test(a);
@@ -130,22 +139,92 @@ export function venuesFrom(rows: readonly VenueRow[]): Venues {
       );
       return {kind: "unreadable"};
     }
-    byToken.set(key, {kind: "v4", poolId: r.poolId});
+    byToken.set(key, {kind: "v4", poolId: r.poolId, bondTick: r.bondTick});
   }
   return {kind: "resolved", byToken};
 }
 
-/// Whether a launch can ever carry the Portal's bond flag.
+/// Whether a launch can ever carry a latched bond flag.
 ///
-/// IT IS A PROPERTY OF THE LINE, NOT OF THE LAUNCH, which is why it is answered
-/// from the venue rather than read off a token. The older Portal opens a
-/// single-sided position, records a bond tick, and latches `bonded` when the
-/// price crosses it. The hooked Portal has NO BOND TICK AND NO FLAG - its launch
-/// record has nine fields and none of them is `bonded` - because that line has
-/// no curve to finish. `lib/board.ts` therefore reports `graduated: false` for
-/// every hooked row, and that false is a placeholder for a question the chain
-/// was never asked, not an answer.
+/// 🔴 IT IS A PROPERTY OF THE LINE **AND** OF THE LAUNCH, AND THIS FILE USED TO
+/// SAY IT WAS THE LINE ALONE. The old text read "the hooked Portal has NO BOND
+/// TICK AND NO FLAG - its launch record has nine fields and none of them is
+/// `bonded`", and that described the FIRST hooked Portal only. Portals #4, #5
+/// and #6 record a `tickBond` per launch, and their hooks latch a `bonded` flag
+/// inside the swap that crosses it. So a hooked launch can bond, its flag is
+/// real, and it lives on the HOOK rather than in the Portal's record.
 ///
-/// Counting those rows into a graduation denominator is how "2 of 3" gets
-/// printed for a pad where only two launches could ever have been anything else.
-export const canBond = (v: Venue) => v.kind === "v3";
+/// The consequence of the old claim was visible on two pages at once: the
+/// board's hero counted POTATO, whose hook says `bonded`, and /stats did not,
+/// so one page load showed GRADUATED 3 above GRADUATED 2.
+///
+/// What is still true, and what the three cases below encode:
+///   v3    always. That record carries a bond tick and the Portal latches it.
+///   v4    only with a milestone. `bondTick` is null on the first hooked
+///         Portal, whose launches have nothing to reach and can never latch.
+///   none  a launch with no pool at all, which has nothing to bond into.
+///
+/// Counting a launch that could never latch into a graduation denominator is
+/// how "2 of 54" gets printed for a pad where most launches were never eligible.
+export const canBond = (v: Venue) => v.kind === "v3" || (v.kind === "v4" && v.bondTick !== null);
+
+/// One launch as the graduation fold needs to see it: where it trades, plus
+/// whether its flag is latched.
+export type GraduationRow = VenueRow & {
+  /// The latched flag, from wherever this launch's line keeps it. See
+  /// `BoardEntry.graduated`, which `lib/board.ts` fills from the Portal on the
+  /// older line and from the HOOK on the hooked one.
+  graduated: boolean;
+};
+
+/// The bonding pair, as both surfaces that state it must state it.
+export type Graduation = {
+  /// Launches whose flag is latched, counted only among those that could
+  /// latch. Null when the lines could not be told apart.
+  graduated: number | null;
+  /// The denominator, and the ONLY one `graduated` may be stated against.
+  bondable: number | null;
+};
+
+/**
+ * Count the pad's graduations, once, for everything that prints them.
+ *
+ * 🔴 IT EXISTS BECAUSE TWO SURFACES ANSWERED THIS SEPARATELY AND DISAGREED ON
+ * ONE PAGE LOAD. The board's hero folded `entries.filter(e => e.graduated)`
+ * inline, counting every line; /stats folded `canBond(venue) && e.graduated`,
+ * counting one. When `lib/board.ts` started reading `bonded()` off each hook,
+ * the first figure moved and the second could not, and a visitor could read
+ * GRADUATED 3 and GRADUATED 2 without leaving the site. Neither number was
+ * defensible on its own: one counted launches that can never bond, the other
+ * refused to count a launch whose hook says it already has.
+ *
+ * So the fold lives here, beside {canBond}, and both callers hold the answer
+ * rather than deriving one. A third surface that wants this figure calls this.
+ *
+ * NULL, NEVER A SHORTER COUNT. `venuesFrom` fails whole rather than returning a
+ * partial map, and an unclassifiable launch takes BOTH figures to null with it.
+ * A count that silently dropped the rows it could not classify would be smaller
+ * than the truth and rendered with exactly the confidence of a correct one.
+ *
+ * PURE, so it costs nothing to call twice: it is a loop over rows the caller
+ * already holds, and calling `venuesFrom` again is the same loop once more.
+ * Paying that twice is what buys both surfaces the SAME answer by construction
+ * rather than by two call sites agreeing to stay in step.
+ */
+export function graduationFrom(rows: readonly GraduationRow[]): Graduation {
+  const venues = venuesFrom(rows);
+  if (venues.kind !== "resolved") return {graduated: null, bondable: null};
+
+  let graduated = 0;
+  let bondable = 0;
+  for (const r of rows) {
+    const v = venues.byToken.get(r.address.toLowerCase());
+    // Unreachable: `venuesFrom` resolved, so every row is in the map. Treated
+    // as "cannot bond" rather than asserted, because the alternative is a throw
+    // inside a figure that has a perfectly good way of saying it does not know.
+    if (v === undefined || !canBond(v)) continue;
+    bondable++;
+    if (r.graduated) graduated++;
+  }
+  return {graduated, bondable};
+}

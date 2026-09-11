@@ -110,7 +110,7 @@ import {parseAbi, type Address} from "viem";
 import {BLOCK_SECONDS, SWAP_TOPIC, decodeSwap} from "@/lib/candles";
 import {ARGUS_TOKEN, DEAD, formatCompactUsd} from "@/lib/arc";
 import {fullyDilutedUsdc6, pricedUsdc6, readBoard, type BoardEntry} from "@/lib/board";
-import {canBond, venuesFrom, type Venue} from "@/lib/padVenues";
+import {graduationFrom, venuesFrom, type Venue} from "@/lib/padVenues";
 import {rpcUrl} from "@/lib/rpc";
 import {publicClient, USDC} from "@/lib/swap";
 import {ARC_V4, V4_SWAP_TOPIC, decodeSwapLog, readSwapLegs} from "@/lib/v4";
@@ -160,26 +160,32 @@ export type DailyBucket = {
 export type PadStats = {
   /// Every launch on every Portal, hooked line included.
   tokensLaunched: number;
-  /// Launches carrying the Portal's latched bond flag. A COUNT, not a rate: at
-  /// one launch that has graduated this reads 1 of 1, and the page must not let
-  /// that be read as a 100% graduation rate.
+  /// Launches whose bond flag is latched. A COUNT, not a rate: at one launch
+  /// that has graduated this reads 1 of 1, and the page must not let that be
+  /// read as a 100% graduation rate.
   ///
-  /// 🔴 NOT A CROSS-LINE FIGURE, AND IT CANNOT BE MADE ONE. There is no bond
-  /// flag on the hooked line: that Portal's launch record has nine fields and
-  /// none of them is `bonded`, because the line has no curve to finish.
-  /// `lib/board.ts` reports `graduated: false` for those rows because it has to
-  /// report something, and that false is a placeholder for a question the chain
-  /// was never asked. So this counts only launches that CAN bond, and
-  /// `bondable` below is the only denominator it may be stated against - `1 of
-  /// 3` on a pad where one launch could never be anything else is exactly the
-  /// silently-wrong figure this file exists to refuse.
+  /// 🔴 IT IS A CROSS-LINE FIGURE, AND THIS COMMENT SAID IT COULD NEVER BE ONE.
+  /// The old text read "there is no bond flag on the hooked line ... and
+  /// `lib/board.ts` reports `graduated: false` for those rows". That was true of
+  /// the FIRST hooked Portal and of nothing since: #4, #5 and #6 record a
+  /// `tickBond` per launch, their hooks latch a `bonded` flag on the swap that
+  /// crosses it, and the board reads that flag off the hook. A hooked launch
+  /// that has bonded belongs in this number, and while it was excluded the
+  /// board's hero and this page printed different counts on one page load.
+  ///
+  /// What has NOT changed is the denominator rule. This counts only launches
+  /// that CAN latch, and `bondable` below is the only figure it may be stated
+  /// against: `3 of 54` on a pad where most launches never had a milestone is
+  /// exactly the silently-wrong graduation RATE this file exists to refuse.
   ///
   /// Null when the launches could not be sorted into their lines, which is the
   /// same refusal the window figures make: an uncounted line would shorten this
-  /// without saying so.
+  /// without saying so. Both halves go null together - see {graduationFrom},
+  /// which is also what the board's hero folds, so the two cannot drift.
   graduated: number | null;
-  /// Launches on a line that has a bond flag at all. The denominator for
-  /// `graduated`, and never `tokensLaunched`.
+  /// Launches that could ever latch a bond flag: the v3 line, plus every hooked
+  /// launch carrying a `tickBond`. The denominator for `graduated`, and never
+  /// `tokensLaunched`.
   bondable: number | null;
   /// Fully diluted, summed with `fullyDilutedUsdc6` so this total and the figure
   /// on each board card cannot disagree about what a market cap means. Note that
@@ -1042,7 +1048,6 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
   // had never traded, and a total short by one launch is a smaller number
   // wearing the confidence of a correct one.
   const byToken = venues.kind === "resolved" ? venues.byToken : null;
-  const classified = byToken === null ? null : rows.map((e) => byToken.get(e.address.toLowerCase()));
 
   // A v3 launch whose record names no pool has nothing to walk anywhere, which
   // is a fact about that launch rather than a failure to read it - it stays out
@@ -1085,21 +1090,17 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
   const daily =
     walked === null ? [] : foldDaily(walked.swaps, walked.head.tsSec || Math.floor(Date.now() / 1000));
 
-  // GRADUATION IS COUNTED AGAINST THE LINE, NOT THE PAD. Both halves come from
-  // the venue rather than from `tokensLaunched`, so the figure cannot move if
-  // `lib/board.ts` ever changes the `graduated: false` it reports for hooked
-  // rows - that false is a placeholder, not a chain fact. See `canBond`.
-  const bondableRows = classified === null ? null : classified.filter((v) => v && canBond(v));
+  // GRADUATION IS COUNTED AGAINST THE LINE, NOT THE PAD, and it is counted by
+  // the SAME function the board's hero calls. This used to be an inline filter
+  // here and a different inline filter in app/page.tsx, and the two printed
+  // GRADUATED 2 and GRADUATED 3 on one page load the day the board started
+  // reading `bonded()` off each hook. A shared fold is what makes that
+  // impossible rather than unlikely. See {graduationFrom}.
+  const graduation = graduationFrom(rows);
   return {
     tokensLaunched: rows.length,
-    graduated:
-      classified === null
-        ? null
-        : rows.filter((e, i) => {
-            const v = classified[i];
-            return v !== undefined && canBond(v) && e.graduated;
-          }).length,
-    bondable: bondableRows === null ? null : bondableRows.length,
+    graduated: graduation.graduated,
+    bondable: graduation.bondable,
     marketCapUsdc6: rows.reduce((a, e) => a + fullyDilutedUsdc6(e), 0n),
     // NULL RATHER THAN THE ZERO `readBalances` WOULD HAND BACK. With no venues
     // there are no pools to ask, so that read sums an empty list and returns a
@@ -1189,18 +1190,23 @@ export function padFigures(stats: PadStats): Figure[] {
       // A COUNT. The hint says so, because "1 of 1" is a graduation RATE of 100%
       // to anyone who reads it as a ratio, and this figure is not that claim.
       //
-      // 🔴 AND THE DENOMINATOR IS NOT `tokensLaunched`. The hooked line has no
-      // bond flag and no curve, so its launches can never enter the numerator;
-      // stating them in the denominator would print "1 of 3" for a pad where
-      // only two launches were ever eligible, which is a graduation RATE that is
-      // wrong in the direction that flatters nobody and misleads everybody. The
-      // hint names the smaller set, and says why it is smaller.
+      // 🔴 AND THE DENOMINATOR IS NOT `tokensLaunched`. A launch that recorded
+      // no bond milestone can never enter the numerator, so stating it in the
+      // denominator would print "3 of 54" for a pad where only a few launches
+      // were ever eligible, which is a graduation RATE that is wrong in the
+      // direction that flatters nobody and misleads everybody. The hint names
+      // the smaller set, and says why it is smaller.
+      //
+      // 🔴 THE HINT USED TO SAY "The hooked line has no curve and is in neither
+      // number", WHICH IS NOW FALSE. Hooked Portals #4, #5 and #6 record a
+      // milestone and their hooks latch the flag, so those launches are in both
+      // numbers. What is excluded is a launch with NO milestone, on either line.
       label: "Graduated",
       known: count(stats.graduated),
       hint:
         stats.bondable === null
-          ? "Launches carrying the Portal's bond flag. Which launches have a curve at all could not be read."
-          : `Of ${stats.bondable.toLocaleString("en-US")} with a curve to finish, carrying the Portal's bond flag. The hooked line has no curve and is in neither number.`,
+          ? "Launches whose bond flag is latched. Which launches have a milestone at all could not be read."
+          : `Of ${stats.bondable.toLocaleString("en-US")} with a milestone to reach. The flag is the Portal's on the older line and the hook's on the hooked one; a launch with no milestone is in neither number.`,
       empty: !stats.graduated,
     },
     {
