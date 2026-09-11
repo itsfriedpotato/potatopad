@@ -3821,7 +3821,7 @@ describe("Portal #6: the launch names its own quote", () => {
     assert.equal(route.ok, true, `${route.why}`);
     assert.equal(route.parkedDecimals, 18);
     assert.equal(route.parkedNative18, 7n * RAW, "7 WETH at eighteen decimals is 7e18, not 7e30");
-    assert.match(route.why, /7\.0{18} WETH \(should be 0\)/);
+    assert.match(route.why, /7\.0{18} WETH \(credited, not pushed, on Portal #6/);
 
     // A holder's payout, when no tracker scale was read: the launch's quote, not six.
     const owedRpc = fakeRpc(
@@ -4100,6 +4100,55 @@ describe("Portal #6: the launch names its own quote", () => {
     assert.match(unknown.why, /COULD NOT BE ESTABLISHED/);
   });
 
+  it("on Portal #6 an IN_KIND tracker creator strands, although its claim(address) simulates clean", async () => {
+    // The probe is right that the call succeeds: on #6 claim(address) is an
+    // ERC-20 transfer, which runs no code in the recipient. What it cannot show
+    // is that a tracker paying only the token can pass quote on. The route row
+    // and the claim row must say the same thing about this creator.
+    const inKindChain = () =>
+      fakeRpc(
+        chainOf([
+          contractFake("portal6-route-splitter", "ArgusV4HookedSplitter", SPLITTER6, {
+            answers: {
+              [SEL.creator]: {result: ret(aWord(TRACKER6))},
+              [SEL.claimableQuote6]: {result: ret(w(500n * 10n ** 6n))},
+              [SEL.claimFor]: claims(500n * 10n ** 6n),
+            },
+          }),
+          contractFake("portal6-route-tracker", "ArgusV4RewardTracker", TRACKER6, {
+            answers: {
+              [SEL.trackerMode]: {result: ret(w(2))},
+              [SEL.payoutAsset]: {result: ret(aWord(TOKEN6))},
+            },
+          }),
+        ])
+      );
+    const six = await inspectCreatorRoute(inKindChain(), launchIn(USDC6, 6, "USDC"));
+    assert.equal(six.claimable, true, "the probe itself is right: the call succeeds");
+    assert.equal(six.strands, true, "but it delivers quote to a tracker that cannot pay it out");
+    assert.equal(six.ok, false);
+    assert.equal(six.route, "tracker-in-kind");
+    assert.match(six.why, /ERC-20 transfer of USDC/);
+    assert.match(six.why, /will NOT crank collect\(\)/);
+    assert.match(six.why, /500\.0{6} USDC/);
+    const claimed = await planCreatorClaim(inKindChain(), launchIn(USDC6, 6, "USDC"), claimCtx(six));
+    assert.equal(claimed.act, false);
+    assert.match(claimed.why, /CANNOT PAY THIS OUT/);
+
+    // CONTROL, Portals #1 to #5: the same chain under a ten-word row keeps the
+    // verdict it had before Portal #6.
+    const five = await inspectCreatorRoute(inKindChain(), {
+      kind: "v4hooked",
+      launchWords: 10,
+      symbol: "FIVE",
+      token: TOKEN6,
+      locker: LOCKER6,
+      splitter: SPLITTER6,
+    });
+    assert.equal(five.route, "tracker-in-kind-claimable");
+    assert.equal(five.strands, false);
+  });
+
   it("re-checks a creator claim before sending it, and sends it to the splitter", async () => {
     const planned = {
       action: "creator-claim",
@@ -4133,6 +4182,15 @@ describe("Portal #6: the launch names its own quote", () => {
     assert.deepEqual(problems, []);
     assert.equal(a.rehearsed?.[0]?.to, SPLITTER6);
     assert.equal(a.rehearsed[0].calldata, planned.calldata);
+
+    // And the receipt. A claim emits Claimed for each leg it pays, not Paid, so
+    // a status-1 claim with no Claimed moved nothing and is a problem.
+    const paidReceipt = receiptOutcome(planned, {logs: [{topics: [TOPIC_.claimed]}]});
+    assert.equal(paidReceipt.problem, undefined);
+    assert.equal(paidReceipt.paid, 1);
+    const emptyReceipt = receiptOutcome(planned, {logs: []});
+    assert.equal(emptyReceipt.problem, true, "a claim receipt that paid nobody must not read as a success");
+    assert.match(emptyReceipt.why, /no Claimed/);
   });
 });
 

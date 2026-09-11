@@ -269,6 +269,17 @@ export function receiptOutcome(action, receipt) {
       why: payFailed > 0 ? `split, with ${paid} paid and ${payFailed} PARKED` : `split, ${paid} paid`,
     };
   }
+  if (action.action === "creator-claim") {
+    // A claim emits `Claimed(account, asset, amount)` for each leg it pays -
+    // not `Paid` - and reverts rather than parking (`NothingToClaim`,
+    // `TransferFailed`). So a status-1 claim with no `Claimed` moved nothing,
+    // which its own code says cannot happen: reported, not assumed.
+    const claimed = count(TOPIC.claimed);
+    if (claimed === 0) {
+      return {paid: 0, payFailed, why: "this claim emitted no Claimed event: nothing reached the creator", problem: true};
+    }
+    return {paid: claimed, payFailed, why: `claimed: ${claimed} leg(s) paid to the creator`};
+  }
   if (action.action !== "distribute") return {paid, payFailed, why: null};
   if (paid === 0 && payFailed === 0) {
     return {paid, payFailed, why: "this batch emitted neither Paid nor PayFailed: it paid NOBODY", problem: true};

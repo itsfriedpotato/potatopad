@@ -379,6 +379,13 @@ export async function inspectCreatorRoute(rpc, launch) {
   // whether the address can receive native is not checked here.
   const where = `${L.creatorSource} ${subject}`;
   const parkedField = L.parkedIsQuote6 ? "claimableQuote6" : "claimableNative18";
+  // 🔴 ON PORTAL #6 A CLAIM THAT SIMULATES CLEAN IS NOT A DELIVERY. There
+  // `claim(address)` is an ERC-20 transfer of the quote, which runs no code in
+  // the recipient, so it succeeds into ANY account - an IN_KIND tracker too,
+  // which then holds quote it has no path to pay out. And #6 never pushes the
+  // creator share: `_accrueQuote` credits every one of them.
+  const S6 = launch.launchWords === undefined ? null : shape(kind, launch.launchWords);
+  const credits = S6 !== null && S6.quoteAssetWord !== null;
   if (mode === 2) {
     // 🔴 ASK THE CHAIN BEFORE REFUSING. This branch used to state that nothing
     // could ever claim the parked share, as a fact about bytecode the keeper had
@@ -390,7 +397,7 @@ export async function inspectCreatorRoute(rpc, launch) {
     row.claimSelector = claimRoute.claimSelector;
     row.claimable = claimRoute.claimable;
 
-    if (claimRoute.claimable) {
+    if (claimRoute.claimable && !credits) {
       return {
         ...row,
         ok: true,
@@ -406,6 +413,22 @@ export async function inspectCreatorRoute(rpc, launch) {
           `from the zero address SUCCEEDS. The share is deliverable. The keeper will crank collect() ` +
           `and then call claim(${creator}) to deliver it. Parked now: ` +
           `${parked}.`,
+      };
+    }
+    if (claimRoute.claimable) {
+      return {
+        ...row,
+        ok: false,
+        route: "tracker-in-kind",
+        strands: true,
+        why:
+          `🔴 THE CREATOR ON THIS PORTAL #6 SPLITTER IS AN IN_KIND REWARD TRACKER (${creator}, mode=2, ` +
+          `pays ${row.creatorPayoutAsset}, ${where}). #6 credits every creator share to ${parkedField}, and ` +
+          `claim(address) simulates clean only because on #6 it is an ERC-20 transfer of ${q.symbol}, which ` +
+          `runs no code in the recipient: it would move the share into a tracker with no path to pay ` +
+          `${q.symbol} to anyone. The keeper will NOT claim it and will NOT crank collect() on this launch. ` +
+          `Already credited: ${parked}. Cranking is permissionless, so anybody can still do it by hand; each ` +
+          `crank delivers the treasury share and credits the creator share where it cannot be delivered.`,
       };
     }
 
@@ -432,7 +455,8 @@ export async function inspectCreatorRoute(rpc, launch) {
       why:
         `the creator on this ${L.creatorSource} is a QUOTE reward tracker (${creator}); the creator ` +
         `share of each harvest funds holder rewards, and becomes payable once syncDeposit() accounts it. ` +
-        `Already parked at ${where}: ${parked} (should be 0).`,
+        `Already parked at ${where}: ${parked} ` +
+        `(${credits ? "credited, not pushed, on Portal #6: it waits for claim(creator)" : "should be 0"}).`,
     };
   }
   // KEPT DELIBERATELY, AND IT IS UNREACHABLE ON A LIVE TRACKER.
