@@ -55,6 +55,28 @@ import {toNative18} from "./holders.mjs";
 import {quoteOf} from "./lines.mjs";
 
 /**
+ * The USDC price a non-gas-quote row was PLANNED at, or null.
+ *
+ * Null for the gas token, whose amounts are USDC already, and for any row whose
+ * price did not pass every test in `lib/price.mjs` - which the sender treats
+ * exactly as it treated every non-gas row before there was a price: refused.
+ * The recheck is pure and cannot re-read a pool, so it re-values the freshly
+ * simulated amount at the price the plan was made on, seconds earlier.
+ */
+function pricedAt(action, q) {
+  if (q.isGasToken) return null;
+  const p = action.quotePrice;
+  if (!p || p.ok !== true) return null;
+  let px;
+  try {
+    px = BigInt(p.usdcPerQuoteX18);
+  } catch {
+    return null;
+  }
+  return px > 0n ? px : null;
+}
+
+/**
  * Does the state still support the plan?
  *
  * PURE, and separated from the loop for exactly that reason - a race is hard to
@@ -107,19 +129,22 @@ export function recheckVerdict(action, recheck) {
     }
     const q = quoteOf(action);
     if (!q.ok) return {send: false, why: q.why, problem: `creator claim re-simulation could not be scaled: ${q.why}; not sent`};
-    if (!q.isGasToken) {
+    const px = pricedAt(action, q);
+    if (!q.isGasToken && px === null) {
       return {
         send: false,
         why: `this claim is denominated in ${q.symbol}, not the gas token, and there is no price to weigh it against gas`,
-        problem: `a creator claim in ${q.symbol} reached the sender, which planCreatorClaim never plans; not sent`,
+        problem: `a creator claim in ${q.symbol} reached the sender without a price, which planCreatorClaim never plans; not sent`,
       };
     }
     const quoteNative18 = toNative18(word(recheck.ret, 0), q.decimals);
+    const value = px === null ? quoteNative18 : (quoteNative18 * px) / 10n ** 18n;
+    const unit = px === null ? "wei of quote" : `wei of USDC (${quoteNative18} wei of ${q.symbol} at the plan's price)`;
     const cost = action.cost ?? 0n;
-    if (cost > 0n && quoteNative18 < BigInt(cost)) {
-      return {send: false, why: `what is parked for the creator shrank to ${quoteNative18} wei against a ${cost} wei claim cost`};
+    if (cost > 0n && value < BigInt(cost)) {
+      return {send: false, why: `what is parked for the creator shrank to ${value} ${unit} against a ${cost} wei claim cost`};
     }
-    return {send: true, why: `${quoteNative18} wei of quote still parked for the creator`};
+    return {send: true, why: `${value} ${unit} still parked for the creator`};
   }
 
   if (!recheck.ok) {
@@ -149,26 +174,30 @@ export function recheckVerdict(action, recheck) {
     // because this function is pure and cannot see the launch.
     const q = quoteOf(action);
     if (!q.ok) return {send: false, why: q.why, problem: `collect re-simulation could not be scaled: ${q.why}; not sent`};
-    // `planCollect` never plans one of these. This is the sender refusing to be
-    // the place where "worth its gas" gets decided across two assets.
-    if (!q.isGasToken) {
+    // `planCollect` never plans one of these WITHOUT a price. This is the sender
+    // refusing to be the place where "worth its gas" gets decided across two
+    // assets: a row that carries no price that passed is refused here too.
+    const px = pricedAt(action, q);
+    if (!q.isGasToken && px === null) {
       return {
         send: false,
         why: `this collect is denominated in ${q.symbol}, not the gas token, and there is no price to weigh it against gas`,
-        problem: `a collect in ${q.symbol} reached the sender, which planCollect never plans; not sent`,
+        problem: `a collect in ${q.symbol} reached the sender without a price, which planCollect never plans; not sent`,
       };
     }
     const quoteNative18 = toNative18(quoteRaw, q.decimals);
+    const value = px === null ? quoteNative18 : (quoteNative18 * px) / 10n ** 18n;
+    const unit = px === null ? "wei of quote" : `wei of USDC (${quoteNative18} wei of ${q.symbol} at the plan's price)`;
     const cost = action.cost ?? 0n;
-    if (cost > 0n && quoteNative18 < BigInt(cost)) {
+    if (cost > 0n && value < BigInt(cost)) {
       return {
         send: false,
         why:
           `another keeper harvested most of this position between the plan and the send: ` +
-          `${quoteNative18} wei left against a ${cost} wei gas cost`,
+          `${value} ${unit} left against a ${cost} wei gas cost`,
       };
     }
-    return {send: true, why: `${quoteNative18} wei of quote still there`};
+    return {send: true, why: `${value} ${unit} still there`};
   }
 
   if (action.action === "splitter-distribute") {

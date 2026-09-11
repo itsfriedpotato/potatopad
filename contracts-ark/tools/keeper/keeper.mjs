@@ -65,6 +65,7 @@ import {birthBlock, readOwed, scanHolderCandidates, toNative18, updateSkipLedger
 import {inspectCreatorRoute, planCollect, planCreatorClaim, planDistribute, planSplitterDistribute, planSync} from "./lib/plan.mjs";
 import {broadcast} from "./lib/broadcast.mjs";
 import {quoteOf} from "./lib/lines.mjs";
+import {PRICE_DEFAULTS, priceLaunchToken, priceOnRow, quotePriceFor, venueFor} from "./lib/price.mjs";
 import {armed} from "./lib/send.mjs";
 import {TOPIC} from "./lib/abi.mjs";
 
@@ -110,6 +111,15 @@ The Arc fee-distribution keeper.
                          combine with --send. Without this a keeper report
                          printed a head it was not taken at, and a published
                          figure could not be re-derived by an auditor.
+
+  A launch quoted in anything but Arc's gas token is decided in USDC only when
+  its quote has a solid price (tools/keeper/lib/price.mjs). The three numbers
+  that decide "solid" are policy, so each is a flag:
+  --quote-min-depth USDC the deepest USDC pool's in-range depth must be at
+                         least this many whole USDC (default ${PRICE_DEFAULTS.minDepthUsdc18 / 10n ** 18n})
+  --quote-max-spread BPS three reads 10 blocks apart, and every pool over the
+                         floor, must agree within this (default ${PRICE_DEFAULTS.maxSpreadBps})
+  --quote-max-age SEC    the price must have moved within this (default ${PRICE_DEFAULTS.maxAgeSeconds})
   --json                 one JSON document on stdout, nothing else
   --state FILE           where to keep the cache (default tools/keeper/state.json)
   -h, --help
@@ -132,9 +142,24 @@ function parseArgs(argv) {
     minPayoutMultiple: 2n,
     state: STATE_FILE,
     atBlock: null,
+    priceOpts: {},
+  };
+  // A pricing flag with a value that is not a whole number is bad usage, not a
+  // default: a floor or a tolerance that silently fell back is a policy nobody set.
+  const whole = (flag, v) => {
+    if (typeof v !== "string" || !/^\d+$/.test(v)) return {bad: `${flag} ${v ?? "(missing)"}`};
+    return {v};
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if (a === "--quote-min-depth" || a === "--quote-max-spread" || a === "--quote-max-age") {
+      const n = whole(a, argv[++i]);
+      if (n.bad) return {bad: n.bad};
+      if (a === "--quote-min-depth") o.priceOpts.minDepthUsdc18 = BigInt(n.v) * 10n ** 18n;
+      else if (a === "--quote-max-spread") o.priceOpts.maxSpreadBps = Number(n.v);
+      else o.priceOpts.maxAgeSeconds = Number(n.v);
+      continue;
+    }
     if (a === "--send") o.send = true;
     else if (a === "--rehearse") o.rehearse = true;
     else if (a === "--account") o.account = argv[++i];
@@ -344,6 +369,9 @@ async function main() {
     gasBudgetMultiple: opts.gasBudgetMultiple,
     minPayoutMultiple: opts.minPayoutMultiple,
   };
+  // Per run: one price per non-gas quote and one venue read per Portal.
+  const priceCache = new Map();
+  out.pricePolicy = {...PRICE_DEFAULTS, ...opts.priceOpts};
 
   for (const pad of disc.padLaunches) {
     if (!pad.ok) {
@@ -424,8 +452,37 @@ async function main() {
         problems.push(`${L.symbol ?? L.token} creator route COULD NOT BE MEASURED: ${e.message}`);
       }
 
+      // 🔴 A QUOTE THAT IS NOT THE GAS TOKEN IS PRICED HERE, BEFORE ANY VALUE
+      // QUESTION, AND ONCE PER QUOTE PER RUN. `lib/price.mjs` returns a price
+      // that passed every test or a refusal with its reason; both ride on the
+      // collect and claim rows, and a refusal keeps the old "crank it by hand".
+      // A THROW is the endpoint, not the chain: it is a problem (exit 1), and the
+      // row is still planned, as refused, with that reason on it.
+      let pricing = {quotePrice: null, tokenPrice: null};
+      const lq = quoteOf(L);
+      if (lq.ok && !lq.isGasToken) {
+        const who = L.symbol ?? L.token;
+        let at;
+        try {
+          at = rpc.pinned ? head : await rpc.headBlockNumber();
+          pricing.quotePrice = await quotePriceFor(rpc, L, {at, cache: priceCache, opts: opts.priceOpts});
+        } catch (e) {
+          problems.push(`${who}: the ${lq.symbol} price in USDC COULD NOT BE READ: ${e.message}`);
+          pricing.quotePrice = {ok: false, stage: "read", why: `the price could not be read (${e.message})`};
+        }
+        if (at !== undefined) {
+          try {
+            pricing.tokenPrice = await priceLaunchToken(rpc, L, {at, venue: await venueFor(rpc, L.pad, priceCache)});
+          } catch (e) {
+            problems.push(`${who}: the launch token's price in ${lq.symbol} COULD NOT BE READ: ${e.message}`);
+            pricing.tokenPrice = {ok: false, why: `could not be read (${e.message})`};
+          }
+        }
+        row.quotePrice = priceOnRow(pricing.quotePrice);
+      }
+
       try {
-        const c = await planCollect(rpc, L, {...ctx, creatorRoute: route});
+        const c = await planCollect(rpc, L, {...ctx, creatorRoute: route, ...pricing});
         if (!c.ok) problems.push(`${L.symbol ?? L.token} collect: ${c.why}`);
         out.actions.push(c);
       } catch (e) {
@@ -466,7 +523,7 @@ async function main() {
       // `claim(address)`, which pays the named account whoever sends it. The
       // plan is inert on every earlier Portal and gets no row there.
       try {
-        const cl = await planCreatorClaim(rpc, L, {...ctx, creatorRoute: route});
+        const cl = await planCreatorClaim(rpc, L, {...ctx, creatorRoute: route, ...pricing});
         if (!cl.ok) problems.push(`${L.symbol ?? L.token} creator claim: ${cl.why}`);
         if (L.quoteAsset !== undefined || !cl.ok) out.actions.push(cl);
       } catch (e) {
@@ -661,8 +718,12 @@ function printReport(o) {
   line("  actions:");
   for (const a of o.actions) {
     // A collect withheld because its quote has no price against gas is not an
-    // ordinary hold, and it is tagged so it cannot be read as one.
-    const refused = (a.action === "collect" || a.action === "creator-claim") && a.quoteIsGasToken === false;
+    // ordinary hold, and it is tagged so it cannot be read as one. A row whose
+    // quote WAS priced is decided like a USDC row and reads like one.
+    const refused =
+      (a.action === "collect" || a.action === "creator-claim") &&
+      a.quoteIsGasToken === false &&
+      !(a.quotePrice && a.quotePrice.ok);
     const tag = !a.ok ? "UNREADABLE" : a.act ? "CRANK     " : refused ? "REFUSED   " : "hold      ";
     // The unit every QUOTE figure on this row is printed in: `0x3600` at six on
     // every Portal before #6, which prints exactly what it always printed. Gas
@@ -705,11 +766,33 @@ function printReport(o) {
         `               claims ${usdc(a.quoteNative18, qdp)} ${qsym} + ${a.tokenAmount18} token units` +
           ` for the creator ${a.creator}`
       );
+    } else if (a.quoteNative18 !== undefined && a.quoteIsGasToken === false) {
+      // A non-gas-quote harvest. On the hooked line the token leg is forwarded
+      // to the splitter, not burned, so the USDC-line sentence does not apply.
+      line(`               harvest ${usdc(a.quoteNative18, qdp)} ${qsym} + ${a.tokenRaw18} token units`);
     } else if (a.quoteNative18 !== undefined) {
       line(
         `               harvest ${usdc(a.quoteNative18, qdp)} ${qsym}` +
           ` + ${a.tokenRaw18} token units, which collect() BURNS (unpriced here)`
       );
+    }
+    // THE PRICE AND THE TWO-HOP VALUE, on any row that carries them. The quote
+    // leg is what decides; the token leg is shown and is not in the trigger.
+    if (a.quotePrice && (a.action === "collect" || a.action === "creator-claim")) {
+      const p = a.quotePrice;
+      line(p.ok ? `               price  ${p.why}` : `               price  REFUSED (${p.stage ?? "?"}): ${p.why}`);
+      if (a.quoteValueUsdc18 !== undefined) {
+        line(`               value  quote leg ${usdc(a.quoteValueUsdc18)} USDC  <- the trigger`);
+      }
+      if (a.tokenValueUsdc18 !== undefined) {
+        line(
+          `               value  token leg ${usdc(a.tokenValueQuote18, qdp)} ${qsym} = ${usdc(a.tokenValueUsdc18)} USDC ` +
+            `(two hops: its own pool, then ${qsym}/USDC; not in the trigger)`
+        );
+        line(`               value  total ${usdc(a.totalValueUsdc18)} USDC`);
+      } else if (a.tokenUnpriced) {
+        line(`               value  token leg unpriced: ${a.tokenUnpriced}`);
+      }
     }
     if (a.gas) line(`               gas ${a.gas} = ${usdc(a.cost ?? 0n)} USDC`);
     if (a.accrualPerHourNative18) {

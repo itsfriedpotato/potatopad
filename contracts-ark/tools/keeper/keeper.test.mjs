@@ -43,6 +43,18 @@ import {
 } from "./lib/economics.mjs";
 import {readOwed, scanHolderCandidates, toNative18, updateSkipLedger} from "./lib/holders.mjs";
 import {NOTHING_DEPOSITED, NOTHING_TO_CLAIM, accrualPerHour, inspectCreatorRoute, planCollect, planCreatorClaim, planDistribute, planSplitterDistribute, planSync, quoteSide} from "./lib/plan.mjs";
+import {
+  ARC_V3_FACTORY,
+  PRICE_DEFAULTS,
+  counterDepth18,
+  pairPriceX18,
+  poolIdOf,
+  priceLaunchToken,
+  priceQuoteInUsdc,
+  quotePriceFor,
+  spreadBps,
+  valueX18,
+} from "./lib/price.mjs";
 import {broadcast, receiptOutcome, recheckVerdict} from "./lib/broadcast.mjs";
 import {armed, walletFlags} from "./lib/send.mjs";
 
@@ -4194,6 +4206,477 @@ describe("Portal #6: the launch names its own quote", () => {
   });
 });
 
+/**
+ * A QUOTE THAT IS NOT THE GAS TOKEN, PRICED IN USDC OR REFUSED.
+ *
+ * Every figure below the math tests is BABYARGUS on Portal #6, read off Arc
+ * mainnet at the block the dry run in this change was pinned to (PIN): its
+ * locker's simulated `collect()`, the ARGUS/USDC 1% v3 pool at PIN, PIN-10 and
+ * PIN-20, and BABYARGUS's own v4 pool. The venue doubles answer those reads and
+ * nothing else; a probe they were not told about is a named failure.
+ */
+describe("Portal #6: pricing a quote that is not the gas token", () => {
+  const ZEROA = "0x0000000000000000000000000000000000000000";
+  const USDC = FIXED_QUOTE.asset;
+  const ARGUS = "0xece5ca8bf9220718e5727754026757512212cb3c";
+  const ARGUS_POOL = "0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02";
+  const BABY = "0xe4894ec09505ab0fcf357005df4866f1d90ae489";
+  const BABY_LOCKER = "0xc5420ea1a0f0f5e0daf9bc60e9e8e67f952ea5d6";
+  const BABY_HOOK = "0x1b3399f62a01506143e7317adfe2250633aee044";
+  const BABY_SPLITTER = "0xda419d518f16fb2482212156f55277f9efa891b6";
+  const BABY_POOL_ID = "0x814b3c9f4dcdba75ff7eb014c45ca9f27a448113e14af3b326bd2c6be099d8c7";
+  const PORTAL6 = "0xa5628a11c412596e1f63b75a2c0284f843c549d6";
+  const STATE_VIEW = "0xf3334192d15450cdd385c8b70e03f9a6bd9e673b";
+  const POOL_MANAGER = "0x8366a39cc670b4001a1121b8f6a443a643e40951";
+  const CREATOR = "0x854758f27011ece0df1e50d22735ec93e4387dd3";
+
+  // --- the chain at PIN, read with `cast` against rpc.arc-scan.org ---------
+  // PIN is the block the priced dry run was pinned to. ARGUS stood still across
+  // the three reads there (tick 343,395 at all of PIN, PIN-10, PIN-20).
+  const PIN = 20_360_952n;
+  const PIN_TS = 1_789_156_207n;
+  const ARGUS_SQRT0 = 2_265_899_315_673_897_386_369_370_715_831_818_597n;
+  const ARGUS_SQRT = {[PIN]: ARGUS_SQRT0, [PIN - 10n]: ARGUS_SQRT0, [PIN - 20n]: ARGUS_SQRT0};
+  const ARGUS_TICK = 343_395n;
+  const ARGUS_LIQ = 2_025_066_820_696_946_694n;
+  const ARGUS_USDC6 = 68_477_789_564n; // the USDC the pool holds, 6dp: $68,477.79
+  const ARGUS_OBS_TS = 1_789_156_146n; // observations(0).blockTimestamp: 61 s before PIN
+  const BABY_SQRT = 6_517_678_632_308_427_524_228_720_151n; // BABYARGUS's own pool, tick -49,959
+  const BABY_COLLECT = [601_899_965_089_179_643_927_166n, 10_357_434_026_578_388_887_597n]; // (BABY, ARGUS)
+  const BABY_COLLECT_GAS = 336_194n;
+  const GAS_PRICE = 40_000_000_000n; // eth_gasPrice at the time, 40 gwei
+
+  // THE SPIKE, ALSO REAL. The first dry run was pinned at 20,360,454, which
+  // landed six seconds after a sell: the pool read tick 345,018 at that block
+  // and at -10, and 343,556 at -20. That is 15.7% inside ten seconds, and the
+  // keeper refused to price ARGUS there. Kept as the reads-disagree fixture.
+  const SPIKE = 20_360_454n;
+  const SPIKE_TS = 1_789_155_955n;
+  const SPIKE_SQRT = {
+    [SPIKE]: 2_457_415_943_993_933_960_377_186_082_335_784_680n,
+    [SPIKE - 10n]: 2_457_415_943_993_933_960_377_186_082_335_784_680n,
+    [SPIKE - 20n]: 2_284_255_348_343_321_593_175_512_974_148_001_385n,
+  };
+
+  const WHY_POOL =
+    "a Uniswap v3 pool is third-party code, and the in-tree IUniswapV3Pool is a minimal interface that omits " +
+    "observations(), which the price-age check reads";
+  const WHY_SV =
+    "Uniswap v4's StateView is third-party code, and the in-tree IV4StateView declares only getSlot0 and " +
+    "poolManager; the pricing also reads getLiquidity";
+
+  const BABYARGUS = {
+    kind: "v4hooked",
+    launchWords: 11,
+    pad: PORTAL6,
+    symbol: "BABYARGUS",
+    token: BABY,
+    locker: BABY_LOCKER,
+    splitter: BABY_SPLITTER,
+    hook: BABY_HOOK,
+    tokenIsToken0: true,
+    quoteAsset: ARGUS,
+    quoteDecimals: 18,
+    quoteSymbol: "ARGUS",
+  };
+  const ARGUS_Q = {asset: ARGUS, decimals: 18, symbol: "ARGUS"};
+
+  const int24w = (t) => w(BigInt(t) < 0n ? (1n << 256n) + BigInt(t) : BigInt(t));
+
+  /**
+   * A chain for the pricing reads, answered PER HEIGHT: `chainOf` ignores the
+   * block tag, and the reads-agree test is exactly a question about what the
+   * same pool says at three heights.
+   *
+   * @param v3     {fee: {pool, t0, t1, fee, sqrt: {height: sqrtP} | sqrtP, tick, liq, usdc6, obsTs, obsInit}}
+   * @param v4     {poolId: {sqrt: {height: sqrtP} | sqrtP, lpFee, liq}}
+   * @param logs   what `eth_getLogs` returns (the v4 Swap page)
+   */
+  function priceChain({v3 = {}, v4 = {}, logs = [], blockTs = PIN_TS, venue = true} = {}) {
+    const at = (sq, h) => (typeof sq === "object" ? sq[h] : sq);
+    const pools = Object.values(v3);
+    const fakes = (h) => [
+      contractFake("price-v3-factory", "IUniswapV3.sol:IUniswapV3Factory", ARC_V3_FACTORY, {
+        answers: {
+          [SEL.v3GetPool]: (data) => {
+            const fee = Number(BigInt("0x" + data.slice(10 + 128, 10 + 192)));
+            return {result: ret(aWord(v3[fee]?.pool ?? ZEROA))};
+          },
+        },
+      }),
+      ...pools.map((p) =>
+        unboundFake("price-v3-pool", p.pool, WHY_POOL, (data) => {
+          const sel = data.slice(0, 10);
+          if (sel === SEL.token0) return {result: ret(aWord(p.t0))};
+          if (sel === SEL.token1) return {result: ret(aWord(p.t1))};
+          if (sel === SEL.v3Fee) return {result: ret(w(p.fee))};
+          if (sel === SEL.v3Liquidity) return {result: ret(w(p.liq))};
+          if (sel === SEL.v3Slot0) {
+            const s = at(p.sqrt, h);
+            if (s === undefined) throw fidelityFailure(`slot0() on ${p.pool} at ${h}, a height this chain does not model`);
+            return {result: ret(w(s), int24w(p.tick), w(0), w(1), w(1), w(0), w(1))};
+          }
+          if (sel === SEL.v3Observations) return {result: ret(w(p.obsTs), w(0), w(0), w(p.obsInit === false ? 0 : 1))};
+          throw fidelityFailure(`the v3 pool double was sent ${sel}, which it does not model`);
+        })
+      ),
+      contractFake("price-usdc", "IERC20Metadata", USDC, {
+        answers: {
+          [SEL.balanceOf]: (data) => {
+            const who = "0x" + data.slice(10 + 24, 10 + 64);
+            const p = pools.find((x) => x.pool.toLowerCase() === who);
+            return {result: ret(w(p ? p.usdc6 : 0n))};
+          },
+        },
+      }),
+      unboundFake("price-stateview", STATE_VIEW, WHY_SV, (data) => {
+        const sel = data.slice(0, 10);
+        const id = "0x" + data.slice(10, 74);
+        // BABYARGUS's own hooked pool is always there: it is the launch's, not
+        // a candidate, and discovery never computes its id.
+        const p = v4[id] ?? (id === BABY_POOL_ID ? {sqrt: BABY_SQRT, tick: -49_959n, lpFee: 10000, liq: 73_544_140_007_415_200_990_388_602n} : undefined);
+        if (sel === SEL.svGetSlot0) {
+          if (!p) return {result: ret(w(0), w(0), w(0), w(0))};
+          const s = at(p.sqrt, h);
+          if (s === undefined) throw fidelityFailure(`getSlot0(${id}) at ${h}, a height this chain does not model`);
+          return {result: ret(w(s), int24w(p.tick ?? 0), w(0), w(p.lpFee))};
+        }
+        if (sel === SEL.svGetLiquidity) return {result: ret(w(p ? p.liq : 0n))};
+        throw fidelityFailure(`the StateView double was sent ${sel}, which it does not model`);
+      }),
+      contractFake("price-pad6", "ArgusV4Portal6", PORTAL6, {
+        answers: {
+          [SEL.stateView]: {result: ret(aWord(venue ? STATE_VIEW : ZEROA))},
+          [SEL.poolManager]: {result: ret(aWord(POOL_MANAGER))},
+          [SEL.poolIdFor]: {result: BABY_POOL_ID},
+        },
+      }),
+      contractFake("price-baby-locker", "ArgusV4HookedLocker", BABY_LOCKER, {
+        answers: {
+          [SEL.lockerPoolId]: {result: BABY_POOL_ID},
+          [SEL.quoteIsToken0]: {result: ret(w(0))},
+          [SEL.collect]: {result: ret(w(BABY_COLLECT[0]), w(BABY_COLLECT[1]))},
+        },
+      }),
+    ];
+    const rpc = fakeRpc((method, params) => {
+      if (method === "eth_getBlockByNumber") {
+        return {result: {number: params[0], timestamp: "0x" + BigInt(blockTs).toString(16), gasLimit: "0x1c9c380", gasUsed: "0x0", baseFeePerGas: "0x0"}};
+      }
+      if (method === "eth_getLogs") return {result: logs};
+      const tag = params?.[1];
+      const h = tag === undefined || tag === "latest" ? PIN : BigInt(tag);
+      return chainOf(fakes(h))(method, params);
+    });
+    rpc.estimateGas = async () => ({ok: true, gas: BABY_COLLECT_GAS});
+    return rpc;
+  }
+
+  /** ARGUS/USDC as it stood at PIN: USDC is token0, ARGUS token1, 1% tier. */
+  const ARGUS_V3 = {
+    10000: {
+      pool: ARGUS_POOL,
+      t0: USDC,
+      t1: ARGUS,
+      fee: 10000,
+      sqrt: ARGUS_SQRT,
+      tick: ARGUS_TICK,
+      liq: ARGUS_LIQ,
+      usdc6: ARGUS_USDC6,
+      obsTs: ARGUS_OBS_TS,
+    },
+  };
+  const VENUE = {stateView: STATE_VIEW, poolManager: POOL_MANAGER};
+  const ctx = {gasPriceWei: GAS_PRICE, gasBudgetMultiple: 100n, maxIdleSeconds: 6 * 3600, minPayoutMultiple: 2n};
+
+  // --- the arithmetic, checked against numbers nobody here chose -------------
+
+  it("derives BABYARGUS's pool id from its key, and prices ARGUS off the tick as well as off sqrtP", () => {
+    // Portal #6's poolIdFor and the locker's poolId() both return this, on chain.
+    assert.equal(poolIdOf({currency0: BABY, currency1: ARGUS, fee: 10000, tickSpacing: 200, hooks: BABY_HOOK}), BABY_POOL_ID);
+
+    // Independent route: price = 1.0001^tick raw ARGUS per raw USDC, so one
+    // whole ARGUS is 10^(18-6) / 1.0001^tick whole USDC. The integer formula
+    // must land within the one tick of rounding that slot0's tick carries.
+    const px = pairPriceX18({sqrtPriceX96: ARGUS_SQRT[PIN], baseIsToken0: false, baseDecimals: 18, counterDecimals: 6});
+    const byTick = 1e12 / 1.0001 ** Number(ARGUS_TICK);
+    const got = Number(px) / 1e18;
+    assert.ok(Math.abs(got - byTick) / byTick < 1.5e-4, `sqrtP says ${got}, the tick says ${byTick}`);
+
+    // THE SAME MARKET ON EITHER FACE OF THE GAS TOKEN. A native pool quotes
+    // 18dp USDC, so its raw price is 1e12 larger and its sqrtP 1e6 larger; read
+    // at six decimals it would be a trillion times wrong.
+    const native = pairPriceX18({sqrtPriceX96: ARGUS_SQRT[PIN] / 10n ** 6n, baseIsToken0: false, baseDecimals: 18, counterDecimals: 18});
+    assert.ok(Number(native) / Number(px) > 0.999999 && Number(native) / Number(px) < 1.000001, "0x3600 at 6dp and native at 18dp must agree");
+    const wrongScale = pairPriceX18({sqrtPriceX96: ARGUS_SQRT[PIN] / 10n ** 6n, baseIsToken0: false, baseDecimals: 18, counterDecimals: 6});
+    assert.ok(wrongScale > px * 10n ** 11n, "a native pool read at six decimals is off by 1e12");
+
+    // Depth: the USDC side of the in-range liquidity, against what the pool holds.
+    const depth = counterDepth18({liquidity: ARGUS_LIQ, sqrtPriceX96: ARGUS_SQRT[PIN], counterIsToken0: true, counterDecimals: 6});
+    assert.ok(depth > 10_000n * 10n ** 18n, `ARGUS/USDC is ${depth / 10n ** 18n} USDC deep, over the floor`);
+    assert.equal(spreadBps([100n, 105n]), 500);
+    assert.equal(spreadBps([0n, 1n]), null, "a zero price is no price, not an infinite spread");
+    assert.equal(valueX18(2n * 10n ** 18n, 3n * 10n ** 15n), 6n * 10n ** 15n);
+  });
+
+  // --- the quote's price: priced, and each way it is refused -----------------
+
+  it("prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads", async () => {
+    const rpc = priceChain({v3: ARGUS_V3});
+    const p = await priceQuoteInUsdc(rpc, ARGUS_Q, {at: PIN, venue: VENUE});
+    assert.equal(p.ok, true, `ARGUS must price: ${p.why}`);
+    assert.equal(p.venue, "v3");
+    assert.equal(p.pool, ARGUS_POOL);
+    assert.equal(p.fee, 10000);
+    assert.equal(p.candidates, 1, "ARGUS has one USDC pool: no other v3 tier, no hookless v4 pool");
+    assert.deepEqual(p.samples.map((s) => s.block), [PIN, PIN - 10n, PIN - 20n]);
+    const lows = p.samples.map((s) => s.priceX18);
+    assert.equal(p.usdcPerQuoteX18, lows.reduce((a, b) => (b < a ? b : a)), "valued at the LOWEST read");
+    assert.ok(p.spreadBps <= PRICE_DEFAULTS.maxSpreadBps);
+    assert.equal(p.ageSeconds, Number(PIN_TS - ARGUS_OBS_TS));
+    assert.ok(p.depthUsdc18 <= ARGUS_USDC6 * 10n ** 12n, "v3 depth never exceeds the USDC the pool holds");
+    // Every read is its own request: no batch, which Infura refuses.
+    assert.ok(rpc.sent.every((s) => typeof s.method === "string"));
+    // And the eight hookless v4 keys were all asked, on both faces of USDC.
+    const svAsks = rpc.sent.filter((s) => s.method === "eth_call" && s.params[0].to === STATE_VIEW && s.params[0].data.startsWith(SEL.svGetSlot0));
+    assert.equal(svAsks.length, 8);
+  });
+
+  it("refuses a quote with no USDC pool at all", async () => {
+    const p = await priceQuoteInUsdc(priceChain({}), ARGUS_Q, {at: PIN, venue: VENUE});
+    assert.equal(p.ok, false);
+    assert.equal(p.stage, "discover");
+    assert.match(p.why, /no canonical USDC pool/);
+    // And a Portal that names no StateView refuses too: "deepest" cannot be
+    // claimed about a search that skipped a venue.
+    const blind = await priceQuoteInUsdc(priceChain({v3: ARGUS_V3}), ARGUS_Q, {at: PIN, venue: {stateView: null, poolManager: null}});
+    assert.equal(blind.ok, false);
+    assert.match(blind.why, /no v4 StateView/);
+  });
+
+  it("refuses a stale price, and one whose three reads disagree", async () => {
+    // Stale: the pool's price last moved a day and a second before PIN.
+    const oldObs = {10000: {...ARGUS_V3[10000], obsTs: PIN_TS - 86_401n}};
+    const stale = await priceQuoteInUsdc(priceChain({v3: oldObs}), ARGUS_Q, {at: PIN, venue: VENUE});
+    assert.equal(stale.ok, false);
+    assert.equal(stale.stage, "stale");
+    assert.match(stale.why, /stale/);
+    const uninit = await priceQuoteInUsdc(priceChain({v3: {10000: {...ARGUS_V3[10000], obsInit: false}}}), ARGUS_Q, {at: PIN, venue: VENUE});
+    assert.equal(uninit.ok, false);
+    assert.equal(uninit.stage, "stale");
+
+    // Disagree: ten blocks earlier the pool stood 11% higher, the shape of a
+    // price pushed for a moment. sqrtP * 1.054 is price * 1.111.
+    const pushed = {...ARGUS_SQRT, [PIN - 10n]: (ARGUS_SQRT[PIN] * 1054n) / 1000n};
+    const moved = await priceQuoteInUsdc(priceChain({v3: {10000: {...ARGUS_V3[10000], sqrt: pushed}}}), ARGUS_Q, {at: PIN, venue: VENUE});
+    assert.equal(moved.ok, false);
+    assert.equal(moved.stage, "samples");
+    assert.match(moved.why, /reads disagree/);
+
+    // CONTROL: a 2% move inside the window is inside the 500 bps tolerance.
+    const drift = {...ARGUS_SQRT, [PIN - 10n]: (ARGUS_SQRT[PIN] * 1010n) / 1000n};
+    const ok = await priceQuoteInUsdc(priceChain({v3: {10000: {...ARGUS_V3[10000], sqrt: drift}}}), ARGUS_Q, {at: PIN, venue: VENUE});
+    assert.equal(ok.ok, true, ok.why);
+
+    // THE REAL ONE. ARGUS at 20,360,454, six seconds after a sell moved it
+    // 15.7%: two reads say one price and the third another, and it is refused.
+    const spike = await priceQuoteInUsdc(
+      priceChain({
+        v3: {10000: {...ARGUS_V3[10000], sqrt: SPIKE_SQRT, tick: 345_018n, usdc6: 62_902_696_940n, obsTs: 1_789_155_949n}},
+        blockTs: SPIKE_TS,
+      }),
+      ARGUS_Q,
+      {at: SPIKE, venue: VENUE}
+    );
+    assert.equal(spike.ok, false);
+    assert.equal(spike.stage, "samples");
+    assert.ok(spike.spreadBps > 1500, `the recorded spike is ${spike.spreadBps} bps`);
+  });
+
+  it("refuses a pool under the depth floor, a factory that disagrees with its pool, and two markets that disagree", async () => {
+    // Thin: the same pool with a hundredth of its liquidity.
+    const thin = await priceQuoteInUsdc(priceChain({v3: {10000: {...ARGUS_V3[10000], liq: ARGUS_LIQ / 100n}}}), ARGUS_Q, {at: PIN, venue: VENUE});
+    assert.equal(thin.ok, false);
+    assert.equal(thin.stage, "floor");
+    assert.match(thin.why, /under the 10000\.00 USDC floor/);
+    // A narrow position: vast virtual depth, little USDC behind it.
+    const narrow = await priceQuoteInUsdc(priceChain({v3: {10000: {...ARGUS_V3[10000], liq: ARGUS_LIQ * 100n, usdc6: 5_000n * 10n ** 6n}}}), ARGUS_Q, {at: PIN, venue: VENUE});
+    assert.equal(narrow.ok, false, "depth is the SMALLER of the virtual reserve and what the pool holds");
+    assert.equal(narrow.stage, "floor");
+
+    // The factory names a pool that says it is some other pair.
+    const liar = await priceQuoteInUsdc(priceChain({v3: {10000: {...ARGUS_V3[10000], t1: BABY}}}), ARGUS_Q, {at: PIN, venue: VENUE});
+    assert.equal(liar.ok, false);
+    assert.equal(liar.stage, "discover");
+    assert.match(liar.why, /factory and its pool disagree/);
+
+    // A deep hookless v4 pool against NATIVE USDC at another price. Native is
+    // currency0 and 18dp; its sqrtP is 1e6 the 0x3600 pool's at the same price.
+    const nativeId = poolIdOf({currency0: ZEROA, currency1: ARGUS, fee: 3000, tickSpacing: 60, hooks: ZEROA});
+    const same = ARGUS_SQRT[PIN] / 10n ** 6n;
+    const twoMarkets = (sqrtNative) =>
+      priceChain({v3: ARGUS_V3, v4: {[nativeId]: {sqrt: sqrtNative, lpFee: 3000, liq: ARGUS_LIQ * 10n ** 6n}}});
+    const split = await priceQuoteInUsdc(twoMarkets((same * 90n) / 100n), ARGUS_Q, {at: PIN, venue: VENUE});
+    assert.equal(split.ok, false);
+    assert.equal(split.stage, "venues");
+    assert.match(split.why, /disagree/);
+    // CONTROL: the same second market at the same price agrees - and, being
+    // deeper, is the one priced, which then needs a v4 Swap in the last page.
+    const agree = await priceQuoteInUsdc(twoMarkets(same), ARGUS_Q, {at: PIN, venue: VENUE});
+    assert.equal(agree.ok, false, "the deeper market is v4, and with no Swap log it is stale");
+    assert.equal(agree.stage, "stale");
+    assert.match(agree.why, /no Swap in the 10000 blocks/);
+    const traded = await priceQuoteInUsdc(
+      priceChain({
+        v3: ARGUS_V3,
+        v4: {[nativeId]: {sqrt: same, lpFee: 3000, liq: ARGUS_LIQ * 10n ** 6n}},
+        logs: [{blockNumber: "0x" + (PIN - 100n).toString(16), topics: [TOPIC_.v4Swap, nativeId]}],
+      }),
+      ARGUS_Q,
+      {at: PIN, venue: VENUE}
+    );
+    assert.equal(traded.ok, true, traded.why);
+    assert.equal(traded.venue, "v4");
+    assert.equal(traded.usdcLeg, "native USDC");
+    assert.equal(traded.candidates, 2);
+  });
+
+  // --- BABYARGUS, planned end to end on its real shape -----------------------
+
+  const pricedCtx = async (extra = {}) => {
+    const rpc = priceChain({v3: ARGUS_V3});
+    const cache = new Map();
+    const quotePrice = await quotePriceFor(rpc, BABYARGUS, {at: PIN, cache});
+    const tokenPrice = await priceLaunchToken(rpc, BABYARGUS, {at: PIN, venue: VENUE});
+    return {rpc, ctx: {...ctx, quotePrice, tokenPrice, ...extra}};
+  };
+
+  it("collects BABYARGUS when its ARGUS harvest is worth its gas in USDC, and values the BABY leg by two hops", async () => {
+    const {rpc, ctx: c} = await pricedCtx();
+    assert.equal(c.quotePrice.ok, true, c.quotePrice.why);
+    assert.equal(c.tokenPrice.ok, true, c.tokenPrice.why);
+    assert.equal(c.tokenPrice.poolId, BABY_POOL_ID, "the Portal's poolIdFor and the locker's poolId() agree");
+
+    const r = await planCollect(rpc, BABYARGUS, c);
+    assert.equal(r.ok, true, r.why);
+    assert.equal(r.quoteIsToken0, false, "ARGUS is currency1 of BABYARGUS's pool");
+    assert.equal(r.quoteNative18, BABY_COLLECT[1], "the ARGUS leg, at ARGUS's own 18 decimals");
+    assert.equal(r.tokenRaw18, BABY_COLLECT[0]);
+    const usd = valueX18(BABY_COLLECT[1], c.quotePrice.usdcPerQuoteX18);
+    assert.equal(r.quoteValueUsdc18, usd);
+    assert.equal(r.cost, BABY_COLLECT_GAS * GAS_PRICE);
+    assert.equal(r.act, true, `a ${usd} wei harvest against ${r.cost} wei of gas must crank: ${r.why}`);
+    assert.equal(r.calldata, SEL.collect);
+    assert.match(r.why, /in USDC/);
+    assert.match(r.why, /token leg, two hops: .* BABYARGUS x .* ARGUS \(its own pool\) = .* ARGUS x .* USDC = .* USDC, not in the trigger/);
+
+    // The token leg: BABY -> ARGUS in its own pool, then ARGUS -> USDC.
+    const argusPerBaby = pairPriceX18({sqrtPriceX96: BABY_SQRT, baseIsToken0: true, baseDecimals: 18, counterDecimals: 18});
+    assert.equal(r.tokenPriceQuoteX18, argusPerBaby);
+    assert.equal(r.tokenValueQuote18, valueX18(BABY_COLLECT[0], argusPerBaby));
+    assert.equal(r.tokenValueUsdc18, valueX18(r.tokenValueQuote18, c.quotePrice.usdcPerQuoteX18));
+    assert.equal(r.totalValueUsdc18, r.quoteValueUsdc18 + r.tokenValueUsdc18);
+    // The quote leg alone decides: the same harvest with no token leg decides the same.
+    assert.equal(r.quotePrice.ok, true);
+    assert.equal(r.quotePrice.usdcPerQuoteX18, c.quotePrice.usdcPerQuoteX18, "the price rides on the row for the sender");
+    assert.ok(r.maxIdle, "the --max-idle band is computed in USDC, as on a USDC launch");
+
+    // THE SENDER re-values the re-simulated leg at the plan's price, and still
+    // refuses the same row with its price taken off.
+    const still = recheckVerdict(r, {ok: true, ret: ret(w(BABY_COLLECT[0]), w(BABY_COLLECT[1]))});
+    assert.equal(still.send, true, still.why);
+    assert.match(still.why, /wei of USDC/);
+    const dust = recheckVerdict(r, {ok: true, ret: ret(w(0), w(1n))});
+    assert.equal(dust.send, false, "a harvest another keeper took down to dust is not sent");
+    const unpriced = {...r, quotePrice: undefined};
+    const refused = recheckVerdict(unpriced, {ok: true, ret: ret(w(BABY_COLLECT[0]), w(BABY_COLLECT[1]))});
+    assert.equal(refused.send, false);
+    assert.match(refused.problem, /never plans/);
+    const failedPrice = {...r, quotePrice: {ok: false, why: "stale"}};
+    assert.equal(recheckVerdict(failedPrice, {ok: true, ret: ret(w(1), w(BABY_COLLECT[1]))}).send, false);
+  });
+
+  it("keeps today's refusal for BABYARGUS whenever its price is refused or was never read", async () => {
+    const {rpc} = await pricedCtx();
+    const staleRpc = priceChain({v3: {10000: {...ARGUS_V3[10000], obsTs: PIN_TS - 90_000n}}});
+    const stale = await quotePriceFor(staleRpc, BABYARGUS, {at: PIN, cache: new Map()});
+    assert.equal(stale.ok, false);
+    for (const quotePrice of [stale, undefined]) {
+      const r = await planCollect(rpc, BABYARGUS, {...ctx, quotePrice});
+      assert.equal(r.ok, true, "a withheld decision is not an unreadable row");
+      assert.equal(r.act, false, "no solid price, no auto-collect");
+      assert.equal(r.calldata, undefined);
+      assert.equal(r.maxIdle, undefined);
+      assert.match(r.why, /not Arc's gas token/);
+      assert.match(r.why, /will NOT auto-collect/);
+      assert.match(r.why, /crank it by hand/);
+      if (quotePrice) assert.match(r.why, /no price between them could be established: .*stale/);
+    }
+  });
+
+  it("says a token-only harvest is a harvest, in USDC, and does not trigger on it", async () => {
+    const {ctx: c} = await pricedCtx();
+    const rpc = priceChain({v3: ARGUS_V3});
+    // The same locker, answering a harvest whose ARGUS leg is empty.
+    rpc.send = ((orig) => async (method, params) => {
+      if (method === "eth_call" && params[0].to === BABY_LOCKER && params[0].data === SEL.collect) {
+        rpc.calls++;
+        return ret(w(BABY_COLLECT[0]), w(0));
+      }
+      return orig(method, params);
+    })(rpc.send);
+    const r = await planCollect(rpc, BABYARGUS, c);
+    assert.equal(r.ok, true);
+    assert.equal(r.act, false);
+    assert.match(r.why, /no QUOTE accrued, but \d+ token units have, worth [\d.]+ USDC by two hops/);
+    assert.ok(r.tokenValueUsdc18 > 0n);
+  });
+
+  it("weighs BABYARGUS's creator claim in USDC, and refuses it without a price", async () => {
+    // What §8.2's simulation credited the creator under a 4000-bps split.
+    const credited = 5_723_580_000_000_000_000_000n;
+    const claimRpc = (step) => {
+      const r = fakeRpc(chainOf([contractFake("price-claim-splitter", "ArgusV4HookedSplitter", BABY_SPLITTER, {answers: {[SEL.claimFor]: () => step}})]));
+      r.estimateGas = async () => ({ok: true, gas: 60_000n});
+      return r;
+    };
+    const {ctx: c} = await pricedCtx();
+    const route = {ok: true, route: "eoa", creator: CREATOR};
+    const paid = await planCreatorClaim(claimRpc({result: ret(w(credited), w(0))}), BABYARGUS, {...c, creatorRoute: route});
+    assert.equal(paid.ok, true, paid.why);
+    assert.equal(paid.act, true, `5,723 ARGUS parked must clear 2x a claim's gas: ${paid.why}`);
+    assert.equal(paid.calldata, SEL.claimFor + aWord(CREATOR), "claim(address) still pays the creator, permissionlessly");
+    assert.equal(paid.quoteValueUsdc18, valueX18(credited, c.quotePrice.usdcPerQuoteX18));
+    assert.match(paid.why, /USDC\) is parked for the creator/);
+    assert.equal(recheckVerdict(paid, {ok: true, ret: ret(w(credited), w(0))}).send, true);
+
+    // A share worth less than twice the claim's gas, IN USDC, is held - even
+    // though as a raw count of ARGUS it is far over the old one-for-one bar.
+    const px = c.quotePrice.usdcPerQuoteX18;
+    const underBar = ((2n * 60_000n * GAS_PRICE - 1n) * 10n ** 18n) / px;
+    const held = await planCreatorClaim(claimRpc({result: ret(w(underBar), w(0))}), BABYARGUS, {...c, creatorRoute: route});
+    assert.equal(held.act, false, `${held.why}`);
+    assert.match(held.why, /under 2x/);
+    assert.ok(underBar > 2n * 60_000n * GAS_PRICE, "at parity this share would have cleared the bar");
+
+    const unpriced = await planCreatorClaim(claimRpc({result: ret(w(credited), w(0))}), BABYARGUS, {...ctx, creatorRoute: route});
+    assert.equal(unpriced.act, false);
+    assert.match(unpriced.why, /will NOT auto-claim/);
+    assert.equal(recheckVerdict({...paid, quotePrice: undefined}, {ok: true, ret: ret(w(credited), w(0))}).send, false);
+  });
+
+  it("takes the pricing policy from flags, and refuses a flag that is not a whole number", async () => {
+    const {parseArgs} = await import("./keeper.mjs");
+    const o = parseArgs(["--quote-min-depth", "25000", "--quote-max-spread", "300", "--quote-max-age", "3600"]);
+    assert.equal(o.priceOpts.minDepthUsdc18, 25_000n * 10n ** 18n);
+    assert.equal(o.priceOpts.maxSpreadBps, 300);
+    assert.equal(o.priceOpts.maxAgeSeconds, 3600);
+    assert.deepEqual(parseArgs([]).priceOpts, {}, "no flag, the defaults in lib/price.mjs");
+    assert.ok(parseArgs(["--quote-max-spread", "5%"]).bad);
+    assert.ok(parseArgs(["--quote-min-depth"]).bad);
+  });
+});
+
 describe("the rehearsal", () => {
   const LOCKER = "0x52aecd78ce71a40f8ddee8db02b63ae9f6ef62f3";
   const SPLITTER = "0x96192b3f93333d82cecf174b4ea2766fd7f670e3";
@@ -4322,6 +4805,14 @@ describe("the RPC fake roster", () => {
       "portal6-splitter",
       "portal6-splitter-stage",
       "portal6-token",
+      // Pricing a non-gas quote: BABYARGUS's locker and splitter, Portal #6
+      // itself (its artifact is in this tree now), USDC's balanceOf, and the
+      // v3 factory, each bound to the in-tree ABI that declares what it answers.
+      "price-baby-locker",
+      "price-claim-splitter",
+      "price-pad6",
+      "price-usdc",
+      "price-v3-factory",
       "quoteside-v3-locker",
       "quoteside-v3-pool",
       "quoteside-v4-locker",
@@ -4385,6 +4876,10 @@ describe("the RPC fake roster", () => {
       // ABI about an eleven-word pad. When #6 lands here, both become bound.
       "portal6-launches",
       "portal6-pad",
+      // Uniswap's own contracts, whose in-tree interfaces are minimal: the v3
+      // pool without observations() and the v4 StateView without getLiquidity().
+      "price-stateview",
+      "price-v3-pool",
       "route-eoa",
       "route-half",
       "route-plain",
