@@ -9,18 +9,20 @@ export const metadata: Metadata = {
 /// Static content, so the whole page stays a server component. The only
 /// client-side behaviour is the browser's own anchor scrolling.
 ///
-/// 🔴 THIS PAGE DESCRIBES PORTAL #5, 0x07a688a001f416cC433c68Ff56Aa26bC5131Cc6E,
-/// current from block 20,081,606, which is where every new launch goes. It is
-/// the first Portal with an admin, and "What can change" was read off its
-/// contract rather than a design doc: five `onlyAdmin` functions
-/// (queuePointer, queueHookCode, cancelPointer, executePointer,
-/// raiseTimelockDelay) and nothing else; `treasury`, `treasuryBps`,
-/// `devBuyMaxBps` and `admin` all `immutable` with no setters; the three
-/// pointers (`hookStore`, `splitterImpl`, `lockerImpl`) read only inside
-/// `launch()`, so a launched token holds deployed addresses that a later
-/// change cannot follow.
+/// 🔴 THIS PAGE DESCRIBES PORTAL #6, 0xA5628A11c412596E1f63b75a2C0284F843C549d6,
+/// current from block 20,240,260, which is where every new launch goes. "What
+/// can change" was read off its contract rather than a design doc: nine
+/// `onlyAdmin` functions and nothing else. Seven govern the three pointers and
+/// the timelock (queuePointer, queueHookCode, cancelPointer, executePointer,
+/// queueTimelockDelay, executeTimelockDelay, cancelTimelockDelay); two are new
+/// and INSTANT (approveQuote, revokeQuote), and revokeQuote refuses USDC.
+/// `treasury`, `treasuryBps`, `devBuyMaxBps`, `tokenImpl` and `admin` are all
+/// `immutable` with no setters. The pointers (`hookStore`, `splitterImpl`,
+/// `lockerImpl`) and the quote are read only inside `launch()`, so a launched
+/// token holds deployed addresses and a quote that a later change cannot
+/// follow.
 ///
-/// Four older Portals are still live. The two legacy v3 ones are DIFFERENT
+/// Five older Portals are still live. The two legacy v3 ones are DIFFERENT
 /// PRODUCTS, not older builds: a transfer tax inside the token, and a creator
 /// who can lower it. A reader arriving from one of those tokens would otherwise
 /// read this page as a description of what they hold, so {Older} is the aside
@@ -269,7 +271,7 @@ export default function DocsPage() {
             <Facts
               rows={[
                 ["Chain", "Arc mainnet, chain id 5042"],
-                ["Quote token", "USDC only. It is also the gas token."],
+                ["Quote token", "Set per launch from an approved list. Only USDC so far, which is also the gas token."],
                 ["Venue", "Uniswap v4. Fee tier 1% (10000), tick spacing 200."],
                 ["Pool opens", "In the launch transaction. Any router can trade it from block one."],
                 [
@@ -278,7 +280,7 @@ export default function DocsPage() {
                 ],
                 ["Supply", "1,000,000,000 per launch, 18 decimals"],
                 ["Opening market cap", "$2,500 (FDV)"],
-                ["Dev buy", "Optional, inside the launch transaction, up to 4x the opening price"],
+                ["Dev buy", "Optional, inside the launch transaction, up to 4x the opening price. Pulled from an approval."],
                 ["Bond (graduation)", "$45,000 market cap, about $10,100 of net buying"],
                 ["Migration", "None. Same pool before and after bonding."],
                 ["Launch fee", "None. Gas only."],
@@ -289,7 +291,10 @@ export default function DocsPage() {
                   "LP",
                   "Locked forever. No owner, no withdraw, no rescue. Its fees are harvested permissionlessly and split like the tax.",
                 ],
-                ["Admin", "Token: none. Portal: 2-of-3 Safe, future launches only, 4 hour timelock."],
+                [
+                  "Admin",
+                  "Token: none. Portal: 2-of-3 Safe, future launches only. Contract changes wait 4 hours; quote approvals are instant.",
+                ],
                 ["Token page", <Code>{"https://arguspad.io/token/<address>"}</Code>],
                 [
                   "ABIs and addresses",
@@ -309,7 +314,10 @@ export default function DocsPage() {
           <Section id="lifecycle">
             <Steps
               items={[
-                ["Create", "Name, ticker, image, taxes and split. One transaction, gas only."],
+                [
+                  "Create",
+                  "Name, ticker, image, taxes and split. Gas only. A dev buy adds an approval, one confirmation where the wallet can batch.",
+                ],
                 ["Trade on Uniswap v4", "The pool opens in that same transaction. Any router can trade it."],
                 ["Bond", "At $45,000 market cap the hook flags the token bonded, inside that swap."],
                 ["Keep trading", "Same pool, same rates. Nothing migrates. The LP stays locked."],
@@ -333,7 +341,9 @@ export default function DocsPage() {
               items={[
                 "Optional first buy inside the launch transaction. No block exists with the pool and without it, so it cannot be front-run.",
                 "Bounded by price, not supply: at most 4x the opening price, so a $10,000 market cap. There is no supply cap.",
-                "An oversized send fills to the limit and the rest is refunded. The launch does not revert.",
+                "Paid in the launch's quote token. The Portal pulls it from an approval, so approve first; the launch itself carries no value.",
+                "One confirmation where the wallet supports batched calls (EIP-5792), two where it does not. The launch is one transaction either way.",
+                "An oversized amount fills to the limit and the rest is refunded. The launch does not revert.",
                 "Exempt from the opening tax.",
               ]}
             />
@@ -473,16 +483,24 @@ export default function DocsPage() {
             <Facts
               rows={[
                 ["Source", "The tax and the LP fees, landing in the launch's split contract inside every trade"],
-                ["Paid by", <><Code>distribute()</Code>, permissionless</>],
+                ["Collected by", <><Code>distribute()</Code>, permissionless</>],
                 [
                   "Schedule",
                   "The Argus keeper calls it when the pending amount is worth the gas: a threshold, not a clock. Anyone else may call it too.",
                 ],
                 ["Holders", "USDC pushed pro rata to balance when a distribution lands. No staking, no opt-in, no claim."],
+                [
+                  "Creator funds",
+                  <>
+                    Credited in the split contract, then delivered by <Code>claim(creator)</Code>. Anyone can
+                    call it and it always pays the creator. The Argus keeper sends it; creators can also claim
+                    from the token page.
+                  </>,
+                ],
                 ["Retroactive", "No. Only distributions that land while you hold."],
                 ["Failed push", "Parked. Only its owner can withdraw it."],
                 ["Excluded", "The pool, the split contract, the burn address, balances under the launch's dust minimum"],
-                ["Creators", "A dividend share needs a rewards registry configured first. The site sends that transaction."],
+                ["Dividend setup", "A dividend share needs a rewards registry configured first. The site sends that transaction."],
               ]}
             />
             {/* THE A-2 AND F-2 DISCLOSURES, kept to two sentences on purpose.
@@ -514,7 +532,14 @@ export default function DocsPage() {
                 <Sub>Admin can change</Sub>
                 <p className="mt-1 text-[13px] text-muted">Future launches only</p>
                 <div className="mt-3">
-                  <Bullets items={["Hook code", "Splitter implementation", "Locker implementation"]} />
+                  <Bullets
+                    items={[
+                      "Hook code, timelocked",
+                      "Splitter implementation, timelocked",
+                      "Locker implementation, timelocked",
+                      "Approved quote tokens, instant",
+                    ]}
+                  />
                 </div>
               </div>
               <div className="rounded-card border border-line bg-card p-4 text-[14px]">
@@ -523,7 +548,7 @@ export default function DocsPage() {
                 <div className="mt-3">
                   <Bullets
                     items={[
-                      "Its hook, splitter and locker",
+                      "Its hook, splitter, locker and quote token",
                       "Tax rates, up or down",
                       "The creator funds wallet",
                       "The locked LP principal",
@@ -540,30 +565,40 @@ export default function DocsPage() {
                 [
                   "Timelock",
                   <>
-                    Queued as <Code>PointerQueued</Code>, executable no sooner than 4 hours later
-                    as <Code>PointerChanged</Code>
+                    Contract changes are queued as <Code>PointerQueued</Code>, executable no sooner
+                    than 4 hours later as <Code>PointerChanged</Code>
                   </>,
                 ],
                 ["Delay", "Can be raised to 30 days. Never lowered."],
-                ["Launched tokens", "Out of reach. The three pointers are read once, inside the launch transaction."],
+                [
+                  "Quote tokens",
+                  <>
+                    Approved or revoked instantly, no timelock, as <Code>QuoteApproved</Code> and{" "}
+                    <Code>QuoteRevoked</Code>. USDC can never be revoked.
+                  </>,
+                ],
+                [
+                  "Launched tokens",
+                  "Out of reach. The pointers and the quote token are read once, inside the launch transaction.",
+                ],
               ]}
             />
             <Older>On the legacy v3 Portals the creator can lower the tax.</Older>
           </Section>
 
-          {/* 🔴 PORTAL #5, DEPLOYED 2026-09-10 AT BLOCK 20,081,606. The four
+          {/* 🔴 PORTAL #6, DEPLOYED 2026-09-11 (UTC) AT BLOCK 20,240,260. The five
               older Portals are not deprecated in any sense that matters to an
-              indexer: immutable, no owner, and the tokens they launched point
-              at them forever. Index all five. Addresses are EIP-55 from viem
-              `getAddress`, not hand-typed. */}
+              indexer: the tokens they launched point at them forever, and no
+              admin on any of them can reach a launched token. Index all six.
+              Addresses are EIP-55 from viem `getAddress`, not hand-typed. */}
           <Section id="contracts">
             <Facts
               rows={[
                 [
                   "Portal (factory)",
                   <>
-                    <Addr>0x07a688a001f416cC433c68Ff56Aa26bC5131Cc6E</Addr>
-                    <span className="block text-[12px] text-muted">Current, from block 20,081,606</span>
+                    <Addr>0xA5628A11c412596E1f63b75a2C0284F843C549d6</Addr>
+                    <span className="block text-[12px] text-muted">Current, from block 20,240,260</span>
                   </>,
                 ],
                 ["v4 PoolManager", <Addr>0x8366a39CC670B4001A1121B8F6A443A643e40951</Addr>],
@@ -572,7 +607,8 @@ export default function DocsPage() {
                 ["StateView", <Addr>0xF3334192D15450CdD385c8B70e03f9A6bD9E673b</Addr>],
                 ["USDC", <Addr>0x3600000000000000000000000000000000000000</Addr>],
                 ["Argus treasury", <Addr>0x934DEA9Ab179De155db10519aA89a8C418C50705</Addr>],
-                ["LaunchConfig", <Addr>0x71555a0674529A2BF7288193047Aa1E06D267157</Addr>],
+                ["LaunchConfig", <Addr>0x8Bf56C35faEA89D81E8eEe45c2FfB3994148A840</Addr>],
+                ["Admin (2-of-3 Safe)", <Addr>0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB</Addr>],
               ]}
             />
             <p className="text-[14px] leading-[1.6]">
@@ -585,6 +621,7 @@ export default function DocsPage() {
               className="min-w-[600px]"
               head={["Portal", "Line", "From block"]}
               rows={[
+                [<Addr>0x07a688a001f416cC433c68Ff56Aa26bC5131Cc6E</Addr>, "Hooked v4", "20,081,606"],
                 [<Addr>0xa36c443A797771Df82533B8B4A86F0AFfd970862</Addr>, "Hooked v4", "19,690,658"],
                 [<Addr>0x7A17Ab0106C46C0be30623F3EB7F299CC0058338</Addr>, "Hooked v4", "19,674,154"],
                 [<Addr>0xBed9880A0ba12722ba4b8791c0B6F8c74338246C</Addr>, "Legacy v3", "19,056,397"],
@@ -615,17 +652,27 @@ export default function DocsPage() {
                 </>,
                 <>
                   Call <Code>LAUNCH_STRUCT_WORDS()</Code> before decoding a launch record. The
-                  current line answers 10; older Portals revert. Legacy records are also ten words,
-                  of different types, so either decode succeeds and returns garbage.
+                  current Portal answers 11, the two hooked Portals before it answer 10, older
+                  Portals revert. Legacy records are also ten words, of different types, so either
+                  decode succeeds and returns garbage.
+                </>,
+                <>
+                  The eleventh word is the launch&rsquo;s quote token. Build the pool key, prices and
+                  decimals from it, not from a constant.
                 </>,
                 <>
                   Uniswap v4 <Code>Swap</Code> amounts are signed from the swapper&rsquo;s side,
                   opposite of v3: on v4 a buy has the token leg &gt; 0.
                 </>,
-                "Pool legs are 6-decimal USDC. USDC is 6 decimals as an ERC-20 and 18 natively, one balance.",
+                "Pool legs are in the quote token's decimals. USDC is 6 as an ERC-20 and 18 natively, one balance.",
                 <>
-                  <Code>PointerQueued</Code> and <Code>PointerChanged</Code> only matter for
-                  predicting future launches. Launched tokens never follow them.
+                  Creator funds: <Code>Accrued</Code> when credited, <Code>Claimed</Code> when{" "}
+                  <Code>claim(creator)</Code> delivers them, both on the launch&rsquo;s split contract.
+                </>,
+                <>
+                  <Code>PointerQueued</Code>, <Code>PointerChanged</Code>, <Code>QuoteApproved</Code>{" "}
+                  and <Code>QuoteRevoked</Code> only matter for predicting future launches. Launched
+                  tokens never follow them.
                 </>,
               ]}
             />

@@ -1047,12 +1047,37 @@ test("/docs hands integrators the generated bundle", async (t: TestContext) => {
   const bundle = await get("/argus-v4.json");
   assert.equal(bundle.status, 200);
   const parsed = JSON.parse(bundle.html);
-  assert.equal(parsed.portalDeployBlock, 19_690_658);
+  // Portal #6's deploy block. It read 19,690,658 through all of Portal #5,
+  // whose block is 20,081,606: the bundle and this pin agreed with each other
+  // and neither agreed with the Portal.
+  assert.equal(parsed.portalDeployBlock, 20_240_260);
   // The trap the bundle exists to close, pinned so a regenerated bundle that
-  // loses it fails here rather than in somebody's indexer.
-  assert.equal(parsed.decoding.launchesCurrent.length, 10);
-  assert.equal(parsed.decoding.launchesCurrent.at(-1), "int24 tickBond");
+  // loses it fails here rather than in somebody's indexer. Eleven on #6, and
+  // the ten-word shape older launches still return is kept beside it.
+  assert.equal(parsed.decoding.launchesCurrent.length, 11);
+  assert.equal(parsed.decoding.launchesCurrent.at(-1), "address quoteAsset");
+  assert.equal(parsed.decoding.launchesByWords["10"].at(-1), "int24 tickBond");
+  // v1 readers compare this against an address. A list here reads as "no
+  // match" and picks the wrong decoder silently, so it stays a string.
+  assert.equal(parsed.decoding.discriminator.answers10On, "0x07a688a001f416cc433c68ff56aa26bc5131cc6e");
   assert.ok(parsed.contracts.ArgusV4TaxHook.abi.some((i: {name?: string}) => i.name === "bonded"));
+  // The four v1 contract keys hold the #5 line, which #4 and #5 launches decode
+  // with. v2 first renamed them to their #6 names, and a partner still reading
+  // a #5 launch lost its ABI. Each pair is kept, and the widths are what differ.
+  for (const [v1Key, v6Key] of [
+    ["ArgusV4HookedPortal", "ArgusV4Portal6"],
+    ["ArgusV4LaunchToken", "ArgusV4LaunchToken6"],
+    ["ArgusV4HookedSplitter", "ArgusV4HookedSplitter6"],
+    ["ArgusV4RewardTracker", "ArgusV4RewardTracker6"],
+  ]) {
+    assert.ok(parsed.contracts[v1Key], `the bundle dropped the v1 key contracts.${v1Key}`);
+    assert.ok(parsed.contracts[v6Key], `the bundle dropped contracts.${v6Key}`);
+  }
+  assert.equal(parsed.contracts.ArgusV4HookedPortal.address, "0x07a688a001f416cc433c68ff56aa26bc5131cc6e");
+  const launchesWidth = (key: string) =>
+    parsed.contracts[key].abi.find((i: {name?: string}) => i.name === "launches").outputs.length;
+  assert.equal(launchesWidth("ArgusV4HookedPortal"), 10);
+  assert.equal(launchesWidth("ArgusV4Portal6"), 11);
 });
 
 test("a path that does not exist 404s and says so", async (t: TestContext) => {

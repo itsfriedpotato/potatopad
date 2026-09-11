@@ -1,0 +1,459 @@
+{
+  "schema": "argus.freeze/1",
+  "tool": "contracts-ark/tools/v4-hooked-deploy/freeze-tree.mjs",
+  "frozen_at": "2026-09-11T02:46:11.026Z",
+  "chain": {
+    "id": 5042,
+    "name": "Arc mainnet"
+  },
+  "line": {
+    "name": "portal6",
+    "script": "script/DeployPortal6.s.sol",
+    "portal": "ArgusV4Portal6"
+  },
+  "git": {
+    "head": "cda1eda468e28ea0093b953622effa56a0e1b374",
+    "head_subject": "Portal #6 gets a deploy script, and it lands byte-identical on an Arc fork",
+    "branch": "feat/portal6-quote-allowlist",
+    "freeze_sha": "cda1eda468e28ea0093b953622effa56a0e1b374",
+    "freeze_sha_short": "cda1eda",
+    "freeze_sha_subject": "Portal #6 gets a deploy script, and it lands byte-identical on an Arc fork",
+    "freeze_sha_committed_at": "2026-09-10T21:53:32-04:00",
+    "contracts_tree": "2c5b7a11ec905de90e55b45780bb16cdcc3c47f6",
+    "contracts_prefix": "contracts-ark",
+    "commits_between_freeze_and_head": 0,
+    "dirty_outside_contracts": [],
+    "remote": "origin",
+    "remote_proof": {
+      "mode": "remote branch tip",
+      "ref": "refs/heads/feat/portal6-quote-allowlist",
+      "remote_heads": 93,
+      "checked_against": [
+        "refs/heads/feat/portal6-quote-allowlist"
+      ]
+    }
+  },
+  "compiler": {
+    "solc": "0.8.24+commit.e11b9ed9",
+    "language": "Solidity",
+    "evm_version": "cancun",
+    "optimizer_enabled": true,
+    "optimizer_runs": 200,
+    "via_ir": false,
+    "bytecode_hash": "ipfs",
+    "remappings": [
+      "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+      "erc4626-tests/=lib/openzeppelin-contracts/lib/erc4626-tests/",
+      "forge-std/=lib/forge-std/src/",
+      "halmos-cheatcodes/=lib/openzeppelin-contracts/lib/halmos-cheatcodes/src/",
+      "openzeppelin-contracts/=lib/openzeppelin-contracts/"
+    ],
+    "foundry_toml_declares": {
+      "solc": "0.8.24",
+      "optimizer": "true",
+      "optimizer_runs": "200",
+      "evm_version": "cancun"
+    }
+  },
+  "sources": {
+    "source_count": 37,
+    "repo_sources": 18,
+    "lib_sources": 19,
+    "manifest_keccak": "0x235c8cec024f076f522a25096c5234357970efd4abbc02507523d74fdcbd9755",
+    "crlf_normalized_on_disk": 19,
+    "note": "lib/ and remappings.txt are gitignored. manifest_keccak is what pins them; the freeze SHA does not.",
+    "manifest": [
+      "lib/openzeppelin-contracts/contracts/interfaces/IERC1363.sol 0xd5ea07362ab630a6a3dee4285a74cf2377044ca2e4be472755ad64d7c5d4b69d",
+      "lib/openzeppelin-contracts/contracts/interfaces/IERC165.sol 0x0afcb7e740d1537b252cb2676f600465ce6938398569f09ba1b9ca240dde2dfc",
+      "lib/openzeppelin-contracts/contracts/interfaces/IERC20.sol 0x1a6221315ce0307746c2c4827c125d821ee796c74a676787762f4778671d4f44",
+      "lib/openzeppelin-contracts/contracts/interfaces/draft-IERC6093.sol 0x1b88b3fb3d85ba5496d7d5f396f83ee1fddcdd6762059ff65992655b67920998",
+      "lib/openzeppelin-contracts/contracts/proxy/Clones.sol 0x5a1847c0c6b92d60711f04cba9eaff572ae1f657cff1b8ca4ba065bcdbd68d8b",
+      "lib/openzeppelin-contracts/contracts/token/ERC20/ERC20.sol 0x669464167428061ee0f8618b73b3ee90aff8405683e7ddde8cd77dadaa1afe29",
+      "lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol 0x74ed01eb66b923d0d0cfe3be84604ac04b76482a55f9dd655e1ef4d367f95bc2",
+      "lib/openzeppelin-contracts/contracts/token/ERC20/extensions/IERC20Metadata.sol 0xd6fa4088198f04eef10c5bce8a2f4d60554b7ec4b987f684393c01bf79b94d9f",
+      "lib/openzeppelin-contracts/contracts/token/ERC20/utils/SafeERC20.sol 0x304d732678032a9781ae85c8f204c8fba3d3a5e31c02616964e75cfdc5049098",
+      "lib/openzeppelin-contracts/contracts/utils/Context.sol 0x493033a8d1b176a037b2cc6a04dad01a5c157722049bbecf632ca876224dd4b2",
+      "lib/openzeppelin-contracts/contracts/utils/Create2.sol 0xe06ddfff69f3ba154d92102d9a85db2780e045303a587360cf12195216e851ca",
+      "lib/openzeppelin-contracts/contracts/utils/Errors.sol 0x6afa713bfd42cf0f7656efa91201007ac465e42049d7de1d50753a373648c123",
+      "lib/openzeppelin-contracts/contracts/utils/LowLevelCall.sol 0x6ba3db1346fc75a832aa6cd075e12f6f1fa172fa2122a020f324c319fe5be75e",
+      "lib/openzeppelin-contracts/contracts/utils/Panic.sol 0xf7fe324703a64fc51702311dc51562d5cb1497734f074e4f483bfb6717572d7a",
+      "lib/openzeppelin-contracts/contracts/utils/ReentrancyGuard.sol 0xa516cbf1c7d15d3517c2d668601ce016c54395bf5171918a14e2686977465f53",
+      "lib/openzeppelin-contracts/contracts/utils/StorageSlot.sol 0xcf74f855663ce2ae00ed8352666b7935f6cddea2932fdf2c3ecd30a9b1cd0e97",
+      "lib/openzeppelin-contracts/contracts/utils/introspection/IERC165.sol 0x8891738ffe910f0cf2da09566928589bf5d63f4524dd734fd9cedbac3274dd5c",
+      "lib/openzeppelin-contracts/contracts/utils/math/Math.sol 0x59973a93b1f983f94e10529f46ca46544a9fec2b5f56fb1390bbe9e0dc79f857",
+      "lib/openzeppelin-contracts/contracts/utils/math/SafeCast.sol 0xc8cae21c9ae4a46e5162ff9bf5b351d6fa6a6eba72d515f3bc1bdfeda7fdf083",
+      "src/ArgusV4FeeLocker.sol 0xca3b132cbf340259b3ee8de5e318f1a5ced065760078c23ab3fb99024cae320a",
+      "src/ArgusV4HookedLocker.sol 0x37e36c348f1365db0114d29b4da74b72c119728f17b1ddb75c68047acb750526",
+      "src/ArgusV4HookedSplitter.sol 0x933d35a64a32484e92ca4061749c39d94fd21aac203a3db23bbc65104182a988",
+      "src/ArgusV4HookedSplitter6.sol 0xfacd71fd4366950b2e751d7e4470793a892808772633dcb13cf1c52f3ca435ff",
+      "src/ArgusV4LaunchConfig.sol 0x05455b3eced123086e10b04c13a9972c1b60513703eb1eea71ef6137a231dc8e",
+      "src/ArgusV4LaunchToken6.sol 0xa95a0965de289e8531cfcf36a17489434d33eb1e195645cf96802e2deda2ab94",
+      "src/ArgusV4Portal.sol 0xbe50531f44951a37b61f732d23116fffcffc0ada7454d504fa2de28c2e789524",
+      "src/ArgusV4Portal6.sol 0x836c5ae2289d1f864aa9d8a12f47aacab54e4f23abe9ed5a9ac61f25f1ea7519",
+      "src/ArgusV4RewardTracker6.sol 0x3f35aa16b12749b80c2abea9b6313bd4f1f764bd5b368c96355bd973b2b6ab25",
+      "src/ArgusV4TaxHook.sol 0xfd8ed7cbe260d5a45e2d02a1234eff80a5ba66e00a2a223f3bf04df7b98e0467",
+      "src/interfaces/IArgusV4LaunchToken6.sol 0xee13f2676df2fcb5aab5de7f6542eb44d1c023e9a291a49b796b60926892699f",
+      "src/libraries/ArgusUnits.sol 0x0caa59f99d3f59f3ae4ee83a2e293664dbab359e8d1f0d1e39f44824128a3b98",
+      "src/libraries/ArgusV4Curve.sol 0xb92e57b5cd5b1d2b837cfdbb04fc7f98e89c334c132faf353d4b6eb78fed1fec",
+      "src/libraries/ArgusV4DevBuyERC20.sol 0x69400825542ee25c823ab77601c63b3a7f6b300cdd454d03dc6ab0810dbfbdf2",
+      "src/libraries/ArgusV4Liquidity.sol 0x0280233d7b3b7d84dca64c7f158dbe74771f7d6d9461cde315f070437879f696",
+      "src/libraries/TickMath.sol 0x4886c43f139a0185b74216073f2628068addf0ee9ba4270bb03e997049eeefaa",
+      "src/types/ArgusTypes.sol 0x7a0717d695391dcf7892e4dccf660a79d18aafb641df62c242f92fbad3052084",
+      "src/types/ArgusV4Types.sol 0xd4fa910b178c8267ec701ca073020c5a89e5b687368bd744ebee40956c6da18a"
+    ]
+  },
+  "dependencies": [
+    {
+      "name": "forge-std",
+      "version": "1.16.2",
+      "used_in_compilation": false,
+      "gitignored": true,
+      "pinned_by": "Makefile setup target"
+    },
+    {
+      "name": "openzeppelin-contracts",
+      "version": "5.6.1",
+      "used_in_compilation": true,
+      "gitignored": true,
+      "pinned_by": "Makefile setup target"
+    }
+  ],
+  "contracts": [
+    {
+      "name": "ArgusV4LaunchConfig",
+      "role": "script",
+      "note": "the registry, this line's own",
+      "artifact": "out/ArgusV4LaunchConfig.sol/ArgusV4LaunchConfig.json",
+      "creation_unlinked_keccak": "0xcde950a3b7556a451334753f93e1c8ac51980f98b8db9d229d878c7b69479cc9",
+      "creation_length": 849,
+      "creation_has_placeholders": false,
+      "runtime_keccak": "0x8a54129fd839ee81050e9ee37b3c135dcf3150b22be1eed33d2acb767e51628f",
+      "runtime_length": 820,
+      "eip170_margin": 23756,
+      "link_references": [],
+      "immutable_reference_offsets": [],
+      "source_count": 1
+    },
+    {
+      "name": "ArgusV4RewardTracker6",
+      "role": "token",
+      "note": "created by ArgusV4LaunchToken6's constructor, cloned per launch",
+      "artifact": "out/ArgusV4RewardTracker6.sol/ArgusV4RewardTracker6.json",
+      "creation_unlinked_keccak": "0x69427c32e66649ba013e4310f4f67960c1693fdf0f529932414b47906b9400e6",
+      "creation_length": 8764,
+      "creation_has_placeholders": false,
+      "runtime_keccak": "0x1c0f6f058b42015819c7f5bae8a8ff7a4ee7816043c3189894fcc73f47b0350c",
+      "runtime_length": 8686,
+      "eip170_margin": 15890,
+      "link_references": [],
+      "immutable_reference_offsets": [],
+      "source_count": 7
+    },
+    {
+      "name": "ArgusV4LaunchToken6",
+      "role": "script",
+      "note": "implementation, cloned per launch",
+      "artifact": "out/ArgusV4LaunchToken6.sol/ArgusV4LaunchToken6.json",
+      "creation_unlinked_keccak": "0xe7578b5e648c5bbaee47da7a88ccf5c233092cf024a0a26242434b1ef1ee5097",
+      "creation_length": 14946,
+      "creation_has_placeholders": false,
+      "runtime_keccak": "0xb7ea322cdbf8b15aff69ca02a6ea20547dff5a420579c98ea2b1de41498d0586",
+      "runtime_length": 5334,
+      "eip170_margin": 19242,
+      "link_references": [],
+      "immutable_reference_offsets": [
+        432,
+        573,
+        612,
+        785,
+        1401,
+        2302,
+        2489,
+        2568
+      ],
+      "source_count": 17
+    },
+    {
+      "name": "ArgusV4HookedLocker",
+      "role": "reused",
+      "note": "Portal #5's implementation 0xb2eD8112..., cloned per launch, not redeployed",
+      "artifact": "out/ArgusV4HookedLocker.sol/ArgusV4HookedLocker.json",
+      "creation_unlinked_keccak": "0x4a13c6a4612b2e9951689cbf676753f16cc739ae040ecf5f26d0cd7373a99a72",
+      "creation_length": 7829,
+      "creation_has_placeholders": false,
+      "runtime_keccak": "0xab742b1d34605c4f138047ba782e4905bb24b111c079501db915dcfb851d2b13",
+      "runtime_length": 7745,
+      "eip170_margin": 16831,
+      "link_references": [],
+      "immutable_reference_offsets": [],
+      "source_count": 8
+    },
+    {
+      "name": "ArgusV4HookedSplitter6",
+      "role": "script",
+      "note": "implementation, cloned per launch, pays in ERC-20",
+      "artifact": "out/ArgusV4HookedSplitter6.sol/ArgusV4HookedSplitter6.json",
+      "creation_unlinked_keccak": "0x673e02a6744748ad84ed32a5507b0fba7f24ed4cc9e6cb7a9293e722c6b4925c",
+      "creation_length": 16750,
+      "creation_has_placeholders": false,
+      "runtime_keccak": "0xa5a09e2c1339a6ffe3cacd8e629caa49cbe1fd1f2f27a154c1c563b46471dccb",
+      "runtime_length": 16672,
+      "eip170_margin": 7904,
+      "link_references": [],
+      "immutable_reference_offsets": [],
+      "source_count": 13
+    },
+    {
+      "name": "ArgusV4Portal6",
+      "role": "script",
+      "note": "the Portal itself",
+      "artifact": "out/ArgusV4Portal6.sol/ArgusV4Portal6.json",
+      "creation_unlinked_keccak": "0x8deaa13111c025afbdafbc5991804677c0290cdb67cafecf2be22cf34fc9abb5",
+      "creation_length": 31028,
+      "creation_has_placeholders": true,
+      "runtime_keccak": "0x503c4f9de130c55c85f8f192d7d9ea5cebd0eaacde40abbbe4822c20dd53d1c9",
+      "runtime_length": 22023,
+      "eip170_margin": 2553,
+      "link_references": [
+        {
+          "library": "ArgusV4Curve",
+          "source": "src/libraries/ArgusV4Curve.sol",
+          "sites": 3,
+          "offsets": [
+            12169,
+            12393,
+            13022
+          ]
+        },
+        {
+          "library": "ArgusV4DevBuyERC20",
+          "source": "src/libraries/ArgusV4DevBuyERC20.sol",
+          "sites": 2,
+          "offsets": [
+            7510,
+            8245
+          ]
+        }
+      ],
+      "immutable_reference_offsets": [
+        726,
+        1251,
+        1290,
+        1329,
+        1468,
+        1507,
+        1926,
+        2073,
+        2131,
+        2897,
+        4483,
+        4526,
+        4901,
+        5213,
+        5354,
+        5388,
+        5618,
+        5763,
+        6168,
+        6382,
+        6721,
+        7068,
+        7276,
+        7340,
+        8221,
+        8367,
+        9812,
+        10237,
+        10939,
+        11695,
+        11882,
+        12252,
+        13415,
+        13736,
+        13793,
+        14048,
+        14132,
+        15870,
+        15917,
+        15983,
+        16082,
+        17203,
+        17322
+      ],
+      "source_count": 30
+    },
+    {
+      "name": "ArgusV4Curve",
+      "role": "linker",
+      "note": "delegatecall library, 3 sites in the Portal, already on chain",
+      "artifact": "out/ArgusV4Curve.sol/ArgusV4Curve.json",
+      "creation_unlinked_keccak": "0xe8ad5ec0ae15bf99e43f8458c4cbe70363d345c8e1b18e35e21faf5f18adaf94",
+      "creation_length": 3646,
+      "creation_has_placeholders": false,
+      "runtime_keccak": "0xbca25608ffc5dc677aff8caa4d49edfcaac3ad2f5d3e03d488e659cfca9ce325",
+      "runtime_length": 3593,
+      "eip170_margin": 20983,
+      "link_references": [],
+      "immutable_reference_offsets": [],
+      "source_count": 5
+    },
+    {
+      "name": "ArgusV4DevBuyERC20",
+      "role": "linker",
+      "note": "delegatecall library, 2 sites in the Portal",
+      "artifact": "out/ArgusV4DevBuyERC20.sol/ArgusV4DevBuyERC20.json",
+      "creation_unlinked_keccak": "0xf2d1305203abcb74c38550f336191fcf70e923411a9996546294a5bf7e755885",
+      "creation_length": 5143,
+      "creation_has_placeholders": false,
+      "runtime_keccak": "0xf3f281df9ce0dfab183be665578135c6b600fb1316ce201c2251c9184bd2c6b3",
+      "runtime_length": 5090,
+      "eip170_margin": 19486,
+      "link_references": [],
+      "immutable_reference_offsets": [],
+      "source_count": 14
+    },
+    {
+      "name": "ArgusV4TaxHook",
+      "role": "portal",
+      "note": "CREATE2'd per launch from the Portal's hook store",
+      "artifact": "out/ArgusV4TaxHook.sol/ArgusV4TaxHook.json",
+      "creation_unlinked_keccak": "0x20806181287d15cdaffed9d21305db8ee98fdcbfe3c8bb252884e912d3db85ae",
+      "creation_length": 6078,
+      "creation_has_placeholders": false,
+      "runtime_keccak": "0x69c469fdd077b7fbcddfb1450bc1dbea3b5f2986c470236ff98ccf04c20ae3f4",
+      "runtime_length": 5175,
+      "eip170_margin": 19401,
+      "link_references": [],
+      "immutable_reference_offsets": [
+        348,
+        476,
+        561,
+        600,
+        825,
+        914,
+        953,
+        992,
+        1114,
+        1175,
+        1599,
+        1672,
+        1734,
+        1772,
+        1813,
+        1874,
+        2151,
+        2198,
+        2424,
+        2471,
+        2706,
+        2753,
+        2799,
+        2857,
+        3017,
+        3081,
+        3255,
+        3318,
+        3415,
+        3475,
+        3959
+      ],
+      "source_count": 7
+    }
+  ],
+  "hook_provenance": {
+    "creation_code_keccak": "0x20806181287d15cdaffed9d21305db8ee98fdcbfe3c8bb252884e912d3db85ae",
+    "creation_code_length": 6078,
+    "solc": "0.8.24+commit.e11b9ed9",
+    "evm_version": "cancun",
+    "optimizer": "true, runs=200",
+    "portal_runtime_length": 22023,
+    "portal_eip170_margin": 2553
+  },
+  "immutables": [
+    {
+      "name": "ARGUS_V4_HOOKED_TREASURY",
+      "value": "0x934DEA9Ab179De155db10519aA89a8C418C50705",
+      "kind": "address",
+      "source": ".env (gitignored)",
+      "what": "receives the treasury share of locked LP fees. Immutable, no setter.",
+      "double_entry": {
+        "constant": "INTENDED_TREASURY",
+        "value": "0x934DEA9Ab179De155db10519aA89a8C418C50705",
+        "agrees": true
+      },
+      "second_source": "script constant INTENDED_TREASURY"
+    },
+    {
+      "name": "ARGUS_V4_HOOKED_TREASURY_BPS",
+      "value": "1000",
+      "kind": "bps",
+      "source": ".env (gitignored)",
+      "what": "treasury share of LP fees, bps of 10000. Creator gets the remainder.",
+      "double_entry": {
+        "constant": "INTENDED_TREASURY_BPS",
+        "value": 1000,
+        "agrees": true
+      },
+      "second_source": "script constant INTENDED_TREASURY_BPS"
+    },
+    {
+      "name": "ARGUS_V4_HOOKED_DEV_BUY_MAX_BPS",
+      "value": "10000",
+      "kind": "bps",
+      "source": ".env (gitignored)",
+      "what": "ceiling on the creator's opening buy, bps of supply. 10000 is uncapped.",
+      "double_entry": {
+        "constant": "INTENDED_DEV_BUY_MAX_BPS",
+        "value": 10000,
+        "agrees": true
+      },
+      "second_source": "script constant INTENDED_DEV_BUY_MAX_BPS"
+    },
+    {
+      "name": "ARGUS_V4_HOOKED_ADMIN",
+      "value": "0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB",
+      "kind": "address",
+      "source": ".env (gitignored)",
+      "what": "the pointer admin, a 2-of-3 Safe. Immutable, no transfer, no renounce.",
+      "double_entry": {
+        "constant": "INTENDED_ADMIN",
+        "value": "0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB",
+        "agrees": true
+      },
+      "second_source": "script constant INTENDED_ADMIN"
+    }
+  ],
+  "secrets_policy": {
+    "env_file": ".env (gitignored, so no commit SHA captures it)",
+    "rule": "allowlist by exact name, then shape. A value is recorded only if BOTH pass.",
+    "recorded_names": [
+      "ARGUS_V4_HOOKED_ADMIN",
+      "ARGUS_V4_HOOKED_DEV_BUY_MAX_BPS",
+      "ARGUS_V4_HOOKED_TREASURY",
+      "ARGUS_V4_HOOKED_TREASURY_BPS"
+    ],
+    "shapes": {
+      "ARGUS_V4_HOOKED_TREASURY": "^0x[0-9a-fA-F]{40}$, non-zero",
+      "ARGUS_V4_HOOKED_TREASURY_BPS": "decimal integer, 0 to 3000 (TREASURY_BPS_CEILING)",
+      "ARGUS_V4_HOOKED_DEV_BUY_MAX_BPS": "decimal integer, 1 to 10000 (DEV_BUY_MAX_BPS_CEILING)",
+      "ARGUS_V4_HOOKED_ADMIN": "^0x[0-9a-fA-F]{40}$, non-zero"
+    },
+    "shape_failure": "REFUSAL, not redaction. A 66 character 0x-hex in the treasury slot is a private key in the wrong variable.",
+    "names_present_but_never_read": [
+      "ARC_RPC_URL",
+      "ARGUS_V4_HOOKED_LAUNCH_CONFIG",
+      "ARGUS_V4_HOOKED_LOCKER_IMPL",
+      "ARGUS_V4_HOOKED_PORTAL",
+      "ARGUS_V4_HOOKED_SPLITTER_IMPL",
+      "ARGUS_V4_HOOKED_TOKEN_IMPL",
+      "ARGUS_V4_HOOKED_TRACKER_IMPL"
+    ],
+    "why_arc_rpc_url_is_not_read": "it cannot move a byte of bytecode or an immutable, and .env.example documents an Infura alternate carrying an API key in its path."
+  },
+  "what_this_does_not_prove": [
+    "That the deploy used this tree. Build and broadcast AFTER this record, from this checkout, and re-run nothing in between.",
+    "That out/ is fresh in the sense of just built. It proves every source solc recorded still hashes to what it recorded, which is stronger.",
+    "Any on-chain address. Every hash here is from artifacts; addresses exist only after broadcast and belong beside these hashes in DEPLOYED.md.",
+    "That runtime_keccak equals an on-chain extcodehash. forge zeroes immutables and the chain does not; mask immutable_reference_offsets on both sides before comparing."
+  ]
+}
