@@ -13,6 +13,7 @@ import {ArgusV4HookedSplitter7} from "../../src/ArgusV4HookedSplitter7.sol";
 import {ArgusV4HookedSplitter6} from "../../src/ArgusV4HookedSplitter6.sol";
 import {ArgusQuoteRouteRegistry} from "../../src/ArgusQuoteRouteRegistry.sol";
 import {ArgusUsdcConverter} from "../../src/ArgusUsdcConverter.sol";
+import {ArgusKeeperForwarder} from "../../src/ArgusKeeperForwarder.sol";
 import {IArgusQuoteRouteRegistry, QuoteRoute, QuoteVenue} from "../../src/interfaces/IArgusQuoteRoutes.sol";
 import {IUniswapV3Pool} from "../../src/interfaces/IUniswapV3.sol";
 import {ArgusV4HookFlags, ArgusV4TaxHook} from "../../src/ArgusV4TaxHook.sol";
@@ -35,7 +36,9 @@ import {HookedSwapper} from "./ArgusV4HookedLine.t.sol";
 
     Every `0x3600` move runs through the `ArcNativeUsdcShim`, so USDC gas is
     shim gas. ARGUS is the REAL `ArgusTaxToken` clone, with its seller
-    surcharge and its clamp live.
+    surcharge and its clamp live. The registry's keeper is a real
+    `ArgusKeeperForwarder`, as the Safe will wire it, and every conversion
+    below goes through it.
 
       F1  a Portal #7 launch against real ARGUS on its real v3 route: trade,
           collect, distribute, convert; named recipients receive USDC, the
@@ -45,6 +48,8 @@ import {HookedSwapper} from "./ArgusV4HookedLine.t.sol";
       F3  the USDC path unchanged, with a registry that reverts on every call
       F4  BABYARGUS untouched by all of it, and still paying ARGUS
       F5  a dead route parks, then the stale fallback pays in kind
+      F6  the keeper key rotated on a live ARGUS launch: the old key refused,
+          the new one converting on the real route
 //////////////////////////////////////////////////////////////////////////*/
 
 abstract contract Portal7ForkBase is ArcPoolFixture {
@@ -72,7 +77,9 @@ abstract contract Portal7ForkBase is ArcPoolFixture {
     uint16 internal constant ARGUS_SELL_TAX = 100;
 
     /// @dev About $3,800 of ARGUS at the pin: well above the depth budget, so
-    ///      the ppm cap is the one that binds in F1.
+    ///      the ppm cap is the one that binds in F1. A TEST value, not the
+    ///      deploy seed: the script's `ARGUS_ROUTE_MAX_PER_WINDOW` is 280,000
+    ///      ARGUS by the owner's sizing rule (SPEC_PORTAL7.md §6.3).
     uint256 internal constant ARGUS_CEILING = 5_000_000e18;
 
     IStateViewMin internal constant SV = IStateViewMin(ArcV4.STATE_VIEW);
@@ -88,6 +95,7 @@ abstract contract Portal7ForkBase is ArcPoolFixture {
     ArgusV4LaunchToken7 internal tokenImpl;
     ArgusV4HookedLocker internal lockerImpl;
     ArgusQuoteRouteRegistry internal registry;
+    ArgusKeeperForwarder internal forwarder;
     ArgusUsdcConverter internal converter;
     ArgusV4HookedSplitter7 internal splitterImpl;
     ArgusV4Portal7 internal portal;
@@ -113,12 +121,14 @@ abstract contract Portal7ForkBase is ArcPoolFixture {
         tokenImpl = new ArgusV4LaunchToken7(ArcV4.POOL_MANAGER, USDC, cfgReg);
         lockerImpl = new ArgusV4HookedLocker();
         registry = new ArgusQuoteRouteRegistry(admin, USDC, Arc.V3_FACTORY, V2_FACTORY, ArcV4.STATE_VIEW);
+        forwarder = new ArgusKeeperForwarder(admin);
         converter = new ArgusUsdcConverter(USDC, ArcV4.POOL_MANAGER, ArcV4.STATE_VIEW);
         splitterImpl = new ArgusV4HookedSplitter7(address(registry), address(converter), USDC);
         portal = _portal(address(splitterImpl), IArgusQuoteRouteRegistry(address(registry)));
 
         vm.startPrank(admin);
-        registry.setKeeper(keeper);
+        registry.setKeeper(address(forwarder));
+        forwarder.setKeeper(keeper, true);
         portal.approveQuote(ARGUS);
         registry.queueRoute(ARGUS, argusRoute());
         vm.stopPrank();
@@ -279,6 +289,16 @@ abstract contract Portal7ForkBase is ArcPoolFixture {
     function _queued(ArgusV4HookedSplitter7 s) internal view returns (uint256) {
         return s.toConvertTreasury() + s.toConvertCreator() + s.toConvertDividend();
     }
+
+    /// @dev The keeper's conversion, as it will run: its key calls the Safe's
+    ///      forwarder, which the launch froze as its keeper.
+    function _keeperConvert(ArgusV4HookedSplitter7 s, uint256 amountIn, uint256 minOut)
+        internal
+        returns (uint256 spent, uint256 got)
+    {
+        vm.prank(keeper);
+        (spent, got) = forwarder.convert(address(s), amountIn, minOut);
+    }
 }
 
 /*//////////////////////////////////////////////////////////////////////////
@@ -305,7 +325,8 @@ contract Portal7ForkArgusTest is Portal7ForkBase {
         Launched memory L = _launch(portal, ARGUS, START_FDV, BOND_FDV, 2);
         ArgusV4HookedSplitter7 s = ArgusV4HookedSplitter7(L.splitter);
         assertTrue(s.converts(), "the ARGUS launch does not convert");
-        assertEq(s.keeper(), keeper, "keeper");
+        assertEq(s.keeper(), address(forwarder), "the launch did not freeze the forwarder");
+        assertEq(s.convertCapPpm(), 5_000, "the launch did not freeze the seeded tier's cap");
         assertEq(s.route().pool, ARGUS_POOL, "route");
 
         uint256 argusT0 = IERC20(ARGUS).balanceOf(treasury);
@@ -356,8 +377,7 @@ contract Portal7ForkArgusTest is Portal7ForkBase {
         // Computed BEFORE the prank: `_spotUsdcOut` makes an external call,
         // and a prank arms the next one.
         uint256 minOut = _spotUsdcOut(v.queued) / 2;
-        vm.prank(keeper);
-        (v.spent, v.got) = s.convert(v.queued, minOut);
+        (v.spent, v.got) = _keeperConvert(s, v.queued, minOut);
         assertGt(v.got, 0, "no USDC realised");
 
         uint256 sold = IERC20(ARGUS).balanceOf(ARGUS_POOL) - poolArgus0;
@@ -514,8 +534,7 @@ contract Portal7ForkBabyArgusTest is Portal7ForkBase {
         Launched memory L = _launch(portal, ARGUS, 1_625_000e18, 29_250_000e18, 2);
         _tradeAndCrank(L, 2_000_000e18);
         uint256 q = _queued(ArgusV4HookedSplitter7(L.splitter));
-        vm.prank(keeper);
-        ArgusV4HookedSplitter7(L.splitter).convert(q, 0);
+        _keeperConvert(ArgusV4HookedSplitter7(L.splitter), q, 0);
 
         Baby memory afterAll = _read();
         assertEq(afterAll.splitterCode, before.splitterCode, "BABYARGUS's splitter runtime moved");
@@ -572,8 +591,7 @@ contract Portal7ForkDeadRouteTest is Portal7ForkBase {
         assertGt(t + c + d, 0, "nothing queued");
 
         vm.mockCallRevert(ARGUS_POOL, abi.encodeWithSelector(IUniswapV3Pool.swap.selector), "dead");
-        vm.prank(keeper);
-        (uint256 spent,) = s.convert(t + c + d, 0);
+        (uint256 spent,) = _keeperConvert(s, t + c + d, 0);
         assertEq(spent, 0, "a dead route spent");
         assertEq(_queued(s), t + c + d, "a dead route moved the queue");
 
@@ -592,5 +610,47 @@ contract Portal7ForkDeadRouteTest is Portal7ForkBase {
         assertEq(s.pendingPrincipalQuote6(), pp + d, "the holders' share did not fold into principal");
         assertEq(IERC20(ARGUS).balanceOf(address(_tracker(L))), 0, "ARGUS reached the USDC tracker");
         assertGe(IERC20(ARGUS).balanceOf(L.splitter), s.accountedQuote6(), "insolvent after the fallback");
+    }
+}
+
+/*//////////////////////////////////////////////////////////////////////////
+        F6 - THE KEEPER KEY ROTATES ON A LIVE LAUNCH
+//////////////////////////////////////////////////////////////////////////*/
+
+contract Portal7ForkKeeperRotationTest is Portal7ForkBase {
+    address internal successor = address(0x5CCE55);
+
+    function setUp() public {
+        _fork();
+    }
+
+    /// @notice F6. A live ARGUS launch froze the forwarder. The Safe accepts a
+    ///     successor key and refuses the current one; on the SAME launch the
+    ///     old key is refused and the successor converts on the real v3 route,
+    ///     paying the treasury USDC. Nothing about the launch changed.
+    function test_F6_aRotatedKeyOnALiveArgusLaunch() public {
+        Launched memory L = _launch(portal, ARGUS, 1_625_000e18, 29_250_000e18, 2);
+        ArgusV4HookedSplitter7 s = ArgusV4HookedSplitter7(L.splitter);
+        _tradeAndCrank(L, 2_000_000e18);
+        uint256 q = _queued(s);
+        assertGt(q, 0, "nothing queued");
+        bytes32 frozen = keccak256(abi.encode(s.route(), s.keeper(), s.convertCapPpm()));
+
+        vm.startPrank(admin);
+        forwarder.setKeeper(successor, true);
+        forwarder.setKeeper(keeper, false);
+        vm.stopPrank();
+
+        vm.expectRevert(ArgusKeeperForwarder.NotKeeper.selector);
+        vm.prank(keeper);
+        forwarder.convert(address(s), q, 0);
+
+        uint256 t0 = IERC20(USDC).balanceOf(treasury);
+        vm.prank(successor);
+        (uint256 spent, uint256 got) = forwarder.convert(address(s), q, 0);
+        assertGt(spent, 0, "the successor key did not convert on the live launch");
+        assertGt(got, 0, "the successor's conversion realised no USDC");
+        assertGt(IERC20(USDC).balanceOf(treasury) - t0, 0, "the treasury was not paid USDC");
+        assertEq(keccak256(abi.encode(s.route(), s.keeper(), s.convertCapPpm())), frozen, "the rotation changed the launch");
     }
 }

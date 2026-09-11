@@ -167,8 +167,9 @@ contract Portal7RouteSandwichTest is Portal7ForkBase {
     // ---------------------------------------------------------------- S1-S3 --
 
     /// @notice S1. THE WORST CASE: no tax anywhere, a 1% pool, full range. The
-    ///     5,000 ppm row is the provisional cap's (see {CONVERT_CAP_PPM}); the
-    ///     assertion is that the best sandwich there does not win.
+    ///     5,000 ppm row is the seeded (v3, 1%) tier's cap (the registry's
+    ///     `SEEDED_TIER_CAP_PPM`); the assertion is that the best sandwich
+    ///     there does not win.
     function test_S1_routeLadderZeroTax() public {
         QuoteRoute memory r = _mockRoute(50_000_000e18, 75_000e6);
         int256 atCap = _ladder(r, "zero-tax mock, 1% v3, full range, ~$75k a side");
@@ -225,8 +226,7 @@ contract Portal7RouteSandwichTest is Portal7ForkBase {
         uint256 budget1 = depth1 * 5_000 / 1_000_000;
         assertGt(budget1, ARGUS_CEILING, "fixture: the inflated budget does not pass the ceiling");
 
-        vm.prank(keeper);
-        (uint256 spent, uint256 got) = s.convert(type(uint256).max, 0);
+        (uint256 spent, uint256 got) = _keeperConvert(s, type(uint256).max, 0);
         assertLe(spent, ARGUS_CEILING, "a JIT-inflated depth let a conversion past the ceiling");
         assertGt(spent, budget0, "fixture: the conversion did not use the inflated budget");
 

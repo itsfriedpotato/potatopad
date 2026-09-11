@@ -34,6 +34,11 @@ contract DeployPortal7Harness is DeployPortal7 {
         return _readBack(p);
     }
 
+    /// @dev What {verify} runs, fed the config directly rather than from .env.
+    function postflightChecks(Deployed memory d, Config memory c) external view {
+        _postflightChecks(d, c);
+    }
+
     function assertSplitter(Deployed memory d) external view {
         _assertSplitter(d);
     }
@@ -55,8 +60,13 @@ contract DeployPortal7Harness is DeployPortal7 {
       D2  deploy, postflight, and a read-back from the Portal alone
       D3  the masked runtime check refuses the wrong contract (the control)
       D4  the negative splitter check refuses Portal #6's splitter by name
-      D5  the Safe's post-deploy wiring, then a first ARGUS launch that
-          converts: the registry is empty until it is wired
+      D5  the Safe's post-deploy wiring, from the script's own ARGUS route
+          seed and forwarder, then a first ARGUS launch that converts through
+          the forwarder at the seeded tier's cap and the seed's ceiling
+      D6  verify() after the wiring checks the forwarder through the
+          registry's keeper, and refuses a registry wired to a plain key
+      D7  the seed's preflight check refuses a sell tax above its buffer
+          (the control that the check is not vacuous)
 //////////////////////////////////////////////////////////////////////////*/
 
 contract DeployPortal7ScriptTest is Test {
@@ -65,6 +75,7 @@ contract DeployPortal7ScriptTest is Test {
     address internal constant ARGUS = 0xeCe5cA8bf9220718E5727754026757512212cb3c;
     address internal constant ARGUS_POOL = 0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02;
     address internal constant PORTAL6_SPLITTER = 0x6c8f50b8895d5a22c97E611B8F9678a09d045B16;
+    address internal constant KEY = address(0x4EE9);
 
     DeployPortal7Harness internal harness;
 
@@ -108,7 +119,9 @@ contract DeployPortal7ScriptTest is Test {
         assertEq(r.splitterImpl, d.splitterImpl, "splitter read back");
         assertEq(r.tokenImpl, d.tokenImpl, "token read back");
         assertEq(r.trackerImpl, d.trackerImpl, "tracker read back");
+        assertEq(address(r.forwarder), address(0), "a forwarder read back before the Safe wired one");
         assertEq(address(d.registry.admin()), SAFE, "the registry's admin is not the Safe");
+        assertEq(d.forwarder.admin(), SAFE, "the forwarder's admin is not the Safe");
     }
 
     /// @notice D3. THE CONTROL FOR THE MASKED CHECK: the converter's runtime
@@ -128,46 +141,82 @@ contract DeployPortal7ScriptTest is Test {
         harness.assertSplitter(d);
     }
 
-    /// @notice D5. What the Safe does after the run, then the first launch.
-    ///     Before the wiring an ARGUS launch is refused (no approval); after it,
-    ///     a launch converts.
-    function test_D5_theSafeWiresTheRegistryThenAnArgusLaunchConverts() public {
-        DeployPortal7.Deployed memory d = _deployed();
-        ArgusV4Portal7 p = d.portal;
-        ArgusQuoteRouteRegistry reg = d.registry;
-        assertEq(reg.keeper(), address(0), "the registry has a keeper at birth");
-        assertFalse(p.quoteApproved(ARGUS), "ARGUS is approved at birth");
-
-        QuoteRoute memory r = QuoteRoute({
-            venue: QuoteVenue.V3,
-            quote: ARGUS,
-            pool: ARGUS_POOL,
-            usdc: ArgusUnits.USDC,
-            fee: 10_000,
-            tickSpacing: 0,
-            surchargeBps: 100,
-            maxPerWindow: 5_000_000e18
-        });
+    /// @dev The Safe's wiring, exactly as the report prints it: the registry's
+    ///      keeper is the forwarder, the forwarder accepts one key, the seed is
+    ///      queued, executed by its hash, and ARGUS approved.
+    function _wire(DeployPortal7.Deployed memory d) internal returns (QuoteRoute memory r) {
+        r = harness.argusRouteSeed();
         vm.startPrank(SAFE);
-        reg.setKeeper(address(0x4EE9));
-        reg.queueRoute(ARGUS, r);
-        p.approveQuote(ARGUS);
+        d.registry.setKeeper(address(d.forwarder));
+        d.forwarder.setKeeper(KEY, true);
+        d.registry.queueRoute(ARGUS, r);
+        d.portal.approveQuote(ARGUS);
         vm.stopPrank();
         vm.warp(block.timestamp + 4 hours);
         vm.prank(SAFE);
-        reg.executeRoute(ARGUS, keccak256(abi.encode(r)));
+        d.registry.executeRoute(ARGUS, keccak256(abi.encode(r)));
+    }
+
+    /// @notice D5. What the Safe does after the run, then the first launch.
+    ///     Before the wiring an ARGUS launch is refused (no approval); after it,
+    ///     a launch converts through the forwarder at the seeded tier's cap and
+    ///     the seed's ceiling.
+    function test_D5_theSafeWiresTheRegistryThenAnArgusLaunchConverts() public {
+        DeployPortal7.Deployed memory d = _deployed();
+        ArgusV4Portal7 p = d.portal;
+        assertEq(d.registry.keeper(), address(0), "the registry has a keeper at birth");
+        assertFalse(p.quoteApproved(ARGUS), "ARGUS is approved at birth");
+
+        QuoteRoute memory r = _wire(d);
+        assertEq(r.pool, ARGUS_POOL, "the seed's pool");
+        assertEq(r.maxPerWindow, 280_000e18, "the seed's ceiling is not the sized 280,000 ARGUS");
 
         address creator = address(0xC4EA7E5);
         vm.prank(creator);
         d.launchConfig.setConfig(RewardConfig({mode: RewardMode.QUOTE, minimumShareBalance: 0}));
         address token = _launchArgus(p, creator);
         (,,,,, address splitter,,,,,) = p.launches(token);
-        assertTrue(ArgusV4HookedSplitter7(splitter).converts(), "the first ARGUS launch does not convert");
+        ArgusV4HookedSplitter7 s = ArgusV4HookedSplitter7(splitter);
+        assertTrue(s.converts(), "the first ARGUS launch does not convert");
+        assertEq(s.keeper(), address(d.forwarder), "the first launch did not freeze the forwarder");
+        assertEq(s.convertCapPpm(), 5_000, "the first launch did not freeze the seeded cap");
+        assertEq(s.route().maxPerWindow, 280_000e18, "the first launch did not freeze the seed's ceiling");
         assertEq(
             ArgusV4RewardTracker6(payable(ArgusV4LaunchToken7(token).rewardTracker())).payoutAsset(),
             ArgusUnits.USDC,
             "the first ARGUS launch's tracker does not pay USDC"
         );
+    }
+
+    /// @notice D6. verify() once the Safe has wired the registry reads the
+    ///     forwarder back through `registry.keeper()` and checks it. A registry
+    ///     the Safe pointed at a plain key instead is refused: that key would be
+    ///     frozen, unrotatable, into every launch.
+    function test_D6_verifyChecksTheWiredForwarderAndRefusesAPlainKey() public {
+        DeployPortal7.Deployed memory d = _deployed();
+        _wire(d);
+        DeployPortal7.Deployed memory r = harness.readBack(d.portal);
+        assertEq(address(r.forwarder), address(d.forwarder), "the forwarder did not read back");
+        r.trackerImpl = d.trackerImpl;
+        vm.prank(address(harness));
+        harness.postflightChecks(r, _config());
+
+        vm.prank(SAFE);
+        d.registry.setKeeper(KEY);
+        r = harness.readBack(d.portal);
+        vm.expectRevert(bytes("the registry's keeper is not a contract: a plain key cannot be rotated"));
+        vm.prank(address(harness));
+        harness.postflightChecks(r, _config());
+    }
+
+    /// @notice D7. THE SEED'S PREFLIGHT IS NOT VACUOUS: with ARGUS reporting a
+    ///     2% sell tax the 1% buffer would refuse every conversion, and the
+    ///     preflight refuses before anything is deployed.
+    function test_D7_theSeedPreflightRefusesATaxAboveItsBuffer() public {
+        vm.mockCall(ARGUS, abi.encodeWithSignature("currentTaxes()"), abi.encode(uint16(100), uint16(200)));
+        vm.expectRevert(bytes("ARGUS's sell tax is above the seed's surcharge buffer: every conversion would be refused"));
+        vm.prank(address(harness));
+        harness.preflight(_config());
     }
 
     function _launchArgus(ArgusV4Portal7 p, address creator) internal returns (address) {
