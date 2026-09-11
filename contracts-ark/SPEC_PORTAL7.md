@@ -601,7 +601,38 @@ The owner's decisions and the review fixes, where each is tested:
 
 Gates run by hand (there is no `make` on the build machine): the census (§10), the anchor
 check (`prove-mutant-anchors.mjs`: 295 anchors, 349 verdicts, exit 0), the freeze-tree
-selftest (50 of 50), the keeper gates (§10) and the full unit suite.
+selftest (50 of 50), the keeper gates (§10), the #7 line's mutation prover (§7.1) and the
+full unit suite.
+
+### 7.1 The #7 line's guards, shown red
+
+`tools/portal7-line/prove-portal7-mutants.mjs`, with `mutants.json` beside it: four cases,
+each mutating one property of `ArgusKeeperForwarder`, running that one unit suite, and
+asserting the named tests fail while the ones that must not move stay green. It is the
+first mutation prover in this repository aimed at Portal #7. The existing `prove-*` sets
+cover the v3 and hooked lines only, which is how review C's M-1r could be introduced and
+shipped with a green suite.
+
+| case | mutation | verdict |
+|---|---|---|
+| MK1 | `nonReentrant` stripped from `convert` | `test_W7` RED |
+| MK2 | the lost update exactly as review C found it: no guard, and the write built from the pre-crank local | `test_W7` RED |
+| MK3 | `remainingFor` reads the guard's lock, so it answers differently mid-call | `test_W9` RED |
+| MK4 | the post-crank re-read reverted ALONE, guard intact | GREEN, a documented survivor |
+
+Each red is checked for the RIGHT REASON: the case names the assertion messages that must
+appear, and a compile failure is not counted as a dead mutant. MK4 is kept rather than
+dropped: with the guard standing nothing can write the window between the read and the
+write, so the re-read is defence in depth and no test can kill it. A future change that
+makes it killable will show up here as a survivor that stopped surviving.
+
+The restore path is the hooked line's five defences verbatim (backups beside the file, a
+stale-backup refusal, an undo defined before the first edit, process traps, and sha plus
+`git status` verification), and the mutants compile into their own `out-mutants`. The run
+reports `4/4 cases behaved as the manifest says` and `git reports no tracked file
+modified`. It costs seconds, which is why it is the one tree-mutating prover wired into
+`make verify` and `make verify-no-rpc`; it is deliberately not also under `prove`, so
+`verify-full` cannot run it twice.
 
 ---
 
