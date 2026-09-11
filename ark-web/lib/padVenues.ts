@@ -210,6 +210,13 @@ export type Graduation = {
  * already holds, and calling `venuesFrom` again is the same loop once more.
  * Paying that twice is what buys both surfaces the SAME answer by construction
  * rather than by two call sites agreeing to stay in step.
+ *
+ * ONE VISIBLE CONSEQUENCE OF THAT SECOND PASS: `venuesFrom` logs on its
+ * unreadable path, so an unpriced hooked row prints that line twice on /stats,
+ * which calls both functions, and now prints it on the board, which never
+ * called `venuesFrom` at all before. No figure moves. Threading an
+ * already-resolved map in to avoid it would hand this function a second way to
+ * be called, which is the drift it exists to remove.
  */
 export function graduationFrom(rows: readonly GraduationRow[]): Graduation {
   const venues = venuesFrom(rows);
