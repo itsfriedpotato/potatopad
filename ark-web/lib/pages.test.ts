@@ -348,6 +348,48 @@ before(async () => {
   if (!SKIP) await Promise.allSettled(SWEPT.map((path) => get(path)));
 });
 
+/* ------------- 0. claims read off the source, with no server --------------- *
+ * 🔴 THE TWO ASSERTIONS IN THIS FILE THAT MUST NOT SKIP. Everything else here
+ * needs a dev server. These read source off disk, so they also run in the
+ * no-server invocation this repo's `npm test` uses - which is where they are
+ * needed, because neither defect is visible in ONE page's HTML.
+ * -------------------------------------------------------------------------- */
+
+test("the board's hero folds graduation with the same function /stats uses", () => {
+  // On 2026-09-11 the hero read GRADUATED 3 and /stats read GRADUATED 2 for the
+  // same board, because each folded its own count: the hero counted every row
+  // carrying the flag, /stats counted only launches that could bond. Seeing it
+  // takes two pages side by side, which no fetch in this file does.
+  const src = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.ok(
+    /graduationFrom\(entries\)/.test(src),
+    "app/page.tsx no longer calls graduationFrom, so the hero is folding its own count again",
+  );
+  assert.ok(
+    !/filter\(\s*\(e\)\s*=>\s*e\.graduated\s*\)/.test(src),
+    "app/page.tsx counts graduated rows inline again, which counts launches that can never bond",
+  );
+});
+
+test("the daily bars say on screen that today is not among them", () => {
+  // The bars are complete UTC days and the grid above them is a rolling 24
+  // hours, so on a busy day they are far apart with nothing saying why.
+  // Measured 2026-09-11: VOLUME 24H $437.1K over a newest bar of $54.8K, where
+  // the window was $435.5K of today plus a $2.1K tail of the day before.
+  const src = readFileSync(new URL("../app/stats/page.tsx", import.meta.url), "utf8");
+  // JSX comments come out FIRST. The comment above that caption explains the
+  // change by quoting the old wording, so a regex over raw source finds the
+  // explanation before it finds the sentence a reader actually sees - which is
+  // exactly how this assertion failed on its first run.
+  const code = src.replace(/\{\/\*[\s\S]*?\*\/\}/g, " ");
+  const caption = code.match(/Complete UTC days[^<{]*/)?.[0] ?? "";
+  assert.ok(caption.length > 0, "the daily chart lost its caption");
+  assert.ok(
+    /today is not here yet/i.test(caption),
+    `the caption does not say today is excluded: "${caption}"`,
+  );
+});
+
 /* ------------------------------ 0. it answers ----------------------------- */
 
 test("every route answers with its own status, and none 500s", async (t: TestContext) => {

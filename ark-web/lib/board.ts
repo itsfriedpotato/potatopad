@@ -62,7 +62,28 @@ export type BoardEntry = {
   /// tick sits between the launch tick and the bond tick. Null when the launch
   /// recorded no bond tick to measure against.
   boardingBps: number | null;
-  /// The latched bond flag from the Portal, not an inference from the price.
+  /// The launch's own bond milestone, in ticks, or null when it recorded none.
+  ///
+  /// 🔴 IT IS THE ONLY FIELD HERE THAT ANSWERS "CAN THIS LAUNCH BOND AT ALL",
+  /// AND `boardingBps` ABOVE CANNOT STAND IN FOR IT. A hooked launch with no
+  /// milestone still gets a percentage - `curveProgressBps` measures it against
+  /// a product number rather than against a chain fact - so a non-null progress
+  /// figure says nothing about whether there is an event at the top.
+  ///
+  /// Non-null on the v3 line, whose record always carries one, and on hooked
+  /// Portals #4, #5 and #6, which record `tickBond` per launch. NULL ONLY on
+  /// the FIRST hooked Portal, whose launches genuinely have no milestone
+  /// anywhere on chain. {canBond} in lib/padVenues.ts is what reads it.
+  bondTick: number | null;
+  /// Whether this launch has bonded. A CHAIN FACT rather than an inference from
+  /// the price, and it is read from a DIFFERENT PLACE on each line: the
+  /// Portal's latched `bonded` word on the v3 line, and the launch's own HOOK
+  /// on the hooked line, where the Portal's record has no slot for it and the
+  /// hook latches inside the swap that crosses `bondTick`.
+  ///
+  /// 🔴 FALSE IS ALSO WHAT A HOOK THAT COULD NOT BE ASKED LOOKS LIKE - see the
+  /// note above `hookBonded` below. This field degrades toward false, never
+  /// toward null, so a count folded from it can only ever be short.
   graduated: boolean;
   /// The token's Uniswap pool, and which side of it the token sorted onto.
   ///
@@ -717,6 +738,19 @@ async function readBoardWith(
   });
 
   const latched = await latchedP;
+  /// 🔴 A HOOK THAT DID NOT ANSWER READS AS UNBONDED, AND THAT UNDERCOUNTS
+  /// WITHOUT SAYING SO. Only `success` AND `true` puts a row in this set, so a
+  /// hooked launch whose `bonded()` read blinked is reported as not graduated
+  /// while still counting toward the bondable denominator on /stats. That is a
+  /// smaller number wearing the confidence of a correct one, which is the thing
+  /// this codebase refuses everywhere else.
+  ///
+  /// LEFT AS IT IS, DELIBERATELY. The honest alternative is a tri-state
+  /// `graduated: boolean | null` threaded through `launchStage`, the card, the
+  /// list row, `pickKing` and the token page, where every one of those surfaces
+  /// would need a third rendering for "we could not ask". The read rides a
+  /// multicall that fails as a unit and has not been observed failing alone.
+  /// Stated here so the next person meets it rather than discovers it.
   const hookBonded = new Set<number>();
   hookRows.forEach(({i}, k) => {
     const r = latched?.[k];
@@ -784,8 +818,17 @@ async function readBoardWith(
     // So: a real `tickBond` is used wherever one exists, which is the v3 line
     // AND the bonded hooked line. The market-cap figure survives only for the
     // FIRST hooked Portal, whose launches genuinely have no milestone - there
-    // the number is a product statement, not a chain fact, and `launchStage`
-    // still returns "unknown" for those rows so nothing calls them bondable.
+    // the number is a product statement, not a chain fact.
+    //
+    // 🔴 THIS USED TO END "and `launchStage` still returns unknown for those
+    // rows so nothing calls them bondable", AND THE REASON WAS WRONG.
+    // `curveProgressBps` answers a number for any readable market cap, so a
+    // first-Portal row arrives at `launchStage` with a NON-NULL percentage and
+    // comes back "curve" or "curve-complete". Nothing calls those rows bondable,
+    // which was the claim worth making, but it is the `poolId` branch that
+    // stops it and never the percentage. The field that actually separates a
+    // milestone-less launch from one with a milestone is `bondTick`, which is
+    // null here and nowhere else.
     //
     // The ratio is direction-agnostic on purpose. `tickBond` sits ABOVE
     // `tickStart` when the token is currency0 and BELOW it when it is not, and
@@ -811,6 +854,12 @@ async function readBoardWith(
       priceUsdc6X18: priceX18.toString(),
       poolId: p.poolId,
       boardingBps,
+      // The milestone itself, carried rather than only its consequence. It was
+      // already destructured above to compute `boardingBps` and then thrown
+      // away, which left every consumer unable to tell a hooked launch that has
+      // a milestone from one that never had one - the two produce identical
+      // percentages. See the field on BoardEntry.
+      bondTick: p.tickBond,
       graduated: p.bonded || hookBonded.has(i),
       pool: p.pool,
       tokenIsToken0: p.tokenIsToken0,
@@ -909,10 +958,15 @@ export function launchesBy(entries: readonly BoardEntry[], creator: string): Boa
 /// last hours, and "100%" reads as "nearly there" when the truth is "done,
 /// waiting for anyone at all to press the button".
 ///
-/// `graduated` HERE IS THE PORTAL'S `bonded` FLAG, not the token's own
-/// `graduated()` getter - see the field on BoardEntry, which `readBoardWith`
-/// fills from the launch record. Two different things wear that name in this
-/// codebase and only one of them is on this type.
+/// `graduated` HERE IS THE LATCHED BOND FLAG, not the token's own
+/// `graduated()` getter - see the field on BoardEntry. Two different things
+/// wear that name in this codebase and only one of them is on this type.
+///
+/// 🔴 IT NO LONGER COMES FROM ONE PLACE, and the docstring said it did. On the
+/// v3 line it is the Portal's `bonded` word out of the launch record; on the
+/// hooked line the Portal has no slot for it and it is read off the launch's
+/// own HOOK. `readBoardWith` fills the field from whichever applies, so this
+/// function does not have to know which line it is looking at.
 export type LaunchStage =
   /// Still travelling the curve. `boardingBps` is a real percentage.
   | "boarding"
@@ -922,9 +976,17 @@ export type LaunchStage =
   | "bonded"
   /// 🔴 THE v4 HOOKED LINE, TRAVELLING. The percentage is real - the
   /// price is genuinely that far from the opening valuation toward the
-  /// milestone - but there is no bond tick, no flag and no `bond()` on this
-  /// line today, so it must not be called "boarding" or "bondable". Those words
-  /// promise a transaction. This one names a position.
+  /// milestone - but there is no `bond()` and no `bondable()` anywhere on this
+  /// line, so it must not be called "boarding" or "bondable". Those words
+  /// promise a transaction somebody sends. This one names a position.
+  ///
+  /// 🔴 "THERE IS NO BOND TICK AND NO FLAG" IS WHAT THIS USED TO SAY, AND IT
+  /// IS FALSE NOW. Portals #4, #5 and #6 record a `tickBond` per launch and
+  /// their hooks latch a `bonded` flag inside the swap that crosses it. What
+  /// has NOT changed is that nothing is left for a reader to do at the top: the
+  /// latch is automatic, which is the whole reason these two states are not
+  /// "bondable". A hooked launch that has latched is `graduated` and comes back
+  /// "bonded" above, before this state is reachable.
   | "curve"
   /// The same line, past the milestone. Nothing happened on chain when it
   /// crossed, and the copy must not imply that anything did.
@@ -947,11 +1009,17 @@ export function launchStage(e: {
   if (e.graduated) return "bonded";
   // 🔴 THE HOOKED LINE GETS ITS OWN TWO STATES, and the reason is a word
   // rather than a number. Its progress figure is REAL - the price really is
-  // that far from the opening valuation toward the milestone - but nothing
-  // happens at the top: there is no bond tick, no flag and no `bond()`, and the
-  // token is already a live pool with nowhere to migrate to. Returning
-  // "boarding" or "bondable" here would put "ready to bond" on screen and
-  // promise a transaction that will never appear.
+  // that far from the opening valuation toward the milestone - but there is
+  // nothing for a reader to send: no `bond()` and no `bondable()` exist on this
+  // line, the hook latches inside `afterSwap` by itself, and the token is
+  // already a live pool with nowhere to migrate to. Returning "boarding" or
+  // "bondable" here would put "ready to bond" on screen and promise a
+  // transaction that will never appear.
+  //
+  // A LATCHED ROW NEVER REACHES THIS BRANCH: `graduated` is tested first, and
+  // on this line it is the hook's own flag. So these two states describe a
+  // hooked launch that has not bonded, whether or not it has a milestone at
+  // all - which is a separate question, answered by `bondTick`.
   if (e.poolId != null) {
     if (e.boardingBps === null) return "unknown";
     return e.boardingBps >= 10_000 ? "curve-complete" : "curve";

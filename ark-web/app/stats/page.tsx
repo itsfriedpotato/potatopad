@@ -110,8 +110,16 @@ function DailyChart({
         <h3 className="text-[10px] uppercase tracking-[0.09em] text-gold">{title}</h3>
         <span className="text-[15px] tabular-nums text-cream">{format(latest)}</span>
       </div>
+      {/* 🔴 IT SAYS TODAY IS MISSING, because the bars and the grid above are
+          eight hours apart on a busy day and nothing said why. Measured on
+          2026-09-11: the grid read "Volume, 24h $437.1K" over a newest bar of
+          $54.8K, and the reason is entirely that the 24h window is $435.5K of
+          TODAY plus a $2.1K tail of the day before, while the bars stop at
+          midnight. "Complete UTC days" was true and nobody reads it as "so the
+          big number above is not on this chart". */}
       <p className="mt-1 text-[10px] text-muted">
-        Complete UTC days. Latest {day(daily[daily.length - 1].dayStartSec)}, peak {format(max)}.
+        Complete UTC days, so today is not here yet. Latest{" "}
+        {day(daily[daily.length - 1].dayStartSec)}, peak {format(max)}.
       </p>
 
       {/* 🔴 TALLER AND NARROWER, AND THE HEIGHT IS THE POINT. At 96px with

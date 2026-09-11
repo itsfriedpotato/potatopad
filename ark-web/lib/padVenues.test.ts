@@ -32,8 +32,8 @@ import assert from "node:assert/strict";
 import {describe, it} from "node:test";
 import type {Address} from "viem";
 
-import {decodeV4Page} from "./padStats.js";
-import {canBond, venuesFrom} from "./padVenues.js";
+import {decodeV4Page, padFigures, type PadStats} from "./padStats.js";
+import {canBond, graduationFrom, venuesFrom} from "./padVenues.js";
 
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 
@@ -176,11 +176,34 @@ describe("decoding a page of v4 Swap logs", () => {
 /// The live shape of a hooked row as `lib/board.ts` hands it over: a ZERO POOL
 /// ADDRESS, because there is no pool contract to name, and a real pool id. The
 /// zero address is the thing that used to make this row vanish.
+///
+/// `bondTick` IS NULL BECAUSE JOAN IS ON THE FIRST HOOKED PORTAL, which records
+/// no milestone anywhere on chain. That is the one hooked shape that still
+/// cannot bond, and it is why `canBond` reads the tick rather than the line.
 const joanRow = {
   address: JOAN,
   pool: ZERO as Address,
   poolId: JOAN_POOL_ID as `0x${string}`,
   priceUsdc6X18: "1420000000",
+  bondTick: null,
+};
+
+/// A hooked row from a BONDED Portal: same shape as JOAN's, with a milestone.
+///
+/// POTATO's address and hook are the live ones - it is the launch that made the
+/// board's hero and /stats disagree, having crossed $45k and latched `bonded()`
+/// on its hook inside that swap. The pool id here is a STAND-IN, like
+/// OTHER_POOL_ID above: nothing in this file hashes a pool key, and the id is
+/// only ever used as a map key.
+const POTATO = "0x333a07961b50924056B15477b409a9Ae774e1Ed7" as Address;
+const POTATO_POOL_ID = "0x2222222222222222222222222222222222222222222222222222222222222222";
+const potatoRow = {
+  address: POTATO,
+  pool: ZERO as Address,
+  poolId: POTATO_POOL_ID as `0x${string}`,
+  priceUsdc6X18: "44000000000",
+  /// Portal #4 records `tickBond` as word 9 of the launch record.
+  bondTick: -276_300,
 };
 
 /// An older-line row: a real pool contract and no pool id.
@@ -189,6 +212,9 @@ const argusRow = {
   pool: ARGUS_POOL,
   poolId: null,
   priceUsdc6X18: "9100000000",
+  /// The v3 record always carries one. Never read for a v3 row - that line can
+  /// always bond - but the type is one shape for both lines.
+  bondTick: -372_200,
 };
 
 describe("sorting launches onto their lines", () => {
@@ -199,7 +225,11 @@ describe("sorting launches onto their lines", () => {
     // Not an id this file hashed for itself. Walking a different id from the one
     // the market cap was read off would let two figures on one page describe two
     // different pools, which no label could state honestly.
-    assert.deepEqual(out.byToken.get(JOAN.toLowerCase()), {kind: "v4", poolId: JOAN_POOL_ID});
+    assert.deepEqual(out.byToken.get(JOAN.toLowerCase()), {
+      kind: "v4",
+      poolId: JOAN_POOL_ID,
+      bondTick: null,
+    });
   });
 
   it("leaves the older line on its own pool address: summed, not replaced", async () => {
@@ -256,13 +286,97 @@ describe("sorting launches onto their lines", () => {
 });
 
 describe("which launches can graduate at all", () => {
-  it("is a property of the LINE, not of the token", () => {
-    // `lib/board.ts` reports graduated:false for every hooked row because it has
-    // to report something. That false is a placeholder for a question the chain
-    // was never asked - the hooked launch record has nine fields and none of
-    // them is `bonded` - so it must never become a denominator.
+  it("is a property of the LINE AND of the milestone, not of the line alone", () => {
+    // 🔴 THIS TEST ASSERTED THE OPPOSITE UNTIL 2026-09-11, and the claim it
+    // encoded - "no hooked launch can bond" - was true of the FIRST hooked
+    // Portal and of nothing since. Portals #4, #5 and #6 record a `tickBond`
+    // per launch and their hooks latch `bonded()` inside the swap that crosses
+    // it, so those launches both can bond and do.
     assert.equal(canBond({kind: "v3", pool: ARGUS_POOL}), true);
-    assert.equal(canBond({kind: "v4", poolId: JOAN_POOL_ID}), false);
+    assert.equal(canBond({kind: "v4", poolId: POTATO_POOL_ID, bondTick: -276_300}), true);
+    // The first hooked Portal: no milestone anywhere on chain, so nothing to
+    // latch and nothing to be a denominator of.
+    assert.equal(canBond({kind: "v4", poolId: JOAN_POOL_ID, bondTick: null}), false);
     assert.equal(canBond({kind: "none"}), false);
+  });
+
+  it("reads the tick's PRESENCE, so a milestone at tick zero still counts", () => {
+    // Zero is a real tick and null is the absence of one. Folding the two
+    // together is the same mistake `boardingBps` exists to avoid, pointed at a
+    // different field.
+    assert.equal(canBond({kind: "v4", poolId: POTATO_POOL_ID, bondTick: 0}), true);
+  });
+});
+
+/// The pair of figures the board's hero and /stats both print.
+///
+/// 🔴 THE DEFECT THESE EXIST FOR WAS VISIBLE ON ONE PAGE LOAD: the hero read
+/// GRADUATED 3 and /stats read GRADUATED 2, because each folded its own count.
+/// The hero counted every row with the flag set, including launches that could
+/// never bond; /stats counted only the v3 line and so refused to count POTATO,
+/// whose hook says it already had. Neither was defensible.
+describe("counting the pad's graduations", () => {
+  const bonded = <T extends object>(r: T) => ({...r, graduated: true});
+  const unbonded = <T extends object>(r: T) => ({...r, graduated: false});
+
+  it("counts a hooked launch whose HOOK says it has bonded", () => {
+    const g = graduationFrom([bonded(potatoRow), unbonded(joanRow), bonded(argusRow)]);
+    assert.equal(g.graduated, 2, "the hooked launch its hook has latched is missing");
+    assert.equal(g.bondable, 2);
+  });
+
+  it("leaves a milestone-less hooked launch out of BOTH figures", () => {
+    // Counting JOAN in the denominator is how "1 of 2" gets printed for a pad
+    // where only one launch was ever eligible.
+    const g = graduationFrom([unbonded(joanRow), bonded(argusRow)]);
+    assert.equal(g.graduated, 1);
+    assert.equal(g.bondable, 1);
+    // And it cannot enter the numerator by carrying a flag it should not have.
+    assert.deepEqual(graduationFrom([bonded(joanRow)]), {graduated: 0, bondable: 0});
+  });
+
+  it("NULLS both figures when a launch could not be classified", () => {
+    // An unpriced hooked row means its pool id names nothing, so `venuesFrom`
+    // fails whole rather than returning a map one launch short. A count that
+    // dropped that row would be smaller than the truth and would render with
+    // exactly the confidence of a correct one.
+    const g = graduationFrom([bonded({...potatoRow, priceUsdc6X18: "0"}), bonded(argusRow)]);
+    assert.deepEqual(g, {graduated: null, bondable: null});
+  });
+
+  it("gives the hero and /stats the same answer, which is the whole point", () => {
+    // The two surfaces, run side by side off one board. The hero renders the
+    // count directly; /stats renders it through `padFigures`. The other half of
+    // the guarantee - that app/page.tsx still CALLS this - is asserted off the
+    // source in lib/pages.test.ts, because no unit test can see a JSX file's
+    // arithmetic.
+    const rows = [bonded(potatoRow), unbonded(joanRow), bonded(argusRow)];
+    const g = graduationFrom(rows);
+    const hero = g.graduated === null ? "-" : String(g.graduated);
+
+    const zero: PadStats = {
+      tokensLaunched: rows.length,
+      graduated: g.graduated,
+      bondable: g.bondable,
+      marketCapUsdc6: 0n,
+      liquidityUsdc6V3Only: 0n,
+      burnedValueUsdc6: 0n,
+      burnedByToken: [],
+      daily: [],
+      window: null,
+      allTime: null,
+      windowHours: 24,
+    };
+    const figure = padFigures(zero).find((f) => f.label === "Graduated");
+    assert.equal(hero, figure?.known);
+    assert.equal(hero, "2");
+    // The denominator is the bondable set and never the launch count: three
+    // launched, two that could ever bond.
+    assert.match(figure?.hint ?? "", /Of 2 with a milestone to reach/);
+    assert.ok(!/Of 3\b/.test(figure?.hint ?? ""), `hint counts every launch: ${figure?.hint}`);
+  });
+
+  it("shows an empty board as zero of zero, never as unreadable", () => {
+    assert.deepEqual(graduationFrom([]), {graduated: 0, bondable: 0});
   });
 });

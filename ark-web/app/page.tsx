@@ -7,6 +7,7 @@ import {EyeProgress} from "@/components/EyeProgress";
 import {Spark} from "@/components/Spark";
 import {KingOfTheHill} from "@/components/KingOfTheHill";
 import {launchStage, pickKing, readBoard, type BoardEntry} from "@/lib/board";
+import {graduationFrom} from "@/lib/padVenues";
 import {lastTradeLabel, readLastTrades, venueKey, type LastTrades} from "@/lib/lastTrade";
 import {boardingLabel} from "@/components/ProgressBar";
 import {TokenAvatar} from "@/components/TokenAvatar";
@@ -413,11 +414,16 @@ function TokenCard({
   // the Portal's own bondable() said no.
   //
   // 🔴 "unknown" IS ITS OWN BRANCH, and leaving it out is how this card
-  // announced "Boarding, 0%" for a token with no bonding curve at all. The v4
-  // hooked line does not bond: there is no bond tick, `boardingBps` is null
-  // rather than zero, and a progress reading of any kind is a claim about an
-  // event that cannot happen. The table beside it already prints a dash for
-  // this; the card now says the same thing in words.
+  // announced "Boarding, 0%" for a token with no bonding curve at all:
+  // `boardingBps` is null rather than zero there, and a progress reading of any
+  // kind is a claim about an event that cannot happen. The table beside it
+  // already prints a dash for this; the card now says the same in words.
+  //
+  // 🔴 IT USED TO SAY "the v4 hooked line does not bond: there is no bond
+  // tick", AND THAT IS FALSE. Portals #4, #5 and #6 record a milestone per
+  // launch and their hooks latch the flag on the swap that crosses it, so those
+  // rows do reach "bonded". What no hooked launch has is a `bond()` for anyone
+  // to send, which is why "bondable" is still not a state on that line.
   const spoken =
     stage === "bonded"
       ? "Left the curve"
@@ -860,13 +866,17 @@ function TokenListRow({
                 ? "Past milestone"
             : stage === "unknown"
               ? // 🔴 NOT A DASH. This column's dash is its mark for "not
-                // readable", and that is the wrong claim here: the v4 hooked line
-                // has no bonding curve at all - `ArgusV4HookedPortal` says so in
-                // its own header, against fifty mentions of bonding in the v3
-                // Portal - so there is nothing to read rather than something we
-                // failed to. The token is a live Uniswap v4 pool from its launch
-                // block and never graduates, because it was never waiting to.
+                // readable", and that is the wrong claim here: this launch has
+                // no progress to read rather than progress we failed to read.
                 // The card beside this says "No bonding curve"; they must agree.
+                //
+                // 🔴 IT USED TO SAY THIS OF THE WHOLE v4 HOOKED LINE, AND THAT
+                // IS FALSE TWICE OVER NOW. Portals #4, #5 and #6 record a
+                // milestone and their hooks latch a flag, so those rows reach
+                // this column as a percentage or as "Left the curve"; and a
+                // first-Portal row gets a percentage too, measured against a
+                // product number by `curveProgressBps`. What lands here is a
+                // launch with no readable progress of any kind.
                 "No curve"
               : `${Math.min(100, Math.round((token.boardingBps ?? 0) / 100))}%`}
           </span>
@@ -952,6 +962,9 @@ export default async function BoardPage() {
 
   const live = entries.map((t, i) => toRow(t, i, buys));
   const king = pickKing(entries);
+  // The hero's bonding pair, folded by the one function /stats folds it with.
+  // Pure and free: a loop over rows this page already holds, and no read.
+  const graduation = graduationFrom(entries);
   return (
     <main className="mx-auto max-w-[1180px] px-4 sm:px-10">
       <section className="pt-3">
@@ -1075,7 +1088,17 @@ export default async function BoardPage() {
             <dl className="mt-5 flex flex-wrap gap-x-8 gap-y-3">
               {[
                 ["Launched", String(entries.length)],
-                ["Graduated", String(entries.filter((e) => e.graduated).length)],
+                // 🔴 THE SAME FOLD /stats USES, AND IT WAS AN INLINE FILTER
+                // OVER EVERY ROW. `entries.filter(e => e.graduated)` counts
+                // launches that could never bond, and on the day the board
+                // started reading `bonded()` off each hook it began counting
+                // POTATO while /stats still did not: GRADUATED 3 here and
+                // GRADUATED 2 there, on one page load. See {graduationFrom}.
+                //
+                // A DASH, NOT A NUMBER, when the lines could not be told apart.
+                // A count that quietly dropped the rows it failed to classify
+                // would be smaller than the truth and look exactly like it.
+                ["Graduated", graduation.graduated === null ? "-" : String(graduation.graduated)],
                 ["Total cap", formatCompactUsd(entries.reduce((a, e) => a + BigInt(e.marketCapUsdc6), 0n))],
               ].map(([label, value]) => (
                 <div key={label}>

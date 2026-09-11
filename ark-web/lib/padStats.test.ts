@@ -385,15 +385,15 @@ describe("what the page is willing to say", () => {
     // "1" beside "Coins launched 1" is a 100% graduation RATE to anyone reading
     // it as a ratio, and that is not the claim being made.
     //
-    // 🔴 AND THE DENOMINATOR IS `bondable`, NOT `tokensLaunched`. The hooked
-    // line has no bond flag and no curve, so its launches can never enter the
-    // numerator. Stating four when only two were ever eligible is a rate that is
-    // wrong, and wrong in the direction a reader cannot detect: it looks like a
-    // pad that graduates a quarter of what it launches.
+    // 🔴 AND THE DENOMINATOR IS `bondable`, NOT `tokensLaunched`. A launch that
+    // recorded no bond milestone can never enter the numerator. Stating four
+    // when only two were ever eligible is a rate that is wrong, and wrong in the
+    // direction a reader cannot detect: it looks like a pad that graduates a
+    // quarter of what it launches.
     const g = find(stats({tokensLaunched: 4, bondable: 2, graduated: 1}), "Graduated");
     assert.equal(g?.known, "1");
-    assert.match(g?.hint ?? "", /Of 2 with a curve to finish/);
-    assert.ok(!/Of 4/.test(g?.hint ?? ""), `hint counts the hooked line: ${g?.hint}`);
+    assert.match(g?.hint ?? "", /Of 2 with a milestone to reach/);
+    assert.ok(!/Of 4/.test(g?.hint ?? ""), `hint counts every launch: ${g?.hint}`);
     assert.ok(!/%/.test(g?.hint ?? ""));
   });
 
@@ -407,13 +407,22 @@ describe("what the page is willing to say", () => {
     assert.ok(!/Of \d/.test(g?.hint ?? ""), `hint invents a denominator: ${g?.hint}`);
   });
 
-  it("does not let the hooked line read as a launch that failed to graduate", () => {
-    // The whole pad today: three launches, one of them hooked. The figure must
-    // not be "1 of 3", which is what counting every launch into the denominator
-    // produces, and the hint has to say why the numbers differ.
+  it("does not let a milestone-less launch read as one that failed to graduate", () => {
+    // Three launches, one of which never had a milestone to reach. The figure
+    // must not be "2 of 3", which is what counting every launch into the
+    // denominator produces, and the hint has to say why the numbers differ.
+    //
+    // 🔴 THIS USED TO ASSERT THE HINT SAID "hooked line has no curve", WHICH IS
+    // NOW A FALSE SENTENCE. Hooked Portals #4, #5 and #6 record a milestone and
+    // their hooks latch the flag, so those launches are in both numbers. What is
+    // excluded is a launch with no milestone, on either line.
     const g = find(stats({tokensLaunched: 3, bondable: 2, graduated: 2}), "Graduated");
     assert.equal(g?.known, "2");
-    assert.match(g?.hint ?? "", /hooked line has no curve/i);
+    assert.match(g?.hint ?? "", /no milestone is in neither number/i);
+    assert.ok(
+      !/hooked line has no curve/i.test(g?.hint ?? ""),
+      `the hint still says the hooked line cannot bond: ${g?.hint}`
+    );
   });
 
   // THE BURN MOVED FROM A CARD TO A SECTION, and these moved with it rather
@@ -523,6 +532,12 @@ describe("pricing a burn against the market cap it sits inside", () => {
     pool: "0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02",
     /// Hookless, so there is no v4 pool id to stand in for the pool above.
     poolId: null,
+    /// Unread here - these tests are about pricing - and null rather than a
+    /// number for the same reason `creator` is: the rest of this fixture is a
+    /// real launch with real figures, so an invented tick would be the one
+    /// made-up fact in it. `canBond` never sees this row, and on the v3 line it
+    /// would not read the tick anyway.
+    bondTick: null,
     tokenIsToken0: false,
     logo: null,
     buyTaxBps: null,
@@ -636,5 +651,86 @@ describe("folding swaps into days", () => {
     assert.deepEqual(foldDaily([], now), []);
     // Only today has traded, and today is not drawable.
     assert.deepEqual(foldDaily([sw(at(3, 9), 5n)], now), []);
+  });
+});
+
+/// The bars against the 24h figure printed beside them.
+///
+/// 🔴 WHAT LOOKED LIKE A BUG AND WAS NOT. On 2026-09-11 /stats showed VOLUME 24H
+/// $437.1K above a newest bar of $54.8K: eight times apart, on one page, from
+/// one walk. Reconciled against Arc the same day, by re-walking the last 3.2
+/// days of Swap logs on both lines: the two closed days came back EXACTLY as
+/// drawn ($76,447.55 / 583 swaps for 9 Sep, $54,805.61 / 410 for 10 Sep), and
+/// the 24h window was $435,492.15 of the day IN PROGRESS plus a $2,074.89 tail
+/// of the day before it. No swap in the walk was missing a `blockTimestamp`, so
+/// none was dropped from a bucket. The series was right; the caption did not say
+/// today was missing from it.
+///
+/// So what is pinned here is the IDENTITY that makes the two reconcilable, not
+/// the caption's wording - that is asserted off the source in lib/pages.test.ts.
+/// If a venue is ever missed or a walk truncated, the bars and the window go
+/// wrong TOGETHER and this stays green; what it catches is the two drifting
+/// apart, which is what a second fold or a moved day boundary would do.
+describe("the bars and the 24h figure come out of one walk", () => {
+  const DAY = 86_400;
+  const D0 = 1_788_480_000;
+  const at = (d: number, h: number) => D0 + d * DAY + h * 3_600;
+  const sw = (tsSec: number, usdc6: bigint) => ({
+    pool: "0xp",
+    block: 1,
+    tsSec,
+    usdc6,
+    token18: 0n,
+  });
+  /// Evening of day 2, so days 0 and 1 are complete and day 2 is in progress -
+  /// the same shape as the live page, where the walk's head sat at 22:54 UTC.
+  const now = at(2, 20);
+
+  /// Day 2 is the spike, the way 11 September was.
+  const swaps = [
+    sw(at(0, 3), 10_000_000n),
+    sw(at(1, 9), -20_000_000n),
+    /// Inside the rolling window AND inside yesterday's bar: the "tail" that
+    /// makes the 24h figure larger than today alone.
+    sw(at(1, 22), -5_000_000n),
+    sw(at(2, 1), 300_000_000n),
+    sw(at(2, 19), -100_000_000n),
+  ];
+  const magnitude = (from: number) =>
+    swaps
+      .filter((s) => s.tsSec >= from)
+      .reduce((a, s) => a + (s.usdc6 < 0n ? -s.usdc6 : s.usdc6), 0n);
+
+  it("draws every complete day and leaves exactly the day in progress out", () => {
+    const bars = foldDaily(swaps, now);
+    const drawn = bars.reduce((a, b) => a + b.volumeUsdc6, 0n);
+    const everything = foldWindow(swaps, 0, 0n).volumeUsdc6;
+    // The whole claim, as one equation: bars + today = the walk. Nothing else
+    // is missing from the chart, and today is.
+    assert.equal(drawn + magnitude(at(2, 0)), everything);
+    assert.equal(bars.at(-1)?.dayStartSec, at(1, 0), "the newest bar is not yesterday");
+  });
+
+  it("is mostly the day the bars do not draw, which is why they look far apart", () => {
+    const bars = foldDaily(swaps, now);
+    const w = foldWindow(swaps, now - 24 * 3_600, 0n);
+    const newest = bars.at(-1)?.volumeUsdc6 ?? 0n;
+    // $405 of window over a $25 newest bar, from the same five swaps. The gap
+    // is the day in progress, not a missing venue.
+    assert.equal(w.volumeUsdc6, 405_000_000n);
+    assert.equal(newest, 25_000_000n);
+    assert.ok(w.volumeUsdc6 > newest * 10n);
+  });
+
+  it("leaves a tail of yesterday in the window that IS inside yesterday's bar", () => {
+    // The check the live reconciliation turned on: 24h minus today must be a
+    // subset of the last complete day. Negative or larger than the bar would
+    // mean the two folds disagree about a trade.
+    const bars = foldDaily(swaps, now);
+    const w = foldWindow(swaps, now - 24 * 3_600, 0n);
+    const tail = w.volumeUsdc6 - magnitude(at(2, 0));
+    const newest = bars.at(-1)?.volumeUsdc6 ?? 0n;
+    assert.equal(tail, 5_000_000n);
+    assert.ok(tail >= 0n && tail <= newest, `tail ${tail} is not a subset of ${newest}`);
   });
 });

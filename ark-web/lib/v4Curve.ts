@@ -9,18 +9,26 @@
 /// AMM's own maths is the curve, which is what "virtual" means. The percentage
 /// below is a true statement about where the price sits between two valuations.
 ///
-/// NOT REAL: any event at the top. The v4 line has NO `bondFdvUsdc6`, no
-/// `tickBond`, no `bonded` flag and no `bond()` — `ArgusV4HookedPortal` mentions
-/// bonding exactly once, in a comment saying there is none, against fifty
-/// mentions in `ArgusPortal`. Nothing happens on chain when this reaches 100%.
-/// The token is already a live Uniswap v4 pool and there is nowhere for it to
-/// migrate to.
+/// NOT REAL: any event at the top, FOR THE LAUNCHES THIS MODULE IS REACHED FOR.
+/// The first hooked Portal has no `bondFdvUsdc6`, no `tickBond`, no `bonded`
+/// flag and no `bond()`, so nothing happens on chain when its curve reaches
+/// 100%. The token is already a live Uniswap v4 pool with nowhere to migrate to.
+///
+/// 🔴 THAT IS NO LONGER TRUE OF THE HOOKED LINE AS A WHOLE, AND THIS HEADER
+/// CLAIMED IT WAS. Portals #4, #5 and #6 record a real `tickBond` per launch
+/// and their hooks latch a `bonded` flag inside the swap that crosses it. Those
+/// launches never reach this file: `lib/board.ts` routes a row to
+/// `curveProgressBps` only when its `tickBond` is null, and to
+/// `bondProgressBps` against the real milestone otherwise. So the arithmetic
+/// below is untouched by that change and its SCOPE is now one Portal, not a
+/// line.
 ///
 /// So the FIGURE may be shown and the MILESTONE may be named. The words
-/// "graduates", "migrates" and "bonds" must not be used of this line, because
-/// each of them promises a transaction that will never appear. `launchStage`
-/// gives hooked rows `"unknown"` rather than `"bondable"` for exactly that
-/// reason, and this module deliberately does not change that.
+/// "graduates", "migrates" and "bonds" must not be used of a launch with no
+/// milestone, because each of them promises an event that will never happen to
+/// it. What is true of every hooked launch, milestone or not, is that there is
+/// no `bond()` and no `bondable()` for anyone to call: where a latch exists the
+/// hook does it itself, inside `afterSwap`.
 ///
 /// WHEN THE REAL ONE SHIPS, this file is what it replaces: the target stops
 /// being a constant here and starts being a field on the launch record, and the
