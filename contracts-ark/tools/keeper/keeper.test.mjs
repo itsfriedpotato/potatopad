@@ -3651,6 +3651,11 @@ describe("Portal #6: the launch names its own quote", () => {
           if (sel === SEL.launchStructWords) return {result: ret(w(11))};
           if (sel === SEL.getTokens) return {result: ret(w(32), w(1), aWord(TOKEN6))};
           if (sel === SEL.maxTaxBps) return {result: ret(w(1000))};
+          // The two getters `padKind` settles the line on. #6's compiled ABI has
+          // both, and has no `lockerTreasuryBps()` - which falls to the revert
+          // below, exactly as it does on chain.
+          if (sel === SEL.poolManager) return {result: ret(aWord("0x8366a39cc670b4001a1121b8f6a443a643e40951"))};
+          if (sel === SEL.splitterImpl) return {result: ret(aWord("0x6666000000000000000000000000000000000050"))};
           return REVERT_NO_DATA;
         }),
         contractFake("portal6-token", "ArgusV4LaunchToken", TOKEN6, {
@@ -3673,6 +3678,13 @@ describe("Portal #6: the launch names its own quote", () => {
         }),
       ])
     );
+
+    // THE GATE EVERYTHING BELOW SITS BEHIND, and SPEC_PORTAL6 §2.6's last row: a
+    // #6 pad classifies as the hooked line on the SAME getters, with no change
+    // to the discriminator, and its declared width rides along as evidence.
+    const k = await padKind(rpc, PAD6);
+    assert.equal(k.kind, "v4hooked", `a Portal #6 pad must classify as the hooked line: ${k.why}`);
+    assert.equal(k.launchStructWords, 11);
 
     const pad = await readPadLaunches(rpc, PAD6, "v4hooked");
     assert.equal(pad.ok, true, `a Portal #6 pad must be read, not refused: ${pad.why}`);
