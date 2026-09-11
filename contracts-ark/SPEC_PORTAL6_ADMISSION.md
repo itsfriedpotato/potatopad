@@ -25,9 +25,9 @@ The owner ruled against the two-class model. Final:
    launch, whoever calls. A quote that can pause or blacklist turns every sell into a revert
    (a dead market, `SPEC_PORTAL6.md` §2.4), it can gain that power in any later block, and no
    launch-time guard sees a later block. The only defence is refusing such tokens by name.
-2. **Approving waits the timelock; revoking is instant.** The eta is
-   `block.timestamp + timelockDelay`, the same delay the pointers use (4 hours at deploy; a
-   raise slows approvals with it).
+2. **Approving and revoking are both instant**, by the owner's revised ruling (the first
+   version queued approvals behind `timelockDelay`). An approval therefore gives watchers
+   no on-chain notice before a launch can use it.
 3. **The default quote is approved at construction and cannot be revoked** (§0.3).
 
 §6's limitation is unchanged: a quote that is not native-mirrored is not fund-safe through
@@ -48,16 +48,15 @@ leaves every launch; and `raiseTimelockDelay`. `V4HookedLaunchParams.quoteRef` i
 
 | function | gate | does |
 |---|---|---|
-| `queueQuoteApproval(quote) → eta` | admin | G1; `QuoteAlreadyApproved` if approved; eta = now + `timelockDelay`; `QuoteApprovalQueued` |
-| `executeQuoteApproval(quote)` | admin | as `executePointer`: `NotQueued`, `TimelockNotElapsed(eta)`, one-shot, G1 re-run; `QuoteApproved` |
-| `cancelQuoteApproval(quote)` | admin | `NotQueued`, else delete; `QuoteApprovalCancelled` |
+| `approveQuote(quote)` | admin, instant | G1; `QuoteAlreadyApproved` if approved; `QuoteApproved` |
 | `revokeQuote(quote)` | admin, instant | `DefaultQuoteNotRevocable`, `QuoteNotApproved`; `QuoteRevoked` |
-| `quoteApproved`, `quoteApprovalEta` | view | public mappings |
+| `quoteApproved(quote)` | view | public mapping |
 | `launch` | anyone | `QuoteNotApproved` unless approved, then G1 |
 
 G1 (`_assertQuoteShape`: code, `decimals() <= 18`, error `QuoteShape`) now lives in the
-Portal and runs at queue, at execute, at every launch, and on the default in the
-constructor. The fee-on-transfer probe in `ArgusV4DevBuyERC20` is unchanged.
+Portal and runs at approval, at every launch, and on the default in the constructor (Arc
+mainnet's `0x3600` passes: 1,798 bytes of code, `decimals()` 6). The fee-on-transfer probe
+in `ArgusV4DevBuyERC20` is unchanged.
 
 ### 0.3 The default quote cannot be revoked
 
@@ -88,15 +87,21 @@ constructor emits `QuoteApproved(default)`, so the approved set can be rebuilt f
 |---|---|---|
 | before (`e7ee538`, two-class) | 21,978 | 2,598 |
 | two-class admission removed, nothing added | 20,298 | 4,278 |
-| after (allowlist and both carryovers) | 22,753 | 1,823 |
+| queued approval and both carryovers (`0e76ef2`) | 22,753 | 1,823 |
+| instant approval and both carryovers | 22,000 | 2,576 |
 
-Removing the two-class admission freed 1,680 bytes; the allowlist, inline G1 and the two
-carryovers cost 2,455. The before figure matches §9 exactly, on forge 1.5.1 where §9 ran 1.7.1.
+Removing the two-class admission freed 1,680 bytes; the instant allowlist, inline G1 and the
+two carryovers cost 1,702. Instant approval is 753 smaller than the queued version. The
+before figure matches §9 exactly, on forge 1.5.1 where §9 ran 1.7.1. A whole-project
+`forge build --sizes` (122 files) at `0e76ef2` compiles clean and exits 1 only because
+`IdentityPortal`, a Portal #5 test double, is 28,001 bytes (pre-existing; see
+`REMEDIATE_PORTAL_SETTABLE_POINTERS.md` §5).
 
-`test/unit/ArgusV4Portal6Admission.t.sol`: 24 tests, all green. `Portal6QuoteAllowlistTest`
-(22) drives a real constructed Portal, including a launch built on a `RETURN(0,0)` blob that
-reverts `HookHasNoCode(<predicted hook>)`, controlled by the audited blob's
-`HookDeployFailed`. `DevBuyERC20FeeOnTransferTest` (2) is unchanged.
+`test/unit/ArgusV4Portal6Admission.t.sol`: 22 tests, all green. `Portal6QuoteAllowlistTest`
+(20) drives a real constructed Portal, including an approve-then-launch in one block with no
+warp, and a launch built on a `RETURN(0,0)` blob that reverts
+`HookHasNoCode(<predicted hook>)`, controlled by the audited blob's `HookDeployFailed`.
+`DevBuyERC20FeeOnTransferTest` (2) is unchanged.
 
 ### 0.6 Where the earlier documents did not match the source
 

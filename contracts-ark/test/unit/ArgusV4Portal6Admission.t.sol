@@ -21,12 +21,11 @@ import {ArgusV4DevBuyERC20} from "../../src/libraries/ArgusV4DevBuyERC20.sol";
 
       PART A - a REAL {ArgusV4Portal6}, built with the same code-bearing
                stubs `HookedPortalUnlockSurface.t.sol` uses for Portal #5.
-               The allowlist (queue / execute / cancel / revoke, the default
-               quote, G1 at queue, execute and launch), the two-step timelock
-               raise, and the hook-blob screen and bound. No launch here
-               reaches a pool: each reverts at or before `_deployHook`, the
-               deepest point the stubs support and the deepest these tests
-               need.
+               The allowlist (instant approve and revoke, the default quote,
+               G1 at approval and at launch), the two-step timelock raise, and
+               the hook-blob screen and bound. No launch here reaches a pool:
+               each reverts at or before `_deployHook`, the deepest point the
+               stubs support and the deepest these tests need.
 
       PART B - {ArgusV4DevBuyERC20-devBuy}'s fee-on-transfer probe, called
                directly (it is an external library function; the pull and
@@ -207,10 +206,7 @@ contract Portal6QuoteAllowlistTest is Test {
 
     function _approve(address q) internal {
         vm.prank(admin);
-        uint64 eta = portal.queueQuoteApproval(q);
-        vm.warp(eta);
-        vm.prank(admin);
-        portal.executeQuoteApproval(q);
+        portal.approveQuote(q);
     }
 
     /// @dev Valid in every field `launch` checks before admission, so the
@@ -243,7 +239,6 @@ contract Portal6QuoteAllowlistTest is Test {
 
     function test_defaultQuote_approvedAtDeploy_andLogged() public {
         assertTrue(portal.quoteApproved(address(usdc)));
-        assertEq(portal.quoteApprovalEta(address(usdc)), 0);
 
         vm.recordLogs();
         ArgusV4Portal6 fresh = _deploy();
@@ -276,90 +271,64 @@ contract Portal6QuoteAllowlistTest is Test {
         _launch(admin, address(other));
     }
 
-    /// @notice The control that gives the refusal above its meaning: the SAME
-    ///         launch, once `other` is approved, gets past admission and runs
-    ///         into the stubs at the hook CREATE2 (the audited hook refuses an
-    ///         unmined address, so {HookDeployFailed}). Approval, and nothing
-    ///         else, moved it.
-    function test_approvedQuote_launchPassesAdmission() public {
-        _approve(address(other));
-        vm.expectRevert(ArgusV4Portal6.HookDeployFailed.selector);
-        _launch(creator, address(other));
-    }
+    // ---- approve: instant, G1-checked, logged --------------------------------
 
-    // ---- queue / execute / cancel ------------------------------------------
-
-    function test_queue_thenExecuteBeforeEtaReverts_afterEtaSucceeds() public {
-        uint64 want = uint64(block.timestamp + DELAY);
-
-        vm.expectEmit(true, false, false, true, address(portal));
-        emit ArgusV4Portal6.QuoteApprovalQueued(address(other), want);
-        vm.prank(admin);
-        uint64 eta = portal.queueQuoteApproval(address(other));
-
-        assertEq(eta, want);
-        assertEq(portal.quoteApprovalEta(address(other)), eta);
-        assertFalse(portal.quoteApproved(address(other)));
-
-        vm.warp(eta - 1);
-        vm.prank(admin);
-        vm.expectRevert(abi.encodeWithSelector(ArgusV4Portal6.TimelockNotElapsed.selector, eta));
-        portal.executeQuoteApproval(address(other));
-
-        vm.warp(eta);
+    function test_approve_isInstantAndLogged() public {
         vm.expectEmit(true, false, false, false, address(portal));
         emit ArgusV4Portal6.QuoteApproved(address(other));
         vm.prank(admin);
-        portal.executeQuoteApproval(address(other));
+        portal.approveQuote(address(other));
 
         assertTrue(portal.quoteApproved(address(other)));
-        assertEq(portal.quoteApprovalEta(address(other)), 0);
-
-        // One-shot: executing consumed the entry.
-        vm.prank(admin);
-        vm.expectRevert(ArgusV4Portal6.NotQueued.selector);
-        portal.executeQuoteApproval(address(other));
     }
 
-    function test_queue_alreadyApprovedIsRefused() public {
-        vm.prank(admin);
+    /// @notice Approve, then launch, in the same block with no warp. The launch
+    ///         gets past admission and runs into the stubs at the hook CREATE2
+    ///         (the audited hook refuses an unmined address, so
+    ///         {HookDeployFailed}). Before the approval the same launch is
+    ///         refused {QuoteNotApproved}, so approval alone moved it.
+    function test_approveThenLaunch_sameBlock_noWarp() public {
+        uint256 t = block.timestamp;
+        uint256 n = block.number;
+
+        vm.expectRevert(ArgusV4Portal6.QuoteNotApproved.selector);
+        _launch(creator, address(other));
+
+        _approve(address(other));
+        vm.expectRevert(ArgusV4Portal6.HookDeployFailed.selector);
+        _launch(creator, address(other));
+
+        assertEq(block.timestamp, t);
+        assertEq(block.number, n);
+    }
+
+    function test_approve_alreadyApprovedIsRefused() public {
+        vm.startPrank(admin);
         vm.expectRevert(ArgusV4Portal6.QuoteAlreadyApproved.selector);
-        portal.queueQuoteApproval(address(usdc));
+        portal.approveQuote(address(usdc));
+
+        portal.approveQuote(address(other));
+        vm.expectRevert(ArgusV4Portal6.QuoteAlreadyApproved.selector);
+        portal.approveQuote(address(other));
+        vm.stopPrank();
     }
 
-    function test_cancel_withdrawsTheQueuedApproval() public {
-        vm.prank(admin);
-        uint64 eta = portal.queueQuoteApproval(address(other));
-
-        vm.expectEmit(true, false, false, false, address(portal));
-        emit ArgusV4Portal6.QuoteApprovalCancelled(address(other));
-        vm.prank(admin);
-        portal.cancelQuoteApproval(address(other));
-        assertEq(portal.quoteApprovalEta(address(other)), 0);
-
-        vm.warp(eta);
-        vm.prank(admin);
-        vm.expectRevert(ArgusV4Portal6.NotQueued.selector);
-        portal.executeQuoteApproval(address(other));
+    /// @notice No quote queue and no eta: the two-step approval's selectors
+    ///         are gone, not left beside the instant one.
+    function test_noQuoteQueue() public {
+        bytes[4] memory calls = [
+            abi.encodeWithSignature("queueQuoteApproval(address)", address(other)),
+            abi.encodeWithSignature("executeQuoteApproval(address)", address(other)),
+            abi.encodeWithSignature("cancelQuoteApproval(address)", address(other)),
+            abi.encodeWithSignature("quoteApprovalEta(address)", address(other))
+        ];
+        vm.startPrank(admin);
+        for (uint256 i; i < calls.length; ++i) {
+            (bool ok,) = address(portal).call(calls[i]);
+            assertFalse(ok);
+        }
+        vm.stopPrank();
         assertFalse(portal.quoteApproved(address(other)));
-
-        vm.prank(admin);
-        vm.expectRevert(ArgusV4Portal6.NotQueued.selector);
-        portal.cancelQuoteApproval(address(other));
-    }
-
-    /// @notice "If it is raised, approvals slow with it": the eta reads the
-    ///         live {timelockDelay}, the same one the pointers use.
-    function test_approvalEta_followsARaisedTimelock() public {
-        vm.prank(admin);
-        uint64 raiseEta = portal.queueTimelockDelay(8 hours);
-        vm.warp(raiseEta);
-        vm.prank(admin);
-        portal.executeTimelockDelay(8 hours);
-
-        vm.prank(admin);
-        uint64 eta = portal.queueQuoteApproval(address(other));
-        assertEq(eta, block.timestamp + 8 hours);
     }
 
     // ---- revoke --------------------------------------------------------------
@@ -383,47 +352,36 @@ contract Portal6QuoteAllowlistTest is Test {
         portal.revokeQuote(address(other));
     }
 
-    function test_reapprovalAfterRevoke_waitsTheTimelockAgain() public {
+    function test_reapproveAfterRevoke_isInstantAgain() public {
         _approve(address(other));
         vm.prank(admin);
         portal.revokeQuote(address(other));
 
-        vm.prank(admin);
-        uint64 eta = portal.queueQuoteApproval(address(other));
-        assertEq(eta, block.timestamp + DELAY);
-        assertFalse(portal.quoteApproved(address(other)));
+        _approve(address(other));
+        assertTrue(portal.quoteApproved(address(other)));
     }
 
-    // ---- G1, at queue, at execute, at launch -----------------------------------
+    // ---- G1, at approval and at launch -----------------------------------------
 
-    function test_G1_refusedAtQueue() public {
+    function test_G1_refusedAtApprove() public {
         MockQuote wide = new MockQuote("WIDE", 19);
 
         vm.startPrank(admin);
         vm.expectRevert(ArgusV4Portal6.QuoteShape.selector);
-        portal.queueQuoteApproval(address(0xC0DE1E55)); // no code
+        portal.approveQuote(address(0xC0DE1E55)); // no code
 
         vm.expectRevert(ArgusV4Portal6.QuoteShape.selector);
-        portal.queueQuoteApproval(address(stub)); // code, no `decimals()`
+        portal.approveQuote(address(stub)); // code, no `decimals()`
 
         vm.expectRevert(ArgusV4Portal6.QuoteShape.selector);
-        portal.queueQuoteApproval(address(wide)); // 19 decimals
+        portal.approveQuote(address(wide)); // 19 decimals
 
         // Control: 18 is the bound, inclusive.
-        portal.queueQuoteApproval(address(other));
+        portal.approveQuote(address(other));
         vm.stopPrank();
-    }
 
-    function test_G1_reRunAtExecute() public {
-        vm.prank(admin);
-        uint64 eta = portal.queueQuoteApproval(address(other));
-        other.setDecimals(19);
-        vm.warp(eta);
-
-        vm.prank(admin);
-        vm.expectRevert(ArgusV4Portal6.QuoteShape.selector);
-        portal.executeQuoteApproval(address(other));
-        assertFalse(portal.quoteApproved(address(other)));
+        assertFalse(portal.quoteApproved(address(wide)));
+        assertTrue(portal.quoteApproved(address(other)));
     }
 
     function test_G1_reRunAtLaunch() public {
@@ -436,17 +394,14 @@ contract Portal6QuoteAllowlistTest is Test {
 
     // ---- every admin function is admin-only -------------------------------------
 
-    /// @dev All eleven state-changing admin entry points: the seven this
-    ///      round added and the four pointer functions it kept.
+    /// @dev All nine state-changing admin entry points: the two quote
+    ///      functions, the three raise functions and the four pointer
+    ///      functions.
     function test_everyAdminFunction_isOnlyAdmin() public {
         vm.startPrank(stranger);
 
         vm.expectRevert(ArgusV4Portal6.NotAdmin.selector);
-        portal.queueQuoteApproval(address(other));
-        vm.expectRevert(ArgusV4Portal6.NotAdmin.selector);
-        portal.executeQuoteApproval(address(other));
-        vm.expectRevert(ArgusV4Portal6.NotAdmin.selector);
-        portal.cancelQuoteApproval(address(other));
+        portal.approveQuote(address(other));
         vm.expectRevert(ArgusV4Portal6.NotAdmin.selector);
         portal.revokeQuote(address(other));
 
