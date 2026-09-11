@@ -492,9 +492,9 @@ export default function DocsPage() {
                 [
                   "Creator funds",
                   <>
-                    Credited in the split contract, then delivered by <Code>claim(creator)</Code>. Anyone can
-                    call it and it always pays the creator. The Argus keeper sends it; creators can also claim
-                    from the token page.
+                    Credited in the split contract, then claimed by the creator from the token page.
+                    The keeper does not claim it for them. <Code>claim(creator)</Code> is
+                    permissionless and always pays the creator, so anyone may call it.
                   </>,
                 ],
                 ["Retroactive", "No. Only distributions that land while you hold."],
