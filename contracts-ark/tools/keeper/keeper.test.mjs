@@ -55,7 +55,7 @@ import {
   spreadBps,
   valueX18,
 } from "./lib/price.mjs";
-import {broadcast, receiptOutcome, recheckVerdict} from "./lib/broadcast.mjs";
+import {SENDABLE, broadcast, receiptOutcome, recheckVerdict} from "./lib/broadcast.mjs";
 import {armed, walletFlags} from "./lib/send.mjs";
 
 // ------------------------------------------------------------- test doubles --
@@ -4056,40 +4056,51 @@ describe("Portal #6: the launch names its own quote", () => {
   const CLAIM_COST = 60_000n * ctx.gasPriceWei; // 2.4e15 wei = 0.0024 USDC
   const claims = (amountRaw) => ({result: ret(w(amountRaw), w(0))});
 
-  it("claims a Portal #6 creator's parked USDC when it clears the payout bar, and holds it when it does not", async () => {
+  it("reports a Portal #6 creator's parked share and plans no claim for it, at any size", async () => {
     const usdcLaunch = launchIn(USDC6, 6, "USDC");
 
-    // ABOVE: 500 USDC parked against a 0.0024 USDC claim.
+    // 500 USDC parked against a 0.0024 USDC claim: the strongest case there
+    // could be for claiming on the creator's behalf, and the keeper plans
+    // nothing. Creators claim their own, from the site.
     const above = await planCreatorClaim(
       claimSplitter("portal6-claim-splitter", "ArgusV4HookedSplitter", claims(500n * 10n ** 6n)),
       usdcLaunch,
       claimCtx(EOA_ROUTE)
     );
     assert.equal(above.ok, true, `${above.why}`);
-    assert.equal(above.act, true, "a creator owed far more than the claim costs must be paid");
-    assert.equal(above.splitter, SPLITTER6, "the claim goes to the splitter");
-    assert.equal(above.creator, CREATOR6);
-    assert.equal(above.calldata, SEL.claimFor + aWord(CREATOR6), "claim(address) names the creator, so it pays them whoever sends it");
-    assert.equal(above.quoteNative18, 500n * 10n ** 18n);
-    assert.equal(above.cost, CLAIM_COST);
+    assert.equal(above.act, false, "the keeper must plan no creator claim, however much is parked");
+    assert.equal(above.calldata, undefined, "and a row with no calldata is a row nothing can broadcast");
+    assert.equal(above.reportOnly, true, "it is marked a report, so it counts toward no total of work");
+    assert.match(above.why, /creator claims it themselves from the site/);
 
-    // THE BAR, pinned on both sides: `selectPayable` pays at >= 2x the claim's
-    // own cost. 2 x 2.4e15 wei is 4.8e15 wei, which is 4,800 raw at six decimals.
+    // 🔴 THE INFORMATION SURVIVES, which is the point of still planning the row:
+    // an operator can see what is waiting, in what, and for whom.
+    assert.equal(above.splitter, SPLITTER6, "the share sits in the splitter");
+    assert.equal(above.creator, CREATOR6);
+    assert.equal(above.quoteNative18, 500n * 10n ** 18n);
+    assert.equal(above.cost, CLAIM_COST, "what a claim would cost in gas, for the person who will make it");
+
+    // THE BAR STILL DESCRIBES THE MONEY AND DECIDES NOTHING: `selectPayable`'s
+    // 2x of the claim's own cost is 4.8e15 wei, 4,800 raw at six decimals. Over
+    // it, the share is worth fetching; under it, it is not. Both are read-only.
     const atBar = await planCreatorClaim(
       claimSplitter("portal6-claim-splitter", "ArgusV4HookedSplitter", claims(4_800n)),
       usdcLaunch,
       claimCtx(EOA_ROUTE)
     );
-    assert.equal(atBar.act, true, "exactly at the bar is paid, as a holder at the bar is");
+    assert.equal(atBar.act, false, "exactly at the bar is still not the keeper's call to make");
+    assert.equal(atBar.calldata, undefined);
+    assert.match(atBar.why, /worth fetching/);
     const below = await planCreatorClaim(
       claimSplitter("portal6-claim-splitter", "ArgusV4HookedSplitter", claims(4_799n)),
       usdcLaunch,
       claimCtx(EOA_ROUTE)
     );
     assert.equal(below.ok, true);
-    assert.equal(below.act, false, "one raw unit under the bar is held");
+    assert.equal(below.act, false, "one raw unit under the bar is reported too");
     assert.equal(below.calldata, undefined);
     assert.match(below.why, /under 2x/);
+    assert.match(below.why, /creator claims it themselves from the site/);
 
     // NOTHING PARKED is an ordinary hold, told apart from every other revert by
     // its selector, never by its text.
@@ -4128,8 +4139,9 @@ describe("Portal #6: the launch names its own quote", () => {
     assert.equal(bare.sent.length, 0);
   });
 
-  it("will not auto-claim in a quote that is not the gas token, or into a tracker that cannot pay it out", async () => {
-    // A thousand WETH parked, and no auto-claim: the collect rule, for the same reason.
+  it("will not value a parked share in a quote that is not the gas token, or name a tracker that cannot be paid", async () => {
+    // A thousand WETH parked and no USDC figure on it: the collect rule, for
+    // the same reason. Who claims it was never in question - the creator does.
     const weth = await planCreatorClaim(
       claimSplitter("portal6-claim-splitter", "ArgusV4HookedSplitter", claims(1000n * 10n ** 18n)),
       launchIn(WETH, 18, "WETH"),
@@ -4168,7 +4180,10 @@ describe("Portal #6: the launch names its own quote", () => {
       launchIn(USDC6, 6, "USDC"),
       claimCtx(quoteRoute)
     );
-    assert.equal(funds.act, true, `${funds.why}`);
+    assert.equal(funds.ok, true, `${funds.why}`);
+    assert.equal(funds.act, false, "a recipient the claim CAN reach is still not one the keeper claims for");
+    assert.equal(funds.calldata, undefined);
+    assert.match(funds.why, /creator claims it themselves from the site/);
 
     // And a creator nobody could read is not an account to pay.
     const unknown = await planCreatorClaim(
@@ -4229,8 +4244,11 @@ describe("Portal #6: the launch names its own quote", () => {
     assert.equal(five.strands, false);
   });
 
-  it("re-checks a creator claim before sending it, and sends it to the splitter", async () => {
-    const planned = {
+  it("never sends a creator claim: not in the sendable set, refused at the recheck, refused in the loop", async () => {
+    // 🔴 A ROW NOTHING IN THIS TOOL NOW PRODUCES: `act: true`, with calldata, as
+    // if the creator-claim crank were back. Every layer is asked about THIS row,
+    // because a guard that only holds on well-formed input guards nothing.
+    const forged = {
       action: "creator-claim",
       ok: true,
       act: true,
@@ -4240,37 +4258,108 @@ describe("Portal #6: the launch names its own quote", () => {
       cost: CLAIM_COST,
       calldata: SEL.claimFor + aWord(CREATOR6),
     };
-    // Lost the race: the creator, or anybody, claimed first. Ordinary.
-    const raced = recheckVerdict(planned, {ok: false, data: NOTHING_TO_CLAIM, err: "execution reverted"});
-    assert.equal(raced.send, false);
-    assert.equal(raced.problem, undefined, "losing this race is not a fault");
-    assert.match(raced.why, /claimed between the plan and the send/);
-    // Any other revert is a problem.
-    const failed = recheckVerdict(planned, {ok: false, data: "0xdeadbeef", err: "execution reverted"});
-    assert.equal(failed.send, false);
-    assert.ok(failed.problem);
-    // Shrunk below its own cost: not sent. Still worth it: sent.
-    assert.equal(recheckVerdict(planned, {ok: true, ret: ret(w(1n), w(0))}).send, false);
-    assert.equal(recheckVerdict(planned, {ok: true, ret: ret(w(500n * 10n ** 6n), w(0))}).send, true);
 
-    // Through the send path, rehearsed so nothing is sent: the target is the
-    // SPLITTER, not a tracker this row does not carry.
-    const shared = {calls: 0, async call() { return {ok: true, ret: ret(w(500n * 10n ** 6n), w(0))}; }};
+    // 1. THE LIST OF SENDABLE CRANKS, asserted directly rather than inferred
+    //    from behaviour. Adding a name to it is the only way to arm an action -
+    //    there is no flag and no scope - and `creator-claim` is not on it.
+    assert.equal(SENDABLE.has("creator-claim"), false, "the creator claim must not be a sendable crank");
+    assert.deepEqual([...SENDABLE].sort(), ["collect", "distribute", "splitter-distribute", "syncDeposit"]);
+
+    // 2. THE SENDER'S RECHECK refuses it unconditionally. 500 USDC parked and a
+    //    clean re-simulation - the state that used to mean "send it" - changes
+    //    nothing, and it is reported as a defect rather than skipped quietly.
+    const v = recheckVerdict(forged, {ok: true, ret: ret(w(500n * 10n ** 6n), w(0))});
+    assert.equal(v.send, false, "no amount and no simulation makes a creator claim sendable");
+    assert.match(v.why, /creator claims it themselves from the site/);
+    assert.ok(v.problem, "a creator claim reaching the sender is a defect, not an ordinary skip");
+
+    // 3. THE LOOP refuses it before it resolves a target or re-simulates, so a
+    //    REHEARSAL - the run that exercises everything except `cast` itself -
+    //    produces no cast line at all.
+    const shared = {calls: 0, async call() { this.calls++; return {ok: true, ret: ret(w(500n * 10n ** 6n), w(0))}; }};
     const problems = [];
-    const a = {...planned};
+    const a = {...forged};
     await broadcast({actions: [a], rpc: shared, url: "http://x", rpcEnvName: "R", flags: {real: [], shown: []}, quiet: true, problems, rehearse: true});
-    assert.deepEqual(problems, []);
-    assert.equal(a.rehearsed?.[0]?.to, SPLITTER6);
-    assert.equal(a.rehearsed[0].calldata, planned.calldata);
+    assert.deepEqual(a.receipts, [], "nothing was sent");
+    assert.deepEqual(a.rehearsed ?? [], [], "and nothing was rehearsed into a cast line either");
+    assert.deepEqual(a.skipped, ["creator-claim is not in the keeper's sendable set"]);
+    assert.equal(shared.calls, 0, "the loop refused before it re-simulated anything");
+    assert.equal(problems.length, 1);
+    assert.equal(
+      problems[0],
+      "creator-claim for SIX is NOT an action this keeper sends (collect, syncDeposit, splitter-distribute, distribute), " +
+        "so nothing was broadcast for it. A creator share is claimed by the creator, from the site; the keeper only " +
+        "reports what is parked."
+    );
 
-    // And the receipt. A claim emits Claimed for each leg it pays, not Paid, so
-    // a status-1 claim with no Claimed moved nothing and is a problem.
-    const paidReceipt = receiptOutcome(planned, {logs: [{topics: [TOPIC_.claimed]}]});
+    // THE RECEIPT READER STAYS, and reading a receipt is not sending one: a
+    // claim emits Claimed for each leg it pays, not Paid, so a status-1 claim
+    // with no Claimed moved nothing. The receipts it reads are the creator's.
+    const paidReceipt = receiptOutcome(forged, {logs: [{topics: [TOPIC_.claimed]}]});
     assert.equal(paidReceipt.problem, undefined);
     assert.equal(paidReceipt.paid, 1);
-    const emptyReceipt = receiptOutcome(planned, {logs: []});
+    const emptyReceipt = receiptOutcome(forged, {logs: []});
     assert.equal(emptyReceipt.problem, true, "a claim receipt that paid nobody must not read as a success");
     assert.match(emptyReceipt.why, /no Claimed/);
+  });
+
+  it("prints a parked creator share as a read-only row, with no trigger and no crank", async () => {
+    // 🔴 THE INFORMATION IS THE POINT. The keeper will not claim this, so the
+    // only thing it can do about a creator's money is SAY it is there, to
+    // somebody who can tell them. A row that is planned and never printed
+    // would be the same silence with more code.
+    const {printReport} = await import("./keeper.mjs");
+    const parked = await planCreatorClaim(
+      claimSplitter("portal6-claim-splitter", "ArgusV4HookedSplitter", claims(500n * 10n ** 6n)),
+      launchIn(USDC6, 6, "USDC"),
+      claimCtx(EOA_ROUTE)
+    );
+    // A priced non-gas row too, because that is where the report has a figure
+    // it used to call "the trigger": nothing triggers on this one.
+    const priced = {
+      action: "creator-claim",
+      ok: true,
+      act: false,
+      reportOnly: true,
+      symbol: "SIX",
+      splitter: SPLITTER6,
+      creator: CREATOR6,
+      quoteAsset: WETH,
+      quoteDecimals: 18,
+      quoteSymbol: "WETH",
+      quoteIsGasToken: false,
+      quoteNative18: 1000n * 10n ** 18n,
+      tokenAmount18: 0n,
+      quotePrice: {ok: true, why: "1 WETH = 2000.00000000 USDC, the lowest of 3 reads"},
+      quoteValueUsdc18: 2_000_000n * 10n ** 18n,
+      cost: CLAIM_COST,
+      why: "parked for the creator; the creator claims it themselves from the site",
+    };
+    const lines = [];
+    const log = console.log;
+    console.log = (s = "") => lines.push(String(s));
+    try {
+      printReport({
+        chainId: 5042, head: "0x1", headTime: "t", readAt: "0x1", pinned: false, chainHead: "0x1", blocksBehindHead: "0",
+        endpoint: "x", gasPriceGwei: "40.00", blockGasLimit: "30000000", armed: false, seed: {deployers: [], pads: []},
+        pads: [], discoveredPads: {}, launches: [], actions: [parked, priced], problems: [], wouldSend: 0,
+        rpcCalls: 0, rpcRateLimited: 0, rpcTransportFailures: 0,
+      });
+    } finally {
+      console.log = log;
+    }
+    const tags = lines.filter((l) => /^ {4}\S/.test(l)).map((l) => l.trim().split(/\s+/)[0]);
+    assert.deepEqual(tags, ["read-only", "read-only"], "neither row is a crank and neither is a hold");
+    assert.ok(
+      lines.some((l) => /parked 500\.0{6} USDC \+ 0 token units for the creator 0x[0-9a-fA-F]{40}, who claims it themselves from the site/.test(l)),
+      `the parked share and who fetches it must both be on the report: ${lines.join("\n")}`
+    );
+    assert.ok(lines.some((l) => /creator claims it themselves from the site/.test(l)), "and the row's own sentence says it too");
+    assert.ok(lines.some((l) => /value {2}quote leg [\d.]+ USDC {2}<- waiting for the creator/.test(l)));
+    assert.ok(!lines.some((l) => /<- the trigger/.test(l)), "a read-only row has no trigger and must not print one");
+    assert.ok(!lines.some((l) => /CRANK/.test(l)), "and nothing here is a call this keeper will make");
+    // The run's count of work is untouched by a creator's money sitting there.
+    assert.ok(lines.some((l) => /no problems\. 0 action\(s\) would be sent/.test(l)));
   });
 });
 
@@ -4706,7 +4795,7 @@ describe("Portal #6: pricing a quote that is not the gas token", () => {
     assert.equal(priced.accrualPerHourUsdc18, valueX18(perHour, c.quotePrice.usdcPerQuoteX18), "and in USDC at this run's price");
     assert.equal(priced.maxIdle.accrualPerHour, priced.accrualPerHourUsdc18, "the USDC band is set against the USDC rate");
     const refused = await planCollect(rpc, BABYARGUS, {...ctx});
-    const emptyClaim = {action: "creator-claim", ok: true, act: false, symbol: "BABYARGUS", splitter: BABY_SPLITTER, quoteAsset: ARGUS, quoteDecimals: 18, quoteSymbol: "ARGUS", quoteIsGasToken: false, why: "nothing is parked for the creator (the splitter answered NothingToClaim())"};
+    const emptyClaim = {action: "creator-claim", ok: true, act: false, reportOnly: true, symbol: "BABYARGUS", splitter: BABY_SPLITTER, quoteAsset: ARGUS, quoteDecimals: 18, quoteSymbol: "ARGUS", quoteIsGasToken: false, why: "nothing is parked for the creator (the splitter answered NothingToClaim())"};
     const lines = [];
     const log = console.log;
     console.log = (s = "") => lines.push(String(s));
@@ -4721,7 +4810,9 @@ describe("Portal #6: pricing a quote that is not the gas token", () => {
       console.log = log;
     }
     const tags = lines.filter((l) => /^ {4}\S/.test(l)).map((l) => l.trim().split(/\s+/)[0]);
-    assert.deepEqual(tags, ["CRANK", "REFUSED", "hold"]);
+    // A creator-claim row tags `read-only`, never `hold`: the keeper is not
+    // waiting for it to clear anything, and will not claim it when it does.
+    assert.deepEqual(tags, ["CRANK", "REFUSED", "read-only"]);
     // The priced row prints its price and both legs, the trigger marked.
     assert.ok(lines.some((l) => /price {2}1 ARGUS = 0\.\d{8} USDC, the lowest of 3 reads/.test(l)));
     assert.ok(lines.some((l) => /value {2}quote leg [\d.]+ USDC {2}<- the trigger/.test(l)));
@@ -4787,11 +4878,12 @@ describe("Portal #6: pricing a quote that is not the gas token", () => {
     const route = {ok: true, route: "eoa", creator: CREATOR};
     const paid = await planCreatorClaim(claimRpc({result: ret(w(credited), w(0))}), BABYARGUS, {...c, creatorRoute: route});
     assert.equal(paid.ok, true, paid.why);
-    assert.equal(paid.act, true, `5,723 ARGUS parked must clear 2x a claim's gas: ${paid.why}`);
-    assert.equal(paid.calldata, SEL.claimFor + aWord(CREATOR), "claim(address) still pays the creator, permissionlessly");
+    assert.equal(paid.act, false, "the share is valued in USDC and is still never the keeper's to claim");
+    assert.equal(paid.calldata, undefined, "claim(address) pays the creator whoever sends it, and this keeper never does");
     assert.equal(paid.quoteValueUsdc18, valueX18(credited, c.quotePrice.usdcPerQuoteX18));
-    assert.match(paid.why, /USDC\) is parked for the creator/);
-    assert.equal(recheckVerdict(paid, {ok: true, ret: ret(w(credited), w(0))}).send, true);
+    assert.match(paid.why, /USDC\) is WAITING for the creator/);
+    assert.match(paid.why, /worth fetching/, `5,723 ARGUS clears 2x a claim's gas, which is the creator's to act on: ${paid.why}`);
+    assert.equal(recheckVerdict(paid, {ok: true, ret: ret(w(credited), w(0))}).send, false);
 
     // A share worth less than twice the claim's gas, IN USDC, is held - even
     // though as a raw count of ARGUS it is far over the old one-for-one bar.
@@ -4804,7 +4896,9 @@ describe("Portal #6: pricing a quote that is not the gas token", () => {
 
     const unpriced = await planCreatorClaim(claimRpc({result: ret(w(credited), w(0))}), BABYARGUS, {...ctx, creatorRoute: route});
     assert.equal(unpriced.act, false);
-    assert.match(unpriced.why, /will NOT auto-claim/);
+    assert.equal(unpriced.priceRefused, true, "with no accepted price the row still declines to put a USDC figure on it");
+    assert.match(unpriced.why, /not Arc's gas token/);
+    assert.match(unpriced.why, /creator claims it themselves from the site/);
     assert.equal(recheckVerdict({...paid, quotePrice: undefined}, {ok: true, ret: ret(w(credited), w(0))}).send, false);
   });
 
