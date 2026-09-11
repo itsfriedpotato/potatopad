@@ -19,8 +19,12 @@ import {describe, it} from "node:test";
 
 import {decodePage} from "./padStats";
 import {
+  LAST_TRADE_MIN_USDC6,
   LOOKBACK_LABEL,
+  TAPE_MIN_USDC6,
+  aboveTapeDust,
   byLastTrade,
+  countsAsLastTrade,
   formatAge,
   LOOKBACK_SECS,
   formatSpan,
@@ -535,5 +539,183 @@ describe("the span the tape claims", () => {
     // one block above it roughly once every 9,000 blocks.
     assert.equal(formatSpan(0), "<1m");
     assert.equal(formatSpan(59), "<1m");
+  });
+});
+
+/// THE BOARD'S $4 FLOOR. `/` opens sorted by last trade and someone kept a token
+/// at the top with a stream of tiny buys, so the owner's rule is that a trade
+/// under $4, buy or sell, does not count as a token's last trade.
+///
+/// The fixtures are the REAL logs above with only their two amount words resized;
+/// every other word stays as the chain wrote it. The first test proves each one
+/// really is the buy or the sell it is named for, and that is the whole risk on
+/// this line: v3 signs from the pool's side and v4 from the swapper's, so a
+/// boundary test that quietly exercised one direction twice would pass and prove
+/// nothing about the other.
+describe("the board's $4 floor on a last trade", () => {
+  /// One ABI word for a signed amount, two's complement across all 32 bytes,
+  /// which is how both real logs above carry a negative leg.
+  const word = (n: bigint) => (n < 0n ? (1n << 256n) + n : n).toString(16).padStart(64, "0");
+  const ONE_TOKEN = 10n ** 18n;
+  const hexBlock = (b: number) => "0x" + b.toString(16);
+
+  // v3, the ARGUS pool: USDC is token0, so amount0 is the dollar leg, signed from
+  // the POOL's side. Dollars in and tokens out is a buy.
+  const v3 = (pool: string, amount0: bigint, amount1: bigint, block: number) => ({
+    ...BUY,
+    address: pool,
+    data: "0x" + word(amount0) + word(amount1) + BUY.data.slice(2 + 128),
+    blockNumber: hexBlock(block),
+  });
+  const v3Buy = (usdc6: bigint, block = 100, pool = POOL) => v3(pool, usdc6, -ONE_TOKEN, block);
+  const v3Sell = (usdc6: bigint, block = 100, pool = POOL) => v3(pool, -usdc6, ONE_TOKEN, block);
+  const v3Usdc0 = (pool: string) => (pool === POOL || pool === OTHER ? true : undefined);
+
+  // v4: with `tokenIsToken0` false USDC is token0 again, but the sign is the
+  // SWAPPER's. Paying dollars and receiving tokens is a buy.
+  const V4_OTHER = "0x11d552bac6b992aff0da540b1d5241d9fc5d597801d3ffd4967631fe7a4c6132";
+  const v4 = (poolId: string, amount0: bigint, amount1: bigint, block: number) => ({
+    ...V4_LOG,
+    topics: [V4_SWAP_TOPIC, poolId, V4_LOG.topics[2]],
+    data: "0x" + word(amount0) + word(amount1) + V4_LOG.data.slice(2 + 128),
+    blockNumber: hexBlock(block),
+  });
+  const v4Buy = (usdc6: bigint, block = 100, id = V4_POOL) => v4(id, -usdc6, ONE_TOKEN, block);
+  const v4Sell = (usdc6: bigint, block = 100, id = V4_POOL) => v4(id, usdc6, -ONE_TOKEN, block);
+  const v4TokenFirst = (id: string) => (id === V4_POOL || id === V4_OTHER ? false : undefined);
+
+  /// The board's chain from components/BoardControls.tsx, down to the address
+  /// tie-break. The addresses are chosen so that tie-break puts the SPAMMER
+  /// first: if the floor ever stops working and both rows read alike, the
+  /// assertions below fail rather than passing on alphabetical luck.
+  const lead = (spammer: number | null, quiet: number | null) =>
+    [
+      {address: "a-spammer", lastTradeBlock: spammer},
+      {address: "b-quiet", lastTradeBlock: quiet},
+    ]
+      .sort((a, b) => byLastTrade(a, b) || a.address.localeCompare(b.address))
+      .map((r) => r.address);
+
+  it("is four dollars in USDC's 6dp units, not 18dp", () => {
+    assert.equal(LAST_TRADE_MIN_USDC6, 4_000_000n);
+  });
+
+  it("builds a real buy and a real sell on each venue", () => {
+    // Read back through the tape's own side reading, which owns each venue's
+    // sign convention. Every test below leans on this one.
+    const v3Rows =
+      tapeTradesFrom(decodePage([v3Buy(4_000_000n), v3Sell(4_000_000n)], v3Usdc0)).get(POOL) ?? [];
+    assert.deepEqual(
+      v3Rows.map((r) => [r.side, r.usdc6]),
+      [
+        ["buy", 4_000_000n],
+        ["sell", 4_000_000n],
+      ]
+    );
+    const v4Rows = v4TapeTrades([v4Buy(4_000_000n), v4Sell(4_000_000n)], v4TokenFirst).get(V4_POOL) ?? [];
+    assert.deepEqual(
+      v4Rows.map((r) => [r.side, r.usdc6]),
+      [
+        ["buy", 4_000_000n],
+        ["sell", 4_000_000n],
+      ]
+    );
+  });
+
+  it("does not count a $3.99 buy or a $3.99 sell on v3", () => {
+    assert.equal(newestTrades(decodePage([v3Buy(3_990_000n)], v3Usdc0)).size, 0);
+    assert.equal(newestTrades(decodePage([v3Sell(3_990_000n)], v3Usdc0)).size, 0);
+  });
+
+  it("counts a $4.00 buy and a $4.00 sell on v3", () => {
+    assert.equal(newestTrades(decodePage([v3Buy(4_000_000n, 101)], v3Usdc0)).get(POOL)?.block, 101);
+    assert.equal(newestTrades(decodePage([v3Sell(4_000_000n, 102)], v3Usdc0)).get(POOL)?.block, 102);
+  });
+
+  it("does not count a $3.99 buy or a $3.99 sell on v4", () => {
+    assert.equal(newestV4Trades([v4Buy(3_990_000n)], v4TokenFirst).size, 0);
+    assert.equal(newestV4Trades([v4Sell(3_990_000n)], v4TokenFirst).size, 0);
+  });
+
+  it("counts a $4.00 buy and a $4.00 sell on v4", () => {
+    assert.equal(newestV4Trades([v4Buy(4_000_000n, 101)], v4TokenFirst).get(V4_POOL)?.block, 101);
+    assert.equal(newestV4Trades([v4Sell(4_000_000n, 102)], v4TokenFirst).get(V4_POOL)?.block, 102);
+  });
+
+  it("sits exactly on $4: one base unit under is out, whichever way it is signed", () => {
+    assert.equal(countsAsLastTrade(3_999_999n), false);
+    assert.equal(countsAsLastTrade(-3_999_999n), false);
+    assert.equal(countsAsLastTrade(4_000_000n), true);
+    assert.equal(countsAsLastTrade(-4_000_000n), true);
+    assert.equal(countsAsLastTrade(0n), false);
+  });
+
+  it("quotes the real trade under a later run of small ones, not the newest swap", () => {
+    const v3Page = decodePage(
+      [v3Buy(10_000_000n, 100), v3Buy(500_000n, 101), v3Sell(3_000_000n, 102)],
+      v3Usdc0
+    );
+    assert.equal(newestTrades(v3Page).get(POOL)?.block, 100);
+    const v4Page = [v4Buy(10_000_000n, 100), v4Buy(500_000n, 101), v4Sell(3_000_000n, 102)];
+    assert.equal(newestV4Trades(v4Page, v4TokenFirst).get(V4_POOL)?.block, 100);
+  });
+
+  // 🔴 THE OWNER'S COMPLAINT, AS A TEST. The spammer's last real trade is OLDER
+  // than the quiet token's, then thirty $3.99 buys land after both - every one
+  // newer than anything the quiet token did, and each a cent under the floor.
+  // Before the floor the spammer led the board; now the burst moves nothing.
+  it("does not let a burst of tiny buys move a v3 token up the board", () => {
+    const burst = Array.from({length: 30}, (_, i) => v3Buy(3_990_000n, 201 + i));
+    const found = newestTrades(
+      decodePage([v3Buy(20_000_000n, 150), ...burst, v3Buy(20_000_000n, 200, OTHER)], v3Usdc0)
+    );
+    assert.equal(found.get(POOL)?.block, 150);
+    assert.equal(found.get(OTHER)?.block, 200);
+    assert.deepEqual(lead(found.get(POOL)?.block ?? null, found.get(OTHER)?.block ?? null), [
+      "b-quiet",
+      "a-spammer",
+    ]);
+  });
+
+  it("does not let a burst of tiny buys move a v4 token up the board", () => {
+    const burst = Array.from({length: 30}, (_, i) => v4Buy(3_990_000n, 201 + i));
+    const found = newestV4Trades(
+      [v4Buy(20_000_000n, 150), ...burst, v4Buy(20_000_000n, 200, V4_OTHER)],
+      v4TokenFirst
+    );
+    assert.equal(found.get(V4_POOL)?.block, 150);
+    assert.equal(found.get(V4_OTHER)?.block, 200);
+    assert.deepEqual(lead(found.get(V4_POOL)?.block ?? null, found.get(V4_OTHER)?.block ?? null), [
+      "b-quiet",
+      "a-spammer",
+    ]);
+  });
+
+  // The choice for this case: no last trade in the window. It sorts behind every
+  // token with a real trade and prints the sentence a pool with no swaps at all
+  // prints, so nothing about it reads as freshly traded.
+  it("reads a token whose only trades were under $4 exactly like a quiet one", () => {
+    const burst = Array.from({length: 30}, (_, i) => v3Buy(3_990_000n, 201 + i));
+    const found = newestTrades(decodePage([...burst, v3Buy(20_000_000n, 100, OTHER)], v3Usdc0));
+    assert.equal(found.get(POOL), undefined);
+    assert.deepEqual(lead(found.get(POOL)?.block ?? null, found.get(OTHER)?.block ?? null), [
+      "b-quiet",
+      "a-spammer",
+    ]);
+    const at = {nowSec: 1788410507, nowBlock: 0x1204600, lookbackLabel: LOOKBACK_LABEL};
+    assert.equal(lastTradeLabel(found.get(POOL), at), `No trade in the last ${LOOKBACK_LABEL}`);
+    assert.equal(lastTradeLabel(found.get(POOL), at, true), lastTradeLabel(null, at, true));
+  });
+
+  it("leaves the tape's $1 floor where it was", () => {
+    // Two floors, two questions. A $2 swap happened, so the tape prints it; it is
+    // not big enough to be a token's last trade, so the board ignores it.
+    assert.equal(TAPE_MIN_USDC6, 1_000_000n);
+    const v3Page = decodePage([v3Buy(2_000_000n)], v3Usdc0);
+    assert.equal((tapeTradesFrom(v3Page).get(POOL) ?? []).filter(aboveTapeDust).length, 1);
+    assert.equal(newestTrades(v3Page).size, 0);
+    const v4Page = [v4Sell(2_000_000n)];
+    assert.equal((v4TapeTrades(v4Page, v4TokenFirst).get(V4_POOL) ?? []).filter(aboveTapeDust).length, 1);
+    assert.equal(newestV4Trades(v4Page, v4TokenFirst).size, 0);
   });
 });

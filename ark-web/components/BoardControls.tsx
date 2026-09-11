@@ -40,8 +40,10 @@ export type BoardRow = {
   /// divergence is at the Portal boundary in the middle, and it needs someone to
   /// have called the older Portal directly after 2026-09-07 to exist at all.
   order: number;
-  /// Block of the newest BUY inside the walk's lookback, or null for a token
-  /// with none. Null is NOT "never traded" - see `lib/lastTrade.ts`, which only
+  /// Block of the newest trade of at least $4 inside the walk's lookback, or
+  /// null for a token with none - see `LAST_TRADE_MIN_USDC6`, which is what keeps
+  /// a burst of tiny buys from pinning a token to the top. Null is NOT "never
+  /// traded" - see `lib/lastTrade.ts`, which only
   /// looks back a couple of hours - and the sort treats it as an unknown that
   /// belongs at the end rather than as a zero.
   lastTradeBlock: number | null;

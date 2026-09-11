@@ -128,7 +128,7 @@ const hex = (b: bigint) => "0x" + b.toString(16);
 /// labelling with the thing that is usually there means a missing timestamp
 /// costs a nicer sentence and never a wrong order.
 export type LastTrade = {
-  /// Block of the newest buy seen.
+  /// Block of the newest trade seen of at least `LAST_TRADE_MIN_USDC6`.
   block: number;
   /// Its own timestamp when the endpoint sent one, else null.
   tsSec: number | null;
@@ -189,6 +189,12 @@ export type TapeTrade = {
 /// of `trades` settles it by keeping the first. The board's default order hangs
 /// off `buy`; re-deriving it would change that order for a reason no reader
 /// could see.
+///
+/// It is also where the board's $4 floor bites. `buy` is the newest swap of at
+/// least `LAST_TRADE_MIN_USDC6`, so a page holding only smaller swaps caches
+/// `buy: null`, the pool stays pending, and the walk reads the next page down for
+/// it. A spammed pool therefore costs up to `MAX_PAGES` pages rather than one;
+/// the ceiling itself does not move.
 type PageEntry = {
   buy: LastTrade | null;
   trades: TapeTrade[];
@@ -257,6 +263,42 @@ async function rpc<T>(method: string, params: unknown[]): Promise<T> {
   throw lastErr instanceof Error ? lastErr : new Error("Arc RPC unavailable");
 }
 
+/// The smallest dollar leg that counts as a token's LAST TRADE on the board, in
+/// USDC's own base units: four dollars.
+///
+/// THE OWNER'S RULE, AND IT EXISTS BECAUSE THE BOARD WAS BEING FARMED. `/` opens
+/// sorted by last trade, so a stream of tiny buys kept one token pinned to the
+/// top for the price of the gas. A swap under this size still happened and still
+/// prints on the tape; it just does not make a token read as freshly traded, and
+/// it does not move the sort.
+///
+/// 🔴 SIX DECIMALS, NOT EIGHTEEN, for the reason `TAPE_MIN_USDC6` spells out
+/// below. Typed as 4e18 this raises the floor to four trillion dollars, every row
+/// reads "No trade in the last 2h", and the board looks like a pad nobody trades.
+///
+/// 🔴 A SEPARATE NUMBER FROM `TAPE_MIN_USDC6`, NOT A RAISE OF IT. The tape says
+/// what just happened, and a $2 swap did happen; the board says who is being
+/// traded, which is the question the spammer was answering for everyone. Two
+/// questions, two floors. One shared number would either hide real $1 to $4
+/// trades from the tape or hand the board back to the spammer.
+///
+/// 🔴 MAGNITUDE ONLY. The two venues sign the dollar leg from OPPOSITE sides - v3
+/// from the pool's, v4 from the swapper's, see lib/v4.ts - so a floor compared
+/// against a signed figure would count every buy and drop every sell on one venue
+/// and do the reverse on the other. `countsAsLastTrade` takes the absolute value
+/// and reads no direction at all.
+export const LAST_TRADE_MIN_USDC6 = 4_000_000n;
+
+/// Is this swap big enough to be a token's last trade?
+///
+/// Takes the dollar leg SIGNED OR NOT - the v3 builder hands it the raw signed
+/// word and the v4 one a magnitude - and judges only its size. Zero is under the
+/// floor, so the old "a swap that moved no dollars is not a trade" drop is this
+/// rule's smallest case rather than a second rule beside it.
+export function countsAsLastTrade(usdc6: bigint): boolean {
+  return (usdc6 < 0n ? -usdc6 : usdc6) >= LAST_TRADE_MIN_USDC6;
+}
+
 /// The newest TRADE per pool out of one decoded page, in either direction.
 ///
 /// IT USED TO KEEP ONLY BUYS. `usdc6` is the pool's USDC leg as a signed amount,
@@ -268,8 +310,12 @@ async function rpc<T>(method: string, params: unknown[]): Promise<T> {
 /// The sign now decides nothing, which incidentally removes the sharpest edge in
 /// this file: read with the orientation inverted the old filter did not error,
 /// it silently kept sells and called them buys, and the board reordered under a
-/// label that still looked right. Zero is still dropped, because a swap that
-/// moved no dollars is not a trade anyone made.
+/// label that still looked right.
+///
+/// SIZE STILL DECIDES, and since the owner's rule it decides more than zero: a
+/// swap whose dollar leg is under `LAST_TRADE_MIN_USDC6` is skipped, buy or sell,
+/// which is what stops a burst of tiny buys from pinning a token to the top of
+/// the board. The size is read as a magnitude, so the sign still decides nothing.
 ///
 /// Ties on block go to whichever swap `decodePage` listed later, which is log
 /// order within the block, which is execution order. Two trades in one block are
@@ -280,7 +326,7 @@ export function newestTrades(
   const out = new Map<string, LastTrade>();
   for (const [pool, swaps] of decoded) {
     for (const s of swaps) {
-      if (s.usdc6 === 0n) continue;
+      if (!countsAsLastTrade(s.usdc6)) continue;
       const held = out.get(pool);
       if (!held || s.block >= held.block) out.set(pool, {block: s.block, tsSec: s.tsSec});
     }
@@ -318,9 +364,9 @@ export function venueKey(e: {pool: string; poolId: string | null}): string {
 /// words itself, and it is told the venue. 🔴 v4 SIGNS FROM THE SWAPPER'S SIDE,
 /// not the pool's, which is the opposite of v3 and the opposite of what this
 /// comment claimed until it was measured over 48 consecutive Arc swap pairs.
-/// See lib/v4.ts, which pins a real pair. A zero quote leg is skipped,
-/// matching the v3 rule: a swap that moved no dollars is the pool's own internal
-/// move, not a trade.
+/// See lib/v4.ts, which pins a real pair. A quote leg under
+/// `LAST_TRADE_MIN_USDC6` is skipped, matching the v3 rule; `quoteAmount` is
+/// already a magnitude, so no direction is read to judge it.
 export function newestV4Trades(
   logs: RawLog[],
   tokenIsToken0: (poolId: string) => boolean | undefined
@@ -336,7 +382,7 @@ export function newestV4Trades(
     // the answer, exactly as decodePage does for the v3 side.
     const side = tokenIsToken0(key);
     if (side === undefined) continue;
-    if (readSwapLegs(d.amount0, d.amount1, side, "v4").quoteAmount === 0n) continue;
+    if (!countsAsLastTrade(readSwapLegs(d.amount0, d.amount1, side, "v4").quoteAmount)) continue;
     const block = Number(BigInt(lg.blockNumber));
     const held = out.get(key);
     if (!held || block >= held.block) {
@@ -412,9 +458,11 @@ export function tapeTradesFrom(decoded: Map<string, WindowSwap[]>): Map<string, 
 /// does not throw; it reads the token leg as the dollar leg, and the tape prints
 /// a nine-figure size in dollars and calls every buy a sell.
 ///
-/// The drops match `newestV4Trades` line for line, including the zero-quote rule,
-/// so a swap cannot be on the tape and absent from the board's own recency
-/// reading, or the other way round.
+/// The drops match `newestV4Trades` line for line EXCEPT ON SIZE. Both drop a
+/// stranger's pool, a log that is not a Swap and a zero quote leg; only
+/// `newestV4Trades` drops the band under `LAST_TRADE_MIN_USDC6`. So a $2 swap is
+/// on the tape and deliberately absent from the board's recency reading - the
+/// owner's rule, not drift - while nothing the board counts is dropped here.
 export function v4TapeTrades(
   logs: RawLog[],
   tokenIsToken0: (poolId: string) => boolean | undefined
@@ -469,20 +517,20 @@ export const TAPE_MIN_USDC6 = 1_000_000n;
 
 /// Is this row worth a row? The tape's dust rule, as one predicate.
 ///
-/// 🔴 IT MAY ONLY EVER BE APPLIED TO THE TAPE, and this file holds three places
-/// that look like they would take it and must not:
+/// 🔴 IT MAY ONLY EVER BE APPLIED TO THE TAPE. The board has its own floor,
+/// `LAST_TRADE_MIN_USDC6`, which is higher and sits somewhere else, and the two
+/// must not be merged in either direction. Three places in this file look like
+/// they would take this one and must not:
 ///
 ///   `newestTrades` / `newestV4Trades`  These build `byVenue`, which is what
-///     `byLastTrade` orders the board with and what `lastTradeLabel` prints. A
-///     dust drop there changes which token sorts first and turns a pool that
-///     traded into a pool reading "No trade in the last 2h". The tape would then
-///     be describing a different set of swaps from the board beside it.
+///     `byLastTrade` orders the board with and what `lastTradeLabel` prints.
+///     They take the BOARD's floor, through `countsAsLastTrade`, and only that
+///     one. A swap between the two floors, $1 to $4, is deliberately on the tape
+///     and not the board's last trade; that disagreement is the owner's rule.
 ///
-///   `tapeTradesFrom` / `v4TapeTrades`  These are the per-venue builders, and
-///     `v4TapeTrades`' own docstring pins the invariant a drop here would break:
-///     its drops match `newestV4Trades` line for line so that a swap cannot be
-///     on the tape and absent from the board's recency reading. That invariant
-///     is worth more than what filtering earlier would buy.
+///   `tapeTradesFrom` / `v4TapeTrades`  The per-venue builders. They keep every
+///     non-zero swap, so each size rule lives at exactly one site: the board's
+///     in the reducers beside them, the tape's at the return of `readLastTrades`.
 ///
 ///   `orderTape`  Pure sort plus the completeness floor, and both are exercised
 ///     by tests that build rows with a nominal `usdc6`. The rule sits at its one
@@ -492,10 +540,12 @@ export const TAPE_MIN_USDC6 = 1_000_000n;
 /// one visible cost of putting the rule this late. `readLastTrades` keeps the
 /// newest `PER_PAGE_KEEP` rows per pool per page, and that slice runs on the
 /// unfiltered list, so a pool that took 40 sub-dollar swaps in one page can push
-/// a real trade out of the cache before this ever sees it. Filtering in the
-/// builders would fix it and is barred above for a reason that outweighs it: the
-/// failure here is a tape one row short, and the failure there is a tape and a
-/// board disagreeing about whether a pool traded at all.
+/// a real trade out of the cache before this ever sees it. Filtering in the tape
+/// builders would fix it. It used to be barred because it would have left the
+/// tape and the board disagreeing about whether a pool traded at all; now that
+/// the board's floor is above this one, a swap under a dollar is on neither, so
+/// that reason is gone. It was left alone in the $4 change only because that
+/// change was about the board.
 export function aboveTapeDust(t: {usdc6: bigint}): boolean {
   return t.usdc6 >= TAPE_MIN_USDC6;
 }
@@ -632,8 +682,9 @@ export type LastTrades = {
   /// Keyed by VENUE, lowercased - see `venueKey`. A v3 launch keys on its pool
   /// address and a v4 launch on its pool id, because every v4 launch shares one
   /// PoolManager and keying those by address would collapse them onto a single
-  /// entry. A venue absent from the map had no trade inside the lookback; it is
-  /// not a claim that the token has never traded.
+  /// entry. A venue absent from the map had no trade of at least
+  /// `LAST_TRADE_MIN_USDC6` inside the lookback - smaller swaps may still be on
+  /// the tape - and it is not a claim that the token has never traded.
   byVenue: Map<string, LastTrade>;
   /// Every trade the walk saw inside the span it can vouch for that moved at
   /// least `TAPE_MIN_USDC6`, newest first, capped at `RECENT_MAX`.
@@ -679,7 +730,8 @@ export type LastTrades = {
   lookbackLabel: string;
 };
 
-/// Walk backwards from head until every pool has a buy or the lookback runs out.
+/// Walk backwards from head until every pool has a last trade - a swap that
+/// passes `countsAsLastTrade` - or the lookback runs out.
 ///
 /// Returns null on ANY failure rather than a partial map, and the caller must
 /// not quietly fall back to a different order without saying so. A map missing
@@ -895,8 +947,10 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
     // before the sort. `seen` is read by this expression and by nothing else, so
     // this is the whole of the tape and none of the board: `byVenue` above was
     // built from `entry.buy`, which never passes through here, and its ordering
-    // and its "last traded" sentence are untouched by what the strip shows. See
-    // `aboveTapeDust` for the three neighbouring places that must not take it.
+    // and its "last traded" sentence are untouched by what the strip shows. It
+    // has its own, higher floor, applied in the reducers: `LAST_TRADE_MIN_USDC6`.
+    // See `aboveTapeDust` for the three neighbouring places that must not take
+    // this one.
     recent: orderTape(seen.filter(aboveTapeDust), recentFromBlock, RECENT_MAX),
     // The floor's distance from head at Arc's measured cadence. An estimate, and
     // floored by `formatSpan` so it under-claims rather than over-claims.
@@ -931,6 +985,11 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
 /// would be one edit away from becoming one of them; written here it is one
 /// thing, said once, with the window it is true of carried in from the walk that
 /// actually did the looking.
+///
+/// A pool whose only swaps in the window were under `LAST_TRADE_MIN_USDC6` lands
+/// in that middle case too, on purpose: the owner asked that those not show as a
+/// last trade, so they read and sort exactly like a quiet pool. The tape beside
+/// the board still prints the ones over a dollar.
 ///
 /// The third case, "about", is the log that arrived without its own timestamp.
 /// The age is then the block distance at Arc's measured mean cadence, which is
