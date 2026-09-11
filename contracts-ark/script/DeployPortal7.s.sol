@@ -17,7 +17,9 @@ import {ArgusV4RewardTracker6} from "../src/ArgusV4RewardTracker6.sol";
 import {ArgusV4HookFlags, ArgusV4TaxHook} from "../src/ArgusV4TaxHook.sol";
 import {ArgusQuoteRouteRegistry} from "../src/ArgusQuoteRouteRegistry.sol";
 import {ArgusUsdcConverter} from "../src/ArgusUsdcConverter.sol";
-import {IArgusQuoteRouteRegistry} from "../src/interfaces/IArgusQuoteRoutes.sol";
+import {ArgusKeeperForwarder} from "../src/ArgusKeeperForwarder.sol";
+import {IArgusQuoteRouteRegistry, QuoteRoute, QuoteVenue} from "../src/interfaces/IArgusQuoteRoutes.sol";
+import {IUniswapV3Factory} from "../src/interfaces/IUniswapV3.sol";
 import {ArgusUnits} from "../src/libraries/ArgusUnits.sol";
 import {ArgusV4Curve} from "../src/libraries/ArgusV4Curve.sol";
 import {ArgusV4DevBuyERC20} from "../src/libraries/ArgusV4DevBuyERC20.sol";
@@ -48,10 +50,12 @@ interface IArgusV4Portal6Values {
 ///        ArgusV4LaunchConfig      NEW, this line's own reward registry
 ///        ArgusV4LaunchToken7      NEW, its constructor creates the
 ///                                 ArgusV4RewardTracker6 it clones
-///        ArgusQuoteRouteRegistry  NEW, admin the Safe, EMPTY: no keep-list,
-///                                 no route, no keeper
+///        ArgusKeeperForwarder     NEW, admin the Safe, accepting no key yet
+///        ArgusQuoteRouteRegistry  NEW, admin the Safe, EMPTY but for its one
+///                                 constructor-seeded tier (v3 at 1%, 5,000
+///                                 ppm): no keep-list, no route, no keeper
 ///        ArgusUsdcConverter       NEW, stateless
-///        ArgusV4HookedSplitter7   NEW, bound to the two above
+///        ArgusV4HookedSplitter7   NEW, bound to the registry and converter
 ///        ArgusV4Portal7           NEW, its constructor CREATEs its hook store
 ///
 ///        ArgusV4HookedLocker      REUSED, Portal #5's and #6's 0xb2eD8112...
@@ -59,23 +63,26 @@ interface IArgusV4Portal6Values {
 ///        ArgusV4DevBuyERC20       LINKED, already on chain from Portal #6's run
 ///
 ///      ------------------------------------------------------------------
-///      🔴 FOUR CONTRACTS CARRY IMMUTABLES, SO IDENTITY IS BY MASKED RUNTIME
+///      🔴 FIVE CONTRACTS CARRY IMMUTABLES, SO IDENTITY IS BY MASKED RUNTIME
 ///      ------------------------------------------------------------------
 ///      #6's script compared `codehash` against `runtimeCode`, which only works
-///      for a contract with no immutables. The registry, the converter, the
-///      splitter and the token all have them, and solc refuses `runtimeCode`
-///      for such a contract. {_assertMaskedRuntime} reads the artifact, zeroes
-///      every immutable range on both sides and compares the rest, byte for
-///      byte; the getters then prove what sits in those ranges.
+///      for a contract with no immutables. The forwarder, the registry, the
+///      converter, the splitter and the token all have them, and solc refuses
+///      `runtimeCode` for such a contract. {_assertMaskedRuntime} reads the
+///      artifact, zeroes every immutable range on both sides and compares the
+///      rest, byte for byte; the getters then prove what sits in those ranges.
 ///
 ///      ------------------------------------------------------------------
 ///      THE REGISTRY IS DEPLOYED EMPTY, AND WIRING IT IS THE SAFE'S
 ///      ------------------------------------------------------------------
 ///      After this run nothing converts: no quote has a route and there is no
 ///      keeper, so a non-keep launch refuses at the splitter's `initialize`
-///      (`NoRoute`, `NoKeeper`). The Safe then sets the keeper, queues each
-///      route (four hours), executes it, and approves each quote on the Portal.
-///      {_reportByHand} lists the calls. USDC launches work from block one.
+///      (`NoRoute`, `NoKeeper`). The Safe then points the registry's keeper at
+///      the forwarder this run deployed, accepts its keeper key on the
+///      forwarder, queues each route (four hours), executes it, and approves
+///      each quote on the Portal. {_reportByHand} lists the calls and prints
+///      the ARGUS route seed ({argusRouteSeed}) as calldata with its hash.
+///      USDC launches work from block one.
 ///
 ///      ------------------------------------------------------------------
 ///      HOW TO RUN IT
@@ -157,10 +164,45 @@ contract DeployPortal7 is Script {
 
     /// @dev The registry's own reviewed constants, checked against the
     ///      deployed contract so a tree where one moved cannot be deployed by
-    ///      this script without somebody editing this line.
-    uint24 internal constant INTENDED_MEASURED_FEE_TIER = 10_000;
+    ///      this script without somebody editing this line. The seeded tier is
+    ///      the one the route ladder measured: v3 at 1%, 5,000 ppm.
+    uint24 internal constant INTENDED_SEEDED_TIER_FEE = 10_000;
+    uint32 internal constant INTENDED_SEEDED_TIER_CAP_PPM = 5_000;
     uint32 internal constant INTENDED_ROUTE_DELAY = 4 hours;
     uint256 internal constant INTENDED_STALE_AFTER = 7 days;
+
+    /*//////////////////////////////////////////////////////////////
+                           THE ARGUS ROUTE SEED
+    //////////////////////////////////////////////////////////////*/
+    //
+    // The route the Safe queues first. This script cannot install it (the
+    // deployer is not the registry's admin); it checks it against the live
+    // chain in the preflight and prints it as calldata for the Safe.
+
+    address internal constant ARGUS = 0xeCe5cA8bf9220718E5727754026757512212cb3c;
+
+    /// @dev The canonical v3 factory's `getPool(ARGUS, USDC, 10000)`.
+    address internal constant ARGUS_V3_POOL = 0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02;
+
+    /// @dev ARGUS's sell tax, 1%, which its seller surcharge charges on top of
+    ///      the sale. The registry refuses a buffer below the reported tax.
+    uint16 internal constant ARGUS_ROUTE_SURCHARGE_BPS = 100;
+
+    /// @notice 🔴 THE ARGUS ROUTE'S PER-WINDOW CEILING, BY THE OWNER'S SIZING
+    ///         RULE (SPEC_PORTAL7.md §6.3): the ARGUS the splitter SPENDS - the
+    ///         sale plus ARGUS's 1% surcharge, which is what the ceiling meters
+    ///         - when its sale moves the ARGUS/USDC 1% pool's price down 1%,
+    ///         measured at registration and rounded down to two significant
+    ///         figures.
+    /// @dev Measured at block 20,371,900 by
+    ///      `test/fork/Portal7CeilingSizing.t.sol` M1: a 280,511.6 ARGUS sale
+    ///      (pool fee included) moves the price 1%, so 283,316.8 ARGUS spent,
+    ///      rounded to 280,000 ARGUS, about $378 at that block's spot. The
+    ///      route's 5,000 ppm depth budget there was 275,622 ARGUS: on a pool
+    ///      nobody has inflated the two bounds agree, and the ceiling is the
+    ///      one a JIT position cannot move. RE-MEASURE ON THE DAY THE SAFE
+    ///      QUEUES THE ROUTE and edit this line if the pool has moved.
+    uint256 internal constant ARGUS_ROUTE_MAX_PER_WINDOW = 280_000e18;
 
     /*//////////////////////////////////////////////////////////////
                                  CONFIG
@@ -178,6 +220,7 @@ contract DeployPortal7 is Script {
         address trackerImpl;
         address tokenImpl;
         address lockerImpl;
+        ArgusKeeperForwarder forwarder;
         ArgusQuoteRouteRegistry registry;
         ArgusUsdcConverter converter;
         address splitterImpl;
@@ -224,6 +267,8 @@ contract DeployPortal7 is Script {
         d.lockerImpl = p.lockerImpl();
         d.splitterImpl = p.splitterImpl();
         d.registry = ArgusQuoteRouteRegistry(address(p.registry()));
+        // Zero until the Safe wires the registry; {_assertForwarder} says so.
+        d.forwarder = ArgusKeeperForwarder(d.registry.keeper());
         d.converter = ArgusUsdcConverter(payable(ArgusV4HookedSplitter7(d.splitterImpl).converter()));
         d.launchConfig = ArgusV4LaunchToken7(d.tokenImpl).launchConfig();
         d.trackerImpl = ArgusV4LaunchToken7(d.tokenImpl).trackerImpl();
@@ -285,6 +330,42 @@ contract DeployPortal7 is Script {
         _assertDevBuyLibrary(address(ArgusV4DevBuyERC20));
         _assertCurveLibrary(address(ArgusV4Curve));
         _assertReusedLocker();
+        // P16. The route the Safe will queue first, against the live chain.
+        _assertArgusRouteSeed();
+    }
+
+    /// @notice The ARGUS route the Safe queues first. See
+    ///         {ARGUS_ROUTE_MAX_PER_WINDOW} for its ceiling.
+    function argusRouteSeed() public pure returns (QuoteRoute memory) {
+        return QuoteRoute({
+            venue: QuoteVenue.V3,
+            quote: ARGUS,
+            pool: ARGUS_V3_POOL,
+            usdc: DEFAULT_QUOTE,
+            fee: INTENDED_SEEDED_TIER_FEE,
+            tickSpacing: 0,
+            surchargeBps: ARGUS_ROUTE_SURCHARGE_BPS,
+            maxPerWindow: ARGUS_ROUTE_MAX_PER_WINDOW
+        });
+    }
+
+    /// @dev The registry's own route rules, asked of the live chain before
+    ///      anything is deployed, so a seed the Safe would have refused at
+    ///      execute is refused here instead. The registry re-checks all of it.
+    function _assertArgusRouteSeed() internal view {
+        QuoteRoute memory r = argusRouteSeed();
+        require(
+            IUniswapV3Factory(V3_FACTORY).getPool(ARGUS, DEFAULT_QUOTE, r.fee) == ARGUS_V3_POOL,
+            "the ARGUS seed's pool is not the canonical ARGUS/USDC 1% pool"
+        );
+        (bool ok, bytes memory ret) = ARGUS.staticcall(abi.encodeWithSignature("currentTaxes()"));
+        require(ok && ret.length >= 64, "ARGUS does not report its taxes");
+        (, uint16 sellTax) = abi.decode(ret, (uint16, uint16));
+        require(
+            sellTax <= r.surchargeBps,
+            "ARGUS's sell tax is above the seed's surcharge buffer: every conversion would be refused"
+        );
+        require(r.surchargeBps <= 1_000 && r.maxPerWindow != 0, "the ARGUS seed's buffer or ceiling");
     }
 
     function _assertSameAsPortal6() internal view {
@@ -319,13 +400,16 @@ contract DeployPortal7 is Script {
                                  DEPLOY
     //////////////////////////////////////////////////////////////*/
 
-    /// @dev SIX `new` EXPRESSIONS, in dependency order: the reward registry
+    /// @dev SEVEN `new` EXPRESSIONS, in dependency order: the reward registry
     ///      before the token that names it; the route registry and converter
     ///      before the splitter that names them; everything before the Portal.
+    ///      The forwarder names nothing and nothing names it: the Safe wires it
+    ///      in as the registry's keeper after this run.
     function _deploy(Config memory c) internal returns (Deployed memory d) {
         d.launchConfig = new ArgusV4LaunchConfig();
         d.tokenImpl = address(new ArgusV4LaunchToken7(POOL_MANAGER, DEFAULT_QUOTE, d.launchConfig));
         d.lockerImpl = REUSED_LOCKER_IMPL;
+        d.forwarder = new ArgusKeeperForwarder(c.admin);
         d.registry = new ArgusQuoteRouteRegistry(c.admin, DEFAULT_QUOTE, V3_FACTORY, V2_FACTORY, STATE_VIEW);
         d.converter = new ArgusUsdcConverter(DEFAULT_QUOTE, POOL_MANAGER, STATE_VIEW);
         d.splitterImpl = address(new ArgusV4HookedSplitter7(address(d.registry), address(d.converter), DEFAULT_QUOTE));
@@ -356,6 +440,7 @@ contract DeployPortal7 is Script {
     //////////////////////////////////////////////////////////////*/
 
     function _postflight(Deployed memory d, Config memory c) internal view {
+        require(address(d.forwarder) != address(0), "this run deployed no keeper forwarder");
         _postflightChecks(d, c);
         _assertOwnLaunchConfig(d, c);
     }
@@ -365,6 +450,7 @@ contract DeployPortal7 is Script {
     ///      it goes stale with the first `setConfig`.
     function _postflightChecks(Deployed memory d, Config memory c) internal view {
         _assertPortalArguments(d, c);
+        _assertForwarder(d, c);
         _assertRegistry(d, c);
         _assertConverter(d);
         _assertSplitter(d);
@@ -400,6 +486,25 @@ contract DeployPortal7 is Script {
         require(p.LAUNCH_STRUCT_WORDS() == INTENDED_LAUNCH_STRUCT_WORDS, "portal.LAUNCH_STRUCT_WORDS() is not 11");
     }
 
+    /// @notice The keeper forwarder: the Safe its admin, this tree's runtime.
+    /// @dev In {verify} it is read from `registry.keeper()`. Before the Safe
+    ///      wires the registry that is zero and there is nothing to check yet.
+    ///      After, it MUST be a forwarder: a plain key there would be frozen,
+    ///      unrotatable, into every launch built under it (SPEC_PORTAL7.md §3.5).
+    function _assertForwarder(Deployed memory d, Config memory c) internal view {
+        address f = address(d.forwarder);
+        if (f == address(0)) {
+            console2.log("registry.keeper() is unset: no forwarder is wired yet, so none is checked");
+            return;
+        }
+        require(f.code.length > 0, "the registry's keeper is not a contract: a plain key cannot be rotated");
+        require(
+            d.forwarder.admin() == c.admin && d.forwarder.admin() == INTENDED_ADMIN,
+            "forwarder.admin() is not the reviewed Safe"
+        );
+        _assertMaskedRuntime(f, "out/ArgusKeeperForwarder.sol/ArgusKeeperForwarder.json", "forwarder");
+    }
+
     /// @notice The route registry: its five immutables, its constants, its
     ///         runtime, and that it holds nothing yet.
     function _assertRegistry(Deployed memory d, Config memory c) internal view {
@@ -409,7 +514,12 @@ contract DeployPortal7 is Script {
         require(r.v3Factory() == V3_FACTORY, "registry.v3Factory() is not the canonical v3 factory");
         require(r.v2Factory() == V2_FACTORY, "registry.v2Factory() is not the canonical v2 factory");
         require(r.stateView() == STATE_VIEW, "registry.stateView() is not the pinned StateView");
-        require(r.MEASURED_FEE_TIER() == INTENDED_MEASURED_FEE_TIER, "registry.MEASURED_FEE_TIER() moved");
+        require(r.SEEDED_TIER_FEE() == INTENDED_SEEDED_TIER_FEE, "registry.SEEDED_TIER_FEE() moved");
+        require(r.SEEDED_TIER_CAP_PPM() == INTENDED_SEEDED_TIER_CAP_PPM, "registry.SEEDED_TIER_CAP_PPM() moved");
+        require(
+            r.tierCapPpm(QuoteVenue.V3, INTENDED_SEEDED_TIER_FEE) == INTENDED_SEEDED_TIER_CAP_PPM,
+            "registry: the seeded (v3, 1%) tier does not carry the reviewed 5,000 ppm"
+        );
         require(r.ROUTE_DELAY() == INTENDED_ROUTE_DELAY, "registry.ROUTE_DELAY() moved");
         _assertMaskedRuntime(address(r), "out/ArgusQuoteRouteRegistry.sol/ArgusQuoteRouteRegistry.json", "registry");
     }
@@ -463,19 +573,20 @@ contract DeployPortal7 is Script {
             d.lockerImpl.codehash == keccak256(type(ArgusV4HookedLocker).runtimeCode),
             "lockerImpl is not this repository's ArgusV4HookedLocker"
         );
-        address[8] memory a = [
+        address[9] memory a = [
             address(d.launchConfig),
             d.trackerImpl,
             d.tokenImpl,
             d.lockerImpl,
+            address(d.forwarder),
             address(d.registry),
             address(d.converter),
             d.splitterImpl,
             address(d.portal)
         ];
-        for (uint256 i; i < 8; ++i) {
-            for (uint256 j = i + 1; j < 8; ++j) {
-                require(a[i] != a[j], "two of the eight addresses collide");
+        for (uint256 i; i < 9; ++i) {
+            for (uint256 j = i + 1; j < 9; ++j) {
+                require(a[i] != a[j], "two of the nine addresses collide");
             }
         }
     }
@@ -485,7 +596,9 @@ contract DeployPortal7 is Script {
         for (uint256 i; i < sample.length; ++i) {
             (RewardMode mode, uint96 minShare) = d.launchConfig.configFor(sample[i]);
             require(mode == RewardMode.NONE && minShare == 0, "the launch registry already carries a config");
+            require(!d.forwarder.isKeeper(sample[i]), "the forwarder accepts a key at birth");
         }
+        require(!d.forwarder.isKeeper(c.admin), "the forwarder accepts the Safe as a key at birth");
         require(d.registry.keeper() == address(0), "the route registry has a keeper at birth");
     }
 
@@ -642,7 +755,7 @@ contract DeployPortal7 is Script {
         console2.log("block             ", block.number);
         console2.log("deployer          ", msg.sender);
         _reportAddresses(d);
-        _reportByHand();
+        _reportByHand(d);
     }
 
     function _reportAddresses(Deployed memory d) internal view {
@@ -652,6 +765,7 @@ contract DeployPortal7 is Script {
         console2.log("ArgusV4RewardTracker6    NEW    ", d.trackerImpl);
         console2.log("ArgusV4LaunchToken7      NEW    ", d.tokenImpl);
         console2.log("ArgusV4HookedLocker      REUSED ", d.lockerImpl);
+        console2.log("ArgusKeeperForwarder     NEW    ", address(d.forwarder));
         console2.log("ArgusQuoteRouteRegistry  NEW    ", address(d.registry));
         console2.log("ArgusUsdcConverter       NEW    ", address(d.converter));
         console2.log("ArgusV4HookedSplitter7   NEW    ", d.splitterImpl);
@@ -661,19 +775,26 @@ contract DeployPortal7 is Script {
         console2.log("ArgusV4Curve             LINKED ", address(ArgusV4Curve));
     }
 
-    function _reportByHand() internal pure {
+    function _reportByHand(Deployed memory d) internal view {
+        QuoteRoute memory seed = argusRouteSeed();
         console2.log("");
         console2.log("WHAT THIS SCRIPT HAS NOT DONE, AND THE SAFE MUST");
         console2.log("1. RECORD the addresses in DEPLOYED.md, then verify(address) and");
         console2.log("   node tools/v4-hooked-deploy/verify-portal7-bytecode.mjs --rpc <url> --portal <portal>.");
         console2.log("2. THE REGISTRY IS EMPTY. Until the Safe wires it only USDC launches work:");
-        console2.log("     registry.setKeeper(<keeper>)                    instant");
-        console2.log("     registry.queueRoute(ARGUS, <v3 route>)          then wait 4 hours");
-        console2.log("     registry.executeRoute(ARGUS, keccak256(route))");
+        console2.log("     registry.setKeeper(forwarder)                   instant; the forwarder, NEVER a key");
+        console2.log("       forwarder:", address(d.forwarder));
+        console2.log("     forwarder.setKeeper(<keeper key>, true)         instant; rotate the same way");
+        console2.log("     registry.queueRoute(ARGUS, seed)                then wait 4 hours");
+        console2.log("       calldata:", vm.toString(abi.encodeCall(ArgusQuoteRouteRegistry.queueRoute, (ARGUS, seed))));
+        console2.log("     registry.executeRoute(ARGUS, routeHash)");
+        console2.log("       routeHash:", vm.toString(keccak256(abi.encode(seed))));
         console2.log("     portal.approveQuote(ARGUS)                      instant");
-        console2.log("   The keep-list starts empty (SPEC_QUOTE_AUTO_ADMISSION.md 5b).");
-        console2.log("3. THE KEEPER must learn convert(amountIn, minOut) with an off-chain minOut, and to");
-        console2.log("   collect non-USDC launches. Without it, queued shares wait for the 7-day fallback.");
+        console2.log("   The seed's ceiling, ARGUS wei (SPEC_PORTAL7.md 6.3):", seed.maxPerWindow);
+        console2.log("   The keep-list starts empty (SPEC_QUOTE_AUTO_ADMISSION.md 5b). The only tier is v3 at 1%.");
+        console2.log("3. THE KEEPER must learn forwarder.convert(splitter, amountIn, minOut) with an");
+        console2.log("   off-chain minOut, and to collect non-USDC launches. Without it, queued shares");
+        console2.log("   wait for the 7-day fallback.");
         console2.log("4. HOOK SALTS must be mined against THIS Portal's splitterImpl.");
     }
 }

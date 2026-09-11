@@ -33,8 +33,9 @@ struct QuoteRoute {
     /// @dev USDC as this venue names it: Arc's `0x3600` ERC-20 view on every
     ///      venue, or `address(0)` on a v4 key paired against native.
     address usdc;
-    /// @dev The venue's fee in hundredths of a bip. The registry refuses every
-    ///      value but 10000 (the one tier the sandwich ladder was measured on).
+    /// @dev The venue's fee in hundredths of a bip. `(venue, fee)` must be a
+    ///      tier the registry has enabled; at deploy only (V3, 10000) is, the
+    ///      one tier the sandwich ladder was measured on.
     uint24 fee;
     /// @dev v4 only. Zero on v2 and v3.
     int24 tickSpacing;
@@ -54,9 +55,14 @@ interface IArgusQuoteRouteRegistry {
     function usdc() external view returns (address);
 
     /// @dev Everything a launch freezes, in one call: whether `quote` is paid in
-    ///      kind, its current route (venue NONE when there is none), and the
-    ///      keeper that may convert.
-    function statusFor(address quote) external view returns (bool keep, QuoteRoute memory route, address keeper);
+    ///      kind, its current route (venue NONE when there is none), the keeper
+    ///      that may convert (the Safe points it at an `ArgusKeeperForwarder`),
+    ///      and the conversion cap of the route's `(venue, fee)` tier in ppm of
+    ///      depth, zero when that tier is not enabled.
+    function statusFor(address quote)
+        external
+        view
+        returns (bool keep, QuoteRoute memory route, address keeper, uint32 capPpm);
 
     /// @dev `quote` when it is USDC or keep-listed, USDC otherwise. What Portal
     ///      #7 hands its token as the tenth `initialize` argument.

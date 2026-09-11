@@ -9,6 +9,7 @@ import {ArgusV4HookedSplitter, SplitterConfig} from "../../src/ArgusV4HookedSpli
 import {ArgusV4HookedSplitter6} from "../../src/ArgusV4HookedSplitter6.sol";
 import {ArgusV4HookedSplitter7} from "../../src/ArgusV4HookedSplitter7.sol";
 import {ArgusUsdcConverter} from "../../src/ArgusUsdcConverter.sol";
+import {ArgusKeeperForwarder} from "../../src/ArgusKeeperForwarder.sol";
 import {QuoteRoute, QuoteVenue} from "../../src/interfaces/IArgusQuoteRoutes.sol";
 import {TickMath} from "../../src/libraries/TickMath.sol";
 import {ArgusConstants, ArgusErrors} from "../../src/types/ArgusTypes.sol";
@@ -33,11 +34,14 @@ import {
        is #6 in kind
     N  a non-keep quote: treasury, creator and holders paid in USDC, zero
        quote to a named recipient, liquidity still quote principal
-    R  the refusal grid at `initialize`
-    F  the freeze: mutating the registry after launch changes nothing
+    R  the refusal grid at `initialize`, a disabled tier included
+    F  the freeze: mutating the registry after launch changes nothing, the
+       tier cap included
     C  a failed conversion parks, `distribute` still runs, a retry pays
     A  allocation from realised output under a hard price move
-    K  the cap: depth budget, absolute ceiling, a stolen keeper at minOut 0
+    K  the cap: depth budget, absolute ceiling, a stolen keeper at minOut 0;
+       and through the Safe's keeper forwarder, a key rotated on a live
+       launch and a stolen key bounded by the ceiling, then rotated out
     S  a surcharge quote and a fee-on-transfer quote cannot push
        `balanceOf` below `accountedQuote6`
     T  the stale fallback
@@ -554,6 +558,20 @@ contract Splitter7RefusalTest is Splitter7Base {
         _expect(address(q), div, ArgusV4HookedSplitter7.PayoutAssetMismatch.selector, "keep, USDC tracker");
     }
 
+    /// @notice R7. A route on a tier the registry has not enabled: no cap to
+    ///     freeze, so the launch is refused. Checked after the route itself, so
+    ///     a quote with no route is still `NoRoute`; re-enabling the tier is
+    ///     the control.
+    function test_R7_aDisabledTierIsRefused() public {
+        tok.setTracker(address(0));
+        reg.setTierCap(QuoteVenue.V3, 10_000, 0);
+        _expect(address(q), CREATOR_ONLY, ArgusV4HookedSplitter7.TierDisabled.selector, "disabled tier");
+        P7Token other = new P7Token("OTHER", 18);
+        _expect(address(other), CREATOR_ONLY, ArgusV4HookedSplitter7.NoRoute.selector, "no route, tier disabled");
+        reg.setTierCap(QuoteVenue.V3, 10_000, 5_000);
+        _launches(address(q), CREATOR_ONLY, "the re-enabled tier");
+    }
+
     /// @notice R6. The implementation is locked; the constructor refuses zeros.
     function test_R6_theImplementationIsLocked() public {
         vm.expectRevert(ArgusErrors.AlreadyInitialized.selector);
@@ -607,6 +625,7 @@ contract Splitter7ConvertTest is Splitter7Base {
         reg.setRoute(address(q), hostile);
         reg.setKeep(address(q), true);
         reg.setKeeper(STRANGER);
+        reg.setTierCap(QuoteVenue.V3, 10_000, 1_000_000);
         reg.setReverts(true);
 
         vm.expectRevert(ArgusV4HookedSplitter7.NotKeeper.selector);
@@ -617,12 +636,34 @@ contract Splitter7ConvertTest is Splitter7Base {
         assertEq(got, spent / 1e12, "not converted at the frozen route's price");
         assertEq(keccak256(abi.encode(s.route())), frozen, "the route moved");
         assertEq(s.keeper(), KEEPER, "the keeper moved");
+        assertEq(s.convertCapPpm(), 5_000, "the tier cap moved");
         assertTrue(s.converts(), "the keep flip reached a live launch");
         assertEq(usdc.balanceOf(address(other)), 1e30, "the hostile pool was used");
 
         q.mint(address(s), 10e18);
         s.distribute();
         assertGt(_queued(s), 0, "distribute stopped queueing after the registry changed");
+    }
+
+    /// @notice F2. THE TIER CAP IS FROZEN PER LAUNCH. A launch built at the
+    ///     seeded 5,000 ppm keeps it after the tier is cut to 100 ppm, and a
+    ///     launch built after the cut budgets at 100 ppm: same route, same
+    ///     depth, each at its own frozen cap.
+    function test_F2_aTierChangeNeverReachesALiveLaunch() public {
+        pool.setDepth(uint160(1 << 96), 20_000e18);
+        ArgusV4HookedSplitter7 live = _launchAndQueue(1_000e18);
+        reg.setTierCap(QuoteVenue.V3, 10_000, 100);
+        ArgusV4HookedSplitter7 later = _launchAndQueue(1_000e18);
+        assertEq(live.convertCapPpm(), 5_000, "the live launch took the new cap");
+        assertEq(later.convertCapPpm(), 100, "the later launch did not take the new cap");
+
+        (uint256 liveSpent,) = _convert(live, type(uint256).max, 0);
+        (uint256 laterSpent,) = _convert(later, type(uint256).max, 0);
+        // 5,000 ppm and 100 ppm of 20,000e18 are 100e18 and 2e18.
+        assertLe(liveSpent, 100e18, "the live launch exceeded its frozen cap");
+        assertGt(liveSpent, 99e18, "the live launch was held to the new, lower cap");
+        assertLe(laterSpent, 2e18, "the later launch exceeded the new cap");
+        assertGt(laterSpent, 19e17, "the later launch did not use the new cap");
     }
 
     // ------------------------------------------------------------ C: failure
@@ -881,6 +922,109 @@ contract Splitter7ConvertTest is Splitter7Base {
     S - SURCHARGE AND FEE-ON-TRANSFER QUOTES CANNOT MAKE IT INSOLVENT
 //////////////////////////////////////////////////////////////////////////*/
 
+/*//////////////////////////////////////////////////////////////////////////
+    K - THE KEEPER FORWARDER: ROTATION ON LIVE LAUNCHES
+//////////////////////////////////////////////////////////////////////////*/
+
+contract Splitter7KeeperForwarderTest is Splitter7Base {
+    ArgusKeeperForwarder internal fwd;
+    P7Token internal q;
+    P7V3Pool internal pool;
+
+    address internal constant SAFE = address(0x5AFE);
+    address internal constant KEY_A = address(0xA11CE);
+    address internal constant KEY_B = address(0xB0B);
+    address internal constant THIEF = address(0x7E1F);
+
+    function setUp() public override {
+        super.setUp();
+        // What the Safe does: the registry's keeper is the forwarder, so
+        // every launch below freezes the forwarder and never a key.
+        fwd = new ArgusKeeperForwarder(SAFE);
+        reg.setKeeper(address(fwd));
+        q = new P7Token("ARGUS", 18);
+        pool = _routed(q, 1, 1e12, 0, type(uint256).max);
+        tok.setTracker(address(new FakeTracker(address(usdc))));
+    }
+
+    function _launchAndQueue(uint256 arrival) internal returns (ArgusV4HookedSplitter7 s) {
+        s = _mk(address(impl7), address(q), NO_BURN);
+        q.mint(address(s), arrival);
+        s.distribute();
+    }
+
+    /// @notice K5. ROTATION ON A LIVE LAUNCH. The launch froze the forwarder.
+    ///     The Safe accepts key A and A converts; the Safe adds B and refuses
+    ///     A; on the SAME launch A is refused and B converts. No key can call
+    ///     the splitter directly, the rotated one included.
+    function test_K5_aRotatedKeyIsRefusedAndItsSuccessorAcceptedOnALiveLaunch() public {
+        ArgusV4HookedSplitter7 s = _launchAndQueue(1_000e18);
+        assertEq(s.keeper(), address(fwd), "the launch did not freeze the forwarder");
+
+        vm.prank(SAFE);
+        fwd.setKeeper(KEY_A, true);
+        vm.prank(KEY_A);
+        (uint256 spentA,) = fwd.convert(address(s), 100e18, 0);
+        assertGt(spentA, 0, "CONTROL: key A could not convert");
+
+        vm.startPrank(SAFE);
+        fwd.setKeeper(KEY_B, true);
+        fwd.setKeeper(KEY_A, false);
+        vm.stopPrank();
+
+        vm.expectRevert(ArgusKeeperForwarder.NotKeeper.selector);
+        vm.prank(KEY_A);
+        fwd.convert(address(s), 100e18, 0);
+
+        vm.prank(KEY_B);
+        (uint256 spentB, uint256 gotB) = fwd.convert(address(s), 100e18, 0);
+        assertGt(spentB, 0, "the new key could not convert on the live launch");
+        assertEq(gotB, spentB / 1e12, "the new key's conversion was not at the route's price");
+
+        address[2] memory keys = [KEY_A, KEY_B];
+        for (uint256 i; i < 2; ++i) {
+            vm.expectRevert(ArgusV4HookedSplitter7.NotKeeper.selector);
+            vm.prank(keys[i]);
+            s.convert(1e18, 0);
+        }
+    }
+
+    /// @notice K6. A STOLEN KEY, THROUGH THE FORWARDER, minOut 0, at a price
+    ///     1,000,000x against the launch: bounded by the route's ceiling inside
+    ///     one window exactly as K3's keeper is. Once the Safe rotates it out
+    ///     it converts nothing more, in that window or the next, while the
+    ///     launch's frozen state is untouched.
+    function test_K6_aStolenKeyIsBoundedByTheCeilingThenRotatedOut() public {
+        pool = _routed(q, 1, 1e18, 0, 40e18);
+        ArgusV4HookedSplitter7 s = _launchAndQueue(10_000e18);
+        pool.setDepth(uint160(1 << 96), 20_000e18); // depth budget 100e18 > ceiling 40e18
+        vm.prank(SAFE);
+        fwd.setKeeper(THIEF, true);
+        uint256 before = _queued(s);
+
+        uint256 total;
+        for (uint256 i; i < 20; ++i) {
+            vm.prank(THIEF);
+            try fwd.convert(address(s), type(uint256).max, 0) returns (uint256 spent, uint256) {
+                total += spent;
+            } catch {}
+        }
+        assertLe(total, 40e18, "a stolen key converted more than the ceiling in one window");
+        assertGt(total, 39e18, "fixture: the thief did not reach the ceiling");
+        assertEq(before - _queued(s), total, "the queue fell by other than what was converted");
+
+        vm.prank(SAFE);
+        fwd.setKeeper(THIEF, false);
+        uint256 afterRotation = _queued(s);
+        vm.warp(block.timestamp + 1 hours);
+        vm.expectRevert(ArgusKeeperForwarder.NotKeeper.selector);
+        vm.prank(THIEF);
+        fwd.convert(address(s), type(uint256).max, 0);
+        assertEq(_queued(s), afterRotation, "the rotated-out key moved the queue");
+        assertEq(s.keeper(), address(fwd), "the rotation changed the launch");
+    }
+}
+
 contract Splitter7QuoteQuirksTest is Splitter7Base {
     /// @notice S1. An ArgusTaxToken-shaped quote at 1%, route buffer 1%: every
     ///     conversion pays the full surcharge, it is debited from the queue
@@ -920,9 +1064,10 @@ contract Splitter7QuoteQuirksTest is Splitter7Base {
     function test_S2_aFeeOnTransferQuoteStaysSolvent() public {
         P7FeeOnTransferQuote q = new P7FeeOnTransferQuote(50);
         // v2, because a v3 pool refuses a fee-on-transfer payment outright
-        // (its balance check runs after the callback). The registry would
-        // refuse this route (fee tier); the splitter is tested against it
-        // because the converter supports it.
+        // (its balance check runs after the callback). The real registry
+        // refuses this route until the Safe enables (v2, 3000); the mock
+        // enables it here because the converter supports v2.
+        reg.setTierCap(QuoteVenue.V2, 3_000, 5_000);
         P7V2Pair pair = new P7V2Pair(address(q), address(usdc));
         q.mint(address(pair), 1_000_000e18);
         usdc.mint(address(pair), 1_000_000e6);

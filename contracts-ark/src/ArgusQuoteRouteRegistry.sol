@@ -27,24 +27,27 @@ interface IArgusTaxesMin {
 
 /// @title ArgusQuoteRouteRegistry
 /// @notice Which Portal #7 quotes are paid out in kind, how every other quote
-///         reaches USDC, and who may convert. Read by a launch ONCE, when it is
-///         built, and never again.
+///         reaches USDC, which pool tiers a route may use and at what cap, and
+///         who may convert. Read by a launch ONCE, when it is built, and never
+///         again.
 ///
 /// @dev ------------------------------------------------------------------
 ///      WHAT IT DECIDES, AND WHEN IT STOPS DECIDING
 ///      ------------------------------------------------------------------
 ///      SPEC_QUOTE_AUTO_ADMISSION.md §5b: a launch pays treasury, creator and
 ///      holders in USDC unless its quote is on a keep-list. This contract is the
-///      keep-list, the route book for the quotes that are not on it, and the
-///      keeper address that may run their conversions.
+///      keep-list, the route book for the quotes that are not on it, the tier
+///      list those routes must sit on, and the keeper address that may run
+///      their conversions.
 ///
-///      {ArgusV4HookedSplitter7} copies `keep`, the route and the keeper into its
-///      own clone storage in `initialize`, and {ArgusV4Portal7} reads the payout
-///      asset in the same transaction. After that transaction NOTHING a launch
-///      deployed reads this contract again. That is Portal #6's headline bound
-///      ("a launch that has returned never reads this contract again",
-///      `ArgusV4Portal6.sol:208-221`) extended to a second contract, and it is
-///      why every write below reaches FUTURE launches only (qa-11 §4.2).
+///      {ArgusV4HookedSplitter7} copies `keep`, the route, the route's tier cap
+///      and the keeper into its own clone storage in `initialize`, and
+///      {ArgusV4Portal7} reads the payout asset in the same transaction. After
+///      that transaction NOTHING a launch deployed reads this contract again.
+///      That is Portal #6's headline bound ("a launch that has returned never
+///      reads this contract again", `ArgusV4Portal6.sol:208-221`) extended to a
+///      second contract, and it is why every write below reaches FUTURE
+///      launches only (qa-11 §4.2).
 ///
 ///      ------------------------------------------------------------------
 ///      THE ADMIN
@@ -58,52 +61,78 @@ interface IArgusTaxesMin {
 ///                       creator refuse a flip that lands between page load and
 ///                       transaction.
 ///        {setKeeper}    INSTANT. Future launches freeze the keeper, so a change
-///                       reaches only them. See {keeper} for what that costs.
+///                       reaches only them. The Safe points it at its
+///                       `ArgusKeeperForwarder`; see {keeper}.
 ///        {queueRoute}   FOUR HOURS, then {executeRoute}. A route is frozen into
 ///                       every launch built while it is current, so it is "what
 ///                       future launches are built from", the same reach as
 ///                       Portal #6's `splitterImpl`, and it gets that pointer's
 ///                       delay (qa-11 §4.3).
+///        {queueTier}    FOUR HOURS, then {executeTier}. The same reach as a
+///                       route, one level up: a tier's cap is frozen into every
+///                       launch built on it while it is current.
 ///
 ///      IT CANNOT: move any token, touch a launch that has returned, change a
-///      frozen route or keeper, or pause anything.
+///      frozen route, tier cap or keeper, or pause anything.
 ///
 ///      ------------------------------------------------------------------
-///      🔴 ROUTE VALIDATION, AND THE ONE RULE THAT IS PERMANENT
+///      🔴 THE TIER LIST: WHICH POOLS A ROUTE MAY USE, AND AT WHAT CAP
+///      ------------------------------------------------------------------
+///      A tier is a `(venue, fee)` pair with a conversion cap in ppm of the
+///      route's quote-side depth. Zero is disabled. The constructor enables
+///      exactly one, {SEEDED_TIER_FEE} on v3 at {SEEDED_TIER_CAP_PPM}: the 1%
+///      tier the sandwich ladder measured (`ArgusV4HookedSandwich.t.sol` S1-S3
+///      on the launch curve, `Portal7RouteSandwich.t.sol` S1-S3 on the real
+///      ARGUS v3 route). Every other tier, every v2 pair and every v4 fee
+///      included, is disabled until the Safe measures it the same way and
+///      enables it (SPEC_PORTAL7.md §4.3). A cap is not a property of a fee
+///      in general: the ladder's break-even moves with the fee an attacker pays
+///      twice, so a lower fee needs its own measurement and, as a rule, a lower
+///      cap.
+///
+///      ------------------------------------------------------------------
+///      🔴 ROUTE VALIDATION
 ///      ------------------------------------------------------------------
 ///      Every route is checked on queue and again on execute (qa-11 §4.3):
 ///
 ///        v3   the canonical factory's `getPool(quote, USDC, fee)` is the pool
-///        v2   the canonical factory's `getPair(quote, USDC)` is the pair
+///        v2   the canonical factory's `getPair(quote, USDC)` is the pair, and
+///             the fee field is the pair's fixed 3000
 ///        v4   hookless, a static fee, the currencies exactly {quote, USDC or
 ///             native}, and the pool initialized
-///        all  `fee == MEASURED_FEE_TIER` (10000), a surcharge buffer no larger
-///             than {MAX_SURCHARGE_BPS} and no smaller than the quote's own
-///             reported sell tax, and a non-zero ceiling
+///        all  the route's `(venue, fee)` tier is enabled, a surcharge buffer no
+///             larger than {MAX_SURCHARGE_BPS} and no smaller than the quote's
+///             own reported sell tax, and a non-zero ceiling
 ///
-///      THE FEE RULE REFUSES EVERY v2 ROUTE. A v2 pair's fee is fixed at 0.3%,
-///      and the 5,000 ppm cap was reasoned for a 1% pool and "does not transfer
-///      below 1%" (qa-11 §3.5). The v2 branch is validated in full and then
-///      refused by the tier rule, so the error a caller sees names the tier.
-///
-///      🔴 THIS CONTRACT IS AN IMMUTABLE OF THE SPLITTER IMPLEMENTATION AND OF
-///      PORTAL #7, so "until other tiers are measured" means a new registry,
-///      which means a new splitter implementation and a new Portal. Admitting a
-///      second fee tier or any v2 route is Portal #8. Stated here because it is
-///      the cost of the rule being enforced rather than advisory.
+///      The tier is checked AFTER the venue shape, so a route naming the wrong
+///      pool fails as a wrong pool and only a correct one fails as a disabled
+///      tier. A route whose tier is disabled after it was installed stays in
+///      the book but freezes into no launch: {statusFor} reports a zero cap and
+///      the splitter refuses `TierDisabled`.
 contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
     // ------------------------------------------------------------ constants --
 
-    /// @notice The only fee tier a route may carry: 1%, in hundredths of a bip.
-    /// @dev The tier the sandwich ladder measured its cap on
-    ///      (`ArgusV4HookedSandwich.t.sol` S1-S3) and the ARGUS route's tier.
-    uint24 public constant MEASURED_FEE_TIER = 10_000;
+    /// @notice The one tier the constructor enables: v3 at 1%, in hundredths
+    ///         of a bip.
+    uint24 public constant SEEDED_TIER_FEE = 10_000;
+
+    /// @notice Its cap: 5,000 ppm of the route's quote-side depth per window,
+    ///         the figure the route ladder measured (SPEC_PORTAL7.md §6).
+    uint32 public constant SEEDED_TIER_CAP_PPM = 5_000;
+
+    /// @notice The largest cap a tier may carry: all of the depth. The unit's
+    ///         own bound, not a policy; the policy is the measurement.
+    uint32 public constant MAX_TIER_CAP_PPM = 1_000_000;
 
     /// @dev A v2 pair's fee, fixed by the protocol at 0.3%. A v2 route must name
-    ///      it, and {MEASURED_FEE_TIER} then refuses it. See the header.
+    ///      it, and a v2 tier can only be this.
     uint24 internal constant V2_FEE = 3_000;
 
-    /// @notice How long a queued route waits. Four hours, Portal #6's
+    /// @dev v4's `LPFeeLibrary.MAX_LP_FEE`. A static v4 fee is below it; the
+    ///      dynamic flag (0x800000) is above it, so one comparison refuses both.
+    uint24 internal constant V4_MAX_LP_FEE = 1_000_000;
+
+    /// @notice How long a queued route or tier waits. Four hours, Portal #6's
     ///         `INITIAL_TIMELOCK_DELAY`, as a constant: this contract has no
     ///         ratchet to raise it with.
     uint32 public constant ROUTE_DELAY = 4 hours;
@@ -141,16 +170,16 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
     mapping(address quote => bool) public keep;
 
     /// @notice The only address a FUTURE launch will let convert.
-    /// @dev 🔴 FROZEN PER LAUNCH, SO THIS IS NOT A ROTATION PATH. The splitter
-    ///      copies it at `initialize` and never reads it here again, so a new
-    ///      value reaches only launches built after the write. For a live launch
-    ///      a stolen keeper key is bounded by that launch's per-window cap for
-    ///      as long as the thief keeps using it, and a lost key stops conversion
-    ///      until the splitter's seven-day stale fallback releases the backlog in
-    ///      kind. Pointing this at a forwarder whose operator the Safe can rotate
-    ///      would restore rotation and would also give the Safe reach into every
-    ///      live launch's conversions; that trade is the owner's (SPEC_PORTAL7.md
-    ///      §7).
+    /// @dev 🔴 FROZEN PER LAUNCH, SO THE SAFE POINTS IT AT A FORWARDER. The
+    ///      splitter copies it at `initialize` and never reads it here again, so
+    ///      a new value reaches only launches built after the write. The value
+    ///      the Safe sets is its `ArgusKeeperForwarder`: every launch freezes the
+    ///      forwarder, and the KEYS the forwarder accepts are the Safe's to
+    ///      rotate, instantly, on every live launch. That rotation narrows only
+    ///      who may call a crank each launch already bounds by its cap and
+    ///      ceiling; it gives the Safe no power over any launch's money.
+    ///      Nothing here checks that the value is a forwarder: a plain key set
+    ///      here would be frozen unrotatable into every launch built under it.
     address public keeper;
 
     mapping(address quote => QuoteRoute) private _route;
@@ -160,6 +189,19 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
     ///         nothing is queued.
     mapping(address quote => uint64 eta) public pendingEta;
 
+    /// @notice The cap of each `(venue, fee)` tier, in ppm of depth. Zero is
+    ///         disabled. See the header.
+    mapping(QuoteVenue venue => mapping(uint24 fee => uint32 capPpm)) public tierCapPpm;
+
+    /// @dev One pending change per tier. `eta` zero means nothing is queued.
+    struct PendingTier {
+        uint32 capPpm;
+        uint64 eta;
+    }
+
+    /// @notice The queued change for a tier, if any.
+    mapping(QuoteVenue venue => mapping(uint24 fee => PendingTier)) public pendingTier;
+
     // --------------------------------------------------------------- events --
 
     event KeepSet(address indexed quote, bool keep);
@@ -167,6 +209,9 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
     event RouteQueued(address indexed quote, QuoteVenue venue, address pool, bytes32 routeHash, uint64 eta);
     event RouteCancelled(address indexed quote, bytes32 routeHash);
     event RouteSet(address indexed quote, QuoteVenue venue, address pool, bytes32 routeHash);
+    event TierQueued(QuoteVenue indexed venue, uint24 indexed fee, uint32 capPpm, uint64 eta);
+    event TierCancelled(QuoteVenue indexed venue, uint24 indexed fee, uint32 capPpm);
+    event TierSet(QuoteVenue indexed venue, uint24 indexed fee, uint32 capPpm);
 
     // --------------------------------------------------------------- errors --
 
@@ -182,10 +227,14 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
     error RouteHooked();
     error RouteDynamicFee();
     error RoutePoolNotInitialized();
-    error RouteFeeTierNotMeasured();
+    error RouteV2FeeMismatch();
+    error RouteTierDisabled();
     error RouteCeilingZero();
     error RouteSurchargeTooHigh();
     error RouteSurchargeBelowTax(uint16 sellTaxBps);
+    error TierInvalid();
+    error TierCapTooHigh();
+    error TierCapMismatch();
 
     // ---------------------------------------------------------- constructor --
 
@@ -199,6 +248,11 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
         v3Factory = v3Factory_;
         v2Factory = v2Factory_;
         stateView = stateView_;
+
+        // The one measured tier, from constants a reviewer reads in this file
+        // rather than from constructor calldata.
+        tierCapPpm[QuoteVenue.V3][SEEDED_TIER_FEE] = SEEDED_TIER_CAP_PPM;
+        emit TierSet(QuoteVenue.V3, SEEDED_TIER_FEE, SEEDED_TIER_CAP_PPM);
     }
 
     modifier onlyAdmin() {
@@ -219,7 +273,8 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
         emit KeepSet(quote, keep_);
     }
 
-    /// @notice The keeper FUTURE launches freeze. Instant. See {keeper}.
+    /// @notice The keeper FUTURE launches freeze: the Safe's
+    ///         `ArgusKeeperForwarder`. Instant. See {keeper}.
     /// @dev Zero is accepted: it makes every future non-keep launch refuse at
     ///      the splitter's `initialize`, which is a fail-closed state rather
     ///      than a hazard.
@@ -279,16 +334,67 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
         emit RouteSet(quote, r.venue, r.pool, routeHash);
     }
 
+    // ---------------------------------------------------------------- tiers --
+
+    /// @notice Queue `capPpm` for the `(venue, fee)` tier; zero disables it.
+    ///         It can be executed {ROUTE_DELAY} later.
+    /// @dev ONE PENDING CHANGE PER TIER; a re-queue overwrites it and restarts
+    ///      the clock. A DISABLE IS QUEUED TOO, because it changes what future
+    ///      launches are built from, as a route removal does. A quote that must
+    ///      stop launching at once has the Portal's instant `revokeQuote`.
+    function queueTier(QuoteVenue venue, uint24 fee, uint32 capPpm) external onlyAdmin returns (uint64 eta) {
+        if (capPpm > MAX_TIER_CAP_PPM) revert TierCapTooHigh();
+        if (capPpm != 0) _validateTier(venue, fee);
+        if (tierCapPpm[venue][fee] == capPpm) revert Unchanged();
+
+        // `uint64` is safe: a timestamp plus four hours is far below 2**64.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        eta = uint64(block.timestamp + ROUTE_DELAY);
+        pendingTier[venue][fee] = PendingTier({capPpm: capPpm, eta: eta});
+        emit TierQueued(venue, fee, capPpm, eta);
+    }
+
+    /// @notice Withdraw the queued change for a tier.
+    function cancelTier(QuoteVenue venue, uint24 fee) external onlyAdmin {
+        PendingTier memory p = pendingTier[venue][fee];
+        if (p.eta == 0) revert NotQueued();
+        delete pendingTier[venue][fee];
+        emit TierCancelled(venue, fee, p.capPpm);
+    }
+
+    /// @notice Install the queued change for a tier, naming its cap so a racing
+    ///         overwrite is refused rather than installed.
+    /// @dev Admin-only and re-validated, as {executeRoute} is. Routes already in
+    ///      the book are not touched: a route on a tier that is now disabled
+    ///      stays, and freezes into no launch until the tier is enabled again.
+    function executeTier(QuoteVenue venue, uint24 fee, uint32 capPpm) external onlyAdmin {
+        PendingTier memory p = pendingTier[venue][fee];
+        if (p.eta == 0) revert NotQueued();
+        if (block.timestamp < p.eta) revert TimelockNotElapsed(p.eta);
+        if (p.capPpm != capPpm) revert TierCapMismatch();
+        if (capPpm != 0) _validateTier(venue, fee);
+
+        delete pendingTier[venue][fee];
+        tierCapPpm[venue][fee] = capPpm;
+        emit TierSet(venue, fee, capPpm);
+    }
+
     // ---------------------------------------------------------------- views --
 
     /// @inheritdoc IArgusQuoteRouteRegistry
     /// @dev USDC itself is reported as keep-listed with no route: it is never
     ///      converted, and a Portal or splitter that asked would get the answer
-    ///      that is true.
-    function statusFor(address quote) external view returns (bool keep_, QuoteRoute memory route_, address keeper_) {
+    ///      that is true. The cap is read from the tier the route sits on NOW,
+    ///      so a tier disabled after its route was installed answers zero.
+    function statusFor(address quote)
+        external
+        view
+        returns (bool keep_, QuoteRoute memory route_, address keeper_, uint32 capPpm_)
+    {
         keep_ = quote == usdc || keep[quote];
         route_ = _route[quote];
         keeper_ = keeper;
+        capPpm_ = tierCapPpm[route_.venue][route_.fee];
     }
 
     /// @inheritdoc IArgusQuoteRouteRegistry
@@ -311,8 +417,9 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
     }
 
     /// @dev qa-11 §4.3, venue by venue, then the rules every venue shares. The
-    ///      fee tier is checked LAST, so a v2 route with the wrong pair fails as
-    ///      a wrong pair and only a correct one fails as an unmeasured tier.
+    ///      tier is checked after the venue shape, so a route naming the wrong
+    ///      pool fails as a wrong pool and only a correct one fails as a
+    ///      disabled tier.
     function _validate(QuoteRoute memory r) private view {
         if (r.maxPerWindow == 0) revert RouteCeilingZero();
         if (r.surchargeBps > MAX_SURCHARGE_BPS) revert RouteSurchargeTooHigh();
@@ -324,7 +431,7 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
             }
         } else if (r.venue == QuoteVenue.V2) {
             if (r.usdc != usdc || r.tickSpacing != 0) revert RouteUsdcMismatch();
-            if (r.fee != V2_FEE) revert RouteFeeTierNotMeasured();
+            if (r.fee != V2_FEE) revert RouteV2FeeMismatch();
             if (r.pool == address(0) || IUniswapV2FactoryMin(v2Factory).getPair(r.quote, usdc) != r.pool) {
                 revert RoutePoolNotCanonical();
             }
@@ -339,7 +446,7 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
             if (sqrtP == 0) revert RoutePoolNotInitialized();
         }
 
-        if (r.fee != MEASURED_FEE_TIER) revert RouteFeeTierNotMeasured();
+        if (tierCapPpm[r.venue][r.fee] == 0) revert RouteTierDisabled();
 
         // A quote that reports its own sell tax must be given a buffer at least
         // that large, or the converter's clamp check would refuse every
@@ -350,6 +457,22 @@ contract ArgusQuoteRouteRegistry is IArgusQuoteRouteRegistry {
         if (ok && ret.length >= 64) {
             (, uint16 sellTax) = abi.decode(ret, (uint16, uint16));
             if (sellTax > r.surchargeBps) revert RouteSurchargeBelowTax(sellTax);
+        }
+    }
+
+    /// @dev What a `(venue, fee)` pair must be before it can carry a cap. v2 is
+    ///      the pair's fixed fee; v3 is a fee the canonical factory has enabled
+    ///      (it can enable more, never disable one); v4 is any static fee. The
+    ///      pool a route names is checked on the route, not here.
+    function _validateTier(QuoteVenue venue, uint24 fee) private view {
+        if (venue == QuoteVenue.V2) {
+            if (fee != V2_FEE) revert TierInvalid();
+        } else if (venue == QuoteVenue.V3) {
+            if (IUniswapV3Factory(v3Factory).feeAmountTickSpacing(fee) == 0) revert TierInvalid();
+        } else if (venue == QuoteVenue.V4) {
+            if (fee >= V4_MAX_LP_FEE) revert TierInvalid();
+        } else {
+            revert TierInvalid();
         }
     }
 

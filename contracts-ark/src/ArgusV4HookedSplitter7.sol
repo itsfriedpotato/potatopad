@@ -58,20 +58,25 @@ import {ArgusConstants, ArgusErrors} from "./types/ArgusTypes.sol";
 ///                                       principal, because the position is token
 ///                                       against quote.
 ///
-///      🔴 THE REGISTRY IS READ ONCE AND FROZEN. keep-or-convert, the route and
-///      the keeper are copied into this clone in {initialize}, which fails
-///      closed if the registry cannot answer, and nothing here reads the
-///      registry again. That keeps Portal #6's bound true of this line: a launch
-///      that has returned reads no admin-writable contract (qa-11 §4.2).
+///      🔴 THE REGISTRY IS READ ONCE AND FROZEN. keep-or-convert, the route, its
+///      tier's cap and the keeper are copied into this clone in {initialize},
+///      which fails closed if the registry cannot answer, and nothing here
+///      reads the registry again. That keeps Portal #6's bound true of this
+///      line: a launch that has returned reads no admin-writable contract
+///      (qa-11 §4.2). The keeper forwarder is admin-writable, but it decides
+///      only WHICH key may call a crank this contract already bounds.
 ///
 ///      THE SECOND HOP IS {convert}, SEPARATE FROM {distribute}, so a dead route
 ///      never blocks the split, the burn or the principal add:
 ///
 ///        - KEEPER-ONLY, because `minOut` means nothing if a stranger can pass
-///          zero. The keeper sets it from an off-chain reference price.
-///        - CAPPED per {CONVERT_WINDOW} at min({CONVERT_CAP_PPM} of the route's
-///          spot depth, the route's absolute ceiling). The cap is what bounds a
-///          stolen keeper key, which cannot be rotated for a live launch.
+///          zero. The keeper sets it from an off-chain reference price. The
+///          frozen keeper is the Safe's `ArgusKeeperForwarder`, so the key
+///          behind it rotates on live launches without this contract changing.
+///        - CAPPED per {CONVERT_WINDOW} at min({convertCapPpm} of the route's
+///          spot depth, the route's absolute ceiling), the cap frozen from the
+///          route's registry tier. The cap is what bounds a stolen key until
+///          the Safe rotates it out.
 ///        - THROUGH THE ISOLATED {ArgusUsdcConverter}, in a try/catch. A failure
 ///          PARKS: nothing is debited, nothing is spent, and the keeper retries.
 ///        - ALLOCATED FROM REALISED OUTPUT. The quote this contract's balance
@@ -407,19 +412,7 @@ contract ArgusV4HookedSplitter7 is ReentrancyGuard {
 
     uint256 private constant PPM = 1_000_000;
 
-    /// @notice The conversion's size cap, in ppm of the ROUTE's quote-side
-    ///         depth, per {CONVERT_WINDOW}.
-    ///
-    /// @dev 🔴 PROVISIONAL, AND THE NUMBER IS BORROWED RATHER THAN MEASURED.
-    ///      {SWAP_CAP_PPM}'s 5,000 was derived per displacement against a
-    ///      single-sided LAUNCH curve at zero tax. The ARGUS route is full-range
-    ///      third-party liquidity on a 1% pool with no hook, which is the same
-    ///      concentrated-liquidity maths near spot and a different shape (qa-11
-    ///      §3.5). `test/fork/Portal7RouteSandwich.t.sol` re-runs the ladder on
-    ///      the real v3 route and SPEC_PORTAL7.md §5 reports both.
-    uint256 internal constant CONVERT_CAP_PPM = 5_000;
-
-    /// @notice How long {CONVERT_CAP_PPM} and the route ceiling are a budget
+    /// @notice How long {convertCapPpm} and the route ceiling are a budget
     ///         for. Anchored on the first spend, like {SWAP_WINDOW_BLOCKS}.
     ///
     /// @dev 🔴 ONE HOUR, CHOSEN FOR THE THREAT THAT IS LEFT, NOT MEASURED.
@@ -427,9 +420,9 @@ contract ArgusV4HookedSplitter7 is ReentrancyGuard {
     ///      attacker holding a displacement could run themselves (F-2). That
     ///      vector does not exist here: {convert} is keeper-only and `minOut`
     ///      comes from an off-chain reference. What remains is a STOLEN keeper
-    ///      key, which cannot be rotated for a live launch, and against it the
-    ///      window sets the RATE at which the cap can be spent at a bad price: at
-    ///      most one cap per hour, for as long as the thief keeps going. Time
+    ///      key, and against it the window sets the RATE at which the cap can be
+    ///      spent at a bad price: at most one cap per hour, until the Safe
+    ///      rotates the key out of the keeper forwarder. Time
     ///      rather than blocks, so the ceiling reads as money per hour whatever
     ///      Arc's block time does. The honest cost is throughput: BABYARGUS's one
     ///      real crank was about 170 ppm of the route's depth (qa-11 §3.2), far
@@ -605,7 +598,20 @@ contract ArgusV4HookedSplitter7 is ReentrancyGuard {
 
     /// @notice The only address that may {convert}. Frozen from the registry in
     ///         {initialize}; there is no setter here or anywhere.
+    /// @dev The Safe points the registry's keeper at an `ArgusKeeperForwarder`,
+    ///      so what is frozen here is the forwarder, and the KEYS that may call
+    ///      through it are the Safe's to rotate, instantly, on every live launch.
     address public keeper;
+
+    /// @notice The conversion's size cap, in ppm of the ROUTE's quote-side
+    ///         depth, per {CONVERT_WINDOW}. Frozen in {initialize} from the
+    ///         registry's cap for the route's `(venue, fee)` tier, so a later
+    ///         tier change never reaches this launch.
+    /// @dev Packed beside {keeper}. The one tier enabled at deploy, v3 at 1%,
+    ///      carries 5,000: the netting cap's number, re-measured on the real
+    ///      ARGUS v3 route by `test/fork/Portal7RouteSandwich.t.sol`
+    ///      (SPEC_PORTAL7.md §6).
+    uint32 public convertCapPpm;
 
     /// @dev The frozen route. Read through {route}.
     QuoteRoute private _route;
@@ -761,6 +767,10 @@ contract ArgusV4HookedSplitter7 is ReentrancyGuard {
     ///      ever convert.
     error NoKeeper();
 
+    /// @dev A non-keep quote whose route sits on a `(venue, fee)` tier the
+    ///      registry has not enabled (or has since disabled): no cap to freeze.
+    error TierDisabled();
+
     /// @dev A converting launch whose tracker pays holders in the QUOTE, with a
     ///      dividend allocated. The tracker cannot see USDC and USDC sent to it
     ///      is stranded (qa-11 §2.2). IN_KIND is still allowed.
@@ -892,6 +902,7 @@ contract ArgusV4HookedSplitter7 is ReentrancyGuard {
     ///
     ///        registry does not answer                     RegistryUnreadable
     ///        converts, no route or a route for another    NoRoute
+    ///        converts, the route's tier is not enabled    TierDisabled
     ///        converts, no keeper                          NoKeeper
     ///        converts, tracker pays the QUOTE, dividend   QuoteDividendCannotConvert
     ///        keep, tracker pays neither quote nor token,  PayoutAssetMismatch
@@ -905,12 +916,14 @@ contract ArgusV4HookedSplitter7 is ReentrancyGuard {
         bool keep_;
         QuoteRoute memory r;
         address k;
+        uint32 cap;
         try IArgusQuoteRouteRegistry(registry).statusFor(quote) returns (
-            bool keepAnswer, QuoteRoute memory routeAnswer, address keeperAnswer
+            bool keepAnswer, QuoteRoute memory routeAnswer, address keeperAnswer, uint32 capAnswer
         ) {
             keep_ = keepAnswer;
             r = routeAnswer;
             k = keeperAnswer;
+            cap = capAnswer;
         } catch {
             revert RegistryUnreadable();
         }
@@ -925,11 +938,13 @@ contract ArgusV4HookedSplitter7 is ReentrancyGuard {
         }
 
         if (r.venue == QuoteVenue.NONE || r.quote != quote) revert NoRoute();
+        if (cap == 0) revert TierDisabled();
         if (k == address(0)) revert NoKeeper();
         if (paysHolders && payout != defaultQuoteAsset) revert QuoteDividendCannotConvert();
 
         converts = true;
         keeper = k;
+        convertCapPpm = cap;
         _route = r;
         // The stale clock starts at launch, so a route that is dead from the
         // first block still reaches {releaseStale} {STALE_AFTER} later.
@@ -2306,13 +2321,14 @@ contract ArgusV4HookedSplitter7 is ReentrancyGuard {
     function _convertBudget(uint256 depth, uint256 ceiling) private view returns (uint256 allowed) {
         uint256 usedPpm;
         uint256 usedQuote;
+        uint256 cap = convertCapPpm;
         uint256 at = _convertWindowAt;
         if (at != 0 && block.timestamp - at < CONVERT_WINDOW) {
             usedPpm = _convertPpmUsed;
             usedQuote = _convertQuoteUsed;
         }
-        if (usedPpm >= CONVERT_CAP_PPM || usedQuote >= ceiling) return 0;
-        allowed = Math.mulDiv(depth, CONVERT_CAP_PPM - usedPpm, PPM);
+        if (usedPpm >= cap || usedQuote >= ceiling) return 0;
+        allowed = Math.mulDiv(depth, cap - usedPpm, PPM);
         uint256 left = ceiling - usedQuote;
         if (left < allowed) allowed = left;
     }
@@ -2322,7 +2338,8 @@ contract ArgusV4HookedSplitter7 is ReentrancyGuard {
     ///      The ppm is rounded UP, so a run of small conversions cannot spend
     ///      more depth than the cap by rounding each one to zero.
     function _commitConvertBudget(uint256 spent, uint256 depth) private {
-        uint256 ppm = depth == 0 ? CONVERT_CAP_PPM : Math.mulDiv(spent, PPM, depth, Math.Rounding.Ceil);
+        uint256 cap = convertCapPpm;
+        uint256 ppm = depth == 0 ? cap : Math.mulDiv(spent, PPM, depth, Math.Rounding.Ceil);
         uint256 at = _convertWindowAt;
         if (at == 0 || block.timestamp - at >= CONVERT_WINDOW) {
             // A new window, anchored HERE - on the spend, not on a clock grid.
@@ -2333,7 +2350,7 @@ contract ArgusV4HookedSplitter7 is ReentrancyGuard {
         }
         uint256 used = _convertPpmUsed + ppm;
         // forge-lint: disable-next-line(unsafe-typecast)
-        _convertPpmUsed = used >= CONVERT_CAP_PPM ? uint32(CONVERT_CAP_PPM) : uint32(used);
+        _convertPpmUsed = used >= cap ? uint32(cap) : uint32(used);
         _convertQuoteUsed += spent;
     }
 

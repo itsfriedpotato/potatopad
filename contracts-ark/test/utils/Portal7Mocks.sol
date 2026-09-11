@@ -3,7 +3,7 @@ pragma solidity 0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
-import {QuoteRoute} from "../../src/interfaces/IArgusQuoteRoutes.sol";
+import {QuoteRoute, QuoteVenue} from "../../src/interfaces/IArgusQuoteRoutes.sol";
 import {V4PoolKey} from "../../src/ArgusV4FeeLocker.sol";
 import {V4SwapParams} from "../../src/ArgusV4TaxHook.sol";
 
@@ -387,6 +387,16 @@ contract P7V4Manager {
 contract P7V3Factory {
     mapping(bytes32 => address) public pools;
 
+    /// @dev The canonical factory's three default tiers; the registry asks
+    ///      this before a v3 tier may carry a cap.
+    mapping(uint24 => int24) public feeAmountTickSpacing;
+
+    constructor() {
+        feeAmountTickSpacing[500] = 10;
+        feeAmountTickSpacing[3_000] = 60;
+        feeAmountTickSpacing[10_000] = 200;
+    }
+
     function set(address a, address b, uint24 fee, address pool) external {
         pools[_k(a, b, fee)] = pool;
         pools[_k(b, a, fee)] = pool;
@@ -415,7 +425,8 @@ contract P7V2Factory {
 }
 
 /// @dev A registry whose answers the test writes, or which reverts on every
-///      call. What Splitter7 and Portal7 read, and nothing else.
+///      call. What Splitter7 and Portal7 read, and nothing else. Seeded like
+///      the real one: only (V3, 10000) carries a cap, 5,000 ppm.
 contract P7MockRegistry {
     address public usdc;
     bool public reverts;
@@ -423,9 +434,15 @@ contract P7MockRegistry {
     mapping(address => QuoteRoute) internal _route;
     address public keeper;
     uint256 public reads;
+    mapping(QuoteVenue => mapping(uint24 => uint32)) public tierCap;
 
     constructor(address usdc_) {
         usdc = usdc_;
+        tierCap[QuoteVenue.V3][10_000] = 5_000;
+    }
+
+    function setTierCap(QuoteVenue v, uint24 fee, uint32 cap) external {
+        tierCap[v][fee] = cap;
     }
 
     function setReverts(bool r) external {
@@ -444,9 +461,10 @@ contract P7MockRegistry {
         keeper = k;
     }
 
-    function statusFor(address q) external view returns (bool, QuoteRoute memory, address) {
+    function statusFor(address q) external view returns (bool, QuoteRoute memory, address, uint32) {
         require(!reverts, "P7MockRegistry: reverts");
-        return (q == usdc || keep[q], _route[q], keeper);
+        QuoteRoute memory r = _route[q];
+        return (q == usdc || keep[q], r, keeper, tierCap[r.venue][r.fee]);
     }
 
     function payoutAssetFor(address q) external view returns (address) {
