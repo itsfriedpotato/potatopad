@@ -84,8 +84,10 @@ contract FeeOnTransferQuote is ERC20 {
 
 /// @notice A code-bearing stand-in for `tokenImpl`/`lockerImpl`/
 ///         `splitterImpl` at construction - the shape `ImplStub` in
-///         `HookedPortalUnlockSurface.t.sol` uses for Portal #5. It has no
-///         `decimals()`, which makes it G1's "code but not a token" case too.
+///         `HookedPortalUnlockSurface.t.sol` uses for Portal #5. Answers
+///         `defaultQuoteAsset()` as {ArgusV4LaunchToken6}'s implementation
+///         does. It has no `decimals()`, which makes it G1's "code but not a
+///         token" case too.
 contract ImplStub {
     address public defaultQuote;
 
@@ -93,7 +95,7 @@ contract ImplStub {
         defaultQuote = defaultQuote_;
     }
 
-    function quoteAsset() external view returns (address) {
+    function defaultQuoteAsset() external view returns (address) {
         return defaultQuote;
     }
 }
@@ -259,6 +261,29 @@ contract Portal6QuoteAllowlistTest is Test {
         vm.expectRevert(ArgusV4Portal6.DefaultQuoteNotRevocable.selector);
         portal.revokeQuote(address(usdc));
         assertTrue(portal.quoteApproved(address(usdc)));
+    }
+
+    /// @notice The F-3 cross-check reads `defaultQuoteAsset()` off the token
+    ///         implementation, so a `tokenImpl` built for another default
+    ///         quote cannot become this Portal's.
+    function test_constructor_refusesTokenImplForAnotherDefaultQuote() public {
+        IV4StateView sv = IV4StateView(address(new PointedStateView(address(pm))));
+        ImplStub wrong = new ImplStub(address(other));
+
+        vm.expectRevert(ArgusV4Portal6.InvalidConfig.selector);
+        new ArgusV4Portal6(
+            IV4PoolManager(address(pm)),
+            IV4PositionManagerPad(address(0xB0DE)),
+            sv,
+            address(wrong),
+            address(stub),
+            address(stub),
+            address(usdc),
+            address(0x7EA5),
+            1_000,
+            10_000,
+            admin
+        );
     }
 
     // ---- launch refuses an unapproved quote, whoever calls ---------------------

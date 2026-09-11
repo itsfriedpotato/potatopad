@@ -88,7 +88,8 @@ constructor emits `QuoteApproved(default)`, so the approved set can be rebuilt f
 | before (`e7ee538`, two-class) | 21,978 | 2,598 |
 | two-class admission removed, nothing added | 20,298 | 4,278 |
 | queued approval and both carryovers (`0e76ef2`) | 22,753 | 1,823 |
-| instant approval and both carryovers | 22,000 | 2,576 |
+| instant approval and both carryovers (`6d7d44d`) | 22,000 | 2,576 |
+| token wired (`ArgusV4LaunchToken6`, §0.7) | 22,023 | 2,553 |
 
 Removing the two-class admission freed 1,680 bytes; the instant allowlist, inline G1 and the
 two carryovers cost 1,702. Instant approval is 753 smaller than the queued version. The
@@ -97,11 +98,12 @@ before figure matches §9 exactly, on forge 1.5.1 where §9 ran 1.7.1. A whole-p
 `IdentityPortal`, a Portal #5 test double, is 28,001 bytes (pre-existing; see
 `REMEDIATE_PORTAL_SETTABLE_POINTERS.md` §5).
 
-`test/unit/ArgusV4Portal6Admission.t.sol`: 22 tests, all green. `Portal6QuoteAllowlistTest`
-(20) drives a real constructed Portal, including an approve-then-launch in one block with no
-warp, and a launch built on a `RETURN(0,0)` blob that reverts
-`HookHasNoCode(<predicted hook>)`, controlled by the audited blob's `HookDeployFailed`.
-`DevBuyERC20FeeOnTransferTest` (2) is unchanged.
+`test/unit/ArgusV4Portal6Admission.t.sol`: 23 tests, all green. `Portal6QuoteAllowlistTest`
+(21) drives a real constructed Portal, including an approve-then-launch in one block with no
+warp, a `tokenImpl` built for another default quote refused at construction, and a launch
+built on a `RETURN(0,0)` blob that reverts `HookHasNoCode(<predicted hook>)`, controlled by
+the audited blob's `HookDeployFailed`. `DevBuyERC20FeeOnTransferTest` (2) is unchanged.
+`test/unit/ArgusV4LaunchToken6.t.sol` stays 19/19 after the wiring.
 
 ### 0.6 Where the earlier documents did not match the source
 
@@ -111,6 +113,21 @@ warp, and a launch built on a `RETURN(0,0)` blob that reverts
 - §2.2 and the contract header say "twelve hours"; `INITIAL_TIMELOCK_DELAY` is 4 hours.
 - The contract's storage comment said `Launch` had ten fields and `LAUNCH_STRUCT_WORDS` was
   10. Both are 11; the comment is fixed.
+
+### 0.7 The token is wired (`ArgusV4LaunchToken6`, merged from `80bf444`)
+
+- `_deployParts` initializes the token through `IArgusV4LaunchToken6`, with the launch's
+  quote as the ninth argument (selector `0x92e481f4`). The call lives in a private
+  `_initToken` beside `_initSplitter`: inline, it put `_deployParts` over the legacy code
+  generator's stack limit (`LValue.cpp:51`).
+- The constructor's F-3 check reads `defaultQuoteAsset()` off `tokenImpl`. The token's
+  `quoteAsset()` is now per-clone storage and reads zero on the implementation, so the old
+  check would refuse every deploy.
+- The token pays QUOTE-mode dividends in the launch's own quote, so a tracker whose
+  `payoutAsset` is neither pool currency is unreachable again; the Portal's comment says so.
+- Only `lockerImpl` and `splitterImpl` still assume a native-mirrored quote (§6). The
+  Portal-level call carrying `b.quoteAsset` is compile-checked against the interface; no
+  test here launches far enough to reach it.
 
 ---
 

@@ -13,7 +13,6 @@ import {
     IV4PoolManager,
     IV4PositionManagerPad,
     IV4StateView,
-    IArgusV4LaunchToken,
     IPermit2,
     V4SwapParams,
     V4TokenMeta
@@ -21,6 +20,7 @@ import {
 import {ArgusV4HookedLocker} from "./ArgusV4HookedLocker.sol";
 import {ArgusV4HookedSplitter, SplitterConfig} from "./ArgusV4HookedSplitter.sol";
 import {ArgusV4HookFlags, ArgusV4TaxHook} from "./ArgusV4TaxHook.sol";
+import {IArgusV4LaunchToken6} from "./interfaces/IArgusV4LaunchToken6.sol";
 import {ArgusV4Curve} from "./libraries/ArgusV4Curve.sol";
 import {ArgusV4DevBuyERC20} from "./libraries/ArgusV4DevBuyERC20.sol";
 import {TickMath} from "./libraries/TickMath.sol";
@@ -94,15 +94,15 @@ struct V4HookedLaunchParams {
 /// @notice The two values this Portal reads off the launch token - one on the
 ///         IMPLEMENTATION at construction, one on the CLONE during a launch.
 ///
-/// @dev `IArgusV4LaunchToken`, imported from the frozen `ArgusV4Portal`, carries
-///      only `initialize`, and that contract is merged with an open deploy PR so
-///      it cannot be extended. Declared here rather than imported from
-///      {ArgusV4HookedSplitter} so this contract's constructor does not depend on
-///      a file that is being reworked beside it.
+/// @dev {IArgusV4LaunchToken6} carries only `initialize`. Declared here rather
+///      than imported from {ArgusV4HookedSplitter} so this contract's
+///      constructor does not depend on a file that is being reworked beside it.
 interface IArgusV4LaunchTokenView {
     /// @dev An immutable on the implementation - every clone reports the same
-    ///      value, so it is answerable before any launch exists. F-3.
-    function quoteAsset() external view returns (address);
+    ///      value, so it is answerable before any launch exists. F-3. NOT
+    ///      `quoteAsset()`: on {ArgusV4LaunchToken6} that is per-clone storage,
+    ///      written by `initialize`, and it reads zero on the implementation.
+    function defaultQuoteAsset() external view returns (address);
 
     /// @dev Per-clone storage, written by `initialize`. `address(0)` under
     ///      `RewardMode.NONE`, which is a legal launch. F-1.
@@ -157,7 +157,9 @@ interface IArgusV4LaunchTokenView {
 ///      🔴 THE LOUD LIMITATION, NAMED RATHER THAN LEFT SILENT: this contract
 ///      and {ArgusV4DevBuyERC20} correctly pull, swap and refund an
 ///      ARBITRARY admitted quote asset - that machinery is genuinely
-///      general. `lockerImpl` and `splitterImpl` are NOT rewritten here, and
+///      general, and so is the token: {ArgusV4LaunchToken6} takes each
+///      launch's quote and pays QUOTE-mode dividends in it. `lockerImpl` and
+///      `splitterImpl` are NOT rewritten here, and
 ///      their DELIVERY halves (the LP-fee harvest, the tax payout) still
 ///      assume the quote behaves like Arc's `0x3600` - a native-mirrored
 ///      balance a `call{value}` can safely proxy. For that specific quote
@@ -558,11 +560,12 @@ contract ArgusV4Portal6 is ReentrancyGuard {
     ///
     /// @dev 🔴 STILL AN IMMUTABLE, AND DELIBERATELY THE ONE THAT DID NOT MOVE.
     ///      `lockerImpl` and `splitterImpl` became settable on this change and
-    ///      this did not, because `ArgusV4LaunchToken` carries FOUR immutables
+    ///      this did not, because {ArgusV4LaunchToken6} carries FOUR immutables
     ///      behind one write - `trackerImpl`, `launchConfig`, its own
-    ///      `poolManager` and `quoteAsset` - and this Portal can read exactly one
-    ///      of the four. {IArgusV4LaunchTokenView} declares `quoteAsset()` and
-    ///      `rewardTracker()` and nothing else, so a setter here could re-run the
+    ///      `poolManager` and `defaultQuoteAsset` - and this Portal can read
+    ///      exactly one of the four. {IArgusV4LaunchTokenView} declares
+    ///      `defaultQuoteAsset()` and `rewardTracker()` and nothing else, so a
+    ///      setter here could re-run the
     ///      constructor's cross-check at the F-3 block and would be SILENT about
     ///      the other three. Three silent installs of the same shape as F-3 is
     ///      not a pointer, it is a second Portal wearing one.
@@ -1224,11 +1227,13 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         // deployer still names one DEFAULT quote below; unlike Portal #5's
         // immutable, it is not the only one a launch may use.
         //
-        // WHAT THE PIN'S COST ANALYSIS STILL HOLDS FOR, UNCHANGED: `tokenImpl`,
-        // `lockerImpl` and `splitterImpl` remain compiled and deployed against
-        // ONE quote's shape - `startFdvUsdc6`'s 6-decimal arithmetic, and the
-        // splitter's native-`call{value}` payout that only a balance `0x3600`
-        // mirrors survives correctly. That is exactly the header's named
+        // WHAT THE PIN'S COST ANALYSIS STILL HOLDS FOR: `lockerImpl` and
+        // `splitterImpl` remain compiled and deployed against ONE quote's shape
+        // - the splitter's native-`call{value}` payout that only a balance
+        // `0x3600` mirrors survives correctly - and `startFdvUsdc6` is 6-decimal
+        // arithmetic whatever the quote. `tokenImpl` no longer is: it is
+        // {ArgusV4LaunchToken6}, which takes each launch's quote in `initialize`
+        // and pays QUOTE-mode dividends in it. That is the header's named
         // limitation: a launch admitted under a quote OTHER than
         // {defaultQuoteAsset} opens and dev-buys correctly through this
         // contract and {ArgusV4DevBuyERC20}, and its ongoing payouts through
@@ -1236,11 +1241,15 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         // SPEC_PORTAL6.md §2.2/§2.3's rewrite ships.
         //
         // AND THE SECOND MISWIRING THE PIN CANNOT SEE, KEPT: a `tokenImpl`
-        // compiled against a DIFFERENT default quote. `ArgusV4LaunchToken.quoteAsset`
-        // is an immutable on the IMPLEMENTATION, so every clone reads this
-        // same value, and it is readable here. Both sides must name the same
-        // asset.
-        if (IArgusV4LaunchTokenView(tokenImpl_).quoteAsset() != defaultQuoteAsset_) revert InvalidConfig();
+        // built against a DIFFERENT default quote.
+        // `ArgusV4LaunchToken6.defaultQuoteAsset` is an immutable on the
+        // IMPLEMENTATION, so it is readable here before any clone exists. Both
+        // sides must name the same asset. NOT `quoteAsset()`, which is the
+        // per-clone launch quote and reads zero on the implementation, so a
+        // check against it would refuse every deploy.
+        if (IArgusV4LaunchTokenView(tokenImpl_).defaultQuoteAsset() != defaultQuoteAsset_) {
+            revert InvalidConfig();
+        }
 
         // A DYNAMIC FEE IS REFUSED AT CONSTRUCTION EVEN THOUGH A HOOKED POOL MAY
         // LEGALLY CARRY ONE. This is the line where the hookless Portal asserts
@@ -1979,38 +1988,15 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         b.token = Clones.cloneDeterministic(tokenImpl, tokenSalt);
         assert(b.token == predicted);
 
-        // ALL THREE, and each is a genuine party to token transfers rather than
-        // a spender. The locker is handed the token side of every LP-fee
-        // harvest; the SPLITTER is handed the token side of every tax take,
-        // straight out of the PoolManager, inside the swap; the HOOK is exempted
-        // because it is named in the pool and an exemption that costs nothing is
-        // cheaper than discovering later that it needed one. None of them may be
-        // a reward shareholder - they hold value they are about to pay out or
-        // burn.
-        address[] memory extraExempt = new address[](3);
-        extraExempt[0] = b.locker;
-        extraExempt[1] = b.splitter;
-        extraExempt[2] = b.hook;
-
-        IArgusV4LaunchToken(b.token)
-            .initialize(
-                p.name,
-                p.symbol,
-                b.logoURI,
-                p.totalSupply,
-                address(this),
-                msg.sender,
-                address(this),
-                extraExempt
-            );
+        _initToken(b, p);
 
         // 🔴 F-1. AND THE LAUNCH IS REFUSED IF IT SELLS A DIVIDEND NOTHING CAN
         // PAY. THE TRAP WAS INHERITED FROM THE FROZEN LINE AND THIS CONTRACT IS
         // ALLOWED TO CLOSE IT.
         //
-        // `ArgusV4LaunchToken` reads the reward mode with
-        // `try launchConfig.configFor(owner_)`, and this Portal calls that same
-        // frozen eight-argument seam with `owner_ = msg.sender`. A creator who has
+        // {ArgusV4LaunchToken6} reads the reward mode with
+        // `try launchConfig.configFor(owner_)`, and this Portal calls its
+        // nine-argument seam with `owner_ = msg.sender`. A creator who has
         // not made a PRIOR transaction to `ArgusV4LaunchConfig` therefore launches
         // under `RewardMode.NONE` with no tracker - silently, exactly as
         // `DEPLOY_V4.md` section 8.1 documents for the hookless line.
@@ -2036,9 +2022,12 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         //
         // SCOPE, STATED: this refuses "no tracker at all". It does NOT refuse a
         // tracker whose `payoutAsset` is neither pool currency, which the splitter
-        // also folds; that state is unreachable through this Portal, because the
-        // token wires its own tracker to the quote or to itself, and reading it
-        // here would be a second external call to close nothing.
+        // also folds; that state is unreachable through this Portal, because
+        // {ArgusV4LaunchToken6} wires its tracker to THIS launch's quote (its
+        // ninth `initialize` argument) or to itself, and reading it here would
+        // be a second external call to close nothing. Portal #5's token wired it
+        // to its implementation's quote instead, which a non-default launch
+        // quote would have made reachable.
         //
         // 🔴 AND IT REVERTS UNDER ITS OWN SELECTOR. This used to be
         // {InvalidConfig}, which is the same four bytes the MIRROR guard below
@@ -2095,7 +2084,7 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         // MEASURED REACHABLE THROUGH `launch()` AND NOTHING ELSE, before this
         // line existed. There is ONE reachability condition -
         // `configOf[creator].mode != NONE` at launch time, which is the only
-        // thing {ArgusV4LaunchToken-_wireRewards}, the sole writer of
+        // thing {ArgusV4LaunchToken6-_wireRewards}, the sole writer of
         // `rewardTracker`, reads - and TWO POPULATIONS reach it, which is the
         // distinction a front end needs:
         //
@@ -2105,8 +2094,8 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         //      launched once at `QUOTE` or `IN_KIND` and launches again at
         //      `dividendBps == 0`, touching nothing in between, lands here.
         //   B. NO PRIOR LAUNCH AT ALL. `dividendBps` never reaches the token -
-        //      the frozen eight-argument seam has no slot for it, so
-        //      {ArgusV4LaunchToken-_wireRewards} clones off the registry mode
+        //      the nine-argument seam has no slot for it, so
+        //      {ArgusV4LaunchToken6-_wireRewards} clones off the registry mode
         //      ALONE. `setConfig(QUOTE)` or `setConfig(IN_KIND)` then a FIRST
         //      launch at `dividendBps == 0` reaches it too, both measured. The
         //      affected population is therefore NOT "repeat launchers".
@@ -2191,6 +2180,38 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         _initSplitter(b, p);
 
         emit PartsDeployed(b.token, b.locker, b.hook, b.splitter);
+    }
+
+    /// @dev Its own function purely for the stack, as {_initSplitter} is. The
+    ///      ninth `initialize` argument, this launch's quote, put
+    ///      {_deployParts} over the legacy code generator's limit
+    ///      (`LValue.cpp:51`, "Stack too deep") while the call sat inline.
+    function _initToken(Built memory b, V4HookedLaunchParams calldata p) private {
+        // ALL THREE, and each is a genuine party to token transfers rather than
+        // a spender. The locker is handed the token side of every LP-fee
+        // harvest; the SPLITTER is handed the token side of every tax take,
+        // straight out of the PoolManager, inside the swap; the HOOK is exempted
+        // because it is named in the pool and an exemption that costs nothing is
+        // cheaper than discovering later that it needed one. None of them may be
+        // a reward shareholder - they hold value they are about to pay out or
+        // burn.
+        address[] memory extraExempt = new address[](3);
+        extraExempt[0] = b.locker;
+        extraExempt[1] = b.splitter;
+        extraExempt[2] = b.hook;
+
+        IArgusV4LaunchToken6(b.token)
+            .initialize(
+                p.name,
+                p.symbol,
+                b.logoURI,
+                p.totalSupply,
+                address(this),
+                msg.sender,
+                address(this),
+                extraExempt,
+                b.quoteAsset
+            );
     }
 
     /// @dev Its own function purely for the stack: five deployments and a
