@@ -613,6 +613,9 @@ export function FeeClaimCard({
       let waitingTokenRaw18: bigint | null = null;
       let splitCreatorBps: number | null = null;
       let rangeBound: boolean | null = null;
+      // TRUE IS THE SAFE DEFAULT: it withholds. Set false only on positive
+      // evidence that this splitter has no such pot. See below.
+      let waitingSupported = true;
       if (found.hooked) {
         const splitter = found.hooked.splitter;
         const quoteAsset = found.hooked.quoteAsset;
@@ -630,6 +633,21 @@ export function FeeClaimCard({
             ],
           });
           const got = (i: number) => (r[i]?.status === "success" ? r[i].result : undefined);
+
+          // 🔴 A BUILD WITHOUT THIS POT IS NOT AN OUTAGE, AND BOTH ARRIVE AS
+          // NULL BALANCES. Portals #3 and #4 are clones of a splitter impl this
+          // repo may no longer hold; one without `accountedQuote6` reverts every
+          // read behind the figure. Keyed on the balances alone the card would
+          // print "-" under "Could not read what the vault is holding" forever,
+          // on all 23 of those launches.
+          //
+          // The multicall's SHAPE tells the two apart where its values cannot.
+          // Reaching this line means the multicall returned, so the node was
+          // fine; if every splitter getter inside it still reverted, the
+          // contract does not implement them. A transient throws instead, and is
+          // caught below with `waitingSupported` left true so the pot is
+          // withheld rather than denied.
+          waitingSupported = [0, 1, 2, 3, 4].some((i) => r[i]?.status === "success");
 
           const bound = got(4);
           if (typeof bound === "boolean") rangeBound = bound;
@@ -766,6 +784,7 @@ export function FeeClaimCard({
           waitingTokenRaw18,
           splitCreatorBps,
           rangeBound,
+          waitingSupported,
           // The vault that holds a parked payout, and the only contract with a
           // `claim()` that can move it. Null on the v3 line.
           splitter: found.hooked ? found.hooked.splitter : null,

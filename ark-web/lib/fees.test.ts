@@ -96,6 +96,9 @@ function view(over: Partial<LockerView> = {}): LockerView {
     waitingTokenRaw18: null,
     splitCreatorBps: null,
     rangeBound: null,
+    // True is the withholding default, matching the component: a pot is denied
+    // only on positive evidence that the splitter has no such surface.
+    waitingSupported: true,
     ...over,
   };
 }
@@ -1439,6 +1442,47 @@ describe("the pot that is collected but not yet split", () => {
     assert.equal(waitingPot(v3).kind, "none");
     assert.equal(waitingNote(v3), "");
     assert.equal(creatorShareOfWaiting(v3).kind, "hidden");
+  });
+
+  it("stays silent on a splitter build that has no such pot", () => {
+    // 🔴 A PERMANENT INVENTED OUTAGE IS THE FAILURE MODE HERE. Portals #3 and #4
+    // are clones of an earlier revision of the splitter; one without
+    // `accountedQuote6` reverts every read behind this figure. Keyed on the
+    // balances alone the card would print "-" under "Could not read what the
+    // vault is holding" FOREVER on all 23 of those launches, which is the same
+    // defect the v3 guard above prevents, one line further down.
+    const noPot = hooked({
+      waitingSupported: false,
+      waitingQuoteUsdc6: null,
+      waitingTokenRaw18: null,
+      splitCreatorBps: null,
+      rangeBound: null,
+    });
+    assert.equal(waitingPot(noPot).kind, "none");
+    assert.equal(waitingNote(noPot), "");
+    assert.equal(creatorShareOfWaiting(noPot).kind, "hidden");
+  });
+
+  it("still withholds on a transient, which arrives with the SAME null balances", () => {
+    // The two cases are indistinguishable by value and opposite in meaning, so
+    // the component separates them by the multicall's shape: one that threw
+    // leaves `waitingSupported` true (withhold), one that returned while every
+    // splitter getter reverted sets it false (no such pot). If this pair ever
+    // collapses, one of the two launches gets the other's copy.
+    const transient = hooked({
+      waitingSupported: true,
+      waitingQuoteUsdc6: null,
+      waitingTokenRaw18: null,
+      splitCreatorBps: null,
+      rangeBound: null,
+    });
+    assert.equal(waitingPot(transient).kind, "unknown");
+    assert.notEqual(waitingNote(transient), "");
+    assert.match(waitingNote(transient), /withheld|could not/i);
+
+    // Same balances, opposite verdicts. That is the whole point of the flag.
+    const noPot = hooked({waitingSupported: false, waitingQuoteUsdc6: null, waitingTokenRaw18: null});
+    assert.notEqual(waitingPot(transient).kind, waitingPot(noPot).kind);
   });
 
   it("shows a SHARE and not a dollar figure while a token leg is waiting", () => {

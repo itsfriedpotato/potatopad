@@ -189,6 +189,25 @@ export type LockerView = {
   /// has never been bound "a crank splits it" is a promise nobody can keep.
   /// Null is "not read", which takes the neutral copy rather than either claim.
   rangeBound: boolean | null;
+
+  /// Whether this splitter implements the third pot AT ALL.
+  ///
+  /// 🔴 "THIS BUILD HAS NO SUCH POT" AND "THE READ FAILED" ARE OPPOSITE NEWS
+  /// AND BOTH ARRIVE AS A NULL BALANCE. Only two splitter sources exist in the
+  /// tree and both carry `accountedQuote6`, but Portals #3 and #4 are clones of
+  /// an impl this repo may no longer hold, and a build without the getter makes
+  /// every one of those reads revert. Keyed on the balances alone the card would
+  /// then print "-" under "Could not read what the vault is holding" FOREVER, on
+  /// all 23 of those launches: a permanent invented outage, which is the same
+  /// defect the v3 guard in {waitingPot} exists to prevent, one line further
+  /// down.
+  ///
+  /// THE DISTINGUISHER IS THE MULTICALL'S OWN SHAPE, not the values. A multicall
+  /// that THREW answered nothing and is a transient, so the figures are unknown.
+  /// A multicall that RETURNED while every splitter getter inside it reverted is
+  /// a contract without that surface, and the truthful rendering of a pot that
+  /// cannot exist is silence. True is the safe default: it withholds.
+  waitingSupported: boolean;
 };
 
 /* ---------------------------------- split --------------------------------- */
@@ -345,6 +364,12 @@ export function waitingPot(view: LockerView): WaitingPot {
   // job is not inventing claims. Silence is the truthful rendering of a pot
   // that does not exist, and `none` is what the component renders as silence.
   if (view.splitter === null) return {kind: "none"};
+  // AND THE SAME ARGUMENT FOR A SPLITTER BUILD THAT HAS NO SUCH POT. A Portal
+  // #3/#4 clone without `accountedQuote6` reverts every read behind this
+  // figure, which is indistinguishable from an outage if only the balances are
+  // consulted - and reporting it as one would put a permanent "could not read"
+  // on 23 healthy launches. See {LockerView.waitingSupported}.
+  if (!view.waitingSupported) return {kind: "none"};
 
   const quoteUsdc6 = view.waitingQuoteUsdc6;
   const tokenRaw18 = view.waitingTokenRaw18;
