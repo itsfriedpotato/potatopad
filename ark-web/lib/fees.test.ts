@@ -8,6 +8,10 @@ import {
   anyParked,
   canClaim,
   claimParkedButton,
+  creatorShareNote,
+  creatorShareOfWaiting,
+  waitingNote,
+  waitingPot,
   feeButton,
   feeFigures,
   hasPaidHistory,
@@ -84,6 +88,14 @@ function view(over: Partial<LockerView> = {}): LockerView {
     // and the locker's own button at the foot of the card is the one that acts.
     // The hooked tests set it.
     splitter: null,
+    // THE THIRD POT, and null rather than 0n is the honest default: a view that
+    // has not been told what the vault holds has not read it. Every test that
+    // does not set these therefore exercises the WITHHOLDING path, which is the
+    // direction a wrong default should fail in.
+    waitingQuoteUsdc6: null,
+    waitingTokenRaw18: null,
+    splitCreatorBps: null,
+    rangeBound: null,
     ...over,
   };
 }
@@ -1339,6 +1351,303 @@ describe("claimParkedButton offers the withdrawal only where it works", () => {
     assert.equal(b.show, true);
     assert.equal(b.disabled, true);
     assert.match(b.label, /Claiming/);
+  });
+});
+
+/* ------------------------------------------------- collected, not yet split -- */
+
+/// A Portal #6 launch, which is the line that has a third pot at all. HERA's
+/// real allocation: 10% treasury, then 55% of the rest to the creator.
+function hooked(over: Partial<LockerView> = {}): LockerView {
+  return view({
+    splitter: SPLITTER,
+    claimOnly: true,
+    treasuryBps: 1000,
+    splitCreatorBps: 5500,
+    rangeBound: true,
+    waitingQuoteUsdc6: 0n,
+    waitingTokenRaw18: 0n,
+    ...over,
+  });
+}
+
+describe("the pot that is collected but not yet split", () => {
+  it("shows money sitting in the splitter, with the creator's share of it", () => {
+    // THE STATE THE CARD HAD NO ROOM FOR. A crank has not run, so nothing is
+    // parked and nothing is in the pool, and every figure the card used to have
+    // is legitimately zero while real money waits in the vault.
+    const v = hooked({waitingQuoteUsdc6: 100_000_000n});
+    const pot = waitingPot(v);
+
+    assert.equal(pot.kind, "some");
+    assert.equal(pot.kind === "some" && pot.quoteUsdc6, 100_000_000n);
+
+    // 100 USDC, less the treasury's 10%, of which the creator takes 55%.
+    // 100 * 0.9 * 0.55 = 49.50, and the token leg is empty so it is exact.
+    const share = creatorShareOfWaiting(v);
+    assert.equal(share.kind, "amount");
+    assert.equal(share.kind === "amount" && share.value, "$49.50");
+    assert.equal(share.bps, 4950);
+
+    assert.match(waitingNote(v), /waiting|crank|vault/i);
+  });
+
+  it("says nothing at all when there is nothing anywhere", () => {
+    const v = hooked();
+    assert.equal(waitingPot(v).kind, "none");
+    assert.equal(creatorShareOfWaiting(v).kind, "hidden");
+    // No heading, no figure, no sentence. An empty section reporting an absence
+    // is the noise this card keeps removing.
+    assert.equal(waitingNote(v), "");
+    assert.equal(creatorShareNote(creatorShareOfWaiting(v)), "");
+  });
+
+  it("withholds rather than zeroing when either leg failed to read", () => {
+    // THE RULE THIS WHOLE CARD IS BUILT ON, applied to the new figure. A pot is
+    // known only if BOTH its inputs are: `balanceOf` answering while
+    // `accountedQuote6` failed is not a small pot, it is an unknown one.
+    // Labelled rather than serialized: these fixtures hold bigints and
+    // JSON.stringify throws on one, which turns a failing assertion into a
+    // TypeError that hides which case broke.
+    for (const [label, half] of [
+      ["the quote leg alone failed to read", {waitingQuoteUsdc6: null, waitingTokenRaw18: 0n}],
+      ["the token leg alone failed to read", {waitingQuoteUsdc6: 0n, waitingTokenRaw18: null}],
+      ["both legs failed to read", {waitingQuoteUsdc6: null, waitingTokenRaw18: null}],
+    ] as const) {
+      const v = hooked(half);
+      assert.equal(waitingPot(v).kind, "unknown", label);
+      assert.equal(creatorShareOfWaiting(v).kind, "unknown");
+      // And it must SAY it withheld, rather than going quiet like the healthy
+      // zero does - silence there would be indistinguishable from "nothing".
+      assert.match(waitingNote(v), /withheld|could not/i);
+      assert.notEqual(waitingNote(v), "");
+    }
+  });
+
+  it("never calls an unread pot empty, which is the defect in one line", () => {
+    const unread = hooked({waitingQuoteUsdc6: null, waitingTokenRaw18: null});
+    assert.notEqual(waitingPot(unread).kind, "none");
+    assert.ok(!/nothing|no fees|empty/i.test(waitingNote(unread)));
+  });
+
+  it("has no third pot at all on the v3 line, which is not an outage", () => {
+    // `ArgusFeeLocker.collect()` splits and pushes in one transaction, so
+    // nothing is ever held undivided and there is no splitter to ask. Without
+    // the guard, every v3 launch renders "-" under "could not read", inventing
+    // an outage on a healthy launch.
+    const v3 = view({splitter: null});
+    assert.equal(waitingPot(v3).kind, "none");
+    assert.equal(waitingNote(v3), "");
+    assert.equal(creatorShareOfWaiting(v3).kind, "hidden");
+  });
+
+  it("shows a SHARE and not a dollar figure while a token leg is waiting", () => {
+    // 🔴 THE UNDERSTATEMENT GUARD. The creator is credited out of TOTAL value,
+    // both legs at spot. A dollar figure derived from the quote leg alone is a
+    // lower bound, and on HERA it would have read $9.78 against the 27.715207
+    // actually credited. That is the same lie as "$0.00" with more digits, so
+    // the amount is withheld and the exact share is shown instead.
+    const v = hooked({waitingQuoteUsdc6: 19_759_799n, waitingTokenRaw18: 10n ** 18n});
+    const share = creatorShareOfWaiting(v);
+
+    assert.equal(share.kind, "percent");
+    assert.equal(share.kind === "percent" && share.value, "49.5%");
+    assert.notEqual(share.kind === "percent" && share.value, "$9.78");
+    assert.match(creatorShareNote(share), /understate|share/i);
+  });
+
+  it("divides once, so a small pot does not drift a unit low", () => {
+    // Two truncating steps (`* 9000 / 10000` then `* 5500 / 10000`) lose a unit
+    // that one division keeps. Rounding on a stream that runs forever.
+    const v = hooked({waitingQuoteUsdc6: 3n});
+    const share = creatorShareOfWaiting(v);
+    // 3 * 0.495 = 1.485 -> 1 unit, which is sub-cent and named rather than
+    // rounded to $0.00.
+    assert.equal(share.kind === "amount" && share.value, "<$0.01");
+  });
+
+  it("does not promise a crank that cannot run", () => {
+    // `distribute()` returns (0,0) untouched while `rangeBound` is false, so
+    // "a crank splits it" would be a promise nobody can keep.
+    const stuck = hooked({waitingQuoteUsdc6: 100_000_000n, rangeBound: false});
+    assert.match(waitingNote(stuck), /range is bound/i);
+
+    // Null is "not read" and must take neither claim.
+    const unknown = hooked({waitingQuoteUsdc6: 100_000_000n, rangeBound: null});
+    assert.ok(!/range is bound/i.test(waitingNote(unknown)));
+  });
+
+  it("never says the creator's share is delivered for them", () => {
+    // The owner's ruling: the keeper cranks, and the crank pays the dividend,
+    // the burn and the liquidity add on its own. It does NOT deliver the
+    // creator's share. That waits for the creator to claim it here.
+    const v = hooked({waitingQuoteUsdc6: 100_000_000n});
+    const note = creatorShareNote(creatorShareOfWaiting(v));
+    assert.match(note, /claim/i);
+    assert.ok(
+      !/sent to|paid out to|delivered|automatically/i.test(note),
+      "the share reads as something somebody else will deliver"
+    );
+    // And it must not read as money that can be withdrawn right now.
+    assert.match(note, /estimate/i);
+  });
+
+  it("refuses an out-of-range creator bps loudly rather than rendering it", () => {
+    // A bps over BPS yields a share above 100% on a card whose whole argument is
+    // that its numbers are the real ones. Loud beats plausible - the same guard
+    // splitQuote makes.
+    assert.throws(
+      () => creatorShareOfWaiting(hooked({waitingQuoteUsdc6: 1n, splitCreatorBps: 10_001})),
+      RangeError
+    );
+  });
+
+  it("withholds the share where there is no bps to derive it from", () => {
+    const v = hooked({waitingQuoteUsdc6: 100_000_000n, splitCreatorBps: null});
+    // The pot is still shown; only the share is absent. Half an answer beats a
+    // guessed one, and "hidden" renders as nothing rather than as a zero share.
+    assert.equal(waitingPot(v).kind, "some");
+    assert.equal(creatorShareOfWaiting(v).kind, "hidden");
+  });
+});
+
+/* ------------------------------------------------------------ HERA, in full -- */
+
+describe("HERA 0xfc528c23, the sequence that produced this fix", () => {
+  /// Read off chain. Portal #6, splitter 0x9902f030, locker 0x8106E708.
+  const COLLECTED_QUOTE6 = 19_759_799n;
+  const CREDITED_QUOTE6 = 27_715_207n;
+  const CREDITED_NATIVE18 = CREDITED_QUOTE6 * SCALE;
+
+  it("block 20,374,017: collected, and the card no longer reads as empty", () => {
+    // The keeper collected 19.759799 USDC plus the token leg and the locker
+    // forwarded both to the splitter, which held them. THE SCREENSHOT MOMENT.
+    const v = hooked({
+      // Correctly zero: the position was just emptied. This figure is what is
+      // still in the POOL, and the creator's screenshot was honest about it.
+      pendingQuoteUsdc6: 0n,
+      pendingTokenRaw18: 0n,
+      pendingKnown: true,
+      waitingQuoteUsdc6: COLLECTED_QUOTE6,
+      waitingTokenRaw18: 10n ** 21n,
+      // Nothing credited yet: the crank has not run.
+      parkedCreatorNative18: 0n,
+      parkedCreatorToken18: 0n,
+    });
+
+    // The old card had only these two, and both are legitimately empty here.
+    assert.equal(feeFigures(v, 0n).earnedCreator, "$0.00");
+    assert.equal(feeFigures(v, null).yours, "-");
+
+    // THE FIX: a third pot that is not empty, so the pair above no longer adds
+    // up to "your fees are gone".
+    const pot = waitingPot(v);
+    assert.equal(pot.kind, "some");
+    assert.equal(pot.kind === "some" && pot.quoteUsdc6, COLLECTED_QUOTE6);
+    assert.equal(usd(COLLECTED_QUOTE6), "$19.75");
+
+    // A token leg is waiting, so the share is shown and the amount withheld.
+    const share = creatorShareOfWaiting(v);
+    assert.equal(share.kind, "percent");
+    assert.equal(share.kind === "percent" && share.value, "49.5%");
+
+    assert.notEqual(waitingNote(v), "");
+  });
+
+  it("block 20,380,660: the crank split it and CREDITED the creator", () => {
+    // treasury 5.599114 Paid, dividends 10.078257 funded, creator 27.715207
+    // Accrued - credited, not sent - plus a burn and a principal add.
+    const v = hooked({
+      waitingQuoteUsdc6: 0n,
+      waitingTokenRaw18: 0n,
+      parkedCreatorNative18: CREDITED_NATIVE18,
+      parkedCreatorToken18: 0n,
+    });
+
+    // The waiting pot is empty again and goes quiet.
+    assert.equal(waitingPot(v).kind, "none");
+    assert.equal(waitingNote(v), "");
+
+    // The money is now the creator's, credited and unclaimed.
+    assert.equal(feeFigures(v, CREDITED_NATIVE18).parkedCreator, "$27.71");
+
+    const payout: CreatorPayout = {
+      paidQuote6: 0n,
+      paidToken18: 0n,
+      payments: 0,
+      parkedNative18: CREDITED_NATIVE18,
+      parkedToken18: 0n,
+      creatorBps: 5500,
+      claimOnly: true,
+    };
+    // NOT "a payout could not be delivered". On Portal #6 this is the crank
+    // doing its job, and the creator claims it themselves.
+    assert.equal(paidNote(payout), "Waiting for the creator to withdraw");
+
+    // And the button exists, because this is the wallet that can press it.
+    const btn = claimParkedButton({
+      splitter: SPLITTER,
+      creator: CREATOR,
+      account: CREATOR,
+      parkedNative18: CREDITED_NATIVE18,
+      parkedToken18: 0n,
+      busy: null,
+    });
+    assert.equal(btn.show, true);
+    assert.equal(btn.disabled, false);
+  });
+
+  it("block 20,381,044: the creator claimed it themselves", () => {
+    const payout: CreatorPayout = {
+      paidQuote6: CREDITED_QUOTE6,
+      paidToken18: 0n,
+      payments: 1,
+      parkedNative18: 0n,
+      parkedToken18: 0n,
+      creatorBps: 5500,
+      claimOnly: true,
+    };
+
+    assert.equal(paidFigures(payout).paid, "$27.71");
+    assert.equal(paidFigures(payout).parked, "$0.00");
+    // The zero is now a RECEIPT rather than an alarm, which is what the pair of
+    // lines is for.
+    assert.equal(paidNote(payout), "All sent, nothing waiting");
+    assert.equal(paidLifetimeNote(payout), "Across 1 payment");
+
+    // Nothing left to press.
+    assert.equal(
+      claimParkedButton({
+        splitter: SPLITTER,
+        creator: CREATOR,
+        account: CREATOR,
+        parkedNative18: 0n,
+        parkedToken18: 0n,
+        busy: null,
+      }).show,
+      false
+    );
+  });
+
+  it("the three pots are never summed into one figure", () => {
+    // The sibling web/components/HarvestCard.tsx adds `claimableWeth + accrued
+    // / 2` and calls the result "Claimable". Three pots make that mistake
+    // easier, not harder: they have different owners and different next steps,
+    // and no wallet can withdraw their sum.
+    const v = hooked({
+      pendingQuoteUsdc6: 5_000_000n,
+      waitingQuoteUsdc6: COLLECTED_QUOTE6,
+      waitingTokenRaw18: 0n,
+      parkedCreatorNative18: CREDITED_NATIVE18,
+    });
+    const printed = [
+      usd(v.pendingQuoteUsdc6),
+      usd(v.waitingQuoteUsdc6 ?? 0n),
+      feeFigures(v, CREDITED_NATIVE18).parkedCreator,
+    ];
+    // 5.000000 + 19.759799 + 27.715207 = 52.475006
+    assert.ok(!printed.includes("$52.47"), "the three pots were summed");
+    assert.deepEqual(printed, ["$5.00", "$19.75", "$27.71"]);
   });
 });
 

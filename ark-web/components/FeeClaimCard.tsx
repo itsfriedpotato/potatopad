@@ -1,7 +1,7 @@
 "use client";
 
 import {useCallback, useEffect, useState} from "react";
-import {formatUnits, parseAbi, toEventSelector, type Address} from "viem";
+import {erc20Abi, formatUnits, parseAbi, toEventSelector, type Address} from "viem";
 
 import {
   canClaim,
@@ -11,6 +11,10 @@ import {
   hasPending,
   isCreator as isCreatorOf,
   claimParkedButton,
+  creatorShareNote,
+  creatorShareOfWaiting,
+  waitingNote,
+  waitingPot,
   paidFigures,
   paidLifetimeNote,
   paidNote,
@@ -108,6 +112,33 @@ const splitterFeeAbi = parseAbi([
   /// pays a token leg is not silently dropped; not read as evidence of which
   /// build is running, because a non-zero value would be a failure on both.
   "function claimableToken18(address) view returns (uint256)",
+  /// 🔴 THE THIRD POT, WHICH THIS CARD COULD NOT SEE AT ALL. `collect()` moves
+  /// the position's fees into the SPLITTER, and they sit there undivided until
+  /// somebody cranks. Between those two transactions the card showed "Earned,
+  /// not yet paid out: $0.00" (true: that figure is what is still in the pool)
+  /// over an unread "Held here for your wallet", and a creator read the pair as
+  /// their fees having vanished. They had not; they were here.
+  ///
+  /// `balanceOf(quoteAsset) - accountedQuote6` is exactly what the next crank
+  /// will divide: `accountedQuote6` is parked claims PLUS undelivered
+  /// principal, which is the same subtraction {ArgusV4HookedSplitter6-distribute}
+  /// makes to compute `c.quote6`. Reading the balance alone would count money
+  /// already promised to a claimant a second time.
+  "function accountedQuote6() view returns (uint256)",
+  "function accountedToken18() view returns (uint256)",
+  /// The creator's slice of what the allocation divides. With `treasuryBps` it
+  /// is the whole of the estimate - see {creatorShareOfWaiting}, where the
+  /// algebra and its check against HERA's crank are written out.
+  "function creatorBps() view returns (uint16)",
+  /// Whether `distribute()` does anything at all. It returns `(0,0)` untouched
+  /// while this is false, so it is what makes "a crank splits it" true or a
+  /// promise nobody can keep.
+  "function rangeBound() view returns (bool)",
+  /// Asked of the SPLITTER rather than taken from the Portal record. It is the
+  /// contract whose balance is being read, so it is the authority on which
+  /// asset that balance is denominated in, and a wrong answer here reads a
+  /// stranger's token balance as the creator's money.
+  "function quoteAsset() view returns (address)",
   /// TWO OUTPUTS, and no arguments at all. The v3 processor's is
   /// `claim(address)` - selector 0x1e83409a - which names its beneficiary and
   /// can therefore be pressed by anyone on the creator's behalf. This one is
@@ -566,6 +597,75 @@ export function FeeClaimCard({
             Promise.resolve(null),
           ]);
 
+      // THE THIRD POT: collected out of the pool, sitting in the splitter, and
+      // not yet split. The pot the card had no state for, which is what let it
+      // read as "you have nothing" in the six thousand blocks between HERA's
+      // collect and its crank.
+      //
+      // 🔴 ONE MULTICALL, BECAUSE SEPARATE eth_calls GO NEGATIVE. The figure is
+      // `balanceOf - accounted`, and Arc produces a block every ~0.5s. Two
+      // separate reads straddling a crank return a balance from block N against
+      // an `accounted` from N+1, the bigint subtraction underflows, and the card
+      // prints a minus sign over somebody's money. A multicall is ONE `eth_call`
+      // at ONE block, so the two figures cannot cross. The guard below is kept
+      // anyway: cheap, and the failure it catches is silent.
+      let waitingQuoteUsdc6: bigint | null = null;
+      let waitingTokenRaw18: bigint | null = null;
+      let splitCreatorBps: number | null = null;
+      let rangeBound: boolean | null = null;
+      if (found.hooked) {
+        const splitter = found.hooked.splitter;
+        const quoteAsset = found.hooked.quoteAsset;
+        try {
+          const r = await pc.multicall({
+            allowFailure: true,
+            contracts: [
+              {address: splitter, abi: splitterFeeAbi, functionName: "quoteAsset"},
+              {address: splitter, abi: splitterFeeAbi, functionName: "accountedQuote6"},
+              {address: splitter, abi: splitterFeeAbi, functionName: "accountedToken18"},
+              {address: splitter, abi: splitterFeeAbi, functionName: "creatorBps"},
+              {address: splitter, abi: splitterFeeAbi, functionName: "rangeBound"},
+              {address: quoteAsset, abi: erc20Abi, functionName: "balanceOf", args: [splitter]},
+              {address: token, abi: erc20Abi, functionName: "balanceOf", args: [splitter]},
+            ],
+          });
+          const got = (i: number) => (r[i]?.status === "success" ? r[i].result : undefined);
+
+          const bound = got(4);
+          if (typeof bound === "boolean") rangeBound = bound;
+          const bps = got(3);
+          if (bps !== undefined) splitCreatorBps = Number(bps);
+
+          // 🔴 THE SPLITTER'S OWN ANSWER MUST AGREE WITH THE PORTAL'S BEFORE A
+          // BALANCE COUNTS. We read `balanceOf` on the asset the Portal record
+          // names; the splitter is the contract actually holding it. If the two
+          // disagree we have measured a stranger's token balance and would be
+          // calling it the creator's money, so the figure is withheld instead.
+          const asset = got(0);
+          const agrees =
+            typeof asset === "string" && asset.toLowerCase() === quoteAsset.toLowerCase();
+
+          const quoteBal = got(5);
+          const accQuote = got(1);
+          if (agrees && typeof quoteBal === "bigint" && typeof accQuote === "bigint") {
+            const d = quoteBal - accQuote;
+            // NULL, NOT A NEGATIVE AND NOT A CLAMP TO ZERO. A clamp would print
+            // "nothing is waiting" out of a reading that cannot be right.
+            waitingQuoteUsdc6 = d >= 0n ? d : null;
+          }
+
+          const tokenBal = got(6);
+          const accToken = got(2);
+          if (typeof tokenBal === "bigint" && typeof accToken === "bigint") {
+            const d = tokenBal - accToken;
+            waitingTokenRaw18 = d >= 0n ? d : null;
+          }
+        } catch {
+          // Every field stays null, which is "not read". `waitingPot` withholds
+          // on either leg being null rather than reporting the half it has.
+        }
+      }
+
       // The creator's swept tax, waiting to be claimed - on the builds that
       // park it.
       //
@@ -662,6 +762,10 @@ export function FeeClaimCard({
           parkedCreatorNative18,
           parkedTreasuryNative18,
           parkedCreatorToken18,
+          waitingQuoteUsdc6,
+          waitingTokenRaw18,
+          splitCreatorBps,
+          rangeBound,
           // The vault that holds a parked payout, and the only contract with a
           // `claim()` that can move it. Null on the v3 line.
           splitter: found.hooked ? found.hooked.splitter : null,
@@ -1037,14 +1141,24 @@ export function FeeClaimCard({
         <div className="mt-5 border-t border-line pt-5">
           <Eyebrow>How it will work</Eyebrow>
           <ol className="mt-3 space-y-2.5 text-[12px] leading-relaxed text-muted">
+            {/* THREE STEPS, NOT TWO, AND CLAIM IS NO LONGER "A BACKSTOP". On
+                the claim-only line a credited share waiting to be withdrawn is
+                the ordinary path rather than a failed delivery, and the keeper
+                does not claim on a creator's behalf. Calling it a backstop told
+                creators that the normal state of their money was an exception,
+                which is the same error {paidNote} was already fixed for. */}
             <li>
               <span className="text-bone">Collect.</span> Anyone can run it. It harvests the pool
-              fees the locked position has earned, pays the treasury its share and sends the creator
-              theirs.
+              fees the locked position has earned and hands them to the vault.
             </li>
             <li>
-              <span className="text-bone">Claim.</span> A backstop. If a payment cannot land, it
-              parks in the vault and the wallet it belongs to withdraws it here.
+              <span className="text-bone">Crank.</span> Anyone can run this too. It splits what the
+              vault is holding. The dividend, the buyback and burn, and the liquidity add all happen
+              inside it, and the creator&apos;s share is credited.
+            </li>
+            <li>
+              <span className="text-bone">Claim.</span> The creator&apos;s own step. A credited share
+              waits until they withdraw it here. Nobody delivers it for them.
             </li>
           </ol>
         </div>
@@ -1116,6 +1230,12 @@ export function FeeClaimCard({
   // block below: that one is two different addresses' entitlements, and their
   // sum is a figure no single party can withdraw.
   const earnedTotal = usd(v.pendingQuoteUsdc6);
+
+  // The third pot and the creator's share of it. Both decided in lib/fees,
+  // where the algebra behind the share - and the reason it is a percentage
+  // whenever a token leg is waiting - sits beside a test that can fail.
+  const waiting = waitingPot(v);
+  const share = creatorShareOfWaiting(v);
   const btn = feeButton({view: v, account, yoursNative18, busy});
 
   // The server's log walk and the card's own live reads, joined into the one
@@ -1128,7 +1248,15 @@ export function FeeClaimCard({
     paidToken18: creatorPaid ? BigInt(creatorPaid.token18) : null,
     payments: creatorPaid ? creatorPaid.payments : null,
     parkedNative18: v.parkedCreatorNative18,
-    parkedToken18: v.parkedCreatorToken18,
+    // 🔴 0n ON THE v3 LINE, NOT NULL, AND THE TWO NULLS ARE DIFFERENT FACTS.
+    // `LockerView.parkedCreatorToken18` uses null for BOTH "this line has no
+    // such mapping" and "the read failed". `paidNote` has to withhold on the
+    // second, and collapsing the first into it would print "Could not be read"
+    // over every healthy v3 launch. On the v3 line the locker parks ONE
+    // currency, so zero is the TRUE answer to how much of the token is waiting
+    // rather than an absence of one. Null reaching CreatorPayout now means "not
+    // read" and nothing else.
+    parkedToken18: v.splitter ? v.parkedCreatorToken18 : 0n,
     creatorBps: creatorTaxBps,
     // What the two figures above MEAN. Without it `paidNote` reports every
     // unclaimed balance as a failed delivery, which on a claim-only launch is
@@ -1222,6 +1350,61 @@ export function FeeClaimCard({
             in the docs and the terms, which is where a reader goes when they do
             have it. */}
       </div>
+
+      {/* 🔴 THE POT THIS CARD COULD NOT SEE, AND THE DEFECT IT IS HERE TO FIX.
+          HERA's keeper collected 19.759799 USDC at block 20,374,017 and the
+          locker forwarded it to the splitter, which held it until the crank at
+          20,380,660. For those six thousand blocks the card showed "Earned, not
+          yet paid out: $0.00" - true, because that figure is what is still in
+          the POOL and it had just been emptied - over an unread "Held here for
+          your wallet". Two honest figures that together said "you have
+          nothing", while the money sat one contract away.
+
+          It sits BETWEEN the other two because that is the order the money
+          moves: pool, then vault, then credited to a wallet. Three headings,
+          never summed - they have different owners and different next steps. */}
+      {waiting.kind !== "none" && (
+        <div className="mt-5 border-t border-line pt-5">
+          <Eyebrow>Collected, waiting to be split</Eyebrow>
+          {/* "-" AND NOT "$0.00" when the read did not land. The file's own
+              rule, applied to the new figure: withhold and say so underneath. */}
+          <p className="mt-3 text-[26px] leading-none tabular-nums text-cream">
+            {waiting.kind === "unknown" ? "-" : usd(waiting.quoteUsdc6)}
+          </p>
+          {waiting.kind === "some" && waiting.tokenRaw18 > 0n && (
+            // The token leg, named in the token. It is not money and never
+            // reaches a dollar formatter, the same rule the pool figure follows.
+            <p className="mt-2 text-[10px] leading-relaxed text-muted">
+              Plus{" "}
+              {Number(formatUnits(waiting.tokenRaw18, 18)).toLocaleString("en-US", {
+                maximumFractionDigits: 2,
+              })}{" "}
+              {symbol}, waiting with it.
+            </p>
+          )}
+          {waitingNote(v) && (
+            <p className="mt-2.5 text-[10px] leading-relaxed text-muted">{waitingNote(v)}</p>
+          )}
+
+          {/* THE CREATOR'S SHARE OF IT, and a SMALLER figure than the one above
+              on purpose: it is an estimate of a slice, not a second balance to
+              be reconciled with the headline. Absent entirely where it cannot be
+              derived honestly. */}
+          {share.kind !== "hidden" && (
+            <div className="mt-3 border-t border-line pt-3">
+              <Eyebrow>The creator&apos;s share of it</Eyebrow>
+              <p className="mt-2 text-[16px] leading-none tabular-nums text-bone">
+                {share.kind === "unknown" ? "-" : share.value}
+              </p>
+              {creatorShareNote(share) && (
+                <p className="mt-2 text-[10px] leading-relaxed text-muted">
+                  {creatorShareNote(share)}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {parked.show && (
         <div className="mt-5 border-t border-line pt-5">
@@ -1346,7 +1529,8 @@ export function FeeClaimCard({
         // are doing. Nothing here pays them; they are pushing somebody else's
         // fees out of the pool and paying the gas to do it.
         <p className="mt-3 text-[10px] leading-relaxed text-muted">
-          Anyone can run this. It pays the creator and the treasury, not you, and you cover the gas.
+          Anyone can run this. It moves the creator&apos;s and the treasury&apos;s fees along, not
+          yours, and you cover the gas.
         </p>
       )}
     </Shell>
