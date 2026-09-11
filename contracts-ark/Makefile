@@ -306,6 +306,15 @@ fork-preflight:
 #       park internally with nothing committed ahead of their send. Either
 #       way the caller does not branch on the result: the same shape as
 #       `_net (via:_pushQuote)` and `_deliverPrincipal (via:_approve)`.
+#   REVIEW B'S FIXES CHANGED NO ROW. The forwarder's per-route window (M-1),
+#   the registry's supply check on a route ceiling (N-6) and the splitter's
+#   minimum conversion (N-2) read every result they take, so none of them is an
+#   unexamined path: the table is still 24/9/80 over 292 paths.
+#
+#   THE KEEPER BRANCH (feat/keeper-nonusdc-quotes, merged into arc-chain at
+#   fdedf5f, which this branch is rebased onto) is JavaScript under
+#   tools/keeper/ and adds no Solidity, so it moves no census row either.
+#
 #   TOTAL VIOLATIONS stayed 0 across both groups. Registry and Token7 add no
 #   untested row; Portal7 adds none beyond what its launch path already had.
 census:
