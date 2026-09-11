@@ -828,7 +828,7 @@ function build() {
 
     payouts: {
       creator:
-        "CREDITED, NOT PUSHED. distribute() credits the creator's share to claimableQuote6(creator) on the launch's splitter (index 5 of the record) and emits Accrued(creator, quote, amount). It is delivered by claim(address account): permissionless, anyone may call it, and it always pays account, never the caller. The Argus keeper delivers it; the creator can also claim from the token page.",
+        "CREDITED, NOT PUSHED. distribute() credits the creator's share to claimableQuote6(creator) on the launch's splitter (index 5 of the record) and emits Accrued(creator, quote, amount). It is delivered by claim(address account): permissionless, anyone may call it, and it always pays account, never the caller. The creator claims it from the token page. The Argus keeper does NOT claim it for them: it collects fees, cranks the split, funds dividends and pays holders, and leaves the creator's share credited.",
       treasury:
         "Pushed inside distribute() as Paid(treasury, quote, amount). A failed push parks as PayFailed and is withdrawn with claim(treasury).",
       claimable:
