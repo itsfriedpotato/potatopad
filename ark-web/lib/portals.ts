@@ -293,8 +293,11 @@ export async function resolveLaunch(
       // eleven words and the bonded one is ten, and a ten-output decode of the
       // eleven-word record SUCCEEDS with the quote silently dropped, so the
       // ordering below cannot tell those two apart. `LAUNCH_STRUCT_WORDS()`
-      // can, and asking it here costs no round trip: the whole fan-out is
-      // still one `eth_call`.
+      // can, and asking it here adds no round trip because it rides the same
+      // multicall. That multicall stays ONE `eth_call` only up to viem's
+      // default chunk of 1,024 calldata bytes: at 148 bytes a Portal - four
+      // `launches(address)` at 36 and this probe at 4 - that is six Portals,
+      // and a seventh splits it into two calls, sent in parallel.
       contracts: portals.flatMap((address) => [
         {address, abi: launchesAbi, functionName: "launches" as const, args: [token] as const},
         {address, abi: bondedLaunchesAbi, functionName: "launches" as const, args: [token] as const},

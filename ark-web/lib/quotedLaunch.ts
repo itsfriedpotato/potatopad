@@ -65,9 +65,17 @@ export const QUOTED_LAUNCH_ERRORS = [
 export const quotedLaunchAbi = parseAbi([...QUOTED_LAUNCH_SIGNATURES, ...QUOTED_LAUNCH_ERRORS]);
 
 /// The two calls the approval step makes on the quote token.
+///
+/// `approve` DECLARES NO RETURN ON PURPOSE. The calldata is identical either
+/// way, and nothing reads the bool, but viem's simulation DECODES whatever the
+/// ABI declares - so a token that returns no data from `approve`, the USDT
+/// shape, would fail the approval step on a decode rather than on anything the
+/// token did. Arc USDC does return the bool (Portal6Fork.t.sol calls it through
+/// `IERC20`, which reverts on a short return); leaving it undeclared keeps this
+/// step from depending on that for the next quote.
 export const quoteTokenAbi = parseAbi([
   "function allowance(address owner, address spender) view returns (uint256)",
-  "function approve(address spender, uint256 amount) returns (bool)",
+  "function approve(address spender, uint256 amount)",
 ]);
 
 /// #5's params with #6's two fields appended. Keyed by name, so the ORDER

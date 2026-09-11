@@ -45,7 +45,13 @@ import {
   resolveLaunch,
   type LaunchReader,
 } from "./portals.js";
-import {LAUNCH_QUOTE, approvalShortfall, quotedLaunchAbi, quotedLaunchParams} from "./quotedLaunch.js";
+import {
+  LAUNCH_QUOTE,
+  approvalShortfall,
+  quoteTokenAbi,
+  quotedLaunchAbi,
+  quotedLaunchParams,
+} from "./quotedLaunch.js";
 import {USDC_6, V4_POOL_FEE, V4_TICK_SPACING, poolIdFor} from "./v4.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -539,5 +545,11 @@ describe("the dev buy's approval", () => {
 
   it("names Arc USDC's 6dp view as the quote", () => {
     assert.equal(LAUNCH_QUOTE.toLowerCase(), "0x3600000000000000000000000000000000000000");
+  });
+
+  it("sends the standard approve and decodes no return, so a no-return token cannot fail it", () => {
+    const approve = quoteTokenAbi.find((x) => x.name === "approve")!;
+    assert.equal(toFunctionSelector(approve), "0x095ea7b3");
+    assert.equal(approve.outputs.length, 0);
   });
 });
