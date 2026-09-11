@@ -63,7 +63,7 @@ import {discover} from "./lib/discover.mjs";
 import {gwei, usdc} from "./lib/economics.mjs";
 import {birthBlock, readOwed, scanHolderCandidates, toNative18, updateSkipLedger} from "./lib/holders.mjs";
 import {inspectCreatorRoute, planCollect, planCreatorClaim, planDistribute, planSplitterDistribute, planSync} from "./lib/plan.mjs";
-import {broadcast} from "./lib/broadcast.mjs";
+import {SENDABLE, broadcast} from "./lib/broadcast.mjs";
 import {quoteOf} from "./lib/lines.mjs";
 import {PRICE_DEFAULTS, priceLaunchToken, priceOnRow, quotePriceFor, venueFor} from "./lib/price.mjs";
 import {armed} from "./lib/send.mjs";
@@ -518,10 +518,12 @@ async function main() {
         out.actions.push({action: "splitter-distribute", symbol: L.symbol, splitter: L.splitter ?? null, ok: false, why: e.message});
       }
 
-      // 🔴 THE THIRD HOP, PORTAL #6 ONLY. The creator's share is CREDITED to
-      // `claimableQuote6` by the splitter and reaches the creator only through
-      // `claim(address)`, which pays the named account whoever sends it. The
-      // plan is inert on every earlier Portal and gets no row there.
+      // 🔴 A REPORT, NOT A CRANK, AND PORTAL #6 ONLY. The creator's share is
+      // CREDITED to `claimableQuote6` by the splitter and reaches the creator
+      // only through `claim(address)`. THE KEEPER DOES NOT MAKE THAT CALL:
+      // creators claim their own, from the site. The row exists so an operator
+      // can see a share waiting and tell them. It is inert on every earlier
+      // Portal and gets no row there.
       try {
         const cl = await planCreatorClaim(rpc, L, {...ctx, creatorRoute: route, ...pricing});
         if (!cl.ok) problems.push(`${L.symbol ?? L.token} creator claim: ${cl.why}`);
@@ -565,7 +567,12 @@ async function main() {
   }
 
   // ------------------------------------------------------------- broadcast --
-  const toSend = out.actions.filter((a) => a.ok && a.act);
+  // 🔴 THE SENDABLE SET IS THE PERMISSION; `act` ONLY RANKS WHAT IS IN IT.
+  // A row is broadcast because its action is one this keeper sends AND because
+  // it is worth doing, in that order. `creator-claim` is a report and is not in
+  // {SENDABLE}, so it is not work this run will do and never counts toward
+  // `wouldSend`, whatever is parked for the creator.
+  const toSend = out.actions.filter((a) => a.ok && a.act && SENDABLE.has(a.action));
   out.wouldSend = toSend.length;
   out.rehearsal = opts.rehearse;
   if (arm.armed || opts.rehearse) {
@@ -725,7 +732,19 @@ function printReport(o) {
     // to do never reached the price question, so neither is tagged. Before this
     // field a NothingToClaim row on a non-USDC launch printed as REFUSED.
     const refused = a.priceRefused === true;
-    const tag = !a.ok ? "UNREADABLE" : a.act ? "CRANK     " : refused ? "REFUSED   " : "hold      ";
+    // A `read-only` row is not a hold. Nothing is withheld on it and no
+    // threshold is being waited on: it is money this keeper will never move,
+    // printed so an operator can see it is waiting. `hold` would read as "the
+    // keeper is still thinking about it", which is the sentence the ruling on
+    // creator shares removes.
+    //
+    // 🔴 AND `read-only` OUTRANKS `REFUSED`, WHICH IS WHY THE ORDER CHANGED.
+    // REFUSED means "withheld for want of a price", i.e. the keeper WOULD act
+    // once it had one. On a creator-claim row that is false in the exact
+    // direction this ruling is about: no price, and no amount, ever makes this
+    // keeper claim a creator's share. The row still carries `priceRefused` for
+    // anyone reading the JSON, so no information is lost by not tagging it.
+    const tag = !a.ok ? "UNREADABLE" : a.act ? "CRANK     " : a.reportOnly ? "read-only " : refused ? "REFUSED   " : "hold      ";
     // The unit every QUOTE figure on this row is printed in: `0x3600` at six on
     // every Portal before #6, which prints exactly what it always printed. Gas
     // figures stay USDC whatever the quote, because gas is paid in USDC.
@@ -761,11 +780,12 @@ function printReport(o) {
         );
       }
     } else if (a.action === "creator-claim" && a.quoteNative18 !== undefined) {
-      // Not the collect sentence: a claim moves parked money to ONE account
-      // and burns nothing.
+      // Not the collect sentence, and not a crank either: this says what is
+      // SITTING in the splitter for one account. The keeper will not move it,
+      // so the line names who will.
       line(
-        `               claims ${usdc(a.quoteNative18, qdp)} ${qsym} + ${a.tokenAmount18} token units` +
-          ` for the creator ${a.creator}`
+        `               parked ${usdc(a.quoteNative18, qdp)} ${qsym} + ${a.tokenAmount18} token units` +
+          ` for the creator ${a.creator}, who claims it themselves from the site`
       );
     } else if (a.quoteNative18 !== undefined && a.quoteIsGasToken === false) {
       // A non-gas-quote harvest. On the hooked line the token leg is forwarded
@@ -783,7 +803,14 @@ function printReport(o) {
       const p = a.quotePrice;
       line(p.ok ? `               price  ${p.why}` : `               price  REFUSED (${p.stage ?? "?"}): ${p.why}`);
       if (a.quoteValueUsdc18 !== undefined) {
-        line(`               value  quote leg ${usdc(a.quoteValueUsdc18)} USDC  <- the trigger`);
+        // 🔴 A READ-ONLY ROW HAS NO TRIGGER AND MUST NOT PRINT ONE. Nothing in
+        // this keeper acts on a creator-claim figure, so calling it "the
+        // trigger" would tell an operator a crank is waiting on the number.
+        line(
+          a.reportOnly
+            ? `               value  quote leg ${usdc(a.quoteValueUsdc18)} USDC  <- waiting for the creator`
+            : `               value  quote leg ${usdc(a.quoteValueUsdc18)} USDC  <- the trigger`
+        );
       }
       if (a.tokenValueUsdc18 !== undefined) {
         line(

@@ -95,13 +95,23 @@ function runSuite() {
     failed = true;
     out = (e.stdout || "") + (e.stderr || "");
   }
+  // 🔴 TAP ESCAPES `#`, AND A MUTANT NAMING AN ESCAPED TEST MATCHED NOTHING.
+  // `#` opens a comment in TAP, so node's reporter writes a test called
+  // "reports a Portal #6 creator's ..." as `ok 7 - reports a Portal \#6 ...`.
+  // Comparing a mutant's `kills` against the raw line therefore missed EVERY
+  // test in this suite whose name carries a Portal number - and the miss prints
+  // as `kills=STILL GREEN` or `control=ALSO RED`, which reads as an unproven
+  // guard when it is the LOOKUP that failed. That is the worst way for this
+  // tool to be wrong: it accuses the code under test of the prover's own bug.
+  // Unescaped here, so a mutant may name any test in the file.
+  const name = (s) => s.trim().replace(/\\#/g, "#");
   const passed = new Set();
   const broke = new Set();
   for (const line of out.split("\n")) {
     let m = line.match(/^\s*ok \d+ - (.+?)\s*$/);
-    if (m) passed.add(m[1].trim());
+    if (m) passed.add(name(m[1]));
     m = line.match(/^\s*not ok \d+ - (.+?)\s*$/);
-    if (m) broke.add(m[1].trim());
+    if (m) broke.add(name(m[1]));
   }
   return {failed, passed, broke, out};
 }
@@ -965,6 +975,54 @@ const MUTANTS = [
     kills: "splits BABYARGUS's harvest at the pool price, and not at one ARGUS to the USDC",
     control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
     note: "a price that failed its tests, carrying a number, is used downstream",
+  },
+
+  // --- the keeper does not claim creator shares ------------------------------
+  // 🔴 FOUR MUTANTS FOR THREE LAYERS, AND EACH IS PAIRED WITH A TEST THAT CAN
+  // SEE IT ALONE. The layers cover one another by design, so a mutant aimed at
+  // one of them while a test watches another would be masked and would print
+  // STILL GREEN for the wrong reason: the planner's mutant is read off the ROW,
+  // the sender's off a DIRECT `recheckVerdict` call, and the loop's off the
+  // exact problem string only that path emits.
+  {
+    id: "M81-planner-plans-the-creator-claim-again",
+    file: F.plan,
+    from:
+      "  return {\n    ...row,\n    ok: true,\n    act: false,\n    cost,\n    why:\n" +
+      "      `${inQuote(row.quoteNative18, q)}${inUsdc} is WAITING for the creator ${creator}, at least ${ctx.minPayoutMultiple}x ` +",
+    to:
+      "  return {\n    ...row,\n    ok: true,\n    act: true,\n    calldata: data,\n    cost,\n    why:\n" +
+      "      `${inQuote(row.quoteNative18, q)}${inUsdc} is WAITING for the creator ${creator}, at least ${ctx.minPayoutMultiple}x ` +",
+    kills: "reports a Portal #6 creator's parked share and plans no claim for it, at any size",
+    control: "calls an ordinary EOA creator an ordinary EOA creator",
+    note: "the crank is back in the plan: a parked creator share becomes a call the keeper intends to make",
+  },
+  {
+    id: "M82-creator-claim-added-to-the-sendable-set",
+    file: F.broadcast,
+    from: "export const SENDABLE = new Set([\"collect\", \"syncDeposit\", \"splitter-distribute\", \"distribute\"]);",
+    to: "export const SENDABLE = new Set([\"collect\", \"syncDeposit\", \"splitter-distribute\", \"distribute\", \"creator-claim\"]);",
+    kills: "never sends a creator claim: not in the sendable set, refused at the recheck, refused in the loop",
+    control: "calls an ordinary EOA creator an ordinary EOA creator",
+    note: "the one edit that would re-arm the claim, which is why the set is asserted directly and not inferred",
+  },
+  {
+    id: "M83-sender-recheck-stops-refusing-claims",
+    file: F.broadcast,
+    from: "  if (action.action === \"creator-claim\") {\n    // 🔴 THE KEEPER DOES NOT CLAIM CREATOR SHARES, AND THIS REFUSAL IS",
+    to: "  if (false) {\n    // 🔴 THE KEEPER DOES NOT CLAIM CREATOR SHARES, AND THIS REFUSAL IS",
+    kills: "never sends a creator claim: not in the sendable set, refused at the recheck, refused in the loop",
+    control: "calls an ordinary EOA creator an ordinary EOA creator",
+    note: "a forged claim row falls through to \"re-simulation succeeded\" and the sender agrees to send it",
+  },
+  {
+    id: "M84-broadcast-loop-sends-anything-handed-to-it",
+    file: F.broadcast,
+    from: "    if (!SENDABLE.has(a.action)) {",
+    to: "    if (false) {",
+    kills: "never sends a creator claim: not in the sendable set, refused at the recheck, refused in the loop",
+    control: "calls an ordinary EOA creator an ordinary EOA creator",
+    note: "the loop that spends the gas stops checking what it was handed, and leans entirely on its callers",
   },
 ];
 

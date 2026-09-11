@@ -495,15 +495,17 @@ export async function inspectCreatorRoute(rpc, launch) {
         ok: true,
         route: "tracker-in-kind-claimable",
         strands: false,
-        // The keeper cranks AND claims. Two permissionless calls, and the money
-        // lands with the creator rather than with whoever made them.
+        // The keeper cranks and does NOT claim. `claimFor` names who the
+        // parked share can be paid to, for the report and for whoever makes
+        // that call; the keeper is not that caller.
         claimFor: creator,
         why:
           `the creator on this ${L.creatorSource} is an IN_KIND reward tracker (${creator}, mode=2, ` +
           `${where}), so the push still parks into ${parkedField} - but this ${L.creatorSource} carries ` +
           `claim(address), which is permissionless and pays the NAMED account, and a simulated claim ` +
-          `from the zero address SUCCEEDS. The share is deliverable. The keeper will crank collect() ` +
-          `and then call claim(${creator}) to deliver it. Parked now: ` +
+          `from the zero address SUCCEEDS. The share is deliverable, so cranking collect() does not ` +
+          `strand it. The keeper cranks collect() and does NOT claim: claim(${creator}) is the ` +
+          `creator's own call, made from the site. Parked now: ` +
           `${parked}.`,
       };
     }
@@ -518,7 +520,8 @@ export async function inspectCreatorRoute(rpc, launch) {
           `pays ${row.creatorPayoutAsset}, ${where}). #6 credits every creator share to ${parkedField}, and ` +
           `claim(address) simulates clean only because on #6 it is an ERC-20 transfer of ${q.symbol}, which ` +
           `runs no code in the recipient: it would move the share into a tracker with no path to pay ` +
-          `${q.symbol} to anyone. The keeper will NOT claim it and will NOT crank collect() on this launch. ` +
+          `${q.symbol} to anyone. The keeper claims no creator share on any launch, and on this one it will ` +
+          `NOT crank collect() either. ` +
           `Already credited: ${parked}. Cranking is permissionless, so anybody can still do it by hand; each ` +
           `crank delivers the treasury share and credits the creator share where it cannot be delivered.`,
       };
@@ -1392,28 +1395,38 @@ export async function planSplitterDistribute(rpc, launch, ctx) {
 }
 
 /**
- * THE THIRD HOP ON PORTAL #6: DELIVERING THE CREATOR'S SHARE.
+ * WHAT IS PARKED FOR THE CREATOR ON PORTAL #6: REPORTED, AND NEVER CLAIMED.
  *
- * 🔴 ON #6 THE CREATOR'S QUOTE SHARE IS CREDITED, NOT PUSHED.
- * `ArgusV4HookedSplitter6` books it with `_accrueQuote(creator, …)` into
- * `claimableQuote6[creator]` and pays it only through `claim(address account)`,
- * which has no caller check and pays `account` and nobody else. So after
- * `collect()` and `splitter.distribute()` the creator's money is one call short
- * of the creator, and nothing makes that call unless the creator does. This
- * plans it, on what is parked NOW: a share this run's splitter crank accrues is
- * claimed on the next run.
+ * 🔴 THIS PLANS NO CALL. IT IS A READ-ONLY ROW, AND THAT IS THE RULING.
+ * The keeper does not claim CREATOR shares. Creators claim their own, from the
+ * site. So this function measures what is parked and says so, and it NEVER
+ * returns `act: true` and NEVER returns calldata. `creator-claim` is not in
+ * {SENDABLE}, the only list of actions the broadcaster will send; the sender
+ * refuses such a row on sight even if one were forged; and no flag or scope
+ * turns either of those back on. Three layers, because one that can be edited
+ * out in a hurry is not a ruling, it is a preference.
+ *
+ * 🔴 WHY THE ROW EXISTS AT ALL, RATHER THAN NOTHING. On #6 the creator's quote
+ * share is CREDITED, not pushed: `ArgusV4HookedSplitter6` books it with
+ * `_accrueQuote(creator, …)` into `claimableQuote6[creator]` and pays it only
+ * through `claim(address account)`, which has no caller check and pays
+ * `account` and nobody else. Money therefore SITS there until the creator
+ * fetches it, and an operator who cannot see it cannot tell a creator it is
+ * waiting. This row is how they see it. It is not work the keeper will do, so
+ * it is counted in neither `wouldSend` nor any total of what this run is worth.
  *
  * GATED ON THE SHAPE, NOT ON THE SELECTOR. The in-tree #5 splitter declares
  * `claim(address)` too, and it is NOT asked: a launch decoded at any shape
  * without a quote word gets an inert row and not one call, so Portals #1 to #5
- * are planned exactly as before.
+ * read exactly as before.
  *
- * DECIDED LIKE A HOLDER PAYOUT, BECAUSE IT IS ONE: one account, paid when what
- * it is owed clears `minPayoutMultiple` times what paying it costs - the
- * `selectPayable` rule {planDistribute} uses - priced from the claim's own
- * simulation and gas estimate. The simulation is also the measurement: the
- * claim RETURNS what it would pay, as `collect()` does. Only the quote leg is
- * valued; a parked token leg rides along unpriced.
+ * WEIGHED LIKE A HOLDER PAYOUT, THOUGH NOBODY ACTS ON THE ANSWER: one account,
+ * against `minPayoutMultiple` times what a claim costs - the `selectPayable`
+ * rule {planDistribute} uses - priced from the claim's own simulation and gas
+ * estimate. The simulation is also the measurement: the claim RETURNS what it
+ * would pay, as `collect()` does. Only the quote leg is valued; a parked token
+ * leg rides along unpriced. The bar is kept because it is the honest way to
+ * tell a creator whether fetching this share is worth their gas today.
  *
  * THREE REFUSALS COME BEFORE ANY VALUE:
  *   - a quote whose scale is unknown ({quoteOf}): `ok: false`;
@@ -1430,10 +1443,14 @@ export async function planSplitterDistribute(rpc, launch, ctx) {
  */
 export async function planCreatorClaim(rpc, launch, ctx) {
   const splitter = launch.splitter ?? null;
-  const row = {kind: launch.kind, symbol: launch.symbol, token: launch.token, splitter, action: "creator-claim"};
+  // `reportOnly` is on the row from the first line, before anything is read, so
+  // EVERY exit from this function carries it: there is no branch, however early
+  // it returns, that produces a creator-claim row the report could mistake for
+  // work. The report tags these `read-only` and the sender refuses them.
+  const row = {kind: launch.kind, symbol: launch.symbol, token: launch.token, splitter, action: "creator-claim", reportOnly: true};
   const S = launch.launchWords === undefined ? null : shape(launch.kind, launch.launchWords);
   if (!S || S.quoteAssetWord === null) {
-    return {...row, ok: true, act: false, why: "not a Portal #6 launch: this keeper does not claim creator shares on Portals #1 to #5"};
+    return {...row, ok: true, act: false, why: "not a Portal #6 launch: no creator share is credited here, so there is nothing parked to report"};
   }
   if (!splitter) {
     return {
@@ -1476,7 +1493,9 @@ export async function planCreatorClaim(rpc, launch, ctx) {
           `🔴 THE CREATOR IS A REWARD TRACKER THAT CANNOT PAY THIS OUT (${creator}, mode=${route.creatorRewardMode}, ` +
           `pays ${payout ?? "an unreadable asset"}). On Portal #6 claim(address) is an ERC-20 transfer of ${q.symbol}, ` +
           `which that tracker accepts and has no path to pay to anyone, so claiming would destroy the creator's ` +
-          `share. The keeper will NOT claim it. Parked in claimableQuote6 it is at least still in the splitter.`,
+          `share. This keeper claims no creator share on any launch, so it was never going to send this one; ` +
+          `what is different HERE is that nobody should, which is why this row does not point the creator at ` +
+          `the site either. Parked in claimableQuote6 it is at least still in the splitter.`,
       };
     }
   }
@@ -1518,11 +1537,13 @@ export async function planCreatorClaim(rpc, launch, ctx) {
   row.gas = est.gas;
   const cost = est.gas * BigInt(ctx.gasPriceWei);
 
-  // 🔴 NOT THE GAS TOKEN: the claim is weighed in USDC at `ctx.quotePrice`, on
-  // the same `selectPayable` bar, or refused exactly as before when there is no
-  // solid price. {planCollect} gives the rule. The claim itself is unchanged:
+  // 🔴 NOT THE GAS TOKEN: the parked share is valued in USDC at
+  // `ctx.quotePrice`, against the same `selectPayable` bar, or left unvalued
+  // exactly as before when there is no solid price. {planCollect} gives the
+  // rule and it is unchanged. What the figure is FOR has changed:
   // `claim(address)` pays the creator's credited share IN THE QUOTE, whoever
-  // sends it; the keeper only decides whether sending it is worth the gas.
+  // sends it, and the sender is never this keeper. The number is here to tell
+  // an operator, and through them the creator, what is waiting.
   let owedNative18 = row.quoteNative18;
   let priced = "";
   let inUsdc = "";
@@ -1544,10 +1565,11 @@ export async function planCreatorClaim(rpc, launch, ctx) {
         priceRefused: true,
         cost,
         why:
-          `this launch trades against ${q.symbol} (${q.asset}), not Arc's gas token, so "is this claim worth its ` +
-          `gas" would compare two assets ${noPrice}. It will NOT auto-claim: ` +
-          `${inQuote(row.quoteNative18, q)} + ${row.tokenAmount18} token units are parked for ${creator} and the ` +
-          `gas is ${usdc(cost)} USDC. claim(address) pays the creator whoever sends it; crank it by hand.` +
+          `this launch trades against ${q.symbol} (${q.asset}), not Arc's gas token, so "is this share worth ` +
+          `fetching" would compare two assets ${noPrice}, and this row will not put a USDC figure on it. ` +
+          `${inQuote(row.quoteNative18, q)} + ${row.tokenAmount18} token units are parked for ${creator}, and a ` +
+          `claim costs ${usdc(cost)} USDC of gas. The keeper does not claim it: the creator claims it themselves ` +
+          `from the site, and claim(address) pays them whoever sends it.` +
           (val.text ? ` (${val.text})` : ""),
       };
     }
@@ -1574,6 +1596,10 @@ export async function planCreatorClaim(rpc, launch, ctx) {
     gasPriceWei: ctx.gasPriceWei,
     minMultiple: ctx.minPayoutMultiple,
   });
+  // 🔴 BOTH ENDINGS ARE `act: false` AND NEITHER CARRIES CALLDATA. The bar is
+  // kept because it says something true to the person who will act on this -
+  // whether fetching the share is worth their own gas today - and it decides
+  // nothing the keeper does. No branch below returns a call to make.
   if (pay.length === 0) {
     return {
       ...row,
@@ -1582,17 +1608,18 @@ export async function planCreatorClaim(rpc, launch, ctx) {
       cost,
       why:
         `${inQuote(row.quoteNative18, q)}${inUsdc} is parked for the creator ${creator}, under ${ctx.minPayoutMultiple}x ` +
-        `the ${usdc(costPerHolder)} USDC a claim costs, the bar every holder payout is held to. Held until it clears.${priced}`,
+        `the ${usdc(costPerHolder)} USDC of gas a claim costs, the bar a holder payout is held to. The keeper does not ` +
+        `claim it at any size: the creator claims it themselves from the site.${priced}`,
     };
   }
   return {
     ...row,
     ok: true,
-    act: true,
+    act: false,
     cost,
     why:
-      `${inQuote(row.quoteNative18, q)}${inUsdc} is parked for the creator ${creator}, at least ${ctx.minPayoutMultiple}x ` +
-      `the ${usdc(costPerHolder)} USDC a claim costs. claim(address) pays the creator and nobody else, whoever sends it.${priced}`,
-    calldata: data,
+      `${inQuote(row.quoteNative18, q)}${inUsdc} is WAITING for the creator ${creator}, at least ${ctx.minPayoutMultiple}x ` +
+      `the ${usdc(costPerHolder)} USDC of gas a claim costs, so it is worth fetching. The keeper does not claim it: the ` +
+      `creator claims it themselves from the site, and claim(address) pays them whoever sends it.${priced}`,
   };
 }

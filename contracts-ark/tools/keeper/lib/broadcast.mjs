@@ -49,10 +49,29 @@
  */
 
 import {TOPIC, describeRevert, word} from "./abi.mjs";
-import {NOTHING_DEPOSITED, NOTHING_TO_CLAIM, SIM_FROM} from "./plan.mjs";
+// `NOTHING_TO_CLAIM` is deliberately not imported any more: the sender used it
+// to tell a lost claim race from a broken one, and it sends no claims at all.
+import {NOTHING_DEPOSITED, SIM_FROM} from "./plan.mjs";
 import {castSend} from "./send.mjs";
 import {toNative18} from "./holders.mjs";
 import {quoteOf} from "./lines.mjs";
+
+/**
+ * EVERY ACTION THIS KEEPER MAY BROADCAST. THE LIST IS THE WHOLE PERMISSION.
+ *
+ * A row is sent because its action is IN HERE, never because it carried
+ * `act: true`, so an action is armed by being added to this set and by nothing
+ * else - no flag, no scope, no environment variable. The keeper has no `--only`
+ * and needs none (`FEE_KEEPER_HOSTING.md` §3 says why): this set is the scope.
+ *
+ * 🔴 `creator-claim` IS DELIBERATELY ABSENT, AND IT IS NOT AN OVERSIGHT.
+ * The keeper does not claim CREATOR shares; creators claim their own, from the
+ * site. The planner still REPORTS what is parked for a creator so an operator
+ * can see money waiting ({planCreatorClaim}), and that row dies here. Adding
+ * `"creator-claim"` to this set is the mutation `prove-guards.mjs` runs to show
+ * the guard is load-bearing; it is not a configuration option.
+ */
+export const SENDABLE = new Set(["collect", "syncDeposit", "splitter-distribute", "distribute"]);
 
 /**
  * The USDC price a non-gas-quote row was PLANNED at, or null.
@@ -124,41 +143,22 @@ export function recheckVerdict(action, recheck) {
   }
 
   if (action.action === "creator-claim") {
-    // THE PORTAL #6 CLAIM RACES LIKE `syncDeposit()`: losing it REVERTS, with
-    // `NothingToClaim()`, because the creator or anybody else claimed first.
-    // That revert is ordinary; every other one is a problem.
-    if (!recheck.ok) {
-      if (recheck.data && recheck.data.startsWith(NOTHING_TO_CLAIM)) {
-        return {send: false, why: "the creator's share was claimed between the plan and the send (NothingToClaim)"};
-      }
-      const d = describeRevert(recheck.data);
-      return {
-        send: false,
-        why: `state moved under the plan: claim(address) now reverts ${d.text}`,
-        problem: `creator claim re-simulation reverted with ${d.text}, which is not NothingToClaim(); not sent`,
-      };
-    }
-    if (recheck.ret.length < 2 + 64 * 2) {
-      return {send: false, why: "claim(address) re-simulation returned fewer than two words", problem: "creator claim re-simulation returned a short answer; not sent"};
-    }
-    const q = quoteOf(action);
-    if (!q.ok) return {send: false, why: q.why, problem: `creator claim re-simulation could not be scaled: ${q.why}; not sent`};
-    const px = pricedAt(action, q);
-    if (!q.isGasToken && px === null) {
-      return {
-        send: false,
-        why: `this claim is denominated in ${q.symbol}, not the gas token, and there is no price to weigh it against gas`,
-        problem: `a creator claim in ${q.symbol} reached the sender without a price, which planCreatorClaim never plans; not sent`,
-      };
-    }
-    const quoteNative18 = toNative18(word(recheck.ret, 0), q.decimals);
-    const value = px === null ? quoteNative18 : (quoteNative18 * px) / 10n ** 18n;
-    const unit = px === null ? "wei of quote" : `wei of USDC (${quoteNative18} wei of ${q.symbol} at the plan's price)`;
-    const cost = action.cost ?? 0n;
-    if (cost > 0n && value < BigInt(cost)) {
-      return {send: false, why: `what is parked for the creator shrank to ${value} ${unit} against a ${cost} wei claim cost`};
-    }
-    return {send: true, why: `${value} ${unit} still parked for the creator`};
+    // 🔴 THE KEEPER DOES NOT CLAIM CREATOR SHARES, AND THIS REFUSAL IS
+    // UNCONDITIONAL. No re-simulation is read, no value is weighed and no
+    // amount changes the answer: creators claim their own, from the site.
+    // `planCreatorClaim` plans no such call and `creator-claim` is not in
+    // {SENDABLE}, so a row reaching here at all is a defect upstream rather
+    // than a state the chain produced - which is why it is a `problem` and not
+    // a quiet skip. This branch is the layer that would still hold if somebody
+    // hand-built the row.
+    return {
+      send: false,
+      why: "the keeper never claims a creator share; the creator claims it themselves from the site",
+      problem:
+        `a creator claim for ${action.symbol ?? action.splitter ?? "an unnamed launch"} reached the sender. ` +
+        `This keeper does not claim creator shares under any flag, so the row was built by something that ` +
+        `should not have built it; not sent.`,
+    };
   }
 
   if (!recheck.ok) {
@@ -313,6 +313,10 @@ export function receiptOutcome(action, receipt) {
     };
   }
   if (action.action === "creator-claim") {
+    // 🔴 THIS KEEPER NEVER SENDS A CLAIM, so any receipt reaching here came
+    // from somewhere else - a creator's own claim, handed to this function to
+    // be read. The branch stays because interpreting a receipt is not sending
+    // a transaction, and reading one wrongly is its own kind of lie.
     // A claim emits `Claimed(account, asset, amount)` for each leg it pays -
     // not `Paid` - and reverts rather than parking (`NothingToClaim`,
     // `TransferFailed`). So a status-1 claim with no `Claimed` moved nothing,
@@ -342,6 +346,21 @@ export function receiptOutcome(action, receipt) {
 export async function broadcast({actions, rpc, url, rpcEnvName, flags, quiet, problems, send = castSend, rehearse = false}) {
   const sent = [];
   for (const a of actions) {
+    // 🔴 NOTHING OUTSIDE {SENDABLE} IS BROADCAST, AND THE CHECK LIVES HERE AS
+    // WELL AS AT THE CALLER. `keeper.mjs` filters on the same set before it
+    // calls this, so an action arriving here that is not in it was assembled by
+    // something else - a test, a later caller, a hand-built row. The permission
+    // belongs with the loop that spends the gas, not only with its callers.
+    if (!SENDABLE.has(a.action)) {
+      problems.push(
+        `${a.action} for ${a.symbol ?? a.token ?? "an unnamed launch"} is NOT an action this keeper sends ` +
+          `(${[...SENDABLE].join(", ")}), so nothing was broadcast for it. A creator share is claimed by the ` +
+          `creator, from the site; the keeper only reports what is parked.`
+      );
+      a.receipts = [];
+      a.skipped = [`${a.action} is not in the keeper's sendable set`];
+      continue;
+    }
     // 🔴 A THIRD ACTION MEANS A THIRD ADDRESS, AND A MISSING ONE IS A REFUSAL.
     // `splitter-distribute` is sent to the SPLITTER; under the two-way
     // conditional this was, it fell to `a.tracker`, which that row does not
