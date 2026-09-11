@@ -615,6 +615,28 @@ describe("the dev buy's path", () => {
     // The page hands over null for a wallet that threw or never answered.
     assert.equal(choose(null), "approve-then-launch");
   });
+
+  it("covers the whole brief: capability yes, no or absent, allowance short or enough, dev buy zero", () => {
+    const ANSWERS = {
+      yes: {"0x13b2": {atomic: {status: "supported"}}},
+      no: {"0x13b2": {atomic: {status: "unsupported"}}},
+      absent: null,
+    } as const;
+    for (const [said, answer] of Object.entries(ANSWERS)) {
+      const atomic = atomicSupportOn(answer, arc.id);
+      // No dev buy: no approve and no batch, whatever the wallet said.
+      assert.equal(devBuyPath({devBuy: 0n, allowance: 0n, atomic}), "launch", `${said}, no dev buy`);
+      // Allowance enough. This is also the retry after an approval that landed
+      // and a launch that was rejected: the approve is skipped.
+      assert.equal(devBuyPath({devBuy: DEV_BUY, allowance: DEV_BUY, atomic}), "launch", `${said}, allowance enough`);
+      // Allowance short: one batch where the wallet said yes, two steps otherwise.
+      assert.equal(
+        devBuyPath({devBuy: DEV_BUY, allowance: DEV_BUY - 1n, atomic}),
+        said === "yes" ? "batch" : "approve-then-launch",
+        `${said}, allowance short`
+      );
+    }
+  });
 });
 
 describe("reading a wallet's atomic support on Arc", () => {
