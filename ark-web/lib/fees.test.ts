@@ -1023,19 +1023,20 @@ describe("portalIsClaimOnly is where the two builds are told apart", () => {
    * log route has no such window and is the upgrade if that ever bites.
    */
 
-  it("answers true for Portal #6 and false for every older Portal the site reads", () => {
-    // Portal #6's ArgusV4HookedSplitter6 accrues the creator's quote share and
-    // delivers it through claim(address), so a creator balance there is the
-    // healthy state. Every older Portal runs the push build, where the same
-    // balance means a delivery failed, so each of them must still answer false.
-    const P6 = "0xA5628A11c412596E1f63b75a2C0284F843C549d6";
-    assert.equal(portalIsClaimOnly(P6), true);
-    assert.equal(portalIsClaimOnly(P6.toLowerCase()), true);
-    assert.ok(ARGUS_PORTALS.some((p) => p.toLowerCase() === P6.toLowerCase()), "Portal #6 must be listed");
+  it("answers true for Portals #5 and #6 and false for #1 to #4", () => {
+    // MEASURED, not assumed: #5's and #6's splitters carry claim(address) and
+    // credit the creator, so a creator balance there is the healthy state.
+    // #3 and #4 carry claim() only and push the creator's share, like the two
+    // legacy Portals, so the same balance there means a delivery failed.
+    const claimOnly = new Set([
+      "0xa5628a11c412596e1f63b75a2c0284f843c549d6", // #6
+      "0x07a688a001f416cc433c68ff56aa26bc5131cc6e", // #5
+    ]);
     for (const portal of ARGUS_PORTALS) {
-      if (portal.toLowerCase() === P6.toLowerCase()) continue;
-      assert.equal(portalIsClaimOnly(portal), false, portal);
+      assert.equal(portalIsClaimOnly(portal), claimOnly.has(portal.toLowerCase()), portal);
     }
+    assert.equal(portalIsClaimOnly("0x07A688A001F416CC433C68FF56AA26BC5131CC6E"), true, "case-insensitive");
+    assert.ok(ARGUS_PORTALS.every((p) => p.length === 42), "every listed Portal is an address");
   });
 
   it("answers false, not true, for a Portal it has never heard of", () => {

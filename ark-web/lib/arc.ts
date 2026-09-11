@@ -378,8 +378,8 @@ export const PORTAL_DEPLOY_BLOCKS: Readonly<Record<string, bigint>> = {
 };
 
 /// The Portals whose splitter CREDITS the creator's quote share instead of
-/// sending it - "claim-only". Lowercased addresses, and Portal #6 is the
-/// first.
+/// sending it - "claim-only". Lowercased addresses, and Portals #5 and #6,
+/// both measured.
 ///
 /// 🔴 WHAT A BALANCE IN `claimableQuote6` MEANS DEPENDS ON WHICH
 /// BUILD WROTE IT, AND NOTHING ON CHAIN SAYS WHICH. On the deployed splitter
@@ -421,6 +421,13 @@ const DEPLOYED_CLAIM_ONLY_PORTALS: readonly string[] = [
   // Portal #6: ArgusV4HookedSplitter6 accrues the creator's quote share and
   // delivers it through claim(address creator), which anyone may call.
   "0xa5628a11c412596e1f63b75a2c0284f843c549d6",
+  // Portal #5: MEASURED on chain 2026-09-11, not assumed. Its splitterImpl
+  // 0x05e9a405 carries claim(address) and not claim(), and its one launch
+  // (SEND) had 13.77 USDC credited to its creator and undelivered. It pays the
+  // claim in native USDC where #6 pays the quote as an ERC-20. Portals #3 and
+  // #4 carry claim() only and had no credited creator across 23 launches:
+  // they are push builds and stay off this list.
+  "0x07a688a001f416cc433c68ff56aa26bc5131cc6e",
 ];
 
 /// Replaces the list, never unions with it - same rule and same reason as
