@@ -33,6 +33,7 @@ import {SEL, addrWord, describeRevert, encAddr, encAddrArray, sig4, word} from "
 import {ARC_BLOCK_TIME_S, GAS, batchPlan, collectDecision, maxIdleBand, perHolderGasV4, perHolderSizingGasV4, selectPayable, usdc} from "./economics.mjs";
 import {toNative18} from "./holders.mjs";
 import {FIXED_QUOTE, line, quoteFields, quoteOf, shape} from "./lines.mjs";
+import {priceOnRow, valueX18} from "./price.mjs";
 
 /** The v3 line's quote, for its pool-ordering question only. See {quoteSide}. */
 const USDC = FIXED_QUOTE.asset;
@@ -47,19 +48,110 @@ function inQuote(native18, q) {
 }
 
 /**
- * 🔴 A VALUE DECISION TAKEN ON A QUOTE THAT IS NOT THE GAS TOKEN, SAID ON THE ROW.
- * {planSplitterDistribute} and {planDistribute} still weigh their quote amounts
- * against gas as one currency - SPEC_PORTAL6 §2.6 leaves them deciding, so a #6
- * launch's payouts keep running - and under any quote but `0x3600` that treats
- * one unit of the quote as one USDC. Nothing here prices it; this makes the
- * basis visible instead of silent. Empty for the gas token.
+ * THE TWO-HOP VALUATION OF A NON-GAS-QUOTE ROW, as fields and as one sentence.
+ *
+ *   quote leg   quote amount  x  USDC per quote                   -> USDC
+ *   token leg   token amount  x  quote per token  x  USDC per quote -> USDC
+ *
+ * The first hop of the token leg is the launch's OWN pool; the second is the
+ * quote's USDC price from `lib/price.mjs`. Either hop that could not be priced
+ * is said to be unpriced, with its reason, and never filled in.
+ *
+ * 🔴 THE TOKEN LEG IS SHOWN, NOT DECIDED ON. Every launch quoted in `0x3600`
+ * is triggered on its quote leg alone - `collectDecision`'s own rule - so a
+ * launch quoted in anything else is too, and the two are judged the same way.
+ * Whether the token leg should count toward the trigger is an owner decision,
+ * and it would change the USDC launches as well.
  */
-function parityNote(q) {
-  if (!q.ok || q.isGasToken) return "";
-  return (
-    ` (NOT A PRICE: this weighed ${q.symbol} against gas as though one ${q.symbol} were one USDC, ` +
-    `because this keeper has no price for ${q.symbol})`
-  );
+function valuationOf({quoteNative18, tokenRaw18, q, symbol, ctx}) {
+  const px = ctx.quotePrice ?? null;
+  const tp = ctx.tokenPrice ?? null;
+  const out = {fields: {}, text: ""};
+  const parts = [];
+  if (px && px.ok) {
+    out.fields.quoteValueUsdc18 = valueX18(quoteNative18, px.usdcPerQuoteX18);
+    parts.push(
+      `quote leg ${inQuote(quoteNative18, q)} x ${usdc(px.usdcPerQuoteX18, 8)} USDC = ` +
+        `${usdc(out.fields.quoteValueUsdc18)} USDC`
+    );
+  }
+  if (tokenRaw18 !== undefined && tokenRaw18 !== null && tokenRaw18 > 0n) {
+    const tok = `${usdc(tokenRaw18, 2)} ${symbol ?? "token"}`;
+    if (tp && tp.ok) {
+      out.fields.tokenPriceQuoteX18 = tp.quotePerTokenX18;
+      out.fields.tokenPool = tp.poolId;
+      out.fields.tokenValueQuote18 = valueX18(tokenRaw18, tp.quotePerTokenX18);
+      if (px && px.ok) {
+        out.fields.tokenValueUsdc18 = valueX18(out.fields.tokenValueQuote18, px.usdcPerQuoteX18);
+        parts.push(
+          `token leg, two hops: ${tok} x ${usdc(tp.quotePerTokenX18, 8)} ${q.symbol} (its own pool) = ` +
+            `${inQuote(out.fields.tokenValueQuote18, q)} x ${usdc(px.usdcPerQuoteX18, 8)} USDC = ` +
+            `${usdc(out.fields.tokenValueUsdc18)} USDC, not in the trigger`
+        );
+      } else {
+        parts.push(`token leg ${tok} = ${inQuote(out.fields.tokenValueQuote18, q)} (its own pool); no USDC hop`);
+      }
+    } else {
+      out.fields.tokenUnpriced = tp?.why ?? "the launch's own pool was not read";
+      parts.push(`token leg ${tok} unpriced: ${out.fields.tokenUnpriced}`);
+    }
+  }
+  if (px && px.ok && out.fields.tokenValueUsdc18 !== undefined) {
+    out.fields.totalValueUsdc18 = out.fields.quoteValueUsdc18 + out.fields.tokenValueUsdc18;
+  }
+  out.text = parts.join("; ");
+  return out;
+}
+
+/**
+ * 🔴 ONE HARVEST, ONE PRICE. Every step that spends gas on a launch quoted in
+ * anything but `0x3600` - the collect, the splitter crank, the tracker's
+ * `syncDeposit()`, the holder payouts and the creator claim - is judged at the
+ * SAME accepted price from `lib/price.mjs`, or not at all.
+ *
+ * WHAT THIS REPLACED. The splitter crank and the holder payouts used to weigh
+ * their quote amounts against gas one-for-one and say so on the row ("NOT A
+ * PRICE"), because SPEC_PORTAL6 §2.6 left them deciding so a #6 launch's
+ * payouts kept running. At ARGUS's price that valued it about 650 times over,
+ * and it meant one harvest was collected on a price and split on a guess.
+ *
+ * The accepted price, or null. Null for the gas token, whose amounts are USDC
+ * already, and for any price that did not pass every test.
+ */
+function acceptedPrice(q, ctx) {
+  if (!q.ok || q.isGasToken) return null;
+  const px = ctx.quotePrice ?? null;
+  if (!px || px.ok !== true) return null;
+  try {
+    return BigInt(px.usdcPerQuoteX18) > 0n ? px : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The refusal every step of a non-gas launch gives when its quote has no
+ * accepted price: the collect's, word for word in its shape, so an operator
+ * reads one rule across the whole launch. `ok: true` because nothing failed to
+ * read; `priceRefused` so the report tags it; the price's own reason on it.
+ */
+function refusedForPrice(row, q, ctx, {step, action, byHand}) {
+  const px = ctx.quotePrice ?? null;
+  const noPrice =
+    px && px.ok === false
+      ? `and no price between them could be established: ${px.why}`
+      : "and this keeper has no price between them";
+  return {
+    ...row,
+    ...quoteFields(q),
+    ...(px ? {quotePrice: priceOnRow(px)} : {}),
+    ok: true,
+    act: false,
+    priceRefused: true,
+    why:
+      `this launch trades against ${q.symbol} (${q.asset}), not Arc's gas token, so "is this ${step} worth ` +
+      `its gas" would compare two assets ${noPrice}. It will NOT ${action}. ${byHand}`,
+  };
 }
 /** A neutral `from` for simulations. Holds nothing, signs nothing, exists nowhere. */
 export const SIM_FROM = "0x1111111111111111111111111111111111111111";
@@ -578,32 +670,92 @@ export async function planCollect(rpc, launch, ctx) {
   // known one and overstate the rate.
   row.accrualPerHourNative18 = accrualPerHour(launch.collectLogs ?? [], side.quoteIsToken0, ARC_BLOCK_TIME_S, q.decimals);
 
-  // 🔴 NOT THE GAS TOKEN: NO DECISION ON VALUE, AND IT SAYS SO. `collectDecision`
-  // sets the harvest against its gas cost AS ONE CURRENCY, which is true of
-  // `0x3600` and of nothing else: Arc's gas token IS that USDC. Under any other
-  // quote the comparison is across two assets and this keeper has no price
-  // between them, so every number it could decide on would be made up.
-  // SPEC_PORTAL6 §2.6 rules the same way: refuse to auto-collect, and say so.
+  // 🔴 NOT THE GAS TOKEN: DECIDED IN USDC WHEN THE QUOTE HAS A SOLID PRICE, AND
+  // REFUSED, AS BEFORE, WHEN IT DOES NOT. `collectDecision` sets the harvest
+  // against its gas cost AS ONE CURRENCY, which is true of `0x3600` and of
+  // nothing else: Arc's gas token IS that USDC. Under any other quote the quote
+  // leg is first converted at `ctx.quotePrice` (`lib/price.mjs`: the deepest
+  // canonical USDC pool, above a depth floor, three agreeing reads, not stale),
+  // and then the SAME function decides on the SAME thresholds a USDC launch is
+  // held to. No price, or a price that failed any of those tests, keeps the
+  // refusal SPEC_PORTAL6 §2.6 ruled: do not auto-collect, and say why.
   //
-  // `ok: true`, like the IN_KIND payout in {planDistribute}, because nothing here
-  // failed to read: the harvest and its gas are both measured and both printed
-  // in their own units. What is withheld is the DECISION, and it goes to an
+  // `ok: true` on the refusal, like the IN_KIND payout in {planDistribute},
+  // because nothing here failed to read: the harvest and its gas are both
+  // measured and printed. What is withheld is the DECISION, and it goes to an
   // operator; `collect()` is permissionless, so a crank by hand needs nothing
-  // from this tool. The `--max-idle` band is not computed either: it relates gas
-  // to accrual, which is the same comparison across two assets.
+  // from this tool. A price that could not be READ (the endpoint, not the
+  // chain) is recorded as a problem by `keeper.mjs`, where it was attempted.
   if (!q.isGasToken) {
     const cost = est.gas * BigInt(ctx.gasPriceWei);
+    const px = ctx.quotePrice ?? null;
+    const val = valuationOf({quoteNative18: row.quoteNative18, tokenRaw18, q, symbol: launch.symbol, ctx});
+    Object.assign(row, val.fields);
+    if (px) row.quotePrice = priceOnRow(px);
+    if (!px || !px.ok) {
+      const noPrice = px
+        ? `and no price between them could be established: ${px.why}`
+        : "and this keeper has no price between them";
+      return {
+        ...row,
+        ok: true,
+        act: false,
+        // What the report tags REFUSED: withheld for want of a price, which is
+        // not the same row as one that simply found nothing to do.
+        priceRefused: true,
+        cost,
+        why:
+          `this launch trades against ${q.symbol} (${q.asset}), not Arc's gas token, so "is this harvest ` +
+          `worth its gas" would compare two assets ${noPrice}. It will NOT ` +
+          `auto-collect: the harvest is ${inQuote(row.quoteNative18, q)} + ${tokenRaw18} token units and ` +
+          `the gas is ${usdc(cost)} USDC. collect() is permissionless; crank it by hand on a schedule you ` +
+          `choose. The splitter stage and the holder payouts are planned on their own rows.` +
+          (val.text ? ` (${val.text})` : ""),
+      };
+    }
+    const priced = `priced: ${px.why}. ${val.text}`;
+    // A TOKEN-ONLY HARVEST IS NOT "NOTHING TO DO". On the hooked line the token
+    // leg is real revenue the splitter nets into the quote; it is shown in USDC
+    // beside the refusal, and it does not trigger, as on a USDC launch.
+    if (row.quoteNative18 === 0n && tokenRaw18 > 0n) {
+      return {
+        ...row,
+        ok: true,
+        act: false,
+        cost,
+        why:
+          `no QUOTE accrued, but ${tokenRaw18} token units have` +
+          (row.tokenValueUsdc18 !== undefined ? `, worth ${usdc(row.tokenValueUsdc18)} USDC by two hops` : "") +
+          `. The trigger is quote-only, as it is on every USDC launch; not decided on value. ${priced}`,
+      };
+    }
+    const dv = collectDecision({
+      quoteValueNative18: row.quoteValueUsdc18,
+      gasEstimate: est.gas,
+      gasPriceWei: ctx.gasPriceWei,
+      secondsSinceLastCollect: launch.secondsSinceLastCollect ?? null,
+      maxIdleSeconds: ctx.maxIdleSeconds,
+      gasBudgetMultiple: ctx.gasBudgetMultiple,
+    });
+    // The band relates gas to accrual. The accrual history is in the quote, so
+    // it is converted at THIS RUN's price - an approximation - and the converted
+    // rate rides on the row so the report prints it beside the quote's own.
+    row.accrualPerHourUsdc18 =
+      row.accrualPerHourNative18 === null ? null : valueX18(row.accrualPerHourNative18, px.usdcPerQuoteX18);
+    row.maxIdle = maxIdleBand({
+      gasEstimate: est.gas,
+      gasPriceWei: ctx.gasPriceWei,
+      maxIdleSeconds: ctx.maxIdleSeconds,
+      gasBudgetMultiple: ctx.gasBudgetMultiple,
+      accrualPerHourNative18: row.accrualPerHourUsdc18,
+    });
     return {
       ...row,
       ok: true,
-      act: false,
-      cost,
-      why:
-        `this launch trades against ${q.symbol} (${q.asset}), not Arc's gas token, so "is this harvest ` +
-        `worth its gas" would compare two assets and this keeper has no price between them. It will NOT ` +
-        `auto-collect: the harvest is ${inQuote(row.quoteNative18, q)} + ${tokenRaw18} token units and ` +
-        `the gas is ${usdc(cost)} USDC. collect() is permissionless; crank it by hand on a schedule you ` +
-        `choose. The splitter stage and the holder payouts are planned on their own rows.`,
+      act: dv.act,
+      why: `${dv.reason}, in USDC. ${priced}`,
+      cost: dv.cost,
+      calldata: SEL.collect,
     };
   }
 
@@ -690,6 +842,24 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
     return {...row, ok: true, act: false, why: "this launch has no reward tracker (tracker == address(0))"};
   }
 
+  // ONE HARVEST, ONE PRICE (see {acceptedPrice}). Settled before a single holder
+  // is read: on a launch whose quote has no accepted price the keeper pays
+  // nobody, and a holder scan would be spent on a decision it will not take.
+  const q = quoteOf(launch);
+  if (!q.ok) return {...row, ok: false, why: q.why};
+  const payPx = acceptedPrice(q, ctx);
+  if (!q.isGasToken) {
+    Object.assign(row, quoteFields(q));
+    if (!payPx) {
+      return refusedForPrice(row, q, ctx, {
+        step: "holder payout",
+        action: "auto-pay this tracker's holders",
+        byHand: "Every holder can still call withdraw() themselves, and distribute(address[]) is permissionless: pay batches by hand.",
+      });
+    }
+    row.quotePrice = priceOnRow(payPx);
+  }
+
   const [ts, hp] = await Promise.all([
     rpc.call(row.tracker, SEL.totalShares),
     rpc.call(row.tracker, SEL.heldPayout),
@@ -724,6 +894,31 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
     }
     payoutDecimals = Number(word(pd.ret, 0));
     row.payoutDecimals = payoutDecimals;
+  }
+
+  // 🔴 THE PRICE IS THE QUOTE'S, SO THE PAYOUT MUST BE IN THE QUOTE. On Portal
+  // #6 the tracker's `payoutAsset` is set by the token from an address the
+  // Portal passes, and BABYARGUS's answers ARGUS (measured). A tracker paying
+  // anything else would be weighed at a price that is not its own, so it is
+  // refused rather than assumed. Not asked on an IN_KIND tracker, which pays
+  // the launch token and is refused on value below for its own reason.
+  if (payPx && launch.rewardMode !== 2) {
+    const pa = await rpc.call(row.tracker, SEL.payoutAsset);
+    if (!pa.ok || pa.ret.length < 66) {
+      return {...row, ok: false, why: `payoutAsset() COULD NOT BE READ (${pa.err ?? "short return"}), so which asset the accepted ${q.symbol} price would be weighing is UNKNOWN.`};
+    }
+    row.payoutAsset = addrWord(pa.ret, 0);
+    if (row.payoutAsset !== q.asset.toLowerCase()) {
+      return {
+        ...row,
+        ok: true,
+        act: false,
+        priceRefused: true,
+        why:
+          `this tracker pays ${row.payoutAsset}, not the launch's quote ${q.symbol} (${q.asset}), and the only ` +
+          `accepted price is ${q.symbol}'s. It will NOT auto-pay these holders; each can still withdraw() themselves.`,
+      };
+    }
   }
 
   const holders = await holderReader(row.tracker, {...launch, payoutDecimals});
@@ -793,9 +988,16 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
     });
   }
 
-  const withNative = holders.holders
+  const owedQuote = holders.holders
     .filter((h) => h.owedRaw !== null && h.owedRaw > 0n)
     .map((h) => ({...h, owedNative18: toNative18(h.owedRaw, holders.scale)}));
+  // ONE PRICE: on a non-gas launch what each holder is owed is weighed in USDC
+  // at the accepted price, and the quote figure is kept beside it. On the gas
+  // token the two are the same number and nothing changes.
+  const withNative =
+    payPx === null
+      ? owedQuote
+      : owedQuote.map((h) => ({...h, owedQuote18: h.owedNative18, owedNative18: valueX18(h.owedNative18, payPx.usdcPerQuoteX18)}));
 
   // Reached only when the payout is comparable to gas, i.e. v3 or v4 QUOTE.
   //
@@ -830,8 +1032,8 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
   row.costPerHolder = costPerHolder;
   row.batch = plan;
   row.perHolderGas = perHolder;
-  // Empty unless the launch's quote is not the gas token. See {parityNote}.
-  const note = parityNote(quoteOf(launch));
+  // Empty on the gas token. On any other quote, the price every holder was weighed at.
+  const note = payPx ? `, weighed in USDC at 1 ${q.symbol} = ${usdc(payPx.usdcPerQuoteX18, 8)} USDC` : "";
 
   if (pay.length === 0) {
     return finish({
@@ -936,6 +1138,27 @@ export async function planSync(rpc, launch, ctx) {
   const amount = word(sim.ret, 0);
   const est = await rpc.estimateGas(tracker, SEL.syncDeposit, SIM_FROM);
   const cost = est.ok ? est.gas * BigInt(ctx.gasPriceWei) : null;
+  // ONE HARVEST, ONE PRICE (see {acceptedPrice}). On a non-gas launch the
+  // accounting crank waits for an accepted price like every other step, and is
+  // refused with the same sentence without one. With one it is decided exactly
+  // as on a USDC launch - which is with no worth-it test at all: a tracker is
+  // accounted for any amount, on every line, because nobody can be paid what it
+  // has not accounted.
+  const q = quoteOf(launch);
+  if (!q.ok) return {...row, ok: false, why: q.why};
+  let priced = "";
+  if (!q.isGasToken) {
+    const syncPx = acceptedPrice(q, ctx);
+    if (!syncPx) {
+      return refusedForPrice({...row, amount, gas: est.ok ? est.gas : null, cost}, q, ctx, {
+        step: "accounting crank",
+        action: "auto-crank syncDeposit()",
+        byHand: `${amount} payout units are unaccounted; syncDeposit() is permissionless: crank it by hand.`,
+      });
+    }
+    Object.assign(row, quoteFields(q), {quotePrice: priceOnRow(syncPx)});
+    priced = ` (${q.symbol} has an accepted price, 1 ${q.symbol} = ${usdc(syncPx.usdcPerQuoteX18, 8)} USDC; this crank has no worth-it test on any launch)`;
+  }
   return {
     ...row,
     ok: true,
@@ -943,7 +1166,7 @@ export async function planSync(rpc, launch, ctx) {
     amount,
     gas: est.ok ? est.gas : null,
     cost,
-    why: `${amount} unaccounted payout units are sitting in the tracker and no holder can be paid them until this runs`,
+    why: `${amount} unaccounted payout units are sitting in the tracker and no holder can be paid them until this runs${priced}`,
     calldata: SEL.syncDeposit,
   };
 }
@@ -1081,16 +1304,39 @@ export async function planSplitterDistribute(rpc, launch, ctx) {
   row.gas = est.gas;
 
   const hasPrincipal = row.pendingPrincipalQuote6 > 0n || row.pendingPrincipalToken18 > 0n;
+  if (row.quoteUsdc6 === 0n && row.tokenAmount18 === 0n && !hasPrincipal) {
+    return {
+      ...row,
+      ok: true,
+      act: false,
+      cost: est.gas * BigInt(ctx.gasPriceWei),
+      why: "nothing unaccounted at this splitter, and no parked principal to retry",
+    };
+  }
+
+  // ONE HARVEST, ONE PRICE (see {acceptedPrice}). Past this line the splitter
+  // has something to do, and on a non-gas launch whether to spend gas on it is
+  // decided at the price the collect was decided at, or refused with the
+  // collect's sentence. Nothing-to-do above needs no price and gets none.
+  const splitPx = acceptedPrice(q, ctx);
+  if (!q.isGasToken && !splitPx) {
+    return refusedForPrice({...row, cost: est.gas * BigInt(ctx.gasPriceWei)}, q, ctx, {
+      step: "split",
+      action: "auto-crank this splitter",
+      byHand:
+        `It holds ${inQuote(row.quoteNative18, q)} + ${row.tokenAmount18} token units unaccounted and ` +
+        `${inQuote(toNative18(row.pendingPrincipalQuote6, q.decimals), q)} + ${row.pendingPrincipalToken18} ` +
+        `token units of parked principal. distribute() is permissionless: crank it by hand.`,
+    });
+  }
+  let splitPriced = "";
+  if (splitPx) {
+    const val = valuationOf({quoteNative18: row.quoteNative18, tokenRaw18: row.tokenAmount18, q, symbol: launch.symbol, ctx});
+    Object.assign(row, val.fields, {quotePrice: priceOnRow(splitPx)});
+    splitPriced = `, in USDC. priced: ${splitPx.why}.${val.text ? ` ${val.text}` : ""}`;
+  }
+
   if (row.quoteUsdc6 === 0n && row.tokenAmount18 === 0n) {
-    if (!hasPrincipal) {
-      return {
-        ...row,
-        ok: true,
-        act: false,
-        cost: est.gas * BigInt(ctx.gasPriceWei),
-        why: "nothing unaccounted at this splitter, and no parked principal to retry",
-      };
-    }
     // CASE 3, the one a return-value-only reading holds forever.
     return {
       ...row,
@@ -1111,8 +1357,11 @@ export async function planSplitterDistribute(rpc, launch, ctx) {
     };
   }
 
+  // The quote leg in USDC: the same number on the gas token, converted at the
+  // accepted price on any other quote. Never one quote unit as one USDC.
+  const splitValue18 = splitPx ? row.quoteValueUsdc18 : row.quoteNative18;
   const d = collectDecision({
-    quoteValueNative18: row.quoteNative18,
+    quoteValueNative18: splitValue18,
     gasEstimate: est.gas,
     gasPriceWei: ctx.gasPriceWei,
     // 🔴 STALENESS IS DELIBERATELY NOT A TRIGGER HERE. `--max-idle` is derived
@@ -1124,15 +1373,21 @@ export async function planSplitterDistribute(rpc, launch, ctx) {
     secondsSinceLastCollect: null,
     gasBudgetMultiple: ctx.gasBudgetMultiple,
   });
-  // The token leg is unpriced here exactly as it is for `collect()` - but it is
+  // The token leg does not trigger here, exactly as for `collect()` - but it is
   // NOT burned, it is allocated across burn, dividend and liquidity. So a
-  // splitter holding only tokens is real work this tool declines to value, and
-  // the row says that rather than reading as "nothing accrued".
+  // splitter holding only tokens is real work this tool declines to decide on
+  // value, and the row says that rather than reading as "nothing accrued". On a
+  // priced non-gas launch the token leg's two-hop USDC figure is on the row.
   const why =
     row.quoteUsdc6 === 0n
-      ? `no QUOTE unaccounted, but ${row.tokenAmount18} token units are, and this tool has no price for ` +
-        `them. Not decided on value; distribute() would allocate them across burn, dividend and liquidity.`
-      : d.reason + parityNote(q);
+      ? splitPx
+        ? `no QUOTE unaccounted, but ${row.tokenAmount18} token units are` +
+          (row.tokenValueUsdc18 !== undefined ? `, worth ${usdc(row.tokenValueUsdc18)} USDC by two hops` : "") +
+          `. The trigger is quote-only, as on a USDC launch; not decided on value. distribute() would allocate ` +
+          `them across burn, dividend and liquidity. Priced: ${splitPx.why}.`
+        : `no QUOTE unaccounted, but ${row.tokenAmount18} token units are, and this tool has no price for ` +
+          `them. Not decided on value; distribute() would allocate them across burn, dividend and liquidity.`
+      : d.reason + splitPriced;
   return {...row, ok: true, act: d.act, why, value: d.value, cost: d.cost, calldata: SEL.splitterDistribute};
 }
 
@@ -1167,9 +1422,11 @@ export async function planSplitterDistribute(rpc, launch, ctx) {
  *     claim is an ERC-20 transfer, which such a tracker accepts and can never
  *     pay out, so claiming would destroy the share this plan exists to
  *     deliver. Parked, it is at least still in the splitter;
- *   - a quote that is not Arc's gas token: `ok: true`, `act: false`, tagged
+ *   - a quote that is not Arc's gas token AND has no solid USDC price
+ *     (`ctx.quotePrice` absent or refused): `ok: true`, `act: false`, tagged
  *     REFUSED in the report - {planCollect}'s rule, because "worth its gas"
- *     would compare two currencies.
+ *     would compare two currencies. With a solid price the claim is weighed in
+ *     USDC on the same bar as a USDC claim.
  */
 export async function planCreatorClaim(rpc, launch, ctx) {
   const splitter = launch.splitter ?? null;
@@ -1261,18 +1518,42 @@ export async function planCreatorClaim(rpc, launch, ctx) {
   row.gas = est.gas;
   const cost = est.gas * BigInt(ctx.gasPriceWei);
 
+  // 🔴 NOT THE GAS TOKEN: the claim is weighed in USDC at `ctx.quotePrice`, on
+  // the same `selectPayable` bar, or refused exactly as before when there is no
+  // solid price. {planCollect} gives the rule. The claim itself is unchanged:
+  // `claim(address)` pays the creator's credited share IN THE QUOTE, whoever
+  // sends it; the keeper only decides whether sending it is worth the gas.
+  let owedNative18 = row.quoteNative18;
+  let priced = "";
+  let inUsdc = "";
   if (!q.isGasToken) {
-    return {
-      ...row,
-      ok: true,
-      act: false,
-      cost,
-      why:
-        `this launch trades against ${q.symbol} (${q.asset}), not Arc's gas token, so "is this claim worth its ` +
-        `gas" would compare two assets and this keeper has no price between them. It will NOT auto-claim: ` +
-        `${inQuote(row.quoteNative18, q)} + ${row.tokenAmount18} token units are parked for ${creator} and the ` +
-        `gas is ${usdc(cost)} USDC. claim(address) pays the creator whoever sends it; crank it by hand.`,
-    };
+    const px = ctx.quotePrice ?? null;
+    const val = valuationOf({quoteNative18: row.quoteNative18, tokenRaw18: row.tokenAmount18, q, symbol: launch.symbol, ctx});
+    Object.assign(row, val.fields);
+    if (px) row.quotePrice = priceOnRow(px);
+    if (!px || !px.ok) {
+      const noPrice = px
+        ? `and no price between them could be established: ${px.why}`
+        : "and this keeper has no price between them";
+      return {
+        ...row,
+        ok: true,
+        act: false,
+        // What the report tags REFUSED: withheld for want of a price, which is
+        // not the same row as one that simply found nothing to do.
+        priceRefused: true,
+        cost,
+        why:
+          `this launch trades against ${q.symbol} (${q.asset}), not Arc's gas token, so "is this claim worth its ` +
+          `gas" would compare two assets ${noPrice}. It will NOT auto-claim: ` +
+          `${inQuote(row.quoteNative18, q)} + ${row.tokenAmount18} token units are parked for ${creator} and the ` +
+          `gas is ${usdc(cost)} USDC. claim(address) pays the creator whoever sends it; crank it by hand.` +
+          (val.text ? ` (${val.text})` : ""),
+      };
+    }
+    owedNative18 = row.quoteValueUsdc18;
+    inUsdc = ` (${usdc(owedNative18)} USDC)`;
+    priced = ` Priced: ${px.why}. ${val.text}`;
   }
   if (row.quoteUsdc6 === 0n) {
     return {
@@ -1280,13 +1561,15 @@ export async function planCreatorClaim(rpc, launch, ctx) {
       ok: true,
       act: false,
       cost,
-      why:
-        `no QUOTE is parked for the creator, but ${row.tokenAmount18} token units are, and this tool has no ` +
-        `price for them. Not decided on value.`,
+      why: q.isGasToken
+        ? `no QUOTE is parked for the creator, but ${row.tokenAmount18} token units are, and this tool has no ` +
+          `price for them. Not decided on value.`
+        : `no QUOTE is parked for the creator, but ${row.tokenAmount18} token units are, and the trigger is ` +
+          `quote-only, as on a USDC launch. Not decided on value.${priced}`,
     };
   }
 
-  const {pay, costPerHolder} = selectPayable([{address: creator, owedNative18: row.quoteNative18}], {
+  const {pay, costPerHolder} = selectPayable([{address: creator, owedNative18}], {
     perHolderGas: est.gas,
     gasPriceWei: ctx.gasPriceWei,
     minMultiple: ctx.minPayoutMultiple,
@@ -1298,8 +1581,8 @@ export async function planCreatorClaim(rpc, launch, ctx) {
       act: false,
       cost,
       why:
-        `${inQuote(row.quoteNative18, q)} is parked for the creator ${creator}, under ${ctx.minPayoutMultiple}x ` +
-        `the ${usdc(costPerHolder)} USDC a claim costs, the bar every holder payout is held to. Held until it clears.`,
+        `${inQuote(row.quoteNative18, q)}${inUsdc} is parked for the creator ${creator}, under ${ctx.minPayoutMultiple}x ` +
+        `the ${usdc(costPerHolder)} USDC a claim costs, the bar every holder payout is held to. Held until it clears.${priced}`,
     };
   }
   return {
@@ -1308,8 +1591,8 @@ export async function planCreatorClaim(rpc, launch, ctx) {
     act: true,
     cost,
     why:
-      `${inQuote(row.quoteNative18, q)} is parked for the creator ${creator}, at least ${ctx.minPayoutMultiple}x ` +
-      `the ${usdc(costPerHolder)} USDC a claim costs. claim(address) pays the creator and nobody else, whoever sends it.`,
+      `${inQuote(row.quoteNative18, q)}${inUsdc} is parked for the creator ${creator}, at least ${ctx.minPayoutMultiple}x ` +
+      `the ${usdc(costPerHolder)} USDC a claim costs. claim(address) pays the creator and nobody else, whoever sends it.${priced}`,
     calldata: data,
   };
 }

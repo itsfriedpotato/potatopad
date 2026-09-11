@@ -302,6 +302,27 @@ export class Rpc {
     }
   }
 
+  /**
+   * `eth_call` at an EXPLICIT height, whatever this transport is pinned to.
+   * Same answer/failure rule as {call}.
+   *
+   * WHY A SECOND FORM. Pricing a quote reads one pool at several heights and
+   * requires them to agree (`lib/price.mjs`), so the height is an argument
+   * there rather than a property of the run. Everything else keeps {call}.
+   */
+  async callAt(to, data, blockTag, from) {
+    const tag = normalizeBlockTag(blockTag);
+    try {
+      const ret = await this.send("eth_call", [from ? {to, data, from} : {to, data}, tag]);
+      return {ok: true, ret};
+    } catch (e) {
+      if (e instanceof RpcError && isExecutionAnswer(e)) {
+        return {ok: false, err: e.message, code: e.code, data: e.data};
+      }
+      throw e;
+    }
+  }
+
   /** Same rule as {call}: a revert is an answer, an unreachable node is not. */
   async estimateGas(to, data, from, value) {
     try {

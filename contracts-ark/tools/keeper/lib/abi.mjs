@@ -357,6 +357,27 @@ export const SEL = {
   // table, which says so.
   maxTaxBps: sig4("MAX_TAX_BPS()"),
 
+  // --- pricing a quote that is not the gas token. See `lib/price.mjs`.
+  //
+  // THE VENUES, NOT OURS. Uniswap v3's factory and pools and v4's StateView are
+  // third-party contracts; the in-tree interfaces for them (`IUniswapV3Pool`,
+  // `IV4StateView`) are minimal and omit `observations()` and `getLiquidity()`,
+  // which is why the suite's doubles for these two say they are unbound.
+  v3GetPool: sig4("getPool(address,address,uint24)"),
+  v3Slot0: sig4("slot0()"),
+  v3Liquidity: sig4("liquidity()"),
+  v3Fee: sig4("fee()"),
+  v3Observations: sig4("observations(uint256)"),
+  token0: sig4("token0()"),
+  token1: sig4("token1()"),
+  svGetSlot0: sig4("getSlot0(bytes32)"),
+  svGetLiquidity: sig4("getLiquidity(bytes32)"),
+  // Portal #6's own venue and its own answer for a launch's pool id, beside the
+  // locker's. Two contracts deriving one id two ways; see `priceLaunchToken`.
+  stateView: sig4("stateView()"),
+  poolIdFor: sig4("poolIdFor(address,address,address)"),
+  lockerPoolId: sig4("poolId()"),
+
   // --- shared
   totalShares: sig4("totalShares()"),
   shareOf: sig4("shareOf(address)"),
@@ -386,6 +407,10 @@ export const TOPIC = {
   // The splitter's own "I did something" event. A crank that emits no
   // `Distributed` returned early and split nothing, at status 1.
   distributed: topic0("Distributed(uint256,uint256,uint256,uint256)"),
+  // The v4 PoolManager's swap event, `PoolId` being `bytes32`. Checked against
+  // live logs on 2026-09-11: 370 hits on `0x8366a39C…` in 2,000 blocks. Read
+  // only to date the last trade in a v4 pool, which keeps no observations.
+  v4Swap: topic0("Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)"),
 };
 
 /**
