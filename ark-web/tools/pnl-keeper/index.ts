@@ -61,6 +61,7 @@ import {
   type KeeperHeartbeat,
   type TokenCheckpoint,
 } from "@/lib/portfolio/fills";
+import {indexableLaunches, quotedInUsdc} from "./launches";
 
 /// Blocks behind head that are not indexed at all.
 ///
@@ -482,6 +483,14 @@ async function walkToken(
     error: null,
   };
 
+  // 🔴 THE LAST LINE, AT THE FUNCTION THAT WRITES. `runOnce` already left
+  // non-USDC launches out; this refuses one again before any read, so no
+  // future caller can hand it a row whose quote leg is not 6dp dollars.
+  if (!quotedInUsdc(e)) {
+    res.error = `quoted in ${e.quoteAsset ?? "an unknown asset"}, not USDC: never indexed`;
+    return res;
+  }
+
   const venue = venueFor(e);
   if (!venue) {
     res.error = "no pool to read";
@@ -752,11 +761,14 @@ async function runOnce(args: Args): Promise<number> {
     console.error("could not read the board: no Portal answered. Nothing was indexed.");
     return 1;
   }
-  const wanted = args.snapshotsOnly
-    ? []
-    : args.tokens.length
-      ? board.entries.filter((e) => args.tokens.includes(e.address.toLowerCase()))
-      : board.entries;
+  // 🔴 USDC-QUOTED LAUNCHES ONLY, on the default path and on `--token` alike.
+  // See ./launches.ts: a non-USDC quote leg must never be written as `usdc6`.
+  const {wanted, skipped} = args.snapshotsOnly
+    ? {wanted: [], skipped: []}
+    : indexableLaunches(board.entries, args.tokens);
+  for (const e of skipped) {
+    console.log(`skip ${e.symbol} ${e.address}: quoted in ${e.quoteAsset}, not USDC. Never indexed.`);
+  }
   if (wanted.length === 0 && !args.snapshotsOnly) {
     console.error("no launches matched. Check --token, or the Portal list.");
     return 1;

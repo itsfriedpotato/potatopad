@@ -35,7 +35,8 @@ const APP_ROOT = resolve(HERE, "..");
 /// Directories that hold tests. `node_modules` and `.next` are excluded by
 /// naming the roots rather than by filtering, because a filter that misses one
 /// walks tens of thousands of files.
-const ROOTS = ["lib", "components", "app"];
+/// `tools` since the PnL keeper's USDC-only rule got a test beside the keeper.
+const ROOTS = ["lib", "components", "app", "tools"];
 
 /// Every test file under `dir`, as a path relative to the app root with forward
 /// slashes, which is the spelling package.json uses on every platform.
