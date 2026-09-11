@@ -267,9 +267,48 @@ fork-preflight:
 # wrong shape for this gate; the census should assert the SET of untested rows
 # against a checked-in list, so that a removal has to be named to pass and an
 # arrival cannot be cancelled out by a departure. Recorded, not built here.
+#
+# 🔴 14/8/41 -> 23/9/80, AND TWO LINES MOVED IT, NOT ONE. The number is written
+# as TWO GROUPS so neither is absorbed into the other. Measured on
+# `feat/portal7`, forge 1.5.1-stable, `forge build --ast --force`:
+#
+#   pins here       14 contracts   8 libraries   41 untested
+#   arc-chain       18             9             54     220 paths   0 violations
+#   feat/portal7    23             9             80     291 paths   0 violations
+#
+#   GROUP 1, PORTAL #6, NEVER RESTATED. arc-chain at `8e33272` exits 2 against
+#   the pins above: `make census` has been RED there since Portal #6 landed.
+#   +4 contracts (ArgusV4HookedSplitter6, ArgusV4Portal6, ArgusV4LaunchToken6,
+#   ArgusV4RewardTracker6), +1 library (ArgusV4DevBuyERC20), +13 untested:
+#   Splitter6's eleven - distribute via _net/_allocate/_deliverPrincipal,
+#   _net via _pushQuote, unlockCallback via _resolve x2, _deliverPrincipal via
+#   _approve x4, _transfer lowlevel:call - which are #5 splitter's eleven
+#   copied, and Tracker6's withdraw and withdrawFor via _payOrPark, #5
+#   tracker's two copied. 41 + 13 = 54 exactly, and no row of the 41 left.
+#
+#   GROUP 2, PORTAL #7. +5 contracts (ArgusQuoteRouteRegistry,
+#   ArgusUsdcConverter, ArgusV4HookedSplitter7, ArgusV4LaunchToken7,
+#   ArgusV4Portal7), +0 libraries, +26 untested, diffed over the full row
+#   table against arc-chain rather than inferred from the count, and NONE
+#   left:
+#     ArgusUsdcConverter, 9: convert via _pull, _sellV2, _send x2;
+#       uniswapV3SwapCallback via _send; _sellV2 via _send; unlockCallback via
+#       _resolve x2; _resolve via _send. Every one of them REVERTS on failure
+#       (the converter parks nothing; the splitter's try catches the revert),
+#       so these are the via-row limit, not a park the census cannot read.
+#     ArgusV4HookedSplitter7, 17: Splitter6's eleven above, the same rows on
+#       the copied code; and six that are #7's own - convert via
+#       _allocateConverted, _allocateConverted via _fundUsdcDividend and
+#       _pushUsdc, _swapThroughConverter via _approve x2, releaseStale via
+#       _pushQuote. `_approve` reverts on failure; the three payout helpers
+#       park internally with nothing committed ahead of their send. Either
+#       way the caller does not branch on the result: the same shape as
+#       `_net (via:_pushQuote)` and `_deliverPrincipal (via:_approve)`.
+#   TOTAL VIOLATIONS stayed 0 across both groups. Registry and Token7 add no
+#   untested row; Portal7 adds none beyond what its launch path already had.
 census:
 	forge build --ast --force --skip 'test/**'
-	node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 14 --expect-libraries 8 --expect-untested 41
+	node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 23 --expect-libraries 9 --expect-untested 80
 
 # PROVE THE INSTRUMENTS, NOT THE CODE. ELEVEN cases against the census (ten
 # transient mutations plus the committed tree as a green baseline) and TWELVE
