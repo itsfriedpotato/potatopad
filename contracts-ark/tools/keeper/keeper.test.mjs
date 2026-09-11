@@ -4619,8 +4619,36 @@ describe("Portal #6: pricing a quote that is not the gas token", () => {
       assert.match(r.why, /not Arc's gas token/);
       assert.match(r.why, /will NOT auto-collect/);
       assert.match(r.why, /crank it by hand/);
+      assert.equal(r.priceRefused, true, "the row says it was withheld for want of a price");
       if (quotePrice) assert.match(r.why, /no price between them could be established: .*stale/);
     }
+  });
+
+  it("tags only a row withheld for want of a price REFUSED, not a priced hold or an empty claim", async () => {
+    const {printReport} = await import("./keeper.mjs");
+    const {rpc, ctx: c} = await pricedCtx();
+    const priced = await planCollect(rpc, BABYARGUS, c);
+    const refused = await planCollect(rpc, BABYARGUS, {...ctx});
+    const emptyClaim = {action: "creator-claim", ok: true, act: false, symbol: "BABYARGUS", splitter: BABY_SPLITTER, quoteAsset: ARGUS, quoteDecimals: 18, quoteSymbol: "ARGUS", quoteIsGasToken: false, why: "nothing is parked for the creator (the splitter answered NothingToClaim())"};
+    const lines = [];
+    const log = console.log;
+    console.log = (s = "") => lines.push(String(s));
+    try {
+      printReport({
+        chainId: 5042, head: String(PIN), headTime: "t", readAt: String(PIN), pinned: true, chainHead: String(PIN), blocksBehindHead: "0",
+        endpoint: "x", gasPriceGwei: "40.00", blockGasLimit: "30000000", armed: false, seed: {deployers: [], pads: []},
+        pads: [], discoveredPads: {}, launches: [], actions: [priced, refused, emptyClaim], problems: [], wouldSend: 1,
+        rpcCalls: 0, rpcRateLimited: 0, rpcTransportFailures: 0,
+      });
+    } finally {
+      console.log = log;
+    }
+    const tags = lines.filter((l) => /^ {4}\S/.test(l)).map((l) => l.trim().split(/\s+/)[0]);
+    assert.deepEqual(tags, ["CRANK", "REFUSED", "hold"]);
+    // The priced row prints its price and both legs, the trigger marked.
+    assert.ok(lines.some((l) => /price {2}1 ARGUS = 0\.\d{8} USDC, the lowest of 3 reads/.test(l)));
+    assert.ok(lines.some((l) => /value {2}quote leg [\d.]+ USDC {2}<- the trigger/.test(l)));
+    assert.ok(lines.some((l) => /value {2}token leg [\d.]+ ARGUS = [\d.]+ USDC \(two hops/.test(l)));
   });
 
   /** The same chain with BABYARGUS's locker answering another harvest. */

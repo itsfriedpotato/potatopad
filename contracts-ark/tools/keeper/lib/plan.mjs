@@ -665,6 +665,9 @@ export async function planCollect(rpc, launch, ctx) {
         ...row,
         ok: true,
         act: false,
+        // What the report tags REFUSED: withheld for want of a price, which is
+        // not the same row as one that simply found nothing to do.
+        priceRefused: true,
         cost,
         why:
           `this launch trades against ${q.symbol} (${q.asset}), not Arc's gas token, so "is this harvest ` +
@@ -1397,6 +1400,9 @@ export async function planCreatorClaim(rpc, launch, ctx) {
         ...row,
         ok: true,
         act: false,
+        // What the report tags REFUSED: withheld for want of a price, which is
+        // not the same row as one that simply found nothing to do.
+        priceRefused: true,
         cost,
         why:
           `this launch trades against ${q.symbol} (${q.asset}), not Arc's gas token, so "is this claim worth its ` +

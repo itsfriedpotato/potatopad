@@ -718,12 +718,12 @@ function printReport(o) {
   line("  actions:");
   for (const a of o.actions) {
     // A collect withheld because its quote has no price against gas is not an
-    // ordinary hold, and it is tagged so it cannot be read as one. A row whose
-    // quote WAS priced is decided like a USDC row and reads like one.
-    const refused =
-      (a.action === "collect" || a.action === "creator-claim") &&
-      a.quoteIsGasToken === false &&
-      !(a.quotePrice && a.quotePrice.ok);
+    // ordinary hold, and it is tagged so it cannot be read as one. The plan
+    // says so on the row (`priceRefused`): a row whose quote WAS priced is
+    // decided like a USDC row, and a claim with nothing parked never reached the
+    // price question at all, so neither is tagged. Before this field a
+    // NothingToClaim row on a non-USDC launch printed as REFUSED.
+    const refused = (a.action === "collect" || a.action === "creator-claim") && a.priceRefused === true;
     const tag = !a.ok ? "UNREADABLE" : a.act ? "CRANK     " : refused ? "REFUSED   " : "hold      ";
     // The unit every QUOTE figure on this row is printed in: `0x3600` at six on
     // every Portal before #6, which prints exactly what it always printed. Gas
