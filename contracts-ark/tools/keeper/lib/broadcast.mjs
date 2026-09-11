@@ -88,6 +88,20 @@ function pricedAt(action, q) {
  * @returns {{send: boolean, why: string, problem?: string}}
  */
 export function recheckVerdict(action, recheck) {
+  // ONE HARVEST, ONE PRICE, AT THE SENDER TOO. On a non-gas launch the planner
+  // plans a downstream crank only with an accepted price on its row, as it does
+  // a collect or a claim (their own branches below say the same). A row that
+  // arrives here without one is refused, whatever its re-simulation says.
+  if (action.action === "syncDeposit" || action.action === "splitter-distribute" || action.action === "distribute") {
+    const dq = quoteOf(action);
+    if (dq.ok && !dq.isGasToken && pricedAt(action, dq) === null) {
+      return {
+        send: false,
+        why: `this ${action.action} is on a launch quoted in ${dq.symbol}, not the gas token, and carries no accepted price`,
+        problem: `a ${action.action} in ${dq.symbol} reached the sender without a price, which the planner never plans; not sent`,
+      };
+    }
+  }
   if (action.action === "syncDeposit") {
     if (!recheck.ok) {
       if (recheck.data && recheck.data.startsWith(NOTHING_DEPOSITED)) {

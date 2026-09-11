@@ -491,7 +491,7 @@ async function main() {
       }
 
       try {
-        const s = await planSync(rpc, L, ctx);
+        const s = await planSync(rpc, L, {...ctx, ...pricing});
         if (!s.ok) problems.push(`${L.symbol ?? L.token} syncDeposit: ${s.why}`);
         out.actions.push(s);
       } catch (e) {
@@ -507,7 +507,7 @@ async function main() {
       // `act: false` row on the two lines that have no splitter, so this is one
       // call for every launch rather than a branch here on the kind.
       try {
-        const sp = await planSplitterDistribute(rpc, L, ctx);
+        const sp = await planSplitterDistribute(rpc, L, {...ctx, ...pricing});
         if (!sp.ok) problems.push(`${L.symbol ?? L.token} splitter distribute: ${sp.why}`);
         // Only a line that HAS the stage gets a row, plus any row that is a
         // problem. A hold reading "this line has no splitter" on every v3 launch
@@ -533,7 +533,7 @@ async function main() {
 
       if (opts.holders) {
        try {
-        const d = await planDistribute(rpc, L, ctx, (tracker, launch) =>
+        const d = await planDistribute(rpc, L, {...ctx, ...pricing}, (tracker, launch) =>
           holderReader(rpc, tracker, launch, head, state)
         );
         if (!d.ok) problems.push(`${L.symbol ?? L.token} distribute: ${d.why}`);
@@ -717,13 +717,14 @@ function printReport(o) {
   line();
   line("  actions:");
   for (const a of o.actions) {
-    // A collect withheld because its quote has no price against gas is not an
+    // A step withheld because its quote has no accepted price is not an
     // ordinary hold, and it is tagged so it cannot be read as one. The plan
-    // says so on the row (`priceRefused`): a row whose quote WAS priced is
-    // decided like a USDC row, and a claim with nothing parked never reached the
-    // price question at all, so neither is tagged. Before this field a
-    // NothingToClaim row on a non-USDC launch printed as REFUSED.
-    const refused = (a.action === "collect" || a.action === "creator-claim") && a.priceRefused === true;
+    // says so on the row (`priceRefused`), on every step of a non-gas launch:
+    // collect, splitter, syncDeposit, holder payouts and creator claim. A row
+    // whose quote WAS priced is decided like a USDC row, and a row with nothing
+    // to do never reached the price question, so neither is tagged. Before this
+    // field a NothingToClaim row on a non-USDC launch printed as REFUSED.
+    const refused = a.priceRefused === true;
     const tag = !a.ok ? "UNREADABLE" : a.act ? "CRANK     " : refused ? "REFUSED   " : "hold      ";
     // The unit every QUOTE figure on this row is printed in: `0x3600` at six on
     // every Portal before #6, which prints exactly what it always printed. Gas
@@ -751,7 +752,7 @@ function printReport(o) {
       line(
         `               splits ${usdc(a.quoteNative18, qdp)} ${qsym}` +
           ` + ${a.tokenAmount18} token units across treasury / creator / burn / dividend / liquidity` +
-          ` (the token leg is unpriced here)`
+          (a.tokenValueUsdc18 !== undefined ? "" : ` (the token leg is unpriced here)`)
       );
       if (a.pendingPrincipalQuote6 || a.pendingPrincipalToken18) {
         line(
@@ -778,7 +779,7 @@ function printReport(o) {
     }
     // THE PRICE AND THE TWO-HOP VALUE, on any row that carries them. The quote
     // leg is what decides; the token leg is shown and is not in the trigger.
-    if (a.quotePrice && (a.action === "collect" || a.action === "creator-claim")) {
+    if (a.quotePrice) {
       const p = a.quotePrice;
       line(p.ok ? `               price  ${p.why}` : `               price  REFUSED (${p.stage ?? "?"}): ${p.why}`);
       if (a.quoteValueUsdc18 !== undefined) {
@@ -792,6 +793,17 @@ function printReport(o) {
         line(`               value  total ${usdc(a.totalValueUsdc18)} USDC`);
       } else if (a.tokenUnpriced) {
         line(`               value  token leg unpriced: ${a.tokenUnpriced}`);
+      }
+      // A holder payout on a priced non-gas launch: what the batch pays, in the
+      // quote and in USDC, and what its first batch costs.
+      if (p.ok && a.action === "distribute" && Array.isArray(a.pay)) {
+        const inQ = a.pay.reduce((s, h) => s + BigInt(h.owedQuote18 ?? 0n), 0n);
+        const inU = a.pay.reduce((s, h) => s + BigInt(h.owedNative18 ?? 0n), 0n);
+        line(
+          `               value  pays ${a.pay.length} holder(s) ${usdc(inQ, qdp)} ${qsym} = ${usdc(inU)} USDC; ` +
+            `skips ${a.skip?.length ?? 0} under ${usdc(a.costPerHolder ?? 0n)} USDC a payout`
+        );
+        if (a.firstBatchGas) line(`               gas first batch ${a.firstBatchGas}`);
       }
     }
     if (a.gas) line(`               gas ${a.gas} = ${usdc(a.cost ?? 0n)} USDC`);

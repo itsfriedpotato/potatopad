@@ -736,13 +736,6 @@ const MUTANTS = [
   },
 
   // --- pricing a quote that is not the gas token (lib/price.mjs) ------------
-  //
-  // Each of these was run through a pattern-filtered copy of this runner when
-  // the guards were written, and each turned its named test red. This runner
-  // itself cannot execute them while the suite's baseline is red (it refuses a
-  // red baseline), which it was at 589d5c0 for a reason unrelated to pricing:
-  // the `hookedRoute` fixture asserts `claim(address)` is absent from a
-  // splitter that now declares it, and the roster cascades from that.
   {
     id: "M57-price-no-depth-floor",
     file: F.price,
@@ -898,6 +891,80 @@ const MUTANTS = [
     kills: "collects BABYARGUS when its ARGUS harvest is worth its gas in USDC, and values the BABY leg by two hops",
     control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
     note: "the planner cranks BABYARGUS and the sender never will",
+  },
+
+  // --- one harvest, one price: the steps after the collect ------------------
+  {
+    id: "M73-split-decided-at-parity",
+    file: F.plan,
+    from: "  const splitValue18 = splitPx ? row.quoteValueUsdc18 : row.quoteNative18;",
+    to: "  const splitValue18 = row.quoteNative18;",
+    kills: "splits BABYARGUS's harvest at the pool price, and not at one ARGUS to the USDC",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "the collect is decided at the pool price and the split of the same harvest at one ARGUS to the USDC, about 650x over",
+  },
+  {
+    id: "M74-split-price-gate-removed",
+    file: F.plan,
+    from: "  if (!q.isGasToken && !splitPx) {",
+    to: "  if (false) {",
+    kills: "splits BABYARGUS's harvest at the pool price, and not at one ARGUS to the USDC",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "a splitter on a quote with no accepted price is cranked anyway",
+  },
+  {
+    id: "M75-payout-at-parity",
+    file: F.plan,
+    from: "      : owedQuote.map((h) => ({...h, owedQuote18: h.owedNative18, owedNative18: valueX18(h.owedNative18, payPx.usdcPerQuoteX18)}));",
+    to: "      : owedQuote;",
+    kills: "pays BABYARGUS's holders at the pool price, and refuses without one",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "a holder owed 3 ARGUS is paid as if owed 3 USDC",
+  },
+  {
+    id: "M76-payout-price-gate-removed",
+    file: F.plan,
+    from: "    if (!payPx) {",
+    to: "    if (false) {",
+    kills: "pays BABYARGUS's holders at the pool price, and refuses without one",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "holders of a launch with no accepted price are scanned and paid anyway",
+  },
+  {
+    id: "M77-payout-asset-not-checked",
+    file: F.plan,
+    from: "    if (row.payoutAsset !== q.asset.toLowerCase()) {",
+    to: "    if (false) {",
+    kills: "pays BABYARGUS's holders at the pool price, and refuses without one",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "a tracker paying some other asset is weighed at the quote's price",
+  },
+  {
+    id: "M78-sync-price-gate-removed",
+    file: F.plan,
+    from: "    if (!syncPx) {",
+    to: "    if (false) {",
+    kills: "pays BABYARGUS's holders at the pool price, and refuses without one",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "the accounting crank runs on a launch whose every other step is refused for want of a price",
+  },
+  {
+    id: "M79-sender-sends-unpriced-downstream",
+    file: F.broadcast,
+    from: "    if (dq.ok && !dq.isGasToken && pricedAt(action, dq) === null) {",
+    to: "    if (false) {",
+    kills: "pays BABYARGUS's holders at the pool price, and refuses without one",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "a split, payout or accounting row with no price is sent because its re-simulation moved something",
+  },
+  {
+    id: "M80-refused-price-accepted",
+    file: F.plan,
+    from: "  if (!px || px.ok !== true) return null;",
+    to: "  if (!px) return null;",
+    kills: "splits BABYARGUS's harvest at the pool price, and not at one ARGUS to the USDC",
+    control: "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+    note: "a price that failed its tests, carrying a number, is used downstream",
   },
 ];
 

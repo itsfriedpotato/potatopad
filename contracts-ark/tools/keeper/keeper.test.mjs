@@ -3073,18 +3073,36 @@ describe("the hooked line", () => {
   it("reads the hooked creator off the splitter, and the parked balance in 6dp", async () => {
     const CREATOR = TRACKER;
     const parked6 = 7_000_000n; // 7 USDC, in the splitter's own units
+    /**
+     * 🔴 WHICH SPLITTER THIS IS, READ RATHER THAN ASSUMED. This fixture used to
+     * assert `claim(address)` was ABSENT, standing for the frozen generation,
+     * and said the day the shipped splitter grew it this line would fail and
+     * the fixture would have to say which generation it means. It grew it.
+     * Measured on Arc on 2026-09-11, `claim(address)` then `claim()` sent from
+     * the zero address to each hooked Portal's `splitterImpl()`:
+     *
+     *   Portal #5  0x05e9a405  claim(address) NothingToClaim, claim() empty revert
+     *   Portal #6  0x6c8f50b8  claim(address) NothingToClaim, claim() empty revert
+     *   JOAN pad   0x0Bf404B3  claim(address) empty revert,   claim() NothingToClaim
+     *   bond pad   0x8557DF2c  claim(address) empty revert,   claim() NothingToClaim
+     *
+     * The in-tree `ArgusV4HookedSplitter` is the #5 generation: its compiled ABI
+     * declares `claim(address)` and not `claim()`, and it pays the quote with a
+     * full-gas native call that ends `if (!ok) revert TransferFailed()`. So it is
+     * bound to that artifact and answers as that bytecode does: an IN_KIND
+     * tracker's `receive()` refuses native, so the claim reverts
+     * `TransferFailed()`; a QUOTE tracker's accepts it. The frozen generation
+     * gets its own double below, unbound because its source is not in this tree.
+     */
+    const TRANSFER_FAILED = {error: {code: 3, message: "execution reverted", data: sig4("TransferFailed()")}};
     const hookedRoute = (mode) =>
       chainOf([
         contractFake("route-hooked-splitter", "ArgusV4HookedSplitter", SPLITTER, {
           answers: {
             [SEL.creator]: {result: ret(aWord(CREATOR))},
             [SEL.claimableQuote6]: {result: ret(w(parked6))},
+            [SEL.claimFor]: () => (mode === 1 ? {result: ret(w(parked6), w(0))} : TRANSFER_FAILED),
           },
-          // The frozen splitter carries claim(), not claim(address). Asserting
-          // its ABSENCE here is what pins the generation this fixture stands
-          // for: the day the shipped splitter grows claim(address), this line
-          // fails and the fixture has to say which generation it means.
-          reverts: [SEL.claimFor],
         }),
         contractFake("route-hooked-tracker", "ArgusV4RewardTracker", CREATOR, {
           answers: {
@@ -3101,6 +3119,40 @@ describe("the hooked line", () => {
     assert.equal(inKind.creator, CREATOR);
     assert.equal(inKind.strands, true, "an IN_KIND tracker in the splitter's creator slot strands, as on the frozen locker");
     assert.equal(inKind.ok, false);
+    // On this generation the claim EXISTS and fails for this creator, which is
+    // a different reason from the frozen one's, and the row says which.
+    assert.equal(inKind.claimSelector, "claim(address)");
+    assert.equal(inKind.claimable, false);
+    assert.match(inKind.why, /the claim reverted for this creator \(custom error 0x90b8ec18\)/);
+
+    // THE FROZEN GENERATION, still live under JOAN and the bond pad: no
+    // claim(address) at all, so the probe reverts with no data and the keeper
+    // must read that as "predates claim(address)", not as a refusal.
+    const frozenRoute = () =>
+      chainOf([
+        unboundFake(
+          "route-frozen-splitter",
+          SPLITTER,
+          "the frozen hooked splitter (0x0Bf404B3 under JOAN, 0x8557DF2c under the bond pad) whose source is not in this tree; measured to revert claim(address) with no data",
+          (data) => {
+            const sel = data.slice(0, 10);
+            if (sel === SEL.creator) return {result: ret(aWord(CREATOR))};
+            if (sel === SEL.claimableQuote6) return {result: ret(w(parked6))};
+            if (sel === SEL.claimFor) return REVERT_NO_DATA;
+            throw fidelityFailure(`the frozen splitter double was sent ${sel}, which it does not model`);
+          }
+        ),
+        contractFake("route-hooked-tracker", "ArgusV4RewardTracker", CREATOR, {
+          answers: {
+            [SEL.trackerMode]: {result: ret(w(2))},
+            [SEL.payoutAsset]: {result: ret(aWord(TRACKER))},
+          },
+        }),
+      ]);
+    const frozen = await inspectCreatorRoute(fakeRpc(frozenRoute()), launch);
+    assert.equal(frozen.strands, true);
+    assert.equal(frozen.claimSelector, "claim()");
+    assert.match(frozen.why, /predates claim\(address\)/);
     // 🔴 THE SCALE. The splitter parks 6dp quote where the locker parks 18dp
     // native, and the refusal's sentence is formatted from an 18dp figure. Read
     // as 18dp this would print 0.000000000007 USDC instead of 7.
@@ -3796,14 +3848,24 @@ describe("Portal #6: the launch names its own quote", () => {
     assert.equal(at6.quoteIsGasToken, true);
     assert.equal(at18.quoteIsGasToken, false);
 
-    // The parked principal, printed in the quote's own units.
-    const principal = await planSplitterDistribute(splitterStage({pendingQ: RAW}), wethLaunch, ctx);
+    // The parked principal, printed in the quote's own units. On a non-gas
+    // quote the retry waits for an accepted price like every other step (one
+    // harvest, one price); with one it runs as it does on USDC.
+    const WETH_PRICE = {ok: true, usdcPerQuoteX18: 3_000n * 10n ** 18n, why: "a test price, 1 WETH = 3000 USDC"};
+    const principal = await planSplitterDistribute(splitterStage({pendingQ: RAW}), wethLaunch, {...ctx, quotePrice: WETH_PRICE});
     assert.equal(principal.act, true);
     assert.match(principal.why, /1\.0{18} WETH and 0 token units of PRINCIPAL/);
+    const unpricedPrincipal = await planSplitterDistribute(splitterStage({pendingQ: RAW}), wethLaunch, ctx);
+    assert.equal(unpricedPrincipal.act, false);
+    assert.equal(unpricedPrincipal.priceRefused, true);
+    assert.match(unpricedPrincipal.why, /1\.0{18} WETH \+ 0 token units of parked principal/);
 
     // The pre-send recheck reads the scale off the plan row; the sender cannot see the launch.
     const moved = {ok: true, ret: ret(w(RAW), w(0))};
-    const v18 = recheckVerdict({action: "splitter-distribute", quoteAsset: WETH, quoteDecimals: 18, quoteSymbol: "WETH"}, moved);
+    const v18 = recheckVerdict(
+      {action: "splitter-distribute", quoteAsset: WETH, quoteDecimals: 18, quoteSymbol: "WETH", quotePrice: WETH_PRICE},
+      moved
+    );
     assert.equal(v18.send, true);
     assert.match(v18.why, /^1000000000000000000 wei of quote/);
     const vFixed = recheckVerdict({action: "splitter-distribute"}, moved);
@@ -3866,8 +3928,10 @@ describe("Portal #6: the launch names its own quote", () => {
   /**
    * 🔴 SPEC_PORTAL6 §2.6: `collectDecision` compares the harvest to its gas AS
    * ONE CURRENCY, which is true only when the quote is Arc's gas token. For any
-   * other quote the keeper refuses to auto-collect and says so, rather than
-   * deciding on a number it made up. `distribute` is not refused.
+   * other quote WITHOUT an accepted price the keeper refuses to auto-collect and
+   * says so, rather than deciding on a number it made up - and, since the
+   * downstream steps are judged at the same price, it refuses the splitter
+   * crank too.
    */
   it("will not auto-collect a launch whose quote is not Arc's gas token, and says why", async () => {
     const GAS = 180_000n;
@@ -3920,14 +3984,19 @@ describe("Portal #6: the launch names its own quote", () => {
     assert.equal(v.send, false);
     assert.match(v.problem, /never plans/);
 
-    // `distribute` is unaffected: the splitter stage on the same WETH launch is
-    // planned and cranks, and says on the row what its value test weighed.
+    // ONE HARVEST, ONE PRICE. The splitter stage on the same WETH launch used to
+    // crank, weighing WETH one-for-one against gas and saying "NOT A PRICE" on
+    // the row. With no accepted price it is now refused with the collect's rule.
     const sp = await planSplitterDistribute(splitterStage({quoteRaw: 2n * 10n ** 18n}), launchIn(WETH, 18, "WETH"), ctx);
     assert.equal(sp.ok, true);
-    assert.equal(sp.act, true, "the splitter crank is not refused");
-    assert.match(sp.why, /NOT A PRICE: this weighed WETH against gas as though one WETH were one USDC/);
+    assert.equal(sp.act, false, "a splitter crank on a quote with no accepted price is refused like the collect");
+    assert.equal(sp.priceRefused, true);
+    assert.match(sp.why, /not Arc's gas token/);
+    assert.match(sp.why, /crank it by hand/);
+    assert.doesNotMatch(sp.why, /NOT A PRICE/, "nothing is weighed one-for-one any more");
     const spUsdc = await planSplitterDistribute(splitterStage({quoteRaw: 2n * 10n ** 18n}), launchIn(USDC6, 6, "USDC"), ctx);
-    assert.doesNotMatch(spUsdc.why, /NOT A PRICE/, "the gas token needs no caveat");
+    assert.equal(spUsdc.act, true, "the gas token needs no price and is decided as before");
+    assert.equal(spUsdc.priceRefused, undefined);
   });
 
   it("refuses every quote amount on a launch whose quote decimals cannot be read", async () => {
@@ -4740,6 +4809,168 @@ describe("Portal #6: pricing a quote that is not the gas token", () => {
     assert.equal(recheckVerdict({...paid, quotePrice: undefined}, {ok: true, ret: ret(w(credited), w(0))}).send, false);
   });
 
+  // --- one harvest, one price: the steps after the collect ------------------
+
+  const BABY_TRACKER = "0x93665200af29268352988ca7eea9e4a45be160cb"; // payoutAsset ARGUS, 18dp, mode 1 (read)
+  const SPLIT_GAS = 414_114n; // BABYARGUS's one real splitter crank, tx 0xcda74ba5
+  // What BABYARGUS's splitter would split right after its collect: the ARGUS
+  // the collect forwards, and the BABY it forwards plus the 220,403.23 BABY
+  // already sitting there (read at PIN).
+  const SPLIT_ARGUS = BABY_COLLECT[1];
+  const SPLIT_BABY = BABY_COLLECT[0] + 220_403_226_343_184_867_365_966n;
+
+  const babySplitter = (argus, baby) => {
+    const r = fakeRpc(
+      chainOf([
+        contractFake("price-baby-splitter", "ArgusV4HookedSplitter6", BABY_SPLITTER, {
+          answers: {
+            [SEL.rangeBound]: {result: ret(w(1))},
+            [SEL.pendingPrincipalQuote6]: {result: ret(w(0))},
+            [SEL.pendingPrincipalToken18]: {result: ret(w(0))},
+            [SEL.splitterDistribute]: {result: ret(w(argus), w(baby))},
+          },
+        }),
+      ])
+    );
+    r.estimateGas = async () => ({ok: true, gas: SPLIT_GAS});
+    return r;
+  };
+  const babyTracker = ({payoutAsset = ARGUS, unaccounted = 0n} = {}) => {
+    const r = fakeRpc(
+      chainOf([
+        contractFake("price-baby-tracker", "ArgusV4RewardTracker6", BABY_TRACKER, {
+          answers: {
+            [SEL.totalShares]: {result: ret(w(10n ** 27n))},
+            [SEL.heldPayout]: {result: ret(w(0))},
+            [SEL.payoutDecimals]: {result: ret(w(18))},
+            [SEL.payoutAsset]: {result: ret(aWord(payoutAsset))},
+            [SEL.distribute]: {result: ret(w(1))},
+            [SEL.syncDeposit]: unaccounted > 0n ? {result: ret(w(unaccounted))} : {error: {code: 3, message: "execution reverted", data: NOTHING_DEPOSITED}},
+          },
+        }),
+      ])
+    );
+    r.estimateGas = async () => ({ok: true, gas: 150_000n});
+    return r;
+  };
+  const BABY_TRACKED = {...BABYARGUS, tracker: BABY_TRACKER, rewardMode: 1};
+
+  it("splits BABYARGUS's harvest at the pool price, and not at one ARGUS to the USDC", async () => {
+    const {ctx: c} = await pricedCtx();
+    const px = c.quotePrice.usdcPerQuoteX18;
+    const cost = SPLIT_GAS * GAS_PRICE;
+
+    // Right after the collect: 10,357 ARGUS is about 760x the crank's gas in USDC.
+    const after = await planSplitterDistribute(babySplitter(SPLIT_ARGUS, SPLIT_BABY), BABYARGUS, c);
+    assert.equal(after.ok, true, after.why);
+    assert.equal(after.act, true, after.why);
+    assert.equal(after.quoteValueUsdc18, valueX18(SPLIT_ARGUS, px));
+    assert.equal(after.value, after.quoteValueUsdc18, "the splitter's value test ran on the USDC figure");
+    assert.equal(after.tokenValueUsdc18, valueX18(valueX18(SPLIT_BABY, c.tokenPrice.quotePerTokenX18), px), "the BABY leg by two hops");
+    assert.equal(after.quotePrice.usdcPerQuoteX18, px, "the same accepted price the collect was decided at");
+    assert.match(after.why, /in USDC\. priced: 1 ARGUS = /);
+    assert.doesNotMatch(after.why, /NOT A PRICE/);
+
+    // THE DIFFERENCE ONE-FOR-ONE MADE. A thousand ARGUS is 60,000x this gas read
+    // as a thousand USDC, and about 74x read at the pool: under the 100x bar.
+    const thousand = 1_000n * 10n ** 18n;
+    assert.ok(thousand >= 100n * cost, "at parity it clears the bar by miles");
+    const held = await planSplitterDistribute(babySplitter(thousand, 0n), BABYARGUS, c);
+    assert.equal(held.act, false, `a thousand ARGUS is not worth 100x this gas in USDC: ${held.why}`);
+    assert.match(held.why, /only \d+x its gas cost/);
+    assert.equal(held.value, valueX18(thousand, px));
+
+    // A token-only splitter is a hold with its two-hop value on it, as on USDC.
+    const tokenOnly = await planSplitterDistribute(babySplitter(0n, SPLIT_BABY), BABYARGUS, c);
+    assert.equal(tokenOnly.act, false);
+    assert.match(tokenOnly.why, /no QUOTE unaccounted, but \d+ token units are, worth [\d.]+ USDC by two hops/);
+
+    // No accepted price: refused like the collect, amounts and gas still on the
+    // row. A refused price that carries a number is still no price: the flag decides.
+    for (const quotePrice of [undefined, {ok: false, stage: "samples", why: "the reads disagree", usdcPerQuoteX18: 10n ** 18n}]) {
+      const r = await planSplitterDistribute(babySplitter(SPLIT_ARGUS, SPLIT_BABY), BABYARGUS, {...ctx, quotePrice});
+      assert.equal(r.ok, true);
+      assert.equal(r.act, false);
+      assert.equal(r.priceRefused, true);
+      assert.equal(r.gas, SPLIT_GAS);
+      assert.match(r.why, /is this split worth its gas/);
+      assert.match(r.why, /crank it by hand/);
+    }
+    // Nothing to do needs no price and is not called refused.
+    const idle = await planSplitterDistribute(babySplitter(0n, 0n), BABYARGUS, {...ctx});
+    assert.equal(idle.priceRefused, undefined);
+    assert.match(idle.why, /nothing unaccounted/);
+  });
+
+  it("pays BABYARGUS's holders at the pool price, and refuses without one", async () => {
+    const {ctx: c} = await pricedCtx();
+    const px = c.quotePrice.usdcPerQuoteX18;
+    const A = "0xa000000000000000000000000000000000000001";
+    const B = "0xb000000000000000000000000000000000000002";
+    const owedA = 218_190_000_000_000_000_000n; // 218.19 ARGUS: the smallest of the four real payouts
+    const owedB = 3n * 10n ** 18n; // 3 ARGUS
+    let scanned = 0;
+    const reader = async () => {
+      scanned++;
+      return {ok: true, scale: 18, comparableToGas: true, holders: [{address: A, owedRaw: owedA}, {address: B, owedRaw: owedB}]};
+    };
+    const payCtx = {...c, minPayoutMultiple: 2n};
+
+    const r = await planDistribute(babyTracker(), BABY_TRACKED, payCtx, reader);
+    assert.equal(r.ok, true, r.why);
+    assert.equal(r.act, true);
+    assert.equal(r.payoutAsset, ARGUS, "the tracker pays the quote the price is for");
+    assert.deepEqual(r.pay.map((h) => h.address), [A], "218 ARGUS clears 2x a payout's gas in USDC");
+    assert.deepEqual(r.skip.map((h) => h.address), [B], "3 ARGUS does not, in USDC");
+    assert.equal(r.pay[0].owedNative18, valueX18(owedA, px), "weighed in USDC");
+    assert.equal(r.pay[0].owedQuote18, owedA, "the ARGUS figure is kept beside it");
+    // At one-for-one, 3 ARGUS is 3e18 wei against a bar of 5e15: it would have been paid.
+    assert.ok(owedB > 2n * r.costPerHolder, "the parity reading would have paid B");
+    assert.match(r.why, /weighed in USDC at 1 ARGUS = /);
+
+    // No accepted price: refused before a single holder is read.
+    scanned = 0;
+    const refused = await planDistribute(babyTracker(), BABY_TRACKED, {...ctx, minPayoutMultiple: 2n}, reader);
+    assert.equal(refused.act, false);
+    assert.equal(refused.priceRefused, true);
+    assert.match(refused.why, /withdraw\(\) themselves/);
+    assert.equal(scanned, 0, "no holder scan is spent on a decision the keeper will not take");
+
+    // A tracker paying something else cannot be weighed at ARGUS's price.
+    const other = await planDistribute(babyTracker({payoutAsset: USDC}), BABY_TRACKED, payCtx, reader);
+    assert.equal(other.act, false);
+    assert.equal(other.priceRefused, true);
+    assert.match(other.why, /not the launch's quote ARGUS/);
+
+    // syncDeposit: the same gate, and with a price the USDC rule (any amount).
+    const idleSync = await planSync(babyTracker(), BABY_TRACKED, {...ctx});
+    assert.equal(idleSync.act, false);
+    assert.equal(idleSync.priceRefused, undefined, "NothingDeposited is nothing to do, not a refusal");
+    const syncNoPrice = await planSync(babyTracker({unaccounted: 5n * 10n ** 18n}), BABY_TRACKED, {...ctx});
+    assert.equal(syncNoPrice.act, false);
+    assert.equal(syncNoPrice.priceRefused, true);
+    assert.match(syncNoPrice.why, /crank it by hand/);
+    const syncPriced = await planSync(babyTracker({unaccounted: 5n * 10n ** 18n}), BABY_TRACKED, c);
+    assert.equal(syncPriced.act, true);
+    assert.equal(syncPriced.quotePrice.ok, true);
+
+    // AND THE SENDER: a downstream row on a non-gas launch without its price is
+    // refused whatever its re-simulation says; with it, it goes as on USDC.
+    const split = await planSplitterDistribute(babySplitter(SPLIT_ARGUS, SPLIT_BABY), BABYARGUS, c);
+    const rechecks = [
+      [r, {ok: true, ret: ret(w(1))}],
+      [split, {ok: true, ret: ret(w(SPLIT_ARGUS), w(SPLIT_BABY))}],
+      [syncPriced, {ok: true, ret: ret(w(5n * 10n ** 18n))}],
+    ];
+    for (const [row, resim] of rechecks) {
+      assert.equal(row.act, true, `${row.action} is planned to crank`);
+      assert.equal(recheckVerdict(row, resim).send, true, `${row.action} with its price`);
+      const bare = recheckVerdict({...row, quotePrice: undefined}, resim);
+      assert.equal(bare.send, false, `${row.action} without its price`);
+      assert.match(bare.problem, /without a price/);
+    }
+  });
+
   it("takes the pricing policy from flags, and refuses a flag that is not a whole number", async () => {
     const {parseArgs} = await import("./keeper.mjs");
     const o = parseArgs(["--quote-min-depth", "25000", "--quote-max-spread", "300", "--quote-max-age", "3600"]);
@@ -4884,6 +5115,8 @@ describe("the RPC fake roster", () => {
       // itself (its artifact is in this tree now), USDC's balanceOf, and the
       // v3 factory, each bound to the in-tree ABI that declares what it answers.
       "price-baby-locker",
+      "price-baby-splitter",
+      "price-baby-tracker",
       "price-claim-splitter",
       "price-pad6",
       "price-usdc",
@@ -4956,6 +5189,9 @@ describe("the RPC fake roster", () => {
       "price-stateview",
       "price-v3-pool",
       "route-eoa",
+      // The frozen hooked splitter under JOAN and the bond pad: live, measured
+      // to lack claim(address), and with no source in this tree to bind to.
+      "route-frozen-splitter",
       "route-half",
       "route-plain",
       "rpc-rate-limited",
