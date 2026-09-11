@@ -1,9 +1,9 @@
 {
   "name": "Argus v4 hooked line",
   "description": "ABIs and addresses for reading Argus launches on Arc. Generated from compiled artifacts by contracts-ark/tools/abi-bundle.mjs; every address is re-read from the Portal by its --verify pass.",
-  "version": 1,
-  "portalDeployBlock": 19690658,
-  "generatedAt": "2026-09-10",
+  "version": 2,
+  "portalDeployBlock": 20240260,
+  "generatedAt": "2026-09-11",
   "docs": "https://arguspad.io/docs",
   "chain": {
     "chainId": 5042,
@@ -14,7 +14,7 @@
     "nativeDecimals": 18,
     "quoteDecimals": 6,
     "notes": [
-      "USDC is the gas token AND the quote asset. The native 18dp balance and the 0x3600 ERC-20 view at 6dp are one balance, exactly 1e12 apart.",
+      "USDC is the gas token AND the default quote asset. The native 18dp balance and the 0x3600 ERC-20 view at 6dp are one balance, exactly 1e12 apart.",
       "JSON-RPC batching is refused (-32600). viem batches by default; pass {batch: false}.",
       "eth_getLogs caps at 10,000 blocks per request and 20,000 results per response, refusing the whole query either way.",
       "Arc mines ~170,000 blocks a day. Every log carries blockTimestamp, so no per-block fetch is needed.",
@@ -22,11 +22,13 @@
     ]
   },
   "addresses": {
-    "portal": "0x07a688a001f416cc433c68ff56aa26bc5131cc6e",
-    "launchConfig": "0x71555a0674529a2bf7288193047aa1e06d267157",
-    "rewardTrackerImpl": "0x9c7799e6ca7f7fa1a7e7a2a30c17549670448731",
+    "portal": "0xa5628a11c412596e1f63b75a2c0284f843c549d6",
+    "launchConfig": "0x8bf56c35faea89d81e8eee45c2ffb3994148a840",
+    "rewardTrackerImpl": "0x3f50ec8966dd9b9c9120a419b6f839f692d83470",
+    "admin": "0xf5a088fd51f93f798ad3f11e13b737ded990eeeb",
     "treasury": "0x934dea9ab179de155db10519aa89a8c418c50705",
     "quoteAsset": "0x3600000000000000000000000000000000000000",
+    "defaultQuoteAsset": "0x3600000000000000000000000000000000000000",
     "poolManager": "0x8366a39cc670b4001a1121b8f6a443a643e40951",
     "stateView": "0xf3334192d15450cdd385c8b70e03f9a6bd9e673b",
     "positionManager": "0x6049c9a0e26405c0985f9e3685c87d0ae917f82b",
@@ -34,26 +36,38 @@
   },
   "portals": [
     {
-      "address": "0x07a688a001f416cc433c68ff56aa26bc5131cc6e",
+      "address": "0xa5628a11c412596e1f63b75a2c0284f843c549d6",
       "line": "hooked-v4",
       "current": true,
+      "launchStructWords": 11,
+      "launchStructWordsAnswer": 11,
+      "deployBlock": 20240260,
+      "note": "Every new launch goes here. The eleventh word of launches(token), index 10, is the quote asset that launch trades against, chosen per launch from the quotes the admin has approved (only 0x3600 USDC so far). launch() is not payable: the dev buy is pulled as an ERC-20 after an approve. The admin, a 2-of-3 Safe, approves and revokes quotes INSTANTLY and changes hookStore, splitterImpl and lockerImpl behind a four hour timelock, all for FUTURE launches only. tokenImpl, treasury, treasuryBps and devBuyMaxBps are immutable. Its reward registry is a new LaunchConfig, addresses.launchConfig."
+    },
+    {
+      "address": "0x07a688a001f416cc433c68ff56aa26bc5131cc6e",
+      "line": "hooked-v4",
+      "current": false,
       "launchStructWords": 10,
+      "launchStructWordsAnswer": 10,
       "deployBlock": 20081606,
-      "note": "Every new launch goes here. THE FIRST PORTAL ON THIS LINE WITH A PRIVILEGED ROLE: admin() is a 2-of-3 Safe that can change hookStore, splitterImpl and lockerImpl behind a four hour timelock, for FUTURE launches only. Those three are read once inside launch(), so a token already launched holds deployed addresses a later change cannot follow. tokenImpl is immutable. An indexer needs nothing new for it, but should watch PointerQueued and PointerChanged if it caches which implementation a launch will get."
+      "note": "Superseded by Portal #6. Its tokens keep pointing at it forever. Ten words, every launch against 0x3600 USDC, and launch() is payable: the dev buy is msg.value. The same admin and timelocked pointers as #6, without the quote list. Its reward registry is 0x71555a0674529a2bf7288193047aa1e06d267157, not addresses.launchConfig. Creator payouts are credited and delivered by claim(address) as on #6, but as a NATIVE USDC send, which Arc logs from the EIP-7708 pseudo-address rather than from 0x3600."
     },
     {
       "address": "0xa36c443a797771df82533b8b4a86f0affd970862",
       "line": "hooked-v4",
       "current": false,
       "launchStructWords": 10,
+      "launchStructWordsAnswer": 10,
       "deployBlock": 19690658,
-      "note": "Superseded by Portal #5. Its tokens keep pointing at it forever."
+      "note": "Superseded by Portal #5. No privileged role. The same ten-word record as #5."
     },
     {
       "address": "0x7a17ab0106c46c0be30623f3eb7f299cc0058338",
       "line": "hooked-v4",
       "current": false,
       "launchStructWords": 9,
+      "launchStructWordsAnswer": null,
       "deployBlock": 19674154,
       "note": "LAUNCH_STRUCT_WORDS() reverts. Same struct without tickBond; confirmed 288 bytes on chain."
     },
@@ -62,14 +76,16 @@
       "line": "legacy-v3",
       "current": false,
       "launchStructWords": 10,
+      "launchStructWordsAnswer": null,
       "deployBlock": 19056397,
-      "note": "LAUNCH_STRUCT_WORDS() reverts. TEN words of DIFFERENT types in a different order: (creator, tickStart, tickBond, tokenIsToken0, bonded, pool, processor, tracker, locker, positionId). Word count alone will not tell this apart from the current line."
+      "note": "LAUNCH_STRUCT_WORDS() reverts. TEN words of DIFFERENT types in a different order, decoding.launchesLegacyV3. Word count alone will not tell this apart from a hooked ten-word Portal."
     },
     {
       "address": "0x0f1c7cb26d6cd36bd4189e41947658b39437587a",
       "line": "legacy-v3",
       "current": false,
       "launchStructWords": 10,
+      "launchStructWordsAnswer": null,
       "deployBlock": 18817867,
       "note": "The first Portal. Launched ARGUS at 0xece5ca8bf9220718e5727754026757512212cb3c, which is a TOKEN and not a Portal."
     }
@@ -79,8 +95,14 @@
       "signature": "LAUNCH_STRUCT_WORDS()",
       "selector": "0x0729d77d",
       "returns": "uint8",
-      "answers10On": "0x07a688a001f416cc433c68ff56aa26bc5131cc6e",
-      "onOlderPortals": "Reverts. On Arc a missing selector answers 0x with trace[0].error == 'Reverted' rather than a revert string, so treat 'no usable answer' as 'not the current line' and pick the decoder from the Portal address."
+      "answers11On": [
+        "0xa5628a11c412596e1f63b75a2c0284f843c549d6"
+      ],
+      "answers10On": [
+        "0x07a688a001f416cc433c68ff56aa26bc5131cc6e",
+        "0xa36c443a797771df82533b8b4a86f0affd970862"
+      ],
+      "onOlderPortals": "Reverts. Depending on the endpoint a missing selector comes back as an execution-reverted error or as 0x with trace[0].error == 'Reverted'. Treat either as 'no usable answer' and pick the decoder from the Portal address."
     },
     "launchesCurrent": [
       "address creator",
@@ -92,22 +114,102 @@
       "uint16 buyTaxBps",
       "uint16 sellTaxBps",
       "uint256 positionId",
-      "int24 tickBond"
+      "int24 tickBond",
+      "address quoteAsset"
     ],
+    "launchesByWords": {
+      "9": [
+        "address creator",
+        "int24 tickStart",
+        "bool tokenIsToken0",
+        "address locker",
+        "address hook",
+        "address splitter",
+        "uint16 buyTaxBps",
+        "uint16 sellTaxBps",
+        "uint256 positionId"
+      ],
+      "10": [
+        "address creator",
+        "int24 tickStart",
+        "bool tokenIsToken0",
+        "address locker",
+        "address hook",
+        "address splitter",
+        "uint16 buyTaxBps",
+        "uint16 sellTaxBps",
+        "uint256 positionId",
+        "int24 tickBond"
+      ],
+      "11": [
+        "address creator",
+        "int24 tickStart",
+        "bool tokenIsToken0",
+        "address locker",
+        "address hook",
+        "address splitter",
+        "uint16 buyTaxBps",
+        "uint16 sellTaxBps",
+        "uint256 positionId",
+        "int24 tickBond",
+        "address quoteAsset"
+      ]
+    },
+    "launchesLegacyV3": [
+      "address creator",
+      "int24 tickStart",
+      "int24 tickBond",
+      "bool tokenIsToken0",
+      "bool bonded",
+      "address pool",
+      "address processor",
+      "address tracker",
+      "address locker",
+      "uint256 positionId"
+    ],
+    "indexing": "0-based: creator 0, hook 4, splitter 5, tickBond 9, quoteAsset 10.",
+    "quoteWord": "On Portal #6 a launch's quote asset is index 10, the eleventh and last word of its record, not a constant. Build the pool key, the price and the decimals from it. Every launch on a ten- or nine-word Portal is against 0x3600 USDC.",
     "bondedIsNotInTheStruct": "bonded() lives on the HOOK, which is word 4. Also bondTick() and bondBound(). The hook latches the flag inside afterSwap, in the same transaction as the swap that crosses tickBond. There is no bond() and no bondable() anywhere on this line.",
-    "poolId": "keccak256(abi.encode(currency0, currency1, fee, tickSpacing, hooks)). THE HOOK IS PART OF THE KEY; omitting it yields a different, empty pool id. Every Argus v4 launch uses fee 10000 and tickSpacing 200. Prefer reading it from TokenCreated.poolId or hook.poolId() over rebuilding the key.",
+    "poolId": "keccak256(abi.encode(currency0, currency1, fee, tickSpacing, hooks)), the currencies being the token and THAT LAUNCH'S quote (index 10 on #6, 0x3600 before it) in address order. THE HOOK IS PART OF THE KEY; omitting it yields a different, empty pool id. Every Argus v4 launch uses fee 10000 and tickSpacing 200. Prefer reading it from TokenCreated.poolId or hook.poolId() over rebuilding the key.",
     "swapLogs": {
       "emitter": "Swap is emitted by the PoolManager singleton, so the pool id in topic 1 is the only thing separating your token's trades from every other v4 trade on Arc. Filtering by address alone returns the whole chain. The data is SIX words: v3's five plus a trailing uint24 fee. Amounts are int128 but sign-extended across the full word, so a v3 decoder reads them correctly after truncating to five words.",
       "signConvention": "🔴 v4 SIGNS ITS AMOUNTS FROM THE SWAPPER'S SIDE, WHICH IS THE OPPOSITE OF UNISWAP v3. On v3 a negative leg is the amount that LEFT the pool. On v4 a negative leg is what the SWAPPER PAID. So a buy of the token is `tokenAmount < 0` on v3 and `tokenAmount > 0` on v4, and a decoder shared between the two labels every trade backwards on one of them. Nothing throws and nothing looks wrong: the magnitudes are identical either way and only the side flips.",
       "signConventionEvidence": "Measured on Arc mainnet, not read off a doc. sqrtPriceX96 is emitted INSIDE the swap log, so the direction the pool moved is knowable from the logs alone with no opinion about which token is which, and liquidity changes do not move it. Correlating sign(amount0) against that direction across consecutive swaps in one pool: v4, 48 pairs over 13 pools, 48 swapper / 0 pool. v3, 217 pairs over 67 pools, 0 swapper / 217 pool. Unanimous both ways.",
-      "sideRule": "isBuy = tokenLeg > 0 on v4. Take magnitudes with abs() for size and volume: those are identical under either convention, which is why a volume figure can look perfectly correct while every side is inverted."
+      "sideRule": "isBuy = tokenLeg > 0 on v4. Take magnitudes with abs() for size and volume: those are identical under either convention, which is why a volume figure can look perfectly correct while every side is inverted.",
+      "quoteLegUnits": "The quote leg is in that launch's quote's own decimals: 6 for USDC, the only quote approved so far. Read decimals() off the quote at index 10 rather than assuming 6."
     },
     "legacyTokenCreated": {
-      "note": "The legacy line's TokenCreated is a DIFFERENT event with a different body: its fifth field is `address pool`, not `bytes32 poolId`. Decoding a legacy log against the hooked parameter list does not throw; it returns whichever strings happen to line up. Match on topic0.",
+      "note": "The legacy line's TokenCreated is a DIFFERENT event with a different body: its fifth field is `address pool`, not `bytes32 poolId`. Decoding a legacy log against the hooked parameter list does not throw; it returns whichever strings happen to line up. Match on topic0. Every hooked Portal, #6 included, emits the SAME hooked event: #6 declares the same nine inputs as #5, and this topic0 is present in both runtimes.",
       "hooked": "0x1d8917231579f8ce39407f0d616f36f357b07329b0ce5164d0754ac15145ce0a",
       "legacy": "0x875522b092d9e19a1de359e4bd218090d582fa521c9733889acf1a5ff1941255"
     },
     "allocationIsSharesOfTheStream": "creatorBps / burnBps / dividendBps / liquidityBps are proportions OF THE COLLECTED STREAM, not of a trade. A launch at creatorBps 10000 with a 1% tax sends the creator all of that 1%, which is 'Creator 100%' and not 'Creator 1%'. Multiplying the shares back out by the tax rate produces numbers that look like small independent fees."
+  },
+  "quote": {
+    "perLaunch": true,
+    "recordIndex": 10,
+    "default": "0x3600000000000000000000000000000000000000",
+    "approved": [
+      "0x3600000000000000000000000000000000000000"
+    ],
+    "approvedNote": "What quoteApproved(address) answered true for when this was generated. Rebuild the live set from QuoteApproved and QuoteRevoked logs on the Portal from its deploy block: the constructor emitted QuoteApproved for the default, so the logs alone are complete.",
+    "check": "quoteApproved(address) returns (bool)",
+    "admission": "A launch naming a quote that is not approved reverts QuoteNotApproved, whoever calls.",
+    "approve": "approveQuote(address), admin only. INSTANT: no queue and no timelock. Emits QuoteApproved(quote).",
+    "revoke": "revokeQuote(address), admin only, instant. Emits QuoteRevoked(quote). Refuses the default quote with DefaultQuoteNotRevocable. Reaches FUTURE launches only: a launched token keeps its quote and its pool forever.",
+    "units": "startFdvUsdc6, bondFdvUsdc6 and devBuyQuote are raw units of the launch's own quote. The Portal never rescales them, so under an 18-decimal quote they are 18-decimal amounts despite the Usdc6 names."
+  },
+  "launching": {
+    "signature": "launch((string,string,uint256,uint256,uint256,uint16,uint16,uint16,uint16,uint16,uint16,uint256,address),(string,string,string,string,string),bytes32,bytes32)",
+    "payable": false,
+    "devBuy": "devBuyQuote, in the launch's quote's own units, is pulled from msg.sender with safeTransferFrom inside launch(). Approve the PORTAL for at least devBuyQuote on the quote token first. The pull must deliver exactly devBuyQuote or the launch reverts FeeOnTransferQuote. Whatever the swap does not spend below the 4x price ceiling is refunded in the same transaction. Zero means no dev buy and needs no approval.",
+    "oneConfirmation": "The Argus site sends the approve and the launch as one EIP-5792 wallet_sendCalls batch where the wallet supports it, and as two transactions where it does not. The launch itself is one transaction either way, so no block has the pool without the dev buy."
+  },
+  "payouts": {
+    "creator": "CREDITED, NOT PUSHED. distribute() credits the creator's share to claimableQuote6(creator) on the launch's splitter (index 5 of the record) and emits Accrued(creator, quote, amount). It is delivered by claim(address account): permissionless, anyone may call it, and it always pays account, never the caller. The Argus keeper delivers it; the creator can also claim from the token page.",
+    "treasury": "Pushed inside distribute() as Paid(treasury, quote, amount). A failed push parks as PayFailed and is withdrawn with claim(treasury).",
+    "claimable": "claimableQuote6(account) and claimableToken18(account) are what claim(account) would pay now, in the quote's own decimals and the token's 18.",
+    "asset": "On Portal #6 claim() pays with an ERC-20 transfer of the launch's quote, so it shows as a Transfer log on that token. On Portal #5 it is a native USDC send, which Arc logs from the EIP-7708 pseudo-address 0xffff...fffe."
   },
   "constants": {
     "MAX_TAX_BPS": 1000,
@@ -130,10 +232,14 @@
     "tickSpacing": 200,
     "totalSupply": "1000000000000000000000000000",
     "tokenDecimals": 18,
+    "LAUNCH_STRUCT_WORDS": 11,
     "devBuyMaxBps": 10000,
     "devBuyMaxBpsNote": "10000 disables the supply cap. What bounds the opening buy is DEV_BUY_MAX_TICK_MOVE.",
     "DEV_BUY_MAX_TICK_MOVE": 13863,
     "devBuyPriceCeiling": "4.00x of the opening price; oversized sends are PARTIALLY FILLED AND REFUNDED, not reverted",
+    "timelockDelaySeconds": 14400,
+    "timelockDelayNote": "Pointer changes only. A one-way ratchet: it can be raised to maxTimelockDelaySeconds, never lowered. Quote approval does not wait on it.",
+    "maxTimelockDelaySeconds": 2592000,
     "snipeWindowSeconds": 3,
     "snipeTaxBpsByElapsedSecond": [
       9900,
@@ -149,8 +255,8 @@
     "hookFlags": "0x2044"
   },
   "contracts": {
-    "ArgusV4HookedPortal": {
-      "address": "0x07a688a001f416cc433c68ff56aa26bc5131cc6e",
+    "ArgusV4Portal6": {
+      "address": "0xa5628a11c412596e1f63b75a2c0284f843c549d6",
       "role": "singleton",
       "abi": [
         {
@@ -187,7 +293,7 @@
               "internalType": "address"
             },
             {
-              "name": "quoteAsset_",
+              "name": "defaultQuoteAsset_",
               "type": "address",
               "internalType": "address"
             },
@@ -378,12 +484,25 @@
         },
         {
           "type": "function",
+          "name": "approveQuote",
+          "inputs": [
+            {
+              "name": "quote",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
           "name": "cancelPointer",
           "inputs": [
             {
               "name": "kind",
               "type": "uint8",
-              "internalType": "enum ArgusV4HookedPortal.Pointer"
+              "internalType": "enum ArgusV4Portal6.Pointer"
             },
             {
               "name": "value",
@@ -393,6 +512,26 @@
           ],
           "outputs": [],
           "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "cancelTimelockDelay",
+          "inputs": [],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "defaultQuoteAsset",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "stateMutability": "view"
         },
         {
           "type": "function",
@@ -414,12 +553,25 @@
             {
               "name": "kind",
               "type": "uint8",
-              "internalType": "enum ArgusV4HookedPortal.Pointer"
+              "internalType": "enum ArgusV4Portal6.Pointer"
             },
             {
               "name": "value",
               "type": "address",
               "internalType": "address"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "executeTimelockDelay",
+          "inputs": [
+            {
+              "name": "expected",
+              "type": "uint32",
+              "internalType": "uint32"
             }
           ],
           "outputs": [],
@@ -491,6 +643,11 @@
               "name": "sellTaxBps",
               "type": "uint16",
               "internalType": "uint16"
+            },
+            {
+              "name": "quote",
+              "type": "address",
+              "internalType": "address"
             }
           ],
           "outputs": [
@@ -565,6 +722,16 @@
                   "name": "liquidityBps",
                   "type": "uint16",
                   "internalType": "uint16"
+                },
+                {
+                  "name": "devBuyQuote",
+                  "type": "uint256",
+                  "internalType": "uint256"
+                },
+                {
+                  "name": "quoteAsset",
+                  "type": "address",
+                  "internalType": "address"
                 }
               ]
             },
@@ -618,7 +785,7 @@
               "internalType": "address"
             }
           ],
-          "stateMutability": "payable"
+          "stateMutability": "nonpayable"
         },
         {
           "type": "function",
@@ -680,6 +847,11 @@
               "name": "tickBond",
               "type": "int24",
               "internalType": "int24"
+            },
+            {
+              "name": "quoteAsset",
+              "type": "address",
+              "internalType": "address"
             }
           ],
           "stateMutability": "view"
@@ -693,6 +865,24 @@
               "name": "",
               "type": "address",
               "internalType": "address"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "pendingTimelockDelay",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "delay",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "eta",
+              "type": "uint64",
+              "internalType": "uint64"
             }
           ],
           "stateMutability": "view"
@@ -723,7 +913,7 @@
             {
               "name": "kind",
               "type": "uint8",
-              "internalType": "enum ArgusV4HookedPortal.Pointer"
+              "internalType": "enum ArgusV4Portal6.Pointer"
             },
             {
               "name": "value",
@@ -753,6 +943,11 @@
               "name": "hook",
               "type": "address",
               "internalType": "address"
+            },
+            {
+              "name": "quote",
+              "type": "address",
+              "internalType": "address"
             }
           ],
           "outputs": [
@@ -762,7 +957,7 @@
               "internalType": "bytes32"
             }
           ],
-          "stateMutability": "view"
+          "stateMutability": "pure"
         },
         {
           "type": "function",
@@ -818,6 +1013,11 @@
               "name": "sellTaxBps",
               "type": "uint16",
               "internalType": "uint16"
+            },
+            {
+              "name": "quote",
+              "type": "address",
+              "internalType": "address"
             }
           ],
           "outputs": [
@@ -881,6 +1081,11 @@
               "name": "hook",
               "type": "address",
               "internalType": "address"
+            },
+            {
+              "name": "quote",
+              "type": "address",
+              "internalType": "address"
             }
           ],
           "outputs": [
@@ -923,7 +1128,7 @@
             {
               "name": "kind",
               "type": "uint8",
-              "internalType": "enum ArgusV4HookedPortal.Pointer"
+              "internalType": "enum ArgusV4Portal6.Pointer"
             },
             {
               "name": "value",
@@ -942,25 +1147,50 @@
         },
         {
           "type": "function",
-          "name": "quoteAsset",
-          "inputs": [],
+          "name": "queueTimelockDelay",
+          "inputs": [
+            {
+              "name": "newDelay",
+              "type": "uint32",
+              "internalType": "uint32"
+            }
+          ],
           "outputs": [
             {
-              "name": "",
+              "name": "eta",
+              "type": "uint64",
+              "internalType": "uint64"
+            }
+          ],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "quoteApproved",
+          "inputs": [
+            {
+              "name": "quote",
               "type": "address",
               "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "approved",
+              "type": "bool",
+              "internalType": "bool"
             }
           ],
           "stateMutability": "view"
         },
         {
           "type": "function",
-          "name": "raiseTimelockDelay",
+          "name": "revokeQuote",
           "inputs": [
             {
-              "name": "newDelay",
-              "type": "uint32",
-              "internalType": "uint32"
+              "name": "quote",
+              "type": "address",
+              "internalType": "address"
             }
           ],
           "outputs": [],
@@ -1166,7 +1396,7 @@
               "internalType": "address"
             },
             {
-              "name": "quoteIn6",
+              "name": "quoteIn",
               "type": "uint256",
               "indexed": false,
               "internalType": "uint256"
@@ -1311,7 +1541,7 @@
               "name": "kind",
               "type": "uint8",
               "indexed": true,
-              "internalType": "enum ArgusV4HookedPortal.Pointer"
+              "internalType": "enum ArgusV4Portal6.Pointer"
             },
             {
               "name": "value",
@@ -1330,7 +1560,7 @@
               "name": "kind",
               "type": "uint8",
               "indexed": true,
-              "internalType": "enum ArgusV4HookedPortal.Pointer"
+              "internalType": "enum ArgusV4Portal6.Pointer"
             },
             {
               "name": "previous",
@@ -1355,13 +1585,77 @@
               "name": "kind",
               "type": "uint8",
               "indexed": true,
-              "internalType": "enum ArgusV4HookedPortal.Pointer"
+              "internalType": "enum ArgusV4Portal6.Pointer"
             },
             {
               "name": "value",
               "type": "address",
               "indexed": true,
               "internalType": "address"
+            },
+            {
+              "name": "eta",
+              "type": "uint64",
+              "indexed": false,
+              "internalType": "uint64"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "QuoteApproved",
+          "inputs": [
+            {
+              "name": "quote",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "QuoteRevoked",
+          "inputs": [
+            {
+              "name": "quote",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "TimelockDelayCancelled",
+          "inputs": [
+            {
+              "name": "pending",
+              "type": "uint32",
+              "indexed": false,
+              "internalType": "uint32"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "TimelockDelayQueued",
+          "inputs": [
+            {
+              "name": "previous",
+              "type": "uint32",
+              "indexed": false,
+              "internalType": "uint32"
+            },
+            {
+              "name": "pending",
+              "type": "uint32",
+              "indexed": false,
+              "internalType": "uint32"
             },
             {
               "name": "eta",
@@ -1454,6 +1748,11 @@
         },
         {
           "type": "error",
+          "name": "DefaultQuoteNotRevocable",
+          "inputs": []
+        },
+        {
+          "type": "error",
           "name": "DelayAboveCeiling",
           "inputs": []
         },
@@ -1486,6 +1785,17 @@
           "type": "error",
           "name": "HookDeployFailed",
           "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "HookHasNoCode",
+          "inputs": [
+            {
+              "name": "hook",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
         },
         {
           "type": "error",
@@ -1606,17 +1916,27 @@
         },
         {
           "type": "error",
+          "name": "QuoteAlreadyApproved",
+          "inputs": []
+        },
+        {
+          "type": "error",
           "name": "QuoteConsumed",
           "inputs": []
         },
         {
           "type": "error",
-          "name": "ReentrancyGuardReentrantCall",
+          "name": "QuoteNotApproved",
           "inputs": []
         },
         {
           "type": "error",
-          "name": "RefundFailed",
+          "name": "QuoteShape",
+          "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "ReentrancyGuardReentrantCall",
           "inputs": []
         },
         {
@@ -1696,12 +2016,16 @@
         "PointerCancelled(uint8,address)": "0xa80731a27b9c9dc9f95182235d1f6d435cd0fb424f5c3c6500bfef839b37c4fb",
         "PointerChanged(uint8,address,address)": "0xa20344f1346efdd24aca123de7aae715f6a452d016c14df5ec453ee11b75a113",
         "PointerQueued(uint8,address,uint64)": "0x20fb9cc48cb993f0938b25adb4ac3666933fd404ef34163a44e29084a4ae8c75",
+        "QuoteApproved(address)": "0x6dd4dd8088d5271c1e2e8be03d39b4b7746167e47efce8d96986deb0b8c2f512",
+        "QuoteRevoked(address)": "0xfab80ef11fbca93b8ad18c0f35cd7884971dca30fba93e219b384c5a3377ed93",
+        "TimelockDelayCancelled(uint32)": "0x847202fda7532041f45a526d086346e137dc6107509c5f6a61d6ff27866b80e2",
+        "TimelockDelayQueued(uint32,uint32,uint64)": "0x3c6a3b53a8be4813603e027b04f67faf0e12c6c98f43bb2dde06057cf57118d5",
         "TimelockDelayRaised(uint32,uint32)": "0x61d8d51f3ca7367041e0fd69e18b82c422927bb3853fd8bb068f872fb6a621d6",
         "TokenCreated(address,address,string,string,bytes32,string,string,string,string)": "0x1d8917231579f8ce39407f0d616f36f357b07329b0ce5164d0754ac15145ce0a"
       }
     },
     "ArgusV4LaunchConfig": {
-      "address": "0x71555a0674529a2bf7288193047aa1e06d267157",
+      "address": "0x8bf56c35faea89d81e8eee45c2ffb3994148a840",
       "role": "singleton",
       "abi": [
         {
@@ -1807,8 +2131,8 @@
         "ConfigSet(address,uint8,uint96)": "0x72d99fadf8319c09a563b1f53253fad2532987214a73c2db340d4b944a45ffe3"
       }
     },
-    "ArgusV4LaunchToken": {
-      "address": "0xf55478e0f8ba603c79f5aa36e74ed4829f0c18c1",
+    "ArgusV4LaunchToken6": {
+      "address": "0x84d4704d8a62a47c3f0a19ab4642bf77ad0e9c1f",
       "role": "implementation",
       "note": "EIP-1167 clone target. Each launch has its own clone; this ABI describes every one.",
       "abi": [
@@ -1816,17 +2140,12 @@
           "type": "constructor",
           "inputs": [
             {
-              "name": "trackerImpl_",
-              "type": "address",
-              "internalType": "address"
-            },
-            {
               "name": "poolManager_",
               "type": "address",
               "internalType": "address"
             },
             {
-              "name": "quoteAsset_",
+              "name": "defaultQuoteAsset_",
               "type": "address",
               "internalType": "address"
             },
@@ -1920,6 +2239,19 @@
         },
         {
           "type": "function",
+          "name": "defaultQuoteAsset",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
           "name": "initialize",
           "inputs": [
             {
@@ -1961,6 +2293,11 @@
               "name": "extraExempt",
               "type": "address[]",
               "internalType": "address[]"
+            },
+            {
+              "name": "quoteAsset_",
+              "type": "address",
+              "internalType": "address"
             }
           ],
           "outputs": [],
@@ -2924,8 +3261,8 @@
         "PrincipalAdded(uint128,uint128,uint256,uint256)": "0xdbc1a21e0b07eee7c76ba8b65bddb46b0a0f30256917b75485be64cebf7e3974"
       }
     },
-    "ArgusV4HookedSplitter": {
-      "address": "0x05e9a405657d5ec4eae423170cdf7f07ad7844df",
+    "ArgusV4HookedSplitter6": {
+      "address": "0x6c8f50b8895d5a22c97e611b8f9678a09d045b16",
       "role": "implementation",
       "note": "EIP-1167 clone target. Each launch has its own clone; this ABI describes every one.",
       "abi": [
@@ -2933,10 +3270,6 @@
           "type": "constructor",
           "inputs": [],
           "stateMutability": "nonpayable"
-        },
-        {
-          "type": "receive",
-          "stateMutability": "payable"
         },
         {
           "type": "function",
@@ -4096,8 +4429,8 @@
         "UnclaimedLegCarried(bool,uint256)": "0x5af2bf46d6d2c1d8efd6f5d1bac11a1d28c9b2304d859ed837aea77065b61e33"
       }
     },
-    "ArgusV4RewardTracker": {
-      "address": "0x9c7799e6ca7f7fa1a7e7a2a30c17549670448731",
+    "ArgusV4RewardTracker6": {
+      "address": "0x3f50ec8966dd9b9c9120a419b6f839f692d83470",
       "role": "implementation",
       "note": "EIP-1167 clone target. Each launch has its own clone; this ABI describes every one.",
       "abi": [

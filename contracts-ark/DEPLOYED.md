@@ -194,7 +194,27 @@ payoutDecimals()                         <- must be 6
 means deploying a new set of five and abandoning every token launched from the
 old Portal.
 
-## THE FOUR HOOKED PORTALS — the map, before the four sections that describe them
+## THE HOOKED PORTALS, the map, before the sections that describe them
+
+🔴 **2026-09-11: SIX HOOKED PORTALS, NOT FOUR.** This heading read "THE FOUR
+HOOKED PORTALS" and the paragraph under the table below ends "Portal #5, when it
+happens, makes three." Portal #5 happened at block 20,081,606 and Portal #6 at
+block 20,240,260, so the map is extended here rather than rewritten: the
+2026-09-09 table below is left exactly as it was read. Read from chain 5042
+through `rpc.arc-scan.org` at head block **20,243,744** (2026-09-11T03:16:43Z):
+
+| # | Portal | runtime | EIP-170 margin | `tokenCount()` | `MAX_TAX_BPS()` | `LAUNCH_STRUCT_WORDS()` | state |
+|---|---|---|---|---|---|---|---|
+| 3 | `0x7A17Ab0106C46C0be30623F3EB7F299CC0058338` | 24,202 | 374 | 1 | 1000 | reverts | live |
+| 4 | `0xa36c443A797771Df82533B8B4A86F0AFfd970862` | 24,324 | 252 | **22** | 1000 | 10 | live |
+| 5 | `0x07a688a001f416cC433c68Ff56Aa26bC5131Cc6E` | 20,652 | 3,924 | 1 | 1000 | 10 | live, superseded by #6 |
+| 6 | `0xA5628A11c412596E1f63b75a2C0284F843C549d6` | 22,023 | 2,553 | 0 | 1000 | **11** | **LIVE, every new launch goes here** |
+
+Portals 1 and 2 are as the 2026-09-09 table says: abandoned, no tokens. The two
+new rows' runtime extcodehashes are keccak of `eth_getCode`, because
+`rpc.arc-scan.org` refuses `eth_getProof` and `cast codehash` needs it:
+`0xe36a4c22…` (#5) and `0xe0c3db1c…` (#6). #6 has its own section, **PORTAL
+#6** below. #5 has none in this file; see the note at the top of #6's.
 
 🔴 **THERE ARE FOUR HOOKED PORTALS ON ARC MAINNET, NOT THREE, AND TWO OF THEM
 ARE LIVE.** The sections below were written one deploy at a time and each one
@@ -236,7 +256,9 @@ apart; only the hash or the ceiling can.
 
 Neither live Portal can be retired: there is no owner, no pause and no upgrade
 path on any of them, and a token's pool names its hook forever. **Both stay
-live. Portal #5, when it happens, makes three.**
+live. ~~Portal #5, when it happens, makes three.~~** Portal #5 made three and
+Portal #6 makes four; see the 2026-09-11 table at the top of this section. #5
+and #6 do have an admin, and neither admin can reach a launched token.
 
 ## A LINE IS EIGHT CONTRACTS, AND THE DEPLOY SCRIPT PRINTS SIX
 
@@ -846,6 +868,192 @@ degraded path is a delay and the cost of the alternative is the pool.
 > that begins and ends inside one block would be missed by every observer."* The
 > extraction is silent on that. It restores the option; it does not restore the
 > case. Do not read a size measurement as a design decision.
+
+## PORTAL #6, THE PER-LAUNCH QUOTE LINE: DEPLOYED 2026-09-11 (UTC), block 20,240,260, LIVE, and every new launch goes here
+
+Deployed at block **20,240,260** (2026-09-11T02:47:16Z, the evening of
+2026-09-10 in New York), tx
+`0xf9eb3ed3928b10d13e413d2471c5dc79bff1d8d6fd8603d57cbe89bf19294dd3`, from
+`0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4`, in **five** transactions at 40
+gwei costing **0.587 USDC**. Re-added from the five receipts rather than copied:
+`gasUsed * effectiveGasPrice` sums to 0.586960360 USDC. Five, not seven:
+`ArgusV4HookedLocker` and `ArgusV4Curve` were already on chain and were reused,
+not redeployed.
+
+**Bisected, not read off the broadcast:** no code at `0xA5628A11…` in block
+20,240,259, 22,023 bytes in block 20,240,260. That block is the floor for a log
+walk over this Portal, and `tools/abi-bundle.mjs --verify` bisects it again,
+with the other five Portals' blocks, every time the bundle is generated.
+
+⚠️ **Portal #5 has no section in this file, so this one is not modelled on
+it.** `0x07a688a0…`, block 20,081,606, tx `0xf4276c97…`, is recorded only in
+`ark-web/lib/arc.ts` and `ARGUS_INTEGRATION.md`. This section follows THE BOND
+MILESTONE LINE's shape, plus the freeze record that line did not have.
+
+### The addresses
+
+```
+contract                           address                                      block        tx
+ArgusV4DevBuyERC20    (library)    0x9f47a3546208315F03720fd3c86e1339Aff139DF   20,240,245   0x7256e1c7f3ebe8f9b266239b890c5e03acf1a23bd91fe212ad3fb258ac308fa1
+ArgusV4LaunchConfig   (NEW)        0x8Bf56C35faEA89D81E8eEe45c2FfB3994148A840   20,240,247   0x884855624d18a4006c5b456e4865780ed0a644adc0f0bf46a9a92ddb65dee15e
+ArgusV4LaunchToken6   (tokenImpl)  0x84d4704d8A62a47c3F0A19Ab4642Bf77ad0e9C1f   20,240,253   0x0b1cc531ec19f92fe054fc4d9a2fed2bbdfae08502a990995bf52b8f7d84d9cc
+ArgusV4RewardTracker6              0x3F50eC8966dd9B9C9120A419B6F839f692D83470   20,240,253   created by the token's constructor, same tx
+ArgusV4HookedSplitter6 (impl)      0x6c8f50b8895d5a22c97E611B8F9678a09d045B16   20,240,258   0xfd6dd980381c54a67e015d1f5af0cc876406271939c669ecd385c2fec879ddd5
+ArgusV4Portal6                     0xA5628A11c412596E1f63b75a2C0284F843C549d6   20,240,260   0xf9eb3ed3928b10d13e413d2471c5dc79bff1d8d6fd8603d57cbe89bf19294dd3
+hook code store                    0x562F486C2cdf79c445d84040E25C21d7cD919940   20,240,260   the Portal's constructor, its only CREATE (nonce 1)
+ArgusV4HookedLocker   (REUSED)     0xb2eD8112Db1bc11F7e7AB7969C2a9d1f819Cfc6A   Portal #5's implementation, not redeployed
+ArgusV4Curve          (REUSED)     0x307a733ad8816827aBD271ca5aa67C71E64d5C18   on chain since Portal #4, not redeployed
+
+admin                              0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB   2-of-3 Safe, the same one as #5
+treasury                           0x934DEA9Ab179De155db10519aA89a8C418C50705   @ 1000 bps
+```
+
+Every block is the receipt's. `ArgusV4DevBuyERC20`'s receipt has no
+`contractAddress` because it went through the deterministic CREATE2 factory
+`0x4e59b44847b379578588920cA78FbF26c0B4956C`, the tx's `to`.
+
+### Runtime extcodehashes, and why four of them are not the freeze record's
+
+keccak of `eth_getCode` at head 20,241,281:
+
+| contract | runtime | extcodehash on chain | freeze `runtime_keccak` | same? |
+|---|---|---|---|---|
+| `ArgusV4Portal6` | 22,023 | `0xe0c3db1cba754430a88582b593b819e40484e778f9121ece798f74b4dcee5863` | `0x503c4f9d…` | no: 43 immutable ranges and 5 library link sites are filled on chain, zeroed in `out/` |
+| `ArgusV4LaunchConfig` | 820 | `0x8a54129fd839ee81050e9ee37b3c135dcf3150b22be1eed33d2acb767e51628f` | `0x8a54129f…` | yes |
+| `ArgusV4LaunchToken6` | 5,334 | `0x53971212bcd0839be34dc4a4e02e0b054681bacdda9019ff7e8d231f63d0901c` | `0xb7ea322c…` | no: 8 immutable ranges |
+| `ArgusV4RewardTracker6` | 8,686 | `0x1c0f6f058b42015819c7f5bae8a8ff7a4ee7816043c3189894fcc73f47b0350c` | `0x1c0f6f05…` | yes |
+| `ArgusV4HookedSplitter6` | 16,672 | `0xa5a09e2c1339a6ffe3cacd8e629caa49cbe1fd1f2f27a154c1c563b46471dccb` | `0xa5a09e2c…` | yes |
+| `ArgusV4HookedLocker` | 7,745 | `0xab742b1d34605c4f138047ba782e4905bb24b111c079501db915dcfb851d2b13` | `0xab742b1d…` | yes |
+| `ArgusV4DevBuyERC20` | 5,090 | `0x71093c8f574a7887f24de1eb57b43ab8981ba69f9d05eca9b82ec79137434622` | `0xf3f281df…` | no: a public library's bytes 1 to 20 are `PUSH20 <its own address>`, written at deploy |
+| `ArgusV4Curve` | 3,593 | `0x16515f4aabae5364c65bc04885da41dc0a470c6d52d44064d611fc0609034ffa` | `0xbca25608…` | no: the same `PUSH20` |
+| hook code store | 6,079 | `0xd5ac567e5a5998a0f749919ca5e89917ad55fc8910ef6df0fc39bc9c911737ca` | none: its runtime is `0x00` and then the hook's creation code | see the provenance block |
+
+**None of the four "no" rows is a difference.** They are the three
+substitutions the freeze record's own `what_this_does_not_prove` names, and
+`verify-portal6-bytecode.mjs` applies exactly those and nothing else. The
+registry's hash also equals the 10%-ceiling line's registry above,
+`0x8a54129f…`: the same 820-byte contract at a different address.
+
+### 🔴 Every deployed byte reproduces from the frozen tree, metadata included
+
+```
+node tools/v4-hooked-deploy/verify-portal6-bytecode.mjs --rpc https://rpc.arc-scan.org \
+  --portal 0xA5628A11c412596E1f63b75a2C0284F843C549d6
+```
+
+Run on `feat/bundle-portal6` (`arc-chain` with `feat/portal6-quote-allowlist`
+merged, so `cda1eda`'s contracts tree) after `forge build`, at block 20,241,704:
+
+```
+Portal        ArgusV4Portal6          0xA5628A11…  22023 B  IDENTICAL  (43 immutable ranges masked)
+library       ArgusV4Curve            0x307a733a…   3593 B  IDENTICAL
+library       ArgusV4DevBuyERC20      0x9f47a354…   5090 B  IDENTICAL
+tokenImpl     ArgusV4LaunchToken6     0x84d4704d…   5334 B  IDENTICAL  (8 immutable ranges masked)
+trackerImpl   ArgusV4RewardTracker6   0x3f50ec89…   8686 B  IDENTICAL
+launchConfig  ArgusV4LaunchConfig     0x8bf56c35…    820 B  IDENTICAL
+lockerImpl    ArgusV4HookedLocker     0xb2ed8112…   7745 B  IDENTICAL
+splitterImpl  ArgusV4HookedSplitter6  0x6c8f50b8…  16672 B  IDENTICAL
+hook store    0x00 ++ ArgusV4TaxHook  0x562f486c…   6079 B  IDENTICAL
+All 9 identical to this tree: every byte, CBOR metadata included, immutables masked.
+```
+
+The CBOR trailer is compared, not masked. That is the part **THE UNRECONCILED
+FACT** below says Portals 1 to 4 never reproduce; #6 reproduces it because it
+was built and broadcast from a frozen, committed tree.
+
+### 🔴 PROVENANCE, from `freeze-portal6.json` (repo root, committed beside this)
+
+```
+schema            argus.freeze/1, frozen 2026-09-11T02:46:11Z, a minute before the first deploy tx
+freeze SHA        cda1eda468e28ea0093b953622effa56a0e1b374
+                  "Portal #6 gets a deploy script, and it lands byte-identical on an Arc fork"
+branch            feat/portal6-quote-allowlist, proven against the remote branch tip
+contracts tree    2c5b7a11ec905de90e55b45780bb16cdcc3c47f6 (contracts-ark/)
+                  0 commits between freeze and HEAD, nothing dirty outside contracts
+solc              0.8.24+commit.e11b9ed9
+evm_version       cancun
+optimizer         true, runs=200, via_ir false, bytecode_hash ipfs
+sources           37 (18 repo, 19 lib), manifest keccak
+                  0x235c8cec024f076f522a25096c5234357970efd4abbc02507523d74fdcbd9755
+dependencies      openzeppelin-contracts 5.6.1 (compiled in), forge-std 1.16.2 (not);
+                  both gitignored, so the manifest keccak pins them and the SHA does not
+
+hook creation code keccak256 (no constructor args)
+  0x20806181287d15cdaffed9d21305db8ee98fdcbfe3c8bb252884e912d3db85ae
+creation code     6,078 bytes, the same hash and length as Portals #4 and #5
+bound to Portal   0xA5628A11c412596E1f63b75a2C0284F843C549d6, in store 0x562F486C…
+Portal runtime    22,023 bytes, EIP-170 margin 2,553
+```
+
+**The hook hash is re-derived from the chain, not only read from the record.**
+The store's runtime is `0x00` followed by the creation code, and keccak of bytes
+1 to 6,078 of `eth_getCode(0x562F486C…)` is `0x20806181…`. Unlike Portals 1 to
+4 (the offset table above), #6 does not splice the hook's creation code into its
+own runtime; it lives in the store the constructor deployed.
+
+The four immutables the freeze record captured (`ARGUS_V4_HOOKED_TREASURY`,
+`_TREASURY_BPS`, `_DEV_BUY_MAX_BPS`, `_ADMIN`) all passed its double entry
+against the script's constants, and each matches the chain below.
+
+### Read back off chain after the deploy
+
+`cast call` against `rpc.arc-scan.org`, head 20,241,281:
+
+```
+admin()                        0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB
+treasury()                     0x934DEA9Ab179De155db10519aA89a8C418C50705
+treasuryBps()                  1000
+devBuyMaxBps()                 10000   <- supply cap DISABLED, as on #4 and #5
+timelockDelay()                14400   <- 4 hours, the floor; MAX_TIMELOCK_DELAY() 2592000
+LAUNCH_STRUCT_WORDS()          11
+MAX_TAX_BPS()                  1000
+DEV_BUY_MAX_TICK_MOVE()        13863
+defaultQuoteAsset()            0x3600000000000000000000000000000000000000
+quoteApproved(0x3600…)         true
+tokenImpl()                    0x84d4704d8A62a47c3F0A19Ab4642Bf77ad0e9C1f
+lockerImpl()                   0xb2eD8112Db1bc11F7e7AB7969C2a9d1f819Cfc6A   <- #5's, reused
+splitterImpl()                 0x6c8f50b8895d5a22c97E611B8F9678a09d045B16
+poolManager()                  0x8366a39CC670B4001A1121B8F6A443A643e40951
+stateView()                    0xF3334192D15450CdD385c8B70e03f9A6bD9E673b
+positionManager()              0x6049c9a0e26405C0985f9E3685C87d0aE917f82B
+tokenCount()                   0
+
+tokenImpl.launchConfig()       0x8Bf56C35faEA89D81E8eEe45c2FfB3994148A840   <- the NEW registry
+tokenImpl.trackerImpl()        0x3F50eC8966dd9B9C9120A419B6F839f692D83470
+tokenImpl.defaultQuoteAsset()  0x3600000000000000000000000000000000000000
+tokenImpl.poolManager()        0x8366a39CC670B4001A1121B8F6A443A643e40951
+```
+
+**The approved quote set is USDC and nothing else, read from logs rather than
+inferred from one getter.** From its deploy block to head 20,242,094 the Portal
+emitted exactly one log: `QuoteApproved(0x3600…)` (topic0 `0x6dd4dd80…`) in
+block 20,240,260, from the constructor. No `QuoteRevoked`.
+
+**`TokenCreated` is the same event as #5's.** #6 declares the same nine inputs,
+its topic0 computed from the signature is
+`0x1d8917231579f8ce39407f0d616f36f357b07329b0ce5164d0754ac15145ce0a`, and those
+32 bytes are present in both #5's and #6's runtime.
+
+### What changed from Portal #5, for anyone reading the chain
+
+| | Portal #5 | Portal #6 |
+|---|---|---|
+| quote asset | `0x3600`, fixed | per launch, from `quoteApproved`; only `0x3600` so far |
+| `LAUNCH_STRUCT_WORDS()` | 10 | 11: `address quoteAsset` appended at index 10 |
+| `launch` | payable, the dev buy is `msg.value` | not payable, the dev buy is pulled by `safeTransferFrom` after an approve |
+| quote admin | none | `approveQuote` / `revokeQuote`, INSTANT, no timelock; the default cannot be revoked |
+| creator payout | credited; `claim(address)` sends native USDC | credited; `claim(address)` is an ERC-20 transfer of the launch's quote |
+| reward registry | `0x71555a06…` | `0x8Bf56C35…`, new |
+| locker implementation | `0xb2eD8112…` | the same one |
+
+### 🔴 What the integrator bundle's first `--verify` against #6 caught
+
+It FAILED on `quoteApproved(address)`, "not found on chain", against a Portal
+that answers it. The selector is `0x00913ab0`, and solc pushes the shortest
+constant, so the dispatcher holds `PUSH3 913ab0` and not the four bytes the
+check searched for. A tool false negative, not a chain difference.
+`tools/abi-bundle.mjs` now also looks for the shortest PUSH, opcode included,
+and passes.
 
 ## 🔴 THE UNRECONCILED FACT — every deployed Portal reproduces except its metadata, and nothing reproduces that
 

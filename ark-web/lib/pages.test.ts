@@ -1047,11 +1047,16 @@ test("/docs hands integrators the generated bundle", async (t: TestContext) => {
   const bundle = await get("/argus-v4.json");
   assert.equal(bundle.status, 200);
   const parsed = JSON.parse(bundle.html);
-  assert.equal(parsed.portalDeployBlock, 19_690_658);
+  // Portal #6's deploy block. It read 19,690,658 through all of Portal #5,
+  // whose block is 20,081,606: the bundle and this pin agreed with each other
+  // and neither agreed with the Portal.
+  assert.equal(parsed.portalDeployBlock, 20_240_260);
   // The trap the bundle exists to close, pinned so a regenerated bundle that
-  // loses it fails here rather than in somebody's indexer.
-  assert.equal(parsed.decoding.launchesCurrent.length, 10);
-  assert.equal(parsed.decoding.launchesCurrent.at(-1), "int24 tickBond");
+  // loses it fails here rather than in somebody's indexer. Eleven on #6, and
+  // the ten-word shape older launches still return is kept beside it.
+  assert.equal(parsed.decoding.launchesCurrent.length, 11);
+  assert.equal(parsed.decoding.launchesCurrent.at(-1), "address quoteAsset");
+  assert.equal(parsed.decoding.launchesByWords["10"].at(-1), "int24 tickBond");
   assert.ok(parsed.contracts.ArgusV4TaxHook.abi.some((i: {name?: string}) => i.name === "bonded"));
 });
 
