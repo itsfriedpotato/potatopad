@@ -31,7 +31,7 @@ import type {Address} from "viem";
 
 import {ARGUS_PORTALS} from "./arc.js";
 import {readBoardWith, type BoardReader} from "./board.js";
-import {resolveLaunch, type LaunchRecord, type LaunchReader} from "./portals.js";
+import {LAUNCH_READS_PER_PORTAL, resolveLaunch, type LaunchRecord, type LaunchReader} from "./portals.js";
 
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 const TOKEN = "0xece5ca8bf9220718e5727754026757512212cb3c" as Address;
@@ -68,30 +68,41 @@ const failed: Answer = {status: "failure", error: new Error("no code at address"
 /// throws - it has to, since a failed read is one of its answers - so an
 /// assertion raised inside this fake would be swallowed and reported as a clean
 /// `unreadable`, turning the check into decoration.
-/// 🔴 THE SAME STRIDE THE LOOKUP USES, stated once. A double that
-/// hardcodes its own copy of this number agrees with the implementation only
-/// until somebody changes one of them, and a stride disagreement does not
-/// throw: viem decodes multicall results positionally, so the test would go on
-/// passing over answers belonging to a different Portal.
-const SHAPES_PER_PORTAL = 3;
-
+/// 🔴 THE SAME STRIDE THE LOOKUP USES, IMPORTED RATHER THAN RESTATED. A
+/// double that hardcodes its own copy of this number agrees with the
+/// implementation only until somebody changes one of them, and a stride
+/// disagreement does not throw: viem decodes multicall results positionally,
+/// so the test would go on passing over answers belonging to a different
+/// Portal. This file used to keep its own copy, under this same warning.
 function launchReader(answers: Answer[]): LaunchReader & {asked: () => number} {
   let asked = -1;
   return {
-    // The number of PORTALS asked, not the number of contracts. The lookup asks
-    // each Portal in THREE shapes, so `contracts.length` is three times this.
+    // The number of PORTALS asked, not the number of contracts. The lookup
+    // makes LAUNCH_READS_PER_PORTAL reads of each Portal, so `contracts.length`
+    // is that many times this.
     asked: () => asked,
     async multicall({contracts}) {
-      asked = contracts.length / SHAPES_PER_PORTAL;
+      asked = contracts.length / LAUNCH_READS_PER_PORTAL;
       // 🔴 EACH ANSWER IS RETURNED ONCE PER SHAPE, because that is what
-      // the chain does. Every one of the three decodes succeeds against a
-      // ten-word record - the legacy and bonded ABIs are both ten outputs, and
-      // the nine-output hooked one simply reads fewer words and ignores the
+      // the chain does. Every one of the three older decodes succeeds against
+      // a ten-word record - the legacy and bonded ABIs are both ten outputs,
+      // and the nine-output hooked one simply reads fewer words and ignores the
       // tenth. The lookup is written to prefer them in a specific order, and a
       // double that failed the later entries would never exercise that
       // preference - it would pass over exactly the ambiguity the ordering
       // exists to resolve.
-      return contracts.map((_c, i) => answers[Math.floor(i / SHAPES_PER_PORTAL)]);
+      //
+      // THE DISCRIMINATOR IS THE EXCEPTION, AND IT FAILS HERE. These fixture
+      // Portals are the older lines, which revert on `LAUNCH_STRUCT_WORDS()`.
+      // A double that answered it would send every Portal down the
+      // declared-width branch and leave the ordering above untested.
+      // `lib/portal6.test.ts` owns the Portals that do answer it, with records
+      // encoded and decoded by viem rather than handed back as arrays.
+      return contracts.map((c, i) =>
+        c.functionName === "LAUNCH_STRUCT_WORDS"
+          ? {status: "failure" as const, error: new Error("function does not exist")}
+          : answers[Math.floor(i / LAUNCH_READS_PER_PORTAL)]
+      );
     },
   };
 }

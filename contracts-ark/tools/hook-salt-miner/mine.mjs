@@ -25,7 +25,12 @@
 import process from "node:process";
 
 import {mineHookSalt, predictHookAddress, REQUIRED, ALL_MASK} from "./hook-salt-miner.mjs";
-import {readMiningInputs, predictHook as rpcPredictHook} from "./portal-reads.mjs";
+import {
+  readMiningInputs,
+  readMiningInputsQuoted,
+  predictHook as rpcPredictHook,
+  predictHookQuoted as rpcPredictHookQuoted,
+} from "./portal-reads.mjs";
 
 const argv = process.argv.slice(2);
 function opt(name, dflt = undefined) {
@@ -45,7 +50,7 @@ function die(msg) {
 if (flag("--help") || argv.length === 0) {
   console.log(
     [
-      "mine a hook salt for ArgusV4HookedPortal.launch()",
+      "mine a hook salt for ArgusV4HookedPortal.launch() or ArgusV4Portal6.launch()",
       "",
       "  --portal 0x..          required, the ArgusV4HookedPortal address",
       "  --creator 0x..         required, the wallet that will SEND launch()",
@@ -53,6 +58,7 @@ if (flag("--help") || argv.length === 0) {
       "  --rpc URL              read the derivation inputs from chain and confirm the result",
       "  --token-salt 0x..      required with --rpc, the token salt you will pass to launch()",
       "  --tax-bps N            required with --rpc, the tax you will pass to launch()",
+      "  --quote 0x..           Portal #6 only: the quoteAsset launch() will send (Arc USDC is 0x3600...0000)",
       "",
       "  --init-code-hash 0x..  instead of --rpc, if you already have it",
       "  --start 0x..           pin the search origin, for a reproducible result",
@@ -60,7 +66,7 @@ if (flag("--help") || argv.length === 0) {
       "  --json                 print only a JSON object",
       "  --quiet                no progress",
       "",
-      "the salt is valid for exactly one (portal, creator, tokenSalt, taxBps).",
+      "the salt is valid for exactly one (portal, creator, tokenSalt, taxBps), and on Portal #6 one quote.",
     ].join("\n"),
   );
   process.exit(0);
@@ -82,20 +88,22 @@ let taxBps = opt("--tax-bps");
 // The sell leg. Defaults to the buy leg so a single --tax-bps keeps working for
 // a symmetric launch, which is what every existing invocation means.
 let sellTaxBps = opt("--sell-tax-bps");
+// PORTAL #6 ONLY. Its hook's init code carries the launch's quote asset, so the
+// hash is read with it and a salt mined without it is a salt for another hook.
+// Absent, the three-argument reads every older hooked Portal answers.
+const quote = opt("--quote");
 
 if (rpc) {
   if (tokenSalt === undefined) die("--token-salt is required with --rpc");
   if (taxBps === undefined) die("--tax-bps is required with --rpc");
   log(`reading the derivation inputs from ${rpc}`);
   try {
-    const got = await readMiningInputs(
-      rpc,
-      portal,
-      creator,
-      tokenSalt,
-      Number(taxBps),
-      Number(sellTaxBps === undefined ? taxBps : sellTaxBps),
-    );
+    const buy = Number(taxBps);
+    const sell = Number(sellTaxBps === undefined ? taxBps : sellTaxBps);
+    const got =
+      quote === undefined
+        ? await readMiningInputs(rpc, portal, creator, tokenSalt, buy, sell)
+        : await readMiningInputsQuoted(rpc, portal, creator, tokenSalt, buy, sell, quote);
     splitter = got.splitter;
     if (initCodeHash !== undefined && initCodeHash.toLowerCase() !== got.initCodeHash.toLowerCase()) {
       die(
@@ -133,7 +141,15 @@ log(`found in ${result.tries} tries, ${result.ms} ms`);
 let confirmed = null;
 if (rpc) {
   try {
-    const p = await rpcPredictHook(rpc, portal, creator, tokenSalt, result.hookSalt, Number(taxBps));
+    // BOTH legs, which this call used to leave out: with no sell leg the
+    // encoder threw on `BigInt(undefined)` and every run fell through to the
+    // "could not confirm" warning below.
+    const buy = Number(taxBps);
+    const sell = Number(sellTaxBps === undefined ? taxBps : sellTaxBps);
+    const p =
+      quote === undefined
+        ? await rpcPredictHook(rpc, portal, creator, tokenSalt, result.hookSalt, buy, sell)
+        : await rpcPredictHookQuoted(rpc, portal, creator, tokenSalt, result.hookSalt, buy, sell, quote);
     confirmed = p;
     if (p.hook.toLowerCase() !== result.hook.toLowerCase()) {
       console.error(
@@ -163,6 +179,7 @@ const out = {
   creator,
   tokenSalt: tokenSalt ?? null,
   taxBps: taxBps === undefined ? null : Number(taxBps),
+  quote: quote ?? null,
   splitter,
   initCodeHash,
   hookSalt: result.hookSalt,

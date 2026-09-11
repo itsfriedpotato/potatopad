@@ -161,6 +161,25 @@ const DEPLOYED_PORTALS = [
   /// ARGUS_LAUNCH_PORTAL takes, so moving an address up this list moves where
   /// every new launch goes.
   ///
+  /// 🔴 PORTAL #6 (`ArgusV4Portal6`) GOES HERE, ABOVE #5, THE DAY IT EXISTS ON
+  /// CHAIN AND NOT BEFORE. There is deliberately no placeholder: whatever sits
+  /// at index 0 is where every new launch is sent. The site already speaks #6.
+  /// The board, token pages and profiles pick its eleven-word record off
+  /// `LAUNCH_STRUCT_WORDS() == 11` (lib/portals.ts, lib/board.ts), and the
+  /// create page switches to #6's non-payable, approve-then-launch encoding off
+  /// the same answer (lib/quotedLaunch.ts). So wiring it is exactly:
+  ///
+  ///   1. its address, as the FIRST element of this array;
+  ///   2. its deploy block in PORTAL_DEPLOY_BLOCKS below, BISECTED with
+  ///      `eth_getCode` per the note there, never read off the deploy log;
+  ///   3. its address in DEPLOYED_CLAIM_ONLY_PORTALS below, because
+  ///      `ArgusV4HookedSplitter6` ACCRUES the creator's quote share
+  ///      (`_accrueQuote(creator, ...)`) instead of pushing it, so a creator
+  ///      balance there is the healthy state and not a failed delivery;
+  ///   4. lib/fees.test.ts, "answers false for every Portal the site currently
+  ///      reads", which asserts no listed Portal is claim-only and goes red on
+  ///      step 3 by design. Rewrite it to name #6 as the claim-only one.
+  ///
   /// 🔴 PORTAL #5, THE SETTABLE-POINTER PORTAL. Deployed 2026-09-10 at block
   /// 20,081,606, tx 0xf4276c97. EVERY NEW LAUNCH GOES HERE.
   ///

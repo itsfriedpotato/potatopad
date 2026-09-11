@@ -17,22 +17,35 @@ import {bytesToHex, hexToBytes, toAddressBytes, toBytes32} from "./hook-salt-min
 const utf8 = (s) => new TextEncoder().encode(s);
 const sig = (s) => bytesToHex(keccak256(utf8(s))).slice(0, 10);
 
-/** The four miner-facing views on `ArgusV4HookedPortal`. */
+/** The miner-facing views on `ArgusV4HookedPortal` (#3 to #5) and `ArgusV4Portal6`. */
 export const SELECTORS = {
   predictSplitter: sig("predictSplitter(address,bytes32)"),
   hookInitCodeHash: sig("hookInitCodeHash(address,uint16,uint16)"),
   predictHook: sig("predictHook(address,bytes32,bytes32,uint16,uint16)"),
   hookCreate2Salt: sig("hookCreate2Salt(address,bytes32)"),
+  // 🔴 PORTAL #6 TAKES THE QUOTE, BECAUSE ITS HOOK'S INIT CODE CARRIES IT.
+  // #5 wrote the quote its constructor pinned into every hook's init code; #6
+  // names the quote per launch, so the two views that build or hash that init
+  // code take it as one more argument. New signatures, new selectors: the
+  // three-argument hash does not exist on #6 and the four-argument one does not
+  // exist on #5, so asking the wrong Portal REVERTS rather than answering for a
+  // hook that launch would never deploy. `predictSplitter` and
+  // `hookCreate2Salt` are the same on both.
+  hookInitCodeHashQuoted: sig("hookInitCodeHash(address,uint16,uint16,address)"),
+  predictHookQuoted: sig("predictHook(address,bytes32,bytes32,uint16,uint16,address)"),
 };
 
-// Pinned from `cast sig` on 2026-09-06. If keccak256 is wrong these disagree
-// and the module refuses to load, rather than calling an unrelated function
-// whose return value happens to decode.
+// Pinned from `cast sig` on 2026-09-06, and the two quoted ones from forge's
+// `methodIdentifiers` for ArgusV4Portal6 at 763b8fd. If keccak256 is wrong
+// these disagree and the module refuses to load, rather than calling an
+// unrelated function whose return value happens to decode.
 const PINNED = {
   predictSplitter: "0x249f9fe0",
   hookInitCodeHash: "0x806848b4",
   predictHook: "0x5ade5a25",
   hookCreate2Salt: "0x170b292d",
+  hookInitCodeHashQuoted: "0x73c84451",
+  predictHookQuoted: "0x3ae04f1d",
 };
 for (const [name, want] of Object.entries(PINNED)) {
   if (SELECTORS[name] !== want) {
@@ -177,6 +190,72 @@ export async function predictHook(
 }
 
 /**
+ * `hookInitCodeHash(splitter, buyTaxBps, sellTaxBps, quote)`, Portal #6.
+ *
+ * THE QUOTE IS A THIRD LOAD-BEARING INPUT. It is a constructor argument of the
+ * hook, so it is in the init code and therefore in the address: a salt mined
+ * for one quote is a salt for a different hook under any other. Pass the exact
+ * `quoteAsset` the launch will send.
+ */
+export async function hookInitCodeHashQuoted(
+  rpcUrl,
+  portal,
+  splitter,
+  buyTaxBps,
+  sellTaxBps,
+  quote,
+  blockTag,
+) {
+  const data =
+    SELECTORS.hookInitCodeHashQuoted +
+    bytesToHex(
+      cat(
+        word(toAddressBytes(splitter)),
+        uintWord(buyTaxBps),
+        uintWord(sellTaxBps),
+        word(toAddressBytes(quote)),
+      ),
+    ).slice(2);
+  const r = await ethCall(rpcUrl, portal, data, blockTag);
+  requireWords(r, 1, "hookInitCodeHash");
+  return "0x" + r.slice(2, 66);
+}
+
+/** `predictHook(creator, tokenSalt, hookSalt, buyTaxBps, sellTaxBps, quote)` -> {hook, mask, valid}, Portal #6 */
+export async function predictHookQuoted(
+  rpcUrl,
+  portal,
+  creator,
+  tokenSalt,
+  hookSalt,
+  buyTaxBps,
+  sellTaxBps,
+  quote,
+  blockTag,
+) {
+  const data =
+    SELECTORS.predictHookQuoted +
+    bytesToHex(
+      cat(
+        word(toAddressBytes(creator)),
+        toBytes32(tokenSalt),
+        toBytes32(hookSalt),
+        uintWord(buyTaxBps),
+        uintWord(sellTaxBps),
+        word(toAddressBytes(quote)),
+      ),
+    ).slice(2);
+  const r = await ethCall(rpcUrl, portal, data, blockTag);
+  requireWords(r, 3, "predictHook");
+  const b = r.slice(2);
+  return {
+    hook: "0x" + b.slice(24, 64),
+    mask: Number(BigInt("0x" + b.slice(64, 128))),
+    valid: BigInt("0x" + b.slice(128, 192)) === 1n,
+  };
+}
+
+/**
  * Everything a mine needs, in the order the Portal's natspec at :985 gives it.
  * @returns {{splitter: string, initCodeHash: string}}
  */
@@ -192,5 +271,33 @@ export async function readMiningInputs(
   const splitter = await predictSplitter(rpcUrl, portal, creator, tokenSalt, blockTag);
   const initCodeHash =
     await hookInitCodeHash(rpcUrl, portal, splitter, buyTaxBps, sellTaxBps, blockTag);
+  return {splitter, initCodeHash};
+}
+
+/**
+ * {@link readMiningInputs} for Portal #6: the same two reads in the same
+ * order, with the hash asked for the launch's quote.
+ * @returns {{splitter: string, initCodeHash: string}}
+ */
+export async function readMiningInputsQuoted(
+  rpcUrl,
+  portal,
+  creator,
+  tokenSalt,
+  buyTaxBps,
+  sellTaxBps,
+  quote,
+  blockTag,
+) {
+  const splitter = await predictSplitter(rpcUrl, portal, creator, tokenSalt, blockTag);
+  const initCodeHash = await hookInitCodeHashQuoted(
+    rpcUrl,
+    portal,
+    splitter,
+    buyTaxBps,
+    sellTaxBps,
+    quote,
+    blockTag,
+  );
   return {splitter, initCodeHash};
 }

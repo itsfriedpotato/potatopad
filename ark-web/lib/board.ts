@@ -4,8 +4,15 @@ import {cache} from "react";
 import {isAddress, parseAbi, type Address} from "viem";
 
 import {ARGUS_PORTALS, USDC_SCALE} from "@/lib/arc";
-import {ARC_V4, poolIdFor, V4_POOL_FEE, V4_TICK_SPACING} from "@/lib/v4";
-import {bondedLaunchesAbi, hookedLaunchesAbi, portalsAbi} from "@/lib/portals";
+import {ARC_V4, poolIdFor, USDC_6, V4_POOL_FEE, V4_TICK_SPACING} from "@/lib/v4";
+import {
+  bondedLaunchesAbi,
+  hookedLaunchesAbi,
+  portalsAbi,
+  quotedLaunchesAbi,
+  recordShape,
+  structWordsAbi,
+} from "@/lib/portals";
 import {publicClient} from "@/lib/swap";
 import {bondProgressBps, curveProgressBps} from "@/lib/v4Curve";
 
@@ -224,7 +231,10 @@ const hookedProbeAbi = parseAbi(["function splitterImpl() view returns (address)
 /// bonded line's record is the SAME WIDTH as the legacy one. `splitterImpl()`
 /// separates hooked from hookless; this separates the two hooked shapes. The
 /// Portals that predate bonding revert on it.
-const structWordsAbi = parseAbi(["function LAUNCH_STRUCT_WORDS() view returns (uint8)"]);
+///
+/// `structWordsAbi` itself lives in lib/portals.ts beside the token lookup, so
+/// the two readers ask one definition. Its ANSWER is read here, not merely its
+/// success: the bonded Portals say 10 and Portal #6 says 11.
 
 const poolAbi = parseAbi([
   "function slot0() view returns (uint160,int24,uint16,uint16,uint16,uint8,bool)",
@@ -380,17 +390,27 @@ async function readBoardWith(
   const hookedPortals = new Set<string>();
   /// Hooked Portals whose record carries `tickBond` - ten words, not nine.
   const bondedPortals = new Set<string>();
+  /// Portal #6, which declares ELEVEN words: the bonded ten, then the launch's
+  /// own `quoteAsset`. Told apart from `bondedPortals` by the discriminator's
+  /// VALUE, because both answer it - and the ten-output decode of an
+  /// eleven-word record succeeds with the quote dropped.
+  const quotedPortals = new Set<string>();
   portals.forEach((portal, i) => {
     const countRes = counts[i * 3];
     const probeRes = counts[i * 3 + 1];
     const wordsRes = counts[i * 3 + 2];
     if (probeRes?.status === "success") hookedPortals.add(portal.toLowerCase());
-    // Only the bonded line answers this. The stride is 3 here and 3 in the
+    // Only the bonded lines answer this. The stride is 3 here and 3 in the
     // builder above; if you change one, change both - a mismatch reads a
     // neighbour's answer and the last Portal reads undefined, which is how an
     // entire Portal's tokens vanished from this board once already.
-    if (wordsRes?.status === "success") bondedPortals.add(portal.toLowerCase());
-    if (countRes?.status !== "success") {
+    const shape = recordShape(wordsRes?.status === "success" ? Number(wordsRes.result) : null);
+    if (shape === "bonded") bondedPortals.add(portal.toLowerCase());
+    if (shape === "quoted") quotedPortals.add(portal.toLowerCase());
+    // 🔴 AN UNKNOWN WIDTH IS A PORTAL NEWER THAN THIS SITE, and it is NAMED
+    // like one that did not answer rather than read with the nearest shape.
+    // Its indices never reach `wanted`, so no row of it is decoded at all.
+    if (countRes?.status !== "success" || shape === "unknown") {
       unreadable.push(portal);
       return;
     }
@@ -466,11 +486,13 @@ async function readBoardWith(
     // both and taking whichever decodes - see the note on `counts`.
     contracts: resolved.map(({portal, address}) => {
       const key = portal.toLowerCase();
-      const abi = bondedPortals.has(key)
-        ? bondedLaunchesAbi
-        : hookedPortals.has(key)
-          ? hookedLaunchesAbi
-          : portalsAbi;
+      const abi = quotedPortals.has(key)
+        ? quotedLaunchesAbi
+        : bondedPortals.has(key)
+          ? bondedLaunchesAbi
+          : hookedPortals.has(key)
+            ? hookedLaunchesAbi
+            : portalsAbi;
       return {address: portal, abi, functionName: "launches" as const, args: [address] as const};
     }),
   });
@@ -514,6 +536,9 @@ async function readBoardWith(
     // Both hooked shapes share words 0-8, so the hooked branch below reads them
     // identically. Word 9 is `tickBond`, and it exists ONLY on the bonded shape.
     const isBonded = bondedPortals.has(portal.toLowerCase());
+    // Words 0-9 of an eleven-word record ARE the bonded ten, so the branch
+    // below reads them identically. Word 10 is the quote.
+    const isQuoted = quotedPortals.has(portal.toLowerCase());
     const flat = isHooked ? undefined : r;
     const hooked = isHooked ? r : undefined;
 
@@ -546,6 +571,27 @@ async function readBoardWith(
       // Dropping the row and carrying on is the right failure: the board is
       // explicitly built so an unreadable Portal is a gap, not a blank site.
       if (!isAddress(hook) || !isAddress(splitter)) return;
+
+      // 🔴 ON #6 THE QUOTE IS THE LAUNCH'S OWN, and it is one of the five
+      // fields of the pool key, so it goes into `poolIdFor` below: a wrong one
+      // names a pool that does not exist and reads zero. Every older hooked
+      // Portal pins USDC's 6dp view.
+      const quote = isQuoted ? (hooked.result as unknown as readonly unknown[])[10] : USDC_6;
+      if (typeof quote !== "string" || !isAddress(quote)) return;
+      // AND THE BOARD PRICES IN USDC. The price, the market cap and the curve
+      // fallback below all read the pool's ratio as 6dp USDC per token, so a
+      // launch quoted in anything else has no dollar figure here. Its row is
+      // LEFT OUT, and the log says so, rather than printed at a price worked
+      // out as if its quote were USDC. Unreachable until the Portal's
+      // governance approves a second quote: this is the guard for that day,
+      // not a feature.
+      if (quote.toLowerCase() !== USDC_6.toLowerCase()) {
+        console.error(
+          `[board] ${address} on ${portal} trades against ${quote}, not USDC. ` +
+            `The board has no USD price for it, so the row is left out.`
+        );
+        return;
+      }
       pending.push({
         address,
         creator,
@@ -565,7 +611,7 @@ async function readBoardWith(
         // fact and the progress below is a measurement rather than a product
         // number. Reading word 9 off the older shape would be reading past the
         // end of its return.
-        tickBond: isBonded
+        tickBond: isBonded || isQuoted
           ? Number((hooked.result as unknown as readonly unknown[])[9] as number)
           : null,
         tokenIsToken0,
@@ -585,6 +631,7 @@ async function readBoardWith(
           fee: V4_POOL_FEE,
           tickSpacing: V4_TICK_SPACING,
           hooks: hook,
+          quote,
         }).id,
         buyTaxBps,
         sellTaxBps,

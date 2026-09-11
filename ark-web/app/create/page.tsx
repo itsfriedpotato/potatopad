@@ -20,6 +20,15 @@ import {
 } from "viem";
 
 import {ARGUS_LAUNCH_PORTAL, USDC_SCALE, arc, formatUsd, toNative18, toUsdc6} from "@/lib/arc";
+import {recordShape, structWordsAbi} from "@/lib/portals";
+import {
+  LAUNCH_QUOTE,
+  QUOTED_LAUNCH_ERRORS,
+  QUOTED_LAUNCH_SIGNATURES,
+  approvalShortfall,
+  quoteTokenAbi,
+  quotedLaunchParams,
+} from "@/lib/quotedLaunch";
 
 /// The deployed Portal, and the fee split recorded from it in
 /// contracts-ark/DEPLOYED.md. `ArgusV4HookedPortal`, deployed 2026-09-07 at
@@ -66,6 +75,47 @@ import {useWallet} from "@/lib/wallet";
 /// reorder or filter for its own reasons - the transaction would still build,
 /// still succeed, and land in the wrong pad. Reading iterates; launching does
 /// not; the two are separate exports so they cannot be confused here.
+
+/// Every custom error a launch can revert with, on either Portal. Shared by
+/// `portalAbi` and `quotedPortalAbi` below, and the note on the first says why
+/// they are not decoration.
+const LAUNCH_ERRORS = [
+  // ArgusPortal
+  "error InvalidConfig()",
+  "error TickRangeInvalid()",
+  "error PriceOutOfRange()",
+  "error PoolMispriced()",
+  "error LaunchGriefed()",
+  "error NotSingleSided()",
+  "error SeedFailed()",
+  "error DevBuyFailed()",
+  "error DevBuyExceedsCap()",
+  // The hook, the splitter and the registry. A launch CREATE2s a hook and
+  // clones a splitter, so any of them can be the one that rejects, and without
+  // these viem shows a bare selector for the two failures a creator can
+  // actually cause: an unmined salt and an unconfigured reward mode.
+  "error HookSaltInvalid(address produced, uint160 mask)",
+  "error HookDeployFailed()",
+  "error HookAddressNotValid(address self)",
+  "error HookPermissionsRejected(uint160 mask)",
+  "error InvalidAllocation()",
+  "error DividendWithoutRewardTracker()",
+  "error RewardTrackerWithoutDividend()",
+  "error InvalidTreasuryShare()",
+  "error QuoteConsumed()",
+  "error RefundFailed()",
+  "error SupplyTooLarge()",
+  "error PoolShapeRejected()",
+  // ArgusTaxToken / ArkTaxProcessor / ArgusDividendTracker, via initialize
+  "error TaxTooHigh()",
+  "error ZeroTaxNotAllowed()",
+  "error ZeroTaxNotAllowed()",
+  "error AllocationMustSumTo10000()",
+  "error CreatorWalletRequired()",
+  "error ZeroAddress()",
+  "error AlreadyInitialized()",
+  "error FeeTooHigh()",
+] as const;
 
 /// The launch surface, plus the two immutables this screen quotes to the
 /// creator, plus every custom error a launch can revert with.
@@ -117,42 +167,18 @@ const portalAbi = parseAbi([
   "function configFor(address creator) view returns (uint8 mode, uint96 minimumShareBalance)",
   "function setConfig(RewardConfig cfg)",
   "event TokenCreated(address indexed token, address indexed creator, string name, string symbol, bytes32 poolId, string imageURI, string website, string twitter, string telegram)",
-  // ArgusPortal
-  "error InvalidConfig()",
-  "error TickRangeInvalid()",
-  "error PriceOutOfRange()",
-  "error PoolMispriced()",
-  "error LaunchGriefed()",
-  "error NotSingleSided()",
-  "error SeedFailed()",
-  "error DevBuyFailed()",
-  "error DevBuyExceedsCap()",
-  // The hook, the splitter and the registry. A launch CREATE2s a hook and
-  // clones a splitter, so any of them can be the one that rejects, and without
-  // these viem shows a bare selector for the two failures a creator can
-  // actually cause: an unmined salt and an unconfigured reward mode.
-  "error HookSaltInvalid(address produced, uint160 mask)",
-  "error HookDeployFailed()",
-  "error HookAddressNotValid(address self)",
-  "error HookPermissionsRejected(uint160 mask)",
-  "error InvalidAllocation()",
-  "error DividendWithoutRewardTracker()",
-  "error RewardTrackerWithoutDividend()",
-  "error InvalidTreasuryShare()",
-  "error QuoteConsumed()",
-  "error RefundFailed()",
-  "error SupplyTooLarge()",
-  "error PoolShapeRejected()",
-  // ArgusTaxToken / ArkTaxProcessor / ArgusDividendTracker, via initialize
-  "error TaxTooHigh()",
-  "error ZeroTaxNotAllowed()",
-  "error ZeroTaxNotAllowed()",
-  "error AllocationMustSumTo10000()",
-  "error CreatorWalletRequired()",
-  "error ZeroAddress()",
-  "error AlreadyInitialized()",
-  "error FeeTooHigh()",
+  ...LAUNCH_ERRORS,
 ]);
+
+/// PORTAL #6's launch, with every error above plus the ones only #6 raises.
+///
+/// A SEPARATE ABI, NOT A SECOND `launch` IN THE ONE ABOVE. The two launches
+/// share a name and differ in their tuple, and one ABI holding both would
+/// leave viem to pick an overload by matching argument shapes - which is the
+/// choice this screen makes explicitly, off `LAUNCH_STRUCT_WORDS()`, instead.
+/// The encoding lives in lib/quotedLaunch.ts, where a test holds it against the
+/// compiled Portal.
+const quotedPortalAbi = parseAbi([...QUOTED_LAUNCH_SIGNATURES, ...LAUNCH_ERRORS, ...QUOTED_LAUNCH_ERRORS]);
 
 /// Human sentences for the reverts a creator can actually cause. Anything not
 /// here is shown by its raw error name, which is still far better than a hex
@@ -189,6 +215,13 @@ const REVERT_COPY: Record<string, string> = {
     "The opening buy was refused before it spent anything, and no token was created. Try again without an opening buy, and report it if it happens twice.",
   RefundFailed:
     "The opening buy could not return the part it did not spend, so the whole launch was rolled back. That happens when the launching wallet is a contract that refuses USDC. Launch from an ordinary wallet, or send a smaller opening buy.",
+  // Portal #6 only: its quote checks, and the dev buy's ERC-20 pull.
+  QuoteNotApproved: "This Portal does not accept USDC as a quote right now. Nothing was launched.",
+  QuoteShape: "The quote token failed the Portal's checks. Nothing was launched.",
+  FeeOnTransferQuote:
+    "The quote token delivered less than was sent, so the launch was refused. Nothing was launched.",
+  SafeERC20FailedOperation:
+    "The USDC for the dev buy could not be moved. Check your balance and the approval, then try again.",
 };
 
 const ZERO_ADDRESS: Address = "0x0000000000000000000000000000000000000000";
@@ -1182,6 +1215,29 @@ export default function CreatePage() {
       // this line at all requires the button below to have been enabled, which
       // requires an account already.
 
+      // 1b. WHICH LAUNCH THIS PORTAL TAKES, asked before anything is pinned
+      //     or signed. #5 takes the dev buy as `msg.value`. #6 is not
+      //     payable, pulls the dev buy as USDC with `transferFrom`, and its
+      //     params carry two more fields. The Portal says which it is through
+      //     `LAUNCH_STRUCT_WORDS()` - 10 on #5, 11 on #6 - and nothing is
+      //     guessed: no answer, or one this page does not know, sends nothing.
+      //     A wrong guess could not launch anyway, because the two launches
+      //     have different selectors, but it would fail as a bare revert after
+      //     the image had been pinned.
+      setPhase({kind: "busy", step: "Reading the Portal"});
+      const shape = await pc
+        .readContract({address: ARGUS_LAUNCH_PORTAL, abi: structWordsAbi, functionName: "LAUNCH_STRUCT_WORDS"})
+        .then((words) => recordShape(Number(words)))
+        .catch(() => null);
+      if (shape !== "bonded" && shape !== "quoted") {
+        throw new Error(
+          shape === null
+            ? "Could not read which launch this Portal takes, so nothing was sent. Try again in a moment."
+            : "This Portal takes a launch this page does not know, so nothing was sent."
+        );
+      }
+      const quoted = shape === "quoted";
+
       // 2. Art. The launch does NOT proceed if this fails: `imageURI` is fixed
       //    at initialize, so "launch anyway" would mint a permanently art-less
       //    token, which is worse than not launching.
@@ -1312,6 +1368,11 @@ export default function CreatePage() {
           // other produces a salt the Portal refuses.
           buyTaxBps,
           sellTaxBps,
+          // #6 ONLY, FOR THE SAME REASON. Its hook's creation code carries the
+          // launch's quote, so the miner reads #6's four-argument hash with
+          // the quote this launch will send. Absent on #5, whose hooks bake in
+          // the quote that Portal pinned.
+          ...(quoted ? {quoteAsset: LAUNCH_QUOTE} : {}),
         }),
       });
       const mined = await mineRes.json();
@@ -1322,36 +1383,104 @@ export default function CreatePage() {
       }
       const hookSalt = mined.hookSalt as `0x${string}`;
 
+      // 5b. THE APPROVAL, #6 ONLY, AND ONLY WHAT IS MISSING.
+      //
+      //     #6 pulls the dev buy with `transferFrom(creator, portal, amount)`,
+      //     so the Portal needs an allowance on USDC first. The allowance is
+      //     READ before one is asked for, so a creator retrying a launch that
+      //     never landed already has it and is not asked to sign it twice. It
+      //     is EXACTLY the dev buy, never a standing approval - see
+      //     `approvalShortfall`. After the mine rather than before it, so a
+      //     salt that cannot be mined costs no signature.
+      //
+      //     In the quote's own 6dp, floored through `toUsdc6`. That loses
+      //     nothing the form lets through: `devBuyDust` already refuses any
+      //     amount under one 6dp unit, and whatever part of a larger amount
+      //     sits below 0.000001 USDC is left unspent rather than rounded up.
+      const devBuyQuote6 = toUsdc6(devBuyNative18 ?? 0n);
+      if (quoted && devBuyQuote6 > 0n) {
+        setPhase({kind: "busy", step: "Checking your USDC approval"});
+        const allowance = await pc.readContract({
+          address: LAUNCH_QUOTE,
+          abi: quoteTokenAbi,
+          functionName: "allowance",
+          args: [addr, ARGUS_LAUNCH_PORTAL],
+        });
+        if (approvalShortfall(allowance, devBuyQuote6)) {
+          setPhase({
+            kind: "busy",
+            step: "Approve USDC for the dev buy",
+            note: "Lets the Portal take exactly this amount.",
+          });
+          const approveSim = await pc.simulateContract({
+            address: LAUNCH_QUOTE,
+            abi: quoteTokenAbi,
+            functionName: "approve",
+            args: [ARGUS_LAUNCH_PORTAL, devBuyQuote6],
+            account: addr,
+          });
+          const approveHash = await wc.writeContract(approveSim.request);
+          // The wallet is asked first and the wait is timed, for the reason
+          // the launch's own receipt wait gives below.
+          const approved = await (walletPublicClient(chosen?.provider) ?? pc)
+            .waitForTransactionReceipt({hash: approveHash, timeout: 120_000})
+            .catch(() => null);
+          if (!approved || approved.status !== "success") {
+            throw new Error("The USDC approval did not confirm, so nothing was launched. Try again.");
+          }
+        }
+      }
+
       // 6. Simulate first. This is where a revert becomes a NAME instead of a
       //    failed transaction the creator has already paid for. `account` is
       //    passed because the salt grind keys off `msg.sender`, so simulating
       //    anonymously would predict a different token address.
       setPhase({kind: "busy", step: "Checking the launch"});
-      const sim = await pc.simulateContract({
-        address: ARGUS_LAUNCH_PORTAL,
-        abi: portalAbi,
-        functionName: "launch",
-        args: [params, meta, salt, hookSalt],
-        account: addr,
-        // 🔴 `msg.value` IS THE OPENING BUY. This was a hardcoded `0n`
-        // under a comment saying this screen offered none, and that stopped
-        // being true when the field above shipped.
-        //
-        // An empty field is still exactly the old launch, and by the contract's
-        // own construction rather than by resemblance: `launch` reaches the buy
-        // only through `if (msg.value != 0) ArgusV4DevBuy.devBuy(...)`, so a
-        // zero here does not run a cheaper dev buy, it runs none.
-        //
-        // STATED ON THE SIMULATION, WHICH IS WHERE IT EARNS ITS SECOND JOB. The
-        // value rides `sim.request` into `writeContract`, so it is written
-        // once and the two cannot disagree - and an amount the wallet cannot
-        // actually cover fails HERE, as a message, instead of at the wallet
-        // after the image has already been pinned and paid for.
-        value: devBuyNative18 ?? 0n,
-      });
-
-      setPhase({kind: "busy", step: "Confirm in your wallet"});
-      const hash = await wc.writeContract(sim.request);
+      let hash: Hex;
+      let predicted: Address;
+      if (quoted) {
+        // #6. NO `value`, AND ITS ABSENCE IS THE POINT: `launch` is not
+        // payable, so a value would revert it. The dev buy rides
+        // `devBuyQuote` and was approved above, and zero there runs no dev buy
+        // at all, exactly as a zero `msg.value` does on #5.
+        const sim = await pc.simulateContract({
+          address: ARGUS_LAUNCH_PORTAL,
+          abi: quotedPortalAbi,
+          functionName: "launch",
+          args: [quotedLaunchParams(params, devBuyQuote6, LAUNCH_QUOTE), meta, salt, hookSalt],
+          account: addr,
+        });
+        setPhase({kind: "busy", step: "Confirm in your wallet"});
+        hash = await wc.writeContract(sim.request);
+        predicted = sim.result;
+      } else {
+        const sim = await pc.simulateContract({
+          address: ARGUS_LAUNCH_PORTAL,
+          abi: portalAbi,
+          functionName: "launch",
+          args: [params, meta, salt, hookSalt],
+          account: addr,
+          // 🔴 `msg.value` IS THE OPENING BUY. This was a hardcoded `0n`
+          // under a comment saying this screen offered none, and that stopped
+          // being true when the field above shipped.
+          //
+          // An empty field is still exactly the old launch, and by the
+          // contract's own construction rather than by resemblance: `launch`
+          // reaches the buy only through `if (msg.value != 0)
+          // ArgusV4DevBuy.devBuy(...)`, so a zero here does not run a cheaper
+          // dev buy, it runs none.
+          //
+          // STATED ON THE SIMULATION, WHICH IS WHERE IT EARNS ITS SECOND JOB.
+          // The value rides `sim.request` into `writeContract`, so it is
+          // written once and the two cannot disagree - and an amount the
+          // wallet cannot actually cover fails HERE, as a message, instead of
+          // at the wallet after the image has already been pinned and paid for.
+          value: devBuyNative18 ?? 0n,
+        });
+        setPhase({kind: "busy", step: "Confirm in your wallet"});
+        hash = await wc.writeContract(sim.request);
+        predicted = sim.result;
+      }
       setTxHash(hash);
 
       setPhase({kind: "busy", step: "Launching", note: "Waiting for the transaction to be mined."});
@@ -1408,7 +1537,7 @@ export default function CreatePage() {
         }
       }
 
-      const launched = token ?? (sim.result as Address);
+      const launched = token ?? predicted;
 
       // 🔴 THE CREATOR GOES TO THEIR TOKEN NOW. This used to end here, on
       // /create, with a link out to the block explorer, because

@@ -46,7 +46,13 @@ import {NextRequest} from "next/server";
 // remembers is the failure; two copies with a test between them is a mirror.
 import {diagnose, mineHookSalt, REQUIRED} from "@/lib/hookSalt/hook-salt-miner.mjs";
 import {ARC_RPCS, withArcRpc} from "@/lib/rpcEndpoints";
-import {hookInitCodeHash, predictHook, predictSplitter} from "@/lib/hookSalt/portal-reads.mjs";
+import {
+    hookInitCodeHash,
+    hookInitCodeHashQuoted,
+    predictHook,
+    predictHookQuoted,
+    predictSplitter,
+} from "@/lib/hookSalt/portal-reads.mjs";
 import {rateLimited, tooMany} from "@/lib/apiGuard";
 
 export const runtime = "nodejs";
@@ -88,6 +94,7 @@ export async function POST(req: NextRequest) {
         tokenSalt?: string;
         buyTaxBps?: number;
         sellTaxBps?: number;
+        quoteAsset?: string;
     };
     try {
         body = await req.json();
@@ -104,6 +111,16 @@ export async function POST(req: NextRequest) {
     if (!portal || !ADDRESS.test(portal)) return bad("portal is not an address");
     if (!creator || !ADDRESS.test(creator)) return bad("creator is not an address");
     if (!tokenSalt || !BYTES32.test(tokenSalt)) return bad("tokenSalt is not a bytes32");
+    // PORTAL #6 ONLY. Its hook's init code carries the launch's quote, so a
+    // quote here selects #6's four-argument reads, and its absence the
+    // three-argument ones every older hooked Portal answers. The create page
+    // sends it off the Portal's own `LAUNCH_STRUCT_WORDS()`. A wrong choice
+    // cannot mine a usable salt either way: #6 has no three-argument hash and
+    // #5 no four-argument one, so the mismatch reverts instead of answering.
+    const quoteAsset = body.quoteAsset;
+    if (quoteAsset !== undefined && (typeof quoteAsset !== "string" || !ADDRESS.test(quoteAsset))) {
+        return bad("quoteAsset is not an address");
+    }
     // 🔴 BOTH LEGS, VALIDATED SEPARATELY AND THEN AS A PAIR. They are
     // two independent immutables on the hook and both enter its creation code,
     // so both enter the address this mines for. A request that omits one does
@@ -136,7 +153,9 @@ export async function POST(req: NextRequest) {
             const sp = await predictSplitter(rpcUrl, portal, creator, tokenSalt);
             return {
                 splitter: sp,
-                initCodeHash: await hookInitCodeHash(rpcUrl, portal, sp, buyTaxBps, sellTaxBps),
+                initCodeHash: quoteAsset
+                    ? await hookInitCodeHashQuoted(rpcUrl, portal, sp, buyTaxBps, sellTaxBps, quoteAsset)
+                    : await hookInitCodeHash(rpcUrl, portal, sp, buyTaxBps, sellTaxBps),
             };
         });
 
@@ -167,7 +186,18 @@ export async function POST(req: NextRequest) {
         // so, instead of on chain where all four salt mistakes revert
         // identically as a bare `HookDeployFailed()`.
         const fromPortal = await withArcRpc((rpcUrl) =>
-            predictHook(rpcUrl, portal, creator, tokenSalt, mined.hookSalt, buyTaxBps, sellTaxBps),
+            quoteAsset
+                ? predictHookQuoted(
+                      rpcUrl,
+                      portal,
+                      creator,
+                      tokenSalt,
+                      mined.hookSalt,
+                      buyTaxBps,
+                      sellTaxBps,
+                      quoteAsset,
+                  )
+                : predictHook(rpcUrl, portal, creator, tokenSalt, mined.hookSalt, buyTaxBps, sellTaxBps),
         );
         // BOTH HALVES, AND THEY ANSWER DIFFERENT QUESTIONS. `valid` is the
         // Portal's own verdict on the mask, which is the check the hook's
@@ -206,7 +236,15 @@ export async function POST(req: NextRequest) {
             // The provenance the caller must send back with a salt. `diagnose`
             // needs it to tell "you changed the tax" from "the Portal moved",
             // and without it every failure collapses to PROVENANCE_MISSING.
-            minedFor: {portal, creator, tokenSalt, buyTaxBps, sellTaxBps, initCodeHash},
+            minedFor: {
+                portal,
+                creator,
+                tokenSalt,
+                buyTaxBps,
+                sellTaxBps,
+                ...(quoteAsset ? {quoteAsset} : {}),
+                initCodeHash,
+            },
             requiredMask: `0x${REQUIRED.toString(16)}`,
         });
     } catch (e) {

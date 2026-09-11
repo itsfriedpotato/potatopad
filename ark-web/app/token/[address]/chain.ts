@@ -594,11 +594,21 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
   // constant. The one figure that genuinely does not exist is the pool's USDC
   // reserve - see `liquidityUsdc6`.
   if (hooked) {
+    // THE LAUNCH'S OWN QUOTE, which Portal #6 records per launch and every
+    // older hooked Portal pins to USDC. It is one of the pool key's five
+    // fields, so a constant here names the wrong pool the day a launch quotes
+    // anything else. See {HookedExtras}.
     const poolId = poolIdFor(address, {
       fee: V4_POOL_FEE,
       tickSpacing: V4_TICK_SPACING,
       hooks: hooked.hook,
+      quote: hooked.quoteAsset,
     }).id;
+    /// Every dollar figure in this branch reads the pool's ratio as USDC's 6dp
+    /// view per token. For a launch quoted in anything else that reading is
+    /// not a price, so those figures are withheld - which the page already
+    /// renders as an absence - rather than printed as if the quote were USDC.
+    const quotedInUsdc = hooked.quoteAsset.toLowerCase() === USDC.toLowerCase();
 
     let v4;
     try {
@@ -651,7 +661,7 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     // A pool that was never initialized reads zero here, which is a real state
     // and not a failure - the same distinction the v3 branch draws below.
     const tokenIsToken0 = launch[3] as boolean;
-    const price = sqrt === 0n ? null : priceUsdc6X18(sqrt, tokenIsToken0, decimals);
+    const price = sqrt === 0n || !quotedInUsdc ? null : priceUsdc6X18(sqrt, tokenIsToken0, decimals);
 
     // 🔴 THE MILESTONE IS READ, NOT ASSUMED ABSENT, AND THAT IS THE FIX.
     // This returned a flat null with a comment saying "no curve on this line",
@@ -781,7 +791,10 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
         // Null ONLY when a read failed, which is the same meaning it has on
         // the v3 branch. A pool that genuinely holds no quote reads zero.
         liquidityUsdc6:
-          liqR.status === "success" && loR.status === "success" && hiR.status === "success"
+          quotedInUsdc &&
+          liqR.status === "success" &&
+          loR.status === "success" &&
+          hiR.status === "success"
             ? quoteReserveV4(
                 liqR.result as bigint,
                 sqrt,

@@ -1,6 +1,7 @@
 import {parseAbi, type Address} from "viem";
 
 import {ARGUS_PORTALS} from "@/lib/arc";
+import {USDC_6} from "@/lib/v4";
 
 /* ------------------------------------------------------------------------- *
  * Which Portal, if any, launched a given token.
@@ -72,10 +73,6 @@ const launchesAbi = parseAbi([
 /// So the line is decided by `LAUNCH_STRUCT_WORDS()`, a constant this Portal
 /// declares and the older two revert on. Confirmed against the live chain, not
 /// read from source.
-/// How many launch shapes are asked of every Portal, in ONE place so the
-/// builder and the consumer cannot drift apart. See the note at the consumer.
-const SHAPES_PER_PORTAL = 3;
-
 export const bondedLaunchesAbi = parseAbi([
   "function launches(address) view returns (address creator, int24 tickStart, bool tokenIsToken0, address locker, address hook, address splitter, uint16 buyTaxBps, uint16 sellTaxBps, uint256 positionId, int24 tickBond)",
 ]);
@@ -83,6 +80,57 @@ export const bondedLaunchesAbi = parseAbi([
 export const hookedLaunchesAbi = parseAbi([
   "function launches(address) view returns (address creator, int24 tickStart, bool tokenIsToken0, address locker, address hook, address splitter, uint16 buyTaxBps, uint16 sellTaxBps, uint256 positionId)",
 ]);
+
+/// PORTAL #6's `launches`, the FOURTH shape. ELEVEN outputs: the bonded
+/// shape's ten in the same order, then `quoteAsset`, because a #6 launch names
+/// the quote it trades against instead of inheriting one the Portal pinned in
+/// its constructor.
+///
+/// 🔴 WIDTH SETTLES ONLY ONE DIRECTION, WHICH IS WHY THE DISCRIMINATOR SETTLES
+/// BOTH. Measured against viem 2.56 rather than argued: this decode FAILS
+/// against a ten-word return (position out of bounds), so a bonded record can
+/// never be misread as an eleven-word one. The other direction is the silent
+/// one. The ten-output bonded decode SUCCEEDS against an eleven-word return by
+/// reading words 0-9 and ignoring the rest, so a #6 record picked by "whichever
+/// decodes" renders with every field right except the one that says what the
+/// launch is priced in. `LAUNCH_STRUCT_WORDS()` answering 11 is what selects
+/// this shape, and nothing else does.
+export const quotedLaunchesAbi = parseAbi([
+  "function launches(address) view returns (address creator, int24 tickStart, bool tokenIsToken0, address locker, address hook, address splitter, uint16 buyTaxBps, uint16 sellTaxBps, uint256 positionId, int24 tickBond, address quoteAsset)",
+]);
+
+/// The discriminator, defined ONCE for the three things that ask it: this
+/// lookup, the board and the create page. The bonded Portals (#4, #5) answer
+/// 10, Portal #6 answers 11, and the three older Portals REVERT because they
+/// predate it.
+export const structWordsAbi = parseAbi(["function LAUNCH_STRUCT_WORDS() view returns (uint8)"]);
+
+/// Which `launches` shape a Portal speaks, from its own `LAUNCH_STRUCT_WORDS()`.
+///
+///   undeclared  the call reverted, passed in as null: one of the three older
+///               Portals, which the caller tells apart by other means. NOT a
+///               claim that the Portal is broken.
+///   bonded      10, #4 and #5: `bondedLaunchesAbi`.
+///   quoted      11, #6: `quotedLaunchesAbi`.
+///   unknown     any other width: a Portal newer than this site. REFUSED
+///               rather than decoded with the nearest shape, because the
+///               nearest shape is exactly how an eleven-word record would lose
+///               its quote.
+export type RecordShape = "undeclared" | "bonded" | "quoted" | "unknown";
+
+export function recordShape(words: number | null): RecordShape {
+  if (words === null) return "undeclared";
+  if (words === 10) return "bonded";
+  if (words === 11) return "quoted";
+  return "unknown";
+}
+
+/// How many reads each Portal gets in one lookup, in ONE place so the builder,
+/// the consumer and the test doubles cannot drift apart: the four `launches`
+/// shapes, then the discriminator. Exported so a double imports it rather than
+/// keeping its own copy - see the note at the consumer for what a stride
+/// disagreement does.
+export const LAUNCH_READS_PER_PORTAL = 5;
 
 export const portalsAbi = parseAbi([
   "function tokenCount() view returns (uint256)",
@@ -106,6 +154,20 @@ export type LaunchRecord = readonly [
   bigint,
 ];
 
+/// What only the hooked lines record, carried out of `resolveLaunch` beside
+/// the normalised record. See {LaunchLookup}'s `hooked`.
+export type HookedExtras = {
+  hook: Address;
+  splitter: Address;
+  buyTaxBps: number;
+  sellTaxBps: number;
+  /// What the launch trades against, and one of the five fields of its pool
+  /// key, so a wrong one names a pool that does not exist. WORD 11 of a #6
+  /// record. On #3 to #5 it is USDC's 6dp view, because those Portals PIN it in
+  /// their constructors: a chain fact there too, just not a per-launch one.
+  quoteAsset: Address;
+};
+
 export type LaunchLookup =
   /// A Portal claims this token, and `portal` is which one.
   | {
@@ -121,12 +183,7 @@ export type LaunchLookup =
       /// only get it from here.
       ///
       /// `null` on the legacy line, where the token answers for itself.
-      hooked: {
-        hook: Address;
-        splitter: Address;
-        buyTaxBps: number;
-        sellTaxBps: number;
-      } | null;
+      hooked: HookedExtras | null;
     }
   /// EVERY Portal answered, and none of them has ever launched this token. This
   /// is the only branch that is a claim about the token itself.
@@ -142,26 +199,56 @@ export type LaunchLookup =
 /// fake without standing up a chain. `multicall` is typed loosely on purpose:
 /// pinning viem's full generic signature here would make the fake impossible to
 /// write, which is the same as having no test.
-/// 🔴 THE SEAM CARRIES BOTH SHAPES, because the two lines answer the same
-/// function name with different output tuples and one lookup asks for both. The
-/// result is typed as the union too: a hooked answer is NINE values, normalised
-/// to the ten-field record by `resolveLaunch` before any caller sees it.
+/// 🔴 THE SEAM CARRIES EVERY SHAPE AND THE DISCRIMINATOR, because the lines
+/// answer the same function name with different output tuples and one lookup
+/// asks for all of them, plus `LAUNCH_STRUCT_WORDS()` to say which is real. The
+/// result is typed as the union too: a hooked answer is nine, ten or eleven
+/// values, normalised to the ten-field record by `resolveLaunch` before any
+/// caller sees it, and the discriminator's answer is a number.
 export type LaunchReader = {
   multicall(args: {
     allowFailure: true;
-    contracts: readonly {
-      address: Address;
-      abi: typeof launchesAbi | typeof bondedLaunchesAbi | typeof hookedLaunchesAbi;
-      functionName: "launches";
-      args: readonly [Address];
-    }[];
+    contracts: readonly (
+      | {
+          address: Address;
+          abi:
+            | typeof launchesAbi
+            | typeof bondedLaunchesAbi
+            | typeof hookedLaunchesAbi
+            | typeof quotedLaunchesAbi;
+          functionName: "launches";
+          args: readonly [Address];
+        }
+      | {address: Address; abi: typeof structWordsAbi; functionName: "LAUNCH_STRUCT_WORDS"}
+    )[];
   }): Promise<
     readonly (
-      | {status: "success"; result: LaunchRecord | readonly unknown[]}
+      | {status: "success"; result: LaunchRecord | readonly unknown[] | number}
       | {status: "failure"; error: unknown}
     )[]
   >;
 };
+
+/// A bonded or #6 record, normalised to the ten-field legacy shape callers
+/// read, with the real `tickBond` in slot 2 where the milestone is looked for.
+/// `bonded` stays false because the flag is NOT in either struct - it lives on
+/// the hook, and nothing here reads the hook. Words 0-9 are the same fields in
+/// the same order on both lines, which is what lets one function serve both.
+function fromBonded(b: readonly unknown[]): LaunchRecord {
+  return [b[0], b[1], b[9], b[2], false, ZERO, ZERO, ZERO, b[3], b[8]] as unknown as LaunchRecord;
+}
+
+/// The hooked-line fields the normalised record has no slot for. Words 4-7 are
+/// the same fields on all three hooked shapes.
+function extrasOf(r: readonly unknown[], quoteAsset: Address): HookedExtras {
+  return {
+    hook: r[4] as Address,
+    splitter: r[5] as Address,
+    buyTaxBps: Number(r[6]),
+    sellTaxBps: Number(r[7]),
+    quoteAsset,
+  };
+}
 
 /**
  * Ask every Portal about one token.
@@ -201,6 +288,13 @@ export async function resolveLaunch(
     // failed. A Portal cannot be both.
     answers = await pc.multicall({
       allowFailure: true,
+      //
+      // 🔴 AND THE DISCRIMINATOR RIDES THE SAME CALL. Portal #6's record is
+      // eleven words and the bonded one is ten, and a ten-output decode of the
+      // eleven-word record SUCCEEDS with the quote silently dropped, so the
+      // ordering below cannot tell those two apart. `LAUNCH_STRUCT_WORDS()`
+      // can, and asking it here costs no round trip: the whole fan-out is
+      // still one `eth_call`.
       contracts: portals.flatMap((address) => [
         {address, abi: launchesAbi, functionName: "launches" as const, args: [token] as const},
         {address, abi: bondedLaunchesAbi, functionName: "launches" as const, args: [token] as const},
@@ -210,6 +304,8 @@ export async function resolveLaunch(
           functionName: "launches" as const,
           args: [token] as const,
         },
+        {address, abi: quotedLaunchesAbi, functionName: "launches" as const, args: [token] as const},
+        {address, abi: structWordsAbi, functionName: "LAUNCH_STRUCT_WORDS" as const},
       ]),
     });
   } catch {
@@ -219,28 +315,63 @@ export async function resolveLaunch(
   }
 
   let unreadable = false;
-  const claimants: {
-    portal: Address;
-    launch: LaunchRecord;
-    hooked: {hook: Address; splitter: Address; buyTaxBps: number; sellTaxBps: number} | null;
-  }[] = [];
+  const claimants: {portal: Address; launch: LaunchRecord; hooked: HookedExtras | null}[] = [];
   portals.forEach((portal, i) => {
-    let hookedExtras: {
-      hook: Address;
-      splitter: Address;
-      buyTaxBps: number;
-      sellTaxBps: number;
-    } | null = null;
-    // 🔴 THREE ANSWERS PER PORTAL, AND `SHAPES_PER_PORTAL` IS WHY THIS
+    let hookedExtras: HookedExtras | null = null;
+    // 🔴 FIVE ANSWERS PER PORTAL, AND `LAUNCH_READS_PER_PORTAL` IS WHY THIS
     // READS FROM A CONSTANT RATHER THAN A TYPED LITERAL. A builder above and a
     // consumer here disagreeing about the stride has broken this codebase FOUR
     // separate times, and it never throws: viem decodes multicall results
     // POSITIONALLY, so an off-by-one stride hands back a different Portal's
     // answer, fully decoded and entirely wrong.
-    const flat = answers[i * SHAPES_PER_PORTAL];
-    const bonded = answers[i * SHAPES_PER_PORTAL + 1];
-    const hooked = answers[i * SHAPES_PER_PORTAL + 2];
+    const at = i * LAUNCH_READS_PER_PORTAL;
+    const flat = answers[at];
+    const bonded = answers[at + 1];
+    const hooked = answers[at + 2];
+    const quoted = answers[at + 3];
+    const words = answers[at + 4];
 
+    // 🔴 A PORTAL THAT DECLARES ITS WIDTH IS READ AT THAT WIDTH AND AT NO
+    // OTHER. The decode ordering further down exists because the three older
+    // Portals cannot say what they are. The bonded Portals and #6 can, so for
+    // them the answer is taken rather than inferred.
+    const shape = recordShape(words?.status === "success" ? Number(words.result) : null);
+    if (shape === "unknown") {
+      // A Portal newer than this site. Its record is not decoded with the
+      // nearest shape - see {recordShape} - and a Portal we cannot read is
+      // `unreadable`, never `none`.
+      console.error(
+        `[portals] ${portal} declares a ${String(words?.status === "success" ? words.result : "?")}-word ` +
+          `launch record, which this site cannot decode. Treated as unreadable.`
+      );
+      unreadable = true;
+      return;
+    }
+    if (shape === "bonded" || shape === "quoted") {
+      const answer = shape === "quoted" ? quoted : bonded;
+      // DECLARED A WIDTH AND FAILED ITS OWN DECODE. That is a contradiction
+      // about the Portal, not a "no" about the token, so it is `unreadable` -
+      // and it is NOT retried at a narrower width, which would succeed and hand
+      // back a record with its tail missing.
+      if (answer?.status !== "success") {
+        unreadable = true;
+        return;
+      }
+      const r = answer.result as unknown as readonly unknown[];
+      // Answered, and never launched this token: the all-zero struct. A real
+      // "no", and distinct from the failure above.
+      if (r[0] === ZERO) return;
+      claimants.push({
+        portal,
+        launch: fromBonded(r),
+        hooked: extrasOf(r, shape === "quoted" ? (r[10] as Address) : USDC_6),
+      });
+      return;
+    }
+
+    // UNDECLARED: the three older Portals, read EXACTLY as they were before the
+    // discriminator was asked, so #1 to #3 cannot notice this change.
+    //
     // Neither shape answered, so this Portal was not asked successfully at all.
     // NOT evidence about the token - see the note on the `unreadable` branch.
     if (
@@ -278,28 +409,17 @@ export async function resolveLaunch(
     // Against the older nine-word Portal the bonded decode FAILS rather than
     // guessing, which is what makes it a discriminator and not a coin flip.
     const claim =
-      flat?.status === "success" && flat.result[0] !== ZERO
+      flat?.status === "success" && (flat.result as unknown as readonly unknown[])[0] !== ZERO
         ? (flat.result as unknown as LaunchRecord)
         : bonded?.status === "success" &&
             (bonded.result as unknown as readonly unknown[])[0] !== ZERO
           ? (() => {
-              const b = bonded.result as unknown as readonly [
-                Address, number, boolean, Address, Address, Address, number, number, bigint,
-                number,
-              ];
-              hookedExtras = {
-                hook: b[4],
-                splitter: b[5],
-                buyTaxBps: Number(b[6]),
-                sellTaxBps: Number(b[7]),
-              };
-              // Normalised to the ten-field legacy shape callers read, with the
-              // real `tickBond` in slot 2 where the milestone is looked for.
-              // `bonded` stays false because the flag is NOT in this struct -
-              // it lives on the hook, and nothing here reads the hook.
-              return [
-                b[0], b[1], b[9], b[2], false, ZERO, ZERO, ZERO, b[3], b[8],
-              ] as unknown as LaunchRecord;
+              const b = bonded.result as unknown as readonly unknown[];
+              // The PINNED quote: only a Portal that declared no width reaches
+              // this branch, and every hooked Portal before #6 quotes USDC's
+              // 6dp view. See {fromBonded} for the normalisation.
+              hookedExtras = extrasOf(b, USDC_6);
+              return fromBonded(b);
             })()
           : hooked?.status === "success" &&
               (hooked.result as unknown as readonly unknown[])[0] !== ZERO
@@ -316,12 +436,7 @@ export async function resolveLaunch(
                 const h = hooked.result as unknown as readonly [
                   Address, number, boolean, Address, Address, Address, number, number, bigint,
                 ];
-                hookedExtras = {
-                  hook: h[4],
-                  splitter: h[5],
-                  buyTaxBps: Number(h[6]),
-                  sellTaxBps: Number(h[7]),
-                };
+                hookedExtras = extrasOf(h, USDC_6);
                 return [
                   h[0], h[1], 0, h[2], false, ZERO, ZERO, ZERO, h[3], h[8],
                 ] as unknown as LaunchRecord;
