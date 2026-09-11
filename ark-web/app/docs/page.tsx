@@ -271,7 +271,7 @@ export default function DocsPage() {
             <Facts
               rows={[
                 ["Chain", "Arc mainnet, chain id 5042"],
-                ["Quote token", "Set per launch from an approved list. The site launches in USDC, which is also the gas token."],
+                ["Quote token", "Set per launch from an approved list. The site launches in USDC: on Arc the gas token itself is USDC."],
                 ["Venue", "Uniswap v4. Fee tier 1% (10000), tick spacing 200."],
                 ["Pool opens", "In the launch transaction. Any router can trade it from block one."],
                 [
@@ -422,7 +422,7 @@ export default function DocsPage() {
                 ["Router fee", "The router's own, about 1% on most Arc routers", "The router, not Argus"],
                 ["Launch fee", "None, gas only", ""],
                 ["Migration fee", "None", ""],
-                ["Transfer tax", "None, wallet to wallet is untaxed", ""],
+                ["Transfer tax", "None. The tax applies only to trades; transfers are untaxed.", ""],
               ]}
             />
             <Bullets
