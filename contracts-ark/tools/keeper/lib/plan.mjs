@@ -520,7 +520,8 @@ export async function inspectCreatorRoute(rpc, launch) {
           `pays ${row.creatorPayoutAsset}, ${where}). #6 credits every creator share to ${parkedField}, and ` +
           `claim(address) simulates clean only because on #6 it is an ERC-20 transfer of ${q.symbol}, which ` +
           `runs no code in the recipient: it would move the share into a tracker with no path to pay ` +
-          `${q.symbol} to anyone. The keeper will NOT claim it and will NOT crank collect() on this launch. ` +
+          `${q.symbol} to anyone. The keeper claims no creator share on any launch, and on this one it will ` +
+          `NOT crank collect() either. ` +
           `Already credited: ${parked}. Cranking is permissionless, so anybody can still do it by hand; each ` +
           `crank delivers the treasury share and credits the creator share where it cannot be delivered.`,
       };
@@ -1492,7 +1493,9 @@ export async function planCreatorClaim(rpc, launch, ctx) {
           `🔴 THE CREATOR IS A REWARD TRACKER THAT CANNOT PAY THIS OUT (${creator}, mode=${route.creatorRewardMode}, ` +
           `pays ${payout ?? "an unreadable asset"}). On Portal #6 claim(address) is an ERC-20 transfer of ${q.symbol}, ` +
           `which that tracker accepts and has no path to pay to anyone, so claiming would destroy the creator's ` +
-          `share. The keeper will NOT claim it. Parked in claimableQuote6 it is at least still in the splitter.`,
+          `share. This keeper claims no creator share on any launch, so it was never going to send this one; ` +
+          `what is different HERE is that nobody should, which is why this row does not point the creator at ` +
+          `the site either. Parked in claimableQuote6 it is at least still in the splitter.`,
       };
     }
   }
