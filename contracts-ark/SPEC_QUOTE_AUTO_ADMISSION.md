@@ -380,6 +380,22 @@ partners' indexers may read.
 kills every sell in every market paired against it, because the hook moves the quote inside
 the swap.
 
+### 5b.1 What the two reviews found, and what changed (2026-09-11)
+
+Portal #7 was reviewed in two passes before any deploy. Neither found anything critical or
+high. Reports: `scratchpad/review-p7-a.md` (Portal7, Token7, Converter) and
+`review-p7-b.md` (Splitter7, Registry, Forwarder).
+
+| finding | ruling |
+|---|---|
+| **M-1, medium: the conversion budget is per LAUNCH, not per route.** Three launches on one route sold 14,999 ppm of its depth in one block against a single 5,000 ppm ceiling, and a stolen key could sandwich all of them at once. | **Fixed before deploy.** The window budget moves into the forwarder and is counted PER ROUTE, the only path any key has. |
+| **L-1: the ceiling is frozen per launch forever**, so a 65-70% fall in a route's liquidity leaves a launch sandwichable. | **Fixed with M-1.** The per-route ceiling becomes Safe-settable on the forwarder (instant to lower), so it can follow the route's depth. Rate limits are all the Safe controls; it still cannot move money. |
+| **L-2: the planned forwarder check was too weak.** "Has code and answers admin() == Safe" passes a lookalike, a proxy, or an EIP-7702 delegated EOA. | **Fixed.** The registry pins the forwarder as an IMMUTABLE and accepts only it or zero. |
+| **L-3: the Safe can remove every key for 7 days** and so force every live launch's dividend share into liquidity. | **Documented, not removed.** The fallback is the owner's choice. The comments claiming the Safe has no power over launch money are corrected. |
+| L-1 (review A): a later splitter pointer swap could bind a converter wired to the wrong USDC. | Fixed: the Portal's binding check reads the converter's own addresses. |
+| L-2 (review A): a quote with no route or keeper fails late, inside splitter init. | Fixed if it fits Portal7's byte margin, otherwise covered by a site pre-check and the Safe's step order. |
+| L-3 (review A): readers cannot tell a #7 launch from a #6 one, and `sumByCurrency` would show USDC payouts 1e12 too small. | Site and keeper work, in hand on `feat/site-portal7` and `feat/keeper-portal7`. A live conversion keeper gates the approval of any non-USDC quote on #7. |
+
 **The planned keep-list, measured on Arc (block 20,354,546, every token ever minted):**
 
 | asset | on Arc | who controls it | USDC depth (2% move) |
