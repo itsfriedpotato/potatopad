@@ -271,7 +271,7 @@ export default function DocsPage() {
             <Facts
               rows={[
                 ["Chain", "Arc mainnet, chain id 5042"],
-                ["Quote token", "Set per launch from an approved list. Only USDC so far, which is also the gas token."],
+                ["Quote token", "Set per launch from an approved list. The site launches in USDC, which is also the gas token."],
                 ["Venue", "Uniswap v4. Fee tier 1% (10000), tick spacing 200."],
                 ["Pool opens", "In the launch transaction. Any router can trade it from block one."],
                 [
