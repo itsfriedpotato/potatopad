@@ -69,6 +69,13 @@ export function DailyBars({
               // Click as well as hover, so the readout is reachable on a touch
               // screen, where there is no hover at all. Pressing the open bar
               // closes it.
+              //
+              // WITH A POINTER, clicking the bar already under the cursor
+              // therefore hides its readout until you leave and come back,
+              // because `onMouseEnter` opened it and this toggles it shut.
+              // Left alone: touch is the case the click exists for and is
+              // unaffected, and a pointer user who wants the card back has it
+              // on the next move.
               onClick={() => setActive((a) => (a === i ? null : i))}
               onMouseEnter={() => setActive(i)}
               onMouseLeave={() => setActive((a) => (a === i ? null : a))}
