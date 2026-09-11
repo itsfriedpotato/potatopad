@@ -272,6 +272,19 @@ admitted that now reads `quoteApproved == false` as denied.
 
 ## 4. THE /create PICKER AND THE REQUEST PATH
 
+**The flow (owner, 2026-09-11): self-serve when it qualifies, a request only when it does
+not.**
+
+1. The user pastes a token. The site simulates `module.nominate(token, evidence)` with
+   `eth_call` from the user's address, so the module is the only judge of eligibility and
+   the site cannot promise what the contract would refuse. Each failed rule reverts with its
+   own custom error carrying the measured value and the threshold.
+2. It passes: the row shows **Add**. The user sends `nominate` from their own wallet (one
+   transaction, a fraction of a cent). The row becomes "In review, 72h left". When the
+   window completes, the keeper calls `admit()`; nobody signs and the user does nothing more.
+3. It fails: the row shows the failed rule (`Locked USDC $12.4k of $30k`) and **Request**,
+   which goes to the Safe's manual queue.
+
 Shaped on the owner's reference (Pons v2's "Paired asset" select). Full wireframe in the
 research notes; the essentials:
 
