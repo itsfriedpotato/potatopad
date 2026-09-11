@@ -3095,6 +3095,15 @@ describe("the hooked line", () => {
      * gets its own double below, unbound because its source is not in this tree.
      */
     const TRANSFER_FAILED = {error: {code: 3, message: "execution reverted", data: sig4("TransferFailed()")}};
+    // One tracker double for both generations below, written once so its
+    // binding appears once (prove-rpc-fakes rebinds it by that literal).
+    const routeTracker = (mode) =>
+      contractFake("route-hooked-tracker", "ArgusV4RewardTracker", CREATOR, {
+        answers: {
+          [SEL.trackerMode]: {result: ret(w(mode))},
+          [SEL.payoutAsset]: {result: ret(aWord(TRACKER))},
+        },
+      });
     const hookedRoute = (mode) =>
       chainOf([
         contractFake("route-hooked-splitter", "ArgusV4HookedSplitter", SPLITTER, {
@@ -3104,12 +3113,7 @@ describe("the hooked line", () => {
             [SEL.claimFor]: () => (mode === 1 ? {result: ret(w(parked6), w(0))} : TRANSFER_FAILED),
           },
         }),
-        contractFake("route-hooked-tracker", "ArgusV4RewardTracker", CREATOR, {
-          answers: {
-            [SEL.trackerMode]: {result: ret(w(mode))},
-            [SEL.payoutAsset]: {result: ret(aWord(TRACKER))},
-          },
-        }),
+        routeTracker(mode),
       ]);
     const launch = {locker: LOCKER, splitter: SPLITTER, kind: "v4hooked", symbol: "HOOKED"};
 
@@ -3142,12 +3146,7 @@ describe("the hooked line", () => {
             throw fidelityFailure(`the frozen splitter double was sent ${sel}, which it does not model`);
           }
         ),
-        contractFake("route-hooked-tracker", "ArgusV4RewardTracker", CREATOR, {
-          answers: {
-            [SEL.trackerMode]: {result: ret(w(2))},
-            [SEL.payoutAsset]: {result: ret(aWord(TRACKER))},
-          },
-        }),
+        routeTracker(2),
       ]);
     const frozen = await inspectCreatorRoute(fakeRpc(frozenRoute()), launch);
     assert.equal(frozen.strands, true);

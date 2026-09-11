@@ -224,6 +224,30 @@ const REBIND = [
   ["splitter-tracker", '"splitter-tracker", "ArgusV4HookedSplitter"', '"splitter-tracker", "ArgusV4FeeLocker"',
    "reports when the token and the splitter disagree about who pays the holders",
    "reads the hooked creator off the splitter, and the parked balance in 6dp"],
+  // Pricing a non-gas quote. The venue doubles are built together in one chain,
+  // so any one rebound breaks every test on that chain; the control is the pure
+  // arithmetic test, which uses no double at all.
+  ["price-v3-factory", '"price-v3-factory", "IUniswapV3.sol:IUniswapV3Factory"', '"price-v3-factory", "ArgusPortal"',
+   "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+   "derives BABYARGUS's pool id from its key, and prices ARGUS off the tick as well as off sqrtP"],
+  ["price-usdc", '"price-usdc", "IERC20Metadata"', '"price-usdc", "ArgusPortal"',
+   "prices ARGUS off its deepest USDC pool, at the lowest of three agreeing reads",
+   "derives BABYARGUS's pool id from its key, and prices ARGUS off the tick as well as off sqrtP"],
+  ["price-pad6", '"price-pad6", "ArgusV4Portal6"', '"price-pad6", "ArgusFeeLocker"',
+   "collects BABYARGUS when its ARGUS harvest is worth its gas in USDC, and values the BABY leg by two hops",
+   "derives BABYARGUS's pool id from its key, and prices ARGUS off the tick as well as off sqrtP"],
+  ["price-baby-locker", '"price-baby-locker", "ArgusV4HookedLocker"', '"price-baby-locker", "ArgusFeeLocker"',
+   "collects BABYARGUS when its ARGUS harvest is worth its gas in USDC, and values the BABY leg by two hops",
+   "derives BABYARGUS's pool id from its key, and prices ARGUS off the tick as well as off sqrtP"],
+  ["price-claim-splitter", '"price-claim-splitter", "ArgusV4HookedSplitter"', '"price-claim-splitter", "ArgusV4FeeLocker"',
+   "weighs BABYARGUS's creator claim in USDC, and refuses it without a price",
+   "derives BABYARGUS's pool id from its key, and prices ARGUS off the tick as well as off sqrtP"],
+  ["price-baby-splitter", '"price-baby-splitter", "ArgusV4HookedSplitter6"', '"price-baby-splitter", "ArgusV4FeeLocker"',
+   "splits BABYARGUS's harvest at the pool price, and not at one ARGUS to the USDC",
+   "derives BABYARGUS's pool id from its key, and prices ARGUS off the tick as well as off sqrtP"],
+  ["price-baby-tracker", '"price-baby-tracker", "ArgusV4RewardTracker6"', '"price-baby-tracker", "ArgusV4LaunchToken"',
+   "pays BABYARGUS's holders at the pool price, and refuses without one",
+   "derives BABYARGUS's pool id from its key, and prices ARGUS off the tick as well as off sqrtP"],
 ];
 
 const DECLARATION = REBIND.map(([router, from, to, kills, control]) => ({
