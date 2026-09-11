@@ -42,7 +42,7 @@
       "launchStructWords": 11,
       "launchStructWordsAnswer": 11,
       "deployBlock": 20240260,
-      "note": "Every new launch goes here. The eleventh word of launches(token), index 10, is the quote asset that launch trades against, chosen per launch from the quotes the admin has approved (only 0x3600 USDC so far). launch() is not payable: the dev buy is pulled as an ERC-20 after an approve. The admin, a 2-of-3 Safe, approves and revokes quotes INSTANTLY and changes hookStore, splitterImpl and lockerImpl behind a four hour timelock, all for FUTURE launches only. tokenImpl, treasury, treasuryBps and devBuyMaxBps are immutable. Its reward registry is a new LaunchConfig, addresses.launchConfig."
+      "note": "Every new launch goes here. The eleventh word of launches(token), index 10, is the quote asset that launch trades against, chosen per launch from the quotes the admin has approved (every launch so far uses 0x3600 USDC). launch() is not payable: the dev buy is pulled as an ERC-20 after an approve. The admin, a 2-of-3 Safe, approves and revokes quotes INSTANTLY and changes hookStore, splitterImpl and lockerImpl behind a four hour timelock, all for FUTURE launches only. tokenImpl, treasury, treasuryBps and devBuyMaxBps are immutable. Its reward registry is a new LaunchConfig, addresses.launchConfig."
     },
     {
       "address": "0x07a688a001f416cc433c68ff56aa26bc5131cc6e",
@@ -176,7 +176,7 @@
       "signConvention": "🔴 v4 SIGNS ITS AMOUNTS FROM THE SWAPPER'S SIDE, WHICH IS THE OPPOSITE OF UNISWAP v3. On v3 a negative leg is the amount that LEFT the pool. On v4 a negative leg is what the SWAPPER PAID. So a buy of the token is `tokenAmount < 0` on v3 and `tokenAmount > 0` on v4, and a decoder shared between the two labels every trade backwards on one of them. Nothing throws and nothing looks wrong: the magnitudes are identical either way and only the side flips.",
       "signConventionEvidence": "Measured on Arc mainnet, not read off a doc. sqrtPriceX96 is emitted INSIDE the swap log, so the direction the pool moved is knowable from the logs alone with no opinion about which token is which, and liquidity changes do not move it. Correlating sign(amount0) against that direction across consecutive swaps in one pool: v4, 48 pairs over 13 pools, 48 swapper / 0 pool. v3, 217 pairs over 67 pools, 0 swapper / 217 pool. Unanimous both ways.",
       "sideRule": "isBuy = tokenLeg > 0 on v4. Take magnitudes with abs() for size and volume: those are identical under either convention, which is why a volume figure can look perfectly correct while every side is inverted.",
-      "quoteLegUnits": "The quote leg is in that launch's quote's own decimals: 6 for USDC, the only quote approved so far. Read decimals() off the quote at index 10 rather than assuming 6."
+      "quoteLegUnits": "The quote leg is in that launch's quote's own decimals, 6 for USDC. Read decimals() off the quote at index 10 rather than assuming 6."
     },
     "legacyTokenCreated": {
       "note": "The legacy line's TokenCreated is a DIFFERENT event with a different body: its fifth field is `address pool`, not `bytes32 poolId`. Decoding a legacy log against the hooked parameter list does not throw; it returns whichever strings happen to line up. Match on topic0. Every hooked Portal, #6 included, emits the SAME hooked event: #6 declares the same nine inputs as #5, and this topic0 is present in both runtimes.",
@@ -192,7 +192,7 @@
     "approved": [
       "0x3600000000000000000000000000000000000000"
     ],
-    "approvedNote": "What quoteApproved(address) answered true for when this was generated. Rebuild the live set from QuoteApproved and QuoteRevoked logs on the Portal from its deploy block: the constructor emitted QuoteApproved for the default, so the logs alone are complete.",
+    "approvedNote": "Quotes this bundle vouches for, each confirmed by quoteApproved(address) when this was generated. The live set can hold more: Rebuild the live set from QuoteApproved and QuoteRevoked logs on the Portal from its deploy block: the constructor emitted QuoteApproved for the default, so the logs alone are complete.",
     "check": "quoteApproved(address) returns (bool)",
     "admission": "A launch naming a quote that is not approved reverts QuoteNotApproved, whoever calls.",
     "approve": "approveQuote(address), admin only. INSTANT: no queue and no timelock. Emits QuoteApproved(quote).",

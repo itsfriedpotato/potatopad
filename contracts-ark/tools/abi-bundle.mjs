@@ -581,7 +581,7 @@ function build() {
         "Every new launch goes here. The eleventh word of launches(token), " +
         "index 10, is the quote asset that launch trades against, chosen per " +
         "launch from the quotes " +
-        "the admin has approved (only 0x3600 USDC so far). launch() is not " +
+        "the admin has approved (every launch so far uses 0x3600 USDC). launch() is not " +
         "payable: the dev buy is pulled as an ERC-20 after an approve. The " +
         "admin, a 2-of-3 Safe, approves and revokes quotes INSTANTLY and " +
         "changes hookStore, splitterImpl and lockerImpl behind a four hour " +
@@ -788,7 +788,7 @@ function build() {
         sideRule:
           "isBuy = tokenLeg > 0 on v4. Take magnitudes with abs() for size and volume: those are identical under either convention, which is why a volume figure can look perfectly correct while every side is inverted.",
         quoteLegUnits:
-          "The quote leg is in that launch's quote's own decimals: 6 for USDC, the only quote approved so far. Read decimals() off the quote at index 10 rather than assuming 6.",
+          "The quote leg is in that launch's quote's own decimals, 6 for USDC. Read decimals() off the quote at index 10 rather than assuming 6.",
       },
       legacyTokenCreated: {
         note: "The legacy line's TokenCreated is a DIFFERENT event with a different body: its fifth field is `address pool`, not `bytes32 poolId`. Decoding a legacy log against the hooked parameter list does not throw; it returns whichever strings happen to line up. Match on topic0. Every hooked Portal, #6 included, emits the SAME hooked event: #6 declares the same nine inputs as #5, and this topic0 is present in both runtimes.",
@@ -807,7 +807,7 @@ function build() {
       // Each entry is checked by `--verify`; completeness is not. See the header.
       approved: ["0x3600000000000000000000000000000000000000"],
       approvedNote:
-        "What quoteApproved(address) answered true for when this was generated. Rebuild the live set from QuoteApproved and QuoteRevoked logs on the Portal from its deploy block: the constructor emitted QuoteApproved for the default, so the logs alone are complete.",
+        "Quotes this bundle vouches for, each confirmed by quoteApproved(address) when this was generated. The live set can hold more: Rebuild the live set from QuoteApproved and QuoteRevoked logs on the Portal from its deploy block: the constructor emitted QuoteApproved for the default, so the logs alone are complete.",
       check: "quoteApproved(address) returns (bool)",
       admission: "A launch naming a quote that is not approved reverts QuoteNotApproved, whoever calls.",
       approve: "approveQuote(address), admin only. INSTANT: no queue and no timelock. Emits QuoteApproved(quote).",
