@@ -268,13 +268,13 @@ fork-preflight:
 # against a checked-in list, so that a removal has to be named to pass and an
 # arrival cannot be cancelled out by a departure. Recorded, not built here.
 #
-# 🔴 14/8/41 -> 23/9/80, AND TWO LINES MOVED IT, NOT ONE. The number is written
+# 🔴 14/8/41 -> 24/9/80, AND TWO LINES MOVED IT, NOT ONE. The number is written
 # as TWO GROUPS so neither is absorbed into the other. Measured on
 # `feat/portal7`, forge 1.5.1-stable, `forge build --ast --force`:
 #
 #   pins here       14 contracts   8 libraries   41 untested
 #   arc-chain       18             9             54     220 paths   0 violations
-#   feat/portal7    23             9             80     291 paths   0 violations
+#   feat/portal7    24             9             80     292 paths   0 violations
 #
 #   GROUP 1, PORTAL #6, NEVER RESTATED. arc-chain at `8e33272` exits 2 against
 #   the pins above: `make census` has been RED there since Portal #6 landed.
@@ -286,11 +286,13 @@ fork-preflight:
 #   copied, and Tracker6's withdraw and withdrawFor via _payOrPark, #5
 #   tracker's two copied. 41 + 13 = 54 exactly, and no row of the 41 left.
 #
-#   GROUP 2, PORTAL #7. +5 contracts (ArgusQuoteRouteRegistry,
-#   ArgusUsdcConverter, ArgusV4HookedSplitter7, ArgusV4LaunchToken7,
-#   ArgusV4Portal7), +0 libraries, +26 untested, diffed over the full row
-#   table against arc-chain rather than inferred from the count, and NONE
-#   left:
+#   GROUP 2, PORTAL #7. +6 contracts (ArgusKeeperForwarder,
+#   ArgusQuoteRouteRegistry, ArgusUsdcConverter, ArgusV4HookedSplitter7,
+#   ArgusV4LaunchToken7, ArgusV4Portal7), +0 libraries, +26 untested, diffed
+#   over the full row table against arc-chain rather than inferred from the
+#   count, and NONE left. The forwarder, added with the owner's keeper
+#   rotation ruling, adds one path (its `convert` call, which bubbles the
+#   splitter's revert) and no untested row: 291 paths became 292.
 #     ArgusUsdcConverter, 9: convert via _pull, _sellV2, _send x2;
 #       uniswapV3SwapCallback via _send; _sellV2 via _send; unlockCallback via
 #       _resolve x2; _resolve via _send. Every one of them REVERTS on failure
@@ -308,7 +310,7 @@ fork-preflight:
 #   untested row; Portal7 adds none beyond what its launch path already had.
 census:
 	forge build --ast --force --skip 'test/**'
-	node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 23 --expect-libraries 9 --expect-untested 80
+	node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 24 --expect-libraries 9 --expect-untested 80
 
 # PROVE THE INSTRUMENTS, NOT THE CODE. ELEVEN cases against the census (ten
 # transient mutations plus the committed tree as a green baseline) and TWELVE
