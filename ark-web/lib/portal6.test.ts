@@ -563,6 +563,11 @@ describe("the dev buy's approval", () => {
     assert.equal(toFunctionSelector(approve), "0x095ea7b3");
     assert.equal(approve.outputs.length, 0);
   });
+
+  it("reads the balance off the standard balanceOf, before anything is signed", () => {
+    const balanceOf = quoteTokenAbi.find((x) => x.name === "balanceOf")!;
+    assert.equal(toFunctionSelector(balanceOf), "0x70a08231");
+  });
 });
 
 /* -------------------------------------------------------------------------- */

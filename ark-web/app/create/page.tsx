@@ -1424,12 +1424,27 @@ export default function CreatePage() {
       let path: DevBuyPath = "launch";
       if (quoted && devBuyQuote6 > 0n) {
         setPhase({kind: "busy", step: "Checking your USDC approval"});
-        const allowance = await pc.readContract({
-          address: LAUNCH_QUOTE,
-          abi: quoteTokenAbi,
-          functionName: "allowance",
-          args: [addr, ARGUS_LAUNCH_PORTAL],
-        });
+        const [allowance, balance] = await Promise.all([
+          pc.readContract({
+            address: LAUNCH_QUOTE,
+            abi: quoteTokenAbi,
+            functionName: "allowance",
+            args: [addr, ARGUS_LAUNCH_PORTAL],
+          }),
+          pc.readContract({address: LAUNCH_QUOTE, abi: quoteTokenAbi, functionName: "balanceOf", args: [addr]}),
+        ]);
+        // THE BALANCE, READ FRESH OFF THE TOKEN THE DEV BUY IS PULLED FROM,
+        // before anything is signed. The form only warns on a balance
+        // (`devBuyOverBalance`), on purpose, because its figure can be stale;
+        // this is the moment it becomes a fact. #5 gets this from its
+        // simulation, which carries the dev buy as `value`. #6 cannot: the
+        // two-step path simulates the launch only after the approval is
+        // signed, and the batch's pre-flight runs with no dev buy at all. So
+        // without this, a creator short of the dev buy would sign an approval
+        // for nothing, or send a batch that can only revert.
+        if (balance < devBuyQuote6) {
+          throw new Error("Your wallet holds less USDC than the dev buy, so nothing was sent. Lower it or leave it empty.");
+        }
         let atomic: AtomicSupport = "unsupported";
         if (approvalShortfall(allowance, devBuyQuote6)) {
           // Asked for Arc by id through the raw request rather than viem's
@@ -1462,11 +1477,11 @@ export default function CreatePage() {
       //     still checks everything the creator's inputs decide - the salt,
       //     the hook salt, the allocation, the reward mode, the ticks - and
       //     still predicts the token address, which comes from the creator and
-      //     the salt and not from the buy. The dev-buy leg is left to the
-      //     wallet's own simulation and to the chain. Its likeliest failure, a
-      //     balance that cannot cover it, is refused by the form before this
-      //     runs (`devBuyOverBalance`), and a leg that fails anyway fails the
-      //     WHOLE batch, approval included, because it is sent atomic.
+      //     the salt and not from the buy. What only the dev-buy leg can fail
+      //     on is covered twice: its likeliest failure, a balance that cannot
+      //     cover it, was refused in 5b off a fresh read before anything was
+      //     signed, and a leg that fails anyway fails the WHOLE batch,
+      //     approval included, because it is sent atomic.
       if (path === "batch") {
         setPhase({kind: "busy", step: "Checking the launch"});
         const preflight = await pc.simulateContract({
@@ -1736,16 +1751,18 @@ export default function CreatePage() {
       // against a second token, and the guard firing is what this reads. The
       // usual copy says "submit again", which here could make that second
       // token, so this is the one place it is not used.
-      const said =
-        batchRefused && revertName(err) === "LaunchGriefed"
-          ? "Your wallet may have launched this token already from the bundled request. Check your wallet's activity before launching again."
-          : launchErrorMessage(err);
+      const mayHaveLanded = batchRefused && revertName(err) === "LaunchGriefed";
+      const said = mayHaveLanded
+        ? "Your wallet may have launched this token already from the bundled request. Check your wallet's activity before launching again."
+        : launchErrorMessage(err);
       // An approval that landed on its own is the one thing a failed launch
       // leaves behind, and a creator told "nothing was launched" after signing
-      // one would not believe the rest of the sentence.
-      const message = approvalStands
-        ? `${said} Your USDC approval stands, so retrying the same dev buy asks only for the launch.`
-        : said;
+      // one would not believe the rest of the sentence. Not said beside the
+      // warning above: an invitation to retry is the opposite of its point.
+      const message =
+        approvalStands && !mayHaveLanded
+          ? `${said} Your USDC approval stands, so retrying the same dev buy asks only for the launch.`
+          : said;
       // WHY launches fail is the question this answers, and it is the one the
       // funnel cannot: a drop-off between started and completed says nothing
       // about whether the wallet was rejected, the chain refused the params, or

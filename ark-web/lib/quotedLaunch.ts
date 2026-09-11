@@ -71,7 +71,7 @@ export const QUOTED_LAUNCH_ERRORS = [
 
 export const quotedLaunchAbi = parseAbi([...QUOTED_LAUNCH_SIGNATURES, ...QUOTED_LAUNCH_ERRORS]);
 
-/// The two calls the approval step makes on the quote token.
+/// The three calls the approval step makes on the quote token.
 ///
 /// `approve` DECLARES NO RETURN ON PURPOSE. The calldata is identical either
 /// way, and nothing reads the bool, but viem's simulation DECODES whatever the
@@ -82,6 +82,7 @@ export const quotedLaunchAbi = parseAbi([...QUOTED_LAUNCH_SIGNATURES, ...QUOTED_
 /// step from depending on that for the next quote.
 export const quoteTokenAbi = parseAbi([
   "function allowance(address owner, address spender) view returns (uint256)",
+  "function balanceOf(address account) view returns (uint256)",
   "function approve(address spender, uint256 amount)",
 ]);
 
