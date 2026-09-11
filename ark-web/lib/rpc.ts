@@ -52,8 +52,35 @@ export function rpcUrl(): string {
 
 /// Quota or capacity, as opposed to a revert or a malformed request. Only these
 /// are worth re-asking under another method name; a revert is an answer.
-const isBudgetError = (m: unknown) =>
-  /quota|out of capacity|exceeded|rate limit|too many|capacity|not serve/i.test(String(m ?? ""));
+/// 🔴 THE BROWSER NEVER SAW THE WORD "QUOTA", SO IT NEVER FELL BACK.
+///
+/// This list was written against what an UPSTREAM says, and on the server that
+/// is what arrives: `arcTransport` posts straight at Infura, reads
+/// `{"code":-32600,"message":"project ID exceeded quota"}`, matches "quota" and
+/// re-asks as `trace_call`, which Infura meters separately and answers.
+///
+/// The browser does not talk to Infura. It talks to `/api/rpc`, and that route
+/// TRANSLATES: an upstream body carrying a quota error makes it skip to the
+/// next endpoint, and when every endpoint has been skipped it answers
+/// `{"code":-32603,"message":"upstream unreachable"}`. Not one term below
+/// matched that, so the fallback never fired, `readContract` threw, and
+/// `claimableQuote6` surfaced as "not read" - which is precisely the "-" and
+/// "This wallet's parked balance has not been read" the creator screenshotted
+/// while their money sat in the splitter.
+///
+/// MEASURED, not reasoned: of the four bodies the proxy can return, three
+/// matched and "upstream unreachable" did not, and it is the one a spent
+/// `eth_call` budget actually produces. `lib/rpcEndpoints.ts` already knew
+/// "unreachable" was an endpoint fault; these two lists had simply drifted, and
+/// `lib/rpc.test.ts` now fails when they drift again.
+///
+/// WIDENING IS SAFE IN THE ONE DIRECTION THAT MATTERS. A revert says "execution
+/// reverted" and matches nothing here, so reverts are still answers rather than
+/// retries - which is the property the whole file is built around.
+export const isBudgetError = (m: unknown) =>
+  /quota|out of capacity|exceeded|rate limit|too many|capacity|not serve|unreachable|upstream|forbidden|unauthorized|project id|timeout|fetch failed|econnreset|service unavailable|bad gateway|html, not json/i.test(
+    String(m ?? "")
+  );
 
 type JsonRpcResponse = {
   result?: unknown;

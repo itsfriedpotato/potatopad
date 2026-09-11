@@ -125,6 +125,89 @@ export type LockerView = {
   /// so the card has to be able to say "there is nothing to claim here" without
   /// implying "you were not paid".
   parkedTaxCreatorNative18: bigint | null;
+
+  /* ------------------------------------------------------------------------ *
+   * THE THIRD POT: COLLECTED, AND NOT YET SPLIT.
+   *
+   * 🔴 THE CARD HAD NO STATE FOR THIS AND IT COST A CREATOR THEIR NERVE. HERA's
+   * keeper collected 19.759799 USDC out of the position at block 20,374,017 and
+   * the locker forwarded it to the splitter, which HELD it until the next crank
+   * at 20,380,660. In the window between those two blocks the card showed
+   * "Earned, not yet paid out: $0.00" - honest, because that figure is
+   * UNCOLLECTED fees still in the Uniswap position and they had just been
+   * collected - above "Held here for your wallet: -". Two true statements that
+   * together read as "you have nothing", at the exact moment the money was
+   * sitting in the splitter with the creator's name most of the way onto it.
+   *
+   * It is a THIRD pot and not a third rendering of either existing one:
+   *
+   *   pending*  still in the Uniswap position. A crank harvests it.
+   *   waiting*  in the splitter, harvested, undivided. A crank splits it.
+   *   parked*   divided, credited, and waiting for its owner to claim it.
+   *
+   * Money moves pending -> waiting -> parked, so at any moment a launch can
+   * have something in all three, and they must never be summed: they have
+   * different owners, different movers and different next steps.
+   * ------------------------------------------------------------------------ */
+
+  /// The splitter's quote balance beyond what it already owes somebody, which
+  /// is exactly `balanceOf(quoteAsset) - accountedQuote6`. SIX DECIMALS, like
+  /// every other raw 0x3600 figure, so it goes through {usd} and never
+  /// {usdFromNative18}.
+  ///
+  /// `accountedQuote6` is parked claims PLUS undelivered principal, so
+  /// subtracting it is what keeps this figure "new revenue" rather than a
+  /// balance that double-counts money already promised to a claimant.
+  ///
+  /// NULL IS "NOT READ" AND NEVER ZERO. Both inputs are needed and a pot is
+  /// known only if BOTH came back: a `balanceOf` that answered while
+  /// `accountedQuote6` failed is not a small pot, it is an unknown one. The
+  /// component also maps a NEGATIVE difference to null, which is reachable
+  /// without either read failing - Arc blocks are ~0.5s and a crank landing
+  /// between two separate `eth_call`s returns a balance from one block and an
+  /// `accounted` from the next. Read at a pinned block they cannot cross, and
+  /// the guard is kept anyway because a minus sign here is the one rendering
+  /// this card must never produce.
+  waitingQuoteUsdc6: bigint | null;
+  /// The launched-token leg of the same pot, 18dp. NOT MONEY: it is rendered
+  /// with the symbol beside it and never reaches a dollar formatter.
+  waitingTokenRaw18: bigint | null;
+
+  /// The creator's slice of what the allocation divides, in basis points, read
+  /// from the splitter's own `creatorBps`.
+  ///
+  /// SEPARATE FROM {CreatorPayout.creatorBps}, which is the TAX allocation. This
+  /// one governs LP fee revenue inside the splitter. They are different streams
+  /// and a launch can weight them differently, so they are two fields.
+  ///
+  /// Null where it could not be read, or on the v3 line, which has no such
+  /// getter: the locker splits treasury-versus-creator and nothing else.
+  splitCreatorBps: number | null;
+
+  /// Whether a crank can run at all. `distribute()` returns `(0,0)` without
+  /// touching anything while `rangeBound` is false, so on a launch whose range
+  /// has never been bound "a crank splits it" is a promise nobody can keep.
+  /// Null is "not read", which takes the neutral copy rather than either claim.
+  rangeBound: boolean | null;
+
+  /// Whether this splitter implements the third pot AT ALL.
+  ///
+  /// 🔴 "THIS BUILD HAS NO SUCH POT" AND "THE READ FAILED" ARE OPPOSITE NEWS
+  /// AND BOTH ARRIVE AS A NULL BALANCE. Only two splitter sources exist in the
+  /// tree and both carry `accountedQuote6`, but Portals #3 and #4 are clones of
+  /// an impl this repo may no longer hold, and a build without the getter makes
+  /// every one of those reads revert. Keyed on the balances alone the card would
+  /// then print "-" under "Could not read what the vault is holding" FOREVER, on
+  /// all 23 of those launches: a permanent invented outage, which is the same
+  /// defect the v3 guard in {waitingPot} exists to prevent, one line further
+  /// down.
+  ///
+  /// THE DISTINGUISHER IS THE MULTICALL'S OWN SHAPE, not the values. A multicall
+  /// that THREW answered nothing and is a transient, so the figures are unknown.
+  /// A multicall that RETURNED while every splitter getter inside it reverted is
+  /// a contract without that surface, and the truthful rendering of a pot that
+  /// cannot exist is silence. True is the safe default: it withholds.
+  waitingSupported: boolean;
 };
 
 /* ---------------------------------- split --------------------------------- */
@@ -256,6 +339,150 @@ export function anyParked(view: LockerView): boolean {
   return parkedRows(view, false).show;
 }
 
+/* ------------------------- collected, not yet split ------------------------ */
+
+/// The third pot as a STATE rather than a number, because the number alone
+/// cannot carry the difference between "nothing is waiting" and "we could not
+/// find out", and those are the two readings the HERA incident turned on.
+export type WaitingPot =
+  /// At least one of the two reads did not land, or they landed across a crank
+  /// and disagreed. Withhold: see {LockerView.waitingQuoteUsdc6}.
+  | {kind: "unknown"}
+  /// Both legs read cleanly and both are zero. The splitter is holding nothing.
+  | {kind: "none"}
+  | {kind: "some"; quoteUsdc6: bigint; tokenRaw18: bigint};
+
+/// A pot is known only if BOTH its legs are. Half a reading is not a small
+/// pot, and rendering it as one is the same defect as calling a failed read
+/// zero - it is just harder to notice, because the figure looks plausible.
+export function waitingPot(view: LockerView): WaitingPot {
+  // THE v3 LINE HAS NO THIRD POT AT ALL, and that is not the same fact as a
+  // failed read. `ArgusFeeLocker.collect()` splits and pushes inside the one
+  // transaction, so nothing is ever held undivided and there is no splitter to
+  // ask. Without this guard every v3 launch renders "-" under "Could not read
+  // what the vault is holding", which invents an outage on a card whose whole
+  // job is not inventing claims. Silence is the truthful rendering of a pot
+  // that does not exist, and `none` is what the component renders as silence.
+  if (view.splitter === null) return {kind: "none"};
+  // AND THE SAME ARGUMENT FOR A SPLITTER BUILD THAT HAS NO SUCH POT. A Portal
+  // #3/#4 clone without `accountedQuote6` reverts every read behind this
+  // figure, which is indistinguishable from an outage if only the balances are
+  // consulted - and reporting it as one would put a permanent "could not read"
+  // on 23 healthy launches. See {LockerView.waitingSupported}.
+  if (!view.waitingSupported) return {kind: "none"};
+
+  const quoteUsdc6 = view.waitingQuoteUsdc6;
+  const tokenRaw18 = view.waitingTokenRaw18;
+  if (quoteUsdc6 === null || tokenRaw18 === null) return {kind: "unknown"};
+  if (quoteUsdc6 <= 0n && tokenRaw18 <= 0n) return {kind: "none"};
+  return {kind: "some", quoteUsdc6, tokenRaw18};
+}
+
+/// What the next crank will credit the creator out of the waiting pot.
+///
+/// 🔴 A DOLLAR FIGURE ONLY WHERE ONE IS HONEST, AND ON HERA IT WOULD NOT HAVE
+/// BEEN. The splitter takes `treasuryBps` of TOTAL VALUE and the allocation
+/// divides the rest, so
+///
+///     creator credit = V * (BPS - treasuryBps) * creatorBps / BPS^2
+///
+/// where `V` is BOTH legs valued at spot. (`wQuote` cancels: the treasury's cut
+/// leaves `potQuote6 = V*(BPS-t)*wQuote/BPS^2` and the creator takes
+/// `creatorBps/wQuote` of it. See {ArgusV4HookedSplitter6-_net} and `_shares`.)
+/// Checked against HERA's crank at block 20,380,660: treasury 5.599114 puts
+/// `V` at 55.99, and 27.715207/50.392 is 55.00% with 10.078257/50.392 at
+/// 20.00%, which is `creatorBps 5500` and `dividendBps 2000` to four figures.
+///
+/// THE TOKEN LEG IS THE WHOLE DIFFICULTY. This card cannot price it without the
+/// pool key and `stateView`, which is two more reads and two more ways to be
+/// wrong, and it is still approximate after the netting's slippage. So:
+///
+///   token leg zero      the quote pot IS `V`, and the figure is exact to the
+///                       unit. Print it.
+///   token leg non-zero  `V` is larger than anything this card can see, so a
+///                       figure derived from the quote leg alone UNDERSTATES.
+///                       On HERA it would have printed $9.78 against the
+///                       27.715207 actually credited - a 2.8x understatement,
+///                       which is the same lie as "$0.00" with more digits.
+///                       Print the SHARE, which is exact, and withhold the
+///                       amount.
+export type CreatorShare =
+  /// Nothing waiting, or no `creatorBps` to divide by. Say nothing at all.
+  | {kind: "hidden"}
+  /// The pot itself is unknown, so its share is too.
+  | {kind: "unknown"}
+  /// `bps` is the creator's share of total value, treasury already removed.
+  | {kind: "amount"; value: string; bps: number}
+  | {kind: "percent"; value: string; bps: number};
+
+export function creatorShareOfWaiting(view: LockerView): CreatorShare {
+  const pot = waitingPot(view);
+  if (pot.kind === "none") return {kind: "hidden"};
+
+  const creatorBps = view.splitCreatorBps;
+  // Null is the v3 line, which has no allocation to read, and a failed read.
+  // Neither permits an estimate, and neither is worth a sentence.
+  if (creatorBps === null) return {kind: "hidden"};
+  // Loud beats plausible, exactly as in {splitQuote}: an out-of-range bps
+  // silently yields a share over 100% or a negative one, on a card whose whole
+  // argument is that its numbers are the real ones.
+  if (!Number.isInteger(creatorBps) || creatorBps < 0 || creatorBps > 10_000) {
+    throw new RangeError(`splitCreatorBps out of range: ${creatorBps}`);
+  }
+  if (!Number.isInteger(view.treasuryBps) || view.treasuryBps < 0 || view.treasuryBps > 10_000) {
+    throw new RangeError(`treasuryBps out of range: ${view.treasuryBps}`);
+  }
+  if (pot.kind === "unknown") return {kind: "unknown"};
+
+  const afterTreasury = BPS - BigInt(view.treasuryBps);
+  const shareBps = Number((afterTreasury * BigInt(creatorBps)) / BPS);
+
+  if (pot.tokenRaw18 > 0n) return {kind: "percent", value: pct(shareBps), bps: shareBps};
+
+  // ONE division at the end, not two. `quote * afterTreasury / BPS` followed by
+  // `* creatorBps / BPS` truncates twice and drifts a unit low on small pots.
+  const creatorUsdc6 = (pot.quoteUsdc6 * afterTreasury * BigInt(creatorBps)) / (BPS * BPS);
+  return {kind: "amount", value: usd(creatorUsdc6), bps: shareBps};
+}
+
+/// The line under the waiting figure: where the money is, and who moves it.
+///
+/// 🔴 IT MUST NOT PROMISE A DELIVERY. The keeper cranks, and the crank pays the
+/// dividend, the burn and the liquidity add on its own. It does NOT deliver the
+/// creator's share: that is credited by the crank and then waits for the
+/// creator to claim it with the button on this card. Copy saying otherwise is
+/// the same false promise that had a creator pressing a button that could not
+/// pay them.
+export function waitingNote(view: LockerView): string {
+  const pot = waitingPot(view);
+  if (pot.kind === "none") return "";
+  if (pot.kind === "unknown") {
+    return "Could not read what the vault is holding, so the figure is withheld rather than shown as zero.";
+  }
+  // `distribute()` returns without touching anything while this is false, so
+  // "a crank splits it" would be a promise nobody can keep. Null is "not read"
+  // and takes the ordinary sentence rather than either claim.
+  if (view.rangeBound === false) {
+    return "Collected out of the pool and held by the vault. No crank can split it until this launch's range is bound.";
+  }
+  return "Collected out of the pool and held by the vault until a crank splits it. Anyone can run a crank, and nobody needs to.";
+}
+
+/// The line under the creator's estimated share.
+///
+/// NEUTRAL AS TO THE READER, like every other sentence in this file: anybody can
+/// open this page and for all but one wallet "you" is false.
+export function creatorShareNote(share: CreatorShare): string {
+  if (share.kind === "hidden") return "";
+  if (share.kind === "unknown") return "Withheld until the figure above can be read.";
+  const base =
+    "An estimate of what the next crank credits, not a balance anyone can claim yet. Once credited it waits for the creator to claim it here.";
+  if (share.kind === "percent") {
+    return `A token leg is waiting too, so the share is shown rather than a dollar figure it would understate. ${base}`;
+  }
+  return base;
+}
+
 /* ------------------------------ lifetime paid ------------------------------ */
 
 /**
@@ -313,6 +540,14 @@ export type CreatorPayout = {
   /// reading a mapping that answers zero is one word. What is NOT kept is the
   /// claim that a non-zero value here would be evidence about which build is
   /// running: it would be a failed delivery on either.
+  ///
+  /// 🔴 NULL MEANS "NOT READ" HERE AND NOTHING ELSE, which is NARROWER than
+  /// {LockerView.parkedCreatorToken18}, where null also covers "this line has
+  /// no such mapping". The card collapses that second meaning to `0n` before it
+  /// builds this type, because on the v3 line zero is the TRUE answer to "how
+  /// much of the token is waiting" rather than an absence of one. Keeping both
+  /// meanings in one null is what let {paidNote} print "All sent, nothing
+  /// waiting" over a leg it had failed to read.
   parkedToken18: bigint | null;
   /// Whether this launch's vault CREDITS the creator's quote share instead of
   /// sending it, so that {parkedNative18} being non-zero is normal rather than
@@ -390,7 +625,18 @@ export function paidNote(p: CreatorPayout): string {
       ? "Waiting for the creator to withdraw"
       : "A payout could not be delivered";
   }
-  if (p.parkedNative18 === null) return "Could not be read";
+  // 🔴 EITHER LEG UNREAD WITHHOLDS, AND ONLY THE QUOTE ONE USED TO. The guard
+  // below was `parkedNative18 === null` alone, so a launch whose TOKEN leg
+  // failed to read while its quote leg answered zero fell through to "All sent,
+  // nothing waiting" - a positive claim about somebody's money made from a read
+  // that did not complete, which is the one thing this whole card exists not to
+  // do. It is reachable: `claimableToken18` is fetched with `.catch(() => null)`
+  // in FeeClaimCard, so a single failed `eth_call` produced it.
+  //
+  // The v3 line does NOT reach this. It has no token mapping at all, so the
+  // card passes 0n rather than null - see {CreatorPayout.parkedToken18} - and
+  // null here now means "not read" and nothing else.
+  if (p.parkedNative18 === null || p.parkedToken18 === null) return "Could not be read";
   // NOTHING, because the tile beside this one has already said it and two
   // sentences about one launch paying its creator nothing is the wordiness
   // this pass exists to remove.

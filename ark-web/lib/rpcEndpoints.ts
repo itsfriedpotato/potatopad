@@ -39,7 +39,13 @@ export const ARC_RPCS: readonly string[] = [
 /// three round trips and the same answer. Worse, a revert is frequently the
 /// CORRECT result - `predictSplitter` on a codeless address is supposed to
 /// revert - so retrying it elsewhere hides nothing and costs time.
-function isEndpointFault(message: string): boolean {
+/// EXPORTED so `lib/rpc.test.ts` can hold it against the browser's own
+/// {isBudgetError}. The two answer the same question on opposite sides of
+/// `/api/rpc` and they had drifted: this one knew "unreachable" was an endpoint
+/// fault and the browser's did not, which is the whole of why a creator's
+/// parked-balance read died in the browser while the identical read succeeded
+/// here. Neither list is the bug; the disagreement is.
+export function isEndpointFault(message: string): boolean {
     const m = message.toLowerCase();
     return (
         m.includes("quota") ||
