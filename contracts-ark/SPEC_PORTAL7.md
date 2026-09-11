@@ -1,9 +1,12 @@
 # SPEC/IMPLEMENTATION: PORTAL #7, USDC PAYOUTS FOR QUOTES THAT ARE NOT KEEP-LISTED
 
 Built on branch `feat/portal7`, off `arc-chain` at `8e33272`, in an isolated worktree.
-Nothing was deployed, broadcast, signed or sent. Nothing was pushed. Portal #6 and
-every file it ships from is unmodified (`git diff arc-chain --name-only` lists new files,
-the Makefile's census pins and one line table in `freeze-tree.mjs`, and nothing else).
+Nothing was deployed, broadcast, signed or sent. Nothing was pushed. No Portal #6
+source, test, script or tool file was changed: `git diff --quiet arc-chain` over the 14
+tracked #6 paths (every file named for Portal6, Splitter6, Token6 or Tracker6) exits 0.
+The branch modifies exactly two existing files, the Makefile's census pins and
+`freeze-tree.mjs` (a new `portal7` line table beside #6's, which is not touched); the
+other 20 files it touches are new.
 
 The design is the owner's (SPEC_QUOTE_AUTO_ADMISSION.md §5b) and qa-11
 (`qa-11-usdc-payout.md` §2.3, §3.3 to §3.6, §4, §6.2 to §6.4). Where this document and the
@@ -48,17 +51,18 @@ unchanged. EIP-170 is 24,576 bytes.
 | `ArgusV4LaunchToken7` | 5,530 | 19,046 | Token6 5,334 |
 | `ArgusV4RewardTracker6` | 8,686 | 15,890 | unchanged, created by Token7 |
 
-The splitter's margin is the tightest number in the build. The swap code, the depth reads
-and the route decoding live in the converter precisely so the splitter keeps any margin at
-all; another feature on the splitter should expect to move code out first.
+The splitter's 1,241-byte margin is the tightest number in the build. The swap code, the
+depth reads and the route decoding live in the converter precisely so the splitter keeps
+any margin at all; another feature on the splitter should expect to move code out first.
 
 Two legacy-codegen stack limits were hit and measured:
 
 - Token7's ten arguments compile only with `extraExempt` moved to `memory` (the strings
   were already `memory` on #6 for the same reason).
 - Portal7's ten-value token call with two calldata strings put the ABI encoder one slot
-  over (`AsmCodeGen.cpp:67`). The names are copied to memory first. A twelfth
-  constructor argument alone compiles, at the same runtime size.
+  over (`AsmCodeGen.cpp:67`). The names are copied to memory first. The twelfth
+  constructor argument (the registry) was built on its own and compiles at the same
+  runtime size, so there is nothing to gain by bundling the constructor into a struct.
 
 ---
 
@@ -196,8 +200,8 @@ the v4 PoolManager) and doubles as the reentrancy lock. `convert(route, amountIn
 5. refuse if the caller's balance fell by more than `amountIn` (`SenderOverdrawn`).
 
 v4 native USDC is taken through a `receive()` gated to the PoolManager during a v4 swap and
-paid out through the `0x3600` view, so the splitter never receives native and keeps having
-no `receive()`. Sub-1e12-wei dust can stay in the converter and is swept into a later
+paid out through the `0x3600` view, so the splitter never receives native. #6's property
+that the splitter has no `receive()` is kept, not waived. Sub-1e12-wei dust can stay in the converter and is swept into a later
 caller's measured output.
 
 ---
@@ -243,7 +247,12 @@ optimal one (sells exactly its balance, so ARGUS's clamp charges it no surcharge
 - **The provisional cap transfers.** On a zero-tax 1% v3 route the break-even is between
   10,000 and 11,000 ppm and the best sandwich at 5,000 loses 50 ppm of depth, the same
   figures the v4 launch-curve ladder measured (`ArgusV4HookedSandwich.t.sol`).
-- **ppm is the right shape**: ten times the depth, identical ppm figures.
+- **ppm is the right shape**: ten times the depth, identical ppm figures. That is what the
+  maths predicts, not a fixture shortcut: S1 and S2 are real Uniswap v3 pools minted
+  through the canonical position manager, both full range at the same price, and the
+  ladder sizes every trade in ppm of the pool's own depth. A full-range position is
+  constant product, which is scale-free, so ten times both reserves makes every trade and
+  every P&L ten times larger and leaves each ppm figure where it was.
 - **ARGUS's tax moves the break-even out** to between 14,000 and 16,000 ppm.
 
 **S4, the JIT attack on the denominator.** A position of 30 times the pool's in-range L,
@@ -269,8 +278,8 @@ named recipient received ARGUS.
 | `test/unit/ArgusQuoteRouteRegistry.t.sol` | 17 | pass |
 | `test/unit/ArgusUsdcConverter.t.sol` | 17 (one fuzz, 512 runs) | pass |
 | `test/unit/ArgusV4HookedSplitter7.t.sol` | 27 (three fuzz, 512 runs each) | pass |
-| `test/unit/ArgusV4Portal7.t.sol` | 18 | pass |
-| **unit, new** | **105** | **105 pass** |
+| `test/unit/ArgusV4Portal7.t.sol` | 19 | pass |
+| **unit, new** | **106** | **106 pass** |
 | `test/fork/Portal7Fork.t.sol` | 5 | pass |
 | `test/fork/Portal7RouteSandwich.t.sol` | 4 | pass |
 | `test/fork/DeployPortal7Script.t.sol` | 5 | pass |
@@ -298,6 +307,10 @@ The qa-11 §6.3 list, where each item lives:
   `test_F2`, Token7 `test_Q5`, `test_N5`;
 - BABYARGUS untouched: fork `test_F4`;
 - the sandwich ladder and the JIT attack: §6.1;
+- a hook salt mined before a splitter change failing after it: Portal7 `test_B4` (the
+  salt is mined from `predictSplitter` and `hookInitCodeHash`, the SPLITTER_IMPL pointer
+  is moved through queue and execute, both reads move, `predictHook` marks the old salt
+  invalid, and a re-mine against the new splitter is valid);
 - deploy-script assertions: `DeployPortal7Script.t.sol`.
 
 Gates run by hand (there is no `make` on the build machine): the census (§10), the anchor
@@ -313,7 +326,7 @@ suite. The keeper gates fail on arc-chain `8e33272` itself, before this branch (
 | D1 | route struct `{venue, pool, key, usdcCurrency, fee, maxPerWindow}` | adds `quote` and `surchargeBps`; the v4 key is `fee` and `tickSpacing` with hooks fixed at zero | `quote`, so `convert(route, amountIn, minOut)` is self-contained; `surchargeBps`, the buffer the owner's "pay the tax" ruling needs, per route |
 | D2 | the converter "pulls exactly the amount it sells" (qa-11) | pulls `amountIn`, sells a buffered part, returns the rest; net pulled is sale plus surcharge | the owner ruled the tax must be paid (§5b), which needs the buffer |
 | D3 | one unit less than the queue is not mentioned | a full conversion leaves a unit or two queued | the converter keeps one unit back to prove the clamp did not bind; the stale clock is keyed so this cannot make new revenue stale |
-| D4 | "a gated `receive()` [on the splitter] only if v4 native routes are supported" | v4 native routes are supported; the gated `receive()` is on the CONVERTER, and the splitter has none | the converter pays the splitter through the `0x3600` view of the same balance |
+| D4 | "a gated `receive()` [on the splitter] only if v4 native routes are supported" | v4 native routes are supported, but the splitter never receives native, so it keeps #6's property of having no `receive()`; the gated one is on the CONVERTER | the converter pays the splitter through the `0x3600` view of the same balance. A departure from the literal text; the property an auditor checks on the splitter is preserved |
 | D5 | "per window", length unstated | `CONVERT_WINDOW = 1 hour`, timestamp | the permissionless-crank campaign (F-2) the 8-block window answers does not exist for a keeper-only call; what is left is a stolen key, where the window sets the rate. Unmeasured |
 | D6 | the Portal reads "keep(q)" | the Portal reads `payoutAssetFor(q)` | one call returns the tenth argument directly |
 | D7 | two refusals at the splitter plus "no route" | a fifth: a kept quote with a USDC tracker and a dividend (`PayoutAssetMismatch`) | found by the refusal grid; fails closed on a registry mismatch |
@@ -335,7 +348,6 @@ Nothing in the design was found impossible.
    cannot take (§3.4). Alternatives: pay it to treasury and creator in kind, or leave it.
 4. **`CONVERT_WINDOW` and the per-route ceiling.** One hour is a choice. The ceiling is the
    real bound on a stolen keeper (S4); its size per route is a Safe input at route write.
-5. **Splitter margin** is 1,241 bytes.
 
 ---
 
@@ -349,8 +361,12 @@ that reverts) and Splitter7 (17, eleven of them Splitter6's rows on the copied c
 diffed over the full table; none left.
 
 The keeper gates (`keeper.test.mjs`, `prove-rpc-fakes.mjs`, `prove-guards.mjs`) fail on
-arc-chain `8e33272` unchanged: a fake that refuses `claim(address)` on #5's splitter and a
-roster count. Not caused and not fixed here.
+arc-chain `8e33272` unchanged. Measured by running all three in a clean checkout of
+`8e33272` (no tracked file modified) and again on this branch: 92 of 94 pass in both, with
+the same two failures, "reads the hooked creator off the splitter, and the parked balance
+in 6dp" (a fake that refuses `claim(address)` on #5's splitter) and "binds every RPC test
+double" (the roster count). Exit codes 1, 2 and 1 in both trees. This branch changes no
+file under `tools/keeper/`. Not caused and not fixed here.
 
 ---
 
@@ -367,6 +383,4 @@ roster count. Not caused and not fixed here.
 - **v4 routes** are unit-tested against a constant-price manager, never a real v4 pool.
   No ARGUS/USDC v4 pool was looked for.
 - **The window length** is unmeasured; the ladder measures per displacement.
-- **A hook salt mined for a #6 splitter failing on #7** (qa-11 §6.3) was not written as a
-  test: #7 is a different Portal with its own `predictSplitter`, so no #6 salt can apply.
 - **Web and keeper changes** (qa-11 §6.2 row 5) are out of scope.

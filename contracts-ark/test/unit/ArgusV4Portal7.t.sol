@@ -336,6 +336,65 @@ contract Portal7BindingTest is Portal7Base {
         vm.prank(admin);
         portal.queuePointer(ArgusV4Portal7.Pointer.LOCKER_IMPL, address(tokenImpl));
     }
+
+    /// @notice B4. A HOOK SALT MINED BEFORE A SPLITTER POINTER MOVE FAILS AFTER
+    ///     IT, AND A RE-MINE SUCCEEDS (qa-11 §6.3). `splitterImpl` feeds
+    ///     `predictSplitter`, which feeds the hook's init code, so the mined
+    ///     address moves with the pointer. Mined the way an off-chain miner
+    ///     does, from `predictSplitter` and `hookInitCodeHash`, and every
+    ///     verdict read back from `predictHook`.
+    function test_B4_aSaltMinedBeforeASplitterMoveFailsAfterItAndARemineSucceeds() public {
+        bytes32 tokenSalt = bytes32(uint256(7));
+        address splitterBefore = portal.predictSplitter(creator, tokenSalt);
+        bytes32 hashBefore = portal.hookInitCodeHash(splitterBefore, 100, 100, address(usdc));
+        bytes32 oldSalt = _mine(hashBefore);
+        (address hookBefore,, bool validBefore) =
+            portal.predictHook(creator, tokenSalt, oldSalt, 100, 100, address(usdc));
+        assertTrue(validBefore, "fixture: the mined salt is not valid before the move");
+        assertEq(hookBefore, _hookAt(hashBefore, oldSalt), "fixture: the miner disagrees with predictHook");
+
+        Splitter7Stub next = new Splitter7Stub(address(reg), address(usdc));
+        vm.prank(admin);
+        uint64 eta = portal.queuePointer(ArgusV4Portal7.Pointer.SPLITTER_IMPL, address(next));
+        vm.warp(eta);
+        vm.prank(admin);
+        portal.executePointer(ArgusV4Portal7.Pointer.SPLITTER_IMPL, address(next));
+
+        address splitterAfter = portal.predictSplitter(creator, tokenSalt);
+        bytes32 hashAfter = portal.hookInitCodeHash(splitterAfter, 100, 100, address(usdc));
+        assertTrue(splitterAfter != splitterBefore, "the predicted splitter did not move with the pointer");
+        assertTrue(hashAfter != hashBefore, "the hook init code did not move with the pointer");
+        (,, bool validAfter) = portal.predictHook(creator, tokenSalt, oldSalt, 100, 100, address(usdc));
+        assertFalse(validAfter, "a salt mined for the old splitter is still valid for the new one");
+
+        bytes32 newSalt = _mine(hashAfter);
+        (,, bool remined) = portal.predictHook(creator, tokenSalt, newSalt, 100, 100, address(usdc));
+        assertTrue(remined, "a re-mine against the new splitter did not succeed");
+    }
+
+    /// @dev The hook's CREATE2 address rebuilt the way an off-chain miner
+    ///      would; B4 checks it against `predictHook`.
+    function _hookAt(bytes32 initHash, bytes32 hookSalt) internal view returns (address) {
+        bytes32 c2 = keccak256(abi.encode(creator, hookSalt));
+        return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), address(portal), c2, initHash)))));
+    }
+
+    /// @dev First salt whose hook lands on the 14-bit REQUIRED pattern
+    ///      (beforeInitialize | afterSwap | afterSwapReturnsDelta).
+    function _mine(bytes32 initHash) internal view returns (bytes32) {
+        uint256 fmp;
+        assembly ("memory-safe") {
+            fmp := mload(0x40)
+        }
+        for (uint256 i = 1; i < 2_000_000; ++i) {
+            address cand = _hookAt(initHash, bytes32(i));
+            if ((uint160(cand) & uint160(0x3FFF)) == uint160(0x2044)) return bytes32(i);
+            assembly {
+                mstore(0x40, fmp)
+            }
+        }
+        revert("no hook salt found");
+    }
 }
 
 /*//////////////////////////////////////////////////////////////////////////
