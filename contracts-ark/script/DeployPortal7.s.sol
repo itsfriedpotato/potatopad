@@ -114,7 +114,7 @@ contract DeployPortal7 is Script {
     /// @dev Portal #5's and #6's locker implementation, cloned by #7 too.
     address internal constant REUSED_LOCKER_IMPL = 0xb2eD8112Db1bc11F7e7AB7969C2a9d1f819Cfc6A;
 
-    /// @dev Portal #6's splitter and registry, named only so they are refused.
+    /// @dev Portal #6's splitter, named only so it is refused by address.
     address internal constant PORTAL6_SPLITTER_IMPL = 0x6c8f50b8895d5a22c97E611B8F9678a09d045B16;
 
     /*//////////////////////////////////////////////////////////////
@@ -251,11 +251,11 @@ contract DeployPortal7 is Script {
     //////////////////////////////////////////////////////////////*/
 
     function _preflight(Config memory c) internal view {
-        // -- P0. The build was not handed a `--libraries` map.
+        // P0. The build was not handed a `--libraries` map.
         _refuseLinkedLibraryOverride();
-        // -- P1.
+        // P1.
         require(block.chainid == ARC_CHAIN_ID, "wrong chain: expected Arc 5042");
-        // -- P2 to P7. The venues, and that they are one deployment.
+        // P2 to P7. The venues, and that they are one deployment.
         require(POOL_MANAGER.code.length > 0, "no v4 PoolManager at the pinned address");
         require(POSITION_MANAGER.code.length > 0, "no v4 PositionManager at the pinned address");
         require(STATE_VIEW.code.length > 0, "no v4 StateView at the pinned address");
@@ -264,24 +264,24 @@ contract DeployPortal7 is Script {
         require(V2_FACTORY.code.length > 0, "no v2 factory at the pinned address");
         require(IV4StateView(STATE_VIEW).poolManager() == POOL_MANAGER, "StateView names a different PoolManager");
         require(_poolManagerOf(POSITION_MANAGER) == POOL_MANAGER, "PositionManager names a different PoolManager");
-        // -- P8.
+        // P8.
         require(msg.sender.balance >= MIN_DEPLOYER_BALANCE, "deployer underfunded for gas");
-        // -- P9. .env against the reviewed constants.
+        // P9. .env against the reviewed constants.
         require(c.treasury == INTENDED_TREASURY, "ARGUS_V4_HOOKED_TREASURY is not the reviewed treasury");
         require(c.treasuryBps == INTENDED_TREASURY_BPS, "treasuryBps is not the reviewed value");
         require(c.devBuyMaxBps == INTENDED_DEV_BUY_MAX_BPS, "devBuyMaxBps is not the reviewed value");
         require(c.admin == INTENDED_ADMIN, "ARGUS_V4_HOOKED_ADMIN is not the reviewed Safe");
         require(INTENDED_ADMIN.code.length > 0, "the admin Safe has no code at the pinned address");
-        // -- P10. The reviewed constants against live Portal #6.
+        // P10. The reviewed constants against live Portal #6.
         _assertSameAsPortal6();
-        // -- P11 to P13.
+        // P11 to P13.
         require(HOOK_FLAGS_REQUIRED == ArgusV4HookFlags.REQUIRED, "the hook permission set is not the reviewed 0x2044");
         require(_decimalsOf(DEFAULT_QUOTE) == QUOTE_DECIMALS, "quote asset does not report 6 decimals");
         require(
             keccak256(type(ArgusV4TaxHook).creationCode) == EXPECTED_HOOK_CREATION_KECCAK,
             "the hook creation code is not the reviewed 0x20806181: a new hook line, review it as one"
         );
-        // -- P14, P14b, P15.
+        // P14, P14b, P15.
         _assertDevBuyLibrary(address(ArgusV4DevBuyERC20));
         _assertCurveLibrary(address(ArgusV4Curve));
         _assertReusedLocker();
@@ -647,7 +647,7 @@ contract DeployPortal7 is Script {
 
     function _reportAddresses(Deployed memory d) internal view {
         console2.log("");
-        console2.log("-- the addresses --");
+        console2.log("THE ADDRESSES");
         console2.log("ArgusV4LaunchConfig      NEW    ", address(d.launchConfig));
         console2.log("ArgusV4RewardTracker6    NEW    ", d.trackerImpl);
         console2.log("ArgusV4LaunchToken7      NEW    ", d.tokenImpl);
@@ -663,7 +663,7 @@ contract DeployPortal7 is Script {
 
     function _reportByHand() internal pure {
         console2.log("");
-        console2.log("-- WHAT THIS SCRIPT HAS NOT DONE, AND THE SAFE MUST --");
+        console2.log("WHAT THIS SCRIPT HAS NOT DONE, AND THE SAFE MUST");
         console2.log("1. RECORD the addresses in DEPLOYED.md, then verify(address) and");
         console2.log("   node tools/v4-hooked-deploy/verify-portal7-bytecode.mjs --rpc <url> --portal <portal>.");
         console2.log("2. THE REGISTRY IS EMPTY. Until the Safe wires it only USDC launches work:");
