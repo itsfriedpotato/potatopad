@@ -3,7 +3,7 @@ import {readFileSync} from "node:fs";
 import {describe, it} from "node:test";
 import type {Address} from "viem";
 
-import {ARGUS_PORTALS, portalIsClaimOnly, toNative18} from "./arc";
+import {ARGUS_PORTALS, PORTAL7_ADDRESS, portalIsClaimOnly, toNative18} from "./arc";
 import {
   anyParked,
   canClaim,
@@ -1046,6 +1046,15 @@ describe("portalIsClaimOnly is where the two builds are told apart", () => {
     const claimOnly = new Set([
       "0xa5628a11c412596e1f63b75a2c0284f843c549d6", // #6
       "0x07a688a001f416cc433c68ff56aa26bc5131cc6e", // #5
+      // 🔴 PORTAL #7 JOINS BOTH LISTS ON THE SAME DAY, AND THIS READS THE
+      // ADDRESS RATHER THAN REPEATING IT. `ArgusV4HookedSplitter7` is a copy of
+      // #6's splitter and accrues the creator's share the same way, so it is
+      // claim-only by construction - and the moment an operator fills
+      // lib/portal7.deploy.json, #7 enters ARGUS_PORTALS, which this loop walks.
+      // Hardcoding the pair above without this made the suite go red on deploy
+      // day rather than on the edit that caused it; measured by filling the file
+      // with dummy addresses and running this suite.
+      ...(PORTAL7_ADDRESS ? [PORTAL7_ADDRESS.toLowerCase()] : []),
     ]);
     for (const portal of ARGUS_PORTALS) {
       assert.equal(portalIsClaimOnly(portal), claimOnly.has(portal.toLowerCase()), portal);
