@@ -528,6 +528,8 @@ describe("pricing a burn against the market cap it sits inside", () => {
     buyTaxBps: null,
     sellTaxBps: null,
     taxSplitBps: null,
+    /// ARGUS itself trades against USDC, in the v3 pool above.
+    quoteAsset: "0x3600000000000000000000000000000000000000",
   };
   const SUPPLY = 1_000_000_000n * 10n ** 18n;
   const BURNED = 6_234_262_444_247_798_064_110_556n;

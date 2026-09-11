@@ -5,6 +5,7 @@ import {parseAbi, type Address} from "viem";
 import {DEAD} from "@/lib/arc";
 import {readPaidTo, readPrincipalAdded} from "@/lib/payouts";
 import {resolveLaunch} from "@/lib/portals";
+import {listedOnSite} from "@/lib/quoteListing";
 import {publicClient, USDC} from "@/lib/swap";
 import {ARC_V4, poolIdFor, v4StateCalls, V4_POOL_FEE, V4_TICK_SPACING} from "@/lib/v4";
 import {bondProgressBps} from "@/lib/v4Curve";
@@ -276,6 +277,15 @@ export type TokenRead =
   /// the failure this whole change exists to prevent. One Portal declining to
   /// answer is `unreadable`, never this.
   | {kind: "not-a-launch"; address: string}
+  /// 🔴 A LAUNCH THIS SITE DOES NOT LIST: paired against something other than
+  /// Arc USDC, on a build without the local switch. See lib/quoteListing.ts.
+  ///
+  /// Returned BEFORE any token, pool or log read, and carrying no name, price
+  /// or pool, so nothing that prices a launch or trades it can be handed one.
+  /// Every panel on the full page reads the quote leg as 6dp USDC, and on a
+  /// pair that is not USDC the trade panel would send a buy to a pool that
+  /// does not exist.
+  | {kind: "unlisted"; address: Address; quoteAsset: Address}
   | {
       kind: "ok";
       address: Address;
@@ -423,23 +433,35 @@ const asString = (v: unknown): string | null => {
  * throws during a read has no way to render the honest "could not read it"
  * state that is the whole point of the exercise.
  */
-export const readToken = cache(async (raw: string): Promise<TokenRead> => {
+export const readToken = cache((raw: string): Promise<TokenRead> => readTokenWith(publicClient(), raw));
+
+/// {readToken} with its reader and its two defaults as parameters: a TEST
+/// SEAM, the way `resolveLaunch` takes `portals`. The page never passes them.
+export async function readTokenWith(
+  pc: ReturnType<typeof publicClient>,
+  raw: string,
+  opts: {portals?: readonly Address[]; altQuotes?: boolean} = {}
+): Promise<TokenRead> {
   if (!ADDRESS_RE.test(raw)) return {kind: "bad-address"};
   // Lowercased before it reaches viem. A mixed-case address that fails the
   // EIP-55 checksum makes viem throw, and that throw would be reported as an
   // RPC failure when the real fault is in the URL.
   const address = raw.toLowerCase() as Address;
 
-  const pc = publicClient();
-
   // Round 1. The Portals' mappings are the gate: everything after it is only
   // meaningful for a token one of them actually launched. `resolveLaunch` asks
   // all of them in ONE multicall, so this costs the same single `eth_call` it
   // cost when there was one Portal to ask, and it comes back already separating
   // "nobody launched this" from "somebody could not be asked".
-  const found = await resolveLaunch(pc, address);
+  const found = await resolveLaunch(pc, address, opts.portals);
   if (found.kind === "unreadable") return {kind: "unreadable", address};
   if (found.kind === "none") return {kind: "not-a-launch", address};
+  // 🔴 NOT LISTED, AND DECIDED HERE, BEFORE ROUND 2. The quote arrived with
+  // the record, so refusing costs no read, and returning now means no price,
+  // pool or trade is read for a launch the page will not show.
+  if (found.hooked && !listedOnSite(found.hooked.quoteAsset, opts.altQuotes)) {
+    return {kind: "unlisted", address, quoteAsset: found.hooked.quoteAsset};
+  }
   const launch = found.launch;
   const creator = launch[0];
   /// 🔴 NON-NULL MEANS THE HOOKED LINE, AND THE TOKEN CANNOT ANSWER FOR
@@ -916,4 +938,4 @@ export const readToken = cache(async (raw: string): Promise<TokenRead> => {
     },
     block: blockR.status === "success" ? blockR.result.toString() : null,
   };
-});
+}

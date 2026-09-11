@@ -16,6 +16,7 @@ import {ChartRange} from "./ChartRange";
 import {mergeParams, type TokenParams} from "@/lib/tokenParams";
 import {LiveRefresh} from "@/components/LiveRefresh";
 import {AddressPill, CopyAddress} from "./CopyAddress";
+import {NotListed} from "./NotListed";
 import {panelFor} from "./PanelTabs";
 import {PanelSwitch} from "./PanelSwitch";
 import {SocialLinks} from "@/components/SocialLinks";
@@ -830,6 +831,10 @@ export async function generateMetadata({params}: {params: Promise<{address: stri
         description: "Argus Portal has no record of launching this token.",
         robots,
       };
+    // No name and no price: the read stopped before either, on purpose. And
+    // noindex, because partners link every Portal #6 launch here.
+    case "unlisted":
+      return {title: "Not listed", description: "This token is not listed on arguspad.io.", robots};
     default: {
       const symbol = read.symbol || "?";
       const name = read.name || symbol;
@@ -935,6 +940,9 @@ export default async function TokenPage({
   if (read.kind === "bad-address") return <NotAnAddress />;
   if (read.kind === "unreadable") return <Unreadable address={address} />;
   if (read.kind === "not-a-launch") return <NotAnArgusLaunch address={read.address} />;
+  // A launch paired against something other than Arc USDC: the note, the
+  // address and an Arcscan link, and none of the page below. See {NotListed}.
+  if (read.kind === "unlisted") return <NotListed address={read.address} />;
 
   // 🔴 AFTER THE GUARDS, NOT BESIDE THE MAIN READ. This is a LOG SEARCH
   // walking back from head in 10,000-block pages, and it is the slowest read on

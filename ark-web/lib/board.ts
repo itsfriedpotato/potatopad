@@ -119,6 +119,14 @@ export type BoardEntry = {
   /// rates above follow: a split this board did not read is not printed as
   /// zeros.
   taxSplitBps: {creator: number; dividends: number; burn: number} | null;
+  /// What the launch trades against, off its own record: word 10 on Portal
+  /// #6, USDC's 6dp view on every older line, which pins it. Rows quoted in
+  /// anything else are left out below, so today this is always USDC.
+  ///
+  /// CARRIED ANYWAY, for tools/pnl-keeper, which runs in production and writes
+  /// every row's quote leg as `usdc6`. It checks this rather than trusting
+  /// that the filter below stays where it is.
+  quoteAsset: Address;
 };
 
 /// `ipfs://CID` -> a gateway that a browser can actually fetch.
@@ -522,6 +530,7 @@ async function readBoardWith(
     poolId: `0x${string}` | null;
     buyTaxBps: number | null;
     sellTaxBps: number | null;
+    quoteAsset: Address;
   };
   const pending: Pending[] = [];
   resolved.forEach(({portal, address}, i) => {
@@ -549,7 +558,7 @@ async function readBoardWith(
         ];
       pending.push({
         address, creator, tickStart, tickBond, tokenIsToken0, bonded, pool, processor,
-        poolId: null, buyTaxBps: null, sellTaxBps: null,
+        poolId: null, buyTaxBps: null, sellTaxBps: null, quoteAsset: USDC_6,
       });
       return;
     }
@@ -635,6 +644,7 @@ async function readBoardWith(
         }).id,
         buyTaxBps,
         sellTaxBps,
+        quoteAsset: quote,
       });
     }
   });
@@ -768,6 +778,7 @@ async function readBoardWith(
       buyTaxBps: taxes ? Number(taxes[0]) : null,
       sellTaxBps: taxes ? Number(taxes[1]) : null,
       taxSplitBps: taxSplit(taxes ? Number(taxes[0]) : null, creatorBps, dividendBps, burnBps),
+      quoteAsset: p.quoteAsset,
     };
   });
 
