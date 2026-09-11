@@ -430,7 +430,15 @@ abstract contract Portal6ForkBase is ArcPoolFixture {
         assertGt(lpQuote, 0, "the locker forwarded no quote-leg LP fee");
         emit log_named_uint("  locker forwarded, raw quote-leg LP fee", lpQuote);
 
+        // AND THE PRINCIPAL ADD LANDS. The locker's `addLiquidity` parks on a
+        // failed PositionManager call instead of reverting, so a crank passes
+        // whether or not the liquidity bucket reached the position. The
+        // position's own liquidity is what tells the two apart.
+        uint128 liq0 = portal.positionManager().getPositionLiquidity(L.positionId);
         ArgusV4HookedSplitter6(L.splitter).distribute();
+        uint128 liq1 = portal.positionManager().getPositionLiquidity(L.positionId);
+        assertGt(uint256(liq1), uint256(liq0), "the liquidity bucket did not reach the locked position");
+        emit log_named_uint("  locked position liquidity added by the crank", uint256(liq1 - liq0));
         P.treasury = IERC20(L.quote).balanceOf(treasury) - t0;
 
         P.creator = _claimCreator(L);
