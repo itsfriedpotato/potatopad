@@ -1384,7 +1384,7 @@ export async function planSplitterDistribute(rpc, launch, ctx) {
         ? `no QUOTE unaccounted, but ${row.tokenAmount18} token units are` +
           (row.tokenValueUsdc18 !== undefined ? `, worth ${usdc(row.tokenValueUsdc18)} USDC by two hops` : "") +
           `. The trigger is quote-only, as on a USDC launch; not decided on value. distribute() would allocate ` +
-          `them across burn, dividend and liquidity${splitPriced}`
+          `them across burn, dividend and liquidity. Priced: ${splitPx.why}.`
         : `no QUOTE unaccounted, but ${row.tokenAmount18} token units are, and this tool has no price for ` +
           `them. Not decided on value; distribute() would allocate them across burn, dividend and liquidity.`
       : d.reason + splitPriced;
