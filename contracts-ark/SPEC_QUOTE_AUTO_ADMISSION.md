@@ -111,13 +111,20 @@ spam, ARGUS included, so that flag decides nothing.
 | spot market cap to $250k, then sell back (27 v4 launches) | $19k to $23k of buying, **$474 to $2,510 lost**; a creator refunded by their own split nets **$90 to $300** | modelled on real pool state |
 | same, inside one v4 unlock | only the loss, no capital | v4 flash accounting |
 | both-sides TVL | **$0**: seed a one-sided position at any price | measured (13 tokens reach $30k with under $1k USDC) |
-| USDC-side liquidity, one transaction | about 0.02 USDC of gas in v4; about $300 per $30k via v3 `flash()` | inferred, not forked |
+| USDC-side liquidity, one transaction, v4 | 0.005 to 0.007 USDC of gas, no capital: deltas net inside one unlock | supported by the repo's forked primitives (`SPIKE_POSITION_CUSTODY`: one `modifyLiquidity` + settle = 156,577 gas); the exact round trip was not run |
+| same, v3 | $300 per $30k via `flash()` at 1% (TOLLY and COOL are both fee 10000); possibly near zero if a v4 `take`/`settle` flash funds it | $300 is arithmetic on live fee tiers; the zero-fee path was not tested |
 | USDC-side liquidity held 7 days | **about $29** of time value | assumption at 5% a year |
 
-**There is no oracle to lean on.** Argus hooks store no price history and v4 core keeps
-none. ARGUS's v3 pool has observation cardinality 1 (`observe([600,0])` reverts `OLD`).
-Of 17 v3 candidate pools, 12 keep one observation; a 7-day `observe` reverted on all 24
-pools tried.
+**No oracle covers most of what matters.** Argus hooks store no price history and v4 core
+keeps none. ARGUS's v3 pool has observation cardinality 1 (`observe([600,0])` reverts
+`OLD`). Of 17 v3 candidate pools, 12 keep one observation; a 7-day `observe` reverted on all
+24 pools tried. The exception is the deepest v3 pools: COOL keeps 180 observations (about 12
+to 15 hours) and TOLLY 2,000 (about 4 to 5 days), so a harmonic-mean reading exists there,
+and a liquidity add and remove inside one block records zero seconds in it.
+
+On v4, a "lock" is an address, not an NFT: a bare contract can own a position with no NFT
+(the repo proved it), so the locked-USDC check reads positions by owner through StateView
+(`getPositionInfo(poolId, owner, tickLower, tickUpper, salt)`).
 
 **Conclusion:** a single reading is worthless, a sampled window defeats flash attacks, and
 only a LOCK makes liquidity cost real money. Hence §3.
