@@ -121,7 +121,7 @@ the audited blob's `HookDeployFailed`. `DevBuyERC20FeeOnTransferTest` (2) is unc
 - PR #53 says `queueHookCode` accepts zero-length code. This branch already refused it; only
   `hex"00"` got through. #53 also says `_deployHook` has no code check; this branch had one.
   #53 describes the deployed Portal #5, not this source.
-- §2.2 and the contract header say "twelve hours"; `INITIAL_TIMELOCK_DELAY` is 4 hours.
+- §2.2 and the contract header said "twelve hours"; `INITIAL_TIMELOCK_DELAY` is 4 hours. The header now says four; §2.2 is kept as history.
 - The contract's storage comment said `Launch` had ten fields and `LAUNCH_STRUCT_WORDS` was
   10. Both are 11; the comment is fixed.
 

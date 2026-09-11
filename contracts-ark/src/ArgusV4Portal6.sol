@@ -37,7 +37,14 @@ struct V4HookedLaunchParams {
     string name;
     string symbol;
     uint256 totalSupply;
-    /// @dev QUOTE-denominated in the 6-decimal USDC view - $2,500 is `2_500e6`.
+    /// @dev RAW UNITS OF THE LAUNCH'S OWN QUOTE ASSET, and the Portal never
+    ///      scales them by that asset's decimals. Under Arc USDC, $2,500 is
+    ///      `2_500e6`. Under an 18-decimal quote the caller must send 18-decimal
+    ///      units: the site's `2_500e6` there opens the pool 1e12 too cheap, and
+    ///      an opening buy takes half the supply for dust. The name keeps `Usdc6`
+    ///      because a rename is free for the ABI but not for every caller that
+    ///      builds this struct by name. Measured in `test/fork/Portal6Fork.t.sol`
+    ///      E1 to E5.
     uint256 startFdvUsdc6;
     /// @notice The bonding milestone, same denomination. Crossing it makes
     ///         {ArgusV4HookedPortal-bond} latch. IT MOVES NO FUNDS - see the
@@ -154,25 +161,24 @@ interface IArgusV4LaunchTokenView {
 ///      ({ArgusV4DevBuyERC20-FeeOnTransferQuote}). SPEC_PORTAL6_ADMISSION.md
 ///      records the two-class model this replaced and the ruling that did.
 ///
-///      🔴 THE LOUD LIMITATION, NAMED RATHER THAN LEFT SILENT: this contract
-///      and {ArgusV4DevBuyERC20} correctly pull, swap and refund an
-///      ARBITRARY admitted quote asset - that machinery is genuinely
-///      general, and so is the token: {ArgusV4LaunchToken6} takes each
-///      launch's quote and pays QUOTE-mode dividends in it. `lockerImpl` and
-///      `splitterImpl` are NOT rewritten here, and
-///      their DELIVERY halves (the LP-fee harvest, the tax payout) still
-///      assume the quote behaves like Arc's `0x3600` - a native-mirrored
-///      balance a `call{value}` can safely proxy. For that specific quote
-///      asset (Arc's canonical one) this is correct, because the native and
-///      ERC-20 balances ARE the same balance (`ArgusUnits`'s own header).
-///      For a genuinely disjoint quote asset it is NOT - SPEC_PORTAL6.md
-///      §2.2/§2.3 already scopes the `SPLITTER_IMPL`/`lockerImpl` rewrite
-///      that fund-safe delivery under such a quote needs, and that rewrite
-///      is not part of this round. A launch admitted under a non-mirrored
-///      quote opens correctly and its dev buy settles correctly; ongoing
-///      LP-fee and tax payouts to its creator and treasury are NOT fund-safe
-///      until that pair ships. The allowlist is where that is held: approve
-///      only native-mirrored quotes until it does.
+///      🔴 WHAT MAKES A NON-USDC QUOTE FUND-SAFE, AND IT IS A DEPLOY CHOICE.
+///      This contract and {ArgusV4DevBuyERC20} pull, swap and refund any
+///      admitted quote, {ArgusV4LaunchToken6} pays QUOTE-mode dividends in the
+///      launch's own quote, and the locker already forwards the quote leg as
+///      an ERC-20. The one delivery site that assumed Arc's native-mirrored
+///      `0x3600` was the splitter's native `call{value}`, and
+///      {ArgusV4HookedSplitter6} replaces it with an ERC-20 transfer. So
+///      `splitterImpl` MUST be an {ArgusV4HookedSplitter6}: with Portal #5's
+///      splitter wired instead, a non-USDC launch opens and dev-buys correctly
+///      and its ongoing payouts are NOT fund-safe. With Splitter6 wired, an
+///      approved 18- and 6-decimal quote paid the creator, the treasury and a
+///      holder in that quote with zero USDC moving, on an Arc fork
+///      (`test/fork/Portal6Fork.t.sol` C1, C2, D).
+///
+///      🔴 AND THE ONE THING THE ALLOWLIST CANNOT FIX: PRICE UNITS. See
+///      {V4HookedLaunchParams-startFdvUsdc6}. The valuations are raw quote
+///      units, so the caller, not this contract, converts a dollar target into
+///      the quote's units.
 ///
 ///      🔴 ONE THING NO LONGER CARRIES OVER, AND IT IS THE SENTENCE EVERY AUDIT
 ///      OF THIS LINE HAS QUOTED. `ArgusV4Portal`'s header reads "no owner, no
@@ -226,8 +232,9 @@ interface IArgusV4LaunchTokenView {
 ///      EXIST YET: `splitterImpl` IS the program that receives `treasury` and
 ///      `treasuryBps` and decides what to do with them, so a malicious
 ///      replacement could ignore both. That is what a settable pointer means,
-///      and the honest statement of what the delay buys is: TWELVE HOURS IN
-///      WHICH A QUEUED CHANGE IS VISIBLE ON CHAIN BEFORE ANY LAUNCH IS BUILT
+///      and the honest statement of what the delay buys is: {timelockDelay},
+///      FOUR HOURS AT DEPLOY, IN WHICH A QUEUED CHANGE IS VISIBLE ON CHAIN
+///      BEFORE ANY LAUNCH IS BUILT
 ///      FROM IT. A wider claim than that is not supported by this code.
 ///
 ///      AND ONE CHANGE IS INVISIBLE TO THIS SURFACE ENTIRELY. `ArgusV4DevBuy` is
@@ -1233,12 +1240,12 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         // `0x3600` mirrors survives correctly - and `startFdvUsdc6` is 6-decimal
         // arithmetic whatever the quote. `tokenImpl` no longer is: it is
         // {ArgusV4LaunchToken6}, which takes each launch's quote in `initialize`
-        // and pays QUOTE-mode dividends in it. That is the header's named
-        // limitation: a launch admitted under a quote OTHER than
-        // {defaultQuoteAsset} opens and dev-buys correctly through this
-        // contract and {ArgusV4DevBuyERC20}, and its ongoing payouts through
-        // the UNCHANGED `lockerImpl`/`splitterImpl` are not fund-safe until
-        // SPEC_PORTAL6.md §2.2/§2.3's rewrite ships.
+        // and pays QUOTE-mode dividends in it. What the header names instead:
+        // a launch under a quote OTHER than {defaultQuoteAsset} is fund-safe
+        // only when `splitterImpl` is an {ArgusV4HookedSplitter6}, whose
+        // payouts are ERC-20 transfers. Portal #5's splitter pays native and is
+        // not. Nothing in this constructor tells the two apart, so the deploy
+        // has to.
         //
         // AND THE SECOND MISWIRING THE PIN CANNOT SEE, KEPT: a `tokenImpl`
         // built against a DIFFERENT default quote.
@@ -1525,7 +1532,7 @@ contract ArgusV4Portal6 is ReentrancyGuard {
     ///      header describes. See {HookCodeMustBeSubmitted}.
     ///
     ///      THE CANDIDATE IS VALIDATED HERE AND AGAIN AT EXECUTE. Here so a
-    ///      typo costs one reverted transaction instead of twelve hours; there
+    ///      typo costs one reverted transaction instead of a full delay; there
     ///      because `PointerUnchanged` is the one condition that can become true
     ///      between the two.
     function queuePointer(Pointer kind, address value) external onlyAdmin returns (uint64 eta) {
@@ -1551,7 +1558,7 @@ contract ArgusV4Portal6 is ReentrancyGuard {
     ///      trip through the production reader catches a truncated or mis-offset
     ///      store whoever wrote it.
     ///
-    ///      WHAT IS LEFT IS THE TWELVE HOURS AND AN OFF-CHAIN HASH. {HookCodeStored}
+    ///      WHAT IS LEFT IS THE DELAY AND AN OFF-CHAIN HASH. {HookCodeStored}
     ///      carries `keccak256(hookCode)`, which is the quantity
     ///      `test/HookCreationCodePin.t.sol` pins and `DEPLOYED.md` records before
     ///      each broadcast, so a reviewer can compare a submission against the
@@ -1626,7 +1633,7 @@ contract ArgusV4Portal6 is ReentrancyGuard {
         // destroy to share a transaction; it says nothing about the execute
         // transaction. So: create the candidate, queue it, and destroy it all
         // inside the QUEUEING transaction. `queuePointer` sees code and passes.
-        // The account is deleted when that transaction ends. Twelve hours later
+        // The account is deleted when that transaction ends. One delay later
         // `executePointer` installs an address with `code.length == 0`, because
         // it had stopped looking.
         //
