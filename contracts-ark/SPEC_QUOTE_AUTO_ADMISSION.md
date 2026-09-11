@@ -369,18 +369,18 @@ the swap.
 
 ---
 
-## 6. DECISIONS FOR THE OWNER
+## 6. DECISIONS (owner, 2026-09-11)
 
-1. **Window length.** 72h for Argus launches, 7 days for other tokens. BARC is 1.9 days
-   old: a forward window admits it after the window if its liquidity holds, which keeps its
-   label. A backward-looking gate (§2.5) rejects it, ARCASH, STEVE and even ARGUS.
-2. **Locked USDC only** (§8.2). Recommended: it keeps every label and is the one reading
-   that costs real money. The reviewed locker list starts with the four above.
-3. **One gate instead of two.** Route A admits one token not already approved, and its
-   market cap is the cheapest number to fake. Option: one liquidity gate for every token,
-   with Argus provenance standing in for the template review. Offered, not decided.
-4. **Route B: auto, or nominate-only** with the Safe signing the last step.
-5. **Field label:** "Quote" (ours) or "Paired asset" (the reference).
+| # | question | decided |
+|---|---|---|
+| 1 | window | **72 hours for every token**, sampled by the keeper in 6-hour buckets. Overrides the 72h / 7d split proposed in §3.3 and §3.4. BARC (1.9 days old) is admitted once its locked USDC has held for 72h. |
+| 2 | route B liquidity | **$30k of locked USDC** (§8.2). The reviewed locker list starts with the four in §8.2. |
+| 3 | gates | **Both kept**: route A, an Argus launch at $250k market cap held through the window; route B, $30k of locked USDC. |
+| 4 | outside tokens | **Auto, strict**: a Safe-reviewed code template, locked USDC through the window, no reserved ticker. The first token on a new template goes to a request. |
+| 5 | rate cap | **None.** Overrides §3.2's proposed 2 per 7 days. The brakes left are the window, a veto by the Safe or keeper, and the Safe's `halt` switch. |
+| 6 | payouts | **Portal #7**, #6 untouched; the converter pays the quote's own sell tax (§5b). |
+| 7 | carve-out | **USDC only.** EURC ignored. |
+| 8 | field label | **"Paired asset"**, as in the owner's reference. |
 
 ---
 
