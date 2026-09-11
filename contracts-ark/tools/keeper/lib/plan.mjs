@@ -29,11 +29,14 @@
  * immediately before broadcasting rather than to hold a lock.
  */
 
-import {SEL, addrWord, describeRevert, encAddr, encAddrArray, sig4, word} from "./abi.mjs";
+import {SEL, addrWord, describeRevert, encAddr, encAddrArray, encUint, sig4, word} from "./abi.mjs";
 import {ARC_BLOCK_TIME_S, GAS, batchPlan, collectDecision, maxIdleBand, perHolderGasV4, perHolderSizingGasV4, selectPayable, usdc} from "./economics.mjs";
 import {toNative18} from "./holders.mjs";
-import {FIXED_QUOTE, line, quoteFields, quoteOf, shape} from "./lines.mjs";
+import {FIXED_QUOTE, line, payoutOf, quoteFields, quoteOf, shape} from "./lines.mjs";
 import {priceOnRow, valueX18} from "./price.mjs";
+
+const BPS = 10_000n;
+const PPM = 1_000_000n;
 
 /** The v3 line's quote, for its pool-ordering question only. See {quoteSide}. */
 const USDC = FIXED_QUOTE.asset;
@@ -173,6 +176,60 @@ export const NOTHING_DEPOSITED = sig4("NothingDeposited()");
  * {NOTHING_DEPOSITED}, never on revert text.
  */
 export const NOTHING_TO_CLAIM = sig4("NothingToClaim()");
+
+/**
+ * The two `ArgusV4HookedSplitter7.convert` reverts that mean "there is nothing
+ * to do right now" rather than "something is wrong", matched on the SELECTOR
+ * like {NOTHING_DEPOSITED} and computed rather than pasted.
+ *
+ *   NothingToConvert()    the queue emptied between the plan and the send.
+ *   ConvertCapExhausted() the window's budget went to somebody else first.
+ *
+ * Every other revert is a problem. `NotKeeper()` especially: it means this
+ * keeper's model of who may convert is wrong, and it is declared by BOTH the
+ * splitter and the forwarder, which is why the message names both.
+ */
+export const NOTHING_TO_CONVERT = sig4("NothingToConvert()");
+export const CONVERT_CAP_EXHAUSTED = sig4("ConvertCapExhausted()");
+export const NOT_KEEPER = sig4("NotKeeper()");
+
+/**
+ * `ArgusV4HookedSplitter7.CONVERT_WINDOW`, in seconds.
+ *
+ * 🔴 A NUMBER FROM THE SOURCE, BECAUSE THE CONTRACT DOES NOT PUBLISH IT. It is
+ * `uint256 internal constant CONVERT_WINDOW = 1 hours`, so unlike
+ * {STALE_AFTER} - which is `public` and IS read per launch - there is no getter
+ * to ask. It is recorded here with its provenance rather than inferred from two
+ * observations of the window, which cannot tell "the window rolled" from
+ * "nobody converted". If the constant changes, this is the line that has to.
+ */
+export const CONVERT_WINDOW_S = 3600;
+
+/**
+ * 🔴 THE UNIT OR TWO A FULL CONVERSION LEAVES BEHIND, WHICH IS NOT A BACKLOG.
+ * `ArgusUsdcConverter` sells `(received - 1) * BPS / (BPS + surchargeBps)` and
+ * keeps the remainder as the buffer the quote's own sell tax is charged
+ * against; whatever the tax did not take comes back, so a conversion of the
+ * WHOLE queue leaves it holding one unit or two (SPEC_PORTAL7 §8, D3). The
+ * stale clock is keyed so that residue cannot make new revenue releasable - and
+ * a watcher that called it a stuck queue would cry wolf on every healthy launch
+ * every day. Two units, from the converter's own arithmetic, not a tuned number.
+ */
+export const CONVERT_DUST_UNITS = 2n;
+
+/**
+ * The two conversion policies, each a flag on `keeper.mjs` for the reason the
+ * pricing numbers are: they are decisions somebody made, not measurements.
+ *
+ *   slippageBps        100 bps below the reference price, ON TOP of the pool fee
+ *                      and the quote's own sell surcharge, both of which are
+ *                      arithmetic rather than tolerance. See {deriveMinOut} for
+ *                      the measurement this was checked against.
+ *   stuckAfterSeconds  24 hours of a non-dust queue with no successful
+ *                      conversion is reported, which is six days before
+ *                      `releaseStale()` can pay the same money out in kind.
+ */
+export const CONVERT_DEFAULTS = Object.freeze({slippageBps: 100, stuckAfterSeconds: 24 * 3600});
 
 /**
  * Which leg of a locker's `(amount0, amount1)` is the quote asset.
@@ -842,14 +899,22 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
     return {...row, ok: true, act: false, why: "this launch has no reward tracker (tracker == address(0))"};
   }
 
-  // ONE HARVEST, ONE PRICE (see {acceptedPrice}). Settled before a single holder
-  // is read: on a launch whose quote has no accepted price the keeper pays
-  // nobody, and a holder scan would be spent on a decision it will not take.
-  const q = quoteOf(launch);
+  // ONE HARVEST, ONE PRICE (see {acceptedPrice}) - AND ON PORTAL #7, ONE PAYOUT
+  // ASSET, WHICH IS NOT THE PAIRING QUOTE.
+  //
+  // 🔴 `payoutOf` RATHER THAN `quoteOf`, AND THE DIFFERENCE IS WHO GETS PAID. A
+  // converting #7 launch is paired against ARGUS and its tracker pays `0x3600`:
+  // holders are owed USDC, in USDC, at six decimals. Asked about the QUOTE, this
+  // function would demand an ARGUS price for a payout that needs none, and then
+  // refuse the payout below because the tracker "pays some other asset" - which
+  // is the healthy state on every converting launch. The price gate, the payout
+  // check and the scale all key on the asset a holder actually receives.
+  const q = payoutOf(launch);
   if (!q.ok) return {...row, ok: false, why: q.why};
   const payPx = acceptedPrice(q, ctx);
+  Object.assign(row, quoteFields(q));
+  if (q.converts === true) row.paidInUsdcByConversion = true;
   if (!q.isGasToken) {
-    Object.assign(row, quoteFields(q));
     if (!payPx) {
       return refusedForPrice(row, q, ctx, {
         step: "holder payout",
@@ -902,7 +967,12 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
   // anything else would be weighed at a price that is not its own, so it is
   // refused rather than assumed. Not asked on an IN_KIND tracker, which pays
   // the launch token and is refused on value below for its own reason.
-  if (payPx && launch.rewardMode !== 2) {
+  // 🔴 THE TRACKER MUST PAY WHAT THIS LAUNCH SAYS IT PAYS, and on a converting
+  // #7 launch that check runs WITHOUT a price: the splitter froze
+  // `trackerPayoutAsset` at launch and funds that asset, so a tracker answering
+  // anything else means the two halves of one launch disagree about what a
+  // holder receives - the `readSplitterTracker` defect in the other currency.
+  if ((payPx || q.converts === true) && launch.rewardMode !== 2) {
     const pa = await rpc.call(row.tracker, SEL.payoutAsset);
     if (!pa.ok || pa.ret.length < 66) {
       return {...row, ok: false, why: `payoutAsset() COULD NOT BE READ (${pa.err ?? "short return"}), so which asset the accepted ${q.symbol} price would be weighing is UNKNOWN.`};
@@ -915,8 +985,12 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
         act: false,
         priceRefused: true,
         why:
-          `this tracker pays ${row.payoutAsset}, not the launch's quote ${q.symbol} (${q.asset}), and the only ` +
-          `accepted price is ${q.symbol}'s. It will NOT auto-pay these holders; each can still withdraw() themselves.`,
+          `this tracker pays ${row.payoutAsset}, ` +
+          (q.converts === true
+            ? `and this launch pays its holders in ${q.symbol} (${q.asset}), which its splitter froze at launch and ` +
+              `is the asset it funds the tracker with. The two halves of one launch disagree about what a holder receives. `
+            : `not the launch's quote ${q.symbol} (${q.asset}), and the only accepted price is ${q.symbol}'s. `) +
+          `It will NOT auto-pay these holders; each can still withdraw() themselves.`,
       };
     }
   }
@@ -1144,7 +1218,11 @@ export async function planSync(rpc, launch, ctx) {
   // as on a USDC launch - which is with no worth-it test at all: a tracker is
   // accounted for any amount, on every line, because nobody can be paid what it
   // has not accounted.
-  const q = quoteOf(launch);
+  //
+  // THE PAYOUT ASSET, NOT THE PAIRING QUOTE, for {planDistribute}'s reason: a
+  // converting Portal #7 tracker holds USDC that no holder can be paid until
+  // this runs, and an ARGUS price has nothing to do with it.
+  const q = payoutOf(launch);
   if (!q.ok) return {...row, ok: false, why: q.why};
   let priced = "";
   if (!q.isGasToken) {
@@ -1466,7 +1544,11 @@ export async function planCreatorClaim(rpc, launch, ctx) {
   row.creatorRoute = route.route ?? null;
   if (route.creatorIsRewardTracker) {
     const payout = route.creatorPayoutAsset ?? null;
-    const sameAsset = payout !== null && payout.toLowerCase() === q.asset.toLowerCase();
+    // AGAINST WHAT THIS LAUNCH PAYS, NOT AGAINST ITS PAIRING QUOTE: on a
+    // converting Portal #7 launch the creator's share arrives as USDC, so a
+    // tracker that pays USDC can pay it on and one that pays the quote cannot.
+    const pq = payoutOf(launch);
+    const sameAsset = payout !== null && pq.ok && payout.toLowerCase() === pq.asset.toLowerCase();
     if (route.creatorRewardMode !== 1 || !sameAsset) {
       return {
         ...row,
@@ -1504,14 +1586,26 @@ export async function planCreatorClaim(rpc, launch, ctx) {
       revert: sim.data,
     };
   }
-  if (sim.ret.length < 2 + 64 * 2) {
-    return {...row, ok: false, act: false, why: `claim(address) returned ${(sim.ret.length - 2) / 64} words, expected 2`};
+  // 🔴 PORTAL #7's CLAIM RETURNS THREE WORDS, AND THE THIRD IS THE ONE A
+  // CONVERTING LAUNCH IS ACTUALLY PAID IN. `claim(address)` keeps #6's selector
+  // and APPENDS `usdcOut6`, so a reader that decodes two words still reads the
+  // first two correctly - and silently misses the creator's entire entitlement
+  // on every converting launch, where the quote leg is zero and the USDC leg is
+  // not. The count comes from the launch's Portal revision rather than from the
+  // return's length, so a #7 splitter answering two words is a refusal.
+  const wantWords = launch.portalRevision === 7 ? 3 : 2;
+  if (sim.ret.length < 2 + 64 * wantWords) {
+    return {...row, ok: false, act: false, why: `claim(address) returned ${(sim.ret.length - 2) / 64} words, expected ${wantWords}`};
   }
+  row.claimWords = wantWords;
   // Named legs, `(amountUsdc6, amount18)`: the first is in the launch's own
   // quote decimals whatever its ABI name says, as on the splitter row.
   row.quoteUsdc6 = word(sim.ret, 0);
   row.tokenAmount18 = word(sim.ret, 1);
   row.quoteNative18 = toNative18(row.quoteUsdc6, q.decimals);
+  // The third bucket, at six decimals whatever the pairing quote is: USDC.
+  row.usdcOut6 = wantWords === 3 ? word(sim.ret, 2) : 0n;
+  row.usdcValue18 = toNative18(row.usdcOut6, FIXED_QUOTE.decimals);
 
   const est = await rpc.estimateGas(splitter, data, SIM_FROM);
   if (!est.ok) return {...row, ok: false, act: false, why: `claim(address) estimateGas failed: ${est.err}`};
@@ -1523,7 +1617,7 @@ export async function planCreatorClaim(rpc, launch, ctx) {
   // solid price. {planCollect} gives the rule. The claim itself is unchanged:
   // `claim(address)` pays the creator's credited share IN THE QUOTE, whoever
   // sends it; the keeper only decides whether sending it is worth the gas.
-  let owedNative18 = row.quoteNative18;
+  let owedNative18 = row.quoteNative18 + row.usdcValue18;
   let priced = "";
   let inUsdc = "";
   if (!q.isGasToken) {
@@ -1531,7 +1625,13 @@ export async function planCreatorClaim(rpc, launch, ctx) {
     const val = valuationOf({quoteNative18: row.quoteNative18, tokenRaw18: row.tokenAmount18, q, symbol: launch.symbol, ctx});
     Object.assign(row, val.fields);
     if (px) row.quotePrice = priceOnRow(px);
-    if (!px || !px.ok) {
+    // 🔴 A CONVERTING #7 CLAIM NEEDS NO PAIRING-QUOTE PRICE WHEN THE ONLY THING
+    // PARKED IS USDC, and that is the ORDINARY state of one: the quote shares
+    // were converted, the creator's entitlement is `claimableUsdc6`, and USDC
+    // against gas is one currency. The refusal below is about a QUOTE leg, so it
+    // must fire only when there is one to weigh.
+    const usdcOnly = row.quoteUsdc6 === 0n && row.usdcOut6 > 0n;
+    if ((!px || !px.ok) && !usdcOnly) {
       const noPrice = px
         ? `and no price between them could be established: ${px.why}`
         : "and this keeper has no price between them";
@@ -1552,10 +1652,17 @@ export async function planCreatorClaim(rpc, launch, ctx) {
       };
     }
     owedNative18 = row.quoteValueUsdc18;
+    // A quote leg that was not priced (the USDC-only case above) contributes
+    // nothing rather than a number nobody derived.
+    if (owedNative18 === undefined) owedNative18 = 0n;
+    owedNative18 += row.usdcValue18;
     inUsdc = ` (${usdc(owedNative18)} USDC)`;
-    priced = ` Priced: ${px.why}. ${val.text}`;
+    priced =
+      px && px.ok
+        ? ` Priced: ${px.why}. ${val.text}`
+        : ` The creator's parked USDC needs no ${q.symbol} price: USDC against gas is one currency.`;
   }
-  if (row.quoteUsdc6 === 0n) {
+  if (row.quoteUsdc6 === 0n && row.usdcOut6 === 0n) {
     return {
       ...row,
       ok: true,
@@ -1564,8 +1671,8 @@ export async function planCreatorClaim(rpc, launch, ctx) {
       why: q.isGasToken
         ? `no QUOTE is parked for the creator, but ${row.tokenAmount18} token units are, and this tool has no ` +
           `price for them. Not decided on value.`
-        : `no QUOTE is parked for the creator, but ${row.tokenAmount18} token units are, and the trigger is ` +
-          `quote-only, as on a USDC launch. Not decided on value.${priced}`,
+        : `no QUOTE and no USDC is parked for the creator, but ${row.tokenAmount18} token units are, and the ` +
+          `trigger is quote-only, as on a USDC launch. Not decided on value.${priced}`,
     };
   }
 
@@ -1574,6 +1681,13 @@ export async function planCreatorClaim(rpc, launch, ctx) {
     gasPriceWei: ctx.gasPriceWei,
     minMultiple: ctx.minPayoutMultiple,
   });
+  // Every leg the claim would pay, named in its own asset: a converting Portal
+  // #7 creator is owed USDC and often nothing else, and a sentence that printed
+  // only the quote leg would say "0 ARGUS is parked" about a real payout.
+  const legs =
+    row.usdcOut6 > 0n
+      ? `${inQuote(row.quoteNative18, q)} + ${usdc(row.usdcValue18)} USDC`
+      : inQuote(row.quoteNative18, q);
   if (pay.length === 0) {
     return {
       ...row,
@@ -1581,7 +1695,7 @@ export async function planCreatorClaim(rpc, launch, ctx) {
       act: false,
       cost,
       why:
-        `${inQuote(row.quoteNative18, q)}${inUsdc} is parked for the creator ${creator}, under ${ctx.minPayoutMultiple}x ` +
+        `${legs}${inUsdc} is parked for the creator ${creator}, under ${ctx.minPayoutMultiple}x ` +
         `the ${usdc(costPerHolder)} USDC a claim costs, the bar every holder payout is held to. Held until it clears.${priced}`,
     };
   }
@@ -1591,8 +1705,714 @@ export async function planCreatorClaim(rpc, launch, ctx) {
     act: true,
     cost,
     why:
-      `${inQuote(row.quoteNative18, q)}${inUsdc} is parked for the creator ${creator}, at least ${ctx.minPayoutMultiple}x ` +
+      `${legs}${inUsdc} is parked for the creator ${creator}, at least ${ctx.minPayoutMultiple}x ` +
       `the ${usdc(costPerHolder)} USDC a claim costs. claim(address) pays the creator and nobody else, whoever sends it.${priced}`,
     calldata: data,
+  };
+}
+
+// ----------------------------------------------------- PORTAL #7: convert --
+
+/**
+ * THE LEAST USDC THIS CONVERSION MAY ACCEPT.
+ *
+ * 🔴 `minOut` IS THE ONLY THING STANDING BETWEEN A CONVERSION AND A SANDWICH,
+ * AND A KEEPER THAT PASSES ZERO HAS REMOVED IT. `ArgusV4HookedSplitter7.convert`
+ * is keeper-only precisely because `minOut` means nothing if a stranger can pass
+ * zero; the cap and the route ceiling bound what a stolen key can lose per
+ * window, and this number is what keeps an honest key from losing it too.
+ *
+ * FOUR TERMS, AND ONLY ONE OF THEM IS A TOLERANCE:
+ *
+ *   1. THE SURCHARGE, from the FROZEN ROUTE. The converter does not sell
+ *      `amountIn`: it sells `(received - 1) * BPS / (BPS + surchargeBps)` and
+ *      keeps the rest as the buffer the quote's own sell tax is charged against
+ *      (`ArgusUsdcConverter.sol:182`). This mirrors that line exactly, including
+ *      the `- 1`, because a `minOut` derived from `amountIn` would be asking for
+ *      the proceeds of a larger sale than the one that will happen.
+ *   2. THE POOL FEE, from the frozen route. A 1% tier keeps 1% of the input.
+ *      🔴 THIS TERM IS NOT IN THE BRIEF, and leaving it out is not conservative -
+ *      it is unreachable: at the seeded (v3, 1%) tier the realised amount is
+ *      about 1% below the mid-price value before slippage is considered at all,
+ *      so every conversion would revert `BelowMinOut`, park, and wait for the
+ *      seven-day in-kind fallback. Deviation recorded in the handoff.
+ *   3. THE REFERENCE PRICE, `lib/price.mjs`: the deepest USDC pool, three reads
+ *      ten blocks apart agreeing within 500 bps, not stale, and the LOWEST of
+ *      the three - already the conservative side for this use.
+ *   4. THE SLIPPAGE ALLOWANCE, the only policy number here, and what it pays for
+ *      is PRICE IMPACT: the reference price is the mid, and a sale walks the
+ *      book down from it.
+ *
+ * 🔴 CHECKED AGAINST A MEASUREMENT RATHER THAN CHOSEN. SPEC_PORTAL7 §6.3's M2
+ * handed the REAL converter the ARGUS route's whole ceiling, 280,000 ARGUS, at
+ * block 20,371,900: it spent 279,999.99 (sale plus surcharge), realised 368.56
+ * USDC, and moved the price 0.99%. At that block's spot of 0.0013496 USDC this
+ * function returns 366.70 USDC at the default 100 bps - about 50 bps under what
+ * the pool actually paid, which is the average impact of a sale that size. So
+ * the default clears the WORST case this route can produce in one window, and a
+ * conversion below the ceiling clears it by more. `keeper.test.mjs` pins those
+ * numbers; `--convert-slippage` is the flag if a route ever needs more.
+ *
+ * A conversion that misses `minOut` costs gas and changes nothing: the splitter
+ * catches it, emits `ConversionFailed`, and the queue waits for the next run.
+ */
+export function deriveMinOut({amountIn, surchargeBps, fee, usdcPerQuoteX18, quoteDecimals, slippageBps}) {
+  const amount = BigInt(amountIn);
+  const slip = BigInt(slippageBps);
+  const s = BigInt(surchargeBps);
+  const f = BigInt(fee);
+  const px = BigInt(usdcPerQuoteX18);
+  if (slip < 0n || slip >= BPS) {
+    return {ok: false, why: `a slippage allowance of ${slip} bps is not a tolerance: it is the whole trade`};
+  }
+  if (px <= 0n) return {ok: false, why: "the reference price is zero, and nothing can be derived from it"};
+  // The converter refuses `received < 2` (`AmountTooSmall`), and the `- 1` below
+  // is its own.
+  if (amount < 2n) {
+    return {ok: false, why: `${amount} unit(s) is less than the two the converter needs to prove the surcharge was paid`};
+  }
+  const sale = ((amount - 1n) * BPS) / (BPS + s);
+  if (sale === 0n) return {ok: false, why: `a ${amount}-unit conversion sells nothing once the ${s} bps surcharge buffer is held back`};
+  const saleValueUsdc18 = valueX18(toNative18(sale, quoteDecimals), px);
+  const afterFeeUsdc18 = (saleValueUsdc18 * (PPM - f)) / PPM;
+  const afterSlipUsdc18 = (afterFeeUsdc18 * (BPS - slip)) / BPS;
+  return {
+    ok: true,
+    sale,
+    surchargeBuffer: amount - sale,
+    saleValueUsdc18,
+    // What the route should return at the reference price, fee included and
+    // impact excluded. This is what "worth its gas" is decided on.
+    expectedUsdc18: afterFeeUsdc18,
+    minOutUsdc18: afterSlipUsdc18,
+    // 🔴 SIX DECIMALS, ALWAYS. `minOut` is in `0x3600` units whatever the route's
+    // own USDC leg is - a v4 native route takes native and pays the splitter
+    // through the `0x3600` view of the same balance.
+    minOut6: afterSlipUsdc18 / 10n ** 12n,
+    slippageBps: Number(slip),
+  };
+}
+
+/**
+ * EVERY CONVERTING LAUNCH THAT SHARES ONE ROUTE, GROUPED SO THEY CAN SHARE ONE
+ * BUDGET.
+ *
+ * 🔴 THE BUDGET IS A PROPERTY OF THE ROUTE, NOT OF THE LAUNCH, AND PLANNING IT
+ * PER LAUNCH IS HOW A ROUTE GETS SOLD N TIMES IN ONE HOUR. Several launches can
+ * be paired against the same quote - that is the point of a quote allowlist -
+ * and they all sell into the SAME pool through the same forwarder. The ceiling
+ * exists to bound what one hour of conversions can move that pool's price; N
+ * launches each spending the whole ceiling move it N times as far.
+ *
+ * The key is the (forwarder, quote, pool) triple rather than the splitter,
+ * because that is the route's identity on both sides of the change now landing
+ * in Portal #7: today each splitter meters its own frozen copy, and next the
+ * forwarder meters one budget per route for all of them. Grouping on the route
+ * is correct under both, which is why the grouping is here and not in the reader.
+ */
+export function groupConvertRoutes(candidates) {
+  const groups = new Map();
+  for (const cand of candidates) {
+    const c = cand.launch.conversion;
+    const key =
+      `${String(c.keeper).toLowerCase()}|${String(c.route.quote).toLowerCase()}|${String(c.route.pool).toLowerCase()}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        key,
+        forwarder: c.keeper,
+        quote: c.route.quote,
+        pool: c.route.pool,
+        venue: c.route.venue,
+        members: [],
+      });
+    }
+    groups.get(key).members.push(cand);
+  }
+  return [...groups.values()];
+}
+
+/**
+ * WHICH LAUNCH ON A SHARED ROUTE GETS THE BUDGET FIRST.
+ *
+ * 🔴 THE ORDER IS A PAYOUT DECISION, NOT A CONVENIENCE. When one hour's budget
+ * cannot convert every queue on a route, whoever is left out waits another hour -
+ * and a queue that waits long enough stops being a delay and becomes a DIFFERENT
+ * PAYOUT: after `STALE_AFTER`, `releaseStale()` is permissionless, and it pays
+ * the treasury and the creator IN KIND and folds the holders' share into
+ * liquidity, where no holder ever receives it. So:
+ *
+ *   1. NEAREST ITS DEADLINE FIRST OF ALL. The deadline is read per launch
+ *      (`convertClock + STALE_AFTER`) rather than assumed to be seven days
+ *      everywhere, so a launch with a shorter fallback sorts ahead of an older
+ *      launch with a longer one. Under today's single constant the two orders
+ *      coincide; the test pins the case where they do not.
+ *   2. THEN THE OLDEST PARKED ENTITLEMENT. Money that has waited longest goes
+ *      first among launches equally far from their fallback.
+ *   3. THEN THE LARGER QUEUE, and finally the address, so the order is total and
+ *      two runs against the same state plan the same thing.
+ */
+export function orderConvertCandidates(members) {
+  return [...members].sort((a, b) => {
+    const ca = a.launch.conversion;
+    const cb = b.launch.conversion;
+    const da = ca.clock + ca.staleAfter;
+    const db = cb.clock + cb.staleAfter;
+    if (da !== db) return da - db;
+    if (ca.clock !== cb.clock) return ca.clock - cb.clock;
+    if (ca.queue.total !== cb.queue.total) return cb.queue.total > ca.queue.total ? 1 : -1;
+    const sa = String(a.launch.splitter).toLowerCase();
+    const sb = String(b.launch.splitter).toLowerCase();
+    return sa < sb ? -1 : sa > sb ? 1 : 0;
+  });
+}
+
+/**
+ * WHAT THIS ROUTE MAY STILL SELL IN THIS WINDOW - THE ONE FUNCTION THAT ANSWERS
+ * IT, AND THE ONE FUNCTION TO REPOINT WHEN THE BUDGET MOVES.
+ *
+ * ---------------------------------------------------------------------------
+ * 🔴 REPOINT HERE. The conversion budget is moving out of each splitter and into
+ * `ArgusKeeperForwarder`, as ONE budget per route with a Safe-settable ceiling
+ * (Portal #7 security review). Everything else in this file is written against
+ * the RETURN of this function and not against where it came from, so that change
+ * is this body and nothing else:
+ *
+ *     read `remaining`, `ceiling` and `windowEndsAt` from the forwarder for
+ *     `group.quote`/`group.pool`, keep `perLaunch[splitter].allowed` if a
+ *     per-launch ppm cap survives (drop it to `remaining` if it does not), and
+ *     leave the shape below untouched.
+ *
+ * The caller already allocates one shared pot across the route's launches in
+ * priority order, which is the behaviour the new design requires and which this
+ * interim source makes SAFE rather than merely approximate - see below.
+ * ---------------------------------------------------------------------------
+ *
+ * WHAT IT READS TODAY, AND WHY IT IS CONSERVATIVE UNDER BOTH DESIGNS. Each
+ * launch froze its own `convertCapPpm` and its own copy of the route's
+ * `maxPerWindow`, and meters them in its own hourly window
+ * (`Splitter7._convertBudget`), so today two launches on one route genuinely may
+ * each spend the whole ceiling. This function mirrors each launch's own budget
+ * exactly - that is what the splitter will enforce - and ALSO sums what the
+ * route's launches have already spent in their open windows and subtracts it
+ * from one shared ceiling. The planner then offers no launch more than
+ * `min(its own budget, what is left of the route's)`, which:
+ *
+ *   - never exceeds what any splitter would accept today, and
+ *   - never exceeds what one route-wide budget will allow tomorrow.
+ *
+ * It can only UNDER-use today's per-launch allowance, and it under-uses it in
+ * exactly the direction the review is closing. Where the launches froze
+ * different ceilings for one route, the smallest is the shared one, and the
+ * disagreement is reported rather than averaged.
+ *
+ * The depth is read through the converter, per (converter, route), because it is
+ * the denominator of the ppm cap and the splitter reads the same number one
+ * block later. A depth that cannot be read is a REFUSAL for the whole route: the
+ * splitter treats an unreadable depth as a failure to park, so a conversion
+ * planned without it would be a conversion that emits `ConversionFailed`.
+ */
+export async function routeConvertBudget(rpc, group, {now}) {
+  const members = group.members;
+  if (members.length === 0) return {ok: false, why: "this route has no converting launches"};
+
+  let ceiling = null;
+  let ceilingsDisagree = false;
+  for (const m of members) {
+    const v = m.launch.conversion.route.maxPerWindow;
+    if (ceiling === null) ceiling = v;
+    else if (v !== ceiling) {
+      ceilingsDisagree = true;
+      if (v < ceiling) ceiling = v;
+    }
+  }
+
+  const depths = new Map();
+  const perLaunch = {};
+  let used = 0n;
+  let windowEndsAt = null;
+  let depth = null;
+
+  for (const m of members) {
+    const c = m.launch.conversion;
+    const key = `${String(c.converter).toLowerCase()}|${c.route.words}`;
+    if (!depths.has(key)) {
+      // The frozen route's own eight words, handed back verbatim. See
+      // `readConversion`: a static tuple's return encoding IS its argument
+      // encoding, so nothing here re-encodes a struct by hand.
+      const r = await rpc.call(c.converter, SEL.quoteDepth + c.route.words);
+      if (!r.ok || r.ret.length < 66) {
+        return {
+          ok: false,
+          why:
+            `the route's quote-side depth could not be read from converter ${c.converter} ` +
+            `(${r.ok ? "short return" : r.err}). That read is the ppm cap's denominator and the splitter ` +
+            `makes it too: a conversion planned without it is one that would emit ConversionFailed and ` +
+            `park. No conversion is planned on this route.`,
+        };
+      }
+      depths.set(key, word(r.ret, 0));
+    }
+    const d = depths.get(key);
+    if (depth === null) depth = d;
+
+    // `Splitter7._convertBudget`, mirrored: a window older than CONVERT_WINDOW
+    // is a window that has rolled, and its spend no longer counts.
+    const open = c.window.openedAt !== 0 && now - c.window.openedAt < CONVERT_WINDOW_S;
+    const usedPpm = open ? c.window.ppmUsed : 0;
+    const usedQuote = open ? c.window.quoteUsed : 0n;
+    const own = c.route.maxPerWindow;
+    let allowed = 0n;
+    if (usedPpm < c.capPpm && usedQuote < own) {
+      allowed = (d * BigInt(c.capPpm - usedPpm)) / PPM;
+      const left = own - usedQuote;
+      if (left < allowed) allowed = left;
+    }
+    perLaunch[String(m.launch.splitter).toLowerCase()] = {
+      allowed,
+      capPpm: c.capPpm,
+      usedPpm,
+      usedQuote,
+      ownCeiling: own,
+      windowOpen: open,
+      depth: d,
+      reopensAt: open ? c.window.openedAt + CONVERT_WINDOW_S : null,
+    };
+    used += usedQuote;
+    if (open) {
+      const ends = c.window.openedAt + CONVERT_WINDOW_S;
+      if (windowEndsAt === null || ends < windowEndsAt) windowEndsAt = ends;
+    }
+  }
+
+  const remaining = ceiling > used ? ceiling - used : 0n;
+  return {
+    ok: true,
+    source:
+      "each launch's own frozen window (Splitter7.convertWindow + the route's maxPerWindow), summed across " +
+      "the route into one shared ceiling",
+    ceiling,
+    used,
+    remaining,
+    windowEndsAt,
+    depth,
+    depthReads: depths.size,
+    perLaunch,
+    ceilingsDisagree,
+  };
+}
+
+/**
+ * THE CONVERSION PLAN FOR ONE LAUNCH, WITHIN WHAT ITS ROUTE HAS LEFT.
+ *
+ * 🔴 IT IS PLANNED THROUGH THE FORWARDER AND MEASURED THROUGH THE SPLITTER, AND
+ * THOSE ARE TWO DIFFERENT CALLS FOR TWO DIFFERENT REASONS. The SEND is
+ * `ArgusKeeperForwarder.convert(splitter, amountIn, minOut)`, because that is
+ * the only door a Safe-accepted key has and the splitter refuses everybody else.
+ * The MEASUREMENT is an `eth_call` of `splitter.convert(amountIn, minOut)` FROM
+ * the forwarder's address - which is exactly what the forwarder does one frame
+ * later - because it answers "what would this conversion realise" without
+ * needing a key at all, so a dry run on a machine with no keeper address still
+ * reports the number an operator needs.
+ *
+ * 🔴 AND (0,0) IS A FAILED CONVERSION, NOT AN EMPTY ONE. `convert` catches every
+ * converter revert - a route that reverts, `minOut` missed, a surcharge the
+ * buffer could not cover - emits `ConversionFailed`, and RETURNS ZEROS at status
+ * 1. So the simulation succeeding proves nothing; the return value is the
+ * verdict, and zeros mean the transaction would burn gas, move no money and look
+ * successful doing it. Same shape as the `collect()` race, on a call that also
+ * spends a window's budget for nothing.
+ */
+export async function planConvert(rpc, launch, ctx) {
+  const c = launch.conversion ?? null;
+  const row = {
+    kind: launch.kind,
+    symbol: launch.symbol,
+    token: launch.token,
+    splitter: launch.splitter ?? null,
+    action: "convert",
+  };
+  if (launch.portalRevision !== 7) {
+    return {...row, ok: true, act: false, why: "not a Portal #7 launch: nothing here converts"};
+  }
+  if (launch.conversionUnreadable) {
+    return {
+      ...row,
+      ok: false,
+      act: false,
+      why: `this launch's conversion state COULD NOT BE READ (${launch.conversionUnreadable}), so no conversion can be planned for it`,
+    };
+  }
+  if (launch.converts !== true || !c) {
+    return {
+      ...row,
+      ok: true,
+      act: false,
+      why: "this Portal #7 launch does not convert: its quote is USDC or keep-listed, and every named recipient is paid in it",
+    };
+  }
+  const q = quoteOf(launch);
+  if (!q.ok) return {...row, ok: false, act: false, why: q.why};
+  Object.assign(row, quoteFields(q), {
+    forwarder: c.keeper,
+    from: ctx.keeperAddress ?? null,
+    converter: c.converter,
+    queued: c.queue.total,
+    queue: c.queue,
+    convertClock: c.clock,
+    staleAt: c.clock + c.staleAfter,
+    route: {
+      venue: c.route.venue,
+      pool: c.route.pool,
+      fee: c.route.fee,
+      surchargeBps: c.route.surchargeBps,
+      maxPerWindow: c.route.maxPerWindow,
+    },
+    rank: ctx.rank ?? null,
+    rankWhy: ctx.rankWhy ?? null,
+  });
+
+  if (c.queue.total <= CONVERT_DUST_UNITS) {
+    return {
+      ...row,
+      ok: true,
+      act: false,
+      why:
+        `nothing to convert: ${c.queue.total} unit(s) of ${q.symbol} are queued, which is the unit or two ` +
+        `the converter keeps back to prove the surcharge was paid rather than a backlog`,
+    };
+  }
+
+  const b = ctx.budget ?? null;
+  if (!b) return {...row, ok: false, act: false, why: "this route's conversion budget was never measured"};
+  if (!b.ok) return {...row, ok: false, act: false, why: b.why};
+  const mine = b.perLaunch[String(launch.splitter).toLowerCase()] ?? null;
+  if (!mine) return {...row, ok: false, act: false, why: "this launch is not in its own route's budget, which is a defect in the planner"};
+  row.depth = mine.depth;
+  row.budget = {
+    source: b.source,
+    routeCeiling: b.ceiling,
+    routeUsed: b.used,
+    routeRemaining: ctx.routeRemaining,
+    ownAllowed: mine.allowed,
+    capPpm: mine.capPpm,
+    usedPpm: mine.usedPpm,
+    usedQuote: mine.usedQuote,
+    windowEndsAt: b.windowEndsAt,
+  };
+
+  const routeLeft = BigInt(ctx.routeRemaining ?? 0n);
+  const allowed = mine.allowed < routeLeft ? mine.allowed : routeLeft;
+  if (allowed === 0n) {
+    const why =
+      mine.allowed === 0n
+        ? `this launch's own conversion window is spent (${mine.usedPpm} of ${mine.capPpm} ppm, ` +
+          `${inQuote(toNative18(mine.usedQuote, q.decimals), q)} of ${inQuote(toNative18(mine.ownCeiling, q.decimals), q)})` +
+          (mine.reopensAt ? `; it reopens at ${new Date(mine.reopensAt * 1000).toISOString()}` : "")
+        : `this route's shared budget for the window is spent: ${inQuote(toNative18(b.used, q.decimals), q)} of ` +
+          `${inQuote(toNative18(b.ceiling, q.decimals), q)} has gone to launches nearer their releaseStale ` +
+          `deadline, which are planned first` +
+          (b.windowEndsAt ? `. It reopens at ${new Date(b.windowEndsAt * 1000).toISOString()}` : "");
+    return {...row, ok: true, act: false, why: `${why}. ${inQuote(toNative18(c.queue.total, q.decimals), q)} stays queued.`};
+  }
+  const amountIn = c.queue.total < allowed ? c.queue.total : allowed;
+  row.amountIn = amountIn;
+  row.capped = amountIn < c.queue.total;
+
+  const px = acceptedPrice(q, ctx);
+  if (!px) {
+    return refusedForPrice(row, q, ctx, {
+      step: "conversion",
+      action: "auto-convert this launch's queued shares",
+      byHand:
+        `There is no derivation of minOut without a price, and a minOut of 0 is exactly what a stolen key ` +
+        `would pass, so nothing is sent. ${inQuote(toNative18(c.queue.total, q.decimals), q)} stays queued; ` +
+        `releaseStale() pays the treasury and the creator IN KIND and folds the holders' share into ` +
+        `liquidity from ${new Date((c.clock + c.staleAfter) * 1000).toISOString()}.`,
+    });
+  }
+  row.quotePrice = priceOnRow(px);
+
+  const m = deriveMinOut({
+    amountIn,
+    surchargeBps: c.route.surchargeBps,
+    fee: c.route.fee,
+    usdcPerQuoteX18: px.usdcPerQuoteX18,
+    quoteDecimals: q.decimals,
+    slippageBps: ctx.convertSlippageBps ?? CONVERT_DEFAULTS.slippageBps,
+  });
+  if (!m.ok) return {...row, ok: true, act: false, why: `no minOut can be derived: ${m.why}`};
+  // 🔴 THE ONE NUMBER THIS KEEPER NEVER SENDS. A zero here is not a small trade,
+  // it is the stolen-key case with the protection switched off, and it is
+  // reachable by rounding alone on a tiny queue.
+  if (m.minOut6 === 0n) {
+    return {
+      ...row,
+      ok: true,
+      act: false,
+      why:
+        `minOut rounds to 0 USDC on ${inQuote(toNative18(amountIn, q.decimals), q)} at ${usdc(px.usdcPerQuoteX18, 8)} ` +
+        `USDC: too little to convert with any protection at all, and a minOut of 0 is what a stolen key passes. ` +
+        `Not planned.`,
+    };
+  }
+  row.minOut = m.minOut6;
+  row.minOutDerivation = {
+    sale: m.sale,
+    surchargeBuffer: m.surchargeBuffer,
+    surchargeBps: c.route.surchargeBps,
+    feePpm: c.route.fee,
+    slippageBps: m.slippageBps,
+    referencePriceX18: px.usdcPerQuoteX18,
+    expectedUsdc18: m.expectedUsdc18,
+    minOutUsdc18: m.minOutUsdc18,
+  };
+  row.expectedUsdc18 = m.expectedUsdc18;
+
+  // The measurement, as the forwarder itself would make it.
+  const splitData = SEL.splitterConvert + encUint(amountIn) + encUint(m.minOut6);
+  const sim = await rpc.call(launch.splitter, splitData, c.keeper);
+  if (!sim.ok) {
+    if (sim.data && sim.data.startsWith(NOTHING_TO_CONVERT)) {
+      return {...row, ok: true, act: false, why: "the splitter answered NothingToConvert(): its queue emptied under this plan"};
+    }
+    if (sim.data && sim.data.startsWith(CONVERT_CAP_EXHAUSTED)) {
+      return {
+        ...row,
+        ok: true,
+        act: false,
+        why: "the splitter answered ConvertCapExhausted(): its window budget went to somebody else between the read and the simulation",
+      };
+    }
+    const d = describeRevert(sim.data);
+    return {
+      ...row,
+      ok: false,
+      act: false,
+      why:
+        (sim.data && sim.data.startsWith(NOT_KEEPER)
+          ? `the splitter refuses its OWN frozen keeper ${c.keeper} (NotKeeper), so this keeper's model of who may convert is wrong: `
+          : `convert() reverts in simulation with ${d.text}, which is neither NothingToConvert() nor ConvertCapExhausted(): `) +
+        `no conversion can be planned for this launch`,
+      revert: sim.data,
+    };
+  }
+  if (sim.ret.length < 2 + 64 * 2) {
+    return {...row, ok: false, act: false, why: `convert() returned ${(sim.ret.length - 2) / 64} words, expected 2`};
+  }
+  const spent = word(sim.ret, 0);
+  const got = word(sim.ret, 1);
+  row.simSpent = spent;
+  row.simUsdcOut = got;
+  if (spent === 0n && got === 0n) {
+    return {
+      ...row,
+      ok: false,
+      act: false,
+      why:
+        `convert() SIMULATES TO (0,0), which is a conversion that FAILS: the splitter catches the converter's ` +
+        `revert, emits ConversionFailed and returns zeros at status 1. At minOut ${usdc(m.minOutUsdc18)} USDC for ` +
+        `${inQuote(toNative18(amountIn, q.decimals), q)} the route would refuse - the price moved past the ` +
+        `${m.slippageBps} bps allowance, the pool cannot take the size, or the quote's surcharge exceeded its ` +
+        `buffer. Nothing is sent: it would spend gas and this window's budget to move nothing.`,
+    };
+  }
+
+  // WHO WOULD SEND IT. The forwarder accepts only keys the Safe set, so a plan
+  // that cannot name an accepted key is a measurement rather than a crank.
+  const fwdData = SEL.forwarderConvert + encAddr(launch.splitter) + encUint(amountIn) + encUint(m.minOut6);
+  row.calldata = fwdData;
+  if (!ctx.keeperAddress) {
+    const est = await rpc.estimateGas(launch.splitter, splitData, c.keeper);
+    return {
+      ...row,
+      ok: true,
+      act: false,
+      gas: est.ok ? est.gas : null,
+      cost: est.ok ? est.gas * BigInt(ctx.gasPriceWei) : null,
+      keeperUnset: true,
+      why:
+        `measured, not planned: ${inQuote(toNative18(amountIn, q.decimals), q)} would realise ` +
+        `${usdc(toNative18(got, FIXED_QUOTE.decimals))} USDC (minOut ${usdc(m.minOutUsdc18)}). ` +
+        `ArgusKeeperForwarder accepts only keys the Safe set, and no --keeper-address was given, so there is ` +
+        `no account to plan the send from. Pass the accepted key's PUBLIC address to crank it.`,
+    };
+  }
+
+  const ik = await rpc.call(c.keeper, SEL.isKeeper + encAddr(ctx.keeperAddress));
+  if (!ik.ok || ik.ret.length < 66) {
+    return {
+      ...row,
+      ok: false,
+      act: false,
+      why:
+        `the frozen keeper ${c.keeper} does not answer isKeeper(address) (${ik.ok ? "short return" : ik.err}), so it is ` +
+        `not an ArgusKeeperForwarder. This keeper will not call a splitter's convert() directly: the send path ` +
+        `is the forwarder and nothing else.`,
+    };
+  }
+  if (word(ik.ret, 0) !== 1n) {
+    return {
+      ...row,
+      ok: false,
+      act: false,
+      why:
+        `the forwarder ${c.keeper} does not accept ${ctx.keeperAddress}: isKeeper() is false, so a send would ` +
+        `revert NotKeeper. The Safe must call setKeeper(${ctx.keeperAddress}, true) on the forwarder - which is ` +
+        `instant and reaches every live launch - or a different key must be configured.`,
+    };
+  }
+  const fsim = await rpc.call(c.keeper, fwdData, ctx.keeperAddress);
+  if (!fsim.ok) {
+    const d = describeRevert(fsim.data);
+    return {...row, ok: false, act: false, why: `the same conversion through the forwarder reverts with ${d.text}`, revert: fsim.data};
+  }
+  if (fsim.ret.length < 2 + 64 * 2 || word(fsim.ret, 0) !== spent || word(fsim.ret, 1) !== got) {
+    return {
+      ...row,
+      ok: false,
+      act: false,
+      why:
+        `the forwarder and the splitter disagree about this conversion: through the splitter it spends ${spent} ` +
+        `and realises ${got}, through the forwarder ${fsim.ret.length >= 2 + 64 * 2 ? `${word(fsim.ret, 0)} and ${word(fsim.ret, 1)}` : "a short answer"}. ` +
+        `The forwarder passes the splitter's result back unchanged, so these cannot both be describing this launch`,
+    };
+  }
+  const est = await rpc.estimateGas(c.keeper, fwdData, ctx.keeperAddress);
+  if (!est.ok) return {...row, ok: false, act: false, why: `the conversion's estimateGas failed: ${est.err}`};
+  row.gas = est.gas;
+
+  // WORTH ITS GAS AT THE REFERENCE PRICE, on the bar every other crank is held
+  // to. The simulated realisation is printed beside it; the DECISION is taken at
+  // the reference price, which is the number that does not move between the
+  // plan and the send.
+  const d = collectDecision({
+    quoteValueNative18: m.expectedUsdc18,
+    gasEstimate: est.gas,
+    gasPriceWei: ctx.gasPriceWei,
+    secondsSinceLastCollect: null,
+    gasBudgetMultiple: ctx.gasBudgetMultiple,
+  });
+  return {
+    ...row,
+    ok: true,
+    act: d.act,
+    cost: d.cost,
+    value: d.value,
+    why:
+      `${d.reason}, in USDC. ${inQuote(toNative18(amountIn, q.decimals), q)}` +
+      `${row.capped ? ` of ${inQuote(toNative18(c.queue.total, q.decimals), q)} queued` : " (the whole queue)"} ` +
+      `-> ${usdc(m.expectedUsdc18)} USDC expected at ${usdc(px.usdcPerQuoteX18, 8)}, minOut ${usdc(m.minOutUsdc18)}, ` +
+      `simulated ${usdc(toNative18(got, FIXED_QUOTE.decimals))}. Through forwarder ${c.keeper} as ${ctx.keeperAddress}.`,
+  };
+}
+
+/**
+ * EVERY CONVERSION ON ONE ROUTE, IN PRIORITY ORDER, OUT OF ONE SHARED BUDGET.
+ *
+ * The budget is read ONCE per route ({routeConvertBudget}), the launches are
+ * ordered ONCE ({orderConvertCandidates}), and each plan is offered only what
+ * the route still has - so the rows a run produces can never add up to more than
+ * one window's worth of that pool's price impact, however many launches share
+ * it. A launch that plans nothing (no price, dust, a failing simulation) spends
+ * none of the budget and does not push the rest down the queue.
+ */
+export async function planRouteConversions(rpc, group, ctx) {
+  const budget = await routeConvertBudget(rpc, group, {now: ctx.now});
+  const ordered = orderConvertCandidates(group.members);
+  const rows = [];
+  let left = budget.ok ? budget.remaining : 0n;
+  for (let i = 0; i < ordered.length; i++) {
+    const m = ordered[i];
+    const c = m.launch.conversion;
+    const rankWhy =
+      `${i + 1} of ${ordered.length} on this route: releaseStale at ` +
+      `${new Date((c.clock + c.staleAfter) * 1000).toISOString()}, queued since ` +
+      `${new Date(c.clock * 1000).toISOString()}`;
+    const row = await planConvert(rpc, m.launch, {
+      ...ctx,
+      quotePrice: m.quotePrice ?? null,
+      tokenPrice: m.tokenPrice ?? null,
+      budget,
+      routeRemaining: left,
+      rank: i + 1,
+      rankWhy,
+    });
+    if (row.act && row.amountIn) {
+      left = left > row.amountIn ? left - row.amountIn : 0n;
+    }
+    row.routeKey = group.key;
+    rows.push(row);
+  }
+  return rows;
+}
+
+/**
+ * A QUEUE THAT HAS STOPPED CONVERTING, SEEN LONG BEFORE THE FALLBACK PAYS IT OUT
+ * IN KIND.
+ *
+ * 🔴 WHAT IS AT STAKE IS NOT LATENCY. Every other crank in this keeper is a
+ * convenience: switch it off and holders claim for themselves. This one is not.
+ * If no conversion lands within `STALE_AFTER`, `releaseStale()` becomes
+ * permissionless and pays the treasury and the creator in the QUOTE and folds
+ * the holders' share into liquidity principal, which SPEC_PORTAL7 §3.4 says is
+ * mostly parked for good - no holder ever receives it. So a stuck queue is a
+ * different payout arriving on a timer, and the report says so with the deadline
+ * on it rather than leaving an operator to notice the absence of a crank.
+ *
+ * The clock is the contract's own `convertClock`, which restarts at every
+ * successful conversion AND at the first queue after one, and the deadline is
+ * `convertClock + STALE_AFTER` read per launch - the same arithmetic
+ * `releaseStale` does, so the date printed is the date the fallback opens.
+ *
+ * Dust is exempt ({CONVERT_DUST_UNITS}) and nothing else is: a queue the keeper
+ * cannot convert for want of a price, or one below its gas bar, is precisely a
+ * queue somebody needs to be told about while there is still time to act.
+ */
+export function watchConversion(launch, {now, stuckAfterSeconds = CONVERT_DEFAULTS.stuckAfterSeconds, quotePrice = null}) {
+  const c = launch.conversion ?? null;
+  if (launch.portalRevision !== 7 || launch.converts !== true || !c) return {watched: false};
+  const q = quoteOf(launch);
+  const total = c.queue.total;
+  const deadline = c.clock + c.staleAfter;
+  const age = now - c.clock;
+  const out = {
+    watched: true,
+    queued: total,
+    convertClock: c.clock,
+    ageSeconds: age,
+    deadline,
+    deadlineISO: new Date(deadline * 1000).toISOString(),
+    releasable: now >= deadline,
+    dust: total <= CONVERT_DUST_UNITS,
+    stuck: false,
+  };
+  if (out.dust) {
+    return {...out, why: `${total} unit(s) queued: the converter's keep-back, not a backlog`};
+  }
+  const amount = q.ok ? inQuote(toNative18(total, q.decimals), q) : `${total} units`;
+  const valued =
+    q.ok && quotePrice && quotePrice.ok
+      ? ` (${usdc(valueX18(toNative18(total, q.decimals), quotePrice.usdcPerQuoteX18))} USDC at this run's price)`
+      : "";
+  if (age <= stuckAfterSeconds) {
+    return {
+      ...out,
+      why: `${amount}${valued} queued for ${(age / 3600).toFixed(1)}h; releaseStale opens ${out.deadlineISO}`,
+    };
+  }
+  return {
+    ...out,
+    stuck: true,
+    why:
+      `🔴 CONVERSION STUCK: ${launch.symbol ?? launch.token} has ${amount}${valued} queued and NO successful ` +
+      `conversion for ${(age / 3600).toFixed(1)}h (convertClock ${new Date(c.clock * 1000).toISOString()}). ` +
+      (out.releasable
+        ? `releaseStale() HAS BEEN CALLABLE SINCE ${out.deadlineISO}: anybody can now pay the treasury and the ` +
+          `creator in ${q.ok ? q.symbol : "the quote"} and fold the holders' share into liquidity, where no holder ` +
+          `receives it.`
+        : `releaseStale() opens ${out.deadlineISO}, in ${((deadline - now) / 86400).toFixed(1)} days, and then pays ` +
+          `the treasury and the creator in ${q.ok ? q.symbol : "the quote"} and folds the holders' share into ` +
+          `liquidity, where no holder receives it.`) +
+      ` The conversion is keeper-only: nobody else can clear this.`,
   };
 }

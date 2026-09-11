@@ -26,8 +26,8 @@ import {fileURLToPath} from "node:url";
 
 import {SEL, TOPIC as TOPIC_, contractAddress, decodeString, encAddrArray, keccak256, selfTest, sig4} from "./lib/abi.mjs";
 import {Rpc, RpcError, isExecutionAnswer} from "./lib/rpc.mjs";
-import {LAUNCH_WIDTHS, discover, padKind, padLaunchWidth, padShape, readHookBond, readLaunch, readPadLaunches, readQuoteAsset, readSplitterTracker, readTokenParts} from "./lib/discover.mjs";
-import {FIXED_QUOTE, KINDS, LINES, knownWidths, line, quoteOf, shape} from "./lib/lines.mjs";
+import {LAUNCH_WIDTHS, discover, padKind, padLaunchWidth, padRevision, padShape, readConversion, readHookBond, readLaunch, readPadLaunches, readQuoteAsset, readSplitterTracker, readTokenParts} from "./lib/discover.mjs";
+import {FIXED_QUOTE, KINDS, LINES, knownWidths, line, payoutOf, quoteOf, shape} from "./lib/lines.mjs";
 import {
   GAS,
   batchPlan,
@@ -42,7 +42,27 @@ import {
   usdc,
 } from "./lib/economics.mjs";
 import {readOwed, scanHolderCandidates, toNative18, updateSkipLedger} from "./lib/holders.mjs";
-import {NOTHING_DEPOSITED, NOTHING_TO_CLAIM, accrualPerHour, inspectCreatorRoute, planCollect, planCreatorClaim, planDistribute, planSplitterDistribute, planSync, quoteSide} from "./lib/plan.mjs";
+import {
+  CONVERT_DEFAULTS,
+  CONVERT_DUST_UNITS,
+  CONVERT_WINDOW_S,
+  NOTHING_DEPOSITED,
+  NOTHING_TO_CLAIM,
+  accrualPerHour,
+  deriveMinOut,
+  groupConvertRoutes,
+  inspectCreatorRoute,
+  orderConvertCandidates,
+  planCollect,
+  planConvert,
+  planCreatorClaim,
+  planDistribute,
+  planRouteConversions,
+  planSplitterDistribute,
+  planSync,
+  quoteSide,
+  watchConversion,
+} from "./lib/plan.mjs";
 import {
   ARC_V3_FACTORY,
   PRICE_DEFAULTS,
@@ -310,6 +330,136 @@ function contractFake(id, ref, address, {answers = {}, reverts = [], code = "0x6
       throw fidelityFailure(
         `${ref} at ${at} does NOT declare ${sel}. The keeper sent a selector the real contract cannot answer, ` +
           `and this fake refuses to turn that into a revert the caller would read as the contract's considered answer.`
+      );
+    },
+  };
+}
+
+/**
+ * 🔴 PORTAL #7'S CONTRACTS HAVE NO ARTIFACT IN THIS TREE, SO THEIR SURFACES ARE
+ * RECORDED - AND THE DOUBLES ARE STILL TWO-SIDED.
+ *
+ * `ArgusV4Portal7`, `ArgusV4HookedSplitter7`, `ArgusKeeperForwarder`,
+ * `ArgusQuoteRouteRegistry` and `ArgusUsdcConverter` live on `feat/portal7`,
+ * which is still being finalised. Copying their compiled ABIs in would put a
+ * second copy of a moving surface in this repository, and the eleven-word shape
+ * pin below is the precedent for the alternative: RECORD what the compiled
+ * contract declares, verbatim, with its provenance, and check the doubles
+ * against that exactly as `contractFake` checks them against an artifact.
+ *
+ * The two directions are the same as {contractFake}'s: a selector a fake answers
+ * must be one the contract declares, a selector it refuses must be one the
+ * contract lacks, and a selector that is neither is a NAMED FAILURE rather than
+ * a revert the keeper would read as the contract's considered answer.
+ *
+ * 🔴 AND IT REPOINTS ITSELF. When #7's source lands here, `out/` gains the real
+ * artifacts, {surfaceOf7} prefers them over this record, and the recorded list is
+ * asserted to MATCH the compiled one - so the day the ABI moves under this
+ * keeper, the suite says so instead of quietly testing yesterday's contract. The
+ * roster test will then want these ids moved from UNBOUND to BOUND, which is the
+ * same one-line edit `portal6-pad` is waiting for.
+ */
+const PORTAL7_SOURCE = "feat/portal7 at d3e202f (and moving), compiled 2026-09-11";
+const PORTAL7_SURFACE = {
+  ArgusV4Portal7: [
+    "DEV_BUY_MAX_TICK_MOVE()", "LAUNCH_STRUCT_WORDS()", "MAX_TAX_BPS()", "MAX_TIMELOCK_DELAY()",
+    "MAX_USABLE_TICK()", "MIN_USABLE_TICK()", "PERMIT2()", "POOL_FEE()", "TICK_SPACING()",
+    "TOTAL_FEE_FLOOR_BPS()", "admin()", "allTokens(uint256)", "approveQuote(address)",
+    "cancelPointer(uint8,address)", "cancelTimelockDelay()", "defaultQuoteAsset()", "devBuyMaxBps()",
+    "executePointer(uint8,address)", "executeTimelockDelay(uint32)", "getTokens(uint256,uint256)",
+    "hookCreate2Salt(address,bytes32)", "hookInitCodeHash(address,uint16,uint16,address)",
+    "launch((string,string,uint256,uint256,uint256,uint16,uint16,uint16,uint16,uint16,uint16,uint256,address,uint8),(string,string,string,string,string),bytes32,bytes32)",
+    "launches(address)", "lockerImpl()", "pendingTimelockDelay()", "pointerEta(bytes32)",
+    "pointerOp(uint8,address)", "poolIdFor(address,address,address)", "poolManager()", "positionManager()",
+    "predictHook(address,bytes32,bytes32,uint16,uint16,address)", "predictSplitter(address,bytes32)",
+    "predictToken(address,bytes32,address,address)", "queueHookCode(bytes)", "queuePointer(uint8,address)",
+    "queueTimelockDelay(uint32)", "quoteApproved(address)", "registry()", "revokeQuote(address)",
+    "splitterImpl()", "stateView()", "timelockDelay()", "tokenCount()", "tokenImpl()",
+    "totalFeeBpsOf(address)", "treasury()", "treasuryBps()", "unlockCallback(bytes)",
+  ],
+  ArgusV4HookedSplitter7: [
+    "STALE_AFTER()", "accountedQuote6()", "accountedToken18()", "accountedUsdc6()", "bindRange(int24,int24)",
+    "burnBps()", "claim(address)", "claimableQuote6(address)", "claimableToken18(address)",
+    "claimableUsdc6(address)", "convert(uint256,uint256)", "convertCapPpm()", "convertClock()",
+    "convertWindow()", "converter()", "converts()", "creator()", "creatorBps()", "defaultQuoteAsset()",
+    "distribute()", "dividendBps()", "hook()",
+    "initialize((address,address,address,address,address,address,address,address,uint24,int24,bool,uint16,uint16[4]))",
+    "keeper()", "liquidityBps()", "locker()", "pendingPrincipalQuote6()", "pendingPrincipalToken18()",
+    "poolFee()", "poolId()", "poolKey()", "poolManager()", "portal()", "quoteAsset()", "quoteIsToken0()",
+    "rangeBound()", "registry()", "releaseStale()", "rewardTracker()", "route()", "sqrtLowerX96()",
+    "sqrtUpperX96()", "stateView()", "swapBudgetRemainingPpm()", "swapWindow()", "tickLower()",
+    "tickSpacing()", "tickUpper()", "toConvertCreator()", "toConvertDividend()", "toConvertTreasury()",
+    "token()", "trackerPayoutAsset()", "treasury()", "treasuryBps()", "unlockCallback(bytes)",
+  ],
+  ArgusKeeperForwarder: ["admin()", "convert(address,uint256,uint256)", "isKeeper(address)", "setKeeper(address,bool)"],
+  ArgusQuoteRouteRegistry: [
+    "MAX_SURCHARGE_BPS()", "MAX_TIER_CAP_PPM()", "ROUTE_DELAY()", "SEEDED_TIER_CAP_PPM()", "SEEDED_TIER_FEE()",
+    "admin()", "cancelRoute(address)", "cancelTier(uint8,uint24)", "executeRoute(address,bytes32)",
+    "executeTier(uint8,uint24,uint32)", "keep(address)", "keeper()", "payoutAssetFor(address)",
+    "pendingEta(address)", "pendingRouteOf(address)", "pendingTier(uint8,uint24)",
+    "queueRoute(address,(uint8,address,address,address,uint24,int24,uint16,uint256))",
+    "queueTier(uint8,uint24,uint32)", "routeOf(address)", "setKeep(address,bool)", "stateView()",
+    "statusFor(address)", "tierCapPpm(uint8,uint24)", "usdc()", "v2Factory()", "v3Factory()",
+  ],
+  ArgusUsdcConverter: [
+    "convert((uint8,address,address,address,uint24,int24,uint16,uint256),uint256,uint256)", "poolManager()",
+    "quoteDepth((uint8,address,address,address,uint24,int24,uint16,uint256))", "stateView()",
+    "uniswapV3SwapCallback(int256,int256,bytes)", "unlockCallback(bytes)", "usdc()",
+  ],
+};
+
+/** The compiled surface when #7 is in this tree, the recorded one until then. */
+function surfaceOf7(name) {
+  if (fs.existsSync(artifactPath(name))) {
+    const live = surfaceOf(name);
+    assert.deepEqual(
+      [...live.sels.values()].sort(),
+      [...PORTAL7_SURFACE[name]].sort(),
+      `${name} is now compiled in this tree and its ABI does not match the surface recorded from ${PORTAL7_SOURCE}. ` +
+        `Update PORTAL7_SURFACE from the artifact and move this double to contractFake.`
+    );
+    return live;
+  }
+  const sigs = PORTAL7_SURFACE[name];
+  assert.ok(sigs, `no recorded surface for ${name}`);
+  return {sels: new Map(sigs.map((s) => [sig4(s), s])), hasFallback: false};
+}
+
+/** {contractFake}, against a recorded surface instead of a compiled artifact. */
+function recordedFake(id, name, address, {answers = {}, reverts = [], code = "0x60006000"} = {}) {
+  registerRouter(id, `(recorded) ${name} @ ${PORTAL7_SOURCE}`);
+  const {sels} = surfaceOf7(name);
+  for (const sel of Object.keys(answers)) {
+    if (!sels.has(sel)) {
+      assert.fail(`this fake answers ${sel} on ${name}, whose recorded surface does not declare it`);
+    }
+  }
+  for (const sel of reverts) {
+    if (sels.has(sel)) {
+      assert.fail(`this fake reverts ${sel} on ${name}, whose recorded surface DOES declare it (${sels.get(sel)})`);
+    }
+  }
+  const at = String(address).toLowerCase();
+  return {
+    ref: `(recorded ${name})`,
+    address: at,
+    code,
+    answer(data) {
+      const sel = String(data ?? "").slice(0, 10);
+      if (Object.hasOwn(answers, sel)) {
+        const a = answers[sel];
+        return typeof a === "function" ? a(data) : a;
+      }
+      if (reverts.includes(sel)) return REVERT_NO_DATA;
+      if (sels.has(sel)) {
+        throw fidelityFailure(
+          `${name} at ${at} declares ${sel} (${sels.get(sel)}) and this fake has no answer for it. ` +
+            `The keeper has started sending a probe this double was never told about.`
+        );
+      }
+      throw fidelityFailure(
+        `${name} at ${at} does NOT declare ${sel} in the surface recorded from ${PORTAL7_SOURCE}. The keeper sent ` +
+          `a selector the real contract cannot answer.`
       );
     },
   };
@@ -4982,6 +5132,714 @@ describe("Portal #6: pricing a quote that is not the gas token", () => {
   });
 });
 
+describe("Portal #7: the quote is converted, and the launch pays in USDC", () => {
+  const ZEROA = "0x0000000000000000000000000000000000000000";
+  const USDC = FIXED_QUOTE.asset;
+  const ARGUS = "0xece5ca8bf9220718e5727754026757512212cb3c";
+  const ARGUS_POOL = "0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02";
+  const PAD7 = "0x7777000000000000000000000000000000000007";
+  const REGISTRY = "0x7777000000000000000000000000000000000021";
+  const FORWARDER = "0x7777000000000000000000000000000000000022";
+  const CONVERTER = "0x7777000000000000000000000000000000000023";
+  const KEEPER_KEY = "0x7777000000000000000000000000000000000eee";
+  const TOKEN7 = "0x7777000000000000000000000000000000000008";
+  const SPLITTER7 = "0x7777000000000000000000000000000000000005";
+  const SPLITTER7B = "0x7777000000000000000000000000000000000015";
+  const LOCKER7 = "0x7777000000000000000000000000000000000003";
+  const HOOK7 = "0x7777000000000000000000000000000000002044";
+  const TRACKER7 = "0x7777000000000000000000000000000000000011";
+  const TREASURY7 = "0x7777000000000000000000000000000000000099";
+  const CREATOR7 = "0x7d613c6316ede9d257f3bf512777cb4ea4a6bee4";
+
+  const PAD6 = "0x6666000000000000000000000000000000000016";
+  const TOKEN6 = "0x6666000000000000000000000000000000000017";
+  const SPLITTER6 = "0x6666000000000000000000000000000000000015";
+  const LOCKER6 = "0x6666000000000000000000000000000000000013";
+  const HOOK6 = "0x6666000000000000000000000000000000002044";
+  const TRACKER6 = "0x6666000000000000000000000000000000000011";
+
+  // SPEC_PORTAL7 §6.3, M2, measured on the real ARGUS route at block
+  // 20,371,900: spot 0.0013496 USDC, ceiling 280,000 ARGUS, the route's
+  // quote-side depth 55,124,398.5 ARGUS, and 280,000 ARGUS realised 368.56 USDC.
+  const PX = 1_349_600_000_000_000n;
+  const CEILING = 280_000n * 10n ** 18n;
+  const DEPTH = 55_124_398n * 10n ** 18n;
+  const M2_REALISED_6 = 368_560_000n;
+  // SPEC_PORTAL7 §6.2, F1: what one real ARGUS launch had queued after a crank.
+  const QUEUE_T = 4_000n * 10n ** 18n;
+  const QUEUE_C = 7_000n * 10n ** 18n;
+  const QUEUE_D = 10_096_380_000_000_000_000_000n;
+  const QUEUE = QUEUE_T + QUEUE_C + QUEUE_D;
+  const GAS_PRICE = 40_000_000_000n;
+  const NOW = 1_789_200_000;
+  const DAY = 86_400;
+
+  const str = (s) => ret(w(32), w(s.length), Buffer.from(s).toString("hex").padEnd(64, "0"));
+  const pxOk = {
+    ok: true, stage: "priced", usdcPerQuoteX18: PX, venue: "v3", pool: ARGUS_POOL, fee: 10000,
+    usdcLeg: "USDC 0x3600", depthUsdc18: 80_000n * 10n ** 18n, spreadBps: 0, ageSeconds: 61,
+    samples: [], atBlock: 20_371_900n, candidates: 1, why: "1 ARGUS = 0.00134960 USDC, the lowest of 3 reads",
+  };
+  const pxRefused = {ok: false, stage: "samples", why: "the three reads disagree"};
+
+  /** The frozen route: the eight words `route()` returns, and the decoded form. */
+  const routeWords = (o = {}) =>
+    [
+      w(o.venue ?? 3), aWord(o.quote ?? ARGUS), aWord(o.pool ?? ARGUS_POOL), aWord(USDC),
+      w(o.fee ?? 10000), w(0), w(o.surchargeBps ?? 100), w(o.maxPerWindow ?? CEILING),
+    ].join("");
+  const routeOf = (o = {}) => ({
+    venue: o.venue ?? 3, quote: o.quote ?? ARGUS, pool: o.pool ?? ARGUS_POOL, usdc: USDC,
+    fee: o.fee ?? 10000, tickSpacing: 0, surchargeBps: o.surchargeBps ?? 100,
+    maxPerWindow: o.maxPerWindow ?? CEILING, words: routeWords(o),
+  });
+  const conversionOf = (o = {}) => ({
+    splitter: o.splitter ?? SPLITTER7,
+    keeper: o.keeper ?? FORWARDER,
+    registryKeeper: FORWARDER,
+    converter: CONVERTER,
+    treasury: TREASURY7,
+    capPpm: o.capPpm ?? 5000,
+    clock: o.clock ?? NOW - 3600,
+    staleAfter: o.staleAfter ?? 7 * DAY,
+    queue: o.queue ?? {treasury: QUEUE_T, creator: QUEUE_C, dividend: QUEUE_D, total: QUEUE},
+    route: routeOf(o.route ?? {}),
+    window: o.window ?? {openedAt: 0, ppmUsed: 0, quoteUsed: 0n},
+    parkedUsdc6: {treasury: 0n, tracker: 0n},
+  });
+  const launch7 = (o = {}) => ({
+    kind: "v4hooked", launchWords: 11, pad: PAD7, symbol: o.symbol ?? "SEVEN",
+    token: o.token ?? TOKEN7, locker: LOCKER7, splitter: o.splitter ?? SPLITTER7, hook: HOOK7,
+    tokenIsToken0: true, quoteAsset: ARGUS, quoteDecimals: 18, quoteSymbol: "ARGUS",
+    tracker: TRACKER7, splitterTracker: TRACKER7, rewardMode: 1,
+    portalRevision: 7, converts: o.converts ?? true,
+    payoutAsset: (o.converts ?? true) ? USDC : ARGUS,
+    trackerPayoutAsset: (o.converts ?? true) ? USDC : ARGUS,
+    conversion: (o.converts ?? true) ? conversionOf(o) : undefined,
+  });
+
+  const splitterAnswers = (o = {}) => ({
+    [SEL.converts]: {result: ret(w(o.converts ?? 1))},
+    [SEL.registry]: {result: ret(aWord(o.registry ?? REGISTRY))},
+    [SEL.trackerPayoutAsset]: {result: ret(aWord(o.trackerPayout ?? USDC))},
+    [SEL.rewardTracker]: {result: ret(aWord(TRACKER7))},
+    [SEL.keeper]: {result: ret(aWord(FORWARDER))},
+    [SEL.convertCapPpm]: {result: ret(w(5000))},
+    [SEL.convertClock]: {result: ret(w(o.clock ?? NOW - 3600))},
+    [SEL.staleAfter]: {result: ret(w(7 * DAY))},
+    [SEL.toConvertTreasury]: {result: ret(w(QUEUE_T))},
+    [SEL.toConvertCreator]: {result: ret(w(QUEUE_C))},
+    [SEL.toConvertDividend]: {result: ret(w(QUEUE_D))},
+    [SEL.route]: {result: "0x" + routeWords()},
+    [SEL.convertWindow]: {result: ret(w(0), w(0), w(0))},
+    [SEL.converter]: {result: ret(aWord(CONVERTER))},
+    [SEL.treasury]: {result: ret(aWord(TREASURY7))},
+    [SEL.claimableUsdc6]: {result: ret(w(0))},
+  });
+
+  const record7 = ret(
+    aWord(CREATOR7), w(403400), w(1), aWord(LOCKER7), aWord(HOOK7), aWord(SPLITTER7),
+    w(300), w(300), w(6978), w(376400), aWord(ARGUS)
+  );
+  const zeroEleven = ret(...Array.from({length: 11}, () => w(0)));
+
+  /** A Portal #7 pad with one ARGUS launch on it, end to end. */
+  function pad7Chain({registryUsdc = USDC, registryAnswers = true, splitter = {}} = {}) {
+    return fakeRpc(
+      chainOf([
+        recordedFake("portal7-pad", "ArgusV4Portal7", PAD7, {
+          answers: {
+            [SEL.tokenCount]: {result: ret(w(1))},
+            [SEL.launchStructWords]: {result: ret(w(11))},
+            [SEL.maxTaxBps]: {result: ret(w(1000))},
+            [SEL.getTokens]: {result: ret(w(32), w(1), aWord(TOKEN7))},
+            [SEL.registry]: {result: ret(aWord(REGISTRY))},
+            [SEL.launches]: (data) =>
+              ({result: data.slice(10).toLowerCase() === aWord(ZEROA) ? zeroEleven : record7}),
+          },
+        }),
+        registryAnswers
+          ? recordedFake("portal7-registry", "ArgusQuoteRouteRegistry", REGISTRY, {
+              answers: {
+                [SEL.keeper]: {result: ret(aWord(FORWARDER))},
+                [SEL.usdc]: {result: ret(aWord(registryUsdc))},
+              },
+            })
+          : // 🔴 `registry()` ANSWERING AN ADDRESS THAT IS NOT A ROUTE REGISTRY,
+            // which is the case the two-sided probe exists for. Modelled as a
+            // contract that genuinely declares neither getter rather than as a
+            // registry that refuses its own: a fake may not refuse a selector
+            // its subject declares, and that rule is the whole instrument.
+            contractFake("portal7-not-a-registry", "IERC20Metadata", REGISTRY, {
+              reverts: [SEL.keeper, SEL.usdc],
+            }),
+        recordedFake("portal7-splitter", "ArgusV4HookedSplitter7", SPLITTER7, {
+          answers: splitterAnswers(splitter),
+        }),
+        // Token7 is Token6 plus a tenth `initialize` argument: every getter the
+        // keeper sends here is the same function on the same bytecode.
+        contractFake("portal7-token", "ArgusV4LaunchToken6", TOKEN7, {
+          answers: {
+            [SEL.symbol]: {result: str("SEVEN")},
+            [SEL.decimals]: {result: ret(w(18))},
+            [SEL.totalSupply]: {result: ret(w(10n ** 27n))},
+            [SEL.rewardTracker]: {result: ret(aWord(TRACKER7))},
+            [SEL.rewardMode]: {result: ret(w(1))},
+          },
+        }),
+        contractFake("portal7-hook", "ArgusV4TaxHook", HOOK7, {
+          answers: {[SEL.bonded]: {result: ret(w(0))}, [SEL.bondBound]: {result: ret(w(1))}},
+        }),
+        contractFake("portal7-quote", "IERC20Metadata", ARGUS, {
+          answers: {[SEL.decimals]: {result: ret(w(18))}, [SEL.symbol]: {result: str("ARGUS")}},
+        }),
+      ])
+    );
+  }
+
+  /** The chain a conversion plan reads: the converter, the splitter, the forwarder. */
+  function convertChain({depth = DEPTH, sim = [QUEUE, 28_000_000n], isKeeper = 1, splitters = [SPLITTER7], gas = 300_000n} = {}) {
+    const r = fakeRpc(
+      chainOf([
+        recordedFake("portal7-converter", "ArgusUsdcConverter", CONVERTER, {
+          answers: {[SEL.quoteDepth]: {result: ret(w(depth))}},
+        }),
+        ...splitters.map((s) =>
+          recordedFake("portal7-splitter", "ArgusV4HookedSplitter7", s, {
+            answers: {[SEL.splitterConvert]: {result: ret(w(sim[0]), w(sim[1]))}},
+          })
+        ),
+        recordedFake("portal7-forwarder", "ArgusKeeperForwarder", FORWARDER, {
+          answers: {
+            [SEL.isKeeper]: {result: ret(w(isKeeper))},
+            [SEL.forwarderConvert]: {result: ret(w(sim[0]), w(sim[1]))},
+          },
+        }),
+      ])
+    );
+    r.estimateGas = async () => ({ok: true, gas});
+    return r;
+  }
+
+  const ctx7 = (o = {}) => ({
+    gasPriceWei: GAS_PRICE,
+    gasBudgetMultiple: 100n,
+    minPayoutMultiple: 2n,
+    now: NOW,
+    keeperAddress: o.keeperAddress === undefined ? KEEPER_KEY : o.keeperAddress,
+    convertSlippageBps: o.slippageBps ?? CONVERT_DEFAULTS.slippageBps,
+    quotePrice: o.quotePrice === undefined ? pxOk : o.quotePrice,
+  });
+
+  /** One launch, planned through its own route's budget. */
+  const planOne = async (rpc, launch, o = {}) => {
+    const g = groupConvertRoutes([{launch, quotePrice: o.quotePrice === undefined ? pxOk : o.quotePrice}]);
+    assert.equal(g.length, 1, "one launch is one route");
+    const rows = await planRouteConversions(rpc, g[0], ctx7(o));
+    return rows[0];
+  };
+
+  /** KILLED BY: `M81-portal7-probe-skipped`, `M82-portal6-read-as-portal7`. */
+  it("tells a Portal #7 pad from a Portal #6 pad by registry(), and refuses a registry that is not one", async () => {
+    const pad = await readPadLaunches(pad7Chain(), PAD7, "v4hooked");
+    assert.equal(pad.ok, true, `a Portal #7 pad must be read, not refused: ${pad.why}`);
+    assert.equal(pad.portalRevision, 7);
+    assert.equal(pad.registry, REGISTRY);
+    assert.equal(pad.registryKeeper, FORWARDER, "the forwarder every launch freezes");
+    assert.equal(pad.launchWords, 11, "#7's record is #6's record: eleven words, same names");
+
+    // The shape alone cannot tell them apart, which is why the getter must.
+    assert.equal(shape("v4hooked", 11).probesRegistry, true);
+    for (const wd of [8, 9, 10]) assert.equal(shape("v4hooked", wd).probesRegistry, false);
+    assert.equal(shape("v3", 10).probesRegistry, false);
+
+    // A registry that does not answer BOTH of its own getters is not a route
+    // registry, and the pad is refused WHOLE rather than read as a #6.
+    const half = await readPadLaunches(pad7Chain({registryAnswers: false}), PAD7, "v4hooked");
+    assert.equal(half.ok, false);
+    assert.match(half.why, /refusing rather than reading an eleven-word record as a #7 on one getter alone/);
+    // And one that converts into something this keeper cannot price or scale.
+    const wrongUsdc = await readPadLaunches(pad7Chain({registryUsdc: ARGUS}), PAD7, "v4hooked");
+    assert.equal(wrongUsdc.ok, false);
+    assert.match(wrongUsdc.why, /not 0x3600/);
+  });
+
+  /** KILLED BY: `M83-payout-read-from-word-10`. */
+  it("reads a #7 launch's payout asset off the splitter, and never off word 10", async () => {
+    const pad = await readPadLaunches(pad7Chain(), PAD7, "v4hooked");
+    const L = pad.launches[0];
+    assert.equal(L.ok, true, L.why);
+    // Word 10 is the PAIRING, and it still says ARGUS - correctly.
+    assert.equal(L.quoteAsset, ARGUS);
+    assert.equal(quoteOf(L).asset, ARGUS);
+    // The payout is the splitter's answer, and it is USDC.
+    assert.equal(L.converts, true);
+    assert.equal(L.payoutAsset, USDC);
+    assert.equal(L.trackerPayoutAsset, USDC);
+    assert.equal(payoutOf(L).asset, USDC);
+    assert.equal(payoutOf(L).isGasToken, true, "USDC needs no price against gas");
+    assert.equal(payoutOf(L).decimals, 6);
+    // The frozen route, the keeper and the queue come with it.
+    assert.equal(L.conversion.keeper, FORWARDER);
+    assert.equal(L.conversion.route.pool, ARGUS_POOL);
+    assert.equal(L.conversion.route.surchargeBps, 100);
+    assert.equal(L.conversion.route.maxPerWindow, CEILING);
+    assert.equal(L.conversion.queue.total, QUEUE);
+    assert.equal(L.conversion.capPpm, 5000);
+    assert.equal(L.conversion.staleAfter, 7 * DAY, "read, not assumed to be seven days");
+
+    // A keep-listed #7 launch pays in its own quote, and says so.
+    const keep = await readPadLaunches(pad7Chain({splitter: {converts: 0, trackerPayout: ARGUS}}), PAD7, "v4hooked");
+    const K = keep.launches[0];
+    assert.equal(K.converts, false);
+    assert.equal(K.payoutAsset, ARGUS);
+    assert.equal(payoutOf(K).asset, ARGUS);
+    assert.equal(K.conversion, undefined, "nothing converts, so there is no conversion to read");
+  });
+
+  /** KILLED BY: `M82-portal6-read-as-portal7`. */
+  it("never sends a #7-only selector to a Portal #6 splitter", async () => {
+    const six = fakeRpc(
+      chainOf([
+        // BOUND TO THE REAL #6 PORTAL, which does not declare registry(): the
+        // `reverts` list is checked against its compiled ABI, so this arm proves
+        // the discriminator's premise rather than assuming it.
+        contractFake("portal7-six-pad", "ArgusV4Portal6", PAD6, {
+          answers: {
+            [SEL.tokenCount]: {result: ret(w(1))},
+            [SEL.launchStructWords]: {result: ret(w(11))},
+            [SEL.maxTaxBps]: {result: ret(w(1000))},
+            [SEL.getTokens]: {result: ret(w(32), w(1), aWord(TOKEN6))},
+            [SEL.launches]: (data) =>
+              ({
+                result:
+                  data.slice(10).toLowerCase() === aWord(ZEROA)
+                    ? zeroEleven
+                    : ret(
+                        aWord(CREATOR7), w(403400), w(1), aWord(LOCKER6), aWord(HOOK6), aWord(SPLITTER6),
+                        w(300), w(300), w(6978), w(376400), aWord(ARGUS)
+                      ),
+              }),
+          },
+          reverts: [SEL.registry],
+        }),
+        // BOUND TO THE REAL #6 SPLITTER. It declares none of #7's getters, so a
+        // keeper that asked one would produce a NAMED FIDELITY FAILURE here
+        // rather than a revert it could read as "this launch does not convert".
+        contractFake("portal7-six-splitter", "ArgusV4HookedSplitter6", SPLITTER6, {
+          answers: {[SEL.rewardTracker]: {result: ret(aWord(TRACKER6))}},
+        }),
+        contractFake("portal7-six-token", "ArgusV4LaunchToken6", TOKEN6, {
+          answers: {
+            [SEL.symbol]: {result: str("SIX")},
+            [SEL.decimals]: {result: ret(w(18))},
+            [SEL.totalSupply]: {result: ret(w(10n ** 27n))},
+            [SEL.rewardTracker]: {result: ret(aWord(TRACKER6))},
+            [SEL.rewardMode]: {result: ret(w(1))},
+          },
+        }),
+        contractFake("portal7-six-hook", "ArgusV4TaxHook", HOOK6, {
+          answers: {[SEL.bonded]: {result: ret(w(0))}, [SEL.bondBound]: {result: ret(w(1))}},
+        }),
+        contractFake("portal7-six-quote", "IERC20Metadata", ARGUS, {
+          answers: {[SEL.decimals]: {result: ret(w(18))}, [SEL.symbol]: {result: str("ARGUS")}},
+        }),
+      ])
+    );
+    const pad = await readPadLaunches(six, PAD6, "v4hooked");
+    assert.equal(pad.ok, true, `a Portal #6 pad must still be read: ${pad.why}`);
+    assert.equal(pad.portalRevision, 6, "registry() reverted, which is what #6 does");
+    assert.equal(pad.registry, null);
+    const L = pad.launches[0];
+    assert.equal(L.ok, true, L.why);
+    assert.equal(L.portalRevision, undefined, "a #6 launch carries no #7 fields");
+    assert.equal(L.converts, undefined);
+    assert.equal(L.conversion, undefined);
+    assert.equal(L.payoutAsset, undefined);
+    // And `payoutOf` falls through to the quote, so every #6 decision is the
+    // decision it was before Portal #7 existed.
+    assert.equal(payoutOf(L).asset, ARGUS);
+    // The reader itself refuses to ask, given a #6 revision.
+    const none = await readConversion(six, L, {revision: 6});
+    assert.deepEqual(none, {fields: {}, problems: []});
+  });
+
+  /** KILLED BY: `M84-minout-ignores-the-surcharge`, `M85-minout-ignores-the-pool-fee`, `M86-minout-ignores-slippage`. */
+  it("derives minOut from the reference price, less the surcharge, the pool fee and the slippage", () => {
+    // M2, exactly: 280,000 ARGUS at 0.0013496 realised 368.56 USDC on the real
+    // route. The derivation must land UNDER that, and not far under.
+    const m = deriveMinOut({
+      amountIn: CEILING, surchargeBps: 100, fee: 10000, usdcPerQuoteX18: PX, quoteDecimals: 18, slippageBps: 100,
+    });
+    assert.equal(m.ok, true, m.why);
+    // The converter's own formula, `- 1` included: it does not sell `amountIn`.
+    assert.equal(m.sale, ((CEILING - 1n) * 10_000n) / 10_100n);
+    assert.equal(m.surchargeBuffer, CEILING - m.sale);
+    assert.equal(m.minOut6, 366_701_018n);
+    assert.ok(m.minOut6 < M2_REALISED_6, "minOut must clear what the route actually paid");
+    const marginBps = Number(((M2_REALISED_6 - m.minOut6) * 10_000n) / M2_REALISED_6);
+    assert.ok(marginBps > 0 && marginBps <= 100, `the margin at the ceiling is ${marginBps} bps`);
+
+    // EVERY TERM IS LOAD-BEARING, shown by removing it: without the pool fee the
+    // conversion is unreachable and would park forever on the seeded 1% tier.
+    const noFee = deriveMinOut({amountIn: CEILING, surchargeBps: 100, fee: 0, usdcPerQuoteX18: PX, quoteDecimals: 18, slippageBps: 100});
+    assert.ok(noFee.minOut6 > M2_REALISED_6, "omitting the pool fee makes minOut unreachable");
+    const noSurcharge = deriveMinOut({amountIn: CEILING, surchargeBps: 0, fee: 10000, usdcPerQuoteX18: PX, quoteDecimals: 18, slippageBps: 100});
+    assert.ok(noSurcharge.minOut6 > m.minOut6, "the surcharge buffer is part of the size that is sold");
+    const noSlip = deriveMinOut({amountIn: CEILING, surchargeBps: 100, fee: 10000, usdcPerQuoteX18: PX, quoteDecimals: 18, slippageBps: 0});
+    assert.ok(noSlip.minOut6 > M2_REALISED_6, "at zero slippage the real trade misses its own minOut");
+
+    // Refusals rather than a number nobody can defend.
+    assert.equal(deriveMinOut({amountIn: 1n, surchargeBps: 100, fee: 10000, usdcPerQuoteX18: PX, quoteDecimals: 18, slippageBps: 100}).ok, false);
+    assert.equal(deriveMinOut({amountIn: CEILING, surchargeBps: 100, fee: 10000, usdcPerQuoteX18: 0n, quoteDecimals: 18, slippageBps: 100}).ok, false);
+    assert.equal(deriveMinOut({amountIn: CEILING, surchargeBps: 100, fee: 10000, usdcPerQuoteX18: PX, quoteDecimals: 18, slippageBps: 10_000}).ok, false);
+  });
+
+  /** KILLED BY: `M87-convert-price-gate-removed`, `M94-minout-zero-is-sent`. */
+  it("refuses to convert a launch whose quote has no accepted price", async () => {
+    const refused = await planOne(convertChain(), launch7(), {quotePrice: pxRefused});
+    assert.equal(refused.ok, true, "nothing failed to read");
+    assert.equal(refused.act, false);
+    assert.equal(refused.priceRefused, true);
+    assert.equal(refused.minOut, undefined, "no price, no minOut, nothing to send");
+    assert.match(refused.why, /minOut of 0 is exactly what a stolen key would pass/);
+    assert.match(refused.why, /releaseStale/);
+
+    // A price so small that minOut rounds to zero is refused too: a conversion
+    // with no floor is the one thing this keeper never sends.
+    const tiny = await planOne(convertChain({depth: DEPTH}), launch7({queue: {treasury: 0n, creator: 0n, dividend: 1_000n, total: 1_000n}}), {});
+    assert.equal(tiny.act, false);
+    assert.match(tiny.why, /minOut rounds to 0|nothing to convert/);
+
+    // THE CONTROL: with the price, the same launch is planned.
+    const ok = await planOne(convertChain(), launch7(), {});
+    assert.equal(ok.ok, true, ok.why);
+    assert.equal(ok.act, true, ok.why);
+    assert.ok(ok.minOut > 0n);
+  });
+
+  /** KILLED BY: `M88-convert-ignores-the-budget`, `M89-window-never-expires`, `M90-route-budget-not-shared`. */
+  it("offers no more than the window's budget, and shares one budget across a route", async () => {
+    // The whole queue fits: the ppm cap on this depth is 275,621.99 ARGUS.
+    const whole = await planOne(convertChain(), launch7(), {});
+    assert.equal(whole.amountIn, QUEUE);
+    assert.equal(whole.capped, false);
+    assert.equal(whole.budget.capPpm, 5000);
+
+    // A window already spent down to 1,000 ARGUS of the ceiling caps the offer.
+    const spent = launch7({window: {openedAt: NOW - 600, ppmUsed: 100, quoteUsed: CEILING - 1_000n * 10n ** 18n}});
+    const capped = await planOne(convertChain({sim: [1_000n * 10n ** 18n, 1_300_000n]}), spent, {});
+    assert.equal(capped.amountIn, 1_000n * 10n ** 18n);
+    assert.equal(capped.capped, true);
+
+    // The same window, one second past CONVERT_WINDOW, is a window that rolled.
+    const rolled = launch7({window: {openedAt: NOW - CONVERT_WINDOW_S - 1, ppmUsed: 1_000_000, quoteUsed: CEILING}});
+    const fresh = await planOne(convertChain(), rolled, {});
+    assert.equal(fresh.amountIn, QUEUE, "an expired window's spend does not count against the new one");
+
+    // 🔴 TWO LAUNCHES, ONE ROUTE, ONE BUDGET. Each queues 200,000 ARGUS against a
+    // 280,000 ceiling: planned per launch they would sell 400,000 in one hour.
+    const big = {treasury: 0n, creator: 0n, dividend: 200_000n * 10n ** 18n, total: 200_000n * 10n ** 18n};
+    const a = launch7({symbol: "SEVEN", splitter: SPLITTER7, queue: big, clock: NOW - 2 * DAY});
+    const b = launch7({symbol: "SEVENB", splitter: SPLITTER7B, token: TOKEN7, queue: big, clock: NOW - DAY});
+    const groups = groupConvertRoutes([{launch: a, quotePrice: pxOk}, {launch: b, quotePrice: pxOk}]);
+    assert.equal(groups.length, 1, "same forwarder, same quote, same pool: one route");
+    const rows = await planRouteConversions(
+      convertChain({splitters: [SPLITTER7, SPLITTER7B], sim: [200_000n * 10n ** 18n, 260_000_000n]}),
+      groups[0],
+      ctx7()
+    );
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].symbol, "SEVEN", "the older parked entitlement is planned first");
+    assert.equal(rows[0].amountIn, 200_000n * 10n ** 18n);
+    assert.equal(rows[1].amountIn, 80_000n * 10n ** 18n, "the second gets what the route has left");
+    assert.equal(rows[0].amountIn + rows[1].amountIn, CEILING, "one route, one ceiling, however many launches");
+    assert.equal(rows[1].capped, true);
+    assert.match(rows[1].rankWhy, /2 of 2 on this route/);
+
+    // NEAREST THE FALLBACK FIRST OF ALL, even when it is the newer queue: the
+    // deadline is read per launch rather than assumed to be seven days.
+    const soon = launch7({symbol: "SOON", splitter: SPLITTER7B, queue: big, clock: NOW - DAY, staleAfter: 2 * DAY});
+    const ordered = orderConvertCandidates([{launch: a}, {launch: soon}]);
+    assert.deepEqual(ordered.map((m) => m.launch.symbol), ["SOON", "SEVEN"]);
+  });
+
+  /** KILLED BY: `M91-planner-sends-to-the-splitter`, `M92-sender-allows-the-splitter`, `M93-keeper-not-accepted-ignored`. */
+  it("plans the conversion through the forwarder, never the splitter, and only from an accepted key", async () => {
+    const row = await planOne(convertChain(), launch7(), {});
+    assert.equal(row.act, true, row.why);
+    assert.equal(row.forwarder, FORWARDER);
+    assert.equal(row.from, KEEPER_KEY);
+    assert.ok(row.calldata.startsWith(SEL.forwarderConvert), "the send is convert(address,uint256,uint256)");
+    assert.ok(row.calldata.includes(SPLITTER7.slice(2)), "with the splitter as its first argument");
+    assert.ok(!row.calldata.startsWith(SEL.splitterConvert));
+
+    // Without an accepted key the conversion is MEASURED and not planned.
+    const noKey = await planOne(convertChain(), launch7(), {keeperAddress: null});
+    assert.equal(noKey.ok, true);
+    assert.equal(noKey.act, false);
+    assert.equal(noKey.keeperUnset, true);
+    assert.match(noKey.why, /accepts only keys the Safe set/);
+
+    // A key the forwarder does not accept is a refusal with the remedy in it.
+    const refusedKey = await planOne(convertChain({isKeeper: 0}), launch7(), {});
+    assert.equal(refusedKey.ok, false);
+    assert.equal(refusedKey.act, false);
+    assert.match(refusedKey.why, /setKeeper\(0x7777000000000000000000000000000000000eee, true\)/);
+
+    // AND THE SENDER REFUSES A ROW AIMED AT THE SPLITTER, whatever the planner
+    // did: the forwarder is where the Safe can stop every conversion at once.
+    const problems = [];
+    let sends = 0;
+    const doctored = {
+      action: "convert", ok: true, act: true, symbol: "SEVEN", splitter: SPLITTER7,
+      forwarder: SPLITTER7, from: KEEPER_KEY, minOut: 1n,
+      calldata: SEL.splitterConvert + "".padStart(128, "0"),
+    };
+    await broadcast({
+      actions: [doctored], rpc: {call: async () => ({ok: true, ret: ret(w(1), w(1))})},
+      url: "http://x", rpcEnvName: "R", flags: {real: [], shown: []}, quiet: true, problems,
+      send: () => { sends++; return {transactionHash: "0xNEVER", gasUsed: "1", logs: []}; },
+    });
+    assert.equal(sends, 0, "a conversion aimed at a splitter must never be sent");
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /through the Safe's forwarder and never to a splitter directly/);
+  });
+
+  /** KILLED BY: `M95-zero-zero-is-a-success`, `M96-sender-sends-zero-zero`. */
+  it("treats a convert that simulates to (0,0) as a failure, in the plan and in the sender", async () => {
+    const failed = await planOne(convertChain({sim: [0n, 0n]}), launch7(), {});
+    assert.equal(failed.ok, false, "a conversion that would move nothing is a problem, not a hold");
+    assert.equal(failed.act, false);
+    assert.match(failed.why, /SIMULATES TO \(0,0\)/);
+    assert.match(failed.why, /ConversionFailed/);
+
+    // The sender sees the same thing one block later, and refuses it.
+    const row = {action: "convert", minOut: 27_000_000n, quoteAsset: ARGUS, quoteDecimals: 18, quoteSymbol: "ARGUS", quotePrice: {ok: true, usdcPerQuoteX18: PX}};
+    const zero = recheckVerdict(row, {ok: true, ret: ret(w(0), w(0))});
+    assert.equal(zero.send, false);
+    assert.ok(zero.problem, "a conversion that would fail is reported, not skipped quietly");
+    // THE CONTROL: a real conversion goes.
+    const live = recheckVerdict(row, {ok: true, ret: ret(w(QUEUE), w(28_000_000n))});
+    assert.equal(live.send, true);
+    // The two ordinary races are not problems.
+    assert.equal(recheckVerdict(row, {ok: false, data: sig4("NothingToConvert()")}).send, false);
+    assert.equal(recheckVerdict(row, {ok: false, data: sig4("NothingToConvert()")}).problem, undefined);
+    assert.equal(recheckVerdict(row, {ok: false, data: sig4("ConvertCapExhausted()")}).problem, undefined);
+    // Any other revert is.
+    assert.ok(recheckVerdict(row, {ok: false, data: sig4("NotKeeper()")}).problem);
+    // A receipt with no Converted event did nothing, whatever its status byte.
+    assert.ok(receiptOutcome({action: "convert"}, {logs: []}).problem);
+    assert.ok(receiptOutcome({action: "convert"}, {logs: [{topics: [TOPIC_.conversionFailed]}]}).problem);
+    assert.equal(receiptOutcome({action: "convert"}, {logs: [{topics: [TOPIC_.converted]}]}).problem, undefined);
+  });
+
+  /** KILLED BY: `M97-stuck-never-flagged`, `M98-stuck-dust-flagged`. */
+  it("flags a conversion queue that has not converted for a day, with its releaseStale deadline", () => {
+    const stuck = watchConversion(launch7({clock: NOW - 25 * 3600}), {now: NOW, quotePrice: pxOk});
+    assert.equal(stuck.watched, true);
+    assert.equal(stuck.stuck, true);
+    assert.match(stuck.why, /CONVERSION STUCK/);
+    assert.match(stuck.why, /releaseStale\(\) opens/);
+    assert.match(stuck.why, /no holder receives it/);
+    assert.equal(stuck.deadline, NOW - 25 * 3600 + 7 * DAY);
+    assert.equal(stuck.releasable, false);
+
+    // Under the threshold: reported as an ordinary wait, with the same deadline.
+    const fresh = watchConversion(launch7({clock: NOW - 23 * 3600}), {now: NOW, quotePrice: pxOk});
+    assert.equal(fresh.stuck, false);
+    assert.match(fresh.why, /releaseStale opens/);
+
+    // 🔴 DUST IS NOT A BACKLOG. A full conversion leaves the converter's one or
+    // two units behind; flagging that would cry wolf on every healthy launch.
+    const dust = watchConversion(
+      launch7({clock: NOW - 30 * DAY, queue: {treasury: 0n, creator: 0n, dividend: CONVERT_DUST_UNITS, total: CONVERT_DUST_UNITS}}),
+      {now: NOW, quotePrice: pxOk}
+    );
+    assert.equal(dust.stuck, false);
+    assert.equal(dust.dust, true);
+    // One unit more is not dust.
+    const real = watchConversion(
+      launch7({clock: NOW - 30 * DAY, queue: {treasury: 0n, creator: 0n, dividend: CONVERT_DUST_UNITS + 1n, total: CONVERT_DUST_UNITS + 1n}}),
+      {now: NOW, quotePrice: pxOk}
+    );
+    assert.equal(real.stuck, true);
+    assert.equal(real.releasable, true, "thirty days is past the seven-day fallback");
+    assert.match(real.why, /HAS BEEN CALLABLE SINCE/);
+
+    // A launch that does not convert is not watched at all.
+    assert.equal(watchConversion(launch7({converts: false}), {now: NOW}).watched, false);
+  });
+
+  /** KILLED BY: `M99-payout-asset-ignored-downstream`. */
+  it("pays a converting launch's holders in USDC, without an ARGUS price", async () => {
+    const tracker = (payout = USDC) => {
+      const r = fakeRpc(
+        chainOf([
+          contractFake("portal7-tracker", "ArgusV4RewardTracker6", TRACKER7, {
+            answers: {
+              [SEL.totalShares]: {result: ret(w(10n ** 26n))},
+              [SEL.heldPayout]: {result: ret(w(50_000_000n))},
+              [SEL.payoutDecimals]: {result: ret(w(6))},
+              [SEL.payoutAsset]: {result: ret(aWord(payout))},
+              [SEL.distribute]: {result: ret(w(1))},
+              [SEL.syncDeposit]: {result: ret(w(12_000_000n))},
+            },
+          }),
+        ])
+      );
+      r.estimateGas = async () => ({ok: true, gas: 200_000n});
+      return r;
+    };
+    const holders = async () => ({
+      ok: true, scale: 6, comparableToGas: true,
+      holders: [{address: CREATOR7, owedRaw: 5_000_000n}],
+    });
+    // NO ARGUS PRICE AT ALL, and it is not needed: the holders are owed USDC.
+    const noPrice = {gasPriceWei: GAS_PRICE, minPayoutMultiple: 2n, gasBudgetMultiple: 100n, quotePrice: pxRefused};
+    const r = await planDistribute(tracker(), launch7(), noPrice, holders);
+    assert.equal(r.ok, true, r.why);
+    assert.equal(r.act, true, r.why);
+    assert.equal(r.priceRefused, undefined, "USDC against gas is one currency");
+    assert.equal(r.quoteAsset, USDC, "the row is denominated in what a holder receives");
+    assert.equal(r.payoutAsset, USDC);
+    assert.equal(r.paidInUsdcByConversion, true);
+
+    // The accounting crank too.
+    const s = await planSync(tracker(), launch7(), noPrice);
+    assert.equal(s.act, true, s.why);
+    assert.equal(s.priceRefused, undefined);
+
+    // 🔴 AND THE CHECK STILL RUNS: a tracker paying something else, on a launch
+    // whose splitter froze USDC, is the two halves disagreeing about what a
+    // holder receives - refused without a price, not paid without one.
+    const wrong = await planDistribute(tracker(ARGUS), launch7(), noPrice, holders);
+    assert.equal(wrong.act, false);
+    assert.equal(wrong.priceRefused, true);
+    assert.match(wrong.why, /disagree about what a holder receives/);
+
+    // THE CONTROL: a keep-listed #7 launch pays its quote and is refused for
+    // want of an ARGUS price, exactly as a #6 launch is.
+    const keep = await planDistribute(tracker(ARGUS), launch7({converts: false}), noPrice, holders);
+    assert.equal(keep.act, false);
+    assert.equal(keep.priceRefused, true);
+  });
+
+  /** KILLED BY: `M100-claim-third-leg-dropped`. */
+  it("claims the creator's USDC on #7, reading three words where #6 returns two", async () => {
+    const splitter = (words) => {
+      const r = fakeRpc(
+        chainOf([
+          recordedFake("portal7-splitter", "ArgusV4HookedSplitter7", SPLITTER7, {
+            answers: {[SEL.claimFor]: {result: ret(...words)}},
+          }),
+        ])
+      );
+      r.estimateGas = async () => ({ok: true, gas: 120_000n});
+      return r;
+    };
+    const route = {creator: CREATOR7, route: "eoa", creatorIsRewardTracker: false};
+    // No ARGUS price, and none needed: the creator's share was converted.
+    const noPrice = {gasPriceWei: GAS_PRICE, minPayoutMultiple: 2n, gasBudgetMultiple: 100n, creatorRoute: route, quotePrice: pxRefused};
+    const r = await planCreatorClaim(splitter([w(0), w(0), w(15_610_000n)]), launch7(), noPrice);
+    assert.equal(r.ok, true, r.why);
+    assert.equal(r.act, true, r.why);
+    assert.equal(r.claimWords, 3);
+    assert.equal(r.usdcOut6, 15_610_000n, "SPEC_PORTAL7 F1's creator share, in USDC");
+    assert.equal(r.priceRefused, undefined);
+    assert.match(r.why, /15\.610000 USDC/);
+
+    // A #7 splitter that answers two words is a refusal, not a two-word read.
+    const short = await planCreatorClaim(splitter([w(0), w(0)]), launch7(), noPrice);
+    assert.equal(short.ok, false);
+    assert.match(short.why, /expected 3/);
+
+    // The sender reads the same three legs.
+    const row = {action: "creator-claim", claimWords: 3, quoteAsset: ARGUS, quoteDecimals: 18, quoteSymbol: "ARGUS", cost: 1n};
+    const v = recheckVerdict(row, {ok: true, ret: ret(w(0), w(0), w(15_610_000n))});
+    assert.equal(v.send, true, "a USDC-only claim needs no ARGUS price at the sender either");
+    // With a quote leg and no price it is refused, as before.
+    const both = recheckVerdict(row, {ok: true, ret: ret(w(10n ** 18n), w(0), w(15_610_000n))});
+    assert.equal(both.send, false);
+    assert.ok(both.problem);
+  });
+
+  /** KILLED BY: `M101-placeholder-pad-verified`, `M102-awaiting-address-ignored`. */
+  it("prints an undeployed pad instead of verifying it, and refuses a pads entry that is not an address", async () => {
+    // The seed as it ships: `pads` holds addresses, `awaiting` holds Portal #7.
+    const seedFile = JSON.parse(
+      fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "pads.json"), "utf8")
+    );
+    for (const p of seedFile.pads) assert.match(p, /^0x[0-9a-fA-F]{40}$/, `${p} is in \`pads\` and is not an address`);
+    assert.ok(seedFile.awaiting?.some((a) => a.name === "ArgusV4Portal7"), "Portal #7 is seeded as awaiting deploy");
+    for (const a of seedFile.awaiting) {
+      assert.ok(!/^0x[0-9a-fA-F]{40}$/.test(a.address), "an awaiting entry that has an address belongs in `pads`");
+    }
+
+    // A placeholder under `awaiting` costs no RPC call and is not a problem: an
+    // undeployed contract must not pin an hourly keeper's exit code to 1.
+    const d = await discover(fakeRpc([]), {
+      chainId: 5042, pads: [], deployers: [],
+      awaiting: [{name: "ArgusV4Portal7", address: "PLACEHOLDER-NOT-DEPLOYED", why: "built, not deployed"}],
+    }, {});
+    assert.equal(d.problems.length, 0, `an undeployed pad is not a problem: ${d.problems[0]}`);
+    assert.equal(d.awaiting.length, 1);
+    assert.equal(d.awaiting[0].verified, false);
+
+    // 🔴 THE OTHER DIRECTION. A placeholder in `pads` is a PROBLEM, because the
+    // alternative rule - skip what does not parse - makes a mistyped pad address
+    // indistinguishable from a deliberate placeholder.
+    const bad = await discover(fakeRpc([]), {chainId: 5042, pads: ["PLACEHOLDER-NOT-DEPLOYED"], deployers: []}, {});
+    assert.equal(bad.problems.length, 1);
+    assert.match(bad.problems[0], /is not a 20-byte address/);
+    assert.match(bad.problems[0], /belongs under `awaiting`/);
+
+    // And an `awaiting` entry that has been filled in is a live pad in the one
+    // list nothing verifies.
+    const filled = await discover(fakeRpc([]), {
+      chainId: 5042, pads: [], deployers: [], awaiting: [{name: "ArgusV4Portal7", address: PAD7}],
+    }, {});
+    assert.equal(filled.problems.length, 1);
+    assert.match(filled.problems[0], /now carries a REAL address/);
+    assert.match(filled.problems[0], /Move it into `pads`/);
+  });
+
+  it("pins Portal #7's surfaces, and the #6 counterparts that lack them", () => {
+    const sels7 = (name) => surfaceOf7(name).sels;
+    // THE DISCRIMINATOR, FROM BOTH SIDES. One side is recorded from #7's
+    // compiled ABI; the other is asserted against the artifact in this tree.
+    assert.ok(sels7("ArgusV4Portal7").has(SEL.registry), "#7 declares registry()");
+    assert.ok(!surfaceOf("ArgusV4Portal6").sels.has(SEL.registry), "#6 does NOT, which is what tells them apart");
+    assert.ok(surfaceOf("ArgusV4Portal6").sels.has(SEL.launchStructWords), "both declare the width, so it cannot discriminate");
+    assert.ok(sels7("ArgusV4Portal7").has(SEL.launchStructWords));
+
+    // Every #7-only splitter getter this keeper sends, and the #6 splitter that
+    // declares none of them - the premise the "#6 is never read as #7" test rests on.
+    const six = surfaceOf("ArgusV4HookedSplitter6").sels;
+    for (const sel of [
+      SEL.converts, SEL.route, SEL.convertWindow, SEL.convertCapPpm, SEL.convertClock, SEL.staleAfter,
+      SEL.toConvertTreasury, SEL.toConvertCreator, SEL.toConvertDividend, SEL.accountedUsdc6,
+      SEL.converter, SEL.claimableUsdc6, SEL.splitterConvert, SEL.keeper, SEL.registry,
+    ]) {
+      assert.ok(sels7("ArgusV4HookedSplitter7").has(sel), `Splitter7 must declare ${sel}`);
+      assert.ok(!six.has(sel), `Splitter6 must NOT declare ${sel}`);
+    }
+    // 🔴 AND THE ONE THAT IS NOT #7's AT ALL. `trackerPayoutAsset()` is #6 code
+    // that #7 carries unchanged, so it is NOT a discriminator - it is read on a
+    // #7 launch because it answers what the tracker is funded in, and a test
+    // that listed it above would have been asserting something false about #6.
+    assert.ok(six.has(SEL.trackerPayoutAsset) && sels7("ArgusV4HookedSplitter7").has(SEL.trackerPayoutAsset));
+    // Both carry the claim; only #7's returns a third word.
+    assert.ok(sels7("ArgusV4HookedSplitter7").has(SEL.claimFor) && six.has(SEL.claimFor));
+    // The forwarder, the registry and the converter, for the calls the keeper makes.
+    assert.ok(sels7("ArgusKeeperForwarder").has(SEL.forwarderConvert));
+    assert.ok(sels7("ArgusKeeperForwarder").has(SEL.isKeeper));
+    assert.ok(!sels7("ArgusKeeperForwarder").has(SEL.splitterConvert), "the forwarder's convert takes the splitter");
+    assert.ok(sels7("ArgusQuoteRouteRegistry").has(SEL.keeper) && sels7("ArgusQuoteRouteRegistry").has(SEL.usdc));
+    assert.ok(sels7("ArgusUsdcConverter").has(SEL.quoteDepth));
+  });
+});
+
 describe("the rehearsal", () => {
   const LOCKER = "0x52aecd78ce71a40f8ddee8db02b63ae9f6ef62f3";
   const SPLITTER = "0x96192b3f93333d82cecf174b4ea2766fd7f670e3";
@@ -5110,6 +5968,24 @@ describe("the RPC fake roster", () => {
       "portal6-splitter",
       "portal6-splitter-stage",
       "portal6-token",
+      // Portal #7's parts that ARE in this tree, bound to the contracts #7
+      // reuses unchanged: `ArgusV4RewardTracker6` is byte-identical and is what
+      // Token7 clones, `ArgusV4TaxHook` is the same blob, Token7 is Token6 plus
+      // a tenth `initialize` argument and shares every getter the keeper calls,
+      // and the #6 pad, splitter and token are the CONTROL that a #6 launch is
+      // never read as a #7 one.
+      "portal7-hook",
+      // The address a #7 Portal's registry() points at, when it is not a route
+      // registry: bound to a contract that declares neither of the two getters.
+      "portal7-not-a-registry",
+      "portal7-quote",
+      "portal7-six-hook",
+      "portal7-six-pad",
+      "portal7-six-quote",
+      "portal7-six-splitter",
+      "portal7-six-token",
+      "portal7-token",
+      "portal7-tracker",
       // Pricing a non-gas quote: BABYARGUS's locker and splitter, Portal #6
       // itself (its artifact is in this tree now), USDC's balanceOf, and the
       // v3 factory, each bound to the in-tree ABI that declares what it answers.
@@ -5183,6 +6059,17 @@ describe("the RPC fake roster", () => {
       // ABI about an eleven-word pad. When #6 lands here, both become bound.
       "portal6-launches",
       "portal6-pad",
+      // 🔴 PORTAL #7's OWN CONTRACTS, RECORDED RATHER THAN UNBOUND. Their source
+      // is on `feat/portal7` and not in this tree, so there is no artifact to
+      // bind to - but they are NOT hand-written doubles either: each is checked
+      // against the surface recorded from that branch's compiled ABI, in both
+      // directions, and `surfaceOf7` prefers the artifact and asserts the record
+      // matches it the moment #7 lands here. See PORTAL7_SURFACE.
+      "portal7-converter",
+      "portal7-forwarder",
+      "portal7-pad",
+      "portal7-registry",
+      "portal7-splitter",
       // Uniswap's own contracts, whose in-tree interfaces are minimal: the v3
       // pool without observations() and the v4 StateView without getLiquidity().
       "price-stateview",
