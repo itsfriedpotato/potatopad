@@ -1814,15 +1814,21 @@ export function groupConvertRoutes(candidates) {
   const groups = new Map();
   for (const cand of candidates) {
     const c = cand.launch.conversion;
-    const key =
-      `${String(c.keeper).toLowerCase()}|${String(c.route.quote).toLowerCase()}|${String(c.route.pool).toLowerCase()}`;
+    // 🔴 A LAUNCH WHOSE ROUTE COULD NOT BE READ STILL GETS A ROW. Its budget is
+    // unreadable, so it groups under its forwarder alone rather than taking the
+    // whole run down on `route.pool`: `planConvert` then refuses it by name and
+    // `watchConversion` keeps flagging its queue. Dropping it here instead would
+    // be the one outcome that loses it silently.
+    const key = c.route
+      ? `${String(c.keeper).toLowerCase()}|${String(c.route.quote).toLowerCase()}|${String(c.route.pool).toLowerCase()}`
+      : `${String(c.keeper).toLowerCase()}|route-unreadable|route-unreadable`;
     if (!groups.has(key)) {
       groups.set(key, {
         key,
         forwarder: c.keeper,
-        quote: c.route.quote,
-        pool: c.route.pool,
-        venue: c.route.venue,
+        quote: c.route?.quote ?? null,
+        pool: c.route?.pool ?? null,
+        venue: c.route?.venue ?? null,
         members: [],
       });
     }
@@ -1915,9 +1921,24 @@ export async function routeConvertBudget(rpc, group, {now}) {
   const members = group.members;
   if (members.length === 0) return {ok: false, why: "this route has no converting launches"};
 
+  // A launch whose budget-shaped reads failed is WATCHED but not plannable, and
+  // `planConvert` refuses it by name. It must not contribute a ceiling, must not
+  // cost a depth read, and must not crash this loop by having no frozen route.
+  const plannable = members.filter(
+    (m) => m.launch.conversion && !m.launch.conversion.budgetUnreadable && m.launch.conversion.route
+  );
+  if (plannable.length === 0) {
+    return {
+      ok: false,
+      why:
+        "no launch on this route has a readable conversion budget, so there is no shared ceiling to divide; " +
+        "each launch is refused by name and each queue is still watched",
+    };
+  }
+
   let ceiling = null;
   let ceilingsDisagree = false;
-  for (const m of members) {
+  for (const m of plannable) {
     const v = m.launch.conversion.route.maxPerWindow;
     if (ceiling === null) ceiling = v;
     else if (v !== ceiling) {
@@ -1932,7 +1953,7 @@ export async function routeConvertBudget(rpc, group, {now}) {
   let windowEndsAt = null;
   let depth = null;
 
-  for (const m of members) {
+  for (const m of plannable) {
     const c = m.launch.conversion;
     const key = `${String(c.converter).toLowerCase()}|${c.route.words}`;
     if (!depths.has(key)) {
@@ -2048,6 +2069,22 @@ export async function planConvert(rpc, launch, ctx) {
       ok: true,
       act: false,
       why: "this Portal #7 launch does not convert: its quote is USDC or keep-listed, and every named recipient is paid in it",
+    };
+  }
+  // 🔴 THE BUDGET IS UNREADABLE, THE QUEUE IS NOT. `readConversion` builds the
+  // watch before it reads the tier cap, the frozen route and the window, so this
+  // launch is still counted, still aged and still flagged when it goes stuck -
+  // it simply cannot be SIZED. That distinction is the whole point of the split:
+  // when the budget moves to `ArgusKeeperForwarder` and these reads change
+  // shape, the keeper loses its crank and keeps its alarm.
+  if (c.budgetUnreadable) {
+    return {
+      ...row,
+      ok: false,
+      act: false,
+      why:
+        `this launch's conversion BUDGET could not be read (${c.budgetUnreadable}), so no conversion can be ` +
+        `sized for it. Its queue is still watched and still flagged against the releaseStale deadline.`,
     };
   }
   const q = quoteOf(launch);

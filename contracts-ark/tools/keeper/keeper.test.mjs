@@ -5231,7 +5231,11 @@ describe("Portal #7: the quote is converted, and the launch pays in USDC", () =>
     [SEL.toConvertCreator]: {result: ret(w(QUEUE_C))},
     [SEL.toConvertDividend]: {result: ret(w(QUEUE_D))},
     [SEL.route]: {result: "0x" + routeWords()},
-    [SEL.convertWindow]: {result: ret(w(0), w(0), w(0))},
+    // `windowRet` models the getter CHANGING SHAPE under the keeper, which is
+    // what the security review's move of the budget to `ArgusKeeperForwarder`
+    // does to it. A `reverts:` entry could not model it: a fake may not refuse a
+    // selector its own subject declares, and that rule is the whole instrument.
+    [SEL.convertWindow]: {result: o.windowRet ?? ret(w(0), w(0), w(0))},
     [SEL.converter]: {result: ret(aWord(CONVERTER))},
     [SEL.treasury]: {result: ret(aWord(TREASURY7))},
     [SEL.claimableUsdc6]: {result: ret(w(0))},
@@ -5619,6 +5623,14 @@ describe("Portal #7: the quote is converted, and the launch pays in USDC", () =>
     const zero = recheckVerdict(row, {ok: true, ret: ret(w(0), w(0))});
     assert.equal(zero.send, false);
     assert.ok(zero.problem, "a conversion that would fail is reported, not skipped quietly");
+    // 🔴 REFUSED FOR ITS OWN REASON, NOT THE minOut FLOOR'S. A (0,0) return is
+    // also, trivially, "below minOut" - so asserting only that SOMETHING refused
+    // it let the whole (0,0) branch be deleted with every test still green. The
+    // two are different events: below-minOut is a trade that came up short,
+    // while (0,0) is the converter refusing outright, which still burns the gas
+    // and still spends this window's budget to emit ConversionFailed.
+    assert.match(zero.problem, /\(0,0\)/, "the (0,0) refusal must be the one that fired, not the minOut floor");
+    assert.match(zero.why, /\(0,0\)/);
     // THE CONTROL: a real conversion goes.
     const live = recheckVerdict(row, {ok: true, ret: ret(w(QUEUE), w(28_000_000n))});
     assert.equal(live.send, true);
@@ -5804,6 +5816,95 @@ describe("Portal #7: the quote is converted, and the launch pays in USDC", () =>
     assert.match(filled.problems[0], /Move it into `pads`/);
   });
 
+  /** KILLED BY: `M103-budget-failure-kills-the-watch`, `M104-unreadable-budget-planned-anyway`. */
+  it("keeps watching a queue whose BUDGET it cannot read, and refuses to size it", async () => {
+    // 🔴 THE SHAPE THE SECURITY REVIEW IS ABOUT TO IMPOSE. `convertWindow()`
+    // answers ONE word where three are expected - a getter changing shape under
+    // the keeper, which is what moving the budget to `ArgusKeeperForwarder`
+    // does to it. Read the old way, that single failure discarded the whole
+    // conversion record and the stuck-launch warning went silent with it.
+    const moved = await readPadLaunches(
+      pad7Chain({splitter: {clock: NOW - 25 * 3600, windowRet: ret(w(0))}}), PAD7, "v4hooked"
+    );
+    const L = moved.launches[0];
+    assert.equal(L.ok, true, L.why);
+    assert.equal(L.converts, true);
+    assert.equal(L.conversionUnreadable, undefined, "one budget read failing does not write the launch off whole");
+    assert.ok(L.conversion, "the record the watch needs survives a budget read that failed");
+    assert.match(L.conversion.budgetUnreadable, /convertWindow\(\)/);
+    // Everything the watch needs is here, and so is the route that groups it -
+    // read BEFORE the window, so a later failure cannot retract it.
+    assert.equal(L.conversion.queue.total, QUEUE);
+    assert.equal(L.conversion.staleAfter, 7 * DAY);
+    assert.equal(L.conversion.route.pool, ARGUS_POOL);
+    assert.equal(L.conversion.window, undefined, "the read that failed is the one that is missing");
+
+    // THE ALARM STILL RINGS. This is the entire point of the split: the keeper
+    // loses its crank and keeps the one warning that is not about latency.
+    const watch = watchConversion(L, {now: NOW, quotePrice: pxOk});
+    assert.equal(watch.watched, true);
+    assert.equal(watch.stuck, true);
+    assert.match(watch.why, /CONVERSION STUCK/);
+    assert.match(watch.why, /releaseStale/);
+
+    // And nothing is SIZED against a budget that was never read.
+    const row = await planOne(convertChain(), L, {});
+    assert.equal(row.ok, false);
+    assert.equal(row.act, false);
+    assert.match(row.why, /BUDGET could not be read/);
+    assert.match(row.why, /still watched/);
+  });
+
+  it("prints a convert row whole: the queue, the shared budget, every term of minOut and the forwarder", async () => {
+    const {printReport} = await import("./keeper.mjs");
+    const row = await planOne(convertChain(), launch7(), {});
+    assert.equal(row.act, true, row.why);
+    // 🔴 THE REPORT IS THE PRODUCT, AND IT HAD NEVER BEEN RUN OVER A CONVERT
+    // ROW. Every convert test above calls the planner directly; the branch that
+    // prints one reaches into `a.budget`, `a.minOutDerivation` and `a.depth`,
+    // and formats bigints that are `undefined` on any row that held. A throw
+    // here would take down the whole run's output at the last step.
+    const lines = [];
+    const log = console.log;
+    console.log = (s = "") => lines.push(String(s));
+    try {
+      printReport({
+        chainId: 5042, head: "1", headTime: "t", pinned: false,
+        endpoint: "x", gasPriceGwei: "40.00", blockGasLimit: "30000000", armed: false,
+        seed: {deployers: [], pads: []}, awaiting: [], pads: [], discoveredPads: {},
+        launches: [], actions: [row], problems: [], wouldSend: 1,
+        rpcCalls: 0, rpcRateLimited: 0, rpcTransportFailures: 0,
+      });
+    } finally {
+      console.log = log;
+    }
+    const text = lines.join("\n");
+    assert.match(text, /CRANK\s+convert/);
+    assert.match(text, /queue\s+[\d.]+ ARGUS queued/);
+    assert.match(text, /budget route ceiling [\d.]+ ARGUS/);
+    assert.match(text, /its own cap 5000 ppm/);
+    assert.match(text, /minOut .*less the 100 bps surcharge buffer/);
+    assert.match(text, /less the 1% pool fee/);
+    assert.match(text, /less 100 bps/);
+    assert.match(text, new RegExp(`through forwarder ${FORWARDER}`));
+    assert.match(text, new RegExp(`as ${KEEPER_KEY}`));
+  });
+
+  it("refuses a --keeper-address that is not an address, and a slippage that removes the floor", async () => {
+    const {parseArgs} = await import("./keeper.mjs");
+    // A public address, lowercased once so every later comparison holds.
+    const mixed = "0x" + KEEPER_KEY.slice(2).toUpperCase();
+    assert.equal(parseArgs(["--keeper-address", mixed]).keeperAddress, KEEPER_KEY);
+    assert.equal(parseArgs([]).keeperAddress, null, "no flag, no key: the run is a measurement");
+    assert.ok(parseArgs(["--keeper-address", "0xnope"]).bad, "a typo must not reach isKeeper() and read as a Safe that never accepted it");
+    assert.ok(parseArgs(["--keeper-address"]).bad);
+    assert.equal(parseArgs(["--convert-slippage", "250"]).convertSlippageBps, 250);
+    // At 10,000 bps minOut is zero, which is precisely what a stolen key passes.
+    assert.ok(parseArgs(["--convert-slippage", "10000"]).bad);
+    assert.ok(parseArgs(["--convert-slippage", "1.5"]).bad);
+    assert.equal(parseArgs(["--convert-stuck-after", "7200"]).convertStuckAfterSeconds, 7200);
+  });
+
   it("pins Portal #7's surfaces, and the #6 counterparts that lack them", () => {
     const sels7 = (name) => surfaceOf7(name).sels;
     // THE DISCRIMINATOR, FROM BOTH SIDES. One side is recorded from #7's
@@ -5837,6 +5938,20 @@ describe("Portal #7: the quote is converted, and the launch pays in USDC", () =>
     assert.ok(!sels7("ArgusKeeperForwarder").has(SEL.splitterConvert), "the forwarder's convert takes the splitter");
     assert.ok(sels7("ArgusQuoteRouteRegistry").has(SEL.keeper) && sels7("ArgusQuoteRouteRegistry").has(SEL.usdc));
     assert.ok(sels7("ArgusUsdcConverter").has(SEL.quoteDepth));
+
+    // 🔴 THE PREMISE THE DEPTH READ RESTS ON, PINNED. `route()` returns a STATIC
+    // tuple, so its return encoding IS the argument encoding `quoteDepth((...))`
+    // expects - which is why `readConversion` hands the eight words straight
+    // back instead of re-encoding a struct by hand. Add one dynamic field to
+    // `QuoteRoute` and that stops being true silently: the words would start
+    // with an offset, and the depth - the ppm cap's denominator - would be read
+    // off garbage with nothing anywhere going red.
+    const fields = ["uint8", "address", "address", "address", "uint24", "int24", "uint16", "uint256"];
+    assert.equal(SEL.quoteDepth, sig4(`quoteDepth((${fields.join(",")}))`), "the selector this keeper sends IS this tuple");
+    assert.equal(fields.length, 8, "eight fields, and `route()` is checked for exactly eight words");
+    for (const t of fields) {
+      assert.ok(/^(address|bool|bytes32|u?int(8|16|24|32|64|128|256))$/.test(t), `${t} must be a STATIC ABI type`);
+    }
   });
 });
 

@@ -1266,17 +1266,6 @@ export async function readConversion(rpc, launch, rev) {
   const treasury = readAddr(tre, "splitter.treasury()");
   if (!treasury.ok) return bad(treasury.why);
 
-  const capW = readWord(cap, "splitter.convertCapPpm()");
-  if (!capW.ok) return bad(capW.why);
-  const capPpm = Number(capW.value);
-  // A converting launch froze a tier cap that was non-zero (`TierDisabled`
-  // otherwise) and the registry's own bound is 1,000,000 ppm - the unit's whole.
-  if (!Number.isFinite(capPpm) || capPpm === 0 || capPpm > 1_000_000) {
-    return bad(
-      `splitter.convertCapPpm() is ${capW.value}, which is not a conversion cap: a converting launch froze ` +
-        `a non-zero tier cap, and the registry's own ceiling is 1,000,000 ppm`
-    );
-  }
   const clkW = readWord(clk, "splitter.convertClock()");
   if (!clkW.ok) return bad(clkW.why);
   const saW = readWord(sa, "splitter.STALE_AFTER()");
@@ -1293,8 +1282,63 @@ export async function readConversion(rpc, launch, rev) {
     q.push(v.value);
   }
 
+  // 🔴 THE WATCH IS BUILT BEFORE THE BUDGET IS READ, AND SURVIVES IT FAILING.
+  // What `watchConversion` needs is the queue, the clock and STALE_AFTER, and
+  // none of those three is moving. The budget-shaped reads below - the tier cap,
+  // the frozen route and the window's spend - are exactly the ones Portal #7's
+  // security review is moving OFF the splitter and into `ArgusKeeperForwarder`.
+  // Built the old way, a single `bad()` on any of them discarded this whole
+  // record, so every converting launch would read as `conversionUnreadable` the
+  // day that lands - and the stuck-launch warning, the one thing in this keeper
+  // that is not merely latency, would go silent at precisely the moment the ABI
+  // moved under it. A budget this keeper cannot read is a conversion it cannot
+  // PLAN. It is not a queue it cannot SEE.
+  fields.conversion = {
+    splitter: s,
+    // THE ONLY ADDRESS THAT CAN CONVERT THIS LAUNCH. Frozen at `initialize` and
+    // readable nowhere else; the registry's current keeper is recorded beside it
+    // so a report can say when the two have parted.
+    keeper: keeper.value,
+    registryKeeper: rev.forwarder ?? null,
+    converter: converter.value,
+    treasury: treasury.value,
+    clock: Number(clkW.value),
+    staleAfter,
+    queue: {treasury: q[0], creator: q[1], dividend: q[2], total: q[0] + q[1] + q[2]},
+  };
+  if (keeper.value !== (rev.forwarder ?? null)) {
+    problems.push(
+      `${launch.token}: this launch froze keeper ${keeper.value} and its registry now names ` +
+        `${rev.forwarder ?? "address(0)"}. The FROZEN one is the only address that can convert it; a key ` +
+        `accepted by the other forwarder reaches nothing here.`
+    );
+  }
+  // A budget-shaped read that fails leaves the launch WATCHED and unplannable,
+  // named on both counts rather than dropped from the run.
+  const cannotPlan = (why) => {
+    fields.conversion.budgetUnreadable = why;
+    problems.push(`${launch.token}: ${why}`);
+    return {fields, problems};
+  };
+
+  const capW = readWord(cap, "splitter.convertCapPpm()");
+  if (!capW.ok) return cannotPlan(capW.why);
+  const capPpm = Number(capW.value);
+  // A converting launch froze a tier cap that was non-zero (`TierDisabled`
+  // otherwise) and the registry's own bound is 1,000,000 ppm - the unit's whole.
+  if (!Number.isFinite(capPpm) || capPpm === 0 || capPpm > 1_000_000) {
+    return cannotPlan(
+      `splitter.convertCapPpm() is ${capW.value}, which is not a conversion cap: a converting launch froze ` +
+        `a non-zero tier cap, and the registry's own ceiling is 1,000,000 ppm`
+    );
+  }
+  // Each budget field lands the moment it is VALIDATED, not once all three are.
+  // A later one failing must not retract an earlier one that was read correctly:
+  // the route in particular is what groups this launch onto its route at all.
+  fields.conversion.capPpm = capPpm;
+
   if (!rt.ok || rt.ret.length < 2 + 64 * 8) {
-    return bad(
+    return cannotPlan(
       `splitter.route() ${rt.ok ? `returned ${(rt.ret.length - 2) / 64} words, expected 8` : `reverted: ${rt.err}`}, ` +
         `so what this launch sells its queue on is UNKNOWN`
     );
@@ -1313,24 +1357,25 @@ export async function readConversion(rpc, launch, rev) {
     words: rt.ret.slice(2),
   };
   if (route.venue === 0 || route.venue > 3) {
-    return bad(`the frozen route's venue is ${route.venue}; a converting launch froze V2, V3 or V4 and never NONE`);
+    return cannotPlan(`the frozen route's venue is ${route.venue}; a converting launch froze V2, V3 or V4 and never NONE`);
   }
   if (route.quote !== (launch.quoteAsset ?? null)) {
-    return bad(
+    return cannotPlan(
       `the frozen route sells ${route.quote}, and this launch's quote is ${launch.quoteAsset ?? "address(0)"}. ` +
         `The registry validates one against the other at every write, so a disagreement is a state this ` +
         `keeper cannot explain`
     );
   }
   if (route.maxPerWindow === 0n) {
-    return bad("the frozen route's maxPerWindow is 0, which the registry refuses (RouteCeilingZero): nothing could convert");
+    return cannotPlan("the frozen route's maxPerWindow is 0, which the registry refuses (RouteCeilingZero): nothing could convert");
   }
   if (route.surchargeBps > 1000) {
-    return bad(`the frozen route's surchargeBps is ${route.surchargeBps}, above the registry's own 1000 ceiling`);
+    return cannotPlan(`the frozen route's surchargeBps is ${route.surchargeBps}, above the registry's own 1000 ceiling`);
   }
+  fields.conversion.route = route;
 
   if (!cw.ok || cw.ret.length < 2 + 64 * 3) {
-    return bad(
+    return cannotPlan(
       `splitter.convertWindow() ${cw.ok ? `returned ${(cw.ret.length - 2) / 64} words, expected 3` : `reverted: ${cw.err}`}, ` +
         `so how much of this window's budget is already spent is UNKNOWN`
     );
@@ -1343,20 +1388,10 @@ export async function readConversion(rpc, launch, rev) {
   const parkedTreasury = readWord(pt, "splitter.claimableUsdc6(treasury)");
   const parkedTracker = readWord(pk, "splitter.claimableUsdc6(tracker)");
 
-  fields.conversion = {
-    splitter: s,
-    // THE ONLY ADDRESS THAT CAN CONVERT THIS LAUNCH. Frozen at `initialize` and
-    // readable nowhere else; the registry's current keeper is recorded beside it
-    // so a report can say when the two have parted.
-    keeper: keeper.value,
-    registryKeeper: rev.forwarder ?? null,
-    converter: converter.value,
-    treasury: treasury.value,
-    capPpm,
-    clock: Number(clkW.value),
-    staleAfter,
-    queue: {treasury: q[0], creator: q[1], dividend: q[2], total: q[0] + q[1] + q[2]},
-    route,
+  // THE BUDGET-SHAPED HALF, merged onto the record the watch already holds. Read
+  // the header above: these are the fields moving to `ArgusKeeperForwarder`, and
+  // they are added here so that losing them costs a PLAN and never a WATCH.
+  Object.assign(fields.conversion, {
     window: {
       openedAt: Number(word(cw.ret, 0)),
       ppmUsed: Number(word(cw.ret, 1)),
@@ -1369,14 +1404,7 @@ export async function readConversion(rpc, launch, rev) {
       treasury: parkedTreasury.ok ? parkedTreasury.value : null,
       tracker: parkedTracker.ok ? parkedTracker.value : null,
     },
-  };
-  if (keeper.value !== (rev.forwarder ?? null)) {
-    problems.push(
-      `${launch.token}: this launch froze keeper ${keeper.value} and its registry now names ` +
-        `${rev.forwarder ?? "address(0)"}. The FROZEN one is the only address that can convert it; a key ` +
-        `accepted by the other forwarder reaches nothing here.`
-    );
-  }
+  });
   return {fields, problems};
 }
 

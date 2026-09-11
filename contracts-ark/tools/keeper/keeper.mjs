@@ -628,10 +628,15 @@ async function main() {
           });
           row.conversion = {
             forwarder: L.conversion.keeper,
-            pool: L.conversion.route.pool,
-            venue: L.conversion.route.venue,
+            // The route, the tier cap and the window are BUDGET-SHAPED reads:
+            // each can be missing while the queue and the clock are not, which
+            // is the split `readConversion` exists to keep. A launch that
+            // cannot be sized is still counted, still aged and still flagged.
+            pool: L.conversion.route?.pool ?? null,
+            venue: L.conversion.route?.venue ?? null,
             queued: L.conversion.queue.total,
-            parkedUsdc6: L.conversion.parkedUsdc6,
+            parkedUsdc6: L.conversion.parkedUsdc6 ?? null,
+            budgetUnreadable: L.conversion.budgetUnreadable ?? null,
           };
           row.conversionWatch = watch;
           if (watch.stuck) problems.push(watch.why);

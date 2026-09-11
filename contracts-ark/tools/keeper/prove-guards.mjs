@@ -97,11 +97,19 @@ function runSuite() {
   }
   const passed = new Set();
   const broke = new Set();
+  // 🔴 TAP ESCAPES `#`, AND HALF OF PORTAL #7's TEST NAMES CARRY ONE. `#` opens a
+  // comment in TAP, so node's reporter writes `Portal \#7: ...`, and a `kills` or
+  // `control` naming such a test could never match what was parsed here. The
+  // suite went red for exactly the right reason and this prover still reported
+  // the guard unproven: four of Portal #7's mutants failed that way, three of
+  // them only because the CONTROL name had the `#`. A prover that cries wolf is
+  // one whose next real red nobody believes, so unescape before comparing.
+  const untap = (s) => s.replace(/\\(.)/g, "$1").trim();
   for (const line of out.split("\n")) {
     let m = line.match(/^\s*ok \d+ - (.+?)\s*$/);
-    if (m) passed.add(m[1].trim());
+    if (m) passed.add(untap(m[1]));
     m = line.match(/^\s*not ok \d+ - (.+?)\s*$/);
-    if (m) broke.add(m[1].trim());
+    if (m) broke.add(untap(m[1]));
   }
   return {failed, passed, broke, out};
 }
@@ -1165,6 +1173,26 @@ const MUTANTS = [
     kills: "prints an undeployed pad instead of verifying it, and refuses a pads entry that is not an address",
     control: "tells a Portal #7 pad from a Portal #6 pad by registry(), and refuses a registry that is not one",
     note: "a deployed Portal #7 sits in the one list nothing verifies, discovers or cranks",
+  },
+  {
+    id: "M103-budget-failure-kills-the-watch",
+    file: F.plan,
+    from: "  if (launch.portalRevision !== 7 || launch.converts !== true || !c) return {watched: false};",
+    to: "  if (launch.portalRevision !== 7 || launch.converts !== true || !c || c.budgetUnreadable) return {watched: false};",
+    kills: "keeps watching a queue whose BUDGET it cannot read, and refuses to size it",
+    control: "flags a conversion queue that has not converted for a day, with its releaseStale deadline",
+    note:
+      "🔴 THE DEFECT THE SPLIT EXISTS TO PREVENT: the day the budget moves to the forwarder, every converting " +
+      "launch stops being watched - and the warning goes silent exactly when the ABI moves under it",
+  },
+  {
+    id: "M104-unreadable-budget-planned-anyway",
+    file: F.plan,
+    from: "  if (c.budgetUnreadable) {",
+    to: "  if (false) {",
+    kills: "keeps watching a queue whose BUDGET it cannot read, and refuses to size it",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "a launch whose budget was never read is sized anyway, and the row blames the route instead of naming the read",
   },
 ];
 

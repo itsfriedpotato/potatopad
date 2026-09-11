@@ -113,11 +113,16 @@ function runSuite() {
   }
   const passed = new Set();
   const broke = new Set();
+  // 🔴 TAP ESCAPES `#`. See the same fix in `prove-guards.mjs`: node's TAP
+  // reporter writes `Portal \#7: ...`, so the four Portal #7 doubles whose
+  // `kills` names a test with a `#` in it reported DID NOT KILL while the suite
+  // had gone red exactly as intended. Unescape before comparing.
+  const untap = (s) => s.replace(/\\(.)/g, "$1").trim();
   for (const line of out.split("\n")) {
     let m = line.match(/^\s*ok \d+ - (.+?)\s*$/);
-    if (m) passed.add(m[1].trim());
+    if (m) passed.add(untap(m[1]));
     m = line.match(/^\s*not ok \d+ - (.+?)\s*$/);
-    if (m) broke.add(m[1].trim());
+    if (m) broke.add(untap(m[1]));
   }
   return {failed, passed, broke, out};
 }
