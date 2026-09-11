@@ -161,27 +161,21 @@ const DEPLOYED_PORTALS = [
   /// ARGUS_LAUNCH_PORTAL takes, so moving an address up this list moves where
   /// every new launch goes.
   ///
-  /// 🔴 PORTAL #6 (`ArgusV4Portal6`) GOES HERE, ABOVE #5, THE DAY IT EXISTS ON
-  /// CHAIN AND NOT BEFORE. There is deliberately no placeholder: whatever sits
-  /// at index 0 is where every new launch is sent. The site already speaks #6.
-  /// The board, token pages and profiles pick its eleven-word record off
-  /// `LAUNCH_STRUCT_WORDS() == 11` (lib/portals.ts, lib/board.ts), and the
-  /// create page switches to #6's non-payable, approve-then-launch encoding off
-  /// the same answer (lib/quotedLaunch.ts). So wiring it is exactly:
+  /// 🔴 PORTAL #6 (`ArgusV4Portal6`), THE QUOTE-ALLOWLIST PORTAL. Deployed
+  /// 2026-09-10 at block 20,240,260, tx 0xf9eb3ed3. EVERY NEW LAUNCH GOES HERE.
+  /// Every deployed byte of its nine contracts was compared against the
+  /// reviewed tree and is identical (verify-portal6-bytecode.mjs), and the
+  /// deploy script's read-only verify passed against chain.
   ///
-  ///   1. its address, as the FIRST element of this array;
-  ///   2. its deploy block in PORTAL_DEPLOY_BLOCKS below, BISECTED with
-  ///      `eth_getCode` per the note there, never read off the deploy log;
-  ///   3. its address in DEPLOYED_CLAIM_ONLY_PORTALS below, because
-  ///      `ArgusV4HookedSplitter6` ACCRUES the creator's quote share
-  ///      (`_accrueQuote(creator, ...)`) instead of pushing it, so a creator
-  ///      balance there is the healthy state and not a failed delivery;
-  ///   4. lib/fees.test.ts, "answers false for every Portal the site currently
-  ///      reads", which asserts no listed Portal is claim-only and goes red on
-  ///      step 3 by design. Rewrite it to name #6 as the claim-only one.
+  /// The site speaks it off `LAUNCH_STRUCT_WORDS() == 11`: the board, token
+  /// pages and profiles read its eleven-word record (lib/portals.ts,
+  /// lib/board.ts), and the create page uses its non-payable, approve-then-
+  /// launch encoding (lib/quotedLaunch.ts). Its splitter ACCRUES the creator's
+  /// quote share, so it is also in DEPLOYED_CLAIM_ONLY_PORTALS below.
+  "0xA5628A11c412596E1f63b75a2C0284F843C549d6",
   ///
   /// 🔴 PORTAL #5, THE SETTABLE-POINTER PORTAL. Deployed 2026-09-10 at block
-  /// 20,081,606, tx 0xf4276c97. EVERY NEW LAUNCH GOES HERE.
+  /// 20,081,606, tx 0xf4276c97. Every new launch went here until Portal #6.
   ///
   /// WHAT IS NEW, AND IT IS THE FIRST PRIVILEGED ROLE THIS LINE HAS EVER HAD.
   /// Three of its pointers can be changed after deploy: `hookStore`,
@@ -369,6 +363,9 @@ if (ARGUS_PORTALS.length === 0) {
 /// endpoint will not answer a historical `eth_getCode`. With neither, it reports
 /// the total as unknown rather than as a smaller number.
 export const PORTAL_DEPLOY_BLOCKS: Readonly<Record<string, bigint>> = {
+  // Portal #6. BISECTED on 2026-09-10 against rpc.arc-scan.org: no code at
+  // 20,240,259 and 22,023 bytes at 20,240,260, the Portal's compiled size.
+  "0xa5628a11c412596e1f63b75a2c0284f843c549d6": 20_240_260n,
   // Portal #5. BISECTED on 2026-09-10 against rpc.arc-scan.org, not read off
   // the deploy log, per the paragraph above. The two agree: the log says the
   // Portal was created in block 20,081,606 and the bisection puts its first
@@ -381,8 +378,8 @@ export const PORTAL_DEPLOY_BLOCKS: Readonly<Record<string, bigint>> = {
 };
 
 /// The Portals whose splitter CREDITS the creator's quote share instead of
-/// sending it - "claim-only". Lowercased addresses, and the list is EMPTY
-/// today.
+/// sending it - "claim-only". Lowercased addresses, and Portal #6 is the
+/// first.
 ///
 /// 🔴 WHAT A BALANCE IN `claimableQuote6` MEANS DEPENDS ON WHICH
 /// BUILD WROTE IT, AND NOTHING ON CHAIN SAYS WHICH. On the deployed splitter
@@ -420,7 +417,11 @@ export const PORTAL_DEPLOY_BLOCKS: Readonly<Record<string, bigint>> = {
 /// `DEPLOYED_PORTALS`, and not before - naming it early tells creators on live
 /// launches that stranded money is normal, which is the same false alarm this
 /// change exists to remove, pointed the other way.
-const DEPLOYED_CLAIM_ONLY_PORTALS: readonly string[] = [];
+const DEPLOYED_CLAIM_ONLY_PORTALS: readonly string[] = [
+  // Portal #6: ArgusV4HookedSplitter6 accrues the creator's quote share and
+  // delivers it through claim(address creator), which anyone may call.
+  "0xa5628a11c412596e1f63b75a2c0284f843c549d6",
+];
 
 /// Replaces the list, never unions with it - same rule and same reason as
 /// `NEXT_PUBLIC_ARGUS_PORTALS` above.

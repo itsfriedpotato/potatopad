@@ -1023,12 +1023,19 @@ describe("portalIsClaimOnly is where the two builds are told apart", () => {
    * log route has no such window and is the upgrade if that ever bites.
    */
 
-  it("answers false for every Portal the site currently reads", () => {
-    // n = 0 TODAY, DELIBERATELY. Every deployed Portal runs the push build, so
-    // an empty list is the measurement rather than an oversight - and it means
-    // this whole change is inert until the claim-only Portal ships, which is
-    // the correct behaviour for a front end that merges before a contract does.
-    for (const portal of ARGUS_PORTALS) assert.equal(portalIsClaimOnly(portal), false);
+  it("answers true for Portal #6 and false for every older Portal the site reads", () => {
+    // Portal #6's ArgusV4HookedSplitter6 accrues the creator's quote share and
+    // delivers it through claim(address), so a creator balance there is the
+    // healthy state. Every older Portal runs the push build, where the same
+    // balance means a delivery failed, so each of them must still answer false.
+    const P6 = "0xA5628A11c412596E1f63b75a2C0284F843C549d6";
+    assert.equal(portalIsClaimOnly(P6), true);
+    assert.equal(portalIsClaimOnly(P6.toLowerCase()), true);
+    assert.ok(ARGUS_PORTALS.some((p) => p.toLowerCase() === P6.toLowerCase()), "Portal #6 must be listed");
+    for (const portal of ARGUS_PORTALS) {
+      if (portal.toLowerCase() === P6.toLowerCase()) continue;
+      assert.equal(portalIsClaimOnly(portal), false, portal);
+    }
   });
 
   it("answers false, not true, for a Portal it has never heard of", () => {
