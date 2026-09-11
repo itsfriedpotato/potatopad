@@ -1057,6 +1057,9 @@ test("/docs hands integrators the generated bundle", async (t: TestContext) => {
   assert.equal(parsed.decoding.launchesCurrent.length, 11);
   assert.equal(parsed.decoding.launchesCurrent.at(-1), "address quoteAsset");
   assert.equal(parsed.decoding.launchesByWords["10"].at(-1), "int24 tickBond");
+  // v1 readers compare this against an address. A list here reads as "no
+  // match" and picks the wrong decoder silently, so it stays a string.
+  assert.equal(parsed.decoding.discriminator.answers10On, "0x07a688a001f416cc433c68ff56aa26bc5131cc6e");
   assert.ok(parsed.contracts.ArgusV4TaxHook.abi.some((i: {name?: string}) => i.name === "bonded"));
 });
 

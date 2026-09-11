@@ -95,10 +95,10 @@
       "signature": "LAUNCH_STRUCT_WORDS()",
       "selector": "0x0729d77d",
       "returns": "uint8",
-      "answers11On": [
-        "0xa5628a11c412596e1f63b75a2c0284f843c549d6"
-      ],
-      "answers10On": [
+      "answers11On": "0xa5628a11c412596e1f63b75a2c0284f843c549d6",
+      "answers10On": "0x07a688a001f416cc433c68ff56aa26bc5131cc6e",
+      "answers10OnNote": "Kept a single address for v1 readers. answers10OnAll lists every Portal that answers 10.",
+      "answers10OnAll": [
         "0x07a688a001f416cc433c68ff56aa26bc5131cc6e",
         "0xa36c443a797771df82533b8b4a86f0affd970862"
       ],

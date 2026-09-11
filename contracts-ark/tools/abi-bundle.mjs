@@ -525,8 +525,14 @@ function build() {
     description:
       "ABIs and addresses for reading Argus launches on Arc. Generated from compiled artifacts by contracts-ark/tools/abi-bundle.mjs; every address is re-read from the Portal by its --verify pass.",
     // 2 from Portal #6: `launchesCurrent` is eleven words, every `portals`
-    // entry carries `launchStructWordsAnswer`, `answers10On` became a list, and
-    // `quote`, `launching` and `payouts` are new.
+    // entry carries `launchStructWordsAnswer`, and `quote`, `launching` and
+    // `payouts` are new.
+    //
+    // 🔴 A v1 KEY KEEPS ITS TYPE. Partners parsed v1 hours before #6 shipped,
+    // and a parser comparing a string field against an address reads an array
+    // in its place as "no match" and picks the wrong decoder without a sound.
+    // Add a new key; never retype an old one. `answers10On` is the one this
+    // nearly happened to.
     version: 2,
     // The Portal's deploy block doubles as the bundle's identity: a consumer
     // comparing this number against the Portal it is talking to knows whether
@@ -587,8 +593,11 @@ function build() {
         signature: "LAUNCH_STRUCT_WORDS()",
         selector: `0x${keccak_256("LAUNCH_STRUCT_WORDS()").slice(0, 8)}`,
         returns: "uint8",
-        answers11On: answering(11),
-        answers10On: answering(10),
+        answers11On: answering(11)[0],
+        // A STRING, as in v1: the newest Portal that answers 10. See `version`.
+        answers10On: answering(10)[0],
+        answers10OnNote: "Kept a single address for v1 readers. answers10OnAll lists every Portal that answers 10.",
+        answers10OnAll: answering(10),
         onOlderPortals:
           "Reverts. Depending on the endpoint a missing selector comes back as an execution-reverted error or as 0x with trace[0].error == 'Reverted'. Treat either as 'no usable answer' and pick the decoder from the Portal address.",
       },
