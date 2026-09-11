@@ -129,7 +129,22 @@ const splitterFeeAbi = parseAbi([
   /// launch rather than of this file. The keeper reached the same conclusion
   /// from the other side; see `probeClaimRoute` in tools/keeper/lib/plan.mjs.
   "function claim() returns (uint256 amountUsdc6, uint256 amount18)",
+  /// 🔴 PORTAL #7's `claim(address)` RETURNS THREE WORDS, NOT TWO, and this
+  /// declaration is deliberately left at two. The selector is #6's - the third
+  /// value is APPENDED - so the calldata is identical and a caller decoding two
+  /// words reads the first two correctly. Nothing here reads the return at all:
+  /// the handler simulates to find out WHICH claim a splitter has and then
+  /// writes, so the only thing that matters is that the decode does not throw.
   "function claim(address account) returns (uint256 amountUsdc6, uint256 amount18)",
+  /// 🔴 PORTAL #7's THIRD BUCKET, AND IT REVERTS ON EVERY EARLIER SPLITTER -
+  /// which is why it is read only for a launch `resolveLaunch` marked as #7's,
+  /// and why a failure becomes null rather than a zero. SIX decimals of USDC,
+  /// not native eighteen: see {LockerView.parkedCreatorUsdc6}.
+  ///
+  /// On a #7 launch whose quote is not keep-listed the splitter SELLS that
+  /// quote and credits the proceeds here, so this is where the creator's money
+  /// is while `claimableQuote6` reads zero. `claim(account)` pays both legs.
+  "function claimableUsdc6(address) view returns (uint256)",
 ]);
 
 const lockerAbi = parseAbi([
@@ -382,9 +397,14 @@ function PaidHistory({
           a 22px quantity of a second currency beside a dollar figure reads as
           a second price. The quote's leg is here only when the headline is
           dollars; `paidFigures` heads with it when it is all there is. */}
-      {(lifetime.alsoPaidInQuote || paidToken18 > 0n || parkedToken18 > 0n) && (
+      {(lifetime.alsoPaidInQuote || lifetime.parkedUsdc || paidToken18 > 0n || parkedToken18 > 0n) && (
         <p className="mt-3 text-[10px] leading-relaxed text-muted">
           {lifetime.alsoPaidInQuote && <>Plus {lifetime.alsoPaidInQuote} paid in the quote. </>}
+          {/* PORTAL #7's USDC, BESIDE THE TILE RATHER THAN INSIDE IT. The tile
+              above counts the quote leg, and on a converted launch that reads
+              zero while this is the whole of what is waiting. Both are paid by
+              one `claim`, so the button above covers this line too. */}
+          {lifetime.parkedUsdc && <>{lifetime.parkedUsdc} in USDC is waiting. </>}
           {paidToken18 > 0n && <>Plus {tokens(paidToken18)} paid in the token itself. </>}
           {parkedToken18 > 0n && <>{tokens(parkedToken18)} of the token is also waiting.</>}
         </p>
@@ -524,6 +544,26 @@ export function FeeClaimCard({
       // hooked line. `null` on the v3 locker is a statement about the contract,
       // not about the balance: `ArgusFeeLocker` parks one currency and has no
       // `claimableToken18` to ask.
+      /// PORTAL #7's USDC BUCKET, READ ONLY WHERE IT EXISTS. `registry` is
+      /// non-null exactly on a #7 launch - see {HookedExtras.registry} - and on
+      /// every earlier splitter `claimableUsdc6` is not a function at all, so
+      /// asking would cost two reverting reads per card. Null is "this line has
+      /// no such mapping", which every consumer already treats as absent.
+      const usdcBucket = async (who: Address): Promise<bigint | null> =>
+        found.hooked?.registry
+          ? await pc
+              .readContract({
+                address: found.hooked.splitter,
+                abi: splitterFeeAbi,
+                functionName: "claimableUsdc6",
+                args: [who],
+              })
+              .then((v) => v as bigint)
+              // NULL, NOT 0n, on the same rule as the token leg below: a read
+              // that failed must never render as "nothing is waiting for you".
+              .catch(() => null)
+          : null;
+
       const [parkedCreatorNative18, parkedTreasuryNative18, parkedCreatorToken18] = found.hooked
         ? await Promise.all([
             pc
@@ -569,6 +609,11 @@ export function FeeClaimCard({
             }),
             Promise.resolve(null),
           ]);
+
+      const [parkedCreatorUsdc6, parkedTreasuryUsdc6] = await Promise.all([
+        usdcBucket(creator),
+        usdcBucket(treasury),
+      ]);
 
       // The creator's swept tax, waiting to be claimed - on the builds that
       // park it.
@@ -666,6 +711,8 @@ export function FeeClaimCard({
           parkedCreatorNative18,
           parkedTreasuryNative18,
           parkedCreatorToken18,
+          parkedCreatorUsdc6,
+          parkedTreasuryUsdc6,
           // The vault that holds a parked payout, and the only contract with a
           // `claim()` that can move it. Null on the v3 line.
           splitter: found.hooked ? found.hooked.splitter : null,
@@ -1132,6 +1179,10 @@ export function FeeClaimCard({
     ...paidFromRead(creatorPaid),
     parkedNative18: v.parkedCreatorNative18,
     parkedToken18: v.parkedCreatorToken18,
+    // Portal #7's USDC leg of the same balance, 6dp and counted apart from the
+    // quote one - `claim(account)` pays both, and only one of them is dollars
+    // on a launch quoted in something else.
+    parkedUsdc6: v.parkedCreatorUsdc6,
     creatorBps: creatorTaxBps,
     // What the two figures above MEAN. Without it `paidNote` reports every
     // unclaimed balance as a failed delivery, which on a claim-only launch is
@@ -1151,6 +1202,7 @@ export function FeeClaimCard({
     account,
     parkedNative18: v.parkedCreatorNative18,
     parkedToken18: v.parkedCreatorToken18,
+    parkedUsdc6: v.parkedCreatorUsdc6,
     busy,
   });
 
@@ -1240,6 +1292,12 @@ export function FeeClaimCard({
                 {parkedRows}. */}
             {parked.creator && <Row label="Creator" value={figures.parkedCreator} />}
             {parked.treasury && <Row label="Treasury" value={figures.parkedTreasury} />}
+            {/* PORTAL #7's USDC, ON ITS OWN ROW AND IN DOLLARS. It is a second
+                mapping in a second currency, not more of the row above: on a
+                converted launch the rows above read zero and this is where the
+                money is. 6dp through `usd`, never the native-18 formatter. */}
+            {parked.creatorUsdc && <Row label="Creator, USDC" value={figures.parkedCreatorUsdc} />}
+            {parked.treasuryUsdc && <Row label="Treasury, USDC" value={figures.parkedTreasuryUsdc} />}
           </div>
           {/* WHICH ROWS ARE SHOWING DECIDES THE SENTENCE, so it is computed in
               lib/fees where a test can reach it rather than written inline. One
@@ -1247,7 +1305,11 @@ export function FeeClaimCard({
               a claim-only launch is false for the creator's and true for the
               treasury's at the same time. */}
           <p className="mt-2.5 text-[10px] leading-relaxed text-muted">
-            {parkedNote({creator: parked.creator, treasury: parked.treasury, claimOnly: v.claimOnly})}
+            {parkedNote({
+              creator: parked.creator || parked.creatorUsdc,
+              treasury: parked.treasury || parked.treasuryUsdc,
+              claimOnly: v.claimOnly,
+            })}
           </p>
         </div>
       )}

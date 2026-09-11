@@ -77,6 +77,12 @@ function view(over: Partial<LockerView> = {}): LockerView {
     // The hooked line's token-leg park. Null is the v3 default - `ArgusFeeLocker`
     // has no such mapping to read - and the tests that care set it.
     parkedCreatorToken18: null,
+    // PORTAL #7's USDC buckets, and null is what every earlier line reads:
+    // those splitters have no `claimableUsdc6` to ask. Null rather than 0n is
+    // what keeps "this line has no such mapping" from rendering as "nothing is
+    // waiting for you"; the #7 tests set them explicitly.
+    parkedCreatorUsdc6: null,
+    parkedTreasuryUsdc6: null,
     // THE PUSH BUILD, which is what every Portal on chain is today. Every test
     // in this file that expects failure copy depends on this default, and that
     // is deliberate: with claim-only opted into rather than assumed, those tests
@@ -776,6 +782,8 @@ function payout(over: Partial<CreatorPayout> = {}): CreatorPayout {
     payments: 13,
     parkedNative18: 0n,
     parkedToken18: 0n,
+    // Portal #7's bucket, absent on the line this fixture describes.
+    parkedUsdc6: null,
     // A launch that DOES pay its creator. Zero is a different sentence and has
     // its own test; making it the default would hide the ordinary case.
     creatorBps: 5_000,
@@ -1310,13 +1318,33 @@ describe("parkedRows", () => {
     // Creator: $5.00" are one balance printed twice, and a reader concludes
     // there are two of them.
     const v = view({parkedCreatorNative18: toNative18(5_000_000n)});
-    assert.deepEqual(parkedRows(v, true), {show: false, creator: false, treasury: false});
-    assert.deepEqual(parkedRows(v, false), {show: true, creator: true, treasury: false});
+    // The two USDC flags are Portal #7's, and they are false throughout here:
+    // this launch is on an earlier line, which has no such mapping to read.
+    assert.deepEqual(parkedRows(v, true), {
+      show: false,
+      creator: false,
+      treasury: false,
+      creatorUsdc: false,
+      treasuryUsdc: false,
+    });
+    assert.deepEqual(parkedRows(v, false), {
+      show: true,
+      creator: true,
+      treasury: false,
+      creatorUsdc: false,
+      treasuryUsdc: false,
+    });
   });
 
   it("keeps the treasury's row either way, because nothing else shows it", () => {
     const v = view({parkedTreasuryNative18: toNative18(1n)});
-    assert.deepEqual(parkedRows(v, true), {show: true, creator: false, treasury: true});
+    assert.deepEqual(parkedRows(v, true), {
+      show: true,
+      creator: false,
+      treasury: true,
+      creatorUsdc: false,
+      treasuryUsdc: false,
+    });
   });
 
   it("agrees with anyParked when nothing has been shown above", () => {
@@ -1346,6 +1374,7 @@ function claimIn(over: Partial<Parameters<typeof claimParkedButton>[0]> = {}) {
     account: CREATOR,
     parkedNative18: toNative18(5_000_000n),
     parkedToken18: 0n,
+    parkedUsdc6: null,
     busy: null,
     ...over,
   });
@@ -1519,9 +1548,16 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // test below is what keeps them removed. The parked rows stay, and stay
     // pinned: they are a failure ledger, and showing the creator the treasury's
     // stranded balance is exactly the swap this assertion exists to catch.
+    // FOUR ROWS SINCE PORTAL #7, and the two new ones are a second CURRENCY
+    // rather than a second figure for the same money: `claimableQuote6` and
+    // `claimableUsdc6` are different mappings, and on a converted launch only
+    // the USDC one has anything in it. Each row still names its own figure, so
+    // a swap between any two of the four is a diff in this object.
     assert.deepEqual(rows, {
       Creator: "parkedCreator",
       Treasury: "parkedTreasury",
+      "Creator, USDC": "parkedCreatorUsdc",
+      "Treasury, USDC": "parkedTreasuryUsdc",
     });
   });
 
@@ -1611,8 +1647,24 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // A field used twice means one of them displaced another: the "Yours"
     // headline rendering `figures.parkedCreator` shows a visitor the CREATOR's
     // balance as their own, and `figures.yours` then appears nowhere.
-    for (const field of ["parkedCreator", "parkedTreasury", "yours"]) {
+    // 🔴 THE TWO USDC FIELDS COUNT SEPARATELY, AND THE SPLIT MATTERS: a
+    // `parkedCreatorUsdc` rendered where `parkedTreasuryUsdc` belongs shows a
+    // creator the treasury's converted balance as their own, which is the same
+    // swap this assertion has always been about, in a second currency.
+    //
+    // `parkedCreator` is counted with `split` on the exact field name, so
+    // `parkedCreatorUsdc` would also match a naive `includes` of the shorter
+    // name - hence the count is taken on the longer names too and each must be
+    // exactly one.
+    for (const field of ["parkedCreatorUsdc", "parkedTreasuryUsdc", "yours"]) {
       const n = src.split(`figures.${field}`).length - 1;
+      assert.equal(n, 1, `figures.${field} is rendered ${n} times, expected exactly 1`);
+    }
+    // The quote-leg rows, counted net of the USDC ones whose names contain
+    // theirs: `figures.parkedCreator` appears once for the row and once inside
+    // `figures.parkedCreatorUsdc`.
+    for (const field of ["parkedCreator", "parkedTreasury"]) {
+      const n = src.split(`figures.${field}`).length - 1 - (src.split(`figures.${field}Usdc`).length - 1);
       assert.equal(n, 1, `figures.${field} is rendered ${n} times, expected exactly 1`);
     }
 
@@ -1721,9 +1773,13 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
       !src.includes("A collect could not pay these directly"),
       "the vault block still carries the sentence that assumes every row failed"
     );
+    // EITHER CURRENCY COUNTS AS A ROW. Portal #7 can show a creator's row whose
+    // only content is the USDC bucket, and a sentence told `creator: false`
+    // there would describe a block that is on screen - so the flags the sentence
+    // is given are the ROWS, not the quote leg alone.
     assert.match(
       src,
-      /parkedNote\(\{\s*creator:\s*parked\.creator,\s*treasury:\s*parked\.treasury/,
+      /parkedNote\(\{\s*creator:\s*parked\.creator\s*\|\|\s*parked\.creatorUsdc,\s*treasury:\s*parked\.treasury\s*\|\|\s*parked\.treasuryUsdc/,
       "the vault sentence no longer knows which rows are showing"
     );
   });

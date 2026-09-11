@@ -167,6 +167,15 @@ function answer(p: ChainPortal, c: Call): Answer {
       ? {status: "failure", error: new Error("execution reverted")}
       : {status: "success", result: p.declares};
   }
+  // 🔴 PORTAL #6 REVERTS ON `registry()`, AND SAYING SO EXPLICITLY IS WHAT
+  // MAKES THE #7 TESTS MEAN ANYTHING. Every Portal in this file is #6 or older,
+  // so none of them has it; without this branch the call would fall through to
+  // the `launches` decode below and fail for an unrelated reason, which is a
+  // double that cannot say no on purpose. `lib/portal7.test.ts` owns the Portal
+  // that DOES answer it.
+  if (c.functionName === "registry") {
+    return {status: "failure", error: new Error("execution reverted")};
+  }
   const token = String(c.args?.[0]).toLowerCase();
   const data = encodeAbiParameters(p.returns, (p.records[token] ?? p.zero) as never);
   try {

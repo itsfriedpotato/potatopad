@@ -68,6 +68,20 @@ export type LockerView = {
   /// what {claimOnly} below exists to say.
   parkedCreatorNative18: bigint;
   parkedTreasuryNative18: bigint;
+  /// PORTAL #7's THIRD BUCKET: the creator's USDC, 6dp, or null on every line
+  /// that has no such mapping - which is every Portal before #7.
+  ///
+  /// 🔴 IT IS A THIRD POT, NOT A SECOND NAME FOR THE QUOTE ONE, and 6dp
+  /// rather than native 18dp. On a #7 launch quoted in something that is not
+  /// keep-listed, the splitter SELLS the quote and credits USDC here, while
+  /// `claimableQuote6` keeps holding raw units of the launch's own quote - so
+  /// the two mappings on one splitter carry different currencies at different
+  /// scales, and `claim(account)` pays all three legs in one transaction.
+  /// Reading this one as native 18dp is the 1e12 error this file names
+  /// elsewhere, pointed at the one figure that is genuinely dollars.
+  parkedCreatorUsdc6: bigint | null;
+  /// The treasury's side of the same bucket. Null for the same reasons.
+  parkedTreasuryUsdc6: bigint | null;
   /// The creator's parked LAUNCHED-TOKEN leg, 18dp, or null where the line has
   /// no such mapping to read.
   ///
@@ -230,6 +244,13 @@ export type FeeFigures = {
   earnedTreasury: string;
   parkedCreator: string;
   parkedTreasury: string;
+  /// PORTAL #7's USDC bucket, per recipient, IN USDC AND AT ITS OWN SCALE.
+  /// These come from `claimableUsdc6`, which is 6dp dollars, while the two
+  /// above are native 18dp - so they go through {usd} and never
+  /// {usdFromNative18}. "-" when the line has no such mapping or it was not
+  /// read, which is every Portal before #7.
+  parkedCreatorUsdc: string;
+  parkedTreasuryUsdc: string;
   /// The connected wallet's OWN parked balance, and nothing else. "-" when it
   /// is not known - the read has not landed, or it failed.
   yours: string;
@@ -242,6 +263,8 @@ export function feeFigures(view: LockerView, yoursNative18: bigint | null): FeeF
     earnedTreasury: usd(split.treasuryUsdc6),
     parkedCreator: usdFromNative18(view.parkedCreatorNative18),
     parkedTreasury: usdFromNative18(view.parkedTreasuryNative18),
+    parkedCreatorUsdc: view.parkedCreatorUsdc6 === null ? "-" : usd(view.parkedCreatorUsdc6),
+    parkedTreasuryUsdc: view.parkedTreasuryUsdc6 === null ? "-" : usd(view.parkedTreasuryUsdc6),
     yours: yoursNative18 === null ? "-" : usdFromNative18(yoursNative18),
   };
 }
@@ -363,6 +386,16 @@ export type CreatorPayout = {
   /// its own the figure cannot tell a creator which happened, and for a year it
   /// was described as only ever the first.
   parkedNative18: bigint | null;
+  /// The creator's PORTAL #7 USDC balance, 6dp, or null where there is no such
+  /// mapping to read. It is the same money as {LockerView.parkedCreatorUsdc6}.
+  ///
+  /// 🔴 IT IS NOT ADDED TO `parkedNative18`, AND THAT IS NOT CAUTION. The two
+  /// are different mappings in different currencies: on a #7 launch quoted in
+  /// something that is not keep-listed, `parkedNative18` holds raw units of
+  /// THAT quote and this one holds dollars, so a sum would be the 1e12 error
+  /// with a plausible answer. `claim(account)` pays both in one transaction,
+  /// which is why they appear together and are still counted apart.
+  parkedUsdc6: bigint | null;
   /// The token leg of the same balance, 18dp of the LAUNCHED token, not money.
   ///
   /// 🔴 IT HAS NO WRITER AT ALL ON THE HOOKED LINE, and the first
@@ -517,12 +550,23 @@ export function paidLifetimeNote(p: CreatorPayout): string {
 /// over three ARGUS payments reads as no money. So that one case heads with
 /// the ARGUS amount, and every other quote leg goes to `alsoPaidInQuote`, for
 /// the line under the tiles. Nothing is ever converted between the two.
-export function paidFigures(p: CreatorPayout): {paid: string; parked: string; alsoPaidInQuote: string} {
+///
+/// `parkedUsdc` IS ITS OWN LINE FOR THE SAME REASON `alsoPaidInQuote` IS: the
+/// tile above it is one figure in one currency, and Portal #7's USDC bucket is
+/// a second currency on the same launch. Empty string when there is none, which
+/// is every launch before #7.
+export function paidFigures(p: CreatorPayout): {
+  paid: string;
+  parked: string;
+  parkedUsdc: string;
+  alsoPaidInQuote: string;
+} {
   const parked = p.parkedNative18 === null ? "-" : usdFromNative18(p.parkedNative18);
-  if (p.paidUsdc6 === null) return {paid: "-", parked, alsoPaidInQuote: ""};
+  const parkedUsdc = (p.parkedUsdc6 ?? 0n) > 0n ? usd(p.parkedUsdc6 ?? 0n) : "";
+  if (p.paidUsdc6 === null) return {paid: "-", parked, parkedUsdc, alsoPaidInQuote: ""};
   const quoteLeg = p.paidQuote && (p.paidQuoteRaw ?? 0n) > 0n ? quoteAmount(p.paidQuoteRaw ?? 0n, p.paidQuote) : "";
-  if (quoteLeg && p.paidUsdc6 === 0n) return {paid: quoteLeg, parked, alsoPaidInQuote: ""};
-  return {paid: usd(p.paidUsdc6), parked, alsoPaidInQuote: quoteLeg};
+  if (quoteLeg && p.paidUsdc6 === 0n) return {paid: quoteLeg, parked, parkedUsdc, alsoPaidInQuote: ""};
+  return {paid: usd(p.paidUsdc6), parked, parkedUsdc, alsoPaidInQuote: quoteLeg};
 }
 
 /// Which rows the "Parked in the vault" section shows, given that the block
@@ -533,13 +577,30 @@ export function paidFigures(p: CreatorPayout): {paid: string; parked: string; al
 /// both concludes there are two of them. So when the lifetime block is on
 /// screen it owns the creator's row, and this section falls back to what it
 /// alone can say: the treasury's.
+/// PORTAL #7 ADDS A SECOND ROW PER RECIPIENT RATHER THAN A SECOND NUMBER IN
+/// THE FIRST. `claimableQuote6` and `claimableUsdc6` are two mappings holding
+/// two currencies, and on a converted launch only the second one has anything
+/// in it, so folding them into one row would either print dollars over raw
+/// quote units or hide the money that is actually there.
 export function parkedRows(
   view: LockerView,
   creatorShownAbove: boolean
-): {show: boolean; creator: boolean; treasury: boolean} {
+): {show: boolean; creator: boolean; treasury: boolean; creatorUsdc: boolean; treasuryUsdc: boolean} {
   const creator = !creatorShownAbove && view.parkedCreatorNative18 > 0n;
+  // The creator's USDC hides on the same condition the quote row does: when the
+  // lifetime block is on screen it owns the creator's side, and it carries this
+  // bucket too - see {paidFigures.parkedUsdc}. Otherwise the same balance would
+  // be counted twice on one card.
+  const creatorUsdc = !creatorShownAbove && (view.parkedCreatorUsdc6 ?? 0n) > 0n;
   const treasury = view.parkedTreasuryNative18 > 0n;
-  return {show: creator || treasury, creator, treasury};
+  const treasuryUsdc = (view.parkedTreasuryUsdc6 ?? 0n) > 0n;
+  return {
+    show: creator || treasury || creatorUsdc || treasuryUsdc,
+    creator,
+    treasury,
+    creatorUsdc,
+    treasuryUsdc,
+  };
 }
 
 /// The sentence under the vault rows, which is a different sentence depending on
@@ -639,15 +700,24 @@ export function claimParkedButton(input: {
   parkedNative18: bigint | null;
   /// 18dp of the launched token.
   parkedToken18: bigint | null;
+  /// PORTAL #7's USDC leg, 6dp. Null on every earlier line, which has no such
+  /// mapping - and on a converted #7 launch it is the ONLY leg with anything in
+  /// it, so a gate that ignored it would hide the button from the one creator
+  /// whose money is actually waiting.
+  parkedUsdc6: bigint | null;
   /// The verb of a transaction in flight, or null.
   busy: string | null;
 }): ParkedClaim {
-  const {splitter, creator, account, parkedNative18, parkedToken18, busy} = input;
+  const {splitter, creator, account, parkedNative18, parkedToken18, parkedUsdc6, busy} = input;
   const hidden = {show: false, label: "", disabled: true};
 
   if (splitter === null) return hidden;
-  // Null is NOT a balance. See rule 2.
-  if ((parkedNative18 ?? 0n) <= 0n && (parkedToken18 ?? 0n) <= 0n) return hidden;
+  // Null is NOT a balance. See rule 2. `claim` pays all three legs and reverts
+  // only when every one of them is zero, so ANY of them being non-zero is a
+  // press that moves money.
+  if ((parkedNative18 ?? 0n) <= 0n && (parkedToken18 ?? 0n) <= 0n && (parkedUsdc6 ?? 0n) <= 0n) {
+    return hidden;
+  }
   // Case-insensitive for the same reason {isCreator} is: `readContract` answers
   // checksummed and `requestAddresses` may answer lowercase, and a `===` here
   // would hide the button from the one wallet that can press it.

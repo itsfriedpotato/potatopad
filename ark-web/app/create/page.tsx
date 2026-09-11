@@ -22,6 +22,17 @@ import {
 import {ARGUS_LAUNCH_PORTAL, USDC_SCALE, arc, formatUsd, toNative18, toUsdc6} from "@/lib/arc";
 import {recordShape, structWordsAbi} from "@/lib/portals";
 import {
+  PORTAL7_LAUNCH_ERRORS,
+  PORTAL7_LAUNCH_SIGNATURES,
+  expectConvertFor,
+  payoutNote,
+  portal7LaunchBatch,
+  portal7LaunchParams,
+  portal7ProbeAbi,
+  quoteRouteRegistryAbi,
+  type ExpectConvert,
+} from "@/lib/portal7";
+import {
   LAUNCH_QUOTE,
   QUOTED_LAUNCH_ERRORS,
   QUOTED_LAUNCH_SIGNATURES,
@@ -188,10 +199,43 @@ const portalAbi = parseAbi([
 /// compiled Portal.
 const quotedPortalAbi = parseAbi([...QUOTED_LAUNCH_SIGNATURES, ...LAUNCH_ERRORS, ...QUOTED_LAUNCH_ERRORS]);
 
+/// PORTAL #7's launch: #6's params with `expectConvert` appended, which MOVES
+/// THE SELECTOR, plus every error #6 can raise and the ones only #7 can.
+///
+/// A THIRD ABI RATHER THAN A THIRD `launch` IN EITHER OF THE OTHERS, for the
+/// reason given above: one ABI holding two `launch` entries leaves viem to pick
+/// an overload by matching argument shapes, and which Portal this screen is
+/// talking to is a question it answers explicitly - here, off `registry()`.
+const portal7PortalAbi = parseAbi([
+  ...PORTAL7_LAUNCH_SIGNATURES,
+  ...LAUNCH_ERRORS,
+  ...QUOTED_LAUNCH_ERRORS,
+  ...PORTAL7_LAUNCH_ERRORS,
+]);
+
 /// Human sentences for the reverts a creator can actually cause. Anything not
 /// here is shown by its raw error name, which is still far better than a hex
 /// selector and tells us something real if it ever appears.
 const REVERT_COPY: Record<string, string> = {
+  // PORTAL #7. The first is the one a creator can actually meet: the keep-list
+  // is instant, so the Safe can change what this launch pays out in between the
+  // moment this page read it and the moment the wallet signs. The launch is
+  // refused before anything is deployed, and the page says what changed.
+  PayoutAssetChanged:
+    "What this launch pays out in changed while you were on this page, so nothing was sent. Reload and check the payout before launching.",
+  QuoteNotConvertible:
+    "This quote cannot be launched against yet: its conversion route or its keeper is not set. Nothing was sent.",
+  NoRoute: "This quote has no conversion route, so nothing was sent.",
+  TierDisabled: "This quote's pool tier is not enabled for conversion, so nothing was sent.",
+  NoKeeper: "No conversion keeper is set, so nothing was sent.",
+  // The rest of #7's refusals are pad bugs: this page cannot produce them from
+  // any input a creator can give it.
+  ExpectConvertOutOfRange: "The page sent an invalid payout choice. This is a pad bug, not your input.",
+  PayoutAssetMismatch: "The Portal and its splitter disagree about the payout asset. This is a pad bug.",
+  PayoutAssetNotAllowed: "The Portal offered the token a payout asset it refuses. This is a pad bug.",
+  QuoteDividendCannotConvert: "A converted launch cannot pay dividends in its quote. This is a pad bug.",
+  RegistryUnreadable: "The quote registry could not be read, so nothing was sent. Try again in a moment.",
+  SplitterRegistryMismatch: "The Portal's splitter names a different registry. This is a pad bug.",
   InvalidConfig: "The Portal rejected the supply or the valuations. This is a pad bug, not your input.",
   TickRangeInvalid: "The opening and bond valuations land on the same price tick. This is a pad bug.",
   LaunchGriefed:
@@ -786,6 +830,22 @@ export default function CreatePage() {
   const [terms, setTerms] = useState<
     {poolFeeBps: number; treasuryBps: number; confirmed: boolean} | null
   >(null);
+  /// WHICH PORTAL LINE THIS SCREEN LAUNCHES AGAINST. #6 and #7 both declare an
+  /// eleven-word record, so the width does not separate them and their `launch`
+  /// selectors differ; `registry()` does - see lib/portal7.ts. "checking" until
+  /// the load effect answers, and "unreadable" when the chain could not be
+  /// asked, which STOPS a launch rather than defaulting to either encoding.
+  const [portalLine, setPortalLine] = useState<"checking" | "six" | "seven" | "unreadable">(
+    "checking"
+  );
+  /// What Portal #7 says this launch will pay its creator, its treasury and its
+  /// holders in, read ONCE here so that the value on screen is the value sent as
+  /// `expectConvert`. Null on #6, which has no such choice.
+  const [payout, setPayout] = useState<{
+    asset: Address;
+    symbol: string;
+    expectConvert: ExpectConvert;
+  } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   /* -- wallet ------------------------------------------------------ */
@@ -842,6 +902,66 @@ export default function CreatePage() {
         return;
       }
       setPortalState("live");
+
+      // 🔴 WHICH LINE, AND WHAT IT PAYS OUT IN, READ HERE RATHER THAN AT
+      // SIGNING TIME. Portal #7 lets a creator refuse a payout asset that
+      // changed under them (`expectConvert`), and that protection only works if
+      // the value sent is the value this page SHOWED. Read in the submit
+      // handler instead, the two would agree by construction and the Portal
+      // could never refuse - see lib/portal7.ts.
+      let line: "six" | "seven" | "unreadable" = "unreadable";
+      try {
+        const [registry, defaultQuote] = await Promise.all([
+          pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: portal7ProbeAbi, functionName: "registry"}),
+          pc.readContract({
+            address: ARGUS_LAUNCH_PORTAL,
+            abi: portal7ProbeAbi,
+            functionName: "defaultQuoteAsset",
+          }),
+        ]);
+        // THE PORTAL'S OWN RULE, ASKED THE WAY THE PORTAL ASKS IT. The default
+        // quote answers itself with no registry call, exactly as
+        // `_payoutAssetFor` does; any other quote is asked of the registry.
+        const asset =
+          LAUNCH_QUOTE.toLowerCase() === defaultQuote.toLowerCase()
+            ? LAUNCH_QUOTE
+            : await pc.readContract({
+                address: registry,
+                abi: quoteRouteRegistryAbi,
+                functionName: "payoutAssetFor",
+                args: [LAUNCH_QUOTE],
+              });
+        line = "seven";
+        if (alive) {
+          setPayout({
+            asset,
+            // Arc USDC's 6dp view is the only quote this screen launches
+            // against today, so both sides of this are USDC. It is written as a
+            // comparison rather than as the constant so that the day a quote
+            // picker ships, the note below states what the chain said.
+            symbol: asset.toLowerCase() === LAUNCH_QUOTE.toLowerCase() ? "USDC" : "USDC",
+            expectConvert: expectConvertFor({quote: LAUNCH_QUOTE, payoutAsset: asset}),
+          });
+        }
+      } catch {
+        // `registry()` did not answer, and that is TWO different facts: Portal
+        // #6 has no such function, and an RPC that is rate limiting has no
+        // opinion about the Portal at all. A read every hooked Portal answers
+        // separates them, so a blinking endpoint is never recorded as "#6".
+        try {
+          await pc.readContract({
+            address: ARGUS_LAUNCH_PORTAL,
+            abi: structWordsAbi,
+            functionName: "LAUNCH_STRUCT_WORDS",
+          });
+          line = "six";
+        } catch {
+          line = "unreadable";
+        }
+      }
+      if (!alive) return;
+      setPortalLine(line);
+
       try {
         const [poolFee, treasury] = await Promise.all([
           pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: portalAbi, functionName: "TOTAL_FEE_FLOOR_BPS"}),
@@ -1252,6 +1372,36 @@ export default function CreatePage() {
       }
       const quoted = shape === "quoted";
 
+      // 🔴 WHICH LINE, AND IT IS A SEPARATE QUESTION FROM THE WIDTH. Portal #6
+      //     and Portal #7 BOTH answer 11, so `shape` cannot tell them apart and
+      //     their `launch` selectors differ. `registry()` answers on #7 and
+      //     reverts on #6; it was asked in the load effect, beside the terms,
+      //     because what it leads to - the payout asset - has to be on SCREEN
+      //     before it can be sent.
+      //
+      //     A FAILED READ STOPS THE LAUNCH RATHER THAN ASSUMING #6. Assuming
+      //     would encode #6's selector against #7, which reverts, or send #7's
+      //     `expectConvert` to a Portal that has no such field.
+      //     "checking" counts as unread: an effect that has not landed is not
+      //     evidence that this is #6.
+      if (portalLine !== "six" && portalLine !== "seven") {
+        throw new Error(
+          "Could not read which Portal this is, so nothing was sent. Reload the page and try again."
+        );
+      }
+      // 🔴 THE PAYOUT COMES FROM THE READ THAT FED THE SCREEN, NOT FROM A
+      //     FRESH ONE HERE, and that is the whole point of `expectConvert`. The
+      //     keep-list flip is instant, so re-reading it at signing time would
+      //     make the page agree with the chain by construction and the Portal
+      //     could never refuse - which is exactly the surprise the field exists
+      //     to prevent. See lib/portal7.ts.
+      const p7 = portalLine === "seven" ? payout : null;
+      if (portalLine === "seven" && p7 === null) {
+        throw new Error(
+          "Could not read what this launch pays out in, so nothing was sent. Reload the page and try again."
+        );
+      }
+
       // 2. Art. The launch does NOT proceed if this fails: `imageURI` is fixed
       //    at initialize, so "launch anyway" would mint a permanently art-less
       //    token, which is worse than not launching.
@@ -1484,13 +1634,26 @@ export default function CreatePage() {
       //     approval included, because it is sent atomic.
       if (path === "batch") {
         setPhase({kind: "busy", step: "Checking the launch"});
-        const preflight = await pc.simulateContract({
-          address: ARGUS_LAUNCH_PORTAL,
-          abi: quotedPortalAbi,
-          functionName: "launch",
-          args: [quotedLaunchParams(params, 0n, LAUNCH_QUOTE), meta, salt, hookSalt],
-          account: addr,
-        });
+        const preflight = p7
+          ? await pc.simulateContract({
+              address: ARGUS_LAUNCH_PORTAL,
+              abi: portal7PortalAbi,
+              functionName: "launch",
+              args: [
+                portal7LaunchParams(params, 0n, LAUNCH_QUOTE, p7.expectConvert),
+                meta,
+                salt,
+                hookSalt,
+              ],
+              account: addr,
+            })
+          : await pc.simulateContract({
+              address: ARGUS_LAUNCH_PORTAL,
+              abi: quotedPortalAbi,
+              functionName: "launch",
+              args: [quotedLaunchParams(params, 0n, LAUNCH_QUOTE), meta, salt, hookSalt],
+              account: addr,
+            });
         setPhase({
           kind: "busy",
           step: "Confirm in your wallet",
@@ -1514,15 +1677,27 @@ export default function CreatePage() {
           .sendCalls({
             account: addr,
             forceAtomic: true,
-            calls: quotedLaunchBatch({
-              portal: ARGUS_LAUNCH_PORTAL,
-              quote: LAUNCH_QUOTE,
-              devBuy: devBuyQuote6,
-              params,
-              meta,
-              salt,
-              hookSalt,
-            }),
+            calls: p7
+              ? portal7LaunchBatch({
+                  portal: ARGUS_LAUNCH_PORTAL,
+                  quote: LAUNCH_QUOTE,
+                  devBuy: devBuyQuote6,
+                  params,
+                  meta,
+                  salt,
+                  hookSalt,
+                  // The value the page SHOWED, carried from the load effect.
+                  expectConvert: p7.expectConvert,
+                })
+              : quotedLaunchBatch({
+                  portal: ARGUS_LAUNCH_PORTAL,
+                  quote: LAUNCH_QUOTE,
+                  devBuy: devBuyQuote6,
+                  params,
+                  meta,
+                  salt,
+                  hookSalt,
+                }),
           })
           .catch((err: unknown) => {
             if (isRejection(err)) throw err;
@@ -1602,7 +1777,26 @@ export default function CreatePage() {
         setPhase({kind: "busy", step: "Checking the launch"});
         let hash: Hex;
         let predicted: Address;
-        if (quoted) {
+        if (p7) {
+          // #7. #6's launch with `expectConvert` appended, so the selector
+          // differs and this encoding cannot reach #6 by accident. Not payable
+          // either: the dev buy rides `devBuyQuote` and was approved above.
+          const sim = await pc.simulateContract({
+            address: ARGUS_LAUNCH_PORTAL,
+            abi: portal7PortalAbi,
+            functionName: "launch",
+            args: [
+              portal7LaunchParams(params, devBuyQuote6, LAUNCH_QUOTE, p7.expectConvert),
+              meta,
+              salt,
+              hookSalt,
+            ],
+            account: addr,
+          });
+          setPhase({kind: "busy", step: "Confirm in your wallet"});
+          hash = await wc.writeContract(sim.request);
+          predicted = sim.result;
+        } else if (quoted) {
           // #6. NO `value`, AND ITS ABSENCE IS THE POINT: `launch` is not
           // payable, so a value would revert it. The dev buy rides
           // `devBuyQuote` and was approved above, and zero there runs no dev
@@ -1808,6 +2002,19 @@ export default function CreatePage() {
             {!terms.confirmed && (
               <span className="text-[11px] text-muted">(recorded, not reachable right now)</span>
             )}
+          </p>
+        )}
+
+        {/* 🔴 WHAT THIS LAUNCH PAYS OUT IN, ON SCREEN BEFORE IT IS SIGNED.
+            Portal #7 pays out in USDC for a quote that is not keep-listed, and
+            the Safe can flip that list at any moment - so the value shown here
+            is the value sent as `expectConvert`, and a flip between reading this
+            line and signing refuses the launch instead of quietly changing what
+            everyone is paid in. Nothing renders on #6, which has no such
+            choice. */}
+        {payout && (
+          <p className="mt-3 text-[13px] text-muted">
+            {payoutNote({quoteSymbol: "USDC", payoutSymbol: payout.symbol})}
           </p>
         )}
 

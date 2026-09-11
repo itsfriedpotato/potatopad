@@ -91,6 +91,11 @@ function chainReader(chain: Record<string, ChainPortal>) {
       return contracts.map((c) => {
         const p = chain[c.address.toLowerCase()];
         if (c.functionName === "LAUNCH_STRUCT_WORDS") return {status: "success", result: p.declares};
+        // Portal #6 has no `registry()`; Portal #7 does, and that is the only
+        // thing separating them. These fixtures are #6, so it reverts.
+        if (c.functionName === "registry") {
+          return {status: "failure", error: new Error("execution reverted")};
+        }
         const data = encodeAbiParameters(p.returns, p.record as never);
         try {
           return {
@@ -121,7 +126,12 @@ describe("the token page's read, for a launch quoted in something other than USD
     // THE CONTENT OF THIS TEST. One multicall, the Portal lookup: no token
     // read, no pool read, no log walk for a launch the page will not show.
     assert.equal(calls.length, 1);
-    assert.ok(calls[0].every((f) => f === "launches" || f === "LAUNCH_STRUCT_WORDS"), calls[0].join(","));
+    assert.ok(
+      calls[0].every(
+        (f) => f === "launches" || f === "LAUNCH_STRUCT_WORDS" || f === "registry"
+      ),
+      calls[0].join(",")
+    );
   });
 
   it("is unlisted by default, because the switch is off in a production build", async () => {
