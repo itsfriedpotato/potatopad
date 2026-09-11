@@ -645,6 +645,14 @@ function decodeBounds(out, S, B, maxTaxBps) {
   if (B.lockerMustExist && S.lockerWord !== null && out.locker === null) {
     return `the locker at ${at(S.lockerWord)} is address(0), and a launch that exists always has one`;
   }
+  // A Portal that records its quote cannot have launched without one: #6 admits
+  // only an approved quote, and `address(0)` has no code to approve.
+  if (S.quoteAssetWord !== null && out.quoteAsset === null) {
+    return (
+      `the quote asset at ${at(S.quoteAssetWord)} is address(0), and a launch on a Portal that records ` +
+      `its quote cannot exist without an approved one`
+    );
+  }
   return null;
 }
 
@@ -730,6 +738,11 @@ export async function readLaunch(rpc, pad, kind, token, padWidth = null, maxTaxB
   // 1.157e77 and would read as "the milestone is unreachable" rather than as a
   // price below the current one.
   if (S.tickBondWord !== null) out.tickBond = asInt24(word(r.ret, S.tickBondWord));
+  // Portal #6 only: the approved quote THIS launch trades against. The address
+  // only - its decimals are a read against another contract, made by
+  // {readQuoteAsset}, so this stays a decode of one return. Absent on every
+  // other shape, whose quote is `lines.mjs` {FIXED_QUOTE} by construction.
+  if (S.quoteAssetWord !== null) out.quoteAsset = at(S.quoteAssetWord);
 
   // GUARD THREE. A decode that fits the width and means nothing is refused with
   // the field, the word and the reason - not returned with `ok: true` and a
@@ -818,6 +831,9 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500} = {}) {
       const hb = await readHookBond(rpc, kind, L);
       Object.assign(L, hb.fields);
       if (hb.problems.length) L.readProblems = [...(L.readProblems ?? []), ...hb.problems];
+      const qa = await readQuoteAsset(rpc, kind, L);
+      Object.assign(L, qa.fields);
+      if (qa.problems.length) L.readProblems = [...(L.readProblems ?? []), ...qa.problems];
     }
     launches.push(L);
   }
@@ -964,6 +980,65 @@ export async function readHookBond(rpc, kind, launch) {
     fields: {hookBonded: bound ? rb.value === 1n : null, hookBondBound: bound, hookBondUnreadable: null},
     problems: [],
   };
+}
+
+/**
+ * WHAT A PORTAL #6 LAUNCH'S QUOTE AMOUNTS ARE DENOMINATED IN, READ OFF THE QUOTE.
+ *
+ * 🔴 SIX WAS A FACT ABOUT `0x3600`, NOT ABOUT QUOTES. Every quote amount this
+ * keeper scales - the `collect()` leg, the splitter's quote leg, the parked
+ * creator share, a tracker's payout - was multiplied by 1e12 on the belief that
+ * the quote is USDC, which every Portal before #6 guaranteed in its
+ * constructor. Portal #6 lets a launch name any approved quote, and an
+ * 18-decimal one read at six is a 1e12 overstatement that decodes cleanly and
+ * prints as a number.
+ *
+ * GATED ON THE SHAPE, like {readHookBond}: only a revision that records its
+ * quote has one to ask, and every other shape's quote is `lines.mjs`
+ * {FIXED_QUOTE} without a call. So Portals #1 to #5 are read exactly as before.
+ *
+ * `decimals()` IS THE LOAD-BEARING READ. A failure is carried as
+ * `quoteDecimalsUnreadable`, and every consumer refuses on it through
+ * `quoteOf`. Above 18 is refused too: `toNative18` cannot scale it, and Portal
+ * #6 refuses such a quote at approval and at every launch. `symbol()` is a
+ * LABEL, recorded the way the token's own is.
+ */
+export async function readQuoteAsset(rpc, kind, launch) {
+  const S = shape(kind, launch.launchWords);
+  if (!S || S.quoteAssetWord === null) return {fields: {}, problems: []};
+  if (!launch.quoteAsset) return {fields: {}, problems: []}; // already a refusal in `decodeBounds`
+  const q = launch.quoteAsset;
+  const [dec, sym] = await Promise.all([rpc.call(q, SEL.decimals), rpc.call(q, SEL.symbol)]);
+  const fields = {quoteSource: `the launch's own quoteAsset (word ${S.quoteAssetWord})`};
+  const problems = [];
+
+  const d = readWord(dec, `quote ${q} decimals()`);
+  const unreadable = !d.ok
+    ? d.why
+    : d.value > 18n
+      ? `quote ${q} decimals() answered ${d.value}, above the 18 this keeper can scale`
+      : null;
+  fields.quoteDecimals = unreadable ? null : Number(d.value);
+  fields.quoteDecimalsUnreadable = unreadable;
+  if (unreadable) {
+    problems.push(
+      `${launch.token}: ${unreadable}, so no quote amount on this launch can be scaled and its collect ` +
+        `and splitter cranks are refused`
+    );
+  }
+
+  if (!sym.ok) {
+    fields.quoteSymbol = null;
+    fields.quoteSymbolUnreadable = `quote ${q} symbol() reverted: ${sym.err}`;
+  } else {
+    const s = decodeString(sym.ret);
+    fields.quoteSymbol = s;
+    fields.quoteSymbolUnreadable = s === null ? `quote ${q} symbol() returned bytes that do not decode as a string` : null;
+  }
+  if (fields.quoteSymbolUnreadable) {
+    problems.push(`${launch.token}: ${fields.quoteSymbolUnreadable}; the quote is labelled by its address`);
+  }
+  return {fields, problems};
 }
 
 /**

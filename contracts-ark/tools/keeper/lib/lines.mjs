@@ -211,6 +211,15 @@ const SHAPE_FIELDS = [
   "buyTaxWord",
   "sellTaxWord",
   "tickBondWord",
+  // 🔴 THE LAUNCH'S OWN QUOTE ASSET, AND WHY `null` HERE MEANS USDC RATHER THAN
+  // "UNKNOWN". Every Portal before #6 pins `quoteAsset` to `0x3600` in its
+  // constructor, so a shape without this word trades against {FIXED_QUOTE} by
+  // construction. Portal #6 lets each launch name an approved quote and records
+  // it as word 11 (index 10), so on that shape the quote - and with it the
+  // decimals every quote amount is scaled by - is a per-launch read. A shape
+  // that dropped the word would value an 18-decimal quote at six, which is a
+  // 1e12 error that decodes cleanly.
+  "quoteAssetWord",
   // 🔴 A PROPERTY OF THE REVISION, WHICH IS WHY IT IS HERE AND NOT ON THE LINE.
   // The bond latch arrived WITH the tenth word: the ten-word Portal deploys
   // hooks that answer `bonded()`/`bondBound()`, and the nine-word Portal's hook
@@ -241,6 +250,7 @@ const SHAPES = {
       buyTaxWord: null,
       sellTaxWord: null,
       tickBondWord: null,
+      quoteAssetWord: null,
       // No hook on this line at all, so there is nothing to ask.
       hasHookBond: false,
       witnessed: true,
@@ -265,6 +275,7 @@ const SHAPES = {
       buyTaxWord: null,
       sellTaxWord: null,
       tickBondWord: null,
+      quoteAssetWord: null,
       // The HOOKLESS v4 line - there is no hook by definition.
       hasHookBond: false,
       // 🔴 n = 0. `ArgusV4Portal` has NEVER BEEN DEPLOYED - the census walked the
@@ -293,6 +304,7 @@ const SHAPES = {
       buyTaxWord: 6,
       sellTaxWord: 6,
       tickBondWord: null,
+      quoteAssetWord: null,
       // Predates the milestone by two revisions. n = 0 on chain, so unlike the
       // nine-word row below this one has never been asked - it is inferred from
       // the revision order and is marked `witnessed: false` like the rest of it.
@@ -314,6 +326,7 @@ const SHAPES = {
       buyTaxWord: 6,
       sellTaxWord: 7,
       tickBondWord: null,
+      quoteAssetWord: null,
       // MEASURED on the hook behind JOAN, `0x586824bF…`: `bonded()` and
       // `bondBound()` both REVERT while `buyTaxBps()` answers 100, so the revert
       // is the contract's shape and not a dead endpoint.
@@ -338,6 +351,7 @@ const SHAPES = {
       // shape and the nine-word one, and a shape that ignored its own last word
       // would be indistinguishable from the shape below it.
       tickBondWord: 9,
+      quoteAssetWord: null,
       // 🔴 THE PORTAL RECORDS THE MILESTONE'S PRICE AND THE HOOK RECORDS WHETHER
       // IT WAS REACHED, because the hook is the only contract here that runs on
       // a trade. So `tickBond` at word 9 is NOT an answer to "has it bonded" and
@@ -346,6 +360,39 @@ const SHAPES = {
       hasHookBond: true,
       witnessed: true,
       source: "HEAD ArgusV4HookedPortal ABI; decoded against 0xa36c443a token 0xA4824D19",
+    },
+    // ... uint256 positionId; int24 tickBond; address quoteAsset;   -- Portal #6
+    11: {
+      lockerWord: 3,
+      positionIdWord: 8,
+      tokenIsToken0Word: 2,
+      bondedWord: null,
+      poolWord: null,
+      processorWord: null,
+      trackerWord: null,
+      hookWord: 4,
+      splitterWord: 5,
+      buyTaxWord: 6,
+      sellTaxWord: 7,
+      tickBondWord: 9,
+      // 🔴 THE ONE NEW WORD, APPENDED, SO WORDS 0..9 ARE THE TEN-WORD SHAPE'S.
+      // `ArgusV4Portal6` records the approved quote THIS launch trades against
+      // after `tickBond`, per the struct's own append-only rule. Every quote
+      // amount on the launch - the harvest leg, the splitter's quote leg, the
+      // parked creator share, a tracker's payout - is in that asset's own
+      // decimals, which `readQuoteAsset` reads off it rather than assuming six.
+      quoteAssetWord: 10,
+      // Same hook blob as the ten-word Portal: #6 deploys
+      // `type(ArgusV4TaxHook).creationCode` bound to the launch's quote, so the
+      // hook answers `bonded()`/`bondBound()` exactly as it does there.
+      hasHookBond: true,
+      // 🔴 n = 0, AND NOT IN THIS TREE. `ArgusV4Portal6.sol` lives on
+      // `feat/portal6-quote-allowlist` and has not been deployed, so this layout
+      // has never been decoded against a launch and cannot be pinned against an
+      // artifact this tree compiles. Its eleven output names are recorded from
+      // that branch's compiled ABI and asserted by name in `keeper.test.mjs`.
+      witnessed: false,
+      source: "feat/portal6-quote-allowlist 763b8fd ArgusV4Portal6 ABI (11 outputs, quoteAsset last); never deployed",
     },
   },
 };
@@ -443,9 +490,9 @@ const ROWS = [
   {
     kind: "v4hooked",
     what: "ArgusV4HookedPortal - Uniswap v4 behind ArgusV4TaxHook, ArgusV4HookedLocker + ArgusV4HookedSplitter",
-    // THREE deployed widths, 8/9/10. See {SHAPES} for the measurement that
-    // established them and for which of the three has ever been decoded against
-    // a live launch.
+    // FOUR widths: 8/9/10 deployed, and 11 for Portal #6, which is not. See
+    // {SHAPES} for the measurement that established the first three and for
+    // which of the four has ever been decoded against a live launch.
     shapes: SHAPES.v4hooked,
     // `ArgusV4HookedPortal` declares it. The two older revisions revert, and
     // `padShape` reads that as "no declaration" rather than as a failure.
@@ -655,4 +702,88 @@ export function knownWidths(kind) {
  */
 export function shape(kind, words) {
   return line(kind).shapes[String(words)] ?? null;
+}
+
+/**
+ * The quote every shape WITHOUT a `quoteAssetWord` trades against.
+ *
+ * Not a default and not a guess: Portals #1 to #5 pin `quoteAsset` to
+ * `ArgusUnits.USDC` in their constructors, so a launch decoded at any shape but
+ * the eleven-word one is a `0x3600` launch by construction. And `0x3600` is the
+ * ERC-20 view of Arc's GAS TOKEN - native 18dp and its 6dp balance are one
+ * balance (`economics.mjs` `USDC_SCALE`) - which is the only reason a quote
+ * value and a gas cost can be compared at all.
+ */
+export const FIXED_QUOTE = Object.freeze({
+  asset: "0x3600000000000000000000000000000000000000",
+  decimals: 6,
+  symbol: "USDC",
+});
+
+/**
+ * What `row`'s quote amounts are denominated in, or a REFUSAL.
+ *
+ * `row` is a launch from `readLaunch` or a plan row copied from one:
+ *
+ *   names no quote at all    -> {FIXED_QUOTE}: a launch from a Portal that pins
+ *                               its quote (every shape but eleven words), or a
+ *                               fixture standing in for one. REFUSED instead if
+ *                               the row says it was decoded at a shape that
+ *                               carries a quote word, because there an absent
+ *                               quote is a read that never happened.
+ *   names one, decimals read -> that asset, its decimals, its symbol.
+ *   names one, decimals not  -> `{ok: false}`. Every amount in it has an UNKNOWN
+ *                               scale, and six is a 1e12 error in whichever
+ *                               direction it slips.
+ *
+ * `isGasToken` is whether a value in this quote can be set against a gas cost
+ * without a price. On Arc that is `0x3600` and nothing else.
+ */
+export function quoteOf(row) {
+  const named = row.quoteAsset !== undefined || row.quoteDecimals !== undefined;
+  if (!named) {
+    const S = row.kind !== undefined && row.launchWords !== undefined ? shape(row.kind, row.launchWords) : null;
+    if (S && S.quoteAssetWord !== null) {
+      return {
+        ok: false,
+        why:
+          `this launch was decoded at the ${row.launchWords}-word ${row.kind} shape, which records its own ` +
+          `quote asset at word ${S.quoteAssetWord}, and the row names none. Refusing rather than assuming ` +
+          `${FIXED_QUOTE.symbol}: that shape is the one that is NOT pinned to it.`,
+      };
+    }
+    return {ok: true, fixed: true, ...FIXED_QUOTE, isGasToken: true};
+  }
+  if (!row.quoteAsset) {
+    return {ok: false, why: "the launch's quote asset is address(0), so what its quote amounts are denominated in is UNKNOWN"};
+  }
+  const d = row.quoteDecimals;
+  if (!Number.isInteger(d) || d < 0 || d > 18) {
+    return {
+      ok: false,
+      why:
+        `the quote asset ${row.quoteAsset} has no usable decimals on this row ` +
+        `(${row.quoteDecimalsUnreadable ?? `decimals ${d}`}), so every amount in it has an UNKNOWN scale. ` +
+        `Guessing is a 1e12 error in whichever direction it slips.`,
+    };
+  }
+  return {
+    ok: true,
+    fixed: false,
+    asset: row.quoteAsset,
+    decimals: d,
+    symbol: row.quoteSymbol ?? row.quoteAsset,
+    isGasToken: row.quoteAsset.toLowerCase() === FIXED_QUOTE.asset,
+  };
+}
+
+/**
+ * The quote fields a plan row carries forward, so the sender and the report can
+ * scale and label it without the launch. EMPTY for the fixed quote: Portals #1
+ * to #5 produce exactly the rows they always did, and a row with no quote fields
+ * is the fixed quote to {quoteOf}.
+ */
+export function quoteFields(q) {
+  if (q.fixed) return {};
+  return {quoteAsset: q.asset, quoteDecimals: q.decimals, quoteSymbol: q.symbol, quoteIsGasToken: q.isGasToken};
 }

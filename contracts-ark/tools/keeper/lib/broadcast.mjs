@@ -52,6 +52,7 @@ import {TOPIC, describeRevert, word} from "./abi.mjs";
 import {NOTHING_DEPOSITED, SIM_FROM} from "./plan.mjs";
 import {castSend} from "./send.mjs";
 import {toNative18} from "./holders.mjs";
+import {quoteOf} from "./lines.mjs";
 
 /**
  * Does the state still support the plan?
@@ -104,12 +105,25 @@ export function recheckVerdict(action, recheck) {
     }
     const a0 = word(recheck.ret, 0);
     const a1 = word(recheck.ret, 1);
-    const quote6 = action.quoteIsToken0 ? a0 : a1;
+    const quoteRaw = action.quoteIsToken0 ? a0 : a1;
     const token18 = action.quoteIsToken0 ? a1 : a0;
-    if (quote6 === 0n && token18 === 0n) {
+    if (quoteRaw === 0n && token18 === 0n) {
       return {send: false, why: "another keeper harvested this position between the plan and the send; it would now move nothing"};
     }
-    const quoteNative18 = toNative18(quote6, 6);
+    // The quote leg in the LAUNCH's own decimals, carried on the plan row
+    // because this function is pure and cannot see the launch.
+    const q = quoteOf(action);
+    if (!q.ok) return {send: false, why: q.why, problem: `collect re-simulation could not be scaled: ${q.why}; not sent`};
+    // `planCollect` never plans one of these. This is the sender refusing to be
+    // the place where "worth its gas" gets decided across two assets.
+    if (!q.isGasToken) {
+      return {
+        send: false,
+        why: `this collect is denominated in ${q.symbol}, not the gas token, and there is no price to weigh it against gas`,
+        problem: `a collect in ${q.symbol} reached the sender, which planCollect never plans; not sent`,
+      };
+    }
+    const quoteNative18 = toNative18(quoteRaw, q.decimals);
     const cost = action.cost ?? 0n;
     if (cost > 0n && quoteNative18 < BigInt(cost)) {
       return {
@@ -136,10 +150,12 @@ export function recheckVerdict(action, recheck) {
         problem: "splitter distribute re-simulation returned a short answer; not sent",
       };
     }
-    const quote6 = word(recheck.ret, 0);
+    const quoteRaw = word(recheck.ret, 0);
     const token18 = word(recheck.ret, 1);
-    if (quote6 !== 0n || token18 !== 0n) {
-      return {send: true, why: `${toNative18(quote6, 6)} wei of quote and ${token18} token units still unaccounted`};
+    if (quoteRaw !== 0n || token18 !== 0n) {
+      const q = quoteOf(action);
+      if (!q.ok) return {send: false, why: q.why, problem: `splitter distribute re-simulation could not be scaled: ${q.why}; not sent`};
+      return {send: true, why: `${toNative18(quoteRaw, q.decimals)} wei of quote and ${token18} token units still unaccounted`};
     }
     // (0,0). WHICH OF THE TWO IS IT? A plan made on REVENUE that now shows none
     // lost the race, plainly. A plan made on PARKED PRINCIPAL is genuinely

@@ -32,9 +32,35 @@
 import {SEL, addrWord, describeRevert, encAddr, encAddrArray, sig4, word} from "./abi.mjs";
 import {ARC_BLOCK_TIME_S, GAS, batchPlan, collectDecision, maxIdleBand, perHolderGasV4, perHolderSizingGasV4, selectPayable, usdc} from "./economics.mjs";
 import {toNative18} from "./holders.mjs";
-import {line} from "./lines.mjs";
+import {FIXED_QUOTE, line, quoteFields, quoteOf} from "./lines.mjs";
 
-const USDC = "0x3600000000000000000000000000000000000000";
+/** The v3 line's quote, for its pool-ordering question only. See {quoteSide}. */
+const USDC = FIXED_QUOTE.asset;
+
+/**
+ * An 18dp-normalised quote amount in the quote's OWN units, labelled. For the
+ * fixed quote this prints exactly the `${usdc(x)} USDC` every message here
+ * printed before Portal #6.
+ */
+function inQuote(native18, q) {
+  return `${usdc(native18, q.decimals)} ${q.symbol}`;
+}
+
+/**
+ * 🔴 A VALUE DECISION TAKEN ON A QUOTE THAT IS NOT THE GAS TOKEN, SAID ON THE ROW.
+ * {planSplitterDistribute} and {planDistribute} still weigh their quote amounts
+ * against gas as one currency - SPEC_PORTAL6 §2.6 leaves them deciding, so a #6
+ * launch's payouts keep running - and under any quote but `0x3600` that treats
+ * one unit of the quote as one USDC. Nothing here prices it; this makes the
+ * basis visible instead of silent. Empty for the gas token.
+ */
+function parityNote(q) {
+  if (!q.ok || q.isGasToken) return "";
+  return (
+    ` (NOT A PRICE: this weighed ${q.symbol} against gas as though one ${q.symbol} were one USDC, ` +
+    `because this keeper has no price for ${q.symbol})`
+  );
+}
 /** A neutral `from` for simulations. Holds nothing, signs nothing, exists nowhere. */
 export const SIM_FROM = "0x1111111111111111111111111111111111111111";
 
@@ -301,11 +327,27 @@ export async function inspectCreatorRoute(rpc, launch) {
   // balance a trillion times too small or too large in the sentence an operator
   // acts on. The raw figure and its scale are both kept; the normalised one is
   // what the messages use.
+  //
+  // 🔴 AND THE SPLITTER'S "6dp" IS THE LAUNCH'S QUOTE, which is six only when
+  // that quote is `0x3600`. `claimableQuote6` keeps its name on Portal #6 (a
+  // known misnomer, SPEC_PORTAL6 §2.3) and holds the quote's OWN units, so the
+  // scale is the launch's and a launch whose scale is unknown is refused here.
+  const q = L.parkedIsQuote6 ? quoteOf(launch) : {ok: true, fixed: true, ...FIXED_QUOTE};
+  if (!q.ok) {
+    return {
+      ...row,
+      ok: false,
+      strands: null,
+      why: `the creator on this ${L.creatorSource} is a reward tracker (${creator}), and what is parked for it cannot be scaled: ${q.why}`,
+    };
+  }
+  Object.assign(row, quoteFields(q));
   const p = await rpc.call(subject, L.parkedSel + encAddr(creator));
   const parkedOk = p.ok && p.ret.length >= 66;
   row.parkedRaw = parkedOk ? word(p.ret, 0) : null;
-  row.parkedDecimals = L.parkedIsQuote6 ? 6 : 18;
+  row.parkedDecimals = L.parkedIsQuote6 ? q.decimals : 18;
   row.parkedNative18 = parkedOk ? toNative18(row.parkedRaw, row.parkedDecimals) : null;
+  const parked = inQuote(row.parkedNative18 ?? 0n, q);
   row.parkedUnreadable = parkedOk
     ? null
     : `${L.creatorSource}.${L.parkedIsQuote6 ? "claimableQuote6" : "claimableNative18"}(creator) ` +
@@ -355,7 +397,7 @@ export async function inspectCreatorRoute(rpc, launch) {
           `claim(address), which is permissionless and pays the NAMED account, and a simulated claim ` +
           `from the zero address SUCCEEDS. The share is deliverable. The keeper will crank collect() ` +
           `and then call claim(${creator}) to deliver it. Parked now: ` +
-          `${usdc(row.parkedNative18 ?? 0n)} USDC.`,
+          `${parked}.`,
       };
     }
 
@@ -368,7 +410,7 @@ export async function inspectCreatorRoute(rpc, launch) {
         `🔴 THE CREATOR ON THIS ${L.creatorSource.toUpperCase()} IS AN IN_KIND REWARD TRACKER ` +
         `(${creator}, mode=2, ${where}). Its receive() REVERTS on native, the push never reverts, so ` +
         `every creator share of every harvest parks in ${parkedField} and CANNOT BE DELIVERED: ` +
-        `${claimRoute.why}. Already parked: ${usdc(row.parkedNative18 ?? 0n)} USDC. ` +
+        `${claimRoute.why}. Already parked: ${parked}. ` +
         `The keeper will NOT crank collect() on this locker. Cranking is permissionless, so anybody can ` +
         `still do it by hand; each crank delivers the treasury share and destroys the creator share.`,
     };
@@ -382,7 +424,7 @@ export async function inspectCreatorRoute(rpc, launch) {
       why:
         `the creator on this ${L.creatorSource} is a QUOTE reward tracker (${creator}); the creator ` +
         `share of each harvest funds holder rewards, and becomes payable once syncDeposit() accounts it. ` +
-        `Already parked at ${where}: ${usdc(row.parkedNative18 ?? 0n)} USDC (should be 0).`,
+        `Already parked at ${where}: ${parked} (should be 0).`,
     };
   }
   // KEPT DELIBERATELY, AND IT IS UNREACHABLE ON A LIVE TRACKER.
@@ -413,14 +455,17 @@ export async function inspectCreatorRoute(rpc, launch) {
  * logs are the minimum; one log spans nothing and returns null rather than
  * dividing by zero, and null propagates as "not measured" rather than as a rate
  * of zero.
+ *
+ * `quoteDecimals` is the launch's quote's. Its default is {FIXED_QUOTE}'s six,
+ * which is the quote of every Portal before #6 by construction.
  */
-export function accrualPerHour(logs, quoteIsToken0, blockTimeS = ARC_BLOCK_TIME_S) {
+export function accrualPerHour(logs, quoteIsToken0, blockTimeS = ARC_BLOCK_TIME_S, quoteDecimals = FIXED_QUOTE.decimals) {
   if (!Array.isArray(logs) || logs.length < 2) return null;
   let total = 0n;
   for (let i = 1; i < logs.length; i++) {
     const d = logs[i].data;
     if (!d || d.length < 2 + 128) return null;
-    total += toNative18(quoteIsToken0 ? word(d, 0) : word(d, 1), 6);
+    total += toNative18(quoteIsToken0 ? word(d, 0) : word(d, 1), quoteDecimals);
   }
   const spanBlocks = Number(BigInt(logs[logs.length - 1].blockNumber) - BigInt(logs[0].blockNumber));
   const hours = (spanBlocks * blockTimeS) / 3600;
@@ -443,6 +488,14 @@ export async function planCollect(rpc, launch, ctx) {
   const row = {kind, symbol, token: launch.token, locker, action: "collect"};
   if (!locker) return {...row, ok: false, why: "this launch has no fee locker"};
 
+  // THE QUOTE'S OWN SCALE, settled before anything is read in it. `0x3600` at
+  // six on Portals #1 to #5, adding nothing to the row; on #6 the quote the
+  // launch named, and one whose decimals are unknown is refused rather than
+  // read at six.
+  const q = quoteOf(launch);
+  if (!q.ok) return {...row, ok: false, why: q.why};
+  Object.assign(row, quoteFields(q));
+
   const side = await quoteSide(rpc, kind, locker);
   if (!side.ok) return {...row, ok: false, why: side.why};
   row.quoteIsToken0 = side.quoteIsToken0;
@@ -455,9 +508,9 @@ export async function planCollect(rpc, launch, ctx) {
   }
   const a0 = word(sim.ret, 0);
   const a1 = word(sim.ret, 1);
-  const quoteRaw6 = side.quoteIsToken0 ? a0 : a1;
+  const quoteRaw = side.quoteIsToken0 ? a0 : a1;
   const tokenRaw18 = side.quoteIsToken0 ? a1 : a0;
-  row.quoteNative18 = toNative18(quoteRaw6, 6);
+  row.quoteNative18 = toNative18(quoteRaw, q.decimals);
   row.tokenRaw18 = tokenRaw18;
 
   const est = await rpc.estimateGas(locker, SEL.collect, SIM_FROM);
@@ -491,7 +544,36 @@ export async function planCollect(rpc, launch, ctx) {
   // The FIRST log's amount is deliberately excluded: it was accrued before the
   // window opened, so counting it would attribute an unknown span's fees to a
   // known one and overstate the rate.
-  row.accrualPerHourNative18 = accrualPerHour(launch.collectLogs ?? [], side.quoteIsToken0);
+  row.accrualPerHourNative18 = accrualPerHour(launch.collectLogs ?? [], side.quoteIsToken0, ARC_BLOCK_TIME_S, q.decimals);
+
+  // 🔴 NOT THE GAS TOKEN: NO DECISION ON VALUE, AND IT SAYS SO. `collectDecision`
+  // sets the harvest against its gas cost AS ONE CURRENCY, which is true of
+  // `0x3600` and of nothing else: Arc's gas token IS that USDC. Under any other
+  // quote the comparison is across two assets and this keeper has no price
+  // between them, so every number it could decide on would be made up.
+  // SPEC_PORTAL6 §2.6 rules the same way: refuse to auto-collect, and say so.
+  //
+  // `ok: true`, like the IN_KIND payout in {planDistribute}, because nothing here
+  // failed to read: the harvest and its gas are both measured and both printed
+  // in their own units. What is withheld is the DECISION, and it goes to an
+  // operator; `collect()` is permissionless, so a crank by hand needs nothing
+  // from this tool. The `--max-idle` band is not computed either: it relates gas
+  // to accrual, which is the same comparison across two assets.
+  if (!q.isGasToken) {
+    const cost = est.gas * BigInt(ctx.gasPriceWei);
+    return {
+      ...row,
+      ok: true,
+      act: false,
+      cost,
+      why:
+        `this launch trades against ${q.symbol} (${q.asset}), not Arc's gas token, so "is this harvest ` +
+        `worth its gas" would compare two assets and this keeper has no price between them. It will NOT ` +
+        `auto-collect: the harvest is ${inQuote(row.quoteNative18, q)} + ${tokenRaw18} token units and ` +
+        `the gas is ${usdc(cost)} USDC. collect() is permissionless; crank it by hand on a schedule you ` +
+        `choose. The splitter stage and the holder payouts are planned on their own rows.`,
+    };
+  }
 
   const d = collectDecision({
     quoteValueNative18: row.quoteNative18,
@@ -716,6 +798,8 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
   row.costPerHolder = costPerHolder;
   row.batch = plan;
   row.perHolderGas = perHolder;
+  // Empty unless the launch's quote is not the gas token. See {parityNote}.
+  const note = parityNote(quoteOf(launch));
 
   if (pay.length === 0) {
     return finish({
@@ -725,7 +809,7 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
       why:
         withNative.length === 0
           ? "no holder is owed anything"
-          : `${withNative.length} holders are owed something, none above ${ctx.minPayoutMultiple}x the ${usdc(costPerHolder)} USDC it costs to pay one`,
+          : `${withNative.length} holders are owed something, none above ${ctx.minPayoutMultiple}x the ${usdc(costPerHolder)} USDC it costs to pay one` + note,
     });
   }
 
@@ -747,7 +831,7 @@ export async function planDistribute(rpc, launch, ctx, holderReader) {
     ...row,
     ok: true,
     act: true,
-    why: `${pay.length} holders clear the bar, in ${batches.length} batch(es) of at most ${plan.size} (${plan.binding} binds)`,
+    why: `${pay.length} holders clear the bar, in ${batches.length} batch(es) of at most ${plan.size} (${plan.binding} binds)` + note,
     batches,
     calldata: batches.map((b) => sel + encAddrArray(b)),
   });
@@ -899,6 +983,10 @@ export async function planSplitterDistribute(rpc, launch, ctx) {
         `UNKNOWN and no crank can be planned for it.`,
     };
   }
+  // The splitter's quote leg is in the LAUNCH's quote. See {planCollect}.
+  const q = quoteOf(launch);
+  if (!q.ok) return {...row, ok: false, why: q.why};
+  Object.assign(row, quoteFields(q));
 
   const [rb, pq, pt] = await Promise.all([
     rpc.call(splitter, SEL.rangeBound),
@@ -950,9 +1038,11 @@ export async function planSplitterDistribute(rpc, launch, ctx) {
   // `quoteIsToken0` question here - unlike `collect()`, whose `(amount0,
   // amount1)` is the POOL's ordering and is wrong by 1e12 if the side is
   // guessed. Two functions on the same launch, two different conventions.
+  // `quoteUsdc6` keeps the ABI's name; on Portal #6 it is in the launch's own
+  // quote decimals, which is what the scale below uses.
   row.quoteUsdc6 = word(sim.ret, 0);
   row.tokenAmount18 = word(sim.ret, 1);
-  row.quoteNative18 = toNative18(row.quoteUsdc6, 6);
+  row.quoteNative18 = toNative18(row.quoteUsdc6, q.decimals);
 
   const est = await rpc.estimateGas(splitter, SEL.splitterDistribute, SIM_FROM);
   if (!est.ok) return {...row, ok: false, why: `distribute() estimateGas failed: ${est.err}`};
@@ -981,7 +1071,7 @@ export async function planSplitterDistribute(rpc, launch, ctx) {
       // pretend the two are one case.
       principalOnly: true,
       why:
-        `no NEW revenue, but ${usdc(toNative18(row.pendingPrincipalQuote6, 6))} USDC and ` +
+        `no NEW revenue, but ${inQuote(toNative18(row.pendingPrincipalQuote6, q.decimals), q)} and ` +
         `${row.pendingPrincipalToken18} token units of PRINCIPAL are parked from a liquidity add that ` +
         `failed earlier, and re-running distribute() is the only thing that ever moves them. It returns ` +
         `(0,0) while doing so, which is why this row is not "nothing to do".`,
@@ -1010,6 +1100,6 @@ export async function planSplitterDistribute(rpc, launch, ctx) {
     row.quoteUsdc6 === 0n
       ? `no QUOTE unaccounted, but ${row.tokenAmount18} token units are, and this tool has no price for ` +
         `them. Not decided on value; distribute() would allocate them across burn, dividend and liquidity.`
-      : d.reason;
+      : d.reason + parityNote(q);
   return {...row, ok: true, act: d.act, why, value: d.value, cost: d.cost, calldata: SEL.splitterDistribute};
 }

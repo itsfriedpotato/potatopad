@@ -26,8 +26,8 @@ import {fileURLToPath} from "node:url";
 
 import {SEL, TOPIC as TOPIC_, contractAddress, decodeString, encAddrArray, keccak256, selfTest, sig4} from "./lib/abi.mjs";
 import {Rpc, RpcError, isExecutionAnswer} from "./lib/rpc.mjs";
-import {LAUNCH_WIDTHS, discover, padKind, padLaunchWidth, padShape, readHookBond, readLaunch, readPadLaunches, readSplitterTracker, readTokenParts} from "./lib/discover.mjs";
-import {KINDS, LINES, knownWidths, line, shape} from "./lib/lines.mjs";
+import {LAUNCH_WIDTHS, discover, padKind, padLaunchWidth, padShape, readHookBond, readLaunch, readPadLaunches, readQuoteAsset, readSplitterTracker, readTokenParts} from "./lib/discover.mjs";
+import {FIXED_QUOTE, KINDS, LINES, knownWidths, line, quoteOf, shape} from "./lib/lines.mjs";
 import {
   GAS,
   batchPlan,
@@ -1924,9 +1924,11 @@ describe("the hooked line", () => {
     }
 
     // The widths this keeper can decode, stated as numbers so a diff on this
-    // file shows them moving. THREE on the hooked line, and every one of them is
-    // live on Arc today.
-    assert.deepEqual(LAUNCH_WIDTHS.v4hooked, [8, 9, 10], "the hooked line has three deployed struct widths");
+    // file shows them moving. FOUR on the hooked line: three live on Arc today,
+    // and Portal #6's eleven, which is not deployed. That one is pinned by name
+    // in the Portal #6 block below, against a recorded copy of its compiled
+    // outputs, because its source is not in this tree to be pinned here.
+    assert.deepEqual(LAUNCH_WIDTHS.v4hooked, [8, 9, 10, 11], "three deployed hooked struct widths, and Portal #6's");
     assert.equal(shape("v4hooked", 9).lockerWord, 3);
     assert.equal(shape("v4hooked", 9).positionIdWord, 8, "positionId is LAST on the nine-word shape");
     assert.equal(shape("v4hooked", 10).positionIdWord, 8, "the ten-word shape appends tickBond AFTER positionId");
@@ -2125,33 +2127,34 @@ describe("the hooked line", () => {
    */
   it("refuses a pad whose launches() width no shape describes", async () => {
     const PADW = "0x00000000000000000000000000000000000000ab";
-    const eleven = ret(...Array.from({length: 11}, () => w(0)));
+    // TWELVE, because eleven stopped being undescribed: it is Portal #6's.
+    const twelve = ret(...Array.from({length: 12}, () => w(0)));
     const rpc = fakeRpc(chainOf([
       contractFake("widepad", "ArgusV4HookedPortal", PADW, {
         answers: {
-          [SEL.launches]: {result: eleven},
+          [SEL.launches]: {result: twelve},
           [SEL.tokenCount]: {result: ret(w(3))},
-          // It DECLARES eleven as well as returning eleven, so the refusal below
+          // It DECLARES twelve as well as returning twelve, so the refusal below
           // is about the width being undescribed and not about the two sources
           // disagreeing - those are different refusals and this test wants the
           // first one.
-          [SEL.launchStructWords]: {result: ret(w(11))},
+          [SEL.launchStructWords]: {result: ret(w(12))},
         },
       }),
     ]));
 
     const sh = await padShape(rpc, PADW, "v4hooked");
-    assert.equal(sh.ok, false, "an eleven-word pad must be refused");
-    assert.equal(sh.words, 11, "the refusal must carry the width it saw");
-    assert.match(sh.why, /11 words/);
-    assert.match(sh.why, /knows 8, 9, 10/, "the refusal must name every width it CAN decode");
+    assert.equal(sh.ok, false, "a twelve-word pad must be refused");
+    assert.equal(sh.words, 12, "the refusal must carry the width it saw");
+    assert.match(sh.why, /12 words/);
+    assert.match(sh.why, /knows 8, 9, 10, 11/, "the refusal must name every width it CAN decode");
 
     // And the refusal lands on the PAD, so it is stated once rather than once
     // per launch, and no launch is decoded at a guessed layout.
     const pad = await readPadLaunches(rpc, PADW, "v4hooked");
     assert.equal(pad.ok, false);
     assert.equal(pad.launches.length, 0, "not one launch may be decoded at an unknown width");
-    assert.match(pad.why, /11 words/);
+    assert.match(pad.why, /12 words/);
 
     // CONTROL: the identical harness at a width that IS described is accepted,
     // so the red above is about the width and not about the fake.
@@ -2432,20 +2435,21 @@ describe("the hooked line", () => {
     // nearest shape. The refusal is `padShape`'s and not `padKind`'s: the LINE
     // is still the hooked line - it answers every getter that settles one - and
     // what this keeper cannot do is DECODE it.
-    const elevenRpc = hookedAt(
+    // TWELVE, because eleven is Portal #6's shape now and is decoded.
+    const twelveRpc = hookedAt(
       "padkind-v4hooked-unknownwidth",
-      "stands in for a FUTURE hooked Portal declaring an eleven-word Launch struct; no compiled contract in this tree declares one, which is the premise this refusal rests on",
-      11,
-      11
+      "stands in for a FUTURE hooked Portal declaring a twelve-word Launch struct; no Portal anywhere declares one, which is the premise this refusal rests on",
+      12,
+      12
     );
-    const eleven = await padKind(elevenRpc, PAD);
-    assert.equal(eleven.kind, "v4hooked", "an unknown width is not an unknown LINE");
-    assert.equal(eleven.launchStructWords, 11);
-    const elevenShape = await padShape(elevenRpc, PAD, "v4hooked");
-    assert.equal(elevenShape.ok, false, "a hooked shape of an unknown width must be refused, not assigned");
-    assert.equal(elevenShape.words, 11);
-    assert.match(elevenShape.why, /11 words/);
-    assert.match(elevenShape.why, /8, 9, 10/, "the refusal must name what it DOES know");
+    const twelve = await padKind(twelveRpc, PAD);
+    assert.equal(twelve.kind, "v4hooked", "an unknown width is not an unknown LINE");
+    assert.equal(twelve.launchStructWords, 12);
+    const twelveShape = await padShape(twelveRpc, PAD, "v4hooked");
+    assert.equal(twelveShape.ok, false, "a hooked shape of an unknown width must be refused, not assigned");
+    assert.equal(twelveShape.words, 12);
+    assert.match(twelveShape.why, /12 words/);
+    assert.match(twelveShape.why, /8, 9, 10, 11/, "the refusal must name what it DOES know");
 
     // 🔴 ARM 4: THE TWO SOURCES DISAGREE. Not reachable from any contract in
     // this tree - one getter cannot have two ABI widths - so this double is
@@ -2525,8 +2529,8 @@ describe("the hooked line", () => {
     assert.equal(fiveOnHooked.ok, false);
     assert.match(
       fiveOnHooked.why,
-      /5 words; this keeper has no v4hooked layout for that width \(it knows 8, 9, 10\)/,
-      "the hooked line now decodes three widths and the refusal must enumerate all three"
+      /5 words; this keeper has no v4hooked layout for that width \(it knows 8, 9, 10, 11\)/,
+      "the hooked line now decodes four widths and the refusal must enumerate all four"
     );
   });
 
@@ -3499,6 +3503,454 @@ describe("the hooked line", () => {
  * `--rehearse` runs every one of those steps against live state and then STOPS,
  * by not calling `send` at all rather than by asking it not to send.
  */
+// ---------------------------------------------------------------- Portal #6 --
+
+/**
+ * 🔴 PORTAL #6 LETS A LAUNCH NAME ITS OWN QUOTE, AND EVERY QUOTE AMOUNT THIS
+ * KEEPER SCALES WAS SCALED AS USDC.
+ *
+ * `ArgusV4Portal6.launches(token)` returns ELEVEN words - Portal #5's ten, then
+ * `address quoteAsset` - and declares `LAUNCH_STRUCT_WORDS() == 11`. Before the
+ * eleven-word shape existed `padShape` refused the pad whole, so every #6
+ * launch's creator, treasury and holder payouts would never have been cranked.
+ * Once it exists, the quote's decimals are a per-launch read: an 18-decimal
+ * quote scaled at USDC's six is a 1e12 overstatement that decodes cleanly. And
+ * a quote that is not `0x3600` is not the gas token, so "is this harvest worth
+ * its gas" stops being a comparison within one currency. SPEC_PORTAL6 §2.6.
+ */
+describe("Portal #6: the launch names its own quote", () => {
+  const PAD6 = "0x6666000000000000000000000000000000000006";
+  const TOKEN6 = "0x6666000000000000000000000000000000000007";
+  const CREATOR6 = "0x7d613c6316ede9d257f3bf512777cb4ea4a6bee4";
+  const LOCKER6 = "0x6666000000000000000000000000000000000003";
+  // The low 14 bits are the mined `0x2044`, which `decodeBounds` requires of
+  // every hooked launch: #6 deploys the same `ArgusV4TaxHook` blob.
+  const HOOK6 = "0x6666000000000000000000000000000000002044";
+  const SPLITTER6 = "0x6666000000000000000000000000000000000005";
+  const TRACKER6 = "0x6666000000000000000000000000000000000011";
+  const WETH = "0x6666000000000000000000000000000000000018"; // an approved 18-decimal quote
+  const USDT = "0x6666000000000000000000000000000000000066"; // an approved 6-decimal quote that is not 0x3600
+  const USDC6 = FIXED_QUOTE.asset;
+  const HOLDER6 = "0xb0b0000000000000000000000000000000000006";
+  const ZEROA = "0x0000000000000000000000000000000000000000";
+  const WHY6 =
+    "stands in for ArgusV4Portal6 (feat/portal6-quote-allowlist 763b8fd), which is not in this tree's src/; " +
+    "its compiled launches() returns eleven named words and it declares LAUNCH_STRUCT_WORDS() = 11";
+
+  /** An ABI-encoded `string` return. */
+  const str = (s) => ret(w(32), w(s.length), Buffer.from(s).toString("hex").padEnd(64, "0"));
+
+  /** The eleven words a Portal #6 launch returns, in the struct's own order. */
+  const elevenWords = ({quote = WETH} = {}) =>
+    ret(
+      aWord(CREATOR6), //                        0 creator
+      w(403400), //                              1 tickStart
+      w(1), //                                   2 tokenIsToken0
+      aWord(LOCKER6), //                         3 locker
+      aWord(HOOK6), //                           4 hook
+      aWord(SPLITTER6), //                       5 splitter
+      w(300), //                                 6 buyTaxBps
+      w(500), //                                 7 sellTaxBps
+      w(6978), //                                8 positionId
+      w(376400), //                              9 tickBond
+      aWord(quote) //                            10 quoteAsset
+    );
+  /** The same record without word 10: exactly what a ten-word Portal returns. */
+  const tenOf = (eleven) => eleven.slice(0, 2 + 64 * 10);
+
+  /** A Portal #6 launch as `readPadLaunches` hands it on, quote read. */
+  const launchIn = (quoteAsset, quoteDecimals, quoteSymbol) => ({
+    kind: "v4hooked",
+    launchWords: 11,
+    symbol: "SIX",
+    token: TOKEN6,
+    locker: LOCKER6,
+    splitter: SPLITTER6,
+    quoteAsset,
+    quoteDecimals,
+    quoteSymbol,
+  });
+
+  const splitterStage = ({quoteRaw = 0n, pendingQ = 0n} = {}) => {
+    const r = fakeRpc(
+      chainOf([
+        contractFake("portal6-splitter-stage", "ArgusV4HookedSplitter", SPLITTER6, {
+          answers: {
+            [SEL.rangeBound]: {result: ret(w(1))},
+            [SEL.pendingPrincipalQuote6]: {result: ret(w(pendingQ))},
+            [SEL.pendingPrincipalToken18]: {result: ret(w(0))},
+            [SEL.splitterDistribute]: {result: ret(w(quoteRaw), w(0))},
+          },
+        }),
+      ])
+    );
+    r.estimateGas = async () => ({ok: true, gas: 250_000n});
+    return r;
+  };
+
+  const ctx = {gasPriceWei: 40n * 10n ** 9n, gasBudgetMultiple: 100n, maxIdleSeconds: 6 * 3600};
+
+  /**
+   * 🔴 THE ELEVEN-WORD SHAPE HAS NO ARTIFACT IN THIS TREE TO BE PINNED AGAINST.
+   * Its output names are RECORDED here, verbatim, from the compiled
+   * `ArgusV4Portal6` at `feat/portal6-quote-allowlist` 763b8fd
+   * (`out/ArgusV4Portal6.sol/ArgusV4Portal6.json`, `launches(address)`
+   * outputs), and every offset the shape names is asserted against them by
+   * name, unconditionally. When #6's source lands in this tree it joins
+   * `PORTAL_OF` in the pin above and this copy goes.
+   */
+  it("pins the eleven-word shape to Portal #6's launches() outputs, by name", () => {
+    const PORTAL6_LAUNCH_OUTPUTS = [
+      "creator", "tickStart", "tokenIsToken0", "locker", "hook", "splitter",
+      "buyTaxBps", "sellTaxBps", "positionId", "tickBond", "quoteAsset",
+    ];
+    const S = shape("v4hooked", 11);
+    assert.ok(S, "SHAPES.v4hooked has no eleven-word layout, so every Portal #6 launch is refused");
+    const FIELD_OF = {
+      lockerWord: "locker",
+      positionIdWord: "positionId",
+      tokenIsToken0Word: "tokenIsToken0",
+      hookWord: "hook",
+      splitterWord: "splitter",
+      buyTaxWord: "buyTaxBps",
+      sellTaxWord: "sellTaxBps",
+      tickBondWord: "tickBond",
+      quoteAssetWord: "quoteAsset",
+    };
+    for (const [field, name] of Object.entries(FIELD_OF)) {
+      assert.equal(
+        PORTAL6_LAUNCH_OUTPUTS[S[field]],
+        name,
+        `SHAPES.v4hooked[11].${field} is word ${S[field]}, which Portal #6 names "${PORTAL6_LAUNCH_OUTPUTS[S[field]]}"`
+      );
+    }
+    // APPENDED, NOT INSERTED: words 0..9 are the ten-word shape's, field for field.
+    for (const f of Object.keys(FIELD_OF).filter((f) => f !== "quoteAssetWord")) {
+      assert.equal(S[f], shape("v4hooked", 10)[f], `${f} must not move between the ten- and eleven-word shapes`);
+    }
+    // Every earlier Portal pins its quote to USDC and records none.
+    for (const wd of [8, 9, 10]) assert.equal(shape("v4hooked", wd).quoteAssetWord, null);
+    assert.equal(shape("v3", 10).quoteAssetWord, null);
+    assert.equal(shape("v4", 5).quoteAssetWord, null);
+    assert.equal(S.hasHookBond, true, "Portal #6 deploys the same ArgusV4TaxHook blob, which latches the bond");
+    assert.equal(S.witnessed, false, "no Portal #6 is deployed, so this layout has never met a launch");
+    assert.match(S.source, /763b8fd/);
+  });
+
+  it("reads a Portal #6 pad end to end, and takes the quote's decimals off the quote", async () => {
+    const zeroEleven = ret(...Array.from({length: 11}, () => w(0)));
+    const record = elevenWords();
+    const rpc = fakeRpc(
+      chainOf([
+        unboundFake("portal6-pad", PAD6, WHY6, (data) => {
+          const sel = data.slice(0, 10);
+          if (sel === SEL.launches) {
+            return {result: data.slice(10).toLowerCase() === aWord(ZEROA) ? zeroEleven : record};
+          }
+          if (sel === SEL.tokenCount) return {result: ret(w(1))};
+          if (sel === SEL.launchStructWords) return {result: ret(w(11))};
+          if (sel === SEL.getTokens) return {result: ret(w(32), w(1), aWord(TOKEN6))};
+          if (sel === SEL.maxTaxBps) return {result: ret(w(1000))};
+          return REVERT_NO_DATA;
+        }),
+        contractFake("portal6-token", "ArgusV4LaunchToken", TOKEN6, {
+          answers: {
+            [SEL.symbol]: {result: str("SIX")},
+            [SEL.decimals]: {result: ret(w(18))},
+            [SEL.totalSupply]: {result: ret(w(10n ** 27n))},
+            [SEL.rewardTracker]: {result: ret(aWord(TRACKER6))},
+            [SEL.rewardMode]: {result: ret(w(1))},
+          },
+        }),
+        contractFake("portal6-splitter", "ArgusV4HookedSplitter", SPLITTER6, {
+          answers: {[SEL.rewardTracker]: {result: ret(aWord(TRACKER6))}},
+        }),
+        contractFake("portal6-hook", "ArgusV4TaxHook", HOOK6, {
+          answers: {[SEL.bonded]: {result: ret(w(0))}, [SEL.bondBound]: {result: ret(w(1))}},
+        }),
+        contractFake("portal6-quote", "IERC20Metadata", WETH, {
+          answers: {[SEL.decimals]: {result: ret(w(18))}, [SEL.symbol]: {result: str("WETH")}},
+        }),
+      ])
+    );
+
+    const pad = await readPadLaunches(rpc, PAD6, "v4hooked");
+    assert.equal(pad.ok, true, `a Portal #6 pad must be read, not refused: ${pad.why}`);
+    assert.equal(pad.launchWords, 11);
+    assert.equal(pad.launchWordsSource, "the pad's own LAUNCH_STRUCT_WORDS()");
+    assert.equal(pad.shapeWitnessed, false, "the report must say this layout has never met a live launch");
+    const L = pad.launches[0];
+    assert.equal(L.ok, true, `a Portal #6 launch must decode: ${L.why}`);
+    assert.equal(L.locker, LOCKER6);
+    assert.equal(L.hook, HOOK6);
+    assert.equal(L.splitter, SPLITTER6);
+    assert.equal(L.buyTaxBps, 300);
+    assert.equal(L.sellTaxBps, 500);
+    assert.equal(L.positionId, 6978n, "positionId is still word 8");
+    assert.equal(L.tickBond, 376400n);
+    assert.equal(L.hookBondBound, true);
+    assert.equal(L.quoteAsset, WETH, "word 10 is the launch's own quote");
+    assert.equal(L.quoteDecimals, 18, "read off the quote, not assumed to be USDC's six");
+    assert.equal(L.quoteSymbol, "WETH");
+    assert.deepEqual(L.readProblems, []);
+    const q = quoteOf(L);
+    assert.equal(q.ok, true);
+    assert.equal(q.decimals, 18);
+    assert.equal(q.isGasToken, false);
+  });
+
+  /**
+   * 🔴 THE DANGEROUS DIRECTION IS ELEVEN READ AS TEN. It decodes without a
+   * complaint - words 0..9 are identical - and silently DROPS the quote, so an
+   * 18-decimal quote goes on to be scaled at USDC's six. What stops it is the
+   * pad-width guard: one pad answers one width for every key.
+   */
+  it("does not read an eleven-word record as ten, or a ten-word record as eleven", async () => {
+    const at = (words) =>
+      fakeRpc(
+        chainOf([
+          unboundFake("portal6-launches", PAD6, WHY6, (data) =>
+            data.slice(0, 10) === SEL.launches ? {result: words} : REVERT_NO_DATA
+          ),
+        ])
+      );
+    const eleven = elevenWords();
+    const ten = tenOf(eleven);
+
+    const elevenAsTen = await readLaunch(at(eleven), PAD6, "v4hooked", TOKEN6, 10);
+    assert.equal(elevenAsTen.ok, false, "an eleven-word record on a pad probed at ten must be refused, not decoded without its quote");
+    assert.match(elevenAsTen.why, /returned 11 words but launches\(address\(0\)\) on the same pad returned 10/);
+
+    const tenAsEleven = await readLaunch(at(ten), PAD6, "v4hooked", TOKEN6, 11);
+    assert.equal(tenAsEleven.ok, false);
+    assert.match(tenAsEleven.why, /returned 10 words but launches\(address\(0\)\) on the same pad returned 11/);
+
+    // CONTROLS: each at its own width decodes, and only one of them has a quote.
+    const asTen = await readLaunch(at(ten), PAD6, "v4hooked", TOKEN6, 10);
+    assert.equal(asTen.ok, true, `${asTen.why}`);
+    assert.equal(asTen.positionId, 6978n);
+    assert.equal(asTen.quoteAsset, undefined, "the ten-word Portal records no quote: it is pinned to USDC");
+    const tq = quoteOf(asTen);
+    assert.equal(tq.ok, true);
+    assert.equal(tq.asset, FIXED_QUOTE.asset);
+    assert.equal(tq.decimals, 6);
+    assert.equal(tq.isGasToken, true);
+
+    const asEleven = await readLaunch(at(eleven), PAD6, "v4hooked", TOKEN6, 11);
+    assert.equal(asEleven.ok, true, `${asEleven.why}`);
+    assert.equal(asEleven.positionId, 6978n, "positionId is still word 8; quoteAsset went on the end");
+    assert.equal(asEleven.tickBond, 376400n);
+    assert.equal(asEleven.quoteAsset, WETH);
+    // Decoded but not yet ASKED: the decimals are a read against the quote,
+    // and until it is made the scale is UNKNOWN, not six.
+    const eq = quoteOf(asEleven);
+    assert.equal(eq.ok, false, "a Portal #6 launch whose quote decimals were never read must not scale at six");
+    assert.match(eq.why, /decimals/);
+    // And stripping the quote does not turn the row back into USDC: its shape says it had one.
+    const stripped = {...asEleven};
+    delete stripped.quoteAsset;
+    assert.equal(quoteOf(stripped).ok, false);
+
+    // A Portal #6 launch without a quote is not a launch.
+    const noQuote = await readLaunch(at(elevenWords({quote: ZEROA})), PAD6, "v4hooked", TOKEN6, 11);
+    assert.equal(noQuote.ok, false);
+    assert.match(noQuote.why, /quote asset at word 10 is address\(0\)/);
+  });
+
+  it("scales every quote amount by the launch's own decimals, at 6 and at 18", async () => {
+    const usdcLaunch = launchIn(USDC6, 6, "USDC");
+    const wethLaunch = launchIn(WETH, 18, "WETH");
+    const RAW = 10n ** 18n;
+
+    // The splitter's quote leg: the SAME raw word at two scales, 1e12 apart.
+    const at6 = await planSplitterDistribute(splitterStage({quoteRaw: RAW}), usdcLaunch, ctx);
+    const at18 = await planSplitterDistribute(splitterStage({quoteRaw: RAW}), wethLaunch, ctx);
+    assert.equal(at6.quoteNative18, RAW * 10n ** 12n, "1e18 raw at six decimals is a trillion USDC");
+    assert.equal(at18.quoteNative18, RAW, "1e18 raw at eighteen decimals is ONE WETH, not a trillion");
+    assert.equal(at18.quoteDecimals, 18);
+    assert.equal(at18.quoteSymbol, "WETH");
+    assert.equal(at6.quoteIsGasToken, true);
+    assert.equal(at18.quoteIsGasToken, false);
+
+    // The parked principal, printed in the quote's own units.
+    const principal = await planSplitterDistribute(splitterStage({pendingQ: RAW}), wethLaunch, ctx);
+    assert.equal(principal.act, true);
+    assert.match(principal.why, /1\.0{18} WETH and 0 token units of PRINCIPAL/);
+
+    // The pre-send recheck reads the scale off the plan row; the sender cannot see the launch.
+    const moved = {ok: true, ret: ret(w(RAW), w(0))};
+    const v18 = recheckVerdict({action: "splitter-distribute", quoteAsset: WETH, quoteDecimals: 18, quoteSymbol: "WETH"}, moved);
+    assert.equal(v18.send, true);
+    assert.match(v18.why, /^1000000000000000000 wei of quote/);
+    const vFixed = recheckVerdict({action: "splitter-distribute"}, moved);
+    assert.match(vFixed.why, /^1000000000000000000000000000000 wei of quote/, "a row with no quote is the fixed quote, as before Portal #6");
+    const v6 = recheckVerdict({action: "collect", quoteIsToken0: true, cost: 1n, quoteAsset: USDC6, quoteDecimals: 6}, moved);
+    assert.equal(v6.send, true);
+    assert.match(v6.why, /^1000000000000000000000000000000 wei of quote/);
+
+    // The parked creator share: `claimableQuote6` holds the QUOTE's units.
+    const routeRpc = fakeRpc(
+      chainOf([
+        contractFake("portal6-route-splitter", "ArgusV4HookedSplitter", SPLITTER6, {
+          answers: {
+            [SEL.creator]: {result: ret(aWord(TRACKER6))},
+            [SEL.claimableQuote6]: {result: ret(w(7n * RAW))},
+          },
+        }),
+        contractFake("portal6-route-tracker", "ArgusV4RewardTracker", TRACKER6, {
+          answers: {
+            [SEL.trackerMode]: {result: ret(w(1))},
+            [SEL.payoutAsset]: {result: ret(aWord(WETH))},
+          },
+        }),
+      ])
+    );
+    const route = await inspectCreatorRoute(routeRpc, wethLaunch);
+    assert.equal(route.ok, true, `${route.why}`);
+    assert.equal(route.parkedDecimals, 18);
+    assert.equal(route.parkedNative18, 7n * RAW, "7 WETH at eighteen decimals is 7e18, not 7e30");
+    assert.match(route.why, /7\.0{18} WETH \(should be 0\)/);
+
+    // A holder's payout, when no tracker scale was read: the launch's quote, not six.
+    const owedRpc = fakeRpc(
+      chainOf([
+        contractFake("portal6-owed-tracker", "ArgusV4RewardTracker", TRACKER6, {
+          answers: {[SEL.withdrawableOf]: {result: ret(w(RAW))}},
+        }),
+      ])
+    );
+    const owed18 = await readOwed(owedRpc, {kind: "v4hooked", tracker: TRACKER6, rewardMode: 1, quoteAsset: WETH, quoteDecimals: 18}, [HOLDER6]);
+    assert.equal(owed18.scale, 18);
+    const owed6 = await readOwed(owedRpc, {kind: "v4hooked", tracker: TRACKER6, rewardMode: 1}, [HOLDER6]);
+    assert.equal(owed6.scale, 6, "no quote named: the fixed quote's six, exactly as before Portal #6");
+    await assert.rejects(
+      readOwed(owedRpc, {kind: "v4hooked", tracker: TRACKER6, rewardMode: 1, quoteAsset: WETH, quoteDecimals: null}, [HOLDER6]),
+      /UNKNOWN scale/
+    );
+
+    // The harvest history's accrual rate. One-second blocks over 3,600 of them
+    // is one hour, so the rate is the harvest itself.
+    const logs = [
+      {blockNumber: "0x0", data: ret(w(0), w(0))},
+      {blockNumber: "0xe10", data: ret(w(RAW), w(0))},
+    ];
+    assert.equal(accrualPerHour(logs, true, 1, 18), RAW);
+    assert.equal(accrualPerHour(logs, true, 1, 6), RAW * 10n ** 12n);
+    assert.equal(accrualPerHour(logs, true, 1), RAW * 10n ** 12n, "the default is the fixed quote's six");
+  });
+
+  /**
+   * 🔴 SPEC_PORTAL6 §2.6: `collectDecision` compares the harvest to its gas AS
+   * ONE CURRENCY, which is true only when the quote is Arc's gas token. For any
+   * other quote the keeper refuses to auto-collect and says so, rather than
+   * deciding on a number it made up. `distribute` is not refused.
+   */
+  it("will not auto-collect a launch whose quote is not Arc's gas token, and says why", async () => {
+    const GAS = 180_000n;
+    const lockerReturning = (quoteRaw) => {
+      const r = fakeRpc(
+        chainOf([
+          contractFake("portal6-locker", "ArgusV4HookedLocker", LOCKER6, {
+            answers: {
+              [SEL.quoteIsToken0]: {result: ret(w(1))},
+              [SEL.collect]: {result: ret(w(quoteRaw), w(12345))},
+            },
+          }),
+        ])
+      );
+      r.estimateGas = async () => ({ok: true, gas: GAS});
+      return r;
+    };
+
+    // A thousand WETH and still no crank: the refusal is not a threshold.
+    const weth = await planCollect(lockerReturning(1000n * 10n ** 18n), launchIn(WETH, 18, "WETH"), ctx);
+    assert.equal(weth.ok, true, "nothing failed to read; a withheld decision is not an unreadable row");
+    assert.equal(weth.act, false, "a harvest in a quote with no price against gas must never be auto-collected");
+    assert.equal(weth.quoteIsGasToken, false);
+    assert.equal(weth.quoteNative18, 1000n * 10n ** 18n, "the harvest is still measured, in the quote's own decimals");
+    assert.equal(weth.cost, GAS * ctx.gasPriceWei);
+    assert.equal(weth.maxIdle, undefined, "the --max-idle band relates gas to accrual: two assets again");
+    assert.equal(weth.calldata, undefined, "a refused row carries nothing a sender could broadcast");
+    assert.match(weth.why, /not Arc's gas token/);
+    assert.match(weth.why, /will NOT auto-collect/);
+    assert.match(weth.why, /1000\.0{18} WETH/);
+
+    // It is the ASSET, not the decimals: six decimals that are not 0x3600 are refused the same.
+    const usdt = await planCollect(lockerReturning(500n * 10n ** 6n), launchIn(USDT, 6, "USDT"), ctx);
+    assert.equal(usdt.act, false);
+    assert.equal(usdt.quoteIsGasToken, false);
+    assert.match(usdt.why, /USDT/);
+
+    // CONTROL: the same Portal #6 launch trading against 0x3600 is decided on
+    // value, exactly as every launch before #6 is.
+    const usdc = await planCollect(lockerReturning(500n * 10n ** 6n), launchIn(USDC6, 6, "USDC"), ctx);
+    assert.equal(usdc.ok, true);
+    assert.equal(usdc.act, true, `a 500 USDC harvest against ${GAS} gas must crank: ${usdc.why}`);
+    assert.equal(usdc.quoteIsGasToken, true);
+    assert.equal(usdc.quoteNative18, 500n * 10n ** 18n);
+    assert.ok(usdc.maxIdle, "the band is computed where the harvest and the gas share a currency");
+
+    // AND THE SENDER REFUSES THE SAME ROW if it ever arrives armed.
+    const armedRow = {...weth, act: true, calldata: SEL.collect};
+    const v = recheckVerdict(armedRow, {ok: true, ret: ret(w(1000n * 10n ** 18n), w(0))});
+    assert.equal(v.send, false);
+    assert.match(v.problem, /never plans/);
+
+    // `distribute` is unaffected: the splitter stage on the same WETH launch is
+    // planned and cranks, and says on the row what its value test weighed.
+    const sp = await planSplitterDistribute(splitterStage({quoteRaw: 2n * 10n ** 18n}), launchIn(WETH, 18, "WETH"), ctx);
+    assert.equal(sp.ok, true);
+    assert.equal(sp.act, true, "the splitter crank is not refused");
+    assert.match(sp.why, /NOT A PRICE: this weighed WETH against gas as though one WETH were one USDC/);
+    const spUsdc = await planSplitterDistribute(splitterStage({quoteRaw: 2n * 10n ** 18n}), launchIn(USDC6, 6, "USDC"), ctx);
+    assert.doesNotMatch(spUsdc.why, /NOT A PRICE/, "the gas token needs no caveat");
+  });
+
+  it("refuses every quote amount on a launch whose quote decimals cannot be read", async () => {
+    const quoteAnswering = (decimalsStep) =>
+      fakeRpc(
+        chainOf([
+          contractFake("portal6-quote", "IERC20Metadata", WETH, {
+            answers: {[SEL.decimals]: decimalsStep, [SEL.symbol]: {result: str("WETH")}},
+          }),
+        ])
+      );
+    const decoded = {kind: "v4hooked", launchWords: 11, token: TOKEN6, quoteAsset: WETH};
+
+    const reverted = await readQuoteAsset(quoteAnswering(REVERT_NO_DATA), "v4hooked", decoded);
+    assert.equal(reverted.fields.quoteDecimals, null, "a reverted decimals() is not six");
+    assert.match(reverted.fields.quoteDecimalsUnreadable, /decimals\(\) reverted/);
+    assert.equal(reverted.problems.length, 1);
+
+    const wide = await readQuoteAsset(quoteAnswering({result: ret(w(19))}), "v4hooked", decoded);
+    assert.equal(wide.fields.quoteDecimals, null);
+    assert.match(wide.fields.quoteDecimalsUnreadable, /above the 18/);
+
+    // CONTROL: the same quote answering eighteen is read, with nothing to report.
+    const good = await readQuoteAsset(quoteAnswering({result: ret(w(18))}), "v4hooked", decoded);
+    assert.equal(good.fields.quoteDecimals, 18);
+    assert.equal(good.fields.quoteSymbol, "WETH");
+    assert.deepEqual(good.problems, []);
+
+    // The consumers refuse BEFORE reading anything in that quote, so a
+    // transport that fails any call proves no call was made.
+    const nothing = fakeRpc(() => {
+      throw new Error("a launch whose quote scale is unknown must be refused before any call is made");
+    });
+    const launch = {...decoded, ...reverted.fields, symbol: "SIX", locker: LOCKER6, splitter: SPLITTER6};
+    const c = await planCollect(nothing, launch, ctx);
+    assert.equal(c.ok, false);
+    assert.match(c.why, /UNKNOWN scale/);
+    const s = await planSplitterDistribute(nothing, launch, ctx);
+    assert.equal(s.ok, false);
+    assert.match(s.why, /UNKNOWN scale/);
+
+    // And a ten-word launch is never asked: its quote is 0x3600 by construction.
+    const tenWord = await readQuoteAsset(nothing, "v4hooked", {kind: "v4hooked", launchWords: 10, token: TOKEN6});
+    assert.deepEqual(tenWord, {fields: {}, problems: []});
+  });
+});
+
 describe("the rehearsal", () => {
   const LOCKER = "0x52aecd78ce71a40f8ddee8db02b63ae9f6ef62f3";
   const SPLITTER = "0x96192b3f93333d82cecf174b4ea2766fd7f670e3";
@@ -3611,6 +4063,19 @@ describe("the RPC fake roster", () => {
       "padkind-v3",
       "padkind-v4",
       "padkind-v4bond",
+      // Portal #6's parts. Its token, splitter and hook are bound to the in-tree
+      // contracts whose selectors #6's own compiled ABIs (763b8fd) keep for
+      // every call the keeper makes; its locker IS `ArgusV4HookedLocker`, and
+      // its quote is any ERC-20 that answers `decimals()`.
+      "portal6-hook",
+      "portal6-locker",
+      "portal6-owed-tracker",
+      "portal6-quote",
+      "portal6-route-splitter",
+      "portal6-route-tracker",
+      "portal6-splitter",
+      "portal6-splitter-stage",
+      "portal6-token",
       "quoteside-v3-locker",
       "quoteside-v3-pool",
       "quoteside-v4-locker",
@@ -3668,6 +4133,12 @@ describe("the RPC fake roster", () => {
       // widths, so there is nothing to bind this to - which is precisely why
       // the keeper refuses that pad instead of choosing between the two.
       "padkind-v4hooked-widthsplit",
+      // 🔴 PORTAL #6 ITSELF, UNBOUND BECAUSE ITS SOURCE IS NOT IN THIS TREE.
+      // `ArgusV4Portal6.sol` lives on `feat/portal6-quote-allowlist`; binding
+      // these to the in-tree `ArgusV4HookedPortal` would assert its ten-word
+      // ABI about an eleven-word pad. When #6 lands here, both become bound.
+      "portal6-launches",
+      "portal6-pad",
       "route-eoa",
       "route-half",
       "route-plain",

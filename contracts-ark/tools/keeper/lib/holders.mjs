@@ -36,7 +36,7 @@
  */
 
 import {SEL, TOPIC, ZERO, addrWord, encAddr, word} from "./abi.mjs";
-import {line} from "./lines.mjs";
+import {line, quoteOf} from "./lines.mjs";
 
 /**
  * The block a contract first had code, by bisection.
@@ -130,9 +130,14 @@ export async function scanHolderCandidates(rpc, token, fromBlock, toBlock, onPag
  * inherited from a string comparison, because the two facts "hooked is like v4
  * here" and "hooked was never considered here" used to look identical.
  */
-export async function readOwed(rpc, {kind, tracker, rewardMode, payoutDecimals}, addresses, {concurrency = 1} = {}) {
+export async function readOwed(rpc, {kind, tracker, rewardMode, payoutDecimals, quoteAsset, quoteDecimals}, addresses, {concurrency = 1} = {}) {
   const L = line(kind);
   const sel = L.owedSel;
+  // Settled BEFORE any holder is read, so an unknown scale costs no calls. The
+  // tracker's own `payoutDecimals()` wins wherever the caller read it; the
+  // fallback is the LAUNCH's quote - `0x3600`'s six on every Portal before #6,
+  // and whatever the launch named on #6.
+  const scale = L.owedIsNative18 || rewardMode === 2 ? 18 : (payoutDecimals ?? quoteScale(quoteAsset, quoteDecimals));
   const out = [];
   for (let i = 0; i < addresses.length; i += concurrency) {
     const slice = addresses.slice(i, i + concurrency);
@@ -148,7 +153,7 @@ export async function readOwed(rpc, {kind, tracker, rewardMode, payoutDecimals},
   }
   return {
     holders: out,
-    scale: L.owedIsNative18 ? 18 : rewardMode === 2 ? 18 : (payoutDecimals ?? 6),
+    scale,
     comparableToGas: !(L.hasRewardMode && rewardMode === 2),
   };
 }
@@ -158,6 +163,18 @@ export function toNative18(raw, decimals) {
   const d = BigInt(decimals);
   if (d > 18n) throw new Error(`payout decimals ${decimals} > 18`);
   return BigInt(raw) * 10n ** (18n - d);
+}
+
+/**
+ * The LAUNCH's quote decimals, for {readOwed}'s fallback when no tracker scale
+ * was read, or a THROW naming why there are none. `keeper.mjs` turns a throw out
+ * of the plan layer into a reported problem. Six is not a fallback for a quote
+ * whose decimals are unknown, because six is only `0x3600`'s.
+ */
+function quoteScale(quoteAsset, quoteDecimals) {
+  const q = quoteOf({quoteAsset, quoteDecimals});
+  if (!q.ok) throw new Error(`the payout scale fell back to the launch's quote, and ${q.why}`);
+  return q.decimals;
 }
 
 /**
