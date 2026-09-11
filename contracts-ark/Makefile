@@ -267,9 +267,59 @@ fork-preflight:
 # wrong shape for this gate; the census should assert the SET of untested rows
 # against a checked-in list, so that a removal has to be named to pass and an
 # arrival cannot be cancelled out by a departure. Recorded, not built here.
+#
+# 🔴 14/8/41 -> 24/9/80, AND TWO LINES MOVED IT, NOT ONE. The number is written
+# as TWO GROUPS so neither is absorbed into the other. Measured on
+# `feat/portal7`, forge 1.5.1-stable, `forge build --ast --force`:
+#
+#   pins here       14 contracts   8 libraries   41 untested
+#   arc-chain       18             9             54     220 paths   0 violations
+#   feat/portal7    24             9             80     292 paths   0 violations
+#
+#   GROUP 1, PORTAL #6, NEVER RESTATED. arc-chain at `8e33272` exits 2 against
+#   the pins above: `make census` has been RED there since Portal #6 landed.
+#   +4 contracts (ArgusV4HookedSplitter6, ArgusV4Portal6, ArgusV4LaunchToken6,
+#   ArgusV4RewardTracker6), +1 library (ArgusV4DevBuyERC20), +13 untested:
+#   Splitter6's eleven - distribute via _net/_allocate/_deliverPrincipal,
+#   _net via _pushQuote, unlockCallback via _resolve x2, _deliverPrincipal via
+#   _approve x4, _transfer lowlevel:call - which are #5 splitter's eleven
+#   copied, and Tracker6's withdraw and withdrawFor via _payOrPark, #5
+#   tracker's two copied. 41 + 13 = 54 exactly, and no row of the 41 left.
+#
+#   GROUP 2, PORTAL #7. +6 contracts (ArgusKeeperForwarder,
+#   ArgusQuoteRouteRegistry, ArgusUsdcConverter, ArgusV4HookedSplitter7,
+#   ArgusV4LaunchToken7, ArgusV4Portal7), +0 libraries, +26 untested, diffed
+#   over the full row table against arc-chain rather than inferred from the
+#   count, and NONE left. The forwarder, added with the owner's keeper
+#   rotation ruling, adds one path (its `convert` call, which bubbles the
+#   splitter's revert) and no untested row: 291 paths became 292.
+#     ArgusUsdcConverter, 9: convert via _pull, _sellV2, _send x2;
+#       uniswapV3SwapCallback via _send; _sellV2 via _send; unlockCallback via
+#       _resolve x2; _resolve via _send. Every one of them REVERTS on failure
+#       (the converter parks nothing; the splitter's try catches the revert),
+#       so these are the via-row limit, not a park the census cannot read.
+#     ArgusV4HookedSplitter7, 17: Splitter6's eleven above, the same rows on
+#       the copied code; and six that are #7's own - convert via
+#       _allocateConverted, _allocateConverted via _fundUsdcDividend and
+#       _pushUsdc, _swapThroughConverter via _approve x2, releaseStale via
+#       _pushQuote. `_approve` reverts on failure; the three payout helpers
+#       park internally with nothing committed ahead of their send. Either
+#       way the caller does not branch on the result: the same shape as
+#       `_net (via:_pushQuote)` and `_deliverPrincipal (via:_approve)`.
+#   REVIEW B'S FIXES CHANGED NO ROW. The forwarder's per-route window (M-1),
+#   the registry's supply check on a route ceiling (N-6) and the splitter's
+#   minimum conversion (N-2) read every result they take, so none of them is an
+#   unexamined path: the table is still 24/9/80 over 292 paths.
+#
+#   THE KEEPER BRANCH (feat/keeper-nonusdc-quotes, merged into arc-chain at
+#   fdedf5f, which this branch is rebased onto) is JavaScript under
+#   tools/keeper/ and adds no Solidity, so it moves no census row either.
+#
+#   TOTAL VIOLATIONS stayed 0 across both groups. Registry and Token7 add no
+#   untested row; Portal7 adds none beyond what its launch path already had.
 census:
 	forge build --ast --force --skip 'test/**'
-	node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 14 --expect-libraries 8 --expect-untested 41
+	node tools/remediate-v4-token/ordering-census.mjs --expect-contracts 24 --expect-libraries 9 --expect-untested 80
 
 # PROVE THE INSTRUMENTS, NOT THE CODE. ELEVEN cases against the census (ten
 # transient mutations plus the committed tree as a green baseline) and TWELVE
@@ -490,6 +540,24 @@ keeper:
 prove-hooked: build
 	node tools/hooked-line/prove-hooked-mutants.mjs
 
+# THE #7 LINE'S GUARDS, AND THE FIRST MUTATING PROVER THAT IS IN `verify`.
+#
+# Every other entry in the `prove` lane edits `src/` transiently and costs
+# minutes to hours, which is why that lane is out of `verify`. This one edits
+# ONE file, runs ONE unit suite per case, and takes seconds, so the reason for
+# keeping it out does not apply - and the reason for putting it in is what
+# review C found: the guard on `ArgusKeeperForwarder.convert` is the single
+# thing between an accepted CONTRACT key and a drained route, and before this
+# set no Portal #7 guard had ever been shown red by anything in this repository.
+# The five restore defences are the hooked line's, including the closing `git
+# status` check, so a killed run cannot leave the tree mutated.
+#
+# It is NOT also listed under `prove`: running it twice in `verify-full` would
+# buy nothing. MK4 expects GREEN by design - it mutates a line no test can kill
+# while the guard above it stands - and the manifest says why.
+prove-portal7:
+	node tools/portal7-line/prove-portal7-mutants.mjs
+
 frozen:
 	bash tools/hooked-splitter/audit-frozen-bytecode.sh
 
@@ -569,7 +637,7 @@ frozen:
 # DO NOT RUN `verify-full` UNDER `make -j`. Both halves invoke `forge build`
 # against the same `out/`, and make's default sequential ordering is the only
 # thing keeping them apart.
-verify: fork-preflight anchors census keeper test test-fork
+verify: fork-preflight anchors census keeper prove-portal7 test test-fork
 
 # THE OLD `verify`, KEPT AND NAMED FOR WHAT IT CANNOT SEE. Somebody with no Arc
 # endpoint has to be able to run something; what they must not be able to do is
@@ -581,7 +649,7 @@ verify: fork-preflight anchors census keeper test test-fork
 # It fails the fork job instead. "The gate ran and it was green" is the exact
 # sentence that let `test_V3` stand, and a CI that degrades to the smaller lane
 # on a missing secret re-creates the hole in a place where nobody is looking.
-verify-no-rpc: anchors census keeper test
+verify-no-rpc: anchors census keeper prove-portal7 test
 
 verify-full: verify frozen
 

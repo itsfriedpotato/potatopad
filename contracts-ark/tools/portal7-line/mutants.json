@@ -1,0 +1,101 @@
+[
+  {
+    "id": "MK1",
+    "why": "strip nonReentrant from ArgusKeeperForwarder.convert (review C, M-1r)",
+    "contract": "ArgusKeeperForwarderTest",
+    "expect": "red",
+    "note": "The guard is the single thing between an accepted CONTRACT key and a drained route: without it the key re-enters through its own splitter, the inner crank is metered, and the outer write is built from a total read before the call. W7 goes red on the guard's own error and on the real splitter having been cranked, and its last assertion (the honest crank getting exactly ceiling - 1) fails too, because the window really was spent.",
+    "edits": [
+      [
+        "src/ArgusKeeperForwarder.sol",
+        "        external\n        nonReentrant\n        returns (uint256 quoteSpent, uint256 usdcOut)",
+        "        external\n        returns (uint256 quoteSpent, uint256 usdcOut)"
+      ]
+    ],
+    "mustFail": ["test_W7_aReentrantKeyCannotEraseTheWindow"],
+    "mustPass": [
+      "test_W5_twoSplittersOnOneRouteShareOneWindow",
+      "test_W6_theCeilingCutsInstantlyAndRaisesOnTheQueue",
+      "test_W8_theBudgetViewAgreesWithTheNextCrank"
+    ],
+    "mustSay": [
+      "the re-entrant crank was not refused by the guard",
+      "a real splitter was cranked from inside another convert",
+      "the window was erased rather than raised"
+    ]
+  },
+  {
+    "id": "MK2",
+    "why": "restore the lost update exactly as review C found it: no guard, and the write uses the total read BEFORE the crank",
+    "contract": "ArgusKeeperForwarderTest",
+    "expect": "red",
+    "note": "This is the code at 8dc5829. The inner crank spends the route's ceiling and writes it; the outer write then puts back 0 + 1. The reviewer measured 299.99 sold against a ceiling of 100 with 3 wei metered, in one block, unbounded by repetition.",
+    "edits": [
+      [
+        "src/ArgusKeeperForwarder.sol",
+        "        external\n        nonReentrant\n        returns (uint256 quoteSpent, uint256 usdcOut)",
+        "        external\n        returns (uint256 quoteSpent, uint256 usdcOut)"
+      ],
+      [
+        "src/ArgusKeeperForwarder.sol",
+        "            // RE-READ, never the local taken before the call above.\n            uint256 spentNow = _spentInWindow(key);",
+        "            uint256 spentNow = spentInWindow;"
+      ]
+    ],
+    "mustFail": ["test_W7_aReentrantKeyCannotEraseTheWindow"],
+    "mustPass": [
+      "test_W5_twoSplittersOnOneRouteShareOneWindow",
+      "test_W8_theBudgetViewAgreesWithTheNextCrank"
+    ],
+    "mustSay": [
+      "the re-entrant crank was not refused by the guard",
+      "a real splitter was cranked from inside another convert"
+    ]
+  },
+  {
+    "id": "MK3",
+    "why": "make remainingFor answer differently inside a convert frame, by reading the guard's lock",
+    "contract": "ArgusKeeperForwarderTest",
+    "expect": "red",
+    "note": "The keeper author's constraint: the budget view must carry no guard and read no lock, or a planner that reads it once per route gets a different answer inside a convert than outside one. `nonReentrant` itself cannot be applied to a view (it writes), so the mutation is the shape that CAN happen by accident: a lock read that returns zeros mid-call.",
+    "edits": [
+      [
+        "src/ArgusKeeperForwarder.sol",
+        "        QuoteRoute memory r = IArgusConvertingSplitter(splitter).route();\n        bytes32 key = routeKeyOf(r);\n        ceiling = _ceilingOf(r, key);",
+        "        if (_reentrancyGuardEntered()) return (0, 0, 0, 0);\n        QuoteRoute memory r = IArgusConvertingSplitter(splitter).route();\n        bytes32 key = routeKeyOf(r);\n        ceiling = _ceilingOf(r, key);"
+      ]
+    ],
+    "mustFail": ["test_W9_theBudgetViewAgreesInsideAndOutsideAConvert"],
+    "mustPass": [
+      "test_W7_aReentrantKeyCannotEraseTheWindow",
+      "test_W8_theBudgetViewAgreesWithTheNextCrank"
+    ],
+    "mustSay": [
+      "the view answered a different remaining inside a convert",
+      "the ceiling moved inside a convert"
+    ]
+  },
+  {
+    "id": "MK4",
+    "why": "revert the post-crank re-read ALONE, with the guard left in place",
+    "contract": "ArgusKeeperForwarderTest",
+    "expect": "green",
+    "note": "A DOCUMENTED SURVIVOR, recorded rather than dropped. With the guard standing, nothing can write the window between the read and the write, so the re-read is defence in depth and no test can kill it: the two differ only under re-entry, which MK1 and MK2 are the cases for. Kept in the manifest so the next reader learns that from a measurement instead of from an argument, and so that a future change that makes it killable shows up here as a survivor that stopped surviving.",
+    "edits": [
+      [
+        "src/ArgusKeeperForwarder.sol",
+        "            // RE-READ, never the local taken before the call above.\n            uint256 spentNow = _spentInWindow(key);",
+        "            uint256 spentNow = spentInWindow;"
+      ]
+    ],
+    "mustFail": [],
+    "mustPass": [
+      "test_W5_twoSplittersOnOneRouteShareOneWindow",
+      "test_W6_theCeilingCutsInstantlyAndRaisesOnTheQueue",
+      "test_W7_aReentrantKeyCannotEraseTheWindow",
+      "test_W8_theBudgetViewAgreesWithTheNextCrank",
+      "test_W9_theBudgetViewAgreesInsideAndOutsideAConvert"
+    ],
+    "mustSay": []
+  }
+]
