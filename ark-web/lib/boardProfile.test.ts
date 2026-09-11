@@ -68,12 +68,20 @@ function aliceIn(from: bigint, to: bigint): number {
 /// Deliberately thinner than `portals.test.ts`'s reader, which models Portals
 /// that fail, Portals of the wrong shape and the three-shape probe. That file
 /// owns those cases; duplicating them here would be two doubles to keep in step
-/// with one implementation. This one answers everything, so a row that is
-/// missing below is missing because of the CAP and not because it failed to
-/// build.
+/// with one implementation. This one answers everything UNLESS `failRow` names
+/// a launch, so a row that is missing below is missing because of the CAP,
+/// except in the one test that asks for a row to fail on purpose.
 function reader(
   count: bigint,
-  {onMulticall, throwFromPhase}: {onMulticall?: () => void; throwFromPhase?: number} = {},
+  {
+    onMulticall,
+    throwFromPhase,
+    /// One launch index whose `name()` does not answer, so that ONE ROW fails
+    /// to build while every Portal and every other row is fine. That is the
+    /// shortfall a cap cannot explain and `unreadable` never reports, because
+    /// no Portal failed.
+    failRow,
+  }: {onMulticall?: () => void; throwFromPhase?: number; failRow?: bigint} = {},
 ): BoardReader {
   type Call = {address: Address; functionName: string; args?: readonly unknown[]};
   const ok = (result: unknown) => ({status: "success", result});
@@ -103,7 +111,13 @@ function reader(
           case "launches":
             return ok(record(creatorAt(c.args?.[0] as Address)));
           case "name":
-            return ok("Token");
+            // A ROW read that fails without the PORTAL failing. `readBoardWith`
+            // drops such a row, which is right, and used to drop it in silence,
+            // which is what `omitted` now reports.
+            return failRow !== undefined &&
+              c.address.toLowerCase() === tokenAt(failRow).toLowerCase()
+              ? {status: "failure", error: new Error("name() did not answer")}
+              : ok("Token");
           case "symbol":
             return ok("TKN");
           case "decimals":
@@ -205,6 +219,14 @@ describe("the row cap, and the profile that must not inherit it", () => {
     // ten reads per row.
     const board = await readBoardWith(reader(OVER_CAP), [PORTAL]);
     assert.equal(board?.entries.length, MAX_ROWS);
+    // 🔴 THE CAP TRIMS THE LIST AND MUST NOT TRIM THE COUNT. `reported` is the
+    // Portals' own `tokenCount`, so it states how many launches exist however
+    // few rows were built, and `omitted` states the difference. Before these
+    // existed, every page folding `entries.length` printed the cap as though it
+    // were the pad, and /stats was six launches from doing it.
+    assert.equal(board?.reported, Number(OVER_CAP));
+    assert.equal(board?.omitted, Number(OVER_CAP) - MAX_ROWS, "it says how many it trimmed");
+    assert.deepEqual(board?.unpriced, [], "the shortfall here is the cap, not a missing price");
   });
 
   it("drops the OLDEST launches, silently, which is what makes it wrong for a profile", async () => {
@@ -224,9 +246,29 @@ describe("the row cap, and the profile that must not inherit it", () => {
     let calls = 0;
     const board = await readBoardWith(reader(OVER_CAP, {onMulticall: () => calls++}), [PORTAL], {maxRows: null});
     assert.equal(board?.entries.length, Number(OVER_CAP));
+    assert.equal(board?.reported, Number(OVER_CAP));
+    assert.equal(board?.omitted, 0, "nothing trimmed and nothing failed, so nothing is missing");
     assert.equal(calls, 4);
     const addresses = new Set(board?.entries.map((e) => e.address.toLowerCase()));
     assert.equal(addresses.has(tokenAt(0n).toLowerCase()), true, "the oldest launch is back");
+  });
+
+  it("counts a launch whose own reads failed, and states that the list is short", async () => {
+    // 🔴 A ROW CAN VANISH WITHOUT A CAP, AND THAT IS THE SECOND SILENT
+    // SHORTFALL. `readBoardWith` drops a row whose name, supply or slot0 did
+    // not answer - correctly, because it cannot be priced - and nothing said
+    // so: `unreadable` stays empty, since no Portal failed. Uncapping /stats
+    // would have traded one silent shortfall for this one.
+    //
+    // The COUNT must not move. The Portal still reports the launch, so how many
+    // coins have launched is not in doubt; what cannot be stated is any total
+    // summed over the rows, and `omitted` is what tells the caller to decline.
+    const board = await readBoardWith(reader(6n, {failRow: 2n}), [PORTAL], {maxRows: null});
+    assert.equal(board?.entries.length, 5, "premise: the row really is dropped");
+    assert.equal(board?.reported, 6, "the launch exists and is still counted");
+    assert.equal(board?.omitted, 1, "and the shortfall is stated rather than silent");
+    assert.deepEqual(board?.unreadable, [], "no Portal failed here, one row did");
+    assert.deepEqual(board?.unpriced, [], "it is a failure, not a launch without a price");
   });
 
   it("answers a profile differently depending on which board it was handed", async () => {

@@ -305,6 +305,54 @@ export type Board = {
   /// Portals whose `tokenCount` could not be read. Their launches are missing
   /// from `entries` and there is no way to know how many that is.
   unreadable: readonly Address[];
+  /// HOW MANY LAUNCHES THE READABLE PORTALS SAY THEY HAVE MADE, before a single
+  /// row was built, a cap applied or a quote inspected.
+  ///
+  /// 🔴 IT IS THE ONLY HONEST ANSWER TO "HOW MANY COINS HAVE LAUNCHED", AND
+  /// `entries.length` IS NOT THAT NUMBER. Three separate things shorten the row
+  /// list below it - the row cap, a launch quoted in something this site cannot
+  /// price, and a row whose own reads failed - and every one of them leaves a
+  /// list that looks exactly like a complete one. Measured 2026-09-11: the
+  /// Portals reported 55 launches and `entries` held 54.
+  ///
+  /// IT COSTS NOTHING. `tokenCount` is already read for every Portal in the
+  /// first multicall, which is the call that decides which Portals are
+  /// `unreadable` at all. This is the sum of the answers that came back.
+  ///
+  /// Portals in `unreadable` are NOT in it, deliberately: their count is the one
+  /// thing that could not be read, so including a zero for them would be a
+  /// smaller total wearing the confidence of a complete one. A caller stating
+  /// this figure must therefore check `unreadable` is empty first - `/stats`
+  /// declines as a whole in that case, and the board prints a dash.
+  reported: number;
+  /// Launches that are real, that the Portals report, and that have NO USD
+  /// price here: Portal #6 records a quote per launch, and a launch quoted in
+  /// anything but Arc USDC cannot be priced by the arithmetic every figure on
+  /// this site uses. One exists today, 0xe4894e..., quoted in ARGUS.
+  ///
+  /// 🔴 A COUNT MUST INCLUDE THESE AND A PRICED TOTAL MUST NOT. That is the
+  /// whole reason they are named rather than merely dropped. "Coins launched"
+  /// is a count, so leaving one out is simply wrong; a market cap is a sum of
+  /// dollars, and there are no dollars to add for these, so a total that
+  /// excluded them silently would be right about the arithmetic and wrong about
+  /// what it claimed to cover. Naming them lets the figure say which it did.
+  ///
+  /// They are NOT a failure. `omitted` below is the failure.
+  unpriced: readonly Address[];
+  /// Launches that should be in `entries` and are not: dropped by the row cap,
+  /// or by a read of their own that failed.
+  ///
+  /// 🔴 EVERY PRICED TOTAL OVER `entries` IS SHORT BY EXACTLY THIS, SO A
+  /// NON-ZERO VALUE HERE MUST NULL THE FIGURE RATHER THAN SHRINK IT. A market
+  /// cap missing one launch is not approximately the market cap, it is a
+  /// smaller number rendered with the confidence of a correct one, which is the
+  /// thing this codebase refuses everywhere else.
+  ///
+  /// The two causes are folded into one number because a consumer does the same
+  /// thing about both: it cannot state the figure. Which of the two it was is
+  /// visible from the caller's own `maxRows` - an uncapped read can only ever
+  /// have failed - so splitting them would add a field nothing branches on.
+  omitted: number;
 };
 
 /// The slice of a viem public client the board needs. Narrow on purpose: it is
@@ -561,6 +609,10 @@ async function readBoardWith(
     sellTaxBps: number | null;
     quoteAsset: Address;
   };
+  /// Launches left out below because they have no USD price, NOT because
+  /// anything failed. See `Board.unpriced`: they are real launches and a COUNT
+  /// has to include them.
+  const unpriced: Address[] = [];
   const pending: Pending[] = [];
   resolved.forEach(({portal, address}, i) => {
     const r = launches[i];
@@ -628,6 +680,12 @@ async function readBoardWith(
           `[board] ${address} on ${portal} trades against ${quote}, not USDC. ` +
             `The board has no USD price for it, so the row is left out.`
         );
+        // 🔴 LEFT OUT OF THE ROWS, NOT OUT OF THE PAD. It is a real launch and
+        // it was invisible to every figure on the site, including the ones that
+        // are COUNTS and need no price at all - /stats read "54 coins launched"
+        // on a pad of 55. Naming it here is what lets a count include it while
+        // the dollar totals go on excluding it and saying so.
+        unpriced.push(address);
         return;
       }
       pending.push({
@@ -871,7 +929,25 @@ async function readBoardWith(
     };
   });
 
-  return {entries: entries.filter((e): e is BoardEntry => e !== null), unreadable};
+  const built = entries.filter((e): e is BoardEntry => e !== null);
+  // WHAT THE ROW LIST LEFT OUT, AS A NUMBER RATHER THAN AS A SILENCE.
+  //
+  // `wanted` is every launch the readable Portals reported, before the cap and
+  // before any read of a row's own. So a launch is in exactly one of three
+  // places: it built a row, it is `unpriced`, or it went missing - trimmed by
+  // `maxRows`, or dropped by one of the failures on the way down (an address
+  // that would not resolve, a record that would not decode, a `slot0` that did
+  // not answer). Every one of those drops is silent at the point it happens,
+  // which is precisely why the count is taken here, at the end, by subtraction:
+  // there is no branch left for a new drop to be added to without changing this
+  // number.
+  return {
+    entries: built,
+    unreadable,
+    reported: wanted.length,
+    unpriced,
+    omitted: wanted.length - unpriced.length - built.length,
+  };
 }
 
 /// React-cached, so a request that renders the board and folds it into /stats

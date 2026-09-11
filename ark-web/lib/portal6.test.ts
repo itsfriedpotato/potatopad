@@ -456,6 +456,17 @@ describe("the board reads Portal #6", () => {
       assert.deepEqual(board?.entries, []);
       assert.deepEqual(board?.unreadable, [], "the Portal answered; one launch on it has no USD price");
       assert.ok(errors.some((e) => e.toLowerCase().includes(OTHER_QUOTE)), "the log must name the quote");
+      // 🔴 COUNTED, THOUGH IT IS NOT PRICED, AND IT USED TO BE NEITHER. The
+      // launch is real and the Portal reports it, so a figure that COUNTS
+      // launches has to include it; only the figures denominated in dollars may
+      // leave it out. /stats printed 54 on a pad of 55 for exactly this row.
+      assert.equal(board?.reported, 1, "the Portal reports it whatever it is quoted in");
+      assert.deepEqual(
+        board?.unpriced.map((a) => a.toLowerCase()),
+        [TOKEN.toLowerCase()],
+        "the unpriced launch is NAMED, not merely dropped"
+      );
+      assert.equal(board?.omitted, 0, "nothing failed here, so nothing is missing unaccountably");
     });
   });
 

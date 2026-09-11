@@ -351,7 +351,12 @@ describe("readBoardWith", () => {
 
   it("reports an empty board with nothing unreadable when nothing has launched", async () => {
     const board = await readBoardWith(boardReader([0n, 0n], {}), BOTH);
-    assert.deepEqual(board, {entries: [], unreadable: []});
+    // FOUR ZEROES, AND EACH IS A DIFFERENT CLAIM. Both Portals answered, so
+    // `reported` is a measured nought rather than an unknown; nothing was left
+    // out for want of a price; and nothing went missing to a cap or a failed
+    // read. An empty pad is the one board on which every one of these agrees,
+    // which is what makes it the right place to pin the whole shape.
+    assert.deepEqual(board, {entries: [], unreadable: [], reported: 0, unpriced: [], omitted: 0});
   });
 
   it("asks every Portal's tokenCount in ONE multicall, so Portals cost no extra reads", async () => {
