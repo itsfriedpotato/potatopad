@@ -4,7 +4,7 @@ import Link from "next/link";
 import {useRouter} from "next/navigation";
 
 import {track, usdBucket} from "@/components/Analytics";
-import {useCallback, useEffect, useId, useRef, useState} from "react";
+import {useCallback, useEffect, useId, useMemo, useRef, useState} from "react";
 import {
   BaseError,
   ContractFunctionRevertedError,
@@ -20,6 +20,12 @@ import {
 } from "viem";
 
 import {ARGUS_LAUNCH_PORTAL, USDC_SCALE, arc, formatUsd, toNative18, toUsdc6} from "@/lib/arc";
+import {
+  curveReserves,
+  formatSupplyShare,
+  formatTokenCount,
+  previewDevBuy,
+} from "@/lib/devBuy";
 import {recordShape, structWordsAbi} from "@/lib/portals";
 import {
   PORTAL7_LAUNCH_ERRORS,
@@ -339,6 +345,23 @@ const MIN_TAX = 1;
 /// creator's tax, shared with liquidity, and never the creator's.
 const POOL_FEE_PCT = 1;
 
+/// The same fee in the unit v4 states it in, which is hundredths of a basis
+/// point: `ArgusV4Portal7.POOL_FEE` is the literal 10_000 and the Portal's own
+/// constructor asserts `POOL_FEE / 100 == TOTAL_FEE_FLOOR_BPS`, so the two
+/// numbers on this screen cannot drift apart without that assertion firing.
+const POOL_FEE_PIPS = POOL_FEE_PCT * 10_000;
+
+/// The pool's tick spacing and the extreme its curve runs to, both
+/// `ArgusV4Portal7` constants (`TICK_SPACING`, `MAX_USABLE_TICK`).
+///
+/// 🔴 THE SPACING IS NOT COSMETIC HERE, IT MOVES THE OPENING VALUATION. The
+/// Portal snaps the opening tick to a multiple of it, and 200 ticks is about
+/// 2% of price, so the pool opens at a valuation up to one percent away from
+/// the one that was asked for. On this pad's numbers it opens at $2,480.74
+/// rather than $2,500, and lib/devBuy.ts derives that rather than assuming it.
+const TICK_SPACING = 200;
+const MAX_USABLE_TICK = 887_200;
+
 /* ------------------------------------------------------------------ *
  * The opening buy
  * ------------------------------------------------------------------ */
@@ -364,6 +387,35 @@ const POOL_FEE_PCT = 1;
 /// a cap, a creator guesses at a number they cannot compute; told the truth,
 /// they send what they are willing to spend and get the rest back.
 const DEV_BUY_MAX_MULTIPLE = 4;
+
+/// The ceiling as the swap actually carries it: a tick move, not a multiple.
+///
+/// 🔴 THE MULTIPLE ABOVE IS THE ROUNDED, READABLE VIEW OF THIS NUMBER, and the
+/// preview below cannot use it. `ArgusV4DevBuyERC20._priceLimit` builds a
+/// `sqrtPriceLimitX96` from `tickNow +/- 13_863`, so the exact stopping price is
+/// a tick, and going through "4x" and back loses the agreement with the chain
+/// that lib/devBuy.ts is measured against.
+const DEV_BUY_MAX_TICK_MOVE = 13_863;
+
+/// The pool every launch on this screen opens, reduced to what an opening buy
+/// walks along: two virtual reserves and the price ceiling.
+///
+/// 🔴 IT IS A MODULE CONSTANT BECAUSE ITS INPUTS ARE. Supply, the opening
+/// valuation, the spacing and the ceiling are all fixed above, so the curve is
+/// the same for every launch this screen sends and there is nothing to
+/// recompute when the creator types. The derivation is exact and its agreement
+/// with Arc's own PoolManager is measured in lib/devBuy.ts.
+///
+/// Null is possible and is handled everywhere it is read: `curveReserves`
+/// refuses rather than guesses when the two currency orderings would disagree
+/// about the answer, and the screen then simply shows no preview.
+const LAUNCH_CURVE = curveReserves({
+  supply18: SUPPLY,
+  startFdvUsdc6: START_FDV_USDC6,
+  tickSpacing: TICK_SPACING,
+  maxUsableTick: MAX_USABLE_TICK,
+  maxTickMove: DEV_BUY_MAX_TICK_MOVE,
+});
 
 /// USDC held back from an opening buy so the launch can still pay for itself.
 ///
@@ -1217,6 +1269,40 @@ export default function CreatePage() {
     devBuyNative18 !== null &&
     devBuyNative18 > 0n &&
     balanceNative18 - devBuyNative18 < LAUNCH_GAS_RESERVE_NATIVE18;
+
+  /// WHAT THE AMOUNT ACTUALLY BUYS, IN SUPPLY.
+  ///
+  /// 🔴 A DOLLAR FIGURE ON ITS OWN TELLS A CREATOR NOTHING ABOUT THEIR OWN
+  /// TOKEN. Typing 100 into this box, they have no way to know whether that is
+  /// half a percent of the supply or forty percent of it, and the two are
+  /// entirely different launches. The one number they cannot get anywhere else
+  /// is the share, so it leads.
+  ///
+  /// NOT `amount / openingPrice`. The opening buy is a real v4 swap inside the
+  /// launch transaction, so it walks the curve it is buying from, and dividing
+  /// by the opening price overstates the tokens by more and more as the buy
+  /// grows. lib/devBuy.ts carries the derivation and the measurements it agrees
+  /// with; everything below just renders its answer.
+  ///
+  /// SIX DECIMAL PLACES, NOT EIGHTEEN, because that is the unit the Portal
+  /// spends in: `ArgusV4Portal7` pulls the opening buy as USDC at 6dp, and the
+  /// submit path already converts with this same `toUsdc6` before it approves
+  /// anything. Previewing at 18dp and spending at 6dp would put the figure on
+  /// screen a hair above what is bought.
+  const devBuyPreview = useMemo(() => {
+    if (LAUNCH_CURVE === null || devBuyNative18 === null || devBuyNative18 <= 0n) return null;
+    return previewDevBuy(LAUNCH_CURVE, {
+      offered6: toUsdc6(devBuyNative18),
+      supply18: SUPPLY,
+      buyTaxBps,
+      poolFeePips: POOL_FEE_PIPS,
+    });
+  }, [devBuyNative18, buyTaxBps]);
+
+  /// The ticker the figure is denominated in, only once it is one. An empty
+  /// ticker would render "38.38M " with a hole in it, and this field is
+  /// deliberately reachable before the basics are filled in.
+  const devBuyUnit = form.ticker.trim().toUpperCase() || "tokens";
 
   const basicsMissing = form.name.trim() === "" || form.ticker.trim() === "";
   // A token's imageURI is written at initialize and has no setter, so a launch
@@ -2614,6 +2700,57 @@ export default function CreatePage() {
               </span>
             </div>
           </Field>
+
+          {/* WHAT THE AMOUNT BUYS, DIRECTLY UNDER THE AMOUNT, and ahead of the
+              balance because it is the only figure here the creator cannot get
+              anywhere else. The balance is a convenience; this is the decision.
+
+              THE SHARE LEADS AND THE TOKEN COUNT FOLLOWS. "40% of supply" is a
+              sentence about the launch; "400,000,000 tokens" is a number that
+              needs the supply looked up before it means anything.
+
+              IT RENDERS BEHIND THE BALANCE WARNINGS TOO, deliberately. An
+              amount larger than the wallet holds is still an amount, and what
+              it would buy is still true of it - the warning below says the
+              wallet cannot send it, which is a different fact.
+
+              NOTHING AT ALL FOR NOTHING TYPED, a zero, or an amount that cannot
+              be parsed. `previewDevBuy` returns null for each, and the two that
+              are errors already have an `ErrorLine` of their own below. */}
+          {devBuyPreview !== null && (
+            <p className="mt-2 text-[12px] leading-relaxed text-bone">
+              <span className="tabular-nums">
+                {formatSupplyShare(devBuyPreview.supplyBps)} of supply,{" "}
+                {formatTokenCount(devBuyPreview.tokens18)} {devBuyUnit}
+              </span>
+              {/* 🔴 THE TAX IS NAMED HERE BECAUSE THE FIGURE IS NET OF IT, and
+                  a creator who does the division themselves will find this
+                  number lower than theirs and want to know why. The opening buy
+                  pays the creator's own buy tax: see the note at the foot of
+                  this card for the exemption that does NOT cover it. */}
+              <span className="text-muted"> after your {form.buyTax}% buy tax</span>
+            </p>
+          )}
+
+          {/* THE REFUND, NOT THE CAP. `DEV_BUY_MAX_MULTIPLE`'s note says the
+              ceiling must never be presented as a maximum to stay under, so
+              this appears only once it actually binds, and it leads with the
+              money coming back rather than with the rule.
+
+              🔴 `capped` ALONE IS THE WRONG TRIGGER, BY ABOUT A CENT. The
+              ceiling is a price, not a round number, so it starts binding at
+              $2,505.65 and the first dollar past it refunds fractions of a
+              cent. On that amount `capped` is true and the sentence would read
+              "the other $0.00 comes straight back", which describes a refund
+              that is not happening and makes the ceiling sound like it stopped
+              something. So the line waits until there is a cent to name; below
+              that the figure above it is already complete and true. */}
+          {devBuyPreview?.capped && devBuyPreview.refund6 >= 10_000n && (
+            <p className="mt-1.5 text-[12px] leading-relaxed tabular-nums text-muted">
+              The opening price ceiling stops this at {formatUsd(devBuyPreview.spent6)}. The other{" "}
+              {formatUsd(devBuyPreview.refund6)} comes straight back in the same transaction.
+            </p>
+          )}
 
           {/* The balance, only once it is a number. `undefined` is "not read
               yet" and null is "the read failed", and neither is worth a line of
