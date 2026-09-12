@@ -48,10 +48,10 @@
  * writes state BEFORE this loop as well as after it.
  */
 
-import {TOPIC, describeRevert, word} from "./abi.mjs";
+import {SEL, TOPIC, describeRevert, word} from "./abi.mjs";
 // `NOTHING_TO_CLAIM` is deliberately not imported any more: the sender used it
 // to tell a lost claim race from a broken one, and it sends no claims at all.
-import {NOTHING_DEPOSITED, SIM_FROM} from "./plan.mjs";
+import {CONVERT_CAP_EXHAUSTED, NOTHING_DEPOSITED, NOTHING_TO_CONVERT, SIM_FROM} from "./plan.mjs";
 import {castSend} from "./send.mjs";
 import {toNative18} from "./holders.mjs";
 import {quoteOf} from "./lines.mjs";
@@ -111,7 +111,15 @@ export function recheckVerdict(action, recheck) {
   // plans a downstream crank only with an accepted price on its row, as it does
   // a collect or a claim (their own branches below say the same). A row that
   // arrives here without one is refused, whatever its re-simulation says.
-  if (action.action === "syncDeposit" || action.action === "splitter-distribute" || action.action === "distribute") {
+  if (
+    action.action === "syncDeposit" ||
+    action.action === "splitter-distribute" ||
+    action.action === "distribute" ||
+    // A CONVERSION WITHOUT A PRICE HAS NO minOut, and a conversion without a
+    // minOut is the stolen-key case with the protection removed. `planConvert`
+    // never plans one; the sender refuses to be the place it becomes possible.
+    action.action === "convert"
+  ) {
     const dq = quoteOf(action);
     if (dq.ok && !dq.isGasToken && pricedAt(action, dq) === null) {
       return {
@@ -140,6 +148,62 @@ export function recheckVerdict(action, recheck) {
     const amount = word(recheck.ret, 0);
     if (amount === 0n) return {send: false, why: "nothing left unaccounted at the tracker; not sent"};
     return {send: true, why: `${amount} payout units still unaccounted`};
+  }
+
+  if (action.action === "convert") {
+    // 🔴 THE THIRD CRANK THAT RACES, AND THE ONLY ONE THAT SPENDS A BUDGET WHEN
+    // IT LOSES. `ArgusV4HookedSplitter7.convert` catches every converter failure
+    // and RETURNS (0,0) at status 1, so `ok` alone says nothing here either -
+    // and unlike a lost `collect()`, a conversion that fails still burns its gas
+    // and still leaves the queue where it was.
+    if (!recheck.ok) {
+      if (recheck.data && recheck.data.startsWith(NOTHING_TO_CONVERT)) {
+        return {send: false, why: "the queue emptied between the plan and the send (NothingToConvert)"};
+      }
+      if (recheck.data && recheck.data.startsWith(CONVERT_CAP_EXHAUSTED)) {
+        return {send: false, why: "this window's conversion budget was spent between the plan and the send (ConvertCapExhausted)"};
+      }
+      const d = describeRevert(recheck.data);
+      return {
+        send: false,
+        why: `state moved under the plan: convert() now reverts ${d.text}`,
+        problem: `convert re-simulation reverted with ${d.text}, which is neither NothingToConvert() nor ConvertCapExhausted(); not sent`,
+      };
+    }
+    if (recheck.ret.length < 2 + 64 * 2) {
+      return {
+        send: false,
+        why: "convert() re-simulation returned fewer than two words",
+        problem: "convert re-simulation returned a short answer; not sent",
+      };
+    }
+    const spent = word(recheck.ret, 0);
+    const got = word(recheck.ret, 1);
+    if (spent === 0n && got === 0n) {
+      return {
+        send: false,
+        why: "convert() would now return (0,0): the converter would refuse and the splitter would emit ConversionFailed",
+        problem:
+          "convert re-simulation returned (0,0) - a conversion that FAILS at status 1, spending gas and this " +
+          "window's budget to move nothing; not sent",
+      };
+    }
+    const minOut = BigInt(action.minOut ?? 0n);
+    if (minOut === 0n) {
+      return {
+        send: false,
+        why: "this convert row carries no minOut, and a conversion with minOut 0 is the one this keeper never sends",
+        problem: "a convert row reached the sender with minOut 0, which planConvert never plans; not sent",
+      };
+    }
+    if (got < minOut) {
+      return {
+        send: false,
+        why: `the re-simulation realises ${got} USDC units, under this plan's minOut ${minOut}`,
+        problem: "convert re-simulation realised less than its own minOut, which the converter should have refused; not sent",
+      };
+    }
+    return {send: true, why: `${spent} quote units would realise ${got} USDC units, at or above minOut ${minOut}`};
   }
 
   if (action.action === "creator-claim") {
@@ -293,6 +357,29 @@ export function receiptOutcome(action, receipt) {
   // well as the tracker's, because a receipt whose parked payouts are invisible
   // reads as a receipt with none.
   const payFailed = count(TOPIC.payFailed) + count(TOPIC.splitterPayFailed);
+  if (action.action === "convert") {
+    // `Converted` is the only proof a conversion happened: the failure path is
+    // `ConversionFailed` at status 1, which moves nothing and still looks like a
+    // successful transaction from the receipt's status byte alone.
+    const converted = count(TOPIC.converted);
+    const failed = count(TOPIC.conversionFailed);
+    if (converted === 0) {
+      return {
+        paid,
+        payFailed,
+        why:
+          failed > 0
+            ? "this conversion emitted ConversionFailed: the converter refused, the queue is untouched and the gas is spent"
+            : "this conversion emitted no Converted event: nothing was converted",
+        problem: true,
+      };
+    }
+    return {
+      paid,
+      payFailed,
+      why: payFailed > 0 ? `converted, with ${paid} paid and ${payFailed} PARKED` : `converted, ${paid} paid`,
+    };
+  }
   if (action.action === "splitter-distribute") {
     // A splitter crank that emitted no `Distributed` did nothing at all, whatever
     // its status byte says: `distribute()` returns early on an unbound range and
@@ -372,9 +459,11 @@ export async function broadcast({actions, rpc, url, rpcEnvName, flags, quiet, pr
     const target =
       a.action === "collect"
         ? a.locker
-        : a.action === "splitter-distribute" || a.action === "creator-claim"
-          ? a.splitter
-          : a.tracker;
+        : a.action === "convert"
+          ? a.forwarder
+          : a.action === "splitter-distribute" || a.action === "creator-claim"
+            ? a.splitter
+            : a.tracker;
     if (!target) {
       problems.push(
         `${a.action} for ${a.symbol ?? a.token ?? "an unnamed launch"} has NO TARGET ADDRESS on its ` +
@@ -384,15 +473,54 @@ export async function broadcast({actions, rpc, url, rpcEnvName, flags, quiet, pr
       a.skipped = [`no target address on the plan row for a ${a.action}`];
       continue;
     }
+    // 🔴 A CONVERSION GOES THROUGH THE FORWARDER OR IT DOES NOT GO AT ALL.
+    // `ArgusV4HookedSplitter7.convert` is keeper-only and the launch's frozen
+    // keeper is the Safe's `ArgusKeeperForwarder`, so a send aimed at the
+    // splitter cannot succeed - but that is not why this check exists. It exists
+    // because the forwarder is where the Safe can stop every live launch's
+    // conversions at once by accepting no key, and a keeper that could route
+    // around it, even by a planner defect, would be a keeper the Safe cannot
+    // switch off. The target, the selector and the sending account are all
+    // checked here, at the last point before a transaction is built.
+    if (a.action === "convert") {
+      const t = String(target).toLowerCase();
+      const why = !a.forwarder
+        ? "its plan row names no forwarder"
+        : t !== String(a.forwarder).toLowerCase()
+          ? `its target ${target} is not the forwarder ${a.forwarder} the launch froze`
+          : a.splitter && t === String(a.splitter).toLowerCase()
+            ? `its target is the splitter ${a.splitter} itself, which only the forwarder may call`
+            : !String(a.calldata ?? "").startsWith(SEL.forwarderConvert)
+              ? `its calldata is not convert(address,uint256,uint256) (${String(a.calldata ?? "").slice(0, 10)})`
+              : !a.from
+                ? "its plan row names no accepted keeper key to send it from"
+                : null;
+      if (why) {
+        problems.push(
+          `convert for ${a.symbol ?? a.token ?? "an unnamed launch"} was NOT sent: ${why}. A conversion is sent ` +
+            `through the Safe's forwarder and never to a splitter directly; this is a defect in the planner, ` +
+            `not a chain state.`
+        );
+        a.receipts = [];
+        a.skipped = [`the forwarder path could not be verified: ${why}`];
+        continue;
+      }
+    }
     const datas = Array.isArray(a.calldata) ? a.calldata : [a.calldata];
     a.receipts = [];
     a.skipped = [];
     for (const data of datas) {
       // F-15: the recheck is INSIDE the try. A transport death here used to
       // unwind the whole run before the state file and the report were written.
+      // WHO THE RE-SIMULATION IS MADE AS. Every other crank here is
+      // permissionless, so it is simulated from nobody in particular. A
+      // conversion is not: the forwarder refuses any caller the Safe has not
+      // accepted, so simulating it from {SIM_FROM} would answer `NotKeeper`
+      // about a key that is perfectly good and refuse every conversion there is.
+      const simFrom = a.action === "convert" ? a.from : SIM_FROM;
       let recheck;
       try {
-        recheck = await rpc.call(target, data, SIM_FROM);
+        recheck = await rpc.call(target, data, simFrom);
       } catch (e) {
         problems.push(
           `${a.action} on ${target}: the pre-send re-simulation could not be made (${e.message}); ` +

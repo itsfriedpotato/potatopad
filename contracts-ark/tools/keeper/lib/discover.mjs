@@ -38,7 +38,10 @@
  */
 
 import {SEL, ZERO, addrWord, contractAddress, decodeString, encAddr, encUint, word} from "./abi.mjs";
-import {LINES, knownWidths, line, shape} from "./lines.mjs";
+import {FIXED_QUOTE, LINES, knownWidths, line, shape} from "./lines.mjs";
+
+/** A seed entry that is an address, and not a placeholder wearing one's clothes. */
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
 /**
  * Every `launches(address)` width each line can decode, ascending.
@@ -220,6 +223,95 @@ export async function padTaxCeiling(rpc, pad, kind) {
   // answering some other function that happens to share four bytes.
   if (!Number.isFinite(v) || v === 0 || v > 10_000) return {maxTaxBps: fallback, source: "lines.mjs bounds"};
   return {maxTaxBps: v, source: "the pad's own MAX_TAX_BPS()"};
+}
+
+/**
+ * WHICH PORTAL THIS IS, AT THE ONE WIDTH TWO OF THEM SHARE.
+ *
+ * 🔴 PORTAL #6 AND PORTAL #7 ARE INDISTINGUISHABLE BY RECORD, AND THAT IS NOT A
+ * NEAR MISS - IT IS AN EXACT COLLISION. Both declare `LAUNCH_STRUCT_WORDS() =
+ * 11`; both return the same eleven words, in the same order, with the same
+ * names; both classify as `v4hooked` on the same three getters. A #7 pad read as
+ * a #6 pad therefore decodes with `ok: true`, at the right offsets, and every
+ * field it reports is TRUE. What it misses is everything #7 added:
+ *
+ *   - word 10 is the pool's PAIRING quote and no longer the payout asset, so a
+ *     reader that treats it as both prices an ARGUS-paired launch's USDC
+ *     payouts in ARGUS - the `sumByCurrency` defect in `ark-web` (review L-3);
+ *   - the splitter has a keeper-only `convert`, a queue, a frozen route and a
+ *     seven-day in-kind fallback, none of which anything would crank;
+ *   - the creator's share can sit in a THIRD bucket a #6 claim never reads.
+ *
+ * So the discriminator is a getter, and it is `registry()`: `ArgusV4Portal7`
+ * holds its `ArgusQuoteRouteRegistry` as an immutable and publishes it, and
+ * `ArgusV4Portal6` has no such field. Measured on the two compiled ABIs, both
+ * directions.
+ *
+ * 🔴 AND IT IS TWO-SIDED, for `padKind`'s reason. "Answers `registry()`" alone
+ * would make any future Portal that grows that getter a #7 and read its launches
+ * as #7 launches. So the answer must also BE a route registry: the address is
+ * asked for `usdc()` - which must be the asset this whole tool scales and prices
+ * against - and for `keeper()`, the forwarder every launch freezes. A pad that
+ * answers `registry()` and whose registry does not answer both is REFUSED whole,
+ * not read as a #6: an eleven-word record that is not the #6 record and not the
+ * #7 record is a shape nobody has described.
+ */
+export async function padRevision(rpc, pad, S) {
+  if (!S || !S.probesRegistry) {
+    return {ok: true, revision: null, why: "this width is not one two Portals share, so there is nothing to ask"};
+  }
+  const r = await rpc.call(pad, SEL.registry);
+  // A REVERT IS THE ANSWER HERE, and it is the only place in this file where
+  // that is true by design rather than by accident: `ArgusV4Portal6` has no
+  // `registry()` and no fallback, so an unmatched selector reverts with no data.
+  if (!r.ok) {
+    return {ok: true, revision: 6, why: "registry() reverts: a Portal #6, which holds no route registry"};
+  }
+  const a = readAddr(r, "registry()");
+  if (!a.ok) {
+    return {ok: false, why: `${a.why}, so whether this pad is a Portal #6 or a Portal #7 is UNKNOWN`};
+  }
+  if (a.value === null) {
+    return {
+      ok: false,
+      why:
+        "registry() answers address(0). Portal #7's constructor requires a registry with code, and Portal " +
+        "#6 has no such getter at all, so this pad is neither - and its eleven-word record would have to be " +
+        "read as one of the two to be read at all",
+    };
+  }
+  const [k, u] = await Promise.all([rpc.call(a.value, SEL.keeper), rpc.call(a.value, SEL.usdc)]);
+  const kk = readAddr(k, `the registry's keeper()`);
+  const uu = readAddr(u, `the registry's usdc()`);
+  if (!kk.ok || !uu.ok) {
+    return {
+      ok: false,
+      why:
+        `this pad answers registry() = ${a.value}, and at that address ${!kk.ok ? kk.why : uu.why}. A Portal ` +
+        `#7 route registry answers both; refusing rather than reading an eleven-word record as a #7 on one ` +
+        `getter alone`,
+    };
+  }
+  if (uu.value !== FIXED_QUOTE.asset) {
+    return {
+      ok: false,
+      why:
+        `this pad's registry ${a.value} names usdc() = ${uu.value ?? "address(0)"}, not ${FIXED_QUOTE.asset}. ` +
+        `What its launches convert INTO would not be the asset every amount in this keeper is scaled and ` +
+        `priced against, and nothing here could value a payout in it`,
+    };
+  }
+  return {
+    ok: true,
+    revision: 7,
+    registry: a.value,
+    // May be `address(0)`: a registry with no keeper refuses every new non-keep
+    // launch at `initialize` (`NoKeeper`), which is a state, not a failure.
+    forwarder: kk.value,
+    why:
+      `registry() answers ${a.value}, which names ${FIXED_QUOTE.symbol} and the keeper forwarder ` +
+      `${kk.value ?? "address(0)"}`,
+  };
 }
 
 /**
@@ -811,6 +903,24 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500} = {}) {
   // reason: the ceiling the decode is bounded against is the one THIS Portal
   // enforces, not the one this repository last wrote down.
   const ceiling = await padTaxCeiling(rpc, pad, kind);
+  // WHICH PORTAL THIS IS, at the one width two of them share, and once per pad
+  // rather than once per launch. A pad that answers `registry()` with something
+  // that is not a route registry is refused WHOLE, for {padShape}'s reason: the
+  // alternative is reading every launch on it as a Portal #6 launch, which is a
+  // decode that succeeds and is wrong about what the launch pays out.
+  const rev = await padRevision(rpc, pad, sh.shape);
+  if (!rev.ok) {
+    return {
+      pad,
+      kind,
+      ok: false,
+      why: rev.why,
+      launchWords: sh.words,
+      launchWordsSource: sh.widthSource,
+      tokenCount: n,
+      launches: [],
+    };
+  }
 
   const launches = [];
   for (let i = 0; i < Math.min(n, limit); i++) {
@@ -834,6 +944,13 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500} = {}) {
       const qa = await readQuoteAsset(rpc, kind, L);
       Object.assign(L, qa.fields);
       if (qa.problems.length) L.readProblems = [...(L.readProblems ?? []), ...qa.problems];
+      // PORTAL #7 ONLY, and gated on the PAD's revision rather than on any field
+      // of the launch: the splitter's #7 getters do not exist on #6's splitter,
+      // so asking a #6 launch for them is a selector the real contract cannot
+      // answer - the collapse `padTaxCeiling` refuses to make with MAX_TAX_BPS().
+      const cn = await readConversion(rpc, L, rev);
+      Object.assign(L, cn.fields);
+      if (cn.problems.length) L.readProblems = [...(L.readProblems ?? []), ...cn.problems];
     }
     launches.push(L);
   }
@@ -842,6 +959,10 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500} = {}) {
     kind,
     ok: true,
     tokenCount: n,
+    portalRevision: rev.revision,
+    registry: rev.registry ?? null,
+    registryKeeper: rev.forwarder ?? null,
+    portalRevisionWhy: rev.why,
     launchWords: sh.words,
     // WHICH SOURCE HELD THE WIDTH UP, beside the width, for the same reason
     // `maxTaxBpsSource` sits beside the ceiling: "the Portal says 10" and "a
@@ -1042,6 +1163,252 @@ export async function readQuoteAsset(rpc, kind, launch) {
 }
 
 /**
+ * WHAT A PORTAL #7 LAUNCH CONVERTS, THROUGH WHAT, FOR WHOM, AND HOW LONG IT HAS
+ * WAITED - READ OFF THE SPLITTER, WHICH IS THE CONTRACT THAT DOES IT.
+ *
+ * 🔴 WORD 10 IS THE PAIRING, NOT THE PAYOUT, AND THIS IS WHERE THE DIFFERENCE
+ * ENTERS THE KEEPER. The record cannot answer "what will this launch pay its
+ * treasury, its creator and its holders in" - on a converting launch that is
+ * USDC while word 10 says ARGUS, and nothing in the Portal's struct or in
+ * `TokenCreated` says so. The splitter says so: `converts()` is the flag it
+ * froze at `initialize`, and `trackerPayoutAsset()` is the asset it will fund
+ * the tracker with. Both are read here, once, and every plan downstream keys on
+ * `payoutAsset` rather than on the quote.
+ *
+ * 🔴 AND THE FROZEN ROUTE IS KEPT AS RAW WORDS AS WELL AS DECODED FIELDS. The
+ * converter's depth read takes the whole `QuoteRoute` struct back as an
+ * argument, and the safest possible encoding of it is the one the splitter just
+ * handed us: `route()` returns a STATIC tuple, whose return encoding is
+ * byte-identical to its argument encoding, so `quoteDepth` is called with the
+ * eight words verbatim rather than with eight fields re-encoded by hand. A
+ * re-encoding is a second implementation of a layout, and this file's whole
+ * thesis is that a second implementation of a layout is a defect waiting for a
+ * struct change.
+ *
+ * Everything here is REFUSED rather than defaulted: a converting launch whose
+ * keeper, route, cap or clock could not be read is a launch this keeper will not
+ * plan a conversion for, and it says which read failed.
+ */
+export async function readConversion(rpc, launch, rev) {
+  if (!rev || rev.revision !== 7) return {fields: {}, problems: []};
+  const fields = {portalRevision: 7, registry: rev.registry};
+  const problems = [];
+  const s = launch.splitter ?? null;
+  // A #7 launch with no splitter is already a named refusal in
+  // `planSplitterDistribute`; there is nothing here to add to it.
+  if (!s) return {fields, problems};
+  const bad = (why) => {
+    fields.conversionUnreadable = why;
+    problems.push(`${launch.token}: ${why}`);
+    return {fields, problems};
+  };
+
+  const [cv, reg, tpa] = await Promise.all([
+    rpc.call(s, SEL.converts),
+    rpc.call(s, SEL.registry),
+    rpc.call(s, SEL.trackerPayoutAsset),
+  ]);
+  const c = readWord(cv, "splitter.converts()");
+  if (!c.ok) return bad(`${c.why}, so whether this launch pays in USDC or in its own quote is UNKNOWN`);
+  const sr = readAddr(reg, "splitter.registry()");
+  if (!sr.ok) return bad(sr.why);
+  if ((sr.value ?? null) !== rev.registry) {
+    return bad(
+      `the Portal names route registry ${rev.registry} and its splitter names ${sr.value ?? "address(0)"}. ` +
+        `Portal #7 binds the two at construction and at every pointer change, so a disagreement is a state ` +
+        `this keeper cannot explain - and the registry is what says whether this launch converts at all`
+    );
+  }
+  const pa = readAddr(tpa, "splitter.trackerPayoutAsset()");
+  if (!pa.ok) return bad(pa.why);
+  fields.trackerPayoutAsset = pa.value;
+
+  if (c.value !== 1n) {
+    fields.converts = false;
+    fields.payoutAsset = launch.quoteAsset ?? null;
+    fields.payoutSource =
+      "the splitter's converts() is false: this launch's quote is USDC or keep-listed, and every named " +
+      "recipient is paid in it, exactly as on Portal #6";
+    return {fields, problems};
+  }
+
+  fields.converts = true;
+  fields.payoutAsset = FIXED_QUOTE.asset;
+  fields.payoutSource =
+    "the splitter's converts() is true: the treasury, the creator and the holders are paid in USDC, " +
+    "whatever the pool is paired against";
+
+  const [kp, cap, clk, sa, tt, tc, td, rt, cw, cvt, tre] = await Promise.all([
+    rpc.call(s, SEL.keeper),
+    rpc.call(s, SEL.convertCapPpm),
+    rpc.call(s, SEL.convertClock),
+    rpc.call(s, SEL.staleAfter),
+    rpc.call(s, SEL.toConvertTreasury),
+    rpc.call(s, SEL.toConvertCreator),
+    rpc.call(s, SEL.toConvertDividend),
+    rpc.call(s, SEL.route),
+    rpc.call(s, SEL.convertWindow),
+    rpc.call(s, SEL.converter),
+    rpc.call(s, SEL.treasury),
+  ]);
+
+  const keeper = readAddr(kp, "splitter.keeper()");
+  if (!keeper.ok) return bad(keeper.why);
+  if (keeper.value === null) {
+    return bad(
+      "this launch converts and its frozen keeper is address(0), which `_freeze` refuses (NoKeeper). " +
+        "Nothing could ever call convert() on it"
+    );
+  }
+  const converter = readAddr(cvt, "splitter.converter()");
+  if (!converter.ok) return bad(converter.why);
+  if (converter.value === null) return bad("splitter.converter() is address(0); nothing could sell the queue");
+  const treasury = readAddr(tre, "splitter.treasury()");
+  if (!treasury.ok) return bad(treasury.why);
+
+  const clkW = readWord(clk, "splitter.convertClock()");
+  if (!clkW.ok) return bad(clkW.why);
+  const saW = readWord(sa, "splitter.STALE_AFTER()");
+  if (!saW.ok) return bad(saW.why);
+  const staleAfter = Number(saW.value);
+  if (!Number.isFinite(staleAfter) || staleAfter === 0) {
+    return bad(`splitter.STALE_AFTER() is ${saW.value}, which is not a delay this keeper can count against`);
+  }
+
+  const q = [];
+  for (const [name, r] of [["toConvertTreasury", tt], ["toConvertCreator", tc], ["toConvertDividend", td]]) {
+    const v = readWord(r, `splitter.${name}()`);
+    if (!v.ok) return bad(v.why);
+    q.push(v.value);
+  }
+
+  // 🔴 THE WATCH IS BUILT BEFORE THE BUDGET IS READ, AND SURVIVES IT FAILING.
+  // What `watchConversion` needs is the queue, the clock and STALE_AFTER, and
+  // none of those three is moving. The budget-shaped reads below - the tier cap,
+  // the frozen route and the window's spend - are exactly the ones Portal #7's
+  // security review is moving OFF the splitter and into `ArgusKeeperForwarder`.
+  // Built the old way, a single `bad()` on any of them discarded this whole
+  // record, so every converting launch would read as `conversionUnreadable` the
+  // day that lands - and the stuck-launch warning, the one thing in this keeper
+  // that is not merely latency, would go silent at precisely the moment the ABI
+  // moved under it. A budget this keeper cannot read is a conversion it cannot
+  // PLAN. It is not a queue it cannot SEE.
+  fields.conversion = {
+    splitter: s,
+    // THE ONLY ADDRESS THAT CAN CONVERT THIS LAUNCH. Frozen at `initialize` and
+    // readable nowhere else; the registry's current keeper is recorded beside it
+    // so a report can say when the two have parted.
+    keeper: keeper.value,
+    registryKeeper: rev.forwarder ?? null,
+    converter: converter.value,
+    treasury: treasury.value,
+    clock: Number(clkW.value),
+    staleAfter,
+    queue: {treasury: q[0], creator: q[1], dividend: q[2], total: q[0] + q[1] + q[2]},
+  };
+  if (keeper.value !== (rev.forwarder ?? null)) {
+    problems.push(
+      `${launch.token}: this launch froze keeper ${keeper.value} and its registry now names ` +
+        `${rev.forwarder ?? "address(0)"}. The FROZEN one is the only address that can convert it; a key ` +
+        `accepted by the other forwarder reaches nothing here.`
+    );
+  }
+  // A budget-shaped read that fails leaves the launch WATCHED and unplannable,
+  // named on both counts rather than dropped from the run.
+  const cannotPlan = (why) => {
+    fields.conversion.budgetUnreadable = why;
+    problems.push(`${launch.token}: ${why}`);
+    return {fields, problems};
+  };
+
+  const capW = readWord(cap, "splitter.convertCapPpm()");
+  if (!capW.ok) return cannotPlan(capW.why);
+  const capPpm = Number(capW.value);
+  // A converting launch froze a tier cap that was non-zero (`TierDisabled`
+  // otherwise) and the registry's own bound is 1,000,000 ppm - the unit's whole.
+  if (!Number.isFinite(capPpm) || capPpm === 0 || capPpm > 1_000_000) {
+    return cannotPlan(
+      `splitter.convertCapPpm() is ${capW.value}, which is not a conversion cap: a converting launch froze ` +
+        `a non-zero tier cap, and the registry's own ceiling is 1,000,000 ppm`
+    );
+  }
+  // Each budget field lands the moment it is VALIDATED, not once all three are.
+  // A later one failing must not retract an earlier one that was read correctly:
+  // the route in particular is what groups this launch onto its route at all.
+  fields.conversion.capPpm = capPpm;
+
+  if (!rt.ok || rt.ret.length < 2 + 64 * 8) {
+    return cannotPlan(
+      `splitter.route() ${rt.ok ? `returned ${(rt.ret.length - 2) / 64} words, expected 8` : `reverted: ${rt.err}`}, ` +
+        `so what this launch sells its queue on is UNKNOWN`
+    );
+  }
+  const route = {
+    venue: Number(word(rt.ret, 0)),
+    quote: addrWord(rt.ret, 1),
+    pool: addrWord(rt.ret, 2),
+    usdc: addrWord(rt.ret, 3),
+    fee: Number(word(rt.ret, 4)),
+    tickSpacing: Number(asInt24(word(rt.ret, 5))),
+    surchargeBps: Number(word(rt.ret, 6)),
+    maxPerWindow: word(rt.ret, 7),
+    // The eight words verbatim, for `quoteDepth((...))`. See this function's
+    // header: the tuple is static, so this IS its argument encoding.
+    words: rt.ret.slice(2),
+  };
+  if (route.venue === 0 || route.venue > 3) {
+    return cannotPlan(`the frozen route's venue is ${route.venue}; a converting launch froze V2, V3 or V4 and never NONE`);
+  }
+  if (route.quote !== (launch.quoteAsset ?? null)) {
+    return cannotPlan(
+      `the frozen route sells ${route.quote}, and this launch's quote is ${launch.quoteAsset ?? "address(0)"}. ` +
+        `The registry validates one against the other at every write, so a disagreement is a state this ` +
+        `keeper cannot explain`
+    );
+  }
+  if (route.maxPerWindow === 0n) {
+    return cannotPlan("the frozen route's maxPerWindow is 0, which the registry refuses (RouteCeilingZero): nothing could convert");
+  }
+  if (route.surchargeBps > 1000) {
+    return cannotPlan(`the frozen route's surchargeBps is ${route.surchargeBps}, above the registry's own 1000 ceiling`);
+  }
+  fields.conversion.route = route;
+
+  if (!cw.ok || cw.ret.length < 2 + 64 * 3) {
+    return cannotPlan(
+      `splitter.convertWindow() ${cw.ok ? `returned ${(cw.ret.length - 2) / 64} words, expected 3` : `reverted: ${cw.err}`}, ` +
+        `so how much of this window's budget is already spent is UNKNOWN`
+    );
+  }
+
+  const [pt, pk] = await Promise.all([
+    rpc.call(s, SEL.claimableUsdc6 + encAddr(treasury.value ?? ZERO)),
+    rpc.call(s, SEL.claimableUsdc6 + encAddr(launch.splitterTracker ?? launch.tracker ?? ZERO)),
+  ]);
+  const parkedTreasury = readWord(pt, "splitter.claimableUsdc6(treasury)");
+  const parkedTracker = readWord(pk, "splitter.claimableUsdc6(tracker)");
+
+  // THE BUDGET-SHAPED HALF, merged onto the record the watch already holds. Read
+  // the header above: these are the fields moving to `ArgusKeeperForwarder`, and
+  // they are added here so that losing them costs a PLAN and never a WATCH.
+  Object.assign(fields.conversion, {
+    window: {
+      openedAt: Number(word(cw.ret, 0)),
+      ppmUsed: Number(word(cw.ret, 1)),
+      quoteUsed: word(cw.ret, 2),
+    },
+    // USDC that was PUSHED and did not land. Not a plan of its own: it is paid
+    // by anyone's `claim(account)`, and the report says so rather than silently
+    // leaving two addresses' money out of every figure.
+    parkedUsdc6: {
+      treasury: parkedTreasury.ok ? parkedTreasury.value : null,
+      tracker: parkedTracker.ok ? parkedTracker.value : null,
+    },
+  });
+  return {fields, problems};
+}
+
+/**
  * The token's own view of its parts. Read from the token, never guessed.
  *
  * 🔴 EVERY FIELD HERE CARRIES ITS READ'S OUTCOME, NOT JUST ITS VALUE. Before the
@@ -1165,6 +1532,22 @@ export async function discover(rpc, seed, state = {}) {
   const seedSet = new Set((seed.pads ?? []).map((p) => p.toLowerCase()));
 
   for (const p of seed.pads ?? []) {
+    // 🔴 A SEED ENTRY THAT IS NOT AN ADDRESS IS A PROBLEM, NEVER A PLACEHOLDER.
+    // A pad that does not exist yet belongs under `awaiting`, which is printed
+    // and verified against nothing. The temptation is to let `pads` carry a
+    // marker too and skip anything that does not parse - and that rule makes a
+    // TYPO'D pad address indistinguishable from a deliberate placeholder, so a
+    // live pad silently leaves the keeper's world. It is reported, and the run
+    // is incomplete, which is what every other unreadable thing here does.
+    if (typeof p !== "string" || !ADDRESS.test(p)) {
+      problems.push(
+        `the seed's \`pads\` list carries ${JSON.stringify(p)}, which is not a 20-byte address. This is NOT ` +
+          `read as a placeholder and NOT skipped quietly: a mistyped pad address that vanished into a ` +
+          `placeholder rule is a live pad nobody would ever look at again. A pad that is not deployed yet ` +
+          `belongs under \`awaiting\` in tools/keeper/pads.json.`
+      );
+      continue;
+    }
     const row = await verifySeedPad(rpc, p);
     if (!row.ok) {
       problems.push(`seeded pad ${p} is not a pad right now: ${row.why}`);
@@ -1253,5 +1636,40 @@ export async function discover(rpc, seed, state = {}) {
     }
   }
 
-  return {pads, padLaunches: withLaunches, walks, problems, discoveredPads};
+  return {pads, padLaunches: withLaunches, walks, problems, discoveredPads, awaiting: awaitingOf(seed, problems)};
+}
+
+/**
+ * PADS THAT DO NOT EXIST YET: PRINTED EVERY RUN, VERIFIED AGAINST NOTHING, AND
+ * NOT A PROBLEM.
+ *
+ * 🔴 WHY THIS IS NOT JUST AN ENTRY IN `pads`. A placeholder in `pads` reaches
+ * {verifySeedPad}, which reports "the pad I was told about is not a pad" and
+ * exits 1 - correctly, for an address that should exist. For a contract that is
+ * BUILT AND NOT DEPLOYED that would mean an hourly keeper exiting non-zero
+ * forever, and an exit code that is always 1 is an exit code that has stopped
+ * saying anything. So the placeholder lives in its own list, where nothing is
+ * verified and nothing is cranked, and the report prints it every run.
+ *
+ * 🔴 AND THE OTHER DIRECTION IS THE ONE THAT COULD HIDE A PAD. An `awaiting`
+ * entry whose address has been FILLED IN is a live pad sitting in the one list
+ * this keeper never looks at, so that is a problem with the remedy in it. The
+ * deployer walk would also find it - which is the backstop, not the plan.
+ */
+function awaitingOf(seed, problems) {
+  const out = [];
+  for (const a of seed.awaiting ?? []) {
+    const address = typeof a === "string" ? a : (a?.address ?? null);
+    const name = typeof a === "string" ? null : (a?.name ?? null);
+    const why = typeof a === "string" ? null : (a?.why ?? null);
+    if (typeof address === "string" && ADDRESS.test(address)) {
+      problems.push(
+        `the seed's \`awaiting\` entry ${name ?? address} now carries a REAL address (${address}), and ` +
+          `nothing under \`awaiting\` is verified, discovered or cranked. Move it into \`pads\` with its ` +
+          `provenance so it is checked against chain state on every run.`
+      );
+    }
+    out.push({name, address, why, verified: false});
+  }
+  return out;
 }

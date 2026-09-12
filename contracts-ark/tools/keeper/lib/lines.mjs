@@ -220,6 +220,25 @@ const SHAPE_FIELDS = [
   // that dropped the word would value an 18-decimal quote at six, which is a
   // 1e12 error that decodes cleanly.
   "quoteAssetWord",
+  // 🔴 WHETHER A PAD AT THIS WIDTH MAY LEGITIMATELY BE ASKED `registry()`, AND
+  // WHY THAT IS A SHAPE FIELD RATHER THAN A TRY-AND-SEE.
+  //
+  // Portal #6 and Portal #7 return the SAME eleven words, in the same order,
+  // with the same meanings, and both declare `LAUNCH_STRUCT_WORDS() = 11`. So
+  // the record separates them from nothing and the width separates them from
+  // each other not at all: a #7 pad read as a #6 pad decodes cleanly, at the
+  // right offsets, and every field is true - except that the launch's PAYOUT
+  // asset is not word 10 and its splitter has a second crank stage nobody
+  // planned. `registry()` is the discriminator (`discover.mjs.padRevision`).
+  //
+  // It is gated here, and not simply sent to every pad, for the reason
+  // `padTaxCeiling` gives about `MAX_TAX_BPS()` and `declaresStructWidth` gives
+  // about `LAUNCH_STRUCT_WORDS()`: a selector sent to a contract that cannot
+  // answer it comes back as a revert, and a revert read as an answer is this
+  // tool's own defect class. At every OTHER width the answer is already known
+  // from the Portal's constructor - there is no registry and there never was -
+  // so the question is not asked.
+  "probesRegistry",
   // 🔴 A PROPERTY OF THE REVISION, WHICH IS WHY IT IS HERE AND NOT ON THE LINE.
   // The bond latch arrived WITH the tenth word: the ten-word Portal deploys
   // hooks that answer `bonded()`/`bondBound()`, and the nine-word Portal's hook
@@ -251,6 +270,7 @@ const SHAPES = {
       sellTaxWord: null,
       tickBondWord: null,
       quoteAssetWord: null,
+      probesRegistry: false,
       // No hook on this line at all, so there is nothing to ask.
       hasHookBond: false,
       witnessed: true,
@@ -276,6 +296,7 @@ const SHAPES = {
       sellTaxWord: null,
       tickBondWord: null,
       quoteAssetWord: null,
+      probesRegistry: false,
       // The HOOKLESS v4 line - there is no hook by definition.
       hasHookBond: false,
       // 🔴 n = 0. `ArgusV4Portal` has NEVER BEEN DEPLOYED - the census walked the
@@ -305,6 +326,7 @@ const SHAPES = {
       sellTaxWord: 6,
       tickBondWord: null,
       quoteAssetWord: null,
+      probesRegistry: false,
       // Predates the milestone by two revisions. n = 0 on chain, so unlike the
       // nine-word row below this one has never been asked - it is inferred from
       // the revision order and is marked `witnessed: false` like the rest of it.
@@ -327,6 +349,7 @@ const SHAPES = {
       sellTaxWord: 7,
       tickBondWord: null,
       quoteAssetWord: null,
+      probesRegistry: false,
       // MEASURED on the hook behind JOAN, `0x586824bF…`: `bonded()` and
       // `bondBound()` both REVERT while `buyTaxBps()` answers 100, so the revert
       // is the contract's shape and not a dead endpoint.
@@ -352,6 +375,7 @@ const SHAPES = {
       // would be indistinguishable from the shape below it.
       tickBondWord: 9,
       quoteAssetWord: null,
+      probesRegistry: false,
       // 🔴 THE PORTAL RECORDS THE MILESTONE'S PRICE AND THE HOOK RECORDS WHETHER
       // IT WAS REACHED, because the hook is the only contract here that runs on
       // a trade. So `tickBond` at word 9 is NOT an answer to "has it bonded" and
@@ -382,6 +406,12 @@ const SHAPES = {
       // parked creator share, a tracker's payout - is in that asset's own
       // decimals, which `readQuoteAsset` reads off it rather than assuming six.
       quoteAssetWord: 10,
+      // 🔴 THE ONE WIDTH TWO PORTALS SHARE, so it is the one width where
+      // `registry()` is a question worth asking. #6 reverts it and #7 answers
+      // it; `padRevision` turns that into the revision, and everything #7 adds -
+      // the payout asset, the conversion queue, the keeper forwarder - hangs off
+      // that one read. See `probesRegistry` in SHAPE_FIELDS.
+      probesRegistry: true,
       // Same hook blob as the ten-word Portal: #6 deploys
       // `type(ArgusV4TaxHook).creationCode` bound to the launch's quote, so the
       // hook answers `bonded()`/`bondBound()` exactly as it does there.
@@ -392,7 +422,10 @@ const SHAPES = {
       // artifact this tree compiles. Its eleven output names are recorded from
       // that branch's compiled ABI and asserted by name in `keeper.test.mjs`.
       witnessed: false,
-      source: "feat/portal6-quote-allowlist 763b8fd ArgusV4Portal6 ABI (11 outputs, quoteAsset last); never deployed",
+      source:
+        "feat/portal6-quote-allowlist 763b8fd ArgusV4Portal6 ABI (11 outputs, quoteAsset last); " +
+        "ArgusV4Portal7 (feat/portal7) returns the same eleven words with the same names and is told " +
+        "apart by registry(), not by this layout; neither is deployed",
     },
   },
 };
@@ -786,4 +819,52 @@ export function quoteOf(row) {
 export function quoteFields(q) {
   if (q.fixed) return {};
   return {quoteAsset: q.asset, quoteDecimals: q.decimals, quoteSymbol: q.symbol, quoteIsGasToken: q.isGasToken};
+}
+
+/**
+ * WHAT THIS LAUNCH'S NAMED RECIPIENTS ARE PAID IN, WHICH ON PORTAL #7 IS NOT
+ * WHAT ITS POOL IS PAIRED AGAINST.
+ *
+ * 🔴 THE ASSUMPTION THIS BREAKS, AND IT IS AN ASSUMPTION EVERY PORTAL BEFORE #7
+ * MADE TRUE. On Portals #1 to #6 one asset answers three different questions -
+ * what the pool is paired against, what the treasury and creator are paid in,
+ * and what the tracker pays holders - so one field could stand for all three and
+ * `quoteOf` was it. Portal #7 splits them: an ARGUS-paired launch whose quote is
+ * not keep-listed pays treasury, creator and holders in USDC, while
+ * `quoteAsset()` and record word 10 still say ARGUS, correctly.
+ *
+ * So every step that asks "is this worth its gas" must ask it about the asset it
+ * will actually receive. The consequence is not cosmetic: `planDistribute`
+ * refuses a tracker whose `payoutAsset` is not the launch's quote, and on a
+ * converting #7 launch that is EXACTLY the healthy state - the tracker pays
+ * `0x3600` and the pairing is ARGUS - so keying on the quote refuses to pay
+ * holders who are owed real USDC, and refuses it for want of an ARGUS price it
+ * does not need.
+ *
+ *   row names no payout asset   -> {quoteOf}, unchanged. Every Portal before #7.
+ *   the payout is `0x3600`      -> USDC at six, `isGasToken`, no price needed.
+ *   the payout is the quote     -> {quoteOf}: keep-listed, or a USDC launch.
+ *   anything else               -> a REFUSAL. `ArgusV4LaunchToken7.initialize`
+ *                                  admits only the quote or the default, so a
+ *                                  third asset is a read this keeper cannot
+ *                                  explain rather than a state it should price.
+ */
+export function payoutOf(row) {
+  const q = quoteOf(row);
+  if (row.payoutAsset === undefined || row.payoutAsset === null) return q;
+  const payout = String(row.payoutAsset).toLowerCase();
+  if (payout === FIXED_QUOTE.asset) {
+    return {ok: true, fixed: false, ...FIXED_QUOTE, isGasToken: true, converts: row.converts === true};
+  }
+  if (!q.ok) return q;
+  if (payout !== q.asset.toLowerCase()) {
+    return {
+      ok: false,
+      why:
+        `this launch's payout asset is ${payout}, which is neither USDC (${FIXED_QUOTE.asset}) nor its own ` +
+        `quote ${q.asset}. Portal #7's token admits only those two, so this is a read this keeper cannot ` +
+        `explain - refusing rather than weighing a payout at a price that is not its own.`,
+    };
+  }
+  return {...q, converts: false};
 }

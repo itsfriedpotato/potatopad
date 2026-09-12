@@ -9,7 +9,14 @@
     "The `pads` list is a CACHE that saves a nonce walk on the common path. The",
     "`deployers` list is the root of trust. A pad deployed by an address not named",
     "below is invisible to this keeper, and `keeper.mjs` prints this file's contents",
-    "on every run so that limit is visible rather than assumed."
+    "on every run so that limit is visible rather than assumed.",
+    "",
+    "`pads` holds ADDRESSES ONLY. An entry that is not a 20-byte address is a",
+    "REPORTED PROBLEM, never a placeholder skipped quietly - a mistyped address",
+    "must not be able to hide behind a placeholder rule. A pad that is built and",
+    "not yet deployed goes under `awaiting`, which is printed on every run and",
+    "verified against nothing, so an undeployed contract cannot pin the exit code",
+    "to 1 forever. When it is deployed, move the address into `pads`."
   ],
   "chainId": 5042,
   "deployers": [
@@ -25,6 +32,13 @@
     "0x7A17Ab0106C46C0be30623F3EB7F299CC0058338",
     "0xa36c443A797771Df82533B8B4A86F0AFfd970862",
     "0xA5628A11c412596E1f63b75a2C0284F843C549d6"
+  ],
+  "awaiting": [
+    {
+      "name": "ArgusV4Portal7",
+      "address": "PLACEHOLDER-NOT-DEPLOYED-fill-from-the-deploy-portal7-output",
+      "why": "Portal #7 (branch feat/portal7) is built, reviewed and NOT deployed: no address exists yet. It is the first Portal whose launches can be paid in USDC while their pool is paired against something else, and its splitter carries a keeper-only convert() that this keeper plans (see `planRouteConversions`). When deploy-portal7 prints the Portal's address, move that address into `pads`, add a `provenance` line for it, and delete this entry. A conversion keeper must be live before any non-USDC quote is approved on it: without one, every non-keep launch's treasury, creator and holder shares wait seven days and are then paid in kind by releaseStale()."
+    }
   ],
   "provenance": {
     "0xA5628A11c412596E1f63b75a2C0284F843C549d6": "DEPLOYED.md - ArgusV4Portal6, deployed 2026-09-10 block 20,240,260 (bisected), by the listed deployer",

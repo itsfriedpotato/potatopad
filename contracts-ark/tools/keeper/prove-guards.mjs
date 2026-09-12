@@ -107,11 +107,19 @@ function runSuite() {
   const name = (s) => s.trim().replace(/\\#/g, "#");
   const passed = new Set();
   const broke = new Set();
+  // 🔴 TAP ESCAPES `#`, AND HALF OF PORTAL #7's TEST NAMES CARRY ONE. `#` opens a
+  // comment in TAP, so node's reporter writes `Portal \#7: ...`, and a `kills` or
+  // `control` naming such a test could never match what was parsed here. The
+  // suite went red for exactly the right reason and this prover still reported
+  // the guard unproven: four of Portal #7's mutants failed that way, three of
+  // them only because the CONTROL name had the `#`. A prover that cries wolf is
+  // one whose next real red nobody believes, so unescape before comparing.
+  const untap = (s) => s.replace(/\\(.)/g, "$1").trim();
   for (const line of out.split("\n")) {
     let m = line.match(/^\s*ok \d+ - (.+?)\s*$/);
-    if (m) passed.add(name(m[1]));
+    if (m) passed.add(untap(m[1]));
     m = line.match(/^\s*not ok \d+ - (.+?)\s*$/);
-    if (m) broke.add(name(m[1]));
+    if (m) broke.add(untap(m[1]));
   }
   return {failed, passed, broke, out};
 }
@@ -985,7 +993,7 @@ const MUTANTS = [
   // the sender's off a DIRECT `recheckVerdict` call, and the loop's off the
   // exact problem string only that path emits.
   {
-    id: "M81-planner-plans-the-creator-claim-again",
+    id: "M105-planner-plans-the-creator-claim-again",
     file: F.plan,
     from:
       "  return {\n    ...row,\n    ok: true,\n    act: false,\n    cost,\n    why:\n" +
@@ -998,7 +1006,7 @@ const MUTANTS = [
     note: "the crank is back in the plan: a parked creator share becomes a call the keeper intends to make",
   },
   {
-    id: "M82-creator-claim-added-to-the-sendable-set",
+    id: "M106-creator-claim-added-to-the-sendable-set",
     file: F.broadcast,
     from: "export const SENDABLE = new Set([\"collect\", \"syncDeposit\", \"splitter-distribute\", \"distribute\"]);",
     to: "export const SENDABLE = new Set([\"collect\", \"syncDeposit\", \"splitter-distribute\", \"distribute\", \"creator-claim\"]);",
@@ -1007,7 +1015,7 @@ const MUTANTS = [
     note: "the one edit that would re-arm the claim, which is why the set is asserted directly and not inferred",
   },
   {
-    id: "M83-sender-recheck-stops-refusing-claims",
+    id: "M107-sender-recheck-stops-refusing-claims",
     file: F.broadcast,
     from: "  if (action.action === \"creator-claim\") {\n    // 🔴 THE KEEPER DOES NOT CLAIM CREATOR SHARES, AND THIS REFUSAL IS",
     to: "  if (false) {\n    // 🔴 THE KEEPER DOES NOT CLAIM CREATOR SHARES, AND THIS REFUSAL IS",
@@ -1016,13 +1024,231 @@ const MUTANTS = [
     note: "a forged claim row falls through to \"re-simulation succeeded\" and the sender agrees to send it",
   },
   {
-    id: "M84-broadcast-loop-sends-anything-handed-to-it",
+    id: "M108-broadcast-loop-sends-anything-handed-to-it",
     file: F.broadcast,
     from: "    if (!SENDABLE.has(a.action)) {",
     to: "    if (false) {",
     kills: "never sends a creator claim: not in the sendable set, refused at the recheck, refused in the loop",
     control: "calls an ordinary EOA creator an ordinary EOA creator",
     note: "the loop that spends the gas stops checking what it was handed, and leans entirely on its callers",
+  // --- Portal #7: the quote that is converted to USDC -----------------------
+  {
+    id: "M81-portal7-probe-skipped",
+    file: F.discover,
+    from: '  if (!S || !S.probesRegistry) {\n    return {ok: true, revision: null,',
+    to: '  if (true) {\n    return {ok: true, revision: null,',
+    kills: "tells a Portal #7 pad from a Portal #6 pad by registry(), and refuses a registry that is not one",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "every #7 pad reads as a #6: its launches decode cleanly and pay USDC nobody plans for",
+  },
+  {
+    id: "M82-portal6-read-as-portal7",
+    file: F.discover,
+    from: '    return {ok: true, revision: 6, why: "registry() reverts: a Portal #6, which holds no route registry"};',
+    to: '    return {ok: true, revision: 7, registry: pad, forwarder: null, why: "registry() reverts"};',
+    kills: "never sends a #7-only selector to a Portal #6 splitter",
+    control: "tells a Portal #7 pad from a Portal #6 pad by registry(), and refuses a registry that is not one",
+    note: "a #6 splitter is asked converts(), route() and the queue - selectors its bytecode does not have",
+  },
+  {
+    id: "M83-payout-read-from-word-10",
+    file: F.discover,
+    from: "  fields.payoutAsset = FIXED_QUOTE.asset;",
+    to: "  fields.payoutAsset = launch.quoteAsset ?? null;",
+    kills: "reads a #7 launch's payout asset off the splitter, and never off word 10",
+    control: "tells a Portal #7 pad from a Portal #6 pad by registry(), and refuses a registry that is not one",
+    note: "the payout is taken from the POOL's pairing: an ARGUS price is demanded for payouts made in USDC",
+  },
+  {
+    id: "M84-minout-ignores-the-surcharge",
+    file: F.plan,
+    from: "  const sale = ((amount - 1n) * BPS) / (BPS + s);",
+    to: "  const sale = amount;",
+    kills: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    control: "pins Portal #7's surfaces, and the #6 counterparts that lack them",
+    note: "minOut asks for the proceeds of a sale bigger than the one the converter will make",
+  },
+  {
+    id: "M85-minout-ignores-the-pool-fee",
+    file: F.plan,
+    from: "  const afterFeeUsdc18 = (saleValueUsdc18 * (PPM - f)) / PPM;",
+    to: "  const afterFeeUsdc18 = saleValueUsdc18;",
+    kills: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    control: "pins Portal #7's surfaces, and the #6 counterparts that lack them",
+    note: "🔴 the term the brief omits: without it every conversion on the 1% tier reverts BelowMinOut and parks",
+  },
+  {
+    id: "M86-minout-ignores-slippage",
+    file: F.plan,
+    from: "  const afterSlipUsdc18 = (afterFeeUsdc18 * (BPS - slip)) / BPS;",
+    to: "  const afterSlipUsdc18 = afterFeeUsdc18;",
+    kills: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    control: "pins Portal #7's surfaces, and the #6 counterparts that lack them",
+    note: "minOut at the mid price: the real trade's own impact misses it",
+  },
+  {
+    id: "M87-convert-price-gate-removed",
+    file: F.plan,
+    from: '  const px = acceptedPrice(q, ctx);\n  if (!px) {\n    return refusedForPrice(row, q, ctx, {\n      step: "conversion",',
+    to: '  const px = acceptedPrice(q, ctx) ?? {ok: true, usdcPerQuoteX18: 1n, why: "invented"};\n  if (false) {\n    return refusedForPrice(row, q, ctx, {\n      step: "conversion",',
+    kills: "refuses to convert a launch whose quote has no accepted price",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "a conversion is sized and floored against a price that failed every test there is",
+  },
+  {
+    id: "M88-convert-ignores-the-budget",
+    file: F.plan,
+    from: "  const amountIn = c.queue.total < allowed ? c.queue.total : allowed;",
+    to: "  const amountIn = c.queue.total;",
+    kills: "offers no more than the window's budget, and shares one budget across a route",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "the whole queue is offered whatever the window has left; the splitter clamps and the minOut no longer fits",
+  },
+  {
+    id: "M89-window-never-expires",
+    file: F.plan,
+    from: "    const open = c.window.openedAt !== 0 && now - c.window.openedAt < CONVERT_WINDOW_S;",
+    to: "    const open = c.window.openedAt !== 0;",
+    kills: "offers no more than the window's budget, and shares one budget across a route",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "last week's spend is still counted against this hour: the keeper stops converting for good",
+  },
+  {
+    id: "M90-route-budget-not-shared",
+    file: F.plan,
+    from: "    if (row.act && row.amountIn) {\n      left = left > row.amountIn ? left - row.amountIn : 0n;\n    }",
+    to: "    if (false) {\n      left = left > row.amountIn ? left - row.amountIn : 0n;\n    }",
+    kills: "offers no more than the window's budget, and shares one budget across a route",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "every launch on one route spends the whole ceiling: N launches move the pool N times as far in one hour",
+  },
+  {
+    id: "M91-planner-sends-to-the-splitter",
+    file: F.plan,
+    from: "  const fwdData = SEL.forwarderConvert + encAddr(launch.splitter) + encUint(amountIn) + encUint(m.minOut6);",
+    to: "  const fwdData = SEL.splitterConvert + encUint(amountIn) + encUint(m.minOut6);",
+    kills: "plans the conversion through the forwarder, never the splitter, and only from an accepted key",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "the crank routes around the one contract the Safe can switch off",
+  },
+  {
+    id: "M92-sender-allows-the-splitter",
+    file: F.broadcast,
+    from: '    if (a.action === "convert") {\n      const t = String(target).toLowerCase();',
+    to: '    if (false) {\n      const t = String(target).toLowerCase();',
+    kills: "plans the conversion through the forwarder, never the splitter, and only from an accepted key",
+    control: "treats a convert that simulates to (0,0) as a failure, in the plan and in the sender",
+    note: "a convert row aimed at a splitter is broadcast because the planner said so",
+  },
+  {
+    id: "M93-keeper-not-accepted-ignored",
+    file: F.plan,
+    from: "  if (word(ik.ret, 0) !== 1n) {",
+    to: "  if (false) {",
+    kills: "plans the conversion through the forwarder, never the splitter, and only from an accepted key",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "a key the Safe never accepted is planned as a crank, and every send reverts NotKeeper",
+  },
+  {
+    id: "M94-minout-zero-is-sent",
+    file: F.plan,
+    from: "  if (m.minOut6 === 0n) {",
+    to: "  if (false) {",
+    kills: "refuses to convert a launch whose quote has no accepted price",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "a conversion with no floor at all - the stolen-key case, planned by the honest keeper",
+  },
+  {
+    id: "M95-zero-zero-is-a-success",
+    file: F.plan,
+    from: "  if (spent === 0n && got === 0n) {",
+    to: "  if (false) {",
+    kills: "treats a convert that simulates to (0,0) as a failure, in the plan and in the sender",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "a conversion that the converter would refuse is planned as a crank at status 1",
+  },
+  {
+    id: "M96-sender-sends-zero-zero",
+    file: F.broadcast,
+    from: "    if (spent === 0n && got === 0n) {",
+    to: "    if (false) {",
+    kills: "treats a convert that simulates to (0,0) as a failure, in the plan and in the sender",
+    control: "plans the conversion through the forwarder, never the splitter, and only from an accepted key",
+    note: "gas and a window's budget are spent to emit ConversionFailed",
+  },
+  {
+    id: "M97-stuck-never-flagged",
+    file: F.plan,
+    from: "  if (age <= stuckAfterSeconds) {",
+    to: "  if (true) {",
+    kills: "flags a conversion queue that has not converted for a day, with its releaseStale deadline",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "the one crank whose absence changes who gets paid goes unreported until the fallback fires",
+  },
+  {
+    id: "M98-stuck-dust-flagged",
+    file: F.plan,
+    from: "  if (out.dust) {",
+    to: "  if (false) {",
+    kills: "flags a conversion queue that has not converted for a day, with its releaseStale deadline",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "the converter's one-unit keep-back is reported as a stuck queue on every healthy launch, every day",
+  },
+  {
+    id: "M99-payout-asset-ignored-downstream",
+    file: F.plan,
+    from: "  const q = payoutOf(launch);\n  if (!q.ok) return {...row, ok: false, why: q.why};\n  const payPx = acceptedPrice(q, ctx);",
+    to: "  const q = quoteOf(launch);\n  if (!q.ok) return {...row, ok: false, why: q.why};\n  const payPx = acceptedPrice(q, ctx);",
+    kills: "pays a converting launch's holders in USDC, without an ARGUS price",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "holders owed USDC are refused for want of an ARGUS price, and the healthy tracker reads as the wrong asset",
+  },
+  {
+    id: "M100-claim-third-leg-dropped",
+    file: F.plan,
+    from: "  const wantWords = launch.portalRevision === 7 ? 3 : 2;",
+    to: "  const wantWords = 2;",
+    kills: "reads the creator's USDC leg on #7, three words where #6 returns two, and still claims nothing",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "the creator's entire entitlement on a converting launch is invisible: the first two legs are zero",
+  },
+  {
+    id: "M101-placeholder-pad-verified",
+    file: F.discover,
+    from: "    if (typeof p !== \"string\" || !ADDRESS.test(p)) {",
+    to: "    if (false) {",
+    kills: "prints an undeployed pad instead of verifying it, and refuses a pads entry that is not an address",
+    control: "tells a Portal #7 pad from a Portal #6 pad by registry(), and refuses a registry that is not one",
+    note: "a mistyped pad address is sent to the chain as one, and an undeployed pad pins the exit code to 1",
+  },
+  {
+    id: "M102-awaiting-address-ignored",
+    file: F.discover,
+    from: "    if (typeof address === \"string\" && ADDRESS.test(address)) {",
+    to: "    if (false) {",
+    kills: "prints an undeployed pad instead of verifying it, and refuses a pads entry that is not an address",
+    control: "tells a Portal #7 pad from a Portal #6 pad by registry(), and refuses a registry that is not one",
+    note: "a deployed Portal #7 sits in the one list nothing verifies, discovers or cranks",
+  },
+  {
+    id: "M103-budget-failure-kills-the-watch",
+    file: F.plan,
+    from: "  if (launch.portalRevision !== 7 || launch.converts !== true || !c) return {watched: false};",
+    to: "  if (launch.portalRevision !== 7 || launch.converts !== true || !c || c.budgetUnreadable) return {watched: false};",
+    kills: "keeps watching a queue whose BUDGET it cannot read, and refuses to size it",
+    control: "flags a conversion queue that has not converted for a day, with its releaseStale deadline",
+    note:
+      "🔴 THE DEFECT THE SPLIT EXISTS TO PREVENT: the day the budget moves to the forwarder, every converting " +
+      "launch stops being watched - and the warning goes silent exactly when the ABI moves under it",
+  },
+  {
+    id: "M104-unreadable-budget-planned-anyway",
+    file: F.plan,
+    from: "  if (c.budgetUnreadable) {",
+    to: "  if (false) {",
+    kills: "keeps watching a queue whose BUDGET it cannot read, and refuses to size it",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "a launch whose budget was never read is sized anyway, and the row blames the route instead of naming the read",
   },
 ];
 
