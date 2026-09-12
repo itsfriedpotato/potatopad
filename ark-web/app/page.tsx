@@ -1221,25 +1221,20 @@ export default async function BoardPage() {
           the board below. This is a failed read, not an empty pad.
         </p>
       )}
-      {/* 🔴 A SHORT LIST, SAYING IT IS SHORT. lib/board.ts has promised this
-          since the cap was written - "a board is a LIST, and a short list is
-          honest only while it says it is short" - and nothing on the page ever
-          said it. TWO things trim the rows below now that the read is uncapped:
-          a launch with no USD price, and a row whose own reads failed. Both
-          leave a grid that looks complete. It matters more now that the hero
-          counts every launch, because a reader would otherwise see 63 above a
-          board of 62 with nothing explaining the gap. */}
-      {board !== null && unreadable.length === 0 && entries.length < reported && (
-        <p
-          role="status"
-          className="mt-10 rounded-[8px] border border-line bg-nav px-5 py-4 text-[13px] leading-relaxed text-muted"
-        >
-          Showing {entries.length} of {reported} launches.
-          {unpricedCount > 0 &&
-            ` ${unpricedCount === 1 ? "One trades" : `${unpricedCount} trade`} against something other than USDC, so there is no price to put on a card.`}
-          {omitted > 0 && ` ${omitted} more could not be read just now.`}
-        </p>
-      )}
+      {/* 🔴 THE "Showing X of Y launches" NOTICE IS GONE, AND IT MUST NOT COME
+          BACK IN THAT FORM. It fired on two conditions that read alike and are
+          not alike. One is PERMANENT AND NORMAL: a launch quoted in something
+          other than USDC has no USD price and never will, so the banner sat
+          under the board forever calling an ordinary fact a shortfall. Sixty
+          six of sixty seven is not a degraded board, it is the board.
+          THE HONEST SIGNAL DID NOT LIVE HERE ANYWAY. What would actually
+          mislead is a TOTAL that is quietly short, and that is still refused:
+          `capShort` prints the hero's Total cap as "-" rather than a shrunken
+          number whenever `omitted` or `unreadable` is non-zero. The unpriced
+          launches are still disclosed too, in the Total cap hint through
+          `unpricedNote`. Removing the banner removed a restatement, not the
+          disclosure. If a genuinely short read ever needs its own line, gate it
+          on `omitted > 0` ALONE and never on `unpricedCount`. */}
       {board === null ? (
         // Unreadable is NOT empty. "No launches yet" is a claim about the Portals,
         // and an RPC failure is not evidence for it.
