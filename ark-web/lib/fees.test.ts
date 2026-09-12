@@ -1732,7 +1732,7 @@ describe("HERA 0xfc528c23, the sequence that produced this fix", () => {
     assert.equal(feeFigures(v, CREDITED_NATIVE18).parkedCreator, "$27.71");
 
     const payout: CreatorPayout = {
-      paidQuote6: 0n,
+      paidUsdc6: 0n,
       paidToken18: 0n,
       payments: 0,
       parkedNative18: CREDITED_NATIVE18,
@@ -1759,7 +1759,7 @@ describe("HERA 0xfc528c23, the sequence that produced this fix", () => {
 
   it("block 20,381,044: the creator claimed it themselves", () => {
     const payout: CreatorPayout = {
-      paidQuote6: CREDITED_QUOTE6,
+      paidUsdc6: CREDITED_QUOTE6,
       paidToken18: 0n,
       payments: 1,
       parkedNative18: 0n,

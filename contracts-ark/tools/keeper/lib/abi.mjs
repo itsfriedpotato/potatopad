@@ -432,6 +432,13 @@ export const SEL = {
   // realise, and it is never a send target - `lib/broadcast.mjs` refuses a
   // convert row whose target is not the forwarder.
   forwarderConvert: sig4("convert(address,uint256,uint256)"),
+  // THE ROUTE'S BUDGET, AND A PLAIN VIEW. Four words: remaining, ceiling, spent,
+  // openedAt. It is the figure `convert` itself clamps `amountIn` against one
+  // frame later, and it carries no `nonReentrant`, reads no lock and writes
+  // nothing - so it answers the same inside a convert frame as outside one,
+  // which is what lets the keeper read a route's budget ONCE per pass instead of
+  // summing each launch's own frozen window and under-using the route.
+  remainingFor: sig4("remainingFor(address)"),
   splitterConvert: sig4("convert(uint256,uint256)"),
   isKeeper: sig4("isKeeper(address)"),
 

@@ -3,7 +3,7 @@
   "description": "ABIs and addresses for reading Argus launches on Arc. Generated from compiled artifacts by contracts-ark/tools/abi-bundle.mjs; every address is re-read from the Portal by its --verify pass.",
   "version": 3,
   "portalDeployBlock": 20240260,
-  "generatedAt": "2026-09-11",
+  "generatedAt": "2026-09-12",
   "docs": "https://arguspad.io/docs",
   "chain": {
     "chainId": 5042,
@@ -255,27 +255,27 @@
     "hookFlags": "0x2044"
   },
   "portal7": {
-    "deployed": false,
-    "note": "NOT DEPLOYED. The ABIs are generated from the compiled artifacts and the addresses are null. Nothing here can be called yet.",
+    "deployed": true,
+    "note": "Deployed. The record is #6's eleven words; registry() tells the two apart. The payout asset is NOT in the record: read converts() on the splitter or payoutAsset() on the tracker.",
     "launchStructWordsAnswer": 11,
     "discriminator": "registry() answers on Portal #7 and reverts on Portal #6. LAUNCH_STRUCT_WORDS() answers 11 on BOTH and cannot separate them.",
     "launchSignature": "launch((string,string,uint256,uint256,uint256,uint16,uint16,uint16,uint16,uint16,uint16,uint256,address,uint8),(string,string,string,string,string),bytes32,bytes32)",
     "expectConvert": "The fourteenth launch field: 0 either, 1 must pay out in the QUOTE (the default quote or a keep-listed one), 2 must pay out in USDC (converted). A mismatch reverts PayoutAssetChanged(payout) before anything is deployed, and a value above 2 reverts ExpectConvertOutOfRange. A USDC launch takes 1, never 2.",
     "addresses": {
-      "portal": null,
-      "registry": null,
-      "forwarder": null,
-      "converter": null,
-      "tokenImpl": null,
-      "splitterImpl": null,
-      "lockerImpl": null,
-      "trackerImpl": null,
-      "launchConfig": null
+      "portal": "0xB021Be536808f551b31789422Fd28a6c9c6e97Da",
+      "registry": "0xfA4552DD491acC08051725fe522F4cfEaeC8EDc6",
+      "forwarder": "0x8ec94f4970C87104E0B8B822514F7ff69359176E",
+      "converter": "0xfdc4b26a2d84C9f74dD6b77D7789D0D13925807C",
+      "tokenImpl": "0x1B74922c01DDfD9C77B37D02C0a236611E8Fe500",
+      "splitterImpl": "0xd9578dd861b2fe59675C2C4B09b026FcB0df37FC",
+      "lockerImpl": "0xb2eD8112Db1bc11F7e7AB7969C2a9d1f819Cfc6A",
+      "trackerImpl": "0x72ee4bf0445D4fC2aCaFf82E6A1B7BB45238FC06",
+      "launchConfig": "0x87FE2242b83680F3912829014A5915c9B0A51dD3"
     },
-    "deployBlock": null,
+    "deployBlock": 20395275,
     "contracts": {
       "ArgusV4Portal7": {
-        "address": null,
+        "address": "0xB021Be536808f551b31789422Fd28a6c9c6e97Da",
         "role": "singleton",
         "decodes": "Launches on Portal #7. The SAME eleven-word record as Portal #6, and word 10 is still the pool's PAIRING quote - not the payout asset. Tell #7 from #6 by registry(), which answers on #7 and reverts on #6.",
         "abi": [
@@ -2094,7 +2094,7 @@
         }
       },
       "ArgusV4LaunchToken7": {
-        "address": null,
+        "address": "0x1B74922c01DDfD9C77B37D02C0a236611E8Fe500",
         "role": "implementation",
         "note": "EIP-1167 clone target. Each launch has its own clone; this ABI describes every one.",
         "decodes": "Launches on Portal #7. quoteAsset() still answers the pairing; the payout asset is the tenth initialize argument and is readable from the tracker's payoutAsset().",
@@ -2718,7 +2718,7 @@
         }
       },
       "ArgusV4HookedSplitter7": {
-        "address": null,
+        "address": "0xd9578dd861b2fe59675C2C4B09b026FcB0df37FC",
         "role": "implementation",
         "note": "EIP-1167 clone target. Each launch has its own clone; this ABI describes every one.",
         "decodes": "Launches on Portal #7. Adds converts(), a third claim bucket claimableUsdc6(address), and a claim(address) that returns THREE words - the selector is #6's, so a two-word decode still reads the first two.",
@@ -4393,7 +4393,7 @@
         }
       },
       "ArgusQuoteRouteRegistry": {
-        "address": null,
+        "address": "0xfA4552DD491acC08051725fe522F4cfEaeC8EDc6",
         "role": "singleton",
         "abi": [
           {
@@ -5429,7 +5429,7 @@
         }
       },
       "ArgusUsdcConverter": {
-        "address": null,
+        "address": "0xfdc4b26a2d84C9f74dD6b77D7789D0D13925807C",
         "role": "singleton",
         "abi": [
           {
@@ -5756,7 +5756,7 @@
         "events": {}
       },
       "ArgusKeeperForwarder": {
-        "address": null,
+        "address": "0x8ec94f4970C87104E0B8B822514F7ff69359176E",
         "role": "singleton",
         "abi": [
           {
@@ -5977,6 +5977,40 @@
               }
             ],
             "stateMutability": "nonpayable"
+          },
+          {
+            "type": "function",
+            "name": "remainingFor",
+            "inputs": [
+              {
+                "name": "splitter",
+                "type": "address",
+                "internalType": "address"
+              }
+            ],
+            "outputs": [
+              {
+                "name": "remaining",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "ceiling",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "spent",
+                "type": "uint256",
+                "internalType": "uint256"
+              },
+              {
+                "name": "openedAt",
+                "type": "uint64",
+                "internalType": "uint64"
+              }
+            ],
+            "stateMutability": "view"
           },
           {
             "type": "function",
@@ -6304,6 +6338,11 @@
           {
             "type": "error",
             "name": "NotQueued",
+            "inputs": []
+          },
+          {
+            "type": "error",
+            "name": "ReentrancyGuardReentrantCall",
             "inputs": []
           },
           {

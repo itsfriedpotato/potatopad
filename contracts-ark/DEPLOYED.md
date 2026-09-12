@@ -869,6 +869,108 @@ degraded path is a delay and the cost of the alternative is the pool.
 > extraction is silent on that. It restores the option; it does not restore the
 > case. Do not read a size measurement as a design decision.
 
+## PORTAL #7, THE USDC-PAYOUT LINE: DEPLOYED 2026-09-11 (UTC), block 20,395,275, LIVE BUT READ-ONLY
+
+Deployed across blocks **20,395,246 to 20,395,275** from freeze SHA `0d15f11`,
+costing **0.6436171185 USDC** of gas. Portal #6 is still the launch target and
+nothing has launched here: `tokenCount()` is **0**.
+
+⚠️ **NO TRANSACTION HASHES ARE RECORDED IN THIS SECTION.** Portal #6's table
+carries a tx per row; this one cannot, because the broadcast receipts were not
+kept. Every block below is nevertheless first-hand: each was BISECTED with
+`eth_getCode` over 20,394,000-20,396,500, and the runtime size is the length of
+the code that bisection found. Nothing here is transcribed from a deploy log.
+An empty tx column is an absence; it is not a hash nobody checked.
+
+### The addresses
+
+```
+contract                           address                                      block        runtime
+ArgusV4LaunchConfig   (NEW)        0x87FE2242b83680F3912829014A5915c9B0A51dD3   20,395,246      820
+ArgusV4LaunchToken7   (tokenImpl)  0x1B74922c01DDfD9C77B37D02C0a236611E8Fe500   20,395,251    5,530
+ArgusV4RewardTracker6 (NEW inst.)  0x72ee4bf0445D4fC2aCaFf82E6A1B7BB45238FC06   20,395,251    8,686
+ArgusQuoteRouteRegistry (NEW)      0xfA4552DD491acC08051725fe522F4cfEaeC8EDc6   20,395,256   10,773
+ArgusKeeperForwarder  (NEW)        0x8ec94f4970C87104E0B8B822514F7ff69359176E   20,395,256    4,828
+ArgusUsdcConverter    (NEW)        0xfdc4b26a2d84C9f74dD6b77D7789D0D13925807C   20,395,260    8,709
+ArgusV4HookedSplitter7 (impl)      0xd9578dd861b2fe59675C2C4B09b026FcB0df37FC   20,395,267   23,620
+ArgusV4Portal7                     0xB021Be536808f551b31789422Fd28a6c9c6e97Da   20,395,275   23,845
+hook code store                    0xe5815bD5584eb18e8b37157F26C732df1445a944   20,395,275    6,079
+ArgusV4HookedLocker   (REUSED)     0xb2eD8112Db1bc11F7e7AB7969C2a9d1f819Cfc6A   Portal #5's implementation, not redeployed
+ArgusV4DevBuyERC20    (LINKED)     0x9f47a3546208315F03720fd3c86e1339Aff139DF   on chain since Portal #6, not redeployed
+ArgusV4Curve          (LINKED)     0x307a733ad8816827aBD271ca5aa67C71E64d5C18   on chain since Portal #4, not redeployed
+```
+
+The three bottom rows were confirmed to hold code BEFORE this deploy window
+opened, which is what "not redeployed" means here: the bisection reported code
+already present at block 20,394,000 and therefore refused to name a creation
+block inside the window.
+
+**The tracker and the hook store are constructor CREATEs, not deploy-script
+rows.** `ArgusV4RewardTracker6` shares block 20,395,251 with `ArgusV4LaunchToken7`
+because the token's constructor creates it, and the hook code store shares
+20,395,275 with the Portal for the same reason. That is the same shape Portal
+#6's section records, and it is why nine contracts arrive in eight blocks.
+
+### Bisected, not read off the broadcast
+
+No code at `0xB021Be53…` in block **20,395,274**; 23,845 bytes in block
+**20,395,275**. That block is the floor for a log walk over this Portal, and it
+is the one field whose wrong value produces a SMALLER number rather than an
+error: `ark-web/lib/payouts.ts` walks a creator's lifetime payouts from it, so a
+block that is too late silently undercounts somebody's money.
+
+### #6 and #7 cannot be told apart by width, only by `registry()`
+
+Read from chain 5042 through `rpc.arc-scan.org`:
+
+| read | Portal #6 `0xA5628A11…` | Portal #7 `0xB021Be53…` |
+|---|---|---|
+| `LAUNCH_STRUCT_WORDS()` | 11 | 11 |
+| `registry()` | **reverts** | `0xfA4552DD491acC08051725fe522F4cfEaeC8EDc6` |
+| `tokenCount()` | - | 0 |
+
+**The record did not change, so the width cannot separate the lines.** Both
+answer eleven words and a #7 record decodes perfectly as a #6 one - correctly in
+every field it has, and silent about the one thing it does NOT have: what the
+launch pays out in. Word 10 is still the pool's PAIRING quote. The payout asset
+is read from the splitter (`converts()`) or the tracker (`payoutAsset()`), and
+`registry()` is the only discriminator. `tools/abi-bundle.mjs --verify` asks all
+three of these, including the control that #6 still reverts, and passed.
+
+### 🔴 WHAT IS NOT WIRED, AND THE ORDER IT MUST HAPPEN IN
+
+**Done by the Safe, and verified as done:**
+
+- The forwarder accepts keeper key `0x94526A5Fb9d18545Ff1767C8A6ffD3eF1c716b6c`
+  (`isKeeper` true).
+- The ARGUS route is **QUEUED** - routeHash
+  `0x7812b7b83bcd46e7d5a501ca6c18d21edca7c14d18f9865ded9b23e94902d3a8`, ceiling
+  240,000 ARGUS/hour, executable at unix **1789189292** (2026-09-12 05:01:32 UTC).
+
+**NOT done, and none of it is the repository's to do:**
+
+1. **`executeRoute` has not been called.** The ARGUS route is queued and not
+   live.
+2. **No quote other than USDC is approved on #7.**
+3. **`launchOnPortal7` is false** in `ark-web/lib/portal7.deploy.json`, so every
+   new launch still goes to Portal #6. #7 is listed AFTER #6 in
+   `DEPLOYED_PORTALS`: it is READ (board, token pages, fee card) and is not the
+   launch target. Its `launch()` takes a fourteenth field, `expectConvert`, so
+   its selector is not #6's and the two encodings are not interchangeable.
+
+**THE ORDER MATTERS AND IT IS NOT THE ORDER SOMEBODY IN A HURRY WOULD PICK.**
+Approving a non-USDC quote is the LAST step, not the first. On a #7 launch whose
+quote is not keep-listed the splitter QUEUES the treasury, creator and dividend
+shares in that quote and pays nobody until a keeper converts them to USDC
+through `ArgusKeeperForwarder.convert(splitter, amountIn, minOut)`. If a quote
+is approved before its route is executed and before a conversion keeper is
+actually running, then after `STALE_AFTER` (seven days) `releaseStale()` becomes
+permissionless and pays the treasury and the creator **in kind** and folds the
+holders' share into liquidity principal - which SPEC_PORTAL7 §3.4 says is mostly
+parked for good. **No holder ever receives that share.** So: execute the route,
+put a keeper on it, prove a conversion, and only then approve the quote.
+
+
 ## PORTAL #6, THE PER-LAUNCH QUOTE LINE: DEPLOYED 2026-09-11 (UTC), block 20,240,260, LIVE, and every new launch goes here
 
 Deployed at block **20,240,260** (2026-09-11T02:47:16Z, the evening of

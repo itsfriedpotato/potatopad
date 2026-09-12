@@ -71,7 +71,7 @@ import {quoteOf} from "./lines.mjs";
  * `"creator-claim"` to this set is the mutation `prove-guards.mjs` runs to show
  * the guard is load-bearing; it is not a configuration option.
  */
-export const SENDABLE = new Set(["collect", "syncDeposit", "splitter-distribute", "distribute"]);
+export const SENDABLE = new Set(["collect", "syncDeposit", "splitter-distribute", "distribute", "convert"]);
 
 /**
  * The USDC price a non-gas-quote row was PLANNED at, or null.

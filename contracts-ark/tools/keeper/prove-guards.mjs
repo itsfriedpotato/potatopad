@@ -1008,8 +1008,8 @@ const MUTANTS = [
   {
     id: "M106-creator-claim-added-to-the-sendable-set",
     file: F.broadcast,
-    from: "export const SENDABLE = new Set([\"collect\", \"syncDeposit\", \"splitter-distribute\", \"distribute\"]);",
-    to: "export const SENDABLE = new Set([\"collect\", \"syncDeposit\", \"splitter-distribute\", \"distribute\", \"creator-claim\"]);",
+    from: "export const SENDABLE = new Set([\"collect\", \"syncDeposit\", \"splitter-distribute\", \"distribute\", \"convert\"]);",
+    to: "export const SENDABLE = new Set([\"collect\", \"syncDeposit\", \"splitter-distribute\", \"distribute\", \"convert\", \"creator-claim\"]);",
     kills: "never sends a creator claim: not in the sendable set, refused at the recheck, refused in the loop",
     control: "calls an ordinary EOA creator an ordinary EOA creator",
     note: "the one edit that would re-arm the claim, which is why the set is asserted directly and not inferred",
@@ -1031,6 +1031,7 @@ const MUTANTS = [
     kills: "never sends a creator claim: not in the sendable set, refused at the recheck, refused in the loop",
     control: "calls an ordinary EOA creator an ordinary EOA creator",
     note: "the loop that spends the gas stops checking what it was handed, and leans entirely on its callers",
+  },
   // --- Portal #7: the quote that is converted to USDC -----------------------
   {
     id: "M81-portal7-probe-skipped",

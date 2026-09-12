@@ -359,7 +359,7 @@ function contractFake(id, ref, address, {answers = {}, reverts = [], code = "0x6
  * roster test will then want these ids moved from UNBOUND to BOUND, which is the
  * same one-line edit `portal6-pad` is waiting for.
  */
-const PORTAL7_SOURCE = "feat/portal7 at d3e202f (and moving), compiled 2026-09-11";
+const PORTAL7_SOURCE = "arc-chain at 0d15f11, now COMPILED IN THIS TREE (out/), regenerated from the artifacts";
 const PORTAL7_SURFACE = {
   ArgusV4Portal7: [
     "DEV_BUY_MAX_TICK_MOVE()", "LAUNCH_STRUCT_WORDS()", "MAX_TAX_BPS()", "MAX_TIMELOCK_DELAY()",
@@ -375,36 +375,44 @@ const PORTAL7_SURFACE = {
     "predictToken(address,bytes32,address,address)", "queueHookCode(bytes)", "queuePointer(uint8,address)",
     "queueTimelockDelay(uint32)", "quoteApproved(address)", "registry()", "revokeQuote(address)",
     "splitterImpl()", "stateView()", "timelockDelay()", "tokenCount()", "tokenImpl()",
-    "totalFeeBpsOf(address)", "treasury()", "treasuryBps()", "unlockCallback(bytes)",
+    "totalFeeBpsOf(address)", "treasury()", "treasuryBps()", "unlockCallback(bytes)"
   ],
   ArgusV4HookedSplitter7: [
-    "STALE_AFTER()", "accountedQuote6()", "accountedToken18()", "accountedUsdc6()", "bindRange(int24,int24)",
-    "burnBps()", "claim(address)", "claimableQuote6(address)", "claimableToken18(address)",
-    "claimableUsdc6(address)", "convert(uint256,uint256)", "convertCapPpm()", "convertClock()",
-    "convertWindow()", "converter()", "converts()", "creator()", "creatorBps()", "defaultQuoteAsset()",
-    "distribute()", "dividendBps()", "hook()",
+    "STALE_AFTER()", "accountedQuote6()", "accountedToken18()", "accountedUsdc6()",
+    "bindRange(int24,int24)", "burnBps()", "claim(address)", "claimableQuote6(address)",
+    "claimableToken18(address)", "claimableUsdc6(address)", "convert(uint256,uint256)", "convertCapPpm()",
+    "convertClock()", "convertWindow()", "converter()", "converts()", "creator()", "creatorBps()",
+    "defaultQuoteAsset()", "distribute()", "dividendBps()", "hook()",
     "initialize((address,address,address,address,address,address,address,address,uint24,int24,bool,uint16,uint16[4]))",
     "keeper()", "liquidityBps()", "locker()", "pendingPrincipalQuote6()", "pendingPrincipalToken18()",
     "poolFee()", "poolId()", "poolKey()", "poolManager()", "portal()", "quoteAsset()", "quoteIsToken0()",
     "rangeBound()", "registry()", "releaseStale()", "rewardTracker()", "route()", "sqrtLowerX96()",
     "sqrtUpperX96()", "stateView()", "swapBudgetRemainingPpm()", "swapWindow()", "tickLower()",
     "tickSpacing()", "tickUpper()", "toConvertCreator()", "toConvertDividend()", "toConvertTreasury()",
-    "token()", "trackerPayoutAsset()", "treasury()", "treasuryBps()", "unlockCallback(bytes)",
+    "token()", "trackerPayoutAsset()", "treasury()", "treasuryBps()", "unlockCallback(bytes)"
   ],
-  ArgusKeeperForwarder: ["admin()", "convert(address,uint256,uint256)", "isKeeper(address)", "setKeeper(address,bool)"],
+  ArgusKeeperForwarder: [
+    "RAISE_DELAY()", "WINDOW()", "admin()", "cancelRouteCeiling(bytes32)", "ceilingFor(address)",
+    "convert(address,uint256,uint256)", "executeRouteCeiling(bytes32,uint256)", "isKeeper(address)",
+    "lowerRouteCeiling(bytes32,uint256)", "pendingCeiling(bytes32)", "queueRouteCeiling(bytes32,uint256)",
+    "remainingFor(address)", "routeCeiling(bytes32)",
+    "routeKeyOf((uint8,address,address,address,uint24,int24,uint16,uint256))",
+    "routeKeyOfSplitter(address)", "routeWindow(bytes32)", "setKeeper(address,bool)", "windowOf(bytes32)"
+  ],
   ArgusQuoteRouteRegistry: [
-    "MAX_SURCHARGE_BPS()", "MAX_TIER_CAP_PPM()", "ROUTE_DELAY()", "SEEDED_TIER_CAP_PPM()", "SEEDED_TIER_FEE()",
-    "admin()", "cancelRoute(address)", "cancelTier(uint8,uint24)", "executeRoute(address,bytes32)",
-    "executeTier(uint8,uint24,uint32)", "keep(address)", "keeper()", "payoutAssetFor(address)",
-    "pendingEta(address)", "pendingRouteOf(address)", "pendingTier(uint8,uint24)",
+    "MAX_SURCHARGE_BPS()", "MAX_TIER_CAP_PPM()", "ROUTE_DELAY()", "SEEDED_TIER_CAP_PPM()",
+    "SEEDED_TIER_FEE()", "admin()", "cancelRoute(address)", "cancelTier(uint8,uint24)",
+    "executeRoute(address,bytes32)", "executeTier(uint8,uint24,uint32)", "keep(address)", "keeper()",
+    "keeperOffline()", "payoutAssetFor(address)", "pendingEta(address)", "pendingRouteOf(address)",
+    "pendingTier(uint8,uint24)",
     "queueRoute(address,(uint8,address,address,address,uint24,int24,uint16,uint256))",
-    "queueTier(uint8,uint24,uint32)", "routeOf(address)", "setKeep(address,bool)", "stateView()",
-    "statusFor(address)", "tierCapPpm(uint8,uint24)", "usdc()", "v2Factory()", "v3Factory()",
+    "queueTier(uint8,uint24,uint32)", "routeOf(address)", "setKeep(address,bool)", "setKeeperOffline(bool)",
+    "stateView()", "statusFor(address)", "tierCapPpm(uint8,uint24)", "usdc()", "v2Factory()", "v3Factory()"
   ],
   ArgusUsdcConverter: [
     "convert((uint8,address,address,address,uint24,int24,uint16,uint256),uint256,uint256)", "poolManager()",
     "quoteDepth((uint8,address,address,address,uint24,int24,uint16,uint256))", "stateView()",
-    "uniswapV3SwapCallback(int256,int256,bytes)", "unlockCallback(bytes)", "usdc()",
+    "uniswapV3SwapCallback(int256,int256,bytes)", "unlockCallback(bytes)", "usdc()"
   ],
 };
 
@@ -4413,7 +4421,7 @@ describe("Portal #6: the launch names its own quote", () => {
     //    from behaviour. Adding a name to it is the only way to arm an action -
     //    there is no flag and no scope - and `creator-claim` is not on it.
     assert.equal(SENDABLE.has("creator-claim"), false, "the creator claim must not be a sendable crank");
-    assert.deepEqual([...SENDABLE].sort(), ["collect", "distribute", "splitter-distribute", "syncDeposit"]);
+    assert.deepEqual([...SENDABLE].sort(), ["collect", "convert", "distribute", "splitter-distribute", "syncDeposit"]);
 
     // 2. THE SENDER'S RECHECK refuses it unconditionally. 500 USDC parked and a
     //    clean re-simulation - the state that used to mean "send it" - changes
@@ -4437,7 +4445,7 @@ describe("Portal #6: the launch names its own quote", () => {
     assert.equal(problems.length, 1);
     assert.equal(
       problems[0],
-      "creator-claim for SIX is NOT an action this keeper sends (collect, syncDeposit, splitter-distribute, distribute), " +
+      "creator-claim for SIX is NOT an action this keeper sends (collect, syncDeposit, splitter-distribute, distribute, convert), " +
         "so nothing was broadcast for it. A creator share is claimed by the creator, from the site; the keeper only " +
         "reports what is parked."
     );
@@ -5396,7 +5404,8 @@ describe("Portal #7: the quote is converted, and the launch pays in USDC", () =>
   }
 
   /** The chain a conversion plan reads: the converter, the splitter, the forwarder. */
-  function convertChain({depth = DEPTH, sim = [QUEUE, 28_000_000n], isKeeper = 1, splitters = [SPLITTER7], gas = 300_000n} = {}) {
+  function convertChain({depth = DEPTH, sim = [QUEUE, 28_000_000n], isKeeper = 1, splitters = [SPLITTER7], gas = 300_000n,
+    routeRemaining = CEILING, routeCeiling = CEILING, routeSpent = 0n, routeOpenedAt = 0} = {}) {
     const r = fakeRpc(
       chainOf([
         recordedFake("portal7-converter", "ArgusUsdcConverter", CONVERTER, {
@@ -5411,6 +5420,13 @@ describe("Portal #7: the quote is converted, and the launch pays in USDC", () =>
           answers: {
             [SEL.isKeeper]: {result: ret(w(isKeeper))},
             [SEL.forwarderConvert]: {result: ret(w(sim[0]), w(sim[1]))},
+            // THE ROUTE-WIDE BUDGET the keeper now reads instead of inferring:
+            // remaining, ceiling, spent, openedAt. Defaulting remaining to the
+            // whole ceiling leaves the per-launch clamps as the binding ones,
+            // which is what the cases below are about.
+            [SEL.remainingFor]: {
+              result: ret(w(routeRemaining), w(routeCeiling), w(routeSpent), w(routeOpenedAt)),
+            },
           },
         }),
       ])
@@ -5880,13 +5896,23 @@ describe("Portal #7: the quote is converted, and the launch pays in USDC", () =>
 
   /** KILLED BY: `M101-placeholder-pad-verified`, `M102-awaiting-address-ignored`. */
   it("prints an undeployed pad instead of verifying it, and refuses a pads entry that is not an address", async () => {
-    // The seed as it ships: `pads` holds addresses, `awaiting` holds Portal #7.
+    // The seed as it ships: `pads` holds addresses, and `awaiting` holds nothing.
     const seedFile = JSON.parse(
       fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "pads.json"), "utf8")
     );
     for (const p of seedFile.pads) assert.match(p, /^0x[0-9a-fA-F]{40}$/, `${p} is in \`pads\` and is not an address`);
-    assert.ok(seedFile.awaiting?.some((a) => a.name === "ArgusV4Portal7"), "Portal #7 is seeded as awaiting deploy");
-    for (const a of seedFile.awaiting) {
+    // 🔴 AND PORTAL #7 HAS MOVED. It is deployed, so it belongs in `pads`, where
+    // every run verifies it against chain state - not under `awaiting`, which is
+    // printed and verified against nothing.
+    assert.ok(
+      seedFile.pads.some((p) => p.toLowerCase() === "0xb021be536808f551b31789422fd28a6c9c6e97da"),
+      "Portal #7 is deployed and seeded in `pads`"
+    );
+    assert.ok(
+      !(seedFile.awaiting ?? []).some((a) => a.name === "ArgusV4Portal7"),
+      "Portal #7 is deployed, so it must no longer sit under `awaiting`"
+    );
+    for (const a of seedFile.awaiting ?? []) {
       assert.ok(!/^0x[0-9a-fA-F]{40}$/.test(a.address), "an awaiting entry that has an address belongs in `pads`");
     }
 

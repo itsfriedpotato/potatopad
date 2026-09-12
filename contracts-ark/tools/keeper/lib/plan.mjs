@@ -1894,49 +1894,43 @@ export function orderConvertCandidates(members) {
 }
 
 /**
- * WHAT THIS ROUTE MAY STILL SELL IN THIS WINDOW - THE ONE FUNCTION THAT ANSWERS
- * IT, AND THE ONE FUNCTION TO REPOINT WHEN THE BUDGET MOVES.
+ * WHAT ONE ROUTE MAY STILL CONVERT THIS WINDOW, READ FROM THE CONTRACT THAT
+ * ENFORCES IT.
  *
- * ---------------------------------------------------------------------------
- * 🔴 REPOINT HERE. The conversion budget is moving out of each splitter and into
- * `ArgusKeeperForwarder`, as ONE budget per route with a Safe-settable ceiling
- * (Portal #7 security review). Everything else in this file is written against
- * the RETURN of this function and not against where it came from, so that change
- * is this body and nothing else:
+ * REPOINTED ONTO `ArgusKeeperForwarder.remainingFor(splitter)`. This used to
+ * INFER the route's budget: it mirrored each launch's own frozen window
+ * (`Splitter7._convertBudget`) and summed the spends into one shared ceiling.
+ * That was conservative, but it was never the number the send is metered
+ * against. `remainingFor` IS that number - `convert` clamps `amountIn` to
+ * exactly this `remaining` one frame later - and it is a PLAIN view: no
+ * `nonReentrant`, no lock read, nothing written, so it answers the same inside
+ * a convert frame as outside one. It is read ONCE per route rather than once
+ * per launch, which is the whole point of a route-wide meter.
  *
- *     read `remaining`, `ceiling` and `windowEndsAt` from the forwarder for
- *     `group.quote`/`group.pool`, keep `perLaunch[splitter].allowed` if a
- *     per-launch ppm cap survives (drop it to `remaining` if it does not), and
- *     leave the shape below untouched.
+ * WHICH SPLITTER IS ASKED CHANGES THE ANSWER, so the choice is not arbitrary.
+ * `_ceilingOf` returns min(the Safe's `routeCeiling`, THAT launch's frozen
+ * `maxPerWindow`), while `spent` and `openedAt` are keyed on the route and are
+ * the same whoever asks. So the member with the SMALLEST frozen ceiling is
+ * asked: its answer is the smallest ceiling the forwarder would enforce for
+ * anyone on this route, and therefore the only one safe to hand to all of them.
+ * Where members froze different ceilings that is REPORTED (`ceilingsDisagree`)
+ * rather than averaged.
  *
- * The caller already allocates one shared pot across the route's launches in
- * priority order, which is the behaviour the new design requires and which this
- * interim source makes SAFE rather than merely approximate - see below.
- * ---------------------------------------------------------------------------
+ * AND THE PER-LAUNCH CAP SURVIVES, BECAUSE TWO CONTRACTS CLAMP, NOT ONE. The
+ * forwarder bounds the ROUTE; the launch's own splitter still meters its own
+ * hourly window and its own `convertCapPpm` of the route's depth
+ * (`Splitter7.convert` then `_convertBudget`). A plan sized only against the
+ * route would be clamped again by the splitter, and the row would report
+ * `capped: false` about a conversion that was in fact capped. So each launch is
+ * offered min(its ppm cap of depth, what its OWN window has left, what the
+ * ROUTE has left), and the caller shares that route figure across the launches
+ * in priority order.
  *
- * WHAT IT READS TODAY, AND WHY IT IS CONSERVATIVE UNDER BOTH DESIGNS. Each
- * launch froze its own `convertCapPpm` and its own copy of the route's
- * `maxPerWindow`, and meters them in its own hourly window
- * (`Splitter7._convertBudget`), so today two launches on one route genuinely may
- * each spend the whole ceiling. This function mirrors each launch's own budget
- * exactly - that is what the splitter will enforce - and ALSO sums what the
- * route's launches have already spent in their open windows and subtracts it
- * from one shared ceiling. The planner then offers no launch more than
- * `min(its own budget, what is left of the route's)`, which:
- *
- *   - never exceeds what any splitter would accept today, and
- *   - never exceeds what one route-wide budget will allow tomorrow.
- *
- * It can only UNDER-use today's per-launch allowance, and it under-uses it in
- * exactly the direction the review is closing. Where the launches froze
- * different ceilings for one route, the smallest is the shared one, and the
- * disagreement is reported rather than averaged.
- *
- * The depth is read through the converter, per (converter, route), because it is
- * the denominator of the ppm cap and the splitter reads the same number one
- * block later. A depth that cannot be read is a REFUSAL for the whole route: the
- * splitter treats an unreadable depth as a failure to park, so a conversion
- * planned without it would be a conversion that emits `ConversionFailed`.
+ * The depth is still read through the converter, per (converter, route),
+ * because it is the denominator of the ppm cap and the splitter reads the same
+ * number one block later. A depth that cannot be read is a REFUSAL for the whole
+ * route: the splitter treats an unreadable depth as a failure to park, so a
+ * conversion planned without it is one that would emit `ConversionFailed`.
  */
 export async function routeConvertBudget(rpc, group, {now}) {
   const members = group.members;
@@ -1957,21 +1951,49 @@ export async function routeConvertBudget(rpc, group, {now}) {
     };
   }
 
-  let ceiling = null;
+  // The smallest frozen ceiling on this route, and the member that froze it: the
+  // one whose `remainingFor` is safe to hand to every member. See the header for
+  // why the choice of splitter is load-bearing.
+  let frozenCeiling = null;
   let ceilingsDisagree = false;
+  let reference = null;
   for (const m of plannable) {
     const v = m.launch.conversion.route.maxPerWindow;
-    if (ceiling === null) ceiling = v;
-    else if (v !== ceiling) {
+    if (frozenCeiling === null) {
+      frozenCeiling = v;
+      reference = m;
+    } else if (v !== frozenCeiling) {
       ceilingsDisagree = true;
-      if (v < ceiling) ceiling = v;
+      if (v < frozenCeiling) {
+        frozenCeiling = v;
+        reference = m;
+      }
     }
   }
 
+  // THE ROUTE'S BUDGET, ONCE. `conversion.keeper` is the forwarder this launch
+  // FROZE, and `readConversion` has already refused any launch whose frozen
+  // keeper is not the one the registry now names, so this is the contract that
+  // will meter the send.
+  const fwd = reference.launch.conversion.keeper;
+  const rf = await rpc.call(fwd, SEL.remainingFor + encAddr(reference.launch.splitter));
+  if (!rf.ok || rf.ret.length < 2 + 64 * 4) {
+    return {
+      ok: false,
+      why:
+        `the route's budget could not be read from forwarder ${fwd} ` +
+        `(${rf.ok ? `returned ${(rf.ret.length - 2) / 64} words, expected 4` : rf.err}). That is the figure ` +
+        `convert() clamps amountIn against one frame later, so a conversion planned without it is one sized ` +
+        `against a budget nobody read. No conversion is planned on this route.`,
+    };
+  }
+  const routeRemaining = word(rf.ret, 0);
+  const routeCeiling = word(rf.ret, 1);
+  const routeSpent = word(rf.ret, 2);
+  const routeOpenedAt = Number(word(rf.ret, 3));
+
   const depths = new Map();
   const perLaunch = {};
-  let used = 0n;
-  let windowEndsAt = null;
   let depth = null;
 
   for (const m of plannable) {
@@ -2008,6 +2030,9 @@ export async function routeConvertBudget(rpc, group, {now}) {
       allowed = (d * BigInt(c.capPpm - usedPpm)) / PPM;
       const left = own - usedQuote;
       if (left < allowed) allowed = left;
+      // AND WHAT THE ROUTE HAS LEFT, which is the bound the forwarder applies
+      // whatever this launch's own window says.
+      if (routeRemaining < allowed) allowed = routeRemaining;
     }
     perLaunch[String(m.launch.splitter).toLowerCase()] = {
       allowed,
@@ -2019,22 +2044,23 @@ export async function routeConvertBudget(rpc, group, {now}) {
       depth: d,
       reopensAt: open ? c.window.openedAt + CONVERT_WINDOW_S : null,
     };
-    used += usedQuote;
-    if (open) {
-      const ends = c.window.openedAt + CONVERT_WINDOW_S;
-      if (windowEndsAt === null || ends < windowEndsAt) windowEndsAt = ends;
-    }
   }
 
-  const remaining = ceiling > used ? ceiling - used : 0n;
+  // The FORWARDER's window, not any splitter's. `ArgusKeeperForwarder.WINDOW` is
+  // 1 hour and its own natspec says it is deliberately the splitter's
+  // `CONVERT_WINDOW`, so one constant measures both; if they ever diverge, this
+  // is the line that has to read `WINDOW()` instead of assuming it.
+  const windowEndsAt = routeOpenedAt === 0 ? null : routeOpenedAt + CONVERT_WINDOW_S;
   return {
     ok: true,
     source:
-      "each launch's own frozen window (Splitter7.convertWindow + the route's maxPerWindow), summed across " +
-      "the route into one shared ceiling",
-    ceiling,
-    used,
-    remaining,
+      "ArgusKeeperForwarder.remainingFor(splitter) - the route-wide budget convert() itself clamps against - " +
+      "read once from the member with the smallest frozen ceiling",
+    forwarder: fwd,
+    ceiling: routeCeiling,
+    used: routeSpent,
+    remaining: routeRemaining,
+    frozenCeiling,
     windowEndsAt,
     depth,
     depthReads: depths.size,

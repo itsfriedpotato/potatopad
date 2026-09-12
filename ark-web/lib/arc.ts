@@ -248,15 +248,12 @@ if (PORTAL7.launchOnPortal7 && PORTAL7_ADDRESS === null) {
 const PORTAL_6: `0x${string}` = "0xA5628A11c412596E1f63b75a2C0284F843C549d6";
 
 const DEPLOYED_PORTALS: readonly `0x${string}`[] = [
-  /// NEWEST FIRST. The order decides what the board shows first; it no longer
-  /// decides where a launch GOES - see {ARGUS_LAUNCH_PORTAL}, which names its
-  /// Portal instead of taking index 0, so that prepending #7 for READING cannot
-  /// move real money to a Portal nobody has verified yet.
-  ///
-  /// 🔴 PORTAL #7 IS HERE ONLY ONCE ITS ADDRESS IS FILLED IN, and being here
-  /// means its launches are READ: the board, token pages and the fee card. That
-  /// is what the owner's own verification launches need before the switch.
-  ...(PORTAL7_ADDRESS ? [PORTAL7_ADDRESS] : []),
+  /// NEWEST FIRST, WITH ONE DELIBERATE EXCEPTION: PORTAL #7 IS LAST, and the
+  /// note on its own entry below says why. The order decides what the board
+  /// shows first; it no longer decides where a launch GOES - see
+  /// {ARGUS_LAUNCH_PORTAL}, which names its Portal instead of taking index 0,
+  /// so that listing #7 for READING cannot move real money to a Portal nobody
+  /// has verified yet.
   ///
   /// 🔴 PORTAL #6 (`ArgusV4Portal6`), THE QUOTE-ALLOWLIST PORTAL. Deployed
   /// 2026-09-10 at block 20,240,260, tx 0xf9eb3ed3. EVERY NEW LAUNCH GOES HERE.
@@ -274,6 +271,24 @@ const DEPLOYED_PORTALS: readonly `0x${string}`[] = [
   /// of the address: reading and launching must name one Portal, or a
   /// correction to one of them leaves the other pointing at the old pad.
   PORTAL_6,
+  ///
+  /// 🔴 PORTAL #7 (`ArgusV4Portal7`), READ-ONLY, AND DELIBERATELY NOT FIRST.
+  /// Deployed 2026-09-11 at block 20,395,275 - BISECTED with eth_getCode (no
+  /// code at 20,395,274), not read off the deploy log. It is in this list only
+  /// once its address is filled in, and being here means its launches are READ:
+  /// the board, token pages and the fee card. That is what the owner's own
+  /// verification launches need before the switch.
+  ///
+  /// 🔴 IT IS NOT AT THE HEAD BECAUSE ITS `launch()` IS NOT #6's. #7 appends a
+  /// fourteenth field, `expectConvert`, and appending it MOVED THE SELECTOR -
+  /// #6's 0x67e33d78 is not #7's. {ARGUS_LAUNCH_PORTAL} already names its
+  /// Portal rather than taking index 0, so the head of this list does not by
+  /// itself send a launch anywhere; keeping #6 there means the list's head and
+  /// the launch target cannot come to disagree, and a future reader who does
+  /// reach for index 0 finds the Portal whose encoding the create page sends.
+  /// Reading is earned the day it deploys; launching is earned by
+  /// `launchOnPortal7` in lib/portal7.deploy.json, and by nothing else.
+  ...(PORTAL7_ADDRESS ? [PORTAL7_ADDRESS] : []),
   ///
   /// 🔴 PORTAL #5, THE SETTABLE-POINTER PORTAL. Deployed 2026-09-10 at block
   /// 20,081,606, tx 0xf4276c97. Every new launch went here until Portal #6.
