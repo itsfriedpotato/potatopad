@@ -108,10 +108,14 @@ export const dynamic = "force-dynamic";
 /// falls back to, answers 429 under sustained polling. This route is polled by
 /// a chart, so the default here is the endpoint that holds up, which is the same
 /// choice and the same reason as live-prices.
+/// 🔴 THE LAST-RESORT DEFAULT MUST BE ALIVE. This was
+/// arc-mainnet-rpc.baracat.meme, which answered 502 to every request on
+/// 2026-09-12 from two different networks, so a deployment with no ARC_RPC_URL
+/// fell straight onto a host that could not answer anything.
 const RPC_URL =
   process.env.ARC_RPC_URL ||
   process.env.NEXT_PUBLIC_ARC_RPC_URL ||
-  "https://arc-mainnet-rpc.baracat.meme";
+  "https://rpc.arc-scan.org";
 
 /// Arc caps eth_getLogs at 10,000 blocks and refuses the whole request rather
 /// than truncating it, so this stays under with room for an off-by-one. About

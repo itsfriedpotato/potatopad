@@ -308,8 +308,12 @@ const MEASURED_GAS = [
  * operator's choice is honoured without leaving them with a single point of
  * failure.
  */
+/// 🔴 arc-mainnet-rpc.baracat.meme WAS FIRST HERE, AND FIRST IS THE DEFAULT.
+/// `RPC = RPC_CANDIDATES[0]` below means a deploy run with no explicit endpoint
+/// began against a host that answered 502 to every request on 2026-09-12. A
+/// dead entry anywhere in a fallback list costs a timeout; a dead entry at the
+/// front of a DEPLOY tool costs it on the one command you least want to retry.
 let RPC_CANDIDATES = [
-  "https://arc-mainnet-rpc.baracat.meme",
   "https://rpc.arc-scan.org",
 ];
 let RPC = RPC_CANDIDATES[0];

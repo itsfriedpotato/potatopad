@@ -2,9 +2,11 @@
 // Distinguishes "the chain answered X" from "I could not ask" — a rate-limit
 // error must never be read as a contract's considered answer.
 
+/// arc-mainnet-rpc.baracat.meme removed 2026-09-12: 502 to every request. It was
+/// second here rather than first, so this harness degraded rather than failing,
+/// but a dead fallback is a timeout and never an answer.
 export const ENDPOINTS = [
   "https://rpc.arc-scan.org",
-  "https://arc-mainnet-rpc.baracat.meme",
 ];
 
 export class RpcError extends Error {

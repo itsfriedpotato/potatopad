@@ -226,10 +226,9 @@ export const DEFAULTS = {
 
 /// The public endpoints, in preference order. rpc.labsapis.com is deliberately
 /// absent: it answers with malformed JSON.
-const DEFAULT_RPCS = [
-  "https://arc-mainnet-rpc.baracat.meme",
-  "https://rpc.arc-scan.org",
-];
+/// arc-mainnet-rpc.baracat.meme removed 2026-09-12: 502 to every request. It was
+/// FIRST here, so every run began by timing out against a dead host.
+const DEFAULT_RPCS = ["https://rpc.arc-scan.org"];
 
 /**
  * A private endpoint from contracts-ark/.env, if there is one.

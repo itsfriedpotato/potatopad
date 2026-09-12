@@ -50,10 +50,14 @@ const Q96 = 2n ** 96n;
 /// and lib/arc.ts fall back to, answers 429 under any sustained polling, and
 /// this route polls forever. So the fallback here is the endpoint that holds up,
 /// and it differs from the rest of the repo on purpose rather than by drift.
+/// 🔴 THE LAST-RESORT DEFAULT MUST BE ALIVE. This was
+/// arc-mainnet-rpc.baracat.meme, which answered 502 to every request on
+/// 2026-09-12 from two different networks, so a deployment with no ARC_RPC_URL
+/// fell straight onto a host that could not answer anything.
 const RPC_URL =
   process.env.ARC_RPC_URL ||
   process.env.NEXT_PUBLIC_ARC_RPC_URL ||
-  "https://arc-mainnet-rpc.baracat.meme";
+  "https://rpc.arc-scan.org";
 
 /// The floor on how often the chain is actually read, for the whole process.
 ///

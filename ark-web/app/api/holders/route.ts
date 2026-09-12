@@ -42,8 +42,11 @@ const RPCS = [
   // must never take parallel fan-out and is LAST. ARC_RPC_URL is first when set
   // (a private endpoint), but it can be quota-exhausted, so the public fallback
   // has to be a good one rather than the worst one.
+  // arc-mainnet-rpc.baracat.meme sat here and is gone: 502 to every request on
+  // 2026-09-12. The note above still stands and is why it was here at all - the
+  // public fallback has to be a good one - but a dead host is not a good one,
+  // and being in the middle meant every fallback paid its timeout first.
   process.env.ARC_RPC_URL,
-  "https://arc-mainnet-rpc.baracat.meme",
   "https://rpc.arc-scan.org",
 ].filter(Boolean) as string[];
 

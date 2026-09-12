@@ -44,10 +44,15 @@ import {
 /// that. eth_getLogs is also not affected by the eth_call metering that
 /// lib/rpc.ts's trace_call fallback exists for, so none of that machinery buys
 /// anything here.
+/// 🔴 THE DEFAULT WAS A DEAD HOST. arc-mainnet-rpc.baracat.meme answered 502 to
+/// every request on 2026-09-12, so a deployment that had not set ARC_RPC_URL
+/// fell back to something guaranteed to fail. A last-resort default has to be
+/// the endpoint most likely to answer, not the one that happened to be written
+/// down first.
 const RPC_URL =
   process.env.ARC_RPC_URL ||
   process.env.NEXT_PUBLIC_ARC_RPC_URL ||
-  "https://arc-mainnet-rpc.baracat.meme";
+  "https://rpc.arc-scan.org";
 
 /// Arc caps eth_getLogs at 10,000 blocks on the REQUEST and refuses the whole
 /// query rather than truncating it, so this stays under with room for an

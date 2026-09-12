@@ -56,7 +56,7 @@ const POOL_CREATED = "0x783cca1c0412dd0d695e784568c96da2e9c22ff989357a2e8b1d9b2b
 const MAX_SPAN = 10_000n;
 const Q96 = 1n << 96n;
 
-let RPC = process.env.ARC_RPC_URL || "https://arc-mainnet-rpc.baracat.meme";
+let RPC = process.env.ARC_RPC_URL || "https://rpc.arc-scan.org";
 
 /// Endpoints tried in order, rotating on each retry.
 ///
@@ -70,9 +70,11 @@ let RPC = process.env.ARC_RPC_URL || "https://arc-mainnet-rpc.baracat.meme";
 /// 8 and 39 of 48 at concurrency 16: it cannot take parallel fan-out and is last
 /// on purpose. An Infura key in ARC_RPC_URL goes first when present, and its
 /// quota exhausting is exactly why the other two must still be here.
+/// arc-mainnet-rpc.baracat.meme removed 2026-09-12: 502 to every request, from
+/// two networks, repeatedly. Rotating onto a dead host on each retry spends the
+/// retry budget without ever asking a node that could answer.
 let RPC_POOL = [
   process.env.ARC_RPC_URL,
-  "https://arc-mainnet-rpc.baracat.meme",
   "https://rpc.arc-scan.org",
 ].filter(Boolean);
 

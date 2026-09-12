@@ -23,11 +23,16 @@ export const SITE_URL = process.env.ADMIN_SITE_URL ?? "https://arguspad.io";
 /// `unread` and the panel treats that as an alarm rather than a blank. The
 /// RPC-health check below exists to name that case directly.
 export function arcRpcs(): string[] {
-  return [
-    process.env.ARC_RPC_URL,
-    "https://arc-mainnet-rpc.baracat.meme",
-    "https://rpc.arc-scan.org",
-  ].filter((u): u is string => typeof u === "string" && u.length > 0);
+  /// 🔴 arc-mainnet-rpc.baracat.meme WAS HERE AND IS GONE. It answered 502 Bad
+  /// Gateway to every probe on 2026-09-12, from a laptop and from Railway alike,
+  /// and it sat SECOND - so every fallback spent a round trip and a timeout on a
+  /// dead host before reaching the one public node that works. A dead endpoint
+  /// in a fallback chain is not neutral: it is latency on the exact path you
+  /// take when the primary is already unwell. Put it back only with a probe
+  /// showing it serving an eth_call.
+  return [process.env.ARC_RPC_URL, "https://rpc.arc-scan.org"].filter(
+    (u): u is string => typeof u === "string" && u.length > 0
+  );
 }
 
 /// Only the host, for display. The primary carries an API key in its path.

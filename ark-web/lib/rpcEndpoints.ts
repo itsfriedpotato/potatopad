@@ -24,9 +24,18 @@
 /// the worst node.
 
 /// Every Arc endpoint this app will talk to, best first.
+/// 🔴 `https://arc-mainnet-rpc.baracat.meme` WAS THE MIDDLE ENTRY AND IS GONE.
+/// Measured 2026-09-12: 502 Bad Gateway to every request, from a laptop and from
+/// Railway, repeatedly across an afternoon. It was placed second so a quota wall
+/// on the private endpoint would not drop straight onto the worst node, and that
+/// reasoning was right - but a host that answers nothing serves it no better
+/// than having no middle entry at all, and worse than that, because every
+/// fallback now pays its timeout first. The ordering note below still holds for
+/// the two that remain: arc-scan must never take parallel fan-out and is LAST.
+///
+/// Restore it, or a replacement, only with a probe showing an eth_call served.
 export const ARC_RPCS: readonly string[] = [
     process.env.ARC_RPC_URL,
-    "https://arc-mainnet-rpc.baracat.meme",
     "https://rpc.arc-scan.org",
 ].filter(Boolean) as string[];
 
