@@ -1511,6 +1511,27 @@ describe("the pot that is collected but not yet split", () => {
     assert.match(waitingNote(v), /waiting|crank|vault/i);
   });
 
+  it("says nothing about the creator's share on a launch that pays the creator nothing", () => {
+    // POTATO, 100% burn: $604 of real fees waiting and creatorBps 0. The card
+    // printed "0%" and then three sentences about an estimate of what the next
+    // crank would credit and how the creator would claim it - all describing
+    // machinery this launch does not have. Reported by the creator as noise.
+    const v = hooked({waitingQuoteUsdc6: 604_140_000n, splitCreatorBps: 0});
+
+    // The POT still shows. The money is real, and the burn is what happens to
+    // it; it is only the creator's slice of it that does not exist.
+    assert.equal(waitingPot(v).kind, "some");
+    assert.match(waitingNote(v), /waiting|crank|vault/i);
+
+    assert.equal(creatorShareOfWaiting(v).kind, "hidden");
+    assert.equal(creatorShareNote(creatorShareOfWaiting(v)), "");
+
+    // THE CONTROL: a launch that DOES pay its creator is untouched, so the
+    // guard cannot be hiding the figure everywhere.
+    const pays = hooked({waitingQuoteUsdc6: 604_140_000n, splitCreatorBps: 5500});
+    assert.notEqual(creatorShareOfWaiting(pays).kind, "hidden");
+  });
+
   it("says nothing at all when there is nothing anywhere", () => {
     const v = hooked();
     assert.equal(waitingPot(v).kind, "none");

@@ -447,6 +447,15 @@ export function creatorShareOfWaiting(view: LockerView): CreatorShare {
   // Null is the v3 line, which has no allocation to read, and a failed read.
   // Neither permits an estimate, and neither is worth a sentence.
   if (creatorBps === null) return {kind: "hidden"};
+  // A LAUNCH THAT CREDITS ITS CREATOR NOTHING HAS NO SHARE TO ESTIMATE.
+  // POTATO is 100% burn: creatorBps is 0, and the card printed "0%" over a
+  // paragraph explaining that it was an estimate of what the next crank would
+  // credit and that it would wait for the creator to claim it. Three sentences
+  // about the handling of nothing, on a token whose whole design is that the
+  // fees are burned. The pot above still shows, because the money is real and
+  // the burn is what happens to it; only the creator's slice of it is absent,
+  // which is the truthful rendering of a slice that does not exist.
+  if (creatorBps === 0) return {kind: "hidden"};
   // Loud beats plausible, exactly as in {splitQuote}: an out-of-range bps
   // silently yields a share over 100% or a negative one, on a card whose whole
   // argument is that its numbers are the real ones.

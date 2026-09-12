@@ -1,6 +1,6 @@
 "use client";
 
-import {useId, useLayoutEffect, useMemo, useState} from "react";
+import {useLayoutEffect, useMemo, useState} from "react";
 
 import {byLastTrade} from "@/lib/lastTrade";
 import {LiveRefresh} from "@/components/LiveRefresh";
@@ -51,10 +51,34 @@ export type BoardRow = {
   /// looks back a couple of hours - and the sort treats it as an unknown that
   /// belongs at the end rather than as a zero.
   lastTradeBlock: number | null;
+  /// The three figures the list already PRINTS and could not sort by.
+  ///
+  /// They come from the fills index through `boardFigures`, not from the chain,
+  /// so carrying them here costs no read: `app/page.tsx` has already folded them
+  /// to render the cells, and a sort needs the value rather than the cell.
+  ///
+  /// NULL IS "NOT INDEXED", NOT ZERO, and the comparators keep the difference.
+  /// A token the keeper has no checkpoint for cannot answer these columns at
+  /// all, and a token that genuinely did no volume answers zero. Sorting the
+  /// first as if it were the second would rank silence as a fact.
+  change24hPct: number | null;
+  /// 6dp USDC as a decimal string, compared as BigInt for the reason `cmpBig`
+  /// gives: a 6dp amount passes 2^53 at about $9bn.
+  volume24hUsdc6: string | null;
+  traders: number | null;
 };
 
 type Filter = "all" | "boarding" | "graduated";
-type Sort = "lastTrade" | "marketCap" | "boarding" | "new" | "oldest";
+
+/// 🔴 A COLUMN AND A DIRECTION, WHERE THERE USED TO BE FIVE FROZEN ORDERS.
+///
+/// "New" and "Oldest" were two entries in a <select> for one field read two
+/// ways, which is what a direction is. Making the direction explicit collapses
+/// them into one control, and it is what lets a column header BE the control:
+/// a header can say "sorted by me, descending" and a dropdown option cannot.
+type SortKey = "order" | "marketCap" | "change24h" | "volume" | "traders" | "boarding" | "lastTrade";
+type Dir = "asc" | "desc";
+type Cmp = (a: BoardRow, b: BoardRow) => number;
 
 const FILTERS: {id: Filter; label: string}[] = [
   {id: "all", label: "All"},
@@ -84,13 +108,146 @@ const FILTERS: {id: Filter; label: string}[] = [
 /// caveat below about launch index not being a global chronology. It is here
 /// because the first launches on a pad are the ones with the most history
 /// behind them, and until now the only route to them was the last page.
-const SORTS: {id: Sort; label: string}[] = [
-  {id: "lastTrade", label: "Last trade"},
-  {id: "marketCap", label: "Market cap"},
-  {id: "boarding", label: "Closest to graduating"},
-  {id: "new", label: "New"},
-  {id: "oldest", label: "Oldest"},
+/// One row per sortable COLUMN, and the header text is the same string the card
+/// view's chip uses, because they are the same control in two renderings.
+///
+/// `desc` is always written as the descending comparator and the ascending one
+/// is its negation, so a column cannot drift into defining its two directions
+/// independently - which is the bug the old record invited by spelling `new` and
+/// `oldest` as two hand-written functions over one field.
+///
+/// `first` is the direction a FIRST click chooses: the end of the column anyone
+/// actually wants. Biggest cap, biggest move, most volume, newest launch.
+///
+/// 🔴 `missing` IS NOT A CONVENIENCE. Rows that cannot answer a column sort to
+/// the END in both directions, never to the top when the arrow flips. A token
+/// with no fills index is not "the smallest 24h change", and putting it there
+/// would make the board's least-known rows look like its most-certain ones.
+const SORTS: {
+  id: SortKey;
+  /// The column header, and the chip.
+  header: string;
+  /// What the caption calls this order. `order` overrides it by direction.
+  label: string;
+  first: Dir;
+  desc: Cmp;
+  missing?: (r: BoardRow) => boolean;
+  /// How two rows that BOTH cannot answer are ordered. Only `lastTrade` has one.
+  tie?: Cmp;
+}[] = [
+  // Ascending, because `order` is 0 for the newest launch: "New" is the small
+  // end. A total order with no ties in it, so the address fallback never fires.
+  {id: "order", header: "Token", label: "New", first: "asc", desc: (a, b) => b.order - a.order},
+  {id: "marketCap", header: "Market cap", label: "Market cap", first: "desc",
+   desc: (a, b) => cmpBig(b.marketCapUsdc6, a.marketCapUsdc6)},
+  {id: "change24h", header: "24h", label: "24h change", first: "desc",
+   missing: (r) => r.change24hPct == null,
+   desc: (a, b) => (b.change24hPct as number) - (a.change24hPct as number)},
+  {id: "volume", header: "Volume", label: "24h volume", first: "desc",
+   missing: (r) => r.volume24hUsdc6 == null,
+   desc: (a, b) => cmpBig(b.volume24hUsdc6 as string, a.volume24hUsdc6 as string)},
+  {id: "traders", header: "Traders", label: "Traders", first: "desc",
+   missing: (r) => r.traders == null,
+   desc: (a, b) => (b.traders as number) - (a.traders as number)},
+  {id: "boarding", header: "Curve", label: "Closest to graduating", first: "desc",
+   desc: (a, b) => b.boardingBps - a.boardingBps},
+  // MARKET CAP SETTLES THE TAIL, and on a quiet pad the tail is most of the
+  // board: every token with no buy inside the lookback ties with every other,
+  // and ordering them on the one field they have - a hex address - reads as
+  // random. So the rows people are trading come first in the order they were
+  // traded, and everything under them is a leaderboard rather than a shuffle.
+  // That is what `tie` preserves, and it survives the direction flip.
+  {id: "lastTrade", header: "Last trade", label: "Last trade", first: "desc",
+   missing: (r) => r.lastTradeBlock == null,
+   tie: (a, b) => cmpBig(b.marketCapUsdc6, a.marketCapUsdc6),
+   desc: byLastTrade},
 ];
+
+const SORT_BY = new Map(SORTS.map((s) => [s.id, s]));
+
+/// 🔴 THE SLOT IS ALWAYS THERE, AND THAT IS THE POINT.
+///
+/// An arrow that appears only on the active column changes that header's width
+/// the moment it is clicked, so every column to its right shifts under the
+/// cursor - on the exact click that was meant to reorder the rows. Reserving the
+/// width on every sortable header costs 12px each and makes the header row
+/// immovable, which is the property a header row needs most.
+function Caret({active, dir}: {active: boolean; dir: Dir}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`inline-block w-2 shrink-0 text-[8px] leading-none ${active ? "opacity-100" : "opacity-0"}`}
+    >
+      {active && dir === "asc" ? "▲" : "▼"}
+    </span>
+  );
+}
+
+/// A column header that IS the sort control.
+///
+/// `aria-sort` on the <th> and a real <button> inside it: that pairing is what
+/// makes this legible to a screen reader as a sortable column rather than as a
+/// word someone can click. The button carries the padding so the whole cell is
+/// the target, and the <th> drops its own so the row keeps its height.
+function SortTh({
+  id,
+  align,
+  sort,
+  onSort,
+}: {
+  id: SortKey;
+  align: "left" | "right";
+  sort: {key: SortKey; dir: Dir};
+  onSort: (k: SortKey) => void;
+}) {
+  const col = SORT_BY.get(id);
+  if (!col) return null;
+  const active = sort.key === id;
+  return (
+    <th
+      scope="col"
+      aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
+      className={`p-0 font-medium ${align === "left" ? "text-left" : "text-right"}`}
+    >
+      <button
+        type="button"
+        onClick={() => onSort(id)}
+        title={`Sort by ${col.label.toLowerCase()}`}
+        className={`flex w-full items-center gap-1 py-3 uppercase tracking-[0.08em] transition-colors duration-150
+          focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-gold-hi
+          ${align === "left" ? "justify-start px-4" : "justify-end px-2"}
+          ${active ? "text-bone" : "text-muted hover:text-bone"}`}
+      >
+        {col.header}
+        <Caret active={active} dir={sort.dir} />
+      </button>
+    </th>
+  );
+}
+
+/// The comparator for one column in one direction, nulls pinned to the end.
+function comparator(key: SortKey, dir: Dir): Cmp {
+  const s = SORT_BY.get(key);
+  if (!s) return () => 0;
+  return (a, b) => {
+    if (s.missing) {
+      const ma = s.missing(a);
+      const mb = s.missing(b);
+      if (ma && mb) return s.tie ? s.tie(a, b) : 0;
+      if (ma) return 1;
+      if (mb) return -1;
+    }
+    return dir === "desc" ? s.desc(a, b) : -s.desc(a, b);
+  };
+}
+
+/// What the caption calls the current order. Only `order` reads differently in
+/// its two directions, and it is the pair the old <select> spelled out as two
+/// separate options, so the words people saw before are the words they see now.
+function sortLabel(key: SortKey, dir: Dir): string {
+  if (key === "order") return dir === "asc" ? "New" : "Oldest";
+  return SORT_BY.get(key)?.label ?? key;
+}
 
 /// Card grid or one row per token. Stored per visitor - see `readView`.
 type View = "cards" | "list";
@@ -186,7 +343,9 @@ export function BoardControls({
   // already the "what is big" answer - but a default the data cannot support is
   // a control that lies about what it is doing, so a failed walk falls back to
   // market cap and the notice below says so in the page rather than in a log.
-  const [sort, setSort] = useState<Sort>(lastTradeKnown ? "lastTrade" : "marketCap");
+  const [sort, setSort] = useState<{key: SortKey; dir: Dir}>(
+    lastTradeKnown ? {key: "lastTrade", dir: "desc"} : {key: "marketCap", dir: "desc"}
+  );
 
   // CLAMPED ON READ, NEVER WRITTEN BACK, which is the same shape - and the same
   // reason - as `current` below. The initialiser above runs once, so a re-render
@@ -207,42 +366,33 @@ export function BoardControls({
   // setState. A refresh can flip `lastTradeKnown` under a live component without
   // unmounting it, and correcting that from a useEffect would do it one paint
   // too late - after a frame of the wrong order.
-  const effectiveSort: Sort = !lastTradeKnown && sort === "lastTrade" ? "marketCap" : sort;
+  const effectiveSort: {key: SortKey; dir: Dir} =
+    !lastTradeKnown && sort.key === "lastTrade" ? {key: "marketCap", dir: "desc"} : sort;
+
+  /// A click on a column: the same column flips direction, a new one opens at
+  /// the end anyone wants. Paging resets, because staying on page 4 of a
+  /// re-ordered board lands the reader somewhere arbitrary.
+  const chooseSort = (key: SortKey) => {
+    setSort((prev) =>
+      prev.key === key
+        ? {key, dir: prev.dir === "asc" ? "desc" : "asc"}
+        : {key, dir: SORT_BY.get(key)?.first ?? "desc"}
+    );
+    setPage(1);
+  };
   const [page, setPage] = useState(1);
-  const sortId = useId();
 
   const visible = useMemo(() => {
     const kept = rows.filter((r) =>
       filter === "all" ? true : filter === "graduated" ? r.graduated : !r.graduated
     );
-    // Compare the 6dp amounts as BigInt, never as Number. A market cap in 6dp
-    // units passes 2^53 at about $9bn, so Number would start losing precision
-    // on exactly the tokens where the ordering matters most.
-    const by: Record<Sort, (a: BoardRow, b: BoardRow) => number> = {
-      // MARKET CAP SETTLES THE TAIL, and on a quiet pad the tail is most of the
-      // board: every token with no buy inside the lookback ties with every
-      // other, and `byLastTrade` deliberately returns 0 for that pair rather than
-      // ordering them on the one field it has, which is a hex address and reads
-      // as random. So the rows people are trading come first in the order they
-      // were traded, and everything under them is a leaderboard rather than a
-      // shuffle. The address fallback below is then only for two launches that
-      // are equal on both, which keeps a re-render from reshuffling them.
-      lastTrade: (a, b) => byLastTrade(a, b) || cmpBig(b.marketCapUsdc6, a.marketCapUsdc6),
-      marketCap: (a, b) => cmpBig(b.marketCapUsdc6, a.marketCapUsdc6),
-      boarding: (a, b) => b.boardingBps - a.boardingBps,
-      // Ascending, because `order` is 0 for the newest launch. It is a total
-      // order with no ties in it - two rows cannot share an index - so the
-      // fallback never fires here either.
-      new: (a, b) => a.order - b.order,
-      // The same total order, reversed. Not `-by.new(a, b)`, which would read as
-      // a relationship the type does not enforce: `by` is a plain record, so
-      // nothing stops a later edit changing `new` and silently redefining this.
-      oldest: (a, b) => b.order - a.order,
-    };
+    // Every comparator lives in {SORTS} now, one per column, so the sort a
+    // header announces and the sort the rows are in cannot come apart.
+    const by = comparator(effectiveSort.key, effectiveSort.dir);
     // Tie-break on address so the order is stable and a re-render cannot
     // reshuffle equal rows.
-    return [...kept].sort((a, b) => by[effectiveSort](a, b) || a.address.localeCompare(b.address));
-  }, [rows, filter, effectiveSort]);
+    return [...kept].sort((a, b) => by(a, b) || a.address.localeCompare(b.address));
+  }, [rows, filter, effectiveSort.key, effectiveSort.dir]);
 
   // 20 is four rows of the five-across desktop grid, and ten rows of the
   // two-across phone grid. Sized to the grid rather than picked, so a page is a
@@ -350,27 +500,12 @@ export function BoardControls({
           ))}
         </div>
 
-        <label className="flex items-center gap-2 text-[12px] text-muted" htmlFor={sortId}>
-          Sort
-          <select
-            id={sortId}
-            value={effectiveSort}
-            onChange={(e) => { setSort(e.target.value as Sort); setPage(1); }}
-            className="rounded-[4px] border border-line bg-[var(--surface-2)] px-3 py-2 text-[13px] text-bone
-              focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
-          >
-            {/* "Last trade" is not offered when the walk failed. Left in, it
-                would be an option that silently degrades to alphabetical order
-                by address, because every row's block would be null - a control
-                that appears to work and does not, which is worse than one that
-                is absent. The notice above is where that absence is explained. */}
-            {SORTS.filter((o) => o.id !== "lastTrade" || lastTradeKnown).map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        {/* 🔴 THE SORT DROPDOWN IS GONE, AND IT MUST NOT COME BACK.
+            The list's own column headers are the sort control - click to sort,
+            click again to reverse - and the card view gets the same keys as a
+            chip row below. One <select> duplicating a header row is two controls
+            for one piece of state, and the pair drift. If a sort is ever added
+            that NO column shows, give it a chip and a column, not a dropdown. */}
         </div>
       </div>
 
@@ -391,6 +526,37 @@ export function BoardControls({
           by last buy. This is a failed read, not a quiet pad.
         </p>
       )}
+
+      {/* 🔴 THE SAME CONTROL, THE OTHER RENDERING. Cards have no header row to
+          click, so the sort keys appear as chips - and `ark-board-cards` is the
+          class app/page.tsx's two rules already use to show a thing in card
+          view and hide it in list, settled during HTML parsing by the inline
+          script there. So this cannot flash and cannot disagree with the table:
+          one piece of state, two paintings of it.
+
+          It scrolls sideways rather than wrapping, because a wrapping chip row
+          changes height when the labels change and pushes the board down. */}
+      <div className="ark-board-cards mt-4 flex items-center gap-2 overflow-x-auto pb-1">
+        <span className="shrink-0 text-[12px] text-muted">Sort</span>
+        {SORTS.filter((o) => o.id !== "lastTrade" || lastTradeKnown).map((o) => {
+          const active = effectiveSort.key === o.id;
+          return (
+            <button
+              key={o.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => chooseSort(o.id)}
+              className={`flex h-8 shrink-0 items-center gap-1 rounded-[4px] px-3 text-[12px] uppercase tracking-[0.08em]
+                transition-colors duration-150
+                focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi
+                ${active ? "bg-gold text-gold-on" : "border border-line text-muted hover:text-bone"}`}
+            >
+              {sortLabel(o.id, active ? effectiveSort.dir : o.first)}
+              <Caret active={active} dir={effectiveSort.dir} />
+            </button>
+          );
+        })}
+      </div>
 
       {/* Announced politely so a filter change is spoken without stealing focus. */}
       <p aria-live="polite" className="sr-only">
@@ -523,13 +689,22 @@ export function BoardControls({
                   {/* The label rather than the id, which would read out as
                       "sorted by lastTrade". */}
                   Tokens launched through the Portal, sorted by{" "}
-                  {(SORTS.find((s) => s.id === effectiveSort)?.label ?? effectiveSort).toLowerCase()}, page {current}{" "}
+                  {sortLabel(effectiveSort.key, effectiveSort.dir).toLowerCase()}, page {current}{" "}
                   of {pageCount}
                 </caption>
                 <thead>
                   <tr className="border-b border-line bg-[var(--surface-2)] text-[11px] uppercase tracking-[0.08em] text-muted">
-                    <th scope="col" className="px-4 py-3 text-left font-medium">Token</th>
-                    <th scope="col" className="px-2 py-3 text-right font-medium">Market cap</th>
+                    {/* 🔴 EVERY HEADER OVER A FIGURE THIS COMPONENT HOLDS IS A
+                        BUTTON, and the ones over figures it does not hold are
+                        not. Price and Tax are rendered into `listRows` on the
+                        server and never reach this component as values, so a
+                        header that offered to sort them would be a promise the
+                        client cannot keep - the same reason the old <select>
+                        refused to offer 24h change while the board was invented.
+                        Sorting them means passing the values through BoardRow
+                        first, exactly as 24h, Volume and Traders now are. */}
+                    <SortTh id="order" align="left" sort={effectiveSort} onSort={chooseSort} />
+                    <SortTh id="marketCap" align="right" sort={effectiveSort} onSort={chooseSort} />
                     {/* 🔴 THE THREE COLUMNS THE BOARD NEVER HAD, and the reason
                         it read as a gallery rather than a market. They come from
                         the fills index, not the chain: Arc mines ~171,000 blocks
@@ -541,9 +716,9 @@ export function BoardControls({
                         and only one of them is the one we have: most supply
                         arrives by launch allocation and transfer rather than by
                         swap, so a swap index cannot answer who holds a token. */}
-                    <th scope="col" className="px-2 py-3 text-right font-medium">24h</th>
-                    <th scope="col" className="px-2 py-3 text-right font-medium">Volume</th>
-                    <th scope="col" className="px-2 py-3 text-right font-medium">Traders</th>
+                    <SortTh id="change24h" align="right" sort={effectiveSort} onSort={chooseSort} />
+                    <SortTh id="volume" align="right" sort={effectiveSort} onSort={chooseSort} />
+                    <SortTh id="traders" align="right" sort={effectiveSort} onSort={chooseSort} />
                     <th scope="col" className="px-2 py-3 text-right font-medium">Price</th>
                     {/* "Tax", buy then sell, in that order everywhere - the
                         card, this header and the cell all read buy first, so a
@@ -554,13 +729,13 @@ export function BoardControls({
                         not - "Ready to bond", "Left the curve" - and a header
                         naming only the first would relabel the other two as
                         boarding, which is the exact error the card carried. */}
-                    <th scope="col" className="px-2 py-3 text-right font-medium">Curve</th>
+                    <SortTh id="boarding" align="right" sort={effectiveSort} onSort={chooseSort} />
                     {/* Last, and only when it can be read. A column of dashes
                         would be indistinguishable from a pad nobody is trading,
                         which is the one reading this whole feature exists to
                         avoid. */}
                     {lastTradeKnown && (
-                      <th scope="col" className="px-2 py-3 text-right font-medium">Last trade</th>
+                      <SortTh id="lastTrade" align="right" sort={effectiveSort} onSort={chooseSort} />
                     )}
                   </tr>
                 </thead>

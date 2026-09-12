@@ -1548,7 +1548,16 @@ export function FeeClaimCard({
           A wallet that is NOT connected also sees nothing now. It used to be
           invited to connect to find out - but the overwhelmingly likely answer
           is zero, and the fee button above is already the reason to connect. */}
-      {account && (yoursNative18 === null || yoursNative18 > 0n) && (
+      {/* AN UNREAD FIGURE IS ONLY WORTH REPORTING WHERE THERE COULD BE ONE.
+          `splitCreatorBps === 0` is a launch that credits its creator nothing,
+          so the claim machinery this section reports on is inert for it, and a
+          withheld "-" over "has not been read" is a paragraph about the reading
+          of a number that would be zero. A balance that DID read above zero
+          still shows on any launch: real parked money is never hidden, whatever
+          the allocation says now, because an allocation can have changed since
+          it was parked. */}
+      {account &&
+        (yoursNative18 === null ? v.splitCreatorBps !== 0 : yoursNative18 > 0n) && (
       <div className="mt-5 border-t border-line pt-5">
         <Eyebrow>Held here for your wallet</Eyebrow>
         {/* The connected wallet's own parked balance and NOTHING else. The

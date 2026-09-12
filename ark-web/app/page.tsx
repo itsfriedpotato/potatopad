@@ -889,22 +889,37 @@ function TokenListRow({
   );
 }
 
-/// Every field here is read from chain. There is deliberately no 24h change,
-/// no 24h volume and no launch time: none of the three is available on Arc, and
-/// carrying them was only possible while the board was invented.
+/// Read from chain, plus the three figures the fills index already folded.
+///
+/// The "no 24h change, no 24h volume" note that stood here was true of the
+/// CHAIN and is no longer true of this page: `boardFigures` has already read
+/// them from the index a few lines above, to render the cells. Passing the
+/// values as well as the cells costs nothing and is what lets the column
+/// headers sort - a header that prints a number it cannot order by is the
+/// oldest complaint about this board. A launch time is still not available.
 /// `order` is the row's position in the board's own newest-first walk of the
 /// Portal's append-only launch array, so it is launch order and it costs
 /// nothing. `lastTradeBlock` is the one field here that cost a round trip; it is
 /// null both when the token had no buy in the lookback and when the walk failed,
 /// and the two are told apart by `lastTradeKnown` on the component rather than by
 /// this value, because a per-row null cannot carry that distinction.
-const toRow = (t: BoardEntry, i: number, buys: LastTrades | null): BoardRow => ({
+const toRow = (
+  t: BoardEntry,
+  i: number,
+  buys: LastTrades | null,
+  f: TokenFigures | null,
+): BoardRow => ({
   address: t.address,
   marketCapUsdc6: t.marketCapUsdc6,
   boardingBps: t.boardingBps ?? 0,
   graduated: t.graduated,
   order: i,
   lastTradeBlock: buys?.byVenue.get(venueKey(t))?.block ?? null,
+  // Null here is "not indexed", never zero, and BoardControls sorts it to the
+  // end in both directions rather than ranking it as the smallest value.
+  change24hPct: f?.change24hPct ?? null,
+  volume24hUsdc6: f?.volume24hUsdc6 ?? null,
+  traders: f?.traders ?? null,
 });
 
 /// The board had no metadata of its own, so its tab read plainly "Argus" while
@@ -1000,7 +1015,9 @@ export default async function BoardPage() {
   const nowSec = Math.floor(Date.now() / 1000);
   const ageOf = (t: BoardEntry) => launchAge(created.get(t.address.toLowerCase()), nowSec);
 
-  const live = entries.map((t, i) => toRow(t, i, buys));
+  const live = entries.map((t, i) =>
+    toRow(t, i, buys, figures?.ok ? (figures.byToken[t.address.toLowerCase()] ?? null) : null)
+  );
   const king = pickKing(entries);
   // The hero's bonding pair, folded by the one function /stats folds it with.
   // Pure and free: a loop over rows this page already holds, and no read.
