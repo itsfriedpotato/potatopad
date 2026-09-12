@@ -1733,9 +1733,12 @@ describe("HERA 0xfc528c23, the sequence that produced this fix", () => {
 
     const payout: CreatorPayout = {
       paidUsdc6: 0n,
+      paidQuoteRaw: 0n,
+      paidQuote: null,
       paidToken18: 0n,
       payments: 0,
       parkedNative18: CREDITED_NATIVE18,
+      parkedUsdc6: null,
       parkedToken18: 0n,
       creatorBps: 5500,
       claimOnly: true,
@@ -1750,6 +1753,7 @@ describe("HERA 0xfc528c23, the sequence that produced this fix", () => {
       creator: CREATOR,
       account: CREATOR,
       parkedNative18: CREDITED_NATIVE18,
+      parkedUsdc6: null,
       parkedToken18: 0n,
       busy: null,
     });
@@ -1760,9 +1764,12 @@ describe("HERA 0xfc528c23, the sequence that produced this fix", () => {
   it("block 20,381,044: the creator claimed it themselves", () => {
     const payout: CreatorPayout = {
       paidUsdc6: CREDITED_QUOTE6,
+      paidQuoteRaw: 0n,
+      paidQuote: null,
       paidToken18: 0n,
       payments: 1,
       parkedNative18: 0n,
+      parkedUsdc6: null,
       parkedToken18: 0n,
       creatorBps: 5500,
       claimOnly: true,
@@ -1782,6 +1789,7 @@ describe("HERA 0xfc528c23, the sequence that produced this fix", () => {
         creator: CREATOR,
         account: CREATOR,
         parkedNative18: 0n,
+        parkedUsdc6: null,
         parkedToken18: 0n,
         busy: null,
       }).show,

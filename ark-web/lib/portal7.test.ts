@@ -525,6 +525,14 @@ describe("the fee card's third bucket", () => {
     claimOnly: true,
     processor: null,
     parkedTaxCreatorNative18: null,
+    // The waiting pot is NOT read in these cases, so the reader stays shut:
+    // waitingPot returns {kind: "none"} on a false waitingSupported, which is
+    // what every assertion below already expects.
+    waitingSupported: false,
+    waitingQuoteUsdc6: null,
+    waitingTokenRaw18: null,
+    splitCreatorBps: null,
+    rangeBound: null,
   };
 
   it("is read off the splitter as claimableUsdc6, which #6 does not have", () => {
