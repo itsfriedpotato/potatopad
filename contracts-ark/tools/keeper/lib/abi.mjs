@@ -263,6 +263,12 @@ export const SEL = {
   // here anyway, because "distribute" appearing twice in a plan row is how an
   // operator comes to believe one crank did the other's job.
   splitterDistribute: sig4("distribute()"),
+  // 🔴 THE ACCESSOR THE SPLITTER BUILT FOR KEEPERS, WHICH THE KEEPER DID NOT READ.
+  // `swapBudgetRemainingPpm()` answers "will the next crank be capped", in ppm of
+  // the pool's CURRENT in-range depth. It exists because {SWAP_CAP_PPM} is a
+  // budget over {SWAP_WINDOW_BLOCKS}, not a per-call limit, so a second crank in
+  // the same window swaps NOTHING and burns gas proving it. See `drainCarry`.
+  swapBudgetRemainingPpm: sig4("swapBudgetRemainingPpm()"),
   // The splitter refuses to do anything at all until its range is bound, and it
   // refuses by RETURNING (0,0) rather than reverting - the same shape as
   // "nothing accrued". Read separately so the two do not print the same way.

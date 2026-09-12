@@ -75,7 +75,9 @@ import {
   spreadBps,
   valueX18,
 } from "./lib/price.mjs";
-import {SENDABLE, broadcast, receiptOutcome, recheckVerdict} from "./lib/broadcast.mjs";
+import {
+  DRAIN_MAX_CRANKS, DRAIN_SPACING_MS, SENDABLE, broadcast, carriedFromReceipt, receiptOutcome, recheckVerdict,
+} from "./lib/broadcast.mjs";
 import {armed, walletFlags} from "./lib/send.mjs";
 
 // ------------------------------------------------------------- test doubles --
@@ -3618,6 +3620,114 @@ describe("the hooked line", () => {
     assert.deepEqual(orphanSent, [], "nothing may be broadcast when the target could not be resolved");
     assert.equal(orphanProblems.length, 1);
     assert.match(orphanProblems[0], /NO TARGET ADDRESS/);
+  });
+
+  // --- the carry, and why one crank was never a drain ----------------------
+
+  /**
+   * THE BUG THIS SUITE DID NOT HAVE A TEST FOR, AND THE ONE A CREATOR REPORTED.
+   *
+   * `distribute()` may swap at most 5,000 ppm of in-range depth per 8 blocks,
+   * so one crank takes one slice and announces the rest as `carriedQuote6` /
+   * `carriedToken18`. The keeper sent exactly one crank per hourly pass, so a
+   * splitter accruing faster than 0.5% of depth per hour carried forever.
+   *
+   * Measured on POTATO on 2026-09-12: the burn ran perfectly every ~1.4h while
+   * the carry CLIMBED from $542 to $602 over eight hours, with ~5% of supply
+   * stuck behind it. Nothing was broken; nothing was finishing either.
+   */
+  it("decodes the carry off a Distributed receipt, and says nothing when there is no such log", () => {
+    const data = ret(w(13781911n), w(1205847830047335237300364n), w(601987267n), w(52670854913635725343272277n));
+    const got = carriedFromReceipt({logs: [{topics: [TOPIC_.distributed], data}]});
+    assert.equal(got.quote6, 601987267n, "carriedQuote6 is word 2, not word 0");
+    assert.equal(got.token18, 52670854913635725343272277n, "carriedToken18 is word 3");
+
+    // A receipt with no Distributed, and one whose log carries no data, are both
+    // "unknown" rather than "zero". A zero would end the drain claiming success.
+    assert.equal(carriedFromReceipt({logs: []}), null);
+    assert.equal(carriedFromReceipt({logs: [{topics: [TOPIC_.distributed]}]}), null);
+    assert.equal(carriedFromReceipt(undefined), null);
+  });
+
+  /**
+   * The drain keeps cranking while the carry falls, and STOPS THE MOMENT IT IS
+   * ZERO - not one crank later. Each repeat is spaced, because the thing that
+   * makes a multi-crank campaign safe is arbitrage time between cranks and the
+   * contract can only enforce a floor on it.
+   */
+  it("cranks a splitter until its carry is gone, spacing every repeat", async () => {
+    const carries = [600n, 400n, 200n, 0n];
+    let i = 0;
+    const slept = [];
+    const sent = [];
+    const rpc = {async call() { return {ok: true, ret: ret(w(500n * 10n ** 6n), w(0)) }; }};
+    const problems = [];
+    const actions = [
+      {action: "splitter-distribute", ok: true, act: true, splitter: SPLITTER, symbol: "POTATO", calldata: SEL.splitterDistribute},
+    ];
+    await broadcast({
+      actions, rpc, url: "http://x", rpcEnvName: "R", flags: {real: [], shown: []}, quiet: true, problems,
+      sleep: async (ms) => { slept.push(ms); },
+      send: (tx) => {
+        const c = carries[Math.min(i, carries.length - 1)];
+        i += 1;
+        sent.push(tx.to);
+        return {
+          transactionHash: `0xsent${i}`, gasUsed: "1",
+          logs: [{topics: [TOPIC_.distributed], data: ret(w(1n), w(1n), w(c), w(0n))}],
+        };
+      },
+    });
+    assert.equal(sent.length, 4, "one opening crank plus three repeats, stopping when the carry reached zero");
+    assert.equal(slept.length, 3, "every repeat is spaced, and the opening crank is not");
+    assert.deepEqual([...new Set(slept)], [DRAIN_SPACING_MS]);
+    assert.equal(actions[0].drain.cranks, 3);
+    assert.equal(actions[0].drain.carriedQuote6, 0n);
+    assert.equal(problems.length, 0, "a drain that finished is not a problem");
+  });
+
+  /**
+   * TWO WAYS TO STOP THAT ARE NOT "the carry reached zero", and both must bound
+   * the gas. A campaign is capped per pass whatever the chain says, and a crank
+   * that does not move the carry is not made truer by sending it nine more times.
+   */
+  it("bounds one pass to DRAIN_MAX_CRANKS, and gives up when a crank makes no progress", async () => {
+    const rpc = {async call() { return {ok: true, ret: ret(w(500n * 10n ** 6n), w(0)) }; }};
+    const mk = (carryFor) => {
+      const sent = [];
+      const actions = [
+        {action: "splitter-distribute", ok: true, act: true, splitter: SPLITTER, symbol: "POTATO", calldata: SEL.splitterDistribute},
+      ];
+      return {actions, sent, run: (problems) => broadcast({
+        actions, rpc, url: "http://x", rpcEnvName: "R", flags: {real: [], shown: []}, quiet: true, problems,
+        sleep: async () => {},
+        send: (tx) => {
+          sent.push(tx.to);
+          return {
+            transactionHash: `0x${sent.length}`, gasUsed: "1",
+            logs: [{topics: [TOPIC_.distributed], data: ret(w(1n), w(1n), w(carryFor(sent.length)), w(0n))}],
+          };
+        },
+      })};
+    };
+
+    // A carry that always falls a little, and so never reaches zero: the cap is
+    // what ends the pass, and the remainder rides to the next hour.
+    const capped = mk((n) => 10_000n - BigInt(n));
+    const cappedProblems = [];
+    await capped.run(cappedProblems);
+    assert.equal(capped.sent.length, DRAIN_MAX_CRANKS + 1, "one opening crank plus at most DRAIN_MAX_CRANKS repeats");
+    assert.match(capped.actions[0].drain.stopped, /per-pass cap/);
+    assert.equal(cappedProblems.length, 0);
+
+    // A carry that does not move: depth collapsed, the swap reverted inside the
+    // splitter's own try, or fees arrived as fast as the crank took them. One
+    // repeat proves it and the rest would only spend gas saying the same thing.
+    const stuck = mk(() => 10_000n);
+    const stuckProblems = [];
+    await stuck.run(stuckProblems);
+    assert.equal(stuck.sent.length, 2, "the opening crank, one repeat to establish no progress, and stop");
+    assert.match(stuck.actions[0].drain.stopped, /did not reduce the carry/);
   });
 
   /**

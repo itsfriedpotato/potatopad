@@ -74,6 +74,152 @@ import {quoteOf} from "./lines.mjs";
 export const SENDABLE = new Set(["collect", "syncDeposit", "splitter-distribute", "distribute", "convert"]);
 
 /**
+ * ONE CRANK IS NOT A DRAIN, AND UNTIL NOW THIS KEEPER SENT EXACTLY ONE.
+ *
+ * `ArgusV4HookedSplitter.distribute()` may swap at most {SWAP_CAP_PPM} = 5,000
+ * ppm - 0.5% - of the pool's CURRENT in-range depth, and that budget is shared
+ * across {SWAP_WINDOW_BLOCKS} = 8 blocks rather than reset per call. The cap is
+ * deliberate and is NOT the bug: it is the F-2 anti-sandwich bound, and the
+ * contract says in as many words that draining it takes repeated calls.
+ *
+ * The bug is that nothing made them. The keeper cranked each splitter once per
+ * hourly pass, so a splitter earning fees faster than 0.5% of depth per hour
+ * has a carry that grows without bound and never clears. Measured on POTATO
+ * (0x62265dBF...) on 2026-09-12: accrual ~$17/h against a drain of ~$9.8/h, a
+ * carry that went from $542 to $602 over eight hours while the burn itself ran
+ * perfectly every ~1.4h, and 53,000,000 POTATO - about 5% of supply - waiting
+ * behind it. The creator reported it as "I cannot claim the tokens for the
+ * burn", which is what an unbounded carry looks like from outside.
+ *
+ * WHY NOT SIMPLY CRANK AS FAST AS THE WINDOW ALLOWS. Eight blocks is ~4s on
+ * Arc, so the floor permits ~900 cranks an hour and the backlog would clear in
+ * about three minutes. That is the exact shape F-2 was added to bound: an
+ * attacker who HOLDS one price displacement pays for it once and collects the
+ * adverse fill on every crank ridden against it, and the contract's own
+ * `test_M3` measures k=12 cranks turning a 198 ppm loss into a 1,028 ppm win.
+ * What defends against that is arbitrage time BETWEEN cranks, which the
+ * contract can enforce a floor on but cannot choose.
+ *
+ * So the keeper chooses it, far above the floor: {DRAIN_SPACING_MS} is 60s,
+ * ~120 Arc blocks, 15x the 8-block minimum, and {DRAIN_MAX_CRANKS} bounds one
+ * pass to 10 so a single run cannot become a campaign whatever the state. A
+ * pass drains up to ~10x the cap and the remainder carries to the next hour,
+ * which is a drain rate roughly 10x accrual rather than 0.6x.
+ */
+export const DRAIN_MAX_CRANKS = 10;
+export const DRAIN_SPACING_MS = 60_000;
+
+/**
+ * `carriedQuote6` and `carriedToken18` off a `splitter-distribute` receipt, or
+ * null when the receipt carries no `Distributed`.
+ *
+ * THE EXIT CONDITION IS THE EVENT, NOT `balanceOf`. The splitter's balance is
+ * not the carry: parked principal, an unswept token leg and freshly forwarded
+ * fees all sit in the same balance, so a drain watching `balanceOf` would stop
+ * early on a splitter that still had work, or spin on one that had none.
+ * `Distributed(quoteUsdc6, tokenAmount18, carriedQuote6, carriedToken18)` says
+ * exactly what the crank could not take, in the contract's own word for it.
+ */
+export function carriedFromReceipt(receipt) {
+  const logs = receipt && receipt.logs;
+  if (!Array.isArray(logs)) return null;
+  const t = TOPIC.distributed.toLowerCase();
+  const hit = logs.find((l) => ((l.topics && l.topics[0]) || "").toLowerCase() === t);
+  if (!hit || typeof hit.data !== "string" || hit.data.length < 2 + 64 * 4) return null;
+  return {quote6: word(hit.data, 2), token18: word(hit.data, 3)};
+}
+
+/** Real time, replaced in tests so the suite does not sleep for ten minutes. */
+const realSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Crank one splitter until its carry is gone, this pass's budget is spent, or a
+ * crank stops making progress. Returns nothing; every effect lands on the
+ * arrays handed in, exactly as the main loop's own sends do.
+ *
+ * THE NO-PROGRESS GUARD IS NOT BELT AND BRACES. A carry that fails to fall is
+ * how every failure mode here presents: depth collapsed so the cap rounds to
+ * zero, the swap reverted inside a try the splitter swallows, or fees arrived
+ * faster than the crank took them. None of those are fixed by sending again,
+ * and all of them would otherwise spend DRAIN_MAX_CRANKS lots of gas proving it.
+ */
+async function drainCarry(ctx) {
+  const {a, target, data, rpc, url, rpcEnvName, flags, quiet, send, problems, sent, sleep, first} = ctx;
+  let carried = carriedFromReceipt(first);
+  if (carried === null) return;
+  let cranks = 0;
+  const note = (stopped) => {
+    a.drain = Object.assign({}, a.drain, {stopped});
+  };
+  while (carried.quote6 > 0n || carried.token18 > 0n) {
+    if (cranks >= DRAIN_MAX_CRANKS) {
+      note(`the per-pass cap of ${DRAIN_MAX_CRANKS} cranks was reached`);
+      break;
+    }
+    await sleep(DRAIN_SPACING_MS);
+    // The purpose-built accessor: "A keeper reads it to know whether a crank
+    // will be capped." Zero means the window has not rolled and the next crank
+    // would swap nothing, so wait one more spacing rather than pay to find out.
+    let budget = null;
+    try {
+      budget = await rpc.call(target, SEL.swapBudgetRemainingPpm, SIM_FROM);
+    } catch {
+      budget = null;
+    }
+    if (budget && budget.ok && word(budget.ret, 0) === 0n) await sleep(DRAIN_SPACING_MS);
+
+    let recheck;
+    try {
+      recheck = await rpc.call(target, data, SIM_FROM);
+    } catch (e) {
+      note(`the pre-send re-simulation could not be made (${e.message})`);
+      break;
+    }
+    const v = recheckVerdict(a, recheck);
+    if (!v.send) {
+      note(v.why);
+      break;
+    }
+    let r;
+    try {
+      r = send({
+        to: target,
+        calldata: data,
+        rpcUrl: url,
+        rpcUrlEnvName: rpcEnvName,
+        flags,
+        label: `${a.action} ${target} (drain ${cranks + 1}/${DRAIN_MAX_CRANKS})`,
+        quiet,
+      });
+    } catch (e) {
+      problems.push(`${a.action} on ${target}: a drain crank failed to send (${e.message})`);
+      break;
+    }
+    const outcome = receiptOutcome(a, r);
+    a.receipts.push(Object.assign({hash: r.transactionHash, gasUsed: r.gasUsed}, outcome));
+    sent.push(r.transactionHash);
+    cranks += 1;
+    if (outcome.problem) {
+      problems.push(`${a.action} on ${target} (${r.transactionHash}): ${outcome.why}`);
+      break;
+    }
+    const next = carriedFromReceipt(r);
+    if (next === null) break;
+    if (next.quote6 >= carried.quote6 && next.token18 >= carried.token18) {
+      note("a crank did not reduce the carry, so sending more would not either");
+      carried = next;
+      break;
+    }
+    carried = next;
+  }
+  a.drain = Object.assign({}, a.drain, {
+    cranks,
+    carriedQuote6: carried.quote6,
+    carriedToken18: carried.token18,
+  });
+}
+
+/**
  * The USDC price a non-gas-quote row was PLANNED at, or null.
  *
  * Null for the gas token, whose amounts are USDC already, and for any row whose
@@ -430,7 +576,10 @@ export function receiptOutcome(action, receipt) {
  * `send` is injectable so the loop can be driven without a chain, a key or a
  * `cast` binary. It defaults to the real one; nothing about the default changes.
  */
-export async function broadcast({actions, rpc, url, rpcEnvName, flags, quiet, problems, send = castSend, rehearse = false}) {
+export async function broadcast({
+  actions, rpc, url, rpcEnvName, flags, quiet, problems,
+  send = castSend, rehearse = false, sleep = realSleep,
+}) {
   const sent = [];
   for (const a of actions) {
     // 🔴 NOTHING OUTSIDE {SENDABLE} IS BROADCAST, AND THE CHECK LIVES HERE AS
@@ -573,6 +722,14 @@ export async function broadcast({actions, rpc, url, rpcEnvName, flags, quiet, pr
           problems.push(`${a.action} on ${target} (${r.transactionHash}): ${outcome.why}`);
         } else if (outcome.paid === null && a.action === "distribute") {
           problems.push(`${a.action} on ${target} (${r.transactionHash}): ${outcome.why}`);
+        }
+        // AND THEN KEEP CRANKING UNTIL THE CARRY IS GONE. See {drainCarry}:
+        // the swap cap is a budget per 8 blocks, so one send is one slice of
+        // the work and the rest is only reachable by sending again, later.
+        if (a.action === "splitter-distribute" && !outcome.problem) {
+          await drainCarry({
+            a, target, data, rpc, url, rpcEnvName, flags, quiet, send, problems, sent, sleep, first: r,
+          });
         }
       } catch (e) {
         problems.push(`${a.action} on ${target}: ${e.message}`);
