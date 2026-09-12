@@ -6,7 +6,7 @@ import {boardFigures, type TokenFigures} from "@/lib/board/figures";
 import {EyeProgress} from "@/components/EyeProgress";
 import {Spark} from "@/components/Spark";
 import {KingOfTheHill} from "@/components/KingOfTheHill";
-import {launchStage, pickKing, readBoard, type BoardEntry} from "@/lib/board";
+import {launchStage, pickKing, readAllLaunches, type BoardEntry} from "@/lib/board";
 import {graduationFrom} from "@/lib/padVenues";
 import {lastTradeLabel, readLastTrades, venueKey, type LastTrades} from "@/lib/lastTrade";
 import {boardingLabel} from "@/components/ProgressBar";
@@ -923,7 +923,27 @@ export default async function BoardPage() {
   // anywhere in the SERVED HTML: the "PLACEHOLDER DATA" note was a source
   // comment, which a visitor never sees. Every card linked to a token page that
   // answered "not an Argus launch", so the site contradicted itself in one click.
-  const board = await readBoard();
+  // 🔴 UNCAPPED, AND THE BOARD IS THE PAGE THAT OPTS OUT OF ITS OWN CAP.
+  // `readBoard()` takes the newest MAX_ROWS rows, which lib/board.ts defends as
+  // "fine for a board, where a visitor is looking at what is happening now".
+  // That premise was false here. Rows are chosen newest-Portal-first and
+  // newest-index-first, so what the cap drops is the OLDEST launches - and the
+  // oldest launches on this pad are its graduated ones. At 63 launches it
+  // dropped four rows (CURVE, JOAN, ARCASH, ARGUS), taking two of the three
+  // graduated tokens and $1.8M of market cap off the board. The token pages
+  // kept rendering the whole time, because a token page looks ONE address up
+  // and never builds a list, which is what made it look like v3 support had
+  // been removed when nothing had been removed at all.
+  //
+  // MAX_ROWS IS NOT RAISED, and that is deliberate: lib/board.ts is right that
+  // a bigger number is the same silent loss with a later date on it. The cap
+  // stays the default for the callers it was written for. This one call states
+  // that it needs the whole set, the way /stats and profiles already do.
+  //
+  // IT ALSO CATCHES AND `readBoard` DOES NOT. A late-phase rejection arrives
+  // here as `board === null` and renders the "could not reach the chain"
+  // notice below, rather than throwing out of the page.
+  const board = await readAllLaunches();
   const entries = board?.entries ?? [];
   // Portals that could not be asked. A short board is honest only while it says
   // it is short, so this crosses into the render rather than being logged: a
@@ -931,13 +951,13 @@ export default async function BoardPage() {
   // that pointed at a retired pad and did nothing without erroring.
   const unreadable = board?.unreadable ?? [];
   // 🔴 HOW MANY LAUNCHES THERE ACTUALLY ARE, WHICH IS NOT `entries.length`.
-  // The list below is capped at MAX_ROWS and drops any launch it cannot price,
-  // so the hero's counters were folded over a set that is already short and
-  // would go on shrinking silently as the pad grows. `reported` is the sum of
+  // The list below drops any launch it cannot price, so the hero's counters
+  // were folded over a set that is already short. `reported` is the sum of
   // every readable Portal's own `tokenCount`, already read in the board's first
-  // multicall; `omitted` is what the row list lost to the cap or to a failed
-  // read; `unpriced` is the launches that are real and simply have no dollars
-  // to contribute. See lib/board.ts.
+  // multicall; `omitted` is what the row list lost to a failed read, and can no
+  // longer be the row cap now that this page reads uncapped; `unpriced` is the
+  // launches that are real and simply have no dollars to contribute. See
+  // lib/board.ts.
   const reported = board?.reported ?? 0;
   const omitted = board?.omitted ?? 0;
   const unpricedCount = board?.unpriced.length ?? 0;
@@ -1100,19 +1120,20 @@ export default async function BoardPage() {
             </h1>
             {/* 🔴 THE NUMBERS WERE ALREADY COMPUTED AND NOBODY SAW THEM.
                 `readPadStats` folds launch count, graduated count and total
-                market cap out of `readBoard()`, which this page has already
-                awaited, so these three cost nothing at all. Volume is
+                market cap out of the same board read, which this page has
+                already awaited, so these three cost nothing at all. Volume is
                 deliberately NOT here: it is the one figure in that module that
                 needs a log walk from PAD_GENESIS, ~61 pages cold and growing 19
                 a day, on a page LiveRefresh re-renders every 20 seconds. */}
             <dl className="mt-5 flex flex-wrap gap-x-8 gap-y-3">
               {[
                 // 🔴 THE PORTALS' OWN COUNT, NOT THE LENGTH OF THE LIST BELOW.
-                // This was `entries.length`, which is the capped, priced row
-                // list: it read one short of the truth already, because a
-                // launch quoted in ARGUS has no row here, and it would have
-                // begun losing real launches the moment the pad passed
-                // MAX_ROWS. /stats now counts the same thing off the same
+                // This was `entries.length`, which is the priced row list: it
+                // read one short of the truth already, because a launch quoted
+                // in ARGUS has no row here, and it went on to lose four real
+                // launches the day the pad passed MAX_ROWS, which is the bug
+                // the read above is now uncapped for. /stats counts the same
+                // thing off the same
                 // field, so the two pages cannot print different totals for one
                 // pad - which is the failure lib/pages.test.ts already guards
                 // for the graduation figure one line down.
@@ -1203,11 +1224,11 @@ export default async function BoardPage() {
       {/* 🔴 A SHORT LIST, SAYING IT IS SHORT. lib/board.ts has promised this
           since the cap was written - "a board is a LIST, and a short list is
           honest only while it says it is short" - and nothing on the page ever
-          said it. Three things trim the rows below: the newest-first cap, a
-          launch with no USD price, and a row whose own reads failed. All three
+          said it. TWO things trim the rows below now that the read is uncapped:
+          a launch with no USD price, and a row whose own reads failed. Both
           leave a grid that looks complete. It matters more now that the hero
-          counts every launch, because a reader would otherwise see 55 above a
-          board of 54 with nothing explaining the gap. */}
+          counts every launch, because a reader would otherwise see 63 above a
+          board of 62 with nothing explaining the gap. */}
       {board !== null && unreadable.length === 0 && entries.length < reported && (
         <p
           role="status"
