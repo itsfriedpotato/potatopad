@@ -124,6 +124,31 @@ export function readableError(e: unknown): string | null {
     code === -32002 ||
     /not able to process your request|internal json-rpc|eth_getBlockByNumber|eth_estimateGas/i.test(
       raw
+    ) ||
+    /*
+     * 🔴 THE WALLET'S TRANSPORT FAILING, WHICH ARRIVES WEARING THE WORD
+     * "reverted" AND SO MUST BE CAUGHT ABOVE THAT BRANCH.
+     *
+     * Reported from MetaMask on iOS, verbatim:
+     *   The contract function "approve" reverted with the following reason:
+     *   RPC 0x13b2 Custom eth_gasPrice: Error Domain=NSURLErrorDomain Code=-1003
+     *
+     * Nothing reverted. `NSURLErrorDomain` is Apple's networking domain and
+     * -1003 is kCFURLErrorCannotFindHost: the wallet could not RESOLVE its own
+     * Arc endpoint to ask for a gas price, so the call never reached a chain.
+     * `0x13b2` is 5042, which is Arc, so even the chain id in the message is
+     * ours and reads as though we rejected them.
+     *
+     * `eth_gasPrice` is added to the method list for the same reason
+     * `eth_getBlockByNumber` already is: a wallet builds a transaction from
+     * several reads and ANY of them failing surfaces this way. Matching the
+     * method rather than the carrier error is what makes this robust, because
+     * the carrier differs per platform - NSURLErrorDomain on iOS, a bare
+     * "Failed to fetch" on desktop, "Requested resource not available" from
+     * some gateways - while the method name is always there.
+     */
+    /eth_gasPrice|NSURLErrorDomain|Requested resource not available|cannot find host|Failed to fetch|NetworkError|ERR_NAME_NOT_RESOLVED/i.test(
+      raw
     )
   ) {
     // The code is checked NUMERICALLY. Testing "-32603" against the message text
