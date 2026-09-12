@@ -944,7 +944,30 @@ export function FeeClaimCard({
        */
       const receiptOn = walletPublicClient(chosen?.provider) ?? pc;
 
-      if (pending) {
+      /*
+       * 🔴 AND NOT WHEN THE CONNECTED WALLET IS THE CREATOR, WHICH IS THE HALF
+       * OF THE DEV-SELL FIX THAT `feeButton` ALONE DID NOT COVER.
+       *
+       * `feeButton` stopped offering a creator the combined collect-then-claim
+       * button and returns `claim` instead, but this branch decided on
+       * `pending` rather than on the
+       * action that button asked for. So a creator holding BOTH accrued fees and
+       * a credited share pressed a button reading "Claim your fees" and this
+       * still sent `collect()` from their wallet first. The label and the
+       * behaviour had come apart.
+       *
+       * `collect()` is not the sell - it harvests the locked position's fees and
+       * swaps nothing, so no bot labels it - but the operator's instruction was
+       * that neither `collect()` nor `distribute()` is reachable from a
+       * creator's own wallet, and this was the last path that reached one.
+       *
+       * Nothing is stranded by refusing it: the keeper runs collect() on every
+       * launch as the first half of its two-stage pass, and on the line where
+       * collect() itself pays rather than parking, the keeper's call pays the
+       * creator exactly as their own would have. What they lose is the ability
+       * to pay the gas for it themselves.
+       */
+      if (pending && !isCreator) {
         setBusy("Collecting");
         const hash = await wc.writeContract({
           account,
