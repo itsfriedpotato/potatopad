@@ -26,9 +26,45 @@ const NEVER_ALERT = new Set(["revenue"]);
 
 export function notifiable(c: Check): boolean {
   if (NEVER_ALERT.has(c.id)) return false;
+  /// 🔴 SETUP STATES NEVER BUZZ. "Cloudflare has no token yet" and "the gas
+  /// baseline is still filling" are both `unread`, and both went to the group on
+  /// the first run. Neither is an incident and neither can be acted on at 3am:
+  /// one is a task, the other fixes itself in an hour. An alert you cannot act
+  /// on is the one that teaches you to swipe away the next one. They stay on the
+  /// panel, where the gap is meant to be visible.
+  if (c.quiet) return false;
   /// The group, too, so a fee row added later is silent by default rather than
   /// noisy until somebody remembers this list.
   return c.group !== "quotes" || c.id !== "revenue";
+}
+
+/* ------------------------------------------------ the same thing, again -- */
+
+/// 🔴 RESTARTS WERE RE-SENDING EVERYTHING, AND DEPLOYS ARE RESTARTS.
+///
+/// The change-detection state lives in memory, so every deploy is a cold start,
+/// and the cold-start rule deliberately re-reports whatever is already loud so
+/// that a restart mid-incident does not go silent. Correct in principle, and
+/// during an afternoon of deploys it meant the same three rows posted twice in
+/// four minutes.
+///
+/// So identical text is suppressed for a window regardless of what the
+/// change detector thinks. It is a blunt instrument on purpose: it cannot know
+/// WHY a message repeated, only that a human would read the second one as spam.
+/// A genuinely new incident has different text and goes straight through.
+///
+/// This is in memory too, so it does not survive a restart either - it narrows
+/// the window rather than closing it. Closing it needs somewhere to persist,
+/// which is the right upgrade and not one to fake with a longer timer.
+const REPEAT_WINDOW_MS = 30 * 60 * 1000;
+let lastText = "";
+let lastTextMs = 0;
+
+export function isRepeat(text: string, nowMs: number): boolean {
+  if (text === lastText && nowMs - lastTextMs < REPEAT_WINDOW_MS) return true;
+  lastText = text;
+  lastTextMs = nowMs;
+  return false;
 }
 
 /// Only these levels are worth a phone buzzing. `warn` deliberately does not
@@ -51,6 +87,8 @@ export function resetAlertState(): void {
   lastLevel.clear();
   started = false;
   lastHeartbeatMs = 0;
+  lastText = "";
+  lastTextMs = 0;
 }
 
 export type Change = {check: Check; from: Level | null; to: Level};
@@ -164,7 +202,10 @@ export async function notify(snap: Snapshot, panelUrl: string): Promise<void> {
   const {broke, fixed} = diff(snap);
   const anyLoud = snap.checks.some((c) => notifiable(c) && LOUD.includes(c.level));
 
-  if (broke.length > 0) await send(formatBroke(broke, panelUrl));
+  if (broke.length > 0) {
+    const text = formatBroke(broke, panelUrl);
+    if (!isRepeat(text, Date.now())) await send(text);
+  }
   if (fixed.length > 0) await send(formatFixed(fixed));
   if (heartbeatDue(Date.now(), anyLoud)) {
     await send(`\u{1F7E2} <b>Argus: all clear</b>\nEvery check passing. Daily heartbeat.`);

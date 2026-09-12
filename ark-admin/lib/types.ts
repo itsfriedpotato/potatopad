@@ -35,6 +35,16 @@ export type Check = {
   /// Filled ONLY when the panel has a concrete transaction for the operator to
   /// sign elsewhere. The panel holds no key and sends nothing: see lib/auth.ts.
   action?: PreparedAction;
+  /// 🔴 SHOWN ON THE PANEL, NEVER SENT TO A PHONE. Some rows are `unread` for a
+  /// reason that is not a failure: Cloudflare has no token yet, the gas baseline
+  /// is still filling. Those are SETUP states. They belong on the board so the
+  /// gap is visible, and they must never buzz, because an alert you cannot act
+  /// on at 3am is the one that teaches you to ignore the next one.
+  ///
+  /// The distinction this draws is between "I tried and could not find out",
+  /// which is an incident, and "you have not told me how to look", which is a
+  /// task. The first alerts. The second waits on the panel.
+  quiet?: boolean;
   /// When this check last completed, ms since epoch. A stale timestamp with a
   /// green light is its own tell, so the UI shows it.
   atMs: number;

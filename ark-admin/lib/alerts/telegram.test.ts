@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import {beforeEach, describe, it} from "node:test";
 
-import {diff, formatBroke, heartbeatDue, notifiable, resetAlertState} from "./telegram";
+import {diff, formatBroke, heartbeatDue, isRepeat, notifiable, resetAlertState} from "./telegram";
 import type {Check, Level, Snapshot} from "../types";
 
 const check = (id: string, level: Level, extra: Partial<Check> = {}): Check => ({
@@ -120,5 +120,39 @@ describe("formatting", () => {
   it("includes the panel link", () => {
     const text = formatBroke([{check: check("x", "alert"), from: "ok", to: "alert"}], "https://panel");
     assert.match(text, /https:\/\/panel/);
+  });
+});
+
+/// 🔴 THE NOISE COMPLAINT, PINNED. The first live afternoon posted three rows
+/// twice in four minutes. Two of the three were setup states that nobody can act
+/// on, and the repeat was a redeploy resetting in-memory state.
+describe("staying quiet", () => {
+  it("never alerts a setup state, however loud its level", () => {
+    // "Cloudflare has no token" and "gas baseline still filling" are both
+    // `unread`. One is a task, the other fixes itself in an hour. Neither is
+    // something to buzz a phone at 3am about.
+    assert.equal(notifiable(check("cloudflare", "unread", {quiet: true})), false);
+    assert.equal(notifiable(check("network-gas", "unread", {quiet: true})), false);
+    // The control: an unread that IS a failed read must still alert.
+    assert.equal(notifiable(check("rpc-health", "unread")), true);
+  });
+
+  it("keeps setup states out of the diff entirely", () => {
+    const d = diff(snap([check("cloudflare", "unread", {quiet: true}), check("rpc-health", "alert")]));
+    assert.equal(d.broke.length, 1, "only the real incident");
+    assert.equal(d.broke[0].check.id, "rpc-health");
+  });
+
+  it("suppresses identical text inside the repeat window", () => {
+    const t = Date.now();
+    assert.equal(isRepeat("same", t), false, "the first one goes");
+    assert.equal(isRepeat("same", t + 60_000), true, "a minute later it does not");
+    assert.equal(isRepeat("same", t + 31 * 60_000), false, "past the window it does again");
+  });
+
+  it("lets DIFFERENT text through immediately", () => {
+    const t = Date.now();
+    assert.equal(isRepeat("first incident", t), false);
+    assert.equal(isRepeat("a new and different incident", t + 1_000), false);
   });
 });

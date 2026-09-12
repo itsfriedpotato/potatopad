@@ -158,6 +158,9 @@ export async function networkGas(atMs: number): Promise<Check> {
       label: "Network gas",
       group: "chain",
       level: "unread",
+      /// Warming up, not broken: the read SUCCEEDED, there is simply no baseline
+      /// to compare against yet. It fills itself in an hour and needs nobody.
+      quiet: true,
       value: `${gwei} gwei`,
       detail:
         `Reading fine, but there is not enough history yet to know what normal is ` +

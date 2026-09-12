@@ -224,6 +224,7 @@ export async function cloudflareActivity(atMs: number): Promise<Check> {
       label: "Cloudflare",
       group: "site",
       level: "unread",
+      quiet: true,
       value: null,
       detail:
         "Not configured. Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID on this service to monitor traffic and blocked threats.",
