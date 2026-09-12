@@ -24,17 +24,20 @@ export async function POST(req: Request): Promise<Response> {
     submitted = (await req.formData().catch(() => null))?.get("password");
   }
 
-  if (!process.env.ADMIN_PASSWORD) {
-    return Response.redirect(new URL("/?e=2", req.url), 303);
-  }
+  /// 🔴 RELATIVE, NEVER BUILT FROM `req.url`. Inside the container Next sees the
+  /// address it bound to, so `new URL("/", req.url)` resolves to
+  /// http://0.0.0.0:3400/ and the browser is sent to an address that exists only
+  /// on the host. The operator signed in successfully and landed on a dead URL.
+  /// A bare path lets the browser keep the origin it already has, which is
+  /// correct behind any proxy and needs no knowledge of the public hostname.
+  const to = (path: string, extra?: Record<string, string>) =>
+    new Response(null, {status: 303, headers: {location: path, ...extra}});
+
+  if (!process.env.ADMIN_PASSWORD) return to("/?e=2");
   if (!passwordMatches(submitted)) {
     /// No detail about WHY. "Too short", "wrong characters" and similar are
     /// each a free bit for anyone guessing.
-    return Response.redirect(new URL("/?e=1", req.url), 303);
+    return to("/?e=1");
   }
-
-  return new Response(null, {
-    status: 303,
-    headers: {location: new URL("/", req.url).toString(), "set-cookie": cookieHeader(issueCookie())},
-  });
+  return to("/", {"set-cookie": cookieHeader(issueCookie())});
 }

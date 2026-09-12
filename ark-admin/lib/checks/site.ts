@@ -1,7 +1,7 @@
 import {parseAbi} from "viem";
 
 import {cloudflare, LAUNCH_PORTAL, SITE_URL} from "../config";
-import {probeAll} from "../rpc";
+import {isRevert, probeAll} from "../rpc";
 import type {Check} from "../types";
 
 /// Is the site up, and can anyone actually use it?
@@ -92,10 +92,19 @@ export async function frontEndLive(atMs: number): Promise<Check> {
 /// other row on this panel, because it is the only one that answers "can a
 /// creator launch right now" and that question has already been wrong for ten
 /// hours without anyone knowing.
+/// 🔴 TWO OVERLOADS, AND PICKING THE WRONG ONE COST A FALSE ALARM. The quoted
+/// line takes the quote asset as a fourth argument; the older line does not.
+/// The live launch Portal is the quoted one, so the 3-arg call REVERTS on it -
+/// correctly - and the first version of this check read that revert as "nobody
+/// can launch" and said so in the operator's dev group while 25 tokens launched.
 const saltAbi = parseAbi([
   "function predictSplitter(address creator, bytes32 tokenSalt) view returns (address)",
   "function hookInitCodeHash(address splitter, uint16 buyTaxBps, uint16 sellTaxBps) view returns (bytes32)",
+  "function hookInitCodeHash(address splitter, uint16 buyTaxBps, uint16 sellTaxBps, address quote) view returns (bytes32)",
 ]);
+
+/// Arc's USDC, the quote every live launch uses.
+const QUOTE = "0x3600000000000000000000000000000000000000" as const;
 
 /// A fixed creator and salt. The answer is not used for anything, so it does not
 /// matter whose they are; what matters is that the calls execute.
@@ -110,18 +119,34 @@ export async function launchPath(atMs: number): Promise<Check> {
       functionName: "predictSplitter",
       args: [PROBE_CREATOR, PROBE_SALT],
     })) as `0x${string}`;
-    /// Both calls, in order, because they fail differently: one public node
-    /// serves the first and refuses the second, so checking only the first
-    /// would have called the chain healthy today.
-    return c.readContract({
-      address: LAUNCH_PORTAL,
-      abi: saltAbi,
-      functionName: "hookInitCodeHash",
-      args: [splitter, 100, 100],
-    });
+    /// The quoted overload first, since that is what the live Portal is, then
+    /// the older one. Both reverting is a defect in THIS panel's ABI, not an
+    /// outage, and is reported as such below.
+    try {
+      return await c.readContract({
+        address: LAUNCH_PORTAL,
+        abi: saltAbi,
+        functionName: "hookInitCodeHash",
+        args: [splitter, 100, 100, QUOTE],
+      });
+    } catch {
+      return c.readContract({
+        address: LAUNCH_PORTAL,
+        abi: saltAbi,
+        functionName: "hookInitCodeHash",
+        args: [splitter, 100, 100],
+      });
+    }
   });
 
+  /// 🔴 A REVERT COUNTS AS THE ENDPOINT SERVING. It proves the node accepted an
+  /// eth_call, executed it and returned. Whether the ARGUMENTS were right is a
+  /// question about this panel, not about whether the chain is reachable, and
+  /// treating the two alike is what turned a wrong overload into "NOBODY CAN
+  /// LAUNCH A TOKEN".
+  const served = results.filter((r) => r.ok || isRevert(r.why ?? ""));
   const up = results.filter((r) => r.ok);
+  const reverted = results.filter((r) => !r.ok && isRevert(r.why ?? ""));
   const named = results
     .filter((r) => !r.ok)
     .map((d) => `${d.label} (${d.why})`)
@@ -138,7 +163,10 @@ export async function launchPath(atMs: number): Promise<Check> {
       atMs,
     };
   }
-  if (up.length === 0) {
+  /// Only a chain nobody can REACH is an outage. If every endpoint executed the
+  /// call and merely reverted, the infrastructure is fine and this panel is
+  /// asking the wrong thing.
+  if (served.length === 0) {
     return {
       id: "launch-path",
       label: "Launch path",
@@ -146,8 +174,23 @@ export async function launchPath(atMs: number): Promise<Check> {
       level: "alert",
       value: "BLOCKED",
       detail:
-        `NOBODY CAN LAUNCH A TOKEN. Every endpoint failed one of the two reads /api/hook-salt needs. ` +
+        `NOBODY CAN LAUNCH A TOKEN. No endpoint could even execute the reads /api/hook-salt needs. ` +
         `The site will still look fine, because only eth_call is affected. ${named}`,
+      atMs,
+    };
+  }
+
+  if (up.length === 0) {
+    return {
+      id: "launch-path",
+      label: "Launch path",
+      group: "site",
+      level: "warn",
+      value: "probe reverted",
+      detail:
+        `The chain is reachable and executed the call, so launching is very likely FINE. ` +
+        `Every endpoint reverted this panel's probe, which points at the probe's arguments rather ` +
+        `than at an outage: check the hookInitCodeHash overload against the live Portal. ${named}`,
       atMs,
     };
   }
@@ -155,7 +198,7 @@ export async function launchPath(atMs: number): Promise<Check> {
     id: "launch-path",
     label: "Launch path",
     group: "site",
-    level: up.length < results.length ? "warn" : "ok",
+    level: served.length < results.length ? "warn" : "ok",
     value: `${up.length}/${results.length} endpoints`,
     detail:
       up.length < results.length

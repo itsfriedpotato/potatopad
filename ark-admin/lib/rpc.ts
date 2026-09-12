@@ -101,6 +101,21 @@ export async function probeAll(
   );
 }
 
+/// 🔴 A REVERT MEANS THE ENDPOINT WORKED. This distinction cost a false alarm in
+/// the operator's dev group: the launch-path probe asked the Portal the WRONG
+/// overload of `hookInitCodeHash`, the contract reverted exactly as it should,
+/// and the panel reported "NOBODY CAN LAUNCH A TOKEN" while 25 tokens launched.
+///
+/// A revert is the chain answering. It proves the node accepted an eth_call,
+/// executed it and returned a result, which is the whole of what an
+/// infrastructure check is trying to establish. Only a transport or quota
+/// failure means the chain cannot be reached. Conflating the two lets any bad
+/// argument anywhere in a probe masquerade as an outage.
+export function isRevert(why: string): boolean {
+  const m = why.toLowerCase();
+  return m.includes("revert") || m.includes("execution reverted");
+}
+
 /// The failures, as one sentence for a card.
 export function summarise(failures: readonly Failure[]): string {
   if (failures.length === 0) return "no endpoint was tried";
