@@ -49,37 +49,6 @@ import {
   type ReceiptLog,
 } from "@/lib/quotedLaunch";
 
-/// The deployed Portal, and the fee split recorded from it in
-/// contracts-ark/DEPLOYED.md. `ArgusV4HookedPortal`, deployed 2026-09-07 at
-/// block 19,674,154. It REPLACED a Portal deployed hours earlier at
-/// `0x056B278e`, which charged one rate on both sides of a trade rather than
-/// separate buy and sell legs; that is a hook change, and the hook's creation
-/// code is frozen into the Portal's runtime, so it needed a new Portal.
-/// Nothing was ever launched on the old one.
-///
-/// 🔴 THE TWO NAMES CHANGED WITH THE LINE, which is why this is not a
-/// rename. The hookless pads answered `argusFeeBps()` and `lockerTreasuryBps()`;
-/// this Portal has NEITHER, and answers `TOTAL_FEE_FLOOR_BPS()` and
-/// `treasuryBps()` instead. Pointed at an old pad these reads revert, and the
-/// address guard below is what catches that rather than showing one line's
-/// economics over another line's launch.
-///
-/// Used ONLY as a fallback when the live read fails, and only when the app is
-/// still pointed at that exact Portal. Both values are immutables with no
-/// setter, which is what makes a recorded copy legitimate rather than a stale
-/// guess: nothing on chain can change them. The address guard is what keeps
-/// that true if the pad is ever redeployed.
-///
-/// It is compared against ARGUS_LAUNCH_PORTAL, not against the Portal list, and
-/// that is the correct comparison of the two: this is a fallback for the terms
-/// THIS SCREEN is about to launch under. So the day a second Portal is prepended
-/// to the list, the guard goes false on its own and the screen goes back to
-/// saying nothing about the fee split until it has read the new Portal - which
-/// is right, because these figures were recorded from the old one and no reading
-/// of the new one has happened yet. Recording the new Portal's terms here is a
-/// deliberate edit made against its deployment, never a copy of these.
-const RECORDED_PORTAL = "0x7a17ab0106c46c0be30623f3eb7f299cc0058338";
-const RECORDED_TERMS = {poolFeeBps: 100, treasuryBps: 1000};
 import {ensureArc, publicClient, walletClient, walletPublicClient} from "@/lib/swap";
 import {useWallet} from "@/lib/wallet";
 
@@ -827,9 +796,6 @@ export default function CreatePage() {
   const [txHash, setTxHash] = useState<Hex | null>(null);
   const [portalState, setPortalState] = useState<PortalState>("checking");
   const [creatorProbe, setCreatorProbe] = useState<CreatorProbe>("idle");
-  const [terms, setTerms] = useState<
-    {poolFeeBps: number; treasuryBps: number; confirmed: boolean} | null
-  >(null);
   /// WHICH PORTAL LINE THIS SCREEN LAUNCHES AGAINST. #6 and #7 both declare an
   /// eleven-word record, so the width does not separate them and their `launch`
   /// selectors differ; `registry()` does - see lib/portal7.ts. "checking" until
@@ -963,28 +929,6 @@ export default function CreatePage() {
       if (!alive) return;
       setPortalLine(line);
 
-      try {
-        const [poolFee, treasury] = await Promise.all([
-          pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: portalAbi, functionName: "TOTAL_FEE_FLOOR_BPS"}),
-          pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: portalAbi, functionName: "treasuryBps"}),
-        ]);
-        if (alive) {
-          setTerms({poolFeeBps: Number(poolFee), treasuryBps: Number(treasury), confirmed: true});
-        }
-      } catch {
-        // The read failed, most often because the RPC is rate limiting. These
-        // are Portal IMMUTABLES with no setter, so the answer is not unknown,
-        // it is merely unfetched, and blanking the fee split is the wrong
-        // failure: it is the single most important economic fact on this page,
-        // and someone deciding whether to launch needs to see it more than they
-        // need it to have been read this second. So the recorded values are
-        // shown and LABELLED as unconfirmed, and only for the Portal they were
-        // recorded from. Point the app at a different Portal and this correctly
-        // goes back to saying nothing at all.
-        if (alive && ARGUS_LAUNCH_PORTAL.toLowerCase() === RECORDED_PORTAL) {
-          setTerms({...RECORDED_TERMS, confirmed: false});
-        }
-      }
     })();
     return () => {
       alive = false;
@@ -1981,30 +1925,21 @@ export default function CreatePage() {
         <h1 className="font-display text-[40px] leading-[1.05] text-bone">Launch a token</h1>
         <p className="mt-3 text-[15px] text-muted">Anyone can launch, everyone can watch.</p>
 
-        {/* The LP fee split, stated where a creator decides whether to launch
-            rather than left in the docs. It is a Portal IMMUTABLE with no
-            setter, so it is the same for every token on this pad - which is
-            exactly why it is READ off the Portal rather than typed here. */}
-        {terms && (
-          <p className="mt-4 inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-[6px] border border-line bg-nav px-3 py-2 text-[13px] text-muted">
-            <span className="text-gold">{terms.treasuryBps / 100}%</span> to treasury
-            <span className="text-muted/40">/</span>
-            <span className="text-gold">{(10_000 - terms.treasuryBps) / 100}%</span> to
-            creators
-            {/* The qualifier "on locked LP fees, fixed at launch" is gone. It
-                was four-fifths of the line's width restating what the two
-                figures beside it already are, on a page where the LP split is
-                the only split being shown.
+        {/* 🔴 THE "10% to treasury / 90% to creators" LINE WAS HERE AND IS
+            GONE BY REQUEST. It stated the Portal's LP fee split, read off the
+            Portal rather than typed, and it was accurate. It is not needed on
+            the page where someone is deciding what to launch.
 
-                What survives is the case where the figures were NOT read back
-                off the Portal - those are recorded values rather than confirmed
-                ones, and a reader is entitled to know which they are looking
-                at. Nothing renders when the read succeeded. */}
-            {!terms.confirmed && (
-              <span className="text-[11px] text-muted">(recorded, not reachable right now)</span>
-            )}
-          </p>
-        )}
+            🔴 AND THE READ BEHIND IT WENT WITH IT. This line was the ONLY
+            consumer of the `terms` state, so once it was gone the two
+            TOTAL_FEE_FLOOR_BPS / treasuryBps calls on every /create load fed
+            nothing. A first draft of this comment claimed `terms` was "still
+            read and still used below"; it was not, and leaving the state in
+            would have been two wasted contract reads per page view. If it ever
+            comes back,
+            read it off the Portal the way this did rather than hardcoding a
+            number: it is a Portal immutable with no setter, and a typed copy
+            would be wrong for any Portal that ships with a different one. */}
 
         {/* 🔴 WHAT THIS LAUNCH PAYS OUT IN, ON SCREEN BEFORE IT IS SIGNED.
             Portal #7 pays out in USDC for a quote that is not keep-listed, and

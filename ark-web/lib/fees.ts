@@ -1091,7 +1091,39 @@ export function feeButton(input: {
     };
   }
   if (!pending) return {label: "Claim your fees", disabled, action: "claim"};
-  if (isCreator(view, account) || claimable) {
+
+  /*
+   * 🔴 A CREATOR IS NEVER OFFERED collect() OR distribute(), AND THIS IS THE
+   * WHOLE OF THE "DEV SELL" FIX.
+   *
+   * Both calls are permissionless on chain and that is deliberate - the hosting
+   * doc's argument that a stolen keeper key loses nothing rests on neither being
+   * a privilege - so there is nothing to gate in the contracts and nothing here
+   * is a security boundary. It is purely about WHOSE WALLET SENDS THE SWAP.
+   *
+   * distribute() sells the collected tax through the launch's own pool.
+   * Explorers and trading bots attribute that swap to the EOA whose transaction
+   * triggered it, so a creator who presses this is recorded as the seller and
+   * badged "Dev". The tokens come out of the split contract and never touch
+   * their balance, but nobody reading a bot feed can see that.
+   *
+   * Measured on ARGOS (0xe86688...) over 28 hours: the keeper cranked 13 times
+   * and the creator cranked 13 times beside it. All thirteen of theirs were
+   * reported as dev sells to their own holders. The keeper had been doing the
+   * job correctly the entire time; the button was the only reason they were in
+   * the loop at all.
+   *
+   * So the creator keeps claim(), which moves ONLY their own credited share and
+   * sells nothing, and the keeper does the rest on its own. A non-creator may
+   * still crank: they are pushing somebody else's fees along at their own gas
+   * cost, and no feed is going to call that a dev sell.
+   */
+  if (isCreator(view, account)) {
+    return claimable
+      ? {label: "Claim your fees", disabled: false, action: "claim"}
+      : {label: "Nothing to claim yet", disabled: true, action: "none"};
+  }
+  if (claimable) {
     return {label: "Collect & claim", disabled, action: "collect-and-claim"};
   }
   return {label: "Collect fees", disabled, action: "collect"};

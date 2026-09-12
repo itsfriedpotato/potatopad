@@ -519,13 +519,34 @@ const ROWS: Row[] = [
     action: "collect",
   },
   {
-    name: "quote accrued, creator connected",
+    // 🔴 THE CREATOR IS NOT OFFERED THE CRANK, AND THIS CASE IS WHY THE RULE
+    // EXISTS. Fees have accrued and nothing is credited to them yet. The old
+    // button said "Collect & claim" and sent collect() + distribute() FROM THE
+    // CREATOR'S WALLET, and because distribute() swaps the collected tax
+    // through the launch's own pool, every explorer and trading bot recorded
+    // the creator as the seller and badged it "Dev". Measured on ARGOS over 28
+    // hours: 13 keeper cranks and 13 creator cranks, and all thirteen of the
+    // creator's were reported to their own holders as dev sells. The keeper was
+    // already doing the job; the button was the only reason they were involved.
+    name: "quote accrued, creator connected: the keeper cranks, the creator waits",
     view: view({pendingQuoteUsdc6: 1_000_000n}),
     account: CREATOR,
     yoursNative18: 0n,
-    label: "Collect & claim",
+    label: "Nothing to claim yet",
+    disabled: true,
+    action: "none",
+  },
+  {
+    // The other half of the rule: once a share IS credited, the creator claims
+    // it. claim() moves only their own credited balance and sells nothing, so
+    // no feed can read it as a sale.
+    name: "credited share, creator connected: claim only, never a crank",
+    view: view({pendingQuoteUsdc6: 1_000_000n}),
+    account: CREATOR,
+    yoursNative18: 5n * E18,
+    label: "Claim your fees",
     disabled: false,
-    action: "collect-and-claim",
+    action: "claim",
   },
   {
     name: "quote accrued and the stranger also has a parked balance",
