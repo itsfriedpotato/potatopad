@@ -65,7 +65,23 @@ export type SplitterRow = {
   hoursSinceCrank: number | null;
 };
 
-async function splittersOf(c: PublicClient): Promise<{token: `0x${string}`; splitter: `0x${string}`}[]> {
+export type SplitterScan = {
+  pairs: {token: `0x${string}`; splitter: `0x${string}`}[];
+  /// How many launches the Portal says exist.
+  declared: number;
+  /// Launches whose `launches()` read FAILED, as opposed to ones that decoded
+  /// and had no splitter.
+  ///
+  /// 🔴 A PARTIAL SCAN MUST NOT RENDER AS A COMPLETE ONE. The summary used to
+  /// say "across 57" and then "across 92" on consecutive runs while the Portal's
+  /// tokenCount sat at 93, because a failed read silently dropped a splitter
+  /// from the denominator. A carry total computed over an unknown subset is a
+  /// smaller number wearing the confidence of a correct one, which is the one
+  /// thing this panel refuses everywhere else.
+  unread: number;
+};
+
+async function splittersOf(c: PublicClient): Promise<SplitterScan> {
   const count = (await c.readContract({
     address: LAUNCH_PORTAL,
     abi: portalAbi,
@@ -93,10 +109,14 @@ async function splittersOf(c: PublicClient): Promise<{token: `0x${string}`; spli
   /// and this panel falls back to that node whenever the primary is unwell,
   /// which is precisely when it is being read.
   const out: {token: `0x${string}`; splitter: `0x${string}`}[] = [];
+  let unread = 0;
   const LIMIT = 6;
   for (let i = 0; i < tokens.length; i += LIMIT) {
     const batch = await Promise.all(
       tokens.slice(i, i + LIMIT).map(async (token) => {
+        /// Distinguish "no shape decoded" from "the read failed". The first is a
+        /// launch with no splitter to watch; the second is a hole in the scan.
+        let transportFailed = false;
         for (const abi of launchAbis) {
           try {
             const r = (await c.readContract({
@@ -108,18 +128,23 @@ async function splittersOf(c: PublicClient): Promise<{token: `0x${string}`; spli
             const splitter = r[5] as `0x${string}`;
             if (splitter && !/^0x0{40}$/i.test(splitter)) return {token, splitter};
             return null;
-          } catch {
-            /// Wrong shape for this Portal version. Try the next; a launch that
-            /// decodes under none of them has no splitter this panel can watch
-            /// and is skipped rather than guessed at.
+          } catch (e) {
+            /// Wrong shape for this Portal version, OR the node could not serve
+            /// the read. Only the second is a hole in the scan, and a revert is
+            /// how a wrong shape presents.
+            const m = String((e as Error)?.message ?? "").toLowerCase();
+            if (!m.includes("revert")) transportFailed = true;
           }
         }
-        return null;
+        return transportFailed ? "unread" : null;
       })
     );
-    for (const b of batch) if (b) out.push(b);
+    for (const b of batch) {
+      if (b === "unread") unread += 1;
+      else if (b) out.push(b);
+    }
   }
-  return out;
+  return {pairs: out, declared: tokens.length, unread};
 }
 
 export function carryLevel(usdc: number, hoursSilent: number | null): Level {
@@ -132,8 +157,8 @@ export function carryLevel(usdc: number, hoursSilent: number | null): Level {
 
 export async function splitterHealth(atMs: number): Promise<Check[]> {
   const got = await read(async (c) => {
-    const pairs = await splittersOf(c);
-    if (pairs.length === 0) return {rows: [] as SplitterRow[], scanned: 0};
+    const {pairs, declared, unread} = await splittersOf(c);
+    if (pairs.length === 0) return {rows: [] as SplitterRow[], scanned: 0, declared, unread};
 
     const head = await c.getBlockNumber();
     /// ~10,000 blocks is the getLogs cap on Arc and about 85 minutes, which is
@@ -178,7 +203,7 @@ export async function splitterHealth(atMs: number): Promise<Check[]> {
         hoursSinceCrank: hit ? (Number(head - hit.block) * secPerBlock) / 3600 : null,
       };
     });
-    return {rows, scanned: pairs.length};
+    return {rows, scanned: pairs.length, declared, unread};
   });
 
   if (!got.ok) {
@@ -197,7 +222,7 @@ export async function splitterHealth(atMs: number): Promise<Check[]> {
     ];
   }
 
-  const {rows, scanned} = got.value;
+  const {rows, scanned, declared, unread} = got.value;
   const flagged = rows
     .filter((r) => carryLevel(r.carryUsdc, r.hoursSinceCrank) !== "ok")
     .sort((x, y) => y.carryUsdc - x.carryUsdc);
@@ -208,12 +233,23 @@ export async function splitterHealth(atMs: number): Promise<Check[]> {
     id: "splitter-carry",
     label: "Splitter carry",
     group: "splitters",
-    level: flagged.length === 0 ? "ok" : carryLevel(flagged[0].carryUsdc, flagged[0].hoursSinceCrank),
-    value: `$${total.toFixed(2)} across ${scanned}`,
+    /// An incomplete scan is not a clean bill of health. It reports `unread`,
+    /// which is this panel's word for "I could not find out", rather than a
+    /// green light over a partial denominator.
+    level:
+      unread > 0
+        ? "unread"
+        : flagged.length === 0
+          ? "ok"
+          : carryLevel(flagged[0].carryUsdc, flagged[0].hoursSinceCrank),
+    value: unread > 0 ? `$${total.toFixed(2)} across ${scanned} of ${declared}` : `$${total.toFixed(2)} across ${scanned}`,
     detail:
-      flagged.length === 0
-        ? `Every splitter's carry is inside the normal range and cranking recently. Carry is read from the Distributed event, not from balances.`
-        : `${flagged.length} splitter(s) holding an unusual carry or missing cranks. Highest is $${flagged[0].carryUsdc.toFixed(2)}.`,
+      (unread > 0
+        ? `🔴 INCOMPLETE: ${unread} of ${declared} launches could not be read, so this total is a FLOOR and a clogged splitter could be hiding in the gap. `
+        : "") +
+      (flagged.length === 0
+        ? `Every splitter read is inside the normal range and cranking recently. Carry comes from the Distributed event, not from balances.`
+        : `${flagged.length} splitter(s) holding an unusual carry or missing cranks. Highest is $${flagged[0].carryUsdc.toFixed(2)}.`),
     atMs,
   };
 

@@ -80,11 +80,37 @@ const LOUD: Level[] = ["alert", "unread"];
 /// {diff}, which treats a cold start as "report anything currently loud" instead
 /// of either spamming everything or silently swallowing a live incident.
 const lastLevel = new Map<string, Level>();
+
+/// 🔴 HOW MANY CONSECUTIVE TICKS A ROW HAS BEEN LOUD, AND WHY THAT IS NEEDED.
+/// A single failed read is a blip, not an incident. rpc.arc-scan.org returns an
+/// internal error under load often enough that any check depending on it goes
+/// `unread` for one tick and recovers on the next, and the first version of this
+/// alerter dutifully announced both halves - "Splitter carry" broke and
+/// recovered without anything having been wrong at any point.
+///
+/// So a row must be loud on TWO consecutive snapshots before it is worth a
+/// message. That costs five minutes of delay on a genuine outage, which is
+/// nothing against ten hours, and removes the entire category of flap.
+const loudStreak = new Map<string, number>();
+
+/// Rows the bot has actually MESSAGED about.
+///
+/// 🔴 A RECOVERY IS ONLY NEWS IF THE BREAK WAS. Without this the bot can
+/// announce "recovered" for something it never reported broken - because the
+/// break was damped, or suppressed as a repeat - which reads as a notification
+/// about nothing and is exactly what the operator saw.
+const alerted = new Set<string>();
+
 let started = false;
 let lastHeartbeatMs = 0;
 
+/// Two consecutive loud snapshots. One is a blip.
+const LOUD_TICKS = 2;
+
 export function resetAlertState(): void {
   lastLevel.clear();
+  loudStreak.clear();
+  alerted.clear();
   started = false;
   lastHeartbeatMs = 0;
   lastText = "";
@@ -103,22 +129,28 @@ export function diff(snap: Snapshot): {broke: Change[]; fixed: Change[]} {
     const prev = lastLevel.get(c.id) ?? null;
     lastLevel.set(c.id, c.level);
 
-    const wasLoud = prev !== null && LOUD.includes(prev);
     const isLoud = LOUD.includes(c.level);
+    const streak = isLoud ? (loudStreak.get(c.id) ?? 0) + 1 : 0;
+    loudStreak.set(c.id, streak);
 
-    /// 🔴 A COLD START REPORTS WHAT IS ALREADY BROKEN. With no previous level
-    /// the naive rule is "no change, say nothing", which means a panel that
-    /// restarts during an incident goes quiet for the rest of it. The first run
-    /// therefore treats a loud row as news. It is the one case where the alerter
-    /// repeats itself, and repeating an active incident after a restart is the
-    /// right side to err on.
-    if (!started) {
-      if (isLoud) broke.push({check: c, from: null, to: c.level});
+    /// Loud for long enough to believe, and not already reported.
+    ///
+    /// The cold-start case is covered by the same rule rather than by an
+    /// exception: a panel that restarts during a real incident sees the row loud
+    /// on this tick and the next, and reports it five minutes later. A panel
+    /// that restarts during a one-tick blip never reports it at all, which is
+    /// the whole point.
+    if (streak >= LOUD_TICKS && !alerted.has(c.id)) {
+      alerted.add(c.id);
+      broke.push({check: c, from: prev, to: c.level});
       continue;
     }
 
-    if (isLoud && !wasLoud) broke.push({check: c, from: prev, to: c.level});
-    else if (!isLoud && wasLoud) fixed.push({check: c, from: prev, to: c.level});
+    /// Recovery, and ONLY for something the bot actually announced.
+    if (!isLoud && alerted.has(c.id)) {
+      alerted.delete(c.id);
+      fixed.push({check: c, from: prev, to: c.level});
+    }
   }
 
   started = true;

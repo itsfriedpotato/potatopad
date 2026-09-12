@@ -47,25 +47,48 @@ describe("what is allowed to alert", () => {
 });
 
 describe("firing on change, not on state", () => {
-  it("reports a break once and then stays quiet while it persists", () => {
+  const loud = (id: string, n: number) => {
+    let last = {broke: [] as ReturnType<typeof diff>["broke"], fixed: [] as ReturnType<typeof diff>["fixed"]};
+    for (let i = 0; i < n; i++) last = diff(snap([check(id, "alert")]));
+    return last;
+  };
+
+  it("needs TWO consecutive loud ticks before it says anything", () => {
+    // 🔴 THE FLAP FIX. A single failed read is a blip, not an incident.
+    // rpc.arc-scan.org returns an internal error under load often enough that a
+    // check goes unread for one tick and recovers on the next, and the bot
+    // announced BOTH halves - a break and a recovery for something that was
+    // never wrong. Two ticks costs five minutes on a real outage and removes
+    // the entire category.
     const first = diff(snap([check("launch-path", "alert")]));
-    assert.equal(first.broke.length, 1, "the break is news");
+    assert.equal(first.broke.length, 0, "one tick is a blip, not news");
 
     const second = diff(snap([check("launch-path", "alert")]));
-    assert.equal(second.broke.length, 0, "still broken is NOT news");
-
-    const third = diff(snap([check("launch-path", "alert")]));
-    assert.equal(third.broke.length, 0, "and still is not, ten hours later");
+    assert.equal(second.broke.length, 1, "two in a row is believable");
   });
 
-  it("reports the recovery", () => {
-    diff(snap([check("launch-path", "alert")]));
+  it("says nothing at all about a one-tick blip", () => {
+    diff(snap([check("splitter-carry", "unread")]));
+    const back = diff(snap([check("splitter-carry", "ok")]));
+    assert.equal(back.broke.length, 0, "the blip was never announced");
+    assert.equal(back.fixed.length, 0, "so there is no recovery to announce either");
+  });
+
+  it("stays quiet while a real incident persists", () => {
+    loud("launch-path", 2);
+    assert.equal(diff(snap([check("launch-path", "alert")])).broke.length, 0);
+    assert.equal(diff(snap([check("launch-path", "alert")])).broke.length, 0, "ten hours later, still quiet");
+  });
+
+  it("reports the recovery, but only for a break it actually announced", () => {
+    loud("launch-path", 2);
     const back = diff(snap([check("launch-path", "ok")]));
     assert.equal(back.fixed.length, 1);
     assert.equal(back.broke.length, 0);
   });
 
   it("treats unread as loud, because not being able to check is an incident", () => {
+    diff(snap([check("rpc-health", "unread")]));
     const d = diff(snap([check("rpc-health", "unread")]));
     assert.equal(d.broke.length, 1);
   });
@@ -73,23 +96,26 @@ describe("firing on change, not on state", () => {
   it("does NOT alert on warn", () => {
     // warn means "thinner margin than it looks". That belongs on the panel, not
     // on a phone at 3am.
+    diff(snap([check("network-gas", "warn")]));
     const d = diff(snap([check("network-gas", "warn")]));
     assert.equal(d.broke.length, 0);
   });
 
   it("does not treat warn-to-alert as a recovery", () => {
     diff(snap([check("x", "warn")]));
+    diff(snap([check("x", "alert")]));
     const worse = diff(snap([check("x", "alert")]));
-    assert.equal(worse.broke.length, 1, "escalating into alert is news");
+    assert.equal(worse.broke.length, 1, "escalating into alert is news, once it holds");
     assert.equal(worse.fixed.length, 0);
   });
 
-  it("reports what is ALREADY broken on a cold start", () => {
-    // A restart mid-incident must not go quiet for the rest of it. This is the
-    // one case where the bot repeats itself, and it is the right side to err on.
+  it("reports what is already broken after a restart, one tick later", () => {
+    // A restart mid-incident must not go quiet for the rest of it. Damping
+    // covers this case by the same rule rather than by an exception: the row is
+    // loud on this tick and the next, so it reports five minutes later.
+    assert.equal(diff(snap([check("launch-path", "alert"), check("fine", "ok")])).broke.length, 0);
     const d = diff(snap([check("launch-path", "alert"), check("fine", "ok")]));
     assert.equal(d.broke.length, 1);
-    assert.equal(d.broke[0].from, null, "no previous level: this is a cold start");
   });
 });
 
@@ -138,7 +164,9 @@ describe("staying quiet", () => {
   });
 
   it("keeps setup states out of the diff entirely", () => {
-    const d = diff(snap([check("cloudflare", "unread", {quiet: true}), check("rpc-health", "alert")]));
+    const rows = [check("cloudflare", "unread", {quiet: true}), check("rpc-health", "alert")];
+    diff(snap(rows));
+    const d = diff(snap(rows));
     assert.equal(d.broke.length, 1, "only the real incident");
     assert.equal(d.broke[0].check.id, "rpc-health");
   });
