@@ -83,16 +83,40 @@ export const CLAIMED_TOPIC = "0xf7a40077ff7a04c7e61f6f26fb13774259ddf1b6bce9ecf2
 export const PRINCIPAL_ADDED_TOPIC =
   "0xdbc1a21e0b07eee7c76ba8b65bddb46b0a0f30256917b75485be64cebf7e3974";
 
-/// The two scales one splitter pays in, kept apart all the way to the screen.
+/// The currencies one launch's splitter can pay in, named, so a row is sorted
+/// by what it IS and never by what it is not.
 ///
-/// `Paid(to, quoteAsset, amount)` carries a SIX-DECIMAL amount - `_pushQuote`
-/// emits `amountUsdc6` and converts to native only inside the `call` - while
-/// `Paid(to, token, amount)` carries the launched token's eighteen. Adding them,
-/// or handing the quote leg to a native-18 formatter, is the 1e12 error this
-/// codebase names in four other files.
+///   quote   the launch's quote. USDC's 6dp view on every Portal before #6;
+///           whatever the launch named on #6 and later (ARGUS, 18dp).
+///   token   the launched token itself.
+///
+/// USDC is the third, and it is not a parameter: `0x3600` is USDC on every
+/// launch. On a USDC launch it IS the quote; on a launch quoted in something
+/// else, Portal #7's splitter converts the quote leg and pays USDC.
+export type PayoutCurrencies = {quote: string; token: string};
+
+/// The scales one splitter pays in, kept apart all the way to the screen.
+///
+/// THREE CURRENCIES, NOT TWO. `Paid(to, currency, amount)` carries the amount
+/// in the currency's own raw units: `_pushQuote` emits `amountUsdc6`, which is
+/// SIX decimals when the quote is USDC and 18dp ARGUS when it is ARGUS (the
+/// name was never rescaled), and `Paid(to, token, amount)` carries the launched
+/// token's eighteen. Portal #7 adds USDC paid on a launch quoted in something
+/// else. Adding any two of these, or handing a 6dp figure to a native-18
+/// formatter, is the 1e12 error this codebase names in four other files.
 export type PayoutSums = {
-  quote6: bigint;
+  /// USDC, 6dp. The whole quote leg on a USDC launch.
+  usdc6: bigint;
+  /// The launch's quote when that quote is NOT USDC, in RAW units of the
+  /// quote. Always zero on a USDC launch, whose quote leg is `usdc6`.
+  quoteRaw: bigint;
   token18: bigint;
+  /// Rows whose currency is none of the three. Unreachable on the splitters
+  /// deployed today, and counted rather than folded into a bucket: the old
+  /// rule, "anything that is not the quote is the token", would have summed
+  /// Portal #7's USDC into the token's eighteen decimals. Callers withhold the
+  /// total when this is non-zero, for the reason the top of this file gives.
+  unrecognized: number;
   /// How many separate payments the sums are made of.
   ///
   /// 🔴 DISTINCT TRANSACTIONS, NOT ROWS. One crank can pay the same
@@ -124,31 +148,39 @@ export function planPages(from: bigint, to: bigint, page = PAGE_BLOCKS): [bigint
   return out;
 }
 
-/// Sum a page of `Paid`/`Claimed` logs, splitting the two currencies.
+/// Sum a page of `Paid`/`Claimed` logs, one bucket per currency.
 ///
-/// The currency is topics[2], left-padded to 32 bytes. Anything that is not the
-/// quote asset is the launched token: a splitter only ever pays in those two -
-/// see `_pushQuote` and `_pushToken` - so there is no third bucket to lose value
-/// into. A row without both topics is skipped rather than counted as zero.
-export function sumByCurrency(logs: readonly LogRow[], quoteAsset: string): PayoutSums {
-  const quote = quoteAsset.toLowerCase();
-  let quote6 = 0n;
+/// The currency is topics[2], left-padded to 32 bytes, and each row goes to the
+/// bucket its currency NAMES: USDC, the launch's quote, or the launched token.
+/// A currency that is none of them is counted in `unrecognized` and summed
+/// nowhere. A row without both topics is skipped rather than counted as zero.
+export function sumByCurrency(logs: readonly LogRow[], currencies: PayoutCurrencies): PayoutSums {
+  const quote = currencies.quote.toLowerCase();
+  const token = currencies.token.toLowerCase();
+  const usdc = ARC.USDC.toLowerCase();
+  let usdc6 = 0n;
+  let quoteRaw = 0n;
   let token18 = 0n;
+  let unrecognized = 0;
   const txs = new Set<string>();
   let untagged = 0;
   for (const l of logs) {
-    const currency = l.topics?.[2];
-    if (!currency || !l.data || l.data === "0x") continue;
+    const topic = l.topics?.[2];
+    if (!topic || !l.data || l.data === "0x") continue;
     const amount = BigInt(l.data.slice(0, 66));
-    if ("0x" + currency.slice(26).toLowerCase() === quote) quote6 += amount;
-    else token18 += amount;
+    const currency = "0x" + topic.slice(26).toLowerCase();
+    // USDC first: on a USDC launch the quote IS USDC, and its leg is dollars.
+    if (currency === usdc) usdc6 += amount;
+    else if (currency === quote) quoteRaw += amount;
+    else if (currency === token) token18 += amount;
+    else unrecognized++;
     // A row with no transaction hash cannot be grouped, so it counts as its own
     // payment rather than being dropped: over-counting a payment overstates how
     // OFTEN somebody was paid, which is a smaller lie than losing the money.
     if (l.transactionHash) txs.add(l.transactionHash.toLowerCase());
     else untagged++;
   }
-  return {quote6, token18, payments: txs.size + untagged};
+  return {usdc6, quoteRaw, token18, unrecognized, payments: txs.size + untagged};
 }
 
 /// Sum a page of `PrincipalAdded` logs.
@@ -160,8 +192,14 @@ export function sumByCurrency(logs: readonly LogRow[], quoteAsset: string): Payo
 /// A row where the two are equal added nothing however it accounted for itself,
 /// and counting its quote and token words would report money as added to a
 /// position that did not grow.
-export function sumPrincipal(logs: readonly LogRow[]): PayoutSums {
-  let quote6 = 0n;
+///
+/// The third word is the quote leg in RAW units of the launch's quote, so it
+/// lands in `usdc6` only when that quote is USDC. The liquidity share stays in
+/// the quote on every Portal, #7 included, so there is no USDC leg to find on
+/// a launch quoted in anything else.
+export function sumPrincipal(logs: readonly LogRow[], quoteAsset: string = ARC.USDC): PayoutSums {
+  const inUsdc = quoteAsset.toLowerCase() === ARC.USDC.toLowerCase();
+  let quote = 0n;
   let token18 = 0n;
   let mints = 0;
   for (const l of logs) {
@@ -169,11 +207,11 @@ export function sumPrincipal(logs: readonly LogRow[]): PayoutSums {
     if (!d || d.length < 2 + 4 * 64) continue;
     const w = (i: number) => BigInt("0x" + d.slice(2 + i * 64, 2 + (i + 1) * 64));
     if (w(1) <= w(0)) continue;
-    quote6 += w(2);
+    quote += w(2);
     token18 += w(3);
     mints++;
   }
-  return {quote6, token18, payments: mints};
+  return {usdc6: inUsdc ? quote : 0n, quoteRaw: inUsdc ? 0n : quote, token18, unrecognized: 0, payments: mints};
 }
 
 /* --------------------------------- transport ------------------------------ */
@@ -279,20 +317,32 @@ type Scan = {
   /// Covered contiguously through here, inclusive. Only ever advanced over a
   /// batch of pages that ALL answered.
   coveredTo: bigint;
-  quote6: bigint;
-  token18: bigint;
-  payments: number;
+  sums: PayoutSums;
   /// Whether the span [from, coveredTo] has ever been walked with no gap. Until
   /// this is true the sums are a floor on the truth, not the truth, and callers
   /// are given null.
   complete: boolean;
 };
 
+const NO_SUMS: PayoutSums = {usdc6: 0n, quoteRaw: 0n, token18: 0n, unrecognized: 0, payments: 0};
+
+function addSums(a: PayoutSums, b: PayoutSums): PayoutSums {
+  return {
+    usdc6: a.usdc6 + b.usdc6,
+    quoteRaw: a.quoteRaw + b.quoteRaw,
+    token18: a.token18 + b.token18,
+    unrecognized: a.unrecognized + b.unrecognized,
+    payments: a.payments + b.payments,
+  };
+}
+
 const scans = new Map<string, Scan>();
 const inflight = new Map<string, Promise<Scan | null>>();
 
 type Walk = {
-  /// Cache key. Must name every input the sums depend on.
+  /// Cache key. Must name every input the sums depend on, the currencies the
+  /// fold sorts rows by included: a scan cached under one launch's quote and
+  /// reused under another's would put the same rows in different buckets.
   key: string;
   address: string;
   floor: bigint;
@@ -304,9 +354,7 @@ async function walk(w: Walk): Promise<PayoutSums | null> {
   const running = inflight.get(w.key);
   if (running) {
     const done = await running;
-    return done && done.complete
-      ? {quote6: done.quote6, token18: done.token18, payments: done.payments}
-      : null;
+    return done && done.complete ? {...done.sums} : null;
   }
 
   const task = (async (): Promise<Scan | null> => {
@@ -329,9 +377,7 @@ async function walk(w: Walk): Promise<PayoutSums | null> {
       scan = {
         from: start,
         coveredTo: start - 1n,
-        quote6: 0n,
-        token18: 0n,
-        payments: 0,
+        sums: {...NO_SUMS},
         complete: false,
       };
       scans.set(w.key, scan);
@@ -358,11 +404,7 @@ async function walk(w: Walk): Promise<PayoutSums | null> {
         // move past the gap, and the next call resumes at the same block.
         break;
       }
-      for (const s of sums) {
-        scan.quote6 += s.quote6;
-        scan.token18 += s.token18;
-        scan.payments += s.payments;
-      }
+      for (const s of sums) scan.sums = addSums(scan.sums, s);
       scan.coveredTo = batch[batch.length - 1][1];
     }
 
@@ -377,9 +419,7 @@ async function walk(w: Walk): Promise<PayoutSums | null> {
   inflight.set(w.key, task);
   try {
     const done = await task;
-    return done && done.complete
-      ? {quote6: done.quote6, token18: done.token18, payments: done.payments}
-      : null;
+    return done && done.complete ? {...done.sums} : null;
   } catch {
     return null;
   } finally {
@@ -396,33 +436,40 @@ export function portalFloor(portal: string): bigint | null {
 
 /**
  * Everything one address has actually been PAID by a splitter, for its whole
- * life, in both currencies.
+ * life, in every currency it pays in.
  *
  * `Paid` plus `Claimed`, because a payout that failed and was later withdrawn is
  * money that arrived - see the note at the top of this file.
  *
  * Null means the walk has not covered the launch's whole history yet, or could
- * not. It never means zero: a launch that has paid nothing returns
- * `{quote6: 0n, token18: 0n}`, and the difference is the difference between "you
- * have earned nothing" and "we do not know", which is the distinction this whole
- * card is built around.
+ * not, OR that a row came back in a currency this launch should not pay in. It
+ * never means zero: a launch that has paid nothing returns zeros, and the
+ * difference is the difference between "you have earned nothing" and "we do not
+ * know", which is the distinction this whole card is built around.
  */
 export async function readPaidTo(input: {
   splitter: string;
   who: string;
   portal: string;
+  /// The launch's quote and the launched token. See {PayoutCurrencies}.
+  quote: string;
+  token: string;
 }): Promise<PayoutSums | null> {
   const floor = portalFloor(input.portal);
   if (floor === null) return null;
   const address = input.splitter.toLowerCase();
   const who = input.who.toLowerCase();
-  return walk({
-    key: `paid:${address}:${who}`,
+  const currencies = {quote: input.quote.toLowerCase(), token: input.token.toLowerCase()};
+  const sums = await walk({
+    key: `paid:${address}:${who}:${currencies.quote}:${currencies.token}`,
     address,
     floor,
     topics: [[PAID_TOPIC, CLAIMED_TOPIC], topicFor(who)],
-    fold: (logs) => sumByCurrency(logs, ARC.USDC),
+    fold: (logs) => sumByCurrency(logs, currencies),
   });
+  // A payment in a currency nobody named is money this total would leave out,
+  // and a total missing money is not a smaller total, it is no total.
+  return sums && sums.unrecognized === 0 ? sums : null;
 }
 
 /**
@@ -431,24 +478,26 @@ export async function readPaidTo(input: {
  *
  * 🔴 UNEXERCISED ON EVERY LIVE LAUNCH. As of 2026-09-08 all eighteen
  * launches on the two hooked Portals read `liquidityBps() == 0`, so no
- * `PrincipalAdded` has ever been emitted on Arc and this returns
- * `{quote6: 0n, token18: 0n}` for all of them. That is exactly why the caller
- * gates it on `liquidityBps > 0` and renders nothing rather than "$0.00": a zero
- * here today is a launch with no liquidity share, not a liquidity share that has
- * delivered nothing.
+ * `PrincipalAdded` has ever been emitted on Arc and this returns zeros for
+ * all of them. That is exactly why the caller gates it on `liquidityBps > 0`
+ * and renders nothing rather than "$0.00": a zero here today is a launch with
+ * no liquidity share, not a liquidity share that has delivered nothing.
  */
 export async function readPrincipalAdded(input: {
   locker: string;
   portal: string;
+  /// The launch's quote, which decides whether the quote leg is dollars.
+  quote: string;
 }): Promise<PayoutSums | null> {
   const floor = portalFloor(input.portal);
   if (floor === null) return null;
   const address = input.locker.toLowerCase();
+  const quote = input.quote.toLowerCase();
   return walk({
-    key: `principal:${address}`,
+    key: `principal:${address}:${quote}`,
     address,
     floor,
     topics: [PRINCIPAL_ADDED_TOPIC],
-    fold: sumPrincipal,
+    fold: (logs) => sumPrincipal(logs, quote),
   });
 }

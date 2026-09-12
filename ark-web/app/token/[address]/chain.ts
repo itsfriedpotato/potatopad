@@ -3,6 +3,7 @@ import {resolveLogo} from "@/lib/board";
 import {parseAbi, type Address} from "viem";
 
 import {DEAD} from "@/lib/arc";
+import {creatorPaidRead, type CreatorPaidRead} from "@/lib/fees";
 import {readPaidTo, readPrincipalAdded} from "@/lib/payouts";
 import {resolveLaunch} from "@/lib/portals";
 import {listedOnSite} from "@/lib/quoteListing";
@@ -400,7 +401,7 @@ export type TokenRead =
       /// splitter, summed on the server. Null on the v3 line, which has no
       /// splitter, and null whenever the walk did not cover the whole history.
       /// Decimal strings, because this crosses into a client component.
-      creatorPaid: {quote6: string; token18: string; payments: number} | null;
+      creatorPaid: CreatorPaidRead | null;
       /// This launch's own splitter, or null on the v3 line, which has none.
       ///
       /// 🔴 IT IS RETURNED FOR THE TRADES TABLE, AND IT IS LOAD-BEARING
@@ -743,20 +744,32 @@ export async function readTokenWith(
               ],
             })
             .catch(() => null),
+      // Each row is summed in the currency it NAMES: USDC, this launch's
+      // quote, or the token (see `sumByCurrency`), so an ARGUS payout is
+      // ARGUS and never "the token" or dollars. On Portal #7 a launch quoted
+      // in anything but USDC can pay its creator USDC; that lands in `usdc6`,
+      // not in the token's eighteen decimals (review L-3).
       splitterCreator === null
         ? Promise.resolve(null)
         : readPaidTo({
             splitter: hooked.splitter,
             who: splitterCreator,
             portal: found.portal,
+            quote: hooked.quoteAsset,
+            token: address,
           }).catch(() => null),
       // GATED ON THE SHARE, and that gate is the honest part. With
       // `liquidityBps == 0` there is no liquidity bucket to have delivered
       // anything, so a zero would describe a feature this launch does not have -
       // the same rule the allocation donut follows by dropping empty buckets.
       // Every launch on Arc reads zero here today, so this walk never runs.
+      //
+      // The quote leg is dollars only when the quote is USDC; `sumPrincipal`
+      // is told the quote, and the figure below is withheld otherwise.
       liquidityBps > 0
-        ? readPrincipalAdded({locker: launch[8] as Address, portal: found.portal}).catch(() => null)
+        ? readPrincipalAdded({locker: launch[8] as Address, portal: found.portal, quote: hooked.quoteAsset}).catch(
+            () => null
+          )
         : Promise.resolve(null),
     ]);
 
@@ -787,16 +800,19 @@ export async function readTokenWith(
           paysInQuote && depositedR?.status === "success"
             ? (depositedR.result as bigint).toString()
             : null,
-        liquidityAddedUsdc6: principal ? principal.quote6.toString() : null,
-        liquidityAddedToken18: principal ? principal.token18.toString() : null,
+        // Dollars only when the quote IS dollars. On any other quote the
+        // locker's quote leg is raw units of that quote, and "$0 added" over a
+        // position that grew in ARGUS would be the wrong kind of zero.
+        liquidityAddedUsdc6: principal && quotedInUsdc ? principal.usdc6.toString() : null,
+        liquidityAddedToken18: principal && quotedInUsdc ? principal.token18.toString() : null,
       },
-      creatorPaid: creatorPaid
-        ? {
-            quote6: creatorPaid.quote6.toString(),
-            token18: creatorPaid.token18.toString(),
-            payments: creatorPaid.payments,
-          }
-        : null,
+      // 🔴 THE UNIT RIDES WITH THE AMOUNT, AND WITHOUT ONE THE FIGURE IS
+      // WITHHELD. A launch quoted in USDC names its own unit. On any other
+      // quote this site cannot yet name the symbol or the decimals, so a quote
+      // leg is reported as unknown rather than printed raw - see
+      // {creatorPaidRead}. Portal #7's USDC leg is `usdc6` either way, so a
+      // converted launch still reports what its creator was actually paid.
+      creatorPaid: creatorPaidRead(creatorPaid, quotedInUsdc ? {symbol: "USDC", decimals: 6} : null),
       dividendBps: divR.status === "success" ? Number(divR.result as number) : null,
       allocation:
         divR.status === "success" &&

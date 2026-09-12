@@ -378,6 +378,74 @@ export const SEL = {
   poolIdFor: sig4("poolIdFor(address,address,address)"),
   lockerPoolId: sig4("poolId()"),
 
+  // --- PORTAL #7: the quote that is not keep-listed, converted to USDC.
+  //
+  // 🔴 `registry()` IS THE ONLY THING THAT TELLS #7 FROM #6, AND IT IS A
+  // CAPABILITY PROBE LIKE `poolManager()`. Both Portals declare
+  // `LAUNCH_STRUCT_WORDS() = 11` and both return the SAME eleven named words, so
+  // the record cannot separate them and neither can the width: a #7 pad decodes
+  // as a #6 pad without erroring, at the right offsets, with `ok: true`. What
+  // differs is a getter - `ArgusV4Portal7` holds an `ArgusQuoteRouteRegistry`
+  // immutable and publishes it; `ArgusV4Portal6` has no such field and REVERTS.
+  // Measured against the two compiled ABIs: #7's declares `registry()`, #6's
+  // does not (the suite asserts both directions against the artifacts it has).
+  //
+  // The probe is sent ONLY at the eleven-word shape, which is the only width the
+  // two share - `lines.mjs` gates it with `probesRegistry` for the reason
+  // `padTaxCeiling` states about `MAX_TAX_BPS()`: a selector sent to a contract
+  // that cannot answer it is a revert read as an answer.
+  registry: sig4("registry()"),
+  // The registry's own two reads: what a non-keep quote converts INTO, and the
+  // keeper every launch freezes (the `ArgusKeeperForwarder` the registry
+  // creates in its constructor and cannot replace).
+  usdc: sig4("usdc()"),
+  keeper: sig4("keeper()"),
+
+  // --- Splitter7: the second hop. Everything below is absent from Splitter6,
+  //     so a double bound to #6 REFUSES them - which is what makes "a #6 launch
+  //     is never read as a #7 launch" a test rather than a hope.
+  converts: sig4("converts()"),
+  route: sig4("route()"),
+  convertWindow: sig4("convertWindow()"),
+  convertCapPpm: sig4("convertCapPpm()"),
+  convertClock: sig4("convertClock()"),
+  staleAfter: sig4("STALE_AFTER()"),
+  toConvertTreasury: sig4("toConvertTreasury()"),
+  toConvertCreator: sig4("toConvertCreator()"),
+  toConvertDividend: sig4("toConvertDividend()"),
+  // WHO THE TRACKER PAYS, off the splitter that funds it. On a converting
+  // launch this is `0x3600` while the launch's PAIRING quote is something else,
+  // which is the whole point of #7 and the one thing a #6 reader gets wrong.
+  trackerPayoutAsset: sig4("trackerPayoutAsset()"),
+  converter: sig4("converter()"),
+  // The creator's (and a failed treasury or tracker push's) USDC, the THIRD
+  // claim bucket. `claimableQuote6` is still the launch's own quote.
+  claimableUsdc6: sig4("claimableUsdc6(address)"),
+  accountedUsdc6: sig4("accountedUsdc6()"),
+
+  // 🔴 TWO `convert` FUNCTIONS ON TWO CONTRACTS, AND THE KEEPER MAY ONLY EVER
+  // SEND THE FIRST. `ArgusKeeperForwarder.convert(address,uint256,uint256)` is
+  // the one the Safe's accepted keys call; `ArgusV4HookedSplitter7
+  // .convert(uint256,uint256)` is what the forwarder then calls AS the launch's
+  // frozen keeper, and it refuses everybody else (`NotKeeper`). The second is
+  // SIMULATED from the forwarder's address to measure what a conversion would
+  // realise, and it is never a send target - `lib/broadcast.mjs` refuses a
+  // convert row whose target is not the forwarder.
+  forwarderConvert: sig4("convert(address,uint256,uint256)"),
+  // THE ROUTE'S BUDGET, AND A PLAIN VIEW. Four words: remaining, ceiling, spent,
+  // openedAt. It is the figure `convert` itself clamps `amountIn` against one
+  // frame later, and it carries no `nonReentrant`, reads no lock and writes
+  // nothing - so it answers the same inside a convert frame as outside one,
+  // which is what lets the keeper read a route's budget ONCE per pass instead of
+  // summing each launch's own frozen window and under-using the route.
+  remainingFor: sig4("remainingFor(address)"),
+  splitterConvert: sig4("convert(uint256,uint256)"),
+  isKeeper: sig4("isKeeper(address)"),
+
+  // The converter's depth read: the denominator of the ppm cap, and a static
+  // tuple argument (`QuoteRoute`), so it encodes inline like five addresses.
+  quoteDepth: sig4("quoteDepth((uint8,address,address,address,uint24,int24,uint16,uint256))"),
+
   // --- shared
   totalShares: sig4("totalShares()"),
   shareOf: sig4("shareOf(address)"),
@@ -407,6 +475,17 @@ export const TOPIC = {
   // The splitter's own "I did something" event. A crank that emits no
   // `Distributed` returned early and split nothing, at status 1.
   distributed: topic0("Distributed(uint256,uint256,uint256,uint256)"),
+  // PORTAL #7's conversion receipts. `Converted` is the ONLY evidence a
+  // conversion happened: `ArgusV4HookedSplitter7.convert` catches every
+  // converter failure, emits `ConversionFailed` and RETURNS (0,0) at status 1,
+  // so a receipt's status byte says nothing about whether any quote was sold.
+  // Counted in `receiptOutcome` for the same reason `Distributed` is.
+  converted: topic0("Converted(uint256,uint256,uint256,bool)"),
+  conversionFailed: topic0("ConversionFailed(uint256,uint256)"),
+  // The seven-day fallback firing: treasury and creator paid IN KIND and the
+  // holders' share folded into liquidity. The keeper never sends this; it reads
+  // it so a report can say the fallback has already happened.
+  staleReleased: topic0("StaleReleased(uint256,uint256,uint256)"),
   // The v4 PoolManager's swap event, `PoolId` being `bytes32`. Checked against
   // live logs on 2026-09-11: 370 hits on `0x8366a39C…` in 2,000 blocks. Read
   // only to date the last trade in a v4 pool, which keeps no observations.

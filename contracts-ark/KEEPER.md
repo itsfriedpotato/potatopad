@@ -110,6 +110,9 @@ and redacting the private key while logging the RPC key redacts nothing.
 | `--max-idle SECONDS` | `21600` (6h) | crank an idle locker even under that threshold, provided the harvest still clears 2× its cost. **This is the only number in the tool that is a product decision rather than a measurement.** |
 | `--min-payout-multiple N` | `2` | pay a holder only when they are owed at least N× what paying them costs |
 | `--state FILE` | `tools/keeper/state.json` | the cache: deployer nonce high-water marks, last-collect blocks, holder candidate sets, the skip ledger |
+| `--keeper-address ADDR` | none | the **public** address of the key the Safe accepted on Portal #7's `ArgusKeeperForwarder`. Never a private key. Without it a conversion is measured and reported but never planned, because there is no account to simulate the send from. |
+| `--convert-slippage BPS` | `100` | how far under the reference price a conversion's `minOut` may settle, **on top of** the pool fee and the quote's own sell surcharge, which are arithmetic and not tolerance |
+| `--convert-stuck-after SECONDS` | `86400` (24h) | report a Portal #7 conversion queue that has gone this long with no successful conversion |
 
 ### Running it on a schedule
 
@@ -621,3 +624,61 @@ cannot see this at all — the address is an ordinary contract, correctly report
 as `route: "contract"`, which the probe explicitly says is not a check on whether
 it can receive native. Refusing every contract creator would stop the keeper on
 legitimate launches, and it would still not recover a wei.
+
+---
+
+## 10. 🔴 PORTAL #7: THE CONVERSION CRANK IS NOT A CONVENIENCE
+
+Everything else in this file is a latency story: switch the keeper off and
+holders claim for themselves, `collect()` is permissionless, nothing is lost.
+**Portal #7's conversion is different and it is the one crank whose absence
+changes who gets paid.**
+
+On a #7 launch whose quote is not keep-listed, the splitter QUEUES the treasury,
+creator and dividend shares in the launch's own quote and pays nobody until a
+keeper converts them to USDC. `convert` is **keeper-only** — the launch froze the
+Safe's `ArgusKeeperForwarder` as its keeper — so no stranger can do it by hand.
+After `STALE_AFTER` (seven days, read per launch) `releaseStale()` becomes
+permissionless and pays the treasury and the creator **in kind** and folds the
+holders' share into liquidity principal, which SPEC_PORTAL7 §3.4 says is mostly
+parked for good. **No holder ever receives that share.**
+
+So: **a live conversion keeper is a deploy gate for any non-USDC quote on #7,**
+not a follow-up.
+
+**What the keeper does.**
+
+- Reads each #7 launch's payout asset off its splitter (`converts()`,
+  `trackerPayoutAsset()`) rather than off record word 10, which is the POOL's
+  pairing and stays ARGUS on a launch that pays USDC.
+- Plans `forwarder.convert(splitter, amountIn, minOut)` — never the splitter
+  directly, which is refused at the last step before a transaction is built.
+- Sizes `amountIn` to what the ROUTE has left this window, not what one launch
+  has left: several launches can share one pool, and the ceiling exists to bound
+  how far one hour of conversions moves its price. Launches are ordered by how
+  near each is to its own `releaseStale` deadline, then by the oldest queue.
+- Derives `minOut` from the accepted reference price less the quote's own sell
+  surcharge, the pool fee, and `--convert-slippage`. Checked against the real
+  measurement: at the ARGUS route's whole ceiling (280,000 ARGUS, SPEC §6.3 M2)
+  the default returns 366.70 USDC against the 368.56 the pool actually paid.
+- **Refuses to send `minOut` 0 under any circumstance.** That is what a stolen
+  key passes; without an accepted price nothing is planned at all.
+- Treats `convert` returning `(0,0)` as a FAILURE. The splitter catches every
+  converter revert, emits `ConversionFailed` and returns zeros **at status 1**,
+  so a receipt's status byte proves nothing and `Converted` is read instead.
+
+**What an operator must do.**
+
+1. Give the keeper `--keeper-address` — the **public** address of a key the Safe
+   has accepted on the forwarder. Without it every conversion is measured and
+   reported and none is planned, which the report says on the row.
+2. Have the Safe run `setKeeper(<that address>, true)`. It is instant and reaches
+   every live launch; rotation adds the new key before refusing the old one.
+3. Watch for `🔴 CONVERSION STUCK`. It fires after `--convert-stuck-after` (24h
+   by default) on any non-dust queue with no successful conversion, and it prints
+   the `releaseStale` date. That is six days of warning before the fallback pays
+   the same money out in kind.
+
+**The Safe's off switch.** Accepting no key stops every live launch's conversions
+at once. That is a real lever and it has a cost: seven days later, each launch's
+queue is releasable in kind by anybody.

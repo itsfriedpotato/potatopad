@@ -49,7 +49,10 @@ import type {BoardEntry} from "@/lib/board";
 /// reachable; it sits at the Portal boundary in the middle of the list and needs
 /// somebody to have called the older Portal directly to exist at all. The newest
 /// rows - the only ones this strip prints - are right regardless, because every
-/// new launch goes to ARGUS_PORTALS[0].
+/// new launch goes to ARGUS_LAUNCH_PORTAL, normally the first Portal in this
+/// list. A Portal whose address is filled in before its switch is flipped leads
+/// the list without being the launch target, and prints nothing here, because it
+/// has launched nothing yet.
 /// 🔴 FOUR AND NOT FIVE, AND THE REASON IS THE GRID BELOW RATHER THAN THE RULE
 /// ABOVE. The strip lays out `lg:grid-cols-4`, so a fifth card cannot share the
 /// row: it wraps alone and leaves three empty columns beside it, which is the

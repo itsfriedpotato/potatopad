@@ -9,7 +9,14 @@
     "The `pads` list is a CACHE that saves a nonce walk on the common path. The",
     "`deployers` list is the root of trust. A pad deployed by an address not named",
     "below is invisible to this keeper, and `keeper.mjs` prints this file's contents",
-    "on every run so that limit is visible rather than assumed."
+    "on every run so that limit is visible rather than assumed.",
+    "",
+    "`pads` holds ADDRESSES ONLY. An entry that is not a 20-byte address is a",
+    "REPORTED PROBLEM, never a placeholder skipped quietly - a mistyped address",
+    "must not be able to hide behind a placeholder rule. A pad that is built and",
+    "not yet deployed goes under `awaiting`, which is printed on every run and",
+    "verified against nothing, so an undeployed contract cannot pin the exit code",
+    "to 1 forever. When it is deployed, move the address into `pads`."
   ],
   "chainId": 5042,
   "deployers": [
@@ -24,8 +31,10 @@
     "0xfA6d6aB94D60e460e977eFD805d4b7912af607e2",
     "0x7A17Ab0106C46C0be30623F3EB7F299CC0058338",
     "0xa36c443A797771Df82533B8B4A86F0AFfd970862",
-    "0xA5628A11c412596E1f63b75a2C0284F843C549d6"
+    "0xA5628A11c412596E1f63b75a2C0284F843C549d6",
+    "0xB021Be536808f551b31789422Fd28a6c9c6e97Da"
   ],
+  "awaiting": [],
   "provenance": {
     "0xA5628A11c412596E1f63b75a2C0284F843C549d6": "DEPLOYED.md - ArgusV4Portal6, deployed 2026-09-10 block 20,240,260 (bisected), by the listed deployer",
     "0x0F1C7Cb26D6cD36BD4189E41947658b39437587A": "DEPLOYED.md - ArgusPortal, deployed 2026-09-02 block 18,817,852",
@@ -35,6 +44,7 @@
     "0x056B278ebB887561249bb05315CEbbb1736CEadF": "SUPERSEDED the same day by 0xfA6d6aB94D60e460e977eFD805d4b7912af607e2. Charged one tax rate on both sides; tokenCount() is 0 and nothing points at it. Seeded so the keeper says so out loud rather than being silent about a pad the deployer made.",
     "0xfA6d6aB94D60e460e977eFD805d4b7912af607e2": "SUPERSEDED same day by 0x7A17Ab0106C46C0be30623F3EB7F299CC0058338. Creator tax ceiling was 9%. tokenCount() 0.",
     "0x7A17Ab0106C46C0be30623F3EB7F299CC0058338": "DEPLOYED.md - ArgusV4HookedPortal, the LIVE v4 HOOKED line, deployed 2026-09-07 block 19,674,154. Separate buy/sell tax legs, creator ceiling 10%. Read as kind `v4hooked`: NINE-word Launch struct, locker at word 3, splitter at 5, positionId at 8, and a SECOND crank stage - collect() only forwards to the splitter, and nothing is split, burned or paid until splitter.distribute() runs. Verified against this pad at head 19,676,281: launch JOAN, buy 100 bps / sell 300 bps, both cranks planned, exit 0. SUPERSEDED 2026-09-07 by 0xa36c443A797771Df82533B8B4A86F0AFfd970862; still live and still carrying JOAN, so it stays seeded and stays cranked.",
-    "0xa36c443A797771Df82533B8B4A86F0AFfd970862": "ArgusV4HookedPortal AGAIN - same contract name, TEN-word Launch struct with tickBond appended at word 9. Found by walking the deployer to nonce 393, not from any list. Read as kind `v4hooked` at its TEN-word shape. The width is resolved from LAUNCH_STRUCT_WORDS() (0x0729d77d), which answers 10 here and REVERTS on 0x7A17Ab01 and 0xfA6d6aB9 - measured 2026-09-07, both directions - and falls back to the launches(address(0)) probe on the pads that revert. The width is a property of this Portal, not a separate line: all four hooked pads are one kind at three shapes. Everything else is the hooked line's: splitter holds the creator, parked payouts are 6dp quote, collect() is only the first of two crank stages. Verified at head 19,692,859: launches CURVE (buy 300 / sell 300, positionId 181, tickBond 376,400) and ARK (buy 100 / sell 100), both decoded field-for-field against a raw launches() call, and the per-launch hook read for the bond milestone (bondBound true, bonded false on both)."
+    "0xa36c443A797771Df82533B8B4A86F0AFfd970862": "ArgusV4HookedPortal AGAIN - same contract name, TEN-word Launch struct with tickBond appended at word 9. Found by walking the deployer to nonce 393, not from any list. Read as kind `v4hooked` at its TEN-word shape. The width is resolved from LAUNCH_STRUCT_WORDS() (0x0729d77d), which answers 10 here and REVERTS on 0x7A17Ab01 and 0xfA6d6aB9 - measured 2026-09-07, both directions - and falls back to the launches(address(0)) probe on the pads that revert. The width is a property of this Portal, not a separate line: all four hooked pads are one kind at three shapes. Everything else is the hooked line's: splitter holds the creator, parked payouts are 6dp quote, collect() is only the first of two crank stages. Verified at head 19,692,859: launches CURVE (buy 300 / sell 300, positionId 181, tickBond 376,400) and ARK (buy 100 / sell 100), both decoded field-for-field against a raw launches() call, and the per-launch hook read for the bond milestone (bondBound true, bonded false on both).",
+    "0xB021Be536808f551b31789422Fd28a6c9c6e97Da": "DEPLOYED.md - ArgusV4Portal7, the per-launch-quote line that can pay out in USDC. Deployed 2026-09-11 at block 20,395,275, BISECTED with eth_getCode (no code at 20,395,274, 23,845 bytes at 20,395,275) rather than read off the deploy log. Read as kind `v4hooked` at the ELEVEN-word shape, like Portal #6: LAUNCH_STRUCT_WORDS() answers 11 on BOTH and cannot separate them, so the discriminator is registry(), which answers on #7 (0xfA4552DD491acC08051725fe522F4cfEaeC8EDc6) and REVERTS on #6. What is new is a THIRD crank: on a launch whose quote is not keep-listed the splitter QUEUES the treasury, creator and dividend shares in the quote and pays nobody until a keeper converts them to USDC through ArgusKeeperForwarder.convert(splitter, amountIn, minOut) at 0x8ec94f4970C87104E0B8B822514F7ff69359176E. That conversion is the one crank whose ABSENCE changes who gets paid: after STALE_AFTER (seven days) releaseStale() is permissionless and pays the treasury and creator IN KIND and folds the holders' share into liquidity principal. As of this entry the Safe has accepted a keeper key and QUEUED the ARGUS route but has NOT called executeRoute, and USDC is the only approved quote - so nothing on #7 converts yet."
   }
 }

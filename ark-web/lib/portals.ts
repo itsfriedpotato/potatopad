@@ -1,6 +1,7 @@
 import {parseAbi, type Address} from "viem";
 
 import {ARGUS_PORTALS} from "@/lib/arc";
+import {portal7ProbeAbi} from "@/lib/portal7";
 import {USDC_6} from "@/lib/v4";
 
 /* ------------------------------------------------------------------------- *
@@ -127,10 +128,23 @@ export function recordShape(words: number | null): RecordShape {
 
 /// How many reads each Portal gets in one lookup, in ONE place so the builder,
 /// the consumer and the test doubles cannot drift apart: the four `launches`
-/// shapes, then the discriminator. Exported so a double imports it rather than
-/// keeping its own copy - see the note at the consumer for what a stride
-/// disagreement does.
-export const LAUNCH_READS_PER_PORTAL = 5;
+/// shapes, the discriminator, then Portal #7's `registry()`. Exported so a
+/// double imports it rather than keeping its own copy - see the note at the
+/// consumer for what a stride disagreement does.
+///
+/// 🔴 SIX, NOT FIVE, SINCE PORTAL #7, and the sixth read is the only thing
+/// that separates #7 from #6. Both declare ELEVEN words and both return the
+/// same eleven fields, so `LAUNCH_STRUCT_WORDS()` cannot tell them apart and a
+/// #7 record decodes perfectly as a #6 one - which is fine for every field in
+/// it and wrong about the one thing that is NOT in it: what the launch pays out
+/// in. `registry()` answers on #7 and reverts on #6.
+///
+/// It costs no extra round trip: it rides the multicall that was already being
+/// made. At 152 calldata bytes a Portal - four `launches(address)` at 36, and
+/// the two no-argument probes at 4 - SEVEN Portals cross viem's 1,024-byte
+/// chunk and the call splits in two, sent in parallel. Those are separate
+/// `eth_call`s, NOT a JSON-RPC batch, which Arc's endpoints refuse outright.
+export const LAUNCH_READS_PER_PORTAL = 6;
 
 export const portalsAbi = parseAbi([
   "function tokenCount() view returns (uint256)",
@@ -165,7 +179,20 @@ export type HookedExtras = {
   /// key, so a wrong one names a pool that does not exist. WORD 11 of a #6
   /// record. On #3 to #5 it is USDC's 6dp view, because those Portals PIN it in
   /// their constructors: a chain fact there too, just not a per-launch one.
+  ///
+  /// 🔴 THE PAIRING, NEVER THE PAYOUT, AND ON PORTAL #7 THEY DIFFER. #7 pays
+  /// out in USDC for a quote that is not keep-listed while the pool still
+  /// trades against that quote, so word 10 answers "what is this token priced
+  /// in" and says nothing about what its creator and holders are paid in. It is
+  /// not in the record and not in `TokenCreated`: the token page reads the
+  /// tracker's `payoutAsset()` and the create page asks the registry's
+  /// `payoutAssetFor`. The splitter's `converts()` is the same fact a third way,
+  /// and nothing here reads it.
   quoteAsset: Address;
+  /// The quote-route registry this launch's Portal was built against, and
+  /// therefore WHICH PORTAL LINE launched it: non-null means Portal #7, null
+  /// means #3 to #6. See {LAUNCH_READS_PER_PORTAL} for why it is asked.
+  registry: Address | null;
 };
 
 export type LaunchLookup =
@@ -220,10 +247,11 @@ export type LaunchReader = {
           args: readonly [Address];
         }
       | {address: Address; abi: typeof structWordsAbi; functionName: "LAUNCH_STRUCT_WORDS"}
+      | {address: Address; abi: typeof portal7ProbeAbi; functionName: "registry"}
     )[];
   }): Promise<
     readonly (
-      | {status: "success"; result: LaunchRecord | readonly unknown[] | number}
+      | {status: "success"; result: LaunchRecord | readonly unknown[] | number | Address}
       | {status: "failure"; error: unknown}
     )[]
   >;
@@ -240,14 +268,32 @@ function fromBonded(b: readonly unknown[]): LaunchRecord {
 
 /// The hooked-line fields the normalised record has no slot for. Words 4-7 are
 /// the same fields on all three hooked shapes.
-function extrasOf(r: readonly unknown[], quoteAsset: Address): HookedExtras {
+function extrasOf(
+  r: readonly unknown[],
+  quoteAsset: Address,
+  registry: Address | null
+): HookedExtras {
   return {
     hook: r[4] as Address,
     splitter: r[5] as Address,
     buyTaxBps: Number(r[6]),
     sellTaxBps: Number(r[7]),
     quoteAsset,
+    registry,
   };
+}
+
+/// Portal #7's `registry()` answer, or null for every Portal that reverts on it.
+///
+/// A ZERO ADDRESS IS NOT AN ANSWER. #7's registry is an immutable checked for
+/// code in its constructor, so a zero here is a contract that is not the Portal
+/// this site thinks it is - read as "not #7" rather than carried as an address
+/// nothing can be read from.
+function registryOf(answer: {status: "success"; result: unknown} | {status: "failure"} | undefined): Address | null {
+  if (answer?.status !== "success") return null;
+  const value = answer.result;
+  if (typeof value !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(value)) return null;
+  return value.toLowerCase() === ZERO ? null : (value as Address);
 }
 
 /**
@@ -309,6 +355,10 @@ export async function resolveLaunch(
         },
         {address, abi: quotedLaunchesAbi, functionName: "launches" as const, args: [token] as const},
         {address, abi: structWordsAbi, functionName: "LAUNCH_STRUCT_WORDS" as const},
+        // 🔴 PORTAL #7's DISCRIMINATOR, AND IT IS A SEPARATE QUESTION FROM THE
+        // WIDTH. #6 and #7 both answer 11; only this one reverts on #6. See
+        // {LAUNCH_READS_PER_PORTAL}.
+        {address, abi: portal7ProbeAbi, functionName: "registry" as const},
       ]),
     });
   } catch {
@@ -333,6 +383,10 @@ export async function resolveLaunch(
     const hooked = answers[at + 2];
     const quoted = answers[at + 3];
     const words = answers[at + 4];
+    /// Non-null only on Portal #7. Read BEFORE the shape branches, because
+    /// every one of them carries it: a #7 launch is found the same way a #6 one
+    /// is, and the only difference is what it pays out in.
+    const registry = registryOf(answers[at + 5]);
 
     // 🔴 A PORTAL THAT DECLARES ITS WIDTH IS READ AT THAT WIDTH AND AT NO
     // OTHER. The decode ordering further down exists because the three older
@@ -367,7 +421,7 @@ export async function resolveLaunch(
       claimants.push({
         portal,
         launch: fromBonded(r),
-        hooked: extrasOf(r, shape === "quoted" ? (r[10] as Address) : USDC_6),
+        hooked: extrasOf(r, shape === "quoted" ? (r[10] as Address) : USDC_6, registry),
       });
       return;
     }
@@ -421,7 +475,7 @@ export async function resolveLaunch(
               // The PINNED quote: only a Portal that declared no width reaches
               // this branch, and every hooked Portal before #6 quotes USDC's
               // 6dp view. See {fromBonded} for the normalisation.
-              hookedExtras = extrasOf(b, USDC_6);
+              hookedExtras = extrasOf(b, USDC_6, registry);
               return fromBonded(b);
             })()
           : hooked?.status === "success" &&
@@ -439,7 +493,7 @@ export async function resolveLaunch(
                 const h = hooked.result as unknown as readonly [
                   Address, number, boolean, Address, Address, Address, number, number, bigint,
                 ];
-                hookedExtras = extrasOf(h, USDC_6);
+                hookedExtras = extrasOf(h, USDC_6, registry);
                 return [
                   h[0], h[1], 0, h[2], false, ZERO, ZERO, ZERO, h[3], h[8],
                 ] as unknown as LaunchRecord;

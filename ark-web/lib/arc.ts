@@ -1,5 +1,7 @@
 import {defineChain, type Address} from "viem";
 
+import portal7Deploy from "./portal7.deploy.json";
+
 /// Arc mainnet. Verified on-chain 2026-08-29, and several of these contradict
 /// what the older potato.fm config assumes, so do not "correct" them from there.
 ///
@@ -156,10 +158,102 @@ export function formatTokenPrice(priceUsdc6X18: string): string {
 /// files to serve a case that does not exist.
 export const ARGUS_TOKEN: `0x${string}` = "0xeCe5cA8bf9220718E5727754026757512212cb3c";
 
-const DEPLOYED_PORTALS = [
-  /// NEWEST FIRST, and the order is not cosmetic: index 0 is what
-  /// ARGUS_LAUNCH_PORTAL takes, so moving an address up this list moves where
-  /// every new launch goes.
+/// 🔴 PORTAL #7, WHICH IS NOT DEPLOYED, AND EVERY FIELD OF IT IS A PLACEHOLDER.
+///
+/// The addresses live in `lib/portal7.deploy.json` rather than in this file,
+/// because `contracts-ark/tools/abi-bundle.mjs` publishes the same ones and two
+/// transcriptions of one deploy output is two answers to one question. That file
+/// carries the deploy-day order; this one carries what the site does with it.
+///
+/// WHAT #7 IS. Portal #6 with USDC payouts for quotes that are not keep-listed:
+/// the launch record is still ELEVEN words and word 10 is still the pool's
+/// PAIRING quote, so a #7 launch decodes exactly as a #6 one and the board, the
+/// token page and the hook's `bonded()` read need no change. What tells them
+/// apart is `registry()`, which answers on #7 and reverts on #6 - see
+/// lib/portals.ts. The payout asset is NOT in the record, and each page asks for
+/// it only where it needs it: the token page reads the tracker's
+/// `payoutAsset()`, and the create page asks the registry's `payoutAssetFor`
+/// before a launch. The fee card asks neither - a non-null registry is all it
+/// needs to know the third bucket exists - and nothing here reads the splitter's
+/// `converts()`, which is the other place the chain keeps the same fact.
+type Portal7Deploy = {
+  launchOnPortal7: boolean;
+  portal: string | null;
+  deployBlock: number | null;
+  registry: string | null;
+  forwarder: string | null;
+  converter: string | null;
+  tokenImpl: string | null;
+  splitterImpl: string | null;
+  lockerImpl: string | null;
+  trackerImpl: string | null;
+  launchConfig: string | null;
+  hookStore: string | null;
+};
+
+/// CAST TO A DECLARED SHAPE, and that is not decoration. A JSON import types
+/// every null field as the literal `null`, so without this the file type-checks
+/// today and STOPS type-checking on the day an operator fills an address in -
+/// which is the one day nobody wants to be reading a compiler error.
+export const PORTAL7 = portal7Deploy as Portal7Deploy;
+
+/// An address out of the deploy file, or null when it is still a placeholder.
+/// A malformed one THROWS at module load rather than reaching a transaction:
+/// a truncated paste is the likeliest way this file goes wrong, and viem would
+/// otherwise carry it as far as an `eth_call` against nothing.
+function deployAddress(value: string | null, field: string): `0x${string}` | null {
+  if (value === null) return null;
+  if (!/^0x[0-9a-fA-F]{40}$/.test(value)) {
+    throw new Error(`lib/portal7.deploy.json: ${field} is not an address: ${JSON.stringify(value)}`);
+  }
+  return value as `0x${string}`;
+}
+
+export const PORTAL7_ADDRESS = deployAddress(PORTAL7.portal, "portal");
+export const PORTAL7_DEPLOY_BLOCK = PORTAL7.deployBlock === null ? null : BigInt(PORTAL7.deployBlock);
+
+/// The registry is validated but NOT exported, and that is deliberate: the
+/// create page reads it from the Portal itself (`registry()`), which is also
+/// how it knows the Portal is #7 at all. An exported constant would be a second
+/// answer to that question, and the one that drifted would still look like an
+/// address.
+deployAddress(PORTAL7.registry, "registry");
+
+/// 🔴 AN ADDRESS WITHOUT ITS BLOCK IS A SILENT UNDERCOUNT, so the pair is
+/// refused rather than half-used. `lib/payouts.ts` walks a creator's lifetime
+/// payouts from the Portal's own deploy block, and with no floor for the Portal
+/// that launched a token it reports NOTHING - which is the honest answer, but it
+/// would arrive as a blank figure on a live launch with no explanation anywhere.
+if (PORTAL7_ADDRESS !== null && PORTAL7_DEPLOY_BLOCK === null) {
+  throw new Error(
+    "lib/portal7.deploy.json names a Portal #7 address with no deployBlock. Bisect it with " +
+      "eth_getCode - see PORTAL_DEPLOY_BLOCKS below - and fill it in, or set portal back to null."
+  );
+}
+
+/// THE SWITCH, AND IT FAILS LOUDLY RATHER THAN FALLING BACK. Flipping
+/// `launchOnPortal7` with no address is an operator halfway through deploy day;
+/// the quiet reading of it would send every launch to Portal #6 while the
+/// release notes said #7.
+if (PORTAL7.launchOnPortal7 && PORTAL7_ADDRESS === null) {
+  throw new Error(
+    "lib/portal7.deploy.json sets launchOnPortal7 with no portal address. Fill the addresses from the " +
+      "BROADCAST deploy run first; the switch is the last step, not the first."
+  );
+}
+
+/// Portal #6, named rather than taken from index 0 of the list below, because
+/// this screen's launches went there before #7 existed and must keep going there
+/// until the switch is flipped. See {ARGUS_LAUNCH_PORTAL}.
+const PORTAL_6: `0x${string}` = "0xA5628A11c412596E1f63b75a2C0284F843C549d6";
+
+const DEPLOYED_PORTALS: readonly `0x${string}`[] = [
+  /// NEWEST FIRST, WITH ONE DELIBERATE EXCEPTION: PORTAL #7 IS LAST, and the
+  /// note on its own entry below says why. The order decides what the board
+  /// shows first; it no longer decides where a launch GOES - see
+  /// {ARGUS_LAUNCH_PORTAL}, which names its Portal instead of taking index 0,
+  /// so that listing #7 for READING cannot move real money to a Portal nobody
+  /// has verified yet.
   ///
   /// 🔴 PORTAL #6 (`ArgusV4Portal6`), THE QUOTE-ALLOWLIST PORTAL. Deployed
   /// 2026-09-10 at block 20,240,260, tx 0xf9eb3ed3. EVERY NEW LAUNCH GOES HERE.
@@ -172,7 +266,29 @@ const DEPLOYED_PORTALS = [
   /// lib/board.ts), and the create page uses its non-payable, approve-then-
   /// launch encoding (lib/quotedLaunch.ts). Its splitter ACCRUES the creator's
   /// quote share, so it is also in DEPLOYED_CLAIM_ONLY_PORTALS below.
-  "0xA5628A11c412596E1f63b75a2C0284F843C549d6",
+  ///
+  /// The SAME constant {ARGUS_LAUNCH_PORTAL} falls back to, not a second copy
+  /// of the address: reading and launching must name one Portal, or a
+  /// correction to one of them leaves the other pointing at the old pad.
+  PORTAL_6,
+  ///
+  /// 🔴 PORTAL #7 (`ArgusV4Portal7`), READ-ONLY, AND DELIBERATELY NOT FIRST.
+  /// Deployed 2026-09-11 at block 20,395,275 - BISECTED with eth_getCode (no
+  /// code at 20,395,274), not read off the deploy log. It is in this list only
+  /// once its address is filled in, and being here means its launches are READ:
+  /// the board, token pages and the fee card. That is what the owner's own
+  /// verification launches need before the switch.
+  ///
+  /// 🔴 IT IS NOT AT THE HEAD BECAUSE ITS `launch()` IS NOT #6's. #7 appends a
+  /// fourteenth field, `expectConvert`, and appending it MOVED THE SELECTOR -
+  /// #6's 0x67e33d78 is not #7's. {ARGUS_LAUNCH_PORTAL} already names its
+  /// Portal rather than taking index 0, so the head of this list does not by
+  /// itself send a launch anywhere; keeping #6 there means the list's head and
+  /// the launch target cannot come to disagree, and a future reader who does
+  /// reach for index 0 finds the Portal whose encoding the create page sends.
+  /// Reading is earned the day it deploys; launching is earned by
+  /// `launchOnPortal7` in lib/portal7.deploy.json, and by nothing else.
+  ...(PORTAL7_ADDRESS ? [PORTAL7_ADDRESS] : []),
   ///
   /// 🔴 PORTAL #5, THE SETTABLE-POINTER PORTAL. Deployed 2026-09-10 at block
   /// 20,081,606, tx 0xf4276c97. Every new launch went here until Portal #6.
@@ -274,7 +390,7 @@ const DEPLOYED_PORTALS = [
   /// to migrate and no way to migrate it - the token keeps trading, keeps
   /// earning, and keeps every defect that shipped with it.
   "0x0F1C7Cb26D6cD36BD4189E41947658b39437587A",
-] as const;
+];
 
 /// The env override REPLACES the list rather than adding to it, and exists for
 /// forks and testnets where none of the addresses above are deployed. Replace
@@ -363,6 +479,13 @@ if (ARGUS_PORTALS.length === 0) {
 /// endpoint will not answer a historical `eth_getCode`. With neither, it reports
 /// the total as unknown rather than as a smaller number.
 export const PORTAL_DEPLOY_BLOCKS: Readonly<Record<string, bigint>> = {
+  // Portal #7, and ONLY once `lib/portal7.deploy.json` carries both its address
+  // and its block. BISECT it - the paragraph above is why, and it is the one
+  // field of that file whose wrong value produces a smaller number rather than
+  // an error.
+  ...(PORTAL7_ADDRESS !== null && PORTAL7_DEPLOY_BLOCK !== null
+    ? {[PORTAL7_ADDRESS.toLowerCase()]: PORTAL7_DEPLOY_BLOCK}
+    : {}),
   // Portal #6. BISECTED on 2026-09-10 against rpc.arc-scan.org: no code at
   // 20,240,259 and 22,023 bytes at 20,240,260, the Portal's compiled size.
   "0xa5628a11c412596e1f63b75a2c0284f843c549d6": 20_240_260n,
@@ -418,6 +541,12 @@ export const PORTAL_DEPLOY_BLOCKS: Readonly<Record<string, bigint>> = {
 /// launches that stranded money is normal, which is the same false alarm this
 /// change exists to remove, pointed the other way.
 const DEPLOYED_CLAIM_ONLY_PORTALS: readonly string[] = [
+  // Portal #7, once it is deployed. ArgusV4HookedSplitter7 is a copy of #6's
+  // splitter and accrues the creator's share the same way, so a balance in
+  // `claimableQuote6` there is the ordinary healthy state and not a failed
+  // delivery. Its THIRD bucket, `claimableUsdc6`, is accrued for the creator on
+  // exactly the same terms - see {LockerView.parkedCreatorUsdc6}.
+  ...(PORTAL7_ADDRESS !== null ? [PORTAL7_ADDRESS.toLowerCase()] : []),
   // Portal #6: ArgusV4HookedSplitter6 accrues the creator's quote share and
   // delivers it through claim(address creator), which anyone may call.
   "0xa5628a11c412596e1f63b75a2c0284f843c549d6",
@@ -463,4 +592,23 @@ export function portalIsClaimOnly(portal: string | null | undefined): boolean {
 /// for its own reasons would move where real money is sent, and the transaction
 /// would still build and still succeed - into the wrong pad. Named once here,
 /// the two questions cannot be confused for each other.
-export const ARGUS_LAUNCH_PORTAL: `0x${string}` = ARGUS_PORTALS[0];
+///
+/// 🔴 IT IS NAMED, NOT TAKEN FROM INDEX 0, AND THAT CHANGED WITH PORTAL #7.
+/// The list above is ordered newest-first for READING, and #7 is prepended to
+/// it the moment its address is filled in - which must NOT move where launches
+/// go, because reading a Portal and sending real money to it are earned at
+/// different moments. A deployed Portal is readable immediately; it becomes the
+/// launch target only after somebody has verified it on chain and flipped
+/// `launchOnPortal7` in lib/portal7.deploy.json. Written as an index, filling in
+/// an address would have done both at once, silently.
+///
+/// THE ENV OVERRIDE STILL TAKES INDEX 0, and deliberately: a fork or a testnet
+/// sets NEXT_PUBLIC_ARGUS_PORTALS to its own deployments, where neither the
+/// hardcoded #6 address nor a #7 placeholder means anything, and launching must
+/// go where that environment points.
+///
+/// WHICH ENCODING A LAUNCH TAKES IS NOT READ FROM HERE. The create page asks
+/// the Portal itself (`registry()`), so a switch flipped against an address
+/// that is not #7 cannot send #7's calldata: the page refuses instead.
+export const ARGUS_LAUNCH_PORTAL: `0x${string}` =
+  configured.length > 0 ? ARGUS_PORTALS[0] : PORTAL7.launchOnPortal7 && PORTAL7_ADDRESS ? PORTAL7_ADDRESS : PORTAL_6;

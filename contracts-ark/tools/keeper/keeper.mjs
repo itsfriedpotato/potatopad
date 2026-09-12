@@ -62,7 +62,18 @@ import {Rpc} from "./lib/rpc.mjs";
 import {discover} from "./lib/discover.mjs";
 import {gwei, usdc} from "./lib/economics.mjs";
 import {birthBlock, readOwed, scanHolderCandidates, toNative18, updateSkipLedger} from "./lib/holders.mjs";
-import {inspectCreatorRoute, planCollect, planCreatorClaim, planDistribute, planSplitterDistribute, planSync} from "./lib/plan.mjs";
+import {
+  CONVERT_DEFAULTS,
+  groupConvertRoutes,
+  inspectCreatorRoute,
+  planCollect,
+  planCreatorClaim,
+  planDistribute,
+  planRouteConversions,
+  planSplitterDistribute,
+  planSync,
+  watchConversion,
+} from "./lib/plan.mjs";
 import {SENDABLE, broadcast} from "./lib/broadcast.mjs";
 import {quoteOf} from "./lib/lines.mjs";
 import {PRICE_DEFAULTS, priceLaunchToken, priceOnRow, quotePriceFor, venueFor} from "./lib/price.mjs";
@@ -120,6 +131,22 @@ The Arc fee-distribution keeper.
   --quote-max-spread BPS three reads 10 blocks apart, and every pool over the
                          floor, must agree within this (default ${PRICE_DEFAULTS.maxSpreadBps})
   --quote-max-age SEC    the price must have moved within this (default ${PRICE_DEFAULTS.maxAgeSeconds})
+
+  PORTAL #7 converts a launch's non-USDC quote into USDC for the treasury, the
+  creator and the holders, and that crank is keeper-ONLY: nobody else can run it,
+  and a queue that waits ${CONVERT_DEFAULTS.stuckAfterSeconds / 86400 * 7} days is paid out IN KIND instead.
+  --keeper-address ADDR  the PUBLIC address of the key the Safe accepted on the
+                         ArgusKeeperForwarder. NEVER a private key. Without it a
+                         conversion is measured and reported but not planned:
+                         the forwarder accepts only keys the Safe set, so there
+                         is no account to simulate the send from.
+  --convert-slippage BPS how far under the reference price a conversion's minOut
+                         may sit, ON TOP of the pool fee and the quote's own sell
+                         surcharge, which are arithmetic rather than tolerance
+                         (default ${CONVERT_DEFAULTS.slippageBps})
+  --convert-stuck-after SECONDS
+                         report a conversion queue that has gone this long with
+                         no successful conversion (default ${CONVERT_DEFAULTS.stuckAfterSeconds})
   --json                 one JSON document on stdout, nothing else
   --state FILE           where to keep the cache (default tools/keeper/state.json)
   -h, --help
@@ -143,6 +170,12 @@ function parseArgs(argv) {
     state: STATE_FILE,
     atBlock: null,
     priceOpts: {},
+    // PORTAL #7. `keeperAddress` is a PUBLIC address and nothing else: the
+    // conversion crank is sent by a key the Safe accepted on the forwarder, and
+    // this tool never holds, reads or prints that key.
+    keeperAddress: null,
+    convertSlippageBps: CONVERT_DEFAULTS.slippageBps,
+    convertStuckAfterSeconds: CONVERT_DEFAULTS.stuckAfterSeconds,
   };
   // A pricing flag with a value that is not a whole number is bad usage, not a
   // default: a floor or a tolerance that silently fell back is a policy nobody set.
@@ -152,6 +185,31 @@ function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    // 🔴 AN ADDRESS THAT IS NOT AN ADDRESS IS BAD USAGE, NOT A DEFAULT. A typo
+    // here would reach the forwarder's `isKeeper()` and come back false, and the
+    // report would say the Safe has not accepted a key it has - a chain-state
+    // sentence about a shell mistake.
+    if (a === "--keeper-address") {
+      const v = argv[++i];
+      if (typeof v !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(v)) {
+        return {bad: `--keeper-address ${v ?? "(missing)"}`};
+      }
+      o.keeperAddress = v.toLowerCase();
+      continue;
+    }
+    if (a === "--convert-slippage" || a === "--convert-stuck-after") {
+      const n = whole(a, argv[++i]);
+      if (n.bad) return {bad: n.bad};
+      if (a === "--convert-slippage") {
+        // At 10,000 bps `minOut` is zero, which is precisely the number a stolen
+        // key passes and the one this keeper never sends.
+        if (Number(n.v) >= 10_000) return {bad: `--convert-slippage ${n.v}`};
+        o.convertSlippageBps = Number(n.v);
+      } else {
+        o.convertStuckAfterSeconds = Number(n.v);
+      }
+      continue;
+    }
     if (a === "--quote-min-depth" || a === "--quote-max-spread" || a === "--quote-max-age") {
       const n = whole(a, argv[++i]);
       if (n.bad) return {bad: n.bad};
@@ -353,6 +411,10 @@ async function main() {
   for (const w of disc.walks) state.deployerHighWater[w.deployer.toLowerCase()] = w.nonce;
   state.discoveredPads = disc.discoveredPads;
   out.discoveredPads = disc.discoveredPads;
+  // Pads that do not exist yet. Printed, never verified, never a problem - see
+  // `awaitingOf` in lib/discover.mjs for why an undeployed contract must not be
+  // able to pin this tool's exit code to 1.
+  out.awaiting = disc.awaiting ?? [];
 
   out.pads = disc.pads.map((p) => ({
     address: p.address,
@@ -368,10 +430,25 @@ async function main() {
     maxIdleSeconds: opts.maxIdleSeconds,
     gasBudgetMultiple: opts.gasBudgetMultiple,
     minPayoutMultiple: opts.minPayoutMultiple,
+    // PORTAL #7: who may convert, how far under the reference price a conversion
+    // may settle, and the block timestamp every window and deadline is measured
+    // against - one number for the whole run, like every other state read.
+    keeperAddress: opts.keeperAddress,
+    convertSlippageBps: opts.convertSlippageBps,
+    now,
   };
   // Per run: one price per non-gas quote and one venue read per Portal.
   const priceCache = new Map();
   out.pricePolicy = {...PRICE_DEFAULTS, ...opts.priceOpts};
+  out.convertPolicy = {
+    slippageBps: opts.convertSlippageBps,
+    stuckAfterSeconds: opts.convertStuckAfterSeconds,
+    keeperAddress: opts.keeperAddress,
+  };
+  // Portal #7 conversions are planned per ROUTE, after every launch has been
+  // read, because the launches on one route share one window's budget. Gathered
+  // here; planned below the loop.
+  const convertCandidates = [];
 
   for (const pad of disc.padLaunches) {
     if (!pad.ok) {
@@ -533,6 +610,41 @@ async function main() {
         out.actions.push({action: "creator-claim", symbol: L.symbol, splitter: L.splitter ?? null, ok: false, why: e.message});
       }
 
+      // 🔴 PORTAL #7: WHAT THIS LAUNCH PAYS OUT, AND WHETHER ITS QUEUE IS MOVING.
+      // The conversion itself is not planned here - it is planned per route,
+      // below, out of one shared budget - but the WATCH is per launch and it is
+      // the one thing in this report that is not about latency: a queue that
+      // reaches its deadline is paid out in kind, and the holders' share of it
+      // goes into liquidity where no holder ever receives it.
+      if (L.portalRevision === 7) {
+        row.portalRevision = 7;
+        row.converts = L.converts ?? null;
+        row.payoutAsset = L.payoutAsset ?? null;
+        row.payoutSource = L.payoutSource ?? null;
+        if (L.converts === true && L.conversion) {
+          convertCandidates.push({launch: L, quotePrice: pricing.quotePrice, tokenPrice: pricing.tokenPrice});
+          const watch = watchConversion(L, {
+            now,
+            stuckAfterSeconds: opts.convertStuckAfterSeconds,
+            quotePrice: pricing.quotePrice,
+          });
+          row.conversion = {
+            forwarder: L.conversion.keeper,
+            // The route, the tier cap and the window are BUDGET-SHAPED reads:
+            // each can be missing while the queue and the clock are not, which
+            // is the split `readConversion` exists to keep. A launch that
+            // cannot be sized is still counted, still aged and still flagged.
+            pool: L.conversion.route?.pool ?? null,
+            venue: L.conversion.route?.venue ?? null,
+            queued: L.conversion.queue.total,
+            parkedUsdc6: L.conversion.parkedUsdc6 ?? null,
+            budgetUnreadable: L.conversion.budgetUnreadable ?? null,
+          };
+          row.conversionWatch = watch;
+          if (watch.stuck) problems.push(watch.why);
+        }
+      }
+
       if (opts.holders) {
        try {
         const d = await planDistribute(rpc, L, {...ctx, ...pricing}, (tracker, launch) =>
@@ -563,6 +675,33 @@ async function main() {
       }
 
       out.launches.push(row);
+    }
+  }
+
+  // ------------------------------------------------ PORTAL #7 conversions --
+  // 🔴 ONE BUDGET PER ROUTE, NOT ONE PER LAUNCH. Every converting launch paired
+  // against the same quote sells into the SAME pool through the same forwarder,
+  // and the route's ceiling exists to bound how far one hour of conversions can
+  // move that pool's price. Planned per launch, N launches would each spend the
+  // whole ceiling and move it N times as far, so the route is the unit: the
+  // budget is read once, the launches are ordered by how close each is to having
+  // its queue paid out in kind, and each is offered only what is left.
+  out.convertRoutes = [];
+  for (const g of groupConvertRoutes(convertCandidates)) {
+    out.convertRoutes.push({key: g.key, forwarder: g.forwarder, quote: g.quote, pool: g.pool, launches: g.members.length});
+    let rows;
+    try {
+      rows = await planRouteConversions(rpc, g, ctx);
+    } catch (e) {
+      problems.push(
+        `the conversion route ${g.quote} -> USDC on pool ${g.pool} (forwarder ${g.forwarder}, ${g.members.length} ` +
+          `launch(es)) COULD NOT BE PLANNED: ${e.message}`
+      );
+      continue;
+    }
+    for (const r of rows) {
+      if (!r.ok) problems.push(`${r.symbol ?? r.token} convert: ${r.why}`);
+      out.actions.push(r);
     }
   }
 
@@ -672,6 +811,10 @@ function printReport(o) {
   line(`  ${o.armed ? "ARMED - transactions WILL be broadcast" : "DRY RUN - nothing will be sent"}`);
   line();
   line(`  seed: ${o.seed.deployers.length} deployer(s), ${o.seed.pads.length} cached pad(s)`);
+  for (const w of o.awaiting ?? []) {
+    line(`  AWAITING DEPLOY - verified against nothing, cranked never: ${w.name ?? "(unnamed)"} ${w.address ?? ""}`);
+    if (w.why) line(`    ${w.why}`);
+  }
   line(`  found: ${o.pads.length} pad(s)`);
   for (const p of o.pads) {
     line(`    ${p.address}  ${p.kind}  ${p.brand} feeBps=${p.feeBps}  [${p.source}]`);
@@ -715,6 +858,30 @@ function printReport(o) {
     if (L.quoteAsset !== undefined) {
       line(`      quote   ${L.quoteSymbol ?? "?"} ${L.quoteAsset ?? "none"}  ${L.quoteDecimals ?? "UNKNOWN"} decimals`);
     }
+    // PORTAL #7. The quote above is what the POOL is paired against; this line
+    // is what the treasury, the creator and the holders are actually paid in,
+    // and on a converting launch they are not the same asset.
+    if (L.portalRevision === 7) {
+      line(
+        `      portal  #7 - ${
+          L.converts === true
+            ? `pays in USDC, converting ${L.quoteSymbol ?? "the quote"} through the keeper-only crank`
+            : "pays in kind (its quote is USDC or keep-listed)"
+        }`
+      );
+      const w = L.conversionWatch;
+      if (w && w.watched) {
+        line(`      convert ${w.why}`);
+        const parked = L.conversion?.parkedUsdc6 ?? {};
+        if ((parked.treasury ?? 0n) > 0n || (parked.tracker ?? 0n) > 0n) {
+          line(
+            `      parked  USDC that was pushed and did not land: treasury ` +
+              `${usdc(toNative18(parked.treasury ?? 0n, 6))}, tracker ${usdc(toNative18(parked.tracker ?? 0n, 6))}. ` +
+              `Anyone's claim(account) delivers it.`
+          );
+        }
+      }
+    }
     if (L.secondsSinceLastCollect !== undefined && L.secondsSinceLastCollect !== null) {
       line(`      last collect ${(L.secondsSinceLastCollect / 3600).toFixed(1)} h ago (block ${L.lastCollectBlock})`);
     } else if (L.locker) {
@@ -754,9 +921,11 @@ function printReport(o) {
     const where =
       a.action === "collect"
         ? a.locker
-        : a.action === "splitter-distribute" || a.action === "creator-claim"
-          ? a.splitter
-          : a.tracker;
+        : a.action === "convert"
+          ? a.forwarder
+          : a.action === "splitter-distribute" || a.action === "creator-claim"
+            ? a.splitter
+            : a.tracker;
     line(`    ${tag} ${a.action.padEnd(13)} ${a.symbol ?? "?"} ${where ?? ""}`);
     // 🔴 TWO ACTIONS CARRY A `quoteNative18` AND THEY DO NOT MEAN THE SAME
     // THING, so they must not print the same sentence. `collect()` returns the
@@ -831,6 +1000,49 @@ function printReport(o) {
             `skips ${a.skip?.length ?? 0} under ${usdc(a.costPerHolder ?? 0n)} USDC a payout`
         );
         if (a.firstBatchGas) line(`               gas first batch ${a.firstBatchGas}`);
+      }
+    }
+    // THE CONVERSION, SHOWN AS AN ARGUMENT RATHER THAN AS A NUMBER. Every term
+    // of `minOut` is printed - the surcharge buffer, the pool fee, the reference
+    // price and the slippage allowance - because it is the one figure here that
+    // decides what a trade settles at, and an operator has to be able to check
+    // it against the pool without re-deriving it.
+    if (a.action === "convert") {
+      if (a.queued !== undefined) {
+        line(
+          `               queue  ${usdc(toNative18(a.queued, qdp), 4)} ${qsym} queued` +
+            (a.rankWhy ? `   [${a.rankWhy}]` : "")
+        );
+      }
+      if (a.budget) {
+        line(
+          `               budget route ceiling ${usdc(toNative18(a.budget.routeCeiling, qdp), 2)} ${qsym}, spent ` +
+            `${usdc(toNative18(a.budget.routeUsed, qdp), 2)}, left for this launch ` +
+            `${usdc(toNative18(a.budget.routeRemaining ?? 0n, qdp), 2)}; its own cap ${a.budget.capPpm} ppm of ` +
+            `${a.depth !== undefined ? usdc(toNative18(a.depth, qdp), 0) : "?"} ${qsym} depth`
+        );
+        line(`               budget from ${a.budget.source}`);
+      }
+      if (a.minOutDerivation) {
+        const d = a.minOutDerivation;
+        line(
+          `               minOut ${usdc(toNative18(a.amountIn, qdp), 4)} in, less the ${d.surchargeBps} bps surcharge ` +
+            `buffer = ${usdc(toNative18(d.sale, qdp), 4)} sold at ${usdc(d.referencePriceX18, 8)} USDC, less the ` +
+            `${Number(d.feePpm) / 10_000}% pool fee = ${usdc(d.expectedUsdc18)} expected, less ${d.slippageBps} bps ` +
+            `= ${usdc(d.minOutUsdc18)} USDC`
+        );
+      }
+      if (a.simUsdcOut !== undefined) {
+        line(
+          `               simulated as the frozen keeper would call it: ${usdc(toNative18(a.simSpent, qdp), 4)} ${qsym} ` +
+            `-> ${usdc(toNative18(a.simUsdcOut, 6))} USDC`
+        );
+      }
+      if (a.forwarder) {
+        line(
+          `               through forwarder ${a.forwarder}` +
+            (a.from ? ` as ${a.from}` : " - no --keeper-address, so this row is a measurement and not a crank")
+        );
       }
     }
     if (a.gas) line(`               gas ${a.gas} = ${usdc(a.cost ?? 0n)} USDC`);

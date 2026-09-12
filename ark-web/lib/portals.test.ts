@@ -99,7 +99,13 @@ function launchReader(answers: Answer[]): LaunchReader & {asked: () => number} {
       // `lib/portal6.test.ts` owns the Portals that do answer it, with records
       // encoded and decoded by viem rather than handed back as arrays.
       return contracts.map((c, i) =>
-        c.functionName === "LAUNCH_STRUCT_WORDS"
+        // 🔴 THE TWO PROBES BOTH FAIL HERE, AND FOR THE SAME REASON THE
+        // DISCRIMINATOR DOES: these fixture Portals are the OLDER lines, which
+        // have neither `LAUNCH_STRUCT_WORDS()` nor Portal #7's `registry()`.
+        // A double that answered `registry()` would hand a launch RECORD back
+        // as the answer to it and mark every one of these Portals as #7 - which
+        // is exactly the misreading `lib/portal7.test.ts` exists to rule out.
+        c.functionName === "LAUNCH_STRUCT_WORDS" || c.functionName === "registry"
           ? {status: "failure" as const, error: new Error("function does not exist")}
           : answers[Math.floor(i / LAUNCH_READS_PER_PORTAL)]
       );

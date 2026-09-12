@@ -37,6 +37,15 @@ import {
 
 const USDC = "0x3600000000000000000000000000000000000000";
 const LOCK = "0x7c21679715476d5e6d64be0cf868e21787f35e29";
+const ARGUS = "0xeCe5cA8bf9220718E5727754026757512212cb3c";
+/// A stand-in for a launch quoted in ARGUS, like BABYARGUS.
+const BABY = "0xbab1000000000000000000000000000000000001";
+
+/// $LOCK's splitter: quoted in USDC, paying USDC and LOCK.
+const ON_USDC = {quote: USDC, token: LOCK};
+/// A Portal #6 launch quoted in ARGUS.
+const ON_ARGUS = {quote: ARGUS, token: BABY};
+const NOTHING = {usdc6: 0n, quoteRaw: 0n, token18: 0n, unrecognized: 0, payments: 0};
 
 const topicFor = (a: string) => "0x" + a.slice(2).toLowerCase().padStart(64, "0");
 const word = (n: bigint) => n.toString(16).padStart(64, "0");
@@ -136,9 +145,9 @@ describe("sumByCurrency", () => {
   it("sums the real payment history of a live launch", () => {
     const sums = sumByCurrency(
       LOCK_CREATOR_PAYMENTS.map((a) => paidRow(USDC, a)),
-      USDC
+      ON_USDC
     );
-    assert.equal(sums.quote6, 197_803_814n);
+    assert.equal(sums.usdc6, 197_803_814n);
     assert.equal(sums.token18, 0n);
     // Twelve distinct transactions, one per crank, all paying in USDC only.
     assert.equal(sums.payments, 12);
@@ -153,41 +162,46 @@ describe("sumByCurrency", () => {
   it("shows what a short walk costs: the last two rows are 7% of the total", () => {
     const short = sumByCurrency(
       LOCK_CREATOR_PAYMENTS.slice(-2).map((a) => paidRow(USDC, a)),
-      USDC
+      ON_USDC
     );
-    assert.equal(short.quote6, 14_807_108n);
-    assert.ok(short.quote6 * 10n < 197_803_814n);
+    assert.equal(short.usdc6, 14_807_108n);
+    assert.ok(short.usdc6 * 10n < 197_803_814n);
   });
 
   it("keeps the 6dp quote leg and the 18dp token leg in separate buckets", () => {
     // Adding these would be the 1e12 error: one whole token counted as a
     // million dollars.
-    const sums = sumByCurrency([paidRow(USDC, 5_000_000n), paidRow(LOCK, 10n ** 18n)], USDC);
-    assert.equal(sums.quote6, 5_000_000n);
+    const sums = sumByCurrency([paidRow(USDC, 5_000_000n), paidRow(LOCK, 10n ** 18n)], ON_USDC);
+    assert.equal(sums.usdc6, 5_000_000n);
     assert.equal(sums.token18, 10n ** 18n);
   });
 
   it("matches the currency case-insensitively", () => {
-    // `eth_getLogs` returns lowercase topics and ARC.USDC is checksum-cased.
-    const sums = sumByCurrency([paidRow(USDC.toLowerCase(), 7n)], USDC.toUpperCase());
-    assert.equal(sums.quote6, 7n);
+    // `eth_getLogs` returns lowercase topics, while ARC.USDC and a launch
+    // record's quote and token come back checksum-cased.
+    const sums = sumByCurrency([paidRow(USDC.toLowerCase(), 7n), paidRow(ARGUS.toLowerCase(), 8n)], {
+      quote: ARGUS.toUpperCase().replace("0X", "0x"),
+      token: LOCK.toUpperCase().replace("0X", "0x"),
+    });
+    assert.equal(sums.usdc6, 7n);
+    assert.equal(sums.quoteRaw, 8n);
   });
 
   it("skips a row with no currency or no data rather than counting it as zero", () => {
     const sums = sumByCurrency(
       [{topics: [PAID_TOPIC], data: "0x" + word(9n)}, {topics: [PAID_TOPIC, "0x0", topicFor(USDC)], data: "0x"}],
-      USDC
+      ON_USDC
     );
-    assert.equal(sums.quote6, 0n);
+    assert.equal(sums.usdc6, 0n);
     assert.equal(sums.token18, 0n);
   });
 
   it("reads only the first data word, so an event with extra words cannot inflate a total", () => {
     const sums = sumByCurrency(
       [{topics: [PAID_TOPIC, topicFor(USDC), topicFor(USDC)], data: "0x" + word(3n) + word(999n)}],
-      USDC
+      ON_USDC
     );
-    assert.equal(sums.quote6, 3n);
+    assert.equal(sums.usdc6, 3n);
   });
 
   it("counts a crank that paid BOTH currencies as one payment, not two", () => {
@@ -198,30 +212,81 @@ describe("sumByCurrency", () => {
     // were.
     const sums = sumByCurrency(
       [paidRow(USDC, 5n, "0xaa"), paidRow(LOCK, 7n, "0xaa"), paidRow(USDC, 9n, "0xbb")],
-      USDC
+      ON_USDC
     );
     assert.equal(sums.payments, 2);
-    assert.equal(sums.quote6, 14n);
+    assert.equal(sums.usdc6, 14n);
     assert.equal(sums.token18, 7n);
   });
 
   it("matches transaction hashes case-insensitively", () => {
-    const sums = sumByCurrency([paidRow(USDC, 1n, "0xAB"), paidRow(USDC, 1n, "0xab")], USDC);
+    const sums = sumByCurrency([paidRow(USDC, 1n, "0xAB"), paidRow(USDC, 1n, "0xab")], ON_USDC);
     assert.equal(sums.payments, 1);
   });
 
   it("counts an untagged row as its own payment rather than dropping it", () => {
     // Over-counting how OFTEN somebody was paid is a smaller lie than losing
     // the money, so a row with no hash still contributes its amount.
-    const sums = sumByCurrency([{topics: [PAID_TOPIC, topicFor(USDC), topicFor(USDC)], data: "0x" + word(4n)}], USDC);
+    const sums = sumByCurrency([{topics: [PAID_TOPIC, topicFor(USDC), topicFor(USDC)], data: "0x" + word(4n)}], ON_USDC);
     assert.equal(sums.payments, 1);
-    assert.equal(sums.quote6, 4n);
+    assert.equal(sums.usdc6, 4n);
   });
 
   it("is zero on an empty page, and zero is a real answer", () => {
     // The distinction the caller draws: this is "read it, found nothing", which
     // is different from the null a partial walk returns.
-    assert.deepEqual(sumByCurrency([], USDC), {quote6: 0n, token18: 0n, payments: 0});
+    assert.deepEqual(sumByCurrency([], ON_USDC), NOTHING);
+  });
+});
+
+describe("sumByCurrency, three currencies", () => {
+  /// 5,723.58 ARGUS: the creator share the BABYARGUS fee-path simulation
+  /// accrued and `claim` paid (SPEC_QUOTE_AUTO_ADMISSION.md 8.1).
+  const ARGUS_PAID = 5_723_580_000_000_000_000_000n;
+
+  it("puts a Portal #6 ARGUS launch's quote leg in ARGUS, never in the token or in dollars", () => {
+    const sums = sumByCurrency([paidRow(ARGUS, ARGUS_PAID), paidRow(BABY, 10n ** 18n)], ON_ARGUS);
+    assert.equal(sums.quoteRaw, ARGUS_PAID);
+    assert.equal(sums.token18, 10n ** 18n);
+    assert.equal(sums.usdc6, 0n);
+  });
+
+  it("is the bug it replaces: the old rule summed ARGUS into the token's bucket", () => {
+    // "Anything that is not the quote is the token", with USDC as the quote,
+    // which is what readPaidTo passed for every launch.
+    const oldRule = (rows: LogRow[]) =>
+      rows.reduce((n, r) => ("0x" + r.topics![2].slice(26) === USDC ? n : n + BigInt(r.data!.slice(0, 66))), 0n);
+    assert.equal(oldRule([paidRow(ARGUS, ARGUS_PAID)]), ARGUS_PAID, "ARGUS counted as the launched token");
+    assert.equal(sumByCurrency([paidRow(ARGUS, ARGUS_PAID)], ON_ARGUS).token18, 0n);
+  });
+
+  it("keeps Portal #7's USDC, the ARGUS quote and the token apart on one launch", () => {
+    // A launch quoted in ARGUS whose splitter converts to USDC, plus a stale
+    // route's in-kind ARGUS payout and a token leg, in one crank and another.
+    const sums = sumByCurrency(
+      [
+        paidRow(USDC, 12_500_000n, "0x01"),
+        paidRow(ARGUS, ARGUS_PAID, "0x02"),
+        paidRow(BABY, 3n * 10n ** 18n, "0x02"),
+      ],
+      ON_ARGUS
+    );
+    assert.deepEqual(sums, {usdc6: 12_500_000n, quoteRaw: ARGUS_PAID, token18: 3n * 10n ** 18n, unrecognized: 0, payments: 2});
+  });
+
+  it("counts a currency it cannot name and sums it nowhere", () => {
+    const stranger = "0x4444444444444444444444444444444444444444";
+    const sums = sumByCurrency([paidRow(stranger, 99n), paidRow(USDC, 1n)], ON_USDC);
+    assert.equal(sums.unrecognized, 1);
+    assert.equal(sums.usdc6, 1n);
+    assert.equal(sums.token18, 0n, "not folded into the token, the way the old rule did");
+    assert.equal(sums.quoteRaw, 0n);
+  });
+
+  it("puts USDC in dollars even when a launch names USDC as its quote", () => {
+    const sums = sumByCurrency([paidRow(USDC, 5n)], ON_USDC);
+    assert.equal(sums.usdc6, 5n);
+    assert.equal(sums.quoteRaw, 0n, "a USDC launch has no second quote bucket");
   });
 });
 
@@ -235,7 +300,7 @@ describe("sumPrincipal", () => {
 
   it("counts the amounts of a mint that actually grew the position", () => {
     const sums = sumPrincipal([row(100n, 150n, 4_000_000n, 2n * 10n ** 18n)]);
-    assert.equal(sums.quote6, 4_000_000n);
+    assert.equal(sums.usdc6, 4_000_000n);
     assert.equal(sums.token18, 2n * 10n ** 18n);
   });
 
@@ -244,22 +309,23 @@ describe("sumPrincipal", () => {
   /// have delivered money into a position whose liquidity did not move is a row
   /// whose amounts describe nothing.
   it("ignores a row whose liquidity did not move, however it accounts for itself", () => {
-    const nil = {quote6: 0n, token18: 0n, payments: 0};
-    assert.deepEqual(sumPrincipal([row(100n, 100n, 4_000_000n, 5n)]), nil);
-    assert.deepEqual(sumPrincipal([row(100n, 99n, 4_000_000n, 5n)]), nil);
+    assert.deepEqual(sumPrincipal([row(100n, 100n, 4_000_000n, 5n)]), NOTHING);
+    assert.deepEqual(sumPrincipal([row(100n, 99n, 4_000_000n, 5n)]), NOTHING);
   });
 
   it("adds several mints", () => {
     const sums = sumPrincipal([row(0n, 10n, 1n, 2n), row(10n, 20n, 3n, 4n)]);
-    assert.deepEqual(sums, {quote6: 4n, token18: 6n, payments: 2});
+    assert.deepEqual(sums, {...NOTHING, usdc6: 4n, token18: 6n, payments: 2});
   });
 
   it("skips a truncated event rather than decoding garbage out of it", () => {
-    assert.deepEqual(sumPrincipal([{topics: [PRINCIPAL_ADDED_TOPIC], data: "0x" + word(1n)}]), {
-      quote6: 0n,
-      token18: 0n,
-      payments: 0,
-    });
+    assert.deepEqual(sumPrincipal([{topics: [PRINCIPAL_ADDED_TOPIC], data: "0x" + word(1n)}]), NOTHING);
+  });
+
+  it("keeps the quote leg in the quote's own units when the quote is not USDC", () => {
+    const sums = sumPrincipal([row(0n, 10n, 410_670_000_000_000_000_000n, 2n)], ARGUS);
+    assert.equal(sums.quoteRaw, 410_670_000_000_000_000_000n, "410.67 ARGUS, the simulated principal add");
+    assert.equal(sums.usdc6, 0n);
   });
 });
 

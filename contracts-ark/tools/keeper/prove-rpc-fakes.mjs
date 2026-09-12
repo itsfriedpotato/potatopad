@@ -113,11 +113,16 @@ function runSuite() {
   }
   const passed = new Set();
   const broke = new Set();
+  // 🔴 TAP ESCAPES `#`. See the same fix in `prove-guards.mjs`: node's TAP
+  // reporter writes `Portal \#7: ...`, so the four Portal #7 doubles whose
+  // `kills` names a test with a `#` in it reported DID NOT KILL while the suite
+  // had gone red exactly as intended. Unescape before comparing.
+  const untap = (s) => s.replace(/\\(.)/g, "$1").trim();
   for (const line of out.split("\n")) {
     let m = line.match(/^\s*ok \d+ - (.+?)\s*$/);
-    if (m) passed.add(m[1].trim());
+    if (m) passed.add(untap(m[1]));
     m = line.match(/^\s*not ok \d+ - (.+?)\s*$/);
-    if (m) broke.add(m[1].trim());
+    if (m) broke.add(untap(m[1]));
   }
   return {failed, passed, broke, out};
 }
@@ -248,6 +253,21 @@ const REBIND = [
   ["price-baby-tracker", '"price-baby-tracker", "ArgusV4RewardTracker6"', '"price-baby-tracker", "ArgusV4LaunchToken"',
    "pays BABYARGUS's holders at the pool price, and refuses without one",
    "derives BABYARGUS's pool id from its key, and prices ARGUS off the tick as well as off sqrtP"],
+  // Portal #7's parts that ARE in this tree. The #6 pad and splitter are the
+  // control that a #6 launch is never read as a #7 one, so a double of either
+  // bound to the wrong contract has to fail loudly.
+  ["portal7-token", '"portal7-token", "ArgusV4LaunchToken6"', '"portal7-token", "ArgusV4RewardTracker6"',
+   "reads a #7 launch's payout asset off the splitter, and never off word 10",
+   "derives minOut from the reference price, less the surcharge, the pool fee and the slippage"],
+  ["portal7-tracker", '"portal7-tracker", "ArgusV4RewardTracker6"', '"portal7-tracker", "ArgusV4LaunchToken6"',
+   "pays a converting launch's holders in USDC, without an ARGUS price",
+   "derives minOut from the reference price, less the surcharge, the pool fee and the slippage"],
+  ["portal7-six-splitter", '"portal7-six-splitter", "ArgusV4HookedSplitter6"', '"portal7-six-splitter", "ArgusV4FeeLocker"',
+   "never sends a #7-only selector to a Portal #6 splitter",
+   "derives minOut from the reference price, less the surcharge, the pool fee and the slippage"],
+  ["portal7-six-pad", '"portal7-six-pad", "ArgusV4Portal6"', '"portal7-six-pad", "ArgusFeeLocker"',
+   "never sends a #7-only selector to a Portal #6 splitter",
+   "derives minOut from the reference price, less the surcharge, the pool fee and the slippage"],
 ];
 
 const DECLARATION = REBIND.map(([router, from, to, kills, control]) => ({
@@ -382,6 +402,38 @@ const TRANSMISSION = [
     kills: "tells an unbound splitter, an idle one and a parked principal apart",
     control: "is inert on the two lines that split inside collect()",
     note: "the one read that separates an unbound splitter from an idle one, pointed at a getter the splitter lacks",
+  },
+  // 🔴 THE RECORDED DOUBLES, PROVED THE SAME WAY. Portal #7's contracts have no
+  // artifact in this tree, so their doubles are checked against a surface
+  // recorded from `feat/portal7`'s compiled ABI. That record is only an
+  // instrument if it can FAIL, so the keeper is made to send a selector #7 does
+  // not declare and the double must name the contract and the selector.
+  {
+    router: "portal7-forwarder (recorded surface)",
+    file: F.plan,
+    from: "  const ik = await rpc.call(c.keeper, SEL.isKeeper + encAddr(ctx.keeperAddress));",
+    to: "  const ik = await rpc.call(c.keeper, SEL.payoutAsset + encAddr(ctx.keeperAddress));",
+    kills: "plans the conversion through the forwarder, never the splitter, and only from an accepted key",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "the accepted-key probe pointed at a tracker getter the forwarder does not have",
+  },
+  {
+    router: "portal7-splitter (recorded surface)",
+    file: F.plan,
+    from: "  const sim = await rpc.call(launch.splitter, splitData, c.keeper);",
+    to: "  const sim = await rpc.call(launch.splitter, SEL.payoutAsset, c.keeper);",
+    kills: "offers no more than the window's budget, and shares one budget across a route",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "the conversion measurement pointed at a selector Splitter7 does not declare",
+  },
+  {
+    router: "portal7-splitter (recorded surface), on the conversion read",
+    file: F.discover,
+    from: "    rpc.call(s, SEL.converts),",
+    to: "    rpc.call(s, SEL.payoutAsset),",
+    kills: "reads a #7 launch's payout asset off the splitter, and never off word 10",
+    control: "derives minOut from the reference price, less the surcharge, the pool fee and the slippage",
+    note: "the flag that decides whether a launch converts was read with a tracker's getter",
   },
 ].map((c) => ({...c, direction: "transmission", expect: /RPC FAKE FIDELITY/}));
 
