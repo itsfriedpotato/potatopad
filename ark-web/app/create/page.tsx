@@ -11,6 +11,7 @@ import {
   UserRejectedRequestError,
   decodeEventLog,
   getAddress,
+  formatUnits,
   isAddress,
   parseAbi,
   parseUnits,
@@ -19,7 +20,7 @@ import {
   type Hex,
 } from "viem";
 
-import {ARGUS_LAUNCH_PORTAL, USDC_SCALE, arc, formatUsd, toNative18, toUsdc6} from "@/lib/arc";
+import {ARGUS_LAUNCH_PORTAL, arc, formatUsd, toNative18, toUsdc6} from "@/lib/arc";
 import {
   curveReserves,
   formatSupplyShare,
@@ -39,7 +40,6 @@ import {
   type ExpectConvert,
 } from "@/lib/portal7";
 import {
-  LAUNCH_QUOTE,
   QUOTED_LAUNCH_ERRORS,
   QUOTED_LAUNCH_SIGNATURES,
   approvalShortfall,
@@ -56,6 +56,10 @@ import {
 } from "@/lib/quotedLaunch";
 
 import {ensureArc, publicClient, walletClient, walletPublicClient} from "@/lib/swap";
+import {FUNDING_ROUTES, fundingQuote, quoteUnitsForUsdc} from "@/lib/quoteFunding";
+import {LaunchAssetPicker} from "@/components/LaunchAssetPicker";
+import {QuoteFunding} from "@/components/QuoteFunding";
+import {INITIAL_LAUNCH_ASSETS, assetAmount, isUsdcAsset, launchAssetAbi, launchValuations, sameAsset, type LaunchAsset} from "@/lib/launchAssets";
 import {useWallet} from "@/lib/wallet";
 
 /* ------------------------------------------------------------------ *
@@ -243,12 +247,12 @@ const REVERT_COPY: Record<string, string> = {
   RefundFailed:
     "The opening buy could not return the part it did not spend, so the whole launch was rolled back. That happens when the launching wallet is a contract that refuses USDC. Launch from an ordinary wallet, or send a smaller opening buy.",
   // Portal #6 only: its quote checks, and the dev buy's ERC-20 pull.
-  QuoteNotApproved: "This Portal does not accept USDC as a quote right now. Nothing was launched.",
+  QuoteNotApproved: "This Portal does not accept the selected pairing asset right now. Nothing was launched.",
   QuoteShape: "The quote token failed the Portal's checks. Nothing was launched.",
   FeeOnTransferQuote:
     "The quote token delivered less than was sent, so the launch was refused. Nothing was launched.",
   SafeERC20FailedOperation:
-    "The USDC for the dev buy could not be moved. Check your balance and the approval, then try again.",
+    "The paired asset for the dev buy could not be moved. Check your balance and the approval, then try again.",
 };
 
 const ZERO_ADDRESS: Address = "0x0000000000000000000000000000000000000000";
@@ -396,26 +400,6 @@ const DEV_BUY_MAX_MULTIPLE = 4;
 /// a tick, and going through "4x" and back loses the agreement with the chain
 /// that lib/devBuy.ts is measured against.
 const DEV_BUY_MAX_TICK_MOVE = 13_863;
-
-/// The pool every launch on this screen opens, reduced to what an opening buy
-/// walks along: two virtual reserves and the price ceiling.
-///
-/// 🔴 IT IS A MODULE CONSTANT BECAUSE ITS INPUTS ARE. Supply, the opening
-/// valuation, the spacing and the ceiling are all fixed above, so the curve is
-/// the same for every launch this screen sends and there is nothing to
-/// recompute when the creator types. The derivation is exact and its agreement
-/// with Arc's own PoolManager is measured in lib/devBuy.ts.
-///
-/// Null is possible and is handled everywhere it is read: `curveReserves`
-/// refuses rather than guesses when the two currency orderings would disagree
-/// about the answer, and the screen then simply shows no preview.
-const LAUNCH_CURVE = curveReserves({
-  supply18: SUPPLY,
-  startFdvUsdc6: START_FDV_USDC6,
-  tickSpacing: TICK_SPACING,
-  maxUsableTick: MAX_USABLE_TICK,
-  maxTickMove: DEV_BUY_MAX_TICK_MOVE,
-});
 
 /// USDC held back from an opening buy so the launch can still pay for itself.
 ///
@@ -577,7 +561,7 @@ type FormState = {
   alloc: Alloc;
   creatorWallet: string;
   minShareBalance: string;
-  /// The opening buy, in whole USDC as typed. Kept as TEXT and parsed at the
+  /// The opening buy, in whole units of the selected quote as typed. Kept as TEXT and parsed at the
   /// point of use, like `minShareBalance`, because a number here cannot hold
   /// "0." mid-keystroke and a bigint cannot hold an empty field - and empty is
   /// the default and the most common answer.
@@ -830,6 +814,18 @@ export default function CreatePage() {
   const router = useRouter();
 
   const [form, setForm] = useState<FormState>(() => initialState());
+  const [selectedAsset, setSelectedAsset] = useState<LaunchAsset>(INITIAL_LAUNCH_ASSETS[0]);
+  const [assetStatus, setAssetStatus] = useState<{address: Address; account: Address | null; approved: boolean; balance: bigint | null} | null>(null);
+  const [fundingLocked, setFundingLocked] = useState(false);
+  const [quoteTerms, setQuoteTerms] = useState<{address: Address; start: string; bond: string} | null>(null);
+  const [termsRefresh, setTermsRefresh] = useState(0);
+  const [termsNote, setTermsNote] = useState("");
+  const termsEdited = useRef(false);
+  const quoteApproved = !!assetStatus && sameAsset(assetStatus.address, selectedAsset.address) && assetStatus.approved;
+  const quoteBalance = assetStatus && sameAsset(assetStatus.address, selectedAsset.address) && assetStatus.account === (account ?? null) ? assetStatus.balance : null;
+  const quoteIsUsdc = isUsdcAsset(selectedAsset);
+  const quoteValue = (amount: bigint) => `${formatUnits(amount, selectedAsset.decimals)} ${selectedAsset.symbol}`;
+  const activeContext = useRef({account, asset: selectedAsset}); activeContext.current = {account, asset: selectedAsset};
   const [image, setImage] = useState<{file: File; name: string; url: string} | null>(null);
   /// The pin is cached against the exact File it came from, so a launch that
   /// fails at the signature step and is retried does not pin the same bytes to
@@ -928,41 +924,38 @@ export default function CreatePage() {
       // handler instead, the two would agree by construction and the Portal
       // could never refuse - see lib/portal7.ts.
       let line: "six" | "seven" | "unreadable" = "unreadable";
+      let registryRead = false;
+      if (alive) {setPortalLine("checking"); setPayout(null);}
       try {
-        const [registry, defaultQuote] = await Promise.all([
-          pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: portal7ProbeAbi, functionName: "registry"}),
-          pc.readContract({
-            address: ARGUS_LAUNCH_PORTAL,
-            abi: portal7ProbeAbi,
-            functionName: "defaultQuoteAsset",
-          }),
-        ]);
+        const registry = await pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: portal7ProbeAbi, functionName: "registry"});
+        registryRead = true;
+        const defaultQuote = await pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: portal7ProbeAbi, functionName: "defaultQuoteAsset"});
         // THE PORTAL'S OWN RULE, ASKED THE WAY THE PORTAL ASKS IT. The default
         // quote answers itself with no registry call, exactly as
         // `_payoutAssetFor` does; any other quote is asked of the registry.
         const asset =
-          LAUNCH_QUOTE.toLowerCase() === defaultQuote.toLowerCase()
-            ? LAUNCH_QUOTE
+          selectedAsset.address.toLowerCase() === defaultQuote.toLowerCase()
+            ? selectedAsset.address
             : await pc.readContract({
                 address: registry,
                 abi: quoteRouteRegistryAbi,
                 functionName: "payoutAssetFor",
-                args: [LAUNCH_QUOTE],
+                args: [selectedAsset.address],
               });
         line = "seven";
+        const symbol = await pc.readContract({address: asset, abi: launchAssetAbi, functionName: "symbol"});
         if (alive) {
           setPayout({
             asset,
-            // Arc USDC's 6dp view is the only quote this screen launches
-            // against today, so the payout is USDC whichever way the Portal
-            // answered: it is either the quote itself or the default, and both
-            // are USDC. The day a quote picker ships, the keep-listed case
-            // reads that quote's own symbol here.
-            symbol: "USDC",
-            expectConvert: expectConvertFor({quote: LAUNCH_QUOTE, payoutAsset: asset}),
+            symbol: symbol.slice(0, 24),
+            expectConvert: expectConvertFor({quote: selectedAsset.address, payoutAsset: asset}),
           });
         }
       } catch {
+        if (registryRead) {
+          if (alive) {setPayout(null); setPortalLine("unreadable");}
+          return;
+        }
         // `registry()` did not answer, and that is TWO different facts: Portal
         // #6 has no such function, and an RPC that is rate limiting has no
         // opinion about the Portal at all. A read every hooked Portal answers
@@ -985,7 +978,7 @@ export default function CreatePage() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [selectedAsset.address]);
 
   /* -- can the creator funds wallet actually be paid? -------------- */
 
@@ -1204,7 +1197,7 @@ export default function CreatePage() {
   // this field is: at a zero creator share the launch sends the ZERO ADDRESS
   // and this value is discarded, so blocking on an address that never reaches
   // the chain would refuse a launch over a field nobody used.
-  const walletCannotBePaid = walletRequired && creatorProbe === "refuses";
+  const walletCannotBePaid = quoteIsUsdc && walletRequired && creatorProbe === "refuses";
   // AND ONLY THE ANSWER BLOCKS, never the read that is fetching it. `blocked`
   // deliberately does not include "checking", which is the same rule
   // `portalMissing` follows one field up: an in-flight read is not a fault, and
@@ -1226,49 +1219,40 @@ export default function CreatePage() {
 
   /* -- the opening buy --------------------------------------------- */
 
-  /// 🔴 EIGHTEEN DECIMALS, NOT SIX, AND THE FIELD IS STILL LABELLED USDC.
-  /// Arc's gas token IS USDC: the native balance is 18dp and the ERC-20 view at
-  /// 0x3600... is the same money at 6dp, exactly 1e12 apart. `msg.value` is
-  /// native, so what the creator types in dollars is parsed at 18. Parsing it
-  /// at 6 does not fail anywhere - it sends a trillionth of the intended
-  /// amount, buys dust, and refunds nothing worth having.
   const devBuyRaw = form.devBuy.trim();
-  let devBuyNative18: bigint | null;
-  try {
-    devBuyNative18 = devBuyRaw === "" ? 0n : parseUnits(devBuyRaw, 18);
-  } catch {
-    devBuyNative18 = null;
+  let devBuyAmount: bigint | null;
+  try {devBuyAmount = assetAmount(devBuyRaw, selectedAsset.decimals);} catch {devBuyAmount = null;}
+  // Legacy payable Portals only accept native USDC; quoted Portals use the asset's raw units.
+  const devBuyNative18 = quoteIsUsdc && devBuyAmount !== null ? toNative18(devBuyAmount) : devBuyAmount;
+  const devBuyMalformed = devBuyAmount === null;
+  const devBuyOverBalance = quoteBalance !== null && devBuyAmount !== null && devBuyAmount > quoteBalance;
+  const devBuyLeavesNoGas = typeof balanceUsdc6 === "bigint" &&
+    balanceUsdc6 - (quoteIsUsdc ? (devBuyAmount ?? 0n) : 0n) < toUsdc6(LAUNCH_GAS_RESERVE_NATIVE18);
+  let valuations = launchValuations(INITIAL_LAUNCH_ASSETS[0]);
+  let valuationError = false;
+  if (!quoteIsUsdc) {
+    try {
+      if (!quoteTerms || !sameAsset(quoteTerms.address, selectedAsset.address)) throw new Error("Missing terms");
+      valuations = {startFdvUsdc6: assetAmount(quoteTerms.start, selectedAsset.decimals), bondFdvUsdc6: assetAmount(quoteTerms.bond, selectedAsset.decimals)};
+      if (valuations.startFdvUsdc6 <= 0n || valuations.bondFdvUsdc6 <= valuations.startFdvUsdc6) throw new Error("Invalid terms");
+    } catch {valuationError = true;}
   }
-  /// `parseUnits` throws on very little once `sanitiseAmount` has run, so this
-  /// is a backstop rather than the working case. It blocks because an amount
-  /// nobody can parse must not be silently launched as zero.
-  const devBuyMalformed = devBuyNative18 === null;
-  /// BELOW THE 6dp GRID THE PORTAL REVERTS, IT DOES NOT ROUND. `ArgusV4DevBuy`
-  /// opens with `offered6 = toUsdc6(msg.value)` and `if (offered6 == 0) revert
-  /// QuoteConsumed()`, so anything under 0.000001 USDC is a launch that fails
-  /// at the last step, after the image has been pinned, under an error name
-  /// that explains none of it. Refused here instead. Zero stays legal: zero is
-  /// "no opening buy".
-  const devBuyDust =
-    devBuyNative18 !== null && devBuyNative18 > 0n && devBuyNative18 < USDC_SCALE;
-  /// The wallet's balance in the unit the buy is spent in. `toNative18` of a
-  /// 6dp figure is at or just below the true native balance, because the
-  /// context's own `toUsdc6` already dropped any sub-1e12 residue, and that
-  /// direction is the safe one for a "can you afford this" check.
-  const balanceNative18 =
-    typeof balanceUsdc6 === "bigint" ? toNative18(balanceUsdc6) : null;
-  const devBuyOverBalance =
-    balanceNative18 !== null && devBuyNative18 !== null && devBuyNative18 > balanceNative18;
-  /// The launch still has to be paid for out of what is left. Both of these
-  /// WARN rather than block - see `LAUNCH_GAS_RESERVE_NATIVE18` - and they are
-  /// mutually exclusive so a wallet that cannot cover the amount at all is told
-  /// that, once, rather than told it twice in two registers.
-  const devBuyLeavesNoGas =
-    !devBuyOverBalance &&
-    balanceNative18 !== null &&
-    devBuyNative18 !== null &&
-    devBuyNative18 > 0n &&
-    balanceNative18 - devBuyNative18 < LAUNCH_GAS_RESERVE_NATIVE18;
+  useEffect(() => {
+    let alive = true;
+    setQuoteTerms(null); setTermsNote(""); termsEdited.current = false;
+    if (!quoteIsUsdc && FUNDING_ROUTES[selectedAsset.address.toLowerCase()]) {
+      setTermsNote("Reading the USDC conversion for launch valuations…");
+      void fundingQuote(publicClient(), selectedAsset, "0x0000000000000000000000000000000000000000", 1_000_000n).then(q => {
+        if (!alive || termsEdited.current) return;
+        setQuoteTerms({address: selectedAsset.address, start: formatUnits(quoteUnitsForUsdc(START_FDV_USDC6, q.sqrtPriceX96, q.usdcFirst), selectedAsset.decimals),
+          bond: formatUnits(quoteUnitsForUsdc(BOND_FDV_USDC6, q.sqrtPriceX96, q.usdcFirst), selectedAsset.decimals)});
+        setTermsNote("Prefilled from the pool price for approximately $2,500 opening valuation and $45,000 milestone. Review these quote amounts; their dollar value can change before launch.");
+      }).catch(() => {if (alive) setTermsNote("Could not convert dollar targets. Retry or enter valuations in the paired asset's units.");});
+    }
+    return () => {alive = false;};
+  }, [selectedAsset.address, termsRefresh]);
+  const quoteCurve = useMemo(() => valuationError ? null : curveReserves({supply18: SUPPLY, startFdvUsdc6: valuations.startFdvUsdc6,
+    tickSpacing: TICK_SPACING, maxUsableTick: MAX_USABLE_TICK, maxTickMove: DEV_BUY_MAX_TICK_MOVE}), [valuations.startFdvUsdc6, valuationError]);
 
   /// WHAT THE AMOUNT ACTUALLY BUYS, IN SUPPLY.
   ///
@@ -1284,20 +1268,16 @@ export default function CreatePage() {
   /// grows. lib/devBuy.ts carries the derivation and the measurements it agrees
   /// with; everything below just renders its answer.
   ///
-  /// SIX DECIMAL PLACES, NOT EIGHTEEN, because that is the unit the Portal
-  /// spends in: `ArgusV4Portal7` pulls the opening buy as USDC at 6dp, and the
-  /// submit path already converts with this same `toUsdc6` before it approves
-  /// anything. Previewing at 18dp and spending at 6dp would put the figure on
-  /// screen a hair above what is bought.
+  /// Preview and calldata use the same raw quote units, including 18dp assets.
   const devBuyPreview = useMemo(() => {
-    if (LAUNCH_CURVE === null || devBuyNative18 === null || devBuyNative18 <= 0n) return null;
-    return previewDevBuy(LAUNCH_CURVE, {
-      offered6: toUsdc6(devBuyNative18),
+    if (quoteCurve === null || devBuyAmount === null || devBuyAmount <= 0n) return null;
+    return previewDevBuy(quoteCurve, {
+      offered6: devBuyAmount,
       supply18: SUPPLY,
       buyTaxBps,
       poolFeePips: POOL_FEE_PIPS,
     });
-  }, [devBuyNative18, buyTaxBps]);
+  }, [devBuyAmount, buyTaxBps, quoteCurve]);
 
   /// The ticker the figure is denominated in, only once it is one. An empty
   /// ticker would render "38.38M " with a hole in it, and this field is
@@ -1312,6 +1292,7 @@ export default function CreatePage() {
   const portalMissing = portalState === "missing";
 
   const blocked =
+    !quoteApproved || fundingLocked || valuationError ||
     allocError ||
     taxTooHigh ||
     taxTooZero ||
@@ -1322,17 +1303,16 @@ export default function CreatePage() {
     // The two INPUT faults, and neither is a fact about the chain. A balance is
     // deliberately not in this list.
     devBuyMalformed ||
-    devBuyDust ||
     basicsMissing ||
     imageMissing ||
     portalMissing;
 
-  const busy = phase.kind === "busy";
+  const busy = phase.kind === "busy" || fundingLocked;
 
   /// Name, ticker and image have no inline error of their own, so on a fresh
   /// page the generic line would point at errors that are not on screen yet.
   /// Naming the blocker keeps the disabled button from being a dead end.
-  const blockReason = portalMissing
+  const blockReason = valuationError ? "Enter an opening valuation and a larger milestone in the paired asset." : fundingLocked ? "Finish or check your funding transaction first." : !quoteApproved ? "The paired asset must be approved on this Portal before launch." : portalMissing
     ? "The Portal address has no code on Arc."
     : basicsMissing
       ? "Name and ticker are required."
@@ -1371,6 +1351,18 @@ export default function CreatePage() {
       const pc = publicClient();
       const [addr] = await wc.requestAddresses();
       await ensureArc(wc);
+      const assertLaunchContext = async () => {
+        const [current] = await wc.getAddresses();
+        if (!current || !sameAsset(current, addr) || !activeContext.current.account || !sameAsset(activeContext.current.account, addr)
+          || !sameAsset(activeContext.current.asset.address, selectedAsset.address) || await wc.getChainId() !== arc.id) throw new Error("Wallet or paired asset changed. Review the form and try again.");
+        const [approved, decimals] = await Promise.all([
+          pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: launchAssetAbi, functionName: "quoteApproved", args: [selectedAsset.address]}),
+          pc.readContract({address: selectedAsset.address, abi: launchAssetAbi, functionName: "decimals"}),
+        ]);
+        if (decimals !== selectedAsset.decimals) throw new Error("Asset decimals changed. Reload and review the amounts.");
+        if (!approved) throw new Error("This paired asset is no longer approved. No launch was sent.");
+      };
+      await assertLaunchContext();
       // `addr` is re-read here rather than taken from the shared context on
       // purpose, and that has not changed: this is the address the launch is
       // signed with, and it must come from the wallet at the moment of signing.
@@ -1402,6 +1394,7 @@ export default function CreatePage() {
         );
       }
       const quoted = shape === "quoted";
+      if (!quoted && !quoteIsUsdc) throw new Error("This Portal only supports USDC launches.");
 
       // 🔴 WHICH LINE, AND IT IS A SEPARATE QUESTION FROM THE WIDTH. Portal #6
       //     and Portal #7 BOTH answer 11, so `shape` cannot tell them apart and
@@ -1462,8 +1455,8 @@ export default function CreatePage() {
         name: form.name.trim(),
         symbol: form.ticker.trim(),
         totalSupply: SUPPLY,
-        startFdvUsdc6: START_FDV_USDC6,
-        bondFdvUsdc6: BOND_FDV_USDC6,
+        startFdvUsdc6: valuations.startFdvUsdc6,
+        bondFdvUsdc6: valuations.bondFdvUsdc6,
         buyTaxBps,
         sellTaxBps,
         creatorBps,
@@ -1530,6 +1523,7 @@ export default function CreatePage() {
             args: [{mode: 1, minimumShareBalance: minShareUnits ?? 0n}],
             account: addr,
           });
+          await assertLaunchContext();
           const cfgHash = await wc.writeContract(cfgSim.request);
           await pc.waitForTransactionReceipt({hash: cfgHash});
         }
@@ -1567,7 +1561,7 @@ export default function CreatePage() {
           // launch's quote, so the miner reads #6's four-argument hash with
           // the quote this launch will send. Absent on #5, whose hooks bake in
           // the quote that Portal pinned.
-          ...(quoted ? {quoteAsset: LAUNCH_QUOTE} : {}),
+          ...(quoted ? {quoteAsset: selectedAsset.address} : {}),
         }),
       });
       const mined = await mineRes.json();
@@ -1601,18 +1595,18 @@ export default function CreatePage() {
       //     holds it; this only gathers its three inputs. The wallet is not
       //     asked at all when nothing needs approving, so a launch with no dev
       //     buy never meets the question.
-      const devBuyQuote6 = toUsdc6(devBuyNative18 ?? 0n);
+      const devBuyQuote = devBuyAmount ?? 0n;
       let path: DevBuyPath = "launch";
-      if (quoted && devBuyQuote6 > 0n) {
-        setPhase({kind: "busy", step: "Checking your USDC approval"});
+      if (quoted && devBuyQuote > 0n) {
+        setPhase({kind: "busy", step: `Checking your ${selectedAsset.symbol} approval`});
         const [allowance, balance] = await Promise.all([
           pc.readContract({
-            address: LAUNCH_QUOTE,
+            address: selectedAsset.address,
             abi: quoteTokenAbi,
             functionName: "allowance",
             args: [addr, ARGUS_LAUNCH_PORTAL],
           }),
-          pc.readContract({address: LAUNCH_QUOTE, abi: quoteTokenAbi, functionName: "balanceOf", args: [addr]}),
+          pc.readContract({address: selectedAsset.address, abi: quoteTokenAbi, functionName: "balanceOf", args: [addr]}),
         ]);
         // THE BALANCE, READ FRESH OFF THE TOKEN THE DEV BUY IS PULLED FROM,
         // before anything is signed. The form only warns on a balance
@@ -1623,11 +1617,11 @@ export default function CreatePage() {
         // signed, and the batch's pre-flight runs with no dev buy at all. So
         // without this, a creator short of the dev buy would sign an approval
         // for nothing, or send a batch that can only revert.
-        if (balance < devBuyQuote6) {
-          throw new Error("Your wallet holds less USDC than the dev buy, so nothing was sent. Lower it or leave it empty.");
+        if (balance < devBuyQuote) {
+          throw new Error(`Your wallet holds less ${selectedAsset.symbol} than the dev buy. Fund it first, lower the amount or leave it empty.`);
         }
         let atomic: AtomicSupport = "unsupported";
-        if (approvalShortfall(allowance, devBuyQuote6)) {
+        if (approvalShortfall(allowance, devBuyQuote)) {
           // Asked for Arc by id through the raw request rather than viem's
           // `getCapabilities({chainId})`, which returns the one chain's entry
           // and drops the `0x0` entry a wallet files all-chain support under;
@@ -1641,7 +1635,7 @@ export default function CreatePage() {
           ]).catch(() => null);
           atomic = atomicSupportOn(capabilities, arc.id);
         }
-        path = devBuyPath({devBuy: devBuyQuote6, allowance, atomic});
+        path = devBuyPath({devBuy: devBuyQuote, allowance, atomic});
       }
 
       // 6. THE LAUNCH, BY THE PATH ABOVE. Every path ends by handing step 7
@@ -1671,7 +1665,7 @@ export default function CreatePage() {
               abi: portal7PortalAbi,
               functionName: "launch",
               args: [
-                portal7LaunchParams(params, 0n, LAUNCH_QUOTE, p7.expectConvert),
+                portal7LaunchParams(params, 0n, selectedAsset.address, p7.expectConvert),
                 meta,
                 salt,
                 hookSalt,
@@ -1682,7 +1676,7 @@ export default function CreatePage() {
               address: ARGUS_LAUNCH_PORTAL,
               abi: quotedPortalAbi,
               functionName: "launch",
-              args: [quotedLaunchParams(params, 0n, LAUNCH_QUOTE), meta, salt, hookSalt],
+              args: [quotedLaunchParams(params, 0n, selectedAsset.address), meta, salt, hookSalt],
               account: addr,
             });
         setPhase({
@@ -1704,6 +1698,7 @@ export default function CreatePage() {
         // creator's no, and it stops everything. A creator declining the
         // account upgrade a `ready` wallet asks for (5750) is not that: it is a
         // no to the upgrade, and the two plain transactions need none.
+        await assertLaunchContext();
         const sent = await wc
           .sendCalls({
             account: addr,
@@ -1711,8 +1706,8 @@ export default function CreatePage() {
             calls: p7
               ? portal7LaunchBatch({
                   portal: ARGUS_LAUNCH_PORTAL,
-                  quote: LAUNCH_QUOTE,
-                  devBuy: devBuyQuote6,
+                  quote: selectedAsset.address,
+                  devBuy: devBuyQuote,
                   params,
                   meta,
                   salt,
@@ -1722,8 +1717,8 @@ export default function CreatePage() {
                 })
               : quotedLaunchBatch({
                   portal: ARGUS_LAUNCH_PORTAL,
-                  quote: LAUNCH_QUOTE,
-                  devBuy: devBuyQuote6,
+                  quote: selectedAsset.address,
+                  devBuy: devBuyQuote,
                   params,
                   meta,
                   salt,
@@ -1751,7 +1746,7 @@ export default function CreatePage() {
           }
           if (outcome.kind === "approvedOnly") {
             approvalStands = true;
-            throw new Error("Your wallet landed the USDC approval but not the launch, so no token was created.");
+            throw new Error(`Your wallet landed the ${selectedAsset.symbol} approval but not the launch, so no token was created.`);
           }
           if (outcome.kind === "unknown") {
             throw new Error(
@@ -1773,18 +1768,19 @@ export default function CreatePage() {
       if (path === "approve-then-launch") {
         setPhase({
           kind: "busy",
-          step: "Approve USDC for the dev buy",
+          step: `Approve ${selectedAsset.symbol} for the dev buy`,
           note: batchRefused
             ? "Your wallet could not bundle this, so the launch follows as a second step."
             : "Lets the Portal take exactly this amount.",
         });
         const approveSim = await pc.simulateContract({
-          address: LAUNCH_QUOTE,
+          address: selectedAsset.address,
           abi: quoteTokenAbi,
           functionName: "approve",
-          args: [ARGUS_LAUNCH_PORTAL, devBuyQuote6],
+          args: [ARGUS_LAUNCH_PORTAL, devBuyQuote],
           account: addr,
         });
+        await assertLaunchContext();
         const approveHash = await wc.writeContract(approveSim.request);
         // The wallet is asked first and the wait is timed, for the reason
         // the launch's own receipt wait gives below.
@@ -1792,7 +1788,7 @@ export default function CreatePage() {
           .waitForTransactionReceipt({hash: approveHash, timeout: 120_000})
           .catch(() => null);
         if (!approved || approved.status !== "success") {
-          throw new Error("The USDC approval did not confirm, so nothing was launched. Try again.");
+          throw new Error(`The ${selectedAsset.symbol} approval did not confirm. Check the transaction before retrying.`);
         }
         // From here until the launch lands, a failure leaves this approval
         // standing, and the catch tells the creator so.
@@ -1817,7 +1813,7 @@ export default function CreatePage() {
             abi: portal7PortalAbi,
             functionName: "launch",
             args: [
-              portal7LaunchParams(params, devBuyQuote6, LAUNCH_QUOTE, p7.expectConvert),
+              portal7LaunchParams(params, devBuyQuote, selectedAsset.address, p7.expectConvert),
               meta,
               salt,
               hookSalt,
@@ -1825,6 +1821,7 @@ export default function CreatePage() {
             account: addr,
           });
           setPhase({kind: "busy", step: "Confirm in your wallet"});
+          await assertLaunchContext();
           hash = await wc.writeContract(sim.request);
           predicted = sim.result;
         } else if (quoted) {
@@ -1836,10 +1833,11 @@ export default function CreatePage() {
             address: ARGUS_LAUNCH_PORTAL,
             abi: quotedPortalAbi,
             functionName: "launch",
-            args: [quotedLaunchParams(params, devBuyQuote6, LAUNCH_QUOTE), meta, salt, hookSalt],
+            args: [quotedLaunchParams(params, devBuyQuote, selectedAsset.address), meta, salt, hookSalt],
             account: addr,
           });
           setPhase({kind: "busy", step: "Confirm in your wallet"});
+          await assertLaunchContext();
           hash = await wc.writeContract(sim.request);
           predicted = sim.result;
         } else {
@@ -1867,6 +1865,7 @@ export default function CreatePage() {
             value: devBuyNative18 ?? 0n,
           });
           setPhase({kind: "busy", step: "Confirm in your wallet"});
+          await assertLaunchContext();
           hash = await wc.writeContract(sim.request);
           predicted = sim.result;
         }
@@ -1967,9 +1966,9 @@ export default function CreatePage() {
         dividend_bps: dividendBps,
         liquidity_bps: liquidityBps,
         dev_buy: (devBuyNative18 ?? 0n) > 0n,
-        dev_buy_bucket: usdBucket(Number((devBuyNative18 ?? 0n) / 1_000_000_000_000n) / 1_000_000),
+        dev_buy_bucket: quoteIsUsdc ? usdBucket(Number(devBuyAmount ?? 0n) / 1_000_000) : "non-usdc",
       });
-      router.push(`/token/${launched}`);
+      if (quoteIsUsdc) router.push(`/token/${launched}`);
     } catch (err) {
       // `LaunchGriefed` after a refused batch is the one revert that may mean
       // the batch DID land: the fallback reused its salt, which is the guard
@@ -1986,7 +1985,7 @@ export default function CreatePage() {
       // warning above: an invitation to retry is the opposite of its point.
       const message =
         approvalStands && !mayHaveLanded
-          ? `${said} Your USDC approval stands, so retrying the same dev buy asks only for the launch.`
+          ? `${said} Your ${selectedAsset.symbol} approval stands, so retrying the same dev buy asks only for the launch.`
           : said;
       // WHY launches fail is the question this answers, and it is the one the
       // funnel cannot: a drop-off between started and completed says nothing
@@ -2036,7 +2035,7 @@ export default function CreatePage() {
             choice. */}
         {payout && (
           <p className="mt-3 text-[13px] text-muted">
-            {payoutNote({quoteSymbol: "USDC", payoutSymbol: payout.symbol})}
+            {payoutNote({quoteSymbol: selectedAsset.symbol, payoutSymbol: payout.symbol})}
           </p>
         )}
 
@@ -2059,6 +2058,21 @@ export default function CreatePage() {
 
       <form onSubmit={handleSubmit} className="space-y-6" noValidate>
         {/* 1 ---------------------------------------------------------- */}
+        <LaunchAssetPicker selected={selectedAsset} account={account} disabled={busy}
+          onSelect={asset => {setSelectedAsset(asset); setAssetStatus(null); setForm(f => ({...f, devBuy: ""})); setPhase({kind: "idle"});}}
+          onStatus={(address, approved, balance) => setAssetStatus({address, account: account ?? null, approved, balance})} />
+        {!quoteIsUsdc && <section className="rounded border border-line p-4">
+          <h3 className="mb-2 text-sm font-semibold">Launch valuations in {selectedAsset.symbol}</h3>
+          <p className="mb-3 text-xs text-muted">These amounts value the entire supply; they are not deposits or a dev buy.</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="text-xs">Opening valuation ({selectedAsset.symbol})<input aria-label="Opening quote valuation" disabled={busy} inputMode="decimal" value={quoteTerms?.address === selectedAsset.address ? quoteTerms.start : ""}
+              onChange={e => {termsEdited.current = true; setQuoteTerms(t => ({address: selectedAsset.address, start: e.target.value, bond: t?.bond ?? ""}));}} className="mt-1 w-full rounded border border-line bg-nav px-3 py-2 font-mono" /></label>
+            <label className="text-xs">Milestone ({selectedAsset.symbol})<input aria-label="Milestone quote valuation" disabled={busy} inputMode="decimal" value={quoteTerms?.address === selectedAsset.address ? quoteTerms.bond : ""}
+              onChange={e => {termsEdited.current = true; setQuoteTerms(t => ({address: selectedAsset.address, start: t?.start ?? "", bond: e.target.value}));}} className="mt-1 w-full rounded border border-line bg-nav px-3 py-2 font-mono" /></label>
+          </div>
+          {termsNote && <p role="status" className="mt-2 text-xs text-muted">{termsNote}</p>}
+          {FUNDING_ROUTES[selectedAsset.address.toLowerCase()] && <button type="button" disabled={busy} className="mt-2 text-xs underline" onClick={() => setTermsRefresh(v => v + 1)}>Refresh dollar conversion</button>}
+        </section>}
         <Section>
           <div className="grid gap-5 sm:grid-cols-[1fr_180px]">
             <Field label="Name">
@@ -2607,7 +2621,7 @@ export default function CreatePage() {
             />
           </Field>
           <p id="creator-wallet-note" className="mt-2 text-[13px] text-muted">
-            The creator share is paid in USDC to the wallet that signs the launch. It is written
+            The creator share is paid in {payout?.symbol ?? selectedAsset.symbol} to the wallet that signs the launch. It is written
             into the token permanently and cannot be changed afterwards, so launch from the wallet
             you want paid.
           </p>
@@ -2647,7 +2661,7 @@ export default function CreatePage() {
               afterwards. Use a wallet, or a contract with a payable receive function.
             </ErrorLine>
           )}
-          {walletRequired && creatorProbe === "accepts" && (
+          {quoteIsUsdc && walletRequired && creatorProbe === "accepts" && (
             <p className="mt-2 text-[12px] leading-relaxed text-muted">
               That address holds contract code, and it accepted a call carrying no USDC. That is
               the whole of what this page can check, and it is not proof: a contract can take a
@@ -2655,10 +2669,10 @@ export default function CreatePage() {
               before you launch.
             </p>
           )}
-          {walletRequired && creatorProbe === "checking" && (
+          {quoteIsUsdc && walletRequired && creatorProbe === "checking" && (
             <p className="mt-2 text-[12px] text-muted">Checking that address can be paid.</p>
           )}
-          {walletRequired && creatorProbe === "unknown" && (
+          {quoteIsUsdc && walletRequired && creatorProbe === "unknown" && (
             <p className="mt-2 text-[12px] leading-relaxed text-muted">
               Could not reach an Arc RPC to check that address. If it is a contract, confirm it can
               hold USDC before you launch.
@@ -2680,6 +2694,13 @@ export default function CreatePage() {
             Dev buy
           </h3>
 
+          <QuoteFunding asset={selectedAsset} disabled={phase.kind === "busy"} approved={quoteApproved} onLock={setFundingLocked}
+            onFunded={(asset, owner, received) => {
+              if (account && sameAsset(account, owner) && sameAsset(asset.address, selectedAsset.address)) {
+                setForm(f => ({...f, devBuy: formatUnits(received, asset.decimals)}));
+              }
+            }} />
+          {!quoteIsUsdc && <p className="mb-3 text-xs leading-relaxed text-muted">2. Review your {selectedAsset.symbol} dev buy, then confirm launch. If launch fails after funding, your {selectedAsset.symbol} stays in your wallet for retry.</p>}
           <Field label="Amount (optional)">
             {/* The USDC suffix rides inside the box, the way the sliders'
                 percent sign does, so the unit is attached to the figure rather
@@ -2693,10 +2714,10 @@ export default function CreatePage() {
                 onChange={(e) => set("devBuy", sanitiseAmount(e.target.value))}
                 placeholder="0"
                 disabled={busy}
-                className={`${inputClass} pr-16 tabular-nums disabled:opacity-40`}
+                className={`${inputClass} pr-24 tabular-nums disabled:opacity-40`}
               />
-              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-muted">
-                USDC
+              <span className="pointer-events-none absolute right-3 top-1/2 max-w-20 -translate-y-1/2 truncate text-[13px] text-muted">
+                {selectedAsset.symbol}
               </span>
             </div>
           </Field>
@@ -2745,10 +2766,10 @@ export default function CreatePage() {
               that is not happening and makes the ceiling sound like it stopped
               something. So the line waits until there is a cent to name; below
               that the figure above it is already complete and true. */}
-          {devBuyPreview?.capped && devBuyPreview.refund6 >= 10_000n && (
+          {devBuyPreview?.capped && devBuyPreview.refund6 >= 10n ** BigInt(Math.max(0, selectedAsset.decimals - 2)) && (
             <p className="mt-1.5 text-[12px] leading-relaxed tabular-nums text-muted">
-              The opening price ceiling stops this at {formatUsd(devBuyPreview.spent6)}. The other{" "}
-              {formatUsd(devBuyPreview.refund6)} comes straight back in the same transaction.
+              The opening price ceiling stops this at {quoteValue(devBuyPreview.spent6)}. The other{" "}
+              {quoteValue(devBuyPreview.refund6)} comes straight back in the same transaction.
             </p>
           )}
 
@@ -2756,21 +2777,16 @@ export default function CreatePage() {
               yet" and null is "the read failed", and neither is worth a line of
               its own here: this is a convenience beside a field that is
               optional, not a figure anybody is deciding on. */}
-          {typeof balanceUsdc6 === "bigint" && (
+          {quoteBalance !== null && (
             <p className="mt-1.5 text-[11px] tabular-nums text-muted">
-              Wallet balance {formatUsd(balanceUsdc6)}
+              Wallet balance {quoteValue(quoteBalance)}
             </p>
           )}
 
           {devBuyMalformed && (
-            <ErrorLine>That is not an amount. Digits, and at most one decimal point.</ErrorLine>
+            <ErrorLine>Enter a nonnegative amount with at most {selectedAsset.decimals} decimal places.</ErrorLine>
           )}
-          {devBuyDust && (
-            <ErrorLine>
-              The smallest opening buy this pad can spend is 0.000001 USDC. Under that the Portal
-              refuses the whole launch, so it is refused here instead.
-            </ErrorLine>
-          )}
+
 
           {/* WARNINGS, NOT ERRORS, and they read as warnings: muted rather than
               red, and the launch button stays live behind them. Both are
@@ -2811,7 +2827,7 @@ export default function CreatePage() {
               disabled={blocked || busy}
               className={`rounded-[6px] bg-gold px-7 py-3 text-[15px] font-medium text-gold-on transition-colors hover:bg-gold-hi disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-gold ${FOCUS}`}
             >
-              {busy ? phase.step : "Launch token"}
+              {phase.kind === "busy" ? phase.step : fundingLocked ? "Funding in progress" : "Launch token"}
             </button>
           ) : (
             <button
@@ -2840,7 +2856,7 @@ export default function CreatePage() {
         </div>
 
         {/* progress --------------------------------------------------- */}
-        <LaunchStatus phase={phase} txHash={txHash} />
+        <LaunchStatus phase={phase} txHash={txHash} tokenPageSupported={quoteIsUsdc} />
       </form>
     </main>
   );
@@ -2854,7 +2870,7 @@ export default function CreatePage() {
 /// them. The distinction is not cosmetic: "pinning" failing costs nothing,
 /// "confirm in your wallet" is waiting on the person, and "launching" means
 /// money has already been spent and the only honest thing to show is the hash.
-function LaunchStatus({phase, txHash}: {phase: Phase; txHash: Hex | null}) {
+function LaunchStatus({phase, txHash, tokenPageSupported}: {phase: Phase; txHash: Hex | null; tokenPageSupported: boolean}) {
   if (phase.kind === "idle") return null;
 
   const explorer = txHash ? `${arc.blockExplorers.default.url}/tx/${txHash}` : null;
@@ -2876,15 +2892,15 @@ function LaunchStatus({phase, txHash}: {phase: Phase; txHash: Hex | null}) {
             transaction. The token link stays for the case where the push does
             not land at all. */}
         <p className="mt-2 text-[13px] text-muted" aria-live="polite">
-          Opening your token page.
+          {tokenPageSupported ? "Opening your token page." : "Launch confirmed. This site’s trading pages do not yet support this pairing; view the token and launch transaction on Arcscan."}
         </p>
         <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-[13px]">
-          <Link
+          {tokenPageSupported && <Link
             href={`/token/${phase.token}`}
             className={`text-gold underline-offset-4 transition-colors hover:text-gold-hi hover:underline ${FOCUS}`}
           >
             Open it here
-          </Link>
+          </Link>}
           <a
             href={`${arc.blockExplorers.default.url}/token/${phase.token}`}
             target="_blank"
