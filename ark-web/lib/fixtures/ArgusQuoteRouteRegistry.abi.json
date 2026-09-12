@@ -1,0 +1,294 @@
+{
+  "source": "contracts-ark/src/ArgusQuoteRouteRegistry.sol",
+  "branch": "feat/portal7",
+  "commit": "d3e202f+wt",
+  "compiler": "0.8.24+commit.e11b9ed9",
+  "note": "A SUBSET of forge out/ArgusQuoteRouteRegistry.sol/ArgusQuoteRouteRegistry.json: the three reads the create page makes, and every error. Regenerate from the forge artifact once feat/portal7 lands, never by hand: this was taken from the branch's WORKING TREE at d3e202f while it was being finalised.",
+  "methodIdentifiers": {
+    "MAX_SURCHARGE_BPS()": "ab461aae",
+    "MAX_TIER_CAP_PPM()": "abc3ec9d",
+    "ROUTE_DELAY()": "01cfc511",
+    "SEEDED_TIER_CAP_PPM()": "02bb9ce5",
+    "SEEDED_TIER_FEE()": "158419dd",
+    "admin()": "f851a440",
+    "cancelRoute(address)": "1ca3d647",
+    "cancelTier(uint8,uint24)": "5884a8c4",
+    "executeRoute(address,bytes32)": "f77e5485",
+    "executeTier(uint8,uint24,uint32)": "2cde8e65",
+    "keep(address)": "35f173e3",
+    "keeper()": "aced1661",
+    "payoutAssetFor(address)": "32afb458",
+    "pendingEta(address)": "dabfa416",
+    "pendingRouteOf(address)": "c1186046",
+    "pendingTier(uint8,uint24)": "6119d835",
+    "queueRoute(address,(uint8,address,address,address,uint24,int24,uint16,uint256))": "5cbf4b45",
+    "queueTier(uint8,uint24,uint32)": "f7f2cd88",
+    "routeOf(address)": "988c8dcb",
+    "setKeep(address,bool)": "aff46aa0",
+    "stateView()": "4c4a3c25",
+    "statusFor(address)": "dea9446c",
+    "tierCapPpm(uint8,uint24)": "45a84831",
+    "usdc()": "3e413bee",
+    "v2Factory()": "b4b57c39",
+    "v3Factory()": "7c887c59"
+  },
+  "abi": [
+    {
+      "type": "function",
+      "name": "keep",
+      "inputs": [
+        {
+          "name": "quote",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "keeper",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "payoutAssetFor",
+      "inputs": [
+        {
+          "name": "quote",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "statusFor",
+      "inputs": [
+        {
+          "name": "quote",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "keep_",
+          "type": "bool",
+          "internalType": "bool"
+        },
+        {
+          "name": "route_",
+          "type": "tuple",
+          "internalType": "struct QuoteRoute",
+          "components": [
+            {
+              "name": "venue",
+              "type": "uint8",
+              "internalType": "enum QuoteVenue"
+            },
+            {
+              "name": "quote",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "pool",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "usdc",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "fee",
+              "type": "uint24",
+              "internalType": "uint24"
+            },
+            {
+              "name": "tickSpacing",
+              "type": "int24",
+              "internalType": "int24"
+            },
+            {
+              "name": "surchargeBps",
+              "type": "uint16",
+              "internalType": "uint16"
+            },
+            {
+              "name": "maxPerWindow",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "name": "keeper_",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "capPpm_",
+          "type": "uint32",
+          "internalType": "uint32"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "usdc",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "error",
+      "name": "NotAQuote",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotAdmin",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotQueued",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "RouteCeilingZero",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "RouteDynamicFee",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "RouteHashMismatch",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "RouteHooked",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "RoutePoolNotCanonical",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "RoutePoolNotInitialized",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "RouteQuoteMismatch",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "RouteSurchargeBelowTax",
+      "inputs": [
+        {
+          "name": "sellTaxBps",
+          "type": "uint16",
+          "internalType": "uint16"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "RouteSurchargeTooHigh",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "RouteTierDisabled",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "RouteUsdcMismatch",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "RouteV2FeeMismatch",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "TierCapMismatch",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "TierCapTooHigh",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "TierInvalid",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "TimelockNotElapsed",
+      "inputs": [
+        {
+          "name": "eta",
+          "type": "uint64",
+          "internalType": "uint64"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "Unchanged",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "ZeroAddress",
+      "inputs": []
+    }
+  ]
+}

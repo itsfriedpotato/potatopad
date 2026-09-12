@@ -1,6 +1,7 @@
-import type {Address} from "viem";
+import {formatUnits, type Address} from "viem";
 
 import {formatUsd, toUsdc6} from "./arc";
+import type {PayoutSums} from "./payouts";
 
 /* --------------------------------------------------------------------------- *
  * Every decision components/FeeClaimCard.tsx makes about a creator's money,
@@ -67,6 +68,20 @@ export type LockerView = {
   /// what {claimOnly} below exists to say.
   parkedCreatorNative18: bigint;
   parkedTreasuryNative18: bigint;
+  /// PORTAL #7's THIRD BUCKET: the creator's USDC, 6dp, or null on every line
+  /// that has no such mapping - which is every Portal before #7.
+  ///
+  /// 🔴 IT IS A THIRD POT, NOT A SECOND NAME FOR THE QUOTE ONE, and 6dp
+  /// rather than native 18dp. On a #7 launch quoted in something that is not
+  /// keep-listed, the splitter SELLS the quote and credits USDC here, while
+  /// `claimableQuote6` keeps holding raw units of the launch's own quote - so
+  /// the two mappings on one splitter carry different currencies at different
+  /// scales, and `claim(account)` pays all three legs in one transaction.
+  /// Reading this one as native 18dp is the 1e12 error this file names
+  /// elsewhere, pointed at the one figure that is genuinely dollars.
+  parkedCreatorUsdc6: bigint | null;
+  /// The treasury's side of the same bucket. Null for the same reasons.
+  parkedTreasuryUsdc6: bigint | null;
   /// The creator's parked LAUNCHED-TOKEN leg, 18dp, or null where the line has
   /// no such mapping to read.
   ///
@@ -312,6 +327,13 @@ export type FeeFigures = {
   earnedTreasury: string;
   parkedCreator: string;
   parkedTreasury: string;
+  /// PORTAL #7's USDC bucket, per recipient, IN USDC AND AT ITS OWN SCALE.
+  /// These come from `claimableUsdc6`, which is 6dp dollars, while the two
+  /// above are native 18dp - so they go through {usd} and never
+  /// {usdFromNative18}. "-" when the line has no such mapping or it was not
+  /// read, which is every Portal before #7.
+  parkedCreatorUsdc: string;
+  parkedTreasuryUsdc: string;
   /// The connected wallet's OWN parked balance, and nothing else. "-" when it
   /// is not known - the read has not landed, or it failed.
   yours: string;
@@ -324,6 +346,8 @@ export function feeFigures(view: LockerView, yoursNative18: bigint | null): FeeF
     earnedTreasury: usd(split.treasuryUsdc6),
     parkedCreator: usdFromNative18(view.parkedCreatorNative18),
     parkedTreasury: usdFromNative18(view.parkedTreasuryNative18),
+    parkedCreatorUsdc: view.parkedCreatorUsdc6 === null ? "-" : usd(view.parkedCreatorUsdc6),
+    parkedTreasuryUsdc: view.parkedTreasuryUsdc6 === null ? "-" : usd(view.parkedTreasuryUsdc6),
     yours: yoursNative18 === null ? "-" : usdFromNative18(yoursNative18),
   };
 }
@@ -485,6 +509,60 @@ export function creatorShareNote(share: CreatorShare): string {
 
 /* ------------------------------ lifetime paid ------------------------------ */
 
+/// A quote's unit, which a raw amount of it cannot be printed without.
+export type QuoteUnit = {symbol: string; decimals: number};
+
+/// The lifetime payout as it crosses from the server walk to the card:
+/// decimal strings, because bigints do not cross into a client component.
+///
+/// THREE CURRENCIES, each in its own raw units, and the quote's unit rides
+/// with its amount. `usdc6` is USDC; `quoteRaw` is the launch's quote when that
+/// is not USDC (ARGUS on Portal #6, 18dp); `token18` is the launched token.
+export type CreatorPaidRead = {
+  usdc6: string;
+  quoteRaw: string;
+  token18: string;
+  payments: number;
+  /// What `quoteRaw` is counted in. Null only while `quoteRaw` is zero.
+  quote: QuoteUnit | null;
+};
+
+/// The walk's sums as {CreatorPaidRead}, or null.
+///
+/// NULL, NOT A SMALLER FIGURE, when there is a quote leg and nothing names its
+/// unit: a raw amount with no decimals beside it is the 1e12 error waiting for
+/// a formatter. A USDC launch always names its unit, so this only withholds on
+/// a quote the site does not know.
+export function creatorPaidRead(
+  sums: Pick<PayoutSums, "usdc6" | "quoteRaw" | "token18" | "payments"> | null,
+  quote: QuoteUnit | null
+): CreatorPaidRead | null {
+  if (!sums) return null;
+  if (sums.quoteRaw > 0n && quote === null) return null;
+  return {
+    usdc6: sums.usdc6.toString(),
+    quoteRaw: sums.quoteRaw.toString(),
+    token18: sums.token18.toString(),
+    payments: sums.payments,
+    quote,
+  };
+}
+
+/// The lifetime figures of a {CreatorPaidRead}, parsed, or all null when the
+/// walk did not complete. The card's other fields come from its own reads.
+export function paidFromRead(
+  read: CreatorPaidRead | null | undefined
+): Pick<CreatorPayout, "paidUsdc6" | "paidQuoteRaw" | "paidQuote" | "paidToken18" | "payments"> {
+  if (!read) return {paidUsdc6: null, paidQuoteRaw: null, paidQuote: null, paidToken18: null, payments: null};
+  return {
+    paidUsdc6: BigInt(read.usdc6),
+    paidQuoteRaw: BigInt(read.quoteRaw),
+    paidQuote: read.quote,
+    paidToken18: BigInt(read.token18),
+    payments: read.payments,
+  };
+}
+
 /**
  * What a launch has actually paid its creator, and what is still waiting.
  *
@@ -495,16 +573,28 @@ export function creatorShareNote(share: CreatorShare): string {
  * "you were already paid" and "nothing has ever accrued", and those are opposite
  * pieces of news. Neither number answers on its own; the pair does.
  *
- * THE SCALES, NAMED, because the quote leg here is SIX decimals and every other
- * figure the card handles is native eighteen. `Paid(to, quoteAsset, amount)`
+ * THE SCALES, NAMED, because the USDC leg here is SIX decimals and every other
+ * dollar figure the card handles is native eighteen. `Paid(to, 0x3600, amount)`
  * carries `amountUsdc6` - see `_pushQuote` - so it goes through {usd} and never
  * {usdFromNative18}, which would render $197.80 as $197,803,814.00.
+ *
+ * 🔴 THE QUOTE LEG IS DOLLARS ONLY WHEN THE QUOTE IS USDC. `_pushQuote`
+ * names its amount `amountUsdc6` on every build, and on an ARGUS launch that
+ * amount is 18dp ARGUS. So a launch's quote leg lands in `paidUsdc6` only when
+ * its quote is USDC, and in `paidQuoteRaw` otherwise; Portal #7's USDC payouts
+ * on such a launch land in `paidUsdc6` beside it. The card never converts one
+ * into the other: a quote paid last month is not worth today's price.
  */
 export type CreatorPayout = {
-  /// Lifetime received: `Paid` plus `Claimed`, both currencies. NULL when the
+  /// Lifetime received in USDC: `Paid` plus `Claimed`, 6dp. NULL when the
   /// log walk did not cover the launch's whole history - never zero. See
   /// lib/payouts.ts for why a partial walk is withheld rather than shown.
-  paidQuote6: bigint | null;
+  paidUsdc6: bigint | null;
+  /// Lifetime received in the launch's quote when that quote is not USDC, in
+  /// RAW units of it. Zero on a USDC launch. Null exactly when `paidUsdc6` is.
+  paidQuoteRaw: bigint | null;
+  /// The unit `paidQuoteRaw` is counted in. Null when there is no quote leg.
+  paidQuote: QuoteUnit | null;
   paidToken18: bigint | null;
   /// How many separate payments those sums are made of - distinct transactions,
   /// not log rows. It is here because it is what turns a figure into a receipt:
@@ -523,6 +613,16 @@ export type CreatorPayout = {
   /// its own the figure cannot tell a creator which happened, and for a year it
   /// was described as only ever the first.
   parkedNative18: bigint | null;
+  /// The creator's PORTAL #7 USDC balance, 6dp, or null where there is no such
+  /// mapping to read. It is the same money as {LockerView.parkedCreatorUsdc6}.
+  ///
+  /// 🔴 IT IS NOT ADDED TO `parkedNative18`, AND THAT IS NOT CAUTION. The two
+  /// are different mappings in different currencies: on a #7 launch quoted in
+  /// something that is not keep-listed, `parkedNative18` holds raw units of
+  /// THAT quote and this one holds dollars, so a sum would be the 1e12 error
+  /// with a plausible answer. `claim(account)` pays both in one transaction,
+  /// which is why they appear together and are still counted apart.
+  parkedUsdc6: bigint | null;
   /// The token leg of the same balance, 18dp of the LAUNCHED token, not money.
   ///
   /// 🔴 IT HAS NO WRITER AT ALL ON THE HOOKED LINE, and the first
@@ -577,7 +677,20 @@ export type CreatorPayout = {
 /// completed; a parked balance on its own is already covered by the "Parked in
 /// the vault" section and does not need a second home.
 export function hasPaidHistory(p: CreatorPayout): boolean {
-  return p.paidQuote6 !== null;
+  return p.paidUsdc6 !== null;
+}
+
+/// Whether ANY currency has been paid. Every one counts: a creator paid only
+/// in ARGUS, or only in the token, has been paid.
+function anythingPaid(p: CreatorPayout): boolean {
+  return (p.paidUsdc6 ?? 0n) > 0n || (p.paidQuoteRaw ?? 0n) > 0n || (p.paidToken18 ?? 0n) > 0n;
+}
+
+/// A raw amount of a quote, in whole tokens with its symbol: "5,723.58 ARGUS".
+/// Through a float, which is exact far past the two places shown.
+export function quoteAmount(raw: bigint, unit: QuoteUnit): string {
+  const n = Number(formatUnits(raw, unit.decimals));
+  return `${n.toLocaleString("en-US", {maximumFractionDigits: 2})} ${unit.symbol}`;
 }
 
 /// The line under the CLAIMABLE figure.
@@ -616,7 +729,7 @@ export function hasPaidHistory(p: CreatorPayout): boolean {
 /// there, and on the claim-only build it is likelier still, because money
 /// lands there on every crank.
 export function paidNote(p: CreatorPayout): string {
-  if (p.paidQuote6 === null) return "";
+  if (p.paidUsdc6 === null) return "";
   if ((p.parkedNative18 ?? 0n) > 0n || (p.parkedToken18 ?? 0n) > 0n) {
     // NEUTRAL AS TO THE READER, like every other sentence this function
     // returns: it is prose about a launch and does not know which wallet is
@@ -641,7 +754,7 @@ export function paidNote(p: CreatorPayout): string {
   // sentences about one launch paying its creator nothing is the wordiness
   // this pass exists to remove.
   if (p.creatorBps === 0) return "";
-  if (p.paidQuote6 > 0n || (p.paidToken18 ?? 0n) > 0n) return "All sent, nothing waiting";
+  if (anythingPaid(p)) return "All sent, nothing waiting";
   return "Nothing waiting";
 }
 
@@ -656,8 +769,8 @@ export function paidNote(p: CreatorPayout): string {
 /// The count is DISTINCT PAYMENTS, so it is the number of times money moved,
 /// not the number of log rows it took to record it.
 export function paidLifetimeNote(p: CreatorPayout): string {
-  if (p.paidQuote6 === null) return "";
-  if (p.paidQuote6 > 0n || (p.paidToken18 ?? 0n) > 0n) {
+  if (p.paidUsdc6 === null) return "";
+  if (anythingPaid(p)) {
     const n = p.payments;
     // NOTHING rather than a sentence when the count is missing. The figure
     // above is already the whole claim; "since this launch opened" is what a
@@ -672,16 +785,34 @@ export function paidLifetimeNote(p: CreatorPayout): string {
 }
 
 
-/// The two dollar figures of the lifetime block, as strings.
+/// The two figures of the lifetime block, as strings, and what else was paid.
 ///
 /// `paid` is 6dp and `parked` is native 18dp, and they are converted by
 /// different functions on purpose - see the note on {CreatorPayout}. "-" for a
 /// figure that was not read, the same placeholder {FeeFigures.yours} uses.
-export function paidFigures(p: CreatorPayout): {paid: string; parked: string} {
-  return {
-    paid: p.paidQuote6 === null ? "-" : usd(p.paidQuote6),
-    parked: p.parkedNative18 === null ? "-" : usdFromNative18(p.parkedNative18),
-  };
+///
+/// `paid` IS DOLLARS UNLESS THE LAUNCH HAS ONLY EVER PAID IN ITS QUOTE. A
+/// Portal #6 ARGUS launch pays its creator ARGUS and nothing else, and "$0.00"
+/// over three ARGUS payments reads as no money. So that one case heads with
+/// the ARGUS amount, and every other quote leg goes to `alsoPaidInQuote`, for
+/// the line under the tiles. Nothing is ever converted between the two.
+///
+/// `parkedUsdc` IS ITS OWN LINE FOR THE SAME REASON `alsoPaidInQuote` IS: the
+/// tile above it is one figure in one currency, and Portal #7's USDC bucket is
+/// a second currency on the same launch. Empty string when there is none, which
+/// is every launch before #7.
+export function paidFigures(p: CreatorPayout): {
+  paid: string;
+  parked: string;
+  parkedUsdc: string;
+  alsoPaidInQuote: string;
+} {
+  const parked = p.parkedNative18 === null ? "-" : usdFromNative18(p.parkedNative18);
+  const parkedUsdc = (p.parkedUsdc6 ?? 0n) > 0n ? usd(p.parkedUsdc6 ?? 0n) : "";
+  if (p.paidUsdc6 === null) return {paid: "-", parked, parkedUsdc, alsoPaidInQuote: ""};
+  const quoteLeg = p.paidQuote && (p.paidQuoteRaw ?? 0n) > 0n ? quoteAmount(p.paidQuoteRaw ?? 0n, p.paidQuote) : "";
+  if (quoteLeg && p.paidUsdc6 === 0n) return {paid: quoteLeg, parked, parkedUsdc, alsoPaidInQuote: ""};
+  return {paid: usd(p.paidUsdc6), parked, parkedUsdc, alsoPaidInQuote: quoteLeg};
 }
 
 /// Which rows the "Parked in the vault" section shows, given that the block
@@ -692,13 +823,30 @@ export function paidFigures(p: CreatorPayout): {paid: string; parked: string} {
 /// both concludes there are two of them. So when the lifetime block is on
 /// screen it owns the creator's row, and this section falls back to what it
 /// alone can say: the treasury's.
+/// PORTAL #7 ADDS A SECOND ROW PER RECIPIENT RATHER THAN A SECOND NUMBER IN
+/// THE FIRST. `claimableQuote6` and `claimableUsdc6` are two mappings holding
+/// two currencies, and on a converted launch only the second one has anything
+/// in it, so folding them into one row would either print dollars over raw
+/// quote units or hide the money that is actually there.
 export function parkedRows(
   view: LockerView,
   creatorShownAbove: boolean
-): {show: boolean; creator: boolean; treasury: boolean} {
+): {show: boolean; creator: boolean; treasury: boolean; creatorUsdc: boolean; treasuryUsdc: boolean} {
   const creator = !creatorShownAbove && view.parkedCreatorNative18 > 0n;
+  // The creator's USDC hides on the same condition the quote row does: when the
+  // lifetime block is on screen it owns the creator's side, and it carries this
+  // bucket too - see {paidFigures.parkedUsdc}. Otherwise the same balance would
+  // be counted twice on one card.
+  const creatorUsdc = !creatorShownAbove && (view.parkedCreatorUsdc6 ?? 0n) > 0n;
   const treasury = view.parkedTreasuryNative18 > 0n;
-  return {show: creator || treasury, creator, treasury};
+  const treasuryUsdc = (view.parkedTreasuryUsdc6 ?? 0n) > 0n;
+  return {
+    show: creator || treasury || creatorUsdc || treasuryUsdc,
+    creator,
+    treasury,
+    creatorUsdc,
+    treasuryUsdc,
+  };
 }
 
 /// The sentence under the vault rows, which is a different sentence depending on
@@ -798,15 +946,24 @@ export function claimParkedButton(input: {
   parkedNative18: bigint | null;
   /// 18dp of the launched token.
   parkedToken18: bigint | null;
+  /// PORTAL #7's USDC leg, 6dp. Null on every earlier line, which has no such
+  /// mapping - and on a converted #7 launch it is the ONLY leg with anything in
+  /// it, so a gate that ignored it would hide the button from the one creator
+  /// whose money is actually waiting.
+  parkedUsdc6: bigint | null;
   /// The verb of a transaction in flight, or null.
   busy: string | null;
 }): ParkedClaim {
-  const {splitter, creator, account, parkedNative18, parkedToken18, busy} = input;
+  const {splitter, creator, account, parkedNative18, parkedToken18, parkedUsdc6, busy} = input;
   const hidden = {show: false, label: "", disabled: true};
 
   if (splitter === null) return hidden;
-  // Null is NOT a balance. See rule 2.
-  if ((parkedNative18 ?? 0n) <= 0n && (parkedToken18 ?? 0n) <= 0n) return hidden;
+  // Null is NOT a balance. See rule 2. `claim` pays all three legs and reverts
+  // only when every one of them is zero, so ANY of them being non-zero is a
+  // press that moves money.
+  if ((parkedNative18 ?? 0n) <= 0n && (parkedToken18 ?? 0n) <= 0n && (parkedUsdc6 ?? 0n) <= 0n) {
+    return hidden;
+  }
   // Case-insensitive for the same reason {isCreator} is: `readContract` answers
   // checksummed and `requestAddresses` may answer lowercase, and a `===` here
   // would hide the button from the one wallet that can press it.

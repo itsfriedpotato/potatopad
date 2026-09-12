@@ -85,10 +85,40 @@ import {keccak_256} from "./lib/keccak.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
-const OUT_DIR = join(ROOT, "out");
 
 const DEFAULT_OUT = resolve(ROOT, "..", "ark-web", "public", "argus-v4.json");
 const DEFAULT_RPC = "https://rpc.arc-scan.org";
+
+// Parsed HERE rather than at the foot of the file, because `--artifacts` has to
+// be known before the first artifact is read.
+const argv = process.argv.slice(2);
+const flag = (n, d) => {
+  const i = argv.indexOf(n);
+  return i >= 0 ? argv[i + 1] : d;
+};
+
+/**
+ * Where the compiled artifacts are read from.
+ *
+ * `--artifacts DIR` EXISTS FOR ONE SITUATION AND IT IS THE ONE THIS FILE IS
+ * BEING EDITED IN: Portal #7 lives on a branch this tree does not carry, so
+ * `out/` here has no ArgusV4Portal7.json to read. Pointed at that branch's
+ * `out/`, this generates the same bundle it will generate by default once #7
+ * lands - the ABIs come from the compiler either way, never from a hand-written
+ * copy. Omit it and nothing changes.
+ */
+const OUT_DIR = resolve(flag("--artifacts", join(ROOT, "out")));
+
+/**
+ * Portal #7's deploy output, read from the SITE's copy rather than restated
+ * here: `ark-web/lib/portal7.deploy.json` is where an operator fills the
+ * addresses in, and a second transcription is a second thing to get wrong. Every
+ * field is null until #7 is deployed, which is what `deployed` below reads.
+ */
+const PORTAL7 = JSON.parse(
+  readFileSync(resolve(ROOT, "..", "ark-web", "lib", "portal7.deploy.json"), "utf8")
+);
+const PORTAL7_DEPLOYED = typeof PORTAL7.portal === "string";
 
 /** The Portal every new launch goes to. Step 3 finds the libraries off its artifact. */
 const PORTAL = "ArgusV4Portal6";
@@ -234,6 +264,47 @@ const FROM_PORTAL_5 = {
  * one too, so the one ABI is proven to read both.
  */
 const LAUNCH_CONFIG_5 = "0x71555a0674529A2BF7288193047Aa1E06D267157";
+
+/**
+ * 🔴 PORTAL #7's CONTRACTS, WHICH ARE PUBLISHED BEFORE THEY ARE DEPLOYED.
+ *
+ * The ABIs are real - they come out of the compiler like every other entry
+ * here - and the ADDRESSES are whatever `ark-web/lib/portal7.deploy.json` says,
+ * which is null until deploy day. That is why they go under their own top-level
+ * `portal7` key instead of into `contracts`: every value in `contracts` carries
+ * an address, and a null one there would reach a partner's parser as an address
+ * it could lowercase. A reader can see what #7 will look like; nobody can
+ * mistake it for something they can call today.
+ *
+ * `key` names the field in that file each address comes from, so the bundle
+ * cannot carry an address the site does not have.
+ */
+const CONTRACTS_7 = [
+  {
+    name: "ArgusV4Portal7",
+    role: "singleton",
+    key: "portal",
+    decodes:
+      "Launches on Portal #7. The SAME eleven-word record as Portal #6, and word 10 is still the pool's PAIRING quote - not the payout asset. Tell #7 from #6 by registry(), which answers on #7 and reverts on #6.",
+  },
+  {
+    name: "ArgusV4LaunchToken7",
+    role: "implementation",
+    key: "tokenImpl",
+    decodes:
+      "Launches on Portal #7. quoteAsset() still answers the pairing; the payout asset is the tenth initialize argument and is readable from the tracker's payoutAsset().",
+  },
+  {
+    name: "ArgusV4HookedSplitter7",
+    role: "implementation",
+    key: "splitterImpl",
+    decodes:
+      "Launches on Portal #7. Adds converts(), a third claim bucket claimableUsdc6(address), and a claim(address) that returns THREE words - the selector is #6's, so a two-word decode still reads the first two.",
+  },
+  {name: "ArgusQuoteRouteRegistry", role: "singleton", key: "registry"},
+  {name: "ArgusUsdcConverter", role: "singleton", key: "converter"},
+  {name: "ArgusKeeperForwarder", role: "singleton", key: "forwarder"},
+];
 
 // --------------------------------------------------------------- signatures --
 
@@ -517,6 +588,39 @@ async function verify(url, bundle) {
     }
   }
 
+  // 7. PORTAL #7, ONLY ONCE IT IS DEPLOYED. Until then there is nothing on
+  //    chain to check and the bundle says so; checking would be asserting
+  //    against null addresses. The three asked here are the three the site's
+  //    behaviour turns on: the discriminator, the record width, and that the
+  //    Portal names the registry the bundle publishes.
+  if (bundle.portal7.deployed) {
+    const p7 = bundle.portal7.addresses.portal;
+    const registrySel = selector({name: "registry", inputs: []});
+    const got = addrAt(await call(url, p7, registrySel));
+    const want = (bundle.portal7.addresses.registry ?? "").toLowerCase();
+    if (got !== want) problems.push(`Portal #7.registry() = ${got}, bundle says ${want}`);
+    else note(`Portal #7.registry() agrees`);
+
+    const words = await tryCall(url, p7, wordsSel);
+    if (words === null || Number(BigInt(words)) !== 11) {
+      problems.push(`Portal #7.LAUNCH_STRUCT_WORDS() = ${words === null ? "reverts" : Number(BigInt(words))}, expected 11`);
+    } else note(`Portal #7.LAUNCH_STRUCT_WORDS() = 11`);
+
+    // THE CONTROL FOR THE DISCRIMINATOR, and it is the half that would fail
+    // silently: if Portal #6 ever answered registry(), every #6 launch would be
+    // read as a #7 one and the site would ask its splitter for a bucket it does
+    // not have.
+    if ((await tryCall(url, portal, registrySel)) !== null) {
+      problems.push("Portal #6 answers registry(), so it can no longer be told apart from Portal #7");
+    } else note("Portal #6 still reverts on registry(), which is what separates the two");
+
+    for (const [name, c] of Object.entries(bundle.portal7.contracts)) {
+      if (!c.address) problems.push(`portal7 says deployed but ${name} has no address`);
+    }
+  } else {
+    note("Portal #7 is not deployed; its ABIs are published with null addresses and nothing was asked of chain");
+  }
+
   console.log("");
   if (problems.length) {
     for (const p of problems) console.error(`FAIL  ${p}`);
@@ -529,6 +633,24 @@ async function verify(url, bundle) {
 // ------------------------------------------------------------------ bundle --
 
 function build() {
+  // Portal #7's ABIs, with whatever addresses the site's deploy file carries -
+  // null until deploy day. Built apart from `contracts` so an undeployed
+  // address can never land in a map whose every other value is callable.
+  const contracts7 = {};
+  for (const c of CONTRACTS_7) {
+    const a = artifact(c.name);
+    contracts7[c.name] = {
+      address: PORTAL7[c.key] ?? null,
+      role: c.role,
+      ...(c.role === "implementation"
+        ? {note: "EIP-1167 clone target. Each launch has its own clone; this ABI describes every one."}
+        : {}),
+      ...(c.decodes ? {decodes: c.decodes} : {}),
+      abi: a.abi,
+      events: Object.fromEntries(a.abi.filter((i) => i.type === "event").map((i) => [sigOf(i), topic0(i)])),
+    };
+  }
+
   const contracts = {};
   for (const c of [...CONTRACTS, ...CONTRACTS_5]) {
     const a = artifact(c.name);
@@ -673,7 +795,12 @@ function build() {
     // Add a new key; never retype an old one. `answers10On` is the one this
     // nearly happened to. Never rename one either: the four v1 contract keys
     // were renamed to their #6 names and had to come back. See `CONTRACTS_5`.
-    version: 2,
+    // 3 adds the `portal7` key: Portal #7's ABIs, published with null addresses
+    // until it is deployed. NOTHING ELSE MOVED, and that is the rule this number
+    // exists to let a parser trust - every v1 and v2 key keeps its name, its
+    // type and its content, so a reader built against 2 keeps working against 3
+    // and simply does not see #7.
+    version: 3,
     // The Portal's deploy block doubles as the bundle's identity: a consumer
     // comparing this number against the Portal it is talking to knows whether
     // it holds the right file, and unlike a semver it cannot be bumped by
@@ -873,6 +1000,43 @@ function build() {
       hookFlags: "0x2044",
     },
 
+    /**
+     * PORTAL #7, WHICH IS NOT DEPLOYED WHEN `deployed` IS FALSE - and while it
+     * is false every address here is null and NOTHING in it can be called.
+     *
+     * It is a key of its own rather than more entries in `contracts` for the
+     * reason `version` gives: a v2 key keeps its type, and every value in
+     * `contracts` carries an address a parser can lowercase. The ABIs are the
+     * compiler's, so a reader can build against #7 before it exists; the
+     * addresses arrive the day an operator fills in
+     * ark-web/lib/portal7.deploy.json.
+     *
+     * WHAT AN INDEXER MUST KNOW ABOUT #7, AND IT IS ONE SENTENCE: its record is
+     * the SAME eleven words as #6 and word 10 is still the pool's pairing
+     * quote, so #7 launches decode with `launchesCurrent` unchanged - but the
+     * PAYOUT asset is not in the record at all. Read it from the launch's
+     * splitter (`converts()`) or its tracker (`payoutAsset()`).
+     */
+    portal7: {
+      deployed: PORTAL7_DEPLOYED,
+      note: PORTAL7_DEPLOYED
+        ? "Deployed. The record is #6's eleven words; registry() tells the two apart. The payout asset is NOT in the record: read converts() on the splitter or payoutAsset() on the tracker."
+        : "NOT DEPLOYED. The ABIs are generated from the compiled artifacts and the addresses are null. Nothing here can be called yet.",
+      launchStructWordsAnswer: 11,
+      discriminator:
+        "registry() answers on Portal #7 and reverts on Portal #6. LAUNCH_STRUCT_WORDS() answers 11 on BOTH and cannot separate them.",
+      launchSignature: sigOf(artifact("ArgusV4Portal7").abi.find((i) => i.type === "function" && i.name === "launch")),
+      expectConvert:
+        "The fourteenth launch field: 0 either, 1 must pay out in the QUOTE (the default quote or a keep-listed one), 2 must pay out in USDC (converted). A mismatch reverts PayoutAssetChanged(payout) before anything is deployed, and a value above 2 reverts ExpectConvertOutOfRange. A USDC launch takes 1, never 2.",
+      addresses: Object.fromEntries(
+        ["portal", "registry", "forwarder", "converter", "tokenImpl", "splitterImpl", "lockerImpl", "trackerImpl", "launchConfig"].map(
+          (k) => [k, PORTAL7[k] ?? null]
+        )
+      ),
+      deployBlock: PORTAL7.deployBlock ?? null,
+      contracts: contracts7,
+    },
+
     // Last, and deliberately so: this is the bulk of the file, and every field
     // above is what a reader needs in order to use it.
     contracts,
@@ -881,12 +1045,8 @@ function build() {
 
 // -------------------------------------------------------------------- main --
 
-const argv = process.argv.slice(2);
-const flag = (n, d) => {
-  const i = argv.indexOf(n);
-  return i >= 0 ? argv[i + 1] : d;
-};
-
+// `argv` and `flag` are parsed at the top of this file, where `--artifacts` is
+// needed before the first artifact is read.
 const out = resolve(flag("--out", DEFAULT_OUT));
 const bundle = build();
 

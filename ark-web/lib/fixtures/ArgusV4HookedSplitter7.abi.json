@@ -1,0 +1,678 @@
+{
+  "source": "contracts-ark/src/ArgusV4HookedSplitter7.sol",
+  "branch": "feat/portal7",
+  "commit": "d3e202f+wt",
+  "compiler": "0.8.24+commit.e11b9ed9",
+  "note": "A SUBSET of forge out/ArgusV4HookedSplitter7.sol/ArgusV4HookedSplitter7.json: what the fee card and the payout walk read, and every error. Regenerate from the forge artifact once feat/portal7 lands, never by hand: this was taken from the branch's WORKING TREE at d3e202f while it was being finalised.",
+  "methodIdentifiers": {
+    "STALE_AFTER()": "08ccb24f",
+    "accountedQuote6()": "66c179ce",
+    "accountedToken18()": "4118793a",
+    "accountedUsdc6()": "e768d5d5",
+    "bindRange(int24,int24)": "4d067494",
+    "burnBps()": "53deb3d6",
+    "claim(address)": "1e83409a",
+    "claimableQuote6(address)": "46474a93",
+    "claimableToken18(address)": "312207f2",
+    "claimableUsdc6(address)": "9ffae942",
+    "convert(uint256,uint256)": "96e4ee3d",
+    "convertCapPpm()": "f70e8748",
+    "convertClock()": "c87816c3",
+    "convertWindow()": "0ccbd7ed",
+    "converter()": "bd38837b",
+    "converts()": "fb0be34a",
+    "creator()": "02d05d3f",
+    "creatorBps()": "de90e29b",
+    "defaultQuoteAsset()": "7bec3466",
+    "distribute()": "e4fc6b6d",
+    "dividendBps()": "e51fde32",
+    "hook()": "7f5a7c7b",
+    "initialize((address,address,address,address,address,address,address,address,uint24,int24,bool,uint16,uint16[4]))": "e67ddf8e",
+    "keeper()": "aced1661",
+    "liquidityBps()": "c9f62af2",
+    "locker()": "d7b96d4e",
+    "pendingPrincipalQuote6()": "622d9efd",
+    "pendingPrincipalToken18()": "3dac5182",
+    "poolFee()": "089fe6aa",
+    "poolId()": "3e0dc34e",
+    "poolKey()": "182148ef",
+    "poolManager()": "dc4c90d3",
+    "portal()": "6425666b",
+    "quoteAsset()": "fdf262b7",
+    "quoteIsToken0()": "9f12b90f",
+    "rangeBound()": "b2c9245b",
+    "registry()": "7b103999",
+    "releaseStale()": "06f8d497",
+    "rewardTracker()": "6bcb411a",
+    "route()": "d96661ef",
+    "sqrtLowerX96()": "50978417",
+    "sqrtUpperX96()": "0f277f56",
+    "stateView()": "4c4a3c25",
+    "swapBudgetRemainingPpm()": "5279b214",
+    "swapWindow()": "1a9a2909",
+    "tickLower()": "59c4f905",
+    "tickSpacing()": "d0c93a7c",
+    "tickUpper()": "55b812a8",
+    "toConvertCreator()": "1bc5dc55",
+    "toConvertDividend()": "2b30f8b3",
+    "toConvertTreasury()": "34ede8e4",
+    "token()": "fc0c546a",
+    "trackerPayoutAsset()": "c5814ba8",
+    "treasury()": "61d027b3",
+    "treasuryBps()": "4dc10ea1",
+    "unlockCallback(bytes)": "91dd7346"
+  },
+  "abi": [
+    {
+      "type": "function",
+      "name": "burnBps",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint16",
+          "internalType": "uint16"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "claim",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "amountUsdc6",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "amount18",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "usdcOut6",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "claimableQuote6",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "amountUsdc6",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "claimableToken18",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "amountToken18",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "claimableUsdc6",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "amountUsdc6",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "converter",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "converts",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "creator",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "creatorBps",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint16",
+          "internalType": "uint16"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "defaultQuoteAsset",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "dividendBps",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint16",
+          "internalType": "uint16"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "keeper",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "liquidityBps",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint16",
+          "internalType": "uint16"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "quoteAsset",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "registry",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "sqrtLowerX96",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint160",
+          "internalType": "uint160"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "sqrtUpperX96",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint160",
+          "internalType": "uint160"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "token",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "treasury",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "treasuryBps",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint16",
+          "internalType": "uint16"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "event",
+      "name": "Accrued",
+      "inputs": [
+        {
+          "name": "to",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "currency",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "Claimed",
+      "inputs": [
+        {
+          "name": "to",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "currency",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "ConversionFailed",
+      "inputs": [
+        {
+          "name": "amountIn",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "minOut",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "Converted",
+      "inputs": [
+        {
+          "name": "quoteSpent",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "usdcOut",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "depth",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "capped",
+          "type": "bool",
+          "indexed": false,
+          "internalType": "bool"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "Paid",
+      "inputs": [
+        {
+          "name": "to",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "currency",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "PayFailed",
+      "inputs": [
+        {
+          "name": "to",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "currency",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "PayoutFrozen",
+      "inputs": [
+        {
+          "name": "converts",
+          "type": "bool",
+          "indexed": false,
+          "internalType": "bool"
+        },
+        {
+          "name": "venue",
+          "type": "uint8",
+          "indexed": false,
+          "internalType": "enum QuoteVenue"
+        },
+        {
+          "name": "pool",
+          "type": "address",
+          "indexed": false,
+          "internalType": "address"
+        },
+        {
+          "name": "keeper",
+          "type": "address",
+          "indexed": false,
+          "internalType": "address"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "error",
+      "name": "AlreadyInitialized",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "ConvertCapExhausted",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "InvalidAllocation",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "InvalidRange",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "InvalidTreasuryShare",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "LiquidityOverflow",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NoKeeper",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NoRoute",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotKeeper",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotPoolManager",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotStale",
+      "inputs": [
+        {
+          "name": "at",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "NotUnlocking",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NothingToClaim",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NothingToConvert",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "OnlyPortal",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "PayoutAssetMismatch",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "PriceZero",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "QuoteDividendCannotConvert",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "QuoteOverspent",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "RangeAlreadyBound",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "RangeInvalid",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "ReentrancyGuardReentrantCall",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "RegistryUnreadable",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "TierDisabled",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "TransferFailed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "ZeroAddress",
+      "inputs": []
+    }
+  ]
+}

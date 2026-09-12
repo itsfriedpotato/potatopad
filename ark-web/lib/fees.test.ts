@@ -3,11 +3,12 @@ import {readFileSync} from "node:fs";
 import {describe, it} from "node:test";
 import type {Address} from "viem";
 
-import {ARGUS_PORTALS, portalIsClaimOnly, toNative18} from "./arc";
+import {ARGUS_PORTALS, PORTAL7_ADDRESS, portalIsClaimOnly, toNative18} from "./arc";
 import {
   anyParked,
   canClaim,
   claimParkedButton,
+  creatorPaidRead,
   creatorShareNote,
   creatorShareOfWaiting,
   waitingNote,
@@ -18,6 +19,7 @@ import {
   hasPending,
   isCreator,
   paidFigures,
+  paidFromRead,
   paidLifetimeNote,
   paidNote,
   parkedNote,
@@ -32,6 +34,7 @@ import {
   type CreatorPayout,
   type FeeButtonAction,
   type LockerView,
+  type QuoteUnit,
 } from "./fees";
 
 /* --------------------------------------------------------------------------- *
@@ -78,6 +81,12 @@ function view(over: Partial<LockerView> = {}): LockerView {
     // The hooked line's token-leg park. Null is the v3 default - `ArgusFeeLocker`
     // has no such mapping to read - and the tests that care set it.
     parkedCreatorToken18: null,
+    // PORTAL #7's USDC buckets, and null is what every earlier line reads:
+    // those splitters have no `claimableUsdc6` to ask. Null rather than 0n is
+    // what keeps "this line has no such mapping" from rendering as "nothing is
+    // waiting for you"; the #7 tests set them explicitly.
+    parkedCreatorUsdc6: null,
+    parkedTreasuryUsdc6: null,
     // THE PUSH BUILD, which is what every Portal on chain is today. Every test
     // in this file that expects failure copy depends on this default, and that
     // is deliberate: with claim-only opted into rather than assumed, those tests
@@ -777,13 +786,19 @@ describe("yoursNote", () => {
 /// from a launch that had never paid anybody.
 function payout(over: Partial<CreatorPayout> = {}): CreatorPayout {
   return {
-    paidQuote6: 197_803_814n,
+    paidUsdc6: 197_803_814n,
+    // A USDC launch: its whole quote leg is `paidUsdc6`, so there is no second
+    // quote bucket and no unit to name for one.
+    paidQuoteRaw: 0n,
+    paidQuote: null,
     paidToken18: 0n,
     // Thirteen distinct transactions, which is what $LOCK's splitter had really
     // paid its creator when this was written.
     payments: 13,
     parkedNative18: 0n,
     parkedToken18: 0n,
+    // Portal #7's bucket, absent on the line this fixture describes.
+    parkedUsdc6: null,
     // A launch that DOES pay its creator. Zero is a different sentence and has
     // its own test; making it the default would hide the ordinary case.
     creatorBps: 5_000,
@@ -798,14 +813,14 @@ describe("hasPaidHistory", () => {
     // NOT "there are no payments". A partial walk returns null and the block
     // does not render, because a partial sum is a smaller, plausible, wrong
     // number - measured at a fourteenth of the truth on a live launch.
-    assert.equal(hasPaidHistory(payout({paidQuote6: null})), false);
+    assert.equal(hasPaidHistory(payout({paidUsdc6: null})), false);
   });
 
   it("is true for a complete walk that found nothing", () => {
     // Zero is a finding. "This launch has paid out nothing yet" is exactly the
     // news a creator opening a fresh launch needs, and it is the opposite news
     // from "we could not look".
-    assert.equal(hasPaidHistory(payout({paidQuote6: 0n, paidToken18: 0n})), true);
+    assert.equal(hasPaidHistory(payout({paidUsdc6: 0n, paidToken18: 0n})), true);
   });
 });
 
@@ -822,17 +837,17 @@ describe("paidNote is the CLAIMABLE tile's line, and separates the two zeros", (
     // What the launch has paid over its LIFE is the other tile's job. Splitting
     // them is what lets each figure carry its own explanation instead of one
     // sentence trying to cover both.
-    const note = paidNote(payout({paidQuote6: 0n, paidToken18: 0n}));
+    const note = paidNote(payout({paidUsdc6: 0n, paidToken18: 0n}));
     assert.match(note, /^Nothing waiting$/i);
   });
 
   it("gives those two states different sentences", () => {
     // The whole feature is that these two "$0.00 to claim" cards do not read
     // the same. An edit that collapses them passes every other test here.
-    assert.notEqual(paidNote(payout()), paidNote(payout({paidQuote6: 0n, paidToken18: 0n})));
+    assert.notEqual(paidNote(payout()), paidNote(payout({paidUsdc6: 0n, paidToken18: 0n})));
     assert.notEqual(
       paidLifetimeNote(payout()),
-      paidLifetimeNote(payout({paidQuote6: 0n, paidToken18: 0n}))
+      paidLifetimeNote(payout({paidUsdc6: 0n, paidToken18: 0n}))
     );
   });
 
@@ -861,10 +876,10 @@ describe("paidNote is the CLAIMABLE tile's line, and separates the two zeros", (
     // the site as broken.
     for (const p of [
       payout(),
-      payout({paidQuote6: 0n, paidToken18: 0n}),
+      payout({paidUsdc6: 0n, paidToken18: 0n}),
       payout({parkedNative18: 5n}),
       payout({parkedNative18: null}),
-      payout({creatorBps: 0, paidQuote6: 0n, paidToken18: 0n}),
+      payout({creatorBps: 0, paidUsdc6: 0n, paidToken18: 0n}),
     ]) {
       assert.doesNotMatch(paidNote(p), /\bclaim (it|them|now|here)\b|press|button|connect/i);
     }
@@ -890,14 +905,14 @@ describe("paidNote is the CLAIMABLE tile's line, and separates the two zeros", (
   });
 
   it("is silent when there is no history to talk about", () => {
-    assert.equal(paidNote(payout({paidQuote6: null})), "");
+    assert.equal(paidNote(payout({paidUsdc6: null})), "");
   });
 
   it("stays silent when the lifetime tile already explains the zero", () => {
     // A launch that pays its creator nothing has TWO zeros and one reason. The
     // reason belongs beside the lifetime figure; repeating it here would fill
     // the card with two sentences saying the same thing.
-    assert.equal(paidNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 0})), "");
+    assert.equal(paidNote(payout({paidUsdc6: 0n, paidToken18: 0n, creatorBps: 0})), "");
   });
 });
 
@@ -953,9 +968,9 @@ describe("the claim-only line, where a waiting balance is not a failure", () => 
     // the very launches that are working correctly.
     for (const over of [
       {},
-      {paidQuote6: 0n, paidToken18: 0n},
-      {creatorBps: 0, paidQuote6: 0n, paidToken18: 0n},
-      {paidQuote6: null},
+      {paidUsdc6: 0n, paidToken18: 0n},
+      {creatorBps: 0, paidUsdc6: 0n, paidToken18: 0n},
+      {paidUsdc6: null},
       {parkedNative18: null, parkedToken18: null},
     ] as Partial<CreatorPayout>[]) {
       assert.equal(
@@ -1046,6 +1061,15 @@ describe("portalIsClaimOnly is where the two builds are told apart", () => {
     const claimOnly = new Set([
       "0xa5628a11c412596e1f63b75a2c0284f843c549d6", // #6
       "0x07a688a001f416cc433c68ff56aa26bc5131cc6e", // #5
+      // 🔴 PORTAL #7 JOINS BOTH LISTS ON THE SAME DAY, AND THIS READS THE
+      // ADDRESS RATHER THAN REPEATING IT. `ArgusV4HookedSplitter7` is a copy of
+      // #6's splitter and accrues the creator's share the same way, so it is
+      // claim-only by construction - and the moment an operator fills
+      // lib/portal7.deploy.json, #7 enters ARGUS_PORTALS, which this loop walks.
+      // Hardcoding the pair above without this made the suite go red on deploy
+      // day rather than on the edit that caused it; measured by filling the file
+      // with dummy addresses and running this suite.
+      ...(PORTAL7_ADDRESS ? [PORTAL7_ADDRESS.toLowerCase()] : []),
     ]);
     for (const portal of ARGUS_PORTALS) {
       assert.equal(portalIsClaimOnly(portal), claimOnly.has(portal.toLowerCase()), portal);
@@ -1150,7 +1174,7 @@ describe("paidLifetimeNote says what the lifetime figure counts", () => {
     // dividends. The block read "$0.00 - nothing has been paid out yet, your
     // fees are sent to you automatically once the first ones come in", on a
     // launch where the first ones can never come. Seen on the real page.
-    const note = paidLifetimeNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 0}));
+    const note = paidLifetimeNote(payout({paidUsdc6: 0n, paidToken18: 0n, creatorBps: 0}));
     assert.match(note, /pays its creator nothing/i);
     assert.doesNotMatch(note, /yet/i);
   });
@@ -1166,13 +1190,13 @@ describe("paidLifetimeNote says what the lifetime figure counts", () => {
     // the tracker null that told a token paying 100% dividends that it pays
     // none.
     assert.equal(
-      paidLifetimeNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: null})),
-      paidLifetimeNote(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 5_000}))
+      paidLifetimeNote(payout({paidUsdc6: 0n, paidToken18: 0n, creatorBps: null})),
+      paidLifetimeNote(payout({paidUsdc6: 0n, paidToken18: 0n, creatorBps: 5_000}))
     );
   });
 
   it("is silent when there is no history", () => {
-    assert.equal(paidLifetimeNote(payout({paidQuote6: null})), "");
+    assert.equal(paidLifetimeNote(payout({paidUsdc6: null})), "");
   });
 });
 
@@ -1186,8 +1210,8 @@ describe("the three zero-states stay distinguishable as pairs", () => {
 
   it("tells apart already-paid, nothing-yet, and never", () => {
     const alreadyPaid = pair(payout());
-    const nothingYet = pair(payout({paidQuote6: 0n, paidToken18: 0n}));
-    const never = pair(payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 0}));
+    const nothingYet = pair(payout({paidUsdc6: 0n, paidToken18: 0n}));
+    const never = pair(payout({paidUsdc6: 0n, paidToken18: 0n, creatorBps: 0}));
     assert.notEqual(alreadyPaid, nothingYet);
     assert.notEqual(nothingYet, never);
     assert.notEqual(alreadyPaid, never);
@@ -1197,8 +1221,8 @@ describe("the three zero-states stay distinguishable as pairs", () => {
     // A zero with no words beside it is the exact state a creator misread as a
     // broken site. Whichever of the two lines carries it, SOMETHING must.
     for (const p of [
-      payout({paidQuote6: 0n, paidToken18: 0n}),
-      payout({paidQuote6: 0n, paidToken18: 0n, creatorBps: 0}),
+      payout({paidUsdc6: 0n, paidToken18: 0n}),
+      payout({paidUsdc6: 0n, paidToken18: 0n, creatorBps: 0}),
       payout({parkedNative18: 5n}),
       payout({parkedNative18: null, parkedToken18: null}),
     ]) {
@@ -1227,13 +1251,84 @@ describe("paidFigures", () => {
   });
 
   it("shows a dash, not a dollar figure, for anything unread", () => {
-    const f = paidFigures(payout({paidQuote6: null, parkedNative18: null}));
+    const f = paidFigures(payout({paidUsdc6: null, parkedNative18: null}));
     assert.equal(f.paid, "-");
     assert.equal(f.parked, "-");
   });
 
   it("names a sub-cent total rather than rounding it away to $0.00", () => {
-    assert.equal(paidFigures(payout({paidQuote6: 500n})).paid, "<$0.01");
+    assert.equal(paidFigures(payout({paidUsdc6: 500n})).paid, "<$0.01");
+  });
+});
+
+describe("a payout in three currencies: USDC, the launch's quote, and the token", () => {
+  const ARGUS: QuoteUnit = {symbol: "ARGUS", decimals: 18};
+  /// 5,723.58 ARGUS, the creator share the BABYARGUS fee-path simulation
+  /// accrued and `claim` paid in full (SPEC_QUOTE_AUTO_ADMISSION.md 8.1).
+  const ARGUS_PAID = 5_723_580_000_000_000_000_000n;
+
+  it("heads with the quote amount when the quote is all a Portal #6 launch ever paid", () => {
+    // "$0.00" over ARGUS payments reads as no money. It is not converted to
+    // dollars either: ARGUS paid last week is not worth today's price.
+    const f = paidFigures(payout({paidUsdc6: 0n, paidQuoteRaw: ARGUS_PAID, paidQuote: ARGUS}));
+    assert.equal(f.paid, "5,723.58 ARGUS");
+    assert.equal(f.alsoPaidInQuote, "");
+  });
+
+  it("heads with dollars when Portal #7 paid USDC too, and names the quote leg beside it", () => {
+    const f = paidFigures(payout({paidUsdc6: 12_500_000n, paidQuoteRaw: ARGUS_PAID, paidQuote: ARGUS}));
+    assert.equal(f.paid, "$12.50");
+    assert.equal(f.alsoPaidInQuote, "5,723.58 ARGUS");
+  });
+
+  it("never reads the 18dp quote leg as 6dp dollars", () => {
+    // The trap the old two-bucket sum walked into: 5,723.58 ARGUS read as USDC
+    // is $5,723,580,000,000,000.
+    const f = paidFigures(payout({paidUsdc6: 0n, paidQuoteRaw: ARGUS_PAID, paidQuote: ARGUS}));
+    assert.doesNotMatch(f.paid, /\$/);
+  });
+
+  it("counts a quote-only payout as paid in both sub-lines", () => {
+    const p = payout({paidUsdc6: 0n, paidQuoteRaw: ARGUS_PAID, paidQuote: ARGUS, paidToken18: 0n});
+    assert.equal(paidNote(p), "All sent, nothing waiting");
+    assert.equal(paidLifetimeNote(p), "Across 13 payments");
+  });
+
+  it("keeps a USDC launch exactly as it was", () => {
+    const f = paidFigures(payout());
+    assert.equal(f.paid, "$197.80");
+    assert.equal(f.alsoPaidInQuote, "");
+  });
+
+  it("crosses to the card with the quote's unit riding beside its amount", () => {
+    const read = creatorPaidRead(
+      {usdc6: 1n, quoteRaw: ARGUS_PAID, token18: 2n, payments: 3},
+      ARGUS
+    );
+    assert.deepEqual(read, {usdc6: "1", quoteRaw: ARGUS_PAID.toString(), token18: "2", payments: 3, quote: ARGUS});
+    assert.deepEqual(paidFromRead(read), {
+      paidUsdc6: 1n,
+      paidQuoteRaw: ARGUS_PAID,
+      paidQuote: ARGUS,
+      paidToken18: 2n,
+      payments: 3,
+    });
+  });
+
+  it("withholds a quote leg nothing can name the unit of, rather than print a raw number", () => {
+    assert.equal(creatorPaidRead({usdc6: 0n, quoteRaw: 1n, token18: 0n, payments: 1}, null), null);
+    // No quote leg, no unit needed: a USDC launch the site cannot name is fine.
+    assert.notEqual(creatorPaidRead({usdc6: 5n, quoteRaw: 0n, token18: 0n, payments: 1}, null), null);
+  });
+
+  it("reads an absent walk as every figure unknown, never as zeros", () => {
+    assert.deepEqual(paidFromRead(null), {
+      paidUsdc6: null,
+      paidQuoteRaw: null,
+      paidQuote: null,
+      paidToken18: null,
+      payments: null,
+    });
   });
 });
 
@@ -1247,13 +1342,33 @@ describe("parkedRows", () => {
     // Creator: $5.00" are one balance printed twice, and a reader concludes
     // there are two of them.
     const v = view({parkedCreatorNative18: toNative18(5_000_000n)});
-    assert.deepEqual(parkedRows(v, true), {show: false, creator: false, treasury: false});
-    assert.deepEqual(parkedRows(v, false), {show: true, creator: true, treasury: false});
+    // The two USDC flags are Portal #7's, and they are false throughout here:
+    // this launch is on an earlier line, which has no such mapping to read.
+    assert.deepEqual(parkedRows(v, true), {
+      show: false,
+      creator: false,
+      treasury: false,
+      creatorUsdc: false,
+      treasuryUsdc: false,
+    });
+    assert.deepEqual(parkedRows(v, false), {
+      show: true,
+      creator: true,
+      treasury: false,
+      creatorUsdc: false,
+      treasuryUsdc: false,
+    });
   });
 
   it("keeps the treasury's row either way, because nothing else shows it", () => {
     const v = view({parkedTreasuryNative18: toNative18(1n)});
-    assert.deepEqual(parkedRows(v, true), {show: true, creator: false, treasury: true});
+    assert.deepEqual(parkedRows(v, true), {
+      show: true,
+      creator: false,
+      treasury: true,
+      creatorUsdc: false,
+      treasuryUsdc: false,
+    });
   });
 
   it("agrees with anyParked when nothing has been shown above", () => {
@@ -1283,6 +1398,7 @@ function claimIn(over: Partial<Parameters<typeof claimParkedButton>[0]> = {}) {
     account: CREATOR,
     parkedNative18: toNative18(5_000_000n),
     parkedToken18: 0n,
+    parkedUsdc6: null,
     busy: null,
     ...over,
   });
@@ -1794,9 +1910,16 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // test below is what keeps them removed. The parked rows stay, and stay
     // pinned: they are a failure ledger, and showing the creator the treasury's
     // stranded balance is exactly the swap this assertion exists to catch.
+    // FOUR ROWS SINCE PORTAL #7, and the two new ones are a second CURRENCY
+    // rather than a second figure for the same money: `claimableQuote6` and
+    // `claimableUsdc6` are different mappings, and on a converted launch only
+    // the USDC one has anything in it. Each row still names its own figure, so
+    // a swap between any two of the four is a diff in this object.
     assert.deepEqual(rows, {
       Creator: "parkedCreator",
       Treasury: "parkedTreasury",
+      "Creator, USDC": "parkedCreatorUsdc",
+      "Treasury, USDC": "parkedTreasuryUsdc",
     });
   });
 
@@ -1886,8 +2009,24 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // A field used twice means one of them displaced another: the "Yours"
     // headline rendering `figures.parkedCreator` shows a visitor the CREATOR's
     // balance as their own, and `figures.yours` then appears nowhere.
-    for (const field of ["parkedCreator", "parkedTreasury", "yours"]) {
+    // 🔴 THE TWO USDC FIELDS COUNT SEPARATELY, AND THE SPLIT MATTERS: a
+    // `parkedCreatorUsdc` rendered where `parkedTreasuryUsdc` belongs shows a
+    // creator the treasury's converted balance as their own, which is the same
+    // swap this assertion has always been about, in a second currency.
+    //
+    // `parkedCreator` is counted with `split` on the exact field name, so
+    // `parkedCreatorUsdc` would also match a naive `includes` of the shorter
+    // name - hence the count is taken on the longer names too and each must be
+    // exactly one.
+    for (const field of ["parkedCreatorUsdc", "parkedTreasuryUsdc", "yours"]) {
       const n = src.split(`figures.${field}`).length - 1;
+      assert.equal(n, 1, `figures.${field} is rendered ${n} times, expected exactly 1`);
+    }
+    // The quote-leg rows, counted net of the USDC ones whose names contain
+    // theirs: `figures.parkedCreator` appears once for the row and once inside
+    // `figures.parkedCreatorUsdc`.
+    for (const field of ["parkedCreator", "parkedTreasury"]) {
+      const n = src.split(`figures.${field}`).length - 1 - (src.split(`figures.${field}Usdc`).length - 1);
       assert.equal(n, 1, `figures.${field} is rendered ${n} times, expected exactly 1`);
     }
 
@@ -1996,9 +2135,13 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
       !src.includes("A collect could not pay these directly"),
       "the vault block still carries the sentence that assumes every row failed"
     );
+    // EITHER CURRENCY COUNTS AS A ROW. Portal #7 can show a creator's row whose
+    // only content is the USDC bucket, and a sentence told `creator: false`
+    // there would describe a block that is on screen - so the flags the sentence
+    // is given are the ROWS, not the quote leg alone.
     assert.match(
       src,
-      /parkedNote\(\{\s*creator:\s*parked\.creator,\s*treasury:\s*parked\.treasury/,
+      /parkedNote\(\{\s*creator:\s*parked\.creator\s*\|\|\s*parked\.creatorUsdc,\s*treasury:\s*parked\.treasury\s*\|\|\s*parked\.treasuryUsdc/,
       "the vault sentence no longer knows which rows are showing"
     );
   });
