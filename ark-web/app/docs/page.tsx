@@ -486,7 +486,7 @@ export default function DocsPage() {
                 ["Collected by", <><Code>distribute()</Code>, permissionless</>],
                 [
                   "Schedule",
-                  "The Argus keeper calls it when the pending amount is worth the gas: a threshold, not a clock. Anyone else may call it too.",
+                  "The Argus keeper calls it automatically when the pending amount is worth the gas: a threshold, not a clock. A creator never needs to call it, and should not.",
                 ],
                 ["Holders", "USDC pushed pro rata to balance when a distribution lands. No staking, no opt-in, no claim."],
                 [
@@ -517,6 +517,25 @@ export default function DocsPage() {
                 The audit's percentages (0.2% of depth sold costs 0.29%, 12%
                 costs 14.58%) are NOT quoted: they were measured with a
                 hand-placed pot at a zero tax rate, which no live launch runs. */}
+            {/* 🔴 WHY A CREATOR IS TOLD NOT TO CRANK, WHICH IS NOT ABOUT GAS.
+                This row used to end "Anyone else may call it too", which is true
+                of the contract and was read as an instruction. ARGOS's creator
+                called distribute() thirteen times in 28 hours alongside the
+                keeper's thirteen, and every one of theirs was reported by
+                trading bots as a DEV SELL - because a bot labels whoever
+                submitted the transaction, not whose tokens moved. The tokens
+                came out of the splitter and never touched the creator's
+                balance, but the badge said otherwise and their holders saw a
+                founder dumping. The permissionlessness is a safety property, not
+                a workflow, and the docs now say so. */}
+            <p className="text-[14px] leading-[1.6] text-muted">
+              <span className="font-semibold text-bone">Creators: let the keeper do it.</span>{" "}
+              <Code>distribute()</Code> is permissionless so that the pad cannot hold anyone&apos;s
+              fees hostage, not because a creator is meant to run it. The keeper already does, on
+              every launch. A creator who calls it themselves is recorded as the sender of the
+              swap it performs, and trading bots label that a dev sell even though the tokens come
+              out of the split contract and never touch the creator&apos;s balance.
+            </p>
             <p className="text-[14px] leading-[1.6] text-muted">
               <span className="font-semibold text-bone">Known limitation.</span>{" "}
               <Code>distribute()</Code> sells at the price in the block it lands in, so a large sell

@@ -1220,10 +1220,26 @@ export function FeeClaimCard({
               <span className="text-bone">Collect.</span> Anyone can run it. It harvests the pool
               fees the locked position has earned and hands them to the vault.
             </li>
+            {/* 🔴 "ANYONE CAN RUN THIS TOO" WAS TRUE AND WAS READ AS AN
+                INSTRUCTION. ARGOS's creator cranked thirteen times in 28 hours
+                beside the keeper's thirteen, and trading bots reported every one
+                of theirs as a DEV SELL: a bot labels whoever submitted the
+                transaction, not whose tokens moved. The tokens leave the split
+                contract and never touch the creator's balance, but their
+                holders saw a founder dumping. So this step now says who runs it
+                - the keeper - and what happens to a creator who does it anyway. */}
             <li>
-              <span className="text-bone">Crank.</span> Anyone can run this too. It splits what the
-              vault is holding. The dividend, the buyback and burn, and the liquidity add all happen
-              inside it, and the creator&apos;s share is credited.
+              <span className="text-bone">Crank.</span> The keeper runs this automatically. It
+              splits what the vault is holding: the dividend, the buyback and burn, and the
+              liquidity add all happen inside it, and the creator&apos;s share is credited.
+              {isCreator ? (
+                <>
+                  {" "}
+                  <span className="text-bone">You do not need to run it</span>, and it is better if
+                  you do not: the swap would be sent from your wallet, and trading bots label that a
+                  dev sell even though the tokens come from the vault and not from you.
+                </>
+              ) : null}
             </li>
             <li>
               <span className="text-bone">Claim.</span> The creator&apos;s own step. A credited share
