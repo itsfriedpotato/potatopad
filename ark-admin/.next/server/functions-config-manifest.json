@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "functions": {
+    "/api/checks": {},
+    "/api/health": {},
+    "/api/login": {}
+  }
+}

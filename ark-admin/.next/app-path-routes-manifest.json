@@ -1,0 +1,8 @@
+{
+  "/_global-error/page": "/_global-error",
+  "/_not-found/page": "/_not-found",
+  "/api/checks/route": "/api/checks",
+  "/api/health/route": "/api/health",
+  "/api/login/route": "/api/login",
+  "/page": "/"
+}
