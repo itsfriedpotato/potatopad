@@ -42,17 +42,25 @@
  * file folds the SAME rows a second way. No chain walk, no new request, no
  * migration, and the backfill is simply the history that is already there.
  *
- * 🔴 THE INDEX ONLY HOLDS USDC-QUOTED LAUNCHES, AND THAT IS A HOLE IN THIS RULE
- * RATHER THAN A DETAIL. `tools/pnl-keeper/launches.ts` skips any launch quoted in
- * anything else on every path, including `--token`, and
- * `tools/pnl-keeper/launches.test.ts` is three tests defending that. It is right
- * about its own job: it writes a 6dp `usdc6` column and an 18dp quote leg would
- * be a cost basis a trillion times too large. But it means the ARGUS-quoted
- * launches on Portal #6 have NO rows, therefore no recorded crossing, therefore
- * can never wear this crown however large they get. They come back in
- * {Crossings.unrankable} rather than being quietly dropped, because "this token
- * has not crossed $30,000" and "nothing indexes this token" are different
- * sentences and only one of them is about the token.
+ * 🔴 THIS USED TO SAY THE INDEX HOLDS USDC-QUOTED LAUNCHES ONLY, AND THAT THE
+ * ARGUS-QUOTED LAUNCHES ON PORTAL #6 COULD THEREFORE NEVER WEAR THIS CROWN
+ * HOWEVER LARGE THEY GOT. It was true, and it is fixed rather than worked around
+ * here: `tools/pnl-keeper` now indexes every quote it can price, composing an
+ * 18dp quote leg into the 6dp dollars this fold compares against, at a rate read
+ * at the ROW'S OWN BLOCK. So a crossing recorded for an alt-quoted launch is a
+ * crossing of thirty thousand REAL dollars, measured with the money that existed
+ * when the trade happened, and it is comparable with every other row's.
+ *
+ * NOTHING IN THIS FILE CHANGED FOR THAT, WHICH IS THE POINT. `usdc6` and
+ * `price_usdc6_x18` are dollars on every row, before and after, so this fold
+ * never learns that a quote asset exists. What changes is only which tokens have
+ * checkpoints, and `unrankable` is derived from exactly that - so the seven
+ * ARGUS-quoted launches leave it by themselves on the first pass that walks them.
+ *
+ * A launch still comes back in {Crossings.unrankable} when the index cannot
+ * speak for it at all, because "this token has not crossed $30,000" and "nothing
+ * indexes this token" are different sentences and only one of them is about the
+ * token.
  */
 import {readBoardIndex, type IndexRead} from "@/lib/board/figures";
 import {KING_FLOOR_USDC6, type BoardEntry, type Crossings} from "@/lib/board";
@@ -189,10 +197,11 @@ export function foldCrossings(
 
   // 🔴 WHAT THIS INDEX CANNOT SPEAK FOR, NAMED RATHER THAN DROPPED. A launch
   // with no checkpoint has never been walked, so it has no rows, so the absence
-  // of a crossing above says nothing at all about it. Today that is every
-  // ARGUS-quoted launch on Portal #6, permanently, by the keeper's own design -
-  // see the header. A launch whose board row could not be priced is here for a
-  // different reason and the same consequence.
+  // of a crossing above says nothing at all about it. That used to be every
+  // ARGUS-quoted launch on Portal #6 permanently, by the keeper's own design;
+  // it is now only a launch the keeper has not REACHED yet, which the next pass
+  // fixes. A launch whose board row could not be priced is here for a different
+  // reason and the same consequence.
   //
   // Sorted so the list is stable across renders rather than following whatever
   // order the board happened to build.
