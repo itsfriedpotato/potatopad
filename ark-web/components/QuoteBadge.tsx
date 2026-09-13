@@ -181,21 +181,32 @@ export const QUOTE_BADGE_PX = 18;
 export function QuoteBadge({
   quote,
   className = "",
+  logo,
 }: {
   /// The launch's own quote asset, straight off its record.
   quote: string;
   /// Positioning only, from whichever surface is drawing it. The box, the
   /// rounding and the shrink guard are this component's and are not passed in.
   className?: string;
+  /// The quote's own art, read off chain by {readQuoteUsd} and passed down.
+  ///
+  /// 🔴 IT WINS OVER THE REGISTRY, and the order matters. The registry is two
+  /// pinned files for the two quotes worth pinning: Arc USDC, which answers no
+  /// `logo()`, and ARGUS, which is ours and is on screen constantly enough that
+  /// a remote gateway in the corner of every card is a bad trade. Everything
+  /// else reads its own art, so a quote the Safe approves tomorrow draws
+  /// correctly with no code change. Null still falls through to the disc.
+  logo?: string | null;
 }) {
   const known = knownQuote(quote);
+  const art = known?.logo ?? logo ?? null;
   const label = quoteName(quote);
   const title = `Quoted in ${label}`;
 
-  if (known?.logo) {
+  if (art) {
     return (
       <img
-        src={known.logo}
+        src={art}
         alt={label}
         width={QUOTE_BADGE_PX}
         height={QUOTE_BADGE_PX}

@@ -28,6 +28,7 @@
 import {isAddress, parseAbi, type Address, type Hex} from "viem";
 
 import {ARGUS_PORTALS} from "@/lib/arc";
+import {resolveLogo} from "@/lib/board";
 import {resolveLaunch, type LaunchReader} from "@/lib/portals";
 import {ARC_V4, poolIdFor, USDC_6, V4_POOL_FEE, V4_TICK_SPACING} from "@/lib/v4";
 
@@ -80,6 +81,19 @@ export type QuoteUsd = {
   /// scale and meaning as `BoardEntry.priceUsdc6X18`, because for a USDC-quoted
   /// launch it IS that field.
   priceUsdc6X18: bigint;
+  /// The quote's OWN art, resolved to something a browser can fetch, or null.
+  ///
+  /// 🔴 READ, NOT MATCHED AGAINST A LIST. The badge used to pick from a
+  /// two-entry registry, so the day the Safe approved a third quote the board
+  /// drew it as an anonymous disc. A quote asset is a token and it knows its own
+  /// art, and this function has already resolved it as a launch, so the read
+  /// rides in the multicall below for free: once per distinct quote per render,
+  /// not once per launch.
+  ///
+  /// OPTIONAL, because no FIGURE depends on it. A caller that builds a QuoteUsd
+  /// to compose a price should not have to invent art it will never draw, and
+  /// every existing fixture predates this field.
+  logo?: string | null;
 };
 
 /// Arc USDC priced in itself. `10**6 * 10**18` is one dollar in the scale
@@ -89,6 +103,9 @@ export type QuoteUsd = {
 export const USDC_QUOTE: QuoteUsd = {
   address: USDC_6,
   symbol: "USDC",
+  // Arc USDC's 6dp view answers no `logo()`, and would not want a remote one in
+  // the corner of every card if it did. Pinned, like the picker's.
+  logo: "/quote/usdc.png",
   decimals: 6,
   priceUsdc6X18: 10n ** 24n,
 };
@@ -112,6 +129,9 @@ export function composeUsdc6X18(quoteRawPerTokenX18Value: bigint, quote: QuoteUs
 const erc20Abi = parseAbi([
   "function decimals() view returns (uint8)",
   "function symbol() view returns (string)",
+  // Not an ERC-20 method. A token without art reverts, which is ordinary:
+  // about a third of Arc tokens expose none. `allowFailure` absorbs it.
+  "function logo() view returns (string)",
 ]);
 
 /// A v3 pool contract's price. The hookless line's pools are real contracts.
@@ -206,6 +226,7 @@ async function readOneQuoteUsd(
       contracts: [
         {address: quote, abi: erc20Abi, functionName: "decimals" as const},
         {address: quote, abi: erc20Abi, functionName: "symbol" as const},
+        {address: quote, abi: erc20Abi, functionName: "logo" as const},
         priceCall,
       ],
     });
@@ -213,7 +234,7 @@ async function readOneQuoteUsd(
     return null;
   }
 
-  const [decimalsR, symbolR, slotR] = answers;
+  const [decimalsR, symbolR, logoR, slotR] = answers;
   // READ, NEVER ASSUMED. ARGUS is 18dp and USDC's view is 6dp, and the whole
   // composition below turns on which.
   if (decimalsR?.status !== "success") return null;
@@ -234,6 +255,7 @@ async function readOneQuoteUsd(
     symbol: symbolR?.status === "success" ? String(symbolR.result) : null,
     decimals,
     priceUsdc6X18,
+    logo: logoR?.status === "success" ? resolveLogo(String(logoR.result)) : null,
   };
 }
 

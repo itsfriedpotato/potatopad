@@ -168,6 +168,18 @@ export type BoardEntry = {
   /// and the block the rate came from beside the result. Same rule as here -
   /// dollars everywhere a dollar figure is claimed - arrived at the same way.
   quoteAsset: Address;
+  /// The QUOTE's own art, already resolved to a fetchable URL, or null.
+  ///
+  /// 🔴 CARRIED ON THE ROW BECAUSE A CARD CANNOT READ IT. The badge used to pick
+  /// from a two-entry list, so the day the Safe approved a third quote the board
+  /// drew it as an anonymous disc. {readQuoteUsd} resolves each distinct quote
+  /// once for the whole board, so carrying the answer here costs nothing, where
+  /// a per-card read would cost one call per card on a board of two hundred.
+  /// Null is a quote with no art, which QuoteBadge draws as a tinted disc.
+  ///
+  /// OPTIONAL, because no FIGURE depends on it. A fixture that builds a row to
+  /// assert a dollar total should not have to invent art it never draws.
+  quoteLogo?: string | null;
 };
 
 /// `ipfs://CID` -> a gateway that a browser can actually fetch.
@@ -1031,6 +1043,7 @@ async function readBoardWith(
       sellTaxBps: taxes ? Number(taxes[1]) : null,
       taxSplitBps: taxSplit(taxes ? Number(taxes[0]) : null, creatorBps, dividendBps, burnBps),
       quoteAsset: p.quoteAsset,
+      quoteLogo: quoteUsd.get(p.quoteAsset.toLowerCase())?.logo ?? null,
     };
   });
 

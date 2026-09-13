@@ -555,7 +555,7 @@ function TokenCard({
                 board, so the sentence described an intention rather than the
                 component. `token.quoteAsset` comes off the launch record this
                 row was already decoded from and costs no read. */}
-            <QuoteBadge quote={token.quoteAsset} className="mt-0.5" />
+            <QuoteBadge quote={token.quoteAsset} logo={token.quoteLogo} className="mt-0.5" />
           </div>
           {/* THE NAME, ALWAYS, and "always" is the fix rather than the
               feature. It was hidden when it matched the ticker, on the grounds
@@ -846,7 +846,7 @@ function TokenListRow({
                 quoteLabelIsSymbol(token.quoteAsset) ? "uppercase" : "normal-case",
               ].join(" ")}
             >
-              <QuoteBadge quote={token.quoteAsset} />
+              <QuoteBadge quote={token.quoteAsset} logo={token.quoteLogo} />
               {/* The badge already carries the label as its alt text, so the
                   word beside it would be read out twice. Sighted readers get
                   both; a screen reader gets the badge's, once. */}
