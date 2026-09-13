@@ -1,15 +1,27 @@
 import {ChartCursor, type Mark} from "@/components/ChartCursor";
-import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
+import {
+  denomHasSuffix,
+  denomLabel,
+  formatDenomPrice,
+  formatDenomTotal,
+  USD_DENOM,
+  type Denomination,
+} from "@/lib/denomination";
 
 /// One observation: a price the pool actually printed, and when.
 ///
-/// `p` is USDC-6dp-per-whole-token scaled by 1e18, the same units the index
-/// stores and `formatTokenPrice` reads. It crosses as a string because bigint
-/// cannot cross a server/client boundary and because these numbers run past
-/// 2^53 at ordinary prices. Structurally identical to `PricePoint` in
-/// lib/priceSeries.ts, and declared here rather than imported from it because
-/// that module is a server-side log walker while this component is also pulled
-/// into the CLIENT bundle by components/AdvancedChart.
+/// `p` is QUOTE-BASE-UNITS-per-whole-token scaled by 1e18 - USDC 6dp units on
+/// every launch on this pad but one, and ARGUS wei on the one quoted in ARGUS.
+/// The expression that produces it has no USDC term in it (see
+/// `usdcPerTokenX18` in lib/candles.ts), so the number is right either way and
+/// what tells them apart is the `denom` prop below, never this field.
+///
+/// It crosses as a string because bigint cannot cross a server/client boundary
+/// and because these numbers run past 2^53 at ordinary prices. Structurally
+/// identical to `PricePoint` in lib/priceSeries.ts, and declared here rather
+/// than imported from it because that module is a server-side log walker while
+/// this component is also pulled into the CLIENT bundle by
+/// components/AdvancedChart.
 export type PricePoint = {t: number; p: string};
 
 /// WHERE THE POINTS CAME FROM, which decides what the READOUT may claim.
@@ -82,6 +94,7 @@ export function PriceSeriesChart({
   breakAfter = [],
   pagesTotal,
   pagesFailed,
+  denom = USD_DENOM,
 }: {
   points: PricePoint[];
   symbol: string;
@@ -138,6 +151,24 @@ export function PriceSeriesChart({
   /// is drawn, and hovering it says there is no observation there.
   pagesTotal?: number;
   pagesFailed?: number;
+  /// WHAT THE MONEY ON THIS CHART IS, and the only thing separating an ARGUS
+  /// figure from a dollar one.
+  ///
+  /// 🔴 THE POINTS DO NOT CARRY THEIR UNIT AND CANNOT. A `p` value is quote
+  /// base units per whole token at 1e18 whatever the pool holds, so an
+  /// ARGUS-quoted series is numerically indistinguishable from a USDC one: the
+  /// only tell is that the figures are about 1e12 apart, which is not something
+  /// a component may guess from. So the caller states it.
+  ///
+  /// DEFAULTS TO DOLLARS, which keeps every existing caller byte-for-byte
+  /// identical - components/AdvancedChart passes nothing, and neither does any
+  /// USDC launch - and means a new caller that forgets is wrong loudly on a
+  /// non-USDC pool rather than quietly on all of them.
+  ///
+  /// PLAIN DATA, never a formatter function: this component is pulled into the
+  /// client bundle by components/AdvancedChart, and a function cannot cross a
+  /// server/client boundary as a prop.
+  denom?: Denomination;
 }) {
   // NO STATE AND NO HOOKS HERE. The line is a static picture of a finished walk,
   // so it renders on the server and ships no JavaScript; components/ChartCursor
@@ -242,16 +273,48 @@ export function PriceSeriesChart({
   ///
   /// The expression is `(supply * priceX18) / 10^(decimals+18)`, which is the
   /// SAME expression app/token/[address]/chain.ts uses for `marketCapUsdc6`,
-  /// term for term, and the result goes through the SAME `formatCompactUsd` the
-  /// page prints its Market cap stat with. That is deliberate and it is the
-  /// whole reason the conversion lives on this side of the boundary: if the
-  /// readout and the stat above it were computed by two expressions that merely
-  /// agreed, the page would eventually argue with itself about what this token
-  /// is worth, in two figures a reader can see at the same time.
-  const money = (priceX18: string): string =>
+  /// term for term, and the result goes through the SAME formatter the page
+  /// prints its Market cap stat with. That is deliberate and it is the whole
+  /// reason the conversion lives on this side of the boundary: if the readout
+  /// and the stat above it were computed by two expressions that merely agreed,
+  /// the page would eventually argue with itself about what this token is worth,
+  /// in two figures a reader can see at the same time.
+  ///
+  /// 🔴 TWO DIVISORS, AND THEY ARE NOT INTERCHANGEABLE. `decimals` here is the
+  /// TOKEN's, and dividing by `10^(tokenDecimals + 18)` leaves the cap in the
+  /// QUOTE's base units; `formatDenomTotal` then divides by the QUOTE's
+  /// decimals. On the price fallback there is no supply multiply and
+  /// `formatDenomPrice` divides by `10^(quoteDecimals + 18)` in one step.
+  /// Threading the quote's decimals into one of those and not the other is how a
+  /// figure lands 1e12 out, which is this repository's most repeated defect.
+  ///
+  /// `unit` is the caller's choice and not a formatting detail: see the axis
+  /// note below for why the ticks go bare and the readout does not.
+  const money = (priceX18: string, unit = true): string =>
     supply
-      ? formatCompactUsd((BigInt(supply.totalSupply) * BigInt(priceX18)) / 10n ** (BigInt(supply.decimals) + 18n))
-      : formatTokenPrice(priceX18);
+      ? formatDenomTotal(
+          (BigInt(supply.totalSupply) * BigInt(priceX18)) / 10n ** (BigInt(supply.decimals) + 18n),
+          denom,
+          {unit}
+        )
+      : formatDenomPrice(priceX18, denom, {unit});
+
+  /// The same figure with a trailing ticker left off.
+  ///
+  /// 🔴 THE AXIS SAYS ITS UNIT ONCE, IN THE HEADER ROW, AND THE REASON IS
+  /// MEASURED RATHER THAN AESTHETIC. The money column's width is picked from the
+  /// LENGTHS of the labels it will hold, and the widest bucket it can pick is
+  /// 94px for sixteen characters. Appending " ARGUS" to labels that already run
+  /// to sixteen overflows that column, and a longer quote ticker overflows it by
+  /// more - on a fixed-width `shrink-0` column, which means the card itself
+  /// scrolls sideways at 400px. So the ticks carry the number and the header row
+  /// carries the word, which is the same choice already made for "UTC": said
+  /// once under the money column rather than on all five time ticks.
+  ///
+  /// It never drops a "$". For dollars the unit is a prefix and is part of the
+  /// number; {formatDenomPrice} and {formatDenomTotal} enforce that, so this is
+  /// a no-op on every USDC launch and the whole axis is unchanged there.
+  const axisMoney = (priceX18: string): string => money(priceX18, false);
 
   // Exact, from the strings. `lo` and `hi` above are doubles because the
   // geometry needs doubles, and a label taken off one would print digits the
@@ -299,7 +362,7 @@ export function PriceSeriesChart({
   /// forces, which is the entire reason the labels are HTML rather than <text>.
   const yAt = (f: number): number => H - PAD - f * (H - PAD * 2);
 
-  const yTicks = [0.25, 0.5, 0.75].map((f) => ({f, y: yAt(f), label: money(levelAt(f))}));
+  const yTicks = [0.25, 0.5, 0.75].map((f) => ({f, y: yAt(f), label: axisMoney(levelAt(f))}));
 
   /// The money column's width, chosen from the labels it will actually hold
   /// rather than from the worst case the formatter can produce.
@@ -411,6 +474,23 @@ export function PriceSeriesChart({
           at instead. */}
       <div className="mb-2 flex items-baseline gap-3">
         <span className="text-[10px] uppercase tracking-[0.09em] text-gold">{windowLabel}</span>
+        {/* 🔴 THE UNIT, SAID ONCE, AND ONLY WHERE IT IS NOT DOLLARS. This is
+            the whole of what keeps an ARGUS figure from reading as a dollar
+            one on the axis: the ticks below carry bare numbers, so without
+            this line the money column would be unlabelled. It renders nothing
+            at all for a USDC launch, where the "$" on every label is the unit
+            and adding a word beside it would be noise.
+
+            The ticker is a governance-approved asset's symbol rather than
+            creator input, but it is still an arbitrary string, so it is capped
+            and truncated the way the tape caps the token column. At 320px this
+            row holds "LAST 24 HOURS", this chip and the change percentage in
+            about 200px of the 238 available. */}
+        {denomHasSuffix(denom) && (
+          <span className="inline-block max-w-[90px] truncate align-bottom text-[10px] uppercase tracking-[0.09em] text-muted">
+            in {denomLabel(denom)}
+          </span>
+        )}
         {changePct !== null && (
           <span className={`text-[13px] tabular-nums ${up ? "text-gain" : "text-loss"}`}>
             {up ? "+" : ""}
@@ -527,7 +607,14 @@ export function PriceSeriesChart({
           // Low/High line both cut, this string and the live readout are the
           // whole of what a screen reader gets, so calling a market cap a price
           // here would be the only description of the chart and be wrong.
-          aria-label={`${symbol} ${supply ? "market cap" : "price"}, ${windowLabel.toLowerCase()}, low ${loLabel} high ${hiLabel}${
+          //
+          // The unit is named here as well as riding on `loLabel`/`hiLabel`,
+          // because a listener hears this string from the front and should know
+          // what the figures are before they arrive. Empty on dollars, so every
+          // USDC launch's accessible name is the string it always was.
+          aria-label={`${symbol} ${supply ? "market cap" : "price"}${
+            denomHasSuffix(denom) ? ` in ${denomLabel(denom)}` : ""
+          }, ${windowLabel.toLowerCase()}, low ${loLabel} high ${hiLabel}${
             holes.length ? `, with ${holes.length} unread period${holes.length === 1 ? "" : "s"}` : ""
           }. Arrow keys step through individual trades.`}
         >

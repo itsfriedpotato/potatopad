@@ -158,10 +158,22 @@ const hex = (n: bigint) => "0x" + n.toString(16);
 
 /// One observation: a price the pool printed, and exactly when.
 ///
-/// `p` is USDC-6dp-units per whole token scaled by 1e18, the scale
-/// `formatTokenPrice` reads and the same one the page header prints. It is a
-/// string because these values pass 2^53 at ordinary prices and because a
-/// bigint cannot cross a server/client boundary.
+/// `p` is QUOTE BASE UNITS per whole token scaled by 1e18. On every launch on
+/// this pad but one that is USDC's 6dp view, which is the scale
+/// `formatTokenPrice` reads and the same one the page header prints.
+///
+/// 🔴 THERE IS NO USDC TERM IN THE EXPRESSION THAT PRODUCES IT, and that is why
+/// this type needed no change when a launch quoted in 18-decimal ARGUS started
+/// charting. `usdcPerTokenX18` is `(sqrtP/2^96)^2 * 10^tokenDecimals`, inverted
+/// or not depending on which side the token sorted onto, and a Uniswap ratio is
+/// raw-per-raw whichever assets the pool holds. So the number here is right for
+/// any pair and carries no notion of what it is denominated in. What it is
+/// denominated in is the CALLER's to know: see the `denom` prop on
+/// components/PriceSeriesChart.tsx, which is the only thing separating an ARGUS
+/// line from a dollar one and cannot be inferred from these values.
+///
+/// It is a string because these values pass 2^53 at ordinary prices and because
+/// a bigint cannot cross a server/client boundary.
 export type PricePoint = {t: number; p: string};
 
 /// A block range the walk asked for and did not get.
@@ -442,6 +454,14 @@ async function fetchPage(
 /// caller reads it from the pool's own token0() rather than deriving it, and
 /// the free check on the result is that the last point must equal the price the
 /// page header prints from slot0.
+///
+/// 🔴 ON AN ALT-QUOTED LAUNCH IT MEANS "THE QUOTE SIDE" AND ONLY THE NAME IS
+/// WRONG. The argument is which side of the pair is NOT the launched token, and
+/// on BABYARGUS that side is ARGUS rather than USDC. It is not renamed because
+/// `usdcIsToken0` is the name lib/candles.ts, app/api/candles/route.ts and the
+/// indexer all use for the same boolean, and a rename in one of four places is
+/// how a caller ends up passing the token's own flag to a parameter that wants
+/// its complement - which is the failure this paragraph is warning about.
 ///
 /// Never throws. The page it feeds renders a card, and a card that cannot say
 /// "we could not read this" is worse than one that shows a hole.

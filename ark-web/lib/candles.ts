@@ -116,6 +116,16 @@ export function decodeSwap(data: string): DecodedSwap | null {
 
 /// USDC 6dp-units per whole token, scaled by 1e18. Divide by 1e24 for dollars.
 ///
+/// 🔴 THE USDC IN THE NAME IS THE CALLER'S ASSUMPTION AND NOT THIS
+/// EXPRESSION'S. There is no 6 and no 1e6 anywhere below: a Uniswap ratio is
+/// QUOTE base units per TOKEN base unit whichever assets the pool holds, and
+/// multiplying by `10**tokenDecimals` lifts the denominator to a whole token.
+/// So this same function prices an ARGUS-quoted pool correctly, in ARGUS wei
+/// rather than USDC 6dp units, and the token page's chart relies on exactly
+/// that - see the `denom` prop on components/PriceSeriesChart.tsx, which is
+/// what carries the unit the number itself does not. `quoteRawPerTokenX18` in
+/// lib/quotePricing.ts is this expression with the general name.
+///
 /// Mirrors `usdcPerTokenX18` in contracts-ark/tools/arc-tokens.mjs and the copy
 /// in app/api/live-prices/route.ts term for term, deliberately: a chart whose
 /// candle close disagreed with the price printed above it, because the two used

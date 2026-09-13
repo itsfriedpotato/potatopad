@@ -1,4 +1,10 @@
-import {formatUsd, formatTokenPrice} from "@/lib/arc";
+import {
+  denomLabel,
+  formatDenomAmount,
+  formatDenomPrice,
+  USD_DENOM,
+  type Denomination,
+} from "@/lib/denomination";
 import type {Trade, TradeScan} from "@/lib/trades";
 
 /**
@@ -7,6 +13,19 @@ import type {Trade, TradeScan} from "@/lib/trades";
  * Server-rendered, like the chart and for the same reason: the rows come from a
  * multi-page `eth_getLogs` walk decoded with the pool's orientation and
  * decimals, none of which the browser has or should be sent.
+ *
+ * 🔴 THE MONEY COLUMNS ARE NOT NECESSARILY DOLLARS, AND THE ROWS NEVER SAID
+ * THEY WERE. `Trade.usdc6` is the QUOTE leg in the quote's own base units and
+ * `priceWad` is quote base units per whole token; `priceWadFromLegs` has no USDC
+ * term in it. The field is named for the asset every launch on this pad but one
+ * is paired against, not for the one that is not. This table used to feed both
+ * to `formatUsd` and `formatTokenPrice`, which divide by 1e6 and 1e24 and write
+ * a "$", so on the ARGUS-quoted launch the page withheld the whole tape rather
+ * than print an ARGUS amount as dollars. It takes a {Denomination} now and
+ * prints each leg in the unit the pool actually quoted it in.
+ *
+ * NOTHING IS CONVERTED. The refusal this replaces was right that a past trade
+ * cannot be turned into dollars at today's quote price, and no row here is.
  *
  * 🔴 WHAT THIS TABLE IS NOT ALLOWED TO SAY. Two of its six columns are places
  * where a plausible-looking cell would be a lie, and both are load-bearing:
@@ -107,13 +126,23 @@ export function TradesTable({
   symbol,
   decimals,
   nowSec,
+  denom = USD_DENOM,
 }: {
   /// Null means the walk FAILED. It does not mean there were no trades, and the
   /// difference is the whole of {Unread} below.
   scan: TradeScan | null;
   symbol: string;
+  /// The TOKEN's decimals, for the token column. Not the quote's; see `denom`.
   decimals: number;
   nowSec: number;
+  /// What the quote leg and the price of each row are denominated in.
+  ///
+  /// DEFAULTS TO DOLLARS, so every existing caller renders exactly what it
+  /// rendered before, and the USDC path goes through the very same `formatUsd`
+  /// and `formatTokenPrice` it always did - {formatDenomAmount} and
+  /// {formatDenomPrice} delegate to them rather than reimplementing, and
+  /// lib/denomination.test.ts asserts that equality value by value.
+  denom?: Denomination;
 }) {
   if (scan === null) return <Unread symbol={symbol} />;
   if (scan.trades.length === 0) return <Empty symbol={symbol} scan={scan} />;
@@ -146,15 +175,51 @@ export function TradesTable({
             <tr className="border-b border-line bg-[var(--surface-2)]">
               <th scope="col" className={HEAD}>Time</th>
               <th scope="col" className={HEAD}>Type</th>
-              <th scope="col" className={`${HEAD} text-right`}>USDC</th>
+              {/* 🔴 THE QUOTE'S TICKER, NOT THE WORD USDC. It was hardcoded,
+                  which was true of every launch on this pad but one and is the
+                  single most misleading cell on an ARGUS-quoted tape: the
+                  figures under it are ARGUS and it would have named them
+                  dollars.
+
+                  The dollar case keeps its BARE TEXT NODE rather than picking
+                  up the wrapper. "USDC" is four characters and can never need
+                  truncating, and a render diff against the previous version of
+                  this file is the check that a USDC launch is unchanged - a
+                  span that alters nothing on screen still shows up there and
+                  costs that check its meaning. The quote case is capped and
+                  truncated like the token column beside it, because a quote
+                  ticker is an arbitrary string. */}
+              <th scope="col" className={`${HEAD} text-right`}>
+                {denom.kind === "usd" ? (
+                  "USDC"
+                ) : (
+                  <span className="inline-block max-w-[80px] truncate align-bottom">
+                    {denomLabel(denom)}
+                  </span>
+                )}
+              </th>
               {/* The live ticker, not the word TOKEN: the column holds this
                   launch's units and naming them is what stops a reader reading
-                  the USDC column twice. Capped, because a symbol is creator
+                  the quote column twice. Capped, because a symbol is creator
                   input and an eleven-character one would push PRICE off. */}
               <th scope="col" className={`${HEAD} text-right`}>
                 <span className="inline-block max-w-[80px] truncate align-bottom">{symbol}</span>
               </th>
-              <th scope="col" className={`${HEAD} hidden text-right md:table-cell`}>Price</th>
+              {/* 🔴 THE PRICE COLUMN NAMES ITS UNIT TOO, AND ONLY WHERE IT IS
+                  NOT DOLLARS. A dollar price carries its unit in the "$" on
+                  every cell; a quote price is a bare decimal, and a bare
+                  decimal in a column headed "Price" beside a column of dollar
+                  amounts is exactly the misreading this whole change exists to
+                  stop. Said once here rather than suffixed onto eight rows. */}
+              <th scope="col" className={`${HEAD} hidden text-right md:table-cell`}>
+                {denom.kind === "usd" ? (
+                  "Price"
+                ) : (
+                  <span className="inline-block max-w-[120px] truncate align-bottom">
+                    Price ({denom.symbol})
+                  </span>
+                )}
+              </th>
               <th scope="col" className={`${HEAD} hidden text-right sm:table-cell`}>Account</th>
             </tr>
           </thead>
@@ -177,9 +242,11 @@ export function TradesTable({
                   </span>
                 </td>
                 {/* The brightest cell in the row. It is the answer to the
-                    question the reader opened this table with. */}
+                    question the reader opened this table with.
+                    `unit: false` because the column header states it once,
+                    which is also what keeps the cell the same width it was. */}
                 <td className={`${CELL} whitespace-nowrap text-right tabular-nums text-cream`}>
-                  {formatUsd(t.usdc6)}
+                  {formatDenomAmount(t.usdc6, denom, {unit: false})}
                 </td>
                 <td className={`${CELL} whitespace-nowrap text-right tabular-nums text-bone`}>
                   {compactTokens(t.token18, decimals)}
@@ -187,7 +254,7 @@ export function TradesTable({
                 <td
                   className={`${CELL} hidden whitespace-nowrap text-right tabular-nums text-bone md:table-cell`}
                 >
-                  {formatTokenPrice(t.priceWad.toString())}
+                  {formatDenomPrice(t.priceWad.toString(), denom, {unit: false})}
                 </td>
                 <td
                   className={`${CELL} hidden whitespace-nowrap text-right text-muted sm:table-cell`}

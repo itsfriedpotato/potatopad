@@ -6,6 +6,7 @@ import {FeeClaimCard} from "@/components/FeeClaimCard";
 import {PriceSeriesChart} from "@/components/PriceSeriesChart";
 import {TokenAvatar} from "@/components/TokenAvatar";
 import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
+import {USD_DENOM, type Denomination} from "@/lib/denomination";
 /// The same money formatter the Fees card prints with, so a dollar figure means
 /// the same thing in both cards on this page - including the "<$0.01" floor,
 /// which is what stops a real dividend rendering as "$0.00".
@@ -236,17 +237,45 @@ function capSupply(read: Extract<TokenRead, {kind: "ok"}>): {totalSupply: string
 
 /// Whether this launch's pool is quoted in Arc USDC.
 ///
-/// 🔴 IT GATES THREE PANELS AND NOT THE HEADLINE FIGURES, and the split is the
-/// point. Price and market cap are composed through the quote's own dollar
-/// price in ./chain.ts, so they are real dollars on every launch. The chart,
-/// the trades tape and the trade panel are not convertible the same way - see
-/// the note at each - so each asks this and withholds itself.
+/// 🔴 IT NOW GATES ONE PANEL, NOT THREE, AND THE TWO IT LOST ARE THE POINT.
+/// Price and market cap are composed through the quote's own dollar price in
+/// ./chain.ts, so they are real dollars on every launch. The chart and the
+/// trades tape used to withhold themselves here, and the stated reason was
+/// right: a HISTORY cannot be converted at today's quote price, because that
+/// rate moved across the window and nothing in the series knows it.
+///
+/// Neither of them converts anything now. They DENOMINATE IN THE QUOTE - the
+/// unit the pool already quoted them in, which needs no rate at all - and each
+/// says which unit that is. See {denomFor} and the notes on the two cards.
+///
+/// The TRADE PANEL still asks and still withholds, and its reason is different
+/// in kind: it builds a pool key with USDC pinned, so on any other quote it
+/// would route a swap through a pool nobody opened. That is a missing feature,
+/// not an unconvertible figure.
 ///
 /// One function rather than three comparisons, because a fourth surface that
 /// forgets to ask is exactly how the same bug lands in four places, which this
 /// page has already had happen with `launchStage`.
 function quoteIsUsdc(read: Extract<TokenRead, {kind: "ok"}>): boolean {
   return isUsdcQuote(read.quoteAsset);
+}
+
+/// What the money on this launch's chart and tape is denominated in.
+///
+/// 🔴 THE ONE PLACE THE DECISION IS MADE, and it is made from the launch record
+/// rather than from a figure's magnitude. A pool ratio is quote base units per
+/// token base unit whichever assets the pool holds, so an ARGUS series and a
+/// USDC series are numerically indistinguishable apart from being about 1e12
+/// apart - which is not something a renderer may infer. Both surfaces take this
+/// object, so they cannot disagree about what the reader is looking at.
+///
+/// `quoteDecimals` is READ off the asset by ./chain.ts and is never defaulted
+/// here. Arc USDC's view is 6dp and ARGUS is 18dp, and a default of either
+/// would print a figure a trillion out while looking entirely normal.
+function denomFor(read: Extract<TokenRead, {kind: "ok"}>): Denomination {
+  return quoteIsUsdc(read)
+    ? USD_DENOM
+    : {kind: "quote", symbol: quoteName(read), decimals: read.quoteDecimals};
 }
 
 /// What to call the quote in copy. The ticker where the asset answered one, and
@@ -291,6 +320,10 @@ async function PriceLine(props: {
   /// The chosen {RANGES} entry. Carries both the walk's depth and the words the
   /// chart prints for it, so the picture and its label come from one object.
   range: (typeof RANGES)[number];
+  /// What the replayed prices ARE. The walk below reads the pool's own ratio,
+  /// which is quote base units per token whatever the pool is paired against,
+  /// so this is the only thing that tells an ARGUS line from a dollar one.
+  denom: Denomination;
 }) {
   // `usdcIsToken0`, and the negation is the whole reason this argument is named
   // for USDC rather than for the token. setMainPool has already checked the pool
@@ -299,6 +332,13 @@ async function PriceLine(props: {
   // would draw 1/p, which is why the verification is that the chart's last point
   // equals the slot0 price printed in the header above it. On ARGUS they are the
   // same integer.
+  //
+  // 🔴 ON AN ALT-QUOTED LAUNCH THE ARGUMENT STILL MEANS "THE QUOTE SIDE", AND
+  // THE NAME IS THE ONLY THING THAT IS WRONG. `usdcPerTokenX18` has no USDC term
+  // in it: it is `(sqrtP/2^96)^2 * 10^tokenDecimals`, inverted or not depending
+  // on which side the token sorted onto, which is quote base units per whole
+  // token for any pair. So nothing here changes for BABYARGUS; the series it
+  // produces is in ARGUS, and `denom` below is what says so.
   const series = await buildPriceSeries({
     pool: props.pool,
     // Non-null on the v4 line, where the pool is a row in the singleton and
@@ -318,6 +358,7 @@ async function PriceLine(props: {
       breakAfter={series.breakAfter}
       pagesTotal={series.pagesTotal}
       pagesFailed={series.pagesFailed}
+      denom={props.denom}
       explorerUrl={`https://gmgn.ai/arc/token/${props.address}`}
     />
   );
@@ -340,7 +381,23 @@ function PriceCard({
   // chart labels its money in. Deriving the two separately is how a card ends up
   // headed "Market cap" over a per-token price.
   const supply = capSupply(read);
-  const title = supply ? "Market cap" : "Price";
+  const denom = denomFor(read);
+  /// 🔴 THE HEADING NAMES THE UNIT, AND ON THIS PAGE THAT IS A CORRECTNESS
+  /// REQUIREMENT RATHER THAN A LABEL.
+  ///
+  /// The header above this card prints a market cap in real DOLLARS, composed
+  /// from the pool ratio and the quote's own dollar price read in the same
+  /// request. This card now draws the same quantity in ARGUS. Two figures for
+  /// one thing, a few inches apart, differing by a factor of five hundred - and
+  /// under identical headings a reader would take it for a site that cannot add
+  /// up, which is exactly the defect lib/dailyBars.ts was written for.
+  ///
+  /// So the words differ where the units differ. "Market cap" on every USDC
+  /// launch, byte for byte as before, and "Market cap in ARGUS" on the one that
+  /// is not.
+  const title = `${supply ? "Market cap" : "Price"}${
+    denom.kind === "quote" ? ` in ${denom.symbol}` : ""
+  }`;
 
   if (pool.kind === "unreadable") {
     return (
@@ -366,28 +423,29 @@ function PriceCard({
     );
   }
 
-  // 🔴 A SPOT PRICE CONVERTS AND A HISTORY DOES NOT, WHICH IS WHY THIS BRANCH
-  // EXISTS RATHER THAN A SECOND MULTIPLICATION.
-  //
-  // The figure above this card is real for an alt-quoted launch: the pool's
-  // ratio and the quote's own dollar price are read in the same request, so
-  // their product is one measured moment. A chart is not one moment. Its points
-  // are swaps from blocks spread across hours or days, and the quote's price
-  // moved over that window - so multiplying the whole series by today's rate
-  // draws a dollar line that was never true at any point on it, and nothing on
-  // screen would let a reader detect it. Withheld, and said out loud.
-  if (!quoteIsUsdc(read)) {
-    return (
-      <>
-        <PriceHead title={title} />
-        <PriceNote heading="No dollar history">
-          {read.symbol} trades against {quoteName(read)}, and the figure above converts at
-          today&apos;s {quoteName(read)} price. That rate cannot be applied to past blocks, so there
-          is no dollar line to draw here.
-        </PriceNote>
-      </>
-    );
-  }
+  /* 🔴 THIS IS WHERE "NO DOLLAR HISTORY" USED TO BE, AND WHAT MAKES REMOVING
+     IT SAFE IS THAT NOTHING IS CONVERTED NOW.
+
+     The refusal said: the figure above converts at today's ARGUS price, that
+     rate cannot be applied to past blocks, so there is no dollar line to draw.
+     Every word of that is still true, and no dollar line is drawn. What was
+     wrong was treating "we cannot draw this in dollars" as "we cannot draw
+     this".
+
+     The pool quoted these swaps in ARGUS. `buildPriceSeries` replays that
+     pool's own Swap logs and each point is the ratio the pool held after that
+     trade, which is ARGUS per BABYARGUS and has always been - the dollar
+     reading was the interpretation layered on top, not the measurement. So the
+     series is drawn in the unit it was measured in, at no rate at all, and the
+     card, the axis, the readout and the accessible name all say ARGUS.
+
+     WHAT IS STILL REFUSED. A dollar history. It would need the quote's own
+     price AT EACH BLOCK of the window, and nothing stores that: the ARGUS/USDC
+     pool's logs would have to be walked over the same window and joined to
+     these points block by block, doubling the getLogs cost and inventing a
+     nearest-prior-swap rule for every point where ARGUS did not trade. Scaling
+     this series by today's rate remains the one thing that must not happen,
+     and it is not what any of the code below does. */
 
   // 🔴 `=== false`, NOT `!`. Three values, three meanings: true is
   // graduated, false is a v3 launch still on its curve where every transfer
@@ -430,6 +488,7 @@ function PriceCard({
       >
         <PriceLine
           range={range}
+          denom={denom}
           supply={supply}
           pool={pool.pool}
           poolId={pool.poolId ?? null}
@@ -632,6 +691,7 @@ async function TradesPanel({
   venue,
   symbol,
   decimals,
+  denom,
   nowSec,
   page,
   query,
@@ -639,6 +699,10 @@ async function TradesPanel({
   venue: TradeVenue;
   symbol: string;
   decimals: number;
+  /// What the quote leg of every row on this tape IS. The walk reads raw pool
+  /// amounts, which are the quote's base units whatever the quote is, so this
+  /// is the only thing separating an ARGUS row from a dollar one.
+  denom: Denomination;
   nowSec: number;
   /// Straight off the URL and NOT yet clamped to this token. See below.
   page: number;
@@ -703,6 +767,7 @@ async function TradesPanel({
         }
         symbol={symbol}
         decimals={decimals}
+        denom={denom}
         nowSec={nowSec}
       />
       {/* No footer under an empty or unread table. There is nothing to step
@@ -1487,23 +1552,21 @@ function ArgusLaunch({
                     from. Nothing here says there are none; we did not manage to look.
                   </PanelNote>
                 )
-              ) : !quoteIsUsdc(read) ? (
-                // 🔴 THE TAPE PRINTS EVERY LEG IN DOLLARS, AND THESE LEGS ARE
-                // NOT DOLLARS. {TradesTable} formats the quote side with
-                // `formatUsd`, and on this launch that side is a raw
-                // 18-decimal balance of the quote asset. There is no rate that
-                // fixes it either: each row is a different block, and the
-                // quote's price moved between them, so converting the page at
-                // today's rate would put a dollar figure on a trade at which
-                // nobody paid it. The rows are withheld rather than relabelled,
-                // which is a smaller change than making this table
-                // quote-aware and is honest in the meantime.
-                <PanelNote heading="No dollar tape">
-                  {symbol} trades against {quoteName(read)}, and every row here is priced in
-                  dollars. Past trades cannot be converted at today&apos;s {quoteName(read)} price,
-                  so the tape is not shown.
-                </PanelNote>
               ) : (
+                /* 🔴 THIS IS WHERE "NO DOLLAR TAPE" USED TO BE. The refusal
+                   said every row here is priced in dollars and past trades
+                   cannot be converted at today's quote price, so the tape is
+                   not shown. The second half is still true and no row is
+                   converted; the first half was the fixable part. {TradesTable}
+                   is now quote-aware, which the old note named as the larger
+                   change it was standing in for.
+
+                   The legs were never wrong. `Trade.usdc6` is the QUOTE leg in
+                   the quote's base units and `priceWad` is quote base units per
+                   whole token - `priceWadFromLegs` has no USDC term in it - so
+                   the table was holding ARGUS amounts and formatting them with
+                   `formatUsd`, which divides by 1e6 and writes a "$". The fix
+                   is the formatter and the column heading, not the walk. */
                 <Suspense
                   // 🔴 NOTHING TIME-DERIVED IN THE KEY. `<LiveRefresh
                   // seconds={20} />` re-renders this page on a timer, and a key
@@ -1529,6 +1592,7 @@ function ArgusLaunch({
                     venue={venue}
                     symbol={symbol}
                     decimals={read.decimals}
+                    denom={denomFor(read)}
                     nowSec={nowSec}
                     page={tradePage}
                     query={query}
