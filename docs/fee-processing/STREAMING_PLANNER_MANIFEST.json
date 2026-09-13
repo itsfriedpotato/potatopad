@@ -1,0 +1,34 @@
+{
+  "parentCommit": "9d6bc8868eb5d2143589df7f185fbfff446874c1",
+  "scope": "Streaming engineering plus audit/remediation. Read-only public probes and disposable local tests; no production signing, deployment or push. Full-cycle capacity remains open.",
+  "sourceHashes": {
+    "contracts-ark/tools/keeper/keeper.mjs": "9b48502702e2bab1132a0e41938aa20c191279a626f87d7ff21e8893f904743e",
+    "contracts-ark/tools/keeper/lib/discover.mjs": "732956edb7897ed304773fb1a690141e90e244e471073bea9cea891fe957b3bb",
+    "contracts-ark/tools/keeper/service/planner.mjs": "adb02c9d1f5e89d4fe45e9b49598a3ede5cdb46e97eaa67ef3472720e937774e",
+    "contracts-ark/tools/keeper/service/planning-benchmark.mjs": "bdc11e230844caadf591a304b23de1606b57710afe55bedf125afb7f273b094d",
+    "contracts-ark/tools/keeper/service/streaming.test.mjs": "d57b97792ea40b5e303351c3530dd4c47558dc040165138dd387a66434b9bad9",
+    "docs/fee-processing/STREAMING_PLANNER_AUDIT.md": "969f7f2b0e169e465b35d639bf1a57a34bc7849208132ace5421511cdb1ac0c7",
+    "docs/fee-processing/RELEASE_A_REVIEW_PACKAGE.md": "fc80afb3eba0e82ed751b3ba502690fe543e63bb6f0ebd8df3251c7b8bc23c89"
+  },
+  "evidenceHashes": {
+    "argus-stream-batched-live-final.log": "fba5993f2372fb30ae8f1c3621e41b4dbe56388f17a2f8c3b2c06eed8ccdd5a5",
+    "argus-stream-batched-live.json": "253257b195e6eca702906eee00bdf505cfc1e451ebb0dcf45054e431192f7c9b",
+    "argus-stream-canonical.json": "31fd68fbd60405ed16a7c49e3f7badd77917ca10cf19ce266d409495a4c96546",
+    "argus-stream-container.log": "768711b79481a721a2db5719b0115798869ff75df261f19da3fe22b38a3c3cbb",
+    "argus-stream-durable.log": "bb0fad7b720969244347137a54f6a5d058e0cc94a43cec27bc79de38b146ba12",
+    "argus-stream-final-legacy.log": "4c92cc1773e0be9d3aa2075533ef936cd4ee238784a5a5d086542548683b7cc9",
+    "argus-stream-final-tests.log": "f5cbd0b8fa93815ac7b012a878630cdae541e26577e0e46a9dd128be466bec17",
+    "argus-stream-focused.log": "df5b66d185fda67c298c98d978be7642f373bbdc3441f2068bd99ab4c71be6fa",
+    "argus-stream-initial.log": "c167732340897d2741076f57156c34bcaee1c90edb8d3e0735aab91ca055eccb",
+    "argus-stream-live.json": "5530a9938bb966d64712840b472a571668c857373258f74b19368fd15470184b",
+    "argus-stream-live.log": "eae1cbb1b2c785a08ba036ce08a309a5cb1cd8681ff8636e4bcd48d21da5e778",
+    "argus-stream-reorg-red.log": "b6cf852b23217dd986bd96b6669ddc37f36795f7d0940362bcde46276bab6c3f",
+    "argus-stream-runtime.log": "b745c22ed2603709b7e59deedc9c021451acf962ad9c4f82267ff330fedaddce",
+    "argus-stream-service-remediated.log": "2ef36bcce66aa330a417dfbf18846968d038bf225093d49f7262bbbfbaf8a2c7",
+    "argus-stream-service.log": "0c32b67a349aad72ad1bf88468a9cbb6e533c4362cb6fbb219b498ce29f032c2",
+    "initial-keeper.mjs": "6f5f0c65ff2c0a4b0f37d821a0f97fe16f7981148ab75ec2f4ce173314640f55",
+    "initial-lib-discover.mjs": "732956edb7897ed304773fb1a690141e90e244e471073bea9cea891fe957b3bb",
+    "initial-service-planning-benchmark.mjs": "f9cd8a80ef8f049e5d16306a634ce45ef044bc0bd34cd99d7e4043908d718b48",
+    "prior-discovery-cache.json": "ef13dea73b3521688dfb405e2da5d53c6495059c2cec1cb01e8aed11e5592457"
+  }
+}

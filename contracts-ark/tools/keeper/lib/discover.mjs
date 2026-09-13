@@ -1571,18 +1571,19 @@ export async function mapReads(items, concurrency, read) {
   return out;
 }
 
-export async function readAllPadLaunches(rpc, pad, kind, {onPage, readPage = readPadLaunches, fromIndex = 0, registryOnly = false} = {}) {
+export async function readAllPadLaunches(rpc, pad, kind, {onPage, readPage = readPadLaunches, fromIndex = 0, registryOnly = false, pageSize = 500} = {}) {
   if (!Number.isSafeInteger(fromIndex) || fromIndex < 0) throw new Error("Invalid launch cursor");
+  if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 500) throw new Error("Invalid discovery page size");
   let offset = fromIndex, first;
   const launches = [];
   for (;;) {
-    const page = await readPage(rpc, pad, kind, {limit:500, offset, registryOnly});
+    const page = await readPage(rpc, pad, kind, {limit:pageSize, offset, registryOnly});
     // A shrinking registry invalidates its append cursor; re-read it whole.
     if (!first && page.ok && offset > page.tokenCount) { offset = 0; continue; }
-    if (onPage) await onPage(page);
-    if (!page.ok) return {...page, launches};
+    if (!page.ok) { if (onPage) await onPage(page); return {...page, launches}; }
     first ??= page;
     if (page.tokenCount !== first.tokenCount) return {...page, ok:false, why:"Token count changed inside pinned discovery", launches};
+    if (onPage) await onPage(page);
     launches.push(...page.launches);
     if (page.nextIndex === null || page.nextIndex === undefined) return {...first, launches, nextIndex:null};
     if (!Number.isSafeInteger(page.nextIndex) || page.nextIndex <= offset) throw new Error("Launch pagination made no progress");
@@ -1590,9 +1591,9 @@ export async function readAllPadLaunches(rpc, pad, kind, {onPage, readPage = rea
   }
 }
 
-export async function discover(rpc, seed, state = {}, {onPad, incremental = false} = {}) {
+export async function discover(rpc, seed, state = {}, {onPad, incremental = false, pageSize = 500} = {}) {
   const early = new Map();
-  const pageOptions = pad => ({onPage:onPad, registryOnly:incremental, fromIndex:incremental ? (state.launchHighWater?.[pad.toLowerCase()] ?? 0) : 0});
+  const pageOptions = pad => ({onPage:onPad, pageSize, registryOnly:incremental, fromIndex:incremental ? (state.launchHighWater?.[pad.toLowerCase()] ?? 0) : 0});
   const observe = async row => {
     const key = row.address.toLowerCase();
     if (onPad && !early.has(key)) early.set(key, await readAllPadLaunches(rpc,row.address,row.kind,pageOptions(row.address)));

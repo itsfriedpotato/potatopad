@@ -11,6 +11,13 @@ if (!["target", "full"].includes(mode) || !file)
   throw Error(
     "Usage: planning-benchmark.mjs target|full OUTPUT.json [DISCOVERY_REPORT.json] [BLOCK]",
   );
+const fullDeadlineMs = Number(process.env.FEE_BENCH_FULL_MS ?? 600000);
+if (
+  !Number.isSafeInteger(fullDeadlineMs) ||
+  fullDeadlineMs < 60000 ||
+  fullDeadlineMs > 600000
+)
+  throw Error("Full benchmark deadline must be 60000..600000 ms");
 const endpoint = process.env.ARC_RPC_URL;
 if (!endpoint) throw Error("ARC_RPC_URL required");
 const allowed = new Set([
@@ -59,6 +66,7 @@ const report = {
   scope:
     "Read-only pinned production keeper readers; no database or signer. Defaults, not deployed settings. Not a production peak or finality certification.",
   mode,
+  fullDeadlineMs,
   selectedAction: process.env.FEE_BENCH_SELECTED === "1",
   commit: execFileSync("git", ["rev-parse", "HEAD"], {
     encoding: "utf8",
@@ -174,7 +182,7 @@ for (const target of cases) {
       await save();
       process.exit(2);
     },
-    mode === "full" ? 600000 : 180000,
+    mode === "full" ? fullDeadlineMs : 180000,
   );
   try {
     const result = await runKeeper({

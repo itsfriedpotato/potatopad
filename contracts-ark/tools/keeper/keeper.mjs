@@ -401,44 +401,6 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
   // on this launch" into a line in the report and a non-zero exit, instead of
   // either a stack trace that loses the launches already measured or a green run
   // that measured nothing.
-  let disc;
-  try {
-    if (targetLaunch) {
-      if (!observer || !rpc.pinned) throw new Error("Targeted runs require a pinned read-only observer");
-      if (Number(await rpc.send("eth_chainId", [])) !== seed.chainId) throw new Error("Target chain mismatch");
-      disc = await discoverTarget(rpc, seed, targetLaunch);
-    } else disc = await discover(rpc, seed, state);
-  } catch (e) {
-    if (observer) throw new Error("Discovery unavailable; no completion cursor advanced");
-    console.error(`discovery could not complete: ${e.message}`);
-    return 1;
-  }
-  for (const p of disc.problems) problems.push(p);
-  // 🔴 REMEMBER BOTH, OR NEITHER. Advancing the high-water mark without
-  // persisting the pads is what made the deployer walk amnesiac: the next run
-  // started past the nonce that found the pad, found nothing, and reported a
-  // clean board. The two writes belong together and are kept adjacent for that
-  // reason - `discover()` returns the pad set precisely so this line exists.
-  state.deployerHighWater = state.deployerHighWater ?? {};
-  for (const w of disc.walks) state.deployerHighWater[w.deployer.toLowerCase()] = w.nextNonce ?? w.nonce;
-  state.discoveredPads = disc.discoveredPads;
-  out.discoveredPads = disc.discoveredPads;
-  // Pads that do not exist yet. Printed, never verified, never a problem - see
-  // `awaitingOf` in lib/discover.mjs for why an undeployed contract must not be
-  // able to pin this tool's exit code to 1.
-  out.awaiting = disc.awaiting ?? [];
-
-  out.pads = disc.pads.map((p) => ({
-    address: p.address,
-    kind: p.kind,
-    brand: p.brand,
-    feeBps: p.feeBps,
-    source: p.source,
-    why: p.why,
-  }));
-
-  if (observer) await observer.discovery({disc, state, head, block, out});
-
   const ctx = {
     gasPriceWei,
     maxIdleSeconds: opts.maxIdleSeconds,
@@ -464,17 +426,19 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
   // here; planned below the loop.
   const convertCandidates = [];
 
-  for (const pad of disc.padLaunches) {
-    if (!pad.ok) {
-      problems.push(`pad ${pad.pad}: ${pad.why}`);
-      continue;
-    }
-    for (const L of pad.launches) {
+  // Four-launch pages preserve the existing four-reader concurrency while
+  // streaming observers evaluate one authenticated page at a time. Callback
+  // failures propagate; a failed database write must never advance discovery.
+  const evaluatePage = async pad => {
+    if (!pad.ok) return;
+    for (const L of pad.launches) await evaluateLaunch(pad, L);
+  };
+  const evaluateLaunch = async (pad, L) => {
       const actionStart = out.actions.length;
-      if (launchFilter && L.token?.toLowerCase() !== launchFilter.toLowerCase()) continue;
+      if (launchFilter && L.token?.toLowerCase() !== launchFilter.toLowerCase()) return;
       if (!L.ok) {
         problems.push(`launch ${L.index} on pad ${pad.pad}: ${L.why}`);
-        continue;
+        return;
       }
       const row = {
         pad: pad.pad,
@@ -692,7 +656,48 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
 
       out.launches.push(row);
       if (observer) await observer.launch({launch:{...L,pad:pad.pad}, row, actions:out.actions.slice(actionStart), head, block, out});
-    }
+  };
+
+  let disc;
+  try {
+    if (targetLaunch) {
+      if (!observer || !rpc.pinned) throw new Error("Targeted runs require a pinned read-only observer");
+      if (Number(await rpc.send("eth_chainId", [])) !== seed.chainId) throw new Error("Target chain mismatch");
+      disc = await discoverTarget(rpc, seed, targetLaunch);
+    } else disc = await discover(rpc, seed, state, observer ? {onPad:evaluatePage, pageSize:4} : {});
+  } catch (e) {
+    if (observer) throw new Error("Discovery unavailable; no completion cursor advanced");
+    console.error(`discovery could not complete: ${e.message}`);
+    return 1;
+  }
+  for (const p of disc.problems) problems.push(p);
+  // 🔴 REMEMBER BOTH, OR NEITHER. Advancing the high-water mark without
+  // persisting the pads is what made the deployer walk amnesiac: the next run
+  // started past the nonce that found the pad, found nothing, and reported a
+  // clean board. The two writes belong together and are kept adjacent for that
+  // reason - `discover()` returns the pad set precisely so this line exists.
+  state.deployerHighWater = state.deployerHighWater ?? {};
+  for (const w of disc.walks) state.deployerHighWater[w.deployer.toLowerCase()] = w.nextNonce ?? w.nonce;
+  state.discoveredPads = disc.discoveredPads;
+  out.discoveredPads = disc.discoveredPads;
+  // Pads that do not exist yet. Printed, never verified, never a problem - see
+  // `awaitingOf` in lib/discover.mjs for why an undeployed contract must not be
+  // able to pin this tool's exit code to 1.
+  out.awaiting = disc.awaiting ?? [];
+
+  out.pads = disc.pads.map((p) => ({
+    address: p.address,
+    kind: p.kind,
+    brand: p.brand,
+    feeBps: p.feeBps,
+    source: p.source,
+    why: p.why,
+  }));
+
+  if (observer) await observer.discovery({disc, state, head, block, out});
+
+  if (!observer || targetLaunch) {
+    for (const pad of disc.padLaunches) await evaluatePage(pad);
   }
 
   // ------------------------------------------------ PORTAL #7 conversions --

@@ -153,6 +153,7 @@ export class Planner {
         initialState: state,
         observer: {
           discovery: async ({ disc }) => {
+            await verifySnapshot(this.rpc, at, hash);
             for (const p of disc.padLaunches)
               for (const l of p.launches ?? [])
                 if (l.ok)
