@@ -255,6 +255,27 @@ export function tradeUsdc6(quoteRaw: bigint, quote: QuoteUsd | null | undefined)
 /// `buy: null`, the pool stays pending, and the walk reads the next page down for
 /// it. A spammed pool therefore costs up to `MAX_PAGES` pages rather than one;
 /// the ceiling itself does not move.
+///
+/// 🔴 SO THE ONE THING IN THIS FILE COMPOSED AT FETCH TIME IS THAT THRESHOLD,
+/// AND IT IS DELIBERATE RATHER THAN AN OVERSIGHT. `trades` below holds raw
+/// quote legs and is composed fresh at the end of every walk - see
+/// {pricedRows} - precisely so no printed figure is ever a stale conversion.
+/// `buy` cannot work that way: it is the answer to "walk deeper until this pool
+/// answers", so the size test has to run while the page is being read, and the
+/// verdict is then cached with the page.
+///
+/// WHAT THAT COSTS, EXACTLY. On a SEALED page, which is never re-read, the $4
+/// test used the quote's price at the moment that page was first fetched. So a
+/// swap in the $4 band on an alt-quoted launch can be counted as a last trade
+/// while the strip beside it prints $3.50, or the reverse. It needs a sealed
+/// page, a move in the quote, and a swap inside the band.
+///
+/// WHY IT IS LEFT THERE. The value is a boolean gate on ordering, never a
+/// figure anyone reads, and for a sealed page the fetch-time price is NEARER
+/// the trade's own moment than today's price is - so composing it late would
+/// be the less accurate of the two, not the more. It is identical on every
+/// USDC-quoted launch either way, because that quote's price is the constant
+/// {USDC_QUOTE}.
 type PageEntry = {
   buy: LastTrade | null;
   trades: TapeTrade[];
