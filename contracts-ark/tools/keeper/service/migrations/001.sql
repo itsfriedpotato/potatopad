@@ -59,3 +59,5 @@ CREATE TABLE IF NOT EXISTS fee_audit (
 );
 
 ALTER TABLE fee_runs ADD COLUMN IF NOT EXISTS report jsonb;
+
+ALTER TABLE fee_alerts ADD COLUMN IF NOT EXISTS revision bigint NOT NULL DEFAULT 1;

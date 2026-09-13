@@ -15,6 +15,8 @@ export function publicSettings(c) {
     "gasBudgetMultiple",
     "minPayoutMultiple",
     "keeperAddress",
+    "maxGas",
+    "maxGasPriceWei",
   ];
   const out = Object.fromEntries(
     keys.filter((k) => c[k] !== undefined).map((k) => [k, c[k]]),
@@ -75,7 +77,7 @@ export class Store {
   async launch(l) {
     await this.pool.query(
       `INSERT INTO fee_launches(id,chain_id,portal,token,revision,splitter,locker,quote_asset,discovered_block,metadata)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(id) DO UPDATE SET metadata=EXCLUDED.metadata,revision=EXCLUDED.revision,splitter=EXCLUDED.splitter,locker=EXCLUDED.locker,quote_asset=EXCLUDED.quote_asset`,
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(id) DO UPDATE SET metadata=EXCLUDED.metadata,revision=EXCLUDED.revision,splitter=EXCLUDED.splitter,locker=EXCLUDED.locker,quote_asset=EXCLUDED.quote_asset,discovered_block=EXCLUDED.discovered_block WHERE fee_launches.discovered_block<=EXCLUDED.discovered_block`,
       [
         l.id,
         l.chainId,
@@ -193,8 +195,46 @@ export class Store {
       [job.id, job.lease_owner, job.generation, delaySeconds, reason],
     );
   }
-  async prepare(job, a) {
+  async evaluationDue(chainId) {
+    return (
+      await this.pool.query(
+        "SELECT EXISTS(SELECT 1 FROM fee_launches WHERE chain_id=$1 AND next_evaluation_at<=now()) AS due",
+        [chainId],
+      )
+    ).rows[0].due;
+  }
+  async renew(job, seconds = 60) {
+    const r = await this.pool.query(
+      "UPDATE fee_jobs SET lease_until=now()+$4*interval '1 second' WHERE id=$1 AND lease_owner=$2 AND generation=$3 AND state='leased' AND lease_until>now() RETURNING id",
+      [job.id, job.lease_owner, job.generation, seconds],
+    );
+    if (!r.rowCount) throw new Error("Lease lost");
+  }
+  async dispatch(connection, fn) {
+    // Serialize the dispatch boundary with pause. Pause waits for an already
+    // authorized dispatch; once pause returns, no later dispatch can begin.
+    await connection.query("BEGIN");
+    try {
+      const row = (
+        await connection.query(
+          "SELECT paused FROM fee_controls WHERE singleton FOR SHARE",
+        )
+      ).rows[0];
+      if (!row || row.paused) {
+        await connection.query("COMMIT");
+        return false;
+      }
+      await fn();
+      await connection.query("COMMIT");
+      return true;
+    } catch (e) {
+      await connection.query("ROLLBACK");
+      throw e;
+    }
+  }
+  async prepare(job, a, plan) {
     return this.tx(async (c) => {
+      await c.query("SELECT pg_advisory_xact_lock(714062002)");
       const check = await c.query(
         "SELECT id FROM fee_jobs WHERE id=$1 AND lease_owner=$2 AND generation=$3 AND state='leased' AND lease_until>now() FOR UPDATE",
         [job.id, job.lease_owner, job.generation],
@@ -208,6 +248,25 @@ export class Store {
         ).rows[0].paused
       )
         throw new Error("Processing paused");
+      if (plan?.action === "convert") {
+        const route = plan.routeKey;
+        if (typeof route !== "string" || !route)
+          throw new Error("Fresh conversion route missing");
+        const busy = await c.query(
+          "SELECT id FROM fee_jobs WHERE route_key=$1 AND id<>$2 AND state IN ('leased','prepared','broadcast') LIMIT 1",
+          [route, job.id],
+        );
+        if (busy.rowCount) throw new Error("Fresh conversion route busy");
+        await c.query("UPDATE fee_jobs SET route_key=$2 WHERE id=$1", [
+          job.id,
+          route,
+        ]);
+      }
+      if (plan)
+        await c.query("UPDATE fee_jobs SET plan=$2 WHERE id=$1", [
+          job.id,
+          JSON.parse(json(plan)),
+        ]);
       const id = randomUUID();
       await c.query(
         `INSERT INTO fee_attempts(id,job_id,signer,chain_id,nonce,destination,calldata_hash,tx_hash,signed_raw,state) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'prepared')`,
@@ -298,11 +357,14 @@ export class Store {
       if (!acquired) throw new Error("Sender already owned");
       return await fn(c);
     } finally {
-      if (acquired)
-        await c.query("SELECT pg_advisory_unlock(hashtextextended($1,0))", [
-          `${chain}:${signer.toLowerCase()}`,
-        ]);
-      c.release();
+      try {
+        if (acquired)
+          await c.query("SELECT pg_advisory_unlock(hashtextextended($1,0))", [
+            `${chain}:${signer.toLowerCase()}`,
+          ]);
+      } finally {
+        c.release();
+      }
     }
   }
 }

@@ -15,17 +15,34 @@ export function FeeProcessingStatus({ token }: { token: string }) {
     setBusy(false);
     setData(null);
     setMessage("");
-    fetch(`/api/fee-processing?token=${token}`, { cache: "no-store" })
-      .then(async (r) => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const r = await fetch(`/api/fee-processing?token=${token}`, {
+          cache: "no-store",
+          signal: AbortSignal.any([
+            controller.signal,
+            AbortSignal.timeout(5000),
+          ]),
+        });
         if (!r.ok) throw new Error();
-        return r.json();
-      })
-      .then((d) => {
+        const d = await r.json();
+        if (!Array.isArray(d.launches) || !Array.isArray(d.jobs))
+          throw new Error();
         if (active) setData(d);
-      })
-      .catch(() => {});
+      } catch {
+        if (active) setData(null);
+      } finally {
+        if (active) timer = setTimeout(refresh, 30000);
+      }
+    };
+    void refresh();
     return () => {
       active = false;
+      generation.current++;
+      controller.abort();
+      clearTimeout(timer);
     };
   }, [token]);
   const last = data?.launches

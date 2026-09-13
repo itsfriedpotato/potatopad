@@ -1,3 +1,4 @@
+import { boundedBody, BodyTooLarge } from "@/lib/boundedBody";
 import { gate } from "@/lib/auth";
 export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
@@ -7,7 +8,13 @@ export async function POST(req: Request) {
   if (req.headers.get("origin") !== new URL(req.url).origin)
     return Response.json({ error: "Origin mismatch" }, { status: 403 });
   try {
-    const data = await req.formData(),
+    if (
+      !req.headers
+        .get("content-type")
+        ?.startsWith("application/x-www-form-urlencoded")
+    )
+      return Response.json({ error: "Invalid encoding" }, { status: 415 });
+    const data = new URLSearchParams(await boundedBody(req, 2048)),
       operation = String(data.get("operation") ?? ""),
       subject = String(data.get("subject") ?? "");
     if (
@@ -33,7 +40,9 @@ export async function POST(req: Request) {
         { status: 503 },
       );
     return Response.redirect(new URL("/fee-processing", req.url), 303);
-  } catch {
+  } catch (e) {
+    if (e instanceof BodyTooLarge)
+      return Response.json({ error: "Too large" }, { status: 413 });
     return Response.json({ error: "Control unavailable" }, { status: 503 });
   }
 }

@@ -14,7 +14,13 @@ export function serve(store, c) {
       res.writeHead(status);
       res.end(json(data));
     };
-    const control = req.url === "/control";
+    let u;
+    try {
+      u = new URL(req.url, "http://private");
+    } catch {
+      return reply(400, { error: "Invalid URL" });
+    }
+    const control = u.pathname === "/control";
     const expected = control ? process.env.FEE_CONTROL_SECRET : secret;
     if (
       !expected ||
@@ -26,7 +32,6 @@ export function serve(store, c) {
     )
       return reply(401, { error: "unauthorized" });
     try {
-      const u = new URL(req.url, "http://private");
       if (req.method === "POST" && u.pathname === "/control") {
         let body = "";
         for await (const chunk of req) {

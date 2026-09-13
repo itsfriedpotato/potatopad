@@ -92,8 +92,16 @@ if (role === "api") {
       }
       const seconds =
         role !== "executor" ? Math.max(10, c.pollSeconds ?? 60) : 5;
-      for (let i = 0; i < seconds && !stop; i++)
+      for (let i = 0; i < seconds && !stop; i++) {
         await new Promise((r) => setTimeout(r, 1000));
+        if (role === "planner" && (i + 1) % 5 === 0) {
+          try {
+            if (await s.evaluationDue(c.chainId)) break;
+          } catch {
+            /* normal retry interval */
+          }
+        }
+      }
     }
   } finally {
     await s.close();

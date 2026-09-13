@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Store, publicSettings } from "./store.mjs";
-import { Executor } from "./engine.mjs";
+import { Executor, evidenceReceipt } from "./engine.mjs";
+import { receiptOutcome, carriedFromReceipt } from "../lib/broadcast.mjs";
+import { TOPIC } from "../lib/abi.mjs";
 import { runKeeper } from "../keeper.mjs";
 import { redact, Planner } from "./planner.mjs";
 import { Discovery } from "./discovery.mjs";
@@ -12,6 +14,28 @@ import { refreshAlerts, notifyAlerts } from "./operations.mjs";
 const url = process.env.FEE_TEST_DATABASE_URL;
 const addr = "0x" + "1".repeat(40),
   hash = "0x" + "2".repeat(64);
+test("lookalike token logs cannot prove splitter progress or carry", () => {
+  const plan = { action: "splitter-distribute", splitter: addr };
+  const log = {
+    address: "0x" + "9".repeat(40),
+    topics: [TOPIC.distributed],
+    data:
+      "0x" + Array.from({ length: 4 }, () => "1".padStart(64, "0")).join(""),
+  };
+  const r = { logs: [log] };
+  assert.equal(
+    receiptOutcome(plan, r).problem,
+    undefined,
+    "old unfiltered decoder accepts spoof",
+  );
+  assert.equal(receiptOutcome(plan, evidenceReceipt(plan, r)).problem, true);
+  assert.equal(carriedFromReceipt(evidenceReceipt(plan, r)), null);
+  const valid = evidenceReceipt(plan, {
+    logs: [log, { ...log, address: addr }],
+  });
+  assert.equal(receiptOutcome(plan, valid).problem, undefined);
+  assert.equal(carriedFromReceipt(valid).quote6, 1n);
+});
 test("public settings cannot serialize credentials", () => {
   const s = publicSettings({
     endpointAlias: "archive-a",
@@ -101,7 +125,22 @@ test(
               ).status,
               401,
             );
+            assert.equal(
+              (
+                await fetch(url + "/control?audit=1", {
+                  method: "POST",
+                  headers,
+                  body: JSON.stringify({ operation: "pause" }),
+                })
+              ).status,
+              401,
+              "query-string route must not accept the read credential",
+            );
             const token = "0x" + "1".padStart(40, "0");
+            await s.pool.query(
+              "UPDATE fee_launches SET next_evaluation_at=now()+interval '1 hour'",
+            );
+            assert.equal(await s.evaluationDue(5042), false);
             const request = () =>
               fetch(url + "/request", {
                 method: "POST",
@@ -116,6 +155,8 @@ test(
               (await (await request()).json()).status,
               "deduplicated",
             );
+            assert.equal(await s.evaluationDue(5042), true);
+            assert.equal(await s.evaluationDue(1), false);
             const response = await fetch(url + "/control", {
               method: "POST",
               headers: {
@@ -275,6 +316,180 @@ test(
         },
       );
       await t.test(
+        "failed conversion leaves the whole evaluation unavailable",
+        async () => {
+          await reset();
+          await s.pool.query("TRUNCATE fee_cursors");
+          const rpc = {
+            headBlockNumber: async () => 100n,
+            send: async (m) => (m === "eth_chainId" ? "0x13b2" : { hash }),
+          };
+          const l = {
+            ok: true,
+            pad: addr,
+            token: addr,
+            kind: "v3",
+            locker: addr,
+          };
+          const p = new Planner(
+            s,
+            {
+              chainId: 5042,
+              confirmations: 1,
+              buildId: "test",
+              endpointAlias: "test",
+            },
+            {
+              rpc,
+              run: async ({ observer }) => {
+                await observer.launch({
+                  launch: l,
+                  actions: [{ action: "collect", ok: true, act: false }],
+                });
+                await observer.routes({
+                  actions: [
+                    { action: "convert", token: addr, ok: false, act: false },
+                  ],
+                });
+                await observer.complete({
+                  state: {},
+                  out: {
+                    problems: ["unavailable"],
+                    launches: [l],
+                    actions: [],
+                    rpcCalls: 1,
+                  },
+                });
+                return 1;
+              },
+            },
+          );
+          await p.pass();
+          assert.equal(
+            (await s.pool.query("SELECT evaluated_at FROM fee_launches"))
+              .rows[0].evaluated_at,
+            null,
+          );
+          assert.equal(
+            (
+              await s.pool.query(
+                "SELECT decision FROM fee_evaluations WHERE observations->>'action'='convert'",
+              )
+            ).rows[0].decision,
+            "unknown",
+          );
+        },
+      );
+      await t.test(
+        "registry cache validates the newer head while event catch-up lags",
+        async () => {
+          await reset();
+          await s.pool.query("TRUNCATE fee_cursors");
+          await s.pool.query(
+            "INSERT INTO fee_cursors(name,block_number,block_hash,state) VALUES('events:5042',100,$1,$2)",
+            [
+              hash,
+              {
+                registryAnchor: { block: "10000", hash: "old-fork" },
+                deployerHighWater: { [addr]: 999 },
+              },
+            ],
+          );
+          let captured;
+          const rpc = {
+            headBlockNumber: async () => 10001n,
+            getLogsPaged: async () => [],
+            send: async (m) => (m === "eth_chainId" ? "0x13b2" : { hash }),
+          };
+          const d = new Discovery(
+            s,
+            {
+              chainId: 5042,
+              confirmations: 1,
+              buildId: "test",
+              endpointAlias: "test",
+            },
+            {
+              rpc,
+              seed: { pads: [], deployers: [] },
+              rpcFactory: () => rpc,
+              discoverFn: async (_r, _seed, state) => {
+                captured = { ...state };
+                return {
+                  padLaunches: [],
+                  discoveredPads: {},
+                  walks: [],
+                  problems: [],
+                };
+              },
+            },
+          );
+          await d.pass();
+          assert.deepEqual(captured, {});
+          const cursor = (await s.pool.query("SELECT * FROM fee_cursors"))
+            .rows[0];
+          assert.equal(cursor.block_number, "5100");
+          assert.equal(cursor.state.registryAnchor.block, "10001");
+        },
+      );
+      await t.test(
+        "older discovery cannot overwrite newer launch metadata",
+        async () => {
+          await reset();
+          const l = {
+            id: "1",
+            chainId: 5042,
+            pad: addr,
+            token: addr,
+            kind: "v3",
+          };
+          await s.launch({ ...l, discoveredBlock: 200, marker: "new" });
+          await s.launch({ ...l, discoveredBlock: 100, marker: "old" });
+          const row = (await s.pool.query("SELECT * FROM fee_launches"))
+            .rows[0];
+          assert.equal(row.metadata.marker, "new");
+          assert.equal(row.discovered_block, "200");
+        },
+      );
+      await t.test(
+        "pre-send revalidation preserves its block and decision evidence",
+        async () => {
+          await reset();
+          await job();
+          const j = await s.lease(randomUUID());
+          const rpc = {
+            headBlockNumber: async () => 100n,
+            send: async (m) => (m === "eth_chainId" ? "0x13b2" : { hash }),
+          };
+          const action = { action: "collect", ok: true, act: false };
+          const p = new Planner(
+            s,
+            {
+              chainId: 5042,
+              confirmations: 1,
+              buildId: "test",
+              endpointAlias: "test",
+            },
+            {
+              rpc,
+              run: async ({ observer }) => {
+                await observer.launch({ actions: [action] });
+                return 0;
+              },
+            },
+          );
+          assert.deepEqual(await p.replan(j), action);
+          const row = (
+            await s.pool.query(
+              "SELECT * FROM fee_evaluations WHERE reason='pre-send-revalidation'",
+            )
+          ).rows[0];
+          assert.equal(row.block_number, "100");
+          assert.equal(row.block_hash, hash);
+          assert.equal(row.decision, "deferred");
+        },
+      );
+      await t.test(
         "concurrent enqueue is unique; requests cannot jump retry deadline",
         async () => {
           await reset();
@@ -365,6 +580,112 @@ test(
           } finally {
             await other.close();
           }
+        },
+      );
+      await t.test(
+        "pause waits for authorized dispatch and blocks subsequent dispatch",
+        async () => {
+          await reset();
+          const c = await s.pool.connect();
+          let release, entered;
+          const gate = new Promise((r) => {
+            release = r;
+          });
+          const started = new Promise((r) => {
+            entered = r;
+          });
+          try {
+            const sending = s.dispatch(c, async () => {
+              entered();
+              await gate;
+            });
+            await started;
+            let paused = false;
+            const pausing = s.pause("operator", true).then(() => {
+              paused = true;
+            });
+            await new Promise((r) => setTimeout(r, 30));
+            assert.equal(paused, false);
+            release();
+            assert.equal(await sending, true);
+            await pausing;
+            let sent = false;
+            assert.equal(
+              await s.dispatch(c, async () => {
+                sent = true;
+              }),
+              false,
+            );
+            assert.equal(sent, false);
+          } finally {
+            release();
+            c.release();
+          }
+        },
+      );
+      await t.test(
+        "lease renewal and atomic plan writes fence a replaced worker",
+        async () => {
+          await reset();
+          await job();
+          const old = await s.lease(randomUUID());
+          await s.renew(old, 120);
+          assert.ok(
+            new Date(
+              (
+                await s.pool.query("SELECT lease_until FROM fee_jobs")
+              ).rows[0].lease_until,
+            ) -
+              Date.now() >
+              119000,
+          );
+          await s.pool.query(
+            "UPDATE fee_jobs SET lease_until=now()-interval '1 second'",
+          );
+          const fresh = await s.lease(randomUUID());
+          await assert.rejects(s.renew(old), /Lease lost/);
+          const a = {
+            signer: addr,
+            chainId: 5042,
+            nonce: 0,
+            to: addr,
+            calldataHash: hash,
+            hash,
+            raw: "0x01",
+          };
+          await s.prepare(fresh, a, {
+            action: "collect",
+            locker: addr,
+            marker: "fresh",
+          });
+          await assert.rejects(
+            s.prepare(old, a, { marker: "stale" }),
+            /Lease lost/,
+          );
+          assert.equal((await s.pending(5042, addr))[0].plan.marker, "fresh");
+        },
+      );
+      await t.test(
+        "a recovery during alert delivery remains pending",
+        async () => {
+          await reset();
+          await job();
+          await s.pool.query("TRUNCATE fee_alerts");
+          await s.pool.query(
+            "UPDATE fee_jobs SET eligible_since=now()-interval '31 minutes'",
+          );
+          await refreshAlerts(s);
+          await notifyAlerts(s, async (a) => {
+            if (a.condition === "eligible-wait") {
+              await s.pool.query("UPDATE fee_jobs SET state='confirmed'");
+              await refreshAlerts(s);
+            }
+          });
+          const events = [];
+          await notifyAlerts(s, async (a) => events.push(a));
+          assert.ok(
+            events.some((a) => a.condition === "eligible-wait" && a.recovered),
+          );
         },
       );
       await t.test("wallet lock prevents a second sender", async () => {
@@ -574,6 +895,41 @@ test(
             s.lease(randomUUID()),
           ]);
           assert.equal(leased.filter(Boolean).length, 1);
+        },
+      );
+      await t.test(
+        "fresh conversion cannot switch onto another leased route",
+        async () => {
+          await reset();
+          for (const id of ["1", "2"]) {
+            await launch(id);
+            await s.enqueue({
+              launch: id,
+              action: "convert",
+              plan: {},
+              route: "route-" + id,
+            });
+          }
+          const first = await s.lease(randomUUID());
+          await s.lease(randomUUID());
+          const other = first.route_key === "route-1" ? "route-2" : "route-1";
+          await assert.rejects(
+            s.prepare(
+              first,
+              {
+                signer: addr,
+                chainId: 5042,
+                nonce: 0,
+                to: addr,
+                calldataHash: hash,
+                hash,
+                raw: "0x01",
+              },
+              { action: "convert", routeKey: other },
+            ),
+            /route busy/,
+          );
+          assert.equal((await s.pending(5042, addr)).length, 0);
         },
       );
       await t.test(

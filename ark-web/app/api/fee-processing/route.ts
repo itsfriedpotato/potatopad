@@ -1,3 +1,4 @@
+import { boundedBody, BodyTooLarge } from "@/lib/boundedBody";
 export const dynamic = "force-dynamic";
 const valid = (s: unknown): s is string =>
   typeof s === "string" && /^0x[0-9a-fA-F]{40}$/.test(s);
@@ -39,7 +40,7 @@ export async function POST(req: Request) {
   if (Number(req.headers.get("content-length") ?? 0) > 256)
     return Response.json({ error: "Too large" }, { status: 413 });
   try {
-    const body = await req.text();
+    const body = await boundedBody(req, 256);
     if (body.length > 256)
       return Response.json({ error: "Too large" }, { status: 413 });
     const { token } = JSON.parse(body);
@@ -49,7 +50,9 @@ export async function POST(req: Request) {
       method: "POST",
       body: JSON.stringify({ token }),
     });
-  } catch {
+  } catch (e) {
+    if (e instanceof BodyTooLarge)
+      return Response.json({ error: "Too large" }, { status: 413 });
     return Response.json({ error: "Invalid request" }, { status: 400 });
   }
 }

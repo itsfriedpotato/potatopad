@@ -26,3 +26,7 @@ Before A release sign-off:
 - Replay supplied INDEX10 evidence using its exact original replay inputs; no claim to reconstruct the missing original keeper report.
 
 Release B has a concrete swap-path/accounting/authorization design in RELEASE_B_DESIGN.md. Its new contract family, factory/registry registration, independent price guard and invariant/fork suite are not implemented in this first package. The PRD explicitly places economics/availability design approval before that implementation. Proposed outage behavior is queued intended payouts plus operator recovery; adoption remains a review decision. No existing launch permissions are changed by A.
+
+## Internal audit follow-up
+
+See AUDIT.md for the reproduced authorization failure and corrective regressions. Current service suite is30 passed; web1626 passed/22 skipped; admin50 passed; keeper127 passed. Both production builds pass again. This supersedes the earlier counts, not the remaining release gates above. Processing requests now wake idle planning and pre-send revalidation records block-specific evidence. All changes remain local pending the user's push instruction.

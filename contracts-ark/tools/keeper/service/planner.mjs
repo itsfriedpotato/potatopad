@@ -48,74 +48,76 @@ export class Planner {
     return { at, hash: b.hash };
   }
   async pass() {
+    return this.store.withSender(this.c.chainId, "planner", () =>
+      this.runPass(),
+    );
+  }
+  async runPass() {
     const { at, hash } = await this.snapshot(),
       run = await this.store.run(this.c, at);
-    const cursor = (
-      await this.store.pool.query("SELECT * FROM fee_cursors WHERE name=$1", [
-        `discovery:${this.c.chainId}`,
-      ])
-    ).rows[0];
-    if (cursor && at < BigInt(cursor.block_number))
-      throw new Error("Chain head behind planner cursor");
-    let state = cursor?.state ?? {};
-    if (cursor) {
-      const b = await this.rpc.send("eth_getBlockByNumber", [
-        "0x" + BigInt(cursor.block_number).toString(16),
-        false,
-      ]);
-      if (!b?.hash) throw new Error("Cursor block unavailable");
-      if (b.hash !== cursor.block_hash) {
-        state = {};
-        await this.store.pool.query(
-          "INSERT INTO fee_alerts(key,condition,subject,detail) VALUES($1,'discovery-reorg',$1,'{}') ON CONFLICT(key) DO UPDATE SET last_seen=now(),resolved_at=null",
-          [`discovery:${this.c.chainId}`],
-        );
-      }
-    }
-    const launches = new Map();
-    const record = async (l, actions) => {
-      const id = launchId(this.c.chainId, l.pad, l.token);
-      launches.set(l.token.toLowerCase(), id);
-      await this.store.launch({
-        ...redact(l),
-        id,
-        chainId: this.c.chainId,
-        discoveredBlock: at,
-      });
-      for (const a of actions) {
-        const decision = !a.ok ? "unknown" : a.act ? "eligible" : "deferred";
-        await this.store.evaluate({
-          run,
-          launch: id,
-          block: at,
-          hash,
-          decision,
-          reason: a.ok
-            ? a.act
-              ? "eligible"
-              : "policy-deferred"
-            : "read-or-simulation-unavailable",
-          observations: redact(a),
-          next: new Date(Date.now() + 300000),
-        });
-        if (a.ok && a.act && SENDABLE.has(a.action))
-          await this.store.enqueue({
-            launch: id,
-            action: a.action,
-            plan: redact(a),
-            route:
-              a.action === "convert"
-                ? `${a.forwarder}:${l.conversion?.route?.pool}`
-                : null,
-          });
-      }
-      if (actions.length && actions.every((a) => a.ok))
-        await this.store.pool.query(
-          "UPDATE fee_launches SET evaluated_at=now() WHERE id=$1",
-          [id],
-        );
-    };
     try {
+      const cursor = (
+        await this.store.pool.query("SELECT * FROM fee_cursors WHERE name=$1", [
+          `discovery:${this.c.chainId}`,
+        ])
+      ).rows[0];
+      if (cursor && at < BigInt(cursor.block_number))
+        throw new Error("Chain head behind planner cursor");
+      let state = cursor?.state ?? {};
+      if (cursor) {
+        const b = await this.rpc.send("eth_getBlockByNumber", [
+          "0x" + BigInt(cursor.block_number).toString(16),
+          false,
+        ]);
+        if (!b?.hash) throw new Error("Cursor block unavailable");
+        if (b.hash !== cursor.block_hash) {
+          state = {};
+          await this.store.pool.query(
+            "INSERT INTO fee_alerts(key,condition,subject,detail) VALUES($1,'discovery-reorg',$1,'{}') ON CONFLICT(key) DO UPDATE SET last_seen=now(),resolved_at=null",
+            [`discovery:${this.c.chainId}`],
+          );
+        }
+      }
+      const launches = new Map();
+      const healthy = new Map();
+      const record = async (l, actions) => {
+        const id = launchId(this.c.chainId, l.pad, l.token);
+        launches.set(l.token.toLowerCase(), id);
+        await this.store.launch({
+          ...redact(l),
+          id,
+          chainId: this.c.chainId,
+          discoveredBlock: at,
+        });
+        for (const a of actions) {
+          const decision = !a.ok ? "unknown" : a.act ? "eligible" : "deferred";
+          await this.store.evaluate({
+            run,
+            launch: id,
+            block: at,
+            hash,
+            decision,
+            reason: a.ok
+              ? a.act
+                ? "eligible"
+                : "policy-deferred"
+              : "read-or-simulation-unavailable",
+            observations: redact(a),
+            next: new Date(Date.now() + 300000),
+          });
+          if (a.ok && a.act && SENDABLE.has(a.action))
+            await this.store.enqueue({
+              launch: id,
+              action: a.action,
+              plan: redact(a),
+              route:
+                a.action === "convert"
+                  ? `${a.forwarder}:${l.conversion?.route?.pool}`
+                  : null,
+            });
+        }
+        healthy.set(id, actions.length > 0 && actions.every((a) => a.ok));
+      };
       const result = await this.run({
         argv: this.args(at),
         initialState: state,
@@ -142,11 +144,12 @@ export class Planner {
                 launch: id,
                 block: at,
                 hash,
-                decision: a.ok && a.act ? "eligible" : "deferred",
+                decision: !a.ok ? "unknown" : a.act ? "eligible" : "deferred",
                 reason: "conversion-policy",
                 observations: redact(a),
                 next: new Date(Date.now() + 300000),
               });
+              if (!a.ok) healthy.set(id, false);
               if (a.ok && a.act)
                 await this.store.enqueue({
                   launch: id,
@@ -157,6 +160,12 @@ export class Planner {
             }
           },
           complete: async ({ state, out }) => {
+            for (const [id, ok] of healthy)
+              if (ok)
+                await this.store.pool.query(
+                  "UPDATE fee_launches SET evaluated_at=now() WHERE id=$1",
+                  [id],
+                );
             await this.store.pool.query(
               "UPDATE fee_runs SET report=$2 WHERE id=$1",
               [
@@ -197,7 +206,8 @@ export class Planner {
       )
     ).rows[0];
     if (!row) throw new Error("Launch missing");
-    const { at } = await this.snapshot();
+    const { at, hash } = await this.snapshot();
+    const run = await this.store.run(this.c, at);
     let match = null;
     const capture = (actions) => {
       for (const a of actions)
@@ -208,17 +218,45 @@ export class Planner {
         )
           match = a;
     };
-    await this.run({
-      argv: this.args(at),
-      initialState: {},
-      launchFilter: row.metadata.token,
-      observer: {
-        discovery: async () => {},
-        launch: async ({ actions }) => capture(actions),
-        routes: async ({ actions }) => capture(actions),
-        complete: async () => {},
-      },
-    });
-    return match;
+    try {
+      const result = await this.run({
+        argv: this.args(at),
+        initialState: {},
+        launchFilter: row.metadata.token,
+        observer: {
+          discovery: async () => {},
+          launch: async ({ actions }) => capture(actions),
+          routes: async ({ actions }) => capture(actions),
+          complete: async () => {},
+        },
+      });
+      await this.store.evaluate({
+        run,
+        launch: job.launch_id,
+        block: at,
+        hash,
+        decision: !match?.ok ? "unknown" : match.act ? "eligible" : "deferred",
+        reason: "pre-send-revalidation",
+        observations: redact(
+          match ?? { action: job.action, why: "No matching action" },
+        ),
+        next: new Date(Date.now() + 300000),
+      });
+      await this.store.pool.query(
+        "UPDATE fee_runs SET ended_at=now(),state=$2,report=$3 WHERE id=$1",
+        [
+          run,
+          result === 0 ? "complete" : "incomplete",
+          { role: "revalidation", job: job.id },
+        ],
+      );
+      return match;
+    } catch (e) {
+      await this.store.pool.query(
+        "UPDATE fee_runs SET ended_at=now(),state='failed' WHERE id=$1",
+        [run],
+      );
+      throw e;
+    }
   }
 }
