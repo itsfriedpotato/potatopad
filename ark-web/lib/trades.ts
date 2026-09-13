@@ -294,17 +294,35 @@ export type Trade = {
   /// reduces both to this one word, which is stated in a single direction here
   /// so the two paths cannot end up meaning opposite things by it.
   side: "buy" | "sell";
-  /// The USDC leg as a magnitude, in the 6-decimal ERC-20 view the pools quote.
-  /// NOT native 18dp. See the header.
+  /// The QUOTE leg as a magnitude, in the quote asset's own base units.
+  ///
+  /// 🔴 THE NAME IS THE COMMON CASE, NOT A GUARANTEE, AND THE FIELD IS NOT
+  /// RENAMED ON PURPOSE. On every launch on this pad but one the quote is Arc
+  /// USDC and this is its 6-decimal ERC-20 view - NOT native 18dp, see the
+  /// header. On BABYARGUS the quote is 18-decimal ARGUS and this is ARGUS wei.
+  /// Nothing in the decode changes between the two: the pool reports raw
+  /// amounts and this is one of them.
+  ///
+  /// A rename would touch every consumer, several of which sit in files other
+  /// people are editing, and would buy nothing the caller does not already have
+  /// to know: the decimals come from the launch record, not from this field.
+  /// `Denomination` in lib/denomination.ts is what a renderer takes to print
+  /// this correctly, and `formatUsd` is what must NOT be reached for blindly -
+  /// it divides by 1e6 and writes a "$", which on an 18dp quote is a figure
+  /// 1e12 out with a dollar sign on it.
   usdc6: bigint;
   /// The token leg as a magnitude, in the token's own base units. Named for the
   /// 18 decimals every Argus launch has; `TradeVenue.decimals` is what the
   /// arithmetic actually uses, so a non-18 token would price correctly and want
   /// this field renamed.
   token18: bigint;
-  /// The price THIS trade executed at: USDC 6dp-units per whole token, scaled by
-  /// 1e18. Divide by 1e24 for dollars, or hand it straight to `formatTokenPrice`
-  /// - it is the same `priceUsdc6X18` convention lib/board.ts stores.
+  /// The price THIS trade executed at: QUOTE base units per whole token, scaled
+  /// by 1e18 - the same `priceUsdc6X18` convention lib/board.ts stores. Divide
+  /// by `10^(quoteDecimals + 18)` for whole quote units, which is 1e24 when the
+  /// quote is Arc USDC and 1e36 when it is ARGUS. `formatDenomPrice` in
+  /// lib/denomination.ts is that division with the decimals read rather than
+  /// assumed; `formatTokenPrice` is it with 6 hardcoded, so it is right only on
+  /// a USDC-quoted launch.
   ///
   /// 🔴 DERIVED FROM THE TWO LEGS OF THIS TRADE, not from the log's
   /// `sqrtPriceX96`. The sqrt is the pool's price AFTER the swap, so a row built
@@ -422,9 +440,13 @@ export type TradeScan = {
 
 /// The price one trade executed at, from its own two legs.
 ///
-/// USDC 6dp-units per whole token, scaled by 1e18 - the convention
-/// `lib/board.ts` stores as `priceUsdc6X18`, `lib/candles.ts` computes as
-/// `usdcPerTokenX18` and `formatTokenPrice` renders. Divide by 1e24 for dollars.
+/// QUOTE base units per whole token, scaled by 1e18 - the convention
+/// `lib/board.ts` stores as `priceUsdc6X18` and `lib/candles.ts` computes as
+/// `usdcPerTokenX18`. USDC 6dp units on every launch on this pad but one, and
+/// there is no USDC term in the expression: `usdc6` is whatever the pool's
+/// quote leg was and `decimals` is the TOKEN's, so the answer is in the quote's
+/// own units for any pair. Divide by `10^(quoteDecimals + 18)` for whole quote
+/// units, which is the 1e24 "divide for dollars" only when the quote is USDC.
 ///
 /// Both arguments are MAGNITUDES. Passing a signed leg would flip the price
 /// negative on one side of the book and produce a table where half the rows

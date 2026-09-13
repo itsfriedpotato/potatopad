@@ -448,6 +448,19 @@ export type TokenRead =
       /// Null when the asset would not answer `symbol()`; the copy then names
       /// the address instead of printing an empty string.
       quoteSymbol: string | null;
+      /// The quote's OWN decimals, read from the asset.
+      ///
+      /// 🔴 IT IS HERE BECAUSE THE CHART AND THE TAPE NOW DRAW IN THE QUOTE
+      /// RATHER THAN REFUSING, and neither of them can format a quote amount
+      /// without it. Arc USDC's view is 6dp and ARGUS is 18dp, one balance
+      /// exactly 1e12 apart, so a consumer that defaulted to either would print
+      /// a figure a trillion out while looking entirely normal - which is the
+      /// failure lib/quotePricing.ts's "READ, NEVER ASSUMED" note exists for.
+      ///
+      /// {readQuoteUsd} already read it to compose the dollar price above, so
+      /// this costs no extra call; it is the same `QuoteUsd.decimals`, carried
+      /// rather than re-fetched by a page that re-renders every twenty seconds.
+      quoteDecimals: number;
     };
 
 /* --------------------------------- reading -------------------------------- */
@@ -669,6 +682,10 @@ export async function readTokenWith(
     // degraded read forgot to set it.
     quoteAsset,
     quoteSymbol: quote.symbol,
+    // ON THE BASE with the other two, for the same reason: a hooked launch whose
+    // pool read failed still knows what its money is denominated in, so nothing
+    // downstream has to choose a decimals for a degraded read.
+    quoteDecimals: quote.decimals,
   };
 
   // boardingBps NULL rather than 0 on every path that never got a tick. Zero is
