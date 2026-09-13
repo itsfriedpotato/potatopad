@@ -59,8 +59,24 @@ export function LaunchAssetPicker({selected, account, disabled, onSelect, onStat
           // way. `logo()` is caught rather than awaited with the rest, because
           // its revert is the ordinary case for a token without art and must not
           // take the tile down with it.
+          // 🔴 USDC IS NOT ASKED, BECAUSE THE ANSWER CANNOT BE NO.
+          //
+          // It is the Portal's `defaultQuoteAsset`, and `revokeQuote` opens with
+          // `if (quote == defaultQuoteAsset) revert DefaultQuoteNotRevocable();`
+          // on both #6 and #7. So the approval is structurally permanent and the
+          // read has exactly one possible answer.
+          //
+          // Which makes it worse than useless: it cannot inform, and it CAN
+          // fail. A rate-limited or blinking endpoint turned the default tile
+          // into "Awaiting approval" and disabled the only asset anybody
+          // launches against, on a page whose whole job is launching. A read
+          // whose only outcomes are "true" and "the launch button is dead" is
+          // one to delete.
+          const isDefaultQuote = sameAsset(address, ARC.USDC);
           const [approved, decimals, symbol, logoUri] = await Promise.all([
-            pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: launchAssetAbi, functionName: "quoteApproved", args: [address]}),
+            isDefaultQuote
+              ? Promise.resolve(true)
+              : pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: launchAssetAbi, functionName: "quoteApproved", args: [address]}),
             pc.readContract({address, abi: launchAssetAbi, functionName: "decimals"}),
             pc.readContract({address, abi: launchAssetAbi, functionName: "symbol"}),
             pc.readContract({address, abi: logoAbi, functionName: "logo"}).catch(() => null),

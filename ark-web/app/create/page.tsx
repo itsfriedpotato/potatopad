@@ -20,7 +20,7 @@ import {
   type Hex,
 } from "viem";
 
-import {ARGUS_LAUNCH_PORTAL, arc, formatUsd, toNative18, toUsdc6} from "@/lib/arc";
+import {ARC, ARGUS_LAUNCH_PORTAL, arc, formatUsd, toNative18, toUsdc6} from "@/lib/arc";
 import {
   curveReserves,
   formatSupplyShare,
@@ -1360,8 +1360,18 @@ export default function CreatePage() {
         const [current] = await wc.getAddresses();
         if (!current || !sameAsset(current, addr) || !activeContext.current.account || !sameAsset(activeContext.current.account, addr)
           || !sameAsset(activeContext.current.asset.address, selectedAsset.address) || await wc.getChainId() !== arc.id) throw new Error("Wallet or paired asset changed. Review the form and try again.");
+        // 🔴 THE SAME EXEMPTION AS THE PICKER, AND IT MATTERS MORE HERE.
+        // This runs in the seconds before a launch is signed. USDC is the
+        // Portal's `defaultQuoteAsset` and `revokeQuote` reverts
+        // `DefaultQuoteNotRevocable()` for it, so the read has one possible
+        // answer and one possible failure, and the failure aborts a launch the
+        // chain would have accepted. Every other asset is still re-checked here
+        // rather than trusted from the tile, because any of those CAN be revoked
+        // between choosing one and signing.
         const [approved, decimals] = await Promise.all([
-          pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: launchAssetAbi, functionName: "quoteApproved", args: [selectedAsset.address]}),
+          sameAsset(selectedAsset.address, ARC.USDC)
+            ? Promise.resolve(true)
+            : pc.readContract({address: ARGUS_LAUNCH_PORTAL, abi: launchAssetAbi, functionName: "quoteApproved", args: [selectedAsset.address]}),
           pc.readContract({address: selectedAsset.address, abi: launchAssetAbi, functionName: "decimals"}),
         ]);
         if (decimals !== selectedAsset.decimals) throw new Error("Asset decimals changed. Reload and review the amounts.");
