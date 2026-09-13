@@ -1433,3 +1433,13 @@ export function yoursNote(input: {
   // that is true, so these were describing a state the reader cannot see.
   return "";
 }
+
+/** Normal withdrawal control: no state can select a processing call. */
+export function claimOnlyFeeButton(input: Parameters<typeof feeButton>[0]): FeeButton {
+  if (!input.account) return {label: "Connect wallet", disabled: false, action: "connect"};
+  if (input.busy !== null) return {label: `${input.busy}...`, disabled: true, action: "none"};
+  if (input.yoursNative18 === null) return {label: "Claim balance unavailable", disabled: true, action: "none"};
+  return input.yoursNative18 > 0n
+    ? {label: "Claim your fees", disabled: false, action: "claim"}
+    : {label: "Nothing to claim yet", disabled: true, action: "none"};
+}

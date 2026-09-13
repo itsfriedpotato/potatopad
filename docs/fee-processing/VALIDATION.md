@@ -1,0 +1,28 @@
+# Local build evidence — 2026-09-13
+
+Baseline:33fa3a0. No live signer, deployed service, original production settings or production Postgres was accessed. All signing used a public Anvil fixture key on an isolated local chain. No old contract source was edited.
+
+## Verified locally
+
+- Exact-baseline Solidity artifacts compiled successfully for the keeper's ABI-pinned tests.
+- Legacy keeper suite:127 passed,0 failed. Existing discovery/arithmetic/recheck/receipt interpretation retained.
+- New service suite:21 tests passed,0 failed with real local Postgres and isolated Anvil. Covers unique jobs, concurrent/expired leases, stale-generation fencing, wallet and route exclusion, durable prepared bytes, acknowledgement loss, mined-nonce/unknown receipt, shallow/reorged receipts, minimum repeat spacing, fair first attempts, pause, alerts/recovery, credential redaction, exact transaction signing/chain/gas bounds, authenticated discovery result shape and failed-read persistence, private API authorization and request deduplication.
+- Frontend suite:1625 passed,22 skipped,0 failed. Includes creator/third-party claim-only decisions and the normal handler's single claim transaction.
+- Admin suite:49 passed,0 failed; TypeScript passed.
+- Web/admin production builds passed with webpack. Local installed dependency symlinks are not committed. The upstream tracked admin build outputs were restored after validation.
+- Postgres dump restored into a separate local database; jobs, audit records and paused control state survived. This is a local restore exercise, not certification of Railway backup arrangements.
+
+## Scope and remaining work — do not label this a completed production release
+
+This is the first Release A implementation package plus Release B's proposed specification. It provides durable scheduling/execution primitives, actual signing and recovery, incremental planner persistence, independent event polling/registry reconciliation, private status/control/report APIs, creator processing requests and claim-only UI, operational alerts, and a handoff/runbook. It is paused by default and has no deployment configuration.
+
+Before A release sign-off:
+
+- Exercise the full planner → queue → executor → receipt loop on representative actual legacy launch fixtures, including every supported quote/reward mode. Existing legacy tests and new service tests cover the pieces; they do not substitute for that combined fork rehearsal.
+- Extend failure/load testing to twice the observed production peak and measure the proposed latency targets. The current fresh per-job replan uses the existing registry walk, so capacity needs measurement and possibly caching/concurrency optimization.
+- Finish the operator's detailed backlog/carry-throughput presentation and transaction/search/report UX. The initial admin surface is functional state/control visibility, not the completed dashboard design.
+- Separate previously claimed withdrawals from the existing aggregate paid-history display across all legacy versions. Existing on-chain balances and paid history remain available, but this build does not falsely relabel historical automatic pushes as claims.
+- Validate private networking, notification channel integration, backup ownership, finality settings and funded/fenced operator failover. Configure actual deployment build/settings and perform the PRD's representative24h canary.
+- Replay supplied INDEX10 evidence using its exact original replay inputs; no claim to reconstruct the missing original keeper report.
+
+Release B has a concrete swap-path/accounting/authorization design in RELEASE_B_DESIGN.md. Its new contract family, factory/registry registration, independent price guard and invariant/fork suite are not implemented in this first package. The PRD explicitly places economics/availability design approval before that implementation. Proposed outage behavior is queued intended payouts plus operator recovery; adoption remains a review decision. No existing launch permissions are changed by A.

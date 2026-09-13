@@ -1,0 +1,14 @@
+{
+  "chainId": 5042,
+  "buildId": "REPLACE_WITH_DEPLOYED_COMMIT",
+  "endpointAlias": "archive-primary",
+  "confirmations": null,
+  "pollSeconds": 60,
+  "maxIdleSeconds": 21600,
+  "gasBudgetMultiple": "100",
+  "minPayoutMultiple": "2",
+  "keeperAddress": null,
+  "maxGas": "3000000",
+  "maxGasPriceWei": "100000000000",
+  "port": 3510
+}

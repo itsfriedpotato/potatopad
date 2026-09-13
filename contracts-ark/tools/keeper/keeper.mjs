@@ -297,8 +297,9 @@ async function lastCollect(rpc, locker, head, state, {lookbackBlocks = 100_000n}
   return {block: last, known: true, searchedFrom: from, logs};
 }
 
-async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+export async function runKeeper({argv = process.argv.slice(2), observer = null, initialState, launchFilter} = {}) {
+  const opts = parseArgs(argv);
+  if (observer && (opts.send || opts.rehearse)) throw new Error("Observed runs are read-only");
   if (opts.help) return usage(), 0;
   if (opts.bad) {
     console.error(`unknown option: ${opts.bad}`);
@@ -343,7 +344,7 @@ async function main() {
     console.error(`could not read the seed file at ${SEED_FILE}`);
     return 1;
   }
-  const state = loadJson(opts.state, {});
+  const state = initialState ?? loadJson(opts.state, {});
 
   const head = await rpc.blockNumber();
   // A pinned run must be able to say how far behind the chain it is reading;
@@ -398,6 +399,7 @@ async function main() {
   try {
     disc = await discover(rpc, seed, state);
   } catch (e) {
+    if (observer) throw new Error("Discovery unavailable; no completion cursor advanced");
     console.error(`discovery could not complete: ${e.message}`);
     return 1;
   }
@@ -424,6 +426,8 @@ async function main() {
     source: p.source,
     why: p.why,
   }));
+
+  if (observer) await observer.discovery({disc, state, head, block, out});
 
   const ctx = {
     gasPriceWei,
@@ -456,6 +460,8 @@ async function main() {
       continue;
     }
     for (const L of pad.launches) {
+      const actionStart = out.actions.length;
+      if (launchFilter && L.token?.toLowerCase() !== launchFilter.toLowerCase()) continue;
       if (!L.ok) {
         problems.push(`launch ${L.index} on pad ${pad.pad}: ${L.why}`);
         continue;
@@ -675,6 +681,7 @@ async function main() {
       }
 
       out.launches.push(row);
+      if (observer) await observer.launch({launch:{...L,pad:pad.pad}, row, actions:out.actions.slice(actionStart), head, block, out});
     }
   }
 
@@ -711,6 +718,7 @@ async function main() {
   // it is worth doing, in that order. `creator-claim` is a report and is not in
   // {SENDABLE}, so it is not work this run will do and never counts toward
   // `wouldSend`, whatever is parked for the creator.
+  if (observer) await observer.routes({actions:out.actions.filter(a=>a.action === "convert"), head, block, out});
   const toSend = out.actions.filter((a) => a.ok && a.act && SENDABLE.has(a.action));
   out.wouldSend = toSend.length;
   out.rehearsal = opts.rehearse;
@@ -740,8 +748,10 @@ async function main() {
   out.rpcCalls = rpc.calls;
   out.rpcRateLimited = rpc.rateLimited;
   out.rpcTransportFailures = rpc.transportFailures;
-  saveJson(opts.state, state);
+  if (observer) await observer.complete({state, out});
+  else saveJson(opts.state, state);
 
+  if (observer) return problems.length > 0 ? 1 : 0;
   if (opts.json) {
     process.stdout.write(
       JSON.stringify(out, (k, v) => (typeof v === "bigint" ? v.toString() : v), 2) + "\n"
@@ -1133,7 +1143,7 @@ function printReport(o) {
 // Guard the entry point: this file is imported by its own test suite, which must
 // not make a network call by the act of importing it.
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  main()
+  runKeeper()
     .then((code) => process.exit(code))
     .catch((e) => {
       console.error(`keeper: ${e.stack ?? e.message}`);

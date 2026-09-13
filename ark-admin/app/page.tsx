@@ -22,7 +22,7 @@ function Login({error}: {error?: string}) {
   return (
     <main>
       <form className="login" method="POST" action="/api/login">
-        <h1>Argus admin</h1>
+        <h1>Argus admin</h1><a href="/fee-processing">Fee processing</a>
         <p className="sub">Password required.</p>
         <input
           type="password"
@@ -98,7 +98,7 @@ export default async function Page({
 
   return (
     <main>
-      <h1>Argus admin</h1>
+      <h1>Argus admin</h1><a href="/fee-processing">Fee processing</a>
       <p className="sub">
         {headline(snap)} &middot; checked {new Date(snap.finishedMs).toUTCString()} &middot; took{" "}
         {(took / 1000).toFixed(1)}s

@@ -1,0 +1,224 @@
+import { runKeeper } from "../keeper.mjs";
+import { Rpc } from "../lib/rpc.mjs";
+import { SENDABLE } from "../lib/broadcast.mjs";
+import { json } from "./store.mjs";
+export const launchId = (chain, pad, token) =>
+  `${chain}:${pad.toLowerCase()}:${token.toLowerCase()}`;
+export function redact(value) {
+  return JSON.parse(json(value), (key, v) =>
+    /private.?key|authorization|password|signed_raw/i.test(key)
+      ? undefined
+      : typeof v === "string"
+        ? v
+            .replace(/https?:\/\/[^\s"<>]+/gi, "[endpoint]")
+            .split("\nheaders:")[0]
+        : v,
+  );
+}
+export class Planner {
+  constructor(store, config, { rpc, run = runKeeper } = {}) {
+    this.store = store;
+    this.c = config;
+    this.rpc = rpc ?? new Rpc(process.env.ARC_RPC_URL);
+    this.run = run;
+  }
+  args(block) {
+    const a = ["--at-block", String(block), "--holders"];
+    for (const [key, flag] of [
+      ["keeperAddress", "--keeper-address"],
+      ["maxIdleSeconds", "--max-idle"],
+      ["gasBudgetMultiple", "--gas-budget"],
+      ["minPayoutMultiple", "--min-payout-multiple"],
+    ])
+      if (this.c[key] !== undefined && this.c[key] !== null)
+        a.push(flag, String(this.c[key]));
+    return a;
+  }
+  async snapshot() {
+    if (Number(await this.rpc.send("eth_chainId", [])) !== this.c.chainId)
+      throw new Error("Chain mismatch");
+    const head = await this.rpc.headBlockNumber();
+    const at = head - BigInt(this.c.confirmations) + 1n;
+    if (at < 0n) throw new Error("No confirmed block");
+    const b = await this.rpc.send("eth_getBlockByNumber", [
+      "0x" + at.toString(16),
+      false,
+    ]);
+    if (!b?.hash) throw new Error("Block unavailable");
+    return { at, hash: b.hash };
+  }
+  async pass() {
+    const { at, hash } = await this.snapshot(),
+      run = await this.store.run(this.c, at);
+    const cursor = (
+      await this.store.pool.query("SELECT * FROM fee_cursors WHERE name=$1", [
+        `discovery:${this.c.chainId}`,
+      ])
+    ).rows[0];
+    if (cursor && at < BigInt(cursor.block_number))
+      throw new Error("Chain head behind planner cursor");
+    let state = cursor?.state ?? {};
+    if (cursor) {
+      const b = await this.rpc.send("eth_getBlockByNumber", [
+        "0x" + BigInt(cursor.block_number).toString(16),
+        false,
+      ]);
+      if (!b?.hash) throw new Error("Cursor block unavailable");
+      if (b.hash !== cursor.block_hash) {
+        state = {};
+        await this.store.pool.query(
+          "INSERT INTO fee_alerts(key,condition,subject,detail) VALUES($1,'discovery-reorg',$1,'{}') ON CONFLICT(key) DO UPDATE SET last_seen=now(),resolved_at=null",
+          [`discovery:${this.c.chainId}`],
+        );
+      }
+    }
+    const launches = new Map();
+    const record = async (l, actions) => {
+      const id = launchId(this.c.chainId, l.pad, l.token);
+      launches.set(l.token.toLowerCase(), id);
+      await this.store.launch({
+        ...redact(l),
+        id,
+        chainId: this.c.chainId,
+        discoveredBlock: at,
+      });
+      for (const a of actions) {
+        const decision = !a.ok ? "unknown" : a.act ? "eligible" : "deferred";
+        await this.store.evaluate({
+          run,
+          launch: id,
+          block: at,
+          hash,
+          decision,
+          reason: a.ok
+            ? a.act
+              ? "eligible"
+              : "policy-deferred"
+            : "read-or-simulation-unavailable",
+          observations: redact(a),
+          next: new Date(Date.now() + 300000),
+        });
+        if (a.ok && a.act && SENDABLE.has(a.action))
+          await this.store.enqueue({
+            launch: id,
+            action: a.action,
+            plan: redact(a),
+            route:
+              a.action === "convert"
+                ? `${a.forwarder}:${l.conversion?.route?.pool}`
+                : null,
+          });
+      }
+      if (actions.length && actions.every((a) => a.ok))
+        await this.store.pool.query(
+          "UPDATE fee_launches SET evaluated_at=now() WHERE id=$1",
+          [id],
+        );
+    };
+    try {
+      const result = await this.run({
+        argv: this.args(at),
+        initialState: state,
+        observer: {
+          discovery: async ({ disc }) => {
+            for (const p of disc.padLaunches)
+              for (const l of p.launches ?? [])
+                if (l.ok)
+                  await this.store.launch({
+                    ...redact(l),
+                    id: launchId(this.c.chainId, p.pad, l.token),
+                    pad: p.pad,
+                    chainId: this.c.chainId,
+                    discoveredBlock: at,
+                  });
+          },
+          launch: async ({ launch, actions }) => record(launch, actions),
+          routes: async ({ actions }) => {
+            for (const a of actions) {
+              const id = launches.get(a.token?.toLowerCase());
+              if (!id) continue;
+              await this.store.evaluate({
+                run,
+                launch: id,
+                block: at,
+                hash,
+                decision: a.ok && a.act ? "eligible" : "deferred",
+                reason: "conversion-policy",
+                observations: redact(a),
+                next: new Date(Date.now() + 300000),
+              });
+              if (a.ok && a.act)
+                await this.store.enqueue({
+                  launch: id,
+                  action: a.action,
+                  plan: redact(a),
+                  route: a.routeKey ?? `${a.forwarder}:${a.quoteAsset}`,
+                });
+            }
+          },
+          complete: async ({ state, out }) => {
+            await this.store.pool.query(
+              "UPDATE fee_runs SET report=$2 WHERE id=$1",
+              [
+                run,
+                redact({
+                  problems: out.problems,
+                  rpcCalls: out.rpcCalls,
+                  launches: out.launches.length,
+                  actions: out.actions.length,
+                }),
+              ],
+            );
+            await this.store.pool.query(
+              "INSERT INTO fee_cursors(name,block_number,block_hash,state) VALUES($1,$2,$3,$4) ON CONFLICT(name) DO UPDATE SET block_number=EXCLUDED.block_number,block_hash=EXCLUDED.block_hash,state=EXCLUDED.state,updated_at=now()",
+              [`discovery:${this.c.chainId}`, String(at), hash, redact(state)],
+            );
+          },
+        },
+      });
+      await this.store.pool.query(
+        "UPDATE fee_runs SET ended_at=now(),state=$2 WHERE id=$1",
+        [run, result === 0 ? "complete" : "incomplete"],
+      );
+      return result;
+    } catch (e) {
+      await this.store.pool.query(
+        "UPDATE fee_runs SET ended_at=now(),state='failed' WHERE id=$1",
+        [run],
+      );
+      throw e;
+    }
+  }
+  async replan(job) {
+    const row = (
+      await this.store.pool.query(
+        "SELECT metadata FROM fee_launches WHERE id=$1",
+        [job.launch_id],
+      )
+    ).rows[0];
+    if (!row) throw new Error("Launch missing");
+    const { at } = await this.snapshot();
+    let match = null;
+    const capture = (actions) => {
+      for (const a of actions)
+        if (
+          a.action === job.action &&
+          (!a.token ||
+            a.token.toLowerCase() === row.metadata.token.toLowerCase())
+        )
+          match = a;
+    };
+    await this.run({
+      argv: this.args(at),
+      initialState: {},
+      launchFilter: row.metadata.token,
+      observer: {
+        discovery: async () => {},
+        launch: async ({ actions }) => capture(actions),
+        routes: async ({ actions }) => capture(actions),
+        complete: async () => {},
+      },
+    });
+    return match;
+  }
+}

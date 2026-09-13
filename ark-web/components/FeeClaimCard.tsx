@@ -1,11 +1,12 @@
 "use client";
+import {FeeProcessingStatus} from "./FeeProcessingStatus";
 
 import {useCallback, useEffect, useState} from "react";
 import {erc20Abi, formatUnits, parseAbi, toEventSelector, type Address} from "viem";
 
 import {
   canClaim,
-  feeButton,
+  claimOnlyFeeButton,
   feeFigures,
   hasPaidHistory,
   hasPending,
@@ -1081,83 +1082,7 @@ export function FeeClaimCard({
        */
       const receiptOn = walletPublicClient(chosen?.provider) ?? pc;
 
-      /*
-       * 🔴 AND NOT WHEN THE CONNECTED WALLET IS THE CREATOR, WHICH IS THE HALF
-       * OF THE DEV-SELL FIX THAT `feeButton` ALONE DID NOT COVER.
-       *
-       * `feeButton` stopped offering a creator the combined collect-then-claim
-       * button and returns `claim` instead, but this branch decided on
-       * `pending` rather than on the
-       * action that button asked for. So a creator holding BOTH accrued fees and
-       * a credited share pressed a button reading "Claim your fees" and this
-       * still sent `collect()` from their wallet first. The label and the
-       * behaviour had come apart.
-       *
-       * `collect()` is not the sell - it harvests the locked position's fees and
-       * swaps nothing, so no bot labels it - but the operator's instruction was
-       * that neither `collect()` nor `distribute()` is reachable from a
-       * creator's own wallet, and this was the last path that reached one.
-       *
-       * Nothing is stranded by refusing it: the keeper runs collect() on every
-       * launch as the first half of its two-stage pass, and on the line where
-       * collect() itself pays rather than parking, the keeper's call pays the
-       * creator exactly as their own would have. What they lose is the ability
-       * to pay the gas for it themselves.
-       */
-      if (pending && !isCreator) {
-        setBusy("Collecting");
-        const hash = await wc.writeContract({
-          account,
-          address: view.locker,
-          abi: lockerAbi,
-          functionName: "collect",
-        });
-        setTxHash(hash);
-        const collected = await receiptOn
-          .waitForTransactionReceipt({hash, timeout: 90_000})
-          .catch(() => null);
-
-        // An UNCONFIRMED collect stops the flow, unlike an unconfirmed claim
-        // below. Everything after this reads the chain and decides from what it
-        // finds, and a read that may predate the collect is not evidence about
-        // it. Refusing to continue is the only honest move; the transaction link
-        // is already on screen.
-        if (!collected) {
-          setError(
-            "The collect was sent but we could not confirm it from here, so nothing else was done. Check the transaction below, then reload this page."
-          );
-          return;
-        }
-        if (collected.status === "reverted") {
-          setError("The collect reverted on chain and nothing moved.");
-          return;
-        }
-
-        // Re-read BEFORE deciding to claim, and gate on the fresh number.
-        //
-        // On the normal path `collect()` PUSHES: it pays the treasury and the
-        // creator directly inside that transaction, and `claimableNative18` only
-        // accrues when a push fails. So for most creators the refreshed figure
-        // is zero, their money is already in their wallet, and firing `claim()`
-        // anyway would revert with NothingToClaim and cost them a failed
-        // transaction to learn it.
-        const refreshedNative18 = await loadYours(account, view.locker);
-        // NULL IS NOT ZERO, and conflating them was the second half of the same
-        // defect: `loadYours` used to answer a FAILED READ with 0n, which this
-        // line then read as "nothing is parked, we are done" and returned on. A
-        // creator whose push had failed would have been told nothing at all.
-        if (refreshedNative18 === null) {
-          setError(
-            "The collect landed, but your parked balance could not be read afterwards, so nothing was claimed. Reload this page and claim if a balance is showing."
-          );
-          return;
-        }
-        if (refreshedNative18 === 0n) {
-          await load();
-          return;
-        }
-      }
-
+      // Claim is a single withdrawal. Processing is requested separately.
       setBusy("Claiming");
       const hash = await wc.writeContract({
         account,
@@ -1494,7 +1419,7 @@ export function FeeClaimCard({
   const waiting = waitingPot(v);
   const share = creatorShareOfWaiting(v);
   const dividends = dividendShareOfWaiting(v);
-  const btn = feeButton({view: v, account, yoursNative18, busy});
+  const btn = claimOnlyFeeButton({view: v, account, yoursNative18, busy});
 
   /* 🔴 THE LEADING IS GATED ON THE QUOTE, AND THAT IS NOT FUSSINESS. A dollar
      figure is short and never wraps, so `leading-none` has been right for
@@ -1570,6 +1495,7 @@ export function FeeClaimCard({
           creator could sit on this page looking at $23 while thousands of
           dollars of their own money went unmentioned. That is the confusion this
           section exists to end. */}
+      <FeeProcessingStatus token={token} />
       <TaxClaim view={v} account={account} busy={busy} onClaim={claimTax} />
 
       {/* WHAT HAS ACTUALLY BEEN PAID, above the pool figure, because it is the

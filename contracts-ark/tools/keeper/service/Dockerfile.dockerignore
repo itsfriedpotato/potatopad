@@ -1,0 +1,11 @@
+.git
+**/node_modules
+**/.env*
+**/*.private.json
+**/state.json
+**/*state*.json
+**/*.log
+**/out
+**/cache
+**/.next
+**/*.dump
