@@ -259,10 +259,10 @@ export function FeaturedStrip({
                   character. `truncate` is the backstop past it, and it degrades
                   to an ellipsis on one card rather than to a broken row. */}
               <span className="shrink-0 lg:hidden">
-                <TokenAvatar src={t.logo} symbol={t.symbol} size={24} address={t.address} />
+                <TokenAvatar src={t.logo} symbol={t.symbol} size={24} address={t.address} priority />
               </span>
               <span className="hidden shrink-0 lg:block">
-                <TokenAvatar src={t.logo} symbol={t.symbol} size={32} address={t.address} />
+                <TokenAvatar src={t.logo} symbol={t.symbol} size={32} address={t.address} priority />
               </span>
 
               <span className="min-w-0 flex-1">

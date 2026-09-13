@@ -47,6 +47,18 @@ type TokenAvatarProps = {
   symbol: string;
   /// Rendered diameter in px. 28 in the index table.
   size: number;
+  /// Load this one EAGERLY, for an avatar that is above the fold.
+  ///
+  /// 🔴 next/image LAZY LOADS BY DEFAULT, which is right for a board of two
+  /// hundred rows and wrong for the four discs in the market-cap strip: they are
+  /// on screen at first paint, so lazy loading guarantees they arrive after it.
+  /// The monogram is drawn in the meantime, so the reader watches four letters
+  /// turn into four logos, which reads as the page being slow.
+  ///
+  /// Use it only where the image is genuinely above the fold and few. Marking a
+  /// long list priority preloads all of it and makes everything slower, which is
+  /// the trap this flag exists inside of.
+  priority?: boolean;
   /// Optional, and preferred over the symbol as the tint seed. Symbols are not
   /// unique on Arc: three of the top ten tokens call themselves USDC, and
   /// seeding off the symbol paints all three the same disc. The address is the
@@ -64,7 +76,7 @@ type TokenAvatarProps = {
 /// on the server; the handler is what forces the boundary, so the component is
 /// kept small enough that the cost is a few hundred bytes per page rather than
 /// the table around it.
-export function TokenAvatar({src, symbol, size, address, fill = false}: TokenAvatarProps) {
+export function TokenAvatar({src, symbol, size, address, fill = false, priority = false}: TokenAvatarProps) {
   // The URL that failed, not a boolean. A row keyed by address can be handed a
   // different src on a re-sort or a refreshed index, and a boolean would keep
   // the monogram pinned to a URL that has nothing to do with the failure.
@@ -123,6 +135,10 @@ export function TokenAvatar({src, symbol, size, address, fill = false}: TokenAva
           // Off-list hosts are fetched by the browser instead of by us. See the
           // note on OPTIMIZED_HOSTS, and the longer one in next.config.js.
           unoptimized={!OPTIMIZED_HOSTS.has(image.host)}
+          // Above the fold, so it is fetched with the document rather than after
+          // it. Default false: everything else on a two-hundred row board stays
+          // lazy, which is what keeps the board cheap.
+          priority={priority}
           // Nothing on a deployer's host needs to know which page of ours the
           // viewer is reading. Inert on the optimized path, where the browser
           // is only talking to us.

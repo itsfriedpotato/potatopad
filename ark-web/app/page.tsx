@@ -64,9 +64,17 @@ import {isUsdcQuote} from "@/lib/quoteListing";
 /// when told": the attribute is set by a blocking script before first paint, and
 /// the branch with NO attribute has to be the default or every first load
 /// flashes the other one.
-const VIEW_STYLE = `html:not([data-board-view="list"]) .ark-board-list{display:none}` +
-  `.ark-board-cards{display:none}` +
-  `html:not([data-board-view="list"]) .ark-board-cards{display:grid}`;
+/// 🔴 THESE RULES ONLY EVER HIDE. NEITHER SETS A POSITIVE `display`, AND THAT
+/// IS NOT TIDINESS. `ark-board-cards` is on TWO elements whose natural displays
+/// differ: the sort-chip strip, which is `flex`, and the token grid, which is
+/// `grid`. A rule saying `.ark-board-cards{display:grid}` hits both, and the
+/// chip strip silently became a one-column grid of full-width bars. It looked
+/// like a spacing bug and was a selector matching one class too widely.
+///
+/// Hiding is the only thing a view rule can safely assert, because every shown
+/// element already carries the display its own Tailwind classes give it.
+const VIEW_STYLE = `html[data-board-view="list"] .ark-board-cards{display:none}` +
+  `html:not([data-board-view="list"]) .ark-board-list{display:none}`;
 
 /// Runs during HTML parsing, before the board below it is parsed and long before
 /// React exists on the page. It only ever ADDS the attribute, because CARDS are
