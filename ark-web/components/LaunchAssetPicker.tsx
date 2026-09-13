@@ -88,6 +88,10 @@ export function LaunchAssetPicker({selected, account, disabled, onSelect, onStat
     <div className="flex flex-wrap gap-3" role="group" aria-label="Paired asset">
       {rows.map(({asset, approval, logo}) => {
         const active = sameAsset(selected.address, asset.address);
+        // Our own two, shipped as files. Everything else draws its own logo().
+        const pinned = sameAsset(asset.address, ARC.USDC) ? "/quote/usdc.png"
+          : sameAsset(asset.address, ARGUS_TOKEN) ? "/quote/argus.png"
+          : null;
         return <button type="button" key={asset.address} aria-pressed={active} disabled={disabled || approval !== "approved"}
           // The truncated address used to sit under the symbol. Two approved
           // quotes do not need disambiguating by hex, and a half-address is not
@@ -106,14 +110,26 @@ export function LaunchAssetPicker({selected, account, disabled, onSelect, onStat
                 The two pinned files stay for USDC and ARGUS: USDC's 6dp view has
                 no `logo()` to read, and pinning our own token's art keeps a
                 remote gateway out of the one tile that is always on screen. */}
-            <TokenAvatar
-              src={sameAsset(asset.address, ARC.USDC) ? "/quote/usdc.png"
-                : sameAsset(asset.address, ARGUS_TOKEN) ? "/quote/argus.png"
-                : logo}
-              symbol={asset.symbol}
-              address={asset.address}
-              size={32}
-            />
+            {/* 🔴 THE PINNED FILES DO NOT GO THROUGH TokenAvatar, AND THAT IS
+                NOT AN INCONSISTENCY. `usableSrc` in lib/logo.ts requires an
+                absolute https URL and rejects everything else: `new URL()` on a
+                root-relative path throws, so "/quote/usdc.png" resolves to null
+                and the avatar draws a monogram. I shipped exactly that to
+                staging and USDC and ARGUS both fell back to "US" and "AR".
+
+                Widening `usableSrc` would be the wrong fix. Its strictness is
+                load-bearing for REMOTE art: it refuses non-https, localhost, IP
+                literals and dotless hosts, and those rules exist because that
+                input comes from a token's own `logo()` and is attacker-chosen.
+                A file we ship needs none of it, so it takes the plain img the
+                picker always used. */}
+            {pinned ? (
+              <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-white/10">
+                <img src={pinned} alt="" className="h-8 w-8 object-contain" />
+              </span>
+            ) : (
+              <TokenAvatar src={logo} symbol={asset.symbol} address={asset.address} size={32} />
+            )}
             <span className="max-w-[180px] break-all font-mono font-bold tracking-wider">{asset.symbol}</span>
           </span>
           {approval !== "approved" && <span className="mt-1 block text-[11px]">{approval === "pending" ? "Awaiting approval" : approval === "checking" ? "Checking approval…" : "Could not verify"}</span>}
