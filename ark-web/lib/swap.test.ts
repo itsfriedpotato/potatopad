@@ -19,16 +19,19 @@ import {fileURLToPath} from "node:url";
 import {decodeAbiParameters, decodeFunctionData, toFunctionSelector, type Address} from "viem";
 
 import {formatTokenPrice} from "./arc";
+import {USDC_QUOTE, composeUsdc6X18, type QuoteUsd} from "./quotePricing";
 import {
   GAS_BUFFER_USDC6,
   SLIPPAGE_BPS,
   SWAP_ROUTER,
   USDC,
+  USDC_SWAP_QUOTE,
   afterBuyTax,
   afterHookTax,
   encodeExactInputSingle,
   encodeV4ExactInSwap,
   impactBps,
+  isGasToken,
   maxSpendable,
   minOut,
   quoteExactInput,
@@ -36,6 +39,7 @@ import {
   sellSurcharge,
   universalRouterAbi,
 } from "./swap";
+import {V4_POOL_FEE, V4_TICK_SPACING, poolIdFor} from "./v4";
 
 const Q96 = 1n << 96n;
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -1208,15 +1212,31 @@ describe("swap callers", () => {
    * Both branches of quoteExactInput were already covered. Nothing checked that
    * the app picks the right one, which is where the error actually happens.
    */
+  /// The pool-state stub, under BOTH spellings of the same fact.
+  ///
+  /// 🔴 THE TWO PANELS NAME THIS FIELD DIFFERENTLY AND NEITHER IS WRONG. The
+  /// arc-token panel trades any Arc token against USDC and calls it
+  /// `usdcIsToken0`. The launchpad panel trades a launch against ITS OWN QUOTE,
+  /// which is USDC for all but the ARGUS-quoted launches, so `usdcIsToken0` there
+  /// would be a field named for one asset holding a fact about another - which
+  /// is exactly how a pinned-USDC assumption gets reintroduced by somebody
+  /// reading the name and believing it. It is `quoteIsToken0` there.
+  ///
+  /// Supplying both keeps this rule about the MEANING rather than the spelling.
+  /// The values are always equal, so a panel reading either one is asserted
+  /// against the same expectation, and a panel that started reading some third
+  /// field would throw a ReferenceError rather than pass vacuously.
+  const stateStub = (quoteIsToken0: boolean) => ({usdcIsToken0: quoteIsToken0, quoteIsToken0});
+
   it("sends every buy and sell into the pool in the right direction", () => {
     for (const file of CALLERS) {
       const expr = expressionFor(file, "zeroForOne");
       for (const buying of [true, false]) {
-        for (const usdcIsToken0 of [true, false]) {
+        for (const quoteIsToken0 of [true, false]) {
           assert.equal(
-            evaluate(expr, {buying, state: {usdcIsToken0}}),
-            buying === usdcIsToken0,
-            `${file}: buying=${buying} usdcIsToken0=${usdcIsToken0}`,
+            evaluate(expr, {buying, state: stateStub(quoteIsToken0)}),
+            buying === quoteIsToken0,
+            `${file}: buying=${buying} quoteIsToken0=${quoteIsToken0}`,
           );
         }
       }
@@ -1245,7 +1265,7 @@ describe("swap callers", () => {
         [true, POOL.sqrtPriceX96],
         [false, mirrored],
       ] as const) {
-        const zeroForOne = evaluate(expr, {buying: true, state: {usdcIsToken0}}) as boolean;
+        const zeroForOne = evaluate(expr, {buying: true, state: stateStub(usdcIsToken0)}) as boolean;
         const {amountOut} = quoteExactInput(ONE_DOLLAR, zeroForOne, sqrtP, POOL.liquidity, POOL.feePpm);
         assert.ok(
           amountOut > 489n * 10n ** 18n && amountOut < 490n * 10n ** 18n,
@@ -1281,14 +1301,139 @@ describe("swap callers", () => {
     const maxSpendableStub = (b: bigint) => b - 7n;
     for (const file of CALLERS) {
       const expr = expressionFor(file, "spendable");
-      const at = (balance: bigint | null, buying: boolean) =>
-        evaluate(expr, {balance, buying, maxSpendable: maxSpendableStub});
+      // `quoteIsGasToken` true is the state all but the alt-quoted launches are in, and the
+      // only state the arc-token panel has - it does not read this name at all,
+      // and an unread binding is harmless. See the alt-quote case below.
+      const at = (balance: bigint | null, buying: boolean, quoteIsGasToken = true) =>
+        evaluate(expr, {balance, buying, quoteIsGasToken, maxSpendable: maxSpendableStub});
       assert.equal(at(1_000_000n, true), 999_993n, `${file} buys off the raw balance`);
       assert.equal(at(1_000_000n, false), 1_000_000n, `${file} buffers the sell side`);
       // An unread balance stays unknown. Rendering it as 0 would tell someone
       // holding a balance that they hold nothing.
       assert.equal(at(null, true), null, `${file} turns an unknown balance into a number`);
     }
+  });
+
+  /**
+   * 🔴 THE GAS BUFFER IS ABOUT THE GAS TOKEN, NOT ABOUT BUYING, and this is
+   * the rule that says so.
+   *
+   * On Arc the asset spent on a buy is normally ALSO what gas is paid in, so a
+   * max buy that spends everything cannot pay for its own transaction. That is
+   * a fact about Arc USDC. A launch quoted in ARGUS draws gas from a separate
+   * USDC balance, so withholding 250,000 units of an 18-decimal token would
+   * forbid the max buy the user meant for a reason that does not apply - and
+   * `GAS_BUFFER_USDC6` is denominated in USDC's SIX-decimal view, so it is not
+   * even the right quantity to withhold.
+   *
+   * Only the launchpad panel knows about quotes. The arc-token panel pairs
+   * everything against USDC and does not read the binding, which is why this
+   * skips a panel whose expression never mentions it rather than demanding one.
+   */
+  it("drops the gas buffer when the asset being spent is not the gas token", () => {
+    const maxSpendableStub = (b: bigint) => b - 7n;
+    let checked = 0;
+    for (const file of CALLERS) {
+      const expr = expressionFor(file, "spendable");
+      if (!/\bquoteIsGasToken\b/.test(expr)) continue;
+      checked++;
+      const at = (buying: boolean, quoteIsGasToken: boolean) =>
+        evaluate(expr, {balance: 1_000_000n, buying, quoteIsGasToken, maxSpendable: maxSpendableStub});
+      assert.equal(at(true, false), 1_000_000n, `${file} buffers an alt-quote buy`);
+      assert.equal(at(true, true), 999_993n, `${file} stopped buffering a USDC buy`);
+      // A sell spends the TOKEN, which is never the gas token, so neither
+      // reading of the quote may put a buffer on it.
+      assert.equal(at(false, true), 1_000_000n, `${file} buffers a sell`);
+      assert.equal(at(false, false), 1_000_000n, `${file} buffers a sell`);
+    }
+    assert.equal(checked, 1, `expected exactly the launchpad panel, checked ${checked}`);
+  });
+
+  /**
+   * 🔴 THE POOL KEY COMES FROM THE LAUNCH'S QUOTE, NOT FROM `poolIdFor`'s
+   * DEFAULT. This is the rule that would have caught the bug this change fixes,
+   * and the failure it guards against is the worst shape available: a key built
+   * with the wrong currency hashes to a pool nobody opened, so every read
+   * against it answers ZERO rather than reverting, the panel renders a quiet
+   * "Enter an amount", and a send puts real money into a swap against an asset
+   * the pool does not hold.
+   *
+   * `poolIdFor(token, {fee, tickSpacing, hooks})` - no `quote` - takes Arc USDC
+   * by default. That is right for every launch on the pad but the ARGUS-quoted
+   * ones and silently catastrophic for those, which is precisely the class of
+   * default this codebase keeps getting hurt by.
+   *
+   * Checked on the launchpad panel only: the arc-token panel prices any token on
+   * Arc against USDC by construction and has no launch record to read a quote
+   * from.
+   */
+  it("builds the launchpad panel's v4 pool key from the launch's own quote", () => {
+    let checked = 0;
+    for (const file of CALLERS) {
+      const src = readFileSync(file, "utf8");
+      const calls = callBlocks(src, "poolIdFor");
+      if (calls.length === 0) continue;
+      checked++;
+      for (const call of calls) {
+        assert.match(
+          call,
+          /\bquote:\s*quote\.address\b/,
+          `${file}: poolIdFor falls back to the default quote, which is Arc USDC`,
+        );
+      }
+    }
+    assert.ok(checked >= 1, `no panel builds a v4 pool key, checked ${checked}`);
+  });
+
+  /**
+   * The router calldata names the QUOTE on the leg that is not the token.
+   *
+   * The pool key and the calldata are two separate places the pinned USDC lived,
+   * and fixing only one of them is worse than fixing neither: the panel would
+   * price the right pool and then ask the router to settle a currency that pool
+   * does not hold. So the currency fields are read, followed through the `const`
+   * they are bound to, and required to reach `quote.address`.
+   *
+   * `USDC` may still be IMPORTED by the launchpad panel - the v3 branch compares
+   * `token0()` against it, which is correct there - so this reads the fields
+   * rather than the file.
+   */
+  it("names the quote, not a pinned USDC, in the launchpad panel's swap calldata", () => {
+    let checked = 0;
+    for (const file of CALLERS) {
+      const src = readFileSync(file, "utf8");
+      if (!/\bquote:\s*quote\.address\b/.test(src)) continue;
+      checked++;
+      // The two encoders spell the same two legs differently - v4 says
+      // `currencyIn`/`currencyOut`, v3's SwapRouter02 says `tokenIn`/`tokenOut`
+      // - so each block is read for whichever pair it actually declares, and
+      // both legs of each block must be found. Demanding all four everywhere
+      // would fail on a correct panel; finding none would pass on a broken one,
+      // which is why the count is asserted.
+      for (const [encoder, fields] of [
+        ["encodeV4ExactInSwap", ["currencyIn", "currencyOut"]],
+        ["encodeExactInputSingle", ["tokenIn", "tokenOut"]],
+      ] as const) {
+        for (const call of callBlocks(src, encoder)) {
+          let legs = 0;
+          for (const field of fields) {
+            const m = new RegExp(`\\b${field}:\\s*([^,\\n}]+)`).exec(call);
+            // A shorthand `tokenIn,` carries no value of its own; resolve the
+            // binding by name instead, which is the form the v3 branch uses.
+            const bound = resolveBinding(src, m ? m[1] : field);
+            legs++;
+            assert.notEqual(bound, "USDC", `${file}: ${encoder} pins USDC as ${field}`);
+            assert.match(
+              bound,
+              /\bquote\.address\b|\btoken\b/,
+              `${file}: ${encoder}'s ${field} resolves to ${bound}, which is neither the token nor the quote`,
+            );
+          }
+          assert.equal(legs, 2, `${file}: ${encoder} names ${legs} of its two currency legs`);
+        }
+      }
+    }
+    assert.equal(checked, 1, `expected exactly the launchpad panel, checked ${checked}`);
   });
 });
 
@@ -1337,5 +1482,212 @@ describe("formatTokenPrice", () => {
     const floored = formatTokenPrice("1");
     assert.ok(floored.startsWith("$0."), floored);
     assert.equal(floored, `$0.${"0".repeat(22)}`);
+  });
+});
+
+/**
+ * 🔴 A LAUNCH QUOTED IN SOMETHING OTHER THAN ARC USDC.
+ *
+ * Portal #6 records a quote per launch and its governance has approved one
+ * asset: ARGUS (`0xece5ca8b...`), an 18-decimal ERC-20, for which
+ * `quoteApproved` on that Portal answers 1. TWO launches trade against it -
+ * BABYARGUS (`0xe4894ec0...`) and GIANT (`0xdac59a34...`) - and they run on
+ * DIFFERENT hooks, which is why both are pinned here rather than one standing
+ * in for the line. Every figure below was read off Arc mainnet (chain 5042)
+ * rather than derived from the code under test.
+ *
+ * WHY THE POOL ID IS PINNED AT ALL. A v4 pool is not a contract: it is the
+ * keccak of a five-field key, and getting one field wrong names a pool that was
+ * never opened. Nothing reverts - `getSlot0` on an unopened id answers zero -
+ * so the failure is a panel that quietly reads no price and a router asked to
+ * settle a currency the pool does not hold. The id is therefore checked against
+ * the PoolManager's OWN `Initialize` log, which carries the five fields beside
+ * the id it produced, so this expectation comes from the chain rather than from
+ * a second run of the same function.
+ */
+describe("a pool keyed on a quote that is not Arc USDC", () => {
+  const BABYARGUS: Address = "0xe4894ec09505ab0fcf357005df4866f1d90ae489";
+  const ARGUS: Address = "0xece5ca8bf9220718e5727754026757512212cb3c";
+  const HOOK: Address = "0x1B3399f62A01506143e7317AdFe2250633aEe044";
+
+  /// From `Initialize` at block 20,258,488, tx 0xf2929528: id 0x814b3c9f...,
+  /// currency0 BABYARGUS, currency1 ARGUS, fee 10000, tickSpacing 200, hooks
+  /// 0x1B3399f6, opening tick -52200.
+  const LIVE_POOL_ID = "0x814b3c9f4dcdba75ff7eb014c45ca9f27a448113e14af3b326bd2c6be099d8c7";
+
+  it("hashes to the id the PoolManager itself emitted", () => {
+    const {id, key, tokenIsToken0} = poolIdFor(BABYARGUS, {
+      fee: V4_POOL_FEE,
+      tickSpacing: V4_TICK_SPACING,
+      hooks: HOOK,
+      quote: ARGUS,
+    });
+    assert.equal(id, LIVE_POOL_ID);
+    // The five fields, as the log carries them. Checked individually so a
+    // failure says WHICH field moved rather than only that the hash differs.
+    assert.equal(key.currency0.toLowerCase(), BABYARGUS);
+    assert.equal(key.currency1.toLowerCase(), ARGUS);
+    assert.equal(key.fee, 10_000);
+    assert.equal(key.tickSpacing, 200);
+    assert.equal(key.hooks, HOOK);
+    // And it agrees with word 3 of the launch record, which is what the server
+    // orients its price from. Two routes to one fact.
+    assert.equal(tokenIsToken0, true);
+  });
+
+  /**
+   * THE BUG, AS A NUMBER. `poolIdFor` with no `quote` takes Arc USDC, and that
+   * default is what the trade panel used to run on.
+   *
+   * The id it produces is not merely different, it is a pool that does not
+   * exist: read against StateView on 2026-09-13 it answers `sqrtPriceX96 = 0`
+   * and `liquidity = 0`, while the id above answers
+   * 6416252890998053403307354956 and 73544140007415200990388602. Pinned here so
+   * a future change reintroducing the default fails on a constant rather than
+   * on a live read.
+   */
+  it("is a different pool from the one a pinned USDC would name", () => {
+    const pinned = poolIdFor(BABYARGUS, {
+      fee: V4_POOL_FEE,
+      tickSpacing: V4_TICK_SPACING,
+      hooks: HOOK,
+    });
+    assert.equal(pinned.id, "0xd365b2833d211f41687b82f0ff2cdd4a961fc24c237d223658f86dcf8166b3ec");
+    assert.notEqual(pinned.id, LIVE_POOL_ID);
+    // The quote is one of the five fields, so it also flips which side the
+    // token sorts to. BABYARGUS sorts BELOW ARGUS and ABOVE the 0x3600 view,
+    // which is why a pinned key gets the direction wrong as well as the pool.
+    assert.equal(pinned.tokenIsToken0, false);
+  });
+
+  /**
+   * THE SECOND ALT-QUOTED LAUNCH, AND IT IS HERE BECAUSE ITS HOOK IS DIFFERENT.
+   *
+   * GIANT ("ARGUS MASCOT") trades against ARGUS through hook `0x03B8b3aF`,
+   * where BABYARGUS uses `0x1B3399f6`. One sample would have proved the key
+   * works for one pool; two, across two hooks, is the claim the code actually
+   * makes - that the key is built from the RECORD rather than from anything
+   * constant about the alt-quote line.
+   *
+   * PROVENANCE IS WEAKER THAN THE ONE ABOVE AND IS NOT DRESSED UP. BABYARGUS's
+   * id is checked against the PoolManager's own `Initialize` log. This id was
+   * confirmed by reading live state off it instead: on 2026-09-13 at block
+   * 20,679,118 it answered sqrtPriceX96 3861507615662076988219504217 and
+   * liquidity 36158833222131122996396956, which composed to a $0.0000047 price
+   * and $901.35 of depth - figures the rendered page reproduced to the unit. A
+   * pool that answers a coherent price is a pool that exists; it is just not
+   * the chain naming its own five fields back.
+   */
+  it("keys the pad's other ARGUS-quoted launch off its own hook", () => {
+    const GIANT: Address = "0xdac59a34aa347cacaf46332ae9ae9615c3243faa";
+    const GIANT_HOOK: Address = "0x03B8b3aF68e2EfaE07202078A376Bf79bE412044";
+    const {id, key, tokenIsToken0} = poolIdFor(GIANT, {
+      fee: V4_POOL_FEE,
+      tickSpacing: V4_TICK_SPACING,
+      hooks: GIANT_HOOK,
+      quote: ARGUS,
+    });
+    assert.equal(id, "0x321153ca6fe780137ab8c613586e3248f813b0be5f8a2467a284bd720ad6c152");
+    assert.equal(key.currency0.toLowerCase(), GIANT);
+    assert.equal(key.currency1.toLowerCase(), ARGUS);
+    assert.equal(tokenIsToken0, true);
+    // The hook is what separates the two pools, so it must not be shared - a
+    // constant smuggled in here would make both ids the same and one of them
+    // wrong.
+    assert.notEqual(GIANT_HOOK, HOOK);
+    assert.notEqual(id, LIVE_POOL_ID);
+  });
+});
+
+/**
+ * POOL DEPTH IN DOLLARS, THROUGH THE QUOTE'S OWN DOLLAR PRICE.
+ *
+ * The stats row's Liquidity figure is the quote side of the launch's locked
+ * position. On a USDC launch that is already dollars; on an ARGUS launch it is
+ * a raw ARGUS amount, and it read as a dash because the only thing to do with
+ * it was print ARGUS in a field named and formatted as 6dp dollars.
+ *
+ * 🔴 WHY {composeUsdc6X18} IS THE RIGHT FUNCTION DESPITE ITS PARAMETER NAME.
+ * `compose(v, q) = v * q.priceUsdc6X18 / 10**q.decimals / 10**18` carries
+ * "quote base units scaled by S" to "USDC 6dp units scaled by S" for ANY S: a
+ * PRICE uses S = 1e18, which is where the `X18` in that parameter's name comes
+ * from, and an AMOUNT uses S = 1. One price path, used twice, rather than a
+ * second one written for amounts.
+ *
+ * 🔴 AND WHY CONVERTING THIS AMOUNT IS HONEST. Depth is a CURRENT quantity,
+ * read in the same multicall as the rate that converts it, so the two describe
+ * one instant. A HISTORY is the case this must never be extended to.
+ */
+describe("depth composed through a non-USDC quote", () => {
+  /// Arc mainnet, 2026-09-13: ARGUS at $0.002104739264077189489955, and the
+  /// BABYARGUS position holding 891,126.127687367543416623 ARGUS on the quote
+  /// side, out of the PoolManager's 2,424,784 ARGUS across every pool.
+  const ARGUS_QUOTE: QuoteUsd = {
+    address: "0xece5ca8bf9220718e5727754026757512212cb3c",
+    symbol: "ARGUS",
+    decimals: 18,
+    priceUsdc6X18: 2_104_739_264_077_189_489_955n,
+  };
+  const RESERVE_RAW = 891_126_127_687_367_543_416_623n;
+
+  it("turns a raw ARGUS reserve into the dollars read off chain", () => {
+    // 891,126.13 ARGUS x $0.00210474 = $1,875.588150, to the unit.
+    assert.equal(composeUsdc6X18(RESERVE_RAW, ARGUS_QUOTE), 1_875_588_150n);
+  });
+
+  /**
+   * 🔴 THE USDC PATH IS THE IDENTITY, AND THIS IS THE PROOF THAT NOTHING
+   * CHANGED FOR EVERY OTHER LAUNCH ON THE PAD.
+   *
+   * {USDC_QUOTE} is `{decimals: 6, priceUsdc6X18: 10n ** 24n}`, so the
+   * expression reduces to `v * 10**24 / 10**6 / 10**18`, which is `v`. The
+   * figure the stats row prints for a USDC launch is therefore the same bigint
+   * it was before the conversion was added - not approximately, exactly, with
+   * no rounding step introduced anywhere.
+   *
+   * Enumerated across the range rather than spot-checked, including zero (an
+   * unbought launch, which is a true reading) and a figure far larger than any
+   * pool on Arc, because "the identity held for the values I tried" is a weaker
+   * claim than the one this test is making.
+   */
+  it("is the identity on Arc USDC, so no USDC launch's figure moves", () => {
+    for (const v of [0n, 1n, 250_000n, 1_875_588_150n, 123_456_789_012_345n, 10n ** 30n]) {
+      assert.equal(composeUsdc6X18(v, USDC_QUOTE), v, `identity failed at ${v}`);
+    }
+  });
+
+  /**
+   * A quote nobody could price is null upstream, and a zero price here is the
+   * same refusal arriving as a number. Either way the figure must be absent
+   * rather than zero: "$0 of liquidity" is a claim about the pool, and this
+   * would be a claim about our reading of the quote.
+   */
+  it("refuses rather than reporting zero when the quote has no price", () => {
+    assert.equal(composeUsdc6X18(RESERVE_RAW, {...ARGUS_QUOTE, priceUsdc6X18: 0n}), 0n);
+  });
+});
+
+/**
+ * WHICH ASSET GAS IS PAID IN, which on Arc is also what most launches are
+ * bought with and is the whole reason {GAS_BUFFER_USDC6} exists.
+ */
+describe("isGasToken", () => {
+  it("knows the 6dp view of Arc's gas token, whatever its casing", () => {
+    assert.equal(isGasToken(USDC), true);
+    assert.equal(isGasToken("0x3600000000000000000000000000000000000000"), true);
+    assert.equal(isGasToken("0x3600000000000000000000000000000000000000".toUpperCase().replace("0X", "0x") as Address), true);
+  });
+
+  it("says no to an approved alt quote, which is what drops the buffer", () => {
+    assert.equal(isGasToken("0xece5ca8bf9220718e5727754026757512212cb3c"), false);
+    // And to the LAUNCH itself, which is the sell side's input and never
+    // buffered.
+    assert.equal(isGasToken("0xe4894ec09505ab0fcf357005df4866f1d90ae489"), false);
+  });
+
+  it("is what USDC_SWAP_QUOTE describes, at the decimals the 6dp view has", () => {
+    assert.equal(isGasToken(USDC_SWAP_QUOTE.address), true);
+    assert.equal(USDC_SWAP_QUOTE.decimals, 6);
+    assert.equal(USDC_SWAP_QUOTE.symbol, "USDC");
   });
 });

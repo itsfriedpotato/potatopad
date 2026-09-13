@@ -237,21 +237,26 @@ function capSupply(read: Extract<TokenRead, {kind: "ok"}>): {totalSupply: string
 
 /// Whether this launch's pool is quoted in Arc USDC.
 ///
-/// 🔴 IT NOW GATES ONE PANEL, NOT THREE, AND THE TWO IT LOST ARE THE POINT.
-/// Price and market cap are composed through the quote's own dollar price in
-/// ./chain.ts, so they are real dollars on every launch. The chart and the
-/// trades tape used to withhold themselves here, and the stated reason was
-/// right: a HISTORY cannot be converted at today's quote price, because that
-/// rate moved across the window and nothing in the series knows it.
+/// 🔴 IT GATES THE HISTORIES AND NOTHING ELSE NOW. Three surfaces used to
+/// withhold themselves on this question and all three have stopped, for two
+/// different reasons that are worth keeping apart.
 ///
-/// Neither of them converts anything now. They DENOMINATE IN THE QUOTE - the
-/// unit the pool already quoted them in, which needs no rate at all - and each
-/// says which unit that is. See {denomFor} and the notes on the two cards.
+/// PRICE, MARKET CAP AND POOL DEPTH are composed through the quote's own dollar
+/// price in ./chain.ts, so they are real dollars on every launch. Each is a
+/// CURRENT quantity read at the same instant as the rate that converts it, which
+/// is what makes converting it honest.
 ///
-/// The TRADE PANEL still asks and still withholds, and its reason is different
-/// in kind: it builds a pool key with USDC pinned, so on any other quote it
-/// would route a swap through a pool nobody opened. That is a missing feature,
-/// not an unconvertible figure.
+/// THE CHART AND THE TAPE are not that. Their points are quote amounts from
+/// blocks spread over days, and today's rate says nothing about them. So they do
+/// not convert at all: they DENOMINATE IN THE QUOTE, the unit the pool already
+/// quoted them in, which needs no rate, and each says which unit that is. See
+/// {denomFor}. This function is what tells them which case they are in.
+///
+/// THE TRADE PANEL NO LONGER ASKS. It used to, because it pinned USDC into its
+/// pool key and would otherwise have routed a swap through a pool nobody opened.
+/// It now builds the key from the launch's own quote, the same way ./chain.ts
+/// does to price the page, and keeps a narrower refusal for a pairing it
+/// genuinely cannot route.
 ///
 /// One function rather than three comparisons, because a fourth surface that
 /// forgets to ask is exactly how the same bug lands in four places, which this
@@ -1792,24 +1797,26 @@ function ArgusLaunch({
         </div>
 
         <aside className="lg:sticky lg:top-8">
-          {/* 🔴 THE PANEL PINS USDC AND WOULD ROUTE A SWAP TO A POOL THAT DOES
-              NOT EXIST. `TradePanel` builds its own pool key with
-              `poolIdFor(token, {fee, tickSpacing, hooks})`, whose `quote`
-              defaults to Arc USDC, and its calldata names USDC as the currency
-              in or out. On a launch quoted in anything else that key hashes to
-              a pool nobody opened: the quote reads zero, and a send would put
-              real money into a swap against the wrong asset. Making the panel
-              quote-aware is a feature of its own; refusing to draw it is what
-              this change owes, and the note says which. */}
-          {pool && !quoteIsUsdc(read) ? (
-            <div className="rounded-card border border-line bg-card p-6">
-              <h2 className="font-display text-[19px] leading-none text-bone">Trade</h2>
-              <p className="mt-4 text-[13px] leading-relaxed text-muted">
-                {symbol} trades against {quoteName(read)}. This panel quotes and routes USDC pairs
-                only, so it cannot price that swap.
-              </p>
-            </div>
-          ) : pool ? (
+          {/* 🔴 THE REFUSAL IS GONE BECAUSE THE PANEL NO LONGER PINS USDC, AND
+              THIS SAYS WHAT MAKES THAT SAFE.
+              The note here used to explain that `TradePanel` built its pool key
+              with `poolIdFor(token, {fee, tickSpacing, hooks})`, whose `quote`
+              defaults to Arc USDC - so on a launch quoted in anything else the
+              key hashed to a pool nobody opened, every read answered zero, and a
+              send would have put real money into a swap against the wrong asset.
+              The panel now takes the launch's OWN quote and builds the key from
+              it, which is the same thing ./chain.ts already does to price the
+              page. Checked against the chain rather than reasoned about: the
+              PoolManager's `Initialize` log for the id the panel builds names
+              currency0 BABYARGUS, currency1 ARGUS, fee 10000, tickSpacing 200
+              and the launch's hook, and the USDC-pinned id reads a zero price
+              and zero liquidity.
+
+              The panel keeps a refusal of its own for the one pairing it still
+              cannot price - an alt quote with no hook, which is a record
+              contradicting its own pool rather than a launch. See `unroutable`
+              there. */}
+          {pool ? (
             <TradePanel
               symbol={symbol}
               token={read.address}
@@ -1822,6 +1829,24 @@ function ArgusLaunch({
               hook={pool.hook ?? null}
               fee={pool.fee}
               decimals={read.decimals}
+              // 🔴 THE LAUNCH'S OWN QUOTE, AND IT IS ONE OF THE FIVE FIELDS OF
+              // THE POOL KEY THE PANEL BUILDS. `quoteAsset` is word 10 of a
+              // Portal #6 record and Arc USDC on every older line;
+              // `quoteDecimals` was READ off the asset by the same pass that
+              // priced it, never assumed, because ARGUS is 18dp against USDC's
+              // 6dp view and the spend leg is sized by it.
+              //
+              // The symbol is resolved HERE rather than in the panel, through
+              // the same {quoteName} the notes on this page use: the record's
+              // ticker is nullable, a panel has to print something beside a
+              // number, and a short address is the honest fallback. For Arc
+              // USDC it is exactly "USDC", which is what keeps every string on
+              // the USDC path byte-identical.
+              quote={{
+                address: read.quoteAsset,
+                decimals: read.quoteDecimals,
+                symbol: quoteName(read),
+              }}
               buyTaxBps={read.buyTaxBps}
               sellTaxBps={read.sellTaxBps}
               // Null means the hooked line, which has no curve to graduate

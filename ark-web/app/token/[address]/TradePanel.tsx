@@ -13,6 +13,7 @@ import {
   gasParams,
   GAS_BUFFER_USDC6,
   impactBps,
+  isGasToken,
   maxSpendable,
   minOut,
   permit2Abi,
@@ -27,6 +28,7 @@ import {
   waitForPermit2Allowance,
   walletClient,
   walletPublicClient,
+  type SwapQuote,
 } from "@/lib/swap";
 import {ARC_V4, poolIdFor, v4StateCalls, V4_TICK_SPACING, type PoolKey} from "@/lib/v4";
 import {readableError, showAdaptive, showHeld} from "@/lib/swapText";
@@ -84,7 +86,12 @@ const multicall3Abi = parseAbi(["function getCurrentBlockTimestamp() view return
 type PoolState = {
   sqrtPriceX96: bigint;
   liquidity: bigint;
-  usdcIsToken0: boolean;
+  /// 🔴 NAMED FOR THE QUOTE, NOT FOR USDC, BECAUSE IT IS NOT ALWAYS USDC.
+  /// This was `usdcIsToken0`, and the field is the pivot the swap direction is
+  /// derived from. Leaving a field named for one asset holding a fact about
+  /// another is precisely how the pinned-USDC bug would be reintroduced by
+  /// somebody reading the name and believing it.
+  quoteIsToken0: boolean;
   /// The opening anti-snipe tax in bps, read from the launch's hook. Zero once
   /// the window has closed, and null on the v3 line, which has no such thing.
   snipeBps: number | null;
@@ -103,6 +110,7 @@ export function TradePanel({
   hook,
   fee,
   decimals,
+  quote,
   buyTaxBps,
   sellTaxBps,
   graduated,
@@ -125,6 +133,30 @@ export function TradePanel({
   /// rather than a bad number.
   fee: number;
   decimals: number;
+  /// 🔴 WHAT THIS LAUNCH TRADES AGAINST, FROM ITS OWN RECORD, AND IT IS ONE
+  /// OF THE FIVE FIELDS OF THE POOL KEY.
+  ///
+  /// The panel used to pin Arc USDC here, in three places at once: the pool key
+  /// it priced, the currency it named in the router calldata, and the 6 it
+  /// parsed amounts at. Portal #6 records a quote PER LAUNCH, and two launches
+  /// use it - BABYARGUS and GIANT both trade against ARGUS, an 18-decimal
+  /// ERC-20, on DIFFERENT hooks - so all three were wrong for both, and the
+  /// hook being different between them is why none of this can be hard-coded
+  /// around. The first is the dangerous one: a key built with
+  /// the wrong currency hashes to a pool nobody opened, every read against it
+  /// answers zero rather than failing, and a send would put real money into a
+  /// swap against an asset the pool does not hold.
+  ///
+  /// Verified on Arc rather than reasoned about. The PoolManager's own
+  /// `Initialize` log for the id this panel now builds (block 20,258,488) names
+  /// currency0 BABYARGUS, currency1 ARGUS, fee 10000, tickSpacing 200 and the
+  /// launch's hook - the five fields, emitted by the chain beside the id. The
+  /// USDC-pinned id reads `sqrtPriceX96 = 0` and `liquidity = 0`, which is what
+  /// "names a pool that does not exist" looks like from here.
+  ///
+  /// `decimals` is the asset's own, read on the server, and `symbol` is already
+  /// resolved to something printable. See {SwapQuote}.
+  quote: SwapQuote;
   /// Both taxes as of the server read. Re-reading after a trade would be nicer;
   /// they can only ever go DOWN (reduceTaxes is down-only and taxExpiry can
   /// never be re-armed), so a stale value can only overstate what is charged.
@@ -162,16 +194,51 @@ export function TradePanel({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const buying = side === "buy";
-  const inDecimals = buying ? 6 : decimals;
+  /// THE SPEND LEG'S OWN DECIMALS. A buy spends the quote, which is 6dp for the
+  /// gas token and 18dp for ARGUS, so this was a literal 6 and is now read from
+  /// the asset. Everything sized in input units follows it: what the field
+  /// parses to, what the approval grants, what the balance prints as.
+  const inDecimals = buying ? quote.decimals : decimals;
+  /// Whether the asset being spent on a buy is the one gas is paid in. It
+  /// decides ONLY the gas buffer and the line that explains it - see
+  /// {isGasToken} - and nothing about pricing or routing.
+  const quoteIsGasToken = isGasToken(quote.address);
 
-  /// The v4 pool, resolved from the hook. `poolIdFor` sorts the two currencies
-  /// the way v4 requires and hands back the id, the key and which side the
-  /// token landed on together, so nothing here has to compare addresses and get
-  /// it a second, different way.
+  /// The v4 pool, resolved from the hook AND THE LAUNCH'S OWN QUOTE.
+  ///
+  /// 🔴 `quote` IS PASSED, NOT LEFT TO `poolIdFor`'s DEFAULT. That default is
+  /// Arc USDC, which is right for every launch on the pad but the ARGUS-quoted
+  /// ones and silently catastrophic for those: the key hashes to a pool nobody
+  /// opened, so the price reads zero and the router is handed a currency the
+  /// pool does not hold. `poolIdFor` sorts the two currencies as v4 requires and hands
+  /// back the id, the key and which side the token landed on together, so
+  /// nothing here has to compare addresses and get it a second, different way.
   const venue = useMemo<V4Venue | null>(
-    () => (hook ? poolIdFor(token, {fee, tickSpacing: V4_TICK_SPACING, hooks: hook}) : null),
-    [hook, token, fee]
+    () =>
+      hook
+        ? poolIdFor(token, {
+            fee,
+            tickSpacing: V4_TICK_SPACING,
+            hooks: hook,
+            quote: quote.address,
+          })
+        : null,
+    [hook, token, fee, quote.address]
   );
+
+  /// 🔴 A REFUSAL, AND IT IS THE ONE STATE THIS PANEL CANNOT PRICE.
+  ///
+  /// The v3 line has no per-launch quote: every Portal before #6 pins Arc USDC
+  /// in its constructor and `setMainPool` checks the pool is the token against
+  /// USDC, so "no hook, quoted in something else" is not a pair that exists. If
+  /// it ever reads that way the record disagrees with the pool, and the two
+  /// available moves are to route a swap through SwapRouter02 for a pool that
+  /// is not the one named - real money into the wrong pair - or to say so and
+  /// stop. A refusal is a state a user can act on; a wrong pool is a silent
+  /// loss. So this stops, and it is deliberately NOT a refusal of alt quotes in
+  /// general: the v4 branch above prices and routes them from the launch's own
+  /// key.
+  const unroutable = hook === null && !quoteIsGasToken;
 
   /// Read live and re-read after a trade, never taken from the server render:
   /// a quote off a stale price is worse than no quote, because it looks exactly
@@ -228,9 +295,9 @@ export function TradePanel({
           sqrtPriceX96: slotR.result[0],
           liquidity: liqR.result,
           // From the KEY, not from a fresh comparison: it is the same ordering
-          // the pool id was hashed from, so the direction and the pool can
-          // never be worked out inconsistently.
-          usdcIsToken0: !venue.tokenIsToken0,
+          // the pool id was hashed from - and the same quote - so the direction
+          // and the pool can never be worked out inconsistently.
+          quoteIsToken0: !venue.tokenIsToken0,
           // ZERO when it could not be read, and zero is the honest floor: the
           // window is shut for all but the first minutes of a launch's life,
           // and the failure this covers is a hook with no opening tax to
@@ -252,7 +319,11 @@ export function TradePanel({
         // Read, never assumed. 0x3600 sits about a fifth of the way up the
         // address space, so roughly one launch in five sorts below it and the
         // direction of the swap flips.
-        usdcIsToken0: String(token0).toLowerCase() === USDC.toLowerCase(),
+        //
+        // USDC by name, and correctly so: this is the v3 branch, and every
+        // Portal that opened a v3 pool pinned Arc USDC as the quote. A launch
+        // that somehow reads otherwise never reaches here - see `unroutable`.
+        quoteIsToken0: String(token0).toLowerCase() === USDC.toLowerCase(),
         snipeBps: null,
       });
     } catch {
@@ -268,7 +339,10 @@ export function TradePanel({
     async (who: Address) => {
       try {
         const bal = await publicClient().readContract({
-          address: buying ? USDC : token,
+          // The QUOTE on a buy. Its ERC-20 view answers `balanceOf` whether it
+          // is the gas token's 6dp view or a plain 18dp ERC-20; what differs is
+          // the scale, which `inDecimals` carries.
+          address: buying ? quote.address : token,
           abi: erc20Abi,
           functionName: "balanceOf",
           args: [who],
@@ -278,7 +352,7 @@ export function TradePanel({
         setBalance(null);
       }
     },
-    [buying, token]
+    [buying, token, quote.address]
   );
 
   useEffect(() => {
@@ -324,11 +398,12 @@ export function TradePanel({
   const hookRateBps =
     venue === null ? null : (buying ? buyTaxBps : sellTaxBps) + (state?.snipeBps ?? 0);
 
-  const quote = useMemo(() => {
+  const fill = useMemo(() => {
     if (!state || amountIn <= 0n) return null;
-    // Direction in the pool's own terms: buying spends USDC, so USDC is the
-    // input, and zeroForOne is true only when USDC happens to be token0 here.
-    const zeroForOne = buying ? state.usdcIsToken0 : !state.usdcIsToken0;
+    // Direction in the pool's own terms: buying spends the QUOTE, so the quote
+    // is the input, and zeroForOne is true only when the quote happens to be
+    // token0 here.
+    const zeroForOne = buying ? state.quoteIsToken0 : !state.quoteIsToken0;
     const {amountOut} = quoteExactInput(amountIn, zeroForOne, state.sqrtPriceX96, state.liquidity, fee);
     const impact = impactBps(amountIn, amountOut, state.sqrtPriceX96, zeroForOne, fee);
 
@@ -391,10 +466,18 @@ export function TradePanel({
     [buying, amountIn, balance, sellTaxBps, venue]
   );
 
-  const spendable = balance === null ? null : buying ? maxSpendable(balance) : balance;
+  /// 🔴 GATED ON THE GAS TOKEN, NOT ON "IS THIS A BUY". The buffer exists
+  /// because on Arc the asset being spent on a buy is ALSO what gas is paid in,
+  /// so a max buy that spends everything cannot pay for its own transaction.
+  /// That is a fact about Arc USDC and about nothing else: a buy that spends
+  /// ARGUS draws gas from a separate USDC balance, so withholding a quarter of
+  /// an ARGUS would forbid the max buy the user meant, for a reason that does
+  /// not apply. See {GAS_BUFFER_USDC6}.
+  const spendable =
+    balance === null ? null : buying && quoteIsGasToken ? maxSpendable(balance) : balance;
   const overBalance = spendable !== null && amountIn > spendable;
-  const outDecimals = buying ? decimals : 6;
-  const outSymbol = buying ? symbol : "USDC";
+  const outDecimals = buying ? decimals : quote.decimals;
+  const outSymbol = buying ? symbol : quote.symbol;
 
   /// Every route that changes the amount goes through here, so the previous
   /// trade's confirmation can never survive into the next one.
@@ -431,7 +514,10 @@ export function TradePanel({
   }, [connectWallet]);
 
   const trade = useCallback(async () => {
-    if (!account || !quote || amountIn <= 0n || !graduated) return;
+    // `unroutable` is repeated here rather than left to the disabled button:
+    // this is the function that signs, and the one guard that must not be
+    // reachable by any path is the one that would name the wrong pool.
+    if (!account || !fill || amountIn <= 0n || !graduated || unroutable) return;
     setError(null);
     setTxHash(null);
     setDone(null);
@@ -463,8 +549,13 @@ export function TradePanel({
        * at: quoting a pool for a visitor with no wallet at all.
        */
       const receiptOn = walletPublicClient(chosen?.provider) ?? pc;
-      const tokenIn = buying ? USDC : token;
-      const receivedText = `${showAdaptive(quote.received, outDecimals)} ${outSymbol}`;
+      // THE QUOTE, not a pinned USDC. This address is the one the balance is
+      // read from, the one approved to Permit2 or to SwapRouter02, and the
+      // `currencyIn` in the router calldata - so pinning it here put all four
+      // on the wrong asset for an ARGUS-quoted launch, in the same stroke.
+      const tokenIn = buying ? quote.address : token;
+      const tokenOut = buying ? token : quote.address;
+      const receivedText = `${showAdaptive(fill.received, outDecimals)} ${outSymbol}`;
 
       /*
        * Balance first, against a FRESH read, before a prompt the user cannot
@@ -488,13 +579,21 @@ export function TradePanel({
           args: [account],
         });
         setBalance(held);
-        const needed = buying ? amountIn + GAS_BUFFER_USDC6 : amountIn;
+        // 🔴 THE BUFFER RIDES ON THE GAS TOKEN, NOT ON THE SIDE OF THE TRADE.
+        // `GAS_BUFFER_USDC6` is 250,000 units of USDC's SIX-decimal view. Added
+        // to an 18dp ARGUS amount it is dust, so it would not have blocked a
+        // real trade - it would have printed a "this trade needs" figure that
+        // was out by 1e12 and a clause about gas held back out of an asset gas
+        // is not paid in. Decimals mixing has cost this repository more than
+        // once; it is gated rather than harmless-by-luck.
+        const buffered = buying && quoteIsGasToken;
+        const needed = buffered ? amountIn + GAS_BUFFER_USDC6 : amountIn;
         if (held < needed) {
-          const sym = buying ? "USDC" : symbol;
+          const sym = buying ? quote.symbol : symbol;
           setError(
             held === 0n
               ? `This account holds no ${sym} on Arc. If your funds are on another chain they need bridging to Arc first.`
-              : `This account holds ${showHeld(held, inDecimals)} ${sym} on Arc, and this trade needs ${showAdaptive(needed, inDecimals)}${buying ? " including the gas held back" : ""}.`
+              : `This account holds ${showHeld(held, inDecimals)} ${sym} on Arc, and this trade needs ${showAdaptive(needed, inDecimals)}${buffered ? " including the gas held back" : ""}.`
           );
           return;
         }
@@ -694,22 +793,29 @@ export function TradePanel({
       const router = venue ? ARC_V4.universalRouter : SWAP_ROUTER;
       const swapData = venue
         ? encodeV4ExactInSwap({
+            // Built from the launch's OWN quote - see the `quote` prop and the
+            // `venue` memo. The key here and the key the price was read from
+            // are one object, so the pool this swap names cannot be a different
+            // pool from the one it was quoted against.
             key: venue.key,
-            // The INPUT's side of the pool. Buying spends USDC, so this is true
-            // exactly when USDC is currency0 - taken from the KEY this swap is
-            // being sent against rather than from the pool state, so the
+            // The INPUT's side of the pool. Buying spends the quote, so this is
+            // true exactly when the quote is currency0 - taken from the KEY this
+            // swap is being sent against rather than from the pool state, so the
             // direction cannot disagree with the pool it names.
             zeroForOne: buying ? !venue.tokenIsToken0 : venue.tokenIsToken0,
             amountIn,
-            // The NET floor here, and only here. See lib/swap.ts {minOut}.
-            amountOutMinimum: quote.routerMinOut,
+            // The NET floor here, and only here. See lib/swap.ts {minOut}. It is
+            // in the OUTPUT's units, which on a sell is the quote's decimals -
+            // 18 for ARGUS, 6 for USDC - and `fill` computed it from amounts
+            // parsed at those same decimals.
+            amountOutMinimum: fill.routerMinOut,
             currencyIn: tokenIn,
-            currencyOut: buying ? token : USDC,
+            currencyOut: tokenOut,
             deadline,
           })
         : encodeExactInputSingle({
             tokenIn,
-            tokenOut: buying ? token : USDC,
+            tokenOut,
             fee,
             recipient: account,
             amountIn,
@@ -717,7 +823,7 @@ export function TradePanel({
             // what the pool reported sending, which on a buy is before the
             // token's skim. Passing the net figure here would loosen the floor
             // by the tax and let a sandwich take that much extra.
-            amountOutMinimum: quote.routerMinOut,
+            amountOutMinimum: fill.routerMinOut,
           });
       const swapGas = await gasParams(pc, {account, to: router, data: swapData});
       const hash = await wc.sendTransaction({
@@ -728,7 +834,8 @@ export function TradePanel({
         // ZERO, always. SwapRouter02's WETH9() points at a stub that reverts on
         // every call, so every value-bearing path on this chain is dead. The v4
         // pool quotes the 6dp ERC-20 view of USDC rather than the native form,
-        // so the same holds there for a different reason.
+        // so the same holds there for a different reason - and an alt quote is
+        // a plain ERC-20 with no native form at all, so it holds a third time.
         value: 0n,
       });
       setTxHash(hash);
@@ -775,7 +882,7 @@ export function TradePanel({
   }, [
     account,
     chosen,
-    quote,
+    fill,
     amountIn,
     buying,
     token,
@@ -790,9 +897,32 @@ export function TradePanel({
     venue,
     side,
     amount,
+    // The quote's three fields, spread rather than the object: the page rebuilds
+    // it on every render, so depending on the object alone would re-make this
+    // callback every time for no change in what it does.
+    quote.address,
+    quote.symbol,
+    quoteIsGasToken,
+    unroutable,
   ]);
 
   const taxPct = (bps: number) => (bps / 100).toFixed(bps % 100 === 0 ? 0 : 2);
+
+  // THE REFUSAL, AND IT IS THE WHOLE CARD. Nothing below it is drawn: no
+  // amount field a user could type into, no quote, no button. A panel that
+  // showed a figure and disabled its button would still be claiming to have
+  // priced something. See `unroutable` for what this state is.
+  if (unroutable) {
+    return (
+      <div className="rounded-card border border-line bg-card p-6">
+        <h2 className="font-display text-[19px] leading-none text-bone">Trade</h2>
+        <p className="mt-4 text-[13px] leading-relaxed text-muted">
+          {symbol} trades against {quote.symbol}, and its record names no hook. We will not route a
+          swap we cannot price.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="overflow-hidden rounded-card border border-line bg-card">
@@ -802,6 +932,16 @@ export function TradePanel({
           {(fee / 10_000).toFixed(2)}% pool fee
         </span>
       </div>
+
+      {/* WHAT THIS PAIR TRADES AGAINST, and only where it is not the dollar
+          everything else on the site is priced in. Without it the amount field
+          reads as an unlabelled number and the balance line as a second token
+          nobody asked about. Omitted on USDC, where the `$` already says it. */}
+      {!quoteIsGasToken && (
+        <p className="mx-6 mt-4 rounded-[6px] border border-line bg-nav px-3 py-2.5 text-[12px] leading-relaxed text-muted">
+          Paired against {quote.symbol}. Buy and sell in {quote.symbol}, gas in USDC.
+        </p>
+      )}
 
       {!graduated && (
         <p className="mx-6 mt-4 rounded-[6px] border border-line bg-nav px-3 py-2.5 text-[12px] leading-relaxed text-muted">
@@ -828,6 +968,9 @@ export function TradePanel({
           onChange={setAmountFresh}
           side={side}
           symbol={symbol}
+          // NULL ON USDC, which keeps the `$` this field has always drawn. A
+          // ticker only where the buy leg is not dollars - see {AmountField}.
+          spendSymbol={quoteIsGasToken ? null : quote.symbol}
           inputRef={inputRef}
         />
 
@@ -835,9 +978,9 @@ export function TradePanel({
             from. A fixed min-height so the panel does not jump between
             "Enter an amount" and a quote. */}
         <div className="mt-3 flex min-h-[22px] items-center justify-center">
-          {quote ? (
+          {fill ? (
             <p className="text-[14px] tabular-nums text-muted">
-              &asymp; {showAdaptive(quote.received, outDecimals)}{" "}
+              &asymp; {showAdaptive(fill.received, outDecimals)}{" "}
               <span className="text-bone">{outSymbol}</span>
             </p>
           ) : (
@@ -854,9 +997,18 @@ export function TradePanel({
 
       {/* One tap to a sensible size. Dollars when buying, fractions of the
           balance when selling - and also when buying, once a balance is known,
-          because "half my USDC" is a thing people mean. */}
+          because "half my USDC" is a thing people mean.
+
+          🔴 NO DOLLAR CHIPS ON A NON-USDC BUY, AND NOT BECAUSE THEY ARE HARD.
+          `$25` in ARGUS is about 11,880 ARGUS at today's price, and the moment
+          that chip fills a field with a number derived from a spot rate, the
+          label and the amount start drifting apart - on the one card in the app
+          that moves money. Fractions of the balance say exactly what they mean
+          in any denomination and cannot go stale, so a non-USDC buy gets those
+          instead. They are disabled until a balance has been read, which is the
+          same treatment the sell side has always had. */}
       <div className="mt-4 grid grid-cols-3 gap-2 px-6">
-        {buying
+        {buying && quoteIsGasToken
           ? USD_PRESETS.map((v) => (
               <Chip key={v} onClick={() => setAmountFresh(String(v))} label={`$${v}`} />
             ))
@@ -865,12 +1017,15 @@ export function TradePanel({
                 key={p}
                 onClick={() => applyPct(p)}
                 disabled={spendable === null}
-                label={p === 100 ? "All" : `${p}%`}
+                label={p === 100 ? (buying ? "Max" : "All") : `${p}%`}
               />
             ))}
       </div>
 
-      {buying && spendable !== null && (
+      {/* The second row exists to put fractions UNDER the dollar chips. Where
+          the first row already is fractions there is nothing to add, and two
+          identical rows would read as a rendering fault. */}
+      {buying && quoteIsGasToken && spendable !== null && (
         <div className="mt-2 grid grid-cols-3 gap-2 px-6">
           {PCT_PRESETS.map((p) => (
             <Chip key={p} onClick={() => applyPct(p)} label={p === 100 ? "Max" : `${p}%`} subtle />
@@ -908,11 +1063,11 @@ export function TradePanel({
           <p className="text-center text-[11px] tabular-nums text-muted">
             {/* `showHeld`, not `showAdaptive`: this line states somebody's money
                 and must only ever understate it. See lib/swapText.ts. */}
-            Balance {showHeld(spendable, inDecimals)} {buying ? "USDC" : symbol}
+            Balance {showHeld(spendable, inDecimals)} {buying ? quote.symbol : symbol}
             {/* "on Arc", always. A wallet holding USDC on four other chains
                 reads this line as a contradiction otherwise. */}
             <span className="text-muted"> on Arc</span>
-            {buying && spendable > 0n ? (
+            {buying && quoteIsGasToken && spendable > 0n ? (
               // Stated because it is surprising and specific to this chain:
               // USDC is what gas is paid in, so "max" cannot mean the whole
               // balance or the swap cannot pay for itself.
@@ -929,7 +1084,7 @@ export function TradePanel({
             all because the read failed and we know nothing. */}
         {account && spendable !== null && spendable === 0n && (
           <p className="mt-3 text-center text-[12px] leading-relaxed text-muted">
-            This account holds no {buying ? "USDC" : symbol} on Arc. If your funds are on another
+            This account holds no {buying ? quote.symbol : symbol} on Arc. If your funds are on another
             chain, they need bridging to Arc first.
           </p>
         )}
@@ -943,7 +1098,7 @@ export function TradePanel({
             a reader already expects and which the figure above already has
             subtracted - so this paragraph there would announce a second charge
             that is not made. */}
-        {!buying && sellTaxBps > 0 && quote && venue === null && (
+        {!buying && sellTaxBps > 0 && fill && venue === null && (
           <p className="mt-3 text-center text-[12px] leading-relaxed text-muted">
             {surcharge === 0n ? (
               // A ZERO here is the max-sell case and it needs its reason beside
@@ -991,7 +1146,7 @@ export function TradePanel({
           <button
             type="button"
             onClick={trade}
-            disabled={!quote || busy !== null || overBalance || !graduated}
+            disabled={!fill || busy !== null || overBalance || !graduated}
             className={`mt-3 w-full rounded-[6px] bg-gold py-3.5 text-[15px] font-medium text-gold-on transition-colors hover:bg-gold-hi disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS}`}
           >
             {busy ??
@@ -1042,11 +1197,11 @@ export function TradePanel({
           moves the price, and the floor the swap reverts at - stay out in the
           open. Everything that only explains them is behind the disclosure
           below, which is what stops a swap box reading like a document. */}
-      {quote && (
+      {fill && (
         <div className="border-t border-line px-6 py-3">
           <p className="text-[11px] leading-relaxed tabular-nums text-muted">
-            Price impact {(quote.impact / 100).toFixed(2)}% &middot; at least{" "}
-            {showAdaptive(quote.minReceived, outDecimals)} {outSymbol} or it reverts
+            Price impact {(fill.impact / 100).toFixed(2)}% &middot; at least{" "}
+            {showAdaptive(fill.minReceived, outDecimals)} {outSymbol} or it reverts
             {/* WHICH tax the figures are after, and on the v4 line that is
                 EITHER side - the hook charges out of the output whichever way
                 the trade runs, so a sell quote there is already net too. The
@@ -1097,8 +1252,13 @@ export function TradePanel({
               <p>
                 The {taxPct(buying ? buyTaxBps : sellTaxBps)}% {buying ? "buy" : "sell"} tax is
                 taken by this launch&apos;s hook out of what the swap pays out, so the amount
-                above is what actually reaches you. On a sale that means fewer dollars back, not
-                a separate charge in {symbol}.
+                above is what actually reaches you. On a sale that means{" "}
+                {/* "dollars" only where the sale really does return dollars.
+                    A sale against ARGUS returns ARGUS, and calling that a
+                    dollar figure is the same error the whole quote-aware pass
+                    exists to remove. USDC keeps the word it had. */}
+                {quoteIsGasToken ? "fewer dollars" : `fewer ${quote.symbol}`} back, not a separate
+                charge in {symbol}.
               </p>
               {hookRateBps !== null && hookRateBps > (buying ? buyTaxBps : sellTaxBps) && (
                 // The opening anti-snipe tax, and it is worth its own sentence
