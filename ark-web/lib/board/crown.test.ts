@@ -169,9 +169,10 @@ describe("foldCrossings", () => {
     assert.deepEqual(r.ok && r.crossings.unrankable, []);
   });
 
-  // 🔴 THE ARGUS-QUOTED LAUNCHES LAND HERE, PERMANENTLY. tools/pnl-keeper skips
-  // every non-USDC-quoted launch on every path, so they have no checkpoint and
-  // no rows, and the absence of a crossing says nothing at all about them.
+  // 🔴 A LAUNCH THE KEEPER HAS NOT WALKED LANDS HERE. It has no checkpoint and
+  // no rows, so the absence of a crossing says nothing at all about it. This
+  // used to be the permanent home of every ARGUS-quoted launch, because the
+  // keeper refused them outright; it now empties as the walk reaches them.
   it("names a launch with no checkpoint unrankable rather than uncrossed", () => {
     const r = foldCrossings(
       read({rows: [], checkpoints: [checkpoint(A)]}),

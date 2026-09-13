@@ -161,9 +161,12 @@ export type BoardEntry = {
   /// amount - a swap's quote side, a splitter's balance - because those are in
   /// this asset's own units and its own decimals.
   ///
-  /// tools/pnl-keeper checks it for exactly that reason: it indexes fills in
-  /// USDC and skips a launch quoted in anything else rather than writing ARGUS
-  /// amounts into a `usdc6` column.
+  /// tools/pnl-keeper reads it for exactly that reason. It used to SKIP a launch
+  /// quoted in anything but USDC rather than write ARGUS amounts into a `usdc6`
+  /// column; it now COMPOSES that leg into dollars at a rate taken from the
+  /// quote's own pool at the fill's own block, and stores the raw leg, the rate
+  /// and the block the rate came from beside the result. Same rule as here -
+  /// dollars everywhere a dollar figure is claimed - arrived at the same way.
   quoteAsset: Address;
 };
 
@@ -1292,11 +1295,12 @@ export type Crossings = {
   /// `unrankable` is what tells them apart.
   first: ReadonlyMap<string, number>;
   /// 🔴 LAUNCHES THE INDEX CANNOT SPEAK FOR AT ALL, lowercase, which is NOT the
-  /// same as launches that have not crossed. The PnL keeper indexes USDC-quoted
-  /// launches only, so the ARGUS-quoted launches on Portal #6 have no rows and
-  /// no recorded crossing however large they get. Carried so the card can say
-  /// "not indexed" instead of "nothing has crossed yet", which would be a
-  /// confident claim about tokens nothing has ever looked at.
+  /// same as launches that have not crossed. It used to hold the ARGUS-quoted
+  /// launches on Portal #6 permanently, because the PnL keeper would only index
+  /// launches quoted in USDC; it now holds only launches the keeper has not
+  /// WALKED yet, which the next pass clears. Carried so the card can say "not
+  /// indexed" instead of "nothing has crossed yet", which would be a confident
+  /// claim about tokens nothing has ever looked at.
   unrankable: readonly string[];
 };
 

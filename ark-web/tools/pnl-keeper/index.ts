@@ -35,6 +35,7 @@
 import type {Address, Hex} from "viem";
 
 import {ARGUS_PORTALS, PORTAL_DEPLOY_BLOCKS, toUsdc6} from "@/lib/arc";
+import {USDC_6} from "@/lib/v4";
 import {readBoardWith, type BoardEntry} from "@/lib/board";
 import {rpcUrl} from "@/lib/rpc";
 import {publicClient} from "@/lib/swap";
@@ -42,6 +43,7 @@ import {
   PAGE_BLOCKS,
   attachAccounts,
   decodeTradePage,
+  priceWadFromLegs,
   readBatchAnswers,
   tradeLogFilter,
   type Trade,
@@ -61,7 +63,15 @@ import {
   type KeeperHeartbeat,
   type TokenCheckpoint,
 } from "@/lib/portfolio/fills";
-import {indexableLaunches, quotedInUsdc} from "./launches";
+import {hasQuoteAsset, indexableLaunches, quotedInUsdc} from "./launches";
+import {
+  PoolQuoteResolver,
+  composeQuoteLeg,
+  usdcResolver,
+  type LogReader,
+  type QuoteAt,
+  type QuoteResolver,
+} from "./quoteSeries";
 
 /// Blocks behind head that are not indexed at all.
 ///
@@ -418,9 +428,33 @@ function venueFor(e: BoardEntry): TradeVenue | null {
 /// its own money and the submitter is a keeper". Both are dropped and both are
 /// counted, under separate names, because a page that saw one number could not
 /// tell a short ledger from a busy one.
-function fillFrom(t: Trade, token: string, source: FillSource): Fill | null {
+function fillFrom(
+  t: Trade,
+  token: string,
+  decimals: number,
+  source: FillSource,
+  at: QuoteAt,
+): Fill | null {
   if (!t.account) return null;
   if (t.viaKind === "self") return null;
+
+  // 🔴 THE AMOUNT IS COMPOSED FIRST AND THE PRICE IS DERIVED FROM IT, never the
+  // other way round and never the two independently. `priceUsdc6X18` is the one
+  // field on this row a reader can check by eye - size times price must be the
+  // dollars - and composing the two separately would leave them disagreeing by
+  // a rounding step on every alt-quoted row. So this is exactly what the USDC
+  // path always did (`priceWadFromLegs(quoteLeg, tokenLeg, decimals)`) with a
+  // composed quote leg in place of a raw one.
+  //
+  // 🔴 ON A USDC ROW THIS IS THE IDENTITY, WHICH IS WHAT MAKES ONE PATH SAFE FOR
+  // BOTH. `USDC_QUOTE` is `{decimals: 6, priceUsdc6X18: 1e24}`, so
+  // `raw * 1e24 / 1e6 / 1e18` is `raw`, and `priceWadFromLegs` over an unchanged
+  // leg returns exactly the `t.priceWad` this used to store. That is asserted in
+  // ./launches.test.ts rather than assumed, because "the other 194 launches
+  // index exactly as before" is the half of this change nobody would notice
+  // breaking.
+  const usdc6 = composeQuoteLeg(t.usdc6, at.quote);
+
   return {
     address: t.account.toLowerCase(),
     token: token.toLowerCase(),
@@ -428,17 +462,101 @@ function fillFrom(t: Trade, token: string, source: FillSource): Fill | null {
     txHash: t.txHash.toLowerCase(),
     logIndex: t.logIndex,
     kind: t.side === "buy" ? "buy" : "sell",
-    // `token18` and `usdc6` are already magnitudes out of `readSwapLegs`, and
-    // the names are the two scales this repository has paid for confusing: the
-    // token leg is in its own base units, the quote leg is the 6dp ERC-20 view
-    // the pools quote and NOT native 18dp.
+    // `token18` is already a magnitude out of `readSwapLegs`, in the token's own
+    // base units.
     qtyRaw: t.token18.toString(),
-    usdc6: t.usdc6.toString(),
-    priceUsdc6X18: t.priceWad.toString(),
+    // DOLLARS. See the composition above.
+    usdc6: usdc6.toString(),
+    priceUsdc6X18: priceWadFromLegs(usdc6, t.token18, decimals).toString(),
+    // 🔴 THE PROVENANCE OF THOSE DOLLARS, WRITTEN WITH THEM. `t.usdc6` is named
+    // for the common case and is NOT dollars on an alt-quoted pair - it is the
+    // quote leg in the quote's own base units, which is 18dp ARGUS wei on the
+    // seven ARGUS-quoted launches. Storing it raw beside the composed figure is
+    // what lets the index be rebuilt if the rate source is ever corrected, and
+    // what lets one row be audited without re-walking the chain.
+    quoteRaw: t.usdc6.toString(),
+    quoteAsset: at.quote.address.toLowerCase(),
+    quoteDecimals: at.quote.decimals,
+    quotePriceUsdc6X18: at.quote.priceUsdc6X18.toString(),
+    // Never greater than `block`: see `quotePriceAt`, which takes the last
+    // observation AT OR BEFORE this row and never the nearest.
+    quotePriceBlock: at.block,
     source,
     accountSource: t.accountSource,
     tsSec: t.tsSec,
   };
+}
+
+/* ----------------------------- pricing the quote -------------------------- */
+
+/// One resolver per QUOTE asset, held for the life of the process.
+///
+/// KEYED BY QUOTE AND NOT BY TOKEN, which is the whole saving: the seven
+/// ARGUS-quoted launches share one ARGUS price series, so the series is walked
+/// once for all of them rather than seven times. Held across `--loop` passes for
+/// the same reason `txCache` is - a pass then extends it by one page instead of
+/// re-reading the span.
+const quoteResolvers = new Map<string, QuoteResolver>();
+
+/// How a launch's quote leg becomes dollars, or the reason it cannot.
+///
+/// 🔴 THE QUOTE IS PRICED THE WAY THE BOARD PRICES EVERY OTHER ROW, and it has
+/// to be a launch on this pad for that to mean anything. A third-party ERC-20
+/// with a pool somewhere is refused: nothing here would know which pool, at what
+/// fee, against which quote, and picking one would be inventing a price source
+/// rather than reusing ours. `readOneQuoteUsd` in lib/quotePricing.ts refuses on
+/// exactly the same ground, for the spot price the board shows.
+///
+/// ONE LEVEL OF COMPOSITION. A quote that is itself quoted in something other
+/// than USDC is refused rather than recursed: a chain of quotes is a chain of
+/// multiplied truncations, and nothing bounds it, since A quoted in B quoted in
+/// A is a pair of ordinary launches.
+function resolverFor(
+  e: BoardEntry,
+  board: readonly BoardEntry[],
+  readLogs: LogReader,
+): {resolver: QuoteResolver} | {error: string} {
+  // The fast path, and the answer on about 97% of this pad. USDC composes as the
+  // identity and needs no series, no request and no cache entry.
+  if (quotedInUsdc(e)) return {resolver: usdcResolver()};
+
+  const quote = e.quoteAsset;
+  const key = quote.toLowerCase();
+  const held = quoteResolvers.get(key);
+  if (held) return {resolver: held};
+
+  const owner = board.find((b) => b.address.toLowerCase() === key);
+  if (!owner) {
+    return {
+      error:
+        `quoted in ${quote}, which is not a launch on this pad. There is no pool this keeper ` +
+        `could price it from without inventing a price source.`,
+    };
+  }
+  if (!quotedInUsdc(owner)) {
+    return {
+      error:
+        `quoted in ${owner.symbol} ${quote}, which is itself quoted in ${owner.quoteAsset} ` +
+        `rather than USDC. One level of composition only.`,
+    };
+  }
+  // 🔴 THE QUOTE'S OWN ORIENTATION, OFF THE QUOTE'S OWN BOARD ROW. Read wrong
+  // this does not throw: it takes the dollar leg for the ARGUS leg and prices
+  // every row against it by the square of the error. ARGUS sorts ABOVE Arc USDC,
+  // measured on chain 2026-09-13, so `tokenIsToken0` is false for it and an
+  // address-sorting guess would have been right by luck rather than by read.
+  const venue = venueFor(owner);
+  if (!venue) return {error: `quoted in ${owner.symbol} ${quote}, which has no pool to read a price from.`};
+
+  const made = new PoolQuoteResolver({
+    asset: quote,
+    symbol: owner.symbol,
+    venue,
+    readLogs,
+    floor: PORTAL_FLOOR,
+  });
+  quoteResolvers.set(key, made);
+  return {resolver: made};
 }
 
 type TokenResult = {
@@ -464,6 +582,7 @@ type TokenResult = {
 /// and advances a checkpoint it can be killed behind.
 async function walkToken(
   e: BoardEntry,
+  board: readonly BoardEntry[],
   store: FillStore,
   safeHead: bigint,
   args: Args,
@@ -483,13 +602,29 @@ async function walkToken(
     error: null,
   };
 
-  // 🔴 THE LAST LINE, AT THE FUNCTION THAT WRITES. `runOnce` already left
-  // non-USDC launches out; this refuses one again before any read, so no
-  // future caller can hand it a row whose quote leg is not 6dp dollars.
-  if (!quotedInUsdc(e)) {
-    res.error = `quoted in ${e.quoteAsset ?? "an unknown asset"}, not USDC: never indexed`;
+  // 🔴 THE LAST LINE, AT THE FUNCTION THAT WRITES. `runOnce` already left rows
+  // it cannot describe out; this refuses one again before any read, so no future
+  // caller can hand it a row whose quote leg has nothing to say what it is
+  // denominated in. Absent is refused and is NEVER read as USDC: that default is
+  // how an 18dp leg would be written into a 6dp dollar column.
+  if (!hasQuoteAsset(e)) {
+    res.error = "the board row names no quote asset: never indexed";
     return res;
   }
+
+  // 🔴 AND THE OTHER HALF OF IT: A ROW IS ONLY WRITTEN IF ITS QUOTE LEG CAN BE
+  // TURNED INTO DOLLARS HONESTLY. For USDC that is free. For anything else it
+  // means a price for the quote asset at the ROW'S OWN BLOCK, out of that
+  // quote's own pool logs - see ./quoteSeries.ts. There is no fallback to head's
+  // price: measured on chain 2026-09-13, ARGUS moved 4.1x across the span these
+  // launches live in, so a head-priced backfill would be wrong by that factor
+  // with nothing downstream able to notice.
+  const quoted = resolverFor(e, board, (filter) => rpc<TradeLog[]>("eth_getLogs", [filter], args.delayMs));
+  if ("error" in quoted) {
+    res.error = `${quoted.error} Nothing is indexed rather than priced at a rate nobody measured.`;
+    return res;
+  }
+  const resolver = quoted.resolver;
 
   const venue = venueFor(e);
   if (!venue) {
@@ -561,22 +696,82 @@ async function walkToken(
     res.signViolations += page.signViolations;
 
     let rows: Fill[] = [];
+    /// A row whose quote could not be priced at its own block. See the refusal
+    /// below: it ends the pass for this token rather than being skipped.
+    let unpriced: {block: number; logIndex: number} | null = null;
     if (page.trades.length > 0) {
+      // The quote's price series has to reach this window before any row in it
+      // can be priced. Only paid when the window HAS trades, so a quiet launch
+      // costs nothing, and a no-op for the USDC rows that are almost all of them.
+      try {
+        await resolver.cover(lo, hi);
+      } catch (err) {
+        // 🔴 STOP, DO NOT SKIP, for exactly the reason a refused log window
+        // does. A missing page of the quote's own history does not read as an
+        // error, it reads as the last price before the hole applied to every row
+        // after it.
+        res.error = `could not read the quote's price history: ${err instanceof Error ? err.message : String(err)}`;
+        break;
+      }
+
       const parties = await readTxParties(page.trades.map((t) => t.txHash), args.delayMs);
       const withAccounts = attachAccounts(page.trades, parties, venue.selfAddresses);
       for (const t of withAccounts) {
-        const row = fillFrom(t, token, source);
+        // The two existing refusals come FIRST, so a row that was never going to
+        // be written cannot stop the walk for want of a price it did not need.
+        if (!t.account) {
+          unattributed++;
+          continue;
+        }
+        if (t.viaKind === "self") {
+          protocolMoves++;
+          continue;
+        }
+        const at = resolver.at(t.block, t.logIndex);
+        if (!at) {
+          unpriced = {block: t.block, logIndex: t.logIndex};
+          break;
+        }
+        const row = fillFrom(t, token, e.decimals, source, at);
         if (row) rows.push(row);
-        else if (t.viaKind === "self") protocolMoves++;
-        else unattributed++;
       }
+    }
+
+    // 🔴 AN UNPRICEABLE ROW ENDS THE PASS AND WRITES NOTHING FROM THIS WINDOW.
+    // Not the row dropped and the rest kept: the checkpoint is a CONTIGUOUS
+    // claim, so writing the neighbours and advancing past this block would leave
+    // a fill nothing ever revisits - a sell with no buy, forever. And not a
+    // fallback price either, because the only ones available are head's rate,
+    // which is the error this whole module exists to refuse, and zero, which
+    // would record a trade somebody paid for as a free acquisition.
+    //
+    // Measured 2026-09-13, this is unreachable in practice on the pad as it
+    // stands: the ARGUS pool's first swap is at block 18,819,901 and the
+    // earliest ARGUS-quoted launch was deployed at 20,258,488, so every alt row
+    // has 1.44M blocks of quote history behind it. It stays a loud error anyway,
+    // because "unreachable today" is a fact about the current seven launches.
+    if (unpriced) {
+      res.error =
+        `no ${e.quoteAsset} price at or before block ${unpriced.block} (log ${unpriced.logIndex}), ` +
+        `so this fill has no honest dollar value. Nothing from this window was written and the ` +
+        `checkpoint did not move.`;
+      break;
     }
 
     if (args.dryRun) {
       for (const r of rows) {
+        // The composition is spelled out on an alt-quoted row rather than only
+        // its result, because `--dry-run` is how a scale error gets caught by
+        // eye before anything is written, and the dollar figure alone cannot
+        // show which rate produced it or what block that rate is from.
+        const composed =
+          r.quoteAsset && r.quoteAsset !== USDC_6.toLowerCase()
+            ? `  [${fmtToken(r.quoteRaw ?? "0", r.quoteDecimals ?? 18)} quote @ ` +
+              `${fmtRate(r.quotePriceUsdc6X18 ?? "0")}/unit, block ${r.quotePriceBlock}]`
+            : "";
         console.log(
           `  ${r.block} #${r.logIndex} ${r.kind.padEnd(4)} ${r.address} ` +
-            `${fmtToken(r.qtyRaw, e.decimals)} ${e.symbol} for ${fmtUsd(r.usdc6)}`,
+            `${fmtToken(r.qtyRaw, e.decimals)} ${e.symbol} for ${fmtUsd(r.usdc6)}${composed}`,
         );
       }
     } else if (rows.length > 0) {
@@ -737,6 +932,19 @@ function fmtUsd(usdc6: string): string {
   return `$${whole.toLocaleString("en-US")}.${frac}`;
 }
 
+/// A `priceUsdc6X18` rate as dollars, to EIGHT places.
+///
+/// Not `fmtUsd`, which shows two: ARGUS is a fifth of a cent, so two places
+/// renders every alt-quoted row's rate as "$0.00" and the one line that would
+/// catch a scale error by eye says nothing at all.
+function fmtRate(priceUsdc6X18: string): string {
+  // priceUsdc6X18 / 1e24 is dollars, so / 1e16 is hundred-millionths of one.
+  const scaled = BigInt(priceUsdc6X18) / 10n ** 16n;
+  const whole = scaled / 100_000_000n;
+  const frac = (scaled % 100_000_000n).toString().padStart(8, "0");
+  return `$${whole.toLocaleString("en-US")}.${frac}`;
+}
+
 function fmtToken(raw: string, decimals: number): string {
   const v = BigInt(raw);
   const unit = 10n ** BigInt(decimals);
@@ -761,13 +969,29 @@ async function runOnce(args: Args): Promise<number> {
     console.error("could not read the board: no Portal answered. Nothing was indexed.");
     return 1;
   }
-  // 🔴 USDC-QUOTED LAUNCHES ONLY, on the default path and on `--token` alike.
-  // See ./launches.ts: a non-USDC quote leg must never be written as `usdc6`.
+  // 🔴 ASKED BEFORE A SINGLE ROW IS SELECTED, because the answer decides which
+  // launches may be indexed at all. The four `quote*` columns are an `alter
+  // table` on a table that already shipped, and fills.sql's header records what
+  // assuming that costs: the create is skipped, the columns never appear, and
+  // the keeper dies mid-pass on PGRST204. So it degrades to exactly what it did
+  // before - USDC only - and says so, rather than writing composed dollars whose
+  // rate nothing records.
+  const provenance = await store.quoteProvenance();
+  console.log(
+    provenance
+      ? "quote:  provenance columns present. Every whitelisted quote is indexed."
+      : "quote:  NO provenance columns in this store. USDC-quoted launches only, as before. " +
+          "Run the MIGRATIONS block of lib/portfolio/fills.sql to index the rest.",
+  );
+
+  // 🔴 EVERY QUOTE THIS KEEPER CAN PRICE, on the default path and on `--token`
+  // alike. See ./launches.ts: a quote leg is COMPOSED into dollars at the row's
+  // own block, never reinterpreted as dollars and never priced at head.
   const {wanted, skipped} = args.snapshotsOnly
     ? {wanted: [], skipped: []}
-    : indexableLaunches(board.entries, args.tokens);
-  for (const e of skipped) {
-    console.log(`skip ${e.symbol} ${e.address}: quoted in ${e.quoteAsset}, not USDC. Never indexed.`);
+    : indexableLaunches(board.entries, args.tokens, {quoteProvenance: provenance});
+  for (const s of skipped) {
+    console.log(`skip ${s.entry.symbol} ${s.entry.address}: ${s.reason}`);
   }
   if (wanted.length === 0 && !args.snapshotsOnly) {
     console.error("no launches matched. Check --token, or the Portal list.");
@@ -806,7 +1030,10 @@ async function runOnce(args: Args): Promise<number> {
 
   const results: TokenResult[] = [];
   for (const e of wanted) {
-    const r = await walkToken(e, store, safeHead, args);
+    // The WHOLE board goes in, not just `wanted`: an alt-quoted launch is priced
+    // through its quote asset's own board row, and that row can perfectly well
+    // be one `--token` left out of this run.
+    const r = await walkToken(e, board.entries, store, safeHead, args);
     results.push(r);
     const span = r.throughBlock >= r.fromBlock ? `${r.fromBlock}..${r.throughBlock}` : "nothing new";
     console.log(

@@ -76,11 +76,50 @@ export type Fill = {
   /// `BalanceSweep.answered`, so a folded quantity can be compared with a live
   /// `balanceOf` with nothing in between to get wrong.
   qtyRaw: string;
-  /// The quote leg in 6dp USDC, MAGNITUDE, decimal string. NEVER native 18dp.
-  /// On Arc the gas token is USDC and the two views are one balance exactly
-  /// 1e12 apart, so a native figure stored here is a basis a trillion times too
-  /// large and nothing downstream would notice.
+  /// 🔴 DOLLARS. 6dp USDC, MAGNITUDE, decimal string. NEVER native 18dp and
+  /// NEVER an 18dp quote leg. On Arc the gas token is USDC and the two views are
+  /// one balance exactly 1e12 apart, so a native figure stored here is a basis a
+  /// trillion times too large and nothing downstream would notice.
+  ///
+  /// ON A LAUNCH QUOTED IN SOMETHING OTHER THAN USDC THIS IS COMPOSED, NOT RAW,
+  /// and the four `quote*` fields below are what makes that safe rather than a
+  /// second version of the same trillion-fold error. The pool reports its quote
+  /// leg in the quote's own base units - ARGUS wei on the seven ARGUS-quoted
+  /// launches - and `composeQuoteLeg` turns that into dollars using the quote's
+  /// price AT THIS ROW'S OWN BLOCK, never at head. For a USDC-quoted launch the
+  /// composition is the identity and this field is bit-for-bit what it always
+  /// was, which is what lets one code path serve both.
   usdc6: string;
+  /// 🔴 WHAT THE POOL ACTUALLY REPORTED, in the quote asset's own base units,
+  /// MAGNITUDE, decimal string. THE HONEST PRIMARY FACT OF THE ROW.
+  ///
+  /// `usdc6` above is a COMPOSITION of this and a rate, and a composition can
+  /// only ever be as good as the rate that made it. This is the amount that was
+  /// actually moved, which no later correction can change, so a re-priced index
+  /// can be rebuilt from these without re-walking the chain. It is also the only
+  /// way to audit a row: `quoteRaw x quotePriceUsdc6X18 / 10^quoteDecimals /
+  /// 1e18` must equal `usdc6`.
+  ///
+  /// OPTIONAL BECAUSE A ROW CAN PREDATE THE COLUMN, the same reading and the
+  /// same precedent as `KeeperHeartbeat.lastSnapshotDay`: every row written
+  /// before this provenance existed is USDC-quoted, because that is all the
+  /// keeper would index, and absent here means "written before the keeper
+  /// recorded where its dollars came from" rather than "no quote".
+  quoteRaw?: string | null;
+  /// The quote asset, LOWERCASE. Arc USDC's 6dp view on almost every row.
+  quoteAsset?: string | null;
+  /// The quote's decimals, READ from the chain and never assumed. ARGUS is 18dp
+  /// against USDC's 6dp view and the composition turns entirely on which.
+  quoteDecimals?: number | null;
+  /// USDC 6dp units per ONE WHOLE unit of the quote, scaled by 1e18, AS AT
+  /// `quotePriceBlock`. `10^24` on a USDC row, which is one dollar.
+  quotePriceUsdc6X18?: string | null;
+  /// 🔴 THE BLOCK THAT RATE WAS OBSERVED AT, AND THE WHOLE CLAIM THIS ROW
+  /// MAKES. A composed figure built from a rate 400 blocks earlier is
+  /// historical and honest; one built from head's rate is the error
+  /// lib/quotePricing.ts refuses in its own header, and a reader can only tell
+  /// them apart if the row says which. It is never greater than `block`.
+  quotePriceBlock?: number | null;
   /// What this row executed at, in the board's `priceUsdc6X18` convention.
   ///
   /// REDUNDANT WITH THE TWO LEGS AND KEPT ANYWAY, because it is the only field
@@ -130,6 +169,11 @@ export function normaliseFill(f: Fill): Fill {
     address: f.address.toLowerCase(),
     token: f.token.toLowerCase(),
     txHash: f.txHash.toLowerCase(),
+    // The quote joins against `BoardEntry.quoteAsset` and against the resolver
+    // map, both of which key on a lowercase address. A checksummed quote here
+    // would not throw, it would simply never match, and the row would read as
+    // having no recorded quote at all.
+    quoteAsset: f.quoteAsset == null ? f.quoteAsset : f.quoteAsset.toLowerCase(),
   };
 }
 
@@ -513,6 +557,24 @@ export interface FillStore {
   /// window must report zero.
   writeFills(rows: readonly Fill[]): Promise<number>;
 
+  /// 🔴 WHETHER THIS STORE CAN RECORD WHERE A ROW'S DOLLARS CAME FROM, and
+  /// therefore whether the keeper may index a launch quoted in anything but
+  /// USDC.
+  ///
+  /// The four `quote*` fields on {Fill} are columns that have to be added to a
+  /// table that already shipped, and fills.sql's header records what happens
+  /// when that is assumed: `create table if not exists` skips the whole
+  /// statement, the columns never appear, and the keeper dies mid-pass on
+  /// `PGRST204`. It cost a live keeper on 2026-09-10.
+  ///
+  /// So the keeper ASKS, and when the answer is no it falls back to exactly the
+  /// behaviour it had before - USDC-quoted launches only. That is a smaller
+  /// index, which is visible and recoverable; the alternative is composed
+  /// dollars written with no record of the rate that made them, which is
+  /// invisible and permanent, because the checkpoint moves past those rows and
+  /// nothing re-walks them once the columns land.
+  quoteProvenance(): Promise<boolean>;
+
   readCheckpoint(token: string): Promise<TokenCheckpoint | null>;
   writeCheckpoint(cp: TokenCheckpoint): Promise<void>;
   /// Every token's checkpoint, for the health fold and for a page that wants to
@@ -673,6 +735,13 @@ class FileFillStore implements FillStore {
     return added;
   }
 
+  /// ALWAYS, because a JSON document has no schema to migrate. The whole point
+  /// of the file driver is that the write path is drivable on a laptop with no
+  /// credentials, so it must not be the thing that withholds a launch.
+  async quoteProvenance(): Promise<boolean> {
+    return true;
+  }
+
   async readCheckpoint(token: string): Promise<TokenCheckpoint | null> {
     return this.load().checkpoints[(token ?? "").toLowerCase()] ?? null;
   }
@@ -778,6 +847,15 @@ type FillRowJson = {
   source: FillSource;
   account_source: AccountSource;
   ts_sec: number | null;
+  /// The provenance columns. OPTIONAL IN THE TYPE because a database where the
+  /// migration has not run does not return the keys at all, and the read path
+  /// has to survive that rather than produce a row of undefineds. See
+  /// `quoteProvenance`.
+  quote_raw?: string | null;
+  quote_asset?: string | null;
+  quote_decimals?: number | null;
+  quote_price_usdc6_x18?: string | null;
+  quote_price_block?: number | null;
 };
 
 type CheckpointRowJson = {
@@ -892,11 +970,70 @@ class SupabaseFillStore implements FillStore {
       source: r.source,
       accountSource: r.account_source,
       tsSec: r.ts_sec,
+      // `?? null` rather than passed through, so a database without the
+      // migration and a row written before it read the same way: absent.
+      quoteRaw: r.quote_raw ?? null,
+      quoteAsset: r.quote_asset ?? null,
+      quoteDecimals: r.quote_decimals ?? null,
+      quotePriceUsdc6X18: r.quote_price_usdc6_x18 ?? null,
+      quotePriceBlock: r.quote_price_block ?? null,
     }));
+  }
+
+  /// 🔴 PROBED ONCE AND MEMOISED, AND THE MEMO IS THE POINT. It is asked before
+  /// every batch, and a round trip per batch on a backfill would be thousands of
+  /// requests to learn one unchanging fact about a schema.
+  ///
+  /// A 4xx IS AN ANSWER AND A 5xx IS NOT. PostgREST replies to an unknown column
+  /// in `select` with a 400, which is the migration not having run: a real,
+  /// stable no. An endpoint that is down, refusing or rate limiting says nothing
+  /// about the schema, and latching "no" on it would silently shrink the index
+  /// for the life of the process. So anything that is not a clean yes or a clean
+  /// 4xx THROWS, and the run fails loudly before it writes a row.
+  ///
+  /// 🔴 IT ASKS FOR ALL FIVE, NOT ONE. A half-applied migration - one alter run,
+  /// the editor closed - answers 200 to a probe for `quote_asset` alone, and
+  /// `writeFills` then sends five keys and takes a 400 on the WHOLE batch, which
+  /// stops the ~194 USDC launches indexing too. Five names in one `select` cost
+  /// the same single request and make the probe ask the question the write
+  /// actually poses.
+  private provenance: Promise<boolean> | null = null;
+
+  async quoteProvenance(): Promise<boolean> {
+    if (!this.provenance) {
+      this.provenance = (async () => {
+        const columns = "quote_raw,quote_asset,quote_decimals,quote_price_usdc6_x18,quote_price_block";
+        let res: Response;
+        try {
+          res = await fetch(`${this.url}/rest/v1/${FILLS_TABLE}?select=${columns}&limit=1`, {
+            headers: {
+              apikey: this.key,
+              Authorization: `Bearer ${this.key}`,
+              Accept: "application/json",
+            },
+            cache: "no-store",
+          });
+        } catch (e) {
+          throw new Error(
+            `supabase unreachable while checking for the quote provenance columns: ` +
+              `${e instanceof Error ? e.message : String(e)}`,
+          );
+        }
+        if (res.ok) return true;
+        if (res.status >= 400 && res.status < 500) return false;
+        throw new Error(`supabase ${res.status} while checking for the quote provenance columns`);
+      })();
+    }
+    return this.provenance;
   }
 
   async writeFills(rows: readonly Fill[]): Promise<number> {
     if (rows.length === 0) return 0;
+    // 🔴 THE COLUMNS ARE OMITTED ENTIRELY WHEN THEY DO NOT EXIST, never sent as
+    // nulls. PostgREST rejects the WHOLE batch with a 400 for one unknown key,
+    // so a keeper that sent them into an unmigrated table would write nothing at
+    // all - including for the ~194 USDC launches that need none of this.
+    const withProvenance = await this.quoteProvenance();
     const body: FillRowJson[] = rows.map((row) => {
       const f = normaliseFill(row);
       return {
@@ -913,6 +1050,15 @@ class SupabaseFillStore implements FillStore {
         source: f.source,
         account_source: f.accountSource,
         ts_sec: f.tsSec,
+        ...(withProvenance
+          ? {
+              quote_raw: f.quoteRaw ?? null,
+              quote_asset: f.quoteAsset ?? null,
+              quote_decimals: f.quoteDecimals ?? null,
+              quote_price_usdc6_x18: f.quotePriceUsdc6X18 ?? null,
+              quote_price_block: f.quotePriceBlock ?? null,
+            }
+          : {}),
       };
     });
     // Upsert on `fill_key`, which is the primary key. `return=representation`

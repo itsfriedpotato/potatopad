@@ -76,12 +76,20 @@ create table if not exists argus_fills (
 
   /* Token base units, magnitude, as a decimal string. See the header. */
   qty_raw         text not null,
-  /* The quote leg in 6dp USDC, magnitude, as a decimal string.
+  /* 🔴 DOLLARS. 6dp USDC, magnitude, as a decimal string.
 
      NEVER NATIVE 18dp. On Arc the gas token IS USDC and the native 18dp balance
      and the 6dp ERC-20 view are one balance exactly 1e12 apart. A native figure
      written here is a cost basis a trillion times too large, and nothing
-     downstream would notice. */
+     downstream would notice.
+
+     AND NEVER AN 18dp QUOTE LEG, which is the same error arriving from the other
+     side. Portal #6 records a quote per launch and seven of its launches trade
+     against 18dp ARGUS, so their pools report a quote leg in ARGUS wei. This
+     column holds the COMPOSED dollar value of that leg, priced at the row's own
+     block, and the five quote_* columns below are the record of how. On a
+     USDC-quoted launch the composition is the identity and this column is
+     exactly what it always was. */
   usdc6           text not null,
   /* What the row executed at, in the board's priceUsdc6X18 convention.
      Redundant with the two legs and kept anyway: it is the only field a reader
@@ -101,6 +109,37 @@ create table if not exists argus_fills (
      a smart-contract wallet, where this row puts one party's fill on another
      party's basis. Stored per row so the limit lives in the data. */
   account_source  text not null check (account_source in ('tx-sender', 'unknown')),
+
+  /* 🔴 WHERE THIS ROW'S DOLLARS CAME FROM. Five columns, all nullable, and the
+     nullability is a statement rather than a convenience: every row written
+     before these existed is USDC-quoted, because that is all the keeper would
+     index, and null here means "written before the keeper recorded its
+     provenance" rather than "no quote". They are NOT backfilled for that reason.
+
+     quote_raw is the amount the pool actually reported, in the quote asset's own
+     base units - the honest primary fact of the row. usdc6 above is a
+     COMPOSITION of it and a rate, and a composition is only ever as good as the
+     rate that made it, so this is what a re-priced index could be rebuilt from
+     without re-walking the chain. It is also what makes one row auditable:
+
+       usdc6 = quote_raw * quote_price_usdc6_x18 / 10^quote_decimals / 10^18
+
+     quote_price_block is the load-bearing one. A composed figure built from a
+     rate observed 400 blocks earlier is historical and honest; one built from
+     head's rate is "converting history at today's rate", which this repository
+     has refused three times and which is not a small error here - ARGUS was
+     measured at $0.00047 on block 20,258,435 and $0.00194 on block 20,683,668, a
+     factor of 4.1 across the span the alt-quoted launches live in. A reader can
+     only tell the two apart if the row says which block the rate is from. It is
+     never greater than `block`.
+
+     text for the amounts and the price, for the 2^53 reason in the header:
+     PostgREST returns numeric as a JSON number and would round them. */
+  quote_raw             text,
+  quote_asset           text,
+  quote_decimals        smallint,
+  quote_price_usdc6_x18 text,
+  quote_price_block     bigint,
 
   /* The block's own timestamp when the endpoint sent one. Null rather than
      estimated from block cadence. */
@@ -349,6 +388,30 @@ alter table argus_keeper_heartbeat
   add column if not exists snapshot_wallets integer not null default 0;
 alter table argus_keeper_heartbeat
   add column if not exists snapshot_failures integer not null default 0;
+
+/* 2026-09-13. Where a row's dollars came from, added when the keeper stopped
+   refusing launches quoted in anything but USDC.
+
+   🔴 UNTIL THESE FIVE EXIST THE KEEPER INDEXES USDC-QUOTED LAUNCHES ONLY, which
+   is exactly what it did before, and it says so in its own run banner. It probes
+   for `quote_asset` once per run rather than assuming - see `quoteProvenance` in
+   lib/portfolio/fills.ts - because the alternative on an unmigrated table is a
+   400 on the WHOLE batch for one unknown key, which would stop the ~194 USDC
+   launches indexing too.
+
+   ALL NULLABLE, AND EXISTING ROWS ARE NOT BACKFILLED. Every row written before
+   this is USDC-quoted by construction, and null reads as "written before the
+   keeper recorded its provenance" - which is true of them - rather than as a
+   claim about the quote. Backfilling them with USDC would be inventing a record
+   of a decision nothing made.
+
+   No index on these. Nothing queries by quote: the read paths are by wallet and
+   by token, and both are already served. */
+alter table argus_fills add column if not exists quote_raw             text;
+alter table argus_fills add column if not exists quote_asset           text;
+alter table argus_fills add column if not exists quote_decimals        smallint;
+alter table argus_fills add column if not exists quote_price_usdc6_x18 text;
+alter table argus_fills add column if not exists quote_price_block     bigint;
 
 /* ==========================================================================
    ROW LEVEL SECURITY
