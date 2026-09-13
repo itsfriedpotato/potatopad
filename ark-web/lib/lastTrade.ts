@@ -34,11 +34,28 @@
 /// see padStats' header for why the `sender` on an Arc swap is a router rather
 /// than a trader - and nothing here needs to: a timestamp is a fact about the
 /// pool, not about who moved it.
+///
+/// 🔴 THE QUOTE LEG IS NOT DOLLARS, AND THIS FILE USED TO ASSUME IT WAS. Every
+/// amount a Swap log carries on its quote side is in the QUOTE ASSET's own base
+/// units at the QUOTE ASSET's own decimals. That is 6dp USDC on 163 of Portal
+/// #6's 168 launches and 18dp ARGUS on the other five, so reading the raw word
+/// as a 6dp dollar figure overstates those five by exactly 1e12. It shipped:
+/// a $48 BABYARGUS buy printed on the live tape as "over $1,000T", and the $4
+/// floor that keeps a spammer from pinning a token to the top of the board was
+/// cleared by any ARGUS swap at all, however small.
+///
+/// So nothing in here compares or prints a quote leg without composing it
+/// first, through the pad's ONE price path: `composeUsdc6X18(raw, quote)` in
+/// lib/quotePricing.ts, with the quote map the board already read. For a
+/// USDC-quoted launch that composition is the exact identity - see
+/// {tradeUsdc6} - so the 163 rows are unchanged bit for bit rather than
+/// unchanged by inspection.
 import type {Address} from "viem";
 
 import {BLOCK_SECONDS, SWAP_TOPIC} from "@/lib/candles";
 import type {BoardEntry} from "@/lib/board";
 import {decodePage, type WindowSwap} from "@/lib/padStats";
+import {composeUsdc6X18, type QuoteUsd} from "@/lib/quotePricing";
 import {ARC_V4, decodeSwapLog, readSwapLegs, swapLogFilter} from "@/lib/v4";
 import {rpcUrl} from "@/lib/rpc";
 
@@ -158,9 +175,16 @@ export type TapeTrade = {
   /// gets a symbol, a logo and the decimals `token18` is denominated in.
   venue: string;
   side: "buy" | "sell";
-  /// The dollar leg as a MAGNITUDE, 6dp. The sign moved into `side`, so nothing
-  /// downstream has to remember which way it pointed.
-  usdc6: bigint;
+  /// The QUOTE leg as a MAGNITUDE, in the QUOTE ASSET's own base units. The
+  /// sign moved into `side`, so nothing downstream has to remember which way it
+  /// pointed.
+  ///
+  /// 🔴 IT IS NOT DOLLARS AND IT IS NOT 6dp. It was called `usdc6` and was read
+  /// as both, which is the defect this rename exists to make unrepeatable: on
+  /// an ARGUS-quoted launch the word is 18dp ARGUS, so `formatCompactUsd` on it
+  /// printed a $48 trade as "over $1,000T". A row reaches a screen through
+  /// {PricedTrade} below, never through this field.
+  quoteRaw: bigint;
   /// The token leg as a magnitude, in the token's own base units.
   token18: bigint;
   block: number;
@@ -180,6 +204,42 @@ export type TapeTrade = {
   seq: number;
 };
 
+/// A tape row WITH a dollar figure attached. The only shape a render may take.
+///
+/// 🔴 IT IS A SEPARATE TYPE SO THAT "PRICED" IS A THING THE COMPILER CHECKS.
+/// `TapeTrade` is what the walk caches and it holds an amount in the quote's own
+/// units; this is what leaves the walk, and it holds dollars. Anything that
+/// formats money takes this, so a component cannot reach the raw leg by
+/// accident, which is exactly how the 1e12 defect got onto the live board.
+export type PricedTrade = TapeTrade & {
+  /// The quote leg converted to USDC's 6dp view, a MAGNITUDE.
+  ///
+  /// SPOT, AND COMPOSED AT THE END OF THE WALK RATHER THAN CACHED. See
+  /// {pricedRows}: a figure stored in the page cache would be frozen at
+  /// whatever the quote was worth the first time that page was read, and a
+  /// sealed page is never read again.
+  usdc6: bigint;
+};
+
+/// One quote leg in dollars, or null when the quote has no dollar price.
+///
+/// 🔴 THE USDC CASE IS THE EXACT IDENTITY, NOT AN APPROXIMATION OF ONE, and
+/// that is what makes "compose every row" safe rather than merely tidy.
+/// {USDC_QUOTE} carries `priceUsdc6X18 = 10**24` and `decimals = 6`, so this
+/// evaluates `raw * 10**24 / 10**6 / 10**18`, and in bigint arithmetic those
+/// three factors cancel with no truncation for every non-negative `raw`. The
+/// 163 USDC-quoted rows on the board therefore render the same bytes they
+/// always did. `lastTrade.test.ts` asserts it over a spread rather than
+/// asserting the paragraph.
+///
+/// NULL IS "NO DOLLAR FIGURE EXISTS FOR THIS ROW". Never zero, and never the
+/// raw leg with a dollar sign on it. Callers drop the row rather than invent
+/// one; see {readLastTrades}.
+export function tradeUsdc6(quoteRaw: bigint, quote: QuoteUsd | null | undefined): bigint | null {
+  if (!quote) return null;
+  return composeUsdc6X18(quoteRaw < 0n ? -quoteRaw : quoteRaw, quote);
+}
+
 /// What one pool's Swap logs on one page reduced to, cached under `pool:page`.
 /// `buy` null is a real answer and the common one: this pool traded nothing here.
 ///
@@ -195,6 +255,27 @@ export type TapeTrade = {
 /// `buy: null`, the pool stays pending, and the walk reads the next page down for
 /// it. A spammed pool therefore costs up to `MAX_PAGES` pages rather than one;
 /// the ceiling itself does not move.
+///
+/// 🔴 SO THE ONE THING IN THIS FILE COMPOSED AT FETCH TIME IS THAT THRESHOLD,
+/// AND IT IS DELIBERATE RATHER THAN AN OVERSIGHT. `trades` below holds raw
+/// quote legs and is composed fresh at the end of every walk - see
+/// {pricedRows} - precisely so no printed figure is ever a stale conversion.
+/// `buy` cannot work that way: it is the answer to "walk deeper until this pool
+/// answers", so the size test has to run while the page is being read, and the
+/// verdict is then cached with the page.
+///
+/// WHAT THAT COSTS, EXACTLY. On a SEALED page, which is never re-read, the $4
+/// test used the quote's price at the moment that page was first fetched. So a
+/// swap in the $4 band on an alt-quoted launch can be counted as a last trade
+/// while the strip beside it prints $3.50, or the reverse. It needs a sealed
+/// page, a move in the quote, and a swap inside the band.
+///
+/// WHY IT IS LEFT THERE. The value is a boolean gate on ordering, never a
+/// figure anyone reads, and for a sealed page the fetch-time price is NEARER
+/// the trade's own moment than today's price is - so composing it late would
+/// be the less accurate of the two, not the more. It is identical on every
+/// USDC-quoted launch either way, because that quote's price is the constant
+/// {USDC_QUOTE}.
 type PageEntry = {
   buy: LastTrade | null;
   trades: TapeTrade[];
@@ -287,17 +368,39 @@ async function rpc<T>(method: string, params: unknown[]): Promise<T> {
 /// against a signed figure would count every buy and drop every sell on one venue
 /// and do the reverse on the other. `countsAsLastTrade` takes the absolute value
 /// and reads no direction at all.
+///
+/// 🔴 IT IS A FLOOR ON DOLLARS, SO IT MAY ONLY EVER MEET A COMPOSED FIGURE.
+/// Compared against a raw quote leg it did nothing at all on the five
+/// ARGUS-quoted launches: one ARGUS is 1e18 base units, so a swap worth a
+/// hundredth of a cent cleared a four-dollar floor by twelve orders of
+/// magnitude, and the farming this rule exists to stop was wide open on exactly
+/// the rows nobody was checking. `quoteOf` on the two reducers below is what
+/// closes it.
 export const LAST_TRADE_MIN_USDC6 = 4_000_000n;
 
 /// Is this swap big enough to be a token's last trade?
 ///
-/// Takes the dollar leg SIGNED OR NOT - the v3 builder hands it the raw signed
-/// word and the v4 one a magnitude - and judges only its size. Zero is under the
-/// floor, so the old "a swap that moved no dollars is not a trade" drop is this
-/// rule's smallest case rather than a second rule beside it.
-export function countsAsLastTrade(usdc6: bigint): boolean {
+/// Takes the DOLLAR figure signed or not - the v3 builder hands it a signed
+/// composition and the v4 one a magnitude - and judges only its size. Zero is
+/// under the floor, so the old "a swap that moved no dollars is not a trade"
+/// drop is this rule's smallest case rather than a second rule beside it.
+///
+/// 🔴 NULL IS UNDER THE FLOOR, which is the only safe reading. Null means the
+/// quote had no dollar price, so there is no figure to compare and no honest
+/// way to call the pool freshly traded.
+export function countsAsLastTrade(usdc6: bigint | null): boolean {
+  if (usdc6 === null) return false;
   return (usdc6 < 0n ? -usdc6 : usdc6) >= LAST_TRADE_MIN_USDC6;
 }
+
+/// What a venue's swaps are quoted in, looked up by the venue key.
+///
+/// A FUNCTION RATHER THAN A MAP so the two reducers below can be handed a
+/// closure over whatever the caller already holds - the board's quote map keyed
+/// by quote ASSET, joined through each row's `quoteAsset` - without this file
+/// knowing how that join is made. `undefined` and `null` mean the same thing
+/// here and both mean "no dollar price": the row is dropped.
+export type QuoteOf = (venue: string) => QuoteUsd | null | undefined;
 
 /// The newest TRADE per pool out of one decoded page, in either direction.
 ///
@@ -313,20 +416,30 @@ export function countsAsLastTrade(usdc6: bigint): boolean {
 /// label that still looked right.
 ///
 /// SIZE STILL DECIDES, and since the owner's rule it decides more than zero: a
-/// swap whose dollar leg is under `LAST_TRADE_MIN_USDC6` is skipped, buy or sell,
-/// which is what stops a burst of tiny buys from pinning a token to the top of
-/// the board. The size is read as a magnitude, so the sign still decides nothing.
+/// swap worth under `LAST_TRADE_MIN_USDC6` is skipped, buy or sell, which is what
+/// stops a burst of tiny buys from pinning a token to the top of the board. The
+/// size is read as a magnitude, so the sign still decides nothing.
+///
+/// 🔴 `quoteOf` IS WHAT MAKES THAT FLOOR MEAN FOUR DOLLARS. `decodePage` hands
+/// back the pool's QUOTE leg in the quote's own base units, and this compared it
+/// straight against the floor - correct on a 6dp USDC pool and meaningless on an
+/// 18dp ARGUS one, where every swap passed. A pool whose quote has no dollar
+/// price yields no last trade at all, which reads as a quiet pool rather than as
+/// a freshly traded one, and is the honest end of "we cannot say".
 ///
 /// Ties on block go to whichever swap `decodePage` listed later, which is log
 /// order within the block, which is execution order. Two trades in one block are
 /// the same second either way, so this only decides which timestamp is quoted.
 export function newestTrades(
-  decoded: Map<string, {block: number; tsSec: number | null; usdc6: bigint}[]>
+  decoded: Map<string, {block: number; tsSec: number | null; usdc6: bigint}[]>,
+  quoteOf: QuoteOf
 ): Map<string, LastTrade> {
   const out = new Map<string, LastTrade>();
   for (const [pool, swaps] of decoded) {
+    const quote = quoteOf(pool);
+    if (!quote) continue;
     for (const s of swaps) {
-      if (!countsAsLastTrade(s.usdc6)) continue;
+      if (!countsAsLastTrade(tradeUsdc6(s.usdc6, quote))) continue;
       const held = out.get(pool);
       if (!held || s.block >= held.block) out.set(pool, {block: s.block, tsSec: s.tsSec});
     }
@@ -364,12 +477,18 @@ export function venueKey(e: {pool: string; poolId: string | null}): string {
 /// words itself, and it is told the venue. 🔴 v4 SIGNS FROM THE SWAPPER'S SIDE,
 /// not the pool's, which is the opposite of v3 and the opposite of what this
 /// comment claimed until it was measured over 48 consecutive Arc swap pairs.
-/// See lib/v4.ts, which pins a real pair. A quote leg under
+/// See lib/v4.ts, which pins a real pair. A swap worth under
 /// `LAST_TRADE_MIN_USDC6` is skipped, matching the v3 rule; `quoteAmount` is
 /// already a magnitude, so no direction is read to judge it.
+///
+/// 🔴 `quoteOf` FOR THE SAME REASON `newestTrades` TAKES ONE, and this is the
+/// side it actually mattered on: every alt-quoted launch on the pad is a v4
+/// launch, so before this the four-dollar floor was inert on exactly the five
+/// rows quoted in an 18dp asset.
 export function newestV4Trades(
   logs: RawLog[],
-  tokenIsToken0: (poolId: string) => boolean | undefined
+  tokenIsToken0: (poolId: string) => boolean | undefined,
+  quoteOf: QuoteOf
 ): Map<string, LastTrade> {
   const out = new Map<string, LastTrade>();
   for (const lg of logs) {
@@ -382,7 +501,8 @@ export function newestV4Trades(
     // the answer, exactly as decodePage does for the v3 side.
     const side = tokenIsToken0(key);
     if (side === undefined) continue;
-    if (!countsAsLastTrade(readSwapLegs(d.amount0, d.amount1, side, "v4").quoteAmount)) continue;
+    const legs = readSwapLegs(d.amount0, d.amount1, side, "v4");
+    if (!countsAsLastTrade(tradeUsdc6(legs.quoteAmount, quoteOf(key)))) continue;
     const block = Number(BigInt(lg.blockNumber));
     const held = out.get(key);
     if (!held || block >= held.block) {
@@ -401,20 +521,23 @@ export function newestV4Trades(
 /// line and the other way on the hooked one. Getting the two legs out of a log
 /// is genuinely different work per venue; deciding what a row MEANS is not, and
 /// this is the whole of that decision.
+/// 🔴 `quoteSigned` IS THE QUOTE LEG, NOT DOLLARS, and the sign is the only
+/// thing read off it. Composing here would be wrong twice: the result is cached
+/// per page, and the direction has to be readable without a price at all.
 function tapeRow(
   venue: string,
   seq: number,
   block: number,
   tsSec: number | null,
-  usdc6Signed: bigint,
+  quoteSigned: bigint,
   token18: bigint
 ): TapeTrade {
   return {
     venue,
-    // Dollars into the pool is somebody buying. Free from the sign that is
+    // Quote into the pool is somebody buying. Free from the sign that is
     // already on the log; nothing is fetched to establish it.
-    side: usdc6Signed > 0n ? "buy" : "sell",
-    usdc6: usdc6Signed < 0n ? -usdc6Signed : usdc6Signed,
+    side: quoteSigned > 0n ? "buy" : "sell",
+    quoteRaw: quoteSigned < 0n ? -quoteSigned : quoteSigned,
     token18,
     block,
     tsSec,
@@ -496,16 +619,20 @@ export function v4TapeTrades(
   return out;
 }
 
-/// The smallest dollar leg the TAPE will print, in USDC's own base units.
+/// The smallest dollar figure the TAPE will print, in USDC's own base units.
 ///
-/// 🔴 SIX DECIMALS, NOT EIGHTEEN. USDC on Arc is a 6dp token and every dollar
-/// leg in this file is that 6dp view - `decodePage` hands one back and
-/// `readSwapLegs` hands one back - so a dollar is 1_000_000 here and never 1e18.
+/// 🔴 SIX DECIMALS, NOT EIGHTEEN. A dollar is 1_000_000 here and never 1e18.
 /// Retyping it as 1e18 does not error and does not empty the tape in any way a
 /// reader could see: it raises the floor to a trillion dollars and the strip
 /// simply goes quiet, which looks exactly like a pad nobody is trading. That
 /// slip has shipped in this repo before, which is why the number is a named
 /// constant with this paragraph attached rather than a literal at a call site.
+///
+/// 🔴 THE OTHER HALF OF THAT RULE IS THAT THE THING IT IS COMPARED AGAINST MUST
+/// ALSO BE 6dp DOLLARS. It used to meet a raw quote leg, which IS 6dp on a USDC
+/// pool and is 18dp on an ARGUS one, so the floor silently moved by 1e12 per
+/// row rather than per constant. {aboveTapeDust} now takes a composed figure
+/// and the type says so.
 ///
 /// ONE DOLLAR, BECAUSE THAT IS EXACTLY THE BAND THAT RENDERED AS "<$1".
 /// `formatCompactUsd` in lib/arc.ts prints the literal string "<$1" for
@@ -533,7 +660,7 @@ export const TAPE_MIN_USDC6 = 1_000_000n;
 ///     in the reducers beside them, the tape's at the return of `readLastTrades`.
 ///
 ///   `orderTape`  Pure sort plus the completeness floor, and both are exercised
-///     by tests that build rows with a nominal `usdc6`. The rule sits at its one
+///     by tests that build rows with a nominal amount. The rule sits at its one
 ///     call site instead, which is the same step of the same pipeline.
 ///
 /// A ROW THIS DROPS STILL COSTS ITS SLOT IN THE PER-PAGE CACHE, and that is the
@@ -546,7 +673,11 @@ export const TAPE_MIN_USDC6 = 1_000_000n;
 /// the board's floor is above this one, a swap under a dollar is on neither, so
 /// that reason is gone. It was left alone in the $4 change only because that
 /// change was about the board.
-export function aboveTapeDust(t: {usdc6: bigint}): boolean {
+///
+/// 🔴 IT TAKES A {PricedTrade}, WHICH IS THE WHOLE POINT OF THAT TYPE. The
+/// argument used to be `{usdc6: bigint}` and a `TapeTrade` satisfied it, so the
+/// raw quote leg met a dollar floor with nothing to say it should not.
+export function aboveTapeDust(t: Pick<PricedTrade, "usdc6">): boolean {
   return t.usdc6 >= TAPE_MIN_USDC6;
 }
 
@@ -574,7 +705,16 @@ export function aboveTapeDust(t: {usdc6: bigint}): boolean {
 /// with that. `aboveTapeDust` is the size rule and it is applied at this
 /// function's one call site, one step above; keeping the two apart is what lets
 /// each say what it is for.
-export function orderTape(trades: TapeTrade[], fromBlock: number, limit: number): TapeTrade[] {
+///
+/// GENERIC OVER THE ROW, because ordering reads `block` and `seq` and nothing
+/// else. Its caller hands it {PricedTrade}s and gets {PricedTrade}s back, so
+/// the dollar figure survives the sort without this function knowing there is
+/// one.
+export function orderTape<T extends {block: number; seq: number}>(
+  trades: T[],
+  fromBlock: number,
+  limit: number
+): T[] {
   return trades
     .filter((t) => t.block >= fromBlock)
     .sort((a, b) => b.block - a.block || b.seq - a.seq)
@@ -699,7 +839,12 @@ export type LastTrades = {
   /// two are different questions about one fetch - "when did each token last
   /// move" and "what just happened on the pad" - and neither costs the other
   /// anything.
-  recent: TapeTrade[];
+  ///
+  /// 🔴 {PricedTrade}, SO EVERY ROW CARRIES DOLLARS RATHER THAN A QUOTE LEG.
+  /// The composition happens at the end of the walk, against the quote prices
+  /// this render read, and a row whose quote had no dollar price never gets
+  /// here. See {pricedRows}.
+  recent: PricedTrade[];
   /// 🔴 THE SPAN `recent` COVERS, WHICH IS NOT `lookbackLabel` AND IS USUALLY
   /// MUCH SHORTER. Do not print the other one over this list.
   ///
@@ -730,6 +875,35 @@ export type LastTrades = {
   lookbackLabel: string;
 };
 
+/// Put a dollar figure on every cached row, or drop it.
+///
+/// 🔴 IT RUNS AT THE END OF THE WALK AND NEVER INSIDE THE PAGE CACHE, and that
+/// placement is the whole of the rule this file exists under. A sealed page is
+/// cached for the life of the process and is never read again, so a dollar
+/// figure stored in one would be the quote's price at whatever moment that page
+/// was first fetched - hours or days old, silently, on rows that render as
+/// current. Composing here means every printed figure is a SPOT conversion done
+/// in the render that prints it, which is the one conversion lib/quotePricing.ts
+/// permits. See its header: a recent trade may be converted at today's rate; a
+/// series may not.
+///
+/// PURE AND EXPORTED, because "drops the unpriceable row" is a decision worth
+/// asserting rather than a line inside a network walk.
+export function pricedRows(rows: readonly TapeTrade[], quoteOf: QuoteOf): PricedTrade[] {
+  const out: PricedTrade[] = [];
+  for (const t of rows) {
+    const usdc6 = tradeUsdc6(t.quoteRaw, quoteOf(t.venue));
+    // NO DOLLAR FIGURE, NO ROW. The alternative is printing the quote leg with
+    // a dollar sign on it, which is the defect, or printing an amount with no
+    // unit, which is worse on a strip whose every other row is money. The board
+    // makes this unreachable - it drops an unpriceable launch before the walk
+    // is ever called - so this is the backstop and not the ordinary path.
+    if (usdc6 === null) continue;
+    out.push({...t, usdc6});
+  }
+  return out;
+}
+
 /// Walk backwards from head until every pool has a last trade - a swap that
 /// passes `countsAsLastTrade` - or the lookback runs out.
 ///
@@ -744,7 +918,15 @@ export type LastTrades = {
 /// is only fetched for what page one missed and is usually not fetched at all.
 /// Running them in parallel would fetch every page every time and lose exactly
 /// the saving this shape exists for.
-export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades | null> {
+export async function readLastTrades(
+  entries: BoardEntry[],
+  /// WHAT EACH QUOTE ASSET IS WORTH, keyed by LOWERCASED quote address. This is
+  /// `Board.quotes` verbatim, and it is REQUIRED rather than optional on
+  /// purpose: a default of "assume dollars" is exactly the assumption that put
+  /// "over $1,000T" on the live board, and an optional parameter is a default
+  /// waiting to be taken.
+  quotes: ReadonlyMap<string, QuoteUsd | null>
+): Promise<LastTrades | null> {
   /// Orientation from the Portal's own launch record, matching lib/padStats.ts
   /// line for line. `tokenIsToken0` false means USDC is token0. Inferring it by
   /// sorting the two addresses agrees today and stops agreeing the day the quote
@@ -762,9 +944,25 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
   const address = new Map<string, Address>();
   /// v4 only: the pool id that identifies the row inside the PoolManager's logs.
   const poolIds = new Map<string, `0x${string}`>();
+  /// 🔴 THE VENUE'S QUOTE PRICE, JOINED ONCE, HERE. Both size floors and every
+  /// printed figure below read it, and joining it at each of those call sites
+  /// instead is how two of them would end up disagreeing about what a row is
+  /// worth. The join is the row's own `quoteAsset` against the board's map,
+  /// lowercased on both sides.
+  const quoteByVenue = new Map<string, QuoteUsd>();
 
   for (const e of entries) {
     const key = venueKey(e);
+    const quote = quotes.get(e.quoteAsset.toLowerCase()) ?? null;
+    // A VENUE WITH NO PRICEABLE QUOTE IS NEVER ASKED ABOUT. Not asked, rather
+    // than asked and then filtered: there is nothing honest this walk could do
+    // with the answer. Both of its outputs are dollars - a four-dollar floor
+    // and a printed figure - and neither exists without a quote price. The
+    // board already drops such a launch into `Board.unpriced` before building a
+    // row, so an entry reaching here without one is a caller that passed a
+    // different map than the one the board priced with.
+    if (!quote) continue;
+    quoteByVenue.set(key, quote);
     if (e.poolId) {
       // HOOKED. There is no pool contract to address logs to - `e.pool` is the
       // zero address by construction - so this row is reached by topic on the
@@ -785,6 +983,11 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
     usdcIsToken0.set(key, !e.tokenIsToken0);
     address.set(key, e.pool);
   }
+
+  /// The join above, as the one function every size rule and every figure below
+  /// reads. `quoteByVenue` is complete over the venues that are asked about, so
+  /// a miss here is a pool nobody asked for and reads as unpriceable.
+  const quoteOf: QuoteOf = (venue) => quoteByVenue.get(venue) ?? null;
 
   let head: {block: bigint; tsSec: number};
   try {
@@ -874,7 +1077,7 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
           // the tape; both read the same `decodePage` output, so the two can
           // never be built from pages that disagree.
           const decoded = decodePage(logs, (pool) => usdcIsToken0.get(pool));
-          for (const [k, v] of newestTrades(decoded)) found.set(k, v);
+          for (const [k, v] of newestTrades(decoded, quoteOf)) found.set(k, v);
           for (const [k, v] of tapeTradesFrom(decoded)) rows.set(k, v);
         }
         if (missingV4.length > 0) {
@@ -892,7 +1095,7 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
               hi
             ),
           ]);
-          for (const [k, v] of newestV4Trades(logs, (id) => tokenIsToken0.get(id))) {
+          for (const [k, v] of newestV4Trades(logs, (id) => tokenIsToken0.get(id), quoteOf)) {
             found.set(k, v);
           }
           for (const [k, v] of v4TapeTrades(logs, (id) => tokenIsToken0.get(id))) {
@@ -951,7 +1154,13 @@ export async function readLastTrades(entries: BoardEntry[]): Promise<LastTrades 
     // has its own, higher floor, applied in the reducers: `LAST_TRADE_MIN_USDC6`.
     // See `aboveTapeDust` for the three neighbouring places that must not take
     // this one.
-    recent: orderTape(seen.filter(aboveTapeDust), recentFromBlock, RECENT_MAX),
+    //
+    // 🔴 PRICED FIRST, THEN FILTERED, AND THE ORDER IS THE FIX. `seen` holds
+    // raw quote legs out of the page cache; the dust floor is a dollar and so
+    // is what the strip prints, so the conversion has to happen before either.
+    // Run the other way round the floor was comparing 18dp ARGUS against a 6dp
+    // dollar and passed everything, and the strip printed the leg itself.
+    recent: orderTape(pricedRows(seen, quoteOf).filter(aboveTapeDust), recentFromBlock, RECENT_MAX),
     // The floor's distance from head at Arc's measured cadence. An estimate, and
     // floored by `formatSpan` so it under-claims rather than over-claims.
     //

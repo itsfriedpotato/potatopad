@@ -362,7 +362,19 @@ describe("readBoardWith", () => {
     // out for want of a price; and nothing went missing to a cap or a failed
     // read. An empty pad is the one board on which every one of these agrees,
     // which is what makes it the right place to pin the whole shape.
-    assert.deepEqual(board, {entries: [], unreadable: [], reported: 0, unpriced: [], omitted: 0});
+    //
+    // `quotes` is empty here for the same reason the rows are: there was no
+    // launch to have a quote asset. It is the map the board priced its rows
+    // with, carried out so the trade tape can turn a raw quote leg into
+    // dollars without reading it a second time - see {Board.quotes}.
+    assert.deepEqual(board, {
+      entries: [],
+      unreadable: [],
+      reported: 0,
+      unpriced: [],
+      omitted: 0,
+      quotes: new Map(),
+    });
   });
 
   it("asks every Portal's tokenCount in ONE multicall, so Portals cost no extra reads", async () => {

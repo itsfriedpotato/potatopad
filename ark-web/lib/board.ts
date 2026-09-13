@@ -368,6 +368,36 @@ export type Board = {
   /// visible from the caller's own `maxRows` - an uncapped read can only ever
   /// have failed - so splitting them would add a field nothing branches on.
   omitted: number;
+  /// WHAT EACH QUOTE ASSET ON THIS BOARD IS WORTH, keyed by LOWERCASED quote
+  /// address. Exactly what {readQuoteUsd} returned, carried out instead of
+  /// being consumed and dropped.
+  ///
+  /// 🔴 IT IS HERE BECAUSE A RAW QUOTE LEG IS NOT DOLLARS, AND SOMETHING OTHER
+  /// THAN THIS FUNCTION HAS TO CONVERT ONE. `marketCapUsdc6` and
+  /// `priceUsdc6X18` on every row are already composed, so a caller that only
+  /// formats those needs nothing here. A caller that reads a SWAP - the live
+  /// trade tape does, through lib/lastTrade.ts - holds an amount in the quote's
+  /// own base units at the quote's own decimals, and the only honest way to put
+  /// a dollar sign on it is `composeUsdc6X18(raw, quotes.get(quoteAsset))`.
+  /// Printing the raw leg instead is a 1e12 overstatement on an 18dp quote, and
+  /// it shipped: a $1,000 ARGUS-quoted trade rendered on the board as "over
+  /// $1,000T".
+  ///
+  /// 🔴 IT COSTS NOTHING AND MUST NOT BECOME A SECOND READ. The map is already
+  /// built above to price the rows, so carrying it is a field rather than a
+  /// round trip. A caller that called `readQuoteUsd` again would pay two
+  /// multicalls per distinct alt quote to re-learn an answer this object is
+  /// holding, and the two copies could disagree inside one render - which is
+  /// the whole reason there is one price path in lib/quotePricing.ts.
+  ///
+  /// 🔴 SPOT, AND ONLY SPOT. Every value in here was read during THIS render,
+  /// so it may price something that happened moments ago and may never be
+  /// applied to a series. See the header of lib/quotePricing.ts.
+  ///
+  /// A null value is a quote whose own dollar price could not be read. Those
+  /// launches are in `unpriced` and never became rows, so a consumer walking
+  /// `entries` will not meet one.
+  quotes: ReadonlyMap<string, QuoteUsd | null>;
 };
 
 /// The slice of a viem public client the board needs. Narrow on purpose: it is
@@ -1019,6 +1049,9 @@ async function readBoardWith(
     reported: wanted.length,
     unpriced,
     omitted: wanted.length - unpriced.length - built.length,
+    // Carried, not re-read. See the field on {Board} for why the trade tape
+    // cannot be honest without it.
+    quotes: quoteUsd,
   };
 }
 

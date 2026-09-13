@@ -1069,7 +1069,20 @@ export default async function BoardPage() {
   // for why that ceiling is where it is. Null means the walk failed, which is a
   // different fact from "nothing has been bought" and is carried as such all the
   // way to the control that would otherwise silently reorder.
-  const buys = entries.length > 0 ? await readLastTrades(entries) : null;
+  //
+  // 🔴 IT IS HANDED THE BOARD'S OWN QUOTE PRICES, AND IT CANNOT WORK WITHOUT
+  // THEM. A Swap log's quote leg is denominated in whatever the launch trades
+  // against - 6dp USDC on all but five of the pad's launches, 18dp ARGUS on
+  // those - so both the tape's dollar figures and the four-dollar floor that
+  // decides "last traded" are compositions rather than reads. `board.quotes` is
+  // the map `readBoard` already built to price the rows; passing it costs
+  // nothing and is what keeps one price path. An empty map is the honest
+  // consequence of a board that could not be read at all: nothing is priced, so
+  // the walk asks about nothing.
+  const buys =
+    entries.length > 0
+      ? await readLastTrades(entries, board?.quotes ?? new Map())
+      : null;
   // `bare` for the table, where a `<th>` already says "Last trade" over every
   // row. The card keeps the full sentence: it has no header to lean on.
   const tradeText = (t: BoardEntry, bare = false): string | null =>
