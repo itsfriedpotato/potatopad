@@ -158,3 +158,20 @@ button {
   color: var(--alert);
   font-size: 12.5px;
 }
+
+.fee-dashboard h2 { margin-top: 28px; }
+.fee-dashboard label { display:block; margin:12px 0 4px; }
+.fee-dashboard input { min-width: 0; width:100%; padding:9px; }
+.fee-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:12px 0; }
+.fee-actions input { flex:1 1 280px; }
+.fee-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:12px; }
+.fee-metrics section { background:var(--panel); padding:16px; border:1px solid var(--line); }
+.fee-metrics strong { display:block; font-size:24px; }
+.fee-metrics span { color:var(--muted); }
+.fee-table { overflow-x:auto; }
+.fee-dashboard table { width:100%; border-collapse:collapse; }
+.fee-dashboard th,.fee-dashboard td { text-align:left; padding:10px; vertical-align:top; border-bottom:1px solid var(--line); }
+.fee-dashboard code { overflow-wrap:anywhere; }
+.fee-dashboard details { margin:10px 0; }
+.fee-dashboard summary { cursor:pointer; overflow-wrap:anywhere; }
+.fee-dashboard pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:400px; overflow:auto; }

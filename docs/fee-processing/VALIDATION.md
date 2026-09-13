@@ -30,3 +30,11 @@ Release B has a concrete swap-path/accounting/authorization design in RELEASE_B_
 ## Internal audit follow-up
 
 See AUDIT.md for the reproduced authorization failure and corrective regressions. Current service suite is30 passed; web1626 passed/22 skipped; admin50 passed; keeper127 passed. Both production builds pass again. This supersedes the earlier counts, not the remaining release gates above. Processing requests now wake idle planning and pre-send revalidation records block-specific evidence. All changes remain local pending the user's push instruction.
+
+## Remaining A implementation pass — superseding local counts
+
+The dashboard/history/integration/retention/canary work listed as unbuilt above is now implemented. See RELEASE_A_HANDOFF.md for exact test coverage and what remains unverified. Current results: service41 passed; keeper127 passed; Solidity non-fork877 passed; selected lifecycle forks50 passed; economics forks10 passed; web1628 passed/22 skipped; admin52 passed. Both production builds and the local Docker build pass.
+
+Local browser checks covered admin login/search/pause/resume/reevaluation and the real INDEX10 Fees panel. No wallet-connected browser transaction or production sender was used. Native withdrawal precision and strict reorg/unavailable history have regressions. The 500-launch database test is synthetic, not proof of the unknown production peak or chain latency.
+
+Historical replay is explicitly incomplete: the16:02 checkpoint plans and rehearses successfully, while16:25 fails and pre-transaction is not reached. Source hash, dirty-tree marker, inherited settings and failure stage are recorded; do not describe this as the original production run. The full compatibility matrix, inventory-based load test, deployed networking/backup/notification verification and24h canary remain release gates.

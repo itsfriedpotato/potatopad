@@ -437,7 +437,7 @@ function PaidHistory({
           value={lifetime.paid}
           note={paidLifetimeNote(payout)}
         />
-        <Tile label="Still to be claimed" value={lifetime.parked} note={paidNote(payout)} />
+        <Tile label="Available to claim" value={lifetime.parked} note={paidNote(payout)} />
       </div>
 
       {/* The other legs, under both tiles rather than inside either, because
@@ -512,6 +512,9 @@ export function FeeClaimCard({
   /// and the block simply does not render. Never zero. A partial sum is a
   /// smaller, plausible, wrong number and this card must not print one.
   creatorPaid = null,
+  creatorClaimed = null,
+  creatorProcessorClaimed = null,
+  claimsObservedAt,
   /// The launch's creator share of the tax, in basis points, from the same
   /// allocation the Taxes card draws its donut from. Null on the v3 line and
   /// wherever it was not read.
@@ -525,6 +528,9 @@ export function FeeClaimCard({
   token: Address;
   symbol: string;
   creatorPaid?: CreatorPaidRead | null;
+  creatorClaimed?: CreatorPaidRead | null;
+  creatorProcessorClaimed?: CreatorPaidRead | null;
+  claimsObservedAt?: string;
   creatorTaxBps?: number | null;
 }) {
   /// Read from the shared context in lib/wallet.tsx, not held here. This card
@@ -535,6 +541,7 @@ export function FeeClaimCard({
   const {chosen, account, connect: connectWallet} = useWallet();
 
   const [status, setStatus] = useState<Status | null>(null);
+  const [feesObservedAt,setFeesObservedAt]=useState<string|null>(null);
   /// The connected wallet's OWN parked balance. Read separately from the view
   /// because it changes with the account, not with the token. Native 18dp.
   const [yoursNative18, setYoursNative18] = useState<bigint | null>(null);
@@ -944,6 +951,7 @@ export function FeeClaimCard({
         }
       }
 
+      setFeesObservedAt(new Date().toISOString());
       setStatus({
         kind: "ready",
         view: {
@@ -1496,6 +1504,17 @@ export function FeeClaimCard({
           dollars of their own money went unmentioned. That is the confusion this
           section exists to end. */}
       <FeeProcessingStatus token={token} />
+      {feesObservedAt && <p className="mt-2 text-xs text-muted">Fee balances and any price estimates observed {new Date(feesObservedAt).toLocaleString()}.</p>}
+      <p className="mt-2 text-xs text-muted">For existing contracts, external processing calls remain possible. This Claim action only withdraws credited funds.</p>
+      <div className="mt-5 border-b border-line pb-5">
+        <Eyebrow>Previously claimed</Eyebrow>
+        {creatorClaimed ? <p className="mt-2 text-sm">{formatUnits(BigInt(creatorClaimed.usdc6)*1000000000000n+BigInt(creatorClaimed.nativeUsdc18??"0"),18)} USDC
+          {BigInt(creatorClaimed.quoteRaw)>0n && creatorClaimed.quote && <> · {formatUnits(BigInt(creatorClaimed.quoteRaw),creatorClaimed.quote.decimals)} {creatorClaimed.quote.symbol}</>}
+          {BigInt(creatorClaimed.token18)>0n && <> · {formatUnits(BigInt(creatorClaimed.token18),18)} {symbol}</>}
+        </p>:<p className="mt-2 text-xs text-muted">Withdrawal history unavailable or still indexing.</p>}
+        {!v.splitter && <p className="mt-2 text-xs">Separate tax processor: {creatorProcessorClaimed?`${formatUnits(BigInt(creatorProcessorClaimed.nativeUsdc18??"0"),18)} USDC withdrawn`:'withdrawal history unavailable or still indexing'}.</p>}
+        <p className="mt-2 text-xs text-muted">Confirmed withdrawals from this fee vault only. Automatic payouts and separate tax-processor payments are not counted as withdrawals here. {claimsObservedAt && <>History checked {new Date(claimsObservedAt).toLocaleString()}; refresh after a new claim.</>}</p>
+      </div>
       <TaxClaim view={v} account={account} busy={busy} onClaim={claimTax} />
 
       {/* WHAT HAS ACTUALLY BEEN PAID, above the pool figure, because it is the
@@ -1519,7 +1538,7 @@ export function FeeClaimCard({
             claim vocabulary above would make the label state something false
             about where the money is and who can move it. The claim question is
             answered by the block above instead, which is a different pot. */}
-        <Eyebrow>Earned, not yet paid out</Eyebrow>
+        <Eyebrow>Awaiting processing — still in the pool</Eyebrow>
         {v.pendingKnown && (
           // ONE figure, deliberately larger than every other number on the card.
           // Two matched figures read as a pair to be reconciled, and these two
@@ -1792,8 +1811,7 @@ export function FeeClaimCard({
         // are doing. Nothing here pays them; they are pushing somebody else's
         // fees out of the pool and paying the gas to do it.
         <p className="mt-3 text-[10px] leading-relaxed text-muted">
-          Anyone can run this. It moves the creator&apos;s and the treasury&apos;s fees along, not
-          yours, and you cover the gas.
+          Processing is separate from claiming. Use Request processing to ask the keeper to evaluate these fees.
         </p>
       )}
     </Shell>

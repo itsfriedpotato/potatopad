@@ -738,6 +738,7 @@ export type QuoteUnit = {symbol: string; decimals: number};
 /// with its amount. `usdc6` is USDC; `quoteRaw` is the launch's quote when that
 /// is not USDC (ARGUS on Portal #6, 18dp); `token18` is the launched token.
 export type CreatorPaidRead = {
+  nativeUsdc18?: string;
   usdc6: string;
   quoteRaw: string;
   token18: string;
@@ -753,12 +754,13 @@ export type CreatorPaidRead = {
 /// a formatter. A USDC launch always names its unit, so this only withholds on
 /// a quote the site does not know.
 export function creatorPaidRead(
-  sums: Pick<PayoutSums, "usdc6" | "quoteRaw" | "token18" | "payments"> | null,
+  sums: Pick<PayoutSums, "usdc6" | "quoteRaw" | "token18" | "payments" | "nativeUsdc18"> | null,
   quote: QuoteUnit | null
 ): CreatorPaidRead | null {
   if (!sums) return null;
   if (sums.quoteRaw > 0n && quote === null) return null;
   return {
+    ...(sums.nativeUsdc18!==undefined?{nativeUsdc18:sums.nativeUsdc18.toString()}:{}),
     usdc6: sums.usdc6.toString(),
     quoteRaw: sums.quoteRaw.toString(),
     token18: sums.token18.toString(),

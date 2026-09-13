@@ -30,3 +30,7 @@ Repository evidence: existing keeper uses a synchronous `cast send` receipt-retu
 ## First package delivered locally
 
 Release A service core and claim-only integration are implemented on `codex/fee-processing-reliability`; validation and explicit remaining work are in VALIDATION.md. Release B design is in RELEASE_B_DESIGN.md, ready for the PRD Package4 review. M confirmed that production inventory/infrastructure details should be supplied by Potato at handoff rather than block local development. This does not turn production settings, capacity or contract design choices into verified facts.
+
+## A completion pass — 2026-09-13
+
+The remaining local A implementation now includes operational dashboard/search/export, worker/RPC/funding status, effective policy provenance, per-asset carry trends, retention tooling, canary restrictions, confirmed claim history and local recovery/load/actual-splitter integration tests. See RELEASE_A_HANDOFF.md for acceptance evidence and the exact remaining gates. Keep the branch local for the full A audit. Release B remains a proposed design; do not begin B implementation or present A as changing immutable permissions.

@@ -61,3 +61,13 @@ CREATE TABLE IF NOT EXISTS fee_audit (
 ALTER TABLE fee_runs ADD COLUMN IF NOT EXISTS report jsonb;
 
 ALTER TABLE fee_alerts ADD COLUMN IF NOT EXISTS revision bigint NOT NULL DEFAULT 1;
+
+CREATE TABLE IF NOT EXISTS fee_workers (
+ id uuid PRIMARY KEY,chain_id bigint NOT NULL,role text NOT NULL,build_id text NOT NULL,
+ state text NOT NULL,heartbeat_at timestamptz NOT NULL DEFAULT now(),
+ last_success_at timestamptz,detail jsonb NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS fee_evaluation_latest ON fee_evaluations(launch_id,id DESC);
+CREATE INDEX IF NOT EXISTS fee_attempt_job ON fee_attempts(job_id,prepared_at DESC);
+
+ALTER TABLE fee_launches ADD COLUMN IF NOT EXISTS requested_at timestamptz;

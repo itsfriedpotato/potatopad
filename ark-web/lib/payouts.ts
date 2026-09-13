@@ -1,3 +1,4 @@
+import {toEventSelector} from "viem";
 import {ARC, PORTAL_DEPLOY_BLOCKS} from "@/lib/arc";
 import {rpcUrl} from "@/lib/rpc";
 
@@ -105,6 +106,7 @@ export type PayoutCurrencies = {quote: string; token: string};
 /// else. Adding any two of these, or handing a 6dp figure to a native-18
 /// formatter, is the 1e12 error this codebase names in four other files.
 export type PayoutSums = {
+  nativeUsdc18?: bigint;
   /// USDC, 6dp. The whole quote leg on a USDC launch.
   usdc6: bigint;
   /// The launch's quote when that quote is NOT USDC, in RAW units of the
@@ -322,12 +324,14 @@ type Scan = {
   /// this is true the sums are a floor on the truth, not the truth, and callers
   /// are given null.
   complete: boolean;
+  blockHash?: string;
 };
 
 const NO_SUMS: PayoutSums = {usdc6: 0n, quoteRaw: 0n, token18: 0n, unrecognized: 0, payments: 0};
 
 function addSums(a: PayoutSums, b: PayoutSums): PayoutSums {
   return {
+    ...(a.nativeUsdc18!==undefined||b.nativeUsdc18!==undefined?{nativeUsdc18:(a.nativeUsdc18??0n)+(b.nativeUsdc18??0n)}:{}),
     usdc6: a.usdc6 + b.usdc6,
     quoteRaw: a.quoteRaw + b.quoteRaw,
     token18: a.token18 + b.token18,
@@ -344,6 +348,8 @@ type Walk = {
   /// fold sorts rows by included: a scan cached under one launch's quote and
   /// reused under another's would put the same rows in different buckets.
   key: string;
+  confirmations?: number;
+  strict?: boolean;
   address: string;
   floor: bigint;
   topics: (string | string[] | null)[];
@@ -362,15 +368,25 @@ async function walk(w: Walk): Promise<PayoutSums | null> {
 
     let head: bigint;
     try {
-      head = BigInt(await rpc<string>("eth_blockNumber", []));
+      head = BigInt(await rpc<string>("eth_blockNumber", [])) - BigInt((w.confirmations??1)-1);
+      if(head<0n)return null;
     } catch {
-      return scans.get(w.key) ?? null;
+      return w.strict ? null : scans.get(w.key) ?? null;
     }
 
+    const anchor=w.strict?await rpc<{hash:string}|null>('eth_getBlockByNumber',[hex(head),false]):null;
+    if(w.strict&&!anchor?.hash)return null;
+    let scan = scans.get(w.key);
+    if(w.strict && scan && scan.coveredTo>=scan.from) {
+      const b=await rpc<{hash:string}|null>('eth_getBlockByNumber',[hex(scan.coveredTo),false]);
+      if(!b?.hash)return null;
+      if(head<scan.coveredTo || b.hash!==scan.blockHash){
+        scan=undefined;
+        deployBlocks.delete(w.address.toLowerCase());
+      }
+    }
     const start = await deployBlockOf(w.address, w.floor, head, deadline);
     if (start === null) return null;
-
-    let scan = scans.get(w.key);
     // A different floor is a different sum. Never extend one walk with another's
     // watermark: the result would be a total over a span nobody chose.
     if (!scan || scan.from !== start) {
@@ -384,7 +400,7 @@ async function walk(w: Walk): Promise<PayoutSums | null> {
     }
 
     const pages = planPages(scan.coveredTo + 1n, head);
-    if (pages.length > MAX_PAGES) return scan.complete ? scan : null;
+    if (pages.length > MAX_PAGES) return !w.strict && scan.complete ? scan : null;
 
     for (let i = 0; i < pages.length; i += BATCH) {
       if (Date.now() > deadline) break;
@@ -404,7 +420,14 @@ async function walk(w: Walk): Promise<PayoutSums | null> {
         // move past the gap, and the next call resumes at the same block.
         break;
       }
+      const through=batch[batch.length-1][1];
+      const b=w.strict?await rpc<{hash:string}|null>('eth_getBlockByNumber',[hex(through),false]):null;
+      if(w.strict) {
+        const still=await rpc<{hash:string}|null>('eth_getBlockByNumber',[hex(head),false]);
+        if(!b?.hash||still?.hash!==anchor?.hash){scans.delete(w.key);return null;}
+      }
       for (const s of sums) scan.sums = addSums(scan.sums, s);
+      if(b)scan.blockHash=b.hash;
       scan.coveredTo = batch[batch.length - 1][1];
     }
 
@@ -413,6 +436,7 @@ async function walk(w: Walk): Promise<PayoutSums | null> {
     // blocks stale, which is what every other number on this page already is,
     // rather than making a lifetime total that was true stop being reportable.
     if (scan.coveredTo >= head) scan.complete = true;
+    if(w.strict && scan.coveredTo<head)return null;
     return scan;
   })();
 
@@ -500,4 +524,27 @@ export async function readPrincipalAdded(input: {
     topics: [PRINCIPAL_ADDED_TOPIC],
     fold: (logs) => sumPrincipal(logs, quote),
   });
+}
+
+/** Withdrawals only. Never mix automatic Paid events into Previously claimed.
+ * A reviewed confirmation depth is required; absent configuration is unavailable.
+ */
+export async function readClaimedTo(input:{vault:string;who:string;portal:string;quote:string;token:string;splitter:boolean;processor?:boolean}):Promise<PayoutSums|null> {
+ const confirmations=Number(process.env.FEE_HISTORY_CONFIRMATIONS);
+ if(!Number.isInteger(confirmations)||confirmations<1||confirmations>10000)return null;
+ const floor=portalFloor(input.portal);if(floor===null)return null;
+ const sums=await walk({key:`claims:${input.vault.toLowerCase()}:${input.who.toLowerCase()}:${input.quote.toLowerCase()}:${input.token.toLowerCase()}:${input.splitter}:${input.processor??false}:${confirmations}`,
+ address:input.vault.toLowerCase(),floor,strict:true,confirmations,
+ topics:[input.splitter?CLAIMED_TOPIC:input.processor?[toEventSelector('ParkedClaimed(address,uint256)'),toEventSelector('ParkedClaimedTo(address,address,uint256)')]:toEventSelector('QuoteClaimed(address,uint256)'),topicFor(input.who)],
+ fold:logs=>sumClaimWithdrawals(logs,input)});
+ return sums && sums.unrecognized===0?sums:null;
+}
+export function sumClaimWithdrawals(logs:readonly LogRow[], input:{quote:string;token:string;splitter:boolean;processor?:boolean}):PayoutSums {
+ const topic=input.splitter?CLAIMED_TOPIC:toEventSelector('QuoteClaimed(address,uint256)');
+ const topics: string[]=input.processor?[toEventSelector('ParkedClaimed(address,uint256)'),toEventSelector('ParkedClaimedTo(address,address,uint256)')]:[topic];
+ const matching=logs.filter(l=>topics.includes(l.topics?.[0]?.toLowerCase()??''));
+ if(matching.some(l=>!l.data||!/^0x[0-9a-fA-F]{64}$/.test(l.data)||(input.splitter&&!/^0x[0-9a-fA-F]{64}$/.test(l.topics?.[2]??''))))return {...NO_SUMS,unrecognized:1};
+ if(input.splitter)return sumByCurrency(matching,input);
+ const native=matching.reduce((n,l)=>n+BigInt(l.data!),0n);
+ return {...NO_SUMS,nativeUsdc18:native,payments:new Set(matching.map((l,i)=>l.transactionHash??String(i))).size};
 }

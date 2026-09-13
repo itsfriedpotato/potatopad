@@ -47,3 +47,7 @@ The reproduced authorization defect and the listed service defects are corrected
 6. Release B remains a proposed design. The new family, independent price guard, accounting/authorization invariants and factory registration are not built. The PRD's economics/availability review still applies; no payout-policy choice or oracle parameter has been silently approved.
 
 No remaining item above is represented as a passing test or a completed deployment check. No existing launch permissions changed.
+
+## A completion pass
+
+Additional fixes and final local evidence are recorded in RELEASE_A_HANDOFF.md. This includes a browser-discovered public/internal origin mismatch, lost reevaluation hints during older passes, worker build/heartbeat accuracy, precise confirmed withdrawal history and capacity truncation visibility. The broad contract pins failed under symlink-derived absolute remappings and passed unchanged with ordinary dependencies. No old contract source or expected pin was changed. These are internal development checks; a complete Release A audit remains the next gate before publishing.

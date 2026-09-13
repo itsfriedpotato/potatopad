@@ -1,3 +1,4 @@
+import { plannerArgs } from "./config.mjs";
 import { runKeeper } from "../keeper.mjs";
 import { Rpc } from "../lib/rpc.mjs";
 import { SENDABLE } from "../lib/broadcast.mjs";
@@ -23,16 +24,7 @@ export class Planner {
     this.run = run;
   }
   args(block) {
-    const a = ["--at-block", String(block), "--holders"];
-    for (const [key, flag] of [
-      ["keeperAddress", "--keeper-address"],
-      ["maxIdleSeconds", "--max-idle"],
-      ["gasBudgetMultiple", "--gas-budget"],
-      ["minPayoutMultiple", "--min-payout-multiple"],
-    ])
-      if (this.c[key] !== undefined && this.c[key] !== null)
-        a.push(flag, String(this.c[key]));
-    return a;
+    return plannerArgs(this.c, block);
   }
   async snapshot() {
     if (Number(await this.rpc.send("eth_chainId", [])) !== this.c.chainId)

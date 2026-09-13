@@ -4,7 +4,7 @@ import {parseAbi, type Address} from "viem";
 
 import {DEAD} from "@/lib/arc";
 import {creatorPaidRead, type CreatorPaidRead} from "@/lib/fees";
-import {readPaidTo, readPrincipalAdded} from "@/lib/payouts";
+import {readPaidTo, readPrincipalAdded, readClaimedTo} from "@/lib/payouts";
 import {resolveLaunch} from "@/lib/portals";
 import {isUsdcQuote, listedOnSite} from "@/lib/quoteListing";
 import {
@@ -451,6 +451,9 @@ export type TokenRead =
       /// splitter, and null whenever the walk did not cover the whole history.
       /// Decimal strings, because this crosses into a client component.
       creatorPaid: CreatorPaidRead | null;
+      creatorClaimed: CreatorPaidRead | null;
+      creatorProcessorClaimed: CreatorPaidRead | null;
+      claimsObservedAt: string;
       /// This launch's own splitter, or null on the v3 line, which has none.
       ///
       /// 🔴 IT IS RETURNED FOR THE TRADES TABLE, AND IT IS LOAD-BEARING
@@ -689,6 +692,10 @@ export async function readTokenWith(
   // drift into disagreeing about what a token's art is.
   const logo = resolveLogo(logoR.status === "success" ? asString(logoR.result) : null);
 
+  const [vaultWithdrawals,processorWithdrawals]=await Promise.all([
+    readClaimedTo({vault:hooked?hooked.splitter:launch[8] as string,who:launch[0] as string,portal:found.portal,quote:quoteAsset,token:address,splitter:Boolean(hooked)}).catch(()=>null),
+    !hooked && launch[6]!==ZERO?readClaimedTo({vault:launch[6] as string,who:launch[0] as string,portal:found.portal,quote:quoteAsset,token:address,splitter:false,processor:true}).catch(()=>null):Promise.resolve(null)
+  ]);
   const base = {
     kind: "ok" as const,
     address,
@@ -719,6 +726,9 @@ export async function readTokenWith(
       liquidityAddedToken18: null,
     },
     creatorPaid: null,
+    creatorClaimed: creatorPaidRead(vaultWithdrawals,quote.symbol===null?null:{symbol:quote.symbol,decimals:quote.decimals}),
+    creatorProcessorClaimed: creatorPaidRead(processorWithdrawals,quote.symbol===null?null:{symbol:quote.symbol,decimals:quote.decimals}),
+    claimsObservedAt: new Date().toISOString(),
     // ON THE BASE FOR THE SAME REASON, and here the reason has teeth: the
     // hooked branch below returns `{...base}` from four places, two of them
     // bailouts that never reach the splitter reads. Setting this at the

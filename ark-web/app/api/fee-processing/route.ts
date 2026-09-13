@@ -35,7 +35,8 @@ export async function GET(req: Request) {
   return service(`/token?address=${token}`);
 }
 export async function POST(req: Request) {
-  if (req.headers.get("origin") !== new URL(req.url).origin)
+  const origin=process.env.FEE_PUBLIC_ORIGIN??new URL(req.url).origin;
+  if (req.headers.get("origin") !== origin)
     return Response.json({ error: "Origin mismatch" }, { status: 403 });
   if (Number(req.headers.get("content-length") ?? 0) > 256)
     return Response.json({ error: "Too large" }, { status: 413 });

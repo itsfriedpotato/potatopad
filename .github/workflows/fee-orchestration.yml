@@ -27,6 +27,8 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@v1
         with:
           version: v1.7.1
+      - run: make -C contracts-ark setup
+      - run: forge build --root contracts-ark
       - run: npm ci --prefix contracts-ark/tools/keeper/service --ignore-scripts
       - run: npm test --prefix contracts-ark/tools/keeper/service
         env:

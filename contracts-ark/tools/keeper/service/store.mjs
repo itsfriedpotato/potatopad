@@ -1,3 +1,4 @@
+import { effectivePolicy } from "./config.mjs";
 import pg from "pg";
 import { randomUUID, createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -17,12 +18,18 @@ export function publicSettings(c) {
     "keeperAddress",
     "maxGas",
     "maxGasPriceWei",
+    "seedHash",
+    "deploymentId",
+    "workerSlot",
+    "allowedTokens",
+    "allLaunches",
   ];
   const out = Object.fromEntries(
     keys.filter((k) => c[k] !== undefined).map((k) => [k, c[k]]),
   );
   if (!/^[a-zA-Z0-9_.-]{1,80}$/.test(out.endpointAlias ?? ""))
     throw new Error("Use a credential-free endpoint alias");
+  out.effectivePolicy = effectivePolicy(c);
   return out;
 }
 export class Store {
@@ -117,8 +124,8 @@ export class Store {
         ],
       );
       await c.query(
-        "UPDATE fee_launches SET next_evaluation_at=$2 WHERE id=$1",
-        [launch, next],
+        "UPDATE fee_launches SET next_evaluation_at=CASE WHEN requested_at>(SELECT started_at FROM fee_runs WHERE id=$3) THEN LEAST(next_evaluation_at,now()) ELSE $2 END WHERE id=$1",
+        [launch, next,run],
       );
     });
   }
@@ -168,7 +175,7 @@ export class Store {
       ).rows[0];
     });
   }
-  async lease(owner, seconds = 60) {
+  async lease(owner, seconds = 60, allowedTokens = null) {
     return this.tx(async (c) => {
       await c.query("SELECT pg_advisory_xact_lock(714062002)");
       // Prepared/broadcast work is never recycled as a fresh job on lease expiry.
@@ -179,11 +186,16 @@ export class Store {
         (
           await c.query(
             `WITH candidate AS (SELECT j.id FROM fee_jobs j WHERE state IN ('ready','deferred') AND due_at<=now()
+ AND ($3::text[] IS NULL OR j.launch_id IN (SELECT id FROM fee_launches WHERE lower(token)=ANY($3::text[])))
  AND NOT (SELECT paused FROM fee_controls WHERE singleton)
  AND NOT EXISTS(SELECT 1 FROM fee_jobs busy WHERE busy.route_key=j.route_key AND busy.state IN ('leased','prepared','broadcast'))
  ORDER BY eligible_since,created_at,id FOR UPDATE SKIP LOCKED LIMIT 1)
  UPDATE fee_jobs SET state='leased',lease_owner=$1,lease_until=now()+$2*interval '1 second',generation=generation+1,updated_at=now() WHERE id IN (SELECT id FROM candidate) RETURNING *`,
-            [owner, seconds],
+            [
+              owner,
+              seconds,
+              allowedTokens?.map((x) => x.toLowerCase()) ?? null,
+            ],
           )
         ).rows[0] ?? null
       );
@@ -330,7 +342,7 @@ export class Store {
         ],
       );
       await c.query(
-        "UPDATE fee_launches SET next_evaluation_at=now() WHERE id=(SELECT launch_id FROM fee_jobs WHERE id=$1)",
+        "UPDATE fee_launches SET next_evaluation_at=now(),requested_at=now() WHERE id=(SELECT launch_id FROM fee_jobs WHERE id=$1)",
         [a.job_id],
       );
     });

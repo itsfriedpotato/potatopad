@@ -1,3 +1,4 @@
+import { overview } from "./monitoring.mjs";
 import http from "node:http";
 import { timingSafeEqual, createHash } from "node:crypto";
 import { json } from "./store.mjs";
@@ -48,7 +49,7 @@ export function serve(store, c) {
             if (operation === "reevaluate") {
               if (!addr(subject)) throw new Error("Invalid token");
               await db.query(
-                "UPDATE fee_launches SET next_evaluation_at=now() WHERE chain_id=$1 AND lower(token)=$2",
+                "UPDATE fee_launches SET next_evaluation_at=now(),requested_at=now() WHERE chain_id=$1 AND lower(token)=$2",
                 [c.chainId, subject.toLowerCase()],
               );
             } else
@@ -63,6 +64,12 @@ export function serve(store, c) {
           });
         else return reply(400, { error: "Unknown operation" });
         return reply(200, { operation, status: "recorded" });
+      }
+      if (req.method === "GET" && u.pathname === "/overview") {
+        const search = u.searchParams.get("search") ?? "";
+        if (search.length > 100)
+          return reply(400, { error: "Search too long" });
+        return reply(200, await overview(store, c.chainId, search));
       }
       if (req.method === "GET" && u.pathname === "/health") {
         const runs = (
@@ -140,7 +147,22 @@ export function serve(store, c) {
         ).rows;
         if (attempts.length > 10000)
           return reply(413, { error: "Narrow the time range" });
-        return reply(200, { token, from, to, evaluations: rows, attempts });
+        const ids = [...new Set(rows.map((e) => e.run_id))];
+        const runs = (
+          await store.pool.query(
+            "SELECT * FROM fee_runs WHERE id=ANY($1::uuid[]) ORDER BY started_at",
+            [ids],
+          )
+        ).rows;
+        return reply(200, {
+          schemaVersion: 1,
+          token,
+          from,
+          to,
+          runs,
+          evaluations: rows,
+          attempts,
+        });
       }
       if (req.method === "POST" && u.pathname === "/request") {
         // Token-only hints; no addresses/calldata from callers enter an execution job.
@@ -165,7 +187,7 @@ export function serve(store, c) {
           if (last && Date.now() - new Date(last.at).getTime() < 60000)
             return "deduplicated";
           const r = await db.query(
-            "UPDATE fee_launches SET next_evaluation_at=LEAST(next_evaluation_at,now()) WHERE chain_id=$1 AND lower(token)=$2 RETURNING id",
+            "UPDATE fee_launches SET next_evaluation_at=LEAST(next_evaluation_at,now()),requested_at=now() WHERE chain_id=$1 AND lower(token)=$2 RETURNING id",
             [c.chainId, token.toLowerCase()],
           );
           if (!r.rowCount) return "unknown";

@@ -1,3 +1,5 @@
+import {pruneEvaluations} from "./retention.mjs";
+import { Monitor, overview } from "./monitoring.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -70,7 +72,7 @@ test(
     await s.migrate();
     const reset = async () => {
       await s.pool.query(
-        "TRUNCATE fee_attempts,fee_jobs,fee_evaluations,fee_launches,fee_runs,fee_audit CASCADE",
+        "TRUNCATE fee_workers,fee_attempts,fee_jobs,fee_evaluations,fee_launches,fee_runs,fee_audit CASCADE",
       );
       await s.pause("test", false);
     };
@@ -93,6 +95,79 @@ test(
       });
     };
     try {
+      await t.test(
+        "monitor records early failures, funding refusal, recovery and safe searchable data",
+        async () => {
+          await reset();
+          await job();
+          const m = new Monitor(
+            s,
+            { chainId: 5042, buildId: "test", endpointAlias: "local" },
+            "executor",
+          );
+          await assert.rejects(
+            m.run(async () => {
+              throw new Error("https://secret-rpc/key");
+            }),
+            /secret/,
+          );
+          let rows = (await overview(s, 5042)).workers;
+          assert.equal(rows[0].state, "failed");
+          assert.equal(JSON.stringify(rows).includes("secret-rpc"), false);
+          await m.run(async () => "idle", {
+            signer: addr,
+            maxGas: 10n,
+            maxGasPrice: 2n,
+            rpc: { send: async () => "0x1" },
+          });
+          assert.equal(
+            (await overview(s, 5042)).workers[0].state,
+            "low-funding",
+          );
+          const changedBuild = new Monitor(s, {chainId:5042,buildId:"upgraded",endpointAlias:"local"}, "executor", m.id);
+          await changedBuild.touch();
+          assert.equal((await overview(s,5042)).workers[0].state,"low-funding");
+          await changedBuild.run(async () => "idle");
+          assert.equal((await overview(s,5042)).workers[0].build_id,"upgraded");
+          assert.ok((await overview(s,5042)).workers[0].last_success_at);
+          assert.equal((await overview(s, 5042)).workers[0].state, "healthy");
+          assert.equal((await overview(s, 5042, "' OR 1=1 --")).jobs.length, 0);
+          assert.equal(
+            JSON.stringify(await overview(s, 5042)).includes("signed_raw"),
+            false,
+          );
+        },
+      );
+      await t.test(
+        "synthetic 500-launch load preserves first-attempt fairness and retry spacing",
+        async () => {
+          await reset();
+          const start = performance.now();
+          for (let i = 1; i <= 500; i++) await job(String(i));
+          const seen = new Set();
+          for (let i = 0; i < 500; i++) {
+            const j = await s.lease(randomUUID());
+            assert.ok(j);
+            assert.equal(seen.has(j.id), false);
+            seen.add(j.id);
+            await s.defer(j, "synthetic-repeat", 60);
+          }
+          assert.equal(await s.lease(randomUUID()), null);
+          const elapsed = performance.now() - start;
+          assert.ok(
+            elapsed < 60000,
+            "local queue budget; not a chain processing SLA",
+          );
+          t.diagnostic(
+            JSON.stringify({
+              fixture: "500 launches, one initial attempt each",
+              elapsedMs: Math.round(elapsed),
+              rpcLatency: "not modeled",
+              productionPeak: "unknown",
+            }),
+          );
+        },
+      );
       await t.test(
         "private API separates status and controls; public hints deduplicate without signing",
         async () => {
@@ -489,6 +564,41 @@ test(
           assert.equal(row.decision, "deferred");
         },
       );
+      await t.test(
+        "canary allowlist limits fresh leases but never hides reconciliation",
+        async () => {
+          await reset();
+          await job("1");
+          await job("2");
+          assert.equal(await s.lease(randomUUID(), 60, []), null);
+          const token = "0x" + "2".padStart(40, "0");
+          const j = await s.lease(randomUUID(), 60, [token]);
+          assert.equal(j.launch_id, "2");
+          await s.prepare(j, {
+            signer: addr,
+            chainId: 5042,
+            nonce: 0,
+            to: addr,
+            calldataHash: hash,
+            hash,
+            raw: "0x01",
+          });
+          assert.equal((await s.pending(5042, addr)).length, 1);
+        },
+      );
+      await t.test("a processing request during an older pass remains due; retention keeps unresolved evidence",async()=>{
+        await reset();await job();
+        const run=await s.run({chainId:5042,buildId:'test',endpointAlias:'local'},1);
+        await s.pool.query("UPDATE fee_runs SET started_at=now()-interval '1 minute'");
+        await s.pool.query("UPDATE fee_launches SET requested_at=now(),next_evaluation_at=now()");
+        await s.evaluate({run,launch:'1',block:1,hash,decision:'unknown',reason:'fixture',observations:{},next:new Date(Date.now()+300000)});
+        assert.equal(await s.evaluationDue(5042),true);
+        await s.pool.query("UPDATE fee_evaluations SET observed_at=now()-interval '100 days'");
+        assert.equal((await pruneEvaluations(s)).eligible,'0');
+        await s.pool.query("UPDATE fee_jobs SET state='confirmed'");
+        assert.equal((await pruneEvaluations(s)).eligible,'1');
+        await assert.rejects(pruneEvaluations(s,{apply:true}),/approval/);
+      });
       await t.test(
         "concurrent enqueue is unique; requests cannot jump retry deadline",
         async () => {

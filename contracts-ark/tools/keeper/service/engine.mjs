@@ -27,10 +27,24 @@ export function evidenceReceipt(plan, receipt) {
   };
 }
 export class Executor {
-  constructor({ store, chain, adapter, confirmations, owner = randomUUID() }) {
+  constructor({
+    store,
+    chain,
+    adapter,
+    confirmations,
+    owner = randomUUID(),
+    allowedTokens = null,
+  }) {
     if (!Number.isInteger(confirmations) || confirmations < 1)
       throw new Error("Explicit reviewed confirmations required");
-    Object.assign(this, { store, chain, adapter, confirmations, owner });
+    Object.assign(this, {
+      store,
+      chain,
+      adapter,
+      confirmations,
+      owner,
+      allowedTokens,
+    });
   }
   async reconcile(a, connection) {
     const r = await this.chain.receipt(a.tx_hash);
@@ -81,7 +95,7 @@ export class Executor {
           this.chain.signer,
         );
         if (pending.length) return this.reconcile(pending[0], connection);
-        const job = await this.store.lease(this.owner);
+        const job = await this.store.lease(this.owner, 60, this.allowedTokens);
         if (!job) return "idle";
         let leaseLost = false,
           renewal = Promise.resolve();

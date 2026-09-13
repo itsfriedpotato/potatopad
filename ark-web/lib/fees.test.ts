@@ -2080,7 +2080,7 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // this file stays green through it.
     assert.deepEqual(tiles, {
       "Paid to the creator": "paid",
-      "Still to be claimed": "parked",
+      "Available to claim": "parked",
     });
   });
 
@@ -2089,7 +2089,7 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // its own. Feeding both from one function - which is what this replaced -
     // put a sentence about a claim under a figure about a payment.
     assert.match(src, /label="Paid to the creator"[\s\S]{0,160}?note=\{paidLifetimeNote\(payout\)\}/);
-    assert.match(src, /label="Still to be claimed"[\s\S]{0,160}?note=\{paidNote\(payout\)\}/);
+    assert.match(src, /label="Available to claim"[\s\S]{0,160}?note=\{paidNote\(payout\)\}/);
   });
 
   it("claims a parked payout against the SPLITTER, never the locker", () => {
