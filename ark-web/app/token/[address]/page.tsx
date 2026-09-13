@@ -11,6 +11,7 @@ import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
 /// which is what stops a real dividend rendering as "$0.00".
 import {usd} from "@/lib/fees";
 import {RANGES, buildPriceSeries, rangeFor} from "@/lib/priceSeries";
+import {isUsdcQuote} from "@/lib/quoteListing";
 import {readRecentTrades, type TradeVenue} from "@/lib/trades";
 import {ChartRange} from "./ChartRange";
 import {mergeParams, type TokenParams} from "@/lib/tokenParams";
@@ -233,6 +234,28 @@ function capSupply(read: Extract<TokenRead, {kind: "ok"}>): {totalSupply: string
   }
 }
 
+/// Whether this launch's pool is quoted in Arc USDC.
+///
+/// 🔴 IT GATES THREE PANELS AND NOT THE HEADLINE FIGURES, and the split is the
+/// point. Price and market cap are composed through the quote's own dollar
+/// price in ./chain.ts, so they are real dollars on every launch. The chart,
+/// the trades tape and the trade panel are not convertible the same way - see
+/// the note at each - so each asks this and withholds itself.
+///
+/// One function rather than three comparisons, because a fourth surface that
+/// forgets to ask is exactly how the same bug lands in four places, which this
+/// page has already had happen with `launchStage`.
+function quoteIsUsdc(read: Extract<TokenRead, {kind: "ok"}>): boolean {
+  return isUsdcQuote(read.quoteAsset);
+}
+
+/// What to call the quote in copy. The ticker where the asset answered one, and
+/// a short address where it did not - never an empty string, which would render
+/// as "trades against , not USDC".
+function quoteName(read: Extract<TokenRead, {kind: "ok"}>): string {
+  return read.quoteSymbol ?? `${read.quoteAsset.slice(0, 6)}...${read.quoteAsset.slice(-4)}`;
+}
+
 /// The same box the chart's own empty state uses, so the four states above and
 /// the two the chart owns read as one card rather than as two designs.
 function PriceNote({heading, children}: {heading: string; children: React.ReactNode}) {
@@ -338,6 +361,29 @@ function PriceCard({
         <PriceNote heading="No pool to chart">
           {read.symbol} reports no main pool, so there is no market to read swaps from. A price line
           appears once the token has a pool and something trades in it.
+        </PriceNote>
+      </>
+    );
+  }
+
+  // 🔴 A SPOT PRICE CONVERTS AND A HISTORY DOES NOT, WHICH IS WHY THIS BRANCH
+  // EXISTS RATHER THAN A SECOND MULTIPLICATION.
+  //
+  // The figure above this card is real for an alt-quoted launch: the pool's
+  // ratio and the quote's own dollar price are read in the same request, so
+  // their product is one measured moment. A chart is not one moment. Its points
+  // are swaps from blocks spread across hours or days, and the quote's price
+  // moved over that window - so multiplying the whole series by today's rate
+  // draws a dollar line that was never true at any point on it, and nothing on
+  // screen would let a reader detect it. Withheld, and said out loud.
+  if (!quoteIsUsdc(read)) {
+    return (
+      <>
+        <PriceHead title={title} />
+        <PriceNote heading="No dollar history">
+          {read.symbol} trades against {quoteName(read)}, and the figure above converts at
+          today&apos;s {quoteName(read)} price. That rate cannot be applied to past blocks, so there
+          is no dollar line to draw here.
         </PriceNote>
       </>
     );
@@ -1441,6 +1487,22 @@ function ArgusLaunch({
                     from. Nothing here says there are none; we did not manage to look.
                   </PanelNote>
                 )
+              ) : !quoteIsUsdc(read) ? (
+                // 🔴 THE TAPE PRINTS EVERY LEG IN DOLLARS, AND THESE LEGS ARE
+                // NOT DOLLARS. {TradesTable} formats the quote side with
+                // `formatUsd`, and on this launch that side is a raw
+                // 18-decimal balance of the quote asset. There is no rate that
+                // fixes it either: each row is a different block, and the
+                // quote's price moved between them, so converting the page at
+                // today's rate would put a dollar figure on a trade at which
+                // nobody paid it. The rows are withheld rather than relabelled,
+                // which is a smaller change than making this table
+                // quote-aware and is honest in the meantime.
+                <PanelNote heading="No dollar tape">
+                  {symbol} trades against {quoteName(read)}, and every row here is priced in
+                  dollars. Past trades cannot be converted at today&apos;s {quoteName(read)} price,
+                  so the tape is not shown.
+                </PanelNote>
               ) : (
                 <Suspense
                   // 🔴 NOTHING TIME-DERIVED IN THE KEY. `<LiveRefresh
@@ -1594,6 +1656,21 @@ function ArgusLaunch({
                  card is left exactly as it is - its props are fixed and it owns
                  its own states - so the doubled chrome comes off from out here
                  and its `p-6` is kept, as this body's padding. */
+              !quoteIsUsdc(read) ? (
+                // 🔴 THE CARD PRINTS THE QUOTE LEG AS DOLLARS AT SIX DECIMALS,
+                // AND THIS LAUNCH'S QUOTE IS EIGHTEEN. `claimableQuote6` and
+                // the waiting pot are raw balances of whatever the splitter
+                // holds, and the card formats both with `usd()`. On ARGUS that
+                // is out by 1e12 before the exchange rate is even considered,
+                // so it would report a few dollars of fees as millions. The
+                // card resolves its own launch and takes no quote, so the only
+                // place to refuse is here.
+                <PanelNote heading="No fee figures for this quote">
+                  {symbol} pays its creator in {quoteName(read)}, and this card reports fees in
+                  dollars at six decimals. Showing that here would be the wrong number, so it is
+                  withheld.
+                </PanelNote>
+              ) : (
               <div className="[&>section]:rounded-none [&>section]:border-0">
                 <FeeClaimCard
                   token={read.address}
@@ -1602,6 +1679,7 @@ function ArgusLaunch({
                   creatorTaxBps={read.allocation ? read.allocation.creator : null}
                 />
               </div>
+              )
               }
             />
           </section>
@@ -1647,7 +1725,24 @@ function ArgusLaunch({
         </div>
 
         <aside className="lg:sticky lg:top-8">
-          {pool ? (
+          {/* 🔴 THE PANEL PINS USDC AND WOULD ROUTE A SWAP TO A POOL THAT DOES
+              NOT EXIST. `TradePanel` builds its own pool key with
+              `poolIdFor(token, {fee, tickSpacing, hooks})`, whose `quote`
+              defaults to Arc USDC, and its calldata names USDC as the currency
+              in or out. On a launch quoted in anything else that key hashes to
+              a pool nobody opened: the quote reads zero, and a send would put
+              real money into a swap against the wrong asset. Making the panel
+              quote-aware is a feature of its own; refusing to draw it is what
+              this change owes, and the note says which. */}
+          {pool && !quoteIsUsdc(read) ? (
+            <div className="rounded-card border border-line bg-card p-6">
+              <h2 className="font-display text-[19px] leading-none text-bone">Trade</h2>
+              <p className="mt-4 text-[13px] leading-relaxed text-muted">
+                {symbol} trades against {quoteName(read)}. This panel quotes and routes USDC pairs
+                only, so it cannot price that swap.
+              </p>
+            </div>
+          ) : pool ? (
             <TradePanel
               symbol={symbol}
               token={read.address}

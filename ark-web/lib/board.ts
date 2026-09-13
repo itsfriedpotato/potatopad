@@ -13,6 +13,12 @@ import {
   recordShape,
   structWordsAbi,
 } from "@/lib/portals";
+import {
+  composeUsdc6X18,
+  quoteRawPerTokenX18,
+  readQuoteUsd,
+  type QuoteUsd,
+} from "@/lib/quotePricing";
 import {publicClient} from "@/lib/swap";
 import {bondProgressBps, curveProgressBps} from "@/lib/v4Curve";
 
@@ -141,12 +147,23 @@ export type BoardEntry = {
   /// zeros.
   taxSplitBps: {creator: number; dividends: number; burn: number} | null;
   /// What the launch trades against, off its own record: word 10 on Portal
-  /// #6, USDC's 6dp view on every older line, which pins it. Rows quoted in
-  /// anything else are left out below, so today this is always USDC.
+  /// #6, USDC's 6dp view on every older line, which pins it.
   ///
-  /// CARRIED ANYWAY, for tools/pnl-keeper, which runs in production and writes
-  /// every row's quote leg as `usdc6`. It checks this rather than trusting
-  /// that the filter below stays where it is.
+  /// 🔴 THIS USED TO SAY "TODAY THIS IS ALWAYS USDC", BECAUSE ROWS QUOTED IN
+  /// ANYTHING ELSE WERE DROPPED. They are not any more: an alt-quoted launch
+  /// whose quote can itself be priced now builds a row, with its dollar figures
+  /// composed through that quote. BABYARGUS is the first, and any consumer that
+  /// read this field as decoration has a real second value to handle.
+  ///
+  /// 🔴 `marketCapUsdc6` AND `priceUsdc6X18` ARE STILL DOLLARS ON EVERY ROW.
+  /// They are composed rather than raw, so nothing that formats them needs to
+  /// know this field. What DOES need it is anything reading a raw QUOTE-LEG
+  /// amount - a swap's quote side, a splitter's balance - because those are in
+  /// this asset's own units and its own decimals.
+  ///
+  /// tools/pnl-keeper checks it for exactly that reason: it indexes fills in
+  /// USDC and skips a launch quoted in anything else rather than writing ARGUS
+  /// amounts into a `usdc6` column.
   quoteAsset: Address;
 };
 
@@ -274,22 +291,13 @@ const poolAbi = parseAbi([
   "function slot0() view returns (uint160,int24,uint16,uint16,uint16,uint8,bool)",
 ]);
 
-const Q96 = 1n << 96n;
-
-/// USDC (6dp) per whole token, scaled by 1e18.
-///
-/// Uniswap's price is a ratio of RAW amounts and knows nothing about decimals,
-/// so an 18dp token quoted against the 6dp USDC view sits a factor of 1e12 from
-/// the human price. Which side the token sorted onto decides whether this
-/// inverts, and getting that backwards is wrong by the price SQUARED while still
-/// producing a plausible-looking number.
-function usdcPerTokenX18(sqrtP: bigint, tokenIsToken0: boolean, decimals: number): bigint {
-  if (sqrtP === 0n) return 0n;
-  const unit = 10n ** BigInt(decimals);
-  return tokenIsToken0
-    ? (sqrtP * sqrtP * unit * 10n ** 18n) / (Q96 * Q96)
-    : (unit * 10n ** 18n * Q96 * Q96) / (sqrtP * sqrtP);
-}
+/// The row's price arithmetic used to live here as `usdcPerTokenX18`, and it
+/// moved to lib/quotePricing.ts unchanged. It was never USDC-specific: the
+/// expression has no quote-decimal term in it at all, so what it returns is
+/// QUOTE BASE UNITS per whole token at 1e18, and calling that "USDC" was an
+/// assumption held in the name rather than in the maths. Naming it honestly is
+/// what let the same function serve a pool quoted in ARGUS, and it now has one
+/// definition shared with the token page, which held a second copy of it.
 
 /// The board, plus the Portals it could not ask.
 ///
@@ -326,9 +334,16 @@ export type Board = {
   /// declines as a whole in that case, and the board prints a dash.
   reported: number;
   /// Launches that are real, that the Portals report, and that have NO USD
-  /// price here: Portal #6 records a quote per launch, and a launch quoted in
-  /// anything but Arc USDC cannot be priced by the arithmetic every figure on
-  /// this site uses. One exists today, 0xe4894e..., quoted in ARGUS.
+  /// price here.
+  ///
+  /// 🔴 IT USED TO MEAN "QUOTED IN ANYTHING BUT ARC USDC", AND THAT IS NO
+  /// LONGER THE TEST. A launch quoted in an asset this site can price - ARGUS
+  /// is one, and 0xe4894e... trades against it - gets a composed dollar figure
+  /// and a row like any other, so it is NOT in here. What remains is the
+  /// narrower and still honest case: a quote whose own USD price could not be
+  /// read at all, because it is not a launch on this pad, because its pool has
+  /// never been initialized, or because it is itself quoted in something other
+  /// than USDC. See lib/quotePricing.ts, whose null this list is made of.
   ///
   /// 🔴 A COUNT MUST INCLUDE THESE AND A PRICED TOTAL MUST NOT. That is the
   /// whole reason they are named rather than merely dropped. "Coins launched"
@@ -612,6 +627,14 @@ async function readBoardWith(
   /// Launches left out below because they have no USD price, NOT because
   /// anything failed. See `Board.unpriced`: they are real launches and a COUNT
   /// has to include them.
+  ///
+  /// 🔴 IT IS FILLED IN THE ROW BUILDER NOW, NOT IN THE DECODE ABOVE. It used
+  /// to be "quoted in anything but USDC", which was decidable from the launch
+  /// record alone. It is now "quoted in something whose own dollar price could
+  /// not be read", which is decidable only after the quote has been looked up -
+  /// so the push moved down to where that answer exists. Every address pushed
+  /// there returns `null` from the same branch, so a launch lands in exactly one
+  /// of `entries`, `unpriced` and the `omitted` subtraction at the end.
   const unpriced: Address[] = [];
   const pending: Pending[] = [];
   resolved.forEach(({portal, address}, i) => {
@@ -668,26 +691,23 @@ async function readBoardWith(
       // Portal pins USDC's 6dp view.
       const quote = isQuoted ? (hooked.result as unknown as readonly unknown[])[10] : USDC_6;
       if (typeof quote !== "string" || !isAddress(quote)) return;
-      // AND THE BOARD PRICES IN USDC. The price, the market cap and the curve
-      // fallback below all read the pool's ratio as 6dp USDC per token, so a
-      // launch quoted in anything else has no dollar figure here. Its row is
-      // LEFT OUT, and the log says so, rather than printed at a price worked
-      // out as if its quote were USDC. Unreachable until the Portal's
-      // governance approves a second quote: this is the guard for that day,
-      // not a feature.
-      if (quote.toLowerCase() !== USDC_6.toLowerCase()) {
-        console.error(
-          `[board] ${address} on ${portal} trades against ${quote}, not USDC. ` +
-            `The board has no USD price for it, so the row is left out.`
-        );
-        // 🔴 LEFT OUT OF THE ROWS, NOT OUT OF THE PAD. It is a real launch and
-        // it was invisible to every figure on the site, including the ones that
-        // are COUNTS and need no price at all - /stats read "54 coins launched"
-        // on a pad of 55. Naming it here is what lets a count include it while
-        // the dollar totals go on excluding it and saying so.
-        unpriced.push(address);
-        return;
-      }
+      // 🔴 A NON-USDC QUOTE NO LONGER DROPS THE ROW HERE, AND THE GUARD THAT
+      // DID IS GONE RATHER THAN LOOSENED. It read "the price, the market cap
+      // and the curve fallback below all read the pool's ratio as 6dp USDC per
+      // token", and that was true: the row was left out because there was no
+      // honest dollar figure to print for it, not because the launch was
+      // suspect.
+      //
+      // What makes removing it safe is that the dollar figure now exists.
+      // `quoteRawPerTokenX18` never assumed USDC in the first place - it
+      // returns quote BASE units per token - and lib/quotePricing.ts prices the
+      // QUOTE asset itself out of the same path, so the row's USD price is
+      // (quote per token) x (USD per quote), measured at one moment from two
+      // pools. The composition happens once, below, where the price is formed.
+      //
+      // The refusal survives where it is still true: a quote whose own dollar
+      // price cannot be read is UNPRICED further down, exactly as this branch
+      // made it. Nothing is estimated to get a row onto the board.
       pending.push({
         address,
         creator,
@@ -768,6 +788,25 @@ async function readBoardWith(
           })
           .catch(() => null);
 
+  /// WHAT EACH ROW'S QUOTE LEG IS WORTH IN DOLLARS.
+  ///
+  /// 🔴 IT COSTS NOTHING ON A BOARD OF USDC LAUNCHES, WHICH IS EVERY ROW BUT
+  /// ONE. {readQuoteUsd} short-circuits Arc USDC to a constant, so a board with
+  /// no alt-quoted row makes no call at all - which matters because this
+  /// function re-runs every 20 seconds in every open tab. The one alt quote on
+  /// the pad costs two multicalls, deduplicated across however many launches
+  /// share it.
+  ///
+  /// STARTED BEFORE `details` IS AWAITED, beside the hook flags above and for
+  /// the same reason: it depends on the launch records, which are already in
+  /// hand, and not on the details, so waiting for them would buy a round trip
+  /// nothing needs. A rejection settles to an empty map rather than taking the
+  /// board down, and every alt-quoted row is then unpriced - short, and saying
+  /// so, which is the failure this module always prefers.
+  const quoteUsdP = readQuoteUsd(pc, pending.map((p) => p.quoteAsset), portals).catch(
+    () => new Map<string, QuoteUsd | null>()
+  );
+
   const details = pending.length === 0 ? [] : await pc.multicall({
     allowFailure: true,
     contracts: pending.flatMap(({address, pool, processor, poolId}) => [
@@ -815,6 +854,8 @@ async function readBoardWith(
     if (r?.status === "success" && r.result === true) hookBonded.add(i);
   });
 
+  const quoteUsd = await quoteUsdP;
+
   const entries = pending.map((p, i): BoardEntry | null => {
     const at = i * READS_PER_TOKEN;
     const ok = <T,>(n: number): T | null => {
@@ -847,7 +888,38 @@ async function readBoardWith(
 
     const sqrtP = slot0[0];
     const tickNow = slot0[1];
-    const priceX18 = usdcPerTokenX18(sqrtP, p.tokenIsToken0, Number(decimals));
+
+    /// 🔴 THE POOL ANSWERS IN ITS QUOTE, AND THE BOARD REPORTS DOLLARS. For
+    /// every launch but one those are the same thing and the step below is the
+    /// identity. For BABYARGUS they are not: its pool quotes ARGUS, at 18
+    /// decimals against USDC's 6dp view and at a fifth of a cent apiece, so
+    /// reading the ratio as dollars would have priced it near $6.7bn a token
+    /// instead of $0.000012.
+    ///
+    /// So the ratio is taken in the quote's own base units - which is all
+    /// `quoteRawPerTokenX18` ever returned - and multiplied by what one whole
+    /// unit of that quote is worth. Both readings are from this render, so the
+    /// product is a SPOT price and nothing here may be used to build history.
+    const quote = quoteUsd.get(p.quoteAsset.toLowerCase()) ?? null;
+    /// 🔴 UNPRICED, AND PUSHED HERE RATHER THAN WHERE THE QUOTE WAS DECODED.
+    /// A quote whose own dollar price could not be read leaves this row with no
+    /// honest dollar figure, which is exactly the state `Board.unpriced` names:
+    /// real launch, no dollars to contribute, and a COUNT must still include it.
+    /// It is the only `return null` in this function that is not a failure, so
+    /// it pushes first - the subtraction at the end puts everything else in
+    /// `omitted`.
+    if (quote === null) {
+      console.error(
+        `[board] ${p.address} trades against ${p.quoteAsset}, and that quote's own USD ` +
+          `price could not be read. The row is left out of the dollar figures and counted unpriced.`
+      );
+      unpriced.push(p.address);
+      return null;
+    }
+    const priceX18 = composeUsdc6X18(
+      quoteRawPerTokenX18(sqrtP, p.tokenIsToken0, Number(decimals)),
+      quote
+    );
     const capUsdc6 = (totalSupply * priceX18) / 10n ** BigInt(decimals) / 10n ** 18n;
 
     // SIGNED, and dividing one signed span by the other is what makes it right

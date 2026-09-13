@@ -6,7 +6,14 @@ import {DEAD} from "@/lib/arc";
 import {creatorPaidRead, type CreatorPaidRead} from "@/lib/fees";
 import {readPaidTo, readPrincipalAdded} from "@/lib/payouts";
 import {resolveLaunch} from "@/lib/portals";
-import {listedOnSite} from "@/lib/quoteListing";
+import {isUsdcQuote, listedOnSite} from "@/lib/quoteListing";
+import {
+  composeUsdc6X18,
+  quoteRawPerTokenX18,
+  readQuoteUsd,
+  USDC_QUOTE,
+  type QuoteUsd,
+} from "@/lib/quotePricing";
 import {publicClient, USDC} from "@/lib/swap";
 import {ARC_V4, poolIdFor, v4StateCalls, V4_POOL_FEE, V4_TICK_SPACING} from "@/lib/v4";
 import {bondProgressBps} from "@/lib/v4Curve";
@@ -81,39 +88,38 @@ const multicall3Abi = parseAbi([
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
 
-const Q192 = 1n << 192n;
-
 /* ------------------------------- price math ------------------------------- */
 
 /**
  * USDC 6dp-units per WHOLE token, scaled by 1e18. Divide by 1e24 for dollars,
  * which is the scale {formatTokenPrice} takes.
  *
- * Uniswap's price is a ratio of RAW amounts and knows nothing about decimals, so
- * an 18dp token quoted against the 6dp USDC view sits a factor of 1e12 from
- * where a human would put it. `10 ** (decimals + 18)` folds in both the whole-
- * token unit and the 1e18 the scale asks for.
+ * 🔴 IT IS TWO STEPS NOW, AND IT USED TO BE ONE. The pool's ratio is in the
+ * QUOTE's base units, so what used to be this whole function is only the first
+ * step - `quoteRawPerTokenX18`, moved to lib/quotePricing.ts, where the board
+ * reads it from the same definition rather than from a second copy. The second
+ * step multiplies by what one whole unit of the quote is worth in dollars,
+ * which is the identity for a USDC-quoted launch and is the entire reason a
+ * launch quoted in ARGUS now has a page.
  *
- * `tokenIsToken0` is READ from the pool, never inferred. 0x3600... sits about a
- * fifth of the way up the address space, so roughly one token in five sorts
- * below USDC, and getting this backwards is wrong by the price squared.
+ * `tokenIsToken0` is READ, never inferred. 0x3600... sits about a fifth of the
+ * way up the address space, so roughly one token in five sorts below USDC, and
+ * getting this backwards is wrong by the price squared.
  *
- * Checked against the independent implementation in
+ * The first step was checked against the independent implementation in
  * contracts-ark/tools/arc-tokens.mjs (`usdcPerTokenX18`) by feeding both the
  * same live sqrtPriceX96: identical bigints on a token0 pool, on a token1 pool
  * (the inverted branch), and at 6 decimals as well as 18. No literal is quoted
  * here on purpose - a pool's price moves, so a pinned figure stops reproducing
- * within the hour and starts reading as a defect rather than a snapshot. To
- * repeat it, call both functions on one sqrtPriceX96 and compare.
+ * within the hour and starts reading as a defect rather than a snapshot.
  */
-function priceUsdc6X18(sqrtPriceX96: bigint, tokenIsToken0: boolean, decimals: number): bigint {
-  if (sqrtPriceX96 <= 0n) return 0n;
-  // Full numerator first, then one division. Dividing early throws away every
-  // significant digit of a sub-cent price.
-  const scale = 10n ** (BigInt(decimals) + 18n);
-  return tokenIsToken0
-    ? (sqrtPriceX96 * sqrtPriceX96 * scale) / Q192
-    : (Q192 * scale) / (sqrtPriceX96 * sqrtPriceX96);
+function priceUsdc6X18(
+  sqrtPriceX96: bigint,
+  tokenIsToken0: boolean,
+  decimals: number,
+  quote: QuoteUsd
+): bigint {
+  return composeUsdc6X18(quoteRawPerTokenX18(sqrtPriceX96, tokenIsToken0, decimals), quote);
 }
 
 /* --------------------------------- shapes --------------------------------- */
@@ -284,14 +290,18 @@ export type TokenRead =
   /// the failure this whole change exists to prevent. One Portal declining to
   /// answer is `unreadable`, never this.
   | {kind: "not-a-launch"; address: string}
-  /// 🔴 A LAUNCH THIS SITE DOES NOT LIST: paired against something other than
-  /// Arc USDC, on a build without the local switch. See lib/quoteListing.ts.
+  /// 🔴 A LAUNCH THIS SITE CANNOT PRICE: paired against an asset whose own USD
+  /// price could not be read. See lib/quoteListing.ts and lib/quotePricing.ts.
+  ///
+  /// 🔴 IT USED TO MEAN "NOT USDC", AND THAT IS NO LONGER THE TEST. A launch
+  /// quoted in an approved asset this site can price renders in full, with its
+  /// dollar figures composed through that quote. What lands here now is a quote
+  /// that is not a launch on this pad, or whose pool was never initialized, or
+  /// which is itself quoted in something other than USDC - cases where there is
+  /// no dollar figure to be had rather than one we declined to compute.
   ///
   /// Returned BEFORE any token, pool or log read, and carrying no name, price
   /// or pool, so nothing that prices a launch or trades it can be handed one.
-  /// Every panel on the full page reads the quote leg as 6dp USDC, and on a
-  /// pair that is not USDC the trade panel would send a buy to a pool that
-  /// does not exist.
   | {kind: "unlisted"; address: Address; quoteAsset: Address}
   | {
       kind: "ok";
@@ -419,6 +429,25 @@ export type TokenRead =
       /// launches keep no splitter, and their machinery rows go through the
       /// token, which the caller already has.
       splitter: Address | null;
+      /// WHAT THIS LAUNCH TRADES AGAINST, and Arc USDC on every line but
+      /// Portal #6's alt-quoted launches.
+      ///
+      /// 🔴 IT IS ON THIS TYPE SO THE PAGE CAN TELL A SPOT FIGURE FROM A
+      /// HISTORY. `priceUsdc6X18` and `marketCapUsdc6` are composed through the
+      /// quote and are dollars on every row. A CHART and a TRADES TAPE are not:
+      /// their points are quote amounts from blocks spread over hours or days,
+      /// and multiplying those by today's quote price would draw a dollar line
+      /// that never existed. The page withholds both when this is not USDC, and
+      /// it needs this field to know.
+      ///
+      /// The TRADE PANEL needs it for a harder reason: it builds its own pool
+      /// key with USDC pinned, so on any other quote it would price and route a
+      /// swap through a pool that does not exist.
+      quoteAsset: Address;
+      /// The quote's ticker, for the notes that say why a panel is missing.
+      /// Null when the asset would not answer `symbol()`; the copy then names
+      /// the address instead of printing an empty string.
+      quoteSymbol: string | null;
     };
 
 /* --------------------------------- reading -------------------------------- */
@@ -442,12 +471,18 @@ const asString = (v: unknown): string | null => {
  */
 export const readToken = cache((raw: string): Promise<TokenRead> => readTokenWith(publicClient(), raw));
 
-/// {readToken} with its reader and its two defaults as parameters: a TEST
-/// SEAM, the way `resolveLaunch` takes `portals`. The page never passes them.
+/// {readToken} with its reader and its default as a parameter: a TEST SEAM,
+/// the way `resolveLaunch` takes `portals`. The page never passes it.
+///
+/// 🔴 `altQuotes` IS GONE. It was a build-time switch that decided whether a
+/// non-USDC launch got a page at all, and it was the right shape while the
+/// answer was a policy. It is now a measurement - see {listedOnSite} - so a
+/// parameter saying "pretend we can price it" would be a way to render figures
+/// nobody read, which is the one thing this module exists to prevent.
 export async function readTokenWith(
   pc: ReturnType<typeof publicClient>,
   raw: string,
-  opts: {portals?: readonly Address[]; altQuotes?: boolean} = {}
+  opts: {portals?: readonly Address[]} = {}
 ): Promise<TokenRead> {
   if (!ADDRESS_RE.test(raw)) return {kind: "bad-address"};
   // Lowercased before it reaches viem. A mixed-case address that fails the
@@ -463,12 +498,34 @@ export async function readTokenWith(
   const found = await resolveLaunch(pc, address, opts.portals);
   if (found.kind === "unreadable") return {kind: "unreadable", address};
   if (found.kind === "none") return {kind: "not-a-launch", address};
-  // 🔴 NOT LISTED, AND DECIDED HERE, BEFORE ROUND 2. The quote arrived with
-  // the record, so refusing costs no read, and returning now means no price,
-  // pool or trade is read for a launch the page will not show.
-  if (found.hooked && !listedOnSite(found.hooked.quoteAsset, opts.altQuotes)) {
-    return {kind: "unlisted", address, quoteAsset: found.hooked.quoteAsset};
+  /// WHAT THIS LAUNCH'S QUOTE LEG IS WORTH, WHICH DECIDES BOTH WHETHER THE
+  /// PAGE RENDERS AND WHAT ITS PRICE IS.
+  ///
+  /// 🔴 THE GATE USED TO COST NO READ AND NOW COSTS ONE, ON THE ONLY LAUNCH ON
+  /// THE PAD THAT IS NOT QUOTED IN ARC USDC. The comment this replaces said
+  /// "the quote arrived with the record, so refusing costs no read", and that
+  /// was true of a REFUSAL. Refusing is no longer the answer for an approved
+  /// quote we can price, and the only way to know whether we can is to go and
+  /// price it. Arc USDC short-circuits inside {readQuoteUsd} with no call at
+  /// all, so every other launch reaches round 2 having made exactly the reads
+  /// it made before.
+  ///
+  /// STILL BEFORE ROUND 2. A launch whose quote cannot be priced returns here,
+  /// so no token, pool, tracker or log read is paid for a page that will show a
+  /// note and nothing else.
+  const quoteAsset = found.hooked ? found.hooked.quoteAsset : USDC_QUOTE.address;
+  const quoteUsd = isUsdcQuote(quoteAsset)
+    ? USDC_QUOTE
+    : ((await readQuoteUsd(pc, [quoteAsset], opts.portals).catch(() => null))?.get(
+        quoteAsset.toLowerCase()
+      ) ?? null);
+  if (!listedOnSite(quoteAsset, quoteUsd)) {
+    return {kind: "unlisted", address, quoteAsset};
   }
+  /// Non-null from here: {listedOnSite} is exactly the test that it is, and USDC
+  /// took the constant above. Narrowed into a local so the price call sites read
+  /// as arithmetic rather than as a null check repeated three times.
+  const quote: QuoteUsd = quoteUsd ?? USDC_QUOTE;
   const launch = found.launch;
   const creator = launch[0];
   /// 🔴 NON-NULL MEANS THE HOOKED LINE, AND THE TOKEN CANNOT ANSWER FOR
@@ -606,6 +663,12 @@ export async function readTokenWith(
     // failed with no splitter - and the trades table would then render its tax
     // cranks as ordinary buys on exactly the page that is already degraded.
     splitter: hooked ? hooked.splitter : null,
+    // ON THE BASE, so the four early returns in the hooked branch below carry
+    // it too: a page that could not read the pool still knows what the launch
+    // is priced in, and a panel gated on this must not fall open because a
+    // degraded read forgot to set it.
+    quoteAsset,
+    quoteSymbol: quote.symbol,
   };
 
   // boardingBps NULL rather than 0 on every path that never got a tick. Zero is
@@ -633,11 +696,21 @@ export async function readTokenWith(
       hooks: hooked.hook,
       quote: hooked.quoteAsset,
     }).id;
-    /// Every dollar figure in this branch reads the pool's ratio as USDC's 6dp
-    /// view per token. For a launch quoted in anything else that reading is
-    /// not a price, so those figures are withheld - which the page already
-    /// renders as an absence - rather than printed as if the quote were USDC.
-    const quotedInUsdc = hooked.quoteAsset.toLowerCase() === USDC.toLowerCase();
+    /// 🔴 THIS NO LONGER GATES THE PRICE, AND IT STILL GATES EVERY RAW QUOTE
+    /// AMOUNT. The distinction is the whole of what changed.
+    ///
+    /// A PRICE is a ratio, and a ratio can be carried into dollars by
+    /// multiplying through the quote's own dollar price - which is what
+    /// `quote` above holds and what the market cap below is composed from. So
+    /// price and cap are now real figures for an ARGUS-quoted launch.
+    ///
+    /// An AMOUNT cannot. `liquidityUsdc6`, the tracker's totals and the
+    /// locker's principal are raw balances of the quote asset, in that asset's
+    /// own decimals, and the fields they fill are named and formatted as 6dp
+    /// dollars all the way to the screen. Converting them here would be
+    /// arithmetic nobody asked for in fields that say `Usdc6`, so they stay
+    /// withheld: the page already renders each as an absence.
+    const quotedInUsdc = isUsdcQuote(hooked.quoteAsset);
 
     let v4;
     try {
@@ -692,7 +765,12 @@ export async function readTokenWith(
     // A pool that was never initialized reads zero here, which is a real state
     // and not a failure - the same distinction the v3 branch draws below.
     const tokenIsToken0 = launch[3] as boolean;
-    const price = sqrt === 0n || !quotedInUsdc ? null : priceUsdc6X18(sqrt, tokenIsToken0, decimals);
+    // COMPOSED THROUGH THE QUOTE. For a USDC launch `quote` is the identity and
+    // this is the figure it always was; for BABYARGUS it is the ARGUS ratio
+    // multiplied by what an ARGUS is worth. Both readings come from this
+    // request, so it is a spot price and nothing downstream may build a series
+    // out of it.
+    const price = sqrt === 0n ? null : priceUsdc6X18(sqrt, tokenIsToken0, decimals, quote);
 
     // 🔴 THE MILESTONE IS READ, NOT ASSUMED ABSENT, AND THAT IS THE FIX.
     // This returned a flat null with a comment saying "no curve on this line",
@@ -937,7 +1015,11 @@ export async function readTokenWith(
 
   const sqrtPriceX96 = slot0R.result[0];
   const tokenIsToken0 = token0R.result.toLowerCase() === address;
-  const price = priceUsdc6X18(sqrtPriceX96, tokenIsToken0, decimals);
+  // `quote` is Arc USDC on every launch that reaches here: the v3 line has no
+  // per-launch quote at all, and `setMainPool` has already checked this pool is
+  // the token against USDC. Passed rather than assumed so there is one price
+  // expression on this page instead of two that can drift.
+  const price = priceUsdc6X18(sqrtPriceX96, tokenIsToken0, decimals, quote);
   // Market cap from the same price the header prints, so the two can never
   // disagree, and a reader can divide one by the other and land on the supply.
   // Cross-checked on live state against the direct route,

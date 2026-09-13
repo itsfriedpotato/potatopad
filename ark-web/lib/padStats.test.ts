@@ -274,6 +274,7 @@ describe("what the page is willing to say", () => {
   const stats = (over: Partial<PadStats> = {}): PadStats => ({
     tokensLaunched: 0,
     unpricedLaunches: 0,
+    altQuotedLaunches: 0,
     graduated: 0,
     bondable: 0,
     marketCapUsdc6: 0n,
@@ -351,6 +352,29 @@ describe("what the page is willing to say", () => {
     for (const f of padFigures(stats({tokensLaunched: 3, marketCapUsdc6: 5n}))) {
       assert.ok(!/leaves out/i.test(f.hint), `${f.label}: ${f.hint}`);
       assert.ok(!/no USD price/i.test(f.hint), `${f.label}: ${f.hint}`);
+    }
+  });
+
+  it("🔴 keeps an alt-quoted launch in the CAP and out of the VOLUME, and says which", () => {
+    // The third set, and it is not the unpriced one. BABYARGUS is quoted in
+    // ARGUS: its price composes through that quote, so it belongs in the market
+    // cap and in the launch count. Its SWAP LEGS are raw 18-decimal ARGUS, and
+    // the walk that produces volume reads every leg as 6dp dollars - so folding
+    // it in would add a figure a million million times too large and the pad's
+    // volume would become that one launch.
+    const s = stats({tokensLaunched: 55, altQuotedLaunches: 1, marketCapUsdc6: 1_000_000n});
+    for (const label of ["Volume, 24h", "Swaps, 24h", "Volume, all time", "Swaps, all time"]) {
+      assert.match(find(s, label)?.hint ?? "", /Leaves out 1 launch quoted in another asset/, label);
+    }
+    // The two figures it IS in must not carry the caveat.
+    for (const label of ["Coins launched", "Total market cap"]) {
+      assert.ok(!/quoted in another asset/.test(find(s, label)?.hint ?? ""), label);
+    }
+  });
+
+  it("says nothing about alt quotes on a pad quoted entirely in USDC", () => {
+    for (const f of padFigures(stats({tokensLaunched: 3, marketCapUsdc6: 5n}))) {
+      assert.ok(!/another asset/i.test(f.hint), `${f.label}: ${f.hint}`);
     }
   });
 

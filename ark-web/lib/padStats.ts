@@ -111,6 +111,7 @@ import {BLOCK_SECONDS, SWAP_TOPIC, decodeSwap} from "@/lib/candles";
 import {ARGUS_TOKEN, DEAD, formatCompactUsd} from "@/lib/arc";
 import {fullyDilutedUsdc6, pricedUsdc6, readAllLaunches, type BoardEntry} from "@/lib/board";
 import {graduationFrom, venuesFrom, type Venue} from "@/lib/padVenues";
+import {isUsdcQuote} from "@/lib/quoteListing";
 import {rpcUrl} from "@/lib/rpc";
 import {publicClient, USDC} from "@/lib/swap";
 import {ARC_V4, V4_SWAP_TOPIC, decodeSwapLog, readSwapLegs} from "@/lib/v4";
@@ -182,6 +183,20 @@ export type PadStats = {
   /// leaving a reader to assume they are the same launches - see `padFigures`,
   /// which states it on every figure the exclusion touches.
   unpricedLaunches: number;
+  /// Launches quoted in an asset other than Arc USDC that the site CAN price.
+  ///
+  /// 🔴 A THIRD SET, AND IT OVERLAPS NEITHER OF THE OTHER TWO. These launches
+  /// have a real dollar price - composed through their quote, see
+  /// lib/quotePricing.ts - so they are in the launch count AND in the market
+  /// cap. What they are not in is VOLUME or the swap counts: those come out of
+  /// a walk that reads each swap's quote leg as a 6dp USDC amount, and this
+  /// launch's leg is a raw 18-decimal balance of something else. There is no
+  /// rate that fixes a history either, so the rows are excluded and named.
+  ///
+  /// Zero on any pad whose launches are all quoted in Arc USDC. One today,
+  /// BABYARGUS. Carried so the volume figures can say what they left out rather
+  /// than quietly covering fewer launches than the cap beside them.
+  altQuotedLaunches: number;
   /// Launches whose bond flag is latched. A COUNT, not a rate: at one launch
   /// that has graduated this reads 1 of 1, and the page must not let that be
   /// read as a 100% graduation rate.
@@ -1107,7 +1122,29 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
   // more reads - and the id it walks is the same one the row was PRICED on, so
   // the market cap and the volume cannot describe different pools. See
   // lib/padVenues.ts.
-  const venues = venuesFrom(rows);
+  /// 🔴 THE SWAP WALK IS DOLLARS AND A NON-USDC POOL'S LEGS ARE NOT.
+  ///
+  /// Volume and the swap count come out of one walk that reads each swap's
+  /// QUOTE leg as a 6dp USDC amount - `usdc6` in `decodeSwap`, summed with
+  /// `abs()` and printed with `formatCompactUsd`. On a pool quoted in ARGUS
+  /// that leg is a raw 18-decimal ARGUS amount, so folding it in would add a
+  /// number a million million times too large and the pad's volume would
+  /// become that one launch.
+  ///
+  /// 🔴 AND IT CANNOT BE CONVERTED THE WAY THE MARKET CAP IS. The cap is a
+  /// price at one moment and composes honestly; a walk is swaps from blocks
+  /// spread over the pad's whole history, and the quote's own price moved
+  /// across every one of them. Multiplying the sum by today's rate would be a
+  /// dollar figure nobody ever traded.
+  ///
+  /// So those rows are left out of the walk and the count of them is REPORTED -
+  /// see `altQuotedLaunches` - rather than silently dropped. They stay in the
+  /// market cap, which is correct about them, and in the launch count, which
+  /// needs no price at all. This is the same three-way split `Board.unpriced`
+  /// already draws, one figure further down.
+  const dollarLegged = rows.filter((e) => isUsdcQuote(e.quoteAsset));
+  const altQuotedLaunches = rows.length - dollarLegged.length;
+  const venues = venuesFrom(dollarLegged);
 
   // The same refusal the board's own `unreadable` gets, for the same reason: a
   // launch whose line is unknown is a launch that would be walked as though it
@@ -1121,7 +1158,7 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
   const v3Pools =
     byToken === null
       ? []
-      : rows.flatMap((e) => {
+      : dollarLegged.flatMap((e) => {
           const v = byToken.get(e.address.toLowerCase());
           return v?.kind === "v3" ? [v.pool] : [];
         });
@@ -1132,7 +1169,7 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
     // spans both lines, and which is also the market cap's own list. See
     // `readBalances`.
     readBalances(v3Pools, rows),
-    byToken === null ? Promise.resolve(null) : readSwaps(rows, byToken),
+    byToken === null ? Promise.resolve(null) : readSwaps(dollarLegged, byToken),
   ]);
 
   // ONE WALK, FOLDED TWICE. `foldWindow` is pure and takes its own cutoff, so
@@ -1177,6 +1214,7 @@ export const readPadStats = cache(async (): Promise<PadStats | null> => {
     // how many coins have launched. See the field.
     tokensLaunched: board.reported,
     unpricedLaunches: board.unpriced.length,
+    altQuotedLaunches,
     // BOTH HALVES OF THE BONDING PAIR ARE FOLDED OVER `rows`, so a missing row
     // shortens them exactly as it shortens the market cap, and they take the
     // same answer. `graduationFrom` already nulls when the lines cannot be told
@@ -1275,6 +1313,21 @@ export function padFigures(stats: PadStats): Figure[] {
   const unpricedNote =
     n === 0 ? "" : ` Leaves out ${launches} with no USD price, which the launch count still includes.`;
 
+  // 🔴 THE SECOND EXCLUSION, AND IT IS NOT THE ONE ABOVE. A launch quoted in an
+  // asset this site can price has a real market cap and no dollar VOLUME: its
+  // swap legs are that asset's own units, and a history cannot be converted at
+  // a single moment's rate. So it sits in the count, in the cap, and outside
+  // the four figures folded from the swap walk, which say so.
+  //
+  // Same rule as the note above about saying nothing when there is nothing to
+  // say: on a pad quoted entirely in USDC this is empty.
+  const alt = stats.altQuotedLaunches;
+  const altNote =
+    alt === 0
+      ? ""
+      : ` Leaves out ${alt} launch${alt === 1 ? "" : "es"} quoted in another asset, whose legs are not dollars.`;
+  const walkNote = unpricedNote + altNote;
+
   return [
     // LIQUIDITY IS GONE FROM THIS PAGE, deliberately. It was the pools' USDC
     // balance, which is not the thing its label made people expect: it counts
@@ -1339,7 +1392,7 @@ export function padFigures(stats: PadStats): Figure[] {
       // grows every day the pad exists, so it is an offline job.
       label: `Volume, ${stats.windowHours}h`,
       known: usd(w ? w.volumeUsdc6 : null),
-      hint: "Both sides of every swap, on the USDC leg, in v3 pools and v4 alike." + unpricedNote,
+      hint: "Both sides of every swap, on the USDC leg, in v3 pools and v4 alike." + walkNote,
       empty: !w?.volumeUsdc6,
     },
     {
@@ -1353,7 +1406,7 @@ export function padFigures(stats: PadStats): Figure[] {
       // which is why counting them would be counting contracts.
       hint:
         "Swap events on both lines, not people. On Arc the caller is usually a router." +
-        unpricedNote,
+        walkNote,
       empty: !w?.swapCount,
     },
     // THE ALL-TIME PAIR, and they sit last because they are the figures a
@@ -1370,13 +1423,13 @@ export function padFigures(stats: PadStats): Figure[] {
       known: usd(a ? a.volumeUsdc6 : null),
       hint:
         "Both sides of every swap, on the USDC leg, in v3 pools and v4 alike, since the first launch." +
-        unpricedNote,
+        walkNote,
       empty: !a?.volumeUsdc6,
     },
     {
       label: "Swaps, all time",
       known: count(a ? a.swapCount : null),
-      hint: "Every swap the launch pools have seen, on the same counting as above." + unpricedNote,
+      hint: "Every swap the launch pools have seen, on the same counting as above." + walkNote,
       empty: !a?.swapCount,
     },
   ];
