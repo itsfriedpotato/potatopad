@@ -63,7 +63,10 @@ export const KEEPERS = [
   {
     id: "admission-keeper",
     address: "0x4e2afb3341A8edc65215cC3028717920D21c2053" as const,
-    what: "samples quote nominations. Not yet live: the admission module is undeployed.",
+    what:
+      "samples quote nominations for the admission module. If it stops, a nomination " +
+      "LAPSES rather than waiting: the module needs one sample in every 1-hour bucket " +
+      "and a bucket that closes without one cannot be filled in later.",
   },
 ] as const;
 
@@ -77,6 +80,14 @@ export const LAUNCH_PORTAL = "0xA5628A11c412596E1f63b75a2C0284F843C549d6" as con
 /// The Safe. Admin of the Portal and of the route registry, and the only thing
 /// that can approve or revoke a quote.
 export const SAFE = "0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB" as const;
+
+/// ArgusQuoteAdmissionModule, the on-chain gate that admits a new quote token.
+///
+/// Deployed 2026-09-13 in block 20,587,924 and enabled on the Safe as a module,
+/// so it can approve a quote WITHOUT a signature once a nomination has cleared
+/// six hours of keeper samples. It points at LAUNCH_PORTAL and carries all seven
+/// Portal generations as provenance sources, #7 included.
+export const ADMISSION_MODULE = "0x09F375Ce35614bF91cA89541a3FebBDd4209d7Ca" as const;
 
 /* ------------------------------------------------------------- thresholds -- */
 
@@ -126,11 +137,14 @@ export const CRANK_SILENCE_ALERT_HOURS = 12;
 /// The admission gates an approved quote is expected to keep clearing.
 ///
 /// These mirror ArgusQuoteAdmissionModule's MCAP_FLOOR_USD6 and
-/// LOCKED_FLOOR_USD6. The module is written but has never been deployed, so
-/// today nothing on chain re-checks an approved quote and a token can fall below
-/// the bar it was admitted on and stay approved indefinitely. That is exactly
-/// the report the operator asked for, and this panel can produce it off chain
-/// whether or not the module ever ships.
+/// LOCKED_FLOOR_USD6.
+///
+/// 🔴 THE MODULE IS NOW LIVE, AND IT STILL DOES NOT MAKE THIS CHECK REDUNDANT.
+/// Deployed 2026-09-13 in block 20,587,924, enabled on the Safe, not halted. But
+/// it gates ADMISSION and nothing more: it decides whether a quote gets in, and
+/// once a quote is approved the module never looks at it again. A token can fall
+/// below the bar it was admitted on and stay approved indefinitely, which is the
+/// report the operator asked for and the reason this stays an off-chain check.
 export const QUOTE_MCAP_FLOOR_USD = 250_000;
 export const QUOTE_LIQUIDITY_FLOOR_USD = 30_000;
 

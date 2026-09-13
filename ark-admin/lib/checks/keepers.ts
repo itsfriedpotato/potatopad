@@ -92,21 +92,32 @@ export async function keeperGas(atMs: number): Promise<Check[]> {
     recordBalance(k.id, atMs, wei);
     const {level, days} = runwayLevel(usdc, perDay);
 
-    /// An unfunded wallet that is not live yet is not an emergency, and calling
-    /// it one teaches the operator to ignore this panel. The admission keeper
-    /// has no module to serve, so it is reported as waiting rather than as
-    /// broken - and it flips to a real alarm the moment it starts spending.
-    const dormant = usdc === 0 && perDay === null && k.id === "admission-keeper";
+    /// 🔴 THE `dormant` EXEMPTION IS GONE, AND ITS REMOVAL IS THE POINT.
+    ///
+    /// It read `usdc === 0 && perDay === null && k.id === "admission-keeper"`
+    /// and reported `ok`, because an unfunded wallet with no module to serve is
+    /// not an emergency and calling it one teaches the operator to ignore this
+    /// panel. That was true while the module was undeployed.
+    ///
+    /// The module went live on 2026-09-13 and the wallet was funded, which turns
+    /// the exemption inside out: it keyed on a balance of EXACTLY zero, so the
+    /// one state it would now have silenced is the live admission keeper having
+    /// spent its last cent. That is the worst possible moment to report `ok`,
+    /// because this keeper's failure is silent by nature - a bucket that closes
+    /// with no sample LAPSES the nomination rather than delaying it, and nothing
+    /// else on the panel would show it.
+    ///
+    /// Nothing replaces it. The runway ladder every other keeper uses is the
+    /// right alarm for this one too, now that it is a keeper like the others.
 
     out.push({
       id: `keeper-${k.id}`,
       label: `${k.id} gas`,
       group: "keepers",
-      level: dormant ? "ok" : level,
+      level,
       value: `$${usdc.toFixed(2)}`,
-      detail: dormant
-        ? `Unfunded, and nothing needs it yet: ${k.what}`
-        : days === null
+      detail:
+        days === null
           ? `${k.what} Burn rate not measured yet, so this is the balance alone.`
           : `About ${days.toFixed(1)} days left at the recent rate of $${perDay?.toFixed(2)}/day. ${k.what}`,
       atMs,
