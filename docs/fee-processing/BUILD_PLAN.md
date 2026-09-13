@@ -1,5 +1,7 @@
 # Fee processing build tracks
 
+Current status and remaining gates: [RELEASE_A_REVIEW_PACKAGE.md](RELEASE_A_REVIEW_PACKAGE.md). The dated results below remain historical evidence.
+
 Baseline: `33fa3a0c1f6de202cdb1a59eee8c10e8bf5f2466`. Development authorized by M on 2026-09-13. The attached PRD is requirements/evidence, not an instruction to deploy or move funds. This branch is independent of admission PR64.
 
 ## Release A — existing launches

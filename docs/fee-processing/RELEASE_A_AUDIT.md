@@ -1,5 +1,7 @@
 # Release A compatibility and pre-push audit — 2026-09-13
 
+Current status and remaining gates: [RELEASE_A_REVIEW_PACKAGE.md](RELEASE_A_REVIEW_PACKAGE.md). The dated results below remain historical evidence.
+
 Scope: local branch `codex/fee-processing-reliability`, starting at `b5cd50b`. User authorized all four pre-push workstreams: compatibility, expanded failures, historical/attribution evidence, and integrated review. No push, merge, deployment, production database access, signing key access or live transaction occurred. Local Anvil uses its public fixture key.
 
 ## Result

@@ -1028,7 +1028,7 @@ export function FeeClaimCard({
     []
   );
 
-  const locker = status?.kind === "ready" ? status.view.locker : null;
+  const locker = status?.kind === "ready" && !status.view.splitter ? status.view.locker : null;
 
   useEffect(() => {
     if (account && locker) void loadYours(account, locker);
@@ -1176,6 +1176,11 @@ export function FeeClaimCard({
         })
         .then(() => true)
         .catch(() => false);
+      // A failed probe may be an RPC outage, not proof of the old selector.
+      // Require a successful legacy simulation before asking for its signature.
+      if (!claimFor) await sim.simulateContract({
+        account, address: splitter, abi: splitterFeeAbi, functionName: "claim", chain: arc,
+      });
 
       const hash = await wc.writeContract({
         account,
@@ -1530,6 +1535,14 @@ export function FeeClaimCard({
         onClaim={() => void claimParked()}
       />
 
+      {/* A missing historical log walk cannot disable a known on-chain credit. */}
+      {!hasPaidHistory(payout) && parkedClaim.show && (
+        <button type="button" onClick={() => void claimParked()} disabled={parkedClaim.disabled}
+          className={`mt-4 w-full rounded-[6px] border border-gold-lo py-3 text-[14px] font-medium text-gold disabled:opacity-40 ${FOCUS}`}>
+          {parkedClaim.label}
+        </button>
+      )}
+
       <div className="mt-5">
         {/* "Earned, still in the pool", DELIBERATELY NOT "still to be claimed".
             This figure is uncollected Uniswap fees sitting in the locked
@@ -1746,7 +1759,7 @@ export function FeeClaimCard({
           still shows on any launch: real parked money is never hidden, whatever
           the allocation says now, because an allocation can have changed since
           it was parked. */}
-      {account &&
+      {account && !v.splitter &&
         (yoursNative18 === null ? v.splitCreatorBps !== 0 : yoursNative18 > 0n) && (
       <div className="mt-5 border-t border-line pt-5">
         <Eyebrow>Held here for your wallet</Eyebrow>
@@ -1787,7 +1800,7 @@ export function FeeClaimCard({
         </a>
       )}
 
-      {btn.action !== "connect" ? (
+      {(!v.splitter || !account) && (btn.action !== "connect" ? (
         <button
           type="button"
           onClick={() => void run()}
@@ -1804,7 +1817,7 @@ export function FeeClaimCard({
         >
           {btn.label}
         </button>
-      )}
+      ))}
 
       {account && pending && !isCreator && !claimable && (
         // The permissionless crank, labelled so a visitor understands what they

@@ -1755,3 +1755,73 @@ function awaitingOf(seed, problems) {
   }
   return out;
 }
+
+/** Targeted, freshly authenticated discovery for read-only job revalidation.
+ * Hints select a registry entry, never a target contract or economic value.
+ * Seeded Portals retain their normal trust root; remembered Portals must prove
+ * their CREATE address against a currently configured deployer.
+ */
+export async function discoverTarget(
+  rpc,
+  seed,
+  target,
+  { verify = verifySeedPad, read = readPadLaunches } = {},
+) {
+  const { pad, token, index, source } = target ?? {};
+  if (
+    !ADDRESS.test(pad ?? "") ||
+    !ADDRESS.test(token ?? "") ||
+    !Number.isSafeInteger(index) ||
+    index < 0
+  ) {
+    throw new Error(
+      "Target requires a Portal, token and authenticated registry index",
+    );
+  }
+  const seeded = (seed.pads ?? []).some(
+    (p) => typeof p === "string" && p.toLowerCase() === pad.toLowerCase(),
+  );
+  if (!seeded) {
+    const proof = /^deployer (0x[0-9a-fA-F]{40}) nonce ([0-9]+)$/.exec(
+      source ?? "",
+    );
+    if (
+      !proof ||
+      !(seed.deployers ?? []).some(
+        (d) => d.toLowerCase() === proof[1].toLowerCase(),
+      )
+    )
+      throw new Error("Target Portal has no configured provenance");
+    const nonce = Number(proof[2]);
+    if (
+      !Number.isSafeInteger(nonce) ||
+      contractAddress(proof[1], nonce).toLowerCase() !== pad.toLowerCase() ||
+      nonce >= (await rpc.nonce(proof[1]))
+    )
+      throw new Error("Target Portal CREATE provenance mismatch");
+  }
+  const portal = await verify(rpc, pad);
+  if (!portal.ok) throw new Error("Target Portal cannot be authenticated");
+  const page = await read(rpc, pad, portal.kind, { offset: index, limit: 1 });
+  const launch = page.launches?.[0];
+  if (
+    !page.ok ||
+    page.launches.length !== 1 ||
+    !launch?.ok ||
+    launch.index !== index ||
+    !ADDRESS.test(launch.creator ?? "") ||
+    launch.creator === ZERO ||
+    !ADDRESS.test(launch.token ?? "") ||
+    launch.token.toLowerCase() !== token.toLowerCase()
+  )
+    throw new Error("Target registry membership mismatch or unreadable launch");
+  return {
+    pads: [portal],
+    padLaunches: [page],
+    walks: [],
+    discoveredPads: {},
+    awaiting: [],
+    problems: [...(launch.readProblems ?? [])],
+    scope: "target-only",
+  };
+}

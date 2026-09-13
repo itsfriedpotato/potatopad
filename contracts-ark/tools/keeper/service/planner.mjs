@@ -24,6 +24,22 @@ export async function verifySnapshot(rpc, at, hash) {
   if (!current?.hash || current.hash.toLowerCase() !== hash.toLowerCase())
     throw new Error("Canonical block changed during snapshot read");
 }
+export async function verifiedDiscoveryCache(rpc, state, at) {
+  const anchor = state?.registryAnchor;
+  if (!anchor) return {};
+  if (BigInt(anchor.block) > at)
+    throw new Error("Discovery cache ahead of planner snapshot");
+  const b = await rpc.send("eth_getBlockByNumber", [
+    "0x" + BigInt(anchor.block).toString(16),
+    false,
+  ]);
+  if (!b?.hash) throw new Error("Discovery cache anchor unavailable");
+  if (b.hash.toLowerCase() !== anchor.hash.toLowerCase()) return {};
+  return {
+    discoveredPads: state.discoveredPads ?? {},
+    deployerHighWater: state.deployerHighWater ?? {},
+  };
+}
 export class Planner {
   constructor(store, config, { rpc, run = runKeeper } = {}) {
     this.store = store;
@@ -64,6 +80,19 @@ export class Planner {
       if (cursor && at < BigInt(cursor.block_number))
         throw new Error("Chain head behind planner cursor");
       let state = cursor?.state ?? {};
+      // Discovery already walked the trusted deployer at a canonical registry
+      // anchor. Reuse only its provenance on a planner's first pass; financial
+      // state and every launch are still read fresh by the full planner.
+      if (!cursor) {
+        const events = (
+          await this.store.pool.query(
+            "SELECT state FROM fee_cursors WHERE name=$1",
+            [`events:${this.c.chainId}`],
+          )
+        ).rows[0]?.state;
+        state = await verifiedDiscoveryCache(this.rpc, events, at);
+      }
+
       if (cursor) {
         const b = await this.rpc.send("eth_getBlockByNumber", [
           "0x" + BigInt(cursor.block_number).toString(16),
@@ -204,7 +233,7 @@ export class Planner {
   async replan(job) {
     const row = (
       await this.store.pool.query(
-        "SELECT metadata FROM fee_launches WHERE id=$1",
+        "SELECT metadata,portal,token FROM fee_launches WHERE id=$1",
         [job.launch_id],
       )
     ).rows[0];
@@ -212,6 +241,7 @@ export class Planner {
     const { at, hash } = await this.snapshot();
     const run = await this.store.run(this.c, at);
     let match = null;
+    let metrics = {};
     const capture = (actions) => {
       for (const a of actions)
         if (
@@ -222,15 +252,36 @@ export class Planner {
           match = a;
     };
     try {
+      const provenance = (
+        await this.store.pool.query(
+          "SELECT state FROM fee_cursors WHERE name=$1",
+          [`events:${this.c.chainId}`],
+        )
+      ).rows[0]?.state?.discoveredPads?.[row.portal.toLowerCase()];
       const result = await this.run({
-        argv: this.args(at),
+        // Holder enumeration is only needed when revalidating holder payments.
+        argv: this.args(at).filter(
+          (x) => job.action === "distribute" || x !== "--holders",
+        ),
         initialState: {},
-        launchFilter: row.metadata.token,
+        targetLaunch: {
+          pad: row.portal,
+          token: row.token,
+          index: row.metadata.index,
+          source: provenance?.source,
+        },
+        launchFilter: row.token,
         observer: {
           discovery: async () => {},
           launch: async ({ actions }) => capture(actions),
           routes: async ({ actions }) => capture(actions),
-          complete: async () => {},
+          complete: async ({ out }) => {
+            metrics = {
+              rpcCalls: out.rpcCalls,
+              rpcCacheHits: out.rpcCacheHits,
+              launches: out.launches.length,
+            };
+          },
         },
       });
       await verifySnapshot(this.rpc, at, hash);
@@ -251,7 +302,7 @@ export class Planner {
         [
           run,
           result === 0 ? "complete" : "incomplete",
-          { role: "revalidation", job: job.id },
+          { role: "revalidation", job: job.id, ...metrics },
         ],
       );
       return match;

@@ -59,7 +59,7 @@ import {fileURLToPath} from "node:url";
 
 import {selfTest} from "./lib/abi.mjs";
 import {Rpc} from "./lib/rpc.mjs";
-import {discover} from "./lib/discover.mjs";
+import {discoverTarget, discover} from "./lib/discover.mjs";
 import {gwei, usdc} from "./lib/economics.mjs";
 import {birthBlock, readOwed, scanHolderCandidates, toNative18, updateSkipLedger} from "./lib/holders.mjs";
 import {
@@ -297,7 +297,7 @@ async function lastCollect(rpc, locker, head, state, {lookbackBlocks = 100_000n}
   return {block: last, known: true, searchedFrom: from, logs};
 }
 
-export async function runKeeper({argv = process.argv.slice(2), observer = null, initialState, launchFilter} = {}) {
+export async function runKeeper({argv = process.argv.slice(2), observer = null, initialState, launchFilter, targetLaunch} = {}) {
   const opts = parseArgs(argv);
   if (observer && (opts.send || opts.rehearse)) throw new Error("Observed runs are read-only");
   if (opts.help) return usage(), 0;
@@ -397,7 +397,11 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
   // that measured nothing.
   let disc;
   try {
-    disc = await discover(rpc, seed, state);
+    if (targetLaunch) {
+      if (!observer || !rpc.pinned) throw new Error("Targeted runs require a pinned read-only observer");
+      if (Number(await rpc.send("eth_chainId", [])) !== seed.chainId) throw new Error("Target chain mismatch");
+      disc = await discoverTarget(rpc, seed, targetLaunch);
+    } else disc = await discover(rpc, seed, state);
   } catch (e) {
     if (observer) throw new Error("Discovery unavailable; no completion cursor advanced");
     console.error(`discovery could not complete: ${e.message}`);

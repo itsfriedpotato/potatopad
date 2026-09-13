@@ -21,16 +21,20 @@ const artifact = async (name, file = name) =>
       "utf8",
     ),
   );
-for (const revision of [
+for (const { revision, withPrincipal } of [
   "ArgusV4HookedSplitter",
   "ArgusV4HookedSplitter6",
   "ArgusV4HookedSplitter7",
-])
+].flatMap((revision) =>
+  [false, true].map((withPrincipal) => ({ revision, withPrincipal })),
+))
   test(
     revision +
+      (withPrincipal ? " with retained liquidity" : "") +
       ": actual splitter: planner, durable queue, lost acknowledgment, restart, receipt, claim-for without a swap",
     { skip: !db, timeout: 120000 },
-    async () => {
+    async (t) => {
+      const started = performance.now();
       const schema = "pipeline_" + randomUUID().replaceAll("-", "");
       const root = new Store(db);
       await root.pool.query(`CREATE SCHEMA ${schema}`);
@@ -141,7 +145,7 @@ for (const revision of [
             tickSpacing: 200,
             quoteIsToken0: false,
             treasuryBps: 1000,
-            allocation: [10000, 0, 0, 0],
+            allocation: withPrincipal ? [5000, 0, 0, 5000] : [10000, 0, 0, 0],
           },
         ]);
         await send(splitter, splitterArtifact.abi, "bindRange", [-200, 200]);
@@ -208,6 +212,7 @@ for (const revision of [
           });
           return 0;
         };
+        const readyAt = performance.now();
         let planner = new Planner(store, config, { run });
         await planner.pass();
         assert.equal(
@@ -234,6 +239,7 @@ for (const revision of [
           }).tick(),
           /lost acknowledgment/,
         );
+        const firstAttemptMs = performance.now() - readyAt;
         const pending = await store.pending(5042, chain.signer);
         assert.equal(pending.length, 1);
         assert.equal(pending[0].state, "prepared");
@@ -244,7 +250,7 @@ for (const revision of [
           functionName: "claimableQuote6",
           args: [creator],
         });
-        assert.equal(credited, 90000000n);
+        assert.equal(credited, withPrincipal ? 45000000n : 90000000n);
         // Restart the application while exact signed bytes and receipt evidence remain in Postgres.
         await store.close();
         store = new Store(scoped.href);
@@ -268,7 +274,30 @@ for (const revision of [
           await store.pool.query("SELECT outcome FROM fee_attempts")
         ).rows[0].outcome;
         assert.equal(outcome.problem, undefined);
-        assert.equal(outcome.carried.quote6, "0");
+        assert.equal(
+          outcome.carried.quote6,
+          "0",
+          "distributed carry excludes already allocated liquidity principal",
+        );
+        assert.equal(
+          await pc.readContract({
+            address: splitter,
+            abi: splitterArtifact.abi,
+            functionName: "pendingPrincipalQuote6",
+          }),
+          withPrincipal ? 45000000n : 0n,
+        );
+        t.diagnostic(
+          JSON.stringify({
+            revision,
+            withPrincipal,
+            firstAttemptMs: Math.round(firstAttemptMs),
+            throughRecoveryMs: Math.round(performance.now() - readyAt),
+            setupAndPipelineMs: Math.round(performance.now() - started),
+            scope:
+              "Local Anvil + durable Postgres; injected registry; not live RPC throughput",
+          }),
+        );
         await store.pause("test", true);
         await store.close();
         const balance = () =>
@@ -286,7 +315,7 @@ for (const revision of [
         ]);
         assert.equal(
           await balance(),
-          before + (native ? 90n * 10n ** 18n : 90000000n),
+          before + credited * (native ? 10n ** 12n : 1n),
         );
         assert.equal(
           receipt.logs.filter(

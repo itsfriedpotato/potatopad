@@ -1,5 +1,7 @@
 # Release A discovery follow-up — 2026-09-13
 
+Current status and remaining gates: [RELEASE_A_REVIEW_PACKAGE.md](RELEASE_A_REVIEW_PACKAGE.md). The dated results below remain historical evidence.
+
 Scope: local follow-up to0d86b85. No push, deployment, production database, signing key or live transaction. Public RPC requests and local EVM replay are read-only with respect to Arc.
 
 ## Root cause and changes
