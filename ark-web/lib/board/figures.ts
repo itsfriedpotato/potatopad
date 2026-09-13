@@ -214,7 +214,12 @@ const FILL_FILE = "fills.json";
 /// so this should never reject. It runs anyway because these values are
 /// interpolated into a URL: a shape check is the cheapest possible answer to
 /// that, and it costs one regex per launch.
-function addressesOf(tokens: readonly string[]): string[] {
+/// EXPORTED SO THE MEMO KEY CAN BE PINNED, not because anything else wants it.
+/// `readIndex` is memoised on this function's output joined with commas, and a
+/// second caller that normalises even slightly differently misses the memo and
+/// silently pays another full paged scan. lib/board/crown.test.ts asserts that
+/// two spellings of one board produce one key.
+export function addressesOf(tokens: readonly string[]): string[] {
   const out = new Set<string>();
   for (const t of tokens) {
     const a = (t ?? "").trim().toLowerCase();
@@ -379,6 +384,26 @@ const readIndex = cache(async (tokenCsv: string): Promise<IndexRead> => {
     ms: Date.now() - t0,
   };
 });
+
+/// The same paged read, for a SECOND fold over the same rows.
+///
+/// 🔴 IT EXISTS SO THE SECOND FOLD IS FREE, AND IT MUST NORMALISE THE TOKEN LIST
+/// ITSELF TO BE. `readIndex` is memoised by `cache()` on its string argument, so
+/// a caller that builds that string even slightly differently - unsorted, mixed
+/// case, a duplicate left in - misses the memo and pays six more round trips on
+/// every home page render, with nothing on screen saying so. `addressesOf` is
+/// module private and is the only spelling that hits; exporting the raw
+/// `readIndex` would hand every caller the chance to get it wrong. So callers
+/// hand over the board's addresses in any order and this makes the key.
+///
+/// lib/board/crown.ts is the first caller: first crossings of $30,000 come out
+/// of the same `argus_fills` rows the four columns above are already paged for,
+/// so the crown costs one extra fold and zero requests. Check that claim with
+/// `IndexRead.requests`, which a second call inside one render reports as the
+/// first call's number rather than adding to it.
+export async function readBoardIndex(tokens: readonly string[]): Promise<IndexRead> {
+  return readIndex(addressesOf(tokens).join(","));
+}
 
 /* ------------------------------------------------------------------ *
  * The fold

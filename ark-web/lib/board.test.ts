@@ -15,7 +15,14 @@ import assert from "node:assert/strict";
 import {describe, it} from "node:test";
 import type {Abi, Address} from "viem";
 
-import {launchStage, pickKing, readBoardWith, taxSplit, type BoardEntry} from "./board";
+import {
+  launchStage,
+  pickKing,
+  readBoardWith,
+  taxSplit,
+  type BoardEntry,
+  type Crossings,
+} from "./board";
 import {quoteRawPerTokenX18} from "./quotePricing";
 import {poolIdFor, USDC_6, V4_POOL_FEE, V4_TICK_SPACING} from "./v4";
 
@@ -68,9 +75,22 @@ describe("which stage of the curve a launch is on", () => {
 ///
 /// `pickKing` moved out of app/page.tsx to be reachable from here at all: it was
 /// a module-private function in a server component, so the rule it encodes had
-/// no test and was changed twice on reasoning alone. These pin the two claims
-/// the card makes on the reader's behalf - that $30,000 is what takes the crown,
-/// and that an idle board does not hand it around.
+/// no test and was changed twice on reasoning alone.
+///
+/// 🔴 THE CLAIM THESE NOW PIN IS RECENCY, NOT SIZE, AND THE TWO ARE OPPOSITE
+/// WHERE IT MATTERS. The old block asserted that "a token just over the floor
+/// dethrones a far larger graduate" and that the crown falls back to "the
+/// largest when nothing is on the curve" - and that second rule is what pinned
+/// the hero on $ARGUS at $2.1M forever, because every Argus launch has
+/// graduated and the contender set was therefore always empty. The crown now
+/// goes to whoever crossed $30,000 MOST RECENTLY, so the tests that earn their
+/// place are the ones a size ordering cannot pass: that a much larger token
+/// does not take it, and that a token which has held it can never take it back.
+///
+/// PROVEN OVER LITERALS, WHICH IS THE ONLY WAY IT CAN BE PROVEN HERE. First
+/// crossings come out of a Postgres index no development machine can reach, so
+/// "which token is crowned today" is a fact about that data rather than about
+/// this rule. The rule is a pure function of a map, and that is what these pin.
 describe("pickKing", () => {
   const t = (over: Partial<BoardEntry> & {address: string}): BoardEntry =>
     ({
@@ -92,77 +112,152 @@ describe("pickKing", () => {
 
   const usdc = (n: number) => (BigInt(n) * 1_000_000n).toString();
 
-  it("crowns the biggest token that has cleared $30,000", () => {
-    const king = pickKing([
-      t({address: "0xa", marketCapUsdc6: usdc(31_000)}),
-      t({address: "0xb", marketCapUsdc6: usdc(42_000)}),
-      t({address: "0xc", marketCapUsdc6: usdc(29_999)}),
-    ]);
-    assert.equal(king?.address, "0xb");
-    assert.equal(king?.reason, "climbing");
+  /// Everything indexed and nothing unrankable, which is the ordinary board.
+  const crossed = (first: Record<string, number>): Crossings => ({
+    first: new Map(Object.entries(first)),
+    unrankable: [],
   });
 
-  // The floor is the bar, not the incumbent's cap. This is the whole of "get
-  // your coin to ~$30,000 to dethrone the current king": a challenger that
-  // clears the floor takes the crown off a much larger GRADUATED token, because
-  // graduated tokens never contend in the first place.
-  it("a token just over the floor dethrones a far larger graduate", () => {
-    const king = pickKing([
-      t({address: "0xbig", marketCapUsdc6: usdc(400_000), graduated: true}),
-      t({address: "0xnew", marketCapUsdc6: usdc(30_000)}),
-    ]);
-    assert.equal(king?.address, "0xnew");
+  it("crowns the most recent first crosser", () => {
+    const k = pickKing(
+      [
+        t({address: "0xa", marketCapUsdc6: usdc(31_000)}),
+        t({address: "0xb", marketCapUsdc6: usdc(42_000)}),
+        t({address: "0xc", marketCapUsdc6: usdc(90_000)}),
+      ],
+      crossed({"0xa": 100, "0xb": 300, "0xc": 200})
+    );
+    assert.equal(k.state, "crowned");
+    assert.equal(k.state === "crowned" && k.king.address, "0xb");
   });
 
-  it("ignores anything under the floor, however close", () => {
-    const king = pickKing([t({address: "0xa", marketCapUsdc6: usdc(29_999)})]);
-    assert.equal(king?.reason, "largest");
+  // 🔴 THE WHOLE POINT, AND THE ONE A SIZE ORDERING FAILS. $ARGUS at $2.1M is
+  // seventy times the bar and it does not matter: it crossed first, so it sits
+  // behind everything that crossed after it, permanently.
+  it("a small newcomer outranks a token seventy times its size", () => {
+    const k = pickKing(
+      [
+        t({address: "0xargus", marketCapUsdc6: usdc(2_100_000), graduated: true}),
+        t({address: "0xnew", marketCapUsdc6: usdc(30_100)}),
+      ],
+      crossed({"0xargus": 1_000, "0xnew": 2_000})
+    );
+    assert.equal(k.state === "crowned" && k.king.address, "0xnew");
   });
 
-  // "When there's nothing - the existing one stays." Nothing persists the king;
-  // an unchanged board recomputes to the same answer, which is the same thing
-  // seen from the reader's side.
-  it("an idle board returns the same king every time", () => {
+  // 🔴 "NEVER CROWN THE SAME TOKEN TWICE", AND IT IS THE ORDERING THAT GIVES IT
+  // RATHER THAN A FLAG. The former king pumps to twenty times the new king's cap
+  // and the new king dumps to nearly nothing; neither price moves the crossing
+  // that decided it, so the crown does not go back.
+  it("a token that has held the crown can never take it back", () => {
     const board = [
-      t({address: "0xa", marketCapUsdc6: usdc(33_000)}),
-      t({address: "0xb", marketCapUsdc6: usdc(38_000)}),
+      t({address: "0xold", marketCapUsdc6: usdc(4_000_000)}),
+      t({address: "0xnew", marketCapUsdc6: usdc(900)}),
     ];
-    assert.equal(pickKing(board)?.address, pickKing([...board].reverse())?.address);
+    const k = pickKing(board, crossed({"0xold": 1_000, "0xnew": 2_000}));
+    assert.equal(k.state === "crowned" && k.king.address, "0xnew");
   });
 
-  // Every Argus launch has graduated, so this is the board as it stands today:
-  // the floor tier is empty and the crown falls to the largest overall rather
-  // than leaving a hole in the hero.
-  it("falls back to the largest when nothing is on the curve", () => {
-    const king = pickKing([
-      t({address: "0xa", marketCapUsdc6: usdc(144_000), graduated: true}),
-      t({address: "0xb", marketCapUsdc6: usdc(393_000), graduated: true}),
-    ]);
-    assert.equal(king?.address, "0xb");
-    assert.equal(king?.reason, "bonded");
+  // Graduated tokens contend now, which the old rule forbade. Under recency
+  // that is safe: this one holds the crown until something crosses after it,
+  // rather than forever.
+  it("crowns a graduated token when its crossing is the latest", () => {
+    const k = pickKing(
+      [
+        t({address: "0xa", marketCapUsdc6: usdc(31_000)}),
+        t({address: "0xgrad", marketCapUsdc6: usdc(500_000), graduated: true}),
+      ],
+      crossed({"0xa": 100, "0xgrad": 200})
+    );
+    assert.equal(k.state === "crowned" && k.king.address, "0xgrad");
   });
 
-  // A token past its bond tick with the Portal's flag unlatched is not
-  // graduated and clamps to 10,000 bps, so it contends and wins. It must not be
-  // told it is still boarding.
-  it("names a finished curve bondable rather than climbing", () => {
-    const king = pickKing([t({address: "0xa", marketCapUsdc6: usdc(46_000), boardingBps: 10_000})]);
-    assert.equal(king?.reason, "bondable");
+  // A graduated king has LEFT the curve, so there is no progress to draw. It is
+  // not 100% boarded and it is not 0%: `boardingBps` is absent and the card
+  // omits the bar rather than painting a full or an empty one.
+  it("hands a graduated king no boarding bar at all", () => {
+    const k = pickKing(
+      [t({address: "0xg", marketCapUsdc6: usdc(80_000), graduated: true, boardingBps: 10_000})],
+      crossed({"0xg": 10})
+    );
+    assert.equal(k.state === "crowned" && k.king.boardingBps, null);
   });
 
-  // The card draws a curve bar under the cap. A launch with no recorded bond
-  // tick has no progress to put in it, so it cannot wear the crown on a claim
-  // about the curve - it may still be the largest.
-  it("will not crown a launch with no bond tick to measure", () => {
-    const king = pickKing([
-      t({address: "0xa", marketCapUsdc6: usdc(80_000), boardingBps: null}),
-      t({address: "0xb", marketCapUsdc6: usdc(31_000)}),
-    ]);
-    assert.equal(king?.address, "0xb");
+  // A launch with no recorded bond tick used to be barred from the crown purely
+  // because the card could not draw its bar. It wins now, and the bar is what
+  // gives way.
+  it("crowns a launch with no bond tick, and draws no bar for it", () => {
+    const k = pickKing(
+      [
+        t({address: "0xnotick", marketCapUsdc6: usdc(31_000), boardingBps: null}),
+        t({address: "0xb", marketCapUsdc6: usdc(99_000)}),
+      ],
+      crossed({"0xnotick": 200, "0xb": 100})
+    );
+    assert.equal(k.state === "crowned" && k.king.address, "0xnotick");
+    assert.equal(k.state === "crowned" && k.king.boardingBps, null);
   });
 
-  it("has no king on an empty board", () => {
-    assert.equal(pickKing([]), null);
+  it("carries the crossing through, because the card states it", () => {
+    const k = pickKing([t({address: "0xa"})], crossed({"0xa": 1_700_000_000}));
+    assert.equal(k.state === "crowned" && k.king.crossedAtSec, 1_700_000_000);
+  });
+
+  // "When there's nothing - the existing one stays." An unchanged index
+  // recomputes to the same winner, and the address tiebreak is what keeps that
+  // true of two tokens that crossed in the same second.
+  it("an idle board returns the same king however the rows are ordered", () => {
+    const board = [t({address: "0xa"}), t({address: "0xb"})];
+    const c = crossed({"0xa": 500, "0xb": 500});
+    const one = pickKing(board, c);
+    const other = pickKing([...board].reverse(), c);
+    assert.equal(one.state === "crowned" && one.king.address, "0xa");
+    assert.equal(other.state === "crowned" && other.king.address, "0xa");
+  });
+
+  // Nobody has crossed, but somebody could have. That is a race, and the card
+  // renders the bar to beat rather than nothing at all.
+  it("is open when a rankable launch simply has not crossed", () => {
+    const k = pickKing([t({address: "0xa", marketCapUsdc6: usdc(9_000)})], crossed({}));
+    assert.equal(k.state, "open");
+  });
+
+  // 🔴 THE ARGUS-QUOTED CASE, AND IT MUST NOT READ AS AN OPEN RACE. The PnL
+  // keeper indexes USDC-quoted launches only, so a board of alt-quoted launches
+  // has no rows for anything on it. "Nothing has crossed yet" would be a
+  // confident sentence about tokens nothing has ever looked at.
+  it("is unknown, not open, when every launch is unrankable", () => {
+    const k = pickKing([t({address: "0xa"}), t({address: "0xb"})], {
+      first: new Map(),
+      unrankable: ["0xa", "0xb"],
+    });
+    assert.equal(k.state, "unknown");
+  });
+
+  it("is open when only SOME launches are unrankable", () => {
+    const k = pickKing([t({address: "0xa"}), t({address: "0xb"})], {
+      first: new Map(),
+      unrankable: ["0xa"],
+    });
+    assert.equal(k.state, "open");
+  });
+
+  // An index that could not be read is not an empty index. Same rule as
+  // `BoardFigures.ok`, and here it decides which of two sentences the hero says.
+  it("is unknown when the index could not be read at all", () => {
+    assert.equal(pickKing([t({address: "0xa"})], null).state, "unknown");
+  });
+
+  it("is unknown on an empty board", () => {
+    assert.equal(pickKing([], crossed({})).state, "unknown");
+  });
+
+  // The map is keyed lowercase, because every address in the fills index is. A
+  // checksummed board row compared against it is a miss, and a board of misses
+  // renders as a board where nothing has ever crossed.
+  it("matches a checksummed board row against the lowercase index", () => {
+    const k = pickKing([t({address: "0xAbCd"})], crossed({"0xabcd": 42}));
+    assert.equal(k.state === "crowned" && k.king.crossedAtSec, 42);
   });
 });
 
