@@ -297,9 +297,15 @@ async function lastCollect(rpc, locker, head, state, {lookbackBlocks = 100_000n}
   return {block: last, known: true, searchedFrom: from, logs};
 }
 
-export async function runKeeper({argv = process.argv.slice(2), observer = null, initialState, launchFilter, targetLaunch} = {}) {
+export async function runKeeper({argv = process.argv.slice(2), observer = null, initialState, launchFilter, targetLaunch, actionFilter} = {}) {
   const opts = parseArgs(argv);
   if (observer && (opts.send || opts.rehearse)) throw new Error("Observed runs are read-only");
+  // Internal queue revalidation may omit unrelated reports, never the selected
+  // action's own eligibility/pricing/simulation. The ordinary full run is intact.
+  if (actionFilter && (!observer || !targetLaunch || opts.atBlock == null || !SENDABLE.has(actionFilter))) {
+    throw new Error("Action filtering requires a pinned, targeted read-only observer and a sendable action");
+  }
+  const wants = action => !actionFilter || actionFilter === action;
   if (opts.help) return usage(), 0;
   if (opts.bad) {
     console.error(`unknown option: ${opts.bad}`);
@@ -506,7 +512,7 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
         row.quoteDecimals = L.quoteDecimals ?? null;
       }
 
-      if (L.locker) {
+      if (L.locker && wants("collect")) {
         let lc;
         try {
           lc = await lastCollect(rpc, L.locker, head, state);
@@ -522,14 +528,14 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
         row.secondsSinceLastCollect = L.secondsSinceLastCollect;
       }
 
-      // 🔴 BEFORE ANY ECONOMIC QUESTION: DOES THE CREATOR SHARE ARRIVE AT ALL?
+      // 🔴 BEFORE COLLECTION: DOES THE CREATOR SHARE ARRIVE AT ALL?
       // `inspectCreatorRoute` is the instrument for the IN_KIND stranding trap -
       // a locker whose creator is an IN_KIND reward tracker parks the creator's
       // half of every harvest where nothing can ever claim it. It is a
       // deployment constraint on frozen contracts, so all a keeper can do is
       // refuse to be the thing that springs it, loudly.
       let route = null;
-      try {
+      if (wants("collect") || wants("creator-claim")) try {
         route = await inspectCreatorRoute(rpc, L);
         if (!route.ok) problems.push(`${L.symbol ?? L.token} creator route: ${route.why}`);
         if (route.route && route.route !== "eoa") out.actions.push(route);
@@ -568,7 +574,7 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
         row.quotePrice = priceOnRow(pricing.quotePrice);
       }
 
-      try {
+      if (wants("collect")) try {
         const c = await planCollect(rpc, L, {...ctx, creatorRoute: route, ...pricing});
         if (!c.ok) problems.push(`${L.symbol ?? L.token} collect: ${c.why}`);
         out.actions.push(c);
@@ -577,7 +583,7 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
         out.actions.push({action: "collect", symbol: L.symbol, locker: L.locker, ok: false, why: e.message});
       }
 
-      try {
+      if (wants("syncDeposit")) try {
         const s = await planSync(rpc, L, {...ctx, ...pricing});
         if (!s.ok) problems.push(`${L.symbol ?? L.token} syncDeposit: ${s.why}`);
         out.actions.push(s);
@@ -593,7 +599,7 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
       // everybody it is owed to. `planSplitterDistribute` returns an ordinary
       // `act: false` row on the two lines that have no splitter, so this is one
       // call for every launch rather than a branch here on the kind.
-      try {
+      if (wants("splitter-distribute")) try {
         const sp = await planSplitterDistribute(rpc, L, {...ctx, ...pricing});
         if (!sp.ok) problems.push(`${L.symbol ?? L.token} splitter distribute: ${sp.why}`);
         // Only a line that HAS the stage gets a row, plus any row that is a
@@ -611,7 +617,7 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
       // creators claim their own, from the site. The row exists so an operator
       // can see a share waiting and tell them. It is inert on every earlier
       // Portal and gets no row there.
-      try {
+      if (wants("creator-claim")) try {
         const cl = await planCreatorClaim(rpc, L, {...ctx, creatorRoute: route, ...pricing});
         if (!cl.ok) problems.push(`${L.symbol ?? L.token} creator claim: ${cl.why}`);
         if (L.quoteAsset !== undefined || !cl.ok) out.actions.push(cl);
@@ -626,7 +632,7 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
       // the one thing in this report that is not about latency: a queue that
       // reaches its deadline is paid out in kind, and the holders' share of it
       // goes into liquidity where no holder ever receives it.
-      if (L.portalRevision === 7) {
+      if (L.portalRevision === 7 && wants("convert")) {
         row.portalRevision = 7;
         row.converts = L.converts ?? null;
         row.payoutAsset = L.payoutAsset ?? null;
@@ -655,7 +661,7 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
         }
       }
 
-      if (opts.holders) {
+      if (opts.holders && wants("distribute")) {
        try {
         const d = await planDistribute(rpc, L, {...ctx, ...pricing}, (tracker, launch) =>
           holderReader(rpc, tracker, launch, head, state)

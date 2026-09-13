@@ -271,6 +271,7 @@ export class Planner {
           source: provenance?.source,
         },
         launchFilter: row.token,
+        actionFilter: job.action,
         observer: {
           discovery: async () => {},
           launch: async ({ actions }) => capture(actions),

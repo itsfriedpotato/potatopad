@@ -1,8 +1,8 @@
 # Release A — current local review package
 
-**Verdict: local review candidate, not production-approved.** Nothing was pushed, merged, deployed or signed on a public chain. Release B remains design-only. This document supersedes the earlier handoff/status summaries; their chronological history is preserved under `history/`.
+**Verdict: local review candidate with a confirmed full-planner performance blocker; not production-ready.** Nothing was pushed, merged, deployed or signed on a public chain. Release B remains design-only. This document supersedes the earlier handoff/status summaries; their chronological history is preserved under `history/`.
 
-Branch: `codex/fee-processing-reliability`. PRD baseline: `33fa3a0c1f6de202cdb1a59eee8c10e8bf5f2466`. This final pass follows local commit `0443af6`. No production Solidity source differs from the PRD baseline. Current tests do not replace Potato's review or deployment verification.
+Branch: `codex/fee-processing-reliability`. PRD baseline: `33fa3a0c1f6de202cdb1a59eee8c10e8bf5f2466`. This live-read follow-up follows local commit `495fc5e`. No production Solidity source differs from the PRD baseline. Current tests do not replace Potato's review or deployment verification.
 
 ## What users and operators get
 
@@ -16,7 +16,7 @@ Operators have status/search/export, worker/build/RPC/funding visibility, per-as
 
 | Item | Completed locally | Boundary |
 |---|---|---|
-| Revalidation cost | A job authenticates one Portal and one token at its exact registry index; fresh ABI, processing and price/route state still come from chain. Unseeded Portals require CREATE provenance from a configured deployer. Holder scans run only for holder-payment revalidation. Planner startup can reuse canonically anchored discovery provenance. Per-job RPC counts are recorded. | Main planning still refreshes all launch state. No claim that this establishes a five-minute production planning cycle. A live targeted benchmark remains pending. |
+| Revalidation cost | A job authenticates one Portal and one token at its exact registry index; fresh ABI, processing and price/route state still come from chain. Unseeded Portals require CREATE provenance from a configured deployer. Revalidation plans only the queued action; collection retains its creator-route guard and history, and holder scans run only for holder-payment revalidation. Planner startup can reuse canonically anchored discovery provenance. Per-job RPC counts are recorded. | Main planning still refreshes all launch state. No claim that this establishes a five-minute production planning cycle. The live targeted benchmark is recorded in `LIVE_PLANNING_FOLLOWUP.md`. A full pass hit its ten-minute bound before its first eligibility evaluation on the tested public endpoint. |
 | Complete-pipeline workload | Real Postgres/service stages exercised with mixed splitter, holder and shared-route jobs, modeled RPC latency and carried receipts; two load/delay scenarios below. Six actual-EVM pipeline cases cover three splitter generations, allocated liquidity principal, lost acknowledgment, restart and claim. | Mixed-workload chain readers/plans/receipts are injected. EVM fixtures inject registry/AMM dependencies. Actual production peak, provider rate limits and full planner throughput remain unverified. |
 | Combined failure and browser coverage | Existing route/fairness/reorg/receipt/outage tests remain green. The actual creator claim component was rendered and clicked against a disposable Anvil splitter with processing API503 and no history. The RPC-simulation outage variant sends nothing. | Browser wallet and registry discovery are fixtures. Hosted extension-wallet, native Arc execution and every real deployed quote/reward combination still require representative deployment rehearsal. |
 | Review consolidation | Current acceptance matrix, findings, source map, evidence, run instructions and Potato checklist are in this package. Historical reports retained without presenting stale counts as current. | Final review and release authorization are still required. |
@@ -28,13 +28,15 @@ Operators have status/search/export, worker/build/RPC/funding visibility, per-as
 3. **Credited creator funds had no usable UI claim without history:** reproduced in the browser with90USDC credit. The historical component hid the only splitter claim control, while the generic locker path rendered an irrelevant unavailable balance. Added a history-independent splitter claim control and confined the old locker controls/reads to locker-based launches.
 4. **RPC failure mistaken for a legacy claim selector:** the fallback now requires its own successful simulation before signature submission.
 
+5. **Queued jobs repeated unrelated action planning:** selected-action revalidation now omits unrelated collect/splitter/holder/creator reports, while preserving the selected action’s own fresh authentication, pricing, eligibility and simulation. Filters are restricted to pinned, targeted, observed read-only runs and sendable action names. Full planning is unchanged.
+
 Test fixture corrections are also recorded: allocated liquidity principal is not the `Distributed` event's unprocessed carry; a conversion fixture must use a forwarder distinct from the splitter; attempt plans are joined from the durable job row. These failures were corrected in fixtures without weakening production assertions, locks or contract pins.
 
 ## Executed evidence
 
 | Check | Result | What it establishes |
 |---|---|---|
-| Final service suite | **81 passed,0 failed,0 skipped** | Real Postgres and local Anvil cases; targeted identity/cache tests; queue, locking, fencing, restart, reorg, receipts, authorization, restore and mixed-stage fixture checks. |
+| Final service suite | **82 passed,0 failed,0 skipped** | Real Postgres and local Anvil cases; targeted identity/cache tests; queue, locking, fencing, restart, reorg, receipts, authorization, restore and mixed-stage fixture checks. |
 | Legacy keeper suite | **127 passed,0 failed,0 skipped** | Existing planner/sender interpreter regressions remain green. |
 | Web tests | **1,628 passed,0 failed,22 conditional skips** | Existing web regression coverage; skips are not passes. |
 | Web production build | **Passed** | Final claim component compiles, typechecks and bundles. |
@@ -52,7 +54,7 @@ Test fixture corrections are also recorded: allocated liquidity principal is not
 
 Times are measured from fixture discovery start. Each job received one bounded initial transaction; holder batches did not become unbounded send loops. These use real Postgres/service stages with injected plans and receipts, not actual DEX capacity.72 is twice the36-launch fixture, **not** twice the unknown production peak. Separately, the existing500-launch queue fairness fixture passes without modeled RPC latency. The six local-EVM cases take approximately4.4s from planning start to first attempt and5.4s through restart reconciliation, with injected registry data; they are not full live discovery benchmarks.
 
-Prior public registry evidence remains228 launches across10Portals: cold309.591s, warm67.265s, actual database-backed warm69.100s. Startup catch-up must finish before activation. These registry times exclude full eligibility planning and cannot establish end-to-end PRD latency. The public-RPC targeted benchmark in this pass was rejected by automatic approval review under the local-only scope; it was not run or bypassed.
+Prior public registry evidence remains228 launches across10Portals: cold309.591s, warm67.265s, actual database-backed warm69.100s. Startup catch-up must finish before activation. These registry times exclude full eligibility planning and cannot establish end-to-end PRD latency. After the user explicitly authorized public read-only measurements, the follow-up ran successfully: targeted results and the full-planner ten-minute timeout are documented in `LIVE_PLANNING_FOLLOWUP.md`. The full run issued2,375 RPC requests before any eligibility evaluation; it failed the five-minute evaluation target on this endpoint. This is an observed blocker, not merely missing production evidence. No public transaction was submitted.
 
 Prior INDEX10 controlled replay matched all10 contract-generated receipt logs using documented Arc precompile emulation, with3node-native transfer mirrors checked separately. Raw native replay was not faithful. Native gas, node sanctions/rollback and general native-client traces remain unproved; the original keeper report/settings are still missing.
 
@@ -70,14 +72,14 @@ Run `npm test` from `contracts-ark/tools/keeper/service` with `FEE_TEST_DATABASE
 
 For the larger modeled workload, set `FEE_MODEL_LAUNCHES=72 FEE_MODEL_RPC_MS=100` and run `node --test workload.test.mjs` in the same service directory. These variables affect only the test harness. They do not configure production policy.
 
-Evidence and SHA256 manifest are saved locally in `outputs/ARGUS_FEE_RELIABILITY_2026-09-13/final-local/` under the Agent Mac workspace. Logs distinguish successful final runs from failed intermediate fixtures and the offline dependency-install limitation. The review manifest records source hashes to bind the evidence to this local implementation.
+Evidence and SHA256 manifest are saved locally in `outputs/ARGUS_FEE_RELIABILITY_2026-09-13/final-local/` under the Agent Mac workspace. Logs distinguish successful final runs from failed intermediate fixtures and the offline dependency-install limitation. The earlier review manifest records the prior implementation. This follow-up has separate `LIVE_PLANNING_MANIFEST.json` and `live-planning/` artifacts; the full-run provenance limitation is stated explicitly in its report.
 
 ## Exactly what Potato must supply or do
 
 1. **Review and reconcile the code:** review this branch against the latest deployed/main commit, resolve any intervening changes, and approve the A rollout. No remote branch was refreshed in this local-only pass. Existing logs are evidence, not merge approval.
 2. **Provide non-secret production inventory:** deployed keeper commit; effective non-secret settings; service roles, replicas and schedules; current datastore/volume/backups; which other process shares the sender wallet; active Portals/routes and representative quote/reward modes. Never send keys or credential-bearing URLs.
 3. **Choose and verify deployment settings:** approved Arc confirmation depth/reorg policy, RPC/archive capabilities and rate limits, worker resources, private networking, status/control credentials, alert destination, backup owner and funded canary sender. Preserve the single-sender/fenced-standby model. The current policy does not automatically fee-bump/replace uncertain transactions.
-4. **Measure the real workload:** observed peak launches, eligible jobs, holder counts, quote routes and RPC load. Run the complete planner/sender at2×that measured peak and check discovery≤2min, evaluation≤5min, first-attempt p95≤5min and recovery beginning≤5min. If the full planner misses budget, tune the approved provider/concurrency or optimize further before activation; do not waive the gate based on modeled tests.
+4. **Measure the real workload:** observed peak launches, eligible jobs, holder counts, quote routes and RPC load. Run the complete planner/sender at2×that measured peak and check discovery≤2min, evaluation≤5min, first-attempt p95≤5min and recovery beginning≤5min. The full planner already missed budget on the tested public endpoint. Resolve this through verified provider capacity and/or further planning optimization, then rerun before activation; do not waive the gate based on modeled tests.
 5. **Execute hosted rehearsal and canary:** private API/access checks, real alert delivery, backup/restore, pause, crash/restart and fenced failover; representative wallet/quote/reward checks; then the PRD's24h monitored canary. Keep fresh execution restricted until its evidence is reviewed.
 6. **Resolve historical/external integration boundaries where required:** original INDEX10 keeper report/settings, native Arc trace capability and adoption of the external indexer attribution contract. Repository attribution helpers alone do not update an external feed.
 

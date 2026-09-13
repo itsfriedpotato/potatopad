@@ -151,3 +151,24 @@ test("planner startup reuses canonical provenance only, never financial or holde
     /unavailable/,
   );
 });
+
+import { runKeeper } from "../keeper.mjs";
+test("action filter cannot enable unpinned, untargeted, sending or creator-claim runs", async () => {
+  for (const opts of [
+    { argv: [], observer: {}, targetLaunch: {} },
+    { argv: ["--at-block", "1"], observer: {} },
+    { argv: ["--at-block", "1"], targetLaunch: {} },
+    {
+      argv: ["--at-block", "1"],
+      observer: {},
+      targetLaunch: {},
+      actionFilter: "creator-claim",
+    },
+    { argv: ["--at-block", "1", "--send"], observer: {}, targetLaunch: {} },
+  ]) {
+    await assert.rejects(
+      runKeeper({ actionFilter: "collect", ...opts }),
+      /read-only|filtering/,
+    );
+  }
+});

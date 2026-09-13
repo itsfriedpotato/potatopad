@@ -85,10 +85,14 @@ test(
               : "0x12345678",
       };
     };
-    const run = async ({ observer, targetLaunch, argv }) => {
+    const run = async ({ observer, targetLaunch, argv, actionFilter }) => {
       const selected = targetLaunch
         ? launches.filter((l) => l.token === targetLaunch.token)
         : launches;
+      if (targetLaunch) {
+        assert.equal(actionFilter, plan(selected[0]).action);
+        assert.equal(argv.includes("--holders"), actionFilter === "distribute");
+      }
       await delay(null);
       await observer.discovery({
         disc: { padLaunches: [{ pad: address, launches: selected }] },
