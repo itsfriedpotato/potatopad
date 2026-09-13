@@ -14,7 +14,9 @@ import {TokenAvatar} from "@/components/TokenAvatar";
 import {hasRenderableLogo, logoMonogram, logoTint} from "@/lib/logo";
 import {pct} from "@/lib/fees";
 import {launchAge, readLaunchDates} from "@/lib/launchDates";
-import {QUOTE_SYMBOL, formatCompactUsd, formatTokenPrice} from "@/lib/arc";
+import {formatCompactUsd, formatTokenPrice} from "@/lib/arc";
+import {QuoteBadge, quoteLabelIsSymbol, quoteName} from "@/components/QuoteBadge";
+import {isUsdcQuote} from "@/lib/quoteListing";
 
 /// The two rules the card/list switch hangs off, and the script that applies the
 /// stored choice before anything paints.
@@ -239,11 +241,17 @@ function CardArt({
   );
 }
 
-/// Every Argus launch quotes in USDC. Named rather than inlined so the card's
-/// corner badge and anything else that states the quote asset cannot drift
-/// apart, and so the day a second quote exists there is one place that is
-/// obviously wrong rather than a string to hunt for.
-
+/// 🔴 THE "EVERY ARGUS LAUNCH QUOTES IN USDC" CONSTANT STOOD HERE, AND THE DAY
+/// IT WARNED ABOUT HAS ALREADY PASSED. Its own words: "the day a second quote
+/// exists there is one place that is obviously wrong rather than a string to
+/// hunt for." A second quote exists. `quoteApproved(ARGUS)` on the live Portal
+/// #6 is true, and BABYARGUS is quoted in ARGUS rather than in dollars, both
+/// read off chain 2026-09-13. So neither the card nor the row may state a quote
+/// from a constant: both read the launch's own `quoteAsset`, which came off the
+/// record the row was decoded from and costs no read, through
+/// components/QuoteBadge.tsx. That component is the one place a quote is named
+/// or drawn now. QUOTE_SYMBOL in lib/arc.ts is still the single spelling of the
+/// dollar label, and the badge's registry reads it rather than repeating it.
 
 /// The tax breakdown, as rows, ordered by size so the biggest destination is
 /// read first.
@@ -520,16 +528,16 @@ function TokenCard({
 
                 It keeps the symbol as its alt text rather than "", because the
                 quote asset is information and not decoration - a screen reader
-                gets the same fact a sighted reader gets from the shape. */}
-            <img
-              src="/quote/usdc.png"
-              alt={QUOTE_SYMBOL}
-              width={18}
-              height={18}
-              loading="lazy"
-              title={`Quoted in ${QUOTE_SYMBOL}`}
-              className="mt-0.5 h-[18px] w-[18px] shrink-0 rounded-full"
-            />
+                gets the same fact a sighted reader gets from the shape.
+
+                🔴 THE LAUNCH'S OWN QUOTE, WHERE THIS WAS A HARDCODED USDC COIN.
+                "a card whose corner says anything else is the one worth
+                noticing" was written a dozen lines up while the badge could not
+                say anything else - it drew /quote/usdc.png for every row on the
+                board, so the sentence described an intention rather than the
+                component. `token.quoteAsset` comes off the launch record this
+                row was already decoded from and costs no read. */}
+            <QuoteBadge quote={token.quoteAsset} className="mt-0.5" />
           </div>
           {/* THE NAME, ALWAYS, and "always" is the fix rather than the
               feature. It was hidden when it matched the ticker, on the grounds
@@ -769,6 +777,62 @@ function TokenListRow({
             // thing on a row that has already been done.
             <span className="shrink-0 rounded-[4px] border border-laurel/60 px-1.5 py-0.5 text-[10px] uppercase tracking-[0.08em] text-laurel">
               Graduated
+            </span>
+          )}
+          {/* THE QUOTE, AND ONLY WHEN IT IS NOT THE DEFAULT.
+              The card wears the quote in its corner on every row, because a
+              corner is a fixed place a reader's eye returns to across a grid
+              and an absent badge there would leave a hole. A table has no
+              corner: the cells are the columns, and a quote is not one of them.
+
+              So the row states the quote the way it states graduation, a few
+              lines up - the same fact, rendered as this view renders facts,
+              and present only when there is something to say. That comment
+              puts it as "in a row the same fact is a word", and the reasoning
+              carries over exactly.
+
+              🔴 WHAT "THE TWO VIEWS AGREE" MEANS HERE, because the tempting
+              reading is wrong. It does NOT mean both views draw the same
+              furniture: it means neither can state something the other
+              contradicts, and neither can go quiet about a non-default quote.
+              A row printing "USDC" on all 195 of today's rows would be a
+              column of identical pills carrying no information, and it would
+              change what the list looks like today for a feature that has
+              nothing to show yet. The mark itself is <QuoteBadge/>, shared with
+              the card, so the coin and the fallback disc cannot drift; only
+              whether it appears, and the word beside it, are this view's.
+
+              `isUsdcQuote` rather than a comparison written here. lib/board.ts
+              and the token page's listing gate already ask that question and
+              there is one function that answers it. */}
+          {!isUsdcQuote(token.quoteAsset) && (
+            <span
+              className={[
+                "inline-flex shrink-0 items-center gap-1.5 rounded-[4px] border border-line px-1.5 py-0.5",
+                "text-[10px] tracking-[0.08em] text-muted",
+                // 🔴 `uppercase` ONLY WHEN THE LABEL IS A SYMBOL, and this was
+                // caught by looking at the rendered pill rather than by
+                // reading the class list. The label for an unregistered quote
+                // is its ADDRESS, and the label treatment every other pill on
+                // this row uses turned "0x6A3b...1e02" into "0X6A3B...1E02" -
+                // a capital X in a hex prefix that is written lowercase
+                // everywhere else on the site, on the one row where a reader
+                // has nothing but that string to go on. A symbol wants the
+                // treatment; an address must be reproduced as it is.
+                //
+                // `quoteLabelIsSymbol` rather than `knownQuote(...) !== null`,
+                // which is the same boolean and a different question. See its
+                // note: the registry decides what is admitted, not how text is
+                // cased, and this page should not have to know the first to
+                // answer the second.
+                quoteLabelIsSymbol(token.quoteAsset) ? "uppercase" : "normal-case",
+              ].join(" ")}
+            >
+              <QuoteBadge quote={token.quoteAsset} />
+              {/* The badge already carries the label as its alt text, so the
+                  word beside it would be read out twice. Sighted readers get
+                  both; a screen reader gets the badge's, once. */}
+              <span aria-hidden="true">{quoteName(token.quoteAsset)}</span>
             </span>
           )}
         </Link>
