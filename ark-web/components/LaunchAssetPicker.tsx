@@ -71,12 +71,15 @@ export function LaunchAssetPicker({selected, account, disabled, onSelect, onStat
       {rows.map(({asset, approval}) => {
         const active = sameAsset(selected.address, asset.address);
         return <button type="button" key={asset.address} aria-pressed={active} disabled={disabled || approval !== "approved"}
+          // The truncated address used to sit under the symbol. Two approved
+          // quotes do not need disambiguating by hex, and a half-address is not
+          // checkable anyway: anyone verifying one wants all forty characters.
+          // It stays as `title`, which is where the full value lives.
           onClick={() => callbacks.current.onSelect(asset)} title={asset.address}
           className={`min-w-[150px] border px-4 py-3 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold disabled:opacity-50 ${active ? "border-gain bg-gain/10 text-gain" : "border-line bg-nav text-bone hover:border-gold"}`}>
           <span className="flex items-center gap-3"><span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-white/10 font-bold">{sameAsset(asset.address, ARC.USDC) || sameAsset(asset.address, ARGUS_TOKEN)
               ? <img src={sameAsset(asset.address, ARC.USDC) ? "/quote/usdc.png" : "/brand/ark-logo.png"} alt="" className="h-8 w-8 object-contain" />
               : asset.symbol.slice(0, 1)}</span><span className="max-w-[180px] break-all font-mono font-bold tracking-wider">{asset.symbol}</span></span>
-          <span className="mt-2 block font-mono text-[10px]">{asset.address.slice(0, 6)}…{asset.address.slice(-4)}</span>
           {approval !== "approved" && <span className="mt-1 block text-[11px]">{approval === "pending" ? "Awaiting approval" : approval === "checking" ? "Checking approval…" : "Could not verify"}</span>}
         </button>;
       })}
