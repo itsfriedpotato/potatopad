@@ -1,4 +1,4 @@
-import type {KingToken} from "@/components/KingOfTheHill";
+import type {KingToken, KingVerdict} from "@/components/KingOfTheHill";
 
 import {cache} from "react";
 import {isAddress, parseAbi, type Address} from "viem";
@@ -1196,91 +1196,130 @@ export const pricedUsdc6 = (e: BoardEntry, raw: bigint) =>
 
 export {USDC_SCALE};
 
-/// The biggest token still on the curve, once it clears the crown floor.
+/// The token whose FIRST crossing of $30,000 is the most recent.
 ///
-/// PUMP.FUN'S RULE, and it replaced one that picked on curve PROGRESS instead.
-/// The two differ in what dethrones you, and that is the whole of it. Under
-/// progress the crown goes to whoever is nearest the line, so a token at
-/// $5,000 on a thin curve outranks one at $40,000 - and "get to $30,000 to
-/// take the crown", which is the sentence every reader arriving from pump.fun
-/// already has in their head, is not true of it in any form.
+/// $30,000 AGAINST A $45,000 BOND, so the bar sits two thirds of the way up the
+/// curve. Both numbers are FULLY DILUTED and are the same measure, which is the
+/// one thing here worth checking rather than assuming: `marketCapUsdc6` is price
+/// times full supply and `BOND_FDV_USDC6` in app/create is an FDV target, so the
+/// bar is not converting between two different ideas of what a token is worth.
 ///
-/// $30,000 AGAINST A $45,000 BOND, so a reign covers the last third of the
-/// curve. Both numbers are FULLY DILUTED and are the same measure, which is
-/// the one thing here worth checking rather than assuming: `marketCapUsdc6` is
-/// price times full supply (lib/board.ts) and `BOND_FDV_USDC6` in app/create is
-/// an FDV target, so the comparison below is not converting between two
-/// different ideas of what a token is worth.
+/// 🔴 THIS REPLACES "THE BIGGEST TOKEN OVER THE BAR", WHICH COULD NOT MOVE. That
+/// rule barred graduated tokens from contending, every Argus launch has
+/// graduated, so the contender set was empty on every render and the crown fell
+/// to a fallback that picked the largest token of all time. $ARGUS at $2.1M,
+/// permanently, under the words "Largest on the board". The hero slot the owner
+/// wanted pointed at launches just reaching $30,000 was pinned to the one token
+/// that could never be dethroned.
 ///
-/// NOTHING PERSISTS THE KING, and nothing needs to. "The existing one stays
-/// when there is no activity" is what a deterministic recompute already gives:
-/// no trades means no market cap moved, so the same token wins again. The one
-/// case that differs is a reigning king dumping back under the floor with no
-/// challenger to replace it, where the crown drops to the fallback rather than
-/// staying put - which is honest, because the token no longer clears the bar it
-/// was crowned for.
+/// 🔴 THE FALLBACK IS GONE AND ITS ARGUMENT IS ANSWERED RATHER THAN IGNORED. It
+/// existed because "without it the hero has a fixed hole in it and an empty card
+/// reads as broken", and it warned that letting graduates contend outright would
+/// "pin it permanently on the biggest all-time graduate and make the $30,000 bar
+/// unreachable by anything". Both were true OF A SIZE ORDERING and neither
+/// survives a recency one:
 ///
-/// THE FALLBACK IS THE LARGEST OVERALL, graduated included, and it is the case
-/// the board is in today: every Argus launch has graduated, so nothing is on
-/// the curve and the floor tier is empty. Without it the hero has a fixed hole
-/// in it and an empty card reads as broken rather than as "nothing qualifies".
-/// It is also the ONLY way a graduated token can wear the crown. Letting them
-/// contend outright would pin it permanently on the biggest all-time graduate
-/// and make the $30,000 bar unreachable by anything, which is the failure the
-/// progress rule was originally written to avoid.
+///   Graduates now contend, and cannot pin anything. A first crossing is a fixed
+///   instant, so the largest graduate holds the crown exactly until the next
+///   token crosses $30,000 and not one render longer. The failure that rule was
+///   written to avoid is structurally impossible here rather than guarded
+///   against.
 ///
-/// Ties break on address, so the crown cannot flicker between two equal tokens
-/// across a re-render.
+///   An empty card no longer reads as broken, because it is no longer empty. The
+///   card renders the $30,000 bar itself with "First past $30K takes it", which
+///   is an open race rather than a hole. See components/KingOfTheHill.tsx, which
+///   carried the same "no card at all rather than an empty frame" rule and now
+///   carries the replacement.
+///
+/// 🔴 "NEVER CROWN THE SAME TOKEN TWICE" IS THE ORDERING ITSELF, NOT A FLAG. A
+/// token's first crossing never changes, so once a later token crosses, the
+/// earlier one is permanently below it and can never return to the top. The
+/// timestamp IS the "already kinged" mark. A separate stored flag would be a
+/// second answer to the same question, and the two would disagree the first time
+/// one of them was written by a keeper that died half way.
+///
+/// NOTHING PERSISTS THE KING, and nothing needs to. An unchanged index
+/// recomputes to the same winner, which is what "the existing one stays when
+/// there is no activity" means from the reader's side. Unlike the size rule, a
+/// reigning king dumping back under $30,000 does NOT lose the crown: it crossed,
+/// and that is a fact about the past that a later price cannot undo.
+///
+/// Ties break on address, so the crown cannot flicker between two tokens that
+/// crossed in the same second across a re-render.
 export const KING_FLOOR_USDC6 = 30_000n * 10n ** 6n;
 
-export function pickKing(entries: BoardEntry[]): KingToken | null {
-  if (entries.length === 0) return null;
+/// What the fills index could tell us about first crossings.
+///
+/// A PLAIN VALUE RATHER THAN A READ, so `pickKing` stays pure and synchronous
+/// and the whole crown rule is assertable from a literal. lib/board/crown.ts
+/// builds it out of `argus_fills`; this module never learns that it exists.
+export type Crossings = {
+  /// Lowercase token address to the unix second of its FIRST fill at or above
+  /// the price that makes it worth $30,000. Absent means one of two things and
+  /// `unrankable` is what tells them apart.
+  first: ReadonlyMap<string, number>;
+  /// 🔴 LAUNCHES THE INDEX CANNOT SPEAK FOR AT ALL, lowercase, which is NOT the
+  /// same as launches that have not crossed. The PnL keeper indexes USDC-quoted
+  /// launches only, so the ARGUS-quoted launches on Portal #6 have no rows and
+  /// no recorded crossing however large they get. Carried so the card can say
+  /// "not indexed" instead of "nothing has crossed yet", which would be a
+  /// confident claim about tokens nothing has ever looked at.
+  unrankable: readonly string[];
+};
 
-  const capOf = (t: BoardEntry) => BigInt(t.marketCapUsdc6);
-  const byCapDesc = (a: BoardEntry, b: BoardEntry) =>
-    capOf(b) > capOf(a) ? 1 : capOf(b) < capOf(a) ? -1 : a.address.localeCompare(b.address);
+/// The crown, or which of the two reasons there is not one. Declared beside the
+/// card in components/KingOfTheHill.tsx, with {KingToken}, because it is the
+/// card's contract rather than the board's.
+export function pickKing(entries: BoardEntry[], crossings: Crossings | null): KingVerdict {
+  // A store that could not be read. Never the open-race card: see `KingVerdict`.
+  if (crossings === null) return {state: "unknown"};
 
-  // `boardingBps !== null` is not part of the crown rule, it is a guard on what
-  // the card can DRAW. The card renders a curve bar under the cap, and a launch
-  // that recorded no bond tick has no progress to put in it - crowning one would
-  // print a full-price king over an empty 0% bar. Such a token can still take
-  // the fallback below, where the card claims size rather than progress.
-  const contenders = entries.filter(
-    (t) => !t.graduated && t.boardingBps !== null && capOf(t) >= KING_FLOOR_USDC6
-  );
-  const crowned = contenders.length > 0;
-  const best = [...(crowned ? contenders : entries)].sort(byCapDesc)[0];
+  let best: BoardEntry | null = null;
+  let bestAt = -1;
+  for (const t of entries) {
+    const at = crossings.first.get(t.address.toLowerCase());
+    if (at === undefined) continue;
+    // Strictly later wins, so an equal timestamp falls through to the address
+    // tiebreak and the LOWEST address holds it - the same direction the old sort
+    // resolved ties in, kept so the crown cannot flicker across a re-render.
+    if (at > bestAt || (at === bestAt && best !== null && t.address.toLowerCase() < best.address.toLowerCase())) {
+      best = t;
+      bestAt = at;
+    }
+  }
 
-  // DECIDED FROM THE WINNER, not from the pool. A token past its bond tick with
-  // the Portal's flag still unlatched is not graduated and clamps to 10,000 bps,
-  // so it contends and wins normally - and calling that "climbing" is how the
-  // hero came to describe a finished curve as still travelling. `launchStage` is
-  // the same derivation the card and the row use.
-  const reason: KingToken["reason"] = crowned
-    ? launchStage(best) === "bondable"
-      ? "bondable"
-      : "climbing"
-    : // The fallback splits, because it catches two different boards. One where
-      // everything has GRADUATED is the ordinary case and the one the pad is in
-      // today; one where nothing cleared the floor also lands here, and those
-      // launches have not graduated at all. Only the first may be told it left
-      // the curve.
-      best.graduated
-      ? "bonded"
-      : "largest";
+  if (best === null) {
+    // 🔴 "NOBODY HAS CROSSED" IS ONLY HONEST IF SOMEBODY COULD HAVE. When every
+    // launch on the board is unrankable there is no race to report as open, only
+    // an index with nothing in it, and saying otherwise would put a confident
+    // sentence over tokens nothing has ever indexed. An empty board lands here
+    // too, and "unknown" is right for it: there is no race yet either.
+    const rankable = entries.filter((t) => !crossings.unrankable.includes(t.address.toLowerCase()));
+    return rankable.length > 0 ? {state: "open"} : {state: "unknown"};
+  }
+
   return {
-    address: best.address,
-    name: best.name,
-    ticker: best.symbol,
-    // Was hardcoded null, from before board.ts read logo() at all. The crown is
-    // the most looked-at token on the page, so it was the most conspicuous place
-    // to draw a monogram for a token that has art.
-    imageUrl: best.logo,
-    marketCapUsdc6: best.marketCapUsdc6,
-    // A graduated token has finished the curve, so it reads 100 rather than the
-    // 0 that `?? 0` would give it once boardingBps stops being tracked.
-    boardingBps: best.boardingBps ?? (best.graduated ? 10_000 : 0),
-    reason,
+    state: "crowned",
+    king: {
+      address: best.address,
+      name: best.name,
+      ticker: best.symbol,
+      // The crown is the most looked-at token on the page, so it is the most
+      // conspicuous place to draw a monogram for a token that has art.
+      imageUrl: best.logo,
+      marketCapUsdc6: best.marketCapUsdc6,
+      // 🔴 NULL IS "DRAW NO BAR", AND IT IS NOW REACHABLE RATHER THAN GUARDED
+      // AGAINST. The old rule refused to crown a launch with no bond tick
+      // BECAUSE the card could not draw its progress; under recency that would
+      // mean refusing the crown to the newest crosser over a decoration. So the
+      // bar became optional instead: a launch with no recorded bond tick, and a
+      // launch that has left the curve entirely, both hand over null and the
+      // card simply omits the row. A graduated token is not 100% boarded, it is
+      // not boarding at all, and `?? (graduated ? 10_000 : 0)` is what had the
+      // hero printing BOARDING 100% over a token that had finished.
+      boardingBps: best.graduated ? null : best.boardingBps,
+      crossedAtSec: bestAt,
+    },
   };
 }
 

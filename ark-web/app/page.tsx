@@ -3,6 +3,7 @@ import {BoardControls, type BoardRow} from "@/components/BoardControls";
 import {TradeTape} from "@/components/TradeTape";
 import {FeaturedStrip, pickFeatured} from "@/components/FeaturedStrip";
 import {boardFigures, type TokenFigures} from "@/lib/board/figures";
+import {agoLabel, boardCrossings} from "@/lib/board/crown";
 import {EyeProgress} from "@/components/EyeProgress";
 import {Spark} from "@/components/Spark";
 import {KingOfTheHill} from "@/components/KingOfTheHill";
@@ -1085,7 +1086,29 @@ export default async function BoardPage() {
   const live = entries.map((t, i) =>
     toRow(t, i, buys, figures?.ok ? (figures.byToken[t.address.toLowerCase()] ?? null) : null)
   );
-  const king = pickKing(entries);
+  // 🔴 FREE, AND ONLY BECAUSE IT READS WHAT `boardFigures` JUST READ. The crown
+  // is now the newest token past $30,000, which needs one fact per launch that
+  // the chain cannot cheaply answer: when it FIRST crossed. That lives in
+  // `argus_fills`, which the line above has already paged in full, and
+  // `readBoardIndex` normalises the token list the same way so React's `cache`
+  // returns the same read rather than making six more round trips. Awaited after
+  // rather than beside it for that reason: the memo is already warm.
+  //
+  // Never throws: an unreachable index comes back `ok: false`, and `pickKing`
+  // turns that into the card's "we cannot say" state rather than into a 500 on
+  // the front page.
+  const crossings = entries.length > 0 ? await boardCrossings(entries) : null;
+  const king = pickKing(entries, crossings?.ok ? crossings.crossings : null);
+  // The one honest caveat the crown has. A keeper that stopped cannot have seen
+  // a crossing newer than its last walked block, so a stale index means the
+  // crown may already have moved and this page would not know. Only rendered
+  // when it IS stale; a current index says nothing, because there is nothing to
+  // say.
+  const kingIndexRan = (() => {
+    if (!crossings?.ok || crossings.health.state !== "stale" || crossings.asOf === null) return null;
+    const ranMs = Date.parse(crossings.asOf);
+    return Number.isFinite(ranMs) ? agoLabel(Math.floor(ranMs / 1_000), nowSec) : null;
+  })();
   // The hero's bonding pair, folded by the one function /stats folds it with.
   // Pure and free: a loop over rows this page already holds, and no read.
   const graduation = graduationFrom(entries);
@@ -1273,11 +1296,17 @@ export default async function BoardPage() {
               and the page's own comment admitted the justification had gone
               stale. It is the only alive thing here, so it now leads on every
               width, above the tape, which is the order the owner asked for. */}
-          {king && (
-            <div className="shrink-0 lg:self-center">
-              <KingOfTheHill token={king} />
-            </div>
-          )}
+          {/* 🔴 NO LONGER GUARDED ON THERE BEING A KING. The card used to be
+              dropped entirely when `pickKing` returned null, which is why
+              `pickKing` had a fallback that crowned the largest token of all
+              time: an absent card was thought to read as broken. Under the
+              recency rule the card has a real empty state - the $30,000 bar
+              itself, with "First past $30K takes it" - so the hero keeps its
+              shape whether or not anything has crossed, and the fallback that
+              pinned the crown on $ARGUS forever is gone. */}
+          <div className="shrink-0 lg:self-center">
+            <KingOfTheHill verdict={king} nowSec={nowSec} indexRan={kingIndexRan} />
+          </div>
           </div>
         </div>
 

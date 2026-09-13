@@ -380,6 +380,26 @@ const readIndex = cache(async (tokenCsv: string): Promise<IndexRead> => {
   };
 });
 
+/// The same paged read, for a SECOND fold over the same rows.
+///
+/// 🔴 IT EXISTS SO THE SECOND FOLD IS FREE, AND IT MUST NORMALISE THE TOKEN LIST
+/// ITSELF TO BE. `readIndex` is memoised by `cache()` on its string argument, so
+/// a caller that builds that string even slightly differently - unsorted, mixed
+/// case, a duplicate left in - misses the memo and pays six more round trips on
+/// every home page render, with nothing on screen saying so. `addressesOf` is
+/// module private and is the only spelling that hits; exporting the raw
+/// `readIndex` would hand every caller the chance to get it wrong. So callers
+/// hand over the board's addresses in any order and this makes the key.
+///
+/// lib/board/crown.ts is the first caller: first crossings of $30,000 come out
+/// of the same `argus_fills` rows the four columns above are already paged for,
+/// so the crown costs one extra fold and zero requests. Check that claim with
+/// `IndexRead.requests`, which a second call inside one render reports as the
+/// first call's number rather than adding to it.
+export async function readBoardIndex(tokens: readonly string[]): Promise<IndexRead> {
+  return readIndex(addressesOf(tokens).join(","));
+}
+
 /* ------------------------------------------------------------------ *
  * The fold
  * ------------------------------------------------------------------ */
