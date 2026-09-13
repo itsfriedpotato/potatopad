@@ -910,6 +910,9 @@ const toRow = (
   f: TokenFigures | null,
 ): BoardRow => ({
   address: t.address,
+  /// Carried so the board can be SEARCHED. Both are already read for the cards.
+  symbol: t.symbol,
+  name: t.name,
   marketCapUsdc6: t.marketCapUsdc6,
   boardingBps: t.boardingBps ?? 0,
   graduated: t.graduated,

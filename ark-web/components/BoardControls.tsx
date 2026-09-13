@@ -61,6 +61,13 @@ export type BoardRow = {
   /// A token the keeper has no checkpoint for cannot answer these columns at
   /// all, and a token that genuinely did no volume answers zero. Sorting the
   /// first as if it were the second would rank silence as a fact.
+  /// What a person actually types when they are looking for a token.
+  ///
+  /// The board already renders both server-side, so carrying them costs no read
+  /// and no round trip. Searching by address is included because a creator
+  /// checking their own launch has the address to hand and rarely the symbol.
+  symbol: string;
+  name: string;
   change24hPct: number | null;
   /// 6dp USDC as a decimal string, compared as BigInt for the reason `cmpBig`
   /// gives: a 6dp amount passes 2^53 at about $9bn.
@@ -165,6 +172,26 @@ const SORTS: {
 
 const SORT_BY = new Map(SORTS.map((s) => [s.id, s]));
 
+/// Does this row match what was typed?
+///
+/// 🔴 SUBSTRING, NOT PREFIX, AND CASE FOLDED. A prefix match looks tidier and is
+/// wrong for the thing people actually do: they remember a fragment of a name,
+/// not its first letters. "arc" has to find ARCASH.
+///
+/// An ADDRESS is matched with the `0x` optional, because a pasted address keeps
+/// it and a hand-typed one usually does not, and a search that fails on a pasted
+/// address is a search nobody uses twice.
+export function matches(row: BoardRow, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (q === "") return true;
+  const bare = q.startsWith("0x") ? q.slice(2) : q;
+  return (
+    row.symbol.toLowerCase().includes(q) ||
+    row.name.toLowerCase().includes(q) ||
+    row.address.toLowerCase().includes(bare)
+  );
+}
+
 /// 🔴 THE SLOT IS ALWAYS THERE, AND THAT IS THE POINT.
 ///
 /// An arrow that appears only on the active column changes that header's width
@@ -218,7 +245,14 @@ function SortTh({
           ${align === "left" ? "justify-start px-4" : "justify-end px-2"}
           ${active ? "text-bone" : "text-muted hover:text-bone"}`}
       >
-        {col.header}
+        {/* 🔴 THE TOKEN COLUMN NAMES THE ORDER IT SORTS BY, NOT JUST WHAT IT
+            HOLDS. Card view has an explicit "New" chip; list view sorted by the
+            same key from a header reading "Token", so somebody looking for
+            "new" could not find it and reasonably concluded list view had no
+            such sort. It does, and this is the header that does it. Naming the
+            order while it is ACTIVE costs no extra text and makes the state
+            legible: New and Oldest are one column read two ways. */}
+        {active && col.id === "order" ? sortLabel(col.id, sort.dir) : col.header}
         <Caret active={active} dir={sort.dir} />
       </button>
     </th>
@@ -338,6 +372,7 @@ export function BoardControls({
   lastTradeKnown: boolean;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
+  const [query, setQuery] = useState("");
   // The default the operator asked for, WITH the one honest exception. Recency
   // is the interesting order on a launchpad - the featured strip above is
   // already the "what is big" answer - but a default the data cannot support is
@@ -383,8 +418,10 @@ export function BoardControls({
   const [page, setPage] = useState(1);
 
   const visible = useMemo(() => {
-    const kept = rows.filter((r) =>
-      filter === "all" ? true : filter === "graduated" ? r.graduated : !r.graduated
+    const kept = rows.filter(
+      (r) =>
+        (filter === "all" ? true : filter === "graduated" ? r.graduated : !r.graduated) &&
+        matches(r, query)
     );
     // Every comparator lives in {SORTS} now, one per column, so the sort a
     // header announces and the sort the rows are in cannot come apart.
@@ -392,7 +429,7 @@ export function BoardControls({
     // Tie-break on address so the order is stable and a re-render cannot
     // reshuffle equal rows.
     return [...kept].sort((a, b) => by(a, b) || a.address.localeCompare(b.address));
-  }, [rows, filter, effectiveSort.key, effectiveSort.dir]);
+  }, [rows, filter, query, effectiveSort.key, effectiveSort.dir]);
 
   // 20 is four rows of the five-across desktop grid, and ten rows of the
   // two-across phone grid. Sized to the grid rather than picked, so a page is a
@@ -500,6 +537,28 @@ export function BoardControls({
           ))}
         </div>
 
+        {/* Search. One input, no label and no hint: the placeholder says what
+            it is, and a board that needs a paragraph to explain its own search
+            box has a different problem. Paging resets on every keystroke
+            because staying on page 4 of a three-row result shows nothing. */}
+        <label className="relative flex items-center">
+          <span className="sr-only">Search tokens</span>
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Search"
+            autoComplete="off"
+            spellCheck={false}
+            className={`h-9 w-[150px] rounded-[4px] border border-line bg-[var(--surface-2)] px-3 text-[12px]
+              text-bone placeholder:text-muted focus:w-[210px] transition-[width] duration-150
+              focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi`}
+          />
+        </label>
+
         {/* 🔴 THE SORT DROPDOWN IS GONE, AND IT MUST NOT COME BACK.
             The list's own column headers are the sort control - click to sort,
             click again to reverse - and the card view gets the same keys as a
@@ -564,8 +623,12 @@ export function BoardControls({
       </p>
 
       {visible.length === 0 ? (
+        /// The two empty states are different facts and a reader can act on
+        /// only one of them: a filter with no matches is the pad's state, a
+        /// search with no matches is the query's. Saying "filter" for both sends
+        /// somebody looking for a token they spelled wrong.
         <p className="mt-10 text-center text-[13px] text-muted">
-          Nothing matches this filter yet.
+          {query.trim() === "" ? "Nothing matches this filter yet." : `No token matches "${query.trim()}".`}
         </p>
       ) : (
           <>
