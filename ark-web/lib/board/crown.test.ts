@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import {describe, it} from "node:test";
 
 import {agoLabel, crossingPriceX18, foldCrossings} from "./crown.js";
-import type {IndexRead, FigureFill} from "./figures.js";
+import {addressesOf, type IndexRead, type FigureFill} from "./figures.js";
 import type {BoardEntry} from "../board.js";
 import type {KeeperHeartbeat, TokenCheckpoint} from "../portfolio/fills.js";
 
@@ -257,6 +257,32 @@ describe("foldCrossings", () => {
     );
     assert.equal(r.ok && r.health.state, "never-ran");
     assert.equal(r.ok && r.asOf, null);
+  });
+});
+
+/// 🔴 THE ONE THING THAT CAN SILENTLY COST SIX ROUND TRIPS PER RENDER.
+///
+/// `readIndex` is memoised by React's `cache()` on `addressesOf(tokens).join(",")`.
+/// The home page reads the fills index twice - once for the 24h columns and once
+/// for the crown - and the second read is free ONLY while both produce the same
+/// string. A miss is invisible: the page still renders, every figure is still
+/// right, and the board just quietly takes another full paged scan of a table
+/// that is already 5,688 rows. So `boardFigures` and `readBoardIndex` share one
+/// normaliser rather than each having their own, and this pins that it really is
+/// a normaliser: order, case and duplicates must all collapse.
+///
+/// It cannot be checked against Supabase from here - there is no URL and no key
+/// on a development machine - so the key is what is assertable, and the key is
+/// the whole of the mechanism.
+describe("the memo key both readers build", () => {
+  it("collapses order, case and duplicates to one spelling", () => {
+    const shuffled = [C, A.toUpperCase(), B, A];
+    const tidy = [A, B, C];
+    assert.equal(addressesOf(shuffled).join(","), addressesOf(tidy).join(","));
+  });
+
+  it("drops anything that is not an address, rather than keying on it", () => {
+    assert.deepEqual(addressesOf([A, "", "0xnope", "not an address"]), [A]);
   });
 });
 

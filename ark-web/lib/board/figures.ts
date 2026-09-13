@@ -214,7 +214,12 @@ const FILL_FILE = "fills.json";
 /// so this should never reject. It runs anyway because these values are
 /// interpolated into a URL: a shape check is the cheapest possible answer to
 /// that, and it costs one regex per launch.
-function addressesOf(tokens: readonly string[]): string[] {
+/// EXPORTED SO THE MEMO KEY CAN BE PINNED, not because anything else wants it.
+/// `readIndex` is memoised on this function's output joined with commas, and a
+/// second caller that normalises even slightly differently misses the memo and
+/// silently pays another full paged scan. lib/board/crown.test.ts asserts that
+/// two spellings of one board produce one key.
+export function addressesOf(tokens: readonly string[]): string[] {
   const out = new Set<string>();
   for (const t of tokens) {
     const a = (t ?? "").trim().toLowerCase();
