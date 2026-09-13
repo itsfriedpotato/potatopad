@@ -58,7 +58,6 @@ import {
 import {ensureArc, publicClient, walletClient, walletPublicClient} from "@/lib/swap";
 import {FUNDING_ROUTES, fundingQuote, quoteUnitsForUsdc} from "@/lib/quoteFunding";
 import {LaunchAssetPicker} from "@/components/LaunchAssetPicker";
-import {QuoteFunding} from "@/components/QuoteFunding";
 import {INITIAL_LAUNCH_ASSETS, assetAmount, isUsdcAsset, launchAssetAbi, launchValuations, sameAsset, type LaunchAsset} from "@/lib/launchAssets";
 import {useWallet} from "@/lib/wallet";
 
@@ -816,7 +815,6 @@ export default function CreatePage() {
   const [form, setForm] = useState<FormState>(() => initialState());
   const [selectedAsset, setSelectedAsset] = useState<LaunchAsset>(INITIAL_LAUNCH_ASSETS[0]);
   const [assetStatus, setAssetStatus] = useState<{address: Address; account: Address | null; approved: boolean; balance: bigint | null} | null>(null);
-  const [fundingLocked, setFundingLocked] = useState(false);
   const [quoteTerms, setQuoteTerms] = useState<{address: Address; start: string; bond: string} | null>(null);
   /// 🔴 ONLY THE FAILURE IS KEPT. The valuation inputs are gone, so there is no
   /// progress line to show and no prefill message to confirm: the numbers are
@@ -1299,7 +1297,7 @@ export default function CreatePage() {
   const portalMissing = portalState === "missing";
 
   const blocked =
-    !quoteApproved || fundingLocked || valuationError ||
+    !quoteApproved || valuationError ||
     allocError ||
     taxTooHigh ||
     taxTooZero ||
@@ -1314,12 +1312,12 @@ export default function CreatePage() {
     imageMissing ||
     portalMissing;
 
-  const busy = phase.kind === "busy" || fundingLocked;
+  const busy = phase.kind === "busy";
 
   /// Name, ticker and image have no inline error of their own, so on a fresh
   /// page the generic line would point at errors that are not on screen yet.
   /// Naming the blocker keeps the disabled button from being a dead end.
-  const blockReason = valuationError ? "Enter an opening valuation and a larger milestone in the paired asset." : fundingLocked ? "Finish or check your funding transaction first." : !quoteApproved ? "The paired asset must be approved on this Portal before launch." : portalMissing
+  const blockReason = valuationError ? "Enter an opening valuation and a larger milestone in the paired asset." : !quoteApproved ? "The paired asset must be approved on this Portal before launch." : portalMissing
     ? "The Portal address has no code on Arc."
     : basicsMissing
       ? "Name and ticker are required."
@@ -2708,13 +2706,25 @@ export default function CreatePage() {
             Dev buy
           </h3>
 
-          <QuoteFunding asset={selectedAsset} disabled={phase.kind === "busy"} approved={quoteApproved} onLock={setFundingLocked}
-            onFunded={(asset, owner, received) => {
-              if (account && sameAsset(account, owner) && sameAsset(asset.address, selectedAsset.address)) {
-                setForm(f => ({...f, devBuy: formatUnits(received, asset.decimals)}));
-              }
-            }} />
-          {!quoteIsUsdc && <p className="mb-3 text-xs leading-relaxed text-muted">2. Review your {selectedAsset.symbol} dev buy, then confirm launch. If launch fails after funding, your {selectedAsset.symbol} stays in your wallet for retry.</p>}
+          {/* 🔴 THE "GET <QUOTE> WITH USDC" STEP IS GONE, AND IT WAS TWO
+              PROBLEMS AT ONCE.
+
+              It offered to swap USDC for the paired asset inside the launch
+              form, then answered "USDC funding is not available for this asset"
+              for the one asset anybody was launching against. So the first thing
+              on the dev buy card was a control that did not work.
+
+              And it did not need to exist. Buying the quote asset is an ordinary
+              swap a creator can make anywhere, including on this site's own
+              token page, and funding and launching were always two separate
+              transactions, so nothing was saved by putting the first one here.
+              What it cost was a numbered two-step flow, a second failure mode
+              between a creator and their launch, and a lock that could hold the
+              launch button while a funding transaction it started was in flight.
+
+              The dev buy itself stays, unchanged: type an amount of the paired
+              asset you already hold. lib/quoteFunding.ts stays too, because the
+              valuation prefill above reads the pool through it. */}
           <Field label="Amount (optional)">
             {/* The USDC suffix rides inside the box, the way the sliders'
                 percent sign does, so the unit is attached to the figure rather
@@ -2841,7 +2851,7 @@ export default function CreatePage() {
               disabled={blocked || busy}
               className={`rounded-[6px] bg-gold px-7 py-3 text-[15px] font-medium text-gold-on transition-colors hover:bg-gold-hi disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-gold ${FOCUS}`}
             >
-              {phase.kind === "busy" ? phase.step : fundingLocked ? "Funding in progress" : "Launch token"}
+              {phase.kind === "busy" ? phase.step : "Launch token"}
             </button>
           ) : (
             <button
