@@ -1656,21 +1656,25 @@ function ArgusLaunch({
                  card is left exactly as it is - its props are fixed and it owns
                  its own states - so the doubled chrome comes off from out here
                  and its `p-6` is kept, as this body's padding. */
-              !quoteIsUsdc(read) ? (
-                // 🔴 THE CARD PRINTS THE QUOTE LEG AS DOLLARS AT SIX DECIMALS,
-                // AND THIS LAUNCH'S QUOTE IS EIGHTEEN. `claimableQuote6` and
-                // the waiting pot are raw balances of whatever the splitter
-                // holds, and the card formats both with `usd()`. On ARGUS that
-                // is out by 1e12 before the exchange rate is even considered,
-                // so it would report a few dollars of fees as millions. The
-                // card resolves its own launch and takes no quote, so the only
-                // place to refuse is here.
-                <PanelNote heading="No fee figures for this quote">
-                  {symbol} pays its creator in {quoteName(read)}, and this card reports fees in
-                  dollars at six decimals. Showing that here would be the wrong number, so it is
-                  withheld.
-                </PanelNote>
-              ) : (
+              /* 🔴 THE REFUSAL THAT STOOD HERE IS GONE, AND WHAT MAKES THAT
+                 SAFE IS A READ RATHER THAN A JUDGEMENT. It said "{symbol} pays
+                 its creator in {quote}, and this card reports fees in dollars
+                 at six decimals", and both halves were a problem. The second
+                 was TRUE of the card as it was - `claimableQuote6` and the
+                 waiting pot are raw balances of whatever the splitter holds,
+                 and both went through `usd()`, so 6,895 ARGUS printed as
+                 $6,895,075,641,746,288.00. The card now reads the quote's own
+                 `decimals()` and `symbol()` and prints the figure in its own
+                 units, with a spot-composed dollar line beside it, so the
+                 reason to withhold is gone.
+
+                 The FIRST half was simply wrong about the launch, and that is
+                 the part a refusal could never have fixed. BABYARGUS's splitter
+                 reads `creatorBps() == 0` and `dividendBps() == 10000`: it pays
+                 its creator NOTHING and every cent the allocation divides goes
+                 to holders. A note in this panel asserting the opposite was a
+                 claim about somebody's money made by the one surface that had
+                 decided not to look. */
               <div className="[&>section]:rounded-none [&>section]:border-0">
                 <FeeClaimCard
                   token={read.address}
@@ -1679,7 +1683,6 @@ function ArgusLaunch({
                   creatorTaxBps={read.allocation ? read.allocation.creator : null}
                 />
               </div>
-              )
               }
             />
           </section>

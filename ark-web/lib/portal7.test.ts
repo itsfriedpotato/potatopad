@@ -48,6 +48,7 @@ import {
   portal7LaunchAbi,
 } from "./portal7.js";
 import {quotedLaunchesAbi, recordShape, resolveLaunch, type LaunchReader} from "./portals.js";
+import {USDC_QUOTE} from "./quotePricing.js";
 import {LAUNCH_QUOTE, quotedLaunchAbi, quotedLaunchParams} from "./quotedLaunch.js";
 import {USDC_6} from "./v4.js";
 
@@ -514,10 +515,10 @@ describe("the fee card's third bucket", () => {
     treasuryBps: 1000,
     positionBound: true,
     pendingKnown: true,
-    pendingQuoteUsdc6: 0n,
+    pendingQuoteRaw: 0n,
     pendingTokenRaw18: 0n,
-    parkedCreatorNative18: 0n,
-    parkedTreasuryNative18: 0n,
+    parkedCreatorQuoteRaw: 0n,
+    parkedTreasuryQuoteRaw: 0n,
     parkedCreatorToken18: null,
     parkedCreatorUsdc6: null,
     parkedTreasuryUsdc6: null,
@@ -529,10 +530,26 @@ describe("the fee card's third bucket", () => {
     // waitingPot returns {kind: "none"} on a false waitingSupported, which is
     // what every assertion below already expects.
     waitingSupported: false,
-    waitingQuoteUsdc6: null,
+    waitingQuoteRaw: null,
     waitingTokenRaw18: null,
     splitCreatorBps: null,
+    splitDividendBps: null,
     rangeBound: null,
+    // Arc USDC. A #7 launch quoted in anything else has its creator's share
+    // SOLD and credited to `claimableUsdc6`, which is the bucket every
+    // assertion below is about and is dollars whatever the quote was - so the
+    // quote here is USDC and these tests stay a statement about that bucket
+    // rather than about the alt-quote rendering.
+    quoteAsset: USDC_6,
+    quote: {symbol: "USDC", decimals: 6},
+    quotePriceUsdc6X18: USDC_QUOTE.priceUsdc6X18,
+  };
+
+  /// The quote slice {paidFigures} needs, which for these is `base` itself.
+  const USDC_QUOTE_VIEW = {
+    quoteAsset: base.quoteAsset,
+    quote: base.quote,
+    quotePriceUsdc6X18: base.quotePriceUsdc6X18,
   };
 
   it("is read off the splitter as claimableUsdc6, which #6 does not have", () => {
@@ -581,7 +598,7 @@ describe("the fee card's third bucket", () => {
       splitter: SPLITTER,
       creator: CREATOR,
       account: CREATOR,
-      parkedNative18: 0n,
+      parkedQuoteRaw: 0n,
       parkedToken18: 0n,
       parkedUsdc6: 4_340_000n,
       busy: null,
@@ -595,7 +612,7 @@ describe("the fee card's third bucket", () => {
       splitter: SPLITTER,
       creator: CREATOR,
       account: CREATOR,
-      parkedNative18: 0n,
+      parkedQuoteRaw: 0n,
       parkedToken18: 0n,
       parkedUsdc6: 0n,
       busy: null,
@@ -610,16 +627,16 @@ describe("the fee card's third bucket", () => {
       paidQuote: null,
       paidToken18: 0n,
       payments: 1,
-      parkedNative18: 0n,
+      parkedQuoteRaw: 0n,
       parkedUsdc6: 4_340_000n,
       parkedToken18: 0n,
       creatorBps: 5_000,
       claimOnly: true,
     };
-    assert.equal(paidFigures(payout).parkedUsdc, "$4.34");
+    assert.equal(paidFigures(payout, USDC_QUOTE_VIEW).parkedUsdc, "$4.34");
     // And nothing is claimed about USDC when there is none, so #6's card is
     // exactly what it was.
-    assert.equal(paidFigures({...payout, parkedUsdc6: null}).parkedUsdc, "");
+    assert.equal(paidFigures({...payout, parkedUsdc6: null}, USDC_QUOTE_VIEW).parkedUsdc, "");
   });
 });
 

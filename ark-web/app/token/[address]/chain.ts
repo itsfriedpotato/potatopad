@@ -885,12 +885,22 @@ export async function readTokenWith(
         liquidityAddedToken18: principal && quotedInUsdc ? principal.token18.toString() : null,
       },
       // 🔴 THE UNIT RIDES WITH THE AMOUNT, AND WITHOUT ONE THE FIGURE IS
-      // WITHHELD. A launch quoted in USDC names its own unit. On any other
-      // quote this site cannot yet name the symbol or the decimals, so a quote
-      // leg is reported as unknown rather than printed raw - see
-      // {creatorPaidRead}. Portal #7's USDC leg is `usdc6` either way, so a
-      // converted launch still reports what its creator was actually paid.
-      creatorPaid: creatorPaidRead(creatorPaid, quotedInUsdc ? {symbol: "USDC", decimals: 6} : null),
+      // WITHHELD. A launch quoted in USDC names its own unit. Every other quote
+      // names its own too, off `quote` above - which {readQuoteUsd} already
+      // read `decimals()` and `symbol()` for, because it cannot price a quote
+      // without them. This used to pass null there and withhold the whole
+      // lifetime block on an ARGUS launch the moment its creator was ever paid:
+      // `creatorPaidRead` returns null for a quote leg with no unit beside it,
+      // and that block is where the parked-claim button lives. Portal #7's USDC
+      // leg is `usdc6` either way, so a converted launch still reports what its
+      // creator was actually paid.
+      //
+      // UNCHANGED FOR A USDC LAUNCH: `quote` is `USDC_QUOTE` there, whose
+      // symbol and decimals are exactly the literal this replaces.
+      creatorPaid: creatorPaidRead(
+        creatorPaid,
+        quote.symbol === null ? null : {symbol: quote.symbol, decimals: quote.decimals}
+      ),
       dividendBps: divR.status === "success" ? Number(divR.result as number) : null,
       allocation:
         divR.status === "success" &&
