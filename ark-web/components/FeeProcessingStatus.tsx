@@ -1,6 +1,11 @@
 "use client";
 import { useEffect, useState, useRef } from "react";
 type Status = {
+  lastProcessed?: {
+    confirmed_at: string;
+    tx_hash: string;
+    action: string;
+  } | null;
   launches: { evaluated_at: string | null }[];
   jobs: { state: string; reason: string; action: string }[];
 };
@@ -60,6 +65,7 @@ export function FeeProcessingStatus({ token }: { token: string }) {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ token: current }),
+        signal: AbortSignal.timeout(10000),
       });
       if (requestGeneration === generation.current)
         setMessage(
@@ -86,6 +92,13 @@ export function FeeProcessingStatus({ token }: { token: string }) {
             ? "Processing status is stale."
             : `Last evaluated ${new Date(last!).toLocaleString()}.`}
       </p>
+      {data && (
+        <p>
+          {data.lastProcessed
+            ? `Last successful processing ${new Date(data.lastProcessed.confirmed_at).toLocaleString()} (${data.lastProcessed.action.replaceAll("-", " ")}).`
+            : "No successful processing record available."}
+        </p>
+      )}
       {data?.jobs[0] && (
         <p>
           {data.jobs[0].state}: {data.jobs[0].reason.replaceAll("-", " ")}

@@ -38,3 +38,9 @@ The dashboard/history/integration/retention/canary work listed as unbuilt above 
 Local browser checks covered admin login/search/pause/resume/reevaluation and the real INDEX10 Fees panel. No wallet-connected browser transaction or production sender was used. Native withdrawal precision and strict reorg/unavailable history have regressions. The 500-launch database test is synthetic, not proof of the unknown production peak or chain latency.
 
 Historical replay is explicitly incomplete: the16:02 checkpoint plans and rehearses successfully, while16:25 fails and pre-transaction is not reached. Source hash, dirty-tree marker, inherited settings and failure stage are recorded; do not describe this as the original production run. The full compatibility matrix, inventory-based load test, deployed networking/backup/notification verification and24h canary remain release gates.
+
+## Full local A audit — superseding audit/replay status
+
+The four authorized audit workstreams are now performed; see RELEASE_A_AUDIT.md for findings, corrections, compatibility boundaries and evidence. Final service67/0/0skip, keeper127/0, expanded forks120/0/0skip, web1628pass/22skip and admin53pass; both app builds pass. All three historical checkpoints now plan and rehearse successfully as a reproduction, not the original production run. Broader call traces remain unavailable.
+
+Discovery now persists pages incrementally, traverses past500 launches and reports failed reads. A real cold-start probe persisted four launches but did not finish within120seconds; full cold-start capacity and2x measured-peak throughput remain unproved. Existing877 non-fork Solidity passes are from the prior unchanged-source baseline. Production inventory, hosted operations/failover and representative24h canary remain Potato handoff gates. Nothing was pushed or deployed; B remains design-only.

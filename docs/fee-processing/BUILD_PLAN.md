@@ -34,3 +34,9 @@ Release A service core and claim-only integration are implemented on `codex/fee-
 ## A completion pass — 2026-09-13
 
 The remaining local A implementation now includes operational dashboard/search/export, worker/RPC/funding status, effective policy provenance, per-asset carry trends, retention tooling, canary restrictions, confirmed claim history and local recovery/load/actual-splitter integration tests. See RELEASE_A_HANDOFF.md for acceptance evidence and the exact remaining gates. Keep the branch local for the full A audit. Release B remains a proposed design; do not begin B implementation or present A as changing immutable permissions.
+
+## Full local A audit — superseding audit/replay status
+
+The four authorized audit workstreams are now performed; see RELEASE_A_AUDIT.md for findings, corrections, compatibility boundaries and evidence. Final service67/0/0skip, keeper127/0, expanded forks120/0/0skip, web1628pass/22skip and admin53pass; both app builds pass. All three historical checkpoints now plan and rehearse successfully as a reproduction, not the original production run. Broader call traces remain unavailable.
+
+Discovery now persists pages incrementally, traverses past500 launches and reports failed reads. A real cold-start probe persisted four launches but did not finish within120seconds; full cold-start capacity and2x measured-peak throughput remain unproved. Existing877 non-fork Solidity passes are from the prior unchanged-source baseline. Production inventory, hosted operations/failover and representative24h canary remain Potato handoff gates. Nothing was pushed or deployed; B remains design-only.

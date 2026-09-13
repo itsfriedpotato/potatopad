@@ -45,3 +45,9 @@ The first broad contract run failed six bytecode/CREATE2 pins because local depe
 5. User-authorized publish, Potato review and release sign-off. No Release B activation is implied.
 
 Evidence files are saved locally under `outputs/ARGUS_FEE_RELIABILITY_2026-09-13` in the Agent Mac workspace. OPERATIONS.md contains configuration and recovery instructions. AUDIT.md preserves the earlier internal findings; this document supplements it rather than claiming an independent external audit.
+
+## Full local A audit — superseding audit/replay status
+
+The four authorized audit workstreams are now performed; see RELEASE_A_AUDIT.md for findings, corrections, compatibility boundaries and evidence. Final service67/0/0skip, keeper127/0, expanded forks120/0/0skip, web1628pass/22skip and admin53pass; both app builds pass. All three historical checkpoints now plan and rehearse successfully as a reproduction, not the original production run. Broader call traces remain unavailable.
+
+Discovery now persists pages incrementally, traverses past500 launches and reports failed reads. A real cold-start probe persisted four launches but did not finish within120seconds; full cold-start capacity and2x measured-peak throughput remain unproved. Existing877 non-fork Solidity passes are from the prior unchanged-source baseline. Production inventory, hosted operations/failover and representative24h canary remain Potato handoff gates. Nothing was pushed or deployed; B remains design-only.

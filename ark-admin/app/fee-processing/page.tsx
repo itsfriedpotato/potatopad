@@ -1,16 +1,20 @@
 import { cookies } from "next/headers";
 import { COOKIE, sessionOk } from "@/lib/auth";
-import { feeService, type FeeOverview } from "@/lib/feeProcessing";
+import {
+  feeService,
+  controlMessage,
+  type FeeOverview,
+} from "@/lib/feeProcessing";
 export const dynamic = "force-dynamic";
 const pretty = (v: unknown) => JSON.stringify(v, null, 2);
 export default async function FeeProcessing({
   searchParams,
 }: {
-  searchParams: Promise<{ search?: string }>;
+  searchParams: Promise<{ search?: string; control?: string }>;
 }) {
   if (!sessionOk((await cookies()).get(COOKIE)?.value))
     return <main>Sign in through the admin home page.</main>;
-  const { search = "" } = await searchParams;
+  const { search = "", control } = await searchParams;
   let data: FeeOverview | null = null;
   let health: {
     paused: boolean;
@@ -36,6 +40,11 @@ export default async function FeeProcessing({
     <main className="fee-dashboard">
       <a href="/">← Operations</a>
       <h1>Fee processing</h1>
+      {controlMessage(control) && (
+        <p role={control === "unconfirmed" ? "alert" : "status"}>
+          {controlMessage(control)}
+        </p>
+      )}
       <p>
         Existing launches · Claiming credited funds remains independent of this
         service.
@@ -184,7 +193,12 @@ export default async function FeeProcessing({
             Last two confirmed distributions per token, within 24 hours. Quote
             and token amounts stay separate.
           </p>
-          {data.capacityTruncated && <p role="status">More carry histories exist than this page can show. Operational alerts evaluate all recent histories.</p>}
+          {data.capacityTruncated && (
+            <p role="status">
+              More carry histories exist than this page can show. Operational
+              alerts evaluate all recent histories.
+            </p>
+          )}
           {data.capacity.length === 0 ? (
             <p>No comparable distribution history yet.</p>
           ) : (

@@ -1,3 +1,4 @@
+import { toEventSelector } from "viem";
 import { randomUUID } from "node:crypto";
 import {
   broadcast,
@@ -26,6 +27,43 @@ export function evidenceReceipt(plan, receipt) {
     ),
   };
 }
+export function processingOutcome(plan, receipt) {
+  const evidence = evidenceReceipt(plan, receipt);
+  const result = receiptOutcome(plan, evidence);
+  if (["collect", "syncDeposit"].includes(plan.action)) {
+    const topics =
+      plan.action === "collect"
+        ? [toEventSelector("FeesCollected(address,uint256,uint256)")]
+        : [
+            toEventSelector("Deposited(uint256,uint256)"),
+            toEventSelector("DepositHeldReleased(uint256,uint256)"),
+          ];
+    const progress = evidence.logs.some((log) => {
+      if (
+        !topics.includes(log.topics?.[0]?.toLowerCase()) ||
+        !/^0x[0-9a-fA-F]{128}$/.test(log.data ?? "")
+      )
+        return false;
+      const first = BigInt("0x" + log.data.slice(2, 66));
+      const second = BigInt("0x" + log.data.slice(66, 130));
+      return first > 0n || (plan.action === "collect" && second > 0n);
+    });
+    return {
+      ...result,
+      progress,
+      ...(progress
+        ? {}
+        : {
+            problem: true,
+            why: "No positive processing event in the confirmed receipt",
+          }),
+    };
+  }
+  return {
+    ...result,
+    progress: result.problem !== true && result.paid !== null,
+  };
+}
 export class Executor {
   constructor({
     store,
@@ -49,6 +87,11 @@ export class Executor {
   async reconcile(a, connection) {
     const r = await this.chain.receipt(a.tx_hash);
     if (r) {
+      if (
+        typeof r.transactionHash !== "string" ||
+        r.transactionHash.toLowerCase() !== a.tx_hash.toLowerCase()
+      )
+        throw new Error("Receipt transaction hash mismatch");
       const head = await this.chain.head();
       const block = await this.chain.block(r.blockNumber);
       if (!block || block.hash.toLowerCase() !== r.blockHash.toLowerCase())
@@ -61,7 +104,7 @@ export class Executor {
       const outcome =
         BigInt(r.status) === 1n
           ? {
-              ...receiptOutcome(a.plan, evidenceReceipt(a.plan, r)),
+              ...processingOutcome(a.plan, r),
               carried: carriedFromReceipt(evidenceReceipt(a.plan, r)),
             }
           : { problem: true, why: "transaction-reverted" };

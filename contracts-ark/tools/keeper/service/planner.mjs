@@ -16,6 +16,14 @@ export function redact(value) {
         : v,
   );
 }
+export async function verifySnapshot(rpc, at, hash) {
+  const current = await rpc.send("eth_getBlockByNumber", [
+    "0x" + BigInt(at).toString(16),
+    false,
+  ]);
+  if (!current?.hash || current.hash.toLowerCase() !== hash.toLowerCase())
+    throw new Error("Canonical block changed during snapshot read");
+}
 export class Planner {
   constructor(store, config, { rpc, run = runKeeper } = {}) {
     this.store = store;
@@ -73,6 +81,7 @@ export class Planner {
       const launches = new Map();
       const healthy = new Map();
       const record = async (l, actions) => {
+        await verifySnapshot(this.rpc, at, hash);
         const id = launchId(this.c.chainId, l.pad, l.token);
         launches.set(l.token.toLowerCase(), id);
         await this.store.launch({
@@ -128,6 +137,7 @@ export class Planner {
           },
           launch: async ({ launch, actions }) => record(launch, actions),
           routes: async ({ actions }) => {
+            await verifySnapshot(this.rpc, at, hash);
             for (const a of actions) {
               const id = launches.get(a.token?.toLowerCase());
               if (!id) continue;
@@ -152,6 +162,7 @@ export class Planner {
             }
           },
           complete: async ({ state, out }) => {
+            await verifySnapshot(this.rpc, at, hash);
             for (const [id, ok] of healthy)
               if (ok)
                 await this.store.pool.query(
@@ -222,6 +233,7 @@ export class Planner {
           complete: async () => {},
         },
       });
+      await verifySnapshot(this.rpc, at, hash);
       await this.store.evaluate({
         run,
         launch: job.launch_id,

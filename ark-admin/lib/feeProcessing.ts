@@ -93,3 +93,11 @@ export function reportQuery(params: URLSearchParams): URLSearchParams | null {
     to: new Date(end).toISOString(),
   });
 }
+
+export function controlMessage(result: string | undefined): string | null {
+  if (result === "recorded")
+    return "Control recorded. Check the refreshed state below.";
+  if (result === "unconfirmed")
+    return "Control was not confirmed. Inspect the state before retrying; a request may have reached the service.";
+  return null;
+}

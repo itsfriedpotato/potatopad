@@ -8,6 +8,8 @@ export function serve(store, c) {
   const secret = process.env.FEE_SERVICE_SECRET;
   if (!secret || secret.length < 32)
     throw new Error("Private service secret >=32 characters required");
+  if (process.env.FEE_CONTROL_SECRET === secret)
+    throw new Error("Read and control secrets must be distinct");
   const server = http.createServer(async (req, res) => {
     res.setHeader("content-type", "application/json");
     res.setHeader("cache-control", "no-store");
@@ -111,7 +113,14 @@ export function serve(store, c) {
             [ids],
           )
         ).rows;
-        return reply(200, { launches, jobs });
+        const lastProcessed =
+          (
+            await store.pool.query(
+              "SELECT a.confirmed_at,a.tx_hash,j.action FROM fee_attempts a JOIN fee_jobs j ON j.id=a.job_id WHERE j.launch_id=ANY($1) AND a.state='confirmed' AND a.outcome->>'progress'='true' ORDER BY a.confirmed_at DESC LIMIT 1",
+              [ids],
+            )
+          ).rows[0] ?? null;
+        return reply(200, { launches, jobs, lastProcessed });
       }
       if (req.method === "GET" && u.pathname === "/report") {
         const token = u.searchParams.get("token"),

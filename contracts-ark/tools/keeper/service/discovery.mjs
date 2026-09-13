@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { Rpc } from "../lib/rpc.mjs";
 import { discover } from "../lib/discover.mjs";
-import { launchId, redact } from "./planner.mjs";
+import { launchId, redact, verifySnapshot } from "./planner.mjs";
 /** Independent polling/event discovery plus registry reconciliation. Event data
  * is a hint only: existing version-aware on-chain readers authenticate launches.
  * Unknown ABIs and read failures remain run problems, never absent launches. */
@@ -88,17 +88,36 @@ export class Discovery {
           const logs = await this.rpc.getLogsPaged({ address }, from, through);
           events += logs.length;
         }
-      const result = await this.discoverFn(this.rpcFactory(at), seed, state);
-      for (const p of result.padLaunches)
+      const persisted = new Set();
+      const persistPage = async (p) => {
+        await verifySnapshot(this.rpc, at, block.hash);
         for (const l of p.launches ?? [])
-          if (l.ok)
+          if (l.ok) {
+            const id = launchId(this.c.chainId, p.pad, l.token);
+            if (persisted.has(id)) continue;
             await this.store.launch({
               ...redact(l),
-              id: launchId(this.c.chainId, p.pad, l.token),
+              id,
               pad: p.pad,
               chainId: this.c.chainId,
               discoveredBlock: at,
             });
+            persisted.add(id);
+          }
+      };
+      const result = await this.discoverFn(this.rpcFactory(at), seed, state, {
+        onPad: persistPage,
+      });
+      await verifySnapshot(this.rpc, at, block.hash);
+      for (const p of result.padLaunches) {
+        await persistPage(p);
+        // Defensive boundary for injected/older discovery adapters as well.
+        if (p.ok === false)
+          result.problems.push(`pad ${p.pad}: launch reads unavailable`);
+        for (const l of p.launches ?? [])
+          if (l.ok === false)
+            result.problems.push(`pad ${p.pad}: launch read unavailable`);
+      }
       // Persist cache and high-water marks together, just as the original keeper.
       state.registryAnchor = { block: String(at), hash: block.hash };
       state.discoveredPads = result.discoveredPads;
@@ -110,6 +129,7 @@ export class Discovery {
         false,
       ]);
       if (!cursorBlock?.hash) throw new Error("Event cursor block unavailable");
+      await verifySnapshot(this.rpc, at, block.hash);
       await this.store.tx(async (db) => {
         await db.query(
           "INSERT INTO fee_cursors(name,block_number,block_hash,state) VALUES($1,$2,$3,$4) ON CONFLICT(name) DO UPDATE SET block_number=EXCLUDED.block_number,block_hash=EXCLUDED.block_hash,state=EXCLUDED.state,updated_at=now()",

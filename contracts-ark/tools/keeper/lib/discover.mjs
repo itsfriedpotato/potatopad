@@ -871,10 +871,12 @@ function asInt24(w) {
  * the v4 tracker is read from the token (`rewardTracker()`), and the v3 tracker
  * from the pad's struct, and neither is inferred from the other.
  */
-export async function readPadLaunches(rpc, pad, kind, {limit = 500} = {}) {
+export async function readPadLaunches(rpc, pad, kind, {limit = 500, offset = 0} = {}) {
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) throw new Error("Invalid launch page");
   const tc = await rpc.call(pad, SEL.tokenCount);
   if (!tc.ok) return {pad, kind, ok: false, why: `tokenCount() reverted: ${tc.err}`, launches: []};
   const n = Number(word(tc.ret, 0));
+  if (!Number.isSafeInteger(n) || n < 0) return {pad, kind, ok:false, why:"Invalid token count", launches:[]};
 
   // 🔴 THE WIDTH IS READ ONCE PER PAD, BEFORE ANY TOKEN, AND A PAD WHOSE SHAPE
   // IS UNKNOWN IS REFUSED WHOLE. One extra `eth_call` per pad per run - seven
@@ -923,7 +925,7 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500} = {}) {
   }
 
   const launches = [];
-  for (let i = 0; i < Math.min(n, limit); i++) {
+  for (let i = offset; i < Math.min(n, offset + limit); i++) {
     const g = await rpc.call(pad, SEL.getTokens + encUint(i) + encUint(1));
     if (!g.ok || g.ret.length < 2 + 64 * 3) {
       launches.push({index: i, ok: false, why: "getTokens() did not return a one-element page"});
@@ -959,6 +961,7 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500} = {}) {
     kind,
     ok: true,
     tokenCount: n,
+    nextIndex: offset + launches.length < n ? offset + launches.length : null,
     portalRevision: rev.revision,
     registry: rev.registry ?? null,
     registryKeeper: rev.forwarder ?? null,
@@ -1526,7 +1529,28 @@ export async function readTokenParts(rpc, kind, token) {
  *          is the NEXT value of that state field. This function does no IO;
  *          `keeper.mjs` owns writing it.
  */
-export async function discover(rpc, seed, state = {}) {
+export async function readAllPadLaunches(rpc, pad, kind, {onPage, readPage = readPadLaunches} = {}) {
+  let offset = 0, first;
+  const launches = [];
+  for (;;) {
+    const page = await readPage(rpc, pad, kind, {limit:500, offset});
+    if (onPage) await onPage(page);
+    if (!page.ok) return {...page, launches};
+    first ??= page;
+    if (page.tokenCount !== first.tokenCount) return {...page, ok:false, why:"Token count changed inside pinned discovery", launches};
+    launches.push(...page.launches);
+    if (page.nextIndex === null || page.nextIndex === undefined) return {...first, launches, nextIndex:null};
+    if (!Number.isSafeInteger(page.nextIndex) || page.nextIndex <= offset) throw new Error("Launch pagination made no progress");
+    offset = page.nextIndex;
+  }
+}
+
+export async function discover(rpc, seed, state = {}, {onPad} = {}) {
+  const early = new Map();
+  const observe = async row => {
+    const key = row.address.toLowerCase();
+    if (onPad && !early.has(key)) early.set(key, await readAllPadLaunches(rpc,row.address,row.kind,{onPage:onPad}));
+  };
   const seenPads = new Map();
   const problems = [];
   const seedSet = new Set((seed.pads ?? []).map((p) => p.toLowerCase()));
@@ -1554,6 +1578,7 @@ export async function discover(rpc, seed, state = {}) {
       continue;
     }
     seenPads.set(row.address.toLowerCase(), row);
+    await observe(row);
   }
 
   // --- pads remembered from earlier runs ------------------------------------
@@ -1574,6 +1599,7 @@ export async function discover(rpc, seed, state = {}) {
       continue;
     }
     seenPads.set(key, {...row, ...rec, address: row.address, source: rec.source, remembered: true});
+    await observe(row);
   }
 
   const walks = [];
@@ -1627,11 +1653,13 @@ export async function discover(rpc, seed, state = {}) {
   const pads = [...seenPads.values()];
   const withLaunches = [];
   for (const pad of pads) {
-    const r = await readPadLaunches(rpc, pad.address, pad.kind);
+    const r = early.get(pad.address.toLowerCase()) ?? await readAllPadLaunches(rpc, pad.address, pad.kind, {onPage:onPad});
     withLaunches.push(r);
+    if (!r.ok) problems.push(`pad ${pad.address}: ${r.why ?? "launch reads unavailable"}`);
     // Reads that did not answer, surfaced here rather than left on the row for a
     // consumer to notice. See {readTokenParts}.
     for (const L of r.launches ?? []) {
+      if (!L.ok) problems.push(`pad ${pad.address} launch ${L.index}: ${L.why ?? "unavailable"}`);
       for (const rp of L.readProblems ?? []) problems.push(`pad ${pad.address}: ${rp}`);
     }
   }

@@ -57,3 +57,13 @@ Decision reports record inherited economic/price defaults, seed-file SHA256, bui
 `node tools/keeper/service/cli.mjs retention-plan` previews evaluation-detail pruning at `FEE_DETAIL_RETENTION_DAYS` (minimum 90). Apply only after backup and review with `FEE_RETENTION_APPROVED=1 ... retention-apply`. Active unresolved jobs retain their evaluation evidence; transaction and audit summaries are not deleted. No automatic startup pruning is enabled.
 
 Local validation uses ordinary installed Foundry dependencies and relative remappings (`make -C contracts-ark setup`). Do not symlink the Foundry library directory from another worktree: absolute remappings change metadata and invalidate pinned CREATE2 fixtures even when contract logic is unchanged.
+
+## Pre-push audit additions
+
+Database connection configuration is now mandatory; libpq defaults are not an acceptable fallback. The API refuses identical status/control secrets. Creator processing history includes only attempts whose confirmed receipt has positive processing evidence; older records without that evidence remain unknown. A control response that cannot be confirmed is shown explicitly in the admin UI: inspect current state before retrying, since a timeout cannot establish non-execution.
+
+Schema upgrade and restoration were exercised against the original Package1 schema. Keep the same one-primary/one-sender fencing rules during an application rollback; re-running old additive DDL is not a license to run both versions concurrently. See RELEASE_A_AUDIT.md for actual coverage and external gates.
+
+### Discovery completeness and cold starts
+
+Registry reads are paginated beyond500 launches. Authenticated pages persist before subsequent registry walking, so a later failure need not erase earlier observations. Failed Portal/launch reads must appear as run problems; a partial launch table is never proof of completed discovery. An interrupted run may retain its running record until operational reconciliation. Monitor completed runs/cursor progress as well as row counts. The live audit persisted four launches within a120-second probe but did not complete the cold registry walk; set no production capacity or startup-latency claim from this result. Benchmark with the actual inventory, provider and measured peak before rollout.

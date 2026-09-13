@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reportQuery } from "./feeProcessing";
+import { reportQuery, controlMessage } from "./feeProcessing";
 test("report export fixes its fields and requires a bounded UTC range", () => {
   const good = {
     token: "0x" + "1".repeat(40),
@@ -28,13 +28,25 @@ test("report export fixes its fields and requires a bounded UTC range", () => {
   );
 });
 
-import {publicOrigin} from './requestOrigin';
-test('configured public origin resolves proxy host differences without trusting forwarded headers',()=>{
- const old=process.env.ADMIN_PUBLIC_ORIGIN;
- try {
-  process.env.ADMIN_PUBLIC_ORIGIN='https://admin.example.test';
-  const req=new Request('http://localhost:3000/api/fee-processing',{headers:{'x-forwarded-host':'attacker.test'}});
-  assert.equal(publicOrigin(req),'https://admin.example.test');
-  process.env.ADMIN_PUBLIC_ORIGIN='https://admin.example.test/path';assert.equal(publicOrigin(req),null);
- }finally{if(old===undefined)delete process.env.ADMIN_PUBLIC_ORIGIN;else process.env.ADMIN_PUBLIC_ORIGIN=old;}
+import { publicOrigin } from "./requestOrigin";
+test("configured public origin resolves proxy host differences without trusting forwarded headers", () => {
+  const old = process.env.ADMIN_PUBLIC_ORIGIN;
+  try {
+    process.env.ADMIN_PUBLIC_ORIGIN = "https://admin.example.test";
+    const req = new Request("http://localhost:3000/api/fee-processing", {
+      headers: { "x-forwarded-host": "attacker.test" },
+    });
+    assert.equal(publicOrigin(req), "https://admin.example.test");
+    process.env.ADMIN_PUBLIC_ORIGIN = "https://admin.example.test/path";
+    assert.equal(publicOrigin(req), null);
+  } finally {
+    if (old === undefined) delete process.env.ADMIN_PUBLIC_ORIGIN;
+    else process.env.ADMIN_PUBLIC_ORIGIN = old;
+  }
+});
+
+test("unconfirmed controls do not imply failure or invite a blind resend", () => {
+  assert.match(controlMessage("unconfirmed")!, /may have reached/);
+  assert.equal(controlMessage("arbitrary request text"), null);
+  assert.match(controlMessage("recorded")!, /refreshed state/);
 });

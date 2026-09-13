@@ -1,4 +1,4 @@
-import {pruneEvaluations} from "./retention.mjs";
+import { pruneEvaluations } from "./retention.mjs";
 import { Monitor, overview } from "./monitoring.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -68,7 +68,12 @@ test(
   "Postgres durable queue and recovery boundaries",
   { skip: !url },
   async (t) => {
-    const s = new Store(url);
+    const root = new Store(url);
+    const schema = "queue_" + randomUUID().replaceAll("-", "");
+    await root.pool.query(`CREATE SCHEMA ${schema}`);
+    const scoped = new URL(url);
+    scoped.searchParams.set("options", `-c search_path=${schema}`);
+    const s = new Store(scoped.href);
     await s.migrate();
     const reset = async () => {
       await s.pool.query(
@@ -124,12 +129,23 @@ test(
             (await overview(s, 5042)).workers[0].state,
             "low-funding",
           );
-          const changedBuild = new Monitor(s, {chainId:5042,buildId:"upgraded",endpointAlias:"local"}, "executor", m.id);
+          const changedBuild = new Monitor(
+            s,
+            { chainId: 5042, buildId: "upgraded", endpointAlias: "local" },
+            "executor",
+            m.id,
+          );
           await changedBuild.touch();
-          assert.equal((await overview(s,5042)).workers[0].state,"low-funding");
+          assert.equal(
+            (await overview(s, 5042)).workers[0].state,
+            "low-funding",
+          );
           await changedBuild.run(async () => "idle");
-          assert.equal((await overview(s,5042)).workers[0].build_id,"upgraded");
-          assert.ok((await overview(s,5042)).workers[0].last_success_at);
+          assert.equal(
+            (await overview(s, 5042)).workers[0].build_id,
+            "upgraded",
+          );
+          assert.ok((await overview(s, 5042)).workers[0].last_success_at);
           assert.equal((await overview(s, 5042)).workers[0].state, "healthy");
           assert.equal((await overview(s, 5042, "' OR 1=1 --")).jobs.length, 0);
           assert.equal(
@@ -586,19 +602,44 @@ test(
           assert.equal((await s.pending(5042, addr)).length, 1);
         },
       );
-      await t.test("a processing request during an older pass remains due; retention keeps unresolved evidence",async()=>{
-        await reset();await job();
-        const run=await s.run({chainId:5042,buildId:'test',endpointAlias:'local'},1);
-        await s.pool.query("UPDATE fee_runs SET started_at=now()-interval '1 minute'");
-        await s.pool.query("UPDATE fee_launches SET requested_at=now(),next_evaluation_at=now()");
-        await s.evaluate({run,launch:'1',block:1,hash,decision:'unknown',reason:'fixture',observations:{},next:new Date(Date.now()+300000)});
-        assert.equal(await s.evaluationDue(5042),true);
-        await s.pool.query("UPDATE fee_evaluations SET observed_at=now()-interval '100 days'");
-        assert.equal((await pruneEvaluations(s)).eligible,'0');
-        await s.pool.query("UPDATE fee_jobs SET state='confirmed'");
-        assert.equal((await pruneEvaluations(s)).eligible,'1');
-        await assert.rejects(pruneEvaluations(s,{apply:true}),/approval/);
-      });
+      await t.test(
+        "a processing request during an older pass remains due; retention keeps unresolved evidence",
+        async () => {
+          await reset();
+          await job();
+          const run = await s.run(
+            { chainId: 5042, buildId: "test", endpointAlias: "local" },
+            1,
+          );
+          await s.pool.query(
+            "UPDATE fee_runs SET started_at=now()-interval '1 minute'",
+          );
+          await s.pool.query(
+            "UPDATE fee_launches SET requested_at=now(),next_evaluation_at=now()",
+          );
+          await s.evaluate({
+            run,
+            launch: "1",
+            block: 1,
+            hash,
+            decision: "unknown",
+            reason: "fixture",
+            observations: {},
+            next: new Date(Date.now() + 300000),
+          });
+          assert.equal(await s.evaluationDue(5042), true);
+          await s.pool.query(
+            "UPDATE fee_evaluations SET observed_at=now()-interval '100 days'",
+          );
+          assert.equal((await pruneEvaluations(s)).eligible, "0");
+          await s.pool.query("UPDATE fee_jobs SET state='confirmed'");
+          assert.equal((await pruneEvaluations(s)).eligible, "1");
+          await assert.rejects(
+            pruneEvaluations(s, { apply: true }),
+            /approval/,
+          );
+        },
+      );
       await t.test(
         "concurrent enqueue is unique; requests cannot jump retry deadline",
         async () => {
@@ -683,7 +724,7 @@ test(
             "UPDATE fee_jobs SET lease_until=now()-interval '1 hour'",
           );
           assert.equal(await s.lease(randomUUID()), null);
-          const other = new Store(url);
+          const other = new Store(scoped.href);
           try {
             const pending = await other.pending(5042, addr);
             assert.equal(pending[0].signed_raw, "0x01");
@@ -1126,6 +1167,8 @@ test(
       );
     } finally {
       await s.close();
+      await root.pool.query(`DROP SCHEMA ${schema} CASCADE`);
+      await root.close();
     }
   },
 );

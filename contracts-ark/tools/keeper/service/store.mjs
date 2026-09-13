@@ -34,6 +34,8 @@ export function publicSettings(c) {
 }
 export class Store {
   constructor(url) {
+    if (typeof url !== "string" || !/^postgres(?:ql)?:\/\//i.test(url))
+      throw new Error("Explicit PostgreSQL connection URL required");
     this.pool = new pg.Pool({ connectionString: url, max: 8 });
   }
   async close() {
@@ -125,7 +127,7 @@ export class Store {
       );
       await c.query(
         "UPDATE fee_launches SET next_evaluation_at=CASE WHEN requested_at>(SELECT started_at FROM fee_runs WHERE id=$3) THEN LEAST(next_evaluation_at,now()) ELSE $2 END WHERE id=$1",
-        [launch, next,run],
+        [launch, next, run],
       );
     });
   }

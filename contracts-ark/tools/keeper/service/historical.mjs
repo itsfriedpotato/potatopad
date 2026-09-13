@@ -22,13 +22,20 @@ const output = {
   commit: execFileSync("git", ["rev-parse", "HEAD"], {
     encoding: "utf8",
   }).trim(),
-  dirtyTree: Boolean(execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], {encoding:"utf8"}).trim()),
-  sourceHash: createHash("sha256").update(await readFile(new URL("./historical.mjs", import.meta.url))).digest("hex"),
+  dirtyTree: Boolean(
+    execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], {
+      encoding: "utf8",
+    }).trim(),
+  ),
+  sourceHash: createHash("sha256")
+    .update(await readFile(new URL("./historical.mjs", import.meta.url)))
+    .digest("hex"),
   settings: effectivePolicy({}),
   token,
   splitter,
   tx,
   observations: [],
+  failures: [],
 };
 let stage = "chain-receipt";
 try {
@@ -55,61 +62,80 @@ try {
     "2026-09-13T16:25:00Z",
     "pre-transaction",
   ]) {
-    stage = target + ":block-search";
-    const at =
-      target === "pre-transaction"
-        ? upper - 1n
-        : await find(Date.parse(target) / 1000);
-    stage = target + ":authenticated-launch";
-    const pinned = new Rpc(endpoint, {
-      blockTag: at,
-      retries: 2,
-      timeoutMs: 8000,
-    });
-    const portalRead = await pinned.call(
-      splitter,
-      toFunctionSelector("portal()"),
-    );
-    if (!portalRead.ok || portalRead.ret.length !== 66)
-      throw new Error("Splitter portal unavailable");
-    const pad = "0x" + portalRead.ret.slice(-40),
-      launch = await readLaunch(pinned, pad, "v4hooked", token);
-    if (!launch.ok || launch.splitter?.toLowerCase() !== splitter)
-      throw new Error("Launch/splitter mismatch");
-    const quote = await readQuoteAsset(pinned, "v4hooked", launch);
-    Object.assign(launch, { kind: "v4hooked", pad }, quote.fields);
-    const b = await block(at),
-      gasPriceWei = BigInt(
-        b.baseFeePerGas ?? (await pinned.send("eth_gasPrice", [])),
+    try {
+      stage = target + ":block-search";
+      const at =
+        target === "pre-transaction"
+          ? upper - 1n
+          : await find(Date.parse(target) / 1000);
+      stage = target + ":authenticated-launch";
+      const pinned = new Rpc(endpoint, {
+        blockTag: at,
+        retries: 2,
+        timeoutMs: 8000,
+      });
+      const portalRead = await pinned.call(
+        splitter,
+        toFunctionSelector("portal()"),
       );
-    stage = target + ":plan-and-rehearse";
-    const action = await planSplitterDistribute(pinned, launch, {
-      gasPriceWei,
-      gasBudgetMultiple: 100n,
-      maxIdleSeconds: 21600,
-    });
-    const problems = [];
-    await broadcast({
-      actions: [action],
-      rpc: pinned,
-      rehearse: true,
-      quiet: true,
-      problems,
-    });
-    output.observations.push(
-      redact({
-        target,
-        block: String(at),
-        blockHash: b.hash,
-        gasPriceWei: String(gasPriceWei),
-        gasPolicy:
-          "historical base fee (or endpoint gas price if absent), not original run gas setting",
-        action,
+      if (!portalRead.ok || portalRead.ret.length !== 66)
+        throw new Error("Splitter portal unavailable");
+      const pad = "0x" + portalRead.ret.slice(-40),
+        launch = await readLaunch(pinned, pad, "v4hooked", token);
+      if (!launch.ok || launch.splitter?.toLowerCase() !== splitter)
+        throw new Error("Launch/splitter mismatch");
+      const quote = await readQuoteAsset(pinned, "v4hooked", launch);
+      Object.assign(launch, { kind: "v4hooked", pad }, quote.fields);
+      const b = await block(at),
+        gasPriceWei = BigInt(
+          b.baseFeePerGas ?? (await pinned.send("eth_gasPrice", [])),
+        );
+      stage = target + ":plan-and-rehearse";
+      const action = await planSplitterDistribute(pinned, launch, {
+        gasPriceWei,
+        gasBudgetMultiple: 100n,
+        maxIdleSeconds: 21600,
+      });
+      const problems = [];
+      await broadcast({
+        actions: [action],
+        rpc: pinned,
+        rehearse: true,
+        quiet: true,
         problems,
-      }),
-    );
+      });
+      output.observations.push(
+        redact({
+          target,
+          block: String(at),
+          blockHash: b.hash,
+          gasPriceWei: String(gasPriceWei),
+          gasPolicy:
+            "historical base fee (or endpoint gas price if absent), not original run gas setting",
+          action,
+          problems,
+        }),
+      );
+    } catch (error) {
+      output.failures.push({
+        target,
+        stage,
+        errorType: error.name,
+        code: error.code ?? null,
+      });
+    }
   }
-  output.status = "complete";
+  output.status =
+    output.failures.length ||
+    output.observations.some(
+      (o) =>
+        !o.action?.ok ||
+        !o.action.act ||
+        o.problems.length ||
+        o.action.rehearsed?.length !== 1,
+    )
+      ? "incomplete"
+      : "complete";
 } catch {
   output.status = "incomplete";
   output.failureStage = stage;

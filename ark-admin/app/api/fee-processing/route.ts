@@ -1,4 +1,4 @@
-import {publicOrigin} from "@/lib/requestOrigin";
+import { publicOrigin } from "@/lib/requestOrigin";
 import { boundedBody, BodyTooLarge } from "@/lib/boundedBody";
 import { gate } from "@/lib/auth";
 export const dynamic = "force-dynamic";
@@ -6,9 +6,14 @@ export async function POST(req: Request) {
   const access = gate(req);
   if (!access.ok)
     return Response.json({ error: access.why }, { status: access.status });
-  const origin=publicOrigin(req);
+  const origin = publicOrigin(req);
   if (!origin || req.headers.get("origin") !== origin)
     return Response.json({ error: "Origin mismatch" }, { status: 403 });
+  const redirect = (result: "recorded" | "unconfirmed") =>
+    Response.redirect(
+      new URL("/fee-processing?control=" + result, origin),
+      303,
+    );
   try {
     if (
       !req.headers
@@ -25,7 +30,7 @@ export async function POST(req: Request) {
     )
       return Response.json({ error: "Invalid operation" }, { status: 400 });
     if (!process.env.FEE_SERVICE_URL || !process.env.FEE_CONTROL_SECRET)
-      return Response.json({ error: "Controls unavailable" }, { status: 503 });
+      return redirect("unconfirmed");
     const r = await fetch(new URL("/control", process.env.FEE_SERVICE_URL), {
       method: "POST",
       headers: {
@@ -36,16 +41,12 @@ export async function POST(req: Request) {
       signal: AbortSignal.timeout(5000),
       cache: "no-store",
     });
-    if (!r.ok)
-      return Response.json(
-        { error: "Control not confirmed; inspect state before retrying" },
-        { status: 503 },
-      );
-    return Response.redirect(new URL("/fee-processing", origin), 303);
+    if (!r.ok) return redirect("unconfirmed");
+    return redirect("recorded");
   } catch (e) {
     if (e instanceof BodyTooLarge)
       return Response.json({ error: "Too large" }, { status: 413 });
-    return Response.json({ error: "Control unavailable" }, { status: 503 });
+    return redirect("unconfirmed");
   }
 }
 

@@ -16,3 +16,7 @@ Existing keeper `receiptOutcome` interprets `Distributed`, netting/conversion ou
 Required negative tests: an arbitrary sender emits lookalike events, an unrelated contract uses the same selector, a creator uses a splitter address as a transfer recipient before a separate sale, and a transaction mixes fee/personal sources. Do not blanket-whitelist a creator, operator or splitter's entire transaction.
 
 BasedBot/indexer outreach and adoption remain operator tasks; this build sends no messages externally and cannot guarantee chart labels.
+
+## Executed receipt witness and conservative reference
+
+See RELEASE_A_AUDIT.md and fixtures/index10-{receipt,transaction,context}.json. The historical Portal binding and actual receipt establish the splitter-funded token sale despite the creator being the outer sender. The read-only reference in tools/keeper/service/attribution.mjs classifies individual evidenced V4 token-selling netting swaps; four regressions cover the real incident, lookalike/missing evidence, mixed/personal-funded swaps left unclassified, and claim-only withdrawal. It is not integrated into the public trade feed and cannot replace trace attribution for unsupported/ambiguous flows. Neither an operator address nor a whole transaction receives a blanket exemption. Public trace calls were unavailable during this audit; external integration remains a handoff item.

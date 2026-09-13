@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "./store.mjs";
@@ -23,8 +23,14 @@ test(
     let s = new Store(base.href);
     const dir = await mkdtemp(join(tmpdir(), "fee-restore-"));
     try {
-      await s.migrate();
-      await s.migrate();
+      const previousSchema = await readFile(
+        new URL(
+          "../../../../docs/fee-processing/fixtures/package1-schema.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      );
+      await s.pool.query(previousSchema);
       await s.pause("test", false);
       const addr = "0x" + "1".repeat(40),
         hash = "0x" + "2".repeat(64);
@@ -52,6 +58,11 @@ test(
         raw: "0x1234",
       });
       await s.pause("backup-test", true);
+      await s.migrate();
+      await s.migrate();
+      // Reapplying the earlier package's additive schema models old-app rollback.
+      await s.pool.query(previousSchema);
+      assert.equal((await s.pending(5042, addr))[0].signed_raw, "0x1234");
       await s.close();
       const env = { ...process.env, PGDATABASE: db };
       execFileSync(
