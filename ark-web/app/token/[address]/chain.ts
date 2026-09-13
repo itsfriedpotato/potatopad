@@ -226,6 +226,36 @@ function quoteReserveV4(
   return (liquidity * (sqrtUpper - p) * Q96) / (p * sqrtUpper);
 }
 
+/// A RAW AMOUNT of the quote asset, in USDC's 6dp units, at today's rate.
+///
+/// 🔴 IT IS {composeUsdc6X18} AT A DIFFERENT SCALE, AND THE PARAMETER NAME ON
+/// THAT FUNCTION DOES NOT APPLY HERE. Read it as the arithmetic rather than as
+/// the name: `compose(v, q) = v * q.priceUsdc6X18 / 10**q.decimals / 10**18`
+/// turns "quote base units, scaled by S" into "USDC 6dp units, scaled by S" for
+/// ANY S, because every term in it is dimensionless once the quote's own unit
+/// and its price's 1e18 are divided out. A PRICE uses S = 1e18, which is where
+/// the `X18` in that parameter's name comes from. An AMOUNT uses S = 1. Same
+/// conversion, same single price path, and that is the point: a second
+/// expression here is how the page and the board end up disagreeing about what
+/// an ARGUS is worth.
+///
+/// 🔴 CONVERTING AN AMOUNT IS ONLY HONEST BECAUSE POOL DEPTH IS A *CURRENT*
+/// QUANTITY. The reserve is read in the same multicall as the price that
+/// converts it, so both describe one instant. A HISTORY - a chart, a trades
+/// tape - is the case this must never be extended to: those points are quote
+/// amounts from blocks spread over days, and multiplying them by today's quote
+/// price would draw a dollar line that never existed. See the note at the top
+/// of lib/quotePricing.ts.
+///
+/// 🔴 THE USDC PATH IS THE IDENTITY, WHICH IS WHY THIS IS SAFE TO PUT ON EVERY
+/// LAUNCH. {USDC_QUOTE} is `{decimals: 6, priceUsdc6X18: 10n**24n}`, so the
+/// expression reduces to `v * 10**24 / 10**6 / 10**18 === v`: exactly the raw
+/// figure this field carried before, bit for bit, with no rounding step
+/// introduced. Pinned as a test rather than argued - see lib/swap.test.ts.
+function quoteAmountToUsdc6(rawQuoteAmount: bigint, quote: QuoteUsd): bigint {
+  return composeUsdc6X18(rawQuoteAmount, quote);
+}
+
 export type PoolRead =
   | {
       kind: "ok";
@@ -244,14 +274,23 @@ export type PoolRead =
       /// not the same as a price of zero.
       priceUsdc6X18: string | null;
       marketCapUsdc6: string | null;
-      /// USDC actually sitting in the pool contract, in the 6dp view. A launch opens
+      /// The pool's QUOTE-SIDE depth, in USDC's 6dp units. A launch opens
       /// single-sided, so a token nobody has bought yet holds none of it, and that
       /// zero is a true reading rather than a failure.
-      /// 🔴 NULL ON THE v4 LINE, AND THAT IS NOT A MISSING READ. This is
-      /// USDC sitting in the POOL CONTRACT, and v4 has no pool contract: the
-      /// singleton PoolManager holds every pool on the chain in one balance, so
-      /// this token's share of it is not a number anyone can read. Zero would be
-      /// a lie and the reserve of a different pool would be worse.
+      ///
+      /// 🔴 IT IS DOLLARS ON EVERY LINE NOW, AND IT IS NOT ALWAYS A BALANCE.
+      /// The v3 branch reads USDC sitting in the pool CONTRACT. The v4 branch has
+      /// no pool contract to read - the singleton PoolManager holds every pool on
+      /// the chain in one balance - so it computes the quote side of the locked
+      /// position from its liquidity and the price inside its range, then converts
+      /// that raw amount through the quote's own dollar price. For a USDC launch
+      /// the conversion is the identity and the figure is what it always was; for
+      /// an ARGUS-quoted launch it is the ARGUS reserve at what an ARGUS is worth.
+      /// See {quoteAmountToUsdc6}, which also says why converting THIS amount is
+      /// honest where converting a historical one would not be.
+      ///
+      /// Null still means a read FAILED, never zero. "This pool holds nothing"
+      /// and "we could not look" are different findings.
       liquidityUsdc6: string | null;
       /// The v4 pool's id, null on a v3 pool. Present so a caller that wants to
       /// read the singleton - a chart, a swap walk - does not have to rebuild it
@@ -440,14 +479,29 @@ export type TokenRead =
       /// that never existed. The page withholds both when this is not USDC, and
       /// it needs this field to know.
       ///
-      /// The TRADE PANEL needs it for a harder reason: it builds its own pool
-      /// key with USDC pinned, so on any other quote it would price and route a
-      /// swap through a pool that does not exist.
+      /// The TRADE PANEL needs it for a harder reason, and the reason inverted:
+      /// it used to build its own pool key with USDC PINNED, so on any other
+      /// quote it priced and would have routed a swap through a pool that does
+      /// not exist. It now takes this field and hashes it into the key, which is
+      /// what makes an ARGUS-quoted launch tradeable at all. A wrong value here
+      /// is no longer a bad number on a page; it is a swap against the wrong
+      /// asset.
       quoteAsset: Address;
       /// The quote's ticker, for the notes that say why a panel is missing.
       /// Null when the asset would not answer `symbol()`; the copy then names
       /// the address instead of printing an empty string.
       quoteSymbol: string | null;
+      /// 🔴 THE QUOTE'S OWN DECIMALS, READ FROM THE ASSET, AND THE TRADE PANEL
+      /// CANNOT BE CORRECT WITHOUT THEM. Arc USDC's ERC-20 view is 6dp and
+      /// ARGUS is 18dp, so the spend leg of a trade - what a typed "25" parses
+      /// to, what a balance prints as, what the approval grants, what the
+      /// slippage floor is computed in - is out by 1e12 if the panel assumes
+      /// the wrong one. That is not a bad number, it is an approval for a
+      /// trillionth of what the user meant or a spend of a trillion times it.
+      ///
+      /// It comes from {readQuoteUsd}, which reads `decimals()` off the asset,
+      /// or from {USDC_QUOTE}'s constant 6 for the gas token. Never assumed.
+      quoteDecimals: number;
     };
 
 /* --------------------------------- reading -------------------------------- */
@@ -669,6 +723,10 @@ export async function readTokenWith(
     // degraded read forgot to set it.
     quoteAsset,
     quoteSymbol: quote.symbol,
+    // From the SAME object the price is composed through, so the decimals that
+    // size a trade and the decimals that price it can never be two different
+    // numbers.
+    quoteDecimals: quote.decimals,
   };
 
   // boardingBps NULL rather than 0 on every path that never got a tick. Zero is
@@ -704,12 +762,17 @@ export async function readTokenWith(
     /// `quote` above holds and what the market cap below is composed from. So
     /// price and cap are now real figures for an ARGUS-quoted launch.
     ///
-    /// An AMOUNT cannot. `liquidityUsdc6`, the tracker's totals and the
-    /// locker's principal are raw balances of the quote asset, in that asset's
-    /// own decimals, and the fields they fill are named and formatted as 6dp
-    /// dollars all the way to the screen. Converting them here would be
-    /// arithmetic nobody asked for in fields that say `Usdc6`, so they stay
-    /// withheld: the page already renders each as an absence.
+    /// AN AMOUNT CAN, BUT ONLY WHERE IT IS A *CURRENT* QUANTITY. Pool depth is
+    /// read in the same multicall as the price that converts it, so the two
+    /// describe one instant and `liquidityUsdc6` is now composed rather than
+    /// withheld - see {quoteAmountToUsdc6}.
+    ///
+    /// The tracker's totals and the locker's principal are NOT that. They are
+    /// LIFETIME sums, accumulated over every block since the launch, and
+    /// today's quote price says nothing about what the quote was worth when
+    /// each part of them arrived. Converting those would be the history
+    /// mistake wearing an amount's clothes, so they stay withheld and the page
+    /// renders each as an absence.
     const quotedInUsdc = isUsdcQuote(hooked.quoteAsset);
 
     let v4;
@@ -921,17 +984,36 @@ export async function readTokenWith(
             : ((price * supplyR.result) / 10n ** BigInt(decimals) / 10n ** 18n).toString(),
         // Null ONLY when a read failed, which is the same meaning it has on
         // the v3 branch. A pool that genuinely holds no quote reads zero.
+        //
+        // 🔴 NO LONGER GATED ON `quotedInUsdc`, AND THAT IS THE FIX. The gate
+        // was right while a raw ARGUS reserve had nowhere to go but a field
+        // named and formatted as dollars; the page rendered the dash, which was
+        // honest and was also the only figure on the stats row that no
+        // ARGUS-quoted launch could ever show. It has somewhere to go now:
+        // {quoteAmountToUsdc6} carries it through the same quote price the
+        // headline price and market cap two fields up are already composed
+        // from, so the three figures on this row agree about what an ARGUS is
+        // worth rather than two of them being dollars and the third an absence.
+        // For a USDC launch that conversion is the identity, so nothing on this
+        // path changes by a single unit.
+        //
+        // `tokenIsToken0` is passed where the parameter is named `quoteIsToken1`
+        // and the two are complements in a two-asset pool: the quote is token1
+        // exactly when the token is token0. Confirmed numerically against the
+        // live BABYARGUS pool, where it picks out 891,126 ARGUS against
+        // 858M BABYARGUS - the right shape for a launch that is mostly unbought,
+        // and bounded by the PoolManager's whole ARGUS balance.
         liquidityUsdc6:
-          quotedInUsdc &&
-          liqR.status === "success" &&
-          loR.status === "success" &&
-          hiR.status === "success"
-            ? quoteReserveV4(
-                liqR.result as bigint,
-                sqrt,
-                loR.result as bigint,
-                hiR.result as bigint,
-                tokenIsToken0
+          liqR.status === "success" && loR.status === "success" && hiR.status === "success"
+            ? quoteAmountToUsdc6(
+                quoteReserveV4(
+                  liqR.result as bigint,
+                  sqrt,
+                  loR.result as bigint,
+                  hiR.result as bigint,
+                  tokenIsToken0
+                ),
+                quote
               ).toString()
             : null,
       },

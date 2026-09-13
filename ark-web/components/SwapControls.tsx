@@ -103,16 +103,34 @@ export function AmountField({
   onChange,
   side,
   symbol,
+  spendSymbol,
   inputRef,
 }: {
   amount: string;
   onChange: (next: string) => void;
   side: Side;
   symbol: string;
+  /// WHAT A BUY IS DENOMINATED IN, when it is not dollars.
+  ///
+  /// 🔴 OPTIONAL, AND THE DEFAULT IS THE `$` THIS FIELD HAS ALWAYS DRAWN.
+  /// Both panels that use this control spend Arc USDC on the buy side, where a
+  /// currency sign is the right glyph and "25" plainly means twenty-five
+  /// dollars. One launch does not: BABYARGUS is bought with ARGUS, and a `$`
+  /// in front of that number is a claim about its value that is wrong by
+  /// whatever an ARGUS is worth. Passing a ticker here swaps the sign for the
+  /// same trailing ticker the SELL side already draws, so the two sides read
+  /// as one control in two denominations.
+  ///
+  /// Omitted, nothing about this component changes - which is what keeps
+  /// app/arc-token/[address]/SwapPanel.tsx rendering exactly as it did.
+  spendSymbol?: string | null;
   inputRef?: RefObject<HTMLInputElement | null>;
 }) {
   const fallback = useRef<HTMLInputElement>(null);
   const buying = side === "buy";
+  /// The ticker shown beside the figure, on whichever side needs one. A buy in
+  /// dollars needs none, because the `$` in front is the denomination.
+  const unit = buying ? (spendSymbol ?? null) : symbol;
   /*
    * The display size steps DOWN as the number grows.
    *
@@ -134,9 +152,9 @@ export function AmountField({
     n <= 6 ? "text-[20px] sm:text-[24px]" : n <= 9 ? "text-[16px] sm:text-[19px]" : "text-[13px] sm:text-[15px]";
   return (
     <label className="block">
-      <span className="sr-only">Amount of {buying ? "USDC" : symbol} to trade</span>
+      <span className="sr-only">Amount of {buying ? (spendSymbol ?? "USDC") : symbol} to trade</span>
       <span className="flex items-baseline justify-center gap-0.5">
-        {buying && (
+        {buying && unit === null && (
           <span
             aria-hidden
             // Baseline-aligned and a step down from the figures, the way a
@@ -196,12 +214,12 @@ export function AmountField({
             className={`col-start-1 row-start-1 w-full min-w-0 border-none bg-transparent p-0 text-center font-display leading-none tabular-nums text-cream caret-gold outline-none placeholder:text-muted/30 focus:outline-none focus-visible:outline-none ${digits}`}
           />
         </span>
-        {!buying && (
+        {unit !== null && (
           <span
             aria-hidden
             className={`max-w-[38%] truncate font-display leading-none text-muted ${ticker}`}
           >
-            {symbol}
+            {unit}
           </span>
         )}
       </span>

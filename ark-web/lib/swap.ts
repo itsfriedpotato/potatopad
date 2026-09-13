@@ -26,6 +26,52 @@ import {ARC_V4, type PoolKey} from "@/lib/v4";
 /// swap input while also paying gas in it is why `maxSpendable` exists below.
 export const USDC: Address = "0x3600000000000000000000000000000000000000";
 
+/// WHAT A LAUNCH TRADES AGAINST, as the money path needs to know it.
+///
+/// 🔴 IT IS NOT ALWAYS ARC USDC ANY MORE, AND EVERY FIGURE ON A TRADE PANEL
+/// TURNS ON IT. Portal #6 records a quote per launch and its governance can
+/// approve others. It has approved ARGUS, an 18-decimal ERC-20, and TWO
+/// launches trade against it - BABYARGUS and GIANT, on DIFFERENT hooks. So a
+/// panel that pins USDC gets three separate things wrong at once: it names a
+/// pool key that was never initialized, it parses and prints the spend leg at
+/// 6 decimals when it has 18, and it holds back a gas buffer out of an asset
+/// gas is not paid in.
+///
+/// The plural is worth stating. One alt-quoted launch reads as a special case
+/// somebody could hard-code around; two, on two hooks, is a line - and the hook
+/// is another of the five pool-key fields, so "the alt quote is ARGUS" tells a
+/// reader nothing about which pool a launch trades in.
+///
+/// `decimals` is READ from the asset, never assumed - see {readQuoteUsd},
+/// which is where it comes from. `symbol` is a plain string rather than the
+/// nullable one on the launch record: a panel has to print SOMETHING beside a
+/// number, so the caller resolves null to a short address before it gets here
+/// rather than leaving every call site to remember.
+export type SwapQuote = {
+  address: Address;
+  decimals: number;
+  symbol: string;
+};
+
+/// Arc USDC, as a {SwapQuote}. The answer for every launch on the pad but the
+/// ARGUS-quoted ones, and stated as a constant so the USDC path cannot drift
+/// from what it was: 6 decimals, the 6dp view's address, the ticker spelled
+/// exactly "USDC".
+export const USDC_SWAP_QUOTE: SwapQuote = {address: USDC, decimals: 6, symbol: "USDC"};
+
+/// Whether the asset being spent is the one gas is paid in.
+///
+/// 🔴 THE GAS BUFFER IS ABOUT THIS, NOT ABOUT BUYING, and conflating the two
+/// is the shape of the bug this predicate removes. On Arc the gas token IS
+/// USDC, so a buy that spends the whole USDC balance cannot pay for its own
+/// transaction - which is why {maxSpendable} exists. A buy that spends ARGUS
+/// pays gas out of a DIFFERENT balance, so withholding a quarter of an ARGUS
+/// would forbid a max buy for no reason, and adding a 6dp constant to an 18dp
+/// amount would misstate what the trade needs.
+export function isGasToken(asset: Address): boolean {
+  return asset.toLowerCase() === USDC.toLowerCase();
+}
+
 /// Uniswap **v3**'s SwapRouter02, and it can only ever route a v3 pool.
 ///
 /// 🔴 IT ROUTES NOTHING ON THE v4 LINE, and that is not a nuance - the v3
@@ -420,8 +466,18 @@ export function impactBps(
 /// Unique to this chain: USDC is the gas token AND the token being spent, so a
 /// max-buy that spends the whole balance leaves nothing to pay gas with and
 /// reverts on itself. $0.25 is far above the ~$0.01 a swap costs here.
+///
+/// 🔴 IT IS DENOMINATED IN USDC's 6dp VIEW AND APPLIES TO NOTHING ELSE. A
+/// launch quoted in an 18-decimal ERC-20 spends that asset and pays gas out of
+/// its USDC balance, so this constant neither bounds the spend nor belongs
+/// anywhere near it: subtracting it would forbid a legitimate max buy, and
+/// adding it to an 18dp amount would print a "this trade needs" figure that is
+/// out by 1e12. Callers gate both on {isGasToken}, never on "is this a buy".
 export const GAS_BUFFER_USDC6 = 250_000n;
 
+/// The spendable part of a GAS-TOKEN balance. Callers must have established
+/// that the asset is the gas token - see {isGasToken}; this function cannot
+/// tell, because a bigint carries no asset.
 export function maxSpendable(balanceUsdc6: bigint): bigint {
   return balanceUsdc6 > GAS_BUFFER_USDC6 ? balanceUsdc6 - GAS_BUFFER_USDC6 : 0n;
 }
