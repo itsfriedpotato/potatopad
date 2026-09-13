@@ -3,7 +3,9 @@ import {readFileSync} from "node:fs";
 import {describe, it} from "node:test";
 import type {Address} from "viem";
 
-import {ARGUS_PORTALS, PORTAL7_ADDRESS, portalIsClaimOnly, toNative18} from "./arc";
+import {ARGUS_PORTALS, PORTAL7_ADDRESS, portalIsClaimOnly, toNative18, toUsdc6} from "./arc";
+import {USDC_QUOTE, composeUsdc6X18} from "./quotePricing";
+import {USDC_6} from "./v4";
 import {
   anyParked,
   canClaim,
@@ -11,6 +13,9 @@ import {
   creatorPaidRead,
   creatorShareNote,
   creatorShareOfWaiting,
+  dividendShareNote,
+  dividendShareOfWaiting,
+  quoteMoney,
   waitingNote,
   waitingPot,
   feeButton,
@@ -55,8 +60,32 @@ const STRANGER = "0x3333333333333333333333333333333333333333" as Address;
 const LOCKER = "0x4444444444444444444444444444444444444444" as Address;
 
 const E18 = 10n ** 18n;
+/// One whole unit of a 6dp quote. Every `...QuoteRaw` figure in this file is
+/// counted in these, because the default {view} below is quoted in Arc USDC -
+/// which is all but six of them: ARGUS is the one approved alt quote and six
+/// launches pair against it.
+const E6 = 10n ** 6n;
 /// Native wei per one unit of the 6dp ERC-20 view. The whole hazard in one const.
 const SCALE = 10n ** 12n;
+
+/// The quote slice {paidFigures} and {quoteMoney} take, set to Arc USDC. Every
+/// existing assertion below passes this, so every one of them is a check that
+/// the alt-quote work left the dollar rendering alone.
+const USDC_VIEW = {
+  quoteAsset: USDC_6,
+  quote: {symbol: "USDC", decimals: 6},
+  quotePriceUsdc6X18: USDC_QUOTE.priceUsdc6X18,
+};
+
+/// ARGUS, the one approved alt quote on the pad, priced as it read on chain on
+/// 2026-09-13: `priceUsdc6X18` 2_232_052_075_041_095_158_437 is $0.00223205 per
+/// ARGUS, composed by {readQuoteUsd} out of ARGUS's own USDC-quoted pool.
+const ARGUS_ADDRESS = "0xece5ca8bf9220718e5727754026757512212cb3c" as Address;
+const ARGUS_VIEW = {
+  quoteAsset: ARGUS_ADDRESS,
+  quote: {symbol: "ARGUS", decimals: 18},
+  quotePriceUsdc6X18: 2_232_052_075_041_095_158_437n,
+};
 
 /// A bound vault that has read cleanly and accrued nothing. Every test starts
 /// here and changes exactly the fields it is about.
@@ -67,6 +96,14 @@ function view(over: Partial<LockerView> = {}): LockerView {
     treasury: TREASURY,
     // Today's `lockerTreasuryBps`. 10 to the treasury, 90 to the creator.
     treasuryBps: 1000,
+    // 🔴 ARC USDC, AND THAT MAKES THIS WHOLE FILE THE INVARIANCE CONTROL FOR
+    // THE ALT-QUOTE WORK. Every launch on the pad but one is quoted here, so
+    // every assertion below that was written before quotes existed is now also
+    // an assertion that adding them moved nothing. If one of those expected
+    // strings has to change, that is a regression and not a rename.
+    quoteAsset: USDC_6,
+    quote: {symbol: "USDC", decimals: 6},
+    quotePriceUsdc6X18: USDC_QUOTE.priceUsdc6X18,
     positionBound: true,
     // A claim-based launch with nothing swept yet. Tests about the tax pot set
     // this explicitly; every other test is unaffected by it, which is the point
@@ -74,10 +111,10 @@ function view(over: Partial<LockerView> = {}): LockerView {
     processor: null,
     parkedTaxCreatorNative18: null,
     pendingKnown: true,
-    pendingQuoteUsdc6: 0n,
+    pendingQuoteRaw: 0n,
     pendingTokenRaw18: 0n,
-    parkedCreatorNative18: 0n,
-    parkedTreasuryNative18: 0n,
+    parkedCreatorQuoteRaw: 0n,
+    parkedTreasuryQuoteRaw: 0n,
     // The hooked line's token-leg park. Null is the v3 default - `ArgusFeeLocker`
     // has no such mapping to read - and the tests that care set it.
     parkedCreatorToken18: null,
@@ -101,9 +138,13 @@ function view(over: Partial<LockerView> = {}): LockerView {
     // has not been told what the vault holds has not read it. Every test that
     // does not set these therefore exercises the WITHHOLDING path, which is the
     // direction a wrong default should fail in.
-    waitingQuoteUsdc6: null,
+    waitingQuoteRaw: null,
     waitingTokenRaw18: null,
     splitCreatorBps: null,
+    // The holders' slice, read off the same splitter as `splitCreatorBps` and
+    // null for the same two reasons: the v3 line has no such getter, and a
+    // failed read is not a zero allocation.
+    splitDividendBps: null,
     rangeBound: null,
     // True is the withholding default, matching the component: a pot is denied
     // only on positive evidence that the splitter has no such surface.
@@ -124,49 +165,49 @@ describe("splitQuote mirrors ArgusFeeLocker._splitQuote", () => {
     // fee stream that runs forever and harvests small amounts often, that is
     // not a rounding curiosity, it is a leak with no recipient - the locker has
     // no sweep and no withdraw, so the residue is stranded permanently.
-    assert.deepEqual(splitQuote(1n, 1000), {treasuryUsdc6: 0n, creatorUsdc6: 1n});
+    assert.deepEqual(splitQuote(1n, 1000), {treasuryQuoteRaw: 0n, creatorQuoteRaw: 1n});
   });
 
   it("splits an amount that does not divide evenly the way the contract does", () => {
     // 1_000_005 at 10%: treasury floors to 100_000, creator takes 900_005.
     // Two independent multiplications give the creator 900_004 and lose a unit.
     assert.deepEqual(splitQuote(1_000_005n, 1000), {
-      treasuryUsdc6: 100_000n,
-      creatorUsdc6: 900_005n,
+      treasuryQuoteRaw: 100_000n,
+      creatorQuoteRaw: 900_005n,
     });
     // Spelled out, so the failure mode is named rather than implied.
     const wrongCreator = (1_000_005n * (10_000n - 1000n)) / 10_000n;
     assert.equal(wrongCreator, 900_004n);
-    assert.notEqual(wrongCreator, splitQuote(1_000_005n, 1000).creatorUsdc6);
+    assert.notEqual(wrongCreator, splitQuote(1_000_005n, 1000).creatorQuoteRaw);
   });
 
   it("the two halves always sum to the whole", () => {
     for (const quote of [0n, 1n, 7n, 9_999n, 1_000_000n, 1_000_005n, 123_456_789n, 10n ** 18n]) {
       for (const bps of [0, 1, 250, 1000, 3333, 9999, 10_000]) {
-        const {treasuryUsdc6, creatorUsdc6} = splitQuote(quote, bps);
+        const {treasuryQuoteRaw, creatorQuoteRaw} = splitQuote(quote, bps);
         assert.equal(
-          treasuryUsdc6 + creatorUsdc6,
+          treasuryQuoteRaw + creatorQuoteRaw,
           quote,
           `${quote} @ ${bps}bps did not conserve`
         );
         // The treasury side is the floored multiplication; the creator side is
         // whatever is left. Both directions are asserted so a swap of the two
         // fails here rather than paying the treasury the remainder.
-        assert.equal(treasuryUsdc6, (quote * BigInt(bps)) / 10_000n);
+        assert.equal(treasuryQuoteRaw, (quote * BigInt(bps)) / 10_000n);
       }
     }
   });
 
   it("today's 1000 bps is a 10/90 split", () => {
     assert.deepEqual(splitQuote(1_000_000n, 1000), {
-      treasuryUsdc6: 100_000n,
-      creatorUsdc6: 900_000n,
+      treasuryQuoteRaw: 100_000n,
+      creatorQuoteRaw: 900_000n,
     });
   });
 
   it("degenerate shares go entirely one way", () => {
-    assert.deepEqual(splitQuote(500n, 0), {treasuryUsdc6: 0n, creatorUsdc6: 500n});
-    assert.deepEqual(splitQuote(500n, 10_000), {treasuryUsdc6: 500n, creatorUsdc6: 0n});
+    assert.deepEqual(splitQuote(500n, 0), {treasuryQuoteRaw: 0n, creatorQuoteRaw: 500n});
+    assert.deepEqual(splitQuote(500n, 10_000), {treasuryQuoteRaw: 500n, creatorQuoteRaw: 0n});
   });
 
   it("splits in 6dp FIRST, so both halves are exact 1e12 multiples", () => {
@@ -177,10 +218,10 @@ describe("splitQuote mirrors ArgusFeeLocker._splitQuote", () => {
     // represent: the books promise out more than the vault can move, and the
     // last claimer is the one who finds out.
     const quote = 1_000_005n;
-    const {treasuryUsdc6, creatorUsdc6} = splitQuote(quote, 1000);
+    const {treasuryQuoteRaw, creatorQuoteRaw} = splitQuote(quote, 1000);
 
-    const treasuryNative18 = toNative18(treasuryUsdc6);
-    const creatorNative18 = toNative18(creatorUsdc6);
+    const treasuryNative18 = toNative18(treasuryQuoteRaw);
+    const creatorNative18 = toNative18(creatorQuoteRaw);
     assert.equal(treasuryNative18 % SCALE, 0n);
     assert.equal(creatorNative18 % SCALE, 0n);
     assert.equal(treasuryNative18 + creatorNative18, toNative18(quote));
@@ -342,7 +383,7 @@ describe("feeFigures keeps the two piles of money apart", () => {
     // labels it "Claimable". If anyone does that here, "Yours" reads $2.90
     // instead of $2.00 and the button offers a claim() that reverts.
     const f = feeFigures(
-      view({pendingQuoteUsdc6: 1_000_000n, parkedCreatorNative18: 2n * E18}),
+      view({pendingQuoteRaw: 1_000_000n, parkedCreatorQuoteRaw: 2n * E6}),
       2n * E18
     );
 
@@ -373,7 +414,7 @@ describe("feeFigures keeps the two piles of money apart", () => {
     // Hand-computed: $100.00 accrued is 100_000_000 6dp units. At 250 bps the
     // treasury takes 100_000_000 * 250 / 10000 = 2_500_000, i.e. $2.50, and the
     // creator takes the remaining 97_500_000, i.e. $97.50.
-    const f = feeFigures(view({pendingQuoteUsdc6: 100_000_000n, treasuryBps: 250}), 0n);
+    const f = feeFigures(view({pendingQuoteRaw: 100_000_000n, treasuryBps: 250}), 0n);
     assert.equal(f.earnedTreasury, "$2.50");
     assert.equal(f.earnedCreator, "$97.50");
     // What the hardcode would have printed for the same input.
@@ -384,7 +425,7 @@ describe("feeFigures keeps the two piles of money apart", () => {
 
     // A second, different share, so the assertion cannot be satisfied by
     // hardcoding 250 either. 3333 bps of $100.00 floors to 33_330_000.
-    const g = feeFigures(view({pendingQuoteUsdc6: 100_000_000n, treasuryBps: 3333}), 0n);
+    const g = feeFigures(view({pendingQuoteRaw: 100_000_000n, treasuryBps: 3333}), 0n);
     assert.equal(g.earnedTreasury, "$33.33");
     assert.equal(g.earnedCreator, "$66.67");
   });
@@ -397,15 +438,15 @@ describe("feeFigures keeps the two piles of money apart", () => {
   });
 
   it("converts both parked legs out of native, not just the first", () => {
-    const f = feeFigures(view({parkedCreatorNative18: 3n * E18, parkedTreasuryNative18: 7n * E18}), 0n);
+    const f = feeFigures(view({parkedCreatorQuoteRaw: 3n * E6, parkedTreasuryQuoteRaw: 7n * E6}), 0n);
     assert.equal(f.parkedCreator, "$3.00");
     assert.equal(f.parkedTreasury, "$7.00");
   });
 
   it("anyParked is true for either side, so a visitor sees the vault is holding money", () => {
     assert.equal(anyParked(view()), false);
-    assert.equal(anyParked(view({parkedCreatorNative18: 1n})), true);
-    assert.equal(anyParked(view({parkedTreasuryNative18: 1n})), true);
+    assert.equal(anyParked(view({parkedCreatorQuoteRaw: 1n})), true);
+    assert.equal(anyParked(view({parkedTreasuryQuoteRaw: 1n})), true);
   });
 });
 
@@ -414,12 +455,12 @@ describe("feeFigures keeps the two piles of money apart", () => {
 describe("derived state", () => {
   it("hasPending counts BOTH legs, because the token side still has a burn", () => {
     assert.equal(hasPending(view()), false);
-    assert.equal(hasPending(view({pendingQuoteUsdc6: 1n})), true);
+    assert.equal(hasPending(view({pendingQuoteRaw: 1n})), true);
     assert.equal(hasPending(view({pendingTokenRaw18: 1n})), true);
     // A failed harvest read must not enable a crank on stale zeros.
-    assert.equal(hasPending(view({pendingKnown: false, pendingQuoteUsdc6: 1n})), false);
+    assert.equal(hasPending(view({pendingKnown: false, pendingQuoteRaw: 1n})), false);
     // collect() reverts with PositionNotBound when nothing is bound.
-    assert.equal(hasPending(view({positionBound: false, pendingQuoteUsdc6: 1n})), false);
+    assert.equal(hasPending(view({positionBound: false, pendingQuoteRaw: 1n})), false);
     assert.equal(hasPending(null), false);
   });
 
@@ -511,7 +552,7 @@ const ROWS: Row[] = [
   },
   {
     name: "quote accrued, stranger cranking, nothing parked for them",
-    view: view({pendingQuoteUsdc6: 1_000_000n}),
+    view: view({pendingQuoteRaw: 1_000_000n}),
     account: STRANGER,
     yoursNative18: 0n,
     label: "Collect fees",
@@ -529,7 +570,7 @@ const ROWS: Row[] = [
     // creator's were reported to their own holders as dev sells. The keeper was
     // already doing the job; the button was the only reason they were involved.
     name: "quote accrued, creator connected: the keeper cranks, the creator waits",
-    view: view({pendingQuoteUsdc6: 1_000_000n}),
+    view: view({pendingQuoteRaw: 1_000_000n}),
     account: CREATOR,
     yoursNative18: 0n,
     label: "Nothing to claim yet",
@@ -541,7 +582,7 @@ const ROWS: Row[] = [
     // it. claim() moves only their own credited balance and sells nothing, so
     // no feed can read it as a sale.
     name: "credited share, creator connected: claim only, never a crank",
-    view: view({pendingQuoteUsdc6: 1_000_000n}),
+    view: view({pendingQuoteRaw: 1_000_000n}),
     account: CREATOR,
     yoursNative18: 5n * E18,
     label: "Claim your fees",
@@ -550,7 +591,7 @@ const ROWS: Row[] = [
   },
   {
     name: "quote accrued and the stranger also has a parked balance",
-    view: view({pendingQuoteUsdc6: 1_000_000n, parkedTreasuryNative18: 5n * E18}),
+    view: view({pendingQuoteRaw: 1_000_000n, parkedTreasuryQuoteRaw: 5n * E6}),
     account: STRANGER,
     yoursNative18: 5n * E18,
     label: "Collect & claim",
@@ -560,7 +601,7 @@ const ROWS: Row[] = [
   {
     name: "nothing accrued but money is parked for a NON-creator",
     // claim() pays msg.sender and is not creator-gated. See the dedicated test.
-    view: view({parkedTreasuryNative18: 5n * E18}),
+    view: view({parkedTreasuryQuoteRaw: 5n * E6}),
     account: STRANGER,
     yoursNative18: 5n * E18,
     label: "Claim your fees",
@@ -580,7 +621,7 @@ const ROWS: Row[] = [
     name: "harvest read failed but the wallet still has money parked",
     // A failed simulation must not lock somebody out of money already in the
     // vault. The parked balance came from a separate read that succeeded.
-    view: view({pendingKnown: false, parkedCreatorNative18: 5n * E18}),
+    view: view({pendingKnown: false, parkedCreatorQuoteRaw: 5n * E6}),
     account: CREATOR,
     yoursNative18: 5n * E18,
     label: "Claim your fees",
@@ -595,7 +636,7 @@ const ROWS: Row[] = [
     // withdraw, which is nothing on both counts. It is not a claim that the
     // vault is empty. Pinned because the two lines look like a contradiction and
     // the tempting "fix" is to enable a claim() that would revert for them.
-    view: view({parkedCreatorNative18: 5n * E18}),
+    view: view({parkedCreatorQuoteRaw: 5n * E6}),
     account: STRANGER,
     yoursNative18: 0n,
     label: "No fees to collect",
@@ -604,7 +645,7 @@ const ROWS: Row[] = [
   },
   {
     name: "a collect is in flight",
-    view: view({pendingQuoteUsdc6: 1_000_000n}),
+    view: view({pendingQuoteRaw: 1_000_000n}),
     account: CREATOR,
     yoursNative18: 0n,
     busy: "Collecting",
@@ -651,7 +692,7 @@ describe("feeButton", () => {
     // msg.sender. A push parks for whoever it failed to reach - the treasury, a
     // Safe, a redirected payout - and that address is entitled to withdraw it.
     // Gating this on `isCreator` strands real money behind a disabled button.
-    const v = view({parkedTreasuryNative18: 5n * E18});
+    const v = view({parkedTreasuryQuoteRaw: 5n * E6});
     assert.equal(isCreator(v, STRANGER), false, "the fixture must not be the creator");
 
     const got = feeButton({view: v, account: STRANGER, yoursNative18: 5n * E18, busy: null});
@@ -663,7 +704,7 @@ describe("feeButton", () => {
   it("shows a vault holding somebody else's money and still offers the stranger nothing", () => {
     // The two halves of the row above, asserted together so the tension is on
     // the record: the parked block IS rendered, and the button is still dead.
-    const v = view({parkedCreatorNative18: 5n * E18});
+    const v = view({parkedCreatorQuoteRaw: 5n * E6});
     assert.equal(anyParked(v), true, "the parked block renders");
     assert.equal(feeFigures(v, 0n).parkedCreator, "$5.00");
     assert.equal(feeFigures(v, 0n).yours, "$0.00");
@@ -724,7 +765,7 @@ describe("pendingNote", () => {
   // it out of the pool..." described the ordinary case directly above a button
   // labelled Collect, which is three lines to say nothing is wrong.
   it("says NOTHING when there is nothing wrong", () => {
-    assert.equal(pendingNote(view({pendingQuoteUsdc6: 1_000_000n})), "");
+    assert.equal(pendingNote(view({pendingQuoteRaw: 1_000_000n})), "");
     assert.equal(pendingNote(view()), "");
   });
 
@@ -816,7 +857,7 @@ function payout(over: Partial<CreatorPayout> = {}): CreatorPayout {
     // Thirteen distinct transactions, which is what $LOCK's splitter had really
     // paid its creator when this was written.
     payments: 13,
-    parkedNative18: 0n,
+    parkedQuoteRaw: 0n,
     parkedToken18: 0n,
     // Portal #7's bucket, absent on the line this fixture describes.
     parkedUsdc6: null,
@@ -873,7 +914,7 @@ describe("paidNote is the CLAIMABLE tile's line, and separates the two zeros", (
   });
 
   it("puts the parked case first, because it is the only one with an action", () => {
-    const note = paidNote(payout({parkedNative18: 5n * 10n ** 18n}));
+    const note = paidNote(payout({parkedQuoteRaw: 5n * 10n ** 18n}));
     assert.match(note, /could not be delivered/i);
   });
 
@@ -898,8 +939,8 @@ describe("paidNote is the CLAIMABLE tile's line, and separates the two zeros", (
     for (const p of [
       payout(),
       payout({paidUsdc6: 0n, paidToken18: 0n}),
-      payout({parkedNative18: 5n}),
-      payout({parkedNative18: null}),
+      payout({parkedQuoteRaw: 5n}),
+      payout({parkedQuoteRaw: null}),
       payout({creatorBps: 0, paidUsdc6: 0n, paidToken18: 0n}),
     ]) {
       assert.doesNotMatch(paidNote(p), /\bclaim (it|them|now|here)\b|press|button|connect/i);
@@ -911,7 +952,7 @@ describe("paidNote is the CLAIMABLE tile's line, and separates the two zeros", (
     // with tokens parked in the splitter was told there was nothing waiting.
     assert.equal(
       paidNote(payout({parkedToken18: 10n ** 18n})),
-      paidNote(payout({parkedNative18: 1n}))
+      paidNote(payout({parkedQuoteRaw: 1n}))
     );
   });
 
@@ -919,7 +960,7 @@ describe("paidNote is the CLAIMABLE tile's line, and separates the two zeros", (
     // Same rule as `yoursNote`: a balance that failed to read is exactly the
     // balance most likely to have something in it, because parking IS the
     // failure path.
-    const note = paidNote(payout({parkedNative18: null, parkedToken18: null}));
+    const note = paidNote(payout({parkedQuoteRaw: null, parkedToken18: null}));
     assert.match(note, /could not be read/i);
     // Must not read as a zero, and must not read as a payment either.
     assert.doesNotMatch(note, /sent|waiting/i);
@@ -956,7 +997,7 @@ describe("the claim-only line, where a waiting balance is not a failure", () => 
    * unreachable.
    */
 
-  const parkedOnly = {parkedNative18: 5n * 10n ** 18n};
+  const parkedOnly = {parkedQuoteRaw: 5n * 10n ** 18n};
 
   it("stops calling a healthy accrual a failed delivery", () => {
     // THE DEFECT, stated as an assertion. The old string is a false alarm shown
@@ -992,7 +1033,7 @@ describe("the claim-only line, where a waiting balance is not a failure", () => 
       {paidUsdc6: 0n, paidToken18: 0n},
       {creatorBps: 0, paidUsdc6: 0n, paidToken18: 0n},
       {paidUsdc6: null},
-      {parkedNative18: null, parkedToken18: null},
+      {parkedQuoteRaw: null, parkedToken18: null},
     ] as Partial<CreatorPayout>[]) {
       assert.equal(
         paidNote(payout({...over, claimOnly: true})),
@@ -1034,7 +1075,7 @@ describe("the claim-only line, where a waiting balance is not a failure", () => 
     // reassuring sentence over both legs is the lesser error.
     assert.equal(
       paidNote(payout({parkedToken18: 10n ** 18n, claimOnly: true})),
-      paidNote(payout({parkedNative18: 1n, claimOnly: true}))
+      paidNote(payout({parkedQuoteRaw: 1n, claimOnly: true}))
     );
   });
 });
@@ -1244,8 +1285,8 @@ describe("the three zero-states stay distinguishable as pairs", () => {
     for (const p of [
       payout({paidUsdc6: 0n, paidToken18: 0n}),
       payout({paidUsdc6: 0n, paidToken18: 0n, creatorBps: 0}),
-      payout({parkedNative18: 5n}),
-      payout({parkedNative18: null, parkedToken18: null}),
+      payout({parkedQuoteRaw: 5n}),
+      payout({parkedQuoteRaw: null, parkedToken18: null}),
     ]) {
       assert.ok(
         paidLifetimeNote(p).length > 0 || paidNote(p).length > 0,
@@ -1261,24 +1302,24 @@ describe("paidFigures", () => {
     // `amountUsdc6` - `_pushQuote` converts to native only inside the call - so
     // this figure goes through `usd` and never `usdFromNative18`. Through the
     // wrong one, $LOCK's real total renders as $197,803,814.00.
-    assert.equal(paidFigures(payout()).paid, "$197.80");
-    assert.notEqual(paidFigures(payout()).paid, usdFromNative18(197_803_814n));
+    assert.equal(paidFigures(payout(), USDC_VIEW).paid, "$197.80");
+    assert.notEqual(paidFigures(payout(), USDC_VIEW).paid, usdFromNative18(197_803_814n));
   });
 
   it("renders the parked figure from EIGHTEEN, because that is what it holds", () => {
-    // The other side of the same boundary: `parkedNative18` is
-    // `claimableQuote6 * 1e12`, matching `LockerView.parkedCreatorNative18`.
-    assert.equal(paidFigures(payout({parkedNative18: toNative18(5_000_000n)})).parked, "$5.00");
+    // The other side of the same boundary: `parkedQuoteRaw` is
+    // `claimableQuote6 * 1e12`, matching `LockerView.parkedCreatorQuoteRaw`.
+    assert.equal(paidFigures(payout({parkedQuoteRaw: 5_000_000n}), USDC_VIEW).parked, "$5.00");
   });
 
   it("shows a dash, not a dollar figure, for anything unread", () => {
-    const f = paidFigures(payout({paidUsdc6: null, parkedNative18: null}));
+    const f = paidFigures(payout({paidUsdc6: null, parkedQuoteRaw: null}), USDC_VIEW);
     assert.equal(f.paid, "-");
     assert.equal(f.parked, "-");
   });
 
   it("names a sub-cent total rather than rounding it away to $0.00", () => {
-    assert.equal(paidFigures(payout({paidUsdc6: 500n})).paid, "<$0.01");
+    assert.equal(paidFigures(payout({paidUsdc6: 500n}), USDC_VIEW).paid, "<$0.01");
   });
 });
 
@@ -1291,13 +1332,13 @@ describe("a payout in three currencies: USDC, the launch's quote, and the token"
   it("heads with the quote amount when the quote is all a Portal #6 launch ever paid", () => {
     // "$0.00" over ARGUS payments reads as no money. It is not converted to
     // dollars either: ARGUS paid last week is not worth today's price.
-    const f = paidFigures(payout({paidUsdc6: 0n, paidQuoteRaw: ARGUS_PAID, paidQuote: ARGUS}));
+    const f = paidFigures(payout({paidUsdc6: 0n, paidQuoteRaw: ARGUS_PAID, paidQuote: ARGUS}), USDC_VIEW);
     assert.equal(f.paid, "5,723.58 ARGUS");
     assert.equal(f.alsoPaidInQuote, "");
   });
 
   it("heads with dollars when Portal #7 paid USDC too, and names the quote leg beside it", () => {
-    const f = paidFigures(payout({paidUsdc6: 12_500_000n, paidQuoteRaw: ARGUS_PAID, paidQuote: ARGUS}));
+    const f = paidFigures(payout({paidUsdc6: 12_500_000n, paidQuoteRaw: ARGUS_PAID, paidQuote: ARGUS}), USDC_VIEW);
     assert.equal(f.paid, "$12.50");
     assert.equal(f.alsoPaidInQuote, "5,723.58 ARGUS");
   });
@@ -1305,7 +1346,7 @@ describe("a payout in three currencies: USDC, the launch's quote, and the token"
   it("never reads the 18dp quote leg as 6dp dollars", () => {
     // The trap the old two-bucket sum walked into: 5,723.58 ARGUS read as USDC
     // is $5,723,580,000,000,000.
-    const f = paidFigures(payout({paidUsdc6: 0n, paidQuoteRaw: ARGUS_PAID, paidQuote: ARGUS}));
+    const f = paidFigures(payout({paidUsdc6: 0n, paidQuoteRaw: ARGUS_PAID, paidQuote: ARGUS}), USDC_VIEW);
     assert.doesNotMatch(f.paid, /\$/);
   });
 
@@ -1316,7 +1357,7 @@ describe("a payout in three currencies: USDC, the launch's quote, and the token"
   });
 
   it("keeps a USDC launch exactly as it was", () => {
-    const f = paidFigures(payout());
+    const f = paidFigures(payout(), USDC_VIEW);
     assert.equal(f.paid, "$197.80");
     assert.equal(f.alsoPaidInQuote, "");
   });
@@ -1362,7 +1403,7 @@ describe("parkedRows", () => {
     // Otherwise "Still to be claimed: $5.00" and "Parked in the vault -
     // Creator: $5.00" are one balance printed twice, and a reader concludes
     // there are two of them.
-    const v = view({parkedCreatorNative18: toNative18(5_000_000n)});
+    const v = view({parkedCreatorQuoteRaw: 5_000_000n});
     // The two USDC flags are Portal #7's, and they are false throughout here:
     // this launch is on an earlier line, which has no such mapping to read.
     assert.deepEqual(parkedRows(v, true), {
@@ -1382,7 +1423,7 @@ describe("parkedRows", () => {
   });
 
   it("keeps the treasury's row either way, because nothing else shows it", () => {
-    const v = view({parkedTreasuryNative18: toNative18(1n)});
+    const v = view({parkedTreasuryQuoteRaw: 1n});
     assert.deepEqual(parkedRows(v, true), {
       show: true,
       creator: false,
@@ -1397,9 +1438,9 @@ describe("parkedRows", () => {
     // the two being reimplemented apart rather than a test of arithmetic.
     for (const v of [
       view(),
-      view({parkedCreatorNative18: 1n}),
-      view({parkedTreasuryNative18: 1n}),
-      view({parkedCreatorNative18: 1n, parkedTreasuryNative18: 1n}),
+      view({parkedCreatorQuoteRaw: 1n}),
+      view({parkedTreasuryQuoteRaw: 1n}),
+      view({parkedCreatorQuoteRaw: 1n, parkedTreasuryQuoteRaw: 1n}),
     ]) {
       assert.equal(parkedRows(v, false).show, anyParked(v));
     }
@@ -1417,7 +1458,7 @@ function claimIn(over: Partial<Parameters<typeof claimParkedButton>[0]> = {}) {
     splitter: SPLITTER,
     creator: CREATOR,
     account: CREATOR,
-    parkedNative18: toNative18(5_000_000n),
+    parkedQuoteRaw: 5_000_000n,
     parkedToken18: 0n,
     parkedUsdc6: null,
     busy: null,
@@ -1460,14 +1501,14 @@ describe("claimParkedButton offers the withdrawal only where it works", () => {
     // succeed for an EOA, so a working launch parks nothing and this control
     // never renders. A greyed button with a sentence under it would be four
     // elements reporting an absence.
-    assert.equal(claimIn({parkedNative18: 0n, parkedToken18: 0n}).show, false);
+    assert.equal(claimIn({parkedQuoteRaw: 0n, parkedToken18: 0n}).show, false);
   });
 
   it("offers it for a TOKEN-only park", () => {
     // `claim()` pays both legs and reverts only when BOTH are zero, so a
     // creator with only tokens waiting is entitled to the control. Gating on
     // the quote leg alone would strand them.
-    assert.equal(claimIn({parkedNative18: 0n, parkedToken18: 10n ** 18n}).show, true);
+    assert.equal(claimIn({parkedQuoteRaw: 0n, parkedToken18: 10n ** 18n}).show, true);
   });
 
   it("treats an unread leg as nothing, never as maybe", () => {
@@ -1475,8 +1516,8 @@ describe("claimParkedButton offers the withdrawal only where it works", () => {
     // that costs the reader money, so this is the single place in this file
     // where a null is allowed to read as a zero - and it is safe because the
     // cost of being wrong is a refresh, not a failed transaction.
-    assert.equal(claimIn({parkedNative18: null, parkedToken18: null}).show, false);
-    assert.equal(claimIn({parkedNative18: null, parkedToken18: 1n}).show, true);
+    assert.equal(claimIn({parkedQuoteRaw: null, parkedToken18: null}).show, false);
+    assert.equal(claimIn({parkedQuoteRaw: null, parkedToken18: 1n}).show, true);
   });
 
   it("hides it on the v3 line, which has no splitter to call", () => {
@@ -1505,7 +1546,7 @@ function hooked(over: Partial<LockerView> = {}): LockerView {
     treasuryBps: 1000,
     splitCreatorBps: 5500,
     rangeBound: true,
-    waitingQuoteUsdc6: 0n,
+    waitingQuoteRaw: 0n,
     waitingTokenRaw18: 0n,
     ...over,
   });
@@ -1516,11 +1557,11 @@ describe("the pot that is collected but not yet split", () => {
     // THE STATE THE CARD HAD NO ROOM FOR. A crank has not run, so nothing is
     // parked and nothing is in the pool, and every figure the card used to have
     // is legitimately zero while real money waits in the vault.
-    const v = hooked({waitingQuoteUsdc6: 100_000_000n});
+    const v = hooked({waitingQuoteRaw: 100_000_000n});
     const pot = waitingPot(v);
 
     assert.equal(pot.kind, "some");
-    assert.equal(pot.kind === "some" && pot.quoteUsdc6, 100_000_000n);
+    assert.equal(pot.kind === "some" && pot.quoteRaw, 100_000_000n);
 
     // 100 USDC, less the treasury's 10%, of which the creator takes 55%.
     // 100 * 0.9 * 0.55 = 49.50, and the token leg is empty so it is exact.
@@ -1537,7 +1578,7 @@ describe("the pot that is collected but not yet split", () => {
     // printed "0%" and then three sentences about an estimate of what the next
     // crank would credit and how the creator would claim it - all describing
     // machinery this launch does not have. Reported by the creator as noise.
-    const v = hooked({waitingQuoteUsdc6: 604_140_000n, splitCreatorBps: 0});
+    const v = hooked({waitingQuoteRaw: 604_140_000n, splitCreatorBps: 0});
 
     // The POT still shows. The money is real, and the burn is what happens to
     // it; it is only the creator's slice of it that does not exist.
@@ -1549,7 +1590,7 @@ describe("the pot that is collected but not yet split", () => {
 
     // THE CONTROL: a launch that DOES pay its creator is untouched, so the
     // guard cannot be hiding the figure everywhere.
-    const pays = hooked({waitingQuoteUsdc6: 604_140_000n, splitCreatorBps: 5500});
+    const pays = hooked({waitingQuoteRaw: 604_140_000n, splitCreatorBps: 5500});
     assert.notEqual(creatorShareOfWaiting(pays).kind, "hidden");
   });
 
@@ -1571,9 +1612,9 @@ describe("the pot that is collected but not yet split", () => {
     // JSON.stringify throws on one, which turns a failing assertion into a
     // TypeError that hides which case broke.
     for (const [label, half] of [
-      ["the quote leg alone failed to read", {waitingQuoteUsdc6: null, waitingTokenRaw18: 0n}],
-      ["the token leg alone failed to read", {waitingQuoteUsdc6: 0n, waitingTokenRaw18: null}],
-      ["both legs failed to read", {waitingQuoteUsdc6: null, waitingTokenRaw18: null}],
+      ["the quote leg alone failed to read", {waitingQuoteRaw: null, waitingTokenRaw18: 0n}],
+      ["the token leg alone failed to read", {waitingQuoteRaw: 0n, waitingTokenRaw18: null}],
+      ["both legs failed to read", {waitingQuoteRaw: null, waitingTokenRaw18: null}],
     ] as const) {
       const v = hooked(half);
       assert.equal(waitingPot(v).kind, "unknown", label);
@@ -1586,7 +1627,7 @@ describe("the pot that is collected but not yet split", () => {
   });
 
   it("never calls an unread pot empty, which is the defect in one line", () => {
-    const unread = hooked({waitingQuoteUsdc6: null, waitingTokenRaw18: null});
+    const unread = hooked({waitingQuoteRaw: null, waitingTokenRaw18: null});
     assert.notEqual(waitingPot(unread).kind, "none");
     assert.ok(!/nothing|no fees|empty/i.test(waitingNote(unread)));
   });
@@ -1611,7 +1652,7 @@ describe("the pot that is collected but not yet split", () => {
     // defect the v3 guard above prevents, one line further down.
     const noPot = hooked({
       waitingSupported: false,
-      waitingQuoteUsdc6: null,
+      waitingQuoteRaw: null,
       waitingTokenRaw18: null,
       splitCreatorBps: null,
       rangeBound: null,
@@ -1629,7 +1670,7 @@ describe("the pot that is collected but not yet split", () => {
     // collapses, one of the two launches gets the other's copy.
     const transient = hooked({
       waitingSupported: true,
-      waitingQuoteUsdc6: null,
+      waitingQuoteRaw: null,
       waitingTokenRaw18: null,
       splitCreatorBps: null,
       rangeBound: null,
@@ -1639,7 +1680,7 @@ describe("the pot that is collected but not yet split", () => {
     assert.match(waitingNote(transient), /withheld|could not/i);
 
     // Same balances, opposite verdicts. That is the whole point of the flag.
-    const noPot = hooked({waitingSupported: false, waitingQuoteUsdc6: null, waitingTokenRaw18: null});
+    const noPot = hooked({waitingSupported: false, waitingQuoteRaw: null, waitingTokenRaw18: null});
     assert.notEqual(waitingPot(transient).kind, waitingPot(noPot).kind);
   });
 
@@ -1649,7 +1690,7 @@ describe("the pot that is collected but not yet split", () => {
     // lower bound, and on HERA it would have read $9.78 against the 27.715207
     // actually credited. That is the same lie as "$0.00" with more digits, so
     // the amount is withheld and the exact share is shown instead.
-    const v = hooked({waitingQuoteUsdc6: 19_759_799n, waitingTokenRaw18: 10n ** 18n});
+    const v = hooked({waitingQuoteRaw: 19_759_799n, waitingTokenRaw18: 10n ** 18n});
     const share = creatorShareOfWaiting(v);
 
     assert.equal(share.kind, "percent");
@@ -1661,7 +1702,7 @@ describe("the pot that is collected but not yet split", () => {
   it("divides once, so a small pot does not drift a unit low", () => {
     // Two truncating steps (`* 9000 / 10000` then `* 5500 / 10000`) lose a unit
     // that one division keeps. Rounding on a stream that runs forever.
-    const v = hooked({waitingQuoteUsdc6: 3n});
+    const v = hooked({waitingQuoteRaw: 3n});
     const share = creatorShareOfWaiting(v);
     // 3 * 0.495 = 1.485 -> 1 unit, which is sub-cent and named rather than
     // rounded to $0.00.
@@ -1671,11 +1712,11 @@ describe("the pot that is collected but not yet split", () => {
   it("does not promise a crank that cannot run", () => {
     // `distribute()` returns (0,0) untouched while `rangeBound` is false, so
     // "a crank splits it" would be a promise nobody can keep.
-    const stuck = hooked({waitingQuoteUsdc6: 100_000_000n, rangeBound: false});
+    const stuck = hooked({waitingQuoteRaw: 100_000_000n, rangeBound: false});
     assert.match(waitingNote(stuck), /range is bound/i);
 
     // Null is "not read" and must take neither claim.
-    const unknown = hooked({waitingQuoteUsdc6: 100_000_000n, rangeBound: null});
+    const unknown = hooked({waitingQuoteRaw: 100_000_000n, rangeBound: null});
     assert.ok(!/range is bound/i.test(waitingNote(unknown)));
   });
 
@@ -1683,7 +1724,7 @@ describe("the pot that is collected but not yet split", () => {
     // The owner's ruling: the keeper cranks, and the crank pays the dividend,
     // the burn and the liquidity add on its own. It does NOT deliver the
     // creator's share. That waits for the creator to claim it here.
-    const v = hooked({waitingQuoteUsdc6: 100_000_000n});
+    const v = hooked({waitingQuoteRaw: 100_000_000n});
     const note = creatorShareNote(creatorShareOfWaiting(v));
     assert.match(note, /claim/i);
     assert.ok(
@@ -1699,13 +1740,13 @@ describe("the pot that is collected but not yet split", () => {
     // that its numbers are the real ones. Loud beats plausible - the same guard
     // splitQuote makes.
     assert.throws(
-      () => creatorShareOfWaiting(hooked({waitingQuoteUsdc6: 1n, splitCreatorBps: 10_001})),
+      () => creatorShareOfWaiting(hooked({waitingQuoteRaw: 1n, splitCreatorBps: 10_001})),
       RangeError
     );
   });
 
   it("withholds the share where there is no bps to derive it from", () => {
-    const v = hooked({waitingQuoteUsdc6: 100_000_000n, splitCreatorBps: null});
+    const v = hooked({waitingQuoteRaw: 100_000_000n, splitCreatorBps: null});
     // The pot is still shown; only the share is absent. Half an answer beats a
     // guessed one, and "hidden" renders as nothing rather than as a zero share.
     assert.equal(waitingPot(v).kind, "some");
@@ -1719,6 +1760,11 @@ describe("HERA 0xfc528c23, the sequence that produced this fix", () => {
   /// Read off chain. Portal #6, splitter 0x9902f030, locker 0x8106E708.
   const COLLECTED_QUOTE6 = 19_759_799n;
   const CREDITED_QUOTE6 = 27_715_207n;
+  /// The same money at the LOCKER's scale. HERA is quoted in Arc USDC, so the
+  /// two are exactly 1e12 apart and both readings of the balance are live on
+  /// this card: the splitter's mapping is the quote's own units and the v3
+  /// locker's `claimableNative18` - which is what {feeFigures}' second argument
+  /// is - is native eighteen.
   const CREDITED_NATIVE18 = CREDITED_QUOTE6 * SCALE;
 
   it("block 20,374,017: collected, and the card no longer reads as empty", () => {
@@ -1727,13 +1773,13 @@ describe("HERA 0xfc528c23, the sequence that produced this fix", () => {
     const v = hooked({
       // Correctly zero: the position was just emptied. This figure is what is
       // still in the POOL, and the creator's screenshot was honest about it.
-      pendingQuoteUsdc6: 0n,
+      pendingQuoteRaw: 0n,
       pendingTokenRaw18: 0n,
       pendingKnown: true,
-      waitingQuoteUsdc6: COLLECTED_QUOTE6,
+      waitingQuoteRaw: COLLECTED_QUOTE6,
       waitingTokenRaw18: 10n ** 21n,
       // Nothing credited yet: the crank has not run.
-      parkedCreatorNative18: 0n,
+      parkedCreatorQuoteRaw: 0n,
       parkedCreatorToken18: 0n,
     });
 
@@ -1745,7 +1791,7 @@ describe("HERA 0xfc528c23, the sequence that produced this fix", () => {
     // up to "your fees are gone".
     const pot = waitingPot(v);
     assert.equal(pot.kind, "some");
-    assert.equal(pot.kind === "some" && pot.quoteUsdc6, COLLECTED_QUOTE6);
+    assert.equal(pot.kind === "some" && pot.quoteRaw, COLLECTED_QUOTE6);
     assert.equal(usd(COLLECTED_QUOTE6), "$19.75");
 
     // A token leg is waiting, so the share is shown and the amount withheld.
@@ -1760,9 +1806,9 @@ describe("HERA 0xfc528c23, the sequence that produced this fix", () => {
     // treasury 5.599114 Paid, dividends 10.078257 funded, creator 27.715207
     // Accrued - credited, not sent - plus a burn and a principal add.
     const v = hooked({
-      waitingQuoteUsdc6: 0n,
+      waitingQuoteRaw: 0n,
       waitingTokenRaw18: 0n,
-      parkedCreatorNative18: CREDITED_NATIVE18,
+      parkedCreatorQuoteRaw: CREDITED_QUOTE6,
       parkedCreatorToken18: 0n,
     });
 
@@ -1779,7 +1825,7 @@ describe("HERA 0xfc528c23, the sequence that produced this fix", () => {
       paidQuote: null,
       paidToken18: 0n,
       payments: 0,
-      parkedNative18: CREDITED_NATIVE18,
+      parkedQuoteRaw: CREDITED_QUOTE6,
       parkedUsdc6: null,
       parkedToken18: 0n,
       creatorBps: 5500,
@@ -1794,7 +1840,7 @@ describe("HERA 0xfc528c23, the sequence that produced this fix", () => {
       splitter: SPLITTER,
       creator: CREATOR,
       account: CREATOR,
-      parkedNative18: CREDITED_NATIVE18,
+      parkedQuoteRaw: CREDITED_QUOTE6,
       parkedUsdc6: null,
       parkedToken18: 0n,
       busy: null,
@@ -1810,15 +1856,15 @@ describe("HERA 0xfc528c23, the sequence that produced this fix", () => {
       paidQuote: null,
       paidToken18: 0n,
       payments: 1,
-      parkedNative18: 0n,
+      parkedQuoteRaw: 0n,
       parkedUsdc6: null,
       parkedToken18: 0n,
       creatorBps: 5500,
       claimOnly: true,
     };
 
-    assert.equal(paidFigures(payout).paid, "$27.71");
-    assert.equal(paidFigures(payout).parked, "$0.00");
+    assert.equal(paidFigures(payout, USDC_VIEW).paid, "$27.71");
+    assert.equal(paidFigures(payout, USDC_VIEW).parked, "$0.00");
     // The zero is now a RECEIPT rather than an alarm, which is what the pair of
     // lines is for.
     assert.equal(paidNote(payout), "All sent, nothing waiting");
@@ -1830,7 +1876,7 @@ describe("HERA 0xfc528c23, the sequence that produced this fix", () => {
         splitter: SPLITTER,
         creator: CREATOR,
         account: CREATOR,
-        parkedNative18: 0n,
+        parkedQuoteRaw: 0n,
         parkedUsdc6: null,
         parkedToken18: 0n,
         busy: null,
@@ -1845,14 +1891,14 @@ describe("HERA 0xfc528c23, the sequence that produced this fix", () => {
     // easier, not harder: they have different owners and different next steps,
     // and no wallet can withdraw their sum.
     const v = hooked({
-      pendingQuoteUsdc6: 5_000_000n,
-      waitingQuoteUsdc6: COLLECTED_QUOTE6,
+      pendingQuoteRaw: 5_000_000n,
+      waitingQuoteRaw: COLLECTED_QUOTE6,
       waitingTokenRaw18: 0n,
-      parkedCreatorNative18: CREDITED_NATIVE18,
+      parkedCreatorQuoteRaw: CREDITED_QUOTE6,
     });
     const printed = [
-      usd(v.pendingQuoteUsdc6),
-      usd(v.waitingQuoteUsdc6 ?? 0n),
+      usd(v.pendingQuoteRaw),
+      usd(v.waitingQuoteRaw ?? 0n),
       feeFigures(v, CREDITED_NATIVE18).parkedCreator,
     ];
     // 5.000000 + 19.759799 + 27.715207 = 52.475006
@@ -1893,13 +1939,47 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     assert.match(src, /from "@\/lib\/fees"/);
   });
 
-  it("crosses the 1e12 boundary in exactly one place, and it is not here", () => {
-    // Every dollar the card prints comes back from feeFigures. A `toUsdc6` or a
-    // `formatUsd` reappearing in the component means somebody added a figure
-    // that bypassed the tested conversion, which is how a $5 balance renders as
+  it("formats no dollars of its own, and rescales only where a contract forces it", () => {
+    // Every dollar the card prints comes back from this module. A `formatUsd`
+    // reappearing in the component means somebody added a figure that bypassed
+    // the tested conversion, which is how a $5 balance renders as
     // $5,000,000,000,000.
-    assert.ok(!src.includes("toUsdc6"), "component converts units itself again");
     assert.ok(!src.includes("formatUsd"), "component formats dollars itself again");
+
+    // 🔴 `toUsdc6` IS NOW ALLOWED, IN EXACTLY TWO PLACES, AND NARROWING THIS
+    // RULE IS PART OF THE ALT-QUOTE WORK RATHER THAN A HOLE IN IT.
+    //
+    // The rule used to be "no unit conversion in the component" and it was
+    // enforceable because both lines reported the same scale: the v3 locker's
+    // `claimableNative18` went to the view as native eighteen and the hooked
+    // splitter's `claimableQuote6` was lifted to match with a hardcoded `*
+    // 1e12`. That lift was the 1e12 bug - `claimableQuote6` holds raw units of
+    // whatever the launch is quoted in, and ARGUS is eighteen - so the view now
+    // carries the vault's OWN units and the hooked line converts nothing.
+    //
+    // Which leaves the v3 line, whose locker genuinely reports native 18dp of a
+    // quote that is 6dp. That conversion has to happen somewhere and it is a
+    // READ ADAPTER, not a formatter: it turns one contract's answer into the
+    // scale the type declares, and it is exact because {_splitQuote} parks only
+    // whole multiples of 1e12 - the assertion above proves that from the
+    // contract's own source. Pinned to `.then(toUsdc6)` and to a count of two
+    // so it cannot spread: a third occurrence, or a bare `toUsdc6(` anywhere
+    // else, is somebody converting a figure by hand again.
+    const adapters = src.split(".then(toUsdc6)").length - 1;
+    assert.equal(adapters, 2, `expected exactly 2 .then(toUsdc6) read adapters, found ${adapters}`);
+    // The APPLIED form, which is how a hand conversion would be written and is
+    // not how either adapter above is. Counted rather than the bare name,
+    // because this scan sees comments and the adapters are explained in one.
+    assert.ok(
+      !src.includes("toUsdc6("),
+      "a figure is being rescaled by hand again; the two v3 reads use .then(toUsdc6) and nothing else should convert"
+    );
+    // And the lift the alt-quote fix removed, pinned out. It was correct only
+    // while every launch was quoted in USDC.
+    assert.ok(
+      !src.includes("* 1_000_000_000_000n"),
+      "the hardcoded 1e12 lift is back on a quote leg whose decimals are a chain fact"
+    );
   });
 
   it("holds no button labels of its own", () => {
@@ -1980,9 +2060,13 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // assertion above match rows from two unrelated objects and stop being a
     // statement about either. `lifetime` is `paidFigures(...)`; `figures` is
     // `feeFigures(...)`; a tile reading from the wrong one is a diff here.
+    // The second argument is the launch's QUOTE, and it is matched here rather
+    // than left loose: `paidFigures` cannot render the parked balance without
+    // it, and a call that stopped passing it would be a type error only for as
+    // long as the parameter stays required.
     assert.ok(
-      src.includes("const lifetime = paidFigures(payout)"),
-      "the lifetime figures no longer come from paidFigures"
+      src.includes("const lifetime = paidFigures(payout, quote)"),
+      "the lifetime figures no longer come from paidFigures with the launch's quote"
     );
     const tiles = Object.fromEntries(
       [...src.matchAll(/<Tile[\s\S]{0,120}?label="([^"]+)"[\s\S]{0,80}?value=\{lifetime\.(\w+)\}/g)].map(
@@ -2100,7 +2184,7 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // creator and treasury figures back together. That is wrong by a cent and
     // reliably so: `usd` truncates, each half drops its sub-cent residue, and
     // the two rendered halves sum BELOW the real figure - $3.22 + $0.35 against
-    // $3.58, measured on the live launch. `pendingQuoteUsdc6` is the quote leg
+    // $3.58, measured on the live launch. `pendingQuoteRaw` is the quote leg
     // before `splitQuote` touches it, so it carries the whole amount and loses
     // nothing.
     //
@@ -2109,9 +2193,21 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // counts stay at zero, `splitQuote` stays green, and the card quietly
     // under-reports somebody's fees. Source text is a weak instrument, and
     // pinning this one expression is what it is good for.
+    //
+    // 🔴 AND IT IS {quoteMoney}, NOT {usd}, WHICH IS A SECOND CLAIM IN THE SAME
+    // LINE. `usd()` reads whatever it is handed as 6dp dollars, so on an
+    // 18dp-quoted launch it prints the headline a million million times too
+    // large - which is the defect that had this whole card withheld on
+    // BABYARGUS. Pinning the function name here is what stops a future
+    // "simplification" putting `usd()` back for the 22 launches where the two
+    // happen to agree.
     assert.ok(
-      src.includes("usd(v.pendingQuoteUsdc6)"),
-      "the fee headline is no longer the pre-split quote leg"
+      src.includes("quoteMoney(v.pendingQuoteRaw, v)"),
+      "the fee headline is no longer the pre-split quote leg read through the launch's quote"
+    );
+    assert.ok(
+      !src.includes("usd(v.pendingQuoteRaw)"),
+      "the fee headline is being formatted as 6dp dollars again, which is wrong on any non-USDC quote"
     );
   });
 
@@ -2205,5 +2301,337 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
       /feeButton\(\{[^}]*\byoursNative18\s*[,}]/,
       "feeButton is not being passed the yoursNative18 state variable"
     );
+  });
+});
+
+/* ------------------------------------------------- a quote that is not USDC -- */
+
+/**
+ * BABYARGUS 0xe4894ec0, the launch this card was withheld from.
+ *
+ * READ OFF ARC MAINNET ON 2026-09-13, not invented. Portal #6, token
+ * 0xe4894ec0, splitter 0xda419d51, locker 0xc5420ea1, hook 0x1b3399f6 at 100
+ * bps buy and 100 bps sell. Its quote is ARGUS 0xece5ca8b, an 18-DECIMAL
+ * ERC-20, against Arc USDC's 6dp view at 0x3600.
+ *
+ *   creatorBps()   0        the creator is paid NOTHING
+ *   dividendBps()  10000    holders are paid everything the allocation divides
+ *   burnBps()      0
+ *   treasuryBps()  1000
+ *   creator()      0x854758f2
+ *
+ * 🔴 THE CARD'S REFUSAL SAID THE OPPOSITE OF ALL OF THAT. "BABYARGUS pays its
+ * creator in ARGUS" stood on the token page over a launch whose creator share
+ * is zero, written by the one surface that had decided not to look. These
+ * assertions are what the card says instead.
+ */
+describe("BABYARGUS, the ARGUS-quoted launch this card was withheld from", () => {
+  /// The ARGUS-quoted equivalent of {hooked}, with the real allocation.
+  function baby(over: Partial<LockerView> = {}): LockerView {
+    return view({
+      ...ARGUS_VIEW,
+      splitter: SPLITTER,
+      claimOnly: true,
+      treasuryBps: 1000,
+      // THE WHOLE POINT. Zero to the creator, all of it to holders.
+      splitCreatorBps: 0,
+      splitDividendBps: 10_000,
+      rangeBound: true,
+      waitingQuoteRaw: 0n,
+      waitingTokenRaw18: 0n,
+      ...over,
+    });
+  }
+
+  /// `collect()` simulated against locker 0xc5420ea1: amount0 412894.258915
+  /// BABYARGUS, amount1 6895.075641746288556816 ARGUS, and `quoteIsToken0()` is
+  /// false, so the quote leg is amount1.
+  const PENDING_ARGUS = 6_895_075_641_746_288_556_816n;
+  const PENDING_TOKEN = 412_894_258_915_239_942_942_978n;
+  /// `ARGUS.balanceOf(splitter) - accountedQuote6()`, with `accountedQuote6` 0.
+  const WAITING_ARGUS = 2_637_455_771_487_268_007_504n;
+  /// `BABYARGUS.balanceOf(splitter) - accountedToken18()`, likewise.
+  const WAITING_TOKEN = 300_516_000_064_087_181_113_120n;
+
+  it("prints the pool leg in ARGUS, not as a quadrillion dollars", () => {
+    // 🔴 THE BUG, NAMED WITH THE NUMBER IT PRODUCED. `usd()` reads any figure as
+    // 6dp dollars, so 6,895 ARGUS printed as $6,895,075,641,746,288.00 - which
+    // is why the page hid the card rather than fix the formatter.
+    const v = baby({pendingQuoteRaw: PENDING_ARGUS, pendingTokenRaw18: PENDING_TOKEN});
+    const money = quoteMoney(v.pendingQuoteRaw, v);
+    assert.equal(money.value, "6,895.08 ARGUS");
+    assert.doesNotMatch(money.value, /\$/);
+    assert.notEqual(money.value, usd(PENDING_ARGUS));
+    // And the dollar line beside it, composed at spot through the same function
+    // the board prices every alt-quote row with.
+    assert.equal(money.usd, "$15.39");
+  });
+
+  it("prints the waiting pot in ARGUS with its dollar value beside it", () => {
+    const v = baby({waitingQuoteRaw: WAITING_ARGUS, waitingTokenRaw18: WAITING_TOKEN});
+    const pot = waitingPot(v);
+    assert.equal(pot.kind, "some");
+    if (pot.kind !== "some") return;
+    const money = quoteMoney(pot.quoteRaw, v);
+    assert.equal(money.value, "2,637.46 ARGUS");
+    assert.equal(money.usd, "$5.88");
+  });
+
+  it("says nothing about a creator share, because the creator has none", () => {
+    // `creatorBps 0` is not "we could not read it" and not "a small share": the
+    // splitter credits the creator nothing, forever. The row is absent, which is
+    // the truthful rendering of a slice that does not exist.
+    const v = baby({waitingQuoteRaw: WAITING_ARGUS, waitingTokenRaw18: WAITING_TOKEN});
+    assert.equal(creatorShareOfWaiting(v).kind, "hidden");
+    assert.equal(creatorShareNote(creatorShareOfWaiting(v)), "");
+  });
+
+  it("says where the money DOES go, which is the sentence the card was missing", () => {
+    // 🔴 WITHOUT THIS THE POT HAD NO DESTINATION ON SCREEN. The heading promised
+    // a crank would split it, the creator row was correctly hidden, and nothing
+    // anywhere said the whole of it goes to holders.
+    //
+    // A token leg is waiting too, so the SHARE is shown rather than a figure the
+    // quote leg alone would understate - the same rule the creator's share
+    // follows, from the same function.
+    const v = baby({waitingQuoteRaw: WAITING_ARGUS, waitingTokenRaw18: WAITING_TOKEN});
+    const share = dividendShareOfWaiting(v);
+    assert.equal(share.kind, "percent");
+    // 10% treasury off the top, then 100% of the rest to holders.
+    assert.equal(share.kind === "percent" && share.bps, 9000);
+    assert.equal(share.kind === "percent" && share.value, "90%");
+    assert.match(dividendShareNote(share), /pays out/);
+    // NOT the creator's sentence: that one promises the share waits to be
+    // claimed, and a dividend is delivered by the crank itself.
+    assert.doesNotMatch(dividendShareNote(share), /claim/);
+  });
+
+  it("gives the holders' share in ARGUS when the token leg is empty", () => {
+    // With no token leg the quote pot IS the whole value, so the figure is exact
+    // and is printed - in ARGUS, because that is what the crank will move.
+    const v = baby({waitingQuoteRaw: WAITING_ARGUS, waitingTokenRaw18: 0n});
+    const share = dividendShareOfWaiting(v);
+    assert.equal(share.kind, "amount");
+    // 2,637.455771... x 0.9 = 2,373.710194...
+    assert.equal(share.kind === "amount" && share.value, "2,373.71 ARGUS");
+  });
+
+  it("prints a parked balance in ARGUS, where the old lift made it 1e12 too large", () => {
+    // `claimableQuote6` is named for six decimals and holds eighteen here. The
+    // card used to multiply it by 1e12 on the way in.
+    const parked = 1_500_000_000_000_000_000n; // 1.5 ARGUS
+    const v = baby({parkedCreatorQuoteRaw: parked});
+    assert.equal(feeFigures(v, null).parkedCreator, "1.5 ARGUS");
+    assert.equal(quoteMoney(parked, v).usd, "<$0.01");
+  });
+
+  it("reports the lifetime balance in ARGUS and refuses to re-price the history", () => {
+    const p: CreatorPayout = {
+      paidUsdc6: 0n,
+      paidQuoteRaw: 5_723_580_000_000_000_000_000n,
+      paidQuote: {symbol: "ARGUS", decimals: 18},
+      paidToken18: 0n,
+      payments: 3,
+      parkedQuoteRaw: 1_500_000_000_000_000_000n,
+      parkedUsdc6: null,
+      parkedToken18: 0n,
+      creatorBps: 0,
+      claimOnly: true,
+    };
+    const f = paidFigures(p, ARGUS_VIEW);
+    // The BALANCE is composed, because it exists now and today's rate is the
+    // right one for it.
+    assert.equal(f.parked, "1.5 ARGUS");
+    assert.equal(f.parkedUsd, "<$0.01");
+    // The HISTORY is not, and has no dollar line at all: 5,723 ARGUS paid over
+    // three payments was not paid at today's price and nothing in the sum knows
+    // what it was paid at.
+    assert.equal(f.paid, "5,723.58 ARGUS");
+    assert.doesNotMatch(f.paid, /\$/);
+    assert.equal(paidLifetimeNote(p), "Across 3 payments");
+  });
+
+  /* ------------------------- the three creator gates ------------------------ */
+
+  /*
+   * 🔴 A CREATOR IS NEVER OFFERED collect() OR distribute(), AND BABYARGUS IS
+   * THE FIRST LAUNCH TO REACH THOSE GATES WITH A NON-USDC QUOTE.
+   *
+   * Every one of the three is a comparison against zero, so the rescale from
+   * "native 18dp" to "the quote's own units" cannot move them - but "cannot" is
+   * an argument and this is a measurement. ARGOS's creator was recorded as
+   * selling to their own holders thirteen times because this button existed.
+   */
+  it("still refuses a creator collect on an alt-quote launch", () => {
+    const v = baby({pendingQuoteRaw: PENDING_ARGUS, pendingTokenRaw18: PENDING_TOKEN});
+    // The creator HAS accrued fees and a claimable balance, which is the state
+    // that used to produce "Collect & claim".
+    const withBalance = feeButton({
+      view: v,
+      account: CREATOR,
+      yoursNative18: 5n * E18,
+      busy: null,
+    });
+    assert.equal(withBalance.action, "claim");
+    assert.equal(withBalance.label, "Claim your fees");
+
+    // And with nothing claimable the creator gets an inert button, never a
+    // collect.
+    const empty = feeButton({view: v, account: CREATOR, yoursNative18: 0n, busy: null});
+    assert.equal(empty.action, "none");
+    assert.equal(empty.disabled, true);
+
+    for (const b of [withBalance, empty]) {
+      assert.notEqual(b.action, "collect");
+      assert.notEqual(b.action, "collect-and-claim");
+    }
+  });
+
+  it("still offers the crank to a stranger on an alt-quote launch", () => {
+    // The other half of the same rule: a non-creator pushing somebody else's
+    // fees along is not a dev sell, and refusing them would strand the money.
+    const v = baby({pendingQuoteRaw: PENDING_ARGUS, pendingTokenRaw18: PENDING_TOKEN});
+    assert.equal(
+      feeButton({view: v, account: STRANGER, yoursNative18: 0n, busy: null}).action,
+      "collect"
+    );
+    assert.equal(
+      feeButton({view: v, account: STRANGER, yoursNative18: 5n * E18, busy: null}).action,
+      "collect-and-claim"
+    );
+  });
+
+  it("still hides the parked claim from anybody but the creator, at 18dp", () => {
+    const parked = {
+      splitter: SPLITTER,
+      creator: CREATOR,
+      parkedQuoteRaw: 1_500_000_000_000_000_000n,
+      parkedToken18: 0n,
+      parkedUsdc6: null,
+      busy: null,
+    };
+    assert.equal(claimParkedButton({...parked, account: STRANGER}).show, false);
+    assert.equal(claimParkedButton({...parked, account: null}).show, false);
+    const own = claimParkedButton({...parked, account: CREATOR});
+    assert.equal(own.show, true);
+    assert.equal(own.disabled, false);
+    // A sub-1e12 balance is real money in ARGUS and the old 6dp reading would
+    // have rounded it to nothing. The gate is a `> 0n`, so it holds.
+    assert.equal(claimParkedButton({...parked, account: CREATOR, parkedQuoteRaw: 1n}).show, true);
+    assert.equal(claimParkedButton({...parked, account: CREATOR, parkedQuoteRaw: 0n}).show, false);
+  });
+
+  it("counts an 18dp accrual as pending, which a 6dp reading would too", () => {
+    assert.equal(hasPending(baby({pendingQuoteRaw: 1n})), true);
+    assert.equal(hasPending(baby({pendingQuoteRaw: PENDING_ARGUS})), true);
+    assert.equal(hasPending(baby()), false);
+  });
+
+  /* ------------------------------ the refusals ----------------------------- */
+
+  it("withholds every quote figure when the unit did not read, rather than guessing six", () => {
+    // A raw amount with no decimals beside it cannot be printed at any scale,
+    // and guessing USDC's six is the 1e12 error itself.
+    const v = baby({quote: null, pendingQuoteRaw: PENDING_ARGUS});
+    const money = quoteMoney(v.pendingQuoteRaw, v);
+    assert.equal(money.value, "-");
+    assert.equal(money.usd, "");
+    assert.equal(feeFigures(v, null).parkedCreator, "-");
+  });
+
+  it("keeps the units when only the PRICE failed, and withholds the dollars alone", () => {
+    // Two different failures, two different amounts of withholding.
+    // `readQuoteUsd` can come back null on a rate limit, and "2,637.46 ARGUS" is
+    // still true and is still what the vault will move.
+    const v = baby({quotePriceUsdc6X18: null, waitingQuoteRaw: WAITING_ARGUS});
+    const money = quoteMoney(WAITING_ARGUS, v);
+    assert.equal(money.value, "2,637.46 ARGUS");
+    assert.equal(money.usd, "");
+    assert.notEqual(money.value, "-");
+  });
+
+  it("never composes a dollar figure out of a zero or negative price", () => {
+    for (const price of [0n, -1n]) {
+      assert.equal(quoteMoney(WAITING_ARGUS, {...ARGUS_VIEW, quotePriceUsdc6X18: price}).usd, "");
+    }
+  });
+});
+
+/* ------------------------------------------------ the USDC invariance proof -- */
+
+describe("Arc USDC goes down a branch that cannot have moved", () => {
+  it("renders exactly usd(), with no second line, for every amount", () => {
+    // 🔴 THE CORRECTNESS BAR FOR THE WHOLE ALT-QUOTE CHANGE, as a property
+    // rather than a diff. Every launch on the pad but one is quoted in Arc
+    // USDC, and for those {quoteMoney} must produce the same characters the
+    // card produced before quotes existed.
+    for (const raw of [0n, 1n, 9_999n, 10_000n, 1_000_000n, 197_803_814n, 10n ** 18n]) {
+      const money = quoteMoney(raw, USDC_VIEW);
+      assert.equal(money.value, usd(raw), `${raw} no longer renders as usd()`);
+      assert.equal(money.usd, "", `${raw} grew a second dollar line`);
+    }
+  });
+
+  it("is the identity through the composition, so one path serves both quotes", () => {
+    // The USDC branch is a STRING decision, not an arithmetic one: composing a
+    // USDC amount through its own price is `raw * 1e24 / 1e6 / 1e18 == raw`,
+    // exactly. So the branch changes how a figure is written and never what it
+    // is - which is what makes the branch safe to keep and unsafe to remove.
+    for (const raw of [1n, 9_999n, 1_000_000n, 197_803_814n, 123_456_789_012n]) {
+      assert.equal(composeUsdc6X18(raw, USDC_QUOTE), raw, `${raw} did not survive the identity`);
+    }
+  });
+
+  it("keeps a hooked USDC launch reading in dollars, which is 55 of the 60 live rows", () => {
+    // The hooked line is where the `* 1e12` lift was removed, so this is the
+    // control for that removal specifically: a USDC-quoted #6 launch must read
+    // exactly as it did.
+    const v = hooked({
+      parkedCreatorQuoteRaw: 5_000_000n,
+      parkedTreasuryQuoteRaw: 1_230_000n,
+      pendingQuoteRaw: 3_580_000n,
+      waitingQuoteRaw: 19_759_799n,
+    });
+    const f = feeFigures(v, null);
+    assert.equal(f.parkedCreator, "$5.00");
+    assert.equal(f.parkedTreasury, "$1.23");
+    assert.equal(quoteMoney(v.pendingQuoteRaw, v).value, "$3.58");
+    assert.equal(quoteMoney(19_759_799n, v).value, "$19.75");
+  });
+
+  it("loses nothing on the v3 line, which is the one conversion this change ADDED", () => {
+    // 🔴 EVERYWHERE ELSE A RESCALE WAS REMOVED; HERE ONE WAS INTRODUCED, AND IT
+    // DESERVES ITS OWN ASSERTION. `ArgusFeeLocker.claimableNative18` really is
+    // native 18dp, and the view now carries raw units of a quote that on that
+    // line is USDC's 6dp view, so FeeClaimCard divides by 1e12 on the way in
+    // with `.then(toUsdc6)`. A division is the one direction that can lose
+    // money, and losing it here renders somebody's balance as $0.00.
+    //
+    // It cannot, and the reason is a property of the contract rather than of
+    // the numbers: {_splitQuote} divides in 6dp and pushes `toNative18(...)`,
+    // which the Solidity source assertion above pins, so every value that can
+    // reach that mapping is a whole multiple of 1e12. Asserted as a round trip
+    // over the range rather than argued, because the live v3 launch reachable
+    // today (ARGUS, locker read 2026-09-13) parks zero for both recipients, so
+    // nothing on chain exercises a non-zero one.
+    for (const usdc6 of [0n, 1n, 7n, 9_999n, 1_000_000n, 1_000_005n, 197_803_814n]) {
+      const parked = toNative18(usdc6);
+      assert.equal(toUsdc6(parked), usdc6, `${usdc6} did not survive the round trip`);
+      // And the two renderings agree, which is the actual on-screen claim: the
+      // figure the card used to print through `usdFromNative18` is the figure
+      // it now prints through the quote path.
+      assert.equal(quoteMoney(toUsdc6(parked), USDC_VIEW).value, usdFromNative18(parked));
+    }
+  });
+
+  it("costs a USDC launch no price lookup at all, because USDC_QUOTE is a constant", () => {
+    // The second, independent reason nothing can have changed for a USDC
+    // launch: the card does not READ anything new for one. {USDC_QUOTE} carries
+    // the unit and the price, {readQuoteUsd} short-circuits to it with no call,
+    // and a figure cannot be moved by a read that never happens.
+    assert.equal(USDC_QUOTE.decimals, 6);
+    assert.equal(USDC_QUOTE.symbol, "USDC");
+    assert.equal(USDC_QUOTE.priceUsdc6X18, 10n ** 24n);
+    assert.equal(USDC_QUOTE.address.toLowerCase(), USDC_6.toLowerCase());
   });
 });

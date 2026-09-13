@@ -13,6 +13,9 @@ import {
   claimParkedButton,
   creatorShareNote,
   creatorShareOfWaiting,
+  dividendShareNote,
+  dividendShareOfWaiting,
+  quoteMoney,
   waitingNote,
   waitingPot,
   paidFigures,
@@ -22,7 +25,6 @@ import {
   parkedNote,
   parkedRows,
   pendingNote,
-  usd,
   usdFromNative18,
   yoursNote,
   type CreatorPaidRead,
@@ -30,6 +32,9 @@ import {
   type LockerView,
   type ParkedClaim,
 } from "@/lib/fees";
+import {isUsdcQuote} from "@/lib/quoteListing";
+import {USDC_QUOTE, readQuoteUsd} from "@/lib/quotePricing";
+import {USDC_6} from "@/lib/v4";
 import {ensureArc, publicClient, walletClient, walletPublicClient} from "@/lib/swap";
 import {useWallet} from "@/lib/wallet";
 
@@ -41,7 +46,7 @@ import {useWallet} from "@/lib/wallet";
 // caller that imported it would silently get single-Portal semantics back, which
 // on this card means telling the creator of an earlier launch that their fees do
 // not exist.
-import {ARGUS_PORTALS, arc, portalIsClaimOnly} from "@/lib/arc";
+import {ARGUS_PORTALS, arc, portalIsClaimOnly, toUsdc6} from "@/lib/arc";
 import {resolveLaunch} from "@/lib/portals";
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
@@ -132,6 +137,11 @@ const splitterFeeAbi = parseAbi([
   /// is the whole of the estimate - see {creatorShareOfWaiting}, where the
   /// algebra and its check against HERA's crank are written out.
   "function creatorBps() view returns (uint16)",
+  /// The HOLDERS' slice of the same allocation. Read beside `creatorBps`
+  /// because a zero in that one is not "no revenue", it is "the revenue goes
+  /// somewhere else", and until this was here the card could not say where.
+  /// BABYARGUS is `creatorBps 0` with `dividendBps 10000`.
+  "function dividendBps() view returns (uint16)",
   /// Whether `distribute()` does anything at all. It returns `(0,0)` untouched
   /// while this is false, so it is what makes "a crank splits it" true or a
   /// promise nobody can keep.
@@ -390,12 +400,17 @@ function PaidHistory({
   payout,
   creator,
   symbol,
+  quote,
   claim,
   onClaim,
 }: {
   payout: CreatorPayout;
   creator: Address;
   symbol: string;
+  /// What the launch's quote leg is counted in, for the BALANCE tile only. The
+  /// lifetime tile beside it is a history and is never composed into dollars -
+  /// see {paidFigures}.
+  quote: Pick<LockerView, "quoteAsset" | "quote" | "quotePriceUsdc6X18">;
   /// Whether to offer the withdrawal, decided by {claimParkedButton}. The
   /// component does not work it out: which wallet may press this is a statement
   /// about somebody's money and it belongs where a test can reach it.
@@ -403,7 +418,7 @@ function PaidHistory({
   onClaim: () => void;
 }) {
   if (!hasPaidHistory(payout)) return null;
-  const lifetime = paidFigures(payout);
+  const lifetime = paidFigures(payout, quote);
   const paidToken18 = payout.paidToken18 ?? 0n;
   const parkedToken18 = payout.parkedToken18 ?? 0n;
   const tokens = (raw: bigint) =>
@@ -428,9 +443,19 @@ function PaidHistory({
           a 22px quantity of a second currency beside a dollar figure reads as
           a second price. The quote's leg is here only when the headline is
           dollars; `paidFigures` heads with it when it is all there is. */}
-      {(lifetime.alsoPaidInQuote || lifetime.parkedUsdc || paidToken18 > 0n || parkedToken18 > 0n) && (
+      {(lifetime.alsoPaidInQuote ||
+        lifetime.parkedUsd ||
+        lifetime.parkedUsdc ||
+        paidToken18 > 0n ||
+        parkedToken18 > 0n) && (
         <p className="mt-3 text-[10px] leading-relaxed text-muted">
           {lifetime.alsoPaidInQuote && <>Plus {lifetime.alsoPaidInQuote} paid in the quote. </>}
+          {/* WHAT THE WAITING BALANCE IS WORTH, and only the balance. It is
+              empty on every USDC launch, where the tile already reads in
+              dollars, and on a launch whose quote could not be priced. The
+              lifetime tile gets no such line: a payment made three weeks ago
+              was not made at today's rate. */}
+          {lifetime.parkedUsd && <>Worth {lifetime.parkedUsd} at today&apos;s rate. </>}
           {/* PORTAL #7's USDC, BESIDE THE TILE RATHER THAN INSIDE IT. The tile
               above counts the quote leg, and on a converted launch that reads
               zero while this is the whole of what is waiting. Both are paid by
@@ -595,24 +620,38 @@ export function FeeClaimCard({
               .catch(() => null)
           : null;
 
-      const [parkedCreatorNative18, parkedTreasuryNative18, parkedCreatorToken18] = found.hooked
+      /*
+       * 🔴 THE `* 1e12` LIFT IS GONE FROM BOTH LEGS, AND ITS ABSENCE IS THE
+       * WHOLE OF THE 1e12 FIX.
+       *
+       * `claimableQuote6` is named for USDC's six decimals and holds RAW UNITS
+       * OF WHATEVER THE LAUNCH IS QUOTED IN - the name was never rescaled when
+       * Portal #6 started recording a quote per launch. Multiplying by 1e12
+       * turned a 6dp dollar figure into the native 18dp the v3 locker reports,
+       * which was correct for as long as every quote was USDC and is a
+       * million-million-fold overstatement on BABYARGUS, whose quote is 18dp
+       * ARGUS.
+       *
+       * Nothing replaces it: the raw figure travels to {quoteMoney}, which is
+       * the one place a quote amount becomes a string and the one place the
+       * decimals are consulted. For a USDC launch the two paths produce the
+       * same characters - `usd(raw6)` either way - which is why this is not a
+       * change to any live launch but one.
+       */
+      const [parkedCreatorQuoteRaw, parkedTreasuryQuoteRaw, parkedCreatorToken18] = found.hooked
         ? await Promise.all([
-            pc
-              .readContract({
-                address: found.hooked.splitter,
-                abi: splitterFeeAbi,
-                functionName: "claimableQuote6",
-                args: [creator],
-              })
-              .then((v) => (v as bigint) * 1_000_000_000_000n),
-            pc
-              .readContract({
-                address: found.hooked.splitter,
-                abi: splitterFeeAbi,
-                functionName: "claimableQuote6",
-                args: [treasury],
-              })
-              .then((v) => (v as bigint) * 1_000_000_000_000n),
+            pc.readContract({
+              address: found.hooked.splitter,
+              abi: splitterFeeAbi,
+              functionName: "claimableQuote6",
+              args: [creator],
+            }),
+            pc.readContract({
+              address: found.hooked.splitter,
+              abi: splitterFeeAbi,
+              functionName: "claimableQuote6",
+              args: [treasury],
+            }),
             pc
               .readContract({
                 address: found.hooked.splitter,
@@ -626,18 +665,32 @@ export function FeeClaimCard({
               .catch(() => null),
           ])
         : await Promise.all([
-            pc.readContract({
-              address: locker,
-              abi: lockerAbi,
-              functionName: "claimableNative18",
-              args: [creator],
-            }),
-            pc.readContract({
-              address: locker,
-              abi: lockerAbi,
-              functionName: "claimableNative18",
-              args: [treasury],
-            }),
+            // 🔴 AND THE v3 LINE CONVERTS THE OTHER WAY, WHICH IS NEW AND IS
+            // NOT A NO-OP. `ArgusFeeLocker.claimableNative18` really is the
+            // native 18dp balance, and the view's field is now raw units of the
+            // quote - which on this line is USDC's 6dp view by construction, so
+            // the figure has to come DOWN by 1e12 rather than stay put.
+            //
+            // EXACT, NOT LOSSY, and {ArgusFeeLocker-_splitQuote} is why: it
+            // divides in 6dp and scales up, so every parked balance is a whole
+            // multiple of 1e12 and {toUsdc6} loses nothing. lib/fees.test.ts
+            // asserts that property against the contract's own source.
+            pc
+              .readContract({
+                address: locker,
+                abi: lockerAbi,
+                functionName: "claimableNative18",
+                args: [creator],
+              })
+              .then(toUsdc6),
+            pc
+              .readContract({
+                address: locker,
+                abi: lockerAbi,
+                functionName: "claimableNative18",
+                args: [treasury],
+              })
+              .then(toUsdc6),
             Promise.resolve(null),
           ]);
 
@@ -653,16 +706,32 @@ export function FeeClaimCard({
       // prints a minus sign over somebody's money. A multicall is ONE `eth_call`
       // at ONE block, so the two figures cannot cross. The guard below is kept
       // anyway: cheap, and the failure it catches is silent.
-      let waitingQuoteUsdc6: bigint | null = null;
+      let waitingQuoteRaw: bigint | null = null;
       let waitingTokenRaw18: bigint | null = null;
       let splitCreatorBps: number | null = null;
+      let splitDividendBps: number | null = null;
       let rangeBound: boolean | null = null;
       // TRUE IS THE SAFE DEFAULT: it withholds. Set false only on positive
       // evidence that this splitter has no such pot. See below.
       let waitingSupported = true;
+
+      /* -------------------------- what the quote IS -------------------------- */
+
+      /// 🔴 ARC USDC UNTIL A READ SAYS OTHERWISE, AND THAT DEFAULT IS THE WHOLE
+      /// "NOTHING CHANGES FOR A USDC LAUNCH" ARGUMENT. The v3 line pins USDC by
+      /// construction and so does every hooked Portal before #6, so on a launch
+      /// quoted in USDC these three locals keep their values and NO EXTRA CALL
+      /// IS MADE AT ALL - not a decimals read, not a symbol read, not a price
+      /// lookup. A launch cannot be affected by reads that never happen.
+      const quoteAsset: Address = found.hooked ? found.hooked.quoteAsset : USDC_6;
+      const quoteIsUsdc = quoteAsset.toLowerCase() === USDC_6.toLowerCase();
+      let quote: {symbol: string; decimals: number} | null = quoteIsUsdc
+        ? {symbol: USDC_QUOTE.symbol ?? "USDC", decimals: USDC_QUOTE.decimals}
+        : null;
+      let quotePriceUsdc6X18: bigint | null = quoteIsUsdc ? USDC_QUOTE.priceUsdc6X18 : null;
+
       if (found.hooked) {
         const splitter = found.hooked.splitter;
-        const quoteAsset = found.hooked.quoteAsset;
         try {
           const r = await pc.multicall({
             allowFailure: true,
@@ -674,9 +743,44 @@ export function FeeClaimCard({
               {address: splitter, abi: splitterFeeAbi, functionName: "rangeBound"},
               {address: quoteAsset, abi: erc20Abi, functionName: "balanceOf", args: [splitter]},
               {address: token, abi: erc20Abi, functionName: "balanceOf", args: [splitter]},
+              /// WHO THE ALLOCATION ACTUALLY PAYS, WHICH THE CARD COULD NOT SAY.
+              /// `creatorBps` alone answers "how much of it is the creator's"
+              /// and nothing at all when that is zero - which is BABYARGUS, and
+              /// five other live launches on the tax stream. See
+              /// {LockerView.splitDividendBps}.
+              {address: splitter, abi: splitterFeeAbi, functionName: "dividendBps"},
+              /// 🔴 READ, NEVER ASSUMED, AND THIS PAIR IS THE 1e12 BUG. ARGUS is
+              /// an 18dp ERC-20 and USDC's Arc view is 6dp, so a quote-leg
+              /// balance formatted at the wrong one is out by a million million.
+              /// They ride in THIS multicall rather than a second round trip
+              /// because it is already being made for the waiting pot, and
+              /// because a unit read at a different block than the balance it
+              /// measures is a pairing nobody checked.
+              {address: quoteAsset, abi: erc20Abi, functionName: "decimals"},
+              {address: quoteAsset, abi: erc20Abi, functionName: "symbol"},
             ],
           });
           const got = (i: number) => (r[i]?.status === "success" ? r[i].result : undefined);
+
+          const div = got(7);
+          if (div !== undefined) splitDividendBps = Number(div);
+
+          // ONLY WHERE IT IS NOT ALREADY KNOWN. A USDC launch keeps the
+          // constant above even if these two answered, so the one launch that
+          // reads them is the one that needs them and a wobbly `symbol()` on
+          // 0x3600 can never move a dollar figure.
+          if (!quoteIsUsdc) {
+            const dec = got(8);
+            const sym = got(9);
+            // BOTH OR NEITHER. A symbol with no decimals cannot be printed and
+            // decimals with no symbol would print a bare number with no unit on
+            // it, which on this card is the same as printing dollars. Null
+            // withholds; see {LockerView.quote}.
+            if (typeof dec === "number" && Number.isInteger(dec) && dec >= 0 && dec <= 36) {
+              quote = {symbol: typeof sym === "string" && sym ? sym : "", decimals: dec};
+              if (!quote.symbol) quote = null;
+            }
+          }
 
           // 🔴 A BUILD WITHOUT THIS POT IS NOT AN OUTAGE, AND BOTH ARRIVE AS
           // NULL BALANCES. Portals #3 and #4 are clones of a splitter impl this
@@ -713,7 +817,7 @@ export function FeeClaimCard({
             const d = quoteBal - accQuote;
             // NULL, NOT A NEGATIVE AND NOT A CLAMP TO ZERO. A clamp would print
             // "nothing is waiting" out of a reading that cannot be right.
-            waitingQuoteUsdc6 = d >= 0n ? d : null;
+            waitingQuoteRaw = d >= 0n ? d : null;
           }
 
           const tokenBal = got(6);
@@ -725,6 +829,29 @@ export function FeeClaimCard({
         } catch {
           // Every field stays null, which is "not read". `waitingPot` withholds
           // on either leg being null rather than reporting the half it has.
+        }
+
+        /*
+         * WHAT THE QUOTE IS WORTH, THROUGH THE SITE'S OWN PRICE PATH.
+         *
+         * {readQuoteUsd} is what the board prices every alt-quote row with, and
+         * reusing it rather than reading a pool here is the point: a second
+         * price source on this card is a second answer to "what is ARGUS worth"
+         * and the one that drifts still looks like a dollar figure.
+         *
+         * IT COSTS NOTHING ON A USDC LAUNCH. Arc USDC short-circuits inside
+         * {readQuoteUsd} to a constant with no call at all, so this whole block
+         * is skipped by the guard above for every launch but one.
+         *
+         * NULL IS SURVIVABLE HERE, unlike the unit read. Without a price the
+         * card still prints "2,637.46 ARGUS", which is true and is what the
+         * vault will actually move; only the dollar line beside it is withheld.
+         * So a rate-limited lookup degrades the card rather than emptying it.
+         */
+        if (!quoteIsUsdc && quote !== null) {
+          quotePriceUsdc6X18 =
+            (await readQuoteUsd(pc, [quoteAsset]).catch(() => null))?.get(quoteAsset.toLowerCase())
+              ?.priceUsdc6X18 ?? null;
         }
       }
       const [parkedCreatorUsdc6, parkedTreasuryUsdc6] = await Promise.all([
@@ -786,7 +913,7 @@ export function FeeClaimCard({
       // ones any real caller would get. (The same probe against `approve` on
       // 0x3600 reverted with "approve from the zero address", which is what
       // proves the call reached the contract instead of failing in the client.)
-      let pendingQuoteUsdc6 = 0n;
+      let pendingQuoteRaw = 0n;
       let pendingTokenRaw18 = 0n;
       const positionBound = positionId !== 0n;
       let pendingKnown = positionBound;
@@ -799,11 +926,13 @@ export function FeeClaimCard({
           // Pool order, not (quote, token): 0x3600 sits about a fifth of the way
           // up the address space, so roughly one launched token in five sorts
           // below it and the legs swap. The locker caches which, so read it.
-          // The two legs also carry DIFFERENT SCALES - the quote leg is 6dp
-          // because it is a raw 0x3600 amount, the token leg 18dp - so picking
-          // the wrong one is a 1e12 error, not a cosmetic one.
+          // The two legs also carry DIFFERENT SCALES - the quote leg is in the
+          // QUOTE's decimals, the token leg 18dp - so picking the wrong one is
+          // a 1e12 error on a USDC launch, and on an alt-quote launch it is a
+          // figure in the wrong currency at the right scale, which is worse:
+          // nothing about it looks wrong.
           const [amount0, amount1] = sim.result;
-          pendingQuoteUsdc6 = quoteIsToken0 ? amount0 : amount1;
+          pendingQuoteRaw = quoteIsToken0 ? amount0 : amount1;
           pendingTokenRaw18 = quoteIsToken0 ? amount1 : amount0;
         } catch {
           // The position id is set but the harvest simulation did not complete.
@@ -821,16 +950,24 @@ export function FeeClaimCard({
           creator,
           treasury,
           treasuryBps: Number(treasuryBps),
+          // WHAT EVERY QUOTE FIGURE BELOW IS COUNTED IN. The address is always
+          // known; the unit and the price are reads that may not have landed,
+          // and each null withholds a different amount of the rendering. See
+          // {LockerView.quote}.
+          quoteAsset,
+          quote,
+          quotePriceUsdc6X18,
           positionBound,
           pendingKnown,
-          pendingQuoteUsdc6,
+          pendingQuoteRaw,
           pendingTokenRaw18,
-          parkedCreatorNative18,
-          parkedTreasuryNative18,
+          parkedCreatorQuoteRaw,
+          parkedTreasuryQuoteRaw,
           parkedCreatorToken18,
-          waitingQuoteUsdc6,
+          waitingQuoteRaw,
           waitingTokenRaw18,
           splitCreatorBps,
+          splitDividendBps,
           rangeBound,
           waitingSupported,
           parkedCreatorUsdc6,
@@ -1323,8 +1460,8 @@ export function FeeClaimCard({
   // than the creator and treasury figures added back together.
   //
   // `splitQuote` is exhaustive by construction - the treasury side is the
-  // multiplication and the creator side is the remainder - so in 6dp units this
-  // number IS their sum, to the unit.
+  // multiplication and the creator side is the remainder - so in raw quote
+  // units this number IS their sum, to the unit.
   //
   // In PRINTED cents it would not be, which is why the sum is not the route
   // even now that the two halves are off the card. The dollar formatter
@@ -1337,24 +1474,53 @@ export function FeeClaimCard({
   // owner-agnostic quantity behind them. Nothing similar is done for the parked
   // block below: that one is two different addresses' entitlements, and their
   // sum is a figure no single party can withdraw.
-  const earnedTotal = usd(v.pendingQuoteUsdc6);
+  //
+  // 🔴 {quoteMoney} AND NOT {usd}, WHICH IS THE DEFECT THAT HAD THIS WHOLE CARD
+  // WITHHELD ON ONE LAUNCH. `pendingQuoteRaw` is raw units of the launch's
+  // quote, and `usd()` reads any figure it is handed as 6dp dollars: on
+  // BABYARGUS that turns 6,895 ARGUS into $6,895,075,641,746,288.00. The site's
+  // answer was to hide the card; the answer now is to read the decimals.
+  const earnedTotal = quoteMoney(v.pendingQuoteRaw, v);
 
-  // The third pot and the creator's share of it. Both decided in lib/fees,
-  // where the algebra behind the share - and the reason it is a percentage
-  // whenever a token leg is waiting - sits beside a test that can fail.
+  // The third pot and the two shares of it. All decided in lib/fees, where the
+  // algebra behind a share - and the reason it is a percentage whenever a token
+  // leg is waiting - sits beside a test that can fail.
+  //
+  // 🔴 THE HOLDERS' SHARE IS SHOWN BESIDE THE CREATOR'S BECAUSE ON SOME
+  // LAUNCHES IT IS ALL THERE IS. BABYARGUS credits its creator nothing and
+  // pays holders everything the allocation divides, so the creator row hides
+  // and, without this one, the pot sat under a promise that a crank would
+  // split it and no statement anywhere of who to.
   const waiting = waitingPot(v);
   const share = creatorShareOfWaiting(v);
+  const dividends = dividendShareOfWaiting(v);
   const btn = feeButton({view: v, account, yoursNative18, busy});
+
+  /* 🔴 THE LEADING IS GATED ON THE QUOTE, AND THAT IS NOT FUSSINESS. A dollar
+     figure is short and never wraps, so `leading-none` has been right for
+     every launch on this pad since the card was written. A quote figure
+     carries a ticker after it - "412,894.26 BABYARGUS" - and at 400px that
+     wraps, where `leading-none` puts two 26px lines hard against each other.
+     `break-words` is inert on a string that fits, but the line height is NOT,
+     so it is applied only where wrapping is reachable. A USDC launch renders
+     the exact classes it rendered before.
+
+     The four figures this governs are the two 26px headlines and the two 16px
+     share rows, which are the only places a quote amount is the whole of the
+     text. */
+  const figureLeading = isUsdcQuote(v.quoteAsset) ? "leading-none" : "leading-tight";
+  const HEADLINE = `mt-3 break-words text-[26px] ${figureLeading} tabular-nums text-cream`;
+  const SHARE = `mt-2 break-words text-[16px] ${figureLeading} tabular-nums text-bone`;
 
   // The server's log walk and the card's own live reads, joined into the one
   // shape lib/fees.ts decides from. The strings are parsed by `paidFromRead`
   // so every figure that file reasons about is a bigint with its scale in its
   // name: `paidUsdc6` is SIX decimals off `Paid`, `paidQuoteRaw` is the
-  // quote's own raw units with the unit beside it, `parkedNative18` is
-  // eighteen off `claimableQuote6 * 1e12`, and mixing them is the 1e12 error.
+  // quote's own raw units with the unit beside it, `parkedQuoteRaw` is
+  // `claimableQuote6` untouched, and mixing them is the 1e12 error.
   const payout: CreatorPayout = {
     ...paidFromRead(creatorPaid),
-    parkedNative18: v.parkedCreatorNative18,
+    parkedQuoteRaw: v.parkedCreatorQuoteRaw,
     // 🔴 0n ON THE v3 LINE, NOT NULL, AND THE TWO NULLS ARE DIFFERENT FACTS.
     // `LockerView.parkedCreatorToken18` uses null for BOTH "this line has no
     // such mapping" and "the read failed". `paidNote` has to withhold on the
@@ -1385,7 +1551,7 @@ export function FeeClaimCard({
     splitter: v.splitter,
     creator: v.creator,
     account,
-    parkedNative18: v.parkedCreatorNative18,
+    parkedQuoteRaw: v.parkedCreatorQuoteRaw,
     parkedToken18: v.parkedCreatorToken18,
     parkedUsdc6: v.parkedCreatorUsdc6,
     busy,
@@ -1414,6 +1580,7 @@ export function FeeClaimCard({
         payout={payout}
         creator={v.creator}
         symbol={symbol}
+        quote={v}
         claim={parkedClaim}
         onClaim={() => void claimParked()}
       />
@@ -1433,7 +1600,19 @@ export function FeeClaimCard({
           // piles are not comparable - see the section below. Still NOT summed
           // with anything under it: this money has not moved and nobody can
           // claim it until someone runs collect.
-          <p className="mt-3 text-[26px] leading-none tabular-nums text-cream">{earnedTotal}</p>
+          <p className={HEADLINE}>
+            {earnedTotal.value}
+          </p>
+        )}
+        {/* THE DOLLAR LINE, AND ONLY WHERE THE HEADLINE IS NOT ALREADY ONE.
+            {quoteMoney} returns an empty string for a USDC quote, so this
+            renders nothing at all on a USDC launch. "at today's rate" is not
+            hedging: this composes a balance through a SPOT price, and a reader
+            is owed the word that says so. */}
+        {v.pendingKnown && earnedTotal.usd && (
+          <p className="mt-2 text-[10px] leading-relaxed text-muted">
+            {earnedTotal.usd} at today&apos;s rate.
+          </p>
         )}
         {/* Only when it says something. pendingNote is empty in the healthy
             state now, and an empty <p> still occupies its own margin. */}
@@ -1480,9 +1659,16 @@ export function FeeClaimCard({
           <Eyebrow>Collected, waiting to be split</Eyebrow>
           {/* "-" AND NOT "$0.00" when the read did not land. The file's own
               rule, applied to the new figure: withhold and say so underneath. */}
-          <p className="mt-3 text-[26px] leading-none tabular-nums text-cream">
-            {waiting.kind === "unknown" ? "-" : usd(waiting.quoteUsdc6)}
+          <p className={HEADLINE}>
+            {waiting.kind === "unknown" ? "-" : quoteMoney(waiting.quoteRaw, v).value}
           </p>
+          {/* The same spot-priced line the pool figure carries, and empty for
+              the same launches. */}
+          {waiting.kind === "some" && quoteMoney(waiting.quoteRaw, v).usd && (
+            <p className="mt-2 text-[10px] leading-relaxed text-muted">
+              {quoteMoney(waiting.quoteRaw, v).usd} at today&apos;s rate.
+            </p>
+          )}
           {waiting.kind === "some" && waiting.tokenRaw18 > 0n && (
             // The token leg, named in the token. It is not money and never
             // reaches a dollar formatter, the same rule the pool figure follows.
@@ -1505,12 +1691,32 @@ export function FeeClaimCard({
           {share.kind !== "hidden" && (
             <div className="mt-3 border-t border-line pt-3">
               <Eyebrow>The creator&apos;s share of it</Eyebrow>
-              <p className="mt-2 text-[16px] leading-none tabular-nums text-bone">
+              <p className={SHARE}>
                 {share.kind === "unknown" ? "-" : share.value}
               </p>
               {creatorShareNote(share) && (
                 <p className="mt-2 text-[10px] leading-relaxed text-muted">
                   {creatorShareNote(share)}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* 🔴 THE HOLDERS' SHARE, WHICH ON SOME LAUNCHES IS THE ONLY ONE.
+              BABYARGUS reads `creatorBps 0` and `dividendBps 10000`: the block
+              above hides and this one carries the whole answer to "where does
+              this go". Same arithmetic, same shape, different ending - the
+              creator's slice is credited and waits to be claimed, and this one
+              is PAID by the crank itself, which is what the note says. */}
+          {dividends.kind !== "hidden" && (
+            <div className="mt-3 border-t border-line pt-3">
+              <Eyebrow>Dividends to holders</Eyebrow>
+              <p className={SHARE}>
+                {dividends.kind === "unknown" ? "-" : dividends.value}
+              </p>
+              {dividendShareNote(dividends) && (
+                <p className="mt-2 text-[10px] leading-relaxed text-muted">
+                  {dividendShareNote(dividends)}
                 </p>
               )}
             </div>
