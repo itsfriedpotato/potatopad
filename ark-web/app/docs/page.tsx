@@ -273,7 +273,7 @@ export default function DocsPage() {
                 ["Chain", "Arc mainnet, chain id 5042"],
                 [
                   "Quote token",
-                  "Set per launch from an approved list. The site launches in USDC: on Arc the gas token itself is USDC. A token joins the list only by Safe approval.",
+                  "Set per launch from an approved list. USDC is the default and on Arc the gas token itself is USDC; ARGUS is also approved. A token joins the list only by Safe approval.",
                 ],
                 ["Venue", "Uniswap v4. Fee tier 1% (10000), tick spacing 200."],
                 ["Pool opens", "In the launch transaction. Any router can trade it from block one."],
