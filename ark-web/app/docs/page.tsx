@@ -273,7 +273,7 @@ export default function DocsPage() {
                 ["Chain", "Arc mainnet, chain id 5042"],
                 [
                   "Quote token",
-                  "Set per launch from an approved list. The site launches in USDC: on Arc the gas token itself is USDC. A token joins the list by Safe approval, or on its own after six hourly checks pass.",
+                  "Set per launch from an approved list. The site launches in USDC: on Arc the gas token itself is USDC. A token joins the list only by Safe approval.",
                 ],
                 ["Venue", "Uniswap v4. Fee tier 1% (10000), tick spacing 200."],
                 ["Pool opens", "In the launch transaction. Any router can trade it from block one."],
@@ -595,13 +595,9 @@ export default function DocsPage() {
                 [
                   "Quote tokens",
                   <>
-                    Two ways in. The Safe approves or revokes one instantly, no timelock, as{" "}
-                    <Code>QuoteApproved</Code> and <Code>QuoteRevoked</Code>. Or anyone nominates one
-                    and it admits itself, no signature, after six hourly checks over 6 hours: $250k
-                    market cap for an Argus launch, or $30k of locked liquidity otherwise. It keeps
-                    the lowest reading, so the bar has to hold for the whole window. A missed hour
-                    lapses the nomination rather than delaying it, and anyone can challenge a live
-                    one. USDC can never be revoked.
+                    The Safe approves or revokes one instantly, no timelock, as{" "}
+                    <Code>QuoteApproved</Code> and <Code>QuoteRevoked</Code>. That is the only route:
+                    every quote is reviewed by hand. USDC can never be revoked.
                   </>,
                 ],
                 [
