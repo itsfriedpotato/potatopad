@@ -269,9 +269,23 @@ export class PoolQuoteResolver implements QuoteResolver {
       }
     }
 
-    // FORWARD from the top of what is already walked. A `--loop` pass therefore
-    // costs one page rather than the whole span again.
-    let from = this.coveredHi !== null && this.coveredHi >= wantLo ? this.coveredHi + 1n : wantLo;
+    // FORWARD FROM THE TOP OF WHAT IS ALREADY WALKED, AND NEVER FROM `wantLo`.
+    // A `--loop` pass therefore costs one page rather than the whole span again.
+    //
+    // 🔴 IT MUST RESUME AT `coveredHi + 1` EVEN WHEN `wantLo` IS FAR ABOVE IT,
+    // and jumping to `wantLo` instead is a hole this class would then claim to
+    // have read. The keeper walks its launches in board order, so the second
+    // alt-quoted launch routinely asks for a window hundreds of thousands of
+    // blocks above where the first one stopped - `--windows`, a refused
+    // `eth_getLogs`, or simply a newer token all leave `coveredHi` low. Skipping
+    // to `wantLo` would leave the blocks between unwalked while `coveredLo..
+    // coveredHi` spanned them, and the seed would not fix it: `hasPointAtOrBefore`
+    // is satisfied by the FIRST point, which sits below the hole. The row would
+    // then be priced from the last observation before the gap - measured, ARGUS
+    // moves 4.1x over 425,000 blocks - and the checkpoint advances past it, so
+    // nothing ever revisits it. Filling the gap costs pages; not filling it costs
+    // a wrong number nobody can see.
+    let from = this.coveredHi !== null ? this.coveredHi + 1n : wantLo;
     if (this.coveredLo === null) this.coveredLo = from;
     for (; from <= wantHi; from += PAGE_BLOCKS) {
       const hi = from + PAGE_BLOCKS - 1n > wantHi ? wantHi : from + PAGE_BLOCKS - 1n;

@@ -174,9 +174,13 @@ describe("the quote price series", () => {
 describe("the USDC resolver", () => {
   it("answers at every block, costs no request, and composes as the identity", async () => {
     const r = usdcResolver();
-    let reads = 0;
+    // No `readLogs` is passed at all, so `cover` over the whole chain cannot
+    // reach an endpoint: the constructor takes none. That absence IS the
+    // assertion, and it is what keeps ~194 launches free of a price series.
     await r.cover(0n, 10_000_000n);
-    assert.equal(reads, 0);
+    // It answers at every block, including ones no walk ever touched.
+    assert.ok(r.at(0, 0));
+    assert.ok(r.at(99_000_000, 0));
     const at = r.at(1, 0);
     assert.ok(at);
     assert.equal(at.quote.decimals, 6);
@@ -311,6 +315,41 @@ describe("a pooled quote, against real captured logs", () => {
     // And a window already covered costs nothing at all.
     await r.cover(20_675_349n, 20_675_400n);
     assert.equal(asked.length, first + 1);
+  });
+
+  it("walks the gap when the next launch's window starts far past what is covered", async () => {
+    // 🔴 THE REGRESSION THIS EXISTS FOR. The keeper walks its launches in board
+    // order against ONE shared quote series, so the second alt-quoted launch
+    // routinely asks for a window far above where the first one stopped -
+    // `--windows`, a refused `eth_getLogs`, or simply a newer token all leave
+    // `coveredHi` low. Resuming at `wantLo` instead of at `coveredHi + 1` leaves
+    // those blocks unwalked while the covered span claims them, and the seed does
+    // NOT catch it: `hasPointAtOrBefore` is satisfied by the first point, which
+    // sits below the hole. The row would then be priced from the last observation
+    // before the gap, and the checkpoint advances past it forever.
+    const {read, asked} = reader(WHOLE_CHAIN);
+    const r = new PoolQuoteResolver({
+      asset: ARGUS,
+      symbol: "ARGUS",
+      venue: ARGUS_VENUE,
+      readLogs: read,
+      floor: 18_800_000n,
+    });
+    await r.cover(20_675_349n, 20_675_400n);
+    assert.ok(r.observations > 0, "there are points, so the seed will be skipped next time");
+
+    // A later launch, 25,000 blocks past the top of what is covered.
+    await r.cover(20_700_000n, 20_700_500n);
+
+    const spans = [...asked].sort((a, b) => (a.lo < b.lo ? -1 : a.lo > b.lo ? 1 : 0));
+    for (let i = 1; i < spans.length; i++) {
+      assert.equal(
+        spans[i].lo,
+        spans[i - 1].hi + 1n,
+        `unwalked blocks ${spans[i - 1].hi + 1n}..${spans[i].lo - 1n}`,
+      );
+    }
+    assert.equal(spans[spans.length - 1].hi, 20_700_500n, "and the walk reached the window asked for");
   });
 
   it("stops on a refused page rather than carrying the last price over the hole", async () => {

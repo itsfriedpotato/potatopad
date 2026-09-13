@@ -990,14 +990,22 @@ class SupabaseFillStore implements FillStore {
   /// about the schema, and latching "no" on it would silently shrink the index
   /// for the life of the process. So anything that is not a clean yes or a clean
   /// 4xx THROWS, and the run fails loudly before it writes a row.
+  ///
+  /// 🔴 IT ASKS FOR ALL FIVE, NOT ONE. A half-applied migration - one alter run,
+  /// the editor closed - answers 200 to a probe for `quote_asset` alone, and
+  /// `writeFills` then sends five keys and takes a 400 on the WHOLE batch, which
+  /// stops the ~194 USDC launches indexing too. Five names in one `select` cost
+  /// the same single request and make the probe ask the question the write
+  /// actually poses.
   private provenance: Promise<boolean> | null = null;
 
   async quoteProvenance(): Promise<boolean> {
     if (!this.provenance) {
       this.provenance = (async () => {
+        const columns = "quote_raw,quote_asset,quote_decimals,quote_price_usdc6_x18,quote_price_block";
         let res: Response;
         try {
-          res = await fetch(`${this.url}/rest/v1/${FILLS_TABLE}?select=quote_asset&limit=1`, {
+          res = await fetch(`${this.url}/rest/v1/${FILLS_TABLE}?select=${columns}&limit=1`, {
             headers: {
               apikey: this.key,
               Authorization: `Bearer ${this.key}`,
