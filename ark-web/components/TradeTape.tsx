@@ -8,7 +8,7 @@ import {
   tradeAgeLabel,
   venueKey,
   type LastTrades,
-  type TapeTrade,
+  type PricedTrade,
 } from "@/lib/lastTrade";
 import {priceWadFromLegs} from "@/lib/trades";
 import {TokenAvatar} from "@/components/TokenAvatar";
@@ -153,16 +153,28 @@ function Arrow({up}: {up: boolean}) {
   );
 }
 
+/// 🔴 {PricedTrade}, NEVER `TapeTrade`, AND THIS IS WHERE THE DIFFERENCE
+/// SHOWED. `trade.usdc6` is a composed DOLLAR figure; the raw quote leg beside
+/// it is `trade.quoteRaw`, in whatever asset the launch trades against at
+/// whatever decimals that asset has. This row printed the raw leg through
+/// `formatCompactUsd`, which is correct on the 163 launches quoted in 6dp USDC
+/// and a 1e12 overstatement on the five quoted in 18dp ARGUS: a $48 BABYARGUS
+/// buy rendered as "over $1,000T", live, next to real trades. Both figures on
+/// this row - the compact amount and the price in the title - now come from the
+/// composed field, and `lib/lastTrade.ts` is where the composing happens.
 function Row({
   trade,
   token,
   at,
 }: {
-  trade: TapeTrade;
+  trade: PricedTrade;
   token: BoardEntry;
   at: {nowSec: number; nowBlock: number};
 }) {
   const buy = trade.side === "buy";
+  // DOLLARS OVER THE TOKEN LEG, so the quoted price is a price in the same unit
+  // the row's amount is in. Fed `quoteRaw` this was the token's price in ARGUS
+  // wearing a dollar sign, hidden in a hover where nobody would catch it.
   const price = priceWadFromLegs(trade.usdc6, trade.token18, token.decimals);
   return (
     <li className="shrink-0 border-l border-line first:border-l-0">
@@ -267,7 +279,7 @@ export function TradeTape({
   const rows = (trades?.recent ?? [])
     .slice(0, Math.min(limit, RECENT_MAX))
     .map((t) => ({t, token: venues.get(t.venue)}))
-    .filter((r): r is {t: TapeTrade; token: BoardEntry} => r.token !== undefined);
+    .filter((r): r is {t: PricedTrade; token: BoardEntry} => r.token !== undefined);
 
   return (
     /* NO `aria-live`. The strip is replaced every 20 seconds by the page's own
