@@ -63,10 +63,23 @@ export const KEEPERS = [
   {
     id: "admission-keeper",
     address: "0x4e2afb3341A8edc65215cC3028717920D21c2053" as const,
+    /// 🔴 DELIBERATELY STOPPED, AND THE PANEL MUST NOT NAG ABOUT IT.
+    ///
+    /// This wallet fed automatic quote admission. The owner took that route out
+    /// on 2026-09-13 and quotes are whitelist-only again, so its Railway service
+    /// is down on purpose and its ADMISSION_SEND is 0. An idle balance here is
+    /// the intended state, not a fault.
+    ///
+    /// Only the designated keeper can call sample(), so with this stopped no
+    /// nomination can complete and the module cannot admit anything, whatever
+    /// its own halted flag says. That is what makes stopping it sufficient.
+    ///
+    /// If it is ever started again, the sentence that matters is: a bucket that
+    /// closes with no sample LAPSES the nomination rather than delaying it, so
+    /// downtime costs a creator their window rather than postponing it.
     what:
-      "samples quote nominations for the admission module. If it stops, a nomination " +
-      "LAPSES rather than waiting: the module needs one sample in every 1-hour bucket " +
-      "and a bucket that closes without one cannot be filled in later.",
+      "fed automatic quote admission, which is switched off: quotes are Safe-approved " +
+      "only. Its service is down on purpose, so an idle balance here is expected.",
   },
 ] as const;
 
