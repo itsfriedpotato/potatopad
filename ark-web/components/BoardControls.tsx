@@ -300,15 +300,16 @@ const VIEW_ATTR = "data-board-view";
 /// window.localStorage at all. An unreadable store reads as "cards", which is
 /// what a first-time visitor gets, so a locked-down browser loses the memory of
 /// the choice and nothing else.
-/// 🔴 "cards" IS NOW THE OPT-IN AND EVERY FALLBACK IS "list". A refused storage
-/// read and an unset key must agree with the CSS, and the CSS defaults to rows;
-/// answering "cards" here would leave the button saying one thing while the page
-/// showed the other.
+/// 🔴 "list" IS THE OPT-IN AND EVERY FALLBACK IS "cards". A refused storage read
+/// and an unset key must agree with the CSS in app/page.tsx, which defaults to
+/// cards; answering "list" here would leave the button saying one thing while
+/// the page showed the other. See the invariant note above VIEW_STYLE there:
+/// four places state this one fact and they flip together.
 function readView(): View {
   try {
-    return window.localStorage.getItem(VIEW_KEY) === "cards" ? "cards" : "list";
+    return window.localStorage.getItem(VIEW_KEY) === "list" ? "list" : "cards";
   } catch {
-    return "list";
+    return "cards";
   }
 }
 
@@ -323,15 +324,15 @@ function writeView(v: View) {
 }
 
 /// Writes the attribute both CSS rules hang off. Only ever ADDS
-/// data-board-view="cards" or REMOVES the attribute, because ROWS are now the
-/// absence of it: stamping data-board-view="list" would quietly make "an
-/// unknown or missing value is a list" a statement about a value that exists.
+/// data-board-view="list" or REMOVES the attribute, because CARDS are the
+/// absence of it: stamping data-board-view="cards" would quietly make "an
+/// unknown or missing value is cards" a statement about a value that exists.
 ///
-/// 🔴 THE POLARITY INVERTED WHEN THE DEFAULT DID. Rows are what a first visit
-/// gets, so the attribute now marks the opt-IN rather than the opt-out, and
-/// app/page.tsx's inline script and both CSS rules had to turn over with it.
-/// They are three expressions of one fact in three files; changing one is a
-/// board that flashes the wrong view before hydration and then settles.
+/// 🔴 THE POLARITY HAS INVERTED TWICE NOW. Cards are what a first visit gets,
+/// so the attribute marks the opt-IN to rows, and app/page.tsx's inline script
+/// and both CSS rules turn over with it. Four expressions of one fact across two
+/// files; changing one is a board that flashes the wrong view before hydration
+/// and then settles, which reads as jank rather than as a bug.
 ///
 /// It writes to <html> rather than to anything React renders, and that is the
 /// whole trick. The two views are BOTH in the server's HTML and CSS hides one,
@@ -340,7 +341,7 @@ function writeView(v: View) {
 /// for hydration to disagree about. The same mechanism as the theme, for the
 /// same reason.
 function paintView(v: View) {
-  if (v === "cards") document.documentElement.setAttribute(VIEW_ATTR, "cards");
+  if (v === "list") document.documentElement.setAttribute(VIEW_ATTR, "list");
   else document.documentElement.removeAttribute(VIEW_ATTR);
 }
 
@@ -454,7 +455,7 @@ export function BoardControls({
   // components/ThemeToggle.tsx's glyph does: the server cannot know the stored
   // preference, so its markup is always the default and the control corrects
   // itself before the first paint after hydration.
-  const [view, setView] = useState<View>("list");
+  const [view, setView] = useState<View>("cards");
   useLayoutEffect(() => {
     const stored = readView();
     setView(stored);

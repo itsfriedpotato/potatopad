@@ -40,33 +40,42 @@ import {isUsdcQuote} from "@/lib/quoteListing";
 /// colours in them, so nothing here crosses the theme contract, and this cannot
 /// live in app/globals.css because that file is not ours to edit.
 ///
-/// Cards are the ABSENCE of the attribute, so the default needs no rule of its
-/// own and the server's HTML is already correct for a first-time visitor. The
+/// CARDS ARE THE DEFAULT AGAIN, and the attribute now marks the opt-IN to rows.
+/// The default is the ABSENCE of the attribute, so it needs no rule of its own
+/// and the server's HTML is already correct for a first-time visitor. The
 /// specificity works out at (0,2,1) against Tailwind's (0,1,0), so the grid
-/// display the utility sets is overridden rather than fighting it.
-/// 🔴 THE DEFAULT FLIPPED, AND THE STYLE HAD TO INVERT WITH IT. Dense rows are
-/// now what a first visit gets: a board card is 316x421px and 56% of its area
-/// is artwork, which is the ratio that made this read as a gallery rather than
-/// a market. `ark:board-view` already persisted the choice, so a returning
-/// visitor keeps whatever they picked and only the DEFAULT moved.
+/// display the utility sets is overridden rather than fought.
 ///
-/// Written as "hide the cards unless told otherwise" rather than "show the
-/// list when told": the attribute is set by a blocking script before first
-/// paint, and the branch with no attribute at all has to be the new default or
-/// every first load flashes the old one.
-const VIEW_STYLE = `html:not([data-board-view="cards"]) .ark-board-cards{display:none}` +
-  `.ark-board-list{display:none}` +
-  `html:not([data-board-view="cards"]) .ark-board-list{display:block}`;
+/// 🔴 THIS HAS NOW FLIPPED TWICE, SO READ THE INVARIANT BEFORE TOUCHING IT.
+/// Four places state one fact and they must agree:
+///   1. VIEW_STYLE below        which view the MISSING attribute means
+///   2. VIEW_SCRIPT below       which value it ever writes
+///   3. readView()              in BoardControls.tsx, the fallback
+///   4. paintView()             in BoardControls.tsx, add vs remove
+/// Change one alone and the board paints one view before hydration and the other
+/// after, which reads as a flash rather than as a bug and so survives review.
+///
+/// `ark:board-view` persists the choice, so a returning visitor keeps whatever
+/// they picked and only the DEFAULT moved. Somebody who explicitly chose rows
+/// still gets rows.
+///
+/// Written as "hide the list unless told otherwise" rather than "show the cards
+/// when told": the attribute is set by a blocking script before first paint, and
+/// the branch with NO attribute has to be the default or every first load
+/// flashes the other one.
+const VIEW_STYLE = `html:not([data-board-view="list"]) .ark-board-list{display:none}` +
+  `.ark-board-cards{display:none}` +
+  `html:not([data-board-view="list"]) .ark-board-cards{display:grid}`;
 
 /// Runs during HTML parsing, before the board below it is parsed and long before
-/// React exists on the page. It only ever ADDS the attribute, because cards are
+/// React exists on the page. It only ever ADDS the attribute, because CARDS are
 /// its absence, and every value that is not exactly "list" - missing, "cards",
 /// garbage - means cards. The key must match VIEW_KEY in
 /// components/BoardControls.tsx. The whole body is inside the try because the
 /// storage read is the only thing in it that can throw, and there is nothing
 /// left to do if it does.
-const VIEW_SCRIPT = `(function(){try{if(localStorage.getItem("ark:board-view")==="cards")` +
-  `document.documentElement.setAttribute("data-board-view","cards")}catch(e){}})()`;
+const VIEW_SCRIPT = `(function(){try{if(localStorage.getItem("ark:board-view")==="list")` +
+  `document.documentElement.setAttribute("data-board-view","list")}catch(e){}})()`;
 
 /// What one row of the board looks like. No contracts are wired yet, so the
 /// list below is invented, but the shape is what a real read hands back:
