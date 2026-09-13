@@ -82,3 +82,9 @@ Web: **1,628 passed, 22 conditional skips**, build passed. Admin: **53 passed**,
 - Reliable traces for broader attribution, original incident inputs if retained, and external indexer integration.
 - Hosted private-network/authentication/notification verification, funded/fenced failover rehearsal and representative24-hour canary.
 - Potato's review and user-authorized publish/rollout. This audit does not authorize B or deploy A.
+
+## Discovery/remaining-limits follow-up
+
+See DISCOVERY_FOLLOWUP.md for the superseding evidence. Full cold enumeration now completes:228 launches/10Portals, zero unresolved problems,309.6seconds; warm registry67.3seconds and final database-backed warm service69.1seconds. Registry-only batched/anchored discovery is separate from full planner eligibility reads; default discovery pause30seconds. Service73/0/0skip, keeper127/0, one new historical contract-log fork regression passes, final container passes. Startup catch-up remains a prerequisite to activation, and2x actual peak/end-to-end latency is still unverified.
+
+The native-USDC limitation was reproduced in raw Foundry replay. Using the existing documented emulation, all10 contract-generated INDEX10 logs match the actual receipt; its3 node-generated native-transfer mirrors were checked separately. This is stronger controlled evidence, not a native-client trace or native-gas/rollback/sanctions certification. Original keeper settings, external indexer adoption, production topology/finality and24h canary remain handoff gates. Nothing was pushed or deployed.

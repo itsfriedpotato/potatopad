@@ -144,6 +144,9 @@ export class Rpc {
     this.blockTag = normalizeBlockTag(opts.blockTag);
     /** True when this transport is aimed at a fixed height. */
     this.pinned = this.blockTag !== "latest";
+    if (opts.cacheReads && !this.pinned) throw new Error("Read caching requires a fixed block");
+    this.readCache = opts.cacheReads ? new Map() : null;
+    this.cacheHits = 0;
   }
 
   /** The URL with any key-shaped path or query stripped, for printing. */
@@ -165,6 +168,33 @@ export class Rpc {
   }
 
   async send(method, params) {
+    // Per-instance, fixed-height reads only. Never cache head, receipts, gas,
+    // estimates, or sends. The caller still verifies the canonical block hash.
+    const cacheable = this.readCache &&
+      ["eth_call", "eth_getCode", "eth_getTransactionCount"].includes(method) &&
+      params[1] === this.blockTag;
+    if (!cacheable) return this._send(method, params);
+    const key = JSON.stringify([method, params]);
+    if (this.readCache.has(key)) {
+      this.cacheHits++;
+      return this.readCache.get(key);
+    }
+    // Bound memory on large registries; evicting a pending entry is safe and
+    // merely permits a duplicate read. Failed transport answers are never sticky.
+    if (this.readCache.size >= 4096) this.readCache.delete(this.readCache.keys().next().value);
+    const pending = this._send(method, params);
+    this.readCache.set(key, pending);
+    try {
+      const value = await pending;
+      if (typeof value !== "string" || !/^0x[0-9a-f]*$/i.test(value)) this.readCache.delete(key);
+      return value;
+    } catch (e) {
+      if (this.readCache.get(key) === pending) this.readCache.delete(key);
+      throw e;
+    }
+  }
+
+  async _send(method, params) {
     for (let attempt = 0; ; attempt++) {
       await this._slot();
       this.calls++;

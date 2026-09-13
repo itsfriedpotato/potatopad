@@ -321,7 +321,7 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
   }
   let rpc;
   try {
-    rpc = new Rpc(url, opts.atBlock === null ? {} : {blockTag: opts.atBlock});
+    rpc = new Rpc(url, opts.atBlock === null ? {} : {blockTag: opts.atBlock, cacheReads: true});
   } catch (e) {
     console.error(e.message);
     return 2;
@@ -410,7 +410,7 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
   // clean board. The two writes belong together and are kept adjacent for that
   // reason - `discover()` returns the pad set precisely so this line exists.
   state.deployerHighWater = state.deployerHighWater ?? {};
-  for (const w of disc.walks) state.deployerHighWater[w.deployer.toLowerCase()] = w.nonce;
+  for (const w of disc.walks) state.deployerHighWater[w.deployer.toLowerCase()] = w.nextNonce ?? w.nonce;
   state.discoveredPads = disc.discoveredPads;
   out.discoveredPads = disc.discoveredPads;
   // Pads that do not exist yet. Printed, never verified, never a problem - see
@@ -746,6 +746,7 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
   }
 
   out.rpcCalls = rpc.calls;
+  out.rpcCacheHits = rpc.cacheHits;
   out.rpcRateLimited = rpc.rateLimited;
   out.rpcTransportFailures = rpc.transportFailures;
   if (observer) await observer.complete({state, out});

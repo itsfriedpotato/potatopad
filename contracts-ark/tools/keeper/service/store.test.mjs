@@ -317,7 +317,12 @@ test(
               rpc,
               seed: { pads: [addr], deployers: [] },
               rpcFactory: () => rpc,
-              discoverFn: async () => discovered,
+              discoverFn: async (_rpc, _seed, state, options) => {
+                assert.equal(options.incremental, true);
+                if (state.launchHighWater)
+                  assert.equal(state.launchHighWater[addr], 5);
+                return { ...discovered, launchHighWater: { [addr]: 5 } };
+              },
             },
           );
           assert.equal(await d.pass(), "complete");
@@ -331,6 +336,12 @@ test(
               .block_number,
             "100",
           );
+          discovered.walks = [{ deployer: addr, nonce: 10, nextNonce: 2 }];
+          discovered.problems = ["nonce 2 unavailable"];
+          assert.equal(await d.pass(), "incomplete");
+          const saved = (await s.pool.query("SELECT state FROM fee_cursors"))
+            .rows[0].state;
+          assert.equal(saved.deployerHighWater[addr.toLowerCase()], 2);
           head = 99n;
           await assert.rejects(d.pass(), /behind/);
         },
@@ -536,10 +547,55 @@ test(
           };
           await s.launch({ ...l, discoveredBlock: 200, marker: "new" });
           await s.launch({ ...l, discoveredBlock: 100, marker: "old" });
+          await s.launch({
+            ...l,
+            discoveredBlock: 300,
+            metadataScope: "registry",
+            marker: "partial",
+          });
           const row = (await s.pool.query("SELECT * FROM fee_launches"))
             .rows[0];
           assert.equal(row.metadata.marker, "new");
           assert.equal(row.discovered_block, "200");
+          await s.launch({
+            ...l,
+            id: "registry",
+            token: "0x" + "2".repeat(40),
+            discoveredBlock: 100,
+            metadataScope: "registry",
+            marker: "partial1",
+          });
+          await s.launch({
+            ...l,
+            id: "registry",
+            token: "0x" + "2".repeat(40),
+            discoveredBlock: 200,
+            metadataScope: "registry",
+            marker: "partial2",
+          });
+          assert.equal(
+            (
+              await s.pool.query(
+                "SELECT metadata FROM fee_launches WHERE id='registry'",
+              )
+            ).rows[0].metadata.marker,
+            "partial2",
+          );
+          await s.launch({
+            ...l,
+            id: "registry",
+            token: "0x" + "2".repeat(40),
+            discoveredBlock: 201,
+            marker: "full",
+          });
+          assert.equal(
+            (
+              await s.pool.query(
+                "SELECT metadata FROM fee_launches WHERE id='registry'",
+              )
+            ).rows[0].metadata.marker,
+            "full",
+          );
         },
       );
       await t.test(

@@ -86,7 +86,8 @@ export class Store {
   async launch(l) {
     await this.pool.query(
       `INSERT INTO fee_launches(id,chain_id,portal,token,revision,splitter,locker,quote_asset,discovered_block,metadata)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(id) DO UPDATE SET metadata=EXCLUDED.metadata,revision=EXCLUDED.revision,splitter=EXCLUDED.splitter,locker=EXCLUDED.locker,quote_asset=EXCLUDED.quote_asset,discovered_block=EXCLUDED.discovered_block WHERE fee_launches.discovered_block<=EXCLUDED.discovered_block`,
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(id) DO UPDATE SET metadata=EXCLUDED.metadata,revision=EXCLUDED.revision,splitter=EXCLUDED.splitter,locker=EXCLUDED.locker,quote_asset=EXCLUDED.quote_asset,discovered_block=EXCLUDED.discovered_block WHERE fee_launches.discovered_block<=EXCLUDED.discovered_block AND
+ (EXCLUDED.metadata->>'metadataScope' IS DISTINCT FROM 'registry' OR fee_launches.metadata->>'metadataScope' = 'registry')`,
       [
         l.id,
         l.chainId,

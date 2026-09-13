@@ -113,7 +113,9 @@ if (role === "api") {
         );
       }
       const seconds =
-        role !== "executor" ? Math.max(10, c.pollSeconds ?? 60) : 5;
+        role !== "executor"
+          ? Math.max(10, c.pollSeconds ?? (role === "discovery" ? 30 : 60))
+          : 5;
       for (let i = 0; i < seconds && !stop; i++) {
         await new Promise((r) => setTimeout(r, 1000));
         if ((i + 1) % 15 === 0) await monitor.touch().catch(() => {});

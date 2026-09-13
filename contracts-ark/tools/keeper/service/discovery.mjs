@@ -14,7 +14,8 @@ export class Discovery {
     this.seed = seed;
     this.rpcFactory =
       rpcFactory ??
-      ((at) => new Rpc(process.env.ARC_RPC_URL, { blockTag: at }));
+      ((at) =>
+        new Rpc(process.env.ARC_RPC_URL, { blockTag: at, cacheReads: true }));
   }
   async pass() {
     return this.store.withSender(this.c.chainId, "discovery", () =>
@@ -90,23 +91,27 @@ export class Discovery {
         }
       const persisted = new Set();
       const persistPage = async (p) => {
+        const pending = (p.launches ?? []).filter(
+          (l) =>
+            l.ok && !persisted.has(launchId(this.c.chainId, p.pad, l.token)),
+        );
+        if (!pending.length) return;
         await verifySnapshot(this.rpc, at, block.hash);
-        for (const l of p.launches ?? [])
-          if (l.ok) {
-            const id = launchId(this.c.chainId, p.pad, l.token);
-            if (persisted.has(id)) continue;
-            await this.store.launch({
-              ...redact(l),
-              id,
-              pad: p.pad,
-              chainId: this.c.chainId,
-              discoveredBlock: at,
-            });
-            persisted.add(id);
-          }
+        for (const l of pending) {
+          const id = launchId(this.c.chainId, p.pad, l.token);
+          await this.store.launch({
+            ...redact(l),
+            id,
+            pad: p.pad,
+            chainId: this.c.chainId,
+            discoveredBlock: at,
+          });
+          persisted.add(id);
+        }
       };
       const result = await this.discoverFn(this.rpcFactory(at), seed, state, {
         onPad: persistPage,
+        incremental: true,
       });
       await verifySnapshot(this.rpc, at, block.hash);
       for (const p of result.padLaunches) {
@@ -121,9 +126,11 @@ export class Discovery {
       // Persist cache and high-water marks together, just as the original keeper.
       state.registryAnchor = { block: String(at), hash: block.hash };
       state.discoveredPads = result.discoveredPads;
+      state.launchHighWater = result.launchHighWater ?? {};
       state.deployerHighWater ??= {};
       for (const w of result.walks)
-        state.deployerHighWater[w.deployer.toLowerCase()] = w.nonce;
+        state.deployerHighWater[w.deployer.toLowerCase()] =
+          w.nextNonce ?? w.nonce;
       const cursorBlock = await this.rpc.send("eth_getBlockByNumber", [
         "0x" + through.toString(16),
         false,

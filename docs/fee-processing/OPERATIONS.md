@@ -67,3 +67,11 @@ Schema upgrade and restoration were exercised against the original Package1 sche
 ### Discovery completeness and cold starts
 
 Registry reads are paginated beyond500 launches. Authenticated pages persist before subsequent registry walking, so a later failure need not erase earlier observations. Failed Portal/launch reads must appear as run problems; a partial launch table is never proof of completed discovery. An interrupted run may retain its running record until operational reconciliation. Monitor completed runs/cursor progress as well as row counts. The live audit persisted four launches within a120-second probe but did not complete the cold registry walk; set no production capacity or startup-latency claim from this result. Benchmark with the actual inventory, provider and measured peak before rollout.
+
+### Startup versus ordinary discovery
+
+See DISCOVERY_FOLLOWUP.md. Start with sends paused, allow the exhaustive cold scan to finish, inspect reported problems and keep the anchored Postgres cursor. The observed cold scan took309.6seconds; the final warm service pass took69.1seconds. The discovery loop defaults to30seconds between completed passes unless `pollSeconds` is explicit. A changed anchor forces reconciliation; do not bypass it for speed.
+
+Discovery stores tagged registry metadata for newly appended launches. The planner still refreshes detailed balances/safety/eligibility and rechecks before sends; registry-only rows cannot overwrite richer observations. Launch counts are anchored, shrink-reset and failure-retrying. Readonly batch pages must have the exact expected ABI offset/length and unique nonzero token addresses. A failed deployer nonce is retried, not skipped by the saved high-water mark.
+
+Benchmark with `node contracts-ark/tools/keeper/service/discovery-benchmark.mjs OUTPUT.json [BLOCK]` and the configured read-only ARC_RPC_URL. Use separate databases, not just schemas, when running multiple test/shadow campaigns: role locks are database-wide. Public RPC errors recovered during the observed benchmark; validate combined role load/provider limits before enabling targets.

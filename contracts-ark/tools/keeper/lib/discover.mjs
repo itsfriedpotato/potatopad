@@ -611,7 +611,10 @@ export async function walkDeployer(rpc, deployer, {fromNonce = 0, concurrency = 
       source: `deployer ${deployer} nonce ${f.i}`,
     });
   }
-  return {deployer, nonce, scannedFrom: fromNonce, pads, unreadable};
+  // Do not permanently skip a nonce whose probe failed. Keep the earliest
+  // unresolved nonce as the next start, even when later candidates succeeded.
+  const nextNonce = unreadable.length ? Math.min(...unreadable.map(x => x.nonce)) : nonce;
+  return {deployer, nonce, nextNonce, scannedFrom: fromNonce, pads, unreadable};
 }
 
 /**
@@ -871,8 +874,9 @@ function asInt24(w) {
  * the v4 tracker is read from the token (`rewardTracker()`), and the v3 tracker
  * from the pad's struct, and neither is inferred from the other.
  */
-export async function readPadLaunches(rpc, pad, kind, {limit = 500, offset = 0} = {}) {
+export async function readPadLaunches(rpc, pad, kind, {limit = 500, offset = 0, concurrency = 4, registryOnly = false} = {}) {
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) throw new Error("Invalid launch page");
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw new Error("Invalid launch concurrency");
   const tc = await rpc.call(pad, SEL.tokenCount);
   if (!tc.ok) return {pad, kind, ok: false, why: `tokenCount() reverted: ${tc.err}`, launches: []};
   const n = Number(word(tc.ret, 0));
@@ -924,17 +928,37 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500, offset = 0} 
     };
   }
 
-  const launches = [];
-  for (let i = offset; i < Math.min(n, offset + limit); i++) {
-    const g = await rpc.call(pad, SEL.getTokens + encUint(i) + encUint(1));
-    if (!g.ok || g.ret.length < 2 + 64 * 3) {
-      launches.push({index: i, ok: false, why: "getTokens() did not return a one-element page"});
-      continue;
+  const count = Math.max(0, Math.min(n, offset + limit) - offset);
+  let tokens;
+  if (registryOnly && count) {
+    const page = await rpc.call(pad, SEL.getTokens + encUint(offset) + encUint(count));
+    if (!page.ok || page.ret.length !== 2 + 64 * (count + 2) || word(page.ret, 0) !== 32n || word(page.ret, 1) !== BigInt(count)) {
+      return {pad, kind, ok:false, tokenCount:n, launches:[], why:"getTokens() returned an incomplete registry page"};
     }
-    const token = addrWord(g.ret, 2);
+    tokens = Array.from({length:count}, (_, j) => addrWord(page.ret, j + 2));
+    if (tokens.some(t => t === ZERO) || new Set(tokens).size !== tokens.length) {
+      return {pad, kind, ok:false, tokenCount:n, launches:[], why:"getTokens() returned zero or duplicate registry entries"};
+    }
+  }
+  const readOne = async i => {
+    let token;
+    if (tokens) token = tokens[i - offset];
+    else {
+      const g = await rpc.call(pad, SEL.getTokens + encUint(i) + encUint(1));
+      if (!g.ok || g.ret.length < 2 + 64 * 3) {
+        return {index: i, ok: false, why: "getTokens() did not return a one-element page"};
+      }
+      token = addrWord(g.ret, 2);
+    }
     const L = await readLaunch(rpc, pad, kind, token, sh.words, ceiling.maxTaxBps);
     L.index = i;
     L.pad = pad;
+    if (L.ok && registryOnly) {
+      L.metadataScope = "registry";
+      L.portalRevision = rev.revision;
+      if (sh.shape.quoteAssetWord === null) L.quoteAsset = FIXED_QUOTE.asset;
+      return L;
+    }
     if (L.ok) {
       Object.assign(L, await readTokenParts(rpc, kind, token));
       const st = await readSplitterTracker(rpc, kind, L);
@@ -954,8 +978,12 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500, offset = 0} 
       Object.assign(L, cn.fields);
       if (cn.problems.length) L.readProblems = [...(L.readProblems ?? []), ...cn.problems];
     }
-    launches.push(L);
-  }
+    return L;
+  };
+  const launches = await mapReads(
+    Array.from({length: count}, (_, j) => offset + j),
+    concurrency, readOne
+  );
   return {
     pad,
     kind,
@@ -1529,11 +1557,28 @@ export async function readTokenParts(rpc, kind, token) {
  *          is the NEXT value of that state field. This function does no IO;
  *          `keeper.mjs` owns writing it.
  */
-export async function readAllPadLaunches(rpc, pad, kind, {onPage, readPage = readPadLaunches} = {}) {
-  let offset = 0, first;
+// Bound concurrent launch readers while retaining the transport's shared pacer.
+// Settle the current group before raising: no detached reads survive a failed pass.
+export async function mapReads(items, concurrency, read) {
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw new Error("Invalid read concurrency");
+  const out = [];
+  for (let i = 0; i < items.length; i += concurrency) {
+    const results = await Promise.allSettled(items.slice(i, i + concurrency).map(read));
+    const failure = results.find(r => r.status === "rejected");
+    if (failure) throw failure.reason;
+    out.push(...results.map(r => r.value));
+  }
+  return out;
+}
+
+export async function readAllPadLaunches(rpc, pad, kind, {onPage, readPage = readPadLaunches, fromIndex = 0, registryOnly = false} = {}) {
+  if (!Number.isSafeInteger(fromIndex) || fromIndex < 0) throw new Error("Invalid launch cursor");
+  let offset = fromIndex, first;
   const launches = [];
   for (;;) {
-    const page = await readPage(rpc, pad, kind, {limit:500, offset});
+    const page = await readPage(rpc, pad, kind, {limit:500, offset, registryOnly});
+    // A shrinking registry invalidates its append cursor; re-read it whole.
+    if (!first && page.ok && offset > page.tokenCount) { offset = 0; continue; }
     if (onPage) await onPage(page);
     if (!page.ok) return {...page, launches};
     first ??= page;
@@ -1545,11 +1590,12 @@ export async function readAllPadLaunches(rpc, pad, kind, {onPage, readPage = rea
   }
 }
 
-export async function discover(rpc, seed, state = {}, {onPad} = {}) {
+export async function discover(rpc, seed, state = {}, {onPad, incremental = false} = {}) {
   const early = new Map();
+  const pageOptions = pad => ({onPage:onPad, registryOnly:incremental, fromIndex:incremental ? (state.launchHighWater?.[pad.toLowerCase()] ?? 0) : 0});
   const observe = async row => {
     const key = row.address.toLowerCase();
-    if (onPad && !early.has(key)) early.set(key, await readAllPadLaunches(rpc,row.address,row.kind,{onPage:onPad}));
+    if (onPad && !early.has(key)) early.set(key, await readAllPadLaunches(rpc,row.address,row.kind,pageOptions(row.address)));
   };
   const seenPads = new Map();
   const problems = [];
@@ -1653,7 +1699,7 @@ export async function discover(rpc, seed, state = {}, {onPad} = {}) {
   const pads = [...seenPads.values()];
   const withLaunches = [];
   for (const pad of pads) {
-    const r = early.get(pad.address.toLowerCase()) ?? await readAllPadLaunches(rpc, pad.address, pad.kind, {onPage:onPad});
+    const r = early.get(pad.address.toLowerCase()) ?? await readAllPadLaunches(rpc, pad.address, pad.kind, pageOptions(pad.address));
     withLaunches.push(r);
     if (!r.ok) problems.push(`pad ${pad.address}: ${r.why ?? "launch reads unavailable"}`);
     // Reads that did not answer, surfaced here rather than left on the row for a
@@ -1664,7 +1710,15 @@ export async function discover(rpc, seed, state = {}, {onPad} = {}) {
     }
   }
 
-  return {pads, padLaunches: withLaunches, walks, problems, discoveredPads, awaiting: awaitingOf(seed, problems)};
+  // Only appended launches are skipped in incremental discovery. The planner
+  // still refreshes every launch; failures and partial reads must be revisited.
+  const launchHighWater = {...(incremental ? state.launchHighWater : {})};
+  for (const p of withLaunches) {
+    if (!p.ok) continue;
+    const failed = p.launches.filter(l => !l.ok || l.readProblems?.length);
+    launchHighWater[p.pad.toLowerCase()] = failed.length ? Math.min(...failed.map(l => l.index)) : p.tokenCount;
+  }
+  return {pads, padLaunches: withLaunches, walks, problems, discoveredPads, launchHighWater, awaiting: awaitingOf(seed, problems)};
 }
 
 /**
