@@ -2,6 +2,8 @@
 
 **Purpose:** review and rehearse Release A, then decide whether to activate it. **Current verdict: not production-ready; RPC/capacity validation remains open.** Publishing this branch is not deployment approval.
 
+Published draft PR: https://github.com/iRedFox/ArgusPad/pull/65
+
 Branch: `codex/fee-processing-reliability`, PR base: `arc-chain`. Implementation baseline: `33fa3a0c1f6de202cdb1a59eee8c10e8bf5f2466`. Upstream `32886fd` was integrated in merge `5910147`; the package-script conflict retained both upstream and A test suites. Record the actual PR head and deployed commit in your results.
 
 ## 1. What A does, and what is still ours to fix
@@ -17,6 +19,10 @@ The bounded local implementation and audit work is complete for this candidate. 
 - No production Solidity change in A against the PRD baseline. Local database/Anvil tests are not production throughput evidence.
 - Fresh cold discovery failed after exhausted RPC `-32603`. Full planner timed out after 300.004 seconds: 6 launches evaluated, 297 total RPC attempts. Catch-up against the older complete 228-launch inventory failed after 28.746 seconds / 26 attempts, preserving one checkpoint. These failures are not evidence of empty balances or absent launches.
 - Safe read reductions include repeated fixed/historical read reuse, incremental discovery, durable history and omission of display/report-only reads. Removing token symbols saves 202 requests/cycle for the measured 202-token Portal (about 1.75 million/month at five-minute intervals). The remaining 1,465-call / 292.8-second bound is partial, not full runtime or a monthly bill estimate.
+
+### GitHub CI configuration gate
+
+The initial PR fork job failed before running tests because the repository Actions secret `ARC_RPC_URL` was empty. Configure that secret with the approved archive endpoint and rerun the fork job. Do not weaken the fail-on-missing-RPC gate or call this a passed fork run. The service and no-RPC contract checks run separately; inspect their final conclusions before review approval.
 
 ## 2. Return these non-secret facts before activation
 
