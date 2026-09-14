@@ -1,3 +1,4 @@
+import { failureInfo } from "./failure.mjs";
 import { capacity } from "./capacity.mjs";
 import { createHash } from "node:crypto";
 import { publicSettings } from "./store.mjs";
@@ -59,9 +60,9 @@ export class Monitor {
           if (Number(chainId) !== this.config.chainId)
             throw new Error("Chain mismatch");
           rpcState = { rpc: "healthy", headBlock: String(BigInt(head)) };
-        } catch {
+        } catch (e) {
           rpcState = { rpc: "unavailable" };
-          throw new Error("RPC health probe unavailable");
+          throw new Error("RPC health probe unavailable", { cause: e });
         }
       }
       let funding = {};
@@ -107,6 +108,7 @@ export class Monitor {
         {
           ...rpcState,
           reason: "worker-pass-failed",
+          ...failureInfo(e),
           elapsedMs: Date.now() - started,
         },
       ).catch(() => {});

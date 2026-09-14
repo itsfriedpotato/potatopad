@@ -1,0 +1,34 @@
+{
+  "parentCommit": "f1be1e1c69029e6e7ce88a539320bf97f32baa20",
+  "scope": "Local history bootstrap recovery and safe failure diagnostics. Full planner probe failed/incomplete; first-checkpoint/restart live probe passed but history incomplete. Full planner measurement preceded diagnostic-only keeper/benchmark changes. No push, public transaction or deployment.",
+  "sourceHashes": {
+    "contracts-ark/tools/keeper/keeper.mjs": "e55509b0a7cfaf9f8476da0073d46fb4c8af957073a79d20a4fbd7366761bbb6",
+    "contracts-ark/tools/keeper/lib/history.mjs": "b47b9641f23277826af472c0548a7f7ef13b038d819d0480e3c82665519997a5",
+    "contracts-ark/tools/keeper/lib/holders.mjs": "57f2247941521f618b6d1820219a6c305a7cbea0b279753dd286fdfee34e259f",
+    "contracts-ark/tools/keeper/service/planner.mjs": "693bfa29479298728f91a1667fe8940efc049858ef20b056becc287f496b2043",
+    "contracts-ark/tools/keeper/service/history-worker.mjs": "51bee8463bb9a69e6e2e979d68b447b10186d723e61a133a8fcf73a9f2d4019f",
+    "contracts-ark/tools/keeper/service/history.test.mjs": "1f0cdefa15fef1589002c8fc98bcabd3652438996e7a7d7dd4ee627b71a8c8f0",
+    "contracts-ark/tools/keeper/service/failure.mjs": "17e8fd08847629f411961d11ae969cf08335689cfcde6df74bc3d4749b77a7ab",
+    "contracts-ark/tools/keeper/service/failure.test.mjs": "4cee80c16c8c2836870e7fbb0dd14ec57c503d8e9b3f2f3b6531944eb68f3c63",
+    "contracts-ark/tools/keeper/service/monitoring.mjs": "4102a4982b0741bb89f42e47b3bdf8a4de7de5317c983f0a2123c772508d5299",
+    "contracts-ark/tools/keeper/service/planning-benchmark.mjs": "40297d9b02d0076c0ec63318a8ae81ed7a81ff6e53dfa113e86bad407d5f50e3",
+    "docs/fee-processing/HISTORY_BOOTSTRAP_AUDIT.md": "99ffdf7d19677e1ed3feade0ee3464a3417df501affb8ee352c1265d68782617",
+    "docs/fee-processing/OPERATIONS.md": "108e9f41da15d2a4e92d631285f8721af6b492d75321e06f9ad56f1241ecd948",
+    "docs/fee-processing/RELEASE_A_REVIEW_PACKAGE.md": "82d44c1c280ff260b0bd275383a7b4bcb71db5728e71954ca1081bd10314f9c8"
+  },
+  "evidenceHashes": {
+    "argus-bootstrap-test.log": "fb35ae3957dc61b4fb49343bc00b356cf59ddc41b024b99acdd7aab73656c427",
+    "argus-bootstrap-service-final.log": "d1a792460de10d1c4045b117094bdc597cb8531bab75980ba2aa821c6bb6c723",
+    "argus-bootstrap-diagnostics-final.log": "c2900eb501d8cf8db1d9f7fac9a9f127f2511623b3ddf5afbbe08a00fbc8cfde",
+    "argus-failure-focused-final.log": "ff9cb01f81d9175d5ce2950169394f8a0d15add61b94020ccbdedff87f12f349",
+    "argus-bootstrap-final.log": "9e0c8f4b436dcaeb3c33afae0ada00b80624386f08db0a7361bc04d7b91a6300",
+    "argus-bootstrap-legacy-final.log": "afa143068107b84f52c61b3c84995b671c33873a0d003e59a6d2ac2b02be282c",
+    "argus-catchup-planning.json": "c9db5b8da13fb69d96428fd31b055356553b2cf57ee9743727fcc0f4ac7bc15d",
+    "argus-catchup-planning.log": "d417528e6a66b1cc4c17b7d703f4eb0cdbe279ec1459f1f569edcc07fe80338c",
+    "argus-catchup-progress.json": "6935ded9f8565996ccdc7d430d0e8c175eaf8c9c44febbe0db8738a1159fc757",
+    "argus-bootstrap-live.mjs": "2cae0a9645aed03153a40a3fc151163f2d216f3f0eec73ca5c826214f18ff304",
+    "argus-bootstrap-live.json": "7d821fecf556f212ecfe2c3e44672a7c70b9ff31bc71b2337b98c7d0f7475b9e",
+    "argus-bootstrap-live.log": "b247e4af655b0af0d84f91daefcb987946bb3b90353ce40717dff276cb023e0e",
+    "input-history-progress.json": "9b2da2c97ef1d4ccfcd0c5db93b38be50e4f4735a4617f38930a60189df6304f"
+  }
+}

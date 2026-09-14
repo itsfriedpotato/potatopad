@@ -390,3 +390,154 @@ test(
     }
   },
 );
+
+test(
+  "history worker bootstraps a registered tracker after first-scan failure without trusting cached candidates",
+  { skip: !db },
+  async () => {
+    const root = new Store(db),
+      schema = "boot_" + randomUUID().replaceAll("-", "");
+    await root.pool.query(`CREATE SCHEMA ${schema}`);
+    const u = new URL(db);
+    u.searchParams.set("options", `-c search_path=${schema}`);
+    const store = new Store(u.href),
+      calls = [];
+    const config = { chainId: 5042, confirmations: 1 };
+    const rpc = {
+      headBlockNumber: async () => 100000n,
+      send: async (m) => (m === "eth_chainId" ? "0x13b2" : { hash }),
+    };
+    try {
+      await store.migrate();
+      for (const [id, t, chain, block, tracker] of [
+        ["first", token, 5042, 1, other],
+        ["duplicate", token, 5042, 1, other],
+        ["next", other, 5042, 1, token],
+        ["zero", "0x" + "3".repeat(40), 5042, 1, "0x" + "0".repeat(40)],
+        ["future", "0x" + "4".repeat(40), 5042, 100001, token],
+        ["wrong-chain", "0x" + "5".repeat(40), 1, 1, token],
+        ["registry-only", "0x" + "6".repeat(40), 5042, 1, null],
+      ])
+        await store.launch({
+          id,
+          chainId: chain,
+          pad: id === "duplicate" ? other : token,
+          token: t,
+          kind: "v4",
+          discoveredBlock: block,
+          tracker,
+          candidates: ["untrusted"],
+        });
+      let fail = true;
+      const options = {
+        rpc,
+        maxTokens: 1,
+        scan: async (_r, t, at, state, { checkpoint }) => {
+          calls.push(t);
+          assert.deepEqual(state, {});
+          if (t === token && fail) throw Error("first archive read failed");
+          await checkpoint({
+            key: `holders:${t}`,
+            value: { scannedTo: String(at), candidates: [other] },
+          });
+          return { ok: true, candidates: [other] };
+        },
+      };
+      const first = await new HistoryWorker(store, config, options).pass();
+      assert.equal(first.examined, 1);
+      assert.equal(first.unavailable, 1);
+      assert.equal(first.bootstrapAttempts, 1);
+      assert.equal(
+        (
+          await store.pool.query(
+            "SELECT count(*) FROM fee_cursors WHERE name LIKE 'history:%'",
+          )
+        ).rows[0].count,
+        "0",
+      );
+      const second = await new HistoryWorker(store, config, options).pass();
+      assert.equal(second.caughtUp, 1);
+      assert.equal(second.bootstrapAttempts, 1);
+      fail = false;
+      const third = await new HistoryWorker(store, config, options).pass();
+      assert.equal(third.caughtUp, 1);
+      assert.equal(third.bootstrapAttempts, 1);
+      assert.deepEqual(calls, [token, other, token]);
+      const saved = await new Planner(store, config, { rpc }).history(100000n);
+      assert.deepEqual(
+        Object.keys(saved).sort(),
+        [`holders:${token}`, `holders:${other}`].sort(),
+      );
+      assert.deepEqual(saved[`holders:${token}`].candidates, [other]);
+      assert.equal(
+        (await store.pool.query("SELECT count(*) FROM fee_jobs")).rows[0].count,
+        "0",
+      );
+    } finally {
+      await store.close();
+      await root.pool.query(`DROP SCHEMA ${schema} CASCADE`);
+      await root.close();
+    }
+  },
+);
+
+test(
+  "history bootstrap does not treat a corrupt existing checkpoint as an empty first scan",
+  { skip: !db },
+  async () => {
+    const root = new Store(db),
+      schema = "badboot_" + randomUUID().replaceAll("-", "");
+    await root.pool.query(`CREATE SCHEMA ${schema}`);
+    const u = new URL(db);
+    u.searchParams.set("options", `-c search_path=${schema}`);
+    const store = new Store(u.href);
+    let scans = 0;
+    const rpc = {
+      headBlockNumber: async () => 100000n,
+      send: async (m) => (m === "eth_chainId" ? "0x13b2" : { hash }),
+    };
+    try {
+      await store.migrate();
+      await store.launch({
+        id: token,
+        chainId: 5042,
+        pad: other,
+        token,
+        kind: "v4",
+        discoveredBlock: 1,
+        tracker: other,
+      });
+      await store.pool.query(
+        "INSERT INTO fee_cursors(name,block_number,block_hash,state) VALUES($1,$2,$3,$4)",
+        [`history:5042:holders:${token}`, "100", hash, JSON.stringify(null)],
+      );
+      const result = await new HistoryWorker(
+        store,
+        { chainId: 5042, confirmations: 1 },
+        {
+          rpc,
+          scan: async () => {
+            scans++;
+            throw Error("must not scan");
+          },
+        },
+      ).pass();
+      assert.equal(result.unavailable, 1);
+      assert.equal(result.bootstrapAttempts, 0);
+      assert.equal(scans, 0);
+      assert.equal(
+        (
+          await store.pool.query(
+            "SELECT state FROM fee_cursors WHERE name=$1",
+            [`history:5042:holders:${token}`],
+          )
+        ).rows[0].state,
+        null,
+      );
+    } finally {
+      await store.close();
+      await root.pool.query(`DROP SCHEMA ${schema} CASCADE`);
+      await root.close();
+    }
+  },
+);

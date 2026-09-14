@@ -1,3 +1,4 @@
+import { failureInfo } from "./failure.mjs";
 import { restoreHistory } from "../lib/history.mjs";
 /** Read-only production-reader timing. No Store, signer, or send path. */
 import { readFile, writeFile, rename } from "node:fs/promises";
@@ -53,6 +54,7 @@ for (const p of [
   "./planner.mjs",
   "../lib/discover.mjs",
   "./planning-benchmark.mjs",
+  "./failure.mjs",
 ])
   sourceHashes[p] = createHash("sha256")
     .update(await readFile(new URL(p, import.meta.url)))
@@ -268,6 +270,7 @@ for (const target of cases) {
     pass.exitCode = result;
   } catch (e) {
     pass.error = redact({ message: e.message }).message;
+    pass.failure = failureInfo(e);
   } finally {
     clearInterval(timer);
     clearTimeout(deadline);

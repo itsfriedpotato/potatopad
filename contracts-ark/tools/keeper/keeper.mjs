@@ -650,7 +650,7 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
       disc = await discoverTarget(rpc, seed, targetLaunch, {feePlanning:true});
     } else disc = await discover(rpc, seed, state, observer ? {onPad:evaluatePage, pageSize:4, feePlanning:rpc.pinned} : {});
   } catch (e) {
-    if (observer) throw new Error("Discovery unavailable; no completion cursor advanced");
+    if (observer) throw new Error("Discovery unavailable; no completion cursor advanced", {cause:e});
     console.error(`discovery could not complete: ${e.message}`);
     return 1;
   }

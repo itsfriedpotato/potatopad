@@ -20,14 +20,25 @@ export class HistoryWorker {
       const { at, hash } = await this.planner.snapshot();
       const rows = (
         await this.store.pool.query(
-          `SELECT h.* FROM fee_cursors h
-        LEFT JOIN fee_cursors a ON a.name=replace(h.name,'history:','history-attempt:')
-        WHERE h.name LIKE $1 AND EXISTS (SELECT 1 FROM fee_launches l WHERE l.chain_id=$2 AND lower(l.token)=split_part(h.name,':',4))
-        ORDER BY COALESCE(a.updated_at,to_timestamp(0)),h.name LIMIT $3`,
+          `WITH registered AS (
+            SELECT DISTINCT lower(l.token) AS token FROM fee_launches l
+            WHERE l.chain_id=$2 AND l.discovered_block<=$4 AND (
+              EXISTS (SELECT 1 FROM fee_cursors h WHERE h.name=$1||lower(l.token))
+              OR (COALESCE(l.metadata->>'tracker',l.metadata->>'tokenTracker','') ~ '^0x[0-9a-fA-F]{40}$'
+                AND lower(COALESCE(l.metadata->>'tracker',l.metadata->>'tokenTracker','')) <> '0x0000000000000000000000000000000000000000')
+            )
+          )
+          SELECT h.*, h.name IS NOT NULL AS has_checkpoint, registered.token AS history_token,
+            COALESCE(h.name,$1||registered.token) AS name
+          FROM registered
+          LEFT JOIN fee_cursors h ON h.name=$1||registered.token
+          LEFT JOIN fee_cursors a ON a.name=replace($1||registered.token,'history:','history-attempt:')
+          ORDER BY COALESCE(a.updated_at,to_timestamp(0)),registered.token LIMIT $3`,
           [
-            `history:${this.c.chainId}:holders:%`,
+            `history:${this.c.chainId}:holders:`,
             this.c.chainId,
             this.maxTokens,
+            String(at),
           ],
         )
       ).rows;
@@ -36,6 +47,7 @@ export class HistoryWorker {
         catchingUp: 0,
         caughtUp: 0,
         unavailable: 0,
+        bootstrapAttempts: 0,
       };
       for (const row of rows) {
         const attempt = row.name.replace(/^history:/, "history-attempt:");
@@ -47,13 +59,19 @@ export class HistoryWorker {
         );
         let status;
         try {
-          const key = row.state?.key;
+          const key = `holders:${row.history_token}`;
           if (
             row.name !== `history:${this.c.chainId}:${key}` ||
-            !/^holders:0x[0-9a-f]{40}$/.test(key)
+            !/^holders:0x[0-9a-f]{40}$/.test(key) ||
+            (row.has_checkpoint && row.state?.key !== key)
           )
             throw Error("Invalid holder checkpoint identity");
-          const state = await restoreHistory(this.planner.rpc, [row], at);
+          // A launch can be known before its first successful history read.
+          // Its registry token is only a scan target, never a payment authority.
+          const state = row.has_checkpoint
+            ? await restoreHistory(this.planner.rpc, [row], at)
+            : {};
+          if (!state[key]) result.bootstrapAttempts++;
           const scan = await this.scan(
             this.planner.rpc,
             key.slice(8),

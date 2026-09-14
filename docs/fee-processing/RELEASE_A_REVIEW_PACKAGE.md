@@ -2,7 +2,7 @@
 
 **Verdict: local review candidate with full-planner throughput still unverified; not production-ready.** Nothing was pushed, merged, deployed or signed on a public chain. Release B remains design-only. This document supersedes the earlier handoff/status summaries; their chronological history is preserved under `history/`.
 
-Branch: `codex/fee-processing-reliability`. PRD baseline: `33fa3a0c1f6de202cdb1a59eee8c10e8bf5f2466`. The current fee-scope optimization follows local commit `86d8f29`; see `FEE_SCOPE_AUDIT.md`. Earlier history/throughput evidence remains in `HISTORY_THROUGHPUT_AUDIT.md`. No production Solidity source differs from the PRD baseline. Current tests do not replace Potato's review or deployment verification.
+Branch: `codex/fee-processing-reliability`. PRD baseline: `33fa3a0c1f6de202cdb1a59eee8c10e8bf5f2466`. The current history-bootstrap recovery follow-up follows local commit `f1be1e1`; see `HISTORY_BOOTSTRAP_AUDIT.md`. Fee-scope parity evidence remains in `FEE_SCOPE_AUDIT.md`. Earlier history/throughput evidence remains in `HISTORY_THROUGHPUT_AUDIT.md`. No production Solidity source differs from the PRD baseline. Current tests do not replace Potato's review or deployment verification.
 
 ## What users and operators get
 
@@ -41,7 +41,7 @@ Test fixture corrections are also recorded: allocated liquidity principal is not
 
 | Check | Result | What it establishes |
 |---|---|---|
-| Final service suite | **106 passed,0 failed,0 skipped** | Real Postgres and local Anvil cases; targeted identity/cache tests; queue, locking, fencing, restart, reorg, receipts, authorization, restore and mixed-stage fixture checks. |
+| Final service suite | **111 passed,0 failed,0 skipped** | Real Postgres and local Anvil cases; targeted identity/cache tests; queue, locking, fencing, restart, reorg, receipts, authorization, restore and mixed-stage fixture checks. |
 | Legacy keeper suite | **127 passed,0 failed,0 skipped** | Existing planner/sender interpreter regressions remain green. |
 | Web tests | **1,628 passed,0 failed,22 conditional skips** | Existing web regression coverage; skips are not passes. |
 | Web production build | **Passed** | Final claim component compiles, typechecks and bundles. |
@@ -94,3 +94,10 @@ No new product decision is required to keep the current A candidate saved locall
 ## Current fee-only reader follow-up
 
 Pinned observed full planning and targeted revalidation omit launch-token decimals/totalSupply and report-only hook bond fields. Token symbols, registry/ABI authentication, tracker/mode consistency, quote and payout scales, economic decisions and sender checks remain fresh. Metadata is explicitly scoped as `fees`; omitted observations are absent, never false or zero. General CLI reports retain all fields. See `FEE_SCOPE_AUDIT.md` and `FEE_SCOPE_MANIFEST.json` for final-source same-block comparison and source hashes.
+
+
+## First history checkpoint recovery
+
+The independent history worker now includes registered tokens with recorded nonzero trackers even when the first scan never saved a checkpoint. Durable attempt ordering rotates failures across restarts. Duplicate/other-chain/future records are excluded, and corrupt checkpoints are refused. Registry-only tokens still require tracker discovery. See `HISTORY_BOOTSTRAP_AUDIT.md` and `HISTORY_BOOTSTRAP_MANIFEST.json` for the recovery test and current bounded full-planner result.
+
+The current five-minute resumed probe failed discovery after292.046seconds, with four launches evaluated and14assessments; it did not complete. A separate live worker created its first checkpoint and resumed after restart with zero jobs, but remained behind the head. Safe RPC failure classification is now included in monitoring and benchmark errors so subsequent failures retain numeric provenance without error text or credentials.
