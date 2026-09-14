@@ -103,3 +103,8 @@ The earlier333.2-second general-reader metadata floor is historical. The current
 
 
 Worker failure details now include `failureKind` and, for a recognized RPC cause, `rpcCode` and `retriesExhausted`. These fields distinguish RPC failures from unclassified worker failures without storing provider messages, URLs, stacks or error data. A missing RPC code is unknown, not proof the provider was healthy. Full-planner benchmark failures include the same classifier; `completed:false` and missing completion cursors remain failures.
+
+
+### Current capacity gate
+
+`RPC_CAPACITY_GATE.md` records the current source-derived1,667required-request lower bound for metadata plus splitter state on the older202-token Portal6 population alone. At the default200ms pace that is333.2seconds before other required processing. The prior171.6/212-second figures are partial metadata bounds, not total runtime. Obtain a supported aggregate provider budget and validate completed warm full cycles before activation; increasing the public rate or treating isolated successful reads as full qualification does not satisfy the gate.

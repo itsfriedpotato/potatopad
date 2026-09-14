@@ -1,6 +1,6 @@
 # Release A — current local review package
 
-**Verdict: local review candidate with full-planner throughput still unverified; not production-ready.** Nothing was pushed, merged, deployed or signed on a public chain. Release B remains design-only. This document supersedes the earlier handoff/status summaries; their chronological history is preserved under `history/`.
+**Verdict: local review candidate at the RPC-capacity gate; not production-ready.** Nothing was pushed, merged, deployed or signed on a public chain. Release B remains design-only. This document supersedes the earlier handoff/status summaries; their chronological history is preserved under `history/`.
 
 Branch: `codex/fee-processing-reliability`. PRD baseline: `33fa3a0c1f6de202cdb1a59eee8c10e8bf5f2466`. The current history-bootstrap recovery follow-up follows local commit `f1be1e1`; see `HISTORY_BOOTSTRAP_AUDIT.md`. Fee-scope parity evidence remains in `FEE_SCOPE_AUDIT.md`. Earlier history/throughput evidence remains in `HISTORY_THROUGHPUT_AUDIT.md`. No production Solidity source differs from the PRD baseline. Current tests do not replace Potato's review or deployment verification.
 
@@ -101,3 +101,8 @@ Pinned observed full planning and targeted revalidation omit launch-token decima
 The independent history worker now includes registered tokens with recorded nonzero trackers even when the first scan never saved a checkpoint. Durable attempt ordering rotates failures across restarts. Duplicate/other-chain/future records are excluded, and corrupt checkpoints are refused. Registry-only tokens still require tracker discovery. See `HISTORY_BOOTSTRAP_AUDIT.md` and `HISTORY_BOOTSTRAP_MANIFEST.json` for the recovery test and current bounded full-planner result.
 
 The current five-minute resumed probe failed discovery after292.046seconds, with four launches evaluated and14assessments; it did not complete. A separate live worker created its first checkpoint and resumed after restart with zero jobs, but remained behind the head. Safe RPC failure classification is now included in monitoring and benchmark errors so subsequent failures retain numeric provenance without error text or credentials.
+
+
+## Current operator gate
+
+See `RPC_CAPACITY_GATE.md` and `RPC_CAPACITY_MANIFEST.json`. The current reader has a1,667-call/333.2-second lower bound for mandatory metadata plus splitter state on the older202-token Portal6 population alone at200ms pacing. This bound includes required action-state reads omitted from the earlier171.6/212-second partial metadata figures. A fresh full probe timed out after300.002seconds with only three launches evaluated; isolated same-block checks later answered, including the intermittently failing collection simulation. The public fallback returned403 here. Further full-load qualification needs an approved reliable archive RPC/budget and caught-up history, or separately validated read-architecture work; the existing tests do not close that gate.
