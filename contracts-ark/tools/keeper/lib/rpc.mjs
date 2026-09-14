@@ -106,6 +106,14 @@ function normalizeBlockTag(tag) {
   throw new Error(`block pin ${JSON.stringify(tag)} is not a block number or 0x-quantity`);
 }
 
+/** Non-secret per-instance pacing; the public endpoint default remains 200ms. */
+export function defaultRpcInterval(env = process.env) {
+  if (env.FEE_RPC_MIN_INTERVAL_MS === undefined) return 200;
+  const value = Number(env.FEE_RPC_MIN_INTERVAL_MS);
+  if (!Number.isSafeInteger(value) || value < 1 || value > 60000) throw Error("FEE_RPC_MIN_INTERVAL_MS must be an integer from 1 to 60000");
+  return value;
+}
+
 export class Rpc {
   /**
    * @param {string} url
@@ -138,7 +146,8 @@ export class Rpc {
     // each call caps the rate at 1/RTT ~= 3.9 req/s whatever the interval says,
     // and the first version of this measurement did exactly that and concluded
     // 40ms was safe. The load only appears when requests overlap.
-    this.minIntervalMs = opts.minIntervalMs ?? 200;
+    this.minIntervalMs = opts.minIntervalMs ?? defaultRpcInterval();
+    if (!Number.isSafeInteger(this.minIntervalMs) || this.minIntervalMs < 0 || this.minIntervalMs > 60000) throw Error("Invalid RPC pacing interval");
     this._nextSlot = 0;
     /** The block tag every state read uses. `"latest"` unless pinned. */
     this.blockTag = normalizeBlockTag(opts.blockTag);

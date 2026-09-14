@@ -35,7 +35,10 @@ export class Monitor {
     );
   }
   async touch() {
-    await this.store.pool.query("UPDATE fee_workers SET heartbeat_at=now() WHERE id=$1", [this.id]);
+    await this.store.pool.query(
+      "UPDATE fee_workers SET heartbeat_at=now() WHERE id=$1",
+      [this.id],
+    );
   }
   async run(fn, chain, rpc) {
     const started = Date.now();
@@ -88,7 +91,9 @@ export class Monitor {
           ? "low-funding"
           : funding.fundingUnknown
             ? "rpc-unavailable"
-            : result === "incomplete" || result === 1
+            : result === "incomplete" ||
+                result === 1 ||
+                result?.state === "incomplete"
               ? "incomplete"
               : "healthy",
         { ...rpcState, ...funding, result, elapsedMs: Date.now() - started },

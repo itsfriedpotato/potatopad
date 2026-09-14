@@ -10,6 +10,7 @@ export function publicSettings(c) {
     "chainId",
     "buildId",
     "endpointAlias",
+    "rpcMinIntervalMs",
     "confirmations",
     "pollSeconds",
     "maxIdleSeconds",

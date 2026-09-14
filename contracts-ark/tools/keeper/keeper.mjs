@@ -59,9 +59,10 @@ import {fileURLToPath} from "node:url";
 
 import {selfTest} from "./lib/abi.mjs";
 import {Rpc} from "./lib/rpc.mjs";
+import {holderHistory, collectionHistory} from "./lib/history.mjs";
 import {discoverTarget, discover} from "./lib/discover.mjs";
 import {gwei, usdc} from "./lib/economics.mjs";
-import {birthBlock, readOwed, scanHolderCandidates, toNative18, updateSkipLedger} from "./lib/holders.mjs";
+import {readOwed, toNative18, updateSkipLedger} from "./lib/holders.mjs";
 import {
   CONVERT_DEFAULTS,
   groupConvertRoutes,
@@ -278,24 +279,6 @@ function saveJson(file, obj) {
  * every cold start, which is the trigger firing on the instrument's blind spot
  * instead of on the chain.
  */
-async function lastCollect(rpc, locker, head, state, {lookbackBlocks = 100_000n} = {}) {
-  const key = `lastCollect:${locker.toLowerCase()}`;
-  const cached = state[key] ? BigInt(state[key]) : null;
-  const from = cached && cached > head - lookbackBlocks ? cached : head - lookbackBlocks;
-  const logs = await rpc.getLogsPaged(
-    {address: locker, topics: [TOPIC.feesCollected]},
-    from < 0n ? 0n : from,
-    head
-  );
-  // The logs come back as well as the block, because they carry the amounts and
-  // those are what turn `maxIdle` from an admitted product decision into a
-  // measured one - see `maxIdleBand`. `planCollect` computes the rate, because
-  // it is the only place that knows which of the two legs is the quote leg.
-  if (logs.length === 0) return {block: cached, known: cached !== null, searchedFrom: from, logs: []};
-  const last = BigInt(logs[logs.length - 1].blockNumber);
-  state[key] = String(last);
-  return {block: last, known: true, searchedFrom: from, logs};
-}
 
 export async function runKeeper({argv = process.argv.slice(2), observer = null, initialState, launchFilter, targetLaunch, actionFilter} = {}) {
   const opts = parseArgs(argv);
@@ -383,6 +366,7 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
     chainHead: chainHead.toString(),
     blocksBehindHead: (chainHead - head).toString(),
     endpoint: rpc.safeUrl,
+    rpcMinIntervalMs: rpc.minIntervalMs,
     gasPriceWei: gasPriceWei.toString(),
     gasPriceGwei: gwei(gasPriceWei),
     blockGasLimit: block.gasLimit.toString(),
@@ -479,7 +463,7 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
       if (L.locker && wants("collect")) {
         let lc;
         try {
-          lc = await lastCollect(rpc, L.locker, head, state);
+          lc = await collectionHistory(rpc, L.locker, head, state, {checkpoint:observer?.checkpoint, useCache:!!observer && rpc.pinned});
         } catch (e) {
           problems.push(`${L.symbol ?? L.token}: could not read the collect history: ${e.message}`);
           lc = {block: null, known: false};
@@ -628,7 +612,7 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
       if (opts.holders && wants("distribute")) {
        try {
         const d = await planDistribute(rpc, L, {...ctx, ...pricing}, (tracker, launch) =>
-          holderReader(rpc, tracker, launch, head, state)
+          holderReader(rpc, tracker, launch, head, state, {bounded:!!observer, checkpoint:observer?.checkpoint})
         );
         if (!d.ok) problems.push(`${L.symbol ?? L.token} distribute: ${d.why}`);
         if (d.skip?.length) {
@@ -779,26 +763,9 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
 }
 
 /** Holder reading, wired to the cache. Separated so `planDistribute` stays pure of IO policy. */
-async function holderReader(rpc, tracker, launch, head, state) {
-  const key = `holders:${launch.token.toLowerCase()}`;
-  const cached = state[key] ?? null;
-  let from = cached ? BigInt(cached.scannedTo) + 1n : null;
-  if (from === null) {
-    const b = await birthBlock(rpc, launch.token, head);
-    if (b === null) {
-      return {
-        ok: false,
-        why:
-          "could not find the token's first block by bisection, so a holder scan would have to " +
-          "start from genesis. Not attempted.",
-      };
-    }
-    from = b;
-  }
-  const {candidates} = await scanHolderCandidates(rpc, launch.token, from, head);
-  const known = new Set([...(cached?.candidates ?? []), ...candidates]);
-  state[key] = {scannedTo: head.toString(), candidates: [...known]};
-
+async function holderReader(rpc, tracker, launch, head, state, options = {}) {
+  const history = await holderHistory(rpc, launch.token, head, state, options);
+  if (!history.ok) return history;
   const owed = await readOwed(
     {call: rpc.call.bind(rpc)},
     {
@@ -809,7 +776,7 @@ async function holderReader(rpc, tracker, launch, head, state) {
       quoteAsset: launch.quoteAsset,
       quoteDecimals: launch.quoteDecimals,
     },
-    [...known]
+    history.candidates
   );
   return {ok: true, ...owed};
 }
@@ -1167,4 +1134,4 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     });
 }
 
-export {lastCollect, parseArgs, printReport, holderReader};
+export {collectionHistory as lastCollect, parseArgs, printReport, holderReader};

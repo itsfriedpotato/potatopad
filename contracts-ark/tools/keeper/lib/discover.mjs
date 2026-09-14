@@ -930,7 +930,7 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500, offset = 0, 
 
   const count = Math.max(0, Math.min(n, offset + limit) - offset);
   let tokens;
-  if (registryOnly && count) {
+  if (count) {
     const page = await rpc.call(pad, SEL.getTokens + encUint(offset) + encUint(count));
     if (!page.ok || page.ret.length !== 2 + 64 * (count + 2) || word(page.ret, 0) !== 32n || word(page.ret, 1) !== BigInt(count)) {
       return {pad, kind, ok:false, tokenCount:n, launches:[], why:"getTokens() returned an incomplete registry page"};

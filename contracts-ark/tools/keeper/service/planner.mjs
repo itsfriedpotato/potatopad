@@ -1,3 +1,4 @@
+import { restoreHistory, historyKey } from "../lib/history.mjs";
 import { plannerArgs } from "./config.mjs";
 import { runKeeper } from "../keeper.mjs";
 import { Rpc } from "../lib/rpc.mjs";
@@ -47,6 +48,63 @@ export class Planner {
     this.rpc = rpc ?? new Rpc(process.env.ARC_RPC_URL);
     this.run = run;
   }
+  async history(at, keys) {
+    if (keys?.length === 0) return {};
+    const rows = (
+      await this.store.pool.query(
+        keys
+          ? "SELECT * FROM fee_cursors WHERE name=ANY($1::text[])"
+          : "SELECT * FROM fee_cursors WHERE name LIKE $1",
+        [
+          keys
+            ? keys.map((key) => `history:${this.c.chainId}:${key}`)
+            : `history:${this.c.chainId}:%`,
+        ],
+      )
+    ).rows;
+    return restoreHistory(this.rpc, rows, at);
+  }
+  async checkpoint(at, hash, { key, value }) {
+    if (!historyKey(key) || BigInt(value.scannedTo) > at)
+      throw Error("Invalid history checkpoint");
+    await verifySnapshot(this.rpc, at, hash);
+    const name = `history:${this.c.chainId}:${key}`;
+    await this.store.tx(async (c) => {
+      await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+        name,
+      ]);
+      const old = (
+        await c.query("SELECT * FROM fee_cursors WHERE name=$1 FOR UPDATE", [
+          name,
+        ])
+      ).rows[0];
+      if (old) {
+        if (BigInt(old.block_number) > at) return;
+        const oldCanonical =
+          BigInt(old.block_number) === at
+            ? hash
+            : (
+                await this.rpc.send("eth_getBlockByNumber", [
+                  "0x" + BigInt(old.block_number).toString(16),
+                  false,
+                ])
+              )?.hash;
+        if (!oldCanonical) throw Error("Previous history anchor unavailable");
+        // A stale writer must not erase a longer verified prefix. An orphaned
+        // prefix is deliberately replaceable so reorg recovery can start over.
+        if (
+          oldCanonical.toLowerCase() === old.block_hash.toLowerCase() &&
+          BigInt(old.state.value.scannedTo) > BigInt(value.scannedTo)
+        )
+          return;
+      }
+      await c.query(
+        "INSERT INTO fee_cursors(name,block_number,block_hash,state) VALUES($1,$2,$3,$4) ON CONFLICT(name) DO UPDATE SET block_number=EXCLUDED.block_number,block_hash=EXCLUDED.block_hash,state=EXCLUDED.state,updated_at=now()",
+        [name, String(at), hash, redact({ key, value })],
+      );
+    });
+  }
+
   args(block) {
     return plannerArgs(this.c, block);
   }
@@ -107,6 +165,7 @@ export class Planner {
           );
         }
       }
+      Object.assign(state, await this.history(at));
       const launches = new Map();
       const healthy = new Map();
       const record = async (l, actions) => {
@@ -152,6 +211,7 @@ export class Planner {
         argv: this.args(at),
         initialState: state,
         observer: {
+          checkpoint: (data) => this.checkpoint(at, hash, data),
           discovery: async ({ disc }) => {
             await verifySnapshot(this.rpc, at, hash);
             for (const p of disc.padLaunches)
@@ -264,7 +324,15 @@ export class Planner {
         argv: this.args(at).filter(
           (x) => job.action === "distribute" || x !== "--holders",
         ),
-        initialState: {},
+        initialState: await this.history(
+          at,
+          (job.action === "distribute"
+            ? [`holders:${row.token.toLowerCase()}`]
+            : job.action === "collect"
+              ? [`collectHistory:${row.metadata.locker?.toLowerCase()}`]
+              : []
+          ).filter(historyKey),
+        ),
         targetLaunch: {
           pad: row.portal,
           token: row.token,
@@ -274,6 +342,7 @@ export class Planner {
         launchFilter: row.token,
         actionFilter: job.action,
         observer: {
+          checkpoint: (data) => this.checkpoint(at, hash, data),
           discovery: async () => {},
           launch: async ({ actions }) => capture(actions),
           routes: async ({ actions }) => capture(actions),

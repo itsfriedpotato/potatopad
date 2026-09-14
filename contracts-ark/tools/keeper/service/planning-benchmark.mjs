@@ -1,5 +1,6 @@
+import { restoreHistory } from "../lib/history.mjs";
 /** Read-only production-reader timing. No Store, signer, or send path. */
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile, rename } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { runKeeper } from "../keeper.mjs";
@@ -47,6 +48,9 @@ globalThis.fetch = async (input, init) => {
 const sourceHashes = {};
 for (const p of [
   "../keeper.mjs",
+  "../lib/history.mjs",
+  "../lib/rpc.mjs",
+  "./planner.mjs",
   "../lib/discover.mjs",
   "./planning-benchmark.mjs",
 ])
@@ -67,6 +71,7 @@ const report = {
     "Read-only pinned production keeper readers; no database or signer. Defaults, not deployed settings. Not a production peak or finality certification.",
   mode,
   fullDeadlineMs,
+  rpcMinIntervalMs: rpc.minIntervalMs,
   selectedAction: process.env.FEE_BENCH_SELECTED === "1",
   commit: execFileSync("git", ["rev-parse", "HEAD"], {
     encoding: "utf8",
@@ -99,6 +104,37 @@ if (mode === "full") {
   };
   report.cacheAnchor = { block: cache.block, hash: cache.hash };
 }
+const historyFile = process.env.FEE_BENCH_HISTORY;
+const historyRows = new Map();
+if (historyFile) {
+  let prior;
+  try {
+    prior = JSON.parse(await readFile(historyFile, "utf8"));
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+  }
+  for (const row of prior?.rows ?? []) historyRows.set(row.state.key, row);
+  Object.assign(
+    state,
+    await restoreHistory(rpc, [...historyRows.values()], at),
+  );
+}
+const checkpoint = historyFile
+  ? async ({ key, value }) => {
+      await verifySnapshot(rpc, at, b.hash);
+      historyRows.set(key, {
+        block_number: String(at),
+        block_hash: b.hash,
+        state: { key, value },
+      });
+      await writeFile(
+        historyFile + ".tmp",
+        JSON.stringify({ rows: [...historyRows.values()] }),
+      );
+      await rename(historyFile + ".tmp", historyFile);
+      report.historyCheckpointCount = historyRows.size;
+    }
+  : undefined;
 const cases =
   mode === "full"
     ? [{ name: "full-planner", holders: true }]
@@ -202,6 +238,7 @@ for (const target of cases) {
           }
         : {}),
       observer: {
+        checkpoint,
         discovery: async ({ disc }) => {
           pass.discoveredLaunches = disc.padLaunches.reduce(
             (n, p) => n + (p.launches?.length ?? 0),

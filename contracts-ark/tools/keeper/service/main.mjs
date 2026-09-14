@@ -1,3 +1,5 @@
+import { HistoryWorker } from "./history-worker.mjs";
+import { defaultRpcInterval } from "../lib/rpc.mjs";
 import { createHash } from "node:crypto";
 import { effectivePolicy } from "./config.mjs";
 import { Monitor } from "./monitoring.mjs";
@@ -11,8 +13,14 @@ import { serve } from "./server.mjs";
 import { webhookDelivery } from "./notifications.mjs";
 import { refreshAlerts, notifyAlerts } from "./operations.mjs";
 const role = process.argv[2];
-if (!["discovery", "planner", "executor", "api", "alerts"].includes(role))
-  throw new Error("Role must be discovery, planner, executor, api or alerts");
+if (
+  !["discovery", "planner", "executor", "api", "alerts", "history"].includes(
+    role,
+  )
+)
+  throw new Error(
+    "Role must be discovery, planner, executor, api, alerts or history",
+  );
 const c = JSON.parse(await readFile(process.env.FEE_CONFIG, "utf8"));
 if (
   c.chainId !== 5042 ||
@@ -23,6 +31,7 @@ if (
 )
   throw new Error("Explicit build/chain/finality policy required");
 effectivePolicy(c);
+c.rpcMinIntervalMs = defaultRpcInterval();
 c.seedHash = createHash("sha256")
   .update(await readFile(new URL("../pads.json", import.meta.url)))
   .digest("hex");
@@ -37,6 +46,7 @@ process.once("SIGINT", () => {
 // Migrations are a separate reviewed operation; startup never changes schema.
 const planner = new Planner(s, c);
 const discovery = new Discovery(s, c);
+const history = new HistoryWorker(s, c, { rpc: planner.rpc });
 let delivery;
 if (role === "alerts") {
   if (process.env.FEE_NOTIFICATIONS_ENABLED !== "1")
@@ -90,9 +100,11 @@ if (role === "api") {
                 )
               : role === "discovery"
                 ? await discovery.pass()
-                : role === "planner"
-                  ? await planner.pass()
-                  : await executor.tick(),
+                : role === "history"
+                  ? await history.pass()
+                  : role === "planner"
+                    ? await planner.pass()
+                    : await executor.tick(),
           executor?.chain,
           role === "alerts" ? undefined : planner.rpc,
         );

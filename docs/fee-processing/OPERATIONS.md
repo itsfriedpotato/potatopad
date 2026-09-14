@@ -75,3 +75,21 @@ See DISCOVERY_FOLLOWUP.md. Start with sends paused, allow the exhaustive cold sc
 Discovery stores tagged registry metadata for newly appended launches. The planner still refreshes detailed balances/safety/eligibility and rechecks before sends; registry-only rows cannot overwrite richer observations. Launch counts are anchored, shrink-reset and failure-retrying. Readonly batch pages must have the exact expected ABI offset/length and unique nonzero token addresses. A failed deployer nonce is retried, not skipped by the saved high-water mark.
 
 Benchmark with `node contracts-ark/tools/keeper/service/discovery-benchmark.mjs OUTPUT.json [BLOCK]` and the configured read-only ARC_RPC_URL. Use separate databases, not just schemas, when running multiple test/shadow campaigns: role locks are database-wide. Public RPC errors recovered during the observed benchmark; validate combined role load/provider limits before enabling targets.
+
+## Resumable history backfill and provider pacing
+
+Run one additional `history` role alongside discovery/planner, using the same non-secret config and database plus read-only `ARC_RPC_URL`. From `contracts-ark`:
+
+```sh
+FEE_RPC_MIN_INTERVAL_MS=200 node tools/keeper/service/main.mjs history
+```
+
+This role never creates transaction jobs, loads a signer or broadcasts. A database role lock prevents duplicate history workers. Each pass attempts up to eight known holder histories, at most40,000blocks/four RPC log pages per token. Failed histories rotate by a separate persisted attempt timestamp; they cannot monopolize the front of the batch. Role result counts describe the selected batch, not completion of every history. Partial/unavailable batches report incomplete in worker monitoring. The existing poll interval applies (default60seconds).
+
+The planner seeds history checkpoints as it encounters trackers. The backfill worker then catches up without rerunning all token metadata. Keep sends paused during initial inventory/backfill and verify required histories have caught up before activation. An incomplete candidate history cannot produce a holder payment plan. Owed balances and current eligibility are still read fresh after history is complete.
+
+Holder/collection checkpoints live in `fee_cursors` under `history:<chain>:...`; scheduling attempts live under `history-attempt:<chain>:...`. They are included in the existing database backup/restore. Canonical hashes are checked before reuse and persistence. Reorged prefixes are rebuilt; unavailable anchors fail closed. Concurrent stale writers cannot replace a longer canonical prefix. Future checkpoints are not reused after a rewind. No history checkpoint advances the full planner/discovery completion cursor.
+
+`FEE_RPC_MIN_INTERVAL_MS` controls the **per-Rpc-instance** request spacing, defaults to200ms, and accepts integers1–60,000. It is not a global provider quota or a guarantee of throughput. Set it consistently across approved deployments after measuring the provider and aggregate load from discovery, planner, sender, monitoring and history workers. The effective value is included in run settings and keeper reports. The JSON config's similarly named field is not an override; startup records the actual environment-derived setting. No faster public-endpoint value was enabled in this work.
+
+At200ms, the final reader needs at least333.2seconds just for the minimum metadata/registry requests of the previously verified202-launch Portal6 population. This excludes every other Portal and all action evaluation. Full five-minute reevaluation therefore remains blocked under that pacing. See `HISTORY_THROUGHPUT_AUDIT.md` for the source-derived bound and measured limitations. An approved provider budget plus a full workload rehearsal is required; merely launching the new worker or changing the spacing does not pass the release gate.
