@@ -190,7 +190,13 @@ function CardArt({
 }) {
   const drawable = hasRenderableLogo(logo);
   return (
-    <div className="relative aspect-[4/3] w-full overflow-hidden bg-nav">
+    // 🔴 IT ROUNDS ITS OWN TOP CORNERS, so the CARD does not have to clip.
+    // The card used to carry `overflow-hidden` purely to bleed this art into its
+    // rounded corners, and that clipped every absolutely positioned child that
+    // left the card's box. The tax tooltip opens upward out of the money row and
+    // was being sliced off at the card edge. Moving the rounding down to the art
+    // itself gets the same bleed with no clip above it.
+    <div className="relative aspect-[4/3] w-full overflow-hidden rounded-t-card bg-nav">
       {drawable ? (
         // A plain img: the hosts are creator-chosen and mostly outside
         // next/image's allowlist, and an unoptimized next/image is this with
@@ -471,13 +477,20 @@ function TokenCard({
       href={`/token/${address}`}
       className="block rounded-card focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold-hi"
     >
-      {/* overflow-hidden and no padding: the art bleeds to the card's own
-          corners, and the padding moves to the block beneath it. A padded card
-          with an inset picture reads as a photograph pinned to a page; a
-          full-bleed one reads as the thing itself. */}
+      {/* No padding: the art bleeds to the card's own corners, and the padding
+          moves to the block beneath it. A padded card with an inset picture
+          reads as a photograph pinned to a page; a full-bleed one reads as the
+          thing itself.
+
+          🔴 AND NO `overflow-hidden`, WHICH IS WHAT USED TO DELIVER THAT BLEED.
+          It also clipped every absolutely positioned descendant at the card's
+          box, so the tax tooltip - which opens upward out of the money row - was
+          sliced off mid-word. The art now rounds its own top corners instead, so
+          the bleed survives and nothing above it is cut. Anything added here
+          that must be clipped should clip itself, the way the art does. */}
       <article
         className={[
-          "relative overflow-hidden rounded-card bg-card transition-colors duration-[120ms]",
+          "relative rounded-card bg-card transition-colors duration-[120ms]",
           // 🔴 ELEVATION, NOT A COLOUR CHANGE, AND IT IS ON HOVER TOO. The
           // card sat flat on the page and its only separation was a hairline.
           // A contact shadow plus an ambient one lifts it without touching a
@@ -555,7 +568,7 @@ function TokenCard({
                 board, so the sentence described an intention rather than the
                 component. `token.quoteAsset` comes off the launch record this
                 row was already decoded from and costs no read. */}
-            <QuoteBadge quote={token.quoteAsset} className="mt-0.5" />
+            <QuoteBadge quote={token.quoteAsset} logo={token.quoteLogo} className="mt-0.5" />
           </div>
           {/* THE NAME, ALWAYS, and "always" is the fix rather than the
               feature. It was hidden when it matched the ticker, on the grounds
@@ -846,7 +859,7 @@ function TokenListRow({
                 quoteLabelIsSymbol(token.quoteAsset) ? "uppercase" : "normal-case",
               ].join(" ")}
             >
-              <QuoteBadge quote={token.quoteAsset} />
+              <QuoteBadge quote={token.quoteAsset} logo={token.quoteLogo} />
               {/* The badge already carries the label as its alt text, so the
                   word beside it would be read out twice. Sighted readers get
                   both; a screen reader gets the badge's, once. */}

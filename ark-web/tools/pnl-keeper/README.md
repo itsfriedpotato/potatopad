@@ -43,6 +43,56 @@ npx tsx tools/pnl-keeper/index.ts --token 0xABC --windows 2 --dry-run --verbose
 | `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` | both set: fills go to Postgres. Run `lib/portfolio/fills.sql` first |
 | `FILL_STORE_DIR` | otherwise the JSON file lives here. Default `.fills` |
 
+## Which launches it indexes
+
+Every launch whose quote leg it can turn into dollars honestly, which today is
+all of them. Portal #6 records a quote per launch and seven of its launches trade
+against 18dp ARGUS rather than Arc USDC's 6dp view.
+
+🔴 **It used to index USDC-quoted launches only, and that refusal was correct
+when it was written.** `argus_fills.usdc6` is a 6dp DOLLAR column. An ARGUS leg
+written into it as though it were dollars is a cost basis roughly a trillion
+times too large that upserts cleanly onto `fillKey` with no error anywhere.
+Measured on a real fill: 33,902.465 ARGUS is **$73.51**, and the raw leg stored as
+dollars would have read **$33,902,465,484,945,172**.
+
+What makes it safe now is `quoteSeries.ts`. The quote leg is **composed** into
+dollars rather than reinterpreted as them, through a rate for the quote asset
+read **at the fill's own block** from that quote's own pool logs. ARGUS is itself
+a USDC-quoted launch on this pad, so its swaps already carry the dollar price they
+executed at and the keeper is already a log walker: no archive node, no historical
+`eth_call`, and no second price derivation that could disagree with how ARGUS's
+own rows in the same table are priced.
+
+**Never at head.** ARGUS was $0.00047 at block 20,258,435 and $0.00194 at block
+20,683,668, a factor of 4.1 across the span these launches live in. A head-priced
+backfill would have put every early fill four times too high with nothing
+downstream able to notice, which is the "history at today's rate" error
+`lib/quotePricing.ts` refuses in its own header.
+
+Every row carries `quote_raw`, `quote_asset`, `quote_decimals`,
+`quote_price_usdc6_x18` and `quote_price_block`, so `usdc6` is auditable against
+the amount that actually moved and against the block its rate came from. On a
+USDC-quoted launch the composition is the identity, the four figures a row held
+before are bit-for-bit unchanged, and the provenance is simply true.
+
+Three things are still refused:
+
+| | |
+| --- | --- |
+| a row with **no** quote asset | absent is never read as USDC. That default is the original hazard arriving by another door |
+| a non-USDC quote when the **store** has no provenance columns | run the MIGRATIONS block of `lib/portfolio/fills.sql`. Until then it indexes USDC only, as before, and says so in its run banner |
+| a fill with **no quote price at or before its own block** | the pass stops for that token and writes nothing from the window. Not a fallback rate, because the only ones available are head's and zero |
+
+The last one is unreachable on the pad as it stands: the ARGUS pool's first swap
+is at block 18,819,901 and the earliest ARGUS-quoted launch was deployed at
+20,258,488, so every alt row has 1.44M blocks of quote history behind it.
+
+**Cost.** One extra `eth_getLogs` per window, for the first alt-quoted launch of
+a run only: the seven share one ARGUS series, cached for the life of the process,
+and a `--loop` pass extends it by one page. USDC launches cost nothing extra at
+all, because USDC composes as the identity and needs no series.
+
 With no credentials it writes `.fills/fills.json` and works completely. The store
 reports which driver it used on every run, because a ledger in a file beside a dev
 server and a ledger in Postgres are both "indexed" and only one survives a deploy.

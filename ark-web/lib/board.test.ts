@@ -222,10 +222,11 @@ describe("pickKing", () => {
     assert.equal(k.state, "open");
   });
 
-  // 🔴 THE ARGUS-QUOTED CASE, AND IT MUST NOT READ AS AN OPEN RACE. The PnL
-  // keeper indexes USDC-quoted launches only, so a board of alt-quoted launches
-  // has no rows for anything on it. "Nothing has crossed yet" would be a
-  // confident sentence about tokens nothing has ever looked at.
+  // 🔴 A BOARD THE INDEX HAS NOT REACHED, AND IT MUST NOT READ AS AN OPEN RACE.
+  // "Nothing has crossed yet" would be a confident sentence about tokens nothing
+  // has ever looked at. This was the permanent state of an alt-quoted board back
+  // when the keeper indexed USDC-quoted launches only; it is now the state of a
+  // board whose launches are all newer than the keeper's last pass.
   it("is unknown, not open, when every launch is unrankable", () => {
     const k = pickKing([t({address: "0xa"}), t({address: "0xb"})], {
       first: new Map(),
