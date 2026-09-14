@@ -1,5 +1,7 @@
 # Release A — RPC capacity gate and operator handoff
 
+**Superseding cost follow-up:** `POTATO_RPC_REHEARSAL.md` records symbol-read removal, the updated 1,465-call / 292.8-second partial floor, and fresh failed discovery/catch-up/full-planner probes. The earlier 1,667-call calculation below describes the prior source. A does not pass capacity validation.
+
 Follow-up to `61aa60eeb28326f24b2e29875f25909de73c2ec7`. Production code unchanged in this pass. No push, deployment, public transaction, signer or production database. Release A is not complete or production-ready; Release B remains design-only.
 
 ## What was actually established

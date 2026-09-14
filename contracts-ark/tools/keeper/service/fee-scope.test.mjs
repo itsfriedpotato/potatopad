@@ -10,7 +10,7 @@ const token = "0x" + "1".repeat(40),
   pad = "0x" + "2".repeat(40);
 const word = (n) => "0x" + BigInt(n).toString(16).padStart(64, "0");
 for (const kind of ["v3", "v4", "v4hooked"]) {
-  test(`${kind}: fee scope retains fresh tracker/mode and symbol, omits only report quantities`, async () => {
+  test(`${kind}: fee scope retains fresh tracker/mode, omits display labels and report quantities`, async () => {
     let tracker = 0n,
       broken = false;
     const calls = [];
@@ -20,7 +20,7 @@ for (const kind of ["v3", "v4", "v4hooked"]) {
         if (data === SEL.symbol)
           return {
             ok: true,
-            ret: "0x" + Buffer.from("TOKEN").toString("hex").padEnd(64, "0"),
+            ret: word(32) + word(5).slice(2) + Buffer.from("TOKEN").toString("hex").padEnd(64, "0"),
           };
         if ([SEL.rewardTracker, SEL.dividendTracker].includes(data))
           return broken
@@ -33,6 +33,8 @@ for (const kind of ["v3", "v4", "v4hooked"]) {
     calls.length = 0;
     const fees = await readTokenParts(rpc, kind, token, { feePlanning: true });
     const {
+      symbol,
+      symbolUnreadable,
       decimals,
       decimalsUnreadable,
       totalSupply,
@@ -43,7 +45,7 @@ for (const kind of ["v3", "v4", "v4hooked"]) {
     assert.ok(
       !calls.includes(SEL.decimals) && !calls.includes(SEL.totalSupply),
     );
-    assert.ok(calls.includes(SEL.symbol));
+    assert.ok(!calls.includes(SEL.symbol));
     tracker = BigInt(pad);
     const next = await readTokenParts(rpc, kind, token, { feePlanning: true });
     assert.equal(next[kind === "v3" ? "tokenTracker" : "tracker"], pad);
@@ -121,7 +123,7 @@ test("hooked fee page omits report bond reads but preserves quote and splitter f
       if (data === SEL.symbol)
         return {
           ok: true,
-          ret: "0x" + Buffer.from("TOKEN").toString("hex").padEnd(64, "0"),
+          ret: word(32) + word(5).slice(2) + Buffer.from("TOKEN").toString("hex").padEnd(64, "0"),
         };
       return { ok: true, ret: word(data === SEL.decimals ? 18 : 0) };
     },
@@ -140,6 +142,8 @@ test("hooked fee page omits report bond reads but preserves quote and splitter f
   const strip = (l) => {
     const {
       metadataScope,
+      symbol,
+      symbolUnreadable,
       decimals,
       decimalsUnreadable,
       totalSupply,

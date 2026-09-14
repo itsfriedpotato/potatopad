@@ -1467,7 +1467,7 @@ export async function readTokenParts(rpc, kind, token, {feePlanning = false} = {
   };
 
   const [sym, dec, sup] = await Promise.all([
-    rpc.call(token, SEL.symbol),
+    feePlanning ? undefined : rpc.call(token, SEL.symbol),
     feePlanning ? undefined : rpc.call(token, SEL.decimals),
     feePlanning ? undefined : rpc.call(token, SEL.totalSupply),
   ]);
@@ -1476,18 +1476,18 @@ export async function readTokenParts(rpc, kind, token, {feePlanning = false} = {
   // call must have answered AND the answer must have decoded. A symbol that will
   // not decode is a label problem and never a money problem, so it is recorded
   // and does not stop anything - but it is still not silently `null`.
-  if (!sym.ok) {
-    out.symbol = null;
-    out.symbolUnreadable = fail(`symbol() reverted: ${sym.err}`);
-  } else {
-    const decoded = decodeString(sym.ret);
-    out.symbol = decoded;
-    out.symbolUnreadable = decoded === null ? fail("symbol() returned bytes that do not decode as a string") : null;
-  }
-
-  // These launch-token fields are general-report observations, not inputs to
-  // fee amounts. Quote/payout decimals are separate mandatory fresh reads.
   if (!feePlanning) {
+    if (!sym.ok) {
+      out.symbol = null;
+      out.symbolUnreadable = fail(`symbol() reverted: ${sym.err}`);
+    } else {
+      const decoded = decodeString(sym.ret);
+      out.symbol = decoded;
+      out.symbolUnreadable = decoded === null ? fail("symbol() returned bytes that do not decode as a string") : null;
+    }
+
+    // These launch-token fields are general-report observations, not inputs to
+    // fee amounts. Quote/payout decimals are separate mandatory fresh reads.
     const d = readWord(dec, "decimals()");
     out.decimals = d.ok ? Number(d.value) : null;
     out.decimalsUnreadable = d.ok ? null : fail(d.why);

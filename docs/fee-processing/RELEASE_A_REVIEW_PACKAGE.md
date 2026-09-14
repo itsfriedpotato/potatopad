@@ -2,6 +2,10 @@
 
 **Verdict: local review candidate at the RPC-capacity gate; not production-ready.** Nothing was pushed, merged, deployed or signed on a public chain. Release B remains design-only. This document supersedes the earlier handoff/status summaries; their chronological history is preserved under `history/`.
 
+Current cost follow-up: `RPC_COST_REDUCTION.md` records the first authorized A optimization pass: same-run historical price/balance read reuse. The distinct-call capacity floor remains unchanged. Earlier manifests bind their recorded sources; they do not attest this later transport change.
+
+The subsequent authorized follow-up is `POTATO_RPC_REHEARSAL.md`: fee-only symbol omission now lowers that partial floor to 1,465 distinct calls. Fresh full planning still timed out after five minutes. A tested resumable read-only catch-up command and exact operator steps are included. This is a review/rehearsal package, not production approval.
+
 Branch: `codex/fee-processing-reliability`. PRD baseline: `33fa3a0c1f6de202cdb1a59eee8c10e8bf5f2466`. The current history-bootstrap recovery follow-up follows local commit `f1be1e1`; see `HISTORY_BOOTSTRAP_AUDIT.md`. Fee-scope parity evidence remains in `FEE_SCOPE_AUDIT.md`. Earlier history/throughput evidence remains in `HISTORY_THROUGHPUT_AUDIT.md`. No production Solidity source differs from the PRD baseline. Current tests do not replace Potato's review or deployment verification.
 
 ## What users and operators get

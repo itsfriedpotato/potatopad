@@ -25,7 +25,7 @@ test("fixed-block cache deduplicates matching reads but not different pins, call
   await rpc.send("eth_getBlockByNumber", ["0x64", false]);
   await rpc.send("eth_getTransactionReceipt", ["0x01"]);
   await rpc.send("eth_getTransactionReceipt", ["0x01"]);
-  assert.equal(n, 8);
+  assert.equal(n, 7);
   const fresh = new Rpc("http://localhost", {
     blockTag: 100,
     cacheReads: true,
@@ -35,7 +35,54 @@ test("fixed-block cache deduplicates matching reads but not different pins, call
     return "0x02";
   };
   assert.equal(await fresh.send("eth_call", p), "0x02");
-  assert.equal(n, 9);
+  assert.equal(n, 8);
+});
+
+test("shared historical prices reuse exact reads without mixing block or caller state", async () => {
+  const rpc = new Rpc("http://localhost", { blockTag: 100, cacheReads: true });
+  let reads = 0;
+  rpc._send = async (_method, params) => {
+    reads++;
+    return params[0].from ? "0x99" : params[1];
+  };
+  // Ten consumers, three identical price checkpoints each: 30 logical reads,
+  // three provider reads. This is a transport fixture, not a production forecast.
+  const prices = await Promise.all(Array.from({ length: 10 }, () =>
+    Promise.all([98, 99, 100].map(at => rpc.callAt("pool", "slot0", at)))));
+  for (const p of prices) assert.deepEqual(p.map(x => x.ret), ["0x62", "0x63", "0x64"]);
+  assert.equal(reads, 3);
+  assert.equal(rpc.cacheHits, 27);
+  assert.equal((await rpc.callAt("pool", "slot0", 99, "sender")).ret, "0x99");
+  assert.equal(reads, 4);
+  for (const tag of ["latest", "pending", "safe", "finalized", "0x65"]) {
+    await rpc.send("eth_call", [{ to: "pool", data: "slot0" }, tag]);
+    await rpc.send("eth_call", [{ to: "pool", data: "slot0" }, tag]);
+  }
+  assert.equal(reads, 14);
+});
+
+test("pinned balances deduplicate, historical failures retry and new runs read again", async () => {
+  const rpc = new Rpc("http://localhost", { blockTag: 100, cacheReads: true });
+  let reads = 0;
+  rpc._send = async () => {
+    if (++reads === 1) throw Error("archive unavailable");
+    return "0x12";
+  };
+  const p = ["account", "0x63"];
+  await assert.rejects(rpc.send("eth_getBalance", p), /archive unavailable/);
+  assert.equal(await rpc.send("eth_getBalance", p), "0x12");
+  assert.equal(await rpc.send("eth_getBalance", p), "0x12");
+  assert.equal(reads, 2);
+  const next = new Rpc("http://localhost", { blockTag: 101, cacheReads: true });
+  next._send = async () => "0x34";
+  assert.equal(await next.send("eth_getBalance", p), "0x34");
+  // Verification and execution-related queries must always reach the provider.
+  for (const method of ["eth_getBlockByNumber", "eth_estimateGas", "eth_sendRawTransaction", "eth_getLogs"]) {
+    const before = reads;
+    await rpc.send(method, p);
+    await rpc.send(method, p);
+    assert.equal(reads, before + 2);
+  }
 });
 
 test("failed or unavailable reads are retried and cache memory is bounded", async () => {

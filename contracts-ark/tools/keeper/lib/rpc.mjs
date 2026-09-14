@@ -177,11 +177,15 @@ export class Rpc {
   }
 
   async send(method, params) {
-    // Per-instance, fixed-height reads only. Never cache head, receipts, gas,
+    // Per-instance, explicit historical reads only, at or before the run's pin.
+    // Pricing revisits earlier blocks for shared routes; those identical reads
+    // are reusable too. Never cache head, canonical headers, receipts, gas,
     // estimates, or sends. The caller still verifies the canonical block hash.
+    const tag = params[1];
     const cacheable = this.readCache &&
-      ["eth_call", "eth_getCode", "eth_getTransactionCount"].includes(method) &&
-      params[1] === this.blockTag;
+      ["eth_call", "eth_getCode", "eth_getTransactionCount", "eth_getBalance"].includes(method) &&
+      typeof tag === "string" && /^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(tag) &&
+      BigInt(tag) <= BigInt(this.blockTag);
     if (!cacheable) return this._send(method, params);
     const key = JSON.stringify([method, params]);
     if (this.readCache.has(key)) {

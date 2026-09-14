@@ -97,6 +97,8 @@ The general reader previously required at least333.2seconds for limited metadata
 
 ### Fee-only planning metadata
 
+Current addition: fee-only records also omit launch-token `symbol`/`symbolUnreadable`. Use the token address as the stable identity; general reports retain fresh symbols. No quote/payout decimals or tracker/mode observation is omitted. The current read-only capacity/catch-up sequence is in `POTATO_RPC_REHEARSAL.md`; earlier timing figures below are historical.
+
 Pinned observed planning and targeted revalidation record `metadataScope: "fees"`. These records intentionally omit launch-token decimals/total supply and hook bond status; they do not assert values for those report-only observations. The general keeper CLI still reads them. Quote/payout decimals and every fee-relevant target, mode and economic input retain their original reads. Do not use fee-worker health as certification of general bond status.
 
 The earlier333.2-second general-reader metadata floor is historical. The current fee-only reader removes four report-only calls per ten/eleven-word hooked launch (two token quantities plus two hook observations). This reduces that limited-category202-launch lower bound to171.6seconds, not total runtime. Actual full-population planning, shared RPC load and production peak measurements remain release gates.
