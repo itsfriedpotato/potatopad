@@ -1,5 +1,7 @@
 # Release A — current local review package
 
+**Start here:** `RELEASE_A_POTATO_HANDOFF.md` is the standalone operator checklist for publication, including upstream integration and final frontend validation.
+
 **Verdict: local review candidate at the RPC-capacity gate; not production-ready.** Nothing was pushed, merged, deployed or signed on a public chain. Release B remains design-only. This document supersedes the earlier handoff/status summaries; their chronological history is preserved under `history/`.
 
 Current cost follow-up: `RPC_COST_REDUCTION.md` records the first authorized A optimization pass: same-run historical price/balance read reuse. The distinct-call capacity floor remains unchanged. Earlier manifests bind their recorded sources; they do not attest this later transport change.
