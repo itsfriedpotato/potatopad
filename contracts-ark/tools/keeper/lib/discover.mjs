@@ -874,7 +874,7 @@ function asInt24(w) {
  * the v4 tracker is read from the token (`rewardTracker()`), and the v3 tracker
  * from the pad's struct, and neither is inferred from the other.
  */
-export async function readPadLaunches(rpc, pad, kind, {limit = 500, offset = 0, concurrency = 4, registryOnly = false} = {}) {
+export async function readPadLaunches(rpc, pad, kind, {limit = 500, offset = 0, concurrency = 4, registryOnly = false, feePlanning = false} = {}) {
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) throw new Error("Invalid launch page");
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw new Error("Invalid launch concurrency");
   const tc = await rpc.call(pad, SEL.tokenCount);
@@ -960,11 +960,13 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500, offset = 0, 
       return L;
     }
     if (L.ok) {
-      Object.assign(L, await readTokenParts(rpc, kind, token));
+      Object.assign(L, await readTokenParts(rpc, kind, token, {feePlanning}));
       const st = await readSplitterTracker(rpc, kind, L);
       Object.assign(L, st.fields);
       if (st.problems.length) L.readProblems = [...(L.readProblems ?? []), ...st.problems];
-      const hb = await readHookBond(rpc, kind, L);
+      // Bond status is report-only; never pretend an omitted observation is false.
+      if (feePlanning) L.metadataScope = "fees";
+      const hb = feePlanning ? {fields:{}, problems:[]} : await readHookBond(rpc, kind, L);
       Object.assign(L, hb.fields);
       if (hb.problems.length) L.readProblems = [...(L.readProblems ?? []), ...hb.problems];
       const qa = await readQuoteAsset(rpc, kind, L);
@@ -1457,7 +1459,7 @@ export async function readConversion(rpc, launch, rev) {
  * re-introduced the defect, which is why `planDistribute` and `planSync` refuse
  * rather than continuing.
  */
-export async function readTokenParts(rpc, kind, token) {
+export async function readTokenParts(rpc, kind, token, {feePlanning = false} = {}) {
   const out = {readProblems: []};
   const fail = (why) => {
     out.readProblems.push(`${token}: ${why}`);
@@ -1466,8 +1468,8 @@ export async function readTokenParts(rpc, kind, token) {
 
   const [sym, dec, sup] = await Promise.all([
     rpc.call(token, SEL.symbol),
-    rpc.call(token, SEL.decimals),
-    rpc.call(token, SEL.totalSupply),
+    feePlanning ? undefined : rpc.call(token, SEL.decimals),
+    feePlanning ? undefined : rpc.call(token, SEL.totalSupply),
   ]);
 
   // `symbol()` is a string, not a word, so it gets its own two-step check: the
@@ -1483,13 +1485,17 @@ export async function readTokenParts(rpc, kind, token) {
     out.symbolUnreadable = decoded === null ? fail("symbol() returned bytes that do not decode as a string") : null;
   }
 
-  const d = readWord(dec, "decimals()");
-  out.decimals = d.ok ? Number(d.value) : null;
-  out.decimalsUnreadable = d.ok ? null : fail(d.why);
+  // These launch-token fields are general-report observations, not inputs to
+  // fee amounts. Quote/payout decimals are separate mandatory fresh reads.
+  if (!feePlanning) {
+    const d = readWord(dec, "decimals()");
+    out.decimals = d.ok ? Number(d.value) : null;
+    out.decimalsUnreadable = d.ok ? null : fail(d.why);
 
-  const t = readWord(sup, "totalSupply()");
-  out.totalSupply = t.ok ? t.value : null;
-  out.totalSupplyUnreadable = t.ok ? null : fail(t.why);
+    const t = readWord(sup, "totalSupply()");
+    out.totalSupply = t.ok ? t.value : null;
+    out.totalSupplyUnreadable = t.ok ? null : fail(t.why);
+  }
 
   // BOTH v4 LINES TAKE THIS BRANCH, and it is a table lookup rather than
   // `kind === "v4"` so that saying so is a decision somebody recorded. The
@@ -1571,13 +1577,13 @@ export async function mapReads(items, concurrency, read) {
   return out;
 }
 
-export async function readAllPadLaunches(rpc, pad, kind, {onPage, readPage = readPadLaunches, fromIndex = 0, registryOnly = false, pageSize = 500} = {}) {
+export async function readAllPadLaunches(rpc, pad, kind, {onPage, readPage = readPadLaunches, fromIndex = 0, registryOnly = false, pageSize = 500, feePlanning = false} = {}) {
   if (!Number.isSafeInteger(fromIndex) || fromIndex < 0) throw new Error("Invalid launch cursor");
   if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 500) throw new Error("Invalid discovery page size");
   let offset = fromIndex, first;
   const launches = [];
   for (;;) {
-    const page = await readPage(rpc, pad, kind, {limit:pageSize, offset, registryOnly});
+    const page = await readPage(rpc, pad, kind, {limit:pageSize, offset, registryOnly, feePlanning});
     // A shrinking registry invalidates its append cursor; re-read it whole.
     if (!first && page.ok && offset > page.tokenCount) { offset = 0; continue; }
     if (!page.ok) { if (onPage) await onPage(page); return {...page, launches}; }
@@ -1591,9 +1597,9 @@ export async function readAllPadLaunches(rpc, pad, kind, {onPage, readPage = rea
   }
 }
 
-export async function discover(rpc, seed, state = {}, {onPad, incremental = false, pageSize = 500} = {}) {
+export async function discover(rpc, seed, state = {}, {onPad, incremental = false, pageSize = 500, feePlanning = false} = {}) {
   const early = new Map();
-  const pageOptions = pad => ({onPage:onPad, pageSize, registryOnly:incremental, fromIndex:incremental ? (state.launchHighWater?.[pad.toLowerCase()] ?? 0) : 0});
+  const pageOptions = pad => ({onPage:onPad, pageSize, feePlanning, registryOnly:incremental, fromIndex:incremental ? (state.launchHighWater?.[pad.toLowerCase()] ?? 0) : 0});
   const observe = async row => {
     const key = row.address.toLowerCase();
     if (onPad && !early.has(key)) early.set(key, await readAllPadLaunches(rpc,row.address,row.kind,pageOptions(row.address)));
@@ -1766,7 +1772,7 @@ export async function discoverTarget(
   rpc,
   seed,
   target,
-  { verify = verifySeedPad, read = readPadLaunches } = {},
+  { verify = verifySeedPad, read = readPadLaunches, feePlanning = false } = {},
 ) {
   const { pad, token, index, source } = target ?? {};
   if (
@@ -1803,7 +1809,7 @@ export async function discoverTarget(
   }
   const portal = await verify(rpc, pad);
   if (!portal.ok) throw new Error("Target Portal cannot be authenticated");
-  const page = await read(rpc, pad, portal.kind, { offset: index, limit: 1 });
+  const page = await read(rpc, pad, portal.kind, { offset: index, limit: 1, ...(feePlanning ? {feePlanning:true} : {}) });
   const launch = page.launches?.[0];
   if (
     !page.ok ||

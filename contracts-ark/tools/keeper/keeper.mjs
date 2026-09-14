@@ -647,8 +647,8 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
     if (targetLaunch) {
       if (!observer || !rpc.pinned) throw new Error("Targeted runs require a pinned read-only observer");
       if (Number(await rpc.send("eth_chainId", [])) !== seed.chainId) throw new Error("Target chain mismatch");
-      disc = await discoverTarget(rpc, seed, targetLaunch);
-    } else disc = await discover(rpc, seed, state, observer ? {onPad:evaluatePage, pageSize:4} : {});
+      disc = await discoverTarget(rpc, seed, targetLaunch, {feePlanning:true});
+    } else disc = await discover(rpc, seed, state, observer ? {onPad:evaluatePage, pageSize:4, feePlanning:rpc.pinned} : {});
   } catch (e) {
     if (observer) throw new Error("Discovery unavailable; no completion cursor advanced");
     console.error(`discovery could not complete: ${e.message}`);

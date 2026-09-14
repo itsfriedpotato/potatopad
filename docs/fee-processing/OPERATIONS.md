@@ -92,4 +92,11 @@ Holder/collection checkpoints live in `fee_cursors` under `history:<chain>:...`;
 
 `FEE_RPC_MIN_INTERVAL_MS` controls the **per-Rpc-instance** request spacing, defaults to200ms, and accepts integers1–60,000. It is not a global provider quota or a guarantee of throughput. Set it consistently across approved deployments after measuring the provider and aggregate load from discovery, planner, sender, monitoring and history workers. The effective value is included in run settings and keeper reports. The JSON config's similarly named field is not an override; startup records the actual environment-derived setting. No faster public-endpoint value was enabled in this work.
 
-At200ms, the final reader needs at least333.2seconds just for the minimum metadata/registry requests of the previously verified202-launch Portal6 population. This excludes every other Portal and all action evaluation. Full five-minute reevaluation therefore remains blocked under that pacing. See `HISTORY_THROUGHPUT_AUDIT.md` for the source-derived bound and measured limitations. An approved provider budget plus a full workload rehearsal is required; merely launching the new worker or changing the spacing does not pass the release gate.
+The general reader previously required at least333.2seconds for limited metadata categories at200ms. The fee-only follow-up below supersedes that bound. Full five-minute reevaluation remains unverified; provider capacity, historical catch-up, action evaluation and shared-role workload must be measured together before activation.
+
+
+### Fee-only planning metadata
+
+Pinned observed planning and targeted revalidation record `metadataScope: "fees"`. These records intentionally omit launch-token decimals/total supply and hook bond status; they do not assert values for those report-only observations. The general keeper CLI still reads them. Quote/payout decimals and every fee-relevant target, mode and economic input retain their original reads. Do not use fee-worker health as certification of general bond status.
+
+The earlier333.2-second general-reader metadata floor is historical. The current fee-only reader removes four report-only calls per ten/eleven-word hooked launch (two token quantities plus two hook observations). This reduces that limited-category202-launch lower bound to171.6seconds, not total runtime. Actual full-population planning, shared RPC load and production peak measurements remain release gates.
