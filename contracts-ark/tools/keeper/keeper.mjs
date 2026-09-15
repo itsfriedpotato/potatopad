@@ -366,6 +366,10 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
     chainHead: chainHead.toString(),
     blocksBehindHead: (chainHead - head).toString(),
     endpoint: rpc.safeUrl,
+    // How many endpoints `ARC_RPC_URL` resolved to, which is what decides whether
+    // the variable's NAME is still a usable thing to print in a `cast` line. It
+    // is not, once it holds a list. See the REHEARSAL line in {printReport}.
+    endpointCount: rpc.endpoints.length,
     rpcMinIntervalMs: rpc.minIntervalMs,
     gasPriceWei: gasPriceWei.toString(),
     gasPriceGwei: gwei(gasPriceWei),
@@ -732,8 +736,22 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
     await broadcast({
       actions: toSend,
       rpc,
-      url,
+      // 🔴 THE ACTIVE ENDPOINT, NEVER THE RAW VARIABLE. `ARC_RPC_URL` may hold a
+      // LIST since the transport gained failover, and `cast send --rpc-url` takes
+      // exactly ONE url. Handed a list `cast` does not refuse it: it resolves the
+      // separators into the path and every broadcast dies with `HTTP error 404`,
+      // measured against warp on 2026-09-15. This line read `url` - the raw
+      // `process.env` string - so the endpoint fix that was merged to stop the
+      // keeper reading through one host would have stopped it WRITING through any.
+      // `rpc.url` is the endpoint the run's reads and simulations actually went
+      // to, which is the only one a send may be re-simulated against.
+      url: rpc.url,
       rpcEnvName: RPC_ENV,
+      // Shown, not sent. One endpoint and the variable NAME is the safe form,
+      // because a keyed endpoint carries its credential in its path. A list makes
+      // that name a command that cannot run, so print the redacted active URL
+      // instead: visibly redacted beats quietly wrong.
+      rpcUrlShown: rpc.endpoints.length > 1 ? rpc.safeUrl : undefined,
       // No signer exists in a rehearsal and none is invented: `armed()` returns
       // no flags without --send, and the empty pair is what a `cast` line would
       // be missing rather than a stand-in for one.
@@ -1097,7 +1115,11 @@ function printReport(o) {
       line(
         `               REHEARSAL  cast send ${wt.to} ` +
           (cd.length <= 74 ? cd : `${cd.slice(0, 10)}…[${(cd.length - 10) / 2} bytes of arguments]`) +
-          ` --rpc-url "$${RPC_ENV}" <signer>`
+          // `"$ARC_RPC_URL"` while that variable holds ONE url is a line an
+          // operator can paste. While it holds a LIST it is a line that 404s,
+          // because `cast` takes exactly one endpoint - so name the endpoint
+          // instead, redacted the same way the header's is.
+          ` --rpc-url ${(o.endpointCount ?? 1) > 1 ? o.endpoint : `"$${RPC_ENV}"`} <signer>`
       );
       line(`               the pre-send re-simulation against live state says: ${wt.why}`);
     }

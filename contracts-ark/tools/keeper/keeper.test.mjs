@@ -78,7 +78,7 @@ import {
 import {
   DRAIN_MAX_CRANKS, DRAIN_SPACING_MS, SENDABLE, broadcast, carriedFromReceipt, receiptOutcome, recheckVerdict,
 } from "./lib/broadcast.mjs";
-import {armed, walletFlags} from "./lib/send.mjs";
+import {armed, castSendArgs, walletFlags} from "./lib/send.mjs";
 
 // ------------------------------------------------------------- test doubles --
 
@@ -6628,5 +6628,84 @@ describe("the RPC fake roster", () => {
     // double in this suite is accounted for, and each unbound one is unbound on
     // purpose rather than by omission.
     assert.equal(ROUTERS.size, BOUND.length + UNBOUND.length);
+  });
+});
+
+// ------------------------------------------- the endpoint a send goes out on --
+
+/**
+ * 🔴 THE FAILOVER FIX ALMOST BROKE BROADCASTING, AND THIS IS THE GUARD.
+ *
+ * `lib/rpc.mjs` learned to take a LIST in `ARC_RPC_URL` so a discovery pass
+ * stops depending on one host. Nothing taught the SEND path the same thing:
+ * `keeper.mjs` read `process.env.ARC_RPC_URL` and handed that string, whole, to
+ * `cast send --rpc-url`. `cast` takes exactly one endpoint and does not refuse a
+ * list - it folds the separators into the request PATH - so the endpoint list
+ * that was merged to stop the keeper READING through one host would have stopped
+ * it WRITING through any, with an error naming neither the list nor the cause.
+ *
+ * Measured on 2026-09-15, cast 1.5.1:
+ *
+ *     cast block-number --rpc-url "https://warp…/rpc,https://rpc.arc-scan.org"
+ *     Error: HTTP error 404 with body: {"error":"Not found"}
+ *     cast block-number --rpc-url "https://warp…/rpc"
+ *     20925465
+ */
+describe("the endpoint a send actually goes out on", () => {
+  const ONE = "https://warp-arc-production.up.railway.app/rpc";
+  const LIST = `${ONE}, https://arcorigin.xyz/api/onchain/rpc, https://rpc.arc-scan.org`;
+  const FLAGS = {real: ["--account", "k"], shown: ["--account", "k"]};
+  const CRANK = {to: "0xabc", calldata: "0xe5225381", flags: FLAGS, rpcUrlEnvName: "ARC_RPC_URL"};
+
+  /** KILLED BY: reverting `castSendArgs` to `["--rpc-url", rpcUrl]` with no check. */
+  it("refuses an endpoint LIST rather than handing cast a url that 404s", () => {
+    assert.throws(
+      () => castSendArgs({...CRANK, rpcUrl: LIST}),
+      (e) => {
+        // The message has to name the fix, not just the fault: an operator
+        // reading it in a crank's `problems` line cannot see this file.
+        assert.match(e.message, /exactly one --rpc-url/);
+        assert.match(e.message, /rpc\.url/);
+        assert.match(e.message, /\$ARC_RPC_URL/);
+        // 🔴 AND IT MUST NOT ECHO THE ENDPOINTS RAW. A keyed endpoint carries
+        // its credential in its path, and this message can reach a log.
+        assert.ok(!e.message.includes("/api/onchain/rpc"), "the message printed an endpoint path unredacted");
+        return true;
+      }
+    );
+    // Whitespace-separated is the same list; `parseEndpoints` accepts both, so
+    // the guard has to cover both or half of the shapes still reach `cast`.
+    assert.throws(() => castSendArgs({...CRANK, rpcUrl: `${ONE} https://rpc.arc-scan.org`}), /exactly one --rpc-url/);
+  });
+
+  /** KILLED BY: the same mutation, via the control below going the other way. */
+  it("sends through the ACTIVE endpoint of a multi-endpoint transport", () => {
+    // This is what `keeper.mjs` now passes: not the variable, the endpoint the
+    // run's reads and simulations were actually made against.
+    const rpc = new Rpc(LIST);
+    const {args, shown} = castSendArgs({...CRANK, rpcUrl: rpc.url, rpcUrlShown: rpc.safeUrl});
+
+    const at = args.indexOf("--rpc-url");
+    assert.equal(args[at + 1], ONE, "the send did not go to the endpoint the reads went to");
+    assert.equal(args.filter((a) => a === "--rpc-url").length, 1);
+    // The property that actually matters, stated as itself: whatever the
+    // variable held, what reaches `cast` is ONE url with no separator in it.
+    assert.ok(!/[\s,]/.test(args[at + 1]), `cast was handed a list: ${args[at + 1]}`);
+
+    // Shown, not sent. With a list the variable NAME would print a command that
+    // cannot run, so the redacted active URL is printed instead - and redacted
+    // really means redacted.
+    assert.equal(shown[shown.indexOf("--rpc-url") + 1], "https://warp-arc-production.up.railway.app/…");
+  });
+
+  /** KILLED BY: dropping the `rpcUrlShown ?? …` fallback in `castSendArgs`. */
+  it("still prints the variable NAME when that variable holds one endpoint", () => {
+    // The single-endpoint case is the one the redaction was written for, and it
+    // does not change: `"$ARC_RPC_URL"` is both safe and pasteable there, while
+    // printing the resolved URL would leak a keyed endpoint's credential.
+    const {args, shown} = castSendArgs({...CRANK, rpcUrl: ONE});
+    assert.equal(args[args.indexOf("--rpc-url") + 1], ONE);
+    assert.equal(shown[shown.indexOf("--rpc-url") + 1], '"$ARC_RPC_URL"');
+    assert.ok(!shown.includes(ONE), "the redacted copy carried the endpoint's value");
   });
 });

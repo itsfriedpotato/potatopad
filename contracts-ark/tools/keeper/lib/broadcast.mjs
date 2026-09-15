@@ -144,7 +144,7 @@ const realSleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * and all of them would otherwise spend DRAIN_MAX_CRANKS lots of gas proving it.
  */
 async function drainCarry(ctx) {
-  const {a, target, data, rpc, url, rpcEnvName, flags, quiet, send, problems, sent, sleep, first} = ctx;
+  const {a, target, data, rpc, url, rpcEnvName, rpcUrlShown, flags, quiet, send, problems, sent, sleep, first} = ctx;
   let carried = carriedFromReceipt(first);
   if (carried === null) return;
   let cranks = 0;
@@ -187,6 +187,7 @@ async function drainCarry(ctx) {
         calldata: data,
         rpcUrl: url,
         rpcUrlEnvName: rpcEnvName,
+        rpcUrlShown,
         flags,
         label: `${a.action} ${target} (drain ${cranks + 1}/${DRAIN_MAX_CRANKS})`,
         quiet,
@@ -577,7 +578,7 @@ export function receiptOutcome(action, receipt) {
  * `cast` binary. It defaults to the real one; nothing about the default changes.
  */
 export async function broadcast({
-  actions, rpc, url, rpcEnvName, flags, quiet, problems,
+  actions, rpc, url, rpcEnvName, rpcUrlShown, flags, quiet, problems,
   send = castSend, rehearse = false, sleep = realSleep,
 }) {
   const sent = [];
@@ -711,6 +712,7 @@ export async function broadcast({
           calldata: data,
           rpcUrl: url,
           rpcUrlEnvName: rpcEnvName,
+          rpcUrlShown,
           flags,
           label: `${a.action} ${target}`,
           quiet,
@@ -728,7 +730,7 @@ export async function broadcast({
         // the work and the rest is only reachable by sending again, later.
         if (a.action === "splitter-distribute" && !outcome.problem) {
           await drainCarry({
-            a, target, data, rpc, url, rpcEnvName, flags, quiet, send, problems, sent, sleep, first: r,
+            a, target, data, rpc, url, rpcEnvName, rpcUrlShown, flags, quiet, send, problems, sent, sleep, first: r,
           });
         }
       } catch (e) {

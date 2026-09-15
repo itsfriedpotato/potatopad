@@ -22,6 +22,50 @@
 
 import {spawnSync} from "node:child_process";
 
+import {parseEndpoints, safeUrlOf} from "./rpc.mjs";
+
+/**
+ * The exact argv handed to `cast`, and the redacted copy printed beside it.
+ *
+ * Split out from {castSend} so the `--rpc-url` argument can be asserted without
+ * a `cast` binary, a key or a chain. That argument is the whole reason this
+ * function exists:
+ *
+ * 🔴 `cast` TAKES EXACTLY ONE ENDPOINT, AND A LIST IS A REFUSAL HERE RATHER THAN
+ * A 404 LATER. Since the transport gained failover, `ARC_RPC_URL` may hold a
+ * LIST - and `cast` does not reject one. It resolves the separators into the
+ * PATH and the request 404s, measured against warp on 2026-09-15:
+ *
+ *     cast block-number --rpc-url "https://warp…/rpc,https://rpc.arc-scan.org"
+ *     Error: HTTP error 404 with body: {"error":"Not found"}
+ *
+ * `keeper.mjs` passed the raw `process.env.ARC_RPC_URL` string down this path,
+ * so the endpoint list that was merged to stop the keeper READING through one
+ * host would have stopped it WRITING through any: every crank would have failed
+ * with a transport error that names neither the list nor the cause. Callers pass
+ * the ACTIVE endpoint - `rpc.url` - and anything else stops here, by name.
+ */
+export function castSendArgs({to, calldata, rpcUrlEnvName, rpcUrlShown, rpcUrl, flags}) {
+  const endpoints = parseEndpoints(rpcUrl);
+  if (endpoints.length !== 1) {
+    throw new Error(
+      `cast takes exactly one --rpc-url and was given ${endpoints.length} ` +
+        `(${endpoints.map(safeUrlOf).join(", ")}). Pass the ACTIVE endpoint, ` +
+        `rpc.url, and never the raw $${rpcUrlEnvName ?? "ARC_RPC_URL"} string: ` +
+        `cast folds a list into the request path and every send 404s.`
+    );
+  }
+  const args = ["send", to, calldata, "--rpc-url", endpoints[0], ...flags.real, "--json"];
+  // The URL is printed as the NAME of the variable that holds it, never as its
+  // value: a keyed endpoint carries its credential in the path, and a keeper
+  // that redacts the private key and then writes the RPC key beside it has
+  // redacted nothing. `rpcUrlShown` overrides that for the case where the name
+  // is no longer a usable answer - a variable holding a LIST would print a
+  // command that cannot run - and a visibly redacted URL beats a quiet lie.
+  const shown = ["send", to, calldata, "--rpc-url", rpcUrlShown ?? `"$${rpcUrlEnvName}"`, ...flags.shown, "--json"];
+  return {args, shown};
+}
+
 /** Key flags for `cast`, plus a redacted copy safe to print. */
 export function walletFlags({account, keyEnv}) {
   if (account) return {real: ["--account", account], shown: ["--account", account]};
@@ -60,13 +104,8 @@ export function armed({send, account, keyEnv}) {
  *          and a keeper that counts it as done is a keeper whose success total
  *          is a lie.
  */
-export function castSend({to, calldata, rpcUrlEnvName, rpcUrl, flags, label, quiet}) {
-  const args = ["send", to, calldata, "--rpc-url", rpcUrl, ...flags.real, "--json"];
-  // The URL is printed as the NAME of the variable that holds it, never as its
-  // value: a keyed endpoint carries its credential in the path, and a keeper
-  // that redacts the private key and then writes the RPC key beside it has
-  // redacted nothing.
-  const shown = ["send", to, calldata, "--rpc-url", `"$${rpcUrlEnvName}"`, ...flags.shown, "--json"];
+export function castSend({to, calldata, rpcUrlEnvName, rpcUrlShown, rpcUrl, flags, label, quiet}) {
+  const {args, shown} = castSendArgs({to, calldata, rpcUrlEnvName, rpcUrlShown, rpcUrl, flags});
   if (!quiet) console.log(`    cast ${shown.join(" ")}`);
 
   const res = spawnSync("cast", args, {encoding: "utf8", stdio: ["ignore", "pipe", "pipe"]});
