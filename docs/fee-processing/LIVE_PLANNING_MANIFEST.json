@@ -1,0 +1,29 @@
+{
+  "parentCommit": "495fc5e463f13544448e79eff260cac2701b2773",
+  "scope": "Public read-only measurements and local tests; full planner timing failed. See follow-up report for mixed-source full-run provenance limitation. No push or production execution.",
+  "sourceHashes": {
+    "contracts-ark/tools/keeper/keeper.mjs": "ad28b40042943225193da362f9ed4126b2a40254526753bbb44f00000cd30b32",
+    "contracts-ark/tools/keeper/lib/discover.mjs": "37812d3149ced1450eeca7d2987ca95e4c6735bf5e8ec4e2b0d75f105b67637e",
+    "contracts-ark/tools/keeper/service/planner.mjs": "3ea205207b0b355c9e9f2be45f1b22ba55110ec79df66146f80a3b2ab273fe40",
+    "contracts-ark/tools/keeper/service/planning-benchmark.mjs": "f9cd8a80ef8f049e5d16306a634ce45ef044bc0bd34cd99d7e4043908d718b48",
+    "contracts-ark/tools/keeper/service/targeted.test.mjs": "d4b220b8ccedf3b956410ed0d96f0eb2e6806179ce295de522985051cf64afcc",
+    "contracts-ark/tools/keeper/service/workload.test.mjs": "35586f7d00c1f32c2a1c700551be95ac9377b702fe838313163d595c810324d7",
+    "docs/fee-processing/LIVE_PLANNING_FOLLOWUP.md": "ff6a166c5a9665ce21040458df4a4a430fa7d08975e327fc91b18ebe4cf69ab3",
+    "docs/fee-processing/RELEASE_A_REVIEW_PACKAGE.md": "6f2d529009b8d53a933bfe4097ccaf747576d7cc98768478305881e90d4d4a85"
+  },
+  "evidenceHashes": {
+    "argus-a-action-routing.log": "6867d6ef27b50585d6341a6c4bb0e69849a99801ddd90b83552e5546dfe5ee42",
+    "argus-a-live-comparison.json": "445dfde26769de3c840fcd638a5c85c5953e06a1fdebd143a2423a9453c734af",
+    "argus-a-live-container.log": "748f7cdbac726168ad5ef6d92655e20f202b8f734c3c538b8f18ce8ba47b7886",
+    "argus-a-live-full.json": "b9b2e67f3f3c29079e3b1bad525e0249537efe0447418816f7e865ee88c43fb7",
+    "argus-a-live-full.log": "9bb98e483f1d04a8a7cf33a6ec9f3c78af98dba1a252d0f6991dc06a231dfed3",
+    "argus-a-live-runtime.log": "b745c22ed2603709b7e59deedc9c021451acf962ad9c4f82267ff330fedaddce",
+    "argus-a-live-selected.json": "883c10a09ffc2c762a575986486c9bf236cff228eae08591f0fcf394676f87bc",
+    "argus-a-live-selected.log": "942f18fbe0d4ea2d074ab4513dc50fcd7a1f8ee2b62490c32d69f84b5c5e2ac2",
+    "argus-a-live-service.log": "86b7182b289b054b88b7261803b027d4cbcec0ff24cff1536d0ba29a271062f0",
+    "argus-a-live-target.json": "d15181ec639e9c28dc143f257f33331502700aead26fe395d561001023dd9074",
+    "argus-a-live-target.log": "8591966cb29525a44a0044631fde22d6f0f2ee51ab4f13a03b3af22d09df3390",
+    "argus-a-selected-tests.log": "0e84e091e5ba46709e8be8292cfa44095400aec780d4a861133e6a73f86e5ffc",
+    "planning-benchmark-measured.mjs": "12d528fc17c4ff0fc50fed9097b15e4b9ac138094812c8d60864120dbd312337"
+  }
+}

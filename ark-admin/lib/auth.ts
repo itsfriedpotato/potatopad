@@ -9,11 +9,10 @@ import {createHmac, randomBytes, timingSafeEqual} from "node:crypto";
 /// ADMIN_PASSWORD makes every route refuse and say why. A service that will not
 /// start is a bad afternoon; a service that quietly opened is a bad quarter.
 ///
-/// 🔴 AND THE PANEL HOLDS NO PRIVATE KEY. Whatever gets through this gate can
-/// read, and can be shown calldata to sign somewhere else. It cannot move money
-/// and cannot revoke a quote. That is a deliberate ceiling on what a leaked
-/// password is worth, and it is the reason this file can be as simple as it is:
-/// the blast radius is information, not funds.
+/// The panel holds no signing key. Fee controls can pause or resume the separately
+/// configured executor, so a compromised admin session has operational authority.
+/// Keep this service private; the worker still enforces its own limits and nonce
+/// recovery. This gate does not grant on-chain quote-revocation authority.
 
 /// Exported so the page reads the same cookie the API writes.
 export const COOKIE = "ark_admin";

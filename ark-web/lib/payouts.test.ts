@@ -351,3 +351,17 @@ describe("portalFloor", () => {
     assert.equal(portalFloor("0x0000000000000000000000000000000000000001"), null);
   });
 });
+
+// Release A separates actual withdrawals from older automatic pushes.
+it('withdrawal totals exclude automatic Paid, preserve all asset scales and refuse malformed evidence',async()=>{
+ const {sumClaimWithdrawals,CLAIMED_TOPIC,PAID_TOPIC}=await import('./payouts');
+ const {toEventSelector}=await import('viem');
+ const quote='0x'+'1'.repeat(40),token='0x'+'2'.repeat(40);
+ const word=(n:bigint)=>'0x'+n.toString(16).padStart(64,'0');
+ const row=(topic:string,currency:string,n:bigint)=>({topics:[topic,word(0n),'0x'+currency.slice(2).padStart(64,'0')],data:word(n),transactionHash:'tx'});
+ const sums=sumClaimWithdrawals([row(PAID_TOPIC,quote,100n),row(CLAIMED_TOPIC,quote,7n),row(CLAIMED_TOPIC,token,9n)],{quote,token,splitter:true});
+ assert.equal(sums.quoteRaw,7n);assert.equal(sums.token18,9n);assert.equal(sums.payments,1);
+ assert.equal(sumClaimWithdrawals([{topics:[CLAIMED_TOPIC],data:'0x'}],{quote,token,splitter:true}).unrecognized,1);
+ const legacy=sumClaimWithdrawals([{topics:[toEventSelector('QuoteClaimed(address,uint256)')],data:word(1000000000001n)}],{quote,token,splitter:false});
+ assert.equal(legacy.nativeUsdc18,1000000000001n,'native sub-micro-USDC precision is preserved');
+});

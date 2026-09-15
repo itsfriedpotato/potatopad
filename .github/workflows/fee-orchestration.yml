@@ -1,0 +1,40 @@
+name: Fee orchestration
+on:
+  pull_request:
+    paths:
+      - 'contracts-ark/tools/keeper/**'
+      - 'contracts-ark/src/**'
+      - 'contracts-ark/test/**'
+      - 'docs/fee-processing/fixtures/**'
+      - '.github/workflows/fee-orchestration.yml'
+  workflow_dispatch:
+jobs:
+  service:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: local-ci-only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.7.1
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client-16
+      - run: echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+      - run: make -C contracts-ark setup
+      - run: forge build --root contracts-ark
+      - run: npm ci --prefix contracts-ark/tools/keeper/service --ignore-scripts
+      - run: npm test --prefix contracts-ark/tools/keeper/service
+        env:
+          FEE_TEST_DATABASE_URL: postgresql://postgres:local-ci-only@localhost:5432/postgres

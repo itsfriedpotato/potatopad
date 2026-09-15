@@ -738,6 +738,7 @@ export type QuoteUnit = {symbol: string; decimals: number};
 /// with its amount. `usdc6` is USDC; `quoteRaw` is the launch's quote when that
 /// is not USDC (ARGUS on Portal #6, 18dp); `token18` is the launched token.
 export type CreatorPaidRead = {
+  nativeUsdc18?: string;
   usdc6: string;
   quoteRaw: string;
   token18: string;
@@ -753,12 +754,13 @@ export type CreatorPaidRead = {
 /// a formatter. A USDC launch always names its unit, so this only withholds on
 /// a quote the site does not know.
 export function creatorPaidRead(
-  sums: Pick<PayoutSums, "usdc6" | "quoteRaw" | "token18" | "payments"> | null,
+  sums: Pick<PayoutSums, "usdc6" | "quoteRaw" | "token18" | "payments" | "nativeUsdc18"> | null,
   quote: QuoteUnit | null
 ): CreatorPaidRead | null {
   if (!sums) return null;
   if (sums.quoteRaw > 0n && quote === null) return null;
   return {
+    ...(sums.nativeUsdc18!==undefined?{nativeUsdc18:sums.nativeUsdc18.toString()}:{}),
     usdc6: sums.usdc6.toString(),
     quoteRaw: sums.quoteRaw.toString(),
     token18: sums.token18.toString(),
@@ -1432,4 +1434,14 @@ export function yoursNote(input: {
   // reading $0.00 - and the section they sit in is now hidden entirely when
   // that is true, so these were describing a state the reader cannot see.
   return "";
+}
+
+/** Normal withdrawal control: no state can select a processing call. */
+export function claimOnlyFeeButton(input: Parameters<typeof feeButton>[0]): FeeButton {
+  if (!input.account) return {label: "Connect wallet", disabled: false, action: "connect"};
+  if (input.busy !== null) return {label: `${input.busy}...`, disabled: true, action: "none"};
+  if (input.yoursNative18 === null) return {label: "Claim balance unavailable", disabled: true, action: "none"};
+  return input.yoursNative18 > 0n
+    ? {label: "Claim your fees", disabled: false, action: "claim"}
+    : {label: "Nothing to claim yet", disabled: true, action: "none"};
 }

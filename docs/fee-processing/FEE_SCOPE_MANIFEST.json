@@ -1,0 +1,27 @@
+{
+  "parentCommit": "86d8f29933ced295392d28fbfe7e92a8de114752",
+  "scope": "Local fee-only reader optimization; full-population throughput not certified. Final live result is argus-fee-scope-live.json; initial/unbound and provider-failure files are intermediate evidence, not passes.",
+  "sourceHashes": {
+    "contracts-ark/tools/keeper/keeper.mjs": "dfaa972168f3d61745ad8cb05b3ac0c30c7b1b7c6a24a38495d0087f9b7e1755",
+    "contracts-ark/tools/keeper/lib/discover.mjs": "63af8dd149e103d2da041508907fc9666ea4ea4c9c3ba3de59cb75ac009e8274",
+    "contracts-ark/tools/keeper/lib/rpc.mjs": "c8018de989d22de84acda1bf87d6319a8f544457dd638ac364d70e9b2fa87109",
+    "contracts-ark/tools/keeper/service/fee-scope.test.mjs": "99578b25d6184a0ccb38c95e5df6366b2130f0d40cc526674ebc88ef0b14adda",
+    "docs/fee-processing/FEE_SCOPE_AUDIT.md": "a8866845b1246a00cde7b87da1d7cfe9b9c535722b6276e1255f91db000883c5",
+    "docs/fee-processing/OPERATIONS.md": "acd2ac03b34e811833586b8cdd16eab0a19494ccf06e740bcb21e30694e8ae1f",
+    "docs/fee-processing/RELEASE_A_REVIEW_PACKAGE.md": "3771f121a9261be62d949ede9f596e0bd71ee52ab3f020bfc71c2646bbff40bc"
+  },
+  "evidenceHashes": {
+    "argus-fee-scope-service.log": "edcdde1f72848fde8b32e74a5891b1119e46eb9c03f94bb2126f045dc66cbedd",
+    "argus-fee-scope-service-final.log": "81e2f43cf5295a256f9119075892ab1cf33cf7598b9d89d4ea5ca6f495ace3d3",
+    "argus-fee-scope-legacy-final.log": "0b3497d4a60ca16de1ebf217413747989df2483ae9c59836ddf713f7c13e22ba",
+    "argus-fee-scope-unit-final.log": "2e4f75c408ed9a74ef7eee3d7f830e377d3f3abab9fceebfaf587a4fd675b4db",
+    "argus-fee-scope-live.mjs": "ff34bd068a1d8f1ec71779979584ecc30f1ff8c86f39b2e1f302375678f3a1b0",
+    "argus-fee-scope-live.json": "333034f9458cee48c5be817e26e54cd5f850b5b9071085790efcc179d5cc6f47",
+    "argus-fee-scope-live.log": "3e3486ca1c591a3502470fba4518897490b85710d5982effc70ca86f2d6c7654",
+    "argus-fee-scope-live-initial.json": "0ae010903528b3b0f8bfe6b09774a74bfe66dafe237eff2325a0e3539cce65a5",
+    "argus-fee-scope-live-initial.log": "d6a4c3b1b1cf6e88df15881af0e5c7cbf99ecab749800a0f1cf9dffefa8754d5",
+    "argus-fee-scope-live-unbound.json": "4c2a21d7f0d57c7a5bbe6324e5fcfec8a335379ca508d12ab59174fa8c14b48e",
+    "argus-fee-scope-live-unbound.log": "ab21304b7262b8d690633b7e344228d144b8199531110b687626ff41d98e27e6",
+    "argus-fee-scope-live-provider-failure.log": "72d004b521b1ba1513397036fb33f1ea8d1554c1af7afa442b6ea38d2bcbf43f"
+  }
+}

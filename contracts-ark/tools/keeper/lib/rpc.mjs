@@ -106,6 +106,14 @@ function normalizeBlockTag(tag) {
   throw new Error(`block pin ${JSON.stringify(tag)} is not a block number or 0x-quantity`);
 }
 
+/** Non-secret per-instance pacing; the public endpoint default remains 200ms. */
+export function defaultRpcInterval(env = process.env) {
+  if (env.FEE_RPC_MIN_INTERVAL_MS === undefined) return 200;
+  const value = Number(env.FEE_RPC_MIN_INTERVAL_MS);
+  if (!Number.isSafeInteger(value) || value < 1 || value > 60000) throw Error("FEE_RPC_MIN_INTERVAL_MS must be an integer from 1 to 60000");
+  return value;
+}
+
 export class Rpc {
   /**
    * @param {string} url
@@ -138,12 +146,16 @@ export class Rpc {
     // each call caps the rate at 1/RTT ~= 3.9 req/s whatever the interval says,
     // and the first version of this measurement did exactly that and concluded
     // 40ms was safe. The load only appears when requests overlap.
-    this.minIntervalMs = opts.minIntervalMs ?? 200;
+    this.minIntervalMs = opts.minIntervalMs ?? defaultRpcInterval();
+    if (!Number.isSafeInteger(this.minIntervalMs) || this.minIntervalMs < 0 || this.minIntervalMs > 60000) throw Error("Invalid RPC pacing interval");
     this._nextSlot = 0;
     /** The block tag every state read uses. `"latest"` unless pinned. */
     this.blockTag = normalizeBlockTag(opts.blockTag);
     /** True when this transport is aimed at a fixed height. */
     this.pinned = this.blockTag !== "latest";
+    if (opts.cacheReads && !this.pinned) throw new Error("Read caching requires a fixed block");
+    this.readCache = opts.cacheReads ? new Map() : null;
+    this.cacheHits = 0;
   }
 
   /** The URL with any key-shaped path or query stripped, for printing. */
@@ -165,6 +177,37 @@ export class Rpc {
   }
 
   async send(method, params) {
+    // Per-instance, explicit historical reads only, at or before the run's pin.
+    // Pricing revisits earlier blocks for shared routes; those identical reads
+    // are reusable too. Never cache head, canonical headers, receipts, gas,
+    // estimates, or sends. The caller still verifies the canonical block hash.
+    const tag = params[1];
+    const cacheable = this.readCache &&
+      ["eth_call", "eth_getCode", "eth_getTransactionCount", "eth_getBalance"].includes(method) &&
+      typeof tag === "string" && /^0x(?:0|[1-9a-f][0-9a-f]*)$/i.test(tag) &&
+      BigInt(tag) <= BigInt(this.blockTag);
+    if (!cacheable) return this._send(method, params);
+    const key = JSON.stringify([method, params]);
+    if (this.readCache.has(key)) {
+      this.cacheHits++;
+      return this.readCache.get(key);
+    }
+    // Bound memory on large registries; evicting a pending entry is safe and
+    // merely permits a duplicate read. Failed transport answers are never sticky.
+    if (this.readCache.size >= 4096) this.readCache.delete(this.readCache.keys().next().value);
+    const pending = this._send(method, params);
+    this.readCache.set(key, pending);
+    try {
+      const value = await pending;
+      if (typeof value !== "string" || !/^0x[0-9a-f]*$/i.test(value)) this.readCache.delete(key);
+      return value;
+    } catch (e) {
+      if (this.readCache.get(key) === pending) this.readCache.delete(key);
+      throw e;
+    }
+  }
+
+  async _send(method, params) {
     for (let attempt = 0; ; attempt++) {
       await this._slot();
       this.calls++;

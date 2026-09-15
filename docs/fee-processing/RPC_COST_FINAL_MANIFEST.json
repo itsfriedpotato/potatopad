@@ -1,0 +1,50 @@
+{
+  "scope": "Release A cost follow-up; live capacity remains FAILED/incomplete; no production transaction",
+  "parentCommit": "c594a8008819c45739d75462978ca7ff46467fa7",
+  "sources": {
+    "contracts-ark/tools/keeper/lib/discover.mjs": "4a83750609d6ae751eafb2f2a1f571be66ed1ab32353e7bc27d6a9fe8474fcf8",
+    "contracts-ark/tools/keeper/lib/rpc.mjs": "5cd6736553992bb00f72a4a7cc688cac88a4bcca345c162f476b41be938df3e3",
+    "contracts-ark/tools/keeper/service/discovery-performance.test.mjs": "0f5664dbde9d4b7f1ccee9a11189a4c49aeb09912f3c3d19e5c196a8e789af3b",
+    "contracts-ark/tools/keeper/service/fee-scope.test.mjs": "de75cb6a8da346d30f58749eaf2b78eaa4ddc87c318ac635472f1d427f6309de",
+    "contracts-ark/tools/keeper/service/catchup.mjs": "f1cef10395548b2ed0f8f855467d929f83d4daff9e38cbbfa4dde91f94a22aa4",
+    "contracts-ark/tools/keeper/service/catchup-benchmark.mjs": "ef71812724358e3675ec4bf559aeb0d44f6a0c8e6f0087b148dbd0fffb85939e",
+    "contracts-ark/tools/keeper/service/catchup.test.mjs": "9a03e8f9da7849974ccc39a41d887671fede35b49d8b3f3d3b38c716dcde13df",
+    "contracts-ark/tools/keeper/service/catchup-cli.test.mjs": "d400454a9c4acacb2b998194768d18b0f067e923a8791fd5637d9473da5f0e3f",
+    "docs/fee-processing/RPC_COST_REDUCTION.md": "05efb0c13747cdccc518a903936c3ac71055a5e9a066fc1bcefa2d7918c79e82",
+    "docs/fee-processing/POTATO_RPC_REHEARSAL.md": "30f5803fc792b7a90dadc925a3552f2f5eefca2dc8e48d5957c1c3a7637d1d92",
+    "docs/fee-processing/OPERATIONS.md": "42d17ca6cc45c1458839ff9b647c9ab34e160ac05bfd5d845372cfcefd69e18f",
+    "docs/fee-processing/RELEASE_A_REVIEW_PACKAGE.md": "346c00ccbae669ec622740f60b2d5c8d318d7228d4e0e88ea6485c17c4a433c8",
+    "docs/fee-processing/RPC_CAPACITY_GATE.md": "b1dbde39bf45791a890c84ae041cc5b7eaf023ca458051f3b2a2498794d14135"
+  },
+  "evidence": {
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-final/request-floor.log": "7272fe21dea4881a6252276151997dd153b907af1376954e233fd5c99a93b569",
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-final/catchup-history.json": "64068a6b08c8420428bf0ec48e7e9878213953ac2e8df04a3456aa245387ac16",
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-final/planning.log": "a5caafd2d4bee1ef443d760b7ae82d47ad0e4979a730f488328fecdb26012b8a",
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-final/catchup.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-final/keeper.log": "7946101a9aeeb135ec924682f78393a56f7e2ab31ebdf038a7c1a88dc4eae845",
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-final/discovery.log": "8ae7d4eae5b94f97845467e3d7e931caf0c127a8359724ac9b6d5a618a182cd9",
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-final/catchup.json": "f704f6cf467d078a45d082e38abc111ddccbc5a37e9f3614632709e6d08a8d55",
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-final/service-final.log": "b6f3681b01b94a6b4a1567bab255ffbab6d172e2c29ed3fcaa96fd2886f76f15",
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-final/request-floor.mjs": "7465fb2967e618e3103c163d9484612afc0cd6a1cd47b229213ca8635b280a83",
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-final/history.json": "e29b834d1b22d06bc16e68ac4eb29de5294d46de44f55249129d4f48d6f8ccfb",
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-final/discovery.json": "2fe74b2054e9611bedcaf6fdb95e7c1c36d7f9856cef0442484cc0c138ad04b7",
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-final/planning.json": "cd462556559459b3a61d4564db8104fead318574a8141a83bf3e5344f37ccfcd",
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-final/registry-input.json": "ef13dea73b3521688dfb405e2da5d53c6495059c2cec1cb01e8aed11e5592457",
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-final/focused.log": "8bcd11ec73544140bf8d3bb2f124d7fe21ad0e9248529a61ce67e2b64a73619c",
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-final/request-floor.json": "7272fe21dea4881a6252276151997dd153b907af1376954e233fd5c99a93b569",
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-final/catchup-cli-final.log": "075211704da2a4d51da5fcc233d37540badd83b6cc0fd9cef6cbcda0197700eb"
+  },
+  "tests": {
+    "service": {
+      "passed": 118,
+      "failed": 0,
+      "skipped": 0
+    },
+    "keeper": {
+      "passed": 127,
+      "failed": 0,
+      "skipped": 0
+    }
+  },
+  "gate": "Reliable operator-approved archive RPC and hosted workload/canary validation"
+}

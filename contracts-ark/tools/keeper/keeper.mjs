@@ -59,9 +59,10 @@ import {fileURLToPath} from "node:url";
 
 import {selfTest} from "./lib/abi.mjs";
 import {Rpc} from "./lib/rpc.mjs";
-import {discover} from "./lib/discover.mjs";
+import {holderHistory, collectionHistory} from "./lib/history.mjs";
+import {discoverTarget, discover} from "./lib/discover.mjs";
 import {gwei, usdc} from "./lib/economics.mjs";
-import {birthBlock, readOwed, scanHolderCandidates, toNative18, updateSkipLedger} from "./lib/holders.mjs";
+import {readOwed, toNative18, updateSkipLedger} from "./lib/holders.mjs";
 import {
   CONVERT_DEFAULTS,
   groupConvertRoutes,
@@ -278,27 +279,16 @@ function saveJson(file, obj) {
  * every cold start, which is the trigger firing on the instrument's blind spot
  * instead of on the chain.
  */
-async function lastCollect(rpc, locker, head, state, {lookbackBlocks = 100_000n} = {}) {
-  const key = `lastCollect:${locker.toLowerCase()}`;
-  const cached = state[key] ? BigInt(state[key]) : null;
-  const from = cached && cached > head - lookbackBlocks ? cached : head - lookbackBlocks;
-  const logs = await rpc.getLogsPaged(
-    {address: locker, topics: [TOPIC.feesCollected]},
-    from < 0n ? 0n : from,
-    head
-  );
-  // The logs come back as well as the block, because they carry the amounts and
-  // those are what turn `maxIdle` from an admitted product decision into a
-  // measured one - see `maxIdleBand`. `planCollect` computes the rate, because
-  // it is the only place that knows which of the two legs is the quote leg.
-  if (logs.length === 0) return {block: cached, known: cached !== null, searchedFrom: from, logs: []};
-  const last = BigInt(logs[logs.length - 1].blockNumber);
-  state[key] = String(last);
-  return {block: last, known: true, searchedFrom: from, logs};
-}
 
-async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+export async function runKeeper({argv = process.argv.slice(2), observer = null, initialState, launchFilter, targetLaunch, actionFilter} = {}) {
+  const opts = parseArgs(argv);
+  if (observer && (opts.send || opts.rehearse)) throw new Error("Observed runs are read-only");
+  // Internal queue revalidation may omit unrelated reports, never the selected
+  // action's own eligibility/pricing/simulation. The ordinary full run is intact.
+  if (actionFilter && (!observer || !targetLaunch || opts.atBlock == null || !SENDABLE.has(actionFilter))) {
+    throw new Error("Action filtering requires a pinned, targeted read-only observer and a sendable action");
+  }
+  const wants = action => !actionFilter || actionFilter === action;
   if (opts.help) return usage(), 0;
   if (opts.bad) {
     console.error(`unknown option: ${opts.bad}`);
@@ -320,7 +310,7 @@ async function main() {
   }
   let rpc;
   try {
-    rpc = new Rpc(url, opts.atBlock === null ? {} : {blockTag: opts.atBlock});
+    rpc = new Rpc(url, opts.atBlock === null ? {} : {blockTag: opts.atBlock, cacheReads: true});
   } catch (e) {
     console.error(e.message);
     return 2;
@@ -343,7 +333,7 @@ async function main() {
     console.error(`could not read the seed file at ${SEED_FILE}`);
     return 1;
   }
-  const state = loadJson(opts.state, {});
+  const state = initialState ?? loadJson(opts.state, {});
 
   const head = await rpc.blockNumber();
   // A pinned run must be able to say how far behind the chain it is reading;
@@ -376,6 +366,7 @@ async function main() {
     chainHead: chainHead.toString(),
     blocksBehindHead: (chainHead - head).toString(),
     endpoint: rpc.safeUrl,
+    rpcMinIntervalMs: rpc.minIntervalMs,
     gasPriceWei: gasPriceWei.toString(),
     gasPriceGwei: gwei(gasPriceWei),
     blockGasLimit: block.gasLimit.toString(),
@@ -394,37 +385,6 @@ async function main() {
   // on this launch" into a line in the report and a non-zero exit, instead of
   // either a stack trace that loses the launches already measured or a green run
   // that measured nothing.
-  let disc;
-  try {
-    disc = await discover(rpc, seed, state);
-  } catch (e) {
-    console.error(`discovery could not complete: ${e.message}`);
-    return 1;
-  }
-  for (const p of disc.problems) problems.push(p);
-  // 🔴 REMEMBER BOTH, OR NEITHER. Advancing the high-water mark without
-  // persisting the pads is what made the deployer walk amnesiac: the next run
-  // started past the nonce that found the pad, found nothing, and reported a
-  // clean board. The two writes belong together and are kept adjacent for that
-  // reason - `discover()` returns the pad set precisely so this line exists.
-  state.deployerHighWater = state.deployerHighWater ?? {};
-  for (const w of disc.walks) state.deployerHighWater[w.deployer.toLowerCase()] = w.nonce;
-  state.discoveredPads = disc.discoveredPads;
-  out.discoveredPads = disc.discoveredPads;
-  // Pads that do not exist yet. Printed, never verified, never a problem - see
-  // `awaitingOf` in lib/discover.mjs for why an undeployed contract must not be
-  // able to pin this tool's exit code to 1.
-  out.awaiting = disc.awaiting ?? [];
-
-  out.pads = disc.pads.map((p) => ({
-    address: p.address,
-    kind: p.kind,
-    brand: p.brand,
-    feeBps: p.feeBps,
-    source: p.source,
-    why: p.why,
-  }));
-
   const ctx = {
     gasPriceWei,
     maxIdleSeconds: opts.maxIdleSeconds,
@@ -450,15 +410,19 @@ async function main() {
   // here; planned below the loop.
   const convertCandidates = [];
 
-  for (const pad of disc.padLaunches) {
-    if (!pad.ok) {
-      problems.push(`pad ${pad.pad}: ${pad.why}`);
-      continue;
-    }
-    for (const L of pad.launches) {
+  // Four-launch pages preserve the existing four-reader concurrency while
+  // streaming observers evaluate one authenticated page at a time. Callback
+  // failures propagate; a failed database write must never advance discovery.
+  const evaluatePage = async pad => {
+    if (!pad.ok) return;
+    for (const L of pad.launches) await evaluateLaunch(pad, L);
+  };
+  const evaluateLaunch = async (pad, L) => {
+      const actionStart = out.actions.length;
+      if (launchFilter && L.token?.toLowerCase() !== launchFilter.toLowerCase()) return;
       if (!L.ok) {
         problems.push(`launch ${L.index} on pad ${pad.pad}: ${L.why}`);
-        continue;
+        return;
       }
       const row = {
         pad: pad.pad,
@@ -496,10 +460,10 @@ async function main() {
         row.quoteDecimals = L.quoteDecimals ?? null;
       }
 
-      if (L.locker) {
+      if (L.locker && wants("collect")) {
         let lc;
         try {
-          lc = await lastCollect(rpc, L.locker, head, state);
+          lc = await collectionHistory(rpc, L.locker, head, state, {checkpoint:observer?.checkpoint, useCache:!!observer && rpc.pinned});
         } catch (e) {
           problems.push(`${L.symbol ?? L.token}: could not read the collect history: ${e.message}`);
           lc = {block: null, known: false};
@@ -512,14 +476,14 @@ async function main() {
         row.secondsSinceLastCollect = L.secondsSinceLastCollect;
       }
 
-      // 🔴 BEFORE ANY ECONOMIC QUESTION: DOES THE CREATOR SHARE ARRIVE AT ALL?
+      // 🔴 BEFORE COLLECTION: DOES THE CREATOR SHARE ARRIVE AT ALL?
       // `inspectCreatorRoute` is the instrument for the IN_KIND stranding trap -
       // a locker whose creator is an IN_KIND reward tracker parks the creator's
       // half of every harvest where nothing can ever claim it. It is a
       // deployment constraint on frozen contracts, so all a keeper can do is
       // refuse to be the thing that springs it, loudly.
       let route = null;
-      try {
+      if (wants("collect") || wants("creator-claim")) try {
         route = await inspectCreatorRoute(rpc, L);
         if (!route.ok) problems.push(`${L.symbol ?? L.token} creator route: ${route.why}`);
         if (route.route && route.route !== "eoa") out.actions.push(route);
@@ -558,7 +522,7 @@ async function main() {
         row.quotePrice = priceOnRow(pricing.quotePrice);
       }
 
-      try {
+      if (wants("collect")) try {
         const c = await planCollect(rpc, L, {...ctx, creatorRoute: route, ...pricing});
         if (!c.ok) problems.push(`${L.symbol ?? L.token} collect: ${c.why}`);
         out.actions.push(c);
@@ -567,7 +531,7 @@ async function main() {
         out.actions.push({action: "collect", symbol: L.symbol, locker: L.locker, ok: false, why: e.message});
       }
 
-      try {
+      if (wants("syncDeposit")) try {
         const s = await planSync(rpc, L, {...ctx, ...pricing});
         if (!s.ok) problems.push(`${L.symbol ?? L.token} syncDeposit: ${s.why}`);
         out.actions.push(s);
@@ -583,7 +547,7 @@ async function main() {
       // everybody it is owed to. `planSplitterDistribute` returns an ordinary
       // `act: false` row on the two lines that have no splitter, so this is one
       // call for every launch rather than a branch here on the kind.
-      try {
+      if (wants("splitter-distribute")) try {
         const sp = await planSplitterDistribute(rpc, L, {...ctx, ...pricing});
         if (!sp.ok) problems.push(`${L.symbol ?? L.token} splitter distribute: ${sp.why}`);
         // Only a line that HAS the stage gets a row, plus any row that is a
@@ -601,7 +565,7 @@ async function main() {
       // creators claim their own, from the site. The row exists so an operator
       // can see a share waiting and tell them. It is inert on every earlier
       // Portal and gets no row there.
-      try {
+      if (wants("creator-claim")) try {
         const cl = await planCreatorClaim(rpc, L, {...ctx, creatorRoute: route, ...pricing});
         if (!cl.ok) problems.push(`${L.symbol ?? L.token} creator claim: ${cl.why}`);
         if (L.quoteAsset !== undefined || !cl.ok) out.actions.push(cl);
@@ -616,7 +580,7 @@ async function main() {
       // the one thing in this report that is not about latency: a queue that
       // reaches its deadline is paid out in kind, and the holders' share of it
       // goes into liquidity where no holder ever receives it.
-      if (L.portalRevision === 7) {
+      if (L.portalRevision === 7 && wants("convert")) {
         row.portalRevision = 7;
         row.converts = L.converts ?? null;
         row.payoutAsset = L.payoutAsset ?? null;
@@ -645,10 +609,10 @@ async function main() {
         }
       }
 
-      if (opts.holders) {
+      if (opts.holders && wants("distribute")) {
        try {
         const d = await planDistribute(rpc, L, {...ctx, ...pricing}, (tracker, launch) =>
-          holderReader(rpc, tracker, launch, head, state)
+          holderReader(rpc, tracker, launch, head, state, {bounded:!!observer, checkpoint:observer?.checkpoint})
         );
         if (!d.ok) problems.push(`${L.symbol ?? L.token} distribute: ${d.why}`);
         if (d.skip?.length) {
@@ -675,7 +639,49 @@ async function main() {
       }
 
       out.launches.push(row);
-    }
+      if (observer) await observer.launch({launch:{...L,pad:pad.pad}, row, actions:out.actions.slice(actionStart), head, block, out});
+  };
+
+  let disc;
+  try {
+    if (targetLaunch) {
+      if (!observer || !rpc.pinned) throw new Error("Targeted runs require a pinned read-only observer");
+      if (Number(await rpc.send("eth_chainId", [])) !== seed.chainId) throw new Error("Target chain mismatch");
+      disc = await discoverTarget(rpc, seed, targetLaunch, {feePlanning:true});
+    } else disc = await discover(rpc, seed, state, observer ? {onPad:evaluatePage, pageSize:4, feePlanning:rpc.pinned} : {});
+  } catch (e) {
+    if (observer) throw new Error("Discovery unavailable; no completion cursor advanced", {cause:e});
+    console.error(`discovery could not complete: ${e.message}`);
+    return 1;
+  }
+  for (const p of disc.problems) problems.push(p);
+  // 🔴 REMEMBER BOTH, OR NEITHER. Advancing the high-water mark without
+  // persisting the pads is what made the deployer walk amnesiac: the next run
+  // started past the nonce that found the pad, found nothing, and reported a
+  // clean board. The two writes belong together and are kept adjacent for that
+  // reason - `discover()` returns the pad set precisely so this line exists.
+  state.deployerHighWater = state.deployerHighWater ?? {};
+  for (const w of disc.walks) state.deployerHighWater[w.deployer.toLowerCase()] = w.nextNonce ?? w.nonce;
+  state.discoveredPads = disc.discoveredPads;
+  out.discoveredPads = disc.discoveredPads;
+  // Pads that do not exist yet. Printed, never verified, never a problem - see
+  // `awaitingOf` in lib/discover.mjs for why an undeployed contract must not be
+  // able to pin this tool's exit code to 1.
+  out.awaiting = disc.awaiting ?? [];
+
+  out.pads = disc.pads.map((p) => ({
+    address: p.address,
+    kind: p.kind,
+    brand: p.brand,
+    feeBps: p.feeBps,
+    source: p.source,
+    why: p.why,
+  }));
+
+  if (observer) await observer.discovery({disc, state, head, block, out});
+
+  if (!observer || targetLaunch) {
+    for (const pad of disc.padLaunches) await evaluatePage(pad);
   }
 
   // ------------------------------------------------ PORTAL #7 conversions --
@@ -711,6 +717,7 @@ async function main() {
   // it is worth doing, in that order. `creator-claim` is a report and is not in
   // {SENDABLE}, so it is not work this run will do and never counts toward
   // `wouldSend`, whatever is parked for the creator.
+  if (observer) await observer.routes({actions:out.actions.filter(a=>a.action === "convert"), head, block, out});
   const toSend = out.actions.filter((a) => a.ok && a.act && SENDABLE.has(a.action));
   out.wouldSend = toSend.length;
   out.rehearsal = opts.rehearse;
@@ -738,10 +745,13 @@ async function main() {
   }
 
   out.rpcCalls = rpc.calls;
+  out.rpcCacheHits = rpc.cacheHits;
   out.rpcRateLimited = rpc.rateLimited;
   out.rpcTransportFailures = rpc.transportFailures;
-  saveJson(opts.state, state);
+  if (observer) await observer.complete({state, out});
+  else saveJson(opts.state, state);
 
+  if (observer) return problems.length > 0 ? 1 : 0;
   if (opts.json) {
     process.stdout.write(
       JSON.stringify(out, (k, v) => (typeof v === "bigint" ? v.toString() : v), 2) + "\n"
@@ -753,26 +763,9 @@ async function main() {
 }
 
 /** Holder reading, wired to the cache. Separated so `planDistribute` stays pure of IO policy. */
-async function holderReader(rpc, tracker, launch, head, state) {
-  const key = `holders:${launch.token.toLowerCase()}`;
-  const cached = state[key] ?? null;
-  let from = cached ? BigInt(cached.scannedTo) + 1n : null;
-  if (from === null) {
-    const b = await birthBlock(rpc, launch.token, head);
-    if (b === null) {
-      return {
-        ok: false,
-        why:
-          "could not find the token's first block by bisection, so a holder scan would have to " +
-          "start from genesis. Not attempted.",
-      };
-    }
-    from = b;
-  }
-  const {candidates} = await scanHolderCandidates(rpc, launch.token, from, head);
-  const known = new Set([...(cached?.candidates ?? []), ...candidates]);
-  state[key] = {scannedTo: head.toString(), candidates: [...known]};
-
+async function holderReader(rpc, tracker, launch, head, state, options = {}) {
+  const history = await holderHistory(rpc, launch.token, head, state, options);
+  if (!history.ok) return history;
   const owed = await readOwed(
     {call: rpc.call.bind(rpc)},
     {
@@ -783,7 +776,7 @@ async function holderReader(rpc, tracker, launch, head, state) {
       quoteAsset: launch.quoteAsset,
       quoteDecimals: launch.quoteDecimals,
     },
-    [...known]
+    history.candidates
   );
   return {ok: true, ...owed};
 }
@@ -1133,7 +1126,7 @@ function printReport(o) {
 // Guard the entry point: this file is imported by its own test suite, which must
 // not make a network call by the act of importing it.
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  main()
+  runKeeper()
     .then((code) => process.exit(code))
     .catch((e) => {
       console.error(`keeper: ${e.stack ?? e.message}`);
@@ -1141,4 +1134,4 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     });
 }
 
-export {lastCollect, parseArgs, printReport, holderReader};
+export {collectionHistory as lastCollect, parseArgs, printReport, holderReader};

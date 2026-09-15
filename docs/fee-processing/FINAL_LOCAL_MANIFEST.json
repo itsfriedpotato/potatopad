@@ -1,0 +1,32 @@
+{
+  "baseline": "33fa3a0c1f6de202cdb1a59eee8c10e8bf5f2466",
+  "parentCommit": "0443af6867633bcb134bf6d01b5e482aab1a953e",
+  "scope": "Local final A pass; source hashes bind uncommitted candidate at test time. No push or production execution.",
+  "sourceHashes": {
+    "contracts-ark/tools/keeper/lib/discover.mjs": "37812d3149ced1450eeca7d2987ca95e4c6735bf5e8ec4e2b0d75f105b67637e",
+    "contracts-ark/tools/keeper/keeper.mjs": "d65a1ec8085e017a0574ecb762478ea8eefe61e14f61e9df1045ca6d95621fa8",
+    "contracts-ark/tools/keeper/service/planner.mjs": "17e0d29d1565edffffb01e3780d66b664aa602abaed857ff8aeca8125e740598",
+    "contracts-ark/tools/keeper/service/targeted.test.mjs": "57e90fc8df403ef7e3661d4f22ce9b11cafa0c63c27d5316dc71943de0ae5a13",
+    "contracts-ark/tools/keeper/service/pipeline.test.mjs": "0f87ece2fcfb0648067c6fcef1a4da4650e78268dce93b9d485245e79636dde9",
+    "contracts-ark/tools/keeper/service/workload.test.mjs": "db750f3e80ee0692764dd3b0dfe5ac712a5821d9188068035d284540d7237151",
+    "ark-web/components/FeeClaimCard.tsx": "8cee54c75be349852bc3976cbb114393276e2b730d0c4614a100f727a7905673",
+    "ark-web/tools/fee-outage/build.mjs": "e5af0dc2bb03cb927d8180d04a769d40ba20fde26540708b0e2d0f5c30bf76c4",
+    "contracts-ark/tools/keeper/service/browser-fixture.mjs": "2cdd0c0beb2b52c2ae3fa60b2513ce765daf648b98fbd64d04d49c9e11288e4d",
+    "contracts-ark/tools/keeper/service/verify-browser.mjs": "1219ab9558dbf6e756f2fb9d44c6ff4aed366be547105538f779fa68db2531eb"
+  },
+  "evidenceHashes": {
+    "argus-a-mixed-pipeline.log": "c6bea6c26323c3727b7ec9e3ccb12dde1866cfa63f0ceb4dab69cda8f7bd54dd",
+    "argus-a-final-web-build-2.log": "12c6a6531e82c0bc874fc2516af9634e4230e62486c688c11e2b52c3731480ba",
+    "argus-a-targeted-final.log": "c44b8677a5435bbeea477f27595d1cb7daf10a29df8a7ead921f913f869c0d46",
+    "argus-a-browser-evidence.json": "21920dc6d1184d53e32599837990599b17835d902aa80b2025cd8db8744aafe9",
+    "argus-a-final-legacy-2.log": "e4edab1b35801e3f05355bcf73b0d73f6b30f1c576477e28bc58de2e3344adb2",
+    "argus-a-web-type.log": "f160873e893a13cc01eb4c2731b4975d4137aa3a5273d073d0c7aad03d668568",
+    "argus-a-final-runtime.log": "58fd44fd64cb0557d945f4bd47c29544fecc4560bdd7e71d10d362090a9b3c27",
+    "argus-a-browser-refusal.json": "f1157081e302960f1522e36a4ebc8b1e77c6e31ee87e9530e2615dc6086ce6ce",
+    "argus-a-final-docker.log": "45faf6bb19c33c8288f074135edcc07569fec337030407f923a073d0d228538a",
+    "argus-a-final-web-2.log": "92f287088306c427c4b2f3c14a1341a3c3c0c01b30c5de3edf16abb43d93a0dc",
+    "argus-a-workload-slow.log": "e9f69ba10d9f2653fca96242d9d9128fc9ea47856b0657a0c38dc5e253d4cccb",
+    "argus-a-final-service-3.log": "cbf48bd2f5e1908b73cdb204ba29cb0c2be2f33ccbbda0bbea9e2fb74f18eaab",
+    "argus-a-final-offline-docker.log": "4a5d10e62919e7cc75741b7b4768f0e6a4aaed4570d0d79a0cbb02558e7ee262"
+  }
+}

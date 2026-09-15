@@ -19,6 +19,7 @@ import {
   waitingNote,
   waitingPot,
   feeButton,
+  claimOnlyFeeButton,
   feeFigures,
   hasPaidHistory,
   hasPending,
@@ -1914,7 +1915,7 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
 
   it("imports its decisions from lib/fees", () => {
     for (const name of [
-      "feeButton",
+      "claimOnlyFeeButton",
       "feeFigures",
       "pendingNote",
       "yoursNote",
@@ -2003,7 +2004,7 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // leaves `yoursNote` imported and unused, so it passes every other assertion
     // in this file while putting "nothing is parked here" back under a balance
     // that was never read. Verified by making that exact edit.
-    for (const call of ["yoursNote({", "feeButton({", "feeFigures(", "pendingNote(v)"]) {
+    for (const call of ["yoursNote({", "claimOnlyFeeButton({", "feeFigures(", "pendingNote(v)"]) {
       assert.ok(src.includes(call), `FeeClaimCard no longer calls ${call}`);
     }
   });
@@ -2079,7 +2080,7 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // this file stays green through it.
     assert.deepEqual(tiles, {
       "Paid to the creator": "paid",
-      "Still to be claimed": "parked",
+      "Available to claim": "parked",
     });
   });
 
@@ -2088,7 +2089,7 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // its own. Feeding both from one function - which is what this replaced -
     // put a sentence about a claim under a figure about a payment.
     assert.match(src, /label="Paid to the creator"[\s\S]{0,160}?note=\{paidLifetimeNote\(payout\)\}/);
-    assert.match(src, /label="Still to be claimed"[\s\S]{0,160}?note=\{paidNote\(payout\)\}/);
+    assert.match(src, /label="Available to claim"[\s\S]{0,160}?note=\{paidNote\(payout\)\}/);
   });
 
   it("claims a parked payout against the SPLITTER, never the locker", () => {
@@ -2298,7 +2299,7 @@ describe("FeeClaimCard uses this module rather than a private copy", () => {
     // because they call feeButton directly.
     assert.match(
       src,
-      /feeButton\(\{[^}]*\byoursNative18\s*[,}]/,
+      /claimOnlyFeeButton\(\{[^}]*\byoursNative18\s*[,}]/,
       "feeButton is not being passed the yoursNative18 state variable"
     );
   });
@@ -2634,4 +2635,23 @@ describe("Arc USDC goes down a branch that cannot have moved", () => {
     assert.equal(USDC_QUOTE.priceUsdc6X18, 10n ** 24n);
     assert.equal(USDC_QUOTE.address.toLowerCase(), USDC_6.toLowerCase());
   });
+});
+
+
+describe("claim-only fee control", () => {
+  it("never offers processing to a creator or third party, including mixed pending and credited balances", () => {
+    for (const account of [CREATOR, STRANGER]) for (const amount of [null,0n,1n]) {
+      const result=claimOnlyFeeButton({view:view(),account,yoursNative18:amount,busy:null});
+      assert.equal(result.action,amount===1n?"claim":"none");
+    }
+  });
+});
+
+
+it("the normal claim handler contains only a claim transaction",()=>{
+ const source=readFileSync(new URL("../components/FeeClaimCard.tsx",import.meta.url),"utf8");
+ const start=source.indexOf("const run = useCallback");
+ const handler=source.slice(start,source.indexOf("const claimParked = useCallback",start));
+ const writes=[...handler.matchAll(/functionName:\s*"([^"]+)"/g)].map(m=>m[1]);
+ assert.deepEqual(writes,["claim"]);
 });

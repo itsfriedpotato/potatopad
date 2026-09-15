@@ -611,7 +611,10 @@ export async function walkDeployer(rpc, deployer, {fromNonce = 0, concurrency = 
       source: `deployer ${deployer} nonce ${f.i}`,
     });
   }
-  return {deployer, nonce, scannedFrom: fromNonce, pads, unreadable};
+  // Do not permanently skip a nonce whose probe failed. Keep the earliest
+  // unresolved nonce as the next start, even when later candidates succeeded.
+  const nextNonce = unreadable.length ? Math.min(...unreadable.map(x => x.nonce)) : nonce;
+  return {deployer, nonce, nextNonce, scannedFrom: fromNonce, pads, unreadable};
 }
 
 /**
@@ -871,10 +874,13 @@ function asInt24(w) {
  * the v4 tracker is read from the token (`rewardTracker()`), and the v3 tracker
  * from the pad's struct, and neither is inferred from the other.
  */
-export async function readPadLaunches(rpc, pad, kind, {limit = 500} = {}) {
+export async function readPadLaunches(rpc, pad, kind, {limit = 500, offset = 0, concurrency = 4, registryOnly = false, feePlanning = false} = {}) {
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) throw new Error("Invalid launch page");
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw new Error("Invalid launch concurrency");
   const tc = await rpc.call(pad, SEL.tokenCount);
   if (!tc.ok) return {pad, kind, ok: false, why: `tokenCount() reverted: ${tc.err}`, launches: []};
   const n = Number(word(tc.ret, 0));
+  if (!Number.isSafeInteger(n) || n < 0) return {pad, kind, ok:false, why:"Invalid token count", launches:[]};
 
   // 🔴 THE WIDTH IS READ ONCE PER PAD, BEFORE ANY TOKEN, AND A PAD WHOSE SHAPE
   // IS UNKNOWN IS REFUSED WHOLE. One extra `eth_call` per pad per run - seven
@@ -922,23 +928,45 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500} = {}) {
     };
   }
 
-  const launches = [];
-  for (let i = 0; i < Math.min(n, limit); i++) {
-    const g = await rpc.call(pad, SEL.getTokens + encUint(i) + encUint(1));
-    if (!g.ok || g.ret.length < 2 + 64 * 3) {
-      launches.push({index: i, ok: false, why: "getTokens() did not return a one-element page"});
-      continue;
+  const count = Math.max(0, Math.min(n, offset + limit) - offset);
+  let tokens;
+  if (count) {
+    const page = await rpc.call(pad, SEL.getTokens + encUint(offset) + encUint(count));
+    if (!page.ok || page.ret.length !== 2 + 64 * (count + 2) || word(page.ret, 0) !== 32n || word(page.ret, 1) !== BigInt(count)) {
+      return {pad, kind, ok:false, tokenCount:n, launches:[], why:"getTokens() returned an incomplete registry page"};
     }
-    const token = addrWord(g.ret, 2);
+    tokens = Array.from({length:count}, (_, j) => addrWord(page.ret, j + 2));
+    if (tokens.some(t => t === ZERO) || new Set(tokens).size !== tokens.length) {
+      return {pad, kind, ok:false, tokenCount:n, launches:[], why:"getTokens() returned zero or duplicate registry entries"};
+    }
+  }
+  const readOne = async i => {
+    let token;
+    if (tokens) token = tokens[i - offset];
+    else {
+      const g = await rpc.call(pad, SEL.getTokens + encUint(i) + encUint(1));
+      if (!g.ok || g.ret.length < 2 + 64 * 3) {
+        return {index: i, ok: false, why: "getTokens() did not return a one-element page"};
+      }
+      token = addrWord(g.ret, 2);
+    }
     const L = await readLaunch(rpc, pad, kind, token, sh.words, ceiling.maxTaxBps);
     L.index = i;
     L.pad = pad;
+    if (L.ok && registryOnly) {
+      L.metadataScope = "registry";
+      L.portalRevision = rev.revision;
+      if (sh.shape.quoteAssetWord === null) L.quoteAsset = FIXED_QUOTE.asset;
+      return L;
+    }
     if (L.ok) {
-      Object.assign(L, await readTokenParts(rpc, kind, token));
+      Object.assign(L, await readTokenParts(rpc, kind, token, {feePlanning}));
       const st = await readSplitterTracker(rpc, kind, L);
       Object.assign(L, st.fields);
       if (st.problems.length) L.readProblems = [...(L.readProblems ?? []), ...st.problems];
-      const hb = await readHookBond(rpc, kind, L);
+      // Bond status is report-only; never pretend an omitted observation is false.
+      if (feePlanning) L.metadataScope = "fees";
+      const hb = feePlanning ? {fields:{}, problems:[]} : await readHookBond(rpc, kind, L);
       Object.assign(L, hb.fields);
       if (hb.problems.length) L.readProblems = [...(L.readProblems ?? []), ...hb.problems];
       const qa = await readQuoteAsset(rpc, kind, L);
@@ -952,13 +980,18 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500} = {}) {
       Object.assign(L, cn.fields);
       if (cn.problems.length) L.readProblems = [...(L.readProblems ?? []), ...cn.problems];
     }
-    launches.push(L);
-  }
+    return L;
+  };
+  const launches = await mapReads(
+    Array.from({length: count}, (_, j) => offset + j),
+    concurrency, readOne
+  );
   return {
     pad,
     kind,
     ok: true,
     tokenCount: n,
+    nextIndex: offset + launches.length < n ? offset + launches.length : null,
     portalRevision: rev.revision,
     registry: rev.registry ?? null,
     registryKeeper: rev.forwarder ?? null,
@@ -1426,7 +1459,7 @@ export async function readConversion(rpc, launch, rev) {
  * re-introduced the defect, which is why `planDistribute` and `planSync` refuse
  * rather than continuing.
  */
-export async function readTokenParts(rpc, kind, token) {
+export async function readTokenParts(rpc, kind, token, {feePlanning = false} = {}) {
   const out = {readProblems: []};
   const fail = (why) => {
     out.readProblems.push(`${token}: ${why}`);
@@ -1434,31 +1467,35 @@ export async function readTokenParts(rpc, kind, token) {
   };
 
   const [sym, dec, sup] = await Promise.all([
-    rpc.call(token, SEL.symbol),
-    rpc.call(token, SEL.decimals),
-    rpc.call(token, SEL.totalSupply),
+    feePlanning ? undefined : rpc.call(token, SEL.symbol),
+    feePlanning ? undefined : rpc.call(token, SEL.decimals),
+    feePlanning ? undefined : rpc.call(token, SEL.totalSupply),
   ]);
 
   // `symbol()` is a string, not a word, so it gets its own two-step check: the
   // call must have answered AND the answer must have decoded. A symbol that will
   // not decode is a label problem and never a money problem, so it is recorded
   // and does not stop anything - but it is still not silently `null`.
-  if (!sym.ok) {
-    out.symbol = null;
-    out.symbolUnreadable = fail(`symbol() reverted: ${sym.err}`);
-  } else {
-    const decoded = decodeString(sym.ret);
-    out.symbol = decoded;
-    out.symbolUnreadable = decoded === null ? fail("symbol() returned bytes that do not decode as a string") : null;
+  if (!feePlanning) {
+    if (!sym.ok) {
+      out.symbol = null;
+      out.symbolUnreadable = fail(`symbol() reverted: ${sym.err}`);
+    } else {
+      const decoded = decodeString(sym.ret);
+      out.symbol = decoded;
+      out.symbolUnreadable = decoded === null ? fail("symbol() returned bytes that do not decode as a string") : null;
+    }
+
+    // These launch-token fields are general-report observations, not inputs to
+    // fee amounts. Quote/payout decimals are separate mandatory fresh reads.
+    const d = readWord(dec, "decimals()");
+    out.decimals = d.ok ? Number(d.value) : null;
+    out.decimalsUnreadable = d.ok ? null : fail(d.why);
+
+    const t = readWord(sup, "totalSupply()");
+    out.totalSupply = t.ok ? t.value : null;
+    out.totalSupplyUnreadable = t.ok ? null : fail(t.why);
   }
-
-  const d = readWord(dec, "decimals()");
-  out.decimals = d.ok ? Number(d.value) : null;
-  out.decimalsUnreadable = d.ok ? null : fail(d.why);
-
-  const t = readWord(sup, "totalSupply()");
-  out.totalSupply = t.ok ? t.value : null;
-  out.totalSupplyUnreadable = t.ok ? null : fail(t.why);
 
   // BOTH v4 LINES TAKE THIS BRANCH, and it is a table lookup rather than
   // `kind === "v4"` so that saying so is a decision somebody recorded. The
@@ -1526,7 +1563,47 @@ export async function readTokenParts(rpc, kind, token) {
  *          is the NEXT value of that state field. This function does no IO;
  *          `keeper.mjs` owns writing it.
  */
-export async function discover(rpc, seed, state = {}) {
+// Bound concurrent launch readers while retaining the transport's shared pacer.
+// Settle the current group before raising: no detached reads survive a failed pass.
+export async function mapReads(items, concurrency, read) {
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw new Error("Invalid read concurrency");
+  const out = [];
+  for (let i = 0; i < items.length; i += concurrency) {
+    const results = await Promise.allSettled(items.slice(i, i + concurrency).map(read));
+    const failure = results.find(r => r.status === "rejected");
+    if (failure) throw failure.reason;
+    out.push(...results.map(r => r.value));
+  }
+  return out;
+}
+
+export async function readAllPadLaunches(rpc, pad, kind, {onPage, readPage = readPadLaunches, fromIndex = 0, registryOnly = false, pageSize = 500, feePlanning = false} = {}) {
+  if (!Number.isSafeInteger(fromIndex) || fromIndex < 0) throw new Error("Invalid launch cursor");
+  if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 500) throw new Error("Invalid discovery page size");
+  let offset = fromIndex, first;
+  const launches = [];
+  for (;;) {
+    const page = await readPage(rpc, pad, kind, {limit:pageSize, offset, registryOnly, feePlanning});
+    // A shrinking registry invalidates its append cursor; re-read it whole.
+    if (!first && page.ok && offset > page.tokenCount) { offset = 0; continue; }
+    if (!page.ok) { if (onPage) await onPage(page); return {...page, launches}; }
+    first ??= page;
+    if (page.tokenCount !== first.tokenCount) return {...page, ok:false, why:"Token count changed inside pinned discovery", launches};
+    if (onPage) await onPage(page);
+    launches.push(...page.launches);
+    if (page.nextIndex === null || page.nextIndex === undefined) return {...first, launches, nextIndex:null};
+    if (!Number.isSafeInteger(page.nextIndex) || page.nextIndex <= offset) throw new Error("Launch pagination made no progress");
+    offset = page.nextIndex;
+  }
+}
+
+export async function discover(rpc, seed, state = {}, {onPad, incremental = false, pageSize = 500, feePlanning = false} = {}) {
+  const early = new Map();
+  const pageOptions = pad => ({onPage:onPad, pageSize, feePlanning, registryOnly:incremental, fromIndex:incremental ? (state.launchHighWater?.[pad.toLowerCase()] ?? 0) : 0});
+  const observe = async row => {
+    const key = row.address.toLowerCase();
+    if (onPad && !early.has(key)) early.set(key, await readAllPadLaunches(rpc,row.address,row.kind,pageOptions(row.address)));
+  };
   const seenPads = new Map();
   const problems = [];
   const seedSet = new Set((seed.pads ?? []).map((p) => p.toLowerCase()));
@@ -1554,6 +1631,7 @@ export async function discover(rpc, seed, state = {}) {
       continue;
     }
     seenPads.set(row.address.toLowerCase(), row);
+    await observe(row);
   }
 
   // --- pads remembered from earlier runs ------------------------------------
@@ -1574,6 +1652,7 @@ export async function discover(rpc, seed, state = {}) {
       continue;
     }
     seenPads.set(key, {...row, ...rec, address: row.address, source: rec.source, remembered: true});
+    await observe(row);
   }
 
   const walks = [];
@@ -1627,16 +1706,26 @@ export async function discover(rpc, seed, state = {}) {
   const pads = [...seenPads.values()];
   const withLaunches = [];
   for (const pad of pads) {
-    const r = await readPadLaunches(rpc, pad.address, pad.kind);
+    const r = early.get(pad.address.toLowerCase()) ?? await readAllPadLaunches(rpc, pad.address, pad.kind, pageOptions(pad.address));
     withLaunches.push(r);
+    if (!r.ok) problems.push(`pad ${pad.address}: ${r.why ?? "launch reads unavailable"}`);
     // Reads that did not answer, surfaced here rather than left on the row for a
     // consumer to notice. See {readTokenParts}.
     for (const L of r.launches ?? []) {
+      if (!L.ok) problems.push(`pad ${pad.address} launch ${L.index}: ${L.why ?? "unavailable"}`);
       for (const rp of L.readProblems ?? []) problems.push(`pad ${pad.address}: ${rp}`);
     }
   }
 
-  return {pads, padLaunches: withLaunches, walks, problems, discoveredPads, awaiting: awaitingOf(seed, problems)};
+  // Only appended launches are skipped in incremental discovery. The planner
+  // still refreshes every launch; failures and partial reads must be revisited.
+  const launchHighWater = {...(incremental ? state.launchHighWater : {})};
+  for (const p of withLaunches) {
+    if (!p.ok) continue;
+    const failed = p.launches.filter(l => !l.ok || l.readProblems?.length);
+    launchHighWater[p.pad.toLowerCase()] = failed.length ? Math.min(...failed.map(l => l.index)) : p.tokenCount;
+  }
+  return {pads, padLaunches: withLaunches, walks, problems, discoveredPads, launchHighWater, awaiting: awaitingOf(seed, problems)};
 }
 
 /**
@@ -1672,4 +1761,74 @@ function awaitingOf(seed, problems) {
     out.push({name, address, why, verified: false});
   }
   return out;
+}
+
+/** Targeted, freshly authenticated discovery for read-only job revalidation.
+ * Hints select a registry entry, never a target contract or economic value.
+ * Seeded Portals retain their normal trust root; remembered Portals must prove
+ * their CREATE address against a currently configured deployer.
+ */
+export async function discoverTarget(
+  rpc,
+  seed,
+  target,
+  { verify = verifySeedPad, read = readPadLaunches, feePlanning = false } = {},
+) {
+  const { pad, token, index, source } = target ?? {};
+  if (
+    !ADDRESS.test(pad ?? "") ||
+    !ADDRESS.test(token ?? "") ||
+    !Number.isSafeInteger(index) ||
+    index < 0
+  ) {
+    throw new Error(
+      "Target requires a Portal, token and authenticated registry index",
+    );
+  }
+  const seeded = (seed.pads ?? []).some(
+    (p) => typeof p === "string" && p.toLowerCase() === pad.toLowerCase(),
+  );
+  if (!seeded) {
+    const proof = /^deployer (0x[0-9a-fA-F]{40}) nonce ([0-9]+)$/.exec(
+      source ?? "",
+    );
+    if (
+      !proof ||
+      !(seed.deployers ?? []).some(
+        (d) => d.toLowerCase() === proof[1].toLowerCase(),
+      )
+    )
+      throw new Error("Target Portal has no configured provenance");
+    const nonce = Number(proof[2]);
+    if (
+      !Number.isSafeInteger(nonce) ||
+      contractAddress(proof[1], nonce).toLowerCase() !== pad.toLowerCase() ||
+      nonce >= (await rpc.nonce(proof[1]))
+    )
+      throw new Error("Target Portal CREATE provenance mismatch");
+  }
+  const portal = await verify(rpc, pad);
+  if (!portal.ok) throw new Error("Target Portal cannot be authenticated");
+  const page = await read(rpc, pad, portal.kind, { offset: index, limit: 1, ...(feePlanning ? {feePlanning:true} : {}) });
+  const launch = page.launches?.[0];
+  if (
+    !page.ok ||
+    page.launches.length !== 1 ||
+    !launch?.ok ||
+    launch.index !== index ||
+    !ADDRESS.test(launch.creator ?? "") ||
+    launch.creator === ZERO ||
+    !ADDRESS.test(launch.token ?? "") ||
+    launch.token.toLowerCase() !== token.toLowerCase()
+  )
+    throw new Error("Target registry membership mismatch or unreadable launch");
+  return {
+    pads: [portal],
+    padLaunches: [page],
+    walks: [],
+    discoveredPads: {},
+    awaiting: [],
+    problems: [...(launch.readProblems ?? [])],
+    scope: "target-only",
+  };
 }

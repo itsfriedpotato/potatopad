@@ -1749,6 +1749,9 @@ function ArgusLaunch({
                   token={read.address}
                   symbol={symbol}
                   creatorPaid={read.creatorPaid}
+                  creatorClaimed={read.creatorClaimed}
+                  creatorProcessorClaimed={read.creatorProcessorClaimed}
+                  claimsObservedAt={read.claimsObservedAt}
                   creatorTaxBps={read.allocation ? read.allocation.creator : null}
                 />
               </div>

@@ -1,11 +1,12 @@
 "use client";
+import {FeeProcessingStatus} from "./FeeProcessingStatus";
 
 import {useCallback, useEffect, useState} from "react";
 import {erc20Abi, formatUnits, parseAbi, toEventSelector, type Address} from "viem";
 
 import {
   canClaim,
-  feeButton,
+  claimOnlyFeeButton,
   feeFigures,
   hasPaidHistory,
   hasPending,
@@ -436,7 +437,7 @@ function PaidHistory({
           value={lifetime.paid}
           note={paidLifetimeNote(payout)}
         />
-        <Tile label="Still to be claimed" value={lifetime.parked} note={paidNote(payout)} />
+        <Tile label="Available to claim" value={lifetime.parked} note={paidNote(payout)} />
       </div>
 
       {/* The other legs, under both tiles rather than inside either, because
@@ -511,6 +512,9 @@ export function FeeClaimCard({
   /// and the block simply does not render. Never zero. A partial sum is a
   /// smaller, plausible, wrong number and this card must not print one.
   creatorPaid = null,
+  creatorClaimed = null,
+  creatorProcessorClaimed = null,
+  claimsObservedAt,
   /// The launch's creator share of the tax, in basis points, from the same
   /// allocation the Taxes card draws its donut from. Null on the v3 line and
   /// wherever it was not read.
@@ -524,6 +528,9 @@ export function FeeClaimCard({
   token: Address;
   symbol: string;
   creatorPaid?: CreatorPaidRead | null;
+  creatorClaimed?: CreatorPaidRead | null;
+  creatorProcessorClaimed?: CreatorPaidRead | null;
+  claimsObservedAt?: string;
   creatorTaxBps?: number | null;
 }) {
   /// Read from the shared context in lib/wallet.tsx, not held here. This card
@@ -534,6 +541,7 @@ export function FeeClaimCard({
   const {chosen, account, connect: connectWallet} = useWallet();
 
   const [status, setStatus] = useState<Status | null>(null);
+  const [feesObservedAt,setFeesObservedAt]=useState<string|null>(null);
   /// The connected wallet's OWN parked balance. Read separately from the view
   /// because it changes with the account, not with the token. Native 18dp.
   const [yoursNative18, setYoursNative18] = useState<bigint | null>(null);
@@ -943,6 +951,7 @@ export function FeeClaimCard({
         }
       }
 
+      setFeesObservedAt(new Date().toISOString());
       setStatus({
         kind: "ready",
         view: {
@@ -1019,7 +1028,7 @@ export function FeeClaimCard({
     []
   );
 
-  const locker = status?.kind === "ready" ? status.view.locker : null;
+  const locker = status?.kind === "ready" && !status.view.splitter ? status.view.locker : null;
 
   useEffect(() => {
     if (account && locker) void loadYours(account, locker);
@@ -1081,83 +1090,7 @@ export function FeeClaimCard({
        */
       const receiptOn = walletPublicClient(chosen?.provider) ?? pc;
 
-      /*
-       * 🔴 AND NOT WHEN THE CONNECTED WALLET IS THE CREATOR, WHICH IS THE HALF
-       * OF THE DEV-SELL FIX THAT `feeButton` ALONE DID NOT COVER.
-       *
-       * `feeButton` stopped offering a creator the combined collect-then-claim
-       * button and returns `claim` instead, but this branch decided on
-       * `pending` rather than on the
-       * action that button asked for. So a creator holding BOTH accrued fees and
-       * a credited share pressed a button reading "Claim your fees" and this
-       * still sent `collect()` from their wallet first. The label and the
-       * behaviour had come apart.
-       *
-       * `collect()` is not the sell - it harvests the locked position's fees and
-       * swaps nothing, so no bot labels it - but the operator's instruction was
-       * that neither `collect()` nor `distribute()` is reachable from a
-       * creator's own wallet, and this was the last path that reached one.
-       *
-       * Nothing is stranded by refusing it: the keeper runs collect() on every
-       * launch as the first half of its two-stage pass, and on the line where
-       * collect() itself pays rather than parking, the keeper's call pays the
-       * creator exactly as their own would have. What they lose is the ability
-       * to pay the gas for it themselves.
-       */
-      if (pending && !isCreator) {
-        setBusy("Collecting");
-        const hash = await wc.writeContract({
-          account,
-          address: view.locker,
-          abi: lockerAbi,
-          functionName: "collect",
-        });
-        setTxHash(hash);
-        const collected = await receiptOn
-          .waitForTransactionReceipt({hash, timeout: 90_000})
-          .catch(() => null);
-
-        // An UNCONFIRMED collect stops the flow, unlike an unconfirmed claim
-        // below. Everything after this reads the chain and decides from what it
-        // finds, and a read that may predate the collect is not evidence about
-        // it. Refusing to continue is the only honest move; the transaction link
-        // is already on screen.
-        if (!collected) {
-          setError(
-            "The collect was sent but we could not confirm it from here, so nothing else was done. Check the transaction below, then reload this page."
-          );
-          return;
-        }
-        if (collected.status === "reverted") {
-          setError("The collect reverted on chain and nothing moved.");
-          return;
-        }
-
-        // Re-read BEFORE deciding to claim, and gate on the fresh number.
-        //
-        // On the normal path `collect()` PUSHES: it pays the treasury and the
-        // creator directly inside that transaction, and `claimableNative18` only
-        // accrues when a push fails. So for most creators the refreshed figure
-        // is zero, their money is already in their wallet, and firing `claim()`
-        // anyway would revert with NothingToClaim and cost them a failed
-        // transaction to learn it.
-        const refreshedNative18 = await loadYours(account, view.locker);
-        // NULL IS NOT ZERO, and conflating them was the second half of the same
-        // defect: `loadYours` used to answer a FAILED READ with 0n, which this
-        // line then read as "nothing is parked, we are done" and returned on. A
-        // creator whose push had failed would have been told nothing at all.
-        if (refreshedNative18 === null) {
-          setError(
-            "The collect landed, but your parked balance could not be read afterwards, so nothing was claimed. Reload this page and claim if a balance is showing."
-          );
-          return;
-        }
-        if (refreshedNative18 === 0n) {
-          await load();
-          return;
-        }
-      }
-
+      // Claim is a single withdrawal. Processing is requested separately.
       setBusy("Claiming");
       const hash = await wc.writeContract({
         account,
@@ -1243,6 +1176,11 @@ export function FeeClaimCard({
         })
         .then(() => true)
         .catch(() => false);
+      // A failed probe may be an RPC outage, not proof of the old selector.
+      // Require a successful legacy simulation before asking for its signature.
+      if (!claimFor) await sim.simulateContract({
+        account, address: splitter, abi: splitterFeeAbi, functionName: "claim", chain: arc,
+      });
 
       const hash = await wc.writeContract({
         account,
@@ -1494,7 +1432,7 @@ export function FeeClaimCard({
   const waiting = waitingPot(v);
   const share = creatorShareOfWaiting(v);
   const dividends = dividendShareOfWaiting(v);
-  const btn = feeButton({view: v, account, yoursNative18, busy});
+  const btn = claimOnlyFeeButton({view: v, account, yoursNative18, busy});
 
   /* 🔴 THE LEADING IS GATED ON THE QUOTE, AND THAT IS NOT FUSSINESS. A dollar
      figure is short and never wraps, so `leading-none` has been right for
@@ -1570,6 +1508,18 @@ export function FeeClaimCard({
           creator could sit on this page looking at $23 while thousands of
           dollars of their own money went unmentioned. That is the confusion this
           section exists to end. */}
+      <FeeProcessingStatus token={token} />
+      {feesObservedAt && <p className="mt-2 text-xs text-muted">Fee balances and any price estimates observed {new Date(feesObservedAt).toLocaleString()}.</p>}
+      <p className="mt-2 text-xs text-muted">For existing contracts, external processing calls remain possible. This Claim action only withdraws credited funds.</p>
+      <div className="mt-5 border-b border-line pb-5">
+        <Eyebrow>Previously claimed</Eyebrow>
+        {creatorClaimed ? <p className="mt-2 text-sm">{formatUnits(BigInt(creatorClaimed.usdc6)*1000000000000n+BigInt(creatorClaimed.nativeUsdc18??"0"),18)} USDC
+          {BigInt(creatorClaimed.quoteRaw)>0n && creatorClaimed.quote && <> · {formatUnits(BigInt(creatorClaimed.quoteRaw),creatorClaimed.quote.decimals)} {creatorClaimed.quote.symbol}</>}
+          {BigInt(creatorClaimed.token18)>0n && <> · {formatUnits(BigInt(creatorClaimed.token18),18)} {symbol}</>}
+        </p>:<p className="mt-2 text-xs text-muted">Withdrawal history unavailable or still indexing.</p>}
+        {!v.splitter && <p className="mt-2 text-xs">Separate tax processor: {creatorProcessorClaimed?`${formatUnits(BigInt(creatorProcessorClaimed.nativeUsdc18??"0"),18)} USDC withdrawn`:'withdrawal history unavailable or still indexing'}.</p>}
+        <p className="mt-2 text-xs text-muted">Confirmed withdrawals from this fee vault only. Automatic payouts and separate tax-processor payments are not counted as withdrawals here. {claimsObservedAt && <>History checked {new Date(claimsObservedAt).toLocaleString()}; refresh after a new claim.</>}</p>
+      </div>
       <TaxClaim view={v} account={account} busy={busy} onClaim={claimTax} />
 
       {/* WHAT HAS ACTUALLY BEEN PAID, above the pool figure, because it is the
@@ -1585,6 +1535,14 @@ export function FeeClaimCard({
         onClaim={() => void claimParked()}
       />
 
+      {/* A missing historical log walk cannot disable a known on-chain credit. */}
+      {!hasPaidHistory(payout) && parkedClaim.show && (
+        <button type="button" onClick={() => void claimParked()} disabled={parkedClaim.disabled}
+          className={`mt-4 w-full rounded-[6px] border border-gold-lo py-3 text-[14px] font-medium text-gold disabled:opacity-40 ${FOCUS}`}>
+          {parkedClaim.label}
+        </button>
+      )}
+
       <div className="mt-5">
         {/* "Earned, still in the pool", DELIBERATELY NOT "still to be claimed".
             This figure is uncollected Uniswap fees sitting in the locked
@@ -1593,7 +1551,7 @@ export function FeeClaimCard({
             claim vocabulary above would make the label state something false
             about where the money is and who can move it. The claim question is
             answered by the block above instead, which is a different pot. */}
-        <Eyebrow>Earned, not yet paid out</Eyebrow>
+        <Eyebrow>Awaiting processing — still in the pool</Eyebrow>
         {v.pendingKnown && (
           // ONE figure, deliberately larger than every other number on the card.
           // Two matched figures read as a pair to be reconciled, and these two
@@ -1801,7 +1759,7 @@ export function FeeClaimCard({
           still shows on any launch: real parked money is never hidden, whatever
           the allocation says now, because an allocation can have changed since
           it was parked. */}
-      {account &&
+      {account && !v.splitter &&
         (yoursNative18 === null ? v.splitCreatorBps !== 0 : yoursNative18 > 0n) && (
       <div className="mt-5 border-t border-line pt-5">
         <Eyebrow>Held here for your wallet</Eyebrow>
@@ -1842,7 +1800,7 @@ export function FeeClaimCard({
         </a>
       )}
 
-      {btn.action !== "connect" ? (
+      {(!v.splitter || !account) && (btn.action !== "connect" ? (
         <button
           type="button"
           onClick={() => void run()}
@@ -1859,15 +1817,14 @@ export function FeeClaimCard({
         >
           {btn.label}
         </button>
-      )}
+      ))}
 
       {account && pending && !isCreator && !claimable && (
         // The permissionless crank, labelled so a visitor understands what they
         // are doing. Nothing here pays them; they are pushing somebody else's
         // fees out of the pool and paying the gas to do it.
         <p className="mt-3 text-[10px] leading-relaxed text-muted">
-          Anyone can run this. It moves the creator&apos;s and the treasury&apos;s fees along, not
-          yours, and you cover the gas.
+          Processing is separate from claiming. Use Request processing to ask the keeper to evaluate these fees.
         </p>
       )}
     </Shell>

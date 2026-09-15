@@ -1,0 +1,34 @@
+{
+  "parentCommit": "61aa60eeb28326f24b2e29875f25909de73c2ec7",
+  "scope": "Documentation and read-only measurement pass. Full planner timed out; eight isolated qualification checks passed; public fallback unavailable here. Source-derived mandatory request bound establishes capacity gate at current pacing. No production code change, push, deployment or public transaction. Stale-count qualification is a fixture error, not provider failure.",
+  "sourceHashes": {
+    "contracts-ark/tools/keeper/keeper.mjs": "e55509b0a7cfaf9f8476da0073d46fb4c8af957073a79d20a4fbd7366761bbb6",
+    "contracts-ark/tools/keeper/lib/discover.mjs": "63af8dd149e103d2da041508907fc9666ea4ea4c9c3ba3de59cb75ac009e8274",
+    "contracts-ark/tools/keeper/lib/plan.mjs": "39042f575e24ee3b3bb5bd2248e078200596e134a99fa45f6086b9461233b855",
+    "contracts-ark/tools/keeper/lib/lines.mjs": "3c0b4999f76d025c50b68c1e3fb9a2ed4e0e94f8e3885b2872d673d0a8d03993",
+    "contracts-ark/tools/keeper/lib/rpc.mjs": "c8018de989d22de84acda1bf87d6319a8f544457dd638ac364d70e9b2fa87109",
+    "contracts-ark/tools/keeper/lib/history.mjs": "b47b9641f23277826af472c0548a7f7ef13b038d819d0480e3c82665519997a5",
+    "contracts-ark/tools/keeper/service/planning-benchmark.mjs": "40297d9b02d0076c0ec63318a8ae81ed7a81ff6e53dfa113e86bad407d5f50e3",
+    "contracts-ark/tools/keeper/service/failure.mjs": "17e8fd08847629f411961d11ae969cf08335689cfcde6df74bc3d4749b77a7ab",
+    "contracts-ark/tools/keeper/service/planner.mjs": "693bfa29479298728f91a1667fe8940efc049858ef20b056becc287f496b2043",
+    "docs/fee-processing/RPC_CAPACITY_GATE.md": "c06163aa4d53e5cf44d9a0a0c0050d3e806d70828deda34a4fa681ab21ef443b",
+    "docs/fee-processing/RELEASE_A_REVIEW_PACKAGE.md": "00c1b0a5bde1489a2503ab6c6d89bcaae49928c5cf7ecf4e890491792943f140",
+    "docs/fee-processing/OPERATIONS.md": "7c318664efea37441907b00fcc62e033a4fe2093987898bae607dd67c8ee86f3"
+  },
+  "evidenceHashes": {
+    "argus-full-diagnostic.json": "21c65e0456a8d6c75d0e8fa9259f5fc30573f39cd3383aa95229570675c71cc6",
+    "argus-full-diagnostic.log": "401c1e803f5e673fdd0320a27874a26d1bead5162f1fab82d46cf852b57446f6",
+    "argus-rpc-qualification.mjs": "aac10578d0cb01c8fed98f6c64f76faecb6a0606c4e75eca6ae76d6b3d987020",
+    "argus-rpc-qualification.json": "6862db81bee44a686d825e8fe10a518134604c338642076f43a22c0eb6c4e0b3",
+    "argus-rpc-qualification.log": "0a8ef9ac6d38a0e8cecd226f4a81b0b25b81cb0ade80433406676675ea180b7c",
+    "argus-rpc-qualification-stale-count.json": "2f79e6f63dc630fbb85d5ad87d686b3d3ebaf7dba1a8c2fd168bc4ca9e98b9e5",
+    "argus-rpc-qualification-stale-count.log": "23508c76b7b81856e5171fd16b7cff07850041e2e33cafc3f7a942c63966becd",
+    "argus-fallback-availability.json": "ce0e7c97466c2ae51bba0dea46560214d440882a190dbef30b16269df1e0d7fd",
+    "argus-planning-floor.mjs": "f02c03046c3a92e3cccaea883f3d98eaea8d3f778a5a34ad5fbd7387d74af571",
+    "argus-planning-floor.json": "b160fc89d6253de8b7f1d3b150408307c5f2eee0137f574c43389a57b20db1e8",
+    "argus-capacity-canonical.json": "9d0ba5a2a0cd3b5d1e4a7beb46859a42389b0f3c339fa73bcb090a6465278977",
+    "registry-input.json": "ef13dea73b3521688dfb405e2da5d53c6495059c2cec1cb01e8aed11e5592457",
+    "qualification-reference.json": "333034f9458cee48c5be817e26e54cd5f850b5b9071085790efcc179d5cc6f47",
+    "history-progress.json": "6935ded9f8565996ccdc7d430d0e8c175eaf8c9c44febbe0db8738a1159fc757"
+  }
+}

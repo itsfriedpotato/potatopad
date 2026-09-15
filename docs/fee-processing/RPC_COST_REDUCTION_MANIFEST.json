@@ -1,0 +1,25 @@
+{
+  "scope": "First Release A historical-read cache optimization; no completed production throughput claim",
+  "sources": {
+    "contracts-ark/tools/keeper/lib/rpc.mjs": "5cd6736553992bb00f72a4a7cc688cac88a4bcca345c162f476b41be938df3e3",
+    "contracts-ark/tools/keeper/service/discovery-performance.test.mjs": "0f5664dbde9d4b7f1ccee9a11189a4c49aeb09912f3c3d19e5c196a8e789af3b",
+    "docs/fee-processing/RPC_COST_REDUCTION.md": "d92dd06bd958c17d16bfac98e8614a299414c36295ab9d4cde48df8c04ecceaa",
+    "docs/fee-processing/RELEASE_A_REVIEW_PACKAGE.md": "377acb947adb198864e124bdb3e828f1b6b4c87e68f06164e1ee6bd948b2e60f"
+  },
+  "evidence": {
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-reduction/keeper.log": "1c984c97b6f36adcda621e0e7021c333b3fbe45f37156f7b477ce0a1f28c124d",
+    "/Users/slabz/Desktop/Agent Mac/outputs/ARGUS_FEE_RELIABILITY_2026-09-13/rpc-cost-reduction/service.log": "53c78e8500bf724aaa5737605f373c2a45641f1a0d4616e491e2043ef5b8ca15"
+  },
+  "tests": {
+    "service": {
+      "passed": 113,
+      "failed": 0,
+      "skipped": 0
+    },
+    "keeper": {
+      "passed": 127,
+      "failed": 0,
+      "skipped": 0
+    }
+  }
+}
