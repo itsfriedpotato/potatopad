@@ -4147,6 +4147,81 @@ describe("Portal #6: the launch names its own quote", () => {
    * 18-decimal quote goes on to be scaled at USDC's six. What stops it is the
    * pad-width guard: one pad answers one width for every key.
    */
+  /**
+   * 🔴 ONE BAD REGISTRY PAGE USED TO BLACK OUT AN ENTIRE PORTAL. The batched
+   * `getTokens` read rejected a page whose length was not exact, or that
+   * carried a zero or a duplicate, by returning `ok:false, launches:[]` for the
+   * WHOLE pad. On Portal #6 that is 268 launches: no collect, no syncDeposit,
+   * no distribute for any of them, because of one malformed word.
+   *
+   * The strictness is right and is kept: the batch result is discarded whole,
+   * never repaired. What changed is the blast radius. The per-index path that
+   * already existed for the unbatched case now catches the fall, so the pad is
+   * read one launch at a time instead of not at all. Slow beats absent.
+   *
+   * The poisoned page is served to the FIRST `getTokens` only. With one token
+   * the batch call and the per-index call are byte-identical, so call order is
+   * the only thing that can tell them apart, and it is exactly what the
+   * fallback depends on.
+   *
+   * KILLED BY: restoring either `return {pad, kind, ok:false, ... launches:[]}`
+   * in `readPadLaunches` - the original defect, and this goes red with
+   * `launches.length` 0.
+   */
+  it("falls back to one read per index when a registry page is malformed, instead of losing the pad", async () => {
+    const zeroEleven = ret(...Array.from({length: 11}, () => w(0)));
+    const record = elevenWords();
+    let pages = 0;
+    const rpc = fakeRpc(
+      chainOf([
+        unboundFake("portal6-badpage", PAD6, WHY6, (data) => {
+          const sel = data.slice(0, 10);
+          if (sel === SEL.launches) {
+            return {result: data.slice(10).toLowerCase() === aWord(ZEROA) ? zeroEleven : record};
+          }
+          if (sel === SEL.tokenCount) return {result: ret(w(1))};
+          if (sel === SEL.launchStructWords) return {result: ret(w(11))};
+          if (sel === SEL.getTokens) {
+            // The batch page names the zero address, which is exactly the
+            // "zero or duplicate registry entries" refusal. Every later page,
+            // which is the per-index fallback, is well formed.
+            pages += 1;
+            return {result: ret(w(32), w(1), aWord(pages === 1 ? ZEROA : TOKEN6))};
+          }
+          if (sel === SEL.maxTaxBps) return {result: ret(w(1000))};
+          if (sel === SEL.poolManager) return {result: ret(aWord("0x8366a39cc670b4001a1121b8f6a443a643e40951"))};
+          if (sel === SEL.splitterImpl) return {result: ret(aWord("0x6666000000000000000000000000000000000050"))};
+          return REVERT_NO_DATA;
+        }),
+        contractFake("portal6-badpage-token", "ArgusV4LaunchToken", TOKEN6, {
+          answers: {
+            [SEL.symbol]: {result: str("SIX")},
+            [SEL.decimals]: {result: ret(w(18))},
+            [SEL.totalSupply]: {result: ret(w(10n ** 27n))},
+            [SEL.rewardTracker]: {result: ret(aWord(TRACKER6))},
+            [SEL.rewardMode]: {result: ret(w(1))},
+          },
+        }),
+        contractFake("portal6-badpage-splitter", "ArgusV4HookedSplitter", SPLITTER6, {
+          answers: {[SEL.rewardTracker]: {result: ret(aWord(TRACKER6))}},
+        }),
+        contractFake("portal6-badpage-hook", "ArgusV4TaxHook", HOOK6, {
+          answers: {[SEL.bonded]: {result: ret(w(0))}, [SEL.bondBound]: {result: ret(w(1))}},
+        }),
+        contractFake("portal6-badpage-quote", "IERC20Metadata", WETH, {
+          answers: {[SEL.decimals]: {result: ret(w(18))}, [SEL.symbol]: {result: str("WETH")}},
+        }),
+      ])
+    );
+
+    const pad = await readPadLaunches(rpc, PAD6, "v4hooked");
+    assert.equal(pad.ok, true, `a malformed page must degrade the pad, not lose it: ${pad.why}`);
+    assert.equal(pad.launches.length, 1, "the launch must still be discovered, one read at a time");
+    assert.equal(pad.launches[0].ok, true, `and it must decode: ${pad.launches[0].why}`);
+    assert.equal(pad.launches[0].token.toLowerCase(), TOKEN6.toLowerCase());
+    assert.ok(pages >= 2, "the fallback must actually have re-read the index, not reused the bad page");
+  });
+
   it("does not read an eleven-word record as ten, or a ten-word record as eleven", async () => {
     const at = (words) =>
       fakeRpc(
@@ -6406,6 +6481,12 @@ describe("the RPC fake roster", () => {
       "padkind-v4bond",
       // A #5 splitter that declares claim(address) and must never be asked it.
       "portal5-claim-splitter",
+      // The malformed-registry-page fallback's own parts. Same contracts as
+      // the Portal #6 set below, separate ids so the roster stays one-to-one.
+      "portal6-badpage-hook",
+      "portal6-badpage-quote",
+      "portal6-badpage-splitter",
+      "portal6-badpage-token",
       // Portal #6's parts. Its token, splitter and hook are bound to the in-tree
       // contracts whose selectors #6's own compiled ABIs (763b8fd) keep for
       // every call the keeper makes; its locker IS `ArgusV4HookedLocker`, and
@@ -6509,6 +6590,7 @@ describe("the RPC fake roster", () => {
       // `ArgusV4Portal6.sol` lives on `feat/portal6-quote-allowlist`; binding
       // these to the in-tree `ArgusV4HookedPortal` would assert its ten-word
       // ABI about an eleven-word pad. When #6 lands here, both become bound.
+      "portal6-badpage",
       "portal6-launches",
       "portal6-pad",
       // 🔴 PORTAL #7's OWN CONTRACTS, RECORDED RATHER THAN UNBOUND. Their source

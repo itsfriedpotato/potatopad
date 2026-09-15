@@ -290,8 +290,17 @@ export class Rpc {
   }
 
   /**
-   * The request pacer. One in flight at a time, `minIntervalMs` apart, and
-   * tracked PER ENDPOINT so a reserve does not inherit the primary's queue.
+   * The request pacer: starts are `minIntervalMs` apart, tracked PER ENDPOINT
+   * so a reserve does not inherit the primary's queue.
+   *
+   * 🔴 IT DOES NOT SERIALISE, AND THE COMMENT HERE USED TO SAY IT DID. Slots
+   * are RESERVED monotonically, so N overlapping callers still leave one
+   * interval between successive requests: the RATE is pinned at 1/interval
+   * however concurrent the caller is, while more than one request can be in
+   * flight. That distinction matters now that discovery reads several launches
+   * at once - see `defaultLaunchConcurrency` - because it is what makes that
+   * safe for the rate limit while still being something an operator may want to
+   * turn down for a host that limits connections.
    */
   async _slot() {
     const h = this.health[this._active];

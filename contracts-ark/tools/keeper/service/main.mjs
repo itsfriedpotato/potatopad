@@ -74,6 +74,32 @@ if (role === "executor") {
     );
   if (!process.env.FEE_DURABLE_KEY)
     throw new Error("Dedicated signing key required");
+  /**
+   * 🔴 "DEDICATED" WAS ASSERTED AND NOT CHECKED, AND THE CUTOVER IS EXACTLY
+   * WHEN IT BREAKS. `store.withSender` takes a Postgres advisory lock keyed on
+   * `${chain}:${signer}`, but the legacy keeper takes no lock at all. Point
+   * both at one wallet and they each read `getTransactionCount("pending")`,
+   * each build a transaction on the same nonce, and one replaces the other.
+   * `engine.reconcile()` then marks the attempt `'unknown'`, a state it
+   * deliberately refuses to guess about, so the queue stalls until a human
+   * resolves it by hand.
+   *
+   * Comparing the keys is enough and does not need an address: two identical
+   * secrets are the same signer, and the failure needs them to be identical.
+   * Normalised for case and an optional `0x`, because the same key written two
+   * ways is still one wallet.
+   */
+  const normaliseKey = (k) => String(k).trim().toLowerCase().replace(/^0x/, "");
+  if (
+    process.env.ARK_KEEPER_KEY &&
+    normaliseKey(process.env.ARK_KEEPER_KEY) === normaliseKey(process.env.FEE_DURABLE_KEY)
+  ) {
+    throw new Error(
+      "FEE_DURABLE_KEY is the legacy keeper's ARK_KEEPER_KEY. Two senders on one " +
+        "nonce replace each other's transactions and strand the queue in 'unknown'. " +
+        "Fund a separate wallet for the durable executor.",
+    );
+  }
   executor = new Executor({
     store: s,
     chain: new Chain(c, process.env.FEE_DURABLE_KEY),

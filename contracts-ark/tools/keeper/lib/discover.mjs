@@ -874,7 +874,27 @@ function asInt24(w) {
  * the v4 tracker is read from the token (`rewardTracker()`), and the v3 tracker
  * from the pad's struct, and neither is inferred from the other.
  */
-export async function readPadLaunches(rpc, pad, kind, {limit = 500, offset = 0, concurrency = 4, registryOnly = false, feePlanning = false} = {}) {
+/**
+ * 🔴 CONCURRENCY IS TUNABLE BECAUSE THE RIGHT VALUE DEPENDS ON THE ENDPOINT,
+ * AND THE ENDPOINT IS NOT A CONSTANT. Four overlapping reads do NOT raise the
+ * request RATE - `Rpc._slot` reserves slots `minIntervalMs` apart whatever the
+ * caller does, so the rate is pinned at 1/interval either way - but they do
+ * raise the number of connections a host is asked to hold open at once, and
+ * endpoints differ on that far more than they differ on rate.
+ *
+ * Set `FEE_LAUNCH_CONCURRENCY=1` to make discovery strictly serial against a
+ * fragile host without editing code or redeploying a different default.
+ */
+export function defaultLaunchConcurrency(env = process.env) {
+  if (env.FEE_LAUNCH_CONCURRENCY === undefined) return 4;
+  const value = Number(env.FEE_LAUNCH_CONCURRENCY);
+  if (!Number.isSafeInteger(value) || value < 1 || value > 16) {
+    throw new Error("FEE_LAUNCH_CONCURRENCY must be an integer from 1 to 16");
+  }
+  return value;
+}
+
+export async function readPadLaunches(rpc, pad, kind, {limit = 500, offset = 0, concurrency = defaultLaunchConcurrency(), registryOnly = false, feePlanning = false} = {}) {
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) throw new Error("Invalid launch page");
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 16) throw new Error("Invalid launch concurrency");
   const tc = await rpc.call(pad, SEL.tokenCount);
@@ -930,15 +950,38 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500, offset = 0, 
 
   const count = Math.max(0, Math.min(n, offset + limit) - offset);
   let tokens;
+  /**
+   * Why the batched page was not used, when it was not. Carried onto the result
+   * so an operator sees the degradation rather than inferring it from a run
+   * that merely took longer.
+   */
+  let pageFellBack = null;
   if (count) {
     const page = await rpc.call(pad, SEL.getTokens + encUint(offset) + encUint(count));
     if (!page.ok || page.ret.length !== 2 + 64 * (count + 2) || word(page.ret, 0) !== 32n || word(page.ret, 1) !== BigInt(count)) {
-      return {pad, kind, ok:false, tokenCount:n, launches:[], why:"getTokens() returned an incomplete registry page"};
+      pageFellBack = "getTokens() returned an incomplete registry page";
+    } else {
+      tokens = Array.from({length:count}, (_, j) => addrWord(page.ret, j + 2));
+      if (tokens.some(t => t === ZERO) || new Set(tokens).size !== tokens.length) {
+        pageFellBack = "getTokens() returned zero or duplicate registry entries";
+        tokens = undefined;
+      }
     }
-    tokens = Array.from({length:count}, (_, j) => addrWord(page.ret, j + 2));
-    if (tokens.some(t => t === ZERO) || new Set(tokens).size !== tokens.length) {
-      return {pad, kind, ok:false, tokenCount:n, launches:[], why:"getTokens() returned zero or duplicate registry entries"};
-    }
+  }
+  // 🔴 A BAD BATCH PAGE DEGRADES TO ONE READ PER INDEX. IT USED TO BLACK OUT
+  // THE WHOLE PORTAL. Both checks above `return`ed `ok:false, launches:[]`, so
+  // one malformed or duplicate-bearing page meant no collect, no syncDeposit
+  // and no distribute for EVERY token on that pad - 268 launches on Portal #6
+  // lost to one bad word. That is the opposite of the intended failure
+  // direction: the strictness is right, and the blast radius was wrong.
+  //
+  // The per-index path already existed below for the unbatched case, so the
+  // fallback costs nothing to build. It costs one `eth_call` per launch instead
+  // of one per page, which is slow and paced, and slow beats absent. The batch
+  // result is still not trusted: it is discarded entirely, not repaired.
+  if (pageFellBack) {
+    // eslint-disable-next-line no-console -- the keeper's report is stdout
+    console.error(`  ${pad}: ${pageFellBack}; falling back to one read per index`);
   }
   const readOne = async i => {
     let token;
