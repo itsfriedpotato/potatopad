@@ -1,6 +1,17 @@
 import {formatUnits} from "viem";
 
-import {KEEPERS, KEEPER_MIN_USDC, KEEPER_RUNWAY_ALERT_DAYS, KEEPER_RUNWAY_WARN_DAYS} from "../config";
+import {
+  BURN_MIN_DROPS,
+  BURN_MIN_WINDOW_HOURS,
+  DEPLOY_RESERVE_ALERT_USDC,
+  DEPLOY_RESERVE_WARN_USDC,
+  KEEPERS,
+  KEEPER_MIN_USDC,
+  KEEPER_RUNWAY_ALERT_DAYS,
+  KEEPER_RUNWAY_WARN_DAYS,
+  KEEPER_WARM_WARN_USDC,
+  type KeeperModel,
+} from "../config";
 import {read} from "../rpc";
 import type {Check, Level} from "../types";
 
@@ -33,29 +44,79 @@ export function recordBalance(id: string, atMs: number, wei: bigint): void {
   history.set(id, s);
 }
 
-/// USDC per day, or null when it cannot be measured yet.
+/// What a burn measurement is, when there is one.
+export type Burn = {
+  perDay: number;
+  /// The measured span the rate came from. Printed, always: a rate without its
+  /// window is the thing that produced "$7865.95/day".
+  hours: number;
+  /// How many separate decreases made it up.
+  drops: number;
+};
+
+/// Why a rate could not be measured, in words a person can read off the panel.
+export type NoBurn = {hours: number; drops: number; reason: "window" | "evidence"};
+
+/// USDC per day, or the reason there is no such number yet.
 ///
-/// Measured from the OLDEST sample rather than the previous one: consecutive
-/// readings five minutes apart differ by a rounding error on a wallet that sends
-/// one transaction an hour, and dividing by that noise produces a runway of
-/// either four hours or nine years depending on which pair you took.
-export function burnPerDay(id: string, nowMs: number, nowWei: bigint): number | null {
-  const s = history.get(id);
-  if (!s || s.length === 0) return null;
-  const first = s[0];
-  const hours = (nowMs - first.atMs) / 3_600_000;
-  /// Under an hour of history is not a rate.
-  if (hours < 1) return null;
-  const spentWei = first.wei - nowWei;
-  /// A wallet that was topped up mid-window has a negative spend. That is not a
-  /// burn rate of zero, it is a window that no longer describes anything, so the
-  /// history is dropped and measurement starts again from here.
-  if (spentWei <= 0n) {
-    history.set(id, [{atMs: nowMs, wei: nowWei}]);
-    return null;
+/// 🔴 THIS FUNCTION PRODUCED "$7865.95/day" AND EVERY CHANGE HERE IS ABOUT THAT.
+/// The old version took the oldest sample, subtracted the current one, divided
+/// by the elapsed hours and multiplied by 24, with a floor of ONE HOUR of
+/// history. So a single ~$328 outflow - one deployment, one funding move - that
+/// happened to land in a 60 minute window became a $7,866 per day habit, and the
+/// runway computed from it read "About 0.0 days left" on a wallet nobody had
+/// touched in a week. Three separate faults, all fixed here:
+///
+/// 1. ONE HOUR IS NOT A HABIT. The window floor is now
+///    {BURN_MIN_WINDOW_HOURS}, six hours, so the multiplier is 4 rather than 24.
+///
+/// 2. TWO POINTS CANNOT TELL A RATE FROM AN EVENT. A six hour window containing
+///    exactly one spend is the same lie told more slowly, so a rate now also
+///    needs {BURN_MIN_DROPS} separate decreases before it is believed. One
+///    deployment is one drop and stays unmeasured, which is the correct answer.
+///
+/// 3. A TOP-UP NO LONGER DESTROYS THE WINDOW. The old code saw a negative net
+///    spend, threw the entire history away and restarted the one hour warm-up -
+///    so a hand-topped-up wallet spent its life in the exact state where the
+///    number is worst. Outflow is now the sum of the DECREASES between
+///    consecutive samples, which ignores deposits instead of being confused by
+///    them, and is a truer measure of spending anyway.
+export function burnPerDay(id: string, nowMs: number, nowWei: bigint): Burn | NoBurn {
+  const s = history.get(id) ?? [];
+  const series = [...s, {atMs: nowMs, wei: nowWei}];
+  const hours = (nowMs - (series[0]?.atMs ?? nowMs)) / 3_600_000;
+
+  let outWei = 0n;
+  let drops = 0;
+  for (let i = 1; i < series.length; i += 1) {
+    const delta = series[i - 1].wei - series[i].wei;
+    if (delta > 0n) {
+      outWei += delta;
+      drops += 1;
+    }
   }
-  const spent = Number(formatUnits(spentWei, 18));
-  return (spent / hours) * 24;
+
+  if (hours < BURN_MIN_WINDOW_HOURS) return {hours, drops, reason: "window"};
+  if (drops < BURN_MIN_DROPS || outWei <= 0n) return {hours, drops, reason: "evidence"};
+  const spent = Number(formatUnits(outWei, 18));
+  return {perDay: (spent / hours) * 24, hours, drops};
+}
+
+export function measured(b: Burn | NoBurn): b is Burn {
+  return (b as Burn).perDay !== undefined;
+}
+
+/// Days, phrased so it never claims more precision than it has.
+///
+/// 🔴 `days.toFixed(1)` PRINTED "0.0" FOR ANYTHING UNDER 72 MINUTES, which reads
+/// as "this wallet is empty right now" and was half of what made the quoted
+/// sentence alarming. Under a day is said in hours; a very short runway is said
+/// as "under an hour" rather than as a decimal that rounds to nothing.
+export function sayDays(days: number): string {
+  if (days >= 2) return `about ${days.toFixed(0)} days`;
+  const hours = days * 24;
+  if (hours >= 1.5) return `about ${hours.toFixed(0)} hours`;
+  return "under an hour";
 }
 
 export function runwayLevel(usdc: number, perDay: number | null): {level: Level; days: number | null} {
@@ -65,6 +126,77 @@ export function runwayLevel(usdc: number, perDay: number | null): {level: Level;
   if (days <= KEEPER_RUNWAY_ALERT_DAYS) return {level: "alert", days};
   if (days <= KEEPER_RUNWAY_WARN_DAYS) return {level: "warn", days};
   return {level: "ok", days};
+}
+
+/// The deploy wallet's alarm, which is a reserve question and not a rate one.
+///
+/// 🔴 THE OPERATOR WROTE THE SPEC: "Not needed hourly, but a launch or a fix
+/// waits on it." So this must never be a schedule and never a day count. It is a
+/// threshold crossing on one question - can this wallet still pay for the next
+/// job - and the floor is the repo's own answer rather than a number invented
+/// here: every deploy script in contracts-ark/script requires
+/// `MIN_DEPLOYER_BALANCE = 3e18` and refuses to run below it.
+export function reserveLevel(usdc: number): Level {
+  if (usdc < DEPLOY_RESERVE_ALERT_USDC) return "alert";
+  if (usdc < DEPLOY_RESERVE_WARN_USDC) return "warn";
+  return "ok";
+}
+
+/// What the row says, for each model. Split out so the wording is testable and
+/// so no branch can quietly go back to printing a runway on a reserve wallet.
+export function describe(
+  model: KeeperModel,
+  usdc: number,
+  burn: Burn | NoBurn,
+  what: string
+): {level: Level; detail: string} {
+  if (model === "reserve") {
+    const level = reserveLevel(usdc);
+    const spend = measured(burn)
+      ? `Recent outflow is $${burn.perDay.toFixed(2)}/day measured over ${burn.hours.toFixed(0)}h, but this wallet spends in lumps rather than at a rate, so that is context and not a countdown. `
+      : `Its spending is event driven, so no daily rate is quoted for it. `;
+    const head =
+      level === "alert"
+        ? `🔴 TOP THIS UP BEFORE THE NEXT LAUNCH. At $${usdc.toFixed(2)} it is under the $${DEPLOY_RESERVE_ALERT_USDC} floor every deploy script in contracts-ark/script requires, so a deploy or a fix would refuse to start.`
+        : level === "warn"
+          ? `Getting thin at $${usdc.toFixed(2)}. The deploy scripts refuse to run under $${DEPLOY_RESERVE_ALERT_USDC}, so there is roughly one job of headroom left.`
+          : `Holding $${usdc.toFixed(2)}, comfortably above the $${DEPLOY_RESERVE_ALERT_USDC} the deploy scripts require.`;
+    return {level, detail: `${head} ${spend}${what}`};
+  }
+
+  if (!measured(burn)) {
+    /// 🔴 THE BALANCE FLOOR CARRIES THE WARM-UP, because nothing else can. The
+    /// history is in memory and every redeploy restarts it, so a rate keeper
+    /// spends six hours after each deploy with no runway estimate at all. An
+    /// absolute warning needs no history and covers exactly that gap.
+    const floor = runwayLevel(usdc, null).level;
+    const level: Level =
+      floor === "alert" ? "alert" : usdc < KEEPER_WARM_WARN_USDC ? "warn" : "ok";
+    const why =
+      burn.reason === "window"
+        ? `only ${burn.hours.toFixed(1)}h of history so far, and a rate is not quoted under ${BURN_MIN_WINDOW_HOURS}h`
+        : `${burn.drops} separate outflow(s) across ${burn.hours.toFixed(1)}h, and a rate needs at least ${BURN_MIN_DROPS} before one spend can be told from a habit`;
+    const thin =
+      level === "warn"
+        ? ` The balance alone is thin: under $${KEEPER_WARM_WARN_USDC} on a wallet that cranks hourly.`
+        : "";
+    return {
+      level,
+      detail: `${what} Runway cannot be estimated yet: ${why}. This is the balance alone.${thin}`,
+    };
+  }
+
+  const {level, days} = runwayLevel(usdc, burn.perDay);
+  const runway =
+    days === null
+      ? `Runway cannot be estimated.`
+      : `That is ${sayDays(days)} left at this rate.`;
+  return {
+    level,
+    detail:
+      `Spending $${burn.perDay.toFixed(2)}/day, measured across ${burn.hours.toFixed(0)}h ` +
+      `and ${burn.drops} separate outflows. ${runway} ${what}`,
+  };
 }
 
 export async function keeperGas(atMs: number): Promise<Check[]> {
@@ -88,9 +220,9 @@ export async function keeperGas(atMs: number): Promise<Check[]> {
 
     const wei = got.value;
     const usdc = Number(formatUnits(wei, 18));
-    const perDay = burnPerDay(k.id, atMs, wei);
+    const burn = burnPerDay(k.id, atMs, wei);
     recordBalance(k.id, atMs, wei);
-    const {level, days} = runwayLevel(usdc, perDay);
+    const {level, detail} = describe(k.model, usdc, burn, k.what);
 
     /// 🔴 THE `dormant` EXEMPTION IS GONE, AND ITS REMOVAL IS THE POINT.
     ///
@@ -116,10 +248,7 @@ export async function keeperGas(atMs: number): Promise<Check[]> {
       group: "keepers",
       level,
       value: `$${usdc.toFixed(2)}`,
-      detail:
-        days === null
-          ? `${k.what} Burn rate not measured yet, so this is the balance alone.`
-          : `About ${days.toFixed(1)} days left at the recent rate of $${perDay?.toFixed(2)}/day. ${k.what}`,
+      detail,
       atMs,
     });
   }

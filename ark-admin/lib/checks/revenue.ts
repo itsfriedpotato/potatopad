@@ -59,6 +59,13 @@ export async function argusRevenue(atMs: number): Promise<Check> {
       c.getBlock({blockNumber: head - 5_000n}),
     ]);
 
+    /// 🔴 COUNTED, BECAUSE A SKIPPED PAGE IS THE DIFFERENCE BETWEEN A RATE AND A
+    /// FLOOR. Pages already failed silently here by design, which is right - one
+    /// bad page should not void the figure - but the result was then printed as
+    /// "about $X/day at that rate", a sentence that claims a measurement. A
+    /// total missing an unknown number of payouts understates, and how badly is
+    /// unknowable, so the wording below has to say which pages are missing.
+    let skipped = 0;
     const logs: {args: {currency?: string; amount?: bigint}}[] = [];
     for (let hi = head; hi > windowFrom; hi -= span) {
       /// A page that fails is SKIPPED, not fatal, and the count below is
@@ -66,7 +73,10 @@ export async function argusRevenue(atMs: number): Promise<Check> {
       /// how a revenue figure ends up short and confident.
       const page = await c
         .getLogs({event: PAID, args: {to: TREASURY}, fromBlock: hi - (span - 1n), toBlock: hi})
-        .catch(() => []);
+        .catch(() => {
+          skipped += 1;
+          return [];
+        });
       logs.push(...(page as typeof logs));
       /// 🔴 PACED ON PURPOSE. When the primary endpoint is unwell every read on
       /// this panel lands on rpc.arc-scan.org, which returns 35 of 48 requests
@@ -99,6 +109,8 @@ export async function argusRevenue(atMs: number): Promise<Check> {
       hours,
       payouts: logs.length,
       inKind,
+      skipped,
+      pages: Number(PAGES),
     };
   });
 
@@ -116,8 +128,11 @@ export async function argusRevenue(atMs: number): Promise<Check> {
     };
   }
 
-  const {heldUsdc, windowUsdc, hours, payouts, inKind} = got.value;
+  const {heldUsdc, windowUsdc, hours, payouts, inKind, skipped, pages} = got.value;
   const perDay = hours > 0 ? (windowUsdc / hours) * 24 : 0;
+  /// A floor, always, and said as one. Every payout in a skipped page is missing
+  /// from the numerator while the full window stays in the denominator.
+  const atLeast = skipped > 0 ? "at least " : "";
 
   return {
     id: "revenue",
@@ -129,8 +144,11 @@ export async function argusRevenue(atMs: number): Promise<Check> {
     value: `$${heldUsdc.toFixed(2)} held`,
     detail:
       `Treasury ${TREASURY.slice(0, 10)}... holds $${heldUsdc.toFixed(2)} USDC now. ` +
-      `It received $${windowUsdc.toFixed(2)} across ${payouts} payout(s) in the last ${hours.toFixed(1)}h, ` +
-      `about $${perDay.toFixed(2)}/day at that rate. ` +
+      `It received ${atLeast}$${windowUsdc.toFixed(2)} across ${payouts} payout(s) in the last ${hours.toFixed(1)}h, ` +
+      `${atLeast}about $${perDay.toFixed(2)}/day at that rate. ` +
+      (skipped > 0
+        ? `🔴 INCOMPLETE: ${skipped} of ${pages} log pages could not be read, so payouts in those hours are missing from the total and both figures are FLOORS rather than measurements. `
+        : "") +
       (inKind > 0 ? `${inKind} payout(s) in the window were in a launch's own token rather than USDC and are not counted. ` : "") +
       `This is measured from Paid events, so the creator tax is already in it. The 10% treasury share is set on chain (treasuryBps 1000).`,
     atMs,

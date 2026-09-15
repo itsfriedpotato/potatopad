@@ -15,7 +15,7 @@ const GROUPS: {id: Check["group"]; title: string}[] = [
   {id: "chain", title: "Chain"},
   {id: "keepers", title: "Keeper wallets"},
   {id: "splitters", title: "Splitters"},
-  {id: "quotes", title: "Revenue and approved quotes"},
+  {id: "quotes", title: "Revenue, approved quotes and new listings"},
 ];
 
 function Login({error}: {error?: string}) {

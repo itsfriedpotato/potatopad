@@ -1,5 +1,6 @@
 import {networkGas, rpcHealth} from "./checks/chain";
 import {keeperGas} from "./checks/keepers";
+import {newListings} from "./checks/listings";
 import {argusRevenue} from "./checks/revenue";
 import {cloudflareActivity, frontEndLive, launchPath} from "./checks/site";
 import {splitterHealth} from "./checks/splitters";
@@ -30,6 +31,7 @@ export async function runChecks(): Promise<Snapshot> {
     splitterHealth(at),
     cloudflareActivity(at),
     argusRevenue(at),
+    newListings(at),
   ];
 
   const settled = await Promise.allSettled(tasks);

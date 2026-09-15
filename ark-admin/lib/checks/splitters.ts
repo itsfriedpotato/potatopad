@@ -229,6 +229,22 @@ export async function splitterHealth(atMs: number): Promise<Check[]> {
 
   const total = rows.reduce((s, r) => s + r.carryUsdc, 0);
 
+  /// 🔴 THE SAME DEFECT THE RUNWAY HAD: AN UNKNOWN PRINTED AS A CONFIDENT ZERO.
+  /// Carry is only readable from a `Distributed` event, so a splitter that has
+  /// not cranked inside the ~85 minute window has an UNKNOWN carry. It was being
+  /// given `carryUsdc: 0`, which then summed into the total and counted toward
+  /// the "across N" denominator as though it had been measured. So "$12.00
+  /// across 120" claimed 120 readings when perhaps eight existed, and the other
+  /// 112 were silence rendered as health.
+  ///
+  /// The LEVEL is deliberately left alone: most silent splitters belong to
+  /// tokens with no trading, where nothing to distribute is the correct and
+  /// quiet state, and alarming on those would be exactly the cry-wolf this pass
+  /// is removing. Only the arithmetic and the wording change, so the figure
+  /// stops overstating what it covers.
+  const observed = rows.filter((r) => r.lastCrankBlock !== null).length;
+  const silent = rows.length - observed;
+
   const summary: Check = {
     id: "splitter-carry",
     label: "Splitter carry",
@@ -242,13 +258,21 @@ export async function splitterHealth(atMs: number): Promise<Check[]> {
         : flagged.length === 0
           ? "ok"
           : carryLevel(flagged[0].carryUsdc, flagged[0].hoursSinceCrank),
-    value: unread > 0 ? `$${total.toFixed(2)} across ${scanned} of ${declared}` : `$${total.toFixed(2)} across ${scanned}`,
+    value:
+      unread > 0
+        ? `$${total.toFixed(2)} across ${observed} of ${declared}`
+        : `$${total.toFixed(2)} across ${observed}`,
     detail:
       (unread > 0
         ? `🔴 INCOMPLETE: ${unread} of ${declared} launches could not be read, so this total is a FLOOR and a clogged splitter could be hiding in the gap. `
         : "") +
+      `This total is the carry of the ${observed} splitter(s) that actually cranked in the last ~85 minutes. ` +
+      (silent > 0
+        ? `${silent} more of the ${scanned} read did not emit a Distributed in the window, so their carry is UNKNOWN rather than zero and is not in the total. For a token with no trading that is the normal, quiet state. ` +
+          `A carry cannot be read without a crank, so silence here is a gap in the measurement and not evidence of health. `
+        : "") +
       (flagged.length === 0
-        ? `Every splitter read is inside the normal range and cranking recently. Carry comes from the Distributed event, not from balances.`
+        ? `Nothing measured is outside the normal range. Carry comes from the Distributed event, not from balances.`
         : `${flagged.length} splitter(s) holding an unusual carry or missing cranks. Highest is $${flagged[0].carryUsdc.toFixed(2)}.`),
     atMs,
   };

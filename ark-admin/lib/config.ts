@@ -49,20 +49,37 @@ export function rpcLabel(url: string): string {
 /// Deliberately NOT read from a keeper's env: this panel should notice a keeper
 /// that was pointed at a new key without anyone telling it, and it cannot do
 /// that if it learns the address from the same place the keeper does.
+/// 🔴 TWO MODELS, BECAUSE TWO KINDS OF WALLET. `rate` wallets send on a
+/// schedule, so a burn rate is a real property of them and runway is the honest
+/// alarm. `reserve` wallets spend in lumps whenever a person does something, so
+/// they have no rate at all: measuring one and dividing produces the number that
+/// started this, "About 0.0 days left at the recent rate of $7865.95/day", which
+/// was one deployment read as a daily habit. The question a reserve wallet has
+/// to answer is not "how many days" but "can it still pay for the next job".
+export type KeeperModel = "rate" | "reserve";
+
 export const KEEPERS = [
   {
     id: "fee-keeper",
     address: "0x94526a5fb9d18545ff1767c8a6ffd3ef1c716b6c" as const,
+    model: "rate" as KeeperModel,
     what: "collects LP fees and cranks every splitter. If it stops, buybacks and burns stop.",
   },
   {
     id: "deployer",
     address: "0x7d613c6316eDe9d257f3BF512777Cb4Ea4A6beE4" as const,
+    /// 🔴 THE OPERATOR'S OWN SENTENCE IS THE SPEC: "Not needed hourly, but a
+    /// launch or a fix waits on it." That is a reserve, not a rate. It can sit
+    /// untouched for a week and then spend a deploy line in one minute, so days
+    /// of runway is a category error on this wallet and a loud one: it prints an
+    /// emergency on the quietest wallet on the panel.
+    model: "reserve" as KeeperModel,
     what: "the deploy wallet. Not needed hourly, but a launch or a fix waits on it.",
   },
   {
     id: "admission-keeper",
     address: "0x4e2afb3341A8edc65215cC3028717920D21c2053" as const,
+    model: "rate" as KeeperModel,
     /// 🔴 DELIBERATELY STOPPED, AND THE PANEL MUST NOT NAG ABOUT IT.
     ///
     /// This wallet fed automatic quote admission. The owner took that route out
@@ -121,6 +138,45 @@ export const KEEPER_RUNWAY_ALERT_DAYS = 2;
 /// is a few hundred transactions from stopping whatever its rate is.
 export const KEEPER_MIN_USDC = 2;
 
+/// 🔴 A TRIPWIRE FOR THE SIX HOURS A RATE KEEPER HAS NO RUNWAY. The burn history
+/// lives in memory, so every redeploy restarts it, and raising the measurement
+/// floor from one hour to six means a freshly deployed panel cannot estimate
+/// fee-keeper runway for six hours. During that gap the only guard was
+/// {KEEPER_MIN_USDC}, and $2 on a wallet that cranks every splitter hourly is
+/// very thin. This is a plain balance warning that needs no history at all, so
+/// the warm-up is covered by something rather than by nothing.
+export const KEEPER_WARM_WARN_USDC = 20;
+
+/// 🔴 HOW LITTLE HISTORY MAY BE MULTIPLIED BY 24. The old floor was one hour,
+/// and one hour is how "$7865.95/day" happened: a single ~$328 outflow inside a
+/// 60 minute window, extrapolated. An hour of a wallet's life is not its habit.
+/// Six hours spans a quiet spell and a busy one, and at a five minute tick it is
+/// 72 samples rather than two.
+export const BURN_MIN_WINDOW_HOURS = 6;
+
+/// 🔴 AND HOW MANY SEPARATE OUTFLOWS IT TOOK. A window can be six hours long and
+/// still contain exactly one spend, which is the same lie told more slowly: one
+/// deployment does not become a rate by being watched for longer. Three separate
+/// decreases is the minimum evidence that the wallet is SPENDING rather than
+/// that something happened to it once.
+export const BURN_MIN_DROPS = 3;
+
+/// The deploy wallet's reserve, in USDC, answering "can it still pay for a
+/// launch or a fix" instead of a day count.
+///
+/// 🔴 THE ALERT FLOOR IS NOT INVENTED, IT IS THE REPO'S OWN PRECONDITION. Every
+/// deploy script in contracts-ark/script carries
+/// `MIN_DEPLOYER_BALANCE = 3e18` and refuses to run below it, so under $3 the
+/// answer to "can this wallet pay for a fix" is a measured no: the script will
+/// not even start. For scale, that comment records the whole five-contract v3
+/// line costing 0.4132 USDC at 40 gwei, so $3 is several full deploys.
+///
+/// The warn level exists so the floor is never the first anyone hears of it: it
+/// is roughly a couple of deploy lines of headroom, which is enough notice to
+/// top up before a launch waits.
+export const DEPLOY_RESERVE_ALERT_USDC = 3;
+export const DEPLOY_RESERVE_WARN_USDC = 10;
+
 /// Network gas, watched for a spike rather than a level.
 ///
 /// The operator asked for "like 20x gas every 5 min check". 20x of WHAT is the
@@ -160,6 +216,48 @@ export const CRANK_SILENCE_ALERT_HOURS = 12;
 /// report the operator asked for and the reason this stays an off-chain check.
 export const QUOTE_MCAP_FLOOR_USD = 250_000;
 export const QUOTE_LIQUIDITY_FLOOR_USD = 30_000;
+
+/* ------------------------------------------------- new pairs and listings -- */
+
+/// The two venues a new Arc market can appear on, both verified live on
+/// 2026-09-15 by scanning them.
+///
+/// 🔴 A DISCOVERY SCAN POINTED AT THE WRONG ADDRESS RETURNS ZERO FOREVER AND
+/// LOOKS EXACTLY LIKE A QUIET CHAIN. That is the failure this whole panel keeps
+/// being written against, so neither address is copied from a doc. Both were
+/// read off the repo and then proved by a live `eth_getLogs`: the V3 factory
+/// answered 193 `PoolCreated` and the V4 manager 105 `Initialize` over the same
+/// 76,000 blocks, and the newest V3 pair decoded to USDC / SDOG.
+export const V3_FACTORY = "0xf0db7b58379503491d857dB50AC9ece64c653918" as const;
+export const V4_POOL_MANAGER = "0x8366a39CC670B4001A1121B8F6A443A643e40951" as const;
+
+/// How far back a listing may be and still be worth announcing, in minutes of
+/// CHAIN time.
+///
+/// 🔴 THIS IS THE ANTI-SPAM DESIGN, NOT A TUNING KNOB. Nothing older than this
+/// is alertable, ever, so a restart can re-announce at most one window rather
+/// than the whole history of the chain. The rule is lifted from the issuer
+/// monitor's `discovery.mjs`, which will only classify a block as `live` when
+/// its timestamp is within [-60s, +300s] of now and calls everything else
+/// historical: "historical ranges never become live notifications".
+///
+/// 45 minutes is long enough that the two-consecutive-loud-ticks damping in
+/// lib/alerts/telegram.ts can fire (it needs two five minute ticks) with a wide
+/// margin, and short enough to stay one `eth_getLogs` page inside Arc's 10,000
+/// block cap: at 0.5069s a block, 45 minutes is about 5,300 blocks.
+export const LISTING_WINDOW_MINUTES = 45;
+
+/// Arc block time, measured, used only to size the scan. The age of a specific
+/// pool is computed from real block timestamps, never from this.
+export const ARC_SECONDS_PER_BLOCK = 0.5069;
+
+/// 🔴 A CAP ON SYMBOL READS PER TICK, BECAUSE THE FEED IS A FIREHOSE. Arc
+/// creates about 28 pools an hour (298 across 10.7 measured hours, 668/day), so
+/// a window can hold ~21 new pools and each needs a `symbol()` to be matched.
+/// Uncapped, a burst would fan out over a hundred `eth_call`s at the exact
+/// moment the chain is busiest. Symbols are cached by token address, so the
+/// steady state is a handful per tick and this cap only bites on a cold start.
+export const LISTING_SYMBOL_READS_MAX = 60;
 
 /// Cloudflare is monitored only when the operator supplies a token. Without one
 /// the check reports `unread` and says what is missing, rather than silently

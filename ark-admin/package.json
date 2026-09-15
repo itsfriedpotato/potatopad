@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start -p 3400",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test lib/checks/chain.test.ts lib/checks/keepers.test.ts lib/checks/splitters.test.ts lib/auth.test.ts lib/alerts/telegram.test.ts lib/boundedBody.test.ts lib/feeProcessing.test.ts"
+    "test": "tsx --test lib/checks/chain.test.ts lib/checks/keepers.test.ts lib/checks/listings.test.ts lib/checks/splitters.test.ts lib/auth.test.ts lib/alerts/seen.test.ts lib/alerts/telegram.test.ts lib/boundedBody.test.ts lib/feeProcessing.test.ts"
   },
   "dependencies": {
     "next": "^16.2.10",
