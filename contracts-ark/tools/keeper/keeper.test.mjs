@@ -25,7 +25,7 @@ import {afterEach, describe, it} from "node:test";
 import {fileURLToPath} from "node:url";
 
 import {SEL, TOPIC as TOPIC_, contractAddress, decodeString, encAddrArray, keccak256, selfTest, sig4} from "./lib/abi.mjs";
-import {Rpc, RpcError, isExecutionAnswer} from "./lib/rpc.mjs";
+import {Rpc, RpcError, isExecutionAnswer, parseEndpoints} from "./lib/rpc.mjs";
 import {LAUNCH_WIDTHS, discover, padKind, padLaunchWidth, padRevision, padShape, readConversion, readHookBond, readLaunch, readPadLaunches, readQuoteAsset, readSplitterTracker, readTokenParts} from "./lib/discover.mjs";
 import {FIXED_QUOTE, KINDS, LINES, knownWidths, line, payoutOf, quoteOf, shape} from "./lib/lines.mjs";
 import {
@@ -661,6 +661,105 @@ describe("rpc", () => {
     const r = new Rpc("https://example.invalid/v2/SECRETKEY");
     assert.equal(r.safeUrl, "https://example.invalid/…");
     assert.ok(!r.safeUrl.includes("SECRETKEY"));
+  });
+
+  // ------------------------------------------------------------- failover --
+
+  /**
+   * Replace `fetch` for one test. No socket is opened, so this stays inside the
+   * suite's rule against reaching the network while still driving the REAL
+   * `send`, which is the only place rotation happens.
+   */
+  function withFetch(handler, run) {
+    const original = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      const body = handler(String(url), JSON.parse(init.body));
+      return {ok: true, status: 200, text: async () => JSON.stringify(body)};
+    };
+    return run().finally(() => { globalThis.fetch = original; });
+  }
+
+  const PRIMARY = "https://primary.invalid/rpc";
+  const RESERVE = "https://reserve.invalid/rpc";
+
+  it("splits an endpoint list and keeps its order", () => {
+    assert.deepEqual(parseEndpoints("https://a.invalid, https://b.invalid"), ["https://a.invalid", "https://b.invalid"]);
+    // A newline-separated list, the shape a multi-line Railway variable takes.
+    const NL = String.fromCharCode(10);
+    assert.deepEqual(parseEndpoints(`https://a.invalid${NL}  https://b.invalid`), ["https://a.invalid", "https://b.invalid"]);
+    // A duplicate is not a second chance at the same outage.
+    assert.deepEqual(parseEndpoints("https://a.invalid, https://a.invalid"), ["https://a.invalid"]);
+    assert.deepEqual(parseEndpoints("https://only.invalid"), ["https://only.invalid"]);
+    assert.throws(() => parseEndpoints("ftp://a.invalid"), /not an http\(s\) URL/);
+    assert.throws(() => parseEndpoints(""), /not an http\(s\) URL/);
+  });
+
+  /**
+   * 🔴 THE OUTAGE THIS WAS WRITTEN FOR. On 2026-09-14 the production fee keeper
+   * had not completed a run in 27 consecutive attempts, every one abandoned in
+   * discovery with `-32603 ... could not complete this request` from the single
+   * configured endpoint, which was measured refusing 69% of requests that hour.
+   * A reserve endpoint answering 300 of 300 was available the whole time.
+   *
+   * KILLED BY: making `_rotate` return false unconditionally - the transport
+   * then exhausts its retries on the failing primary, exactly as it used to.
+   */
+  it("moves to a reserve endpoint when the primary will not answer", async () => {
+    const seen = [];
+    const r = new Rpc(`${PRIMARY}, ${RESERVE}`, {minIntervalMs: 0});
+    await withFetch((url, req) => {
+      seen.push(url);
+      if (url === PRIMARY) return {jsonrpc: "2.0", id: req.id, error: {code: -32603, message: "could not complete this request"}};
+      return {jsonrpc: "2.0", id: req.id, result: "0x13b2"};
+    }, async () => {
+      assert.equal(await r.send("eth_chainId", []), "0x13b2");
+    });
+    assert.equal(seen[0], PRIMARY, "the first endpoint is still tried first");
+    assert.ok(seen.includes(RESERVE), "the reserve was reached");
+    assert.equal(r.url, RESERVE, "and traffic stays there");
+    assert.ok(r.rotations >= 1);
+  });
+
+  /**
+   * A REVERT IS DATA AND MUST NOT COST A FAILOVER. Rotating on an execution
+   * answer would spread one launch's reads across endpoints for no reason, and
+   * would make a contract that genuinely lacks a function look like an outage.
+   *
+   * KILLED BY: rotating on every `body.error` rather than only on failures.
+   */
+  it("does not rotate when the EVM ran and refused", async () => {
+    const r = new Rpc(`${PRIMARY}, ${RESERVE}`, {minIntervalMs: 0});
+    await withFetch((url, req) => ({jsonrpc: "2.0", id: req.id, error: {code: 3, message: "execution reverted"}}), async () => {
+      await assert.rejects(() => r.send("eth_call", []), /execution reverted/);
+    });
+    assert.equal(r.url, PRIMARY);
+    assert.equal(r.rotations, 0);
+  });
+
+  /**
+   * One endpoint must behave exactly as it did before this change, because
+   * every deployment that sets a single `ARC_RPC_URL` is relying on it.
+   */
+  it("still exhausts and raises when there is nowhere to fail over to", async () => {
+    const r = new Rpc(PRIMARY, {minIntervalMs: 0, retries: 1});
+    let calls = 0;
+    await withFetch((url, req) => {
+      calls++;
+      return {jsonrpc: "2.0", id: req.id, error: {code: -32603, message: "could not complete this request"}};
+    }, async () => {
+      await assert.rejects(() => r.send("eth_chainId", []), /-32603/);
+    });
+    assert.equal(calls, 2, "one attempt plus one retry");
+    assert.equal(r.rotations, 0);
+  });
+
+  /**
+   * A caller asking for few retries beside several endpoints means "do not sit
+   * on a failing host", not "never reach the reserves".
+   */
+  it("gives every endpoint at least one attempt however few retries were asked for", () => {
+    const r = new Rpc("https://a.invalid, https://b.invalid, https://c.invalid, https://d.invalid", {retries: 1});
+    assert.ok(r.retries >= 3, `retries ${r.retries} must cover four endpoints`);
   });
 });
 
