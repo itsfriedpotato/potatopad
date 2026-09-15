@@ -30,9 +30,40 @@ export function arcRpcs(): string[] {
   /// in a fallback chain is not neutral: it is latency on the exact path you
   /// take when the primary is already unwell. Put it back only with a probe
   /// showing it serving an eth_call.
-  return [process.env.ARC_RPC_URL, "https://rpc.arc-scan.org"].filter(
-    (u): u is string => typeof u === "string" && u.length > 0
-  );
+  /// 🔴 THE PUBLIC FALLBACKS ARE NAMED HERE, NOT LEFT TO ONE VARIABLE. On
+  /// 2026-09-15 this panel reported "0/2 answering eth_call - nobody can launch
+  /// a token right now" while launches were in fact working: Portal #7 took a
+  /// launch during the incident. The chain was fine and the PANEL was blind,
+  /// because `ARC_RPC_URL` still held an Infura endpoint that had exhausted its
+  /// quota and the only other entry was arc-scan, which was refusing most
+  /// requests that hour. A monitor whose own reachability depends on a single
+  /// operator-set variable reports on that variable, not on the chain.
+  ///
+  /// Measured the same day, 300 calls paced at 20/s:
+  ///
+  ///     warp-arc     300/300      arcorigin  297/300
+  ///     arc-scan      92/300      infura     -32600 quota exhausted
+  ///
+  /// arc-scan stays LAST rather than being removed: it is the one endpoint of
+  /// the four that accepts JSON-RPC batches, so it remains the right answer for
+  /// anything that needs them, and a fourth opinion costs nothing on a path that
+  /// only walks the list when the ones before it have already failed.
+  ///
+  /// `ARC_RPC_URL` may hold a comma or whitespace separated LIST, matching the
+  /// keeper's transport, so an operator can put a private endpoint in front of
+  /// all of these without editing code.
+  const configured = String(process.env.ARC_RPC_URL ?? "")
+    .split(/[\s,]+/)
+    .map((u) => u.trim())
+    .filter((u) => /^https?:\/\//.test(u));
+  const known = [
+    "https://warp-arc-production.up.railway.app/rpc",
+    "https://arcorigin.xyz/api/onchain/rpc",
+    "https://rpc.arc-scan.org",
+  ];
+  /// Configured first and in the operator's order, then the known-good public
+  /// nodes, deduplicated so naming one of them does not cost a second attempt.
+  return [...new Set([...configured, ...known])];
 }
 
 /// Only the host, for display. The primary carries an API key in its path.
