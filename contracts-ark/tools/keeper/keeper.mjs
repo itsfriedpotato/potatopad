@@ -310,7 +310,7 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
   }
   let rpc;
   try {
-    rpc = new Rpc(url, opts.atBlock === null ? {} : {blockTag: opts.atBlock, cacheReads: true});
+    rpc = new Rpc(url, Object.assign({log: (m) => console.error("[rpc] " + m)}, opts.atBlock === null ? {} : {blockTag: opts.atBlock, cacheReads: true}));
   } catch (e) {
     console.error(e.message);
     return 2;
@@ -656,6 +656,12 @@ export async function runKeeper({argv = process.argv.slice(2), observer = null, 
   } catch (e) {
     if (observer) throw new Error("Discovery unavailable; no completion cursor advanced", {cause:e});
     console.error(`discovery could not complete: ${e.message}`);
+    // 🔴 WHICH ENDPOINTS, NOT JUST THAT IT FAILED. Twenty-eight consecutive
+    // degraded passes went unnoticed because the abort line named one error and
+    // nothing about the transport underneath it. With a list configured, "it
+    // could not read the chain" and "one host of three is rate-limiting" look
+    // identical without this.
+    console.error(`  rpc: ${rpc.endpointReport()} | rotations=${rpc.rotations} calls=${rpc.calls} rateLimited=${rpc.rateLimited}`);
     return 1;
   }
   for (const p of disc.problems) problems.push(p);
