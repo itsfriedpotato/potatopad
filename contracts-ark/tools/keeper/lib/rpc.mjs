@@ -106,6 +106,58 @@ function normalizeBlockTag(tag) {
   throw new Error(`block pin ${JSON.stringify(tag)} is not a block number or 0x-quantity`);
 }
 
+/**
+ * The endpoint list, in preference order.
+ *
+ * 🔴 ONE ENDPOINT IS A SINGLE POINT OF FAILURE, AND IT FAILED. On 2026-09-14 the
+ * production fee keeper had not completed a run in 27 consecutive attempts, every
+ * one abandoned in discovery with `-32603 arc-scan.org could not complete this
+ * request`. Measured the same hour, 300 calls paced at 20/s:
+ *
+ *     rpc.arc-scan.org    92/300 ok   59x -32603, 149x -32005
+ *     warp-arc            300/300 ok
+ *     arcorigin.xyz       297/300 ok  3x -32005
+ *
+ * arc-scan was refusing 69% of requests, including `eth_chainId` sent one at a
+ * time. No retry count survives that across the hundreds of calls one discovery
+ * pass needs, so the keeper stopped cranking and creator fees stopped arriving.
+ *
+ * `ARC_RPC_URL` therefore accepts a LIST, separated by commas or whitespace. A
+ * single URL behaves exactly as before, so nothing that sets one changes.
+ *
+ * 🔴 ORDER IS PREFERENCE, NOT ROUND-ROBIN. The first endpoint carries the traffic
+ * and the rest are held in reserve, because rotating by default would spread
+ * every pass across endpoints of different depth and different pruning and make
+ * a disagreement between them look like a change on chain.
+ */
+export function parseEndpoints(spec) {
+  const parts = String(spec ?? "")
+    .split(/[\s,]+/)
+    .map((u) => u.trim())
+    .filter(Boolean);
+  const urls = [];
+  for (const u of parts) {
+    if (!/^https?:\/\//.test(u)) {
+      throw new Error(`ARC_RPC_URL entry is not an http(s) URL: ${u}`);
+    }
+    if (!urls.includes(u)) urls.push(u);
+  }
+  if (urls.length === 0) {
+    throw new Error(`ARC_RPC_URL is not an http(s) URL: ${spec ?? "(unset)"}`);
+  }
+  return urls;
+}
+
+/** A URL with any key-shaped path or query stripped, for printing. */
+export function safeUrlOf(url) {
+  try {
+    const u = new URL(url);
+    return `${u.protocol}//${u.host}${u.pathname.length > 1 ? "/…" : ""}`;
+  } catch {
+    return "(unparseable url)";
+  }
+}
+
 export class Rpc {
   /**
    * @param {string} url
@@ -113,11 +165,27 @@ export class Rpc {
    *          blockTag?: string|number|bigint}} [opts]
    */
   constructor(url, opts = {}) {
-    if (!url || !/^https?:\/\//.test(url)) {
-      throw new Error(`ARC_RPC_URL is not an http(s) URL: ${url ?? "(unset)"}`);
-    }
-    this.url = url;
-    this.retries = opts.retries ?? 4;
+    /** Preference order. `parseEndpoints` throws if none of them is a URL. */
+    this.endpoints = parseEndpoints(url);
+    /** Index into {endpoints} of the one currently carrying traffic. */
+    this._active = 0;
+    /**
+     * Per-endpoint pacing and health. The pacer is PER ENDPOINT because the
+     * 200ms interval below was measured against arc-scan alone, and making a
+     * healthy reserve wait out a failing primary's pacing is how a failover
+     * ends up slower than the failure it is escaping.
+     */
+    this.health = this.endpoints.map((u) => ({
+      url: u, calls: 0, failures: 0, nextSlot: 0, retired: false,
+    }));
+    this.rotations = 0;
+    /**
+     * 🔴 AT LEAST ONE ATTEMPT PER ENDPOINT, WHATEVER THE CALLER ASKED FOR. A
+     * caller that sets `retries: 1` beside four endpoints means "do not sit on
+     * a failing host", not "never reach the reserves"; without this floor the
+     * last two would never be tried and adding them would be decoration.
+     */
+    this.retries = Math.max(opts.retries ?? 4, this.endpoints.length - 1);
     this.timeoutMs = opts.timeoutMs ?? 20_000;
     this.calls = 0;
     this.transportFailures = 0;
@@ -139,28 +207,86 @@ export class Rpc {
     // and the first version of this measurement did exactly that and concluded
     // 40ms was safe. The load only appears when requests overlap.
     this.minIntervalMs = opts.minIntervalMs ?? 200;
-    this._nextSlot = 0;
+    this.log = opts.log;
+    /**
+     * Failures on ONE endpoint before it is set aside for the rest of the run.
+     * Four, so a brief wobble does not cost a reserve, but a host that is down
+     * stops costing an attempt on every subsequent call.
+     */
+    this.retireAfter = opts.retireAfter ?? 4;
     /** The block tag every state read uses. `"latest"` unless pinned. */
     this.blockTag = normalizeBlockTag(opts.blockTag);
     /** True when this transport is aimed at a fixed height. */
     this.pinned = this.blockTag !== "latest";
   }
 
-  /** The URL with any key-shaped path or query stripped, for printing. */
-  get safeUrl() {
-    try {
-      const u = new URL(this.url);
-      return `${u.protocol}//${u.host}${u.pathname.length > 1 ? "/…" : ""}`;
-    } catch {
-      return "(unparseable url)";
+  /** The endpoint currently carrying traffic. */
+  get url() {
+    return this.endpoints[this._active];
+  }
+
+  /**
+   * Move to the next endpoint that has not been retired, if there is one.
+   *
+   * 🔴 RETIREMENT IS FOR THIS PROCESS ONLY AND NEVER FOR ALL OF THEM. An
+   * endpoint is set aside after it has failed `retireAfter` times, so a dead
+   * host stops costing an attempt on every call for the rest of the run. If
+   * that would retire the last one standing, nothing is retired: a keeper with
+   * no endpoints cannot report anything, and "every endpoint looks bad" is far
+   * more often a local network fault than four independent outages.
+   *
+   * @returns {boolean} true when the active endpoint actually changed
+   */
+  _rotate() {
+    if (this.endpoints.length < 2) return false;
+    const from = this._active;
+    for (let step = 1; step < this.endpoints.length; step++) {
+      const next = (from + step) % this.endpoints.length;
+      if (this.health[next].retired) continue;
+      this._active = next;
+      this.rotations++;
+      this.log?.(
+        `rpc: switching to reserve endpoint ${this.health[next].url} ` +
+          `after ${this.health[from].failures} failure(s) on ${this.health[from].url}`
+      );
+      return true;
+    }
+    return false;
+  }
+
+  /** Count a failure against the active endpoint, retiring it if it is hopeless. */
+  _penalise() {
+    const h = this.health[this._active];
+    h.failures++;
+    if (h.failures >= this.retireAfter && this.health.filter((x) => !x.retired).length > 1) {
+      h.retired = true;
+      this.log?.(`rpc: retiring ${h.url} for this run after ${h.failures} failures`);
     }
   }
 
-  /** The request pacer. One in flight at a time, `minIntervalMs` apart. */
+  /** A one-line health summary, for the report footer. */
+  endpointReport() {
+    return this.health
+      .filter((h) => h.calls > 0 || h.failures > 0)
+      .map((h) => `${safeUrlOf(h.url)} ${h.calls - h.failures}/${h.calls} ok${h.retired ? " RETIRED" : ""}`)
+      .join("  |  ");
+  }
+
+  /** The URL with any key-shaped path or query stripped, for printing. */
+  get safeUrl() {
+    return safeUrlOf(this.url);
+  }
+
+  /**
+   * The request pacer. One in flight at a time, `minIntervalMs` apart, and
+   * tracked PER ENDPOINT so a reserve does not inherit the primary's queue.
+   */
   async _slot() {
+    const h = this.health[this._active];
     const now = Date.now();
-    const at = Math.max(now, this._nextSlot);
-    this._nextSlot = at + this.minIntervalMs;
+    const at = Math.max(now, h.nextSlot);
+    h.nextSlot = at + this.minIntervalMs;
+    h.calls++;
     if (at > now) await new Promise((r) => setTimeout(r, at - now));
   }
 
@@ -187,10 +313,17 @@ export class Rpc {
       } catch (e) {
         // TRANSPORT. Retryable.
         this.transportFailures++;
+        this._penalise();
         if (attempt >= this.retries) {
-          throw new Error(`${method}: transport failed after ${attempt + 1} attempts: ${e.message}`);
+          throw new Error(
+            `${method}: transport failed after ${attempt + 1} attempts: ${e.message}` +
+              (this.endpoints.length > 1 ? ` [${this.endpointReport()}]` : "")
+          );
         }
-        await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
+        // A FRESH ENDPOINT HAS NOT FAILED YET, SO IT IS NOT MADE TO WAIT. The
+        // backoff exists to give ONE host room to recover; paying it before
+        // trying a different host just adds the outage to the queue.
+        await new Promise((r) => setTimeout(r, this._rotate() ? 0 : 250 * 2 ** attempt));
         continue;
       }
 
@@ -199,8 +332,9 @@ export class Rpc {
         body = JSON.parse(text);
       } catch {
         this.transportFailures++;
+        this._penalise();
         if (attempt >= this.retries) throw new Error(`${method}: unparseable body`);
-        await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
+        await new Promise((r) => setTimeout(r, this._rotate() ? 0 : 250 * 2 ** attempt));
         continue;
       }
 
@@ -215,9 +349,16 @@ export class Rpc {
 
         // A FAILURE: the node did not run anything. Back off and ask again.
         this.rateLimited++;
+        this._penalise();
         if (attempt >= this.retries) {
           err.exhausted = true;
+          if (this.endpoints.length > 1) err.endpoints = this.endpointReport();
           throw err;
+        }
+        // A reserve endpoint is not rate-limiting us and is not the host that
+        // asked for the wait, so its `retry_after_seconds` does not apply to it.
+        if (this._rotate()) {
+          continue;
         }
         const hinted = Number(body.error?.data?.retry_after_seconds);
         const waitMs = Number.isFinite(hinted) && hinted > 0
