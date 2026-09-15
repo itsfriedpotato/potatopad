@@ -183,8 +183,10 @@ export class Rpc {
      * healthy reserve wait out a failing primary's pacing is how a failover
      * ends up slower than the failure it is escaping.
      */
+    // `failures` is the run total and exists for the report. `consecutive` is
+    // what retirement reads, and it is reset by any answer. See {_credit}.
     this.health = this.endpoints.map((u) => ({
-      url: u, calls: 0, failures: 0, nextSlot: 0, retired: false,
+      url: u, calls: 0, failures: 0, consecutive: 0, nextSlot: 0, retired: false,
     }));
     this.rotations = 0;
     /**
@@ -266,14 +268,50 @@ export class Rpc {
     return false;
   }
 
-  /** Count a failure against the active endpoint, retiring it if it is hopeless. */
-  _penalise() {
-    const h = this.health[this._active];
+  /**
+   * Count a failure against an endpoint, retiring it if it is hopeless.
+   *
+   * 🔴 CONSECUTIVE FAILURES, NOT LIFETIME ONES, AND THE DIFFERENCE INVERTED THE
+   * WHOLE FAILOVER. This counted `failures`, which is cumulative over a run and
+   * was never reset by a success, so an endpoint was retired on its FOURTH
+   * failure however many thousand answers it had given in between. The endpoint
+   * carrying the traffic reaches four failures first, so the transport retired
+   * its BEST host first and kept whichever one had been used least - which,
+   * because rotation only moves to a reserve on failure, is the last entry in
+   * the list. Measured on a real discovery pass, 1,688 calls over three
+   * endpoints:
+   *
+   *     warp       1098/1102 ok  RETIRED
+   *     arcorigin   301/305  ok  RETIRED
+   *     arc-scan    163/281  ok  (kept, and the pass died on it)
+   *
+   * Two endpoints at better than 98% were set aside and the one at 58% was left
+   * carrying the run, which is the exact opposite of what a failover is for.
+   * A dead host fails consecutively; a healthy host being rate-limited now and
+   * then does not, so the streak is the signal and the total is only a report.
+   */
+  _penalise(index = this._active) {
+    const h = this.health[index];
     h.failures++;
-    if (h.failures >= this.retireAfter && this.health.filter((x) => !x.retired).length > 1) {
+    h.consecutive++;
+    if (h.consecutive >= this.retireAfter && this.health.filter((x) => !x.retired).length > 1) {
       h.retired = true;
-      this.log?.(`rpc: retiring ${h.url} for this run after ${h.failures} failures`);
+      this.log?.(
+        `rpc: retiring ${h.url} for this run after ${h.consecutive} consecutive failures ` +
+          `(${h.calls - h.failures}/${h.calls} ok overall)`
+      );
     }
+  }
+
+  /**
+   * An endpoint answered, so it is not dead. Clears its retirement streak.
+   *
+   * Called for a result AND for an execution revert, because a node that ran the
+   * EVM and refused is a node that is working. Only transport and non-execution
+   * JSON-RPC errors are failures here.
+   */
+  _credit(index = this._active) {
+    this.health[index].consecutive = 0;
   }
 
   /** A one-line health summary, for the report footer. */
@@ -346,12 +384,17 @@ export class Rpc {
     for (let attempt = 0; ; attempt++) {
       await this._slot();
       this.calls++;
+      // 🔴 PIN THE ENDPOINT FOR THE WHOLE ATTEMPT. Callers overlap, so `_active`
+      // can move between this request being sent and its answer arriving, and
+      // crediting or penalising `_active` at that point would score the wrong
+      // host - which is how a healthy endpoint inherits a failing one's streak.
+      const index = this._active;
       let text;
       try {
         const ac = new AbortController();
         const timer = setTimeout(() => ac.abort(), this.timeoutMs);
         try {
-          const res = await fetch(this.url, {
+          const res = await fetch(this.endpoints[index], {
             method: "POST",
             headers: {"content-type": "application/json"},
             body: JSON.stringify({jsonrpc: "2.0", id: ++this._id, method, params}),
@@ -365,7 +408,7 @@ export class Rpc {
       } catch (e) {
         // TRANSPORT. Retryable.
         this.transportFailures++;
-        this._penalise();
+        this._penalise(index);
         if (attempt >= this.retries) {
           throw new Error(
             `${method}: transport failed after ${attempt + 1} attempts: ${e.message}` +
@@ -384,7 +427,7 @@ export class Rpc {
         body = JSON.parse(text);
       } catch {
         this.transportFailures++;
-        this._penalise();
+        this._penalise(index);
         if (attempt >= this.retries) throw new Error(`${method}: unparseable body`);
         await new Promise((r) => setTimeout(r, this._rotate() ? 0 : 250 * 2 ** attempt));
         continue;
@@ -397,11 +440,15 @@ export class Rpc {
           body.error.data
         );
         // AN ANSWER: the EVM ran and refused. Hand it to the caller.
-        if (isExecutionAnswer(body.error)) throw err;
+        // The node RAN. Whatever it decided, it is alive, so clear its streak.
+        if (isExecutionAnswer(body.error)) {
+          this._credit(index);
+          throw err;
+        }
 
         // A FAILURE: the node did not run anything. Back off and ask again.
         this.rateLimited++;
-        this._penalise();
+        this._penalise(index);
         if (attempt >= this.retries) {
           err.exhausted = true;
           if (this.endpoints.length > 1) err.endpoints = this.endpointReport();
@@ -419,6 +466,7 @@ export class Rpc {
         await new Promise((r) => setTimeout(r, waitMs));
         continue;
       }
+      this._credit(index);
       return body.result;
     }
   }

@@ -761,6 +761,82 @@ describe("rpc", () => {
     const r = new Rpc("https://a.invalid, https://b.invalid, https://c.invalid, https://d.invalid", {retries: 1});
     assert.ok(r.retries >= 3, `retries ${r.retries} must cover four endpoints`);
   });
+
+  /**
+   * 🔴 THE FAILOVER RETIRED ITS TWO HEALTHY HOSTS AND KEPT THE BROKEN ONE.
+   *
+   * Retirement counted `failures`, which accumulates over a whole run and was
+   * never reset by an answer, so an endpoint was set aside on its fourth failure
+   * however many thousand successes surrounded them. The host carrying the
+   * traffic reaches four failures FIRST, so the transport retired the best
+   * endpoint first and left the run on whichever had been used least. Measured
+   * on a real discovery pass against warp / arcorigin / arc-scan, 1,688 calls:
+   *
+   *     warp       1098/1102 ok  RETIRED
+   *     arcorigin   301/305  ok  RETIRED
+   *     arc-scan    163/281  ok  (kept, and the pass died on it)
+   *
+   * KILLED BY: restoring `h.failures >= this.retireAfter` in `_penalise`, or
+   * dropping either `_credit` call from `_send`.
+   */
+  it("retires the endpoint that keeps failing, not the one that does the work", async () => {
+    // PRIMARY answers almost everything and fails every fifth call. RESERVE
+    // never answers at all. Only one of those is a dead host.
+    let n = 0;
+    const r = new Rpc(`${PRIMARY}, ${RESERVE}`, {retries: 8});
+    await withFetch(
+      (url) => {
+        if (url === RESERVE) return {jsonrpc: "2.0", id: 1, error: {code: -32603, message: "reserve is down"}};
+        n++;
+        return n % 5 === 0
+          ? {jsonrpc: "2.0", id: 1, error: {code: -32005, message: "rate limited"}}
+          : {jsonrpc: "2.0", id: 1, result: "0x1"};
+      },
+      async () => {
+        for (let i = 0; i < 40; i++) assert.equal(await r._send("eth_call", []), "0x1");
+      }
+    );
+
+    const primary = r.health.find((h) => h.url === PRIMARY);
+    const reserve = r.health.find((h) => h.url === RESERVE);
+    // The primary took more than `retireAfter` failures in total and must still
+    // be carrying the run, because it never failed `retireAfter` times in a row.
+    assert.ok(primary.failures >= r.retireAfter, `primary only failed ${primary.failures} times; the test proves nothing`);
+    assert.equal(primary.retired, false, "the endpoint answering 80% of calls was retired");
+    assert.equal(reserve.retired, true, "the endpoint answering nothing was kept");
+    assert.equal(r.url, PRIMARY, "the run did not end up back on the healthy endpoint");
+  });
+
+  /**
+   * A node that RAN the EVM and refused is a node that is working, so a revert
+   * has to clear the retirement streak exactly as a result does. One endpoint
+   * and no retries, so each `_send` is a single attempt and the streak is
+   * readable between them.
+   *
+   * KILLED BY: dropping `this._credit(index)` from the `isExecutionAnswer`
+   * branch of `_send`.
+   */
+  it("counts an execution revert as the endpoint being alive", async () => {
+    const r = new Rpc(PRIMARY, {retries: 0});
+    let mode = "fail";
+    await withFetch(
+      () =>
+        mode === "fail"
+          ? {jsonrpc: "2.0", id: 1, error: {code: -32603, message: "could not complete"}}
+          : {jsonrpc: "2.0", id: 1, error: {code: 3, message: "execution reverted"}},
+      async () => {
+        await assert.rejects(() => r._send("eth_call", []), /could not complete/);
+        assert.equal(r.health[0].consecutive, 1, "a transport-level refusal must count against the endpoint");
+
+        mode = "revert";
+        await assert.rejects(() => r._send("eth_call", []), /execution reverted/);
+      }
+    );
+    assert.equal(r.health[0].consecutive, 0, "a revert left the endpoint carrying a failure streak it did not earn");
+    // And the run total still remembers the one real failure, because that is
+    // the number the report prints.
+    assert.equal(r.health[0].failures, 1);
+  });
 });
 
 // ---------------------------------------------------------------- discover --
