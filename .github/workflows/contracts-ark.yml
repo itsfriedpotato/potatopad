@@ -108,12 +108,14 @@ jobs:
   # succeeded, so `verify` below is unchanged.
   #
   # The shard list is a second copy of `verify-no-rpc` and a second copy drifts.
-  # `make ci-shards` (run in the first shard) fails if the shards stop adding up
+  # `make ci-shards` (run in EVERY shard) fails if the shards stop adding up
   # to exactly that target - a lane dropped here would otherwise simply stop
   # running, with every check still green.
   #
   # 60 minutes is a ceiling chosen before the first split run, not a measurement:
-  # it matches the fork job. Replace it with the measured shard times plus
+  # it matches the fork job. The one local reading: prove-guards is 109 cases and
+  # took about 30 minutes on a workstation, and prove-rpc-fakes ran about 1.3x
+  # slower on the runner than locally, so that shard is the one to watch. Replace it with the measured shard times plus
   # margin once they exist.
   gate:
     name: gate (${{ matrix.shard.name }})
@@ -159,8 +161,9 @@ jobs:
       - name: make setup
         run: make setup
 
+      # In EVERY shard, deliberately. Keyed to one shard's name, a rename would
+      # stop this check without a word. It costs about 50 ms.
       - name: The shards still add up to verify-no-rpc
-        if: matrix.shard.name == 'anchors, census, keeper suite, unit tests'
         run: make ci-shards
 
       - name: make ${{ matrix.shard.targets }}
