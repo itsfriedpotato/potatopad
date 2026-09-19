@@ -225,7 +225,7 @@ test(
   },
 );
 
-test("full metadata discovery batches registry addresses and rejects a truncated batch", async () => {
+test("full metadata discovery batches registry addresses and degrades a truncated batch to one read per index", async () => {
   const { readPadLaunches } = await import("../lib/discover.mjs");
   const { SEL } = await import("../lib/abi.mjs");
   const pad = "0x" + "3".repeat(40),
@@ -238,10 +238,12 @@ test("full metadata discovery batches registry addresses and rejects a truncated
       if (data === SEL.tokenCount) return { ok: true, ret: words(2) };
       if (data.startsWith(SEL.getTokens)) {
         batchCalls++;
-        return {
-          ok: true,
-          ret: broken ? words(32, 1, token) : words(32, 2, token, other),
-        };
+        const from = Number(BigInt("0x" + data.slice(10, 74)));
+        const n = Number(BigInt("0x" + data.slice(74, 138)));
+        // A truncated BATCH answers one entry where two were asked for; a
+        // one-index read is answered by index, as the contract does.
+        if (n > 1) return { ok: true, ret: broken ? words(32, 1, token) : words(32, 2, token, other) };
+        return { ok: true, ret: words(32, 1, [token, other][from]) };
       }
       if (data.startsWith(SEL.launches))
         return { ok: true, ret: words(pad, 0, 0, 0, 0, pad, pad, pad, pad, 1) };
@@ -256,8 +258,18 @@ test("full metadata discovery batches registry addresses and rejects a truncated
     [token, other],
   );
   assert.ok(result.launches.every((l) => l.metadataScope === undefined));
+  assert.equal(result.pageFellBack, null);
+  // Discarded rather than repaired, and the pad is still read (435ec20f).
   broken = true;
-  assert.equal((await readPadLaunches(rpc, pad, "v3", { limit: 2 })).ok, false);
+  batchCalls = 0;
+  const degraded = await readPadLaunches(rpc, pad, "v3", { limit: 2 });
+  assert.equal(degraded.ok, true);
+  assert.match(degraded.pageFellBack, /incomplete registry page/);
+  assert.deepEqual(
+    degraded.launches.map((l) => l.token),
+    [token, other],
+  );
+  assert.equal(batchCalls, 3, "the truncated batch, then one read per index");
 });
 
 test("unanchored legacy reads ignore the new cached history", async () => {
