@@ -213,15 +213,15 @@ test("registry-only reads authenticate the launch without calling reward or conv
       calls.push(data);
       assert.equal(to, pad);
       if (data === SEL.tokenCount) return { ok: true, ret: words(count) };
-      if (data.startsWith(SEL.getTokens))
-        return {
-          ok: true,
-          ret: words(
-            32,
-            malformed ? 1 : count,
-            ...Array.from({ length: count }, (_, i) => (i ? pad : token)),
-          ),
-        };
+      if (data.startsWith(SEL.getTokens)) {
+        // Index-aware, because the degraded path reads one index at a time and
+        // a mock that ignores the offset answers every index with index 0.
+        const from = Number(BigInt("0x" + data.slice(10, 74)));
+        const n = Number(BigInt("0x" + data.slice(74, 138)));
+        const page = Array.from({ length: count }, (_, i) => (i ? pad : token)).slice(from, from + n);
+        // A malformed BATCH: the length word says one entry and two follow.
+        return { ok: true, ret: words(32, malformed && n > 1 ? 1 : page.length, ...page) };
+      }
       if (data.startsWith(SEL.launches))
         return { ok: true, ret: words(pad, 0, 0, 0, 0, pad, pad, pad, pad, 1) };
       throw Error("unexpected detailed getter " + data);
@@ -239,8 +239,22 @@ test("registry-only reads authenticate the launch without calling reward or conv
   const bulk = await readPadLaunches(rpc, pad, "v3", { registryOnly: true });
   assert.equal(bulk.launches.length, 2);
   assert.equal(calls.length, 5);
+  assert.equal(bulk.pageFellBack, null, "a well-formed page is trusted");
+  // A malformed page no longer blacks out the pad (435ec20f: one bad word cost
+  // Portal #6 all 268 launches). It is discarded, not repaired, and every index
+  // is read on its own - so the answer is still right, it is slower, and the
+  // result says why.
   malformed = true;
-  const broken = await readPadLaunches(rpc, pad, "v3", { registryOnly: true });
-  assert.equal(broken.ok, false);
-  assert.match(broken.why, /incomplete registry page/);
+  calls.length = 0;
+  const degraded = await readPadLaunches(rpc, pad, "v3", { registryOnly: true });
+  assert.equal(degraded.ok, true);
+  assert.match(degraded.pageFellBack, /incomplete registry page/);
+  assert.deepEqual(
+    degraded.launches.map((l) => [l.ok, l.token]),
+    [
+      [true, token],
+      [true, pad],
+    ],
+  );
+  assert.equal(calls.length, 7, "the discarded batch plus one read per index");
 });

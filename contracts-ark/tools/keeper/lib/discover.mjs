@@ -1033,6 +1033,10 @@ export async function readPadLaunches(rpc, pad, kind, {limit = 500, offset = 0, 
     pad,
     kind,
     ok: true,
+    // The degradation has to be visible on the result and not only on stderr:
+    // `ok: true` over a page that was discarded is the same answer as a page
+    // that was trusted, and the difference is one `eth_call` per launch.
+    pageFellBack,
     tokenCount: n,
     nextIndex: offset + launches.length < n ? offset + launches.length : null,
     portalRevision: rev.revision,

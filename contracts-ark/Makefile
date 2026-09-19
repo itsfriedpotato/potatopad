@@ -8,7 +8,8 @@
 # `verify-no-rpc`, and dropping either set would leave a declared-phony gap of
 # exactly the kind the paragraph above is about.
 .PHONY: setup build test test-fork fork-preflight fmt clean census prove prove-hooked verify \
-        verify-no-rpc verify-full anchors keeper frozen
+        verify-no-rpc verify-full anchors keeper keeper-suite keeper-fakes keeper-guards \
+        frozen ci-shards
 
 # Dependencies are gitignored (see .gitignore). Versions are pinned so both
 # toolchains in this monorepo agree on bytecode: OZ 5.6.1 is the same version
@@ -489,10 +490,36 @@ anchors:
 # every answered selector must exist on the compiled artifact and every declared
 # revert must not. `prove-guards.mjs` addresses tests by NAME, which is what
 # makes it the proof that a refactor did not quietly change what they mean.
-keeper:
+#
+# THREE TARGETS BEHIND ONE NAME, SO CI CAN RUN THEM ON THREE RUNNERS. `make
+# keeper` still means all three, in this order. The split exists because the
+# `gate` job ran them in series and never finished: measured on the runner,
+# `keeper.test.mjs` takes 16 s, `prove-rpc-fakes.mjs` 15.5 min, and
+# `prove-guards.mjs` was still running at 13.7 min when the 30-minute timeout
+# cut the job - on arc-chain as well as on every branch, so `prove-portal7` and
+# `test` had never once executed in CI.
+#
+# Each depends on `build` because on a runner of its own nothing else has
+# produced `out/`, and the suite refuses to run without the artifacts.
+keeper: keeper-suite keeper-fakes keeper-guards
+
+keeper-suite: build
 	node tools/keeper/keeper.test.mjs
+
+keeper-fakes: build
 	node tools/keeper/prove-rpc-fakes.mjs
+
+keeper-guards: build
 	node tools/keeper/prove-guards.mjs
+
+# 🔴 BOTH PROVERS MUTATE FILES UNDER tools/keeper/ AND READ `out/`. Under
+# `make -j` they would run at once on one tree, each grading the other's
+# mutant. That has happened by hand in this repo: a `forge build --force` over
+# `out/` while `prove-rpc-fakes.mjs` was reading it produced five "failures"
+# that were attributed to a branch and were nothing of the kind. On GNU make
+# 4.4+ this serialises `keeper`'s prerequisites; older makes serialise the whole
+# file, which is also safe. Separate runners in CI are separate trees.
+.NOTPARALLEL: keeper
 
 # THE FROZEN-BYTECODE GATE. Builds four worktrees and compares compiled code
 # regions: ten frozen contracts against a pinned baseline, and `ArgusV4TaxHook`
@@ -650,6 +677,13 @@ verify: fork-preflight anchors census keeper prove-portal7 test test-fork
 # sentence that let `test_V3` stand, and a CI that degrades to the smaller lane
 # on a missing secret re-creates the hole in a place where nobody is looking.
 verify-no-rpc: anchors census keeper prove-portal7 test
+
+# CI runs `verify-no-rpc` split across runners (see the `gate` job). This proves
+# the shards in .github/workflows/contracts-ark.yml still add up to exactly the
+# line above, and that the check can fail. Edit one, and this says so.
+ci-shards:
+	node tools/ci/check-gate-shards.mjs --selftest
+	node tools/ci/check-gate-shards.mjs
 
 verify-full: verify frozen
 
