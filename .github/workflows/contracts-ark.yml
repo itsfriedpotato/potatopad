@@ -92,10 +92,45 @@ jobs:
   # THE LANE THAT NEEDS NO NETWORK. anchors, census, keeper, 635 unit tests.
   # This is the old `make verify` under its new, honest name.
   # ---------------------------------------------------------------------------
+  #
+  # 🔴 SPLIT ACROSS RUNNERS, BECAUSE IN SERIES IT NEVER FINISHED. One job ran
+  # `make verify-no-rpc` top to bottom under a 30-minute timeout, and the timeout
+  # won on every run: measured on the runner, anchors <1 s, census 26 s,
+  # keeper.test 16 s, prove-rpc-fakes 15.5 min, then prove-guards still running
+  # at 13.7 min when the job was cancelled. `prove-portal7` and the unit tests
+  # had never executed in CI at all - on arc-chain as well as on every branch -
+  # and the check read CANCELLED, which nobody mistakes for green but everybody
+  # learns to scroll past.
+  #
+  # Each shard is its own runner and its own tree, so the two keeper provers,
+  # which both mutate tools/keeper/ and read out/, cannot grade each other's
+  # mutants. `needs.gate.result` for a matrix is `success` only when every shard
+  # succeeded, so `verify` below is unchanged.
+  #
+  # The shard list is a second copy of `verify-no-rpc` and a second copy drifts.
+  # `make ci-shards` (run in the first shard) fails if the shards stop adding up
+  # to exactly that target - a lane dropped here would otherwise simply stop
+  # running, with every check still green.
+  #
+  # 60 minutes is a ceiling chosen before the first split run, not a measurement:
+  # it matches the fork job. Replace it with the measured shard times plus
+  # margin once they exist.
   gate:
-    name: gate (anchors, census, keeper, 635 unit tests)
+    name: gate (${{ matrix.shard.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: anchors, census, keeper suite, unit tests
+            targets: anchors census keeper-suite test
+          - name: portal 7 mutants
+            targets: prove-portal7
+          - name: keeper RPC-fake prover
+            targets: keeper-fakes
+          - name: keeper guard prover
+            targets: keeper-guards
     steps:
       - uses: actions/checkout@v4
 
@@ -124,7 +159,11 @@ jobs:
       - name: make setup
         run: make setup
 
-      - name: make verify-no-rpc
+      - name: The shards still add up to verify-no-rpc
+        if: matrix.shard.name == 'anchors, census, keeper suite, unit tests'
+        run: make ci-shards
+
+      - name: make ${{ matrix.shard.targets }}
         env:
           # The `ci` profile exists in `foundry.toml` and raises fuzz runs 512 ->
           # 5000. It is OPT-IN rather than the default here because it was
@@ -132,7 +171,7 @@ jobs:
           # timed; turning it on by default would make the first run of this file
           # a test of two changes at once.
           FOUNDRY_PROFILE: ${{ inputs.deep_fuzz && 'ci' || 'default' }}
-        run: make verify-no-rpc
+        run: make ${{ matrix.shard.targets }}
 
   # ---------------------------------------------------------------------------
   # THE FORK LANE. 930 tests against live Arc mainnet at the pinned blocks.
