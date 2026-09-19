@@ -112,11 +112,11 @@ jobs:
   # to exactly that target - a lane dropped here would otherwise simply stop
   # running, with every check still green.
   #
-  # 60 minutes is a ceiling chosen before the first split run, not a measurement:
-  # it matches the fork job. The one local reading: prove-guards is 109 cases and
-  # took about 30 minutes on a workstation, and prove-rpc-fakes ran about 1.3x
-  # slower on the runner than locally, so that shard is the one to watch. Replace it with the measured shard times plus
-  # margin once they exist.
+  # 60 minutes, and now it is measured rather than guessed. First split run on
+  # the runner (2026-09-19, PR #90): anchors+census+keeper suite+unit tests 6 min,
+  # portal 7 mutants 1 min, prove-rpc-fakes 20 min, prove-guards 33 min. The
+  # guard prover sets the wall time and 60 is about 1.8x it. If it grows past
+  # ~45 minutes, split its 109 cases rather than raising this.
   gate:
     name: gate (${{ matrix.shard.name }})
     runs-on: ubuntu-latest
