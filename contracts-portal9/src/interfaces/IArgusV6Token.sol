@@ -7,19 +7,33 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 /// @notice Changed from Portal 8's `ArgusV5RewardedToken`. 18 decimals, total supply 1,000,000,000e18 minted once to
 ///         the Portal; constructor takes (name, symbol) only (R-TOK-1). Plain ERC-20, no transfer tax (R-TOK-2).
 ///         Phase P1 (§12).
-/// @dev Required by the PRD but not yet NAMED there, so not declared in P0 (P1 names them):
-///      - "the other binds" (R-TOK-6) and the launch-tx exclusion writes (R-TOK-4, §5 step 6);
-///      - the accrual entry the hook calls per swap (R-HOOK-6; Portal 8 named it `accrueQuoteReward`).
-///      `consumeClaim` takes the Portal 8 baseline parameter (holder); P1 may change it.
+/// @dev P1b builder names (PORTAL9_P1B_REPORT.md): `exclude` (the launch-tx exclusion write, R-TOK-4, §5 step 6),
+///      `accrueQuoteReward` (the hook's accrual entry, R-HOOK-6; Portal 8's name kept), `bindHook`'s fifth parameter
+///      `lineControl` (R-TOK-5 reads `LineControl.dexFactories`), `locker`, `vault`, `lineControl`, `isExcluded`,
+///      `eligibleSupply`. `consumeClaim` keeps the Portal 8 parameter (holder).
 ///      Lock-vault coupling (R-LV-1 q4, OPEN): the vault is excluded from dividends at launch, frozen; if locked or
 ///      vested tokens should earn dividends that rule changes before freeze.
 interface IArgusV6Token is IERC20 {
     // ---------------------------------------------------------------- bindings (R-TOK-6, §5 step 7)
     function hook() external view returns (address); // read by the lane executor (R-EX-1)
     function escrow() external view returns (address); // read by the lane executor (R-EX-1)
+    function locker() external view returns (address);
+    function vault() external view returns (address);
+    function lineControl() external view returns (address);
+    function isExcluded(address account) external view returns (bool);
+    /// @notice Total minus every excluded balance: the accrual denominator.
+    function eligibleSupply() external view returns (uint256);
 
-    /// @notice One-shot, Portal-only (R-TOK-6). Parameters are P1's (Portal 8 bound six addresses here).
-    function bindHook(address hook_, address escrow_, address locker_, address vault_) external;
+    /// @notice §5 step 6, R-TOK-4: Portal-only, before `bindHook` freezes the list.
+    function exclude(address account) external;
+
+    /// @notice One-shot, Portal-only (R-TOK-6, §5 step 7). Freezes the exclusion list; every bound part must already
+    ///         be excluded.
+    function bindHook(address hook_, address escrow_, address locker_, address vault_, address lineControl_) external;
+
+    /// @notice Hook-only per-swap accrual (R-HOOK-6). Returns the reclassified amount (no eligible holder, retired
+    ///         carry, or past the lifetime bound); saturates, never reverts.
+    function accrueQuoteReward(uint256 quoteAmount) external returns (uint256 reclassifiedRaw);
 
     // ---------------------------------------------------------------- dividend ledger (R-TOK-3, ESCROW-01)
     /// @notice Reclassified dividend amount; the escrow counts it as an already-drawn dividend term (R-ESC-1).

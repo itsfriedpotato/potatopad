@@ -25,3 +25,4 @@ Other files in this folder:
 | `PORTAL9_P0_REPORT.md` | Phase 0 report (against v2.8): steps, Portal 8 baseline byte-match, compiler and dependency pins, spec questions, what P1 needs. |
 | `PORTAL9_P1A_REPORT.md` | Phase 1a report (against v2.9): LineControl, QuoteRegistry, the three price readers, FeeRouter, `ArgusV6Fees`; fork block, gas table and the proposed per-pool cap; new names; open questions. |
 | `PORTAL9_P1A_FIXES.md` | Phase 1a fixes (against v2.10): open price venue kinds, reversible revocation, the v2.10 confirmations; new names; test counts. |
+| `PORTAL9_P1B_REPORT.md` | Phase 1b report (against v2.10): `ArgusV6Token`, `ArgusV6Escrow`, `ArgusV6Locker`; E3b on Arc's PoolManager; the Arc USDC precompile mocks (for Potato's review); sizes; new names; open questions. |

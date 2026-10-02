@@ -181,3 +181,19 @@ struct Claim {
     uint256 nonce; // per identity, strictly sequential
     uint256 expiry;
 }
+
+/// @notice The escrow's one-shot bind (§5 step 7: "snapshot treasuryBps, allocation, quote, minCrankRaw, router, lane
+///         executor, registry"). P1b builder shape; `creatorRegistry` is §5's "registry" (the creator lane reads its
+///         config there, R-ESC-4) and `identityClaims` is the only caller of `payIdentity` and the B5 sweep (R-ESC-4,
+///         R-ESC-5, R-ID-9).
+struct EscrowBinding {
+    address token;
+    address quote;
+    address router;
+    address laneExecutor;
+    address creatorRegistry;
+    address identityClaims;
+    uint16 treasuryBps;
+    uint16[5] alloc; // creator, burn, dividends, liquidity, lock (the `Lane` order); sums to 10,000
+    uint256 minCrankRaw;
+}

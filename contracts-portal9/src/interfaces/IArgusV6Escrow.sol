@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
-import {Lane} from "../types/ArgusV6Types.sol";
+import {Lane, EscrowBinding} from "../types/ArgusV6Types.sol";
 
 /// @title IArgusV6Escrow - per-launch lanes, 6909-aware accounting, creator/identity payout, settle
 /// @notice PRD §4.1, §6.4. Phase P1 (§12); creator-lane modes depend on CreatorRegistry (P2).
@@ -12,10 +12,10 @@ import {Lane} from "../types/ArgusV6Types.sol";
 ///         - `nonReentrant` on every fund-mover (R-ESC-8); donations are income (R-ESC-9).
 /// @dev The escrow also implements v4's `IUnlockCallback` (outside the `nonReentrant` lock, PoolManager-only, gated
 ///      by a one-shot `expectingCallback` flag - R-ESC-2); not repeated here.
-///      Required by the PRD but not yet NAMED there, so not declared in P0 (P1/P2 name them):
-///      - the bind (§5 step 7: snapshot treasuryBps, allocation, quote, minCrankRaw, router, executor, registry);
-///      - the per-leg address move used by `recoverLeg` / `approvePayoutRequest` (R-ESC-5);
-///      - the B5 emergency-sweep entry used by IdentityClaims (R-ESC-5, R-ID-9).
+///      P1b builder names (PORTAL9_P1B_REPORT.md): `bind(EscrowBinding)`, `sharesHash`, `dividendShareBps`,
+///      `settleIdentityChange` (identity reassign / migrate, R-ESC-5, R-CR-5), `emergencySweepIdentity` (B5, R-ID-9),
+///      `identityOwed`, `receipts` and the other accounting views. Per-leg recovery needs no escrow entry: the current
+///      epoch's leg table is read live from the CreatorRegistry, so a recovered leg's undrawn balance follows it.
 interface IArgusV6Escrow {
     /// @notice R-ESC-1: the coverage check includes the reclassified term.
     error ClaimCoverageMismatch();
@@ -60,6 +60,26 @@ interface IArgusV6Escrow {
 
     /// @notice Reserved identity balance (R-ESC-5).
     function identityCarry() external view returns (uint256);
+
+    /// @notice Identity reassign (`false`: undrawn to `identityCarry`) or migrate (`true`: it follows the new key).
+    ///         CreatorRegistry only (R-ESC-5, R-CR-5).
+    function settleIdentityChange(bool followsNewKey) external;
+
+    /// @notice B5 (R-ESC-5, R-ID-9): IdentityClaims only; carry + undrawn identity lane to `to`; config untouched.
+    function emergencySweepIdentity(address to) external returns (uint256 amount);
+
+    /// @notice What IdentityClaims may pay now: `identityCarry` + the undrawn current identity lane.
+    function identityOwed() external view returns (uint256);
+
+    // ---------------------------------------------------------------- bind and accounting views (§5 step 7, R-ESC-1)
+    /// @notice Portal-only, once.
+    function bind(EscrowBinding calldata b) external;
+    /// @notice §5 step 7: asserted by the Portal (`SharesMismatch`).
+    function sharesHash() external view returns (bytes32);
+    /// @notice The dividend share of every fee, bps; exact by construction (§5 step 3).
+    function dividendShareBps() external view returns (uint16);
+    function receipts() external view returns (uint256);
+    function minCrankRaw() external view returns (uint256);
 
     // ---------------------------------------------------------------- dividends and treasury (R-ESC-3, R-ESC-6)
     function claimDividends() external returns (uint256 paid);

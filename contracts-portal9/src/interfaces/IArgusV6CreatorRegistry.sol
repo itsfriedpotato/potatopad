@@ -55,6 +55,11 @@ interface IArgusV6CreatorRegistry {
     ///         verified with OpenZeppelin `SignatureChecker` (ECDSA or ERC-1271). Relayable by anyone.
     function heartbeatBySig(address token, uint8 leg, uint256 deadline, bytes calldata sig) external;
 
+    /// @notice R-CR-7: escrow-only. The token's escrow reports a creator claim that counts as activity (a self-claim by
+    ///         the payee being paid, or a claim by the creator of record); the registry sets `lastActive[token] = now`.
+    ///         Signature named in P1b (the escrow calls it); implemented in P2.
+    function markActive(address token) external;
+
     // ---------------------------------------------------------------- views (R-CR-6)
     function configOf(address token) external view returns (PayoutConfig memory);
     function payeesOf(address token) external view returns (address[] memory);
