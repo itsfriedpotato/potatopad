@@ -28,3 +28,4 @@ Other files in this folder:
 | `PORTAL9_P1A_FIXES.md` | Phase 1a fixes (against v2.10): open price venue kinds, reversible revocation, the v2.10 confirmations; new names; test counts. Its v2.11 section: the Safe-settable price-read gas cap (C23). |
 | `PORTAL9_P1B_REPORT.md` | Phase 1b report (against v2.10): `ArgusV6Token`, `ArgusV6Escrow`, `ArgusV6Locker`; E3b on Arc's PoolManager; the Arc USDC precompile mocks (for Potato's review); sizes; new names; open questions. |
 | `PORTAL9_P1B_FIXES.md` | Phase 1b fixes (against v2.11): the P1a v2.11 merge, per-identity carry, closed-epoch leg recovery, the dividend surplus to the router, `TreasuryPushed(0, 0)`, the v2.11 confirmations; new names; test counts; mutants. |
+| `PORTAL9_P1C_REPORT.md` | Phase 1c report (against v2.11): `ArgusV6TaxHook` and its libraries; R-IDs; tests and coverage; the Arc fork block; the reference tick's gas (E1e); sizes; new names; open questions. |

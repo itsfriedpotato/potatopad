@@ -56,19 +56,19 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-POR-11 | MUST | ArgusV6Portal, factories | P1 | DECIDED | on-chain | | One-shot setter names: builder names in P1 (v2.9 header) |
 | R-POR-12 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | CI gate `make sizes` (P0) |
 | R-POR-13 | MUST | ArgusV6Portal | P1 | OPEN | on-chain | §0 #8 | v2.11 (C22) answered the scheme: USDC by EIP-3009 `receiveWithAuthorization` only, `nonce = launchDigest`, no `permit`, no standing-approval fallback; non-USDC by one Permit2 witness transfer (witness = `launchDigest`). Still open for the builder (P1d): whether the Permit2 path ships in v1 |
-| R-HOOK-1 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Bits 0x28CC |
-| R-HOOK-2 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | |
-| R-HOOK-2b | MUST | ArgusV6Fees, ArgusV6TaxHook, ArgusV6Portal | P1 | DECIDED | on-chain | | v2.9: the Portal's `feeBounds()` view. P1a: `ArgusV6Fees` library built and tested; hook/Portal/terms-hash sides land with those contracts |
-| R-HOOK-3 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | |
-| R-HOOK-4 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | |
-| R-HOOK-5 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | |
-| R-HOOK-6 | MUST | ArgusV6TaxHook, ArgusV6Token | P1 | DECIDED | on-chain | | v2.11 (P1b Q-B6): no accrual on a zero or dust fee (P1c hook) |
-| R-HOOK-7 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | |
-| R-HOOK-8 | MUST | ArgusV6TaxHook | P1 (P4 proves) | OPEN | on-chain | §0 #6, §0 #12 | E1e gas < 5k is measured at P1 (OPEN). `MAX_STEP` 10 is PROVISIONAL (E1a) |
-| R-HOOK-9 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | |
-| R-HOOK-10 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | D4: include |
-| R-HOOK-11 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Portal 8 names kept: `PartialFill`, `InvalidAmount`, `ExactOutputInSnipeWindow` |
-| R-HOOK-12 | MUST | ArgusV6TaxHook | P1 (P4 proves) | DECIDED | on-chain | | E1j, a deployment condition |
+| R-HOOK-1 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Bits 0x28CC. Built P1c (`ArgusV6TaxHook`); tests deploy at an address with exactly those bits, salt mining is P1d |
+| R-HOOK-2 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Built P1c: `pips = legBps * 100`; LP fee overridden to 0 |
+| R-HOOK-2b | MUST | ArgusV6Fees, ArgusV6TaxHook, ArgusV6Portal | P1 | DECIDED | on-chain | | v2.9: the Portal's `feeBounds()` view. P1a: `ArgusV6Fees`. P1c: the hook constructor check and `ArgusV6FeeMath` (pip bounds derived from `ArgusV6Fees`); the 4-shape x 2-ordering x 6/8/18-decimal test. Portal / terms-hash sides land in P1d |
+| R-HOOK-3 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Built P1c: two 6909 mints per fee, never `take` |
+| R-HOOK-4 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Built P1c |
+| R-HOOK-5 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Built P1c (Portal 8 schedule) |
+| R-HOOK-6 | MUST | ArgusV6TaxHook, ArgusV6Token | P1 | DECIDED | on-chain | | v2.11 (P1b Q-B6), built P1c: accrual only when the slice `fee x dsb / 10,000` is non-zero (the dust floor) |
+| R-HOOK-7 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Built P1c: public class only; a snipe-listed origin is SURCHARGE-ONLY from launchBlock + 1 (P1c Q-C1) |
+| R-HOOK-8 | MUST | ArgusV6TaxHook | P1 (P4 proves) | OPEN | on-chain | §0 #6, §0 #12 | Built P1c. E1e measured: **657 gas** on the first swap of a block (target < 5k); later swaps in a block 0. Still OPEN on §0 #12: `MAX_STEP` 10 is PROVISIONAL (E1a), proven in P4 |
+| R-HOOK-9 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Built P1c |
+| R-HOOK-10 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | D4: include. Built P1c |
+| R-HOOK-11 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Portal 8 names kept: `PartialFill`, `InvalidAmount`, `ExactOutputInSnipeWindow`. Built P1c; the lane executor skips the fill asserts |
+| R-HOOK-12 | MUST | ArgusV6TaxHook | P1 (P4 proves) | DECIDED | on-chain | | E1j, a deployment condition. Built P1c; fork-tested on Arc's PositionManager; P4 proves it with the attack suite |
 | R-TOK-1 | MUST | ArgusV6Token | P1 | DECIDED | on-chain | | v2.11 (P1b Q-B1): reads its Portal from the deploying TokenFactory's `portal()`, as built |
 | R-TOK-2 | MUST | ArgusV6Token | P1 | DECIDED | on-chain | | |
 | R-TOK-3 | MUST | ArgusV6Token | P1 | DECIDED | on-chain | | |
@@ -148,7 +148,7 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-MCAP-4 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | MC-3: flag only |
 | R-MCAP-5 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | |
 | R-MCAP-6 | MUST | ArgusV6Portal, ArgusV6TaxHook | P1 (+P2b baskets) | DECIDED | on-chain | | |
-| R-MCAP-7 | MUST | ArgusV6TaxHook, ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | DEC-3: refresh ~120 / ~1,200 blocks |
+| R-MCAP-7 | MUST | ArgusV6TaxHook, ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | DEC-3: refresh ~120 / ~1,200 blocks. Hook side built P1c (bond level, refresh, confirm, latch); registry side P1a |
 | R-BSK-1 | MUST | ArgusV6Basket | P2b | OPEN | on-chain | §0 #14 | BSK-2 (fixed vs rebalanced) and the engineering cap on constituents |
 | R-BSK-2 | MUST | ArgusV6BasketFactory | P2b | DECIDED | on-chain | | BSK-1: Safe-created only |
 | R-BSK-3 | MUST | ArgusV6QuoteRegistry | P2b | DECIDED | on-chain | | |
