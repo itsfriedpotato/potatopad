@@ -1,6 +1,6 @@
 # Portal 9 requirements index
 
-Source: `ARGUS_PORTAL9_PRD_FINAL_v2.10_2026-10-02.md` (v2.10; updated in the P1a fixes from the P1a index on v2.9, itself from the P0 index on v2.8 — the R-ID set and levels are unchanged across all three, `tools/check-reqs` verifies it). Status comes from §0 (open items) and §13 (engineering status key).
+Source: `ARGUS_PORTAL9_PRD_FINAL_v2.11_2026-10-02.md` (v2.11; updated in the P1a v2.11 fix from the v2.10 index, itself from the P1a index on v2.9 and the P0 index on v2.8 — the R-ID set and levels are unchanged across all four, `tools/check-reqs` verifies it). Status comes from §0 (open items) and §13 (engineering status key).
 
 **Count.** 115 R-IDs are defined in the spec. Counted with `grep -oE '\*\*R-[A-Z]+-[0-9]+[a-z]?' | sort -u`; every R-ID referenced anywhere in the spec is among them.
 
@@ -12,7 +12,7 @@ Source: `ARGUS_PORTAL9_PRD_FINAL_v2.10_2026-10-02.md` (v2.10; updated in the P1a
 
 Three MUSTs contain a sub-item at a lower level. Each is noted in its row:
 
-- R-POR-13: Permit2 for non-USDC quotes is a SHOULD.
+- R-POR-13: the Permit2 witness path for non-USDC quotes ships in v1 at the builder's call (§0 #8, v2.11); without it those quotes launch through plain `launch()`.
 - R-CR-7: `heartbeatBySig` is a SHOULD.
 - R-QR-4: `CHAINED` routes are a MAY.
 
@@ -55,7 +55,7 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-POR-10 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | `hookInitCodeHash(...)` args: builder names in P1 (v2.9 header) |
 | R-POR-11 | MUST | ArgusV6Portal, factories | P1 | DECIDED | on-chain | | One-shot setter names: builder names in P1 (v2.9 header) |
 | R-POR-12 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | CI gate `make sizes` (P0) |
-| R-POR-13 | MUST | ArgusV6Portal | P1 | OPEN | on-chain | §0 #8 | Scheme: EIP-3009 vs EIP-2612 for USDC (builder, P1). Permit2 for other quotes is SHOULD |
+| R-POR-13 | MUST | ArgusV6Portal | P1 | OPEN | on-chain | §0 #8 | v2.11 (C22) answered the scheme: USDC by EIP-3009 `receiveWithAuthorization` only, `nonce = launchDigest`, no `permit`, no standing-approval fallback; non-USDC by one Permit2 witness transfer (witness = `launchDigest`). Still open for the builder (P1d): whether the Permit2 path ships in v1 |
 | R-HOOK-1 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Bits 0x28CC |
 | R-HOOK-2 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | |
 | R-HOOK-2b | MUST | ArgusV6Fees, ArgusV6TaxHook, ArgusV6Portal | P1 | DECIDED | on-chain | | v2.9: the Portal's `feeBounds()` view. P1a: `ArgusV6Fees` library built and tested; hook/Portal/terms-hash sides land with those contracts |
@@ -96,7 +96,7 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-LC-5 | MUST | ArgusV6LineControl | P1 | DECIDED | on-chain | | |
 | R-QR-1 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | |
 | R-QR-2 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | v2.10: `setRevoked(quote, bool)`, reversible (built in the P1a fixes); add-only setters emit the new value only |
-| R-QR-3 | MUST | ArgusV6QuoteRegistry, pool readers | P1 | OPEN | on-chain | §0 #10b | §0 #7 **answered (v2.10)**: cap 120,000 per pool read + 10,000 overhead, as built. v2.10 also answered: price venue kinds are open (Safe registers a kind with its reader; built in the P1a fixes), two-pool value rule, v4 per-read liquidity check, USDC-only counter-asset, venue withdrawal affects new registrations only. Still open, and the only reason this row is OPEN: §0 #10b, per-pool `twapWindow` / `minLiquidity` deploy values (builder proposes, M approves, before P7). No contract change depends on it |
+| R-QR-3 | MUST | ArgusV6QuoteRegistry, pool readers | P1 | OPEN | on-chain | §0 #10b | **v2.11 (dev review C23), built:** gas cap default **150,000** per pool read + 10,000 overhead, and the §7 row "Set the price-read gas cap": Safe-only `setPriceReadGasCap(newCap)` within [120,000, 500,000], instant, `PriceReadGasCapSet(old, new)`; the `gasleft()` guard uses the current cap (`priceReadGasCap`). The v2.10 fixed 120,000 is withdrawn. v2.10 also answered: price venue kinds are open (Safe registers a kind with its reader; built in the P1a fixes), two-pool value rule, v4 per-read liquidity check, USDC-only counter-asset, venue withdrawal affects new registrations only. Still open, and the only reason this row is OPEN: §0 #10b, per-pool `twapWindow` / `minLiquidity` deploy values (builder proposes, M approves, before P7). No contract change depends on it |
 | R-QR-4 | MUST | ArgusV6QuoteRegistry, pool readers | P1 | DECIDED | on-chain | §0 #10b (deploy values only) | DEC-8 instant. `CHAINED` is MAY (not built in P1a: every initial route pairs directly with USDC). v2.9: readers in the §4.1 inventory; v4 pools registered by full PoolKey. v2.10: the `PriceVenue` enum is gone; kinds are `bytes32` ids registered with their reader. §0 #10b's per-pool values are deploy config, not code |
 | R-QR-4b | MUST | liquidity monitor (§8) | P1 (parallel) | DECIDED | OFF-CHAIN | | v2.9 §12: excluded from this repo's check |
 | R-QR-5 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | |

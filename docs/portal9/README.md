@@ -1,9 +1,9 @@
 # Portal 9 (the V6 line): spec
 
-**The spec is [`ARGUS_PORTAL9_PRD_FINAL_v2.10_2026-10-02.md`](ARGUS_PORTAL9_PRD_FINAL_v2.10_2026-10-02.md), version v2.10.** It is the only source of truth for this build. v2.10 answers the Phase 1a report's questions (its Appendix A, v2.10 entry); v2.9 answered the Phase 0 report's.
+**The spec is [`ARGUS_PORTAL9_PRD_FINAL_v2.11_2026-10-02.md`](ARGUS_PORTAL9_PRD_FINAL_v2.11_2026-10-02.md), version v2.11.** It is the only source of truth for this build. v2.11 answers the Phase 1b report's questions and dev review items C22 and C23 (its Appendix A, v2.11 entry); v2.10 answered the Phase 1a report's, v2.9 the Phase 0 report's.
 
 - **§0 of the spec is the open-items list.** Anything not listed there is decided and is built as written. §13 gives the DECIDED / PROVISIONAL / OPEN status of each engineering item.
-- Copied unchanged on **2026-10-02** from `~/Desktop/Agent Mac/outputs/ARGUS_PORTAL9_PRD_FINAL_v2.10_2026-10-02.md` (`cmp` identical). Size 145,886 bytes. SHA-256 `8b24fe4e46c57955d7984716499236a606ccd6bffcd7d1ebeef220e96f7b89ad`.
+- Copied unchanged on **2026-10-02** from `~/Desktop/Agent Mac/outputs/ARGUS_PORTAL9_PRD_FINAL_v2.11_2026-10-02.md` (`cmp` identical). Size 151,436 bytes. SHA-256 `2f125bae9c5fb4aea32d1e5108e9cf857f2bb00e7d5d1387e2ce0f3ab2a3a3aa`.
 - Do not edit a spec here. A new version is copied in as a new file and this README is updated to point at it.
 - Requirement IDs (`R-HOOK-3`, `R-ESC-7`, …) are stable. Cite them in tests, NatSpec and PR titles.
 - **Names the spec does not give** (v2.9 header): the builder names them in each phase and lists every new name in the phase report; once merged they are part of the spec.
@@ -12,6 +12,7 @@
 
 | File | Version | Role | Size | SHA-256 |
 |---|---|---|---|---|
+| `ARGUS_PORTAL9_PRD_FINAL_v2.10_2026-10-02.md` | v2.10 | The Phase 1a-fixes and Phase 1b (P1b) spec, kept for history | 145,886 bytes | `8b24fe4e46c57955d7984716499236a606ccd6bffcd7d1ebeef220e96f7b89ad` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.9_2026-10-02.md` | v2.9 | The Phase 1a (P1a) spec, kept for history | 142,799 bytes | `5e847aff041e875b5c18e104a3331825a90df4a5ccaa3b8897ac76ca51b660f3` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.8_2026-10-02.md` | v2.8 | The Phase 0 (P0) spec, kept for history | 139,492 bytes | `0e1c66a368c0e42f5f4cd590f79425724340943d0b750bd038560142cce05aa6` |
 
@@ -21,7 +22,7 @@ Other files in this folder:
 
 | File | What |
 |---|---|
-| `REQUIREMENTS.md` | Every R-ID: MUST/SHOULD/MAY, contract, phase, status, kind (`on-chain` / `OFF-CHAIN`), blockers. `tools/check-reqs` reads it and checks it against the newest spec here (by version number, so v2.10 > v2.9). |
+| `REQUIREMENTS.md` | Every R-ID: MUST/SHOULD/MAY, contract, phase, status, kind (`on-chain` / `OFF-CHAIN`), blockers. `tools/check-reqs` reads it and checks it against the newest spec here (by version number, so v2.11 > v2.10 > v2.9). |
 | `PORTAL9_P0_REPORT.md` | Phase 0 report (against v2.8): steps, Portal 8 baseline byte-match, compiler and dependency pins, spec questions, what P1 needs. |
 | `PORTAL9_P1A_REPORT.md` | Phase 1a report (against v2.9): LineControl, QuoteRegistry, the three price readers, FeeRouter, `ArgusV6Fees`; fork block, gas table and the proposed per-pool cap; new names; open questions. |
-| `PORTAL9_P1A_FIXES.md` | Phase 1a fixes (against v2.10): open price venue kinds, reversible revocation, the v2.10 confirmations; new names; test counts. |
+| `PORTAL9_P1A_FIXES.md` | Phase 1a fixes (against v2.10): open price venue kinds, reversible revocation, the v2.10 confirmations; new names; test counts. Its v2.11 section: the Safe-settable price-read gas cap (C23). |

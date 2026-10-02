@@ -477,7 +477,7 @@ contract ArgusV6PricingForkTest is Test, IUnlockCallback {
     function test_fork_R_QR_3_gasPerPoolRead() public {
         _registerRoutes();
         address[6] memory quotes = [EURC, CIRBTC, XAUM, WETH, ARGUS, GBPA];
-        uint256 cap = reg.PRICE_READ_GAS_CAP();
+        uint256 cap = reg.priceReadGasCap();
         uint256 worst;
         for (uint256 i; i < 6; ++i) {
             (PricePool[] memory pools,) = reg.pricePools(quotes[i]);
@@ -501,6 +501,7 @@ contract ArgusV6PricingForkTest is Test, IUnlockCallback {
             }
         }
         console2.log("worst cold read gas", worst, "cap", cap);
+        console2.log("margin under the default cap (gas)", cap - worst);
     }
 
     /// @notice R-QR-3 / §0 item 7, worst case: ANYONE can raise a pool's observation cardinality (up to 65,535), which
@@ -511,7 +512,7 @@ contract ArgusV6PricingForkTest is Test, IUnlockCallback {
     function test_fork_R_QR_3_gasAtMaxCardinality() public {
         _registerRoutes();
         address[6] memory quotes = [EURC, CIRBTC, XAUM, WETH, ARGUS, GBPA];
-        uint256 cap = reg.PRICE_READ_GAS_CAP();
+        uint256 cap = reg.priceReadGasCap();
         uint256 worst;
         for (uint256 i; i < 6; ++i) {
             (PricePool[] memory pools,) = reg.pricePools(quotes[i]);
@@ -529,6 +530,10 @@ contract ArgusV6PricingForkTest is Test, IUnlockCallback {
             }
         }
         console2.log("worst cold read gas at cardinality 65,535", worst, "cap", cap);
+        // v2.11 (C23): passes under the DEFAULT cap, with the margin reported.
+        assertEq(cap, reg.DEFAULT_PRICE_READ_GAS_CAP(), "measured under the v2.11 default");
+        console2.log("margin under the default cap (gas)", cap - worst);
+        console2.log("margin under the default cap (bps of cap)", (cap - worst) * 10_000 / cap);
         assertLt(worst, cap);
     }
 

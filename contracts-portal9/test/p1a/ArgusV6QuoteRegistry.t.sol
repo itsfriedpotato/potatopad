@@ -283,7 +283,7 @@ contract ArgusV6QuoteRegistryTest is Test {
 
     /// @notice R-QR-3 (v2.10): the counter-asset is an admitted `isUsd` quote (USDC `0x3600` on Arc). A v4 pool keyed on
     ///         native currency (`address(0)`) is refused even when hookless and initialised: `address(0)` can never be
-    ///         admitted. Also: the gas cap and overhead are the v2.10 numbers.
+    ///         admitted. Also: the gas cap default and overhead are the v2.11 numbers.
     function test_R_QR_3_nativeCounterRefusedAndCap() public {
         PoolKey memory nativeKey = PoolKey({
             currency0: Currency.wrap(address(0)),
@@ -298,7 +298,7 @@ contract ArgusV6QuoteRegistryTest is Test {
         vm.expectRevert(ArgusV6SafeOwned.ZeroAddress.selector);
         vm.prank(SAFE);
         reg.admitQuote(address(0), QuoteKind.TOKEN, true, 1, 0);
-        assertEq(reg.PRICE_READ_GAS_CAP(), 120_000);
+        assertEq(reg.priceReadGasCap(), 150_000, "v2.11 default");
         assertEq(reg.PRICE_READ_GAS_OVERHEAD(), 10_000);
     }
 
@@ -321,7 +321,49 @@ contract ArgusV6QuoteRegistryTest is Test {
         reg.setPriceReader(Kinds.UNI_V3_TWAP, address(v3Reader));
         vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
         reg.setPricePools(QLO, specs, 0);
+        vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
+        reg.setPriceReadGasCap(150_000);
         vm.stopPrank();
+    }
+
+    /// @notice R-QR-3 (v2.11, dev review C23; §7 row "Set the price-read gas cap"): default 150,000 + 10,000 overhead;
+    ///         `setPriceReadGasCap` is Safe-only, instant, bounded to [120,000, 500,000] inclusive, and emits the old
+    ///         and new values. A repeat of the current value is allowed and emits.
+    function test_R_QR_3_priceReadGasCapSetter() public {
+        assertEq(reg.priceReadGasCap(), 150_000);
+        assertEq(reg.DEFAULT_PRICE_READ_GAS_CAP(), 150_000);
+        assertEq(reg.MIN_PRICE_READ_GAS_CAP(), 120_000);
+        assertEq(reg.MAX_PRICE_READ_GAS_CAP(), 500_000);
+        assertEq(reg.PRICE_READ_GAS_OVERHEAD(), 10_000);
+
+        vm.prank(EVE);
+        vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
+        reg.setPriceReadGasCap(200_000);
+
+        uint256[4] memory bad = [uint256(0), 119_999, 500_001, type(uint256).max];
+        for (uint256 i; i < 4; ++i) {
+            vm.prank(SAFE);
+            vm.expectRevert(abi.encodeWithSelector(IArgusV6QuoteRegistry.PriceReadGasCapOutOfRange.selector, bad[i]));
+            reg.setPriceReadGasCap(bad[i]);
+        }
+        assertEq(reg.priceReadGasCap(), 150_000, "a refused value changes nothing");
+
+        vm.expectEmit(address(reg));
+        emit IArgusV6QuoteRegistry.PriceReadGasCapSet(150_000, 120_000);
+        vm.prank(SAFE);
+        reg.setPriceReadGasCap(120_000);
+        assertEq(reg.priceReadGasCap(), 120_000);
+
+        vm.expectEmit(address(reg));
+        emit IArgusV6QuoteRegistry.PriceReadGasCapSet(120_000, 500_000);
+        vm.prank(SAFE);
+        reg.setPriceReadGasCap(500_000);
+        assertEq(reg.priceReadGasCap(), 500_000);
+
+        vm.expectEmit(address(reg));
+        emit IArgusV6QuoteRegistry.PriceReadGasCapSet(500_000, 500_000);
+        vm.prank(SAFE);
+        reg.setPriceReadGasCap(500_000);
     }
 
     /// @notice R-QR-2 (v2.10): `setRevoked(quote, true)` stops new launches (the flag the Portal checks) and
@@ -974,7 +1016,7 @@ contract ArgusV6QuoteRegistryTest is Test {
         assertGt(reverted, 0);
         assertGt(matched, 0);
         // And the guard itself is the named revert just below the threshold.
-        uint256 threshold = reg.PRICE_READ_GAS_CAP() * 64 / 63 + reg.PRICE_READ_GAS_OVERHEAD();
+        uint256 threshold = reg.priceReadGasCap() * 64 / 63 + reg.PRICE_READ_GAS_OVERHEAD();
         (bool ok2, bytes memory ret2) = address(reg).staticcall{gas: threshold}(call_);
         assertFalse(ok2);
         // casting is safe: values are bounded by construction in this test.
@@ -994,7 +1036,7 @@ contract ArgusV6QuoteRegistryTest is Test {
         uint256 used = g0 - gasleft();
         assertTrue(ok);
         assertEq(p, _expected(0, false, 18, 6));
-        assertLt(used, 2 * reg.PRICE_READ_GAS_CAP() + 60_000);
+        assertLt(used, 2 * reg.priceReadGasCap() + 60_000);
     }
 
     // ================================================================ R-QR-5 nothing from Portal 7/8 route config
@@ -1216,7 +1258,76 @@ contract ArgusV6QuoteRegistryGuardTest is Test {
     ///         reverts or returns the full-gas answer. Mutation-checked: with the guard placed before the pool entry's
     ///         storage loads and encoding (the first P1a draft), this test fails.
     function test_R_QR_3_guardExactAtCapBoundary() public {
-        uint256 cap = ArgusV6QuoteRegistry(reg).PRICE_READ_GAS_CAP();
+        _assertGuardExactAt(reg.priceReadGasCap());
+    }
+
+    /// @notice R-QR-3 (v2.11, C23): the `gasleft()` guard uses the CURRENT cap. After `setPriceReadGasCap`, the
+    ///         boundary sweep above holds exactly at the new cap, at the floor (120,000) and the ceiling (500,000).
+    ///         Raised to 300,000: a caller with gas for the OLD default's threshold now reverts the Portal path, and a
+    ///         read that needs ~200,000 gas, left out under the default, now prices. Lowered back to the floor, a
+    ///         caller with gas between the floor's and the default's thresholds is no longer refused.
+    function test_R_QR_3_guardFollowsNewCap() public {
+        uint256 oldThreshold = reg.DEFAULT_PRICE_READ_GAS_CAP() * 64 / 63 + reg.PRICE_READ_GAS_OVERHEAD();
+        bytes memory call_ = abi.encodeCall(reg.priceUsd, (QHI));
+        uint256 s0 = vm.snapshotState();
+
+        // A read that needs ~200,000 gas: left out under the default cap, priced under 300,000.
+        vm.store(address(pool), minGasSlot, bytes32(uint256(200_000)));
+        (,, bool okDefault) = reg.priceUsd(QHI);
+        assertFalse(okDefault, "a read over the default cap is left out");
+        vm.prank(SAFE);
+        reg.setPriceReadGasCap(300_000);
+        (,, bool okRaised) = reg.priceUsd(QHI);
+        assertTrue(okRaised, "the same read fits the raised cap");
+        // The old default's threshold is now below the guard: the Portal path reverts, the bond path skips.
+        (bool ok, bytes memory ret) = address(reg).staticcall{gas: oldThreshold + 5_000}(call_);
+        assertFalse(ok);
+        // casting is safe: the revert data is a 4-byte custom error selector.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        assertEq(bytes4(ret), IArgusV6QuoteRegistry.InsufficientGasForPriceRead.selector);
+        (bool okBond, bytes memory retBond) =
+            address(reg).call{gas: oldThreshold + 20_000}(abi.encodeCall(reg.refreshBondPrice, (QHI)));
+        assertTrue(okBond);
+        (, bool bondOk) = abi.decode(retBond, (uint256, bool));
+        assertFalse(bondOk, "bond path skips, no revert");
+        (, uint256 at) = reg.bondPrice(QHI);
+        assertEq(at, 0, "a skipped bond read writes nothing");
+
+        // Lowered to the floor: a caller between the floor's and the default's thresholds is served.
+        vm.revertToState(s0);
+        vm.prank(SAFE);
+        reg.setPriceReadGasCap(120_000);
+        uint256 s1 = vm.snapshotState();
+        uint256 minOk = _minGasServed(call_, s1);
+        assertLt(minOk, oldThreshold, "the guard follows the lowered cap: served below the default's threshold");
+        assertGt(minOk, uint256(120_000) * 64 / 63 + reg.PRICE_READ_GAS_OVERHEAD(), "never below the floor's");
+
+        // The exact boundary holds at the floor, a middle value and the ceiling.
+        uint256[3] memory caps = [uint256(120_000), 300_000, 500_000];
+        for (uint256 i; i < 3; ++i) {
+            vm.revertToState(s0);
+            vm.prank(SAFE);
+            reg.setPriceReadGasCap(caps[i]);
+            assertEq(reg.priceReadGasCap(), caps[i]);
+            _assertGuardExactAt(caps[i]);
+        }
+    }
+
+    /// @dev The smallest caller gas limit (to 100 gas) at which `call_` succeeds, each probe from snapshot `snap`.
+    function _minGasServed(bytes memory call_, uint256 snap) internal returns (uint256) {
+        uint256 lo = 20_000;
+        uint256 hi = 2_000_000;
+        while (hi - lo > 100) {
+            uint256 mid = (lo + hi) / 2;
+            vm.revertToState(snap);
+            (bool ok,) = address(reg).staticcall{gas: mid}(call_);
+            if (ok) hi = mid;
+            else lo = mid;
+        }
+        return hi;
+    }
+
+    function _assertGuardExactAt(uint256 cap) internal {
         uint256 threshold = cap * 64 / 63 + reg.PRICE_READ_GAS_OVERHEAD();
         bytes memory readCall = abi.encodeCall(reader.read, (PriceRead(address(pool), 0, false, 18, 6, 600, 1)));
         bytes memory call_ = abi.encodeCall(reg.priceUsd, (QHI));

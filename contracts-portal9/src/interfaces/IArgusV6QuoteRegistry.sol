@@ -12,6 +12,9 @@ import {QuoteKind, PricePool, PricePoolSpec} from "../types/ArgusV6Types.sol";
 ///      except `BondPriceUpdated`, and `admitQuote`, `setMinCrankRaw`, `setPriceVenue`, `setPriceReader`, `flags`,
 ///      `pricePools`, `priceVenues`, `priceReader`, `bondPrice`, `isQuoteSymbol`, `PRICE_READ_GAS_CAP`,
 ///      `PRICE_READ_GAS_OVERHEAD`, `FLAG_REBASING`, `FLAG_FEE_ON_TRANSFER`, `feeOnTransferException`.
+///      v2.11 (C23): `PRICE_READ_GAS_CAP` became the Safe-settable `priceReadGasCap` with `DEFAULT_PRICE_READ_GAS_CAP`,
+///      `MIN_PRICE_READ_GAS_CAP`, `MAX_PRICE_READ_GAS_CAP`, `setPriceReadGasCap`, `PriceReadGasCapSet`,
+///      `PriceReadGasCapOutOfRange`.
 ///      P1a fixes (v2.10): `setRevoked`, `isCurrentPriceOnly`, `bytes32` venue kinds, and the errors `ZeroVenueKind`,
 ///      `VenueKindNotRegistered`, `ReaderKindMismatch`, `CurrentPriceOnlyChanged`, `PoolIdMismatch`.
 interface IArgusV6QuoteRegistry {
@@ -55,6 +58,8 @@ interface IArgusV6QuoteRegistry {
     error DuplicatePool();
     /// @notice R-QR-3 gas-starvation guard on the Portal path: `gasleft() < cap * 64/63 + overhead` before a capped read.
     error InsufficientGasForPriceRead();
+    /// @notice R-QR-3 (v2.11): `setPriceReadGasCap` outside [120,000, 500,000].
+    error PriceReadGasCapOutOfRange(uint256 cap);
 
     // ---------------------------------------------------------------- events (R-QR-2: old and new values)
     /// @notice Admission (old value: not admitted, since a second admit reverts).
@@ -78,6 +83,8 @@ interface IArgusV6QuoteRegistry {
         bytes32 newPriceSourceHash
     );
     /// @notice R-QR-7 (DEC-7): the shared bond price was re-read and stored. `updatedAt` is a block number (DEC-3).
+    /// @notice R-QR-3 (v2.11): the price-read gas cap changed (old, new).
+    event PriceReadGasCapSet(uint256 oldCap, uint256 newCap);
     event BondPriceUpdated(address indexed quote, uint256 price, uint256 updatedAt);
 
     // ---------------------------------------------------------------- per-quote fields (R-QR-1)
@@ -140,4 +147,9 @@ interface IArgusV6QuoteRegistry {
     /// @notice Safe-only, instant (DEC-8). 1-3 pools; `pools[0]` a TWAP venue (R-QR-7). Emits old/new and clears the
     ///         quote's shared bond price (R-QR-4, R-QR-7). Reaches existing launches via the live-USD bond (R-MCAP-7).
     function setPricePools(address quote, PricePoolSpec[] calldata pools, uint16 maxDeviationBps) external;
+    /// @notice R-QR-3 (v2.11, dev review C23): Safe-only, instant, `newCap` in [120,000, 500,000] (default 150,000).
+    ///         Emits `PriceReadGasCapSet(old, new)`. The `gasleft()` guard uses the current cap.
+    function setPriceReadGasCap(uint256 newCap) external;
+    /// @notice The current price-read gas cap per pool (R-QR-3, v2.11).
+    function priceReadGasCap() external view returns (uint256);
 }
