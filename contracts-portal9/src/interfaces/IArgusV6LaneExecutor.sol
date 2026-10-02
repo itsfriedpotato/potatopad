@@ -17,6 +17,9 @@ import {CrankGroup, SkipReason} from "../types/ArgusV6Types.sol";
 ///      LOCK VAULT (R-LV-1, DEC-4): coded against the PLACEHOLDER `IArgusLockVault` until Redbullish's interface
 ///      lands. Its deposit call must never revert a crank for reasons outside the executor's control, or the BUY
 ///      group needs a fallback where the burn share still executes (R-LV-1 q1).
+///      P4a builder names (PORTAL9_P4A_REPORT.md): `setPortal` / `PortalSet` (§10 step 2 one-shot wiring),
+///      `LockDeferred`, the errors below, and the views `portal`, `launchState`, `bucketState`, `bucketLevelNow`,
+///      `theta`, `bucketQuote`, `bucketCharge`.
 interface IArgusV6LaneExecutor {
     // ---------------------------------------------------------------- events (R-EX-5, indexer-complete)
     event Cranked(
@@ -39,10 +42,61 @@ interface IArgusV6LaneExecutor {
         uint128 liquidity
     );
     event CrankSkipped(address indexed token, CrankGroup indexed group, SkipReason reason);
+    /// @notice R-LV-1 q1 fallback (P4a builder name): the vault refused the lock share, so the burn share executed
+    ///         alone and `tokensPending` launch tokens wait in the executor for the next executed BUY crank. Never a
+    ///         burn and never a `Locked`.
+    event LockDeferred(address indexed token, uint256 quoteSpent, uint256 tokensDeferred, uint256 tokensPending);
+    /// @notice §10 step 2: the deployer's one-shot wiring of the Portal (R-EX-1 reads launches from it).
+    event PortalSet(address indexed portal);
+
+    // ---------------------------------------------------------------- errors (P4a builder names)
+    error NotDeployer();
+    error PortalAlreadySet();
+    error PortalNotSet();
+    error ZeroAddress();
+    error NotPoolManager();
+    error UnexpectedCallback();
+    /// @notice R-EX-1: `portal.launches(token)` has no record (a forged token).
+    error NotALaunch(address token);
+    /// @notice R-EX-1: the token's hook, escrow, locker or vault differs from the Portal's record or this line.
+    error BindingMismatch(address token);
+    /// @notice R-EX-1: the position's pool key is not the hook's pool, or not the (token, quote) pair.
+    error PoolMismatch(address token);
+    /// @notice R-EX-1: the Portal's position is not owned by the launch's locker.
+    error PositionMismatch(address token);
+    /// @notice R-EX-1: the escrow is not this launch's, or does not name this executor.
+    error EscrowMismatch(address token);
+    /// @notice R-LV-1 q1: the caller passed too little gas for the vault call (the caller's fault, not the vault's).
+    error InsufficientGasForVault();
+    error TickOutOfRange();
 
     // ---------------------------------------------------------------- entry points (R-EX-0)
     function crankBuy(address token) external;
     function crankLiquidity(address token) external;
     /// @notice Both groups. The interim keeper calls this (§8.4).
     function crank(address token) external;
+
+    // ---------------------------------------------------------------- wiring (§10 step 2)
+    function setPortal(address portal_) external;
+    function portal() external view returns (address);
+
+    // ---------------------------------------------------------------- views
+    /// @notice Slot 1 (R-EX-0): the shared anchor and the per-group rate stamps.
+    function launchState(address token)
+        external
+        view
+        returns (uint160 anchorSqrtUp, uint32 anchorBlock, uint32 lastCrankBuy, uint32 lastCrankLiquidity);
+    /// @notice Slot 2 (R-EX-0): the bucket as last written (1e-6 tick units) and the lock share waiting on the vault.
+    function bucketState(address token)
+        external
+        view
+        returns (uint64 level, uint32 bucketBlock, uint64 cap, uint96 lockPending);
+    /// @notice The bucket level now, refilled (R-EX-2); `CAP` for a launch never cranked.
+    function bucketLevelNow(address token) external view returns (uint256);
+    /// @notice θ in whole ticks, rounded down (§6.14).
+    function theta(uint16 buyTaxBps, uint16 sellTaxBps) external pure returns (uint256);
+    /// @notice `bucketQ = Y_ref × (getSqrtPriceAtTick(allowance) / 2^96 − 1)`, interpolated, rounded down (R-EX-2).
+    function bucketQuote(uint256 yRef, uint256 allowance) external pure returns (uint256);
+    /// @notice `charge = getTickAtSqrtPrice(2^96 × (Y_ref + q) / Y_ref)`, interpolated, rounded up (R-EX-2).
+    function bucketCharge(uint256 yRef, uint256 q) external pure returns (uint256);
 }
