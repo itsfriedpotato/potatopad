@@ -1,0 +1,17 @@
+{
+ "name": "ArgusV5HookFactory",
+ "address": "0xA7a0F2D2DaE22851d77946A42d4010c5ba5aaD97",
+ "provenance": "outputs/ARGUS_PORTAL8_AUDIT_2026-09-27_extract.txt \u00a7'What was audited'; live getter on ArgusV5Portal 0xeed7\u20265D93 hookFactory()",
+ "result": "MATCH",
+ "compiler": "0.8.24+commit.e11b9ed9",
+ "runtimeBytes_chain": 12733,
+ "runtimeBytes_rebuilt": 12733,
+ "immutableRanges": 2,
+ "immutableBytesMasked": 64,
+ "library": false,
+ "cborTailIdentical": true,
+ "sourcifyMatch": "exact_match",
+ "librariesLinkedByTool": [],
+ "firstDiffOffset": null,
+ "chainCodeKeccakNote": "eth_getCode at 'latest' via https://arc.drpc.org"
+}

@@ -1,0 +1,17 @@
+{
+ "name": "ArgusV5LockVault",
+ "address": "0xf61641b4aa3c7ace1084b8d4380920eccbfd7af2",
+ "provenance": "outputs/ARGUS_PORTAL8_AUDIT_2026-09-27_extract.txt \u00a7'What was audited'; live getter on ArgusV5Portal 0xeed7\u20265D93 lockVault()",
+ "result": "MATCH",
+ "compiler": "0.8.24+commit.e11b9ed9",
+ "runtimeBytes_chain": 2221,
+ "runtimeBytes_rebuilt": 2221,
+ "immutableRanges": 2,
+ "immutableBytesMasked": 64,
+ "library": false,
+ "cborTailIdentical": true,
+ "sourcifyMatch": "exact_match",
+ "librariesLinkedByTool": [],
+ "firstDiffOffset": null,
+ "chainCodeKeccakNote": "eth_getCode at 'latest' via https://arc.drpc.org"
+}

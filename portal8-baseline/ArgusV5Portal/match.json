@@ -1,0 +1,19 @@
+{
+ "name": "ArgusV5Portal",
+ "address": "0xeed7559B8A6ABf64427dc41Cb5cc6400109C5D93",
+ "provenance": "outputs/ARGUS_PORTAL8_AUDIT_2026-09-27_extract.txt \u00a7'What was audited'; creatorRegistry.portal() live",
+ "result": "MATCH",
+ "compiler": "0.8.24+commit.e11b9ed9",
+ "runtimeBytes_chain": 20062,
+ "runtimeBytes_rebuilt": 20062,
+ "immutableRanges": 81,
+ "immutableBytesMasked": 2592,
+ "library": false,
+ "cborTailIdentical": false,
+ "sourcifyMatch": "match",
+ "librariesLinkedByTool": [
+  "ArgusV4Curve@0x307a733ad8816827abd271ca5aa67c71e64d5c18 x6"
+ ],
+ "firstDiffOffset": null,
+ "chainCodeKeccakNote": "eth_getCode at 'latest' via https://arc.drpc.org"
+}

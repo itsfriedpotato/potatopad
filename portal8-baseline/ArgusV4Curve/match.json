@@ -1,0 +1,17 @@
+{
+ "name": "ArgusV4Curve",
+ "address": "0x307a733ad8816827aBD271ca5aa67C71E64d5C18",
+ "provenance": "outputs/ARGUS_PORTAL8_AUDIT_2026-09-27_extract.txt \u00a7'What was audited' (linked library); Portal std-JSON settings.libraries",
+ "result": "MATCH",
+ "compiler": "0.8.24+commit.e11b9ed9",
+ "runtimeBytes_chain": 3593,
+ "runtimeBytes_rebuilt": 3593,
+ "immutableRanges": 1,
+ "immutableBytesMasked": 20,
+ "library": true,
+ "cborTailIdentical": true,
+ "sourcifyMatch": "exact_match",
+ "librariesLinkedByTool": [],
+ "firstDiffOffset": null,
+ "chainCodeKeccakNote": "eth_getCode at 'latest' via https://arc.drpc.org"
+}
