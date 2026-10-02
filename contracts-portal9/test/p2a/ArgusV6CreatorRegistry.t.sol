@@ -602,6 +602,7 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         vm.expectRevert(ArgusV6CreatorRegistry.ZeroSubject.selector);
         identity.migrate(t, GITHUB, 0);
 
+        assertEq(la, block.timestamp - 2 days, "the window is still running from bind");
         vm.expectEmit(address(registry));
         emit IArgusV6CreatorRegistry.PayoutMigrated(t, _key(X, 1), _key(GITHUB, 2));
         identity.migrate(t, GITHUB, 2);
@@ -609,7 +610,8 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         assertEq(l.escrow.identityOwed(_key(GITHUB, 2)), owed, "the undrawn follows the new key");
         assertEq(l.escrow.identityOwed(_key(X, 1)), 0);
         assertEq(registry.creatorOfRecord(t), LAUNCHER, "migrate keeps the creator of record");
-        assertEq(registry.lastActive(t), la, "migrate is not listed in R-CR-7 (Q-P2A-1)");
+        assertEq(registry.lastActive(t), uint64(block.timestamp), "v2.12 R-CR-7 (Q-P2A-1): migrate restarts the window");
+        assertGt(registry.lastActive(t), la);
         assertEq(desk.cancelAllCalls(t), 1);
 
         L memory w = _launch(_wallet(W));

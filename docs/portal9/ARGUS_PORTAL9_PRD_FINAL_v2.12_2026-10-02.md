@@ -1,0 +1,1780 @@
+# Argus Portal 9 — Product Requirements Document (final build spec, v2.12)
+
+| | |
+|---|---|
+| **Product** | Argus — Portal 9 (the "V6 line") |
+| **Chain** | Arc mainnet, chain id 5042 (~0.508 s blocks). Uniswap v4 PoolManager `0x8366a39cc670b4001a1121b8f6a443a643e40951`, PositionManager `0x6049c9a0e26405c0985f9e3685c87d0ae917f82b`, Permit2 `0x000000000022D473030F116dDEE9F6B43aC78BA3`, Universal Router `0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1` |
+| **Owner** | M (Slabz) · **Build:** M, via Claude Code, for Potato / the Argus team; Potato reviews each phase's pull request · **Date:** 2026-09-28, final 2026-10-02 · **Status:** **v2.12, the build spec** (v2.9–v2.11 answered the P0, P1a and P1b questions and dev review C22/C23; v2.12 answers the P1c, P1b-fixes and P2a questions and drops the verification service: contracts are submitted to Etherscan by hand). All eight M decisions (DEC-1…DEC-8) are answered. Everything still open is in **§0**. Version history: Appendix A |
+| **Supersedes** | `ARGUS_PORTAL9_PRD_FINAL_v2.11_2026-10-02.md` (the P1c / P2a spec), `ARGUS_PORTAL9_PRD_FINAL_v2.10_2026-10-02.md` (the P1b spec), `ARGUS_PORTAL9_PRD_FINAL_v2.9_2026-10-02.md` (the P1a spec), `ARGUS_PORTAL9_PRD_FINAL_v2.8_2026-10-02.md` (the Phase 0 spec), `ARGUS_PORTAL9_PRD_v2_2026-10-01.md` (identical spec text, kept for history), its changes addendum, and `ARGUS_PORTAL9_OPEN_ITEMS_2026-10-02.md`. **This file is the single source of truth** |
+| **Inputs** | `ARGUS_PORTAL9_SCOPE_HANDOFF_2026-09-28.md` (§1–§14, all rulings) · `ARGUS_PORTAL9_OPEN_QUESTIONS_2026-09-28.md` · the Portal 8 audit of 2026-09-27 (`ARGUS_PORTAL8_AUDIT_2026-09-27_extract.txt`) |
+| **Code baseline** | **The byte-matched deployed Portal 8 sources** (the audit's `audit/inputs/*.std.json`), **not** `integ/portal8 0ffe5475`, which is older than the deployed line |
+
+**How to read this.** §0 lists everything still open. §1–§3 say what and why. §4 is the architecture. §5 is the launch flow. §6 is the per-contract
+requirements (the build spec). §7 is admin powers. §8 is off-chain dependencies. §9–§12 cover testing, deployment,
+migration and acceptance. §13 lists what engineering still has to decide. §14 traces every audit finding. **v1.2 addendum at the end:**
+§6.15 (USD market-cap anchoring) and §6.16 (basket quotes), with their own questions.
+
+Requirement IDs (`R-HOOK-3`, `R-ESC-7` …) are stable. Tests and PR titles should cite them.
+
+**Names the spec does not give (v2.9).** Where a requirement needs a function, event, error or parameter that this spec
+does not name, the builder names it in that phase and lists every new name in the phase's pull request for review.
+Once merged, those names are part of the spec.
+**MUST** = required for v1 · **SHOULD** = expected unless engineering shows a cost reason · **MAY** = optional.
+
+---
+
+## 0. Open items (as of 2026-10-02)
+
+Everything outside this list is decided and is built as written. **PROVISIONAL** items are built as written; P4's
+tests confirm their numbers, and §13 says what happens if they don't.
+
+### 0.1 Blocks completion (not the start of coding)
+
+| # | Item | Owner | Needed by | Where |
+|---|---|---|---|---|
+| 1 | **Lock vault interface.** The six answers R-LV-1 needs: deposit call, per-launch terms, recipient, dividends, address, events. Portal 9 codes against a placeholder `IArgusLockVault` and a mock until then. **Portal 9 is not complete until the vault is** | Redbullish designs and builds it (M hopes so; if he doesn't, this line builds it later to the same interface) | Interface frozen before **P4 exit** (the lane executor's lock path); vault in the P6 audit; deployed and verified before Portal 9 deploys (P7). **P1–P3 do not wait for it** | R-LV-1, DEC-4, §10, §12 |
+| 2 | **Independent auditor** for the V6 line, including the lock vault. Not yet named; Andrew Seb is not re-auditing | M / team | P6 | §9.3 |
+| 3 | **Identity signers:** owners and infrastructure for the three signers and the claim monitor | Potato / team | P3 exit | ID1, R-ID-3, §8.2 |
+
+### 0.2 Answered by the build (the builder decides and reports it in the phase pull request)
+
+| # | Item | Phase | Where |
+|---|---|---|---|
+| 4 | **Portal 8 baseline:** the byte-matched deployed Portal 8 sources are not on hand. Fetch them from the explorer and byte-match against chain | P0 | Header, "Code baseline" |
+| 5 | Lane executor under 24,000 bytes, or the two-contract fallback | P1 / P4 | E1g, F5, R-EX-0 |
+| 6 | Per-swap gas added by the reference tick (target < 5k) | P1 | E1e, R-HOOK-8 |
+| 7 | ✅ **Answered in P1a (v2.10):** price-read gas cap **120,000 per pool** (+10,000 overhead) with the `gasleft()` guard. Measured worst 82,504 today, 92,116 after a griefer raises a pool's cardinality | P1a | R-QR-3 |
+| 8 | ✅ **Answered (v2.11, dev review C22):** USDC launches sign **only** EIP-3009 `receiveWithAuthorization`, with the launch-details fingerprint as its nonce; no `permit`, no standing-approval fallback. Non-USDC quotes sign one Permit2 witness transfer carrying the same fingerprint. Still for the builder: whether the Permit2 path ships in v1 (if not, non-USDC quotes launch through plain `launch()`) | P1d | R-POR-13 |
+| 9 | Burn-then-take fork test on Arc's PoolManager | P1 | E3b |
+| 10 | ✅ **Answered in P1a (v2.10):** `buybackBps` 0–10,000, not narrowed (the Safe already controls both wallets) | P1a | X1 |
+| 10b | **Deploy config the spec doesn't give:** each price pool's `twapWindow` and `minLiquidity` (raw L), and each quote's `minCrankRaw` (~$1). Constraint: `twapWindow ≤ cardinality − 1` (six of seven route pools allow ≤ 899–999 s today). Builder proposes, M approves | Before P7 | R-QR-3, R-QR-4, §10 step 4 |
+| 11 | Signed heartbeat (`heartbeatBySig`, ERC-1271) ships if size and gas allow | P2 | CTO-C |
+| 12 | **Crank numbers are PROVISIONAL** until P4 reproduces the fork results on the real contracts: `MAX_STEP` 10, `MAX_MOVE` 100, `K` 10, `MIN_FILL_BPS` 5,000, `minCrankRaw` ~$1, bucket `CAP` = θ/2 per 1,200 blocks. Option C itself is decided | P4 | DEC-1, E1a, E1b, E1c, E1f, E1h, E1i |
+
+### 0.3 Research and later decisions
+
+| # | Item | Owner | When | Where |
+|---|---|---|---|---|
+| 13 | ✅ **Decided (v2.12, M):** no verification service. The team submits the Portal 9 contracts to Etherscan by hand; Etherscan's automatic similarity verification then covers each launch's contracts. A keeper module stays a future option. The reproducible build (§10 step 5) is still a MUST, because exact matches depend on it | Team | Before launch | DEC-6, §8.4c, §10 step 5 |
+| 14 | Baskets: fixed quantities or rebalanced to exact weights (fixed recommended) | M | Basket phase (P2b) | BSK-2 |
+| 15 | DEC-2 is **decided**; these details are **built as written** and stay changeable on request: its buys don't count; it follows a recovery of its own address; a CTO hands it to the winner; on identity launches only the identity's claims count; no Safe setter | M | Before P2 exit | R-CR-1b, DEC-2 |
+| 16 | App reviews for Instagram, Facebook and TikTok (TikTok's `union_id` has its own eligibility). Launch is X + GitHub; the Safe adds the others when they pass, with no contract change | Team | Start now; after launch | DEC-5, R-ID-1, R-ID-2 |
+
+### 0.4 Outside the Portal 9 contracts
+
+| # | Item | Owner | When | Where |
+|---|---|---|---|---|
+| 17 | ⚠️ **Portal 8's attest module is still enabled.** The admin Safe must disable module `0xb4f1f596EBa7014634dE2CD2581175D46f28204b` and remove the hot owner (O1, O7) | Portal 8 Safe signers | **Now** | §11 |
+| 18 | Off-chain parts: site changes, three identity signers, claim monitor, CTO monitor, interim keeper (v2.12: no verification service) | M and team, after the contracts | Before P7 | §8 |
+| 19 | Global keeper open items O1–O10 | See that PRD | — | `ARGUS_GLOBAL_KEEPER_PRD_v1_2026-10-01.md` |
+
+---
+
+## 1. Summary
+Portal 9 is a new, immutable launchpad line that replaces Portal 8 for new launches. It keeps what Portal 8 got right:
+- **every fee and tax is taken in the quote asset**;
+- per-swap dividend accrual;
+- single-sided seeding with the whole supply locked as LP;
+- burn, lock and liquidity lanes;
+- CREATE2 determinism.
+
+It fixes what the audit found, and adds what the owner asked for:
+
+1. The fee is **exactly the creator's 1–10% tax per leg**. The hidden 1% base fee is gone, the pool LP fee stays 0, and
+   there is no base fee of any kind.
+2. Fees are booked as **ERC-6909 claims**. The first-buy revert and the blocklist trading brick are gone. The forced
+   dev buy is replaced by a tiny **seed buy that burns**.
+3. **Vanity token addresses** return: CREATE2, default `3e3` suffix, custom prefix/suffix.
+4. **Keeper-friendly**: every lane permissionless and quote-agnostic.
+5. **A Safe can pause new launches.**
+6. **The platform fee share is Safe-adjustable** (0–70%, default 30%, new launches only).
+7. **Supply is fixed at 1B.**
+8. **Creator-controlled lanes skip only the anti-snipe surcharge**, never the tax.
+9. **A rebuilt CTO process** (application + deposit + Safe approval).
+10. **The platform's revenue is split automatically 80/20** (buyback / team).
+11. **No single hot key** controls identity fees: a 2-of-3 independent signer set (v2.0).
+12. **X/GitHub identity fees** are claimable to any wallet, **instantly and without limits**, under 2-of-3 server signatures, with room for more social
+    providers.
+13. **Crank manipulation protection:** a rate-limited reference, price-bounded one-sided cranks and a per-launch,
+    quote-metered buyback bucket (v2.0).
+14. **Hard-coded USD starting market cap and USD bond milestone**, identical for every quote asset (§6.15).
+15. **Basket quotes:** a launch can pair against one tokenized basket of approved quote assets, e.g. USDC/ARGUS 50/50
+    (§6.16).
+
+Plus: no payout changes after launch except Safe recovery, a Safe-approved request from the leg's own wallet, or CTO; launch-time splits across up to 10 wallets; pay in
+the quote asset only.
+
+## 2. Goals and non-goals
+**Goals**
+- G1. A trader pays exactly the configured tax, 1–10% per leg, in the quote asset, plus only the documented 3-second
+  anti-snipe surcharge. No base or pool fee. (Uniswap v4's own protocol fee is outside Argus's control; it is listed in
+  §15.)
+- G2. No trade on a Portal 9 pool can revert because of fee delivery (float, blocklist or recipient state).
+- G3. Every escrow is solvent to the wei at all times, including 6909 claims and reclassified dividends.
+- G4. No key can redirect an existing creator stream except:
+  - (a) the Safe's documented recovery and identity powers;
+  - (b) an approved CTO;
+  - (c) a Safe-approved change requested by that leg's own payout wallet (R-CR-3b).
+  
+  Every such action emits one indexed event.
+- G5. Launches cannot be front-run, squatted, re-priced mid-flight, or impersonated with official bytecode.
+- G6. Platform revenue lands 80/20 in two wallets the Safe can reassign at any time, without manual splitting.
+- G7. Everything a keeper needs is permissionless, batchable and quote-agnostic.
+
+**Non-goals (v1)**
+- The **global keeper** covering Portals 1–9 is a separate PRD. Only interim Portal 9 coverage is in scope (§8.4).
+- Buyback automation. The 80% wallet buys back manually or with its own tooling.
+- Paying out in an asset other than the quote. Dropped.
+- Any change to Portal 8 or earlier contracts. Portal 8 gets operational fixes only (§11).
+- Upgradeability. No proxies, no delegatecall upgrades, no selfdestruct.
+- A configurable base or pool fee. Fixed at 0, permanently.
+- A trustless identity proof (zkTLS). Deferred; Option C is v1.
+
+## 3. Definitions
+- **Quote:** the asset a launch trades against: USDC `0x3600000000000000000000000000000000000000` (the 6-decimal ERC-20
+  view of native USDC), EURC, cirBTC, XAUM, WETH, ARGUS, **GBPA `0xbbe6aab0ed76e90aea0d1cd978ec231c8adcdf8b`** (v2.5,
+  Portal 8's seventh quote), or any asset the Safe admits later.
+- **Leg:** buy or sell. **Tax:** the creator-chosen fee per leg, 100–1,000 bps.
+- **Surcharge:** the anti-snipe opening charge, Portal 8's schedule (DL2): `9,900 >> ((elapsed × 14) / 3)` bps, i.e.
+  **9,900 bps in second 0, 618 in second 1, 19 in second 2, 0 from second 3**. It goes 100% to the treasury. The
+  schedule is fixed.
+- **Treasury share (`treasuryBps`):** the platform's slice of every fee, taken off the top. Range 0–7,000, default 3,000.
+  Snapshotted per launch.
+- **Lanes:** the post-treasury remainder is split by the launch's allocation into **creator / burn / dividends /
+  liquidity / lock**, summing to 10,000.
+- **θ (round-trip ticks, v2.0):** `ln(1 / ((1 − buyTax)(1 − sellTax))) / ln(1.0001)`, rounded down. That is 201 at
+  1%/1%. A round trip around a buyback only pays if the buyback lifts the price by more than θ.
+- **Buyback bucket (v2.0):** a per-launch allowance of crank buying, metered in quote as own-position price impact.
+  `CAP = θ/2`, refilling `CAP` per 1,200 blocks (R-EX-2).
+- **Router:** the line-wide 80/20 fee router. Everywhere this PRD says "treasury", the destination is the router.
+- **Payout mode:**
+  - `WALLET` — one address;
+  - `SPLIT` — 2–10 addresses with bps;
+  - `IDENTITY` — a (provider, subject) social identity.
+- **Payee set (v2.3):** the launch's **current** fee recipient address(es), derived
+  live from the payout config.
+  - `WALLET`: the wallet.
+  - `SPLIT`: every leg.
+  - `IDENTITY`: the identity, with its claims as activity.
+  
+  Because the set is derived from the current config, it follows every post-launch change automatically: recovery,
+  payout-change request, CTO, reassign.
+- **Creator of record (v2.6, DEC-2, M):** the wallet that created the launch (`launcher`; for `launchWithPermit`, the
+  signer, never the relayer). Its **claims** count as activity alongside the payees' (R-CR-7), even when it is not a
+  payee. Its buys do not count. It follows the launch through payout changes as set out in R-CR-1b.
+- **Payee activity (v2.3; v2.6):** what proves the launch is not abandoned (R-CTO-7): a buy delivered to a payee, a payee's
+  **self-claim**, a payee **heartbeat**, an identity claim, or (v2.6) a **claim called by the creator of record**.
+  Pushes by a keeper or any third party never count.
+- **Safe:** the new Portal 9 admin Safe (§7). **Pauser:** a separate key that can only pause launches.
+- **Market cap (mcap):** total supply (1B) × token price in USD. Portal 9's start and bond milestones are **USD
+  constants**, the same for every quote.
+- **Basket:** a fully collateralised ERC-20 that holds **fixed quantities** of 2 or more admitted quote assets per unit
+  (engineering gas cap, R-BSK-1). It is
+  admitted as a quote like any other asset.
+
+---
+
+## 4. Architecture
+
+### 4.1 Contract inventory
+| Contract | Kind | New / changed vs Portal 8 | Purpose |
+|---|---|---|---|
+| `ArgusV6Portal` | singleton | New | Launch orchestration. The only caller of the factories |
+| `ArgusV6LineControl` | singleton | New | Safe config: pause, `treasuryBps`, DEX-factory list (with venue kinds), pauser role, `launchFee` |
+| `ArgusV6QuoteRegistry` | singleton | New (pricing-only) | Per-quote admission, economics, decimals, **price pools (1–3 per quote on approved venues, v2.5)** |
+| `ArgusV6TokenFactory` | singleton | New (split out of PartsFactory, PORTAL-12) | CREATE2 token deploy, Portal-only |
+| `ArgusV6PartsFactory` | singleton | Changed | CREATE2 escrow + locker, Portal-only |
+| `ArgusV6HookFactory` | singleton | Changed | CREATE2 hook, Portal-only |
+| `ArgusV6Token` | per launch | Changed from `ArgusV5RewardedToken` | 1B fixed ERC-20 with the per-swap dividend ledger |
+| `ArgusV6TaxHook` | per launch | Changed | Quote-only fee machine, **6909 booking**, reference price |
+| `ArgusV6Escrow` | per launch | Changed | Lanes, 6909-aware accounting, creator/identity payout, settle |
+| `ArgusV6Locker` | per launch | Changed | LP NFT custody (add-only), stores the position range |
+| `ArgusV6CreatorRegistry` | singleton | New | Payout config, payee set and `lastActive`, recovery, CTO/identity write paths |
+| `ArgusV6TakeoverDesk` | singleton, **permanent** | New | CTO applications, deposits, atomic approval |
+| `ArgusV6IdentityClaims` | singleton | New (replaces IdentityEscrow + attest module) | Provider allowlist, bounded-signature claims, Safe identity powers |
+| `ArgusV6FeeRouter` | singleton | New | Receives all platform revenue, splits 80/20, pays each leg independently |
+| `ArgusV6Fees` | library | New (v2.9 inventory) | The one definition of `MIN_FEE_BPS` / `MAX_FEE_BPS` and the crank constants (R-HOOK-2b, R-EX-2) |
+| Price readers ×3 | singletons | New (v2.9 inventory) | Uniswap v3 TWAP, Aero Lite TWAP, Uniswap v4 current-price cross-check (R-QR-3, R-QR-4); reserved per R-POR-8 |
+| `ArgusV6LaneExecutor` | singleton | **New in v2.0** (replaces Portal 8's Burn / Liquidity / Lock executors) | Permissionless lane cranks: one BUY group (burn + lock in one swap) and one LIQUIDITY group, a shared per-launch anchor and buyback bucket (§6.14) |
+| Lock vault (DEC-4) | singleton | **New, built to Redbullish's interface** | Real lock with unlock / vesting for the lock lane (v2.8). Replaces the Portal 8 permanent sink. Portal 9 is not complete until it is (R-LV-1) |
+| `ArgusV6BasketFactory` | singleton | New | Safe-only creation of basket tokens from admitted quotes |
+| `ArgusV6Basket` | per basket | New | Fixed-quantity, fully collateralised basket ERC-20 (mint/redeem) |
+| `ArgusV6Zap` | singleton | New | Buy or sell a basket-quoted launch with USDC or any constituent in one tx |
+| **Removed** | | | Converter, IdentityEscrow/Vault, attest module, KeeperForwarder dependency, `minSeedPpm`, `BASE_FEE_BPS`, `proposePayout`/`acceptPayout`, post-launch `setPayoutSplit`, `initiateTakeover`/`executeTakeover`, `payoutAsset` |
+
+### 4.2 Money flow (one taxed swap)
+```
+trader ──quote──▶ PoolManager ──(hook computes fee in quote, both callbacks as in Portal 8)──▶
+   hook: mint 6909 (quote) ─┬─▶ escrow:  fee − reclassified
+                            └─▶ router:  surcharge + reclassified
+   hook: accrue dividend slice on the token's O(1) ledger
+escrow lanes (balance-derived over ERC-20 + 6909 + drawn):
+   treasury share ──▶ router (6909 transfer, no unlock)
+   creator lane   ──▶ WALLET / each SPLIT leg / IDENTITY bucket (pulled via IdentityClaims)
+   dividends      ──▶ holders (pull, or push by a keeper)
+   burn/liq/lock  ──▶ lane executor (permissionless cranks, BUY only, bucket-metered)
+router: redeem 6909 → ERC-20 → split 80/20 into per-leg ledgers → withdraw per leg
+```
+Nothing is ever received in the launch token. The only token-side activity is **buying with quote**: the seed, the
+opening buy, and the burn/lock/liquidity lanes.
+
+---
+
+## 5. Launch flow (one transaction, all-or-nothing)
+`ArgusV6Portal.launch(LaunchParams p)`:
+
+| Step | Action | Refuses with |
+|---|---|---|
+| 0 | `LineControl.launchesPaused == false`; `block.timestamp ≤ p.deadline` | `LaunchesPaused`, `LaunchExpired` (v2.9 rename; the desk's `Expired` event keeps its name) |
+| 0b | **Launch fee (v2.5):** require `launchFee ≤ p.maxLaunchFee`; pull `LineControl.launchFee` in USDC (the `0x3600` view) from the launcher and send it to the FeeRouter. Skipped when the fee is 0 | `LaunchFeeTooHigh`, `LaunchFeeUnpaid` |
+| 1 | Quote admitted, not revoked, `decimals()` re-read and matching the registry, price returns `ok` under R-QR-3 (skipped for `isUsd` quotes) | `QuoteNotAdmitted`, `QuoteRevoked`, `DecimalsMismatch`, `PriceUnavailable` |
+| 2 | Recompute `termsHash` (§6.1 R-POR-4) and require `== p.expectedTermsHash` | `TermsChanged(expected, actual)` |
+| 3 | Validate the params:<br>• taxes in [100, 1,000];<br>• allocation sums to 10,000 with an **exact** dividend share (`(10,000 − treasuryBps)·div` divisible by 10,000);<br>• the lane executor is wired for funded lanes;<br>• name ≤64 bytes, symbol ≤16 bytes, symbol ≠ any admitted quote's symbol (**exact bytes, case-sensitive**: only the exact ticker, e.g. `USDC`, is refused; lookalikes such as `usdc`, `USDC.e` or upside-down / unicode variants are allowed, as memes — M, v2.10);<br>• snipe list ≤25, no duplicates, no reserved addresses;<br>• payout config valid (§6.9);<br>• opening-buy recipient not reserved;<br>• predicted token and escrow addresses empty | named errors per check |
+| 4 | Deploy the token: TokenFactory, CREATE2 salt `keccak(portal, msg.sender, p.tokenSalt)`. 1,000,000,000e18 minted to the Portal | `TokenSaltUsed` |
+| 5 | Deploy the escrow and locker (PartsFactory; escrow salt `keccak(portal, msg.sender, p.partsSalt)`), then the hook (HookFactory; the mined `p.hookSalt` must yield the permission bits) | `HookMismatch` |
+| 6 | Token exclusions, all before any trade and then frozen (DEX-pool classification §6.3 R-TOK-5 excepted):<br>PoolManager, PositionManager, Portal, escrow, locker, hook, the lane executor, LockVault, TakeoverDesk, IdentityClaims, FeeRouter, `0x000000000000000000000000000000000000dEaD` | — |
+| 7 | Bind the token (hook, escrow, locker, vault). Write the snipe list to the hook. Bind the escrow (snapshot `treasuryBps`, allocation, quote, `minCrankRaw`, router, lane executor, registry) and assert `sharesHash` | `SharesMismatch` |
+| 7b | **Anchor the milestones in USD (§6.15):** read `priceUsd(quote)`; compute `tickStart` from `START_MCAP_USD` and `tickBond` from `BOND_MCAP_USD` | `PriceUnavailable` |
+| 8 | Initialise the pool at the opening tick (dynamic-fee key, tick spacing 200). Seed the whole supply single-sided into the locker. Store the position range in the locker | `SeedFailed` |
+| 9 | `CreatorRegistry.bind(token, config, launcher = msg.sender)` | per §6.9 |
+| 10 | Hook: bind the bond (USD-anchored, R-MCAP-7) and dividend share | `SharesNotWired` |
+| 11 | **Seed buy (mandatory):** compute the seed amount (§6.1 R-POR-6), require `≤ p.maxSeedQuote`, pull it from `msg.sender`, swap as `SEED` (fully fee-exempt), send the tokens to `0x000000000000000000000000000000000000dEaD` | `SeedTooExpensive`, `SeedFailed` |
+| 12 | **Opening buy (optional):** pull `p.openingBuyQuote`, swap as `OPENING` (taxed, surcharge-exempt), require no bond crossing and `out ≥ p.minTokensOut`; deliver to `p.openingBuyRecipient` | `BundleCrossedTheBond`, `Slippage` |
+| 13 | Record `LaunchRecord` (incl. quote, pool id and **`positionId`**, v2.0). Emit `Launched` with every term | — |
+
+The creator's approval of the quote covers the seed and the opening buy, plus the launch fee on a USDC quote. On any
+other quote, a non-zero launch fee also needs a USDC approval (or, with `launchWithPermit`, the Permit2 batch
+signature, R-POR-13).
+**One-signature launch (v2.5, R-POR-13):** `launchWithPermit` replaces that approval with a signature, so a creator
+launches in one transaction.
+
+---
+## 6. Contract requirements
+
+### 6.1 `ArgusV6Portal`
+- **R-POR-1 MUST.** No owner and no admin functions. It reads `LineControl` and `QuoteRegistry` at launch and snapshots
+  everything into the launch's own contracts. After launch, nothing on the Portal can reach an existing launch.
+- **R-POR-2 MUST.** Launch params (one struct):
+  - `name`, `symbol`, `tokenSalt`, `hookSalt`, `partsSalt` (v2.5, R-FAC-2);
+  - `buyTaxBps`, `sellTaxBps`;
+  - `alloc[5]` (creator, burn, dividends, liquidity, lock);
+  - `quote`;
+  - `payout` (§6.9: mode + wallet | split[] | provider+subject);
+  - `snipeList[]` (≤25);
+  - `openingBuyQuote`, `openingBuyRecipient`, `minTokensOut`;
+  - `maxSeedQuote` (slippage bound on the source-priced seed);
+  - `expectedTermsHash`, `deadline`;
+  - `maxLaunchFee` (v2.5: refuses if `LineControl.launchFee` is higher).
+  
+  **No `totalSupply`** (fixed 1B). **No `payoutAsset`.** **No base or pool fee.**
+- **R-POR-3 MUST.** The refusal order follows §5 (config errors the caller cannot fix come first). Every refusal
+  happens before any deploy where possible.
+- **R-POR-4 MUST (rebuilt v2.5).** **Every value the launch snapshots from LineControl or QuoteRegistry is in the
+  hash.**
+  
+  `termsHash = keccak256(abi.encode(PORTAL_VERSION, treasuryBps, launchFee, quote, quote.decimals,
+  quote.priceSourceHash, quote.minCrankRaw, START_MCAP_USD, BOND_MCAP_USD, basketCompositionHash /* 0 for TOKEN */,
+  SEED_USD_CENTS /* = 1 */, buyTaxBps, sellTaxBps, alloc))`.
+  
+  - The ticks are not hashed, because they move with the quote price; the creator is protected by `minTokensOut`.
+  - The **seed amount itself is not hashed**: it moves with the quote price every block. It is bounded by
+    `maxSeedQuote`.
+  - Expose `previewTerms(quote, taxes, alloc) → (hash, seedAmountNow, treasuryBps, launchFee, priceUsed)` for the
+    front end.
+- **R-POR-5 MUST.** The launch fails if the pool tick after the opening buy is at or past the bond. It
+  also fails if `out < minTokensOut`. The opening buy has one recipient (`MAX_BUNDLE = 1`) and no size cap below the
+  bond (AR-3).
+- **R-POR-6 MUST.** Seed amount:
+  - USDC quote: **0.01 USDC** (10,000 base units);
+  - any other quote: **$0.01** of the quote at the registry's price (R-QR-3) (v2.5, M: one cent on every quote),
+    rounded up, at least 1 base unit.
+  
+  Paid by `msg.sender` via ERC-20 `transferFrom` of the quote's ERC-20 (for USDC, the `0x3600` view), **never native
+  value**. For the seed, round the price **down** (pay slightly more quote, never less than 1¢). Seed tokens go to
+  `0x000000000000000000000000000000000000dEaD`.
+- **R-POR-7 MUST.** Swaps the Portal makes carry `hookData` = `SEED` or `OPENING`. The hook honours `hookData` **only
+  when `sender == portal`**.
+- **R-POR-8 MUST.** `_isReserved(addr)` covers:
+  - PoolManager, PositionManager, Permit2, Universal Router, Portal;
+  - the token, hook, escrow and locker;
+  - LineControl, QuoteRegistry, all three factories, CreatorRegistry, TakeoverDesk, IdentityClaims, FeeRouter,
+    LockVault, the lane executor, `0x000000000000000000000000000000000000dEaD`;
+  - (v2.5) the BasketFactory, every basket, the Zap and every registered price reader.
+  
+  It is exported as a view (`isReserved(token, addr)`) for the registry and the desk (PORTAL-04).
+- **R-POR-9 MUST.** `Launched(token, creator, quote, poolId, hook, escrow, locker, positionId, payoutMode, payoutHash,
+  identityKey, buyTax, sellTax, alloc, treasuryBps, tickStart, tickBond, quotePriceUsd, launchFee)` (v2.5: the price
+  used and the fee paid, for indexers). `OpeningBuy(token, recipient,
+  quoteIn, tokensOut)`. `SeedBurned(token, quoteIn, tokensBurned)` (PORTAL-06).
+- **R-POR-10 MUST.** Views: `predictToken(creator, tokenSalt, name, symbol)`, `predictEscrow(creator, partsSalt)`,
+  `hookInitCodeHash(...)`, `launches(token)`, `isPortal9Launch(token)`, and (v2.5) `launchCount()` and `tokenAt(i)`
+  so launches can be listed.
+- **R-POR-11 MUST.** When the last one-shot setter is called (§10 step 2), the Portal cross-checks every wired address
+  against its counterpart (e.g. `partsFactory.laneExecutor() == laneExecutor`, each factory's `portal()` equals this
+  address) (ESCROW-04). Launches stay paused until it passes. These deployer-only setters, locked after use, are the
+  only exception to R-POR-1's "no admin functions".
+- **R-POR-12 MUST.** Runtime size < 24,000 bytes, enforced in CI (`forge build --sizes`) (PORTAL-12).
+- **R-POR-13 MUST (v2.5, M: one-signature launch).** `launchWithPermit(LaunchParams p, PermitData d)`.
+  - **v2.11 (dev review C22, M): the signature must commit to the launch details.** A relayer may submit, so a
+    signature that only authorises an amount could be submitted with different launch details (name, symbol, taxes,
+    allocation, payout config, salts, snipe list, opening-buy recipient). Therefore:
+  - **Launch fingerprint:** `launchDigest = keccak256(abi.encode(LAUNCH_TYPEHASH, block.chainid, address(portal),
+    keccak256(abi.encode(p)), signer, totalAmount, deadline))`, where `p` is the full `LaunchParams`. The Portal
+    recomputes it from the submitted parameters; any difference makes the signature invalid.
+  - **USDC: EIP-3009 `receiveWithAuthorization` only**, `to = Portal`, `value` = seed + opening buy + launch fee, and
+    **`nonce = launchDigest`**. EIP-2612 `permit` is **not** accepted for launches. USDC on Arc supports EIP-3009
+    (`version() = "2"`).
+  - **No fallback to a standing approval.** `launchWithPermit` never pulls from an existing allowance. If the
+    authorization fails (used, expired, wrong nonce), the call reverts.
+  - **Front-run tolerance comes from the fingerprint:** anyone who submits the creator's signature can only submit the
+    creator's exact launch, for the creator (the signer is the creator of record, R-CR-1b). A second submission
+    reverts because the nonce is spent.
+  - **Other quotes:** one Permit2 `permitWitnessTransferFrom` (batch form when a USDC launch fee is also due), with
+    **witness = `launchDigest`** and a fixed witness type string. Requires the wallet's one-time approval of each token
+    to Permit2 (`0x000000000022D473030F116dDEE9F6B43aC78BA3`). A quote's own `permit` is not accepted. Whether this
+    path ships in v1 is the builder's call (§0 item 8); without it, non-USDC quotes use plain `launch()`.
+  - **Plain `launch(p)`** pulls only from `msg.sender`'s own allowance, and `msg.sender` is the creator. It never pulls
+    from any other address.
+  - The Portal is immutable, so this entry point must ship in the first version.
+  - **Tests:** a one-signature USDC launch from a wallet with no prior approval; a relayer submission with **any**
+    launch field changed reverts (one test per field group); the exact submission by a third party launches for the
+    creator; a reused, expired or wrong-`to` authorization reverts; a wallet with a large standing USDC approval
+    cannot be launched for by anyone else; no `permit` path exists; the Permit2 witness equivalents.
+
+### 6.2 `ArgusV6TaxHook` (per launch)
+- **R-HOOK-1 MUST.** Portal 8's quote-only fee design is kept.
+  - The dynamic-fee pool is overridden to LP fee 0 on every swap.
+  - The fee is taken in `beforeSwap` when the quote is the specified side, and in `afterSwap` otherwise.
+  - Exactly one callback carries the fee.
+  - Permission bits: Portal 8's `0x20CC` **plus `BEFORE_ADD_LIQUIDITY`** = **`0x28CC`** (v2.0, R-HOOK-12). The
+    HookFactory salt is mined for the new bits.
+- **R-HOOK-2 MUST.** The fee per leg equals the leg tax exactly: `pips = legBps × 100`. **`BASE_FEE_BPS` is deleted**
+  (not zeroed). FeeMath derives its pip bounds from `ArgusV6Fees` (`MIN_FEE_BPS × 100`, `MAX_FEE_BPS × 100`) and
+  defines no fee constants of its own (v2.0 wording fix).
+  **TOTAL fee per side = the creator's tax, min 1% and max 10%, on BOTH buy and sell, with no exceptions (M,
+  2026-10-01).** No pool fee, no base fee, nothing added anywhere. The Portal 7 "one side may be 0%" fallback is
+  **withdrawn**.
+  The surcharge is a separate lane, capped so that tax + surcharge ≤ 9,900 bps of the gross (R-HOOK-5). `totalFeeBps()` returns
+  `(buyTaxBps, sellTaxBps)` (HOOK-01).
+- **R-HOOK-2b MUST. One source of truth for the fee (no repeat of Portal 8's hidden 2%).**
+  - `MIN_FEE_BPS = 100` and `MAX_FEE_BPS = 1_000` are defined **once**, in a single library (`ArgusV6Fees`). Every
+    other piece imports them; none redefines them:
+    - Portal launch validation (§5 step 3);
+    - the hook constructor check;
+    - the fee math (`pips = legBps × 100`, bounds 10,000–100,000 derived from the same constants);
+    - `previewTerms`, the terms hash;
+    - the front end, which reads them from the Portal's `feeBounds() → (minFeeBps, maxFeeBps)` view (v2.9).
+  - There is **no other fee constant** anywhere in the line: no base fee, no pool/LP fee, no "composite". The pool's LP
+    fee is overridden to 0 on every swap.
+  - **CI test, required (the exact Portal 8 failure, tested both ways):**
+    - a launch at 1%/1% charges exactly 1.00% on a buy and 1.00% on a sell;
+    - a launch at 10%/10% charges exactly 10.00%;
+    - `totalFeeBps()` returns exactly the two creator taxes;
+    - 0.99% and 10.01% (99 / 1,001 bps) are refused at launch;
+    - checked in all 4 swap shapes, both token orderings, and 6/8/18-decimal quotes.
+  - **The one thing above 10%:** the existing 3-second anti-snipe surcharge (DL2; 99% → 6% → 0.2%, gone after 3 s). It
+    goes 100% to the treasury and is not part of the fee.
+- **R-HOOK-3 MUST.** Fee booking by **ERC-6909 mint**, never `take`, at **every** fee site in every swap shape:
+  - `mint(escrow, id(quote), fee − reclassified)`;
+  - `mint(router, id(quote), surcharge + reclassified)`.
+  
+  Use `reclassified = min(reclassified, fee)` (HOOK-02, HOOK-03, HOOK-11).
+- **R-HOOK-4 MUST.** Exemption classes:
+  - **FULL** (no tax, no surcharge, no accrual): escrow, the lane executor, the FeeRouter, and the Portal when
+    `hookData == SEED`.
+  - **SURCHARGE-ONLY** (pays the tax, skips the surcharge): the Portal when `hookData == OPENING`, and `tx.origin` in
+    the launch's snipe list from `launchBlock + 1` **while the surcharge window is live** (AR-2 kept). **v2.12 (P1c
+    Q-C1):** once the 3-second window has passed, a snipe-listed origin is an ordinary public trader, so its swaps can
+    refresh and latch the bond like anyone's.
+  - Everyone else pays tax plus surcharge.
+- **R-HOOK-5 MUST.** The surcharge schedule is unchanged and immutable (9,900 bps → halving per shift → 0 at 3 s). The
+  cap on tax + surcharge is ≤ 9,900 bps of the gross. Exact-output swaps are refused during the window, except for
+  exempt senders.
+- **R-HOOK-6 MUST.** Dividend accrual per swap, as Portal 8. When there are no eligible holders (including the opening
+  buy), the dividend slice is reclassified to the router. Accrual **saturates** at the ledger bound and reclassifies
+  the overflow; it never reverts (ESCROW-05). **v2.11:** the hook never calls accrual on a zero fee or a fee below its
+  dust floor (R-HOOK-11), so a retired carry can never exceed the fee it is routed against (P1b Q-B6). **v2.12 (P1c
+  Q-C2):** the dust floor is "the dividend slice floors to 0". The one remaining over-count (treasury 0%, dividends
+  100%, zero eligible supply, and a retired carry ≥ 1 wei, about one wei per ~2³⁸ cohort changes) is **accepted**; the
+  hook's `min(reclassified, fee)` cap bounds it to dust. Also (Q-C6): the initial `refTick` write keys on `sender ==
+  portal`.
+- **R-HOOK-7 MUST.** The bond latch is set **only by swaps in the public class**: no exemption of any kind.
+  FULL and SURCHARGE-ONLY swaps (seed, opening buy, snipe-listed origins while the window is live, lane executor) never
+  latch (HOOK-06, PORTAL-02).
+  **There is no on-chain KOTH in Portal 9** (M, 2026-09-30). KOTH is a front-end badge computed from prices the site
+  already has (§8.1): 0 of 2,236 Portal 8 launches ever set it (block 23,630,780), and no contract ever read it.
+- **R-HOOK-8 MUST.** It maintains a **rate-limited reference tick** for the lane executor (§6.14). This replaces the
+  v1.3 lagged checkpoint, which went stale on quiet pools.
+  - Stored: **`refTick` only** (v2.0, Andrew #6). `refBlock` is the existing `tickBlock`; both are written on the first
+    swap of a block, so `refTick` fits the existing checkpoint slot.
+  - **Initial value (v2.0, Andrew #5):** in the `afterSwap` of **each** Portal swap (`SEED`, then `OPENING` if any),
+    keyed on **`sender == portal`** (v2.5), the hook sets `refTick` to the post-swap tick. The last write stands, so the reference starts after the launch's own
+    buys. Before v2.0 this was unspecified.
+  - **Effective reference** at block `b`:
+    `eff(b) = clamp(openTick(b), refTick − MAX_STEP·(b − refBlock), refTick + MAX_STEP·(b − refBlock))`.
+    `openTick(b)` is the tick before any swap in block `b`: the recorded block-opening tick if a swap already ran this
+    block, otherwise the current tick.
+  - **Order of writes (v2.0):** on the first swap of block `b` the hook first computes `eff(b)` using the **stored**
+    `tickBlock` as `refBlock`. Only then does it write `refTick = eff(b)` together with the existing
+    `(openTick, tickBlock = b)` checkpoint, in one SSTORE per block. Doing it the other way round gives `b − refBlock = 0`
+    and freezes the reference; there must be a test for this.
+  - `effectiveRefTick()` is exposed as a view for the lane executor.
+  - **No staleness concept.** On a quiet pool `b − refBlock` grows, the window widens, and the reference converges to
+    the unmoved price. **Long-tail pools crank normally.**
+  - **A pump of Δ ticks is only "accepted" after Δ / MAX_STEP blocks.** Until then the attacker holds an exposed
+    position, and cranks refuse to buy into the unaccepted part.
+  - **`MAX_STEP = 10` ticks/block (v2.0, M, 2026-10-01; guard option C chosen by M under DEC-1 on 2026-10-02; the value stays PROVISIONAL, E1a, until P4 confirms)**: ≈0.1% per block, ≈12% per minute. With the buyback bucket
+    (R-EX-2) this is a liveness setting, not a safety one. The fork replay of the **full** v2 rules skips **21.9%** of
+    Portal 8's cranks: 14.6% under the $1 floor (now fixed by R-EX-2's budget-only floor), 7.1% for lack of room,
+    0.1% rate-limited. The room-only figure is 7.8% at `MAX_STEP` 10 and 16.2% at 5.
+  - `effectiveRefTick()` returns the pool-orientation tick. The executor converts it to the buy direction (R-EX-2).
+- **R-HOOK-9 MUST.** `FeeBooked(poolId, isBuy, exactInput, fee, toEscrow, toRouter, reclassified, surcharge)` replaces
+  `QuoteFeeTaken` (HOOK-07).
+- **R-HOOK-10 MUST** (D4: include). `currentSurchargeBps(address origin, bool isBuy)` view (HOOK-08). The UI need not
+  show it. Drop it only if bytecode forces it, with M's sign-off.
+- **R-HOOK-11 MUST.** Keep `PartialFill`, dust-sell and exact-out-in-window refusals. Document them for integrators
+  (HOOK-09). **v2.5:** the lane executor is **exempt from `PartialFill`**. Its swaps stop at their price limit by
+  design (R-EX-2), and the refund path depends on it.
+
+- **R-HOOK-12 MUST (v2.0, E1j). Outside-liquidity gate.** `beforeAddLiquidity` reverts unless the add comes from the
+  launch's own position:
+  - `sender == locker`; or
+  - `sender ==` the canonical PositionManager **and** `IMsgSender(sender).msgSender() ∈ {portal, locker}`.
+    `IMsgSender` is the v4-periphery interface. **`msgSender()` returns the direct caller of the PositionManager**
+    (v2.5 wording fix), so the allow-list holds only because the Portal (at launch) and the **locker itself** (never
+    the lane executor) make that call. It is confirmed present on Arc's PositionManager
+    `0x6049c9a0e26405c0985f9e3685c87d0ae917f82b` (selector `0xd737d0c7`), so the direct-position fallback below is not
+    needed.
+  - The hook accepts callbacks from the PoolManager only.
+  - **The gate is a deployment condition, not an extra** (v2.5). The fork showed that without it an outside liquidity
+    position at 1%/10% is in profit after 10 blocks. The bucket alone does not stop it, because an LP exit pays no
+    sell tax.
+  
+  The hook receives `locker` and the PositionManager address as **constructor immutables**. The locker exists before
+  the hook (§5 step 5), so both are part of the hook's init code hash and the mined salt.
+  
+  Why:
+  - LP fee is 0, so no honest LP is lost.
+  - The own position becomes the whole pool's liquidity, which removes the JIT-liquidity attack class on cranks.
+  - Removals are not gated (only the locker holds a position, and it never removes).
+  
+  Fallback, kept for reference only: the locker owns its position **directly** in the PoolManager, keyed by
+  `(owner = locker, tickLower, tickUpper, salt = bytes32(0))`, with `modifyLiquidity` called by the locker. In that case:
+  - only `sender == locker` (and the Portal at launch) is allowed;
+  - R-EX-1's position check becomes "read the locker's stored range and position key";
+  - `positionId` in `LaunchRecord` is replaced by that key.
+### 6.3 `ArgusV6Token` (per launch)
+- **R-TOK-1 MUST.** 18 decimals, total supply fixed at 1,000,000,000e18, minted once to the Portal. The constructor
+  takes **(name, symbol) only** plus constants, so the vanity init code depends on nothing else. Every other binding is
+  a one-shot, Portal-only bind. **v2.11:** the token learns its Portal from its deploying TokenFactory's `portal()`
+  (not a constant), so its init code stays independent of the Portal build (P1b Q-B1).
+- **R-TOK-2 MUST.** A plain ERC-20 with no transfer tax. The tax exists only in the pool.
+- **R-TOK-3 MUST.** The per-swap dividend ledger, as Portal 8. It exposes `totalReclassifiedRaw()` (ESCROW-01),
+  `pendingOf`, `rawLiability`, and `consumeClaim` (escrow-only).
+- **R-TOK-4 MUST.** Exclusions are set in the launch transaction (§5 step 6) and cannot change afterwards, except as
+  in R-TOK-5.
+- **R-TOK-5 MUST.** DEX-pool exclusion (D6c):
+  - `markPool(address a)` is permissionless;
+  - `a` must have code;
+  - `a.factory()` (staticcall, gas-bounded) must return **exactly 32 bytes** that decode to a **non-zero** address on
+    `LineControl.dexFactories` (v2.5);
+  - **`a.token0()` or `a.token1()` must be this token** (v2.5): 6 of 11 factory-confirmed holder pools on Portal 8
+    were pools of other pairs;
+  - the factory must confirm the pool **by the call its stored venue kind fixes** (v2.5, no probing):
+    - `V2`: `getPair(t0, t1)`;
+    - `V3_FEE`: `getPool(t0, t1, uint24 fee)`;
+    - `CL_TICKSPACING` (Aero Lite / Aerodrome-CL style): `getPool(t0, t1, int24 tickSpacing)`;
+    - `ALGEBRA`: `poolByPair(t0, t1)`.
+    
+    Other kinds need a new LineControl;
+  - a periphery contract that merely exposes `factory()` must not qualify;
+  - the token then moves `a`'s pending rewards into a `poolForfeitRaw` counter and excludes `a`. The escrow counts
+    `poolForfeitRaw` in the R-ESC-1 identity and pays it to the router through `pushTreasury`;
+  - it is idempotent;
+  - v4 side pools need nothing, because tokens inside the PoolManager are already excluded.
+- **R-TOK-6 MUST.** `bindHook` and the other binds are one-shot and Portal-only. **v2.11:** `bindHook` also takes
+  LineControl (for `markPool`, R-TOK-5) and checks that the parts it binds are excluded; the Portal checks the rest of
+  §5 step 6's exclusion list (P1b Q-B2).
+
+### 6.4 `ArgusV6Escrow` (per launch)
+- **R-ESC-1 MUST.** Receipts are balance-derived over **ERC-20 balance + 6909 balance (`PoolManager.balanceOf(escrow,
+  id)`) + every drawn/paid counter + `token.totalReclassifiedRaw()`**, the last as an already-drawn term of the
+  dividend lane.
+  - Lane entitlements = share × receipts − drawn.
+  - The `ClaimCoverageMismatch` check includes the reclassified term.
+  - Invariant: `ERC20 + 6909 + Σdrawn + dividendsPaid + reclassified + poolForfeitPaid ≥ Σ (toEscrow + reclassified)`
+    over `FeeBooked` events (v2.5 fix). `toEscrow` already excludes the reclassified amount, so the right side must add
+    it back, or the check would pass with the term missing. The difference is a named `surplus`
+    term: donations and force-sent USDC, split as income under R-ESC-9, never a shortfall.
+- **R-ESC-2 MUST.** Redemption (`_ensureLiquid(amount)`) redeems **only the shortfall** a payout needs. Read the lock
+  state with `exttload(IS_UNLOCKED_SLOT)`:
+  - **Locked:** `unlock → (callback) burn(this, id, shortfall) → take(quote, this, shortfall)`.
+  - **Already unlocked** (inside a router, batch, or IdentityClaims' own unlock): call `burn` then `take` directly.
+    The two deltas net to zero on the escrow, so v4's settlement check passes. This lets IdentityClaims pay ~50
+    escrows under **one** unlock.
+  - `unlockCallback` sits **outside** the `nonReentrant` lock. It requires `msg.sender == PoolManager` and an internal
+    one-shot `expectingCallback` flag set by `_ensureLiquid`.
+- **R-ESC-3 MUST.** `pushTreasury()` is permissionless. It pays the treasury lane plus `poolForfeitRaw` to the router:
+  first as a **6909 `transfer`** (no unlock) up to the escrow's 6909 balance, then in ERC-20 for any remainder
+  (donations, force-sent USDC). It never runs inside a holder or creator payout (DL22). **v2.11:** with nothing owed
+  it still emits `TreasuryPushed(0, 0)`, so a keeper can verify every action by its event (§8.4; P1b Q-B10).
+- **R-ESC-4 MUST.** Creator lane by payout mode (config read from `CreatorRegistry`):
+  - `WALLET`: `claimCreator()` (the current epoch; `claimCreator(epoch)` for a closed one), permissionless, pays the
+    wallet. If `msg.sender` is the wallet itself **or the creator of record** (v2.6), it also records activity (R-CR-7).
+  - **All creator claims (v2.5):**
+    - **succeed with nothing owed** and still emit `CreatorClaimed(token, leg, payee, caller, amount, selfCalled)`;
+    - are callable by **contracts**: no `tx.origin`, EOA-only or signature check on the claim path;
+    - **return the amount paid**, so a contract can account for it.
+  - `SPLIT`: `claimCreatorLeg(epoch, i)`, permissionless. Each config **epoch** has its own leg table. A leg's
+    entitlement is `(epochAccrued + epochCarryIn) × bps_i / 10,000 − legDrawn[epoch][i]`, so a failing leg never
+    blocks the others (G4). Legs of a closed epoch stay claimable forever. A self-claim by the leg's current payee,
+    or a claim by the creator of record (v2.6), records activity (R-CR-7).
+  - `IDENTITY`: pays only on `IdentityClaims` instruction: `payIdentity(recipient, amount)`.
+- **R-ESC-5 MUST.** Config epochs.
+  - Each payout-config change (CTO, identity reassign or migrate; **not** a recovery, see below) **closes the current
+    epoch** and opens a new one. Closing snapshots each old leg's undrawn entitlement.
+  - **Recovery is per wallet, not per config** (fixes review round 2).
+    - `recoverLeg(token, i, newAddress)` changes only leg `i`'s address. That leg's undrawn balance follows it to the
+      new address.
+    - Every other leg's address, balance and bps are untouched, and **no new epoch is opened**.
+    - A `WALLET` launch is simply leg 0.
+    - Nothing is ever re-spread across legs by a recovery.
+  - **CTO (`settleCreator`):** nothing is transferred inside `approve`. The old epoch's legs keep their undrawn
+    balances as **pull-claimable** amounts (`claimCreatorLeg(oldEpoch, i)`, `claimCreator(oldEpoch)`). A blocklisted or
+    dead old payee therefore can never make the approval revert. For an `IDENTITY` old payee, the undrawn goes to
+    `identityCarry[token]`, claimable by that identity through IdentityClaims.
+  - **Identity reassign / migrate:** the undrawn goes to `identityCarry[token]` (stays with the original identity) for
+    reassign; it follows the new key for migrate.
+  - **B5 emergency sweep** (R-ID-9): the Safe moves the current `identityCarry` plus the undrawn identity-lane balance
+    to any address. It **never changes the config**. (There is no claim queue since v2.4.)
+  - **v2.11: identity carry is kept per identity** (`identityCarry[identityKey]` within each escrow), so balances of
+    two identities on one launch (e.g. A reassigned to B, later B CTO'd) never mix. IdentityClaims pays and sweeps per
+    key (P1b Q-B4).
+  - **v2.11: closed-epoch payees are recoverable.** The Safe can replace a **closed** epoch's leg address under the
+    same rules and policy as `recoverLeg` (verified lost key), so an old payee's pull-claimable balance is never
+    stranded (R-CR-3, P1b Q-B5).
+  - **v2.11: activity on a closed epoch.** A claim by a closed epoch's payee pays that payee but does **not** count as
+    CTO activity; only the current payees and the creator of record count (R-CR-7, P1b Q-B3).
+- **R-ESC-6 MUST.** Dividends: `claimDividends()` (pull) and `claimDividendsFor(holder)` (push; pays the holder, never
+  the caller). Both emit `DividendClaimed(holder, caller, amount)` (v2.5); `pushTreasury()` emits
+  `TreasuryPushed(amount, poolForfeit)`. Payout is always the quote. **v2.11:** a dividend claim with nothing owed
+  succeeds, returns 0 and emits, like creator claims (P1b Q-B9).
+- **R-ESC-7 MUST.** `drawBudget(amount, lane)` routes by the lane argument. The only authorised caller is the snapshotted
+  lane executor (v2.0). Unspent quote comes back through the lane-executor-only `refundBudget(lane, amount)`, which
+  decrements `drawn[lane]` (never a plain transfer that R-ESC-1 would book as income). It is
+  `nonReentrant`, and emits `ExecutorDraw(executor, lane, amount)`. Refunds emit `ExecutorRefund(executor, lane,
+  amount)`.
+- **R-ESC-8 MUST.** `nonReentrant` on every fund-mover. No converter, no `payoutAsset`, no inventory (A2 dropped).
+- **R-ESC-9 MUST.** Donations are not special-cased: split as income, and the sender's loss (A7). **v2.11:** the
+  dividend share of a donation can never reach a holder's ledger (only the hook accrues), so it is sent to the router
+  instead of staying in the escrow forever (P1b Q-B7). **v2.12 (FQ-B4):** the same surplus also carries the dividend
+  slice's per-swap flooring dust and any un-accrued dust fee; none of it can reach a holder, so it goes to the router
+  too.
+
+### 6.5 `ArgusV6Locker` (per launch)
+- **R-LCK-1 MUST.** Holds the LP position NFT. Add-only from the lane executor's liquidity group. No withdraw, no fee-collection
+  path to anyone. Its LP fee is 0 by design, because the pool fee is 0. **v2.11:** adds settle from the
+  PositionManager's own balance, so the locker grants **no token approvals**; the lane executor transfers both legs
+  to the locker before calling (P1b Q-B11).
+- **R-LCK-2 MUST.** Stores the position range (`tickLower`, `tickUpper`, sqrt bounds) at `bindPosition`, so the
+  lane executor's liquidity group sizes against the real range (EXEC-02).
+
+### 6.6 Factories
+- **R-FAC-1 MUST.** Every `deploy*` is callable **only by the Portal**. Each factory's Portal is set once, through a
+  deployer-only one-shot setter, then locked (§10 step 2) (PORTAL-05, GOV-08).
+- **R-FAC-2 MUST.** Every CREATE2 target folds in `portal` and the creator (`msg.sender` of `launch`):
+  - token: `keccak(portal, creator, tokenSalt)`;
+  - escrow: `keccak(portal, creator, partsSalt)` (**v2.5: a separate `partsSalt`, not `hookSalt`**);
+  - locker: `keccak(portal, creator, partsSalt, "locker")`;
+  - hook: the mined `hookSalt`, over init code that embeds the **Portal, the predicted escrow, the predicted locker
+    and the PositionManager** (R-HOOK-12).
+  - **Why separate salts** (v2 review C13 / v2.2 audit C1, critical): with `hookSalt` in the escrow and locker addresses, every mining
+    attempt changes the hook's ~12 KB init code, so it must be re-hashed every time. That is ~90× the work over the
+    ~16,384 attempts that `0x28CC` needs. With `partsSalt` the init code is fixed before mining starts.
+  - `partsSalt` is added to `LaunchParams` (R-POR-2), and `predictEscrow(creator, partsSalt)` replaces the hookSalt
+    form (R-POR-10).
+  
+  Each factory refuses a target whose address already has code (PORTAL-11).
+- **R-FAC-3 MUST.** Expose the init-code hashes the off-chain miners need: token (per name/symbol), escrow, hook.
+
+### 6.7 `ArgusV6LineControl`
+- **R-LC-1 MUST.** `launchesPaused`. `pause()` is callable by the Safe **or** the pauser key; `unpause()` by the Safe
+  only. Pause affects **only** `Portal.launch`. Swaps, claims, cranks, CTO and identity are unaffected.
+- **R-LC-2 MUST.** `treasuryBps`, default 3,000. `setTreasuryBps(x)` is Safe-only, **instant**, `0 ≤ x ≤ 7,000`, and
+  applies to new launches only (snapshotted in the escrow). A floor of 0 requires the guards in R-HOOK-3 and R-HOOK-6.
+- **R-LC-3 MUST.** `dexFactories`: a Safe-managed, **add-only** set of `(factory, venueKind)` read by R-TOK-5.
+  - Approve by address and store the kind; never probe for it.
+  - Initial set:
+    - Uniswap v3 `0xf0db7b58379503491d857db50ac9ece64c653918` (`V3_FEE`);
+    - Aero Lite `0xb89df768af2cfe637ceb352c587fe8edaf491d03` (`CL_TICKSPACING`);
+    - Uniswap v2 `0x89e5db8b5aa49aa85ac63f691524311aeb649eba` (`V2`; launch tokens can be paired on it, though it is
+      not a price venue).
+    
+    The v4 PoolManager is not listed: v4 pools need nothing (R-TOK-5).
+- **R-LC-5 MUST (v2.5, M).** `launchFee` in USDC: default **0**, Safe-set, **hard cap 50 USDC in the contract**, new
+  launches only, event with old/new value, in `termsHash`. Paid to the FeeRouter in the launch tx (§5 step 0b).
+- **R-LC-4 MUST.** Every setter emits an event carrying the old and new values.
+
+### 6.8 `ArgusV6QuoteRegistry` (pricing-only)
+- **R-QR-1 MUST.** Per quote:
+  - `admitted`, `revoked`;
+  - `decimals`;
+  - ~~`startFdv`, `bondFdv`~~ **removed in v1.2**: milestones are USD constants (§6.15);
+  - `kind`: `TOKEN` or `BASKET` (a basket is priced from its constituents, §6.16);
+  - `symbolHash` (for the R-POR-3 symbol check);
+  - **`pricePools`** (v2.5, replacing v2.1's adapter fields): **1–3 pool readers**, each with its venue, pool,
+    `twapWindow` and `minLiquidity`, plus `maxDeviationBps` for the two-pool case. `priceSourceHash` = keccak of the
+    set; it goes in `termsHash`;
+  - `flags`: `REBASING` and `FEE_ON_TRANSFER` must be false to admit (R-QR-6);
+  - USDC is flagged `isUsd = true` (priced at $1);
+  - `minCrankRaw` (v1.8): the minimum lane budget a crank will execute, in the quote's raw units (~$1 equivalent),
+    snapshotted into each escrow at launch (R-EX-2).
+- **R-QR-2 MUST.** Safe-only setters, **instant**, each emitting an event with the old and new values (v2.5: admit,
+  revoke, `minCrankRaw`, venues, readers, price pools) (in-flight launches are protected by `termsHash`).
+  **`setRevoked(quote, bool)`** (v2.10, M: revocation is reversible): `true` stops new launches on that quote, `false`
+  allows them again. Neither ever touches existing launches. Add-only setters (admitting a quote, approving a DEX
+  factory) emit the new value only, since the old value is necessarily "absent" (v2.10).
+- **R-QR-3 MUST (v2.5). Pool-only pricing** (M: no Chainlink; prices from live pools on approved venues; as little
+  manual upkeep as possible). `priceUsd(quote) → (price1e18PerWholeToken, updatedAt, ok)`.
+  - **Venues:** the registry holds a Safe-managed list of approved factories, each with its **venue kind** (approve by
+    address, store the kind, never probe). Price venue kinds are separate from LineControl's DEX kinds for `markPool`
+    (`V2`, `V3_FEE`, `CL_TICKSPACING`, `ALGEBRA`, R-LC-3); the two lists do different jobs (v2.9).
+    **v2.10 (M: be ready for any venue, e.g. where tokenized stocks trade): price venue kinds are open, not a fixed
+    enum.** The Safe registers a new venue kind together with its **audited reader**; the reader does both jobs for its
+    kind: it **confirms** a pool against its factory and it **reads** the price. The three day-1 kinds (Uniswap v3 TWAP,
+    Aero Lite TWAP, Uniswap v4 current price) are just the first registered. A kind's v4-style "current price only"
+    status is declared by its reader and enforced by the registry (never primary, never alone). Every change emits an
+    event. A price pool is accepted only if its venue's reader confirms it against the approved factory. Withdrawing a
+    venue stops new registrations on it; pools already registered keep pricing until the Safe re-points the quote
+    (v2.10). Initial venues:
+
+    | Factory | Venue | Reader | Pool lookup |
+    |---|---|---|---|
+    | `0xf0db7b58379503491d857db50ac9ece64c653918` | Uniswap v3 | `observe` TWAP (slot0 has 7 fields) | `getPool(a, b, uint24 fee)` |
+    | `0xb89df768af2cfe637ceb352c587fe8edaf491d03` | Aero Lite (concentrated liquidity) | `observe` TWAP (slot0 has **6** fields) | `getPool(a, b, int24 tickSpacing)` |
+    | `0x8366a39cc670b4001a1121b8f6a443a643e40951` | Uniswap v4 PoolManager | **current price only** (`extsload`); the pool must have a **zero hook address** | registered by its **full `PoolKey`** (v2.9): the registry requires `hooks == address(0)`, requires the quote to be one of the two currencies, and derives the pool id itself |
+
+  - **Rule:**
+    - With **3 pools**, the median.
+    - With **2**, they must agree within `maxDeviationBps`, or the launch is refused. Default bands from 7-day data:
+      0.25% for EURC and cirBTC, 5% for ARGUS. **Returned value (v2.10):** two TWAP pools → their mean; a TWAP pool plus a
+      current-price cross-check → the TWAP's own value.
+    - With **1**, its TWAP as read.
+    - **Counter-asset (v2.10):** every price pool pairs the quote with an admitted `isUsd` quote (USDC `0x3600`). A
+      pool keyed on native currency (`address(0)`) is not accepted.
+    - **v4 per-read check (v2.10):** v4 keeps no observations, so its check is current in-range liquidity ≥
+      `minLiquidity`, with `twapWindow = 0`.
+    - A pool whose read fails, or whose liquidity has drained, is left out; if none is left, `ok = false`.
+    - **A v4 current-price pool is a cross-check only.** It never prices alone, as a primary or as a fallback, because
+      it can be moved and restored inside one transaction.
+  - **Checked on every read, not only at registration:**
+    - harmonic-mean liquidity over the window ≥ `minLiquidity`, set per pool (the GBPA pool fell to 0.16% of normal
+      for 48 s on 2026-10-01);
+    - observation cardinality ≥ `twapWindow` + 1 (replacing "≥ 2"; anyone can raise it for gas).
+  - **Gas cap, from measurement:** one `observe` costs up to ~80,000 gas (62,165–79,124 measured on the seven TWAP
+    pools; GBPA read 16,819 at the pin only because it had not traded). The cap is ~80,000 per registered pool plus
+    the reader's own work. **v2.11 (dev review C23, M): default 150,000 per pool read plus 10,000 overhead, and
+    Safe-settable** with `setPriceReadGasCap(newCap)` within **[120,000, 500,000]**, with an old/new event. The floor
+    keeps the cap above the griefable range; the setter lets it follow a future Arc gas repricing.
+    Evidence: worst read today 82,504 (P1a, live); 92,116 measured with a pool's observation cardinality forced to the
+    maximum (P1a); 97,000–102,000 for a fully written maximum-size history plus the reader's own work (dev model,
+    calibrated to live reads within ~4,000 gas). Anyone can permanently enlarge a pool's history for about $28, so a
+    cap below the worst case lets a griefer stop launches on single-pool quotes (WETH, XAUM, GBPA, ARGUS) and freeze
+    every quote's bond updates. The v2.1 80k cap, the v2.5 ~85,000 proposal and the v2.10 fixed 120,000 are withdrawn.
+  - **Gas-starvation guard** (v2 review C2 / v2.2 audit C3, critical): before each capped read, require `gasleft() ≥ cap × 64/63 +
+    overhead`. Otherwise **revert the whole call** for the Portal, or **skip without side effects** for the bond path.
+    A caller can't pass just enough gas to make the read fail on purpose. A gas-starved-caller test is required.
+  - The price is returned **in USD per whole token, 1e18**. Consumers round **against the user** (the seed rounds the
+    price down), accounting for token0/token1 ordering.
+  - The Portal reverts `PriceUnavailable`. The bond keeps its cached level, and **a failed read never resets the bond
+    refresh interval** (R-MCAP-7).
+  - **No further price limit:** by M's decision the protocol sets no limit on the launch price beyond these rules
+    (accepted in §15).
+- **R-QR-4 MUST (v2.5). Readers and initial routes.** P1 ships three pool readers (v3 TWAP, Aero Lite TWAP, v4
+  current-price cross-check). The 3-pool median is built into R-QR-3, so no separate `MedianSource`. A chained route
+  (e.g. quote → EURC → USD) is a `CHAINED` pool entry naming the intermediate quote, priced recursively; it is MAY in v1.
+  **No Chainlink
+  reader** (M). A venue whose pools don't expose `observe` in a known form needs a new reader: the Safe can register a
+  new audited reader contract with its venue kind. **The route table lists v4 pools by id for reference; registration
+  passes the full `PoolKey`** (v2.9).
+
+  Initial routes (deepest pool with an on-chain average, block 23,700,928):
+
+  | Quote | Price pool | Second pool |
+  |---|---|---|
+  | WETH | Aero Lite `0x6f302decb49fb30b2d2c609bdd16e04e7dd096fc` | none |
+  | EURC | Aero Lite `0xbe080ac37ad1305dfcc9521f5e6f68cfdc41b7fa` | Uniswap v4 `0xeb0fd02fb8044d5514fb6e165ee134fd547eff0378bb33b76f4b81d8b03bd1ae` (cross-check) |
+  | cirBTC | Uniswap v3 `0x82916bee18fcef517b26c72d7cb5f13694e1db41` | Aero Lite `0xd945caee4635bcd7fb8a9fa74dc1d0c4c1472782` |
+  | ARGUS | Uniswap v3 `0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02` | Uniswap v4 `0xb3f441e8871840ecfcb284e5cbb5b9c21a50e961e1c50109bdced25e429f00cc` (cross-check) |
+  | XAUM | Uniswap v3 `0x5e82892d361a6c680027a97da2280064b8fc8a52` | none |
+  | GBPA | Aero Lite `0x5e9331bf2731887556f7064cebca00ba6d0b02ae` | none |
+
+  **Admission is the Safe's decision.** The team's one measure is the liquidity in the price pool, with a bar of
+  $30,000–$50,000.
+
+  `setPricePools(quote, …)` is Safe-only and **instant (DEC-8, DECIDED by M 2026-10-02)**. Every change emits an event
+  with old and new values, and **clears that quote's shared bond price** (R-QR-7), so the next refresh reads the new
+  primary pool. **It reaches existing launches through the live-USD bond (R-MCAP-7)**, as recorded in §7 and §15.
+- **R-QR-4b MUST (v2.5).** A liquidity monitor (§8) alerts when a registered pool falls below its bar or a deeper pool
+  appears, so a route can be re-pointed before the old pool thins out.
+- **R-QR-7 MUST (v2.6, DEC-7, M). One shared bond price per quote.** The live-USD bond (R-MCAP-7) reads a price that
+  the registry stores **once per quote** and every launch on that quote shares. It is not used for launch-time pricing,
+  which stays on R-QR-3's 1–3 pool rule.
+  - **Stored:** `bondPrice[quote] = (price1e18PerWholeToken, updatedAt)`.
+  - **Source:** the quote's **primary pool** (`pricePools[0]`), one TWAP read with all of R-QR-3's per-read checks
+    (liquidity, cardinality, gas cap, `gasleft()` guard). `pricePools[0]` must be a TWAP venue; a v4 current-price pool
+    can never be primary.
+  - **`bondPriceUsd(quote, maxAge) → (price, ok)`:** returns the stored price if it is at most `maxAge` old; otherwise
+    reads the primary pool, stores the result, emits `BondPriceUpdated(quote, price, updatedAt)` and returns it. A
+    failed read writes nothing and returns `ok = false`; the caller keeps its cached level (R-MCAP-7).
+  - **`refreshBondPrice(quote)`:** permissionless, same rules. A keeper may call it, so traders rarely pay the read.
+  - **Baskets:** a basket's shared price is composed from its constituents' shared prices (each refreshed under the same
+    rule), so one refresh per constituent serves every basket and launch that uses it.
+  - **Cleared** on `setPricePools(quote, …)` (DEC-8: instant).
+  - `maxAge` and `updatedAt` are in **blocks** (DEC-3, decided): `updatedAt` is a block number.
+  - **Effect:** at most one price read per quote per refresh interval across the whole line, instead of one per launch.
+    Every launch on a quote sees the same price.
+- **R-QR-6 MUST (v2.1). Admission rules for RWA / stock quotes.**
+  - **No rebasing and no fee-on-transfer quotes.** Escrow lanes are balance-derived (R-ESC-1); a rebase would be booked
+    as income. Tokenized stocks that rebase for dividends must be admitted only through a non-rebasing wrapper.
+  - **ARGUS exception (v2.5):** ARGUS `0xece5ca8bf9220718e5727754026757512212cb3c` taxes transfers to and from its own
+    v3 pool `0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02` and nothing else. The target can't move: `setMainPool` is
+    Portal-only and one-shot. Admit it by name. The admission test moves the quote through the PoolManager, the
+    escrow and the router, so balance-derived accounting holds.
+  - Share multipliers (v2.10): pool-only pricing prices the token itself, so no multiplier applies. None of the seven
+    day-1 quotes has one.
+  - **Market hours:** a tokenized stock's pools may thin out off-hours. The per-pool `minLiquidity` check refuses
+    launches when liquidity is too thin.
+  - **Issuer controls:** an issuer may pause or blocklist the token, the same class of risk as AR-5 for USDC. Disclose
+    it per quote.
+- **R-QR-5 MUST.** None of Portal 7's routes, tiers, keep, keeper-offline or forwarder config (GOV-06).
+
+### 6.9 `ArgusV6CreatorRegistry`
+- **R-CR-1 MUST.** `bind(token, PayoutConfig, launcher)`, Portal-only, once. **v2.12 (P2a Q-P2A-7, Q-P2A-8):** the Portal
+  refuses a payout config carrying fields of another mode, so `Launched`'s payout hash always equals the hash of what
+  `configOf` returns; and the Portal's `isReserved` must already answer for the launch's own token, hook, escrow and
+  locker when `bind` calls it at §5 step 9, before the launch record is written. Replacement addresses that are
+  already a leg (including the leg's own current address) are refused, keeping "no duplicates" true (Q-P2A-5); a
+  payout request is valid through `requestedAt + 7 days` inclusive (Q-P2A-9):
+  - `WALLET`: any non-reserved address.
+  - `SPLIT`: 2–**10** recipients, bps > 0, sum = 10,000, no duplicates, none reserved. The UI defaults to equal
+    shares; the contract accepts any bps.
+  - `IDENTITY`: provider on the IdentityClaims allowlist, subject ≠ 0. No split for identity launches.
+  
+  - Payees may be **EOAs or contracts** (v2.3): a Safe, a smart account, a revenue-splitter or any contract. Payouts
+    are plain ERC-20 transfers of the quote, so no receive hook is needed.
+  - The UI warns that a contract payee that can **neither call** `claimCreator` / `heartbeat` **nor sign** (R-CR-7) can
+    only stay active through buys.
+  - It sets `lastActive[token] = now` (launch counts as activity) and stores **`creatorOfRecord[token] = launcher`**
+    (v2.6, DEC-2).
+- **R-CR-1b MUST (v2.6, DEC-2). Creator of record.** One address per launch, used **only** to decide whether a claim
+  counts as activity (R-CR-7). It never receives fees and has no other power.
+  - **Set at launch** to the launching wallet (the signer of the `launchWithPermit` authorization, never the relayer).
+  - **Follows the wallet it names:** when `recoverLeg` or an approved payout request replaces an address equal to the
+    creator of record, the creator of record moves to the new address with it. Otherwise it is unchanged.
+  - **CTO:** set to the CTO winner (the old creator must not be able to block the next CTO).
+  - **Identity reassign:** set to `address(0)`; the new wallet(s) count as payees anyway.
+  - **`IDENTITY` launches:** the launcher has no claim path on an identity launch (the identity's claims go through
+    IdentityClaims), so in practice only the identity's claims count. *Default; see §13 DEC-2 note.*
+  - No Safe setter in v2.6 (the audit's `setCreatorOfRecord` is not added; the follow rules above cover the dead ends it
+    was for). Event `CreatorOfRecordChanged(token, old, new)` on every change.
+- **R-CR-2 MUST.** No creator-callable function changes the payout or the split after launch **by itself**. A leg's own
+  payout wallet can only request a change, which the Safe approves (R-CR-3b). `proposePayout`, `acceptPayout`, post-launch `setPayoutSplit` and voluntary surrender do not
+  exist. **Reconfirmed 2026-10-01 (Potato review #2):** no pump.fun-style post-launch split editing, by the creator
+  or by an admin. Changes happen only via R-CR-3, R-CR-3b or CTO.
+- **R-CR-3 MUST.** `recoverLeg(token, uint8 legIndex, address newAddress)`:
+  - Safe-only, **instant**;
+  - replaces **one** wallet's address; all other legs and every bps are untouched;
+  - **reverts on `IDENTITY`-mode launches** (those use R-ID-7/8/9); `newAddress` is checked against `isReserved`;
+  - the payee set updates automatically (it is derived from the config), and `lastActive[token] = now`: the new payee
+    gets a fresh inactivity window (**DECIDED, CTO-B**, M 2026-10-02); the creator of record follows if it was the
+    replaced address (R-CR-1b);
+  - that leg's undrawn creator fees move with it (R-ESC-5);
+  - cancels any open CTO applications (the desk moves them to pull refunds);
+  - emits `PayoutRecovered(token, legIndex, oldAddress, newAddress)`.
+  - **v2.11:** a Safe-only companion recovers a **closed** epoch's leg address (same rules, its own event), for an old
+    payee's pull-claimable balance (R-ESC-5, P1b Q-B5). It changes no current config and no `lastActive`.
+  - After an identity `reassign` to a wallet or split, the new wallet(s) become the payee set. After `migrate`, the
+    identity stays the payee.
+  
+  Policy (off-chain): verbal notice, and only for verified lost keys. For `IDENTITY` launches use R-ID-7/8 instead.
+- **R-CR-3b MUST.** **Creator-requested payout change** (M, 2026-09-30, option B): consent from the current wallet,
+  approval by the Safe.
+  - `requestPayoutChange(token, uint8 legIndex, address newAddress)` is callable **only by that leg's current payout
+    address itself** (`msg.sender == legAddress`). A contract payee calls it the same way. Nobody else can call it: not the Safe, not the launcher, not another
+    leg. For a `WALLET` launch that is leg 0 = the dev wallet.
+  - One pending request per leg. The requester can `cancelPayoutRequest`. Requests expire after 7 days. `newAddress` is
+    checked against `isReserved`.
+  - `approvePayoutRequest(token, legIndex)` is Safe-only and instant. It moves that leg's address and its undrawn
+    balance exactly like `recoverLeg` (R-ESC-5). The payee set follows, `lastActive[token] = now` (CTO-B), the
+    creator of record follows if it was the replaced address (R-CR-1b), and open CTO applications are cancelled (pull
+    refunds).
+  - **A pending request is cleared** when the same leg is recovered, taken over by CTO, or reassigned (v2.5).
+  - Not available on `IDENTITY` launches (identity holders already claim to any wallet).
+  - Events: `PayoutChangeRequested`, `PayoutChangeCancelled`, `PayoutChangeApproved`.
+- **R-CR-4 MUST.** `ctoApply(token, newPayout)`, callable only by the TakeoverDesk inside `approve`:
+  1. escrow `settleCreator()`: closes the epoch. The old payee's undrawn stays pull-claimable, or goes to
+     `identityCarry` for an identity (R-ESC-5);
+  2. config ← `WALLET(newPayout)`;
+  3. the payee set is now `{newPayout}`, `creatorOfRecord[token] = newPayout` (R-CR-1b), and `lastActive[token] = now`
+     (CTO-B).
+  **v2.12 (P2a Q-P2A-6, Q-P2A-11):** `ctoApply` does not call `cancelAll` (`approve` already requires exactly one open
+  application) and refuses a reserved winner. `CtoApplied.oldPayeesHash = keccak256(abi.encode(payeesOf(token),
+  identityKeyOf(token)))` taken before the change.
+- **R-CR-5 MUST.** Identity write paths (reassign, migrate) callable only by IdentityClaims. Each one cancels open CTO
+  applications on the affected tokens.
+- **R-CR-6 MUST.** Views: `configOf(token)`, `payeesOf(token)`, `creatorOfRecord(token)` (v2.6), `lastActive(token)`, `identityKeyOf(token)`. Events name the acting
+  party, not `msg.sender` (CREATOR-07).
+
+- **R-CR-7 MUST (v2.3). Payee activity, recorded on-chain.** `lastActive[token]` (uint64) is set to `now` by:
+  - **Self-claim:** escrow `claimCreator()` / `claimCreatorLeg(epoch, i)` when **`msg.sender` is the payee being
+    paid**. The escrow reports it to the registry (`markActive`, escrow-only). `CreatorClaimed(token, leg, payee,
+    caller, amount, selfCalled)` carries the flag.
+  - **Heartbeat:** `heartbeat(token, leg)`, callable only by that leg's current payee. It works with nothing to claim,
+    for one SSTORE. Emits `PayeeActive(token, leg, payee)`. This is the "contract can call claim" path: any contract
+    that can make a call (Safe, smart account, a bot-driven contract) can keep its launch active.
+  - **Signed heartbeat (SHOULD):** `heartbeatBySig(token, leg, deadline, sig)`, relayable by anyone.
+    - It verifies an EIP-712 `Heartbeat(token, leg, payee, deadline, nonce)` with OpenZeppelin `SignatureChecker`:
+      ECDSA for EOAs, **ERC-1271** for contracts.
+    - It is for contracts that can sign but can't easily call.
+  - **Creator-of-record claim (v2.6, DEC-2, M):** escrow `claimCreator()` / `claimCreatorLeg(epoch, i)` when
+    **`msg.sender` is the creator of record** (R-CR-1b), on any leg. The fees still go to the payees, never to the
+    caller. A zero-amount claim counts (R-ESC-4), so this works with nothing owed. `CreatorClaimed` gains a
+    `byCreatorOfRecord` flag. `heartbeat` stays payee-only; the zero-amount claim does the same job for the creator.
+  - **Identity:** a `claim` on that identity's tokens (IdentityClaims → registry).
+  - Launch, recovery, approved payout change, CTO, reassign, and (**v2.12, P2a Q-P2A-1**) identity migrate: the new
+    payee starts fresh (**DECIDED, CTO-B**). A closed-leg recovery does not move `lastActive` or the creator of record
+    (P2a Q-P2A-2).
+  - **v2.12 confirmations (P2a, P1b fixes):** identity activity counts only for the token's **current** payout identity
+    (an old identity claiming its reserved carry pays but is not activity, Q-P2A-4); a current payee claiming its own
+    **closed-epoch** leg is not activity (FQ-B3); `payeesOf` returns an empty array on an IDENTITY launch, so the CTO
+    monitor reads `identityKeyOf` too (Q-P2A-10).
+  
+  **Not activity:** a claim, push or heartbeat called by anyone other than the payee or (claims only) the creator of
+  record. That includes the global keeper,
+  which pushes creator payouts for everyone; counting those would make every launch CTO-proof.
+  
+  Buys are not recorded on-chain; they stay a monitor check (R-CTO-7).
+  
+  **`SPLIT`:** activity by **any one** current leg keeps the launch active (**DECIDED, CTO-A**, M 2026-10-02).
+### 6.10 `ArgusV6IdentityClaims` (Option C — bounded server signatures)
+- **R-ID-1 MUST.** Providers:
+  - a Safe-managed **add-only** allowlist of canonical `bytes32` provider ids;
+  - initial set: `x`, `github`, `instagram`, `facebook`, `tiktok`;
+  - app-scoped platforms carry their app in the id where needed (e.g. `instagram:<appId>`);
+  - `identityKey = keccak256(abi.encode("argus.v6.identity", provider, subject))` (**v2.12, P2a Q-P2A-3:** `abi.encode`,
+    not packed; the registry, the escrow and IdentityClaims must derive it identically).
+- **R-ID-2 MUST.** Subject encoding:
+  - numeric platform ids stored as-is;
+  - string ids → `uint256(keccak256(bytes(provider ‖ ":" ‖ id)))`;
+  - TikTok keyed on **`union_id`** (stable across one developer's apps), not `open_id`. Confirm the app qualifies for
+    `union_id` before this is final (DEC-5);
+  - **verify each platform's current id fields at build time.**
+- **R-ID-3 MUST.** Claim signature: EIP-712, domain `{name:"ArgusIdentityClaims", version:"1", chainId,
+  verifyingContract}`, type `Claim(bytes32 provider,uint256 subject,address recipient,address[] tokens,uint256
+  nonce,uint256 expiry)`. The per-identity nonce is strictly sequential.
+  **Signer set (v2.0, M 2026-10-01): m-of-n, default 2-of-3.**
+  - A claim carries `threshold` signatures from distinct members of a Safe-managed signer set, sorted by signer address
+    ascending, with no duplicates.
+  - The Safe can add, remove or replace signers, change the threshold (**2 ≤ m ≤ n ≤ 7**; never 1-of-n) and **pause**
+    signing.
+  - Each signer runs on **independent infrastructure** (a different cloud account and KMS) and verifies the OAuth
+    token itself (§8.2), so no single server breach can forge a claim.
+  - The signer set protects against a **server or key compromise** of up to one signer.
+  - **Nothing protects against a hacked social account:** every signer correctly verifies the hacker's login, and the
+    payout is immediate. Accepted by M (2026-10-01, §15). The only response after the fact is the Safe pausing
+    signing.
+- **R-ID-4 MUST (v2.4). `claim(Claim, sigs)`: immediate payout, no limits.** Permissionless relay; the front end
+  submits it.
+  1. Verifies `threshold` valid signer-set signatures, the nonce, the expiry and "not paused".
+  2. For each listed token, pays the **whole** owed balance (`identityCarry` + the undrawn identity lane) through the
+     escrow's `payIdentity` to the **recipient named in the signature**, **in the same transaction**.
+  3. Marks `claimedFrom[token] = true` when the amount paid is ≥ that quote's `minCrankRaw` (the ~$1 dust floor
+     already snapshotted per launch, R-QR-1). No price read is needed.
+  4. Records identity activity for CTO (R-CR-7) and emits `Claimed`.
+  
+  Tokens per claim ≤ 50 (gas; E3e). An identity with more tokens claims again **immediately**; there is no cooldown.
+- **R-ID-5 (v2.4): removed.** These are all deleted:
+  - the 6 h queue (`submitClaim` / `executeClaim` / `executableAt`);
+  - the Safe's `cancelClaim`;
+  - the $10k per-claim cap;
+  - one claim per identity per 12 h;
+  - the $50k rolling 24 h line-wide limit;
+  - `claimEarmark`.
+- **R-ID-6 (v2.4): removed.** Identity claims no longer read any price, so a `QuoteRegistry` outage can't block a
+  claim.
+- **R-ID-7 MUST.** `reassign(token, PayoutConfig target)`:
+  - Safe-only, instant;
+  - **only if `claimedFrom[token] == false`**;
+  - the target may be a wallet, a split or another identity;
+  - accrued fees stay reserved for the original identity.
+  
+  Policy: 3-day verbal notice.
+- **R-ID-8 MUST.** `migrateIdentity(oldProvider, oldSubject, newProvider, newSubject)`: Safe-only, instant. It remaps
+  every token bound to the old key (paginated), and reserved balances follow. This covers platform or app changes and
+  id swaps (C2). **v2.12 (P1b-fixes FQ-B1):** "reserved balances follow" includes carry the old key still holds on
+  tokens it is **no longer bound to** (e.g. reassigned away). IdentityClaims keeps, per identity key, the list of tokens
+  where that key holds carry (it performs every reassign, so it knows them), and a migrate moves that carry too, through
+  an IdentityClaims-only escrow entry. Built in P3.
+- **R-ID-9 MUST.** `emergencySweep(token, to)`: Safe-only, instant. It moves that token's unclaimed and reserved
+  identity fees to **any address the Safe chooses** (B5). Policy: verbal warning. Emits `IdentityEmergencySweep`.
+- **R-ID-10 MUST.** Events: `Claimed(provider, subject, recipient, token, quote, amount)` (the public "marketing
+  moment"), `SignerSetChanged(signers, threshold)`, `SignerPaused`, `ProviderAdded`, `Reassigned`,
+  `IdentityMigrated`, `IdentityEmergencySweep(token, to, amount)`.
+- **R-ID-11 MUST (v2.5).** The claim monitor compares every `Claimed` with the three signing services' own logs, and
+  alerts on any claim they did not issue. Today's exposure is $793.70 across 21 identities on 24 Portal 8 launches
+  (block 23,630,780).
+
+### 6.11 `ArgusV6TakeoverDesk` (CTO) — permanent singleton
+- **R-CTO-1 MUST.** Excluded from dividends on every Portal 9 token (§5 step 6). It never sits in any fee path. Its
+  **write surface** is exactly: `CreatorRegistry.ctoApply`, escrow `settleCreator` (through the registry), token
+  transfers of deposits, and USDC transfers. Tested as an invariant.
+- **R-CTO-2 MUST.** Parameters, Safe-adjustable, **snapshotted per application**:
+  - `holdBps = 1,000` (10%);
+  - `burnBps = 500` (5%);
+  - `fee = 250 USDC`;
+  - `lapse = 14 days`;
+  - `minAge = 0`;
+  - `inactivityWindow = 3 days` (v2.3).
+- **R-CTO-3 MUST.** `applyForTakeover(token, uint256 tweetId, string contact)` (v2.9: `apply` is a reserved word in Solidity):
+  - the token is a Portal 9 launch;
+  - the applicant is not reserved;
+  - pulls `snap.holdBps × totalSupply / 10,000` tokens (default **100,000,000 = 10%**) and `snap.fee` USDC (default
+    **250**), using the parameters snapshotted into the application;
+  - emits `Applied(token, applicant, appId, tweetId, contact)`.
+  
+  Identity launches are eligible. Multiple applications are allowed on-chain but make the token **contested**.
+- **R-CTO-4 MUST.** `approve(token, appId)`, Safe-only. Requires:
+  - exactly one open application;
+  - `now ≥ appliedAt + minAge`;
+  - `now < appliedAt + lapse`;
+  - **`now ≥ registry.lastActive(token) + snap.inactivityWindow`** (v2.3). Otherwise it reverts `PayeeStillActive` (v2.9 rename; the registry's `PayeeActive` event keeps its name).
+    - On-chain activity (payee self-claim, heartbeat, creator-of-record claim, identity claim, recent payout change)
+      **hard-blocks** a CTO.
+      Even the Safe can't override it.
+    - In short, no one can CTO a launch whose payee actively claims or sends a heartbeat.
+  
+  Atomically:
+  1. `registry.ctoApply(token, applicant)`;
+  2. burn `snap.burnBps` of supply (default **50,000,000**) to `0x000000000000000000000000000000000000dEaD`;
+  3. return the rest of the deposit (default **50,000,000**) to the applicant;
+  4. credit `snap.fee` (default **250 USDC**) to the router as a **pull balance** (v2.5), so a blocklisted router or
+     desk can't revert the Safe's approval (I-11).
+  
+  "Open" means **not resolved and `now < appliedAt + lapse`**. A lapsed application never counts toward "exactly one".
+  
+  With more than one application open, it reverts `Contested` ("nobody wins").
+- **R-CTO-5 MUST.** `reject(token, appId)`, `rejectAll(token)` (Safe-only), `expire(appId)` (permissionless after
+  `lapse`) and `cancelAll(token)` (registry, on recovery, reassign or migrate) **never push funds**. Each one credits
+  a full refund to a pull balance (`withdrawRefund()`), so a blocklisted applicant can never make a rejection,
+  recovery or reassignment revert.
+- **R-CTO-6 MUST.** **No early withdrawal** by the applicant.
+- **R-CTO-6b MUST (v2.5). Events:** `Applied`, `Approved(token, appId, applicant, burned, returned, fee)`,
+  `Rejected(token, appId)`, `Expired(appId)`, `RefundCredited(applicant, amount)`, `RefundWithdrawn(applicant,
+  amount)`, and the registry's `CtoApplied(token, oldPayeesHash, newPayout)`.
+- **R-CTO-7 MUST.** The following stay **off-chain**, in the monitor and Safe policy:
+  - the 3-day **payee**-inactivity check for **buys** (v2.3: the launcher's **buys** count only if it is a payee; its **claims** count on-chain, v2.6 R-CR-1b). **A buy
+    counts** when one transaction both swaps on the launch's pool **and** delivers the launch token to **any current
+    payee** (an ERC-20 `Transfer` to that address). On-chain activity (R-CR-7) is enforced by `approve` itself.
+    - This works for every wallet type: EOA, Safe, ERC-4337 smart account, relayed or gasless.
+    - `tx.origin` is not used.
+    - Not counted: plain transfers with no swap in the same tx, and buys delivered elsewhere and forwarded later.
+    - Known side effect: a third party can buy *to* the creator's address to make it look active. That costs them the
+      purchase, and the daily Safe review can discount it.
+    - For identity launches: the identity's claims;
+  - the 3-day notice;
+  - the tweet review;
+  - daily review cadence.
+- **R-CTO-8 MUST.** UI copy discloses that deposits earn no dividends, are refunded on rejection or expiry, and that 5%
+  is burned on approval.
+
+### 6.12 `ArgusV6FeeRouter` (80/20)
+- **R-FR-1 MUST.** It receives:
+  - 6909 claims (hook surcharge and reclassified amounts; escrow treasury lanes);
+  - ERC-20 (CTO fees; **forwarded funds from the Portal 1–7 treasury EOA and the Portal 8 treasury Safe**; anything
+    else);
+  - native USDC. **On Arc, native USDC and the `0x3600` ERC-20 are one balance.** The router accounts for USDC **only
+    through `0x3600`**: `distribute(native)` is a no-op alias (R-FR-2's "and native" means native value arriving is
+    counted through the `0x3600` balance, not distributed separately). Sub-1e12 native dust is swept by a separate
+    `sweepNativeDust()` into the same split.
+- **R-FR-2 MUST.**
+  - `redeem(quote)`: permissionless; burns the held 6909 into ERC-20.
+  - `distribute(token)`: permissionless; splits the **whole unallocated balance of any ERC-20** (and native) by
+    `buybackBps` (default **8,000**; public copy says "currently 80%", since the Safe can change it) into two per-leg
+    owed ledgers.
+  - `withdraw(leg, token)`: permissionless; pays that leg's wallet. The legs are independent, so a blocked wallet
+    stalls only itself.
+- **R-FR-3 MUST.** Safe-only and instant: `setWallets(buyback, team)` and `setBuybackBps(x)` (proposed bound 0–10,000;
+  engineering may narrow it). The ratio applies at `distribute` time.
+  - Initial buyback wallet: the **existing ARGUS dev wallet**.
+  - Initial team wallet: a **new team treasury**.
+  - ⚠️ The dev wallet is the hot deployer EOA — accepted by M, changeable by the Safe.
+- **R-FR-4 MUST.** Events for every redeem, distribute, withdraw and config change. `pending(leg, token)` view.
+
+### 6.13 `ArgusV6LockVault`
+- **R-LV-1 MUST (v2.8, DEC-4, M 2026-10-02). Real lock, built to Redbullish's vault interface.** Portal 9 does **not**
+  ship the Portal 8 permanent sink. The lock lane deposits into a lock vault, owned and specified by **Redbullish**,
+  that supports unlock and vesting. **Portal 9 is not complete until the vault is:** its interface must be frozen before
+  **P4 exit** (the lane executor's lock path; P1–P3 do not wait for it), the vault must be in Portal 9's P6 audit scope,
+  and Portal 9 cannot deploy (§10) until the vault is deployed and verified.
+  - **Who builds it (v2.9, M):** Redbullish is expected to design and build the vault. If he does not, this line builds
+    it later, to the same interface, as its own phase before P6.
+  - **What Portal 9 needs from the interface** (Redbullish answers; until then Portal 9 codes against a placeholder
+    `IArgusLockVault` and a mock):
+    1. **Deposit call:** how the lane executor hands tokens over (transfer then `notify(token, amount)`, or approve and
+       `deposit(token, amount, …)` with the vault pulling). It must never revert a crank for reasons outside the
+       executor's control, or the BUY group needs a fallback (the burn share still executes).
+    2. **Per-launch terms:** whether the schedule (cliff, linear, both) is set by the creator at launch. If yes, the
+       Portal passes it at launch, it goes into `termsHash` (R-POR-4), and its bounds are checked at launch.
+    3. **Recipient:** who receives unlocked tokens (creator payout, holders, an address named at launch), and what a
+       recovery, payout change, CTO or identity reassign does to it.
+    4. **Dividends:** the vault address is excluded from dividends at launch (§5 step 6, frozen). If locked or vested
+       tokens should earn dividends, the exclusion rule changes, and that must be settled before freeze.
+    5. **Address:** the vault is a singleton whose address every launch binds at launch, so it must be deployed (and
+       non-upgradeable, or upgradeable only under rules M approves) before Portal 9's first launch.
+    6. **Events:** the executor emits `Locked(token, quoteSpent, tokensLocked, vault)` (R-EX-5); the vault emits its own
+       deposit and release events.
+  - Any sweeper or admin power on the vault is listed in §7 once Redbullish specifies it.
+
+### 6.14 `ArgusV6LaneExecutor` — permissionless lane cranks (v2.0)
+v2.0 rewrites this section after the 2026-10-01 re-check (`ARGUS_PORTAL9_CRANK_RECHECK_AND_OPEN_ITEMS_2026-10-01.md`).
+**Every parameter and safety claim here is PROVISIONAL** (§13: E1a–E1j, DEC-1). **v2.5:** the audit built these rules as a
+test contract and ran 58 new fork tests at Arc block 23,045,000. It reproduced the one-block result (0 of 5,496 runs
+profitable) and the ≈10-min floor (first profitable exit at 1,206–1,931 blocks). It found nine rule bugs, fixed below,
+and showed the bucket alone does **not** stop JIT across blocks, so the liquidity gate is mandatory (R-HOOK-12). The
+guard option is **DEC-1: C** (one-sided, decided by M 2026-10-02); the parameter values stay PROVISIONAL until P4.
+It replaces the v1.5–v1.9 rules. Results come from that document and its scripts, and (v2.5) from the 10-02 audit's
+fork tests.
+
+**Parameters.** Constants, immutable, defined once in the `ArgusV6Fees` library alongside the fee bounds. The hook
+imports `MAX_STEP`; the executor imports the rest:
+
+| Name | Value | Notes |
+|---|---|---|
+| `MAX_STEP` | 10 ticks per block | Lives in the hook (R-HOOK-8) |
+| `MAX_MOVE` | 100 ticks | Must be ≤ the smallest `CAP`, i.e. 100.5 at the 1%/1% minimum. CI asserts this |
+| `K` | `MAX_MOVE / MAX_STEP` = 10 blocks | |
+| `MIN_FILL_BPS` | 5,000 | |
+| `BUCKET_WINDOW` | 1,200 blocks | ≈10 min at today's ~0.508 s blocks. **Blocks (DEC-3, decided by M 2026-10-02)**; block-time risk in §15 |
+
+The two per-launch values come from the launch's immutable taxes:
+
+- `θ = ln(1 / ((1 − buyTax)(1 − sellTax))) / ln(1.0001)` ticks, rounded **down**: 201 at 1%/1%, 404 at 2%/2%, 2,107 at 10%/10%;
+- `CAP = θ / 2`. (Defence-in-depth option, not adopted: size `CAP` from the buy tax alone, since an LP exit pays no
+  sell tax. That would halve `MAX_MOVE`. The liquidity gate covers this case instead.)
+
+- **R-EX-0 MUST. One executor contract** (E1g, adopted).
+  - `ArgusV6LaneExecutor` is a singleton. It replaces the Burn / Liquidity / Lock executors.
+  - It runs two crank **groups** per launch:
+    - **BUY:** the burn and lock lanes in **one** swap. The tokens out are split pro rata to the quote each lane put in: the burn share goes to `0x000000000000000000000000000000000000dEaD`, the lock share to the lock vault through `IArgusLockVault` (R-LV-1).
+    - **LIQUIDITY:** swaps a share of its budget and adds liquidity through the locker (R-EX-4). The swap share is
+      `1 − the position's quote share at the current price` (v2.5).
+  - Entry points: `crankBuy(token)`, `crankLiquidity(token)` and `crank(token)` (both groups).
+  - **Fairness between groups (v2.5).** Each group may use at most its share of the current bucket level:
+    `allowance(group) = bucketLevel × budget(group) / (budget(BUY) + budget(LIQ))`. A group whose budget is below
+    `minCrankRaw` counts as 0, so the other group gets the whole level. Without this, calling `crankBuy` first every
+    time starves the liquidity group: on the fork, 11 BUY cranks and 0 LIQUIDITY cranks in 6,000 blocks.
+  - **No amount argument.** The executor always computes the size, so a caller can't burn the rate window with a 1-unit crank (Andrew #7).
+  - Per-launch state lives here, in **two slots per launch** (A2 fix):
+    - slot 1: `anchorSqrtUp uint160`, `anchorBlock uint32`, `lastCrank[BUY] uint32`, `lastCrank[LIQ] uint32`;
+    - slot 2: `bucketLevel uint64` (fixed point, 1e-6 tick), `bucketBlock uint32`, `cap uint64` (cached `CAP` in the
+      same units, computed once from the hook's immutable taxes).
+  - **Fallback if the size gate fails (F5):** separate BUY and LIQUIDITY contracts, with the anchor and bucket state
+    moved into the escrow behind lane-executor-only setters. R-ESC-7 then authorises both. The builder decides at P1.
+- **R-EX-1 MUST. Authenticate everything.**
+  - `token.escrow() == escrow`, `token.hook() == key.hooks`, `keccak(key) == hook.poolId()` (EXEC-03).
+  - **The own position comes from the Portal:** `positionId = portal.launches(token).positionId` (R-POR-9).
+  - `PositionManager.ownerOf(positionId)` must equal the launch's locker (Andrew #10).
+- **R-EX-2 MUST. Crank rules** (EXEC-01, EXEC-05).
+  - **Buy direction (Andrew #2).**
+    - Every tick and price comparison is made in the buy direction: `up(t) = quoteIsToken0 ? −t : t`, and
+      `sqrtUp = quoteIsToken0 ? 2^192 / sqrtPriceX96 : sqrtPriceX96`.
+    - `min_up(a, b)` is the one with the smaller `sqrtUp`.
+    - `toPool(x)` converts back, rounding against the crank: up when quote = token0, down when quote = token1.
+    - Price limits are converted back to the pool's orientation for `sqrtPriceLimitX96`.
+    - Tested in both token orderings: on Portal 8, 1,270 of 1,616 launches had quote = currency0.
+  - **Reference:** `eff = up(hook.effectiveRefTick())` (R-HOOK-8).
+  - **Anchor, per launch per block, shared by both groups (v1.9).**
+    - The first **executed** crank of a launch in a block stores `anchorSqrtUp = min_up(spotSqrt, sqrtAt(eff))` with `anchorBlock = b`.
+    - `sqrtAt(eff)` uses the tick edge **lower in the buy direction**, so both orderings crank the same 100 ticks
+      (v2.5: they were 99.999 and 99.248 before):
+      - quote = token1: `getSqrtPriceAtTick(eff)`;
+      - quote = token0: the pool tick is `T = −eff`, and the value is `2^192 / getSqrtPriceAtTick(T + 1)`.
+    - It is ordinary storage, so cranks in separate txs in the same block share it.
+  - **Price bound, as a price (Andrew #3).**
+    - `bound = min_up(anchorSqrtUp, spotSqrt) × 1.0001^(MAX_MOVE/2)` in the buy direction, rounded against the crank.
+    - The swap is exact-input with `sqrtPriceLimitX96 = toPool(bound)`.
+    - **One-sided:** there is no lower guard. A dip never blocks a crank; the anchor and the bucket cap what a dip crank can do.
+  - **Size, from the own position only, never pool `liquidity()`:**
+    - `full = min(group budget, quote that moves spot by MAX_MOVE)`. **There is no 1% depth cap** (Andrew #1: it never bound).
+    - `est = quote that moves spot to bound`.
+    - `bucketQ = Y_ref × (1.0001^(allowance/2) − 1)`, rounded down (allowance per group, above).
+      - `Y_ref` is the own-position virtual quote depth (current own `L`) at `min_up(anchorSqrtUp, spotSqrtUp at crank start)`.
+      - Using the lower of the two means an attacker who sells **below** the anchor between cranks is charged at the
+        thinner depth (B5 fix).
+    - `size = min(full, est, bucketQ)`.
+  - **No-ops.** A no-op never reverts and changes no state. It emits `CrankSkipped(token, group, reason)`. Checks run in
+    this order:
+    1. `DUST`: **group budget** < `minCrankRaw` (snapshotted at launch, R-QR-1). The floor applies to the budget only,
+       never the computed size (v2.5). On the fork, 150 of 152 floor skips were liquidity cranks whose swap share was
+       under $1. A budget under $1 on a launch that stops trading stays unspent (accepted, §15);
+    2. `RATE`: `b − lastCrank[group] < K`;
+    3. `ROOM`: `bound ≤ spot`, or `min(full, est) < MIN_FILL_BPS × full`;
+    4. `BUCKET`: `bucketQ < MIN_FILL_BPS × full`.
+    
+    A crank either runs at ≥ 50% of its full size or not at all. It can never shrink to dust.
+  - **Buyback bucket (E1i, required; the fix for the ratchet and JIT).** One bucket per launch, shared by both groups.
+    - It starts full at `CAP` and refills linearly at `CAP` per `BUCKET_WINDOW` blocks, never above `CAP`.
+    - **Units and rounding (B1).** `bucketLevel` is fixed point at 1e-6 tick.
+      - Refill = `CAP · (b − bucketBlock) / BUCKET_WINDOW`, rounded down, capped at `CAP`. `bucketBlock` is set to `b`
+        whenever the level is updated.
+      - **Charge and allowance are exact inverses, both measured from tick 0** (v2.5 fix: the v2.4 formula was not an
+        inverse, and 40 of 40 bucket-sized cranks reverted on the fork):
+        - `charge = tickOf((Y_ref + q) / Y_ref)` = `getTickAtSqrtPrice(2^96 × (Y_ref + q) / Y_ref)`, with the fractional
+          part interpolated and **rounded up**;
+        - `bucketQ = Y_ref × (getSqrtPriceAtTick(allowance) / 2^96 − 1)`, interpolated and rounded **down**.
+      - `charge ≤ allowance(group) ≤ bucketLevel` then holds by construction. The check is made on `bucketQ` before
+        the swap and skips (`BUCKET`), **never reverts**, so "a no-op never reverts" stays true.
+    - Each executed crank is charged `2·ln(1 + q / Y_ref) / ln(1.0001)` ticks, rounded up.
+      - `q` is the quote **actually swapped**. For the liquidity group, that excludes the quote added as LP.
+      - Charging cranks separately is conservative: ln(1+a) + ln(1+b) ≥ ln(1+a+b).
+    - **It meters quote, not realised price movement**, so liquidity placed to absorb a crank (JIT) can't hide spend from it.
+  - **Rate:** one **executed** crank per group per launch per `K` blocks. Only an executed crank sets `lastCrank`.
+  - **Unspent quote** (the swap stopped at `bound`) is returned in the same tx via the escrow's lane-executor-only
+    `refundBudget(lane, amount)`, pro rata to the lanes drawn. It **decrements `drawn[lane]`**; it is never sent back as
+    a plain balance, which R-ESC-1 would re-split as income (B8). Invariant: lane budget after = before − quote actually
+    swapped.
+  - **Safety statement.** This replaces the v1.x "each crank stays below break-even" line (Andrew #9).
+    - **One block:** for any sequence of trades, lanes or txs, the metered crank spend is ≤ `CAP` = θ/2. An attacker exposed to it can't recover the θ round-trip tax.
+    - **Over h blocks:** metered spend ≤ θ/2 + (θ/2)·h/1,200. So no hold shorter than about 1,200 blocks (≈10 min) can be profitable.
+    - **Fork results (audit, v2.5):**
+      - one block: 0 of 5,496 runs profitable at 1%/1%, 2%/2%, 1%/10% and 10%/1%;
+      - first profitable multi-block exit: 1,206–1,931 blocks (1%/1%), 1,281 (1%/10%), with the gate on;
+      - pump and hold at a 16.11% budget: nothing within 1,200 blocks; +5.57 USDC by 3,000; +296.10 after 14,614 blocks
+        (2 h). **The bucket delays the attack, it doesn't shrink it**;
+      - without the bucket, a dip position is in profit after 20 blocks.
+    - **Without the liquidity gate, JIT is profitable over several blocks** (+859.74 USDC within 30 blocks at 1%/10% on
+      a 3.76M pool), so the gate is a deployment condition (R-HOOK-12).
+  - **Liveness (fork replay of the full v2 rules on Portal 8's 1,038 cranks):**
+    - **21.9% skipped**: 14.6% under the $1 floor (fixed by the budget-only floor rule), 7.1% no room, 0.1% rate, 0
+      bucket. Expected after the floor fix: ≈7.8%. Re-measure at P4;
+    - the bucket slows 1 of 179 launches, longest wait **43.1 min**; at a $1 keeper cadence, 2 of 179, longest
+      19.2 min.
+  - **Tests (port Andrew's `PrdCrank.t.sol`; include his +0.63-tick rounding and both token orderings):**
+    - the EXEC-01 cross-block PoC fails;
+    - **ratchet:** the attacker sells back to the anchor (and, separately, **below** it) after each crank, BUY + LIQUIDITY in one tx and across txs, from dips of 0–8,000 ticks. A loss at 1%/1% and 2%/2%;
+    - **JIT:** an outside add is refused (R-HOOK-12). With the gate disabled, the fork shows JIT profit over several
+      blocks: that test documents why the gate is required;
+    - group fairness: forced `crankBuy`-first ordering still leaves LIQUIDITY its allowance;
+    - the lane executor's partial fills don't trip `PartialFill` (R-HOOK-11);
+    - **pump and hold:** no profit before 1,200 blocks at B/Y 1–30% and `MAX_STEP` 10;
+    - buy → crank → third-party sell → crank → sell is a loss;
+    - bucket math: refill (fractional, never truncated to 0 at K = 10), cap, charge rounding up, `Y_ref` from the own position at `min_up(anchor, spot)`; the `refTick` write order (R-HOOK-8);
+    - the taper and bucket never execute below `MIN_FILL_BPS × full`;
+    - dust floor;
+    - a skip leaves `lastCrank` and the bucket unchanged;
+    - no-amount entry points;
+    - dip cranks execute;
+    - a quiet pool cranks at the move-fit after 1 h;
+    - position-owner check;
+    - **replay** Portal 8 histories with the final rules and the chosen guard option (DEC-1: C): report skips by reason
+      and the bucket's delays. A ceiling on skipped cranks is set before spec freeze;
+    - (dropped since v1.5: "a griefer moving the price 1 tick before each crank only delays that one crank". Restore it.)
+- **R-EX-3 MUST.** Draw from the escrow **before** opening the executor's own unlock (R-ESC-2). BUY only. Never sell.
+- **R-EX-4 MUST.** The liquidity group:
+  - sizes against the locker's stored range (EXEC-02);
+  - applies `full`, `est` and `bucketQ` to its **swap share** only (R-EX-0: 1 − the position's quote share); the
+    `minCrankRaw` floor is on the group budget (R-EX-2 `DUST`);
+  - adds through the locker with `increaseLiquidity` on the **same** `positionId`, never a new position.
+- **R-EX-5 MUST (v2.5: indexer-complete).**
+  - `Cranked(token, group, refTick, anchorTickUp, bucketCharge, bucketLevel)`, plus one event per lane outcome:
+    - `Burned(token, quoteSpent, tokensBurned)`;
+    - `Locked(token, quoteSpent, tokensLocked, vault)`. **A lock is reported as a lock, never as a burn** (M); its
+      terms follow DEC-4;
+    - `LiquidityAdded(token, quoteSwapped, tokensBought, quoteAdded, tokensAdded, liquidity)`.
+  - `CrankSkipped(token, group, reason)`.
+  - `anchorTickUp` = the buy-direction tick of `anchorSqrtUp`, rounded down.
+  - These feed the site's Buybacks tab and the indexers (v2 review C14 / v2.2 audit H2).
+
+
+---
+## 7. Admin powers (the complete list)
+Portal 9 roles belong to a **new Safe** with no modules (or a module guard), without the hot deployer EOA as an owner,
+and with a stated threshold (e.g. 2-of-3 or 3-of-5). The **pauser** is a separate key that can only pause launches.
+
+| Power | Contract | Holder | Delay | Reaches existing launches? |
+|---|---|---|---|---|
+| Pause new launches | LineControl | Safe or pauser | instant | No |
+| Unpause | LineControl | Safe | instant | No |
+| Set `treasuryBps` (0–7,000) | LineControl | Safe | instant | No (snapshotted) |
+| Admit/size a quote, set its price pools (1–3), set `minCrankRaw`, revoke | QuoteRegistry | Safe | instant (DEC-8 decided: instant; clears the shared bond price) | Economics: no. **Price source: yes**, because it drives the live-USD bond for existing launches (R-MCAP-7) |
+| Approve a price venue (factory + kind) or register a new pool reader | QuoteRegistry | Safe | instant, event | Yes, via pools set on it |
+| Set the price-read gas cap (120,000–500,000; v2.11) | QuoteRegistry | Safe | instant, event | Yes: price reads for launches and the bond |
+| Recover a closed epoch's leg address (v2.11) | CreatorRegistry | Safe | instant, event | That old leg's pull-claimable balance only |
+| Approve a DEX factory (+ venue kind) for `markPool` | LineControl | Safe | instant, add-only | Yes: dividends classification |
+| Set the launch fee (0–50 USDC) | LineControl | Safe | instant, event | No (new launches; in `termsHash`) |
+| Set the pauser key | LineControl | Safe | instant, event | No |
+| Set the Zap's whitelisted pools | Zap | Safe | instant, event | No |
+| Set router wallets and ratio | FeeRouter | Safe | instant | Yes: all future distributions |
+| Recover one payout wallet (`recoverLeg`) | CreatorRegistry | Safe | instant (verbal notice) | **Yes: that one wallet's share, incl. undrawn** |
+| Approve a creator's own payout-change request | CreatorRegistry | Safe (the request itself only from the current payout wallet) | instant | Yes: that one wallet, with the owner's on-chain consent |
+| Approve / reject a CTO | TakeoverDesk | Safe | instant (after `minAge`) | **Yes: that launch's stream (future)** |
+| Set CTO parameters | TakeoverDesk | Safe | instant | No (snapshotted per application) |
+| Change the identity signer set or threshold, or pause signing | IdentityClaims | Safe | instant | Yes: claim flow |
+| Add a provider | IdentityClaims | Safe | instant, add-only | No |
+| Reassign an identity launch (never claimed) | IdentityClaims | Safe | instant (3-day verbal notice) | **Yes** |
+| Migrate an identity (platform, app, id) | IdentityClaims | Safe | instant | **Yes** |
+| Emergency-sweep identity fees | IdentityClaims | Safe | instant (verbal warning) | **Yes: to any address** |
+| Lock vault powers | Lock vault (Redbullish) | TBD by Redbullish's interface (DEC-4) | TBD | TBD; listed here before freeze |
+| Create a basket and admit it as a quote | BasketFactory, QuoteRegistry | Safe | instant | No (the composition is immutable once created) |
+
+**No key can:**
+- change a hook's taxes, surcharge schedule or bond milestone (`BOND_MCAP_USD`; the bond **level** follows the quote's
+  price pools, R-MCAP-7), `MAX_STEP`, or the crank parameters and a launch's buyback bucket
+  (all immutable);
+- touch LP positions or locked tokens;
+- move the treasury, burn, liquidity, lock or dividend lanes;
+- change exclusions (other than DEX-pool classification);
+- upgrade anything.
+
+## 8. Off-chain dependencies (required for launch; not contracts)
+- **8.1 Site.**
+  - Launch UI: taxes 1–10%, allocation, payout mode (wallet / split up to 10 with equal-default bps / identity),
+    opening buy with slippage, snipe list (keyed on `tx.origin`, which also covers EIP-7702 accounts; HOOK-05 copy),
+    terms-hash preview, launch fee, one-signature launch (R-POR-13).
+  - Vanity toggle: default `3e3` suffix; custom prefix and/or suffix, **max 6 characters total, max 4 per side**,
+    case-insensitive; grinder in the browser or on the server.
+  - Refuse reserved payees.
+  - Flag side pools and publish the canonical pool id.
+  - Show "bonded" only while it is true.
+  - Label unclaimed identity launches.
+  - **KOTH badge (front end only):** computed by the site from pool price × quote USD price, at a threshold the team
+    can change any time (e.g. a % of the $45k bond).
+  - `cto.argus.world` for applications.
+- **8.2 Identity signing service + claim monitor.**
+  - OAuth for X, GitHub, Instagram, Facebook and TikTok.
+  - **Three independent signers (2-of-3, v2.0).** Each one:
+    - runs in a separate cloud account with its own KMS key;
+    - receives the user's OAuth token and checks it with the provider **itself**;
+    - signs `Claim` structs only for the verified subject and the requesting wallet.
+    
+    The front end collects the signatures and submits.
+  - A **monitor** that alerts on large or unusual `Claimed` events (v2.4: alert only, nothing to cancel). It is the
+    trigger for the Safe to pause signing if accounts look compromised.
+  - The Safe can replace any signer, change the threshold or pause signing.
+  - Owners for the three signers and the claim monitor: Potato/team. The identity handoff of 2026-10-01 predates v2.4: its delay and limits are removed.
+- **8.3 CTO monitor.**
+  - Tracks, against the **current payee set** (`payeesOf(token)`), following every payout change:
+    - payee buys (a tx with a Swap on the launch pool **and** a launch-token Transfer to a payee; any wallet type);
+    - `lastActive` / `PayeeActive` / self-claims;
+    - creator-of-record claims (`CreatorClaimed` with `byCreatorOfRecord`, v2.6);
+    - identity claims.
+  - Never counts keeper or third-party pushes.
+  - Flags 3-day inactivity.
+  - Tracks applications, the notice period and contested state.
+  - The team reviews daily.
+- **8.4 Interim Portal 9 keeper (launch blocker).**
+  - Quote-agnostic lane cranks at a ~$1 cadence, respecting the rate limits;
+  - dividend pushes (including sold-out holders);
+  - `pushTreasury`, then router `redeem`, `distribute` and `withdraw`;
+  - forwarding funds from the Portal 1–7 treasury EOA and the Portal 8 treasury Safe into the router (A4): a **manual or
+    Safe action** with the owners' keys, not a keeper duty;
+  - calls `crank(token)` (no amount, R-EX-0);
+  - **sends every action with an explicit gas limit** (planned gas plus a margin), never the node's estimate (v2.5).
+    In a failure-tolerant batch the estimate can let the last call run out of gas under a successful receipt; this
+    failed 721 Portal 8 actions;
+  - **after each tx, reads `Cranked` / `CrankSkipped` (or the payout event) per action.** An action with neither
+    failed;
+  - one signing key per service, a second RPC, and state that survives a restart (Global Keeper PRD);
+  - alerts when a launch's buy-lane backlog exceeds θ/2-equivalent of its depth, or the bucket stays empty for more
+    than 30 min;
+  - **simulate every crank with `eth_call` first and send only the ones that would execute**, so skips cost no gas
+    (v1.8);
+  - **dip timing (v1.8):** when a lane has a backlog, prefer cranking in the first block after sell pressure
+    (spot ≤ `eff`), where the price bound leaves the most room. Bucket refill is time-based, so waiting for a dip
+    costs nothing.
+  
+  The global keeper is a separate PRD (`ARGUS_GLOBAL_KEEPER_PRD_v1_2026-10-01.md`).
+- **8.4b Monitoring (v2.5).** Alerts on:
+  - the age of the keeper's last tx and last finished pass;
+  - crank backlog per launch;
+  - the router's pending balances;
+  - price-pool liquidity (R-QR-4b);
+  - a daily escrow solvency sweep;
+  - the identity claim monitor (R-ID-11).
+- **8.4c Contract verification (v2.12, DEC-6 decided).** The team submits the Portal 9 contracts' sources to Etherscan
+  (arc.etherscan.io) by hand at deploy: the singletons, and one launch's token, hook, escrow and locker. Etherscan's
+  automatic similarity verification then covers every later launch's contracts. **No verification service and no
+  keeper module** (a keeper module stays a future option if coverage falls short). Watch coverage after launch; on
+  Portal 8, 27% of per-launch contracts were verified nowhere.
+- **8.5 Indexers / integrators.**
+  - Recognise launches only via `Portal.launches`.
+  - Read `FeeBooked`, not ERC-20 Transfers, for fee income: 6909 booking removes the in-swap fee transfers.
+  - Update the DefiLlama fees adapter (#9563) and GeckoTerminal.
+  - Publish integrator notes (PartialFill, dust sells, exact-out refused for 3 s, the surcharge schedule).
+  - **Arc USDC logs `Transfer` twice** (v2.5). An ERC-20 USDC transfer emits a log from
+    `0x3600000000000000000000000000000000000000` (6 decimals) **and** one from
+    `0xfffffffffffffffffffffffffffffffffffffffe` (18 decimals); a native-value transfer emits only the second. Read
+    both and de-duplicate, or you miss native transfers or double-count ERC-20 ones.
+  - Publish the official RPC's `eth_getLogs` limits (10,000 blocks, 20,000 results per call).
+  - Indexer handlers and backfill for every Portal 9 event are ready **before cutover**; the site doesn't replay the
+    chain itself.
+
+## 9. Security invariants and test plan
+### 9.1 Invariants (each is a Foundry invariant or fuzz test)
+| ID | Invariant |
+|---|---|
+| I-1 | Trader pays exactly `ceil(legTax × gross)` (+ the surcharge in the window) in quote, in all 4 swap shapes, both token orderings, 6/8/18-decimal quotes |
+| I-2 | No swap reverts because of fee delivery, whatever the state of the recipients (blocklisted escrow or router, empty PoolManager float) |
+| I-3 | Escrow solvency: ERC-20 + 6909 ≥ Σ owed lanes + `rawLiability` at all times; R-ESC-1 accounting identity holds to ≤ flooring dust |
+| I-4 | Σ creator-leg draws ≤ creator entitlement; no leg failure changes another leg's entitlement |
+| I-5 | Router: Σ withdrawn per leg ≤ Σ distributed × leg share; one leg's failure never blocks the other |
+| I-6 | Only the §7 powers can change a creator stream; the desk's and IdentityClaims' write surfaces are exactly as specified |
+| I-7 | **Accrual never depends on the desk, IdentityClaims, the router's destinations, or any payout recipient** |
+| I-8 | The token's exclusion set changes only in the launch tx and via `markPool` |
+| I-9 | Every CREATE2 target folds in the Portal and the caller; salts can't be reused; the factories are Portal-only |
+| I-10 | Identity: a claim pays only the signed recipient, only what that identity is owed, in the same tx; it needs `threshold` distinct signer signatures; a nonce can't be replayed; a paused signer set pays nothing |
+| I-11 | CTO: approve impossible with ≠1 open application, or within `inactivityWindow` of `lastActive` (self-claim, heartbeat, identity claim, payout change); a third-party or keeper claim never updates `lastActive`; deposits always returned in full (as pull refunds) except the approved burn; `expire` always available after the lapse; no refund or settlement can revert a Safe action |
+| I-12 | Lane executor: per launch, the sum of executed crank charges over any window of h blocks ≤ `CAP + CAP·h/BUCKET_WINDOW` (quote-metered on own-position depth at `min_up(anchor, spot at crank start)`); each crank ends ≤ `bound`; no crank executes below `MIN_FILL_BPS` of its full size, or with a group budget below `minCrankRaw`; skips never revert and change no state; the reference moves ≤ `MAX_STEP` per block; one executed crank per group per launch per K blocks; quiet pools always crank |
+| I-13 | The pause affects only `launch` |
+| I-14 | Basket: always fully collateralised; mint/redeem exact, rounding against the user; the zap holds nothing after a tx |
+| I-15 | Start mcap within one tick-spacing of `START_MCAP_USD` for every quote kind; `bonded` latches only when a fresh oracle read confirms mcap ≥ `BOND_MCAP_USD` at the block-opening price; never falsely; misses at most one refresh interval; dead pools perform zero oracle reads |
+| I-16 | No oracle failure (revert, bad data, gas) can revert a swap; it only skips the latch check |
+| I-17 | Only the launch's own position (Portal or locker via PositionManager, or the locker directly) can add liquidity to a Portal 9 pool |
+| I-18 | No sequence of trades, LP actions and cranks within one block yields an attacker profit at any allowed tax (ratchet, multi-lane, JIT, third-party trades) |
+
+### 9.2 Test plan
+- **Port the audit's 270-test fork harness** (Arc USDC precompile mocks at `0x1800…00`/`…01`) to the V6 line. Every
+  Portal 8 finding gets a regression test proving it is fixed or deliberately accepted.
+- **Differential tests** against Portal 8 for unchanged behaviour: curve and ticks, dividend ledger, surcharge schedule.
+- **Adversarial suites:**
+  - blocklisted escrow, router and each leg;
+  - nested-unlock payouts;
+  - hostile quote reentrancy;
+  - forged hooks, keys and escrows;
+  - cross-block pump vs cranks (EXEC-01 PoC must fail);
+  - price-pool suite (v2.5): reverting, drained (< `minLiquidity`) and low-cardinality pools; two pools out of band; a
+    v4 pool never pricing alone; Aero Lite's 6-field slot0; a gas-starved caller (63/64); 6/8/18 decimals, both
+    orderings, at launch and on the bond path;
+  - the v2.0 crank attack suite (R-EX-2 tests: ratchet, JIT, pump-and-hold, multi-lane, buy-direction both orderings);
+  - signature replay and cross-chain replay;
+  - CTO front-run / contest;
+  - CTO activity (v2.6): a zero-amount claim by the creator of record blocks `approve`; its buys and its heartbeat
+    don't count; the creator of record follows a recovery of its own address, moves to the CTO winner, and is cleared
+    on reassign; a keeper claim never counts; any one `SPLIT` leg's activity blocks; every payout change restarts
+    the window;
+  - shared bond price (v2.6, R-QR-7): two launches on one quote in one interval cause one pool read; a failed read
+    writes nothing; `setPricePools` clears it; basket composition from constituents; a v4 pool can't be primary;
+  - force-sent native USDC and 18-decimal dust (V2-N2).
+- **Mutation testing** on the fee math, escrow accounting, router and desk.
+- **Gates in CI:** every contract < 24,000 bytes; launch-gas budget (target ≤ 12M; Portal 8 was 7.85–10.34M);
+  per-swap gas delta vs Portal 8 reported.
+
+### 9.3 Audit gate
+**No mainnet deploy until an independent audit of the V6 line reports zero open Critical/High findings.** Every
+Medium must be fixed or accepted in writing by M. After deploy, a byte-match of every contract to the audited source.
+
+## 10. Deployment
+0. **Testnet run first.** Arc testnet had no official Uniswap v3 or v4 deployment when last checked (2026-09-06), so
+   the test plan names the v4 stack and price pools it deploys for the run.
+1. Stand up the new Safe and the pauser key. Remove modules. The hot deployer EOA is not an owner.
+2. Pick a deploy key (not the hot EOA). Deploy through the canonical CREATE2 deployer
+   `0x4e59b44847b379578588920ca78fbf26c0b4956c` (present on Arc).
+   - **Breaking address cycles (v2.5):** contracts that need each other's address (Portal ↔ lane executor ↔
+     factories; CreatorRegistry ↔ TakeoverDesk ↔ IdentityClaims) take it through **one-shot setters**, callable once
+     by the deployer and then locked, each with an event.
+   - R-POR-11's cross-check runs when the last setter is called. Launches stay paused until it passes.
+3. Deploy in dependency order:
+   1. LineControl
+   2. QuoteRegistry
+   3. FeeRouter
+   4. the lock vault (Redbullish's, DEC-4; must exist and be verified first)
+   5. the lane executor
+   6. IdentityClaims
+   7. CreatorRegistry
+   8. TakeoverDesk
+   9. TokenFactory / PartsFactory / HookFactory
+   10. the price-pool readers (v3, Aero Lite, v4 cross-check), BasketFactory, Zap (P2b)
+   11. Portal, then the one-shot setters and the cross-check
+4. Configure:
+   - approve the three price venues; admit the seven quotes (USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA) with the
+     R-QR-4 routes;
+   - `launchFee = 0`;
+   - `treasuryBps = 3000`;
+   - identity providers: `x` and `github` (**DEC-5**, decided); the others are added later by the Safe (add-only, R-ID-1);
+   - the identity signer set (3 signers, threshold 2);
+   - the router wallets;
+   - DEX factories for `markPool`, with venue kinds (R-LC-3).
+5. **Reproducible build (v2.8, MUST, DEC-6):** the compiler settings (version, optimizer runs, `via_ir`) are measured and
+   set **once** in P1, then frozen for the line; every later change needs M's sign-off (v2.9). one pinned compiler version and settings for the whole line, standard-JSON inputs published, the CBOR metadata hash kept in the bytecode (no `bytecodeHash = none`), so every per-launch contract can be exact-matched. Verify all sources, byte-match, run the wiring checks. Seed one exact-match verification of each per-launch contract
+   type (token, hook, escrow, locker) on Sourcify and Etherscan (DEC-6). Keep launches paused until the canary passes.
+6. Canary: one internal launch per quote; exercise every lane, a claim, a CTO dry-run and a recovery dry-run. Then
+   unpause.
+
+## 11. Migration and Portal 8
+- **Cutover day:** Safe `setQuoteRevoked` on every Portal 8 quote (this stops new Portal 8 launches, since its
+  `launch()` is permissionless and still charges 2–11%). Point the site at Portal 9. Ship the indexer and adapter
+  updates.
+- Portal 8 launches keep running unchanged: they keep Portal 8 semantics, including its Safe-initiated takeover under
+  the O4 procedure.
+- **Portal 8 ops (no redeploy):**
+  - **O1 disable the attest module: NOT done** (audit, block 23,839,338). Module
+    `0xb4f1f596EBa7014634dE2CD2581175D46f28204b` is still enabled on admin Safe
+    `0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB`, not paused, signer `0xC50503470292657e3ADE6692e5CAe25f980e2968`.
+    This is the Portal 8 audit's HIGH. **Do it now, before Portal 9**, together with O7 (remove the hot owner);
+  - O2 dividend pushes on every quote (~$1,544);
+  - O3 quote-agnostic cranks;
+  - O5 / O6 front-end and indexer fixes;
+  - O8 docs;
+  - O9 treasury report including 6909;
+  - O10 tell creators about ~$4.8k in unclaimed shares;
+  - A4 forwarding plus the manual 80/20 split.
+
+## 12. Acceptance criteria, metrics, milestones
+**Acceptance (all MUST):**
+- every R-* requirement implemented and cited by at least one test. **Off-chain MUSTs** (R-QR-4b, R-ID-11, R-CTO-7,
+  R-CTO-8, R-BSK-8: monitors, UI copy, indexers) are tagged OFF-CHAIN, tested in the off-chain build, and excluded
+  from the contract repo's check (v2.9);
+- I-1…I-18 green;
+- the 270-test port green;
+- size and gas gates green;
+- audit gate passed;
+- canary passed;
+- the §8 off-chain pieces live (site, the three identity signers + claim monitor, CTO monitor, interim keeper, indexers,
+  ; v2.12: no verification service, manual Etherscan submission at deploy, §8.4c).
+
+**Success metrics (first 30 days):**
+- 0 fee-delivery reverts;
+- 100% of fees equal the configured tax;
+- escrow solvency 100% (daily sweep);
+- identity claims pay in the same tx (no queue, v2.4);
+- share of launches with all four per-launch contracts verified on Etherscan (watched; a keeper module is the fallback, §8.4c);
+- 0 unauthorised stream changes;
+- keeper backlog below $1 per lane;
+- Portal 9 share of new launches → 100% after cutover.
+
+**Milestones:**
+
+| Phase | Scope | Exit |
+|---|---|---|
+| P0 | Engineering answers §13; spec freeze | §13 closed **except items marked PROVISIONAL, which close at P4**; DEC-1…DEC-8 decided (DEC-2, 7, 8 in v2.6; DEC-1, 3, 5 in v2.7; DEC-4, 6 in v2.8) (the lock-vault interface is **not** a P0 gate: it must be frozen before P4 exit, R-LV-1) |
+| P1 | Hook + fee library (**including** the reference tick R-HOOK-8 and the liquidity gate R-HOOK-12, v2.9), Token, Escrow, Locker, factories, Portal, LineControl, QuoteRegistry + the three price readers, FeeRouter | unit + fork green. Contracts from later phases (CreatorRegistry, TakeoverDesk, IdentityClaims, lane executor, lock vault) are **mocks** in P1 tests (v2.9) |
+| P2 | CreatorRegistry (wallet/split/recovery), TakeoverDesk | CTO + recovery suites green |
+| P2b | Basket, BasketFactory, Zap; USD mcap anchoring for baskets | basket suites green; I-14/I-15 |
+| P3 | IdentityClaims (2-of-3 signer set, immediate claims) + three independent signers + claim monitor | identity suites green |
+| P4 | Lane executor and buyback bucket; **proves** the P1 reference price and liquidity gate (a P4 change to `MAX_STEP` is a constant change and a recompile, before deploy); Redbullish's vault interface swapped in for the placeholder | EXEC suites green: the EXEC-01 PoC fails, and the R-EX-2 attack suite is a loss everywhere |
+| P5 | Full integration, invariants, mutation, gas/size | all gates green |
+| P6 | External audit + fixes | the §9.3 gate |
+| P7 | Deploy, canary, cutover | §10 and §11 done; **Redbullish's lock vault deployed and verified first** (DEC-4) |
+
+The site, the three signers, the monitor and the keeper run in parallel from P1.
+
+## 13. Open engineering items — defaults assumed until answered (summary of what is still open: §0)
+**Status key:**
+- **DECIDED**: final; changing it needs M.
+- **PROVISIONAL**: M chose it on **model evidence only**. It stays **OPEN** until P4's Solidity/fork tests reproduce
+  the result. These are the build defaults, not final answers.
+- **OPEN**: no answer yet.
+
+Nothing in the crank system is finalised with certainty yet. **DEC-1…DEC-8 are M's decisions**, listed first.
+
+| ID | Question | Status and default in this PRD |
+|---|---|---|
+| **DEC-1** | **Crank guard option** (was E1k): A restrictive, B buy dips not pumps, C liberal on top of B | **DECIDED (M, 2026-10-02): C** (one-sided, `MAX_STEP` 10, `K` 10), the only option fork-tested. The option is final; its parameter values (E1a, E1b, E1i) stay **PROVISIONAL** until P4 reproduces the fork results |
+| **DEC-2** | CTO activity: payees only (v2.3), or also the creator of record's claims (audit C4)? | **DECIDED (M, 2026-10-02): claims by the wallet that created the launch and by all fee recipients count** (R-CR-1b, R-CR-7). Defaults inside it (change on request): its buys don't count; it follows a recovery of its own address; a CTO hands it to the winner; on identity launches only the identity's claims count; no Safe setter |
+| **DEC-3** | Safety windows in blocks or seconds (audit, critical) | **DECIDED (M, 2026-10-02): blocks everywhere** for the crank and bond windows (the 3-second anti-snipe surcharge, R-HOOK-5, is unchanged). Bucket refill 1,200 blocks; bond refresh ~120 / ~1,200 blocks; shared bond price age in blocks. Block-time risk accepted in §15 |
+| **DEC-4** | Lock lane: permanent sink now, or a real lock with unlock/vesting in Portal 9 | **DECIDED (M, 2026-10-02): a real lock, through a vault built to Redbullish's interface. Portal 9 is not complete until the vault is** (R-LV-1). **OPEN inside it, owner Redbullish:** the interface (deposit call, per-launch terms, recipient, dividends, address, events; R-LV-1 items 1–6). Portal 9 codes against a placeholder interface and a mock until then. The permanent sink is dropped |
+| **DEC-5** | Identity providers at launch | **DECIDED (M, 2026-10-02): X + GitHub at launch**; Instagram, Facebook and TikTok are added by the Safe as their app reviews pass. Adding one needs no contract change (add-only list, R-ID-1); the signers must also support it off-chain |
+| **DEC-6** | Per-launch contract verification approach | **DECIDED (M, v2.12): manual Etherscan submission** of the Portal 9 contracts; Etherscan's automatic similarity verification covers each launch. No verification service, no keeper module (a future option). **No contract logic depends on it**, but one thing must be fixed before deploy because bytecode can't change afterwards: a reproducible build (pinned compiler and settings, published standard-JSON inputs, the CBOR metadata hash kept in the bytecode so Sourcify can give exact matches) |
+| **DEC-7** | Which pools the bond refresh reads (gas on the swap path) | **DECIDED (M, 2026-10-02): one shared bond price per quote**, read from the quote's primary pool and reused by every launch on it (R-QR-7) |
+| **DEC-8** | Price-pool changes: instant (M's earlier ruling), or a delay for the bond path | **DECIDED (M, 2026-10-02): instant.** Accepted in §15; the change clears the shared bond price (R-QR-4, R-QR-7) |
+| E1a | Reference type and `MAX_STEP` | **PROVISIONAL:** rate-limited reference tick (R-HOOK-8), `MAX_STEP` 10 (follows DEC-1) |
+| E1b | K and `MAX_MOVE` | **PROVISIONAL:** `MAX_MOVE` 100 (must be ≤ the smallest `CAP` = 100.5), `K = MAX_MOVE / MAX_STEP` = 10. `MAX_DRIFT` and the "180 ceiling" are retired |
+| E1c | Crank size cap | **PROVISIONAL:** the 1% depth cap is removed (it never bound in Andrew's tests). Size = min(budget, move-fit, room, bucket) |
+| E1d | Parameters fixed or Safe-tunable | **DECIDED:** fixed (immutable). θ and `CAP` per launch from its immutable taxes |
+| E1e | Per-swap gas added by the reference | **OPEN:** `refTick` in the existing slot (R-HOOK-8). Measure at P1; target < 5k |
+| E1f | `MIN_FILL_BPS` and `minCrankRaw` | **PROVISIONAL:** 50%; ~$1 equivalent per quote, snapshotted at launch |
+| E1g | One combined buy crank | **PROVISIONAL:** `ArgusV6LaneExecutor` (R-EX-0): BUY group = burn + lock in one swap, LIQUIDITY group separate, shared anchor and bucket. **OPEN for the builder:** fits under 24,000 bytes, or use the two-contract fallback (F5) |
+| E1h | Re-check of the crank rules | **PARTLY CLOSED (v2.5):** the audit's 58 fork tests reproduced the one-block result and the ≈10-min floor for option C, found 9 rule bugs (fixed) and the JIT dependency (gate now required). Closes fully when P4 reproduces it on the real contracts |
+| E1i | Buyback bucket | **PROVISIONAL, required:** quote-metered, per launch, `CAP` = θ/2, refill `CAP` per 1,200 blocks (R-EX-2). The θ/2 size and the 10-min window can still be tuned at P4 |
+| E1j | Outside-liquidity gate | **DECIDED, required** (deployment condition). `msgSender()` confirmed on Arc's PositionManager (`0xd737d0c7`). Only 11 of 2,309 Portal 8 pools ever had an outside add ($600.60 today) |
+| ID1 | Identity signer set | **DECIDED:** 2-of-3 independent signers (R-ID-3). **OPEN for Potato / team:** name the owners and the infrastructure for each signer and for the claim monitor |
+| CTO-A | `SPLIT` activity rule (v2.3) | **DECIDED (M, 2026-10-02):** activity by **any one** current leg keeps the launch active |
+| CTO-B | Does a payout change (recovery, approved request, CTO) restart the inactivity window? | **DECIDED (M, 2026-10-02):** yes, the new payee gets a fresh 3 days |
+| CTO-C | Signed heartbeat (EIP-712 + ERC-1271) | **PROVISIONAL:** SHOULD; ship it if the size and gas budget allow (DEC-2 is decided; a contract payee still needs it if it can sign but not call). **Builder** |
+| PS1 | Day-1 price readers | **DECIDED (v2.5, M: no Chainlink):** v3 TWAP, Aero Lite TWAP, v4 current-price cross-check; `Chained` / `Median` over pools. Routes in R-QR-4 |
+| E3a | Who holds the 6909 claims | The escrow (and the router) |
+| E3b | Payout called inside another unlock | Redeem directly with `burn` + `take` (the deltas net to zero). The PoolManager answers `exttload` and the lock slot reads zero outside an unlock (audit); **the burn-then-take fork test is still needed** |
+| E3c | Redemption size | Shortfall only |
+| E3d | Treasury → router | `pushTreasury` 6909 transfer; the router redeems |
+| E3e | Max tokens per identity claim | 50 |
+| F5 | Sizes and launch gas | Measure at P1; split contracts if > 24,000 bytes |
+| X1 | Router `buybackBps` bounds | **ANSWERED (P1a, v2.10):** 0–10,000, not narrowed |
+| X2 | DEX factory list for day 1 | **ANSWERED:** 33 factories assessed (audit `F_AMM_FACTORIES.md`). Price venues: Uniswap v3, Aero Lite, v4 (R-QR-3). `markPool` adds Uniswap v2 (R-LC-3) |
+| X4 | Price sources on Arc | **ANSWERED:** a deep pool exists for all six token quotes (R-QR-4). Chainlink feeds exist for EURC, BTC, ETH and XAUM but are not used (M); none for ARGUS or GBPA; no equity feeds |
+| X3 | Deterministic deployer to use on Arc | **ANSWERED:** the canonical CREATE2 deployer `0x4e59b44847b379578588920ca78fbf26c0b4956c` is present (§10) |
+
+## 14. Traceability — Portal 8 audit → Portal 9
+| Finding | Disposition | Where |
+|---|---|---|
+| HOOK-01 (High) | Fixed | R-HOOK-2 |
+| GOV-02 (High) | **Reduced and accepted** (v2.4/2.5): a 2-of-3 signer set authorises identity payouts with no limits; the Safe can change and pause the set. Portal 8's O1 attest module is still enabled (§11) | §6.10 (R-ID-3), §15, O1 |
+| HOOK-02, PORTAL-03 | Fixed: 6909 booking; seed replaces the forced buy | R-HOOK-3, R-POR-6 |
+| HOOK-03 | Trading brick removed; payout-side blocklist accepted (AR-5); independent legs | R-HOOK-3, R-ESC-4, R-FR-2 |
+| PORTAL-01 | Fixed: opening buy taxed | R-HOOK-4 |
+| PORTAL-13, HOOK-04, AR-4 | Accepted (AR-3, AR-2, AR-4) | §15 |
+| ESCROW-01 | Fixed | R-ESC-1, R-TOK-3 |
+| ESCROW-02, ESCROW-06, GOV-05, EXEC-07 | Removed with payout ≠ quote | §4.1 |
+| ESCROW-03 | Accepted as the sender's loss; DEX pools via `markPool` | R-ESC-9, R-TOK-5 |
+| ESCROW-04 | Fixed | R-POR-11 |
+| ESCROW-05, HOOK-11 | Fixed | R-HOOK-3, R-HOOK-6 |
+| EXEC-01, EXEC-05, EXEC-03, EXEC-02 | **Redesigned; PROVISIONAL until P4** (§13). Fork-reproduced in the 10-02 audit: one block safe; multi-block floor ≈10 min; gate required | §6.14 (R-EX-0…5), R-HOOK-12, R-LCK-2 |
+| EXEC-06 | Design constraint (executor params fixed at deploy) | E1d |
+| CREATOR-01 | Rebuilt: CTO desk; Safe recovery power accepted | §6.9, §6.11 |
+| CREATOR-02 | Superseded (v2.3; v2.6): payee set + creator of record's claims + on-chain `lastActive` (self-claim, heartbeat) + off-chain buy check | R-CR-1b, R-CR-7, R-CTO-4, R-CTO-7 |
+| CREATOR-03 | No splits for identity launches | R-CR-1 |
+| CREATOR-05 | Reopened under C; closed by EIP-712 + nonce + expiry | R-ID-3 |
+| CREATOR-06/07/08/09/10/11 | Fixed / not applicable (no proposals; applicant applies; reserved checks; lapse; canonical providers) | §6.9–§6.11 |
+| HOOK-06 | Fixed | R-HOOK-7, R-POR-5 |
+| PORTAL-02 | Removed: there is no on-chain KOTH | R-HOOK-7 |
+| HOOK-07, PORTAL-06 | Fixed | R-HOOK-9, R-POR-9 |
+| HOOK-08 | Included | R-HOOK-10 |
+| HOOK-09, HOOK-05, HOOK-12, PORTAL-07 | Docs / UI / NatSpec | §8 |
+| HOOK-13 | UI flag + `markPool` | §8.1, R-TOK-5 |
+| PORTAL-04, PORTAL-05, GOV-08, PORTAL-08/09/10/11/12 | Fixed | R-POR-3, R-POR-8, §6.6, R-POR-12 |
+| GOV-01 | Fixed: terms hash + deadline + minTokensOut | R-POR-4, R-POR-5 |
+| GOV-04, GOV-09 | New Safe; decimals re-check | §7, §5 step 1 |
+| GOV-06, GOV-07 | Pricing-only registry; docs | R-QR-5, §11 |
+
+## 15. Accepted risks (signed off by M, 2026-09-28; v2.0–v2.5 items 2026-10-01/02)
+- **AR-2** Snipe-listed EOAs may buy from launch block + 1 (often second 0 on Arc).
+- **AR-3** The opening buy is uncapped below the bond (up to ~76% of supply).
+- **AR-4** The Safe is the final authority on CTOs.
+- **AR-5** Circle may blocklist any address. A blocked recipient's own payout reverts; nobody else's does.
+- **Safe instant powers** (§7): recovery, reassignment, migration, emergency sweep, router wallets and ratio, fee share.
+  Notices are policy, not code. Mitigation: the new Safe's hygiene.
+- **Unbounded identity risk (accepted by M, 2026-10-01, v2.4):** claims are immediate and unlimited.
+  - A **hacked social account** drains that identity's whole balance in one transaction.
+  - **Two compromised signers** can drain every identity balance at once.
+  - There is no cancel window. The only response is the Safe pausing signing after the fact.
+  - Mitigations kept: 2-of-3 independent signers, the Safe pause, nonces and expiry, and the claim monitor (§8.2).
+- **Buyback pacing (v2.0):** the buyback bucket caps each launch's buybacks at θ/2 of price impact per ~10 min. On the
+  hottest launches, buybacks trail fee income: on Portal 8 data, 1 of 179 launches by up to 43.1 min (2 of 179, up to
+  19.2 min, at a $1 keeper cadence; fork, v2.5). An attacker
+  willing to hold a position against the market for more than ~10 min can still front-run buybacks, for small
+  profits bounded by the bucket.
+- **Crank-safety evidence:** the 10-01 re-check was a model. The 10-02 audit's fork tests reproduced the one-block
+  result and the ≈10-min floor **for option C only**. P4 must reproduce them on the real contracts.
+- **80% revenue to the hot dev wallet** (changeable by the Safe).
+- **No creator-initiated rotation without the Safe:** a compromised creator key keeps claiming until the Safe recovers
+  it or approves the leg's own change request (R-CR-3b). That request has no waiting period and no acceptance step
+  (accepted by M).
+- **Revenue:** removing the hidden 1% cuts platform revenue ~30% at the same volume and 30% share (~44% would hold it
+  flat). Creator and holder lanes earn half as much on 1%/1% launches. Communicate this to creators.
+- **Directed launches:** an identity that claimed from a token and then lost its account can be helped by
+  `migrateIdentity` (to its new account) or the Safe's emergency sweep; `reassign` is blocked once claimed.
+- **Live-USD bond (R-MCAP-7):** the badge depends on the quote asset's price oracle. A launch can be marked bonded by
+  the quote asset rising, not just by buying. The latch is permanent. An oracle outage delays the badge but never blocks
+  trading. Swaps near the bond pay extra gas.
+- **Uniswap v4 protocol fee:** the PoolManager's protocol-fee controller (not Argus) can set a protocol fee of up to
+  0.1% on a swap's input currency — the launch token on sells. Argus cannot prevent it. Monitor it, and disclose it if
+  it is ever enabled on Arc.
+
+- **No launch-price limit (v2.5, M):** the protocol sets no limit on the launch price beyond R-QR-3's rules. A held or
+  stale price on a single-pool quote, and a thin quote moved by the launchpad's own demand, are not checked on-chain.
+- **Instant price-pool change (v2.5; DEC-8 decided instant by M, 2026-10-02):** the Safe can change a quote's price
+  pools at once. A wrong source would mark every unbonded launch on that quote "bonded", permanently. With the shared
+  bond price (R-QR-7) this reaches every launch on the quote at its next refresh. The 24 h bond-path delay was offered
+  and declined.
+- **Creator of record keeps a launch CTO-proof (v2.6, DEC-2, M):** the launching wallet can block CTO indefinitely with
+  a free claim every 3 days, even after it handed the fees to another wallet that has gone quiet, and even if the
+  launcher key is compromised (it still cannot take fees: claims pay the payees). Only a CTO, or a recovery of that
+  same address, moves the creator of record.
+- **Gas and seed share one USDC balance:** a launch that spends the whole balance reverts. The site sets no gas
+  reserve aside today (§8.1 SHOULD: warn when the launch would leave under ~$0.10 for gas).
+- **The lane executor has no pause:** a fault in it reaches every launch. Guarded by testing and audit alone.
+- **`minCrankRaw` is fixed in quote units at launch**, so its dollar value drifts with the quote's price. Sub-floor
+  budgets on dead launches stay unspent.
+- **Basket constituent issuer risk** (R-BSK-7): an issuer blocklisting a basket freezes its mint and redeem.
+- **Pump-and-hold is delayed, not removed:** an attacker willing to hold a pump for hours can still extract a small
+  profit from buybacks (fork: +296 USDC after 2 h at a 16% budget).
+- **Lock-vault dependency (v2.8, DEC-4, M):** Portal 9's schedule now depends on Redbullish's vault interface and build. A
+  bug in the vault reaches every Portal 9 launch's locked tokens; it is in Portal 9's audit scope (P6).
+- **Block time (DEC-3, M chose blocks, 2026-10-02):** every window is a block count and immutable. If Arc's blocks get
+  faster, each window shrinks in real time: at 0.25 s blocks the buyback bucket refills about twice as fast (buybacks
+  can lift the price twice as fast, and the ≈10-min pump-and-hold floor falls to ≈5 min), and the bond refresh runs
+  twice as often. Slower blocks do the reverse. Seconds for the long windows were offered and declined.
+---
+
+## 6.15 USD market-cap anchoring (v1.2 — M, 2026-09-28)
+**What:** every launch starts at the **same USD market cap**, and "bonded" means the **same USD market cap**, whatever
+the quote asset. Portal 8 sized these per quote in quote units (2,500 → 45,000 on USDC), so a cirBTC or ARGUS launch's
+real dollar start and bond drifted with those assets' prices.
+
+- **R-MCAP-1 MUST.** Portal immutables `START_MCAP_USD` and `BOND_MCAP_USD` (1e18-scaled USD). They are **hard-coded**:
+  no setter, and changing them means a new Portal.
+  - Values: **$2,500 start, $45,000 bond** (Portal 8's live USDC economics). **DECIDED (MC-1).**
+  - KOTH is **not on-chain** in Portal 9 (front-end badge only, §8.1).
+- **R-MCAP-2 MUST.** At launch (§5 step 7b), `P = priceUsd(quote)`: $1 for USDC; the quote's price source (R-QR-3) for
+  a token quote; the sum of
+  constituent value for a basket (§6.16).
+  - `startFdvQuote = START_MCAP_USD / P` and `bondFdvQuote = BOND_MCAP_USD / P`, converted to ticks with the existing
+    `ArgusV4Curve.tickForFdv` and snapped to spacing 200.
+  - Rounding: the start tick rounds so the launch never opens **below** `START_MCAP_USD` at the launch-time price.
+  - Result: a $2,500 start and $45,000 bond on USDC, EURC, cirBTC, ARGUS or a basket alike, within one tick-spacing.
+- **R-MCAP-3 MUST.** The **bonded flag** is **(B) live USD** (M, 2026-09-28). The option analysis is kept below for
+  the record; the spec is R-MCAP-7.
+  - **(A) Not chosen — fixed at launch.** `tickBond` is computed once at launch (R-MCAP-2) and latched exactly as today
+    (R-HOOK-7).
+    - Cheap: one tick compare per swap, no oracle in the hook.
+    - Deterministic, and it cannot be gamed through the quote's price.
+    - The trade-off: if the quote asset later moves (e.g. ARGUS doubles), the real USD mcap at the bond moves with it.
+  - **(B) Live USD.** The hook marks bonded only when `spot mcap × current priceUsd(quote) ≥ BOND_MCAP_USD`.
+    - (Superseded by R-MCAP-7: there is no band; a cached level is refreshed on traded pools.)
+    - It adds an oracle read to the hook.
+    - The badge can flip on quote-price moves alone.
+    - The price pools' own protections (TWAP window, liquidity floor, two-pool band) bound manipulation.
+- **R-MCAP-4 MUST.** The bond is a **flag and event only**. There is **no migration action**: the whole supply is
+  already locked from launch, as one **single-sided** position from the start tick (not full-range: 0 of 2,309
+  Portal 8 positions are full-range). **DECIDED (MC-3)**: no migration or LP move at bond.
+- **R-MCAP-5 MUST.** The Safe can no longer re-size a quote's economics, which removes most of GOV-01's re-pricing
+  vector. The price source still matters and is covered by `termsHash` and `minTokensOut`.
+- **R-MCAP-7 MUST.** Live-USD bond — **fix (a), cached bond level** (M, 2026-09-30). The bond is **always exactly
+  $45,000 of market cap at the current quote price**, confirmed at the moment it latches against the shared quote
+  price (R-QR-7) refreshed within the last near-bond interval (v2.6).
+  - **Stored per hook:** `bondTickLive` — the pool tick at which market cap = `BOND_MCAP_USD` at the last-read quote
+    USD price — plus `bondTickBlock`.
+  - **Every public-class swap (R-HOOK-7):** one comparison of the **block-opening tick** against `bondTickLive`. There
+    is no oracle read on this path. Using the block-opening tick means a buy-and-sell round trip in one transaction
+    cannot earn the badge; the price has to be held across a block boundary.
+  - **Refresh:** the first public swap after the refresh interval reads the **shared bond price**
+    `bondPriceUsd(quote, interval − 1)` (R-QR-7, v2.6; **v2.12, P1c Q-C3:** `interval − 1`, so a stored price is reused
+    only while it is younger than one interval and the level never lags by more than one interval) and recomputes
+    `bondTickLive`. If another launch or a keeper has already refreshed that quote within the interval, no pool is read.
+    **v2.12 confirmations (P1c Q-C4, Q-C5):** "within 4× of the bond level" means the block-opening tick is within
+    ln 4 / ln 1.0001 ≈ 13,863 ticks below the cached level, or at or past it; `refreshBond()` refreshes only, never
+    latches, and respects the interval.
+    - The interval is adaptive: ~1 min while the price is within 4× of the bond level, ~10 min when it is further away
+      (even a 4× quote move could not bond it). These are **block counts (~120 / ~1,200)** (DEC-3, decided by M 2026-10-02).
+    - Anyone may call `refreshBond()` (same rules, same cost) — optional for keepers.
+  - **Latch:** when the comparison says "at or past", the same swap confirms against the shared bond price, refreshed
+    first if it is older than the near-bond interval (~1 min; v2.6). The price is itself a TWAP, so this adds at most
+    one interval of lag. It latches
+    `bonded = true` only if `1B × tokenPrice(openingTick) × bondPrice(quote) ≥ BOND_MCAP_USD` (the shared price, R-QR-7), and emits
+    `Bonded(poolId, tick, mcapUsd, quoteUsdPrice)`. A stale cached tick level can therefore never cause a false bond by itself (the confirming price is at most one
+    near-bond interval old, v2.6), and a stale level that is too high self-corrects at the next refresh. **The latch is permanent** (Portal 8 semantics).
+  - **No band.** It works whether the quote goes up 10× or down 90% (fixes the review's >3× gap).
+  - **USDC launches** never read an oracle: `bondTickLive` is fixed at launch.
+  - **After `bonded = true`, the hook never reads the oracle again.** The bond check is skipped entirely.
+  - **Fail-safe:** an oracle failure (revert, bad data, gas stipend exceeded) keeps the old level, skips the latch, and
+    **never reverts the swap** (I-16).
+  - The launch-time opening-buy check (§5 step 12) uses the same rule with a fresh read.
+  - **Cost at scale:**
+    - Nothing on-chain ever iterates over launches; each hook maintains itself only when it is traded.
+    - **Dead pools cost zero**: no swaps means no refreshes and no oracle reads, and no keeper ever needs to poke them.
+    - **One read per quote, not per launch (v2.6, DEC-7):** the shared bond price (R-QR-7) is refreshed at most once
+      per interval for each quote, by whichever swap (or keeper) gets there first. That read is **~62–80k gas**
+      (measured, one pool), about 24–29% of a median swap, under $0.002 on Arc. Every other launch on that quote
+      reuses it.
+    - Bonded pools and USDC pools pay nothing.
+    - Report the measured gas (E1e).
+- **R-MCAP-6 MUST.** Tests: start and bond mcap within one tick-spacing of the USD targets for every quote, in both token
+  orderings, across 6/8/18 decimals and baskets. The opening buy can never cross the bond.
+
+## 6.16 Basket quotes (v1.2 — M, 2026-09-28)
+**What:** a launch's LP can be paired against **one tokenized basket** of approved quote assets, e.g. **USDC/ARGUS
+50/50**, instead of a single asset. Everything else (fees, lanes, dividends, CTO, identity) works unchanged, with the
+basket token as the quote.
+
+**Design (recommended):** a **fixed-quantity basket**. Each basket unit is backed by fixed amounts of each constituent,
+set at creation so the value split is, for example, 50/50 at creation prices. Mint deposits exact amounts; redeem
+returns exact amounts. It needs no oracle, no rebalancing trades and no admin over collateral, and it is always fully
+backed. **Trade-off:** the value split drifts as prices move (if ARGUS doubles, a 50/50 basket becomes ~67/33 by
+value). Keeping it at exactly 50/50 would need an actively rebalanced basket: an oracle, keeper trades, MEV exposure
+and a much larger audit surface. Not recommended for v1 (**BSK-2**).
+
+- **R-BSK-1 MUST.** `ArgusV6Basket` (ERC-20, 18 decimals):
+  - immutable constituents (2 or more, each an admitted `TOKEN` quote; no nested baskets) and immutable
+    `unitAmounts[i]` per 1e18 basket;
+  - ⚠️ **Gas note:** M set no product maximum on constituents. But with the live-USD bond (R-MCAP-7), every bond
+    refresh on a basket-quoted pool reads one oracle **per constituent**, and every mint, redeem, zap and router unwrap loops over them. The
+    contract therefore needs an engineering cap sized from measured gas. At ~80k per constituent read, ~8 constituents
+    is ~640k gas on a refresh swap, which is too much. **v2.6 (DEC-7):** constituents use their shared bond prices
+    (R-QR-7), so a basket refresh only reads constituents whose shared price is stale; the worst case is still one
+    read per constituent, so keep an engineering cap (expect 2–3). The Safe chooses freely
+    below it;
+  - `mint(amount, to)` pulls exactly `unitAmounts × amount / 1e18` of each constituent, rounded **up**;
+  - `redeem(amount, to)` returns exactly that, rounded **down**;
+  - permissionless, `nonReentrant`, no fees, no owner, no pause, no upgrade;
+  - supply = mints − redeems.
+  - Invariant: `balanceOf(constituent_i) ≥ unitAmounts_i × totalSupply / 1e18` at all times.
+- **R-BSK-2 MUST.** `ArgusV6BasketFactory.create(constituents, unitAmounts, name, symbol)` is **Safe-only**. It
+  validates that constituents are admitted `TOKEN` quotes with live price sources, and that no constituent is
+  fee-on-transfer or rebasing (checked by a test transfer).
+  - The basket is then admitted to the QuoteRegistry as `kind = BASKET` with a composition hash.
+  - The UI offers **Safe-curated standard baskets**; creators pick one at launch.
+  - Whether creators may define their own baskets is **BSK-1** (recommend no for v1: fragmented liquidity, routing
+    and review cost).
+- **R-BSK-3 MUST.** `priceUsd(basket) = Σ unitAmounts_i × priceUsd(constituent_i)`. `ok = false` if **any** constituent
+  price fails. Each consumer rounds against the user, as in R-QR-3.
+- **R-BSK-4 MUST.** Launch pools pair the launch token with the basket token exactly as with any quote.
+  - Every fee rule is unchanged, and **fees are taken in the basket token** (the quote-only rule still holds).
+  - Dividends and creator payouts are paid in basket tokens.
+  - Holders can `redeem` into the constituents at any time.
+- **R-BSK-5 MUST.** `ArgusV6Zap` (stateless; custody only within one tx):
+  - **buy:** the user pays USDC (or any constituent) → the missing constituents are bought on their Safe-whitelisted
+    pools → mint basket → swap into the launch token → deliver;
+  - **sell:** the reverse, optionally ending in USDC.
+  - Per-leg `minOut`, a `deadline`, and a refund of every leftover to the user in the same tx.
+  - It holds no approvals between transactions and charges no Argus fee.
+  - The site uses it by default. Aggregators that don't understand baskets can still route through the pool with
+    basket tokens.
+- **R-BSK-6 MUST.** The FeeRouter **redeems basket tokens into their constituents before splitting 80/20**, so both
+  revenue wallets receive USDC/ARGUS, not basket tokens (**BSK-4**).
+  - (Removed in v2.4/v2.5: identity claims no longer read any price.)
+  - The seed is **$0.01** of basket at the basket price (v2.5). The creator supplies basket tokens, and the site zaps first.
+- **R-BSK-7 MUST.** Constituent issuer risk: if any constituent's issuer (e.g. Circle for USDC) blocklists the basket
+  contract, mint and redeem freeze for that basket. Trading in the launch pool continues, because the pool holds basket
+  tokens. Listed in §15 and disclosed.
+- **R-BSK-8 MUST.** Indexers and the site show basket-quoted pools in USD using `priceUsd(basket)`, and show
+  composition and drift.
+- **R-BSK-9 SHOULD.** Put baskets in their own delivery phase (**P2b**) and their own audit scope item. They add three
+  contracts and a zap on top of the core line.
+
+### Questions this adds (for M)
+| ID | Question | Recommendation |
+|---|---|---|
+| MC-1 | Start and bond USD values | **DECIDED: $2,500 start / $45,000 bond** |
+| MC-2 | Bond flag fixed at launch-time prices, or live USD | **DECIDED: live USD, fix (a): cached bond level, refreshed only on traded pools, confirmed at the crossing** (R-MCAP-7) |
+| MC-3 | Any migration or LP action at bond, or flag only | **DECIDED: flag only** |
+| BSK-1 | Safe-curated standard baskets only, or creator-defined baskets per launch | **DECIDED: Safe-created only** |
+| BSK-2 | Fixed quantities (value split drifts) or actively rebalanced to exact weights | **OPEN: revisit when the basket phase starts** (fixed quantities recommended) |
+| BSK-3 | Max constituents per basket | **DECIDED: no product maximum.** ⚠️ See the gas note under R-BSK-1 |
+| BSK-4 | Router unwraps baskets before the 80/20 split | **DECIDED: yes** |
+| BSK-5 | Ship baskets with Portal 9 v1, or as a fast follow in the same line (P2b) | **DECIDED: its own side phase, once the core Portal is deeper in the build** |
+
+---
+
+## Appendix A. Version history
+
+- **v2.12 (2026-10-02: DEC-6 decided — no verification service, the team submits contracts to Etherscan by hand; P1c answers — snipe-listed origins public after the 3-second window, bond refresh reuses the shared price only while younger than one interval, dust-floor residue accepted, Q-C4–C6 confirmed; P1b-fixes answers — migrate moves carry on no-longer-bound tokens (P3), closed-epoch claims not activity, surplus includes flooring dust; P2a answers — migrate restarts the CTO window, `abi.encode` identity key, Portal refuses stray payout fields and answers `isReserved` for the in-flight launch, Q-P2A-2/4/5/6/9/10/11 confirmed)**
+- **v2.11 (2026-10-02: dev review C22 — one-signature launch must commit to the launch details: USDC by EIP-3009 `receiveWithAuthorization` only, nonce = launch fingerprint, no `permit`, no standing-approval fallback; Permit2 witness for other quotes. Dev review C23 — price-read gas cap default 150,000, Safe-settable within 120,000–500,000. P1b questions answered — identity carry per identity; closed-epoch payees recoverable by the Safe; closed-epoch claims are not activity; donation dividend share to the router; `TreasuryPushed(0,0)`; zero dividend claims succeed; no dividend accrual on zero/dust fees; token reads its Portal from the factory; `bindHook` takes LineControl; locker grants no approvals)**
+- **v2.10 (2026-10-02: P1a questions answered — price venue kinds open (Safe registers a kind with its audited reader, which confirms and reads); `setRevoked(quote, bool)` makes revocation reversible; symbol check stays exact-bytes so meme lookalikes are allowed; price-read gas cap 120,000 per pool; `buybackBps` 0–10,000; two-pool value rule; v4 per-read liquidity check; USDC `0x3600` is the only counter-asset; no share multiplier; venue withdrawal affects new registrations only; add-only events carry the new value; deploy config added to §0 as item 10b)**
+- **v2.9 (2026-10-02: Phase 0 build questions answered — Redbullish expected to build the lock vault (fallback: this line builds it later); vault interface gates P4 exit, not P0/P1; P1 hook includes the reference tick and liquidity gate, P4 proves them; P1 tests later-phase contracts as mocks; v4 price pools registered by full PoolKey; separate PriceVenue enum; `ArgusV6Fees` and the three price readers added to the inventory; off-chain MUSTs tagged and excluded from the contract check; `feeBounds()` view on the Portal; `applyForTakeover`; errors renamed `PayeeStillActive` and `LaunchExpired`; builder names unnamed surface in each phase PR; compiler settings fixed once in P1)**
+- **v2.8 (2026-10-02: DEC-4 decided — Portal 9 uses a real lock vault built to Redbullish's interface, and Portal 9 is not complete until that vault is; DEC-6 research with Andrew Seb, reproducible build made a MUST; DEC-1 C reconfirmed. All eight DEC items now have an answer or an owner)**
+- **v2.7 (2026-10-02: M answered three more — DEC-1 guard option C (values stay PROVISIONAL until P4); DEC-3 windows stay in blocks (block-time risk accepted); DEC-5 X + GitHub at launch, others added later. DEC-4 handed to Redbullish and DEC-6 to Andrew Seb for research; both still OPEN, see §13 for what each means for these contracts)**
+- **v2.6 (2026-10-02: M answered five decisions — DEC-2 the launching wallet's claims also count as CTO activity (creator of record); DEC-7 one shared bond price per quote, read from its primary pool; DEC-8 price-pool changes stay instant; CTO-A any one leg; CTO-B a payout change restarts the clock. Still open: DEC-1, DEC-3, DEC-4, DEC-5, DEC-6)**
+- **v2.5 (2026-10-02: audit fold-in — pool-only pricing on 3 venues with measured gas caps, GBPA, 1¢ seed, launch fee (0, cap 50 USDC), one-signature launch, crank rule fixes and corrected liveness numbers, liquidity gate made a deployment condition, salt-mining fix, complete admin powers and events, off-chain requirements, wording fixes; 8 decisions open in §13 as DEC-1…DEC-8)**
+- **v2.4 (2026-10-01: identity claims pay out immediately with no limits — 6 h delay, $10k per claim, 1-per-12 h and $50k/24 h line cap all removed; M decision, risk accepted in §15)**
+- **v2.3 (2026-10-01: CTO activity follows the current fee recipient(s), not the launcher; recipients may be contracts; self-claims and a payee heartbeat count as activity and block CTO on-chain; keeper pushes never count — Potato feedback)**
+- **v2.2 (2026-10-01: crank parameters and evidence marked PROVISIONAL / OPEN until P4 reproduces them; Andrew's A/B/C guard options logged as open item E1k)**
+- **v2.1 (2026-10-01: quote pricing is source-agnostic — pluggable price-source adapters (Chainlink, Uniswap v3 TWAP, fixed $1, composite, chained) instead of v3-only, so tokenized stocks and assets without a Uniswap pool can be quotes; Andrew's note)**
+- **v2.0 (2026-10-01: all re-check recommendations folded in — quote-metered buyback bucket, outside-liquidity gate, one lane executor, `MAX_STEP` 10 / `K` 10, buy-direction price bounds, Andrew's 10 spec fixes, identity 2-of-3 signers. Change list: `ARGUS_PORTAL9_PRD_v2_CHANGES_ADDENDUM_2026-10-01.md`)**
+- v1.9 (2026-10-01: crank anchor = min(spot, eff) closes the v1.8 dip-lift hole; `MAX_DRIFT` retired; replay 16.2% / 7.7% skips at `MAX_STEP` 5 / 10)
+- v1.8 (2026-10-01: crank efficiency — one-sided drift guard, price-bounded swaps, taper with a 50% floor, per-launch dust floor, free skips)
+- v1.7 (2026-10-01: post-launch split editing stays locked, per Potato review #2; identity-claims handoff issued, m-of-n signer pending)
+- v1.6 (2026-10-01: total fee locked at 1–10% per side, one source of truth)
+- v1.5 (2026-09-30: creator-requested payout change; bond fix (a) with dead-pool cost controls; KOTH moved to the front end)
+- v1.4 (2026-09-30: review round 2 — tax floor, per-leg recovery, crank reference redesign, CTO activity rule); v1.3: USD market caps with a **live-USD bond** (§6.15, decided); baskets as a later side phase (§6.16); ready for engineering review
+
+Detailed change lists: `ARGUS_PORTAL9_PRD_v2_CHANGES_ADDENDUM_2026-10-01.md`.

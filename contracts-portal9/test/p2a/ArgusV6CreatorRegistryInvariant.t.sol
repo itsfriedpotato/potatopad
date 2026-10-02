@@ -7,13 +7,16 @@ import {ArgusV6Escrow} from "../../src/ArgusV6Escrow.sol";
 import {PayoutConfig, PayoutMode} from "../../src/types/ArgusV6Types.sol";
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
 import {MockTaxHook} from "../p1b/mocks/P1bMocks.sol";
-import {MockDeskP2a} from "./mocks/P2aMocks.sol";
+import {MockDeskP2a, MockIdentityP2a} from "./mocks/P2aMocks.sol";
 import {P2aBase} from "./P2aBase.sol";
 
 /// @notice Random registry actions on one launch (SPLIT of 3, the launcher as leg 0), with the real escrow: fee
 ///         bookings, time, Safe recoveries, requested + approved changes, CTOs, heartbeats, and creator claims by the
 ///         current payee, a keeper, the creator of record and closed-epoch payees, plus closed-leg recoveries. Each
-///         action updates the ghost `expectedLastActive` ONLY when R-CR-7 lists it. No action may revert.
+///         action updates the ghost `expectedLastActive` ONLY when R-CR-7 lists it. No action may revert. R-CR-7's
+///         full list (v2.12): bind, a counted claim (current payee's self-claim or the creator of record's), heartbeat,
+///         heartbeatBySig, a current-identity claim, recovery, approved change, CTO, reassign and migrate (v2.12,
+///         Q-P2A-1); never a closed-leg recovery. The identity events are exercised by `P2aIdentityHandler` below.
 contract P2aHandler is Test {
     ArgusV6CreatorRegistry public registry;
     ArgusV6Escrow public escrow;
@@ -243,5 +246,150 @@ contract ArgusV6CreatorRegistryInvariantTest is P2aBase {
     /// forge-config: default.invariant.fail-on-revert = true
     function invariant_R_CR_1b_creatorOfRecordFollowsTheRules() public view {
         assertEq(registry.creatorOfRecord(address(launch.token)), handler.expectedCoR());
+    }
+}
+
+/// @notice v2.12 (R-CR-7, P2a Q-P2A-1, Q-P2A-4): random identity actions on one IDENTITY launch, with the real escrow:
+///         fee bookings, time, migrates, reassigns to a new identity, claims by the current identity, claims of an old
+///         identity's reserved carry, and activity reports for a key that is not the current one. The ghost
+///         `expectedLastActive` moves ONLY on the R-CR-7 events: migrate (v2.12), reassign, and a claim by the CURRENT
+///         identity. No action may revert.
+contract P2aIdentityHandler is Test {
+    ArgusV6CreatorRegistry public registry;
+    MockIdentityP2a public identity;
+    MockERC20D public quote;
+    MockTaxHook public hook;
+    address public token;
+
+    // forge-lint: disable-next-line(unsafe-typecast)
+    bytes32 constant X = bytes32("x");
+    // forge-lint: disable-next-line(unsafe-typecast)
+    bytes32 constant GITHUB = bytes32("github");
+    address constant RECIPIENT = address(0x4EC1);
+
+    uint64 public expectedLastActive;
+    address public expectedCoR;
+    bytes32 public expectedKey;
+    bytes32[] public pastKeys;
+    uint256 public subjects = 1;
+    mapping(bytes32 => uint256) public calls;
+
+    constructor(
+        ArgusV6CreatorRegistry registry_,
+        MockIdentityP2a identity_,
+        MockERC20D quote_,
+        MockTaxHook hook_,
+        address token_,
+        address launcher
+    ) {
+        registry = registry_;
+        identity = identity_;
+        quote = quote_;
+        hook = hook_;
+        token = token_;
+        expectedLastActive = registry_.lastActive(token_);
+        expectedCoR = launcher;
+        expectedKey = registry_.identityKeyOf(token_);
+    }
+
+    function _now() internal view returns (uint64) {
+        return uint64(block.timestamp);
+    }
+
+    function _key(bytes32 provider, uint256 subject) internal pure returns (bytes32) {
+        return keccak256(abi.encode("argus.v6.identity", provider, subject));
+    }
+
+    function book(uint256 fee) external {
+        fee = bound(fee, 1e4, 1e12);
+        address payer = address(0xBA1E);
+        quote.mint(payer, fee);
+        vm.prank(payer);
+        quote.approve(address(hook), fee);
+        hook.book(payer, fee, 0);
+        ++calls["book"];
+    }
+
+    function warp(uint256 dt) external {
+        vm.warp(block.timestamp + bound(dt, 1, 2 days));
+        ++calls["warp"];
+    }
+
+    /// @notice v2.12: migrate restarts the window; the creator of record is unchanged; the old key's carry follows.
+    function migrate(bool github) external {
+        bytes32 p = github ? GITHUB : X;
+        uint256 s = ++subjects;
+        identity.migrate(token, p, s);
+        expectedKey = _key(p, s);
+        expectedLastActive = _now();
+        ++calls["migrate"];
+    }
+
+    /// @notice Reassign to a new identity: the old key keeps its carry; the creator of record is cleared.
+    function reassign(bool github) external {
+        bytes32 p = github ? GITHUB : X;
+        uint256 s = ++subjects;
+        PayoutConfig memory c;
+        c.mode = PayoutMode.IDENTITY;
+        c.provider = p;
+        c.subject = s;
+        pastKeys.push(expectedKey);
+        identity.reassign(token, c);
+        expectedKey = _key(p, s);
+        expectedCoR = address(0);
+        expectedLastActive = _now();
+        ++calls["reassign"];
+    }
+
+    function claimCurrent() external {
+        identity.claim(token, expectedKey, RECIPIENT);
+        expectedLastActive = _now();
+        ++calls["claimCurrent"];
+    }
+
+    /// @notice Q-P2A-4: an old identity claiming its reserved carry is paid but is not activity.
+    function claimOld(uint256 seed) external {
+        if (pastKeys.length == 0) return;
+        identity.claim(token, pastKeys[bound(seed, 0, pastKeys.length - 1)], RECIPIENT);
+        ++calls["claimOld"];
+    }
+
+    function markOtherKey(bytes32 key) external {
+        if (key == expectedKey) return;
+        identity.markOnly(token, key);
+        ++calls["markOther"];
+    }
+}
+
+/// @notice v2.12 R-CR-7 on an IDENTITY launch: `lastActive` moves only on the listed events (migrate included,
+///         Q-P2A-1); the creator of record only by R-CR-1b (migrate keeps it, reassign clears it); the payout key is
+///         the last migrate's or reassign's.
+contract ArgusV6CreatorRegistryIdentityInvariantTest is P2aBase {
+    P2aIdentityHandler handler;
+    L launch;
+
+    function setUp() public override {
+        super.setUp();
+        launch = _launch(_identity(X, 1));
+        handler = new P2aIdentityHandler(registry, identity, quote, launch.hook, address(launch.token), LAUNCHER);
+        targetContract(address(handler));
+    }
+
+    /// forge-config: default.invariant.fail-on-revert = true
+    function invariant_R_CR_7_identityLastActiveOnlyOnListedEvents() public view {
+        assertEq(registry.lastActive(address(launch.token)), handler.expectedLastActive());
+    }
+
+    /// forge-config: default.invariant.fail-on-revert = true
+    function invariant_R_CR_1b_identityCreatorOfRecord() public view {
+        assertEq(registry.creatorOfRecord(address(launch.token)), handler.expectedCoR());
+    }
+
+    /// forge-config: default.invariant.fail-on-revert = true
+    function invariant_R_CR_6_identityKeyAndEmptyPayeeSet() public view {
+        address t = address(launch.token);
+        assertEq(registry.identityKeyOf(t), handler.expectedKey());
+        assertEq(registry.payeesOf(t).length, 0, "Q-P2A-10: payeesOf is empty on IDENTITY");
+        assertEq(uint8(registry.configOf(t).mode), uint8(PayoutMode.IDENTITY));
     }
 }

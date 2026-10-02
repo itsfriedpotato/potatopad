@@ -39,7 +39,8 @@ interface IEscrowLegView {
 ///         ACTIVITY (R-CR-7): `lastActive` (uint64, seconds) moves ONLY on: bind; `markActive` from the token's own
 ///         escrow (a current payee's self-claim or a creator-of-record claim - the escrow decides); `heartbeat` /
 ///         `heartbeatBySig` by a current payee; `markIdentityActive` from IdentityClaims for the current identity;
-///         recovery; approved payout change; CTO; identity reassign. SPLIT: any one leg counts (CTO-A); every payout
+///         recovery; approved payout change; CTO; identity reassign; identity migrate (v2.12). A closed-leg recovery
+///         never moves it. SPLIT: any one leg counts (CTO-A); every payout
 ///         change restarts the window (CTO-B). Keeper and third-party calls never count.
 ///
 ///         Recovery, approved changes and identity changes cancel the token's open CTO applications on the desk
@@ -243,8 +244,9 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
     }
 
     /// @notice IdentityClaims only (R-ID-8, per token; IdentityClaims paginates). The undrawn and the old key's carry
-    ///         on this launch follow the new key; the identity stays the payee. Open CTO applications are cancelled.
-    ///         `lastActive` is NOT moved (R-CR-7 does not list migrate; report question Q-P2A-1).
+    ///         on this launch follow the new key; the identity stays the payee; the creator of record is unchanged.
+    ///         v2.12 (R-CR-7, P2a Q-P2A-1): migrate restarts the inactivity window (`lastActive = now`, CTO-B). Open
+    ///         CTO applications are cancelled.
     function migrateIdentity(address token, bytes32 newProvider, uint256 newSubject) external {
         Launch storage l = _identityWrite(token);
         _checkIdentity(newProvider, newSubject);
@@ -252,6 +254,7 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
         IArgusV6Escrow(l.escrow).settleIdentityChange(true); // before the key changes
         l.provider = newProvider;
         l.subject = newSubject;
+        l.lastActive = uint64(block.timestamp);
         takeoverDesk.cancelAll(token);
         emit PayoutMigrated(token, oldKey, identityKeyOf(token));
     }

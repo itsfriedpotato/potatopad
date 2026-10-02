@@ -1,6 +1,6 @@
 # Portal 9 requirements index
 
-Source: `ARGUS_PORTAL9_PRD_FINAL_v2.11_2026-10-02.md` (v2.11; updated in the P1a v2.11 fix from the v2.10 index, itself from the P1a index on v2.9 and the P0 index on v2.8 — the R-ID set and levels are unchanged across all four, `tools/check-reqs` verifies it). Status comes from §0 (open items) and §13 (engineering status key).
+Source: `ARGUS_PORTAL9_PRD_FINAL_v2.12_2026-10-02.md` (v2.12; notes updated in the P2a v2.12 fix; the v2.11 index was updated in the P1a v2.11 fix from the v2.10 index, itself from the P1a index on v2.9 and the P0 index on v2.8 — the R-ID set and levels are unchanged across all five, `tools/check-reqs` verifies it). Status comes from §0 (open items) and §13 (engineering status key).
 
 **Count.** 115 R-IDs are defined in the spec. Counted with `grep -oE '\*\*R-[A-Z]+-[0-9]+[a-z]?' | sort -u`; every R-ID referenced anywhere in the spec is among them.
 
@@ -103,14 +103,14 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-QR-6 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | v2.10: no share multiplier (pool-only pricing prices the token itself) |
 | R-QR-7 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | DEC-7. Basket composition in P2b |
 | R-CR-1 | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | | P2a: built (`bind`; escrow read from the token at bind; provider check via `IArgusV6IdentityClaims.isProvider`) |
-| R-CR-1b | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | §0 #15 | DEC-2 decided; v2.9 §0 #15: the details are built as written and stay changeable on request before P2 exit. P2a: built; does not follow a closed-leg recovery (P2a Q-P2A-2) |
+| R-CR-1b | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | §0 #15 | DEC-2 decided; v2.9 §0 #15: the details are built as written and stay changeable on request before P2 exit. P2a: built; does not follow a closed-leg recovery (P2a Q-P2A-2, confirmed v2.12) |
 | R-CR-2 | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | | P2a: built (no such function exists; selector-absence test) |
-| R-CR-3 | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | LV-q3 | Effect on the vault's unlock recipient. P2a: built, `recoverLeg` + the v2.11 companion `recoverClosedLeg(token, epoch, legIndex, newAddress)` |
-| R-CR-3b | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | LV-q3 | P2a: built |
-| R-CR-4 | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | LV-q3 | P2a: built (TakeoverDesk mocked until R6) |
-| R-CR-5 | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | | Write-path names: builder names in P2 (v2.9 header). P2a: `reassignIdentity`, `migrateIdentity` (IdentityClaims mocked until P3) |
-| R-CR-6 | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | | P2a: built |
-| R-CR-7 | MUST | ArgusV6CreatorRegistry, ArgusV6Escrow | P2 | PROVISIONAL | on-chain | §0 #11 | `heartbeatBySig` SHOULD ships if size and gas allow (CTO-C). The rest is decided. P2a: built, `heartbeatBySig` included (PORTAL9_P2A_REPORT.md §4); identity activity via `markIdentityActive` |
+| R-CR-3 | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | LV-q3 | Effect on the vault's unlock recipient. P2a: built, `recoverLeg` + the v2.11 companion `recoverClosedLeg(token, epoch, legIndex, newAddress)`. v2.12 confirmed: a replacement already a leg (incl. its own) is refused (Q-P2A-5); the closed-leg companion moves neither `lastActive` nor the creator of record (Q-P2A-2) |
+| R-CR-3b | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | LV-q3 | P2a: built. v2.12 confirmed: valid through `requestedAt + 7 days` inclusive (Q-P2A-9); duplicate refused (Q-P2A-5) |
+| R-CR-4 | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | LV-q3 | P2a: built (TakeoverDesk mocked until R6). v2.12 confirmed: no `cancelAll`, refuses a reserved winner (Q-P2A-6); `oldPayeesHash = keccak256(abi.encode(payeesOf, identityKeyOf))` before the change (Q-P2A-11) |
+| R-CR-5 | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | | Write-path names: builder names in P2 (v2.9 header). P2a: `reassignIdentity`, `migrateIdentity` (IdentityClaims mocked until P3). v2.12 (Q-P2A-1): migrate restarts the window |
+| R-CR-6 | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | | P2a: built. v2.12 confirmed: `payeesOf` empty on IDENTITY (Q-P2A-10); identity key `abi.encode` (Q-P2A-3) |
+| R-CR-7 | MUST | ArgusV6CreatorRegistry, ArgusV6Escrow | P2 | PROVISIONAL | on-chain | §0 #11 | `heartbeatBySig` SHOULD ships if size and gas allow (CTO-C). The rest is decided. P2a: built, `heartbeatBySig` included (PORTAL9_P2A_REPORT.md §4); identity activity via `markIdentityActive`. v2.12: migrate restarts `lastActive` (Q-P2A-1, built); current identity only (Q-P2A-4, confirmed); a closed-leg recovery does not move it (Q-P2A-2) |
 | R-ID-1 | MUST | ArgusV6IdentityClaims | P3 | DECIDED | on-chain | | DEC-5: x + github at launch. Other providers wait on app reviews (§0 #16) |
 | R-ID-2 | MUST | ArgusV6IdentityClaims | P3 | OPEN | on-chain | §0 #16 | x/github decided. TikTok `union_id` eligibility not confirmed. Verify id fields at build time |
 | R-ID-3 | MUST | ArgusV6IdentityClaims | P3 | OPEN | on-chain | §0 #3 | Contract decided (2-of-3). Signer owners and infrastructure OPEN (ID1) |

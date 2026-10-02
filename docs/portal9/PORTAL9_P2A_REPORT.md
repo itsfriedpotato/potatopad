@@ -297,3 +297,53 @@ None. Builder choices inside what the spec leaves open:
   - 8 in the P2a tests: `unsafe-typecast`;
   - plus one `mixed-case-function` on `DOMAIN_SEPARATOR`.
 - No config changed. One commit on `portal9/p2a-creator-registry`. Nothing pushed. No other branch was touched.
+
+## 11. P2a fixes (v2.12)
+
+- **Run:** R6 Part A, against `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.12_2026-10-02.md` (v2.12, SHA-256 `62c317e2…b11372272`, 155,961 bytes, copied `cmp`-identical from `~/Desktop/Agent Mac/outputs/`), read in full. Earlier spec versions are kept.
+- **Branch:** `portal9/p2a-creator-registry`, from `b0a897e9`. **Preflight:** no `index.lock` in the common git dir; `git status` clean.
+
+### 11.1 The one change: R-CR-7 / Q-P2A-1 (migrate restarts the window)
+
+- `migrateIdentity` now sets `lastActive = now` (one line, after the new key is stored and before `cancelAll`). The creator of record is still unchanged. NatSpec on the function and in the contract header now lists migrate among the `lastActive` events and says a closed-leg recovery never moves it.
+- **Unit test:** `test_R_CR_5_migrate` checks that the window is still running from bind just before the migrate, and that after it `lastActive == now` (was: unchanged).
+- **Invariant, new:** `ArgusV6CreatorRegistryIdentityInvariantTest` (3 invariants) on one IDENTITY launch with the real escrow. `P2aIdentityHandler` does fee bookings, warps, migrates, reassigns to a new identity, claims by the current identity, claims of an old identity's reserved carry, and activity reports for a non-current key. The ghost `expectedLastActive` moves only on migrate (v2.12), reassign and a current-identity claim.
+  - `invariant_R_CR_7_identityLastActiveOnlyOnListedEvents`, `invariant_R_CR_1b_identityCreatorOfRecord` (migrate keeps it, reassign clears it), `invariant_R_CR_6_identityKeyAndEmptyPayeeSet` (the key is the last migrate's or reassign's; `payeesOf` is empty, Q-P2A-10).
+  - 256 runs × 500 calls = 128,000 calls per invariant, **0 reverts** (`fail-on-revert` on); each of the 7 actions ran about 18,300 times.
+- The SPLIT handler's doc comment now lists R-CR-7's full v2.12 event set and points to the identity handler for the identity events.
+
+### 11.2 Q-P2A-2 … Q-P2A-11: the code already matches v2.12 (checked line by line, no change)
+
+| Item | v2.12 says | Code | Test |
+|---|---|---|---|
+| Q-P2A-2 | A closed-leg recovery moves neither `lastActive` nor the creator of record | `recoverClosedLeg` touches neither | `test_R_CR_3_recoverClosedLeg`; SPLIT invariant (`recoverClosed` action) |
+| Q-P2A-3 | `keccak256(abi.encode("argus.v6.identity", provider, subject))` | `identityKeyOf` | `test_R_CR_1_bindIdentity`; identity invariant |
+| Q-P2A-4 | Identity activity counts only for the current identity | `markIdentityActive` no-ops on another key | `test_R_CR_7_identityClaimActivity`; identity invariant (`claimOld`, `markOtherKey`) |
+| Q-P2A-5 | A replacement already a leg (incl. its own) is refused | `_checkNewLeg` → `DuplicatePayee` | `test_R_CR_3_recoverLeg`, `test_R_CR_3b_approveRechecksDuplicate` |
+| Q-P2A-6 | `ctoApply` does not call `cancelAll` and refuses a reserved winner | `ctoApply`: `_checkPayee`, no desk call | `test_R_CR_4_ctoApply` |
+| Q-P2A-7, 8 | The Portal refuses stray payout fields and answers `isReserved` for the in-flight launch | The Portal's (P1d); the registry still stores only the mode's fields | — (P1d) |
+| Q-P2A-9 | Valid through `requestedAt + 7 days` inclusive | refused only when `now > expiresAt` | `test_R_CR_3b_expiryAfter7Days` |
+| Q-P2A-10 | `payeesOf` is empty on IDENTITY | `payeesOf` | `test_R_CR_1_bindIdentity`; identity invariant |
+| Q-P2A-11 | `oldPayeesHash = keccak256(abi.encode(payeesOf, identityKeyOf))` before the change | `ctoApply` | `test_R_CR_4_ctoApply` (exact hash) |
+
+`REQUIREMENTS.md`: the **notes column only** of R-CR-1b, 3, 3b, 4, 5, 6 and 7 now carry these v2.12 answers, and the header's source line names v2.12. Level, status, kind and blocked-on are unchanged. R-CR-7 stays PROVISIONAL: §0 item 11 (`heartbeatBySig`) is still listed in v2.12.
+
+### 11.3 Mutants re-run (registry)
+
+Same method as §3.4: the source was copied to `$TMPDIR/p2a-fix-mut/ArgusV6CreatorRegistry.sol.orig`, each mutant applied by exact single-occurrence replacement, the P2a suites run, and the source **restored from the copy and verified `cmp`-identical** after every mutant and at the end. Log: `$TMPDIR/p2a-fix-mut/mut.log`.
+
+| Mutant | Result (distinct failing tests) |
+|---|---|
+| M1–M6 (as §3.4) | **all killed**: 1, 3, 3, 1, 3, 6 |
+| M7 (v2.12): `migrateIdentity` does not restart `lastActive` | **killed** (2: `test_R_CR_5_migrate`, the identity invariant) |
+| M8 (Q-P2A-6): `ctoApply` accepts a reserved winner | **killed** (1: `test_R_CR_4_ctoApply`) |
+| M9 (Q-P2A-4): any identity key counts as activity | **killed** (2: `test_R_CR_7_identityClaimActivity`, the identity invariant) |
+
+### 11.4 Results
+
+- **`make ci` green:** build with `-D warnings`, the size gate, **184 tests** (181 before + 3 identity invariants), `check-reqs` (index consistent with v2.12; coverage 45 / 107 on-chain MUSTs, unchanged).
+- **Size:** `ArgusV6CreatorRegistry` runtime **13,308** bytes (+31), initcode 14,391; margin to 24,000 is 10,692. No compiler setting changed.
+- **New names:** test-only `P2aIdentityHandler`, `ArgusV6CreatorRegistryIdentityInvariantTest`. No new contract surface.
+- **Shared files:** `docs/portal9/README.md` (spec pointer, size, SHA-256; a v2.11 history row; the version-order note; this section mentioned in the P2a row), `docs/portal9/REQUIREMENTS.md` (notes column and source line, as above). No interface, type or other contract changed.
+- **Spec questions:** none new. **Deviations:** none.
+- Nothing deleted. Scratch under `$TMPDIR` (`p2a-fix-mut/`, `p2a-fix-ci.log`).
