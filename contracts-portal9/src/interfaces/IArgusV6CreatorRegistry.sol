@@ -103,4 +103,14 @@ interface IArgusV6CreatorRegistry {
     /// @notice R-CR-7 "Identity: a claim on that identity's tokens (IdentityClaims -> registry)". IdentityClaims only.
     ///         Counts only while `identityKey` is the token's CURRENT payout identity; otherwise a no-op.
     function markIdentityActive(address token, bytes32 identityKey) external;
+
+    // ================================================================ v2.13 additions (PORTAL9_P3_REPORT.md, Part A)
+    // R-POR-11 (Q-D1, Q-D3). Nothing above this line was changed.
+
+    /// @notice Q-D1: the explicit constructor argument; the only address that may call `wire`.
+    function deployer() external view returns (address);
+    /// @notice Q-D3: read by the Portal's cross-check (zero until `wire`).
+    function portal() external view returns (address);
+    function takeoverDesk() external view returns (address);
+    function identityClaims() external view returns (address);
 }
