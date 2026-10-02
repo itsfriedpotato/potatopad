@@ -136,12 +136,12 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-FR-3 | MUST | ArgusV6FeeRouter | P1 | DECIDED | on-chain | | §0 #10 / X1 **answered (v2.10)**: `buybackBps` 0–10,000, not narrowed, as built in P1a |
 | R-FR-4 | MUST | ArgusV6FeeRouter | P1 | DECIDED | on-chain | | P1a named the events (PORTAL9_P1A_REPORT.md) |
 | R-LV-1 | MUST | Lock vault (Redbullish) / IArgusLockVault | interface frozen before P4 exit; P6 audit; P7 deploy | OPEN | on-chain | LV-q1…q6, §0 #1 | Placeholder `IArgusLockVault` and `MockLockVault` until Redbullish's interface lands. v2.9: Redbullish expected to build it; if not, this line builds it to the same interface as its own phase before P6. P1–P3 do not wait |
-| R-EX-0 | MUST | ArgusV6LaneExecutor | P4 | OPEN | on-chain | §0 #5, §0 #12, LV-q1 | Fit under 24,000 bytes or use the F5 two-contract fallback (builder). E1g PROVISIONAL |
-| R-EX-1 | MUST | ArgusV6LaneExecutor | P4 | PROVISIONAL | on-chain | | §6.14 intro: every parameter and safety claim is PROVISIONAL |
-| R-EX-2 | MUST | ArgusV6LaneExecutor | P4 | PROVISIONAL | on-chain | §0 #12 | `MAX_STEP` 10, `MAX_MOVE` 100, `K` 10, `MIN_FILL_BPS` 5,000, `minCrankRaw` ~$1, `CAP` θ/2 per 1,200 blocks. DEC-1 = C decided |
-| R-EX-3 | MUST | ArgusV6LaneExecutor | P4 | PROVISIONAL | on-chain | | |
-| R-EX-4 | MUST | ArgusV6LaneExecutor, ArgusV6Locker | P4 | PROVISIONAL | on-chain | | |
-| R-EX-5 | MUST | ArgusV6LaneExecutor | P4 | PROVISIONAL | on-chain | LV-q6 | |
+| R-EX-0 | MUST | ArgusV6LaneExecutor | P4 | OPEN | on-chain | §0 #12, LV-q1 | Built P4a: one contract, 19,122-byte runtime, so §0 #5 is answered (no F5 split). E1g PROVISIONAL; the lock path codes against the placeholder vault (LV-q1) |
+| R-EX-1 | MUST | ArgusV6LaneExecutor | P4 | PROVISIONAL | on-chain | | §6.14 intro: every parameter and safety claim is PROVISIONAL. Built P4a: everything from `portal.launches(token)`; escrow views read through a local interface (P4a report: missing pieces) |
+| R-EX-2 | MUST | ArgusV6LaneExecutor | P4 | PROVISIONAL | on-chain | §0 #12 | `MAX_STEP` 10, `MAX_MOVE` 100, `K` 10, `MIN_FILL_BPS` 5,000, `minCrankRaw` ~$1, `CAP` θ/2 per 1,200 blocks. DEC-1 = C decided. Built P4a; the attack suite and Portal 8 replay are R10. Open: P4a Q-1 (minority group vs BUCKET), Q-2 |
+| R-EX-3 | MUST | ArgusV6LaneExecutor | P4 | PROVISIONAL | on-chain | | Built P4a |
+| R-EX-4 | MUST | ArgusV6LaneExecutor, ArgusV6Locker | P4 | PROVISIONAL | on-chain | | Built P4a. Open: P4a Q-4 (token residue of the swap share) |
+| R-EX-5 | MUST | ArgusV6LaneExecutor | P4 | PROVISIONAL | on-chain | LV-q6 | Built P4a |
 | R-MCAP-1 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | MC-1: $2,500 / $45,000 |
 | R-MCAP-2 | MUST | ArgusV6Portal | P1 (+P2b baskets) | DECIDED | on-chain | | |
 | R-MCAP-3 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Option (B) live USD; spec is R-MCAP-7 |

@@ -129,8 +129,8 @@ contract MockPositionManager is IUnlockCallback {
     {
         // casting is safe: test liquidity is far below 2^255.
         // forge-lint: disable-next-line(unsafe-typecast)
-        (BalanceDelta d,) =
-            poolManager.modifyLiquidity(key, ModifyLiquidityParams(tl, tu, int256(liq), bytes32(id)), "");
+        int256 delta = int256(liq);
+        (BalanceDelta d,) = poolManager.modifyLiquidity(key, ModifyLiquidityParams(tl, tu, delta, bytes32(id)), "");
         // forge-lint: disable-start(unsafe-typecast)
         if (d.amount0() < 0 && uint128(-d.amount0()) > max0) revert MaximumAmountExceeded(max0, uint128(-d.amount0()));
         if (d.amount1() < 0 && uint128(-d.amount1()) > max1) revert MaximumAmountExceeded(max1, uint128(-d.amount1()));

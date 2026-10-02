@@ -44,8 +44,25 @@ contract P4aFixtureSelfTest is P4aBase {
         bytes[] memory params = new bytes[](1);
         params[0] = abi.encode(l.key, l.tl, l.tu, uint256(1e9), type(uint128).max, type(uint128).max, ALICE, bytes(""));
         vm.prank(ALICE);
-        vm.expectRevert();
-        posm.modifyLiquidities(abi.encode(actions, params), block.timestamp);
-        IArgusV6TaxHook(address(l.hook)); // silence unused import in some compilers
+        (bool ok, bytes memory ret) =
+            address(posm).call(abi.encodeCall(posm.modifyLiquidities, (abi.encode(actions, params), block.timestamp)));
+        assertFalse(ok, "outside add refused");
+        bytes memory inner = abi.encodeWithSelector(IArgusV6TaxHook.OutsideLiquidity.selector, address(posm), ALICE);
+        assertTrue(_contains(ret, inner), "it is the gate's OutsideLiquidity, not an incidental revert");
+    }
+
+    function _contains(bytes memory hay, bytes memory needle) internal pure returns (bool) {
+        if (needle.length > hay.length) return false;
+        for (uint256 i; i + needle.length <= hay.length; ++i) {
+            bool m = true;
+            for (uint256 j; j < needle.length; ++j) {
+                if (hay[i + j] != needle[j]) {
+                    m = false;
+                    break;
+                }
+            }
+            if (m) return true;
+        }
+        return false;
     }
 }
