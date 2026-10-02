@@ -121,3 +121,54 @@ The fixed `PriceVenue` enum is gone. A venue kind is a `bytes32` id that the Saf
 
 - **One deletion, a breach of this session's no-delete rule.** While writing the readers I created and then removed, in the same shell command, an **empty** stray file, `contracts-portal9/src/readers/ArgusV6TwapReaderBase.sol.new`. It was never tracked and never had content, but it was a delete. No other file was deleted.
 - No compiler setting changed. Nothing pushed.
+
+---
+
+# v2.11 fix: the price-read gas cap (dev review C23)
+
+- **Date:** 2026-10-02
+- **Spec:** `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.11_2026-10-02.md` (v2.11, SHA-256 `2f125bae…2a3a3aa`, 151,436 bytes, `cmp`-identical to `outputs/`). v2.10, v2.9 and v2.8 stay as history (`docs/portal9/README.md`).
+- **Branch:** `portal9/p1a-config-pricing`, on top of `bfd5223f`. One local commit. Nothing pushed.
+- **Preflight:** no `index.lock` in the worktree's git dir or the common `.git`; `git status` clean; HEAD `bfd5223f` as expected.
+
+## What changed (R-QR-3, §7 row "Set the price-read gas cap")
+
+- The constant `PRICE_READ_GAS_CAP = 120,000` is replaced by the state variable **`priceReadGasCap`**, initialised to **`DEFAULT_PRICE_READ_GAS_CAP = 150,000`**. The overhead `PRICE_READ_GAS_OVERHEAD = 10,000` is unchanged.
+- **`setPriceReadGasCap(newCap)`**: Safe-only, instant, `newCap` within **[`MIN_PRICE_READ_GAS_CAP` = 120,000, `MAX_PRICE_READ_GAS_CAP` = 500,000]** inclusive, else `PriceReadGasCapOutOfRange(newCap)`. Emits **`PriceReadGasCapSet(oldCap, newCap)`**. Setting the current value again is allowed and emits (same rule as `setRevoked`, so the Safe is never blocked).
+- **The guard uses the current cap.** `_read` loads `priceReadGasCap` together with the call data, before the guard, so the guard's `gasleft() ≥ cap × 64/63 + overhead` and the `staticcall`'s gas both use the value just loaded. The cold SLOAD of the cap happens before `gasleft()` is measured, so the overhead still only has to cover the CALL.
+
+## Tests: 97 → 99, all green (`make ci`)
+
+- **New `test_R_QR_3_priceReadGasCapSetter`:** default 150,000 / overhead 10,000 / bounds; non-Safe refused; 0, 119,999, 500,001 and `uint256.max` refused with the value; both inclusive bounds accepted; old/new events; repeat emits.
+- **New `test_R_QR_3_guardFollowsNewCap`** (the cold-access guard suite):
+  - a read needing ~200,000 gas is left out under the default and prices once the cap is 300,000;
+  - at 300,000, a caller with gas for the **old** default's threshold reverts the Portal path with `InsufficientGasForPriceRead`, and the bond path skips (`ok = false`) and writes nothing;
+  - lowered to 120,000, the smallest gas limit the call is served at is below the default's threshold and above the floor's;
+  - the exact boundary sweep (each probe from one all-cold snapshot) holds at 120,000, 300,000 and 500,000.
+- **Changed:** `everySetterSafeOnly` includes the new setter; `nativeCounterRefusedAndCap` asserts the 150,000 default; every `PRICE_READ_GAS_CAP()` reference reads `priceReadGasCap()`.
+- **Fork (Arc block 23,926,200), unchanged and green under the default cap:**
+
+  | Fork test | Worst cold read | Cap | Margin |
+  |---|---|---|---|
+  | `test_fork_R_QR_3_gasPerPoolRead` (route pools, 600 s and max window) | 82,531 | 150,000 | 67,469 |
+  | `test_fork_R_QR_3_gasAtMaxCardinality` (cardinality forced to 65,535, 600 s and 3,600 s) | **92,144** | 150,000 | **57,856 (38.6%)** |
+
+  The max-cardinality test now also asserts it ran under `DEFAULT_PRICE_READ_GAS_CAP` and logs the margin. (The P1a figures were 82,504 / 92,116; the +27/+28 gas comes from the test-side cold read including the new storage load.)
+- **Coverage:** unchanged at 18 / 107 on-chain MUSTs (the change is inside R-QR-3).
+
+## Size
+
+`ArgusV6QuoteRegistry`: 11,695 / 11,963 → **11,974 / 12,256** bytes (runtime / initcode). No compiler setting changed.
+
+## Docs
+
+- v2.11 copied in unchanged; `README.md` points at it, with v2.10 added to the history table.
+- `REQUIREMENTS.md`: source line → v2.11; R-QR-3 notes the built cap, setter, bounds and event (row stays OPEN on §0 #10b only); R-POR-13 notes v2.11's C22 answer (still OPEN on §0 #8: whether the Permit2 path ships in v1, decided in P1d). `check-reqs` reads v2.11 and finds the index consistent (115 R-IDs, 112 MUST, levels unchanged).
+
+## New names
+
+`priceReadGasCap`, `DEFAULT_PRICE_READ_GAS_CAP`, `MIN_PRICE_READ_GAS_CAP`, `MAX_PRICE_READ_GAS_CAP`, `setPriceReadGasCap`, `PriceReadGasCapSet(oldCap, newCap)`, `PriceReadGasCapOutOfRange(cap)`. Removed: `PRICE_READ_GAS_CAP`.
+
+## Housekeeping
+
+Nothing deleted. Scratch (`p1a-v211-ci.log`) under `$TMPDIR`. No compiler setting changed. Nothing pushed.

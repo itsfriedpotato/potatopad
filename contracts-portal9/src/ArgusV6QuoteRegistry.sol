@@ -23,12 +23,15 @@ import {ArgusV6SafeOwned} from "./base/ArgusV6SafeOwned.sol";
 ///         from the reader's declaration, snapshotted into each pool entry.
 contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
     // ---------------------------------------------------------------- constants
-    /// @notice R-QR-3 / §0 item 7: gas cap per pool read (the reader call, including its `observe` / `extsload`).
-    ///         Measured on the Arc fork at block 23,926,200 (PORTAL9_P1A_REPORT.md, gas table), cold, test-side call
-    ///         overhead included: route pools as they are 9,468-82,504; with the pool's observation cardinality
-    ///         raised to 65,535 (which ANYONE can do) up to 92,116. 120,000 covers that worst case by 30%, so a griefer
-    ///         growing cardinality cannot push a quote's pool over the cap. The spec's proposed ~85,000 would not.
-    uint256 public constant PRICE_READ_GAS_CAP = 120_000;
+    /// @notice R-QR-3 (v2.11, dev review C23): the default gas cap per pool read (the reader call, including its
+    ///         `observe` / `extsload`): 150,000. Evidence (spec R-QR-3): worst live read 82,504; 92,116 with a pool's
+    ///         observation cardinality forced to the maximum (P1a); 97,000-102,000 modelled for a fully written
+    ///         maximum-size history plus the reader's own work. The v2.10 fixed 120,000 is withdrawn.
+    uint256 public constant DEFAULT_PRICE_READ_GAS_CAP = 150_000;
+    /// @notice R-QR-3 (v2.11): `setPriceReadGasCap` bounds. The floor keeps the cap above the griefable range; the
+    ///         ceiling bounds what one read can cost a swap on the bond path.
+    uint256 public constant MIN_PRICE_READ_GAS_CAP = 120_000;
+    uint256 public constant MAX_PRICE_READ_GAS_CAP = 500_000;
     /// @notice R-QR-3 guard overhead: covers the CALL itself (cold reader access 2,600 + base cost; the guard runs after
     ///         the call data is built) so that, when `gasleft() >= cap * 64/63 + overhead`, the reader receives the full
     ///         cap despite the 63/64 rule. Proven by test_R_QR_3_guardExactAtCapBoundary (a read needing ~the whole cap).
@@ -78,6 +81,9 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
     mapping(bytes32 kind => VenueKindInfo) internal _venueKinds;
     mapping(address quote => BondPrice) internal _bondPrices;
     mapping(bytes32 symbolHash => bool) public isQuoteSymbol;
+    /// @notice R-QR-3 (v2.11): the current gas cap per pool read; the `gasleft()` guard uses it. Safe-settable within
+    ///         [MIN_PRICE_READ_GAS_CAP, MAX_PRICE_READ_GAS_CAP] by `setPriceReadGasCap`.
+    uint256 public priceReadGasCap = DEFAULT_PRICE_READ_GAS_CAP;
 
     constructor(address safe_, address feeOnTransferException_) ArgusV6SafeOwned(safe_) {
         feeOnTransferException = feeOnTransferException_;
@@ -263,6 +269,17 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
         emit PricePoolsSet(quote, oldPools, oldMaxDeviationBps, oldHash, entries, maxDeviationBps, newHash);
     }
 
+    /// @notice R-QR-3 (v2.11, dev review C23; §7 "Set the price-read gas cap"): Safe-only, instant, within
+    ///         [120,000, 500,000]. Emits the old and new values. Reaches existing launches through their price reads
+    ///         (the Portal path and the bond path) from the next read on.
+    function setPriceReadGasCap(uint256 newCap) external onlySafe {
+        if (newCap < MIN_PRICE_READ_GAS_CAP || newCap > MAX_PRICE_READ_GAS_CAP) {
+            revert PriceReadGasCapOutOfRange(newCap);
+        }
+        emit PriceReadGasCapSet(priceReadGasCap, newCap);
+        priceReadGasCap = newCap;
+    }
+
     // ================================================================ pricing (R-QR-3)
     function priceUsd(address quote) external view returns (uint256 price, uint256 updatedAt, bool ok) {
         Quote storage q = _quotes[quote];
@@ -336,7 +353,7 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
     }
 
     // ================================================================ internals
-    /// @dev One capped read (R-QR-3). The call data is built FIRST (storage loads, encoding), then the guard runs as
+    /// @dev One capped read (R-QR-3). The call data and the current cap are loaded FIRST (storage loads, encoding), then the guard runs as
     ///      the last step before the `staticcall`, so `PRICE_READ_GAS_OVERHEAD` only has to cover the CALL itself (cold
     ///      reader access, 2,600). Without `cap * 64/63 + overhead` gas left, the reader could receive less than the cap
     ///      and fail on purpose, so the Portal path reverts and the bond path skips. Then a `staticcall` with exactly
@@ -361,7 +378,7 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
             )
         );
         address reader = pp.reader;
-        uint256 cap = PRICE_READ_GAS_CAP;
+        uint256 cap = priceReadGasCap; // v2.11: the current, Safe-settable cap
         if (gasleft() < cap * 64 / 63 + PRICE_READ_GAS_OVERHEAD) {
             if (revertOnLowGas) revert InsufficientGasForPriceRead();
             return (false, 0);
