@@ -81,6 +81,9 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
     mapping(bytes32 kind => VenueKindInfo) internal _venueKinds;
     mapping(address quote => BondPrice) internal _bondPrices;
     mapping(bytes32 symbolHash => bool) public isQuoteSymbol;
+    /// @notice R-POR-8 (P1d): every reader ever registered for a venue kind. Never cleared: registered pools snapshot
+    ///         their reader, so a replaced reader can still be pricing a quote.
+    mapping(address reader => bool) public isPriceReader;
     /// @notice R-QR-3 (v2.11): the current gas cap per pool read; the `gasleft()` guard uses it. Safe-settable within
     ///         [MIN_PRICE_READ_GAS_CAP, MAX_PRICE_READ_GAS_CAP] by `setPriceReadGasCap`.
     uint256 public priceReadGasCap = DEFAULT_PRICE_READ_GAS_CAP;
@@ -224,6 +227,7 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
         if (oldReader != address(0) && k.currentPriceOnly != currentOnly) revert CurrentPriceOnlyChanged(kind_);
         k.reader = reader;
         k.currentPriceOnly = currentOnly;
+        isPriceReader[reader] = true;
         emit PriceReaderSet(kind_, oldReader, reader, currentOnly);
     }
 
