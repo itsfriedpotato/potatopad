@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
-import {PayoutConfig} from "../types/ArgusV6Types.sol";
+import {PayoutConfig, PayoutMode} from "../types/ArgusV6Types.sol";
 
 /// @title IArgusV6CreatorRegistry - payout config, payee set, lastActive, recovery, CTO/identity write paths
 /// @notice PRD §4.1, §6.9. Phase P2 (§12).
@@ -66,4 +66,41 @@ interface IArgusV6CreatorRegistry {
     function creatorOfRecord(address token) external view returns (address);
     function lastActive(address token) external view returns (uint64);
     function identityKeyOf(address token) external view returns (bytes32);
+
+    // ================================================================ P2a additions (PORTAL9_P2A_REPORT.md "new names")
+    // Surface the PRD requires but does not name (v2.9 header). Added here; nothing above this line was changed.
+
+    /// @notice R-CR-1: `bind` succeeded (the config itself is read with `configOf`).
+    event PayoutBound(address indexed token, PayoutMode mode, address indexed launcher, address escrow);
+    /// @notice R-CR-3 (v2.11, P1b Q-B5): a CLOSED epoch's leg address replaced by the Safe.
+    event ClosedPayoutRecovered(
+        address indexed token, uint256 indexed epoch, uint8 indexed legIndex, address oldAddress, address newAddress
+    );
+    /// @notice R-CR-3b: a pending request cleared by a recovery, a CTO or a reassign (not by its requester).
+    event PayoutChangeCleared(address indexed token, uint8 indexed legIndex, address newAddress);
+    /// @notice R-CR-5 / R-ID-7: identity reassign, acting party IdentityClaims (the Safe's power lives there).
+    event PayoutReassigned(address indexed token, bytes32 oldIdentityKey, PayoutMode newMode, bytes32 newIdentityKey);
+    /// @notice R-CR-5 / R-ID-8: identity migrate on one token.
+    event PayoutMigrated(address indexed token, bytes32 oldIdentityKey, bytes32 newIdentityKey);
+    /// @notice §10 step 2: the one-shot deployer wiring.
+    event Wired(address portal, address takeoverDesk, address identityClaims);
+
+    /// @notice §10 step 2 (address cycles): deployer-only, once, then locked.
+    function wire(address portal, address takeoverDesk, address identityClaims) external;
+
+    /// @notice R-CR-3 (v2.11): Safe-only, instant. Replaces leg `legIndex` of CLOSED epoch `epoch` through the escrow;
+    ///         changes no current config, no `lastActive`, no creator of record.
+    function recoverClosedLeg(address token, uint256 epoch, uint8 legIndex, address newAddress) external;
+
+    /// @notice R-CR-5 / R-ID-7: IdentityClaims only, IDENTITY launches only. Settles (undrawn stays with the old
+    ///         identity), sets `target`, clears the creator of record, restarts the window, cancels CTO applications.
+    function reassignIdentity(address token, PayoutConfig calldata target) external;
+
+    /// @notice R-CR-5 / R-ID-8: IdentityClaims only, IDENTITY launches only. Settles (undrawn follows the new key),
+    ///         sets the new (provider, subject), cancels CTO applications.
+    function migrateIdentity(address token, bytes32 newProvider, uint256 newSubject) external;
+
+    /// @notice R-CR-7 "Identity: a claim on that identity's tokens (IdentityClaims -> registry)". IdentityClaims only.
+    ///         Counts only while `identityKey` is the token's CURRENT payout identity; otherwise a no-op.
+    function markIdentityActive(address token, bytes32 identityKey) external;
 }
