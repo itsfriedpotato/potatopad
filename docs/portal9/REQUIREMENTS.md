@@ -122,13 +122,13 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-ID-9 | MUST | ArgusV6IdentityClaims, ArgusV6Escrow | P3 | DECIDED | on-chain | | |
 | R-ID-10 | MUST | ArgusV6IdentityClaims | P3 | DECIDED | on-chain | | Event parameter lists: builder names in P3 (v2.9 header) |
 | R-ID-11 | MUST | claim monitor (§8.2) | P3 | OPEN | OFF-CHAIN | §0 #3 | Monitor owner and infrastructure. v2.9 §12: excluded from this repo's check |
-| R-CTO-1 | MUST | ArgusV6TakeoverDesk | P2 | DECIDED | on-chain | | |
-| R-CTO-2 | MUST | ArgusV6TakeoverDesk | P2 | DECIDED | on-chain | | |
-| R-CTO-3 | MUST | ArgusV6TakeoverDesk | P2 | DECIDED | on-chain | | v2.9: `applyForTakeover` (declared in IArgusV6TakeoverDesk, P1a) |
-| R-CTO-4 | MUST | ArgusV6TakeoverDesk | P2 | DECIDED | on-chain | | v2.9: the error is `PayeeStillActive` (declared, P1a) |
-| R-CTO-5 | MUST | ArgusV6TakeoverDesk | P2 | DECIDED | on-chain | | |
-| R-CTO-6 | MUST | ArgusV6TakeoverDesk | P2 | DECIDED | on-chain | | |
-| R-CTO-6b | MUST | ArgusV6TakeoverDesk, ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | | |
+| R-CTO-1 | MUST | ArgusV6TakeoverDesk | P2 | DECIDED | on-chain | | P2b: built; write surface checked by state-diff recording in a unit test and an invariant |
+| R-CTO-2 | MUST | ArgusV6TakeoverDesk | P2 | DECIDED | on-chain | | P2b: built; setters `setHoldBps`, `setBurnBps`, `setFee`, `setLapse`, `setMinAge`, `setInactivityWindow` (old/new events); bounds: holdBps ≤ 10,000, burnBps ≤ holdBps (PORTAL9_P2B_REPORT.md Q-P2B-3) |
+| R-CTO-3 | MUST | ArgusV6TakeoverDesk | P2 | DECIDED | on-chain | | v2.9: `applyForTakeover` (declared in IArgusV6TakeoverDesk, P1a). P2b: built; at most `MAX_PENDING_PER_TOKEN` = 10 unresolved applications per token (Q-P2B-1) |
+| R-CTO-4 | MUST | ArgusV6TakeoverDesk | P2 | DECIDED | on-chain | | v2.9: the error is `PayeeStillActive` (declared, P1a). P2b: built; the router's fee is paid by the permissionless `withdrawRouterFees` (Q-P2B-4) |
+| R-CTO-5 | MUST | ArgusV6TakeoverDesk | P2 | DECIDED | on-chain | | P2b: built; pull balances per (applicant, asset); `withdrawRefund()` pays all, `withdrawRefundToken(asset)` one (Q-P2B-2) |
+| R-CTO-6 | MUST | ArgusV6TakeoverDesk | P2 | DECIDED | on-chain | | P2b: built (no early-withdrawal entry point) |
+| R-CTO-6b | MUST | ArgusV6TakeoverDesk, ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | | P2b: built; `RefundCredited` / `RefundWithdrawn` carry no asset, so companion `RefundAssetCredited` / `RefundAssetWithdrawn` follow each (Q-P2B-2); `Cancelled(token, appId)` added |
 | R-CTO-7 | MUST | CTO monitor and Safe policy (§8.3) | P2 (parallel) | DECIDED | OFF-CHAIN | | v2.9 §12: excluded from this repo's check |
 | R-CTO-8 | MUST | site UI copy (§8.1) | P2 (parallel) | DECIDED | OFF-CHAIN | | v2.9 §12: excluded from this repo's check |
 | R-FR-1 | MUST | ArgusV6FeeRouter | P1 | DECIDED | on-chain | | |
