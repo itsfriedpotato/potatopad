@@ -173,6 +173,15 @@ contract ArgusV6Token is ERC20, IArgusV6Token {
         return _rewards.totalReclassifiedRaw + _rewards.overflowReclassifiedRaw;
     }
 
+    /// @notice Lifetime quote handed to `accrueQuoteReward` (accepted + overflow), saturating (R-ESC-9, v2.11).
+    function totalAccruedRaw() external view returns (uint256) {
+        uint256 a = _rewards.totalAcceptedRaw;
+        uint256 o = _rewards.overflowReclassifiedRaw;
+        unchecked {
+            return a + o < a ? type(uint256).max : a + o;
+        }
+    }
+
     /// @notice Ledger totals, for the escrow's identity and the invariant tests.
     function ledgerTotals()
         external

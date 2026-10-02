@@ -18,17 +18,24 @@ import {Lane, PayoutMode, PayoutConfig, EscrowBinding} from "./types/ArgusV6Type
 ///         RECEIPTS (R-ESC-1) are balance-derived:
 ///           receipts = ERC-20 balance + 6909 balance + treasuryPaid + creatorDrawn + drawn[BURN] + drawn[LIQUIDITY]
 ///                      + drawn[LOCK] + dividendsPaid + token.totalReclassifiedRaw() + poolForfeitPaid
+///                      + dividendSurplusPaid
 ///         `totalReclassifiedRaw` is an already-drawn term of the dividend lane: the hook books it to the router, not
 ///         here (ESCROW-01). Lane entitlements = share x receipts - drawn: the treasury takes `treasuryBps` off the
 ///         top; the five lanes split the remainder by the launch's allocation. Donations and force-sent quote are
-///         simply income (R-ESC-9). Invariant served: I-3 (solvency to flooring dust) and G3.
+///         simply income (R-ESC-9). v2.11 (R-ESC-9, P1b Q-B7): the dividend lane's share of income the hook never
+///         accrued (a donation, and the per-swap flooring of the slice) can never reach a holder's ledger, so it is
+///         the `dividendSurplus`, paid to the router by `pushTreasury`. Invariant served: I-3 (solvency to flooring
+///         dust) and G3.
 ///
 ///         CREATOR LANE (R-ESC-4, R-ESC-5): the payout config is read live from the CreatorRegistry for the CURRENT
 ///         epoch, so a per-leg recovery or approved payout change moves that leg's address and undrawn balance with
 ///         no call here and no new epoch. A config change (CTO `settleCreator`; identity reassign or migrate
 ///         `settleIdentityChange`) closes the epoch: its leg table is snapshotted and stays pull-claimable forever,
 ///         so a dead or blocklisted old payee can never block the change (I-4, I-11). An IDENTITY epoch's undrawn
-///         goes to `identityCarry` (CTO, reassign) or follows the new key into the next epoch (migrate).
+///         goes to `identityCarry[identityKey]` (CTO, reassign) or follows the new key into the next epoch (migrate).
+///         v2.11 (P1b Q-B4): identity carry is kept PER IDENTITY KEY, so two identities' balances on one launch never
+///         mix; IdentityClaims pays and sweeps per key. v2.11 (P1b Q-B5): the CreatorRegistry can replace a CLOSED
+///         epoch's leg address (`recoverClosedLeg`), and that leg's pull-claimable balance follows it.
 ///         Creator claims are permissionless, callable by contracts, succeed with nothing owed, return the amount
 ///         paid, and report activity to the registry when the caller is the payee being paid or the creator of
 ///         record (R-CR-1b, R-CR-7).
@@ -70,6 +77,8 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
     uint256 public creatorDrawn;
     uint256 public dividendsPaid;
     uint256 public poolForfeitPaid;
+    /// @notice v2.11 R-ESC-9: the dividend lane's share of un-accrued income paid to the router (`pushTreasury`).
+    uint256 public dividendSurplusPaid;
     /// @notice Executor lanes only (BURN, LIQUIDITY, LOCK); `refundBudget` decrements it (R-ESC-7).
     mapping(Lane lane => uint256) public drawn;
 
@@ -78,6 +87,7 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
         uint256 accrued; // creator-lane accrual during the epoch
         uint256 carryIn;
         PayoutMode mode;
+        bytes32 identityKey; // IDENTITY epochs only
         address[] payees;
         uint16[] bps;
     }
@@ -89,8 +99,11 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
     uint256 public currentCarryIn;
     mapping(uint256 epoch => ClosedEpoch) internal _closed;
     mapping(uint256 epoch => mapping(uint256 leg => uint256)) public legDrawn;
-    /// @notice R-ESC-5: the reserved identity balance, payable only through IdentityClaims.
-    uint256 public identityCarry;
+    /// @notice R-ESC-5 (v2.11, P1b Q-B4): the reserved identity balance PER IDENTITY KEY, payable only through
+    ///         IdentityClaims, for that key.
+    mapping(bytes32 identityKey => uint256) public identityCarry;
+    /// @notice Σ `identityCarry` over every key (solvency views; the keys are not enumerable).
+    uint256 public identityCarryTotal;
 
     // ---------------------------------------------------------------- events (P1b names; the PRD's are in the interface)
     event Bound(
@@ -105,10 +118,16 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
         uint256 minCrankRaw
     );
     event EpochClosed(
-        uint256 indexed epoch, PayoutMode mode, uint256 accrued, uint256 carryIn, uint256 toIdentityCarry, uint256 carriedOut
+        uint256 indexed epoch,
+        PayoutMode mode,
+        bytes32 identityKey,
+        uint256 accrued,
+        uint256 carryIn,
+        uint256 toIdentityCarry,
+        uint256 carriedOut
     );
-    event IdentityPaid(address indexed recipient, uint256 amount, uint256 fromCarry);
-    event IdentitySwept(address indexed to, uint256 amount);
+    event IdentityPaid(bytes32 indexed identityKey, address indexed recipient, uint256 amount, uint256 fromCarry);
+    event IdentitySwept(bytes32 indexed identityKey, address indexed to, uint256 amount);
 
     // ---------------------------------------------------------------- errors
     error NotPortal();
@@ -130,6 +149,7 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
     error BadLeg(uint256 leg);
     error BadEpoch(uint256 epoch);
     error IdentityOverdraw(uint256 requested, uint256 available);
+    error EpochNotClosed(uint256 epoch);
 
     constructor(address portal_, IPoolManager poolManager_) {
         if (portal_ == address(0) || address(poolManager_) == address(0)) revert ZeroAddress();
@@ -212,7 +232,7 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
     function receipts() public view returns (uint256) {
         return IERC20(quote).balanceOf(address(this)) + claims6909() + treasuryPaid + creatorDrawn
             + drawn[Lane.BURN] + drawn[Lane.LIQUIDITY] + drawn[Lane.LOCK] + dividendsPaid + token.totalReclassifiedRaw()
-            + poolForfeitPaid;
+            + poolForfeitPaid + dividendSurplusPaid;
     }
 
     /// @notice Receipts after the treasury's share, split across the five lanes.
@@ -247,10 +267,23 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
         return laneAccrued(Lane.CREATOR);
     }
 
-    /// @notice The dividend lane's spending so far: holder payouts + reclassified + marked-pool forfeits. The coverage
-    ///         check holds it, plus the holder's claim, within `laneAccrued(DIVIDENDS)` (R-ESC-1).
+    /// @notice The dividend lane's spending so far: holder payouts + reclassified + marked-pool forfeits + the
+    ///         dividend surplus paid to the router (v2.11). The coverage check holds it, plus the holder's claim, within
+    ///         `laneAccrued(DIVIDENDS)` (R-ESC-1).
     function dividendSpent() public view returns (uint256) {
-        return dividendsPaid + token.totalReclassifiedRaw() + token.poolForfeitRaw();
+        return dividendsPaid + token.totalReclassifiedRaw() + token.poolForfeitRaw() + dividendSurplusPaid;
+    }
+
+    /// @notice v2.11 R-ESC-9 (P1b Q-B7): the dividend share of income that no holder's ledger can ever receive (only
+    ///         the hook accrues): `floor(receipts x dividendShareBps / 10,000) - token.totalAccruedRaw() - paid`.
+    ///         That is a donation's (or force-sent quote's) dividend share, plus the per-swap flooring of the hook's
+    ///         slice and any fee the hook did not accrue on (zero / dust, R-HOOK-6). It is non-decreasing (a fee adds
+    ///         at least its own floored slice to the first term) and never exceeds `laneAccrued(DIVIDENDS)` minus the
+    ///         ledger's input, so paying it can never short a holder. Saturates at 0.
+    function dividendSurplusOwed() public view returns (uint256) {
+        uint256 share = (receipts() * dividendShareBps()) / BPS;
+        uint256 used = token.totalAccruedRaw() + dividendSurplusPaid;
+        return share > used ? share - used : 0;
     }
 
     // ================================================================ creator-lane views (R-ESC-4, R-ESC-5)
@@ -265,10 +298,10 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
         owed = (base * bps) / BPS - legDrawn[epoch][i];
     }
 
-    /// @notice What IdentityClaims may pay out now: the reserved carry plus, on an IDENTITY launch, the undrawn
-    ///         current-epoch identity lane (R-ESC-4, R-ID-4).
-    function identityOwed() public view returns (uint256) {
-        return identityCarry + _currentIdentityUndrawn();
+    /// @notice What IdentityClaims may pay out now to `identityKey`: its reserved carry plus, when it is the CURRENT
+    ///         payout identity, the undrawn current-epoch identity lane (R-ESC-4, R-ESC-5 v2.11, R-ID-4).
+    function identityOwed(bytes32 identityKey) public view returns (uint256) {
+        return identityCarry[identityKey] + _currentIdentityUndrawn(identityKey);
     }
 
     function epochInfo(uint256 epoch)
@@ -318,32 +351,40 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
     }
 
     // ================================================================ identity (R-ESC-4, R-ESC-5, R-ID-4, R-ID-9)
-    /// @notice IdentityClaims only. Pays `amount` to `recipient` (the signed recipient), from the reserved carry first,
-    ///         then the current identity lane. Works inside another contract's unlock (R-ESC-2, E3b).
-    function payIdentity(address recipient, uint256 amount) external nonReentrant {
+    /// @notice IdentityClaims only. Pays `amount` of `identityKey`'s balance to `recipient` (the signed recipient),
+    ///         from that key's reserved carry first, then the current identity lane if `identityKey` is the current
+    ///         payout identity. Works inside another contract's unlock (R-ESC-2, E3b).
+    function payIdentity(bytes32 identityKey, address recipient, uint256 amount) external nonReentrant {
         if (msg.sender != identityClaims) revert NotIdentityClaims();
         if (recipient == address(0)) revert ZeroAddress();
-        uint256 available = identityOwed();
+        uint256 available = identityOwed(identityKey);
         if (amount > available) revert IdentityOverdraw(amount, available);
-        uint256 fromCarry = _drawIdentity(amount);
+        uint256 fromCarry = _drawIdentity(identityKey, amount);
         if (amount != 0) _pay(recipient, amount);
-        emit IdentityPaid(recipient, amount, fromCarry);
+        emit IdentityPaid(identityKey, recipient, amount, fromCarry);
     }
 
-    /// @notice B5 emergency sweep (R-ESC-5, R-ID-9): IdentityClaims only (the Safe's power lives there). Moves the
-    ///         reserved carry plus the undrawn identity lane to `to`. Never changes the config.
-    function emergencySweepIdentity(address to) external nonReentrant returns (uint256 amount) {
+    /// @notice B5 emergency sweep (R-ESC-5, R-ID-9): IdentityClaims only (the Safe's power lives there). Moves
+    ///         `identityKey`'s reserved carry plus, if it is the current payout identity, the undrawn identity lane to
+    ///         `to`. Never changes the config. Per key (v2.11).
+    function emergencySweepIdentity(bytes32 identityKey, address to) external nonReentrant returns (uint256 amount) {
         if (msg.sender != identityClaims) revert NotIdentityClaims();
         if (to == address(0)) revert ZeroAddress();
-        amount = identityOwed();
-        _drawIdentity(amount);
+        amount = identityOwed(identityKey);
+        _drawIdentity(identityKey, amount);
         if (amount != 0) _pay(to, amount);
-        emit IdentitySwept(to, amount);
+        emit IdentitySwept(identityKey, to, amount);
     }
 
-    function _drawIdentity(uint256 amount) internal returns (uint256 fromCarry) {
-        fromCarry = amount < identityCarry ? amount : identityCarry;
-        identityCarry -= fromCarry;
+    /// @dev `amount <= identityOwed(identityKey)` is checked by the caller, so the lane part is only reached when
+    ///      `identityKey` is the current payout identity.
+    function _drawIdentity(bytes32 identityKey, uint256 amount) internal returns (uint256 fromCarry) {
+        uint256 carry = identityCarry[identityKey];
+        fromCarry = amount < carry ? amount : carry;
+        if (fromCarry != 0) {
+            identityCarry[identityKey] = carry - fromCarry;
+            identityCarryTotal -= fromCarry;
+        }
         uint256 fromLane = amount - fromCarry;
         if (fromLane != 0) legDrawn[currentEpoch][0] += fromLane;
         creatorDrawn += amount;
@@ -367,6 +408,9 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
         _closeEpoch(followsNewKey);
     }
 
+    /// @dev v2.11 (P1b Q-B4): an IDENTITY epoch's undrawn goes to `identityCarry[its key]` (CTO, reassign), never a
+    ///      shared counter. On migrate it follows the new key into the next epoch, and so does any carry the old key
+    ///      still has on this launch (R-ID-8: "reserved balances follow").
     function _closeEpoch(bool carryForward) internal {
         uint256 e = currentEpoch;
         PayoutConfig memory c = creatorRegistry.configOf(address(token));
@@ -377,19 +421,47 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
         ce.mode = c.mode;
         (ce.payees, ce.bps) = _legs(c);
 
+        bytes32 key;
         uint256 toCarry;
         uint256 carriedOut;
         if (c.mode == PayoutMode.IDENTITY) {
+            key = creatorRegistry.identityKeyOf(address(token));
+            ce.identityKey = key;
             uint256 undrawn = ce.accrued + ce.carryIn - legDrawn[e][0];
             legDrawn[e][0] += undrawn; // moved out of the closed epoch, whole
-            if (carryForward) carriedOut = undrawn;
-            else toCarry = undrawn;
-            identityCarry += toCarry;
+            if (carryForward) {
+                uint256 oldCarry = identityCarry[key];
+                if (oldCarry != 0) {
+                    identityCarry[key] = 0;
+                    identityCarryTotal -= oldCarry;
+                }
+                carriedOut = undrawn + oldCarry;
+            } else {
+                toCarry = undrawn;
+                identityCarry[key] += toCarry;
+                identityCarryTotal += toCarry;
+            }
         }
         currentEpoch = e + 1;
         currentEpochStart = accruedNow;
         currentCarryIn = carriedOut;
-        emit EpochClosed(e, c.mode, ce.accrued, ce.carryIn, toCarry, carriedOut);
+        emit EpochClosed(e, c.mode, key, ce.accrued, ce.carryIn, toCarry, carriedOut);
+    }
+
+    /// @notice v2.11 (R-ESC-5, R-CR-3, P1b Q-B5): replace a CLOSED epoch's leg address. CreatorRegistry only (the
+    ///         Safe-only entry and its policy live there). The leg's pull-claimable balance follows it, because it is
+    ///         keyed by (epoch, leg), not by address. No current config, no epoch and no activity change here.
+    ///         IDENTITY epochs have no leg address (their undrawn already left for `identityCarry` or the next epoch).
+    function recoverClosedLeg(uint256 epoch, uint256 leg, address newAddress) external {
+        if (msg.sender != address(creatorRegistry)) revert NotCreatorRegistry();
+        if (newAddress == address(0)) revert ZeroAddress();
+        if (epoch >= currentEpoch) revert EpochNotClosed(epoch);
+        ClosedEpoch storage ce = _closed[epoch];
+        if (ce.mode == PayoutMode.IDENTITY) revert WrongPayoutMode(ce.mode);
+        if (leg >= ce.payees.length) revert BadLeg(leg);
+        address old = ce.payees[leg];
+        ce.payees[leg] = newAddress;
+        emit ClosedLegRecovered(epoch, leg, old, newAddress);
     }
 
     // ================================================================ dividends and treasury (R-ESC-3, R-ESC-6)
@@ -414,20 +486,25 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
         emit DividendClaimed(holder, msg.sender, owed);
     }
 
-    /// @notice Permissionless. The treasury lane plus marked-pool forfeits to the router: a 6909 `transfer` first (no
-    ///         unlock) up to the 6909 balance, then ERC-20 for any remainder (donations, force-sent USDC). Never runs
-    ///         inside a holder or creator payout (DL22).
+    /// @notice Permissionless. The treasury lane, marked-pool forfeits and (v2.11, R-ESC-9) the dividend surplus to
+    ///         the router: a 6909 `transfer` first (no unlock) up to the 6909 balance, then ERC-20 for any remainder
+    ///         (donations, force-sent USDC). Never runs inside a holder or creator payout (DL22). Always emits
+    ///         `TreasuryPushed`, `(0, 0)` when nothing is owed (v2.11, §8.4); `DividendSurplusPushed` when non-zero.
     function pushTreasury() external nonReentrant {
         uint256 tre = owedTreasury();
         uint256 forfeit = poolForfeitOwed();
-        uint256 total = tre + forfeit;
-        if (total == 0) return;
-        treasuryPaid += tre;
-        poolForfeitPaid += forfeit;
-        uint256 claims = claims6909();
-        uint256 via6909 = total < claims ? total : claims;
-        if (via6909 != 0) poolManager.transfer(router, quoteId(), via6909);
-        if (total > via6909) IERC20(quote).safeTransfer(router, total - via6909);
+        uint256 surplus = dividendSurplusOwed();
+        uint256 total = tre + forfeit + surplus;
+        if (total != 0) {
+            treasuryPaid += tre;
+            poolForfeitPaid += forfeit;
+            dividendSurplusPaid += surplus;
+            uint256 claims = claims6909();
+            uint256 via6909 = total < claims ? total : claims;
+            if (via6909 != 0) poolManager.transfer(router, quoteId(), via6909);
+            if (total > via6909) IERC20(quote).safeTransfer(router, total - via6909);
+        }
+        if (surplus != 0) emit DividendSurplusPushed(surplus);
         emit TreasuryPushed(tre, forfeit);
     }
 
@@ -517,9 +594,10 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
         }
     }
 
-    function _currentIdentityUndrawn() internal view returns (uint256) {
+    function _currentIdentityUndrawn(bytes32 identityKey) internal view returns (uint256) {
         if (address(token) == address(0)) return 0;
         if (creatorRegistry.configOf(address(token)).mode != PayoutMode.IDENTITY) return 0;
+        if (creatorRegistry.identityKeyOf(address(token)) != identityKey) return 0;
         return creatorAccrued() - currentEpochStart + currentCarryIn - legDrawn[currentEpoch][0];
     }
 

@@ -70,7 +70,8 @@ contract MockTaxHook is IUnlockCallback {
         IERC20(quote).transferFrom(payer, address(pm), fee + surcharge);
         pm.settle();
         uint256 slice = (fee * escrow.dividendShareBps()) / 10_000;
-        uint256 reclassified = slice == 0 && fee == 0 ? 0 : token.accrueQuoteReward(slice);
+        // v2.11 R-HOOK-6: no accrual on a zero or dust fee (a fee whose dividend slice floors to 0).
+        uint256 reclassified = slice == 0 ? 0 : token.accrueQuoteReward(slice);
         if (reclassified > fee) reclassified = fee; // R-HOOK-3
         uint256 toEscrow = fee - reclassified;
         uint256 toRouter = surcharge + reclassified;
@@ -128,6 +129,18 @@ contract MockCreatorRegistry {
         return _config[token];
     }
 
+    /// @notice R-ID-1 key of (provider, subject); `abi.encode` is this mock's choice (P3 fixes the encoding).
+    function keyOf(bytes32 provider, uint256 subject) public pure returns (bytes32) {
+        return keccak256(abi.encode("argus.v6.identity", provider, subject));
+    }
+
+    /// @notice R-CR-6: the current payout identity's key; zero for WALLET / SPLIT.
+    function identityKeyOf(address token) external view returns (bytes32) {
+        PayoutConfig storage c = _config[token];
+        if (c.mode != PayoutMode.IDENTITY) return bytes32(0);
+        return keyOf(c.provider, c.subject);
+    }
+
     /// @notice R-CR-7: escrow-only.
     function markActive(address token) external {
         require(msg.sender == IArgusV6Token(token).escrow(), "escrow only");
@@ -147,6 +160,22 @@ contract MockCreatorRegistry {
             if (creatorOfRecord[token] == c.split[i].wallet) creatorOfRecord[token] = newAddress;
             c.split[i].wallet = newAddress;
         }
+    }
+
+    /// @notice v2.11 R-CR-3 companion shape (P1b Q-B5): the Safe-only entry recovers a CLOSED epoch's leg address. It
+    ///         changes no current config and no `lastActive` (P2 adds the Safe check, `isReserved` and the event).
+    function recoverClosedLeg(address token, uint256 epoch, uint256 leg, address newAddress) external {
+        IArgusV6Escrow(IArgusV6Token(token).escrow()).recoverClosedLeg(epoch, leg, newAddress);
+    }
+
+    /// @notice R-CR-5 / R-ID-7 shape (reassign to another identity): the undrawn stays with the original identity.
+    function reassignToIdentity(address token, bytes32 provider, uint256 subject) external {
+        IArgusV6Escrow(IArgusV6Token(token).escrow()).settleIdentityChange(false);
+        delete _config[token];
+        _config[token].mode = PayoutMode.IDENTITY;
+        _config[token].provider = provider;
+        _config[token].subject = subject;
+        creatorOfRecord[token] = address(0);
     }
 
     /// @notice R-CR-4 shape: settle (close the epoch), then WALLET(newPayout), creator of record = the winner.
@@ -199,26 +228,29 @@ contract MockIdentityClaims is IUnlockCallback {
         pm = pm_;
     }
 
-    function pay(IArgusV6Escrow escrow, address recipient, uint256 amount) external {
-        escrow.payIdentity(recipient, amount);
+    function pay(IArgusV6Escrow escrow, bytes32 key, address recipient, uint256 amount) external {
+        escrow.payIdentity(key, recipient, amount);
     }
 
-    function sweep(IArgusV6Escrow escrow, address to) external returns (uint256) {
-        return escrow.emergencySweepIdentity(to);
+    function sweep(IArgusV6Escrow escrow, bytes32 key, address to) external returns (uint256) {
+        return escrow.emergencySweepIdentity(key, to);
     }
 
-    function payManyInOneUnlock(IArgusV6Escrow[] calldata escrows, address recipient, uint256[] calldata amounts)
-        external
-    {
-        pm.unlock(abi.encode(escrows, recipient, amounts));
+    function payManyInOneUnlock(
+        IArgusV6Escrow[] calldata escrows,
+        bytes32[] calldata keys,
+        address recipient,
+        uint256[] calldata amounts
+    ) external {
+        pm.unlock(abi.encode(escrows, keys, recipient, amounts));
     }
 
     function unlockCallback(bytes calldata data) external returns (bytes memory) {
         require(msg.sender == address(pm), "pm");
-        (IArgusV6Escrow[] memory escrows, address recipient, uint256[] memory amounts) =
-            abi.decode(data, (IArgusV6Escrow[], address, uint256[]));
+        (IArgusV6Escrow[] memory escrows, bytes32[] memory keys, address recipient, uint256[] memory amounts) =
+            abi.decode(data, (IArgusV6Escrow[], bytes32[], address, uint256[]));
         for (uint256 i; i < escrows.length; ++i) {
-            escrows[i].payIdentity(recipient, amounts[i]);
+            escrows[i].payIdentity(keys[i], recipient, amounts[i]);
         }
         return "";
     }

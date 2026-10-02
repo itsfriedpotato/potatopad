@@ -62,29 +62,29 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-HOOK-3 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | |
 | R-HOOK-4 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | |
 | R-HOOK-5 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | |
-| R-HOOK-6 | MUST | ArgusV6TaxHook, ArgusV6Token | P1 | DECIDED | on-chain | | |
+| R-HOOK-6 | MUST | ArgusV6TaxHook, ArgusV6Token | P1 | DECIDED | on-chain | | v2.11 (P1b Q-B6): no accrual on a zero or dust fee (P1c hook) |
 | R-HOOK-7 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | |
 | R-HOOK-8 | MUST | ArgusV6TaxHook | P1 (P4 proves) | OPEN | on-chain | §0 #6, §0 #12 | E1e gas < 5k is measured at P1 (OPEN). `MAX_STEP` 10 is PROVISIONAL (E1a) |
 | R-HOOK-9 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | |
 | R-HOOK-10 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | D4: include |
 | R-HOOK-11 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Portal 8 names kept: `PartialFill`, `InvalidAmount`, `ExactOutputInSnipeWindow` |
 | R-HOOK-12 | MUST | ArgusV6TaxHook | P1 (P4 proves) | DECIDED | on-chain | | E1j, a deployment condition |
-| R-TOK-1 | MUST | ArgusV6Token | P1 | DECIDED | on-chain | | |
+| R-TOK-1 | MUST | ArgusV6Token | P1 | DECIDED | on-chain | | v2.11 (P1b Q-B1): reads its Portal from the deploying TokenFactory's `portal()`, as built |
 | R-TOK-2 | MUST | ArgusV6Token | P1 | DECIDED | on-chain | | |
 | R-TOK-3 | MUST | ArgusV6Token | P1 | DECIDED | on-chain | | |
 | R-TOK-4 | MUST | ArgusV6Token | P1 | DECIDED | on-chain | LV-q4 | Vault exclusion from dividends is frozen at launch |
 | R-TOK-5 | MUST | ArgusV6Token, ArgusV6LineControl | P1 | DECIDED | on-chain | | |
-| R-TOK-6 | MUST | ArgusV6Token | P1 | DECIDED | on-chain | | |
+| R-TOK-6 | MUST | ArgusV6Token | P1 | DECIDED | on-chain | | v2.11 (P1b Q-B2): `bindHook` takes LineControl and checks its bound parts are excluded; the Portal checks the rest of §5 step 6, as built |
 | R-ESC-1 | MUST | ArgusV6Escrow | P1 | DECIDED | on-chain | | |
 | R-ESC-2 | MUST | ArgusV6Escrow | P1 | OPEN | on-chain | §0 #9 | E3b burn-then-take fork test on Arc's PoolManager (P1) |
-| R-ESC-3 | MUST | ArgusV6Escrow | P1 | DECIDED | on-chain | | |
+| R-ESC-3 | MUST | ArgusV6Escrow | P1 | DECIDED | on-chain | | v2.11 (P1b Q-B10): `TreasuryPushed(0, 0)` when nothing is owed; also pushes the dividend surplus (R-ESC-9), with `DividendSurplusPushed` |
 | R-ESC-4 | MUST | ArgusV6Escrow | P1 | DECIDED | on-chain | | Modes depend on CreatorRegistry (P2) |
-| R-ESC-5 | MUST | ArgusV6Escrow | P1 | DECIDED | on-chain | | |
-| R-ESC-6 | MUST | ArgusV6Escrow | P1 | DECIDED | on-chain | | |
+| R-ESC-5 | MUST | ArgusV6Escrow | P1 | DECIDED | on-chain | | v2.11, built in the P1b fixes: identity carry per identity key (Q-B4); `recoverClosedLeg` for a closed epoch's leg address, CreatorRegistry-only (Q-B5; the Safe-only entry is P2); closed-epoch claims pay but are not activity (Q-B3) |
+| R-ESC-6 | MUST | ArgusV6Escrow | P1 | DECIDED | on-chain | | v2.11 (P1b Q-B9): a zero-owed claim succeeds, returns 0 and emits, as built in P1b |
 | R-ESC-7 | MUST | ArgusV6Escrow | P1 | DECIDED | on-chain | | Exercised by the lane executor (P4) |
 | R-ESC-8 | MUST | ArgusV6Escrow | P1 | DECIDED | on-chain | | |
-| R-ESC-9 | MUST | ArgusV6Escrow | P1 | DECIDED | on-chain | | |
-| R-LCK-1 | MUST | ArgusV6Locker | P1 | DECIDED | on-chain | | |
+| R-ESC-9 | MUST | ArgusV6Escrow | P1 | DECIDED | on-chain | | v2.11 (P1b Q-B7), built in the P1b fixes: the dividend share of un-accrued income (`dividendSurplusOwed`) goes to the router through `pushTreasury`; `dividendSurplusPaid` is a paid term of the R-ESC-1 identity |
+| R-LCK-1 | MUST | ArgusV6Locker | P1 | DECIDED | on-chain | | v2.11 (P1b Q-B11): adds settle from the PositionManager's balance; no token approvals, as built |
 | R-LCK-2 | MUST | ArgusV6Locker | P1 | DECIDED | on-chain | | |
 | R-FAC-1 | MUST | TokenFactory, PartsFactory, HookFactory | P1 | DECIDED | on-chain | | |
 | R-FAC-2 | MUST | TokenFactory, PartsFactory, HookFactory | P1 | DECIDED | on-chain | | |

@@ -38,6 +38,9 @@ interface IArgusV6Token is IERC20 {
     // ---------------------------------------------------------------- dividend ledger (R-TOK-3, ESCROW-01)
     /// @notice Reclassified dividend amount; the escrow counts it as an already-drawn dividend term (R-ESC-1).
     function totalReclassifiedRaw() external view returns (uint256);
+    /// @notice Lifetime quote handed to `accrueQuoteReward` (accepted + overflow): every dividend slice the hook ever
+    ///         accrued. The escrow's dividend surplus is measured against it (R-ESC-9, v2.11).
+    function totalAccruedRaw() external view returns (uint256);
     function pendingOf(address holder) external view returns (uint256);
     function rawLiability() external view returns (uint256);
     /// @notice Escrow-only.

@@ -179,9 +179,9 @@ contract ArgusV6EscrowInvariantTest is P1bBase {
     /// forge-config: default.invariant.fail-on-revert = true
     function invariant_I_3_escrowSolvent() public view {
         uint256 holdings = quote.balanceOf(address(escrow)) + _claims(address(escrow));
-        uint256 owed = escrow.owedTreasury() + escrow.poolForfeitOwed() + (escrow.creatorAccrued() - escrow.creatorDrawn())
-            + escrow.laneBudget(Lane.BURN) + escrow.laneBudget(Lane.LIQUIDITY) + escrow.laneBudget(Lane.LOCK)
-            + token.rawLiability();
+        uint256 owed = escrow.owedTreasury() + escrow.poolForfeitOwed() + escrow.dividendSurplusOwed()
+            + (escrow.creatorAccrued() - escrow.creatorDrawn()) + escrow.laneBudget(Lane.BURN)
+            + escrow.laneBudget(Lane.LIQUIDITY) + escrow.laneBudget(Lane.LOCK) + token.rawLiability();
         assertGe(holdings, owed);
     }
 
@@ -189,11 +189,17 @@ contract ArgusV6EscrowInvariantTest is P1bBase {
     ///         dividend lane's spending never exceeds its share.
     /// forge-config: default.invariant.fail-on-revert = true
     function invariant_I_4_drawsWithinEntitlement() public view {
-        assertLe(escrow.creatorDrawn() + escrow.identityCarry(), escrow.creatorAccrued());
+        assertLe(escrow.creatorDrawn() + escrow.identityCarryTotal(), escrow.creatorAccrued());
         assertLe(escrow.drawn(Lane.BURN), escrow.laneAccrued(Lane.BURN));
         assertLe(escrow.drawn(Lane.LIQUIDITY), escrow.laneAccrued(Lane.LIQUIDITY));
         assertLe(escrow.drawn(Lane.LOCK), escrow.laneAccrued(Lane.LOCK));
         assertLe(escrow.dividendSpent() + token.rawLiability(), escrow.laneAccrued(Lane.DIVIDENDS));
+        // v2.11 R-ESC-9: the dividend surplus paid never exceeds the floored dividend share of receipts minus every
+        // slice the hook accrued, i.e. it never takes a holder's quote (checked without the view's saturation).
+        assertLe(
+            token.totalAccruedRaw() + escrow.dividendSurplusPaid(),
+            (escrow.receipts() * escrow.dividendShareBps()) / 10_000
+        );
         // Every leg of every epoch is readable (no leg's drawn exceeds its entitlement: legOwed would underflow).
         for (uint256 e; e <= escrow.currentEpoch(); ++e) {
             (,, address[] memory payees,) = escrow.epochInfo(e);

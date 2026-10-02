@@ -199,24 +199,26 @@ contract ArgusV6P1bForkTest is Test {
         uint256 n = 3;
         IArgusV6Escrow[] memory es = new IArgusV6Escrow[](n);
         uint256[] memory amounts = new uint256[](n);
+        bytes32[] memory keys = new bytes32[](n);
         uint256 total;
         for (uint256 i; i < n; ++i) {
             Launch memory l = _launch(quote, string(abi.encodePacked("E", vm.toString(i))));
             registry.setIdentity(address(l.token), "x", 100 + i);
             _book(l, (i + 1) * 1_000e6);
             es[i] = IArgusV6Escrow(address(l.escrow));
-            amounts[i] = l.escrow.identityOwed();
+            keys[i] = registry.keyOf("x", 100 + i);
+            amounts[i] = l.escrow.identityOwed(keys[i]);
             assertEq(IERC20(quote).balanceOf(address(l.escrow)), 0, "only 6909 claims on hand");
             assertEq(amounts[i], (i + 1) * 140e6);
             total += amounts[i];
         }
         uint256 pmBefore = IERC20(quote).balanceOf(address(PM));
         uint256 before = IERC20(quote).balanceOf(RECIPIENT);
-        identity.payManyInOneUnlock(es, RECIPIENT, amounts);
+        identity.payManyInOneUnlock(es, keys, RECIPIENT, amounts);
         assertEq(IERC20(quote).balanceOf(RECIPIENT) - before, total, "all paid in the same transaction");
         assertEq(pmBefore - IERC20(quote).balanceOf(address(PM)), total, "taken out of the real PoolManager");
         for (uint256 i; i < n; ++i) {
-            assertEq(es[i].identityOwed(), 0);
+            assertEq(es[i].identityOwed(keys[i]), 0);
             assertEq(_claims(quote, address(es[i])), (i + 1) * 860e6 - amounts[i], "burned exactly the payout");
             assertEq(IERC20(quote).balanceOf(address(es[i])), 0);
         }
@@ -244,8 +246,10 @@ contract ArgusV6P1bForkTest is Test {
         assertEq(claimsBefore - _claims(quote, address(l.escrow)), owed - 400e6, "only the shortfall was redeemed");
         uint256 routerBefore = _claims(quote, ROUTER);
         uint256 tre = l.escrow.owedTreasury();
+        uint256 divSurplus = l.escrow.dividendSurplusOwed(); // v2.11 R-ESC-9: the donation's dividend share
+        assertEq(divSurplus, 400e6 * uint256(l.escrow.dividendShareBps()) / 10_000);
         l.escrow.pushTreasury();
-        assertEq(_claims(quote, ROUTER) - routerBefore, tre, "treasury as a 6909 transfer");
+        assertEq(_claims(quote, ROUTER) - routerBefore, tre + divSurplus, "treasury (+ dividend surplus) as a 6909 transfer");
     }
 
     // ================================================================ Arc USDC, §8.5

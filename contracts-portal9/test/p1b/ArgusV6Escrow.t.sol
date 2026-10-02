@@ -138,14 +138,52 @@ contract ArgusV6EscrowTest is P1bBase {
         assertEq(_surplus(), 110_000);
     }
 
+    /// @notice R-ESC-9 v2.11 (P1b Q-B7): a donation's DIVIDEND share can never reach a holder's ledger (only the hook
+    ///         accrues), so `pushTreasury` sends it to the router with the treasury lane, as `DividendSurplusPushed`.
+    ///         Holders' pending is unchanged by the donation; the R-ESC-1 identity still closes on the donations
+    ///         (the new `dividendSurplusPaid` counter is a paid term); the dividend lane never spends past its share.
+    function test_R_ESC_9_donationDividendShareToRouter() public {
+        _give(ALICE, 1e18);
+        _book(1_000_000, 0); // 140,000 accrued to Alice: no surplus
+        assertEq(token.totalAccruedRaw(), 140_000, "every slice the hook accrued");
+        assertEq(escrow.dividendSurplusOwed(), 0);
+        uint256 alicePending = token.pendingOf(ALICE);
+        quote.mint(address(escrow), 100_000); // ERC-20 donation: dividend share 14,000
+        _mintClaimsTo(address(escrow), 10_000); // 6909 donation: dividend share 1,400
+        assertEq(token.pendingOf(ALICE), alicePending, "a donation never reaches a holder's ledger");
+        assertEq(escrow.dividendSurplusOwed(), 15_400);
+        assertEq(escrow.laneAccrued(Lane.DIVIDENDS), 155_400);
+
+        uint256 routerClaims = _claims(ROUTER);
+        vm.expectEmit(address(escrow));
+        emit IArgusV6Escrow.DividendSurplusPushed(15_400);
+        vm.expectEmit(address(escrow));
+        emit IArgusV6Escrow.TreasuryPushed(333_000, 0);
+        vm.prank(KEEPER);
+        escrow.pushTreasury();
+        assertEq(_claims(ROUTER), routerClaims + 333_000 + 15_400, "treasury lane + dividend surplus, 6909 first");
+        assertEq(escrow.dividendSurplusPaid(), 15_400);
+        assertEq(escrow.dividendSurplusOwed(), 0);
+        assertEq(_surplus(), 110_000, "R-ESC-1 identity: the surplus is still exactly the donations");
+        // Alice's whole claim is still covered; the lane's spending is within its share.
+        vm.prank(ALICE);
+        assertEq(escrow.claimDividends(), alicePending);
+        assertLe(escrow.dividendSpent() + token.rawLiability(), escrow.laneAccrued(Lane.DIVIDENDS));
+        // The other lanes keep their share of the donation (R-ESC-9: split as income).
+        assertEq(escrow.laneBudget(Lane.LOCK), 155_400);
+        // Further pushes find nothing: the surplus is non-decreasing and paid once.
+        escrow.pushTreasury();
+        assertEq(escrow.dividendSurplusPaid(), 15_400);
+    }
+
     // ================================================================ R-ESC-2
     /// @notice R-ESC-2 (locked path): a payout redeems ONLY the shortfall: the escrow's own unlock -> burn + take.
     function test_R_ESC_2_redeemsOnlyShortfallLocked() public {
         _book(1_000_000, 0);
         quote.mint(address(escrow), 30_000); // ERC-20 on hand: 30,000; owed treasury now 309,000
         uint256 claimsBefore = _claims(address(escrow));
-        escrow.pushTreasury(); // 6909 transfer, no redemption at all
-        assertEq(_claims(address(escrow)), claimsBefore - 309_000);
+        escrow.pushTreasury(); // 6909 transfer, no redemption at all; + the donation's dividend share (4,200, v2.11)
+        assertEq(_claims(address(escrow)), claimsBefore - 309_000 - 4_200);
         assertEq(quote.balanceOf(address(escrow)), 30_000);
         // A creator claim (144,200 = 20% of 721,000) with 30,000 on hand redeems exactly 114,200.
         uint256 owed = escrow.creatorAccrued();
@@ -162,22 +200,26 @@ contract ArgusV6EscrowTest is P1bBase {
     ///         then takes directly; the deltas net to zero, so the outer unlock settles. Two payouts under one unlock.
     function test_R_ESC_2_burnThenTakeInsideAnotherUnlock() public {
         registry.setIdentity(address(token), "x", 42);
+        bytes32 k = registry.keyOf("x", 42);
         _book(1_000_000, 0);
-        uint256 owed = escrow.identityOwed();
+        uint256 owed = escrow.identityOwed(k);
         assertEq(owed, 140_000);
         IArgusV6Escrow[] memory es = new IArgusV6Escrow[](2);
         es[0] = IArgusV6Escrow(address(escrow));
         es[1] = IArgusV6Escrow(address(escrow));
+        bytes32[] memory keys = new bytes32[](2);
+        keys[0] = k;
+        keys[1] = k;
         uint256[] memory amounts = new uint256[](2);
         amounts[0] = 100_000;
         amounts[1] = 40_000;
-        identity.payManyInOneUnlock(es, ALICE, amounts);
+        identity.payManyInOneUnlock(es, keys, ALICE, amounts);
         assertEq(quote.balanceOf(ALICE), 140_000);
         assertEq(_claims(address(escrow)), 860_000 - 140_000);
-        assertEq(escrow.identityOwed(), 0);
+        assertEq(escrow.identityOwed(k), 0);
         // The same call from a caller that is NOT in an unlock goes through the locked path.
         _book(1_000_000, 0);
-        identity.pay(IArgusV6Escrow(address(escrow)), BOB, 140_000);
+        identity.pay(IArgusV6Escrow(address(escrow)), k, BOB, 140_000);
         assertEq(quote.balanceOf(BOB), 140_000);
     }
 
@@ -201,7 +243,7 @@ contract ArgusV6EscrowTest is P1bBase {
     // ================================================================ R-ESC-3
     /// @notice R-ESC-3: `pushTreasury` is permissionless and pays treasury + `poolForfeitRaw` to the router: 6909
     ///         `transfer` first (no unlock) up to the 6909 balance, ERC-20 for the remainder. `TreasuryPushed(amount,
-    ///         poolForfeit)`. A second push with nothing owed is a no-op.
+    ///         poolForfeit)`. A second push with nothing owed moves nothing and (v2.11) still emits `TreasuryPushed(0, 0)`.
     function test_R_ESC_3_pushTreasury6909FirstThenErc20() public {
         _book(1_000_000, 0);
         uint256 routerClaims = _claims(ROUTER);
@@ -212,6 +254,8 @@ contract ArgusV6EscrowTest is P1bBase {
         assertEq(_claims(ROUTER), routerClaims + 300_000);
         assertEq(escrow.treasuryPaid(), 300_000);
         assertEq(escrow.owedTreasury(), 0);
+        vm.expectEmit(address(escrow));
+        emit IArgusV6Escrow.TreasuryPushed(0, 0);
         escrow.pushTreasury();
         assertEq(escrow.treasuryPaid(), 300_000);
 
@@ -221,12 +265,12 @@ contract ArgusV6EscrowTest is P1bBase {
         executor.draw(IArgusV6Escrow(address(escrow)), 140_000, Lane.LOCK);
         escrow.claimCreator();
         assertEq(_claims(address(escrow)), 0);
-        quote.mint(address(escrow), 1_000); // a donation: 300 to the treasury
+        quote.mint(address(escrow), 1_000); // a donation: 300 to the treasury, 140 dividend share (v2.11)
         routerClaims = _claims(ROUTER);
         uint256 routerErc20 = quote.balanceOf(ROUTER);
         escrow.pushTreasury();
         assertEq(_claims(ROUTER), routerClaims);
-        assertEq(quote.balanceOf(ROUTER), routerErc20 + 300);
+        assertEq(quote.balanceOf(ROUTER), routerErc20 + 300 + 140);
         assertEq(_surplus(), 1_000);
     }
 
@@ -350,63 +394,213 @@ contract ArgusV6EscrowTest is P1bBase {
         assertEq(quote.balanceOf(address(0xBEEF)), 42_000);
     }
 
-    /// @notice R-ESC-5: identity reassign -> the undrawn stays with the original identity (`identityCarry`); migrate ->
-    ///         it follows the new key into the next epoch; a CTO of an identity launch -> `identityCarry`.
+    /// @notice R-ESC-5: identity reassign -> the undrawn stays with the original identity (`identityCarry[key]`);
+    ///         migrate -> it follows the new key into the next epoch; a CTO of an identity launch -> `identityCarry[key]`.
     function test_R_ESC_5_identityReassignMigrateCto() public {
+        bytes32 k1 = registry.keyOf("x", 1);
+        bytes32 k2 = registry.keyOf("github", 2);
+        bytes32 k9 = registry.keyOf("x", 9);
         registry.setIdentity(address(token), "x", 1);
         _book(1_000_000, 0);
-        assertEq(escrow.identityOwed(), 140_000);
+        assertEq(escrow.identityOwed(k1), 140_000);
+        assertEq(escrow.identityOwed(k2), 0, "another key is owed nothing");
         // Migrate: follows the new key.
         registry.migrate(address(token), "github", 2);
         assertEq(escrow.currentEpoch(), 1);
-        assertEq(escrow.identityCarry(), 0);
+        assertEq(escrow.identityCarry(k1), 0);
+        assertEq(escrow.identityCarryTotal(), 0);
         assertEq(escrow.currentCarryIn(), 140_000);
-        assertEq(escrow.identityOwed(), 140_000);
+        assertEq(escrow.identityOwed(k1), 0, "the old key no longer has it");
+        assertEq(escrow.identityOwed(k2), 140_000);
         _book(1_000_000, 0);
-        assertEq(escrow.identityOwed(), 280_000);
-        identity.pay(IArgusV6Escrow(address(escrow)), ALICE, 100_000);
-        // Reassign to a wallet: the identity's undrawn goes to identityCarry; the wallet starts from zero.
+        assertEq(escrow.identityOwed(k2), 280_000);
+        identity.pay(IArgusV6Escrow(address(escrow)), k2, ALICE, 100_000);
+        // Reassign to a wallet: the identity's undrawn goes to its own carry; the wallet starts from zero.
         registry.reassignToWallet(address(token), BOB);
-        assertEq(escrow.identityCarry(), 180_000);
-        assertEq(escrow.identityOwed(), 180_000, "carry stays payable to the identity");
+        assertEq(escrow.identityCarry(k2), 180_000);
+        assertEq(escrow.identityOwed(k2), 180_000, "carry stays payable to the identity");
         _book(1_000_000, 0);
         assertEq(escrow.claimCreator(), 140_000);
         assertEq(quote.balanceOf(BOB), 140_000);
-        identity.pay(IArgusV6Escrow(address(escrow)), ALICE, 180_000);
+        identity.pay(IArgusV6Escrow(address(escrow)), k2, ALICE, 180_000);
         assertEq(quote.balanceOf(ALICE), 280_000);
         vm.expectRevert(abi.encodeWithSelector(ArgusV6Escrow.IdentityOverdraw.selector, 1, 0));
-        identity.pay(IArgusV6Escrow(address(escrow)), ALICE, 1);
+        identity.pay(IArgusV6Escrow(address(escrow)), k2, ALICE, 1);
         // reassign / migrate are identity-only.
         vm.expectRevert(abi.encodeWithSelector(ArgusV6Escrow.WrongPayoutMode.selector, PayoutMode.WALLET));
         registry.migrate(address(token), "x", 3);
 
-        // CTO of an identity launch: the old identity's undrawn goes to identityCarry.
+        // CTO of an identity launch: the old identity's undrawn goes to its carry.
         registry.setIdentity(address(token), "x", 9);
         _book(1_000_000, 0);
-        uint256 lane = escrow.identityOwed();
+        uint256 lane = escrow.identityOwed(k9);
         desk.approve(address(token), NEWW);
-        assertEq(escrow.identityCarry(), lane);
-        assertEq(escrow.identityOwed(), lane);
+        assertEq(escrow.identityCarry(k9), lane);
+        assertEq(escrow.identityOwed(k9), lane);
+        assertEq(escrow.identityCarryTotal(), lane);
     }
 
-    /// @notice R-ESC-5 (B5, IdentityClaims' emergency sweep, P3): the sweep moves carry + undrawn identity lane to any address, IdentityClaims
-    ///         only, and never changes the config. `payIdentity` is IdentityClaims-only and bounded by what is owed.
+    /// @notice R-ESC-5 v2.11 (P1b Q-B4): identity carry is kept PER IDENTITY. Identity A is reassigned to identity B,
+    ///         then B is CTO'd: A's and B's reserved balances sit under their own keys and never mix. IdentityClaims
+    ///         pays and sweeps per key; one key can never draw the other's balance; `identityCarryTotal` is the sum.
+    function test_R_ESC_5_identityCarryPerKeyTwoIdentities() public {
+        bytes32 kA = registry.keyOf("x", 0xA);
+        bytes32 kB = registry.keyOf("github", 0xB);
+        registry.setIdentity(address(token), "x", 0xA);
+        _book(1_000_000, 0); // A: 140,000
+        identity.pay(IArgusV6Escrow(address(escrow)), kA, ALICE, 40_000); // A claims part
+        registry.reassignToIdentity(address(token), "github", 0xB); // A -> B: A's 100,000 reserved for A
+        assertEq(escrow.identityCarry(kA), 100_000);
+        assertEq(escrow.identityOwed(kA), 100_000);
+        assertEq(escrow.identityOwed(kB), 0, "B starts from zero");
+        _book(2_000_000, 0); // B: 280,000
+        assertEq(escrow.identityOwed(kB), 280_000);
+        assertEq(escrow.identityOwed(kA), 100_000, "A's carry is not B's lane");
+
+        desk.approve(address(token), NEWW); // B is CTO'd: B's undrawn to B's own carry
+        assertEq(escrow.identityCarry(kA), 100_000, "A untouched by B's CTO");
+        assertEq(escrow.identityCarry(kB), 280_000);
+        assertEq(escrow.identityCarryTotal(), 380_000);
+        (PayoutMode m1,,,) = escrow.epochInfo(1);
+        assertEq(uint8(m1), uint8(PayoutMode.IDENTITY));
+
+        // Per-key pay: B cannot draw A's balance, and A cannot draw B's.
+        vm.expectRevert(abi.encodeWithSelector(ArgusV6Escrow.IdentityOverdraw.selector, 280_001, 280_000));
+        identity.pay(IArgusV6Escrow(address(escrow)), kB, BOB, 280_001);
+        vm.expectEmit(address(escrow));
+        emit ArgusV6Escrow.IdentityPaid(kB, BOB, 280_000, 280_000);
+        identity.pay(IArgusV6Escrow(address(escrow)), kB, BOB, 280_000);
+        assertEq(escrow.identityOwed(kA), 100_000);
+        // Per-key sweep (B5): only A's balance moves.
+        vm.expectEmit(address(escrow));
+        emit ArgusV6Escrow.IdentitySwept(kA, address(0x5AFE5), 100_000);
+        assertEq(identity.sweep(IArgusV6Escrow(address(escrow)), kA, address(0x5AFE5)), 100_000);
+        assertEq(quote.balanceOf(address(0x5AFE5)), 100_000);
+        assertEq(escrow.identityCarryTotal(), 0);
+        assertEq(escrow.identityOwed(kA) + escrow.identityOwed(kB), 0);
+        // The CTO winner's lane is separate from both.
+        _book(1_000_000, 0);
+        assertEq(escrow.claimCreator(), 140_000);
+        assertEq(quote.balanceOf(NEWW), 140_000);
+        assertEq(_surplus(), 0);
+    }
+
+    /// @notice R-ESC-5 (migrate; the identity rule itself is P3): any carry the old key still holds on this launch follows the new key with
+    ///         the undrawn lane ("reserved balances follow"). Here A -> B (reassign, A's carry) -> A (reassign back)
+    ///         -> migrate A to A'.
+    function test_R_ESC_5_migrateCarriesTheOldKeysCarry() public {
+        bytes32 kA = registry.keyOf("x", 0xA);
+        bytes32 kA2 = registry.keyOf("x", 0xA2);
+        registry.setIdentity(address(token), "x", 0xA);
+        _book(1_000_000, 0);
+        registry.reassignToIdentity(address(token), "github", 0xB); // A's 140,000 -> carry[A]
+        registry.reassignToIdentity(address(token), "x", 0xA); // B's 0 -> carry[B]; back to A
+        _book(1_000_000, 0); // A's lane 140,000 + carry[A] 140,000
+        assertEq(escrow.identityOwed(kA), 280_000);
+        registry.migrate(address(token), "x", 0xA2);
+        assertEq(escrow.identityCarry(kA), 0);
+        assertEq(escrow.identityOwed(kA), 0);
+        assertEq(escrow.identityOwed(kA2), 280_000, "lane and the old key's carry both follow the new key");
+        assertEq(escrow.identityCarryTotal(), 0);
+    }
+
+    /// @notice R-ESC-5 (B5, IdentityClaims' emergency sweep, P3): the sweep moves a key's carry + undrawn identity
+    ///         lane to any address, IdentityClaims only, and never changes the config. `payIdentity` is
+    ///         IdentityClaims-only and bounded by what that key is owed.
     function test_R_ESC_5_emergencySweepAndIdentityAuth() public {
+        bytes32 k = registry.keyOf("x", 1);
         registry.setIdentity(address(token), "x", 1);
         _book(1_000_000, 0);
         vm.expectRevert(ArgusV6Escrow.NotIdentityClaims.selector);
-        escrow.payIdentity(ALICE, 1);
+        escrow.payIdentity(k, ALICE, 1);
         vm.expectRevert(ArgusV6Escrow.NotIdentityClaims.selector);
-        escrow.emergencySweepIdentity(ALICE);
+        escrow.emergencySweepIdentity(k, ALICE);
         vm.expectRevert(abi.encodeWithSelector(ArgusV6Escrow.IdentityOverdraw.selector, 140_001, 140_000));
-        identity.pay(IArgusV6Escrow(address(escrow)), ALICE, 140_001);
-        assertEq(identity.sweep(IArgusV6Escrow(address(escrow)), address(0x5AFE5)), 140_000);
+        identity.pay(IArgusV6Escrow(address(escrow)), k, ALICE, 140_001);
+        bytes32 other = registry.keyOf("x", 2);
+        vm.expectRevert(abi.encodeWithSelector(ArgusV6Escrow.IdentityOverdraw.selector, 1, 0));
+        identity.pay(IArgusV6Escrow(address(escrow)), other, ALICE, 1);
+        assertEq(identity.sweep(IArgusV6Escrow(address(escrow)), other, address(0x5AFE5)), 0, "another key: nothing");
+        assertEq(identity.sweep(IArgusV6Escrow(address(escrow)), k, address(0x5AFE5)), 140_000);
         assertEq(quote.balanceOf(address(0x5AFE5)), 140_000);
         assertEq(uint8(registry.configOf(address(token)).mode), uint8(PayoutMode.IDENTITY), "config untouched");
-        assertEq(escrow.identityOwed(), 0);
+        assertEq(escrow.identityOwed(k), 0);
         // Identity launches pay only through IdentityClaims.
         vm.expectRevert(abi.encodeWithSelector(ArgusV6Escrow.WrongPayoutMode.selector, PayoutMode.IDENTITY));
         escrow.claimCreator();
+    }
+
+    /// @notice R-ESC-5 v2.11 (P1b Q-B5; the recovery rule itself is P2): the CreatorRegistry (whose Safe-only entry is P2; mocked) replaces a
+    ///         CLOSED epoch's leg address, and the old payee's pull-claimable balance follows it, partly drawn or not.
+    ///         No current config, epoch or `lastActive` change; its own event. Refused: not the registry, the current
+    ///         epoch, a bad leg, address zero, an IDENTITY epoch.
+    function test_R_ESC_5_recoverClosedLeg() public {
+        _setSplit3(ALICE, BOB, NEWW);
+        _book(1_000_000, 0); // legs 70,000 / 42,000 / 28,000
+        escrow.claimCreatorLeg(0, 2); // NEWW drew its 28,000
+        desk.approve(address(token), address(0xC70)); // CTO: epoch 0 closed
+        assertEq(escrow.currentEpoch(), 1);
+        uint256 calls = registry.markActiveCalls(address(token));
+        uint64 last = registry.lastActive(address(token));
+
+        vm.expectRevert(ArgusV6Escrow.NotCreatorRegistry.selector);
+        escrow.recoverClosedLeg(0, 1, address(0xBEEF));
+        vm.expectRevert(abi.encodeWithSelector(ArgusV6Escrow.EpochNotClosed.selector, 1));
+        registry.recoverClosedLeg(address(token), 1, 0, address(0xBEEF));
+        vm.expectRevert(abi.encodeWithSelector(ArgusV6Escrow.BadLeg.selector, 3));
+        registry.recoverClosedLeg(address(token), 0, 3, address(0xBEEF));
+        vm.expectRevert(ArgusV6Escrow.ZeroAddress.selector);
+        registry.recoverClosedLeg(address(token), 0, 1, address(0));
+
+        vm.expectEmit(address(escrow));
+        emit IArgusV6Escrow.ClosedLegRecovered(0, 1, BOB, address(0xBEEF));
+        registry.recoverClosedLeg(address(token), 0, 1, address(0xBEEF));
+        (address payee,, uint256 owed) = escrow.legOwed(0, 1);
+        assertEq(payee, address(0xBEEF));
+        assertEq(owed, 42_000, "the old payee's balance followed the new address");
+        (address p0,, uint256 o0) = escrow.legOwed(0, 0);
+        assertEq(p0, ALICE, "other legs untouched");
+        assertEq(o0, 70_000);
+        // A partly drawn leg: only its remainder follows (here nothing is left).
+        registry.recoverClosedLeg(address(token), 0, 2, address(0xF00D));
+        (, , uint256 o2) = escrow.legOwed(0, 2);
+        assertEq(o2, 0);
+        // Current config, epoch and activity untouched.
+        assertEq(escrow.currentEpoch(), 1);
+        assertEq(registry.configOf(address(token)).wallet, address(0xC70));
+        assertEq(registry.markActiveCalls(address(token)), calls);
+        assertEq(registry.lastActive(address(token)), last);
+        // The new address claims (pull) the old balance.
+        vm.prank(address(0xBEEF));
+        assertEq(escrow.claimCreatorLeg(0, 1), 42_000);
+        assertEq(quote.balanceOf(address(0xBEEF)), 42_000);
+        assertEq(quote.balanceOf(BOB), 0);
+
+        // An IDENTITY epoch has no leg address to recover.
+        registry.setIdentity(address(token), "x", 5);
+        _book(1_000_000, 0);
+        registry.reassignToWallet(address(token), ALICE); // closes epoch 1 (IDENTITY)
+        vm.expectRevert(abi.encodeWithSelector(ArgusV6Escrow.WrongPayoutMode.selector, PayoutMode.IDENTITY));
+        registry.recoverClosedLeg(address(token), 1, 0, address(0xBEEF));
+    }
+
+    /// @notice R-ESC-5 / R-CR-7 v2.11 (P1b Q-B3): a closed epoch's payee claiming its old balance is PAID, but it is
+    ///         not CTO activity. A current payee's self-claim and the creator of record's claim are.
+    function test_R_ESC_5_closedEpochClaimPaysButIsNotActivity() public {
+        _setSplit3(ALICE, BOB, NEWW);
+        _book(1_000_000, 0);
+        desk.approve(address(token), address(0xC70)); // closes epoch 0; creator of record -> the winner
+        uint256 calls = registry.markActiveCalls(address(token));
+        vm.expectEmit(address(escrow));
+        emit IArgusV6Escrow.CreatorClaimed(address(token), 1, BOB, BOB, 42_000, true, false);
+        vm.prank(BOB);
+        assertEq(escrow.claimCreatorLeg(0, 1), 42_000, "paid");
+        assertEq(quote.balanceOf(BOB), 42_000);
+        assertEq(registry.markActiveCalls(address(token)), calls, "a closed-epoch payee's claim is not activity");
+        // The current payee's (zero) self-claim is.
+        vm.prank(address(0xC70));
+        escrow.claimCreator();
+        assertEq(registry.markActiveCalls(address(token)), calls + 1);
     }
 
     // ================================================================ R-ESC-6
@@ -430,8 +624,15 @@ contract ArgusV6EscrowTest is P1bBase {
         assertEq(quote.balanceOf(BOB), b);
         assertEq(quote.balanceOf(KEEPER), 0);
         assertApproxEqAbs(a + b, 140_000, 2);
+        // v2.11 (P1b Q-B9): a claim with nothing owed succeeds, returns 0 and emits.
+        vm.expectEmit(address(escrow));
+        emit IArgusV6Escrow.DividendClaimed(ALICE, ALICE, 0);
         vm.prank(ALICE);
         assertEq(escrow.claimDividends(), 0, "nothing owed: succeeds with 0");
+        vm.expectEmit(address(escrow));
+        emit IArgusV6Escrow.DividendClaimed(BOB, KEEPER, 0);
+        vm.prank(KEEPER);
+        assertEq(escrow.claimDividendsFor(BOB), 0);
         assertEq(_surplus(), 0);
     }
 
@@ -588,8 +789,8 @@ contract ArgusV6EscrowReentrancyTest is P1bBase {
             abi.encodeWithSignature("pushTreasury()"),
             abi.encodeWithSignature("drawBudget(uint256,uint8)", uint256(1), uint8(1)),
             abi.encodeWithSignature("refundBudget(uint8,uint256)", uint8(1), uint256(0)),
-            abi.encodeWithSignature("payIdentity(address,uint256)", CREATOR, uint256(0)),
-            abi.encodeWithSignature("emergencySweepIdentity(address)", CREATOR)
+            abi.encodeWithSignature("payIdentity(bytes32,address,uint256)", bytes32(0), CREATOR, uint256(0)),
+            abi.encodeWithSignature("emergencySweepIdentity(bytes32,address)", bytes32(0), CREATOR)
         ];
         for (uint256 i; i < reentries.length; ++i) {
             uint256 snap = vm.snapshotState();

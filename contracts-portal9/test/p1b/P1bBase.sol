@@ -129,7 +129,7 @@ abstract contract P1bBase is Test {
     function _surplus() internal view returns (uint256) {
         uint256 left = quote.balanceOf(address(escrow)) + _claims(address(escrow)) + escrow.treasuryPaid()
             + escrow.creatorDrawn() + escrow.drawn(Lane.BURN) + escrow.drawn(Lane.LIQUIDITY) + escrow.drawn(Lane.LOCK)
-            + escrow.dividendsPaid() + token.totalReclassifiedRaw() + escrow.poolForfeitPaid();
+            + escrow.dividendsPaid() + token.totalReclassifiedRaw() + escrow.poolForfeitPaid() + escrow.dividendSurplusPaid();
         uint256 right = hook.bookedToEscrowPlusReclassified();
         require(left >= right, "R-ESC-1 shortfall");
         return left - right;
