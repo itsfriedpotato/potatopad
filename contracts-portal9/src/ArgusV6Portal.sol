@@ -30,22 +30,36 @@ import {IArgusV6Locker} from "./interfaces/IArgusV6Locker.sol";
 import {IArgusV6TaxHook} from "./interfaces/IArgusV6TaxHook.sol";
 import {IArgusV6CreatorRegistry} from "./interfaces/IArgusV6CreatorRegistry.sol";
 import {IArgusV6IdentityClaims} from "./interfaces/IArgusV6IdentityClaims.sol";
+import {IArgusV6BasketFactory} from "./interfaces/IArgusV6Baskets.sol";
 import {ArgusV6Fees} from "./libraries/ArgusV6Fees.sol";
 import {ArgusV6LaunchMath} from "./libraries/ArgusV6LaunchMath.sol";
 import {
-    LaunchParams,
-    LaunchRecord,
-    PayoutConfig,
-    PayoutMode,
-    QuoteKind,
-    EscrowBinding,
-    TaxHookConfig,
-    Lane
+    LaunchParams, LaunchRecord, PayoutConfig, PayoutMode, EscrowBinding, TaxHookConfig, Lane
 } from "./types/ArgusV6Types.sol";
 
-/// @dev R-POR-11: the counterparts' `portal()` getter (lane executor, CreatorRegistry, TakeoverDesk, factories).
+// R-POR-11 (v2.13 Q-D3): the getters the cross-check reads. Declared here, at file level, because the contracts that
+// expose them belong to other phases (P2a CreatorRegistry, P2b TakeoverDesk, P3 IdentityClaims, P4a lane executor)
+// and their interface files are not the Portal's to edit. The names are the ones those contracts already expose.
+
+/// @dev `portal()`: the factories, the lane executor, CreatorRegistry, TakeoverDesk and IdentityClaims.
 interface IPortalBound {
     function portal() external view returns (address);
+}
+
+/// @dev CreatorRegistry: its one-shot wiring to the desk and IdentityClaims.
+interface IRegistryWiring {
+    function takeoverDesk() external view returns (address);
+    function identityClaims() external view returns (address);
+}
+
+/// @dev TakeoverDesk: its CreatorRegistry.
+interface IDeskWiring {
+    function registry() external view returns (address);
+}
+
+/// @dev Lane executor: its lock vault (a constructor immutable, R-LV-1 q5 / P4a Q-7).
+interface IExecutorWiring {
+    function lockVault() external view returns (address);
 }
 
 /// @title ArgusV6Portal - launch orchestration (PRD §5, §6.1, §6.15)
@@ -66,7 +80,9 @@ interface IPortalBound {
 ///
 ///         RESERVED ADDRESSES (R-POR-8): `isReserved(token, addr)` also answers for the IN-FLIGHT launch's token, hook,
 ///         escrow and locker (v2.12, P2a Q-P2A-8): their predicted addresses are recorded before step 3 validates
-///         anything, so the CreatorRegistry's `bind` at step 9 sees them.
+///         anything, so the CreatorRegistry's `bind` at step 9 sees them. v2.13 (Q-D10): every EARLIER launch's token
+///         (`isPortal9Launch`), hook, escrow and locker (`isLaunchPart`, recorded at step 13) are reserved for every
+///         launch, line-wide.
 contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransient {
     using StateLibrary for IPoolManager;
 
@@ -116,6 +132,8 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
     bool public wired;
     mapping(address token => LaunchRecord) internal _launches;
     address[] internal _tokens;
+    /// @inheritdoc IArgusV6Portal
+    mapping(address addr => bool) public isLaunchPart;
 
     /// @dev What one launch carries between its steps (stack depth).
     struct Terms {
@@ -188,24 +206,56 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
     function wire(PortalWiring calldata w) external {
         if (msg.sender != deployer) revert NotDeployer();
         if (wired) revert AlreadyWired();
+        // v2.13 (Q-D2): the BasketFactory and the Zap are required too (mocks until P2b).
         if (
             w.tokenFactory == address(0) || w.partsFactory == address(0) || w.hookFactory == address(0)
                 || w.laneExecutor == address(0) || w.creatorRegistry == address(0) || w.takeoverDesk == address(0)
-                || w.identityClaims == address(0) || w.lockVault == address(0)
+                || w.identityClaims == address(0) || w.lockVault == address(0) || w.basketFactory == address(0)
+                || w.zap == address(0)
         ) revert ZeroAddress();
-        address[6] memory bound =
-            [w.tokenFactory, w.partsFactory, w.hookFactory, w.laneExecutor, w.creatorRegistry, w.takeoverDesk];
-        for (uint256 i; i < 6; ++i) {
-            if (IPortalBound(bound[i]).portal() != address(this)) revert WiringMismatch(bound[i]);
+        // v2.13 (Q-D3), the full cross-check: `portal()` on the factories, lane executor, CreatorRegistry, TakeoverDesk
+        // and IdentityClaims.
+        address[7] memory bound = [
+            w.tokenFactory,
+            w.partsFactory,
+            w.hookFactory,
+            w.laneExecutor,
+            w.creatorRegistry,
+            w.takeoverDesk,
+            w.identityClaims
+        ];
+        for (uint256 i; i < 7; ++i) {
+            _expect(bound[i], IPortalBound.portal.selector, address(this));
         }
-        IArgusV6PartsFactory pf = IArgusV6PartsFactory(w.partsFactory);
-        if (
-            pf.laneExecutor() != w.laneExecutor || pf.poolManager() != address(poolManager)
-                || pf.positionManager() != address(positionManager)
-        ) revert WiringMismatch(w.partsFactory);
+        // The PartsFactory's lane executor, PoolManager and PositionManager.
+        _expect(w.partsFactory, IArgusV6PartsFactory.laneExecutor.selector, w.laneExecutor);
+        _expect(w.partsFactory, IArgusV6PartsFactory.poolManager.selector, address(poolManager));
+        _expect(w.partsFactory, IArgusV6PartsFactory.positionManager.selector, address(positionManager));
+        // The CreatorRegistry <-> TakeoverDesk <-> IdentityClaims triangle, and the executor's vault.
+        _expect(w.creatorRegistry, IRegistryWiring.takeoverDesk.selector, w.takeoverDesk);
+        _expect(w.creatorRegistry, IRegistryWiring.identityClaims.selector, w.identityClaims);
+        _expect(w.takeoverDesk, IDeskWiring.registry.selector, w.creatorRegistry);
+        _expect(w.laneExecutor, IExecutorWiring.lockVault.selector, w.lockVault);
+        // Builder addition: the BasketFactory must ANSWER `isBasket` (every `isReserved` calls it, so a BasketFactory
+        // without it would refuse every launch of this immutable Portal). `_expect` sends one zero argument word, so
+        // this asks `isBasket(address(0))` and requires `false`.
+        _expect(w.basketFactory, IArgusV6BasketFactory.isBasket.selector, address(0));
         _w = w;
         wired = true;
         emit Wired(w);
+    }
+
+    /// @dev R-POR-11: `target.sel(0)` must answer exactly one word equal to `want`; anything else (a revert, no code,
+    ///      other data) names `target`. One zero argument word is always sent: a getter with no parameter ignores it.
+    function _expect(address target, bytes4 sel, address want) internal view {
+        bool ok;
+        assembly ("memory-safe") {
+            mstore(0x00, sel)
+            mstore(0x04, 0)
+            ok := staticcall(gas(), target, 0x00, 0x24, 0x00, 0x20)
+            ok := and(ok, and(eq(returndatasize(), 0x20), eq(mload(0x00), shr(96, shl(96, want)))))
+        }
+        if (!ok) revert WiringMismatch(target);
     }
 
 
@@ -581,6 +631,10 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         r.tickBond = c.tickBond;
         r.tokenIsToken0 = !c.q0;
         _tokens.push(c.token);
+        // v2.13 (Q-D10): this launch's parts are reserved for every later launch (the token via `isPortal9Launch`).
+        isLaunchPart[c.hook] = true;
+        isLaunchPart[c.escrow] = true;
+        isLaunchPart[c.locker] = true;
 
         LaunchedData memory e = LaunchedData({
             poolId: poolId,
@@ -622,18 +676,21 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
                 || addr == address(poolManager) || addr == address(positionManager) || addr == address(lineControl)
                 || addr == address(quoteRegistry) || addr == feeRouter
         ) return true;
+        // This launch's own parts, including the in-flight launch's predicted ones (v2.12).
         LaunchRecord storage r = _launches[token];
         if (addr == r.hook || addr == r.escrow || addr == r.locker) return true;
+        // v2.13 (Q-D10): every Portal 9 launch's token, hook, escrow and locker, line-wide.
+        if (isLaunchPart[addr] || _launches[addr].poolId != bytes32(0)) return true;
         PortalWiring storage w = _w;
         if (
             addr == w.tokenFactory || addr == w.partsFactory || addr == w.hookFactory || addr == w.laneExecutor
                 || addr == w.creatorRegistry || addr == w.takeoverDesk || addr == w.identityClaims
                 || addr == w.lockVault || addr == w.basketFactory || addr == w.zap
         ) return true;
-        // (v2.5) every registered price reader, and every basket (admitted as a BASKET quote; P2b).
-        IArgusV6QuoteRegistry reg = quoteRegistry;
-        if (reg.isPriceReader(addr)) return true;
-        return reg.kind(addr) == QuoteKind.BASKET && reg.admitted(addr);
+        // (v2.5) every registered price reader, kept forever (v2.13 Q-D12), and every basket the BasketFactory ever
+        // created, admitted or not (v2.13 Q-D2).
+        if (quoteRegistry.isPriceReader(addr)) return true;
+        return IArgusV6BasketFactory(w.basketFactory).isBasket(addr);
     }
 
     /// @inheritdoc IArgusV6Portal

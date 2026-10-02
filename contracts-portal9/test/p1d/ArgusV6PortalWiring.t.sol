@@ -18,7 +18,9 @@ import {IArgusV6FactoryWiring} from "../../src/interfaces/IArgusV6Factories.sol"
 import {IArgusV6QuoteRegistry} from "../../src/interfaces/IArgusV6QuoteRegistry.sol";
 import {LaunchParams, TaxHookConfig} from "../../src/types/ArgusV6Types.sol";
 import {P1dBase} from "./P1dBase.sol";
-import {MockP1dCreatorRegistry, MockP1dTakeoverDesk, MockP1dLaneExecutor} from "./mocks/P1dMocks.sol";
+import {
+    MockP1dCreatorRegistry, MockP1dTakeoverDesk, MockP1dLaneExecutor, MockP1dIdentityClaims
+} from "./mocks/P1dMocks.sol";
 
 /// @notice The factories (R-FAC-1, R-FAC-2, R-FAC-3, PORTAL-11) and the Portal's one-shot wiring with its cross-check
 ///         (R-POR-1, R-POR-11, §10 step 2), plus the hook-salt miner (B2) and the size gate on the deployed contracts
@@ -26,7 +28,7 @@ import {MockP1dCreatorRegistry, MockP1dTakeoverDesk, MockP1dLaneExecutor} from "
 contract ArgusV6PortalWiringTest is P1dBase {
     address constant STRANGER = address(0x5757);
 
-    /// @dev A fresh, UNWIRED Portal with fresh factories and counterparts already pointing at it.
+    /// @dev A fresh, UNWIRED Portal with fresh factories and counterparts already pointing at it (and at each other).
     struct Fresh {
         ArgusV6Portal portal;
         ArgusV6TokenFactory tf;
@@ -35,12 +37,14 @@ contract ArgusV6PortalWiringTest is P1dBase {
         MockP1dLaneExecutor ex;
         MockP1dCreatorRegistry cr;
         MockP1dTakeoverDesk dk;
+        MockP1dIdentityClaims ic;
     }
 
     function _fresh() internal returns (Fresh memory f) {
         f.ex = new MockP1dLaneExecutor();
         f.cr = new MockP1dCreatorRegistry();
         f.dk = new MockP1dTakeoverDesk();
+        f.ic = new MockP1dIdentityClaims();
         f.tf = new ArgusV6TokenFactory(DEPLOYER);
         f.pf = new ArgusV6PartsFactory(DEPLOYER, address(pm), address(posm), address(f.ex));
         f.hf = new ArgusV6HookFactory(DEPLOYER);
@@ -58,9 +62,7 @@ contract ArgusV6PortalWiringTest is P1dBase {
         f.pf.setPortal(address(f.portal));
         f.hf.setPortal(address(f.portal));
         vm.stopPrank();
-        f.ex.setPortal(address(f.portal));
-        f.cr.setPortal(address(f.portal));
-        f.dk.setPortal(address(f.portal));
+        _pointAt(address(f.portal), f.cr, f.dk, f.ex, f.ic);
     }
 
     function _w(Fresh memory f) internal view returns (PortalWiring memory w) {
@@ -71,13 +73,29 @@ contract ArgusV6PortalWiringTest is P1dBase {
         w.laneExecutor = address(f.ex);
         w.creatorRegistry = address(f.cr);
         w.takeoverDesk = address(f.dk);
+        w.identityClaims = address(f.ic);
+    }
+
+    function _wireExpect(Fresh memory f, PortalWiring memory w, bytes memory err) internal {
+        vm.prank(DEPLOYER);
+        vm.expectRevert(err);
+        f.portal.wire(w);
+    }
+
+    function _mismatch(address who) internal pure returns (bytes memory) {
+        return abi.encodeWithSelector(IArgusV6Portal.WiringMismatch.selector, who);
     }
 
     // ================================================================ R-POR-11 / R-POR-1 / §10 step 2
-    /// @notice R-POR-11: the deployer-only one-shot `wire` cross-checks every wired address against its counterpart -
-    ///         each factory's `portal()`, the PartsFactory's lane executor, PoolManager and PositionManager, and the
-    ///         lane executor's, CreatorRegistry's and TakeoverDesk's `portal()` - and launches stay paused until it
-    ///         passes. R-POR-1: after it, nothing on the Portal can be set again.
+    /// @notice R-POR-11 (v2.13 Q-D3, the full cross-check): the deployer-only one-shot `wire` refuses a zero in any of
+    ///         its ten slots (v2.13 Q-D2: the BasketFactory and the Zap too) and cross-checks, each with its own
+    ///         negative case naming the counterpart:
+    ///         - `portal()` on the three factories, the lane executor, CreatorRegistry, TakeoverDesk and IdentityClaims;
+    ///         - the PartsFactory's lane executor, PoolManager and PositionManager;
+    ///         - `creatorRegistry.takeoverDesk()` and `.identityClaims()`; `takeoverDesk.registry()`;
+    ///         - `laneExecutor.lockVault()` equals the wired vault;
+    ///         - (builder addition) the BasketFactory answers `isBasket`, and `isBasket(0)` is false.
+    ///         Launches stay paused until it passes; R-POR-1: after it, nothing on the Portal can be set again.
     function test_R_POR_11_wireCrossChecksAndLaunchesPausedUntilWired() public {
         Fresh memory f = _fresh();
         assertFalse(f.portal.wired());
@@ -92,10 +110,8 @@ contract ArgusV6PortalWiringTest is P1dBase {
         vm.expectRevert(IArgusV6Portal.NotDeployer.selector);
         f.portal.wire(w);
 
-        // A zero in any required slot.
-        address[8] memory req =
-            [w.tokenFactory, w.partsFactory, w.hookFactory, w.laneExecutor, w.creatorRegistry, w.takeoverDesk, w.identityClaims, w.lockVault];
-        for (uint256 i; i < 8; ++i) {
+        // A zero in any of the ten slots.
+        for (uint256 i; i < 10; ++i) {
             PortalWiring memory z = _w(f);
             if (i == 0) z.tokenFactory = address(0);
             if (i == 1) z.partsFactory = address(0);
@@ -105,22 +121,22 @@ contract ArgusV6PortalWiringTest is P1dBase {
             if (i == 5) z.takeoverDesk = address(0);
             if (i == 6) z.identityClaims = address(0);
             if (i == 7) z.lockVault = address(0);
-            vm.prank(DEPLOYER);
-            vm.expectRevert(IArgusV6Portal.ZeroAddress.selector);
-            f.portal.wire(z);
-            req[i];
+            if (i == 8) z.basketFactory = address(0);
+            if (i == 9) z.zap = address(0);
+            _wireExpect(f, z, abi.encodeWithSelector(IArgusV6Portal.ZeroAddress.selector));
         }
 
-        // Each counterpart in turn points at ANOTHER Portal (the fixture's): WiringMismatch names it.
-        address[6] memory other = [
+        // `portal()`: each of the seven counterparts in turn is the fixture's, which points at ANOTHER Portal.
+        address[7] memory other = [
             address(tokenFactory),
             address(partsFactory),
             address(hookFactory),
             address(executor),
             address(creatorRegistry),
-            address(desk)
+            address(desk),
+            address(identity)
         ];
-        for (uint256 i; i < 6; ++i) {
+        for (uint256 i; i < 7; ++i) {
             PortalWiring memory m = _w(f);
             if (i == 0) m.tokenFactory = other[i];
             if (i == 1) m.partsFactory = other[i];
@@ -128,35 +144,12 @@ contract ArgusV6PortalWiringTest is P1dBase {
             if (i == 3) m.laneExecutor = other[i];
             if (i == 4) m.creatorRegistry = other[i];
             if (i == 5) m.takeoverDesk = other[i];
-            vm.prank(DEPLOYER);
-            vm.expectRevert(abi.encodeWithSelector(IArgusV6Portal.WiringMismatch.selector, other[i]));
-            f.portal.wire(m);
+            if (i == 6) m.identityClaims = other[i];
+            _wireExpect(f, m, _mismatch(other[i]));
         }
-        // The R-POR-11 example: partsFactory.laneExecutor() == laneExecutor (and its PoolManager / PositionManager).
-        {
-            PortalWiring memory m = _w(f);
-            MockP1dLaneExecutor ex2 = new MockP1dLaneExecutor();
-            ex2.setPortal(address(f.portal));
-            m.laneExecutor = address(ex2);
-            vm.prank(DEPLOYER);
-            vm.expectRevert(abi.encodeWithSelector(IArgusV6Portal.WiringMismatch.selector, address(f.pf)));
-            f.portal.wire(m);
-            ArgusV6PartsFactory pfBadPm = new ArgusV6PartsFactory(DEPLOYER, address(0xBAD), address(posm), address(f.ex));
-            vm.prank(DEPLOYER);
-            pfBadPm.setPortal(address(f.portal));
-            m = _w(f);
-            m.partsFactory = address(pfBadPm);
-            vm.prank(DEPLOYER);
-            vm.expectRevert(abi.encodeWithSelector(IArgusV6Portal.WiringMismatch.selector, address(pfBadPm)));
-            f.portal.wire(m);
-            ArgusV6PartsFactory pfBadPosm = new ArgusV6PartsFactory(DEPLOYER, address(pm), address(0xBAD), address(f.ex));
-            vm.prank(DEPLOYER);
-            pfBadPosm.setPortal(address(f.portal));
-            m.partsFactory = address(pfBadPosm);
-            vm.prank(DEPLOYER);
-            vm.expectRevert(abi.encodeWithSelector(IArgusV6Portal.WiringMismatch.selector, address(pfBadPosm)));
-            f.portal.wire(m);
-        }
+        _checkPartsFactory(f);
+        _checkTriangleAndVault(f);
+        _checkBasketFactory(f);
 
         // The cross-check passes: Wired(w), and then it is locked.
         vm.expectEmit(address(f.portal));
@@ -167,6 +160,69 @@ contract ArgusV6PortalWiringTest is P1dBase {
         vm.prank(DEPLOYER);
         vm.expectRevert(IArgusV6Portal.AlreadyWired.selector);
         f.portal.wire(w);
+    }
+
+    /// @dev The R-POR-11 example: partsFactory.laneExecutor() == laneExecutor; and its PoolManager / PositionManager.
+    function _checkPartsFactory(Fresh memory f) internal {
+        PortalWiring memory m = _w(f);
+        MockP1dLaneExecutor ex2 = new MockP1dLaneExecutor();
+        ex2.setPortal(address(f.portal));
+        ex2.setLockVault(address(vault));
+        m.laneExecutor = address(ex2);
+        _wireExpect(f, m, _mismatch(address(f.pf)));
+        ArgusV6PartsFactory pfBadPm = new ArgusV6PartsFactory(DEPLOYER, address(0xBAD), address(posm), address(f.ex));
+        vm.prank(DEPLOYER);
+        pfBadPm.setPortal(address(f.portal));
+        m = _w(f);
+        m.partsFactory = address(pfBadPm);
+        _wireExpect(f, m, _mismatch(address(pfBadPm)));
+        ArgusV6PartsFactory pfBadPosm = new ArgusV6PartsFactory(DEPLOYER, address(pm), address(0xBAD), address(f.ex));
+        vm.prank(DEPLOYER);
+        pfBadPosm.setPortal(address(f.portal));
+        m.partsFactory = address(pfBadPosm);
+        _wireExpect(f, m, _mismatch(address(pfBadPosm)));
+    }
+
+    /// @dev v2.13 Q-D3: the CreatorRegistry <-> TakeoverDesk <-> IdentityClaims triangle and the executor's vault, one
+    ///      broken link at a time (everything else, `portal()` included, is right).
+    function _checkTriangleAndVault(Fresh memory f) internal {
+        PortalWiring memory w = _w(f);
+        // creatorRegistry.takeoverDesk() names another desk.
+        f.cr.setWiring(address(0xD35C), address(f.ic));
+        _wireExpect(f, w, _mismatch(address(f.cr)));
+        // creatorRegistry.identityClaims() names another IdentityClaims.
+        f.cr.setWiring(address(f.dk), address(0x1D));
+        _wireExpect(f, w, _mismatch(address(f.cr)));
+        f.cr.setWiring(address(f.dk), address(f.ic));
+        // takeoverDesk.registry() names another registry.
+        f.dk.setRegistry(address(0x4E6));
+        _wireExpect(f, w, _mismatch(address(f.dk)));
+        f.dk.setRegistry(address(f.cr));
+        // laneExecutor.lockVault() differs from the wired vault: both directions.
+        f.ex.setLockVault(address(0x7A17));
+        _wireExpect(f, w, _mismatch(address(f.ex)));
+        f.ex.setLockVault(address(vault));
+        PortalWiring memory v = _w(f);
+        v.lockVault = address(0x7A17);
+        _wireExpect(f, v, _mismatch(address(f.ex)));
+        // A counterpart without the getter at all (no code) is a mismatch too, never a bubbled revert.
+        PortalWiring memory n = _w(f);
+        n.identityClaims = address(0xC0DE1E55);
+        _wireExpect(f, n, _mismatch(address(0xC0DE1E55)));
+    }
+
+    /// @dev Builder addition (v2.13 Q-D2): the BasketFactory must answer `isBasket` - every `isReserved` calls it - and
+    ///      `isBasket(0)` must be false.
+    function _checkBasketFactory(Fresh memory f) internal {
+        PortalWiring memory w = _w(f);
+        w.basketFactory = address(0xBA5CE7); // no code
+        _wireExpect(f, w, _mismatch(address(0xBA5CE7)));
+        w.basketFactory = address(new MockP1dTakeoverDesk()); // code, but no `isBasket`
+        _wireExpect(f, w, _mismatch(w.basketFactory));
+        basketFactory.setBasket(address(0), true);
+        w.basketFactory = address(basketFactory);
+        _wireExpect(f, w, _mismatch(address(basketFactory)));
+        basketFactory.setBasket(address(0), false);
     }
 
     /// @notice R-POR-1: no owner and no admin function. The Portal's only state-changing entry points are `launch`,

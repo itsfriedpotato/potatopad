@@ -7,7 +7,8 @@ import {IArgusV6Token} from "../../../src/interfaces/IArgusV6Token.sol";
 import {PayoutConfig, PayoutMode} from "../../../src/types/ArgusV6Types.sol";
 
 /// @notice P1d mock of the CreatorRegistry (P2), kept to `IArgusV6CreatorRegistry` exactly as it is on this branch, plus
-///         the `portal()` getter the Portal's R-POR-11 cross-check reads and a test setter for it. `bind` stores the
+///         the `portal()`, `takeoverDesk()` and `identityClaims()` getters the Portal's R-POR-11 cross-check reads
+///         (v2.13 Q-D3; P2a's names) and test setters for them. `bind` stores the
 ///         config verbatim (so `configOf` returns what the Portal passed), records the launcher as creator of record,
 ///         and - to test v2.12 Q-P2A-8 - asks the Portal's `isReserved` about the in-flight launch's own token, hook,
 ///         escrow and locker and about every payee, recording the answers. It refuses a reserved payee, as the real
@@ -29,6 +30,11 @@ contract MockP1dCreatorRegistry is IArgusV6CreatorRegistry {
 
     function setPortal(address p) external {
         portal = p;
+    }
+
+    function setWiring(address desk_, address identityClaims_) external {
+        takeoverDesk = desk_;
+        identityClaims = identityClaims_;
     }
 
     function bind(address token, PayoutConfig calldata config, address launcher) external {
@@ -117,29 +123,56 @@ contract MockP1dCreatorRegistry is IArgusV6CreatorRegistry {
     }
 }
 
-/// @notice P1d mock of the TakeoverDesk (P2): only the `portal()` getter the Portal's R-POR-11 cross-check reads.
+/// @notice P1d mock of the TakeoverDesk (P2b): only the `portal()` and `registry()` getters the Portal's R-POR-11
+///         cross-check reads (v2.13 Q-D3; P2b's names).
 contract MockP1dTakeoverDesk {
     address public portal;
+    address public registry;
 
     function setPortal(address p) external {
         portal = p;
     }
+
+    function setRegistry(address r) external {
+        registry = r;
+    }
 }
 
-/// @notice P1d mock of the lane executor (P4): only the `portal()` getter (R-POR-11; R-EX-1 reads `launches`).
+/// @notice P1d mock of the lane executor (P4): only the `portal()` and `lockVault()` getters (R-POR-11 v2.13 Q-D3; P4a's
+///         names; R-EX-1 reads `launches`).
 contract MockP1dLaneExecutor {
     address public portal;
+    address public lockVault;
 
     function setPortal(address p) external {
         portal = p;
     }
+
+    function setLockVault(address v) external {
+        lockVault = v;
+    }
 }
 
-/// @notice P1d mock of IdentityClaims (P3): the provider allowlist (R-ID-1) the Portal reads for an IDENTITY payout.
+/// @notice P1d mock of IdentityClaims (P3): the provider allowlist (R-ID-1) the Portal reads for an IDENTITY payout, and
+///         the `portal()` getter of the R-POR-11 cross-check (v2.13 Q-D3).
 contract MockP1dIdentityClaims {
     mapping(bytes32 provider => bool) public isProvider;
+    address public portal;
 
     function addProvider(bytes32 p) external {
         isProvider[p] = true;
+    }
+
+    function setPortal(address p) external {
+        portal = p;
+    }
+}
+
+/// @notice P1d mock of the BasketFactory (P2b): `isBasket` (v2.13 Q-D2), true for every basket it "created".
+contract MockP1dBasketFactory {
+    mapping(address addr => bool) public isBasket;
+
+    function setBasket(address b, bool v) external {
+        isBasket[b] = v;
     }
 }

@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {Lane, EscrowBinding} from "../types/ArgusV6Types.sol";
+import {IArgusV6Token} from "./IArgusV6Token.sol";
 
 /// @title IArgusV6Escrow - per-launch lanes, 6909-aware accounting, creator/identity payout, settle
 /// @notice PRD §4.1, §6.4. Phase P1 (§12); creator-lane modes depend on CreatorRegistry (P2).
@@ -89,6 +90,11 @@ interface IArgusV6Escrow {
     function bind(EscrowBinding calldata b) external;
     /// @notice §5 step 7: asserted by the Portal (`SharesMismatch`).
     function sharesHash() external view returns (bytes32);
+    /// @notice v2.13 (R-EX-1, P4a report §8.1): the bound views the lane executor reads (public on the escrow since P1b).
+    function token() external view returns (IArgusV6Token);
+    function quote() external view returns (address);
+    function laneExecutor() external view returns (address);
+    function laneBudget(Lane lane) external view returns (uint256);
     /// @notice The dividend share of every fee, bps; exact by construction (§5 step 3).
     function dividendShareBps() external view returns (uint16);
     function receipts() external view returns (uint256);

@@ -39,7 +39,8 @@ import {LaunchParams, LaunchRecord, PayoutMode, QuoteKind, PricePoolSpec} from "
 import {MockLockVault} from "../../mocks/MockLockVault.sol";
 import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
 import {
-    MockP1dCreatorRegistry, MockP1dTakeoverDesk, MockP1dLaneExecutor, MockP1dIdentityClaims
+    MockP1dCreatorRegistry, MockP1dTakeoverDesk, MockP1dLaneExecutor, MockP1dIdentityClaims,
+    MockP1dBasketFactory
 } from "../mocks/P1dMocks.sol";
 
 /// @notice A public router for the fork (tx.origin = msg.sender = the trader).
@@ -163,8 +164,12 @@ contract ArgusV6P1dForkTest is Test {
         hookFactory.setPortal(address(portal));
         vm.stopPrank();
         creatorRegistry.setPortal(address(portal));
+        creatorRegistry.setWiring(address(desk), address(identity));
         desk.setPortal(address(portal));
+        desk.setRegistry(address(creatorRegistry));
         executor.setPortal(address(portal));
+        executor.setLockVault(address(vault));
+        identity.setPortal(address(portal));
         PortalWiring memory w = PortalWiring({
             tokenFactory: address(tokenFactory),
             partsFactory: address(partsFactory),
@@ -174,8 +179,8 @@ contract ArgusV6P1dForkTest is Test {
             takeoverDesk: address(desk),
             identityClaims: address(identity),
             lockVault: address(vault),
-            basketFactory: address(0),
-            zap: address(0)
+            basketFactory: address(new MockP1dBasketFactory()),
+            zap: address(0x2A9)
         });
         vm.prank(DEPLOYER);
         portal.wire(w);

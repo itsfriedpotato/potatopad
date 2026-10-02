@@ -373,8 +373,9 @@ contract ArgusV6TaxHook is IArgusV6TaxHook {
             if (refreshed) past = _atOrPast(open, lvl);
         }
         if (!past) return;
-        // The confirming read: the shared price, refreshed first if older than the near-bond interval (v2.6).
-        (bool ok, uint256 price) = b.usdQuote ? (true, 1e18) : _sharedBondPrice(BOND_REFRESH_NEAR_BLOCKS);
+        // The confirming read: the shared price, refreshed first if older than the near-bond interval (v2.6), with the
+        // refresh's `interval - 1` maxAge (v2.13 Q-D9): a stored price is reused only while younger than 120 blocks.
+        (bool ok, uint256 price) = b.usdQuote ? (true, 1e18) : _sharedBondPrice(BOND_REFRESH_NEAR_BLOCKS - 1);
         if (!ok) return;
         uint256 mcap = _mcapUsd(open, price, b.quoteDecimals);
         if (mcap < b.mcapUsd) return;

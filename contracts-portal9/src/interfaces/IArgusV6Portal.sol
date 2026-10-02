@@ -4,8 +4,9 @@ pragma solidity 0.8.26;
 import {LaunchParams, PermitData, LaunchRecord, PayoutMode} from "../types/ArgusV6Types.sol";
 
 /// @notice §10 step 2 / R-POR-11: the singletons the Portal is wired to by its one-shot deployer setter (P1d name).
-///         The factories, lane executor, CreatorRegistry and TakeoverDesk need the Portal's address, so the Portal is
-///         deployed after them and takes them here; `basketFactory` and `zap` are P2b and may be zero until then.
+///         The factories, lane executor, CreatorRegistry, TakeoverDesk and IdentityClaims need the Portal's address, so
+///         the Portal is deployed after them and takes them here. v2.13 (Q-D2): `basketFactory` and `zap` (P2b) are
+///         required non-zero too (mocks in tests until P2b).
 struct PortalWiring {
     address tokenFactory;
     address partsFactory;
@@ -111,9 +112,11 @@ interface IArgusV6Portal {
 
     // ---------------------------------------------------------------- wiring (§10 step 2, R-POR-11)
     /// @notice Deployer-only, once, then locked: stores `w` and cross-checks every wired address against its
-    ///         counterpart (each factory's `portal()`, the PartsFactory's lane executor / PoolManager / PositionManager,
-    ///         the lane executor's, CreatorRegistry's and TakeoverDesk's `portal()`). `launch` refuses
-    ///         (`LaunchesPaused`) until it has passed.
+    ///         counterpart (v2.13 Q-D3): `portal()` on the three factories, the lane executor, CreatorRegistry,
+    ///         TakeoverDesk and IdentityClaims; the PartsFactory's lane executor / PoolManager / PositionManager;
+    ///         `creatorRegistry.takeoverDesk()` and `.identityClaims()`; `takeoverDesk.registry()`;
+    ///         `laneExecutor.lockVault()`; every slot non-zero, the BasketFactory answering `isBasket`. Any failure is
+    ///         `WiringMismatch(counterpart)`. `launch` refuses (`LaunchesPaused`) until it has passed.
     function wire(PortalWiring calldata w) external;
 
     /// @notice True once `wire` has passed its cross-check.
@@ -126,8 +129,12 @@ interface IArgusV6Portal {
         view
         returns (bytes32 hash, uint256 seedAmountNow, uint16 treasuryBps, uint256 launchFee, uint256 priceUsed);
 
-    /// @notice Reserved-address check, exported for the registry and the desk (R-POR-8, PORTAL-04).
+    /// @notice Reserved-address check, exported for the registry and the desk (R-POR-8, PORTAL-04). v2.13 (Q-D10): every
+    ///         Portal 9 launch's token, hook, escrow and locker are reserved whatever `token` is asked about.
     function isReserved(address token, address addr) external view returns (bool);
+
+    /// @notice R-POR-8 v2.13 (Q-D10): true for every launched hook, escrow and locker (recorded at §5 step 13).
+    function isLaunchPart(address addr) external view returns (bool);
 
     /// @notice R-POR-10 / R-FAC-2: token address = CREATE2(keccak(portal, creator, tokenSalt)).
     function predictToken(address creator, bytes32 tokenSalt, string calldata name, string calldata symbol)

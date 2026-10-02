@@ -40,7 +40,13 @@ import {
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
 import {MockKindReader, MockUniV3Pool} from "../p1a/mocks/PriceVenueMocks.sol";
 import {MockLockVault} from "../mocks/MockLockVault.sol";
-import {MockP1dCreatorRegistry, MockP1dTakeoverDesk, MockP1dLaneExecutor, MockP1dIdentityClaims} from "./mocks/P1dMocks.sol";
+import {
+    MockP1dCreatorRegistry,
+    MockP1dTakeoverDesk,
+    MockP1dLaneExecutor,
+    MockP1dIdentityClaims,
+    MockP1dBasketFactory
+} from "./mocks/P1dMocks.sol";
 
 /// @notice A stateless public router: `who` swaps through it (tx.origin = msg.sender = who in the tests).
 contract P1dTrader is IUnlockCallback {
@@ -114,6 +120,8 @@ abstract contract P1dBase is Test {
     MockP1dTakeoverDesk desk;
     MockP1dLaneExecutor executor;
     MockP1dIdentityClaims identity;
+    MockP1dBasketFactory basketFactory;
+    address constant ZAP = address(0x2A9);
     MockLockVault vault;
     P1dTrader trader;
     uint256 nonce;
@@ -139,6 +147,7 @@ abstract contract P1dBase is Test {
         // forge-lint: disable-next-line(unsafe-typecast)
         identity.addProvider(bytes32("x"));
         vault = new MockLockVault();
+        basketFactory = new MockP1dBasketFactory();
         trader = new P1dTrader(IPoolManager(address(pm)));
 
         deployCodeTo("MockTokens.sol:MockERC20D", abi.encode("USD Coin", "USDC", uint8(6)), USDC);
@@ -182,11 +191,26 @@ abstract contract P1dBase is Test {
         partsFactory.setPortal(address(portal));
         hookFactory.setPortal(address(portal));
         vm.stopPrank();
-        creatorRegistry.setPortal(address(portal));
-        desk.setPortal(address(portal));
-        executor.setPortal(address(portal));
+        _pointAt(address(portal), creatorRegistry, desk, executor, identity);
         vm.prank(DEPLOYER);
         portal.wire(_wiring());
+    }
+
+    /// @dev The counterparts' side of R-POR-11 (v2.13 Q-D3): each points at the Portal and at each other.
+    function _pointAt(
+        address portal_,
+        MockP1dCreatorRegistry cr,
+        MockP1dTakeoverDesk dk,
+        MockP1dLaneExecutor ex,
+        MockP1dIdentityClaims ic
+    ) internal {
+        cr.setPortal(portal_);
+        cr.setWiring(address(dk), address(ic));
+        dk.setPortal(portal_);
+        dk.setRegistry(address(cr));
+        ex.setPortal(portal_);
+        ex.setLockVault(address(vault));
+        ic.setPortal(portal_);
     }
 
     function _wiring() internal view returns (PortalWiring memory w) {
@@ -198,8 +222,8 @@ abstract contract P1dBase is Test {
         w.takeoverDesk = address(desk);
         w.identityClaims = address(identity);
         w.lockVault = address(vault);
-        w.basketFactory = address(0xBA5CE7);
-        w.zap = address(0x2A9);
+        w.basketFactory = address(basketFactory);
+        w.zap = ZAP;
     }
 
     function _admitPriced(address q, uint8 dec, uint256 priceUsd) internal {

@@ -622,8 +622,8 @@ contract ArgusV6PortalTest is P1dBase {
             address(vault),
             address(executor),
             DEAD,
-            address(0xBA5CE7), // basketFactory (wired)
-            address(0x2A9), // zap (wired)
+            address(basketFactory), // basketFactory (wired)
+            ZAP, // zap (wired)
             address(reader) // a registered price reader
         ];
         for (uint256 i; i < all.length; ++i) {
@@ -666,6 +666,95 @@ contract ArgusV6PortalTest is P1dBase {
             o.openingBuyQuote = 1e6;
             o.openingBuyRecipient = own[i];
             _expectLaunchRevert(o, abi.encodeWithSelector(IArgusV6Portal.ReservedAddress.selector, own[i]));
+        }
+    }
+
+    /// @notice R-POR-8 v2.13 (Q-D10): every Portal 9 launch's parts are reserved LINE-WIDE. Launch A's token
+    ///         (`isPortal9Launch`), hook, escrow and locker (`isLaunchPart`, recorded at step 13) are refused in launch B
+    ///         as a WALLET payee, a SPLIT leg, a snipe-list entry and the opening-buy recipient, and `isReserved` answers
+    ///         true for them whatever token it is asked about (B's, an unrelated address - what the desk asks for a CTO
+    ///         applicant). After B launches, B's parts are reserved for A too.
+    function test_R_POR_8_launchPartsReservedLineWide() public {
+        address a = _launch(_params(CREATOR, quotes[0]), CREATOR);
+        LaunchRecord memory ra = portal.launches(a);
+        address[4] memory parts = [a, ra.hook, ra.escrow, ra.locker];
+        assertTrue(portal.isPortal9Launch(a));
+        assertFalse(portal.isLaunchPart(a), "the token is reserved through isPortal9Launch");
+        for (uint256 i = 1; i < 4; ++i) {
+            assertTrue(portal.isLaunchPart(parts[i]), "hook, escrow, locker recorded at step 13");
+        }
+        assertFalse(portal.isLaunchPart(PAYEE));
+
+        _fund(quotes[1], CREATOR, 1e40);
+        for (uint256 i; i < 4; ++i) {
+            address x = parts[i];
+            bytes memory err = abi.encodeWithSelector(IArgusV6Portal.ReservedAddress.selector, x);
+            LaunchParams memory w = _params(CREATOR, quotes[1]);
+            w.payout.wallet = x;
+            _expectLaunchRevert(w, err);
+            LaunchParams memory sp = _splitParams(quotes[1], 3);
+            sp.payout.split[1].wallet = x;
+            _expectLaunchRevert(sp, err);
+            LaunchParams memory sn = _params(CREATOR, quotes[1]);
+            sn.snipeList = new address[](2);
+            sn.snipeList[0] = address(0x5101);
+            sn.snipeList[1] = x;
+            _expectLaunchRevert(sn, err);
+            LaunchParams memory o = _params(CREATOR, quotes[1]);
+            o.openingBuyQuote = 1e6;
+            o.openingBuyRecipient = x;
+            _expectLaunchRevert(o, err);
+            // From any token: B's predicted token, an unrelated address, the zero address.
+            assertTrue(portal.isReserved(portal.predictToken(CREATOR, w.tokenSalt, w.name, w.symbol), x));
+            assertTrue(portal.isReserved(address(0x1234), x));
+            assertTrue(portal.isReserved(address(0), x));
+        }
+
+        // B launches; its parts are now reserved for A (and anyone).
+        address b = _launch(_params(CREATOR, quotes[1]), CREATOR);
+        LaunchRecord memory rb = portal.launches(b);
+        address[4] memory bParts = [b, rb.hook, rb.escrow, rb.locker];
+        for (uint256 i; i < 4; ++i) {
+            assertTrue(portal.isReserved(a, bParts[i]), "B's parts reserved for A");
+            assertTrue(portal.isReserved(address(0x1234), bParts[i]));
+        }
+        assertFalse(portal.isReserved(a, PAYEE), "an ordinary wallet is still not reserved");
+    }
+
+    /// @notice R-POR-8 v2.13 (Q-D2): "every basket" = `basketFactory.isBasket(addr)`, true for every basket the factory
+    ///         ever created, admitted or not. A created basket that the registry never admitted is reserved from any
+    ///         token and refused as a payee; once the factory says no, it is not.
+    function test_R_POR_8_everyBasketTheFactoryCreated() public {
+        address basket = address(0xBA5E7);
+        assertFalse(portal.isReserved(address(0x1), basket));
+        basketFactory.setBasket(basket, true); // created, never admitted
+        assertFalse(reg.admitted(basket));
+        assertTrue(portal.isReserved(address(0x1), basket));
+        LaunchParams memory p = _params(CREATOR, quotes[0]);
+        p.payout.wallet = basket;
+        _fund(quotes[0], CREATOR, 1e40);
+        _expectLaunchRevert(p, abi.encodeWithSelector(IArgusV6Portal.ReservedAddress.selector, basket));
+        // Every non-reserved answer asks the factory.
+        vm.expectCall(address(basketFactory), abi.encodeCall(basketFactory.isBasket, (PAYEE)));
+        assertFalse(portal.isReserved(address(0x1), PAYEE));
+    }
+
+    /// @notice §5 step 13 / R-POR-10 (v2.13): `launches(token)` returns the record with `positionId` filled - the
+    ///         locker's position, whose PositionManager NFT the locker owns, in this launch's pool. The lane executor
+    ///         reads it there. Both orderings; two launches get two positions.
+    function test_R_POR_10_launchRecordPositionIdIsTheLockers() public {
+        uint256 prev;
+        for (uint256 i; i < 2; ++i) {
+            address token = _launch(_params(CREATOR, quotes[i]), CREATOR);
+            LaunchRecord memory r = portal.launches(token);
+            assertGt(r.positionId, 0);
+            assertTrue(r.positionId != prev, "one position per launch");
+            prev = r.positionId;
+            assertEq(r.positionId, ArgusV6Locker(r.locker).positionId(), "the locker's position");
+            assertEq(IERC721(address(posm)).ownerOf(r.positionId), r.locker, "owned by the locker");
+            (PoolKey memory k,) = posm.getPoolAndPositionInfo(r.positionId);
+            assertEq(PoolId.unwrap(k.toId()), r.poolId, "in this launch's pool");
+            assertEq(address(k.hooks), r.hook);
         }
     }
 
