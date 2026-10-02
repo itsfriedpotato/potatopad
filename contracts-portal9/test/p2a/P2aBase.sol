@@ -60,7 +60,7 @@ abstract contract P2aBase is Test {
         executor = new MockLaneExecutor();
         vault = new MockLockVault();
         lineControl = new ArgusV6LineControl(SAFE, address(0));
-        registry = new ArgusV6CreatorRegistry(SAFE);
+        registry = new ArgusV6CreatorRegistry(SAFE, address(this));
         desk = new MockDeskP2a();
         identity = new MockIdentityP2a();
         desk.setRegistry(registry);

@@ -56,11 +56,13 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
     bytes32 public constant HEARTBEAT_TYPEHASH =
         keccak256("Heartbeat(address token,uint8 leg,address payee,uint256 deadline,uint256 nonce)");
 
-    /// @notice §10 step 2: the only address that may call `wire`, once.
+    /// @notice §10 step 2: the only address that may call `wire`, once. An explicit constructor argument (v2.13,
+    ///         Q-D1, R-POR-11): deploys go through the CREATE2 deployer, so `msg.sender` here is that contract.
     address public immutable deployer;
-    IArgusV6Portal public portal;
-    IArgusV6TakeoverDesk public takeoverDesk;
-    IArgusV6IdentityClaims public identityClaims;
+    /// @notice R-POR-11 (v2.13, Q-D3): the Portal's cross-check reads these three.
+    address public portal;
+    address public takeoverDesk;
+    address public identityClaims;
 
     /// @dev One launch. SPLIT legs live in `_split` (WALLET and IDENTITY keep it empty).
     struct Launch {
@@ -108,19 +110,20 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
     error SignatureExpired(uint256 deadline);
     error BadSignature();
 
-    constructor(address safe_) ArgusV6SafeOwned(safe_) EIP712("ArgusV6CreatorRegistry", "1") {
-        deployer = msg.sender;
+    constructor(address safe_, address deployer_) ArgusV6SafeOwned(safe_) EIP712("ArgusV6CreatorRegistry", "1") {
+        if (deployer_ == address(0)) revert ZeroAddress();
+        deployer = deployer_;
     }
 
     // ================================================================ wiring (§10 step 2)
     /// @notice Breaks the Portal / desk / IdentityClaims address cycle: deployer-only, once, then locked.
     function wire(address portal_, address takeoverDesk_, address identityClaims_) external {
         if (msg.sender != deployer) revert NotDeployer();
-        if (address(portal) != address(0)) revert AlreadyWired();
+        if (portal != address(0)) revert AlreadyWired();
         if (portal_ == address(0) || takeoverDesk_ == address(0) || identityClaims_ == address(0)) revert ZeroAddress();
-        portal = IArgusV6Portal(portal_);
-        takeoverDesk = IArgusV6TakeoverDesk(takeoverDesk_);
-        identityClaims = IArgusV6IdentityClaims(identityClaims_);
+        portal = portal_;
+        takeoverDesk = takeoverDesk_;
+        identityClaims = identityClaims_;
         emit Wired(portal_, takeoverDesk_, identityClaims_);
     }
 
@@ -128,7 +131,7 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
     /// @notice Portal-only, once per token (§5 step 9). Validates the config (R-CR-1), stores it, sets
     ///         `lastActive = now` and `creatorOfRecord = launcher` (the permit signer on `launchWithPermit`).
     function bind(address token, PayoutConfig calldata config, address launcher) external {
-        if (msg.sender != address(portal) || msg.sender == address(0)) revert NotPortal();
+        if (msg.sender != portal || msg.sender == address(0)) revert NotPortal();
         Launch storage l = _launch[token];
         if (l.escrow != address(0)) revert AlreadyBound();
         if (launcher == address(0)) revert ZeroAddress();
@@ -213,7 +216,7 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
     ///         pull-claimable, or goes to `identityCarry` for an identity); (2) config <- WALLET(newPayout); (3) creator
     ///         of record = newPayout, `lastActive = now`. Every pending request is cleared.
     function ctoApply(address token, address newPayout) external {
-        if (msg.sender != address(takeoverDesk) || msg.sender == address(0)) revert NotTakeoverDesk();
+        if (msg.sender != takeoverDesk || msg.sender == address(0)) revert NotTakeoverDesk();
         Launch storage l = _bound(token);
         _checkPayee(token, newPayout);
         bytes32 oldPayeesHash = keccak256(abi.encode(payeesOf(token), identityKeyOf(token)));
@@ -239,7 +242,7 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
         _setConfig(token, target);
         _setCreatorOfRecord(token, address(0));
         l.lastActive = uint64(block.timestamp);
-        takeoverDesk.cancelAll(token);
+        IArgusV6TakeoverDesk(takeoverDesk).cancelAll(token);
         emit PayoutReassigned(token, oldKey, target.mode, identityKeyOf(token));
     }
 
@@ -255,7 +258,7 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
         l.provider = newProvider;
         l.subject = newSubject;
         l.lastActive = uint64(block.timestamp);
-        takeoverDesk.cancelAll(token);
+        IArgusV6TakeoverDesk(takeoverDesk).cancelAll(token);
         emit PayoutMigrated(token, oldKey, identityKeyOf(token));
     }
 
@@ -272,7 +275,7 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
     ///         identity; a claim of an old identity's carry (after reassign) is not activity, like a closed-epoch
     ///         payee's claim (R-ESC-5 v2.11). A no-op otherwise, so a multi-token claim never reverts here.
     function markIdentityActive(address token, bytes32 identityKey) external {
-        if (msg.sender != address(identityClaims) || msg.sender == address(0)) revert NotIdentityClaims();
+        if (msg.sender != identityClaims || msg.sender == address(0)) revert NotIdentityClaims();
         Launch storage l = _launch[token];
         if (l.escrow == address(0) || l.mode != PayoutMode.IDENTITY || identityKeyOf(token) != identityKey) return;
         l.lastActive = uint64(block.timestamp);
@@ -363,7 +366,7 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
     }
 
     function _identityWrite(address token) internal view returns (Launch storage l) {
-        if (msg.sender != address(identityClaims) || msg.sender == address(0)) revert NotIdentityClaims();
+        if (msg.sender != identityClaims || msg.sender == address(0)) revert NotIdentityClaims();
         l = _bound(token);
         if (l.mode != PayoutMode.IDENTITY) revert WrongPayoutMode(l.mode);
     }
@@ -412,7 +415,7 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
 
     function _checkPayee(address token, address a) internal view {
         if (a == address(0)) revert ZeroAddress();
-        if (portal.isReserved(token, a)) revert ReservedAddress(a);
+        if (IArgusV6Portal(portal).isReserved(token, a)) revert ReservedAddress(a);
     }
 
     /// @dev A replacement leg address: a valid payee that is not already a leg of the current config (keeps R-CR-1's
@@ -426,7 +429,7 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
     }
 
     function _checkIdentity(bytes32 provider, uint256 subject) internal view {
-        if (!identityClaims.isProvider(provider)) revert ProviderNotAllowed(provider);
+        if (!IArgusV6IdentityClaims(identityClaims).isProvider(provider)) revert ProviderNotAllowed(provider);
         if (subject == 0) revert ZeroSubject();
     }
 
@@ -453,7 +456,7 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
         if (l.creatorOfRecord == old) _setCreatorOfRecord(token, newAddress);
         if (clearRequest) _clearRequest(token, leg);
         l.lastActive = uint64(block.timestamp);
-        takeoverDesk.cancelAll(token);
+        IArgusV6TakeoverDesk(takeoverDesk).cancelAll(token);
     }
 
     function _clearRequest(address token, uint8 leg) internal {

@@ -9,6 +9,7 @@ import {ArgusV6SafeOwned} from "../../src/base/ArgusV6SafeOwned.sol";
 import {ArgusV6Escrow} from "../../src/ArgusV6Escrow.sol";
 import {PayoutConfig, PayoutMode, SplitLeg} from "../../src/types/ArgusV6Types.sol";
 import {MockSafeLike, MockERC1271Signer} from "./mocks/P2aMocks.sol";
+import {MockCreate2Deployer} from "../mocks/MockCreate2Deployer.sol";
 
 /// @notice Unit tests for ArgusV6CreatorRegistry (PRD §6.9), with the real P1b escrow for every escrow-side effect.
 contract ArgusV6CreatorRegistryTest is P2aBase {
@@ -18,7 +19,7 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
 
     // ================================================================ wiring (§10 step 2)
     function test_wireOneShotDeployerOnly() public {
-        ArgusV6CreatorRegistry r = new ArgusV6CreatorRegistry(SAFE);
+        ArgusV6CreatorRegistry r = new ArgusV6CreatorRegistry(SAFE, address(this));
         assertEq(r.deployer(), address(this));
         vm.prank(SAFE);
         vm.expectRevert(ArgusV6CreatorRegistry.NotDeployer.selector);
@@ -37,6 +38,46 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         assertEq(address(r.portal()), address(1));
         assertEq(address(r.takeoverDesk()), address(2));
         assertEq(address(r.identityClaims()), address(3));
+    }
+
+    /// @notice v2.13 Q-D1 (R-POR-11): deployed through a CREATE2 deployer, the registry's `deployer` is the explicit
+    ///         constructor argument, never the factory. Only the deployer EOA can wire; the factory and anyone else
+    ///         revert. The three getters the Portal's cross-check reads (Q-D3) are zero until wired.
+    function test_R_POR_11_deployerArgThroughCreate2Factory() public {
+        address deployerEoa = address(0xDE91);
+        MockCreate2Deployer f = new MockCreate2Deployer();
+        vm.expectRevert();
+        f.deploy(bytes32(0), abi.encodePacked(type(ArgusV6CreatorRegistry).creationCode, abi.encode(SAFE, address(0))));
+        address a = f.deploy(
+            bytes32(uint256(7)), abi.encodePacked(type(ArgusV6CreatorRegistry).creationCode, abi.encode(SAFE, deployerEoa))
+        );
+        IArgusV6CreatorRegistry r = IArgusV6CreatorRegistry(a);
+        assertEq(r.deployer(), deployerEoa);
+        assertTrue(r.deployer() != address(f));
+        assertEq(r.portal(), address(0));
+        assertEq(r.takeoverDesk(), address(0));
+        assertEq(r.identityClaims(), address(0));
+        // The factory itself cannot wire (it was msg.sender at construction).
+        (bool ok, bytes memory ret) =
+            f.forward(a, abi.encodeCall(IArgusV6CreatorRegistry.wire, (address(1), address(2), address(3))));
+        assertFalse(ok);
+        // forge-lint: disable-next-line(unsafe-typecast)
+        assertEq(bytes4(ret), ArgusV6CreatorRegistry.NotDeployer.selector); // the custom-error selector
+        // Nor anyone else: the Safe, this test contract.
+        vm.prank(SAFE);
+        vm.expectRevert(ArgusV6CreatorRegistry.NotDeployer.selector);
+        r.wire(address(1), address(2), address(3));
+        vm.expectRevert(ArgusV6CreatorRegistry.NotDeployer.selector);
+        r.wire(address(1), address(2), address(3));
+        // The deployer EOA can, once.
+        vm.prank(deployerEoa);
+        r.wire(address(1), address(2), address(3));
+        assertEq(r.portal(), address(1));
+        assertEq(r.takeoverDesk(), address(2));
+        assertEq(r.identityClaims(), address(3));
+        vm.prank(deployerEoa);
+        vm.expectRevert(ArgusV6CreatorRegistry.AlreadyWired.selector);
+        r.wire(address(1), address(2), address(3));
     }
 
     // ================================================================ R-CR-1 bind
