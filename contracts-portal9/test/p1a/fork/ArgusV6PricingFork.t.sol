@@ -23,7 +23,8 @@ import {ArgusV6UniV4SpotReader} from "../../../src/readers/ArgusV6UniV4SpotReade
 import {IArgusV6PriceReader} from "../../../src/interfaces/IArgusV6PriceReader.sol";
 import {ArgusV6PriceMath} from "../../../src/libraries/ArgusV6PriceMath.sol";
 import {IUniV3PoolLike, IAeroLitePoolLike, ITwapPoolLike} from "../../../src/interfaces/external/IPriceVenues.sol";
-import {QuoteKind, PriceVenue, PricePool, PricePoolSpec, PriceRead, RouterLeg} from "../../../src/types/ArgusV6Types.sol";
+import {ArgusV6PriceVenueKinds as Kinds} from "../../../src/libraries/ArgusV6PriceVenueKinds.sol";
+import {QuoteKind, PricePool, PricePoolSpec, PriceRead, RouterLeg} from "../../../src/types/ArgusV6Types.sol";
 
 /// @notice Pushes a v4 pool's CURRENT price inside one transaction (the manipulation R-QR-3 guards against). Pays the
 ///         input in EURC and takes the USDC output as 6909 claims, so no `0x3600` transfer is needed on the fork.
@@ -116,12 +117,12 @@ contract ArgusV6PricingForkTest is Test, IUnlockCallback {
         aeroReader = new ArgusV6AeroLiteTwapReader();
         v4Reader = new ArgusV6UniV4SpotReader();
         vm.startPrank(SAFE);
-        reg.setPriceVenue(UNI_V3_FACTORY, PriceVenue.UNI_V3_TWAP, true);
-        reg.setPriceVenue(AERO_LITE_FACTORY, PriceVenue.AERO_LITE_TWAP, true);
-        reg.setPriceVenue(address(PM), PriceVenue.UNI_V4_SPOT, true);
-        reg.setPriceReader(PriceVenue.UNI_V3_TWAP, address(v3Reader));
-        reg.setPriceReader(PriceVenue.AERO_LITE_TWAP, address(aeroReader));
-        reg.setPriceReader(PriceVenue.UNI_V4_SPOT, address(v4Reader));
+        reg.setPriceReader(Kinds.UNI_V3_TWAP, address(v3Reader));
+        reg.setPriceReader(Kinds.AERO_LITE_TWAP, address(aeroReader));
+        reg.setPriceReader(Kinds.UNI_V4_SPOT, address(v4Reader));
+        reg.setPriceVenue(UNI_V3_FACTORY, Kinds.UNI_V3_TWAP, true);
+        reg.setPriceVenue(AERO_LITE_FACTORY, Kinds.AERO_LITE_TWAP, true);
+        reg.setPriceVenue(address(PM), Kinds.UNI_V4_SPOT, true);
         // R-QR-1 / R-QR-6. minCrankRaw ~ $1 at FORK_BLOCK prices (Safe config, not under test here).
         reg.admitQuote(USDC, QuoteKind.TOKEN, true, 1e6, 0);
         reg.admitQuote(EURC, QuoteKind.TOKEN, false, 0.85e6, 0);
@@ -264,10 +265,10 @@ contract ArgusV6PricingForkTest is Test, IUnlockCallback {
             console2.log("== quote", quotes[i], "band bps", band);
             for (uint256 j; j < pools.length; ++j) {
                 uint256 p = _read(pools[j].reader, pools[j], quotes[i]);
-                if (pools[j].venue == PriceVenue.UNI_V4_SPOT) {
+                if (pools[j].kind == Kinds.UNI_V4_SPOT) {
                     console2.log("   v4 spot", p, "liquidity", PM.getLiquidity(PoolId.wrap(pools[j].poolId)));
                 } else {
-                    bool v3 = pools[j].venue == PriceVenue.UNI_V3_TWAP;
+                    bool v3 = pools[j].kind == Kinds.UNI_V3_TWAP;
                     uint256 card;
                     if (v3) (,,, card,,,) = IUniV3PoolLike(pools[j].pool).slot0();
                     else (,,, card,,) = IAeroLitePoolLike(pools[j].pool).slot0();
@@ -483,15 +484,15 @@ contract ArgusV6PricingForkTest is Test, IUnlockCallback {
             for (uint256 j; j < pools.length; ++j) {
                 uint256 g600 = _coldReadGas(pools[j], quotes[i], pools[j].twapWindow);
                 uint256 gMax = g600;
-                if (pools[j].venue != PriceVenue.UNI_V4_SPOT) {
+                if (pools[j].kind != Kinds.UNI_V4_SPOT) {
                     uint256 card;
-                    if (pools[j].venue == PriceVenue.UNI_V3_TWAP) (,,, card,,,) = IUniV3PoolLike(pools[j].pool).slot0();
+                    if (pools[j].kind == Kinds.UNI_V3_TWAP) (,,, card,,,) = IUniV3PoolLike(pools[j].pool).slot0();
                     else (,,, card,,) = IAeroLitePoolLike(pools[j].pool).slot0();
                     // casting is safe: values are bounded by construction in this test.
                     // forge-lint: disable-next-line(unsafe-typecast)
                     gMax = _coldReadGas(pools[j], quotes[i], uint32(card - 1));
                 }
-                console2.log(pools[j].venue == PriceVenue.UNI_V4_SPOT ? "v4 " : "twap", pools[j].pool);
+                console2.log(pools[j].kind == Kinds.UNI_V4_SPOT ? "v4 " : "twap", pools[j].pool);
                 console2.log("   gas @600s / @max window", g600, gMax);
                 if (gMax > worst) worst = gMax;
                 if (g600 > worst) worst = g600;
@@ -515,9 +516,9 @@ contract ArgusV6PricingForkTest is Test, IUnlockCallback {
         for (uint256 i; i < 6; ++i) {
             (PricePool[] memory pools,) = reg.pricePools(quotes[i]);
             for (uint256 j; j < pools.length; ++j) {
-                if (pools[j].venue == PriceVenue.UNI_V4_SPOT) continue;
+                if (pools[j].kind == Kinds.UNI_V4_SPOT) continue;
                 uint256 snap = vm.snapshotState();
-                _forceCardinality(pools[j].pool, pools[j].venue == PriceVenue.UNI_V3_TWAP);
+                _forceCardinality(pools[j].pool, pools[j].kind == Kinds.UNI_V3_TWAP);
                 uint256 g600 = _coldReadGasOrMax(pools[j], quotes[i], WINDOW);
                 uint256 g3600 = _coldReadGasOrMax(pools[j], quotes[i], 3_600);
                 console2.log("max-cardinality twap", pools[j].pool);
@@ -571,7 +572,7 @@ contract ArgusV6PricingForkTest is Test, IUnlockCallback {
     function _coldReadGas(PricePool memory pp, address quote, uint32 window) internal returns (uint256 used) {
         PriceRead memory r = PriceRead(
             pp.pool, pp.poolId, pp.quoteIsToken0, reg.decimals(quote), pp.usdDecimals,
-            pp.venue == PriceVenue.UNI_V4_SPOT ? 0 : window, 1
+            pp.kind == Kinds.UNI_V4_SPOT ? 0 : window, 1
         );
         vm.cool(pp.reader);
         vm.cool(pp.pool);

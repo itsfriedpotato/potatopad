@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
-import {QuoteKind, PriceVenue, PricePool, PricePoolSpec} from "../types/ArgusV6Types.sol";
+import {QuoteKind, PricePool, PricePoolSpec} from "../types/ArgusV6Types.sol";
 
 /// @title IArgusV6QuoteRegistry - pricing-only quote registry (PRD §4.1, §6.8, §6.15, §6.16)
 /// @notice Per-quote admission, decimals, price pools (1-3 per quote on approved venues) and the shared bond price per
@@ -12,11 +12,12 @@ import {QuoteKind, PriceVenue, PricePool, PricePoolSpec} from "../types/ArgusV6T
 ///      except `BondPriceUpdated`, and `admitQuote`, `setMinCrankRaw`, `setPriceVenue`, `setPriceReader`, `flags`,
 ///      `pricePools`, `priceVenues`, `priceReader`, `bondPrice`, `isQuoteSymbol`, `PRICE_READ_GAS_CAP`,
 ///      `PRICE_READ_GAS_OVERHEAD`, `FLAG_REBASING`, `FLAG_FEE_ON_TRANSFER`, `feeOnTransferException`.
+///      P1a fixes (v2.10): `setRevoked`, `isCurrentPriceOnly`, `bytes32` venue kinds, and the errors `ZeroVenueKind`,
+///      `VenueKindNotRegistered`, `ReaderKindMismatch`, `CurrentPriceOnlyChanged`, `PoolIdMismatch`.
 interface IArgusV6QuoteRegistry {
     // ---------------------------------------------------------------- errors
     error AlreadyAdmitted(address quote);
     error NotAdmitted(address quote);
-    error AlreadyRevoked(address quote);
     /// @notice R-QR-6: REBASING, or FEE_ON_TRANSFER on any quote other than the one named at deploy (ARGUS).
     error NotAdmissible(address quote, uint8 flags);
     error UnknownFlags(uint8 flags);
@@ -32,14 +33,21 @@ interface IArgusV6QuoteRegistry {
     /// @notice R-QR-7: `pools[0]` must be a TWAP venue; a v4 current-price pool can never be primary.
     error PrimaryMustBeTwap();
     error VenueNotApproved(address factory);
-    error ReaderNotSet(PriceVenue venue);
-    error ReaderVenueMismatch(address reader, PriceVenue expected);
-    /// @notice Fields that do not belong to the venue are set (e.g. a v4 key on a TWAP pool, a window on a v4 pool).
+    /// @notice v2.10: venue kind ids are non-zero.
+    error ZeroVenueKind();
+    /// @notice v2.10: the kind has no registered reader (approving a venue, or registering a pool, on it).
+    error VenueKindNotRegistered(bytes32 kind);
+    /// @notice v2.10: the reader does not declare the kind it is registered for.
+    error ReaderKindMismatch(address reader, bytes32 expected);
+    /// @notice v2.10: a replacement reader declares a different current-price-only status than the kind has.
+    error CurrentPriceOnlyChanged(bytes32 kind);
+    /// @notice A current-price-only pool was given a `twapWindow` (v2.10: it must be 0). The reader may refuse other
+    ///         fields that do not belong to its kind with the same error (`IArgusV6PriceReader.BadPoolSpec`).
     error BadPoolSpec();
-    /// @notice R-QR-3: the venue's factory does not confirm the pool (TWAP: `getPool`; v4: not initialised).
-    error PoolNotConfirmed();
-    /// @notice R-QR-4 (v2.9): a v4 cross-check pool must have a zero hook address.
+    /// @notice R-QR-4 (v2.9): a v4 cross-check pool must have a zero hook address. Checked for every kind.
     error V4PoolHasHook(address hooks);
+    /// @notice v2.9/v2.10: the registry derives a v4 pool id from the PoolKey itself; the reader returned another.
+    error PoolIdMismatch();
     error QuoteNotInPool();
     /// @notice The pool's other currency must be an admitted `isUsd` quote (USDC), so the pool price is a USD price.
     error CounterNotUsd(address counter);
@@ -55,10 +63,10 @@ interface IArgusV6QuoteRegistry {
     );
     event QuoteRevokedSet(address indexed quote, bool oldRevoked, bool newRevoked);
     event MinCrankRawSet(address indexed quote, uint256 oldMinCrankRaw, uint256 newMinCrankRaw);
-    event PriceVenueSet(
-        address indexed factory, bool oldApproved, PriceVenue oldKind, bool newApproved, PriceVenue newKind
-    );
-    event PriceReaderSet(PriceVenue indexed venue, address oldReader, address newReader);
+    event PriceVenueSet(address indexed factory, bool oldApproved, bytes32 oldKind, bool newApproved, bytes32 newKind);
+    /// @notice v2.10: a venue kind registered (`oldReader == 0`) or its reader replaced. `currentPriceOnly` is the
+    ///         reader's declaration (unchanged on a replacement).
+    event PriceReaderSet(bytes32 indexed kind, address oldReader, address newReader, bool currentPriceOnly);
     /// @notice R-QR-4: every change emits old and new values; the shared bond price is cleared in the same call.
     event PricePoolsSet(
         address indexed quote,
@@ -91,14 +99,17 @@ interface IArgusV6QuoteRegistry {
     /// @notice §5 step 3 support: is this `keccak256(bytes(symbol))` the symbol of an admitted quote.
     function isQuoteSymbol(bytes32 symbolHash_) external view returns (bool);
 
-    // ---------------------------------------------------------------- venues and readers (R-QR-3, R-QR-4)
-    function priceVenues(address factory) external view returns (bool approved, PriceVenue venue);
-    function priceReader(PriceVenue venue) external view returns (address);
+    // ---------------------------------------------------------------- venues and readers (R-QR-3, R-QR-4, v2.10)
+    function priceVenues(address factory) external view returns (bool approved, bytes32 kind);
+    /// @notice The reader registered for a venue kind; zero = the kind is not registered.
+    function priceReader(bytes32 kind) external view returns (address);
+    /// @notice The kind's current-price-only status, as its reader declared it (v2.10).
+    function isCurrentPriceOnly(bytes32 kind) external view returns (bool);
 
     // ---------------------------------------------------------------- pricing (R-QR-3, R-QR-7)
     /// @notice USD per whole token, 1e18 (R-QR-3). 3 usable pools: the median; 2: they must agree within
-    ///         `maxDeviationBps`; 1: its TWAP. A pool whose read fails is left out; a v4 current-price pool never
-    ///         prices alone. `ok = false` when nothing usable is left. `updatedAt` is the block number of the read.
+    ///         `maxDeviationBps` (two TWAPs -> their mean; TWAP + current-price cross-check -> the TWAP's value, v2.10);
+    ///         1: its TWAP. A pool whose read fails is left out; a current-price-only pool never prices alone. `ok = false` when nothing usable is left. `updatedAt` is the block number of the read.
     /// @dev REVERTS `InsufficientGasForPriceRead` if any capped read is reached without `cap * 64/63 + overhead` gas
     ///      (the Portal path), so a caller cannot make a read fail on purpose.
     function priceUsd(address quote) external view returns (uint256 price1e18PerWholeToken, uint256 updatedAt, bool ok);
@@ -116,13 +127,16 @@ interface IArgusV6QuoteRegistry {
 
     // ---------------------------------------------------------------- Safe setters (R-QR-2: instant, old/new events)
     function admitQuote(address quote, QuoteKind kind, bool isUsd, uint256 minCrankRaw, uint8 flags) external;
-    /// @notice Stops new launches on `quote`; never touches existing ones (R-QR-2).
-    function revoke(address quote) external;
+    /// @notice R-QR-2 (v2.10): `true` stops new launches on `quote`, `false` allows them again; instant; neither ever
+    ///         touches existing launches. Emits `QuoteRevokedSet(quote, old, new)`.
+    function setRevoked(address quote, bool revoked) external;
     function setMinCrankRaw(address quote, uint256 minCrankRaw) external;
-    /// @notice Approve (or withdraw) a price venue by factory address and store its kind; never probe (R-QR-3).
-    function setPriceVenue(address factory, PriceVenue venue, bool approved) external;
-    /// @notice Register the audited reader for a venue kind (R-QR-4). Pools snapshot the reader when registered.
-    function setPriceReader(PriceVenue venue, address reader) external;
+    /// @notice Approve (or withdraw) a price venue by factory address and store its kind; never probe (R-QR-3). The
+    ///         kind must be registered to approve. Withdrawal stops new registrations only (v2.10).
+    function setPriceVenue(address factory, bytes32 kind, bool approved) external;
+    /// @notice Register a venue kind with its audited reader, or replace the kind's reader (R-QR-3, R-QR-4, v2.10).
+    ///         Pools snapshot the reader and its current-price-only status when registered.
+    function setPriceReader(bytes32 kind, address reader) external;
     /// @notice Safe-only, instant (DEC-8). 1-3 pools; `pools[0]` a TWAP venue (R-QR-7). Emits old/new and clears the
     ///         quote's shared bond price (R-QR-4, R-QR-7). Reaches existing launches via the live-USD bond (R-MCAP-7).
     function setPricePools(address quote, PricePoolSpec[] calldata pools, uint16 maxDeviationBps) external;

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
+import {PoolKey} from "v4-core/types/PoolKey.sol";
+import {Currency} from "v4-core/types/Currency.sol";
+import {PricePoolSpec, PriceRead} from "../../../src/types/ArgusV6Types.sol";
+
 /// @notice Test doubles for the two TWAP venues (shapes as measured on Arc: v3 slot0 has 7 fields, Aero Lite 6).
 ///         `observe([w, 0])` returns cumulatives whose mean tick over `w` is `meanTick` and whose harmonic-mean
 ///         liquidity is ~`liquidity`. Knobs make a read revert or burn gas.
@@ -113,5 +117,55 @@ contract MockAeroLiteFactory {
     function getPool(address a, address b, int24 ts) external view returns (address) {
         (a, b) = a < b ? (a, b) : (b, a);
         return pools[keccak256(abi.encode(a, b, ts))];
+    }
+}
+
+/// @notice A reader for a venue kind the registry has never heard of (v2.10: kinds are open). It confirms pools from a
+///         table and returns a set price; it can declare itself current-price-only, and can be told to return a given
+///         pool id for a keyed spec (to prove the registry derives and checks the id itself).
+contract MockKindReader {
+    error PoolNotConfirmed();
+
+    bytes32 public immutable venueKind;
+    bool public immutable currentPriceOnly;
+    mapping(address factory => mapping(address pool => bool)) public confirmed;
+    mapping(address pool => uint256) public price;
+    bytes32 public keyedId;
+    address public keyed0;
+    address public keyed1;
+
+    constructor(bytes32 kind_, bool currentOnly_) {
+        venueKind = kind_;
+        currentPriceOnly = currentOnly_;
+    }
+
+    function setConfirmed(address factory, address pool, bool c) external {
+        confirmed[factory][pool] = c;
+    }
+
+    function setPrice(address pool, uint256 p) external {
+        price[pool] = p;
+    }
+
+    function setKeyed(PoolKey memory key, bytes32 id) external {
+        keyedId = id;
+        keyed0 = Currency.unwrap(key.currency0);
+        keyed1 = Currency.unwrap(key.currency1);
+    }
+
+    function confirm(address factory, PricePoolSpec calldata s)
+        external
+        view
+        returns (address pool, bytes32 poolId, address token0, address token1)
+    {
+        if (!confirmed[factory][s.pool]) revert PoolNotConfirmed();
+        if (s.pool == address(0)) return (factory, keyedId, keyed0, keyed1);
+        return (s.pool, 0, MockTwapPoolBase(s.pool).token0(), MockTwapPoolBase(s.pool).token1());
+    }
+
+    function read(PriceRead calldata r) external view returns (uint256) {
+        uint256 p = price[r.pool];
+        require(p != 0, "no price");
+        return p;
     }
 }

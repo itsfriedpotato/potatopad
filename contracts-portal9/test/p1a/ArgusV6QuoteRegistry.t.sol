@@ -20,14 +20,16 @@ import {ArgusV6UniV3TwapReader} from "../../src/readers/ArgusV6UniV3TwapReader.s
 import {ArgusV6AeroLiteTwapReader} from "../../src/readers/ArgusV6AeroLiteTwapReader.sol";
 import {ArgusV6UniV4SpotReader} from "../../src/readers/ArgusV6UniV4SpotReader.sol";
 import {ArgusV6PriceMath} from "../../src/libraries/ArgusV6PriceMath.sol";
-import {QuoteKind, PriceVenue, PricePool, PricePoolSpec, PriceRead} from "../../src/types/ArgusV6Types.sol";
+import {ArgusV6PriceVenueKinds as Kinds} from "../../src/libraries/ArgusV6PriceVenueKinds.sol";
+import {QuoteKind, PricePool, PricePoolSpec, PriceRead} from "../../src/types/ArgusV6Types.sol";
 import {MockERC20D} from "./mocks/MockTokens.sol";
 import {
     MockTwapPoolBase,
     MockUniV3Pool,
     MockAeroLitePool,
     MockUniV3Factory,
-    MockAeroLiteFactory
+    MockAeroLiteFactory,
+    MockKindReader
 } from "./mocks/PriceVenueMocks.sol";
 
 /// @notice Unit tests for ArgusV6QuoteRegistry and the three readers: R-QR-1 ... R-QR-7 (the liquidity monitor is off-chain and not tested here).
@@ -99,12 +101,13 @@ contract ArgusV6QuoteRegistryTest is Test {
         _setV4Liquidity(v4KeyHi, 1e18);
 
         vm.startPrank(SAFE);
-        reg.setPriceVenue(address(v3f), PriceVenue.UNI_V3_TWAP, true);
-        reg.setPriceVenue(address(aerof), PriceVenue.AERO_LITE_TWAP, true);
-        reg.setPriceVenue(address(pm), PriceVenue.UNI_V4_SPOT, true);
-        reg.setPriceReader(PriceVenue.UNI_V3_TWAP, address(v3Reader));
-        reg.setPriceReader(PriceVenue.AERO_LITE_TWAP, address(aeroReader));
-        reg.setPriceReader(PriceVenue.UNI_V4_SPOT, address(v4Reader));
+        // v2.10: the three day-1 kinds are simply the first registered (kind + reader), then their factories approved.
+        reg.setPriceReader(Kinds.UNI_V3_TWAP, address(v3Reader));
+        reg.setPriceReader(Kinds.AERO_LITE_TWAP, address(aeroReader));
+        reg.setPriceReader(Kinds.UNI_V4_SPOT, address(v4Reader));
+        reg.setPriceVenue(address(v3f), Kinds.UNI_V3_TWAP, true);
+        reg.setPriceVenue(address(aerof), Kinds.AERO_LITE_TWAP, true);
+        reg.setPriceVenue(address(pm), Kinds.UNI_V4_SPOT, true);
         reg.admitQuote(USDC, QuoteKind.TOKEN, true, 1e6, 0);
         reg.admitQuote(QLO, QuoteKind.TOKEN, false, 1e3, 0);
         reg.admitQuote(QHI, QuoteKind.TOKEN, false, 1e18, 0);
@@ -265,6 +268,40 @@ contract ArgusV6QuoteRegistryTest is Test {
         reg2.admitQuote(ARGUS_LIKE, QuoteKind.TOKEN, false, 1, fot | rebasing);
     }
 
+    /// @notice R-QR-1 / §5 step 3 (v2.10, M): the symbol check is EXACT BYTES, case-sensitive. Only the exact ticker of
+    ///         an admitted quote is refused; lookalikes (case, suffix, whitespace, unicode) are allowed, as memes.
+    function test_R_QR_1_symbolCheckExactBytes() public view {
+        assertTrue(reg.isQuoteSymbol(keccak256(bytes("USDC"))));
+        assertFalse(reg.isQuoteSymbol(keccak256(bytes("usdc"))));
+        assertFalse(reg.isQuoteSymbol(keccak256(bytes("Usdc"))));
+        assertFalse(reg.isQuoteSymbol(keccak256(bytes("USDC.e"))));
+        assertFalse(reg.isQuoteSymbol(keccak256(bytes("USDC "))));
+        assertFalse(reg.isQuoteSymbol(keccak256(bytes(unicode"ᑌSᗪᑕ"))));
+        assertFalse(reg.isQuoteSymbol(keccak256(bytes(unicode"ƆᗡS∩"))));
+        assertFalse(reg.isQuoteSymbol(keccak256(bytes("ARGUS"))), "ARGUS_LIKE is not admitted in setUp");
+    }
+
+    /// @notice R-QR-3 (v2.10): the counter-asset is an admitted `isUsd` quote (USDC `0x3600` on Arc). A v4 pool keyed on
+    ///         native currency (`address(0)`) is refused even when hookless and initialised: `address(0)` can never be
+    ///         admitted. Also: the gas cap and overhead are the v2.10 numbers.
+    function test_R_QR_3_nativeCounterRefusedAndCap() public {
+        PoolKey memory nativeKey = PoolKey({
+            currency0: Currency.wrap(address(0)),
+            currency1: Currency.wrap(QHI),
+            fee: 3_000,
+            tickSpacing: 60,
+            hooks: IHooks(address(0))
+        });
+        pm.initialize(nativeKey, TickMath.getSqrtPriceAtTick(0));
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6QuoteRegistry.CounterNotUsd.selector, address(0)));
+        _set(QHI, _two(_twap(address(v3f), address(v3Hi), 600, 1), _v4(nativeKey, 1)), 30);
+        vm.expectRevert(ArgusV6SafeOwned.ZeroAddress.selector);
+        vm.prank(SAFE);
+        reg.admitQuote(address(0), QuoteKind.TOKEN, true, 1, 0);
+        assertEq(reg.PRICE_READ_GAS_CAP(), 120_000);
+        assertEq(reg.PRICE_READ_GAS_OVERHEAD(), 10_000);
+    }
+
     // ================================================================ R-QR-2 Safe-only setters with old/new events
     /// @notice R-QR-2: every setter is Safe-only.
     function test_R_QR_2_everySetterSafeOnly() public {
@@ -273,37 +310,66 @@ contract ArgusV6QuoteRegistryTest is Test {
         vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
         reg.admitQuote(QLO, QuoteKind.TOKEN, false, 1, 0);
         vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
-        reg.revoke(QLO);
+        reg.setRevoked(QLO, true);
+        vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
+        reg.setRevoked(QLO, false);
         vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
         reg.setMinCrankRaw(QLO, 1);
         vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
-        reg.setPriceVenue(address(v3f), PriceVenue.UNI_V3_TWAP, false);
+        reg.setPriceVenue(address(v3f), Kinds.UNI_V3_TWAP, false);
         vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
-        reg.setPriceReader(PriceVenue.UNI_V3_TWAP, address(v3Reader));
+        reg.setPriceReader(Kinds.UNI_V3_TWAP, address(v3Reader));
         vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
         reg.setPricePools(QLO, specs, 0);
         vm.stopPrank();
     }
 
-    /// @notice R-QR-2: `revoke` stops new launches (flag) and is final; old/new event; existing launches are never
-    ///         touched (the registry holds no per-launch state, and pricing of a revoked quote keeps working for the
-    ///         bond path of its existing launches).
-    function test_R_QR_2_revoke() public {
+    /// @notice R-QR-2 (v2.10): `setRevoked(quote, true)` stops new launches (the flag the Portal checks) and
+    ///         `setRevoked(quote, false)` allows them again; Safe-only, instant, old/new event each way. Neither direction
+    ///         touches existing launches: the registry holds no per-launch state, and a revoked quote's pricing (the
+    ///         bond path of its existing launches) keeps working in both states.
+    function test_R_QR_2_setRevokedBothDirections() public {
         _set(QLO, _one(_twap(address(v3f), address(v3Lo), 600, 1)), 0);
+        bytes32 h = reg.priceSourceHash(QLO);
+        (uint256 p0,, bool ok0) = reg.priceUsd(QLO);
+        assertTrue(ok0);
+
         vm.expectEmit(address(reg));
         emit IArgusV6QuoteRegistry.QuoteRevokedSet(QLO, false, true);
         vm.prank(SAFE);
-        reg.revoke(QLO);
+        reg.setRevoked(QLO, true);
         assertTrue(reg.revoked(QLO));
         assertTrue(reg.admitted(QLO));
-        vm.expectRevert(abi.encodeWithSelector(IArgusV6QuoteRegistry.AlreadyRevoked.selector, QLO));
-        vm.prank(SAFE);
-        reg.revoke(QLO);
-        vm.expectRevert(abi.encodeWithSelector(IArgusV6QuoteRegistry.NotAdmitted.selector, address(0xA004)));
-        vm.prank(SAFE);
-        reg.revoke(address(0xA004));
         (, bool ok) = reg.refreshBondPrice(QLO);
-        assertTrue(ok, "existing launches keep their bond price source");
+        assertTrue(ok, "existing launches keep their bond price source while revoked");
+        (uint256 p1,, bool ok1) = reg.priceUsd(QLO);
+        assertTrue(ok1);
+        assertEq(p1, p0);
+        assertEq(reg.priceSourceHash(QLO), h, "revocation changes no economics");
+        assertEq(reg.minCrankRaw(QLO), 1e3);
+
+        vm.expectEmit(address(reg));
+        emit IArgusV6QuoteRegistry.QuoteRevokedSet(QLO, true, false);
+        vm.prank(SAFE);
+        reg.setRevoked(QLO, false);
+        assertFalse(reg.revoked(QLO), "false allows new launches again");
+        assertTrue(reg.admitted(QLO));
+        assertEq(reg.priceSourceHash(QLO), h);
+        (, ok) = reg.refreshBondPrice(QLO);
+        assertTrue(ok);
+
+        // Re-revoke after un-revoke works (not final), and a repeat in the same state is an instant no-op with an event.
+        vm.startPrank(SAFE);
+        reg.setRevoked(QLO, true);
+        vm.expectEmit(address(reg));
+        emit IArgusV6QuoteRegistry.QuoteRevokedSet(QLO, true, true);
+        reg.setRevoked(QLO, true);
+        assertTrue(reg.revoked(QLO));
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6QuoteRegistry.NotAdmitted.selector, address(0xA004)));
+        reg.setRevoked(address(0xA004), true);
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6QuoteRegistry.NotAdmitted.selector, address(0xA004)));
+        reg.setRevoked(address(0xA004), false);
+        vm.stopPrank();
     }
 
     /// @notice R-QR-2: `minCrankRaw` setter, old/new event, non-zero, admitted quotes only.
@@ -321,43 +387,176 @@ contract ArgusV6QuoteRegistryTest is Test {
         vm.stopPrank();
     }
 
-    /// @notice R-QR-2 / R-QR-3: venue approval by address with a stored kind, old/new event; withdrawing a venue stops
-    ///         new registrations on it.
+    /// @notice R-QR-2 / R-QR-3: venue approval by address with a stored kind, old/new event. v2.10: withdrawing a venue
+    ///         stops NEW registrations on it only; a quote already registered on it keeps pricing until re-pointed.
+    ///         Approving needs a registered kind.
     function test_R_QR_2_setPriceVenue() public {
-        vm.expectEmit(address(reg));
-        emit IArgusV6QuoteRegistry.PriceVenueSet(address(v3f), true, PriceVenue.UNI_V3_TWAP, false, PriceVenue.UNI_V3_TWAP);
-        vm.prank(SAFE);
-        reg.setPriceVenue(address(v3f), PriceVenue.UNI_V3_TWAP, false);
-        (bool approved, PriceVenue kind) = reg.priceVenues(address(v3f));
-        assertFalse(approved);
-        assertEq(uint8(kind), uint8(PriceVenue.UNI_V3_TWAP));
-        vm.expectRevert(abi.encodeWithSelector(IArgusV6QuoteRegistry.VenueNotApproved.selector, address(v3f)));
         _set(QLO, _one(_twap(address(v3f), address(v3Lo), 600, 1)), 0);
-        vm.expectRevert(ArgusV6SafeOwned.ZeroAddress.selector);
+        (uint256 before,, bool okBefore) = reg.priceUsd(QLO);
+        assertTrue(okBefore);
+
+        vm.expectEmit(address(reg));
+        emit IArgusV6QuoteRegistry.PriceVenueSet(address(v3f), true, Kinds.UNI_V3_TWAP, false, Kinds.UNI_V3_TWAP);
         vm.prank(SAFE);
-        reg.setPriceVenue(address(0), PriceVenue.UNI_V3_TWAP, true);
+        reg.setPriceVenue(address(v3f), Kinds.UNI_V3_TWAP, false);
+        (bool approved, bytes32 kind) = reg.priceVenues(address(v3f));
+        assertFalse(approved);
+        assertEq(kind, Kinds.UNI_V3_TWAP);
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6QuoteRegistry.VenueNotApproved.selector, address(v3f)));
+        _set(QHI, _one(_twap(address(v3f), address(v3Hi), 600, 1)), 0);
+        (uint256 afterW,, bool okAfter) = reg.priceUsd(QLO);
+        assertTrue(okAfter, "pools already registered keep pricing (v2.10)");
+        assertEq(afterW, before);
+        (, bool bondOk) = reg.refreshBondPrice(QLO);
+        assertTrue(bondOk);
+
+        vm.startPrank(SAFE);
+        vm.expectRevert(ArgusV6SafeOwned.ZeroAddress.selector);
+        reg.setPriceVenue(address(0), Kinds.UNI_V3_TWAP, true);
+        bytes32 unknown = "NOT_REGISTERED";
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6QuoteRegistry.VenueKindNotRegistered.selector, unknown));
+        reg.setPriceVenue(address(0xFAC7), unknown, true);
+        reg.setPriceVenue(address(0xFAC7), unknown, false); // withdrawing needs no registered kind
+        vm.stopPrank();
     }
 
-    /// @notice R-QR-2 / R-QR-4: reader registration, old/new event; the reader must declare the venue kind.
+    /// @notice R-QR-2 / R-QR-4 (v2.10): registering a kind with its reader / replacing the reader, old/new event with the
+    ///         reader's current-price-only declaration; the reader must declare the kind; a replacement must declare the
+    ///         same current-price-only status.
     function test_R_QR_2_setPriceReader() public {
         ArgusV6UniV3TwapReader next = new ArgusV6UniV3TwapReader();
         vm.expectEmit(address(reg));
-        emit IArgusV6QuoteRegistry.PriceReaderSet(PriceVenue.UNI_V3_TWAP, address(v3Reader), address(next));
+        emit IArgusV6QuoteRegistry.PriceReaderSet(Kinds.UNI_V3_TWAP, address(v3Reader), address(next), false);
         vm.prank(SAFE);
-        reg.setPriceReader(PriceVenue.UNI_V3_TWAP, address(next));
-        assertEq(reg.priceReader(PriceVenue.UNI_V3_TWAP), address(next));
+        reg.setPriceReader(Kinds.UNI_V3_TWAP, address(next));
+        assertEq(reg.priceReader(Kinds.UNI_V3_TWAP), address(next));
+        assertFalse(reg.isCurrentPriceOnly(Kinds.UNI_V3_TWAP));
+        assertTrue(reg.isCurrentPriceOnly(Kinds.UNI_V4_SPOT));
         vm.startPrank(SAFE);
         vm.expectRevert(
             abi.encodeWithSelector(
-                IArgusV6QuoteRegistry.ReaderVenueMismatch.selector, address(aeroReader), PriceVenue.UNI_V3_TWAP
+                IArgusV6QuoteRegistry.ReaderKindMismatch.selector, address(aeroReader), Kinds.UNI_V3_TWAP
             )
         );
-        reg.setPriceReader(PriceVenue.UNI_V3_TWAP, address(aeroReader));
+        reg.setPriceReader(Kinds.UNI_V3_TWAP, address(aeroReader));
         vm.expectRevert(abi.encodeWithSelector(IArgusV6QuoteRegistry.NoCode.selector, address(0xA005)));
-        reg.setPriceReader(PriceVenue.UNI_V3_TWAP, address(0xA005));
+        reg.setPriceReader(Kinds.UNI_V3_TWAP, address(0xA005));
         vm.expectRevert(ArgusV6SafeOwned.ZeroAddress.selector);
-        reg.setPriceReader(PriceVenue.UNI_V3_TWAP, address(0));
+        reg.setPriceReader(Kinds.UNI_V3_TWAP, address(0));
+        vm.expectRevert(IArgusV6QuoteRegistry.ZeroVenueKind.selector);
+        reg.setPriceReader(bytes32(0), address(next));
+        MockKindReader flips = new MockKindReader(Kinds.UNI_V3_TWAP, true);
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6QuoteRegistry.CurrentPriceOnlyChanged.selector, Kinds.UNI_V3_TWAP));
+        reg.setPriceReader(Kinds.UNI_V3_TWAP, address(flips));
         vm.stopPrank();
+    }
+
+    /// @notice R-QR-3 / R-QR-4 (v2.10): price venue kinds are OPEN. The Safe registers a fourth kind (here a TWAP-style
+    ///         venue the registry has never heard of) with its reader; the reader confirms the pool against the kind's
+    ///         approved factory and reads it; the quote prices from it with no registry change.
+    function test_R_QR_3_newVenueKindRegisteredBySafe() public {
+        bytes32 kindX = "STOCK_VENUE_TWAP";
+        MockKindReader rx = new MockKindReader(kindX, false);
+        address factoryX = address(0xFAC1);
+        MockUniV3Pool poolX = new MockUniV3Pool(USDC, QHI, 77); // any contract exposing token0/token1
+        rx.setConfirmed(factoryX, address(poolX), true);
+        rx.setPrice(address(poolX), 3e18);
+
+        vm.startPrank(SAFE);
+        vm.expectEmit(address(reg));
+        emit IArgusV6QuoteRegistry.PriceReaderSet(kindX, address(0), address(rx), false);
+        reg.setPriceReader(kindX, address(rx));
+        reg.setPriceVenue(factoryX, kindX, true);
+        vm.stopPrank();
+
+        // The reader refuses a pool its factory does not confirm: the registration reverts with the reader's error.
+        MockUniV3Pool other = new MockUniV3Pool(USDC, QHI, 78);
+        vm.expectRevert(IArgusV6PriceReader.PoolNotConfirmed.selector);
+        _set(QHI, _one(_twap(factoryX, address(other), 600, 1)), 0);
+
+        _set(QHI, _one(_twap(factoryX, address(poolX), 600, 1)), 0);
+        (PricePool[] memory pools,) = reg.pricePools(QHI);
+        assertEq(pools[0].kind, kindX);
+        assertEq(pools[0].reader, address(rx));
+        assertFalse(pools[0].currentPriceOnly);
+        (uint256 p,, bool ok) = reg.priceUsd(QHI);
+        assertTrue(ok);
+        assertEq(p, 3e18);
+        // Mixed with a day-1 kind: two TWAPs that agree -> their mean (v2.10).
+        uint256 v3Only = v3Reader.read(PriceRead(address(v3Hi), 0, false, 18, 6, 600, 1));
+        rx.setPrice(address(poolX), v3Only + v3Only / 100);
+        _set(QHI, _two(_twap(factoryX, address(poolX), 600, 1), _twap(address(v3f), address(v3Hi), 600, 1)), 200);
+        (uint256 mixed,, bool mixedOk) = reg.priceUsd(QHI);
+        assertTrue(mixedOk);
+        assertEq(mixed, (v3Only + v3Only / 100 + v3Only) / 2);
+    }
+
+    /// @notice R-QR-3 (v2.10): a new kind whose reader declares itself current-price-only is enforced by the registry
+    ///         from that declaration: never primary, never alone, window must be 0; with a TWAP it only cross-checks.
+    function test_R_QR_3_newCurrentPriceKindNeverPrimaryNeverAlone() public {
+        bytes32 kindS = "OTHER_SPOT";
+        MockKindReader rs = new MockKindReader(kindS, true);
+        address factoryS = address(0xFAC2);
+        MockUniV3Pool poolS = new MockUniV3Pool(USDC, QHI, 99);
+        rs.setConfirmed(factoryS, address(poolS), true);
+        vm.startPrank(SAFE);
+        reg.setPriceReader(kindS, address(rs));
+        reg.setPriceVenue(factoryS, kindS, true);
+        vm.stopPrank();
+        assertTrue(reg.isCurrentPriceOnly(kindS));
+
+        PricePoolSpec memory spot = _twap(factoryS, address(poolS), 0, 1);
+        vm.expectRevert(IArgusV6QuoteRegistry.PrimaryMustBeTwap.selector);
+        _set(QHI, _one(spot), 0);
+        vm.expectRevert(IArgusV6QuoteRegistry.PrimaryMustBeTwap.selector);
+        _set(QHI, _two(spot, _twap(address(v3f), address(v3Hi), 600, 1)), 100);
+        PricePoolSpec memory windowed = _twap(factoryS, address(poolS), 60, 1);
+        vm.expectRevert(IArgusV6QuoteRegistry.BadPoolSpec.selector);
+        _set(QHI, _two(_twap(address(v3f), address(v3Hi), 600, 1), windowed), 100);
+
+        v3Hi.setMeanTick(0);
+        _set(QHI, _two(_twap(address(v3f), address(v3Hi), 600, 1), spot), 100);
+        (PricePool[] memory pools,) = reg.pricePools(QHI);
+        assertTrue(pools[1].currentPriceOnly);
+        uint256 twapP = v3Reader.read(PriceRead(pools[0].pool, 0, false, 18, 6, 600, 1));
+        rs.setPrice(address(poolS), twapP + twapP / 200); // +0.5%, inside the 1% band
+        (uint256 p,, bool ok) = reg.priceUsd(QHI);
+        assertTrue(ok);
+        assertEq(p, twapP, "TWAP + current-price cross-check -> the TWAP's own value");
+        rs.setPrice(address(poolS), twapP * 2); // out of band
+        (,, ok) = reg.priceUsd(QHI);
+        assertFalse(ok);
+        // The TWAP fails: the current-price pool is left alone and never prices.
+        rs.setPrice(address(poolS), twapP);
+        v3Hi.setRevertObserve(true);
+        (,, ok) = reg.priceUsd(QHI);
+        assertFalse(ok, "never alone");
+    }
+
+    /// @notice R-QR-4 (v2.9/v2.10): whatever the kind, the registry itself refuses a hooked v4 key, derives a key's id and
+    ///         requires the reader's id to match - a reader cannot smuggle in a different pool.
+    function test_R_QR_4_registryChecksKeyForEveryKind() public {
+        bytes32 kindK = "KEYED_SPOT";
+        MockKindReader rk = new MockKindReader(kindK, true);
+        address factoryK = address(0xFAC3);
+        rk.setConfirmed(factoryK, address(0), true);
+        vm.startPrank(SAFE);
+        reg.setPriceReader(kindK, address(rk));
+        reg.setPriceVenue(factoryK, kindK, true);
+        vm.stopPrank();
+        PricePoolSpec memory s = _v4(v4KeyHi, 1);
+        s.factory = factoryK;
+        rk.setKeyed(v4KeyHi, bytes32(uint256(1))); // a wrong id
+        vm.expectRevert(IArgusV6QuoteRegistry.PoolIdMismatch.selector);
+        _set(QHI, _two(_twap(address(v3f), address(v3Hi), 600, 1), s), 100);
+        rk.setKeyed(v4KeyHi, PoolId.unwrap(v4KeyHi.toId()));
+        _set(QHI, _two(_twap(address(v3f), address(v3Hi), 600, 1), s), 100);
+        PoolKey memory hooked = v4KeyHi;
+        hooked.hooks = IHooks(address(0x28CC));
+        s.v4Key = hooked;
+        rk.setKeyed(hooked, PoolId.unwrap(hooked.toId()));
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6QuoteRegistry.V4PoolHasHook.selector, address(0x28CC)));
+        _set(QHI, _two(_twap(address(v3f), address(v3Hi), 600, 1), s), 100);
     }
 
     /// @notice R-QR-2 / R-QR-4: `setPricePools` emits the old and new sets, bands and hashes.
@@ -405,7 +604,8 @@ contract ArgusV6QuoteRegistryTest is Test {
         (PricePool[] memory pools,) = reg.pricePools(QHI);
         assertEq(pools[1].poolId, PoolId.unwrap(v4KeyHi.toId()));
         assertEq(pools[1].pool, address(pm));
-        assertEq(uint8(pools[1].venue), uint8(PriceVenue.UNI_V4_SPOT));
+        assertEq(pools[1].kind, Kinds.UNI_V4_SPOT);
+        assertTrue(pools[1].currentPriceOnly);
         assertEq(pools[1].reader, address(v4Reader));
         assertFalse(pools[1].quoteIsToken0);
         assertEq(pools[1].usdDecimals, 6);
@@ -424,7 +624,7 @@ contract ArgusV6QuoteRegistryTest is Test {
         PricePoolSpec memory primary = _twap(address(v3f), address(v3Hi), 600, 1);
         PoolKey memory k = v4KeyHi;
         k.fee = 500; // not initialised in the PoolManager
-        vm.expectRevert(IArgusV6QuoteRegistry.PoolNotConfirmed.selector);
+        vm.expectRevert(IArgusV6PriceReader.PoolNotConfirmed.selector);
         _set(QHI, _two(primary, _v4(k, 1)), 30);
 
         vm.expectRevert(IArgusV6QuoteRegistry.QuoteNotInPool.selector);
@@ -443,7 +643,7 @@ contract ArgusV6QuoteRegistryTest is Test {
     /// @notice R-QR-3 / R-QR-4: TWAP pools must be confirmed by the venue's factory, by the lookup its kind fixes.
     function test_R_QR_4_factoryMustConfirmPool() public {
         MockUniV3Pool rogue = new MockUniV3Pool(USDC, QHI, 500); // same tokens and fee, not the factory's pool
-        vm.expectRevert(IArgusV6QuoteRegistry.PoolNotConfirmed.selector);
+        vm.expectRevert(IArgusV6PriceReader.PoolNotConfirmed.selector);
         _set(QHI, _one(_twap(address(v3f), address(rogue), 600, 1)), 0);
         // An Aero Lite pool registered under the v3 venue cannot be confirmed (and is read with the wrong shape).
         vm.expectRevert();
@@ -497,7 +697,7 @@ contract ArgusV6QuoteRegistryTest is Test {
         bytes32 h = reg.priceSourceHash(QHI);
         ArgusV6UniV3TwapReader next = new ArgusV6UniV3TwapReader();
         vm.prank(SAFE);
-        reg.setPriceReader(PriceVenue.UNI_V3_TWAP, address(next));
+        reg.setPriceReader(Kinds.UNI_V3_TWAP, address(next));
         (PricePool[] memory pools,) = reg.pricePools(QHI);
         assertEq(pools[0].reader, address(v3Reader));
         assertEq(reg.priceSourceHash(QHI), h);
@@ -743,9 +943,12 @@ contract ArgusV6QuoteRegistryTest is Test {
         vm.expectRevert();
         v3Reader.read(r);
         assertGt(aeroReader.read(r), 0);
-        assertEq(uint8(aeroReader.venue()), uint8(PriceVenue.AERO_LITE_TWAP));
-        assertEq(uint8(v3Reader.venue()), uint8(PriceVenue.UNI_V3_TWAP));
-        assertEq(uint8(v4Reader.venue()), uint8(PriceVenue.UNI_V4_SPOT));
+        assertEq(aeroReader.venueKind(), Kinds.AERO_LITE_TWAP);
+        assertEq(v3Reader.venueKind(), Kinds.UNI_V3_TWAP);
+        assertEq(v4Reader.venueKind(), Kinds.UNI_V4_SPOT);
+        assertFalse(aeroReader.currentPriceOnly());
+        assertFalse(v3Reader.currentPriceOnly());
+        assertTrue(v4Reader.currentPriceOnly(), "v4 declares itself current-price-only (v2.10)");
     }
 
     /// @notice R-QR-3 gas-starvation guard (Portal path): for EVERY gas limit, `priceUsd` either reverts or returns
@@ -999,8 +1202,8 @@ contract ArgusV6QuoteRegistryGuardTest is Test {
         specs[0].twapWindow = 600;
         specs[0].minLiquidity = 1;
         vm.startPrank(SAFE);
-        reg.setPriceVenue(address(f), PriceVenue.UNI_V3_TWAP, true);
-        reg.setPriceReader(PriceVenue.UNI_V3_TWAP, address(reader));
+        reg.setPriceReader(Kinds.UNI_V3_TWAP, address(reader));
+        reg.setPriceVenue(address(f), Kinds.UNI_V3_TWAP, true);
         reg.admitQuote(USDC, QuoteKind.TOKEN, true, 1, 0);
         reg.admitQuote(QHI, QuoteKind.TOKEN, false, 1, 0);
         reg.setPricePools(QHI, specs, 0);

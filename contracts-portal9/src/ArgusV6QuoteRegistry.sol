@@ -2,21 +2,12 @@
 pragma solidity 0.8.26;
 
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
-import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
 import {Currency} from "v4-core/types/Currency.sol";
 import {PoolId} from "v4-core/types/PoolId.sol";
 import {PoolKey} from "v4-core/types/PoolKey.sol";
-import {StateLibrary} from "v4-core/libraries/StateLibrary.sol";
 import {IArgusV6QuoteRegistry} from "./interfaces/IArgusV6QuoteRegistry.sol";
 import {IArgusV6PriceReader} from "./interfaces/IArgusV6PriceReader.sol";
-import {
-    ITwapPoolLike,
-    IUniV3PoolLike,
-    IAeroLitePoolLike,
-    IUniV3FactoryLike,
-    IAeroLiteFactoryLike
-} from "./interfaces/external/IPriceVenues.sol";
-import {QuoteKind, PriceVenue, PricePool, PricePoolSpec, PriceRead} from "./types/ArgusV6Types.sol";
+import {QuoteKind, PricePool, PricePoolSpec, PriceRead} from "./types/ArgusV6Types.sol";
 import {ArgusV6SafeOwned} from "./base/ArgusV6SafeOwned.sol";
 
 /// @title ArgusV6QuoteRegistry - pricing-only quote registry (PRD §6.8)
@@ -26,9 +17,11 @@ import {ArgusV6SafeOwned} from "./base/ArgusV6SafeOwned.sol";
 ///         - Portal path, `priceUsd` (view): 1-3 pools, median / band / single; REVERTS if gas-starved.
 ///         - Bond path, `bondPriceUsd` / `refreshBondPrice`: the primary pool only; a failed or gas-starved read
 ///           writes nothing and returns `ok = false`.
+///         Price venue kinds are OPEN (v2.10): the Safe registers a kind with its audited reader (`setPriceReader`);
+///         the reader confirms pools against the kind's approved factories and reads prices, and declares whether the
+///         kind is current-price-only. The registry knows no kind by name; it enforces "never primary, never alone"
+///         from the reader's declaration, snapshotted into each pool entry.
 contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
-    using StateLibrary for IPoolManager;
-
     // ---------------------------------------------------------------- constants
     /// @notice R-QR-3 / §0 item 7: gas cap per pool read (the reader call, including its `observe` / `extsload`).
     ///         Measured on the Arc fork at block 23,926,200 (PORTAL9_P1A_REPORT.md, gas table), cold, test-side call
@@ -65,7 +58,13 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
 
     struct Venue {
         bool approved;
-        PriceVenue kind;
+        bytes32 kind;
+    }
+
+    /// @dev A registered price venue kind (v2.10). A kind exists iff it has a reader.
+    struct VenueKindInfo {
+        address reader;
+        bool currentPriceOnly;
     }
 
     struct BondPrice {
@@ -76,7 +75,7 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
     mapping(address quote => Quote) internal _quotes;
     mapping(address quote => PricePool[]) internal _pricePools;
     mapping(address factory => Venue) internal _venues;
-    mapping(PriceVenue venue => address reader) public priceReader;
+    mapping(bytes32 kind => VenueKindInfo) internal _venueKinds;
     mapping(address quote => BondPrice) internal _bondPrices;
     mapping(bytes32 symbolHash => bool) public isQuoteSymbol;
 
@@ -125,9 +124,17 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
         return (_pricePools[quote], _quotes[quote].maxDeviationBps);
     }
 
-    function priceVenues(address factory) external view returns (bool approved, PriceVenue venue) {
+    function priceVenues(address factory) external view returns (bool approved, bytes32 kind_) {
         Venue memory v = _venues[factory];
         return (v.approved, v.kind);
+    }
+
+    function priceReader(bytes32 kind_) external view returns (address) {
+        return _venueKinds[kind_].reader;
+    }
+
+    function isCurrentPriceOnly(bytes32 kind_) external view returns (bool) {
+        return _venueKinds[kind_].currentPriceOnly;
     }
 
     function bondPrice(address quote) external view returns (uint256 price, uint256 updatedAt) {
@@ -168,13 +175,13 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
         emit QuoteAdmitted(quote, kind_, isUsd_, dec, symHash, minCrankRaw_, flags_);
     }
 
-    /// @notice R-QR-2: stops new launches on `quote`; existing launches are never touched (they snapshotted it).
-    function revoke(address quote) external onlySafe {
+    /// @notice R-QR-2 (v2.10: reversible): `true` stops new launches on `quote`, `false` allows them again. Instant.
+    ///         Neither direction ever touches existing launches (they snapshotted everything at launch).
+    function setRevoked(address quote, bool revoked_) external onlySafe {
         Quote storage q = _quotes[quote];
         if (!q.admitted) revert NotAdmitted(quote);
-        if (q.revoked) revert AlreadyRevoked(quote);
-        q.revoked = true;
-        emit QuoteRevokedSet(quote, false, true);
+        emit QuoteRevokedSet(quote, q.revoked, revoked_);
+        q.revoked = revoked_;
     }
 
     function setMinCrankRaw(address quote, uint256 minCrankRaw_) external onlySafe {
@@ -185,22 +192,33 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
         q.minCrankRaw = minCrankRaw_;
     }
 
-    /// @notice R-QR-3: approve by address and store the kind; never probe. Withdrawing a venue stops NEW
-    ///         registrations on it; quotes already registered on it are re-pointed by the Safe with `setPricePools`.
-    function setPriceVenue(address factory, PriceVenue venue, bool approved_) external onlySafe {
+    /// @notice R-QR-3: approve by address and store the kind; never probe. Approving needs a registered kind.
+    ///         Withdrawing a venue stops NEW registrations on it (v2.10); pools already registered on it keep pricing
+    ///         until the Safe re-points the quote with `setPricePools`.
+    function setPriceVenue(address factory, bytes32 kind_, bool approved_) external onlySafe {
         if (factory == address(0)) revert ZeroAddress();
+        if (approved_ && _venueKinds[kind_].reader == address(0)) revert VenueKindNotRegistered(kind_);
         Venue memory old = _venues[factory];
-        _venues[factory] = Venue({approved: approved_, kind: venue});
-        emit PriceVenueSet(factory, old.approved, old.kind, approved_, venue);
+        _venues[factory] = Venue({approved: approved_, kind: kind_});
+        emit PriceVenueSet(factory, old.approved, old.kind, approved_, kind_);
     }
 
-    /// @notice R-QR-4: register the audited reader for a venue kind; the reader must declare that kind.
-    function setPriceReader(PriceVenue venue, address reader) external onlySafe {
+    /// @notice R-QR-3 / R-QR-4 (v2.10): register a price venue kind with its audited reader, or replace the reader of
+    ///         a registered kind. The reader must declare that kind. Its `currentPriceOnly` declaration is recorded
+    ///         when the kind is first registered and a replacement must declare the same: a different status is a
+    ///         different kind. Pools already registered keep the reader they snapshotted.
+    function setPriceReader(bytes32 kind_, address reader) external onlySafe {
+        if (kind_ == bytes32(0)) revert ZeroVenueKind();
         if (reader == address(0)) revert ZeroAddress();
         if (reader.code.length == 0) revert NoCode(reader);
-        if (IArgusV6PriceReader(reader).venue() != venue) revert ReaderVenueMismatch(reader, venue);
-        emit PriceReaderSet(venue, priceReader[venue], reader);
-        priceReader[venue] = reader;
+        if (IArgusV6PriceReader(reader).venueKind() != kind_) revert ReaderKindMismatch(reader, kind_);
+        bool currentOnly = IArgusV6PriceReader(reader).currentPriceOnly();
+        VenueKindInfo storage k = _venueKinds[kind_];
+        address oldReader = k.reader;
+        if (oldReader != address(0) && k.currentPriceOnly != currentOnly) revert CurrentPriceOnlyChanged(kind_);
+        k.reader = reader;
+        k.currentPriceOnly = currentOnly;
+        emit PriceReaderSet(kind_, oldReader, reader, currentOnly);
     }
 
     /// @notice R-QR-4 / DEC-8: instant. 1-3 pools; `pools[0]` is a TWAP venue (R-QR-7); no duplicates; the band is
@@ -226,7 +244,8 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
                 }
             }
         }
-        if (entries[0].venue == PriceVenue.UNI_V4_SPOT) revert PrimaryMustBeTwap();
+        // R-QR-3 / R-QR-7: a current-price-only pool is never primary.
+        if (entries[0].currentPriceOnly) revert PrimaryMustBeTwap();
 
         PricePool[] memory oldPools = _pricePools[quote];
         uint16 oldMaxDeviationBps = q.maxDeviationBps;
@@ -262,17 +281,17 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
             (bool readOk, uint256 p) = _read(pools[i], q.decimals, true);
             if (!readOk) continue; // R-QR-3: a pool whose read fails, or whose liquidity has drained, is left out
             prices[m] = p;
-            twap[m] = pools[i].venue != PriceVenue.UNI_V4_SPOT;
+            twap[m] = !pools[i].currentPriceOnly;
             if (twap[m]) ++twapCount;
             ++m;
         }
-        // R-QR-3: a v4 current-price pool never prices alone (as a primary or as a fallback).
+        // R-QR-3: a current-price-only pool never prices alone (as a primary or as a fallback).
         if (twapCount == 0) return (0, 0, false);
         if (m == 1) {
             price = prices[0];
         } else if (m == 2) {
             if (!_withinBand(prices[0], prices[1], q.maxDeviationBps)) return (0, 0, false);
-            // Two TWAPs that agree: their median (the mean). TWAP + v4: the v4 pool only cross-checks.
+            // v2.10: two TWAPs that agree -> their mean; a TWAP + a current-price cross-check -> the TWAP's own value.
             if (twapCount == 2) price = (prices[0] + prices[1]) / 2;
             else price = twap[0] ? prices[0] : prices[1];
         } else {
@@ -357,45 +376,34 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
         return (true, ret);
     }
 
-    /// @dev R-QR-3 / R-QR-4: venue approved, factory confirms the pool, quote in the pool, other side a $1 quote.
+    /// @dev R-QR-3 / R-QR-4 (v2.10): the venue is approved and its kind registered; the kind's reader confirms the pool
+    ///      against the factory; then the registry's own kind-independent rules: no hooked v4 key, a key's id derived
+    ///      here and matched, a current-price-only pool has no window, the quote is in the pool and the other side is an
+    ///      admitted $1 quote (so native `address(0)` is never accepted: it cannot be admitted).
     function _validatePool(address quote, PricePoolSpec calldata s) internal view returns (PricePool memory e) {
         Venue memory v = _venues[s.factory];
         if (!v.approved) revert VenueNotApproved(s.factory);
-        e.reader = priceReader[v.kind];
-        if (e.reader == address(0)) revert ReaderNotSet(v.kind);
-        e.venue = v.kind;
+        VenueKindInfo memory k = _venueKinds[v.kind];
+        if (k.reader == address(0)) revert VenueKindNotRegistered(v.kind);
         if (s.minLiquidity == 0) revert ZeroMinLiquidity();
-        e.minLiquidity = s.minLiquidity;
-        e.twapWindow = s.twapWindow;
+        if (address(s.v4Key.hooks) != address(0)) revert V4PoolHasHook(address(s.v4Key.hooks));
+        if (k.currentPriceOnly && s.twapWindow != 0) revert BadPoolSpec();
 
-        address token0;
-        address token1;
-        if (v.kind == PriceVenue.UNI_V4_SPOT) {
-            // v2.9: registered by its FULL PoolKey; zero hook; quote is a currency; the id is derived here.
-            if (s.pool != address(0) || s.twapWindow != 0) revert BadPoolSpec();
+        (address pool, bytes32 poolId, address token0, address token1) =
+            IArgusV6PriceReader(k.reader).confirm(s.factory, s);
+        if (Currency.unwrap(s.v4Key.currency0) != address(0) || Currency.unwrap(s.v4Key.currency1) != address(0)) {
+            // A PoolKey was given: the registry derives the id itself (v2.9) and the reader must agree.
             PoolKey memory key = s.v4Key;
-            if (address(key.hooks) != address(0)) revert V4PoolHasHook(address(key.hooks));
-            token0 = Currency.unwrap(key.currency0);
-            token1 = Currency.unwrap(key.currency1);
-            PoolId id = key.toId();
-            (uint160 sqrtPriceX96,,,) = IPoolManager(s.factory).getSlot0(id);
-            if (sqrtPriceX96 == 0) revert PoolNotConfirmed(); // the PoolManager does not know this pool
-            e.pool = s.factory;
-            e.poolId = PoolId.unwrap(id);
-        } else {
-            if (
-                s.pool == address(0) || s.twapWindow == 0 || Currency.unwrap(s.v4Key.currency0) != address(0)
-                    || Currency.unwrap(s.v4Key.currency1) != address(0) || s.v4Key.fee != 0
-                    || s.v4Key.tickSpacing != 0 || address(s.v4Key.hooks) != address(0)
-            ) revert BadPoolSpec();
-            token0 = ITwapPoolLike(s.pool).token0();
-            token1 = ITwapPoolLike(s.pool).token1();
-            address confirmed = v.kind == PriceVenue.UNI_V3_TWAP
-                ? IUniV3FactoryLike(s.factory).getPool(token0, token1, IUniV3PoolLike(s.pool).fee())
-                : IAeroLiteFactoryLike(s.factory).getPool(token0, token1, IAeroLitePoolLike(s.pool).tickSpacing());
-            if (confirmed != s.pool) revert PoolNotConfirmed();
-            e.pool = s.pool;
+            if (poolId != PoolId.unwrap(key.toId())) revert PoolIdMismatch();
         }
+        e.reader = k.reader;
+        e.currentPriceOnly = k.currentPriceOnly;
+        e.kind = v.kind;
+        e.pool = pool;
+        e.poolId = poolId;
+        e.twapWindow = s.twapWindow;
+        e.minLiquidity = s.minLiquidity;
+
         if (quote != token0 && quote != token1) revert QuoteNotInPool();
         e.quoteIsToken0 = quote == token0;
         address counter = e.quoteIsToken0 ? token1 : token0;

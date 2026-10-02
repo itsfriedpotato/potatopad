@@ -4,7 +4,8 @@ pragma solidity 0.8.26;
 import {TickMath} from "v4-core/libraries/TickMath.sol";
 import {IArgusV6PriceReader} from "../interfaces/IArgusV6PriceReader.sol";
 import {ITwapPoolLike} from "../interfaces/external/IPriceVenues.sol";
-import {PriceRead} from "../types/ArgusV6Types.sol";
+import {Currency} from "v4-core/types/Currency.sol";
+import {PriceRead, PricePoolSpec} from "../types/ArgusV6Types.sol";
 import {ArgusV6PriceMath} from "../libraries/ArgusV6PriceMath.sol";
 
 /// @title ArgusV6TwapReaderBase - `observe` TWAP read shared by the Uniswap v3 and Aero Lite readers (R-QR-3, R-QR-4)
@@ -13,8 +14,32 @@ import {ArgusV6PriceMath} from "../libraries/ArgusV6PriceMath.sol";
 ///         - harmonic-mean liquidity over the window >= `minLiquidity`.
 ///         The price is the arithmetic-mean tick over the window (rounded toward negative infinity, as Uniswap's
 ///         `OracleLibrary.consult`), converted to USD per whole token, 1e18. Stateless; no owner.
-/// @dev The two venues differ only in slot0's shape (7 vs 6 fields), so the subclass supplies the cardinality read.
+///         `confirm` (v2.10) refuses a v4 key or a zero window and asks the factory by the lookup the kind fixes.
+/// @dev The two venues differ only in slot0's shape (7 vs 6 fields) and the factory lookup, so the subclass supplies
+///      the cardinality read and the lookup.
 abstract contract ArgusV6TwapReaderBase is IArgusV6PriceReader {
+    /// @notice A TWAP kind is not current-price-only: it may be primary and may price alone (R-QR-3).
+    function currentPriceOnly() external pure returns (bool) {
+        return false;
+    }
+
+    function confirm(address factory, PricePoolSpec calldata s)
+        external
+        view
+        returns (address pool, bytes32 poolId, address token0, address token1)
+    {
+        if (
+            s.pool == address(0) || s.twapWindow == 0 || Currency.unwrap(s.v4Key.currency0) != address(0)
+                || Currency.unwrap(s.v4Key.currency1) != address(0) || s.v4Key.fee != 0 || s.v4Key.tickSpacing != 0
+                || address(s.v4Key.hooks) != address(0)
+        ) revert BadPoolSpec();
+        pool = s.pool;
+        token0 = ITwapPoolLike(pool).token0();
+        token1 = ITwapPoolLike(pool).token1();
+        if (_factoryLookup(factory, pool, token0, token1) != pool) revert PoolNotConfirmed();
+        poolId = bytes32(0);
+    }
+
     function read(PriceRead calldata r) external view returns (uint256 price) {
         if (r.twapWindow == 0) revert BadWindow();
         uint256 required = uint256(r.twapWindow) + 1;
@@ -53,4 +78,11 @@ abstract contract ArgusV6TwapReaderBase is IArgusV6PriceReader {
     }
 
     function _cardinality(address pool) internal view virtual returns (uint256);
+
+    /// @dev The factory's answer for (token0, token1, the pool's own fee or tick spacing).
+    function _factoryLookup(address factory, address pool, address token0, address token1)
+        internal
+        view
+        virtual
+        returns (address);
 }

@@ -1,6 +1,6 @@
 # Portal 9 requirements index
 
-Source: `ARGUS_PORTAL9_PRD_FINAL_v2.9_2026-10-02.md` (v2.9; updated in P1a from the P0 index built on v2.8 — the R-ID set and levels are unchanged, `tools/check-reqs` verifies it). Status comes from §0 (open items) and §13 (engineering status key).
+Source: `ARGUS_PORTAL9_PRD_FINAL_v2.10_2026-10-02.md` (v2.10; updated in the P1a fixes from the P1a index on v2.9, itself from the P0 index on v2.8 — the R-ID set and levels are unchanged across all three, `tools/check-reqs` verifies it). Status comes from §0 (open items) and §13 (engineering status key).
 
 **Count.** 115 R-IDs are defined in the spec. Counted with `grep -oE '\*\*R-[A-Z]+-[0-9]+[a-z]?' | sort -u`; every R-ID referenced anywhere in the spec is among them.
 
@@ -95,12 +95,12 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-LC-4 | MUST | ArgusV6LineControl | P1 | DECIDED | on-chain | | P1a named the events (PORTAL9_P1A_REPORT.md) |
 | R-LC-5 | MUST | ArgusV6LineControl | P1 | DECIDED | on-chain | | |
 | R-QR-1 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | |
-| R-QR-2 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | |
-| R-QR-3 | MUST | ArgusV6QuoteRegistry | P1 | OPEN | on-chain | §0 #7 | Per-pool gas cap: P1a measured and proposes **120,000** (PORTAL9_P1A_REPORT.md §4); open until reviewed |
-| R-QR-4 | MUST | ArgusV6QuoteRegistry, pool readers | P1 | DECIDED | on-chain | | DEC-8 instant. `CHAINED` is MAY (not built in P1a: every initial route pairs directly with USDC). v2.9: readers in the §4.1 inventory; v4 pools registered by full PoolKey; separate `PriceVenue` enum |
+| R-QR-2 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | v2.10: `setRevoked(quote, bool)`, reversible (built in the P1a fixes); add-only setters emit the new value only |
+| R-QR-3 | MUST | ArgusV6QuoteRegistry, pool readers | P1 | OPEN | on-chain | §0 #10b | §0 #7 **answered (v2.10)**: cap 120,000 per pool read + 10,000 overhead, as built. v2.10 also answered: price venue kinds are open (Safe registers a kind with its reader; built in the P1a fixes), two-pool value rule, v4 per-read liquidity check, USDC-only counter-asset, venue withdrawal affects new registrations only. Still open, and the only reason this row is OPEN: §0 #10b, per-pool `twapWindow` / `minLiquidity` deploy values (builder proposes, M approves, before P7). No contract change depends on it |
+| R-QR-4 | MUST | ArgusV6QuoteRegistry, pool readers | P1 | DECIDED | on-chain | §0 #10b (deploy values only) | DEC-8 instant. `CHAINED` is MAY (not built in P1a: every initial route pairs directly with USDC). v2.9: readers in the §4.1 inventory; v4 pools registered by full PoolKey. v2.10: the `PriceVenue` enum is gone; kinds are `bytes32` ids registered with their reader. §0 #10b's per-pool values are deploy config, not code |
 | R-QR-4b | MUST | liquidity monitor (§8) | P1 (parallel) | DECIDED | OFF-CHAIN | | v2.9 §12: excluded from this repo's check |
 | R-QR-5 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | |
-| R-QR-6 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | |
+| R-QR-6 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | v2.10: no share multiplier (pool-only pricing prices the token itself) |
 | R-QR-7 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | DEC-7. Basket composition in P2b |
 | R-CR-1 | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | | |
 | R-CR-1b | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | §0 #15 | DEC-2 decided; v2.9 §0 #15: the details are built as written and stay changeable on request before P2 exit |
@@ -133,7 +133,7 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-CTO-8 | MUST | site UI copy (§8.1) | P2 (parallel) | DECIDED | OFF-CHAIN | | v2.9 §12: excluded from this repo's check |
 | R-FR-1 | MUST | ArgusV6FeeRouter | P1 | DECIDED | on-chain | | |
 | R-FR-2 | MUST | ArgusV6FeeRouter | P1 | DECIDED | on-chain | | |
-| R-FR-3 | MUST | ArgusV6FeeRouter | P1 | OPEN | on-chain | §0 #10 | `buybackBps` bounds: P1a proposes the full 0–10,000, not narrowed (PORTAL9_P1A_REPORT.md §5); open until reviewed |
+| R-FR-3 | MUST | ArgusV6FeeRouter | P1 | DECIDED | on-chain | | §0 #10 / X1 **answered (v2.10)**: `buybackBps` 0–10,000, not narrowed, as built in P1a |
 | R-FR-4 | MUST | ArgusV6FeeRouter | P1 | DECIDED | on-chain | | P1a named the events (PORTAL9_P1A_REPORT.md) |
 | R-LV-1 | MUST | Lock vault (Redbullish) / IArgusLockVault | interface frozen before P4 exit; P6 audit; P7 deploy | OPEN | on-chain | LV-q1…q6, §0 #1 | Placeholder `IArgusLockVault` and `MockLockVault` until Redbullish's interface lands. v2.9: Redbullish expected to build it; if not, this line builds it to the same interface as its own phase before P6. P1–P3 do not wait |
 | R-EX-0 | MUST | ArgusV6LaneExecutor | P4 | OPEN | on-chain | §0 #5, §0 #12, LV-q1 | Fit under 24,000 bytes or use the F5 two-contract fallback (builder). E1g PROVISIONAL |

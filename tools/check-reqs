@@ -22,8 +22,14 @@ INDEX = os.path.join(DOCS, "REQUIREMENTS.md")
 ID = r"R-[A-Z]+-[0-9]+[a-z]?"
 
 
+def spec_version(path):
+    # Numeric version from the file name: "..._v2.10_..." -> (2, 10). A plain string sort puts v2.10 BEFORE v2.9.
+    m = re.search(r"_v(\d+(?:\.\d+)*)_", os.path.basename(path))
+    return tuple(int(x) for x in m.group(1).split(".")) if m else ()
+
+
 def spec_path():
-    specs = sorted(glob.glob(os.path.join(DOCS, "ARGUS_PORTAL9_PRD_FINAL_v*.md")))
+    specs = sorted(glob.glob(os.path.join(DOCS, "ARGUS_PORTAL9_PRD_FINAL_v*.md")), key=spec_version)
     if not specs:
         sys.exit("check-reqs: no spec in docs/portal9")
     return specs[-1]
