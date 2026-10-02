@@ -69,7 +69,7 @@ interface IArgusV6TaxHook {
 
     // ---------------------------------------------------------------- binds (Portal-only, one-shot)
     /// @notice §5 step 7: the launch's snipe list (<= 25, validated by the Portal). SURCHARGE-ONLY by `tx.origin` from
-    ///         `launchBlock + 1` (R-HOOK-4, AR-2).
+    ///         `launchBlock + 1` while the 3-second surcharge window is live; public after it (R-HOOK-4, AR-2, v2.12).
     function bindSnipeList(address[] calldata origins) external;
 
     /// @notice §5 step 10: the USD-anchored bond tick (R-MCAP-2, R-MCAP-7) and the dividend share, read from the
@@ -96,6 +96,7 @@ interface IArgusV6TaxHook {
     function bonded() external view returns (bool);
 
     // ---------------------------------------------------------------- bond refresh (R-MCAP-7)
-    /// @notice Anyone may call; same rules and cost as the swap-path refresh.
+    /// @notice Anyone may call; same rules and cost as the swap-path refresh. Refreshes only, never latches, and
+    ///         respects the interval (R-MCAP-7, v2.12 Q-C5).
     function refreshBond() external;
 }

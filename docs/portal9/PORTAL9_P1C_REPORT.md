@@ -291,3 +291,45 @@ None. The builder choices are the names in §7 and Q-C1…Q-C6, each built as de
 - **Test lint findings:** 25 lines in the new tests were annotated inline with `forge-lint: disable-next-line`, as P1a and P1b did.
 - **No config changed:** no compiler or lint setting, and `foundry.toml` is unchanged.
 - `contracts-ark/` and `portal8-baseline/` were not touched. `arc-chain`, `portal9/main` and `portal9/p0-scaffold` were not touched. Nothing was pushed.
+
+## 11. P1c fixes (v2.12)
+
+- **Date:** 2026-10-02. **Spec:** `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.12_2026-10-02.md` (v2.12, 155,961 bytes, SHA-256 `62c317e2…b11372272`), copied unchanged (`cmp` identical); v2.11 kept. Its Appendix A v2.12 entry answers §8's six questions.
+- **Branch:** `portal9/p1c-hook`, on `de9a428d`. One commit. Nothing pushed. **Preflight:** no `index.lock` anywhere under the common git dir; `git status` clean.
+
+### 11.1 What changed
+
+| Q | v2.12 answer | Code | Test |
+|---|---|---|---|
+| **Q-C1** (R-HOOK-4, R-HOOK-7) | A snipe-listed origin is SURCHARGE-ONLY only while the 3-second surcharge window is live; after it, it is an ordinary public trader | **Changed.** `_prepare` now marks a listed origin `surchargeOnly` in the same branch that waives its surcharge (`snipeBps != 0`, i.e. elapsed < 3 s, and `block.number > launchBlock`), so `publicClass` is false only inside the window. The separate snipe check in `_bondCheck` is removed. One rule, one place | **New** `test_R_HOOK_4_snipeListedSurchargeOnlyOnlyWhileWindowLive`: both sides of the boundary **in the same block** (the block opens past the bond). Second 2: no surcharge, no refresh, no latch. Second 3: the same origin's swap latches (USD quote, both orderings) and refreshes the level (priced quote). The sniper line in `test_R_HOOK_7_latchPublicOnlyAtBlockOpeningTickPermanent` ran after the window, so it is removed there |
+| **Q-C3** (R-MCAP-7, R-QR-7) | The refresh reads `bondPriceUsd(quote, interval − 1)` | **Changed** in `_refresh` (used by swaps and `refreshBond()`) | `test_R_MCAP_7_refreshAtExactBoundaryReusesSharedPrice` is **replaced** by `test_R_MCAP_7_refreshReusesSharedPriceOnlyWhileYoungerThanOneInterval`: at age = 1,200 the pool is re-read and the new price stored; at age = 1,199 a second launch on the same quote reuses it with **zero** reader calls |
+| **Q-C2** (R-HOOK-6) | Dust floor = "the dividend slice floors to 0"; the one residue is accepted, bounded by `min(reclassified, fee)` | Unchanged (matches) | `test_R_HOOK_6_accrualReclassifiedAndNoDustAccrual` |
+| **Q-C4** (R-MCAP-7) | "Within 4×" = opening tick within 13,863 ticks below the level, or at/past it | Unchanged (`BOND_NEAR_TICKS = 13,863`) | `test_R_MCAP_7_nearIntervalIs120Blocks` |
+| **Q-C5** (R-MCAP-7) | `refreshBond()` refreshes only, never latches, respects the interval | Unchanged; the interface NatSpec now says so | `test_R_MCAP_7_refreshBondPublic` |
+| **Q-C6** (R-HOOK-6/8) | The initial `refTick` write keys on `sender == portal` | Unchanged | `test_R_HOOK_8_initialValueAfterPortalSwaps` |
+
+- **Not changed, noted:** the latch's **confirming** read still passes `maxAge = 120` (the near interval). v2.12 changes only the refresh's argument; R-MCAP-7's latch text ("refreshed first if it is older than the near-bond interval") is literally `maxAge = 120`. A one-character change if M wants the confirm on the same `− 1` rule.
+- `currentSurchargeBps` needed no change: it already returns 0 after the window for everyone.
+
+### 11.2 Checks
+
+- **`make ci` green:** build `-D warnings`, the size gate, **182 tests** (181 − 1 replaced + 2 new), `check-reqs` 53 / 107 on-chain MUSTs (unchanged; the R-ID set and levels are identical in v2.12). Fork tests at Arc block **23,926,200**.
+- **Size:** `ArgusV6TaxHook` **17,193 / 18,536** bytes (was 17,237 / 18,580): the duplicate snipe check is gone.
+- **Mutants:** the 8 hook mutants re-run, plus 2 for the fixes. Both files were copied to `$TMPDIR/p1c-fix-mut/` first; after each mutant the file was restored from the copy and **verified `cmp`-identical**; both were `cmp`-identical at the end.
+
+| Mutant | Killed by |
+|---|---|
+| H1 the fee rounds down | 6 |
+| H2 reference write order | 2 |
+| H3 accrual on a dust slice | 1 |
+| H4 exempt classes may latch | 2 (now also the new Q-C1 test) |
+| H5 no confirming mcap check | 1 |
+| H6 the gate ignores `msgSender()` | 2 (fork) |
+| H7 the surcharge is uncapped | 6 |
+| H8 latch on the current tick | 6 (now also the new Q-C1 test) |
+| **H9** a listed origin never latches (the pre-v2.12 rule) | 1 (`snipeListedSurchargeOnlyOnlyWhileWindowLive`) |
+| **H10** refresh `maxAge = interval` (the pre-v2.12 rule) | 1 (`refreshReusesSharedPriceOnlyWhileYoungerThanOneInterval`) |
+
+- **Shared-file changes:** `docs/portal9/README.md` (spec pointer → v2.12, v2.11 history row, check-reqs ordering note, this report's row); `docs/portal9/REQUIREMENTS.md` (the Source line → v2.12; notes on R-HOOK-4, R-HOOK-6, R-HOOK-7, R-HOOK-8, R-MCAP-7). `src/types/ArgusV6Types.sol` untouched.
+- **New names:** none in `src/`. Tests: `test_R_HOOK_4_snipeListedSurchargeOnlyOnlyWhileWindowLive`, `test_R_MCAP_7_refreshReusesSharedPriceOnlyWhileYoungerThanOneInterval`, helper `_openTickNow`.
+- **Deviations:** none. Nothing deleted; scratch under `$TMPDIR` (`p1c-fix-mut/`, `p1c-fix-ci.log`).

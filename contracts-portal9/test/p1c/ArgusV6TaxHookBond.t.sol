@@ -60,8 +60,9 @@ contract ArgusV6TaxHookBondTest is P1cBase {
 
     // ================================================================ R-HOOK-7, R-MCAP-7: the latch
     /// @notice R-HOOK-7 / R-MCAP-7 (USD quote, so no oracle at all): the latch reads the BLOCK-OPENING tick, so a pump
-    ///         does not bond in its own block; in the next block the FULL class (lane executor, Portal SEED), the
-    ///         SURCHARGE-ONLY class (Portal OPENING, a snipe-listed origin) never latch; the first PUBLIC swap does,
+    ///         does not bond in its own block; in the next block the FULL class (lane executor, Portal SEED) and the
+    ///         SURCHARGE-ONLY class (Portal OPENING) never latch (a snipe-listed origin, SURCHARGE-ONLY only inside the
+    ///         3-second window: `test_R_HOOK_4_snipeListedSurchargeOnlyOnlyWhileWindowLive`); the first PUBLIC swap does,
     ///         emitting `Bonded(poolId, openTick, mcapUsd, $1)` with mcap >= $45,000. The latch is permanent: a full
     ///         sell-off does not clear it. A USD launch never calls the registry (R-MCAP-7: fixed at launch). R-MCAP-4
     ///         (hook side): the bond is a flag and an event only; nothing else happens at the latch.
@@ -80,7 +81,6 @@ contract ArgusV6TaxHookBondTest is P1cBase {
             _swapVia(executor, l, BOB, true, -int256(1e6), "");
             _portalSwap(l, true, -int256(1e6), l.hook.SEED(), DEAD);
             _portalSwap(l, true, -int256(1e6), l.hook.OPENING(), DEAD);
-            _swap(l, SNIPER, true, -int256(1e6));
             assertFalse(l.hook.bonded(), "no exempt class latches");
 
             int24 open = _tick(l);
@@ -179,25 +179,96 @@ contract ArgusV6TaxHookBondTest is P1cBase {
         }
     }
 
-    /// @notice R-MCAP-7 + R-QR-7, read literally (`bondPriceUsd(quote, interval)`): a refresh landing EXACTLY `interval`
-    ///         blocks after the shared price was stored reuses it (the registry's "at most maxAge old"), and restarts
-    ///         the interval. Documented boundary case (PORTAL9_P1C_REPORT.md, question Q-C3).
-    function test_R_MCAP_7_refreshAtExactBoundaryReusesSharedPrice() public {
-        L memory l = _launch(_bondCfg(18, false, false));
-        (, uint256 at0) = _level(l);
+    /// @notice R-MCAP-7 + R-QR-7, v2.12 (P1c Q-C3): the refresh reads `bondPriceUsd(quote, interval - 1)`, so a stored
+    ///         shared price is reused only while it is YOUNGER than one interval. Both sides of the boundary:
+    ///         - a refresh landing exactly `interval` (1,200) blocks after the shared price was stored re-reads the pool
+    ///           and stores the new price (the old one is not reused, so the level never lags by more than one interval);
+    ///         - a refresh by another launch on the same quote when the stored price is `interval - 1` (1,199) blocks old
+    ///           reuses it: no pool read.
+    function test_R_MCAP_7_refreshReusesSharedPriceOnlyWhileYoungerThanOneInterval() public {
+        L memory a = _launch(_bondCfg(18, true, false));
+        L memory b = _launchOnQuote(a);
+        (, uint256 at0) = _level(a);
         vm.roll(at0 + 1_200);
-        l.hook.refreshBond(); // reads and stores the shared price (none stored yet)
-        (uint256 p1, uint256 u1) = reg.bondPrice(address(l.quote));
+        a.hook.refreshBond(); // reads and stores the shared price (none stored yet)
+        (uint256 p1, uint256 u1) = reg.bondPrice(address(a.quote));
         assertEq(u1, block.number);
-        _setQuotePrice(l, 3e18);
+        assertEq(p1, 2e18);
+
+        // Side 1: age == interval -> re-read.
+        _setQuotePrice(a, 3e18);
         vm.roll(u1 + 1_200);
-        l.hook.refreshBond();
-        (uint256 p2, uint256 u2) = reg.bondPrice(address(l.quote));
-        assertEq(u2, u1, "age == maxAge: reused");
-        assertEq(p2, p1);
-        (int24 lvl, uint256 at) = _level(l);
-        assertEq(at, block.number, "the interval restarted");
-        assertEq(lvl, l.hook.bondTickForPrice(p1));
+        a.hook.refreshBond(); // a fresh pool read: the stored price moves to this block and the new value
+        (uint256 p2, uint256 u2) = reg.bondPrice(address(a.quote));
+        assertEq(u2, block.number, "age == interval: the stored price is not reused");
+        assertEq(p2, 3e18);
+        (int24 lvlA, uint256 atA) = _level(a);
+        assertEq(atA, block.number);
+        assertEq(lvlA, a.hook.bondTickForPrice(3e18));
+
+        // Side 2: age == interval - 1 -> reused by launch b (due since at0, far interval), no pool read.
+        _setQuotePrice(a, 5e18);
+        vm.roll(u2 + 1_199);
+        vm.expectCall(address(reader), abi.encodeWithSelector(IArgusV6PriceReader.read.selector), 0);
+        b.hook.refreshBond();
+        (uint256 p3, uint256 u3) = reg.bondPrice(address(a.quote));
+        assertEq(u3, u2, "age == interval - 1: reused");
+        assertEq(p3, 3e18);
+        (int24 lvlB, uint256 atB) = _level(b);
+        assertEq(atB, block.number, "b's interval restarted");
+        assertEq(lvlB, b.hook.bondTickForPrice(3e18));
+    }
+
+    /// @notice R-HOOK-4 / R-HOOK-7, v2.12 (P1c Q-C1): a snipe-listed origin is SURCHARGE-ONLY from `launchBlock + 1` only
+    ///         WHILE the 3-second surcharge window is live; after it, it is an ordinary public trader. Both sides of the
+    ///         boundary, in the same block (the block-opening tick is past the bond in both):
+    ///         - at second 2 (surcharge 19 bps) the listed origin pays no surcharge and its swap neither refreshes nor
+    ///           latches the bond;
+    ///         - at second 3 its swap is public: it latches (USD quote) and refreshes the level (priced quote).
+    function test_R_HOOK_4_snipeListedSurchargeOnlyOnlyWhileWindowLive() public {
+        // The latch, both orderings, USD quote.
+        for (uint256 o; o < 2; ++o) {
+            L memory l = _launch(_bondCfg(6, o == 0, true));
+            uint256 t0 = block.timestamp;
+            vm.warp(t0 + 2);
+            vm.roll(block.number + 1);
+            _pump(l, ALICE); // public, pays the 19 bps surcharge; its own block's opening tick is below the bond
+            vm.roll(block.number + 1);
+            assertTrue(_past(l, _openTickNow(l), l.tickBond), "the block opens past the bond");
+            assertEq(l.hook.currentSurchargeBps(SNIPER, true), 0, "listed: no surcharge in the window");
+            assertGt(l.hook.currentSurchargeBps(BOB, true), 0, "public: surcharge live");
+            uint256 routerBefore = _claims(l, address(router));
+            _swap(l, SNIPER, true, -int256(1e6));
+            assertEq(_claims(l, address(router)), routerBefore, "no surcharge, no reclassification (holder present)");
+            assertFalse(l.hook.bonded(), "second 2: SURCHARGE-ONLY never latches");
+
+            vm.warp(t0 + 3); // same block: the window has passed
+            assertEq(l.hook.currentSurchargeBps(BOB, true), 0);
+            _swap(l, SNIPER, true, -int256(1e6));
+            assertTrue(l.hook.bonded(), "second 3: the listed origin is public and latches");
+        }
+        // The refresh, priced quote.
+        L memory p = _launch(_bondCfg(18, false, false));
+        uint256 t1 = block.timestamp;
+        (int24 lvl0, uint256 at0) = _level(p);
+        _setQuotePrice(p, 4e18);
+        vm.warp(t1 + 2);
+        vm.roll(at0 + 1_200);
+        _swap(p, SNIPER, true, -int256(1e18));
+        (int24 lvl1, uint256 at1) = _level(p);
+        assertEq(at1, at0, "second 2: SURCHARGE-ONLY never refreshes");
+        assertEq(lvl1, lvl0);
+        vm.warp(t1 + 3);
+        _swap(p, SNIPER, true, -int256(1e18));
+        (int24 lvl2, uint256 at2) = _level(p);
+        assertEq(at2, block.number, "second 3: public, refreshes");
+        assertEq(lvl2, p.hook.bondTickForPrice(4e18));
+    }
+
+    /// @dev The opening tick the next swap in this block will see (the current tick if none ran yet).
+    function _openTickNow(L memory l) internal view returns (int24) {
+        (int24 open,, uint256 tb,) = l.hook.checkpoint();
+        return tb == block.number ? open : _tick(l);
     }
 
     /// @notice R-MCAP-7: within 4x of the level the interval is ~120 blocks.

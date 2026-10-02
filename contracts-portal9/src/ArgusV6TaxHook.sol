@@ -39,8 +39,9 @@ import {TaxHookConfig} from "./types/ArgusV6Types.sol";
 ///         no accrual on a zero fee or a dust fee whose slice floors to 0 (v2.11).
 ///
 ///         EXEMPTION CLASSES (R-HOOK-4): FULL (escrow, lane executor, FeeRouter, the Portal with `SEED`); SURCHARGE-ONLY
-///         (the Portal with `OPENING`, and a `tx.origin` on the snipe list from `launchBlock + 1`); everyone else is
-///         public and pays tax plus surcharge. `hookData` is honoured only when `sender == portal` (R-POR-7).
+///         (the Portal with `OPENING`, and a `tx.origin` on the snipe list from `launchBlock + 1` WHILE the 3-second
+///         surcharge window is live; after it, v2.12 Q-C1, a snipe-listed origin is an ordinary public trader); everyone
+///         else is public and pays tax plus surcharge. `hookData` is honoured only when `sender == portal` (R-POR-7).
 ///
 ///         REFERENCE TICK (R-HOOK-8): on the first swap of block `b`, BEFORE the pool moves, the hook computes
 ///         `eff(b) = clamp(openTick(b), refTick +/- MAX_STEP * (b - refBlock))` with the STORED `tickBlock` as refBlock,
@@ -281,8 +282,12 @@ contract ArgusV6TaxHook is IArgusV6TaxHook {
         {
             (bool full, bool surchargeOnly, bool portalSwap) = _class(sender, hookData);
             uint256 snipeBps = full || surchargeOnly ? 0 : _snipeTaxBps();
-            // The snipe list: read only while the surcharge is live (after 3 s it costs nothing).
-            if (snipeBps != 0 && block.number > _cp.launchBlock && snipeListed[tx.origin]) snipeBps = 0;
+            // The snipe list: read only while the surcharge is live (after 3 s it costs nothing). A listed origin is
+            // SURCHARGE-ONLY from `launchBlock + 1` only while the window is live; after it, it is public (v2.12 Q-C1).
+            if (snipeBps != 0 && block.number > _cp.launchBlock && snipeListed[tx.origin]) {
+                snipeBps = 0;
+                surchargeOnly = true;
+            }
             if (snipeBps != 0 && !s.exactInput) revert ExactOutputInSnipeWindow();
             p = ArgusV6SwapCases.prepare(s, specified, _legPips(s.isBuy), full);
             p.portalSwap = portalSwap;
@@ -347,8 +352,8 @@ contract ArgusV6TaxHook is IArgusV6TaxHook {
         _refresh(b, interval);
     }
 
-    /// @dev Public-class swaps only (R-HOOK-7). Nothing to do once bonded. A snipe-listed origin is SURCHARGE-ONLY from
-    ///      `launchBlock + 1` (R-HOOK-4) and never latches; it is checked only when there is work to do.
+    /// @dev Public-class swaps only (R-HOOK-7). Nothing to do once bonded. A snipe-listed origin inside the surcharge
+    ///      window is SURCHARGE-ONLY (`_prepare`) and never gets here; after the window it is public (v2.12 Q-C1).
     function _bondCheck() internal {
         Bond memory b = _bond;
         if (!b.bound || b.bonded) return;
@@ -361,7 +366,6 @@ contract ArgusV6TaxHook is IArgusV6TaxHook {
         }
         bool past = _atOrPast(open, b.tickLive);
         if (!due && !past) return;
-        if (block.number > _cp.launchBlock && snipeListed[tx.origin]) return;
         if (due) {
             int24 lvl;
             bool refreshed;
@@ -379,9 +383,10 @@ contract ArgusV6TaxHook is IArgusV6TaxHook {
     }
 
     /// @dev Reads the shared bond price (R-QR-7) and recomputes `bondTickLive`. A failed read writes nothing, so it
-    ///      never resets the refresh interval (R-MCAP-7).
+    ///      never resets the refresh interval (R-MCAP-7). `maxAge = interval - 1` (v2.12 Q-C3): a stored shared price
+    ///      is reused only while it is younger than one interval, so the level never lags by more than one interval.
     function _refresh(Bond memory b, uint256 interval) internal returns (bool, int24) {
-        (bool ok, uint256 price) = _sharedBondPrice(interval);
+        (bool ok, uint256 price) = _sharedBondPrice(interval - 1);
         if (!ok) return (false, b.tickLive);
         int24 lvl = _bondTickFor(price, b.quoteDecimals, b.mcapUsd);
         _bond.tickLive = lvl;
