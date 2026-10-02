@@ -1,18 +1,75 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
-import {QuoteKind, PricePool} from "../types/ArgusV6Types.sol";
+import {QuoteKind, PriceVenue, PricePool, PricePoolSpec} from "../types/ArgusV6Types.sol";
 
 /// @title IArgusV6QuoteRegistry - pricing-only quote registry (PRD §4.1, §6.8, §6.15, §6.16)
-/// @notice Per-quote admission, economics, decimals, price pools (1-3 per quote on approved venues) and the shared
-///         bond price per quote (R-QR-7). Pool-only pricing, no Chainlink (R-QR-3, R-QR-4). Phase P1 (§12);
-///         basket pricing (R-BSK-3) in P2b.
-/// @dev Required by the PRD but not yet NAMED there, so not declared in P0 (P1 names them):
-///      - admit, `minCrankRaw`, venue-approval and reader-registration setters (R-QR-2, R-QR-3, R-QR-4);
-///      - the events for every setter, with old and new values (R-QR-2).
-///      None of Portal 7's routes, tiers, keep, keeper-offline or forwarder config exists here (R-QR-5).
+/// @notice Per-quote admission, decimals, price pools (1-3 per quote on approved venues) and the shared bond price per
+///         quote (R-QR-7). Pool-only pricing, no Chainlink (R-QR-3, R-QR-4). None of Portal 7's routes, tiers, keep,
+///         keeper-offline or forwarder config exists here (R-QR-5). Phase P1 (§12); baskets (R-BSK-3, R-QR-7
+///         composition) are P2b and revert `BasketsNotYetSupported` until then.
+/// @dev Names the PRD does not give (P1a builder names, listed in PORTAL9_P1A_REPORT.md): every error and event below
+///      except `BondPriceUpdated`, and `admitQuote`, `setMinCrankRaw`, `setPriceVenue`, `setPriceReader`, `flags`,
+///      `pricePools`, `priceVenues`, `priceReader`, `bondPrice`, `isQuoteSymbol`, `PRICE_READ_GAS_CAP`,
+///      `PRICE_READ_GAS_OVERHEAD`, `FLAG_REBASING`, `FLAG_FEE_ON_TRANSFER`, `feeOnTransferException`.
 interface IArgusV6QuoteRegistry {
-    /// @notice R-QR-7 (DEC-7): emitted when the shared bond price is re-read and stored.
+    // ---------------------------------------------------------------- errors
+    error AlreadyAdmitted(address quote);
+    error NotAdmitted(address quote);
+    error AlreadyRevoked(address quote);
+    /// @notice R-QR-6: REBASING, or FEE_ON_TRANSFER on any quote other than the one named at deploy (ARGUS).
+    error NotAdmissible(address quote, uint8 flags);
+    error UnknownFlags(uint8 flags);
+    error UnsupportedDecimals(uint8 decimals);
+    error NoCode(address account);
+    error ZeroMinCrankRaw();
+    /// @notice R-QR-1 kind BASKET / R-BSK-3 / R-QR-7 composition: P2b hook point.
+    error BasketsNotYetSupported();
+    /// @notice A $1 quote is priced at $1 and takes no price pools.
+    error UsdQuoteHasNoPools(address quote);
+    error BadPoolCount(uint256 count);
+    error BadMaxDeviation(uint16 maxDeviationBps);
+    /// @notice R-QR-7: `pools[0]` must be a TWAP venue; a v4 current-price pool can never be primary.
+    error PrimaryMustBeTwap();
+    error VenueNotApproved(address factory);
+    error ReaderNotSet(PriceVenue venue);
+    error ReaderVenueMismatch(address reader, PriceVenue expected);
+    /// @notice Fields that do not belong to the venue are set (e.g. a v4 key on a TWAP pool, a window on a v4 pool).
+    error BadPoolSpec();
+    /// @notice R-QR-3: the venue's factory does not confirm the pool (TWAP: `getPool`; v4: not initialised).
+    error PoolNotConfirmed();
+    /// @notice R-QR-4 (v2.9): a v4 cross-check pool must have a zero hook address.
+    error V4PoolHasHook(address hooks);
+    error QuoteNotInPool();
+    /// @notice The pool's other currency must be an admitted `isUsd` quote (USDC), so the pool price is a USD price.
+    error CounterNotUsd(address counter);
+    error ZeroMinLiquidity();
+    error DuplicatePool();
+    /// @notice R-QR-3 gas-starvation guard on the Portal path: `gasleft() < cap * 64/63 + overhead` before a capped read.
+    error InsufficientGasForPriceRead();
+
+    // ---------------------------------------------------------------- events (R-QR-2: old and new values)
+    /// @notice Admission (old value: not admitted, since a second admit reverts).
+    event QuoteAdmitted(
+        address indexed quote, QuoteKind kind, bool isUsd, uint8 decimals, bytes32 symbolHash, uint256 minCrankRaw, uint8 flags
+    );
+    event QuoteRevokedSet(address indexed quote, bool oldRevoked, bool newRevoked);
+    event MinCrankRawSet(address indexed quote, uint256 oldMinCrankRaw, uint256 newMinCrankRaw);
+    event PriceVenueSet(
+        address indexed factory, bool oldApproved, PriceVenue oldKind, bool newApproved, PriceVenue newKind
+    );
+    event PriceReaderSet(PriceVenue indexed venue, address oldReader, address newReader);
+    /// @notice R-QR-4: every change emits old and new values; the shared bond price is cleared in the same call.
+    event PricePoolsSet(
+        address indexed quote,
+        PricePool[] oldPools,
+        uint16 oldMaxDeviationBps,
+        bytes32 oldPriceSourceHash,
+        PricePool[] newPools,
+        uint16 newMaxDeviationBps,
+        bytes32 newPriceSourceHash
+    );
+    /// @notice R-QR-7 (DEC-7): the shared bond price was re-read and stored. `updatedAt` is a block number (DEC-3).
     event BondPriceUpdated(address indexed quote, uint256 price, uint256 updatedAt);
 
     // ---------------------------------------------------------------- per-quote fields (R-QR-1)
@@ -21,31 +78,52 @@ interface IArgusV6QuoteRegistry {
     function decimals(address quote) external view returns (uint8);
     function kind(address quote) external view returns (QuoteKind);
     function symbolHash(address quote) external view returns (bytes32);
-    /// @notice keccak of the quote's price-pool set; goes in `termsHash` (R-QR-1, R-POR-4).
+    /// @notice keccak of the quote's price-pool set and band; goes in `termsHash` (R-QR-1, R-POR-4).
     function priceSourceHash(address quote) external view returns (bytes32);
     /// @notice USDC is flagged `isUsd` and priced at $1 (R-QR-1); price checks are skipped for it (§5 step 1).
     function isUsd(address quote) external view returns (bool);
     /// @notice Minimum lane budget a crank will execute, raw quote units (~$1), snapshotted per launch (R-QR-1).
     function minCrankRaw(address quote) external view returns (uint256);
+    /// @notice R-QR-1 `flags` as declared at admission (R-QR-6).
+    function flags(address quote) external view returns (uint8);
+    /// @notice R-QR-1 `pricePools` and the two-pool band.
+    function pricePools(address quote) external view returns (PricePool[] memory pools, uint16 maxDeviationBps);
+    /// @notice §5 step 3 support: is this `keccak256(bytes(symbol))` the symbol of an admitted quote.
+    function isQuoteSymbol(bytes32 symbolHash_) external view returns (bool);
+
+    // ---------------------------------------------------------------- venues and readers (R-QR-3, R-QR-4)
+    function priceVenues(address factory) external view returns (bool approved, PriceVenue venue);
+    function priceReader(PriceVenue venue) external view returns (address);
 
     // ---------------------------------------------------------------- pricing (R-QR-3, R-QR-7)
-    /// @notice USD per whole token, 1e18 (R-QR-3). 3 pools: median; 2: must agree within `maxDeviationBps`;
-    ///         1: its TWAP. A v4 current-price pool is a cross-check only. `ok = false` when no pool is usable.
-    /// @dev Gas-capped per pool with a `gasleft() >= cap * 64/63 + overhead` guard (R-QR-3, §0 item 7).
+    /// @notice USD per whole token, 1e18 (R-QR-3). 3 usable pools: the median; 2: they must agree within
+    ///         `maxDeviationBps`; 1: its TWAP. A pool whose read fails is left out; a v4 current-price pool never
+    ///         prices alone. `ok = false` when nothing usable is left. `updatedAt` is the block number of the read.
+    /// @dev REVERTS `InsufficientGasForPriceRead` if any capped read is reached without `cap * 64/63 + overhead` gas
+    ///      (the Portal path), so a caller cannot make a read fail on purpose.
     function priceUsd(address quote) external view returns (uint256 price1e18PerWholeToken, uint256 updatedAt, bool ok);
 
-    /// @notice Shared bond price (R-QR-7): stored price if at most `maxAge` BLOCKS old (DEC-3), else one primary-pool
-    ///         read, stored, `BondPriceUpdated`. A failed read writes nothing and returns `ok = false`.
+    /// @notice Shared bond price (R-QR-7): the stored price if at most `maxAge` BLOCKS old (DEC-3); otherwise one
+    ///         primary-pool read, stored, `BondPriceUpdated`. A failed or gas-starved read writes nothing and returns
+    ///         `ok = false` (the bond path never reverts on a read).
     function bondPriceUsd(address quote, uint256 maxAge) external returns (uint256 price, bool ok);
 
-    /// @notice Permissionless refresh of the shared bond price, same rules (R-QR-7).
-    function refreshBondPrice(address quote) external;
+    /// @notice Permissionless refresh of the shared bond price, same rules, regardless of age (R-QR-7).
+    function refreshBondPrice(address quote) external returns (uint256 price, bool ok);
 
-    // ---------------------------------------------------------------- Safe setters named by the PRD
-    /// @notice Safe-only, instant (DEC-8). 1-3 pools; `pools[0]` must be a TWAP venue (R-QR-7). Emits old/new and
-    ///         clears the quote's shared bond price (R-QR-4, R-QR-7). Reaches existing launches via R-MCAP-7.
-    function setPricePools(address quote, PricePool[] calldata pools, uint16 maxDeviationBps) external;
+    /// @notice The stored shared bond price; `updatedAt == 0` means none (never read, or cleared by `setPricePools`).
+    function bondPrice(address quote) external view returns (uint256 price, uint256 updatedAt);
 
+    // ---------------------------------------------------------------- Safe setters (R-QR-2: instant, old/new events)
+    function admitQuote(address quote, QuoteKind kind, bool isUsd, uint256 minCrankRaw, uint8 flags) external;
     /// @notice Stops new launches on `quote`; never touches existing ones (R-QR-2).
     function revoke(address quote) external;
+    function setMinCrankRaw(address quote, uint256 minCrankRaw) external;
+    /// @notice Approve (or withdraw) a price venue by factory address and store its kind; never probe (R-QR-3).
+    function setPriceVenue(address factory, PriceVenue venue, bool approved) external;
+    /// @notice Register the audited reader for a venue kind (R-QR-4). Pools snapshot the reader when registered.
+    function setPriceReader(PriceVenue venue, address reader) external;
+    /// @notice Safe-only, instant (DEC-8). 1-3 pools; `pools[0]` a TWAP venue (R-QR-7). Emits old/new and clears the
+    ///         quote's shared bond price (R-QR-4, R-QR-7). Reaches existing launches via the live-USD bond (R-MCAP-7).
+    function setPricePools(address quote, PricePoolSpec[] calldata pools, uint16 maxDeviationBps) external;
 }

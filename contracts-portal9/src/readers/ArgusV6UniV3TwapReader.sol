@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {ArgusV6TwapReaderBase} from "./ArgusV6TwapReaderBase.sol";
+import {IUniV3PoolLike} from "../interfaces/external/IPriceVenues.sol";
+import {PriceVenue} from "../types/ArgusV6Types.sol";
+
+/// @title ArgusV6UniV3TwapReader - Uniswap v3 `observe` TWAP (R-QR-3 venue table: slot0 has 7 fields)
+/// @notice Initial routes on this venue (R-QR-4): cirBTC `0x8291…db41`, ARGUS `0x6a3b…1e02`, XAUM `0x5e82…8a52`.
+contract ArgusV6UniV3TwapReader is ArgusV6TwapReaderBase {
+    function venue() external pure returns (PriceVenue) {
+        return PriceVenue.UNI_V3_TWAP;
+    }
+
+    function _cardinality(address pool) internal view override returns (uint256 cardinality) {
+        (,,, cardinality,,,) = IUniV3PoolLike(pool).slot0();
+    }
+}

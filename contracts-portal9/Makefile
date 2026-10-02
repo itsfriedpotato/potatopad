@@ -19,7 +19,8 @@ sizes:
 test:
 	forge test
 
-# Requirement coverage. P0: report only. From P1 on, CI runs reqs-strict.
+# Requirement coverage. Report only for now (P1a): strict fails on every later-phase row until those contracts exist.
+# OFF-CHAIN rows are excluded from both (PRD v2.9 §12).
 reqs:
 	python3 ../tools/check-reqs --report
 

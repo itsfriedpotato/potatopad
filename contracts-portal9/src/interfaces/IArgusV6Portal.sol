@@ -17,7 +17,7 @@ import {LaunchParams, PermitData, LaunchRecord, PayoutMode} from "../types/Argus
 interface IArgusV6Portal {
     // ---------------------------------------------------------------- errors (§5 table, refusal order R-POR-3)
     error LaunchesPaused(); // §5 step 0, R-LC-1
-    error Expired(); // §5 step 0: block.timestamp > p.deadline
+    error LaunchExpired(); // §5 step 0: block.timestamp > p.deadline (v2.9 name; the desk's `Expired` EVENT keeps its)
     error LaunchFeeTooHigh(); // §5 step 0b, R-LC-5
     error LaunchFeeUnpaid(); // §5 step 0b
     error QuoteNotAdmitted(); // §5 step 1
@@ -101,6 +101,10 @@ interface IArgusV6Portal {
 
     /// @notice R-POR-10 (v2.5).
     function tokenAt(uint256 i) external view returns (address);
+
+    /// @notice R-HOOK-2b (v2.9): the front end reads the fee bounds here; both come from `ArgusV6Fees`, never
+    ///         redefined (MIN_FEE_BPS = 100, MAX_FEE_BPS = 1,000).
+    function feeBounds() external pure returns (uint16 minFeeBps, uint16 maxFeeBps);
 
     // ---------------------------------------------------------------- constants named by the PRD
     /// @notice Hard-coded USD start market cap, 1e18-scaled: $2,500 (R-MCAP-1, MC-1).
