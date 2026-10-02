@@ -153,26 +153,80 @@ contract ArgusV6LaneExecutorTest is P4aBase {
         }
     }
 
-    /// R-EX-4 (P4a Q-4, documented): at the opening price the position is ~all tokens, so the swap share is ~100%, the
-    /// swap itself raises the quote share, and the bought tokens cannot be paired. They are kept (never sold, never
-    /// burned) and offered to every later add of the same launch.
-    function test_R_EX_4_residueAtOpeningPriceIsCarried() public {
-        L memory l = _launch(_cfgTax(6, false, 100, 100, [uint16(3_000), 0, 3_000, 4_000, 0]));
-        _fund(l, 50e6);
-        _next(20);
-        CrankLog memory q = _crankLiq(l);
-        assertTrue(q.cranked);
-        uint256 residue = l.token.balanceOf(address(ex));
-        assertEq(residue, q.liqTokensBought - q.liqTokensAdded);
-        assertGt(residue, 0, "unpairable at the new price");
-        // Price rises (public buys); the next add offers the residue too.
-        _pumpTicks(l, ALICE, 4_000);
-        _fund(l, 50e6);
-        _next(1_200);
-        CrankLog memory q2 = _crankLiq(l);
-        assertTrue(q2.cranked && q2.liqAdded);
-        assertGt(q2.liqTokensAdded, 0);
-        assertEq(l.token.balanceOf(address(ex)), residue + q2.liqTokensBought - q2.liqTokensAdded);
+    /// R-EX-4 v2.13 (P4a Q-4): the swap share is taken at the price the swap is planned to reach, so at the opening
+    /// price (position ~all tokens) the first add pairs ≥ 90% of the tokens bought (PROVISIONAL target; v2.12 paired
+    /// 0.08%) AND uses ≥ 90% of the quote drawn for the add. Sole LIQUIDITY group; budgets from ~1.4 to ~2,800 quote,
+    /// so the planned price is inside the bound (small) and at the bound (large; at 10%/10% CAP is 1,053 ticks, far
+    /// above the 100-tick bound, so the bound alone caps it). The residue carry stays: what is not paired is kept
+    /// (never sold, never burned) and offered to the next add of the same launch.
+    function test_R_EX_4_openingPricePairsAtPlannedPrice() public {
+        uint256[4] memory funds = [uint256(5e6), 50e6, 10_000e6, 10_000e6];
+        for (uint256 o; o < 2; ++o) {
+            for (uint256 k; k < funds.length; ++k) {
+                uint16 tax = k == 3 ? 1_000 : 100;
+                L memory l = _launch(_cfgTax(6, o == 0, tax, tax, [uint16(3_000), 0, 3_000, 4_000, 0]));
+                _fund(l, funds[k]);
+                _next(20);
+                vm.recordLogs();
+                ex.crankLiquidity(address(l.token));
+                Vm.Log[] memory logs = vm.getRecordedLogs();
+                CrankLog memory q = _parse(logs, CrankGroup.LIQUIDITY);
+                assertTrue(q.cranked && q.liqAdded);
+                uint256 residue = l.token.balanceOf(address(ex));
+                assertEq(residue, q.liqTokensBought - q.liqTokensAdded);
+                assertGe(q.liqTokensAdded * 10_000, q.liqTokensBought * 9_000, "Q-4: >= 90% of tokens paired");
+                (uint256 drawn,) = _liquidityDrawRefund(logs, address(l.escrow));
+                uint256 forAdd = drawn - q.liqQuoteSwapped;
+                assertGe(q.liqQuoteAdded * 10_000, forAdd * 9_000, "Q-4: >= 90% of the quote for the add used");
+                if (k != 1) continue;
+                // Price rises (public buys); the next add offers the residue too.
+                _pumpTicks(l, ALICE, 4_000);
+                _fund(l, 50e6);
+                _next(1_200);
+                CrankLog memory q2 = _crankLiq(l);
+                assertTrue(q2.cranked && q2.liqAdded);
+                assertGt(q2.liqTokensAdded, 0);
+                assertEq(l.token.balanceOf(address(ex)), residue + q2.liqTokensBought - q2.liqTokensAdded);
+            }
+        }
+    }
+
+    /// R-EX-4 v2.13 (P4a Q-4) when the BUCKET sizes the swap (default allocation, deep backlog: LIQUIDITY's allowance is
+    /// a third of CAP, under the bound): the planned price is the one `bucketQ` reaches, so both legs pair. ≥ 90% of
+    /// the bought tokens are added AND ≥ 90% of the quote drawn for the add is used (little is refunded).
+    function test_R_EX_4_openingPricePairsWhenBucketSizes() public {
+        for (uint256 o; o < 2; ++o) {
+            L memory l = _launch(_cfg(6, o == 0));
+            _fund(l, 10_000e6);
+            _next(20);
+            vm.recordLogs();
+            ex.crankLiquidity(address(l.token));
+            Vm.Log[] memory logs = vm.getRecordedLogs();
+            CrankLog memory q = _parse(logs, CrankGroup.LIQUIDITY);
+            assertTrue(q.cranked && q.liqAdded);
+            assertLt(q.charge, 40 * UNIT, "the bucket (a third of CAP), not the bound, sized it");
+            (uint256 drawn, uint256 refunded) = _liquidityDrawRefund(logs, address(l.escrow));
+            uint256 forAdd = drawn - q.liqQuoteSwapped;
+            assertEq(refunded, forAdd - q.liqQuoteAdded);
+            assertGe(q.liqTokensAdded * 10_000, q.liqTokensBought * 9_000, "tokens paired");
+            assertGe(q.liqQuoteAdded * 10_000, forAdd * 9_000, "the quote drawn for the add is used");
+        }
+    }
+
+    function _liquidityDrawRefund(Vm.Log[] memory logs, address escrow)
+        internal
+        pure
+        returns (uint256 drawn, uint256 refunded)
+    {
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != escrow || uint256(logs[i].topics[2]) != uint256(Lane.LIQUIDITY)) continue;
+            if (logs[i].topics[0] == IArgusV6Escrow.ExecutorDraw.selector) {
+                drawn += abi.decode(logs[i].data, (uint256));
+            }
+            if (logs[i].topics[0] == IArgusV6Escrow.ExecutorRefund.selector) {
+                refunded += abi.decode(logs[i].data, (uint256));
+            }
+        }
     }
 
     // ================================================================ R-EX-1: authenticate everything
@@ -233,19 +287,34 @@ contract ArgusV6LaneExecutorTest is P4aBase {
         assertTrue(ok.cranked);
     }
 
-    /// §10 step 2: the Portal is wired once, by the deployer; nothing cranks before it.
+    /// §10 step 2 (v2.13, Q-D1): the Portal is wired once, by the `deployer` named in the constructor (the
+    /// CREATE2 deployer is `msg.sender` at construction, so it could never call). Nothing cranks before it. The
+    /// cross-check getters `portal()` and `lockVault()` (Q-D3) answer.
     function test_R_EX_1_portalWiringOneShot() public {
+        vm.expectRevert(IArgusV6LaneExecutor.ZeroAddress.selector);
+        new ArgusV6LaneExecutor(IPoolManager(address(pm)), IPositionManager(address(posm)), address(vault), address(0));
         ArgusV6LaneExecutor e2 =
-            new ArgusV6LaneExecutor(IPoolManager(address(pm)), IPositionManager(address(posm)), address(vault));
+            new ArgusV6LaneExecutor(IPoolManager(address(pm)), IPositionManager(address(posm)), address(vault), BOB);
+        assertEq(e2.deployer(), BOB);
+        assertEq(e2.lockVault(), address(vault));
+        assertEq(e2.portal(), address(0));
         vm.expectRevert(IArgusV6LaneExecutor.PortalNotSet.selector);
         e2.crank(address(1));
+        // Not the constructing address (here this test, standing in for the CREATE2 deployer), not anyone else.
+        vm.expectRevert(IArgusV6LaneExecutor.NotDeployer.selector);
+        e2.setPortal(address(this));
         vm.prank(ALICE);
         vm.expectRevert(IArgusV6LaneExecutor.NotDeployer.selector);
         e2.setPortal(address(this));
+        vm.prank(BOB);
         vm.expectRevert(IArgusV6LaneExecutor.ZeroAddress.selector);
         e2.setPortal(address(0));
+        vm.prank(BOB);
+        vm.expectEmit(true, true, true, true, address(e2));
+        emit IArgusV6LaneExecutor.PortalSet(address(this));
         e2.setPortal(address(this));
         assertEq(e2.portal(), address(this));
+        vm.prank(BOB);
         vm.expectRevert(IArgusV6LaneExecutor.PortalAlreadySet.selector);
         e2.setPortal(address(this));
         // The callback accepts only the PoolManager, and only while a swap expects it.
@@ -528,20 +597,93 @@ contract ArgusV6LaneExecutorTest is P4aBase {
         assertGe(r.charge, 100_000_000 - 1e6);
     }
 
-    /// P4a Q-1 (documented, R-EX-2): at 1%/1% (CAP 100.5) a group holding a third of Σ budgets is allowed at most
-    /// 33.5 ticks, under MIN_FILL × the 100-tick move-fit, so it skips BUCKET every time while the other group's
-    /// budget stays above the floor.
-    function test_R_EX_2_minorityGroupBucketBoundAtOnePercent_documented() public {
-        L memory l = _launch(_cfg(6, false)); // burn 20, liquidity 20, lock 20: LIQUIDITY holds 1/3
+    /// R-EX-2 v2.13 (P4a Q-1): BUCKET is measured against the group's fair share, so at 1%/1% (CAP 100.5) with the
+    /// default allocation (five equal lanes: LIQUIDITY holds 1/3 of Σ budgets) LIQUIDITY executes. Under v2.12
+    /// (MIN_FILL × full only) this exact loop gave 0 in 30 tries. Then `crank(token)` runs both groups. (Forced
+    /// `crankBuy`-first in separate calls is R10's attack suite: PORTAL9_P4B_REPORT.md.)
+    function test_R_EX_2_minorityGroupExecutesAtFairShareOnePercent() public {
+        for (uint256 o; o < 2; ++o) {
+            L memory l = _launch(_cfg(6, o == 0)); // burn 20, liquidity 20, lock 20
+            _pumpTicks(l, ALICE, 4_000);
+            _fund(l, 10_000e6);
+            _next(2_000);
+            uint256 nq;
+            for (uint256 i; i < 30; ++i) {
+                uint256 lvl = ex.bucketLevelNow(address(l.token));
+                uint256 bBuy = _budget(l, Lane.BURN) + _budget(l, Lane.LOCK);
+                uint256 bLiq = _budget(l, Lane.LIQUIDITY);
+                CrankLog memory q = _crankLiq(l);
+                if (q.cranked) {
+                    ++nq;
+                    assertLe(q.charge, FullMath.mulDiv(lvl, bLiq, bBuy + bLiq), "LIQUIDITY within its share");
+                }
+                _next(ArgusV6Fees.BUCKET_WINDOW / 10);
+            }
+            assertGt(nq, 0, "Q-1: the minority group executes at its fair share");
+            // Both groups through `crank(token)` at keeper cadence (every K blocks), from an empty bucket.
+            _storeBucket(l, 0, block.number, (ex.theta(100, 100) * UNIT) / 2);
+            uint256 nb;
+            nq = 0;
+            for (uint256 i; i < 240; ++i) {
+                _next(ArgusV6Fees.K);
+                vm.recordLogs();
+                ex.crank(address(l.token));
+                Vm.Log[] memory logs = vm.getRecordedLogs();
+                if (_parse(logs, CrankGroup.BUY).cranked) ++nb;
+                if (_parse(logs, CrankGroup.LIQUIDITY).cranked) ++nq;
+            }
+            assertGt(nb, 0, "BUY in crank()");
+            assertGt(nq, 0, "LIQUIDITY in crank()");
+        }
+    }
+
+    /// R-EX-2 v2.13 (P4a Q-1): `fairQ` is the quote for CAP × share(group) ticks at Y_ref. With the level pinned just
+    /// under and just over half of the group's fair share of CAP, the minority group skips BUCKET, then executes.
+    function test_R_EX_2_bucketFairShareThreshold() public {
+        L memory l = _launch(_cfg(6, false));
         _pumpTicks(l, ALICE, 4_000);
         _fund(l, 10_000e6);
         _next(2_000);
-        uint256 nq;
-        for (uint256 i; i < 30; ++i) {
-            if (_crankLiq(l).cranked) ++nq;
-            _next(ArgusV6Fees.BUCKET_WINDOW / 10);
-        }
-        assertEq(nq, 0, "Q-1: the minority group never passes BUCKET");
+        uint256 cap = (ex.theta(100, 100) * UNIT) / 2;
+        uint256 bBuy = _budget(l, Lane.BURN) + _budget(l, Lane.LOCK);
+        uint256 bLiq = _budget(l, Lane.LIQUIDITY);
+        // MIN_FILL × fairQ in ticks ≈ ½ × CAP × share; the allowance is level × share, so the edge is level ≈ ½ CAP.
+        uint256 fairUnits = FullMath.mulDiv(cap, bLiq, bBuy + bLiq);
+        _storeBucket(l, (cap * 45) / 100, block.number, cap);
+        CrankLog memory q = _crankLiq(l);
+        assertTrue(q.skipped && q.reason == SkipReason.BUCKET, "level 45% of CAP: under half the fair share");
+        _storeBucket(l, (cap * 55) / 100, block.number, cap);
+        q = _crankLiq(l);
+        assertTrue(q.cranked, "level 55% of CAP: over half the fair share");
+        assertLe(q.charge, FullMath.mulDiv((cap * 55) / 100, bLiq, bBuy + bLiq));
+        assertLt(q.charge, fairUnits);
+    }
+
+    /// R-EX-2 v2.13 (P4a Q-2): in `crank(token)` both allowances come from the level (and budgets) at the call's
+    /// start: LIQUIDITY is charged at most `level0 × share(LIQ)`, and the two charges sum to at most `level0`.
+    function test_R_EX_2_crankBothAllowancesFromStartLevel() public {
+        L memory l = _launch(_cfgTax(6, false, 1_000, 1_000, [uint16(4_000), 1_500, 0, 3_000, 1_500]));
+        _next(20);
+        // No public trading (its tax would add to the budgets). Budgets of about a 30-tick move each (equal shares), and a 50-tick level: BUY is bucket-bound at ~25 ticks;
+        // LIQUIDITY's swap share is under 25 ticks, and over v2.12's post-BUY allowance of ~12.5.
+        _fund(l, (_quoteForTicks(l, 30) * 10_000) / (7_000 * 3_000 / 10_000));
+        uint256 cap = (ex.theta(1_000, 1_000) * UNIT) / 2;
+        _storeBucket(l, 50 * UNIT, block.number, cap);
+        uint256 level0 = ex.bucketLevelNow(address(l.token));
+        uint256 bBuy = _budget(l, Lane.BURN) + _budget(l, Lane.LOCK);
+        uint256 bLiq = _budget(l, Lane.LIQUIDITY);
+        vm.recordLogs();
+        ex.crank(address(l.token));
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        CrankLog memory b = _parse(logs, CrankGroup.BUY);
+        CrankLog memory q = _parse(logs, CrankGroup.LIQUIDITY);
+        assertTrue(b.cranked && q.cranked, "both groups run");
+        assertLe(b.charge, FullMath.mulDiv(level0, bBuy, bBuy + bLiq));
+        assertLe(q.charge, FullMath.mulDiv(level0, bLiq, bBuy + bLiq), "LIQUIDITY's allowance is from the start level");
+        // v2.12 read LIQUIDITY's allowance from the level after BUY's charge: smaller than what it was charged here.
+        assertGt(q.charge, FullMath.mulDiv(level0 - b.charge, bLiq, bBuy + bLiq), "not the post-BUY level");
+        assertLe(b.charge + q.charge, level0);
+        assertEq(q.levelAfter, level0 - b.charge - q.charge);
     }
 
     // ================================================================ R-EX-2: anchor, bound, one-sided guard
@@ -739,6 +881,87 @@ contract ArgusV6LaneExecutorTest is P4aBase {
             assertEq(pending, 0);
             assertEq(l.token.balanceOf(address(ex)), 0);
         }
+    }
+
+    /// R-LV-1 v2.13 (P4a Q-5): permissionless `retryLock(token)` offers `lockPending` without a BUY crank. Nothing
+    /// pending: a no-op that does not revert and emits nothing. Vault still failing: `LockDeferred`, pending kept.
+    /// Vault back: `Locked(token, 0, pending, vault)`, pending cleared, no standing approval.
+    function test_R_LV_1_retryLock() public {
+        for (uint256 m; m < 2; ++m) {
+            MockLockVault.FailMode mode = m == 0 ? MockLockVault.FailMode.REVERT : MockLockVault.FailMode.OUT_OF_GAS;
+            L memory l = _launch(_cfg(6, m == 0));
+            // Nothing pending (also for an address that was never a launch): no revert, no event, no state.
+            uint256 calls0 = vault.depositCalls();
+            vm.recordLogs();
+            vm.prank(ALICE);
+            ex.retryLock(address(l.token));
+            vm.prank(ALICE);
+            ex.retryLock(address(0xBAD));
+            assertEq(vm.getRecordedLogs().length, 0, "a no-op emits nothing");
+            assertEq(vault.depositCalls(), calls0, "the vault is not called");
+
+            _fund(l, 1_000e6);
+            _next(20);
+            vault.setFailMode(mode);
+            assertTrue(_crankBuy(l).deferred);
+            (,,, uint256 pending) = _bucketTuple(l);
+            assertGt(pending, 0);
+            (uint256 a0, uint256 ab0, uint256 lb0, uint256 ll0) = _stateTuple(l);
+
+            // Still failing: deferred again, pending unchanged, the crank state untouched.
+            vm.recordLogs();
+            vm.prank(ALICE);
+            ex.retryLock(address(l.token));
+            Vm.Log[] memory logs = vm.getRecordedLogs();
+            uint256 n;
+            for (uint256 i; i < logs.length; ++i) {
+                if (logs[i].emitter != address(ex)) continue; // the token's Approval events
+                ++n;
+                assertEq(logs[i].topics[0], IArgusV6LaneExecutor.LockDeferred.selector);
+                assertEq(logs[i].data, abi.encode(uint256(0), uint256(0), pending));
+            }
+            assertEq(n, 1, "exactly one LockDeferred, no Locked");
+            (,,, uint256 p1) = _bucketTuple(l);
+            assertEq(p1, pending);
+            assertEq(l.token.allowance(address(ex), address(vault)), 0);
+
+            // The vault recovers: anyone retries, no BUY crank needed.
+            vault.setFailMode(MockLockVault.FailMode.NONE);
+            vm.expectEmit(true, true, true, true, address(ex));
+            emit IArgusV6LaneExecutor.Locked(address(l.token), 0, pending, address(vault));
+            vm.prank(BOB);
+            ex.retryLock(address(l.token));
+            (,,, p1) = _bucketTuple(l);
+            assertEq(p1, 0);
+            assertEq(vault.lockedOf(address(l.token)), pending);
+            assertEq(l.token.balanceOf(address(ex)), 0);
+            assertEq(l.token.allowance(address(ex), address(vault)), 0, "no standing approval");
+            (uint256 a1, uint256 ab1, uint256 lb1, uint256 ll1) = _stateTuple(l);
+            assertEq(abi.encode(a1, ab1, lb1, ll1), abi.encode(a0, ab0, lb0, ll0), "retryLock leaves the crank state");
+            // Then nothing pending again: a no-op.
+            vm.recordLogs();
+            ex.retryLock(address(l.token));
+            assertEq(vm.getRecordedLogs().length, 0);
+        }
+    }
+
+    /// R-LV-1 v2.13 (P4a Q-5): `retryLock` keeps the BUY crank's gas guard. A starved call reverts and pending stays.
+    function test_R_LV_1_retryLockGasStarvedReverts() public {
+        L memory l = _launch(_cfg(6, false));
+        _fund(l, 1_000e6);
+        _next(20);
+        vault.setFailMode(MockLockVault.FailMode.REVERT);
+        assertTrue(_crankBuy(l).deferred);
+        vault.setFailMode(MockLockVault.FailMode.NONE);
+        (,,, uint256 pending) = _bucketTuple(l);
+        (bool ok, bytes memory ret) = address(ex).call{gas: 300_000}(abi.encodeCall(ex.retryLock, (address(l.token))));
+        assertFalse(ok);
+        assertEq(ret, abi.encodeWithSelector(IArgusV6LaneExecutor.InsufficientGasForVault.selector));
+        (,,, uint256 p1) = _bucketTuple(l);
+        assertEq(p1, pending);
+        (bool ok2,) = address(ex).call{gas: 1_000_000}(abi.encodeCall(ex.retryLock, (address(l.token))));
+        assertTrue(ok2);
+        assertEq(vault.lockedOf(address(l.token)), pending);
     }
 
     /// R-LV-1 q1: starving the vault call on purpose (too little gas) reverts the crank; it is never deferred.

@@ -125,7 +125,9 @@ abstract contract P4aBase is Test, IUnlockCallback {
         identity = new MockIdentityClaims(IPoolManager(address(pm)));
         vault = new MockLockVault();
         trader = new SwapHelper(IPoolManager(address(pm)));
-        ex = new ArgusV6LaneExecutor(IPoolManager(address(pm)), IPositionManager(address(posm)), address(vault));
+        ex = new ArgusV6LaneExecutor(
+            IPoolManager(address(pm)), IPositionManager(address(posm)), address(vault), address(this)
+        );
         ex.setPortal(address(this));
         deployCodeTo("MockTokens.sol:MockERC20D", abi.encode("USD Coin", "USDC", uint8(6)), USDC);
         vm.startPrank(SAFE);

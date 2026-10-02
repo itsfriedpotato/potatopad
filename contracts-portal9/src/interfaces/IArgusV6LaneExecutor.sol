@@ -19,9 +19,12 @@ import {CrankGroup, SkipReason} from "../types/ArgusV6Types.sol";
 ///      group needs a fallback where the burn share still executes (R-LV-1 q1).
 ///      P4a builder names (PORTAL9_P4A_REPORT.md): `setPortal` / `PortalSet` (§10 step 2 one-shot wiring),
 ///      `LockDeferred`, the errors below, and the views `portal`, `launchState`, `bucketState`, `bucketLevelNow`,
-///      `theta`, `bucketQuote`, `bucketCharge`.
+///      `theta`, `bucketQuote`, `bucketCharge`. v2.13 (PORTAL9_P4B_REPORT.md): `retryLock`, `deployer`, `lockVault`.
 interface IArgusV6LaneExecutor {
     // ---------------------------------------------------------------- events (R-EX-5, indexer-complete)
+    /// @notice `refTick` is the hook's `effectiveRefTick()` in POOL orientation (v2.13, P4a Q-6), read at crank start;
+    ///         `anchorTickUp` is the buy-direction tick of `anchorSqrtUp`, rounded down. `bucketCharge` and
+    ///         `bucketLevel` (after the charge) are in 1e-6 tick units.
     event Cranked(
         address indexed token,
         CrankGroup indexed group,
@@ -43,8 +46,8 @@ interface IArgusV6LaneExecutor {
     );
     event CrankSkipped(address indexed token, CrankGroup indexed group, SkipReason reason);
     /// @notice R-LV-1 q1 fallback (P4a builder name): the vault refused the lock share, so the burn share executed
-    ///         alone and `tokensPending` launch tokens wait in the executor for the next executed BUY crank. Never a
-    ///         burn and never a `Locked`.
+    ///         alone and `tokensPending` launch tokens wait in the executor for `retryLock(token)` or the next executed
+    ///         BUY crank. Never a burn and never a `Locked`. From `retryLock`, `quoteSpent` and `tokensDeferred` are 0.
     event LockDeferred(address indexed token, uint256 quoteSpent, uint256 tokensDeferred, uint256 tokensPending);
     /// @notice §10 step 2: the deployer's one-shot wiring of the Portal (R-EX-1 reads launches from it).
     event PortalSet(address indexed portal);
@@ -73,12 +76,22 @@ interface IArgusV6LaneExecutor {
     // ---------------------------------------------------------------- entry points (R-EX-0)
     function crankBuy(address token) external;
     function crankLiquidity(address token) external;
-    /// @notice Both groups. The interim keeper calls this (§8.4).
+    /// @notice Both groups. The interim keeper calls this (§8.4). Both allowances come from the bucket level (and the
+    ///         budgets) at the call's start (v2.13, P4a Q-2).
     function crank(address token) external;
+    /// @notice R-LV-1 (v2.13, P4a Q-5): permissionless. Offers the launch's `lockPending` to the vault under the same
+    ///         gas guard as a BUY crank (a starved call reverts `InsufficientGasForVault`). Emits `Locked` for what the
+    ///         vault took and `LockDeferred` for what it did not. With nothing pending it is a no-op and never reverts.
+    function retryLock(address token) external;
 
-    // ---------------------------------------------------------------- wiring (§10 step 2)
+    // ---------------------------------------------------------------- wiring (§10 step 2, R-POR-11)
+    /// @notice One-shot; only `deployer`, a constructor argument (v2.13, Q-D1).
     function setPortal(address portal_) external;
     function portal() external view returns (address);
+    function deployer() external view returns (address);
+    /// @notice The lock vault, a constructor immutable: one vault for Portal 9's life (R-LV-1, P4a Q-7). The Portal's
+    ///         wiring cross-check reads it (R-POR-11, Q-D3).
+    function lockVault() external view returns (address);
 
     // ---------------------------------------------------------------- views
     /// @notice Slot 1 (R-EX-0): the shared anchor and the per-group rate stamps.

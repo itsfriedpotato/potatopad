@@ -128,6 +128,12 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         uint256 lo; // the range in "up" units
         uint256 hi;
         uint256 minCrankRaw;
+        // The call's start (v2.13, P4a Q-2): `crank(token)` takes BOTH allowances from the level and the budgets
+        // read before its first group runs. Filled lazily by the first group that reaches the BUCKET figures.
+        bool started;
+        uint256 levelStart;
+        uint256 startBuy; // budget(BUY) at the start
+        uint256 startLiquidity; // budget(LIQ) at the start
         uint256 budgetBurn;
         uint256 budgetLock;
         uint256 budgetLiquidity;
@@ -151,18 +157,21 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         uint256 level;
         uint256 allowance;
         uint256 bucketQ;
+        uint256 fairQ; // the quote for `CAP × share(group)` ticks at `Y_ref` (v2.13, P4a Q-1)
         uint256 size;
     }
 
-    constructor(IPoolManager poolManager_, IPositionManager positionManager_, address lockVault_) {
-        if (address(poolManager_) == address(0) || address(positionManager_) == address(0) || lockVault_ == address(0))
-        {
-            revert ZeroAddress();
-        }
+    /// @param deployer_ the only address that may call `setPortal` (v2.13, Q-D1). Explicit, because deploys go through
+    ///        the CREATE2 deployer, so `msg.sender` at construction is that contract and could never call it.
+    constructor(IPoolManager poolManager_, IPositionManager positionManager_, address lockVault_, address deployer_) {
+        if (
+            address(poolManager_) == address(0) || address(positionManager_) == address(0) || lockVault_ == address(0)
+                || deployer_ == address(0)
+        ) revert ZeroAddress();
         poolManager = poolManager_;
         positionManager = positionManager_;
         lockVault = lockVault_;
-        deployer = msg.sender;
+        deployer = deployer_;
         moveFactorX96 = uint256(TickMath.getSqrtPriceAtTick(ArgusV6Fees.MAX_MOVE)) - 1;
     }
 
@@ -194,8 +203,13 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
     function crank(address token) external nonReentrant {
         Ctx memory c = _auth(token);
         _read(c);
-        if (_run(c, CrankGroup.BUY)) _read(c);
+        if (_run(c, CrankGroup.BUY)) _read(c); // fresh live reads; the start figures (`c.started`) are kept
         _run(c, CrankGroup.LIQUIDITY);
+    }
+
+    /// @inheritdoc IArgusV6LaneExecutor
+    function retryLock(address token) external nonReentrant {
+        _lock(token, 0, 0);
     }
 
     // ================================================================ R-EX-1: authenticate everything
@@ -267,9 +281,7 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
 
     function _evaluate(Ctx memory c, CrankGroup g) internal view returns (Plan memory p, bool skip, SkipReason why) {
         bool buy = g == CrankGroup.BUY;
-        uint256 other;
-        (p.budget, other) =
-            buy ? (c.budgetBurn + c.budgetLock, c.budgetLiquidity) : (c.budgetLiquidity, c.budgetBurn + c.budgetLock);
+        p.budget = buy ? c.budgetBurn + c.budgetLock : c.budgetLiquidity;
 
         // 1. DUST: the GROUP budget under the floor (never the computed size, v2.5).
         if (p.budget < c.minCrankRaw || p.budget == 0) return (p, true, SkipReason.DUST);
@@ -280,12 +292,17 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
             return (p, true, SkipReason.RATE);
         }
 
-        // 3. ROOM. Anchor = min_up(spot, sqrtAt(eff)), stored by the first EXECUTED crank of the block.
+        // Anchor = min_up(spot, sqrtAt(eff)), stored by the first EXECUTED crank of the block; the bound.
         p.anchorUp = s.anchorBlock == block.number ? s.anchorSqrtUp : Math.min(c.spotUp, _sqrtAtUp(c.refTick, c.q0));
         uint256 base = Math.min(p.anchorUp, c.spotUp);
         p.boundUp = FullMath.mulDiv(base, moveFactorX96, Q96);
         p.limitPool = _toPoolLimit(p.boundUp, c.q0);
-        p.swapBudget = buy ? p.budget : _swapShare(c, p.budget);
+
+        // The bucket figures (checked in step 4; computed here because the LIQUIDITY swap share needs `bucketQ`).
+        _bucketPlan(c, p, buy, base);
+
+        // 3. ROOM.
+        p.swapBudget = buy ? p.budget : _swapShare(c, p.budget, _plannedUp(c, p.budget, p.boundUp, p.bucketQ));
         p.full = Math.min(p.swapBudget, _quoteToMove(c, c.spotUp, FullMath.mulDiv(c.spotUp, moveFactorX96, Q96)));
         p.est = p.boundUp > c.spotUp ? _quoteToMove(c, c.spotUp, p.boundUp) : 0;
         if (
@@ -293,17 +310,35 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
                 || Math.min(p.full, p.est) * BPS < uint256(ArgusV6Fees.MIN_FILL_BPS) * p.full
         ) return (p, true, SkipReason.ROOM);
 
-        // 4. BUCKET. allowance(group) = level × budget(group) / Σ budgets (a sub-floor group counts as 0).
-        Bucket memory b = _bucket[c.token];
-        p.cap = b.cap != 0 ? b.cap : _capOf(c.hook);
-        p.level = _levelNow(b, p.cap);
-        if (other < c.minCrankRaw) other = 0;
-        p.allowance = FullMath.mulDiv(p.level, p.budget, p.budget + other);
-        p.yRef = FullMath.mulDiv(c.liquidity, base, Q96);
-        p.bucketQ = _bucketQuote(p.yRef, p.allowance);
-        if (p.bucketQ * BPS < uint256(ArgusV6Fees.MIN_FILL_BPS) * p.full) return (p, true, SkipReason.BUCKET);
+        // 4. BUCKET, against the group's fair share (v2.13, P4a Q-1): skip when bucketQ < MIN_FILL × min(full, fairQ).
+        if (p.bucketQ * BPS < uint256(ArgusV6Fees.MIN_FILL_BPS) * Math.min(p.full, p.fairQ)) {
+            return (p, true, SkipReason.BUCKET);
+        }
 
         p.size = Math.min(Math.min(p.full, p.est), p.bucketQ);
+    }
+
+    /// @dev The bucket figures of one group's plan (R-EX-2). allowance(group) = level × share(group), where a group under
+    ///      `minCrankRaw` counts as 0. Both the level and the share are the call's START (v2.13, P4a Q-2), so in
+    ///      `crank(token)` the two allowances sum to at most the start level, and LIQUIDITY's allowance is at most the
+    ///      level left after BUY's charge (BUY's charge ≤ its allowance). `fairQ` is the quote for `CAP × share(group)`
+    ///      ticks at `Y_ref`, with the same interpolation as `bucketQ` (v2.13, P4a Q-1).
+    function _bucketPlan(Ctx memory c, Plan memory p, bool buy, uint256 base) internal view {
+        Bucket memory b = _bucket[c.token];
+        p.cap = b.cap != 0 ? b.cap : _capOf(c.hook);
+        p.level = _levelNow(b, p.cap); // the level now: this crank's charge comes off it
+        if (!c.started) {
+            c.started = true;
+            c.levelStart = p.level;
+            c.startBuy = c.budgetBurn + c.budgetLock;
+            c.startLiquidity = c.budgetLiquidity;
+        }
+        (uint256 own, uint256 other) = buy ? (c.startBuy, c.startLiquidity) : (c.startLiquidity, c.startBuy);
+        if (other < c.minCrankRaw) other = 0;
+        p.allowance = FullMath.mulDiv(c.levelStart, own, own + other);
+        p.yRef = FullMath.mulDiv(c.liquidity, base, Q96);
+        p.bucketQ = _bucketQuote(p.yRef, p.allowance);
+        p.fairQ = _bucketQuote(p.yRef, FullMath.mulDiv(p.cap, own, own + other));
     }
 
     // ================================================================ BUY: burn + lock in one swap (R-EX-0)
@@ -335,7 +370,8 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
     }
 
     /// @dev R-LV-1 q1: the vault call can never revert the crank. On any failure the lock share stays here
-    ///      (`lockPending`) for the next executed BUY crank; the burn share has already executed.
+    ///      (`lockPending`) for `retryLock(token)` or the next executed BUY crank; the burn share has already executed.
+    ///      `retryLock` calls this with `quoteSpent = tokens = 0`: it offers the pending share alone.
     ///      PLACEHOLDER deposit shape: option B (`approve` + `deposit`, the vault pulls), so no token moves unless the
     ///      vault's own call succeeds.
     function _lock(address token, uint256 quoteSpent, uint256 tokens) internal {
@@ -522,15 +558,38 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         return b <= a ? 0 : FullMath.mulDiv(c.liquidity, b - a, Q96);
     }
 
-    /// @dev R-EX-0 / R-EX-4: the swap share = `1 − the position's quote share at the current price`, by value.
-    ///      Per unit L at `U` in [lo, hi]: quote `U − lo`; tokens worth `U·(hi − U)/hi` in quote.
-    function _swapShare(Ctx memory c, uint256 budget) internal pure returns (uint256) {
-        uint256 u = c.spotUp;
+    /// @dev R-EX-0 / R-EX-4: the swap share = `1 − the position's quote share at the price `u``, by value. v2.13
+    ///      (P4a Q-4): `u` is the price the swap is planned to reach (`_plannedUp`), not the pre-swap price.
+    ///      Per unit L at `u` in [lo, hi]: quote `u − lo`; tokens worth `u·(hi − u)/hi` in quote.
+    function _swapShare(Ctx memory c, uint256 budget, uint256 u) internal pure returns (uint256) {
         if (u <= c.lo) return budget;
         if (u >= c.hi) return 0;
         uint256 vq = u - c.lo;
         uint256 vt = FullMath.mulDiv(u, c.hi - u, c.hi);
         return FullMath.mulDiv(budget, vt, vq + vt);
+    }
+
+    /// @dev v2.13 (P4a Q-4): the price the LIQUIDITY swap is planned to reach. It is the `u` where the quote that moves
+    ///      spot to `u` over the own position equals `_swapShare(budget, u)` (the first is increasing in `u`, the
+    ///      second decreasing, so there is one crossing), and at most the bound and the price `bucketQ` reaches.
+    ///      Bisection on [spot, cap]; the result is the upper end of the final bracket, so the planned swap reaches
+    ///      at most `u`. The token residue carry (R-EX-4) is the backstop for what this does not pair.
+    function _plannedUp(Ctx memory c, uint256 budget, uint256 boundUp, uint256 bucketQ)
+        internal
+        pure
+        returns (uint256 hiU)
+    {
+        uint256 loU = c.spotUp;
+        hiU = Math.min(boundUp, c.hi);
+        if (c.liquidity != 0) hiU = Math.min(hiU, Math.max(loU, c.lo) + FullMath.mulDiv(bucketQ, Q96, c.liquidity));
+        if (hiU <= loU || _quoteToMove(c, loU, hiU) <= _swapShare(c, budget, hiU)) return Math.max(hiU, loU);
+        // A 2^-32 relative bracket: ~25 rounds at MAX_MOVE 100 (the bracket starts at most 0.5% of spot wide).
+        uint256 tol = (loU >> 32) + 1;
+        while (hiU - loU > tol) {
+            uint256 mid = loU + (hiU - loU) / 2;
+            if (_quoteToMove(c, c.spotUp, mid) < _swapShare(c, budget, mid)) loU = mid;
+            else hiU = mid;
+        }
     }
 
     function _tickUp(uint256 sqrtUp) internal pure returns (int24) {

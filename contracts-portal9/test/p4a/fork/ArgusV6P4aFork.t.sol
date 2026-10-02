@@ -132,7 +132,7 @@ contract ArgusV6P4aForkTest is Test {
         creatorRegistry = new MockCreatorRegistry();
         identity = new MockIdentityClaims(PM);
         vault = new MockLockVault();
-        ex = new ArgusV6LaneExecutor(PM, POSM, address(vault));
+        ex = new ArgusV6LaneExecutor(PM, POSM, address(vault), address(this));
         ex.setPortal(address(this));
         trader = new SwapHelper(PM);
     }
@@ -469,6 +469,43 @@ contract ArgusV6P4aForkTest is Test {
         assertEq(l.token.balanceOf(address(ex)), tbought - ta, "residue (Q-4) kept for the next add");
         console2.log("  swapped / added quote", qs, qa);
         console2.log("  bought / added tokens", tbought, ta);
+    }
+
+    /// @notice R-EX-4 v2.13 (P4a Q-4) on Arc: at the opening price (no trading after the SEED buy, the position ~all
+    ///         tokens) the swap share is taken at the price the swap is planned to reach, so the first add pairs
+    ///         ≥ 90% of the tokens it bought (PROVISIONAL target; v2.12 paired 0.08% here). Budgets from 10 to
+    ///         10,000 quote units, each a fresh launch at 1%/1% with the default allocation. Paired % logged in bps.
+    function test_fork_liquidityPairsAtOpeningPrice_EURC() public {
+        _openingPairs(EURC);
+    }
+
+    function test_fork_liquidityPairsAtOpeningPrice_USDC() public {
+        _openingPairs(USDC);
+    }
+
+    function _openingPairs(address quote) internal {
+        uint256[4] memory sizes = [uint256(10), 100, 1_000, 10_000];
+        for (uint256 i; i < sizes.length; ++i) {
+            L memory l = _launch(quote, 100, 100);
+            _fund(quote, address(l.escrow), sizes[i] * 10 ** l.dec); // income, split across the lanes (R-ESC-9)
+            _next(20);
+            uint256 pos0 = POSM.getPositionLiquidity(l.positionId);
+            vm.recordLogs();
+            ex.crankLiquidity(address(l.token));
+            Vm.Log[] memory logs = vm.getRecordedLogs();
+            (bool cranked,) = _has(logs, IArgusV6LaneExecutor.Cranked.selector, CrankGroup.LIQUIDITY);
+            _logSkip(logs, CrankGroup.LIQUIDITY);
+            assertTrue(cranked, "LIQUIDITY executed at the opening price");
+            (, bytes memory d) = _has(logs, IArgusV6LaneExecutor.LiquidityAdded.selector, CrankGroup.LIQUIDITY);
+            (uint256 qs, uint256 tb, uint256 qa, uint256 ta, uint128 added) =
+                abi.decode(d, (uint256, uint256, uint256, uint256, uint128));
+            assertEq(POSM.getPositionLiquidity(l.positionId) - pos0, added, "the SAME position grew");
+            assertEq(l.token.balanceOf(address(ex)), tb - ta, "the residue carry");
+            uint256 bps = (ta * 10_000) / tb;
+            console2.log("  donation (quote units) / paired bps", sizes[i], bps);
+            console2.log("    swapped / added quote", qs, qa);
+            assertGe(bps, 9_000, "Q-4: >= 90% of bought tokens paired at the opening price");
+        }
     }
 
     // ================================================================ the bucket across blocks

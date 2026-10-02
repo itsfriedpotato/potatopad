@@ -1,6 +1,6 @@
 # Portal 9 (the V6 line): spec
 
-**The spec is [`ARGUS_PORTAL9_PRD_FINAL_v2.12_2026-10-02.md`](ARGUS_PORTAL9_PRD_FINAL_v2.12_2026-10-02.md), version v2.12.** It is the only source of truth for this build. v2.12 answers the Phase 1c, Phase 1b-fixes and Phase 2a reports' questions and decides DEC-6 (no verification service; contracts are submitted to Etherscan by hand) (its Appendix A, v2.12 entry); v2.11 answered the Phase 1b report's and dev review items C22 and C23, v2.10 the Phase 1a report's, v2.9 the Phase 0 report's.
+**The spec is [`ARGUS_PORTAL9_PRD_FINAL_v2.13_2026-10-02.md`](ARGUS_PORTAL9_PRD_FINAL_v2.13_2026-10-02.md), version v2.13.** It is the only source of truth for this build. v2.12 answers the Phase 1c, Phase 1b-fixes and Phase 2a reports' questions and decides DEC-6 (no verification service; contracts are submitted to Etherscan by hand) (its Appendix A, v2.12 entry); v2.11 answered the Phase 1b report's and dev review items C22 and C23, v2.10 the Phase 1a report's, v2.9 the Phase 0 report's.
 
 - **§0 of the spec is the open-items list.** Anything not listed there is decided and is built as written. §13 gives the DECIDED / PROVISIONAL / OPEN status of each engineering item.
 - Copied unchanged on **2026-10-02** from `~/Desktop/Agent Mac/outputs/ARGUS_PORTAL9_PRD_FINAL_v2.12_2026-10-02.md` (`cmp` identical). Size 155,961 bytes. SHA-256 `62c317e20f35c765a567ef369d45ee73e5ccc210eca84c55fcce700b11372272`.
