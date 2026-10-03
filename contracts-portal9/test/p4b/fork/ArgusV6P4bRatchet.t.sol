@@ -231,7 +231,7 @@ contract ArgusV6P4bRatchetTest is P4bForkBase {
         r.t0 = block.number;
         r.best = type(int256).min;
         Meter memory m = _meterStart(l);
-        for (uint256 round; round < 300; ++round) {
+        for (uint256 round; round < 3_000 / ArgusV6Fees.K; ++round) {
             CrankOut memory a = _crankM(l, m, 1);
             _sellToAnchor(l, 0);
             CrankOut memory c = _crankM(l, m, 2);

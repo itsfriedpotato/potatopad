@@ -138,7 +138,7 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
         j.t0 = block.number;
         j.best = type(int256).min;
         Meter memory m = _meterStart(l);
-        for (uint256 r; r < 300; ++r) {
+        for (uint256 r; r < 3_000 / ArgusV6Fees.K; ++r) {
             CrankOut memory o = _crankM(l, m, 0);
             j.executed += (o.buyRan ? 1 : 0) + (o.liqRan ? 1 : 0);
             int256 pnl = _jitExitNow(l, j);
@@ -225,20 +225,36 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
     }
 
     // ================================================================ pump and hold
-    function test_pumpAndHold_1_1() public {
-        _pumpAndHold(100, 100);
+    function test_pumpAndHold_1_1_pump25() public {
+        _pumpAndHold(100, 100, 2_500);
     }
 
-    function test_pumpAndHold_2_2() public {
-        _pumpAndHold(200, 200);
+    function test_pumpAndHold_1_1_pump100() public {
+        _pumpAndHold(100, 100, 10_000);
     }
 
-    function test_pumpAndHold_10_10() public {
-        _pumpAndHold(1_000, 1_000);
+    function test_pumpAndHold_2_2_pump25() public {
+        _pumpAndHold(200, 200, 2_500);
     }
 
-    function test_pumpAndHold_1_10() public {
-        _pumpAndHold(100, 1_000);
+    function test_pumpAndHold_2_2_pump100() public {
+        _pumpAndHold(200, 200, 10_000);
+    }
+
+    function test_pumpAndHold_10_10_pump25() public {
+        _pumpAndHold(1_000, 1_000, 2_500);
+    }
+
+    function test_pumpAndHold_10_10_pump100() public {
+        _pumpAndHold(1_000, 1_000, 10_000);
+    }
+
+    function test_pumpAndHold_1_10_pump25() public {
+        _pumpAndHold(100, 1_000, 2_500);
+    }
+
+    function test_pumpAndHold_1_10_pump100() public {
+        _pumpAndHold(100, 1_000, 10_000);
     }
 
     struct PH {
@@ -254,19 +270,17 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
         uint256 executed;
     }
 
-    function _pumpAndHold(uint16 b, uint16 s) internal {
+    /// @dev One pump size per test (each test stays well under Foundry's per-test gas ceiling).
+    function _pumpAndHold(uint16 b, uint16 s, uint256 pumpBps) internal {
         L memory l = _launchTraded(_cfg(b, s, 0), 20, 200);
         uint256 base = vm.snapshotState();
         uint256[4] memory bys = [uint256(100), 500, 1_611, 3_000];
-        uint256[2] memory pumps = [uint256(2_500), 10_000];
         for (uint256 bi; bi < 4; ++bi) {
-            for (uint256 pi; pi < 2; ++pi) {
-                vm.revertToState(base);
-                PH memory r;
-                r.byBps = bys[bi];
-                r.pumpBps = pumps[pi];
-                _pumpAndHoldRun(l, r);
-            }
+            vm.revertToState(base);
+            PH memory r;
+            r.byBps = bys[bi];
+            r.pumpBps = pumpBps;
+            _pumpAndHoldRun(l, r);
         }
     }
 
@@ -281,7 +295,7 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
         r.t0 = block.number;
         r.best = type(int256).min;
         Meter memory m = _meterStart(l);
-        for (uint256 i; i < 300; ++i) {
+        for (uint256 i; i < 3_000 / ArgusV6Fees.K; ++i) {
             _next(ArgusV6Fees.K);
             CrankOut memory o = _crankM(l, m, 0);
             r.executed += (o.buyRan ? 1 : 0) + (o.liqRan ? 1 : 0);
@@ -394,7 +408,7 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
             for (uint256 g; g < 2; ++g) {
                 vm.revertToState(base);
                 Meter memory m = _meterStart(l);
-                for (uint256 r; r < 120; ++r) {
+                for (uint256 r; r < 1_200 / ArgusV6Fees.K; ++r) {
                     // A seller keeps giving room, so the keeper's cranks have something to do.
                     _swapL(l, TRADER, false, l.token.balanceOf(TRADER) / 200, 0);
                     _next(ArgusV6Fees.K);
@@ -497,7 +511,7 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
         f.lastBuy = block.number;
         Meter memory m = _meterStart(l);
         uint256 lot = room == 0 ? 0 : l.token.balanceOf(TRADER) / (room == 1 ? 1_500 : 150);
-        for (uint256 r; r < 600; ++r) {
+        for (uint256 r; r < 6_000 / ArgusV6Fees.K; ++r) {
             if (lot != 0 && l.token.balanceOf(TRADER) >= lot) _swapL(l, TRADER, false, lot, 0);
             _next(ArgusV6Fees.K);
             uint256 lvl = ex.bucketLevelNow(address(l.token));
