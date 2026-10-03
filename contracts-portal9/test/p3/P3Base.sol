@@ -190,7 +190,7 @@ abstract contract P3Base is Test {
         c.recipient = recipient;
         c.tokens = tokens;
         c.nonce = ic.nonceOf(_key(provider, subject));
-        c.expiry = block.timestamp + 1 hours;
+        c.expiry = vm.getBlockTimestamp() + 1 hours;
     }
 
     function _sign(uint256 pk, bytes32 digest) internal pure returns (bytes memory) {
@@ -237,7 +237,7 @@ abstract contract P3Base is Test {
         usdc.approve(address(desk), type(uint256).max);
         uint256 id = desk.applyForTakeover(address(l.token), 1, "x");
         vm.stopPrank();
-        vm.warp(block.timestamp + 3 days);
+        vm.warp(vm.getBlockTimestamp() + 3 days);
         vm.prank(SAFE);
         desk.approve(address(l.token), id);
     }

@@ -221,7 +221,8 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
     }
 
     /// @notice R-CR-1 v2.14 (Q-P3-3): `bind` refuses an IDENTITY config whose key has migrated away, naming the key;
-    ///         the refusal leaves the token unbound. The migration target, another subject and non-identity configs bind.
+    ///         the refusal leaves the token unbound. The migration target, another subject and non-identity configs
+    ///         bind.
     function test_R_CR_1_bindRefusesMigratedIdentity() public {
         identity.setMigratedTo(_key(X, 42), _key(GITHUB, 42));
         L memory l = _deploy();
@@ -252,12 +253,12 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         L memory b = _launch(_split(ws, bps));
         assertEq(registry.payeesOf(address(b.token))[1], address(signer));
         // The Safe-like contract can call claim and heartbeat; both count (R-CR-7).
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         safeLike.exec(address(b.escrow), abi.encodeWithSignature("claimCreatorLeg(uint256,uint256)", 0, 0));
-        assertEq(registry.lastActive(address(b.token)), block.timestamp);
-        vm.warp(block.timestamp + 1 days);
+        assertEq(registry.lastActive(address(b.token)), vm.getBlockTimestamp());
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         safeLike.exec(address(registry), abi.encodeCall(registry.heartbeat, (address(a.token), 0)));
-        assertEq(registry.lastActive(address(a.token)), block.timestamp);
+        assertEq(registry.lastActive(address(a.token)), vm.getBlockTimestamp());
     }
 
     // ================================================================ R-CR-2
@@ -298,7 +299,7 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         PayoutConfig memory before = registry.configOf(t);
         vm.prank(_legAddr(1));
         registry.requestPayoutChange(t, 1, address(0x1111));
-        vm.warp(block.timestamp + 2 days);
+        vm.warp(vm.getBlockTimestamp() + 2 days);
 
         vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
         registry.recoverLeg(t, 1, NEW);
@@ -329,7 +330,7 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
             assertEq(c.split[i].bps, before.split[i].bps, "every bps untouched");
             if (i != 1) assertEq(c.split[i].wallet, before.split[i].wallet, "other legs untouched");
         }
-        assertEq(registry.lastActive(t), block.timestamp, "CTO-B: fresh window");
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp(), "CTO-B: fresh window");
         assertEq(desk.cancelAllCalls(t), 1, "open CTO applications cancelled");
         (address pending,) = registry.pendingRequest(t, 1);
         assertEq(pending, address(0), "R-CR-3b: cleared by the recovery");
@@ -385,7 +386,7 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         registry.recoverClosedLeg(t, 0, 0, NEW);
 
         desk.approve(t, address(0xC70)); // closes epoch 0
-        vm.warp(block.timestamp + 5 days);
+        vm.warp(vm.getBlockTimestamp() + 5 days);
         uint64 la = registry.lastActive(t);
         uint256 cancels = desk.cancelAllCalls(t);
         bytes32 cfg = keccak256(abi.encode(registry.configOf(t)));
@@ -448,7 +449,7 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         registry.requestPayoutChange(t, 0, NEW);
         (address p, uint64 exp) = registry.pendingRequest(t, 0);
         assertEq(p, NEW);
-        assertEq(exp, block.timestamp + 7 days);
+        assertEq(exp, vm.getBlockTimestamp() + 7 days);
         vm.expectRevert(abi.encodeWithSelector(ArgusV6CreatorRegistry.RequestPending.selector, 0));
         registry.requestPayoutChange(t, 0, address(0x2222));
         vm.stopPrank();
@@ -473,14 +474,14 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         vm.prank(leg0);
         vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
         registry.approvePayoutRequest(t, 0);
-        vm.warp(block.timestamp + 6 days);
+        vm.warp(vm.getBlockTimestamp() + 6 days);
         vm.prank(SAFE);
         vm.expectEmit(address(registry));
         emit IArgusV6CreatorRegistry.PayoutChangeApproved(t, 0, leg0, NEW);
         registry.approvePayoutRequest(t, 0);
         assertEq(registry.configOf(t).split[0].wallet, NEW);
         assertEq(registry.configOf(t).split[0].bps, 5_000);
-        assertEq(registry.lastActive(t), block.timestamp, "CTO-B");
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp(), "CTO-B");
         assertEq(desk.cancelAllCalls(t), 1);
         (p,) = registry.pendingRequest(t, 0);
         assertEq(p, address(0));
@@ -496,11 +497,11 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         address t = address(l.token);
         vm.prank(W);
         registry.requestPayoutChange(t, 0, NEW);
-        vm.warp(block.timestamp + 7 days); // last valid second
+        vm.warp(vm.getBlockTimestamp() + 7 days); // last valid second
         vm.prank(W);
         vm.expectRevert(abi.encodeWithSelector(ArgusV6CreatorRegistry.RequestPending.selector, 0));
         registry.requestPayoutChange(t, 0, address(0x2222));
-        vm.warp(block.timestamp + 1);
+        vm.warp(vm.getBlockTimestamp() + 1);
         vm.prank(SAFE);
         vm.expectRevert(abi.encodeWithSelector(ArgusV6CreatorRegistry.RequestExpired.selector, 0));
         registry.approvePayoutRequest(t, 0);
@@ -555,7 +556,7 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         vm.prank(_legAddr(2));
         registry.requestPayoutChange(t, 2, address(0x2222));
         _book(l, 1_000_000);
-        vm.warp(block.timestamp + 4 days);
+        vm.warp(vm.getBlockTimestamp() + 4 days);
 
         vm.expectRevert(ArgusV6CreatorRegistry.NotTakeoverDesk.selector);
         registry.ctoApply(t, NEW);
@@ -580,7 +581,7 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         assertEq(c.split.length, 0);
         assertEq(registry.payeesOf(t).length, 1);
         assertEq(registry.creatorOfRecord(t), NEW);
-        assertEq(registry.lastActive(t), block.timestamp);
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp());
         assertEq(l.escrow.currentEpoch(), 1, "settleCreator closed the epoch");
         (PayoutMode m,, address[] memory old,) = l.escrow.epochInfo(0);
         assertEq(uint8(m), uint8(PayoutMode.SPLIT));
@@ -610,7 +611,7 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
             address t = address(l.token);
             _book(l, 1_000_000);
             uint256 owed = l.escrow.identityOwed(_key(X, 100 + k));
-            vm.warp(block.timestamp + 1 days);
+            vm.warp(vm.getBlockTimestamp() + 1 days);
             PayoutConfig memory target = k == 0 ? _wallet(W) : (k == 1 ? _splitN(4) : _identity(GITHUB, 55));
 
             vm.expectRevert(ArgusV6CreatorRegistry.NotIdentityClaims.selector);
@@ -626,7 +627,7 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
 
             assertEq(uint8(registry.configOf(t).mode), uint8(target.mode));
             assertEq(registry.creatorOfRecord(t), address(0), "R-CR-1b: cleared on reassign");
-            assertEq(registry.lastActive(t), block.timestamp, "the new payee starts fresh");
+            assertEq(registry.lastActive(t), vm.getBlockTimestamp(), "the new payee starts fresh");
             assertEq(desk.cancelAllCalls(t), 1, "R-CR-5 cancels open CTO applications");
             assertEq(l.escrow.identityCarry(_key(X, 100 + k)), owed, "accrued fees stay reserved");
             assertEq(l.escrow.currentEpoch(), 1);
@@ -648,7 +649,7 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         address t = address(l.token);
         _book(l, 1_000_000);
         uint256 owed = l.escrow.identityOwed(_key(X, 1));
-        vm.warp(block.timestamp + 2 days);
+        vm.warp(vm.getBlockTimestamp() + 2 days);
         uint64 la = registry.lastActive(t);
 
         vm.expectRevert(ArgusV6CreatorRegistry.NotIdentityClaims.selector);
@@ -660,7 +661,7 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         vm.expectRevert(ArgusV6CreatorRegistry.ZeroSubject.selector);
         identity.migrate(t, GITHUB, 0);
 
-        assertEq(la, block.timestamp - 2 days, "the window is still running from bind");
+        assertEq(la, vm.getBlockTimestamp() - 2 days, "the window is still running from bind");
         vm.expectEmit(address(registry));
         emit IArgusV6CreatorRegistry.PayoutMigrated(t, _key(X, 1), _key(GITHUB, 2));
         identity.migrate(t, GITHUB, 2);
@@ -668,7 +669,11 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         assertEq(l.escrow.identityOwed(_key(GITHUB, 2)), owed, "the undrawn follows the new key");
         assertEq(l.escrow.identityOwed(_key(X, 1)), 0);
         assertEq(registry.creatorOfRecord(t), LAUNCHER, "migrate keeps the creator of record");
-        assertEq(registry.lastActive(t), uint64(block.timestamp), "v2.12 R-CR-7 (Q-P2A-1): migrate restarts the window");
+        assertEq(
+            registry.lastActive(t),
+            uint64(vm.getBlockTimestamp()),
+            "v2.12 R-CR-7 (Q-P2A-1): migrate restarts the window"
+        );
         assertGt(registry.lastActive(t), la);
         assertEq(desk.cancelAllCalls(t), 1);
 
@@ -681,7 +686,7 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
     function test_R_CR_7_heartbeat() public {
         L memory l = _launch(_splitN(3));
         address t = address(l.token);
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         // Not a payee (keeper, launcher, Safe), or the wrong leg.
         address[3] memory nope = [KEEPER, LAUNCHER, SAFE];
         for (uint256 i; i < 3; ++i) {
@@ -699,7 +704,7 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         vm.expectEmit(address(registry));
         emit IArgusV6CreatorRegistry.PayeeActive(t, 2, _legAddr(2));
         registry.heartbeat(t, 2);
-        assertEq(registry.lastActive(t), block.timestamp);
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp());
         // The creator of record's heartbeat does not count (R-CR-7: heartbeat stays payee-only).
         L memory id = _launch(_identity(X, 8));
         vm.prank(LAUNCHER);
@@ -725,8 +730,8 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         address payee = vm.addr(pk);
         L memory l = _launch(_wallet(payee));
         address t = address(l.token);
-        vm.warp(block.timestamp + 1 days);
-        uint256 dl = block.timestamp + 1 hours;
+        vm.warp(vm.getBlockTimestamp() + 1 days);
+        uint256 dl = vm.getBlockTimestamp() + 1 hours;
         bytes memory sig = _sigFor(pk, t, 0, payee, dl, 0);
 
         // Wrong signer, wrong leg, wrong deadline: refused.
@@ -743,7 +748,7 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         vm.expectEmit(address(registry));
         emit IArgusV6CreatorRegistry.PayeeActive(t, 0, payee);
         registry.heartbeatBySig(t, 0, dl, sig);
-        assertEq(registry.lastActive(t), block.timestamp);
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp());
         assertEq(registry.nonces(payee), 1);
         // Replay refused (nonce consumed).
         vm.expectRevert(ArgusV6CreatorRegistry.BadSignature.selector);
@@ -756,9 +761,9 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         // After a recovery the old payee's signature no longer counts.
         vm.prank(SAFE);
         registry.recoverLeg(t, 0, NEW);
-        bytes memory stale = _sigFor(pk, t, 0, payee, block.timestamp + 1, 1);
+        bytes memory stale = _sigFor(pk, t, 0, payee, vm.getBlockTimestamp() + 1, 1);
         vm.expectRevert(ArgusV6CreatorRegistry.BadSignature.selector);
-        registry.heartbeatBySig(t, 0, block.timestamp + 1, stale);
+        registry.heartbeatBySig(t, 0, vm.getBlockTimestamp() + 1, stale);
     }
 
     function test_R_CR_7_heartbeatBySigErc1271() public {
@@ -772,15 +777,15 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         bps[1] = 5_000;
         L memory l = _launch(_split(ws, bps));
         address t = address(l.token);
-        vm.warp(block.timestamp + 2 days);
-        uint256 dl = block.timestamp + 1;
+        vm.warp(vm.getBlockTimestamp() + 2 days);
+        uint256 dl = vm.getBlockTimestamp() + 1;
         bytes memory bad = _sigFor(0xBAD, t, 1, address(signer), dl, 0);
         bytes memory good = _sigFor(ownerPk, t, 1, address(signer), dl, 0);
         vm.expectRevert(ArgusV6CreatorRegistry.BadSignature.selector);
         registry.heartbeatBySig(t, 1, dl, bad);
         vm.prank(KEEPER);
         registry.heartbeatBySig(t, 1, dl, good);
-        assertEq(registry.lastActive(t), block.timestamp, "an ERC-1271 contract payee that can only sign");
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp(), "an ERC-1271 contract payee that can only sign");
     }
 
     function test_R_CR_7_markActiveEscrowOnly() public {
@@ -794,30 +799,30 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         vm.prank(address(0));
         vm.expectRevert(ArgusV6CreatorRegistry.NotEscrow.selector);
         registry.markActive(address(0x1234)); // unbound: escrowOf == 0
-        vm.warp(block.timestamp + 1);
+        vm.warp(vm.getBlockTimestamp() + 1);
         vm.prank(address(a.escrow));
         registry.markActive(address(a.token));
-        assertEq(registry.lastActive(address(a.token)), block.timestamp);
+        assertEq(registry.lastActive(address(a.token)), vm.getBlockTimestamp());
     }
 
     function test_R_CR_7_identityClaimActivity() public {
         L memory l = _launch(_identity(X, 77));
         address t = address(l.token);
         _book(l, 1_000_000);
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         vm.expectRevert(ArgusV6CreatorRegistry.NotIdentityClaims.selector);
         registry.markIdentityActive(t, _key(X, 77));
         // Another identity's claim on this token: no-op.
         identity.markOnly(t, _key(X, 78));
-        assertEq(registry.lastActive(t), block.timestamp - 1 days);
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp() - 1 days);
         // The current identity's claim counts.
         uint256 paid = identity.claim(t, _key(X, 77), address(0x9999));
         assertGt(paid, 0);
-        assertEq(registry.lastActive(t), block.timestamp);
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp());
         // After a reassign, the old identity claiming its carry is not activity (like a closed-epoch payee).
         identity.reassign(t, _wallet(W));
         _book(l, 1_000_000);
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         uint64 la = registry.lastActive(t);
         identity.claim(t, _key(X, 77), address(0x9999));
         assertEq(registry.lastActive(t), la);

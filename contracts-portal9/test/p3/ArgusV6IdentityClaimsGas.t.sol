@@ -15,7 +15,7 @@ contract ArgusV6IdentityClaimsGasTest is P3Base {
             _book(l, 1_000e6);
             t[i] = address(l.token);
         }
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         Claim memory c = _claimStruct(X, 4242, ALICE, t);
         bytes[] memory sigs = _sigs2(c);
         vm.prank(RELAYER);

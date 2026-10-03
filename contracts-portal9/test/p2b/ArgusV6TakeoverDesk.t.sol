@@ -269,7 +269,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         assertEq(a.snap.inactivityWindow, 3 days);
         assertEq(a.deposit, HOLD);
         // The snapshot governs approval: inactivity 3 days (not 30), minAge 0 (not 1 day), lapse 14 days (not 2).
-        vm.warp(block.timestamp + 3 days);
+        vm.warp(vm.getBlockTimestamp() + 3 days);
         _approve(l, a1);
         assertEq(l.token.balanceOf(DEAD), BURN, "burnBps 500 from the snapshot");
         assertEq(l.token.balanceOf(ALICE), HOLD - BURN);
@@ -305,7 +305,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         IArgusV6TakeoverDesk.Application memory a = desk.applicationOf(id);
         assertEq(a.token, t);
         assertEq(a.applicant, ALICE);
-        assertEq(a.appliedAt, block.timestamp);
+        assertEq(a.appliedAt, vm.getBlockTimestamp());
         assertEq(uint8(a.status), uint8(IArgusV6TakeoverDesk.Status.PENDING));
         assertEq(desk.openCount(t), 1);
         assertFalse(desk.isContested(t));
@@ -354,7 +354,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         L memory l = _launch(_identity(X, 1));
         uint256 id = _apply(l, ALICE);
         assertEq(desk.openCount(address(l.token)), 1);
-        vm.warp(block.timestamp + 3 days);
+        vm.warp(vm.getBlockTimestamp() + 3 days);
         _approve(l, id);
         PayoutConfig memory c = registry.configOf(address(l.token));
         assertEq(uint8(c.mode), uint8(PayoutMode.WALLET));
@@ -370,7 +370,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         uint256 a2 = _apply(l, BOB);
         assertTrue(desk.isContested(t));
         assertEq(desk.openCount(t), 2);
-        vm.warp(block.timestamp + 3 days);
+        vm.warp(vm.getBlockTimestamp() + 3 days);
         vm.startPrank(SAFE);
         vm.expectRevert(IArgusV6TakeoverDesk.Contested.selector);
         desk.approve(t, a1);
@@ -404,7 +404,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         vm.expectRevert(abi.encodeWithSelector(IArgusV6TakeoverDesk.TooManyApplications.selector, t));
         desk.applyForTakeover(t, 1, "x");
         // A lapsed application still holds its slot until `expire`; then the slot frees.
-        vm.warp(block.timestamp + 14 days);
+        vm.warp(vm.getBlockTimestamp() + 14 days);
         desk.expire(1);
         vm.prank(ALICE);
         desk.applyForTakeover(t, 1, "x");
@@ -422,7 +422,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         address t = address(l.token);
         _book(l, 1_000_000);
         uint256 id = _apply(l, ALICE);
-        vm.warp(block.timestamp + 3 days);
+        vm.warp(vm.getBlockTimestamp() + 3 days);
         uint256 deadBefore = l.token.balanceOf(DEAD);
         address[] memory old = registry.payeesOf(t);
         bytes32 oldHash = keccak256(abi.encode(old, bytes32(0)));
@@ -443,7 +443,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         assertEq(uint8(c.mode), uint8(PayoutMode.WALLET));
         assertEq(c.wallet, ALICE);
         assertEq(registry.creatorOfRecord(t), ALICE);
-        assertEq(registry.lastActive(t), block.timestamp, "CTO-B: the winner starts fresh");
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp(), "CTO-B: the winner starts fresh");
         assertEq(l.escrow.currentEpoch(), 1, "settleCreator closed epoch 0");
         // 2. burn 5% of supply to 0x...dEaD; 3. return the rest of the deposit.
         assertEq(l.token.balanceOf(DEAD) - deadBefore, 50_000_000e18);
@@ -474,7 +474,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         address t = address(l.token);
         L memory other = _walletLaunch();
         uint256 id = _apply(l, ALICE);
-        vm.warp(block.timestamp + 3 days);
+        vm.warp(vm.getBlockTimestamp() + 3 days);
         // Safe-only.
         vm.prank(ALICE);
         vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
@@ -500,7 +500,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         desk.setMinAge(5 days);
         L memory l = _walletLaunch();
         uint256 id = _apply(l, ALICE);
-        uint256 t0 = block.timestamp;
+        uint256 t0 = vm.getBlockTimestamp();
         vm.warp(t0 + 5 days - 1);
         vm.prank(SAFE);
         vm.expectRevert(abi.encodeWithSelector(IArgusV6TakeoverDesk.TooEarly.selector, id));
@@ -515,7 +515,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         L memory l = _walletLaunch();
         address t = address(l.token);
         uint256 id = _apply(l, ALICE);
-        uint256 t0 = block.timestamp;
+        uint256 t0 = vm.getBlockTimestamp();
         vm.warp(t0 + 14 days);
         assertEq(desk.openCount(t), 0, "lapsed: not open");
         vm.prank(SAFE);
@@ -531,10 +531,10 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         L memory l = _walletLaunch();
         address t = address(l.token);
         _apply(l, ALICE);
-        vm.warp(block.timestamp + 13 days);
+        vm.warp(vm.getBlockTimestamp() + 13 days);
         uint256 bob = _apply(l, BOB);
         assertTrue(desk.isContested(t));
-        vm.warp(block.timestamp + 1 days); // Alice's application lapses (not expired: still pending)
+        vm.warp(vm.getBlockTimestamp() + 1 days); // Alice's application lapses (not expired: still pending)
         assertEq(desk.pendingOf(t).length, 2);
         assertEq(desk.openCount(t), 1);
         assertFalse(desk.isContested(t));
@@ -607,7 +607,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         address t = address(l.token);
         uint256 a1 = _apply(l, ALICE);
         uint256 a2 = _apply(l, BOB);
-        vm.warp(block.timestamp + 15 days); // lapsed ones are rejected too
+        vm.warp(vm.getBlockTimestamp() + 15 days); // lapsed ones are rejected too
         uint256 a3 = _apply(l, CAROL);
         vm.prank(ALICE);
         vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
@@ -631,7 +631,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         L memory l = _walletLaunch();
         address t = address(l.token);
         uint256 id = _apply(l, ALICE);
-        uint256 t0 = block.timestamp;
+        uint256 t0 = vm.getBlockTimestamp();
         vm.warp(t0 + 14 days - 1);
         vm.expectRevert(abi.encodeWithSelector(IArgusV6TakeoverDesk.NotLapsed.selector, id));
         desk.expire(id);
@@ -694,7 +694,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         // A closed-leg recovery cancels nothing (R-CR-3 v2.11).
         L memory l3 = _walletLaunch();
         uint256 id5 = _apply(l3, ALICE);
-        vm.warp(block.timestamp + 3 days);
+        vm.warp(vm.getBlockTimestamp() + 3 days);
         _approve(l3, id5);
         uint256 id6 = _apply(l3, BOB);
         vm.prank(SAFE);
@@ -774,7 +774,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         vm.prank(SAFE);
         desk.reject(t, a1);
         uint256 a2 = _apply_unblocked(l, ALICE);
-        vm.warp(block.timestamp + 14 days);
+        vm.warp(vm.getBlockTimestamp() + 14 days);
         desk.expire(a2);
         uint256 a3 = _apply_unblocked(l, ALICE);
         vm.prank(SAFE);
@@ -794,7 +794,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         assertEq(desk.refundOf(ALICE, address(usdc)), 4 * FEE);
         // A blocklisted winner is approved too: approve moves no USDC.
         uint256 a5 = _apply_unblocked(l, ALICE);
-        vm.warp(block.timestamp + 3 days);
+        vm.warp(vm.getBlockTimestamp() + 3 days);
         _approve(l, a5);
         assertEq(registry.configOf(t).wallet, ALICE);
     }
@@ -803,7 +803,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         L memory l = _walletLaunch();
         address t = address(l.token);
         uint256 id = _apply(l, ALICE);
-        vm.warp(block.timestamp + 3 days);
+        vm.warp(vm.getBlockTimestamp() + 3 days);
         usdc.setBlocked(ROUTER, true);
         usdc.setBlocked(address(desk), true);
         _approve(l, id);
@@ -847,7 +847,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         uint256 a2 = desk.applyForTakeover(t, 2, "b");
         vm.prank(SAFE);
         desk.reject(t, a2);
-        vm.warp(block.timestamp + 3 days);
+        vm.warp(vm.getBlockTimestamp() + 3 days);
         vm.prank(SAFE);
         desk.approve(t, a1);
         vm.prank(BOB);
@@ -880,7 +880,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         emit IArgusV6TakeoverDesk.Applied(t, ALICE, 1, 42, "x:@alice");
         vm.prank(ALICE);
         desk.applyForTakeover(t, 42, "x:@alice");
-        vm.warp(block.timestamp + 14 days);
+        vm.warp(vm.getBlockTimestamp() + 14 days);
         vm.expectEmit(address(desk));
         emit IArgusV6TakeoverDesk.RefundCredited(ALICE, t, HOLD);
         vm.expectEmit(address(desk));

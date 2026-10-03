@@ -289,7 +289,7 @@ contract ArgusV6IdentityClaimsTest is P3Base {
         ic.claim(c, sigs);
         // Expiry: valid at the expiry second, refused one second later.
         c.nonce = 1;
-        c.expiry = block.timestamp + 100;
+        c.expiry = vm.getBlockTimestamp() + 100;
         sigs = _sigs2(c);
         vm.warp(c.expiry + 1);
         vm.expectRevert(abi.encodeWithSelector(IArgusV6IdentityClaims.ClaimExpired.selector, c.expiry));
@@ -309,7 +309,7 @@ contract ArgusV6IdentityClaimsTest is P3Base {
         _book(l, 1_000e6);
         Claim memory c = _claimStruct(X, SUBJ, ALICE, _one(address(l.token)));
         bytes[] memory sigs = _sigs2(c);
-        uint256 chain = block.chainid;
+        uint256 chain = vm.getChainId();
         vm.chainId(chain + 1);
         vm.expectRevert();
         ic.claim(c, sigs);
@@ -390,7 +390,7 @@ contract ArgusV6IdentityClaimsTest is P3Base {
         L memory b = _idLaunch(X, SUBJ);
         _book(a, 1_000e6);
         _book(b, 3_000e6);
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         address[] memory t = new address[](2);
         (t[0], t[1]) = (address(a.token), address(b.token));
         assertEq(ic.owedTo(_key(X, SUBJ), t[0]), 140e6);
@@ -409,13 +409,13 @@ contract ArgusV6IdentityClaimsTest is P3Base {
         assertEq(b.escrow.identityOwed(_key(X, SUBJ)), 0);
         assertTrue(ic.claimedFrom(t[0]));
         assertTrue(ic.claimedFrom(t[1]));
-        assertEq(registry.lastActive(t[0]), block.timestamp, "identity activity (R-CR-7)");
-        assertEq(registry.lastActive(t[1]), block.timestamp);
+        assertEq(registry.lastActive(t[0]), vm.getBlockTimestamp(), "identity activity (R-CR-7)");
+        assertEq(registry.lastActive(t[1]), vm.getBlockTimestamp());
         // Again immediately: no cooldown, nothing owed, still counts as activity, nothing paid.
-        vm.warp(block.timestamp + 1);
+        vm.warp(vm.getBlockTimestamp() + 1);
         _claim(X, SUBJ, ALICE, t);
         assertEq(quote.balanceOf(ALICE), 560e6);
-        assertEq(registry.lastActive(t[0]), block.timestamp);
+        assertEq(registry.lastActive(t[0]), vm.getBlockTimestamp());
     }
 
     /// @notice R-ID-4 step 3: `claimedFrom` only when the amount paid is >= the launch's `minCrankRaw` (1e6 here).
@@ -484,7 +484,7 @@ contract ArgusV6IdentityClaimsTest is P3Base {
         _book(mine, 1_000e6);
         _book(theirs, 1_000e6);
         uint64 la = registry.lastActive(address(theirs.token));
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         address[] memory t = new address[](2);
         (t[0], t[1]) = (address(mine.token), address(theirs.token));
         _claim(X, SUBJ, ALICE, t);
@@ -540,7 +540,7 @@ contract ArgusV6IdentityClaimsTest is P3Base {
         assertEq(ic.carryKeysOf(t)[0], _key(X, SUBJ));
         // The old identity claims its carry: paid, but not activity and not "claimed" (R-CR-7, Q-P2A-4).
         uint64 la = registry.lastActive(t);
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         _claim(X, SUBJ, ALICE, _one(t));
         assertEq(quote.balanceOf(ALICE), 140e6);
         assertEq(registry.lastActive(t), la);
@@ -663,14 +663,14 @@ contract ArgusV6IdentityClaimsTest is P3Base {
             assertEq(ic.owedTo(newK, t[i]), exp[i], "unchanged by the remap");
         }
         // One claim of all five by the new identity pays exactly the sum.
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         _claim(GITHUB, SUBJ2, ALICE, t);
         assertEq(quote.balanceOf(ALICE), 2_100e6);
         for (uint256 i; i < 5; ++i) {
             assertEq(ic.owedTo(newK, t[i]), 0);
         }
         // Activity and "claimed" only on the tokens it is now the current identity of.
-        assertEq(registry.lastActive(t[2]), block.timestamp);
+        assertEq(registry.lastActive(t[2]), vm.getBlockTimestamp());
         assertTrue(ic.claimedFrom(t[2]));
         assertFalse(ic.claimedFrom(t[0]));
         assertFalse(ic.claimedFrom(t[1]));
@@ -683,10 +683,10 @@ contract ArgusV6IdentityClaimsTest is P3Base {
         _book(l, 1_000e6);
         vm.prank(SAFE);
         ic.migrateIdentity(X, SUBJ, GITHUB, SUBJ2);
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         _claim(GITHUB, SUBJ2, ALICE, _one(address(l.token)));
         assertEq(quote.balanceOf(ALICE), 140e6);
-        assertEq(registry.lastActive(address(l.token)), block.timestamp);
+        assertEq(registry.lastActive(address(l.token)), vm.getBlockTimestamp());
         assertTrue(ic.claimedFrom(address(l.token)));
     }
 

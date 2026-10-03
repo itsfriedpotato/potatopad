@@ -27,7 +27,7 @@ contract ArgusV6IdentityClaimsIntegrationTest is P3Base {
     ///         `approve` until `lastActive + 3 days`.
     function test_int_R_ID_4_identityClaimBlocksCto() public {
         L memory l = _idLaunch(X, S);
-        uint256 t0 = block.timestamp;
+        uint256 t0 = vm.getBlockTimestamp();
         uint256 id = _applyFor(l, BOB);
         vm.warp(t0 + 2 days);
         _claim(X, S, ALICE, _one(address(l.token))); // nothing owed: still activity
@@ -64,7 +64,7 @@ contract ArgusV6IdentityClaimsIntegrationTest is P3Base {
         assertEq(desk.refundOf(BOB, address(a.token)), HOLD);
         assertEq(desk.refundOf(ALICE, address(usdc)), FEE);
         // The remap restarted the window (v2.12, Q-P2A-1).
-        assertEq(registry.lastActive(address(b.token)), block.timestamp);
+        assertEq(registry.lastActive(address(b.token)), vm.getBlockTimestamp());
     }
 
     /// @notice R-CR-4 / R-ESC-5: a CTO of an identity launch moves the identity's undrawn to its carry; the identity
@@ -76,7 +76,7 @@ contract ArgusV6IdentityClaimsIntegrationTest is P3Base {
         _book(l, 2_000e6); // the winner's 280e6
         assertEq(ic.owedTo(_key(X, S), address(l.token)), 140e6);
         uint64 la = registry.lastActive(address(l.token));
-        vm.warp(block.timestamp + 1 hours);
+        vm.warp(vm.getBlockTimestamp() + 1 hours);
         _claim(X, S, ALICE, _one(address(l.token)));
         assertEq(quote.balanceOf(ALICE), 140e6);
         assertEq(registry.lastActive(address(l.token)), la, "an old identity's claim is not activity");
@@ -86,8 +86,8 @@ contract ArgusV6IdentityClaimsIntegrationTest is P3Base {
     }
 
     /// @notice R-CR-1 v2.14 (Q-P3-3) with the REAL IdentityClaims: after a chain X:S -> GITHUB:S -> X:T, binding a
-    ///         launch to the old key or to the intermediate key is refused (`IdentityMigrated(key)`); the final key and a
-    ///         never-migrated key bind, and the final key claims there.
+    ///         launch to the old key or to the intermediate key is refused (`IdentityMigrated(key)`); the final key
+    ///         and a never-migrated key bind, and the final key claims there.
     function test_int_R_CR_1_bindRefusesMigratedKey() public {
         uint256 t2 = S + 1;
         vm.startPrank(SAFE);

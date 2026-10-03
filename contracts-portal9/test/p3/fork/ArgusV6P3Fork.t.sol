@@ -48,7 +48,7 @@ contract ArgusV6P3ForkTest is Test {
 
     function setUp() public {
         vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), FORK_BLOCK);
-        assertEq(block.chainid, 5042);
+        assertEq(vm.getChainId(), 5042);
         ArcUsdc.install();
         executor = new MockLaneExecutor();
         vault = new MockLockVault();
@@ -134,7 +134,7 @@ contract ArgusV6P3ForkTest is Test {
         c.recipient = RECIPIENT;
         c.tokens = tokens;
         c.nonce = 0;
-        c.expiry = block.timestamp + 600;
+        c.expiry = vm.getBlockTimestamp() + 600;
         bytes32 d = ic.claimDigest(c);
         bytes[] memory sigs = new bytes[](2);
         for (uint256 i; i < 2; ++i) {
@@ -158,7 +158,7 @@ contract ArgusV6P3ForkTest is Test {
             assertEq(es[i].identityOwed(key), 0);
             assertEq(PM.balanceOf(address(es[i]), uint256(uint160(quote))), 860e6 - 140e6, "burned exactly the payout");
             assertTrue(ic.claimedFrom(tokens[i]));
-            assertEq(registry.lastActive(tokens[i]), block.timestamp);
+            assertEq(registry.lastActive(tokens[i]), vm.getBlockTimestamp());
         }
         assertEq(ic.nonceOf(key), 1);
     }

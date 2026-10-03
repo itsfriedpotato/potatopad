@@ -149,7 +149,7 @@ contract P2bHandler is Test {
         uint256 id = _pick(t, appSeed);
         if (id == 0) return;
         IArgusV6TakeoverDesk.Application memory a = desk.applicationOf(id);
-        uint256 nowTs = block.timestamp;
+        uint256 nowTs = vm.getBlockTimestamp();
         bool ok = nowTs >= uint256(a.appliedAt) + a.snap.minAge && nowTs < uint256(a.appliedAt) + a.snap.lapse
             && desk.openCount(t) == 1 && nowTs >= uint256(registry.lastActive(t)) + a.snap.inactivityWindow;
         vm.prank(safe);
@@ -182,7 +182,7 @@ contract P2bHandler is Test {
         uint256 aged = uint256(a.appliedAt) + a.snap.minAge;
         if (aged > ready) ready = aged;
         uint256 lapsesAt = uint256(a.appliedAt) + a.snap.lapse;
-        uint256 nowTs = block.timestamp;
+        uint256 nowTs = vm.getBlockTimestamp();
         if (ready >= lapsesAt || nowTs >= lapsesAt) return; // it lapses first: leave it for `expire`
         if (nowTs < ready) vm.warp(ready);
         vm.prank(safe);
@@ -211,7 +211,7 @@ contract P2bHandler is Test {
         uint256 id = _pick(t, appSeed);
         if (id == 0) return;
         IArgusV6TakeoverDesk.Application memory a = desk.applicationOf(id);
-        uint256 nowTs = block.timestamp;
+        uint256 nowTs = vm.getBlockTimestamp();
         if (nowTs < uint256(a.appliedAt) + a.snap.lapse) return;
         desk.expire(id);
         ++calls["expire"];
@@ -275,7 +275,7 @@ contract P2bHandler is Test {
     }
 
     function warp(uint256 dt) external {
-        vm.warp(block.timestamp + bound(dt, 1 hours, 4 days));
+        vm.warp(vm.getBlockTimestamp() + bound(dt, 1 hours, 4 days));
         ++calls["warp"];
     }
 }

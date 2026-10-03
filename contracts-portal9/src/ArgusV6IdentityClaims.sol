@@ -30,7 +30,8 @@ interface IEscrowQuote {
 ///         CLAIMS (R-ID-3, R-ID-4): EIP-712 `Claim(bytes32 provider,uint256 subject,address recipient,address[] tokens,
 ///         uint256 nonce,uint256 expiry)` under the domain {name "ArgusIdentityClaims", version "1", chainId,
 ///         verifyingContract}. A claim carries exactly `threshold` ECDSA signatures (more are refused, v2.14 Q-P3-5)
-///         by distinct members of the Safe-managed signer set, ordered by signer address ascending. The per-identity nonce is strictly sequential.
+///         by distinct members of the Safe-managed signer set, ordered by signer address ascending. The per-identity
+///         nonce is strictly sequential.
 ///         Permissionless relay; immediate payout, no limits, no cooldown; at most 50 tokens per claim. For each listed
 ///         token the WHOLE balance the identity is owed (carry + undrawn identity lane, through `payIdentity`) goes to
 ///         the SIGNED recipient in the same transaction.
@@ -290,8 +291,8 @@ contract ArgusV6IdentityClaims is
     }
 
     /// @notice R-ID-8 "paginated", Safe-only (v2.14, Q-P3-2): remaps `tokens`, each still bound to `oldKey`, to the
-    ///         key `oldKey` was finally migrated to. The registry settles each escrow (the old lane and carry follow the new key), restarts the
-    ///         window and cancels CTO applications.
+    ///         key `oldKey` was finally migrated to. The registry settles each escrow (the old lane and carry follow
+    ///         the new key), restarts the window and cancels CTO applications.
     function migrateTokens(bytes32 oldKey, address[] calldata tokens) external onlySafe nonReentrant {
         bytes32 newKey = migratedTo[oldKey];
         if (newKey == bytes32(0)) revert NotMigrated(oldKey);

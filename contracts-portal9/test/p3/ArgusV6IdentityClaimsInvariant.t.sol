@@ -112,7 +112,7 @@ contract P3Handler is Test {
             owedBefore[i] = ic.owedTo(key, address(tokens[i]));
         }
         c.nonce = ic.nonceOf(key);
-        c.expiry = block.timestamp;
+        c.expiry = vm.getBlockTimestamp();
     }
 
     function _sigsFor(Claim memory c, uint256 ri, uint256 mask) internal view returns (bytes[] memory sigs) {
@@ -206,7 +206,7 @@ contract P3Handler is Test {
             return;
         }
         vm.stopPrank();
-        vm.warp(block.timestamp + 3 days);
+        vm.warp(vm.getBlockTimestamp() + 3 days);
         vm.prank(SAFE);
         try desk.approve(address(t), id) {
             ++calls["cto"];
@@ -228,7 +228,7 @@ contract P3Handler is Test {
     }
 
     function warp(uint256 dt) external {
-        vm.warp(block.timestamp + bound(dt, 1, 2 days));
+        vm.warp(vm.getBlockTimestamp() + bound(dt, 1, 2 days));
         ++calls["warp"];
     }
 
