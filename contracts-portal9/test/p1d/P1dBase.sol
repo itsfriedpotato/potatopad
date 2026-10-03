@@ -263,7 +263,7 @@ abstract contract P1dBase is Test {
         p.payout.wallet = PAYEE;
         p.maxSeedQuote = type(uint256).max;
         p.maxLaunchFee = type(uint256).max;
-        p.deadline = block.timestamp + 1 hours;
+        p.deadline = vm.getBlockTimestamp() + 1 hours;
         _finalize(p, creator);
     }
 

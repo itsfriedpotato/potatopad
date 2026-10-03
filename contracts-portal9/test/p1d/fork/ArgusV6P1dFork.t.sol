@@ -207,7 +207,7 @@ contract ArgusV6P1dForkTest is Test {
         p.payout.wallet = address(0xC0FFEE);
         p.maxSeedQuote = type(uint256).max;
         p.maxLaunchFee = type(uint256).max;
-        p.deadline = block.timestamp + 1 hours;
+        p.deadline = vm.getBlockTimestamp() + 1 hours;
         for (uint256 i;; ++i) {
             bytes32 s = keccak256(abi.encode("token", nonce, i));
             if ((quote < portal.predictToken(CREATOR, s, p.name, p.symbol)) == quoteLow) {
@@ -354,15 +354,15 @@ contract ArgusV6P1dForkTest is Test {
 
         // First public swaps. Inside the window (same second as the launch, next block): surcharge to the router.
         address hook = r.hook;
-        vm.roll(block.number + 1);
+        vm.roll(vm.getBlockNumber() + 1);
         vm.recordLogs();
         _swap(token, true, -int256(10e6));
         (uint256 fee, uint256 sur) = _feeBooked(vm.getRecordedLogs(), hook);
         assertEq(fee, uint256(10e6 * 300 + 9_999) / 10_000, "3% buy tax");
         assertGt(sur, 0, "anti-snipe surcharge in second 0");
         // After 3 s: exact tax both ways.
-        vm.warp(block.timestamp + 3);
-        vm.roll(block.number + 1);
+        vm.warp(vm.getBlockTimestamp() + 3);
+        vm.roll(vm.getBlockNumber() + 1);
         vm.recordLogs();
         BalanceDelta d = _swap(token, true, -int256(100e6));
         (fee, sur) = _feeBooked(vm.getRecordedLogs(), hook);

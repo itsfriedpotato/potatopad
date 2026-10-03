@@ -283,7 +283,7 @@ contract ArgusV6PortalTest is P1dBase {
         // Violate everything.
         vm.prank(SAFE);
         lineControl.pause();
-        p.deadline = block.timestamp - 1;
+        p.deadline = vm.getBlockTimestamp() - 1;
         vm.prank(SAFE);
         lineControl.setLaunchFee(1e6);
         p.maxLaunchFee = 0;
@@ -317,7 +317,7 @@ contract ArgusV6PortalTest is P1dBase {
         vm.prank(SAFE);
         lineControl.unpause();
         _expectLaunchRevert(p, IArgusV6Portal.LaunchExpired.selector);
-        p.deadline = block.timestamp;
+        p.deadline = vm.getBlockTimestamp();
         _expectLaunchRevert(p, IArgusV6Portal.LaunchFeeTooHigh.selector);
         p.maxLaunchFee = 1e6;
         _expectLaunchRevert(p, IArgusV6Portal.LaunchFeeUnpaid.selector);
@@ -1033,8 +1033,8 @@ contract ArgusV6PortalTest is P1dBase {
         (uint16 b, uint16 s) = h.totalFeeBps();
         assertEq(b, tax);
         assertEq(s, tax);
-        vm.warp(block.timestamp + 3);
-        vm.roll(block.number + 1);
+        vm.warp(vm.getBlockTimestamp() + 3);
+        vm.roll(vm.getBlockNumber() + 1);
         (PoolKey memory k, bool q0) = _key(token);
         vm.recordLogs();
         BalanceDelta d = _swap(STRANGER, k, q0, true, -int256(1_000e6));
