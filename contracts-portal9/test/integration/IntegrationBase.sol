@@ -112,14 +112,15 @@ abstract contract IntegrationBase is Test, PermitSigning {
         ArgusV6QuoteRegistry reg;
         ArgusV6FeeRouter router;
         MockLockVault vault;
-        MockP1dLaneExecutor executor;
+        address executor; // R11c: MockP1dLaneExecutor; the full line (P5a): the real ArgusV6LaneExecutor
         ArgusV6IdentityClaims ic;
         ArgusV6CreatorRegistry registry;
         ArgusV6TakeoverDesk desk;
         ArgusV6TokenFactory tokenFactory;
         ArgusV6PartsFactory partsFactory;
         ArgusV6HookFactory hookFactory;
-        MockP1dBasketFactory basketFactory;
+        address basketFactory; // R11c: MockP1dBasketFactory; P5a: the real ArgusV6BasketFactory
+        address zap; // R11c: the ZAP stand-in address; P5a: the real ArgusV6Zap
         address launchMath;
         ArgusV6Portal portal;
     }
@@ -133,14 +134,15 @@ abstract contract IntegrationBase is Test, PermitSigning {
     ArgusV6QuoteRegistry reg;
     ArgusV6FeeRouter router;
     MockLockVault vault;
-    MockP1dLaneExecutor executor;
+    address executor;
     ArgusV6IdentityClaims ic;
     ArgusV6CreatorRegistry registry;
     ArgusV6TakeoverDesk desk;
     ArgusV6TokenFactory tokenFactory;
     ArgusV6PartsFactory partsFactory;
     ArgusV6HookFactory hookFactory;
-    MockP1dBasketFactory basketFactory;
+    address basketFactory;
+    address zap;
     address launchMath;
     ArgusV6Portal portal;
 
@@ -202,14 +204,30 @@ abstract contract IntegrationBase is Test, PermitSigning {
     ///         counterpart; `ns` namespaces the CREATE2 salts so a test can deploy a second line.
     function _deployLine(Miswire m, bytes32 ns) internal returns (Line memory l) {
         // 1-3.
-        l.lineControl = new ArgusV6LineControl(SAFE, address(0));
+        l.lineControl = ArgusV6LineControl(
+            _mk(
+                "LineControl", ns, abi.encodePacked(type(ArgusV6LineControl).creationCode, abi.encode(SAFE, address(0)))
+            )
+        );
         vm.prank(SAFE);
         l.lineControl.pause(); // §10: launches stay paused until configured and the canary passes
-        l.reg = new ArgusV6QuoteRegistry(SAFE, address(0));
-        l.router = new ArgusV6FeeRouter(SAFE, pm, BUYBACK, TEAM);
-        // 4-5: the lock vault and the lane executor (mocks: W3's branch).
+        l.reg = ArgusV6QuoteRegistry(
+            _mk(
+                "QuoteRegistry",
+                ns,
+                abi.encodePacked(type(ArgusV6QuoteRegistry).creationCode, abi.encode(SAFE, _argus()))
+            )
+        );
+        l.router = ArgusV6FeeRouter(
+            payable(_mk(
+                    "FeeRouter",
+                    ns,
+                    abi.encodePacked(type(ArgusV6FeeRouter).creationCode, abi.encode(SAFE, pm, BUYBACK, TEAM))
+                ))
+        );
+        // 4-5: the lock vault (always a mock: R-LV-1 is Redbullish's) and the lane executor (`_deployExecutor`).
         l.vault = new MockLockVault();
-        l.executor = new MockP1dLaneExecutor();
+        l.executor = _deployExecutor(l, ns);
         // 6-8, through the CREATE2 deployer, the deploy key as an explicit argument (Q-D1).
         l.ic = ArgusV6IdentityClaims(
             _c2(
@@ -234,11 +252,25 @@ abstract contract IntegrationBase is Test, PermitSigning {
             )
         );
         // 9.
-        l.tokenFactory = new ArgusV6TokenFactory(DEPLOYER);
-        l.partsFactory = new ArgusV6PartsFactory(DEPLOYER, address(pm), address(posm), address(l.executor));
-        l.hookFactory = new ArgusV6HookFactory(DEPLOYER);
-        // 10: the price readers are the configuring test's (`_configureQuotes`); BasketFactory / Zap stand-ins.
-        l.basketFactory = new MockP1dBasketFactory();
+        l.tokenFactory = ArgusV6TokenFactory(
+            _mk("TokenFactory", ns, abi.encodePacked(type(ArgusV6TokenFactory).creationCode, abi.encode(DEPLOYER)))
+        );
+        l.partsFactory = ArgusV6PartsFactory(
+            _mk(
+                "PartsFactory",
+                ns,
+                abi.encodePacked(
+                    type(ArgusV6PartsFactory).creationCode, abi.encode(DEPLOYER, address(pm), address(posm), l.executor)
+                )
+            )
+        );
+        l.hookFactory = ArgusV6HookFactory(
+            _mk("HookFactory", ns, abi.encodePacked(type(ArgusV6HookFactory).creationCode, abi.encode(DEPLOYER)))
+        );
+        // 10: the price readers (`_deployReaders`; R11c: the configuring test's own), then the BasketFactory and Zap
+        // (`_deployBaskets`; R11c: stand-ins).
+        _deployReaders(l, ns);
+        _deployBaskets(l, ns);
         // 11: ArgusV6LaunchMath, then the Portal linked to it.
         l.launchMath = _c2(_salt("ArgusV6LaunchMath", ns), type(ArgusV6LaunchMath).creationCode);
         l.portal = ArgusV6Portal(
@@ -268,8 +300,49 @@ abstract contract IntegrationBase is Test, PermitSigning {
         l.partsFactory.setPortal(address(l.portal));
         l.hookFactory.setPortal(address(l.portal));
         vm.stopPrank();
-        l.executor.setPortal(address(l.portal));
-        l.executor.setLockVault(address(l.vault));
+        _wireExecutor(l);
+    }
+
+    // ================================================================ deployment hooks (P5a: the full line overrides them)
+    /// @dev When true (the P5a full line), every contract of the line goes through the CREATE2 deployer (§10 step 2);
+    ///      when false (R11c), the ones R11c deployed with `new` still are, from this contract's nonce, so R11c's
+    ///      addresses are unchanged.
+    function _create2All() internal view virtual returns (bool) {
+        return false;
+    }
+
+    /// @dev Deploys `init` through the CREATE2 deployer (`_create2All`) or with CREATE from this contract (R11c).
+    function _mk(string memory what, bytes32 ns, bytes memory init) internal returns (address a) {
+        if (_create2All()) return _c2(_salt(what, ns), init);
+        assembly ("memory-safe") {
+            a := create(0, add(init, 0x20), mload(init))
+        }
+        assertTrue(a != address(0), what);
+    }
+
+    /// @dev The QuoteRegistry's ARGUS address (R-QR-6 by-name exception). R11c: none.
+    function _argus() internal view virtual returns (address) {
+        return address(0);
+    }
+
+    /// @dev §10 step 3 item 5. R11c: P1d's `MockP1dLaneExecutor` (the real one lived on W3's branch).
+    function _deployExecutor(Line memory, bytes32) internal virtual returns (address) {
+        return address(new MockP1dLaneExecutor());
+    }
+
+    /// @dev The executor's side of §10 step 2, after the Portal exists. R11c: the mock's setters.
+    function _wireExecutor(Line memory l) internal virtual {
+        MockP1dLaneExecutor(l.executor).setPortal(address(l.portal));
+        MockP1dLaneExecutor(l.executor).setLockVault(address(l.vault));
+    }
+
+    /// @dev §10 step 3 item 10, the price-pool readers. R11c: none here (`_configureQuotes` deploys its own).
+    function _deployReaders(Line memory, bytes32) internal virtual {}
+
+    /// @dev §10 step 3 item 10, BasketFactory and Zap. R11c: P1d's `MockP1dBasketFactory` and the ZAP address.
+    function _deployBaskets(Line memory l, bytes32) internal virtual {
+        l.basketFactory = address(new MockP1dBasketFactory());
+        l.zap = ZAP;
     }
 
     function _wiringOf(Line memory l) internal pure returns (PortalWiring memory w) {
@@ -282,7 +355,7 @@ abstract contract IntegrationBase is Test, PermitSigning {
         w.identityClaims = address(l.ic);
         w.lockVault = address(l.vault);
         w.basketFactory = address(l.basketFactory);
-        w.zap = ZAP;
+        w.zap = l.zap;
     }
 
     function _useLine(Line memory l) internal {
@@ -298,6 +371,7 @@ abstract contract IntegrationBase is Test, PermitSigning {
         partsFactory = l.partsFactory;
         hookFactory = l.hookFactory;
         basketFactory = l.basketFactory;
+        zap = l.zap;
         launchMath = l.launchMath;
         portal = l.portal;
     }

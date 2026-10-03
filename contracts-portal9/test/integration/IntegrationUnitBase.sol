@@ -45,7 +45,7 @@ abstract contract IntegrationUnitBase is IntegrationBase {
     }
 
     /// @dev §10 step 4 / step 10 for the unit quotes: the mock TWAP reader and venue, USDC (USD) and Q18 at $2.
-    function _configureQuotes() internal override {
+    function _configureQuotes() internal virtual override {
         MockKindReader reader = new MockKindReader(MOCK_TWAP, false);
         deployCodeTo("MockTokens.sol:MockERC20D", abi.encode("Quote", "QT", uint8(18)), Q18);
         MockUniV3Pool pool = new MockUniV3Pool(USDC, Q18, 500);
@@ -65,7 +65,7 @@ abstract contract IntegrationUnitBase is IntegrationBase {
         vm.stopPrank();
     }
 
-    function _give(address asset, address who, uint256 amount) internal override {
+    function _give(address asset, address who, uint256 amount) internal virtual override {
         MockERC20D(asset).mint(who, amount);
     }
 }
