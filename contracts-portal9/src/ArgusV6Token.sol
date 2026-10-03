@@ -45,8 +45,9 @@ interface IDexAlgebraFactoryLike {
 ///         - R-TOK-2: a plain ERC-20. No transfer tax; the tax exists only in the pool.
 ///         - R-TOK-3 / R-HOOK-6: the dividend ledger, as Portal 8 (`ArgusV6RewardAccounting`), with the hook's per-swap
 ///           accrual entry `accrueQuoteReward`; it saturates at the ledger bound and never reverts.
-///         - R-TOK-4: exclusions are written by the Portal in the launch transaction and frozen by `bindHook`; after
-///           that, only `markPool` can exclude (R-TOK-5).
+///         - R-TOK-4: the constructor excludes the Portal, dEaD and the token's own address (v2.19, ESCROW-03); the
+///           rest are written by the Portal in the launch transaction and frozen by `bindHook`; after that, only
+///           `markPool` can exclude (R-TOK-5).
 ///         - R-TOK-6: `bindHook` is one-shot and Portal-only.
 ///         Serves I-3 (`rawLiability`), I-7 (accrual depends on nothing but the hook's call) and I-8 (the exclusion set
 ///         changes only in the launch transaction and through `markPool`).
@@ -108,6 +109,9 @@ contract ArgusV6Token is ERC20, IArgusV6Token {
         emit Excluded(portal_);
         isExcluded[DEAD] = true;
         emit Excluded(DEAD);
+        // v2.19 R-TOK-4 (ESCROW-03): tokens sent to the token's own address earn nothing, as at dEaD.
+        isExcluded[address(this)] = true;
+        emit Excluded(address(this));
         // eligibleSupply starts at 0: the whole supply sits with the excluded Portal.
         _mint(portal_, TOTAL_SUPPLY);
     }

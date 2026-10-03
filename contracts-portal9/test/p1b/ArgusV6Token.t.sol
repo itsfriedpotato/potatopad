@@ -36,6 +36,11 @@ contract ArgusV6TokenTest is P1bBase {
         assertTrue(t != address(0));
         assertEq(ArgusV6Token(t).portal(), address(0xB0B0));
         assertEq(ArgusV6Token(t).balanceOf(address(0xB0B0)), 1_000_000_000e18);
+        // R-TOK-4 (v2.19, ESCROW-03): the constructor's exclusions are the Portal, dEaD and the token itself.
+        assertTrue(ArgusV6Token(t).isExcluded(address(0xB0B0)));
+        assertTrue(ArgusV6Token(t).isExcluded(DEAD));
+        assertTrue(ArgusV6Token(t).isExcluded(t), "the token's own address");
+        assertEq(ArgusV6Token(t).eligibleSupply(), 0);
         // A factory with no Portal, or a deployer that is not a factory, cannot construct one.
         MockTokenFactory none = new MockTokenFactory(address(0));
         vm.expectRevert(ArgusV6Token.ZeroAddress.selector);
@@ -109,6 +114,70 @@ contract ArgusV6TokenTest is P1bBase {
         assertEq(overflow, 0);
     }
 
+    /// @notice R-TOK-3 (R15b, kills mutants A6 and A8): the sub-wei carry is accumulated across accruals, not dropped.
+    ///         With 3 eligible token-wei, each 1-wei accrual leaves remainder 2**128 mod 3 = 1 (scaled); the third
+    ///         accrual's carry reaches the supply and adds one more unit, so the holder's pending is exactly 3, not 2.
+    function test_R_TOK_3_carryAccumulatesAcrossAccruals() public {
+        _give(ALICE, 3);
+        assertEq(token.eligibleSupply(), 3);
+        vm.startPrank(address(hook));
+        for (uint256 i; i < 3; ++i) {
+            assertEq(token.accrueQuoteReward(1), 0);
+        }
+        vm.stopPrank();
+        (uint256 active,) = token.carryScaled();
+        assertEq(active, 0, "3 x 1 carried = the supply: paid out as one accumulator unit");
+        assertEq(token.pendingOf(ALICE), 3, "every accrued wei reaches the holder");
+        assertEq(token.rawLiability(), 3);
+    }
+
+    /// @notice R-TOK-3 (R15b, kills mutant A13): every retirement ADDS the active carry to the retired carry. Two
+    ///         retirements in a row (3 eligible wei: carry 1; then 7 eligible wei: carry 2**128 mod 7 = 4) leave
+    ///         retired = 1 + 4, not the last one alone.
+    function test_R_TOK_3_retirementsAccumulate() public {
+        _give(ALICE, 3);
+        vm.prank(address(hook));
+        token.accrueQuoteReward(1);
+        (uint256 a1,) = token.carryScaled();
+        assertEq(a1, 1);
+        _give(BOB, 4); // the eligible supply changes: the active carry is retired first
+        (uint256 a, uint256 r1) = token.carryScaled();
+        assertEq(a, 0);
+        assertEq(r1, 1);
+        vm.prank(address(hook));
+        token.accrueQuoteReward(1);
+        (uint256 a2,) = token.carryScaled();
+        assertEq(a2, 4);
+        _give(BOB, 1);
+        (, uint256 r2) = token.carryScaled();
+        assertEq(r2, r1 + a2, "retired carries add up");
+    }
+
+    /// @notice R-TOK-3 (R15b, kills mutant A14): the eligible-supply bound is the whole fixed supply, inclusive, so the
+    ///         ledger can never refuse a transfer (it would brick the token): every token eligible is accepted.
+    function test_R_TOK_3_wholeSupplyEligible() public {
+        _give(ALICE, token.TOTAL_SUPPLY());
+        assertEq(token.eligibleSupply(), 1_000_000_000e18);
+        vm.prank(address(hook));
+        assertEq(token.accrueQuoteReward(1_000), 0);
+        assertApproxEqAbs(token.pendingOf(ALICE), 1_000, 1);
+    }
+
+    /// @notice R-TOK-3 / R-HOOK-6 (R15b, kills mutant A1): retiring whole wei from the retired carry keeps its
+    ///         fraction. The retired-carry slot (`_rewards.retiredCarryScaled`, storage slot 8, read back through
+    ///         `carryScaled()`) is written directly: reaching >= 2**128 naturally takes ~1e11 retirements.
+    function test_R_TOK_3_retiredCarryKeepsItsFraction() public {
+        vm.store(address(token), bytes32(uint256(8)), bytes32((uint256(5) << 128) + 7));
+        (, uint256 retired) = token.carryScaled();
+        assertEq(retired, (uint256(5) << 128) + 7, "the slot is the retired carry");
+        vm.prank(address(hook));
+        assertEq(token.accrueQuoteReward(10), 15, "5 retired whole wei + 10 with nobody eligible");
+        (, retired) = token.carryScaled();
+        assertEq(retired, 7, "the fraction stays");
+        (, uint256 reclassifiedInLedger,,) = token.ledgerTotals();
+        assertEq(reclassifiedInLedger, 15);
+    }
+
     /// @notice R-HOOK-6: with no eligible holder (e.g. the opening buy), the dividend slice is reclassified - returned
     ///         to the hook and counted in `totalReclassifiedRaw` (ESCROW-01) - never divided by zero.
     function test_R_HOOK_6_noEligibleHoldersReclassified() public {
@@ -159,9 +228,10 @@ contract ArgusV6TokenTest is P1bBase {
         vm.prank(ALICE);
         vm.expectRevert(ArgusV6Token.NotPortal.selector);
         token.exclude(ALICE);
-        // §5 step 6 set (as wired in the fixture) + Portal + dEaD.
+        // §5 step 6 set (as wired in the fixture) + the constructor's Portal, dEaD and (v2.19) the token itself.
         assertTrue(token.isExcluded(address(this)));
         assertTrue(token.isExcluded(DEAD));
+        assertTrue(token.isExcluded(address(token)));
         assertTrue(token.isExcluded(address(pm)));
         assertTrue(token.isExcluded(address(escrow)));
         assertTrue(token.isExcluded(address(hook)));
@@ -176,6 +246,46 @@ contract ArgusV6TokenTest is P1bBase {
         token.accrueQuoteReward(1_000);
         assertEq(token.pendingOf(address(pm)), 0);
         assertApproxEqAbs(token.pendingOf(ALICE), 1_000, 1, "the only eligible holder takes all (to the wei)");
+    }
+
+    /// @notice ESCROW-03 (v2.19, R15a Q2): the V6 regression for Portal 8's
+    ///         `ESCROW/EscrowUnit.t.sol::test_token_tokensAtTokenAddress_earnUnclaimable`. On Portal 8 tokens sent to the
+    ///         token's own address stayed eligible and earned dividends that no one could ever claim. V6's constructor
+    ///         excludes `address(this)`, so they earn nothing: they leave the eligible supply, and every holder's
+    ///         accrual is exactly what it would be had those tokens been sent to dEaD. Fails if the exclusion is removed.
+    function test_ESCROW03_tokensAtTokenAddressEarnNothing() public {
+        assertTrue(token.isExcluded(address(token)), "excluded at construction");
+        _give(ALICE, 100e18);
+        _give(BOB, 300e18);
+        assertEq(token.eligibleSupply(), 400e18);
+        // Alice sends a quarter of her balance to the token's address.
+        vm.prank(ALICE);
+        // forge-lint: disable-next-line(erc20-unchecked-transfer)
+        token.transfer(address(token), 50e18);
+        assertEq(token.balanceOf(address(token)), 50e18);
+        assertEq(token.eligibleSupply(), 350e18, "the token's own balance left the denominator");
+        vm.prank(address(hook));
+        assertEq(token.accrueQuoteReward(7_000), 0, "two eligible holders: nothing reclassified");
+        assertEq(token.pendingOf(address(token)), 0, "the token's address earns nothing");
+        // 50:300 of 7,000: the whole accrual reaches claimable holders, none is stranded at the token's address.
+        assertApproxEqAbs(token.pendingOf(ALICE), 1_000, 1);
+        assertApproxEqAbs(token.pendingOf(BOB), 6_000, 1);
+        // Each holder floors to the wei: at most 1 wei per holder stays in the carry, never at the token's address.
+        assertLe(token.pendingOf(ALICE) + token.pendingOf(BOB), token.rawLiability());
+        assertApproxEqAbs(token.pendingOf(ALICE) + token.pendingOf(BOB), token.rawLiability(), 2);
+        // Nothing to consume for the token's address (the escrow would pay it to nobody).
+        vm.prank(address(escrow));
+        assertEq(token.consumeClaim(address(token)), 0);
+        // More tokens to the token's address later: still excluded, still nothing.
+        vm.prank(BOB);
+        // forge-lint: disable-next-line(erc20-unchecked-transfer)
+        token.transfer(address(token), 100e18);
+        assertEq(token.eligibleSupply(), 250e18);
+        vm.prank(address(hook));
+        token.accrueQuoteReward(2_500);
+        assertEq(token.pendingOf(address(token)), 0);
+        assertApproxEqAbs(token.pendingOf(ALICE), 1_000 + 500, 1);
+        assertApproxEqAbs(token.pendingOf(BOB), 6_000 + 2_000, 1);
     }
 
     /// @notice R-TOK-6: `bindHook` is one-shot and Portal-only, and refuses to freeze the list around a part that is

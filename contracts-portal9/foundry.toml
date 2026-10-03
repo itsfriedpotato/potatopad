@@ -58,6 +58,18 @@ runs = 512
 [profile.ci.fuzz]
 runs = 5000
 
+# Invariant settings (v2.19 §0.11 Q8; not compiler settings, so outside the §10 step 5 freeze). Foundry's own defaults,
+# made explicit. No suite may set its own runs below the default (inline forge-config may only raise them). `make ci`
+# runs the default profile; the GitHub workflow (.github/workflows/portal9.yml) runs `FOUNDRY_PROFILE=ci make ci`.
+# Timings: docs/portal9/audit/R15B_REPORT.md.
+[profile.default.invariant]
+runs = 256
+depth = 500
+
+[profile.ci.invariant]
+runs = 512
+depth = 500
+
 [rpc_endpoints]
 # Arc mainnet (5042). READ-ONLY use: fork tests and eth_call. Nothing in this project broadcasts in P0.
 # Set ARC_RPC_URL. Measured 2026-10-02 (P0): the contracts-ark alternates were down

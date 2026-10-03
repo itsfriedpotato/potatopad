@@ -296,6 +296,41 @@ contract ArgusV6EscrowTest is P1bBase {
         assertApproxEqAbs(escrow.claimDividends(), 70_000, 1);
     }
 
+    /// @notice R-ESC-1 (R15b, kills mutant E6): the coverage check counts marked-pool forfeits as dividend spending. A
+    ///         mis-wired accrual that only the forfeit makes uncoverable stops at `ClaimCoverageMismatch`; without the
+    ///         forfeit term the same claim would be paid out of the other lanes' quote.
+    function test_R_ESC_1_claimCoverageCountsPoolForfeit() public {
+        _give(ALICE, 1e18);
+        _give(BOB, 1e18); // BOB plays a DEX pool that is later marked
+        _book(1_000_000, 0); // 140,000 accrued, 70,000 each
+        _markAsPool(BOB);
+        assertApproxEqAbs(token.poolForfeitRaw(), 70_000, 1);
+        vm.prank(address(hook));
+        token.accrueQuoteReward(1_000); // quote the escrow never received, now all Alice's
+        // Alice's ~71,000 alone fits the lane's 140,000; with the 70,000 forfeit counted it does not.
+        assertLe(token.pendingOf(ALICE), escrow.laneAccrued(Lane.DIVIDENDS));
+        assertGt(token.pendingOf(ALICE) + token.poolForfeitRaw(), escrow.laneAccrued(Lane.DIVIDENDS));
+        vm.expectRevert(IArgusV6Escrow.ClaimCoverageMismatch.selector);
+        vm.prank(ALICE);
+        escrow.claimDividends();
+    }
+
+    /// @notice R-ESC-1 (R15b, kills mutants E3 and E4): every share floors toward the escrow on a receipt total that
+    ///         does not divide. 7 quote-wei at treasuryBps 3,000 and 20% per lane: treasury 2 (not 3), remainder 5 (not
+    ///         4), each lane 1. The treasury plus the five lanes never exceed receipts.
+    function test_R_ESC_1_sharesFloorOnIndivisibleReceipts() public {
+        _book(7, 0); // dividend slice 7 x 14% floors to 0: no accrual, all 7 to the escrow
+        assertEq(escrow.receipts(), 7);
+        assertEq(escrow.owedTreasury(), 2);
+        assertEq(escrow.remainder(), 5);
+        uint256 lanes;
+        for (uint8 i; i < 5; ++i) {
+            assertEq(escrow.laneAccrued(Lane(i)), 1);
+            lanes += escrow.laneAccrued(Lane(i));
+        }
+        assertLe(escrow.owedTreasury() + lanes, escrow.receipts());
+    }
+
     // ================================================================ R-ESC-4, R-CR-7
     /// @notice R-ESC-4: WALLET `claimCreator()` is permissionless, pays the wallet, returns the amount, succeeds with
     ///         nothing owed and still emits `CreatorClaimed`; contracts may call. R-CR-7 / R-CR-1b: activity is
@@ -392,6 +427,23 @@ contract ArgusV6EscrowTest is P1bBase {
         assertEq(aliceOwed, 140_000, "other legs untouched");
         escrow.claimCreatorLeg(0, 1);
         assertEq(quote.balanceOf(address(0xBEEF)), 42_000);
+    }
+
+    /// @notice R-ESC-5 (R15b, kills mutant E20): closing an IDENTITY epoch moves its whole undrawn out, so the closed
+    ///         epoch reads as fully drawn (`legDrawn == accrued + carryIn`) and nothing in it is claimable twice. Funds
+    ///         never read a closed IDENTITY epoch's `legDrawn` (`legOwed` and `recoverClosedLeg` refuse it), but the
+    ///         public getter is what an indexer reconciles against.
+    function test_R_ESC_5_closedIdentityEpochFullyDrawn() public {
+        bytes32 k1 = registry.keyOf("x", 1);
+        registry.setIdentity(address(token), "x", 1);
+        _book(1_000_000, 0);
+        identity.pay(IArgusV6Escrow(address(escrow)), k1, ALICE, 40_000);
+        assertEq(escrow.legDrawn(0, 0), 40_000);
+        registry.reassignToWallet(address(token), BOB); // undrawn 100,000 -> identityCarry[k1]
+        (, uint256 base,,) = escrow.epochInfo(0);
+        assertEq(base, 140_000);
+        assertEq(escrow.legDrawn(0, 0), base, "the closed epoch is fully drawn");
+        assertEq(escrow.identityCarry(k1), 100_000);
     }
 
     /// @notice R-ESC-5: identity reassign -> the undrawn stays with the original identity (`identityCarry[key]`);

@@ -1,0 +1,141 @@
+{
+ "contract": "Fee math: ArgusV6FeeMath, ArgusV6SwapCases, and the hook's _book / _surcharge / _legPips / _snipeTaxBps",
+ "file": "src/libraries/ArgusV6FeeMath.sol",
+ "tests": [
+  "test/p1c/ArgusV6TaxHook.t.sol",
+  "test/p1c/ArgusV6TaxHookRef.t.sol",
+  "test/p1a/ArgusV6Fees.t.sol",
+  "test/p1d/ArgusV6Portal.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "F1",
+   "desc": "_mulDivUp floors (fee rounds toward the trader)",
+   "find": "        if (mulmod(a, b, d) > 0) result++;\n",
+   "replace": ""
+  },
+  {
+   "id": "F2",
+   "desc": "dust refusal: fee >= gross -> fee > gross",
+   "find": "if (fee >= grossQuote) revert InvalidAmount();",
+   "replace": "if (fee > grossQuote) revert InvalidAmount();"
+  },
+  {
+   "id": "F3",
+   "desc": "exact-out gross-up uses PIPS, not PIPS - pips (fee of the net, not of the gross)",
+   "find": "fee = _toHookDelta(_mulDivUp(netQuote, pips, PIPS - pips));",
+   "replace": "fee = _toHookDelta(_mulDivUp(netQuote, pips, PIPS));"
+  },
+  {
+   "id": "F4",
+   "desc": "lower pip bound exclusive",
+   "find": "return pips >= lo && pips <= hi;",
+   "replace": "return pips > lo && pips <= hi;"
+  },
+  {
+   "id": "F5",
+   "desc": "upper pip bound exclusive",
+   "find": "return pips >= lo && pips <= hi;",
+   "replace": "return pips >= lo && pips < hi;"
+  },
+  {
+   "id": "F6",
+   "desc": "zero-gross check removed",
+   "find": "if (grossQuote == 0 || grossQuote > MAX_HOOK_DELTA || !_inBounds(pips)) revert InvalidAmount();",
+   "replace": "if (grossQuote > MAX_HOOK_DELTA || !_inBounds(pips)) revert InvalidAmount();",
+   "equivalent": "with grossQuote == 0 the fee is ceil(0) = 0 and the next check `fee >= grossQuote` (0 >= 0) reverts with the same InvalidAmount; no input reaches a different outcome"
+  },
+  {
+   "id": "F7",
+   "desc": "exact-out gross omits the fee",
+   "find": "uint256 gross = uint256(netQuote) + fee;",
+   "replace": "uint256 gross = uint256(netQuote);"
+  },
+  {
+   "id": "F8",
+   "file": "src/ArgusV6TaxHook.sol",
+   "desc": "HOOK-01: surcharge cap leaves room for Portal 8's 1% base fee (cap - leg - 100)",
+   "find": "if (leg + snipeBps > MAX_RATE_BPS) snipeBps = MAX_RATE_BPS - leg;",
+   "replace": "if (leg + snipeBps > MAX_RATE_BPS) snipeBps = MAX_RATE_BPS - leg - 100;"
+  },
+  {
+   "id": "F9",
+   "file": "src/ArgusV6TaxHook.sol",
+   "desc": "surcharge rounds up (spec: floored, the trader keeps the dust)",
+   "find": "return (gross * snipeBps) / BPS;",
+   "replace": "return (gross * snipeBps + BPS - 1) / BPS;"
+  },
+  {
+   "id": "F10",
+   "file": "src/ArgusV6TaxHook.sol",
+   "desc": "HOOK-11: no reclassified <= fee clamp",
+   "find": "                if (reclassified > fee) reclassified = fee;\n",
+   "replace": ""
+  },
+  {
+   "id": "F11",
+   "file": "src/ArgusV6TaxHook.sol",
+   "desc": "HOOK-07: the reclassified slice is not routed to the router",
+   "find": "uint256 toRouter = surcharge + reclassified;",
+   "replace": "uint256 toRouter = surcharge;"
+  },
+  {
+   "id": "F12",
+   "file": "src/ArgusV6TaxHook.sol",
+   "desc": "dividend slice rounds up",
+   "find": "uint256 slice = (fee * dividendShareBps) / BPS;",
+   "replace": "uint256 slice = (fee * dividendShareBps + BPS - 1) / BPS;"
+  },
+  {
+   "id": "F13",
+   "file": "src/ArgusV6TaxHook.sol",
+   "desc": "accrual called on a zero slice",
+   "find": "            if (slice != 0) {\n                reclassified",
+   "replace": "            {\n                reclassified"
+  },
+  {
+   "id": "F14",
+   "file": "src/ArgusV6TaxHook.sol",
+   "desc": "pips = legBps x 101 (a hidden extra fee)",
+   "find": "return uint24(isBuy ? buyTaxBps : sellTaxBps) * 100;",
+   "replace": "return uint24(isBuy ? buyTaxBps : sellTaxBps) * 101;"
+  },
+  {
+   "id": "F15",
+   "file": "src/ArgusV6TaxHook.sol",
+   "desc": "surcharge window one second longer (>= -> >)",
+   "find": "if (elapsed >= SNIPE_WINDOW) return 0;",
+   "replace": "if (elapsed > SNIPE_WINDOW) return 0;",
+   "equivalent": "SNIPE_START_BPS >> ((elapsed * SNIPE_SHIFTS) / SNIPE_WINDOW) at elapsed == 3 is 9,900 >> 14 = 0, the value the original's early return gives; for elapsed > 3 both return 0. Equivalent for these constants (9,900, 14 shifts, 3 s); a constant change would make it killable"
+  },
+  {
+   "id": "F16",
+   "file": "src/ArgusV6TaxHook.sol",
+   "desc": "buy and sell legs swapped",
+   "find": "return uint24(isBuy ? buyTaxBps : sellTaxBps) * 100;",
+   "replace": "return uint24(isBuy ? sellTaxBps : buyTaxBps) * 100;"
+  },
+  {
+   "id": "F17",
+   "file": "src/libraries/ArgusV6SwapCases.sol",
+   "desc": "fee carried on the wrong callback (feeOnSpecified inverted)",
+   "find": "s.feeOnSpecified = s.exactInput == s.isBuy;",
+   "replace": "s.feeOnSpecified = s.exactInput != s.isBuy;"
+  },
+  {
+   "id": "F18",
+   "file": "src/libraries/ArgusV6SwapCases.sol",
+   "desc": "exact-in buy: the partial-fill assert removed",
+   "find": "            if (checkFill && coreInput != p.specifiedCoreAmount) revert PartialFill();\n",
+   "replace": ""
+  },
+  {
+   "id": "F19",
+   "file": "src/libraries/ArgusV6SwapCases.sol",
+   "desc": "exact-in buy gross under no-check excludes the fee",
+   "find": "a.grossQuote = checkFill ? specifiedAmount : coreInput + p.specifiedFee;",
+   "replace": "a.grossQuote = checkFill ? specifiedAmount : coreInput;",
+   "equivalent": "checkFill is false only when sender == laneExecutor (ArgusV6TaxHook._prepare), and the lane executor is always FULL-exempt (_class), so prepare() leaves specifiedFee = 0 and coreInput + 0 == coreInput"
+  }
+ ]
+}
