@@ -70,14 +70,14 @@ contract ArgusV6TaxHookBondTest is P1cBase {
         vm.expectCall(address(reg), abi.encodeWithSelector(IArgusV6QuoteRegistry.bondPriceUsd.selector), 0);
         for (uint256 o; o < 2; ++o) {
             L memory l = _launch(_bondCfg(6, o == 0, true));
-            vm.warp(block.timestamp + 3);
-            vm.roll(block.number + 1);
+            vm.warp(vm.getBlockTimestamp() + 3);
+            vm.roll(vm.getBlockNumber() + 1);
             _pump(l, ALICE);
             assertTrue(_past(l, _tick(l), l.tickBond), "pumped past the bond");
             _swap(l, BOB, true, -int256(1e6));
             assertFalse(l.hook.bonded(), "not in the pump's own block (its opening tick was below)");
 
-            vm.roll(block.number + 1);
+            vm.roll(vm.getBlockNumber() + 1);
             _swapVia(executor, l, BOB, true, -int256(1e6), "");
             _portalSwap(l, true, -int256(1e6), l.hook.SEED(), DEAD);
             _portalSwap(l, true, -int256(1e6), l.hook.OPENING(), DEAD);
@@ -85,7 +85,7 @@ contract ArgusV6TaxHookBondTest is P1cBase {
 
             int24 open = _tick(l);
             (,,, uint256 lb) = l.hook.checkpoint();
-            assertGt(block.number, lb);
+            assertGt(vm.getBlockNumber(), lb);
             bytes32 pid = l.hook.poolId();
             uint256 expectMcap = _mcap(l, _openTick(l), 1e18);
             assertGe(expectMcap, BOND_MCAP_USD);
@@ -97,7 +97,7 @@ contract ArgusV6TaxHookBondTest is P1cBase {
 
             // Permanent: sell everything back, new block, more swaps: still bonded.
             _swap(l, ALICE, false, -int256(l.token.balanceOf(ALICE)));
-            vm.roll(block.number + 1);
+            vm.roll(vm.getBlockNumber() + 1);
             _swap(l, BOB, true, -int256(1e6));
             assertTrue(l.hook.bonded(), "permanent");
         }
@@ -108,19 +108,25 @@ contract ArgusV6TaxHookBondTest is P1cBase {
     }
 
     function _assertBondedLog(address hook, bytes32 pid, uint256 mcap, uint256 price) internal view {
+        (bool found, bytes32 topic1, bytes memory data) = _bondedLog(hook);
+        assertTrue(found, "Bonded emitted");
+        assertEq(topic1, pid);
+        (, uint256 m, uint256 p) = abi.decode(data, (int24, uint256, uint256));
+        assertEq(m, mcap, "Bonded mcap");
+        assertEq(p, price, "Bonded quote price");
+        assertGe(m, BOND_MCAP_USD);
+    }
+
+    /// @dev The `Bonded` log `hook` emitted since `vm.recordLogs()` (the latch is permanent: at most one). Its own frame,
+    ///      apart from the assertions: under via-IR (v2.13) the `Vm.Log[]` decoder inlined into one function with the
+    ///      assertions was too deep in the stack.
+    function _bondedLog(address hook) internal view returns (bool found, bytes32 topic1, bytes memory data) {
         Vm.Log[] memory logs = vm.getRecordedLogs();
-        bool found;
         for (uint256 i; i < logs.length; ++i) {
             if (logs[i].emitter == hook && logs[i].topics[0] == IArgusV6TaxHook.Bonded.selector) {
-                assertEq(logs[i].topics[1], pid);
-                (, uint256 m, uint256 p) = abi.decode(logs[i].data, (int24, uint256, uint256));
-                assertEq(m, mcap, "Bonded mcap");
-                assertEq(p, price, "Bonded quote price");
-                assertGe(m, BOND_MCAP_USD);
-                found = true;
+                (found, topic1, data) = (true, logs[i].topics[1], logs[i].data);
             }
         }
-        assertTrue(found, "Bonded emitted");
     }
 
     /// @notice R-MCAP-7: a buy-and-sell round trip inside one block cannot earn the badge; the price has to be held
@@ -128,12 +134,12 @@ contract ArgusV6TaxHookBondTest is P1cBase {
     function test_R_MCAP_7_roundTripInOneBlockNeverLatches() public {
         for (uint256 o; o < 2; ++o) {
             L memory l = _launch(_bondCfg(6, o == 0, true));
-            vm.warp(block.timestamp + 3);
-            vm.roll(block.number + 1);
+            vm.warp(vm.getBlockTimestamp() + 3);
+            vm.roll(vm.getBlockNumber() + 1);
             _pump(l, ALICE);
             _swap(l, ALICE, false, -int256(l.token.balanceOf(ALICE)));
             assertFalse(_past(l, _tick(l), l.tickBond));
-            vm.roll(block.number + 1);
+            vm.roll(vm.getBlockNumber() + 1);
             _swap(l, BOB, true, -int256(1e6));
             assertFalse(l.hook.bonded());
         }
@@ -151,7 +157,7 @@ contract ArgusV6TaxHookBondTest is P1cBase {
         for (uint256 d; d < 2; ++d) {
             for (uint256 o; o < 2; ++o) {
                 L memory l = _launch(_bondCfg(decs[d], o == 0, false));
-                vm.warp(block.timestamp + 3);
+                vm.warp(vm.getBlockTimestamp() + 3);
                 (int24 lvl0, uint256 at0) = _level(l);
                 assertEq(lvl0, l.tickBond);
                 // Far from the bond (~18x below): 1,200 blocks.
@@ -163,7 +169,7 @@ contract ArgusV6TaxHookBondTest is P1cBase {
                 _setQuotePrice(l, 4e18); // the quote doubles
                 _swap(l, BOB, true, -int256(10 ** l.dec));
                 (int24 lvl2, uint256 at2) = _level(l);
-                assertEq(at2, block.number, "refreshed at 1,200 blocks");
+                assertEq(at2, vm.getBlockNumber(), "refreshed at 1,200 blocks");
                 assertEq(lvl2, l.hook.bondTickForPrice(4e18), "the level of $45k at the new price");
                 assertFalse(l.hook.bonded());
 
@@ -192,7 +198,7 @@ contract ArgusV6TaxHookBondTest is P1cBase {
         vm.roll(at0 + 1_200);
         a.hook.refreshBond(); // reads and stores the shared price (none stored yet)
         (uint256 p1, uint256 u1) = reg.bondPrice(address(a.quote));
-        assertEq(u1, block.number);
+        assertEq(u1, vm.getBlockNumber());
         assertEq(p1, 2e18);
 
         // Side 1: age == interval -> re-read.
@@ -200,10 +206,10 @@ contract ArgusV6TaxHookBondTest is P1cBase {
         vm.roll(u1 + 1_200);
         a.hook.refreshBond(); // a fresh pool read: the stored price moves to this block and the new value
         (uint256 p2, uint256 u2) = reg.bondPrice(address(a.quote));
-        assertEq(u2, block.number, "age == interval: the stored price is not reused");
+        assertEq(u2, vm.getBlockNumber(), "age == interval: the stored price is not reused");
         assertEq(p2, 3e18);
         (int24 lvlA, uint256 atA) = _level(a);
-        assertEq(atA, block.number);
+        assertEq(atA, vm.getBlockNumber());
         assertEq(lvlA, a.hook.bondTickForPrice(3e18));
 
         // Side 2: age == interval - 1 -> reused by launch b (due since at0, far interval), no pool read.
@@ -215,7 +221,7 @@ contract ArgusV6TaxHookBondTest is P1cBase {
         assertEq(u3, u2, "age == interval - 1: reused");
         assertEq(p3, 3e18);
         (int24 lvlB, uint256 atB) = _level(b);
-        assertEq(atB, block.number, "b's interval restarted");
+        assertEq(atB, vm.getBlockNumber(), "b's interval restarted");
         assertEq(lvlB, b.hook.bondTickForPrice(3e18));
     }
 
@@ -229,46 +235,57 @@ contract ArgusV6TaxHookBondTest is P1cBase {
     ///           NOT latch.
     function test_R_MCAP_7_latchConfirmMaxAgeIsIntervalMinusOne() public {
         for (uint256 o; o < 2; ++o) {
-            L memory l = _launch(_bondCfg(18, o == 0, false));
-            (, uint256 at0) = _level(l);
-            vm.warp(block.timestamp + 3); // past the surcharge window: ALICE and BOB are public
-            vm.roll(at0 + 1_200);
-            reg.refreshBondPrice(address(l.quote)); // a keeper stores the shared price ($2) at block u
-            (uint256 stored, uint256 u) = reg.bondPrice(address(l.quote));
-            assertEq(stored, 2e18);
-            vm.roll(u + 1);
-            l.hook.refreshBond(); // due since the launch: reuses the stored price, the level is fresh at u + 1
-            (int24 lvl, uint256 at1) = _level(l);
-            assertEq(at1, u + 1);
-            _pump(l, ALICE); // same block: its own opening tick is below the level, nothing latches
-            assertFalse(l.hook.bonded());
-            assertTrue(_past(l, _tick(l), lvl), "held past the level into the next blocks");
-            // A fresh read would refuse the bond: the quote falls to half the price at which this tick is $45,000.
-            uint256 fell = 2e18 * BOND_MCAP_USD / _mcap(l, _tick(l), 2e18) / 2;
-            assertGt(_mcap(l, _tick(l), 2e18), BOND_MCAP_USD, "at $2 the tick is past $45,000");
-            assertLt(_mcap(l, _tick(l), fell), BOND_MCAP_USD, "at the fallen price it is not");
-            _setQuotePrice(l, fell);
+            (L memory l, uint256 u, uint256 fell) = _heldPastAFreshLevel(o == 0);
             uint256 snap = vm.snapshotState();
-
             // Side 1: age 119 -> reused, no pool read, latches. (Level age 118 < 120: no refresh is due.)
-            vm.roll(u + 119);
-            _swap(l, BOB, true, -int256(1e18));
+            _confirmAt(l, u + 119);
             assertTrue(l.hook.bonded(), "age == interval - 1: the stored $2 confirms (a re-read would refuse)");
-            (uint256 p1, uint256 u1) = reg.bondPrice(address(l.quote));
-            assertEq(u1, u, "no pool read: the stored price is unchanged");
-            assertEq(p1, 2e18);
-
-            // Side 2: age 120 -> the confirm re-reads the pool ($0.50) and refuses. (Level age 119: still not due.)
+            _assertShared(l, 2e18, u, "no pool read: the stored price is unchanged");
+            // Side 2: age 120 -> the confirm re-reads the pool and refuses. (Level age 119: still not due.)
             vm.revertToState(snap);
-            vm.roll(u + 120);
-            _swap(l, BOB, true, -int256(1e18));
+            _confirmAt(l, u + 120);
             assertFalse(l.hook.bonded(), "age == interval: re-read, the fallen price does not confirm");
-            (uint256 p2, uint256 u2) = reg.bondPrice(address(l.quote));
-            assertEq(u2, block.number, "the confirm read the pool and stored the fresh price");
-            assertEq(p2, fell);
+            _assertShared(l, fell, vm.getBlockNumber(), "the confirm read the pool and stored the fresh price");
             (, uint256 at2) = _level(l);
             assertEq(at2, u + 1, "the level was not refreshed (not due): the confirm alone read the pool");
         }
+    }
+
+    /// @dev A priced launch whose level was refreshed at `u + 1` from a shared price ($2) a keeper stored at `u`, pumped
+    ///      past that level in block `u + 1`; the pool then reports `fell`, at which the held tick is below $45,000.
+    function _heldPastAFreshLevel(bool quoteLow) internal returns (L memory l, uint256 u, uint256 fell) {
+        l = _launch(_bondCfg(18, quoteLow, false));
+        (, uint256 at0) = _level(l);
+        vm.warp(vm.getBlockTimestamp() + 3); // past the surcharge window: ALICE and BOB are public
+        vm.roll(at0 + 1_200);
+        reg.refreshBondPrice(address(l.quote)); // a keeper stores the shared price ($2) at block u
+        uint256 stored;
+        (stored, u) = reg.bondPrice(address(l.quote));
+        assertEq(stored, 2e18);
+        vm.roll(u + 1);
+        l.hook.refreshBond(); // due since the launch: reuses the stored price, the level is fresh at u + 1
+        (int24 lvl, uint256 at1) = _level(l);
+        assertEq(at1, u + 1);
+        _pump(l, ALICE); // same block: its own opening tick is below the level, nothing latches
+        assertFalse(l.hook.bonded());
+        assertTrue(_past(l, _tick(l), lvl), "held past the level into the next blocks");
+        // A fresh read would refuse the bond: the quote falls to half the price at which this tick is $45,000.
+        uint256 m2 = _mcap(l, _tick(l), 2e18);
+        assertGt(m2, BOND_MCAP_USD, "at $2 the tick is past $45,000");
+        fell = 2e18 * BOND_MCAP_USD / m2 / 2;
+        assertLt(_mcap(l, _tick(l), fell), BOND_MCAP_USD, "at the fallen price it is not");
+        _setQuotePrice(l, fell);
+    }
+
+    function _confirmAt(L memory l, uint256 blockNumber) internal {
+        vm.roll(blockNumber);
+        _swap(l, BOB, true, -int256(1e18));
+    }
+
+    function _assertShared(L memory l, uint256 price, uint256 at, string memory why) internal view {
+        (uint256 p, uint256 updatedAt) = reg.bondPrice(address(l.quote));
+        assertEq(updatedAt, at, why);
+        assertEq(p, price, why);
     }
 
     /// @notice R-HOOK-4 / R-HOOK-7, v2.12 (P1c Q-C1): a snipe-listed origin is SURCHARGE-ONLY from `launchBlock + 1` only
@@ -281,11 +298,11 @@ contract ArgusV6TaxHookBondTest is P1cBase {
         // The latch, both orderings, USD quote.
         for (uint256 o; o < 2; ++o) {
             L memory l = _launch(_bondCfg(6, o == 0, true));
-            uint256 t0 = block.timestamp;
+            uint256 t0 = vm.getBlockTimestamp();
             vm.warp(t0 + 2);
-            vm.roll(block.number + 1);
+            vm.roll(vm.getBlockNumber() + 1);
             _pump(l, ALICE); // public, pays the 19 bps surcharge; its own block's opening tick is below the bond
-            vm.roll(block.number + 1);
+            vm.roll(vm.getBlockNumber() + 1);
             assertTrue(_past(l, _openTickNow(l), l.tickBond), "the block opens past the bond");
             assertEq(l.hook.currentSurchargeBps(SNIPER, true), 0, "listed: no surcharge in the window");
             assertGt(l.hook.currentSurchargeBps(BOB, true), 0, "public: surcharge live");
@@ -301,7 +318,7 @@ contract ArgusV6TaxHookBondTest is P1cBase {
         }
         // The refresh, priced quote.
         L memory p = _launch(_bondCfg(18, false, false));
-        uint256 t1 = block.timestamp;
+        uint256 t1 = vm.getBlockTimestamp();
         (int24 lvl0, uint256 at0) = _level(p);
         _setQuotePrice(p, 4e18);
         vm.warp(t1 + 2);
@@ -313,21 +330,21 @@ contract ArgusV6TaxHookBondTest is P1cBase {
         vm.warp(t1 + 3);
         _swap(p, SNIPER, true, -int256(1e18));
         (int24 lvl2, uint256 at2) = _level(p);
-        assertEq(at2, block.number, "second 3: public, refreshes");
+        assertEq(at2, vm.getBlockNumber(), "second 3: public, refreshes");
         assertEq(lvl2, p.hook.bondTickForPrice(4e18));
     }
 
     /// @dev The opening tick the next swap in this block will see (the current tick if none ran yet).
     function _openTickNow(L memory l) internal view returns (int24) {
         (int24 open,, uint256 tb,) = l.hook.checkpoint();
-        return tb == block.number ? open : _tick(l);
+        return tb == vm.getBlockNumber() ? open : _tick(l);
     }
 
     /// @notice R-MCAP-7: within 4x of the level the interval is ~120 blocks.
     function test_R_MCAP_7_nearIntervalIs120Blocks() public {
         for (uint256 o; o < 2; ++o) {
             L memory l = _launch(_bondCfg(18, o == 0, false));
-            vm.warp(block.timestamp + 3);
+            vm.warp(vm.getBlockTimestamp() + 3);
             // Buy to within 4x of the level (about 1/3 of the way to the bond in price).
             _swap(l, ALICE, true, -int256(3_000e18));
             int24 t = _tick(l);
@@ -342,7 +359,7 @@ contract ArgusV6TaxHookBondTest is P1cBase {
             vm.roll(at0 + 120);
             _swap(l, BOB, true, -int256(1e18));
             (, uint256 at2) = _level(l);
-            assertEq(at2, block.number, "near: refreshed at 120 blocks");
+            assertEq(at2, vm.getBlockNumber(), "near: refreshed at 120 blocks");
         }
     }
 
@@ -353,17 +370,17 @@ contract ArgusV6TaxHookBondTest is P1cBase {
     function test_R_MCAP_7_confirmingReadPreventsFalseBond() public {
         for (uint256 o; o < 2; ++o) {
             L memory l = _launch(_bondCfg(18, o == 0, false));
-            vm.warp(block.timestamp + 3);
+            vm.warp(vm.getBlockTimestamp() + 3);
             _setQuotePrice(l, 0.2e18); // the quote falls 10x: the cached level (at $2) is now far too low
-            vm.roll(block.number + 1);
+            vm.roll(vm.getBlockNumber() + 1);
             _pump(l, ALICE); // past the stale level, below the true bond
             assertTrue(_past(l, _tick(l), l.tickBond));
-            vm.roll(block.number + 1);
+            vm.roll(vm.getBlockNumber() + 1);
             _swap(l, BOB, true, -int256(1e18));
             assertFalse(l.hook.bonded(), "the confirming read refuses a false bond");
             (uint256 shared, uint256 upd) = reg.bondPrice(address(l.quote));
             assertEq(shared, 0.2e18, "the confirm refreshed the shared price");
-            assertEq(upd, block.number);
+            assertEq(upd, vm.getBlockNumber());
         }
     }
 
@@ -373,7 +390,7 @@ contract ArgusV6TaxHookBondTest is P1cBase {
         L memory a = _launch(_bondCfg(18, true, false));
         // A second launch on the same quote: reuse the quote by re-pointing it (same address, same pool).
         L memory b = _launchOnQuote(a);
-        vm.warp(block.timestamp + 3);
+        vm.warp(vm.getBlockTimestamp() + 3);
         (, uint256 at) = _level(a);
         vm.roll(at + 1_200);
         vm.expectCall(address(reader), abi.encodeWithSelector(IArgusV6PriceReader.read.selector), 1);
@@ -381,8 +398,8 @@ contract ArgusV6TaxHookBondTest is P1cBase {
         _swap(b, BOB, true, -int256(1e18));
         (, uint256 atA) = _level(a);
         (, uint256 atB) = _level(b);
-        assertEq(atA, block.number);
-        assertEq(atB, block.number);
+        assertEq(atA, vm.getBlockNumber());
+        assertEq(atB, vm.getBlockNumber());
     }
 
     /// @dev A second launch on `a`'s quote (same registry entry): new token, escrow, locker, hook.
@@ -399,8 +416,8 @@ contract ArgusV6TaxHookBondTest is P1cBase {
     function test_R_MCAP_7_oracleFailureNeverRevertsSwap() public {
         for (uint256 o; o < 2; ++o) {
             L memory l = _launch(_bondCfg(18, o == 0, false));
-            vm.warp(block.timestamp + 3);
-            vm.roll(block.number + 1);
+            vm.warp(vm.getBlockTimestamp() + 3);
+            vm.roll(vm.getBlockNumber() + 1);
             _pump(l, ALICE);
             (int24 lvl0, uint256 at0) = _level(l);
             bytes4 sel = IArgusV6QuoteRegistry.bondPriceUsd.selector;
@@ -460,12 +477,12 @@ contract ArgusV6TaxHookBondTest is P1cBase {
         vm.prank(BOB);
         l.hook.refreshBond();
         (int24 lvl2, uint256 at2) = _level(l);
-        assertEq(at2, block.number);
+        assertEq(at2, vm.getBlockNumber());
         assertTrue(lvl2 != lvl0);
         assertFalse(l.hook.bonded(), "refreshBond never latches");
         // USD quote: nothing to refresh.
         L memory u = _launch(_bondCfg(6, true, true));
-        vm.roll(block.number + 5_000);
+        vm.roll(vm.getBlockNumber() + 5_000);
         vm.expectCall(address(reg), abi.encodeWithSelector(IArgusV6QuoteRegistry.bondPriceUsd.selector), 0);
         u.hook.refreshBond();
     }

@@ -23,12 +23,12 @@ auto_detect_solc = false
 # Cancun: Portal 8 baseline and Arc's v4 stack both use it; TSTORE/TLOAD/MCOPY measured live on Arc.
 evm_version = "cancun"
 
-# Optimizer settings match the Portal 8 baseline (200 runs, legacy pipeline). Whether P1 needs via_ir or a
-# different run count to meet the 24,000-byte gate (R-POR-12, §0 item 5) is a P1 decision; if it changes,
-# it changes here, once, for every contract.
+# FROZEN for the line (v2.13, M; §10 step 5, R-POR-12): optimizer 200 runs, via-IR. Set in P1d-2 (R8) because the
+# legacy pipeline left the Portal 448 bytes of margin, too little for `launchWithPermit`. Measured before/after in
+# docs/portal9/PORTAL9_P1D2_REPORT.md. Any later change needs M's sign-off and breaks every exact match.
 optimizer = true
 optimizer_runs = 200
-via_ir = false
+via_ir = true
 
 # KEEP the CBOR metadata hash (DEC-6: Sourcify exact matches need it). Never set bytecode_hash = "none".
 bytecode_hash = "ipfs"

@@ -26,7 +26,8 @@ struct PortalWiring {
 /// @dev P1d names (PORTAL9_P1D1_REPORT.md "new names"): `PortalWiring`, `wire`, `Wired`, `wired`, `deployer`,
 ///      `NotDeployer`, `AlreadyWired`, `WiringMismatch`, `ZeroAddress`; `hookInitCodeHash(creator, partsSalt, quote,
 ///      buyTaxBps, sellTaxBps)`; the §5 step 3 errors below the step-0..13 block.
-///      `launchWithPermit` (R-POR-13) moved to `IArgusV6PortalPermit` below: it is built in R8 (P1d part 2).
+///      P1d-2 (R8) names: `launchDigest`, `isLaunchPart`; `PermitData` (in the types file) replaces the P0
+///      placeholder; `LAUNCH_TYPEHASH`, `WITNESS_TYPEHASH`, `WITNESS_TYPE_STRING` live in `ArgusV6LaunchMath`.
 ///      Lock-vault coupling (R-LV-1, DEC-4, OPEN with Redbullish): if the vault takes per-launch terms (R-LV-1 q2),
 ///      they join `LaunchParams` and `termsHash` (R-POR-4); the vault address is reserved (R-POR-8) and excluded
 ///      (§5 step 6) subject to R-LV-1 q4.
@@ -107,8 +108,18 @@ interface IArgusV6Portal {
     event Wired(PortalWiring w);
 
     // ---------------------------------------------------------------- launch
-    /// @notice One transaction, all-or-nothing (§5). Refusal order per R-POR-3.
+    /// @notice One transaction, all-or-nothing (§5). Refusal order per R-POR-3. Pulls only from `msg.sender`'s own
+    ///         allowance; `msg.sender` is the creator of record (R-POR-13).
     function launch(LaunchParams calldata p) external returns (address token);
+
+    /// @notice R-POR-13 (v2.5, v2.11 C22): the one-signature launch. Anyone may submit; the launch is exactly `p`, for
+    ///         `d.signer`, who is its creator of record and its only payer. USDC: EIP-3009 `receiveWithAuthorization`
+    ///         only, `to = Portal`, `value` = seed + opening buy + launch fee, `nonce = launchDigest`, `validAfter = 0`,
+    ///         `validBefore = p.deadline`. Other quotes: one Permit2 `permitWitnessTransferFrom` (batch with a USDC leg
+    ///         when a launch fee is due), witness `ArgusV6LaunchWitness(launchDigest)`. No EIP-2612 `permit`, no
+    ///         allowance, no fallback. Refusals: §5 steps 0-3 (and the pre-deploy step 5 / 11 checks), then the
+    ///         authorization (reverts inside USDC or Permit2), then the rest of §5.
+    function launchWithPermit(LaunchParams calldata p, PermitData calldata d) external returns (address token);
 
     // ---------------------------------------------------------------- wiring (§10 step 2, R-POR-11)
     /// @notice Deployer-only, once, then locked: stores `w` and cross-checks every wired address against its
@@ -184,12 +195,4 @@ interface IArgusV6Portal {
 
     /// @notice Opening-buy recipients (= 1) (R-POR-5).
     function MAX_BUNDLE() external view returns (uint256);
-}
-
-/// @title IArgusV6PortalPermit - the one-signature launch (R-POR-13), built in R8 (P1d part 2)
-/// @notice Must ship in the first version (the Portal is immutable). v2.11 (C22): USDC by EIP-3009
-///         `receiveWithAuthorization` only with `nonce = launchDigest`; other quotes by one Permit2 witness transfer.
-/// @dev `PermitData` is still the P0 placeholder; R8 replaces it. The launcher is the SIGNER, never the relayer.
-interface IArgusV6PortalPermit {
-    function launchWithPermit(LaunchParams calldata p, PermitData calldata d) external returns (address token);
 }

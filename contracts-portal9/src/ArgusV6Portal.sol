@@ -34,7 +34,7 @@ import {IArgusV6BasketFactory} from "./interfaces/IArgusV6Baskets.sol";
 import {ArgusV6Fees} from "./libraries/ArgusV6Fees.sol";
 import {ArgusV6LaunchMath} from "./libraries/ArgusV6LaunchMath.sol";
 import {
-    LaunchParams, LaunchRecord, PayoutConfig, PayoutMode, EscrowBinding, TaxHookConfig, Lane
+    LaunchParams, PermitData, LaunchRecord, PayoutConfig, PayoutMode, EscrowBinding, TaxHookConfig, Lane
 } from "./types/ArgusV6Types.sol";
 
 // R-POR-11 (v2.13 Q-D3): the getters the cross-check reads. Declared here, at file level, because the contracts that
@@ -76,7 +76,10 @@ interface IExecutorWiring {
 ///
 ///         FUNDS (R-POR-6, R-POR-13): plain `launch` pulls ONLY from `msg.sender`'s own allowance, by ERC-20
 ///         `transferFrom`, never native value: the launch fee in USDC (`0x3600`) straight to the FeeRouter, and the
-///         seed and opening buy in the quote straight into the PoolManager. The Portal never holds quote.
+///         seed and opening buy in the quote straight into the PoolManager. `launchWithPermit` never touches an
+///         allowance: the signer's EIP-3009 authorization (USDC) or Permit2 witness transfer (other quotes), bound to
+///         `launchDigest`, delivers exactly what the launch spends, and the Portal pays it out within the call. The
+///         Portal holds no quote after a launch.
 ///
 ///         RESERVED ADDRESSES (R-POR-8): `isReserved(token, addr)` also answers for the IN-FLIGHT launch's token, hook,
 ///         escrow and locker (v2.12, P2a Q-P2A-8): their predicted addresses are recorded before step 3 validates
@@ -147,6 +150,8 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
     }
 
     struct Ctx {
+        address creator; // the creator of record: `msg.sender` on `launch`, the signer on `launchWithPermit`
+        address payer; // who pays the seed and opening buy: `msg.sender` (transferFrom) or the Portal (transfer)
         address token;
         address escrow;
         address locker;
@@ -262,27 +267,55 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
     // ================================================================ launch (§5)
     /// @inheritdoc IArgusV6Portal
     function launch(LaunchParams calldata p) external nonReentrant returns (address) {
-        // Step 0: paused (LineControl, or not yet wired: R-POR-11 "launches stay paused until it passes"), deadline.
+        uint256 fee = _open(p);
+        // Step 0b: the launch fee, in USDC, from the launcher straight to the FeeRouter (R-LC-5).
+        if (fee != 0 && !_pull(USDC, msg.sender, feeRouter, fee)) revert LaunchFeeUnpaid();
+        (Terms memory t, Ctx memory c) = _prepare(p, msg.sender);
+        c.payer = msg.sender;
+        return _execute(p, c, t, fee);
+    }
+
+    /// @inheritdoc IArgusV6Portal
+    function launchWithPermit(LaunchParams calldata p, PermitData calldata d) external nonReentrant returns (address) {
+        uint256 fee = _open(p);
+        if (d.signer == address(0)) revert ZeroAddress();
+        // Steps 1-3 (and the pre-deploy step 5 / step 11 checks) for the SIGNER as creator; nothing has moved yet.
+        (Terms memory t, Ctx memory c) = _prepare(p, d.signer);
+        // R-POR-13: the signer's authorization, bound to `launchDigest`, delivers the funds; no allowance is read. Built
+        // in the linked library (R-POR-12), which runs here by DELEGATECALL.
+        ArgusV6LaunchMath.collect(msg.data, t.seed, fee, feeRouter);
+        c.payer = address(this);
+        return _execute(p, c, t, fee);
+    }
+
+    /// @dev Step 0: paused (LineControl, or not yet wired: R-POR-11 "launches stay paused until it passes"), deadline;
+    ///      step 0b's bound. Returns the launch fee.
+    function _open(LaunchParams calldata p) internal view returns (uint256 fee) {
         if (!wired || lineControl.launchesPaused()) revert LaunchesPaused();
         // forge-lint: disable-next-line(block-timestamp) -- a launch deadline: seconds of validator skew are immaterial
         if (block.timestamp > p.deadline) revert LaunchExpired();
-        // Step 0b: the launch fee, in USDC, from the launcher straight to the FeeRouter (R-LC-5).
-        uint256 fee = lineControl.launchFee();
+        fee = lineControl.launchFee();
         if (fee > p.maxLaunchFee) revert LaunchFeeTooHigh();
-        if (fee != 0 && !_pull(USDC, msg.sender, feeRouter, fee)) revert LaunchFeeUnpaid();
-        // Step 1: the quote and its price; step 2: the terms hash (R-POR-4).
-        Terms memory t = _terms(p.quote, p.buyTaxBps, p.sellTaxBps, p.alloc);
+    }
+
+    /// @dev Step 1 and step 2 (R-POR-4); predict the four addresses and record the parts, so `isReserved` answers for
+    ///      this launch from here on; then step 3, step 5's HookMismatch and step 11's SeedTooExpensive, all before any
+    ///      deploy (R-POR-3).
+    function _prepare(LaunchParams calldata p, address creator) internal returns (Terms memory t, Ctx memory c) {
+        t = _terms(p.quote, p.buyTaxBps, p.sellTaxBps, p.alloc);
         if (t.hash != p.expectedTermsHash) revert TermsChanged(p.expectedTermsHash, t.hash);
-        // Predict the four addresses and record the parts, so `isReserved` answers for this launch from here on.
-        Ctx memory c = _predict(p);
-        // Step 3, then step 5's HookMismatch and step 11's SeedTooExpensive, all before any deploy (R-POR-3).
+        c = _predict(p, creator);
         _validate(p, c, t);
+    }
+
+    /// @dev Steps 4-13.
+    function _execute(LaunchParams calldata p, Ctx memory c, Terms memory t, uint256 fee) internal returns (address) {
         // Steps 4-7: deploy, exclude, bind.
         _deployAndBind(p, c, t);
         // Steps 7b-8: USD anchoring (R-MCAP-2), the pool, the whole supply single-sided into the locker.
         _openPool(c, t);
-        // Step 9: the payout config (R-CR-1); the launcher is the creator of record (R-CR-1b).
-        IArgusV6CreatorRegistry(_w.creatorRegistry).bind(c.token, p.payout, msg.sender);
+        // Step 9: the payout config (R-CR-1); the launcher (or the permit signer) is the creator of record (R-CR-1b).
+        IArgusV6CreatorRegistry(_w.creatorRegistry).bind(c.token, p.payout, c.creator);
         // Step 10: the USD-anchored bond and the dividend share (R-MCAP-7, R-HOOK-6).
         IArgusV6TaxHook(c.hook).bindBond(c.tickBond);
         if (IArgusV6TaxHook(c.hook).dividendShareBps() != IArgusV6Escrow(c.escrow).dividendShareBps()) {
@@ -353,11 +386,12 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
     }
 
     // ---------------------------------------------------------------- predictions (R-FAC-2, R-POR-10)
-    function _predict(LaunchParams calldata p) internal returns (Ctx memory c) {
+    function _predict(LaunchParams calldata p, address creator) internal returns (Ctx memory c) {
         PortalWiring storage w = _w;
-        c.token = IArgusV6TokenFactory(w.tokenFactory).predictToken(msg.sender, p.tokenSalt, p.name, p.symbol);
-        c.escrow = IArgusV6PartsFactory(w.partsFactory).predictEscrow(msg.sender, p.partsSalt);
-        c.locker = IArgusV6PartsFactory(w.partsFactory).predictLocker(msg.sender, p.partsSalt);
+        c.creator = creator;
+        c.token = IArgusV6TokenFactory(w.tokenFactory).predictToken(creator, p.tokenSalt, p.name, p.symbol);
+        c.escrow = IArgusV6PartsFactory(w.partsFactory).predictEscrow(creator, p.partsSalt);
+        c.locker = IArgusV6PartsFactory(w.partsFactory).predictLocker(creator, p.partsSalt);
         c.hook = IArgusV6HookFactory(w.hookFactory).predictHook(
             p.hookSalt, _hookConfig(c.escrow, c.locker, p.quote, p.buyTaxBps, p.sellTaxBps)
         );
@@ -473,9 +507,9 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         PortalWiring storage w = _w;
         // Step 4: the token (1B minted here). Step 5: escrow and locker, then the hook (the factories refuse a target
         // with code; the addresses are the ones predicted and checked above).
-        IArgusV6TokenFactory(w.tokenFactory).deployToken(msg.sender, p.tokenSalt, p.name, p.symbol);
-        IArgusV6PartsFactory(w.partsFactory).deployEscrow(msg.sender, p.partsSalt);
-        IArgusV6PartsFactory(w.partsFactory).deployLocker(msg.sender, p.partsSalt);
+        IArgusV6TokenFactory(w.tokenFactory).deployToken(c.creator, p.tokenSalt, p.name, p.symbol);
+        IArgusV6PartsFactory(w.partsFactory).deployEscrow(c.creator, p.partsSalt);
+        IArgusV6PartsFactory(w.partsFactory).deployLocker(c.creator, p.partsSalt);
         IArgusV6HookFactory(w.hookFactory).deployHook(
             p.hookSalt, _hookConfig(c.escrow, c.locker, p.quote, p.buyTaxBps, p.sellTaxBps)
         );
@@ -576,10 +610,10 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         emit OpeningBuy(c.token, p.openingBuyRecipient, q, out);
     }
 
-    /// @dev An exact-input buy of `amountIn` quote, paid by `msg.sender` (the launcher) straight into the PoolManager,
-    ///      tokens to `to`. `sender == portal` with `hookData = tag` (R-POR-7).
+    /// @dev An exact-input buy of `amountIn` quote, paid by `c.payer` (the launcher, or the Portal itself after a permit)
+    ///      straight into the PoolManager, tokens to `to`. `sender == portal` with `hookData = tag` (R-POR-7).
     function _swap(Ctx memory c, bytes32 tag, uint256 amountIn, address to) internal returns (uint256) {
-        return abi.decode(poolManager.unlock(abi.encode(c.key, c.q0, tag, amountIn, msg.sender, to)), (uint256));
+        return abi.decode(poolManager.unlock(abi.encode(c.key, c.q0, tag, amountIn, c.payer, to)), (uint256));
     }
 
     /// @notice PoolManager-only, and only inside `launch` (its reentrancy lock is held).
@@ -614,9 +648,14 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         return abi.encode(out);
     }
 
-    /// @dev ERC-20 `transferFrom`, tolerating tokens that return nothing; false on any failure.
+    /// @dev ERC-20 `transferFrom` (or `transfer` when `from` is the Portal itself, R-POR-13), tolerating tokens that
+    ///      return nothing; false on any failure.
     function _pull(address token, address from, address to, uint256 amount) internal returns (bool) {
-        (bool ok, bytes memory ret) = token.call(abi.encodeCall(IERC20.transferFrom, (from, to, amount)));
+        (bool ok, bytes memory ret) = token.call(
+            from == address(this)
+                ? abi.encodeCall(IERC20.transfer, (to, amount))
+                : abi.encodeCall(IERC20.transferFrom, (from, to, amount))
+        );
         return ok && token.code.length != 0 && (ret.length == 0 || (ret.length == 32 && abi.decode(ret, (bool))));
     }
 
@@ -661,7 +700,7 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         bytes memory data = abi.encode(e);
         bytes32 sig = Launched.selector;
         address token = c.token;
-        address creator = msg.sender;
+        address creator = c.creator;
         address quote = p.quote;
         assembly ("memory-safe") {
             log4(add(data, 0x20), mload(data), sig, token, creator, quote)

@@ -5,6 +5,9 @@ import {IArgusV6CreatorRegistry} from "../../../src/interfaces/IArgusV6CreatorRe
 import {IArgusV6Portal} from "../../../src/interfaces/IArgusV6Portal.sol";
 import {IArgusV6Token} from "../../../src/interfaces/IArgusV6Token.sol";
 import {PayoutConfig, PayoutMode} from "../../../src/types/ArgusV6Types.sol";
+import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
+import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
+import {MockERC20D} from "../../p1a/mocks/MockTokens.sol";
 
 /// @notice P1d mock of the CreatorRegistry (P2), kept to `IArgusV6CreatorRegistry` exactly as it is on this branch, plus
 ///         the `portal()`, `takeoverDesk()` and `identityClaims()` getters the Portal's R-POR-11 cross-check reads
@@ -174,5 +177,97 @@ contract MockP1dBasketFactory {
 
     function setBasket(address b, bool v) external {
         isBasket[b] = v;
+    }
+}
+
+/// @notice P1d-2 unit-test stand-in for Arc's USDC (`0x3600`), deployed AT that address: a 6-decimal ERC-20 with
+///         FiatTokenV2_2's EIP-3009 `receiveWithAuthorization` (the `bytes` signature form the Portal calls),
+///         `cancelAuthorization`, `authorizationState`, and EIP-2612 `permit` (so a test can show a valid 2612 permit
+///         is useless to the Portal). EIP-712 domain ("USDC", "2", chainid, this) and the typehashes are FiatToken's:
+///         the name, version and both typehashes were read from the real `0x3600` on Arc mainnet (2026-10-02). EOA
+///         signatures only (the real token also accepts ERC-1271). The fork tests use the REAL `0x3600`.
+contract MockUsdc3009 is MockERC20D {
+    bytes32 public constant RECEIVE_WITH_AUTHORIZATION_TYPEHASH =
+        0xd099cc98ef71107a616c4f0f941f04c322d8e254fe26b3c6668db87aae413de8;
+    bytes32 public constant CANCEL_AUTHORIZATION_TYPEHASH = keccak256("CancelAuthorization(address authorizer,bytes32 nonce)");
+    bytes32 public constant PERMIT_TYPEHASH =
+        keccak256("Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)");
+
+    error CallerMustBePayee();
+    error AuthorizationNotYetValid();
+    error AuthorizationExpired();
+    error AuthorizationUsed();
+    error InvalidSignature();
+    error PermitExpired();
+
+    mapping(address authorizer => mapping(bytes32 nonce => bool)) public authorizationState;
+    mapping(address owner => uint256) public nonces;
+
+    constructor() MockERC20D("USDC", "USDC", 6) {}
+
+    function version() external pure returns (string memory) {
+        return "2";
+    }
+
+    // forge-lint: disable-next-line(mixed-case-function)
+    function DOMAIN_SEPARATOR() public view returns (bytes32) {
+        return keccak256(
+            abi.encode(
+                keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                keccak256("USDC"),
+                keccak256("2"),
+                block.chainid,
+                address(this)
+            )
+        );
+    }
+
+    function receiveWithAuthorization(
+        address from,
+        address to,
+        uint256 value,
+        uint256 validAfter,
+        uint256 validBefore,
+        bytes32 nonce,
+        bytes memory signature
+    ) external {
+        if (to != msg.sender) revert CallerMustBePayee();
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp <= validAfter) revert AuthorizationNotYetValid();
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp >= validBefore) revert AuthorizationExpired();
+        if (authorizationState[from][nonce]) revert AuthorizationUsed();
+        _check(
+            from,
+            keccak256(abi.encode(RECEIVE_WITH_AUTHORIZATION_TYPEHASH, from, to, value, validAfter, validBefore, nonce)),
+            signature
+        );
+        authorizationState[from][nonce] = true;
+        _transfer(from, to, value);
+    }
+
+    function cancelAuthorization(address authorizer, bytes32 nonce, bytes memory signature) external {
+        if (authorizationState[authorizer][nonce]) revert AuthorizationUsed();
+        _check(authorizer, keccak256(abi.encode(CANCEL_AUTHORIZATION_TYPEHASH, authorizer, nonce)), signature);
+        authorizationState[authorizer][nonce] = true;
+    }
+
+    function permit(address owner, address spender, uint256 value, uint256 deadline, uint8 v, bytes32 r, bytes32 s)
+        external
+    {
+        // forge-lint: disable-next-line(block-timestamp)
+        if (block.timestamp > deadline) revert PermitExpired();
+        _check(
+            owner,
+            keccak256(abi.encode(PERMIT_TYPEHASH, owner, spender, value, nonces[owner]++, deadline)),
+            abi.encodePacked(r, s, v)
+        );
+        _approve(owner, spender, value);
+    }
+
+    function _check(address signer, bytes32 structHash, bytes memory signature) internal view {
+        (address got, ECDSA.RecoverError err,) =
+            ECDSA.tryRecover(MessageHashUtils.toTypedDataHash(DOMAIN_SEPARATOR(), structHash), signature);
+        if (err != ECDSA.RecoverError.NoError || got != signer) revert InvalidSignature();
     }
 }

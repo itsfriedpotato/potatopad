@@ -323,8 +323,8 @@ contract ArgusV6P1cForkTest is Test {
     }
 
     function _next(uint256 blocks) internal {
-        vm.roll(block.number + blocks);
-        vm.warp(block.timestamp + (blocks + 1) / 2); // ~0.508 s blocks
+        vm.roll(vm.getBlockNumber() + blocks);
+        vm.warp(vm.getBlockTimestamp() + (blocks + 1) / 2); // ~0.508 s blocks
     }
 
     // ================================================================ fee booking, accrual, router split
@@ -405,8 +405,8 @@ contract ArgusV6P1cForkTest is Test {
 
     function _surchargeWindow(address quote) internal {
         L memory l = _launch(quote);
-        vm.roll(block.number + 1); // a later block, still second 0 of the launch
-        uint256 t0 = block.timestamp;
+        vm.roll(vm.getBlockNumber() + 1); // a later block, still second 0 of the launch
+        uint256 t0 = vm.getBlockTimestamp();
         uint256 g = 100e6;
         uint256 r0 = _claims(l, address(router));
         uint256 e0 = _claims(l, address(l.escrow));
@@ -449,7 +449,7 @@ contract ArgusV6P1cForkTest is Test {
         _swap(l, BOB, true, -int256(1e6));
         assertTrue(l.hook.bonded(), "latched");
         (uint256 shared, uint256 upd) = reg.bondPrice(EURC);
-        assertEq(upd, block.number, "confirmed against a fresh shared bond price");
+        assertEq(upd, vm.getBlockNumber(), "confirmed against a fresh shared bond price");
         Vm.Log[] memory logs = vm.getRecordedLogs();
         bool found;
         for (uint256 i; i < logs.length; ++i) {
