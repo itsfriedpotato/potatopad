@@ -108,7 +108,11 @@ contract Portal9DeployHarness is Portal9Checker, Portal9PortalStage {
     }
 
     function txBuilderJson(Portal9Cfg memory c, SafeTx[] memory t) external pure returns (string memory) {
-        return _txBuilderJson(c, "test", t);
+        return _txBuilderJson(c, "test", _configureSummary(t), t);
+    }
+
+    function notesJson(SafeTx[] memory t) external pure returns (string memory) {
+        return _notesJson(t);
     }
 
     function check(Portal9Cfg memory c, Portal9Line memory l, address portal) external returns (uint256) {
@@ -338,6 +342,15 @@ contract ArgusV6DeployScriptsTest is Test {
             a[a.length - 1].to
         );
         assertEq(vm.parseJsonBytes(j, ".transactions[0].data"), a[0].data);
+        // v2.20 §0.12 R17 Q4: exactly the Transaction Builder schema; the descriptions are in the sidecar notes.
+        string[] memory txKeys = vm.parseJsonKeys(j, ".transactions[0]");
+        assertEq(txKeys.length, 3, "a transaction has only to, value, data");
+        assertFalse(vm.keyExistsJson(j, ".transactions[0].description"), "no per-transaction description");
+        assertEq(vm.parseJsonKeys(j, ".meta").length, 5, "meta: name, description, txBuilderVersion, Safe, owner");
+        assertGt(bytes(vm.parseJsonString(j, ".meta.description")).length, 0, "a summary in meta.description");
+        string[] memory notes = vm.parseJsonStringArray(h.notesJson(a), "");
+        assertEq(notes.length, a.length, "one note per transaction");
+        assertEq(notes[0], a[0].description);
 
         // One tampered value (EURC's minCrankRaw +1 raw unit) fails the check.
         ArgusV6QuoteRegistry reg = ArgusV6QuoteRegistry(l.quoteRegistry);

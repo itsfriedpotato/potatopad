@@ -29,6 +29,7 @@ struct SafeTx {
 ///         `setBasketFactory`, the Zap whitelist, the router wallets.
 ///         Bundle 2 (baskets): per standard basket, the Safe approves each constituent's unit amount and calls
 ///         `BasketFactory.create` (the factory's test transfer pulls one basket's worth; the Safe must hold it).
+///         Descriptions go to the sidecar `.md`, not the JSON (v2.20 Q4).
 ///         NOT in either bundle: the identity signer set (empty at deploy; a later Safe action, v2.14), and any unpause.
 ///         The identity providers x and github are seeded by IdentityClaims' constructor (DEC-5); `addProvider` would
 ///         revert `ProviderExists`, so the bundle has no provider transaction and the checker asserts both instead.
@@ -315,8 +316,12 @@ abstract contract Portal9Bundles is Portal9DeployBase {
         }
     }
 
-    /// @notice Safe Transaction Builder JSON (value 0 everywhere; a `description` per transaction).
-    function _txBuilderJson(Portal9Cfg memory c, string memory name, SafeTx[] memory txs)
+    /// @notice A Safe Transaction Builder batch file, exactly its schema (safe-react-apps tx-builder `BatchFile`,
+    ///         v2.20 §0.12 R17 Q4): `version`, `chainId`, `createdAt`, `meta` {name, description, txBuilderVersion,
+    ///         createdFromSafeAddress, createdFromOwnerAddress} and per transaction ONLY `to`, `value` ("0"), `data`.
+    ///         The per-transaction descriptions go to the sidecar `<bundle>.md` (`_notesJson`); `meta.checksum` is added by
+    ///         `tools/portal9-deploy bundle`. `createdAt` is the config's measuring timestamp (ms), so output is stable.
+    function _txBuilderJson(Portal9Cfg memory c, string memory name, string memory summary, SafeTx[] memory txs)
         internal
         pure
         returns (string memory j)
@@ -324,11 +329,15 @@ abstract contract Portal9Bundles is Portal9DeployBase {
         j = string.concat(
             '{"version":"1.0","chainId":"',
             vm.toString(c.chainId),
-            '","createdAt":0,"meta":{"name":"',
+            '","createdAt":',
+            vm.toString(vm.parseJsonUint(c.json, ".measuredAtTimestamp") * 1000),
+            ',"meta":{"name":"',
             name,
-            '","description":"Portal 9 spec v2.18 10 step 4, generated from portal9-deploy-config.json by script/Portal9SafeBundle.s.sol. No signer set, no unpause.","txBuilderVersion":"1.16.5","createdFromSafeAddress":"',
+            '","description":"',
+            summary,
+            '","txBuilderVersion":"1.16.5","createdFromSafeAddress":"',
             vm.toString(c.safe),
-            '"},"transactions":['
+            '","createdFromOwnerAddress":""},"transactions":['
         );
         for (uint256 i; i < txs.length; ++i) {
             j = string.concat(
@@ -338,12 +347,41 @@ abstract contract Portal9Bundles is Portal9DeployBase {
                 vm.toString(txs[i].to),
                 '","value":"0","data":"',
                 vm.toString(txs[i].data),
-                '","contractMethod":null,"contractInputsValues":null,"description":"',
-                txs[i].description,
                 '"}'
             );
         }
         j = string.concat(j, "]}");
+    }
+
+    /// @notice The per-transaction descriptions, as a JSON array of strings (same order as the batch).
+    function _notesJson(SafeTx[] memory txs) internal pure returns (string memory j) {
+        j = "[";
+        for (uint256 i; i < txs.length; ++i) {
+            j = string.concat(j, i == 0 ? '"' : ',"', txs[i].description, '"');
+        }
+        j = string.concat(j, "]");
+    }
+
+    function _configureSummary(SafeTx[] memory txs) internal pure returns (string memory) {
+        return string.concat(
+            "Portal 9 configure (spec v2.20 10 step 4), ",
+            vm.toString(txs.length),
+            " transactions, generated from the deploy config by script/Portal9SafeBundle.s.sol. LineControl.pause() first",
+            " (launches stay paused); the price readers, venues and read gas cap; the admitAtDeploy quotes with their",
+            " price pools; launchFee, treasuryBps and the router wallets set explicitly (their constructor defaults); the",
+            " DEX factories; both basketFactory one-shots; the Zap whitelist. No signer set, no unpause. Per-transaction",
+            " notes: the .md file beside this bundle."
+        );
+    }
+
+    function _basketSummary(SafeTx[] memory txs) internal pure returns (string memory) {
+        return string.concat(
+            "Portal 9 standard baskets (spec v2.20 10 step 4, BSK-1), ",
+            vm.toString(txs.length),
+            " transactions: per basket, approve each constituent's unit amount to the BasketFactory, then create (its",
+            " test transfer returns to the Safe in the same transaction). Run after the configure bundle; the Safe must",
+            " hold one basket's worth of each constituent. Per-transaction notes: the .md file beside this bundle."
+        );
     }
 }
 
@@ -368,8 +406,17 @@ contract Portal9SafeBundle is Portal9Bundles {
             console2.log(string.concat("  baskets ", vm.toString(i + 1), ": ", b[i].description));
         }
         console2.log(
-            string.concat("PORTAL9_SAFE_BUNDLE_CONFIGURE ", _txBuilderJson(c, "Portal 9 configure (10 step 4)", a))
+            string.concat(
+                "PORTAL9_SAFE_BUNDLE_CONFIGURE ",
+                _txBuilderJson(c, "Portal 9 configure (10 step 4)", _configureSummary(a), a)
+            )
         );
-        console2.log(string.concat("PORTAL9_SAFE_BUNDLE_BASKETS ", _txBuilderJson(c, "Portal 9 standard baskets", b)));
+        console2.log(string.concat("PORTAL9_SAFE_BUNDLE_CONFIGURE_NOTES ", _notesJson(a)));
+        console2.log(
+            string.concat(
+                "PORTAL9_SAFE_BUNDLE_BASKETS ", _txBuilderJson(c, "Portal 9 standard baskets", _basketSummary(b), b)
+            )
+        );
+        console2.log(string.concat("PORTAL9_SAFE_BUNDLE_BASKETS_NOTES ", _notesJson(b)));
     }
 }
