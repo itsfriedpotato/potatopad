@@ -112,6 +112,26 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
         assertEq(lvB, cB, "BUY's level cut to its new cap_g on read");
     }
 
+    /// R-EX-2 v2.14, the BUY side (R16a, mutant X18): a BUY group budget one wei under `minCrankRaw` counts 0, so
+    /// LIQUIDITY's `cap_g` is all of CAP, and BUY skips DUST.
+    function test_R_EX_2_subFloorBuyGroupCountsZero() public {
+        L memory l = _launch(_cfgTax(6, true, 100, 100, [uint16(2_000), 2_000, 2_000, 2_000, 2_000]));
+        _fund(l, 1_000e6);
+        _next(20);
+        uint256 cap = (ex.theta(100, 100) * UNIT) / 2;
+        vm.mockCall(
+            address(l.escrow), abi.encodeCall(ArgusV6Escrow.laneBudget, (Lane.BURN)), abi.encode(l.minCrank - 1)
+        );
+        vm.mockCall(address(l.escrow), abi.encodeCall(ArgusV6Escrow.laneBudget, (Lane.LOCK)), abi.encode(uint256(0)));
+        vm.mockCall(
+            address(l.escrow), abi.encodeCall(ArgusV6Escrow.laneBudget, (Lane.LIQUIDITY)), abi.encode(l.minCrank)
+        );
+        (,, uint256 cB, uint256 cL) = _levels(l);
+        assertEq(cB, 0, "the sub-floor BUY group counts 0");
+        assertEq(cL, cap, "LIQUIDITY gets all of CAP");
+        assertTrue(_crankBuy(l).reason == SkipReason.DUST, "the sub-floor BUY group cannot crank");
+    }
+
     /// R-EX-2 v2.14: "under `minCrankRaw`" is strict, as for DUST: a group budget AT the floor counts, gets its share
     /// of CAP and executes.
     function test_R_EX_2_groupAtFloorCounts() public {

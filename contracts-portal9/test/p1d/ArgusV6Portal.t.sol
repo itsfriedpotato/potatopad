@@ -999,6 +999,22 @@ contract ArgusV6PortalTest is P1dBase {
         assertEq(IERC20(USDC).balanceOf(address(router)) - r1, 5e6);
     }
 
+    /// @notice §5 step 0b (R-LC-5): a fee token whose `transferFrom` returns `false` without reverting is an unpaid fee:
+    ///         the Portal checks the returned bool, not only the call's success (R16a, mutant P24).
+    function test_R_LC_5_falseReturningTransferIsUnpaid() public {
+        vm.prank(SAFE);
+        lineControl.setLaunchFee(5e6);
+        LaunchParams memory q = _params(CREATOR, quotes[2]);
+        _fund(quotes[2], CREATOR, 1e40);
+        _fund(USDC, CREATOR, 1_000e6);
+        q.maxLaunchFee = 5e6;
+        _finalize(q, CREATOR);
+        vm.mockCall(
+            USDC, abi.encodeCall(IERC20.transferFrom, (CREATOR, address(router), uint256(5e6))), abi.encode(false)
+        );
+        _expectLaunchRevert(q, IArgusV6Portal.LaunchFeeUnpaid.selector);
+    }
+
     // ================================================================ plain launch pulls only from msg.sender
     /// @notice §5 / R-POR-6: plain `launch(p)` pulls only from `msg.sender`'s own allowance, and `msg.sender` is the
     ///         creator. A wallet with a large standing approval to the Portal cannot be launched for by anyone else:

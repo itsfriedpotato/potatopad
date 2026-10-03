@@ -1,0 +1,90 @@
+{
+ "contract": "ArgusV6Zap (R-BSK-5: whitelisted legs, slippage, refunds, holds nothing after a tx)",
+ "file": "src/ArgusV6Zap.sol",
+ "tests": [
+  "test/p2b/ArgusV6Zap.t.sol",
+  "test/p2b/ArgusV6Baskets.t.sol",
+  "test/p2b/fork/ArgusV6P2bFork.t.sol",
+  "test/fullline/ArgusV6FullLine.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "Z1",
+   "desc": "a leg may swap on any pool (whitelist check removed)",
+   "find": "        if (!isWhitelisted[pool]) revert PoolNotWhitelisted(pool);\n",
+   "replace": ""
+  },
+  {
+   "id": "Z2",
+   "desc": "the v3 callback pays any caller while a leg is active (pool check removed)",
+   "find": "if (pool == address(0) || msg.sender != pool) revert UnexpectedCallback();",
+   "replace": "if (pool == address(0)) revert UnexpectedCallback();"
+  },
+  {
+   "id": "Z3",
+   "desc": "buy: a leg's minOut not enforced",
+   "find": "            uint256 got = _swapLeg(i, l.pool, pay, cs[i], l.amountIn);\n            if (got < l.minOut) revert LegSlippage(i, got, l.minOut);\n",
+   "replace": "            uint256 got = _swapLeg(i, l.pool, pay, cs[i], l.amountIn);\n            got;\n"
+  },
+  {
+   "id": "Z4",
+   "desc": "buy: minTokensOut not enforced",
+   "find": "        if (tokensOut < p.minTokensOut) revert Slippage(tokensOut, p.minTokensOut);\n",
+   "replace": ""
+  },
+  {
+   "id": "Z5",
+   "desc": "buy: the leftover pay token is kept by the Zap",
+   "find": "        _refund(pay, msg.sender);\n",
+   "replace": ""
+  },
+  {
+   "id": "Z6",
+   "desc": "buy: leftover launch tokens kept by the Zap",
+   "find": "        _refund(token, msg.sender);\n        emit ZapBuy",
+   "replace": "        emit ZapBuy"
+  },
+  {
+   "id": "Z7",
+   "desc": "sell: minBasketOut not enforced",
+   "find": "        if (basketOut < p.minBasketOut) revert Slippage(basketOut, p.minBasketOut);\n",
+   "replace": ""
+  },
+  {
+   "id": "Z8",
+   "desc": "sell: minOut not enforced",
+   "find": "            if (out < p.minOut) revert Slippage(out, p.minOut);\n",
+   "replace": ""
+  },
+  {
+   "id": "Z9",
+   "desc": "sell (constituents out): delivered to msg.sender, not the recipient",
+   "find": "                _refund(cs[i], p.recipient);\n",
+   "replace": "                _refund(cs[i], msg.sender);\n"
+  },
+  {
+   "id": "Z10",
+   "desc": "buy: the deadline is not checked",
+   "find": "    function buy(BuyParams calldata p) external nonReentrant returns (uint256 tokensOut) {\n        // forge-lint: disable-next-line(block-timestamp) -- a user deadline: seconds of validator skew are immaterial\n        if (block.timestamp > p.deadline) revert Expired();\n",
+   "replace": "    function buy(BuyParams calldata p) external nonReentrant returns (uint256 tokensOut) {\n"
+  },
+  {
+   "id": "Z11",
+   "desc": "any pay/out token accepted (_checkEnd never refuses)",
+   "find": "        revert BadPayToken(t);\n",
+   "replace": ""
+  },
+  {
+   "id": "Z12",
+   "desc": "a leg's pool need not trade the leg's pair (direction check removed)",
+   "find": "        if (!(zeroForOne ? t1 == tout : (t1 == tin && t0 == tout))) revert BadLeg(i);\n",
+   "replace": ""
+  },
+  {
+   "id": "Z13",
+   "desc": "buy: the basket is minted to the caller, not the Zap (the launch leg then has nothing to pay with)",
+   "find": "        basket.mint(p.basketAmount, address(this));\n",
+   "replace": "        basket.mint(p.basketAmount, msg.sender);\n"
+  }
+ ]
+}

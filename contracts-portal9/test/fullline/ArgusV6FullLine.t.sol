@@ -95,6 +95,41 @@ contract ArgusV6FullLineTest is FullLineUnitBase {
         _flow(address(basket), 1e18);
     }
 
+    /// @notice R-POR-4 on a basket quote (R16a, mutant P16): the terms hash covers the basket's composition, here taken
+    ///         from the basket itself (constituents and unit amounts), not from the registry's stored hash. Changing the
+    ///         basket's composition is impossible (immutable), so this is the only test that sees that field non-zero.
+    function test_fullLine_R_POR_4_termsHashCoversTheBasketComposition() public view {
+        address q = address(basket);
+        uint16[5] memory alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+        (bytes32 h,,,,) = portal.previewTerms(q, 200, 300, alloc);
+        bytes32 composition = keccak256(abi.encode(basket.constituents(), basket.unitAmounts()));
+        assertTrue(composition != bytes32(0));
+        // All fields are static, so abi.encode(a..n) == abi.encode(a..g) ++ abi.encode(h..n) (split for the stack).
+        bytes32 manual = keccak256(
+            bytes.concat(
+                abi.encode(
+                    portal.PORTAL_VERSION(),
+                    lineControl.treasuryBps(),
+                    lineControl.launchFee(),
+                    q,
+                    uint8(18),
+                    reg.priceSourceHash(q),
+                    reg.minCrankRaw(q)
+                ),
+                abi.encode(
+                    portal.START_MCAP_USD(),
+                    portal.BOND_MCAP_USD(),
+                    composition,
+                    portal.SEED_USD_CENTS(),
+                    uint16(200),
+                    uint16(300),
+                    alloc
+                )
+            )
+        );
+        assertEq(h, manual, "the R-POR-4 formula, basket composition included");
+    }
+
     /// @notice §9.2 worst case the Portal allows (64/16-byte name/symbol, 25 snipes, 10-leg SPLIT, opening buy, the
     ///         50 USDC maximum launch fee) through both entry points on both quote kinds: <= 15M each.
     function test_fullLine_gas_worstCase() public {

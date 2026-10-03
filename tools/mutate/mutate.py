@@ -250,6 +250,8 @@ def main():
 
     tmp = os.environ.get("TMPDIR") or tempfile.gettempdir()
     base = os.path.join(tmp, "argus-mutate", datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
+    if os.path.exists(base):  # two runs started in the same second (R16a): keep them apart
+        base += f"-{os.getpid()}"
     os.makedirs(base)
     print(f"mutate: run directory {base}", flush=True)
 

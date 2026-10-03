@@ -1,0 +1,185 @@
+{
+ "contract": "ArgusV6LaneExecutor (R-EX-0…5: the P4 phases' strongest mutants, the per-group bucket, skips, retryLock)",
+ "file": "src/ArgusV6LaneExecutor.sol",
+ "tests": [
+  "test/p4a/ArgusV6LaneExecutor.t.sol",
+  "test/p4c/ArgusV6P4cBucketSplit.t.sol",
+  "test/integration/ArgusV6LaneExecutorIntegration.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "X1",
+   "desc": "DUST: the minCrankRaw floor dropped (only a zero budget skips) [P4a M2]",
+   "find": "if (p.budget < c.minCrankRaw || p.budget == 0) return (p, true, SkipReason.DUST);",
+   "replace": "if (p.budget == 0) return (p, true, SkipReason.DUST);"
+  },
+  {
+   "id": "X2",
+   "desc": "RATE: one crank per group per block instead of per K blocks [P4a M3]",
+   "find": "s.lastCrankLiquidity) < ArgusV6Fees.K) {",
+   "replace": "s.lastCrankLiquidity) < 1) {"
+  },
+  {
+   "id": "X3",
+   "desc": "the block's anchor is never reused: every executed crank re-anchors [P4a M4]",
+   "find": "p.anchorUp = s.anchorBlock == block.number ? s.anchorSqrtUp :",
+   "replace": "p.anchorUp = s.anchorBlock == block.number + 1 ? s.anchorSqrtUp :"
+  },
+  {
+   "id": "X4",
+   "desc": "bound from spot, not min_up(anchor, spot) [P4a M5]",
+   "find": "uint256 base = Math.min(p.anchorUp, c.spotUp);",
+   "replace": "uint256 base = c.spotUp;"
+  },
+  {
+   "id": "X5",
+   "desc": "BUY charged on its planned size, not the quote actually swapped [P4a M11]",
+   "find": "_commit(c, p, CrankGroup.BUY, l.spent);",
+   "replace": "_commit(c, p, CrankGroup.BUY, p.size);"
+  },
+  {
+   "id": "X6",
+   "desc": "tokens split by the burn quote instead of the lock quote [P4a M12]",
+   "find": "l.tokensLock = l.spent == 0 ? 0 : FullMath.mulDiv(l.got, l.quoteLock, l.spent);",
+   "replace": "l.tokensLock = l.spent == 0 ? 0 : FullMath.mulDiv(l.got, l.quoteBurn, l.spent);"
+  },
+  {
+   "id": "X7",
+   "desc": "ROOM: no MIN_FILL check (a crank runs at any fraction of its full size) [P4a M13]",
+   "find": "\n                || Math.min(p.full, p.est) * BPS < uint256(ArgusV6Fees.MIN_FILL_BPS) * p.full\n",
+   "replace": "\n"
+  },
+  {
+   "id": "X8",
+   "desc": "BUCKET: the fair-share check removed (only bucketQ == 0 skips) [P4a M14]",
+   "find": "if (p.bucketQ == 0 || p.bucketQ * BPS < uint256(ArgusV6Fees.MIN_FILL_BPS) * Math.min(p.full, p.fairQ)) {",
+   "replace": "if (p.bucketQ == 0) {"
+  },
+  {
+   "id": "X9",
+   "desc": "R-EX-1: the position-owner check dropped [P4a M9]",
+   "find": "            IERC721(address(positionManager)).ownerOf(r.positionId) != r.locker\n                || IArgusV6Locker",
+   "replace": "            IArgusV6Locker"
+  },
+  {
+   "id": "X10",
+   "desc": "R-EX-1: the token's hook binding not checked [P4a M15]",
+   "find": "if (t.hook() != r.hook || t.escrow() != r.escrow",
+   "replace": "if (t.escrow() != r.escrow"
+  },
+  {
+   "id": "X11",
+   "desc": "R-EX-1: the escrow's token view not authenticated [P4 integration M1]",
+   "find": "if (address(e.token()) != token || e.quote() != r.quote",
+   "replace": "if (e.quote() != r.quote"
+  },
+  {
+   "id": "X12",
+   "desc": "R-LV-1 q1: a failed vault call reverts the crank [P4a M8]",
+   "find": "        } catch {}\n",
+   "replace": "        } catch {\n            revert InsufficientGasForVault();\n        }\n"
+  },
+  {
+   "id": "X13",
+   "desc": "retryLock does nothing [P4b A10]",
+   "find": "        _lock(token, 0, 0);\n",
+   "replace": "        token;\n"
+  },
+  {
+   "id": "X14",
+   "desc": "retryLock / _lock: the pending share is never cleared (a delivered lock stays pending)",
+   "find": "b.lockPending = uint96(amount - locked);",
+   "replace": "b.lockPending = uint96(amount);"
+  },
+  {
+   "id": "X15",
+   "desc": "retryLock / _lock: the 63/64 gas-starvation guard removed (a starved vault call is deferred, not refused)",
+   "find": "        if (gasleft() < (LOCK_VAULT_GAS * 64) / 63 + LOCK_VAULT_RESERVE) revert InsufficientGasForVault();\n",
+   "replace": ""
+  },
+  {
+   "id": "X16",
+   "desc": "LIQUIDITY adds the pending lock share as LP [P4a M17]",
+   "find": "uint256 tokensHave = t.balanceOf(address(this)) - _bucket[c.token].lockPending;",
+   "replace": "uint256 tokensHave = t.balanceOf(address(this));"
+  },
+  {
+   "id": "X17",
+   "desc": "deployer = msg.sender at construction (Q-D1 reverted) [P4b A11]",
+   "find": "        deployer = deployer_;\n",
+   "replace": "        deployer = msg.sender;\n"
+  },
+  {
+   "id": "X18",
+   "desc": "per-group bucket: a sub-floor BUY budget still takes a cap_g share [P4c B1]",
+   "find": "        if (budgetBuy < floor_) budgetBuy = 0;\n",
+   "replace": ""
+  },
+  {
+   "id": "X19",
+   "desc": "per-group bucket: cap_LIQ = CAP - cap_BUY (rounding not floored per group) [P4c B2]",
+   "find": "capLiquidity = FullMath.mulDiv(cap, budgetLiquidity, total);",
+   "replace": "capLiquidity = cap - capBuy;"
+  },
+  {
+   "id": "X20",
+   "desc": "per-group bucket: BUY refills at the CAP rate, not cap_g [P4c B3]",
+   "find": "levelBuy = Math.min(capBuy, b.levelBuy + (capBuy * blocks) / ArgusV6Fees.BUCKET_WINDOW);",
+   "replace": "levelBuy = Math.min(capBuy, b.levelBuy + (uint256(b.cap) * blocks) / ArgusV6Fees.BUCKET_WINDOW);"
+  },
+  {
+   "id": "X21",
+   "desc": "per-group bucket: the LIQUIDITY level is never cut to a smaller cap_g [P4c B4]",
+   "find": "levelLiquidity = Math.min(capLiquidity, b.levelLiq + (capLiquidity * blocks) / ArgusV6Fees.BUCKET_WINDOW);",
+   "replace": "levelLiquidity = b.levelLiq + (capLiquidity * blocks) / ArgusV6Fees.BUCKET_WINDOW;"
+  },
+  {
+   "id": "X22",
+   "desc": "per-group bucket: the allowance is the summed levels (v2.13 shared level back) [P4c B6]",
+   "find": "p.level = buy ? p.levelBuy : p.levelLiquidity;",
+   "replace": "p.level = p.levelBuy + p.levelLiquidity;"
+  },
+  {
+   "id": "X23",
+   "desc": "per-group bucket: fairQ for CAP, not cap_g [P4c B7]",
+   "find": "p.fairQ = _bucketQuote(p.yRef, buy ? c.capBuy : c.capLiquidity);",
+   "replace": "p.fairQ = _bucketQuote(p.yRef, c.cap);"
+  },
+  {
+   "id": "X24",
+   "desc": "per-group bucket: crank()'s second group re-reads cap_g from the post-BUY budgets (Q-B1 start figures lost) [P4b A4]",
+   "find": "        if (!c.started) {\n",
+   "replace": "        if (true) {\n"
+  },
+  {
+   "id": "X25",
+   "desc": "per-group bucket: an executed crank writes its own level to BOTH groups",
+   "find": "g == CrankGroup.BUY ? (levelAfter, p.levelLiquidity) : (p.levelBuy, levelAfter);",
+   "replace": "(levelAfter, levelAfter);"
+  },
+  {
+   "id": "X26",
+   "desc": "skips: a skip is silent (no CrankSkipped)",
+   "find": "            emit CrankSkipped(c.token, g, why);\n",
+   "replace": ""
+  },
+  {
+   "id": "X27",
+   "desc": "skips: a skip writes the BUY rate stamp (a skip changes state) [P4a M10]",
+   "find": "            emit CrankSkipped(c.token, g, why);\n            return false;\n",
+   "replace": "            emit CrankSkipped(c.token, g, why);\n            _state[c.token].lastCrankBuy = uint32(block.number);\n            return false;\n"
+  },
+  {
+   "id": "X28",
+   "desc": "LIQUIDITY swap share planned at spot, not the planned price (Q-4 reverted) [P4b A5]",
+   "find": "_swapShare(c, p.budget, _plannedUp(c, p.budget, p.boundUp, p.bucketQ))",
+   "replace": "_swapShare(c, p.budget, c.spotUp)"
+  },
+  {
+   "id": "X29",
+   "desc": "planned-price bisection direction flipped [P4b A9]",
+   "find": "if (_quoteToMove(c, c.spotUp, mid) < _swapShare(c, budget, mid)) loU = mid;",
+   "replace": "if (_quoteToMove(c, c.spotUp, mid) > _swapShare(c, budget, mid)) loU = mid;"
+  }
+ ]
+}

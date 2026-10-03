@@ -11,6 +11,7 @@ import {ArgusV6Basket} from "../../src/ArgusV6Basket.sol";
 import {ArgusV6SafeOwned} from "../../src/base/ArgusV6SafeOwned.sol";
 import {IArgusV6Zap, IArgusV6BasketFactory} from "../../src/interfaces/IArgusV6Baskets.sol";
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
+import {ProbeV3Pool} from "./mocks/ProbeV3Pool.sol";
 import {P2bBasketsBase} from "./P2bBasketsBase.sol";
 
 /// @notice R-BSK-5 unit checks of the Zap's guards and its §7 admin power. The buy / sell flows themselves run through
@@ -124,6 +125,45 @@ contract ArgusV6ZapTest is P2bBasketsBase {
         zap.uniswapV3SwapCallback(1, 0, "");
         vm.expectRevert(IArgusV6Zap.NotPoolManager.selector);
         zap.unlockCallback("");
+    }
+
+    /// @notice R-BSK-5: while a leg is active, only that leg's pool can be paid by the callback. A probe pool has an
+    ///         outside address call `uniswapV3SwapCallback` from inside its `swap` (as a hostile constituent token's
+    ///         transfer hook could); the call is refused (R16a, mutant Z2).
+    function test_R_BSK_5_strangerCannotCallBackDuringALeg() public {
+        ProbeV3Pool pool = new ProbeV3Pool(USDC, address(a18), address(this));
+        vm.prank(SAFE);
+        zap.setPoolWhitelisted(address(pool), true);
+        MockERC20D(USDC).mint(USER, 10e6);
+        vm.prank(USER);
+        IERC20(USDC).approve(address(zap), type(uint256).max);
+        IArgusV6Zap.BuyParams memory p = _buy();
+        p.legs[1] = IArgusV6Zap.Leg(address(pool), 0.5e6, 0);
+        vm.prank(USER);
+        vm.expectRevert(abi.encodeWithSelector(ProbeV3Pool.Probe.selector, false));
+        zap.buy(p);
+    }
+
+    /// @notice R-BSK-5: a whitelisted leg pool must trade exactly the leg's pair (pay token in, constituent out); a pool
+    ///         on another pair is refused before any swap (R16a, mutant Z12: without the check the probe pool's `swap`
+    ///         is reached and reverts `Probe`).
+    function test_R_BSK_5_legPoolMustTradeTheLegsPair() public {
+        ProbeV3Pool pool = new ProbeV3Pool(USDC, address(b8), address(this)); // USDC/B8, but the leg buys A18
+        vm.prank(SAFE);
+        zap.setPoolWhitelisted(address(pool), true);
+        MockERC20D(USDC).mint(USER, 10e6);
+        vm.prank(USER);
+        IERC20(USDC).approve(address(zap), type(uint256).max);
+        IArgusV6Zap.BuyParams memory p = _buy();
+        p.legs[1] = IArgusV6Zap.Leg(address(pool), 0.5e6, 0);
+        vm.prank(USER);
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6Zap.BadLeg.selector, 1));
+        zap.buy(p);
+    }
+
+    /// @dev The probe's outside caller: the Zap's v3 callback, called by this test contract, not by the active pool.
+    function poke(address zap_) external returns (bool ok) {
+        (ok,) = zap_.call(abi.encodeCall(ArgusV6Zap.uniswapV3SwapCallback, (int256(1), int256(0), bytes(""))));
     }
 
     /// @notice R-BSK-5 "no approvals held between transactions" / "no Argus fee": the Zap has no fee or owner surface

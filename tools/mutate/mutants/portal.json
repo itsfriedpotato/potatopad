@@ -1,0 +1,189 @@
+{
+ "contract": "ArgusV6Portal + ArgusV6LaunchMath (R-POR-4/6/8/13, R-MCAP-2: terms, seed, exclusions, launchWithPermit digest, EIP-3009, Permit2 witness)",
+ "file": "src/ArgusV6Portal.sol",
+ "tests": [
+  "test/p1d/ArgusV6Portal.t.sol",
+  "test/p1d/ArgusV6PortalPermit.t.sol",
+  "test/p1d/ArgusV6PortalWiring.t.sol",
+  "test/p1d/fork/ArgusV6P1dFork.t.sol",
+  "test/integration/ArgusV6Integration.t.sol",
+  "test/fullline/ArgusV6FullLine.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "P1",
+   "file": "src/libraries/ArgusV6LaunchMath.sol",
+   "desc": "launchWithPermit digest: the chain id dropped (cross-chain replay)",
+   "find": "abi.encode(LAUNCH_TYPEHASH, block.chainid, portal, keccak256(abi.encode(p)), signer, total, p.deadline)",
+   "replace": "abi.encode(LAUNCH_TYPEHASH, uint256(0), portal, keccak256(abi.encode(p)), signer, total, p.deadline)"
+  },
+  {
+   "id": "P2",
+   "file": "src/libraries/ArgusV6LaunchMath.sol",
+   "desc": "launchWithPermit digest: the signer dropped",
+   "find": "abi.encode(LAUNCH_TYPEHASH, block.chainid, portal, keccak256(abi.encode(p)), signer, total, p.deadline)",
+   "replace": "abi.encode(LAUNCH_TYPEHASH, block.chainid, portal, keccak256(abi.encode(p)), address(0), total, p.deadline)"
+  },
+  {
+   "id": "P3",
+   "file": "src/libraries/ArgusV6LaunchMath.sol",
+   "desc": "launchWithPermit digest: the launch params dropped (a signature authorises any launch)",
+   "find": "abi.encode(LAUNCH_TYPEHASH, block.chainid, portal, keccak256(abi.encode(p)), signer, total, p.deadline)",
+   "replace": "abi.encode(LAUNCH_TYPEHASH, block.chainid, portal, bytes32(0), signer, total, p.deadline)"
+  },
+  {
+   "id": "P4",
+   "file": "src/libraries/ArgusV6LaunchMath.sol",
+   "desc": "EIP-3009: the nonce is not the launch digest",
+   "find": "d.signer, address(this), total, 0, p.deadline, digest, d.signature",
+   "replace": "d.signer, address(this), total, 0, p.deadline, bytes32(uint256(p.deadline)), d.signature"
+  },
+  {
+   "id": "P5",
+   "file": "src/libraries/ArgusV6LaunchMath.sol",
+   "desc": "EIP-3009: validBefore is not the launch deadline",
+   "find": "d.signer, address(this), total, 0, p.deadline, digest, d.signature",
+   "replace": "d.signer, address(this), total, 0, type(uint256).max, digest, d.signature"
+  },
+  {
+   "id": "P6",
+   "file": "src/libraries/ArgusV6LaunchMath.sol",
+   "desc": "Permit2 witness: the raw digest, not ArgusV6LaunchWitness(launchDigest)",
+   "find": "bytes32 witness = keccak256(abi.encode(WITNESS_TYPEHASH, digest));",
+   "replace": "bytes32 witness = digest;"
+  },
+  {
+   "id": "P7",
+   "file": "src/libraries/ArgusV6LaunchMath.sol",
+   "desc": "Permit2 witness type string without the TokenPermissions tail",
+   "find": "\"ArgusV6LaunchWitness witness)ArgusV6LaunchWitness(bytes32 launchDigest)TokenPermissions(address token,uint256 amount)\";",
+   "replace": "\"ArgusV6LaunchWitness witness)ArgusV6LaunchWitness(bytes32 launchDigest)\";"
+  },
+  {
+   "id": "P8",
+   "file": "src/libraries/ArgusV6LaunchMath.sol",
+   "desc": "Permit2: the bound (maxSeedQuote) pulled, not the seed actually needed",
+   "find": "uint256 need = seed + p.openingBuyQuote;",
+   "replace": "uint256 need = p.maxSeedQuote + p.openingBuyQuote;"
+  },
+  {
+   "id": "P9",
+   "file": "src/libraries/ArgusV6LaunchMath.sol",
+   "desc": "Permit2 batch: the fee leg pulls the launcher's bound, not the fee",
+   "find": "details[1] = ISignatureTransfer.SignatureTransferDetails(feeRouter, fee);",
+   "replace": "details[1] = ISignatureTransfer.SignatureTransferDetails(feeRouter, p.maxLaunchFee);"
+  },
+  {
+   "id": "P10",
+   "file": "src/libraries/ArgusV6LaunchMath.sol",
+   "desc": "USDC: the EIP-3009 total omits the launch fee",
+   "find": "return p.quote == USDC ? seed + p.openingBuyQuote + fee : ",
+   "replace": "return p.quote == USDC ? seed + p.openingBuyQuote : "
+  },
+  {
+   "id": "P11",
+   "file": "src/libraries/ArgusV6LaunchMath.sol",
+   "desc": "USDC: the launch fee is never forwarded to the FeeRouter",
+   "find": "            if (fee != 0) {\n",
+   "replace": "            if (false) {\n"
+  },
+  {
+   "id": "P12",
+   "file": "src/libraries/ArgusV6LaunchMath.sol",
+   "desc": "R-MCAP-2: start tick (quote = currency1) snapped down, below START_MCAP_USD",
+   "find": "tickStart = _ceilSpacing(up + 1);",
+   "replace": "tickStart = _floorSpacing(up + 1);"
+  },
+  {
+   "id": "P13",
+   "file": "src/libraries/ArgusV6LaunchMath.sol",
+   "desc": "R-MCAP-2: bond tick (quote = currency0) snapped past the bond",
+   "find": "tickBond = _ceilSpacing(-down);",
+   "replace": "tickBond = _floorSpacing(-down);"
+  },
+  {
+   "id": "P14",
+   "file": "src/ArgusV6Portal.sol",
+   "desc": "launchWithPermit: the relayer, not the signer, becomes the creator",
+   "find": "(Terms memory t, Ctx memory c) = _prepare(p, d.signer);",
+   "replace": "(Terms memory t, Ctx memory c) = _prepare(p, msg.sender);"
+  },
+  {
+   "id": "P15",
+   "file": "src/ArgusV6Portal.sol",
+   "desc": "R-POR-6: the seed rounds down",
+   "find": "t.seed = FullMath.mulDivRoundingUp(SEED_USD_CENTS * 1e16, 10 ** t.decimals, t.price);",
+   "replace": "t.seed = FullMath.mulDiv(SEED_USD_CENTS * 1e16, 10 ** t.decimals, t.price);"
+  },
+  {
+   "id": "P16",
+   "file": "src/ArgusV6Portal.sol",
+   "desc": "R-POR-4: the terms hash omits the basket composition",
+   "find": "r.basketCompositionHash(quote), // 0 for TOKEN (P2b)",
+   "replace": "bytes32(0), // 0 for TOKEN (P2b)"
+  },
+  {
+   "id": "P17",
+   "file": "src/ArgusV6Portal.sol",
+   "desc": "R-POR-4: the terms hash omits the quote's price sources",
+   "find": "                r.priceSourceHash(quote),\n",
+   "replace": "                bytes32(0),\n"
+  },
+  {
+   "id": "P18",
+   "file": "src/ArgusV6Portal.sol",
+   "desc": "the dividend-share exactness check removed",
+   "find": "        if (((BPS - t.treasuryBps) * p.alloc[uint8(Lane.DIVIDENDS)]) % BPS != 0) revert DividendShareNotExact();\n",
+   "replace": ""
+  },
+  {
+   "id": "P19",
+   "file": "src/ArgusV6Portal.sol",
+   "desc": "duplicate snipe-list entries allowed",
+   "find": "                if (p.snipeList[j] == a) revert DuplicateSnipe(a);\n",
+   "replace": ""
+  },
+  {
+   "id": "P20",
+   "file": "src/ArgusV6Portal.sol",
+   "desc": "§5 step 6: the FeeRouter is not excluded from dividends",
+   "find": "            w.identityClaims,\n            feeRouter\n        ];",
+   "replace": "            w.identityClaims,\n            w.identityClaims\n        ];"
+  },
+  {
+   "id": "P21",
+   "file": "src/ArgusV6Portal.sol",
+   "desc": "§5 step 12: the opening buy may cross the bond",
+   "find": "        if (c.q0 ? tick <= c.tickBond : tick >= c.tickBond) revert BundleCrossedTheBond();\n",
+   "replace": ""
+  },
+  {
+   "id": "P22",
+   "file": "src/ArgusV6Portal.sol",
+   "desc": "§5 step 12: the opening buy's minTokensOut not enforced",
+   "find": "        if (out < p.minTokensOut) revert Slippage();\n",
+   "replace": ""
+  },
+  {
+   "id": "P23",
+   "file": "src/ArgusV6Portal.sol",
+   "desc": "R-POR-8: the Zap is not reserved",
+   "find": "|| addr == w.lockVault || addr == w.basketFactory || addr == w.zap",
+   "replace": "|| addr == w.lockVault || addr == w.basketFactory"
+  },
+  {
+   "id": "P24",
+   "file": "src/ArgusV6Portal.sol",
+   "desc": "_pull trusts a call's success and ignores a false return",
+   "find": "return ok && token.code.length != 0 && (ret.length == 0 || (ret.length == 32 && abi.decode(ret, (bool))));",
+   "replace": "return ok;"
+  },
+  {
+   "id": "P25",
+   "file": "src/ArgusV6Portal.sol",
+   "desc": "launch: the launch fee pull unchecked",
+   "find": "        if (fee != 0 && !_pull(USDC, msg.sender, feeRouter, fee)) revert LaunchFeeUnpaid();\n",
+   "replace": "        if (fee != 0) _pull(USDC, msg.sender, feeRouter, fee);\n"
+  }
+ ]
+}

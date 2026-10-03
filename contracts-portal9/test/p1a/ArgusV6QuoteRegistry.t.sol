@@ -838,6 +838,35 @@ contract ArgusV6QuoteRegistryTest is Test {
         (p, ok) = _price(QHI);
         assertFalse(ok, "two pools out of band are refused");
         assertEq(p, 0);
+        // R16a (mutant Q1): the band is measured against the LOWER price. 1.0001^25 is 25.03 bps above the lower price
+        // (out of a 25 bps band) but only 24.97 bps below the higher one; 1.0001^24 is inside either way.
+        aeroHi.setMeanTick(25);
+        (, ok) = _price(QHI);
+        assertFalse(ok, "25 ticks: just out of band, relative to the lower price");
+        aeroHi.setMeanTick(24);
+        (, ok) = _price(QHI);
+        assertTrue(ok, "24 ticks: in band");
+    }
+
+    /// @notice R-QR-3 (v2.10 two-pool rule): a TWAP + a current-price pool price at the TWAP's value, also when the
+    ///         primary failed and the two left are [current-price, TWAP] in that order (R16a, mutant Q3).
+    function test_R_QR_3_twapPlusCurrentPricesAtTheTwapWhenPrimaryFails() public {
+        v3Hi.setMeanTick(0);
+        _setV4Tick(v4KeyHi, 10);
+        aeroHi.setMeanTick(0);
+        _set(
+            QHI,
+            _three(
+                _twap(address(v3f), address(v3Hi), 600, 1),
+                _v4(v4KeyHi, 1),
+                _twap(address(aerof), address(aeroHi), 600, 1)
+            ),
+            25
+        );
+        v3Hi.setRevertObserve(true); // the primary fails and is left out
+        (uint256 p, bool ok) = _price(QHI);
+        assertTrue(ok);
+        assertEq(p, _expected(0, false, 18, 6), "the TWAP prices; the v4 spot only checks");
     }
 
     /// @notice R-QR-3: TWAP + v4 cross-check - the TWAP prices, the v4 spot only checks; out of band, refused.

@@ -1,0 +1,119 @@
+{
+ "contract": "ArgusV6QuoteRegistry pricing and basket composition (R-QR-3, R-QR-7, R-BSK-2/3)",
+ "file": "src/ArgusV6QuoteRegistry.sol",
+ "tests": [
+  "test/p1a/ArgusV6QuoteRegistry.t.sol",
+  "test/p2b/ArgusV6Baskets.t.sol",
+  "test/p1c/ArgusV6TaxHookBond.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "Q1",
+   "desc": "two-pool band measured against the higher price (looser band)",
+   "find": "return (hi - lo) * 10_000 <= lo * bps;",
+   "replace": "return (hi - lo) * 10_000 <= hi * bps;"
+  },
+  {
+   "id": "Q2",
+   "desc": "two agreeing TWAPs price at the first, not their mean",
+   "find": "if (twapCount == 2) price = (prices[0] + prices[1]) / 2;",
+   "replace": "if (twapCount == 2) price = prices[0];"
+  },
+  {
+   "id": "Q3",
+   "desc": "TWAP + current-price pair prices at the first read, even when it is the current-price pool",
+   "find": "else price = twap[0] ? prices[0] : prices[1];",
+   "replace": "else price = prices[0];"
+  },
+  {
+   "id": "Q4",
+   "desc": "three pools: the median is the middle slot after one pass, not the true median",
+   "find": "return a > b ? a : b;",
+   "replace": "return b;"
+  },
+  {
+   "id": "Q5",
+   "desc": "a current-price-only pool may price alone (R-QR-3)",
+   "find": "        if (twapCount == 0) return (0, false);\n",
+   "replace": ""
+  },
+  {
+   "id": "Q6",
+   "desc": "a failing pool fails the whole price instead of being left out (R-QR-3 fallback lost)",
+   "find": "if (!readOk) continue;",
+   "replace": "if (!readOk) return (0, false);"
+  },
+  {
+   "id": "Q7",
+   "desc": "two pools out of band still price",
+   "find": "            if (!_withinBand(prices[0], prices[1], q.maxDeviationBps)) return (0, false);\n",
+   "replace": ""
+  },
+  {
+   "id": "Q8",
+   "desc": "constituent value ignores its decimals (always 1e18)",
+   "find": "return Math.mulDiv(raw, p, 10 ** dec);",
+   "replace": "return Math.mulDiv(raw, p, 1e18);"
+  },
+  {
+   "id": "Q9",
+   "desc": "basket price composed even when a constituent is revoked",
+   "find": "            if (c.revoked) return (0, false);\n",
+   "replace": ""
+  },
+  {
+   "id": "Q10",
+   "desc": "basket bondPrice view: updatedAt is not the oldest constituent's",
+   "find": "                if (b.updatedAt < updatedAt) updatedAt = b.updatedAt;\n",
+   "replace": ""
+  },
+  {
+   "id": "Q11",
+   "desc": "basketCompositionHash over the constituents only (R-QR-7 composition, terms hash)",
+   "find": "bytes32 h = keccak256(abi.encode(cs, us));",
+   "replace": "bytes32 h = keccak256(abi.encode(cs));"
+  },
+  {
+   "id": "Q12",
+   "desc": "admitBasket accepts a revoked constituent",
+   "find": "if (!c.admitted || c.revoked || c.kind != QuoteKind.TOKEN) revert BadConstituent(cs[i]);",
+   "replace": "if (!c.admitted || c.kind != QuoteKind.TOKEN) revert BadConstituent(cs[i]);"
+  },
+  {
+   "id": "Q13",
+   "desc": "basket minCrankRaw ($1) rounded down",
+   "find": "Math.mulDiv(1e36, 1, price, Math.Rounding.Ceil)",
+   "replace": "Math.mulDiv(1e36, 1, price, Math.Rounding.Floor)"
+  },
+  {
+   "id": "Q14",
+   "desc": "refreshBondPrice on a basket uses cached constituent prices (force ignored)",
+   "find": "(p, ok) = force ? _refreshBond(c, cq) : _bondFor(c, cq, maxAge);",
+   "replace": "(p, ok) = _bondFor(c, cq, maxAge);"
+  },
+  {
+   "id": "Q15",
+   "desc": "shared bond price: an entry exactly maxAge old counts as stale",
+   "find": "if (b.updatedAt != 0 && block.number - b.updatedAt <= maxAge) return (b.price, true);",
+   "replace": "if (b.updatedAt != 0 && block.number - b.updatedAt < maxAge) return (b.price, true);"
+  },
+  {
+   "id": "Q16",
+   "desc": "setPricePools keeps the old shared bond price (R-QR-7: must clear it)",
+   "find": "        delete _bondPrices[quote]; // R-QR-7: cleared, so the next refresh reads the new primary pool\n",
+   "replace": ""
+  },
+  {
+   "id": "Q17",
+   "desc": "a basket's priceSourceHash ignores its constituents' price sources",
+   "find": "return keccak256(abi.encode(basketCompositionHash[quote], hs));",
+   "replace": "return basketCompositionHash[quote];"
+  },
+  {
+   "id": "Q18",
+   "desc": "the bond refresh reads the first pool's spot path with the low-gas revert (revertOnLowGas true)",
+   "find": "(bool readOk, uint256 p) = _read(pools[0], q.decimals, false);",
+   "replace": "(bool readOk, uint256 p) = _read(pools[0], q.decimals, true);"
+  }
+ ]
+}

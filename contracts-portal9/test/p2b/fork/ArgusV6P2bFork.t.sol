@@ -546,6 +546,46 @@ contract ArgusV6P2bForkTest is Test {
         }
     }
 
+    /// @notice R-BSK-5 / I-14 on Arc (R16a, mutants Z6 and Z9): a launch token sent to the Zap outside a zap is swept
+    ///         back to the next buyer, so the Zap still ends the buy holding nothing; a sell with no out token delivers
+    ///         every redeemed constituent to the named recipient, not to the caller.
+    function test_fork_R_BSK_5_zapSweepsStrayAndPaysTheRecipient() public {
+        address[] memory cs = _pair(USDC, EURC);
+        ArgusV6Basket b = _create(cs, _units(cs, 0.5e18), "UE50");
+        address token = _launch(b, true, 0);
+        vm.warp(vm.getBlockTimestamp() + 3);
+        vm.roll(vm.getBlockNumber() + 1);
+        (PoolKey memory k,) = _key(token);
+        _zapBuy(b, k, USDC, 10e18);
+        // A stray launch token at the Zap; the next buy returns it to its caller.
+        vm.prank(USER);
+        assertTrue(IERC20(token).transfer(address(zap), 1e18));
+        uint256 held = IERC20(token).balanceOf(USER);
+        uint256 got = _zapBuy(b, k, USDC, 10e18);
+        assertEq(IERC20(token).balanceOf(USER), held + got + 1e18, "the stray comes back with the buy");
+        _assertZapEmpty(b, token);
+        // SELL to the constituents themselves, for another recipient.
+        address recipient = address(0xBEEF5);
+        uint256 u0 = IERC20(USDC).balanceOf(USER);
+        uint256 e0 = IERC20(EURC).balanceOf(USER);
+        IArgusV6Zap.SellParams memory s;
+        s.launchKey = k;
+        s.tokensIn = IERC20(token).balanceOf(USER);
+        s.minBasketOut = 1;
+        s.recipient = recipient;
+        s.deadline = vm.getBlockTimestamp();
+        vm.startPrank(USER, USER);
+        IERC20(token).approve(address(zap), s.tokensIn);
+        uint256 baskets = zap.sell(s);
+        vm.stopPrank();
+        uint256[] memory out = b.amountsFor(baskets, false);
+        assertEq(IERC20(cs[0]).balanceOf(recipient), out[0], "constituent 0 to the recipient");
+        assertEq(IERC20(cs[1]).balanceOf(recipient), out[1], "constituent 1 to the recipient");
+        assertEq(IERC20(USDC).balanceOf(USER), u0, "nothing to the caller");
+        assertEq(IERC20(EURC).balanceOf(USER), e0, "nothing to the caller");
+        _assertZapEmpty(b, token);
+    }
+
     /// @notice R-BSK-5 per-leg `minOut`, the buy's `minTokensOut` and the sell's `minOut` on Arc's real pools: each is
     ///         enforced, and a refused zap moves nothing.
     function test_fork_R_BSK_5_zapSlippageBounds() public {

@@ -245,10 +245,30 @@ contract ArgusV6BasketsTest is P2bBasketsBase {
         assertEq(IERC20(USDC).balanceOf(address(factory)), 0);
     }
 
+    /// @notice R-BSK-2 / R-QR-7: a basket's `minCrankRaw` is $1 of basket ROUNDED UP, at a price that does not divide
+    ///         1e36: the smallest raw amount worth at least $1 (R16a, mutant Q13).
+    function test_R_BSK_2_minCrankRawRoundsUpAtAnIndivisiblePrice() public {
+        // 0.5 USDC + 0.0002500007 A18 at $2,000 = $1.0000014 per basket.
+        (address[] memory cs, uint256[] memory us) = _two(USDC, 0.5e6, address(a18), 0.0002500007e18);
+        _fundSafe(USDC, us[0]);
+        _fundSafe(address(a18), us[1]);
+        vm.prank(SAFE);
+        address b = factory.create(cs, us, "USDC/A18 odd", "UAO");
+        (uint256 price,, bool ok) = reg.priceUsd(b);
+        assertTrue(ok);
+        assertEq(price, 1.0000014e18);
+        assertTrue(1e36 % price != 0, "precondition: the price does not divide 1e36");
+        uint256 m = reg.minCrankRaw(b);
+        assertGe(m * price, 1e36, "worth at least $1");
+        assertLt((m - 1) * price, 1e36, "the smallest such amount");
+    }
+
     /// @notice R-BSK-2 shape checks: 2..MAX_CONSTITUENTS, equal lengths, non-zero unit amounts that fit 96 bits, no
     ///         zero address, no duplicate, no nested basket.
     function test_R_BSK_2_shapeRefusals() public {
         uint256 max = factory.MAX_CONSTITUENTS();
+        // R16a (mutant BF3): the cap is the measured value, 3 (BSK-3, §0.3 #14), not just whatever the factory says.
+        assertEq(max, 3, "MAX_CONSTITUENTS is 3");
         address[] memory cs = new address[](1);
         uint256[] memory us = new uint256[](1);
         vm.startPrank(SAFE);
