@@ -1,9 +1,11 @@
 # Portal 9 CI gates (P0 Step 5). Every target is read-only on chain; nothing broadcasts.
-#   make ci      -> build (no warnings) + sizes + test + reqs
+#   make ci      -> build (no warnings) + sizes + test (no fork suites) + reqs. Deterministic, no network (v2.20 R15b Q5).
+#   make ci-fork -> build (no warnings) + the fork suites only (test/*/fork/*); refuses to run without ARC_RPC_URL.
+# Every run reports both (v2.20 §0.12 R15b Q5).
 SHELL := /bin/bash
 MAX_RUNTIME_BYTES ?= 24000   # PRD R-POR-12 / §9.2: every contract < 24,000 bytes (stricter than EIP-170's 24,576)
 
-.PHONY: ci build sizes test reqs reqs-strict stdjson fmt-check clean mutate mutate-check
+.PHONY: ci ci-fork fork-env build sizes test test-fork reqs reqs-strict stdjson fmt-check clean mutate mutate-check
 
 ci: build sizes test reqs
 
@@ -16,12 +18,26 @@ sizes:
 	forge build --sizes --json -D warnings > out/.sizes.json
 	python3 ../tools/check-sizes out/.sizes.json $(MAX_RUNTIME_BYTES)
 
-# TEST_ARGS: extra `forge test` arguments (empty by default). The GitHub workflow passes --no-match-path
-# 'test/*/fork/*' for its no-RPC lane (the fork tests fall back to a public Arc RPC when ARC_RPC_URL is unset) and runs
-# the fork suites in a separate lane.
+# The Arc fork suites (read-only, pinned block). They fall back to a public Arc RPC when ARC_RPC_URL is unset, so
+# `make ci` never runs them (a gate must not depend on a free endpoint) and `make ci-fork` refuses to run without it.
+FORK_TESTS := test/*/fork/*
+
+# TEST_ARGS: extra `forge test` arguments for `test` and `test-fork` (empty by default).
 TEST_ARGS ?=
 test:
-	forge test $(TEST_ARGS)
+	forge test --no-match-path '$(FORK_TESTS)' $(TEST_ARGS)
+
+ci-fork: fork-env build test-fork
+
+fork-env:
+	@if [ -z "$$ARC_RPC_URL" ]; then \
+		echo "make ci-fork: ARC_RPC_URL is not set. The fork suites ($(FORK_TESTS)) read Arc mainnet (chain 5042) at a" >&2; \
+		echo "pinned block; export ARC_RPC_URL=<an Arc RPC endpoint> and re-run. (\`make ci\` runs everything else.)" >&2; \
+		exit 1; \
+	fi
+
+test-fork: fork-env
+	forge test --match-path '$(FORK_TESTS)' $(TEST_ARGS)
 
 # Requirement coverage. Report only for now (P1a): strict fails on every later-phase row until those contracts exist.
 # OFF-CHAIN rows are excluded from both (PRD v2.9 §12).

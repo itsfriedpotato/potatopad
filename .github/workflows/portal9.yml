@@ -8,13 +8,13 @@
 # the test of this file.
 #
 # Lanes:
-#   gate  `FOUNDRY_PROFILE=ci make ci` with the fork tests excluded: build with -D warnings, the < 24,000-byte size
-#         gate (tools/check-sizes), every non-fork test (ci profile: 5,000 fuzz runs, invariants 512 x 500), and
-#         tools/check-reqs. The fork tests are excluded here because, with ARC_RPC_URL unset, they fall back to a
-#         public Arc RPC (e.g. test/p1c/fork/ArgusV6P1cFork.t.sol); a gate must not depend on a free endpoint.
-#   fork  the test/*/fork/* suites against ARC_RPC_URL (read-only eth_call / storage reads at a pinned block; nothing
-#         broadcasts). Only when the secret exists; secrets are not passed to pull requests from forks, so it is
-#         skipped there too.
+#   gate  `FOUNDRY_PROFILE=ci make ci`: build with -D warnings, the < 24,000-byte size gate (tools/check-sizes), every
+#         non-fork test (ci profile: 5,000 fuzz runs, invariants 512 x 500) and tools/check-reqs. Since R16a (spec
+#         v2.20 §0.12 R15b Q5) `make ci` itself excludes the fork suites: with ARC_RPC_URL unset they fall back to a
+#         public Arc RPC (e.g. test/p1c/fork/ArgusV6P1cFork.t.sol), and a gate must not depend on a free endpoint.
+#   fork  `make ci-fork`: the test/*/fork/* suites against ARC_RPC_URL (read-only eth_call / storage reads at a pinned
+#         block; nothing broadcasts); the target refuses to run without ARC_RPC_URL. Only when the secret exists;
+#         secrets are not passed to pull requests from forks, so it is skipped there too.
 # The contracts-ark workflows are separate and untouched.
 # =============================================================================
 
@@ -54,7 +54,7 @@ jobs:
           forge --version
           python3 --version
       - name: make ci (build -D warnings, sizes, tests without fork suites, reqs)
-        run: make ci TEST_ARGS="--no-match-path 'test/*/fork/*'"
+        run: make ci
       - name: Sizes (runtime bytes, limit 24,000)
         if: always()
         run: python3 ../tools/check-sizes out/.sizes.json 24000
@@ -90,5 +90,5 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@82dee4ba654bd2146511f85f0d013af94670c4de # v1.4.0
         with:
           version: v1.7.1
-      - name: Fork suites (Arc, pinned block, read-only)
-        run: forge test --match-path 'test/*/fork/*'
+      - name: make ci-fork (build -D warnings, the fork suites only; Arc, pinned block, read-only)
+        run: make ci-fork
