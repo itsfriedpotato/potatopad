@@ -1,6 +1,6 @@
 # Portal 9 requirements index
 
-Source: `ARGUS_PORTAL9_PRD_FINAL_v2.17_2026-10-03.md` (v2.17; the R-ID set and levels are unchanged since v2.8, `tools/check-reqs` verifies it). Status comes from §0 (open items) and §13 (engineering status key).
+Source: `ARGUS_PORTAL9_PRD_FINAL_v2.20_2026-10-03.md` (v2.20; the R-ID set and levels are unchanged since v2.8, `tools/check-reqs` verifies it). Status comes from §0 (open items) and §13 (engineering status key).
 
 **Count.** 115 R-IDs are defined in the spec. Counted with `grep -oE '\*\*R-[A-Z]+-[0-9]+[a-z]?' | sort -u`; every R-ID referenced anywhere in the spec is among them.
 
@@ -72,7 +72,7 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-TOK-1 | MUST | ArgusV6Token | P1 | DECIDED | on-chain | | v2.11 (P1b Q-B1): reads its Portal from the deploying TokenFactory's `portal()`, as built |
 | R-TOK-2 | MUST | ArgusV6Token | P1 | DECIDED | on-chain | | |
 | R-TOK-3 | MUST | ArgusV6Token | P1 | DECIDED | on-chain | | |
-| R-TOK-4 | MUST | ArgusV6Token | P1 | DECIDED | on-chain | LV-q4 | Vault exclusion from dividends is frozen at launch |
+| R-TOK-4 | MUST | ArgusV6Token | P1 | DECIDED | on-chain | LV-q4 | Vault exclusion from dividends is frozen at launch. v2.19 (R15a Q2, ESCROW-03): the constructor also excludes the token's own address, built R15b (`test_ESCROW03_tokensAtTokenAddressEarnNothing`, `test_ESCROW03_tokenSelfAddressDividends`); the token's init-code hash changed |
 | R-TOK-5 | MUST | ArgusV6Token, ArgusV6LineControl | P1 | DECIDED | on-chain | | |
 | R-TOK-6 | MUST | ArgusV6Token | P1 | DECIDED | on-chain | | v2.11 (P1b Q-B2): `bindHook` takes LineControl and checks its bound parts are excluded; the Portal checks the rest of §5 step 6, as built |
 | R-ESC-1 | MUST | ArgusV6Escrow | P1 | DECIDED | on-chain | | |

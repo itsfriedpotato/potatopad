@@ -1,0 +1,108 @@
+{
+ "contract": "ArgusV6TakeoverDesk (re-run after the P5 base, plus new mutants)",
+ "file": "src/ArgusV6TakeoverDesk.sol",
+ "tests": [
+  "test/p2b/ArgusV6TakeoverDesk.t.sol",
+  "test/p2b/ArgusV6TakeoverDeskInvariant.t.sol",
+  "test/p2b/ArgusV6TakeoverDeskIntegration.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "D1",
+   "desc": "approve allowed with 0 open applications (!= 1 -> > 1)",
+   "find": "if (openCount(token) != 1) revert Contested();",
+   "replace": "if (openCount(token) > 1) revert Contested();",
+   "equivalent": "approve() first reverts Lapsed unless now < appliedAt + lapse, so the application being approved is itself open and openCount(token) >= 1; `> 1` and `!= 1` therefore refuse exactly the same states"
+  },
+  {
+   "id": "D2",
+   "desc": "approve at exactly the lapse",
+   "find": "if (block.timestamp >= uint256(a.appliedAt) + a.snap.lapse) revert Lapsed(appId);",
+   "replace": "if (block.timestamp > uint256(a.appliedAt) + a.snap.lapse) revert Lapsed(appId);"
+  },
+  {
+   "id": "D3",
+   "desc": "approve ignores the inactivity window",
+   "find": "if (block.timestamp < uint256(IArgusV6CreatorRegistry(registry).lastActive(token)) + a.snap.inactivityWindow) {",
+   "replace": "if (block.timestamp < uint256(IArgusV6CreatorRegistry(registry).lastActive(token))) {"
+  },
+  {
+   "id": "D4",
+   "desc": "approve does not credit the router's fee",
+   "find": "        routerFeesOwed += fee;\n",
+   "replace": ""
+  },
+  {
+   "id": "D5",
+   "desc": "burn uses holdBps (burns the whole deposit)",
+   "find": "uint256 burned = uint256(a.snap.burnBps) * IERC20(token).totalSupply() / BPS;",
+   "replace": "uint256 burned = uint256(a.snap.holdBps) * IERC20(token).totalSupply() / BPS;"
+  },
+  {
+   "id": "D6",
+   "desc": "refund forgets the USDC fee",
+   "find": "        _credit(a.applicant, address(usdc), a.snap.fee);\n",
+   "replace": ""
+  },
+  {
+   "id": "D7",
+   "desc": "withdraw does not zero the pull balance",
+   "find": "        refundOf[msg.sender][asset] = 0;\n",
+   "replace": ""
+  },
+  {
+   "id": "D8",
+   "desc": "pending cap off by one",
+   "find": "if (pending.length >= MAX_PENDING_PER_TOKEN) revert TooManyApplications(token);",
+   "replace": "if (pending.length > MAX_PENDING_PER_TOKEN) revert TooManyApplications(token);"
+  },
+  {
+   "id": "D9",
+   "desc": "reserved applicants accepted",
+   "find": "if (p.isReserved(token, msg.sender)) revert ReservedApplicant(msg.sender);",
+   "replace": "if (false) revert ReservedApplicant(msg.sender);"
+  },
+  {
+   "id": "D10",
+   "desc": "cancelAll callable by anyone",
+   "find": "if (msg.sender != registry) revert NotRegistry();",
+   "replace": "if (false) revert NotRegistry();"
+  },
+  {
+   "id": "D11",
+   "desc": "expire one second early (< -> <=, inverted)",
+   "find": "if (block.timestamp < uint256(a.appliedAt) + a.snap.lapse) revert NotLapsed(appId);",
+   "replace": "if (block.timestamp + 1 < uint256(a.appliedAt) + a.snap.lapse) revert NotLapsed(appId);"
+  },
+  {
+   "id": "D12",
+   "desc": "openCount counts an application at its lapse second",
+   "find": "if (block.timestamp < uint256(a.appliedAt) + a.snap.lapse) ++n;",
+   "replace": "if (block.timestamp <= uint256(a.appliedAt) + a.snap.lapse) ++n;"
+  },
+  {
+   "id": "D13",
+   "desc": "swap-remove loses the moved id",
+   "find": "        pending[slot - 1] = last;\n",
+   "replace": ""
+  },
+  {
+   "id": "D14",
+   "desc": "deposit sized by burnBps",
+   "find": "uint256 deposit = snap.holdBps * IERC20(token).totalSupply() / BPS;",
+   "replace": "uint256 deposit = snap.burnBps * IERC20(token).totalSupply() / BPS;"
+  },
+  {
+   "id": "D15",
+   "desc": "setHoldBps allows hold below burn",
+   "find": "        if (_params.burnBps > x) revert BurnAboveHold(_params.burnBps, x);\n",
+   "replace": ""
+  },
+  {
+   "id": "D16",
+   "desc": "withdrawRouterFees does not zero the owed fees",
+   "find": "        routerFeesOwed = 0;\n",
+   "replace": ""
+  }
+ ]
+}
