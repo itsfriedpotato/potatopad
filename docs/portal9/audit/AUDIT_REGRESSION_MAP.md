@@ -10,6 +10,7 @@ A test counts as proving only if its assertion would fail were the Portal 8 bug 
 **Test references** are `ref:path::test`, with `path` under `contracts-portal9/test/`:
 - `main:` = `origin/portal9/main` (f6e56e65);
 - `p4c:` = `portal9/p4c-bucket-split` (f69791a2, not yet merged into main).
+- `p5diff:` = `portal9/p5-diff` (R16b, spec v2.20; based on `portal9/p5-fixes` 26f35bce, not yet merged).
 
 No finding depends on `portal9/p2b-baskets`.
 
@@ -114,7 +115,7 @@ the finding's fix.
 
 | ID | Title | Status | Req | Proving tests | Verdict |
 |---|---|---|---|---|---|
-| HOOK-11 | Underflow and lifetime cap reachable under adjustable fees | fixed | R-HOOK-3, R-HOOK-6 | main:p1c/ArgusV6TaxHook.t.sol::test_R_HOOK_6_accrualReclassifiedAndNoDustAccrual touches the area but runs at `treasuryBps` = 3,000; `P1cBase._launch` hard-codes 3,000, so the case could not be reached. **R15b:** `P1cBase.Cfg` takes a per-test split (default unchanged at 3,000); main:p1c/ArgusV6TaxHook.t.sol::testFuzz_HOOK11_zeroTreasuryFullDividendRetiredCarry (treasury 0, 100% dividends, sell-out, retired carry, dust; §3.3) and ::test_HOOK11_retiredCarryAboveFeeClamped (a whole-wei retired carry above the fee, written with `vm.store` because ~1e11 retirements are needed to reach it naturally; drives the `reclassified <= fee` clamp) | **PROVEN** (R15b, §3.3) |
+| HOOK-11 | Underflow and lifetime cap reachable under adjustable fees | fixed | R-HOOK-3, R-HOOK-6 | main:p1c/ArgusV6TaxHook.t.sol::test_R_HOOK_6_accrualReclassifiedAndNoDustAccrual touches the area but runs at `treasuryBps` = 3,000; `P1cBase._launch` hard-codes 3,000, so the case could not be reached. **R15b:** `P1cBase.Cfg` takes a per-test split (default unchanged at 3,000); main:p1c/ArgusV6TaxHook.t.sol::testFuzz_HOOK11_zeroTreasuryFullDividendRetiredCarry (treasury 0, 100% dividends, sell-out, retired carry, dust; §3.3) and ::test_HOOK11_retiredCarryAboveFeeClamped (a whole-wei retired carry above the fee, written with `vm.store` because ~1e11 retirements are needed to reach it naturally; drives the `reclassified <= fee` clamp). **R16b (v2.20 §15 "HOOK-11 clamp edge", R15b Q4):** p5diff:p1c/ArgusV6TaxHook.t.sol::testFuzz_HOOK11_clampBoundReceiptsOverCountExactlyTheExcess pins the accepted edge's bound: `receipts()` over-counts by exactly the clamped excess and no more, the escrow stays solvent (within holdings + excess, and measured within holdings), and the excess is paid to the router as dividend surplus | **PROVEN** (R15b, §3.3); clamp edge **accepted §15** (v2.20), bound pinned (R16b) |
 | HOOK-12 | Block-opening tick NatSpec | off-chain (NatSpec) | §8 | — | off-chain |
 | PORTAL-07 | Template length differs from NatSpec | off-chain (NatSpec) | §8 | — | off-chain |
 | PORTAL-08 | `alloc[2] = 1` reverts late (`SharesNotWired`) | fixed | R-POR-3 | main:p1d/ArgusV6Portal.t.sol::test_R_POR_3_everyRefusalInStatedOrder (`DividendShareNotExact` before any deploy) | PROVEN |
@@ -165,6 +166,8 @@ the finding's fix.
 ### 3.3 HOOK-11: zero treasury, 100% dividends, retired carry
 
 **Done in R15b:** `testFuzz_HOOK11_zeroTreasuryFullDividendRetiredCarry` (dust bounded to [2, 200]: a gross of 1 is refused by design) and `test_HOOK11_retiredCarryAboveFeeClamped`. The spec below is kept as written in R15a.
+
+**R16b (spec v2.20 §15, R15b Q4):** the clamp edge is accepted; `testFuzz_HOOK11_clampBoundReceiptsOverCountExactlyTheExcess` (same file) is the test that pins its bound. It writes the state ~1e11 retirements would reach (retired carry, the same wei in `totalAcceptedRaw` and in the escrow's 6909 claims), drives the clamp with a dust fee below it, with and without an eligible holder, both orderings, and asserts: `receipts()` == fees booked before; `receipts()` == fees + the excess after, where excess = ledger reclassified delta − booked reclassified; a later unclamped buy adds exactly its fee; obligations ≤ holdings + excess (and, measured, ≤ holdings); `dividendSurplusOwed()` == the excess and `pushTreasury` pays exactly that to the router; every holder's claim then succeeds.
 
 - **File:** `test/p1c/ArgusV6TaxHook.t.sol`. Name: `testFuzz_HOOK11_zeroTreasuryFullDividendRetiredCarry(uint256 dust)`.
 - **Setup:** add `treasuryBps` and `alloc` overrides to `Cfg` in `test/p1c/P1cBase.sol` (today `_launch` hard-codes
