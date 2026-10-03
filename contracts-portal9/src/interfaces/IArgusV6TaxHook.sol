@@ -12,8 +12,11 @@ pragma solidity 0.8.26;
 ///         - Exemption classes FULL / SURCHARGE-ONLY / public (R-HOOK-4); `hookData` SEED/OPENING honoured only when
 ///           `sender == portal` (R-POR-7).
 ///         - Bond latch only from public-class swaps; no on-chain KOTH (R-HOOK-7); live-USD cached bond (R-MCAP-7).
-/// @dev The hook also implements v4's `IHooks` callbacks (callbacks accepted from the PoolManager only, R-HOOK-12);
-///      they are not repeated here. Not yet named by the PRD: the bind entry points (§5 steps 7 and 10) - P1.
+/// @dev The hook also implements v4's `IHooks` callbacks it has bits for (`beforeInitialize`, `beforeAddLiquidity`,
+///      `beforeSwap`, `afterSwap`), accepted from the PoolManager only (R-HOOK-12); not repeated here.
+///      P1c builder names (PORTAL9_P1C_REPORT.md): `bindSnipeList` (§5 step 7), `bindBond` (§5 step 10), `SEED`,
+///      `OPENING`, `bondTickLive`, `bondTickBlock`, the views and every event and error below except `FeeBooked`,
+///      `Bonded`, `PartialFill`, `InvalidAmount` and `ExactOutputInSnipeWindow` (the PRD's / Portal 8's).
 interface IArgusV6TaxHook {
     // ---------------------------------------------------------------- refusals kept from Portal 8 (R-HOOK-11)
     /// @notice Kept (Portal 8 `ArgusV5SwapCases.PartialFill`). The lane executor is exempt (R-HOOK-11, v2.5).
@@ -23,6 +26,25 @@ interface IArgusV6TaxHook {
     /// @notice Exact-output swaps refused inside the 3-second window, except exempt senders (R-HOOK-5, R-HOOK-11;
     ///         Portal 8 `ArgusV5TaxHook.ExactOutputInSnipeWindow`).
     error ExactOutputInSnipeWindow();
+
+    // ---------------------------------------------------------------- P1c errors
+    error NotPoolManager();
+    error NotPortal();
+    /// @notice The deployed address does not carry exactly the 0x28CC permission bits (R-HOOK-1).
+    error HookAddressNotValid(address self);
+    /// @notice A leg tax outside [`ArgusV6Fees.MIN_FEE_BPS`, `ArgusV6Fees.MAX_FEE_BPS`] (R-HOOK-2b constructor check).
+    error TaxOutOfBounds(uint16 buyTaxBps, uint16 sellTaxBps);
+    error ZeroAddress();
+    error AlreadyBound();
+    error NotBound();
+    error WrongPool(bytes32 got, bytes32 want);
+    /// @notice Not a dynamic-fee pool with tick spacing 200 (§5 step 8).
+    error PoolShapeRejected();
+    error QuoteNotInPair();
+    error AmountOverflow();
+    error BondMcapOutOfRange(uint256 bondMcapUsd);
+    /// @notice R-HOOK-12: an add that is not the launch's own position.
+    error OutsideLiquidity(address sender, address msgSender);
 
     // ---------------------------------------------------------------- events
     /// @notice Replaces Portal 8's `QuoteFeeTaken` (R-HOOK-9, HOOK-07). Indexers read this, not Transfers (§8.5).
@@ -38,12 +60,29 @@ interface IArgusV6TaxHook {
     );
     /// @notice Permanent latch (R-MCAP-7, R-HOOK-7).
     event Bonded(bytes32 indexed poolId, int24 tick, uint256 mcapUsd, uint256 quoteUsdPrice);
+    event PoolBound(bytes32 indexed poolId, address indexed token, bool quoteIsToken0);
+    /// @notice The count only: the list is in the launch calldata (Portal 8's shape).
+    event SnipeListBound(uint256 count);
+    event BondBound(int24 bondTick, uint256 bondMcapUsd, uint16 dividendShareBps, bool usdQuote);
+    /// @notice `bondTickLive` recomputed from the shared bond price (R-MCAP-7, R-QR-7).
+    event BondLevelUpdated(int24 bondTick, uint256 quoteUsdPrice);
+
+    // ---------------------------------------------------------------- binds (Portal-only, one-shot)
+    /// @notice §5 step 7: the launch's snipe list (<= 25, validated by the Portal). SURCHARGE-ONLY by `tx.origin` from
+    ///         `launchBlock + 1` while the 3-second surcharge window is live; public after it (R-HOOK-4, AR-2, v2.12).
+    function bindSnipeList(address[] calldata origins) external;
+
+    /// @notice §5 step 10: the USD-anchored bond tick (R-MCAP-2, R-MCAP-7) and the dividend share, read from the
+    ///         escrow (R-HOOK-6). Also caches the quote's decimals and `isUsd` from the QuoteRegistry and
+    ///         `BOND_MCAP_USD` from the Portal.
+    function bindBond(int24 bondTick) external;
 
     // ---------------------------------------------------------------- views
     /// @notice Exactly the two creator taxes (R-HOOK-2, HOOK-01).
     function totalFeeBps() external view returns (uint16 buyTaxBps, uint16 sellTaxBps);
 
-    /// @notice D4: include (R-HOOK-10, HOOK-08). Drop only if bytecode forces it, with M's sign-off.
+    /// @notice D4: include (R-HOOK-10, HOOK-08). The surcharge a public swap by `origin` would pay now, capped so tax
+    ///         plus surcharge <= 9,900 bps.
     function currentSurchargeBps(address origin, bool isBuy) external view returns (uint256);
 
     /// @notice Pool-orientation tick, clamped to `refTick +/- MAX_STEP * (b - refBlock)` (R-HOOK-8). The executor
@@ -56,7 +95,12 @@ interface IArgusV6TaxHook {
     /// @notice The bond latch (R-HOOK-7, R-MCAP-7).
     function bonded() external view returns (bool);
 
+    /// @notice R-HOOK-6: the dividend lane's share of every fee, read from the escrow at `bindBond`. The Portal checks
+    ///         it against the escrow's at §5 step 10 (`SharesNotWired`).
+    function dividendShareBps() external view returns (uint16);
+
     // ---------------------------------------------------------------- bond refresh (R-MCAP-7)
-    /// @notice Anyone may call; same rules and cost as the swap-path refresh.
+    /// @notice Anyone may call; same rules and cost as the swap-path refresh. Refreshes only, never latches, and
+    ///         respects the interval (R-MCAP-7, v2.12 Q-C5).
     function refreshBond() external;
 }
