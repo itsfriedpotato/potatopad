@@ -124,6 +124,30 @@ contract MockP1dCreatorRegistry is IArgusV6CreatorRegistry {
     function heartbeatBySig(address, uint8, uint256, bytes calldata) external pure {
         revert Unmodelled();
     }
+
+    // ---------------------------------------------------------------- P2a / v2.13 surface (R11c merge), not modelled
+    /// @dev Zero: the mock has no `wire` deployer (the real registry's is the Q-D1 constructor argument).
+    address public deployer;
+
+    function wire(address, address, address) external pure {
+        revert Unmodelled();
+    }
+
+    function recoverClosedLeg(address, uint256, uint8, address) external pure {
+        revert Unmodelled();
+    }
+
+    function reassignIdentity(address, PayoutConfig calldata) external pure {
+        revert Unmodelled();
+    }
+
+    function migrateIdentity(address, bytes32, uint256) external pure {
+        revert Unmodelled();
+    }
+
+    function markIdentityActive(address, bytes32) external pure {
+        revert Unmodelled();
+    }
 }
 
 /// @notice P1d mock of the TakeoverDesk (P2b): only the `portal()` and `registry()` getters the Portal's R-POR-11
