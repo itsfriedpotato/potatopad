@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Portal 9 R10 (E1h): Portal 8's crank history replayed under the PRD v2.13 crank rules (R-EX-2, DEC-1 option C).
+"""Portal 9 R10 (E1h): Portal 8's crank history replayed under the PRD crank rules (R-EX-2, DEC-1 option C).
+
+R10b (v2.14, P4b F-1): the default rules are v2.14, ONE BUCKET LEVEL PER GROUP. cap_g = CAP x share_g (a group under
+the $1 floor counts 0, so the other gets all of CAP); each level refills at cap_g / window per block, never above cap_g
+(a level above a new, smaller cap_g is cut to it, never raised); a group's allowance is its own level and its charge
+comes off it; fairQ is the quote for cap_g. As in the executor, both levels are stored (with the shared refill stamp)
+only when a group executes. --rules v2.13 (one shared level, allowance = level x share) and --rules v2 are kept for
+comparison. The per-crank replay takes the shares from the launch's allocation (constant), so there the levels never
+move against each other; the keeper simulation takes them from the simulated budgets at each call's start.
 
 Offline, Python 3 standard library only. Reads a Portal 8 log directory in the compact format of Andrew's
 crank_replay package ({"a","t","d","b","x","i"} per log): launched.json, bundles.json, state.json (or config.json),
@@ -27,7 +35,7 @@ Limits: a replay of what Portal 8 did, not a simulation of Portal 9 (a skipped c
 and the keeper would have retried); group shares for the allowance come from the launch's ALLOCATION, not the live
 budgets; Portal 8's taxes are clamped to Portal 9's 1-10% per leg; non-USDC quotes need a price (see --price).
 
-Usage: replay_v213.py DATADIR [--rules v2.13|v2] [--step 10] [--move 100] [--minfill 5000] [--window 1200]
+Usage: replay_v213.py DATADIR [--rules v2.14|v2.13|v2] [--step 10] [--move 100] [--minfill 5000] [--window 1200]
                       [--sim] [--pin BLOCK] [--price QUOTE=USD]
 DATADIR holds state.json (Andrew's eth_call snapshot) or config.json (the R10 chain rebuild; quote decimals read from
 chain). Quotes other than USDC are skipped unless --price gives them a USD price.
@@ -79,12 +87,28 @@ def theta(b_bps, s_bps):
 class Rules:
     def __init__(self, a):
         self.v2 = a.rules == "v2"
+        self.split = a.rules == "v2.14"  # one bucket level per group (v2.14, P4b F-1)
         self.step = a.step
         self.move = a.move
         self.k = a.move // a.step
         self.minfill = a.minfill / 1e4
         self.window = a.window
         self.mf = 1.0001 ** (a.move / 2.0)  # moveFactor: sqrt-price ratio of MAX_MOVE ticks
+
+
+def group_caps(cap, b_buy, b_liq, floor):
+    """v2.14: cap_g = CAP x share_g, a group under the floor counting 0 (budgets or allocation weights)."""
+    b_buy = 0.0 if b_buy < floor else b_buy
+    b_liq = 0.0 if b_liq < floor else b_liq
+    t = b_buy + b_liq
+    return (0.0, 0.0) if t <= 0 else (cap * b_buy / t, cap * b_liq / t)
+
+
+def levels_now(stored, caps, lvl_block, b, window):
+    """v2.14: each level refilled at cap_g / window per block and cut to cap_g; full at cap_g when never written."""
+    if lvl_block is None:
+        return dict(caps)
+    return {g: min(caps[g], stored[g] + caps[g] * (b - lvl_block) / window) for g in ("BUY", "LIQ")}
 
 
 def bucket_quote(y, ticks):
@@ -244,6 +268,9 @@ def replay(a, launched, state, bundles, ev, tokens, prices):
         refb = info["block"]
         open_block = info["block"]
         level, lvl_block, never = cap, None, True
+        # v2.14: shares from the allocation (as v2.13's allowance), so cap_g is constant per launch here
+        caps = dict(zip(("BUY", "LIQ"), group_caps(cap, sb, sl, 1))) if sb + sl > 0 else {"BUY": cap, "LIQ": cap}
+        stored = dict(caps)
         last = {"BUY": -10 ** 9, "LIQ": -10 ** 9}
         anchor_u, anchor_b = None, None
         for (b, i, kind, p) in sorted(ev[tok], key=lambda e: (e[0], e[1])):
@@ -277,6 +304,7 @@ def replay(a, launched, state, bundles, ev, tokens, prices):
             # bucket refill (lazy, like the executor)
             if not never:
                 level = min(cap, level + cap * (b - lvl_block) / R.window)
+            lv = levels_now(stored, caps, None if never else lvl_block, b, R.window)
             if budget < floor:
                 why = "DUST"
             elif b - last[g] < R.k:
@@ -289,7 +317,8 @@ def replay(a, launched, state, bundles, ev, tokens, prices):
                 bound = base * R.mf
                 own, oth = (sb, sl) if g == "BUY" else (sl, sb)
                 share = own / (own + oth) if own + oth > 0 else 1.0
-                allowance = level * share
+                allowance = lv[g] if R.split else level * share
+                cap_g = caps[g] if R.split else cap * share
                 yref = P.L * base
                 bq = bucket_quote(yref, allowance)
                 if g == "BUY":
@@ -307,7 +336,7 @@ def replay(a, launched, state, bundles, ev, tokens, prices):
                     if R.v2:
                         thr = R.minfill * full
                     else:
-                        fair = bucket_quote(yref, cap * share)
+                        fair = bucket_quote(yref, cap_g)
                         thr = R.minfill * min(full, fair)
                     if bq < thr:
                         why = "BUCKET"
@@ -318,6 +347,8 @@ def replay(a, launched, state, bundles, ev, tokens, prices):
                         else:
                             ch = charge_of(yref, size)
                             level = max(0.0, level - ch)
+                            lv[g] = max(0.0, lv[g] - ch)
+                            stored = lv
                             lvl_block, never = b, False
                             last[g] = b
                             if anchor_b != b:
@@ -367,19 +398,23 @@ def keeper_sim(a, launched, state, bundles, fees_by_tok, padd_by_tok, prices):
         evs = sorted(fl + padd_by_tok.get(tok, []), key=lambda e: (e[0], e[1]))
         budget = {"BUY": 0.0, "LIQ": 0.0}
         level, lvl_block = cap, None
+        stored = {"BUY": 0.0, "LIQ": 0.0}  # v2.14: both levels, written only by an executed group
+        split_block = None
         nxt = None  # next keeper block
         wait_start = {"BUY": None, "LIQ": None}
         slowed = False
         execs = Counter()
 
         def keeper_call(b):
-            nonlocal level, lvl_block, slowed
+            nonlocal level, lvl_block, slowed, stored, split_block
             if lvl_block is not None:
                 level = min(cap, level + cap * (b - lvl_block) / R.window)
             lvl_block = b
             u, y = P.u(), P.y()
             start_level = level
             sb, sl = budget["BUY"], budget["LIQ"]
+            cb, cl = group_caps(cap, sb, sl, floor)  # v2.14: start-of-call shares (Q-B1)
+            caps = {"BUY": cb, "LIQ": cl}
             for g in ("BUY", "LIQ"):
                 bud = budget[g]
                 own, oth = (sb, sl) if g == "BUY" else (sl, sb)
@@ -388,7 +423,9 @@ def keeper_sim(a, launched, state, bundles, fees_by_tok, padd_by_tok, prices):
                 bound_bound = False
                 if bud >= floor:
                     share = own / (own + oth)
-                    allowance = start_level * share
+                    lv = levels_now(stored, caps, split_block, b, R.window)
+                    allowance = lv[g] if R.split else start_level * share
+                    cap_g = caps[g] if R.split else cap * share
                     bq = bucket_quote(y, allowance)
                     if g == "BUY":
                         swap = bud
@@ -396,14 +433,16 @@ def keeper_sim(a, launched, state, bundles, fees_by_tok, padd_by_tok, prices):
                         cap_up = min(u * R.mf, u + bq / P.L)
                         swap = swap_share(bud, planned_up(P.L, u, P.lo, bud, cap_up), P.lo)
                     full = min(swap, y * (R.mf - 1.0))
-                    fair = bucket_quote(y, cap * share)
-                    if bq < R.minfill * min(full, fair):
+                    fair = bucket_quote(y, cap_g)
+                    if bq <= 0 or bq < R.minfill * min(full, fair):
                         bound_bound = True
                     else:
                         size = min(full, bq)
                         if size < full:
                             bound_bound = True
                         level = max(0.0, level - charge_of(y, size))
+                        lv[g] = max(0.0, lv[g] - charge_of(y, size))
+                        stored, split_block = lv, b
                         drawn = size if g == "BUY" else size * bud / swap if swap > 0 else 0.0
                         budget[g] = max(0.0, bud - drawn)
                         execs[g] += 1
@@ -470,7 +509,7 @@ def keeper_sim(a, launched, state, bundles, fees_by_tok, padd_by_tok, prices):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("datadir")
-    ap.add_argument("--rules", default="v2.13", choices=["v2.13", "v2"])
+    ap.add_argument("--rules", default="v2.14", choices=["v2.14", "v2.13", "v2"])
     ap.add_argument("--step", type=int, default=10)
     ap.add_argument("--move", type=int, default=100)
     ap.add_argument("--minfill", type=int, default=5000)
@@ -499,6 +538,7 @@ def main():
             "%s %d" % (k, r["skip_group"][(g, k)]) for k in REASONS)))
     if r["bucket_skips_by_tax"]:
         print("  BUCKET skips by launch tax (buy/sell bps): %s" % dict(r["bucket_skips_by_tax"]))
+    nonroom = r["skip"]["DUST"] + r["skip"]["RATE"] + r["skip"]["BUCKET"]
     if a.sim:
         s = keeper_sim(a, launched, state, bundles, fees, padd, prices)
         print("SIM|%s" % tag)
@@ -519,6 +559,12 @@ def main():
             over = [d for (d, t, g) in s["waits"] if d * BLOCK_S / 60 > 10]
             print("  waits longer than 10 min: %d (on %d launches)" % (
                 len(over), len({t for (d, t, g) in s["waits"] if d * BLOCK_S / 60 > 10})))
+        # v2.14 (P4b Q-B3) skip ceiling: all skips <= 12%; DUST + RATE + BUCKET <= 1%; slowed launches <= 5%
+        c1, c2 = 100.0 * tot / n, 100.0 * nonroom / n
+        c3 = 100.0 * s["slowed"] / s["launches"] if s["launches"] else 0.0
+        ok = c1 <= 12.0 and c2 <= 1.0 and c3 <= 5.0
+        print("CEILING|all skips %.1f%% (<= 12) | DUST+RATE+BUCKET %.1f%% (<= 1) | slowed launches %d of %d = %.1f%% "
+              "(<= 5) | %s" % (c1, c2, s["slowed"], s["launches"], c3, "PASS" if ok else "FAIL"))
 
 
 if __name__ == "__main__":

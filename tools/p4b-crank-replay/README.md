@@ -1,6 +1,6 @@
-# Portal 8 crank history under the Portal 9 v2.13 crank rules (R10, E1h)
+# Portal 8 crank history under the Portal 9 crank rules (R10, R10b, E1h)
 
-Read-only. Nothing here broadcasts or needs a key. Results are in `docs/portal9/PORTAL9_P4B_REPORT.md` §4–§6.
+Read-only. Nothing here broadcasts or needs a key. Results are in `docs/portal9/PORTAL9_P4B_REPORT.md` §4–§6 (v2.13) and `docs/portal9/PORTAL9_P4C_REPORT.md` §5 (v2.14, one bucket level per group).
 
 ## 1. Rebuild the logs from Arc (`fetch/`, Python 3 standard library)
 
@@ -21,13 +21,17 @@ Measured 2026-10-02:
 - 5,207 calls, 0 HTTP 429.
 - Up to block 23,046,572 every log matches Andrew's package exactly (report §4.4).
 
-## 2. Replay (`replay_v213.py`)
+## 2. Replay (`replay_v213.py`; the file name is kept from R10, the default rules are v2.14)
 
 ```
 python3 replay_v213.py $TMPDIR/r10/p8logs --sim --pin 23046572         # the 1,038 cranks the v2 figures came from
 python3 replay_v213.py $TMPDIR/r10/p8logs --sim --pin 23926200         # everything to the R10 fork block
 python3 replay_v213.py $TMPDIR/r10/p8logs --rules v2 --pin 23046572    # calibration against the audit's v2 rules
 python3 replay_v213.py ... --step 5|20 --move 50 --minfill 2500|7500 --window 600|2400   # constants (report §6)
+python3 replay_v213.py $TMPDIR/r10/p8logs --sim --pin 23926200 --rules v2.13   # R10's shared level, for comparison
 ```
+
+- `--rules v2.14` (default): one bucket level per group (P4b F-1). `--rules v2.13`: one shared level. `--rules v2`: the audit's v2 rules.
+- With `--sim`, a `CEILING|` line checks the v2.14 skip ceiling (§6.14, Q-B3): all skips ≤ 12%, DUST + RATE + BUCKET ≤ 1%, launches the bucket ever slows ≤ 5% of launches with lane income.
 
 The method and its limits are in the module docstring.

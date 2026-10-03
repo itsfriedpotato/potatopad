@@ -527,10 +527,9 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
 
     /// @dev Room regimes: 0 = quiet (no other trading; the reference catches up K·MAX_STEP = MAX_MOVE between keeper
     ///      cranks), 1 = a light seller (1/1,500 of a holder's bag per round), 2 = a heavy seller (1/150 per round).
-    ///      v2.13 Q-1 asks for both groups executing at 1%/1%, 2%/2% and 1%/10% with the default allocation. FINDING
-    ///      F-1 (PORTAL9_P4B_REPORT.md): with a deep backlog (the bucket binds) LIQUIDITY executes at 1%/1% only (and
-    ///      late at 10%/10% in a quiet market); the counts are logged, and only what must hold is asserted (BUY within
-    ///      its own level, v2.14; LIQUIDITY runs at 1%/1%).
+    ///      v2.14 (P4b F-1, Q-B2) acceptance: with a deep backlog (the bucket binds) and the default allocation, BOTH
+    ///      groups execute at 1/1, 2/2, 10/10 and 1/10, under the keeper's `crank()` AND under forced `crankBuy`-first,
+    ///      in every room regime. (v2.13's shared level ran LIQUIDITY at 1%/1% only: PORTAL9_P4B_REPORT.md §8.)
     function _fairness(uint16 b, uint16 s, uint8 room) internal {
         L memory l = _launchTraded(_cfg(b, s, 0), 20, 200);
         _income(l, _Y(l) * 2); // a deep backlog for 6,000 blocks: the bucket binds
@@ -538,8 +537,9 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
         uint256 base = vm.snapshotState();
         Fair memory k = _fairRun(l, room, 0);
         vm.revertToState(base);
-        _fairRun(l, room, 1);
-        if (b == 100 && s == 100) assertGt(k.nq, 0, "1%/1%: LIQUIDITY executes under the keeper's crank()");
+        Fair memory f = _fairRun(l, room, 1);
+        assertGt(k.nq, 0, "Q-B2: LIQUIDITY executes under the keeper's crank()");
+        assertGt(f.nq, 0, "Q-B2: LIQUIDITY executes under forced crankBuy-first");
     }
 
     function _fairRun(L memory l, uint8 room, uint8 mode) internal returns (Fair memory f) {
