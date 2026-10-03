@@ -32,6 +32,6 @@ python3 replay_v213.py $TMPDIR/r10/p8logs --sim --pin 23926200 --rules v2.13   #
 ```
 
 - `--rules v2.14` (default): one bucket level per group (P4b F-1). `--rules v2.13`: one shared level. `--rules v2`: the audit's v2 rules.
-- With `--sim`, a `CEILING|` line checks the v2.14 skip ceiling (§6.14, Q-B3): all skips ≤ 12%, DUST + RATE + BUCKET ≤ 1%, launches the bucket ever slows ≤ 5% of launches with lane income.
+- With `--sim`, a `CEILING|` line checks the skip ceiling (§6.14, v2.14 Q-B3 as amended by v2.15 Q-C3): all skips ≤ 12%, DUST + RATE + BUCKET ≤ 1%, launches with a bucket wait longer than 10 minutes ≤ 5% of launches with lane income. It also prints every slowed launch (`slowed any`).
 
 The method and its limits are in the module docstring.

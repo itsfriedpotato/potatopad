@@ -21,7 +21,8 @@ import {P4bForkBase} from "../P4bForkBase.sol";
 ///           tokens as a single-sided range just above spot, lets the keeper's cranks buy through it, and exits with
 ///           no sell tax. That run DOCUMENTS why the gate is a deployment condition; it asserts nothing about profit.
 ///         - PUMP AND HOLD (`test_pumpAndHold_*`): B/Y 1-30%, pump 25% / 100% of Y, keeper `crank()` every K blocks,
-///           "exit now" every round for 3,000 blocks. No profit before BUCKET_WINDOW (1,200) blocks.
+///           "exit now" every round for 3,000 blocks. No profit before BUCKET_WINDOW (1,200) blocks: the acceptance
+///           line is "first profit ≥ BUCKET_WINDOW with the gate on" (v2.15 Q-C2), not a comparison with R10.
 ///         - SANDWICH WITH A THIRD-PARTY SELL (`test_sandwichThirdPartySell_*`): buy → crank → third-party sell → crank
 ///           → sell is a loss.
 ///         - GRIEFER (`test_griefOneTick_*`): a griefer buys ~1 tick before every keeper crank: it delays nothing.
@@ -397,16 +398,19 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
     }
 
     // ================================================================ griefer: 1 tick before each crank
-    /// @notice EXPECTED-FAIL under v2.14 (one level per group), measured in R10b: PORTAL9_P4C_REPORT.md §3.
-    ///         §6.14: "a griefer moving the price 1 tick before each crank only delays that one crank". The test below is
-    ///         unchanged from R10 and is run AS WRITTEN through an external call. It passes at 1/1 (4/4) and 2/2 (6/6)
-    ///         and fails at 10/10: 65 executed cranks baseline, 59 griefed (BUY 36 → 35, LIQUIDITY 29 → 24), so 1/10 is
-    ///         never reached inside it (19/19, checked by `test_griefOneTick_1_10`). Cause: the LIQUIDITY budget sits near
-    ///         `minCrankRaw`; in the griefed path a BUY crank commits while LIQUIDITY is under the floor (`cap_g` = 0), so
-    ///         v2.14's cut stores LIQUIDITY's level as 0 and it refills from 0 against a rising `cap_g`. A 2-tick griefer,
-    ///         a griefer every other round, a 1-tick sell, income alone, or a seller lot of 1/201 instead of 1/200 lose
-    ///         nothing (65-67). This wrapper fails if the failure changes in any way, including if the test starts to
-    ///         pass: then drop the wrapper and update the report.
+    /// @notice THE TRACKER, EXPECTED-FAIL with its measured numbers (v2.15 §0.7 Q-C1, option (a): keep the per-group
+    ///         levels; R10b measurement, PORTAL9_P4C_REPORT.md §3). §6.14 v2.15 states the property as measured: "a
+    ///         1-tick griefer delays at most that one crank, except that near `minCrankRaw` the order of cranks can cut
+    ///         the other group's level to its (then zero) `cap_g` (measured once: 6 of 65 cranks over 1,200 blocks at
+    ///         10%/10%; 0 at the other taxes; a 2-tick griefer, a sell or income alone lose nothing). Liveness only;
+    ///         never funds or the I-12 bound." The test below is unchanged from R10 and is run AS WRITTEN through an
+    ///         external call. It passes at 1/1 (4/4) and 2/2 (6/6) and fails at 10/10: 65 executed cranks baseline, 59
+    ///         griefed (BUY 36 → 35, LIQUIDITY 29 → 24), so 1/10 is never reached inside it (19/19, checked by
+    ///         `test_griefOneTick_1_10`). Cause: the LIQUIDITY budget sits near `minCrankRaw`; in the griefed path a BUY
+    ///         crank commits while LIQUIDITY is under the floor (`cap_g` = 0), so the cut stores LIQUIDITY's level as 0
+    ///         and it refills from 0 against a rising `cap_g`. D2 (freezing a sub-floor group's level) is not adopted
+    ///         (Q-C1). This wrapper fails if the failure changes in any way, including if the test starts to pass: then
+    ///         drop the wrapper and update the report.
     function test_griefOneTick_expectedFail() public {
         try this.griefOneTickAsWritten() {
             fail("the 1-tick griefer test now passes as written: remove the expected-fail and update the report");

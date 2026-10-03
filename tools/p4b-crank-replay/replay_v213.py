@@ -559,12 +559,16 @@ def main():
             over = [d for (d, t, g) in s["waits"] if d * BLOCK_S / 60 > 10]
             print("  waits longer than 10 min: %d (on %d launches)" % (
                 len(over), len({t for (d, t, g) in s["waits"] if d * BLOCK_S / 60 > 10})))
-        # v2.14 (P4b Q-B3) skip ceiling: all skips <= 12%; DUST + RATE + BUCKET <= 1%; slowed launches <= 5%
+        # v2.14 (P4b Q-B3) skip ceiling: all skips <= 12%; DUST + RATE + BUCKET <= 1%; and, v2.15 (P4c Q-C3),
+        # launches with a bucket wait longer than 10 min <= 5% of launches with lane income. Every slowed launch is
+        # still reported (the SIM line above and `slowed any` below).
         c1, c2 = 100.0 * tot / n, 100.0 * nonroom / n
-        c3 = 100.0 * s["slowed"] / s["launches"] if s["launches"] else 0.0
+        slow10 = len({t for (d, t, g) in s["waits"] if d * BLOCK_S / 60 > 10})
+        c3 = 100.0 * slow10 / s["launches"] if s["launches"] else 0.0
         ok = c1 <= 12.0 and c2 <= 1.0 and c3 <= 5.0
-        print("CEILING|all skips %.1f%% (<= 12) | DUST+RATE+BUCKET %.1f%% (<= 1) | slowed launches %d of %d = %.1f%% "
-              "(<= 5) | %s" % (c1, c2, s["slowed"], s["launches"], c3, "PASS" if ok else "FAIL"))
+        print("CEILING|all skips %.1f%% (<= 12) | DUST+RATE+BUCKET %.1f%% (<= 1) | launches with a wait > 10 min "
+              "%d of %d = %.1f%% (<= 5) | slowed any %d | %s" % (
+                  c1, c2, slow10, s["launches"], c3, s["slowed"], "PASS" if ok else "FAIL"))
 
 
 if __name__ == "__main__":

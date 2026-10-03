@@ -15,7 +15,8 @@ import {P4bForkBase} from "../P4bForkBase.sol";
 ///           and C (BUY + LIQUIDITY in one `crank(token)` call). Both token orderings. Every run must lose.
 ///         - ACROSS BLOCKS (`test_ratchetMultiBlock_*`): the same ratchet repeated every K blocks for 3,000 blocks
 ///           (BUY + LIQUIDITY in separate calls, the attacker selling back to the anchor after each); "exit now" PnL on a
-///           snapshot after every round. No exit is profitable before BUCKET_WINDOW (1,200) blocks.
+///           snapshot after every round. No exit is profitable before BUCKET_WINDOW (1,200) blocks: the acceptance
+///           line is "first profit ≥ BUCKET_WINDOW with the gate on" (v2.15 Q-C2), not a comparison with R10.
 ///         Every crank is checked: charge ≤ level, Σ charges ≤ CAP + CAP·h/1,200 (I-12), and the reference moves at
 ///         most MAX_STEP per block (R-HOOK-8).
 contract ArgusV6P4bRatchetTest is P4bForkBase {
