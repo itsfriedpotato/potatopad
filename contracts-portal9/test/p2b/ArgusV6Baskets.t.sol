@@ -12,8 +12,9 @@ import {IArgusV6QuoteRegistry} from "../../src/interfaces/IArgusV6QuoteRegistry.
 import {QuoteKind, PricePoolSpec} from "../../src/types/ArgusV6Types.sol";
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
 import {MockUniV3Pool} from "../p1a/mocks/PriceVenueMocks.sol";
-import {MockFotToken, MockReentrantToken} from "./mocks/P2bMocks.sol";
-import {P2bBasketsBase} from "./P2bBase.sol";
+import {MockFotToken} from "./mocks/MockFotToken.sol";
+import {MockReentrantToken} from "./mocks/MockReentrantToken.sol";
+import {P2bBasketsBase} from "./P2bBasketsBase.sol";
 
 /// @notice P2b unit tests: ArgusV6Basket (R-BSK-1), ArgusV6BasketFactory (R-BSK-2), the QuoteRegistry's basket
 ///         admission and pricing (R-QR-1 kind BASKET, R-BSK-3, R-QR-7 composition, R-POR-4 hashes).

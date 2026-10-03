@@ -19,7 +19,7 @@ import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
 import {MockLockVault} from "../mocks/MockLockVault.sol";
 import {PermitSigning} from "../p1d/PermitSigning.sol";
 import {MockP1dCreatorRegistry, MockP1dTakeoverDesk, MockP1dIdentityClaims} from "../p1d/mocks/P1dMocks.sol";
-import {LaneIntegrationBase, Create2Deployer} from "./IntegrationBase.sol";
+import {LaneIntegrationBase, Create2Deployer} from "./LaneIntegrationBase.sol";
 
 /// @notice R10c: the REAL lane executor behind the REAL Portal (R-EX-0…R-EX-5, R-POR-9, R-POR-11, R-POR-13).
 ///         - WIRING: the executor deployed through the CREATE2 deployer with an explicit `deployer` (Q-D1) passes the

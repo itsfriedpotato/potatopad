@@ -13,7 +13,7 @@ import {IArgusV6FeeRouter} from "../../src/interfaces/IArgusV6FeeRouter.sol";
 import {ArgusV6SafeOwned} from "../../src/base/ArgusV6SafeOwned.sol";
 import {QuoteKind, RouterLeg} from "../../src/types/ArgusV6Types.sol";
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
-import {P2bBasketsBase} from "./P2bBase.sol";
+import {P2bBasketsBase} from "./P2bBasketsBase.sol";
 
 /// @notice Books basket-token fees as ERC-6909 claims to a recipient, the way the hook books quote fees.
 contract BasketClaims is IUnlockCallback {
