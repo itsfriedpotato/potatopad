@@ -35,7 +35,7 @@ contract ArgusV6TaxHookRefTest is P1cBase {
             L memory l = _launch(c); // SEED inside
             (, int24 ref1, uint256 tb,) = _cp(l);
             assertEq(ref1, _tick(l), "after SEED: the post-seed tick");
-            assertEq(tb, block.number);
+            assertEq(tb, vm.getBlockNumber());
             _portalSwap(l, true, -int256(500e6), l.hook.OPENING(), ALICE);
             (, int24 ref2,,) = _cp(l);
             assertEq(ref2, _tick(l), "after OPENING: the post-opening tick");
@@ -53,10 +53,10 @@ contract ArgusV6TaxHookRefTest is P1cBase {
     function test_R_HOOK_8_writeOrderAndClamp() public {
         for (uint256 o; o < 2; ++o) {
             L memory l = _launch(_cfg(6, o == 0, 100, 100));
-            vm.warp(block.timestamp + 3);
+            vm.warp(vm.getBlockTimestamp() + 3);
             (, int24 r0,,) = _cp(l);
-            vm.roll(block.number + 5);
-            uint256 b = block.number;
+            vm.roll(vm.getBlockNumber() + 5);
+            uint256 b = vm.getBlockNumber();
             _swap(l, ALICE, true, -int256(3_000e6)); // first swap of b: a pump
             (int24 openB, int24 refB, uint256 tbB,) = _cp(l);
             assertEq(openB, r0, "the block-opening tick of b is the pre-pump price");
@@ -95,15 +95,15 @@ contract ArgusV6TaxHookRefTest is P1cBase {
     function test_R_HOOK_8_quietPoolConverges() public {
         for (uint256 o; o < 2; ++o) {
             L memory l = _launch(_cfg(18, o == 0, 100, 100));
-            vm.warp(block.timestamp + 3);
-            vm.roll(block.number + 1);
+            vm.warp(vm.getBlockTimestamp() + 3);
+            vm.roll(vm.getBlockNumber() + 1);
             _swap(l, ALICE, true, -int256(5_000e18)); // a big move the reference has not accepted
             (, int24 ref,,) = _cp(l);
             int24 gap = (_tick(l) - ref) * _up(l);
             assertGt(gap, 100);
             // forge-lint: disable-next-line(unsafe-typecast)
             uint256 need = uint256(uint24(gap / STEP)) + 1;
-            vm.roll(block.number + need);
+            vm.roll(vm.getBlockNumber() + need);
             assertEq(l.hook.effectiveRefTick(), _tick(l), "converged on the unmoved price");
             _swap(l, BOB, true, -int256(1e18));
             (int24 open, int24 ref2,,) = _cp(l);
@@ -130,9 +130,9 @@ contract ArgusV6TaxHookRefTest is P1cBase {
         for (uint256 i; i < 3; ++i) {
             hookArtifact = arts[i];
             L memory l = _launch(_cfg(6, false, 100, 100));
-            vm.warp(block.timestamp + 3);
+            vm.warp(vm.getBlockTimestamp() + 3);
             _swap(l, ALICE, true, -int256(100e6)); // warm-up: a holder exists
-            vm.roll(block.number + 7);
+            vm.roll(vm.getBlockNumber() + 7);
             (first[i], second[i]) = _measureTwo(l);
         }
         console2.log("first swap of a block, gas: real / Portal-8 checkpoint only / no checkpoint");
@@ -142,7 +142,11 @@ contract ArgusV6TaxHookRefTest is P1cBase {
         console2.log("reference tick adds (first swap of a block)", first[0] - first[1]);
         console2.log("checkpoint + reference add (first swap of a block)", first[0] - first[2]);
         assertLt(first[0] - first[1], 5_000, "E1e: the reference tick adds < 5k gas");
-        assertEq(second[0], second[1], "later swaps in a block pay nothing for it");
+        // Later swaps in a block pay nothing for it: both hooks take the same early return (no storage access). Under
+        // via-IR (v2.13) the two overrides' early returns compile a few gas apart (5 measured), so the check is "no
+        // storage operation" (< 100 gas: a warm SLOAD is 100) rather than byte-exact equality.
+        console2.log("second swap: real minus Portal-8 checkpoint only", second[0] - second[1]);
+        assertApproxEqAbs(second[0], second[1], 99, "later swaps in a block pay nothing for it");
         hookArtifact = arts[0];
     }
 

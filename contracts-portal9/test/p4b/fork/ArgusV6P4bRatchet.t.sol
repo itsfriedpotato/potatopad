@@ -166,7 +166,7 @@ contract ArgusV6P4bRatchetTest is P4bForkBase {
     /// @dev Sell back to this block's stored anchor, minus `below` ticks.
     function _sellToAnchor(L memory l, uint256 below) internal {
         (uint160 anchorUp, uint32 anchorBlock,,) = ex.launchState(address(l.token));
-        if (anchorBlock != block.number) return;
+        if (anchorBlock != vm.getBlockNumber()) return;
         uint256 target = below == 0
             ? uint256(anchorUp)
             // casting is safe: test balances, ticks and depths are far inside int256 / int24.
@@ -228,7 +228,7 @@ contract ArgusV6P4bRatchetTest is P4bForkBase {
         r.x = (r.y * r.xbps) / 10_000;
         _flat(l, EVE);
         _buy(l, EVE, r.x);
-        r.t0 = block.number;
+        r.t0 = vm.getBlockNumber();
         r.best = type(int256).min;
         Meter memory m = _meterStart(l);
         for (uint256 round; round < 3_000 / ArgusV6Fees.K; ++round) {
@@ -239,8 +239,10 @@ contract ArgusV6P4bRatchetTest is P4bForkBase {
             r.executed += (a.buyRan ? 1 : 0) + (c.liqRan ? 1 : 0);
             int256 pnl = _exitNow(l, r.x);
             if (pnl > r.best) r.best = pnl;
-            if (pnl > 0 && r.firstProfit == 0) r.firstProfit = block.number - r.t0;
-            if (pnl > 0) assertGe(block.number - r.t0, ArgusV6Fees.BUCKET_WINDOW, "no profit before 1,200 blocks");
+            if (pnl > 0 && r.firstProfit == 0) r.firstProfit = vm.getBlockNumber() - r.t0;
+            if (pnl > 0) {
+                assertGe(vm.getBlockNumber() - r.t0, ArgusV6Fees.BUCKET_WINDOW, "no profit before 1,200 blocks");
+            }
             _next(ArgusV6Fees.K);
         }
         string memory head = string.concat(

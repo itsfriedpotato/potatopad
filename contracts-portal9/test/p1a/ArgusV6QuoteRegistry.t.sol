@@ -755,7 +755,7 @@ contract ArgusV6QuoteRegistryTest is Test {
         (uint256 p, uint256 at, bool ok) = reg.priceUsd(USDC);
         assertTrue(ok);
         assertEq(p, 1e18);
-        assertEq(at, block.number);
+        assertEq(at, vm.getBlockNumber());
         (p,, ok) = reg.priceUsd(address(0xA007));
         assertFalse(ok);
         assertEq(p, 0);

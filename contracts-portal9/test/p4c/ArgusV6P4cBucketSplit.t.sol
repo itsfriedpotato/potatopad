@@ -54,8 +54,9 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
             _next(400);
             uint256 cap = (ex.theta(1_000, 1_000) * UNIT) / 2;
             (,, uint256 cB, uint256 cL) = _levels(l);
-            // Stored levels as if the shares had been the other way round: LIQUIDITY above its cap_g, BUY at 80 ticks (over half its 100-tick move-fit).
-            _storeBucket(l, 80 * UNIT, cap - 1, block.number, cap);
+            // Stored levels as if the shares had been the other way round: LIQUIDITY above its cap_g, BUY at 80 ticks
+            // (over half its 100-tick move-fit).
+            _storeBucket(l, 80 * UNIT, cap - 1, vm.getBlockNumber(), cap);
             (uint256 lvB, uint256 lvL,,) = _levels(l);
             assertEq(lvB, 80 * UNIT);
             assertEq(lvL, cL, "read cut to the new, smaller cap_g");
@@ -88,7 +89,7 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
         (,, uint256 cB, uint256 cL) = _levels(l);
         assertEq(cB, cap, "the other group gets all of CAP");
         assertEq(cL, 0, "the sub-floor group counts 0");
-        _storeBucket(l, 70 * UNIT, 40 * UNIT, block.number, cap);
+        _storeBucket(l, 70 * UNIT, 40 * UNIT, vm.getBlockNumber(), cap);
         (, uint256 lvL,,) = _levels(l);
         assertEq(lvL, 0, "read cut to cap_g 0");
         assertTrue(_crankLiq(l).reason == SkipReason.DUST, "the sub-floor group cannot crank");
@@ -161,15 +162,15 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
     /// forge-config: default.fuzz.runs = 64
     /// forge-config: ci.fuzz.runs = 512
     function testFuzz_I_12_perGroupLevels(uint256 seed) public {
-        uint16[2][4] memory t =
-            [[uint16(100), 100], [uint16(200), 200], [uint16(1_000), 1_000], [uint16(100), 1_000]];
+        uint16[2][4] memory t = [[uint16(100), 100], [uint16(200), 200], [uint16(1_000), 1_000], [uint16(100), 1_000]];
         uint256 ti = seed % 4;
-        L memory l = _launch(_cfgTax(6, (seed >> 2) & 1 == 0, t[ti][0], t[ti][1], [uint16(2_000), 2_000, 2_000, 2_000, 2_000]));
+        L memory l =
+            _launch(_cfgTax(6, (seed >> 2) & 1 == 0, t[ti][0], t[ti][1], [uint16(2_000), 2_000, 2_000, 2_000, 2_000]));
         uint256 cap = (ex.theta(t[ti][0], t[ti][1]) * UNIT) / 2;
         _pumpTicks(l, ALICE, 3_000); // depth, and ALICE holds tokens to sell for room
         _fund(l, 1e15); // real lane budgets 1.4e14 each, far above anything mocked
         _next(1_300);
-        uint256 start = block.number;
+        uint256 start = vm.getBlockNumber();
         uint256 sum;
         uint256 executed;
         for (uint256 i; i < 24; ++i) {
@@ -177,7 +178,7 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
             _mockBudgets(l, r);
             sum += _stepCharges(l, cap, r);
             vm.clearMockedCalls();
-            assertLe(sum, cap + (cap * (block.number - start)) / ArgusV6Fees.BUCKET_WINDOW, "I-12");
+            assertLe(sum, cap + (cap * (vm.getBlockNumber() - start)) / ArgusV6Fees.BUCKET_WINDOW, "I-12");
             if (sum != 0) ++executed;
             if ((r >> 210) & 1 == 0) _swap(l, ALICE, false, l.token.balanceOf(ALICE) / 50); // room
             _next((r >> 220) % 200);

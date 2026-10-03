@@ -290,7 +290,7 @@ abstract contract P4aBase is Test, IUnlockCallback {
         params[1] = abi.encode(tok, ActionConstants.OPEN_DELTA, false);
         params[2] = abi.encode(tok, address(this));
         l.positionId = posm.nextTokenId();
-        posm.modifyLiquidities(abi.encode(actions, params), block.timestamp);
+        posm.modifyLiquidities(abi.encode(actions, params), vm.getBlockTimestamp());
     }
 
     function _tickForMcap(uint256 mcapUsd, uint256 priceUsd, uint8 dec, bool q0) internal pure returns (int24) {
@@ -375,8 +375,8 @@ abstract contract P4aBase is Test, IUnlockCallback {
     }
 
     function _next(uint256 blocks) internal {
-        vm.roll(block.number + blocks);
-        vm.warp(block.timestamp + (blocks + 1) / 2);
+        vm.roll(vm.getBlockNumber() + blocks);
+        vm.warp(vm.getBlockTimestamp() + (blocks + 1) / 2);
     }
 
     // ================================================================ reads

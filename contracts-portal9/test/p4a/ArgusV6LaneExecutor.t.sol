@@ -108,9 +108,9 @@ contract ArgusV6LaneExecutorTest is P4aBase {
         assertTrue(b.cranked && q.cranked && q.liqAdded, "both groups ran");
         assertEq(_swapsBy(logs, address(ex)), 2, "one swap per group");
         (uint256 anchor, uint256 ab, uint256 lb, uint256 ll) = _stateTuple(l);
-        assertEq(ab, block.number, "anchor stored this block");
-        assertEq(lb, block.number);
-        assertEq(ll, block.number);
+        assertEq(ab, vm.getBlockNumber(), "anchor stored this block");
+        assertEq(lb, vm.getBlockNumber());
+        assertEq(ll, vm.getBlockNumber());
         assertEq(q.anchorTickUp, b.anchorTickUp, "one anchor per launch per block");
         assertEq(b.levelAfter, lvB - b.charge);
         assertEq(q.levelAfter, lvL - q.charge, "LIQUIDITY's own level, untouched by BUY's charge");
@@ -483,7 +483,7 @@ contract ArgusV6LaneExecutorTest is P4aBase {
             uint256 snap = vm.snapshotState();
             for (uint256 i; i < 40; ++i) {
                 uint256 level = 51e6 + ((cap - 51e6) * i) / 39;
-                _storeBucket(l, level, 0, block.number, cap);
+                _storeBucket(l, level, 0, vm.getBlockNumber(), cap);
                 int24 t0 = _tick(l);
                 CrankLog memory r = _crankBuy(l);
                 assertTrue(r.cranked, "a bucket-sized crank executes");
@@ -499,7 +499,7 @@ contract ArgusV6LaneExecutorTest is P4aBase {
             }
             assertEq(executed, 40);
             for (uint256 i; i < 10; ++i) {
-                _storeBucket(l, (40e6 * i) / 9, 0, block.number, cap);
+                _storeBucket(l, (40e6 * i) / 9, 0, vm.getBlockNumber(), cap);
                 CrankLog memory r = _crankBuy(l);
                 assertTrue(r.skipped && r.reason == SkipReason.BUCKET, "below MIN_FILL: skip, never revert");
                 vm.revertToState(snap);
@@ -546,7 +546,7 @@ contract ArgusV6LaneExecutorTest is P4aBase {
         _next(20);
         _swap(l, BOB, true, 5_000e6); // BOB holds tokens to sell back
         _next(2_000);
-        uint256 start = block.number;
+        uint256 start = vm.getBlockNumber();
         uint256 sum;
         uint256 n;
         uint256 lot = l.token.balanceOf(BOB) / 200;
@@ -559,7 +559,7 @@ contract ArgusV6LaneExecutorTest is P4aBase {
             // A public seller keeps giving room, so only the bucket limits.
             _swap(l, BOB, false, lot);
             _next(ArgusV6Fees.K);
-            assertLe(sum, cap + (cap * (block.number - start)) / ArgusV6Fees.BUCKET_WINDOW, "I-12");
+            assertLe(sum, cap + (cap * (vm.getBlockNumber() - start)) / ArgusV6Fees.BUCKET_WINDOW, "I-12");
         }
         assertGe(n, 3, "the bucket paces a 1%/1% backlog to about one MAX_MOVE/2 crank per ~600 blocks");
     }
@@ -604,7 +604,7 @@ contract ArgusV6LaneExecutorTest is P4aBase {
         assertEq(cB, cap, "the sub-floor group counts 0: BUY's cap_g is all of CAP");
         assertEq(cL, 0);
         // Pin BUY's level at 70 ticks so the allowance (not the 100-tick move-fit) sizes the crank.
-        _storeBucket(l, 70e6, 5e6, block.number, cap);
+        _storeBucket(l, 70e6, 5e6, vm.getBlockNumber(), cap);
         CrankLog memory r = _crankBuy(l);
         assertTrue(r.cranked);
         assertGe(r.charge + 10, 70e6, "BUY's allowance is its whole level (a 1/4,000 share would cost ~17,500 units)");
@@ -645,7 +645,7 @@ contract ArgusV6LaneExecutorTest is P4aBase {
             }
             assertGt(nq, 0, "Q-1: the minority group executes at its fair share");
             // Both groups through `crank(token)` at keeper cadence (every K blocks), from an empty bucket.
-            _storeBucket(l, 0, 0, block.number, (ex.theta(100, 100) * UNIT) / 2);
+            _storeBucket(l, 0, 0, vm.getBlockNumber(), (ex.theta(100, 100) * UNIT) / 2);
             uint256 nb;
             nq = 0;
             for (uint256 i; i < 240; ++i) {
@@ -677,10 +677,10 @@ contract ArgusV6LaneExecutorTest is P4aBase {
         (,,, uint256 cL) = _levels(l);
         assertEq(cL, fairUnits, "cap_g = CAP x share");
         // BUY's level is full: it must not lend LIQUIDITY anything.
-        _storeBucket(l, cap - fairUnits, (fairUnits * 45) / 100, block.number, cap);
+        _storeBucket(l, cap - fairUnits, (fairUnits * 45) / 100, vm.getBlockNumber(), cap);
         CrankLog memory q = _crankLiq(l);
         assertTrue(q.skipped && q.reason == SkipReason.BUCKET, "own level 45% of cap_g: under half the fair share");
-        _storeBucket(l, cap - fairUnits, (fairUnits * 55) / 100, block.number, cap);
+        _storeBucket(l, cap - fairUnits, (fairUnits * 55) / 100, vm.getBlockNumber(), cap);
         q = _crankLiq(l);
         assertTrue(q.cranked, "own level 55% of cap_g: over half the fair share");
         assertLe(q.charge, (fairUnits * 55) / 100);
@@ -701,7 +701,7 @@ contract ArgusV6LaneExecutorTest is P4aBase {
         _fund(l, (_quoteForTicks(l, 30) * 10_000) / (7_000 * 3_000 / 10_000));
         uint256 cap = (ex.theta(1_000, 1_000) * UNIT) / 2;
         // 25 ticks each: the old shared 50-tick level split by the equal shares.
-        _storeBucket(l, 25 * UNIT, 25 * UNIT, block.number, cap);
+        _storeBucket(l, 25 * UNIT, 25 * UNIT, vm.getBlockNumber(), cap);
         (uint256 lvB, uint256 lvL, uint256 cB, uint256 cL) = _levels(l);
         assertEq(lvB, 25 * UNIT);
         assertEq(lvL, 25 * UNIT);

@@ -137,7 +137,7 @@ abstract contract P4bForkBase is Test {
     function setUp() public virtual {
         vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), FORK_BLOCK);
         assertEq(block.chainid, 5042);
-        assertEq(block.number, FORK_BLOCK);
+        assertEq(vm.getBlockNumber(), FORK_BLOCK);
         ArcUsdc.install();
         reg = new ArgusV6QuoteRegistry(SAFE, address(0));
         ArgusV6AeroLiteTwapReader aero = new ArgusV6AeroLiteTwapReader();
@@ -286,7 +286,7 @@ abstract contract P4bForkBase is Test {
         params[1] = abi.encode(tok, ActionConstants.OPEN_DELTA, false);
         params[2] = abi.encode(tok, address(this));
         l.positionId = POSM.nextTokenId();
-        POSM.modifyLiquidities(abi.encode(actions, params), block.timestamp);
+        POSM.modifyLiquidities(abi.encode(actions, params), vm.getBlockTimestamp());
     }
 
     function _tickForMcap(uint256 mcapUsd, uint256 priceUsd, uint8 dec, bool q0) internal pure returns (int24) {
@@ -483,8 +483,8 @@ abstract contract P4bForkBase is Test {
     }
 
     function _next(uint256 blocks) internal {
-        vm.roll(block.number + blocks);
-        vm.warp(block.timestamp + (blocks + 1) / 2); // ~0.508 s blocks
+        vm.roll(vm.getBlockNumber() + blocks);
+        vm.warp(vm.getBlockTimestamp() + (blocks + 1) / 2); // ~0.508 s blocks
     }
 
     /// @dev Quiet blocks until the reference has accepted the price (it moves MAX_STEP ticks per block, R-HOOK-8).
@@ -531,9 +531,9 @@ abstract contract P4bForkBase is Test {
     }
 
     function _meterStart(L memory l) internal view returns (Meter memory m) {
-        m.startBlock = block.number;
+        m.startBlock = vm.getBlockNumber();
         m.lastEff = _effUp(l);
-        m.lastEffBlock = block.number;
+        m.lastEffBlock = vm.getBlockNumber();
     }
 
     /// @dev R-HOOK-8 under attack: the reference moves at most MAX_STEP per block, whatever the attacker does.
@@ -542,7 +542,7 @@ abstract contract P4bForkBase is Test {
         // casting is safe: test balances, ticks and depths are far inside int256 / int24.
         // forge-lint: disable-next-line(unsafe-typecast)
         uint256 d = e > m.lastEff ? uint256(e - m.lastEff) : uint256(m.lastEff - e);
-        uint256 blocks = block.number - m.lastEffBlock;
+        uint256 blocks = vm.getBlockNumber() - m.lastEffBlock;
         if (blocks != 0) {
             uint256 perBlock = Math.ceilDiv(d, blocks);
             if (perBlock > m.maxRefStep) m.maxRefStep = perBlock;
@@ -553,7 +553,7 @@ abstract contract P4bForkBase is Test {
             assertEq(e, m.lastEff, "R-HOOK-8: the reference is fixed within a block");
         }
         m.lastEff = e;
-        m.lastEffBlock = block.number;
+        m.lastEffBlock = vm.getBlockNumber();
     }
 
     function _crankLogs(Vm.Log[] memory logs) internal view returns (CrankOut memory o) {
@@ -606,7 +606,7 @@ abstract contract P4bForkBase is Test {
         m.charged += ch;
         if (o.buyRan) ++m.cranks;
         if (o.liqRan) ++m.cranks;
-        uint256 h = block.number - m.startBlock;
+        uint256 h = vm.getBlockNumber() - m.startBlock;
         assertLe(m.charged, l.cap + (l.cap * h) / ArgusV6Fees.BUCKET_WINDOW, "I-12: metered spend <= CAP + CAP*h/1200");
         _meterRef(l, m);
     }
