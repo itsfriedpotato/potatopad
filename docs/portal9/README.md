@@ -1,9 +1,9 @@
 # Portal 9 (the V6 line): spec
 
-**The spec is [`ARGUS_PORTAL9_PRD_FINAL_v2.13_2026-10-02.md`](ARGUS_PORTAL9_PRD_FINAL_v2.13_2026-10-02.md), version v2.13.** It is the only source of truth for this build. v2.12 answers the Phase 1c, Phase 1b-fixes and Phase 2a reports' questions and decides DEC-6 (no verification service; contracts are submitted to Etherscan by hand) (its Appendix A, v2.12 entry); v2.11 answered the Phase 1b report's and dev review items C22 and C23, v2.10 the Phase 1a report's, v2.9 the Phase 0 report's.
+**The spec is [`ARGUS_PORTAL9_PRD_FINAL_v2.14_2026-10-02.md`](ARGUS_PORTAL9_PRD_FINAL_v2.14_2026-10-02.md), version v2.14.** It is the only source of truth for this build. Its §0.6 answers the P1d-2, P3 and P4b reports' questions and §0.5 the P1d-1, P2b and P4a reports'; earlier answers are in its Appendix A.
 
 - **§0 of the spec is the open-items list.** Anything not listed there is decided and is built as written. §13 gives the DECIDED / PROVISIONAL / OPEN status of each engineering item.
-- Copied unchanged on **2026-10-02** from `~/Desktop/Agent Mac/outputs/ARGUS_PORTAL9_PRD_FINAL_v2.12_2026-10-02.md` (`cmp` identical). Size 155,961 bytes. SHA-256 `62c317e20f35c765a567ef369d45ee73e5ccc210eca84c55fcce700b11372272`.
+- Copied unchanged on **2026-10-02** from `~/Desktop/Agent Mac/outputs/ARGUS_PORTAL9_PRD_FINAL_v2.14_2026-10-02.md` (`cmp` identical). Size 178,589 bytes. SHA-256 `193597330405c06f032e87586ce0999b0637d9dc2b02eb7d06a529fe24d34b8d`.
 - Do not edit a spec here. A new version is copied in as a new file and this README is updated to point at it.
 - Requirement IDs (`R-HOOK-3`, `R-ESC-7`, …) are stable. Cite them in tests, NatSpec and PR titles.
 - **Names the spec does not give** (v2.9 header): the builder names them in each phase and lists every new name in the phase report; once merged they are part of the spec.
