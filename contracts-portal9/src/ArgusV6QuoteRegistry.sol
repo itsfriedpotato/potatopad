@@ -2,11 +2,13 @@
 pragma solidity 0.8.26;
 
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {Currency} from "v4-core/types/Currency.sol";
 import {PoolId} from "v4-core/types/PoolId.sol";
 import {PoolKey} from "v4-core/types/PoolKey.sol";
 import {IArgusV6QuoteRegistry} from "./interfaces/IArgusV6QuoteRegistry.sol";
 import {IArgusV6PriceReader} from "./interfaces/IArgusV6PriceReader.sol";
+import {IArgusV6Basket, IArgusV6BasketFactory} from "./interfaces/IArgusV6Baskets.sol";
 import {QuoteKind, PricePool, PricePoolSpec, PriceRead} from "./types/ArgusV6Types.sol";
 import {ArgusV6SafeOwned} from "./base/ArgusV6SafeOwned.sol";
 
@@ -21,6 +23,10 @@ import {ArgusV6SafeOwned} from "./base/ArgusV6SafeOwned.sol";
 ///         the reader confirms pools against the kind's approved factories and reads prices, and declares whether the
 ///         kind is current-price-only. The registry knows no kind by name; it enforces "never primary, never alone"
 ///         from the reader's declaration, snapshotted into each pool entry.
+///         BASKETS (P2b, §6.16): admitted only by the wired BasketFactory (`admitBasket`); priced as the sum of
+///         `unitAmounts_i x price(constituent_i)` on both paths (R-BSK-3, R-QR-7). A basket stores no bond price of its
+///         own: its shared price is composed on every call from its constituents' shared prices, each refreshed under
+///         the R-QR-7 rule, so one refresh per constituent serves every basket and launch that uses it.
 contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
     // ---------------------------------------------------------------- constants
     /// @notice R-QR-3 (v2.11, dev review C23): the default gas cap per pool read (the reader call, including its
@@ -70,6 +76,12 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
         bool currentPriceOnly;
     }
 
+    /// @dev One basket constituent, one slot (the factory caps unit amounts at 2^96 - 1).
+    struct BasketPart {
+        address constituent;
+        uint96 unitAmount;
+    }
+
     struct BondPrice {
         uint192 price;
         uint64 updatedAt; // block number (DEC-3); 0 = none
@@ -87,6 +99,11 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
     /// @notice R-QR-3 (v2.11): the current gas cap per pool read; the `gasleft()` guard uses it. Safe-settable within
     ///         [MIN_PRICE_READ_GAS_CAP, MAX_PRICE_READ_GAS_CAP] by `setPriceReadGasCap`.
     uint256 public priceReadGasCap = DEFAULT_PRICE_READ_GAS_CAP;
+    /// @notice P2b: the BasketFactory (Safe-wired once).
+    address public basketFactory;
+    /// @notice R-POR-4: 0 for a TOKEN quote.
+    mapping(address quote => bytes32) public basketCompositionHash;
+    mapping(address basket => BasketPart[]) internal _basketParts;
 
     constructor(address safe_, address feeOnTransferException_) ArgusV6SafeOwned(safe_) {
         feeOnTransferException = feeOnTransferException_;
@@ -113,8 +130,17 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
         return _quotes[quote].symbolHash;
     }
 
+    /// @dev A basket's hash is live: its composition and each constituent's own price-source hash (R-POR-4).
     function priceSourceHash(address quote) external view returns (bytes32) {
-        return _quotes[quote].priceSourceHash;
+        Quote storage q = _quotes[quote];
+        if (q.kind != QuoteKind.BASKET) return q.priceSourceHash;
+        BasketPart[] storage parts = _basketParts[quote];
+        uint256 n = parts.length;
+        bytes32[] memory hs = new bytes32[](n);
+        for (uint256 i; i < n; ++i) {
+            hs[i] = _quotes[parts[i].constituent].priceSourceHash;
+        }
+        return keccak256(abi.encode(basketCompositionHash[quote], hs));
     }
 
     function isUsd(address quote) external view returns (bool) {
@@ -133,6 +159,16 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
         return (_pricePools[quote], _quotes[quote].maxDeviationBps);
     }
 
+    function basketParts(address basket) external view returns (address[] memory cs, uint256[] memory us) {
+        BasketPart[] storage parts = _basketParts[basket];
+        uint256 n = parts.length;
+        cs = new address[](n);
+        us = new uint256[](n);
+        for (uint256 i; i < n; ++i) {
+            (cs[i], us[i]) = (parts[i].constituent, parts[i].unitAmount);
+        }
+    }
+
     function priceVenues(address factory) external view returns (bool approved, bytes32 kind_) {
         Venue memory v = _venues[factory];
         return (v.approved, v.kind);
@@ -146,9 +182,27 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
         return _venueKinds[kind_].currentPriceOnly;
     }
 
+    /// @dev A basket: composed from the stored constituent prices, `updatedAt` = the oldest of them (a $1 constituent
+    ///      counts as current); (0, 0) if any constituent has none.
     function bondPrice(address quote) external view returns (uint256 price, uint256 updatedAt) {
-        BondPrice memory b = _bondPrices[quote];
-        return (b.price, b.updatedAt);
+        if (_quotes[quote].kind != QuoteKind.BASKET) {
+            BondPrice memory b = _bondPrices[quote];
+            return (b.price, b.updatedAt);
+        }
+        BasketPart[] storage parts = _basketParts[quote];
+        uint256 n = parts.length;
+        updatedAt = block.number;
+        for (uint256 i; i < n; ++i) {
+            Quote storage c = _quotes[parts[i].constituent];
+            uint256 p = USD_PRICE;
+            if (!c.isUsd) {
+                BondPrice memory b = _bondPrices[parts[i].constituent];
+                if (b.updatedAt == 0) return (0, 0);
+                p = b.price;
+                if (b.updatedAt < updatedAt) updatedAt = b.updatedAt;
+            }
+            price += _value(parts[i].unitAmount, p, c.decimals);
+        }
     }
 
     // ================================================================ Safe setters (R-QR-2)
@@ -159,15 +213,54 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
     {
         if (quote == address(0)) revert ZeroAddress();
         if (quote.code.length == 0) revert NoCode(quote);
-        Quote storage q = _quotes[quote];
-        if (q.admitted) revert AlreadyAdmitted(quote);
-        // P2b HOOK POINT (R-QR-1 kind BASKET, R-BSK-2): baskets are admitted by the BasketFactory flow in P2b.
-        if (kind_ == QuoteKind.BASKET) revert BasketsNotYetSupported();
+        // R-BSK-2: a basket is admitted only by the BasketFactory's `create`, and never as a TOKEN quote.
+        if (kind_ == QuoteKind.BASKET) revert BasketViaFactoryOnly();
+        address bf = basketFactory;
+        if (bf != address(0) && IArgusV6BasketFactory(bf).isBasket(quote)) revert IsABasket(quote);
         if (flags_ & ~(FLAG_REBASING | FLAG_FEE_ON_TRANSFER) != 0) revert UnknownFlags(flags_);
         if (flags_ & FLAG_REBASING != 0) revert NotAdmissible(quote, flags_);
         if (flags_ & FLAG_FEE_ON_TRANSFER != 0 && quote != feeOnTransferException) {
             revert NotAdmissible(quote, flags_);
         }
+        _admit(quote, kind_, isUsd_, minCrankRaw_, flags_);
+    }
+
+    /// @notice P2b, one-shot (§7: "Create a basket and admit it as a quote" runs through it). Instant, event.
+    function setBasketFactory(address factory) external onlySafe {
+        if (factory == address(0)) revert ZeroAddress();
+        if (basketFactory != address(0)) revert BasketFactoryAlreadySet();
+        basketFactory = factory;
+        emit BasketFactorySet(address(0), factory);
+    }
+
+    /// @notice R-BSK-2 / R-QR-1 kind BASKET. The composition is read from the basket itself (immutable there) and
+    ///         stored here; each constituent must be an admitted, unrevoked TOKEN quote (so no nested basket) with a
+    ///         live `priceUsd`; `minCrankRaw` = $1 of basket at the admission price, rounded up.
+    function admitBasket(address basket) external {
+        if (msg.sender != basketFactory) revert NotBasketFactory();
+        IArgusV6Basket b = IArgusV6Basket(basket);
+        address[] memory cs = b.constituents();
+        uint256[] memory us = b.unitAmounts();
+        BasketPart[] storage parts = _basketParts[basket];
+        for (uint256 i; i < cs.length; ++i) {
+            Quote storage c = _quotes[cs[i]];
+            if (!c.admitted || c.revoked || c.kind != QuoteKind.TOKEN) revert BadConstituent(cs[i]);
+            // casting is safe: the factory refuses unit amounts above type(uint96).max.
+            // forge-lint: disable-next-line(unsafe-typecast)
+            parts.push(BasketPart({constituent: cs[i], unitAmount: uint96(us[i])}));
+        }
+        bytes32 h = keccak256(abi.encode(cs, us));
+        basketCompositionHash[basket] = h;
+        // R-BSK-2 "live price sources": the composed price must be readable now (every constituent priced).
+        (uint256 price, bool ok) = _basketPrice(basket);
+        if (!ok) revert BadConstituent(basket);
+        _admit(basket, QuoteKind.BASKET, false, Math.mulDiv(1e36, 1, price, Math.Rounding.Ceil), 0);
+        emit BasketAdmitted(basket, h, cs, us);
+    }
+
+    function _admit(address quote, QuoteKind kind_, bool isUsd_, uint256 minCrankRaw_, uint8 flags_) internal {
+        Quote storage q = _quotes[quote];
+        if (q.admitted) revert AlreadyAdmitted(quote);
         if (minCrankRaw_ == 0) revert ZeroMinCrankRaw();
         uint8 dec = IERC20Metadata(quote).decimals();
         if (dec > 18) revert UnsupportedDecimals(dec);
@@ -237,8 +330,8 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
         Quote storage q = _quotes[quote];
         if (!q.admitted) revert NotAdmitted(quote);
         if (q.isUsd) revert UsdQuoteHasNoPools(quote);
-        // P2b HOOK POINT (R-QR-7 baskets): a basket has no pools of its own; it is composed from its constituents.
-        if (q.kind == QuoteKind.BASKET) revert BasketsNotYetSupported();
+        // R-QR-7: a basket has no pools of its own; it is composed from its constituents.
+        if (q.kind == QuoteKind.BASKET) revert BasketHasNoPools(quote);
         uint256 n = specs.length;
         if (n == 0 || n > MAX_PRICE_POOLS) revert BadPoolCount(n);
         if (n == 1 ? maxDeviationBps != 0 : (maxDeviationBps == 0 || maxDeviationBps > 10_000)) {
@@ -289,9 +382,40 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
         Quote storage q = _quotes[quote];
         if (!q.admitted) return (0, 0, false);
         if (q.isUsd) return (USD_PRICE, block.number, true);
-        // P2b HOOK POINT (R-BSK-3): priceUsd(basket) = sum of unitAmounts_i x priceUsd(constituent_i).
-        if (q.kind == QuoteKind.BASKET) revert BasketsNotYetSupported();
+        if (q.kind == QuoteKind.BASKET) {
+            (price, ok) = _basketPrice(quote);
+            return ok ? (price, block.number, true) : (0, 0, false);
+        }
+        (price, ok) = _tokenPrice(quote, q);
+        return ok ? (price, block.number, true) : (0, 0, false);
+    }
 
+    /// @dev R-BSK-3 (Portal path): sum of `unitAmounts_i x priceUsd(constituent_i)`, each term rounded DOWN (the seed
+    ///      then pays slightly more, never less, R-QR-3). `ok = false` if ANY constituent fails to price, or (P2b
+    ///      conservative reading, asked in the report) is revoked. Gas starvation still REVERTS, as for any quote.
+    function _basketPrice(address basket) internal view returns (uint256 price, bool ok) {
+        BasketPart[] storage parts = _basketParts[basket];
+        uint256 n = parts.length;
+        for (uint256 i; i < n; ++i) {
+            Quote storage c = _quotes[parts[i].constituent];
+            if (c.revoked) return (0, false);
+            uint256 p = USD_PRICE;
+            if (!c.isUsd) {
+                (p, ok) = _tokenPrice(parts[i].constituent, c);
+                if (!ok) return (0, false);
+            }
+            price += _value(parts[i].unitAmount, p, c.decimals);
+        }
+        return (price, price != 0);
+    }
+
+    /// @dev USD value (1e18) of `raw` units of a `dec`-decimals token priced `p` per whole token, rounded down.
+    function _value(uint256 raw, uint256 p, uint8 dec) internal pure returns (uint256) {
+        return Math.mulDiv(raw, p, 10 ** dec);
+    }
+
+    /// @dev R-QR-3 for one TOKEN quote: the 1-3 pool rule.
+    function _tokenPrice(address quote, Quote storage q) internal view returns (uint256 price, bool) {
         PricePool[] storage pools = _pricePools[quote];
         uint256 n = pools.length;
         uint256[3] memory prices;
@@ -307,18 +431,18 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
             ++m;
         }
         // R-QR-3: a current-price-only pool never prices alone (as a primary or as a fallback).
-        if (twapCount == 0) return (0, 0, false);
+        if (twapCount == 0) return (0, false);
         if (m == 1) {
             price = prices[0];
         } else if (m == 2) {
-            if (!_withinBand(prices[0], prices[1], q.maxDeviationBps)) return (0, 0, false);
+            if (!_withinBand(prices[0], prices[1], q.maxDeviationBps)) return (0, false);
             // v2.10: two TWAPs that agree -> their mean; a TWAP + a current-price cross-check -> the TWAP's own value.
             if (twapCount == 2) price = (prices[0] + prices[1]) / 2;
             else price = twap[0] ? prices[0] : prices[1];
         } else {
             price = _median3(prices[0], prices[1], prices[2]);
         }
-        return (price, block.number, true);
+        return (price, true);
     }
 
     // ================================================================ shared bond price (R-QR-7)
@@ -326,19 +450,42 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
         Quote storage q = _quotes[quote];
         if (!q.admitted) return (0, false);
         if (q.isUsd) return (USD_PRICE, true);
-        // P2b HOOK POINT (R-QR-7): a basket's shared price is composed from its constituents' shared prices.
-        if (q.kind == QuoteKind.BASKET) revert BasketsNotYetSupported();
+        if (q.kind == QuoteKind.BASKET) return _basketBond(quote, maxAge, false);
+        return _bondFor(quote, q, maxAge);
+    }
+
+    /// @dev R-QR-7 for one TOKEN quote: the stored price if at most `maxAge` blocks old, else one primary-pool read.
+    function _bondFor(address quote, Quote storage q, uint256 maxAge) internal returns (uint256, bool) {
         BondPrice memory b = _bondPrices[quote];
         if (b.updatedAt != 0 && block.number - b.updatedAt <= maxAge) return (b.price, true);
         return _refreshBond(quote, q);
+    }
+
+    /// @dev R-QR-7 baskets: each constituent's shared price under the same rule (`force`: refreshed regardless of age),
+    ///      composed as in R-BSK-3. Stops at the first constituent that fails (ok = false); the ones refreshed before
+    ///      it keep their new shared price (each is a valid R-QR-7 refresh of its own quote), so a gas-short call
+    ///      still makes progress for the next one.
+    function _basketBond(address basket, uint256 maxAge, bool force) internal returns (uint256 price, bool ok) {
+        BasketPart[] storage parts = _basketParts[basket];
+        uint256 n = parts.length;
+        for (uint256 i; i < n; ++i) {
+            address c = parts[i].constituent;
+            Quote storage cq = _quotes[c];
+            uint256 p = USD_PRICE;
+            if (!cq.isUsd) {
+                (p, ok) = force ? _refreshBond(c, cq) : _bondFor(c, cq, maxAge);
+                if (!ok) return (0, false);
+            }
+            price += _value(parts[i].unitAmount, p, cq.decimals);
+        }
+        return (price, price != 0);
     }
 
     function refreshBondPrice(address quote) external returns (uint256 price, bool ok) {
         Quote storage q = _quotes[quote];
         if (!q.admitted) return (0, false);
         if (q.isUsd) return (USD_PRICE, true);
-        // P2b HOOK POINT (R-QR-7): refresh each constituent's shared price.
-        if (q.kind == QuoteKind.BASKET) revert BasketsNotYetSupported();
+        if (q.kind == QuoteKind.BASKET) return _basketBond(quote, 0, true);
         return _refreshBond(quote, q);
     }
 

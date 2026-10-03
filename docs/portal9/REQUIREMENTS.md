@@ -46,11 +46,11 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-POR-1 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | No owner/admin; R-POR-11 setters are the only exception. Built P1d (R7): the one-shot `wire` is the only non-launch entry |
 | R-POR-2 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | LV-q2 | If the vault takes per-launch terms they join `LaunchParams`. Built P1d: `LaunchParams` unchanged |
 | R-POR-3 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | §5 step 3 "named errors per check": named in P1d (PORTAL9_P1D1_REPORT.md). Built P1d: steps 0-3 in order, then step 5's `HookMismatch` and step 11's `SeedTooExpensive`, all before any deploy |
-| R-POR-4 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | LV-q2 | Vault terms would join `termsHash`. Built P1d: every snapshotted value hashed; `basketCompositionHash` = 0 (no BASKET before P2b) |
+| R-POR-4 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | LV-q2 | Vault terms would join `termsHash`. Built P1d: every snapshotted value hashed. P2b: `basketCompositionHash` = `quoteRegistry.basketCompositionHash(quote)` (0 for TOKEN); a basket's `priceSourceHash` is live over its constituents' price sources |
 | R-POR-5 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | Built P1d |
 | R-POR-6 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | Built P1d: 1 cent on every quote, rounded up, from `msg.sender` only |
 | R-POR-7 | MUST | ArgusV6Portal, ArgusV6TaxHook | P1 | DECIDED | on-chain | | Hook side P1c; Portal side (SEED / OPENING swaps) P1d |
-| R-POR-8 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | LV-q5 | The LockVault address must exist at deploy. Built P1d; v2.12 in-flight answer built. P1d-2 (v2.13): launch parts reserved line-wide (`isLaunchPart` at step 13 + `isPortal9Launch`, Q-D10); baskets = `basketFactory.isBasket(addr)` (Q-D2; P2b implements it) |
+| R-POR-8 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | LV-q5 | The LockVault address must exist at deploy. Built P1d; v2.12 in-flight answer built. P1d-2 (v2.13): launch parts reserved line-wide (`isLaunchPart` at step 13 + `isPortal9Launch`, Q-D10); baskets = `basketFactory.isBasket(addr)` (Q-D2). P2b: the real `ArgusV6BasketFactory.isBasket` (every basket it ever created) and the real Zap, reserved on the Arc fork |
 | R-POR-9 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | Built P1d |
 | R-POR-10 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | Built P1d: `hookInitCodeHash(creator, partsSalt, quote, buyTaxBps, sellTaxBps)`. P1d-2: `launches(token).positionId` = the locker's position, NFT owned by the locker (tested) |
 | R-POR-11 | MUST | ArgusV6Portal, factories | P1 | DECIDED | on-chain | | Built P1d: Portal `wire(PortalWiring)`, factories `setPortal`. P1d-2 (v2.13 Q-D3): the full cross-check (IdentityClaims `portal()`, registry `takeoverDesk()`/`identityClaims()`, desk `registry()`, executor `lockVault()`, BasketFactory/Zap non-zero + an `isBasket` probe) |
@@ -94,14 +94,14 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-LC-3 | MUST | ArgusV6LineControl | P1 | DECIDED | on-chain | | |
 | R-LC-4 | MUST | ArgusV6LineControl | P1 | DECIDED | on-chain | | P1a named the events (PORTAL9_P1A_REPORT.md) |
 | R-LC-5 | MUST | ArgusV6LineControl | P1 | DECIDED | on-chain | | |
-| R-QR-1 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | |
+| R-QR-1 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | P2b: kind BASKET admitted only by the BasketFactory (`admitBasket`; `admitQuote(BASKET)` reverts `BasketViaFactoryOnly`; a created basket can never be admitted as TOKEN) |
 | R-QR-2 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | v2.10: `setRevoked(quote, bool)`, reversible (built in the P1a fixes); add-only setters emit the new value only |
 | R-QR-3 | MUST | ArgusV6QuoteRegistry, pool readers | P1 | OPEN | on-chain | §0 #10b | **v2.11 (dev review C23), built:** gas cap default **150,000** per pool read + 10,000 overhead, and the §7 row "Set the price-read gas cap": Safe-only `setPriceReadGasCap(newCap)` within [120,000, 500,000], instant, `PriceReadGasCapSet(old, new)`; the `gasleft()` guard uses the current cap (`priceReadGasCap`). The v2.10 fixed 120,000 is withdrawn. v2.10 also answered: price venue kinds are open (Safe registers a kind with its reader; built in the P1a fixes), two-pool value rule, v4 per-read liquidity check, USDC-only counter-asset, venue withdrawal affects new registrations only. Still open, and the only reason this row is OPEN: §0 #10b, per-pool `twapWindow` / `minLiquidity` deploy values (builder proposes, M approves, before P7). No contract change depends on it |
 | R-QR-4 | MUST | ArgusV6QuoteRegistry, pool readers | P1 | DECIDED | on-chain | §0 #10b (deploy values only) | DEC-8 instant. `CHAINED` is MAY (not built in P1a: every initial route pairs directly with USDC). v2.9: readers in the §4.1 inventory; v4 pools registered by full PoolKey. v2.10: the `PriceVenue` enum is gone; kinds are `bytes32` ids registered with their reader. §0 #10b's per-pool values are deploy config, not code |
 | R-QR-4b | MUST | liquidity monitor (§8) | P1 (parallel) | DECIDED | OFF-CHAIN | | v2.9 §12: excluded from this repo's check |
 | R-QR-5 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | |
 | R-QR-6 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | v2.10: no share multiplier (pool-only pricing prices the token itself) |
-| R-QR-7 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | DEC-7. Basket composition in P2b |
+| R-QR-7 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | DEC-7. P2b: a basket's shared price is composed on every call from its constituents' shared prices, each under the R-QR-7 rule; no basket price is stored |
 | R-CR-1 | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | | |
 | R-CR-1b | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | §0 #15 | DEC-2 decided; v2.9 §0 #15: the details are built as written and stay changeable on request before P2 exit |
 | R-CR-2 | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | | |
@@ -132,7 +132,7 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-CTO-7 | MUST | CTO monitor and Safe policy (§8.3) | P2 (parallel) | DECIDED | OFF-CHAIN | | v2.9 §12: excluded from this repo's check |
 | R-CTO-8 | MUST | site UI copy (§8.1) | P2 (parallel) | DECIDED | OFF-CHAIN | | v2.9 §12: excluded from this repo's check |
 | R-FR-1 | MUST | ArgusV6FeeRouter | P1 | DECIDED | on-chain | | |
-| R-FR-2 | MUST | ArgusV6FeeRouter | P1 | DECIDED | on-chain | | |
+| R-FR-2 | MUST | ArgusV6FeeRouter | P1 | DECIDED | on-chain | | P2b (R-BSK-6): `distribute(basket)` redeems the unallocated basket balance and distributes each constituent |
 | R-FR-3 | MUST | ArgusV6FeeRouter | P1 | DECIDED | on-chain | | §0 #10 / X1 **answered (v2.10)**: `buybackBps` 0–10,000, not narrowed, as built in P1a |
 | R-FR-4 | MUST | ArgusV6FeeRouter | P1 | DECIDED | on-chain | | P1a named the events (PORTAL9_P1A_REPORT.md) |
 | R-LV-1 | MUST | Lock vault (Redbullish) / IArgusLockVault | interface frozen before P4 exit; P6 audit; P7 deploy | OPEN | on-chain | LV-q1…q6, §0 #1 | Placeholder `IArgusLockVault` and `MockLockVault` until Redbullish's interface lands. v2.9: Redbullish expected to build it; if not, this line builds it to the same interface as its own phase before P6. P1–P3 do not wait |
@@ -147,14 +147,14 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-MCAP-3 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Option (B) live USD; spec is R-MCAP-7 |
 | R-MCAP-4 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | MC-3: flag only |
 | R-MCAP-5 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | No economics setter (P1a); the price source is in `termsHash` (P1d) |
-| R-MCAP-6 | MUST | ArgusV6Portal, ArgusV6TaxHook | P1 (+P2b baskets) | DECIDED | on-chain | | P1d tests for TOKEN quotes; baskets P2b |
+| R-MCAP-6 | MUST | ArgusV6Portal, ArgusV6TaxHook | P1 (+P2b baskets) | DECIDED | on-chain | | P1d tests for TOKEN quotes. P2b: baskets on the Arc fork (USDC/EURC, both orderings: start and bond within one spacing; the bond latches at the composed shared price) |
 | R-MCAP-7 | MUST | ArgusV6TaxHook, ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | DEC-3: refresh ~120 / ~1,200 blocks. Hook side built P1c (bond level, refresh, confirm, latch); registry side P1a. v2.12: the refresh reads `bondPriceUsd(quote, interval - 1)` (Q-C3, fixed); "within 4x" = opening tick within 13,863 ticks below the level or at/past it (Q-C4, confirmed); `refreshBond()` refreshes only, never latches, respects the interval (Q-C5, confirmed). v2.13 (Q-D9): the latch's confirming read uses maxAge `interval - 1` (119) too |
-| R-BSK-1 | MUST | ArgusV6Basket | P2b | OPEN | on-chain | §0 #14 | BSK-2 (fixed vs rebalanced) and the engineering cap on constituents |
-| R-BSK-2 | MUST | ArgusV6BasketFactory | P2b | DECIDED | on-chain | | BSK-1: Safe-created only |
-| R-BSK-3 | MUST | ArgusV6QuoteRegistry | P2b | DECIDED | on-chain | | |
-| R-BSK-4 | MUST | ArgusV6Basket, launch pools | P2b | DECIDED | on-chain | | |
-| R-BSK-5 | MUST | ArgusV6Zap | P2b | DECIDED | on-chain | | Entry points: builder names in P2b (v2.9 header) |
-| R-BSK-6 | MUST | ArgusV6FeeRouter | P2b | DECIDED | on-chain | | BSK-4 |
-| R-BSK-7 | MUST | ArgusV6Basket (disclosure) | P2b | DECIDED | on-chain | | Accepted risk; disclosure |
+| R-BSK-1 | MUST | ArgusV6Basket | P2b | OPEN | on-chain | §0 #14 | BSK-2 decided v2.14 (fixed quantities). Built P2b: `ArgusV6Basket`; backing invariant as a Foundry invariant; engineering cap `MAX_CONSTITUENTS` = 3 from the measured gas table (PORTAL9_BASKETS_REPORT.md) |
+| R-BSK-2 | MUST | ArgusV6BasketFactory | P2b | DECIDED | on-chain | | BSK-1: Safe-created only. Built P2b: `ArgusV6BasketFactory.create` (test transfer Safe -> factory -> Safe), `isBasket`; admission via the registry's one-shot `setBasketFactory` |
+| R-BSK-3 | MUST | ArgusV6QuoteRegistry | P2b | DECIDED | on-chain | | Built P2b: sum of unit amounts x constituent price, each term rounded down; ok = false if any constituent fails (or, conservative reading, is revoked) |
+| R-BSK-4 | MUST | ArgusV6Basket, launch pools | P2b | DECIDED | on-chain | | Built P2b: Arc fork launches and trades on a USDC/EURC and a USDC/ARGUS basket; fees booked in the basket |
+| R-BSK-5 | MUST | ArgusV6Zap | P2b | DECIDED | on-chain | | Built P2b: `ArgusV6Zap.buy` / `sell` (builder names); constituent legs on Safe-whitelisted Uniswap-v3-style pools only |
+| R-BSK-6 | MUST | ArgusV6FeeRouter | P2b | DECIDED | on-chain | | BSK-4. Built P2b: unwrap before the split; a reverting redeem is caught (`BasketUnwrapFailed`); router `setBasketFactory` one-shot |
+| R-BSK-7 | MUST | ArgusV6Basket (disclosure) | P2b | DECIDED | on-chain | | Accepted risk; disclosure. P2b test: a blocklisted basket freezes mint and redeem only; the router keeps the basket and retries |
 | R-BSK-8 | MUST | indexers and site (§8) | P2b | DECIDED | OFF-CHAIN | | v2.9 §12: excluded from this repo's check |
 | R-BSK-9 | SHOULD | delivery plan | P2b | DECIDED | OFF-CHAIN | | Phase and audit scoping (a SHOULD: outside the MUST check regardless) |

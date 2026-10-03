@@ -6,8 +6,8 @@ import {QuoteKind, PricePool, PricePoolSpec} from "../types/ArgusV6Types.sol";
 /// @title IArgusV6QuoteRegistry - pricing-only quote registry (PRD §4.1, §6.8, §6.15, §6.16)
 /// @notice Per-quote admission, decimals, price pools (1-3 per quote on approved venues) and the shared bond price per
 ///         quote (R-QR-7). Pool-only pricing, no Chainlink (R-QR-3, R-QR-4). None of Portal 7's routes, tiers, keep,
-///         keeper-offline or forwarder config exists here (R-QR-5). Phase P1 (§12); baskets (R-BSK-3, R-QR-7
-///         composition) are P2b and revert `BasketsNotYetSupported` until then.
+///         keeper-offline or forwarder config exists here (R-QR-5). Phase P1 (§12); baskets (kind BASKET, R-BSK-2,
+///         R-BSK-3, R-QR-7 composition) are P2b.
 /// @dev Names the PRD does not give (P1a builder names, listed in PORTAL9_P1A_REPORT.md): every error and event below
 ///      except `BondPriceUpdated`, and `admitQuote`, `setMinCrankRaw`, `setPriceVenue`, `setPriceReader`, `flags`,
 ///      `pricePools`, `priceVenues`, `priceReader`, `bondPrice`, `isQuoteSymbol`, `PRICE_READ_GAS_CAP`,
@@ -15,6 +15,9 @@ import {QuoteKind, PricePool, PricePoolSpec} from "../types/ArgusV6Types.sol";
 ///      v2.11 (C23): `PRICE_READ_GAS_CAP` became the Safe-settable `priceReadGasCap` with `DEFAULT_PRICE_READ_GAS_CAP`,
 ///      `MIN_PRICE_READ_GAS_CAP`, `MAX_PRICE_READ_GAS_CAP`, `setPriceReadGasCap`, `PriceReadGasCapSet`,
 ///      `PriceReadGasCapOutOfRange`.
+///      P2b (baskets): `basketFactory`, `setBasketFactory`, `admitBasket`, `basketCompositionHash`, `basketParts`,
+///      `BasketFactorySet`, `BasketAdmitted`, and the errors `BasketFactoryAlreadySet`, `NotBasketFactory`,
+///      `BasketViaFactoryOnly`, `BasketHasNoPools`, `IsABasket`, `BadConstituent`. `BasketsNotYetSupported` is gone.
 ///      P1a fixes (v2.10): `setRevoked`, `isCurrentPriceOnly`, `bytes32` venue kinds, and the errors `ZeroVenueKind`,
 ///      `VenueKindNotRegistered`, `ReaderKindMismatch`, `CurrentPriceOnlyChanged`, `PoolIdMismatch`.
 interface IArgusV6QuoteRegistry {
@@ -27,8 +30,18 @@ interface IArgusV6QuoteRegistry {
     error UnsupportedDecimals(uint8 decimals);
     error NoCode(address account);
     error ZeroMinCrankRaw();
-    /// @notice R-QR-1 kind BASKET / R-BSK-3 / R-QR-7 composition: P2b hook point.
-    error BasketsNotYetSupported();
+    /// @notice P2b: `setBasketFactory` is one-shot.
+    error BasketFactoryAlreadySet();
+    /// @notice P2b: only the wired BasketFactory admits a basket (R-BSK-2).
+    error NotBasketFactory();
+    /// @notice P2b: kind BASKET is never admitted through `admitQuote`; the BasketFactory's `create` admits it.
+    error BasketViaFactoryOnly();
+    /// @notice R-QR-7: a basket has no price pools of its own; it is priced from its constituents.
+    error BasketHasNoPools(address quote);
+    /// @notice P2b: a basket the BasketFactory created cannot be admitted as a TOKEN quote.
+    error IsABasket(address quote);
+    /// @notice R-BSK-2: a constituent is not an admitted, unrevoked TOKEN quote with a live price.
+    error BadConstituent(address constituent);
     /// @notice A $1 quote is priced at $1 and takes no price pools.
     error UsdQuoteHasNoPools(address quote);
     error BadPoolCount(uint256 count);
@@ -86,6 +99,10 @@ interface IArgusV6QuoteRegistry {
     /// @notice R-QR-3 (v2.11): the price-read gas cap changed (old, new).
     event PriceReadGasCapSet(uint256 oldCap, uint256 newCap);
     event BondPriceUpdated(address indexed quote, uint256 price, uint256 updatedAt);
+    /// @notice P2b: the BasketFactory was wired (one-shot; old value is always zero).
+    event BasketFactorySet(address oldFactory, address newFactory);
+    /// @notice R-BSK-2: a basket was admitted as kind BASKET (`QuoteAdmitted` is emitted too).
+    event BasketAdmitted(address indexed basket, bytes32 compositionHash, address[] constituents, uint256[] unitAmounts);
 
     // ---------------------------------------------------------------- per-quote fields (R-QR-1)
     function admitted(address quote) external view returns (bool);
@@ -93,7 +110,9 @@ interface IArgusV6QuoteRegistry {
     function decimals(address quote) external view returns (uint8);
     function kind(address quote) external view returns (QuoteKind);
     function symbolHash(address quote) external view returns (bytes32);
-    /// @notice keccak of the quote's price-pool set and band; goes in `termsHash` (R-QR-1, R-POR-4).
+    /// @notice keccak of the quote's price-pool set and band; goes in `termsHash` (R-QR-1, R-POR-4). For a BASKET it is
+    ///         computed live from the composition hash and every constituent's own `priceSourceHash`, so re-pointing a
+    ///         constituent's pools changes the terms hash of every basket that holds it.
     function priceSourceHash(address quote) external view returns (bytes32);
     /// @notice USDC is flagged `isUsd` and priced at $1 (R-QR-1); price checks are skipped for it (§5 step 1).
     function isUsd(address quote) external view returns (bool);
@@ -101,6 +120,13 @@ interface IArgusV6QuoteRegistry {
     function minCrankRaw(address quote) external view returns (uint256);
     /// @notice R-QR-1 `flags` as declared at admission (R-QR-6).
     function flags(address quote) external view returns (uint8);
+    /// @notice R-POR-4 `basketCompositionHash`: keccak256(abi.encode(constituents, unitAmounts)) for a BASKET, 0 for a
+    ///         TOKEN quote.
+    function basketCompositionHash(address quote) external view returns (bytes32);
+    /// @notice R-BSK-3: a basket's constituents and unit amounts (raw units per 1e18 basket), as admitted.
+    function basketParts(address basket) external view returns (address[] memory constituents, uint256[] memory unitAmounts);
+    /// @notice P2b: the BasketFactory whose `create` admits baskets (zero until the Safe wires it).
+    function basketFactory() external view returns (address);
     /// @notice R-QR-1 `pricePools` and the two-pool band.
     function pricePools(address quote) external view returns (PricePool[] memory pools, uint16 maxDeviationBps);
     /// @notice §5 step 3 support: is this `keccak256(bytes(symbol))` the symbol of an admitted quote.
@@ -136,7 +162,14 @@ interface IArgusV6QuoteRegistry {
     function bondPrice(address quote) external view returns (uint256 price, uint256 updatedAt);
 
     // ---------------------------------------------------------------- Safe setters (R-QR-2: instant, old/new events)
+    /// @notice R-QR-1, R-QR-6: kind TOKEN only (a BASKET reverts `BasketViaFactoryOnly`).
     function admitQuote(address quote, QuoteKind kind, bool isUsd, uint256 minCrankRaw, uint8 flags) external;
+    /// @notice P2b, Safe-only, ONE-SHOT: the BasketFactory that may admit baskets. Emits `BasketFactorySet(0, f)`.
+    function setBasketFactory(address factory) external;
+    /// @notice R-BSK-2, BasketFactory-only: admit `basket` as kind BASKET. Each constituent must be an admitted,
+    ///         unrevoked TOKEN quote with a live `priceUsd`; `minCrankRaw` = $1 of basket at the admission price
+    ///         (rounded up; the Safe can change it with `setMinCrankRaw`).
+    function admitBasket(address basket) external;
     /// @notice R-QR-2 (v2.10): `true` stops new launches on `quote`, `false` allows them again; instant; neither ever
     ///         touches existing launches. Emits `QuoteRevokedSet(quote, old, new)`.
     function setRevoked(address quote, bool revoked) external;

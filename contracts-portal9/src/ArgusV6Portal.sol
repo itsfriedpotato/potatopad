@@ -366,7 +366,7 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
                 t.minCrankRaw,
                 START_MCAP_USD,
                 BOND_MCAP_USD,
-                bytes32(0), // basketCompositionHash: 0 for TOKEN; a BASKET cannot be admitted before P2b
+                r.basketCompositionHash(quote), // 0 for TOKEN (P2b)
                 SEED_USD_CENTS,
                 buyTaxBps,
                 sellTaxBps,
