@@ -1,0 +1,72 @@
+# Argus Portal 9 (the V6 line). Its own project: nothing here is shared with contracts-ark.
+#
+# REPRODUCIBLE BUILD - PRD v2.8 §10 step 5 / DEC-6 (MUST). Every per-launch contract (token, hook, escrow,
+# locker) must exact-match on Sourcify/Etherscan, so these settings are frozen for the whole line. Changing
+# any of them after the first deploy breaks exact matches for every later launch: treat an edit here as a
+# line-wide decision, recorded in docs/portal9/PORTAL9_P0_REPORT.md (compiler section) before it lands.
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+out = "out"
+libs = ["lib"]
+cache_path = "cache"
+
+# One compiler for the whole line. 0.8.26, because Arc's deployed PoolManager 0x8366…0951 and
+# PositionManager 0x6049…f82b were both built with 0.8.26+commit.8a97fa7a (byte-compared, see
+# tools/v4-pin/check_v4_pin.py), and v4-core's PoolManager.sol / v4-periphery's PositionManager.sol pin
+# `pragma solidity 0.8.26` exactly, so tests that deploy a fresh v4 stack need it. The Portal 8 baseline
+# used 0.8.24; it cannot be matched at the same time (report §3).
+solc_version = "0.8.26"
+auto_detect_solc = false
+
+# Cancun: Portal 8 baseline and Arc's v4 stack both use it; TSTORE/TLOAD/MCOPY measured live on Arc.
+evm_version = "cancun"
+
+# Optimizer settings match the Portal 8 baseline (200 runs, legacy pipeline). Whether P1 needs via_ir or a
+# different run count to meet the 24,000-byte gate (R-POR-12, §0 item 5) is a P1 decision; if it changes,
+# it changes here, once, for every contract.
+optimizer = true
+optimizer_runs = 200
+via_ir = false
+
+# KEEP the CBOR metadata hash (DEC-6: Sourcify exact matches need it). Never set bytecode_hash = "none".
+bytecode_hash = "ipfs"
+cbor_metadata = true
+
+# Standard-JSON inputs for publication come from build-info (make stdjson).
+build_info = true
+extra_output = ["storageLayout"]
+
+remappings = [
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+    "@uniswap/v4-core/=lib/v4-core/",
+    "@uniswap/v4-periphery/=lib/v4-periphery/",
+    "v4-core/=lib/v4-core/src/",
+    "v4-periphery/=lib/v4-periphery/",
+    "permit2/=lib/permit2/",
+    "forge-std/=lib/forge-std/src/",
+]
+
+fs_permissions = [{ access = "read", path = "../docs/portal9" }, { access = "read", path = "./test" }]
+
+[profile.default.fuzz]
+runs = 512
+
+[profile.ci.fuzz]
+runs = 5000
+
+[rpc_endpoints]
+# Arc mainnet (5042). READ-ONLY use: fork tests and eth_call. Nothing in this project broadcasts in P0.
+# Set ARC_RPC_URL. Measured 2026-10-02 (P0): the contracts-ark alternates were down
+# (rpc.arc-scan.org 530/1033, arc-mainnet-rpc.baracat.meme 502); these public endpoints answered
+# eth_chainId = 0x13b2 (5042):
+#   https://arc.drpc.org
+#   https://5042.rpc.thirdweb.com
+arc = "${ARC_RPC_URL}"
+
+[fmt]
+line_length = 120
+tab_width = 4
+bracket_spacing = false
+int_types = "long"

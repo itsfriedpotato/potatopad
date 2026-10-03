@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""Size gate (PRD R-POR-12, §9.2): every contract compiled from contracts-portal9/src must have runtime < limit.
+Usage: check-sizes <forge --sizes --json output> <limit-bytes>
+Which contracts are gated is read from the build artifacts (out/<File>.sol/<Contract>.json -> metadata source
+path), so a file holding several contracts is handled. lib/ and test/ contracts are listed but do not gate."""
+import glob, json, os, sys
+
+sizes = json.load(open(sys.argv[1]))
+limit = int(sys.argv[2])
+out_dir = os.path.dirname(os.path.abspath(sys.argv[1]))
+gated = set()
+for art in glob.glob(os.path.join(out_dir, "*.sol", "*.json")):
+    try:
+        meta = json.load(open(art)).get("metadata") or {}
+        target = (meta.get("settings") or {}).get("compilationTarget") or {}
+    except (ValueError, OSError):
+        continue
+    for path, name in target.items():
+        if path.startswith("src/"):
+            gated.add(name)
+fail = []
+print(f"{'contract':40} {'runtime':>8} {'initcode':>8}  gate")
+for name, v in sorted(sizes.items()):
+    rt = v.get("runtime_size", 0)
+    g = name in gated
+    if g and rt >= limit:
+        fail.append((name, rt))
+    if g or rt:
+        print(f"{name:40} {rt:8} {v.get('init_size', 0):8}  {'GATED' if g else '-'}{'  FAIL' if g and rt >= limit else ''}")
+print(f"gated contracts from src/: {len(gated)}")
+if fail:
+    sys.exit(f"size gate FAILED (limit {limit} bytes): {fail}")
+print(f"size gate OK: no src/ contract at or above {limit} bytes")

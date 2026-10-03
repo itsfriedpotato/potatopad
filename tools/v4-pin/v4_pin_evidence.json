@@ -1,0 +1,59 @@
+[
+ {
+  "contract": "PoolManager",
+  "address": "0x8366a39cc670b4001a1121b8f6a443a643e40951",
+  "compiler": "0.8.26+commit.8a97fa7a",
+  "etherscan": "Exact Match",
+  "settings": {
+   "optimizer": {
+    "enabled": true,
+    "runs": 44444444
+   },
+   "viaIR": true,
+   "evmVersion": "cancun",
+   "metadata": {
+    "appendCBOR": true,
+    "bytecodeHash": "none",
+    "useLiteralContent": false
+   }
+  },
+  "files_from_our_pins_identical": 44,
+  "files_differing_from_pins": [],
+  "files_not_under_a_pin": [
+   "src/pkgs/v4-core/lib/solmate/src/auth/Owned.sol"
+  ],
+  "runtime_bytes": 24009,
+  "immutable_bytes_masked": 32,
+  "result": "MATCH",
+  "cbor_tail_identical": true
+ },
+ {
+  "contract": "PositionManager",
+  "address": "0x6049c9a0e26405c0985f9e3685c87d0ae917f82b",
+  "compiler": "0.8.26+commit.8a97fa7a",
+  "etherscan": "Exact Match",
+  "settings": {
+   "optimizer": {
+    "enabled": true,
+    "runs": 30000
+   },
+   "viaIR": true,
+   "evmVersion": "cancun",
+   "metadata": {
+    "appendCBOR": true,
+    "bytecodeHash": "none",
+    "useLiteralContent": false
+   }
+  },
+  "files_from_our_pins_identical": 69,
+  "files_differing_from_pins": [],
+  "files_not_under_a_pin": [
+   "src/pkgs/v4-periphery/lib/v4-core/lib/openzeppelin-contracts/contracts/token/ERC20/IERC20.sol",
+   "src/pkgs/v4-periphery/lib/v4-core/lib/solmate/src/tokens/ERC721.sol"
+  ],
+  "runtime_bytes": 23877,
+  "immutable_bytes_masked": 1280,
+  "result": "MATCH",
+  "cbor_tail_identical": true
+ }
+]

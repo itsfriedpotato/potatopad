@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {Lane} from "../types/ArgusV6Types.sol";
+
+/// @title IArgusV6Escrow - per-launch lanes, 6909-aware accounting, creator/identity payout, settle
+/// @notice PRD §4.1, §6.4. Phase P1 (§12); creator-lane modes depend on CreatorRegistry (P2).
+///         - Receipts balance-derived over ERC-20 + 6909 + every drawn/paid counter + `token.totalReclassifiedRaw()`
+///           (R-ESC-1); the solvency invariant and its named `surplus` term are in R-ESC-1.
+///         - Redeems only the shortfall a payout needs; `burn` + `take` directly when already unlocked (R-ESC-2;
+///           the burn-then-take fork test is still open, §0 item 9 / E3b).
+///         - `nonReentrant` on every fund-mover (R-ESC-8); donations are income (R-ESC-9).
+/// @dev The escrow also implements v4's `IUnlockCallback` (outside the `nonReentrant` lock, PoolManager-only, gated
+///      by a one-shot `expectingCallback` flag - R-ESC-2); not repeated here.
+///      Required by the PRD but not yet NAMED there, so not declared in P0 (P1/P2 name them):
+///      - the bind (§5 step 7: snapshot treasuryBps, allocation, quote, minCrankRaw, router, executor, registry);
+///      - the per-leg address move used by `recoverLeg` / `approvePayoutRequest` (R-ESC-5);
+///      - the B5 emergency-sweep entry used by IdentityClaims (R-ESC-5, R-ID-9).
+interface IArgusV6Escrow {
+    /// @notice R-ESC-1: the coverage check includes the reclassified term.
+    error ClaimCoverageMismatch();
+
+    /// @notice R-ESC-4 + R-CR-7 (v2.6 adds `byCreatorOfRecord`). Emitted even when nothing is owed.
+    event CreatorClaimed(
+        address indexed token,
+        uint256 indexed leg,
+        address indexed payee,
+        address caller,
+        uint256 amount,
+        bool selfCalled,
+        bool byCreatorOfRecord
+    );
+    /// @notice R-ESC-6 (v2.5): pull and push both emit it; push pays the holder, never the caller.
+    event DividendClaimed(address indexed holder, address indexed caller, uint256 amount);
+    /// @notice R-ESC-6.
+    event TreasuryPushed(uint256 amount, uint256 poolForfeit);
+    /// @notice R-ESC-7.
+    event ExecutorDraw(address indexed executor, Lane indexed lane, uint256 amount);
+    /// @notice R-ESC-7.
+    event ExecutorRefund(address indexed executor, Lane indexed lane, uint256 amount);
+
+    // ---------------------------------------------------------------- creator lane (R-ESC-4, R-ESC-5)
+    /// @notice WALLET, current epoch. Permissionless; contracts may call; returns the amount paid. Records activity
+    ///         when `msg.sender` is the wallet or the creator of record (R-CR-7).
+    function claimCreator() external returns (uint256 paid);
+
+    /// @notice WALLET, a closed epoch (R-ESC-4, R-ESC-5).
+    function claimCreator(uint256 epoch) external returns (uint256 paid);
+
+    /// @notice SPLIT leg `i` of `epoch`. Entitlement `(epochAccrued + epochCarryIn) * bps_i / 10,000 - legDrawn`.
+    ///         Closed-epoch legs stay claimable forever (R-ESC-4, R-ESC-5).
+    function claimCreatorLeg(uint256 epoch, uint256 i) external returns (uint256 paid);
+
+    /// @notice IDENTITY: only on IdentityClaims' instruction (R-ESC-4, R-ID-4).
+    function payIdentity(address recipient, uint256 amount) external;
+
+    /// @notice CTO: closes the epoch; nothing is transferred; old legs stay pull-claimable, an IDENTITY old payee's
+    ///         undrawn goes to `identityCarry` (R-ESC-5, R-CR-4).
+    function settleCreator() external;
+
+    /// @notice Reserved identity balance (R-ESC-5).
+    function identityCarry() external view returns (uint256);
+
+    // ---------------------------------------------------------------- dividends and treasury (R-ESC-3, R-ESC-6)
+    function claimDividends() external returns (uint256 paid);
+    function claimDividendsFor(address holder) external returns (uint256 paid);
+    /// @notice Permissionless: treasury lane + `poolForfeitRaw` to the router, 6909 `transfer` first, ERC-20 for
+    ///         any remainder; never inside a holder or creator payout (R-ESC-3, DL22).
+    function pushTreasury() external;
+
+    // ---------------------------------------------------------------- lane executor only (R-ESC-7)
+    /// @notice Routes by `lane`; only the snapshotted lane executor; `nonReentrant`.
+    function drawBudget(uint256 amount, Lane lane) external;
+
+    /// @notice Unspent quote back, decrementing `drawn[lane]` (never a plain transfer) (R-ESC-7, B8).
+    function refundBudget(Lane lane, uint256 amount) external;
+}

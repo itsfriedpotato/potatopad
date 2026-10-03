@@ -1,0 +1,17 @@
+{
+ "name": "ArgusV5PartsFactory",
+ "address": "0xD969062076F75fbC4fd0195561501dC13eF87C72",
+ "provenance": "outputs/ARGUS_PORTAL8_AUDIT_2026-09-27_extract.txt \u00a7'What was audited'; live getter on ArgusV5Portal 0xeed7\u20265D93 partsFactory()",
+ "result": "MATCH",
+ "compiler": "0.8.24+commit.e11b9ed9",
+ "runtimeBytes_chain": 23214,
+ "runtimeBytes_rebuilt": 23214,
+ "immutableRanges": 4,
+ "immutableBytesMasked": 128,
+ "library": false,
+ "cborTailIdentical": true,
+ "sourcifyMatch": "exact_match",
+ "librariesLinkedByTool": [],
+ "firstDiffOffset": null,
+ "chainCodeKeccakNote": "eth_getCode at 'latest' via https://arc.drpc.org"
+}

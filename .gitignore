@@ -49,3 +49,7 @@ arc-tokens.cursor.json
 # what this rule exists to stop happening twice. They regenerate on every run.
 contracts-ark/out-*/
 contracts-ark/cache-*/
+
+# P0: Portal 8 baseline raw Sourcify responses (~1.5 MB each)
+.cache/
+__pycache__/

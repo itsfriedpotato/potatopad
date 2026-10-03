@@ -1,0 +1,17 @@
+{
+ "name": "ArgusV5TaxHook",
+ "address": "0xa41f7DCB21f5Fb956bEE95b8efc633b307aC60Cc",
+ "provenance": "sample per-launch hook: first Portal 8 launch (token 0xEDf569700fE57704f3A6d4AD3210366CFB33081A, block 22,257,558), outputs/argus-portal8-2026-09-23/data/launched.json; confirmed live via Portal.launches(token)",
+ "result": "MATCH",
+ "compiler": "0.8.24+commit.e11b9ed9",
+ "runtimeBytes_chain": 10423,
+ "runtimeBytes_rebuilt": 10423,
+ "immutableRanges": 40,
+ "immutableBytesMasked": 1280,
+ "library": false,
+ "cborTailIdentical": true,
+ "sourcifyMatch": "exact_match",
+ "librariesLinkedByTool": [],
+ "firstDiffOffset": null,
+ "chainCodeKeccakNote": "eth_getCode at 'latest' via https://arc.drpc.org"
+}

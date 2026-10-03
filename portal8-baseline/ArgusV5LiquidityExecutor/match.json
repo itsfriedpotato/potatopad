@@ -1,0 +1,17 @@
+{
+ "name": "ArgusV5LiquidityExecutor",
+ "address": "0xDeBebDed037435ae0BfcB010840558a410c4AD0D",
+ "provenance": "outputs/ARGUS_PORTAL8_AUDIT_2026-09-27_extract.txt \u00a7'What was audited'; live getter on ArgusV5Portal 0xeed7\u20265D93 liquidityExecutor()",
+ "result": "MATCH",
+ "compiler": "0.8.24+commit.e11b9ed9",
+ "runtimeBytes_chain": 8975,
+ "runtimeBytes_rebuilt": 8975,
+ "immutableRanges": 9,
+ "immutableBytesMasked": 288,
+ "library": false,
+ "cborTailIdentical": true,
+ "sourcifyMatch": "exact_match",
+ "librariesLinkedByTool": [],
+ "firstDiffOffset": null,
+ "chainCodeKeccakNote": "eth_getCode at 'latest' via https://arc.drpc.org"
+}

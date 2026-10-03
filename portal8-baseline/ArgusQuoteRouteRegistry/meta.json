@@ -1,0 +1,43 @@
+{
+ "contract": "ArgusQuoteRouteRegistry",
+ "fullyQualifiedName": "src/ArgusQuoteRouteRegistry.sol:ArgusQuoteRouteRegistry",
+ "address": "0x58398c03c7a6240d8aa1ced42592933ad857843a",
+ "chainId": 5042,
+ "addressProvenance": "outputs/ARGUS_PORTAL8_AUDIT_2026-09-27_extract.txt \u00a7'What was audited'; live getter on ArgusV5Portal 0xeed7\u20265D93 registry()",
+ "sourceUrl": "https://sourcify.dev/server/v2/contract/5042/0x58398c03c7a6240d8aa1ced42592933ad857843a?fields=all",
+ "explorerUrls": [
+  "https://arc.etherscan.io/address/0x58398c03c7a6240d8aa1ced42592933ad857843a#code",
+  "https://explorer.arc.io/address/0x58398c03c7a6240d8aa1ced42592933ad857843a"
+ ],
+ "sourcify": {
+  "match": "exact_match",
+  "runtimeMatch": "exact_match",
+  "creationMatch": "exact_match",
+  "verifiedAt": "2026-09-24T10:00:24Z",
+  "matchId": "51608538"
+ },
+ "compiler": "0.8.24+commit.e11b9ed9",
+ "language": "Solidity",
+ "settings": {
+  "viaIR": false,
+  "metadata": {
+   "appendCBOR": true,
+   "bytecodeHash": "ipfs",
+   "useLiteralContent": false
+  },
+  "optimizer": {
+   "runs": 200,
+   "enabled": true
+  },
+  "evmVersion": "cancun",
+  "remappings": [
+   "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+   "erc4626-tests/=lib/openzeppelin-contracts/lib/erc4626-tests/",
+   "forge-std/=lib/forge-std/src/",
+   "halmos-cheatcodes/=lib/openzeppelin-contracts/lib/halmos-cheatcodes/src/",
+   "openzeppelin-contracts/=lib/openzeppelin-contracts/"
+  ]
+ },
+ "stdJsonSha256": "c65b31045e6ca1ce54a1a37bc0073f7c5b816fee03a3dfaf62b59eb2ded2a43e",
+ "fetchedAt": "2026-10-02T18:30:42+00:00"
+}
