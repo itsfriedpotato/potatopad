@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Portal 9 mutation runner (spec v2.19 §9.2, §0.11 Q7). The phases' throwaway runner, formalised.
+
+Each mutant is ONE exact, single-occurrence text replacement in one source file, listed in a committed JSON file under
+tools/mutate/mutants/. The runner never edits the repo: it clones contracts-portal9 into a scratch work directory
+($TMPDIR/argus-mutate/<run>/w<N>/, APFS clones of out/ and cache/ for a warm start, lib/ and docs/ symlinked), applies
+the mutant there, runs the target's test set with `forge test --match-path <glob>`, and restores the file (checked
+byte-for-byte) before the next mutant. Compiler settings are the repo's own foundry.toml: nothing here overrides them.
+
+Verdicts:
+  KILLED      the test set failed (a test caught the mutant)
+  SURVIVED    the test set passed: needs a killing test, or an equivalence argument in the list ("equivalent")
+  EQUIVALENT  survived, and the list records why no test can kill it
+  STILLBORN   the mutant did not compile (not counted in the score)
+  TIMEOUT     the test set ran past --timeout (counted as killed, flagged)
+
+Score per target = killed / (generated - stillborn - equivalent).
+
+Usage (from contracts-portal9/, or via `make mutate [TARGET=feerouter] [JOBS=2]`):
+  python3 ../tools/mutate/mutate.py --all [--jobs 2] [--summary ../docs/portal9/audit/mutation/SUMMARY.md]
+  python3 ../tools/mutate/mutate.py --target feerouter --only R1,R7
+  python3 ../tools/mutate/mutate.py --check        # validate every list against the sources (no forge run)
+
+Invariant suites run at --invariant-runs / --invariant-depth (default 32 / 100) through FOUNDRY_INVARIANT_RUNS and
+FOUNDRY_INVARIANT_DEPTH, for speed; this is a tooling override for mutation runs only and is printed in every log and
+summary. Pass --invariant-runs 256 --invariant-depth 500 for a full-depth run.
+"""
+import argparse, concurrent.futures as cf, datetime, json, os, re, shutil, subprocess, sys, tempfile, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+PROJ = os.path.join(REPO, "contracts-portal9")
+LISTS = os.path.join(HERE, "mutants")
+
+
+def die(msg):
+    sys.exit(f"mutate: {msg}")
+
+
+def load_lists(names):
+    out = []
+    for fn in sorted(os.listdir(LISTS)):
+        if not fn.endswith(".json"):
+            continue
+        key = fn[:-5]
+        if names and key not in names:
+            continue
+        with open(os.path.join(LISTS, fn)) as f:
+            spec = json.load(f)
+        spec["key"] = key
+        out.append(spec)
+    if names:
+        missing = set(names) - {s["key"] for s in out}
+        if missing:
+            die(f"unknown target(s): {', '.join(sorted(missing))}; lists are in {LISTS}")
+    return out
+
+
+def check(spec, root=PROJ):
+    """Every mutant's `find` occurs exactly once in its file, `replace` differs, ids are unique."""
+    errs, seen = [], set()
+    for m in spec["mutants"]:
+        if m["id"] in seen:
+            errs.append(f"{spec['key']}:{m['id']}: duplicate id")
+        seen.add(m["id"])
+        path = os.path.join(root, m.get("file", spec["file"]))
+        if not os.path.isfile(path):
+            errs.append(f"{spec['key']}:{m['id']}: no file {path}")
+            continue
+        n = open(path, encoding="utf-8").read().count(m["find"])
+        if n != 1:
+            errs.append(f"{spec['key']}:{m['id']}: `find` occurs {n} times in {m.get('file', spec['file'])}")
+        if m["find"] == m["replace"]:
+            errs.append(f"{spec['key']}:{m['id']}: replace == find")
+    return errs
+
+
+def make_workdir(base, n):
+    """A scratch clone of contracts-portal9: sources copied, out/ and cache/ cloned (APFS), lib/ and docs/ linked."""
+    w = os.path.join(base, f"w{n}")
+    proj = os.path.join(w, "contracts-portal9")
+    os.makedirs(proj)
+    for d in ("src", "test", "script"):
+        shutil.copytree(os.path.join(PROJ, d), os.path.join(proj, d))
+    shutil.copy2(os.path.join(PROJ, "foundry.toml"), proj)
+    os.symlink(os.path.join(PROJ, "lib"), os.path.join(proj, "lib"))
+    os.symlink(os.path.join(REPO, "docs"), os.path.join(w, "docs"))
+    for d in ("out", "cache"):
+        src = os.path.join(PROJ, d)
+        if os.path.isdir(src):
+            # -c: copy-on-write clone on APFS (instant); falls back to a plain copy elsewhere.
+            if subprocess.run(["cp", "-cR", src, os.path.join(proj, d)], capture_output=True).returncode != 0:
+                shutil.copytree(src, os.path.join(proj, d))
+    return proj
+
+
+def run_tests(proj, glob, args, log):
+    env = dict(os.environ)
+    env["FOUNDRY_INVARIANT_RUNS"] = str(args.invariant_runs)
+    env["FOUNDRY_INVARIANT_DEPTH"] = str(args.invariant_depth)
+    env.pop("FOUNDRY_PROFILE", None)
+    cmd = ["forge", "test", "--match-path", glob]
+    t0 = time.time()
+    try:
+        p = subprocess.run(cmd, cwd=proj, env=env, capture_output=True, text=True, timeout=args.timeout)
+        out, rc = p.stdout + p.stderr, p.returncode
+    except subprocess.TimeoutExpired as e:
+        out, rc = (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or ""), None
+    dt = time.time() - t0
+    log.write(f"$ {' '.join(cmd)}  ({dt:.0f}s, rc={rc})\n")
+    return rc, out, dt
+
+
+def classify(rc, out):
+    if rc is None:
+        return "TIMEOUT"
+    if rc == 0:
+        return "SURVIVED"
+    if re.search(r"Compiler run failed|^Error \(\d+\)|Error: Compil", out, re.M):
+        return "STILLBORN"
+    return "KILLED"
+
+
+def failing_tests(out):
+    return sorted(set(re.findall(r"^\[FAIL[^\]]*\] (\w+)\(", out, re.M)))
+
+
+def run_target(spec, proj, args, log, only):
+    glob = spec["tests"] if isinstance(spec["tests"], str) else "{" + ",".join(spec["tests"]) + "}"
+    log.write(f"\n=== {spec['key']} ({spec['contract']}) tests: {glob}\n")
+    rc, out, dt = run_tests(proj, glob, args, log)
+    if rc != 0:
+        log.write(out[-4000:])
+        return {"key": spec["key"], "error": f"baseline test set is not green (rc={rc})", "results": []}
+    log.write(f"baseline green in {dt:.0f}s\n")
+    results = []
+    for m in spec["mutants"]:
+        if only and m["id"] not in only:
+            continue
+        rel = m.get("file", spec["file"])
+        path = os.path.join(proj, rel)
+        backup = path + ".mutate-orig"
+        shutil.copy2(path, backup)
+        orig = open(path, "rb").read()
+        src = orig.decode("utf-8")
+        if src.count(m["find"]) != 1:
+            die(f"{spec['key']}:{m['id']}: `find` is not unique in {rel}")
+        open(path, "w", encoding="utf-8").write(src.replace(m["find"], m["replace"], 1))
+        try:
+            rc, out, dt = run_tests(proj, glob, args, log)
+        finally:
+            shutil.copy2(backup, path)
+            os.remove(backup)
+            if open(path, "rb").read() != orig:
+                die(f"{rel} was not restored byte-for-byte after {m['id']}")
+        v = classify(rc, out)
+        if v == "SURVIVED" and m.get("equivalent"):
+            v = "EQUIVALENT"
+        killers = failing_tests(out) if v in ("KILLED",) else []
+        results.append({"id": m["id"], "desc": m["desc"], "file": rel, "verdict": v, "seconds": round(dt),
+                        "killedBy": killers[:6], "equivalent": m.get("equivalent", "")})
+        log.write(f"{m['id']:>6} {v:<10} {dt:5.0f}s  {m['desc']}  {' '.join(killers[:3])}\n")
+        if v == "STILLBORN":
+            log.write("\n".join(l for l in out.splitlines() if "Error" in l)[:2000] + "\n")
+        log.flush()
+        print(f"[{spec['key']}] {m['id']} {v} ({dt:.0f}s)", flush=True)
+    return {"key": spec["key"], "results": results}
+
+
+def score(results):
+    n = len(results)
+    c = {k: sum(1 for r in results if r["verdict"] == k)
+         for k in ("KILLED", "SURVIVED", "EQUIVALENT", "STILLBORN", "TIMEOUT")}
+    denom = n - c["STILLBORN"] - c["EQUIVALENT"]
+    return n, c, denom
+
+
+def git_head():
+    try:
+        sha = subprocess.run(["git", "--no-optional-locks", "rev-parse", "--short=8", "HEAD"], cwd=REPO,
+                             capture_output=True, text=True).stdout.strip()
+        dirty = subprocess.run(["git", "--no-optional-locks", "status", "--porcelain", "--", "contracts-portal9/src",
+                                "contracts-portal9/test"], cwd=REPO, capture_output=True, text=True).stdout.strip()
+        return sha + (" (+ uncommitted src/test changes)" if dirty else "")
+    except OSError:
+        return "unknown"
+
+
+def _shown(path):
+    """`path` with the scratch root written as $TMPDIR, so a committed summary carries no machine path."""
+    tmp = os.environ.get("TMPDIR") or tempfile.gettempdir()
+    return path.replace(tmp.rstrip("/"), "$TMPDIR", 1)
+
+
+def write_summary(path, specs, reports, args, base):
+    by = {r["key"]: r for r in reports}
+    L = ["# Portal 9 mutation results", "",
+         f"Generated by `tools/mutate/mutate.py` on {datetime.date.today().isoformat()}, sources at `{git_head()}`. "
+         f"Invariant suites at runs {args.invariant_runs} / depth {args.invariant_depth} (mutation-run override). "
+         f"Run log: `{_shown(base)}/log.txt` (scratch, not committed). Re-run: `make mutate` in `contracts-portal9/`.", "",
+         "Score = killed / (generated - stillborn - equivalent). TIMEOUT counts as killed.", "",
+         "| Target | Contract | Generated | Killed | Survived | Equivalent | Stillborn | Score |",
+         "|---|---|---|---|---|---|---|---|"]
+    for s in specs:
+        r = by.get(s["key"])
+        if not r or r.get("error"):
+            L.append(f"| {s['key']} | {s['contract']} | — | — | — | — | — | {r.get('error') if r else 'not run'} |")
+            continue
+        n, c, d = score(r["results"])
+        k = c["KILLED"] + c["TIMEOUT"]
+        L.append(f"| {s['key']} | {s['contract']} | {n} | {k} | {c['SURVIVED']} | {c['EQUIVALENT']} | "
+                 f"{c['STILLBORN']} | {k}/{d} |")
+    for s in specs:
+        r = by.get(s["key"])
+        if not r or r.get("error"):
+            continue
+        L += ["", f"## {s['key']}: {s['contract']}", "", f"Test set: `{s['tests'] if isinstance(s['tests'], str) else ', '.join(s['tests'])}`", "",
+              "| ID | Mutant | Verdict | Killed by (first failing tests) |", "|---|---|---|---|"]
+        for x in r["results"]:
+            note = x["equivalent"] if x["verdict"] == "EQUIVALENT" else ", ".join(f"`{t}`" for t in x["killedBy"])
+            L.append(f"| {x['id']} | {x['desc']} (`{os.path.basename(x['file'])}`) | {x['verdict']} | {note} |")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write("\n".join(L) + "\n")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument("--all", action="store_true")
+    g.add_argument("--target", help="comma-separated list keys (file names under mutants/, without .json)")
+    g.add_argument("--check", action="store_true", help="validate every list; run nothing")
+    ap.add_argument("--only", help="comma-separated mutant ids (with a single --target)")
+    ap.add_argument("--jobs", type=int, default=1, help="targets run in parallel, one scratch clone each")
+    ap.add_argument("--timeout", type=int, default=1800)
+    ap.add_argument("--invariant-runs", type=int, default=32)
+    ap.add_argument("--invariant-depth", type=int, default=100)
+    ap.add_argument("--summary", help="write the markdown summary here")
+    ap.add_argument("--results", help="also write the raw results JSON here")
+    args = ap.parse_args()
+
+    specs = load_lists(None if args.all or args.check else args.target.split(","))
+    errs = [e for s in specs for e in check(s)]
+    if errs:
+        die("mutant lists do not match the sources:\n  " + "\n  ".join(errs))
+    if args.check:
+        print(f"mutate: {len(specs)} lists, {sum(len(s['mutants']) for s in specs)} mutants, all valid")
+        return
+    only = set(args.only.split(",")) if args.only else None
+
+    tmp = os.environ.get("TMPDIR") or tempfile.gettempdir()
+    base = os.path.join(tmp, "argus-mutate", datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
+    os.makedirs(base)
+    print(f"mutate: run directory {base}", flush=True)
+
+    def job(i_spec):
+        i, s = i_spec
+        proj = make_workdir(base, i)
+        with open(os.path.join(base, f"log-{s['key']}.txt"), "w") as log:
+            log.write(f"sources {git_head()}; invariant runs {args.invariant_runs} depth {args.invariant_depth}\n")
+            return run_target(s, proj, args, log, only)
+
+    with cf.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
+        reports = list(ex.map(job, enumerate(specs)))
+
+    with open(os.path.join(base, "log.txt"), "w") as log:
+        for s in specs:
+            with open(os.path.join(base, f"log-{s['key']}.txt")) as f:
+                log.write(f.read())
+    with open(os.path.join(base, "results.json"), "w") as f:
+        json.dump(reports, f, indent=1)
+    if args.results:
+        shutil.copy2(os.path.join(base, "results.json"), args.results)
+    if args.summary:
+        write_summary(args.summary, specs, reports, args, base)
+    bad = 0
+    for r in reports:
+        if r.get("error"):
+            print(f"mutate: {r['key']}: {r['error']}")
+            bad = 1
+            continue
+        n, c, d = score(r["results"])
+        print(f"mutate: {r['key']}: {n} mutants, killed {c['KILLED'] + c['TIMEOUT']}/{d}, survived {c['SURVIVED']}, "
+              f"equivalent {c['EQUIVALENT']}, stillborn {c['STILLBORN']}")
+        bad |= c["SURVIVED"] != 0
+    print(f"mutate: log {base}/log.txt")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

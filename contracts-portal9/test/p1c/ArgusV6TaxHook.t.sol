@@ -557,6 +557,30 @@ contract ArgusV6TaxHookTest is P1cBase {
         }
     }
 
+    /// @notice R-HOOK-11 (R15b, kills mutant F2): an exact-input gross of 1 wei pays a rounded-up fee of 1, equal to the
+    ///         gross, and is refused with `InvalidAmount`. The guard is `fee >= gross`: with pips <= 100,000 the fee can
+    ///         equal the gross only at 1 wei and can never exceed it, so `fee > gross` would refuse nothing. (The 1-wei
+    ///         dust SELL above is refused earlier, by the zero-output check.) A gross of 2 pays a fee of 1 and trades.
+    function test_R_HOOK_11_exactInGrossOfOneRefused() public {
+        for (uint256 o; o < 2; ++o) {
+            L memory l = _launch(_cfg(6, o == 0, 1_000, 1_000));
+            vm.warp(vm.getBlockTimestamp() + 3);
+            l.quote.mint(ALICE, 10);
+            vm.startPrank(ALICE, ALICE);
+            l.quote.approve(address(trader), type(uint256).max);
+            vm.expectRevert(
+                _wrapped(
+                    address(l.hook), IHooks.beforeSwap.selector, abi.encodeWithSelector(IArgusV6TaxHook.InvalidAmount.selector)
+                )
+            );
+            trader.swap(l.key, _params(l, true, -int256(1)), "", ALICE, ALICE);
+            vm.stopPrank();
+            M memory m = _measure(l, ALICE, true, -int256(2));
+            assertEq(m.dQuote, -2);
+            assertEq(m.toEscrow + m.toRouter, 1, "fee 1 of gross 2");
+        }
+    }
+
     // ================================================================ P5 regressions (R15b, AUDIT_REGRESSION_MAP §3)
     struct Booked {
         uint256 fee;

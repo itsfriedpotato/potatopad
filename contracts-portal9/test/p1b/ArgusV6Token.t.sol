@@ -114,6 +114,70 @@ contract ArgusV6TokenTest is P1bBase {
         assertEq(overflow, 0);
     }
 
+    /// @notice R-TOK-3 (R15b, kills mutants A6 and A8): the sub-wei carry is accumulated across accruals, not dropped.
+    ///         With 3 eligible token-wei, each 1-wei accrual leaves remainder 2**128 mod 3 = 1 (scaled); the third
+    ///         accrual's carry reaches the supply and adds one more unit, so the holder's pending is exactly 3, not 2.
+    function test_R_TOK_3_carryAccumulatesAcrossAccruals() public {
+        _give(ALICE, 3);
+        assertEq(token.eligibleSupply(), 3);
+        vm.startPrank(address(hook));
+        for (uint256 i; i < 3; ++i) {
+            assertEq(token.accrueQuoteReward(1), 0);
+        }
+        vm.stopPrank();
+        (uint256 active,) = token.carryScaled();
+        assertEq(active, 0, "3 x 1 carried = the supply: paid out as one accumulator unit");
+        assertEq(token.pendingOf(ALICE), 3, "every accrued wei reaches the holder");
+        assertEq(token.rawLiability(), 3);
+    }
+
+    /// @notice R-TOK-3 (R15b, kills mutant A13): every retirement ADDS the active carry to the retired carry. Two
+    ///         retirements in a row (3 eligible wei: carry 1; then 7 eligible wei: carry 2**128 mod 7 = 4) leave
+    ///         retired = 1 + 4, not the last one alone.
+    function test_R_TOK_3_retirementsAccumulate() public {
+        _give(ALICE, 3);
+        vm.prank(address(hook));
+        token.accrueQuoteReward(1);
+        (uint256 a1,) = token.carryScaled();
+        assertEq(a1, 1);
+        _give(BOB, 4); // the eligible supply changes: the active carry is retired first
+        (uint256 a, uint256 r1) = token.carryScaled();
+        assertEq(a, 0);
+        assertEq(r1, 1);
+        vm.prank(address(hook));
+        token.accrueQuoteReward(1);
+        (uint256 a2,) = token.carryScaled();
+        assertEq(a2, 4);
+        _give(BOB, 1);
+        (, uint256 r2) = token.carryScaled();
+        assertEq(r2, r1 + a2, "retired carries add up");
+    }
+
+    /// @notice R-TOK-3 (R15b, kills mutant A14): the eligible-supply bound is the whole fixed supply, inclusive, so the
+    ///         ledger can never refuse a transfer (it would brick the token): every token eligible is accepted.
+    function test_R_TOK_3_wholeSupplyEligible() public {
+        _give(ALICE, token.TOTAL_SUPPLY());
+        assertEq(token.eligibleSupply(), 1_000_000_000e18);
+        vm.prank(address(hook));
+        assertEq(token.accrueQuoteReward(1_000), 0);
+        assertApproxEqAbs(token.pendingOf(ALICE), 1_000, 1);
+    }
+
+    /// @notice R-TOK-3 / R-HOOK-6 (R15b, kills mutant A1): retiring whole wei from the retired carry keeps its
+    ///         fraction. The retired-carry slot (`_rewards.retiredCarryScaled`, storage slot 8, read back through
+    ///         `carryScaled()`) is written directly: reaching >= 2**128 naturally takes ~1e11 retirements.
+    function test_R_TOK_3_retiredCarryKeepsItsFraction() public {
+        vm.store(address(token), bytes32(uint256(8)), bytes32((uint256(5) << 128) + 7));
+        (, uint256 retired) = token.carryScaled();
+        assertEq(retired, (uint256(5) << 128) + 7, "the slot is the retired carry");
+        vm.prank(address(hook));
+        assertEq(token.accrueQuoteReward(10), 15, "5 retired whole wei + 10 with nobody eligible");
+        (, retired) = token.carryScaled();
+        assertEq(retired, 7, "the fraction stays");
+        (, uint256 reclassifiedInLedger,,) = token.ledgerTotals();
+        assertEq(reclassifiedInLedger, 15);
+    }
+
     /// @notice R-HOOK-6: with no eligible holder (e.g. the opening buy), the dividend slice is reclassified - returned
     ///         to the hook and counted in `totalReclassifiedRaw` (ESCROW-01) - never divided by zero.
     function test_R_HOOK_6_noEligibleHoldersReclassified() public {

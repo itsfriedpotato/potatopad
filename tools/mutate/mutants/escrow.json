@@ -1,0 +1,133 @@
+{
+ "contract": "ArgusV6Escrow (accounting: receipts, lanes, treasury, dividends, identity, payouts)",
+ "file": "src/ArgusV6Escrow.sol",
+ "tests": [
+  "test/p1b/ArgusV6Escrow.t.sol",
+  "test/p1b/ArgusV6EscrowInvariant.t.sol",
+  "test/p2a/ArgusV6CreatorRegistryEscrow.t.sol",
+  "test/p3/ArgusV6IdentityClaims.t.sol",
+  "test/integration/ArgusV6Integration.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "E1",
+   "desc": "receipts omit holder dividends paid",
+   "find": "+ drawn[Lane.BURN] + drawn[Lane.LIQUIDITY] + drawn[Lane.LOCK] + dividendsPaid + token.totalReclassifiedRaw()",
+   "replace": "+ drawn[Lane.BURN] + drawn[Lane.LIQUIDITY] + drawn[Lane.LOCK] + token.totalReclassifiedRaw()"
+  },
+  {
+   "id": "E2",
+   "desc": "receipts omit the dividend surplus paid",
+   "find": "            + poolForfeitPaid + dividendSurplusPaid;",
+   "replace": "            + poolForfeitPaid;"
+  },
+  {
+   "id": "E3",
+   "desc": "treasury share rounds up in remainder()",
+   "find": "return r - (r * treasuryBps) / BPS;",
+   "replace": "return r - (r * treasuryBps + BPS - 1) / BPS;"
+  },
+  {
+   "id": "E4",
+   "desc": "owedTreasury rounds up",
+   "find": "return (receipts() * treasuryBps) / BPS - treasuryPaid;",
+   "replace": "return (receipts() * treasuryBps + BPS - 1) / BPS - treasuryPaid;"
+  },
+  {
+   "id": "E5",
+   "desc": "laneBudget ignores what was drawn",
+   "find": "return laneAccrued(lane) - drawn[lane];",
+   "replace": "return laneAccrued(lane);"
+  },
+  {
+   "id": "E6",
+   "desc": "dividendSpent omits marked-pool forfeits",
+   "find": "return dividendsPaid + token.totalReclassifiedRaw() + token.poolForfeitRaw() + dividendSurplusPaid;",
+   "replace": "return dividendsPaid + token.totalReclassifiedRaw() + dividendSurplusPaid;"
+  },
+  {
+   "id": "E7",
+   "desc": "dividend surplus ignores what was already paid",
+   "find": "uint256 used = token.totalAccruedRaw() + dividendSurplusPaid;",
+   "replace": "uint256 used = token.totalAccruedRaw();"
+  },
+  {
+   "id": "E8",
+   "desc": "claim coverage check ignores the claim itself",
+   "find": "if (dividendSpent() + owed > laneAccrued(Lane.DIVIDENDS)) revert ClaimCoverageMismatch();",
+   "replace": "if (dividendSpent() > laneAccrued(Lane.DIVIDENDS)) revert ClaimCoverageMismatch();"
+  },
+  {
+   "id": "E9",
+   "desc": "pushTreasury does not record the treasury paid",
+   "find": "            treasuryPaid += tre;\n",
+   "replace": ""
+  },
+  {
+   "id": "E10",
+   "desc": "pushTreasury does not record forfeits paid",
+   "find": "            poolForfeitPaid += forfeit;\n",
+   "replace": ""
+  },
+  {
+   "id": "E11",
+   "desc": "pushTreasury sends the whole 6909 balance",
+   "find": "uint256 via6909 = total < claims ? total : claims;",
+   "replace": "uint256 via6909 = claims;"
+  },
+  {
+   "id": "E12",
+   "desc": "drawBudget does not record the draw",
+   "find": "        drawn[lane] += amount;\n",
+   "replace": ""
+  },
+  {
+   "id": "E13",
+   "desc": "drawBudget allows 1 wei over budget",
+   "find": "if (amount > budget) revert BudgetExceeded(amount, budget);",
+   "replace": "if (amount > budget + 1) revert BudgetExceeded(amount, budget);"
+  },
+  {
+   "id": "E14",
+   "desc": "refundBudget does not reduce drawn",
+   "find": "drawn[lane] = d - amount;",
+   "replace": "drawn[lane] = d;"
+  },
+  {
+   "id": "E15",
+   "desc": "legOwed ignores what the leg drew",
+   "find": "owed = (base * bps) / BPS - legDrawn[epoch][i];",
+   "replace": "owed = (base * bps) / BPS;"
+  },
+  {
+   "id": "E16",
+   "desc": "creator claim does not total creatorDrawn",
+   "find": "            legDrawn[epoch][i] += owed;\n            creatorDrawn += owed;\n",
+   "replace": "            legDrawn[epoch][i] += owed;\n"
+  },
+  {
+   "id": "E17",
+   "desc": "identity draw does not reduce identityCarryTotal",
+   "find": "            identityCarryTotal -= fromCarry;\n        }\n        uint256 fromLane",
+   "replace": "        }\n        uint256 fromLane"
+  },
+  {
+   "id": "E18",
+   "desc": "_pay redeems the whole amount, not the shortfall",
+   "find": "uint256 shortfall = amount - bal;",
+   "replace": "uint256 shortfall = amount;"
+  },
+  {
+   "id": "E19",
+   "desc": "bind accepts an inexact dividend share",
+   "find": "        if ((uint256(BPS - b.treasuryBps) * b.alloc[uint8(Lane.DIVIDENDS)]) % BPS != 0) revert DividendShareNotExact();\n",
+   "replace": ""
+  },
+  {
+   "id": "E20",
+   "desc": "closing an IDENTITY epoch does not move the undrawn out",
+   "find": "            legDrawn[e][0] += undrawn; // moved out of the closed epoch, whole\n",
+   "replace": ""
+  }
+ ]
+}

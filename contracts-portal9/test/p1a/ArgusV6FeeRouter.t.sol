@@ -88,6 +88,18 @@ contract ArgusV6FeeRouterTest is Test {
         assertEq(quote.balanceOf(address(router)), 1_234e6);
     }
 
+    /// @notice R-FR-2 (R15b, kills mutant R13): a single wei of 6909 is redeemed too. Flooring dust (the hook's
+    ///         reclassified slice can be 1 wei) must never be stranded as claims the router cannot distribute.
+    function test_R_FR_2_redeemsOneWei() public {
+        minter.mintClaims(quote, address(router), 1);
+        uint256 id = Currency.wrap(address(quote)).toId();
+        vm.expectEmit(address(router));
+        emit IArgusV6FeeRouter.Redeemed(address(quote), 1);
+        router.redeem(address(quote));
+        assertEq(pm.balanceOf(address(router), id), 0);
+        assertEq(quote.balanceOf(address(router)), 1);
+    }
+
     /// @notice R-FR-2: redeeming with no claims is a no-op (no unlock) that still reports the zero amount.
     function test_R_FR_2_redeemNothing() public {
         vm.expectEmit(address(router));

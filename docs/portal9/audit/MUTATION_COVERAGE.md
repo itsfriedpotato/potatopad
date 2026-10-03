@@ -1,4 +1,14 @@
-# Mutation coverage so far (R15a)
+# Mutation coverage so far (R15a; updated R15b)
+
+**R15b update (2026-10-03).** The tooling is committed (`tools/mutate/`, `make mutate`, lists under
+`tools/mutate/mutants/`) and the §0.11 Q7 targets were run on `portal9/p5-fixes`: FeeRouter (16 mutants, including the
+80/20 split), `ArgusV6RewardAccounting` (17), the escrow's accounting (20), the fee math (19: FeeMath, SwapCases and the
+hook's `_book` / `_surcharge` / `_legPips` / `_snipeTaxBps`), the TakeoverDesk (16), plus 3 on the token's exclusions
+(the ESCROW-03 fix). First pass: 91 generated, 75 killed, **14 survived**, 2 equivalent, 0 stillborn. Every survivor
+was closed: 11 by a new test, 3 by a written equivalence argument (§6). **Final run (same lists, the new tests): 91
+generated, 86 killed, 0 survived, 5 equivalent, 0 stillborn.** The final per-mutant results are in
+[`mutation/SUMMARY.md`](mutation/SUMMARY.md), written by the runner. §1–§5 below are R15a's, kept as written except
+where marked.
 
 Source: the mutation section of every phase report on every branch (`docs/portal9/PORTAL9_*.md` on `origin/portal9/main`
 f6e56e65, `portal9/p4c-bucket-split` f69791a2, `portal9/p2b-baskets` f9b47bd8, `portal9/deploy-config` d712c4b5). The
@@ -101,3 +111,38 @@ bond latch), the factories (CREATE2 fold-in), LineControl (pause scope, I-13).
 4. **Equivalence:** record every surviving mutant with a written equivalence argument or a new test. Any mutant marked
    equivalent is listed in the audit package.
 5. **Score to report:** killed / (generated − equivalent) per contract, plus the commit hash it ran on.
+
+## 6. R15b: the §9.2 targets, run with the committed tool
+
+Runner: `tools/mutate/mutate.py` (the phases' method, formalised). One exact single-occurrence text replacement per
+mutant; the runner clones `contracts-portal9` into `$TMPDIR/argus-mutate/<run>/` and never edits the repo's `src/`;
+each mutant runs its list's test set with `forge test --match-path`; the file is restored and checked byte-for-byte.
+Invariant suites run at 32 runs / depth 100 inside mutation runs (the phases ran reduced depth too); the override is
+printed in every log and in `SUMMARY.md`. A first-pass run took 31.6 min wall with 3 lists in parallel on this machine.
+
+| Target (list) | Generated | Killed (first pass) | Survived (first pass) | Equivalent | Closed by |
+|---|---|---|---|---|---|
+| FeeRouter (`feerouter`) | 16 | 15 | 1 (R13) | 0 | `test_R_FR_2_redeemsOneWei` |
+| RewardAccounting (`reward_accounting`) | 17 | 11 | 5 (A1, A6, A8, A13, A14) | 1 (A3) | `test_R_TOK_3_retiredCarryKeepsItsFraction`, `_carryAccumulatesAcrossAccruals` (A6, A8), `_retirementsAccumulate`, `_wholeSupplyEligible` |
+| Escrow accounting (`escrow`) | 20 | 16 | 4 (E3, E4, E6, E20) | 0 | `test_R_ESC_1_sharesFloorOnIndivisibleReceipts` (E3, E4), `_claimCoverageCountsPoolForfeit`, `test_R_ESC_5_closedIdentityEpochFullyDrawn` |
+| Fee math (`feemath`) | 19 | 15 | 3 (F2, F15, F19) | 1 (F6) | `test_R_HOOK_11_exactInGrossOfOneRefused` (F2); F15, F19 equivalent |
+| TakeoverDesk (`takeoverdesk`) | 16 | 15 | 1 (D1) | 0 | D1 equivalent |
+| Token exclusions (`token`) | 3 | 3 | 0 | 0 | T-SELF (the v2.19 fix removed) is killed by both ESCROW-03 tests |
+
+**Equivalent mutants** (listed in the audit package):
+- **A3** (`quoteAmount > room` → `>=`): at equality the overflow is 0 and every write is a no-op.
+- **F6** (zero-gross check removed): a zero gross gives fee 0 and `fee >= gross` refuses it with the same error.
+- **F15** (`elapsed >= SNIPE_WINDOW` → `>`): at 3 s the schedule is `9,900 >> 14 = 0`. Equivalent for these constants only.
+- **F19** (no-check exact-in buy gross without the fee): `checkFill` is false only for the lane executor, always
+  FULL-exempt, so the fee there is 0.
+- **D1** (`openCount != 1` → `> 1`): `approve` already refused a lapsed application, so the one being approved is open.
+
+**What the survivors said about the tests** (each now has a test): the dust guard `fee >= gross` was only exercised at
+gross 0 (refused earlier); the treasury and lane shares were never asserted on a receipt total that does not divide
+(E4 over-allocates by 1 wei: treasury 3 + lanes 5 > receipts 7); the coverage check's forfeit term was never needed by
+a test; the sub-wei carry machinery (A1, A6, A8, A13) was invisible at 18-decimal balances, so the new tests use
+3- and 7-wei eligible supplies; the 1-wei redeem path; a whole-supply-eligible ledger.
+
+**Still not mutated** (outside §9.2's minimum; R15a §3): Locker, LineControl, the price readers, the factories, the rest
+of the Token, QuoteRegistry beyond the baskets' paths. A full re-run of every existing set on the merged line (P5a / R16)
+at full invariant depth is still to do (R15a §5 item 3).

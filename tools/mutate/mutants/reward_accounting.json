@@ -1,0 +1,115 @@
+{
+ "contract": "ArgusV6RewardAccounting (the dividend ledger, via ArgusV6Token)",
+ "file": "src/libraries/ArgusV6RewardAccounting.sol",
+ "tests": [
+  "test/p1b/ArgusV6Token.t.sol",
+  "test/p1b/ArgusV6Escrow.t.sol",
+  "test/p1b/ArgusV6EscrowInvariant.t.sol",
+  "test/p1c/ArgusV6TaxHook.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "A1",
+   "desc": "retired carry: the fraction is dropped, not kept",
+   "find": "self.retiredCarryScaled %= SCALE;",
+   "replace": "self.retiredCarryScaled = 0;"
+  },
+  {
+   "id": "A2",
+   "desc": "retired whole wei not counted as reclassified",
+   "find": "            self.totalReclassifiedRaw += retiredWhole;\n",
+   "replace": ""
+  },
+  {
+   "id": "A3",
+   "desc": "saturation boundary: > room -> >= room",
+   "find": "if (quoteAmount > room) {",
+   "replace": "if (quoteAmount >= room) {",
+   "equivalent": "at quoteAmount == room: overflow = 0, both _satAdd(x, 0) are no-ops, quoteAmount = room (unchanged), and the early return needs room == 0, which implies quoteAmount == 0, already returned above. Same state, same return value"
+  },
+  {
+   "id": "A4",
+   "desc": "overflow past the lifetime bound not recorded",
+   "find": "            self.overflowReclassifiedRaw = _satAdd(self.overflowReclassifiedRaw, overflow);\n",
+   "replace": ""
+  },
+  {
+   "id": "A5",
+   "desc": "zero-supply accrual not counted as reclassified",
+   "find": "            self.totalReclassifiedRaw += quoteAmount;\n            return reclassifiedRaw + quoteAmount;",
+   "replace": "            return reclassifiedRaw + quoteAmount;"
+  },
+  {
+   "id": "A6",
+   "desc": "active carry not carried into the next accrual",
+   "find": "uint256 carried = remainder + self.activeCarryScaled;",
+   "replace": "uint256 carried = remainder;"
+  },
+  {
+   "id": "A7",
+   "desc": "active carry reset instead of kept",
+   "find": "self.activeCarryScaled = carried % supply;",
+   "replace": "self.activeCarryScaled = 0;"
+  },
+  {
+   "id": "A8",
+   "desc": "carried whole units not added to the accumulator",
+   "find": "self.cumulativeQuotePerEligibleToken += quotient + carried / supply;",
+   "replace": "self.cumulativeQuotePerEligibleToken += quotient;"
+  },
+  {
+   "id": "A9",
+   "desc": "consume leaves accruedRaw (double claim)",
+   "find": "        account.accruedRaw = 0;\n",
+   "replace": ""
+  },
+  {
+   "id": "A10",
+   "desc": "withdrawals not totalled",
+   "find": "        self.totalWithdrawnRaw += amount;\n",
+   "replace": ""
+  },
+  {
+   "id": "A11",
+   "desc": "pending drops the combined fraction's whole units",
+   "find": "raw = account.accruedRaw + whole + combinedFraction / SCALE;",
+   "replace": "raw = account.accruedRaw + whole;"
+  },
+  {
+   "id": "A12",
+   "desc": "pending ignores the stored fraction",
+   "find": "uint256 combinedFraction = account.fractionalScaled + remainder;",
+   "replace": "uint256 combinedFraction = remainder;"
+  },
+  {
+   "id": "A13",
+   "desc": "retire overwrites the retired carry",
+   "find": "self.retiredCarryScaled += self.activeCarryScaled;",
+   "replace": "self.retiredCarryScaled = self.activeCarryScaled;"
+  },
+  {
+   "id": "A14",
+   "desc": "eligible-supply bound: > -> >= (whole supply eligible refused)",
+   "find": "if (newSupply > MAX_ELIGIBLE_SUPPLY) revert EligibleSupplyBound();",
+   "replace": "if (newSupply >= MAX_ELIGIBLE_SUPPLY) revert EligibleSupplyBound();"
+  },
+  {
+   "id": "A15",
+   "desc": "rawLiability ignores withdrawals",
+   "find": "return self.totalAcceptedRaw - self.totalReclassifiedRaw - self.totalWithdrawnRaw;",
+   "replace": "return self.totalAcceptedRaw - self.totalReclassifiedRaw;"
+  },
+  {
+   "id": "A16",
+   "desc": "pending floors the product without the remainder term",
+   "find": "uint256 remainder = mulmod(eligibleBalance, delta, SCALE);",
+   "replace": "uint256 remainder = 0;"
+  },
+  {
+   "id": "A17",
+   "desc": "checkpoint does not advance paidAccumulator (double count)",
+   "find": "        account.paidAccumulator = self.cumulativeQuotePerEligibleToken;\n",
+   "replace": ""
+  }
+ ]
+}

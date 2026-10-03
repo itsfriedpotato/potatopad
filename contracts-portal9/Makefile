@@ -3,7 +3,7 @@
 SHELL := /bin/bash
 MAX_RUNTIME_BYTES ?= 24000   # PRD R-POR-12 / §9.2: every contract < 24,000 bytes (stricter than EIP-170's 24,576)
 
-.PHONY: ci build sizes test reqs reqs-strict stdjson fmt-check clean
+.PHONY: ci build sizes test reqs reqs-strict stdjson fmt-check clean mutate mutate-check
 
 ci: build sizes test reqs
 
@@ -30,6 +30,19 @@ reqs-strict:
 # DEC-6: publish standard-JSON inputs (from build-info) for every source unit.
 stdjson: build
 	@ls out/build-info/*.json
+
+# Mutation testing (spec v2.19 §9.2, §0.11 Q7). NOT part of `make ci` (hours, not minutes). The runner clones this
+# project into $$TMPDIR/argus-mutate/<run>/ and never edits src/ here. Lists: ../tools/mutate/mutants/*.json.
+#   make mutate                         every list; writes ../docs/portal9/audit/mutation/SUMMARY.md
+#   make mutate TARGET=feerouter ONLY=R1,R7 JOBS=1   one list (log and results.json in the run directory only)
+JOBS ?= 2
+mutate:
+	python3 ../tools/mutate/mutate.py $(if $(TARGET),--target $(TARGET),--all) $(if $(ONLY),--only $(ONLY)) \
+		--jobs $(JOBS) $(if $(TARGET),,--summary ../docs/portal9/audit/mutation/SUMMARY.md)
+
+# Every mutant's text still matches the sources exactly once (seconds; no forge run).
+mutate-check:
+	python3 ../tools/mutate/mutate.py --check
 
 fmt-check:
 	forge fmt --check
