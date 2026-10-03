@@ -76,7 +76,7 @@ abstract contract P2bBase is Test {
         vault = new MockLockVault();
         lineControl = new ArgusV6LineControl(SAFE, address(0));
         registry = new ArgusV6CreatorRegistry(SAFE, address(this));
-        desk = new ArgusV6TakeoverDesk(SAFE, address(usdc), address(registry), ROUTER);
+        desk = new ArgusV6TakeoverDesk(SAFE, address(this), address(usdc), address(registry), ROUTER);
         portal = new MockPortalP2b();
         identity = new MockIdentityP2a();
         portal.setRegistry(registry);

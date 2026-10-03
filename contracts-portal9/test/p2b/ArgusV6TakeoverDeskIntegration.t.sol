@@ -304,14 +304,14 @@ contract ArgusV6TakeoverDeskIntegrationTest is P2bBase {
         vm.startPrank(SAFE);
         desk.setInactivityWindow(30 days);
         desk.setBurnBps(0);
-        desk.setLapse(1);
+        desk.setLapse(1 days);
         vm.stopPrank();
         vm.warp(block.timestamp + 3 days);
         _approve(l, a);
         assertEq(l.token.balanceOf(DEAD), BURN);
-        // A later application uses the new window (and lapses after 1 second).
+        // A later application uses the new window (and lapses after 1 day, the v2.13 floor at minAge 0).
         uint256 b = _apply(l, BOB);
-        vm.warp(block.timestamp + 1);
+        vm.warp(block.timestamp + 1 days);
         vm.prank(SAFE);
         vm.expectRevert(abi.encodeWithSelector(IArgusV6TakeoverDesk.Lapsed.selector, b));
         desk.approve(t, b);

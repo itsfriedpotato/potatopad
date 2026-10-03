@@ -9,22 +9,26 @@ import {IArgusV6TakeoverDesk} from "../../src/interfaces/IArgusV6TakeoverDesk.so
 import {IArgusV6CreatorRegistry} from "../../src/interfaces/IArgusV6CreatorRegistry.sol";
 import {PayoutConfig, PayoutMode} from "../../src/types/ArgusV6Types.sol";
 import {P2bBase} from "./P2bBase.sol";
+import {MockCreate2Deployer} from "../mocks/MockCreate2Deployer.sol";
 
 /// @notice Unit tests of ArgusV6TakeoverDesk (PRD §6.11): every R-CTO rule, revert, event and auth check. The desk
 ///         runs against the real CreatorRegistry, token and escrow (P2bBase); the Portal and IdentityClaims are mocks.
 contract ArgusV6TakeoverDeskTest is P2bBase {
     // ================================================================ wiring and construction (§10 step 2)
     function test_constructorAndWire() public {
+        address me = address(this);
         vm.expectRevert(ArgusV6SafeOwned.ZeroAddress.selector);
-        new ArgusV6TakeoverDesk(address(0), address(usdc), address(registry), ROUTER);
+        new ArgusV6TakeoverDesk(address(0), me, address(usdc), address(registry), ROUTER);
         vm.expectRevert(ArgusV6SafeOwned.ZeroAddress.selector);
-        new ArgusV6TakeoverDesk(SAFE, address(0), address(registry), ROUTER);
+        new ArgusV6TakeoverDesk(SAFE, address(0), address(usdc), address(registry), ROUTER);
         vm.expectRevert(ArgusV6SafeOwned.ZeroAddress.selector);
-        new ArgusV6TakeoverDesk(SAFE, address(usdc), address(0), ROUTER);
+        new ArgusV6TakeoverDesk(SAFE, me, address(0), address(registry), ROUTER);
         vm.expectRevert(ArgusV6SafeOwned.ZeroAddress.selector);
-        new ArgusV6TakeoverDesk(SAFE, address(usdc), address(registry), address(0));
+        new ArgusV6TakeoverDesk(SAFE, me, address(usdc), address(0), ROUTER);
+        vm.expectRevert(ArgusV6SafeOwned.ZeroAddress.selector);
+        new ArgusV6TakeoverDesk(SAFE, me, address(usdc), address(registry), address(0));
 
-        ArgusV6TakeoverDesk d = new ArgusV6TakeoverDesk(SAFE, address(usdc), address(registry), ROUTER);
+        ArgusV6TakeoverDesk d = new ArgusV6TakeoverDesk(SAFE, me, address(usdc), address(registry), ROUTER);
         assertEq(d.safe(), SAFE);
         assertEq(address(d.usdc()), address(usdc));
         assertEq(address(d.registry()), address(registry));
@@ -47,6 +51,36 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         assertEq(address(d.portal()), address(portal));
         vm.expectRevert(IArgusV6TakeoverDesk.AlreadyWired.selector);
         d.wire(address(1));
+    }
+
+    /// @notice v2.13 Q-D1 (R-POR-11): through a CREATE2 deployer the desk's `deployer` is the explicit argument, not
+    ///         the factory. Only the deployer EOA can wire; the factory, the Safe and anyone else revert. `registry()`
+    ///         and `portal()` (Q-D3) read back for the Portal's cross-check.
+    function test_R_POR_11_deployerArgThroughCreate2Factory() public {
+        address deployerEoa = address(0xDE92);
+        MockCreate2Deployer f = new MockCreate2Deployer();
+        bytes memory args = abi.encode(SAFE, deployerEoa, address(usdc), address(registry), ROUTER);
+        IArgusV6TakeoverDesk d = IArgusV6TakeoverDesk(
+            f.deploy(bytes32(uint256(8)), abi.encodePacked(type(ArgusV6TakeoverDesk).creationCode, args))
+        );
+        assertEq(d.deployer(), deployerEoa);
+        assertEq(d.registry(), address(registry));
+        assertEq(d.portal(), address(0));
+        (bool ok, bytes memory ret) = f.forward(address(d), abi.encodeCall(IArgusV6TakeoverDesk.wire, (address(portal))));
+        assertFalse(ok);
+        // forge-lint: disable-next-line(unsafe-typecast) -- the custom-error selector
+        assertEq(bytes4(ret), IArgusV6TakeoverDesk.NotDeployer.selector);
+        vm.prank(SAFE);
+        vm.expectRevert(IArgusV6TakeoverDesk.NotDeployer.selector);
+        d.wire(address(portal));
+        vm.expectRevert(IArgusV6TakeoverDesk.NotDeployer.selector);
+        d.wire(address(portal));
+        vm.prank(deployerEoa);
+        d.wire(address(portal));
+        assertEq(d.portal(), address(portal));
+        vm.prank(deployerEoa);
+        vm.expectRevert(IArgusV6TakeoverDesk.AlreadyWired.selector);
+        d.wire(address(portal));
     }
 
     // ================================================================ R-CTO-2 parameters
@@ -105,20 +139,111 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         assertEq(p.inactivityWindow, 5 days);
     }
 
-    /// @notice The only bounds: holdBps <= 10,000 (a deposit can't exceed supply) and burnBps <= holdBps (the burn
-    ///         comes out of the deposit).
+    /// @notice R-CTO-2 v2.13 bounds (Q-P2B-3), each edge inside, at and outside: holdBps 100-2,000; burnBps <=
+    ///         holdBps; fee <= 5,000 USDC; minAge 0-7 days; minAge + 1 day <= lapse <= 60 days (from both setters);
+    ///         inactivityWindow 3-30 days. A refused value changes nothing.
     function test_R_CTO_2_setterBounds() public {
+        bytes4 hold = IArgusV6TakeoverDesk.HoldBpsOutOfRange.selector;
+        bytes4 burnSel = IArgusV6TakeoverDesk.BurnAboveHold.selector;
+        bytes4 feeSel = IArgusV6TakeoverDesk.FeeTooHigh.selector;
+        bytes4 lapseSel = IArgusV6TakeoverDesk.LapseOutOfRange.selector;
+        bytes4 ageSel = IArgusV6TakeoverDesk.MinAgeOutOfRange.selector;
+        bytes4 winSel = IArgusV6TakeoverDesk.InactivityWindowOutOfRange.selector;
+        assertEq(desk.MIN_HOLD_BPS(), 100);
+        assertEq(desk.MAX_HOLD_BPS(), 2_000);
+        assertEq(desk.MAX_FEE(), 5_000e6);
+        assertEq(desk.MAX_MIN_AGE(), 7 days);
+        assertEq(desk.LAPSE_OVER_MIN_AGE(), 1 days);
+        assertEq(desk.MAX_LAPSE(), 60 days);
+        assertEq(desk.MIN_INACTIVITY_WINDOW(), 3 days);
+        assertEq(desk.MAX_INACTIVITY_WINDOW(), 30 days);
         vm.startPrank(SAFE);
-        vm.expectRevert(abi.encodeWithSelector(IArgusV6TakeoverDesk.HoldBpsTooHigh.selector, uint16(10_001)));
-        desk.setHoldBps(10_001);
-        vm.expectRevert(abi.encodeWithSelector(IArgusV6TakeoverDesk.BurnAboveHold.selector, uint16(1_001), uint16(1_000)));
-        desk.setBurnBps(1_001);
-        vm.expectRevert(abi.encodeWithSelector(IArgusV6TakeoverDesk.BurnAboveHold.selector, uint16(500), uint16(499)));
-        desk.setHoldBps(499);
-        desk.setHoldBps(10_000);
-        desk.setBurnBps(10_000);
+
+        // holdBps: 99 out, 100 at, 101 in; 1,999 in, 2,000 at, 2,001 out (burnBps 0 so only the range binds).
         desk.setBurnBps(0);
+        vm.expectRevert(abi.encodeWithSelector(hold, uint16(99)));
+        desk.setHoldBps(99);
+        vm.expectRevert(abi.encodeWithSelector(hold, uint16(0)));
         desk.setHoldBps(0);
+        desk.setHoldBps(100);
+        desk.setHoldBps(101);
+        desk.setHoldBps(1_999);
+        desk.setHoldBps(2_000);
+        vm.expectRevert(abi.encodeWithSelector(hold, uint16(2_001)));
+        desk.setHoldBps(2_001);
+        vm.expectRevert(abi.encodeWithSelector(hold, uint16(10_000)));
+        desk.setHoldBps(10_000);
+        assertEq(desk.params().holdBps, 2_000);
+
+        // burnBps <= holdBps: at, under, over; and holdBps cannot drop under the current burnBps.
+        desk.setHoldBps(1_000);
+        desk.setBurnBps(999);
+        desk.setBurnBps(1_000);
+        vm.expectRevert(abi.encodeWithSelector(burnSel, uint16(1_001), uint16(1_000)));
+        desk.setBurnBps(1_001);
+        vm.expectRevert(abi.encodeWithSelector(burnSel, uint16(1_000), uint16(999)));
+        desk.setHoldBps(999);
+        desk.setBurnBps(0);
+        assertEq(desk.params().burnBps, 0);
+        desk.setBurnBps(500);
+
+        // fee: 0 in, 4,999.999999 in, 5,000 at, 5,000.000001 out.
+        desk.setFee(0);
+        desk.setFee(5_000e6 - 1);
+        desk.setFee(5_000e6);
+        vm.expectRevert(abi.encodeWithSelector(feeSel, uint256(5_000e6 + 1)));
+        desk.setFee(5_000e6 + 1);
+        assertEq(desk.params().fee, 5_000e6);
+        desk.setFee(250e6);
+
+        // minAge (lapse 14 days): 0 at, 7 days - 1 in, 7 days at, 7 days + 1 out.
+        desk.setMinAge(0);
+        desk.setMinAge(7 days - 1);
+        desk.setMinAge(7 days);
+        vm.expectRevert(abi.encodeWithSelector(ageSel, uint64(7 days + 1), uint64(14 days)));
+        desk.setMinAge(7 days + 1);
+        assertEq(desk.params().minAge, 7 days);
+
+        // lapse (minAge 7 days): floor minAge + 1 day = 8 days. 8 days - 1 out, 8 days at, 8 days + 1 in;
+        // 60 days - 1 in, 60 days at, 60 days + 1 out.
+        vm.expectRevert(abi.encodeWithSelector(lapseSel, uint64(8 days - 1), uint64(7 days)));
+        desk.setLapse(8 days - 1);
+        desk.setLapse(8 days);
+        desk.setLapse(8 days + 1);
+        desk.setLapse(60 days - 1);
+        desk.setLapse(60 days);
+        vm.expectRevert(abi.encodeWithSelector(lapseSel, uint64(60 days + 1), uint64(7 days)));
+        desk.setLapse(60 days + 1);
+        assertEq(desk.params().lapse, 60 days);
+        // minAge 0: the lapse floor is 1 day.
+        desk.setMinAge(0);
+        vm.expectRevert(abi.encodeWithSelector(lapseSel, uint64(1 days - 1), uint64(0)));
+        desk.setLapse(1 days - 1);
+        vm.expectRevert(abi.encodeWithSelector(lapseSel, uint64(0), uint64(0)));
+        desk.setLapse(0);
+        desk.setLapse(1 days);
+        // From the minAge side (lapse 1 day): any minAge > 0 would leave lapse < minAge + 1 day.
+        vm.expectRevert(abi.encodeWithSelector(ageSel, uint64(1), uint64(1 days)));
+        desk.setMinAge(1);
+        desk.setLapse(3 days);
+        desk.setMinAge(2 days); // at: 2 days + 1 day = lapse
+        vm.expectRevert(abi.encodeWithSelector(ageSel, uint64(2 days + 1), uint64(3 days)));
+        desk.setMinAge(2 days + 1);
+        assertEq(desk.params().minAge, 2 days);
+
+        // inactivityWindow: 3 days - 1 out (and 0: the Safe cannot shorten it), 3 days at, 3 days + 1 in;
+        // 30 days - 1 in, 30 days at, 30 days + 1 out.
+        vm.expectRevert(abi.encodeWithSelector(winSel, uint64(0)));
+        desk.setInactivityWindow(0);
+        vm.expectRevert(abi.encodeWithSelector(winSel, uint64(3 days - 1)));
+        desk.setInactivityWindow(3 days - 1);
+        desk.setInactivityWindow(3 days);
+        desk.setInactivityWindow(3 days + 1);
+        desk.setInactivityWindow(30 days - 1);
+        desk.setInactivityWindow(30 days);
+        vm.expectRevert(abi.encodeWithSelector(winSel, uint64(30 days + 1)));
+        desk.setInactivityWindow(30 days + 1);
+        assertEq(desk.params().inactivityWindow, 30 days);
         vm.stopPrank();
     }
 
@@ -128,11 +253,11 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         L memory l = _walletLaunch();
         uint256 a1 = _apply(l, ALICE);
         vm.startPrank(SAFE);
-        desk.setHoldBps(3_000);
+        desk.setHoldBps(2_000);
         desk.setBurnBps(2_000);
         desk.setFee(1);
-        desk.setLapse(1 days);
-        desk.setMinAge(10 days);
+        desk.setLapse(2 days);
+        desk.setMinAge(1 days);
         desk.setInactivityWindow(30 days);
         vm.stopPrank();
         IArgusV6TakeoverDesk.Application memory a = desk.applicationOf(a1);
@@ -143,7 +268,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         assertEq(a.snap.minAge, 0);
         assertEq(a.snap.inactivityWindow, 3 days);
         assertEq(a.deposit, HOLD);
-        // The snapshot governs approval: inactivity 3 days (not 30), minAge 0 (not 10 days), lapse 14 days (not 1).
+        // The snapshot governs approval: inactivity 3 days (not 30), minAge 0 (not 1 day), lapse 14 days (not 2).
         vm.warp(block.timestamp + 3 days);
         _approve(l, a1);
         assertEq(l.token.balanceOf(DEAD), BURN, "burnBps 500 from the snapshot");
@@ -152,13 +277,13 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
 
         // A new application takes the new values.
         L memory l2 = _walletLaunch();
-        _fund(l2, BOB, 300_000_000e18, 1);
+        _fund(l2, BOB, 200_000_000e18, 1);
         vm.prank(BOB);
         uint256 a2 = desk.applyForTakeover(address(l2.token), 2, "b");
         a = desk.applicationOf(a2);
-        assertEq(a.deposit, 300_000_000e18);
+        assertEq(a.deposit, 200_000_000e18);
         assertEq(a.snap.fee, 1);
-        assertEq(a.snap.minAge, 10 days);
+        assertEq(a.snap.minAge, 1 days);
     }
 
     // ================================================================ R-CTO-3 apply
@@ -444,13 +569,9 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
         desk.reject(t, id);
         vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundCredited(ALICE, HOLD);
+        emit IArgusV6TakeoverDesk.RefundCredited(ALICE, t, HOLD);
         vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundAssetCredited(ALICE, t, HOLD);
-        vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundCredited(ALICE, FEE);
-        vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundAssetCredited(ALICE, address(usdc), FEE);
+        emit IArgusV6TakeoverDesk.RefundCredited(ALICE, address(usdc), FEE);
         vm.expectEmit(address(desk));
         emit IArgusV6TakeoverDesk.Rejected(t, id);
         vm.prank(SAFE);
@@ -469,13 +590,9 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         desk.reject(address(1), id);
         // Pull: both assets in one call, with their events.
         vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundWithdrawn(ALICE, HOLD);
+        emit IArgusV6TakeoverDesk.RefundWithdrawn(ALICE, t, HOLD);
         vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundAssetWithdrawn(ALICE, t, HOLD);
-        vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundWithdrawn(ALICE, FEE);
-        vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundAssetWithdrawn(ALICE, address(usdc), FEE);
+        emit IArgusV6TakeoverDesk.RefundWithdrawn(ALICE, address(usdc), FEE);
         vm.prank(ALICE);
         desk.withdrawRefund();
         assertEq(l.token.balanceOf(ALICE), HOLD, "deposit returned in full");
@@ -545,13 +662,9 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         vm.expectRevert(IArgusV6TakeoverDesk.NotRegistry.selector);
         desk.cancelAll(t);
         vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundCredited(ALICE, HOLD);
+        emit IArgusV6TakeoverDesk.RefundCredited(ALICE, t, HOLD);
         vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundAssetCredited(ALICE, t, HOLD);
-        vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundCredited(ALICE, FEE);
-        vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundAssetCredited(ALICE, address(usdc), FEE);
+        emit IArgusV6TakeoverDesk.RefundCredited(ALICE, address(usdc), FEE);
         vm.expectEmit(address(desk));
         emit IArgusV6TakeoverDesk.Cancelled(t, id);
         vm.prank(SAFE);
@@ -769,20 +882,14 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         desk.applyForTakeover(t, 42, "x:@alice");
         vm.warp(block.timestamp + 14 days);
         vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundCredited(ALICE, HOLD);
+        emit IArgusV6TakeoverDesk.RefundCredited(ALICE, t, HOLD);
         vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundAssetCredited(ALICE, t, HOLD);
-        vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundCredited(ALICE, FEE);
-        vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundAssetCredited(ALICE, address(usdc), FEE);
+        emit IArgusV6TakeoverDesk.RefundCredited(ALICE, address(usdc), FEE);
         vm.expectEmit(address(desk));
         emit IArgusV6TakeoverDesk.Expired(1);
         desk.expire(1);
         vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundWithdrawn(ALICE, HOLD);
-        vm.expectEmit(address(desk));
-        emit IArgusV6TakeoverDesk.RefundAssetWithdrawn(ALICE, t, HOLD);
+        emit IArgusV6TakeoverDesk.RefundWithdrawn(ALICE, t, HOLD);
         vm.prank(ALICE);
         desk.withdrawRefundToken(t);
         uint256 b = _apply(l, BOB);

@@ -38,22 +38,36 @@ contract ArgusV6TakeoverDesk is IArgusV6TakeoverDesk, ArgusV6SafeOwned, Reentran
     uint256 internal constant BPS = 10_000;
     address internal constant DEAD = 0x000000000000000000000000000000000000dEaD;
 
-    /// @notice Unresolved applications per token, lapsed ones included until `expire`. `cancelAll` runs inside the
-    ///         registry's recovery, reassign and migrate (R-CR-3, R-CR-5), so its loop must stay bounded: a recovery
-    ///         can never be made to revert (R-CTO-5). At the default `holdBps` (10%) the supply allows no more than
-    ///         this anyway.
+    /// @notice R-CTO-2 (v2.13, Q-P2B-1): at most 10 unresolved applications per token, lapsed ones included until
+    ///         `expire`. `cancelAll` runs inside the registry's recovery, reassign and migrate (R-CR-3, R-CR-5), so its
+    ///         loop stays bounded: a recovery can never be made to revert (R-CTO-5).
     uint256 public constant MAX_PENDING_PER_TOKEN = 10;
+
+    /// @notice R-CTO-2 v2.13 setter bounds (Q-P2B-3). Each setter reverts outside them. The inactivity floor is the
+    ///         default, so the Safe can only lengthen the window ("even the Safe can't override", R-CTO-4).
+    uint64 public constant MIN_INACTIVITY_WINDOW = 3 days;
+    uint64 public constant MAX_INACTIVITY_WINDOW = 30 days;
+    uint64 public constant MAX_MIN_AGE = 7 days;
+    /// @notice `lapse >= minAge + LAPSE_OVER_MIN_AGE` and `lapse <= MAX_LAPSE`.
+    uint64 public constant LAPSE_OVER_MIN_AGE = 1 days;
+    uint64 public constant MAX_LAPSE = 60 days;
+    uint16 public constant MIN_HOLD_BPS = 100;
+    uint16 public constant MAX_HOLD_BPS = 2_000;
+    /// @notice 5,000 USDC (6 decimals, the `0x3600` ERC-20 view).
+    uint256 public constant MAX_FEE = 5_000e6;
 
     /// @notice USDC (the `0x3600` ERC-20 view on Arc): the application fee asset.
     IERC20 public immutable usdc;
-    /// @notice The CreatorRegistry: `ctoApply`, `lastActive`, and the only caller of `cancelAll`.
-    IArgusV6CreatorRegistry public immutable registry;
+    /// @notice The CreatorRegistry: `ctoApply`, `lastActive`, and the only caller of `cancelAll`. Read by the
+    ///         Portal's cross-check (R-POR-11, Q-D3).
+    address public immutable registry;
     /// @notice The FeeRouter: receives approved fees through `withdrawRouterFees`.
     address public immutable router;
-    /// @notice §10 step 2: the only address that may call `wire`, once.
+    /// @notice §10 step 2: the only address that may call `wire`, once. An explicit constructor argument (v2.13,
+    ///         Q-D1, R-POR-11): deploys go through the CREATE2 deployer, so `msg.sender` here is that contract.
     address public immutable deployer;
     /// @notice The Portal (`isPortal9Launch`, `isReserved`), set once by `wire` (the Portal is deployed last, §10).
-    IArgusV6Portal public portal;
+    address public portal;
 
     Params internal _params;
     /// @notice The next application id (ids start at 1).
@@ -68,12 +82,16 @@ contract ArgusV6TakeoverDesk is IArgusV6TakeoverDesk, ArgusV6SafeOwned, Reentran
     /// @notice R-CTO-4 step 4: approved fees owed to the router (a pull balance, v2.5).
     uint256 public routerFeesOwed;
 
-    constructor(address safe_, address usdc_, address registry_, address router_) ArgusV6SafeOwned(safe_) {
-        if (usdc_ == address(0) || registry_ == address(0) || router_ == address(0)) revert ZeroAddress();
+    constructor(address safe_, address deployer_, address usdc_, address registry_, address router_)
+        ArgusV6SafeOwned(safe_)
+    {
+        if (deployer_ == address(0) || usdc_ == address(0) || registry_ == address(0) || router_ == address(0)) {
+            revert ZeroAddress();
+        }
         usdc = IERC20(usdc_);
-        registry = IArgusV6CreatorRegistry(registry_);
+        registry = registry_;
         router = router_;
-        deployer = msg.sender;
+        deployer = deployer_;
         _params = Params({
             holdBps: 1_000, burnBps: 500, lapse: 14 days, minAge: 0, inactivityWindow: 3 days, fee: 250e6
         });
@@ -83,15 +101,17 @@ contract ArgusV6TakeoverDesk is IArgusV6TakeoverDesk, ArgusV6SafeOwned, Reentran
     /// @notice Breaks the Portal <-> desk address cycle: deployer-only, once, then locked.
     function wire(address portal_) external {
         if (msg.sender != deployer) revert NotDeployer();
-        if (address(portal) != address(0)) revert AlreadyWired();
+        if (portal != address(0)) revert AlreadyWired();
         if (portal_ == address(0)) revert ZeroAddress();
-        portal = IArgusV6Portal(portal_);
+        portal = portal_;
         emit Wired(portal_);
     }
 
     // ================================================================ parameters (R-CTO-2)
+    // v2.13 bounds (Q-P2B-3): holdBps 100-2,000; burnBps <= holdBps; fee <= 5,000 USDC; minAge 0-7 days;
+    // minAge + 1 day <= lapse <= 60 days (checked from both setters); inactivityWindow 3-30 days.
     function setHoldBps(uint16 x) external onlySafe {
-        if (x > BPS) revert HoldBpsTooHigh(x);
+        if (x < MIN_HOLD_BPS || x > MAX_HOLD_BPS) revert HoldBpsOutOfRange(x);
         if (_params.burnBps > x) revert BurnAboveHold(_params.burnBps, x);
         emit HoldBpsSet(_params.holdBps, x);
         _params.holdBps = x;
@@ -104,21 +124,25 @@ contract ArgusV6TakeoverDesk is IArgusV6TakeoverDesk, ArgusV6SafeOwned, Reentran
     }
 
     function setFee(uint256 x) external onlySafe {
+        if (x > MAX_FEE) revert FeeTooHigh(x);
         emit FeeSet(_params.fee, x);
         _params.fee = x;
     }
 
     function setLapse(uint64 x) external onlySafe {
+        if (x > MAX_LAPSE || x < uint256(_params.minAge) + LAPSE_OVER_MIN_AGE) revert LapseOutOfRange(x, _params.minAge);
         emit LapseSet(_params.lapse, x);
         _params.lapse = x;
     }
 
     function setMinAge(uint64 x) external onlySafe {
+        if (x > MAX_MIN_AGE || uint256(x) + LAPSE_OVER_MIN_AGE > _params.lapse) revert MinAgeOutOfRange(x, _params.lapse);
         emit MinAgeSet(_params.minAge, x);
         _params.minAge = x;
     }
 
     function setInactivityWindow(uint64 x) external onlySafe {
+        if (x < MIN_INACTIVITY_WINDOW || x > MAX_INACTIVITY_WINDOW) revert InactivityWindowOutOfRange(x);
         emit InactivityWindowSet(_params.inactivityWindow, x);
         _params.inactivityWindow = x;
     }
@@ -130,7 +154,7 @@ contract ArgusV6TakeoverDesk is IArgusV6TakeoverDesk, ArgusV6SafeOwned, Reentran
         nonReentrant
         returns (uint256 appId)
     {
-        IArgusV6Portal p = portal;
+        IArgusV6Portal p = IArgusV6Portal(portal);
         if (address(p) == address(0)) revert NotWired();
         if (!p.isPortal9Launch(token)) revert NotPortal9Launch(token);
         if (p.isReserved(token, msg.sender)) revert ReservedApplicant(msg.sender);
@@ -166,7 +190,7 @@ contract ArgusV6TakeoverDesk is IArgusV6TakeoverDesk, ArgusV6SafeOwned, Reentran
         if (block.timestamp >= uint256(a.appliedAt) + a.snap.lapse) revert Lapsed(appId);
         if (openCount(token) != 1) revert Contested();
         // forge-lint: disable-next-line(block-timestamp)
-        if (block.timestamp < uint256(registry.lastActive(token)) + a.snap.inactivityWindow) {
+        if (block.timestamp < uint256(IArgusV6CreatorRegistry(registry).lastActive(token)) + a.snap.inactivityWindow) {
             revert PayeeStillActive();
         }
 
@@ -178,7 +202,7 @@ contract ArgusV6TakeoverDesk is IArgusV6TakeoverDesk, ArgusV6SafeOwned, Reentran
         _removePending(token, appId);
         routerFeesOwed += fee;
 
-        registry.ctoApply(token, applicant); // settles the escrow first (R-CR-4)
+        IArgusV6CreatorRegistry(registry).ctoApply(token, applicant); // settles the escrow first (R-CR-4)
         if (burned != 0) IERC20(token).safeTransfer(DEAD, burned);
         if (returned != 0) IERC20(token).safeTransfer(applicant, returned);
         emit Approved(token, appId, applicant, burned, returned, fee);
@@ -214,7 +238,7 @@ contract ArgusV6TakeoverDesk is IArgusV6TakeoverDesk, ArgusV6SafeOwned, Reentran
 
     /// @inheritdoc IArgusV6TakeoverDesk
     function cancelAll(address token) external nonReentrant {
-        if (msg.sender != address(registry)) revert NotRegistry();
+        if (msg.sender != registry) revert NotRegistry();
         uint256[] storage pending = _pending[token];
         while (pending.length != 0) {
             uint256 appId = pending[pending.length - 1];
@@ -308,8 +332,7 @@ contract ArgusV6TakeoverDesk is IArgusV6TakeoverDesk, ArgusV6SafeOwned, Reentran
             _refundListed[applicant][asset] = true;
             _refundAssets[applicant].push(asset);
         }
-        emit RefundCredited(applicant, amount);
-        emit RefundAssetCredited(applicant, asset, amount);
+        emit RefundCredited(applicant, asset, amount);
     }
 
     function _withdraw(address asset) internal {
@@ -317,8 +340,7 @@ contract ArgusV6TakeoverDesk is IArgusV6TakeoverDesk, ArgusV6SafeOwned, Reentran
         if (amount == 0) return;
         refundOf[msg.sender][asset] = 0;
         IERC20(asset).safeTransfer(msg.sender, amount);
-        emit RefundWithdrawn(msg.sender, amount);
-        emit RefundAssetWithdrawn(msg.sender, asset, amount);
+        emit RefundWithdrawn(msg.sender, asset, amount);
     }
 
     function _removePending(address token, uint256 appId) internal {

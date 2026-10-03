@@ -266,9 +266,10 @@ contract P2bHandler is Test {
         desk.setHoldBps(hold);
         desk.setBurnBps(burn);
         desk.setFee(bound(seed >> 32, 0, 500e6));
-        desk.setLapse(uint64(bound(seed >> 64, 1 days, 20 days)));
+        desk.setMinAge(0); // v2.13 bounds: lapse >= minAge + 1 day, from both setters
+        desk.setLapse(uint64(bound(seed >> 64, 3 days, 20 days)));
         desk.setMinAge(uint64(bound(seed >> 96, 0, 2 days)));
-        desk.setInactivityWindow(uint64(bound(seed >> 128, 1 hours, 5 days)));
+        desk.setInactivityWindow(uint64(bound(seed >> 128, 3 days, 5 days)));
         vm.stopPrank();
         ++calls["params"];
     }

@@ -30,8 +30,9 @@ interface IArgusV6TakeoverDesk {
     );
     event Rejected(address indexed token, uint256 indexed appId);
     event Expired(uint256 indexed appId);
-    event RefundCredited(address indexed applicant, uint256 amount);
-    event RefundWithdrawn(address indexed applicant, uint256 amount);
+    /// @notice v2.13 (Q-P2B-2): widened to carry the asset (a refund is paid in the launch token and in USDC).
+    event RefundCredited(address indexed applicant, address indexed asset, uint256 amount);
+    event RefundWithdrawn(address indexed applicant, address indexed asset, uint256 amount);
 
     // ---------------------------------------------------------------- applicant (R-CTO-3)
     /// @notice R-CTO-3 (v2.9 name): the token is a Portal 9 launch; the applicant is not reserved; pulls
@@ -52,6 +53,7 @@ interface IArgusV6TakeoverDesk {
     function expire(uint256 appId) external;
     /// @notice Registry only: on recovery, reassign or migrate.
     function cancelAll(address token) external;
+    /// @notice v2.13 (Q-P2B-2): pays every asset the caller is owed.
     function withdrawRefund() external;
 
     // ================================================================ P2b additions (PORTAL9_P2B_REPORT.md "new names")
@@ -99,10 +101,6 @@ interface IArgusV6TakeoverDesk {
     /// @notice R-CTO-5: an application cancelled by `cancelAll` (the registry's recovery, approved change, reassign
     ///         or migrate). `Rejected` and `Expired` cover the other two refund paths.
     event Cancelled(address indexed token, uint256 indexed appId);
-    /// @notice R-CTO-6b companions: the asset of the `RefundCredited` / `RefundWithdrawn` emitted just before (the
-    ///         spec's events carry no asset, and a refund is paid in two: the launch token and USDC).
-    event RefundAssetCredited(address indexed applicant, address indexed asset, uint256 amount);
-    event RefundAssetWithdrawn(address indexed applicant, address indexed asset, uint256 amount);
     /// @notice R-CTO-4 step 4: the router's pull balance paid out.
     event RouterFeesWithdrawn(address indexed router, uint256 amount);
 
@@ -118,8 +116,13 @@ interface IArgusV6TakeoverDesk {
     error TooEarly(uint256 appId);
     error Lapsed(uint256 appId);
     error NotLapsed(uint256 appId);
-    error HoldBpsTooHigh(uint16 holdBps);
+    /// @notice R-CTO-2 v2.13 setter bounds (Q-P2B-3).
+    error HoldBpsOutOfRange(uint16 holdBps);
     error BurnAboveHold(uint16 burnBps, uint16 holdBps);
+    error FeeTooHigh(uint256 fee);
+    error LapseOutOfRange(uint64 lapse, uint64 minAge);
+    error MinAgeOutOfRange(uint64 minAge, uint64 lapse);
+    error InactivityWindowOutOfRange(uint64 inactivityWindow);
 
     /// @notice §10 step 2: deployer-only, once, then locked.
     function wire(address portal) external;
@@ -147,4 +150,11 @@ interface IArgusV6TakeoverDesk {
     function refundOf(address applicant, address asset) external view returns (uint256);
     function refundAssetsOf(address applicant) external view returns (address[] memory);
     function routerFeesOwed() external view returns (uint256);
+
+    // ================================================================ v2.13 additions (PORTAL9_P3_REPORT.md, Part A)
+    /// @notice Q-D1: the explicit constructor argument; the only address that may call `wire`.
+    function deployer() external view returns (address);
+    /// @notice Q-D3: read by the Portal's cross-check (`portal` is zero until `wire`).
+    function registry() external view returns (address);
+    function portal() external view returns (address);
 }
