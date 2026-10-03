@@ -735,6 +735,61 @@
     "0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa",
     "0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02"
   ],
+  "deploy": {
+    "_comment": "R17 deploy scripts: every contract through addresses.create2Deployer, in this order (the lock vault is the input addresses.lockVault and must have code). salt = keccak256(saltNamespace ':' name).",
+    "saltNamespace": "argus.portal9.v1",
+    "order": [
+      "LineControl",
+      "QuoteRegistry",
+      "FeeRouter",
+      "LaneExecutor",
+      "IdentityClaims",
+      "CreatorRegistry",
+      "TakeoverDesk",
+      "TokenFactory",
+      "PartsFactory",
+      "HookFactory",
+      "UniV3TwapReader",
+      "AeroLiteTwapReader",
+      "UniV4SpotReader",
+      "BasketFactory",
+      "Zap",
+      "LaunchMath",
+      "Portal"
+    ],
+    "salts": {
+      "LineControl": "0xf0035a0f6dde256103e5392fe4bd3f2f329157a85892abfaf40d28b246b3e5a1",
+      "QuoteRegistry": "0x4de3bc64eed554764c7d2824ce705d4ae4013a95f7a24cdb7b98a1defbbae890",
+      "FeeRouter": "0x605263dd1d6c2d8a16a4e8881324e142c1156c8558c2076a292309cf7cf4198c",
+      "LaneExecutor": "0x37ab38182cafdf0cf8c40adcb82afb3d4dd8db5626ef26d0c1eb380349730efd",
+      "IdentityClaims": "0x6a9d24c5f77f7fd69b18663ac89b1fbe9498f1b0d582f1bf0fca22b930ab6fc3",
+      "CreatorRegistry": "0xd7a01cbdccf6e4e5d8da2efd3ed89914691c548e16c573996110b6fd2e4f681c",
+      "TakeoverDesk": "0x275dbd96c3398755fb38fc5e94aa22c2c519936b4ef6eebbc5832e102154974b",
+      "TokenFactory": "0x3898742937c2fe268e065e8f79df8e1be456e14c15b290bedd4a31154e63273e",
+      "PartsFactory": "0x004f91381c34601d1e0e9a8708bec8f788b46e0785a20b9811a806a7b39d969c",
+      "HookFactory": "0x429d151f2f265a1a35b688650738331ad3e90e704e535aa3125d9c42d8063533",
+      "UniV3TwapReader": "0x70efab688affe83cb0d10a472f7b70b04e041fb9deb3d8af21b09db1e3d9944b",
+      "AeroLiteTwapReader": "0xb1c5acd7454e6fa95159cb19cc9ecb405bd8e25e4c71af4267683ee2ba7c9979",
+      "UniV4SpotReader": "0x24099a09f19b5059ce96637a6588d6ab1f00201b2c69cb0cb673c77afdc1a39b",
+      "BasketFactory": "0x97bc23d11cfca74bd36ecba24c51ab526a1234c77724f7d85d2d64bb72fd31d9",
+      "Zap": "0x09d399032b11f43ea53ae4ee79e5c00bdbea7a5180b9eaeab210bc123eaa520a",
+      "LaunchMath": "0x5566404b4415e16a3c55de748694071c5a419ce8691d22380f05085691d7f1f1",
+      "Portal": "0x8a5f3408e84f2ec11d06e82151bd766b5d8cdd601550767c774212cf2869e679"
+    },
+    "usdc": "0x3600000000000000000000000000000000000000",
+    "requiredAddresses": [
+      "safe",
+      "pauser",
+      "deployer",
+      "buybackWallet",
+      "teamWallet",
+      "lockVault"
+    ],
+    "requiredCode": [
+      "safe",
+      "lockVault"
+    ]
+  },
   "flags": [
     "EURC AERO_LITE_TWAP 0xbe080ac37ad1305dfcc9521f5e6f68cfdc41b7fa: headroom 1.32x its floor (< 1.5x)",
     "EURC AERO_LITE_TWAP 0xbe080ac37ad1305dfcc9521f5e6f68cfdc41b7fa: 7-day minimum L 2.69e+12 is <10% of the median 1.75e+14 (a transient drain); the median floor pauses the quote during one",

@@ -88,6 +88,16 @@ FLAG_FEE_ON_TRANSFER = 2  # ArgusV6QuoteRegistry.FLAG_FEE_ON_TRANSFER; ARGUS is 
 STANDARD_BASKETS = [("USDC/EURC 50/50", "bUSDC-EURC", ["USDC", "EURC"]),
                     ("USDC/ARGUS 50/50", "bUSDC-ARGUS", ["USDC", "ARGUS"])]
 
+# ---------------------------------------------------------------- deploy (R17, §10 steps 2-3)
+# Every contract deployed through the CREATE2 deployer, in §10 step 3's order (the lock vault, step 4, is an input
+# address). Salt = keccak256("<SALT_NAMESPACE>:<name>"). The deploy scripts (contracts-portal9/script/) read them here.
+SALT_NAMESPACE = "argus.portal9.v1"
+DEPLOY_ORDER = ["LineControl", "QuoteRegistry", "FeeRouter", "LaneExecutor", "IdentityClaims", "CreatorRegistry",
+                "TakeoverDesk", "TokenFactory", "PartsFactory", "HookFactory", "UniV3TwapReader", "AeroLiteTwapReader",
+                "UniV4SpotReader", "BasketFactory", "Zap", "LaunchMath", "Portal"]
+# Filled by M or the team (v2.18 Q6); a re-run keeps whatever the file already holds for these.
+INPUT_ADDRESSES = ["safe", "pauser", "deployer", "buybackWallet", "teamWallet", "lockVault"]
+
 # ---------------------------------------------------------------- ABI bits
 SEL = {k: selector(v) for k, v in {
     "token0": "token0()", "token1": "token1()", "fee": "fee()", "tickSpacing": "tickSpacing()",
@@ -644,6 +654,17 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note):
             "buybackBps": 8000,  # R-FR-2 / §6.12 default, the FeeRouter's constructor value (no call needed)
         },
         "zapPoolWhitelist": zap,
+        "deploy": {
+            "_comment": "R17 deploy scripts: every contract through addresses.create2Deployer, in this order (the lock "
+                        "vault is the input addresses.lockVault and must have code). salt = keccak256(saltNamespace "
+                        "':' name).",
+            "saltNamespace": SALT_NAMESPACE,
+            "order": DEPLOY_ORDER,
+            "salts": {n: "0x" + keccak256(f"{SALT_NAMESPACE}:{n}".encode()).hex() for n in DEPLOY_ORDER},
+            "usdc": USDC,
+            "requiredAddresses": INPUT_ADDRESSES,
+            "requiredCode": ["safe", "lockVault"],
+        },
         "flags": pin_flags,
     }
 
@@ -730,6 +751,12 @@ def main():
         print(f"  basket {b['name']}: units {b['unitAmounts']} expected ${int(b['expectedUsd1e18']) / 1e18:.6f}")
     print(f"  zap whitelist {cfg['zapPoolWhitelist']}")
     if args.write:
+        if os.path.exists(CONFIG_PATH):  # keep the input addresses M or the team filled in (v2.18 Q6)
+            with open(CONFIG_PATH) as f:
+                old = json.load(f).get("addresses", {})
+            for k in INPUT_ADDRESSES:
+                if old.get(k):
+                    cfg["addresses"][k] = old[k]
         os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
         with open(CONFIG_PATH, "w") as f:
             json.dump(cfg, f, indent=2)

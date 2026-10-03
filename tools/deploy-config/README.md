@@ -82,6 +82,12 @@ cd contracts-portal9 && forge test --match-path test/deploy/ArgusV6DeployConfig.
 
 All knobs are constants at the top of `measure.py`.
 
+**Deploy block (R17).** The file also carries `deploy`: the CREATE2 order (§10 step 3), one salt per contract
+(`keccak256("argus.portal9.v1:<name>")`), USDC, and which addresses must be non-null / have code. The deploy scripts
+(`contracts-portal9/script/`, `tools/portal9-deploy`) read only this file. The six input addresses (`safe`, `pauser`,
+`deployer`, `buybackWallet`, `teamWallet`, `lockVault`) are filled by M or the team; `--write` **keeps** whatever the
+file already holds for them, so a P7 re-measure does not erase them.
+
 ## Cost model (and its limits)
 
 Reference attack: hold the quote's USD price **5% off** for the whole window. In a constant-L range, one push of the
