@@ -1,9 +1,9 @@
 # Portal 9 (the V6 line): spec
 
-**The spec is [`ARGUS_PORTAL9_PRD_FINAL_v2.19_2026-10-03.md`](ARGUS_PORTAL9_PRD_FINAL_v2.19_2026-10-03.md), version v2.19.** It is the only source of truth for this build. Its §0.11 answers the audit-prep (R15a) report's questions, §0.10 the deploy config proposal's, §0.9 the R11c and R10c integration reports', §0.8 the baskets report's, §0.7 the P3-fixes and P4c reports', §0.6 the P1d-2, P3 and P4b reports' and §0.5 the P1d-1, P2b and P4a reports'; earlier answers are in its Appendix A.
+**The spec is [`ARGUS_PORTAL9_PRD_FINAL_v2.20_2026-10-03.md`](ARGUS_PORTAL9_PRD_FINAL_v2.20_2026-10-03.md), version v2.20.** It is the only source of truth for this build. Its §0.12 answers the full-line (R14), P5-fixes (R15b) and deploy-scripts (R17) reports' questions, §0.11 the audit-prep report's, §0.10 the deploy config proposal's, §0.9 the R11c and R10c integration reports', §0.8 the baskets report's, §0.7 the P3-fixes and P4c reports', §0.6 the P1d-2, P3 and P4b reports' and §0.5 the P1d-1, P2b and P4a reports'; earlier answers are in its Appendix A.
 
 - **§0 of the spec is the open-items list.** Anything not listed there is decided and is built as written. §13 gives the DECIDED / PROVISIONAL / OPEN status of each engineering item.
-- Copied unchanged on **2026-10-03** from `~/Desktop/Agent Mac/outputs/ARGUS_PORTAL9_PRD_FINAL_v2.19_2026-10-03.md` (`cmp` identical). Size 197,067 bytes. SHA-256 `4ae8c02f77ec685c400111d38f091e7804369646d43d444759c5efd52b2314e9`.
+- Copied unchanged on **2026-10-03** from `~/Desktop/Agent Mac/outputs/ARGUS_PORTAL9_PRD_FINAL_v2.20_2026-10-03.md` (`cmp` identical). Size 203,067 bytes. SHA-256 `101b66734377d5ebc7b8f0532fa8a91402bd88206b34465d0c4ecfdb95dd36d5`.
 - Do not edit a spec here. A new version is copied in as a new file and this README is updated to point at it.
 - Requirement IDs (`R-HOOK-3`, `R-ESC-7`, …) are stable. Cite them in tests, NatSpec and PR titles.
 - **Names the spec does not give** (v2.9 header): the builder names them in each phase and lists every new name in the phase report; once merged they are part of the spec.

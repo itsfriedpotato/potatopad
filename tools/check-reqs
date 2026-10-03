@@ -42,7 +42,10 @@ def spec_ids(path):
         rid, lvl = m.group(1), m.group(2)
         if lvl is None and re.search(r"removed", text[m.start():m.start() + 120], re.I):
             lvl = "REMOVED"
-        out.setdefault(rid, lvl or "?")
+        # A bold mention without a level (v2.20 §0.12: "**R-HOOK-8 → DECIDED**") must not shadow the definition that
+        # follows it: a levelled occurrence replaces an earlier "?", never the other way round.
+        if out.get(rid, "?") == "?":
+            out[rid] = lvl or "?"
     return out
 
 
