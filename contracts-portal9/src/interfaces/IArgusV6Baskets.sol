@@ -29,6 +29,10 @@ interface IArgusV6BasketFactory {
     function create(address[] calldata constituents, uint256[] calldata unitAmounts, string calldata name, string calldata symbol)
         external
         returns (address basket);
+
+    /// @notice v2.13 (Q-D2, R-POR-8): true for EVERY basket this factory ever created, admitted or not. The Portal's
+    ///         `isReserved` calls it; P2b implements it.
+    function isBasket(address addr) external view returns (bool);
 }
 
 /// @notice Buy or sell a basket-quoted launch with USDC or any constituent in one tx (R-BSK-5). Stateless; custody
