@@ -250,7 +250,7 @@ contract P3Handler is Test {
 
 /// @notice R-ID-4 / R-ID-8 / FQ-B1 invariants. No double claim; every identity wei is paid, swept, or owed to exactly
 ///         one live key (so a migration moves carry exactly and loses none); the escrow's creator lane balances.
-/// forge-config: default.invariant.runs = 128
+/// @dev R15b (v2.19 §0.11 Q8): runs restored to the default (was 128); depth stays 200 (P3's setting), see R15B_REPORT.
 /// forge-config: default.invariant.depth = 200
 /// forge-config: default.invariant.fail-on-revert = true
 contract ArgusV6IdentityClaimsInvariantTest is P3Base {
