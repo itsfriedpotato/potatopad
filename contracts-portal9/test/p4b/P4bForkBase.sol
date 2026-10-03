@@ -588,18 +588,21 @@ abstract contract P4bForkBase is Test {
         }
     }
 
-    /// @dev One crank call (`which`: 0 = crank, 1 = crankBuy, 2 = crankLiquidity), with the bucket checks:
-    ///      each charge ≤ the level before it, and Σ charges ≤ CAP + CAP·h/1,200 since the meter started.
+    /// @dev One crank call (`which`: 0 = crank, 1 = crankBuy, 2 = crankLiquidity), with the bucket checks (v2.14, one
+    ///      level per group): each group's charge ≤ its OWN level before it, the two `cap_g` sum to at most CAP, and
+    ///      Σ charges (both groups) ≤ CAP + CAP·h/1,200 since the meter started (I-12).
     function _crankM(L memory l, Meter memory m, uint8 which) internal returns (CrankOut memory o) {
         _meterRef(l, m);
-        uint256 lvl = ex.bucketLevelNow(address(l.token));
+        (uint256 lvB, uint256 lvL, uint256 cB, uint256 cL) = ex.bucketLevelsNow(address(l.token));
+        assertLe(cB + cL, l.cap, "sum of cap_g <= CAP");
         vm.recordLogs();
         if (which == 0) ex.crank(address(l.token));
         else if (which == 1) ex.crankBuy(address(l.token));
         else ex.crankLiquidity(address(l.token));
         o = _crankLogs(vm.getRecordedLogs());
         uint256 ch = o.chargeBuy + o.chargeLiq;
-        assertLe(ch, lvl, "charge <= level");
+        assertLe(o.chargeBuy, lvB, "BUY charge <= BUY's own level");
+        assertLe(o.chargeLiq, lvL, "LIQUIDITY charge <= LIQUIDITY's own level");
         m.charged += ch;
         if (o.buyRan) ++m.cranks;
         if (o.liqRan) ++m.cranks;

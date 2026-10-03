@@ -41,7 +41,7 @@ interface IArgusV6EscrowLaneViews {
 /// @notice R-EX-0: one singleton, two groups per launch. BUY = the burn and lock lanes in ONE swap, the tokens split
 ///         pro rata to the quote each lane put in (burn share to 0x…dEaD, lock share to the lock vault). LIQUIDITY =
 ///         swap `1 − the position's quote share` of the budget, then grow the SAME position through the locker
-///         (R-EX-4). Shared anchor and bucket per launch, in two slots.
+///         (R-EX-4). Shared anchor per launch and one bucket level per group (v2.14, P4b F-1), in two slots.
 ///         R-EX-1: everything is authenticated from the Portal's launch record. R-EX-2: one-sided guard, the anchor,
 ///         the price bound, the size `min(full, est, bucketQ)`, the skips DUST → RATE → ROOM → BUCKET (each free and
 ///         emitted) and the quote-metered bucket. R-EX-3: draw before the own unlock; buy only, never sell.
@@ -88,10 +88,13 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         uint32 lastCrankLiquidity;
     }
 
-    /// @dev Slot 2 (R-EX-0). `cap == 0` means "never cranked": the bucket is then full at CAP.
-    ///      `lockPending` (P4a): the lock share a failed vault call left here (R-LV-1 q1); 2^96 > 1e27 supply.
+    /// @dev Slot 2 (R-EX-0, v2.14 P4b F-1): one level per group, sharing `bucketBlock`. `cap == 0` means "never
+    ///      cranked": each level is then full at its `cap_g`. A level is at most `cap_g` ≤ CAP ≤ 1,053.5 ticks
+    ///      (θ/2 at 10%/10%, `MAX_FEE_BPS`) = 1.0535e9 units < 2^32. `lockPending` (P4a): the lock share a failed
+    ///      vault call left here (R-LV-1 q1); 2^96 > 1e27 supply.
     struct Bucket {
-        uint64 level;
+        uint32 levelBuy;
+        uint32 levelLiq;
         uint32 bucketBlock;
         uint64 cap;
         uint96 lockPending;
@@ -128,12 +131,12 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         uint256 lo; // the range in "up" units
         uint256 hi;
         uint256 minCrankRaw;
-        // The call's start (v2.13, P4a Q-2): `crank(token)` takes BOTH allowances from the level and the budgets
+        // The call's start (v2.13 Q-2, v2.14 Q-B1): `crank(token)` takes both groups' `cap_g` from the budget shares
         // read before its first group runs. Filled lazily by the first group that reaches the BUCKET figures.
         bool started;
-        uint256 levelStart;
-        uint256 startBuy; // budget(BUY) at the start
-        uint256 startLiquidity; // budget(LIQ) at the start
+        uint256 cap; // CAP (1e-6 tick units)
+        uint256 capBuy; // cap_g = CAP × share_g at the start (v2.14, P4b F-1)
+        uint256 capLiquidity;
         uint256 budgetBurn;
         uint256 budgetLock;
         uint256 budgetLiquidity;
@@ -153,11 +156,11 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         uint256 full;
         uint256 est;
         uint256 yRef;
-        uint256 cap;
-        uint256 level;
-        uint256 allowance;
+        uint256 levelBuy; // both levels refilled to this block (v2.14, P4b F-1)
+        uint256 levelLiquidity;
+        uint256 level; // the group's own level = its allowance; its charge comes off it
         uint256 bucketQ;
-        uint256 fairQ; // the quote for `CAP × share(group)` ticks at `Y_ref` (v2.13, P4a Q-1)
+        uint256 fairQ; // the quote for `cap_g` ticks at `Y_ref` (v2.13 Q-1, v2.14 F-1)
         uint256 size;
     }
 
@@ -311,34 +314,33 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         ) return (p, true, SkipReason.ROOM);
 
         // 4. BUCKET, against the group's fair share (v2.13, P4a Q-1): skip when bucketQ < MIN_FILL × min(full, fairQ).
-        if (p.bucketQ * BPS < uint256(ArgusV6Fees.MIN_FILL_BPS) * Math.min(p.full, p.fairQ)) {
+        //    `bucketQ == 0` also skips: a group whose `cap_g` is 0 (sub-floor at the call's start) has nothing to run,
+        //    and a zero-size swap would revert in the PoolManager (a no-op never reverts).
+        if (p.bucketQ == 0 || p.bucketQ * BPS < uint256(ArgusV6Fees.MIN_FILL_BPS) * Math.min(p.full, p.fairQ)) {
             return (p, true, SkipReason.BUCKET);
         }
 
         p.size = Math.min(Math.min(p.full, p.est), p.bucketQ);
     }
 
-    /// @dev The bucket figures of one group's plan (R-EX-2). allowance(group) = level × share(group), where a group under
-    ///      `minCrankRaw` counts as 0. Both the level and the share are the call's START (v2.13, P4a Q-2), so in
-    ///      `crank(token)` the two allowances sum to at most the start level, and LIQUIDITY's allowance is at most the
-    ///      level left after BUY's charge (BUY's charge ≤ its allowance). `fairQ` is the quote for `CAP × share(group)`
-    ///      ticks at `Y_ref`, with the same interpolation as `bucketQ` (v2.13, P4a Q-1).
+    /// @dev The bucket figures of one group's plan (R-EX-2, v2.14 P4b F-1: one level per group). `cap_g = CAP × share_g`
+    ///      from the call's START budgets (Q-B1), so in `crank(token)` both groups use the same `cap_g`. The group's
+    ///      allowance is its own level, refilled to this block and cut to `cap_g`; its charge comes off that level
+    ///      only, so one group can never spend the other's. `fairQ` is the quote for `cap_g` ticks at `Y_ref`, with
+    ///      the same interpolation as `bucketQ` (v2.13, P4a Q-1).
     function _bucketPlan(Ctx memory c, Plan memory p, bool buy, uint256 base) internal view {
         Bucket memory b = _bucket[c.token];
-        p.cap = b.cap != 0 ? b.cap : _capOf(c.hook);
-        p.level = _levelNow(b, p.cap); // the level now: this crank's charge comes off it
         if (!c.started) {
             c.started = true;
-            c.levelStart = p.level;
-            c.startBuy = c.budgetBurn + c.budgetLock;
-            c.startLiquidity = c.budgetLiquidity;
+            c.cap = b.cap != 0 ? b.cap : _capOf(c.hook);
+            (c.capBuy, c.capLiquidity) =
+                _groupCaps(c.cap, c.budgetBurn + c.budgetLock, c.budgetLiquidity, c.minCrankRaw);
         }
-        (uint256 own, uint256 other) = buy ? (c.startBuy, c.startLiquidity) : (c.startLiquidity, c.startBuy);
-        if (other < c.minCrankRaw) other = 0;
-        p.allowance = FullMath.mulDiv(c.levelStart, own, own + other);
+        (p.levelBuy, p.levelLiquidity) = _levelsNow(b, c.capBuy, c.capLiquidity);
+        p.level = buy ? p.levelBuy : p.levelLiquidity;
         p.yRef = FullMath.mulDiv(c.liquidity, base, Q96);
-        p.bucketQ = _bucketQuote(p.yRef, p.allowance);
-        p.fairQ = _bucketQuote(p.yRef, FullMath.mulDiv(p.cap, own, own + other));
+        p.bucketQ = _bucketQuote(p.yRef, p.level);
+        p.fairQ = _bucketQuote(p.yRef, buy ? c.capBuy : c.capLiquidity);
     }
 
     // ================================================================ BUY: burn + lock in one swap (R-EX-0)
@@ -451,7 +453,7 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
     ///      bucket, charged for the quote ACTUALLY swapped (R-EX-2). Emits `Cranked` (R-EX-5).
     function _commit(Ctx memory c, Plan memory p, CrankGroup g, uint256 spent) internal {
         uint256 charge = _bucketCharge(p.yRef, spent);
-        uint256 levelAfter = p.level - charge; // charge <= allowance <= level by construction (spent <= bucketQ)
+        uint256 levelAfter = p.level - charge; // charge <= own level by construction (spent <= bucketQ)
         LaunchState storage s = _state[c.token];
         // casting is safe: block numbers fit 32 bits for ~68 years of 0.5 s blocks; `anchorUp` is a sqrt price in
         // "up" units, below 2^160 for every valid pool price.
@@ -463,10 +465,14 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         if (g == CrankGroup.BUY) s.lastCrankBuy = uint32(block.number);
         else s.lastCrankLiquidity = uint32(block.number);
         Bucket storage b = _bucket[c.token];
-        // `levelAfter` and `cap` are at most theta/2 ticks in 1e-6 units (< 2^64).
-        b.level = uint64(levelAfter);
+        // Both levels are written: the charged group's after its charge, the other refilled to this block (and cut
+        // to its `cap_g`), because they share `bucketBlock`. Each is <= its `cap_g` <= CAP < 2^32 (struct note).
+        (uint256 lvBuy, uint256 lvLiq) =
+            g == CrankGroup.BUY ? (levelAfter, p.levelLiquidity) : (p.levelBuy, levelAfter);
+        b.levelBuy = uint32(lvBuy);
+        b.levelLiq = uint32(lvLiq);
         b.bucketBlock = uint32(block.number);
-        if (b.cap == 0) b.cap = uint64(p.cap);
+        if (b.cap == 0) b.cap = uint64(c.cap);
         // forge-lint: disable-end(unsafe-typecast)
         emit Cranked(c.token, g, c.refTick, _tickUp(p.anchorUp), charge, levelAfter);
     }
@@ -607,11 +613,32 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         return (_theta(b, s) * BUCKET_UNIT) / 2;
     }
 
-    /// @dev Refill `CAP · (b − bucketBlock) / BUCKET_WINDOW`, rounded down, never above CAP; full when never cranked.
-    function _levelNow(Bucket memory b, uint256 cap) internal view returns (uint256) {
-        if (b.cap == 0) return cap;
-        uint256 refill = (cap * (block.number - b.bucketBlock)) / ArgusV6Fees.BUCKET_WINDOW;
-        return Math.min(cap, uint256(b.level) + refill);
+    /// @dev v2.14 (P4b F-1): `cap_g = CAP × share_g`, rounded down, with a group under `minCrankRaw` counting 0 (so the
+    ///      other gets all of CAP). Each is rounded down on its own, so Σ cap_g ≤ CAP (I-12).
+    function _groupCaps(uint256 cap, uint256 budgetBuy, uint256 budgetLiquidity, uint256 floor_)
+        internal
+        pure
+        returns (uint256 capBuy, uint256 capLiquidity)
+    {
+        if (budgetBuy < floor_) budgetBuy = 0;
+        if (budgetLiquidity < floor_) budgetLiquidity = 0;
+        uint256 total = budgetBuy + budgetLiquidity;
+        if (total == 0) return (0, 0);
+        capBuy = FullMath.mulDiv(cap, budgetBuy, total);
+        capLiquidity = FullMath.mulDiv(cap, budgetLiquidity, total);
+    }
+
+    /// @dev Each level refills at `cap_g · (b − bucketBlock) / BUCKET_WINDOW`, rounded down, and never exceeds `cap_g`:
+    ///      a level above a new, smaller `cap_g` is cut to it, never raised. Full at `cap_g` when never cranked.
+    function _levelsNow(Bucket memory b, uint256 capBuy, uint256 capLiquidity)
+        internal
+        view
+        returns (uint256 levelBuy, uint256 levelLiquidity)
+    {
+        if (b.cap == 0) return (capBuy, capLiquidity);
+        uint256 blocks = block.number - b.bucketBlock;
+        levelBuy = Math.min(capBuy, b.levelBuy + (capBuy * blocks) / ArgusV6Fees.BUCKET_WINDOW);
+        levelLiquidity = Math.min(capLiquidity, b.levelLiq + (capLiquidity * blocks) / ArgusV6Fees.BUCKET_WINDOW);
     }
 
     /// @dev θ = ln(1 / ((1 − b)(1 − s))) / ln(1.0001), rounded down: the floor tick of the price 1e8 / ((1e4−b)(1e4−s)).
@@ -664,16 +691,27 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
     }
 
     /// @inheritdoc IArgusV6LaneExecutor
-    function bucketState(address token) external view returns (uint64, uint32, uint64, uint96) {
+    function bucketState(address token) external view returns (uint32, uint32, uint32, uint64, uint96) {
         Bucket memory b = _bucket[token];
-        return (b.level, b.bucketBlock, b.cap, b.lockPending);
+        return (b.levelBuy, b.levelLiq, b.bucketBlock, b.cap, b.lockPending);
     }
 
     /// @inheritdoc IArgusV6LaneExecutor
-    function bucketLevelNow(address token) external view returns (uint256) {
+    function bucketLevelsNow(address token)
+        external
+        view
+        returns (uint256 levelBuy, uint256 levelLiq, uint256 capBuy, uint256 capLiq)
+    {
         Bucket memory b = _bucket[token];
-        if (b.cap != 0) return _levelNow(b, b.cap);
-        return _capOf(IArgusV6Token(token).hook());
+        IArgusV6Token t = IArgusV6Token(token);
+        IArgusV6EscrowLaneViews e = IArgusV6EscrowLaneViews(t.escrow());
+        (capBuy, capLiq) = _groupCaps(
+            b.cap != 0 ? b.cap : _capOf(t.hook()),
+            e.laneBudget(Lane.BURN) + e.laneBudget(Lane.LOCK),
+            e.laneBudget(Lane.LIQUIDITY),
+            IArgusV6Escrow(address(e)).minCrankRaw()
+        );
+        (levelBuy, levelLiq) = _levelsNow(b, capBuy, capLiq);
     }
 
     /// @inheritdoc IArgusV6LaneExecutor

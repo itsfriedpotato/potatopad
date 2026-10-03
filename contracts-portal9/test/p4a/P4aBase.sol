@@ -396,13 +396,19 @@ abstract contract P4aBase is Test, IUnlockCallback {
         return l.escrow.laneBudget(lane);
     }
 
-    function _level(L memory l) internal view returns (uint256 lvl) {
-        (lvl,,,) = _bucketTuple(l);
+    /// @dev Slot 2 as stored (v2.14, P4b F-1: one level per group).
+    function _bucketTuple(L memory l)
+        internal
+        view
+        returns (uint256 lvBuy, uint256 lvLiq, uint256 blk, uint256 cap, uint256 pend)
+    {
+        (uint32 a, uint32 a2, uint32 b, uint64 c, uint96 d) = ex.bucketState(address(l.token));
+        return (a, a2, b, c, d);
     }
 
-    function _bucketTuple(L memory l) internal view returns (uint256 lvl, uint256 blk, uint256 cap, uint256 pend) {
-        (uint64 a, uint32 b, uint64 c, uint96 d) = ex.bucketState(address(l.token));
-        return (a, b, c, d);
+    /// @dev Both group levels now and their `cap_g` (current budgets), as a single-group crank would see them.
+    function _levels(L memory l) internal view returns (uint256 lvBuy, uint256 lvLiq, uint256 capBuy, uint256 capLiq) {
+        return ex.bucketLevelsNow(address(l.token));
     }
 
     function _stateTuple(L memory l) internal view returns (uint256 a, uint256 ab, uint256 lb, uint256 ll) {
@@ -410,10 +416,12 @@ abstract contract P4aBase is Test, IUnlockCallback {
         return (x, y, z, w);
     }
 
-    /// @dev Overwrite a launch's bucket slot (slot 2 mapping) - a test-only way to pin the level for the size sweep.
-    function _storeBucket(L memory l, uint256 level, uint256 blk, uint256 cap) internal {
+    /// @dev Overwrite a launch's bucket slot (slot 2 mapping) - a test-only way to pin the levels. Layout (v2.14):
+    ///      levelBuy bits 0-31, levelLiq 32-63, bucketBlock 64-95, cap 96-159, lockPending 160-255 (cleared).
+    function _storeBucket(L memory l, uint256 levelBuy, uint256 levelLiq, uint256 blk, uint256 cap) internal {
+        require(levelBuy < 1 << 32 && levelLiq < 1 << 32, "u32 levels");
         bytes32 slot = keccak256(abi.encode(address(l.token), uint256(2)));
-        vm.store(address(ex), slot, bytes32(level | (blk << 64) | (cap << 96)));
+        vm.store(address(ex), slot, bytes32(levelBuy | (levelLiq << 32) | (blk << 64) | (cap << 96)));
     }
 
     // ================================================================ event helpers

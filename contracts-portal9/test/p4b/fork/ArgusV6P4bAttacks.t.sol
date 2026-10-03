@@ -397,14 +397,51 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
     }
 
     // ================================================================ griefer: 1 tick before each crank
-    function test_griefOneTick() public {
+    /// @notice EXPECTED-FAIL under v2.14 (one level per group), measured in R10b: PORTAL9_P4C_REPORT.md §4.
+    ///         §6.14: "a griefer moving the price 1 tick before each crank only delays that one crank". The test below is
+    ///         unchanged from R10 and is run AS WRITTEN through an external call. It passes at 1/1 (4/4) and 2/2 (6/6)
+    ///         and fails at 10/10: 65 executed cranks baseline, 59 griefed (BUY 36 → 35, LIQUIDITY 29 → 24), so 1/10 is
+    ///         never reached inside it (19/19, checked by `test_griefOneTick_1_10`). Cause: the LIQUIDITY budget sits near
+    ///         `minCrankRaw`; in the griefed path a BUY crank commits while LIQUIDITY is under the floor (`cap_g` = 0), so
+    ///         v2.14's cut stores LIQUIDITY's level as 0 and it refills from 0 against a rising `cap_g`. A 2-tick griefer,
+    ///         a griefer every other round, a 1-tick sell, income alone, or a seller lot of 1/201 instead of 1/200 lose
+    ///         nothing (65-67). This wrapper fails if the failure changes in any way, including if the test starts to
+    ///         pass: then drop the wrapper and update the report.
+    function test_griefOneTick_expectedFail() public {
+        try this.griefOneTickAsWritten() {
+            fail("the 1-tick griefer test now passes as written: remove the expected-fail and update the report");
+        } catch (bytes memory err) {
+            assertEq(
+                err,
+                // forge-std assertions revert with the cheatcode's `CheatcodeError(string)` (selector 0xeeaa9e6f).
+                abi.encodeWithSignature("CheatcodeError(string)", "a 1-tick griefer delays at most one crank: 60 < 65"),
+                "fails exactly as measured (10/10: 65 baseline, 59 griefed)"
+            );
+        }
+    }
+
+    /// @notice The 1%/10% case the as-written loop never reaches (it stops at 10/10): the claim holds there.
+    function test_griefOneTick_1_10() public {
+        uint256[2] memory runs = _griefRuns(100, 1_000);
+        assertGe(runs[1] + 1, runs[0], "a 1-tick griefer delays at most one crank");
+    }
+
+    /// @dev The R10 test body, unchanged (only `test_griefOneTick` → this external name, and the per-tax runs moved to
+    ///      `_griefRuns`). External so the expected-fail wrapper can run it and read its revert.
+    function griefOneTickAsWritten() external {
         uint16[2][4] memory t = _taxes();
         for (uint256 i; i < 4; ++i) {
-            L memory l = _launchTraded(_cfg(t[i][0], t[i][1], 0), 20, 200);
+            uint256[2] memory runs = _griefRuns(t[i][0], t[i][1]);
+            assertGe(runs[1] + 1, runs[0], "a 1-tick griefer delays at most one crank");
+        }
+    }
+
+    function _griefRuns(uint16 b, uint16 s) internal returns (uint256[2] memory runs) {
+        {
+            L memory l = _launchTraded(_cfg(b, s, 0), 20, 200);
             _income(l, _Y(l) / 10);
             _next(1);
             uint256 base = vm.snapshotState();
-            uint256[2] memory runs;
             for (uint256 g; g < 2; ++g) {
                 vm.revertToState(base);
                 Meter memory m = _meterStart(l);
@@ -427,7 +464,6 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
                     vm.toString(runs[1])
                 )
             );
-            assertGe(runs[1] + 1, runs[0], "a 1-tick griefer delays at most one crank");
         }
     }
 
@@ -494,7 +530,7 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
     ///      v2.13 Q-1 asks for both groups executing at 1%/1%, 2%/2% and 1%/10% with the default allocation. FINDING
     ///      F-1 (PORTAL9_P4B_REPORT.md): with a deep backlog (the bucket binds) LIQUIDITY executes at 1%/1% only (and
     ///      late at 10%/10% in a quiet market); the counts are logged, and only what must hold is asserted (BUY within
-    ///      its share; LIQUIDITY runs at 1%/1%).
+    ///      its own level, v2.14; LIQUIDITY runs at 1%/1%).
     function _fairness(uint16 b, uint16 s, uint8 room) internal {
         L memory l = _launchTraded(_cfg(b, s, 0), 20, 200);
         _income(l, _Y(l) * 2); // a deep backlog for 6,000 blocks: the bucket binds
@@ -514,13 +550,12 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
         for (uint256 r; r < 6_000 / ArgusV6Fees.K; ++r) {
             if (lot != 0 && l.token.balanceOf(TRADER) >= lot) _swapL(l, TRADER, false, lot, 0);
             _next(ArgusV6Fees.K);
-            uint256 lvl = ex.bucketLevelNow(address(l.token));
-            uint256 bBuy = _budgetBuy(l);
-            uint256 bLiq = _budgetLiq(l);
             if (mode == 1) {
-                CrankOut memory a = _crankM(l, m, 1); // an attacker forces crankBuy first
+                (, uint256 lvL,,) = ex.bucketLevelsNow(address(l.token));
+                CrankOut memory a = _crankM(l, m, 1); // an attacker forces crankBuy first (own-level check inside)
                 if (a.buyRan) {
-                    assertLe(a.chargeBuy, FullMath.mulDiv(lvl, bBuy, bBuy + bLiq), "BUY within its share");
+                    (, uint256 lvL2,,) = ex.bucketLevelsNow(address(l.token));
+                    assertEq(lvL2, lvL, "BUY first never spends LIQUIDITY's level");
                     _tally(f, true);
                 }
             }

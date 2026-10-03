@@ -20,11 +20,13 @@ import {CrankGroup, SkipReason} from "../types/ArgusV6Types.sol";
 ///      P4a builder names (PORTAL9_P4A_REPORT.md): `setPortal` / `PortalSet` (§10 step 2 one-shot wiring),
 ///      `LockDeferred`, the errors below, and the views `portal`, `launchState`, `bucketState`, `bucketLevelNow`,
 ///      `theta`, `bucketQuote`, `bucketCharge`. v2.13 (PORTAL9_P4B_REPORT.md): `retryLock`, `deployer`, `lockVault`.
+///      v2.14 (PORTAL9_P4C_REPORT.md): `bucketState` returns both group levels; `bucketLevelNow` → `bucketLevelsNow`.
 interface IArgusV6LaneExecutor {
     // ---------------------------------------------------------------- events (R-EX-5, indexer-complete)
     /// @notice `refTick` is the hook's `effectiveRefTick()` in POOL orientation (v2.13, P4a Q-6), read at crank start;
     ///         `anchorTickUp` is the buy-direction tick of `anchorSqrtUp`, rounded down. `bucketCharge` and
-    ///         `bucketLevel` (after the charge) are in 1e-6 tick units.
+    ///         `bucketLevel` are in 1e-6 tick units; `bucketLevel` is the cranked GROUP's own level after its charge
+    ///         (v2.14, P4b F-1: one level per group).
     event Cranked(
         address indexed token,
         CrankGroup indexed group,
@@ -76,8 +78,8 @@ interface IArgusV6LaneExecutor {
     // ---------------------------------------------------------------- entry points (R-EX-0)
     function crankBuy(address token) external;
     function crankLiquidity(address token) external;
-    /// @notice Both groups. The interim keeper calls this (§8.4). Both allowances come from the bucket level (and the
-    ///         budgets) at the call's start (v2.13, P4a Q-2).
+    /// @notice Both groups. The interim keeper calls this (§8.4). Both groups' `cap_g` come from the budget shares at
+    ///         the call's start (v2.13 Q-2, v2.14 Q-B1); each group spends only its own level (v2.14, P4b F-1).
     function crank(address token) external;
     /// @notice R-LV-1 (v2.13, P4a Q-5): permissionless. Offers the launch's `lockPending` to the vault under the same
     ///         gas guard as a BUY crank (a starved call reverts `InsufficientGasForVault`). Emits `Locked` for what the
@@ -99,13 +101,19 @@ interface IArgusV6LaneExecutor {
         external
         view
         returns (uint160 anchorSqrtUp, uint32 anchorBlock, uint32 lastCrankBuy, uint32 lastCrankLiquidity);
-    /// @notice Slot 2 (R-EX-0): the bucket as last written (1e-6 tick units) and the lock share waiting on the vault.
+    /// @notice Slot 2 (R-EX-0, v2.14): both group levels as last written (1e-6 tick units), the shared refill stamp,
+    ///         the cached CAP (0 = never cranked) and the lock share waiting on the vault.
     function bucketState(address token)
         external
         view
-        returns (uint64 level, uint32 bucketBlock, uint64 cap, uint96 lockPending);
-    /// @notice The bucket level now, refilled (R-EX-2); `CAP` for a launch never cranked.
-    function bucketLevelNow(address token) external view returns (uint256);
+        returns (uint32 levelBuy, uint32 levelLiq, uint32 bucketBlock, uint64 cap, uint96 lockPending);
+    /// @notice Both group levels now (R-EX-2, v2.14): `cap_g = CAP × share_g` from the CURRENT budgets (a group under
+    ///         `minCrankRaw` counts 0), each level refilled at `cap_g / BUCKET_WINDOW` per block and cut to `cap_g`.
+    ///         What a single-group crank in this block would see; each is `cap_g` for a launch never cranked.
+    function bucketLevelsNow(address token)
+        external
+        view
+        returns (uint256 levelBuy, uint256 levelLiq, uint256 capBuy, uint256 capLiq);
     /// @notice θ in whole ticks, rounded down (§6.14).
     function theta(uint16 buyTaxBps, uint16 sellTaxBps) external pure returns (uint256);
     /// @notice `bucketQ = Y_ref × (getSqrtPriceAtTick(allowance) / 2^96 − 1)`, interpolated, rounded down (R-EX-2).

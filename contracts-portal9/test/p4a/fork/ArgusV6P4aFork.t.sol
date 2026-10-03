@@ -519,25 +519,42 @@ contract ArgusV6P4aForkTest is Test {
         _bucketRun(USDC);
     }
 
+    /// @dev v2.14 (one level per group): each level is full at its `cap_g`, and Σ cap_g = CAP up to rounding.
+    function _assertFullAtCapG(L memory l, uint256 cap) internal view returns (uint256 cB) {
+        (uint256 lvB, uint256 lvL, uint256 cB_, uint256 cL) = ex.bucketLevelsNow(address(l.token));
+        assertEq(lvB, cB_, "BUY's level full at its cap_g");
+        assertEq(lvL, cL, "LIQUIDITY's level full at its cap_g");
+        assertLe(cB_ + cL, cap);
+        assertGe(cB_ + cL + 2, cap, "sum of cap_g = CAP up to rounding");
+        return cB_;
+    }
+
+    function _levelBuy(L memory l) internal view returns (uint256 lvB) {
+        (lvB,,,) = ex.bucketLevelsNow(address(l.token));
+    }
+
     function _bucketRun(address quote) internal {
         L memory l = _launch(quote, 100, 100);
         uint256 cap = (ex.theta(100, 100) * 1e6) / 2;
         _trade(l, 20, 2_000 * 10 ** l.dec);
         // A deep backlog (a donation is income like any receipt, R-ESC-9), so the bucket, not the budget, binds.
         _fund(quote, address(l.escrow), 20_000 * 10 ** l.dec);
-        assertEq(ex.bucketLevelNow(address(l.token)), cap, "full before the first crank");
+        uint256 cB = _assertFullAtCapG(l, cap);
         uint256 lot = l.token.balanceOf(BOB) / 80;
-        uint256 minLevel = cap;
+        uint256 minLevel = cB;
         uint256 executed;
         uint256 skippedBucket;
-        for (uint256 i; i < 60; ++i) {
-            uint256 before = ex.bucketLevelNow(address(l.token));
+        // 80 rounds of K (800 blocks). v2.14 (P4b F-1): BUY refills only its own cap_g (2/3 of CAP at the default
+        // allocation) and no longer borrows LIQUIDITY's unspent level, so after the first crank empties it, the next
+        // needs ~½ cap_g back: ~600 blocks (v2.13's shared level: ~200). 60 rounds (600 blocks) ended just short.
+        for (uint256 i; i < 80; ++i) {
+            uint256 before = _levelBuy(l);
             vm.recordLogs();
             ex.crank(address(l.token));
             Vm.Log[] memory logs = vm.getRecordedLogs();
             (bool cb, bytes memory db) = _has(logs, IArgusV6LaneExecutor.Cranked.selector, CrankGroup.BUY);
             (bool sb, bytes memory sbd) = _has(logs, IArgusV6LaneExecutor.CrankSkipped.selector, CrankGroup.BUY);
-            uint256 lvl = ex.bucketLevelNow(address(l.token));
+            uint256 lvl = _levelBuy(l);
             if (cb) {
                 ++executed;
                 (,, uint256 charge,) = abi.decode(db, (int24, int24, uint256, uint256));
@@ -554,10 +571,10 @@ contract ArgusV6P4aForkTest is Test {
         }
         assertGt(executed, 1);
         assertGt(skippedBucket, 0, "the bucket binds");
-        assertLt(minLevel, cap / 2, "drained");
+        assertLt(minLevel, cB / 2, "drained");
         _next(ArgusV6Fees.BUCKET_WINDOW);
-        assertEq(ex.bucketLevelNow(address(l.token)), cap, "refilled to CAP after a quiet window");
+        _assertFullAtCapG(l, cap); // refilled to each cap_g after a quiet window
         console2.log("fork bucket run: executed BUY, BUCKET skips", executed, skippedBucket);
-        console2.log("  CAP, lowest level", cap, minLevel);
+        console2.log("  CAP, BUY cap_g, lowest BUY level", cap, cB, minLevel);
     }
 }
