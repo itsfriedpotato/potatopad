@@ -397,7 +397,7 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
     }
 
     // ================================================================ griefer: 1 tick before each crank
-    /// @notice EXPECTED-FAIL under v2.14 (one level per group), measured in R10b: PORTAL9_P4C_REPORT.md §4.
+    /// @notice EXPECTED-FAIL under v2.14 (one level per group), measured in R10b: PORTAL9_P4C_REPORT.md §3.
     ///         §6.14: "a griefer moving the price 1 tick before each crank only delays that one crank". The test below is
     ///         unchanged from R10 and is run AS WRITTEN through an external call. It passes at 1/1 (4/4) and 2/2 (6/6)
     ///         and fails at 10/10: 65 executed cranks baseline, 59 griefed (BUY 36 → 35, LIQUIDITY 29 → 24), so 1/10 is
