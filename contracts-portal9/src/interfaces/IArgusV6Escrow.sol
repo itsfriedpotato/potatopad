@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
-import {Lane} from "../types/ArgusV6Types.sol";
+import {Lane, EscrowBinding} from "../types/ArgusV6Types.sol";
 
 /// @title IArgusV6Escrow - per-launch lanes, 6909-aware accounting, creator/identity payout, settle
 /// @notice PRD §4.1, §6.4. Phase P1 (§12); creator-lane modes depend on CreatorRegistry (P2).
@@ -12,10 +12,13 @@ import {Lane} from "../types/ArgusV6Types.sol";
 ///         - `nonReentrant` on every fund-mover (R-ESC-8); donations are income (R-ESC-9).
 /// @dev The escrow also implements v4's `IUnlockCallback` (outside the `nonReentrant` lock, PoolManager-only, gated
 ///      by a one-shot `expectingCallback` flag - R-ESC-2); not repeated here.
-///      Required by the PRD but not yet NAMED there, so not declared in P0 (P1/P2 name them):
-///      - the bind (§5 step 7: snapshot treasuryBps, allocation, quote, minCrankRaw, router, executor, registry);
-///      - the per-leg address move used by `recoverLeg` / `approvePayoutRequest` (R-ESC-5);
-///      - the B5 emergency-sweep entry used by IdentityClaims (R-ESC-5, R-ID-9).
+///      P1b builder names (PORTAL9_P1B_REPORT.md): `bind(EscrowBinding)`, `sharesHash`, `dividendShareBps`,
+///      `settleIdentityChange` (identity reassign / migrate, R-ESC-5, R-CR-5), `emergencySweepIdentity` (B5, R-ID-9),
+///      `identityOwed`, `receipts` and the other accounting views. P1b fixes (v2.11): `recoverClosedLeg`,
+///      `ClosedLegRecovered`, `DividendSurplusPushed`, `dividendSurplusOwed`, `dividendSurplusPaid`,
+///      `identityCarryTotal`, `EpochNotClosed`; `payIdentity`, `emergencySweepIdentity`, `identityOwed` and
+///      `identityCarry` take the identity key. Per-leg recovery needs no escrow entry: the current
+///      epoch's leg table is read live from the CreatorRegistry, so a recovered leg's undrawn balance follows it.
 interface IArgusV6Escrow {
     /// @notice R-ESC-1: the coverage check includes the reclassified term.
     error ClaimCoverageMismatch();
@@ -32,8 +35,12 @@ interface IArgusV6Escrow {
     );
     /// @notice R-ESC-6 (v2.5): pull and push both emit it; push pays the holder, never the caller.
     event DividendClaimed(address indexed holder, address indexed caller, uint256 amount);
-    /// @notice R-ESC-6.
+    /// @notice R-ESC-6. v2.11 (R-ESC-3): emitted on every `pushTreasury`, `(0, 0)` when nothing is owed.
     event TreasuryPushed(uint256 amount, uint256 poolForfeit);
+    /// @notice v2.11 R-ESC-9 (P1b Q-B7): the dividend share of un-accrued income (donations) sent to the router.
+    event DividendSurplusPushed(uint256 amount);
+    /// @notice v2.11 R-ESC-5 / R-CR-3 (P1b Q-B5): a closed epoch's leg address replaced (CreatorRegistry only).
+    event ClosedLegRecovered(uint256 indexed epoch, uint256 indexed leg, address oldAddress, address newAddress);
     /// @notice R-ESC-7.
     event ExecutorDraw(address indexed executor, Lane indexed lane, uint256 amount);
     /// @notice R-ESC-7.
@@ -51,15 +58,41 @@ interface IArgusV6Escrow {
     ///         Closed-epoch legs stay claimable forever (R-ESC-4, R-ESC-5).
     function claimCreatorLeg(uint256 epoch, uint256 i) external returns (uint256 paid);
 
-    /// @notice IDENTITY: only on IdentityClaims' instruction (R-ESC-4, R-ID-4).
-    function payIdentity(address recipient, uint256 amount) external;
+    /// @notice IDENTITY: only on IdentityClaims' instruction, per identity key (R-ESC-4, R-ID-4, R-ESC-5 v2.11).
+    function payIdentity(bytes32 identityKey, address recipient, uint256 amount) external;
 
     /// @notice CTO: closes the epoch; nothing is transferred; old legs stay pull-claimable, an IDENTITY old payee's
     ///         undrawn goes to `identityCarry` (R-ESC-5, R-CR-4).
     function settleCreator() external;
 
-    /// @notice Reserved identity balance (R-ESC-5).
-    function identityCarry() external view returns (uint256);
+    /// @notice Reserved identity balance of `identityKey` on this launch (R-ESC-5; per key since v2.11).
+    function identityCarry(bytes32 identityKey) external view returns (uint256);
+
+    /// @notice Identity reassign (`false`: undrawn to `identityCarry`) or migrate (`true`: it follows the new key).
+    ///         CreatorRegistry only (R-ESC-5, R-CR-5).
+    function settleIdentityChange(bool followsNewKey) external;
+
+    /// @notice B5 (R-ESC-5, R-ID-9): IdentityClaims only; `identityKey`'s carry + (if current) the undrawn identity
+    ///         lane to `to`; config untouched.
+    function emergencySweepIdentity(bytes32 identityKey, address to) external returns (uint256 amount);
+
+    /// @notice What IdentityClaims may pay `identityKey` now: its carry + (if it is the current payout identity) the
+    ///         undrawn current identity lane.
+    function identityOwed(bytes32 identityKey) external view returns (uint256);
+
+    /// @notice v2.11 (R-ESC-5, R-CR-3): CreatorRegistry only. Replace closed `epoch`'s leg `leg` address; its
+    ///         pull-claimable balance follows. No current config, epoch or activity change.
+    function recoverClosedLeg(uint256 epoch, uint256 leg, address newAddress) external;
+
+    // ---------------------------------------------------------------- bind and accounting views (§5 step 7, R-ESC-1)
+    /// @notice Portal-only, once.
+    function bind(EscrowBinding calldata b) external;
+    /// @notice §5 step 7: asserted by the Portal (`SharesMismatch`).
+    function sharesHash() external view returns (bytes32);
+    /// @notice The dividend share of every fee, bps; exact by construction (§5 step 3).
+    function dividendShareBps() external view returns (uint16);
+    function receipts() external view returns (uint256);
+    function minCrankRaw() external view returns (uint256);
 
     // ---------------------------------------------------------------- dividends and treasury (R-ESC-3, R-ESC-6)
     function claimDividends() external returns (uint256 paid);
