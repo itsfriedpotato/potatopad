@@ -197,3 +197,21 @@ struct EscrowBinding {
     uint16[5] alloc; // creator, burn, dividends, liquidity, lock (the `Lane` order); sums to 10,000
     uint256 minCrankRaw;
 }
+
+/// @notice `ArgusV6TaxHook`'s constructor arguments, i.e. its init code (R-FAC-2: the hook's init code embeds the Portal,
+///         the predicted escrow, the predicted locker and the PositionManager; R-HOOK-12: `locker` and
+///         `positionManager` are constructor immutables). Every field is known before the hook salt is mined (§5 step 5).
+///         P1c builder shape.
+struct TaxHookConfig {
+    address poolManager;
+    address portal;
+    address escrow;
+    address locker;
+    address positionManager;
+    address router; // the FeeRouter (R-FR-1): surcharge + reclassified are minted to it
+    address laneExecutor;
+    address quoteRegistry; // the shared bond price (R-QR-7)
+    address quote;
+    uint16 buyTaxBps;
+    uint16 sellTaxBps;
+}
