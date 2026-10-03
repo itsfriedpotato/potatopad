@@ -225,6 +225,69 @@ contract ArgusV6TaxHookBondTest is P1cBase {
         assertEq(lvlB, b.hook.bondTickForPrice(3e18));
     }
 
+    /// @notice R-MCAP-7, v2.13 (P1d Q-D9): the latch's CONFIRMING read uses the same `interval - 1` maxAge as the refresh
+    ///         (119 blocks near the bond). The level is fresh (no refresh due), the block opens past it, and the shared
+    ///         price ($2) was stored by a keeper at block `u`; the pool now says the quote fell far enough that the tick is
+    ///         below $45,000. Both orderings,
+    ///         both sides of the boundary:
+    ///         - at `u + 119` the stored $2 price is reused (no pool read) and the swap latches;
+    ///         - at `u + 120` the stored price is too old: the confirm re-reads the pool, stores the fallen price, and does
+    ///           NOT latch.
+    function test_R_MCAP_7_latchConfirmMaxAgeIsIntervalMinusOne() public {
+        for (uint256 o; o < 2; ++o) {
+            (L memory l, uint256 u, uint256 fell) = _heldPastAFreshLevel(o == 0);
+            uint256 snap = vm.snapshotState();
+            // Side 1: age 119 -> reused, no pool read, latches. (Level age 118 < 120: no refresh is due.)
+            _confirmAt(l, u + 119);
+            assertTrue(l.hook.bonded(), "age == interval - 1: the stored $2 confirms (a re-read would refuse)");
+            _assertShared(l, 2e18, u, "no pool read: the stored price is unchanged");
+            // Side 2: age 120 -> the confirm re-reads the pool and refuses. (Level age 119: still not due.)
+            vm.revertToState(snap);
+            _confirmAt(l, u + 120);
+            assertFalse(l.hook.bonded(), "age == interval: re-read, the fallen price does not confirm");
+            _assertShared(l, fell, vm.getBlockNumber(), "the confirm read the pool and stored the fresh price");
+            (, uint256 at2) = _level(l);
+            assertEq(at2, u + 1, "the level was not refreshed (not due): the confirm alone read the pool");
+        }
+    }
+
+    /// @dev A priced launch whose level was refreshed at `u + 1` from a shared price ($2) a keeper stored at `u`, pumped
+    ///      past that level in block `u + 1`; the pool then reports `fell`, at which the held tick is below $45,000.
+    function _heldPastAFreshLevel(bool quoteLow) internal returns (L memory l, uint256 u, uint256 fell) {
+        l = _launch(_bondCfg(18, quoteLow, false));
+        (, uint256 at0) = _level(l);
+        vm.warp(vm.getBlockTimestamp() + 3); // past the surcharge window: ALICE and BOB are public
+        vm.roll(at0 + 1_200);
+        reg.refreshBondPrice(address(l.quote)); // a keeper stores the shared price ($2) at block u
+        uint256 stored;
+        (stored, u) = reg.bondPrice(address(l.quote));
+        assertEq(stored, 2e18);
+        vm.roll(u + 1);
+        l.hook.refreshBond(); // due since the launch: reuses the stored price, the level is fresh at u + 1
+        (int24 lvl, uint256 at1) = _level(l);
+        assertEq(at1, u + 1);
+        _pump(l, ALICE); // same block: its own opening tick is below the level, nothing latches
+        assertFalse(l.hook.bonded());
+        assertTrue(_past(l, _tick(l), lvl), "held past the level into the next blocks");
+        // A fresh read would refuse the bond: the quote falls to half the price at which this tick is $45,000.
+        uint256 m2 = _mcap(l, _tick(l), 2e18);
+        assertGt(m2, BOND_MCAP_USD, "at $2 the tick is past $45,000");
+        fell = 2e18 * BOND_MCAP_USD / m2 / 2;
+        assertLt(_mcap(l, _tick(l), fell), BOND_MCAP_USD, "at the fallen price it is not");
+        _setQuotePrice(l, fell);
+    }
+
+    function _confirmAt(L memory l, uint256 blockNumber) internal {
+        vm.roll(blockNumber);
+        _swap(l, BOB, true, -int256(1e18));
+    }
+
+    function _assertShared(L memory l, uint256 price, uint256 at, string memory why) internal view {
+        (uint256 p, uint256 updatedAt) = reg.bondPrice(address(l.quote));
+        assertEq(updatedAt, at, why);
+        assertEq(p, price, why);
+    }
+
     /// @notice R-HOOK-4 / R-HOOK-7, v2.12 (P1c Q-C1): a snipe-listed origin is SURCHARGE-ONLY from `launchBlock + 1` only
     ///         WHILE the 3-second surcharge window is live; after it, it is an ordinary public trader. Both sides of the
     ///         boundary, in the same block (the block-opening tick is past the bond in both):

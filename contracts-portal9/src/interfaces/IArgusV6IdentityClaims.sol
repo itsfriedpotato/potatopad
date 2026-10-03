@@ -42,6 +42,10 @@ interface IArgusV6IdentityClaims {
     /// @notice R-ID-4, R-ID-7.
     function claimedFrom(address token) external view returns (bool);
 
+    /// @notice R-ID-1 / R-CR-1 (P2a name): `provider` is on the add-only allowlist. The CreatorRegistry checks it when
+    ///         it binds or reassigns to an IDENTITY config.
+    function isProvider(bytes32 provider) external view returns (bool);
+
     // ---------------------------------------------------------------- Safe powers (R-ID-7, R-ID-8, R-ID-9)
     /// @notice Only if `claimedFrom[token] == false`; target may be a wallet, a split or another identity;
     ///         accrued fees stay reserved for the original identity.

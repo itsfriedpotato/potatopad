@@ -43,20 +43,20 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 
 | R-ID | Level | Contract | Phase | Status | Kind | Blocked on | Open parts / notes |
 |---|---|---|---|---|---|---|---|
-| R-POR-1 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | No owner/admin; R-POR-11 setters are the only exception |
-| R-POR-2 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | LV-q2 | If the vault takes per-launch terms they join `LaunchParams` |
-| R-POR-3 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | §5 step 3 "named errors per check": the builder names them in P1 (v2.9 header, "Names the spec does not give") |
-| R-POR-4 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | LV-q2 | Vault terms would join `termsHash` |
-| R-POR-5 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | |
-| R-POR-6 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | |
-| R-POR-7 | MUST | ArgusV6Portal, ArgusV6TaxHook | P1 | DECIDED | on-chain | | |
-| R-POR-8 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | LV-q5 | The LockVault address must exist at deploy |
-| R-POR-9 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | |
-| R-POR-10 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | `hookInitCodeHash(...)` args: builder names in P1 (v2.9 header) |
-| R-POR-11 | MUST | ArgusV6Portal, factories | P1 | DECIDED | on-chain | | One-shot setter names: builder names in P1 (v2.9 header) |
-| R-POR-12 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | CI gate `make sizes` (P0) |
-| R-POR-13 | MUST | ArgusV6Portal | P1 | OPEN | on-chain | §0 #8 | v2.11 (C22) answered the scheme: USDC by EIP-3009 `receiveWithAuthorization` only, `nonce = launchDigest`, no `permit`, no standing-approval fallback; non-USDC by one Permit2 witness transfer (witness = `launchDigest`). Still open for the builder (P1d): whether the Permit2 path ships in v1 |
-| R-HOOK-1 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Bits 0x28CC. Built P1c (`ArgusV6TaxHook`); tests deploy at an address with exactly those bits, salt mining is P1d |
+| R-POR-1 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | No owner/admin; R-POR-11 setters are the only exception. Built P1d (R7): the one-shot `wire` is the only non-launch entry |
+| R-POR-2 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | LV-q2 | If the vault takes per-launch terms they join `LaunchParams`. Built P1d: `LaunchParams` unchanged |
+| R-POR-3 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | §5 step 3 "named errors per check": named in P1d (PORTAL9_P1D1_REPORT.md). Built P1d: steps 0-3 in order, then step 5's `HookMismatch` and step 11's `SeedTooExpensive`, all before any deploy |
+| R-POR-4 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | LV-q2 | Vault terms would join `termsHash`. Built P1d: every snapshotted value hashed; `basketCompositionHash` = 0 (no BASKET before P2b) |
+| R-POR-5 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | Built P1d |
+| R-POR-6 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | Built P1d: 1 cent on every quote, rounded up, from `msg.sender` only |
+| R-POR-7 | MUST | ArgusV6Portal, ArgusV6TaxHook | P1 | DECIDED | on-chain | | Hook side P1c; Portal side (SEED / OPENING swaps) P1d |
+| R-POR-8 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | LV-q5 | The LockVault address must exist at deploy. Built P1d; v2.12 in-flight answer built. P1d-2 (v2.13): launch parts reserved line-wide (`isLaunchPart` at step 13 + `isPortal9Launch`, Q-D10); baskets = `basketFactory.isBasket(addr)` (Q-D2; P2b implements it) |
+| R-POR-9 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | Built P1d |
+| R-POR-10 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | Built P1d: `hookInitCodeHash(creator, partsSalt, quote, buyTaxBps, sellTaxBps)`. P1d-2: `launches(token).positionId` = the locker's position, NFT owned by the locker (tested) |
+| R-POR-11 | MUST | ArgusV6Portal, factories | P1 | DECIDED | on-chain | | Built P1d: Portal `wire(PortalWiring)`, factories `setPortal`. P1d-2 (v2.13 Q-D3): the full cross-check (IdentityClaims `portal()`, registry `takeoverDesk()`/`identityClaims()`, desk `registry()`, executor `lockVault()`, BasketFactory/Zap non-zero + an `isBasket` probe) |
+| R-POR-12 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | CI gate `make sizes` (P0). P1d-2 (v2.13): via-IR frozen; Portal 22,191 bytes (margin 1,809 >= 1,500) with the digest / EIP-3009 / Permit2 building in `ArgusV6LaunchMath`; `isReservedQuoteSide` not needed |
+| R-POR-13 | MUST | ArgusV6Portal | P1 | OPEN | on-chain | §0 #8 | P1d-2 (R8): built. USDC by EIP-3009 `receiveWithAuthorization` (bytes form) only, `nonce = launchDigest`; non-USDC by one Permit2 witness transfer (batch with the USDC fee). The Permit2 path ships (margin held). PORTAL9_P1D2_REPORT.md |
+| R-HOOK-1 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Bits 0x28CC. Built P1c (`ArgusV6TaxHook`). P1d-2: the front end's offline miner `tools/mine-hook-salt` (`script/HookSaltMiner.sol`, also the tests' miner) |
 | R-HOOK-2 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Built P1c: `pips = legBps * 100`; LP fee overridden to 0 |
 | R-HOOK-2b | MUST | ArgusV6Fees, ArgusV6TaxHook, ArgusV6Portal | P1 | DECIDED | on-chain | | v2.9: the Portal's `feeBounds()` view. P1a: `ArgusV6Fees`. P1c: the hook constructor check and `ArgusV6FeeMath` (pip bounds derived from `ArgusV6Fees`); the 4-shape x 2-ordering x 6/8/18-decimal test. Portal / terms-hash sides land in P1d |
 | R-HOOK-3 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Built P1c: two 6909 mints per fee, never `take` |
@@ -86,9 +86,9 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-ESC-9 | MUST | ArgusV6Escrow | P1 | DECIDED | on-chain | | v2.11 (P1b Q-B7), built in the P1b fixes: the dividend share of un-accrued income (`dividendSurplusOwed`) goes to the router through `pushTreasury`; `dividendSurplusPaid` is a paid term of the R-ESC-1 identity |
 | R-LCK-1 | MUST | ArgusV6Locker | P1 | DECIDED | on-chain | | v2.11 (P1b Q-B11): adds settle from the PositionManager's balance; no token approvals, as built |
 | R-LCK-2 | MUST | ArgusV6Locker | P1 | DECIDED | on-chain | | |
-| R-FAC-1 | MUST | TokenFactory, PartsFactory, HookFactory | P1 | DECIDED | on-chain | | |
-| R-FAC-2 | MUST | TokenFactory, PartsFactory, HookFactory | P1 | DECIDED | on-chain | | |
-| R-FAC-3 | MUST | TokenFactory, PartsFactory, HookFactory | P1 | DECIDED | on-chain | | Getter names: builder names in P1 (v2.9 header) |
+| R-FAC-1 | MUST | TokenFactory, PartsFactory, HookFactory | P1 | DECIDED | on-chain | | Built P1d |
+| R-FAC-2 | MUST | TokenFactory, PartsFactory, HookFactory | P1 | DECIDED | on-chain | | Built P1d |
+| R-FAC-3 | MUST | TokenFactory, PartsFactory, HookFactory | P1 | DECIDED | on-chain | | Built P1d: `tokenInitCodeHash`, `escrowInitCodeHash`, `lockerInitCodeHash`, `hookInitCodeHash` |
 | R-LC-1 | MUST | ArgusV6LineControl | P1 | DECIDED | on-chain | | |
 | R-LC-2 | MUST | ArgusV6LineControl | P1 | DECIDED | on-chain | | |
 | R-LC-3 | MUST | ArgusV6LineControl | P1 | DECIDED | on-chain | | |
@@ -142,13 +142,13 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-EX-3 | MUST | ArgusV6LaneExecutor | P4 | PROVISIONAL | on-chain | | Built P4a |
 | R-EX-4 | MUST | ArgusV6LaneExecutor, ArgusV6Locker | P4 | PROVISIONAL | on-chain | | Built P4a. R10 (v2.13 Q-4): swap share at the planned price; 99.80–99.85% of bought tokens paired at the opening price on the fork (target ≥ 90%); residue carry kept |
 | R-EX-5 | MUST | ArgusV6LaneExecutor | P4 | PROVISIONAL | on-chain | LV-q6 | Built P4a. R10 (Q-6): `refTick` documented as pool orientation. R10b (v2.14): `Cranked.bucketLevel` is the cranked group's own level after its charge; confirmed by v2.15 Q-C8 |
-| R-MCAP-1 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | MC-1: $2,500 / $45,000 |
-| R-MCAP-2 | MUST | ArgusV6Portal | P1 (+P2b baskets) | DECIDED | on-chain | | |
+| R-MCAP-1 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | MC-1: $2,500 / $45,000. Built P1d |
+| R-MCAP-2 | MUST | ArgusV6Portal | P1 (+P2b baskets) | DECIDED | on-chain | | Built P1d for TOKEN quotes (`ArgusV6LaunchMath.anchorTicks`); baskets P2b |
 | R-MCAP-3 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Option (B) live USD; spec is R-MCAP-7 |
 | R-MCAP-4 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | MC-3: flag only |
-| R-MCAP-5 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | |
-| R-MCAP-6 | MUST | ArgusV6Portal, ArgusV6TaxHook | P1 (+P2b baskets) | DECIDED | on-chain | | |
-| R-MCAP-7 | MUST | ArgusV6TaxHook, ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | DEC-3: refresh ~120 / ~1,200 blocks. Hook side built P1c (bond level, refresh, confirm, latch); registry side P1a. v2.12: the refresh reads `bondPriceUsd(quote, interval - 1)` (Q-C3, fixed); "within 4x" = opening tick within 13,863 ticks below the level or at/past it (Q-C4, confirmed); `refreshBond()` refreshes only, never latches, respects the interval (Q-C5, confirmed) |
+| R-MCAP-5 | MUST | ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | No economics setter (P1a); the price source is in `termsHash` (P1d) |
+| R-MCAP-6 | MUST | ArgusV6Portal, ArgusV6TaxHook | P1 (+P2b baskets) | DECIDED | on-chain | | P1d tests for TOKEN quotes; baskets P2b |
+| R-MCAP-7 | MUST | ArgusV6TaxHook, ArgusV6QuoteRegistry | P1 | DECIDED | on-chain | | DEC-3: refresh ~120 / ~1,200 blocks. Hook side built P1c (bond level, refresh, confirm, latch); registry side P1a. v2.12: the refresh reads `bondPriceUsd(quote, interval - 1)` (Q-C3, fixed); "within 4x" = opening tick within 13,863 ticks below the level or at/past it (Q-C4, confirmed); `refreshBond()` refreshes only, never latches, respects the interval (Q-C5, confirmed). v2.13 (Q-D9): the latch's confirming read uses maxAge `interval - 1` (119) too |
 | R-BSK-1 | MUST | ArgusV6Basket | P2b | OPEN | on-chain | §0 #14 | BSK-2 (fixed vs rebalanced) and the engineering cap on constituents |
 | R-BSK-2 | MUST | ArgusV6BasketFactory | P2b | DECIDED | on-chain | | BSK-1: Safe-created only |
 | R-BSK-3 | MUST | ArgusV6QuoteRegistry | P2b | DECIDED | on-chain | | |

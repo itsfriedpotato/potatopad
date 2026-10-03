@@ -95,6 +95,10 @@ interface IArgusV6TaxHook {
     /// @notice The bond latch (R-HOOK-7, R-MCAP-7).
     function bonded() external view returns (bool);
 
+    /// @notice R-HOOK-6: the dividend lane's share of every fee, read from the escrow at `bindBond`. The Portal checks
+    ///         it against the escrow's at §5 step 10 (`SharesNotWired`).
+    function dividendShareBps() external view returns (uint16);
+
     // ---------------------------------------------------------------- bond refresh (R-MCAP-7)
     /// @notice Anyone may call; same rules and cost as the swap-path refresh. Refreshes only, never latches, and
     ///         respects the interval (R-MCAP-7, v2.12 Q-C5).
