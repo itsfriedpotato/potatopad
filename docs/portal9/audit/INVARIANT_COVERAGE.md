@@ -1,5 +1,13 @@
 # Invariant coverage, I-1 to I-18 (R15a)
 
+**R16a update (2026-10-03), on `portal9/p5-full-line` (the full line).** R14's 18 system invariants, one per §9.1 ID, now
+run on the all-real full-line fixture (§5 below), so **every one of I-1…I-18 has a Foundry invariant**. The gap list of
+§1–§4 is R15a's, measured before the merge, and is kept as written; §5 gives the recount. Recounted here with the same
+`grep -E 'function (test|invariant|statefulFuzz)'` over `contracts-portal9/test/**/*.sol`: **561 test functions in 51
+files** (`make ci` 463 + `make ci-fork` 98, both green); **38 `invariant_*` functions in 7 suites** (6 files; was 20 in
+5); **8 fuzz tests** (was 7: R15b added `testFuzz_HOOK11_zeroTreasuryFullDividendRetiredCarry`), and
+`testFuzz_I_12_perGroupLevels` is back at the default runs (512; `ci` 5,000; it was 64 / 512).
+
 Cross-check for W2's R14 invariant work. Branch `portal9/audit-prep`, measured 2026-10-03. Invariant text: spec v2.17
 §9.1, whose header says "each is a Foundry invariant or fuzz test". §6.14 was also read for I-12 and I-18.
 
@@ -417,3 +425,56 @@ merging p4c. There are 4 unresolved conflicts (`test/integration/IntegrationBase
 `test/integration/fork/ArgusV6IntegrationFork.t.sol`, `docs/portal9/README.md`, `docs/portal9/REQUIREMENTS.md`). It has
 **no new `invariant_`, `testFuzz_` or handler** yet. When R14 lands, re-run this map: each row above either names a
 W2 test or stays open.
+
+## 5. System invariants on the full line (R14, merged R16a)
+
+`contracts-portal9/test/fullline/ArgusV6FullLineInvariant.t.sol` (`ArgusV6FullLineInvariantTest`, handler `FullLineHandler`, every action `fail-on-revert = true`). Fixture: the real line deployed through CREATE2 in §10 order (only the lock vault mocked), five real launches: L0 USDC (quote = currency0) WALLET 3%/5%; L1 USDC (quote = currency1) SPLIT(3) 1%/10%; L2 basket IDENTITY 10%/1%; L3 QB (6 decimals, blocklistable) WALLET 2%/2%; L4 Q18 (18 decimals) SPLIT(2) 5%/3%. Details: `docs/portal9/PORTAL9_P5A_REPORT.md` §6. All 18 pass in `make ci` (R16a). Runs: the suite sets its own 32 × 100 (`ci` 128 × 200), below the profile defaults (256 × 500; `ci` 512 × 500); see R16a question 1.
+
+| ID | Full-line invariant test | What it asserts at system level |
+|---|---|---|
+| I-1 | `invariant_I_1_exactTaxEveryShape` | every handler swap: 6909 minted to escrow + router = `ceil(b × paid)` (buy) / `ceil(s × (received + fee))` (sell); 4 shapes, both orderings, 6/18 decimals, plain, basket and blocklistable quotes |
+| I-2 | `invariant_I_2_noSwapRevertsFromFeeDelivery` | no swap reverts while the blocklistable quote QB blocklists the escrow, router, payees or wallets |
+| I-3 | `invariant_I_3_escrowsSolvent` | each of the five escrows: ERC-20 + 6909 ≥ every owed lane + `rawLiability` |
+| I-4 | `invariant_I_4_drawsWithinEntitlement` | creator draws + identity carry ≤ accrued; lane draws ≤ accrued; every leg of every epoch readable; a failing leg leaves the others' owed unchanged |
+| I-5 | `invariant_I_5_routerLegs` | per token per leg: withdrawn + pending = Σ distributed share; allocated held and = owed; a leg fails only under its own blocklist |
+| I-6 | `invariant_I_6_streamsChangeOnlyByPowers` | each launch's payout config hash changes only on a Safe-approved CTO |
+| I-7 | `invariant_I_7_accrualOnlyFromSwaps` | receipts, creator and lane accruals and the token's accrual change only in swap actions, never through the desk, IdentityClaims, router, claims, blocklists or cranks |
+| I-8 | `invariant_I_8_exclusionsFrozen` | each token's exclusion flags over 26 addresses (R16a: the token itself and the Portal added, ESCROW-03) never change after launch |
+| I-9 | `invariant_I_9_factoriesPortalOnly` | no factory deploys for anyone but the Portal (the deploy key included) |
+| I-10 | `invariant_I_10_identityClaims` | a claim pays exactly the owed, to the signed recipient, in the same tx; replay, 1-of-3 and paused are refused and pay nothing |
+| I-11 | `invariant_I_11_cto` | `approve` succeeds exactly when the p2b predicate holds; `expire` always works after the lapse; desk holdings = open deposits + pull balances; refunds in full |
+| I-12 | `invariant_I_12_laneExecutor` | no crank reverts (except AR-5, §15); a call with no `Cranked` leaves both executor slots unchanged; ≤ 1 execution per group per K blocks; none under `minCrankRaw`; spot after a crank ≤ anchor + MAX_MOVE ticks; Σ charges ≤ CAP + CAP·h/BUCKET_WINDOW; the executor holds no quote; the hook's stored reference moves ≤ MAX_STEP × Δblocks |
+| I-13 | `invariant_I_13_pauseAffectsOnlyLaunch` | while paused a valid launch is refused; every other action keeps working (fail-on-revert) |
+| I-14 | `invariant_I_14_basketCollateralisedZapEmpty` | mint/redeem move exactly `amountsFor(…, up/down)`; backing ≥ unit × supply; the Zap holds nothing |
+| I-15 | `invariant_I_15_bondNeverFalse` | when `bonded` flips, that block's opening tick was at or past the bond tick (1–2 latches per run) |
+| I-16 | `invariant_I_16_oracleFailureNeverRevertsSwap` | no swap reverts while Q18's price pool reverts (Q18 and the basket priced off it) |
+| I-17 | `invariant_I_17_onlyOwnPositionAddsLiquidity` | an outsider's full-range add through the PoolManager is always refused |
+| I-18 | `invariant_I_18_noSameBlockProfit` | buy → (keeper `crank`) → sell in one block never returns more quote than paid, at all five tax settings |
+
+**Not reachable by this handler** (v2.20 §0.12 R14 Q6: they stay covered by the P1c / P4 branch tests, and the audit package names them): I-12 "quiet pools always crank"; I-15 "start mcap within one tick-spacing", "misses at most one refresh interval", "dead pools perform zero oracle reads"; I-9 "salts can't be reused" (P1d); I-6 the IdentityClaims write surface (P3).
+
+**§2 recounted on the full line** (INV column only; FUZZ, UNIT and FORK as R15a counted them; every "p4c only" and "p2b only" row is now on the full line):
+
+| ID | INV (R15a) | INV (R16a, full line) |
+|---|---|---|
+| I-1 | 0 | 1 |
+| I-2 | 0 | 1 |
+| I-3 | 4 | 5 |
+| I-4 | 1 | 2 |
+| I-5 | 0 | 1 |
+| I-6 | 5 | 6 |
+| I-7 | 1 (indirect) | 2 |
+| I-8 | 1 (implicit) | 2 |
+| I-9 | 0 | 1 |
+| I-10 | 4 | 5 |
+| I-11 | 5 | 6 |
+| I-12 | 0 | 1 |
+| I-13 | 0 | 1 |
+| I-14 | 2 | 3 |
+| I-15 | 0 | 1 |
+| I-16 | 0 | 1 |
+| I-17 | 0 | 1 |
+| I-18 | 0 | 1 |
+| **`invariant_*` functions** (not the column sum: one function can serve two IDs) | **20** in 5 suites | **38** in 7 suites |
+
+**Against §9.1's "each is a Foundry invariant or fuzz test":** met for all 18 (R15a: not met for I-1, I-2, I-9, I-13, I-15, I-16, I-17 and I-18). The parts listed above as not reachable are met by branch tests only.
