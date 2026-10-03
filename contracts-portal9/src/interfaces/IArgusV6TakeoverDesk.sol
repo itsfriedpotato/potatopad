@@ -30,8 +30,9 @@ interface IArgusV6TakeoverDesk {
     );
     event Rejected(address indexed token, uint256 indexed appId);
     event Expired(uint256 indexed appId);
-    event RefundCredited(address indexed applicant, uint256 amount);
-    event RefundWithdrawn(address indexed applicant, uint256 amount);
+    /// @notice v2.13 (Q-P2B-2): widened to carry the asset (a refund is paid in the launch token and in USDC).
+    event RefundCredited(address indexed applicant, address indexed asset, uint256 amount);
+    event RefundWithdrawn(address indexed applicant, address indexed asset, uint256 amount);
 
     // ---------------------------------------------------------------- applicant (R-CTO-3)
     /// @notice R-CTO-3 (v2.9 name): the token is a Portal 9 launch; the applicant is not reserved; pulls
@@ -52,5 +53,108 @@ interface IArgusV6TakeoverDesk {
     function expire(uint256 appId) external;
     /// @notice Registry only: on recovery, reassign or migrate.
     function cancelAll(address token) external;
+    /// @notice v2.13 (Q-P2B-2): pays every asset the caller is owed.
     function withdrawRefund() external;
+
+    // ================================================================ P2b additions (PORTAL9_P2B_REPORT.md "new names")
+    // Surface the PRD requires but does not name (v2.9 header). Added here; nothing above this line was changed.
+
+    /// @notice R-CTO-2 parameters. Current values live in the desk; every application keeps its own snapshot.
+    struct Params {
+        uint16 holdBps;
+        uint16 burnBps;
+        uint64 lapse;
+        uint64 minAge;
+        uint64 inactivityWindow;
+        uint256 fee;
+    }
+
+    /// @notice An application's state. PENDING = unresolved (it may have lapsed; "open" also needs
+    ///         `now < appliedAt + lapse`, R-CTO-4).
+    enum Status {
+        NONE,
+        PENDING,
+        APPROVED,
+        REJECTED,
+        EXPIRED,
+        CANCELLED
+    }
+
+    struct Application {
+        address token;
+        uint64 appliedAt;
+        Status status;
+        address applicant;
+        uint256 deposit; // launch tokens pulled: snap.holdBps x totalSupply / 10,000
+        Params snap; // R-CTO-2 snapshot (the fee included)
+    }
+
+    /// @notice §10 step 2: the one-shot deployer wiring of the Portal.
+    event Wired(address portal);
+    /// @notice R-CTO-2: one event per setter, with the old and new value.
+    event HoldBpsSet(uint16 oldValue, uint16 newValue);
+    event BurnBpsSet(uint16 oldValue, uint16 newValue);
+    event FeeSet(uint256 oldValue, uint256 newValue);
+    event LapseSet(uint64 oldValue, uint64 newValue);
+    event MinAgeSet(uint64 oldValue, uint64 newValue);
+    event InactivityWindowSet(uint64 oldValue, uint64 newValue);
+    /// @notice R-CTO-5: an application cancelled by `cancelAll` (the registry's recovery, approved change, reassign
+    ///         or migrate). `Rejected` and `Expired` cover the other two refund paths.
+    event Cancelled(address indexed token, uint256 indexed appId);
+    /// @notice R-CTO-4 step 4: the router's pull balance paid out.
+    event RouterFeesWithdrawn(address indexed router, uint256 amount);
+
+    error NotDeployer();
+    error AlreadyWired();
+    error NotWired();
+    error NotRegistry();
+    error NotPortal9Launch(address token);
+    error ReservedApplicant(address applicant);
+    error TooManyApplications(address token);
+    error UnknownApplication(uint256 appId);
+    error NotPending(uint256 appId);
+    error TooEarly(uint256 appId);
+    error Lapsed(uint256 appId);
+    error NotLapsed(uint256 appId);
+    /// @notice R-CTO-2 v2.13 setter bounds (Q-P2B-3).
+    error HoldBpsOutOfRange(uint16 holdBps);
+    error BurnAboveHold(uint16 burnBps, uint16 holdBps);
+    error FeeTooHigh(uint256 fee);
+    error LapseOutOfRange(uint64 lapse, uint64 minAge);
+    error MinAgeOutOfRange(uint64 minAge, uint64 lapse);
+    error InactivityWindowOutOfRange(uint64 inactivityWindow);
+
+    /// @notice §10 step 2: deployer-only, once, then locked.
+    function wire(address portal) external;
+
+    /// @notice R-CTO-2 setters: Safe-only, instant, new applications only (snapshotted).
+    function setHoldBps(uint16 x) external;
+    function setBurnBps(uint16 x) external;
+    function setFee(uint256 x) external;
+    function setLapse(uint64 x) external;
+    function setMinAge(uint64 x) external;
+    function setInactivityWindow(uint64 x) external;
+
+    /// @notice R-CTO-5: the caller's pull balance in one asset (if another asset cannot be paid to it).
+    function withdrawRefundToken(address asset) external;
+    /// @notice R-CTO-4 step 4: permissionless; pays the router its credited fees.
+    function withdrawRouterFees() external;
+
+    function params() external view returns (Params memory);
+    function applicationOf(uint256 appId) external view returns (Application memory);
+    function pendingOf(address token) external view returns (uint256[] memory);
+    /// @notice R-CTO-4 "open": unresolved and `now < appliedAt + lapse`.
+    function openCount(address token) external view returns (uint256);
+    /// @notice R-CTO-3: more than one open application.
+    function isContested(address token) external view returns (bool);
+    function refundOf(address applicant, address asset) external view returns (uint256);
+    function refundAssetsOf(address applicant) external view returns (address[] memory);
+    function routerFeesOwed() external view returns (uint256);
+
+    // ================================================================ v2.13 additions (PORTAL9_P3_REPORT.md, Part A)
+    /// @notice Q-D1: the explicit constructor argument; the only address that may call `wire`.
+    function deployer() external view returns (address);
+    /// @notice Q-D3: read by the Portal's cross-check (`portal` is zero until `wire`).
+    function registry() external view returns (address);
+    function portal() external view returns (address);
 }
