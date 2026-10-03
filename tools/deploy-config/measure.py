@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Portal 9 deploy config (spec v2.16 §0 item 10b): measure every R-QR-4 price pool on Arc and propose the values the
-spec leaves to the builder: per pool `twapWindow` and `minLiquidity`, per quote `minCrankRaw`, the standard baskets'
+"""Portal 9 deploy config (spec v2.18 §0 item 10b, §0.10): measure every R-QR-4 price pool on Arc and derive the values
+the spec leaves to the builder, with the rules M approved in v2.18 §0.10: per pool `twapWindow` and `minLiquidity`, per quote `minCrankRaw`, the standard baskets'
 unit amounts. READ-ONLY: eth_call / eth_getLogs / eth_getBlockByNumber / eth_getStorageAt only (rpc.py refuses
 anything else). Nothing is signed or sent.
 
@@ -33,7 +33,8 @@ CHAIN_ID = 5042
 # ---------------------------------------------------------------- policy knobs (the proposal's rules; README §Rules)
 TARGET_COST_USD = 10_000  # moving the price over the window must cost more than this
 MOVE_BPS = 500  # the reference manipulation: hold the quote's price 5% off for the whole window
-MIN_LIQ_FRACTION = 0.25  # minLiquidity ~ 25% of the 7-day minimum, never above the current (harmonic) value
+MIN_LIQ_FRACTION = 0.25  # v2.18 Q1: minLiquidity = 25% of the 7-day time-weighted median L, every pool, capped below
+HEADROOM_FLAG = 1.5  # flag a pool whose current (or harmonic-over-window) L is under 1.5x its floor
 WINDOW_FLOOR_S = 600  # never propose a shorter window (the P1a-P2b tested value; ~ the bond's 1,200-block interval)
 WINDOW_STEP_S = 60  # windows are whole minutes
 HISTORY_DAYS = 7
@@ -59,6 +60,15 @@ QUOTES = {  # symbol -> (address, decimals are read live)
     "GBPA": "0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b",
 }
 QUOTE_ORDER = ["USDC", "EURC", "cirBTC", "XAUM", "WETH", "ARGUS", "GBPA"]  # §10 step 4's order
+# v2.18 §0.10: five quotes at deploy. XAUM and GBPA keep their measurements and values in the file for a later admission.
+NOT_AT_DEPLOY = {
+    "XAUM": "v2.18 Q2: not admitted at deploy. A 5% hold over the longest allowed window (960 s) costs ~$214 at the "
+            "7-day minimum L, ~$863 at the median; $10k needs ~16 h. The Safe admits it later (instant, DEC-8) once a "
+            "re-measure passes the $10k test.",
+    "GBPA": "v2.18 Q3: not admitted at deploy (thin trading, ~851 swap blocks a week; an 8.6 h drain in the measured "
+            "week). Path: anyone raises the pool's cardinality to >= 2,161; once a re-measure with a 2,160 s window and "
+            "the Q1 floor passes the $10k test, the Safe admits it.",
+}
 # R-QR-4 routes. Two-pool bands: R-QR-3 "0.25% for EURC and cirBTC, 5% for ARGUS".
 ROUTES = {
     "WETH": {"pools": [("AERO", "0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC")], "maxDeviationBps": 0},
@@ -74,12 +84,9 @@ SPEC_V4_IDS = {"EURC": "0xeb0fd02fb8044d5514fb6e165ee134fd547eff0378bb33b76f4b81
 VENUE = {"V3": ("UNI_V3_TWAP", UNI_V3_FACTORY), "AERO": ("AERO_LITE_TWAP", AERO_LITE_FACTORY),
          "V4": ("UNI_V4_SPOT", POOL_MANAGER)}
 FLAG_FEE_ON_TRANSFER = 2  # ArgusV6QuoteRegistry.FLAG_FEE_ON_TRANSFER; ARGUS is admitted by name (R-QR-6)
+# v2.18 Q4: the v1 standard baskets are USDC/EURC and USDC/ARGUS only, each $1 at the measuring block (0.5 + 0.5).
 STANDARD_BASKETS = [("USDC/EURC 50/50", "bUSDC-EURC", ["USDC", "EURC"]),
                     ("USDC/ARGUS 50/50", "bUSDC-ARGUS", ["USDC", "ARGUS"])]
-OTHER_BASKET_CANDIDATES = [  # listed, not proposed (the run's instruction: propose only the two above)
-    ("USDC/cirBTC 50/50", ["USDC", "cirBTC"]), ("USDC/XAUM 50/50", ["USDC", "XAUM"]),
-    ("USDC/WETH 50/50", ["USDC", "WETH"]), ("EURC/GBPA 50/50", ["EURC", "GBPA"]),
-    ("USDC/cirBTC/XAUM 1/3 each", ["USDC", "cirBTC", "XAUM"])]
 
 # ---------------------------------------------------------------- ABI bits
 SEL = {k: selector(v) for k, v in {
@@ -454,12 +461,12 @@ def propose(m, ch):
             qbal, ubal = (p["balance0"], p["balance1"]) if p["quoteIsToken0"] else (p["balance1"], p["balance0"])
             row["poolTvlUsd"] = round(qbal * spot / 1e18 / 10 ** qdec + ubal / 1e6, 2)
         if p["venue"] == "UNI_V4_SPOT":
-            ml = min(int(lmin * MIN_LIQ_FRACTION), p["liquidity"])
+            ml = min(int(lmed * MIN_LIQ_FRACTION), p["liquidity"])
             row.update({"altMinLiquidity25pctP5": min(int(p["liquidity7d"]["p5"] * MIN_LIQ_FRACTION), p["liquidity"]),
-                        "altMinLiquidity25pctMedian": min(int(lmed * MIN_LIQ_FRACTION), p["liquidity"]),
+                        "altMinLiquidity25pctMin": min(int(lmin * MIN_LIQ_FRACTION), p["liquidity"]),
                         "harmonicMinAtWindow7d": None})
             row.update({"twapWindow": 0, "minLiquidity": ml, "reason": "v4 cross-check: window 0 (R-QR-3); "
-                        f"minLiquidity = 25% of the 7-day minimum{' (capped at current L)' if ml == p['liquidity'] else ''}"})
+                        f"minLiquidity = 25% of the 7-day median{' (capped at current L)' if ml == p['liquidity'] else ''}"})
         else:
             card = p["cardinality"]
             wmax = min(card - 1, p["oldestObservationAgeS"])
@@ -473,7 +480,7 @@ def propose(m, ch):
             feasible = w_needed_step <= wmax_step
             window = min(max(w_needed_step, WINDOW_FLOOR_S), wmax_step) if feasible else wmax_step
             mt, hl = ch.twap(p["pool"], window, block)
-            ml = min(int(lmin * MIN_LIQ_FRACTION), p["liquidity"], hl)
+            ml = min(int(lmed * MIN_LIQ_FRACTION), hl)  # v2.18 Q1: never above the harmonic-mean L over the window
             cost_at_window = per_round * (1 + window / t_arb)
             per_round_floor, _ = round_cost_usd(ml, p["sqrtPriceX96"], p["feePpm"], p["quoteIsToken0"], MOVE_BPS,
                                                 usd_per_token1_raw)
@@ -492,7 +499,7 @@ def propose(m, ch):
                 "costAtMedianLUsd": round(per_round_med * (1 + window / t_arb), 2),
                 "harmonicMinAtWindow7d": None if hmin is None else int(hmin),
                 "altMinLiquidity25pctP5": min(int(p["liquidity7d"]["p5"] * MIN_LIQ_FRACTION), p["liquidity"], hl),
-                "altMinLiquidity25pctMedian": min(int(lmed * MIN_LIQ_FRACTION), p["liquidity"], hl),
+                "altMinLiquidity25pctMin": min(int(lmin * MIN_LIQ_FRACTION), p["liquidity"], hl),
                 "feasible": feasible,
                 "reason": (f"cost ${per_round:,.0f}/push at 7-day-min L, arb every {t_arb:,.1f}s -> needs "
                            f"{w_needed:,.0f}s; floor {WINDOW_FLOOR_S}s; max {wmax}s (card-1 / oldest obs)")})
@@ -502,14 +509,27 @@ def propose(m, ch):
             if cost_at_floor < TARGET_COST_USD:
                 flags.append(f"{q} {p['venue']} {key}: at the minLiquidity floor the window costs only "
                              f"${cost_at_floor:,.0f} to move {MOVE_BPS / 100:.0f}%")
+        row["headroom"] = headroom(p["liquidity"], row.get("harmonicLAtWindow"), row["minLiquidity"])
+        if row["headroom"]["min"] < HEADROOM_FLAG:
+            flags.append(f"{q} {p['venue']} {key}: headroom {row['headroom']['min']:.2f}x its floor (< {HEADROOM_FLAG}x)")
         if lmin < 0.1 * lmed:
             flags.append(f"{q} {p['venue']} {key}: 7-day minimum L {lmin:.3g} is <10% of the median {lmed:.3g} "
-                         f"(a transient drain); 25% of it is a weak floor")
+                         f"(a transient drain); the median floor pauses the quote during one")
         if not p["reconstructionMatches"]:
             flags.append(f"{q} {p['venue']} {key}: log-reconstructed end L {p['reconstructedEndL']} != "
                          f"liquidity() {p['liquidity']} (history stats approximate)")
         pools_out[key] = row
     return pools_out, flags
+
+
+def headroom(l_now, h_window, floor):
+    """L now / floor and (TWAP) harmonic-mean L over the window / floor; `min` is the smaller (the reader compares the
+    harmonic value for a TWAP pool and current L for v4; current L leads the harmonic one down in a drain). Ratios are
+    rounded to 4 decimals so the JSON is stable."""
+    out = {"lNowOverFloor": round(l_now / floor, 4),
+           "harmonicOverFloor": None if h_window is None else round(h_window / floor, 4)}
+    out["min"] = min(v for v in (out["lNowOverFloor"], out["harmonicOverFloor"]) if v is not None)
+    return out
 
 
 def quote_prices(m, pools):
@@ -531,7 +551,10 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note):
         mcr = -(-MIN_CRANK_USD * 10 ** (dec + 18) // price)  # ceil($1 / price), raw units
         qo = {"address": QUOTES[q], "decimals": dec, "isUsd": q == "USDC", "kind": "TOKEN",
               "flags": FLAG_FEE_ON_TRANSFER if q == "ARGUS" else 0,
+              "admitAtDeploy": q not in NOT_AT_DEPLOY,
               "priceUsd1e18AtPin": str(price), "minCrankRaw": str(mcr), "pricePools": [], "maxDeviationBps": 0}
+        if q in NOT_AT_DEPLOY:
+            qo["notAdmittedReason"] = NOT_AT_DEPLOY[q]
         if q != "USDC":
             qo["maxDeviationBps"] = ROUTES[q]["maxDeviationBps"]
             for key, p in sorted(((k, p) for k, p in pin["pools"].items() if p["quote"] == q), key=lambda kp: kp[1]["index"]):
@@ -551,7 +574,8 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note):
                     "costAtMedianLUsd": r.get("costAtMedianLUsd"), "feasible": r.get("feasible"),
                     "blocksBelow10pctOfMedian7d": l7["blocksBelow10pctOfMedian"],
                     "altMinLiquidity25pctP5": str(r["altMinLiquidity25pctP5"]),
-                    "altMinLiquidity25pctMedian": str(r["altMinLiquidity25pctMedian"]), "reason": r["reason"]}
+                    "altMinLiquidity25pctMin": str(r["altMinLiquidity25pctMin"]),
+                    "headroomAtPin": r["headroom"], "reason": r["reason"]}
                 if p["venue"] == "UNI_V4_SPOT":
                     e.update({"pool": "0x" + "00" * 20, "poolId": p["poolId"], "v4Key": p["v4Key"]})
                 else:
@@ -580,11 +604,13 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note):
             if prim["pool"] not in zap:
                 zap.append(prim["pool"])
     return {
-        "_comment": "Portal 9 deploy config PROPOSAL (spec v2.16 §0 item 10b, §10 steps 3-4). Builder proposes, M "
-                    "approves. Generated by tools/deploy-config/measure.py; do not hand-edit numbers, re-run it. "
-                    "Raw uint values are decimal strings. Addresses marked null are the Safe's to fill before P7.",
-        "spec": "ARGUS_PORTAL9_PRD_FINAL_v2.16_2026-10-03.md",
-        "status": "PROPOSED - awaiting M's approval (docs/portal9/PORTAL9_DEPLOY_CONFIG_PROPOSAL.md)",
+        "_comment": "Portal 9 deploy config (spec v2.18 §0 item 10b / §0.10, §10 steps 3-4), with the rules M approved "
+                    "in v2.18 §0.10. Generated by tools/deploy-config/measure.py; do not hand-edit numbers, re-run it. "
+                    "Raw uint values are decimal strings. Addresses marked null are M's or the team's to fill before "
+                    "the deploy scripts run (v2.18 Q6: they refuse to run while any required one is null). Quotes with "
+                    "admitAtDeploy false are measured but not admitted at deploy (v2.18 Q2/Q3).",
+        "spec": "ARGUS_PORTAL9_PRD_FINAL_v2.18_2026-10-03.md",
+        "status": "APPROVED (v2.18 §0.10) - values re-measured at P7 and re-approved by M before the Safe applies them",
         "chainId": CHAIN_ID,
         "measuredAtBlock": pin["block"], "measuredAtTimestamp": pin["timestamp"],
         "headCheck": head_check,
@@ -607,7 +633,6 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note):
         "quoteOrder": QUOTE_ORDER,
         "quotes": quotes,
         "baskets": baskets,
-        "otherBasketCandidates": [{"name": n, "constituents": cs} for n, cs in OTHER_BASKET_CANDIDATES],
         "line": {
             "launchFee": 0, "treasuryBps": 3000,
             "dexFactories": [{"factory": UNI_V3_FACTORY, "kind": "V3_FEE", "kindId": 1},
@@ -664,9 +689,10 @@ def main():
         head_pools, head_flags = propose(head, head_ch)
         summarize("head (proposed values re-checked)", head, head_pools)
         # the proposal block's values must still hold at the head
-        problems = []
+        problems, head_room = [], {}
         for k, p in head["pools"].items():
             r = pin_pools[k]
+            hl = None
             if p["venue"] != "UNI_V4_SPOT":
                 if r["twapWindow"] > p["cardinality"] - 1:
                     problems.append(f"{p['quote']} {k}: window {r['twapWindow']} > head cardinality-1 {p['cardinality'] - 1}")
@@ -675,8 +701,11 @@ def main():
                     problems.append(f"{p['quote']} {k}: minLiquidity {r['minLiquidity']} > head harmonic L {hl}")
             elif r["minLiquidity"] > p["liquidity"]:
                 problems.append(f"{p['quote']} {k}: minLiquidity {r['minLiquidity']} > head L {p['liquidity']}")
+            head_room[k] = {"quote": p["quote"], "venue": p["venue"], "liquidityNow": str(p["liquidity"]),
+                            "harmonicLAtWindow": None if hl is None else str(hl),
+                            **headroom(p["liquidity"], hl, r["minLiquidity"])}
         head_check = {"block": head["block"], "timestamp": head["timestamp"], "proposedValuesHold": not problems,
-                      "problems": problems, "headProposalWouldBe": {
+                      "problems": problems, "headroomOfPinFloors": head_room, "headProposalWouldBe": {
                           k: {"twapWindow": head_pools[k]["twapWindow"], "minLiquidity": str(head_pools[k]["minLiquidity"])}
                           for k in head_pools}}
         print("\nhead check:", "proposed values hold" if not problems else problems)

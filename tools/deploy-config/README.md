@@ -1,6 +1,7 @@
-# tools/deploy-config — Portal 9 deploy config measurement (spec v2.16 §0 item 10b)
+# tools/deploy-config — Portal 9 deploy config measurement (spec v2.18 §0 item 10b, §0.10)
 
-Measures every R-QR-4 price pool on Arc mainnet and proposes the deploy values the spec leaves to the builder:
+Measures every R-QR-4 price pool on Arc mainnet and derives, with the rules M approved in v2.18 §0.10, the deploy
+values the spec leaves to the builder:
 each price pool's `twapWindow` and `minLiquidity`, each quote's `minCrankRaw`, and the standard baskets' unit amounts.
 It writes `docs/portal9/deploy/portal9-deploy-config.json`, which the deploy scripts (R17) read and
 `contracts-portal9/test/deploy/ArgusV6DeployConfig.t.sol` applies on a fork.
@@ -14,11 +15,11 @@ Python 3 standard library only (`rpc.py` carries a pure-Python keccak-256 for th
 From the repo root:
 
 ```bash
-# Proposal at the pin (23,926,200) plus a re-check at the current head; prints the tables, writes nothing
+# Values at the pin (23,926,200) plus a re-check at the current head; prints the tables, writes nothing
 python3 tools/deploy-config/measure.py
 
-# Same, and (re)write docs/portal9/deploy/portal9-deploy-config.json
-python3 tools/deploy-config/measure.py --write
+# The committed file: pin 23,926,200, head fixed at 24,004,120 (byte-identical on a re-run from the cache)
+python3 tools/deploy-config/measure.py --head-block 24004120 --write
 
 # P7: propose from the head (or any block); the fork test then needs its PIN moved to the same block
 python3 tools/deploy-config/measure.py --block <head> --no-head --write
@@ -48,7 +49,7 @@ cd contracts-portal9 && forge test --match-path test/deploy/ArgusV6DeployConfig.
 | harmonic-mean L over the proposed window, TWAP | `observe([w, 0])`, the same arithmetic as `ArgusV6TwapReaderBase.read` |
 | swaps / swap blocks in 7 days | the same logs |
 
-## Rules (the proposal)
+## Rules (v2.18 §0.10)
 
 1. **`twapWindow` ceiling** = `min(cardinality − 1, oldest observation age)`, rounded down to whole minutes. The reader
    refuses `cardinality < twapWindow + 1`, and `observe` reverts `OLD` past the oldest observation. Arc block
@@ -57,15 +58,27 @@ cd contracts-portal9 && forge test --match-path test/deploy/ArgusV6DeployConfig.
 2. **`twapWindow`** = the shortest whole-minute window whose manipulation cost (below) exceeds `$10,000`, never below
    600 s (the value P1a–P2b tested on; ~ the bond's 1,200-block far interval), never above the ceiling. If even the
    ceiling does not reach $10,000 the pool is **flagged** and the ceiling is proposed.
-3. **`minLiquidity`** (raw L) = `25%` of the 7-day minimum, and never above the current value: for a TWAP pool never
-   above the harmonic-mean L over the proposed window at the block (else the pool would fail its first read); for v4
-   never above current in-range L. A 7-day minimum below 10% of the median (a transient drain) is **flagged**.
+3. **`minLiquidity`** (raw L) = `25%` of the pool's **7-day time-weighted median L, for every pool** (v2.18 Q1). For a
+   TWAP pool it is never above the harmonic-mean L over the window at the measuring block (else the pool would fail
+   its first read); for v4 never above current in-range L. "Time-weighted" is block-weighted: Arc blocks are ~0.507 s
+   and near-uniform over the week (the tool measures the average over 200,000 blocks), so the two medians coincide to
+   within one block's weight. The run-1 rule's value (25% of the 7-day minimum, same caps) is kept in
+   `measured.altMinLiquidity25pctMin`. A 7-day minimum below 10% of the median (a transient drain) is **flagged**: the
+   median floor makes the quote stop pricing during one (R-QR-3), which is the intent.
+   - **Headroom** (`measured.headroomAtPin`, `headCheck.headroomOfPinFloors`): current L / floor and, for a TWAP pool,
+     harmonic-mean L over the window / floor, at the pin and at the head. A pool whose smaller ratio is under **1.5×**
+     is flagged.
 4. **v4 cross-check pools**: `twapWindow = 0` (R-QR-3); `minLiquidity` by rule 3; no cost estimate (a v4 pool can be
    moved and restored inside one transaction, which is why it never prices alone).
+4a. **Admission at deploy** (v2.18 Q2 / Q3): each quote carries `admitAtDeploy`. XAUM and GBPA are `false`, each with
+   its `notAdmittedReason`; their pools are still measured and their values kept in the file for a later Safe
+   admission once a re-measure passes the $10k test. The other five (USDC, EURC, cirBTC, WETH, ARGUS) are `true`. The
+   deploy scripts and the fork test admit only `admitAtDeploy` quotes.
 5. **`minCrankRaw`** = `ceil($1 / price)` in raw units, at the price the registry computes from the proposed pools at
    the block (1 pool: its TWAP; two TWAPs: their mean; TWAP + v4: the TWAP). USDC = `1e6`.
-6. **Baskets**: $0.50 of each constituent per whole basket at the block's prices (a $1 basket), rounded to the nearest
-   raw unit. Expected USD value and the registry's admission `minCrankRaw` (`ceil(1e36 / price)`) are recorded.
+6. **Baskets** (v2.18 Q4): **USDC/EURC and USDC/ARGUS only**, $0.50 of each constituent per whole basket at the
+   measuring block's prices (a $1 basket), rounded to the nearest raw unit. (The run-1 "other candidates" list is no
+   longer written.) Expected USD value and the registry's admission `minCrankRaw` (`ceil(1e36 / price)`) are recorded.
 
 All knobs are constants at the top of `measure.py`.
 
@@ -76,7 +89,8 @@ price from `P0` to `P1` costs the attacker, valued at `P0`, `loss = L(√P1 − 
 plus the pool fee on the notional pushed. The cheaper direction is used. The price has to be re-pushed after every
 arbitrage; arbitrage is assumed to happen as often as the pool traded over the 7 days (mean interval between blocks
 with a swap). So `cost(W) = per-push × (1 + W / interval)`, with `L` = the 7-day **minimum** (the cheapest moment).
-`costAtFloorUsd` repeats it at `L = minLiquidity` (the thinnest pool the registry would still accept).
+`costAtFloorUsd` repeats it at `L = minLiquidity` (the thinnest pool the registry would still accept). The window is
+still sized at the 7-day **minimum** (v2.18: "Windows approved as proposed"); only the floor moved to the median.
 
 Limits, stated: constant L across the 5% move (liquidity just outside the range is ignored, so a thin range edge makes
 the real cost lower); arbitrage frequency is historical; an attacker could instead spike the price harder for part of

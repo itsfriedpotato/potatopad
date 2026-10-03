@@ -22,8 +22,10 @@ import {IArgusV6BasketFactory} from "../../src/interfaces/IArgusV6Baskets.sol";
 import {QuoteKind, PricePoolSpec, PricePool, PriceRead, VenueKind} from "../../src/types/ArgusV6Types.sol";
 import {ArcUsdc} from "../arc/ArcUsdcPrecompiles.sol";
 
-/// @notice Spec v2.16 §0 item 10b / §10 steps 3-4: the deploy config PROPOSAL, applied exactly, on an Arc mainnet fork
-///         at the block it was measured at (23,926,200, the line's pin).
+/// @notice Spec v2.18 §0 item 10b / §0.10 / §10 steps 3-4: the approved deploy config, applied exactly, on an Arc
+///         mainnet fork at the block it was measured at (23,926,200, the line's pin). Only the quotes with
+///         `admitAtDeploy` true are admitted (v2.18: USDC, EURC, cirBTC, WETH, ARGUS); XAUM and GBPA stay in the file,
+///         measured but not admitted (v2.18 Q2 / Q3), and are asserted absent.
 ///         Reads docs/portal9/deploy/portal9-deploy-config.json (written by tools/deploy-config/measure.py), deploys
 ///         LineControl + QuoteRegistry + the three readers + FeeRouter + BasketFactory + Zap, applies every value in the
 ///         file, and checks: every quote prices ok (and every registered pool reads on its own, so a two-pool quote
@@ -106,13 +108,18 @@ contract ArgusV6DeployConfigTest is Test {
             bytes32 k = bytes32(bytes(kind));
             address reader = k == Kinds.UNI_V3_TWAP
                 ? address(new ArgusV6UniV3TwapReader())
-                : k == Kinds.AERO_LITE_TWAP ? address(new ArgusV6AeroLiteTwapReader()) : address(new ArgusV6UniV4SpotReader());
+                : k == Kinds.AERO_LITE_TWAP
+                    ? address(new ArgusV6AeroLiteTwapReader())
+                    : address(new ArgusV6UniV4SpotReader());
             assertTrue(k == Kinds.UNI_V3_TWAP || k == Kinds.AERO_LITE_TWAP || k == Kinds.UNI_V4_SPOT, kind);
             reg.setPriceReader(k, reader);
-            reg.setPriceVenue(vm.parseJsonAddress(json, string.concat(".priceVenues[", vm.toString(i), "].factory")), k, true);
+            reg.setPriceVenue(
+                vm.parseJsonAddress(json, string.concat(".priceVenues[", vm.toString(i), "].factory")), k, true
+            );
         }
         reg.setPriceReadGasCap(vm.parseJsonUint(json, ".priceReadGasCap"));
         for (uint256 i; i < quoteOrder.length; ++i) {
+            if (!_atDeploy(i)) continue;
             string memory q = string.concat(".quotes.", quoteOrder[i]);
             reg.admitQuote(
                 vm.parseJsonAddress(json, string.concat(q, ".address")),
@@ -123,6 +130,7 @@ contract ArgusV6DeployConfigTest is Test {
             );
         }
         for (uint256 i; i < quoteOrder.length; ++i) {
+            if (!_atDeploy(i)) continue;
             string memory q = string.concat(".quotes.", quoteOrder[i]);
             if (vm.parseJsonBool(json, string.concat(q, ".isUsd"))) continue;
             reg.setPricePools(
@@ -132,6 +140,11 @@ contract ArgusV6DeployConfigTest is Test {
             );
         }
         vm.stopPrank();
+    }
+
+    /// @dev v2.18 §0.10: whether `quoteOrder[i]` is admitted at deploy.
+    function _atDeploy(uint256 i) internal view returns (bool) {
+        return vm.parseJsonBool(json, string.concat(".quotes.", quoteOrder[i], ".admitAtDeploy"));
     }
 
     /// @dev Length of the JSON array at `path`.
@@ -224,6 +237,7 @@ contract ArgusV6DeployConfigTest is Test {
     function test_deployConfig_everyQuotePricesOk() public {
         uint256 cap = reg.priceReadGasCap();
         for (uint256 i; i < quoteOrder.length; ++i) {
+            if (!_atDeploy(i)) continue;
             string memory q = string.concat(".quotes.", quoteOrder[i]);
             address quote = vm.parseJsonAddress(json, string.concat(q, ".address"));
             assertEq(reg.decimals(quote), vm.parseJsonUint(json, string.concat(q, ".decimals")), quoteOrder[i]);
@@ -234,7 +248,9 @@ contract ArgusV6DeployConfigTest is Test {
             assertApproxEqRel(price, recorded, 1e14, string.concat(quoteOrder[i], " price = the file's (0.01%)"));
             // minCrankRaw is $1 of the quote at that price, rounded up (R-QR-1, §0 item 12).
             uint8 dec = reg.decimals(quote);
-            assertEq(reg.minCrankRaw(quote), (10 ** (uint256(dec) + 18) + recorded - 1) / recorded, "minCrankRaw = ceil($1)");
+            assertEq(
+                reg.minCrankRaw(quote), (10 ** (uint256(dec) + 18) + recorded - 1) / recorded, "minCrankRaw = ceil($1)"
+            );
             emit log_named_decimal_uint(string.concat(quoteOrder[i], " priceUsd"), price, 18);
 
             (PricePool[] memory pools,) = reg.pricePools(quote);
@@ -264,6 +280,32 @@ contract ArgusV6DeployConfigTest is Test {
         }
     }
 
+    /// @notice v2.18 §0.10 (R-QR-4): five quotes at deploy. XAUM (Q2) and GBPA (Q3) are in the file with their
+    ///         measurements and values but `admitAtDeploy` false, each with its reason, and the registry has not
+    ///         admitted them; the other five are admitted.
+    function test_deployConfig_xaumGbpaNotAdmitted() public view {
+        address xaum = 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349;
+        address gbpa = 0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b;
+        assertEq(vm.parseJsonAddress(json, ".quotes.XAUM.address"), xaum);
+        assertEq(vm.parseJsonAddress(json, ".quotes.GBPA.address"), gbpa);
+        assertFalse(vm.parseJsonBool(json, ".quotes.XAUM.admitAtDeploy"), "XAUM not at deploy (v2.18 Q2)");
+        assertFalse(vm.parseJsonBool(json, ".quotes.GBPA.admitAtDeploy"), "GBPA not at deploy (v2.18 Q3)");
+        assertGt(bytes(vm.parseJsonString(json, ".quotes.XAUM.notAdmittedReason")).length, 0);
+        assertGt(bytes(vm.parseJsonString(json, ".quotes.GBPA.notAdmittedReason")).length, 0);
+        assertFalse(reg.admitted(xaum), "XAUM not admitted");
+        assertFalse(reg.admitted(gbpa), "GBPA not admitted");
+        // Their measured pools and values stay in the file for a later admission.
+        assertEq(_len(".quotes.XAUM.pricePools"), 1);
+        assertEq(_len(".quotes.GBPA.pricePools"), 1);
+        uint256 admittedCount;
+        for (uint256 i; i < quoteOrder.length; ++i) {
+            address quote = vm.parseJsonAddress(json, string.concat(".quotes.", quoteOrder[i], ".address"));
+            assertEq(reg.admitted(quote), _atDeploy(i), quoteOrder[i]);
+            if (_atDeploy(i)) ++admittedCount;
+        }
+        assertEq(admittedCount, 5, "five quotes at deploy: USDC, EURC, cirBTC, WETH, ARGUS");
+    }
+
     /// @notice R-BSK-2 / R-BSK-3: every standard basket creates through the Safe-only factory and prices within 0.5% of
     ///         its expected USD value; its admission `minCrankRaw` is $1 of basket (v2.16 Q3).
     function test_deployConfig_basketsCreateAndPrice() public {
@@ -284,7 +326,9 @@ contract ArgusV6DeployConfigTest is Test {
                 TOLERANCE_BPS * 1e14,
                 "basket minCrankRaw = $1 of basket"
             );
-            emit log_named_decimal_uint(string.concat(vm.parseJsonString(json, string.concat(b, ".name")), " priceUsd"), price, 18);
+            emit log_named_decimal_uint(
+                string.concat(vm.parseJsonString(json, string.concat(b, ".name")), " priceUsd"), price, 18
+            );
         }
     }
 
@@ -293,6 +337,7 @@ contract ArgusV6DeployConfigTest is Test {
     function test_deployConfig_bondRefreshUnderGasCap() public {
         uint256 cap = reg.priceReadGasCap();
         for (uint256 i; i < quoteOrder.length; ++i) {
+            if (!_atDeploy(i)) continue;
             address quote = vm.parseJsonAddress(json, string.concat(".quotes.", quoteOrder[i], ".address"));
             uint256 g = _coldRefresh(quote);
             assertLt(g, cap, string.concat(quoteOrder[i], " bond refresh under the cap"));

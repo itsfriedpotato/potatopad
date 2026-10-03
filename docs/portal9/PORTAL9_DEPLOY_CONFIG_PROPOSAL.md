@@ -179,3 +179,49 @@ cd contracts-portal9 && forge test --match-path test/deploy/ArgusV6DeployConfig.
 - New: `docs/portal9/deploy/portal9-deploy-config.json` (24,134 bytes), `contracts-portal9/test/deploy/ArgusV6DeployConfig.t.sol`, `tools/deploy-config/{measure.py,rpc.py,README.md}`, this report.
 - Changed: `docs/portal9/README.md` (one row in "Other files"), `docs/portal9/REQUIREMENTS.md` (notes column of R-QR-3 and R-QR-4 only).
 - Nothing to delete. The cache and raw measurements (`$TMPDIR/portal9-deploy-measurements.json`) are outside the repo.
+
+## 11. v2.18 applied
+
+- **Date:** 2026-10-03. **Run:** R17 Part A (W1). **Spec:** `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.18_2026-10-03.md` (v2.18, 192,432 bytes, SHA-256 `5226c6c2e9279699c3288acf0a18004fe6bb0b0bea439b81dcba73a6eb36662e`), copied `cmp`-identical; v2.8–v2.16 kept. §0.10 answers §8's questions. Sections 1–10 above are the R12b proposal as it was and are not rewritten.
+- **What changed** (all in `tools/deploy-config/measure.py`; the JSON is regenerated from the `$TMPDIR` cache, pin 23,926,200, head 24,004,120, and a second run rewrites it byte-identical: 28,780 bytes, SHA-1 `233d93c3…`):
+  1. **`minLiquidity` = 25% of the 7-day time-weighted median L for every pool** (Q1), never above the harmonic-mean L over the window at the pin (TWAP) or current L (v4). The run-1 value (25% of the minimum) is kept as `measured.altMinLiquidity25pctMin`. Time-weighted = block-weighted (Arc blocks near-uniform, 0.5074 s); see the tool README.
+  2. **`admitAtDeploy`** per quote (Q2, Q3): `false` for XAUM and GBPA, each with `notAdmittedReason`; `true` for USDC, EURC, cirBTC, WETH, ARGUS. XAUM's and GBPA's measurements and values stay in the file.
+  3. **Baskets** (Q4): USDC/EURC and USDC/ARGUS only, $1 at the pin (unchanged values); the "other candidates" list is no longer written.
+  4. **Headroom** recorded per pool at the pin (`measured.headroomAtPin`) and at the head (`headCheck.headroomOfPinFloors`); a pool under 1.5× is flagged.
+  5. Windows, `minCrankRaw`, line values, routes, Zap whitelist: unchanged (approved as proposed).
+- **The pin's floors still hold at the head** (`headCheck.proposedValuesHold: true`, no problems).
+
+### 11.1 New floor per pool and headroom
+
+L is raw in-range liquidity. "Harmonic" is the harmonic-mean L over the pool's window (what the reader compares; v4 has none and compares current L). Headroom = value / floor. Cost at floor = the §3 model at `L = minLiquidity` over the window.
+
+| Quote | Pool | **New `minLiquidity`** (25% of 7d median) | Old (25% of 7d min) | Cost at new floor | Pin: L now / harmonic | **Pin headroom** L now / harmonic | Head: L now / harmonic | **Head headroom** L now / harmonic |
+|---|---|---|---|---|---|---|---|---|
+| WETH | `0x6f30…96fc` Aero | 41,518,522,302,463,840 | 23,320,292,117,985,964 | $25,636 | 1.229e17 / 1.232e17 | 2.96× / 2.97× | 2.412e17 / 2.942e17 | 5.81× / 7.09× |
+| EURC | `0xbe08…b7fa` Aero | 43,694,589,724,216 | 672,910,891,111 | $209,779 | 5.780e13 / 1.221e14 | **1.32×** / 2.79× | 3.581e14 / 3.298e14 | 8.20× / 7.55× |
+| EURC | `0xeb0f…d1ae` v4 | 2,570,616,157,231 | 592,057,478,076 | — | 4.889e12 / — | 1.90× | 4.941e12 / — | 1.92× |
+| cirBTC | `0x8291…db41` v3 | 102,907,176,546 | 99,276,930,149 | $149,273 | 4.125e11 / 4.125e11 | 4.01× / 4.01× | 4.125e11 / 4.125e11 | 4.01× / 4.01× |
+| cirBTC | `0xd945…2782` Aero | 119,510,927,052 | 63,164,856,497 | $31,213 | 5.461e11 / 5.817e11 | 4.57× / 4.87× | 1.015e12 / 1.034e12 | 8.49× / 8.66× |
+| ARGUS | `0x6a3b…1e02` v3 | 917,962,724,001,284,736 | 740,265,239,460,717,824 | **$3,289** | 3.249e18 / 3.249e18 | 3.54× / 3.54× | 3.253e18 / 3.251e18 | 3.54× / 3.54× |
+| ARGUS | `0xb3f4…00cc` v4 | 3,346,795,568,928,216,576 | 1,632,308,181,839,690,752 | — | 1.337e19 / — | 4.00× | 1.239e19 / — | 3.70× |
+| XAUM *(not at deploy)* | `0x5e82…8a52` v3 | 1,262,175,327,464,691 | 313,233,722,316,036 | $216 | 5.049e15 / 5.049e15 | 4.00× / 4.00× | 5.049e15 / 5.049e15 | 4.00× / 4.00× |
+| GBPA *(not at deploy)* | `0x5e93…02ae` Aero | 3,989,017,985,911 | 6,367,229,913 | $6,021 | 1.596e13 / 6.656e12 | 4.00× / 1.67× | 1.596e13 / 1.596e13 | 4.00× / 4.00× |
+
+- **Flag: EURC Aero `0xbe08…b7fa` is the only pool under 1.5×**, at the pin only: current L is 1.32× the new floor (the spec expected ~1.3×). Its harmonic L over 600 s is 2.79×, so the pool reads at the pin; a further ~24% fall in current L sustained over the window would make EURC stop pricing (the v4 cross-check never prices alone), which pauses EURC launches while the bond keeps its cached level (R-QR-3, R-MCAP-7). At the head it is 8.20× / 7.55×. R-QR-4b's monitor is what catches it.
+- Every other admitted pool is ≥ 1.90× at both blocks. EURC v4 (1.90×) is the next-thinnest; a cross-check failing only drops the band check (the Aero TWAP then prices alone, R-QR-3).
+- ARGUS v3 at its new floor: $3,289 to hold 5% over 1,200 s (was $2,653 at the old floor). The 5% band against the v4 pool remains the second line (§5 item 4).
+
+### 11.2 Fork check (`test/deploy/ArgusV6DeployConfig.t.sol`, Arc fork at 23,926,200)
+
+5 tests, all pass. Only `admitAtDeploy` quotes are admitted; every other check is kept.
+
+- `test_deployConfig_xaumGbpaNotAdmitted` (new): XAUM and GBPA carry `admitAtDeploy: false` and a reason, their pools are still in the file, `reg.admitted` is false for both, and exactly the five others are admitted.
+- `test_deployConfig_everyQuotePricesOk`: the five price ok at the file's price; every registered pool reads on its own under the cap, cold: EURC 70,441 / 8,010, cirBTC 76,694 / 68,423, WETH 58,953, ARGUS 79,586 / 8,261.
+- `test_deployConfig_basketsCreateAndPrice`: USDC/EURC $0.999999584, USDC/ARGUS $1.000000000 (within 0.5%).
+- `test_deployConfig_bondRefreshUnderGasCap`: EURC 107,598, cirBTC 111,351, WETH 96,110, ARGUS 114,243; baskets 110,725 / 117,370; cap 150,000.
+- `test_deployConfig_lineValues`: unchanged.
+
+### 11.3 Docs
+
+- `docs/portal9/README.md` lines 3 and 6, `REQUIREMENTS.md` line 3: the v2.18 text. **R-QR-3 OPEN → DECIDED** (v2.18 §0.10: values approved, re-measured at P7), the only status change; R-QR-3 and R-QR-4 notes carry §0.10.
+- `tools/deploy-config/README.md`: the v2.18 rules (median floor, headroom, `admitAtDeploy`, two baskets).
