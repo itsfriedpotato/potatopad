@@ -12,12 +12,19 @@
 
 | File | Version | Role | Size | SHA-256 |
 |---|---|---|---|---|
+| `ARGUS_PORTAL9_PRD_FINAL_v2.19_2026-10-03.md` | v2.19 | The P5-fixes (R15b) spec: §0.11 answers the audit-prep (R15a) questions and fixes ESCROW-03, kept for history | 197,067 bytes | `4ae8c02f77ec685c400111d38f091e7804369646d43d444759c5efd52b2314e9` |
+| `ARGUS_PORTAL9_PRD_FINAL_v2.17_2026-10-03.md` | v2.17 | The full-line (R14) and audit-prep (R15a) spec: §0.9 answers the R11c and R10c integration questions, kept for history | 189,011 bytes | `d7dc65fa645f90a7db7daadf12af8b3f5a3b8bb92c8640ebbc95146b940301a0` |
+| `ARGUS_PORTAL9_PRD_FINAL_v2.16_2026-10-03.md` | v2.16 | The deploy-config (R12b) spec: §0.8 answers the baskets (P2b) questions, kept for history | 184,937 bytes | `92992ac663d8c4852057b4a2b11a63ace5f85ddd48ce311d085ef3c2860c3b38` |
+| `ARGUS_PORTAL9_PRD_FINAL_v2.15_2026-10-03.md` | v2.15 | The P4 integration (R10c) and P2/P3 integration (R11c) spec: §0.7 answers the P3-fixes and P4c questions, kept for history | 182,496 bytes | `8aa3511f3fb72f9a34156d2b51ec64a247c2429fd0bc943d82411a15fd8bf1c8` |
+| `ARGUS_PORTAL9_PRD_FINAL_v2.14_2026-10-02.md` | v2.14 | The P3-fixes, Phase 4c (P4c) and baskets (P2b) spec: §0.6 answers the P1d-2, P3 and P4b questions, kept for history | 178,589 bytes | `193597330405c06f032e87586ce0999b0637d9dc2b02eb7d06a529fe24d34b8d` |
+| `ARGUS_PORTAL9_PRD_FINAL_v2.13_2026-10-02.md` | v2.13 | The Phase 1d part 2 (P1d-2), Phase 3 (P3) and Phase 4b (P4b) spec: §0.5 answers the P1d-1, P2b and P4a questions, kept for history | 169,058 bytes | `dd2cab2a326e892e7713af78fecbc8c087189e352a00b652a4c4e63d7f79d39d` |
+| `ARGUS_PORTAL9_PRD_FINAL_v2.12_2026-10-02.md` | v2.12 | The Phase 1d part 1 (P1d-1), Phase 2b (P2b) and Phase 4a (P4a) spec, kept for history | 155,961 bytes | `62c317e20f35c765a567ef369d45ee73e5ccc210eca84c55fcce700b11372272` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.11_2026-10-02.md` | v2.11 | The Phase 1b-fixes, Phase 1c (P1c) and Phase 2a (P2a) spec, kept for history | 151,436 bytes | `2f125bae9c5fb4aea32d1e5108e9cf857f2bb00e7d5d1387e2ce0f3ab2a3a3aa` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.10_2026-10-02.md` | v2.10 | The Phase 1a-fixes and Phase 1b (P1b) spec, kept for history | 145,886 bytes | `8b24fe4e46c57955d7984716499236a606ccd6bffcd7d1ebeef220e96f7b89ad` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.9_2026-10-02.md` | v2.9 | The Phase 1a (P1a) spec, kept for history | 142,799 bytes | `5e847aff041e875b5c18e104a3331825a90df4a5ccaa3b8897ac76ca51b660f3` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.8_2026-10-02.md` | v2.8 | The Phase 0 (P0) spec, kept for history | 139,492 bytes | `0e1c66a368c0e42f5f4cd590f79425724340943d0b750bd038560142cce05aa6` |
 
-These are history only and are not in this folder: `ARGUS_PORTAL9_PRD_v2_2026-10-01.md`, its changes addendum, and `ARGUS_PORTAL9_OPEN_ITEMS_2026-10-02.md` (the v2.8 header supersedes all three).
+These are history only and are not in this folder: `ARGUS_PORTAL9_PRD_v2_2026-10-01.md`, its changes addendum, and `ARGUS_PORTAL9_OPEN_ITEMS_2026-10-02.md` (the v2.8 header supersedes all three). `ARGUS_PORTAL9_PRD_FINAL_v2.18_2026-10-03.md` (the deploy-scripts (R17) spec, §0.10) was never copied into this folder; it is in `~/Desktop/Agent Mac/outputs/`. Every row above is `cmp` identical to its copy there (checked R16a). The current spec, v2.20, is described at the top of this file.
 
 Other files in this folder:
 
