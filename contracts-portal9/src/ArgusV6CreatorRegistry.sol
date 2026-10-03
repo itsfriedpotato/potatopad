@@ -104,6 +104,8 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
     error ReservedAddress(address addr);
     error ProviderNotAllowed(bytes32 provider);
     error ZeroSubject();
+    /// @notice R-CR-1 (v2.14, Q-P3-3): `bind` refuses an IDENTITY config whose key has migrated away.
+    error IdentityMigrated(bytes32 key);
     error RequestPending(uint8 leg);
     error NoPendingRequest(uint8 leg);
     error RequestExpired(uint8 leg);
@@ -130,6 +132,9 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
     // ================================================================ bind (R-CR-1, R-CR-1b)
     /// @notice Portal-only, once per token (§5 step 9). Validates the config (R-CR-1), stores it, sets
     ///         `lastActive = now` and `creatorOfRecord = launcher` (the permit signer on `launchWithPermit`).
+    ///         v2.14 (Q-P3-3): an IDENTITY config whose key has migrated away (`identityClaims.migratedTo(key) != 0`,
+    ///         the old key of a migration or any intermediate key of a chain) is refused, `IdentityMigrated(key)`: that
+    ///         key can never claim again (R-ID-8). Only the final key of a chain (and a never-migrated key) binds.
     function bind(address token, PayoutConfig calldata config, address launcher) external {
         if (msg.sender != portal || msg.sender == address(0)) revert NotPortal();
         Launch storage l = _launch[token];
@@ -139,6 +144,10 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
         if (escrow == address(0)) revert ZeroAddress();
         l.escrow = escrow;
         _setConfig(token, config);
+        if (config.mode == PayoutMode.IDENTITY) {
+            bytes32 key = identityKeyOf(token);
+            if (IArgusV6IdentityClaims(identityClaims).migratedTo(key) != bytes32(0)) revert IdentityMigrated(key);
+        }
         l.lastActive = uint64(block.timestamp);
         l.creatorOfRecord = launcher;
         emit CreatorOfRecordChanged(token, address(0), launcher);

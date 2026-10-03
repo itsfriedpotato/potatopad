@@ -28,7 +28,8 @@ interface IArgusV6CreatorRegistry {
     event CtoApplied(address indexed token, bytes32 oldPayeesHash, address newPayout); // R-CTO-6b
 
     // ---------------------------------------------------------------- bind (R-CR-1)
-    /// @notice Portal-only, once. Sets `lastActive[token] = now` and `creatorOfRecord[token] = launcher`.
+    /// @notice Portal-only, once. Sets `lastActive[token] = now` and `creatorOfRecord[token] = launcher`. v2.14
+    ///         (Q-P3-3): an IDENTITY config whose key has migrated away is refused (`IdentityMigrated(key)`).
     function bind(address token, PayoutConfig calldata config, address launcher) external;
 
     // ---------------------------------------------------------------- Safe recovery (R-CR-3)

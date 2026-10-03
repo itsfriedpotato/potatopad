@@ -51,8 +51,9 @@ interface IArgusV6IdentityClaims {
     ///         accrued fees stay reserved for the original identity.
     function reassign(address token, PayoutConfig calldata target) external;
 
-    /// @notice Remaps every token bound to the old key; reserved balances follow. "Paginated" per the PRD - the
-    ///         pagination parameters are P3's.
+    /// @notice Records `old -> new` (O(1)); from then on the new key claims everything the old key could, on every
+    ///         token, and the old key never claims again (v2.14 Q-P3-1: carry moves by claim right). The tokens still
+    ///         bound to the old key are remapped with `migrateTokens` ("paginated").
     function migrateIdentity(bytes32 oldProvider, uint256 oldSubject, bytes32 newProvider, uint256 newSubject)
         external;
 
@@ -72,6 +73,7 @@ interface IArgusV6IdentityClaims {
     error BadThreshold(uint8 threshold, uint256 signers);
     /// @notice R-ID-3: signers (in `setSignerSet`) or recovered claim signers not strictly ascending (distinct, non-zero).
     error SignersNotAscending(uint256 index);
+    /// @notice R-ID-3: a claim carries exactly `threshold` signatures; fewer and more are refused (v2.14, Q-P3-5).
     error WrongSignatureCount(uint256 got, uint256 threshold);
     /// @notice R-ID-3: signature `index` does not recover to a current signer.
     error BadSignature(uint256 index);
@@ -106,7 +108,8 @@ interface IArgusV6IdentityClaims {
     function setPaused(bool paused) external;
     /// @notice R-ID-1 (§7): add-only. Safe-only.
     function addProvider(bytes32 provider) external;
-    /// @notice R-ID-8 "paginated": remaps tokens still bound to `oldKey` to its final migration target. Safe-only.
+    /// @notice R-ID-8 "paginated": remaps tokens still bound to `oldKey` to its final migration target. Safe-only
+    ///         (v2.14, Q-P3-2).
     function migrateTokens(bytes32 oldKey, address[] calldata tokens) external;
     /// @notice R-ID-9 for one named key on `token`. Safe-only.
     function emergencySweepIdentity(address token, bytes32 key, address to) external;
@@ -118,6 +121,8 @@ interface IArgusV6IdentityClaims {
     function identityKey(bytes32 provider, uint256 subject) external pure returns (bytes32);
     function claimDigest(Claim calldata c) external view returns (bytes32);
     function nonceOf(bytes32 key) external view returns (uint256);
+    /// @notice R-ID-8: zero unless `key` migrated away. The CreatorRegistry's `bind` refuses a key where it is
+    ///         non-zero (R-CR-1, v2.14 Q-P3-3).
     function migratedTo(bytes32 key) external view returns (bytes32);
     function owedTo(bytes32 key, address token) external view returns (uint256);
     function signers() external view returns (address[] memory);

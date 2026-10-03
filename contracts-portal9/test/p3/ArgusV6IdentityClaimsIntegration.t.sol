@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {IArgusV6TakeoverDesk} from "../../src/interfaces/IArgusV6TakeoverDesk.sol";
+import {ArgusV6CreatorRegistry} from "../../src/ArgusV6CreatorRegistry.sol";
 import {PayoutMode} from "../../src/types/ArgusV6Types.sol";
 import {P3Base} from "./P3Base.sol";
 
@@ -82,6 +83,34 @@ contract ArgusV6IdentityClaimsIntegrationTest is P3Base {
         assertFalse(ic.claimedFrom(address(l.token)));
         vm.prank(BOB);
         assertEq(l.escrow.claimCreator(), 280e6, "the winner's stream is untouched");
+    }
+
+    /// @notice R-CR-1 v2.14 (Q-P3-3) with the REAL IdentityClaims: after a chain X:S -> GITHUB:S -> X:T, binding a
+    ///         launch to the old key or to the intermediate key is refused (`IdentityMigrated(key)`); the final key and a
+    ///         never-migrated key bind, and the final key claims there.
+    function test_int_R_CR_1_bindRefusesMigratedKey() public {
+        uint256 t2 = S + 1;
+        vm.startPrank(SAFE);
+        ic.migrateIdentity(X, S, GITHUB, S);
+        ic.migrateIdentity(GITHUB, S, X, t2);
+        vm.stopPrank();
+        L memory l = _deploy();
+        vm.expectRevert(abi.encodeWithSelector(ArgusV6CreatorRegistry.IdentityMigrated.selector, _key(X, S)));
+        portal.recordLaunch(address(l.token), _identity(X, S), LAUNCHER);
+        vm.expectRevert(abi.encodeWithSelector(ArgusV6CreatorRegistry.IdentityMigrated.selector, _key(GITHUB, S)));
+        portal.recordLaunch(address(l.token), _identity(GITHUB, S), LAUNCHER);
+        assertFalse(portal.isPortal9Launch(address(l.token)));
+        assertEq(registry.escrowOf(address(l.token)), address(0));
+
+        portal.recordLaunch(address(l.token), _identity(X, t2), LAUNCHER);
+        assertEq(registry.identityKeyOf(address(l.token)), _key(X, t2));
+        L memory fresh = _idLaunch(GITHUB, S + 2);
+        assertEq(registry.identityKeyOf(address(fresh.token)), _key(GITHUB, S + 2), "never migrated");
+
+        _book(l, 1_000e6);
+        _claim(X, t2, ALICE, _one(address(l.token)));
+        assertEq(quote.balanceOf(ALICE), 140e6);
+        assertTrue(ic.claimedFrom(address(l.token)));
     }
 
     /// @notice I-3 through identity flows: after claims, a reassign, a CTO and a migrate, the escrow holds at least

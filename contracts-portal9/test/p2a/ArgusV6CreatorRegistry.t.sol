@@ -220,6 +220,23 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         registry.bind(t, _wallet(NEW), LAUNCHER);
     }
 
+    /// @notice R-CR-1 v2.14 (Q-P3-3): `bind` refuses an IDENTITY config whose key has migrated away, naming the key;
+    ///         the refusal leaves the token unbound. The migration target, another subject and non-identity configs bind.
+    function test_R_CR_1_bindRefusesMigratedIdentity() public {
+        identity.setMigratedTo(_key(X, 42), _key(GITHUB, 42));
+        L memory l = _deploy();
+        address t = address(l.token);
+        vm.expectRevert(abi.encodeWithSelector(ArgusV6CreatorRegistry.IdentityMigrated.selector, _key(X, 42)));
+        registry.bind(t, _identity(X, 42), LAUNCHER);
+        assertEq(registry.escrowOf(t), address(0), "refused bind leaves the token unbound");
+        assertEq(registry.lastActive(t), 0);
+        registry.bind(t, _identity(GITHUB, 42), LAUNCHER);
+        assertEq(registry.identityKeyOf(t), _key(GITHUB, 42));
+        assertEq(registry.identityKeyOf(address(_launch(_identity(X, 43)).token)), _key(X, 43), "another subject");
+        _launch(_wallet(W));
+        _launch(_splitN(2));
+    }
+
     /// @notice R-CR-1: payees may be contracts (a Safe-like caller and an ERC-1271 signer), in both modes.
     function test_R_CR_1_contractPayees() public {
         MockSafeLike safeLike = new MockSafeLike(address(this));

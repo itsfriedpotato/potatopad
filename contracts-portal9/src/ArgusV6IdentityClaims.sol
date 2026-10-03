@@ -24,11 +24,13 @@ interface IEscrowQuote {
 ///         KEYS (R-ID-1): `identityKey = keccak256(abi.encode("argus.v6.identity", provider, subject))`, derived exactly
 ///         as the CreatorRegistry and the escrow derive it. Providers are canonical `bytes32` ids on a Safe-managed
 ///         ADD-ONLY allowlist, seeded with `x` and `github` (DEC-5); the Safe adds the others when they pass review.
+///         A provider id is the ASCII name left-aligned in `bytes32` (`x` = 0x78 followed by zeros); app-scoped ids
+///         must fit 32 bytes (v2.14, Q-P3-7).
 ///
 ///         CLAIMS (R-ID-3, R-ID-4): EIP-712 `Claim(bytes32 provider,uint256 subject,address recipient,address[] tokens,
 ///         uint256 nonce,uint256 expiry)` under the domain {name "ArgusIdentityClaims", version "1", chainId,
-///         verifyingContract}. A claim carries exactly `threshold` ECDSA signatures by distinct members of the
-///         Safe-managed signer set, ordered by signer address ascending. The per-identity nonce is strictly sequential.
+///         verifyingContract}. A claim carries exactly `threshold` ECDSA signatures (more are refused, v2.14 Q-P3-5)
+///         by distinct members of the Safe-managed signer set, ordered by signer address ascending. The per-identity nonce is strictly sequential.
 ///         Permissionless relay; immediate payout, no limits, no cooldown; at most 50 tokens per claim. For each listed
 ///         token the WHOLE balance the identity is owed (carry + undrawn identity lane, through `payIdentity`) goes to
 ///         the SIGNED recipient in the same transaction.
@@ -38,15 +40,20 @@ interface IEscrowQuote {
 ///         bound to (reassigned away, or CTO'd) and, until a token is remapped, its lane. `migrateTokens` remaps the
 ///         tokens still bound to the old key (paginated); the escrow then carries the old lane and the old carry on
 ///         that token forward into the new key's epoch (R-ESC-5). The escrow keeps labelling old carry with the old
-///         key; only this contract can instruct `payIdentity`, so the claim right moving is the carry moving (see the
-///         P3 report: an escrow-side relabel needs an escrow change, which this run may not make).
+///         key; only this contract can instruct `payIdentity`, so the claim right moving is the carry moving. v2.14
+///         (Q-P3-1): accepted as built - FQ-B1 carry moves by claim right, no escrow entry, including carry on tokens
+///         CTO'd away. `migrateTokens` stays Safe-only (Q-P3-2): a remap moves a token's payee record and activity,
+///         so its timing is not a third party's choice. The CreatorRegistry refuses to bind a new launch to a key
+///         that has migrated away (R-CR-1, Q-P3-3).
 ///
 ///         SAFE POWERS (§7): signer set, threshold and pause (R-ID-3); add a provider (R-ID-1); reassign a never-claimed
 ///         identity launch (R-ID-7); migrate an identity (R-ID-8); emergency sweep (R-ID-9). All instant.
 ///
 ///         WIRING (§10 step 2): deployed before the CreatorRegistry and the Portal (§10 step 3), so both come in through
 ///         `wire`, deployer-only, once. `deployer` is an explicit constructor argument (v2.13, Q-D1). The signer set is
-///         EMPTY at deploy: claims fail closed until the Safe sets it (the deploy key never chooses signers).
+///         EMPTY at deploy: claims fail closed until the Safe sets it (the deploy key never chooses signers). v2.14
+///         (Q-P3-6): the Safe's `setSignerSet` (3 signers, threshold 2) enables claims, before launches unpause
+///         (§10 step 4).
 contract ArgusV6IdentityClaims is
     IArgusV6IdentityClaims,
     IUnlockCallback,
@@ -282,8 +289,8 @@ contract ArgusV6IdentityClaims is
         emit IdentityMigrated(oldKey, newKey);
     }
 
-    /// @notice R-ID-8 "paginated": remaps `tokens`, each still bound to `oldKey`, to the key `oldKey` was finally
-    ///         migrated to. The registry settles each escrow (the old lane and carry follow the new key), restarts the
+    /// @notice R-ID-8 "paginated", Safe-only (v2.14, Q-P3-2): remaps `tokens`, each still bound to `oldKey`, to the
+    ///         key `oldKey` was finally migrated to. The registry settles each escrow (the old lane and carry follow the new key), restarts the
     ///         window and cancels CTO applications.
     function migrateTokens(bytes32 oldKey, address[] calldata tokens) external onlySafe nonReentrant {
         bytes32 newKey = migratedTo[oldKey];

@@ -38,6 +38,8 @@ contract MockDeskP2a {
 contract MockIdentityP2a {
     ArgusV6CreatorRegistry public registry;
     mapping(bytes32 provider => bool) public isProvider;
+    /// @notice R-ID-8 view the registry's `bind` reads (v2.14, Q-P3-3); set by the test.
+    mapping(bytes32 identityKey => bytes32) public migratedTo;
 
     function setRegistry(ArgusV6CreatorRegistry r) external {
         registry = r;
@@ -45,6 +47,10 @@ contract MockIdentityP2a {
 
     function addProvider(bytes32 p) external {
         isProvider[p] = true;
+    }
+
+    function setMigratedTo(bytes32 key, bytes32 to) external {
+        migratedTo[key] = to;
     }
 
     function reassign(address token, PayoutConfig calldata target) external {
