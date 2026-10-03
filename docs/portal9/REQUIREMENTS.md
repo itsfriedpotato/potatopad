@@ -53,7 +53,7 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-POR-8 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | LV-q5 | The LockVault address must exist at deploy |
 | R-POR-9 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | |
 | R-POR-10 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | `hookInitCodeHash(...)` args: builder names in P1 (v2.9 header) |
-| R-POR-11 | MUST | ArgusV6Portal, factories | P1 | DECIDED | on-chain | | One-shot setter names: builder names in P1 (v2.9 header) |
+| R-POR-11 | MUST | ArgusV6Portal, factories | P1 | DECIDED | on-chain | | One-shot setter names: builder names in P1 (v2.9 header). v2.13 Q-D1/Q-D3 (R11): CreatorRegistry, TakeoverDesk and IdentityClaims take `deployer` as a constructor argument and expose `portal()`; the registry also `takeoverDesk()` / `identityClaims()`, the desk `registry()` (PORTAL9_P3_REPORT.md). The Portal's cross-check itself is P1d |
 | R-POR-12 | MUST | ArgusV6Portal | P1 | DECIDED | on-chain | | CI gate `make sizes` (P0) |
 | R-POR-13 | MUST | ArgusV6Portal | P1 | OPEN | on-chain | §0 #8 | v2.11 (C22) answered the scheme: USDC by EIP-3009 `receiveWithAuthorization` only, `nonce = launchDigest`, no `permit`, no standing-approval fallback; non-USDC by one Permit2 witness transfer (witness = `launchDigest`). Still open for the builder (P1d): whether the Permit2 path ships in v1 |
 | R-HOOK-1 | MUST | ArgusV6TaxHook | P1 | DECIDED | on-chain | | Bits 0x28CC |
@@ -111,16 +111,16 @@ The **Open parts** column says exactly what is open, so a row marked OPEN can st
 | R-CR-5 | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | | Write-path names: builder names in P2 (v2.9 header). P2a: `reassignIdentity`, `migrateIdentity` (IdentityClaims mocked until P3). v2.12 (Q-P2A-1): migrate restarts the window |
 | R-CR-6 | MUST | ArgusV6CreatorRegistry | P2 | DECIDED | on-chain | | P2a: built. v2.12 confirmed: `payeesOf` empty on IDENTITY (Q-P2A-10); identity key `abi.encode` (Q-P2A-3) |
 | R-CR-7 | MUST | ArgusV6CreatorRegistry, ArgusV6Escrow | P2 | PROVISIONAL | on-chain | §0 #11 | `heartbeatBySig` SHOULD ships if size and gas allow (CTO-C). The rest is decided. P2a: built, `heartbeatBySig` included (PORTAL9_P2A_REPORT.md §4); identity activity via `markIdentityActive`. v2.12: migrate restarts `lastActive` (Q-P2A-1, built); current identity only (Q-P2A-4, confirmed); a closed-leg recovery does not move it (Q-P2A-2) |
-| R-ID-1 | MUST | ArgusV6IdentityClaims | P3 | DECIDED | on-chain | | DEC-5: x + github at launch. Other providers wait on app reviews (§0 #16) |
-| R-ID-2 | MUST | ArgusV6IdentityClaims | P3 | OPEN | on-chain | §0 #16 | x/github decided. TikTok `union_id` eligibility not confirmed. Verify id fields at build time |
-| R-ID-3 | MUST | ArgusV6IdentityClaims | P3 | OPEN | on-chain | §0 #3 | Contract decided (2-of-3). Signer owners and infrastructure OPEN (ID1) |
-| R-ID-4 | MUST | ArgusV6IdentityClaims | P3 | DECIDED | on-chain | | |
+| R-ID-1 | MUST | ArgusV6IdentityClaims | P3 | DECIDED | on-chain | | DEC-5: x + github at launch. Other providers wait on app reviews (§0 #16). P3: built; add-only `addProvider`, seeded `x` / `github` (ASCII left-aligned bytes32); key `abi.encode` (`identityKey`) |
+| R-ID-2 | MUST | ArgusV6IdentityClaims | P3 | OPEN | on-chain | §0 #16 | x/github decided. TikTok `union_id` eligibility not confirmed. Verify id fields at build time. P3: subjects are opaque uint256 on-chain; the encoding is the signers' (vector in the P3 report) |
+| R-ID-3 | MUST | ArgusV6IdentityClaims | P3 | OPEN | on-chain | §0 #3 | Contract decided (2-of-3). Signer owners and infrastructure OPEN (ID1). P3: built; `setSignerSet` (whole set, ascending, 2 ≤ m ≤ n ≤ 7), `setPaused`; exactly `threshold` ECDSA sigs, ascending; EIP-712 domain, typehash and test vectors in PORTAL9_P3_REPORT.md §4; set empty at deploy |
+| R-ID-4 | MUST | ArgusV6IdentityClaims | P3 | DECIDED | on-chain | | P3: built; one PoolManager unlock per claim (R-ESC-2); `claimedFrom` only for the token's current identity (Q-P3-4); gas in the P3 report |
 | R-ID-5 | — | ArgusV6IdentityClaims | — | REMOVED | — | | v2.4: queue, caps and limits removed |
 | R-ID-6 | — | ArgusV6IdentityClaims | — | REMOVED | — | | v2.4: no price reads in claims |
-| R-ID-7 | MUST | ArgusV6IdentityClaims | P3 | DECIDED | on-chain | LV-q3 | |
-| R-ID-8 | MUST | ArgusV6IdentityClaims | P3 | DECIDED | on-chain | LV-q3 | Pagination parameters: builder names in P3 (v2.9 header) |
-| R-ID-9 | MUST | ArgusV6IdentityClaims, ArgusV6Escrow | P3 | DECIDED | on-chain | | |
-| R-ID-10 | MUST | ArgusV6IdentityClaims | P3 | DECIDED | on-chain | | Event parameter lists: builder names in P3 (v2.9 header) |
+| R-ID-7 | MUST | ArgusV6IdentityClaims | P3 | DECIDED | on-chain | LV-q3 | P3: built (`reassign`; FQ-B1 list `carryTokensOf` / `carryKeysOf`) |
+| R-ID-8 | MUST | ArgusV6IdentityClaims | P3 | DECIDED | on-chain | LV-q3 | Pagination parameters: builder names in P3 (v2.9 header). P3: `migrateIdentity` (O(1) record, inherited balances) + `migrateTokens(oldKey, tokens[])` (paginated remap). FQ-B1 carry moves by claim right, no escrow entry (Q-P3-1) |
+| R-ID-9 | MUST | ArgusV6IdentityClaims, ArgusV6Escrow | P3 | DECIDED | on-chain | | P3: built; plus `emergencySweepIdentity(token, key, to)` for keys IdentityClaims never saw (CTO'd) |
+| R-ID-10 | MUST | ArgusV6IdentityClaims | P3 | DECIDED | on-chain | | Event parameter lists: builder names in P3 (v2.9 header). P3: built; plus `Wired(registry, portal)` |
 | R-ID-11 | MUST | claim monitor (§8.2) | P3 | OPEN | OFF-CHAIN | §0 #3 | Monitor owner and infrastructure. v2.9 §12: excluded from this repo's check |
 | R-CTO-1 | MUST | ArgusV6TakeoverDesk | P2 | DECIDED | on-chain | | P2b: built; write surface checked by state-diff recording in a unit test and an invariant |
 | R-CTO-2 | MUST | ArgusV6TakeoverDesk | P2 | DECIDED | on-chain | | P2b: built; setters `setHoldBps`, `setBurnBps`, `setFee`, `setLapse`, `setMinAge`, `setInactivityWindow` (old/new events). v2.13 (Q-P2B-3): bounds inactivityWindow 3–30 d, minAge 0–7 d, minAge + 1 d ≤ lapse ≤ 60 d, holdBps 100–2,000, burnBps ≤ holdBps, fee ≤ 5,000 USDC; `MAX_PENDING_PER_TOKEN` = 10 (Q-P2B-1) (PORTAL9_P3_REPORT.md Part A) |

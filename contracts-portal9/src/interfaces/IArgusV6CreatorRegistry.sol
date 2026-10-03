@@ -113,4 +113,9 @@ interface IArgusV6CreatorRegistry {
     function portal() external view returns (address);
     function takeoverDesk() external view returns (address);
     function identityClaims() external view returns (address);
+
+    // ================================================================ P3 additions (PORTAL9_P3_REPORT.md)
+    /// @notice The escrow bound for `token` (zero if unbound). Already public on the registry since P2a; declared here
+    ///         for IdentityClaims, which finds a token's escrow through the registry (only the Portal binds).
+    function escrowOf(address token) external view returns (address);
 }

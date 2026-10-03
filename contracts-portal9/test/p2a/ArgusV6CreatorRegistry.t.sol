@@ -40,10 +40,10 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         assertEq(address(r.identityClaims()), address(3));
     }
 
-    /// @notice v2.13 Q-D1 (R-POR-11): deployed through a CREATE2 deployer, the registry's `deployer` is the explicit
+    /// @notice v2.13 Q-D1 (§10 step 2): deployed through a CREATE2 deployer, the registry's `deployer` is the explicit
     ///         constructor argument, never the factory. Only the deployer EOA can wire; the factory and anyone else
     ///         revert. The three getters the Portal's cross-check reads (Q-D3) are zero until wired.
-    function test_R_POR_11_deployerArgThroughCreate2Factory() public {
+    function test_QD1_deployerArgThroughCreate2Factory() public {
         address deployerEoa = address(0xDE91);
         MockCreate2Deployer f = new MockCreate2Deployer();
         vm.expectRevert();

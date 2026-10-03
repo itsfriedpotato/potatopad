@@ -58,4 +58,73 @@ interface IArgusV6IdentityClaims {
 
     /// @notice Moves that token's unclaimed and reserved identity fees to any address (B5). Never changes config.
     function emergencySweep(address token, address to) external;
+
+    // ================================================================ P3 additions (PORTAL9_P3_REPORT.md "new names")
+    // Surface the PRD requires but does not name (v2.9 header). Added here; nothing above this line was changed.
+
+    /// @notice §10 step 2: the one-shot deployer wiring (the registry and the Portal are deployed after this).
+    event Wired(address registry, address portal);
+
+    error NotDeployer();
+    error AlreadyWired();
+    error NotWired();
+    /// @notice R-ID-3 signer set: `2 <= threshold <= signers <= 7`.
+    error BadThreshold(uint8 threshold, uint256 signers);
+    /// @notice R-ID-3: signers (in `setSignerSet`) or recovered claim signers not strictly ascending (distinct, non-zero).
+    error SignersNotAscending(uint256 index);
+    error WrongSignatureCount(uint256 got, uint256 threshold);
+    /// @notice R-ID-3: signature `index` does not recover to a current signer.
+    error BadSignature(uint256 index);
+    error SigningPaused();
+    error ClaimExpired(uint256 expiry);
+    error BadNonce(uint256 expected, uint256 got);
+    /// @notice R-ID-4: 1-50 tokens per claim.
+    error BadTokenCount(uint256 count);
+    error DuplicateToken(address token);
+    error TokenNotBound(address token);
+    error ProviderNotAllowed(bytes32 provider);
+    error ProviderExists(bytes32 provider);
+    error ZeroProvider();
+    error ZeroSubject();
+    /// @notice R-ID-7: the token was claimed from; reassign is refused.
+    error AlreadyClaimed(address token);
+    /// @notice R-ID-8: the key was migrated away; it cannot claim, be reassigned to, or migrate (again / into).
+    error IdentityMigratedAway(bytes32 key);
+    error SameIdentity();
+    error NotMigrated(bytes32 key);
+    error NotBoundToKey(address token, bytes32 key);
+    error TooManyCarriedFrom(bytes32 key);
+    /// @notice R-ESC-2: `unlockCallback` from anyone but the PoolManager, or outside `claim`.
+    error NotPoolManager();
+    error UnexpectedCallback();
+
+    /// @notice §10 step 2: deployer-only, once.
+    function wire(address registry, address portal) external;
+    /// @notice R-ID-3 (§7): replaces the whole signer set and threshold. Safe-only.
+    function setSignerSet(address[] calldata signers, uint8 threshold) external;
+    /// @notice R-ID-3 (§7): pause / resume signing. Safe-only.
+    function setPaused(bool paused) external;
+    /// @notice R-ID-1 (§7): add-only. Safe-only.
+    function addProvider(bytes32 provider) external;
+    /// @notice R-ID-8 "paginated": remaps tokens still bound to `oldKey` to its final migration target. Safe-only.
+    function migrateTokens(bytes32 oldKey, address[] calldata tokens) external;
+    /// @notice R-ID-9 for one named key on `token`. Safe-only.
+    function emergencySweepIdentity(address token, bytes32 key, address to) external;
+
+    function deployer() external view returns (address);
+    /// @notice R-POR-11 (Q-D3): read by the Portal's cross-check.
+    function portal() external view returns (address);
+    function registry() external view returns (address);
+    function identityKey(bytes32 provider, uint256 subject) external pure returns (bytes32);
+    function claimDigest(Claim calldata c) external view returns (bytes32);
+    function nonceOf(bytes32 key) external view returns (uint256);
+    function migratedTo(bytes32 key) external view returns (bytes32);
+    function owedTo(bytes32 key, address token) external view returns (uint256);
+    function signers() external view returns (address[] memory);
+    function isSigner(address signer) external view returns (bool);
+    function threshold() external view returns (uint8);
+    function paused() external view returns (bool);
+    function carriedFrom(bytes32 key) external view returns (bytes32[] memory);
+    function carryTokensOf(bytes32 key) external view returns (address[] memory);
+    function carryKeysOf(address token) external view returns (bytes32[] memory);
 }
