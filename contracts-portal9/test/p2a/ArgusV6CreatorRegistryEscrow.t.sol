@@ -99,28 +99,30 @@ contract ArgusV6CreatorRegistryEscrowTest is P2aBase {
         _book(l, 1_000_000);
         uint64 t0 = registry.lastActive(t);
 
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         vm.prank(KEEPER);
         l.escrow.claimCreator();
         assertEq(registry.lastActive(t), t0, "a keeper push never counts");
 
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         vm.prank(W);
         assertEq(l.escrow.claimCreator(), 0, "nothing owed after the keeper push");
-        assertEq(registry.lastActive(t), block.timestamp, "a zero self-claim by the current payee counts");
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp(), "a zero self-claim by the current payee counts");
 
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         vm.prank(LAUNCHER);
         l.escrow.claimCreator();
-        assertEq(registry.lastActive(t), block.timestamp, "a claim by the creator of record (not a payee) counts");
+        assertEq(
+            registry.lastActive(t), vm.getBlockTimestamp(), "a claim by the creator of record (not a payee) counts"
+        );
 
         // CTO: the winner becomes payee and creator of record.
         _book(l, 1_000_000);
         desk.approve(t, NEW);
         uint64 tCto = registry.lastActive(t);
-        assertEq(tCto, block.timestamp, "CTO restarts the window");
+        assertEq(tCto, vm.getBlockTimestamp(), "CTO restarts the window");
 
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         vm.prank(W);
         assertEq(l.escrow.claimCreator(0), 140_000, "the old payee is paid");
         assertEq(registry.lastActive(t), tCto, "a closed-epoch payee's claim is not activity");
@@ -129,7 +131,7 @@ contract ArgusV6CreatorRegistryEscrowTest is P2aBase {
         assertEq(registry.lastActive(t), tCto, "the old creator of record no longer counts");
         vm.prank(NEW);
         l.escrow.claimCreator();
-        assertEq(registry.lastActive(t), block.timestamp, "the winner's claim counts");
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp(), "the winner's claim counts");
     }
 
     /// @notice R-CR-7 CTO-A: in a SPLIT, a self-claim by any one current leg counts; another leg's claim made by a
@@ -139,13 +141,13 @@ contract ArgusV6CreatorRegistryEscrowTest is P2aBase {
         address t = address(l.token);
         _book(l, 1_000_000);
         uint64 t0 = registry.lastActive(t);
-        vm.warp(block.timestamp + 2 days);
+        vm.warp(vm.getBlockTimestamp() + 2 days);
         vm.prank(_legAddr(3)); // leg 3 claiming leg 7: pays leg 7, not leg 3's own leg
         l.escrow.claimCreatorLeg(0, 7);
         assertEq(registry.lastActive(t), t0);
         vm.prank(_legAddr(7));
         l.escrow.claimCreatorLeg(0, 7);
-        assertEq(registry.lastActive(t), block.timestamp);
+        assertEq(registry.lastActive(t), vm.getBlockTimestamp());
         assertEq(uint8(registry.configOf(t).mode), uint8(PayoutMode.SPLIT));
     }
 
@@ -156,7 +158,7 @@ contract ArgusV6CreatorRegistryEscrowTest is P2aBase {
         vm.prank(SAFE);
         registry.recoverLeg(t, 0, NEW);
         uint64 tRec = registry.lastActive(t);
-        vm.warp(block.timestamp + 1 days);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
         vm.prank(W);
         l.escrow.claimCreator();
         assertEq(registry.lastActive(t), tRec);

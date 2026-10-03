@@ -53,10 +53,10 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         d.wire(address(1));
     }
 
-    /// @notice v2.13 Q-D1 (R-POR-11): through a CREATE2 deployer the desk's `deployer` is the explicit argument, not
+    /// @notice v2.13 Q-D1 (§10 step 2): through a CREATE2 deployer the desk's `deployer` is the explicit argument, not
     ///         the factory. Only the deployer EOA can wire; the factory, the Safe and anyone else revert. `registry()`
     ///         and `portal()` (Q-D3) read back for the Portal's cross-check.
-    function test_R_POR_11_deployerArgThroughCreate2Factory() public {
+    function test_QD1_deployerArgThroughCreate2Factory() public {
         address deployerEoa = address(0xDE92);
         MockCreate2Deployer f = new MockCreate2Deployer();
         bytes memory args = abi.encode(SAFE, deployerEoa, address(usdc), address(registry), ROUTER);

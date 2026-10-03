@@ -28,7 +28,8 @@ interface IArgusV6CreatorRegistry {
     event CtoApplied(address indexed token, bytes32 oldPayeesHash, address newPayout); // R-CTO-6b
 
     // ---------------------------------------------------------------- bind (R-CR-1)
-    /// @notice Portal-only, once. Sets `lastActive[token] = now` and `creatorOfRecord[token] = launcher`.
+    /// @notice Portal-only, once. Sets `lastActive[token] = now` and `creatorOfRecord[token] = launcher`. v2.14
+    ///         (Q-P3-3): an IDENTITY config whose key has migrated away is refused (`IdentityMigrated(key)`).
     function bind(address token, PayoutConfig calldata config, address launcher) external;
 
     // ---------------------------------------------------------------- Safe recovery (R-CR-3)
@@ -113,4 +114,9 @@ interface IArgusV6CreatorRegistry {
     function portal() external view returns (address);
     function takeoverDesk() external view returns (address);
     function identityClaims() external view returns (address);
+
+    // ================================================================ P3 additions (PORTAL9_P3_REPORT.md)
+    /// @notice The escrow bound for `token` (zero if unbound). Already public on the registry since P2a; declared here
+    ///         for IdentityClaims, which finds a token's escrow through the registry (only the Portal binds).
+    function escrowOf(address token) external view returns (address);
 }

@@ -64,7 +64,7 @@ contract P2aHandler is Test {
     }
 
     function _now() internal view returns (uint64) {
-        return uint64(block.timestamp);
+        return uint64(vm.getBlockTimestamp());
     }
 
     function book(uint256 fee) external {
@@ -78,7 +78,7 @@ contract P2aHandler is Test {
     }
 
     function warp(uint256 dt) external {
-        vm.warp(block.timestamp + bound(dt, 1, 2 days));
+        vm.warp(vm.getBlockTimestamp() + bound(dt, 1, 2 days));
         ++calls["warp"];
     }
 
@@ -293,7 +293,7 @@ contract P2aIdentityHandler is Test {
     }
 
     function _now() internal view returns (uint64) {
-        return uint64(block.timestamp);
+        return uint64(vm.getBlockTimestamp());
     }
 
     function _key(bytes32 provider, uint256 subject) internal pure returns (bytes32) {
@@ -311,7 +311,7 @@ contract P2aIdentityHandler is Test {
     }
 
     function warp(uint256 dt) external {
-        vm.warp(block.timestamp + bound(dt, 1, 2 days));
+        vm.warp(vm.getBlockTimestamp() + bound(dt, 1, 2 days));
         ++calls["warp"];
     }
 
