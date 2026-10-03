@@ -1,4 +1,8 @@
-# Mutation coverage so far (R15a; updated R15b)
+# Mutation coverage so far (R15a; updated R15b, R16a)
+
+**R16a update (2026-10-03).** Five more lists on the full line (§7): the LaneExecutor, Basket + BasketFactory, Zap,
+QuoteRegistry pricing and basket composition, Portal + LaunchMath. First pass 101 generated, 90 killed, 11 survived,
+0 equivalent; all 11 closed by tests. `mutation/SUMMARY.md` is the full `make mutate` run over all eleven lists.
 
 **R15b update (2026-10-03).** The tooling is committed (`tools/mutate/`, `make mutate`, lists under
 `tools/mutate/mutants/`) and the §0.11 Q7 targets were run on `portal9/p5-fixes`: FeeRouter (16 mutants, including the
@@ -146,3 +150,37 @@ a test; the sub-wei carry machinery (A1, A6, A8, A13) was invisible at 18-decima
 **Still not mutated** (outside §9.2's minimum; R15a §3): Locker, LineControl, the price readers, the factories, the rest
 of the Token, QuoteRegistry beyond the baskets' paths. A full re-run of every existing set on the merged line (P5a / R16)
 at full invariant depth is still to do (R15a §5 item 3).
+
+## 7. R16a: the rest of the line, on the full line
+
+Run on `portal9/p5-full-line` (after the p5-fixes merge), same runner and method as §6, invariants at 32 × 100. New
+lists: `executor`, `basket`, `zap`, `quoteregistry`, `portal`. The zap and portal lists include fork suites (Arc,
+pinned block, read-only, through Foundry's cache) and the full-line unit e2e.
+
+| Target (list) | Generated | Killed (first pass) | Survived (first pass) | Equivalent | Closed by |
+|---|---|---|---|---|---|
+| LaneExecutor (`executor`) | 29 | 28 | 1 (X18) | 0 | `test_R_EX_2_subFloorBuyGroupCountsZero` |
+| Basket 8 + BasketFactory 8 (`basket`) | 16 | 15 | 1 (BF3) | 0 | `test_R_BSK_2_shapeRefusals` now pins `MAX_CONSTITUENTS` = 3 |
+| Zap (`zap`) | 13 | 9 | 4 (Z2, Z6, Z9, Z12) | 0 | `test_R_BSK_5_strangerCannotCallBackDuringALeg` (Z2), `test_R_BSK_5_legPoolMustTradeTheLegsPair` (Z12), `test_fork_R_BSK_5_zapSweepsStrayAndPaysTheRecipient` (Z6, Z9) |
+| QuoteRegistry pricing + basket composition (`quoteregistry`) | 18 | 15 | 3 (Q1, Q3, Q13) | 0 | `test_R_QR_3_twoPoolsBand` band edge (Q1), `test_R_QR_3_twapPlusCurrentPricesAtTheTwapWhenPrimaryFails` (Q3), `test_R_BSK_2_minCrankRawRoundsUpAtAnIndivisiblePrice` (Q13) |
+| Portal 12 + LaunchMath 13 (`portal`) | 25 | 23 | 2 (P16, P24) | 0 | `test_fullLine_R_POR_4_termsHashCoversTheBasketComposition` (P16), `test_R_LC_5_falseReturningTransferIsUnpaid` (P24) |
+| **Total** | **101** | **90** | **11** | **0** | 8 new tests, 2 extended: **re-run: 11 / 11 killed** |
+
+**What the survivors said about the tests:**
+- **X18:** only a sub-floor LIQUIDITY group was tested; a sub-floor BUY group still taking a share of CAP went unseen.
+- **BF3:** the shape test read the cap from the contract, so it could not see the cap change.
+- **Q1:** the band was never tested at its edge, where "relative to the lower price" and "relative to the higher" differ.
+- **Q3:** no test priced a pair where the current-price pool comes first (it can, once the TWAP primary is left out).
+- **Q13:** every basket in the tests had a price dividing 1e36, so ceil and floor agreed.
+- **Z2:** the callback was only called with no leg active. Now an outside address calls it from inside a whitelisted
+  leg pool's swap, as a hostile constituent's transfer hook could.
+- **Z12:** no leg pool on the wrong pair was ever used.
+- **Z6:** no stray launch token ever sat at the Zap.
+- **Z9:** every sell had the caller as its recipient.
+- **P16:** the terms hash was checked from first principles only on TOKEN quotes, where the composition field is 0.
+- **P24:** no fee token returned `false` without reverting.
+
+**Covered now** (R15a §3's "still not mutated" list): QuoteRegistry beyond the baskets' paths (band, mean, median,
+fallback, bond freshness, `setPricePools` clearing), LaunchMath separately from the Portal (digest, EIP-3009, Permit2,
+anchor ticks). **Still not mutated:** Locker, LineControl, the price readers, the factories (other than BasketFactory),
+the rest of the Token. The audit run is one full pass at 256 × 500 on the audit-tag commit (v2.20 R15b Q7).
