@@ -226,7 +226,7 @@ contract ArgusV6PricingForkTest is Test, IUnlockCallback {
         for (uint256 i; i < 7; ++i) {
             (uint256 p, uint256 at, bool ok) = reg.priceUsd(quotes[i]);
             assertTrue(ok, names[i]);
-            assertEq(at, block.number);
+            assertEq(at, vm.getBlockNumber());
             console2.log(names[i], p);
         }
         (uint256 eurc,,) = reg.priceUsd(EURC);
@@ -414,8 +414,8 @@ contract ArgusV6PricingForkTest is Test, IUnlockCallback {
         assertTrue(ok0);
         (uint256 sp, uint256 at) = reg.bondPrice(CIRBTC);
         assertEq(sp, p0);
-        assertEq(at, block.number);
-        vm.roll(block.number + 2_000);
+        assertEq(at, vm.getBlockNumber());
+        vm.roll(vm.getBlockNumber() + 2_000);
         vm.mockCallRevert(CIRBTC_V3, abi.encodeWithSelector(ITwapPoolLike.observe.selector), "OLD");
         vm.recordLogs();
         (uint256 p, bool ok) = reg.bondPriceUsd(CIRBTC, 1_200);
@@ -465,7 +465,7 @@ contract ArgusV6PricingForkTest is Test, IUnlockCallback {
         _registerRoutes();
         vm.expectCall(WETH_AERO, abi.encodeWithSelector(ITwapPoolLike.observe.selector), 1);
         (uint256 a, bool okA) = reg.bondPriceUsd(WETH, 120);
-        vm.roll(block.number + 120);
+        vm.roll(vm.getBlockNumber() + 120);
         (uint256 b, bool okB) = reg.bondPriceUsd(WETH, 120);
         assertTrue(okA && okB);
         assertEq(a, b);

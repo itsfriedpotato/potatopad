@@ -102,13 +102,18 @@ struct LaunchParams {
     uint256 maxLaunchFee; // refuses if LineControl.launchFee is higher (§5 step 0b, R-LC-5)
 }
 
-/// @notice PLACEHOLDER for `launchWithPermit`'s signature payload (R-POR-13).
-/// @dev The scheme is OPEN, decided by the builder in P1 (§0 item 8): EIP-3009 `receiveWithAuthorization`
-///      (preferred) or EIP-2612 `permit` for USDC; Permit2 or the quote's own permit for other quotes (SHOULD).
-///      This opaque shape exists only so the entry point can be declared in P0; P1 replaces it.
+/// @notice `launchWithPermit`'s signature payload (R-POR-13, v2.11 C22; built in P1d-2 / R8).
+/// @dev Every amount and the deadline come from `LaunchParams` itself, so nothing here can widen what was signed:
+///      - USDC quote: EIP-3009 `receiveWithAuthorization` (the `bytes` signature form, so ERC-1271 wallets work too)
+///        with `from = signer`, `to = Portal`, `value` = seed + opening buy + launch fee, `validAfter = 0`,
+///        `validBefore = p.deadline`, `nonce = launchDigest`. `nonce` below is unused (0).
+///      - Any other quote: one Permit2 `permitWitnessTransferFrom` (the batch form when a USDC launch fee is due), owner
+///        `signer`, spender the Portal, `deadline = p.deadline`, permitted `p.maxSeedQuote + p.openingBuyQuote` of the
+///        quote (and `p.maxLaunchFee` of USDC), witness `ArgusV6LaunchWitness(bytes32 launchDigest)`.
 struct PermitData {
-    uint8 kind;
-    bytes payload;
+    address signer; // the creator of record (R-CR-1b); never the relayer
+    uint256 nonce; // Permit2's unordered nonce (non-USDC quotes only)
+    bytes signature; // EIP-3009 or Permit2 signature by `signer`
 }
 
 /// @notice Per-launch record (§5 step 13: "incl. quote, pool id and positionId"; R-POR-10 `launches(token)`;
@@ -196,4 +201,22 @@ struct EscrowBinding {
     uint16 treasuryBps;
     uint16[5] alloc; // creator, burn, dividends, liquidity, lock (the `Lane` order); sums to 10,000
     uint256 minCrankRaw;
+}
+
+/// @notice `ArgusV6TaxHook`'s constructor arguments, i.e. its init code (R-FAC-2: the hook's init code embeds the Portal,
+///         the predicted escrow, the predicted locker and the PositionManager; R-HOOK-12: `locker` and
+///         `positionManager` are constructor immutables). Every field is known before the hook salt is mined (§5 step 5).
+///         P1c builder shape.
+struct TaxHookConfig {
+    address poolManager;
+    address portal;
+    address escrow;
+    address locker;
+    address positionManager;
+    address router; // the FeeRouter (R-FR-1): surcharge + reclassified are minted to it
+    address laneExecutor;
+    address quoteRegistry; // the shared bond price (R-QR-7)
+    address quote;
+    uint16 buyTaxBps;
+    uint16 sellTaxBps;
 }
