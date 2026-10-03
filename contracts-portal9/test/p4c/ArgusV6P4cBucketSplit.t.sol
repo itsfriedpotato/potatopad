@@ -158,9 +158,7 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
     /// and both orderings: Σ cap_g ≤ CAP, each level ≤ its cap_g, each group's charge ≤ its own level, and
     /// Σ charges ≤ CAP + CAP·h/1,200 from the first crank.
     /// The budgets are what the executor READS (mocked `laneBudget`), always below the real lane budgets, so every
-    /// draw is real and succeeds.
-    /// forge-config: default.fuzz.runs = 64
-    /// forge-config: ci.fuzz.runs = 512
+    /// draw is real and succeeds. Runs: the profile defaults (512; `ci` 5,000), restored in R16a (v2.20 §0.11 Q8).
     function testFuzz_I_12_perGroupLevels(uint256 seed) public {
         uint16[2][4] memory t = [[uint16(100), 100], [uint16(200), 200], [uint16(1_000), 1_000], [uint16(100), 1_000]];
         uint256 ti = seed % 4;
