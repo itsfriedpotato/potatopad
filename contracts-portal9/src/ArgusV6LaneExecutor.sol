@@ -28,15 +28,6 @@ import {IArgusLockVault} from "./interfaces/IArgusLockVault.sol";
 import {ArgusV6Fees} from "./libraries/ArgusV6Fees.sol";
 import {Lane, CrankGroup, SkipReason, LaunchRecord} from "./types/ArgusV6Types.sol";
 
-/// @notice The escrow views the executor reads. All are public on `ArgusV6Escrow` (P1b) but not declared on
-///         `IArgusV6Escrow`, which this phase may not edit (P4a report: missing pieces).
-interface IArgusV6EscrowLaneViews {
-    function token() external view returns (address);
-    function quote() external view returns (address);
-    function laneExecutor() external view returns (address);
-    function laneBudget(Lane lane) external view returns (uint256);
-}
-
 /// @title ArgusV6LaneExecutor - permissionless lane cranks with the buyback bucket (PRD §6.14, DEC-1 option C)
 /// @notice R-EX-0: one singleton, two groups per launch. BUY = the burn and lock lanes in ONE swap, the tokens split
 ///         pro rata to the quote each lane put in (burn share to 0x…dEaD, lock share to the lock vault). LIQUIDITY =
@@ -237,8 +228,8 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
             IERC721(address(positionManager)).ownerOf(r.positionId) != r.locker
                 || IArgusV6Locker(r.locker).positionId() != r.positionId
         ) revert PositionMismatch(token);
-        IArgusV6EscrowLaneViews e = IArgusV6EscrowLaneViews(r.escrow);
-        if (e.token() != token || e.quote() != r.quote || e.laneExecutor() != address(this)) {
+        IArgusV6Escrow e = IArgusV6Escrow(r.escrow);
+        if (address(e.token()) != token || e.quote() != r.quote || e.laneExecutor() != address(this)) {
             revert EscrowMismatch(token);
         }
 
@@ -254,12 +245,12 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         c.sqrtLower = IArgusV6Locker(r.locker).sqrtPriceLowerX96();
         c.sqrtUpper = IArgusV6Locker(r.locker).sqrtPriceUpperX96();
         (c.lo, c.hi) = c.q0 ? (Q192 / c.sqrtUpper, Q192 / c.sqrtLower) : (uint256(c.sqrtLower), uint256(c.sqrtUpper));
-        c.minCrankRaw = IArgusV6Escrow(r.escrow).minCrankRaw();
+        c.minCrankRaw = e.minCrankRaw();
     }
 
     /// @dev The live reads; repeated for the second group of `crank` after the first one executed.
     function _read(Ctx memory c) internal view {
-        IArgusV6EscrowLaneViews e = IArgusV6EscrowLaneViews(c.escrow);
+        IArgusV6Escrow e = IArgusV6Escrow(c.escrow);
         c.budgetBurn = e.laneBudget(Lane.BURN);
         c.budgetLock = e.laneBudget(Lane.LOCK);
         c.budgetLiquidity = e.laneBudget(Lane.LIQUIDITY);
@@ -704,12 +695,12 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
     {
         Bucket memory b = _bucket[token];
         IArgusV6Token t = IArgusV6Token(token);
-        IArgusV6EscrowLaneViews e = IArgusV6EscrowLaneViews(t.escrow());
+        IArgusV6Escrow e = IArgusV6Escrow(t.escrow());
         (capBuy, capLiq) = _groupCaps(
             b.cap != 0 ? b.cap : _capOf(t.hook()),
             e.laneBudget(Lane.BURN) + e.laneBudget(Lane.LOCK),
             e.laneBudget(Lane.LIQUIDITY),
-            IArgusV6Escrow(address(e)).minCrankRaw()
+            e.minCrankRaw()
         );
         (levelBuy, levelLiq) = _levelsNow(b, capBuy, capLiq);
     }
