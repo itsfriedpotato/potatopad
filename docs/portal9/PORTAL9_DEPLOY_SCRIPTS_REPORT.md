@@ -89,7 +89,7 @@ After bundle 1 (bundle 2 optional), it checks:
 
 On the fork: 0 mismatches after bundle 1 and after bundle 2; **exactly 1** after EURC's `minCrankRaw` is raised by 1 raw unit.
 
-### 3.5 Etherscan inputs (`docs/portal9/deploy/etherscan/`)
+### 3.5 Etherscan inputs (`docs/portal9/deploy/etherscan/`; generated, not committed since v2.20 Q12)
 
 - One `<Name>.standard-input.json` per contract (17).
 - Each holds exactly the sources listed in that contract's build metadata, read from the checkout and checked against the metadata's keccak-256, with its settings. The Portal's input comes from the linked build and carries `libraries: {src/libraries/ArgusV6LaunchMath.sol: {ArgusV6LaunchMath: 0x4593…5331}}`.
@@ -134,23 +134,62 @@ cd contracts-portal9 && forge script script/DeployPortal9Line.s.sol:DeployPortal
 | Signer set (3, threshold 2) | Safe calls `IdentityClaims.setSignerSet` after the checker passes | v2.14 |
 | A funded deploy key | ~41.1M gas of USDC (Arc gas) for 25 transactions | §6 |
 
-### 5.2 R18, testnet rehearsal (draft)
+### 5.2 R18, the rehearsal (done; v2.20 §10 step 0)
 
-Machine: M's Mac. The testnet has no Uniswap v3/v4 (last checked 2026-09-06), so R18 needs a testnet config with its own pools (Q7).
+Spec v2.20 replaced the testnet run with a local anvil fork of Arc mainnet. R18 ran it end to end on 2026-10-03; the
+report is `PORTAL9_R18_REHEARSAL.md`:
 
-1. Write `docs/portal9/deploy/portal9-deploy-config.testnet.json` (its chain id, the v4 stack and pools it deploys, the stand-in Safe, pauser, deployer, wallets and a test lock vault).
-2. `export PORTAL9_CONFIG=$PWD/docs/portal9/deploy/portal9-deploy-config.testnet.json PORTAL9_PREDICTED=$PWD/docs/portal9/deploy/portal9-predicted-addresses.testnet.json`
-3. `tools/portal9-deploy predict && tools/portal9-deploy bundle && tools/portal9-deploy etherscan --verify`
-4. Stage A: `forge script script/DeployPortal9Line.s.sol:DeployPortal9Line --rpc-url <testnet> --sender <deployer>` (simulate), then the same with `--broadcast` and the deploy key's wallet flag. **M runs the broadcast, not an agent.**
-5. Stage B: `forge script script/DeployPortal9Portal.s.sol:DeployPortal9Portal --libraries src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath:<line.LaunchMath> --out out/linked --cache-path cache/linked --rpc-url <testnet> --sender <deployer>`, simulate then broadcast.
-6. The Safe loads `portal9-safe-bundle-configure.json` in the Transaction Builder and executes it, then funds and executes `portal9-safe-bundle-baskets.json`.
-7. `forge script script/CheckPortal9.s.sol:CheckPortal9 --rpc-url <testnet>`: must print `Portal9 check passed`.
-8. Submit the Etherscan inputs by hand (v2.12); seed the per-launch exact matches (§10 step 5).
-9. Safe: `setSignerSet`, then the canary (§10 step 6), then `unpause`.
+- 325 transactions, all succeeded;
+- the deploy is 41,158,760 gas over 25 transactions;
+- the checker reported 0 mismatches;
+- every quote and basket launched, cranked and claimed.
 
-### 5.3 P7, Arc mainnet (draft)
+Re-run it with `tools/portal9-rehearsal all` (the node command is in the tool's header and the report's §2).
 
-Same as §5.2 with the committed config. Before step 3, re-measure at the head and get M's approval of the diff, and move the fork tests' `PIN` to that block. Unset `PORTAL9_CONFIG` / `PORTAL9_PREDICTED`. The checker must pass before the canary, and the canary before `unpause`.
+### 5.3 P7, Arc mainnet (updated after R18)
+
+Machine: M's Mac, repo root `~/Desktop/"Agent Mac"/argus-portal9`, on the commit being deployed (clean checkout). **M
+runs every broadcast with the deploy key's wallet flag; an agent never does.** `--slow` waits for each receipt.
+
+1. **Inputs** (§5.1):
+   - fill the six addresses in `docs/portal9/deploy/portal9-deploy-config.json` (the Safe and the lock vault must have code);
+   - re-measure at the head: `tools/deploy-config/measure.py --block <head> --no-head --write`;
+   - M approves the diff; commit.
+   - Unset `PORTAL9_CONFIG` / `PORTAL9_PREDICTED`.
+2. **Rehearse the filled config** (optional, R18 Q6): a copy as `portal9-deploy-config.anvil.json` with the head as the
+   pin, then `tools/portal9-rehearsal all`.
+3. **Offline:**
+   - `tools/portal9-deploy predict`
+   - `tools/portal9-deploy bundle` (the two batch files plus their `.md` notes)
+   - `tools/portal9-deploy etherscan --verify` (generated, not committed, v2.20 Q12)
+4. **Stage A**, simulate then broadcast:
+   - `cd contracts-portal9 && forge script script/DeployPortal9Line.s.sol:DeployPortal9Line --rpc-url "$ARC_RPC_URL" --sender <deployer>`
+   - then the same with `--broadcast --slow <wallet flag>`.
+   - 16 transactions, 35.6M gas.
+5. **Stage B**, simulate then broadcast:
+   - `forge script script/DeployPortal9Portal.s.sol:DeployPortal9Portal --libraries src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath:<line.LaunchMath> --out out/linked --cache-path cache/linked --rpc-url "$ARC_RPC_URL" --sender <deployer>`
+   - then `--broadcast --slow <wallet flag>`.
+   - 9 transactions, 5.6M gas.
+   - It ends with `portal.wire` (R-POR-11). No quote is admitted yet, so no launch can start.
+6. **Bundle 1:**
+   - the Safe loads `portal9-safe-bundle-configure.json` in the Transaction Builder (its checksum validates);
+   - the signers check it against `portal9-safe-bundle-configure.md`;
+   - execute: 27 transactions in one batch, ~2.8M gas. `pause()` comes first.
+7. **Fund the Safe** for bundle 2: 1.0 USDC, 0.444217 EURC, 31.10 ARGUS (from the treasury, v2.20 Q6; each test transfer returns to the Safe).
+8. **Bundle 2:** `portal9-safe-bundle-baskets.json`, 6 transactions, ~3.1M gas.
+9. **Checker:** `forge script script/CheckPortal9.s.sol:CheckPortal9 --rpc-url "$ARC_RPC_URL"` must print `Portal9 check passed` (R18: 158 checks).
+10. **Verify:** submit the Etherscan inputs and Sourcify; byte-match (§10 step 5).
+11. **Signer set:** the Safe calls `IdentityClaims.setSignerSet(<3 signers>, 2)`.
+12. **Unpause, then the canary.** A launch reverts while paused (`ArgusV6Portal.sol:294`), so the spec's "canary, then unpause" cannot run as written (R18 D4; R18 Q1 proposes a Safe batch with no public window).
+    - The Safe calls `LineControl.unpause()`. The pauser stands by to pause if the canary fails.
+    - Then, from the canary wallet (`--sender <canary> --broadcast --slow <wallet flag>`), in `contracts-portal9`:
+      1. `forge script script/CanaryPortal9.s.sol:CanaryPortal9Launch`: one launch per admitted quote and standard basket (7).
+      2. `CanaryPortal9Trade` ×8, at least one block apart: $50 buys through Arc's UniversalRouter, 6-field v4 struct.
+      3. `CanaryPortal9Status` (read-only), until `PORTAL9_CANARY_CONVERGED 7/7`.
+      4. `CANARY_CREATOR=<canary> forge script script/CanaryPortal9.s.sol:CanaryPortal9Crank`: one crank each; both groups executed in R18.
+      5. `CanaryPortal9Claim`: one creator claim each.
+    - Seed the per-launch exact-match verifications from the canary's contracts (§10 step 5).
+    - Then the CTO and recovery dry-runs (§10 step 6).
 
 ## 6. Gas (Arc fork, 23,926,200; execution gas measured around each call)
 
