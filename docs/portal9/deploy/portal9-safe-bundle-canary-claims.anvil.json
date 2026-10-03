@@ -1,0 +1,50 @@
+{
+  "version": "1.0",
+  "chainId": "5042",
+  "createdAt": 1790967813000,
+  "meta": {
+    "name": "Portal 9 canary claims (10 step 6)",
+    "description": "Portal 9 canary claims (spec v2.21 10 step 6), ONE Safe transaction of 7 calls: claimCreator on each canary launch's escrow (pays the Safe). Run after the canary buys and cranks, while launches are still paused. Per-transaction notes: the .md file beside this bundle.",
+    "txBuilderVersion": "1.16.5",
+    "createdFromSafeAddress": "0x37EDF89E32aa6787dE071f97C821bF6178692328",
+    "createdFromOwnerAddress": "",
+    "checksum": "0x9f435032f6d67e9a13543bd280a1d6ed56051a47592cfd94fee8d4624bf88aaf"
+  },
+  "transactions": [
+    {
+      "to": "0x8E864456ae5E904ceDbf0f5c5a0DbB2A6A662663",
+      "value": "0",
+      "data": "0x232adc65"
+    },
+    {
+      "to": "0x9c4a8038cEA5e7354F90e5502d806878064f5054",
+      "value": "0",
+      "data": "0x232adc65"
+    },
+    {
+      "to": "0xC5f8162d915A8642803a338ca9A97725A0685A03",
+      "value": "0",
+      "data": "0x232adc65"
+    },
+    {
+      "to": "0x521AF13f72521B0a376A5c37B6D3F86F671f97FF",
+      "value": "0",
+      "data": "0x232adc65"
+    },
+    {
+      "to": "0x73f6341878010BA7c56A32511DFf1e2ADb28c226",
+      "value": "0",
+      "data": "0x232adc65"
+    },
+    {
+      "to": "0x3bebFFe7b472A0231930C9Ce652C2f24cBe66BF7",
+      "value": "0",
+      "data": "0x232adc65"
+    },
+    {
+      "to": "0x83e0B68b751B9f7F9dFbE7bf023cCF088C8d4EB6",
+      "value": "0",
+      "data": "0x232adc65"
+    }
+  ]
+}

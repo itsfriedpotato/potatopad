@@ -539,7 +539,11 @@ contract ArgusV6DeployScriptsTest is Test {
             assertTrue(ArgusV6Portal(portal).isPortal9Launch(token), names[i]);
             assertEq(ArgusV6CreatorRegistry(l.creatorRegistry).creatorOfRecord(token), TEST_SAFE, "Safe = creator");
             assertEq(ArgusV6CreatorRegistry(l.creatorRegistry).payeesOf(token)[0], TEST_SAFE, "Safe = payout");
-            assertEq(IERC20(q[i]).allowance(TEST_SAFE, portal), 0, "the seed approval is spent exactly");
+            assertLe(
+                IERC20(q[i]).allowance(TEST_SAFE, portal),
+                (seed * 100 + 9_999) / 10_000,
+                "the approval left over is at most the 1% seed tolerance"
+            );
             tokens[i] = token;
         }
         assertEq(ArgusV6Portal(portal).launchCount(), 7);

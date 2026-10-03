@@ -136,7 +136,10 @@ abstract contract Portal9Canary is Portal9Bundles {
 
     /// @notice The canary launch's parameters for `creator` (the Safe): default canary name, symbol, taxes and
     ///         allocation, payout WALLET = the creator, no snipe list, no opening buy, the hook salt mined for the
-    ///         creator. `maxSeedQuote` = `seed` exactly (the Safe approves exactly this amount).
+    ///         creator. `maxSeedQuote` = the seed read now plus `CANARY_SEED_TOLERANCE_BPS` (default 100 = 1%, rounded
+    ///         up), and the Safe approves exactly `maxSeedQuote`. R17c measured why it cannot be the seed exactly: the
+    ///         TWAP-priced seeds moved by one raw unit within minutes on the static anvil fork (EURC 8,885 -> 8,886), and
+    ///         a launch with `maxSeedQuote` below the live seed reverts `SeedTooExpensive`.
     function _canaryParams(Portal9Line memory l, ArgusV6Portal portal, address creator, address quote, uint256 deadline)
         internal
         view
@@ -153,17 +156,19 @@ abstract contract Portal9Canary is Portal9Bundles {
         p.payout.mode = PayoutMode.WALLET;
         p.payout.wallet = creator;
         (p.expectedTermsHash, seed,,,) = portal.previewTerms(quote, BUY_TAX, SELL_TAX, p.alloc);
-        p.maxSeedQuote = seed;
+        uint256 tol = vm.envOr("CANARY_SEED_TOLERANCE_BPS", uint256(100));
+        p.maxSeedQuote = seed + (seed * tol + 9_999) / 10_000;
         p.maxLaunchFee = 0;
         p.deadline = deadline;
         bytes32 hh = portal.hookInitCodeHash(creator, p.partsSalt, quote, BUY_TAX, SELL_TAX);
         (p.hookSalt,) = HookSaltMiner.mine(l.hookFactory, hh, 0);
     }
 
-    /// @notice One canary launch as ONE Safe transaction (v2.21 §10 step 6): `quote.approve(Portal, seed)` ->
+    /// @notice One canary launch as ONE Safe transaction (v2.21 §10 step 6): `quote.approve(Portal, maxSeedQuote)` ->
     ///         `LineControl.unpause()` -> `Portal.launch` (the Safe is the creator) -> `LineControl.pause()`. A basket
     ///         quote first mints exactly the seed's basket units for the Safe (each constituent approved for exactly
-    ///         `amountsFor(seed, true)`, then `Basket.mint`): the Safe holds no basket units after bundle 2.
+    ///         `amountsFor(maxSeedQuote, true)`, then `Basket.mint(maxSeedQuote)`): the Safe holds no basket units after
+    ///         bundle 2. Returns the seed read now; the launch pulls the live seed (<= maxSeedQuote).
     function _canaryTxs(
         Portal9Line memory l,
         ArgusV6Portal portal,
@@ -175,46 +180,23 @@ abstract contract Portal9Canary is Portal9Bundles {
         LaunchParams memory p;
         (p, seed) = _canaryParams(l, portal, safe, quote, deadline);
         token = _token(portal, safe, quote);
-        address[] memory cs;
-        uint256[] memory need;
-        if (ArgusV6BasketFactory(l.basketFactory).isBasket(quote)) {
-            cs = ArgusV6Basket(quote).constituents();
-            need = ArgusV6Basket(quote).amountsFor(seed, true);
-        }
-        t = new SafeTx[](cs.length + (cs.length == 0 ? 4 : 5));
-        uint256 n;
-        for (uint256 j; j < cs.length; ++j) {
-            n = _push(
-                t,
-                n,
-                cs[j],
-                abi.encodeCall(IERC20.approve, (quote, need[j])),
-                string.concat(
-                    name,
-                    " canary: approve(basket, ",
-                    vm.toString(need[j]),
-                    ") on constituent ",
-                    vm.toString(cs[j]),
-                    " (exactly what minting the seed pulls)"
-                )
-            );
-        }
-        if (cs.length != 0) {
-            n = _push(
-                t,
-                n,
-                quote,
-                abi.encodeCall(ArgusV6Basket.mint, (seed, safe)),
-                string.concat(name, " canary: Basket.mint(", vm.toString(seed), ", Safe) (the seed in basket units)")
-            );
-        }
+        uint256 nc = ArgusV6BasketFactory(l.basketFactory).isBasket(quote)
+            ? ArgusV6Basket(quote).constituents().length
+            : 0;
+        t = new SafeTx[](nc + (nc == 0 ? 4 : 5));
+        uint256 n = nc == 0 ? 0 : _basketPrelude(t, ArgusV6Basket(quote), name, p.maxSeedQuote, safe);
         n = _push(
             t,
             n,
             quote,
-            abi.encodeCall(IERC20.approve, (address(portal), seed)),
+            abi.encodeCall(IERC20.approve, (address(portal), p.maxSeedQuote)),
             string.concat(
-                name, " canary: approve(Portal, ", vm.toString(seed), ") (exactly the seed = maxSeedQuote, R-POR-6)"
+                name,
+                " canary: approve(Portal, ",
+                vm.toString(p.maxSeedQuote),
+                ") (exactly maxSeedQuote: the seed read now, ",
+                vm.toString(seed),
+                " plus the tolerance; the launch pulls the live seed, R-POR-6)"
             )
         );
         n = _push(
@@ -244,6 +226,40 @@ abstract contract Portal9Canary is Portal9Bundles {
             l.lineControl,
             abi.encodeCall(ArgusV6LineControl.pause, ()),
             string.concat(name, " canary: LineControl.pause() (launches paused again before the transaction ends)")
+        );
+    }
+
+    /// @notice A basket canary's first calls: each constituent approved for exactly what minting `amount` pulls, then
+    ///         `Basket.mint(amount, safe)`. Returns the next index.
+    function _basketPrelude(SafeTx[] memory t, ArgusV6Basket b, string memory name, uint256 amount, address safe)
+        internal
+        view
+        returns (uint256 n)
+    {
+        address[] memory cs = b.constituents();
+        uint256[] memory need = b.amountsFor(amount, true);
+        for (uint256 j; j < cs.length; ++j) {
+            n = _push(
+                t,
+                n,
+                cs[j],
+                abi.encodeCall(IERC20.approve, (address(b), need[j])),
+                string.concat(
+                    name,
+                    " canary: approve(basket, ",
+                    vm.toString(need[j]),
+                    ") on constituent ",
+                    vm.toString(cs[j]),
+                    " (exactly what minting maxSeedQuote pulls)"
+                )
+            );
+        }
+        n = _push(
+            t,
+            n,
+            address(b),
+            abi.encodeCall(ArgusV6Basket.mint, (amount, safe)),
+            string.concat(name, " canary: Basket.mint(", vm.toString(amount), ", Safe) (maxSeedQuote in basket units)")
         );
     }
 
@@ -355,7 +371,7 @@ contract CanaryPortal9SafeBundles is Portal9Canary {
             name,
             " (spec v2.21 10 step 6, R18 Q1), ONE Safe transaction of ",
             vm.toString(t.length),
-            " calls: approve the Portal for exactly the seed, unpause, launch (the Safe is the creator and payout",
+            " calls: approve the Portal for exactly maxSeedQuote (the seed + 1%), unpause, launch (the Safe is the creator and payout",
             " wallet), pause. Launches are paused before and after it. Execute only while LineControl is paused, after",
             " the configure and baskets bundles and the checker. Per-transaction notes: the .md file beside this bundle."
         );

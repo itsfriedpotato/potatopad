@@ -206,3 +206,130 @@ The production scripts' own behaviour matched the written sequence everywhere:
 4. **The rehearsal files in the repo** (§6, ~150 KB: the anvil config, its predictions, bundles and run log). Keep them committed as the R18 evidence, or keep only the config and the driver?
 5. **Front-end / keeper encoding:** Arc's UniversalRouter takes the 6-field v4 swap struct (D5). Note it for the site and the keeper (off-chain backlog)?
 6. **R18 again before P7?** Re-run `tools/portal9-rehearsal all` against the P7 re-measured config (with the head block as the pin) before the mainnet deploy? It is RPC-bound (the fork reads and the mined blocks); a fresh node plus the two via-IR predictions took well under an hour here.
+
+## R17c: canary as Safe transactions
+
+Run R17c, against spec v2.21 (§0.13 R18 Q1, §10 step 6, I-13), 2026-10-03, on branch `portal9/deploy-scripts`. It
+supersedes this report's §2 rows 12–18 (`signers` with its unpause, `fundcreator`, `launch`, and the creator's trades, cranks and claim) and question 1. Everything
+above is the R18 run as it was.
+
+### What changed
+
+- **The canary is one Safe transaction per canary launch.** Each one runs `approve(Portal, maxSeedQuote)` →
+  `LineControl.unpause()` → `Portal.launch` → `LineControl.pause()`.
+  - In each launch, the Safe is the creator and payout wallet, the hook salt is mined for the Safe, the parameters are
+    the canary defaults (taxes 300/500, allocation 2,000 × 5) and there is no opening buy.
+  - A basket's batch first approves its constituents and mints `maxSeedQuote` basket units (7 calls instead of 4). The
+    Safe holds no basket units after bundle 2, so the batch cannot work without this.
+  - The Arc quotes (USDC, EURC, cirBTC, WETH, ARGUS) need nothing extra. The native-USDC ERC-20 interface takes a
+    plain `approve`.
+- **Files.** `tools/portal9-deploy bundle --rpc-url <url>` writes `portal9-safe-bundle-canary-<name>.json` (7) and
+  `portal9-safe-bundle-canary-claims.json`.
+  - Each has a sidecar `.md` and the Transaction Builder checksum, in the R17b schema.
+  - The canary needs the live line: the seed at the live price and the basket addresses. So it runs as a read-only
+    forge script simulation after bundle 2 and the checker.
+  - The script that launched from an EOA (`CanaryPortal9Launch`) is removed.
+- **New order.** The driver (`tools/portal9-rehearsal`) and the runbook (`PORTAL9_DEPLOY_SCRIPTS_REPORT.md` §5.3) now
+  run:
+  1. stage A, stage B, bundle 1, bundle 2, the checker and the stand-in signer set;
+  2. the seven canary Safe transactions;
+  3. the canary trader's buys, convergence, the keeper's cranks and the Safe's claims batch;
+  4. the CTO and recovery dry-runs as `eth_call`;
+  5. the final `unpause`.
+
+  The old "unpause, then canary" order is gone from both.
+- **How the stand-in Safe runs a batch.** `StandInSafe.exec` runs a batch as ONE transaction by DELEGATECALLing Arc's
+  MultiSendCallOnly v1.4.1 (`0x9641…02e2`, present at 23,926,200), the way the Transaction Builder does. An owner
+  (`0x0A11CE`, unlocked) sends it. The stand-in checks no signatures.
+- **Fork test** `test_deployScripts_canaryAsSafeTransactions`:
+  - paused before and after each batch;
+  - a non-Safe `launch` reverts `LaunchesPaused` between batches;
+  - the Safe is creator of record and payee;
+  - 8 buys per launch while paused;
+  - every reference converges after 300 blocks;
+  - each crank spends lane budget while paused;
+  - the claims batch pays the Safe.
+
+### Commands (run 2, the one that passed)
+
+```
+# the node: the R18 command with a NEW state file (fresh node, the fork cache under $TMPDIR/p9-r18/home reused)
+HOME=$TMPDIR/p9-r18/home anvil --host 127.0.0.1 --port 8545 --accounts 0 --auto-impersonate \
+  --fork-url https://5042.rpc.thirdweb.com --fork-block-number 23926200 --retries 20 --fork-retry-backoff 2000 \
+  --compute-units-per-second 100 --chain-id 5042 --state $TMPDIR/p9-r17c/state2.json --state-interval 60
+# everything, in order
+RUN_LABEL="R17c run 2" tools/portal9-rehearsal all
+#   node usdc gas standins predict stageA stageB bundle1 fundsafe bundle2 check signers fundcanary canarybundle
+#   canary fundtrader trade converge crank claim dryrun unpause
+```
+
+All 309 transactions succeeded, 155,591,313 gas in total; the log is in
+`deploy/portal9-rehearsal-log.anvil.txt` under `# R17c run 2`. The node was stopped afterwards.
+
+| Step | Txs | Gas | Result |
+|---|---|---|---|
+| stage A / stage B | 16 / 9 | 35,569,391 / 5,589,369 | same as R18 |
+| bundle 1 + bundle 2 (tx by tx, as R18) | 33 | 5,924,792 | |
+| checker | 0 | — | 158 checks, 0 mismatches |
+| signer set (no unpause) | 1 | 205,679 | |
+| canary (7 Safe transactions) | 7 | 76,236,763 | table below |
+| trades (8 rounds × 7 buys + approvals) | 216 | 22,482,323 | `launchesPaused = true` throughout |
+| converge | — | — | 7/7 after 100 mined blocks (block 23,926,620) |
+| cranks (keeper) | 7 | 7,324,078 | paused |
+| the Safe's claims batch | 1 | 1,304,002 | the Safe's USDC 5,979,661 → 7,659,661 (+1.68 USDC on the USDC launch alone) |
+| dry-runs (`eth_call`, from the desk / the Safe) | 0 | — | 7 × `ctoApply` ok, 7 × `recoverLeg` ok, creator of record unchanged |
+| final unpause | 1 | 28,075 | `launchesPaused = false` |
+
+### Gas per canary Safe transaction (Arc block: 30M)
+
+| Canary | Calls | Rehearsal receipt gas | Fork test (`exec` only) | Tx hash (run 2) |
+|---|---|---|---|---|
+| USDC | 4 | 10,759,813 | 10,662,974 | `0x93e3e108…ee7acc` |
+| EURC | 4 | 10,840,015 | 10,660,951 | `0x2a462765…7d9e8` |
+| cirBTC | 4 | 10,917,256 | 10,691,133 | `0x3db4a89e…fc9b6` |
+| WETH | 4 | 10,839,069 | 10,679,378 | `0x726b8433…e889` |
+| ARGUS | 4 | 10,845,977 | 10,661,213 | `0x95b17602…19e66` |
+| bUSDC-EURC | 7 | 11,011,646 | 10,828,444 | `0xf7ffeb06…694c1` |
+| bUSDC-ARGUS | 7 | 11,022,987 | 10,826,307 | `0xd323a03c…eceac` |
+| claims batch | 7 | 1,304,002 | — | `0x49accef9…812f4` |
+
+The largest canary transaction is 11.02M gas, 36.7% of Arc's 30M block. The fork test asserts ≤ 15M for each.
+- **Why the rehearsal is higher than the fork test** (+0.10M to +0.23M): the receipt includes the 21,000 intrinsic gas
+  and ~2.5 KB of calldata, and the rehearsal's live seeds and mined blocks differ from the test's.
+- **Not measured:** a real Safe 1.4.1 adds its signature checks, nonce and event on top of the stand-in. That is
+  likely tens of thousands of gas; it does not change the margin.
+
+### Deviations and fixes
+
+| # | What | Fix |
+|---|---|---|
+| C1 | **Run 1 aborted at canary-EURC: `SeedTooExpensive` (`0x61f517dd`, traced with `cast call --trace`).** The batch set `maxSeedQuote` to exactly the seed read at generation (8,885); minutes later the live seed was 8,886 (ARGUS +0.01% too). The TWAP windows move with time even on a static fork. The USDC batch had gone through first. | `maxSeedQuote` = the seed read + 1% (`CANARY_SEED_TOLERANCE_BPS`, default 100, rounded up). The Safe approves exactly `maxSeedQuote`, and a basket mints `maxSeedQuote` units. The launch pulls the live seed. Because of this fix, "approve the Portal for exactly the seed" now means exactly `maxSeedQuote` (Q1). Run 2 ran on a fresh node. |
+| C2 | Run 1: `step_canary` split the bundle paths on the space in `Agent Mac`; `jq` read a broken path (exit 2). | `while read` over one path per line. |
+| C3 | The driver truncated the run log at `node`; the brief asks to append. | `node` appends a new `# <RUN_LABEL> rehearsal log` section. R18's log and run 1's partial log, with an ABORTED note, stay above run 2. |
+| C4 | `_canaryTxs` hit "stack too deep" under via-IR after C1. | The basket prelude moved into `_basketPrelude`. |
+
+C1 and C4 changed code committed in commit 2 (`40c259fe`). They are in this commit, and the fork test was re-run on
+them.
+
+### Questions
+
+1. **Seed tolerance.** Is 1% over the seed read at generation right for P7? Measured on the static fork: an exact seed
+   cannot survive even minutes. On mainnet, the batches wait for signatures. A rise of more than 1% before execution
+   reverts the whole Safe transaction, harmlessly, and needs a regenerate and re-sign.
+2. **Leftovers from the tolerance.** After each launch, up to 1% of the seed (≤ 0.01 cent) stays as the Safe's
+   allowance to the Portal. A basket also leaves the same amount of basket units in the Safe. Only the Safe's own
+   launches can use that allowance, because the Portal pulls from `msg.sender`. Accept, or add `approve(Portal, 0)` as
+   a fifth call (~5k gas)?
+3. **Deadline.** Each canary launch's deadline is 7 days from the read block (`CANARY_DEADLINE_SECONDS`). OK?
+4. **Claims as a Safe batch.** I added `portal9-safe-bundle-canary-claims.json`: one Safe transaction, `claimCreator()`
+   on each canary escrow, with the escrows predicted from the Safe. `claimCreator` is permissionless (it pays the
+   payee), so any wallet could do it instead. Keep the file?
+5. **P7 wallets.** Which wallets are the canary trader and the keeper (not the Safe, not the deploy key)? And does the
+   Safe send the trader's ~$2,800 from the treasury in its own transaction before step 12.4?
+6. **A real Safe in the rehearsal.** Arc has the Safe 1.4.1 singleton (`0x41675C09…7461a`) and MultiSendCallOnly.
+   The mandatory re-run before P7 (v2.21 R18 Q6) could use a real Safe proxy instead of the stand-in. The owners would
+   approve hashes while unlocked, so no key is needed. That would measure the real overhead and exercise
+   `execTransaction`. It changes the anvil config's Safe address. Do it?
+7. **Bundles 1 and 2 as one transaction each.** The rehearsal still applies them transaction by transaction, as in
+   R18. Run them through `exec` and MultiSendCallOnly like the canary (bundle 1 ~2.8M, bundle 2 ~3.1M gas)?
+8. **P7 canary files.** Commit the canary batches generated against mainnet as deploy evidence, like the anvil ones?

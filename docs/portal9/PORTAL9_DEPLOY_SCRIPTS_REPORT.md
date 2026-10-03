@@ -194,13 +194,16 @@ runs every broadcast with the deploy key's wallet flag; an agent never does.** `
        `tools/portal9-deploy bundle --rpc-url "$ARC_RPC_URL"`. It writes `portal9-safe-bundle-canary-<name>.json` per
        admitted quote and standard basket (USDC, EURC, cirBTC, WETH, ARGUS, bUSDC-EURC, bUSDC-ARGUS) and
        `portal9-safe-bundle-canary-claims.json`, each with its `.md`. Each canary file is ONE Safe transaction:
-       `approve(Portal, seed)` → `LineControl.unpause()` → `Portal.launch` (the Safe is the creator and payout wallet,
-       hook salt mined for the Safe, default canary parameters, no opening buy) → `LineControl.pause()`. A basket's
-       file first approves its constituents for exactly the seed's amounts and mints the seed's basket units (the Safe
-       holds none after bundle 2). The seed is read at the live price and `maxSeedQuote` equals it: if the quote's
-       price rises before execution the launch reverts `SeedTooExpensive`, the whole Safe transaction reverts and
-       nothing changes; regenerate and re-sign. Each launch's deadline is 7 days from the read block
-       (`CANARY_DEADLINE_SECONDS`).
+       `approve(Portal, maxSeedQuote)` → `LineControl.unpause()` → `Portal.launch` (the Safe is the creator and payout
+       wallet, hook salt mined for the Safe, default canary parameters, no opening buy) → `LineControl.pause()`. A
+       basket's file first approves its constituents for exactly what minting `maxSeedQuote` pulls and mints those
+       basket units (the Safe holds none after bundle 2). `maxSeedQuote` is the seed read at the live price plus 1%
+       (`CANARY_SEED_TOLERANCE_BPS`, default 100), and the approval is exactly that; the launch pulls the live seed,
+       so at most 1% of a cent of allowance is left, usable only by the Safe's own launches (the Portal pulls from
+       `msg.sender`). R17c measured why not the seed exactly: the TWAP-priced seeds moved by one raw unit within
+       minutes on a static fork, and the EURC batch reverted `SeedTooExpensive`. If the price rises more than 1%
+       before execution, the whole Safe transaction reverts and nothing changes; regenerate and re-sign. Each
+       launch's deadline is 7 days from the read block (`CANARY_DEADLINE_SECONDS`).
     3. **The Safe executes the seven canary files**, one Safe transaction each (fork test: 10.66M–10.69M gas for a
        quote, 10.83M for a basket, under Arc's 30M block; MultiSendCallOnly v1.4.1). Between them launches are paused
        and anyone else's `launch` reverts `LaunchesPaused`.

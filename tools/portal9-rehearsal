@@ -118,8 +118,9 @@ mine() { # blocks [seconds per block]
 
 step_node() {
   guard
-  : >"$LOG"
-  log "# R18 rehearsal log ($(date -u +%Y-%m-%dT%H:%MZ)); node $(cast rpc web3_clientVersion --rpc-url "$RPC"), chain 5042, block $(cast block-number --rpc-url "$RPC")"
+  # Appends (R17c): each run starts a new section, so earlier runs stay in the log.
+  [[ -s "$LOG" ]] && log ""
+  log "# ${RUN_LABEL:-R18} rehearsal log ($(date -u +%Y-%m-%dT%H:%MZ)); node $(cast rpc web3_clientVersion --rpc-url "$RPC"), chain 5042, block $(cast block-number --rpc-url "$RPC")"
   log "# step	tx	gas	status	command"
 }
 
@@ -281,7 +282,7 @@ step_canary() { # each canary batch as ONE Safe transaction; paused before and a
   guard
   local f name launch sel out
   sel=$(cast sig "LaunchesPaused()")
-  for f in $(canary_files); do
+  while IFS= read -r f; do # one path per line (the repo path has a space)
     name=$(basename "$f" .anvil.json)
     name=${name#portal9-safe-bundle-}
     paused true "$name"
@@ -293,7 +294,7 @@ step_canary() { # each canary batch as ONE Safe transaction; paused before and a
     log "$name	eth_call Portal.launch(<this batch's params>) from the trader $TRADER: reverted LaunchesPaused ($sel)"
     exec_batch "$name" "$f"
     paused true "$name"
-  done
+  done < <(canary_files)
   out=$(cd "$PROJ" && CANARY_CREATOR=$SAFE forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$RPC" 2>&1) ||
     { echo "$out" | tail -20; exit 1; }
   grep PORTAL9_CANARY_TOKEN <<<"$out" | sed 's/^ */canary	/' | tee -a "$LOG" >/dev/null
