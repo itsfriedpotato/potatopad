@@ -105,6 +105,9 @@ interface IArgusV6QuoteRegistry {
     function pricePools(address quote) external view returns (PricePool[] memory pools, uint16 maxDeviationBps);
     /// @notice §5 step 3 support: is this `keccak256(bytes(symbol))` the symbol of an admitted quote.
     function isQuoteSymbol(bytes32 symbolHash_) external view returns (bool);
+    /// @notice R-POR-8 (P1d name): `reader` was ever registered for a venue kind (never cleared, because pools snapshot
+    ///         their reader). The Portal reserves every registered price reader.
+    function isPriceReader(address reader) external view returns (bool);
 
     // ---------------------------------------------------------------- venues and readers (R-QR-3, R-QR-4, v2.10)
     function priceVenues(address factory) external view returns (bool approved, bytes32 kind);
