@@ -1,6 +1,6 @@
 # Portal 9 requirements index
 
-Source: `ARGUS_PORTAL9_PRD_FINAL_v2.12_2026-10-02.md` (v2.12; notes updated in the P2a v2.12 fix; the v2.11 index was updated in the P1a v2.11 fix from the v2.10 index, itself from the P1a index on v2.9 and the P0 index on v2.8 — the R-ID set and levels are unchanged across all five, `tools/check-reqs` verifies it). Status comes from §0 (open items) and §13 (engineering status key).
+Source: `ARGUS_PORTAL9_PRD_FINAL_v2.14_2026-10-02.md` (v2.14; the R-ID set and levels are unchanged since v2.8, `tools/check-reqs` verifies it). Status comes from §0 (open items) and §13 (engineering status key).
 
 **Count.** 115 R-IDs are defined in the spec. Counted with `grep -oE '\*\*R-[A-Z]+-[0-9]+[a-z]?' | sort -u`; every R-ID referenced anywhere in the spec is among them.
 
