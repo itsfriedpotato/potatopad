@@ -11,7 +11,8 @@ A test "cites" an R-ID when the ID appears in a `*.t.sol` file under the scanned
 
 Before measuring coverage it re-derives the R-ID set from the spec and fails (in both modes) if
 docs/portal9/REQUIREMENTS.md is missing an R-ID, lists one the spec does not define, or disagrees on its level.
-Off-chain rows are reported separately; --strict counts them too (see PORTAL9_P0_REPORT.md Q-REQ-1).
+Rows whose kind is OFF-CHAIN are excluded from MUST coverage and from --strict (PRD v2.9 §12: off-chain MUSTs are
+"tested in the off-chain build, and excluded from the contract repo's check"); they are listed separately.
 """
 import argparse, glob, os, re, sys
 
@@ -21,8 +22,14 @@ INDEX = os.path.join(DOCS, "REQUIREMENTS.md")
 ID = r"R-[A-Z]+-[0-9]+[a-z]?"
 
 
+def spec_version(path):
+    # Numeric version from the file name: "..._v2.10_..." -> (2, 10). A plain string sort puts v2.10 BEFORE v2.9.
+    m = re.search(r"_v(\d+(?:\.\d+)*)_", os.path.basename(path))
+    return tuple(int(x) for x in m.group(1).split(".")) if m else ()
+
+
 def spec_path():
-    specs = sorted(glob.glob(os.path.join(DOCS, "ARGUS_PORTAL9_PRD_FINAL_v*.md")))
+    specs = sorted(glob.glob(os.path.join(DOCS, "ARGUS_PORTAL9_PRD_FINAL_v*.md")), key=spec_version)
     if not specs:
         sys.exit("check-reqs: no spec in docs/portal9")
     return specs[-1]
@@ -94,21 +101,25 @@ def main():
     dirs = [os.path.join(ROOT, "contracts-portal9", "test")] + a.tests_dir
     cited = citations(dirs)
     unknown = sorted(set(cited) - set(rows))
-    must = [r for r, v in rows.items() if v["level"] == "MUST"]
+    offchain = sorted((r for r, v in rows.items() if v["level"] == "MUST" and v["kind"] == "OFF-CHAIN"),
+                      key=lambda r: list(rows).index(r))
+    must = [r for r, v in rows.items() if v["level"] == "MUST" and v["kind"] != "OFF-CHAIN"]
     covered = [r for r in must if r in cited]
     missing = [r for r in must if r not in cited]
-    offchain_missing = [r for r in missing if rows[r]["kind"] == "off-chain"]
 
     n_total = len(rows)
     n_removed = sum(1 for v in rows.values() if v["level"] == "REMOVED")
     print(f"spec: {os.path.relpath(spec, ROOT)}")
-    print(f"R-IDs: {n_total} defined ({len(must)} MUST, "
+    print(f"R-IDs: {n_total} defined ({len(must) + len(offchain)} MUST = {len(must)} on-chain + {len(offchain)} OFF-CHAIN, "
           f"{sum(1 for v in rows.values() if v['level'] == 'SHOULD')} SHOULD, "
           f"{sum(1 for v in rows.values() if v['level'] == 'MAY')} MAY, {n_removed} REMOVED); index consistent with spec")
     print(f"test files scanned: {sum(len(glob.glob(os.path.join(d, '**', '*.t.sol'), recursive=True)) for d in dirs)} "
           f"under {', '.join(os.path.relpath(d, ROOT) for d in dirs)}")
-    print(f"MUST coverage: {len(covered)}/{len(must)} cited by at least one test "
-          f"({len(missing)} uncited, of which {len(offchain_missing)} off-chain)")
+    print(f"MUST coverage (on-chain): {len(covered)}/{len(must)} cited by at least one test ({len(missing)} uncited)")
+    print(f"OFF-CHAIN MUSTs excluded from this check (v2.9 §12): {len(offchain)}: {' '.join(offchain)}")
+    cited_off = [r for r in offchain if r in cited]
+    if cited_off:
+        print(f"WARNING: tests cite OFF-CHAIN IDs, which no contract test can prove: {' '.join(cited_off)}")
     by_phase = {}
     for r in missing:
         by_phase.setdefault(rows[r]["phase"], []).append(r)
@@ -119,7 +130,7 @@ def main():
     if a.strict and missing:
         print("check-reqs --strict: FAIL")
         sys.exit(1)
-    print("check-reqs: " + ("PASS (strict)" if a.strict else "report only (P0) - not failing"))
+    print("check-reqs: " + ("PASS (strict)" if a.strict else "report only - not failing"))
 
 
 if __name__ == "__main__":

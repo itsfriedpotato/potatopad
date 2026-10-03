@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
+import {PoolKey} from "v4-core/types/PoolKey.sol";
+
 /// @title Argus Portal 9 (V6 line) shared types
-/// @notice Types named by PRD v2.8 (docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.8_2026-10-02.md). Declarations only, no
-///         logic. Where the PRD names a field but not its Solidity type, the type is a P0 builder choice and is listed
-///         in docs/portal9/PORTAL9_P0_REPORT.md §5 ("signatures chosen in P0"); P1 may change them.
+/// @notice Types named by PRD v2.10 (docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.10_2026-10-02.md). Declarations only, no
+///         logic. Where the PRD names a field but not its Solidity type, the type is a builder choice, listed in the
+///         phase report (P0 report §5; P1a report "new names"). Later phases may change them.
 
 /// @notice Payout mode (§3 "Payout mode"; R-CR-1).
 enum PayoutMode {
@@ -38,12 +40,17 @@ enum SkipReason {
 }
 
 /// @notice DEX venue kinds for `markPool` factory confirmation (R-TOK-5, R-LC-3). "Other kinds need a new LineControl."
+/// @dev Pool-lookup kinds only. Price venue kinds are separate and open (R-QR-3, v2.9/v2.10): `bytes32` ids.
 enum VenueKind {
     V2, // getPair(t0, t1)
     V3_FEE, // getPool(t0, t1, uint24 fee)
     CL_TICKSPACING, // getPool(t0, t1, int24 tickSpacing) - Aero Lite / Aerodrome-CL style
     ALGEBRA // poolByPair(t0, t1)
 }
+
+/// @dev Price venue kinds (R-QR-3) are NOT an enum since v2.10: they are open, `bytes32` ids the Safe registers in the
+///      QuoteRegistry together with their audited reader (`setPriceReader`). The day-1 ids are in
+///      `src/libraries/ArgusV6PriceVenueKinds.sol`; the registry itself knows none of them.
 
 /// @notice Quote kind (R-QR-1): a basket is priced from its constituents (§6.16).
 enum QuoteKind {
@@ -120,15 +127,46 @@ struct LaunchRecord {
     bool tokenIsToken0;
 }
 
-/// @notice One registered price pool for a quote (R-QR-1 `pricePools`: 1-3 readers, each with venue, pool,
-///         `twapWindow`, `minLiquidity`; R-QR-3).
-/// @dev `pool` is a bytes32 because a v4 cross-check pool is identified by its pool id, not an address (R-QR-4
-///      routes table). A v3 / Aero Lite pool address is stored left-padded. The `CHAINED` entry (R-QR-4, MAY) is
-///      not modelled in P0.
+/// @notice One price pool as the Safe registers it (R-QR-3, R-QR-4; input of `setPricePools`).
+/// @dev The venue's reader interprets the fields (v2.10: the reader confirms the pool against its factory). Day-1 kinds:
+///      - TWAP kinds (`UNI_V3_TWAP`, `AERO_LITE_TWAP`): `pool` is the pool address; `v4Key` must be empty.
+///      - `UNI_V4_SPOT` (v2.9): `pool` must be zero and `v4Key` is the FULL PoolKey. For ANY kind, the registry refuses a
+///        non-zero `v4Key.hooks` and, when a key is given, derives the pool id itself and requires the reader's to match.
+///      - `twapWindow` is in SECONDS (the unit `observe` takes); it must be 0 for a current-price-only kind (v2.10).
+///      - `minLiquidity`: harmonic-mean liquidity over the window (TWAP) or current in-range liquidity (v4 spot).
+struct PricePoolSpec {
+    address factory; // an approved price venue; its stored kind selects the reader
+    address pool;
+    PoolKey v4Key;
+    uint32 twapWindow;
+    uint128 minLiquidity;
+}
+
+/// @notice One registered price pool as stored and hashed (R-QR-1 `pricePools`: 1-3 per quote, each with its venue,
+///         pool, `twapWindow` and `minLiquidity`; `priceSourceHash` is keccak of the set).
+/// @dev The reader address and its `currentPriceOnly` declaration are snapshotted at registration, so replacing a
+///      venue kind's reader never changes an existing quote's price source behind `termsHash`: the Safe re-points the
+///      quote with `setPricePools`. The other currency of every pool is an admitted `isUsd` quote (USDC), whose
+///      decimals are `usdDecimals`.
 struct PricePool {
     address reader;
-    address factory;
-    bytes32 pool;
+    bool currentPriceOnly; // v2.10: declared by the reader; such a pool is never primary and never prices alone
+    bytes32 kind; // the venue kind (R-QR-3, v2.10: open, Safe-registered)
+    address pool; // TWAP: the pool. v4 spot: the PoolManager.
+    bytes32 poolId; // v4 spot: id derived from the PoolKey. TWAP: 0.
+    bool quoteIsToken0;
+    uint8 usdDecimals;
+    uint32 twapWindow;
+    uint128 minLiquidity;
+}
+
+/// @notice What a pool reader needs for one read (R-QR-3): the stored entry plus the quote's decimals.
+struct PriceRead {
+    address pool;
+    bytes32 poolId;
+    bool quoteIsToken0;
+    uint8 quoteDecimals;
+    uint8 usdDecimals;
     uint32 twapWindow;
     uint128 minLiquidity;
 }

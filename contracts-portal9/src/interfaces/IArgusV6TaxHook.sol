@@ -2,13 +2,12 @@
 pragma solidity 0.8.26;
 
 /// @title IArgusV6TaxHook - per-launch quote-only fee machine with 6909 booking and the reference price
-/// @notice PRD §4.1, §6.2, §6.15. Phase P1 for the fee machine; the reference tick (R-HOOK-8) and the
-///         outside-liquidity gate (R-HOOK-12) are listed under P4 in §12 although they live in this per-launch,
-///         immutable contract (see docs/portal9/PORTAL9_P0_REPORT.md §6, question Q-PH-1).
+/// @notice PRD §4.1, §6.2, §6.15. Phase P1, INCLUDING the reference tick (R-HOOK-8) and the outside-liquidity gate
+///         (R-HOOK-12); P4 proves them (v2.9 §12, answering P0 Q-PH-1).
 ///         - Permission bits 0x28CC = Portal 8's 0x20CC + BEFORE_ADD_LIQUIDITY (R-HOOK-1, R-HOOK-12).
 ///         - Fee per leg = the creator's tax exactly, `pips = legBps * 100`; no base fee, no pool fee (R-HOOK-2,
 ///           R-HOOK-2b). Bounds come only from the `ArgusV6Fees` library (`MIN_FEE_BPS = 100`,
-///           `MAX_FEE_BPS = 1_000`), which P1 creates (R-HOOK-2b).
+///           `MAX_FEE_BPS = 1_000`, src/libraries/ArgusV6Fees.sol) (R-HOOK-2b).
 ///         - Booking by ERC-6909 `mint`, never `take`, at every fee site (R-HOOK-3).
 ///         - Exemption classes FULL / SURCHARGE-ONLY / public (R-HOOK-4); `hookData` SEED/OPENING honoured only when
 ///           `sender == portal` (R-POR-7).

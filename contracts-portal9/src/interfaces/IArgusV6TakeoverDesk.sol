@@ -12,14 +12,14 @@ pragma solidity 0.8.26;
 ///           `now >= lastActive + inactivityWindow` (R-CTO-4); on-chain activity hard-blocks a CTO.
 ///         - Rejections, expiry and cancellations never push funds: pull refunds only (R-CTO-5); no early
 ///           withdrawal (R-CTO-6).
-/// @dev NOT DECLARED - PRD CONFLICT: R-CTO-3 names the entry point `apply(token, uint256 tweetId, string contact)`,
-///      but `apply` is a reserved keyword in Solidity 0.8.26 (solc: "Expected identifier but got reserved keyword
-///      'apply'"). It cannot compile under that name. The rename is M's call - see PORTAL9_P0_REPORT.md §6, Q-CTO-1.
-///      Also not yet named by the PRD: the CTO-parameter setters (R-CTO-2, §7) and their events - P2.
+/// @dev v2.9: the entry point is `applyForTakeover` (`apply` is a reserved word in Solidity; P0 Q-CTO-1) and the
+///      R-CTO-4 error is `PayeeStillActive` (the registry's `PayeeActive` EVENT keeps its name; P0 Q-NAME-1).
+///      Not yet named by the PRD: the CTO-parameter setters (R-CTO-2, §7) and their events - P2 names them.
 interface IArgusV6TakeoverDesk {
     // ---------------------------------------------------------------- errors
-    /// @notice R-CTO-4: within `inactivityWindow` of `registry.lastActive(token)`. Even the Safe can't override.
-    error PayeeActive();
+    /// @notice R-CTO-4 (v2.9 name): within `inactivityWindow` of `registry.lastActive(token)`. Even the Safe can't
+    ///         override.
+    error PayeeStillActive();
     /// @notice R-CTO-4: more than one application open ("nobody wins").
     error Contested();
 
@@ -32,6 +32,13 @@ interface IArgusV6TakeoverDesk {
     event Expired(uint256 indexed appId);
     event RefundCredited(address indexed applicant, uint256 amount);
     event RefundWithdrawn(address indexed applicant, uint256 amount);
+
+    // ---------------------------------------------------------------- applicant (R-CTO-3)
+    /// @notice R-CTO-3 (v2.9 name): the token is a Portal 9 launch; the applicant is not reserved; pulls
+    ///         `snap.holdBps x totalSupply / 10,000` tokens and `snap.fee` USDC using the parameters snapshotted into
+    ///         the application; emits `Applied`. Identity launches are eligible; several applications make the token
+    ///         contested.
+    function applyForTakeover(address token, uint256 tweetId, string calldata contact) external returns (uint256 appId);
 
     // ---------------------------------------------------------------- Safe (R-CTO-4, R-CTO-5)
     /// @notice Atomically: `registry.ctoApply`, burn `burnBps` of supply to 0x...dEaD, return the rest of the

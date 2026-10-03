@@ -45,10 +45,12 @@ remappings = [
     "v4-core/=lib/v4-core/src/",
     "v4-periphery/=lib/v4-periphery/",
     "permit2/=lib/permit2/",
+    # v4-core's nested solmate (pinned by v4-core's gitlink 4b47a190): PoolManager imports solmate Owned. Tests only.
+    "solmate/=lib/v4-core/lib/solmate/",
     "forge-std/=lib/forge-std/src/",
 ]
 
-fs_permissions = [{ access = "read", path = "../docs/portal9" }, { access = "read", path = "./test" }]
+fs_permissions = [{ access = "read", path = "../docs/portal9" }, { access = "read", path = "./test" }, { access = "read", path = "./src" }]
 
 [profile.default.fuzz]
 runs = 512
