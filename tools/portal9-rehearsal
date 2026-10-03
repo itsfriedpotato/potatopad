@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+# Portal 9 R18: the §10 step 0 rehearsal (spec v2.20) on a LOCAL anvil fork of Arc mainnet. NO KEYS, LOCAL ONLY.
+#
+#   The node (start it yourself, nothing else may listen on 8545; the fork RPC cache stays under $TMPDIR):
+#     mkdir -p $TMPDIR/p9-r18/home && HOME=$TMPDIR/p9-r18/home anvil --host 127.0.0.1 --port 8545 --accounts 0 \
+#       --auto-impersonate --fork-url https://5042.rpc.thirdweb.com --fork-block-number 23926200 --retries 20 \
+#       --fork-retry-backoff 2000 --compute-units-per-second 100 --chain-id 5042 \
+#       --state $TMPDIR/p9-r18/state.json --state-interval 60
+#   (measured in R18: with drpc as a second fork URL, a 408 from it during anvil_mine panicked anvil 1.7.1 and lost the
+#   node; every mined block's EIP-2935 write reads a fork slot, Arc being Prague. One RPC and a state dump each minute.)
+#   Then, from the repo root:  tools/portal9-rehearsal all      (or one step: tools/portal9-rehearsal <step>)
+#
+# Every write goes to http://127.0.0.1:8545 from an UNLOCKED stand-in (anvil --auto-impersonate): no key exists, none
+# is read. The guard refuses unless the node answers web3_clientVersion "anvil/..." and chain id 5042. The stand-ins
+# and the config are docs/portal9/deploy/portal9-deploy-config.anvil.json. Every transaction (hash, gas) is appended to
+# docs/portal9/deploy/portal9-rehearsal-log.anvil.txt.
+#
+# Rehearsal-only state the node gets (all labelled in the R18 report):
+#   - USDC: Arc's 0x1800 precompile cannot run on anvil, so ArcUsdcAnvilStandIn's runtime is set at USDC's
+#     implementation address (anvil_setCode); the proxy stays. Balances start at the fork's.
+#   - Funding: native gas and every token moved by impersonating real fork holders; no balance is written.
+#   - Blocks: anvil_mine between the canary's trades and cranks (the hook's reference needs blocks to pass).
+set -euo pipefail
+
+RPC=http://127.0.0.1:8545
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PROJ="$ROOT/contracts-portal9"
+DEPLOY="$ROOT/docs/portal9/deploy"
+export PORTAL9_CONFIG="$DEPLOY/portal9-deploy-config.anvil.json"
+export PORTAL9_PREDICTED="$DEPLOY/portal9-predicted-addresses.anvil.json"
+LOG="$DEPLOY/portal9-rehearsal-log.anvil.txt"
+LIB_ID=src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath
+
+# ---- stand-ins (no keys) -------------------------------------------------------------------------------------------
+OPERATOR=0x1818000000000000000000000000000000001818 # deploys the stand-in Safe and lock vault
+CREATOR=0xC4EA700000000000000000000000000000C4EA70  # the canary's creator, trader and payout wallet
+KEEPER=0x4EE9E70000000000000000000000000000004EE9   # cranks
+SIGNERS="[0x0000000000000000000000000000000000000051,0x0000000000000000000000000000000000000052,0x0000000000000000000000000000000000000053]"
+# ---- real fork holders (impersonated; found from Transfer logs before 23,926,200, EOAs) ----------------------------
+H_USDC=0xe08abae81ad4282145e9b976244a7fcb0f8e2dfc   # 56,762 USDC (native)
+H_EURC=0x7b79fd67c7bbc938340f0769bf8a64ab9b43e1d5   # 1,605,156 EURC
+H_CIRBTC=0x04c43c42b7a39604e40859b6f5de46c25cb2b49c # 0.45 cirBTC
+H_WETH=0x15ddce897d76ac39c188ade4d353711a60395315   # 1.43 WETH
+H_ARGUS=0x79c2e3c38893924643b383489c96303988532e3c  # 560,286 ARGUS
+USDC=0x3600000000000000000000000000000000000000
+USDC_IMPL=0xC6AD664ac6679F4Ce74e10E91449C93Ec1ae3cA6
+EURC=0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1
+CIRBTC=0x171A4217b86A807A64eB94757Db6849fb4bDbAA0
+WETH=0x128cC466B61f542da60c70e3aA11c10e19B84EDB
+ARGUS=0xeCe5cA8bf9220718E5727754026757512212cb3c
+
+cfg() { python3 -c "import json,sys;c=json.load(open('$PORTAL9_CONFIG'));print(eval(sys.argv[1]))" "$1"; }
+pred() { python3 -c "import json,sys;c=json.load(open('$PORTAL9_PREDICTED'));print(eval(sys.argv[1]))" "$1"; }
+SAFE=$(cfg "c['addresses']['safe']")
+DEPLOYER=$(cfg "c['addresses']['deployer']")
+VAULT=$(cfg "c['addresses']['lockVault']")
+
+guard() {
+  local v id
+  v=$(cast rpc web3_clientVersion --rpc-url "$RPC" | tr -d '"')
+  id=$(cast chain-id --rpc-url "$RPC")
+  [[ "$v" == anvil/* && "$id" == 5042 ]] || { echo "refusing: $RPC is not a local anvil on chain 5042 ($v, $id)"; exit 1; }
+}
+
+log() { printf '%s\n' "$*" | tee -a "$LOG"; }
+
+# cast send from an unlocked stand-in; logs step, hash and gas.
+send() { # step from to sig/data [args...]
+  local step=$1 from=$2 to=$3; shift 3
+  local r
+  r=$(cast send "$to" "$@" --from "$from" --unlocked --rpc-url "$RPC" --json)
+  local st h g
+  st=$(jq -r .status <<<"$r"); h=$(jq -r .transactionHash <<<"$r"); g=$(($(jq -r .gasUsed <<<"$r")))
+  log "$step	tx $h	gas $g	status $st	cast send $to $* --from $from"
+  [[ "$st" == 0x1 ]] || { echo "transaction failed: $step"; exit 1; }
+}
+
+# forge script with --broadcast from an unlocked stand-in; logs every receipt from the run file.
+fscript() { # step sender target [extra forge args...]
+  local step=$1 sender=$2 target=$3; shift 3
+  log "$step	forge script $target --rpc-url $RPC --unlocked --sender $sender --broadcast $*"
+  (cd "$PROJ" && forge script "$target" --rpc-url "$RPC" --unlocked --sender "$sender" --broadcast --slow "$@") \
+    > "$TMPDIR/p9-r18-$step.out" 2>&1 || { tail -40 "$TMPDIR/p9-r18-$step.out"; echo "forge script failed: $step"; exit 1; }
+  grep -E "^\s+[0-9a-zA-Z].*|PORTAL9|Portal9|stage|launched|cranked|claim|bought" "$TMPDIR/p9-r18-$step.out" | grep -v "^\s*$" | grep -v "saved to:" | sed 's/^/    /' | tail -40 | tee -a "$LOG" >/dev/null
+  local f="$PROJ/broadcast/$(basename "${target%%:*}")/5042/run-latest.json"
+  python3 - "$f" "$step" >>"$LOG" <<'EOF'
+import json, sys
+r = json.load(open(sys.argv[1]))
+tot = 0
+for t, rc in zip(r["transactions"], r["receipts"]):
+    g = int(rc["gasUsed"], 16); tot += g
+    fn = t.get("function") or ("CREATE2 " + (t.get("contractName") or "") if t.get("transactionType") == "CREATE2" else t.get("transactionType"))
+    print(f"{sys.argv[2]}\ttx {rc['transactionHash']}\tgas {g}\tstatus {rc['status']}\tto {t.get('contractAddress') or t['transaction'].get('to')}\t{fn}")
+print(f"{sys.argv[2]}\tTOTAL {len(r['receipts'])} transactions\tgas {tot}")
+EOF
+}
+
+# anvil_mine in chunks of 20: each new block reads one fork slot (EIP-2935 history, Arc is Prague), ~1 block/s against
+# the rate-limited RPC, so one large call outlives the client timeout (measured in R18).
+mine() { # blocks [seconds per block]
+  local left=$1 n
+  while ((left > 0)); do
+    n=$((left < 20 ? left : 20))
+    cast rpc anvil_mine "$(cast to-hex "$n")" "$(cast to-hex "${2:-1}")" --rpc-url "$RPC" --rpc-timeout 600 >/dev/null
+    left=$((left - n))
+  done
+}
+
+step_node() {
+  guard
+  : >"$LOG"
+  log "# R18 rehearsal log ($(date -u +%Y-%m-%dT%H:%MZ)); node $(cast rpc web3_clientVersion --rpc-url "$RPC"), chain 5042, block $(cast block-number --rpc-url "$RPC")"
+  log "# step	tx	gas	status	command"
+}
+
+step_usdc() { # rehearsal-only: Arc's USDC precompile cannot run on anvil (measured: OpcodeNotFound in 0x1800...0000)
+  guard
+  local code
+  code=$(cd "$PROJ" && forge inspect ArcUsdcAnvilStandIn deployedBytecode)
+  cast rpc anvil_setCode "$USDC_IMPL" "$code" --rpc-url "$RPC" >/dev/null
+  log "usdc	anvil_setCode $USDC_IMPL <ArcUsdcAnvilStandIn runtime, $(((${#code} - 2) / 2)) bytes> (REHEARSAL-ONLY; the proxy $USDC is kept)"
+  log "usdc	check: balanceOf(holder) = $(cast call $USDC 'balanceOf(address)(uint256)' $H_USDC --rpc-url "$RPC") (native/1e12 = $(python3 -c "print($(cast balance $H_USDC --rpc-url "$RPC") // 10**12)"))"
+}
+
+step_gas() { # native gas from a real holder to every stand-in that sends a transaction
+  guard
+  for a in "$OPERATOR:5" "$DEPLOYER:10" "$CREATOR:5" "$KEEPER:2"; do
+    send gas "$H_USDC" "${a%%:*}" --value "${a##*:}ether"
+  done
+}
+
+step_standins() { # the stand-in Safe (owners 0x0A11CE, 0x0B0B) and the MockLockVault, from the operator (nonce 0, 1)
+  guard
+  local n
+  n=$(cast nonce "$OPERATOR" --rpc-url "$RPC")
+  [[ "$n" == 0 ]] || { echo "operator nonce is $n, not 0: the stand-in addresses would differ from the config"; exit 1; }
+  for c in "test/deploy/ArgusV6DeployScripts.t.sol:StandInSafe" "test/mocks/MockLockVault.sol:MockLockVault"; do
+    local r
+    r=$(cd "$PROJ" && forge create "$c" --rpc-url "$RPC" --unlocked --from "$OPERATOR" --broadcast --json)
+    log "standins	tx $(jq -r .transactionHash <<<"$r")	deployed $(jq -r .deployedTo <<<"$r")	forge create $c --unlocked --from $OPERATOR --broadcast"
+  done
+  [[ $(cast codesize "$SAFE" --rpc-url "$RPC") -gt 0 && $(cast codesize "$VAULT" --rpc-url "$RPC") -gt 0 ]] ||
+    { echo "the stand-in Safe / vault is not at the config's address"; exit 1; }
+  send gas "$H_USDC" "$SAFE" --value 5ether
+}
+
+step_predict() { # offline: stage A (plain build) + stage B (linked build) predictions; the two bundles
+  log "predict	tools/portal9-deploy predict  (PORTAL9_CONFIG=${PORTAL9_CONFIG#"$ROOT"/})"
+  python3 "$ROOT/tools/portal9-deploy" predict | tail -20 | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+  log "bundle	tools/portal9-deploy bundle"
+  python3 "$ROOT/tools/portal9-deploy" bundle | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+}
+
+step_stageA() {
+  guard
+  fscript stageA "$DEPLOYER" script/DeployPortal9Line.s.sol:DeployPortal9Line
+}
+
+step_stageB() {
+  guard
+  local lib
+  lib=$(pred "c['line']['LaunchMath']")
+  fscript stageB "$DEPLOYER" script/DeployPortal9Portal.s.sol:DeployPortal9Portal \
+    --libraries "$LIB_ID:$lib" --out out/linked --cache-path cache/linked
+}
+
+apply_bundle() { # step file: every transaction of a Transaction Builder batch, sent from the stand-in Safe
+  local step=$1 f=$2 n i to data
+  n=$(jq '.transactions | length' "$f")
+  for ((i = 0; i < n; i++)); do
+    to=$(jq -r ".transactions[$i].to" "$f")
+    data=$(jq -r ".transactions[$i].data" "$f")
+    [[ $(jq -r ".transactions[$i].value" "$f") == 0 ]] || { echo "non-zero value"; exit 1; }
+    send "$step#$((i + 1))" "$SAFE" "$to" "$data"
+  done
+}
+
+step_bundle1() {
+  guard
+  apply_bundle bundle1 "$DEPLOY/portal9-safe-bundle-configure.anvil.json"
+}
+
+step_fundsafe() { # bundle 2's basket test transfers: the Safe holds one unit of each constituent (from real holders)
+  guard
+  send fundSafe "$H_USDC" "$USDC" "transfer(address,uint256)" "$SAFE" 1000000
+  send fundSafe "$H_EURC" "$EURC" "transfer(address,uint256)" "$SAFE" 444217
+  send fundSafe "$H_ARGUS" "$ARGUS" "transfer(address,uint256)" "$SAFE" 40000000000000000000 # 31.10 + margin
+  log "fundSafe	Safe balances: USDC $(cast call $USDC 'balanceOf(address)(uint256)' "$SAFE" --rpc-url "$RPC") EURC $(cast call $EURC 'balanceOf(address)(uint256)' "$SAFE" --rpc-url "$RPC") ARGUS $(cast call $ARGUS 'balanceOf(address)(uint256)' "$SAFE" --rpc-url "$RPC")"
+}
+
+step_bundle2() {
+  guard
+  apply_bundle bundle2 "$DEPLOY/portal9-safe-bundle-baskets.anvil.json"
+}
+
+step_check() { # read-only, no broadcast
+  guard
+  log "check	forge script script/CheckPortal9.s.sol:CheckPortal9 --rpc-url $RPC"
+  (cd "$PROJ" && forge script script/CheckPortal9.s.sol:CheckPortal9 --rpc-url "$RPC") >"$TMPDIR/p9-r18-check.out" 2>&1 ||
+    { tail -40 "$TMPDIR/p9-r18-check.out"; exit 1; }
+  grep -E "checks:|MISMATCH|Portal9 check" "$TMPDIR/p9-r18-check.out" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+}
+
+step_signers() { # the Safe's stand-in 2-of-3 signer set, then unpause (§10 steps 4 and 6)
+  guard
+  send signers "$SAFE" "$(pred "c['line']['IdentityClaims']")" "setSignerSet(address[],uint8)" "$SIGNERS" 2
+  send unpause "$SAFE" "$(pred "c['line']['LineControl']")" "unpause()"
+}
+
+step_fundcreator() { # the canary creator's quotes (seeds are 1 cent; the buys are $50 each), from real holders
+  guard
+  local t
+  for t in "$H_USDC $USDC 2000000000" "$H_EURC $EURC 2000000000" "$H_CIRBTC $CIRBTC 2000000" \
+    "$H_WETH $WETH 500000000000000000" "$H_ARGUS $ARGUS 150000000000000000000000"; do
+    set -- $t # holder token amount: 2,000 USDC, 2,000 EURC, 0.02 cirBTC, 0.5 WETH, 150,000 ARGUS
+    if python3 -c "import sys;sys.exit(0 if int('$(cast call "$2" 'balanceOf(address)(uint256)' "$CREATOR" --rpc-url "$RPC" | cut -d' ' -f1)') >= $3 else 1)"; then
+      log "fundCreator	$2: already held, skipped"
+    else
+      send fundCreator "$1" "$2" "transfer(address,uint256)" "$CREATOR" "$3"
+    fi
+  done
+}
+
+step_launch() {
+  guard
+  fscript launch "$CREATOR" script/CanaryPortal9.s.sol:CanaryPortal9Launch
+}
+
+step_trade() { # 8 buys per launch, one block apart, after the hook's 3-second window
+  guard
+  mine 10 1
+  for i in 1 2 3 4 5 6 7 8; do
+    fscript "trade$i" "$CREATOR" script/CanaryPortal9.s.sol:CanaryPortal9Trade
+    mine 1 1
+  done
+}
+
+step_converge() { # mine until every launch's reference tick equals its pool tick (read-only status between)
+  guard
+  local i out
+  local mined=0
+  for ((i = 0; i < 400; i++)); do
+    out=$(cd "$PROJ" && CANARY_CREATOR=$CREATOR forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$RPC" 2>&1)
+    if grep -q "PORTAL9_CANARY_CONVERGED \([0-9]*\)/\1$" <<<"$out"; then
+      log "converge	after $mined mined blocks (block $(cast block-number --rpc-url "$RPC")): $(grep PORTAL9_CANARY_CONVERGED <<<"$out")"
+      grep -E "^\s+(USDC|EURC|cirBTC|WETH|ARGUS|b)" <<<"$out" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
+      return
+    fi
+    mine 50 1
+    mined=$((mined + 50))
+  done
+  echo "$out" | tail -20
+  echo "references did not converge"
+  exit 1
+}
+
+step_crank() {
+  guard
+  CANARY_CREATOR=$CREATOR fscript crank "$KEEPER" script/CanaryPortal9.s.sol:CanaryPortal9Crank
+}
+
+step_claim() {
+  guard
+  fscript claim "$CREATOR" script/CanaryPortal9.s.sol:CanaryPortal9Claim
+}
+
+STEPS=(node usdc gas standins predict stageA stageB bundle1 fundsafe bundle2 check signers fundcreator launch trade
+  converge crank claim)
+if [[ "${1:-}" == all ]]; then
+  for s in "${STEPS[@]}"; do echo "== $s"; "step_$s"; done
+elif [[ -n "${1:-}" ]] && declare -F "step_$1" >/dev/null; then
+  "step_$1"
+else
+  echo "usage: tools/portal9-rehearsal all | ${STEPS[*]}"
+  exit 2
+fi

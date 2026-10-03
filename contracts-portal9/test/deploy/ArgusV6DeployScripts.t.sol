@@ -32,6 +32,9 @@ contract StandInSafe {
         o[0] = address(0x0A11CE);
         o[1] = address(0x0B0B);
     }
+
+    /// @dev A real Safe accepts native value; the R18 rehearsal funds the stand-in's gas this way (it sends the bundles).
+    receive() external payable {}
 }
 
 /// @notice TEST-ONLY harness around the deploy scripts' internals, so the fork test runs the same code with stand-in
