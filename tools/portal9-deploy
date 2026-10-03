@@ -17,6 +17,9 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     and, when the predicted file exists, the ABI-encoded constructor args, into
                                     docs/portal9/deploy/etherscan/. --verify recompiles every input with solc 0.8.26
                                     and requires the creation bytecode to equal the build's (minutes; via-IR).
+                                    NOT COMMITTED (spec v2.20 §0.12 R17 Q12; the folder is git-ignored): the inputs go
+                                    stale with any source change (e.g. ESCROW-03). Generate them with --verify at the
+                                    audit tag and again at P7, from a clean checkout of the commit being deployed.
 
 Every subcommand refuses (non-zero exit, the forge script's message) while a required config address is null, except
 `launchmath` and `etherscan` without constructor args, which need none. PORTAL9_CONFIG / PORTAL9_PREDICTED override the
