@@ -16,8 +16,12 @@ sizes:
 	forge build --sizes --json -D warnings > out/.sizes.json
 	python3 ../tools/check-sizes out/.sizes.json $(MAX_RUNTIME_BYTES)
 
+# TEST_ARGS: extra `forge test` arguments (empty by default). The GitHub workflow passes --no-match-path
+# 'test/*/fork/*' for its no-RPC lane (the fork tests fall back to a public Arc RPC when ARC_RPC_URL is unset) and runs
+# the fork suites in a separate lane.
+TEST_ARGS ?=
 test:
-	forge test
+	forge test $(TEST_ARGS)
 
 # Requirement coverage. Report only for now (P1a): strict fails on every later-phase row until those contracts exist.
 # OFF-CHAIN rows are excluded from both (PRD v2.9 §12).
