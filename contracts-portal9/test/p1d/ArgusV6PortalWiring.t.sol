@@ -18,6 +18,8 @@ import {IArgusV6FactoryWiring} from "../../src/interfaces/IArgusV6Factories.sol"
 import {IArgusV6QuoteRegistry} from "../../src/interfaces/IArgusV6QuoteRegistry.sol";
 import {LaunchParams, TaxHookConfig} from "../../src/types/ArgusV6Types.sol";
 import {P1dBase} from "./P1dBase.sol";
+import {HookSaltMiner, HookLine} from "../../script/HookSaltMiner.sol";
+import {MineHookSalt} from "../../script/MineHookSalt.s.sol";
 import {
     MockP1dCreatorRegistry, MockP1dTakeoverDesk, MockP1dLaneExecutor, MockP1dIdentityClaims
 } from "./mocks/P1dMocks.sol";
@@ -415,6 +417,63 @@ contract ArgusV6PortalWiringTest is P1dBase {
         vm.prank(CREATOR);
         vm.expectRevert(IArgusV6Portal.HookMismatch.selector);
         portal.launch(q);
+    }
+
+    /// @notice B2 / R-FAC-3 (P1d-2): the front end's offline miner (`tools/mine-hook-salt` -> `script/MineHookSalt.s.sol`
+    ///         -> `HookSaltMiner`) computes, from this build's creation codes and the line's addresses alone, the same
+    ///         escrow, locker and hook init-code hash as the Portal's views, for several creators / salts / quotes /
+    ///         taxes; its salt is the tests' `_mineHookSalt` salt; the next valid salt (start = salt + 1) also launches,
+    ///         and a salt with the wrong bits is `HookMismatch`.
+    function test_B2_offlineMinerMatchesPortalAndLaunches() public {
+        HookLine memory line = HookLine({
+            portal: address(portal),
+            hookFactory: address(hookFactory),
+            partsFactory: address(partsFactory),
+            poolManager: address(pm),
+            positionManager: address(posm),
+            feeRouter: address(router),
+            laneExecutor: address(executor),
+            quoteRegistry: address(reg)
+        });
+        MineHookSalt script = new MineHookSalt();
+        for (uint256 i; i < 4; ++i) {
+            // casting is safe: test constants.
+            // forge-lint: disable-next-line(unsafe-typecast)
+            address creator = i % 2 == 0 ? CREATOR : address(uint160(0xC0DE + i));
+            LaunchParams memory p = _params(creator, quotes[i]);
+            // forge-lint: disable-next-line(unsafe-typecast)
+            p.buyTaxBps = uint16(100 + 300 * i);
+            // forge-lint: disable-next-line(unsafe-typecast)
+            p.sellTaxBps = uint16(1_000 - 200 * i);
+            _finalize(p, creator);
+            assertEq(HookSaltMiner.escrowOf(line, creator, p.partsSalt), portal.predictEscrow(creator, p.partsSalt));
+            assertEq(HookSaltMiner.lockerOf(line, creator, p.partsSalt), partsFactory.predictLocker(creator, p.partsSalt));
+            bytes32 h = portal.hookInitCodeHash(creator, p.partsSalt, p.quote, p.buyTaxBps, p.sellTaxBps);
+            (bytes32 salt, address hook, bytes32 ih) =
+                script.run(line, creator, p.partsSalt, p.quote, p.buyTaxBps, p.sellTaxBps, 0);
+            assertEq(ih, h, "offline init-code hash == the Portal's view");
+            assertEq(salt, p.hookSalt, "the script's salt == the tests' _mineHookSalt");
+            assertEq(hook, _create2(address(hookFactory), salt, h));
+            assertTrue(HookSaltMiner.hasFlags(hook));
+            (bytes32 next, address nextHook) = script.runWithHash(address(hookFactory), h, uint256(salt) + 1);
+            assertGt(uint256(next), uint256(salt));
+            assertTrue(HookSaltMiner.hasFlags(nextHook));
+            if (i == 3) {
+                // The next valid salt launches too, at the mined address.
+                p.hookSalt = next;
+                assertEq(portal.launches(_launch(p, creator)).hook, nextHook);
+            } else if (i == 2) {
+                // A salt with the wrong bits.
+                p.hookSalt = bytes32(uint256(salt) + 1);
+                assertFalse(HookSaltMiner.hasFlags(_create2(address(hookFactory), p.hookSalt, h)));
+                _fund(p.quote, creator, 1e40);
+                vm.prank(creator);
+                vm.expectRevert(IArgusV6Portal.HookMismatch.selector);
+                portal.launch(p);
+            } else {
+                assertEq(portal.launches(_launch(p, creator)).hook, hook);
+            }
+        }
     }
 
     // ================================================================ PORTAL-11

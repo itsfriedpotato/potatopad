@@ -35,7 +35,12 @@ import {IArgusV6Portal, PortalWiring} from "../../../src/interfaces/IArgusV6Port
 import {IArgusV6FactoryWiring} from "../../../src/interfaces/IArgusV6Factories.sol";
 import {IArgusV6QuoteRegistry} from "../../../src/interfaces/IArgusV6QuoteRegistry.sol";
 import {IArgusV6TaxHook} from "../../../src/interfaces/IArgusV6TaxHook.sol";
-import {LaunchParams, LaunchRecord, PayoutMode, QuoteKind, PricePoolSpec} from "../../../src/types/ArgusV6Types.sol";
+import {
+    LaunchParams, LaunchRecord, PayoutMode, QuoteKind, PricePoolSpec, PermitData, SplitLeg
+} from "../../../src/types/ArgusV6Types.sol";
+import {ArgusV6LaunchMath} from "../../../src/libraries/ArgusV6LaunchMath.sol";
+import {HookSaltMiner, HookLine} from "../../../script/HookSaltMiner.sol";
+import {PermitSigning} from "../PermitSigning.sol";
 import {MockLockVault} from "../../mocks/MockLockVault.sol";
 import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
 import {
@@ -83,7 +88,7 @@ contract P1dForkTrader is IUnlockCallback {
 ///         Full launches on USDC and EURC: the launch fee to the router, the 1-cent seed, the opening buy, the first
 ///         public swaps (surcharge in the window, exact tax after it), USD anchoring at the real EURC price, and a
 ///         squatted CREATE2 target refused.
-contract ArgusV6P1dForkTest is Test {
+contract ArgusV6P1dForkTest is Test, PermitSigning {
     using StateLibrary for IPoolManager;
 
     uint256 constant FORK_BLOCK = 23_926_200;
@@ -195,6 +200,11 @@ contract ArgusV6P1dForkTest is Test {
     }
 
     function _params(address quote, bool quoteLow) internal returns (LaunchParams memory p) {
+        return _paramsFor(CREATOR, quote, quoteLow);
+    }
+
+    /// @dev A valid launch for `creator` (the launcher, or the permit signer), quote on the requested side.
+    function _paramsFor(address creator, address quote, bool quoteLow) internal returns (LaunchParams memory p) {
         ++nonce;
         p.name = "Fork Launch";
         p.symbol = "FRKL";
@@ -210,32 +220,35 @@ contract ArgusV6P1dForkTest is Test {
         p.deadline = vm.getBlockTimestamp() + 1 hours;
         for (uint256 i;; ++i) {
             bytes32 s = keccak256(abi.encode("token", nonce, i));
-            if ((quote < portal.predictToken(CREATOR, s, p.name, p.symbol)) == quoteLow) {
+            if ((quote < portal.predictToken(creator, s, p.name, p.symbol)) == quoteLow) {
                 p.tokenSalt = s;
                 break;
             }
         }
         (p.expectedTermsHash,,,,) = portal.previewTerms(quote, p.buyTaxBps, p.sellTaxBps, p.alloc);
-        p.hookSalt = _mine(p);
+        p.hookSalt = _mine(creator, p);
     }
 
-    /// @dev B2: the test-side hook-salt miner (low 14 bits exactly 0x28CC).
-    function _mine(LaunchParams memory p) internal view returns (bytes32 salt) {
-        bytes32 h = portal.hookInitCodeHash(CREATOR, p.partsSalt, p.quote, p.buyTaxBps, p.sellTaxBps);
-        address f = address(hookFactory);
-        assembly ("memory-safe") {
-            let m := mload(0x40)
-            mstore8(m, 0xff)
-            mstore(add(m, 0x01), shl(96, f))
-            mstore(add(m, 0x35), h)
-            for { let i := 0 } 1 { i := add(i, 1) } {
-                mstore(add(m, 0x15), i)
-                if eq(and(keccak256(m, 0x55), 0x3FFF), 0x28CC) {
-                    salt := i
-                    break
-                }
-            }
-        }
+    function _line() internal view returns (HookLine memory) {
+        return HookLine({
+            portal: address(portal),
+            hookFactory: address(hookFactory),
+            partsFactory: address(partsFactory),
+            poolManager: address(PM),
+            positionManager: address(POSM),
+            feeRouter: address(router),
+            laneExecutor: address(executor),
+            quoteRegistry: address(reg)
+        });
+    }
+
+    /// @dev B2 (P1d-2): every fork launch's hook salt comes from the front end's OFFLINE miner (`HookSaltMiner`, behind
+    ///      `tools/mine-hook-salt`): the init-code hash from this build's creation codes and the line's addresses only,
+    ///      checked against the Portal's view, then the same search the tool runs.
+    function _mine(address creator, LaunchParams memory p) internal view returns (bytes32 salt) {
+        bytes32 h = HookSaltMiner.hookInitCodeHash(_line(), creator, p.partsSalt, p.quote, p.buyTaxBps, p.sellTaxBps);
+        assertEq(h, portal.hookInitCodeHash(creator, p.partsSalt, p.quote, p.buyTaxBps, p.sellTaxBps), "offline miner");
+        (salt,) = HookSaltMiner.mine(address(hookFactory), h, 0);
     }
 
     function _key(address token) internal view returns (PoolKey memory k, bool q0) {
@@ -280,6 +293,199 @@ contract ArgusV6P1dForkTest is Test {
             }
         }
         revert("no FeeBooked");
+    }
+
+    // ================================================================ R-POR-13 on Arc (P1d-2)
+    uint256 constant SIGNER_PK = 0xA11CE5161;
+    address constant RELAYER = address(0x4E1A7E4);
+
+    /// @notice R-POR-13 on Arc, EIP-3009 against the REAL USDC `0x3600` (FiatTokenV2_2 behind Arc's proxy; only the
+    ///         P1b native-balance precompile mock underneath). Both orderings, launch fee 2 USDC: the signer has NO
+    ///         approval anywhere; a relayer who swaps in its own payout wallet is refused by USDC itself ("FiatTokenV2:
+    ///         invalid signature"); the exact submission launches for the signer, who pays exactly seed + opening buy +
+    ///         fee; the authorization (nonce = launchDigest) is spent on the real token.
+    function test_fork_launchWithPermit_USDC_EIP3009() public {
+        vm.prank(SAFE);
+        lineControl.setLaunchFee(2e6);
+        address signer = vm.addr(SIGNER_PK);
+        ArcUsdc.deal6(signer, 1_000e6);
+        for (uint256 o; o < 2; ++o) {
+            LaunchParams memory p = _forkPermitParams(signer, USDC, o == 0);
+            (bytes32 dg, uint256 total) = _forkDigest(p, signer);
+            assertEq(total, 10_000 + p.openingBuyQuote + 2e6);
+            PermitData memory d = PermitData(signer, 0, _sign3009(SIGNER_PK, USDC, address(portal), total, p.deadline, dg));
+            LaunchParams memory q = _copy(p);
+            q.payout.wallet = RELAYER;
+            vm.prank(RELAYER, RELAYER);
+            vm.expectRevert(bytes("FiatTokenV2: invalid signature"));
+            portal.launchWithPermit(q, d);
+
+            uint256 s0 = IERC20(USDC).balanceOf(signer);
+            uint256 r0 = IERC20(USDC).balanceOf(address(router));
+            vm.prank(RELAYER, RELAYER);
+            uint256 g = gasleft();
+            address token = portal.launchWithPermit(p, d);
+            g -= gasleft();
+            emit log_named_uint("fork launchWithPermit gas (USDC, EIP-3009, opening buy, fee)", g);
+            assertEq(creatorRegistry.creatorOfRecord(token), signer);
+            assertEq(s0 - IERC20(USDC).balanceOf(signer), total, "exactly the signed value");
+            assertEq(IERC20(USDC).balanceOf(address(router)) - r0, 2e6, "fee to the FeeRouter");
+            assertEq(IERC20(USDC).balanceOf(address(portal)), 0, "the Portal holds nothing");
+            (bool ok, bytes memory ret) =
+                USDC.staticcall(abi.encodeWithSignature("authorizationState(address,bytes32)", signer, dg));
+            assertTrue(ok && abi.decode(ret, (bool)), "the real token marks the nonce used");
+        }
+    }
+
+    /// @notice R-POR-13 on Arc, the Permit2 witness path against the REAL Permit2 `0x0000…8BA3` and the real EURC, launch
+    ///         fee 2 USDC (the batch form). The wallet's only approvals are to Permit2. A relayer adding itself to the
+    ///         snipe list is refused (`InvalidSigner`); the exact submission launches for the signer, who pays exactly
+    ///         seed + opening buy in EURC and the fee in USDC.
+    function test_fork_launchWithPermit_EURC_Permit2() public {
+        vm.prank(SAFE);
+        lineControl.setLaunchFee(2e6);
+        address signer = vm.addr(SIGNER_PK);
+        deal(EURC, signer, 1_000e6);
+        ArcUsdc.deal6(signer, 100e6);
+        vm.startPrank(signer);
+        IERC20(EURC).approve(PERMIT2_ADDR, type(uint256).max);
+        IERC20(USDC).approve(PERMIT2_ADDR, type(uint256).max);
+        vm.stopPrank();
+        for (uint256 o; o < 2; ++o) {
+            LaunchParams memory p = _forkPermitParams(signer, EURC, o == 0);
+            PermitData memory d = _forkPermit2(p, signer, 100 + o);
+            LaunchParams memory q = _copy(p);
+            q.snipeList = new address[](1);
+            q.snipeList[0] = RELAYER;
+            vm.prank(RELAYER, RELAYER);
+            vm.expectRevert(P2_INVALID_SIGNER);
+            portal.launchWithPermit(q, d);
+
+            (, uint256 seed,,,) = portal.previewTerms(EURC, p.buyTaxBps, p.sellTaxBps, p.alloc);
+            uint256 e0 = IERC20(EURC).balanceOf(signer);
+            uint256 u0 = IERC20(USDC).balanceOf(signer);
+            vm.prank(RELAYER, RELAYER);
+            uint256 g = gasleft();
+            address token = portal.launchWithPermit(p, d);
+            g -= gasleft();
+            emit log_named_uint("fork launchWithPermit gas (EURC, Permit2 batch, opening buy, fee)", g);
+            assertEq(creatorRegistry.creatorOfRecord(token), signer);
+            assertEq(e0 - IERC20(EURC).balanceOf(signer), seed + p.openingBuyQuote, "exactly seed + opening buy");
+            assertEq(u0 - IERC20(USDC).balanceOf(signer), 2e6, "exactly the fee");
+            assertEq(IERC20(EURC).balanceOf(address(portal)), 0, "the Portal holds nothing");
+        }
+    }
+
+    /// @notice B2 on Arc (P1d-2): salts from the OFFLINE miner launch (USDC and EURC, both orderings: every fork launch
+    ///         in this file uses `_mine`, which is `HookSaltMiner`); a salt with the wrong bits is `HookMismatch`.
+    function test_fork_offlineMinedSaltsLaunch_wrongBitsRefused() public {
+        address[2] memory qs = [USDC, EURC];
+        _fund(USDC, CREATOR, 10_000e6);
+        _fund(EURC, CREATOR, 10_000e6);
+        for (uint256 i; i < 4; ++i) {
+            LaunchParams memory p = _params(qs[i / 2], i % 2 == 0);
+            bytes32 h = portal.hookInitCodeHash(CREATOR, p.partsSalt, p.quote, p.buyTaxBps, p.sellTaxBps);
+            address mined = _create2(address(hookFactory), p.hookSalt, h);
+            assertTrue(HookSaltMiner.hasFlags(mined));
+            LaunchParams memory w = _copy(p);
+            w.hookSalt = bytes32(uint256(p.hookSalt) + 1);
+            assertFalse(HookSaltMiner.hasFlags(_create2(address(hookFactory), w.hookSalt, h)));
+            vm.prank(CREATOR, CREATOR);
+            vm.expectRevert(IArgusV6Portal.HookMismatch.selector);
+            portal.launch(w);
+            vm.prank(CREATOR, CREATOR);
+            address token = portal.launch(p);
+            assertEq(portal.launches(token).hook, mined);
+        }
+    }
+
+    /// @notice §9.2 v2.13 (Q-D7) on Arc: `block.gaslimit` at the fork block, and the worst case the Portal allows - a
+    ///         64-byte name, a 16-byte symbol, 25 snipe entries, a 10-leg split, an opening buy and a launch fee - through
+    ///         plain `launch` and through `launchWithPermit` (EURC, the Permit2 batch path). Each must be <= 15M and
+    ///         <= 50% of the block gas limit.
+    function test_fork_launchGasWorstCase() public {
+        emit log_named_uint("Arc block.gaslimit at the fork block", block.gaslimit);
+        assertEq(block.gaslimit, 30_000_000, "Arc mainnet block gas limit (also read by RPC: 30,000,000)");
+        uint256 ceiling = block.gaslimit / 2 < 15_000_000 ? block.gaslimit / 2 : 15_000_000;
+        vm.prank(SAFE);
+        lineControl.setLaunchFee(2e6);
+        // Plain launch.
+        LaunchParams memory p = _worst(_params(EURC, true));
+        _fund(EURC, CREATOR, 10_000e6);
+        _fund(USDC, CREATOR, 10e6);
+        vm.prank(CREATOR, CREATOR);
+        uint256 g = gasleft();
+        portal.launch(p);
+        g -= gasleft();
+        emit log_named_uint("fork worst-case launch gas (plain launch)", g);
+        assertLe(g, ceiling);
+        // launchWithPermit, Permit2 batch.
+        address signer = vm.addr(SIGNER_PK);
+        deal(EURC, signer, 1_000e6);
+        ArcUsdc.deal6(signer, 100e6);
+        vm.startPrank(signer);
+        IERC20(EURC).approve(PERMIT2_ADDR, type(uint256).max);
+        IERC20(USDC).approve(PERMIT2_ADDR, type(uint256).max);
+        vm.stopPrank();
+        LaunchParams memory w = _worst(_forkPermitParams(signer, EURC, false));
+        PermitData memory d = _forkPermit2(w, signer, 7);
+        vm.prank(RELAYER, RELAYER);
+        g = gasleft();
+        portal.launchWithPermit(w, d);
+        g -= gasleft();
+        emit log_named_uint("fork worst-case launch gas (launchWithPermit, Permit2 batch)", g);
+        assertLe(g, ceiling);
+    }
+
+    /// @dev The worst case §5 step 3 allows (the name and symbol change the token address, not the hook's init code).
+    function _worst(LaunchParams memory p) internal pure returns (LaunchParams memory) {
+        p.name = "0123456789012345678901234567890123456789012345678901234567890123";
+        p.symbol = "0123456789ABCDEF";
+        p.openingBuyQuote = 100e6;
+        p.openingBuyRecipient = RECIPIENT;
+        p.snipeList = new address[](25);
+        for (uint256 i; i < 25; ++i) {
+            // forge-lint: disable-next-line(unsafe-typecast)
+            p.snipeList[i] = address(uint160(0x5100 + i));
+        }
+        p.payout.wallet = address(0);
+        p.payout.mode = PayoutMode.SPLIT;
+        p.payout.split = new SplitLeg[](10);
+        for (uint256 i; i < 10; ++i) {
+            // forge-lint: disable-next-line(unsafe-typecast)
+            p.payout.split[i] = SplitLeg(address(uint160(0xA000 + i)), 1_000);
+        }
+        return p;
+    }
+
+    function _forkPermitParams(address signer, address quote, bool quoteLow) internal returns (LaunchParams memory p) {
+        p = _paramsFor(signer, quote, quoteLow);
+        (, uint256 seed,,,) = portal.previewTerms(quote, p.buyTaxBps, p.sellTaxBps, p.alloc);
+        p.maxSeedQuote = seed * 2;
+        p.maxLaunchFee = 2e6;
+        p.openingBuyQuote = 100e6;
+        p.openingBuyRecipient = RECIPIENT;
+    }
+
+    function _forkDigest(LaunchParams memory p, address signer) internal view returns (bytes32 dg, uint256 total) {
+        (, uint256 seed,, uint256 fee,) = portal.previewTerms(p.quote, p.buyTaxBps, p.sellTaxBps, p.alloc);
+        (dg, total) = ArgusV6LaunchMath.launchDigest(p, address(portal), signer, seed, fee);
+        assertEq(dg, _digestOf(p, address(portal), signer, total), "the R-POR-13 formula");
+    }
+
+    /// @dev The batch Permit2 signature (a launch fee is due).
+    function _forkPermit2(LaunchParams memory p, address signer, uint256 n) internal view returns (PermitData memory) {
+        (bytes32 dg, uint256 total) = _forkDigest(p, signer);
+        address[] memory t = new address[](2);
+        uint256[] memory a = new uint256[](2);
+        (t[0], a[0], t[1], a[1]) = (p.quote, total, USDC, p.maxLaunchFee);
+        return PermitData(
+            signer, n, _signPermit2(SIGNER_PK, address(portal), t, a, n, p.deadline, _witness(dg), WITNESS_TYPE_STRING)
+        );
+    }
+
+    function _create2(address f, bytes32 salt, bytes32 h) internal pure returns (address) {
+        return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), f, salt, h)))));
     }
 
     // ================================================================ full launches

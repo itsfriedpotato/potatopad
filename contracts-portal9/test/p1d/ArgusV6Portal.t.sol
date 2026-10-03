@@ -1153,5 +1153,7 @@ contract ArgusV6PortalTest is P1dBase {
         portal.launch(w);
         g -= gasleft();
         emit log_named_uint("launch gas, worst case (25 snipes, 10-leg split, opening buy)", g);
+        // §9.2 v2.13 (Q-D7): the worst case the Portal allows <= 15M and <= 50% of Arc's 30M block gas limit.
+        assertLe(g, 15_000_000);
     }
 }

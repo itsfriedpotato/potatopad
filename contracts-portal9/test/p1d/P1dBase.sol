@@ -40,12 +40,15 @@ import {
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
 import {MockKindReader, MockUniV3Pool} from "../p1a/mocks/PriceVenueMocks.sol";
 import {MockLockVault} from "../mocks/MockLockVault.sol";
+import {DeployPermit2} from "permit2/test/utils/DeployPermit2.sol";
+import {HookSaltMiner} from "../../script/HookSaltMiner.sol";
 import {
     MockP1dCreatorRegistry,
     MockP1dTakeoverDesk,
     MockP1dLaneExecutor,
     MockP1dIdentityClaims,
-    MockP1dBasketFactory
+    MockP1dBasketFactory,
+    MockUsdc3009
 } from "./mocks/P1dMocks.sol";
 
 /// @notice A stateless public router: `who` swaps through it (tx.origin = msg.sender = who in the tests).
@@ -150,7 +153,10 @@ abstract contract P1dBase is Test {
         basketFactory = new MockP1dBasketFactory();
         trader = new P1dTrader(IPoolManager(address(pm)));
 
-        deployCodeTo("MockTokens.sol:MockERC20D", abi.encode("USD Coin", "USDC", uint8(6)), USDC);
+        // USDC: a 6-decimal ERC-20 with FiatToken's EIP-3009 / EIP-2612 (R-POR-13); Permit2 from Uniswap's precompiled
+        // bytecode (its sources pin solc 0.8.17), at the canonical address.
+        deployCodeTo("P1dMocks.sol:MockUsdc3009", USDC);
+        new DeployPermit2().deployPermit2();
         vm.startPrank(SAFE);
         reg.setPriceReader(MOCK_TWAP, address(reader));
         reg.setPriceVenue(readerFactory, MOCK_TWAP, true);
@@ -273,25 +279,12 @@ abstract contract P1dBase is Test {
         p.hookSalt = _mineHookSalt(creator, p);
     }
 
-    /// @dev B2: a simple test-side miner. Searches salts until CREATE2(hookFactory, salt, initCodeHash) has low 14 bits
+    /// @dev B2: the hook-salt miner. The SAME algorithm the front end's `tools/mine-hook-salt` runs
+    ///      (`script/HookSaltMiner.sol`): the first salt whose CREATE2(hookFactory, salt, initCodeHash) has low 14 bits
     ///      exactly 0x28CC (R-HOOK-1). ~16,384 tries expected.
     function _mineHookSalt(address creator, LaunchParams memory p) internal view returns (bytes32 salt) {
         bytes32 h = portal.hookInitCodeHash(creator, p.partsSalt, p.quote, p.buyTaxBps, p.sellTaxBps);
-        address f = address(hookFactory);
-        // The 85-byte CREATE2 preimage in scratch memory past the free pointer: no allocation per try.
-        assembly ("memory-safe") {
-            let m := mload(0x40)
-            mstore8(m, 0xff)
-            mstore(add(m, 0x01), shl(96, f))
-            mstore(add(m, 0x35), h)
-            for { let i := 0 } 1 { i := add(i, 1) } {
-                mstore(add(m, 0x15), i)
-                if eq(and(keccak256(m, 0x55), 0x3FFF), 0x28CC) {
-                    salt := i
-                    break
-                }
-            }
-        }
+        (salt,) = HookSaltMiner.mine(address(hookFactory), h, 0);
     }
 
     function _create2(address f, bytes32 salt, bytes32 h) internal pure returns (address) {
