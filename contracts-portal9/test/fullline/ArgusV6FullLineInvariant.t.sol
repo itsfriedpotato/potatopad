@@ -290,6 +290,9 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
         for (uint256 i; i < N; ++i) {
             cfgHash[i] = _cfg(i);
             exclHash[i] = _excl(i);
+            // v2.19 R-TOK-4 (ESCROW-03): the watched set starts with the token excluding itself and the Portal.
+            assertTrue(IArgusV6Token(ls[i].token).isExcluded(ls[i].token), "ESCROW-03: token not self-excluded");
+            assertTrue(IArgusV6Token(ls[i].token).isExcluded(address(portal)), "Portal not excluded");
             (, int24 r, uint256 b,) = _hook(i).checkpoint();
             (gRef[i], gRefBlock[i]) = (r, b);
         }
@@ -368,7 +371,9 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
         );
     }
 
-    function _exclList(uint256 i) internal view returns (address[24] memory a) {
+    /// @dev Every address the line can exclude, plus outsiders. v2.19 R-TOK-4 (ESCROW-03, merged R16a): the token's own
+    ///      address and the Portal, both excluded at construction, are watched too (26 addresses, was 24).
+    function _exclList(uint256 i) internal view returns (address[26] memory a) {
         LaunchRecord memory r = portal.launches(ls[i].token);
         a = [
             ALICE,
@@ -394,14 +399,16 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
             r.escrow,
             r.hook,
             r.locker,
-            DEAD
+            DEAD,
+            ls[i].token,
+            address(portal)
         ];
     }
 
     function _excl(uint256 i) internal view returns (bytes32 h) {
-        address[24] memory a = _exclList(i);
-        bool[24] memory e;
-        for (uint256 k; k < 24; ++k) {
+        address[26] memory a = _exclList(i);
+        bool[26] memory e;
+        for (uint256 k; k < 26; ++k) {
             e[k] = IArgusV6Token(ls[i].token).isExcluded(a[k]);
         }
         h = keccak256(abi.encode(e));
