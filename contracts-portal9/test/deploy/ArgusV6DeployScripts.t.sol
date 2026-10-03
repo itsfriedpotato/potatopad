@@ -11,7 +11,11 @@ import {ArgusV6BasketFactory} from "../../src/factories/ArgusV6BasketFactory.sol
 import {ArgusV6Basket} from "../../src/ArgusV6Basket.sol";
 import {ArgusV6LaunchMath} from "../../src/libraries/ArgusV6LaunchMath.sol";
 import {IArgusV6Portal} from "../../src/interfaces/IArgusV6Portal.sol";
-import {LaunchParams, PayoutMode} from "../../src/types/ArgusV6Types.sol";
+import {ArgusV6LaneExecutor} from "../../src/ArgusV6LaneExecutor.sol";
+import {ArgusV6CreatorRegistry} from "../../src/ArgusV6CreatorRegistry.sol";
+import {IArgusV6Escrow} from "../../src/interfaces/IArgusV6Escrow.sol";
+import {LaunchParams, LaunchRecord, PayoutMode, Lane} from "../../src/types/ArgusV6Types.sol";
+import {Portal9Canary} from "../../script/CanaryPortal9.s.sol";
 import {HookSaltMiner} from "../../script/HookSaltMiner.sol";
 import {Portal9Cfg, Portal9Line} from "../../script/Portal9DeployBase.sol";
 import {Portal9PortalStage} from "../../script/Portal9PortalStage.sol";
@@ -35,6 +39,70 @@ contract StandInSafe {
 
     /// @dev A real Safe accepts native value; the R18 rehearsal funds the stand-in's gas this way (it sends the bundles).
     receive() external payable {}
+
+    /// @dev R17c: ONE Safe transaction, as a real Safe runs it once its owners have signed (this stand-in checks no
+    ///      signatures: an owner calls it). `operation` 1 = DELEGATECALL, how the Transaction Builder sends a batch
+    ///      (to MultiSendCallOnly); 0 = CALL. Reverts as a whole if any part reverts.
+    function exec(address to, uint256 value, bytes calldata data, uint8 operation) external returns (bool) {
+        require(msg.sender == address(0x0A11CE) || msg.sender == address(0x0B0B), "StandInSafe: not an owner");
+        (bool ok, bytes memory ret) = operation == 1 ? to.delegatecall(data) : to.call{value: value}(data);
+        if (!ok) {
+            assembly ("memory-safe") {
+                revert(add(ret, 32), mload(ret))
+            }
+        }
+        return true;
+    }
+}
+
+/// @notice TEST-ONLY harness around the canary's Safe-bundle internals (script/CanaryPortal9.s.sol). It is also the
+///         canary trader wallet in the fork test (it holds the quotes it buys with).
+contract Portal9CanaryHarness is Portal9Canary {
+    function multiSend() external pure returns (address) {
+        return MULTISEND_CALL_ONLY;
+    }
+
+    function quotes(Portal9Cfg memory c, Portal9Line memory l)
+        external
+        view
+        returns (address[] memory q, string[] memory names)
+    {
+        return _quotes(c, l);
+    }
+
+    function canaryTxs(
+        Portal9Line memory l,
+        ArgusV6Portal portal,
+        address safe,
+        address quote,
+        string memory name,
+        uint256 deadline
+    ) external view returns (SafeTx[] memory t, address token, uint256 seed) {
+        return _canaryTxs(l, portal, safe, quote, name, deadline);
+    }
+
+    function claimTxs(ArgusV6Portal portal, address safe, address[] memory q, string[] memory names)
+        external
+        view
+        returns (SafeTx[] memory)
+    {
+        return _canaryClaimTxs(portal, safe, q, names);
+    }
+
+    function multiSendCall(SafeTx[] memory t) external pure returns (bytes memory) {
+        return _multiSendCall(t);
+    }
+
+    function converged(Portal9Cfg memory c, ArgusV6Portal portal, address token) external view returns (bool ok) {
+        (ok,,) = _converged(c, portal, token);
+    }
+
+    /// @dev A basket quote mints the buy's basket units first (the harness holds the constituents).
+    function buy(Portal9Cfg memory c, ArgusV6Portal portal, address token, uint256 amount, bool basket) external {
+        LaunchRecord memory r = portal.launches(token);
+        if (basket) _mintFor(ArgusV6Basket(r.quote), address(this), amount);
+        _buy(c, r, token, amount);
+    }
 }
 
 /// @notice TEST-ONLY harness around the deploy scripts' internals, so the fork test runs the same code with stand-in
@@ -408,6 +476,128 @@ contract ArgusV6DeployScriptsTest is Test {
             emit log_named_uint(string.concat("launch gas on basket ", b.symbol()), g);
         }
         assertEq(ArgusV6Portal(portal).launchCount(), 7, "five quotes + two baskets");
+    }
+
+    /// @notice R17c (v2.21 §10 step 6, R18 Q1): the canary as Safe transactions. After bundles 1 and 2 and the signer
+    ///         set (launches paused), each canary batch runs as ONE stand-in Safe transaction through MultiSendCallOnly,
+    ///         as the Transaction Builder sends it: launches are paused before and after each, a non-Safe launch is
+    ///         refused in between, and each launch exists with the Safe as creator of record. Then, still paused (I-13):
+    ///         buys by a trader, a crank per launch that spends lane budget, and the Safe's claims batch.
+    function test_deployScripts_canaryAsSafeTransactions() public {
+        (Portal9Line memory l, address portal) = _deployConfigured();
+        ArgusV6LineControl lc = ArgusV6LineControl(l.lineControl);
+        address[] memory signers = new address[](3);
+        signers[0] = address(0x51);
+        signers[1] = address(0x52);
+        signers[2] = address(0x53);
+        vm.prank(TEST_SAFE);
+        ArgusV6IdentityClaims(l.identityClaims).setSignerSet(signers, 2);
+        Portal9CanaryHarness k = new Portal9CanaryHarness();
+        address multiSend = k.multiSend();
+        assertGt(multiSend.code.length, 0, "MultiSendCallOnly v1.4.1 is on Arc");
+        (address[] memory q, string[] memory names) = k.quotes(cfg, l);
+        assertEq(q.length, 7, "five quotes + two standard baskets");
+        address[] memory tokens = new address[](q.length);
+        bool[] memory isBasket = new bool[](q.length);
+        uint256 deadline = vm.getBlockTimestamp() + 7 days;
+        for (uint256 i; i < q.length; ++i) {
+            isBasket[i] = ArgusV6BasketFactory(l.basketFactory).isBasket(q[i]);
+            (SafeTx[] memory t, address token, uint256 seed) =
+                k.canaryTxs(l, ArgusV6Portal(portal), TEST_SAFE, q[i], names[i], deadline);
+            assertEq(
+                t.length,
+                isBasket[i] ? ArgusV6Basket(q[i]).constituents().length + 5 : 4,
+                "approve, unpause, launch, pause (a basket approves its constituents and mints first)"
+            );
+            assertEq(bytes4(t[t.length - 3].data), ArgusV6LineControl.unpause.selector);
+            assertEq(bytes4(t[t.length - 2].data), ArgusV6Portal.launch.selector);
+            assertEq(bytes4(t[t.length - 1].data), ArgusV6LineControl.pause.selector);
+            // The Safe holds exactly the seed (from the treasury), or a basket's constituents for it.
+            if (isBasket[i]) {
+                for (uint256 j; t[j].to != q[i]; ++j) {
+                    // the constituent approvals come first, then Basket.mint (to = the basket)
+                    (, uint256 amount) = abi.decode(_args(t[j].data), (address, uint256));
+                    _give(t[j].to, TEST_SAFE, amount);
+                }
+            } else {
+                _give(q[i], TEST_SAFE, seed);
+            }
+            assertTrue(lc.launchesPaused(), "paused before the canary transaction");
+            vm.prank(CREATOR, CREATOR);
+            (bool refusedOk, bytes memory ret) = portal.call(t[t.length - 2].data);
+            assertFalse(refusedOk, "a non-Safe launch is refused while paused");
+            // forge-lint: disable-next-line(unsafe-typecast) -- the revert selector: the first 4 bytes, by design
+            assertEq(bytes4(ret), IArgusV6Portal.LaunchesPaused.selector);
+            bytes memory batch = k.multiSendCall(t);
+            vm.prank(address(0x0A11CE));
+            uint256 g = gasleft();
+            StandInSafe(payable(TEST_SAFE)).exec(multiSend, 0, batch, 1);
+            g -= gasleft();
+            emit log_named_uint(string.concat("canary Safe transaction gas, ", names[i]), g);
+            assertLe(g, 15_000_000, "one canary Safe transaction is well under Arc's 30M block");
+            assertTrue(lc.launchesPaused(), "paused after the canary transaction");
+            assertTrue(ArgusV6Portal(portal).isPortal9Launch(token), names[i]);
+            assertEq(ArgusV6CreatorRegistry(l.creatorRegistry).creatorOfRecord(token), TEST_SAFE, "Safe = creator");
+            assertEq(ArgusV6CreatorRegistry(l.creatorRegistry).payeesOf(token)[0], TEST_SAFE, "Safe = payout");
+            assertEq(IERC20(q[i]).allowance(TEST_SAFE, portal), 0, "the seed approval is spent exactly");
+            tokens[i] = token;
+        }
+        assertEq(ArgusV6Portal(portal).launchCount(), 7);
+
+        // Still paused (I-13: only `launch` is): 8 buys per launch by the trader (the harness), one block apart, after
+        // the hook's 3-second window.
+        vm.roll(vm.getBlockNumber() + 10);
+        vm.warp(vm.getBlockTimestamp() + 10);
+        for (uint256 r; r < 8; ++r) {
+            for (uint256 i; i < q.length; ++i) {
+                uint256 amount = ArgusV6QuoteRegistry(l.quoteRegistry).minCrankRaw(q[i]) * 50;
+                if (isBasket[i]) {
+                    uint256[] memory need = ArgusV6Basket(q[i]).amountsFor(amount, true);
+                    address[] memory cs = ArgusV6Basket(q[i]).constituents();
+                    for (uint256 j; j < cs.length; ++j) {
+                        _give(cs[j], address(k), need[j]);
+                    }
+                } else {
+                    _give(q[i], address(k), amount);
+                }
+                uint256 before = IERC20(tokens[i]).balanceOf(address(k));
+                k.buy(cfg, ArgusV6Portal(portal), tokens[i], amount, isBasket[i]);
+                assertGt(IERC20(tokens[i]).balanceOf(address(k)), before, "a buy while paused");
+            }
+            vm.roll(vm.getBlockNumber() + 1);
+            vm.warp(vm.getBlockTimestamp() + 1);
+        }
+        // Every reference converges, then one crank per launch by a keeper spends lane budget.
+        uint256 waited;
+        for (uint256 i; i < q.length; ++i) {
+            while (!k.converged(cfg, ArgusV6Portal(portal), tokens[i])) {
+                vm.roll(vm.getBlockNumber() + 50);
+                vm.warp(vm.getBlockTimestamp() + 50);
+                waited += 50;
+                assertLt(waited, 5_000, "the references converge");
+            }
+        }
+        emit log_named_uint("blocks until every reference converged", waited);
+        for (uint256 i; i < q.length; ++i) {
+            IArgusV6Escrow e = IArgusV6Escrow(ArgusV6Portal(portal).launches(tokens[i]).escrow);
+            uint256 b0 = e.laneBudget(Lane.BURN) + e.laneBudget(Lane.LOCK) + e.laneBudget(Lane.LIQUIDITY);
+            vm.prank(address(0x4EE9E7));
+            ArgusV6LaneExecutor(l.laneExecutor).crank(tokens[i]);
+            uint256 b1 = e.laneBudget(Lane.BURN) + e.laneBudget(Lane.LOCK) + e.laneBudget(Lane.LIQUIDITY);
+            assertLt(b1, b0, string.concat("a crank while paused spends lane budget: ", names[i]));
+        }
+        // The Safe's claims batch, one Safe transaction.
+        uint256[] memory held = new uint256[](q.length);
+        for (uint256 i; i < q.length; ++i) {
+            held[i] = IERC20(q[i]).balanceOf(TEST_SAFE);
+        }
+        bytes memory claims = k.multiSendCall(k.claimTxs(ArgusV6Portal(portal), TEST_SAFE, q, names));
+        vm.prank(address(0x0A11CE));
+        StandInSafe(payable(TEST_SAFE)).exec(multiSend, 0, claims, 1);
+        for (uint256 i; i < q.length; ++i) {
+            assertGt(IERC20(q[i]).balanceOf(TEST_SAFE), held[i], string.concat("the Safe's claim pays: ", names[i]));
+        }
+        assertTrue(lc.launchesPaused(), "still paused after trades, cranks and claims");
     }
 
     /// @notice v2.18 §0.10 Q2 / Q3: XAUM and GBPA are not admitted by the bundles, and a launch on either is refused.

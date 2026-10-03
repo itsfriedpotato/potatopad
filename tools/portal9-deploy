@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Portal 9 deploy helper (spec v2.18 §10, R17). Writes the files the forge scripts cannot (contracts-portal9's
+"""Portal 9 deploy helper (spec v2.21 §10, R17 / R17c). Writes the files the forge scripts cannot (contracts-portal9's
 fs_permissions are read-only and foundry.toml is frozen). NO KEYS, NO BROADCAST: it only runs `forge build` and
-`forge script` WITHOUT --broadcast and without an RPC URL (every subcommand here is offline), and never reads a key.
+`forge script` WITHOUT --broadcast, and never reads a key. Every subcommand is offline except `bundle --rpc-url`, which
+READS the deployed line (a forge script simulation: no --broadcast, nothing is sent).
 
 Subcommands (run from anywhere; Python 3 standard library only):
 
@@ -9,11 +10,19 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     build) and the exact `--libraries` flag stage B must be compiled with.
   tools/portal9-deploy predict      R17 3a: stage A (plain build) + stage B (linked build) predictions; prints the table
                                     and writes docs/portal9/deploy/portal9-predicted-addresses.json.
-  tools/portal9-deploy bundle       R17 3c: writes docs/portal9/deploy/portal9-safe-bundle-configure.json and
+  tools/portal9-deploy bundle [--rpc-url URL]
+                                    R17 3c: writes docs/portal9/deploy/portal9-safe-bundle-configure.json and
                                     portal9-safe-bundle-baskets.json: exactly the Safe Transaction Builder schema (to,
                                     value, data per transaction; meta.description a summary; meta.checksum as the
                                     Builder computes it), each with a sidecar .md of per-transaction notes (v2.20
                                     §0.12 R17 Q4). Needs `predict`.
+                                    R17c (v2.21 §10 step 6): with --rpc-url, also one file per canary launch
+                                    (portal9-safe-bundle-canary-<quote or basket symbol>.json: ONE Safe transaction
+                                    approve(Portal, seed) -> unpause -> launch with the Safe as creator -> pause; a
+                                    basket first mints the seed's units) and portal9-safe-bundle-canary-claims.json
+                                    (the Safe's creator claim on every canary launch), same schema and sidecars. They
+                                    read the live line (the seed at the live price, the basket addresses), so run it
+                                    after bundle 2 and the checker, while launches are paused. Read-only.
   tools/portal9-deploy etherscan [--verify]
                                     R17 3e: per contract, the Etherscan standard-JSON input (exactly the sources and
                                     settings in the deployed build's metadata; the Portal's carries the library entry)
@@ -79,11 +88,14 @@ CONTRACTS = [
 ]
 
 
-def run(cmd):
-    """Run a forge command in contracts-portal9; refuse anything that could broadcast or sign."""
+def run(cmd, rpc=None):
+    """Run a forge command in contracts-portal9; refuse anything that could broadcast or sign. `rpc` (read-only: a forge
+    script without --broadcast only simulates against it) is appended after the check."""
     banned = {"--broadcast", "--private-key", "--private-keys", "--mnemonic", "--keystore", "--account", "--ledger",
               "--trezor", "--rpc-url", "--fork-url", "-f"}
     assert not banned.intersection(cmd), f"refusing: {cmd}"
+    if rpc:
+        cmd = [*cmd, "--rpc-url", rpc]
     env = dict(os.environ)
     env["PORTAL9_CONFIG"] = os.path.abspath(CONFIG)
     env["PORTAL9_PREDICTED"] = os.path.abspath(PREDICTED)
@@ -189,12 +201,19 @@ def write_bundle(name, batch, notes):
     print(f"wrote {os.path.relpath(mdpath, REPO)} ({os.path.getsize(mdpath):,} bytes)")
 
 
-def cmd_bundle(_):
+def cmd_bundle(a):
     out = run(["forge", "script", "script/Portal9SafeBundle.s.sol:Portal9SafeBundle"])
     write_bundle("portal9-safe-bundle-configure", marker(out, "PORTAL9_SAFE_BUNDLE_CONFIGURE"),
                  marker(out, "PORTAL9_SAFE_BUNDLE_CONFIGURE_NOTES"))
     write_bundle("portal9-safe-bundle-baskets", marker(out, "PORTAL9_SAFE_BUNDLE_BASKETS"),
                  marker(out, "PORTAL9_SAFE_BUNDLE_BASKETS_NOTES"))
+    if not a.rpc_url:
+        print("canary bundles: not written (they read the deployed, configured line: pass --rpc-url after bundle 2 "
+              "and the checker)")
+        return
+    out = run(["forge", "script", "script/CanaryPortal9.s.sol:CanaryPortal9SafeBundles"], rpc=a.rpc_url)
+    for b in marker(out, "PORTAL9_SAFE_BUNDLE_CANARY"):
+        write_bundle(f"portal9-safe-bundle-{b['file']}", b["batch"], b["notes"])
 
 
 def standard_json(meta):
@@ -269,7 +288,9 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("launchmath").set_defaults(f=cmd_launchmath)
     sub.add_parser("predict").set_defaults(f=cmd_predict)
-    sub.add_parser("bundle").set_defaults(f=cmd_bundle)
+    b = sub.add_parser("bundle")
+    b.add_argument("--rpc-url", help="read-only: also write the canary bundles from the deployed line (R17c)")
+    b.set_defaults(f=cmd_bundle)
     e = sub.add_parser("etherscan")
     e.add_argument("--verify", action="store_true")
     e.set_defaults(f=cmd_etherscan)
