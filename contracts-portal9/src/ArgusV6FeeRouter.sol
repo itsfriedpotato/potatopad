@@ -8,6 +8,7 @@ import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
 import {IUnlockCallback} from "v4-core/interfaces/callback/IUnlockCallback.sol";
 import {Currency} from "v4-core/types/Currency.sol";
 import {IArgusV6FeeRouter} from "./interfaces/IArgusV6FeeRouter.sol";
+import {IArgusV6Basket, IArgusV6BasketFactory} from "./interfaces/IArgusV6Baskets.sol";
 import {RouterLeg} from "./types/ArgusV6Types.sol";
 import {ArgusV6SafeOwned} from "./base/ArgusV6SafeOwned.sol";
 
@@ -15,6 +16,11 @@ import {ArgusV6SafeOwned} from "./base/ArgusV6SafeOwned.sol";
 /// @notice Flow (§4.2): `redeem` 6909 -> ERC-20; `distribute` the unallocated balance into two per-leg owed ledgers at
 ///         the CURRENT `buybackBps`; `withdraw` per leg. Every step is permissionless. A leg whose wallet cannot
 ///         receive (e.g. a Circle blocklist, AR-5) only stalls its own `withdraw`; the other leg is unaffected (I-5).
+///         Baskets (R-BSK-6, BSK-4): `distribute(basket)` redeems the unallocated basket balance into its constituents
+///         and distributes each constituent independently, so both wallets receive constituents (e.g. USDC / ARGUS),
+///         never basket tokens. Each (leg, constituent) is then withdrawn on its own, so a wallet blocklisted by one
+///         constituent stalls only that constituent's withdraw. A redeem that reverts (R-BSK-7: a constituent's issuer
+///         blocklists the basket or this router) is caught: the basket tokens stay unallocated, nothing else moves.
 contract ArgusV6FeeRouter is IArgusV6FeeRouter, IUnlockCallback, ArgusV6SafeOwned, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
 
@@ -37,6 +43,8 @@ contract ArgusV6FeeRouter is IArgusV6FeeRouter, IUnlockCallback, ArgusV6SafeOwne
     /// @notice Sum of both legs' owed balances per token; the rest of the balance is "unallocated".
     mapping(address token => uint256) public allocated;
     mapping(RouterLeg leg => mapping(address token => uint256)) internal _owed;
+    /// @notice P2b: the BasketFactory (Safe-wired once); zero = no basket is unwrapped.
+    address public basketFactory;
 
     constructor(address safe_, IPoolManager poolManager_, address buybackWallet_, address teamWallet_)
         ArgusV6SafeOwned(safe_)
@@ -73,8 +81,29 @@ contract ArgusV6FeeRouter is IArgusV6FeeRouter, IUnlockCallback, ArgusV6SafeOwne
 
     function distribute(address token) external nonReentrant {
         if (token == NATIVE) return; // R-FR-1 no-op alias
-        // P2b HOOK POINT (R-BSK-6, BSK-4): if `token` is a basket, redeem it into its constituents here, before the
-        // split, so both wallets receive constituents (USDC/ARGUS), never basket tokens.
+        address bf = basketFactory;
+        if (bf != address(0) && IArgusV6BasketFactory(bf).isBasket(token)) _unwrap(token);
+        else _distribute(token);
+    }
+
+    /// @dev R-BSK-6: redeem the UNALLOCATED basket balance (a basket distributed before the factory was wired stays
+    ///      owed as basket), then distribute every constituent. The redeem is all-or-nothing inside the basket; its
+    ///      failure is caught here so it stalls nothing but this basket.
+    function _unwrap(address basket) internal {
+        uint256 amount = IERC20(basket).balanceOf(address(this)) - allocated[basket];
+        if (amount == 0) return;
+        address[] memory cs = IArgusV6Basket(basket).constituents();
+        try IArgusV6Basket(basket).redeem(amount, address(this)) {
+            emit BasketUnwrapped(basket, amount);
+            for (uint256 i; i < cs.length; ++i) {
+                _distribute(cs[i]);
+            }
+        } catch {
+            emit BasketUnwrapFailed(basket, amount);
+        }
+    }
+
+    function _distribute(address token) internal {
         uint256 balance = IERC20(token).balanceOf(address(this));
         uint256 alloc = allocated[token];
         if (balance <= alloc) return;
@@ -115,6 +144,14 @@ contract ArgusV6FeeRouter is IArgusV6FeeRouter, IUnlockCallback, ArgusV6SafeOwne
         emit WalletsSet(buybackWallet, teamWallet, buyback, team);
         buybackWallet = buyback;
         teamWallet = team;
+    }
+
+    /// @notice P2b, one-shot. Instant, event. Listed for §7 in the P2b report.
+    function setBasketFactory(address factory) external onlySafe {
+        if (factory == address(0)) revert ZeroAddress();
+        if (basketFactory != address(0)) revert BasketFactoryAlreadySet();
+        basketFactory = factory;
+        emit BasketFactorySet(address(0), factory);
     }
 
     function setBuybackBps(uint16 x) external onlySafe {

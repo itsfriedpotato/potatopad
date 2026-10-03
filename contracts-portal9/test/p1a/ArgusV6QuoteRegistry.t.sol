@@ -231,11 +231,12 @@ contract ArgusV6QuoteRegistryTest is Test {
         vm.stopPrank();
     }
 
-    /// @notice R-QR-1 kind BASKET is the P2b hook point (basket admission, P2b): refused with a marked error until then.
-    function test_R_QR_1_basketKindIsP2b() public {
+    /// @notice R-QR-1 / R-BSK-2 (P2b): kind BASKET is never admitted through `admitQuote`; only the BasketFactory's
+    ///         `create` admits a basket (test/p2b).
+    function test_R_QR_1_basketKindOnlyViaFactory() public {
         address t = address(0xA002);
         deployCodeTo("MockTokens.sol:MockERC20D", abi.encode("B", "BSK", uint8(18)), t);
-        vm.expectRevert(IArgusV6QuoteRegistry.BasketsNotYetSupported.selector);
+        vm.expectRevert(IArgusV6QuoteRegistry.BasketViaFactoryOnly.selector);
         vm.prank(SAFE);
         reg.admitQuote(t, QuoteKind.BASKET, false, 1, 0);
     }
