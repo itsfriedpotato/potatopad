@@ -513,8 +513,8 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         IArgusV6HookFactory(w.hookFactory).deployHook(
             p.hookSalt, _hookConfig(c.escrow, c.locker, p.quote, p.buyTaxBps, p.sellTaxBps)
         );
-        // Step 6: exclusions, before any trade, then frozen by `bindHook` (the token excludes the Portal and dEaD
-        // itself, at construction).
+        // Step 6: exclusions, before any trade, then frozen by `bindHook` (the token itself excludes the Portal, dEaD
+        // and its own address at construction: R-TOK-4, v2.19 ESCROW-03).
         IArgusV6Token token = IArgusV6Token(c.token);
         address[10] memory ex = [
             address(poolManager),
