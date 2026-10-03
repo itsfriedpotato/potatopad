@@ -13,7 +13,7 @@ import {IArgusV6FeeRouter} from "../../src/interfaces/IArgusV6FeeRouter.sol";
 import {ArgusV6SafeOwned} from "../../src/base/ArgusV6SafeOwned.sol";
 import {QuoteKind, RouterLeg} from "../../src/types/ArgusV6Types.sol";
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
-import {P2bBase} from "./P2bBase.sol";
+import {P2bBasketsBase} from "./P2bBase.sol";
 
 /// @notice Books basket-token fees as ERC-6909 claims to a recipient, the way the hook books quote fees.
 contract BasketClaims is IUnlockCallback {
@@ -41,7 +41,7 @@ contract BasketClaims is IUnlockCallback {
 
 /// @notice R-BSK-6 (BSK-4): the FeeRouter redeems basket tokens into their constituents before the 80/20 split; each
 ///         constituent is split and withdrawn independently; a redeem that fails (R-BSK-7) stalls only that basket.
-contract ArgusV6FeeRouterBasketsTest is P2bBase {
+contract ArgusV6FeeRouterBasketsTest is P2bBasketsBase {
     address constant BUYBACK = address(0xB0B);
     address constant TEAM = address(0x7EA);
     address constant ALICE = address(0xA11CE);

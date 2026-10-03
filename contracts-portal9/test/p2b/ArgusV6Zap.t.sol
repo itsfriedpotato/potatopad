@@ -11,12 +11,12 @@ import {ArgusV6Basket} from "../../src/ArgusV6Basket.sol";
 import {ArgusV6SafeOwned} from "../../src/base/ArgusV6SafeOwned.sol";
 import {IArgusV6Zap, IArgusV6BasketFactory} from "../../src/interfaces/IArgusV6Baskets.sol";
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
-import {P2bBase} from "./P2bBase.sol";
+import {P2bBasketsBase} from "./P2bBase.sol";
 
 /// @notice R-BSK-5 unit checks of the Zap's guards and its §7 admin power. The buy / sell flows themselves run through
 ///         Arc's real pools and a real basket launch in test/p2b/fork (both orderings, USDC and constituent pay, sell to
 ///         USDC, 2-4 constituents).
-contract ArgusV6ZapTest is P2bBase {
+contract ArgusV6ZapTest is P2bBasketsBase {
     address constant USER = address(0x05E7);
 
     PoolManager pm;

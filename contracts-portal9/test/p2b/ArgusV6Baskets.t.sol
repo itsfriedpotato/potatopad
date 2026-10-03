@@ -13,11 +13,11 @@ import {QuoteKind, PricePoolSpec} from "../../src/types/ArgusV6Types.sol";
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
 import {MockUniV3Pool} from "../p1a/mocks/PriceVenueMocks.sol";
 import {MockFotToken, MockReentrantToken} from "./mocks/P2bMocks.sol";
-import {P2bBase} from "./P2bBase.sol";
+import {P2bBasketsBase} from "./P2bBase.sol";
 
 /// @notice P2b unit tests: ArgusV6Basket (R-BSK-1), ArgusV6BasketFactory (R-BSK-2), the QuoteRegistry's basket
 ///         admission and pricing (R-QR-1 kind BASKET, R-BSK-3, R-QR-7 composition, R-POR-4 hashes).
-contract ArgusV6BasketsTest is P2bBase {
+contract ArgusV6BasketsTest is P2bBasketsBase {
     address constant ALICE = address(0xA11CE);
     address constant BOB = address(0xB0B);
 
