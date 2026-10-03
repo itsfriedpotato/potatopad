@@ -53,7 +53,7 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
                 vm.startPrank(EVE);
                 l.token.transfer(address(POSM), tokens);
                 vm.expectRevert();
-                POSM.modifyLiquidities(_mintCalldata(l, tl, tu, liq), block.timestamp);
+                POSM.modifyLiquidities(_mintCalldata(l, tl, tu, liq), vm.getBlockTimestamp());
                 vm.stopPrank();
                 // Directly on the PoolManager, from the attacker's own contract.
                 DirectLocker d = new DirectLocker(PM);
@@ -133,18 +133,18 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
         l.token.transfer(address(POSM), tokens);
         // GATE OFF: the locker as the PositionManager's msgSender() is exactly what the gate allows.
         vm.prank(address(l.locker));
-        POSM.modifyLiquidities(_mintCalldata(l, tl, tu, liq), block.timestamp);
+        POSM.modifyLiquidities(_mintCalldata(l, tl, tu, liq), vm.getBlockTimestamp());
         assertEq(IERC20(address(POSM)).balanceOf(EVE), 1, "the attacker owns the JIT position");
-        j.t0 = block.number;
+        j.t0 = vm.getBlockNumber();
         j.best = type(int256).min;
         Meter memory m = _meterStart(l);
         for (uint256 r; r < 3_000 / ArgusV6Fees.K; ++r) {
             CrankOut memory o = _crankM(l, m, 0);
             j.executed += (o.buyRan ? 1 : 0) + (o.liqRan ? 1 : 0);
             int256 pnl = _jitExitNow(l, j);
-            if (pnl > j.best) (j.best, j.bestBlock) = (pnl, block.number - j.t0);
-            if (pnl > 0 && j.firstProfit == 0) j.firstProfit = block.number - j.t0;
-            if (block.number - j.t0 <= ArgusV6Fees.BUCKET_WINDOW) j.at1200 = pnl;
+            if (pnl > j.best) (j.best, j.bestBlock) = (pnl, vm.getBlockNumber() - j.t0);
+            if (pnl > 0 && j.firstProfit == 0) j.firstProfit = vm.getBlockNumber() - j.t0;
+            if (vm.getBlockNumber() - j.t0 <= ArgusV6Fees.BUCKET_WINDOW) j.at1200 = pnl;
             _next(ArgusV6Fees.K);
         }
         string memory head = string.concat(
@@ -178,7 +178,7 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
         params[0] = abi.encode(j.nft, liq, uint128(0), uint128(0), bytes(""));
         params[1] = abi.encode(l.key.currency0, l.key.currency1, EVE);
         vm.prank(EVE);
-        POSM.modifyLiquidities(abi.encode(actions, params), block.timestamp);
+        POSM.modifyLiquidities(abi.encode(actions, params), vm.getBlockTimestamp());
         if (l.token.balanceOf(EVE) != 0) _sellAll(l, EVE);
         pnl = int256(IERC20(l.quote).balanceOf(EVE)) - int256(j.x);
         vm.revertToStateAndDelete(snap);
@@ -292,7 +292,7 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
         r.x = (r.y * r.pumpBps) / 10_000;
         _flat(l, EVE);
         _buy(l, EVE, r.x);
-        r.t0 = block.number;
+        r.t0 = vm.getBlockNumber();
         r.best = type(int256).min;
         Meter memory m = _meterStart(l);
         for (uint256 i; i < 3_000 / ArgusV6Fees.K; ++i) {
@@ -300,7 +300,7 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
             CrankOut memory o = _crankM(l, m, 0);
             r.executed += (o.buyRan ? 1 : 0) + (o.liqRan ? 1 : 0);
             int256 pnl = _exitNow(l, r.x);
-            uint256 h = block.number - r.t0;
+            uint256 h = vm.getBlockNumber() - r.t0;
             if (pnl > r.best) r.best = pnl;
             if (pnl > 0 && r.firstProfit == 0) r.firstProfit = h;
             if (h <= ArgusV6Fees.BUCKET_WINDOW) {
@@ -507,8 +507,8 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
     }
 
     function _fairRun(L memory l, uint8 room, uint8 mode) internal returns (Fair memory f) {
-        f.t0 = block.number;
-        f.lastBuy = block.number;
+        f.t0 = vm.getBlockNumber();
+        f.lastBuy = vm.getBlockNumber();
         Meter memory m = _meterStart(l);
         uint256 lot = room == 0 ? 0 : l.token.balanceOf(TRADER) / (room == 1 ? 1_500 : 150);
         for (uint256 r; r < 6_000 / ArgusV6Fees.K; ++r) {
@@ -555,11 +555,11 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
     function _tally(Fair memory f, bool buy) internal view {
         if (buy) {
             ++f.nb;
-            if (block.number - f.lastBuy > f.maxGapBuy) f.maxGapBuy = block.number - f.lastBuy;
-            f.lastBuy = block.number;
+            if (vm.getBlockNumber() - f.lastBuy > f.maxGapBuy) f.maxGapBuy = vm.getBlockNumber() - f.lastBuy;
+            f.lastBuy = vm.getBlockNumber();
         } else {
             ++f.nq;
-            if (f.firstLiq == 0) f.firstLiq = block.number;
+            if (f.firstLiq == 0) f.firstLiq = vm.getBlockNumber();
         }
     }
 }

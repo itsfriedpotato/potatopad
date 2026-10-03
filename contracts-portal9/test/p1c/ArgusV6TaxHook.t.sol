@@ -153,7 +153,7 @@ contract ArgusV6TaxHookTest is P1cBase {
     function test_R_HOOK_1_lpFeeZeroOneCallbackCarriesFee() public {
         for (uint256 o; o < 2; ++o) {
             L memory l = _launch(_cfg(6, o == 0, 300, 700));
-            vm.warp(block.timestamp + 3);
+            vm.warp(vm.getBlockTimestamp() + 3);
             M memory a = _measure(l, ALICE, true, -int256(1_000e6)); // before cell
             assertEq(a.toEscrow + a.toRouter, 30e6, "exactly 3% once");
             M memory b = _measure(l, ALICE, false, -int256(uint256(a.dToken) / 2)); // after cell
@@ -180,7 +180,7 @@ contract ArgusV6TaxHookTest is P1cBase {
                     (uint16 bt, uint16 st) = l.hook.totalFeeBps();
                     assertEq(bt, taxes[t][0]);
                     assertEq(st, taxes[t][1]);
-                    vm.warp(block.timestamp + 3);
+                    vm.warp(vm.getBlockTimestamp() + 3);
                     checked += _fourShapes(l, decs[d], taxes[t][0], taxes[t][1]);
                     (uint256 g0, uint256 g1) = IPoolManager(address(pm)).getFeeGrowthGlobals(l.key.toId());
                     assertEq(g0 + g1, 0);
@@ -267,7 +267,7 @@ contract ArgusV6TaxHookTest is P1cBase {
     function test_R_HOOK_3_R_HOOK_9_bookedByMintNeverTake() public {
         for (uint256 o; o < 2; ++o) {
             L memory l = _launch(_cfg(18, o == 0, 500, 500));
-            vm.warp(block.timestamp + 3);
+            vm.warp(vm.getBlockTimestamp() + 3);
             _swap(l, ALICE, true, -int256(10e18)); // Alice becomes the only holder
             // A buy by Bob: Alice is eligible, so nothing is reclassified and the whole fee is minted to the escrow.
             uint256 fee = _ceilDiv(10e18 * 500, 10_000);
@@ -351,7 +351,7 @@ contract ArgusV6TaxHookTest is P1cBase {
             uint256 sur = g * (9_900 - 500) / 10_000;
             assertEq(m.toEscrow + m.toRouter, fee + sur, "launch block: no snipe exemption");
             // From launchBlock + 1, still second 0: tax only.
-            vm.roll(block.number + 1);
+            vm.roll(vm.getBlockNumber() + 1);
             // casting is safe: test values are bounded by construction.
             // forge-lint: disable-next-line(unsafe-typecast)
             m = _measure(l, SNIPER, true, -int256(g));
@@ -378,7 +378,7 @@ contract ArgusV6TaxHookTest is P1cBase {
             c.snipe = new address[](1);
             c.snipe[0] = SNIPER;
             L memory l = _launch(c);
-            uint256 t0 = block.timestamp;
+            uint256 t0 = vm.getBlockTimestamp();
             uint256[4] memory sched = [uint256(9_900), 618, 19, 0];
             for (uint256 sec; sec < 4; ++sec) {
                 vm.warp(t0 + sec);
@@ -386,7 +386,7 @@ contract ArgusV6TaxHookTest is P1cBase {
                 uint256 capSell = sched[sec] + 1_000 > 9_900 ? 8_900 : sched[sec];
                 assertEq(l.hook.currentSurchargeBps(ALICE, true), capBuy);
                 assertEq(l.hook.currentSurchargeBps(ALICE, false), capSell);
-                assertEq(l.hook.currentSurchargeBps(SNIPER, true), sec < 3 && block.number == _launchBlock(l) ? capBuy : 0);
+                assertEq(l.hook.currentSurchargeBps(SNIPER, true), sec < 3 && vm.getBlockNumber() == _launchBlock(l) ? capBuy : 0);
                 uint256 g = 1_000e8 + 11;
                 // casting is safe: test values are bounded by construction.
                 // forge-lint: disable-next-line(unsafe-typecast)
@@ -401,7 +401,7 @@ contract ArgusV6TaxHookTest is P1cBase {
                 assertGe(m.toRouter, sur);
                 assertLe(m.toEscrow, fee);
             }
-            vm.roll(block.number + 1);
+            vm.roll(vm.getBlockNumber() + 1);
             vm.warp(t0);
             assertEq(l.hook.currentSurchargeBps(SNIPER, true), 0, "snipe-listed from launchBlock + 1");
         }
@@ -419,7 +419,7 @@ contract ArgusV6TaxHookTest is P1cBase {
     function test_R_HOOK_6_accrualReclassifiedAndNoDustAccrual() public {
         for (uint256 o; o < 2; ++o) {
             L memory l = _launch(_cfg(6, o == 0, 1_000, 1_000));
-            vm.warp(block.timestamp + 3);
+            vm.warp(vm.getBlockTimestamp() + 3);
             assertEq(l.hook.dividendShareBps(), 1_400);
             // Nobody eligible: the whole slice (14% of the fee) is reclassified to the router.
             M memory m = _measure(l, ALICE, true, -int256(100e6));
@@ -465,7 +465,7 @@ contract ArgusV6TaxHookTest is P1cBase {
             trader.swap(l.key, _params(l, true, int256(1e21)), "", ALICE, ALICE);
             vm.stopPrank();
             _swapVia(executor, l, BOB, true, int256(1e21), "");
-            vm.warp(block.timestamp + 3);
+            vm.warp(vm.getBlockTimestamp() + 3);
             _swap(l, ALICE, true, int256(1e21)); // allowed from second 3
             _swap(l, ALICE, true, -int256(1_000e6));
 
@@ -524,7 +524,7 @@ contract ArgusV6TaxHookTest is P1cBase {
             MockBlocklistToken(address(l.quote)).setBlocked(address(router), true);
             M memory m = _measure(l, ALICE, true, -int256(100e6)); // second 0: tax + surcharge
             assertGt(m.toRouter, 90e6, "surcharge booked to a blocklisted router");
-            vm.warp(block.timestamp + 3);
+            vm.warp(vm.getBlockTimestamp() + 3);
             m = _measure(l, BOB, true, -int256(100e6));
             assertEq(m.toEscrow + m.toRouter, 5e6);
             m = _measure(l, ALICE, false, -int256(l.token.balanceOf(ALICE) / 2));

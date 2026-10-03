@@ -104,7 +104,7 @@ contract ArgusV6P4aForkTest is Test {
     function setUp() public {
         vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), FORK_BLOCK);
         assertEq(block.chainid, 5042);
-        assertEq(block.number, FORK_BLOCK);
+        assertEq(vm.getBlockNumber(), FORK_BLOCK);
         ArcUsdc.install();
         reg = new ArgusV6QuoteRegistry(SAFE, address(0));
         ArgusV6AeroLiteTwapReader aero = new ArgusV6AeroLiteTwapReader();
@@ -244,7 +244,7 @@ contract ArgusV6P4aForkTest is Test {
         params[1] = abi.encode(tok, ActionConstants.OPEN_DELTA, false);
         params[2] = abi.encode(tok, address(this));
         l.positionId = POSM.nextTokenId();
-        POSM.modifyLiquidities(abi.encode(actions, params), block.timestamp);
+        POSM.modifyLiquidities(abi.encode(actions, params), vm.getBlockTimestamp());
     }
 
     function _tickForMcap(uint256 mcapUsd, uint256 priceUsd, uint8 dec, bool q0) internal pure returns (int24) {
@@ -315,8 +315,8 @@ contract ArgusV6P4aForkTest is Test {
     }
 
     function _next(uint256 blocks) internal {
-        vm.roll(block.number + blocks);
-        vm.warp(block.timestamp + (blocks + 1) / 2); // ~0.508 s blocks
+        vm.roll(vm.getBlockNumber() + blocks);
+        vm.warp(vm.getBlockTimestamp() + (blocks + 1) / 2); // ~0.508 s blocks
     }
 
     /// @dev Real taxed trading: buys (fees as 6909 claims to the escrow), then the reference catches up.
@@ -336,7 +336,7 @@ contract ArgusV6P4aForkTest is Test {
             _next(250);
         }
         assertEq(l.hook.effectiveRefTick(), _tick(l), "reference converged");
-        console2.log("  reference converged at block", block.number);
+        console2.log("  reference converged at block", vm.getBlockNumber());
     }
 
     function _tick(L memory l) internal view returns (int24 t) {
@@ -547,7 +547,7 @@ contract ArgusV6P4aForkTest is Test {
             if (sb && i % 5 == 0) console2.log("  BUY skip reason", uint256(abi.decode(sbd, (SkipReason))));
             if (lvl < minLevel) minLevel = lvl;
             if (i % 5 == 0 || cb) {
-                console2.log(cb ? "  block / level (BUY ran)" : "  block / level", block.number, lvl);
+                console2.log(cb ? "  block / level (BUY ran)" : "  block / level", vm.getBlockNumber(), lvl);
             }
             _swap(l, BOB, false, lot); // a seller keeps giving room
             _next(ArgusV6Fees.K);
