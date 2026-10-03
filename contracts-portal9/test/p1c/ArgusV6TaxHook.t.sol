@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
+import {Vm} from "forge-std/Vm.sol";
 import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
 import {IHooks} from "v4-core/interfaces/IHooks.sol";
 import {Hooks} from "v4-core/libraries/Hooks.sol";
@@ -31,6 +32,7 @@ contract ArgusV6TaxHookTest is P1cBase {
     address constant ALICE = address(0xA11CE);
     address constant BOB = address(0xB0B);
     address constant SNIPER = address(0x5419E);
+    address constant CAROL = address(0xCA201);
 
     struct M {
         int256 dQuote; // trader's quote balance change
@@ -552,6 +554,183 @@ contract ArgusV6TaxHookTest is P1cBase {
             int24 s0 = l.tickStart;
             (int24 tl, int24 tu) = l.q0 ? (s0 + 400, s0 + 2_000) : (s0 - 2_000, s0 - 400);
             l.locker.add(l.key, tl, tu, 1e9);
+        }
+    }
+
+    // ================================================================ P5 regressions (R15b, AUDIT_REGRESSION_MAP §3)
+    struct Booked {
+        uint256 fee;
+        uint256 toEscrow;
+        uint256 toRouter;
+        uint256 reclassified;
+        uint256 surcharge;
+    }
+
+    /// @dev Every `FeeBooked` the hook emitted in `logs`, in order.
+    function _booked(L memory l, Vm.Log[] memory logs) internal pure returns (Booked[] memory out) {
+        uint256 n;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == address(l.hook) && logs[i].topics[0] == IArgusV6TaxHook.FeeBooked.selector) ++n;
+        }
+        out = new Booked[](n);
+        n = 0;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != address(l.hook) || logs[i].topics[0] != IArgusV6TaxHook.FeeBooked.selector) continue;
+            Booked memory b;
+            (,, b.fee, b.toEscrow, b.toRouter, b.reclassified, b.surcharge) =
+                abi.decode(logs[i].data, (bool, bool, uint256, uint256, uint256, uint256, uint256));
+            out[n++] = b;
+        }
+    }
+
+    /// @dev The one `FeeBooked` of a single measured swap.
+    function _onlyBooked(L memory l, Vm.Log[] memory logs) internal pure returns (Booked memory) {
+        Booked[] memory b = _booked(l, logs);
+        require(b.length == 1, "one FeeBooked");
+        return b[0];
+    }
+
+    /// @dev The HOOK-11 launch: treasuryBps 0 and the whole remainder to dividends, so the slice is the whole fee.
+    function _allDividendsCfg(bool quoteLow) internal pure returns (Cfg memory c) {
+        c = _cfg(6, quoteLow, 1_000, 1_000);
+        c.split = true;
+        c.treasuryBps = 0;
+        c.alloc = [uint16(0), 0, 10_000, 0, 0];
+    }
+
+    /// @notice HOOK-07 / R-HOOK-9 (AUDIT_REGRESSION_MAP §3.1): `FeeBooked` is exact when part of the fee is
+    ///         reclassified. With no eligible holder the dividend slice goes to the router, and the event reports it as
+    ///         router income, never as escrow income (Portal 8's `QuoteFeeTaken` counted it as escrow income). Asserted
+    ///         with `reclassified > 0`, after the window and in second 0 (router = surcharge + reclassified), both
+    ///         orderings, every term equal to the measured 6909 deltas.
+    function test_R_HOOK_9_feeBookedExactWithReclassified() public {
+        for (uint256 o; o < 2; ++o) {
+            // A: after the window, no holder (the seed buy's tokens went to dEaD).
+            L memory l = _launch(_cfg(6, o == 0, 1_000, 1_000));
+            assertEq(l.token.eligibleSupply(), 0, "no eligible holder");
+            vm.warp(vm.getBlockTimestamp() + 3);
+            vm.recordLogs();
+            M memory m = _measure(l, ALICE, true, -int256(100e6));
+            Booked memory b = _onlyBooked(l, vm.getRecordedLogs());
+            assertEq(b.fee, 10e6);
+            assertEq(b.reclassified, 1.4e6, "the dividend slice: fee x (1 - 30%) x 20%");
+            assertGt(b.reclassified, 0);
+            assertEq(b.surcharge, 0);
+            assertEq(b.toEscrow, b.fee - b.reclassified, "escrow income excludes the reclassified slice");
+            assertEq(b.toRouter, b.reclassified);
+            assertEq(m.toEscrow, b.toEscrow, "event == escrow 6909 delta");
+            assertEq(m.toRouter, b.toRouter, "event == router 6909 delta");
+
+            // B: second 0 of a fresh launch, also with no holder.
+            l = _launch(_cfg(6, o == 0, 1_000, 1_000));
+            vm.recordLogs();
+            m = _measure(l, BOB, true, -int256(100e6));
+            b = _onlyBooked(l, vm.getRecordedLogs());
+            assertGt(b.surcharge, 0, "in the window");
+            assertGt(b.reclassified, 0);
+            assertEq(b.reclassified, (b.fee * l.hook.dividendShareBps()) / 10_000);
+            assertEq(b.toEscrow, b.fee - b.reclassified);
+            assertEq(b.toRouter, b.surcharge + b.reclassified);
+            assertEq(m.toEscrow, b.toEscrow, "event == escrow 6909 delta");
+            assertEq(m.toRouter, b.toRouter, "event == router 6909 delta");
+        }
+    }
+
+    /// @notice HOOK-11 (AUDIT_REGRESSION_MAP §3.3): treasuryBps 0 and 100% dividends, so every slice is the whole fee
+    ///         (reachable only now that `P1cBase` takes a per-test split). Two holders buy, both sell out (eligible
+    ///         supply 0, a carry retired), then a new buyer and a dust buy. No swap reverts; every booking has
+    ///         `reclassified <= fee`, `toEscrow == fee - reclassified` and `toEscrow + toRouter == fee`; the escrow's
+    ///         6909 receipts are exactly what was booked to it, and the ledger never owes holders more than that. The
+    ///         dust floor is 2: a gross of 1 pays a 1-wei fee >= gross and is refused by design (R-HOOK-11).
+    function testFuzz_HOOK11_zeroTreasuryFullDividendRetiredCarry(uint256 dust) public {
+        dust = bound(dust, 2, 200);
+        for (uint256 o; o < 2; ++o) {
+            L memory l = _launch(_allDividendsCfg(o == 0));
+            assertEq(l.hook.dividendShareBps(), 10_000, "the slice is the whole fee");
+            vm.warp(vm.getBlockTimestamp() + 3);
+            uint256 e0 = _claims(l, address(l.escrow));
+            vm.recordLogs();
+            _swap(l, ALICE, true, -int256(100e6));
+            _swap(l, BOB, true, -int256(1e6));
+            _swap(l, ALICE, false, -int256(l.token.balanceOf(ALICE)));
+            _swap(l, BOB, false, -int256(l.token.balanceOf(BOB)));
+            assertEq(l.token.eligibleSupply(), 0, "everyone sold out");
+            (uint256 active, uint256 retired) = l.token.carryScaled();
+            assertEq(active, 0, "the active carry was retired");
+            assertGt(retired, 0, "a carry was retired");
+            _swap(l, CAROL, true, -int256(100e6));
+            // casting is safe: dust is bounded to [2, 200] above.
+            // forge-lint: disable-next-line(unsafe-typecast)
+            _swap(l, CAROL, true, -int256(dust));
+            Booked[] memory bs = _booked(l, vm.getRecordedLogs());
+            assertEq(bs.length, 6);
+            uint256 toEscrow;
+            for (uint256 i; i < bs.length; ++i) {
+                assertLe(bs[i].reclassified, bs[i].fee);
+                assertEq(bs[i].toEscrow, bs[i].fee - bs[i].reclassified);
+                assertEq(bs[i].surcharge, 0);
+                assertEq(bs[i].toEscrow + bs[i].toRouter, bs[i].fee);
+                toEscrow += bs[i].toEscrow;
+            }
+            assertEq(_claims(l, address(l.escrow)) - e0, toEscrow, "escrow receipts == booked to it");
+            assertLe(l.token.rawLiability(), toEscrow, "the ledger owes no more than the escrow received");
+        }
+    }
+
+    /// @notice HOOK-11, the clamp itself: a retired carry of more whole quote-wei than a dust fee. Reaching
+    ///         `retiredCarryScaled >= 2**128` naturally takes ~1e11 carry retirements (each is < the eligible supply,
+    ///         <= 1e27), so the ledger slot is written directly (`_rewards.retiredCarryScaled`, storage slot 8, read back
+    ///         through `carryScaled()`). The accrual returns 5 + 1 = 6 > fee 1; the hook clamps `reclassified` to the
+    ///         fee, so the swap does not revert, `toEscrow == 0` and `toRouter == fee`. Without the clamp
+    ///         `fee - reclassified` underflows and the swap reverts: Portal 8's HOOK-11.
+    function test_HOOK11_retiredCarryAboveFeeClamped() public {
+        for (uint256 o; o < 2; ++o) {
+            L memory l = _launch(_allDividendsCfg(o == 0));
+            vm.warp(vm.getBlockTimestamp() + 3);
+            vm.store(address(l.token), bytes32(uint256(8)), bytes32(uint256(5) << 128));
+            (, uint256 retired) = l.token.carryScaled();
+            assertEq(retired, uint256(5) << 128, "the slot is the retired carry");
+            vm.recordLogs();
+            M memory m = _measure(l, CAROL, true, -int256(10)); // fee ceil(10 x 10%) = 1, slice 1
+            Booked memory b = _onlyBooked(l, vm.getRecordedLogs());
+            assertEq(b.fee, 1);
+            assertEq(b.reclassified, 1, "clamped to the fee");
+            assertEq(b.toEscrow, 0);
+            assertEq(b.toRouter, 1);
+            assertEq(m.toEscrow, 0);
+            assertEq(m.toRouter, 1);
+            (, uint256 reclassifiedInLedger,,) = l.token.ledgerTotals();
+            assertEq(reclassifiedInLedger, 6, "the ledger reclassified 5 retired + 1 slice");
+        }
+    }
+
+    /// @notice HOOK-02 (AUDIT_REGRESSION_MAP §3.5; I-2's float clause): fees are booked by 6909 mint, so a buy never
+    ///         needs quote float in the PoolManager. A fresh PoolManager holding only the launch's seed-buy quote; a
+    ///         router that settles after the swap (as the Universal Router does). A large first taxed buy succeeds; then
+    ///         the FeeRouter, a 6909 holder, burns and takes its whole claim, and a second large buy succeeds too. Each
+    ///         time the fee arrives as 6909 (nothing as ERC-20 to the escrow or router) and the PoolManager's quote
+    ///         balance grows by exactly the trader's settled input.
+    function test_HOOK02_emptyFloatLargeFirstBuyNeverReverts() public {
+        for (uint256 o; o < 2; ++o) {
+            L memory l = _launch(_cfg(6, o == 0, 1_000, 1_000));
+            assertLe(l.quote.balanceOf(address(pm)), 10 ** 6 / 100 + 1, "only the seed buy's quote is in the PoolManager");
+            vm.warp(vm.getBlockTimestamp() + 3);
+            for (uint256 k; k < 2; ++k) {
+                if (k == 1) {
+                    uint256 r6909 = _claims(l, address(router));
+                    assertGt(r6909, 0, "the router holds 6909 claims");
+                    router.redeem(address(l.quote)); // burn + take: the float leaves the PoolManager
+                    assertEq(_claims(l, address(router)), 0);
+                    assertEq(l.quote.balanceOf(address(router)), r6909);
+                }
+                uint256 pm0 = l.quote.balanceOf(address(pm));
+                M memory m = _measure(l, k == 0 ? ALICE : BOB, true, -int256(5_000e6));
+                assertEq(m.dQuote, -int256(5_000e6), "the trader paid exactly the gross");
+                assertGt(m.dToken, 0);
+                assertEq(m.toEscrow + m.toRouter, 500e6, "the fee, as 6909");
+                assertEq(l.quote.balanceOf(address(pm)) - pm0, 5_000e6, "the PoolManager's ERC-20 grew by the input");
+                assertEq(l.quote.balanceOf(address(l.escrow)), 0, "no ERC-20 to the escrow");
+            }
         }
     }
 }

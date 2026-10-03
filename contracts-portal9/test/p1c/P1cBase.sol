@@ -184,6 +184,11 @@ abstract contract P1cBase is Test, IUnlockCallback {
         address[] snipe;
         bool seed;
         bool blocklist; // deploy the quote as a blocklistable token (6 decimals only)
+        // R15b (HOOK-11): a per-test escrow split. Unset (`split == false`) keeps the default: treasuryBps 3,000 and
+        // 20% to each of the five lanes.
+        bool split;
+        uint16 treasuryBps;
+        uint16[5] alloc; // creator, burn, dividends, liquidity, lock
     }
 
     function setUp() public virtual {
@@ -265,8 +270,8 @@ abstract contract P1cBase is Test, IUnlockCallback {
         b.laneExecutor = address(executor);
         b.creatorRegistry = address(creatorRegistry);
         b.identityClaims = address(identity);
-        b.treasuryBps = 3_000;
-        b.alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+        b.treasuryBps = c.split ? c.treasuryBps : 3_000;
+        b.alloc = c.split ? c.alloc : [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
         b.minCrankRaw = 1;
         l.escrow.bind(b);
         creatorRegistry.setWallet(address(l.token), address(0xC0FFEE));

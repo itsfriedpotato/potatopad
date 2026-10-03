@@ -39,9 +39,9 @@ not counted twice.
 
 | Test verdict | Count |
 |---|---|
-| PROVEN (≥ 1 proving test) | 40 (EXEC-01, -02, -03, -05 only on `p4c`; ESCROW-03 added in R15b) |
-| PARTIAL (test spec in §3) | 1: HOOK-07 |
-| MISSING (test spec in §3) | 1: HOOK-11 |
+| PROVEN (≥ 1 proving test) | 42 (EXEC-01, -02, -03, -05 only on `p4c`; ESCROW-03, HOOK-07 and HOOK-11 added in R15b) |
+| PARTIAL (test spec in §3) | 0 (HOOK-07 proven in R15b) |
+| MISSING (test spec in §3) | 0 (HOOK-11 proven in R15b) |
 | Off-chain (no contract test possible) | 7 |
 | Not applicable | 6 |
 
@@ -64,7 +64,7 @@ the finding's fix.
 
 | ID | Title | Status | Req | Proving tests | Verdict |
 |---|---|---|---|---|---|
-| HOOK-02 | Fee take spends the PoolManager float (absorbs the PORTAL-03 revert) | fixed | R-HOOK-3, R-POR-6 | main:p1c/ArgusV6TaxHook.t.sol::test_R_HOOK_3_R_HOOK_9_bookedByMintNeverTake (fresh quote per launch, so the float is only the 0.01-unit seed; the swap helper settles after the swap; a `take`-based hook reverts here); main:p1c/ArgusV6TaxHook.t.sol::test_I_2_blocklistedEscrowAndRouterNeverRevertSwaps; main:p1c/fork/ArgusV6P1cFork.t.sol::test_fork_feeBookingAccrualRouterSplit_USDC / _EURC | PROVEN (indirect; recommended explicit test §3.5) |
+| HOOK-02 | Fee take spends the PoolManager float (absorbs the PORTAL-03 revert) | fixed | R-HOOK-3, R-POR-6 | main:p1c/ArgusV6TaxHook.t.sol::test_R_HOOK_3_R_HOOK_9_bookedByMintNeverTake (fresh quote per launch, so the float is only the 0.01-unit seed; the swap helper settles after the swap; a `take`-based hook reverts here); main:p1c/ArgusV6TaxHook.t.sol::test_I_2_blocklistedEscrowAndRouterNeverRevertSwaps; main:p1c/fork/ArgusV6P1cFork.t.sol::test_fork_feeBookingAccrualRouterSplit_USDC / _EURC ; main:p1c/ArgusV6TaxHook.t.sol::test_HOOK02_emptyFloatLargeFirstBuyNeverReverts (R15b, §3.5: two large buys, the router burning and taking its whole claim in between) | PROVEN (explicit test added R15b) |
 | PORTAL-01 | Fee-free opening buy | fixed | R-HOOK-4, R-POR-7 | main:p1d/ArgusV6Portal.t.sol::test_R_POR_7_seedExemptOpeningTaxedNoSurcharge (one `FeeBooked`, fee = ceil(7%), surcharge 0); main:p1c/ArgusV6TaxHook.t.sol::test_R_HOOK_4_surchargeOnlyClassAndHookDataFromPortalOnly; main:p1c/fork/ArgusV6P1cFork.t.sol::test_fork_feeBookingAccrualRouterSplit_USDC | PROVEN |
 | PORTAL-03 | Mandatory opening buy (`minSeedPpm` floor) | fixed | R-POR-6 | main:p1d/ArgusV6Portal.t.sol::test_R_POR_6_oneCentSeedEveryQuote (with `openingBuyQuote` = 0 the creator is debited exactly the seed, `SeedBurned` fires, seed − 1 reverts) | PROVEN |
 | ESCROW-01 | Reclassified dividend strands coverage (absorbs live-state 2.1) | fixed | R-ESC-1, R-TOK-3 | main:p1b/ArgusV6Escrow.t.sol::test_R_ESC_1_receiptsBalanceDerivedWithReclassified (receipts 1,000,000 while the escrow holds 860,000 in claims; each lane 140,000; surplus 0); ::test_R_ESC_1_claimCoverageMismatch; main:p1b/ArgusV6EscrowInvariant.t.sol::invariant_R_ESC_1_identityAndSurplus, ::invariant_I_3_escrowSolvent; main:p1b/ArgusV6Token.t.sol::test_R_HOOK_6_noEligibleHoldersReclassified | PROVEN (mock hook; a real-hook end-to-end test is optional) |
@@ -81,7 +81,7 @@ the finding's fix.
 | HOOK-04 | Snipe-listed origin buys surcharge-free | **accepted §15 (AR-2)**; V6 also narrows the exemption to while the window is live | R-HOOK-4 | main:p1c/ArgusV6TaxHook.t.sol::test_R_HOOK_4_surchargeOnlyClassAndHookDataFromPortalOnly; main:p1c/ArgusV6TaxHookBond.t.sol::test_R_HOOK_4_snipeListedSurchargeOnlyOnlyWhileWindowLive | PROVEN |
 | HOOK-05 | Listed contract wallets never match | off-chain (UI copy) | §8 | — | off-chain |
 | HOOK-06 | Bond latch on a price touch | fixed | R-HOOK-7, R-POR-5 | main:p1c/ArgusV6TaxHookBond.t.sol::test_R_MCAP_7_roundTripInOneBlockNeverLatches, ::test_R_HOOK_7_latchPublicOnlyAtBlockOpeningTickPermanent | PROVEN |
-| HOOK-07 | Fee event overstates escrow income | fixed | R-HOOK-9 (`FeeBooked`) | main:p1c/ArgusV6TaxHook.t.sol::test_R_HOOK_3_R_HOOK_9_bookedByMintNeverTake; main:p1d/ArgusV6Portal.t.sol::test_R_POR_7_seedExemptOpeningTaxedNoSurcharge. Both assert the event only with `reclassified = 0`, the case Portal 8 already got right | **PARTIAL** (§3.1) |
+| HOOK-07 | Fee event overstates escrow income | fixed | R-HOOK-9 (`FeeBooked`) | main:p1c/ArgusV6TaxHook.t.sol::test_R_HOOK_3_R_HOOK_9_bookedByMintNeverTake; main:p1d/ArgusV6Portal.t.sol::test_R_POR_7_seedExemptOpeningTaxedNoSurcharge. Both assert the event only with `reclassified = 0`. **R15b:** main:p1c/ArgusV6TaxHook.t.sol::test_R_HOOK_9_feeBookedExactWithReclassified asserts `reclassified > 0` in the event, after the window and in second 0, both orderings, every term equal to the measured 6909 deltas | **PROVEN** (R15b, §3.1) |
 | HOOK-08 | No surcharge view | fixed | R-HOOK-10 | main:p1c/ArgusV6TaxHook.t.sol::test_R_HOOK_5_R_HOOK_10_surchargeSchedule | PROVEN |
 | HOOK-09 | Integrator traps (price limit, dust sell, exact-out in window) | off-chain (docs); the asserts are kept on purpose | R-HOOK-11, §8 | main:p1c/ArgusV6TaxHook.t.sol::test_R_HOOK_11_partialFillDustAndExactOutInWindow (pins the kept behaviour) | off-chain |
 | HOOK-13 | Hookless side pools trade untaxed | off-chain (UI flag) + `markPool` | §8.1, R-TOK-5 | main:p1b/ArgusV6Token.t.sol::test_R_TOK_5_markPoolAllFourKinds | off-chain |
@@ -114,7 +114,7 @@ the finding's fix.
 
 | ID | Title | Status | Req | Proving tests | Verdict |
 |---|---|---|---|---|---|
-| HOOK-11 | Underflow and lifetime cap reachable under adjustable fees | fixed | R-HOOK-3, R-HOOK-6 | main:p1c/ArgusV6TaxHook.t.sol::test_R_HOOK_6_accrualReclassifiedAndNoDustAccrual touches the area but runs at `treasuryBps` = 3,000; `P1cBase._launch` hard-codes 3,000, so the case cannot be reached by any existing test | **MISSING** (§3.3) |
+| HOOK-11 | Underflow and lifetime cap reachable under adjustable fees | fixed | R-HOOK-3, R-HOOK-6 | main:p1c/ArgusV6TaxHook.t.sol::test_R_HOOK_6_accrualReclassifiedAndNoDustAccrual touches the area but runs at `treasuryBps` = 3,000; `P1cBase._launch` hard-codes 3,000, so the case could not be reached. **R15b:** `P1cBase.Cfg` takes a per-test split (default unchanged at 3,000); main:p1c/ArgusV6TaxHook.t.sol::testFuzz_HOOK11_zeroTreasuryFullDividendRetiredCarry (treasury 0, 100% dividends, sell-out, retired carry, dust; §3.3) and ::test_HOOK11_retiredCarryAboveFeeClamped (a whole-wei retired carry above the fee, written with `vm.store` because ~1e11 retirements are needed to reach it naturally; drives the `reclassified <= fee` clamp) | **PROVEN** (R15b, §3.3) |
 | HOOK-12 | Block-opening tick NatSpec | off-chain (NatSpec) | §8 | — | off-chain |
 | PORTAL-07 | Template length differs from NatSpec | off-chain (NatSpec) | §8 | — | off-chain |
 | PORTAL-08 | `alloc[2] = 1` reverts late (`SharesNotWired`) | fixed | R-POR-3 | main:p1d/ArgusV6Portal.t.sol::test_R_POR_3_everyRefusalInStatedOrder (`DividendShareNotExact` before any deploy) | PROVEN |
@@ -131,6 +131,8 @@ the finding's fix.
 ## 3. Test specs for R15 / R16
 
 ### 3.1 HOOK-07: `FeeBooked` is exact when part of the fee is reclassified
+
+**Done in R15b:** `test_R_HOOK_9_feeBookedExactWithReclassified`. The spec below is kept as written in R15a.
 
 - **File:** `test/p1c/ArgusV6TaxHook.t.sol` (`ArgusV6TaxHookTest`, base `P1cBase`). Name:
   `test_R_HOOK_9_feeBookedExactWithReclassified`.
@@ -162,6 +164,8 @@ the finding's fix.
 
 ### 3.3 HOOK-11: zero treasury, 100% dividends, retired carry
 
+**Done in R15b:** `testFuzz_HOOK11_zeroTreasuryFullDividendRetiredCarry` (dust bounded to [2, 200]: a gross of 1 is refused by design) and `test_HOOK11_retiredCarryAboveFeeClamped`. The spec below is kept as written in R15a.
+
 - **File:** `test/p1c/ArgusV6TaxHook.t.sol`. Name: `testFuzz_HOOK11_zeroTreasuryFullDividendRetiredCarry(uint256 dust)`.
 - **Setup:** add `treasuryBps` and `alloc` overrides to `Cfg` in `test/p1c/P1cBase.sol` (today `_launch` hard-codes
   `treasuryBps` = 3,000). Launch with `treasuryBps = 0`, `alloc = [0, 0, 10_000, 0, 0]` (all to dividends), taxes
@@ -187,6 +191,8 @@ the finding's fix.
   reference ≤ `MAX_STEP` from the pre-pump reference.
 
 ### 3.5 HOOK-02: explicit empty-float buy (recommended; closes I-2's float clause too)
+
+**Done in R15b:** `test_HOOK02_emptyFloatLargeFirstBuyNeverReverts` (a large buy rather than "the largest short of the bond": the bond latch is not involved in fee delivery). The spec below is kept as written in R15a.
 
 - **File:** `test/p1c/ArgusV6TaxHook.t.sol`. Name: `test_HOOK02_emptyFloatLargeFirstBuyNeverReverts`.
 - **Setup:** a fresh 6-decimal quote with **no** liquidity in the PoolManager other than the launch's seed (assert
