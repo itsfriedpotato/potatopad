@@ -3,14 +3,30 @@ pragma solidity 0.8.26;
 
 import {LaunchParams, PermitData, LaunchRecord, PayoutMode} from "../types/ArgusV6Types.sol";
 
+/// @notice §10 step 2 / R-POR-11: the singletons the Portal is wired to by its one-shot deployer setter (P1d name).
+///         The factories, lane executor, CreatorRegistry, TakeoverDesk and IdentityClaims need the Portal's address, so
+///         the Portal is deployed after them and takes them here. v2.13 (Q-D2): `basketFactory` and `zap` (P2b) are
+///         required non-zero too (mocks in tests until P2b).
+struct PortalWiring {
+    address tokenFactory;
+    address partsFactory;
+    address hookFactory;
+    address laneExecutor;
+    address creatorRegistry;
+    address takeoverDesk;
+    address identityClaims;
+    address lockVault;
+    address basketFactory;
+    address zap;
+}
+
 /// @title IArgusV6Portal - launch orchestration singleton (PRD §4.1, §5, §6.1)
 /// @notice The only caller of the factories. No owner and no admin functions (R-POR-1); the deployer-only one-shot
 ///         wiring setters of §10 step 2 are the only exception (R-POR-11). Phase P1 (§12).
-/// @dev Required by the PRD but not yet NAMED there, so not declared in P0 (P1 names them):
-///      - the deployer-only one-shot setters and their events (R-POR-11, §10 step 2);
-///      - `hookInitCodeHash(...)` (R-POR-10): its arguments depend on the hook constructor (R-HOOK-12 immutables:
-///        Portal, predicted escrow, predicted locker, PositionManager), which P1 fixes;
-///      - the per-check error names of §5 step 3 ("named errors per check").
+/// @dev P1d names (PORTAL9_P1D1_REPORT.md "new names"): `PortalWiring`, `wire`, `Wired`, `wired`, `deployer`,
+///      `NotDeployer`, `AlreadyWired`, `WiringMismatch`, `ZeroAddress`; `hookInitCodeHash(creator, partsSalt, quote,
+///      buyTaxBps, sellTaxBps)`; the §5 step 3 errors below the step-0..13 block.
+///      `launchWithPermit` (R-POR-13) moved to `IArgusV6PortalPermit` below: it is built in R8 (P1d part 2).
 ///      Lock-vault coupling (R-LV-1, DEC-4, OPEN with Redbullish): if the vault takes per-launch terms (R-LV-1 q2),
 ///      they join `LaunchParams` and `termsHash` (R-POR-4); the vault address is reserved (R-POR-8) and excluded
 ///      (§5 step 6) subject to R-LV-1 q4.
@@ -33,6 +49,32 @@ interface IArgusV6Portal {
     error SeedTooExpensive(); // §5 step 11, R-POR-6
     error BundleCrossedTheBond(); // §5 step 12, R-POR-5
     error Slippage(); // §5 step 12, R-POR-5
+
+    // §5 step 3 "named errors per check" (P1d names; the registry's names where it checks the same thing, R-CR-1)
+    error TaxOutOfBounds(uint16 buyTaxBps, uint16 sellTaxBps); // [100, 1,000] from ArgusV6Fees (R-HOOK-2b)
+    error AllocationSum(uint256 sum); // alloc must sum to 10,000
+    error DividendShareNotExact(); // (10,000 - treasuryBps) * div divisible by 10,000
+    error NameTooLong(); // > 64 bytes
+    error SymbolTooLong(); // > 16 bytes
+    error SymbolIsQuoteSymbol(); // exact bytes of an admitted quote's symbol (v2.10)
+    error SnipeListTooLong(uint256 length); // > 25
+    error DuplicateSnipe(address origin);
+    error ReservedAddress(address addr); // R-POR-8: snipe list, payees, opening-buy recipient
+    error PayoutFieldOfOtherMode(); // v2.12 (P2a Q-P2A-7): a field of another payout mode is set
+    error BadSplitLength(uint256 legs); // SPLIT: 2-10
+    error ZeroBps(uint8 leg);
+    error BpsSumNot10000(uint256 sum);
+    error DuplicatePayee(address payee);
+    error ProviderNotAllowed(bytes32 provider); // IDENTITY: not on IdentityClaims' allowlist
+    error ZeroSubject();
+    error ZeroAddress(); // WALLET wallet / opening-buy recipient / wiring
+    error PartsSaltUsed(); // the predicted escrow or locker already has code
+    error OpeningBuyUnpaid(); // §5 step 12: the opening buy's quote could not be pulled from the launcher
+    error NotPoolManager(); // `unlockCallback` outside the Portal's own swap
+    // §10 step 2 / R-POR-11 wiring
+    error NotDeployer();
+    error AlreadyWired();
+    error WiringMismatch(address counterpart); // the cross-check failed on this contract
 
     // ---------------------------------------------------------------- events (R-POR-9, PORTAL-06)
     /// @notice Every term of a launch, for indexers (R-POR-9; v2.5 adds the price used and the fee paid).
@@ -61,15 +103,24 @@ interface IArgusV6Portal {
     event OpeningBuy(address indexed token, address indexed recipient, uint256 quoteIn, uint256 tokensOut);
     /// @notice Mandatory seed buy, tokens sent to 0x...dEaD (§5 step 11, R-POR-6, PORTAL-06).
     event SeedBurned(address indexed token, uint256 quoteIn, uint256 tokensBurned);
+    /// @notice §10 step 2 / R-POR-11: the one-shot wiring, cross-checked; launches can start (subject to LineControl).
+    event Wired(PortalWiring w);
 
     // ---------------------------------------------------------------- launch
     /// @notice One transaction, all-or-nothing (§5). Refusal order per R-POR-3.
     function launch(LaunchParams calldata p) external returns (address token);
 
-    /// @notice One-signature launch (R-POR-13). Must ship in the first version (the Portal is immutable).
-    /// @dev `PermitData` is a P0 placeholder; the scheme is decided in P1 (§0 item 8). The launcher is the SIGNER,
-    ///      never the relayer (§3 "Creator of record").
-    function launchWithPermit(LaunchParams calldata p, PermitData calldata d) external returns (address token);
+    // ---------------------------------------------------------------- wiring (§10 step 2, R-POR-11)
+    /// @notice Deployer-only, once, then locked: stores `w` and cross-checks every wired address against its
+    ///         counterpart (v2.13 Q-D3): `portal()` on the three factories, the lane executor, CreatorRegistry,
+    ///         TakeoverDesk and IdentityClaims; the PartsFactory's lane executor / PoolManager / PositionManager;
+    ///         `creatorRegistry.takeoverDesk()` and `.identityClaims()`; `takeoverDesk.registry()`;
+    ///         `laneExecutor.lockVault()`; every slot non-zero, the BasketFactory answering `isBasket`. Any failure is
+    ///         `WiringMismatch(counterpart)`. `launch` refuses (`LaunchesPaused`) until it has passed.
+    function wire(PortalWiring calldata w) external;
+
+    /// @notice True once `wire` has passed its cross-check.
+    function wired() external view returns (bool);
 
     // ---------------------------------------------------------------- views
     /// @notice Front-end preview of the terms hash and the seed (R-POR-4).
@@ -78,8 +129,12 @@ interface IArgusV6Portal {
         view
         returns (bytes32 hash, uint256 seedAmountNow, uint16 treasuryBps, uint256 launchFee, uint256 priceUsed);
 
-    /// @notice Reserved-address check, exported for the registry and the desk (R-POR-8, PORTAL-04).
+    /// @notice Reserved-address check, exported for the registry and the desk (R-POR-8, PORTAL-04). v2.13 (Q-D10): every
+    ///         Portal 9 launch's token, hook, escrow and locker are reserved whatever `token` is asked about.
     function isReserved(address token, address addr) external view returns (bool);
+
+    /// @notice R-POR-8 v2.13 (Q-D10): true for every launched hook, escrow and locker (recorded at §5 step 13).
+    function isLaunchPart(address addr) external view returns (bool);
 
     /// @notice R-POR-10 / R-FAC-2: token address = CREATE2(keccak(portal, creator, tokenSalt)).
     function predictToken(address creator, bytes32 tokenSalt, string calldata name, string calldata symbol)
@@ -89,6 +144,14 @@ interface IArgusV6Portal {
 
     /// @notice R-POR-10 / R-FAC-2 (v2.5: `partsSalt`, not `hookSalt`).
     function predictEscrow(address creator, bytes32 partsSalt) external view returns (address);
+
+    /// @notice R-POR-10 / R-FAC-3: the hook's init-code hash for this launch (fixed before mining: it embeds the
+    ///         Portal, the predicted escrow and locker, and the PositionManager). A miner searches `hookSalt` until
+    ///         CREATE2(hookFactory, hookSalt, this hash) has low 14 bits 0x28CC.
+    function hookInitCodeHash(address creator, bytes32 partsSalt, address quote, uint16 buyTaxBps, uint16 sellTaxBps)
+        external
+        view
+        returns (bytes32);
 
     /// @notice R-POR-10.
     function launches(address token) external view returns (LaunchRecord memory);
@@ -121,4 +184,12 @@ interface IArgusV6Portal {
 
     /// @notice Opening-buy recipients (= 1) (R-POR-5).
     function MAX_BUNDLE() external view returns (uint256);
+}
+
+/// @title IArgusV6PortalPermit - the one-signature launch (R-POR-13), built in R8 (P1d part 2)
+/// @notice Must ship in the first version (the Portal is immutable). v2.11 (C22): USDC by EIP-3009
+///         `receiveWithAuthorization` only with `nonce = launchDigest`; other quotes by one Permit2 witness transfer.
+/// @dev `PermitData` is still the P0 placeholder; R8 replaces it. The launcher is the SIGNER, never the relayer.
+interface IArgusV6PortalPermit {
+    function launchWithPermit(LaunchParams calldata p, PermitData calldata d) external returns (address token);
 }
