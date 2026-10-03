@@ -206,10 +206,11 @@ contract ArgusV6PortalTest is P1dBase {
     /// @dev Steps 6-7: exclusions and binds; step 10: the bond.
     function _checkBinds(LaunchParams memory p, address token, LaunchRecord memory r) internal view {
         ArgusV6Token t = ArgusV6Token(token);
-        address[12] memory ex = [
+        address[13] memory ex = [
             address(pm),
             address(posm),
             address(portal),
+            token, // v2.19 R-TOK-4 (ESCROW-03): the token excludes itself at construction
             r.escrow,
             r.locker,
             r.hook,
@@ -586,6 +587,38 @@ contract ArgusV6PortalTest is P1dBase {
             }
         }
         assertEq(booked, 1, "the SEED swap books nothing; the OPENING swap books once");
+    }
+
+    // ================================================================ ESCROW-03 (v2.19)
+    /// @notice ESCROW-03 (v2.19, R15a Q2), on a real launch (AUDIT_REGRESSION_MAP §3.2, asserts flipped to the fix):
+    ///         tokens a holder sends to the token's own address leave the eligible supply and earn nothing, so no
+    ///         dividend is stranded in the escrow's liability; the remaining holders' ledgers absorb the whole slice.
+    function test_ESCROW03_tokenSelfAddressDividends() public {
+        address token = _launch(_params(CREATOR, quotes[0]), CREATOR);
+        ArgusV6Token t = ArgusV6Token(token);
+        ArgusV6Escrow es = ArgusV6Escrow(portal.launches(token).escrow);
+        assertTrue(t.isExcluded(token), "excluded at construction");
+        vm.warp(vm.getBlockTimestamp() + 3);
+        vm.roll(vm.getBlockNumber() + 1);
+        (PoolKey memory k, bool q0) = _key(token);
+        _swap(STRANGER, k, q0, true, -int256(1_000e6));
+        uint256 held = t.balanceOf(STRANGER);
+        uint256 supplyBefore = t.eligibleSupply();
+        vm.prank(STRANGER);
+        // forge-lint: disable-next-line(erc20-unchecked-transfer)
+        t.transfer(token, held / 2);
+        assertEq(t.balanceOf(token), held / 2);
+        assertEq(t.eligibleSupply(), supplyBefore - held / 2, "the token's own balance leaves the denominator");
+        // A taxed buy with a non-zero dividend slice.
+        uint256 liabilityBefore = t.rawLiability();
+        _swap(PAYEE, k, q0, true, -int256(1_000e6));
+        assertGt(t.rawLiability(), liabilityBefore, "a dividend slice accrued");
+        assertEq(t.pendingOf(token), 0, "the token's address earns nothing");
+        assertEq(es.claimDividendsFor(token), 0);
+        // Every quote-wei of the liability is claimable by a real holder (flooring dust aside).
+        uint256 claimable = t.pendingOf(STRANGER) + t.pendingOf(RECIPIENT) + t.pendingOf(PAYEE);
+        assertLe(claimable, t.rawLiability());
+        assertApproxEqAbs(claimable, t.rawLiability(), 3);
     }
 
     // ================================================================ R-POR-8: reserved addresses

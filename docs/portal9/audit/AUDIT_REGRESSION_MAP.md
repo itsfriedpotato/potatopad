@@ -31,16 +31,16 @@ not counted twice.
 
 | V6 status | Count | IDs |
 |---|---|---|
-| fixed | 29 | |
-| redesigned | 9 | EXEC-01, EXEC-02, EXEC-05, CREATOR-01, CREATOR-02, CREATOR-03, CREATOR-06, CREATOR-10, ESCROW-03 |
+| fixed | 30 | (ESCROW-03 moved here from redesigned in R15b, spec v2.19) |
+| redesigned | 8 | EXEC-01, EXEC-02, EXEC-05, CREATOR-01, CREATOR-02, CREATOR-03, CREATOR-06, CREATOR-10 |
 | accepted in §15 | 4 | GOV-02 ("Unbounded identity risk"), HOOK-03 (AR-5), PORTAL-13 (AR-3), HOOK-04 (AR-2) |
 | not applicable | 6 | ESCROW-02, ESCROW-06, GOV-05, EXEC-07 (payout ≠ quote removed); PORTAL-02 (no on-chain KOTH); EXEC-06 (design constraint) |
 | docs / UI / ops (off-chain) | 7 | HOOK-05, HOOK-09, HOOK-12, HOOK-13, PORTAL-07, GOV-04, GOV-07 |
 
 | Test verdict | Count |
 |---|---|
-| PROVEN (≥ 1 proving test) | 39 (EXEC-01, -02, -03, -05 only on `p4c`) |
-| PARTIAL (test spec in §3) | 2: HOOK-07, ESCROW-03 |
+| PROVEN (≥ 1 proving test) | 40 (EXEC-01, -02, -03, -05 only on `p4c`; ESCROW-03 added in R15b) |
+| PARTIAL (test spec in §3) | 1: HOOK-07 |
 | MISSING (test spec in §3) | 1: HOOK-11 |
 | Off-chain (no contract test possible) | 7 |
 | Not applicable | 6 |
@@ -90,7 +90,7 @@ the finding's fix.
 | PORTAL-05 | Factories permissionless (look-alike parts) | fixed | §6.6, R-FAC-1 | main:p1d/ArgusV6PortalWiring.t.sol::test_R_FAC_1_factoriesPortalOnlyOneShot | PROVEN |
 | PORTAL-06 | Events missing fields | fixed | R-POR-9 | main:p1d/ArgusV6Portal.t.sol::test_R_POR_2_R_POR_9_R_POR_10_fullLaunchEveryQuoteBothOrderings (via `_checkLaunch`), ::test_R_POR_5_R_MCAP_6_openingBuyNeverCrossesTheBond (`OpeningBuy` recipient) | PROVEN |
 | PORTAL-10 | Name and symbol unchecked | fixed | R-POR-3 | main:p1d/ArgusV6Portal.t.sol::test_R_POR_3_everyRefusalInStatedOrder, ::test_R_POR_3_symbolExactBytesOnly | PROVEN |
-| ESCROW-03 | Plain-transfer income; tokens at the token address earn unclaimable dividends | redesigned (§14: "accepted as the sender's loss; DEX pools via `markPool`"). **Not in §15** | R-ESC-9, R-TOK-5 | main:p1b/ArgusV6Escrow.t.sol::test_R_ESC_9_donationsAreIncome, ::test_R_ESC_9_donationDividendShareToRouter; main:p1b/ArgusV6Token.t.sol::test_R_TOK_5_markPoolAllFourKinds. **The token-self-address half still reproduces in V6:** `ArgusV6Token` excludes only the Portal and dEaD at construction (`ArgusV6Token.sol:103-113`), the Portal's step-6 list (`ArgusV6Portal.sol:519-532`) does not include the token, and `_update` counts `to = address(token)` as eligible. Confirmed by reading the source; not run | **PARTIAL** (§3.2; Q2 in `R15A_REPORT.md`) |
+| ESCROW-03 | Plain-transfer income; tokens at the token address earn unclaimable dividends | **fixed (v2.19, R15a Q2; built R15b)**: the token excludes its own address at construction; other contract addresses remain the sender's loss; DEX pools via `markPool` (§14) | R-ESC-9, R-TOK-1, R-TOK-4, R-TOK-5 | main:p1b/ArgusV6Token.t.sol::test_ESCROW03_tokensAtTokenAddressEarnNothing (the V6 port of Portal 8's `test_token_tokensAtTokenAddress_earnUnclaimable`, fix asserted); main:p1d/ArgusV6Portal.t.sol::test_ESCROW03_tokenSelfAddressDividends (a real launch, §3.2 with the asserts flipped); main:p1b/ArgusV6Escrow.t.sol::test_R_ESC_9_donationsAreIncome, ::test_R_ESC_9_donationDividendShareToRouter; main:p1b/ArgusV6Token.t.sol::test_R_TOK_5_markPoolAllFourKinds. Mutant `T-SELF` (drop the self-exclusion) is killed by both ESCROW03 tests (`tools/mutate`, R15b) | **PROVEN** (R15b) |
 | ESCROW-06 | Conversion spends flooring slack | n/a: payout ≠ quote removed | §4.1 | — | n/a |
 | EXEC-02 | Full-range sizing leaves residue | redesigned | R-LCK-2, R-EX-4 | p4c:p4a/ArgusV6LaneExecutor.t.sol::test_R_EX_4_openingPricePairsAtPlannedPrice (≥ 90% of tokens paired and ≥ 90% of the add quote used); supporting main:p1b/fork/ArgusV6P1bFork.t.sol::test_fork_R_LCK_2_bindStoresRealRange | PROVEN (p4c) |
 | EXEC-05 | A 200-tick move reverts the crank | redesigned | R-EX-2 | p4c:p4a/ArgusV6LaneExecutor.t.sol::test_R_EX_2_skipOrderEachFreeAndEmitted (ROOM skips, never reverts); p4c:p4c/ArgusV6P4cBucketSplit.t.sol::test_R_EX_2_zeroAllowanceSkipsBucketNeverReverts; p4c:p4b/fork/ArgusV6P4bAttacks.t.sol::test_griefOneTick_1_10 | PROVEN (p4c). The known failure `test_griefOneTick_expectedFail` (10/10: "60 < 65") is liveness only and accepted (v2.15 Q-C1) |
@@ -146,6 +146,8 @@ the finding's fix.
   deltas. This is the HOOK-07 regression: Portal 8's event reported the reclassified slice as escrow income.
 
 ### 3.2 ESCROW-03: tokens sent to the token's own address
+
+**Done in R15b** (spec v2.19 fixed it): written with the asserts flipped, as `test_ESCROW03_tokenSelfAddressDividends`. The spec below is kept as written in R15a.
 
 - **File:** `test/p1d/ArgusV6Portal.t.sol` (base `P1dBase`) or `test/integration/ArgusV6Integration.t.sol`. Name:
   `test_ESCROW03_tokenSelfAddressDividends`.

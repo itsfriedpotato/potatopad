@@ -36,6 +36,11 @@ contract ArgusV6TokenTest is P1bBase {
         assertTrue(t != address(0));
         assertEq(ArgusV6Token(t).portal(), address(0xB0B0));
         assertEq(ArgusV6Token(t).balanceOf(address(0xB0B0)), 1_000_000_000e18);
+        // R-TOK-4 (v2.19, ESCROW-03): the constructor's exclusions are the Portal, dEaD and the token itself.
+        assertTrue(ArgusV6Token(t).isExcluded(address(0xB0B0)));
+        assertTrue(ArgusV6Token(t).isExcluded(DEAD));
+        assertTrue(ArgusV6Token(t).isExcluded(t), "the token's own address");
+        assertEq(ArgusV6Token(t).eligibleSupply(), 0);
         // A factory with no Portal, or a deployer that is not a factory, cannot construct one.
         MockTokenFactory none = new MockTokenFactory(address(0));
         vm.expectRevert(ArgusV6Token.ZeroAddress.selector);
@@ -159,9 +164,10 @@ contract ArgusV6TokenTest is P1bBase {
         vm.prank(ALICE);
         vm.expectRevert(ArgusV6Token.NotPortal.selector);
         token.exclude(ALICE);
-        // §5 step 6 set (as wired in the fixture) + Portal + dEaD.
+        // §5 step 6 set (as wired in the fixture) + the constructor's Portal, dEaD and (v2.19) the token itself.
         assertTrue(token.isExcluded(address(this)));
         assertTrue(token.isExcluded(DEAD));
+        assertTrue(token.isExcluded(address(token)));
         assertTrue(token.isExcluded(address(pm)));
         assertTrue(token.isExcluded(address(escrow)));
         assertTrue(token.isExcluded(address(hook)));
@@ -176,6 +182,46 @@ contract ArgusV6TokenTest is P1bBase {
         token.accrueQuoteReward(1_000);
         assertEq(token.pendingOf(address(pm)), 0);
         assertApproxEqAbs(token.pendingOf(ALICE), 1_000, 1, "the only eligible holder takes all (to the wei)");
+    }
+
+    /// @notice ESCROW-03 (v2.19, R15a Q2): the V6 regression for Portal 8's
+    ///         `ESCROW/EscrowUnit.t.sol::test_token_tokensAtTokenAddress_earnUnclaimable`. On Portal 8 tokens sent to the
+    ///         token's own address stayed eligible and earned dividends that no one could ever claim. V6's constructor
+    ///         excludes `address(this)`, so they earn nothing: they leave the eligible supply, and every holder's
+    ///         accrual is exactly what it would be had those tokens been sent to dEaD. Fails if the exclusion is removed.
+    function test_ESCROW03_tokensAtTokenAddressEarnNothing() public {
+        assertTrue(token.isExcluded(address(token)), "excluded at construction");
+        _give(ALICE, 100e18);
+        _give(BOB, 300e18);
+        assertEq(token.eligibleSupply(), 400e18);
+        // Alice sends a quarter of her balance to the token's address.
+        vm.prank(ALICE);
+        // forge-lint: disable-next-line(erc20-unchecked-transfer)
+        token.transfer(address(token), 50e18);
+        assertEq(token.balanceOf(address(token)), 50e18);
+        assertEq(token.eligibleSupply(), 350e18, "the token's own balance left the denominator");
+        vm.prank(address(hook));
+        assertEq(token.accrueQuoteReward(7_000), 0, "two eligible holders: nothing reclassified");
+        assertEq(token.pendingOf(address(token)), 0, "the token's address earns nothing");
+        // 50:300 of 7,000: the whole accrual reaches claimable holders, none is stranded at the token's address.
+        assertApproxEqAbs(token.pendingOf(ALICE), 1_000, 1);
+        assertApproxEqAbs(token.pendingOf(BOB), 6_000, 1);
+        // Each holder floors to the wei: at most 1 wei per holder stays in the carry, never at the token's address.
+        assertLe(token.pendingOf(ALICE) + token.pendingOf(BOB), token.rawLiability());
+        assertApproxEqAbs(token.pendingOf(ALICE) + token.pendingOf(BOB), token.rawLiability(), 2);
+        // Nothing to consume for the token's address (the escrow would pay it to nobody).
+        vm.prank(address(escrow));
+        assertEq(token.consumeClaim(address(token)), 0);
+        // More tokens to the token's address later: still excluded, still nothing.
+        vm.prank(BOB);
+        // forge-lint: disable-next-line(erc20-unchecked-transfer)
+        token.transfer(address(token), 100e18);
+        assertEq(token.eligibleSupply(), 250e18);
+        vm.prank(address(hook));
+        token.accrueQuoteReward(2_500);
+        assertEq(token.pendingOf(address(token)), 0);
+        assertApproxEqAbs(token.pendingOf(ALICE), 1_000 + 500, 1);
+        assertApproxEqAbs(token.pendingOf(BOB), 6_000 + 2_000, 1);
     }
 
     /// @notice R-TOK-6: `bindHook` is one-shot and Portal-only, and refuses to freeze the list around a part that is
