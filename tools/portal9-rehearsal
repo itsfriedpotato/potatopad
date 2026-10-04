@@ -157,7 +157,7 @@ step_standins() { # the stand-in Safe (owners 0x0A11CE, 0x0B0B) and the MockLock
   local n
   n=$(cast nonce "$OPERATOR" --rpc-url "$RPC")
   [[ "$n" == 0 ]] || { echo "operator nonce is $n, not 0: the stand-in addresses would differ from the config"; exit 1; }
-  for c in "test/deploy/ArgusV6DeployScripts.t.sol:StandInSafe" "test/mocks/MockLockVault.sol:MockLockVault"; do
+  for c in "test/deploy/fork/ArgusV6DeployScripts.t.sol:StandInSafe" "test/mocks/MockLockVault.sol:MockLockVault"; do
     local r
     r=$(cd "$PROJ" && forge create "$c" --rpc-url "$RPC" --unlocked --from "$OPERATOR" --broadcast --json)
     log "standins	tx $(jq -r .transactionHash <<<"$r")	deployed $(jq -r .deployedTo <<<"$r")	forge create $c --unlocked --from $OPERATOR --broadcast"

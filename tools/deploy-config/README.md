@@ -4,7 +4,7 @@ Measures every R-QR-4 price pool on Arc mainnet and derives, with the rules M ap
 values the spec leaves to the builder:
 each price pool's `twapWindow` and `minLiquidity`, each quote's `minCrankRaw`, and the standard baskets' unit amounts.
 It writes `docs/portal9/deploy/portal9-deploy-config.json`, which the deploy scripts (R17) read and
-`contracts-portal9/test/deploy/ArgusV6DeployConfig.t.sol` applies on a fork.
+`contracts-portal9/test/deploy/fork/ArgusV6DeployConfig.t.sol` applies on a fork.
 
 **Read-only.** `rpc.py` sends only `eth_call`, `eth_getLogs`, `eth_getBlockByNumber`, `eth_getStorageAt`,
 `eth_chainId` and `eth_blockNumber`, and refuses any other method before a request is made. No key, no signing.
@@ -24,8 +24,8 @@ python3 tools/deploy-config/measure.py --head-block 24004120 --write
 # P7: propose from the head (or any block); the fork test then needs its PIN moved to the same block
 python3 tools/deploy-config/measure.py --block <head> --no-head --write
 
-# Check the written file on a fork
-cd contracts-portal9 && forge test --match-path test/deploy/ArgusV6DeployConfig.t.sol -vv
+# Check the written file on a fork (reads ARC_RPC_URL only, no fallback: v2.23 §0.15 R17d Q5)
+cd contracts-portal9 && forge test --match-path test/deploy/fork/ArgusV6DeployConfig.t.sol -vv
 ```
 
 - `ARC_RPC_URL`, if set, is tried first; then thirdweb (getLogs range up to 1,000 blocks) and drpc (its free plan
