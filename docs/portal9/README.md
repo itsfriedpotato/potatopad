@@ -12,6 +12,7 @@
 
 | File | Version | Role | Size | SHA-256 |
 |---|---|---|---|---|
+| `ARGUS_PORTAL9_PRD_FINAL_v2.22_2026-10-04.md` | v2.22 | The full-line follow-up (R16d) and canary (R17d) spec: §0.14 answers the full-line follow-up (R16a) and canary (R17c) questions, kept for history | 211,060 bytes | `8804bc7ce0c1191d6f1551ead00ccf84dce49724eedace25533f7b261e1b68ac` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.21_2026-10-03.md` | v2.21 | The full-line follow-up (R16a) and canary (R17c) spec: §0.13 answers the differential-test (R16b) and rehearsal (R18) questions, kept for history | 206,455 bytes | `8bf7646219f6d17d03b02d9d00ebd2c1df242ea4f4e471527ad831d91bc59568` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.20_2026-10-03.md` | v2.20 | The full-line follow-up (R16a), differential-test (R16b) and rehearsal (R18) spec: §0.12 answers the full-line (R14), P5-fixes (R15b) and deploy-scripts (R17) questions, kept for history | 203,067 bytes | `101b66734377d5ebc7b8f0532fa8a91402bd88206b34465d0c4ecfdb95dd36d5` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.19_2026-10-03.md` | v2.19 | The P5-fixes (R15b) spec: §0.11 answers the audit-prep (R15a) questions and fixes ESCROW-03, kept for history | 197,067 bytes | `4ae8c02f77ec685c400111d38f091e7804369646d43d444759c5efd52b2314e9` |
@@ -27,7 +28,7 @@
 | `ARGUS_PORTAL9_PRD_FINAL_v2.9_2026-10-02.md` | v2.9 | The Phase 1a (P1a) spec, kept for history | 142,799 bytes | `5e847aff041e875b5c18e104a3331825a90df4a5ccaa3b8897ac76ca51b660f3` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.8_2026-10-02.md` | v2.8 | The Phase 0 (P0) spec, kept for history | 139,492 bytes | `0e1c66a368c0e42f5f4cd590f79425724340943d0b750bd038560142cce05aa6` |
 
-These are history only and are not in this folder: `ARGUS_PORTAL9_PRD_v2_2026-10-01.md`, its changes addendum, and `ARGUS_PORTAL9_OPEN_ITEMS_2026-10-02.md` (the v2.8 header supersedes all three). Every row above, v2.8 to v2.21 with none missing, is `cmp` identical to its copy in `~/Desktop/Agent Mac/outputs/` (checked R16d; v2.18 and v2.21 were copied in R16d). The current spec, v2.22, is described at the top of this file.
+These are history only and are not in this folder: `ARGUS_PORTAL9_PRD_v2_2026-10-01.md`, its changes addendum, and `ARGUS_PORTAL9_OPEN_ITEMS_2026-10-02.md` (the v2.8 header supersedes all three). Every row above, v2.8 to v2.22 with none missing, is `cmp` identical to its copy in `~/Desktop/Agent Mac/outputs/` (checked IA-0; v2.18 and v2.21 were copied in R16d, v2.22 in R16d and v2.23 in IA-0). The current spec, v2.23, is described at the top of this file.
 
 Other files in this folder:
 
