@@ -97,6 +97,8 @@ DEPLOY_ORDER = ["LineControl", "QuoteRegistry", "FeeRouter", "LaneExecutor", "Id
                 "UniV4SpotReader", "BasketFactory", "Zap", "LaunchMath", "Portal"]
 # Filled by M or the team (v2.18 Q6); a re-run keeps whatever the file already holds for these.
 INPUT_ADDRESSES = ["safe", "pauser", "deployer", "buybackWallet", "teamWallet", "lockVault"]
+# v2.22 R17c Q5: kept from the existing file on --write, like INPUT_ADDRESSES; required by the canary only
+CANARY_ADDRESSES = ["canaryTrader", "keeper"]
 
 # ---------------------------------------------------------------- ABI bits
 SEL = {k: selector(v) for k, v in {
@@ -635,6 +637,9 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note):
             "universalRouter": "0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1",
             "argusFeeOnTransferException": ARGUS_TOKEN,
             "lockVault": None,
+            # v2.22 R17c Q5: the canary's trader (a team wallet M names) and keeper (the production keeper wallet);
+            # null refuses at the canary (its scripts and Safe bundles), not at the deploy stages.
+            "canaryTrader": None, "keeper": None,
         },
         "priceVenues": [{"kind": "UNI_V3_TWAP", "factory": UNI_V3_FACTORY, "reader": "ArgusV6UniV3TwapReader"},
                         {"kind": "AERO_LITE_TWAP", "factory": AERO_LITE_FACTORY, "reader": "ArgusV6AeroLiteTwapReader"},
@@ -754,7 +759,7 @@ def main():
         if os.path.exists(CONFIG_PATH):  # keep the input addresses M or the team filled in (v2.18 Q6)
             with open(CONFIG_PATH) as f:
                 old = json.load(f).get("addresses", {})
-            for k in INPUT_ADDRESSES:
+            for k in INPUT_ADDRESSES + CANARY_ADDRESSES:
                 if old.get(k):
                     cfg["addresses"][k] = old[k]
         os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)

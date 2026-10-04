@@ -303,7 +303,7 @@ The largest canary transaction is 11.02M gas, 36.7% of Arc's 30M block. The fork
 
 | # | What | Fix |
 |---|---|---|
-| C1 | **Run 1 aborted at canary-EURC: `SeedTooExpensive` (`0x61f517dd`, traced with `cast call --trace`).** The batch set `maxSeedQuote` to exactly the seed read at generation (8,885); minutes later the live seed was 8,886 (ARGUS +0.01% too). The TWAP windows move with time even on a static fork. The USDC batch had gone through first. | `maxSeedQuote` = the seed read + 1% (`CANARY_SEED_TOLERANCE_BPS`, default 100, rounded up). The Safe approves exactly `maxSeedQuote`, and a basket mints `maxSeedQuote` units. The launch pulls the live seed. Because of this fix, "approve the Portal for exactly the seed" now means exactly `maxSeedQuote` (Q1). Run 2 ran on a fresh node. |
+| C1 | **Run 1 aborted at canary-EURC: `SeedTooExpensive` (`0x61f517dd`, traced with `cast call --trace`).** The batch set `maxSeedQuote` to exactly the seed read at generation (8,885); minutes later the live seed was 8,886 (ARGUS +0.01% too). The TWAP windows move with time even on a static fork. The USDC batch had gone through first. | `maxSeedQuote` = the seed read + 1% (`CANARY_SEED_TOLERANCE_BPS`, default 100, rounded up; since R17d, v2.22 R17c Q1: default 500 = 5%). The Safe approves exactly `maxSeedQuote`, and a basket mints `maxSeedQuote` units. The launch pulls the live seed. Because of this fix, "approve the Portal for exactly the seed" now means exactly `maxSeedQuote` (Q1). Run 2 ran on a fresh node. |
 | C2 | Run 1: `step_canary` split the bundle paths on the space in `Agent Mac`; `jq` read a broken path (exit 2). | `while read` over one path per line. |
 | C3 | The driver truncated the run log at `node`; the brief asks to append. | `node` appends a new `# <RUN_LABEL> rehearsal log` section. R18's log and run 1's partial log, with an ABORTED note, stay above run 2. |
 | C4 | `_canaryTxs` hit "stack too deep" under via-IR after C1. | The basket prelude moved into `_basketPrelude`. |
@@ -315,11 +315,12 @@ them.
 
 1. **Seed tolerance.** Is 1% over the seed read at generation right for P7? Measured on the static fork: an exact seed
    cannot survive even minutes. On mainnet, the batches wait for signatures. A rise of more than 1% before execution
-   reverts the whole Safe transaction, harmlessly, and needs a regenerate and re-sign.
+   reverts the whole Safe transaction, harmlessly, and needs a regenerate and re-sign. *Answered in v2.22 §0.14 (R17c
+   Q1): 5%; done in R17d.*
 2. **Leftovers from the tolerance.** After each launch, up to 1% of the seed (≤ 0.01 cent) stays as the Safe's
    allowance to the Portal. A basket also leaves the same amount of basket units in the Safe. Only the Safe's own
    launches can use that allowance, because the Portal pulls from `msg.sender`. Accept, or add `approve(Portal, 0)` as
-   a fifth call (~5k gas)?
+   a fifth call (~5k gas)? *Answered in v2.22 §0.14 (R17c Q2): reset; done in R17d (5 calls, a basket's 8).*
 3. **Deadline.** Each canary launch's deadline is 7 days from the read block (`CANARY_DEADLINE_SECONDS`). OK?
 4. **Claims as a Safe batch.** I added `portal9-safe-bundle-canary-claims.json`: one Safe transaction, `claimCreator()`
    on each canary escrow, with the escrows predicted from the Safe. `claimCreator` is permissionless (it pays the

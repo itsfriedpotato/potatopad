@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Portal 9 R18 / R17c: the §10 step 0 rehearsal (spec v2.21) on a LOCAL anvil fork of Arc mainnet. NO KEYS, LOCAL ONLY.
-# R17c (v2.21 §10 step 6, R18 Q1): the canary is one Safe transaction per canary launch (approve -> unpause -> launch with
-# the Safe as creator -> pause), executed while launches are paused; trades, cranks, the Safe's claims and the CTO /
-# recovery dry-runs (eth_call) follow, still paused; the Safe unpauses for good last.
+# Portal 9 R18 / R17c / R17d: the §10 step 0 rehearsal (spec v2.22) on a LOCAL anvil fork of Arc mainnet. NO KEYS, LOCAL
+# ONLY. R17c (v2.21 §10 step 6, R18 Q1): the canary is one Safe transaction per canary launch, executed while launches are
+# paused; trades, cranks, the Safe's claims and the CTO / recovery dry-runs (eth_call) follow, still paused; the Safe
+# unpauses for good last. R17d (v2.22 R17c Q1/Q2/Q5): each canary transaction is approve(Portal, seed + 5%) -> unpause ->
+# launch -> pause -> approve(Portal, 0) (5 calls, a basket's 8), the Safe's allowance to the Portal is asserted 0 after
+# each; the trader and the keeper are the config's addresses.canaryTrader / addresses.keeper; the Safe funds the trader
+# with ONE Safe transaction (portal9-safe-bundle-canary-fund) before the trades.
 #
 #   The node (start it yourself, nothing else may listen on 8545; the fork RPC cache stays under $TMPDIR):
 #     mkdir -p $TMPDIR/p9-r18/home && HOME=$TMPDIR/p9-r18/home anvil --host 127.0.0.1 --port 8545 --accounts 0 \
@@ -21,7 +24,8 @@
 # Rehearsal-only state the node gets (all labelled in the R18 report):
 #   - USDC: Arc's 0x1800 precompile cannot run on anvil, so ArcUsdcAnvilStandIn's runtime is set at USDC's
 #     implementation address (anvil_setCode); the proxy stays. Balances start at the fork's.
-#   - Funding: native gas and every token moved by impersonating real fork holders; no balance is written.
+#   - Funding: native gas and every token the Safe (the treasury stand-in) holds moved by impersonating real fork
+#     holders; no balance is written. The canary trader's quotes come from the Safe's canary-fund batch (R17d).
 #   - Blocks: anvil_mine between the canary's trades and cranks (the hook's reference needs blocks to pass).
 #   - The stand-in Safe runs each canary batch as ONE transaction: an owner (0x0A11CE, unlocked) calls its `exec`, which
 #     DELEGATECALLs Arc's MultiSendCallOnly v1.4.1 with `multiSend(bytes)`, as the Transaction Builder does. No Safe
@@ -39,8 +43,6 @@ LIB_ID=src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath
 
 # ---- stand-ins (no keys) -------------------------------------------------------------------------------------------
 OPERATOR=0x1818000000000000000000000000000000001818 # deploys the stand-in Safe and lock vault
-TRADER=0xC4EA700000000000000000000000000000C4EA70   # the canary trader wallet (buys); the Safe is the creator (R17c)
-KEEPER=0x4EE9E70000000000000000000000000000004EE9   # cranks
 OWNER=0x00000000000000000000000000000000000A11CE    # a stand-in Safe owner: sends the Safe's one-transaction batches
 MULTISEND=0x9641d764fc13c8B624c04430C7356C1C7C8102e2 # Safe v1.4.1 MultiSendCallOnly (on Arc)
 CTO_TO=0x0000000000000000000000000000000000C70C70   # dry-run only: the CTO applicant's payout (never written)
@@ -64,6 +66,15 @@ pred() { python3 -c "import json,sys;c=json.load(open('$PORTAL9_PREDICTED'));pri
 SAFE=$(cfg "c['addresses']['safe']")
 DEPLOYER=$(cfg "c['addresses']['deployer']")
 VAULT=$(cfg "c['addresses']['lockVault']")
+# v2.22 R17c Q5: the canary trader (buys; the Safe is the creator) and the keeper (cranks) are config fields; the anvil
+# config holds the stand-ins 0xC4EA70...C4EA70 and 0x4EE9E7...4EE9 (unlocked). Null refuses (need_canary).
+TRADER=$(cfg "c['addresses']['canaryTrader']")
+KEEPER=$(cfg "c['addresses']['keeper']")
+
+need_canary() {
+  [[ "$TRADER" =~ ^0x[0-9a-fA-F]{40}$ ]] || { echo "refusing: addresses.canaryTrader is null in $PORTAL9_CONFIG - fill it before running"; exit 1; }
+  [[ "$KEEPER" =~ ^0x[0-9a-fA-F]{40}$ ]] || { echo "refusing: addresses.keeper is null in $PORTAL9_CONFIG - fill it before running"; exit 1; }
+}
 
 guard() {
   local v id
@@ -135,6 +146,7 @@ step_usdc() { # rehearsal-only: Arc's USDC precompile cannot run on anvil (measu
 
 step_gas() { # native gas from a real holder to every stand-in that sends a transaction
   guard
+  need_canary
   for a in "$OPERATOR:5" "$DEPLOYER:10" "$TRADER:5" "$KEEPER:2" "$OWNER:2"; do
     send gas "$H_USDC" "${a%%:*}" --value "${a##*:}ether"
   done
@@ -237,14 +249,16 @@ fund() { # step to: "holder token amount" ... (skipped when already held)
   done
 }
 
-step_fundcanary() { # the Safe's canary seeds (1 cent each) and the baskets' constituents for theirs (stand-in for the
-  guard            # treasury; generous, the bundles approve exactly the seed)
-  fund fundCanary "$SAFE" "$H_USDC $USDC 2000000" "$H_EURC $EURC 2000000" "$H_CIRBTC $CIRBTC 10000" \
-    "$H_WETH $WETH 1000000000000000" "$H_ARGUS $ARGUS 100000000000000000000"
+step_fundcanary() { # the Safe (stand-in for the treasury), from real holders: the canary seeds (1 cent each), the
+  guard            # baskets' constituents for theirs, and the trader's buys, which the Safe passes on in its canary-fund
+  #                  batch (R17d). Generous: the batches approve and send exactly what they need.
+  fund fundCanary "$SAFE" "$H_USDC $USDC 2002000000" "$H_EURC $EURC 2002000000" "$H_CIRBTC $CIRBTC 2010000" \
+    "$H_WETH $WETH 501000000000000000" "$H_ARGUS $ARGUS 150100000000000000000000"
 }
 
-step_canarybundle() { # read-only against the local node: the seven canary batches and the claims batch
+step_canarybundle() { # read-only against the local node: the seven canary batches, the canary-fund and claims batches
   guard
+  need_canary
   paused true canaryBundle
   log "canaryBundle	tools/portal9-deploy bundle --rpc-url $RPC"
   python3 "$ROOT/tools/portal9-deploy" bundle --rpc-url "$RPC" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
@@ -278,22 +292,35 @@ for n in names:
 EOF
 }
 
-step_canary() { # each canary batch as ONE Safe transaction; paused before and after; a non-Safe launch refused between
-  guard
-  local f name launch sel out
+step_canary() { # each canary batch as ONE Safe transaction; paused before and after; a non-Safe launch refused between;
+  guard          # the Safe's allowance to the Portal is 0 after each (R17d, v2.22 R17c Q2)
+  need_canary
+  local f name launch sel out portal approved allow c
   sel=$(cast sig "LaunchesPaused()")
+  portal=$(pred "c['portal']['address']")
   while IFS= read -r f; do # one path per line (the repo path has a space)
     name=$(basename "$f" .anvil.json)
     name=${name#portal9-safe-bundle-}
     paused true "$name"
-    launch=$(jq -r '.transactions[-2].data' "$f")
-    if out=$(cast call "$(pred "c['portal']['address']")" "$launch" --from "$TRADER" --rpc-url "$RPC" 2>&1); then
+    launch=$(jq -r '.transactions[-3].data' "$f")
+    approved=$(jq -r '.transactions[-1].to' "$f")
+    [[ $(jq -r '.transactions[-1].data' "$f") == "$(cast calldata "approve(address,uint256)" "$portal" 0)" ]] ||
+      { echo "the batch does not end with approve(Portal, 0) ($name)"; exit 1; }
+    if out=$(cast call "$portal" "$launch" --from "$TRADER" --rpc-url "$RPC" 2>&1); then
       echo "a non-Safe launch was NOT refused ($name)"; exit 1
     fi
     grep -q "$sel" <<<"$out" || { echo "$out"; echo "refused, but not with LaunchesPaused ($name)"; exit 1; }
     log "$name	eth_call Portal.launch(<this batch's params>) from the trader $TRADER: reverted LaunchesPaused ($sel)"
     exec_batch "$name" "$f"
     paused true "$name"
+    allow=$(cast call "$approved" "allowance(address,address)(uint256)" "$SAFE" "$portal" --rpc-url "$RPC" | cut -d' ' -f1)
+    log "$name	allowance(Safe, Portal) on $approved = $allow (batch of $(jq '.transactions | length' "$f") calls)"
+    [[ "$allow" == 0 ]] || { echo "the Safe's allowance to the Portal is $allow, not 0 ($name)"; exit 1; }
+    for c in $(jq -r --arg b "$approved" '.transactions[] | select(.data[0:10] == "0x095ea7b3" and .to != $b) | .to' "$f"); do
+      allow=$(cast call "$c" "allowance(address,address)(uint256)" "$SAFE" "$approved" --rpc-url "$RPC" | cut -d' ' -f1)
+      log "$name	allowance(Safe, basket) on constituent $c = $allow"
+      [[ "$allow" == 0 ]] || { echo "a constituent allowance to the basket is $allow, not 0 ($name)"; exit 1; }
+    done
   done < <(canary_files)
   out=$(cd "$PROJ" && CANARY_CREATOR=$SAFE forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$RPC" 2>&1) ||
     { echo "$out" | tail -20; exit 1; }
@@ -307,14 +334,44 @@ assert all(r[3].lower() == safe and r[4].lower() == safe for r in rows), rows
 ' "$SAFE" <<<"$out" || { echo "a canary launch is missing, or its creator of record or payee is not the Safe"; exit 1; }
 }
 
-step_fundtrader() { # the canary trader's quotes for $50 buys (stand-in for the Safe's treasury transfer), real holders
-  guard
-  fund fundTrader "$TRADER" "$H_USDC $USDC 2000000000" "$H_EURC $EURC 2000000000" "$H_CIRBTC $CIRBTC 2000000" \
-    "$H_WETH $WETH 500000000000000000" "$H_ARGUS $ARGUS 150000000000000000000000"
+trader_balances() { # tag: the trader's balance of each canary-fund token, logged; prints "token=balance" per line
+  local t b
+  for t in $(jq -r '.transactions[].to' "$DEPLOY/portal9-safe-bundle-canary-fund.anvil.json"); do
+    b=$(cast call "$t" 'balanceOf(address)(uint256)' "$TRADER" --rpc-url "$RPC" | cut -d' ' -f1)
+    log "fundTrader	$1: trader $TRADER balance of $t = $b" >&2
+    echo "$t=$b"
+  done
+}
+
+step_fundtrader() { # R17d (v2.22 R17c Q5): the Safe funds the canary trader with ONE Safe transaction, the canary-fund
+  guard            # batch: exactly the trader's 8 x $50 buys per launch at the live price + 5% (a basket's as its
+  need_canary      # constituents). Still paused. The trader's deltas must equal the batch's amounts.
+  local f="$DEPLOY/portal9-safe-bundle-canary-fund.anvil.json" before after i n t want b a
+  paused true fundTrader
+  n=$(jq '.transactions | length' "$f")
+  for ((i = 0; i < n; i++)); do # every call is transfer(canaryTrader, amount)
+    [[ $(jq -r ".transactions[$i].data[0:10]" "$f") == 0xa9059cbb ]] || { echo "canary-fund call $i is not a transfer"; exit 1; }
+    [[ $(cast calldata-decode "transfer(address,uint256)" "$(jq -r ".transactions[$i].data" "$f")" | head -1 | tr 'A-F' 'a-f') == "$(tr 'A-F' 'a-f' <<<"$TRADER")" ]] ||
+      { echo "canary-fund call $i does not pay addresses.canaryTrader"; exit 1; }
+  done
+  before=$(trader_balances before)
+  exec_batch fundTrader "$f"
+  after=$(trader_balances after)
+  for ((i = 0; i < n; i++)); do
+    t=$(jq -r ".transactions[$i].to" "$f")
+    want=$(cast calldata-decode "transfer(address,uint256)" "$(jq -r ".transactions[$i].data" "$f")" | sed -n 2p | cut -d' ' -f1)
+    b=$(grep "^$t=" <<<"$before" | cut -d= -f2)
+    a=$(grep "^$t=" <<<"$after" | cut -d= -f2)
+    python3 -c "import sys; sys.exit(0 if $a - $b == $want else 1)" ||
+      { echo "the trader received $a - $b of $t, the batch says $want"; exit 1; }
+    log "fundTrader	$t: trader received $want (= the batch's amount)"
+  done
+  paused true fundTrader
 }
 
 step_trade() { # 8 buys per launch by the trader, one block apart, after the hook's 3-second window; still paused
   guard
+  need_canary
   paused true trade
   mine 10 1
   for i in 1 2 3 4 5 6 7 8; do
@@ -344,6 +401,7 @@ step_converge() { # mine until every launch's reference tick equals its pool tic
 
 step_crank() {
   guard
+  need_canary
   paused true crank
   CANARY_CREATOR=$SAFE fscript crank "$KEEPER" script/CanaryPortal9.s.sol:CanaryPortal9Crank
 }

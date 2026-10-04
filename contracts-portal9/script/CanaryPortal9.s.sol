@@ -29,24 +29,35 @@ interface IPermit2Allowance {
     function approve(address token, address spender, uint160 amount, uint48 expiration) external;
 }
 
+/// @notice The canary-fund batch being built: one entry per token (`n` used), its total and its per-launch breakdown.
+struct CanaryFund {
+    address[] tok;
+    uint256[] amt;
+    string[] why;
+    uint256 n;
+}
+
 interface IUniversalRouterV4 {
     function execute(bytes calldata commands, bytes[] calldata inputs, uint256 deadline) external payable;
 }
 
-/// @title Portal9Canary - §10 step 6 (the canary, spec v2.21 R18 Q1) as Safe transactions and forge scripts: one
-///        launch per admitted quote and per standard basket, each ONE Safe transaction `approve` -> `unpause` -> `launch`
-///        (the Safe is the creator; payout WALLET = the Safe) -> `pause`, so launches are never publicly open before the
-///        canary passes; then, still paused (only `launch` is paused, I-13): public buys through Arc's UniversalRouter by
-///        a canary trader wallet, one `crank` per launch by a keeper, the Safe's creator claim, and the CTO and recovery
-///        dry-runs as `eth_call`s.
+/// @title Portal9Canary - §10 step 6 (the canary, spec v2.22 R18 Q1 / R17c) as Safe transactions and forge scripts:
+///        one launch per admitted quote and per standard basket, each ONE Safe transaction `approve(Portal, maxSeedQuote)`
+///        -> `unpause` -> `launch` (the Safe is the creator; payout WALLET = the Safe) -> `pause` -> `approve(Portal, 0)`,
+///        so launches are never publicly open before the canary passes and the Safe keeps no allowance to the Portal;
+///        then, still paused (only `launch` is paused, I-13): the Safe funds the canary trader (its own Safe
+///        transaction), public buys through Arc's UniversalRouter by that trader, one `crank` per launch by the keeper,
+///        the Safe's creator claim, and the CTO and recovery dry-runs as `eth_call`s.
 /// @notice NO KEYS. The operator names the sender (`--sender`); a broadcast needs a wallet flag, or, on the R18 local
-///         node only, `--unlocked`. Every address comes from the deploy config and the predicted file. The launches are
-///         deterministic per (creator, quote) (salt `argus.portal9.canary.v1`), so each script finds the canary tokens
-///         again from `CANARY_CREATOR` (the Safe).
+///         node only, `--unlocked`. Every address comes from the deploy config and the predicted file; the trader and
+///         the keeper are `addresses.canaryTrader` / `addresses.keeper` (v2.22 R17c Q5), and every canary script
+///         refuses while either is null. The launches are deterministic per (creator, quote) (salt
+///         `argus.portal9.canary.v1`), so each script finds the canary tokens again from `CANARY_CREATOR` (the Safe).
 ///         Steps (see tools/portal9-rehearsal and PORTAL9_DEPLOY_SCRIPTS_REPORT.md §5.3):
 ///           CanaryPortal9SafeBundles (read-only; `tools/portal9-deploy bundle --rpc-url` writes its files) -> the Safe
-///           executes each canary batch -> CanaryPortal9Trade (xN, >= 1 block apart) -> CanaryPortal9Status (until every
-///           reference has converged) -> CanaryPortal9Crank -> the Safe's claims batch -> the dry-runs -> `unpause`
+///           executes each canary batch -> the Safe executes the canary-fund batch -> CanaryPortal9Trade (x8, >= 1 block
+///           apart) -> CanaryPortal9Status (until every reference has converged) -> CanaryPortal9Crank -> the Safe's
+///           claims batch -> the dry-runs -> `unpause`
 abstract contract Portal9Canary is Portal9Bundles {
     using StateLibrary for IPoolManager;
 
@@ -56,6 +67,34 @@ abstract contract Portal9Canary is Portal9Bundles {
     uint16 internal constant SELL_TAX = 500;
     address internal constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
     bytes1 internal constant V4_SWAP = 0x10;
+    /// @notice Buys per canary launch (§10 step 6, R18 Q3: 8 x $50); the funding batch sends exactly what they need.
+    uint256 internal constant CANARY_BUYS = 8;
+
+    /// @notice v2.22 R17c Q1: `maxSeedQuote` = the seed read at generation + this many bps (default 500 = 5%); the
+    ///         canary-fund batch adds the same tolerance to the trader's buys.
+    function _tolBps() internal view returns (uint256) {
+        return vm.envOr("CANARY_SEED_TOLERANCE_BPS", uint256(500));
+    }
+
+    /// @notice Dollars per canary buy (`CANARY_BUY_USD`, default 50, R18 Q3).
+    function _buyUsd() internal view returns (uint256) {
+        return vm.envOr("CANARY_BUY_USD", uint256(50));
+    }
+
+    /// @notice `x` plus the tolerance, rounded up.
+    function _withTol(uint256 x, uint256 tol) internal pure returns (uint256) {
+        return x + (x * tol + 9_999) / 10_000;
+    }
+
+    /// @notice One canary buy in raw quote units: `usd` dollars at the live price (`QuoteRegistry.priceUsd`, the price
+    ///         the Portal reads; a basket's is its constituents' sum), rounded up.
+    function _buyRaw(Portal9Line memory l, address quote, uint256 usd) internal view returns (uint256) {
+        ArgusV6QuoteRegistry reg = ArgusV6QuoteRegistry(l.quoteRegistry);
+        (uint256 price,, bool ok) = reg.priceUsd(quote);
+        require(ok && price != 0, "Portal9 canary: no live price for a canary quote");
+        uint256 num = usd * 1e18 * 10 ** reg.decimals(quote);
+        return (num + price - 1) / price;
+    }
 
     function _alloc() internal pure returns (uint16[5] memory) {
         return [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
@@ -68,6 +107,7 @@ abstract contract Portal9Canary is Portal9Bundles {
     function _ctx() internal view returns (Portal9Cfg memory c, Portal9Line memory l, ArgusV6Portal portal) {
         c = _loadConfig(_configPath());
         _requireReady(c);
+        _requireCanaryReady(c);
         require(vm.isFile(_predictedPath()), "Portal9: no predicted file");
         string memory pj = vm.readFile(_predictedPath());
         _requirePredictedMatches(c, pj);
@@ -136,10 +176,11 @@ abstract contract Portal9Canary is Portal9Bundles {
 
     /// @notice The canary launch's parameters for `creator` (the Safe): default canary name, symbol, taxes and
     ///         allocation, payout WALLET = the creator, no snipe list, no opening buy, the hook salt mined for the
-    ///         creator. `maxSeedQuote` = the seed read now plus `CANARY_SEED_TOLERANCE_BPS` (default 100 = 1%, rounded
-    ///         up), and the Safe approves exactly `maxSeedQuote`. R17c measured why it cannot be the seed exactly: the
-    ///         TWAP-priced seeds moved by one raw unit within minutes on the static anvil fork (EURC 8,885 -> 8,886), and
-    ///         a launch with `maxSeedQuote` below the live seed reverts `SeedTooExpensive`.
+    ///         creator. `maxSeedQuote` = the seed read now plus `CANARY_SEED_TOLERANCE_BPS` (default 500 = 5%, v2.22
+    ///         R17c Q1, rounded up), and the Safe approves exactly `maxSeedQuote`. R17c measured why it cannot be the seed
+    ///         exactly: the TWAP-priced seeds moved by one raw unit within minutes on the static anvil fork (EURC 8,885 ->
+    ///         8,886), and a launch with `maxSeedQuote` below the live seed reverts `SeedTooExpensive`. Mainnet signing
+    ///         takes hours; the seed is one cent, so 5% costs at most 0.05 cents per launch.
     function _canaryParams(Portal9Line memory l, ArgusV6Portal portal, address creator, address quote, uint256 deadline)
         internal
         view
@@ -156,19 +197,21 @@ abstract contract Portal9Canary is Portal9Bundles {
         p.payout.mode = PayoutMode.WALLET;
         p.payout.wallet = creator;
         (p.expectedTermsHash, seed,,,) = portal.previewTerms(quote, BUY_TAX, SELL_TAX, p.alloc);
-        uint256 tol = vm.envOr("CANARY_SEED_TOLERANCE_BPS", uint256(100));
-        p.maxSeedQuote = seed + (seed * tol + 9_999) / 10_000;
+        p.maxSeedQuote = _withTol(seed, _tolBps());
         p.maxLaunchFee = 0;
         p.deadline = deadline;
         bytes32 hh = portal.hookInitCodeHash(creator, p.partsSalt, quote, BUY_TAX, SELL_TAX);
         (p.hookSalt,) = HookSaltMiner.mine(l.hookFactory, hh, 0);
     }
 
-    /// @notice One canary launch as ONE Safe transaction (v2.21 §10 step 6): `quote.approve(Portal, maxSeedQuote)` ->
-    ///         `LineControl.unpause()` -> `Portal.launch` (the Safe is the creator) -> `LineControl.pause()`. A basket
-    ///         quote first mints exactly the seed's basket units for the Safe (each constituent approved for exactly
-    ///         `amountsFor(maxSeedQuote, true)`, then `Basket.mint(maxSeedQuote)`): the Safe holds no basket units after
-    ///         bundle 2. Returns the seed read now; the launch pulls the live seed (<= maxSeedQuote).
+    /// @notice One canary launch as ONE Safe transaction (v2.22 §10 step 6): `quote.approve(Portal, maxSeedQuote)` ->
+    ///         `LineControl.unpause()` -> `Portal.launch` (the Safe is the creator) -> `LineControl.pause()` ->
+    ///         `quote.approve(Portal, 0)` (R17c Q2: the Safe keeps no allowance to the Portal), 5 calls. A basket quote
+    ///         first mints exactly the seed's basket units for the Safe (each constituent approved for exactly
+    ///         `amountsFor(maxSeedQuote, true)`, then `Basket.mint(maxSeedQuote)`; the mint pulls exactly those, so no
+    ///         constituent allowance is left), 8 calls for two constituents; the reset is on the basket token, and the
+    ///         spare basket units (<= the tolerance) stay with the Safe. Returns the seed read now; the launch pulls
+    ///         the live seed (<= maxSeedQuote).
     function _canaryTxs(
         Portal9Line memory l,
         ArgusV6Portal portal,
@@ -183,7 +226,7 @@ abstract contract Portal9Canary is Portal9Bundles {
         uint256 nc = ArgusV6BasketFactory(l.basketFactory).isBasket(quote)
             ? ArgusV6Basket(quote).constituents().length
             : 0;
-        t = new SafeTx[](nc + (nc == 0 ? 4 : 5));
+        t = new SafeTx[](nc + (nc == 0 ? 5 : 6));
         uint256 n = nc == 0 ? 0 : _basketPrelude(t, ArgusV6Basket(quote), name, p.maxSeedQuote, safe);
         n = _push(
             t,
@@ -220,13 +263,95 @@ abstract contract Portal9Canary is Portal9Bundles {
                 ")"
             )
         );
-        _push(
+        n = _push(
             t,
             n,
             l.lineControl,
             abi.encodeCall(ArgusV6LineControl.pause, ()),
             string.concat(name, " canary: LineControl.pause() (launches paused again before the transaction ends)")
         );
+        _push(
+            t,
+            n,
+            quote,
+            abi.encodeCall(IERC20.approve, (address(portal), 0)),
+            string.concat(
+                name,
+                " canary: approve(Portal, 0) (v2.22 R17c Q2: the Safe keeps no allowance to the Portal; the unspent",
+                " tolerance stays with the Safe)"
+            )
+        );
+    }
+
+    /// @notice v2.22 R17c Q5: ONE Safe transaction that sends `canaryTrader` exactly what its canary buys need, from
+    ///         the treasury: per canary quote, `CANARY_BUYS` x `_buyRaw` ($50 at the live price, rounded up) plus the
+    ///         seed tolerance (rounded up); per basket, `CANARY_BUYS` x `amountsFor(_buyRaw, true)` of each constituent
+    ///         plus the tolerance (the trader mints its basket units, one mint per buy). One `transfer` per token (the
+    ///         amounts summed across the launches that use it), in first-use order; each note gives the per-launch
+    ///         breakdown.
+    function _canaryFundTxs(Portal9Cfg memory c, Portal9Line memory l, address[] memory q, string[] memory names)
+        internal
+        view
+        returns (SafeTx[] memory t)
+    {
+        CanaryFund memory f =
+            CanaryFund(new address[](q.length * 8), new uint256[](q.length * 8), new string[](q.length * 8), 0);
+        for (uint256 i; i < q.length; ++i) {
+            _fundLaunch(f, l, q[i], names[i]);
+        }
+        t = new SafeTx[](f.n);
+        for (uint256 k; k < f.n; ++k) {
+            t[k] = SafeTx(
+                f.tok[k],
+                abi.encodeCall(IERC20.transfer, (c.canaryTrader, f.amt[k])),
+                string.concat(
+                    "canary fund: transfer(canaryTrader ",
+                    vm.toString(c.canaryTrader),
+                    ", ",
+                    vm.toString(f.amt[k]),
+                    ") of ",
+                    vm.toString(f.tok[k]),
+                    " = ",
+                    f.why[k]
+                )
+            );
+        }
+    }
+
+    /// @dev One launch's buys: the quote itself, or a basket's constituents for the units the trader mints per buy.
+    function _fundLaunch(CanaryFund memory f, Portal9Line memory l, address quote, string memory name) internal view {
+        uint256 per = _buyRaw(l, quote, _buyUsd());
+        if (!ArgusV6BasketFactory(l.basketFactory).isBasket(quote)) {
+            _addFund(f, quote, CANARY_BUYS * per, name);
+            return;
+        }
+        address[] memory cs = ArgusV6Basket(quote).constituents();
+        uint256[] memory need = ArgusV6Basket(quote).amountsFor(per, true);
+        string memory label = string.concat(name, " (minting ", vm.toString(per), " basket units per buy)");
+        for (uint256 j; j < cs.length; ++j) {
+            _addFund(f, cs[j], CANARY_BUYS * need[j], label);
+        }
+    }
+
+    /// @dev Adds `need` + the tolerance to `token`'s running total (a new entry on first use).
+    function _addFund(CanaryFund memory f, address token, uint256 need, string memory label) internal view {
+        uint256 k;
+        while (k < f.n && f.tok[k] != token) ++k;
+        if (k == f.n) f.tok[f.n++] = token;
+        uint256 tol = _tolBps();
+        string memory part = string.concat(
+            label,
+            ": ",
+            vm.toString(CANARY_BUYS),
+            " buys = ",
+            vm.toString(need),
+            " + ",
+            vm.toString(tol),
+            " bps = ",
+            vm.toString(_withTol(need, tol))
+        );
+        f.why[k] = bytes(f.why[k]).length == 0 ? part : string.concat(f.why[k], "; ", part);
+        f.amt[k] += _withTol(need, tol);
     }
 
     /// @notice A basket canary's first calls: each constituent approved for exactly what minting `amount` pulls, then
@@ -322,8 +447,8 @@ abstract contract Portal9Canary is Portal9Bundles {
     }
 }
 
-/// @title CanaryPortal9SafeBundles - READ-ONLY: the canary as Safe Transaction Builder batches (v2.21 §10 step 6), one
-///        per canary quote, plus the Safe's claims batch. Reads the deployed, configured line (the seed at the live
+/// @title CanaryPortal9SafeBundles - READ-ONLY: the canary as Safe Transaction Builder batches (v2.22 §10 step 6), one
+///        per canary quote, plus the canary-fund batch (the trader's buys, R17c Q5) and the Safe's claims batch. Reads the deployed, configured line (the seed at the live
 ///        price, the basket addresses), so it runs with `--rpc-url` (no `--broadcast`) after bundle 2 and the checker.
 ///        `tools/portal9-deploy bundle --rpc-url <url>` writes the files; `CANARY_DEADLINE_SECONDS` (default 7 days) is
 ///        each launch's deadline from the read block.
@@ -353,6 +478,15 @@ contract CanaryPortal9SafeBundles is Portal9Canary {
                 "}"
             );
         }
+        SafeTx[] memory fu = _canaryFundTxs(c, l, q, names);
+        j = string.concat(
+            j,
+            ',{"file":"canary-fund","batch":',
+            _txBuilderJson(c, "Portal 9 canary fund (10 step 6)", _fundSummary(c, fu), fu),
+            ',"notes":',
+            _notesJson(fu),
+            "}"
+        );
         SafeTx[] memory cl = _canaryClaimTxs(portal, c.safe, q, names);
         j = string.concat(
             j,
@@ -365,21 +499,40 @@ contract CanaryPortal9SafeBundles is Portal9Canary {
         console2.log(string.concat("PORTAL9_SAFE_BUNDLE_CANARY ", j));
     }
 
-    function _canarySummary(string memory name, SafeTx[] memory t) internal pure returns (string memory) {
+    function _canarySummary(string memory name, SafeTx[] memory t) internal view returns (string memory) {
         return string.concat(
             "Portal 9 canary launch on ",
             name,
-            " (spec v2.21 10 step 6, R18 Q1), ONE Safe transaction of ",
+            " (spec v2.22 10 step 6, R18 Q1, R17c), ONE Safe transaction of ",
             vm.toString(t.length),
-            " calls: approve the Portal for exactly maxSeedQuote (the seed + 1%), unpause, launch (the Safe is the creator and payout",
-            " wallet), pause. Launches are paused before and after it. Execute only while LineControl is paused, after",
-            " the configure and baskets bundles and the checker. Per-transaction notes: the .md file beside this bundle."
+            " calls: approve the Portal for exactly maxSeedQuote (the seed + ",
+            vm.toString(_tolBps()),
+            " bps), unpause, launch (the Safe is the creator and payout wallet), pause, approve(Portal, 0). Launches are",
+            " paused before and after it. Execute only while LineControl is paused, after the configure and baskets",
+            " bundles and the checker. Per-transaction notes: the .md file beside this bundle."
+        );
+    }
+
+    function _fundSummary(Portal9Cfg memory c, SafeTx[] memory t) internal view returns (string memory) {
+        return string.concat(
+            "Portal 9 canary fund (spec v2.22 10 step 6, R17c Q5), ONE Safe transaction of ",
+            vm.toString(t.length),
+            " transfers from the treasury to the canary trader ",
+            vm.toString(c.canaryTrader),
+            ": exactly what its canary buys need (",
+            vm.toString(CANARY_BUYS),
+            " x $",
+            vm.toString(_buyUsd()),
+            " per launch at the live price, rounded up, + ",
+            vm.toString(_tolBps()),
+            " bps; a basket's as its constituents). Execute after the canary launches and before the trades, while",
+            " launches are paused. Per-transaction notes: the .md file beside this bundle."
         );
     }
 
     function _claimsSummary(SafeTx[] memory t) internal pure returns (string memory) {
         return string.concat(
-            "Portal 9 canary claims (spec v2.21 10 step 6), ONE Safe transaction of ",
+            "Portal 9 canary claims (spec v2.22 10 step 6), ONE Safe transaction of ",
             vm.toString(t.length),
             " calls: claimCreator on each canary launch's escrow (pays the Safe). Run after the canary buys and cranks,",
             " while launches are still paused. Per-transaction notes: the .md file beside this bundle."
@@ -388,23 +541,29 @@ contract CanaryPortal9SafeBundles is Portal9Canary {
 }
 
 /// @title CanaryPortal9Trade - one public buy per canary launch through Arc's UniversalRouter (Permit2 allowance).
-/// @notice `CANARY_BUY_USD` (default 50) dollars of quote per buy, from the quote's `minCrankRaw` (~$1). For a basket
-///         quote the sender first mints the basket units. Run it several times, at least one block apart.
+/// @notice `CANARY_BUY_USD` (default 50) dollars of quote per buy at the live price (`_buyRaw`, the canary-fund batch's
+///         price). For a basket quote the sender first mints the basket units. The sender must be
+///         `addresses.canaryTrader` (v2.22 R17c Q5), funded by the canary-fund batch; the trader's own Permit2
+///         approvals are part of each buy. Run it 8 times, at least one block apart.
 contract CanaryPortal9Trade is Portal9Canary {
     function run() external {
         (Portal9Cfg memory c, Portal9Line memory l, ArgusV6Portal portal) = _ctx();
         (address[] memory q, string[] memory names) = _quotes(c, l);
-        uint256 usd = vm.envOr("CANARY_BUY_USD", uint256(50));
+        uint256 usd = _buyUsd();
         address creator = vm.envOr("CANARY_CREATOR", address(0));
         require(creator != address(0), "Portal9 canary: set CANARY_CREATOR (the launches' creator, the Safe)");
         address trader = msg.sender;
-        ArgusV6QuoteRegistry reg = ArgusV6QuoteRegistry(l.quoteRegistry);
+        require(trader == c.canaryTrader, "Portal9 canary: the sender is not addresses.canaryTrader");
         vm.startBroadcast(trader);
         for (uint256 i; i < q.length; ++i) {
             address token = _token(portal, creator, q[i]);
             require(portal.isPortal9Launch(token), "Portal9 canary: execute the canary Safe bundles first");
-            uint256 amount = reg.minCrankRaw(q[i]) * usd;
+            uint256 amount = _buyRaw(l, q[i], usd);
             if (ArgusV6BasketFactory(l.basketFactory).isBasket(q[i])) _mintFor(ArgusV6Basket(q[i]), trader, amount);
+            require(
+                IERC20(q[i]).balanceOf(trader) >= amount,
+                "Portal9 canary: the trader lacks the buy's quote (execute the canary-fund batch first)"
+            );
             LaunchRecord memory r = portal.launches(token);
             _buy(c, r, token, amount);
             console2.log(string.concat("  bought on ", names[i], ", quote raw:"), amount);
@@ -465,13 +624,15 @@ contract CanaryPortal9Status is Portal9Canary {
     }
 }
 
-/// @title CanaryPortal9Crank - one `LaneExecutor.crank(token)` per canary launch, by the sender (any keeper).
+/// @title CanaryPortal9Crank - one `LaneExecutor.crank(token)` per canary launch, by `addresses.keeper` (v2.22 R17c Q5:
+///        the production keeper wallet, so the canary proves its real path; `crank` itself is permissionless).
 contract CanaryPortal9Crank is Portal9Canary {
     function run() external {
         (Portal9Cfg memory c, Portal9Line memory l, ArgusV6Portal portal) = _ctx();
         (address[] memory q, string[] memory names) = _quotes(c, l);
         address creator = vm.envOr("CANARY_CREATOR", address(0));
         require(creator != address(0), "Portal9 canary: set CANARY_CREATOR (the launches' creator)");
+        require(msg.sender == c.keeper, "Portal9 canary: the sender is not addresses.keeper");
         vm.startBroadcast(msg.sender);
         for (uint256 i; i < q.length; ++i) {
             address token = _token(portal, creator, q[i]);

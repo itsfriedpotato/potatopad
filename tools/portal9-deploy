@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Portal 9 deploy helper (spec v2.21 §10, R17 / R17c). Writes the files the forge scripts cannot (contracts-portal9's
+"""Portal 9 deploy helper (spec v2.22 §10, R17 / R17c / R17d). Writes the files the forge scripts cannot (contracts-portal9's
 fs_permissions are read-only and foundry.toml is frozen). NO KEYS, NO BROADCAST: it only runs `forge build` and
 `forge script` WITHOUT --broadcast, and never reads a key. Every subcommand is offline except `bundle --rpc-url`, which
 READS the deployed line (a forge script simulation: no --broadcast, nothing is sent).
@@ -16,13 +16,18 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     value, data per transaction; meta.description a summary; meta.checksum as the
                                     Builder computes it), each with a sidecar .md of per-transaction notes (v2.20
                                     §0.12 R17 Q4). Needs `predict`.
-                                    R17c (v2.21 §10 step 6): with --rpc-url, also one file per canary launch
+                                    R17c / R17d (v2.22 §10 step 6): with --rpc-url, also one file per canary launch
                                     (portal9-safe-bundle-canary-<quote or basket symbol>.json: ONE Safe transaction
-                                    approve(Portal, seed) -> unpause -> launch with the Safe as creator -> pause; a
-                                    basket first mints the seed's units) and portal9-safe-bundle-canary-claims.json
-                                    (the Safe's creator claim on every canary launch), same schema and sidecars. They
-                                    read the live line (the seed at the live price, the basket addresses), so run it
-                                    after bundle 2 and the checker, while launches are paused. Read-only.
+                                    approve(Portal, maxSeedQuote = seed + 5%) -> unpause -> launch with the Safe as
+                                    creator -> pause -> approve(Portal, 0), 5 calls; a basket first approves its
+                                    constituents and mints the seed's units, 8 calls), portal9-safe-bundle-canary-
+                                    fund.json (ONE Safe transaction: one transfer per token to addresses.canaryTrader,
+                                    exactly its 8 x $50 buys per launch at the live price + 5%, a basket's as its
+                                    constituents; v2.22 R17c Q5) and portal9-safe-bundle-canary-claims.json (the
+                                    Safe's creator claim on every canary launch), same schema and sidecars. They read
+                                    the live line (the seed and the buys at the live price, the basket addresses), so
+                                    run it after bundle 2 and the checker, while launches are paused. Read-only.
+                                    Refuses while addresses.canaryTrader or addresses.keeper is null.
   tools/portal9-deploy etherscan [--verify]
                                     R17 3e: per contract, the Etherscan standard-JSON input (exactly the sources and
                                     settings in the deployed build's metadata; the Portal's carries the library entry)
@@ -34,7 +39,8 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     audit tag and again at P7, from a clean checkout of the commit being deployed.
 
 Every subcommand refuses (non-zero exit, the forge script's message) while a required config address is null, except
-`launchmath` and `etherscan` without constructor args, which need none. PORTAL9_CONFIG / PORTAL9_PREDICTED override the
+`launchmath` and `etherscan` without constructor args, which need none; `bundle --rpc-url` (the canary) also needs
+`canaryTrader` and `keeper` (v2.22 R17c Q5). PORTAL9_CONFIG / PORTAL9_PREDICTED override the
 file paths (they must lie under docs/portal9, the only place forge may read). A variant config
 `portal9-deploy-config.<v>.json` (the R18 rehearsal's `anvil`) names every output `<file>.<v>.json`.
 

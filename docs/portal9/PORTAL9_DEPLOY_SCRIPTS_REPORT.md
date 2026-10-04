@@ -133,8 +133,9 @@ cd contracts-portal9 && forge script script/DeployPortal9Line.s.sol:DeployPortal
 | Basket funding | the Safe holds bundle 2's unit amounts | §3.3 |
 | Signer set (3, threshold 2) | Safe calls `IdentityClaims.setSignerSet` after the checker passes | v2.14 |
 | A funded deploy key | ~41.1M gas of USDC (Arc gas) for 25 transactions | §6 |
-| Canary trader wallet, keeper | any two wallets (not the Safe, not the deploy key); the keeper only cranks | v2.21 §10 step 6 |
-| Canary funding | the Safe holds each canary seed (1 cent of each quote; the baskets' constituents for theirs) and sends the trader its buys (~$2,800 at $50 × 8 per launch) from the treasury | v2.21 R18 Q3 |
+| Canary trader | `addresses.canaryTrader`: a team wallet M names (not the Safe, checked; not the deploy key). Null refuses at the canary (its scripts and `bundle --rpc-url`), not at the deploy stages | v2.22 R17c Q5 |
+| Keeper | `addresses.keeper`: the production keeper wallet, so the canary proves its real path (not the Safe, checked). Same null rule | v2.22 R17c Q5 |
+| Canary funding | the treasury → the Safe: each canary seed (1 cent of each quote; the baskets' constituents for theirs) plus the trader's buys, which the Safe sends on in its canary-fund Safe transaction (~$2,940: 8 × $50 per launch at the live price + 5%, a basket's as constituents) | v2.21 R18 Q3, v2.22 R17c Q5 |
 
 ### 5.2 R18, the rehearsal (done; v2.20 §10 step 0)
 
@@ -156,7 +157,8 @@ Machine: M's Mac, repo root `~/Desktop/"Agent Mac"/argus-portal9`, on the commit
 runs every broadcast with the deploy key's wallet flag; an agent never does.** `--slow` waits for each receipt.
 
 1. **Inputs** (§5.1):
-   - fill the six addresses in `docs/portal9/deploy/portal9-deploy-config.json` (the Safe and the lock vault must have code);
+   - fill the six addresses in `docs/portal9/deploy/portal9-deploy-config.json` (the Safe and the lock vault must have code),
+     and `canaryTrader` and `keeper` (v2.22 R17c Q5; only step 12 needs them, and it refuses while either is null);
    - re-measure at the head: `tools/deploy-config/measure.py --block <head> --no-head --write`;
    - M approves the diff; commit.
    - Unset `PORTAL9_CONFIG` / `PORTAL9_PREDICTED`.
@@ -184,45 +186,60 @@ runs every broadcast with the deploy key's wallet flag; an agent never does.** `
 9. **Checker:** `forge script script/CheckPortal9.s.sol:CheckPortal9 --rpc-url "$ARC_RPC_URL"` must print `Portal9 check passed` (R18: 158 checks).
 10. **Verify:** submit the Etherscan inputs and Sourcify; byte-match (§10 step 5).
 11. **Signer set:** the Safe calls `IdentityClaims.setSignerSet(<3 signers>, 2)`.
-12. **The canary, all while launches stay paused** (v2.21 §10 step 6, R18 Q1). Launches open to the public only at
-    step 12.10. `<lc>`, `<portal>`, `<registry>`, `<desk>` are the predicted LineControl, Portal, CreatorRegistry and
+12. **The canary, all while launches stay paused** (v2.22 §10 step 6, R18 Q1, R17c; updated in R17d). Launches open
+    to the public only at step 12.11. `<lc>`, `<portal>`, `<registry>`, `<desk>` are the predicted LineControl, Portal, CreatorRegistry and
     TakeoverDesk. Check `cast call <lc> "launchesPaused()(bool)" --rpc-url "$ARC_RPC_URL"` prints `true` before and
     after every Safe transaction of this step except the last.
-    1. **Fund** (Safe, from the treasury): the seeds and the baskets' constituents for theirs (a few cents in all; the
-       batches approve exactly the seed), and the trader's buys (~$400 per launch, R18 Q3).
+    1. **Fund the Safe** (from the treasury): the seeds and the baskets' constituents for theirs (a few cents in all;
+       the batches approve exactly `maxSeedQuote`), and the trader's buys, which the Safe passes on in step 12.4 (the
+       totals are in `portal9-safe-bundle-canary-fund.md` once step 12.2 has written it).
     2. **Write the canary batches** (read-only, nothing sent; after the checker, while paused):
-       `tools/portal9-deploy bundle --rpc-url "$ARC_RPC_URL"`. It writes `portal9-safe-bundle-canary-<name>.json` per
-       admitted quote and standard basket (USDC, EURC, cirBTC, WETH, ARGUS, bUSDC-EURC, bUSDC-ARGUS) and
-       `portal9-safe-bundle-canary-claims.json`, each with its `.md`. Each canary file is ONE Safe transaction:
-       `approve(Portal, maxSeedQuote)` → `LineControl.unpause()` → `Portal.launch` (the Safe is the creator and payout
-       wallet, hook salt mined for the Safe, default canary parameters, no opening buy) → `LineControl.pause()`. A
-       basket's file first approves its constituents for exactly what minting `maxSeedQuote` pulls and mints those
-       basket units (the Safe holds none after bundle 2). `maxSeedQuote` is the seed read at the live price plus 1%
-       (`CANARY_SEED_TOLERANCE_BPS`, default 100), and the approval is exactly that; the launch pulls the live seed,
-       so at most 1% of a cent of allowance is left, usable only by the Safe's own launches (the Portal pulls from
-       `msg.sender`). R17c measured why not the seed exactly: the TWAP-priced seeds moved by one raw unit within
-       minutes on a static fork, and the EURC batch reverted `SeedTooExpensive`. If the price rises more than 1%
-       before execution, the whole Safe transaction reverts and nothing changes; regenerate and re-sign. Each
-       launch's deadline is 7 days from the read block (`CANARY_DEADLINE_SECONDS`).
+       `tools/portal9-deploy bundle --rpc-url "$ARC_RPC_URL"`. It refuses while `addresses.canaryTrader` or
+       `addresses.keeper` is null. It writes `portal9-safe-bundle-canary-<name>.json` per admitted quote and standard
+       basket (USDC, EURC, cirBTC, WETH, ARGUS, bUSDC-EURC, bUSDC-ARGUS), `portal9-safe-bundle-canary-fund.json` and
+       `portal9-safe-bundle-canary-claims.json`, each with its `.md`. Each canary file is ONE Safe transaction of **5
+       calls** (v2.22 §10 step 6): `approve(Portal, maxSeedQuote)` → `LineControl.unpause()` → `Portal.launch` (the
+       Safe is the creator and payout wallet, hook salt mined for the Safe, default canary parameters, no opening buy)
+       → `LineControl.pause()` → `approve(Portal, 0)` (R17c Q2: the Safe keeps no allowance to the Portal). A basket's
+       file (**8 calls** for two constituents) first approves its constituents for exactly what minting `maxSeedQuote`
+       pulls and mints those basket units (the Safe holds none after bundle 2); its reset is on the basket token, and
+       the spare basket units (≤ the tolerance) stay with the Safe. `maxSeedQuote` is the seed read at the live price
+       plus **5%** (`CANARY_SEED_TOLERANCE_BPS`, default 500, v2.22 R17c Q1): mainnet signing takes hours, and the seed
+       is one cent, so it costs at most 0.05 cents per launch. R17c measured why not the seed exactly: the TWAP-priced
+       seeds moved by one raw unit within minutes on a static fork, and the EURC batch reverted `SeedTooExpensive`. If
+       the price rises more than 5% before execution, the whole Safe transaction reverts and nothing changes;
+       regenerate and re-sign. Each launch's deadline is 7 days from the read block (`CANARY_DEADLINE_SECONDS`).
+       The canary-fund file is ONE Safe transaction of one `transfer(canaryTrader, amount)` per token (5: USDC, EURC,
+       cirBTC, WETH, ARGUS; the baskets' constituents are among them): for each quote, 8 × $50 at the live price
+       (`QuoteRegistry.priceUsd`), rounded up, plus the same 5%; for each basket, 8 × the constituents that minting one
+       buy's basket units pulls, plus 5%. Its `.md` gives the per-launch breakdown of each amount.
     3. **The Safe executes the seven canary files**, one Safe transaction each (fork test: 10.66M–10.69M gas for a
-       quote, 10.83M for a basket, under Arc's 30M block; MultiSendCallOnly v1.4.1). Between them launches are paused
-       and anyone else's `launch` reverts `LaunchesPaused`.
-    4. **Canary trades** by the canary trader wallet, 8 rounds at least one block apart, after the hook's 3-second
-       window: `CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url "$ARC_RPC_URL" --sender <trader> --broadcast --slow <wallet flag>`
-       ($50 per buy through Arc's UniversalRouter, 6-field v4 struct; only `launch` is paused, I-13).
-    5. **Wait for the references:** `CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$ARC_RPC_URL"`
+       quote's 5 calls, 10.83M for a basket's 8, under Arc's 30M block; MultiSendCallOnly v1.4.1). Between them
+       launches are paused, anyone else's `launch` reverts `LaunchesPaused`, and after each
+       `cast call <quote or basket> "allowance(address,address)(uint256)" <safe> <portal> --rpc-url "$ARC_RPC_URL"`
+       prints `0`.
+    4. **The Safe funds the trader:** it executes `portal9-safe-bundle-canary-fund.json` (one Safe transaction, ~124k
+       gas in the fork test), still paused. The trader needs nothing else from the Safe: its Permit2 approvals are its
+       own, inside each buy (`CanaryPortal9Trade`). On Arc the trader's gas is paid in USDC, from the same balance as
+       its USDC buys; the 5% on the USDC amounts (~$40) covers it (question 1 of the R17d report), or M sends the
+       trader a little extra USDC.
+    5. **Canary trades** by `addresses.canaryTrader` (the script refuses any other sender), 8 rounds at least one block
+       apart, after the hook's 3-second window:
+       `CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url "$ARC_RPC_URL" --sender <canaryTrader> --broadcast --slow <wallet flag>`
+       ($50 per buy at the live price through Arc's UniversalRouter, 6-field v4 struct; only `launch` is paused, I-13).
+    6. **Wait for the references:** `CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$ARC_RPC_URL"`
        (read-only) until `PORTAL9_CANARY_CONVERGED 7/7`. Its `PORTAL9_CANARY_TOKEN <name> <token> <creator> <payee>`
        lines must show the Safe twice.
-    6. **Every lane cranked by the keeper:** `CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Crank --rpc-url "$ARC_RPC_URL" --sender <keeper> --broadcast --slow <wallet flag>`.
-    7. **The Safe's creator claim:** the Safe executes `portal9-safe-bundle-canary-claims.json` (one Safe transaction,
+    7. **Every lane cranked by the keeper** (`addresses.keeper`; the script refuses any other sender): `CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Crank --rpc-url "$ARC_RPC_URL" --sender <keeper> --broadcast --slow <wallet flag>`.
+    8. **The Safe's creator claim:** the Safe executes `portal9-safe-bundle-canary-claims.json` (one Safe transaction,
        `claimCreator()` on each canary escrow; pays the Safe).
-    8. **The CTO and recovery dry-runs**, `eth_call` only (no transaction, no state change), per canary token from step
-       5's lines:
+    9. **The CTO and recovery dry-runs**, `eth_call` only (no transaction, no state change), per canary token from step
+       6's lines:
        - `cast call <registry> "ctoApply(address,address)" <token> <a fresh address> --from <desk> --rpc-url "$ARC_RPC_URL"`
        - `cast call <registry> "recoverLeg(address,uint8,address)" <token> 0 <a fresh address> --from <safe> --rpc-url "$ARC_RPC_URL"`
        Each must return without a revert; `creatorOfRecord(<token>)` is still the Safe afterwards.
-    9. Seed the per-launch exact-match verifications from the canary's contracts (§10 step 5).
-    10. **The Safe unpauses for good:** `LineControl.unpause()`; `launchesPaused()` now prints `false`.
+    10. Seed the per-launch exact-match verifications from the canary's contracts (§10 step 5).
+    11. **The Safe unpauses for good:** `LineControl.unpause()`; `launchesPaused()` now prints `false`.
 
 ## 6. Gas (Arc fork, 23,926,200; execution gas measured around each call)
 

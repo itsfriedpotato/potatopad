@@ -1,5 +1,5 @@
 {
-  "_comment": "R18 REHEARSAL ONLY (spec v2.20 \u00a710 step 0). NEVER USE FOR ARC. Hand-written from portal9-deploy-config.json (the v2.18 values, measured at Arc block 23,926,200) with STAND-IN addresses for the six inputs the committed file leaves null. The stand-ins are local-anvil accounts with no key (the node runs --accounts 0 --auto-impersonate); the Safe is a StandInSafe contract and the lock vault a MockLockVault, both deployed on the local node by tools/portal9-rehearsal before stage A. Every other value is the committed file's, unchanged.",
+  "_comment": "R18 REHEARSAL ONLY (spec v2.20 \u00a710 step 0). NEVER USE FOR ARC. Hand-written from portal9-deploy-config.json (the v2.18 values, measured at Arc block 23,926,200) with STAND-IN addresses for the six inputs the committed file leaves null. The stand-ins are local-anvil accounts with no key (the node runs --accounts 0 --auto-impersonate); the Safe is a StandInSafe contract and the lock vault a MockLockVault, both deployed on the local node by tools/portal9-rehearsal before stage A. Every other value is the committed file's, unchanged. R17d (v2.22 R17c Q5): addresses.canaryTrader and addresses.keeper are the rehearsal's existing canary stand-ins (the trader 0xC4EA70...C4EA70, the keeper 0x4EE9E7...4EE9), unlocked like the others; the committed file has them null.",
   "_standIns": {
     "safe": "STAND-IN: StandInSafe (test/deploy/ArgusV6DeployScripts.t.sol), CREATE(0x1818...1818, nonce 0) on the local node; owners 0x0A11CE, 0x0B0B",
     "pauser": "STAND-IN: 0x9A05E...9A05, no key",
@@ -170,7 +170,9 @@
     "positionManager": "0x6049c9a0e26405C0985f9E3685C87d0aE917f82B",
     "universalRouter": "0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1",
     "argusFeeOnTransferException": "0xeCe5cA8bf9220718E5727754026757512212cb3c",
-    "lockVault": "0xA719B3cd747e0Fd7d41BaC69b267187a530068A8"
+    "lockVault": "0xA719B3cd747e0Fd7d41BaC69b267187a530068A8",
+    "canaryTrader": "0xC4EA700000000000000000000000000000C4EA70",
+    "keeper": "0x4EE9E70000000000000000000000000000004EE9"
   },
   "priceVenues": [
     {

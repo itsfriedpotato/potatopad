@@ -160,7 +160,9 @@
     "positionManager": "0x6049c9a0e26405C0985f9E3685C87d0aE917f82B",
     "universalRouter": "0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1",
     "argusFeeOnTransferException": "0xeCe5cA8bf9220718E5727754026757512212cb3c",
-    "lockVault": null
+    "lockVault": null,
+    "canaryTrader": null,
+    "keeper": null
   },
   "priceVenues": [
     {

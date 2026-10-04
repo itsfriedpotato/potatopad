@@ -93,6 +93,18 @@ contract Portal9CanaryHarness is Portal9Canary {
         return _multiSendCall(t);
     }
 
+    function fundTxs(Portal9Cfg memory c, Portal9Line memory l, address[] memory q, string[] memory names)
+        external
+        view
+        returns (SafeTx[] memory)
+    {
+        return _canaryFundTxs(c, l, q, names);
+    }
+
+    function buyRaw(Portal9Line memory l, address quote) external view returns (uint256) {
+        return _buyRaw(l, quote, _buyUsd());
+    }
+
     function converged(Portal9Cfg memory c, ArgusV6Portal portal, address token) external view returns (bool ok) {
         (ok,,) = _converged(c, portal, token);
     }
@@ -144,6 +156,10 @@ contract Portal9DeployHarness is Portal9Checker, Portal9PortalStage {
 
     function requireNonNull(Portal9Cfg memory c) external pure {
         _requireNonNull(c);
+    }
+
+    function requireCanaryReady(Portal9Cfg memory c) external pure {
+        _requireCanaryReady(c);
     }
 
     function predictLine(Portal9Cfg memory c) external pure returns (Portal9Line memory l) {
@@ -206,6 +222,7 @@ contract ArgusV6DeployScriptsTest is Test {
     address constant TEST_BUYBACK = address(0xb0B0000000000000000000000000000000000B0B);
     address constant TEST_TEAM = address(0x7Ea000000000000000000000000000000000007e);
     address constant CREATOR = address(0xC4EA70);
+    address constant TEST_KEEPER = address(0x4EE9E7); // v2.22 R17c Q5 stand-in: addresses.keeper
     address constant USDC = 0x3600000000000000000000000000000000000000;
     address constant XAUM = 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349;
     address constant GBPA = 0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b;
@@ -228,6 +245,8 @@ contract ArgusV6DeployScriptsTest is Test {
         cfg.buybackWallet = TEST_BUYBACK;
         cfg.teamWallet = TEST_TEAM;
         cfg.lockVault = address(new MockLockVault());
+        cfg.canaryTrader = address(0xC4EA7); // the canary test replaces it with its harness (which buys)
+        cfg.keeper = TEST_KEEPER;
     }
 
     // ================================================================ helpers
@@ -478,11 +497,14 @@ contract ArgusV6DeployScriptsTest is Test {
         assertEq(ArgusV6Portal(portal).launchCount(), 7, "five quotes + two baskets");
     }
 
-    /// @notice R17c (v2.21 §10 step 6, R18 Q1): the canary as Safe transactions. After bundles 1 and 2 and the signer
-    ///         set (launches paused), each canary batch runs as ONE stand-in Safe transaction through MultiSendCallOnly,
-    ///         as the Transaction Builder sends it: launches are paused before and after each, a non-Safe launch is
-    ///         refused in between, and each launch exists with the Safe as creator of record. Then, still paused (I-13):
-    ///         buys by a trader, a crank per launch that spends lane budget, and the Safe's claims batch.
+    /// @notice R17c / R17d (v2.22 §10 step 6, R18 Q1, R17c Q2 / Q5): the canary as Safe transactions. After bundles 1
+    ///         and 2 and the signer set (launches paused), each canary batch (5 calls, a basket's 8) runs as ONE
+    ///         stand-in Safe transaction through MultiSendCallOnly, as the Transaction Builder sends it: launches are
+    ///         paused before and after each, a non-Safe launch is refused in between, each launch exists with the Safe
+    ///         as creator of record, and the Safe's allowance to the Portal is exactly 0 afterwards. Then, still paused
+    ///         (I-13): the canary-fund batch (one Safe transaction) pays the trader exactly what its buys need, 8 buys
+    ///         per launch from that funding alone, a crank per launch by the keeper that spends lane budget, and the
+    ///         Safe's claims batch.
     function test_deployScripts_canaryAsSafeTransactions() public {
         (Portal9Line memory l, address portal) = _deployConfigured();
         ArgusV6LineControl lc = ArgusV6LineControl(l.lineControl);
@@ -493,6 +515,7 @@ contract ArgusV6DeployScriptsTest is Test {
         vm.prank(TEST_SAFE);
         ArgusV6IdentityClaims(l.identityClaims).setSignerSet(signers, 2);
         Portal9CanaryHarness k = new Portal9CanaryHarness();
+        cfg.canaryTrader = address(k); // the harness is the canary trader here (it holds what it buys with)
         address multiSend = k.multiSend();
         assertGt(multiSend.code.length, 0, "MultiSendCallOnly v1.4.1 is on Arc");
         (address[] memory q, string[] memory names) = k.quotes(cfg, l);
@@ -506,12 +529,14 @@ contract ArgusV6DeployScriptsTest is Test {
                 k.canaryTxs(l, ArgusV6Portal(portal), TEST_SAFE, q[i], names[i], deadline);
             assertEq(
                 t.length,
-                isBasket[i] ? ArgusV6Basket(q[i]).constituents().length + 5 : 4,
-                "approve, unpause, launch, pause (a basket approves its constituents and mints first)"
+                isBasket[i] ? ArgusV6Basket(q[i]).constituents().length + 6 : 5,
+                "approve, unpause, launch, pause, approve 0 (a basket approves its constituents and mints first)"
             );
-            assertEq(bytes4(t[t.length - 3].data), ArgusV6LineControl.unpause.selector);
-            assertEq(bytes4(t[t.length - 2].data), ArgusV6Portal.launch.selector);
-            assertEq(bytes4(t[t.length - 1].data), ArgusV6LineControl.pause.selector);
+            assertEq(bytes4(t[t.length - 4].data), ArgusV6LineControl.unpause.selector);
+            assertEq(bytes4(t[t.length - 3].data), ArgusV6Portal.launch.selector);
+            assertEq(bytes4(t[t.length - 2].data), ArgusV6LineControl.pause.selector);
+            assertEq(t[t.length - 1].to, q[i], "the reset is on the approved token (a basket's: the basket token)");
+            assertEq(t[t.length - 1].data, abi.encodeCall(IERC20.approve, (portal, 0)), "approve(Portal, 0) last");
             // The Safe holds exactly the seed (from the treasury), or a basket's constituents for it.
             if (isBasket[i]) {
                 for (uint256 j; t[j].to != q[i]; ++j) {
@@ -524,7 +549,7 @@ contract ArgusV6DeployScriptsTest is Test {
             }
             assertTrue(lc.launchesPaused(), "paused before the canary transaction");
             vm.prank(CREATOR, CREATOR);
-            (bool refusedOk, bytes memory ret) = portal.call(t[t.length - 2].data);
+            (bool refusedOk, bytes memory ret) = portal.call(t[t.length - 3].data);
             assertFalse(refusedOk, "a non-Safe launch is refused while paused");
             // forge-lint: disable-next-line(unsafe-typecast) -- the revert selector: the first 4 bytes, by design
             assertEq(bytes4(ret), IArgusV6Portal.LaunchesPaused.selector);
@@ -533,37 +558,65 @@ contract ArgusV6DeployScriptsTest is Test {
             uint256 g = gasleft();
             StandInSafe(payable(TEST_SAFE)).exec(multiSend, 0, batch, 1);
             g -= gasleft();
-            emit log_named_uint(string.concat("canary Safe transaction gas, ", names[i]), g);
+            emit log_named_uint(
+                string.concat("canary Safe transaction gas, ", names[i], " (", vm.toString(t.length), " calls)"), g
+            );
             assertLe(g, 15_000_000, "one canary Safe transaction is well under Arc's 30M block");
             assertTrue(lc.launchesPaused(), "paused after the canary transaction");
             assertTrue(ArgusV6Portal(portal).isPortal9Launch(token), names[i]);
             assertEq(ArgusV6CreatorRegistry(l.creatorRegistry).creatorOfRecord(token), TEST_SAFE, "Safe = creator");
             assertEq(ArgusV6CreatorRegistry(l.creatorRegistry).payeesOf(token)[0], TEST_SAFE, "Safe = payout");
-            assertLe(
-                IERC20(q[i]).allowance(TEST_SAFE, portal),
-                (seed * 100 + 9_999) / 10_000,
-                "the approval left over is at most the 1% seed tolerance"
-            );
+            assertEq(IERC20(q[i]).allowance(TEST_SAFE, portal), 0, "R17c Q2: the Safe's allowance to the Portal is 0");
+            if (isBasket[i]) {
+                address[] memory cs = ArgusV6Basket(q[i]).constituents();
+                for (uint256 j; j < cs.length; ++j) {
+                    assertEq(IERC20(cs[j]).allowance(TEST_SAFE, q[i]), 0, "the mint used each constituent approval");
+                }
+            }
             tokens[i] = token;
         }
         assertEq(ArgusV6Portal(portal).launchCount(), 7);
 
-        // Still paused (I-13: only `launch` is): 8 buys per launch by the trader (the harness), one block apart, after
-        // the hook's 3-second window.
+        // R17c Q5: the canary-fund batch, ONE Safe transaction from the treasury (the Safe is given the totals here,
+        // as the treasury stand-in), pays the trader exactly the batch's amounts.
+        SafeTx[] memory fund = k.fundTxs(cfg, l, q, names);
+        uint256[] memory sent = new uint256[](fund.length);
+        for (uint256 i; i < fund.length; ++i) {
+            (address to, uint256 amount) = abi.decode(_args(fund[i].data), (address, uint256));
+            assertEq(bytes4(fund[i].data), IERC20.transfer.selector);
+            assertEq(to, address(k), "every transfer goes to canaryTrader");
+            for (uint256 j; j < i; ++j) {
+                assertTrue(fund[j].to != fund[i].to, "one transfer per token");
+            }
+            _give(fund[i].to, TEST_SAFE, amount);
+            sent[i] = IERC20(fund[i].to).balanceOf(address(k));
+        }
+        assertEq(fund.length, 5, "USDC, EURC, cirBTC, WETH, ARGUS (the baskets' constituents are among them)");
+        {
+            bytes memory fundBatch = k.multiSendCall(fund);
+            vm.prank(address(0x0A11CE));
+            uint256 gf = gasleft();
+            StandInSafe(payable(TEST_SAFE)).exec(multiSend, 0, fundBatch, 1);
+            gf -= gasleft();
+            emit log_named_uint(
+                string.concat("canary-fund Safe transaction gas (", vm.toString(fund.length), " calls)"), gf
+            );
+        }
+        for (uint256 i; i < fund.length; ++i) {
+            (, uint256 amount) = abi.decode(_args(fund[i].data), (address, uint256));
+            assertEq(
+                IERC20(fund[i].to).balanceOf(address(k)) - sent[i], amount, "the trader received the batch's amount"
+            );
+        }
+        assertTrue(lc.launchesPaused(), "paused after the canary-fund transaction");
+
+        // Still paused (I-13: only `launch` is): 8 buys per launch by the trader (the harness) from that funding alone,
+        // one block apart, after the hook's 3-second window.
         vm.roll(vm.getBlockNumber() + 10);
         vm.warp(vm.getBlockTimestamp() + 10);
         for (uint256 r; r < 8; ++r) {
             for (uint256 i; i < q.length; ++i) {
-                uint256 amount = ArgusV6QuoteRegistry(l.quoteRegistry).minCrankRaw(q[i]) * 50;
-                if (isBasket[i]) {
-                    uint256[] memory need = ArgusV6Basket(q[i]).amountsFor(amount, true);
-                    address[] memory cs = ArgusV6Basket(q[i]).constituents();
-                    for (uint256 j; j < cs.length; ++j) {
-                        _give(cs[j], address(k), need[j]);
-                    }
-                } else {
-                    _give(q[i], address(k), amount);
-                }
+                uint256 amount = k.buyRaw(l, q[i]);
                 uint256 before = IERC20(tokens[i]).balanceOf(address(k));
                 k.buy(cfg, ArgusV6Portal(portal), tokens[i], amount, isBasket[i]);
                 assertGt(IERC20(tokens[i]).balanceOf(address(k)), before, "a buy while paused");
@@ -585,7 +638,7 @@ contract ArgusV6DeployScriptsTest is Test {
         for (uint256 i; i < q.length; ++i) {
             IArgusV6Escrow e = IArgusV6Escrow(ArgusV6Portal(portal).launches(tokens[i]).escrow);
             uint256 b0 = e.laneBudget(Lane.BURN) + e.laneBudget(Lane.LOCK) + e.laneBudget(Lane.LIQUIDITY);
-            vm.prank(address(0x4EE9E7));
+            vm.prank(cfg.keeper);
             ArgusV6LaneExecutor(l.laneExecutor).crank(tokens[i]);
             uint256 b1 = e.laneBudget(Lane.BURN) + e.laneBudget(Lane.LOCK) + e.laneBudget(Lane.LIQUIDITY);
             assertLt(b1, b0, string.concat("a crank while paused spends lane budget: ", names[i]));
@@ -684,5 +737,22 @@ contract ArgusV6DeployScriptsTest is Test {
         vm.expectRevert(bytes("Portal9: a stage-A contract has no code - run DeployPortal9Line first"));
         h.deployPortal(cfg, p);
         h.requireReady(cfg); // the stand-in config is complete
+        // v2.22 R17c Q5: the canary refuses a null canaryTrader or keeper; the deploy stages do not need them.
+        d = cfg;
+        d.canaryTrader = address(0);
+        vm.expectRevert(bytes("Portal9: config address canaryTrader is null - fill it before running"));
+        h.requireCanaryReady(d);
+        h.requireReady(d);
+        d = cfg;
+        d.keeper = address(0);
+        vm.expectRevert(bytes("Portal9: config address keeper is null - fill it before running"));
+        h.requireCanaryReady(d);
+        d = cfg;
+        d.keeper = d.safe;
+        vm.expectRevert(bytes("Portal9: canaryTrader / keeper must not be the Safe"));
+        h.requireCanaryReady(d);
+        h.requireCanaryReady(cfg);
+        assertEq(committed.canaryTrader, address(0), "the committed config leaves canaryTrader null");
+        assertEq(committed.keeper, address(0), "the committed config leaves keeper null");
     }
 }

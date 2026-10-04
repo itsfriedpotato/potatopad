@@ -60,6 +60,8 @@ struct Portal9Cfg {
     address universalRouter;
     address argusFeeOnTransferException;
     address usdc;
+    address canaryTrader; // v2.22 R17c Q5: the canary's buys (a team wallet M names); only the canary needs it
+    address keeper; // v2.22 R17c Q5: the canary's cranks (the production keeper wallet); only the canary needs it
 }
 
 interface ISafeOwners {
@@ -112,6 +114,8 @@ abstract contract Portal9DeployBase is Script {
         c.universalRouter = _addr(c.json, ".addresses.universalRouter");
         c.argusFeeOnTransferException = _addr(c.json, ".addresses.argusFeeOnTransferException");
         c.usdc = _addr(c.json, ".deploy.usdc");
+        c.canaryTrader = _addr(c.json, ".addresses.canaryTrader");
+        c.keeper = _addr(c.json, ".addresses.keeper");
     }
 
     /// @notice v2.18 Q6: refuse to run while any required address is null or has no code where code is required.
@@ -146,6 +150,14 @@ abstract contract Portal9DeployBase is Script {
         _nonNull(c.argusFeeOnTransferException, "argusFeeOnTransferException");
         _nonNull(c.usdc, "deploy.usdc");
         require(c.deployer != c.safe && c.pauser != c.safe, "Portal9: deployer / pauser must not be the Safe");
+    }
+
+    /// @notice v2.22 R17c Q5: the canary (its scripts and its Safe bundles) also needs the canary trader and the keeper.
+    ///         Null refuses, as for every other address; the deploy stages and bundles 1 and 2 do not need them.
+    function _requireCanaryReady(Portal9Cfg memory c) internal pure {
+        _nonNull(c.canaryTrader, "canaryTrader");
+        _nonNull(c.keeper, "keeper");
+        require(c.canaryTrader != c.safe && c.keeper != c.safe, "Portal9: canaryTrader / keeper must not be the Safe");
     }
 
     function _nonNull(address a, string memory name) internal pure {
