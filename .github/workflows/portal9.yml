@@ -36,7 +36,9 @@ concurrency:
 jobs:
   gate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # 120 since R16d (v2.22 R16a Q1): the full-line invariants at 512 x 500 put `ci` at ~11,600 test CPU-seconds,
+    # >= 97 min on a 2-vCPU runner (estimate: docs/portal9/PORTAL9_R16A_REPORT.md, R16d section).
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: contracts-portal9

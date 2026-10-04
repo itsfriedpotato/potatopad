@@ -174,6 +174,13 @@ contract FullLineHandler {
 ///         same-block sandwiches, basket mint/redeem); each `act*` keeps ghost state that the invariants read. No
 ///         invariant is weakened: each assertion is the §9.1 statement or a system-level consequence of it, and the
 ///         report says which part of each I-n a handler can reach.
+/// @dev Runs and depth: the ONE recorded exception to v2.19 §0.11 Q8 (no suite lowers its own runs below the default),
+///      decided in v2.22 §0.14 R16a Q1 (option b). The default profile keeps 32 × 100 so `make ci` stays a few
+///      minutes; the `ci` profile runs the profile defaults, 512 × 500 (~30 min); the audit tag (R16c) runs it at
+///      256 × 500 as evidence. The `ci.invariant.runs = 512` / `ci.invariant.depth = 500` lines repeat foundry.toml's
+///      `[profile.ci.invariant]` on purpose: Foundry 1.7.1 applies a `default.` inline key under EVERY profile that
+///      does not set its own (measured R16d), so without them `ci` would also run 32 × 100. Keep them equal to
+///      foundry.toml. `fail-on-revert = true` reaches `ci` the same way.
 contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     using StateLibrary for IPoolManager;
 
@@ -999,8 +1006,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_1_exactTaxEveryShape() public view {
         assertEq(i1Bad, 0, "I-1: fee != ceil(tax x gross)");
     }
@@ -1008,8 +1015,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_2_noSwapRevertsFromFeeDelivery() public view {
         assertEq(swapReverts, 0, "I-2: a swap reverted");
     }
@@ -1017,8 +1024,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_3_escrowsSolvent() public view {
         for (uint256 i; i < N; ++i) {
             ArgusV6Escrow e = _esc(i);
@@ -1033,8 +1040,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_4_drawsWithinEntitlement() public view {
         for (uint256 i; i < N; ++i) {
             ArgusV6Escrow e = _esc(i);
@@ -1056,8 +1063,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_5_routerLegs() public view {
         assertEq(routerBad, 0, "I-5: a router call failed for a reason other than its own leg's blocklist");
         for (uint256 k; k < 4; ++k) {
@@ -1078,8 +1085,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_6_streamsChangeOnlyByPowers() public view {
         for (uint256 i; i < N; ++i) {
             assertEq(_cfg(i), cfgHash[i], "I-6: a creator stream changed outside a section 7 power");
@@ -1089,8 +1096,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_7_accrualOnlyFromSwaps() public view {
         assertEq(accrualOutsideSwap, 0, "I-7: accrual changed outside a swap");
     }
@@ -1098,8 +1105,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_8_exclusionsFrozen() public view {
         for (uint256 i; i < N; ++i) {
             assertEq(_excl(i), exclHash[i], "I-8: the exclusion set changed");
@@ -1109,8 +1116,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_9_factoriesPortalOnly() public view {
         assertEq(factoryAccepted, 0, "I-9: a factory deployed for a non-Portal caller");
     }
@@ -1118,8 +1125,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_10_identityClaims() public view {
         assertEq(idBad, 0, "I-10");
     }
@@ -1127,8 +1134,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_11_cto() public view {
         assertEq(ctoMismatch, 0, "I-11: approve outside its predicate");
         assertEq(expireRefused, 0, "I-11: expire refused after the lapse");
@@ -1161,8 +1168,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_12_laneExecutor() public view {
         assertEq(crankReverts, 0, "I-12: a crank reverted (skips never revert)");
         assertEq(crankBad, 0, crankBadWhy);
@@ -1172,8 +1179,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_13_pauseAffectsOnlyLaunch() public view {
         assertEq(pausedLaunchAccepted, 0, "I-13: a launch went through while paused");
         assertEq(lineControl.launchesPaused(), paused);
@@ -1182,8 +1189,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_14_basketCollateralisedZapEmpty() public view {
         assertEq(basketBad, 0, "I-14: mint/redeem not exact");
         address[] memory cs = basket.constituents();
@@ -1199,8 +1206,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_15_bondNeverFalse() public view {
         assertEq(bondFalse, 0, "I-15: bonded below the bond mcap");
     }
@@ -1208,8 +1215,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_16_oracleFailureNeverRevertsSwap() public view {
         assertEq(swapRevertsWhileOracleBroken, 0, "I-16");
     }
@@ -1217,8 +1224,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_17_onlyOwnPositionAddsLiquidity() public view {
         assertEq(outsiderAdded, 0, "I-17: an outsider added liquidity");
     }
@@ -1226,8 +1233,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
-    /// forge-config: ci.invariant.runs = 128
-    /// forge-config: ci.invariant.depth = 200
+    /// forge-config: ci.invariant.runs = 512
+    /// forge-config: ci.invariant.depth = 500
     function invariant_I_18_noSameBlockProfit() public view {
         assertEq(sandwichProfit, 0, "I-18: a same-block sequence was profitable");
     }
