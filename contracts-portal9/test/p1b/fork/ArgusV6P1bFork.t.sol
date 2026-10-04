@@ -37,6 +37,7 @@ import {
     MockLaneExecutor
 } from "../mocks/P1bMocks.sol";
 import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
+import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice P1c stand-in for the hook's outside-liquidity gate (hook rule, built in P1c), so the locker's adds are proven against the
 ///         rule they must pass: `sender == locker`, or `sender == PositionManager` and `msgSender() in {portal, locker}`.
@@ -124,7 +125,7 @@ contract ArgusV6P1bForkTest is Test {
     }
 
     function setUp() public {
-        vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), FORK_BLOCK);
+        vm.createSelectFork(ArcForkRpc.url(), FORK_BLOCK);
         assertEq(block.chainid, 5042);
         registry = new MockCreatorRegistry();
         desk = new MockTakeoverDesk(registry);

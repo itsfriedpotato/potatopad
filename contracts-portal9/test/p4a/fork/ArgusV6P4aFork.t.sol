@@ -46,6 +46,7 @@ import {MockLockVault} from "../../mocks/MockLockVault.sol";
 import {MockTokenFactory, MockCreatorRegistry, MockIdentityClaims} from "../../p1b/mocks/P1bMocks.sol";
 import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
 import {SwapHelper} from "../../p1c/P1cBase.sol";
+import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice Arc mainnet fork, block 23,926,200 (the P1a/P1b/P1c pin): the REAL `ArgusV6LaneExecutor` cranking launches
 ///         wired from the real P1a/P1b/P1c contracts (token, escrow, locker, hook, QuoteRegistry with Arc's EURC route,
@@ -102,7 +103,7 @@ contract ArgusV6P4aForkTest is Test {
     }
 
     function setUp() public {
-        vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), FORK_BLOCK);
+        vm.createSelectFork(ArcForkRpc.url(), FORK_BLOCK);
         assertEq(block.chainid, 5042);
         assertEq(vm.getBlockNumber(), FORK_BLOCK);
         ArcUsdc.install();

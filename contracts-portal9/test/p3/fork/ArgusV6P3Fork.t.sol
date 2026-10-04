@@ -18,6 +18,7 @@ import {MockLockVault} from "../../mocks/MockLockVault.sol";
 import {MockTokenFactory, MockTaxHook, MockLaneExecutor} from "../../p1b/mocks/P1bMocks.sol";
 import {MockPortalP2b} from "../../p2b/mocks/P2bMocks.sol";
 import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
+import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice Arc mainnet fork, block 23,926,200 (the P1a/P1b pin): a real 2-of-3 identity claim (R-ID-3, R-ID-4) through
 ///         the REAL IdentityClaims, CreatorRegistry and TakeoverDesk, paying three P1b escrows that hold only 6909
@@ -47,7 +48,7 @@ contract ArgusV6P3ForkTest is Test {
     address[] signers;
 
     function setUp() public {
-        vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), FORK_BLOCK);
+        vm.createSelectFork(ArcForkRpc.url(), FORK_BLOCK);
         assertEq(vm.getChainId(), 5042);
         ArcUsdc.install();
         executor = new MockLaneExecutor();

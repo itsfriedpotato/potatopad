@@ -10,8 +10,8 @@
 # Lanes:
 #   gate  `FOUNDRY_PROFILE=ci make ci`: build with -D warnings, the < 24,000-byte size gate (tools/check-sizes), every
 #         non-fork test (ci profile: 5,000 fuzz runs, invariants 512 x 500) and tools/check-reqs. Since R16a (spec
-#         v2.20 §0.12 R15b Q5) `make ci` itself excludes the fork suites: with ARC_RPC_URL unset they fall back to a
-#         public Arc RPC (e.g. test/p1c/fork/ArgusV6P1cFork.t.sol), and a gate must not depend on a free endpoint.
+#         v2.20 §0.12 R15b Q5) `make ci` itself excludes the fork suites (deterministic, no network). Since R16d (v2.22
+#         R16a Q3) the fork tests read ARC_RPC_URL only, with no public fallback: unset, they fail at setUp.
 #   fork  `make ci-fork`: the test/*/fork/* suites against ARC_RPC_URL (read-only eth_call / storage reads at a pinned
 #         block; nothing broadcasts); the target refuses to run without ARC_RPC_URL. Only when the secret exists;
 #         secrets are not passed to pull requests from forks, so it is skipped there too.

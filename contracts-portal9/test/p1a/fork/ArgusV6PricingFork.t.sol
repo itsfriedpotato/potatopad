@@ -25,6 +25,7 @@ import {ArgusV6PriceMath} from "../../../src/libraries/ArgusV6PriceMath.sol";
 import {IUniV3PoolLike, IAeroLitePoolLike, ITwapPoolLike} from "../../../src/interfaces/external/IPriceVenues.sol";
 import {ArgusV6PriceVenueKinds as Kinds} from "../../../src/libraries/ArgusV6PriceVenueKinds.sol";
 import {QuoteKind, PricePool, PricePoolSpec, PriceRead, RouterLeg} from "../../../src/types/ArgusV6Types.sol";
+import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice Pushes a v4 pool's CURRENT price inside one transaction (the manipulation R-QR-3 guards against). Pays the
 ///         input in EURC and takes the USDC output as 6909 claims, so no `0x3600` transfer is needed on the fork.
@@ -62,8 +63,8 @@ contract V4Pusher is IUnlockCallback {
 
 /// @notice Arc mainnet fork, pinned at block 23,926,200 (2026-10-02). Every R-QR-4 route priced through the real
 ///         pools; v4 cross-check pools registered by full PoolKey; the per-read checks, the band and the gas guard on
-///         live state; gas measured per route pool. RPC: ARC_RPC_URL, else the public endpoint recorded in
-///         foundry.toml. Read-only: nothing is broadcast.
+///         live state; gas measured per route pool. RPC: ARC_RPC_URL only (no public
+///         fallback, v2.22 R16a Q3; `ArcForkRpc`). Read-only: nothing is broadcast.
 contract ArgusV6PricingForkTest is Test, IUnlockCallback {
     using stdStorage for StdStorage;
     using StateLibrary for IPoolManager;
@@ -110,7 +111,7 @@ contract ArgusV6PricingForkTest is Test, IUnlockCallback {
     ArgusV6UniV4SpotReader v4Reader;
 
     function setUp() public {
-        vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), FORK_BLOCK);
+        vm.createSelectFork(ArcForkRpc.url(), FORK_BLOCK);
         assertEq(block.chainid, 5042);
         reg = new ArgusV6QuoteRegistry(SAFE, ARGUS);
         v3Reader = new ArgusV6UniV3TwapReader();

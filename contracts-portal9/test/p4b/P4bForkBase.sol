@@ -46,6 +46,7 @@ import {MockLockVault} from "../mocks/MockLockVault.sol";
 import {MockTokenFactory, MockCreatorRegistry, MockIdentityClaims} from "../p1b/mocks/P1bMocks.sol";
 import {ArcUsdc} from "../arc/ArcUsdcPrecompiles.sol";
 import {SwapHelper} from "../p1c/P1cBase.sol";
+import {ArcForkRpc} from "../arc/ArcForkRpc.sol";
 
 /// @notice R10 (P4 part 2) Arc fork fixture, block 23,926,200 (the P1a/P1b/P1c/P4a pin): the REAL `ArgusV6TaxHook` and
 ///         the REAL `ArgusV6LaneExecutor` on Arc's REAL PoolManager `0x8366…0951` and PositionManager `0x6049…f82b`,
@@ -135,7 +136,7 @@ abstract contract P4bForkBase is Test {
     }
 
     function setUp() public virtual {
-        vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), FORK_BLOCK);
+        vm.createSelectFork(ArcForkRpc.url(), FORK_BLOCK);
         assertEq(block.chainid, 5042);
         assertEq(vm.getBlockNumber(), FORK_BLOCK);
         ArcUsdc.install();

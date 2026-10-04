@@ -15,6 +15,7 @@ import {LaunchParams, PayoutConfig, PayoutMode, QuoteKind, PricePoolSpec} from "
 import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
 import {P1dTrader} from "../../p1d/P1dBase.sol";
 import {IntegrationBase} from "../IntegrationBase.sol";
+import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice R11c Arc mainnet fork, block 23,926,200 (the P1a-P1d pin): the REAL line deployed through Arc's REAL CREATE2
 ///         deployer `0x4e59…956c` in §10 order, cross-checked, on Arc's REAL PoolManager `0x8366…0951` and
@@ -33,7 +34,7 @@ contract ArgusV6IntegrationForkTest is IntegrationBase {
     uint256 constant SUBJECT = 1_234_567_890;
 
     function setUp() public {
-        vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), FORK_BLOCK);
+        vm.createSelectFork(ArcForkRpc.url(), FORK_BLOCK);
         assertEq(vm.getChainId(), 5042);
         assertGt(CREATE2_DEPLOYER.code.length, 0, "Arc has the canonical CREATE2 deployer (10 step 2)");
         ArcUsdc.install();

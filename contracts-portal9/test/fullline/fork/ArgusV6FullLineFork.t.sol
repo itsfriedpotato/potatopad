@@ -15,6 +15,7 @@ import {QuoteKind, PricePoolSpec} from "../../../src/types/ArgusV6Types.sol";
 import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
 import {P1dTrader} from "../../p1d/P1dBase.sol";
 import {FullLineFlow} from "../FullLineFlow.sol";
+import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice R14 on the Arc mainnet fork (block 23,926,200, the pin of every earlier fork suite): the whole line, real
 ///         everywhere except the lock vault, deployed through Arc's REAL CREATE2 deployer `0x4e59…956c` in §10 order on
@@ -34,7 +35,7 @@ contract ArgusV6FullLineForkTest is FullLineFlow {
     ArgusV6UniV4SpotReader v4r;
 
     function setUp() public {
-        vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), FORK_BLOCK);
+        vm.createSelectFork(ArcForkRpc.url(), FORK_BLOCK);
         assertEq(vm.getChainId(), 5042);
         assertGt(CREATE2_DEPLOYER.code.length, 0, "Arc has the canonical CREATE2 deployer (10 step 2)");
         ArcUsdc.install();

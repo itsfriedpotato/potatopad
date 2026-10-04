@@ -54,6 +54,7 @@ import {
     MockP1dIdentityClaims,
     MockP1dBasketFactory
 } from "../../p1d/mocks/P1dMocks.sol";
+import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice R10c on Arc mainnet fork block 23,926,200 (the P1a-P4 pin): the REAL Portal, factories, per-launch contracts
 ///         and the REAL `ArgusV6LaneExecutor` (through Arc's CREATE2 deployer `0x4e59…956c`, explicit `deployer`) on
@@ -96,7 +97,7 @@ contract ArgusV6LaneExecutorIntegrationForkTest is Test {
     uint256 nonce;
 
     function setUp() public {
-        vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), FORK_BLOCK);
+        vm.createSelectFork(ArcForkRpc.url(), FORK_BLOCK);
         assertEq(block.chainid, 5042);
         assertGt(Create2Deployer.ADDR.code.length, 0, "Arc has the canonical CREATE2 deployer");
         ArcUsdc.install();

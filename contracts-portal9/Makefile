@@ -18,8 +18,9 @@ sizes:
 	forge build --sizes --json -D warnings > out/.sizes.json
 	python3 ../tools/check-sizes out/.sizes.json $(MAX_RUNTIME_BYTES)
 
-# The Arc fork suites (read-only, pinned block). They fall back to a public Arc RPC when ARC_RPC_URL is unset, so
-# `make ci` never runs them (a gate must not depend on a free endpoint) and `make ci-fork` refuses to run without it.
+# The Arc fork suites (read-only, pinned block). They read ARC_RPC_URL only (no public fallback since R16d, v2.22
+# R16a Q3: unset, each fails at setUp). `make ci` never runs them (deterministic, no network) and `make ci-fork`
+# refuses to run without ARC_RPC_URL.
 FORK_TESTS := test/*/fork/*
 
 # TEST_ARGS: extra `forge test` arguments for `test` and `test-fork` (empty by default).

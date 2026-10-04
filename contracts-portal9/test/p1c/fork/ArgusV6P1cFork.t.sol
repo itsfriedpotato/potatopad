@@ -45,6 +45,7 @@ import {
 } from "../../p1b/mocks/P1bMocks.sol";
 import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
 import {SwapHelper} from "../P1cBase.sol";
+import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice An outsider minting its own position in a Portal 9 pool through the PositionManager (R-HOOK-12).
 contract PosmOutsider {
@@ -115,7 +116,7 @@ contract ArgusV6P1cForkTest is Test {
     }
 
     function setUp() public {
-        vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), FORK_BLOCK);
+        vm.createSelectFork(ArcForkRpc.url(), FORK_BLOCK);
         assertEq(block.chainid, 5042);
         ArcUsdc.install();
         reg = new ArgusV6QuoteRegistry(SAFE, address(0));

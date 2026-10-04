@@ -47,6 +47,7 @@ import {
     MockP1dCreatorRegistry, MockP1dTakeoverDesk, MockP1dLaneExecutor, MockP1dIdentityClaims,
     MockP1dBasketFactory
 } from "../mocks/P1dMocks.sol";
+import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice A public router for the fork (tx.origin = msg.sender = the trader).
 contract P1dForkTrader is IUnlockCallback {
@@ -124,7 +125,7 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
     uint256 nonce;
 
     function setUp() public {
-        vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), FORK_BLOCK);
+        vm.createSelectFork(ArcForkRpc.url(), FORK_BLOCK);
         assertEq(block.chainid, 5042);
         ArcUsdc.install();
         reg = new ArgusV6QuoteRegistry(SAFE, address(0));
