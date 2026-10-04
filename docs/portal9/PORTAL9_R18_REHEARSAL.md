@@ -334,3 +334,172 @@ them.
 7. **Bundles 1 and 2 as one transaction each.** The rehearsal still applies them transaction by transaction, as in
    R18. Run them through `exec` and MultiSendCallOnly like the canary (bundle 1 ~2.8M, bundle 2 ~3.1M gas)?
 8. **P7 canary files.** Commit the canary batches generated against mainnet as deploy evidence, like the anvil ones?
+
+### R17d
+
+Run R17d, against spec v2.22 (§0.14 R17c Q1, Q2, Q5; §10 step 6; I-13), 2026-10-04, on branch
+`portal9/deploy-scripts`. It applies v2.22's canary follow-ups and rehearses them on a fresh node. Not in this run (they
+belong to the P7-prep rehearsal): a real Safe v1.4.1 proxy (R17c Q6) and bundles 1 and 2 as one Safe transaction each
+(R17c Q7). The stand-in Safe and the tx-by-tx bundles 1 and 2 are as in R17c.
+
+#### What changed
+
+- **Seed tolerance 5%** (R17c Q1). `CANARY_SEED_TOLERANCE_BPS` defaults to 500. The USDC batch now approves 10,500 raw
+  for a 10,000 seed (R17c: 10,100). The scripts, the batch summaries and the runbook say 5%; the R17c text above keeps
+  its 1% as history, with a note.
+- **Allowance reset** (R17c Q2). Each canary batch ends with `approve(Portal, 0)` on the token it approved: the quote,
+  or for a basket the basket token. A quote's batch is 5 calls, a basket's 8. The basket mint pulls exactly the
+  constituent approvals, so those end at 0 too. The spare basket units (≤ 5% of a one-cent seed) stay with the Safe.
+- **`canaryTrader` and `keeper` in the deploy config** (R17c Q5), under `addresses`.
+  - The production config has both null. `measure.py --write` keeps them once filled, like the six input addresses.
+  - The anvil config has the existing stand-ins: trader `0xC4EA70…C4EA70`, keeper `0x4EE9E7…4EE9`.
+  - Every canary script (`_ctx`) and `tools/portal9-deploy bundle --rpc-url` refuse on null with `Portal9: config
+    address canaryTrader is null - fill it before running` (or `keeper`), and refuse either one equal to the Safe.
+    The deploy stages and bundles 1 and 2 do not need them and do not check them.
+  - `CanaryPortal9Trade` refuses a sender other than `canaryTrader`; `CanaryPortal9Crank` one other than `keeper`.
+  - The driver reads both from the config instead of hard-coding them.
+- **The canary-fund batch** (R17c Q5): `portal9-safe-bundle-canary-fund.json` + `.md`, written by `bundle --rpc-url`
+  with the other canary files.
+  - It is ONE Safe transaction: one `transfer(canaryTrader, amount)` per token, 5 here (USDC, EURC, cirBTC, WETH,
+    ARGUS; the baskets' constituents are among them).
+  - Each amount: for a quote, 8 × $50 at the live price (`QuoteRegistry.priceUsd`, the price the Portal reads),
+    rounded up, plus 5% rounded up; for a basket, 8 × the constituents that minting one buy's basket units pulls
+    (`amountsFor(units, true)`), plus 5%. The `.md` gives the per-launch breakdown of every amount.
+  - `CanaryPortal9Trade` now buys $50 at the same live price (R17c bought `minCrankRaw × 50`, ~$50 at the pin price),
+    so the funding is what the buys spend. It refuses a buy the trader cannot cover with a clear message.
+  - The trader needs nothing else from the Safe: its Permit2 approvals are its own, made inside each buy. Its gas is
+    separate (question 1).
+  - The driver's `fundtrader` step now executes this batch from the stand-in Safe (an owner calls `exec`, as for the
+    canary batches) instead of impersonating holders. The Safe itself is still funded by holders, as the treasury
+    stand-in: `fundcanary` now sends it the seeds plus the trader's buys.
+- **Order** (runbook §5.3 step 12): canary batches → **canary-fund batch** → trades → convergence → cranks → claims →
+  dry-runs → final unpause.
+
+#### Commands
+
+```
+# the node: the R18 command with a NEW state file (fresh node; fork cache under $TMPDIR/p9-r18/home)
+HOME=$TMPDIR/p9-r18/home anvil --host 127.0.0.1 --port 8545 --accounts 0 --auto-impersonate \
+  --fork-url https://5042.rpc.thirdweb.com --fork-block-number 23926200 --retries 20 --fork-retry-backoff 2000 \
+  --compute-units-per-second 100 --chain-id 5042 --state $TMPDIR/p9-r17d/state.json --state-interval 60
+# everything, in order
+RUN_LABEL="R17d run 3" tools/portal9-rehearsal all
+#   node usdc gas standins predict stageA stageB bundle1 fundsafe bundle2 check signers fundcanary canarybundle
+#   canary fundtrader trade converge crank claim dryrun unpause
+```
+
+The run passed on the first attempt (exit 0). The log is in `deploy/portal9-rehearsal-log.anvil.txt` under
+`# R17d run 3`, followed by a few read-only post-run reads. The node was stopped afterwards. Port 8545 was checked free
+first.
+
+#### What the run asserted (each line is in the log)
+
+- **Paused around every canary transaction.** `launchesPaused = true` before and after each of the 7 canary Safe
+  transactions. Between them, an `eth_call` of that batch's own `launch` from the trader reverted `LaunchesPaused`
+  (`0x07b3e48e`), 7 of 7.
+- **Allowance 0.** After each canary transaction, `allowance(Safe, Portal)` on the approved token was 0, 7 of 7. For
+  both baskets, `allowance(Safe, basket)` was also 0 on each constituent. The driver also checked that each batch ends
+  with exactly `approve(Portal, 0)`. Post-run, all 7 are still 0.
+- **Creator.** `PORTAL9_CANARY_TOKEN` shows the Safe as creator of record and payee on all 7 launches.
+- **The funding transaction.** Paused before and after. Every call was checked to be `transfer(canaryTrader, …)`
+  before execution. Each balance delta equals the batch's amount exactly (table below).
+- **While paused.** Trades (216 transactions; `launchesPaused = true` at the start of the step), convergence (7/7
+  after 100 mined blocks, block 23,926,617), the keeper's cranks (paused), the Safe's claims batch (paused; the Safe's
+  USDC 1,167,958,168 → 1,169,638,168, +1.68 USDC), the dry-runs (paused; 7 × `ctoApply` from the desk and 7 ×
+  `recoverLeg` from the Safe as `eth_call`, each ok, creator of record unchanged).
+- **The checker.** 158 checks, 0 mismatches.
+- **The final unpause.** `launchesPaused = true` before, `false` after (28,075 gas).
+
+#### Gas per canary Safe transaction (Arc block: 30M)
+
+| Canary | Calls | Rehearsal receipt gas | Fork test (`exec` only) | Fork test vs R17c | Tx hash (run 3) |
+|---|---|---|---|---|---|
+| USDC | 5 | 10,744,168 | 10,666,740 | +3,766 | `0x7220836a…582381` |
+| EURC | 5 | 10,825,042 | 10,664,716 | +3,765 | `0xdf3d6cd6…dc6a5` |
+| cirBTC | 5 | 10,902,155 | 10,694,987 | +3,854 | `0x67e14e27…d581` |
+| WETH | 5 | 10,825,592 | 10,684,874 | +5,496 | `0xa374bb97…4fbf` |
+| ARGUS | 5 | 10,830,642 | 10,664,714 | +3,501 | `0x6fc502c6…cd98` |
+| bUSDC-EURC | 8 | 10,995,669 | 10,831,388 | +2,944 | `0x1fe2ac46…390d` |
+| bUSDC-ARGUS | 8 | 11,007,170 | 10,829,280 | +2,973 | `0xf3f08a66…5bba` |
+| **canary-fund** | 5 | **270,258** | 124,052 | new | `0xdf7ff853…3c1e` |
+| claims batch | 7 | 1,304,002 | — | unchanged | `0x8b06fbdb…89a1e` |
+
+- The reset costs ~3–5.5k gas per batch (the fork test column, same block and seeds as R17c's test). The rehearsal's
+  receipts are lower than R17c's for some batches (USDC 10,759,813 → 10,744,168) because the live seeds and the node
+  state differ between runs; they are not comparable to a few thousand gas.
+- The largest canary transaction is 11.01M gas, 36.7% of Arc's 30M block. The fork test asserts ≤ 15M for each.
+- The canary-fund receipt (270,258) is about twice the fork test's `exec`-only figure (124,052). The receipt adds the
+  21,000 intrinsic gas and the calldata; the two runs also use different USDC stand-ins (the test's `ArcUsdc.install`,
+  the node's `ArcUsdcAnvilStandIn`). Not investigated further; either is under 1% of a block.
+
+#### The canary trader's balances (`0xC4EA70…C4EA70`)
+
+| Token | Before the fund batch | Received (= the batch) | After the fund batch | After the 8 rounds (post-run read) |
+|---|---|---|---|---|
+| USDC | 5,000,000 (the gas step's 5 native USDC) | 840,021,093 | 845,021,093 | 44,988,504 |
+| EURC | 0 | 559,760,460 | 559,760,460 | 26,655,260 |
+| cirBTC | 0 | 498,750 | 498,750 | 23,750 |
+| WETH | 0 | 157,606,549,632,127,462 | 157,606,549,632,127,462 | 7,520,082,438,725,406 |
+| ARGUS | 0 | 39,190,670,043,434,628,857,452 | same | 1,862,334,409,349,737,010,466 |
+
+- The batch's breakdown: USDC = 420.00 (USDC launch) + 210.01 (bUSDC-EURC leg) + 210.01 (bUSDC-ARGUS leg); EURC =
+  373.18 + 186.58 (bUSDC-EURC leg); cirBTC 0.0049875; WETH 0.1576; ARGUS 26,127.5 + 13,063.1 (bUSDC-ARGUS leg). In
+  all, 7 × $420 = $2,940 at the live price.
+- What the buys used: EURC and cirBTC exactly the generated need; WETH 0.01% less; ARGUS 0.01% more, and USDC 12,501
+  raw (0.0125 USDC) more through the bUSDC-ARGUS leg. Each buy is priced at trade time, and the TWAPs moved by ~0.01%
+  between generation and the trades. The 5% covers that with room to spare: what is left is ~4.76% of each amount
+  (5/105), less that drift.
+- The trader's gas does not show here: its native balance only went from 5 to 4.99999976 over 216 transactions
+  (~10⁴ wei per gas on this node). See question 1 for Arc.
+
+#### Steps, transactions and gas (run 3)
+
+| Step | Txs | Gas | R17c run 2 |
+|---|---|---|---|
+| native gas to the stand-ins | 6 | 126,062 | same |
+| stage A / stage B | 16 / 9 | 35,569,391 / 5,589,369 | same |
+| bundle 1 + bundle 2 (tx by tx) | 33 | 5,924,747 | 5,924,792 |
+| the Safe's bundle-2 funding (holders) | 3 | 211,308 | |
+| signer set (no unpause) | 1 | 205,679 | same |
+| the Safe's canary funding (holders: seeds + the trader's buys) | 5 | 293,143 | 4 (seeds only; USDC was already held) |
+| canary (7 Safe transactions) | 7 | 76,130,438 | 76,236,763 |
+| **canary-fund (1 Safe transaction)** | **1** | **270,258** | 5 holder transfers to the trader |
+| trades (8 rounds × 7 buys + approvals) | 216 | 22,486,986 | 22,482,323 |
+| cranks (keeper) | 7 | 7,323,712 | 7,324,078 |
+| the Safe's claims batch | 1 | 1,304,002 | same |
+| final unpause | 1 | 28,075 | same |
+| **Total** | **306** | **155,463,170** | 309, 155,591,313 |
+
+The two stand-in deployments (`forge create`, the Safe and the lock vault) are not in the total, as in R17c.
+
+#### Deviations and fixes
+
+| # | What | Fix |
+|---|---|---|
+| D1 | `_canaryFundTxs` hit "stack too deep" under via-IR (the per-token arrays plus the basket loop). | The running totals moved into a memory struct `CanaryFund`, and each launch's share into `_fundLaunch` / `_addFund`. In commit 2. |
+| D2 | `forge fmt` re-wrapped two lines commit 2 did not otherwise touch. One of them carries a `forge-lint: disable-next-line(unsafe-typecast)` comment, which then pointed at the wrong line, and `forge build -D warnings` failed on the lint. | Both lines restored to their committed form. `make ci` does not run `fmt-check`. In commit 2. |
+| — | The rehearsal itself: none. Run 3 passed on the first attempt. | — |
+
+The fork test was re-run on commit 2 (6/6 in `ArgusV6DeployScripts.t.sol`). `make ci` was green at commits 1, 2 and 3:
+545/545 tests in 53 suites, reqs 107/107 on-chain MUSTs cited.
+
+#### Questions
+
+1. **The trader's gas on Arc.** Arc's gas is USDC, paid from the same balance as the trader's USDC buys. The fund batch
+   sends exactly the buys + 5%, with no separate gas line. The trader's 216 transactions used 22.49M gas. At Arc's
+   gas price read on 2026-10-04 (20 gwei, `cast gas-price` on the public RPC, read-only) that is ~0.45 USDC, against
+   ~40 USDC of tolerance on its USDC. The rehearsal cannot show this (the node's gas is nearly free). Leave it inside
+   the tolerance, or add an explicit gas transfer (e.g. 5 USDC) to the fund batch?
+2. **Live-price buys.** To make "exactly what its buys need" hold, `CanaryPortal9Trade` now buys $50 at the live price
+   (the fund batch's price), not `minCrankRaw × 50` (~$50 at the pin price). Each buy is still priced at trade time,
+   so it can differ from the funded amount by the price move since generation (~0.01% here). OK, or should the trade
+   script instead spend exactly the funded amount ÷ 8 (bought at whatever price holds)?
+3. **Where null refuses.** I made `canaryTrader` and `keeper` refuse only where they are used: the canary scripts and
+   `bundle --rpc-url`. The deploy stages and bundles 1 and 2 run without them, so the line can be deployed before M
+   names the trader. Is that the intended reading of "like every other null address", or should every script refuse?
+4. **What the trader keeps.** After the canary the trader holds ~4.8% of each funded amount (~$140 in all here), plus
+   the canary tokens it bought. §10 step 6 says the canary cost is mostly recovered by selling the canary tokens. Should
+   the runbook add a step where the trader sells and returns the quotes to the treasury, or is that M's call at P7?
+5. **Fork-test RPC fallback.** `test/deploy/ArgusV6DeployScripts.t.sol` still falls back to `https://arc.drpc.org`
+   when `ARC_RPC_URL` is unset. v2.22 R16a Q3 removes that fallback from every fork test. That is R16a's change, not this
+   run's, so I left it. Confirm it lands with R16a and reaches this file when the branches merge?

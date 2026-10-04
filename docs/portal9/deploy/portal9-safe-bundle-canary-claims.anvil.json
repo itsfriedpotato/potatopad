@@ -4,11 +4,11 @@
   "createdAt": 1790967813000,
   "meta": {
     "name": "Portal 9 canary claims (10 step 6)",
-    "description": "Portal 9 canary claims (spec v2.21 10 step 6), ONE Safe transaction of 7 calls: claimCreator on each canary launch's escrow (pays the Safe). Run after the canary buys and cranks, while launches are still paused. Per-transaction notes: the .md file beside this bundle.",
+    "description": "Portal 9 canary claims (spec v2.22 10 step 6), ONE Safe transaction of 7 calls: claimCreator on each canary launch's escrow (pays the Safe). Run after the canary buys and cranks, while launches are still paused. Per-transaction notes: the .md file beside this bundle.",
     "txBuilderVersion": "1.16.5",
     "createdFromSafeAddress": "0x37EDF89E32aa6787dE071f97C821bF6178692328",
     "createdFromOwnerAddress": "",
-    "checksum": "0x9f435032f6d67e9a13543bd280a1d6ed56051a47592cfd94fee8d4624bf88aaf"
+    "checksum": "0xdf7070929c0d59044deca22985a17a83bab375ce1333730c52b3e9cca0b3169f"
   },
   "transactions": [
     {
