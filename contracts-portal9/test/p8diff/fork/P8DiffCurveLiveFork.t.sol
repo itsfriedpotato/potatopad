@@ -15,6 +15,7 @@ import {ArgusV6LaunchMath} from "../../../src/libraries/ArgusV6LaunchMath.sol";
 import {ArgusV6PriceVenueKinds as Kinds} from "../../../src/libraries/ArgusV6PriceVenueKinds.sol";
 import {QuoteKind, PricePoolSpec} from "../../../src/types/ArgusV6Types.sol";
 import {P8, IP8Curve, IP8RouteRegistry, P8QuoteEconomics} from "../P8DiffPortal8.sol";
+import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice R16b D-CURVE-4 (DIFFERENTIAL_PLAN §2, live, REPORT-ONLY): for each Portal 8 quote, Portal 8's registry start
 ///         (`economicsFor(q).startFdvQuote` at 23,926,200, through the deployed `tickForFdv`) against V6's start for
@@ -49,7 +50,7 @@ contract P8DiffCurveLiveForkTest is Test {
     ArgusV6QuoteRegistry reg;
 
     function setUp() public {
-        vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), P8.FORK_BLOCK);
+        vm.createSelectFork(ArcForkRpc.url(), P8.FORK_BLOCK);
         assertEq(block.chainid, 5042);
         reg = new ArgusV6QuoteRegistry(SAFE, ARGUS);
         vm.startPrank(SAFE);

@@ -1,11 +1,12 @@
 # Portal 9 CI gates (P0 Step 5). Every target is read-only on chain; nothing broadcasts.
 #   make ci      -> build (no warnings) + sizes + test (no fork suites) + reqs. Deterministic, no network (v2.20 R15b Q5).
 #   make ci-fork -> build (no warnings) + the fork suites only (test/*/fork/*); refuses to run without ARC_RPC_URL.
+#   make fullline-invariants -> build (no warnings) + the full-line invariant suite alone (the GitHub `invariants` job).
 # Every run reports both (v2.20 §0.12 R15b Q5).
 SHELL := /bin/bash
 MAX_RUNTIME_BYTES ?= 24000   # PRD R-POR-12 / §9.2: every contract < 24,000 bytes (stricter than EIP-170's 24,576)
 
-.PHONY: ci ci-fork fork-env build sizes test test-fork reqs reqs-strict stdjson fmt-check clean mutate mutate-check
+.PHONY: ci ci-fork fork-env build sizes test test-fork fullline-invariants reqs reqs-strict stdjson fmt-check clean mutate mutate-check
 
 ci: build sizes test reqs
 
@@ -18,15 +19,28 @@ sizes:
 	forge build --sizes --json -D warnings > out/.sizes.json
 	python3 ../tools/check-sizes out/.sizes.json $(MAX_RUNTIME_BYTES)
 
-# The Arc fork suites (read-only, pinned block). They read ARC_RPC_URL only (no public fallback since R16d, v2.22
-# R16a Q3: unset, each fails at setUp). `make ci` never runs them (deterministic, no network) and `make ci-fork`
-# refuses to run without ARC_RPC_URL.
+# The Arc fork suites (read-only, pinned block). Every one reads ARC_RPC_URL only, through test/arc/ArcForkRpc.sol (no
+# public fallback since R16d, v2.22 R16a Q3; test/deploy/ and test/p8diff/fork/ too since IA-0, v2.23 R17d Q5: unset,
+# each fails at setUp), and every one lives under a fork/ directory. `make ci` never runs them (deterministic, no
+# network) and `make ci-fork` refuses to run without ARC_RPC_URL.
 FORK_TESTS := test/*/fork/*
 
+# The full-line invariant suite (I-1...I-18 on the all-real fixture; 512 x 500 under the `ci` profile, ~30 min).
+# v2.23 §0.15 R16d Q1: the GitHub gate runs `make ci TEST_EXCLUDE=$(FULLLINE_INVARIANTS)` and a separate `invariants`
+# job runs `make fullline-invariants`, in parallel. Locally `make ci` still runs it (TEST_EXCLUDE is empty).
+FULLLINE_INVARIANTS := test/fullline/ArgusV6FullLineInvariant.t.sol
+
 # TEST_ARGS: extra `forge test` arguments for `test` and `test-fork` (empty by default).
+# TEST_EXCLUDE: one more path glob `test` skips beside the fork suites (empty by default).
 TEST_ARGS ?=
+TEST_EXCLUDE ?=
+comma := ,
+TEST_SKIP = $(if $(TEST_EXCLUDE),{$(FORK_TESTS)$(comma)$(TEST_EXCLUDE)},$(FORK_TESTS))
 test:
-	forge test --no-match-path '$(FORK_TESTS)' $(TEST_ARGS)
+	forge test --no-match-path '$(TEST_SKIP)' $(TEST_ARGS)
+
+fullline-invariants: build
+	forge test --match-path '$(FULLLINE_INVARIANTS)' $(TEST_ARGS)
 
 ci-fork: fork-env build test-fork
 

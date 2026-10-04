@@ -5,6 +5,7 @@ import {Test, console2} from "forge-std/Test.sol";
 import {stdJson} from "forge-std/StdJson.sol";
 import {P8DiffLedgerV5, P8DiffLedgerV6} from "../P8DiffLedgerHarness.sol";
 import {P8, IP8Token} from "../P8DiffPortal8.sol";
+import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice R16b D-DIV-3 (DIFFERENTIAL_PLAN §3, live replay, report + assert), and the check that compiling Portal 8's
 ///         `ArgusV5RewardAccounting` at 0.8.26 changed nothing (§0.11 Q9b; the plan's "a unit test equal to the deployed
@@ -31,7 +32,7 @@ contract P8DiffLedgerForkTest is Test {
     uint256 constant REC = 105; // kind(1) | a(20) | b(20) | amount(32) | extra(32)
 
     function setUp() public {
-        vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), P8.FORK_BLOCK);
+        vm.createSelectFork(ArcForkRpc.url(), P8.FORK_BLOCK);
         assertEq(block.chainid, 5042);
     }
 

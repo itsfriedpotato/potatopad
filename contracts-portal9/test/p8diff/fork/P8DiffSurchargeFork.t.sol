@@ -18,6 +18,7 @@ import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
 import {P1dTrader} from "../../p1d/P1dBase.sol";
 import {IntegrationBase} from "../../integration/IntegrationBase.sol";
 import {P8, IP8Hook} from "../P8DiffPortal8.sol";
+import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice R16b, DIFFERENTIAL_PLAN §4 (surcharge schedule), Arc fork at 23,926,200, by EXECUTION on both lines.
 ///         - Portal 8: live, deployed `ArgusV5TaxHook`s on Arc's PoolManager, one per buy tax 100/200/300/400/500/1,000
@@ -45,7 +46,7 @@ contract P8DiffSurchargeForkTest is IntegrationBase {
     uint256[10] GROSS = [uint256(10_000), 10_001, 99_999, 123_457, 1e6, 1e6 + 3, 7_777_777, 50e6, 100e6 + 1, 1_000e6];
 
     function setUp() public {
-        vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), P8.FORK_BLOCK);
+        vm.createSelectFork(ArcForkRpc.url(), P8.FORK_BLOCK);
         assertEq(block.chainid, 5042);
         ArcUsdc.install();
         pm = PM;

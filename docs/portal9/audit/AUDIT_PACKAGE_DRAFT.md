@@ -233,12 +233,16 @@ extra_output = ["storageLayout"]
 # no `libraries` key: CI builds stay unlinked (Q-R8-10)
 ```
 
-**Commands** (run on the machine with the repo; `ARC_RPC_URL` is optional, and the fork tests fall back to
-`https://arc.drpc.org`, pinned at Arc block 23,926,200):
+**Commands** (run on the machine with the repo). The fork tests read `ARC_RPC_URL` only, through
+`test/arc/ArcForkRpc.sol`, with no public fallback (spec v2.22 §0.14 R16a Q3, v2.23 §0.15 R17d Q5): with it unset, a fork
+test fails at `setUp` and reaches no network. Every fork test lives under a `fork/` directory, so `make ci` opens no fork
+and needs no `ARC_RPC_URL`; `make ci-fork` runs the fork tests, pinned at Arc block 23,926,200, and refuses to start
+without it:
 
 ```bash
 cd contracts-portal9
-make ci                       # build -D warnings, sizes (≤ 24,000 bytes), forge test, check-reqs --report
+make ci                       # build -D warnings, sizes (≤ 24,000 bytes), forge test without the fork suites, check-reqs --report
+ARC_RPC_URL=<an Arc RPC endpoint> make ci-fork   # build -D warnings, the test/*/fork/* suites only
 FOUNDRY_PROFILE=ci make ci    # fuzz runs 5,000
 make reqs-strict              # fail on any uncited on-chain MUST
 make stdjson                  # list out/build-info/*.json (the standard-JSON inputs)

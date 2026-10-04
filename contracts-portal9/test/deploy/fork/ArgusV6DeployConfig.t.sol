@@ -7,20 +7,21 @@ import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
 import {IHooks} from "v4-core/interfaces/IHooks.sol";
 import {Currency} from "v4-core/types/Currency.sol";
 import {PoolKey} from "v4-core/types/PoolKey.sol";
-import {ArgusV6LineControl} from "../../src/ArgusV6LineControl.sol";
-import {ArgusV6QuoteRegistry} from "../../src/ArgusV6QuoteRegistry.sol";
-import {ArgusV6FeeRouter} from "../../src/ArgusV6FeeRouter.sol";
-import {ArgusV6BasketFactory} from "../../src/factories/ArgusV6BasketFactory.sol";
-import {ArgusV6Zap} from "../../src/ArgusV6Zap.sol";
-import {ArgusV6UniV3TwapReader} from "../../src/readers/ArgusV6UniV3TwapReader.sol";
-import {ArgusV6AeroLiteTwapReader} from "../../src/readers/ArgusV6AeroLiteTwapReader.sol";
-import {ArgusV6UniV4SpotReader} from "../../src/readers/ArgusV6UniV4SpotReader.sol";
-import {ArgusV6PriceVenueKinds as Kinds} from "../../src/libraries/ArgusV6PriceVenueKinds.sol";
-import {IArgusV6QuoteRegistry} from "../../src/interfaces/IArgusV6QuoteRegistry.sol";
-import {IArgusV6PriceReader} from "../../src/interfaces/IArgusV6PriceReader.sol";
-import {IArgusV6BasketFactory} from "../../src/interfaces/IArgusV6Baskets.sol";
-import {QuoteKind, PricePoolSpec, PricePool, PriceRead, VenueKind} from "../../src/types/ArgusV6Types.sol";
-import {ArcUsdc} from "../arc/ArcUsdcPrecompiles.sol";
+import {ArgusV6LineControl} from "../../../src/ArgusV6LineControl.sol";
+import {ArgusV6QuoteRegistry} from "../../../src/ArgusV6QuoteRegistry.sol";
+import {ArgusV6FeeRouter} from "../../../src/ArgusV6FeeRouter.sol";
+import {ArgusV6BasketFactory} from "../../../src/factories/ArgusV6BasketFactory.sol";
+import {ArgusV6Zap} from "../../../src/ArgusV6Zap.sol";
+import {ArgusV6UniV3TwapReader} from "../../../src/readers/ArgusV6UniV3TwapReader.sol";
+import {ArgusV6AeroLiteTwapReader} from "../../../src/readers/ArgusV6AeroLiteTwapReader.sol";
+import {ArgusV6UniV4SpotReader} from "../../../src/readers/ArgusV6UniV4SpotReader.sol";
+import {ArgusV6PriceVenueKinds as Kinds} from "../../../src/libraries/ArgusV6PriceVenueKinds.sol";
+import {IArgusV6QuoteRegistry} from "../../../src/interfaces/IArgusV6QuoteRegistry.sol";
+import {IArgusV6PriceReader} from "../../../src/interfaces/IArgusV6PriceReader.sol";
+import {IArgusV6BasketFactory} from "../../../src/interfaces/IArgusV6Baskets.sol";
+import {QuoteKind, PricePoolSpec, PricePool, PriceRead, VenueKind} from "../../../src/types/ArgusV6Types.sol";
+import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
+import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice Spec v2.18 §0 item 10b / §0.10 / §10 steps 3-4: the approved deploy config, applied exactly, on an Arc
 ///         mainnet fork at the block it was measured at (23,926,200, the line's pin). Only the quotes with
@@ -54,7 +55,7 @@ contract ArgusV6DeployConfigTest is Test {
     function setUp() public {
         json = vm.readFile(string.concat(vm.projectRoot(), "/../docs/portal9/deploy/portal9-deploy-config.json"));
         assertEq(vm.parseJsonUint(json, ".measuredAtBlock"), PIN, "config measured at the pin");
-        vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), PIN);
+        vm.createSelectFork(ArcForkRpc.url(), PIN);
         assertEq(block.chainid, vm.parseJsonUint(json, ".chainId"));
         ArcUsdc.install();
         quoteOrder = vm.parseJsonStringArray(json, ".quoteOrder");

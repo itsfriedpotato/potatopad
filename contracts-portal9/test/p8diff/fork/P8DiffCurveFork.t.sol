@@ -6,6 +6,7 @@ import {TickMath} from "v4-core/libraries/TickMath.sol";
 import {ArgusV6LaunchMath} from "../../../src/libraries/ArgusV6LaunchMath.sol";
 import {P8DiffCurveHarness} from "../P8DiffCurveHarness.sol";
 import {P8, IP8Curve} from "../P8DiffPortal8.sol";
+import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice R16b, DIFFERENTIAL_PLAN §2 (curve and ticks), Arc fork at 23,926,200. Portal 8 is the DEPLOYED
 ///         `ArgusV4Curve` library at `0x307a…5C18`, called directly; V6 is `ArgusV6LaunchMath` from src/ (and its private
@@ -21,7 +22,7 @@ contract P8DiffCurveForkTest is Test {
     P8DiffCurveHarness h;
 
     function setUp() public {
-        vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), P8.FORK_BLOCK);
+        vm.createSelectFork(ArcForkRpc.url(), P8.FORK_BLOCK);
         assertEq(block.chainid, 5042);
         assertGt(P8.CURVE.code.length, 0, "Portal 8's ArgusV4Curve is deployed at the pin");
         h = new P8DiffCurveHarness();

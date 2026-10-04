@@ -3,30 +3,31 @@ pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {ArgusV6Portal} from "../../src/ArgusV6Portal.sol";
-import {ArgusV6LineControl} from "../../src/ArgusV6LineControl.sol";
-import {ArgusV6QuoteRegistry} from "../../src/ArgusV6QuoteRegistry.sol";
-import {ArgusV6IdentityClaims} from "../../src/ArgusV6IdentityClaims.sol";
-import {ArgusV6BasketFactory} from "../../src/factories/ArgusV6BasketFactory.sol";
-import {ArgusV6Basket} from "../../src/ArgusV6Basket.sol";
-import {ArgusV6LaunchMath} from "../../src/libraries/ArgusV6LaunchMath.sol";
-import {IArgusV6Portal} from "../../src/interfaces/IArgusV6Portal.sol";
-import {ArgusV6LaneExecutor} from "../../src/ArgusV6LaneExecutor.sol";
-import {ArgusV6CreatorRegistry} from "../../src/ArgusV6CreatorRegistry.sol";
-import {IArgusV6Escrow} from "../../src/interfaces/IArgusV6Escrow.sol";
-import {LaunchParams, LaunchRecord, PayoutMode, Lane} from "../../src/types/ArgusV6Types.sol";
-import {Portal9Canary} from "../../script/CanaryPortal9.s.sol";
-import {HookSaltMiner} from "../../script/HookSaltMiner.sol";
-import {Portal9Cfg, Portal9Line} from "../../script/Portal9DeployBase.sol";
-import {Portal9PortalStage} from "../../script/Portal9PortalStage.sol";
-import {SafeTx} from "../../script/Portal9SafeBundle.s.sol";
-import {Portal9Checker} from "../../script/CheckPortal9.s.sol";
-import {PredictPortal9Line, DeployPortal9Line} from "../../script/DeployPortal9Line.s.sol";
-import {PredictPortal9Portal, DeployPortal9Portal} from "../../script/DeployPortal9Portal.s.sol";
-import {Portal9SafeBundle} from "../../script/Portal9SafeBundle.s.sol";
-import {CheckPortal9} from "../../script/CheckPortal9.s.sol";
-import {MockLockVault} from "../mocks/MockLockVault.sol";
-import {ArcUsdc} from "../arc/ArcUsdcPrecompiles.sol";
+import {ArgusV6Portal} from "../../../src/ArgusV6Portal.sol";
+import {ArgusV6LineControl} from "../../../src/ArgusV6LineControl.sol";
+import {ArgusV6QuoteRegistry} from "../../../src/ArgusV6QuoteRegistry.sol";
+import {ArgusV6IdentityClaims} from "../../../src/ArgusV6IdentityClaims.sol";
+import {ArgusV6BasketFactory} from "../../../src/factories/ArgusV6BasketFactory.sol";
+import {ArgusV6Basket} from "../../../src/ArgusV6Basket.sol";
+import {ArgusV6LaunchMath} from "../../../src/libraries/ArgusV6LaunchMath.sol";
+import {IArgusV6Portal} from "../../../src/interfaces/IArgusV6Portal.sol";
+import {ArgusV6LaneExecutor} from "../../../src/ArgusV6LaneExecutor.sol";
+import {ArgusV6CreatorRegistry} from "../../../src/ArgusV6CreatorRegistry.sol";
+import {IArgusV6Escrow} from "../../../src/interfaces/IArgusV6Escrow.sol";
+import {LaunchParams, LaunchRecord, PayoutMode, Lane} from "../../../src/types/ArgusV6Types.sol";
+import {Portal9Canary} from "../../../script/CanaryPortal9.s.sol";
+import {HookSaltMiner} from "../../../script/HookSaltMiner.sol";
+import {Portal9Cfg, Portal9Line} from "../../../script/Portal9DeployBase.sol";
+import {Portal9PortalStage} from "../../../script/Portal9PortalStage.sol";
+import {SafeTx} from "../../../script/Portal9SafeBundle.s.sol";
+import {Portal9Checker} from "../../../script/CheckPortal9.s.sol";
+import {PredictPortal9Line, DeployPortal9Line} from "../../../script/DeployPortal9Line.s.sol";
+import {PredictPortal9Portal, DeployPortal9Portal} from "../../../script/DeployPortal9Portal.s.sol";
+import {Portal9SafeBundle} from "../../../script/Portal9SafeBundle.s.sol";
+import {CheckPortal9} from "../../../script/CheckPortal9.s.sol";
+import {MockLockVault} from "../../mocks/MockLockVault.sol";
+import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
+import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 
 /// @notice TEST-ONLY stand-in for the Portal 9 Safe: code at the address (the scripts require it) and a `getOwners`
 ///         that does not include the deploy key. It never signs anything; the test pranks its address.
@@ -233,7 +234,7 @@ contract ArgusV6DeployScriptsTest is Test {
     uint256 nonce;
 
     function setUp() public {
-        vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), PIN);
+        vm.createSelectFork(ArcForkRpc.url(), PIN);
         ArcUsdc.install();
         h = new Portal9DeployHarness();
         committed = h.load();

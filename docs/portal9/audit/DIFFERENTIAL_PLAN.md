@@ -9,7 +9,8 @@ Source lines were read from `origin/portal9/main` (V6) and from the byte-matched
 ## 1. Fork, chain and contracts
 
 **One fork pin covers both sides: Arc block 23,926,200**, the pin every V6 fork test uses
-(`vm.createSelectFork(vm.envOr("ARC_RPC_URL", "https://arc.drpc.org"), 23_926_200)`). Portal 8 is live at that block
+(`vm.createSelectFork(ArcForkRpc.url(), 23_926_200)`: the fork tests read `ARC_RPC_URL` only, with no public fallback,
+v2.22 §0.14 R16a Q3 and v2.23 §0.15 R17d Q5; unset, a fork test fails at `setUp`). Portal 8 is live at that block
 (2,387 launches by then, per P4b's `launched.json`). The audit's own pin was 23,045,000. Re-using it would need a second
 fork in the same test, and nothing is gained for a pure-function differential.
 

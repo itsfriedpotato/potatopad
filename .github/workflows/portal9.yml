@@ -8,13 +8,18 @@
 # the test of this file.
 #
 # Lanes:
-#   gate  `FOUNDRY_PROFILE=ci make ci`: build with -D warnings, the < 24,000-byte size gate (tools/check-sizes), every
-#         non-fork test (ci profile: 5,000 fuzz runs, invariants 512 x 500) and tools/check-reqs. Since R16a (spec
-#         v2.20 §0.12 R15b Q5) `make ci` itself excludes the fork suites (deterministic, no network). Since R16d (v2.22
-#         R16a Q3) the fork tests read ARC_RPC_URL only, with no public fallback: unset, they fail at setUp.
-#   fork  `make ci-fork`: the test/*/fork/* suites against ARC_RPC_URL (read-only eth_call / storage reads at a pinned
-#         block; nothing broadcasts); the target refuses to run without ARC_RPC_URL. Only when the secret exists;
-#         secrets are not passed to pull requests from forks, so it is skipped there too.
+#   gate        `FOUNDRY_PROFILE=ci make ci` WITHOUT the full-line invariant suite (TEST_EXCLUDE, spec v2.23 §0.15
+#               R16d Q1): build with -D warnings, the < 24,000-byte size gate (tools/check-sizes), every other non-fork
+#               test (ci profile: 5,000 fuzz runs, invariants 512 x 500) and tools/check-reqs. Since R16a (v2.20 §0.12
+#               R15b Q5) `make ci` itself excludes the fork suites (deterministic, no network). Since R16d (v2.22 R16a
+#               Q3) and IA-0 (v2.23 R17d Q5) every fork test reads ARC_RPC_URL only, through test/arc/ArcForkRpc.sol,
+#               and lives under a fork/ directory: unset, a fork test fails at setUp, and `make ci` opens no fork.
+#   invariants  `FOUNDRY_PROFILE=ci make fullline-invariants`: test/fullline/ArgusV6FullLineInvariant.t.sol alone
+#               under ci (512 x 500), in parallel with the gate (v2.23 §0.15 R16d Q1).
+#   fork        `make ci-fork`: the test/*/fork/* suites against ARC_RPC_URL (read-only eth_call / storage reads at a
+#               pinned block; nothing broadcasts); the target refuses to run without ARC_RPC_URL. Only when the secret
+#               exists; secrets are not passed to pull requests from forks, so it is skipped there too.
+# Locally `make ci` is unchanged: it still runs the full-line invariant suite (TEST_EXCLUDE is empty).
 # The contracts-ark workflows are separate and untouched.
 # =============================================================================
 
@@ -55,14 +60,36 @@ jobs:
         run: |
           forge --version
           python3 --version
-      - name: make ci (build -D warnings, sizes, tests without fork suites, reqs)
-        run: make ci
+      - name: make ci without the full-line invariants (build -D warnings, sizes, tests without fork suites, reqs)
+        run: make ci TEST_EXCLUDE='$(FULLLINE_INVARIANTS)'
       - name: Sizes (runtime bytes, limit 24,000)
         if: always()
         run: python3 ../tools/check-sizes out/.sizes.json 24000
       - name: Requirement coverage (report)
         if: always()
         run: python3 ../tools/check-reqs --report
+
+  invariants:
+    runs-on: ubuntu-24.04
+    # The full-line invariant suite alone (I-1...I-18, 512 x 500 under ci; ~30 min locally on 8 cores). 120 as the gate
+    # had it before the split (R16d estimate: >= 97 min for the whole ci lane on a 2-vCPU runner, mostly this suite).
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: contracts-portal9
+    env:
+      FOUNDRY_PROFILE: ci
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@82dee4ba654bd2146511f85f0d013af94670c4de # v1.4.0
+        with:
+          version: v1.7.1
+      - name: Versions
+        run: forge --version
+      - name: make fullline-invariants (build -D warnings, test/fullline/ArgusV6FullLineInvariant.t.sol under ci)
+        run: make fullline-invariants
 
   detect-rpc:
     runs-on: ubuntu-24.04
