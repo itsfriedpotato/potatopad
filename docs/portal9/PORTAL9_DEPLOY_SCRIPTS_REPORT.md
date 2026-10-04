@@ -1,0 +1,303 @@
+# Portal 9: deploy scripts (spec v2.18 §10, run R17)
+
+- **Date:** 2026-10-03. **Run:** R17 (W1). **Spec:** `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.18_2026-10-03.md` (v2.18, 192,432 bytes, SHA-256 `5226c6c2…6662e`).
+- **Branches** (nothing pushed):
+  - `portal9/deploy-config`: `3c572d59` "Portal 9 deploy config: spec v2.18 applied" (Part A; its report is §11 of `PORTAL9_DEPLOY_CONFIG_PROPOSAL.md`).
+  - `portal9/deploy-scripts`, created from `3c572d59`: the merge `2604331b`, then "Portal 9 deploy scripts (§10)".
+- **Hard rules kept:** no deploy, no broadcast, no key. No script reads a key or takes one; `tools/portal9-deploy` refuses `--broadcast`, every wallet flag and every RPC flag. RPC use was read-only forks. `src/` and `foundry.toml` untouched. Nothing deleted. No other window's folder or branch written.
+
+## 1. Summary
+
+- **Merged** W2's full line at **`0561ec9d`**, the first commit on `git log --first-parent portal9/p5-full-line` that contains both `f69791a2` and `f9b47bd8` (W2's p2b-baskets merge). Conflicts: docs lines only (§2). `make ci` on the merge: **524/524 tests, 107/107 on-chain MUSTs cited**, size gate OK.
+- **Scripts** under `contracts-portal9/script/` plus one helper, `tools/portal9-deploy`. They cover CREATE2 prediction, the deploy in §10 step 3's order (two stages, §3.1), both Safe bundles, the read-only checker, and the Etherscan inputs. Every input comes from `docs/portal9/deploy/portal9-deploy-config.json`.
+- **Fail closed (v2.18 Q6):** every entry point refuses while any of the six input addresses is null (they all are today), or while the Safe or lock vault has no code. Measured: each of the six scripts reverts `Portal9: config address safe is null - fill it before running` on the committed file.
+- **Fork test** `test/deploy/ArgusV6DeployScripts.t.sol`: 5 tests, all pass, on Arc at 23,926,200 through Arc's real CREATE2 deployer `0x4e59…956c`.
+  - Prediction == deployment for all 17 contracts.
+  - Bundles applied by pranking the stand-in Safe. The checker passes, then reports exactly 1 mismatch after one tampered value.
+  - One launch on each of the five quotes and on each standard basket, 10.60M–10.63M gas each.
+  - XAUM and GBPA are absent.
+- **Gas:** deploy **37,677,782** execution gas (stages A+B, 25 transactions). With an estimated ~3.45M intrinsic gas that is **~41.1M**. Bundle 1: 27 transactions, 2,008,555. Bundle 2: 2,934,858 (§6).
+- **Measured finding (shapes the procedure):** compiling with `--libraries` changes **every** contract's CBOR metadata hash, `ArgusV6LaunchMath`'s own included (`677df5f4…` linked vs `443e22ca…` plain). So the line is deployed from the plain build and only the Portal from the linked build (§3.1).
+
+## 2. The merge
+
+| | |
+|---|---|
+| Merged commit | `0561ec9d6b375a06f003354e610daf5a95af0c4e` "Merge portal9/p2b-baskets (P2b baskets, f9b47bd8) into portal9/p5-full-line" |
+| Why that one | `git rev-list --first-parent 3a95c4e6..portal9/p5-full-line`: `0561ec9d` (both yes), `f7c8fd01`, `1ad9b812`. The first is W2's p2b merge; W2's later docs commits were not taken |
+| Merge commit | `2604331b` (merge commit, no rebase/squash) |
+| Conflicts | `docs/portal9/README.md` (lines 3, 6) and `REQUIREMENTS.md` (line 3): **the v2.18 text wins**. Everything else merged as a union: W2's report rows (P2a, P2b, P3, P3 fixes, P2/P3 integration, P4a/b/c, P4 integration) and its R-CR / R-ID / R-CTO / R-EX notes kept; our R-QR-3 / R-QR-4 v2.18 rows and the deploy-config row kept |
+| `make ci` | green: 524 tests, 52 suites, 107/107 on-chain MUSTs, no `src/` contract ≥ 24,000 bytes |
+| W2 fix commit needed | no |
+
+Process note: I first resolved with `git checkout --ours`, which took our whole file and dropped W2's non-conflicting rows. I caught it in the diff against `0561ec9d` and redid the resolution before committing (`git checkout -m`, then only the conflict hunks). The committed merge differs from `0561ec9d` in those docs only by the three v2.18 lines and our rows.
+
+## 3. The scripts
+
+### 3.1 Two builds, two stages
+
+- solc records `settings.libraries` in every contract's metadata. A build with `--libraries ArgusV6LaunchMath:<addr>` therefore changes every contract's CBOR hash, including the library's own: its address would depend on itself.
+- R8's rule (the published standard JSON reproduces the Portal byte for byte) is kept like this:
+  - **Stage A, plain build** (`out/`, the same build as CI): §10 step 3 items 1–11a. That is all 16 CREATE2 deploys except the Portal, the library included.
+  - **Stage B, linked build** (`--libraries src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath:<line.LaunchMath>`, kept in `out/linked` and `cache/linked`, both git-ignored): the Portal, the one-shot setters and `portal.wire`.
+- Only the Portal has link references (checked over every artifact). The library's address depends only on its salt and plain init code, so it is known before anything else: **`0x4593414a298c0602eaaeb870720769b592f05331`** with the committed salt.
+- Stage B refuses to run unless the build's library address equals the predicted one. In a plain build forge would auto-link elsewhere, and the script reverts with the exact flag to add.
+
+### 3.2 Files
+
+| File | What it does |
+|---|---|
+| `script/Portal9DeployBase.sol` | Loads the config (JSON `null` → `address(0)`, measured). `_requireNonNull`: offline, the six inputs plus fixed addresses. `_requireReady`: also chain id, code at the Safe, lock vault, CREATE2 deployer, PoolManager and PositionManager, and the deploy key is not a Safe owner (`getOwners`, when the Safe answers). `_lineSpec`: names, constructor args, init codes and CREATE2 addresses in §10 step 3 order; dependent args use earlier predictions. `_c2Deploy`: calls `0x4e59` and asserts address == prediction (skips if already deployed, for a re-run after a partial broadcast) |
+| `script/Portal9PortalStage.sol` | Stage B core. The Portal init code (creation code linked to the library, plus `(deployer, PoolManager, PositionManager, UniversalRouter, LineControl, QuoteRegistry, FeeRouter)`), then the setters in order: `LaneExecutor.setPortal`, `IdentityClaims.wire`, `CreatorRegistry.wire`, `TakeoverDesk.wire`, Token/Parts/Hook `setPortal`, then `portal.wire(PortalWiring)` and `require(wired())`. Refuses unless every stage-A contract has code |
+| `script/DeployPortal9Line.s.sol` | `PredictPortal9Line`: offline, prints the table and a `PORTAL9_PREDICTED_LINE` JSON line (addresses + constructor args). `DeployPortal9Line`: stage A under `vm.startBroadcast(deployer)`; if the predicted file exists it must agree |
+| `script/DeployPortal9Portal.s.sol` | `Portal9LinkedBuild`: the link guard. `PredictPortal9Portal`: the Portal's address from the linked build. `DeployPortal9Portal`: stage B; this build's Portal prediction must equal the file's |
+| `script/Portal9SafeBundle.s.sol` | `Portal9Bundles`: bundle 1 (configure) and bundle 2 (baskets) from the config, plus the Transaction Builder JSON. `Portal9SafeBundle`: prints both |
+| `script/CheckPortal9.s.sol` | `Portal9Checker` + `CheckPortal9`: read-only. Logs each mismatch and reverts with the count (non-zero exit) |
+| `tools/portal9-deploy` | Writes what forge cannot (`fs_permissions` is read-only and `foundry.toml` is frozen). `launchmath`, `predict` (writes `docs/portal9/deploy/portal9-predicted-addresses.json`), `bundle` (writes `portal9-safe-bundle-{configure,baskets}.json`), `etherscan [--verify]`. Offline only |
+| `tools/deploy-config/measure.py` | Adds the config's `deploy` block (order, salts `keccak256("argus.portal9.v1:<name>")`, USDC, required lists). `--write` now keeps input addresses already filled. JSON regenerated from the cache, byte-identical on re-run |
+
+### 3.3 Safe bundle 1 (configure), 27 transactions
+
+1. `LineControl.pause()`: **added by me, conservative** (Q1). Idempotent. Nothing in either bundle unpauses.
+2. Price venues and readers: `setPriceReader` + `setPriceVenue` for v3 TWAP, Aero Lite TWAP and v4 spot (6 transactions); `setPriceReadGasCap(150000)`.
+3. `admitQuote` for the five `admitAtDeploy` quotes, with `isUsd`, `minCrankRaw` and flags (ARGUS `FLAG_FEE_ON_TRANSFER`).
+4. `setPricePools` for EURC, cirBTC, WETH and ARGUS: routes, windows, v2.18 floors and bands.
+5. `setLaunchFee(0)`, `setTreasuryBps(3000)`, three `addDexFactory` calls.
+6. QuoteRegistry and FeeRouter `setBasketFactory`.
+7. Two `Zap.setPoolWhitelisted` calls.
+8. `FeeRouter.setWallets(buyback, team)`.
+
+Each transaction has value 0 and a `description` string.
+
+- **Not in the bundle:**
+  - The signer set: empty at deploy, a later Safe action.
+  - The identity providers. IdentityClaims' constructor seeds `x` and `github` (DEC-5) and `addProvider` reverts `ProviderExists` on a repeat, so the checker asserts both instead (Q2).
+  - No unpause.
+
+**Bundle 2 (baskets):** per basket, `approve(BasketFactory, unit)` for each constituent, then `BasketFactory.create(...)`. 6 transactions. The Safe must hold one basket's worth of each constituent: 0.5 USDC + 0.444217 EURC, and 0.5 USDC + 31.10 ARGUS (Q6).
+
+### 3.4 The checker
+
+After bundle 1 (bundle 2 optional), it checks:
+
+- **Addresses:** each line address is re-predicted from this build, equals the file and has code; the lock vault equals the config and has code; the Portal has code.
+- **Wiring:** `wired()`; `portal()` on all seven bound contracts; the executor's vault and deployer; the PartsFactory's executor, PoolManager and PositionManager; the registry ↔ desk ↔ IdentityClaims links; the desk's router; both `basketFactory()` one-shots; Zap ↔ BasketFactory ↔ registry; `safe()` on the eight Safe-owned singletons; the pauser.
+- **Config values against the file:** `launchFee`, `treasuryBps`, DEX factories and kinds, gas cap, readers and venues. Per quote: admitted, kind, `isUsd`, `minCrankRaw`, flags, decimals, pool count, band, window, floor, pool or v4 id. Also exactly five admitted, `buybackBps`, wallets, Zap whitelist, providers.
+- **Baskets:** none, or exactly the file's (composition, admitted, symbol).
+- **Not admitted:** every `admitAtDeploy: false` quote (XAUM, GBPA).
+- **Paused:** `launchesPaused`.
+
+On the fork: 0 mismatches after bundle 1 and after bundle 2; **exactly 1** after EURC's `minCrankRaw` is raised by 1 raw unit.
+
+### 3.5 Etherscan inputs (`docs/portal9/deploy/etherscan/`; generated, not committed since v2.20 Q12)
+
+- One `<Name>.standard-input.json` per contract (17).
+- Each holds exactly the sources listed in that contract's build metadata, read from the checkout and checked against the metadata's keccak-256, with its settings. The Portal's input comes from the linked build and carries `libraries: {src/libraries/ArgusV6LaunchMath.sol: {ArgusV6LaunchMath: 0x4593…5331}}`.
+- `index.json` lists the compiler, each input, the build it came from, the creation-bytecode SHA-256 and `constructorArgs`. These are **null until the addresses are filled** and `predict` has run; then `etherscan` writes them from the predicted file.
+- **`--verify` ran: all 17 inputs recompile (solc 0.8.26, standard JSON) to creation bytecode identical to the build's, the Portal's to the linked build's** (14 min, via-IR). Nothing is submitted.
+- Size: 18 files, 3,185,172 bytes (each input carries its v4 / OpenZeppelin sources). If that is too heavy for the repo, they can be generated at P7 instead (Q12).
+
+## 4. Simulation commands (exact)
+
+Machine: M's Mac, in `~/Desktop/"Agent Mac"/argus-portal9`. No key, no `--broadcast`.
+
+```bash
+# the fork test (stand-ins), ~1 min after a build
+cd ~/Desktop/"Agent Mac"/argus-portal9/contracts-portal9 && forge test --match-path test/deploy/ArgusV6DeployScripts.t.sol -vv
+
+# with the real config filled in (see §5), offline
+cd ~/Desktop/"Agent Mac"/argus-portal9
+tools/portal9-deploy launchmath
+tools/portal9-deploy predict
+tools/portal9-deploy bundle
+tools/portal9-deploy etherscan --verify
+
+# stage A simulated on a read-only fork (prints the 16 addresses and gas; nothing sent)
+cd contracts-portal9 && forge script script/DeployPortal9Line.s.sol:DeployPortal9Line --fork-url "$ARC_RPC_URL" --sender <deployer>
+# stage B cannot be simulated in a separate run before stage A is on chain (it refuses: no code at stage A);
+# the fork test runs both stages in one process.
+```
+
+## 5. Draft command sequences
+
+### 5.1 Inputs M or the Safe must supply
+
+| Input | Where | Rule |
+|---|---|---|
+| Safe | `addresses.safe` | new Safe, no modules, threshold stated, the deploy key not an owner (checked) (§10 step 1) |
+| Pauser | `addresses.pauser` | a separate key; can only pause |
+| Deploy key | `addresses.deployer` | not the hot EOA; signs stages A and B only |
+| Buyback / team wallets | `addresses.buybackWallet`, `teamWallet` | FeeRouter constructor + bundle 1 |
+| Lock vault | `addresses.lockVault` | Redbullish's, deployed and verified first (§10 step 3.4, DEC-4); must have code |
+| Re-measured values (P7) | `tools/deploy-config/measure.py --block <head> --no-head --write`, approved by M | v2.18 §0.10 |
+| Basket funding | the Safe holds bundle 2's unit amounts | §3.3 |
+| Signer set (3, threshold 2) | Safe calls `IdentityClaims.setSignerSet` after the checker passes | v2.14 |
+| A funded deploy key | ~41.1M gas of USDC (Arc gas) for 25 transactions | §6 |
+| Canary trader | `addresses.canaryTrader`: a team wallet M names (not the Safe, checked; not the deploy key). Null refuses at the canary (its scripts and `bundle --rpc-url`), not at the deploy stages | v2.22 R17c Q5 |
+| Keeper | `addresses.keeper`: the production keeper wallet, so the canary proves its real path (not the Safe, checked). Same null rule | v2.22 R17c Q5 |
+| Canary funding | the treasury → the Safe: each canary seed (1 cent of each quote; the baskets' constituents for theirs) plus the trader's buys, which the Safe sends on in its canary-fund Safe transaction (~$2,940: 8 × $50 per launch at the live price + 5%, a basket's as constituents) | v2.21 R18 Q3, v2.22 R17c Q5 |
+
+### 5.2 R18, the rehearsal (done; v2.20 §10 step 0)
+
+Spec v2.20 replaced the testnet run with a local anvil fork of Arc mainnet. R18 ran it end to end on 2026-10-03; the
+report is `PORTAL9_R18_REHEARSAL.md`:
+
+- 325 transactions, all succeeded;
+- the deploy is 41,158,760 gas over 25 transactions;
+- the checker reported 0 mismatches;
+- every quote and basket launched, cranked and claimed.
+
+Re-run it with `tools/portal9-rehearsal all` (the node command is in the tool's header and the report's §2). Since
+R17c (v2.21) it runs the canary as Safe transactions in the §5.3 order below (`PORTAL9_R18_REHEARSAL.md`, section
+"R17c: canary as Safe transactions").
+
+### 5.3 P7, Arc mainnet (updated after R18)
+
+Machine: M's Mac, repo root `~/Desktop/"Agent Mac"/argus-portal9`, on the commit being deployed (clean checkout). **M
+runs every broadcast with the deploy key's wallet flag; an agent never does.** `--slow` waits for each receipt.
+
+1. **Inputs** (§5.1):
+   - fill the six addresses in `docs/portal9/deploy/portal9-deploy-config.json` (the Safe and the lock vault must have code),
+     and `canaryTrader` and `keeper` (v2.22 R17c Q5; only step 12 needs them, and it refuses while either is null);
+   - re-measure at the head: `tools/deploy-config/measure.py --block <head> --no-head --write`;
+   - M approves the diff; commit.
+   - Unset `PORTAL9_CONFIG` / `PORTAL9_PREDICTED`.
+2. **Rehearse the filled config** (optional, R18 Q6): a copy as `portal9-deploy-config.anvil.json` with the head as the
+   pin, then `tools/portal9-rehearsal all`.
+3. **Offline:**
+   - `tools/portal9-deploy predict`
+   - `tools/portal9-deploy bundle` (the two batch files plus their `.md` notes; the canary batches come later, step 12.2)
+   - `tools/portal9-deploy etherscan --verify` (generated, not committed, v2.20 Q12)
+4. **Stage A**, simulate then broadcast:
+   - `cd contracts-portal9 && forge script script/DeployPortal9Line.s.sol:DeployPortal9Line --rpc-url "$ARC_RPC_URL" --sender <deployer>`
+   - then the same with `--broadcast --slow <wallet flag>`.
+   - 16 transactions, 35.6M gas.
+5. **Stage B**, simulate then broadcast:
+   - `forge script script/DeployPortal9Portal.s.sol:DeployPortal9Portal --libraries src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath:<line.LaunchMath> --out out/linked --cache-path cache/linked --rpc-url "$ARC_RPC_URL" --sender <deployer>`
+   - then `--broadcast --slow <wallet flag>`.
+   - 9 transactions, 5.6M gas.
+   - It ends with `portal.wire` (R-POR-11). No quote is admitted yet, so no launch can start.
+6. **Bundle 1:**
+   - the Safe loads `portal9-safe-bundle-configure.json` in the Transaction Builder (its checksum validates);
+   - the signers check it against `portal9-safe-bundle-configure.md`;
+   - execute: 27 transactions in one batch, ~2.8M gas. `pause()` comes first.
+7. **Fund the Safe** for bundle 2: 1.0 USDC, 0.444217 EURC, 31.10 ARGUS (from the treasury, v2.20 Q6; each test transfer returns to the Safe).
+8. **Bundle 2:** `portal9-safe-bundle-baskets.json`, 6 transactions, ~3.1M gas.
+9. **Checker:** `forge script script/CheckPortal9.s.sol:CheckPortal9 --rpc-url "$ARC_RPC_URL"` must print `Portal9 check passed` (R18: 158 checks).
+10. **Verify:** submit the Etherscan inputs and Sourcify; byte-match (§10 step 5).
+11. **Signer set:** the Safe calls `IdentityClaims.setSignerSet(<3 signers>, 2)`.
+12. **The canary, all while launches stay paused** (v2.22 §10 step 6, R18 Q1, R17c; updated in R17d). Launches open
+    to the public only at step 12.11. `<lc>`, `<portal>`, `<registry>`, `<desk>` are the predicted LineControl, Portal, CreatorRegistry and
+    TakeoverDesk. Check `cast call <lc> "launchesPaused()(bool)" --rpc-url "$ARC_RPC_URL"` prints `true` before and
+    after every Safe transaction of this step except the last.
+    1. **Fund the Safe** (from the treasury): the seeds and the baskets' constituents for theirs (a few cents in all;
+       the batches approve exactly `maxSeedQuote`), and the trader's buys, which the Safe passes on in step 12.4 (the
+       totals are in `portal9-safe-bundle-canary-fund.md` once step 12.2 has written it).
+    2. **Write the canary batches** (read-only, nothing sent; after the checker, while paused):
+       `tools/portal9-deploy bundle --rpc-url "$ARC_RPC_URL"`. It refuses while `addresses.canaryTrader` or
+       `addresses.keeper` is null. It writes `portal9-safe-bundle-canary-<name>.json` per admitted quote and standard
+       basket (USDC, EURC, cirBTC, WETH, ARGUS, bUSDC-EURC, bUSDC-ARGUS), `portal9-safe-bundle-canary-fund.json` and
+       `portal9-safe-bundle-canary-claims.json`, each with its `.md`. Each canary file is ONE Safe transaction of **5
+       calls** (v2.22 §10 step 6): `approve(Portal, maxSeedQuote)` → `LineControl.unpause()` → `Portal.launch` (the
+       Safe is the creator and payout wallet, hook salt mined for the Safe, default canary parameters, no opening buy)
+       → `LineControl.pause()` → `approve(Portal, 0)` (R17c Q2: the Safe keeps no allowance to the Portal). A basket's
+       file (**8 calls** for two constituents) first approves its constituents for exactly what minting `maxSeedQuote`
+       pulls and mints those basket units (the Safe holds none after bundle 2); its reset is on the basket token, and
+       the spare basket units (≤ the tolerance) stay with the Safe. `maxSeedQuote` is the seed read at the live price
+       plus **5%** (`CANARY_SEED_TOLERANCE_BPS`, default 500, v2.22 R17c Q1): mainnet signing takes hours, and the seed
+       is one cent, so it costs at most 0.05 cents per launch. R17c measured why not the seed exactly: the TWAP-priced
+       seeds moved by one raw unit within minutes on a static fork, and the EURC batch reverted `SeedTooExpensive`. If
+       the price rises more than 5% before execution, the whole Safe transaction reverts and nothing changes;
+       regenerate and re-sign. Each launch's deadline is 7 days from the read block (`CANARY_DEADLINE_SECONDS`).
+       The canary-fund file is ONE Safe transaction of one `transfer(canaryTrader, amount)` per token (5: USDC, EURC,
+       cirBTC, WETH, ARGUS; the baskets' constituents are among them): for each quote, 8 × $50 at the live price
+       (`QuoteRegistry.priceUsd`), rounded up, plus the same 5%; for each basket, 8 × the constituents that minting one
+       buy's basket units pulls, plus 5%. Its `.md` gives the per-launch breakdown of each amount.
+    3. **The Safe executes the seven canary files**, one Safe transaction each (fork test: 10.66M–10.69M gas for a
+       quote's 5 calls, 10.83M for a basket's 8, under Arc's 30M block; MultiSendCallOnly v1.4.1). Between them
+       launches are paused, anyone else's `launch` reverts `LaunchesPaused`, and after each
+       `cast call <quote or basket> "allowance(address,address)(uint256)" <safe> <portal> --rpc-url "$ARC_RPC_URL"`
+       prints `0`.
+    4. **The Safe funds the trader:** it executes `portal9-safe-bundle-canary-fund.json` (one Safe transaction, ~124k
+       gas in the fork test), still paused. The trader needs nothing else from the Safe: its Permit2 approvals are its
+       own, inside each buy (`CanaryPortal9Trade`). On Arc the trader's gas is paid in USDC, from the same balance as
+       its USDC buys; the 5% on the USDC amounts (~$40) covers it (question 1 of the R17d report), or M sends the
+       trader a little extra USDC.
+    5. **Canary trades** by `addresses.canaryTrader` (the script refuses any other sender), 8 rounds at least one block
+       apart, after the hook's 3-second window:
+       `CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url "$ARC_RPC_URL" --sender <canaryTrader> --broadcast --slow <wallet flag>`
+       ($50 per buy at the live price through Arc's UniversalRouter, 6-field v4 struct; only `launch` is paused, I-13).
+    6. **Wait for the references:** `CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$ARC_RPC_URL"`
+       (read-only) until `PORTAL9_CANARY_CONVERGED 7/7`. Its `PORTAL9_CANARY_TOKEN <name> <token> <creator> <payee>`
+       lines must show the Safe twice.
+    7. **Every lane cranked by the keeper** (`addresses.keeper`; the script refuses any other sender): `CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Crank --rpc-url "$ARC_RPC_URL" --sender <keeper> --broadcast --slow <wallet flag>`.
+    8. **The Safe's creator claim:** the Safe executes `portal9-safe-bundle-canary-claims.json` (one Safe transaction,
+       `claimCreator()` on each canary escrow; pays the Safe).
+    9. **The CTO and recovery dry-runs**, `eth_call` only (no transaction, no state change), per canary token from step
+       6's lines:
+       - `cast call <registry> "ctoApply(address,address)" <token> <a fresh address> --from <desk> --rpc-url "$ARC_RPC_URL"`
+       - `cast call <registry> "recoverLeg(address,uint8,address)" <token> 0 <a fresh address> --from <safe> --rpc-url "$ARC_RPC_URL"`
+       Each must return without a revert; `creatorOfRecord(<token>)` is still the Safe afterwards.
+    10. Seed the per-launch exact-match verifications from the canary's contracts (§10 step 5).
+    11. **The Safe unpauses for good:** `LineControl.unpause()`; `launchesPaused()` now prints `false`.
+
+## 6. Gas (Arc fork, 23,926,200; execution gas measured around each call)
+
+| Step | Gas |
+|---|---|
+| 1 LineControl | 435,435 |
+| 2 QuoteRegistry | 2,790,708 |
+| 3 FeeRouter | 1,024,046 |
+| 5 LaneExecutor | 4,030,666 |
+| 6 IdentityClaims | 2,502,325 |
+| 7 CreatorRegistry | 2,421,209 |
+| 8 TakeoverDesk | 2,036,875 |
+| 9 TokenFactory / PartsFactory / HookFactory | 1,947,111 / 4,527,106 / 3,697,730 |
+| 10 readers v3 / Aero Lite / v4 | 819,053 / 818,253 / 427,404 |
+| 10 BasketFactory / Zap | 1,882,046 / 1,617,439 |
+| 11 ArgusV6LaunchMath | 1,691,801 |
+| 11 Portal | 4,504,769 |
+| Setters: executor / IdentityClaims / CreatorRegistry / desk / 3 factories | 24,279 / 47,094 / 69,291 / 24,835 / 24,067 + 24,156 + 24,067 |
+| `portal.wire` (R-POR-11) | 266,017 |
+| **Total, stages A+B (execution)** | **37,677,782** |
+| + intrinsic (25 × 21,000 + calldata, estimated from init-code sizes) | ~3,451,000 |
+| **≈ total** | **~41.1M** (the largest single transaction, PartsFactory, ~4.9M ≪ the 30M block) |
+| Bundle 1 (27 Safe transactions, execution) | 2,008,555 |
+| Bundle 2 (6, execution) | 2,934,858 |
+| Launch, one per quote: USDC / EURC / cirBTC / WETH / ARGUS | 10,603,436 / 10,605,583 / 10,633,035 / 10,619,224 / 10,606,907 |
+| Launch, baskets: USDC/EURC / USDC/ARGUS | 10,626,215 / 10,623,421 (all ≤ 12M, §9.2) |
+
+## 7. Tests and CI
+
+- `ArgusV6DeployScripts.t.sol`, 5 tests, all pass:
+  - `predictionEqualsDeployment`
+  - `safeBundleThenChecker`
+  - `launchEveryQuoteAndBasket`
+  - `xaumGbpaAbsent`: no `admitQuote` for either, both unadmitted, `previewTerms(XAUM)` reverts.
+  - `refuseNullOrCodeless`: all six scripts on the committed file; each null field; a codeless lock vault and Safe; a deploy key that owns the Safe; the wrong chain; stage B before stage A.
+- **Stand-ins (test-only, labelled in the file):** Safe `0x5afE…05aF` (a `StandInSafe` with code), pauser `0x9A05…9A05`, deployer `0xDe91…0DE9`, wallets `0xb0B0…0B0B` / `0x7Ea0…007e`, a `MockLockVault`, signers `0x51–0x53`.
+- **The one place the test differs from production:** forge links the test build's Portal to its own auto-deployed library. So the test harness re-links those 3 sites to the CREATE2 address, the IntegrationBase technique. Production requires the `--libraries` build. **Measured in R17:** the re-linked plain Portal and the `--libraries` Portal have the same length (22,981 bytes) and differ in 60 hex characters, all inside the CBOR tail (bytes 22,938–22,969). So every address and gas figure in the test holds for the production Portal except its metadata hash, and the Portal's own CREATE2 address (which the production `predict` computes from the linked build).
+- `ArgusV6DeployConfig.t.sol` still passes with the regenerated JSON.
+- `make ci`: see the commit message.
+
+## 8. Questions
+
+1. **Bundle 1 starts with `LineControl.pause()`** (not in §10 step 4). Between stage B and bundle 1 no quote is admitted, so no launch can start, but `launchesPaused` is false until the pause. Keep? (Alternative: the pauser key pauses right after stage B.)
+2. **Identity providers:** seeded by the constructor (DEC-5); a bundle `addProvider` would revert. The bundle omits them and the checker asserts them. OK?
+3. **Explicit defaults:** `setLaunchFee(0)`, `setTreasuryBps(3000)`, `setPriceReadGasCap(150000)` and `setWallets` repeat constructor values, so on-chain intent is explicit and checkable. Keep or drop?
+4. **Transaction Builder format:** each transaction carries a non-standard `description` field. If the Safe UI rejects unknown fields, move the descriptions into `meta.description`?
+5. **Two builds** (§3.1): the line from the plain build, the Portal from the linked build. Each contract's Etherscan input matches its own build. Confirm as the §10 step 5 procedure.
+6. **Basket funding:** the Safe must hold 1.0 USDC, 0.444217 EURC and 31.10 ARGUS for bundle 2's test transfers (returned to the Safe). Who funds it?
+7. **R18 config:** the testnet run needs its own config file (pools the run deploys). OK to commit `docs/portal9/deploy/portal9-deploy-config.testnet.json` (forge can read only under `docs/portal9`), and should `measure.py` learn a testnet mode or is that file hand-written?
+8. **Salts** are unmined `keccak256("argus.portal9.v1:<name>")`. Vanity or leading-zero addresses wanted?
+9. **Not rehearsed end to end with the production builds.** forge cannot read a stand-in config outside `docs/portal9` (env overrides of `fs_permissions` are ignored, measured; `foundry.toml` is frozen). So the linked-build `predict` / stage-B path ran only up to its null-address refusal. The fork test covers the same code paths with a re-linked Portal. R18 is the first real run.
+10. **Lock vault:** R-LV-1 is still OPEN. Stage A refuses until a vault with code is in the config.
+11. **Merge-CI note:** while `make ci` ran on the merge, the uncommitted `deploy` block (additive JSON fields) was already in the working tree. It does not affect any test that ran there; the scripts commit's CI covers it.
+12. **Etherscan inputs in the repo** (3.1 MB): keep committed, or generate them at P7 only?
+
+## 9. Files
+
+- **New:** `contracts-portal9/script/{Portal9DeployBase.sol, Portal9PortalStage.sol, DeployPortal9Line.s.sol, DeployPortal9Portal.s.sol, Portal9SafeBundle.s.sol, CheckPortal9.s.sol}`, `contracts-portal9/test/deploy/ArgusV6DeployScripts.t.sol`, `tools/portal9-deploy`, `docs/portal9/deploy/etherscan/*`, this report.
+- **Changed:** `tools/deploy-config/{measure.py, README.md}`, `docs/portal9/deploy/portal9-deploy-config.json` (the `deploy` block), `docs/portal9/README.md` (one row), `docs/portal9/REQUIREMENTS.md` (R-POR-11 notes only).
+- **Not written** (needs the null addresses): `portal9-predicted-addresses.json`, `portal9-safe-bundle-*.json`, the constructor args.
+- **Nothing to delete.** Build output `out/linked`, `cache/linked` is git-ignored; scratch is under `$TMPDIR`.

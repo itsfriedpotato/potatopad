@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {Script, console2} from "forge-std/Script.sol";
+import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
+import {IPositionManager} from "v4-periphery/src/interfaces/IPositionManager.sol";
+import {ArgusV6LineControl} from "../src/ArgusV6LineControl.sol";
+import {ArgusV6QuoteRegistry} from "../src/ArgusV6QuoteRegistry.sol";
+import {ArgusV6FeeRouter} from "../src/ArgusV6FeeRouter.sol";
+import {ArgusV6LaneExecutor} from "../src/ArgusV6LaneExecutor.sol";
+import {ArgusV6IdentityClaims} from "../src/ArgusV6IdentityClaims.sol";
+import {ArgusV6CreatorRegistry} from "../src/ArgusV6CreatorRegistry.sol";
+import {ArgusV6TakeoverDesk} from "../src/ArgusV6TakeoverDesk.sol";
+import {ArgusV6TokenFactory} from "../src/factories/ArgusV6TokenFactory.sol";
+import {ArgusV6PartsFactory} from "../src/factories/ArgusV6PartsFactory.sol";
+import {ArgusV6HookFactory} from "../src/factories/ArgusV6HookFactory.sol";
+import {ArgusV6BasketFactory} from "../src/factories/ArgusV6BasketFactory.sol";
+import {ArgusV6Zap} from "../src/ArgusV6Zap.sol";
+import {ArgusV6UniV3TwapReader} from "../src/readers/ArgusV6UniV3TwapReader.sol";
+import {ArgusV6AeroLiteTwapReader} from "../src/readers/ArgusV6AeroLiteTwapReader.sol";
+import {ArgusV6UniV4SpotReader} from "../src/readers/ArgusV6UniV4SpotReader.sol";
+import {ArgusV6LaunchMath} from "../src/libraries/ArgusV6LaunchMath.sol";
+import {IArgusV6QuoteRegistry} from "../src/interfaces/IArgusV6QuoteRegistry.sol";
+import {IArgusV6BasketFactory} from "../src/interfaces/IArgusV6Baskets.sol";
+
+/// @notice The deployed singletons except the Portal, in §10 step 3's order (the lock vault, step 4, is an input).
+struct Portal9Line {
+    address lineControl;
+    address quoteRegistry;
+    address feeRouter;
+    address lockVault;
+    address laneExecutor;
+    address identityClaims;
+    address creatorRegistry;
+    address takeoverDesk;
+    address tokenFactory;
+    address partsFactory;
+    address hookFactory;
+    address v3Reader;
+    address aeroReader;
+    address v4Reader;
+    address basketFactory;
+    address zap;
+    address launchMath;
+}
+
+/// @notice Everything the scripts read from `docs/portal9/deploy/portal9-deploy-config.json`.
+struct Portal9Cfg {
+    string json;
+    uint256 chainId;
+    address safe;
+    address pauser;
+    address deployer;
+    address buybackWallet;
+    address teamWallet;
+    address lockVault;
+    address create2Deployer;
+    address poolManager;
+    address positionManager;
+    address universalRouter;
+    address argusFeeOnTransferException;
+    address usdc;
+    address canaryTrader; // v2.22 R17c Q5: the canary's buys (a team wallet M names); only the canary needs it
+    address keeper; // v2.22 R17c Q5: the canary's cranks (the production keeper wallet); only the canary needs it
+}
+
+interface ISafeOwners {
+    function getOwners() external view returns (address[] memory);
+}
+
+/// @title Portal9DeployBase - shared core of the Portal 9 deploy scripts (spec v2.18 §10, R17)
+/// @notice NO KEYS: the scripts take addresses only. `vm.startBroadcast(deployer)` names the sender; nothing is signed
+///         unless the operator runs `forge script` with `--broadcast` and a wallet flag, which these scripts never
+///         require for a simulation. Every input comes from the deploy config JSON (`PORTAL9_CONFIG` may point at another
+///         file under docs/portal9, e.g. a testnet rehearsal config).
+///         FAIL CLOSED (v2.18 Q6): every entry point calls `_requireReady`, which reverts while any required address is
+///         null, or has no code where code is required (the Safe, the lock vault), or the chain id differs.
+///         TWO BUILDS (measured, R17): compiling with `--libraries` changes EVERY contract's CBOR metadata hash, the
+///         library's own included. So everything except the Portal is deployed from the plain build (stage A,
+///         `DeployPortal9Line`), and the Portal from the build linked to the library's precomputed CREATE2 address
+///         (stage B, `DeployPortal9Portal`, R8 / v2.14 Q-R8-10). Nothing in this base references the Portal's creation
+///         code, so a plain-build script never needs (or auto-deploys) the library.
+abstract contract Portal9DeployBase is Script {
+    string internal constant DEFAULT_CONFIG = "/../docs/portal9/deploy/portal9-deploy-config.json";
+    string internal constant DEFAULT_PREDICTED = "/../docs/portal9/deploy/portal9-predicted-addresses.json";
+    uint256 internal constant N_LINE = 16; // CREATE2 deploys in stage A (the lock vault is an input, not deployed)
+
+    // ================================================================ config
+    function _configPath() internal view returns (string memory) {
+        return vm.envOr("PORTAL9_CONFIG", string.concat(vm.projectRoot(), DEFAULT_CONFIG));
+    }
+
+    function _predictedPath() internal view returns (string memory) {
+        return vm.envOr("PORTAL9_PREDICTED", string.concat(vm.projectRoot(), DEFAULT_PREDICTED));
+    }
+
+    /// @dev JSON `null` decodes to address(0) through `parseJson` (measured); `parseJsonAddress` would revert instead.
+    function _addr(string memory json, string memory key) internal pure returns (address) {
+        return abi.decode(vm.parseJson(json, key), (address));
+    }
+
+    function _loadConfig(string memory path) internal view returns (Portal9Cfg memory c) {
+        c.json = vm.readFile(path);
+        c.chainId = vm.parseJsonUint(c.json, ".chainId");
+        c.safe = _addr(c.json, ".addresses.safe");
+        c.pauser = _addr(c.json, ".addresses.pauser");
+        c.deployer = _addr(c.json, ".addresses.deployer");
+        c.buybackWallet = _addr(c.json, ".addresses.buybackWallet");
+        c.teamWallet = _addr(c.json, ".addresses.teamWallet");
+        c.lockVault = _addr(c.json, ".addresses.lockVault");
+        c.create2Deployer = _addr(c.json, ".addresses.create2Deployer");
+        c.poolManager = _addr(c.json, ".addresses.poolManager");
+        c.positionManager = _addr(c.json, ".addresses.positionManager");
+        c.universalRouter = _addr(c.json, ".addresses.universalRouter");
+        c.argusFeeOnTransferException = _addr(c.json, ".addresses.argusFeeOnTransferException");
+        c.usdc = _addr(c.json, ".deploy.usdc");
+        c.canaryTrader = _addr(c.json, ".addresses.canaryTrader");
+        c.keeper = _addr(c.json, ".addresses.keeper");
+    }
+
+    /// @notice v2.18 Q6: refuse to run while any required address is null or has no code where code is required.
+    function _requireReady(Portal9Cfg memory c) internal view {
+        _requireNonNull(c);
+        require(block.chainid == c.chainId, "Portal9: block.chainid differs from the config's chainId");
+        _hasCode(c.safe, "safe");
+        _hasCode(c.lockVault, "lockVault");
+        _hasCode(c.create2Deployer, "create2Deployer");
+        _hasCode(c.poolManager, "poolManager");
+        _hasCode(c.positionManager, "positionManager");
+        // §7 / §10 step 1: the deploy key is not a Safe owner (checked when the Safe answers getOwners).
+        try ISafeOwners(c.safe).getOwners() returns (address[] memory owners) {
+            for (uint256 i; i < owners.length; ++i) {
+                require(owners[i] != c.deployer, "Portal9: the deploy key is an owner of the Safe (10 step 1)");
+            }
+        } catch {}
+    }
+
+    /// @notice The offline half (prediction touches no chain): every required address is non-null.
+    function _requireNonNull(Portal9Cfg memory c) internal pure {
+        _nonNull(c.safe, "safe");
+        _nonNull(c.pauser, "pauser");
+        _nonNull(c.deployer, "deployer");
+        _nonNull(c.buybackWallet, "buybackWallet");
+        _nonNull(c.teamWallet, "teamWallet");
+        _nonNull(c.lockVault, "lockVault");
+        _nonNull(c.create2Deployer, "create2Deployer");
+        _nonNull(c.poolManager, "poolManager");
+        _nonNull(c.positionManager, "positionManager");
+        _nonNull(c.universalRouter, "universalRouter");
+        _nonNull(c.argusFeeOnTransferException, "argusFeeOnTransferException");
+        _nonNull(c.usdc, "deploy.usdc");
+        require(c.deployer != c.safe && c.pauser != c.safe, "Portal9: deployer / pauser must not be the Safe");
+    }
+
+    /// @notice v2.22 R17c Q5: the canary (its scripts and its Safe bundles) also needs the canary trader and the keeper.
+    ///         Null refuses, as for every other address; the deploy stages and bundles 1 and 2 do not need them.
+    function _requireCanaryReady(Portal9Cfg memory c) internal pure {
+        _nonNull(c.canaryTrader, "canaryTrader");
+        _nonNull(c.keeper, "keeper");
+        require(c.canaryTrader != c.safe && c.keeper != c.safe, "Portal9: canaryTrader / keeper must not be the Safe");
+    }
+
+    function _nonNull(address a, string memory name) internal pure {
+        require(a != address(0), string.concat("Portal9: config address ", name, " is null - fill it before running"));
+    }
+
+    function _hasCode(address a, string memory name) internal view {
+        require(a.code.length > 0, string.concat("Portal9: config address ", name, " has no code on this chain"));
+    }
+
+    function _salt(Portal9Cfg memory c, string memory name) internal pure returns (bytes32) {
+        return vm.parseJsonBytes32(c.json, string.concat(".deploy.salts.", name));
+    }
+
+    // ================================================================ CREATE2 (§10 step 2)
+    function _c2Address(address create2, bytes32 salt, bytes memory initCode) internal pure returns (address) {
+        return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), create2, salt, keccak256(initCode))))));
+    }
+
+    /// @dev `create2Deployer(salt ‖ initcode)` (the 0x4e59 convention, raw 20-byte return). Asserts the address equals
+    ///      the prediction. Already deployed at the prediction (a re-run after a partial broadcast): skipped.
+    function _c2Deploy(address create2, bytes32 salt, bytes memory initCode, address expected, string memory name)
+        internal
+        returns (uint256 gasUsed)
+    {
+        if (expected.code.length > 0) {
+            console2.log("  already deployed, skipped:", name, expected);
+            return 0;
+        }
+        uint256 g = gasleft();
+        (bool ok, bytes memory ret) = create2.call(abi.encodePacked(salt, initCode));
+        gasUsed = g - gasleft();
+        require(ok && ret.length == 20, string.concat("Portal9: CREATE2 deploy failed: ", name));
+        // forge-lint: disable-next-line(unsafe-typecast)
+        address a = address(bytes20(ret)); // exactly 20 bytes, checked above
+        require(a == expected, string.concat("Portal9: deployed address != prediction: ", name));
+        require(a.code.length > 0, string.concat("Portal9: no code after deploy: ", name));
+    }
+
+    // ================================================================ stage A: the line (§10 step 3, items 1-11a)
+    /// @notice Names, init codes (creation code ‖ constructor args), constructor args and predicted addresses, in
+    ///         §10 step 3's order. Dependent constructor arguments use the earlier predictions.
+    function _lineSpec(Portal9Cfg memory c)
+        internal
+        pure
+        returns (
+            string[N_LINE] memory names,
+            bytes[N_LINE] memory args,
+            bytes[N_LINE] memory codes,
+            Portal9Line memory l
+        )
+    {
+        names = [
+            "LineControl",
+            "QuoteRegistry",
+            "FeeRouter",
+            "LaneExecutor",
+            "IdentityClaims",
+            "CreatorRegistry",
+            "TakeoverDesk",
+            "TokenFactory",
+            "PartsFactory",
+            "HookFactory",
+            "UniV3TwapReader",
+            "AeroLiteTwapReader",
+            "UniV4SpotReader",
+            "BasketFactory",
+            "Zap",
+            "LaunchMath"
+        ];
+        address[N_LINE] memory a;
+        bytes[N_LINE] memory cc;
+        cc[0] = type(ArgusV6LineControl).creationCode;
+        args[0] = abi.encode(c.safe, c.pauser);
+        cc[1] = type(ArgusV6QuoteRegistry).creationCode;
+        args[1] = abi.encode(c.safe, c.argusFeeOnTransferException);
+        cc[2] = type(ArgusV6FeeRouter).creationCode;
+        args[2] = abi.encode(c.safe, IPoolManager(c.poolManager), c.buybackWallet, c.teamWallet);
+        cc[3] = type(ArgusV6LaneExecutor).creationCode;
+        args[3] = abi.encode(IPoolManager(c.poolManager), IPositionManager(c.positionManager), c.lockVault, c.deployer);
+        cc[4] = type(ArgusV6IdentityClaims).creationCode;
+        args[4] = abi.encode(c.safe, c.deployer, IPoolManager(c.poolManager));
+        cc[5] = type(ArgusV6CreatorRegistry).creationCode;
+        args[5] = abi.encode(c.safe, c.deployer);
+        for (uint256 i; i < 6; ++i) {
+            codes[i] = bytes.concat(cc[i], args[i]);
+            a[i] = _c2Address(c.create2Deployer, _salt(c, names[i]), codes[i]);
+        }
+        cc[6] = type(ArgusV6TakeoverDesk).creationCode;
+        args[6] = abi.encode(c.safe, c.deployer, c.usdc, a[5], a[2]); // registry = CreatorRegistry, router = FeeRouter
+        cc[7] = type(ArgusV6TokenFactory).creationCode;
+        args[7] = abi.encode(c.deployer);
+        cc[8] = type(ArgusV6PartsFactory).creationCode;
+        args[8] = abi.encode(c.deployer, c.poolManager, c.positionManager, a[3]);
+        cc[9] = type(ArgusV6HookFactory).creationCode;
+        args[9] = abi.encode(c.deployer);
+        cc[10] = type(ArgusV6UniV3TwapReader).creationCode;
+        cc[11] = type(ArgusV6AeroLiteTwapReader).creationCode;
+        cc[12] = type(ArgusV6UniV4SpotReader).creationCode;
+        cc[13] = type(ArgusV6BasketFactory).creationCode;
+        args[13] = abi.encode(c.safe, IArgusV6QuoteRegistry(a[1]));
+        for (uint256 i = 6; i < 14; ++i) {
+            codes[i] = bytes.concat(cc[i], args[i]);
+            a[i] = _c2Address(c.create2Deployer, _salt(c, names[i]), codes[i]);
+        }
+        cc[14] = type(ArgusV6Zap).creationCode;
+        args[14] = abi.encode(c.safe, IPoolManager(c.poolManager), IArgusV6BasketFactory(a[13]));
+        cc[15] = type(ArgusV6LaunchMath).creationCode; // no constructor, no links: the plain build's bytecode
+        for (uint256 i = 14; i < N_LINE; ++i) {
+            codes[i] = bytes.concat(cc[i], args[i]);
+            a[i] = _c2Address(c.create2Deployer, _salt(c, names[i]), codes[i]);
+        }
+        l = Portal9Line({
+            lineControl: a[0],
+            quoteRegistry: a[1],
+            feeRouter: a[2],
+            lockVault: c.lockVault,
+            laneExecutor: a[3],
+            identityClaims: a[4],
+            creatorRegistry: a[5],
+            takeoverDesk: a[6],
+            tokenFactory: a[7],
+            partsFactory: a[8],
+            hookFactory: a[9],
+            v3Reader: a[10],
+            aeroReader: a[11],
+            v4Reader: a[12],
+            basketFactory: a[13],
+            zap: a[14],
+            launchMath: a[15]
+        });
+    }
+
+    function _lineAt(Portal9Line memory l, uint256 i) internal pure returns (address) {
+        address[N_LINE] memory a = [
+            l.lineControl,
+            l.quoteRegistry,
+            l.feeRouter,
+            l.laneExecutor,
+            l.identityClaims,
+            l.creatorRegistry,
+            l.takeoverDesk,
+            l.tokenFactory,
+            l.partsFactory,
+            l.hookFactory,
+            l.v3Reader,
+            l.aeroReader,
+            l.v4Reader,
+            l.basketFactory,
+            l.zap,
+            l.launchMath
+        ];
+        return a[i];
+    }
+
+    /// @notice Stage A: the 16 CREATE2 deploys, in order, each asserted equal to its prediction. Returns the line and
+    ///         the gas of each deploy (0 if it was already there).
+    function _deployLine(Portal9Cfg memory c) internal returns (Portal9Line memory l, uint256[N_LINE] memory gasUsed) {
+        string[N_LINE] memory names;
+        bytes[N_LINE] memory codes;
+        (names,, codes, l) = _lineSpec(c);
+        for (uint256 i; i < N_LINE; ++i) {
+            gasUsed[i] = _c2Deploy(c.create2Deployer, _salt(c, names[i]), codes[i], _lineAt(l, i), names[i]);
+            console2.log(string.concat("  ", vm.toString(i + 1), ". ", names[i]), _lineAt(l, i), gasUsed[i]);
+        }
+    }
+
+    // ================================================================ predicted-addresses file
+    /// @notice The line as written by `tools/portal9-deploy` from stage A's prediction (the Portal is in `.portal`).
+    function _readLine(string memory json) internal pure returns (Portal9Line memory l) {
+        l.lineControl = _addr(json, ".line.LineControl");
+        l.quoteRegistry = _addr(json, ".line.QuoteRegistry");
+        l.feeRouter = _addr(json, ".line.FeeRouter");
+        l.lockVault = _addr(json, ".lockVault");
+        l.laneExecutor = _addr(json, ".line.LaneExecutor");
+        l.identityClaims = _addr(json, ".line.IdentityClaims");
+        l.creatorRegistry = _addr(json, ".line.CreatorRegistry");
+        l.takeoverDesk = _addr(json, ".line.TakeoverDesk");
+        l.tokenFactory = _addr(json, ".line.TokenFactory");
+        l.partsFactory = _addr(json, ".line.PartsFactory");
+        l.hookFactory = _addr(json, ".line.HookFactory");
+        l.v3Reader = _addr(json, ".line.UniV3TwapReader");
+        l.aeroReader = _addr(json, ".line.AeroLiteTwapReader");
+        l.v4Reader = _addr(json, ".line.UniV4SpotReader");
+        l.basketFactory = _addr(json, ".line.BasketFactory");
+        l.zap = _addr(json, ".line.Zap");
+        l.launchMath = _addr(json, ".line.LaunchMath");
+    }
+
+    /// @notice The predicted file must belong to this config: same chain, deployer, Safe and lock vault.
+    function _requirePredictedMatches(Portal9Cfg memory c, string memory pj) internal pure {
+        require(vm.parseJsonUint(pj, ".chainId") == c.chainId, "Portal9: predicted file is for another chain");
+        require(_addr(pj, ".deployer") == c.deployer, "Portal9: predicted file is for another deployer");
+        require(_addr(pj, ".safe") == c.safe, "Portal9: predicted file is for another Safe");
+        require(_addr(pj, ".lockVault") == c.lockVault, "Portal9: predicted file is for another lock vault");
+    }
+
+    /// @notice A line JSON object for the predicted file: name -> address, plus each contract's constructor args (the
+    ///         Etherscan input, R17 step 3e).
+    function _lineJson(Portal9Cfg memory c) internal returns (string memory out) {
+        (string[N_LINE] memory names, bytes[N_LINE] memory args,, Portal9Line memory l) = _lineSpec(c);
+        string memory lineObj;
+        string memory argsObj;
+        for (uint256 i; i < N_LINE; ++i) {
+            lineObj = vm.serializeAddress("p9line", names[i], _lineAt(l, i));
+            argsObj = vm.serializeBytes("p9args", names[i], args[i]);
+        }
+        vm.serializeUint("p9pred", "chainId", c.chainId);
+        vm.serializeAddress("p9pred", "create2Deployer", c.create2Deployer);
+        vm.serializeAddress("p9pred", "deployer", c.deployer);
+        vm.serializeAddress("p9pred", "safe", c.safe);
+        vm.serializeAddress("p9pred", "lockVault", c.lockVault);
+        vm.serializeString("p9pred", "line", lineObj);
+        out = vm.serializeString("p9pred", "constructorArgs", argsObj);
+    }
+}

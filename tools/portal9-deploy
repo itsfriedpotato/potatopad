@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""Portal 9 deploy helper (spec v2.22 §10, R17 / R17c / R17d). Writes the files the forge scripts cannot (contracts-portal9's
+fs_permissions are read-only and foundry.toml is frozen). NO KEYS, NO BROADCAST: it only runs `forge build` and
+`forge script` WITHOUT --broadcast, and never reads a key. Every subcommand is offline except `bundle --rpc-url`, which
+READS the deployed line (a forge script simulation: no --broadcast, nothing is sent).
+
+Subcommands (run from anywhere; Python 3 standard library only):
+
+  tools/portal9-deploy launchmath   ArgusV6LaunchMath's CREATE2 address (salt from the config, init code from the PLAIN
+                                    build) and the exact `--libraries` flag stage B must be compiled with.
+  tools/portal9-deploy predict      R17 3a: stage A (plain build) + stage B (linked build) predictions; prints the table
+                                    and writes docs/portal9/deploy/portal9-predicted-addresses.json.
+  tools/portal9-deploy bundle [--rpc-url URL]
+                                    R17 3c: writes docs/portal9/deploy/portal9-safe-bundle-configure.json and
+                                    portal9-safe-bundle-baskets.json: exactly the Safe Transaction Builder schema (to,
+                                    value, data per transaction; meta.description a summary; meta.checksum as the
+                                    Builder computes it), each with a sidecar .md of per-transaction notes (v2.20
+                                    §0.12 R17 Q4). Needs `predict`.
+                                    R17c / R17d (v2.22 §10 step 6): with --rpc-url, also one file per canary launch
+                                    (portal9-safe-bundle-canary-<quote or basket symbol>.json: ONE Safe transaction
+                                    approve(Portal, maxSeedQuote = seed + 5%) -> unpause -> launch with the Safe as
+                                    creator -> pause -> approve(Portal, 0), 5 calls; a basket first approves its
+                                    constituents and mints the seed's units, 8 calls), portal9-safe-bundle-canary-
+                                    fund.json (ONE Safe transaction: one transfer per token to addresses.canaryTrader,
+                                    exactly its 8 x $50 buys per launch at the live price + 5%, a basket's as its
+                                    constituents; v2.22 R17c Q5) and portal9-safe-bundle-canary-claims.json (the
+                                    Safe's creator claim on every canary launch), same schema and sidecars. They read
+                                    the live line (the seed and the buys at the live price, the basket addresses), so
+                                    run it after bundle 2 and the checker, while launches are paused. Read-only.
+                                    Refuses while addresses.canaryTrader or addresses.keeper is null.
+  tools/portal9-deploy etherscan [--verify]
+                                    R17 3e: per contract, the Etherscan standard-JSON input (exactly the sources and
+                                    settings in the deployed build's metadata; the Portal's carries the library entry)
+                                    and, when the predicted file exists, the ABI-encoded constructor args, into
+                                    docs/portal9/deploy/etherscan/. --verify recompiles every input with solc 0.8.26
+                                    and requires the creation bytecode to equal the build's (minutes; via-IR).
+                                    NOT COMMITTED (spec v2.20 §0.12 R17 Q12; the folder is git-ignored): the inputs go
+                                    stale with any source change (e.g. ESCROW-03). Generate them with --verify at the
+                                    audit tag and again at P7, from a clean checkout of the commit being deployed.
+
+Every subcommand refuses (non-zero exit, the forge script's message) while a required config address is null, except
+`launchmath` and `etherscan` without constructor args, which need none; `bundle --rpc-url` (the canary) also needs
+`canaryTrader` and `keeper` (v2.22 R17c Q5). PORTAL9_CONFIG / PORTAL9_PREDICTED override the
+file paths (they must lie under docs/portal9, the only place forge may read). A variant config
+`portal9-deploy-config.<v>.json` (the R18 rehearsal's `anvil`) names every output `<file>.<v>.json`.
+
+The two builds (measured in R17): `--libraries` changes the CBOR metadata hash of EVERY contract, the library's own
+included. So stage A (everything but the Portal) is the plain build (`out/`, the CI build), and stage B (the Portal) is
+the linked build, kept apart in `out/linked` / `cache/linked` (both git-ignored).
+"""
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+PROJ = os.path.join(REPO, "contracts-portal9")
+sys.path.insert(0, os.path.join(HERE, "deploy-config"))
+from rpc import keccak256  # noqa: E402  (pure-Python keccak-256, stdlib only)
+
+DEPLOY = os.path.join(REPO, "docs", "portal9", "deploy")
+CONFIG = os.environ.get("PORTAL9_CONFIG", os.path.join(DEPLOY, "portal9-deploy-config.json"))
+# A variant config `portal9-deploy-config.<v>.json` (e.g. the R18 `anvil` rehearsal) writes `<file>.<v>.json` outputs,
+# so a rehearsal never overwrites the production-named files.
+_base = os.path.basename(CONFIG)
+VARIANT = _base[len("portal9-deploy-config"):-len(".json")] if _base.startswith("portal9-deploy-config.") else ""
+PREDICTED = os.environ.get("PORTAL9_PREDICTED", os.path.join(DEPLOY, f"portal9-predicted-addresses{VARIANT}.json"))
+ETHERSCAN = os.path.join(DEPLOY, "etherscan")
+LIB_ID = "src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath"
+LINKED = ["--out", "out/linked", "--cache-path", "cache/linked"]
+SOLC = os.path.expanduser("~/Library/Application Support/svm/0.8.26/solc-0.8.26")
+# Published name -> (source path, contract), §10 step 3 order. The Portal comes from the linked build.
+CONTRACTS = [
+    ("LineControl", "src/ArgusV6LineControl.sol", "ArgusV6LineControl"),
+    ("QuoteRegistry", "src/ArgusV6QuoteRegistry.sol", "ArgusV6QuoteRegistry"),
+    ("FeeRouter", "src/ArgusV6FeeRouter.sol", "ArgusV6FeeRouter"),
+    ("LaneExecutor", "src/ArgusV6LaneExecutor.sol", "ArgusV6LaneExecutor"),
+    ("IdentityClaims", "src/ArgusV6IdentityClaims.sol", "ArgusV6IdentityClaims"),
+    ("CreatorRegistry", "src/ArgusV6CreatorRegistry.sol", "ArgusV6CreatorRegistry"),
+    ("TakeoverDesk", "src/ArgusV6TakeoverDesk.sol", "ArgusV6TakeoverDesk"),
+    ("TokenFactory", "src/factories/ArgusV6TokenFactory.sol", "ArgusV6TokenFactory"),
+    ("PartsFactory", "src/factories/ArgusV6PartsFactory.sol", "ArgusV6PartsFactory"),
+    ("HookFactory", "src/factories/ArgusV6HookFactory.sol", "ArgusV6HookFactory"),
+    ("UniV3TwapReader", "src/readers/ArgusV6UniV3TwapReader.sol", "ArgusV6UniV3TwapReader"),
+    ("AeroLiteTwapReader", "src/readers/ArgusV6AeroLiteTwapReader.sol", "ArgusV6AeroLiteTwapReader"),
+    ("UniV4SpotReader", "src/readers/ArgusV6UniV4SpotReader.sol", "ArgusV6UniV4SpotReader"),
+    ("BasketFactory", "src/factories/ArgusV6BasketFactory.sol", "ArgusV6BasketFactory"),
+    ("Zap", "src/ArgusV6Zap.sol", "ArgusV6Zap"),
+    ("LaunchMath", "src/libraries/ArgusV6LaunchMath.sol", "ArgusV6LaunchMath"),
+    ("Portal", "src/ArgusV6Portal.sol", "ArgusV6Portal"),
+]
+
+
+def run(cmd, rpc=None):
+    """Run a forge command in contracts-portal9; refuse anything that could broadcast or sign. `rpc` (read-only: a forge
+    script without --broadcast only simulates against it) is appended after the check."""
+    banned = {"--broadcast", "--private-key", "--private-keys", "--mnemonic", "--keystore", "--account", "--ledger",
+              "--trezor", "--rpc-url", "--fork-url", "-f"}
+    assert not banned.intersection(cmd), f"refusing: {cmd}"
+    if rpc:
+        cmd = [*cmd, "--rpc-url", rpc]
+    env = dict(os.environ)
+    env["PORTAL9_CONFIG"] = os.path.abspath(CONFIG)
+    env["PORTAL9_PREDICTED"] = os.path.abspath(PREDICTED)
+    p = subprocess.run(cmd, cwd=PROJ, env=env, capture_output=True, text=True)
+    if p.returncode != 0:
+        sys.stderr.write(p.stdout[-4000:] + p.stderr[-4000:])
+        sys.exit(f"portal9-deploy: `{' '.join(cmd)}` failed (exit {p.returncode})")
+    return p.stdout
+
+
+def marker(out, name):
+    for line in out.splitlines():
+        line = line.strip()
+        if line.startswith(name + " "):
+            return json.loads(line[len(name) + 1:])
+    sys.exit(f"portal9-deploy: no {name} line in the forge output")
+
+
+def write_json(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(obj, f, indent=2)
+        f.write("\n")
+    print(f"wrote {os.path.relpath(path, REPO)} ({os.path.getsize(path):,} bytes)")
+
+
+def artifact(name, sol, out="out"):
+    with open(os.path.join(PROJ, out, os.path.basename(sol), name + ".json")) as f:
+        return json.load(f)
+
+
+def launchmath_address():
+    run(["forge", "build"])
+    cfg = json.load(open(CONFIG))
+    code = bytes.fromhex(artifact("ArgusV6LaunchMath", "ArgusV6LaunchMath.sol")["bytecode"]["object"][2:])
+    salt = bytes.fromhex(cfg["deploy"]["salts"]["LaunchMath"][2:])
+    c2 = bytes.fromhex(cfg["addresses"]["create2Deployer"][2:])
+    a = keccak256(b"\xff" + c2 + salt + keccak256(code))[12:]
+    return "0x" + a.hex()
+
+
+def cmd_launchmath(_):
+    a = launchmath_address()
+    print(f"ArgusV6LaunchMath CREATE2 address (plain build, salt deploy.salts.LaunchMath): {a}")
+    print(f"stage B flag: --libraries {LIB_ID}:{a}")
+
+
+def cmd_predict(_):
+    run(["forge", "build"])
+    out = run(["forge", "script", "script/DeployPortal9Line.s.sol:PredictPortal9Line"])
+    pred = marker(out, "PORTAL9_PREDICTED_LINE")
+    pred["portal"] = None
+    pred["_comment"] = ("R17 predictions (tools/portal9-deploy predict). line = stage A, plain build; portal = stage B, "
+                        "built with --libraries " + LIB_ID + ":<line.LaunchMath>. Every address is CREATE2 through "
+                        "create2Deployer with the explicit deployer argument (v2.13 Q-D1).")
+    write_json(PREDICTED, pred)
+    lib = pred["line"]["LaunchMath"]
+    assert lib.lower() == launchmath_address().lower(), "library prediction differs between forge and this tool"
+    out = run(["forge", "script", "script/DeployPortal9Portal.s.sol:PredictPortal9Portal", "--libraries",
+               f"{LIB_ID}:{lib}", *LINKED])
+    pred["portal"] = marker(out, "PORTAL9_PREDICTED_PORTAL")
+    write_json(PREDICTED, pred)
+    print(f"\n{'#':>3} {'contract':20} address")
+    for i, (k, v) in enumerate(pred["line"].items()):
+        print(f"{i + 1:>3} {k:20} {v}")
+    print(f"{17:>3} {'Portal':20} {pred['portal']['address']}")
+    print(f"    {'(lock vault, input)':20} {pred['lockVault']}")
+
+
+def tx_builder_checksum(batch):
+    """`meta.checksum` exactly as the Safe Transaction Builder computes it (safe-react-apps tx-builder
+    src/lib/checksum.ts): keccak-256 of its canonical serialization with `meta.name` = null and no checksum. The
+    serializer was checked byte for byte against the original JavaScript under node (R17b)."""
+    def ser(j):
+        if isinstance(j, list):
+            return "[" + ",".join(ser(e) for e in j) + "]"
+        if isinstance(j, dict):
+            ks = sorted(j)
+            return "{" + json.dumps(ks, separators=(",", ":"), ensure_ascii=False) + "".join(ser(j[k]) + "," for k in ks) + "}"
+        return json.dumps(j, separators=(",", ":"), ensure_ascii=False)
+    b = dict(batch, meta={k: v for k, v in batch["meta"].items() if k != "checksum"})
+    b["meta"]["name"] = None
+    return "0x" + keccak256(ser(b).encode("utf-8")).hex()
+
+
+def write_bundle(name, batch, notes):
+    """The batch file (exactly the Transaction Builder schema, plus meta.checksum) and its sidecar notes `.md`."""
+    assert len(notes) == len(batch["transactions"]), "one note per transaction"
+    batch["meta"]["checksum"] = tx_builder_checksum(batch)
+    path = os.path.join(DEPLOY, f"{name}{VARIANT}.json")
+    write_json(path, batch)
+    md = [f"# {batch['meta']['name']}: per-transaction notes", "",
+          f"Sidecar of `{os.path.basename(path)}` (Safe Transaction Builder batch, chain {batch['chainId']}, Safe "
+          f"`{batch['meta']['createdFromSafeAddress']}`, checksum `{batch['meta']['checksum']}`). Generated by "
+          "`tools/portal9-deploy bundle`; do not edit. The batch file carries only `to`, `value` and `data` per "
+          "transaction (spec v2.20 §0.12 R17 Q4).", "", batch["meta"]["description"], "",
+          "| # | To | Selector | What |", "|---|---|---|---|"]
+    for i, (t, n) in enumerate(zip(batch["transactions"], notes)):
+        md.append(f"| {i + 1} | `{t['to']}` | `{t['data'][:10]}` | {n.replace('|', '/')} |")
+    mdpath = path[:-len(".json")] + ".md"
+    with open(mdpath, "w") as f:
+        f.write("\n".join(md) + "\n")
+    print(f"wrote {os.path.relpath(mdpath, REPO)} ({os.path.getsize(mdpath):,} bytes)")
+
+
+def cmd_bundle(a):
+    out = run(["forge", "script", "script/Portal9SafeBundle.s.sol:Portal9SafeBundle"])
+    write_bundle("portal9-safe-bundle-configure", marker(out, "PORTAL9_SAFE_BUNDLE_CONFIGURE"),
+                 marker(out, "PORTAL9_SAFE_BUNDLE_CONFIGURE_NOTES"))
+    write_bundle("portal9-safe-bundle-baskets", marker(out, "PORTAL9_SAFE_BUNDLE_BASKETS"),
+                 marker(out, "PORTAL9_SAFE_BUNDLE_BASKETS_NOTES"))
+    if not a.rpc_url:
+        print("canary bundles: not written (they read the deployed, configured line: pass --rpc-url after bundle 2 "
+              "and the checker)")
+        return
+    out = run(["forge", "script", "script/CanaryPortal9.s.sol:CanaryPortal9SafeBundles"], rpc=a.rpc_url)
+    for b in marker(out, "PORTAL9_SAFE_BUNDLE_CANARY"):
+        write_bundle(f"portal9-safe-bundle-{b['file']}", b["batch"], b["notes"])
+
+
+def standard_json(meta):
+    """The standard-JSON input that reproduces a contract exactly: its metadata's sources (contents read from the
+    checkout and checked against the metadata's keccak-256) and settings."""
+    sources = {}
+    for path, s in meta["sources"].items():
+        with open(os.path.join(PROJ, path), "rb") as f:
+            content = f.read()
+        if "0x" + keccak256(content).hex() != s["keccak256"]:
+            sys.exit(f"portal9-deploy: {path} differs from the build's metadata (rebuild from a clean checkout)")
+        sources[path] = {"content": content.decode()}
+    st = dict(meta["settings"])
+    st.pop("compilationTarget")
+    libs = {}
+    for k, v in st.pop("libraries", {}).items():  # metadata form "path:Name" -> standard-JSON form {path: {Name}}
+        p, n = k.rsplit(":", 1)
+        libs.setdefault(p, {})[n] = v
+    st["libraries"] = libs
+    st["outputSelection"] = {"*": {"*": ["abi", "evm.bytecode.object", "evm.deployedBytecode.object", "metadata"]}}
+    return {"language": meta["language"], "sources": sources, "settings": st}
+
+
+def cmd_etherscan(a):
+    lib = launchmath_address()
+    run(["forge", "build", "--libraries", f"{LIB_ID}:{lib}", *LINKED])
+    pred = json.load(open(PREDICTED)) if os.path.exists(PREDICTED) else None
+    if pred and pred["line"]["LaunchMath"].lower() != lib.lower():
+        sys.exit("portal9-deploy: the predicted file's LaunchMath differs from this build's (re-run predict)")
+    index = {"compiler": "v0.8.26+commit.8a97fa7a", "launchMath": lib, "contracts": {}}
+    for name, sol, cname in CONTRACTS:
+        art = artifact(cname, sol, "out/linked" if name == "Portal" else "out")
+        meta = json.loads(art["rawMetadata"])
+        inp = standard_json(meta)
+        fn = f"{name}.standard-input.json"
+        with open(os.path.join(ETHERSCAN, fn) if os.path.isdir(ETHERSCAN) else _mk(ETHERSCAN, fn), "w") as f:
+            json.dump(inp, f, indent=1, sort_keys=True)
+            f.write("\n")
+        args = None
+        if pred:
+            args = pred["portal"]["constructorArgs"] if name == "Portal" else pred["constructorArgs"][name]
+        entry = {"input": fn, "contract": f"{sol}:{cname}", "build": "linked" if name == "Portal" else "plain",
+                 "creationBytecodeSha256": hashlib.sha256(bytes.fromhex(art["bytecode"]["object"][2:])).hexdigest(),
+                 "constructorArgs": args}
+        if a.verify:
+            p = subprocess.run([SOLC, "--standard-json"], input=json.dumps(inp), capture_output=True, text=True,
+                               cwd=PROJ)
+            outj = json.loads(p.stdout)
+            errs = [e for e in outj.get("errors", []) if e["severity"] == "error"]
+            assert not errs, errs
+            got = outj["contracts"][sol][cname]["evm"]["bytecode"]["object"]
+            ok = got == art["bytecode"]["object"][2:]
+            entry["recompiledEqual"] = ok
+            print(f"  {name:20} recompiled creation bytecode == build: {ok}")
+            if not ok:
+                sys.exit(f"portal9-deploy: {name}'s standard JSON does not reproduce the build")
+        index["contracts"][name] = entry
+    index["_comment"] = ("Etherscan inputs (R17 3e), generated offline by tools/portal9-deploy etherscan; nothing is "
+                         "submitted. Each input holds exactly the sources and settings of the deployed build's metadata; "
+                         "the Portal's comes from the build linked to launchMath (R8). constructorArgs are null until "
+                         "the config's addresses are filled and `predict` has run.")
+    write_json(os.path.join(ETHERSCAN, "index.json"), index)
+
+
+def _mk(d, fn):
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, fn)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("launchmath").set_defaults(f=cmd_launchmath)
+    sub.add_parser("predict").set_defaults(f=cmd_predict)
+    b = sub.add_parser("bundle")
+    b.add_argument("--rpc-url", help="read-only: also write the canary bundles from the deployed line (R17c)")
+    b.set_defaults(f=cmd_bundle)
+    e = sub.add_parser("etherscan")
+    e.add_argument("--verify", action="store_true")
+    e.set_defaults(f=cmd_etherscan)
+    a = ap.parse_args()
+    a.f(a)
+
+
+if __name__ == "__main__":
+    main()
