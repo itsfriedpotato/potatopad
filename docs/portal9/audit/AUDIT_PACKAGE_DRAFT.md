@@ -173,6 +173,11 @@ The auditor should treat these as known and accepted. A finding that only restat
 23. **Pump-and-hold is delayed, not removed.**
 24. **Lock-vault dependency** (DEC-4): a vault bug reaches every launch's locked tokens; the vault is in this audit's scope.
 25. **Block time** (DEC-3): every window is a block count; faster blocks shrink them in real time.
+26. **HOOK-11 clamp edge** (v2.20, R15b Q4): when `reclassified > fee` the clamped excess stays in the escrow and is also
+    counted in `totalReclassifiedRaw`, so `receipts()` over-counts by that excess (whole wei; ~1e11 carry retirements to
+    reach). **Evidence:** `test/p1c/ArgusV6TaxHook.t.sol::testFuzz_HOOK11_clampBoundReceiptsOverCountExactlyTheExcess`
+    (R16b): the over-count is exactly the excess and no more, the escrow stays solvent, and `pushTreasury` pays exactly the
+    excess to the router as dividend surplus.
 
 ## 6. Open items the auditor must know about
 

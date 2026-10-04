@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {Vm} from "forge-std/Vm.sol";
+import {stdStorage, StdStorage} from "forge-std/StdStorage.sol";
 import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
 import {IHooks} from "v4-core/interfaces/IHooks.sol";
 import {Hooks} from "v4-core/libraries/Hooks.sol";
@@ -17,7 +18,7 @@ import {ArgusV6TaxHook} from "../../src/ArgusV6TaxHook.sol";
 import {IArgusV6TaxHook} from "../../src/interfaces/IArgusV6TaxHook.sol";
 import {IArgusV6Token} from "../../src/interfaces/IArgusV6Token.sol";
 import {ArgusV6Fees} from "../../src/libraries/ArgusV6Fees.sol";
-import {TaxHookConfig} from "../../src/types/ArgusV6Types.sol";
+import {TaxHookConfig, Lane} from "../../src/types/ArgusV6Types.sol";
 import {ArgusV6Escrow} from "../../src/ArgusV6Escrow.sol";
 import {MockERC20D, MockBlocklistToken} from "../p1a/mocks/MockTokens.sol";
 import {P1cBase, SwapHelper, OutsideLp, DirectLocker} from "./P1cBase.sol";
@@ -28,6 +29,7 @@ import {P1cBase, SwapHelper, OutsideLp, DirectLocker} from "./P1cBase.sol";
 ///         revert), I-17 (outside liquidity refused).
 contract ArgusV6TaxHookTest is P1cBase {
     using StateLibrary for IPoolManager;
+    using stdStorage for StdStorage;
 
     address constant ALICE = address(0xA11CE);
     address constant BOB = address(0xB0B);
@@ -726,6 +728,126 @@ contract ArgusV6TaxHookTest is P1cBase {
             (, uint256 reclassifiedInLedger,,) = l.token.ledgerTotals();
             assertEq(reclassifiedInLedger, 6, "the ledger reclassified 5 retired + 1 slice");
         }
+    }
+
+    /// @notice HOOK-11 clamp BOUND (spec v2.20 §15 "HOOK-11 clamp edge", R15b Q4; R-ESC-1, R-HOOK-6, I-3). When the
+    ///         accrual returns more than the fee, the hook books `min(reclassified, fee)` to the router while the ledger
+    ///         counts the whole amount in `totalReclassifiedRaw`, which `receipts()` adds as an already-drawn term.
+    ///
+    ///         The state is the one ~1e11 real carry retirements would reach, written directly: `retired` whole wei of
+    ///         carry in `_rewards.retiredCarryScaled` (slot 8), the SAME wei in `_rewards.totalAcceptedRaw` (slot 9;
+    ///         every carried wei was part of an accepted slice) and in the escrow's 6909 claims (every accepted slice was
+    ///         booked to the escrow inside its fee), backed by quote in the PoolManager. A dust buy whose fee `k` is below
+    ///         `retired`, with or without an eligible holder, then drives the clamp. Asserted, both orderings:
+    ///         1. before the clamp `receipts()` equals every fee booked to the launch plus the written history, exactly;
+    ///         2. the clamped excess is `(ledger reclassified delta) - (booked reclassified)`: `retired - k` with a holder,
+    ///            `retired` without one (the slice itself is reclassified too); `receipts()` grows by `k + excess`, so it
+    ///            over-counts by exactly the excess;
+    ///         3. and no more: a later unclamped buy grows `receipts()` by exactly its fee;
+    ///         4. solvency: the obligations the escrow reports (treasury, three executor lanes, creator lane, ledger
+    ///            liability, dividend surplus, pool forfeits) stay within its holdings, i.e. within holdings + excess
+    ///            (the §15 bound) and, measured, within holdings outright. The over-count surfaces in exactly one place:
+    ///            `dividendSurplusOwed()` equals the excess (this launch's slice is the whole fee, so there is no slice
+    ///            flooring), `pushTreasury` pays exactly that to the router, which is where the excess wei (still in the
+    ///            escrow) belonged; every holder's claim then succeeds and the ledger's residue (flooring dust) is
+    ///            covered by what is left.
+    function testFuzz_HOOK11_clampBoundReceiptsOverCountExactlyTheExcess(uint256 retired, uint256 k, bool holder)
+        public
+    {
+        retired = bound(retired, 2, 1e9);
+        k = bound(k, 1, retired - 1 > 1_000 ? 1_000 : retired - 1); // dust fee k < retired
+        for (uint256 o; o < 2; ++o) {
+            L memory l = _launch(_allDividendsCfg(o == 0));
+            vm.warp(vm.getBlockTimestamp() + 3);
+            uint256 fees;
+            vm.recordLogs();
+            if (holder) _swap(l, ALICE, true, -int256(100e6)); // an eligible holder, so the slice really accrues
+            Booked[] memory bs = _booked(l, vm.getRecordedLogs());
+            for (uint256 i; i < bs.length; ++i) {
+                fees += bs[i].fee;
+            }
+            assertEq(l.escrow.receipts(), fees, "no over-count before the clamp");
+
+            // The written history: `retired` whole carried wei, accepted by the ledger and held by the escrow.
+            (, uint256 r0) = l.token.carryScaled();
+            vm.store(address(l.token), bytes32(uint256(8)), bytes32(r0 + (retired << 128)));
+            (uint256 acc0,,,) = l.token.ledgerTotals();
+            vm.store(address(l.token), bytes32(uint256(9)), bytes32(acc0 + retired));
+            (uint256 acc1,,,) = l.token.ledgerTotals();
+            assertEq(acc1, acc0 + retired, "slot 9 is totalAcceptedRaw");
+            _give6909(l, address(l.escrow), retired);
+            fees += retired;
+            assertEq(l.escrow.receipts(), fees, "the written history is consistent: still no over-count");
+            assertLe(_obligations(l), _holdings(l), "I-3 before the clamp");
+
+            // 2. The clamp.
+            (, uint256 rec0,,) = l.token.ledgerTotals();
+            vm.recordLogs();
+            // casting is safe: k <= 1,000.
+            // forge-lint: disable-next-line(unsafe-typecast)
+            _swap(l, CAROL, true, -int256(10 * k)); // fee ceil(10k x 10%) = k
+            Booked memory b = _onlyBooked(l, vm.getRecordedLogs());
+            (, uint256 rec1,,) = l.token.ledgerTotals();
+            assertEq(b.fee, k);
+            assertEq(b.reclassified, k, "clamped to the fee");
+            assertEq(b.toEscrow, 0);
+            uint256 unclamped = rec1 - rec0;
+            assertEq(unclamped, holder ? retired : retired + k, "the ledger reclassified the whole retired carry");
+            uint256 excess = unclamped - b.reclassified;
+            assertEq(excess, holder ? retired - k : retired, "the clamped excess");
+            fees += b.fee;
+            assertEq(l.escrow.receipts(), fees + excess, "receipts() over-counts by exactly the clamped excess");
+
+            // 3. And no more: an unclamped buy adds exactly its fee.
+            vm.recordLogs();
+            _swap(l, BOB, true, -int256(7e6));
+            b = _onlyBooked(l, vm.getRecordedLogs());
+            assertLe(b.reclassified, b.fee);
+            fees += b.fee;
+            assertEq(l.escrow.receipts(), fees + excess, "the over-count stays the excess");
+
+            // 4. Solvency within it (and, measured, outright).
+            uint256 ob = _obligations(l);
+            assertLe(ob, _holdings(l) + excess, "obligations <= holdings + the excess (the s15 bound)");
+            assertLe(ob, _holdings(l), "obligations <= holdings");
+            uint256 surplus = l.escrow.dividendSurplusOwed();
+            assertEq(surplus, excess, "the over-count surfaces as dividend surplus, exactly");
+            uint256 rt0 = _claims(l, address(router)) + l.quote.balanceOf(address(router));
+            l.escrow.pushTreasury();
+            assertEq(_claims(l, address(router)) + l.quote.balanceOf(address(router)) - rt0, surplus, "paid to the router");
+            l.escrow.claimDividendsFor(ALICE);
+            l.escrow.claimDividendsFor(BOB);
+            l.escrow.claimDividendsFor(CAROL);
+            assertEq(l.escrow.dividendSurplusOwed(), 0);
+            assertEq(l.escrow.owedTreasury(), 0);
+            assertLe(l.token.rawLiability(), _holdings(l), "the ledger residue (flooring dust) is covered");
+        }
+    }
+
+    /// @dev What the escrow holds: 6909 claims and ERC-20.
+    function _holdings(L memory l) internal view returns (uint256) {
+        return _claims(l, address(l.escrow)) + l.quote.balanceOf(address(l.escrow));
+    }
+
+    /// @dev Everything the escrow reports as owed (R-ESC-1): treasury, the three executor lanes, the creator lane, the
+    ///      ledger's liability, the dividend surplus and pool forfeits.
+    function _obligations(L memory l) internal view returns (uint256) {
+        return l.escrow.owedTreasury() + l.escrow.laneBudget(Lane.BURN)
+            + l.escrow.laneBudget(Lane.LIQUIDITY) + l.escrow.laneBudget(Lane.LOCK)
+            + (l.escrow.creatorAccrued() - l.escrow.creatorDrawn()) + l.token.rawLiability()
+            + l.escrow.dividendSurplusOwed() + l.escrow.poolForfeitOwed();
+    }
+
+    /// @dev Credit `who` with `amount` 6909 claims on the quote, backed by quote in the PoolManager (the slot of
+    ///      `balanceOf[who][id]` found by StdStorage, not assumed).
+    function _give6909(L memory l, address who, uint256 amount) internal {
+        uint256 id = uint256(uint160(address(l.quote)));
+        uint256 have = pm.balanceOf(who, id);
+        stdstore.target(address(pm)).sig("balanceOf(address,uint256)").with_key(who).with_key(id).checked_write(
+            have + amount
+        );
+        l.quote.mint(address(pm), amount);
+        assertEq(pm.balanceOf(who, id), have + amount);
     }
 
     /// @notice HOOK-02 (AUDIT_REGRESSION_MAP §3.5; I-2's float clause): fees are booked by 6909 mint, so a buy never
