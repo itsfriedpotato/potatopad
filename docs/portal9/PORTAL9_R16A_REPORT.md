@@ -216,3 +216,134 @@ Scratch, under `$TMPDIR` only:
 - `argus-mutate/20261003-*`: the mutation run directories.
 
 Nothing pushed. The working tree is clean after the docs commit.
+
+## R16d (v2.22 follow-ups)
+
+Run R16d (W2), against spec v2.22 (§0.14), on `portal9/p5-full-line` from `4dd67c97`. Three commits plus this docs
+commit; no `src/` change, compiler settings untouched, `make ci` green at every commit. Nothing pushed.
+
+| # | Commit | What | `make ci` |
+|---|---|---|---|
+| 1 | `19fe361c` | v2.22 copied into `docs/portal9/` (`cmp` identical; 211,060 bytes, SHA-256 `8804bc7c…1b68ac`, verified before copying). README lines 3 and 6, REQUIREMENTS line 3 replaced with the given text. v2.18 (R16a Q5) and v2.21 copied (`cmp` identical) with history rows. **v2.20 also got a row**: it stops being the current spec, and R14 Q4 asks for a row for every spec version in the folder. The note under the table now says every row, v2.8–v2.21, is `cmp` identical (all 15 spec files re-checked). `check-reqs` reads v2.22: 115 R-IDs, index consistent | 470 / 470, 263 s |
+| 2 | `6e3032d6` | Full-line invariants (R16a Q1): default 32 × 100 kept as the recorded exception, NatSpec cites v2.22 R16a Q1; `ci` at 512 × 500. Gate `timeout-minutes` 90 → 120 | 470 / 470, 326 s |
+| 3 | `42739907` | Fork tests read `ARC_RPC_URL` only (R16a Q3); see the file list | 470 / 470, 171 s |
+
+### Commit 2: the `ci` lines are kept, set to 512 × 500 (a deviation from "remove")
+
+The prompt said to remove the suite's `ci` override. **Removing it does not give 512 × 500.** In Foundry 1.7.1 a
+`default.` inline key applies under *every* profile that does not set the same key itself. Measured in a scratch
+project (profile defaults 7 runs default / 9 runs ci; one invariant with `default.invariant.runs = 3`). Under
+`FOUNDRY_PROFILE=ci`, the annotated invariant ran **3** runs and the unannotated one **9**. `default.fail-on-revert = true`
+also reached `ci`. So with the `ci` lines deleted, `ci` would have run 32 × 100. The suite now carries
+`ci.invariant.runs = 512` / `ci.invariant.depth = 500`, equal to `[profile.ci.invariant]` in `foundry.toml`, and the
+NatSpec says why and that they must stay equal. The IdentityClaims suite (`default.depth = 200`, `ci.depth = 500`)
+already works this way. The other invariant suites set only `default.fail-on-revert`, so they get the profile's runs
+under `ci`.
+
+### Full-line invariants at 512 × 500 (`FOUNDRY_PROFILE=ci`, no network; this machine: 10 cores, 4P + 6E)
+
+| Invariant | Result | Runs | Calls | Reverts |
+|---|---|---|---|---|
+| I-1 `invariant_I_1_exactTaxEveryShape` | PASS | 512 | 256,000 | 0 |
+| I-2 `invariant_I_2_noSwapRevertsFromFeeDelivery` | PASS | 512 | 256,000 | 0 |
+| I-3 `invariant_I_3_escrowsSolvent` | PASS | 512 | 256,000 | 0 |
+| I-4 `invariant_I_4_drawsWithinEntitlement` | PASS | 512 | 256,000 | 0 |
+| I-5 `invariant_I_5_routerLegs` | PASS | 512 | 256,000 | 0 |
+| I-6 `invariant_I_6_streamsChangeOnlyByPowers` | PASS | 512 | 256,000 | 0 |
+| I-7 `invariant_I_7_accrualOnlyFromSwaps` | PASS | 512 | 256,000 | 0 |
+| I-8 `invariant_I_8_exclusionsFrozen` | PASS | 512 | 256,000 | 0 |
+| I-9 `invariant_I_9_factoriesPortalOnly` | PASS | 512 | 256,000 | 0 |
+| I-10 `invariant_I_10_identityClaims` | PASS | 512 | 256,000 | 0 |
+| I-11 `invariant_I_11_cto` | PASS | 512 | 256,000 | 0 |
+| I-12 `invariant_I_12_laneExecutor` | PASS | 512 | 256,000 | 0 |
+| I-13 `invariant_I_13_pauseAffectsOnlyLaunch` | PASS | 512 | 256,000 | 0 |
+| I-14 `invariant_I_14_basketCollateralisedZapEmpty` | PASS | 512 | 256,000 | 0 |
+| I-15 `invariant_I_15_bondNeverFalse` | PASS | 512 | 256,000 | 0 |
+| I-16 `invariant_I_16_oracleFailureNeverRevertsSwap` | PASS | 512 | 256,000 | 0 |
+| I-17 `invariant_I_17_onlyOwnPositionAddsLiquidity` | PASS | 512 | 256,000 | 0 |
+| I-18 `invariant_I_18_noSameBlockProfit` | PASS | 512 | 256,000 | 0 |
+
+**18 / 18 pass, 4,608,000 calls in total, 0 reverts** (`fail-on-revert` on). Suite **1,270 s**, 9,561 CPU-s by forge's
+count. The whole command took 21 min 51 s, including a 39 s compile, with 8,800 user-CPU-s. Forge runs the 18 invariants in
+parallel and reports no per-invariant time. No invariant failed, so the bug rule was not triggered. The ~30 min in
+R16a Q1 was a 1-core extrapolation; the parallel wall time here is ~21 min.
+
+### `FOUNDRY_PROFILE=ci make ci` time estimate
+
+Measured under `FOUNDRY_PROFILE=ci`, non-fork, split in two runs:
+
+| Part | Wall | User CPU |
+|---|---|---|
+| The full-line invariant suite alone | 1,270 s (suite), 1,311 s (command) | 8,800 s |
+| The other 41 suites, 452 tests (`--no-match-path 'test/{*/fork/*,fullline/ArgusV6FullLineInvariant.t.sol}'`) | 622 s | 2,844 s |
+| Slowest of those: IdentityClaims invariants (512 × 500) | 622 s | — |
+| then TakeoverDesk invariants | 405 s | — |
+| then Escrow invariants | 190 s | — |
+
+- **Here (10 cores):** about 11,600 test CPU-seconds. Run as one command, the floor is max(the 1,270 s suite, 11,600 / 10
+  cores) ≈ **21–25 min**, plus the build.
+- **The GitHub gate (`ubuntu-24.04`, private repo):** GitHub's standard runner for a private repo has **2 vCPU**. That
+  is from GitHub's documentation as I recall it, not measured here. The work is CPU-bound, so the estimate is
+  11,600 / 2 ≈ **97 min at this machine's per-core speed**. Add a from-scratch via-IR build, which the runner has no
+  cache for (not measured here), and a runner core probably slower than this Mac's.
+- **The estimate is over 75 min, so the gate's `timeout-minutes` is now 120** (commit 2, with a comment). It may still
+  not be enough: see Q1.
+
+### Commit 3: files changed
+
+All the fallbacks were the same line,
+`vm.createSelectFork(vm.envOr("ARC_RPC_URL", string("https://arc.drpc.org")), FORK_BLOCK);`. It now reads
+`vm.createSelectFork(ArcForkRpc.url(), FORK_BLOCK);`, with an import:
+
+1. `contracts-portal9/test/arc/ArcForkRpc.sol` (new): library `ArcForkRpc.url()`. It returns `ARC_RPC_URL`, or, unset
+   or empty, reverts with the required message.
+2. `contracts-portal9/test/fullline/fork/ArgusV6FullLineFork.t.sol`
+3. `contracts-portal9/test/integration/fork/ArgusV6IntegrationFork.t.sol`
+4. `contracts-portal9/test/integration/fork/ArgusV6LaneExecutorIntegrationFork.t.sol`
+5. `contracts-portal9/test/p1a/fork/ArgusV6PricingFork.t.sol` (also its NatSpec: "ARC_RPC_URL only")
+6. `contracts-portal9/test/p1b/fork/ArgusV6P1bFork.t.sol`
+7. `contracts-portal9/test/p1c/fork/ArgusV6P1cFork.t.sol`
+8. `contracts-portal9/test/p1d/fork/ArgusV6P1dFork.t.sol`
+9. `contracts-portal9/test/p2b/fork/ArgusV6P2bFork.t.sol`
+10. `contracts-portal9/test/p3/fork/ArgusV6P3Fork.t.sol`
+11. `contracts-portal9/test/p4a/fork/ArgusV6P4aFork.t.sol`
+12. `contracts-portal9/test/p4b/P4bForkBase.sol` (the base of the two `test/p4b/fork/*` suites)
+13. `contracts-portal9/Makefile`: comment only (it said the suites fall back to a public RPC)
+14. `.github/workflows/portal9.yml`: header comment only (same)
+
+Searched with `grep -rn 'drpc\|thirdweb\|ARC_RPC_URL\|createSelectFork\|envOr' test script`. There were 11 fork sites
+and no other RPC reference under `test/` or `script/`, and none is left.
+
+### `make ci` / `make ci-fork` (final tree, `42739907`)
+
+| Run | Result |
+|---|---|
+| `make ci` (default profile) | **470 / 470**, 42 suites, **171 s** (test phase 168 s) |
+| `make ci-fork`, `ARC_RPC_URL=https://5042.rpc.thirdweb.com` | **99 / 99**, 12 suites, **5.8 s** (test phase 4.3 s; most reads came from the `$TMPDIR/r16a-fhome` RPC cache; no 429s) |
+| `make ci-fork`, `ARC_RPC_URL` unset | exit 2 before building: `make ci-fork: ARC_RPC_URL is not set. …` |
+| bare `forge test --match-path 'test/*/fork/*'`, `ARC_RPC_URL` unset | **12 / 12 suites fail at `setUp`** with `ARC_RPC_URL is not set: fork tests read Arc mainnet (chain 5042) at a pinned block; export ARC_RPC_URL or use make ci-fork`; 0 tests run; **1.1 s** wall, 5 ms in tests. The revert comes before `createSelectFork`, so no fork is opened |
+
+### Questions
+
+1. **The gate may not fit in 120 min.** The `ci` lane is ~11,600 CPU-seconds of tests. On a 2-vCPU private-repo runner
+   that is ≥ 97 min before the build and before any per-core slowdown. Options:
+   - (a) keep 120 and read the first GitHub run's time;
+   - (b) run the full-line invariant suite as its own job (in parallel; ~8,800 CPU-s, ~75 min on 2 vCPU), so neither job nears its limit;
+   - (c) a larger runner.
+   I'd do (b) if the first run goes over 100 min.
+2. **The inline-config behaviour (commit 2)** is Foundry 1.7.1's. If a later forge stops applying `default.` keys
+   under other profiles, the explicit `ci` lines keep the result the same. OK to keep the explicit lines rather than
+   the deletion the prompt asked for?
+3. **Two audit documents still describe the removed fallback.** `docs/portal9/audit/AUDIT_PACKAGE_DRAFT.md:231-232` says
+   "`ARC_RPC_URL` is optional, and the fork tests fall back to `https://arc.drpc.org`", and
+   `docs/portal9/audit/DIFFERENTIAL_PLAN.md:12` quotes the old `envOr` line. Neither was in this run's scope, so I left
+   them. Fix both in the audit-tag run (R16c)?
+4. **Python tools keep a public fallback:** `tools/p4b-crank-replay/fetch/rpc.py:8` (thirdweb, then drpc),
+   `tools/portal8-baseline/fetch_and_match.py:218` and `tools/v4-pin/check_v4_pin.py:36` (drpc). They are not fork
+   tests and do not run in `make ci`. Remove those fallbacks too, or leave them as offline tools?
+
+### Files and commits (R16d)
+
+`19fe361c` docs · `6e3032d6` full-line invariants + gate timeout · `42739907` fork RPC · then this docs commit (this
+section, the README row). Logs are under `$TMPDIR/r16d/`, and the Foundry home with the RPC cache is reused from
+`$TMPDIR/r16a-fhome/`.
