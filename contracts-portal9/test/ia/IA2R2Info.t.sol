@@ -12,10 +12,10 @@ import {ArgusV6CreatorRegistry} from "../../src/ArgusV6CreatorRegistry.sol";
 import {FullLineUnitBase} from "../fullline/FullLineUnitBase.sol";
 import {IA2R2Surface} from "./IA2Findings.t.sol";
 
-/// @notice IA-R2, the IA-2 Info items fixed in code (v2.24 §0.16): IA2-007 (`CreatorClaimed.selfCalled` means a self-claim
-///         that counts), IA2-008 (no-op router calls and `markActive` emit), IA2-009 (`migrateIdentity` checks the old
-///         identity). IA2-005 and IA2-006 are NatSpec only. Full line, unit environment, isolated (one transaction per
-///         top-level call, as on chain).
+/// @notice IA-R2, the IA-2 Info items fixed in code (v2.24 §0.16): IA2-007 (`CreatorClaimed.selfActive`, renamed from
+///         `selfCalled` in IA-R2b, means a self-claim that counts), IA2-008 (no-op router calls and `markActive` emit),
+///         IA2-009 (`migrateIdentity` checks the old identity). IA2-005 and IA2-006 are NatSpec only. Full line, unit
+///         environment, isolated (one transaction per top-level call, as on chain).
 /// forge-config: default.isolate = true
 contract IA2R2InfoTest is FullLineUnitBase {
     /// @notice The flipped PoCs name the IA-R2 surface locally (so they also compile on `portal9/ia-base`); this pins
@@ -56,9 +56,9 @@ contract IA2R2InfoTest is FullLineUnitBase {
     }
 
     /// @notice IA2-008: `markActive` emits `CreatorActivity(token, escrow)` (the payee's self-claim records activity).
-    ///         IA2-007: that claim's `CreatorClaimed.selfCalled` is true (current epoch); after a CTO closes epoch 0,
-    ///         the old payee's claim of its closed leg pays it, is NOT activity, and reports `selfCalled == false`.
-    function test_IA2R2_007_008_selfCalledMeansCountedAndMarkActiveEmits() public {
+    ///         IA2-007: that claim's `CreatorClaimed.selfActive` is true (current epoch); after a CTO closes epoch 0,
+    ///         the old payee's claim of its closed leg pays it, is NOT activity, and reports `selfActive == false`.
+    function test_IA2R2_007_008_selfActiveMeansCountedAndMarkActiveEmits() public {
         address token = _launchOne(USDC, _wallet(W));
         ArgusV6Escrow esc = _escrow(token);
         _next(10);

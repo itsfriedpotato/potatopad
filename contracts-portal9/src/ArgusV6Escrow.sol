@@ -348,12 +348,12 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
         }
         // R-CR-7: activity only for the payee being paid (a current payee: an old epoch's payee is no longer one) or
         // the creator of record (any leg, any epoch); never for a keeper or any third party. Zero-amount claims count.
-        // IA2-007: the event's `selfCalled` is the self-claim that counts (current epoch), not any call by the payee.
-        bool selfCalled = msg.sender == payee && epoch == currentEpoch;
+        // IA2-007: the event's `selfActive` is the self-claim that counts (current epoch), not any call by the payee.
+        bool selfActive = msg.sender == payee && epoch == currentEpoch;
         bool byCreatorOfRecord = msg.sender == creatorRegistry.creatorOfRecord(address(token));
-        if (selfCalled || byCreatorOfRecord) creatorRegistry.markActive(address(token));
+        if (selfActive || byCreatorOfRecord) creatorRegistry.markActive(address(token));
         if (owed != 0) _pay(payee, owed);
-        emit CreatorClaimed(address(token), i, payee, msg.sender, owed, selfCalled, byCreatorOfRecord);
+        emit CreatorClaimed(address(token), i, payee, msg.sender, owed, selfActive, byCreatorOfRecord);
     }
 
     // ================================================================ identity (R-ESC-4, R-ESC-5, R-ID-4, R-ID-9)
