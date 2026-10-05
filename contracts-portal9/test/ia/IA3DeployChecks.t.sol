@@ -59,23 +59,28 @@ contract IA3ModuleSafe {
     }
 }
 
-/// @notice OFFLINE stand-in with a Safe v1.4.1 / v1.5.0 proxy's observable shape: the singleton in slot 0 (as
-///         `SafeProxy` stores it), the four views the gate reads, each configurable, and the guard (and v1.5.0 module
-///         guard) slots written by the test. The fork tests (test/deploy/fork) use real Safe v1.4.1 and v1.5.0 proxies
-///         from Arc's SafeProxyFactory contracts instead.
-contract IA3MockSafe {
-    address internal singleton; // slot 0, as in SafeProxy
+/// @notice IA-F3 (IA-V-A V-A-02): an OFFLINE stand-in SINGLETON. It only ever runs behind the REAL SafeProxy runtime
+///         (Arc's v1.4.1 or v1.5.0 proxy code, etched by the test; `_proxy`), as a Safe singleton does: the proxy's
+///         slot 0 points at it and every call is delegated, so the state below is the proxy's. It answers the four
+///         views the gate reads, each configurable; the guard (and v1.5.0 module-guard) slots are written by the test.
+///         The proxy is real; the singleton is a stand-in (the config's `safeChecks` lists it, with its code hash), so
+///         these tests prove the gate's logic, not that a real Safe passes. That is proved on Arc's real Safe
+///         contracts: test/deploy/fork/SafeVersionsFork.t.sol (`test_IA_R3b_gateAdmitsV141AndV150Proxies`).
+contract IA3MockSafeSingleton {
+    address internal singleton; // slot 0: SafeProxy's (never written here)
     address[] internal owners;
     uint256 internal threshold;
     address internal module;
-    string internal version = "1.4.1";
+    string internal version;
     bool internal ownersRevert;
     bool internal modulesRevert;
 
-    constructor(address singleton_, address[] memory owners_, uint256 threshold_) {
-        singleton = singleton_;
+    /// @dev Called through the proxy once, like Safe's `setup`.
+    function init(address[] memory owners_, uint256 threshold_, string memory version_) external {
+        require(threshold == 0 && bytes(version).length == 0, "already initialised");
         owners = owners_;
         threshold = threshold_;
+        version = version_;
     }
 
     function set(address module_, string memory version_, bool ownersRevert_, bool modulesRevert_) external {
@@ -107,6 +112,47 @@ contract IA3MockSafe {
     }
 }
 
+/// @notice The same stand-in singleton with other code (one more function): the "other code at the singleton" of
+///         IA-R3c 1, which still answers every view the same, so only the code-hash check can fail.
+contract IA3MockSafeSingletonSibling is IA3MockSafeSingleton {
+    function sibling() external pure returns (bool) {
+        return true;
+    }
+}
+
+/// @notice IA-V-A V-A-02, OFFLINE: NOT a Safe. It stores a listed singleton in slot 0 (as SafeProxy does) and answers
+///         the four views itself, so it satisfies every check that reads only what the address answers or stores:
+///         this is the contract the IA-R3 controls used to pass (`IA3MockSafe`). Only its own code tells it apart.
+contract IA3SafeShapedNonProxy {
+    address internal singleton; // slot 0, as in SafeProxy
+    address[] internal owners;
+    string internal version;
+
+    constructor(address singleton_, address[] memory owners_, string memory version_) {
+        singleton = singleton_;
+        owners = owners_;
+        version = version_;
+    }
+
+    function getOwners() external view returns (address[] memory) {
+        return owners;
+    }
+
+    function getThreshold() external pure returns (uint256) {
+        return 2;
+    }
+
+    function getModulesPaginated(address, uint256) external pure returns (address[] memory m, address next) {
+        m = new address[](0);
+        next = address(0x1);
+    }
+
+    // forge-lint: disable-next-line(mixed-case-function)
+    function VERSION() external view returns (string memory) {
+        return version;
+    }
+}
+
 /// @title IA3DeployChecks - IA3-005 regression tests on the deploy path (were the IA-3 PoCs; IA_SCOPE §9.2). OFFLINE.
 /// @notice v2.24 §0.16: `_requireReady` (every deploy, bundle-on-chain and canary entry point, and the checker's run)
 ///         refuses unless the Safe is a Safe proxy: `getOwners` answers (no silent skip), the deploy key is not an
@@ -114,8 +160,11 @@ contract IA3MockSafe {
 ///         `VERSION()` is that singleton's recorded version. IA-R3b (M's Q1 answer): the versions are 1.4.1 and 1.5.0
 ///         only (compiled in), and a v1.5.0 proxy has no module guard. IA-R3c: the singleton's and a non-zero
 ///         handler's code hash equal the config's, the module-guard slot is empty on every version, and no
-///         `addresses.hotKeys` entry (nor, IA-R3d, a non-null canaryTrader or keeper) is an owner. One test per refusal, one control per version that passes, and the
-///         two flipped PoCs.
+///         `addresses.hotKeys` entry (nor, IA-R3d, a non-null canaryTrader or keeper) is an owner. IA-F3 (IA-V-A
+///         V-A-02): the Safe's own code is the SafeProxy runtime of its singleton's version. Every "Safe" here is
+///         therefore Arc's REAL SafeProxy runtime (v1.4.1 or v1.5.0, measured by measure.py) over a stand-in singleton
+///         (`IA3MockSafeSingleton`); no test asserts that a contract which is not a SafeProxy passes. One test per
+///         refusal, one control per version that passes, and the two flipped PoCs.
 contract IA3DeployChecksTest is Test {
     IA3DeployHarness internal h;
     address internal constant SINGLETON = address(0x5161E70); // offline stand-in for a config safeChecks.singletons entry
@@ -128,9 +177,47 @@ contract IA3DeployChecksTest is Test {
     bytes32 internal constant HANDLER_SLOT = 0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5;
     address internal constant HANDLER_141 = address(0xFB141); // offline stand-ins for the config's two handlers
     address internal constant HANDLER_150 = address(0xFB150);
+    /// @dev IA-F3: Arc's SafeProxy runtime code, v1.4.1 (171 bytes) and v1.5.0 (123 bytes), read on Arc from proxies of
+    ///      each version's canonical SafeProxyFactory (0x8798245d…b59c, 0x83c0608f…3a73; measure.py, `proxyCodeHashes`
+    ///      0xd7d408eb…fb4c / 0x4e381985…a46f, asserted in setUp).
+    bytes internal constant PROXY_141 =
+        hex"608060405273ffffffffffffffffffffffffffffffffffffffff600054167fa619486e0000000000000000000000000000000000000000000000000000000060003514156050578060005260206000f35b3660008037600080366000845af43d6000803e60008114156070573d6000fd5b3d6000f3fea264697066735822122003d1488ee65e08fa41e58e888a9865554c535f2c77126a82cb4c0f917f31441364736f6c63430007060033";
+    bytes internal constant PROXY_150 =
+        hex"608060405260005463a619486e60003560e01c14156024578060601b606c5260206060f35b3660008037600080366000845af43d6000803e806040573d6000fd5b3d6000f3fea2646970667358221220e61834ebd2d8cd909d362bf67c47ef58fd665df38e6dd036ce65611101d072e964736f6c63430007060033";
+    string internal constant PROXY_ERR =
+        "Portal9: the Safe's own code is not the config proxyCodeHashes entry of its singleton's version - not a SafeProxy (V-A-02)";
+    bytes internal singletonCode; // IA3MockSafeSingleton's runtime, etched at every stand-in singleton address
+    uint256 internal nProxies;
 
     function setUp() public {
         h = new IA3DeployHarness();
+        assertEq(
+            keccak256(PROXY_141), 0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c, "v1.4.1 proxy"
+        );
+        assertEq(
+            keccak256(PROXY_150), 0x4e381985ca68b3e5d27b4425fa581c19cf33146d3f887a3cfca96f55528ea46f, "v1.5.0 proxy"
+        );
+        singletonCode = address(new IA3MockSafeSingleton()).code;
+        vm.etch(SINGLETON, singletonCode);
+        vm.etch(SINGLETON_150, singletonCode);
+    }
+
+    /// @dev A proxy with `runtime` (Arc's real SafeProxy code) whose slot 0 is `singleton`, initialised through it.
+    function _proxy(
+        bytes memory runtime,
+        address singleton,
+        address[] memory owners,
+        uint256 threshold,
+        string memory v
+    ) internal returns (IA3MockSafeSingleton s) {
+        s = IA3MockSafeSingleton(address(uint160(uint256(keccak256(abi.encode("IA3 proxy", ++nProxies))))));
+        vm.etch(address(s), runtime);
+        vm.store(address(s), bytes32(0), bytes32(uint256(uint160(singleton))));
+        s.init(owners, threshold, v);
+    }
+
+    function _safe141(address[] memory owners, uint256 threshold) internal returns (IA3MockSafeSingleton) {
+        return _proxy(PROXY_141, SINGLETON, owners, threshold, "1.4.1");
     }
 
     /// @dev A config whose every required address is non-null and has code where `_requireReady` wants code.
@@ -163,11 +250,18 @@ contract IA3DeployChecksTest is Test {
         c.safeFallbackHandlerVersions[1] = "1.5.0";
         // IA-R3c 1: the stand-in singletons and handlers get code, and the config records its hash.
         c.safeSingletonCodeHashes = new bytes32[](2);
-        c.safeSingletonCodeHashes[0] = _code(SINGLETON, hex"60016000f3");
-        c.safeSingletonCodeHashes[1] = _code(SINGLETON_150, hex"60026000f3");
+        c.safeSingletonCodeHashes[0] = _code(SINGLETON, singletonCode);
+        c.safeSingletonCodeHashes[1] = _code(SINGLETON_150, singletonCode);
         c.safeFallbackHandlerCodeHashes = new bytes32[](2);
         c.safeFallbackHandlerCodeHashes[0] = _code(HANDLER_141, hex"60036000f3");
         c.safeFallbackHandlerCodeHashes[1] = _code(HANDLER_150, hex"60046000f3");
+        // IA-F3 (V-A-02): the SafeProxy runtime code hash per version.
+        c.safeProxyVersions = new string[](2);
+        c.safeProxyVersions[0] = "1.4.1";
+        c.safeProxyVersions[1] = "1.5.0";
+        c.safeProxyCodeHashes = new bytes32[](2);
+        c.safeProxyCodeHashes[0] = keccak256(PROXY_141);
+        c.safeProxyCodeHashes[1] = keccak256(PROXY_150);
     }
 
     function _code(address a, bytes memory code) internal returns (bytes32) {
@@ -175,19 +269,19 @@ contract IA3DeployChecksTest is Test {
         return a.codehash;
     }
 
-    function _setHandler(IA3MockSafe s, address handler) internal {
+    function _setHandler(IA3MockSafeSingleton s, address handler) internal {
         vm.store(address(s), HANDLER_SLOT, bytes32(uint256(uint160(handler))));
     }
 
-    /// @dev 2-of-3, no module, no guard, singleton from the config, VERSION 1.4.1: the shape §7 / §10 step 1 ask for.
-    function _goodSafe() internal returns (IA3MockSafe s) {
-        s = new IA3MockSafe(SINGLETON, _owners(), 2);
+    /// @dev 2-of-3, no module, no guard, singleton from the config, VERSION 1.4.1, the v1.4.1 SafeProxy runtime: the
+    ///      shape §7 / §10 step 1 ask for.
+    function _goodSafe() internal returns (IA3MockSafeSingleton s) {
+        s = _safe141(_owners(), 2);
     }
 
-    /// @dev The same shape on the v1.5.0 singleton, answering VERSION() "1.5.0".
-    function _goodSafe150() internal returns (IA3MockSafe s) {
-        s = new IA3MockSafe(SINGLETON_150, _owners(), 2);
-        s.set(address(0), "1.5.0", false, false);
+    /// @dev The same shape on the v1.5.0 singleton, answering VERSION() "1.5.0", the v1.5.0 SafeProxy runtime.
+    function _goodSafe150() internal returns (IA3MockSafeSingleton s) {
+        s = _proxy(PROXY_150, SINGLETON_150, _owners(), 2, "1.5.0");
     }
 
     function _owners() internal pure returns (address[] memory o) {
@@ -213,13 +307,99 @@ contract IA3DeployChecksTest is Test {
     }
 
     // ================================================================ control
+    /// @notice IA-F3 (IA-V-A A8: re-scoped, name kept for the audit index): Arc's REAL v1.4.1 SafeProxy runtime over the
+    ///         stand-in v1.4.1 singleton passes all 14 checks. Until IA-F3 this passed `IA3MockSafe`, a contract that is
+    ///         not a Safe (V-A-02); that contract is now refused (`test_IAF3_refusesASafeShapedContractThatIsNotAProxy`).
     function test_IA3_005_requireReadyAcceptsASafeV141Shape() public {
-        _passes(_cfg(address(_goodSafe())));
+        IA3MockSafeSingleton s = _goodSafe();
+        assertEq(keccak256(address(s).code), keccak256(PROXY_141), "the real v1.4.1 SafeProxy runtime");
+        _passes(_cfg(address(s)));
     }
 
-    /// @notice IA-R3b Q1: a v1.5.0 proxy (v1.5.0 singleton, VERSION() 1.5.0, no module guard) passes.
+    /// @notice IA-R3b Q1: a v1.5.0 proxy (v1.5.0 singleton, VERSION() 1.5.0, no module guard) passes. IA-F3: re-scoped
+    ///         like the v1.4.1 control, over Arc's real v1.5.0 SafeProxy runtime.
     function test_IA_R3b_requireReadyAcceptsASafeV150Shape() public {
-        _passes(_cfg(address(_goodSafe150())));
+        IA3MockSafeSingleton s = _goodSafe150();
+        assertEq(keccak256(address(s).code), keccak256(PROXY_150), "the real v1.5.0 SafeProxy runtime");
+        _passes(_cfg(address(s)));
+    }
+
+    // ================================================================ IA-F3 (IA-V-A V-A-02): the Safe's own code
+    /// @notice V-A-02 offline: the IA-R3 controls' old mock, a contract that is not a SafeProxy but stores a listed
+    ///         singleton in slot 0 and answers every view like a 2-of-3, passes checks 0-12 and is refused by check 13
+    ///         alone, on each version. (On Arc, with a real singleton it delegates to: SafeProxyCodeFork.t.sol.)
+    function test_IAF3_refusesASafeShapedContractThatIsNotAProxy() public {
+        address[2] memory singletons = [SINGLETON, SINGLETON_150];
+        string[2] memory versions = ["1.4.1", "1.5.0"];
+        for (uint256 i; i < 2; ++i) {
+            Portal9Cfg memory c = _cfg(address(new IA3SafeShapedNonProxy(singletons[i], _owners(), versions[i])));
+            (bool[] memory ok, string[] memory what) = h.safeChecks(c);
+            assertEq(ok.length, 14);
+            for (uint256 j; j < 13; ++j) {
+                assertTrue(ok[j], what[j]);
+            }
+            assertEq(what[13], PROXY_ERR);
+            _refuses(c, 13);
+        }
+    }
+
+    /// @notice Check 13 compares with the proxy code of the singleton's OWN version: a v1.5.0 SafeProxy over the v1.4.1
+    ///         singleton is refused, and so is a v1.4.1 SafeProxy over the v1.5.0 singleton.
+    function test_IAF3_refusesTheOtherVersionsProxyCode() public {
+        _refuses(_cfg(address(_proxy(PROXY_150, SINGLETON, _owners(), 2, "1.4.1"))), 13);
+        _refuses(_cfg(address(_proxy(PROXY_141, SINGLETON_150, _owners(), 2, "1.5.0"))), 13);
+    }
+
+    /// @notice One byte of other code at the Safe address (the v1.4.1 runtime with its CBOR tail cut) is refused; the
+    ///         real runtime restored, it passes.
+    function test_IAF3_refusesOtherCodeAtTheSafe() public {
+        IA3MockSafeSingleton s = _goodSafe();
+        Portal9Cfg memory c = _cfg(address(s));
+        _passes(c);
+        bytes memory cut = new bytes(PROXY_141.length - 1);
+        for (uint256 i; i < cut.length; ++i) {
+            cut[i] = PROXY_141[i];
+        }
+        vm.etch(address(s), cut);
+        _refuses(c, 13);
+        vm.etch(address(s), PROXY_141);
+        _passes(c);
+    }
+
+    /// @notice The config gives at least one proxy code hash, one per listed version, none zero, each for 1.4.1 / 1.5.0;
+    ///         and a version without a proxy hash fails check 13 (fail closed).
+    function test_IAF3_refusesABadProxyCodeHashConfig() public {
+        bytes memory len = bytes(
+            "Portal9: config safeChecks.proxyVersions / proxyCodeHashes is empty or does not give one hash per version (V-A-02)"
+        );
+        bytes memory bad = bytes(
+            "Portal9: config safeChecks.proxyVersions lists a version other than 1.4.1 / 1.5.0, or a zero proxy code hash (V-A-02)"
+        );
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        c.safeProxyVersions = new string[](0);
+        c.safeProxyCodeHashes = new bytes32[](0);
+        vm.expectRevert(len);
+        h.requireNonNull(c);
+        c = _cfg(address(_goodSafe()));
+        c.safeProxyCodeHashes = new bytes32[](1);
+        vm.expectRevert(len);
+        h.requireReady(c);
+        c = _cfg(address(_goodSafe()));
+        c.safeProxyCodeHashes[1] = bytes32(0);
+        vm.expectRevert(bad);
+        h.requireNonNull(c);
+        c = _cfg(address(_goodSafe()));
+        c.safeProxyVersions[1] = "1.3.0";
+        vm.expectRevert(bad);
+        h.requireNonNull(c);
+        // Only the v1.5.0 hash recorded: a v1.4.1 Safe has no proxy hash to match.
+        c = _cfg(address(_goodSafe()));
+        c.safeProxyVersions = new string[](1);
+        c.safeProxyVersions[0] = "1.5.0";
+        c.safeProxyCodeHashes = new bytes32[](1);
+        c.safeProxyCodeHashes[0] = keccak256(PROXY_150);
+        h.requireNonNull(c);
+        _refuses(c, 13);
     }
 
     // ================================================================ the IA-3 PoCs, flipped
@@ -239,6 +419,7 @@ contract IA3DeployChecksTest is Test {
         assertFalse(ok[10], "singleton code hash (no listed singleton)");
         assertFalse(ok[11], "fallback handler code hash (version unknown)");
         assertFalse(ok[12], "hot keys not owners (getOwners fails)");
+        assertFalse(ok[13], "its own code is not a SafeProxy (no listed singleton either)");
         _refuses(c, 0);
     }
 
@@ -257,13 +438,13 @@ contract IA3DeployChecksTest is Test {
 
     // ================================================================ one test per refusal
     function test_IA3_005_refusesGetOwnersReverting() public {
-        IA3MockSafe s = _goodSafe();
+        IA3MockSafeSingleton s = _goodSafe();
         s.set(address(0), "1.4.1", true, false);
         _refuses(_cfg(address(s)), 0);
     }
 
     function test_IA3_005_refusesNoOwners() public {
-        IA3MockSafe s = new IA3MockSafe(SINGLETON, new address[](0), 2);
+        IA3MockSafeSingleton s = _safe141(new address[](0), 2);
         _refuses(_cfg(address(s)), 0);
     }
 
@@ -272,17 +453,15 @@ contract IA3DeployChecksTest is Test {
         o[0] = address(0x0A11CE);
         o[1] = DEPLOYER;
         o[2] = address(0x0C0C);
-        _refuses(_cfg(address(new IA3MockSafe(SINGLETON, o, 2))), 1);
+        _refuses(_cfg(address(_safe141(o, 2))), 1);
     }
 
     /// @notice IA-R3b Q3: the deploy gate (not only the checker) refuses a pauser that is a Safe owner.
     function test_IA_R3b_refusesThePauserAsAnOwner() public {
         address[] memory o = _owners();
         o[2] = address(0x9A05); // _cfg's pauser
-        _refuses(_cfg(address(new IA3MockSafe(SINGLETON, o, 2))), 9);
-        IA3MockSafe s = new IA3MockSafe(SINGLETON_150, o, 2);
-        s.set(address(0), "1.5.0", false, false);
-        _refuses(_cfg(address(s)), 9);
+        _refuses(_cfg(address(_safe141(o, 2))), 9);
+        _refuses(_cfg(address(_proxy(PROXY_150, SINGLETON_150, o, 2, "1.5.0"))), 9);
     }
 
     function test_IA3_005_refusesThresholdOne() public {
@@ -290,23 +469,23 @@ contract IA3DeployChecksTest is Test {
         o[0] = address(0x0A11CE);
         o[1] = address(0x0B0B);
         o[2] = address(0x0C0C);
-        _refuses(_cfg(address(new IA3MockSafe(SINGLETON, o, 1))), 2);
+        _refuses(_cfg(address(_safe141(o, 1))), 2);
     }
 
     function test_IA3_005_refusesAModule() public {
-        IA3MockSafe s = _goodSafe();
+        IA3MockSafeSingleton s = _goodSafe();
         s.set(address(0xBAD0), "1.4.1", false, false);
         _refuses(_cfg(address(s)), 3);
     }
 
     function test_IA3_005_refusesGetModulesPaginatedReverting() public {
-        IA3MockSafe s = _goodSafe();
+        IA3MockSafeSingleton s = _goodSafe();
         s.set(address(0), "1.4.1", false, true);
         _refuses(_cfg(address(s)), 3);
     }
 
     function test_IA3_005_refusesAGuard() public {
-        IA3MockSafe s = _goodSafe();
+        IA3MockSafeSingleton s = _goodSafe();
         vm.store(address(s), GUARD_SLOT, bytes32(uint256(uint160(address(0x6A2D)))));
         _refuses(_cfg(address(s)), 4);
     }
@@ -316,13 +495,14 @@ contract IA3DeployChecksTest is Test {
         o[0] = address(0x0A11CE);
         o[1] = address(0x0B0B);
         o[2] = address(0x0C0C);
-        _refuses(_cfg(address(new IA3MockSafe(address(0xBEEF), o, 2))), 5);
+        vm.etch(address(0xBEEF), singletonCode); // a singleton with the stand-in's code, not listed in the config
+        _refuses(_cfg(address(_proxy(PROXY_141, address(0xBEEF), o, 2, "1.4.1"))), 5);
     }
 
     /// @notice A proxy of the v1.4.1 singleton that answers a version other than 1.4.1 ("1.3.0", or "1.5.0", which
     ///         is admitted but not this singleton's).
     function test_IA3_005_refusesAnotherVersion() public {
-        IA3MockSafe s = _goodSafe();
+        IA3MockSafeSingleton s = _goodSafe();
         s.set(address(0), "1.3.0", false, false);
         _refuses(_cfg(address(s)), 6);
         s.set(address(0), "1.5.0", false, false);
@@ -331,7 +511,7 @@ contract IA3DeployChecksTest is Test {
 
     /// @notice IA-R3b Q1: a proxy of the v1.5.0 singleton that answers another version.
     function test_IA_R3b_refusesAV150SingletonAnsweringAnotherVersion() public {
-        IA3MockSafe s = _goodSafe150();
+        IA3MockSafeSingleton s = _goodSafe150();
         s.set(address(0), "1.4.1", false, false);
         _refuses(_cfg(address(s)), 6);
         s.set(address(0), "1.5.1", false, false);
@@ -340,36 +520,42 @@ contract IA3DeployChecksTest is Test {
 
     /// @notice IA-R3b Q1: a v1.5.0 proxy with a module guard (ModuleManager's MODULE_GUARD_STORAGE_SLOT) is refused.
     function test_IA_R3b_refusesAV150ModuleGuard() public {
-        IA3MockSafe s = _goodSafe150();
+        IA3MockSafeSingleton s = _goodSafe150();
         vm.store(address(s), MODULE_GUARD_SLOT, bytes32(uint256(uint160(address(0x6A2E)))));
         _refuses(_cfg(address(s)), 7);
     }
 
     /// @notice IA-R3c 2 (M's answer to IA-R3b Q5): the module-guard slot must be empty on a v1.4.1 Safe too.
     function test_IA_R3c_refusesAModuleGuardSlotOnV141() public {
-        IA3MockSafe s = _goodSafe();
+        IA3MockSafeSingleton s = _goodSafe();
         Portal9Cfg memory c = _cfg(address(s));
         _passes(c);
         vm.store(address(s), MODULE_GUARD_SLOT, bytes32(uint256(uint160(address(0x6A2E)))));
         _refuses(c, 7);
     }
 
-    /// @notice IA-R3c 1 (M's answer to IA-R3b Q2): the singleton at a listed address runs other code. Every other
-    ///         check passes (the mock answers the views), so only the code hash refuses.
+    /// @notice IA-R3c 1 (M's answer to IA-R3b Q2): the singleton at a listed address runs other code. The other code is
+    ///         the stand-in's sibling, which answers every view the same (through the proxy), so only the code hash
+    ///         refuses. No code at all: the views fail too (the proxy delegates to nothing), and so does check 10.
     function test_IA_R3c_refusesOtherCodeAtTheSingleton() public {
+        bytes memory sibling = address(new IA3MockSafeSingletonSibling()).code;
         Portal9Cfg memory c = _cfg(address(_goodSafe()));
-        vm.etch(SINGLETON, hex"60ff6000f3");
+        vm.etch(SINGLETON, sibling);
         _refuses(c, 10);
         c = _cfg(address(_goodSafe150())); // re-etches SINGLETON's recorded code
-        vm.etch(SINGLETON_150, hex"60ff6000f3");
+        vm.etch(SINGLETON_150, sibling);
         _refuses(c, 10);
         vm.etch(SINGLETON_150, ""); // no code at all
-        _refuses(c, 10);
+        (bool[] memory ok,) = h.safeChecks(c);
+        assertFalse(ok[10], "no code: not the recorded code");
+        assertFalse(ok[0], "no code: the proxy's views answer nothing");
+        vm.expectRevert();
+        h.requireReady(c);
     }
 
     /// @notice IA-R3c 1: a listed fallback handler of the Safe's version that runs other code; zero needs no hash.
     function test_IA_R3c_refusesOtherCodeAtTheFallbackHandler() public {
-        IA3MockSafe s = _goodSafe();
+        IA3MockSafeSingleton s = _goodSafe();
         _setHandler(s, HANDLER_141);
         Portal9Cfg memory c = _cfg(address(s));
         vm.etch(HANDLER_141, hex"60ff6000f3");
@@ -457,7 +643,7 @@ contract IA3DeployChecksTest is Test {
 
     /// @notice IA-R3b Q2: no handler (the mocks' default) passes, and so does each version's own handler.
     function test_IA_R3b_acceptsEachVersionsOwnFallbackHandler() public {
-        IA3MockSafe s = _goodSafe();
+        IA3MockSafeSingleton s = _goodSafe();
         _setHandler(s, HANDLER_141);
         _passes(_cfg(address(s)));
         s = _goodSafe150();
@@ -467,7 +653,7 @@ contract IA3DeployChecksTest is Test {
 
     /// @notice IA-R3b Q2: a handler the config does not list is refused.
     function test_IA_R3b_refusesAnUnlistedFallbackHandler() public {
-        IA3MockSafe s = _goodSafe();
+        IA3MockSafeSingleton s = _goodSafe();
         _setHandler(s, address(0xBAD1));
         _refuses(_cfg(address(s)), 8);
         s = _goodSafe150();
@@ -477,7 +663,7 @@ contract IA3DeployChecksTest is Test {
 
     /// @notice IA-R3b Q2: the other version's handler is refused.
     function test_IA_R3b_refusesTheOtherVersionsFallbackHandler() public {
-        IA3MockSafe s = _goodSafe();
+        IA3MockSafeSingleton s = _goodSafe();
         _setHandler(s, HANDLER_150);
         _refuses(_cfg(address(s)), 8);
         s = _goodSafe150();
@@ -511,8 +697,8 @@ contract IA3DeployChecksTest is Test {
     ///         a v1.3.0 singleton, with a proxy answering "1.3.0") is refused before any chain read, and so is a config
     ///         without one version per singleton. The gate's version set is compiled in; the config cannot widen it.
     function test_IA_R3b_refusesAConfigVersionOtherThan141Or150() public {
-        IA3MockSafe s = new IA3MockSafe(address(0x5161E130), _owners(), 2);
-        s.set(address(0), "1.3.0", false, false);
+        vm.etch(address(0x5161E130), singletonCode);
+        IA3MockSafeSingleton s = _proxy(PROXY_141, address(0x5161E130), _owners(), 2, "1.3.0");
         Portal9Cfg memory c = _cfg(address(s));
         c.safeSingletons[1] = address(0x5161E130);
         c.safeSingletonVersions[1] = "1.3.0";

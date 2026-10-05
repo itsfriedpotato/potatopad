@@ -27,6 +27,9 @@ python3 tools/deploy-config/measure.py --block <head> --no-head --write
 # IA-R3d 2: --config <path> makes --write (and --safe-only --write) read and write that file, keeping its addresses
 python3 tools/deploy-config/measure.py --config docs/portal9/deploy/portal9-deploy-config.anvil.json --safe-only --write
 
+# IA-F3 (V-A-02): --safe-only also measures each version's SafeProxy runtime code hash (safeChecks.proxyCodeHashes)
+python3 tools/deploy-config/measure.py --safe-only --write
+
 # Check the written file on a fork (reads ARC_RPC_URL only, no fallback: v2.23 §0.15 R17d Q5)
 cd contracts-portal9 && forge test --match-path test/deploy/fork/ArgusV6DeployConfig.t.sol -vv
 ```
@@ -84,6 +87,27 @@ cd contracts-portal9 && forge test --match-path test/deploy/fork/ArgusV6DeployCo
    longer written.) Expected USD value and the registry's admission `minCrankRaw` (`ceil(1e36 / price)`) are recorded.
 
 All knobs are constants at the top of `measure.py`.
+
+**The Safe's proxy code (IA-F3, IA-V-A V-A-02).** `safeChecks.proxyCodeHashes` holds one SafeProxy runtime code hash
+per admitted version. The deploy gate and the checker require `extcodehash(addresses.safe)` to equal the entry for its
+singleton's version. safe-global/safe-deployments records no proxy code hash, only each SafeProxyFactory's. So
+`measure_safe_proxies()` ties the hash to it through the factory, and the three must agree:
+
+1. the factory on Arc has safe-deployments' canonical `codeHash` (`proxyFactoryCodeHashes`);
+2. the runtime that factory's `proxyCreationCode()` deploys, through an `eth_call` contract creation with each of the
+   version's singletons (nothing is sent);
+3. the code of every real proxy that factory created on Arc (`SAFE_PROXY_SAMPLES` → `proxySamples`; each one's
+   `ProxyCreation` log is re-read).
+
+The samples postdate the pin, so each is read at its creation block when that is later than `--block`. SafeProxy's
+runtime has no SELFDESTRUCT and no SSTORE, so its code cannot change after creation. Measured 2026-10-05:
+
+| Version | Runtime code hash | Size |
+|---|---|---|
+| v1.4.1 | `0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c` | 171 bytes |
+| v1.5.0 | `0x4e381985ca68b3e5d27b4425fa581c19cf33146d3f887a3cfca96f55528ea46f` | 123 bytes |
+
+The samples are 4 v1.4.1 and 9 v1.5.0 proxies.
 
 **Deploy block (R17).** The file also carries `deploy`: the CREATE2 order (§10 step 3), one salt per contract
 (`keccak256("argus.portal9.v1:<name>")`), USDC, and which addresses must be non-null / have code. The deploy scripts

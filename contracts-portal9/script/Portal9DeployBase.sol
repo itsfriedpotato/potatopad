@@ -68,6 +68,8 @@ struct Portal9Cfg {
     string[] safeFallbackHandlerVersions; // IA-R3b Q2: `.safeChecks.fallbackHandlerVersions`, each one's Safe version
     bytes32[] safeSingletonCodeHashes; // IA-R3c 1: `.safeChecks.singletonCodeHashes`, each singleton's runtime code hash
     bytes32[] safeFallbackHandlerCodeHashes; // IA-R3c 1: `.safeChecks.fallbackHandlerCodeHashes`, each handler's
+    string[] safeProxyVersions; // IA-F3 (V-A-02): `.safeChecks.proxyVersions`, the Safe version of each proxy code hash
+    bytes32[] safeProxyCodeHashes; // IA-F3 (V-A-02): `.safeChecks.proxyCodeHashes`, that version's SafeProxy runtime
     address[] hotKeys; // IA-R3c 3: `.addresses.hotKeys`, every EOA that signs operationally (may be empty; M fills it);
     //                    IA-R3d 1: the gate also treats a non-null canaryTrader and keeper as hot keys
     address[] identitySigners; // IA3-006: `.line.identitySigners.signers` (3, ascending; empty until M fills it)
@@ -92,7 +94,8 @@ interface ISafe141 {
 ///         null, or has no code where code is required (the Safe, the lock vault), or the chain id differs, or (IA3-005,
 ///         v2.24 §0.16; IA-R3b; IA-R3c) the Safe is not a Safe v1.4.1 or v1.5.0 proxy with the §7 shape, its
 ///         singleton's (or non-zero fallback handler's) code is not the recorded code, or the pauser or a hot key
-///         (`hotKeys` ∪ a non-null `canaryTrader` / `keeper`, IA-R3d) is one of its owners (`_safeChecks`).
+///         (`hotKeys` ∪ a non-null `canaryTrader` / `keeper`, IA-R3d) is one of its owners, or (IA-F3, V-A-02) the
+///         Safe's own code is not the recorded SafeProxy code of its version (`_safeChecks`).
 ///         TWO BUILDS (measured, R17): compiling with `--libraries` changes EVERY contract's CBOR metadata hash, the
 ///         library's own included. So everything except the Portal is deployed from the plain build (stage A,
 ///         `DeployPortal9Line`), and the Portal from the build linked to the library's precomputed CREATE2 address
@@ -108,8 +111,12 @@ abstract contract Portal9DeployBase is Script {
     // else. IA-R3c (M's answers to IA-R3b Q2 / Q3 / Q5): the singleton's and a non-zero fallback handler's code hash
     // equal the config's; the v1.5.0 module-guard slot is empty on every version; no hot key is an owner. Slots and
     // sentinel from safe-smart-account (GuardManager, ModuleManager; the guard slot and the sentinel are the same in
-    // both versions).
-    uint256 internal constant N_SAFE_CHECKS = 13;
+    // both versions). IA-F3 (IA-V-A V-A-02): every other check reads what the address answers or stores, which a
+    // contract that is not a Safe can copy (slot 0 = a listed singleton, delegating to it, plus its own entry point);
+    // check 13 requires the address's own runtime code to be the SafeProxy of its singleton's version, as measured on
+    // Arc from proxies of that version's canonical SafeProxyFactory. SafeProxy's runtime only delegates to slot 0, so
+    // the views the other checks read are then the singleton's own answers.
+    uint256 internal constant N_SAFE_CHECKS = 14;
     uint256 internal constant MIN_SAFE_THRESHOLD = 2;
     string internal constant SAFE_V141 = "1.4.1";
     string internal constant SAFE_V150 = "1.5.0";
@@ -163,6 +170,8 @@ abstract contract Portal9DeployBase is Script {
         c.safeFallbackHandlerVersions = vm.parseJsonStringArray(c.json, ".safeChecks.fallbackHandlerVersions");
         c.safeSingletonCodeHashes = vm.parseJsonBytes32Array(c.json, ".safeChecks.singletonCodeHashes"); // absent: reverts
         c.safeFallbackHandlerCodeHashes = vm.parseJsonBytes32Array(c.json, ".safeChecks.fallbackHandlerCodeHashes");
+        c.safeProxyVersions = vm.parseJsonStringArray(c.json, ".safeChecks.proxyVersions"); // absent key: reverts
+        c.safeProxyCodeHashes = vm.parseJsonBytes32Array(c.json, ".safeChecks.proxyCodeHashes"); // absent key: reverts
         c.hotKeys = vm.parseJsonAddressArray(c.json, ".addresses.hotKeys"); // absent key: reverts; [] is allowed
         c.identitySigners = vm.parseJsonAddressArray(c.json, ".line.identitySigners.signers");
     }
@@ -193,7 +202,8 @@ abstract contract Portal9DeployBase is Script {
     ///         reverts on the first that fails, with its message. The proxy's version is the one the config records for
     ///         its singleton (slot 0); the checks that depend on the version (the fallback handler) fail while it is not
     ///         established. Code hashes are `extcodehash` of the live address (IA-R3c 1): an address whose code was
-    ///         replaced, or that has none, fails.
+    ///         replaced, or that has none, fails. Check 13 (IA-F3, V-A-02) is the Safe's OWN code: without it, every
+    ///         other check is satisfiable by a contract that is not a Safe.
     function _safeChecks(Portal9Cfg memory c)
         internal
         view
@@ -214,6 +224,8 @@ abstract contract Portal9DeployBase is Script {
         what[11] =
             "Portal9: the Safe's fallback handler's code hash is not its config fallbackHandlerCodeHashes entry (IA-R3c)";
         what[12] = "Portal9: a config hotKeys entry, the canaryTrader or the keeper is an owner of the Safe (7, IA-R3c)";
+        what[13] =
+            "Portal9: the Safe's own code is not the config proxyCodeHashes entry of its singleton's version - not a SafeProxy (V-A-02)";
 
         (bool s, bytes memory r) = c.safe.staticcall(abi.encodeCall(ISafe141.getOwners, ()));
         address[] memory owners;
@@ -253,6 +265,16 @@ abstract contract Portal9DeployBase is Script {
                 if (i < c.safeSingletonVersions.length) version = c.safeSingletonVersions[i];
                 // IA-R3c 1: the singleton runs the code the config recorded (measure.py: = safe-deployments).
                 ok[10] = i < c.safeSingletonCodeHashes.length && singleton.codehash == c.safeSingletonCodeHashes[i];
+            }
+        }
+
+        // IA-F3 (V-A-02): the address runs exactly the SafeProxy runtime of its singleton's version (measure.py: read on
+        // Arc from proxies that version's canonical SafeProxyFactory created). No listed singleton: no version, fails.
+        if (ok[5] && _safeVersionAdmitted(version)) {
+            for (uint256 i; i < c.safeProxyVersions.length && i < c.safeProxyCodeHashes.length; ++i) {
+                if (_strEq(c.safeProxyVersions[i], version) && c.safe.codehash == c.safeProxyCodeHashes[i]) {
+                    ok[13] = true;
+                }
             }
         }
 
@@ -339,6 +361,17 @@ abstract contract Portal9DeployBase is Script {
             require(
                 c.safeFallbackHandlerCodeHashes[i] != bytes32(0),
                 "Portal9: config safeChecks lists a zero code hash (IA-R3c)"
+            );
+        }
+        // IA-F3 (V-A-02): one non-zero SafeProxy code hash per entry, each for an admitted version.
+        require(
+            c.safeProxyVersions.length > 0 && c.safeProxyCodeHashes.length == c.safeProxyVersions.length,
+            "Portal9: config safeChecks.proxyVersions / proxyCodeHashes is empty or does not give one hash per version (V-A-02)"
+        );
+        for (uint256 i; i < c.safeProxyVersions.length; ++i) {
+            require(
+                _safeVersionAdmitted(c.safeProxyVersions[i]) && c.safeProxyCodeHashes[i] != bytes32(0),
+                "Portal9: config safeChecks.proxyVersions lists a version other than 1.4.1 / 1.5.0, or a zero proxy code hash (V-A-02)"
             );
         }
         // IA-R3c 3: a hot key is a real operational EOA, never null and never the Safe.

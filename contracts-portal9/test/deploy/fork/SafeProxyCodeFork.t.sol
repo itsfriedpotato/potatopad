@@ -83,7 +83,7 @@ contract SafeProxyCodeForkTest is SafeV141Fixture {
     address constant KEY = address(0xbaD0BAd0bAD0BAd0BAd0BAD0BaD0BaD0Bad0baD0); // TEST-ONLY: the one key
     uint256 constant OLD_CHECKS = 13; // the gate's checks at 75feed18 (IA3-005 + IA-R3b + IA-R3c + IA-R3d)
     string constant PROXY_ERR =
-        "Portal9: the Safe's runtime code is not the config SafeProxy code of its singleton's version (V-A-02)";
+        "Portal9: the Safe's own code is not the config proxyCodeHashes entry of its singleton's version - not a SafeProxy (V-A-02)";
 
     SafeProxyCodeHarness h;
     Portal9Cfg cfg; // the committed config, its null addresses filled with TEST-ONLY stand-ins
@@ -148,5 +148,36 @@ contract SafeProxyCodeForkTest is SafeV141Fixture {
             vm.expectRevert(bytes(PROXY_ERR));
             h.requireReady(c);
         }
+    }
+
+    /// @notice IA-F3: the committed config's `proxyCodeHashes` are the code of the proxies each version's canonical
+    ///         factory creates here at the pin (on all four singletons), and each such proxy passes all 14 checks.
+    function test_IAF3_fork_configProxyCodeHashesAreTheFactoriesProxies() public {
+        assertEq(cfg.safeProxyVersions.length, 2);
+        assertEq(cfg.safeProxyVersions[0], "1.4.1");
+        assertEq(cfg.safeProxyVersions[1], "1.5.0");
+        address[4] memory singletons = [SAFE_SINGLETON, SAFE_SINGLETON_L2, SAFE150_SINGLETON, SAFE150_SINGLETON_L2];
+        for (uint256 i; i < 4; ++i) {
+            address safe = _newSafe(singletons[i], 2, 0xF3 + i);
+            assertEq(safe.codehash, cfg.safeProxyCodeHashes[i / 2], "the factory's proxy code = the config's");
+            (bool[] memory ok, string[] memory what) = h.safeChecks(_with(safe));
+            assertEq(ok.length, 14);
+            for (uint256 j; j < ok.length; ++j) {
+                assertTrue(ok[j], what[j]);
+            }
+        }
+    }
+
+    /// @notice IA-F3: a real Safe on an admitted singleton, but created by the v1.3.0 SafeProxyFactory (a different
+    ///         proxy runtime), is refused by check 13 alone: the proxy must be its singleton's own version's.
+    function test_IAF3_fork_gateRefusesAV130FactoryProxyOfAV141Singleton() public {
+        address safe = _newSafeWith(SAFE130_PROXY_FACTORY, SAFE_SINGLETON_L2, SAFE_FALLBACK_HANDLER, 2, 0xF8);
+        assertTrue(safe.codehash != cfg.safeProxyCodeHashes[0], "the v1.3.0 proxy runtime differs");
+        (bool[] memory ok, string[] memory what) = h.safeChecks(_with(safe));
+        for (uint256 j; j < OLD_CHECKS; ++j) {
+            assertTrue(ok[j], what[j]);
+        }
+        vm.expectRevert(bytes(PROXY_ERR));
+        h.requireReady(_with(safe));
     }
 }

@@ -77,6 +77,41 @@ SAFE_FALLBACK_HANDLERS = [
      "0x3c6a85bcf7b563daa624b884b4e9a1b9fa5371edde7be945d998071a48f28bbc"),
 ]
 SAFE_VERSIONS = ("1.4.1", "1.5.0")  # must equal the gate's compiled-in set (Portal9DeployBase._safeVersionAdmitted)
+# IA-F3 (IA-V-A V-A-02): the gate also requires the Safe's OWN runtime code to be its version's SafeProxy.
+# safe-deployments records no proxy code hash, only each SafeProxyFactory's (src/assets/v1.4.1|v1.5.0/
+# safe_proxy_factory.json, canonical codeHash; chain 5042 is listed "canonical" for both). So measure_safe() ties the
+# proxy hash to safe-deployments through the factory: (1) the factory on Arc has the canonical codeHash; (2) the runtime
+# its proxyCreationCode() deploys (an eth_call contract creation, nothing sent), with each of the version's singletons
+# as the constructor argument; (3) the code of real proxies that factory created on Arc (SAFE_PROXY_SAMPLES; each one's
+# ProxyCreation log re-read). All must give one hash per version.
+# (version, SafeProxyFactory, its canonical codeHash in safe-deployments)
+SAFE_PROXY_FACTORIES = [
+    ("1.4.1", "0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67",
+     "0x50c3cdc4074750a7a974204a716c999edd37482f907608d960b2b025ee0b3317"),
+    ("1.5.0", "0x14F2982D601c9458F93bd70B218933A6f8165e7b",
+     "0x967dae4cda22b0c9ef7f31b010bdc1ceb0af9904b0c3dc060b5302e4c18a4529"),
+]
+# Real Safe proxies on Arc, found by scanning each factory's ProxyCreation / ProxyCreationL2 logs back from block
+# 24,429,489 (IA-F3, 2026-10-05; 446 chunks of 1,000 blocks, down to 23,983,489): every proxy found. All postdate the
+# 23,926,200 pin, so each is read at max(--block, its creation block); SafeProxy's runtime has no SELFDESTRUCT and no
+# upgrade path, so its code cannot change after creation. Most were created on the Safe singleton and hold SafeL2 in
+# slot 0, moved there by a delegatecall during setup (consistent with safe-deployments' SafeToL2Setup; not traced).
+# (version, proxy, creation block)
+SAFE_PROXY_SAMPLES = [
+    ("1.4.1", "0x602b3617b56f43b99a53d164cc476f48376267e2", 24_389_810),  # Safe at creation, SafeL2 in slot 0
+    ("1.4.1", "0x3c84978a2427c4056ea67265ab5e6e34d910cb0c", 24_196_100),  # SafeL2
+    ("1.4.1", "0x8798245d1606712828731a238e5414eefbbbb59c", 23_984_392),  # SafeL2
+    ("1.4.1", "0x544ebf74b3c00b5db21e365b5258a589451529e4", 23_984_396),  # SafeL2
+    ("1.5.0", "0x9f1e49735b43af3ff923d186c57b3b43bc980768", 24_424_743),  # Safe at creation, SafeL2 in slot 0
+    ("1.5.0", "0x629513efef94b9e8c241b85dbd23a276ad9f8c66", 24_392_241),  # Safe at creation, SafeL2 in slot 0
+    ("1.5.0", "0xc8790966c69b0c69839f0b394a03c3dd2b995ecb", 24_391_485),  # Safe at creation, SafeL2 in slot 0
+    ("1.5.0", "0x2d79174325d5b6560b3dfa640cccca37347003ef", 24_382_158),  # Safe at creation, SafeL2 in slot 0
+    ("1.5.0", "0x5905ef0d67cf4d3401623dcc9456e50dcfdc3652", 24_379_577),  # Safe at creation, SafeL2 in slot 0
+    ("1.5.0", "0x72bb8416eefe38fe76a4568ed826359ac5253db1", 24_373_084),  # Safe at creation, SafeL2 in slot 0
+    ("1.5.0", "0x54030de9e5ac2de5e9d1e073a914b527a314c7d3", 24_249_203),  # Safe at creation, SafeL2 in slot 0
+    ("1.5.0", "0x81d228d042fe451e9b0fe63ad782d4f30f2f3259", 24_103_208),  # SafeL2
+    ("1.5.0", "0x83c0608f4695e82b6658757f9a0b658001a73a73", 24_044_619),  # Safe
+]
 
 # ---------------------------------------------------------------- addresses (spec §6.8 R-QR-3 / R-QR-4, §6.7 R-LC-3)
 USDC = "0x3600000000000000000000000000000000000000"
@@ -598,9 +633,49 @@ def _code_hash(rpc, a, block):
     return "0x" + keccak256(bytes.fromhex(rpc.code(a, block)[2:])).hex()
 
 
+def measure_safe_proxies(rpc, block):
+    """IA-F3 (V-A-02): one SafeProxy runtime code hash per version, or an assertion error. See SAFE_PROXY_FACTORIES."""
+    creation_topics = [topic("ProxyCreation(address,address)"), topic("ProxyCreationL2(address,address,bytes,uint256)")]
+    out = []
+    for ver, factory, fch in SAFE_PROXY_FACTORIES:
+        assert ver in SAFE_VERSIONS, f"factory {factory}: {ver} is not an admitted Safe version {SAFE_VERSIONS}"
+        got = _code_hash(rpc, factory, block)
+        assert got == fch, f"SafeProxyFactory v{ver} {factory}: code hash {got} at block {block}, not canonical {fch}"
+        raw = bytes.fromhex(rpc.eth_call(factory, selector("proxyCreationCode()"), block)[2:])
+        creation = raw[64:64 + int.from_bytes(raw[32:64], "big")]
+        derived = set()
+        for _, s, sv, _ in SAFE_SINGLETONS:  # the constructor argument only fills slot 0: one runtime per version
+            if sv != ver:
+                continue
+            rt = rpc.call("eth_call", [{"data": "0x" + creation.hex() + addr_word(s).hex()}, hex(block)])
+            derived.add("0x" + keccak256(bytes.fromhex(rt[2:])).hex())
+        assert len(derived) == 1, f"v{ver}: the factory's proxy runtime differs by singleton: {derived}"
+        h = derived.pop()
+        print(f"  safe proxy     v{ver} factory {factory} code hash {got[:18]}... = canonical; its proxyCreationCode "
+              f"deploys runtime {h}")
+        singletons = {s.lower() for _, s, sv, _ in SAFE_SINGLETONS if sv == ver}
+        samples = []
+        for sver, proxy, created in SAFE_PROXY_SAMPLES:
+            if sver != ver:
+                continue
+            logs = rpc.logs(factory, [creation_topics, "0x" + "00" * 12 + proxy[2:].lower()], created, created)
+            assert logs, f"v{ver} sample {proxy}: no ProxyCreation log from {factory} at block {created}"
+            at = max(block, created)
+            ph = _code_hash(rpc, proxy, at)
+            s0 = "0x" + hex(rpc.storage(proxy, 0, at))[2:].rjust(40, "0")
+            assert ph == h, f"v{ver} sample {proxy}: code hash {ph} at block {at}, not the factory's runtime {h}"
+            assert s0 in singletons, f"v{ver} sample {proxy}: slot 0 {s0} is not a v{ver} singleton"
+            samples.append({"proxy": proxy, "singleton": s0, "createdAtBlock": created, "readAtBlock": at})
+            print(f"    proxy {proxy} (created {created:,}, singleton {s0[:10]}...) code hash = {h[:18]}...")
+        assert samples, f"v{ver}: no real proxy sample to confirm the factory's runtime"
+        out.append((ver, factory, fch, h, samples))
+    return out
+
+
 def measure_safe(rpc, block):
     """IA3-005 / IA-R3b: the config's safeChecks block. For each singleton, eth_call VERSION() and eth_getCode at
-    `block` (read-only); refuses unless VERSION() is the recorded one and the code hash is the canonical deployment's."""
+    `block` (read-only); refuses unless VERSION() is the recorded one and the code hash is the canonical deployment's.
+    IA-F3 (V-A-02): and each version's SafeProxy runtime code hash (measure_safe_proxies)."""
     for name, a, ver, ch in SAFE_SINGLETONS:
         assert ver in SAFE_VERSIONS, f"{name} {a}: {ver} is not an admitted Safe version {SAFE_VERSIONS}"
         raw = bytes.fromhex(rpc.eth_call(a, selector("VERSION()"), block)[2:])
@@ -615,6 +690,7 @@ def measure_safe(rpc, block):
         got = _code_hash(rpc, a, block)
         assert got == ch, f"{name} {a}: code hash {got} at block {block}, not the canonical v{ver} {ch}"
         print(f"  safe handler   v{ver} {a} code hash {got[:18]}... = canonical")
+    proxies = measure_safe_proxies(rpc, block)
     return {
         "_comment": "IA3-005 (v2.24 §0.16) and IA-R3b (M's Q1 answer): the deploy gate (_requireReady) and the checker "
                     "refuse unless addresses.safe is a Safe v1.4.1 or v1.5.0 proxy: slot 0 (its singleton) is one of "
@@ -630,7 +706,13 @@ def measure_safe(rpc, block):
                     "Each singleton's VERSION() and every contract's runtime code hash were read on Arc at "
                     "measuredAtBlock by tools/deploy-config/measure.py (eth_call, eth_getCode, read-only); each code "
                     "hash equals the canonical deployment's in safe-global/safe-deployments (the handlers answer no "
-                    "VERSION(); the hash is what identifies their version).",
+                    "VERSION(); the hash is what identifies their version). IA-F3 (V-A-02): extcodehash of "
+                    "addresses.safe itself must equal the `proxyCodeHashes` entry whose `proxyVersions` entry is its "
+                    "singleton's version: the SafeProxy runtime, measured as the runtime each version's canonical "
+                    "SafeProxyFactory (`proxyFactories`, code hash = safe-deployments' `proxyFactoryCodeHashes`) "
+                    "deploys from its proxyCreationCode(), and equal to the code of every real proxy in "
+                    "`proxySamples` (each one's ProxyCreation log from that factory re-read; read at its creation "
+                    "block when that is after measuredAtBlock).",
         "singletons": [a for _, a, _, _ in SAFE_SINGLETONS],
         "singletonNames": [n for n, _, _, _ in SAFE_SINGLETONS],
         "singletonVersions": [v for _, _, v, _ in SAFE_SINGLETONS],
@@ -639,6 +721,11 @@ def measure_safe(rpc, block):
         "fallbackHandlerNames": [n for n, _, _, _ in SAFE_FALLBACK_HANDLERS],
         "fallbackHandlerVersions": [v for _, _, v, _ in SAFE_FALLBACK_HANDLERS],
         "fallbackHandlerCodeHashes": [h for _, _, _, h in SAFE_FALLBACK_HANDLERS],
+        "proxyVersions": [v for v, _, _, _, _ in proxies],
+        "proxyCodeHashes": [h for _, _, _, h, _ in proxies],
+        "proxyFactories": [f for _, f, _, _, _ in proxies],
+        "proxyFactoryCodeHashes": [fh for _, _, fh, _, _ in proxies],
+        "proxySamples": {v: s for v, _, _, _, s in proxies},
         "measuredAtBlock": block,
     }
 
