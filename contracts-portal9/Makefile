@@ -1,5 +1,6 @@
 # Portal 9 CI gates (P0 Step 5). Every target is read-only on chain; nothing broadcasts.
-#   make ci      -> build (no warnings) + sizes + test (no fork suites) + reqs. Deterministic, no network (v2.20 R15b Q5).
+#   make ci      -> build (no warnings) + sizes + test (no fork suites) + reqs + audit-index. Deterministic, no network
+#                   (v2.20 R15b Q5).
 #   make ci-fork -> build (no warnings) + the fork suites only (test/*/fork/*); refuses to run without ARC_RPC_URL.
 #                   One test thread by default (FORK_THREADS=<n> overrides it).
 #   make fullline-invariants -> build (no warnings) + the full-line invariant suite alone (the GitHub `invariants` job).
@@ -7,9 +8,9 @@
 SHELL := /bin/bash
 MAX_RUNTIME_BYTES ?= 24000   # PRD R-POR-12 / §9.2: every contract < 24,000 bytes (stricter than EIP-170's 24,576)
 
-.PHONY: ci ci-fork fork-env build sizes test test-fork fullline-invariants reqs reqs-strict stdjson fmt-check clean mutate mutate-check
+.PHONY: ci ci-fork fork-env build sizes test test-fork fullline-invariants reqs reqs-strict audit-index stdjson fmt-check clean mutate mutate-check
 
-ci: build sizes test reqs
+ci: build sizes test reqs audit-index
 
 # `forge build` with no warnings: -D warnings turns any solc/forge warning into a failure.
 build:
@@ -68,6 +69,12 @@ reqs:
 
 reqs-strict:
 	python3 ../tools/check-reqs --strict
+
+# The audit test index (IA-M): every row of ../docs/portal9/audit/AUDIT_TEST_INDEX.md names a test file and function
+# that exist at HEAD. --strict: a row whose home commit HEAD does not contain is a miss (the fix branches are merged).
+# Read-only git, no network (../tools/audit-log/README.md). Checks committed state: commit index edits first.
+audit-index:
+	python3 ../tools/audit-log/check.py --strict
 
 # DEC-6: publish standard-JSON inputs (from build-info) for every source unit.
 stdjson: build

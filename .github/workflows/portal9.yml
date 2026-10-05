@@ -59,6 +59,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           submodules: recursive
+          # Full history: `make ci` runs `audit-index` (IA-M), which resolves every AUDIT_TEST_INDEX.md row's home
+          # commit with `git merge-base --is-ancestor`; a depth-1 clone has none of them and every row would miss.
+          fetch-depth: 0
       - uses: foundry-rs/foundry-toolchain@82dee4ba654bd2146511f85f0d013af94670c4de # v1.4.0
         with:
           version: v1.7.1
