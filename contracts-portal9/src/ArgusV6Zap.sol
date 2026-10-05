@@ -36,7 +36,13 @@ interface IV3SwapPool {
 ///         Admin power (§7 "Set the Zap's whitelisted pools"): the Safe's instant `setPoolWhitelisted`. It reaches no
 ///         existing launch and no user funds (nothing is held between transactions); a bad pool can only fail a leg's
 ///         `minOut`.
-/// @dev The launch leg runs on the PoolKey the caller names; the Zap only requires one side to be a basket the
+/// @dev v2.24 §0.16 (IA2-004): in `sell` the seller's launch tokens never sit at the Zap. They are settled to the
+///      PoolManager straight from the seller (`transferFrom(seller -> PoolManager)` between `sync` and `settle`) inside
+///      the Zap's unlock, AFTER the launch swap, so the seller still holds them when the hook accrues the sell's
+///      dividend slice in `afterSwap` and keeps its pro-rata share, exactly as a direct seller does. The Zap is not
+///      excluded from dividends (§5 step 6) and never holds a launch token during a zap, so it earns no claim from one.
+///      A launch token sent to the Zap outside a zap is §15.24's accepted stray.
+///      The launch leg runs on the PoolKey the caller names; the Zap only requires one side to be a basket the
 ///      BasketFactory created. A pool whose hook misbehaves can only cost the caller who chose it (the Zap holds
 ///      nothing between calls). Constituent legs are Uniswap-v3-style pools only (both day-1 TWAP venues); a v4
 ///      constituent leg is not supported in P2b.
@@ -105,7 +111,7 @@ contract ArgusV6Zap is IArgusV6Zap, IUnlockCallback, ArgusV6SafeOwned, Reentranc
         }
 
         // The launch leg: basket in, launch tokens straight to the recipient.
-        tokensOut = _swapLaunch(p.launchKey, basketIs0, p.basketAmount, p.recipient);
+        tokensOut = _swapLaunch(p.launchKey, basketIs0, p.basketAmount, address(this), p.recipient);
         if (tokensOut < p.minTokensOut) revert Slippage(tokensOut, p.minTokensOut);
 
         _refund(pay, msg.sender);
@@ -129,10 +135,9 @@ contract ArgusV6Zap is IArgusV6Zap, IUnlockCallback, ArgusV6SafeOwned, Reentranc
             _checkEnd(o, cs);
             if (p.legs.length != cs.length) revert BadLeg(cs.length);
         }
-        IERC20(token).safeTransferFrom(msg.sender, address(this), p.tokensIn);
-
-        // The launch leg: launch tokens in, basket to the Zap; then redeem all of it.
-        uint256 basketOut = _swapLaunch(p.launchKey, !basketIs0, p.tokensIn, address(this));
+        // The launch leg: launch tokens in, paid by the seller itself inside the unlock (IA2-004), basket to the Zap; then
+        // redeem all of it.
+        uint256 basketOut = _swapLaunch(p.launchKey, !basketIs0, p.tokensIn, msg.sender, address(this));
         if (basketOut < p.minBasketOut) revert Slippage(basketOut, p.minBasketOut);
         basket.redeem(basketOut, address(this));
 
@@ -167,19 +172,22 @@ contract ArgusV6Zap is IArgusV6Zap, IUnlockCallback, ArgusV6SafeOwned, Reentranc
     }
 
     // ================================================================ v4 launch leg
-    /// @dev Exact-in on the launch pool; the input is settled from the Zap, the output taken to `to`.
-    function _swapLaunch(PoolKey calldata key, bool zeroForOne, uint256 amountIn, address to)
+    /// @dev Exact-in on the launch pool; the input is settled from `payer` (the Zap for a buy's basket; the seller for a
+    ///      sell's launch tokens, IA2-004), the output taken to `to`.
+    function _swapLaunch(PoolKey calldata key, bool zeroForOne, uint256 amountIn, address payer, address to)
         internal
         returns (uint256)
     {
         if (amountIn > uint256(type(int256).max)) revert ZeroAmount();
-        return abi.decode(poolManager.unlock(abi.encode(key, zeroForOne, amountIn, to)), (uint256));
+        return abi.decode(poolManager.unlock(abi.encode(key, zeroForOne, amountIn, payer, to)), (uint256));
     }
 
+    /// @dev Only the PoolManager, and it calls back only inside this Zap's own `unlock` (from `buy` / `sell`, both under
+    ///      the reentrancy lock), so `payer` is always the Zap or that call's own `msg.sender`.
     function unlockCallback(bytes calldata data) external returns (bytes memory) {
         if (msg.sender != address(poolManager)) revert NotPoolManager();
-        (PoolKey memory key, bool zeroForOne, uint256 amountIn, address to) =
-            abi.decode(data, (PoolKey, bool, uint256, address));
+        (PoolKey memory key, bool zeroForOne, uint256 amountIn, address payer, address to) =
+            abi.decode(data, (PoolKey, bool, uint256, address, address));
         BalanceDelta d = poolManager.swap(
             key,
             SwapParams({
@@ -197,7 +205,9 @@ contract ArgusV6Zap is IArgusV6Zap, IUnlockCallback, ArgusV6SafeOwned, Reentranc
             poolManager.sync(cin);
             // casting is safe: inAmt < 0, so -inAmt fits uint128.
             // forge-lint: disable-next-line(unsafe-typecast)
-            IERC20(Currency.unwrap(cin)).safeTransfer(address(poolManager), uint256(uint128(-inAmt)));
+            uint256 owed = uint256(uint128(-inAmt));
+            if (payer == address(this)) IERC20(Currency.unwrap(cin)).safeTransfer(address(poolManager), owed);
+            else IERC20(Currency.unwrap(cin)).safeTransferFrom(payer, address(poolManager), owed);
             poolManager.settle();
         }
         uint256 out;
