@@ -86,7 +86,8 @@ interface ISafe141 {
 ///         file under docs/portal9, e.g. a testnet rehearsal config).
 ///         FAIL CLOSED (v2.18 Q6): every entry point calls `_requireReady`, which reverts while any required address is
 ///         null, or has no code where code is required (the Safe, the lock vault), or the chain id differs, or (IA3-005,
-///         v2.24 §0.16; IA-R3b) the Safe is not a Safe v1.4.1 or v1.5.0 proxy with the §7 shape (`_safeChecks`).
+///         v2.24 §0.16; IA-R3b) the Safe is not a Safe v1.4.1 or v1.5.0 proxy with the §7 shape, or the pauser is one
+///         of its owners (`_safeChecks`).
 ///         TWO BUILDS (measured, R17): compiling with `--libraries` changes EVERY contract's CBOR metadata hash, the
 ///         library's own included. So everything except the Portal is deployed from the plain build (stage A,
 ///         `DeployPortal9Line`), and the Portal from the build linked to the library's precomputed CREATE2 address
@@ -101,7 +102,7 @@ abstract contract Portal9DeployBase is Script {
     // no guard, the deploy key not an owner. IA-R3b (M's Q1 answer): Safe v1.4.1 AND v1.5.0, plain and L2, and nothing
     // else; a v1.5.0 proxy must also have no module guard. Slots and sentinel from safe-smart-account (GuardManager,
     // ModuleManager; the guard slot and the sentinel are the same in both versions).
-    uint256 internal constant N_SAFE_CHECKS = 9;
+    uint256 internal constant N_SAFE_CHECKS = 10;
     uint256 internal constant MIN_SAFE_THRESHOLD = 2;
     string internal constant SAFE_V141 = "1.4.1";
     string internal constant SAFE_V150 = "1.5.0";
@@ -195,6 +196,7 @@ abstract contract Portal9DeployBase is Script {
         what[5] = "Portal9: the Safe proxy's singleton (slot 0) is not a config safeChecks.singletons entry (IA3-005)";
         what[6] = "Portal9: the Safe's VERSION() is not its singleton's config version, or not 1.4.1 / 1.5.0 (IA-R3b)";
         what[7] = "Portal9: the Safe v1.5.0 has a module guard set (IA-R3b)";
+        what[9] = "Portal9: the pauser is an owner of the Safe (7, IA-R3b)";
         what[8] =
             "Portal9: the Safe's fallback handler is neither zero nor its version's config fallbackHandlers entry (IA-R3b)";
 
@@ -203,8 +205,10 @@ abstract contract Portal9DeployBase is Script {
         if (s && r.length >= 64) owners = abi.decode(r, (address[]));
         ok[0] = owners.length > 0;
         ok[1] = ok[0];
+        ok[9] = ok[0]; // IA-R3b Q3 (IA3-006's list, now the gate's too): the pauser is a separate key (§7)
         for (uint256 i; i < owners.length; ++i) {
             if (owners[i] == c.deployer) ok[1] = false;
+            if (owners[i] == c.pauser) ok[9] = false;
         }
 
         (s, r) = c.safe.staticcall(abi.encodeCall(ISafe141.getThreshold, ()));

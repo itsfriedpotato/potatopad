@@ -17,7 +17,7 @@ import {IArgusV6TakeoverDesk} from "../src/interfaces/IArgusV6TakeoverDesk.sol";
 import {IArgusV6BasketFactory} from "../src/interfaces/IArgusV6Baskets.sol";
 import {ArgusV6PriceVenueKinds as Kinds} from "../src/libraries/ArgusV6PriceVenueKinds.sol";
 import {QuoteKind, PricePool, PricePoolSpec, VenueKind} from "../src/types/ArgusV6Types.sol";
-import {Portal9Cfg, Portal9Line, ISafe141} from "./Portal9DeployBase.sol";
+import {Portal9Cfg, Portal9Line} from "./Portal9DeployBase.sol";
 import {Portal9Bundles} from "./Portal9SafeBundle.s.sol";
 import {Portal9PortalStage} from "./Portal9PortalStage.sol";
 
@@ -228,17 +228,9 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
             _eqA(ISafeOwned9(owned[i]).safe(), c.safe, "safe() of a Safe-owned singleton");
         }
         _eqA(ArgusV6LineControl(l.lineControl).pauser(), c.pauser, "LineControl.pauser()");
-        // IA3-006: the pauser is a separate key (§7): not the Safe (also refused by the gate) and not a Safe owner.
+        // IA3-006: the pauser is a separate key (§7): not the Safe (also refused by the gate) and not a Safe owner
+        // (IA-R3b Q3: now one of `_safeChecks`, so the gate refuses it too and `_checkSafe` reports it).
         _ok(c.pauser != c.safe, "the pauser is not the Safe");
-        (bool s, bytes memory r) = c.safe.staticcall(abi.encodeCall(ISafe141.getOwners, ()));
-        bool owner = !s || r.length < 64;
-        if (!owner) {
-            address[] memory owners = abi.decode(r, (address[]));
-            for (uint256 i; i < owners.length; ++i) {
-                if (owners[i] == c.pauser) owner = true;
-            }
-        }
-        _ok(!owner, "the pauser is not an owner of the Safe (7)");
     }
 
     function _checkConfig(Portal9Cfg memory c, Portal9Line memory l) internal {

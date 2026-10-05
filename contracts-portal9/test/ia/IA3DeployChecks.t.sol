@@ -221,6 +221,7 @@ contract IA3DeployChecksTest is Test {
         assertFalse(ok[6], "VERSION");
         assertFalse(ok[7], "module guard (version unknown)");
         assertFalse(ok[8], "fallback handler (version unknown)");
+        assertFalse(ok[9], "pauser not an owner (getOwners fails)");
         _refuses(c, 0);
     }
 
@@ -255,6 +256,16 @@ contract IA3DeployChecksTest is Test {
         o[1] = DEPLOYER;
         o[2] = address(0x0C0C);
         _refuses(_cfg(address(new IA3MockSafe(SINGLETON, o, 2))), 1);
+    }
+
+    /// @notice IA-R3b Q3: the deploy gate (not only the checker) refuses a pauser that is a Safe owner.
+    function test_IA_R3b_refusesThePauserAsAnOwner() public {
+        address[] memory o = _owners();
+        o[2] = address(0x9A05); // _cfg's pauser
+        _refuses(_cfg(address(new IA3MockSafe(SINGLETON, o, 2))), 9);
+        IA3MockSafe s = new IA3MockSafe(SINGLETON_150, o, 2);
+        s.set(address(0), "1.5.0", false, false);
+        _refuses(_cfg(address(s)), 9);
     }
 
     function test_IA3_005_refusesThresholdOne() public {

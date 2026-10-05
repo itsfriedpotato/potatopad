@@ -30,7 +30,8 @@ contract IAR3bModuleGuard {
 /// @title SafeVersionsFork - IA-R3b (M's IA_R3_REPORT answers Q1 / Q2 / Q3) on Arc's REAL Safe contracts, read-only fork
 /// @notice The deploy gate admits Safe v1.4.1 and v1.5.0 proxies (plain and L2 singletons, from the committed config's
 ///         `safeChecks`), refuses a v1.5.0 proxy with a module guard, refuses any other version (a real v1.3.0 proxy),
-///         and admits only no fallback handler or the Safe's own version's CompatibilityFallbackHandler. Every Safe is created through its version's SafeProxyFactory on Arc; every change to one is a Safe
+///         admits only no fallback handler or the Safe's own version's CompatibilityFallbackHandler, and refuses a
+///         pauser that is a Safe owner. Every Safe is created through its version's SafeProxyFactory on Arc; every change to one is a Safe
 ///         transaction with two owners' approvals (`_safeExec`). The offline one-per-refusal tests: test/ia/IA3DeployChecks.
 contract SafeVersionsForkTest is SafeV141Fixture {
     uint256 constant PIN = 23_926_200;
@@ -146,6 +147,22 @@ contract SafeVersionsForkTest is SafeV141Fixture {
             vm.expectRevert(bytes(err));
             h.requireReady(_with(safe));
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.setFallbackHandler, (address(0))), 0);
+            h.requireReady(_with(safe));
+        }
+    }
+
+    /// @notice IA-R3b Q3 on real proxies: the deploy gate refuses a pauser that a Safe transaction made an owner, on
+    ///         each version, and passes again once it is removed.
+    function test_IA_R3b_gateRefusesThePauserAsAnOwner() public {
+        address[2] memory singletons = [SAFE_SINGLETON_L2, SAFE150_SINGLETON_L2];
+        for (uint256 i; i < 2; ++i) {
+            address safe = _newSafe(singletons[i], 2, 0x70 + i);
+            h.requireReady(_with(safe));
+            _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.addOwnerWithThreshold, (cfg.pauser, 2)), 0);
+            assertEq(ISafeV141(safe).getOwners()[0], cfg.pauser);
+            vm.expectRevert(bytes("Portal9: the pauser is an owner of the Safe (7, IA-R3b)"));
+            h.requireReady(_with(safe));
+            _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.removeOwner, (address(0x1), cfg.pauser, 2)), 0);
             h.requireReady(_with(safe));
         }
     }
