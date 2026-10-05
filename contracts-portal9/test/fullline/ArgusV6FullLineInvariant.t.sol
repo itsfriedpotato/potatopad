@@ -12,6 +12,9 @@ import {PoolId} from "v4-core/types/PoolId.sol";
 import {PoolKey} from "v4-core/types/PoolKey.sol";
 import {BalanceDelta} from "v4-core/types/BalanceDelta.sol";
 import {ModifyLiquidityParams, SwapParams} from "v4-core/types/PoolOperation.sol";
+import {Currency} from "v4-core/types/Currency.sol";
+import {IHooks} from "v4-core/interfaces/IHooks.sol";
+import {DeltaResolver} from "v4-periphery/src/base/DeltaResolver.sol";
 import {ArgusV6Escrow} from "../../src/ArgusV6Escrow.sol";
 import {ArgusV6Fees} from "../../src/libraries/ArgusV6Fees.sol";
 import {IArgusV6Token} from "../../src/interfaces/IArgusV6Token.sol";
@@ -56,6 +59,45 @@ contract OutsiderLiquidity is IUnlockCallback {
         PoolKey memory key = abi.decode(data, (PoolKey));
         pm.modifyLiquidity(key, ModifyLiquidityParams(-887_200, 887_200, 1e9, bytes32(0)), "");
         revert Added();
+    }
+}
+
+/// @notice I-12 probe (v2.24, IA1-001): anyone's `PoolManager.donate` to a launch pool, in either currency or both.
+///         The hook (0x28EC) must refuse every one. If the PoolManager ever accepts one, the callback reverts with
+///         `Donated()` (nothing is paid, and an accepted donation is told apart from a refusal) and `accepted` counts
+///         it. Kept outside the fixture contract, which is at the assembler's code-size limit.
+contract DonationProbe is IUnlockCallback {
+    error Donated();
+
+    IPoolManager immutable pm;
+    address immutable owner;
+    uint256 public attempts;
+    uint256 public accepted;
+
+    constructor(IPoolManager pm_) {
+        pm = pm_;
+        owner = msg.sender;
+    }
+
+    /// @notice The fuzzer's action (this probe is a second invariant target): one donation of `a0` / `a1` (each below
+    ///         1e24) to launch `i % 5`'s pool.
+    function donate(uint256 i, uint256 a0, uint256 a1) external {
+        (address token, address quote,, address hook,,) = ArgusV6FullLineInvariantTest(owner).lsOf(i % 5);
+        (address c0, address c1) = token < quote ? (token, quote) : (quote, token);
+        PoolKey memory key = PoolKey(Currency.wrap(c0), Currency.wrap(c1), 0x800000, 200, IHooks(hook));
+        ++attempts;
+        try pm.unlock(abi.encode(key, a0 % 1e24, a1 % 1e24)) {
+            ++accepted;
+        } catch (bytes memory err) {
+            // forge-lint: disable-next-line(unsafe-typecast) -- the selector is the first four bytes by definition
+            if (bytes4(err) == Donated.selector) ++accepted;
+        }
+    }
+
+    function unlockCallback(bytes calldata data) external returns (bytes memory) {
+        (PoolKey memory key, uint256 a0, uint256 a1) = abi.decode(data, (PoolKey, uint256, uint256));
+        pm.donate(key, a0, a1, "");
+        revert Donated();
     }
 }
 
@@ -171,9 +213,10 @@ contract FullLineHandler {
 ///         - L4: Q18 (18, $2, real v3 TWAP reader), SPLIT(2), 5%/3%
 ///         The handler drives every user and Safe action across the line (4 swap shapes, cranks, claims, identity
 ///         claims, the router, the CTO desk, blocklisting, a broken oracle, the pause, outsider liquidity, factory pokes,
-///         same-block sandwiches, basket mint/redeem); each `act*` keeps ghost state that the invariants read. No
-///         invariant is weakened: each assertion is the §9.1 statement or a system-level consequence of it, and the
-///         report says which part of each I-n a handler can reach.
+///         same-block sandwiches, basket mint/redeem, and (v2.24) donations to the launch pools through
+///         `DonationProbe`); each `act*` keeps ghost state that the invariants read. No invariant is weakened: each
+///         assertion is the §9.1 statement or a system-level consequence of it, and the report says which part of each
+///         I-n a handler can reach.
 /// @dev Runs and depth: the ONE recorded exception to v2.19 §0.11 Q8 (no suite lowers its own runs below the default),
 ///      decided in v2.22 §0.14 R16a Q1 (option b). The default profile keeps 32 × 100 so `make ci` stays a few
 ///      minutes; the `ci` profile runs the profile defaults, 512 × 500 (~30 min); the audit tag (R16c) runs it at
@@ -205,6 +248,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     MockBlocklistToken qb;
     FullLineHandler handler;
     OutsiderLiquidity outsider;
+    DonationProbe public donor;
     LaunchParams pausedLaunch;
 
     // ---------------------------------------------------------------- ghosts
@@ -231,6 +275,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     uint256 public crankCalls;
     uint256 public crankExecuted;
     uint256 public crankReverts;
+    uint256 public crankRevertsDelta; // v2.24: reverts carrying the PositionManager's DeltaNotNegative (IA1-001)
     uint256 public crankRevertsAR5;
     uint256 public crankBad;
     string public crankBadWhy;
@@ -305,8 +350,13 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
         }
         routerTokens = [USDC, address(qb), Q18, address(basket)];
         outsider = new OutsiderLiquidity(pm);
+        donor = new DonationProbe(pm);
         handler = new FullLineHandler(this);
         targetContract(address(handler));
+        // v2.24 (IA1-001): donations, refused by every launch hook. Only `donate` is fuzzed on the probe.
+        bytes4[] memory donateOnly = new bytes4[](1);
+        donateOnly[0] = DonationProbe.donate.selector;
+        targetSelector(FuzzSelector(address(donor), donateOnly));
     }
 
     function _setUpLaunch(uint256 i, address quote, bool quoteLow, PayoutConfig memory payout, uint16 b, uint16 s)
@@ -572,12 +622,15 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
         vm.startPrank(KEEPER, KEEPER);
         which = which % 3;
         bool ok;
-        if (which == 0) (ok,) = executor.call(abi.encodeCall(IArgusV6LaneExecutor.crank, (l.token)));
-        else if (which == 1) (ok,) = executor.call(abi.encodeCall(IArgusV6LaneExecutor.crankBuy, (l.token)));
-        else (ok,) = executor.call(abi.encodeCall(IArgusV6LaneExecutor.crankLiquidity, (l.token)));
+        bytes memory ret;
+        if (which == 0) (ok, ret) = executor.call(abi.encodeCall(IArgusV6LaneExecutor.crank, (l.token)));
+        else if (which == 1) (ok, ret) = executor.call(abi.encodeCall(IArgusV6LaneExecutor.crankBuy, (l.token)));
+        else (ok, ret) = executor.call(abi.encodeCall(IArgusV6LaneExecutor.crankLiquidity, (l.token)));
         vm.stopPrank();
         Vm.Log[] memory logs = vm.getRecordedLogs();
         if (!ok) {
+            // forge-lint: disable-next-line(unsafe-typecast) -- the selector is the first four bytes by definition
+            if (bytes4(ret) == DeltaResolver.DeltaNotNegative.selector) ++crankRevertsDelta;
             _crankReverted(l);
             return;
         }
@@ -1172,6 +1225,8 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: ci.invariant.depth = 500
     function invariant_I_12_laneExecutor() public view {
         assertEq(crankReverts, 0, "I-12: a crank reverted (skips never revert)");
+        assertEq(crankRevertsDelta, 0, "I-12: a crank reverted DeltaNotNegative (IA1-001)");
+        assertEq(donor.accepted(), 0, "I-12: a donation reached a launch pool (IA1-001)");
         assertEq(crankBad, 0, crankBadWhy);
         assertEq(refBad, 0, "I-12: the reference moved more than MAX_STEP per block");
     }
@@ -1252,6 +1307,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
         emit log_named_uint("paused-launch attempts", pausedLaunchAttempts);
         emit log_named_uint("bond latches", bondLatched);
         emit log_named_uint("outsider liquidity attempts", outsiderAttempts);
+        emit log_named_uint("donation attempts (all refused)", donor.attempts());
         emit log_named_uint("factory pokes", factoryPokes);
         emit log_named_uint("sandwiches", sandwiches);
     }
