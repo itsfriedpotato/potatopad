@@ -1,0 +1,30 @@
+{
+ "contract": "ArgusV6TaxHook (IA-R1: the donation refusal, R-HOOK-1 bits)",
+ "file": "src/ArgusV6TaxHook.sol",
+ "tests": [
+  "test/ia/IAR1DonationRefused.t.sol",
+  "test/ia/IA1Findings.t.sol",
+  "test/ia/IA3Findings.t.sol",
+  "test/p1c/ArgusV6TaxHook.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "H1",
+   "desc": "beforeDonate accepts the donation (IA1-001 layer 1 regress)",
+   "find": "        revert DonationRefused();",
+   "replace": "        return IHooks.beforeDonate.selector;"
+  },
+  {
+   "id": "H2",
+   "desc": "HOOK_FLAGS without BEFORE_DONATE (0x28CC): the PoolManager never calls beforeDonate",
+   "find": "        | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG | Hooks.BEFORE_DONATE_FLAG",
+   "replace": "        | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG"
+  },
+  {
+   "id": "H3",
+   "desc": "HOOK_FLAGS with AFTER_DONATE instead of BEFORE_DONATE",
+   "find": "        | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG | Hooks.BEFORE_DONATE_FLAG",
+   "replace": "        | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG | Hooks.AFTER_DONATE_FLAG"
+  }
+ ]
+}

@@ -4,7 +4,8 @@
  "tests": [
   "test/p1a/ArgusV6QuoteRegistry.t.sol",
   "test/p2b/ArgusV6Baskets.t.sol",
-  "test/p1c/ArgusV6TaxHookBond.t.sol"
+  "test/p1c/ArgusV6TaxHookBond.t.sol",
+  "test/ia/IA1RegistryFindings.t.sol"
  ],
  "mutants": [
   {
@@ -114,6 +115,18 @@
    "desc": "the bond refresh reads the first pool's spot path with the low-gas revert (revertOnLowGas true)",
    "find": "(bool readOk, uint256 p) = _read(pools[0], q.decimals, false);",
    "replace": "(bool readOk, uint256 p) = _read(pools[0], q.decimals, true);"
+  },
+  {
+   "id": "Q19",
+   "desc": "two current-price pools allowed again (IA1-002 regress) [IA-R1 2]",
+   "find": "if (currentOnly > 1) revert TooManyCurrentPricePools(currentOnly);",
+   "replace": "if (currentOnly > 2) revert TooManyCurrentPricePools(currentOnly);"
+  },
+  {
+   "id": "Q20",
+   "desc": "current-price pools counted only past the second entry [IA-R1 2]",
+   "find": "            if (entries[i].currentPriceOnly) ++currentOnly;",
+   "replace": "            if (entries[i].currentPriceOnly && i > 1) ++currentOnly;"
   }
  ]
 }
