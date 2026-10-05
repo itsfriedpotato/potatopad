@@ -1,5 +1,6 @@
 # Portal 9 CI gates (P0 Step 5). Every target is read-only on chain; nothing broadcasts.
-#   make ci      -> build (no warnings) + sizes + test (no fork suites) + reqs + audit-index. Deterministic, no network
+#   make ci      -> build (no warnings) + sizes + test (no fork suites) + reqs + audit-index + pytests. Deterministic,
+#                   no network
 #                   (v2.20 R15b Q5).
 #   make ci-fork -> build (no warnings) + the fork suites only (test/*/fork/*); refuses to run without ARC_RPC_URL.
 #                   One test thread by default (FORK_THREADS=<n> overrides it).
@@ -8,9 +9,9 @@
 SHELL := /bin/bash
 MAX_RUNTIME_BYTES ?= 24000   # PRD R-POR-12 / §9.2: every contract < 24,000 bytes (stricter than EIP-170's 24,576)
 
-.PHONY: ci ci-fork fork-env build sizes test test-fork fullline-invariants reqs reqs-strict audit-index stdjson fmt-check clean mutate mutate-check
+.PHONY: ci ci-fork fork-env build sizes test test-fork fullline-invariants reqs reqs-strict audit-index pytests stdjson fmt-check clean mutate mutate-check
 
-ci: build sizes test reqs audit-index
+ci: build sizes test reqs audit-index pytests
 
 # `forge build` with no warnings: -D warnings turns any solc/forge warning into a failure.
 build:
@@ -75,6 +76,18 @@ reqs-strict:
 # Read-only git, no network (../tools/audit-log/README.md). Checks committed state: commit index edits first.
 audit-index:
 	python3 ../tools/audit-log/check.py --strict
+
+# IA-F3b Q2 (M's answer, IA-M2): the off-chain tools' unit tests (stdlib only, offline, < 1 s). Each directory is a
+# `unittest discover` root (test_*.py); a directory that runs 0 tests fails, so a moved or renamed file cannot pass
+# silently. measure.py has no unit tests of its own; any test_*.py added beside it is picked up.
+PYTEST_DIRS := ../tools/deploy-config
+pytests:
+	@set -e; for d in $(PYTEST_DIRS); do \
+		out=$$(python3 -m unittest discover -s "$$d" -p 'test_*.py' 2>&1) || { echo "$$out"; echo "pytests: $$d FAILED" >&2; exit 1; }; \
+		n=$$(echo "$$out" | sed -n 's/^Ran \([0-9]*\) tests\{0,1\} in .*/\1/p'); \
+		if [ -z "$$n" ] || [ "$$n" -eq 0 ]; then echo "$$out"; echo "pytests: $$d ran 0 tests" >&2; exit 1; fi; \
+		echo "pytests: $$d: $$n passed"; \
+	done
 
 # DEC-6: publish standard-JSON inputs (from build-info) for every source unit.
 stdjson: build

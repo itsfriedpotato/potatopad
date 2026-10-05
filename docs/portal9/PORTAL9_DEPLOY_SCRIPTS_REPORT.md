@@ -94,6 +94,16 @@ On the fork: 0 mismatches after bundle 1 and after bundle 2; **exactly 1** after
 - **The Safe** (IA3-005, the deploy gate's own checks, each logged): `getOwners()` answers (no silent skip) and excludes
   the deploy key; threshold ≥ 2; no module (`getModulesPaginated`); no guard (GuardManager's slot); slot 0 (the proxy's
   singleton) is one of the config's `safeChecks.singletons` (Safe v1.4.1, read from Arc); `VERSION()` is `1.4.1`.
+  Since IA-F3 (IA-V-A V-A-02), check 13 also requires the Safe's **own** runtime code (`extcodehash`) to be the
+  SafeProxy of its singleton's version (`safeChecks.proxyCodeHashes`). Without it, a contract that keeps a listed
+  singleton in slot 0 and delegates to it, plus a one-key entry point, passed all 13 earlier checks
+  (`SafeProxyCodeFork.t.sol`). Since IA-F3b, check 15 requires the Safe's `nonce()` to equal the number of Safe
+  transactions expected by then: 0 at stages A and B, `PORTAL9_SAFE_NONCE` for the checker and the canary (`tools/portal9-deploy
+  check --safe-nonce N`; unset fails). 15 checks in all.
+- **What no on-chain check can see** (IA-F3b): `setup`'s `(to, data)` delegatecall can write a module or owner entry
+  that `getModulesPaginated` / `getOwners` never list; such a Safe passes all 15 checks
+  (`SafeSetupDelegatecallFork.t.sol`). So the Safe's **creation transaction** is verified off chain,
+  `tools/portal9-deploy safe-creation` (§5.3 step 4), and check 15 proves nothing ran after it before stage B.
 - **The Portal** (IA3-006): its CREATE2 address re-derived from the **linked** build, and its immutables (`deployer`,
   `poolManager`, `positionManager`, `universalRouter`, `lineControl`, `quoteRegistry`, `feeRouter`).
 - **The router's basket factory** answers `isBasket(address(0)) == false` (IA2-002).
@@ -146,7 +156,8 @@ cd contracts-portal9 && forge script script/DeployPortal9Line.s.sol:DeployPortal
 
 | Input | Where | Rule |
 |---|---|---|
-| Safe | `addresses.safe` | new Safe **v1.4.1 or v1.5.0** proxy, plain or L2 (its singleton in `safeChecks.singletons`, its `VERSION()` that singleton's `singletonVersions` entry; any other version is refused), no module, no guard, the module-guard slot empty (on every version, IA-R3c), fallback handler zero or the CompatibilityFallbackHandler of its version (`safeChecks.fallbackHandlers`), the singleton's and a non-zero handler's code hash equal to `safeChecks.singletonCodeHashes` / `fallbackHandlerCodeHashes` (IA-R3c), threshold ≥ 2, neither the deploy key, the pauser, any `addresses.hotKeys` entry, nor a non-null `addresses.canaryTrader` / `keeper` an owner; every point checked by the gate and the checker (§10 step 1, IA3-005, IA-R3b, IA-R3c, IA-R3d) |
+| Safe | `addresses.safe` | new Safe **v1.4.1 or v1.5.0** proxy, plain or L2 (its singleton in `safeChecks.singletons`, its `VERSION()` that singleton's `singletonVersions` entry; any other version is refused), no module, no guard, the module-guard slot empty (on every version, IA-R3c), fallback handler zero or the CompatibilityFallbackHandler of its version (`safeChecks.fallbackHandlers`), the singleton's and a non-zero handler's code hash equal to `safeChecks.singletonCodeHashes` / `fallbackHandlerCodeHashes` (IA-R3c), **its own code the SafeProxy runtime of its version** (`safeChecks.proxyCodeHashes`; so create it through that version's canonical SafeProxyFactory, `safeChecks.proxyFactories`, as the Safe UI does; IA-F3, V-A-02), threshold ≥ 2, neither the deploy key, the pauser, any `addresses.hotKeys` entry, nor a non-null `addresses.canaryTrader` / `keeper` an owner; every point checked by the gate and the checker (§10 step 1, IA3-005, IA-R3b, IA-R3c, IA-R3d, IA-F3). **IA-F3b: the team creates it itself, in the Safe UI on Arc, and the creation transaction does nothing else** (no other call batched with it, no "setup" module or transaction added in the UI); `nonce()` 0 until bundle 1 (check 15) |
+| Safe creation transaction | `addresses.safeCreationTx` (committed `null`) | IA-F3b: the hash of the transaction that created `addresses.safe`, copied from the Safe UI or the explorer. `tools/portal9-deploy safe-creation` refuses while it is null, and refuses unless that transaction is exactly the Safe UI's creation (§5.3 step 4). IA-M2 (IA-F3b Q1): **every forge entry point** (both stages, their predictions, the bundles, both checkers, the canary) also refuses a config that sets `addresses.safe` with this field null, so a forgotten hash cannot reach stage A; forge only checks that it is recorded, `safe-creation` verifies it. `measure.py --write` keeps it |
 | Pauser | `addresses.pauser` | a separate key; can only pause; not a Safe owner (the gate refuses it, IA-R3b Q3) |
 | Deploy key | `addresses.deployer` | not the hot EOA; signs stages A and B only |
 | Hot keys | `addresses.hotKeys` (a list; committed empty) | every EOA that signs operationally: the canary trader, keeper or crank keys, desk ops. M fills it with the deploy addresses. None may be a Safe owner, null, or the Safe (the gate and the checker refuse; IA-R3c 3). The gate and the checker check `hotKeys` ∪ {`canaryTrader`, `keeper`} (each when non-null), so those two need not be listed; listing them too is harmless (IA-R3d 1). `measure.py --write` keeps it |
@@ -209,6 +220,8 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
      `git checkout "$AUDIT"` (detached; never reuse a checkout that has built before: its `out/` and `cache/` may
      predate a settings change, as above), then `git submodule update --init --recursive` and
      `cd contracts-portal9 && forge clean` (the one `forge clean`; keep `AUDIT` set in this shell for every assert);
+   - the team creates the Safe in the Safe UI on Arc (§5.1: nothing else in that transaction) and records its
+     creation transaction hash in `addresses.safeCreationTx` (IA-F3b);
    - fill the six addresses in `docs/portal9/deploy/portal9-deploy-config.json` (the Safe and the lock vault must have code),
      and `canaryTrader` and `keeper` (v2.22 R17c Q5; only step 12 needs them, and it refuses while either is null);
    - re-measure at the head: `tools/deploy-config/measure.py --block <head> --no-head --write`;
@@ -221,6 +234,16 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
    - `tools/portal9-deploy bundle` (the two batch files plus their `.md` notes; the canary batches come later, step 12.2)
    - `tools/portal9-deploy etherscan --verify` (generated, not committed, v2.20 Q12)
 4. **Stage A**, simulate then broadcast. **Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0) before each `forge script`.
+   - **First, the Safe's creation transaction (IA-F3b), FAIL CLOSED:**
+     `tools/portal9-deploy safe-creation --rpc-url "$ARC_RPC_URL"` must exit 0 and print `Safe creation verified`.
+     It refuses while `addresses.safeCreationTx` is null, and unless that transaction is the Safe UI's creation of
+     `addresses.safe` and nothing else: `createProxyWithNonce` on its version's canonical SafeProxyFactory, a listed
+     singleton, `setup`'s delegatecall none or exactly `SafeToL2Setup.setupToL2(<SafeL2>)`, the handler zero or its
+     version's, payment 0, `ProxyCreation` naming the Safe, and no other log from the Safe or any other contract. A
+     refusal is a stop: do not run stage A; create a new Safe (§5.1) and start again from step 1. No on-chain check
+     replaces this one (§3.4).
+   - Stage A and stage B also require the Safe's `nonce()` to be **0** (gate check 15): the Safe executes nothing
+     before bundle 1, so its storage is exactly what the verified creation wrote.
    - `cd contracts-portal9 && forge script script/DeployPortal9Line.s.sol:DeployPortal9Line --rpc-url "$ARC_RPC_URL" --sender <deployer>`
    - then the same with `--broadcast --slow <wallet flag>`.
    - 16 transactions, 35.6M gas.
@@ -237,10 +260,18 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
 8. **Bundle 2:** `portal9-safe-bundle-baskets.json`, 6 transactions, ~3.1M gas.
 9. **Signer set:** the Safe calls `IdentityClaims.setSignerSet(<line.identitySigners.signers>, 2)` (3 signers,
    ascending; IA3-006 moved this before the checker).
-10. **Checker (both builds):** **Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0), then `tools/portal9-deploy check --rpc-url "$ARC_RPC_URL"` must print `Portal9 check passed`
+10. **Checker (both builds):** **Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0), then `tools/portal9-deploy check --rpc-url "$ARC_RPC_URL" --safe-nonce 3` must print `Safe creation verified` and then `Portal9 check passed`
     twice (plain build: the line, the config, the Safe, the signer set; linked build: the Portal re-derived). R18
     measured 158 checks before IA-R3 added the Safe, the Portal's immutables, every price-pool field, the desk and
     the signer set.
+    **The Safe-transaction count (IA-F3b, gate check 15).** `--safe-nonce` is the number of Safe transactions executed
+    so far, which the Safe's `nonce()` must equal exactly. Each Transaction Builder batch is ONE Safe transaction
+    (MultiSendCallOnly). From this section: steps 1-5 none (0, also enforced at stages A and B); step 6 bundle 1 (1);
+    step 7 is a transfer *to* the Safe (none); step 8 bundle 2 (2); step 9 the signer set (3). So **3 at step 10 and
+    step 12.2**; step 12.3's seven canary files (10) and step 12.4's fund (**11 at steps 12.5-12.7**); step 12.8's
+    claims (**12 at step 12.11**). Add one for every rejection the Safe executes (§5.4 burns a nonce this way), and record
+    each in the session log. A Safe transaction that reverts as a whole uses no nonce. A mismatch is a stop: find the
+    unexpected Safe transaction in the Safe's history before anything else.
 11. **Verify:** submit the Etherscan inputs and Sourcify; byte-match (§10 step 5).
 12. **The canary, all while launches stay paused** (v2.22 §10 step 6, R18 Q1, R17c; updated in R17d). Launches open
     to the public only at step 12.11. `<lc>`, `<portal>`, `<registry>`, `<desk>` are the predicted LineControl, Portal, CreatorRegistry and
@@ -250,7 +281,7 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
        the batches approve exactly `maxSeedQuote`), and the trader's buys, which the Safe passes on in step 12.4 (the
        totals are in `portal9-safe-bundle-canary-fund.md` once step 12.2 has written it).
     2. **Write the canary batches** (read-only, nothing sent; after the checker, while paused). **Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0), then
-       `tools/portal9-deploy bundle --rpc-url "$ARC_RPC_URL"`. It refuses while `addresses.canaryTrader` or
+       `tools/portal9-deploy bundle --rpc-url "$ARC_RPC_URL" --safe-nonce 3`. It refuses while `addresses.canaryTrader` or
        `addresses.keeper` is null. It writes `portal9-safe-bundle-canary-<name>.json` per admitted quote and standard
        basket (USDC, EURC, cirBTC, WETH, ARGUS, bUSDC-EURC, bUSDC-ARGUS), `portal9-safe-bundle-canary-fund.json` and
        `portal9-safe-bundle-canary-claims.json`, each with its `.md`. Each canary file is ONE Safe transaction of **5
@@ -281,12 +312,12 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
        trader a little extra USDC.
     5. **Canary trades** by `addresses.canaryTrader` (the script refuses any other sender), 8 rounds at least one block
        apart, after the hook's 3-second window. **Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0) before each run:
-       `CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url "$ARC_RPC_URL" --sender <canaryTrader> --broadcast --slow <wallet flag>`
+       `PORTAL9_SAFE_NONCE=11 CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Trade --rpc-url "$ARC_RPC_URL" --sender <canaryTrader> --broadcast --slow <wallet flag>`
        ($50 per buy at the live price through Arc's UniversalRouter, 6-field v4 struct; only `launch` is paused, I-13).
-    6. **Wait for the references** (**Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0) before each run): `CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$ARC_RPC_URL"`
+    6. **Wait for the references** (**Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0) before each run): `PORTAL9_SAFE_NONCE=11 CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$ARC_RPC_URL"`
        (read-only) until `PORTAL9_CANARY_CONVERGED 7/7`. Its `PORTAL9_CANARY_TOKEN <name> <token> <creator> <payee>`
        lines must show the Safe twice.
-    7. **Every lane cranked by the keeper** (`addresses.keeper`; the script refuses any other sender; **Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0)): `CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Crank --rpc-url "$ARC_RPC_URL" --sender <keeper> --broadcast --slow <wallet flag>`.
+    7. **Every lane cranked by the keeper** (`addresses.keeper`; the script refuses any other sender; **Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0)): `PORTAL9_SAFE_NONCE=11 CANARY_CREATOR=<safe> forge script script/CanaryPortal9.s.sol:CanaryPortal9Crank --rpc-url "$ARC_RPC_URL" --sender <keeper> --broadcast --slow <wallet flag>`.
     8. **The Safe's creator claim:** the Safe executes `portal9-safe-bundle-canary-claims.json` (one Safe transaction,
        `claimCreator()` on each canary escrow; pays the Safe).
     9. **The CTO and recovery dry-runs**, `eth_call` only (no transaction, no state change), per canary token from step
@@ -296,8 +327,46 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
        Each must return without a revert; `creatorOfRecord(<token>)` is still the Safe afterwards.
     10. Seed the per-launch exact-match verifications from the canary's contracts (§10 step 5).
     11. **The checker again, then the Safe unpauses for good** (IA3-006, v2.24 §0.16). **Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0), then `tools/portal9-deploy check
-        --rpc-url "$ARC_RPC_URL"` must pass (both builds, the signer set included) immediately before the Safe's
+        --rpc-url "$ARC_RPC_URL" --safe-nonce 12` must pass (both builds, the signer set included) immediately before the Safe's
         `LineControl.unpause()`; `launchesPaused()` then prints `false`. A failing checker means no unpause.
+
+### 5.4 After launch: the Safe approves a payout change (IA2-001, v2.24 §0.16; IA-V-A V-A-09)
+
+A payout leg's current wallet asks for a new wallet with `requestPayoutChange(token, leg, newWallet)` (event
+`PayoutChangeRequested`). The Safe applies it with `approvePayoutRequest(token, leg, expectedWallet)`. The call
+reverts `RequestMismatch` unless the pending request still names exactly `expectedWallet`, so the Safe signs the
+wallet it reviewed, not whatever the request says when the transaction lands. **No bundle or script builds this call**
+(IA-F3: 0 occurrences under `contracts-portal9/script/`, `tools/` and `docs/portal9/deploy/`). The Safe builds it by
+hand, in the Transaction Builder or the Safe UI's contract interaction, **always with all three arguments**.
+
+1. **Read the request.** `<registry>` is the CreatorRegistry. On M's Mac:
+
+   ```bash
+   cast call <registry> "pendingRequest(address,uint8)(address,uint64)" <token> <leg> --rpc-url "$ARC_RPC_URL"
+   cast call <registry> "payeesOf(address)(address[])" <token> --rpc-url "$ARC_RPC_URL"
+   ```
+
+   The first prints `newAddress` and `expiresAt`. A zero `newAddress` means there is no request: stop. If `expiresAt`
+   (unix seconds) is less than a day away, the approval may land after it (`RequestExpired`); ask the payee to
+   re-request once it expires. The second prints the legs: entry `<leg>` is the wallet that made the request.
+2. **Review that wallet**, the `newAddress` from step 1 and nothing else:
+   - Confirm out of band with the leg's current payee that they asked for exactly this address (all 40 hex
+     characters, not a prefix and suffix).
+   - It is not the Safe, a line contract, a hot key or a known-bad address.
+   - If it has code, the payee says why.
+3. **Build the Safe transaction:** `approvePayoutRequest(<token>, <leg>, <the reviewed newAddress>)`. Copy the third
+   argument from step 1's output, never from the request message or a chat. Before signing, each signer re-runs step 1
+   and checks that `newAddress` is still the third argument.
+4. **Execute.** On success, `PayoutChangeApproved(token, leg, old, new)` is emitted, `pendingRequest` reads zero, and
+   `payeesOf(token)[leg]` is the new wallet.
+5. **If the Safe transaction reverts** (`RequestMismatch`: the payee cancelled and re-requested another wallet
+   meanwhile; `NoPendingRequest`; `RequestExpired`), **discard it. Never execute it later.**
+   - With `safeTxGas` 0 (the default), a reverted inner call reverts the whole `execTransaction`. The Safe's nonce is
+     not used, so the signed transaction stays executable by anyone holding the signatures. It would apply as soon as
+     the request again names that wallet.
+   - **Burn the nonce at once:** sign and execute a rejection at the same nonce (the Safe UI's "Reject": a 0-value
+     call to the Safe itself), then check `nonce()` has moved past it.
+   - Then start again at step 1, against the new request.
 
 ## 6. Gas (Arc fork, 23,926,200; execution gas measured around each call)
 

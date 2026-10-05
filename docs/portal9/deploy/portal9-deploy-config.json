@@ -151,6 +151,7 @@
   },
   "addresses": {
     "safe": null,
+    "safeCreationTx": null,
     "pauser": null,
     "deployer": null,
     "buybackWallet": null,
@@ -166,7 +167,7 @@
     "hotKeys": []
   },
   "safeChecks": {
-    "_comment": "IA3-005 (v2.24 \u00a70.16) and IA-R3b (M's Q1 answer): the deploy gate (_requireReady) and the checker refuse unless addresses.safe is a Safe v1.4.1 or v1.5.0 proxy: slot 0 (its singleton) is one of `singletons`, its VERSION() equals that singleton's `singletonVersions` entry (and is 1.4.1 or 1.5.0: the gate compiles in that set), getOwners() answers and excludes the deploy key, threshold >= 2, no module (getModulesPaginated), no guard (GuardManager's slot), no module guard (v1.5.0 ModuleManager's MODULE_GUARD_STORAGE_SLOT, empty on every version: IA-R3c), the pauser and every addresses.hotKeys entry not an owner (IA-R3b, IA-R3c), nor addresses.canaryTrader or addresses.keeper when non-null (hot keys without being listed; IA-R3d); and (M's Q2 answer) the fallback handler (FallbackManager's slot) is zero or the `fallbackHandlers` entry whose version is the Safe's. IA-R3c: extcodehash of the singleton, and of a non-zero handler, must equal its `singletonCodeHashes` / `fallbackHandlerCodeHashes` entry. Each singleton's VERSION() and every contract's runtime code hash were read on Arc at measuredAtBlock by tools/deploy-config/measure.py (eth_call, eth_getCode, read-only); each code hash equals the canonical deployment's in safe-global/safe-deployments (the handlers answer no VERSION(); the hash is what identifies their version).",
+    "_comment": "IA3-005 (v2.24 \u00a70.16) and IA-R3b (M's Q1 answer): the deploy gate (_requireReady) and the checker refuse unless addresses.safe is a Safe v1.4.1 or v1.5.0 proxy: slot 0 (its singleton) is one of `singletons`, its VERSION() equals that singleton's `singletonVersions` entry (and is 1.4.1 or 1.5.0: the gate compiles in that set), getOwners() answers and excludes the deploy key, threshold >= 2, no module (getModulesPaginated), no guard (GuardManager's slot), no module guard (v1.5.0 ModuleManager's MODULE_GUARD_STORAGE_SLOT, empty on every version: IA-R3c), the pauser and every addresses.hotKeys entry not an owner (IA-R3b, IA-R3c), nor addresses.canaryTrader or addresses.keeper when non-null (hot keys without being listed; IA-R3d); and (M's Q2 answer) the fallback handler (FallbackManager's slot) is zero or the `fallbackHandlers` entry whose version is the Safe's. IA-R3c: extcodehash of the singleton, and of a non-zero handler, must equal its `singletonCodeHashes` / `fallbackHandlerCodeHashes` entry. Each singleton's VERSION() and every contract's runtime code hash were read on Arc at measuredAtBlock by tools/deploy-config/measure.py (eth_call, eth_getCode, read-only); each code hash equals the canonical deployment's in safe-global/safe-deployments (the handlers answer no VERSION(); the hash is what identifies their version). IA-F3 (V-A-02): extcodehash of addresses.safe itself must equal the `proxyCodeHashes` entry whose `proxyVersions` entry is its singleton's version: the SafeProxy runtime, measured as the runtime each version's canonical SafeProxyFactory (`proxyFactories`, code hash = safe-deployments' `proxyFactoryCodeHashes`) deploys from its proxyCreationCode(), and equal to the code of every real proxy in `proxySamples` (each one's ProxyCreation log from that factory re-read; read at its creation block when that is after measuredAtBlock). IA-F3b: no view shows a module or owner that setup's (to, data) delegatecall wrote without linking it, so tools/deploy-config/safe_creation.py verifies addresses.safeCreationTx off chain (runbook \u00a75.3): setup's `to` is zero with empty data, or the `toL2Setups` entry of the Safe's version (code hash = safe-deployments' `toL2SetupCodeHashes`) with data exactly setupToL2(that version's SafeL2 singleton).",
     "singletons": [
       "0x41675C099F32341bf84BFc5382aF534df5C7461a",
       "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762",
@@ -206,6 +207,118 @@
     "fallbackHandlerCodeHashes": [
       "0x7c6007a5d711cea8dfd5d91f5940ec29c7f200fe511eb1fc1397b367af3c42f9",
       "0x3c6a85bcf7b563daa624b884b4e9a1b9fa5371edde7be945d998071a48f28bbc"
+    ],
+    "proxyVersions": [
+      "1.4.1",
+      "1.5.0"
+    ],
+    "proxyCodeHashes": [
+      "0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c",
+      "0x4e381985ca68b3e5d27b4425fa581c19cf33146d3f887a3cfca96f55528ea46f"
+    ],
+    "proxyFactories": [
+      "0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67",
+      "0x14F2982D601c9458F93bd70B218933A6f8165e7b"
+    ],
+    "proxyFactoryCodeHashes": [
+      "0x50c3cdc4074750a7a974204a716c999edd37482f907608d960b2b025ee0b3317",
+      "0x967dae4cda22b0c9ef7f31b010bdc1ceb0af9904b0c3dc060b5302e4c18a4529"
+    ],
+    "proxySamples": {
+      "1.4.1": [
+        {
+          "proxy": "0x602b3617b56f43b99a53d164cc476f48376267e2",
+          "singleton": "0x29fcb43b46531bca003ddc8fcb67ffe91900c762",
+          "createdAtBlock": 24389810,
+          "readAtBlock": 24389810
+        },
+        {
+          "proxy": "0x3c84978a2427c4056ea67265ab5e6e34d910cb0c",
+          "singleton": "0x29fcb43b46531bca003ddc8fcb67ffe91900c762",
+          "createdAtBlock": 24196100,
+          "readAtBlock": 24196100
+        },
+        {
+          "proxy": "0x8798245d1606712828731a238e5414eefbbbb59c",
+          "singleton": "0x29fcb43b46531bca003ddc8fcb67ffe91900c762",
+          "createdAtBlock": 23984392,
+          "readAtBlock": 23984392
+        },
+        {
+          "proxy": "0x544ebf74b3c00b5db21e365b5258a589451529e4",
+          "singleton": "0x29fcb43b46531bca003ddc8fcb67ffe91900c762",
+          "createdAtBlock": 23984396,
+          "readAtBlock": 23984396
+        }
+      ],
+      "1.5.0": [
+        {
+          "proxy": "0x9f1e49735b43af3ff923d186c57b3b43bc980768",
+          "singleton": "0xedd160febbd92e350d4d398fb636302fccd67c7e",
+          "createdAtBlock": 24424743,
+          "readAtBlock": 24424743
+        },
+        {
+          "proxy": "0x629513efef94b9e8c241b85dbd23a276ad9f8c66",
+          "singleton": "0xedd160febbd92e350d4d398fb636302fccd67c7e",
+          "createdAtBlock": 24392241,
+          "readAtBlock": 24392241
+        },
+        {
+          "proxy": "0xc8790966c69b0c69839f0b394a03c3dd2b995ecb",
+          "singleton": "0xedd160febbd92e350d4d398fb636302fccd67c7e",
+          "createdAtBlock": 24391485,
+          "readAtBlock": 24391485
+        },
+        {
+          "proxy": "0x2d79174325d5b6560b3dfa640cccca37347003ef",
+          "singleton": "0xedd160febbd92e350d4d398fb636302fccd67c7e",
+          "createdAtBlock": 24382158,
+          "readAtBlock": 24382158
+        },
+        {
+          "proxy": "0x5905ef0d67cf4d3401623dcc9456e50dcfdc3652",
+          "singleton": "0xedd160febbd92e350d4d398fb636302fccd67c7e",
+          "createdAtBlock": 24379577,
+          "readAtBlock": 24379577
+        },
+        {
+          "proxy": "0x72bb8416eefe38fe76a4568ed826359ac5253db1",
+          "singleton": "0xedd160febbd92e350d4d398fb636302fccd67c7e",
+          "createdAtBlock": 24373084,
+          "readAtBlock": 24373084
+        },
+        {
+          "proxy": "0x54030de9e5ac2de5e9d1e073a914b527a314c7d3",
+          "singleton": "0xedd160febbd92e350d4d398fb636302fccd67c7e",
+          "createdAtBlock": 24249203,
+          "readAtBlock": 24249203
+        },
+        {
+          "proxy": "0x81d228d042fe451e9b0fe63ad782d4f30f2f3259",
+          "singleton": "0xedd160febbd92e350d4d398fb636302fccd67c7e",
+          "createdAtBlock": 24103208,
+          "readAtBlock": 24103208
+        },
+        {
+          "proxy": "0x83c0608f4695e82b6658757f9a0b658001a73a73",
+          "singleton": "0xff51a5898e281db6dfc7855790607438df2ca44b",
+          "createdAtBlock": 24044619,
+          "readAtBlock": 24044619
+        }
+      ]
+    },
+    "toL2Setups": [
+      "0xBD89A1CE4DDe368FFAB0eC35506eEcE0b1fFdc54",
+      "0x900C7589200010D6C6eCaaE5B06EBe653bc2D82a"
+    ],
+    "toL2SetupVersions": [
+      "1.4.1",
+      "1.5.0"
+    ],
+    "toL2SetupCodeHashes": [
+      "0x2f25df28caf984366ee584e13241707e85dcd5a6ea0c14267928dafc1fd6274b",
+      "0xf6034d841bcbff8912aa55526b0f1609212536aaf60bb16f5e8a269a4ab38f18"
     ],
     "measuredAtBlock": 23926200
   },

@@ -32,6 +32,12 @@ contract PredictPortal9Line is Portal9DeployBase {
 ///         agree too. Simulation (no `--broadcast`, no key):
 ///         forge script script/DeployPortal9Line.s.sol:DeployPortal9Line --fork-url $ARC_RPC_URL --sender <deployer>
 contract DeployPortal9Line is Portal9DeployBase {
+    /// @dev IA-F3b: the Safe has executed nothing before stage B ends (bundle 1 is the Safe's first transaction, runbook
+    ///      §5.3 step 6), so its storage is exactly its verified creation's (safe_creation.py).
+    function _expectedSafeNonce() internal pure override returns (uint256) {
+        return 0;
+    }
+
     function run() external returns (Portal9Line memory l) {
         Portal9Cfg memory c = _loadConfig(_configPath());
         _requireReady(c);

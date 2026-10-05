@@ -25,6 +25,11 @@
 #                                                                 a fork's PR; a maintainer re-runs it on a branch here);
 #                 secret empty, anything else (a PR from a branch of this repository, workflow_dispatch)
 #                                                              -> the job FAILS.
+#               ACCEPTED (IA-V-A V-A-08, IA-F3): on a pull request from a fork the `fork` check is GREEN WITH NOTHING
+#               RUN. Branch protection cannot tell it from a real pass, so "fork: passed" on a fork PR is never
+#               evidence: the fork suites count only from a run on a branch of this repository (or locally, `make
+#               ci-fork`). The path stays as it is: failing it would block every outside contribution, and no secret
+#               may reach a fork's PR.
 # Locally `make ci` is unchanged: it still runs the full-line invariant suite (TEST_EXCLUDE is empty).
 # The contracts-ark workflows are separate and untouched.
 # =============================================================================

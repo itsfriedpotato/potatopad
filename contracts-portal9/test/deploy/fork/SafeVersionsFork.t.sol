@@ -7,6 +7,17 @@ import {SafeV141Fixture, ISafeV141} from "./SafeV141.sol";
 
 /// @notice The deploy gate (`_requireReady`) and its Safe checks, over the committed config.
 contract SafeVersionsHarness is Portal9DeployBase {
+    /// @dev IA-F3b: the `nonce()` check 14 expects; 0 (the stages') unless a test sets it.
+    uint256 public expectedSafeNonce;
+
+    function setExpectedSafeNonce(uint256 n) external {
+        expectedSafeNonce = n;
+    }
+
+    function _expectedSafeNonce() internal view override returns (uint256) {
+        return expectedSafeNonce;
+    }
+
     function load() external view returns (Portal9Cfg memory) {
         return _loadConfig(_configPath());
     }
@@ -58,6 +69,7 @@ contract SafeVersionsForkTest is SafeV141Fixture {
         cfg.buybackWallet = address(0xb0B0000000000000000000000000000000000B0B);
         cfg.teamWallet = address(0x7Ea000000000000000000000000000000000007e);
         cfg.lockVault = SAFE_PROXY_FACTORY; // any contract: the gate only needs code here
+        cfg.safeCreationTx = bytes32(uint256(0x5AFEC4EA7E)); // IA-M2: TEST-ONLY stand-in (forge never fetches it)
     }
 
     function _with(address safe) internal view returns (Portal9Cfg memory c) {
@@ -93,11 +105,13 @@ contract SafeVersionsForkTest is SafeV141Fixture {
         address[2] memory singletons = [SAFE150_SINGLETON, SAFE150_SINGLETON_L2];
         for (uint256 i; i < 2; ++i) {
             address safe = _newSafe(singletons[i], 2, 0x40 + i);
+            h.setExpectedSafeNonce(0);
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.setModuleGuard, (guard)), 0);
             assertEq(vm.load(safe, MODULE_GUARD_SLOT), bytes32(uint256(uint160(guard))), "v1.5.0 writes this slot");
             vm.expectRevert(bytes(MODULE_GUARD_ERR));
             h.requireReady(_with(safe));
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.setModuleGuard, (address(0))), 0);
+            h.setExpectedSafeNonce(2); // IA-F3b: check 14 counts the two Safe transactions
             h.requireReady(_with(safe));
         }
     }
@@ -143,6 +157,7 @@ contract SafeVersionsForkTest is SafeV141Fixture {
             "Portal9: the Safe's fallback handler is neither zero nor its version's config fallbackHandlers entry (IA-R3b)";
         for (uint256 i; i < 2; ++i) {
             address safe = _newSafe(singletons[i], 2, 0x60 + i);
+            h.setExpectedSafeNonce(0);
             assertEq(vm.load(safe, HANDLER_SLOT), bytes32(uint256(uint160(own[i]))), "created with its own handler");
             h.requireReady(_with(safe));
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.setFallbackHandler, (other[i])), 0);
@@ -153,6 +168,7 @@ contract SafeVersionsForkTest is SafeV141Fixture {
             vm.expectRevert(bytes(err));
             h.requireReady(_with(safe));
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.setFallbackHandler, (address(0))), 0);
+            h.setExpectedSafeNonce(3); // IA-F3b: check 14 counts the three Safe transactions
             h.requireReady(_with(safe));
         }
     }
@@ -163,12 +179,14 @@ contract SafeVersionsForkTest is SafeV141Fixture {
         address[2] memory singletons = [SAFE_SINGLETON_L2, SAFE150_SINGLETON_L2];
         for (uint256 i; i < 2; ++i) {
             address safe = _newSafe(singletons[i], 2, 0x70 + i);
+            h.setExpectedSafeNonce(0);
             h.requireReady(_with(safe));
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.addOwnerWithThreshold, (cfg.pauser, 2)), 0);
             assertEq(ISafeV141(safe).getOwners()[0], cfg.pauser);
             vm.expectRevert(bytes("Portal9: the pauser is an owner of the Safe (7, IA-R3b)"));
             h.requireReady(_with(safe));
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.removeOwner, (address(0x1), cfg.pauser, 2)), 0);
+            h.setExpectedSafeNonce(2); // IA-F3b: check 14 counts the two Safe transactions
             h.requireReady(_with(safe));
         }
     }
@@ -254,11 +272,13 @@ contract SafeVersionsForkTest is SafeV141Fixture {
             c.hotKeys = new address[](2);
             c.hotKeys[0] = address(0x4EE9E7); // keeper stand-in, not an owner
             c.hotKeys[1] = hot;
+            h.setExpectedSafeNonce(0);
             h.requireReady(c);
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.addOwnerWithThreshold, (hot, 2)), 0);
             vm.expectRevert(bytes(HOT_KEY_ERR));
             h.requireReady(c);
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.removeOwner, (address(0x1), hot, 2)), 0);
+            h.setExpectedSafeNonce(2); // IA-F3b: check 14 counts the two Safe transactions
             h.requireReady(c);
         }
     }
@@ -277,8 +297,10 @@ contract SafeVersionsForkTest is SafeV141Fixture {
         assertEq(ISafeV141(safe).getOwners()[0], keeper);
         vm.expectRevert(bytes(HOT_KEY_ERR));
         h.requireReady(c);
+        h.setExpectedSafeNonce(1); // IA-F3b: check 14 counts the Safe transaction
         h.requireReady(_with(safe)); // null keeper: the gate does not compare it (the canary refuses it)
         _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.removeOwner, (address(0x1), keeper, 2)), 0);
+        h.setExpectedSafeNonce(2);
         h.requireReady(c);
     }
 

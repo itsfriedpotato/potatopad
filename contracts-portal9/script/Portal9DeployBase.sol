@@ -49,6 +49,7 @@ struct Portal9Cfg {
     string json;
     uint256 chainId;
     address safe;
+    bytes32 safeCreationTx; // IA-F3b Q1 (IA-M2): `.addresses.safeCreationTx`, the Safe's creation transaction (safe_creation.py)
     address pauser;
     address deployer;
     address buybackWallet;
@@ -68,6 +69,8 @@ struct Portal9Cfg {
     string[] safeFallbackHandlerVersions; // IA-R3b Q2: `.safeChecks.fallbackHandlerVersions`, each one's Safe version
     bytes32[] safeSingletonCodeHashes; // IA-R3c 1: `.safeChecks.singletonCodeHashes`, each singleton's runtime code hash
     bytes32[] safeFallbackHandlerCodeHashes; // IA-R3c 1: `.safeChecks.fallbackHandlerCodeHashes`, each handler's
+    string[] safeProxyVersions; // IA-F3 (V-A-02): `.safeChecks.proxyVersions`, the Safe version of each proxy code hash
+    bytes32[] safeProxyCodeHashes; // IA-F3 (V-A-02): `.safeChecks.proxyCodeHashes`, that version's SafeProxy runtime
     address[] hotKeys; // IA-R3c 3: `.addresses.hotKeys`, every EOA that signs operationally (may be empty; M fills it);
     //                    IA-R3d 1: the gate also treats a non-null canaryTrader and keeper as hot keys
     address[] identitySigners; // IA3-006: `.line.identitySigners.signers` (3, ascending; empty until M fills it)
@@ -81,6 +84,7 @@ interface ISafe141 {
     function getModulesPaginated(address start, uint256 pageSize) external view returns (address[] memory, address);
     // forge-lint: disable-next-line(mixed-case-function)
     function VERSION() external view returns (string memory);
+    function nonce() external view returns (uint256);
 }
 
 /// @title Portal9DeployBase - shared core of the Portal 9 deploy scripts (spec v2.18 §10, R17)
@@ -92,7 +96,9 @@ interface ISafe141 {
 ///         null, or has no code where code is required (the Safe, the lock vault), or the chain id differs, or (IA3-005,
 ///         v2.24 §0.16; IA-R3b; IA-R3c) the Safe is not a Safe v1.4.1 or v1.5.0 proxy with the §7 shape, its
 ///         singleton's (or non-zero fallback handler's) code is not the recorded code, or the pauser or a hot key
-///         (`hotKeys` ∪ a non-null `canaryTrader` / `keeper`, IA-R3d) is one of its owners (`_safeChecks`).
+///         (`hotKeys` ∪ a non-null `canaryTrader` / `keeper`, IA-R3d) is one of its owners, or (IA-F3, V-A-02) the
+///         Safe's own code is not the recorded SafeProxy code of its version, or (IA-F3b) its `nonce()` is not the
+///         number of Safe transactions expected by then (`_expectedSafeNonce`: 0 at stages A and B) (`_safeChecks`).
 ///         TWO BUILDS (measured, R17): compiling with `--libraries` changes EVERY contract's CBOR metadata hash, the
 ///         library's own included. So everything except the Portal is deployed from the plain build (stage A,
 ///         `DeployPortal9Line`), and the Portal from the build linked to the library's precomputed CREATE2 address
@@ -108,8 +114,16 @@ abstract contract Portal9DeployBase is Script {
     // else. IA-R3c (M's answers to IA-R3b Q2 / Q3 / Q5): the singleton's and a non-zero fallback handler's code hash
     // equal the config's; the v1.5.0 module-guard slot is empty on every version; no hot key is an owner. Slots and
     // sentinel from safe-smart-account (GuardManager, ModuleManager; the guard slot and the sentinel are the same in
-    // both versions).
-    uint256 internal constant N_SAFE_CHECKS = 13;
+    // both versions). IA-F3 (IA-V-A V-A-02): every other check reads what the address answers or stores, which a
+    // contract that is not a Safe can copy (slot 0 = a listed singleton, delegating to it, plus its own entry point);
+    // check 13 requires the address's own runtime code to be the SafeProxy of its singleton's version, as measured on
+    // Arc from proxies of that version's canonical SafeProxyFactory. SafeProxy's runtime only delegates to slot 0, so
+    // the views the other checks read are then the singleton's own answers. IA-F3b (IA-F3 question 1): setup's (to,
+    // data) delegatecall can write a module or owner entry no view lists, and no check here can see it
+    // (test/deploy/fork/SafeSetupDelegatecallFork.t.sol). tools/deploy-config/safe_creation.py verifies the creation
+    // transaction off chain; check 14 (`nonce()`, the 15th) proves that nothing executed after it at stages A and B,
+    // and that exactly the runbook's Safe transactions did by the checker and the canary.
+    uint256 internal constant N_SAFE_CHECKS = 15;
     uint256 internal constant MIN_SAFE_THRESHOLD = 2;
     string internal constant SAFE_V141 = "1.4.1";
     string internal constant SAFE_V150 = "1.5.0";
@@ -125,6 +139,13 @@ abstract contract Portal9DeployBase is Script {
     ///      contracts/base/FallbackManager.sol line 14; v1.5.0 line 13).
     bytes32 internal constant SAFE_FALLBACK_HANDLER_SLOT =
         0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5;
+    /// @dev IA-F3b: the Safe's expected `nonce()` for the checker and the canary (runbook §5.3: 3 at step 10 and 12.2,
+    ///      11 at steps 12.5-12.7, 12 at step 12.11, plus each rejection executed). Unset: no nonce matches, check 14
+    ///      fails. Stages A and B override `_expectedSafeNonce` with 0 and do not read it.
+    string internal constant SAFE_NONCE_ENV = "PORTAL9_SAFE_NONCE";
+    uint256 internal constant SAFE_NONCE_UNSET = type(uint256).max;
+    string internal constant SAFE_CREATION_TX_NULL =
+        "Portal9: config addresses.safeCreationTx is null - record the Safe's creation transaction and verify it (tools/portal9-deploy safe-creation) before running (IA-F3b)";
 
     // ================================================================ config
     function _configPath() internal view returns (string memory) {
@@ -140,10 +161,22 @@ abstract contract Portal9DeployBase is Script {
         return abi.decode(vm.parseJson(json, key), (address));
     }
 
+    /// @dev IA-F3b Q1 (IA-M2): JSON `null` decodes to bytes32(0) (measured); a 32-byte hex string to itself. Anything
+    ///      else (a shorter hex string decodes as dynamic bytes, > 32 bytes) refuses; an absent key reverts.
+    function _hash(string memory json, string memory key) internal pure returns (bytes32) {
+        bytes memory raw = vm.parseJson(json, key);
+        require(raw.length == 32, string.concat("Portal9: config ", key, " is not null or a 32-byte hash"));
+        return abi.decode(raw, (bytes32));
+    }
+
     function _loadConfig(string memory path) internal view returns (Portal9Cfg memory c) {
         c.json = vm.readFile(path);
         c.chainId = vm.parseJsonUint(c.json, ".chainId");
         c.safe = _addr(c.json, ".addresses.safe");
+        c.safeCreationTx = _hash(c.json, ".addresses.safeCreationTx"); // absent key: reverts
+        // IA-F3b Q1 (IA-M2): a config that names a Safe names its creation transaction. Checked here, at load, so every
+        // entry point that reads a config refuses it; `_requireNonNull` repeats it for configs built in memory.
+        require(c.safe == address(0) || c.safeCreationTx != bytes32(0), SAFE_CREATION_TX_NULL);
         c.pauser = _addr(c.json, ".addresses.pauser");
         c.deployer = _addr(c.json, ".addresses.deployer");
         c.buybackWallet = _addr(c.json, ".addresses.buybackWallet");
@@ -163,6 +196,8 @@ abstract contract Portal9DeployBase is Script {
         c.safeFallbackHandlerVersions = vm.parseJsonStringArray(c.json, ".safeChecks.fallbackHandlerVersions");
         c.safeSingletonCodeHashes = vm.parseJsonBytes32Array(c.json, ".safeChecks.singletonCodeHashes"); // absent: reverts
         c.safeFallbackHandlerCodeHashes = vm.parseJsonBytes32Array(c.json, ".safeChecks.fallbackHandlerCodeHashes");
+        c.safeProxyVersions = vm.parseJsonStringArray(c.json, ".safeChecks.proxyVersions"); // absent key: reverts
+        c.safeProxyCodeHashes = vm.parseJsonBytes32Array(c.json, ".safeChecks.proxyCodeHashes"); // absent key: reverts
         c.hotKeys = vm.parseJsonAddressArray(c.json, ".addresses.hotKeys"); // absent key: reverts; [] is allowed
         c.identitySigners = vm.parseJsonAddressArray(c.json, ".line.identitySigners.signers");
     }
@@ -179,6 +214,14 @@ abstract contract Portal9DeployBase is Script {
         _requireSafe(c);
     }
 
+    /// @notice IA-F3b: the number of Safe transactions the Safe must have executed (its `nonce()`) at this entry point.
+    ///         Default: `PORTAL9_SAFE_NONCE` (the checker, the canary); unset, `SAFE_NONCE_UNSET`, which no Safe reaches,
+    ///         so check 14 fails closed. `DeployPortal9Line` and `DeployPortal9Portal` return 0: a fresh Safe, so its
+    ///         storage is exactly what its creation transaction (verified by safe_creation.py) wrote.
+    function _expectedSafeNonce() internal view virtual returns (uint256) {
+        return vm.envOr(SAFE_NONCE_ENV, SAFE_NONCE_UNSET);
+    }
+
     /// @notice IA-R3b Q1: the Safe versions the gate admits, compiled in (a config cannot widen it).
     function _safeVersionAdmitted(string memory v) internal pure returns (bool) {
         return _strEq(v, SAFE_V141) || _strEq(v, SAFE_V150);
@@ -193,7 +236,10 @@ abstract contract Portal9DeployBase is Script {
     ///         reverts on the first that fails, with its message. The proxy's version is the one the config records for
     ///         its singleton (slot 0); the checks that depend on the version (the fallback handler) fail while it is not
     ///         established. Code hashes are `extcodehash` of the live address (IA-R3c 1): an address whose code was
-    ///         replaced, or that has none, fails.
+    ///         replaced, or that has none, fails. Check 13 (IA-F3, V-A-02) is the Safe's OWN code: without it, every
+    ///         other check is satisfiable by a contract that is not a Safe. Check 14 (IA-F3b) is its `nonce()` against
+    ///         `_expectedSafeNonce()`: storage written by a delegatecall is invisible to checks 0-13, so the creation
+    ///         transaction is verified off chain, and the nonce shows that only the expected Safe transactions ran after it.
     function _safeChecks(Portal9Cfg memory c)
         internal
         view
@@ -214,6 +260,10 @@ abstract contract Portal9DeployBase is Script {
         what[11] =
             "Portal9: the Safe's fallback handler's code hash is not its config fallbackHandlerCodeHashes entry (IA-R3c)";
         what[12] = "Portal9: a config hotKeys entry, the canaryTrader or the keeper is an owner of the Safe (7, IA-R3c)";
+        what[13] =
+            "Portal9: the Safe's own code is not the config proxyCodeHashes entry of its singleton's version - not a SafeProxy (V-A-02)";
+        what[14] =
+            "Portal9: the Safe's nonce() is not the expected number of executed Safe transactions (0 at stages A and B; PORTAL9_SAFE_NONCE for the checker and the canary) (IA-F3b)";
 
         (bool s, bytes memory r) = c.safe.staticcall(abi.encodeCall(ISafe141.getOwners, ()));
         address[] memory owners;
@@ -256,10 +306,24 @@ abstract contract Portal9DeployBase is Script {
             }
         }
 
+        // IA-F3 (V-A-02): the address runs exactly the SafeProxy runtime of its singleton's version (measure.py: read on
+        // Arc from proxies that version's canonical SafeProxyFactory created). No listed singleton: no version, fails.
+        if (ok[5] && _safeVersionAdmitted(version)) {
+            for (uint256 i; i < c.safeProxyVersions.length && i < c.safeProxyCodeHashes.length; ++i) {
+                if (_strEq(c.safeProxyVersions[i], version) && c.safe.codehash == c.safeProxyCodeHashes[i]) {
+                    ok[13] = true;
+                }
+            }
+        }
+
         (s, r) = c.safe.staticcall(abi.encodeCall(ISafe141.VERSION, ()));
         if (s && r.length >= 64 && ok[5] && _safeVersionAdmitted(version)) {
             ok[6] = _strEq(abi.decode(r, (string)), version);
         }
+
+        // IA-F3b: nothing but the expected Safe transactions ran since the (off-chain verified) creation.
+        (s, r) = c.safe.staticcall(abi.encodeCall(ISafe141.nonce, ()));
+        ok[14] = s && r.length == 32 && abi.decode(r, (uint256)) == _expectedSafeNonce();
 
         // v1.5.0's ModuleManager adds a module guard. IA-R3c 2: its slot must be empty on every version (v1.4.1 never
         // reads it, so a value there is inert today; empty costs a real Safe nothing).
@@ -291,6 +355,10 @@ abstract contract Portal9DeployBase is Script {
     /// @notice The offline half (prediction touches no chain): every required address is non-null.
     function _requireNonNull(Portal9Cfg memory c) internal pure {
         _nonNull(c.safe, "safe");
+        // IA-F3b Q1 (IA-M2): wherever the Safe is set, its creation transaction is recorded, at every entry point (both
+        // stages, their predictions, the bundles, the checkers, the canary). Forge cannot fetch it; safe_creation.py
+        // verifies it (runbook §5.3 step 4). This makes a forgotten hash a refusal, not a runbook slip.
+        require(c.safeCreationTx != bytes32(0), SAFE_CREATION_TX_NULL);
         _nonNull(c.pauser, "pauser");
         _nonNull(c.deployer, "deployer");
         _nonNull(c.buybackWallet, "buybackWallet");
@@ -339,6 +407,17 @@ abstract contract Portal9DeployBase is Script {
             require(
                 c.safeFallbackHandlerCodeHashes[i] != bytes32(0),
                 "Portal9: config safeChecks lists a zero code hash (IA-R3c)"
+            );
+        }
+        // IA-F3 (V-A-02): one non-zero SafeProxy code hash per entry, each for an admitted version.
+        require(
+            c.safeProxyVersions.length > 0 && c.safeProxyCodeHashes.length == c.safeProxyVersions.length,
+            "Portal9: config safeChecks.proxyVersions / proxyCodeHashes is empty or does not give one hash per version (V-A-02)"
+        );
+        for (uint256 i; i < c.safeProxyVersions.length; ++i) {
+            require(
+                _safeVersionAdmitted(c.safeProxyVersions[i]) && c.safeProxyCodeHashes[i] != bytes32(0),
+                "Portal9: config safeChecks.proxyVersions lists a version other than 1.4.1 / 1.5.0, or a zero proxy code hash (V-A-02)"
             );
         }
         // IA-R3c 3: a hot key is a real operational EOA, never null and never the Safe.

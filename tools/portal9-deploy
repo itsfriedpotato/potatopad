@@ -10,7 +10,7 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     build) and the exact `--libraries` flag stage B must be compiled with.
   tools/portal9-deploy predict      R17 3a: stage A (plain build) + stage B (linked build) predictions; prints the table
                                     and writes docs/portal9/deploy/portal9-predicted-addresses.json.
-  tools/portal9-deploy bundle [--rpc-url URL]
+  tools/portal9-deploy bundle [--rpc-url URL --safe-nonce N]
                                     R17 3c: writes docs/portal9/deploy/portal9-safe-bundle-configure.json and
                                     portal9-safe-bundle-baskets.json: exactly the Safe Transaction Builder schema (to,
                                     value, data per transaction; meta.description a summary; meta.checksum as the
@@ -27,14 +27,29 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     Safe's creator claim on every canary launch), same schema and sidecars. They read
                                     the live line (the seed and the buys at the live price, the basket addresses), so
                                     run it after bundle 2 and the checker, while launches are paused. Read-only.
-                                    Refuses while addresses.canaryTrader or addresses.keeper is null.
-  tools/portal9-deploy check --rpc-url URL
+                                    Refuses while addresses.canaryTrader or addresses.keeper is null. --safe-nonce
+                                    (required with --rpc-url; IA-F3b) is the Safe's expected nonce() (runbook §5.3
+                                    step 12.2: 3).
+  tools/portal9-deploy check --rpc-url URL --safe-nonce N
                                     R17 3d / IA3-006 (v2.24 §0.16): the READ-ONLY checker, both halves: CheckPortal9 on
                                     the plain build (the line re-predicted, wiring, every config value, the Safe, the
                                     signer set) and CheckPortal9Portal on the linked build (the Portal's CREATE2
                                     address re-derived, its immutables). Simulations only (no --broadcast, no sender).
                                     Fails if either half reports a mismatch. Run after the Safe's signer set and again
                                     right before the final unpause (PORTAL9_DEPLOY_SCRIPTS_REPORT.md §5.3).
+                                    IA-F3b: first verifies the Safe's creation transaction (safe-creation, below);
+                                    --safe-nonce N (required) is the number of Safe transactions executed by then, which
+                                    the Safe's nonce() must equal (gate check 14, via PORTAL9_SAFE_NONCE): 3 at step 10,
+                                    12 at step 12.11, plus every rejection the Safe executed (runbook §5.3).
+  tools/portal9-deploy safe-creation --rpc-url URL
+                                    IA-F3b: verifies addresses.safeCreationTx OFF CHAIN (tools/deploy-config/
+                                    safe_creation.py; read-only RPC, no forge): the Safe UI's createProxyWithNonce on
+                                    the version's canonical SafeProxyFactory, setup's delegatecall none or exactly
+                                    SafeToL2Setup.setupToL2(SafeL2), payment 0, ProxyCreation naming addresses.safe, and
+                                    no other log from the Safe. REFUSES while addresses.safeCreationTx is null. Run
+                                    before stage A (runbook §5.3 step 4); `check` runs it first too. No on-chain check
+                                    can replace it: a module or owner that setup's delegatecall wrote unlinked is
+                                    invisible to every view (test/deploy/fork/SafeSetupDelegatecallFork.t.sol).
   tools/portal9-deploy etherscan [--verify]
                                     R17 3e: per contract, the Etherscan standard-JSON input (exactly the sources and
                                     settings in the deployed build's metadata; the Portal's carries the library entry)
@@ -54,6 +69,14 @@ file paths (they must lie under docs/portal9, the only place forge may read). A 
 The two builds (measured in R17): `--libraries` changes the CBOR metadata hash of EVERY contract, the library's own
 included. So stage A (everything but the Portal) is the plain build (`out/`, the CI build), and stage B (the Portal) is
 the linked build, kept apart in `out/linked` / `cache/linked` (both git-ignored).
+
+BUILD SETTINGS (IA-F3, IA-V-A V-A-07 / A10): before ANY subcommand, `forge config --json` is resolved in
+contracts-portal9 with the caller's environment, and the tool refuses (exit 1, nothing built) unless it resolves
+`auto_detect_remappings = false` AND exactly foundry.toml's declared remappings. IA3-003's fix lives in foundry.toml,
+and either of these undoes it without touching the file: FOUNDRY_AUTO_DETECT_REMAPPINGS=true in the environment (forge
+then re-reads every nested lib/ remapping file: 15 remappings instead of 8, measured), or FOUNDRY_REMAPPINGS / a
+contracts-portal9/remappings.txt (each read even with auto-detection off, measured with forge 1.7.1). Unset the variable
+or remove the file; never work around the refusal. Regression: contracts-portal9/test/ia/IA3_003_build_env.sh, case E.
 """
 import argparse
 import hashlib
@@ -66,7 +89,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 PROJ = os.path.join(REPO, "contracts-portal9")
 sys.path.insert(0, os.path.join(HERE, "deploy-config"))
-from rpc import keccak256  # noqa: E402  (pure-Python keccak-256, stdlib only)
+from rpc import Rpc, keccak256  # noqa: E402  (pure-Python keccak-256, stdlib only)
+import safe_creation  # noqa: E402  (IA-F3b)
 
 DEPLOY = os.path.join(REPO, "docs", "portal9", "deploy")
 CONFIG = os.environ.get("PORTAL9_CONFIG", os.path.join(DEPLOY, "portal9-deploy-config.json"))
@@ -101,6 +125,40 @@ CONTRACTS = [
 ]
 
 
+def declared_remappings():
+    """foundry.toml's `remappings = [...]` entries (comments and blank lines skipped)."""
+    with open(os.path.join(PROJ, "foundry.toml")) as f:
+        toml = f.read()
+    block = toml.split("\nremappings = [", 1)[1].split("\n]", 1)[0]
+    return sorted(line.strip().rstrip(",").strip('"') for line in block.splitlines()
+                  if line.strip() and not line.strip().startswith("#"))
+
+
+def require_build_settings():
+    """IA-F3 (V-A-07): refuse unless forge, in the caller's environment, resolves auto_detect_remappings = false and
+    exactly foundry.toml's remappings (see BUILD SETTINGS in the module docstring)."""
+    p = subprocess.run(["forge", "config", "--json"], cwd=PROJ, env=dict(os.environ), capture_output=True, text=True)
+    if p.returncode != 0:
+        sys.stderr.write(p.stderr[-4000:])
+        sys.exit("portal9-deploy: `forge config --json` failed; refusing to build")
+    cfg = json.loads(p.stdout)
+    if cfg.get("auto_detect_remappings") is not False:
+        sys.exit("portal9-deploy: REFUSING: forge resolves auto_detect_remappings = "
+                 f"{json.dumps(cfg.get('auto_detect_remappings'))}, not false (is FOUNDRY_AUTO_DETECT_REMAPPINGS set in "
+                 "the environment?). The build would depend on the nested lib/ remapping files (IA3-003, V-A-07). "
+                 "Unset it and re-run.")
+    got, want = sorted(cfg.get("remappings", [])), declared_remappings()
+    if got != want:
+        extra = sorted(set(got) - set(want))
+        missing = sorted(set(want) - set(got))
+        sys.exit(f"portal9-deploy: REFUSING: forge resolves {len(got)} remappings, not exactly foundry.toml's "
+                 f"{len(want)} (extra {extra}, missing {missing}). Is FOUNDRY_REMAPPINGS set, or is there a "
+                 "contracts-portal9/remappings.txt? (IA3-003, V-A-07). Remove it and re-run.")
+
+
+SAFE_NONCE = None  # IA-F3b: --safe-nonce, passed to forge as PORTAL9_SAFE_NONCE (gate check 14)
+
+
 def run(cmd, rpc=None):
     """Run a forge command in contracts-portal9; refuse anything that could broadcast or sign. `rpc` (read-only: a forge
     script without --broadcast only simulates against it) is appended after the check."""
@@ -112,6 +170,9 @@ def run(cmd, rpc=None):
     env = dict(os.environ)
     env["PORTAL9_CONFIG"] = os.path.abspath(CONFIG)
     env["PORTAL9_PREDICTED"] = os.path.abspath(PREDICTED)
+    env.pop("PORTAL9_SAFE_NONCE", None)  # IA-F3b: only --safe-nonce sets it, never a stale shell variable
+    if SAFE_NONCE is not None:
+        env["PORTAL9_SAFE_NONCE"] = str(SAFE_NONCE)
     p = subprocess.run(cmd, cwd=PROJ, env=env, capture_output=True, text=True)
     if p.returncode != 0:
         sys.stderr.write(p.stdout[-4000:] + p.stderr[-4000:])
@@ -291,7 +352,20 @@ def cmd_etherscan(a):
     write_json(os.path.join(ETHERSCAN, "index.json"), index)
 
 
+def require_safe_creation(rpc_url):
+    """IA-F3b: the Safe's creation transaction, verified off chain (safe_creation.py); exit 1 on any refusal."""
+    try:
+        safe_creation.report(safe_creation.verify_config(json.load(open(CONFIG)), Rpc(endpoints=[rpc_url])))
+    except safe_creation.Refused as e:
+        sys.exit("portal9-deploy: Safe creation REFUSED (IA-F3b):\n" + "\n".join(f"  - {m}" for m in e.failures))
+
+
+def cmd_safe_creation(a):
+    require_safe_creation(a.rpc_url)
+
+
 def cmd_check(a):
+    require_safe_creation(a.rpc_url)  # IA-F3b: fail closed before the on-chain checks
     run(["forge", "build"])
     out = run(["forge", "script", "script/CheckPortal9.s.sol:CheckPortal9"], rpc=a.rpc_url)
     for line in out.splitlines():
@@ -317,14 +391,27 @@ def main():
     sub.add_parser("predict").set_defaults(f=cmd_predict)
     b = sub.add_parser("bundle")
     b.add_argument("--rpc-url", help="read-only: also write the canary bundles from the deployed line (R17c)")
+    b.add_argument("--safe-nonce", type=int, help="with --rpc-url: the Safe's expected nonce() (IA-F3b; step 12.2: 3)")
     b.set_defaults(f=cmd_bundle)
     c = sub.add_parser("check")
     c.add_argument("--rpc-url", required=True, help="read-only: the chain to check (forge script simulation)")
+    c.add_argument("--safe-nonce", type=int, required=True,
+                   help="IA-F3b: the Safe transactions executed by now (runbook §5.3: 3 at step 10, 12 at step 12.11)")
     c.set_defaults(f=cmd_check)
+    sc = sub.add_parser("safe-creation")
+    sc.add_argument("--rpc-url", required=True, help="read-only: the chain the Safe was created on")
+    sc.set_defaults(f=cmd_safe_creation)
     e = sub.add_parser("etherscan")
     e.add_argument("--verify", action="store_true")
     e.set_defaults(f=cmd_etherscan)
     a = ap.parse_args()
+    if getattr(a, "rpc_url", None) and a.cmd == "bundle" and a.safe_nonce is None:
+        sys.exit("portal9-deploy: bundle --rpc-url needs --safe-nonce N (IA-F3b; runbook §5.3 step 12.2: 3)")
+    if getattr(a, "safe_nonce", None) is not None:
+        if a.safe_nonce < 0:
+            sys.exit("portal9-deploy: --safe-nonce must be >= 0")
+        globals()["SAFE_NONCE"] = a.safe_nonce
+    require_build_settings()  # IA-F3 (V-A-07): every subcommand builds or reads a build
     a.f(a)
 
 

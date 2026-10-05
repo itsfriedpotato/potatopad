@@ -132,6 +132,17 @@ contract Portal9CanaryHarness is Portal9Canary {
 ///         IntegrationBase technique). Production (`DeployPortal9Portal`) instead requires a `--libraries` build, whose
 ///         Portal differs only in the 53-byte CBOR tail (P1d-2 report §7).
 contract Portal9DeployHarness is Portal9Checker {
+    /// @dev IA-F3b: the `nonce()` check 14 expects; 0 (the stages') unless a test sets it.
+    uint256 public expectedSafeNonce;
+
+    function setExpectedSafeNonce(uint256 n) external {
+        expectedSafeNonce = n;
+    }
+
+    function _expectedSafeNonce() internal view override returns (uint256) {
+        return expectedSafeNonce;
+    }
+
     function _portalCreationCode(address lib) internal pure override returns (bytes memory code) {
         code = type(ArgusV6Portal).creationCode;
         address auto_ = address(ArgusV6LaunchMath);
@@ -259,6 +270,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         cfg = h.load();
         testSafe = _newSafe(SAFE_SINGLETON_L2, 2, 0x9);
         cfg.safe = testSafe;
+        cfg.safeCreationTx = bytes32(uint256(0x5AFEC4EA7E)); // IA-M2: TEST-ONLY stand-in (forge never fetches it)
         cfg.pauser = TEST_PAUSER;
         cfg.deployer = TEST_DEPLOYER;
         cfg.buybackWallet = TEST_BUYBACK;
@@ -484,6 +496,9 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         assertEq(h.check(cfg, l, portal), 1, "exactly the tampered value is reported");
         // IA3-005: the checker also logs each Safe check. The Safe enables a module (one Safe transaction).
         _safeExec(testSafe, testSafe, 0, abi.encodeCall(ISafeV141.enableModule, (address(0xBAD0))), 0);
+        // IA-F3b: a Safe transaction the run did not expect (nonce 1, 0 expected) is reported too.
+        assertEq(h.check(cfg, l, portal), 3, "the tampered value, the Safe's module and its unexpected nonce");
+        h.setExpectedSafeNonce(1);
         assertEq(h.check(cfg, l, portal), 2, "the tampered value and the Safe's module are reported");
     }
 
@@ -572,9 +587,11 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         // 9. The pauser is a Safe owner: the Safe adds it (one Safe transaction; the config is unchanged, so only this
         //    check can fail), then removes it again (addOwner puts it first: its previous owner is the sentinel).
         _safeExec(testSafe, testSafe, 0, abi.encodeCall(ISafeV141.addOwnerWithThreshold, (TEST_PAUSER, 2)), 0);
+        h.setExpectedSafeNonce(1); // IA-F3b: check 14 counts each Safe transaction the test sends
         assertEq(ISafeV141(testSafe).getOwners()[0], TEST_PAUSER);
         assertEq(h.check(cfg, l, portal), 1, "the pauser is a Safe owner");
         _safeExec(testSafe, testSafe, 0, abi.encodeCall(ISafeV141.removeOwner, (address(0x1), TEST_PAUSER, 2)), 0);
+        h.setExpectedSafeNonce(2);
         // 10. A quote's symbol hash is not the config's name for it.
         vm.mockCall(
             l.quoteRegistry, abi.encodeCall(ArgusV6QuoteRegistry.symbolHash, (eurc)), abi.encode(keccak256("EURX"))
@@ -587,6 +604,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         c3.hotKeys[0] = TEST_KEEPER;
         assertEq(h.check(c3, l, portal), 0, "the keeper listed as a hot key, not an owner");
         _safeExec(testSafe, testSafe, 0, abi.encodeCall(ISafeV141.addOwnerWithThreshold, (TEST_KEEPER, 2)), 0);
+        h.setExpectedSafeNonce(3);
         assertEq(h.check(c3, l, portal), 1, "a hot key is a Safe owner");
         // IA-R3d 1: hotKeys empty, the non-null keeper is a hot key all the same; listed twice, still one check.
         assertEq(cfg.hotKeys.length, 0);
@@ -595,6 +613,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         c3.keeper = address(0); // null: compared only at the canary
         assertEq(h.check(c3, l, portal), 0, "the same owner set, a null keeper");
         _safeExec(testSafe, testSafe, 0, abi.encodeCall(ISafeV141.removeOwner, (address(0x1), TEST_KEEPER, 2)), 0);
+        h.setExpectedSafeNonce(4);
         // 12. IA-R3c 1: the Safe's singleton (SafeL2 v1.4.1) runs other code: Safe v1.4.1's, which answers every view
         //     the same, so only the code hash check fails.
         bytes memory l2Code = SAFE_SINGLETON_L2.code;
@@ -863,6 +882,9 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         ArgusV6Portal(portal).previewTerms(XAUM, 100, 100, [uint16(2_000), 2_000, 2_000, 2_000, 2_000]);
     }
 
+    string constant SAFE_CREATION_TX_NULL =
+        "Portal9: config addresses.safeCreationTx is null - record the Safe's creation transaction and verify it (tools/portal9-deploy safe-creation) before running (IA-F3b)";
+
     /// @notice R17 3f / v2.18 Q6: every script refuses to run on the committed config (null addresses), and the
     ///         internals refuse each null, a lock vault or Safe without code, a wrong chain, a deploy key that owns the
     ///         Safe, and stage B before stage A.
@@ -926,6 +948,13 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         vm.expectRevert(bytes("Portal9: a stage-A contract has no code - run DeployPortal9Line first"));
         h.deployPortal(cfg, p);
         h.requireReady(cfg); // the stand-in config is complete
+        // IA-F3b Q1 (IA-M2): the Safe is set, its creation transaction is not: refused, at the gate and at stage A.
+        d = cfg;
+        d.safeCreationTx = bytes32(0);
+        vm.expectRevert(bytes(SAFE_CREATION_TX_NULL));
+        h.requireNonNull(d);
+        vm.expectRevert(bytes(SAFE_CREATION_TX_NULL));
+        h.deployLine(d);
         // v2.22 R17c Q5: the canary refuses a null canaryTrader or keeper; the deploy stages do not need them.
         d = cfg;
         d.canaryTrader = address(0);
