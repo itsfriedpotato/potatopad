@@ -648,6 +648,8 @@ No HTTP 429 in any run this time: every fork run was single-threaded on a warm c
 3. **Thread count for the fork lane on CI.** The local warm-cache run of the whole set took 32 s on one thread. IA-R3
    measured 5 min 13 s on a colder cache. CI starts cold each run, under the job's 60-minute timeout. Nothing measured
    suggests the timeout is at risk; I will report CI's first single-threaded wall time when it runs.
-4. **Fuzz-only kills in the committed `SUMMARY.md`.** The current summary was written by the old parser, so its
-   fuzz-only kills show an empty "Killed by" cell. Regenerating it is a full `make mutate` (hours, and now
+4. **Empty "Killed by" cells in the committed `SUMMARY.md`.** The old parser wrote it. **10 of its 187 KILLED rows**
+   have an empty cell (counted with `grep`), for example BF5, X20 and R11. The old parser leaves the cell empty
+   exactly when it cannot name any failing test, which is a fuzz-only or invariant-only kill, or a failure with no
+   test line. Which of the two each row is, only a re-run shows. Regenerating is a full `make mutate` (hours, and now
    `ARC_RPC_URL`). Should it be regenerated in W1's or W2's next mutation run, or by me?
