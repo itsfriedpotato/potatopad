@@ -170,7 +170,12 @@ the map records no fix commit for most rows (question 6); the commits given are 
   168 resolved at REF, 66 at their home commit (`63b83f6f` 19, `2ea293ed` 46, `54a6a050` 1), **0 misses**, exit 0.
   Negative control: a row naming a function that is not in its file, and one naming a file that does not exist, gave
   exit 1 with both listed. `--strict` at `3187af01` lists the 66 off-branch rows (expected until IA-M).
-  **Snapshot:** cut at this commit after it lands; recorded in the follow-up commit.
+  **Snapshot** (`tools/audit-log/snapshot.sh HEAD ~/Desktop/"Agent Mac"/outputs/portal9-audit-log`, cut at `d816db63`, the
+  commit before the one recording it): `audit-snapshot-d816db63.zip`, **47 files** (11 docs, 36 test files),
+  **373,765 bytes**, sha256 `d2cdcd7cc9f3a2da79bebc009afb946350588f8f1a277220d3b2de69872b156e`; `MANIFEST.txt` beside it.
+  At that ref 3 indexed test files are absent (`IA2R2Inflow`, `IA2R2Info`, `SafeVersionsFork`) and 7 are archived as their
+  pre-fix copy; the manifest names each with the commit holding the copy the index cites. Commits: `d9d33b95` (docs and
+  tools), `d816db63` (manifest names pre-fix copies), and the commit recording this line.
 - **Questions:** below ("Questions from AL-1").
 
 ### pending — IA-R2b (W2, `portal9/ia-fix-2`)
