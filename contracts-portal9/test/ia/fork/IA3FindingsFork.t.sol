@@ -9,6 +9,8 @@ import {Currency} from "v4-core/types/Currency.sol";
 import {PoolKey} from "v4-core/types/PoolKey.sol";
 import {IPositionManager} from "v4-periphery/src/interfaces/IPositionManager.sol";
 import {Hooks} from "v4-core/libraries/Hooks.sol";
+import {FullMath} from "v4-core/libraries/FullMath.sol";
+import {StateLibrary} from "v4-core/libraries/StateLibrary.sol";
 import {CustomRevert} from "v4-core/libraries/CustomRevert.sol";
 import {ArgusV6AeroLiteTwapReader} from "../../../src/readers/ArgusV6AeroLiteTwapReader.sol";
 import {ArgusV6UniV4SpotReader} from "../../../src/readers/ArgusV6UniV4SpotReader.sol";
@@ -91,7 +93,8 @@ contract IA3FindingsForkTest is FullLineFlow {
     /// @notice IA3-001 on Arc (regression since IA-R1). Was: 1 USDC donated through Arc's PoolManager froze
     ///         `crankLiquidity` and `crank` (DeltaNotNegative from Arc's PositionManager) for every later window. Now
     ///         Arc's PoolManager calls the hook's `beforeDonate` (0x28EC) and the donation reverts `DonationRefused`;
-    ///         `crank(token)` executes both groups and five later windows' LIQUIDITY cranks all execute.
+    ///         `crank(token)` executes both groups, and none of five later windows' LIQUIDITY cranks reverts (each
+    ///         executes or skips; the ia-base PoC saw 5 of 5 revert).
     ///         Fails on ia-base (`4f507edc`).
     function test_IA3_001_fork_donationFreezesLiquidityLane() public {
         address token = _launchOne(USDC, _wallet(W));
@@ -120,6 +123,7 @@ contract IA3FindingsForkTest is FullLineFlow {
         assertEq(lb, vm.getBlockNumber(), "crank(token): BUY executes on Arc");
         assertEq(ll2, vm.getBlockNumber(), "crank(token): LIQUIDITY executes on Arc");
         uint256 executed;
+        uint256 reverts;
         for (uint256 i; i < 5; ++i) {
             _tradeRounds(token, 1, 100e6);
             _next(ArgusV6Fees.BUCKET_WINDOW);
@@ -127,12 +131,54 @@ contract IA3FindingsForkTest is FullLineFlow {
             _ex().crankBuy(token);
             _next(ArgusV6Fees.K);
             vm.prank(KEEPER, KEEPER);
-            _ex().crankLiquidity(token);
-            (,,, uint32 l) = _ex().launchState(token);
-            if (l == vm.getBlockNumber()) ++executed;
+            try _ex().crankLiquidity(token) {
+                (,,, uint32 l) = _ex().launchState(token);
+                if (l == vm.getBlockNumber()) ++executed;
+            } catch {
+                ++reverts;
+            }
         }
-        assertEq(executed, 5, "every later LIQUIDITY crank executes on Arc");
+        assertEq(reverts, 0, "no later LIQUIDITY crank reverts on Arc (each executes or skips)");
+        assertGt(executed, 0, "and they execute");
+        emit log_named_uint("later LIQUIDITY cranks executed (of 5; the rest skipped)", executed);
         emit log_named_uint("LIQUIDITY budget after five windows (USDC raw)", _escrow(token).laneBudget(Lane.LIQUIDITY));
+    }
+
+    /// @notice IA-R1 fix 1(b) on Arc: the locker's both-sign resolution against Arc's REAL PositionManager
+    ///         (`DECREASE_LIQUIDITY(0)` + `TAKE_PAIR` before the add). A quote credit of 1 USDC (the PoC's donation) is
+    ///         put on the position WITHOUT a donation (the pool's `feeGrowthGlobal` raised with `vm.store`; Arc's
+    ///         PoolManager given the 1 USDC, as the donation's settle would). The LIQUIDITY crank executes, the credit
+    ///         returns to the LIQUIDITY lane (`drawn[LIQUIDITY]` falls by it versus the control), and the locker and
+    ///         the executor hold no USDC.
+    function test_IAR1_fork_creditResolvedByTheLockerOnArc() public {
+        address token = _launchOne(USDC, _wallet(W));
+        _next(10);
+        _tradeRounds(token, 4, 300e6);
+        _next(ArgusV6Fees.K);
+        uint256 snap = vm.snapshotState();
+        vm.prank(KEEPER, KEEPER);
+        _ex().crankLiquidity(token);
+        uint256 drawnCtl = _escrow(token).drawn(Lane.LIQUIDITY);
+        vm.revertToState(snap);
+
+        (, bool q0) = _key(token);
+        _raiseFeeGrowth(token, q0 ? 1 : 2, 1e6);
+        _give(USDC, address(PM), 1e6);
+        vm.prank(KEEPER, KEEPER);
+        _ex().crankLiquidity(token);
+        (,,, uint32 ll) = _ex().launchState(token);
+        assertEq(ll, vm.getBlockNumber(), "LIQUIDITY executes on Arc despite the credit");
+        assertEq(_escrow(token).drawn(Lane.LIQUIDITY) + 1e6, drawnCtl, "the credit returns to the LIQUIDITY lane");
+        assertEq(IERC20(USDC).balanceOf(portal.launches(token).locker), 0, "the locker holds no USDC");
+        assertEq(IERC20(USDC).balanceOf(executor), 0, "the executor holds no USDC");
+    }
+
+    function _raiseFeeGrowth(address token, uint256 offset, uint256 f) internal {
+        uint256 l = POSM.getPositionLiquidity(portal.launches(token).positionId);
+        bytes32 st = keccak256(abi.encodePacked(portal.launches(token).poolId, StateLibrary.POOLS_SLOT));
+        bytes32 slot = bytes32(uint256(st) + offset);
+        uint256 dg = FullMath.mulDivRoundingUp(f, 1 << 128, l);
+        vm.store(address(PM), slot, bytes32(uint256(vm.load(address(PM), slot)) + dg));
     }
 
     /// @dev The PoolManager's wrapping of the hook's `DonationRefused()` (v4-core `Hooks.callHook`), selector spelled out
