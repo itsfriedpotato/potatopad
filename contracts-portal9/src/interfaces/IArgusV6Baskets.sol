@@ -118,7 +118,10 @@ interface IArgusV6Zap {
 
     struct SellParams {
         PoolKey launchKey;
-        uint256 tokensIn; // launch tokens pulled from msg.sender
+        // launch tokens sold for msg.sender: settled from msg.sender straight to the PoolManager inside the Zap's unlock,
+        // after the swap (v2.24 IA2-004: the seller holds them while the sell's dividend accrues; the Zap never does).
+        // Needs an allowance to the Zap; only what the swap uses is moved.
+        uint256 tokensIn;
         uint256 minBasketOut;
         address outToken; // address(0): deliver the constituents; else USDC or a constituent
         Leg[] legs; // when `outToken != 0`: one per constituent; `amountIn` is ignored (the whole redeemed amount sells)

@@ -644,7 +644,8 @@ contract ArgusV6EscrowTest is P1bBase {
         desk.approve(address(token), address(0xC70)); // closes epoch 0; creator of record -> the winner
         uint256 calls = registry.markActiveCalls(address(token));
         vm.expectEmit(address(escrow));
-        emit IArgusV6Escrow.CreatorClaimed(address(token), 1, BOB, BOB, 42_000, true, false);
+        // v2.24 IA2-007: `selfActive` is a self-claim that COUNTS (current epoch): false for a closed epoch's payee.
+        emit IArgusV6Escrow.CreatorClaimed(address(token), 1, BOB, BOB, 42_000, false, false);
         vm.prank(BOB);
         assertEq(escrow.claimCreatorLeg(0, 1), 42_000, "paid");
         assertEq(quote.balanceOf(BOB), 42_000);

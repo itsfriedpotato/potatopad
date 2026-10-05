@@ -107,7 +107,7 @@ contract P2aHandler is Test {
         registry.requestPayoutChange(token, i, n);
         if (approve) {
             vm.prank(safe);
-            registry.approvePayoutRequest(token, i);
+            registry.approvePayoutRequest(token, i, n);
             if (expectedCoR == legs[i]) expectedCoR = n;
             expectedLastActive = _now();
         }

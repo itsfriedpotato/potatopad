@@ -266,11 +266,16 @@ contract ArgusV6IdentityClaims is
     /// @inheritdoc IArgusV6IdentityClaims
     /// @dev O(1): records `old -> new`. The new key inherits the old key's balances on every token (and whatever the
     ///      old key had inherited); the old key can no longer claim. Tokens still bound to the old key are remapped
-    ///      with `migrateTokens`.
+    ///      with `migrateTokens`. v2.24 §0.16 (IA2-009): the OLD identity is checked like the new one (an allowlisted
+    ///      provider, a non-zero subject), so a mistyped old key cannot take one of the new key's `MAX_CARRIED_FROM`
+    ///      slots or mark a key that was never valid as migrated away. (Providers are add-only, so every key that could
+    ///      ever be bound still passes.)
     function migrateIdentity(bytes32 oldProvider, uint256 oldSubject, bytes32 newProvider, uint256 newSubject)
         external
         onlySafe
     {
+        if (!isProvider[oldProvider]) revert ProviderNotAllowed(oldProvider);
+        if (oldSubject == 0) revert ZeroSubject();
         if (!isProvider[newProvider]) revert ProviderNotAllowed(newProvider);
         if (newSubject == 0) revert ZeroSubject();
         bytes32 oldKey = identityKey(oldProvider, oldSubject);

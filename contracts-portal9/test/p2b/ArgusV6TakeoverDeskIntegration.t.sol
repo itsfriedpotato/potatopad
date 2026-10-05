@@ -213,7 +213,7 @@ contract ArgusV6TakeoverDeskIntegrationTest is P2bBase {
         vm.prank(address(0xD00D));
         registry.requestPayoutChange(t, 0, address(0xD00E));
         vm.prank(SAFE);
-        registry.approvePayoutRequest(t, 0);
+        registry.approvePayoutRequest(t, 0, address(0xD00E));
         uint256 approvedAt = vm.getBlockTimestamp();
         assertEq(uint8(desk.applicationOf(id2).status), uint8(IArgusV6TakeoverDesk.Status.CANCELLED));
         uint256 id3 = _apply(l, ALICE);

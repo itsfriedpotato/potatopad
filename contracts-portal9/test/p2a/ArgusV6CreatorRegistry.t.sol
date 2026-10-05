@@ -464,21 +464,21 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         registry.cancelPayoutRequest(t, 0);
         vm.prank(SAFE);
         vm.expectRevert(abi.encodeWithSelector(ArgusV6CreatorRegistry.NoPendingRequest.selector, 0));
-        registry.approvePayoutRequest(t, 0);
+        registry.approvePayoutRequest(t, 0, NEW);
 
         // Request again; only the Safe approves; approval moves the leg exactly like recoverLeg.
         vm.prank(leg0);
         registry.requestPayoutChange(t, 0, NEW);
         vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
-        registry.approvePayoutRequest(t, 0);
+        registry.approvePayoutRequest(t, 0, NEW);
         vm.prank(leg0);
         vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
-        registry.approvePayoutRequest(t, 0);
+        registry.approvePayoutRequest(t, 0, NEW);
         vm.warp(vm.getBlockTimestamp() + 6 days);
         vm.prank(SAFE);
         vm.expectEmit(address(registry));
         emit IArgusV6CreatorRegistry.PayoutChangeApproved(t, 0, leg0, NEW);
-        registry.approvePayoutRequest(t, 0);
+        registry.approvePayoutRequest(t, 0, NEW);
         assertEq(registry.configOf(t).split[0].wallet, NEW);
         assertEq(registry.configOf(t).split[0].bps, 5_000);
         assertEq(registry.lastActive(t), vm.getBlockTimestamp(), "CTO-B");
@@ -504,12 +504,12 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         vm.warp(vm.getBlockTimestamp() + 1);
         vm.prank(SAFE);
         vm.expectRevert(abi.encodeWithSelector(ArgusV6CreatorRegistry.RequestExpired.selector, 0));
-        registry.approvePayoutRequest(t, 0);
+        registry.approvePayoutRequest(t, 0, NEW);
         // An expired request can be replaced.
         vm.prank(W);
         registry.requestPayoutChange(t, 0, address(0x2222));
         vm.prank(SAFE);
-        registry.approvePayoutRequest(t, 0);
+        registry.approvePayoutRequest(t, 0, address(0x2222));
         assertEq(registry.configOf(t).wallet, address(0x2222));
     }
 
@@ -523,7 +523,7 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         registry.recoverLeg(t, 1, NEW); // NEW is now leg 1
         vm.prank(SAFE);
         vm.expectRevert(abi.encodeWithSelector(ArgusV6CreatorRegistry.DuplicatePayee.selector, NEW));
-        registry.approvePayoutRequest(t, 0);
+        registry.approvePayoutRequest(t, 0, NEW);
     }
 
     function test_R_CR_3b_contractPayeeRequestsAndCoRFollows() public {
@@ -535,7 +535,7 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         vm.prank(SAFE);
         vm.expectEmit(address(registry));
         emit IArgusV6CreatorRegistry.CreatorOfRecordChanged(t, address(safeLike), NEW);
-        registry.approvePayoutRequest(t, 0);
+        registry.approvePayoutRequest(t, 0, NEW);
         assertEq(registry.creatorOfRecord(t), NEW, "R-CR-1b: follows an approved change of its own address");
     }
 

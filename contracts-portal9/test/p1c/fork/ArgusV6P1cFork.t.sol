@@ -68,6 +68,7 @@ contract PosmOutsider {
 ///         Arc precompile mocks (P1b; gas numbers on the USDC path are not Arc's). Real swaps: fee booking by 6909 mint,
 ///         dividend accrual, the router's 80/20 split, the surcharge window, the bond latch against the shared bond
 ///         price, and the gate refusing an outside add while allowing the locker's.
+/// forge-config: default.isolate = true
 contract ArgusV6P1cForkTest is Test {
     using StateLibrary for IPoolManager;
 

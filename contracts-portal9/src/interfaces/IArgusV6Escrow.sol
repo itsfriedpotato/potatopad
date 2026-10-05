@@ -24,14 +24,18 @@ interface IArgusV6Escrow {
     /// @notice R-ESC-1: the coverage check includes the reclassified term.
     error ClaimCoverageMismatch();
 
-    /// @notice R-ESC-4 + R-CR-7 (v2.6 adds `byCreatorOfRecord`). Emitted even when nothing is owed.
+    /// @notice R-ESC-4 + R-CR-7 (v2.6 adds `byCreatorOfRecord`). Emitted even when nothing is owed. v2.24 §0.16
+    ///         (IA2-007): `selfActive` is true only for a self-claim that COUNTS as activity, i.e. the caller is the payee
+    ///         being paid AND the epoch is the current one; a closed epoch's payee claiming its own leg is not activity
+    ///         (R-ESC-5 v2.11) and is reported `false`. `byCreatorOfRecord` is unchanged (it always counts). IA-R2b
+    ///         renamed the field from `selfCalled` to match that meaning (same types, same event topic).
     event CreatorClaimed(
         address indexed token,
         uint256 indexed leg,
         address indexed payee,
         address caller,
         uint256 amount,
-        bool selfCalled,
+        bool selfActive,
         bool byCreatorOfRecord
     );
     /// @notice R-ESC-6 (v2.5): pull and push both emit it; push pays the holder, never the caller.

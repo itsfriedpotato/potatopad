@@ -289,6 +289,11 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
     // ================================================================ creator-lane views (R-ESC-4, R-ESC-5)
     /// @notice Leg `i` of `epoch`: its payee, its bps and its undrawn entitlement
     ///         `(epochAccrued + epochCarryIn) * bps_i / 10,000 - legDrawn[epoch][i]`.
+    ///         IA2-005 (Info, documented): each leg's share floors, so the legs of a SPLIT epoch can draw at most
+    ///         `Σ floor(base * bps_i / 10,000)`, up to `n - 1` wei (n <= 10 legs) below its `base`. Once the epoch is
+    ///         closed that dust belongs to no lane and stays in the escrow for good: at most 9 wei per closed epoch
+    ///         (one epoch per CTO, reassign or migrate), counted as held, never owed, so I-3 is unaffected. (The current
+    ///         epoch's lane split has the same bounded flooring, like every share here: against the payee.)
     function legOwed(uint256 epoch, uint256 i) public view returns (address payee, uint16 bps, uint256 owed) {
         (PayoutMode mode, uint256 base, address[] memory payees, uint16[] memory bpsList) = _epoch(epoch);
         if (mode == PayoutMode.IDENTITY) revert WrongPayoutMode(mode);
@@ -343,11 +348,12 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
         }
         // R-CR-7: activity only for the payee being paid (a current payee: an old epoch's payee is no longer one) or
         // the creator of record (any leg, any epoch); never for a keeper or any third party. Zero-amount claims count.
-        bool selfCalled = msg.sender == payee;
+        // IA2-007: the event's `selfActive` is the self-claim that counts (current epoch), not any call by the payee.
+        bool selfActive = msg.sender == payee && epoch == currentEpoch;
         bool byCreatorOfRecord = msg.sender == creatorRegistry.creatorOfRecord(address(token));
-        if ((selfCalled && epoch == currentEpoch) || byCreatorOfRecord) creatorRegistry.markActive(address(token));
+        if (selfActive || byCreatorOfRecord) creatorRegistry.markActive(address(token));
         if (owed != 0) _pay(payee, owed);
-        emit CreatorClaimed(address(token), i, payee, msg.sender, owed, selfCalled, byCreatorOfRecord);
+        emit CreatorClaimed(address(token), i, payee, msg.sender, owed, selfActive, byCreatorOfRecord);
     }
 
     // ================================================================ identity (R-ESC-4, R-ESC-5, R-ID-4, R-ID-9)

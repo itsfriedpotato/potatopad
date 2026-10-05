@@ -1,11 +1,12 @@
 {
- "contract": "ArgusV6Zap (R-BSK-5: whitelisted legs, slippage, refunds, holds nothing after a tx)",
+ "contract": "ArgusV6Zap (R-BSK-5: whitelisted legs, slippage, refunds, holds nothing after a tx; IA-R2: a seller is settled from its own wallet, IA2-004)",
  "file": "src/ArgusV6Zap.sol",
  "tests": [
   "test/p2b/ArgusV6Zap.t.sol",
   "test/p2b/ArgusV6Baskets.t.sol",
   "test/p2b/fork/ArgusV6P2bFork.t.sol",
-  "test/fullline/ArgusV6FullLine.t.sol"
+  "test/fullline/ArgusV6FullLine.t.sol",
+  "test/ia/IA2Findings.t.sol"
  ],
  "mutants": [
   {
@@ -85,6 +86,24 @@
    "desc": "buy: the basket is minted to the caller, not the Zap (the launch leg then has nothing to pay with)",
    "find": "        basket.mint(p.basketAmount, address(this));\n",
    "replace": "        basket.mint(p.basketAmount, msg.sender);\n"
+  },
+  {
+   "id": "Z14",
+   "desc": "IA2-004: sell pulls the seller's tokens into the Zap first and settles from the Zap (the IA-2 shape)",
+   "find": "        uint256 basketOut = _swapLaunch(p.launchKey, !basketIs0, p.tokensIn, msg.sender, address(this));\n",
+   "replace": "        IERC20(token).safeTransferFrom(msg.sender, address(this), p.tokensIn);\n        uint256 basketOut = _swapLaunch(p.launchKey, !basketIs0, p.tokensIn, address(this), address(this));\n"
+  },
+  {
+   "id": "Z15",
+   "desc": "IA2-004: the payer branch inverted (the Zap pulls from itself; the seller is paid by transfer)",
+   "find": "            if (payer == address(this)) IERC20",
+   "replace": "            if (payer != address(this)) IERC20"
+  },
+  {
+   "id": "Z16",
+   "desc": "buy: the launch leg is settled from the caller instead of the Zap's minted basket",
+   "find": "        tokensOut = _swapLaunch(p.launchKey, basketIs0, p.basketAmount, address(this), p.recipient);\n",
+   "replace": "        tokensOut = _swapLaunch(p.launchKey, basketIs0, p.basketAmount, msg.sender, p.recipient);\n"
   }
  ]
 }

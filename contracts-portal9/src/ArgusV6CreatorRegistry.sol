@@ -109,6 +109,8 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
     error RequestPending(uint8 leg);
     error NoPendingRequest(uint8 leg);
     error RequestExpired(uint8 leg);
+    /// @notice v2.24 §0.16 (IA2-001): the pending request names another wallet than the one the Safe approved.
+    error RequestMismatch(uint8 leg, address pending, address expected);
     error SignatureExpired(uint256 deadline);
     error BadSignature();
 
@@ -200,9 +202,13 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
 
     /// @notice Safe-only, instant. Moves the leg exactly like `recoverLeg` (address, undrawn, creator of record,
     ///         `lastActive`, CTO cancellations). The new address is re-checked: the config may have changed since.
-    function approvePayoutRequest(address token, uint8 legIndex) external onlySafe {
+    ///         v2.24 §0.16 (IA2-001): the Safe names the wallet it reviewed, `expectedWallet`; the call reverts
+    ///         `RequestMismatch` unless the pending request names exactly that wallet, so a cancel and re-request by
+    ///         the leg's key while the Safe's transaction is being signed can never apply an unreviewed address.
+    function approvePayoutRequest(address token, uint8 legIndex, address expectedWallet) external onlySafe {
         PayoutRequest memory r = _request[token][legIndex];
         if (r.newAddress == address(0)) revert NoPendingRequest(legIndex);
+        if (r.newAddress != expectedWallet) revert RequestMismatch(legIndex, r.newAddress, expectedWallet);
         // forge-lint: disable-next-line(block-timestamp) -- 7-day expiry
         if (block.timestamp > r.expiresAt) revert RequestExpired(legIndex);
         delete _request[token][legIndex];
@@ -278,6 +284,7 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
         Launch storage l = _launch[token];
         if (msg.sender != l.escrow || msg.sender == address(0)) revert NotEscrow();
         l.lastActive = uint64(block.timestamp);
+        emit CreatorActivity(token, msg.sender); // IA2-008
     }
 
     /// @notice IdentityClaims reports a claim by `identityKey`. Counts only while it is the token's CURRENT payout
@@ -302,6 +309,11 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
     ///         signed by the leg's CURRENT payee, verified with OpenZeppelin `SignatureChecker` (ECDSA for an EOA,
     ///         ERC-1271 for a contract). `nonce` is the payee's sequential `nonces(payee)`. The event names the payee,
     ///         never the relayer.
+    ///         IA2-006 (Info, documented): that nonce is ONE sequence per payee, shared by every launch and leg the payee
+    ///         is on (OpenZeppelin `Nonces`). A signer service must relay a payee's signatures in signing order; a lost
+    ///         or unrelayed signature blocks every later one of that payee until it is relayed or the payee re-signs at
+    ///         the current nonce; and an unused signature stays usable (until its deadline) whenever its signer is again
+    ///         the current payee of that (token, leg) at that nonce. Liveness only: nobody but the payee can consume it.
     function heartbeatBySig(address token, uint8 leg, uint256 deadline, bytes calldata sig) external {
         // forge-lint: disable-next-line(block-timestamp) -- signature deadline
         if (block.timestamp > deadline) revert SignatureExpired(deadline);

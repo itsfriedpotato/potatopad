@@ -109,7 +109,7 @@ contract MockP1dCreatorRegistry is IArgusV6CreatorRegistry {
         revert Unmodelled();
     }
 
-    function approvePayoutRequest(address, uint8) external pure {
+    function approvePayoutRequest(address, uint8, address) external pure {
         revert Unmodelled();
     }
 

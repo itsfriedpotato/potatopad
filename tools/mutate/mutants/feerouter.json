@@ -4,7 +4,9 @@
  "tests": [
   "test/p1a/ArgusV6FeeRouter.t.sol",
   "test/p1c/ArgusV6TaxHook.t.sol",
-  "test/integration/ArgusV6Integration.t.sol"
+  "test/integration/ArgusV6Integration.t.sol",
+  "test/ia/IA2Findings.t.sol",
+  "test/ia/IA2R2Info.t.sol"
  ],
  "mutants": [
   {
@@ -39,9 +41,10 @@
   },
   {
    "id": "R6",
-   "desc": "distribute when balance == allocated (zero amount)",
-   "find": "if (balance <= alloc) return;",
-   "replace": "if (balance < alloc) return;"
+   "desc": "distribute when balance == allocated (zero amount); IA-R2: the no-op branch now emits too",
+   "find": "if (balance <= alloc) {",
+   "replace": "if (balance < alloc) {",
+   "equivalent": "IA-R2 (IA2-008) made the no-op branch emit `Distributed(token, 0, 0, 0, bps)`. At balance == alloc the mutant runs the split with amount 0: both owed ledgers += 0, `allocated` is re-set to the same balance, and it emits the same `Distributed(token, 0, 0, 0, bps)`. Same state, same event"
   },
   {
    "id": "R7",
@@ -100,8 +103,56 @@
   {
    "id": "R16",
    "desc": "distribute(NATIVE) no longer a no-op",
-   "find": "if (token == NATIVE) return; // R-FR-1 no-op alias",
-   "replace": "// R-FR-1 no-op alias (removed)"
+   "find": "        if (token == NATIVE) {\n            emit Distributed(NATIVE, 0, 0, 0, buybackBps); // R-FR-1 no-op alias\n            return;\n        }\n",
+   "replace": ""
+  },
+  {
+   "id": "R17",
+   "desc": "IA2-002: setBasketFactory accepts an address with no code (the code check removed)",
+   "find": "        if (factory.code.length == 0) revert BasketFactoryNoCode(factory);\n",
+   "replace": ""
+  },
+  {
+   "id": "R18",
+   "desc": "IA2-002: setBasketFactory without the isBasket(0) probe",
+   "find": "        if (!ok || ret.length != 32 || abi.decode(ret, (uint256)) != 0) revert BasketFactoryProbeFailed(factory);\n",
+   "replace": "        ok;\n        ret;\n"
+  },
+  {
+   "id": "R19",
+   "desc": "IA2-002: the probe accepts a factory answering isBasket(0) == true",
+   "find": "abi.decode(ret, (uint256)) != 0) revert BasketFactoryProbeFailed(factory);",
+   "replace": "abi.decode(ret, (uint256)) > 1) revert BasketFactoryProbeFailed(factory);"
+  },
+  {
+   "id": "R20",
+   "desc": "IA2-002: the probe's exactly-one-word check removed",
+   "find": "if (!ok || ret.length != 32 || abi.decode",
+   "replace": "if (!ok || abi.decode"
+  },
+  {
+   "id": "R21",
+   "desc": "IA2-008: a withdraw with nothing owed emits nothing",
+   "find": "            emit Withdrawn(leg, token, wallet, 0);\n",
+   "replace": ""
+  },
+  {
+   "id": "R22",
+   "desc": "IA2-008: a distribute with nothing unallocated emits nothing",
+   "find": "            emit Distributed(token, 0, 0, 0, bps); // IA2-008\n",
+   "replace": ""
+  },
+  {
+   "id": "R23",
+   "desc": "IA2-008: distribute(NATIVE) emits nothing",
+   "find": "            emit Distributed(NATIVE, 0, 0, 0, buybackBps); // R-FR-1 no-op alias\n",
+   "replace": ""
+  },
+  {
+   "id": "R24",
+   "desc": "IA2-008: a basket distribute with nothing unallocated emits nothing",
+   "find": "            emit Distributed(basket, 0, 0, 0, buybackBps); // IA2-008\n",
+   "replace": ""
   }
  ]
 }
