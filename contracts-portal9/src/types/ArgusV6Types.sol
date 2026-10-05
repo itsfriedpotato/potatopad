@@ -85,7 +85,7 @@ struct LaunchParams {
     string name; // <= 64 bytes (§5 step 3)
     string symbol; // <= 16 bytes, != any admitted quote's symbol (§5 step 3)
     bytes32 tokenSalt; // token CREATE2: keccak(portal, creator, tokenSalt) (R-FAC-2)
-    bytes32 hookSalt; // mined for permission bits 0x28CC (R-HOOK-1, R-FAC-2)
+    bytes32 hookSalt; // mined for permission bits 0x28EC, incl. BEFORE_DONATE (R-HOOK-1 v2.24, R-FAC-2)
     bytes32 partsSalt; // escrow/locker CREATE2 (R-FAC-2, v2.5)
     uint16 buyTaxBps; // [100, 1,000] (R-HOOK-2, R-HOOK-2b)
     uint16 sellTaxBps; // [100, 1,000]

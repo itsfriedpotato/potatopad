@@ -25,12 +25,15 @@ struct HookLine {
 ///           predicted escrow and locker (from `partsSalt`, never from `hookSalt`), the quote and the taxes, so it is
 ///           fixed BEFORE mining and each try hashes only the 85-byte CREATE2 preimage.
 ///         - The search runs `salt = start, start + 1, ...` and returns the first salt whose CREATE2 address under the
-///           HookFactory has low 14 bits exactly `0x28CC` (the hook's permission bits). ~16,384 tries expected.
+///           HookFactory has low 14 bits (`MASK` = v4's `Hooks.ALL_HOOK_MASK`) exactly `FLAGS` = `0x28EC` (the hook's
+///           permission bits, `ArgusV6TaxHook.HOOK_FLAGS`; v2.24 added BEFORE_DONATE). ~16,384 tries expected.
 /// @dev `hookInitCodeHash` is only right when this file is built from the SAME sources and compiler settings as the
 ///      deployed HookFactory and PartsFactory (`type(...).creationCode` carries the CBOR metadata hash). The Portal's
 ///      `hookInitCodeHash(...)` view is the on-chain reference; the tests assert the two are equal.
 library HookSaltMiner {
-    uint256 internal constant FLAGS = 0x28CC;
+    /// @dev Literals (inline assembly reads them); a test asserts FLAGS == ArgusV6TaxHook.HOOK_FLAGS and
+    ///      MASK == Hooks.ALL_HOOK_MASK.
+    uint256 internal constant FLAGS = 0x28EC;
     uint256 internal constant MASK = 0x3FFF;
 
     /// @notice R-FAC-2: the escrow's CREATE2 address (PartsFactory, salt keccak(portal, creator, partsSalt)).
@@ -81,7 +84,7 @@ library HookSaltMiner {
     }
 
     /// @notice The first `salt >= start` whose CREATE2(hookFactory, salt, initCodeHash) address carries exactly the
-    ///         permission bits 0x28CC in its low 14 bits, and that address.
+    ///         permission bits 0x28EC in its low 14 bits, and that address.
     function mine(address hookFactory, bytes32 initCodeHash, uint256 start)
         internal
         pure

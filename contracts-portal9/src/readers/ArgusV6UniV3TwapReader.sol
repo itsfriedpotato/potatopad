@@ -7,6 +7,7 @@ import {ArgusV6PriceVenueKinds} from "../libraries/ArgusV6PriceVenueKinds.sol";
 
 /// @title ArgusV6UniV3TwapReader - Uniswap v3 `observe` TWAP (R-QR-3 venue table: slot0 has 7 fields)
 /// @notice Initial routes on this venue (R-QR-4): cirBTC `0x8291…db41`, ARGUS `0x6a3b…1e02`, XAUM `0x5e82…8a52`.
+///         Rounding of the USD price (up by < 1 tick when the quote is token1): `ArgusV6TwapReaderBase` (IA1-004).
 contract ArgusV6UniV3TwapReader is ArgusV6TwapReaderBase {
     function venueKind() external pure returns (bytes32) {
         return ArgusV6PriceVenueKinds.UNI_V3_TWAP;

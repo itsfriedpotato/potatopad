@@ -19,7 +19,8 @@ import {PositionInfo, PositionInfoLibrary} from "v4-periphery/src/libraries/Posi
 /// @notice The real PositionManager only compiles with via-IR, which this line's frozen compiler settings do not use
 ///         (foundry.toml, DEC-6), so unit tests use this stand-in and the Arc fork tests use Arc's real PositionManager
 ///         `0x6049…f82b`. It runs the SAME action encoding the locker and the Portal send - `modifyLiquidities` with
-///         MINT_POSITION / INCREASE_LIQUIDITY, SETTLE (from its own balance, `payerIsUser = false`) and SWEEP - in its
+///         MINT_POSITION / INCREASE_LIQUIDITY, DECREASE_LIQUIDITY (the locker's 0-liquidity poke, IA-R1) and TAKE_PAIR
+///         (its credit, IA-R1), SETTLE (from its own balance, `payerIsUser = false`) and SWEEP - in its
 ///         own PoolManager unlock, keys each position `(owner = this, range, salt = bytes32(tokenId))` as the real one
 ///         does, enforces the max-in check, and answers `msgSender()` with its direct caller, so the hook's
 ///         outside-liquidity gate (R-HOOK-12) sees exactly what it sees on Arc.
@@ -100,6 +101,8 @@ contract MockPositionManager is IUnlockCallback {
             uint256 a = uint8(actions[i]);
             if (a == Actions.MINT_POSITION) _mint(params[i]);
             else if (a == Actions.INCREASE_LIQUIDITY) _increase(params[i]);
+            else if (a == Actions.DECREASE_LIQUIDITY) _decrease(params[i]);
+            else if (a == Actions.TAKE_PAIR) _takePair(params[i]);
             else if (a == Actions.SETTLE) _settle(params[i]);
             else if (a == Actions.SWEEP) _sweep(params[i]);
             else revert UnsupportedAction(a);
@@ -122,6 +125,33 @@ contract MockPositionManager is IUnlockCallback {
             abi.decode(p, (uint256, uint256, uint128, uint128, bytes));
         PositionInfo info = _infos[id];
         _modify(_keys[id], info.tickLower(), info.tickUpper(), liq, id, max0, max1);
+    }
+
+    /// @dev As the real one: `liq = 0` removes nothing and credits the position's accrued fees (no min-out here).
+    function _decrease(bytes memory p) internal {
+        (uint256 id, uint256 liq,,,) = abi.decode(p, (uint256, uint256, uint128, uint128, bytes));
+        PositionInfo info = _infos[id];
+        // casting is safe: test liquidity is far below 2^255.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        int256 delta = -int256(liq);
+        poolManager.modifyLiquidity(
+            _keys[id], ModifyLiquidityParams(info.tickLower(), info.tickUpper(), delta, bytes32(id)), ""
+        );
+    }
+
+    /// @dev As the real one (`_getFullCredit` per currency): a debt reverts, a credit is taken to `to`.
+    function _takePair(bytes memory p) internal {
+        (Currency c0, Currency c1, address to) = abi.decode(p, (Currency, Currency, address));
+        _takeAll(c0, to);
+        _takeAll(c1, to);
+    }
+
+    function _takeAll(Currency c, address to) internal {
+        int256 delta = poolManager.currencyDelta(address(this), c);
+        require(delta >= 0, "mock: DeltaNotPositive");
+        // casting is safe: a credit is non-negative.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        if (delta > 0) poolManager.take(c, to, uint256(delta));
     }
 
     function _modify(PoolKey memory key, int24 tl, int24 tu, uint256 liq, uint256 id, uint128 max0, uint128 max1)

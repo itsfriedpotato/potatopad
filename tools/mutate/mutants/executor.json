@@ -4,7 +4,9 @@
  "tests": [
   "test/p4a/ArgusV6LaneExecutor.t.sol",
   "test/p4c/ArgusV6P4cBucketSplit.t.sol",
-  "test/integration/ArgusV6LaneExecutorIntegration.t.sol"
+  "test/integration/ArgusV6LaneExecutorIntegration.t.sol",
+  "test/ia/IAR1LockerCredit.t.sol",
+  "test/ia/IA3Findings.t.sol"
  ],
  "mutants": [
   {
@@ -180,6 +182,36 @@
    "desc": "planned-price bisection direction flipped [P4b A9]",
    "find": "if (_quoteToMove(c, c.spotUp, mid) < _swapShare(c, budget, mid)) loU = mid;",
    "replace": "if (_quoteToMove(c, c.spotUp, mid) > _swapShare(c, budget, mid)) loU = mid;"
+  },
+  {
+   "id": "X30",
+   "desc": "LIQUIDITY refund not capped at drawn[LIQUIDITY]: a credit above everything drawn reverts the crank (RefundExceedsDrawn) [IA-R1 1b]",
+   "find": "        if (amount > draw) {\n            uint256 d = IArgusV6EscrowDrawn(c.escrow).drawn(Lane.LIQUIDITY);",
+   "replace": "        if (false) {\n            uint256 d = IArgusV6EscrowDrawn(c.escrow).drawn(Lane.LIQUIDITY);"
+  },
+  {
+   "id": "X31",
+   "desc": "the part of a credit above drawn is not paid to the escrow (it stays in the executor) [IA-R1 1b]",
+   "find": "                IERC20(c.quote).safeTransfer(c.escrow, amount - d);",
+   "replace": "                IERC20(c.quote).safeTransfer(c.escrow, 0);"
+  },
+  {
+   "id": "X32",
+   "desc": "refund capped at the quote handed to the locker (ia-base's rule): a quote credit stays in the executor [IA-R1 1b]",
+   "find": "        _refundLiquidity(c, draw, quoteBack);",
+   "replace": "        _refundLiquidity(c, draw, Math.min(quoteBack, draw - spent));"
+  },
+  {
+   "id": "X33",
+   "desc": "LiquidityAdded principal read in the wrong orientation (IA3-002 regress) [IA-R1 1c]",
+   "find": "        (quoteAdded, tokensAdded) = c.q0 ? (used0, used1) : (used1, used0);",
+   "replace": "        (quoteAdded, tokensAdded) = c.q0 ? (used1, used0) : (used0, used1);"
+  },
+  {
+   "id": "X34",
+   "desc": "LiquidityAdded quote principal measured net of what came back (ia-base's IA3-002 rule) [IA-R1 1c]",
+   "find": "        quoteAdded = Math.min(quoteAdded, quoteHave);",
+   "replace": "        quoteAdded = quoteHave - Math.min(quoteBack, quoteHave);"
   }
  ]
 }

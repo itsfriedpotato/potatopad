@@ -83,13 +83,13 @@ contract ArgusV6TaxHookTest is P1cBase {
     }
 
     // ================================================================ R-HOOK-1
-    /// @notice R-HOOK-1: the permission bits are exactly 0x28CC (Portal 8's 0x20CC + BEFORE_ADD_LIQUIDITY), the
+    /// @notice R-HOOK-1: the permission bits are exactly 0x28EC (Portal 8's 0x20CC + BEFORE_ADD_LIQUIDITY + BEFORE_DONATE, v2.24), the
     ///         constructor refuses an address without them, the pool must be dynamic-fee at spacing 200 and initialised
     ///         by the Portal, once; every callback is PoolManager-only (R-HOOK-12).
     function test_R_HOOK_1_permissionBitsPoolShapeAndCallers() public {
         L memory l = _launch(_cfg(6, true, 100, 100));
-        assertEq(l.hook.HOOK_FLAGS(), 0x28CC);
-        assertEq(uint160(address(l.hook)) & Hooks.ALL_HOOK_MASK, 0x28CC);
+        assertEq(l.hook.HOOK_FLAGS(), 0x28EC);
+        assertEq(uint160(address(l.hook)) & Hooks.ALL_HOOK_MASK, 0x28EC);
         assertEq(l.hook.poolId(), PoolId_unwrap(l.key));
         // Not mined for the bits: refused.
         TaxHookConfig memory hc = _hc(l, 100, 100);
@@ -240,7 +240,7 @@ contract ArgusV6TaxHookTest is P1cBase {
             vm.expectRevert(); // deployCodeTo wraps the constructor revert; the selector is checked below via `new`
             this.deployHookAt(hc, at);
         }
-        // The selector, from a direct deploy whose address check is bypassed by deploying at a 0x28CC address.
+        // The selector, from a direct deploy whose address check is bypassed by deploying at a 0x28EC address.
         (bool ok, bytes memory ret) = address(this).call(abi.encodeCall(this.constructAt, (_hc(l, 99, 100), _hookAddr(990))));
         assertFalse(ok);
         assertEq(ret, abi.encodeWithSelector(IArgusV6TaxHook.TaxOutOfBounds.selector, uint16(99), uint16(100)));

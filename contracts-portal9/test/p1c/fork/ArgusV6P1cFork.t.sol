@@ -173,7 +173,7 @@ contract ArgusV6P1cForkTest is Test {
         });
         // casting is safe: test values are bounded by construction.
         // forge-lint: disable-next-line(unsafe-typecast)
-        address at = address(uint160(0x5555000000000000000000000000000000000000) | (uint160(n) << 16) | uint160(0x28CC));
+        address at = address(uint160(0x5555000000000000000000000000000000000000) | (uint160(n) << 16) | uint160(0x28EC));
         deployCodeTo("ArgusV6TaxHook.sol:ArgusV6TaxHook", abi.encode(hc), at);
         l.hook = ArgusV6TaxHook(at);
         // §5 step 6: exclusions, then the binds (step 7).

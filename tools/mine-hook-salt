@@ -5,7 +5,8 @@
 A launch's hook lands at CREATE2(HookFactory, hookSalt, keccak256(ArgusV6TaxHook creation code ++ abi.encode(config))).
 The config embeds the Portal, the launch's predicted escrow and locker (from the creator and partsSalt), the quote and
 the two taxes, so it is fixed before mining. The miner returns the first salt >= --start whose hook address has low 14
-bits exactly 0x28CC (the hook's permission bits); the Portal refuses any other with HookMismatch.
+bits exactly 0x28EC (the hook's permission bits since v2.24, BEFORE_DONATE added); the Portal refuses any other
+with HookMismatch.
 
 Usage (line addresses from a JSON file, or each as a flag; flags win):
   tools/mine-hook-salt --line line.json --creator 0x.. --parts-salt 0x.. --quote 0x.. --buy 300 --sell 500

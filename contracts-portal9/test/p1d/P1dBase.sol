@@ -281,7 +281,7 @@ abstract contract P1dBase is Test {
 
     /// @dev B2: the hook-salt miner. The SAME algorithm the front end's `tools/mine-hook-salt` runs
     ///      (`script/HookSaltMiner.sol`): the first salt whose CREATE2(hookFactory, salt, initCodeHash) has low 14 bits
-    ///      exactly 0x28CC (R-HOOK-1). ~16,384 tries expected.
+    ///      exactly 0x28EC (R-HOOK-1). ~16,384 tries expected.
     function _mineHookSalt(address creator, LaunchParams memory p) internal view returns (bytes32 salt) {
         bytes32 h = portal.hookInitCodeHash(creator, p.partsSalt, p.quote, p.buyTaxBps, p.sellTaxBps);
         (salt,) = HookSaltMiner.mine(address(hookFactory), h, 0);

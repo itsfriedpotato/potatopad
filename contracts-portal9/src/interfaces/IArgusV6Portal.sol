@@ -142,6 +142,8 @@ interface IArgusV6Portal {
 
     /// @notice Reserved-address check, exported for the registry and the desk (R-POR-8, PORTAL-04). v2.13 (Q-D10): every
     ///         Portal 9 launch's token, hook, escrow and locker are reserved whatever `token` is asked about.
+    ///         v2.24 (IA1-003): `addr == address(0)` is never reserved (it is no address of the line; every caller
+    ///         refuses zero on its own), so a non-launch `token`'s empty record no longer answers true for it.
     function isReserved(address token, address addr) external view returns (bool);
 
     /// @notice R-POR-8 v2.13 (Q-D10): true for every launched hook, escrow and locker (recorded at §5 step 13).
@@ -158,7 +160,7 @@ interface IArgusV6Portal {
 
     /// @notice R-POR-10 / R-FAC-3: the hook's init-code hash for this launch (fixed before mining: it embeds the
     ///         Portal, the predicted escrow and locker, and the PositionManager). A miner searches `hookSalt` until
-    ///         CREATE2(hookFactory, hookSalt, this hash) has low 14 bits 0x28CC.
+    ///         CREATE2(hookFactory, hookSalt, this hash) has low 14 bits 0x28EC.
     function hookInitCodeHash(address creator, bytes32 partsSalt, address quote, uint16 buyTaxBps, uint16 sellTaxBps)
         external
         view

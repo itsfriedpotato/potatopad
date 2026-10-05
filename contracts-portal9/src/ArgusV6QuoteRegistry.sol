@@ -324,7 +324,8 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
         emit PriceReaderSet(kind_, oldReader, reader, currentOnly);
     }
 
-    /// @notice R-QR-4 / DEC-8: instant. 1-3 pools; `pools[0]` is a TWAP venue (R-QR-7); no duplicates; the band is
+    /// @notice R-QR-4 / DEC-8: instant. 1-3 pools; `pools[0]` is a TWAP venue (R-QR-7); at most one current-price-only
+    ///         pool (v2.24, IA1-002); no duplicates; the band is
     ///         required (0 < bps <= 10,000) for 2+ pools and must be 0 for one. Clears the shared bond price (R-QR-7).
     function setPricePools(address quote, PricePoolSpec[] calldata specs, uint16 maxDeviationBps) external onlySafe {
         Quote storage q = _quotes[quote];
@@ -339,16 +340,20 @@ contract ArgusV6QuoteRegistry is IArgusV6QuoteRegistry, ArgusV6SafeOwned {
         }
 
         PricePool[] memory entries = new PricePool[](n);
+        uint256 currentOnly;
         for (uint256 i; i < n; ++i) {
             entries[i] = _validatePool(quote, specs[i]);
+            if (entries[i].currentPriceOnly) ++currentOnly;
             for (uint256 j; j < i; ++j) {
                 if (entries[j].pool == entries[i].pool && entries[j].poolId == entries[i].poolId) {
                     revert DuplicatePool();
                 }
             }
         }
-        // R-QR-3 / R-QR-7: a current-price-only pool is never primary.
+        // R-QR-3 / R-QR-7: a current-price-only pool is never primary, and (v2.24, IA1-002) a route holds at most one,
+        // so the median of three always has two TWAPs around it.
         if (entries[0].currentPriceOnly) revert PrimaryMustBeTwap();
+        if (currentOnly > 1) revert TooManyCurrentPricePools(currentOnly);
 
         PricePool[] memory oldPools = _pricePools[quote];
         uint16 oldMaxDeviationBps = q.maxDeviationBps;

@@ -48,6 +48,9 @@ interface IArgusV6QuoteRegistry {
     error BadMaxDeviation(uint16 maxDeviationBps);
     /// @notice R-QR-7: `pools[0]` must be a TWAP venue; a v4 current-price pool can never be primary.
     error PrimaryMustBeTwap();
+    /// @notice v2.24 (IA1-002): a quote's route holds at most one current-price-only pool, so two of them can never
+    ///         outvote the TWAP in the median of three (R-QR-3: a v4 current price never prices).
+    error TooManyCurrentPricePools(uint256 count);
     error VenueNotApproved(address factory);
     /// @notice v2.10: venue kind ids are non-zero.
     error ZeroVenueKind();

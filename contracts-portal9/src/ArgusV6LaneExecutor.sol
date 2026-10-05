@@ -28,6 +28,11 @@ import {IArgusLockVault} from "./interfaces/IArgusLockVault.sol";
 import {ArgusV6Fees} from "./libraries/ArgusV6Fees.sol";
 import {Lane, CrankGroup, SkipReason, LaunchRecord} from "./types/ArgusV6Types.sol";
 
+/// @dev v2.24: the one escrow getter the LIQUIDITY refund needs (`ArgusV6Escrow.drawn`, public storage).
+interface IArgusV6EscrowDrawn {
+    function drawn(Lane lane) external view returns (uint256);
+}
+
 /// @title ArgusV6LaneExecutor - permissionless lane cranks with the buyback bucket (PRD §6.14, DEC-1 option C)
 /// @notice R-EX-0: one singleton, two groups per launch. BUY = the burn and lock lanes in ONE swap, the tokens split
 ///         pro rata to the quote each lane put in (burn share to 0x…dEaD, lock share to the lock vault). LIQUIDITY =
@@ -36,7 +41,7 @@ import {Lane, CrankGroup, SkipReason, LaunchRecord} from "./types/ArgusV6Types.s
 ///         R-EX-1: everything is authenticated from the Portal's launch record. R-EX-2: one-sided guard, the anchor,
 ///         the price bound, the size `min(full, est, bucketQ)`, the skips DUST → RATE → ROOM → BUCKET (each free and
 ///         emitted) and the quote-metered bucket. R-EX-3: draw before the own unlock; buy only, never sell.
-///         EVERY PARAMETER IS PROVISIONAL until R10 proves it (§0 item 12; DEC-1, E1a, E1b, E1i).
+///         Every parameter is DECIDED (v2.17 §6.14: P4 reproduced the fork results in R10-R10c; DEC-1, E1a, E1b, E1i).
 /// @dev BUY DIRECTION. `up(t) = quoteIsToken0 ? −t : t`, `sqrtUp = quoteIsToken0 ? 2^192 / sqrtP : sqrtP`, so in "up"
 ///      units the quote that moves the price from `U` to `U'` over own liquidity `L` is `L·(U' − U)/2^96` for both
 ///      orderings, and the own position's virtual quote depth at `U` is `L·U/2^96`. Every conversion into "up" rounds
@@ -402,31 +407,52 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         (uint256 spent, uint256 got) = _swap(c, x, p.limitPool, address(this));
         _commit(c, p, CrankGroup.LIQUIDITY, spent);
 
-        (uint256 quoteAdded, uint256 tokensAdded, uint128 added) = _addLiquidity(c, draw - spent);
-        _refund(c, Lane.LIQUIDITY, draw - spent - quoteAdded, Lane.LIQUIDITY, 0);
+        (uint256 quoteAdded, uint256 tokensAdded, uint128 added, uint256 quoteBack) = _addLiquidity(c, draw - spent);
+        _refundLiquidity(c, draw, quoteBack);
         emit LiquidityAdded(c.token, spent, got, quoteAdded, tokensAdded, added);
+    }
+
+    /// @dev R-ESC-7, v2.24 (IA1-001 layer 2): ALL the quote the add returned (the unpaired quote, plus any credit the
+    ///      locker took from the position) goes back to the LIQUIDITY lane through `refundBudget`, so the executor
+    ///      keeps none. `refundBudget` refuses more than `drawn[LIQUIDITY]`; that can only bind when a credit exceeds
+    ///      everything the lane ever drew (a refund up to this crank's own `draw` always fits), and then the part above
+    ///      `drawn` is paid to the escrow as plain income (R-ESC-9, as any donation) instead of reverting the crank.
+    function _refundLiquidity(Ctx memory c, uint256 draw, uint256 amount) internal {
+        if (amount > draw) {
+            uint256 d = IArgusV6EscrowDrawn(c.escrow).drawn(Lane.LIQUIDITY);
+            if (amount > d) {
+                IERC20(c.quote).safeTransfer(c.escrow, amount - d);
+                amount = d;
+            }
+        }
+        _refund(c, Lane.LIQUIDITY, amount, Lane.LIQUIDITY, 0);
     }
 
     /// @dev Both legs to the locker, then `increaseLiquidity` on the SAME position (R-LCK-1: the locker grants no
     ///      approvals and returns the residue). The launch tokens held here (minus a pending lock share) are the
     ///      tokens just bought plus any earlier residue: they are never sold (R-EX-3).
+    ///      `quoteBack` is all the quote that came back from the locker (the unpaired quote and any credit, v2.24), which
+    ///      the caller refunds; `quoteHave` itself when there was nothing to add.
     function _addLiquidity(Ctx memory c, uint256 quoteHave)
         internal
-        returns (uint256 quoteAdded, uint256 tokensAdded, uint128 added)
+        returns (uint256 quoteAdded, uint256 tokensAdded, uint128 added, uint256 quoteBack)
     {
         IERC20 q = IERC20(c.quote);
         IERC20 t = IERC20(c.token);
         uint256 tokensHave = t.balanceOf(address(this)) - _bucket[c.token].lockPending;
         uint128 liq = _liquidityFor(c, quoteHave, tokensHave);
-        if (liq == 0) return (0, 0, 0);
+        if (liq == 0) return (0, 0, 0, quoteHave);
         if (quoteHave != 0) q.safeTransfer(c.locker, quoteHave);
         if (tokensHave != 0) t.safeTransfer(c.locker, tokensHave);
         uint256 qBefore = q.balanceOf(address(this));
-        uint256 tBefore = t.balanceOf(address(this));
-        (added,,) = IArgusV6Locker(c.locker).increaseLiquidity(liq);
-        // Measured by what came back, so a stray balance at the PositionManager can never inflate a refund.
-        quoteAdded = quoteHave - Math.min(q.balanceOf(address(this)) - qBefore, quoteHave);
-        tokensAdded = tokensHave - Math.min(t.balanceOf(address(this)) - tBefore, tokensHave);
+        uint256 used0;
+        uint256 used1;
+        (added, used0, used1) = IArgusV6Locker(c.locker).increaseLiquidity(liq);
+        quoteBack = q.balanceOf(address(this)) - qBefore;
+        // v2.24 (IA3-002): the principal the locker measured, never net of a credit (`LiquidityAdded`, R-EX-5).
+        (quoteAdded, tokensAdded) = c.q0 ? (used0, used1) : (used1, used0);
+        quoteAdded = Math.min(quoteAdded, quoteHave);
+        tokensAdded = Math.min(tokensAdded, tokensHave);
     }
 
     /// @dev The liquidity both legs afford at the post-swap price over the locker's stored range, with one wei of

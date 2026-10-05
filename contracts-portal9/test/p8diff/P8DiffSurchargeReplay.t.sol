@@ -29,7 +29,7 @@ contract P8DiffSurchargeReplayTest is Test {
         vm.warp(2_000_000_000);
     }
 
-    /// @dev A probe at buy tax `leg`, deployed at an address carrying the hook's permission bits (R-HOOK-1: 0x28CC).
+    /// @dev A probe at buy tax `leg`, deployed at an address carrying the hook's permission bits (R-HOOK-1: 0x28EC).
     function _probe(uint256 leg) internal returns (P8DiffSurchargeProbe p) {
         p = probes[leg];
         if (address(p) != address(0)) return p;
@@ -43,7 +43,7 @@ contract P8DiffSurchargeReplayTest is Test {
         (c.buyTaxBps, c.sellTaxBps) = (uint16(leg), uint16(leg));
         // casting is safe: `deployed` <= 10 (one probe per buy tax).
         // forge-lint: disable-next-line(unsafe-typecast)
-        address at = address(uint160(0x5555000000000000000000000000000000000000) | (uint160(deployed) << 16) | 0x28CC);
+        address at = address(uint160(0x5555000000000000000000000000000000000000) | (uint160(deployed) << 16) | 0x28EC);
         deployCodeTo("P8DiffSurchargeProbe.sol:P8DiffSurchargeProbe", abi.encode(c), at);
         p = P8DiffSurchargeProbe(at);
         probes[leg] = p;

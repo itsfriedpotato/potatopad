@@ -7,6 +7,7 @@ import {ArgusV6PriceVenueKinds} from "../libraries/ArgusV6PriceVenueKinds.sol";
 
 /// @title ArgusV6AeroLiteTwapReader - Aero Lite `observe` TWAP (R-QR-3 venue table: slot0 has SIX fields)
 /// @notice Decoding Aero Lite's slot0 with the v3 (7-field) shape reverts, so this venue needs its own reader.
+///         Rounding of the USD price (up by < 1 tick when the quote is token1): `ArgusV6TwapReaderBase` (IA1-004).
 ///         Initial routes on this venue (R-QR-4): WETH `0x6f30…96fc`, EURC `0xbe08…b7fa`, cirBTC (second)
 ///         `0xd945…2782`, GBPA `0x5e93…02ae`.
 contract ArgusV6AeroLiteTwapReader is ArgusV6TwapReaderBase {

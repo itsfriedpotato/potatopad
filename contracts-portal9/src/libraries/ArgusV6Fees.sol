@@ -15,22 +15,21 @@ library ArgusV6Fees {
     /// @notice Maximum tax per leg: 10%. The 3-second anti-snipe surcharge (R-HOOK-5) is separate and not a fee.
     uint16 internal constant MAX_FEE_BPS = 1_000;
 
-    // ---------------------------------------------------------------- crank constants (R-EX-2, R-HOOK-8)
-    // Every value below is PROVISIONAL until P4 reproduces the fork results on the real contracts (PRD §0 item 12,
-    // DEC-1 option C decided; E1a / E1b / E1f / E1i open). A P4 change is a constant change and a recompile, before
-    // deploy (§12 P4).
+    // ---------------------------------------------------------------- crank constants (R-EX-2, R-HOOK-8), DECIDED
+    // Every value below is DECIDED (v2.17 §6.14: P4 reproduced the fork results in R10-R10c; DEC-1 option C, E1a /
+    // E1b / E1f / E1i). A change is a constant change and a recompile, before deploy.
 
-    /// @notice Reference-tick rate limit, ticks per block (R-HOOK-8). PROVISIONAL until P4 (E1a, DEC-1).
+    /// @notice Reference-tick rate limit, ticks per block (R-HOOK-8). DECIDED (E1a, DEC-1).
     int24 internal constant MAX_STEP = 10;
     /// @notice Max crank move, ticks. Must be <= the smallest CAP (100.5 at 1%/1%); CI asserts it
-    ///         (test/p1a/ArgusV6Fees.t.sol). PROVISIONAL until P4 (E1b).
+    ///         (test/p1a/ArgusV6Fees.t.sol). DECIDED (E1b).
     int24 internal constant MAX_MOVE = 100;
-    /// @notice Blocks between executed cranks per group per launch: MAX_MOVE / MAX_STEP. PROVISIONAL until P4 (E1b).
+    /// @notice Blocks between executed cranks per group per launch: MAX_MOVE / MAX_STEP. DECIDED (E1b).
     // casting is safe: a positive compile-time constant (100 / 10 = 10).
     // forge-lint: disable-next-line(unsafe-typecast)
     uint32 internal constant K = uint32(uint24(MAX_MOVE / MAX_STEP));
-    /// @notice A crank runs at >= 50% of its full size or not at all. PROVISIONAL until P4 (E1f).
+    /// @notice A crank runs at >= 50% of its full size or not at all. DECIDED (E1f).
     uint16 internal constant MIN_FILL_BPS = 5_000;
-    /// @notice Buyback-bucket refill window, in BLOCKS (DEC-3 decided: blocks). PROVISIONAL until P4 (E1i).
+    /// @notice Buyback-bucket refill window, in BLOCKS (DEC-3 decided: blocks). DECIDED (E1i).
     uint32 internal constant BUCKET_WINDOW = 1_200;
 }

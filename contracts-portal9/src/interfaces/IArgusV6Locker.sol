@@ -21,6 +21,8 @@ interface IArgusV6Locker {
     function sqrtPriceUpperX96() external view returns (uint160);
 
     /// @notice R-LCK-1 / R-EX-4: lane executor only; adds `liquidity` to the SAME position from the legs already
-    ///         transferred here; returns the measured growth and what was spent; the residue goes back to the caller.
+    ///         transferred here; returns the measured growth and what was spent (the principal); the residue goes back
+    ///         to the caller. v2.24: any fee the position accrued (a credit) is taken first and also handed to the
+    ///         caller, so the add never reverts `DeltaNotNegative` and the locker keeps nothing.
     function increaseLiquidity(uint128 liquidity) external returns (uint128 added, uint256 used0, uint256 used1);
 }

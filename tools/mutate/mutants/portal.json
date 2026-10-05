@@ -7,7 +7,8 @@
   "test/p1d/ArgusV6PortalWiring.t.sol",
   "test/p1d/fork/ArgusV6P1dFork.t.sol",
   "test/integration/ArgusV6Integration.t.sol",
-  "test/fullline/ArgusV6FullLine.t.sol"
+  "test/fullline/ArgusV6FullLine.t.sol",
+  "test/ia/IAR1Reserved.t.sol"
  ],
  "mutants": [
   {
@@ -184,6 +185,12 @@
    "desc": "launch: the launch fee pull unchecked",
    "find": "        if (fee != 0 && !_pull(USDC, msg.sender, feeRouter, fee)) revert LaunchFeeUnpaid();\n",
    "replace": "        if (fee != 0) _pull(USDC, msg.sender, feeRouter, fee);\n"
+  },
+  {
+   "id": "P26",
+   "desc": "isReserved's zero-address early return removed (IA1-003 regress) [IA-R1 3]",
+   "find": "        if (addr == address(0)) return false; // v2.24 (IA1-003): never matches an empty launch record",
+   "replace": "        if (addr == address(1)) return false; // v2.24 (IA1-003): never matches an empty launch record"
   }
  ]
 }
