@@ -14,6 +14,11 @@ import {ArgusV6PriceMath} from "../libraries/ArgusV6PriceMath.sol";
 ///         - harmonic-mean liquidity over the window >= `minLiquidity`.
 ///         The price is the arithmetic-mean tick over the window (rounded toward negative infinity, as Uniswap's
 ///         `OracleLibrary.consult`), converted to USD per whole token, 1e18. Stateless; no owner.
+///         ROUNDING (v2.24, IA1-004): flooring the mean tick lowers the token1-per-token0 price. When the quote is
+///         token0 that lowers (rounds down) the quote's USD price; when the quote is token1 its USD price is the
+///         INVERSE, so it rises by under one tick (< 1 bp, < 0.01%). `ArgusV6PriceMath.usdPerWholeToken` itself then
+///         truncates. Consumers that must round against the user (the seed, R-POR-6; the start tick, R-MCAP-2) treat
+///         this sub-tick bias as within their rounding; no requirement depends on a closer bound.
 ///         `confirm` (v2.10) refuses a v4 key or a zero window and asks the factory by the lookup the kind fixes.
 /// @dev The two venues differ only in slot0's shape (7 vs 6 fields) and the factory lookup, so the subclass supplies
 ///      the cardinality read and the lookup.
