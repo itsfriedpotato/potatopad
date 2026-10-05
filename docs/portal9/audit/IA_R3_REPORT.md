@@ -450,3 +450,204 @@ from its own version's SafeProxyFactory, and each change is a Safe transaction w
 5. **v1.4.1 and the module-guard slot.** For a v1.4.1 Safe, the gate does not read the v1.5.0 module-guard slot, as
    item 1 specified. A v1.4.1 Safe never reads that slot, so a value there is inert. Requiring it empty for every
    version would be stricter at no cost to a real Safe. Keep it v1.5.0-only?
+
+## IA-R3c (W3): seven follow-ups
+
+Same branch, from `0840be07`. Spec v2.24 §0.16 governs. M's answers to the IA-R3b questions follow; they will be
+recorded in the post-verify spec bump. Nothing was deployed, no key exists, nothing was pushed, and no history was
+rewritten. RPC use was read-only (`https://5042.rpc.thirdweb.com` as `ARC_RPC_URL`, `HOME=$TMPDIR/p9home`). These are
+untouched (`git diff --stat 0840be07 HEAD` over them is empty): `src/`, `HookSaltMiner.sol`, `MineHookSalt.s.sol`,
+`tools/mutate/mutants/*.json` (W1 and W2 own them) and `.github/`.
+
+### M's answers to the IA-R3b questions
+
+| IA-R3b question | M's answer | Where |
+|---|---|---|
+| Q1 `forge clean` before every build | Once, right after the fresh clone; again only after a `foundry.toml` change. Before each build, assert `foundry.toml` is unchanged from the audit commit (`git diff --quiet`) | item 4 |
+| Q2 singleton code in the gate | Require `extcodehash(singleton)` == the recorded hash; the same for a non-zero fallback handler | item 1 |
+| Q3 the hot EOA | Add a `hotKeys` array (may be empty); the gate and the checker refuse any of them as an owner. Hot keys are any EOA that signs operationally: the canary trader, keeper or crank keys, desk ops. The mainnet list stays empty; M fills it with the deploy addresses | item 3 |
+| Q4 the anvil config | At P7-prep, re-measure it with `measure.py --safe-only` (do not copy the mainnet block); its Safe is a real v1.4.1 or v1.5.0 proxy as in `SafeV141.sol`'s `_newSafe`. No change now | none (question 2 below) |
+| Q5 the module-guard slot | Require it empty for every version, v1.4.1 included | item 2 |
+
+Two more items came from other workers' questions: item 5 (W1's Q9) and items 6 and 7 (W2's Q8 and Q5).
+
+### Commits
+
+| # | Commit | Item |
+|---|---|---|
+| 1 | `baf09b80` | Items 1-3: the gate checks the Safe's code, the module-guard slot on every version, and hot keys |
+| 2 | `90715851` | Item 4: runbook §5.3 runs `forge clean` once after the clone and asserts `foundry.toml` before each build |
+| 3 | `3d836c78` | Item 5: `make ci-fork` runs on one thread (`FORK_THREADS` overrides it) |
+| 4 | `ae80876e` | Item 6: `mutate.py` names fuzz-only killers; fork lists fail fast without `ARC_RPC_URL` |
+| 5 | this section | Report |
+
+Items 1-3 are one commit. All three edit `_safeChecks` (`N_SAFE_CHECKS` 10 → 13) and the same three test files, so
+splitting them would have meant staging interleaved hunks.
+
+### Items 1-3: the deploy gate and the checker
+
+`_safeChecks` (`script/Portal9DeployBase.sol`) is shared. The gate (`_requireReady`) reverts on the first check that
+fails. The checker logs every failing check through `_checkSafe`. So each new check applies to both.
+
+| Check | Rule | Fails when |
+|---|---|---|
+| 7 (changed) | the v1.5.0 module-guard slot (`0xb104…9947`) is empty, **read on every version** | any non-zero value, v1.4.1 included |
+| 10 (new) | `singleton.codehash == safeChecks.singletonCodeHashes[i]`, where `i` is the listed singleton in the proxy's slot 0 | other code, or no code, at a listed singleton address |
+| 11 (new) | if the fallback handler is non-zero, `handler.codehash == safeChecks.fallbackHandlerCodeHashes[i]` (`i` is the listed handler of the Safe's version) | other code at the handler; it stays false while the version is not established, like check 8 |
+| 12 (new) | no `addresses.hotKeys` entry is in `getOwners()` | a hot key is an owner; also false while `getOwners()` fails, like checks 1 and 9 |
+
+- **Config refusals** (`_requireNonNull`) run before any chain read:
+  - each hash list must give one hash per singleton and per handler, and no hash may be zero;
+  - a `hotKeys` entry may not be null or the Safe.
+- **Loading.** `_loadConfig` reads `singletonCodeHashes`, `fallbackHandlerCodeHashes` and `addresses.hotKeys`. Each is
+  a required key, so an absent one reverts. `hotKeys: []` is valid.
+- **The hashes were already in the config.** `measure.py` measured them in IA-R3b: each equals the safe-deployments
+  hash, at the pin and at head. Until now nothing read them.
+- **Check 7 no longer depends on the version.** A non-Safe with an empty slot passes check 7, and it still fails
+  checks 0, 2, 3, 5, 6, 8 and 10-12.
+- **The config.** `addresses.hotKeys` is `[]`.
+  - `measure.py` writes `[]`, and a full `--write` keeps M's list, as it keeps the other input addresses. `--safe-only`
+    replaces only `safeChecks`.
+  - The `safeChecks._comment` was regenerated from `measure_safe` without an RPC: every other `safeChecks` value was
+    asserted unchanged first. The file is still exactly `json.dump(indent=2)` output.
+- **The runbook.** §5.1's Safe row now states checks 7 and 10-12. A new Hot keys row says what goes in the list.
+
+### Item 4: the runbook (§5.3)
+
+- **`forge clean` runs once,** in step 1, right after the clone. Step 1 now runs `export AUDIT=<the audited commit>`
+  and `git checkout "$AUDIT"`.
+- **Before every command that builds,** the runbook runs this assert:
+  `git diff --quiet "$AUDIT" -- foundry.toml || { echo "...: STOP"; false; }`.
+  - The steps that build: 3, 4, 5, 10, 12.2, 12.5-12.7 and 12.11. Each of these steps now says it in its own text.
+  - The assert compares the working tree with the audit commit, not with `HEAD`. So it still holds after step 1
+    commits the filled config.
+  - If it fails, the runbook says stop; it does not say `forge clean` and carry on. Only a deliberate, re-audited
+    change continues, with a new `$AUDIT` and a `forge clean` first.
+- **Checked here:** an appended line makes it exit 1 with the message; restored, it exits 0.
+- **The cited reason is unchanged:** the IA-R3 cache caveat. A fresh clone has no `out/` or `cache/`, so only a
+  settings change after the clone can bring the caveat back, and the assert catches that.
+
+### Item 5: the fork lane's threads, and forge's retry options
+
+- **`test-fork` runs on one thread by default.** It passes `--threads $(FORK_THREADS)`, and `FORK_THREADS ?= 1`.
+  - `make -n` gives `--threads 1` by default, `--threads 4` with `FORK_THREADS=4` in the environment, and
+    `--threads 0` with `FORK_THREADS=0` on the command line.
+  - The CI fork job still runs `make ci-fork`, unchanged. It is now single-threaded, and nothing else about it changes.
+- **Forge's retry options are not added.** The pinned forge (1.7.1, the CI pin) **has** `--fork-retries` and
+  `--fork-retry-backoff`, but neither helps these suites:
+  - **They require `--rpc-url`.** Without it, clap refuses: "the following required arguments were not provided:
+    --rpc-url". `--rpc-url` would make every test start on a run-wide fork, and these suites do not use one.
+  - **They do not reach `vm.createSelectFork` forks.** I measured this against a local endpoint that answers HTTP 429
+    to everything (`ArgusV6DeployConfig`'s setUp fork, `--threads 1`). Every variant made **18 requests: 9 attempts
+    about 0.8 s apart**, then failed:
+    - no flag;
+    - `--fork-retries 1 --fork-retry-backoff 100` and `--fork-retries 3 --fork-retry-backoff 2000`, each with a real
+      `--rpc-url` and `--fork-block-number`;
+    - `FOUNDRY_FORK_RETRIES` 0, 2 or 8, with `FOUNDRY_FORK_RETRY_BACKOFF` 100 or 3000.
+
+### Item 6: `tools/mutate/mutate.py`
+
+- **The old parser missed every fuzz and invariant kill.** The regex was `^\[FAIL[^\]]*\] (\w+)\(`. On forge 1.7.1,
+  measured on a scratch suite (one unit test, two fuzz tests and one invariant, all failing), it found **1 of 4**
+  names: the unit test. The two failure shapes it cannot read:
+  - a fuzz FAIL's reason contains `counterexample: … args=[…]`, so a `]` comes before the name;
+  - an invariant FAIL puts `[Sequence]` lines between `[FAIL: reason]` and ` name() (runs: …)`.
+- **The new parser** starts at a `[FAIL` line. The first line ending in a `(gas: …)` or `(runs: …)` trailer names the
+  test, and the name is the last `] name(` on that line whose remainder is the signature and trailer. It finds **4 of
+  4**. A custom error (`ERC20InsufficientBalance(…)`) or a string argument containing `] z(` in the reason is not
+  taken as the name (checked).
+- **A fuzz-only kill is now recorded in full.** This is a kill where every failing test has a `runs:` trailer, i.e.
+  only fuzz or invariant tests caught the mutant.
+  - `results.json` gets every killer's name (not only the first 6), `fuzzOnly: true`, and `fuzzSeed`, the seed forge
+    printed (`--fuzz-seed` reproduces it). The log line and the summary note carry the same.
+  - A `KILLED` verdict with no parsed name writes the output tail to the log.
+  - End-to-end through `run_target` on a scratch project: a mutant only a fuzz test catches gives `killedBy
+    [testFuzz_halfNeverAbove]`, `fuzzOnly`, and the seed. A unit kill records as before.
+- **Fork lists fail fast.** With `ARC_RPC_URL` unset, the runner refuses any selected list whose `tests` include a
+  `/fork/` path. It names each list and path and exits 1 before any scratch clone (run directories 18 before, 18
+  after).
+  - Two of the 11 lists have one: `portal` (`test/p1d/fork/ArgusV6P1dFork.t.sol`) and `zap`
+    (`test/p2b/fork/ArgusV6P2bFork.t.sol`). So `make mutate` (`--all`) now needs `ARC_RPC_URL`.
+  - `--check` runs no forge and needs no RPC.
+
+### Item 7: `approvePayoutRequest`
+
+**Nothing builds it.** `grep -rl approvePayoutRequest` over `contracts-portal9/script`, `tools` and
+`docs/portal9/deploy` (the Safe bundle generator, the deploy, canary and rehearsal tools, and the bundle files) finds
+**0** files. The 8 files under `test/` call the registry directly. No Safe bundle or script calls it, so none needs the
+third argument.
+
+On this branch `approvePayoutRequest(address token, uint8 legIndex)` still takes two arguments
+(`src/ArgusV6CreatorRegistry.sol:203`). W2's IA2-001 change is not here.
+
+### Tests
+
+**Offline** (`test/ia/IA3DeployChecks.t.sol`, in `make ci`): 22 → 28. The mock's singleton and handler stand-ins now
+have code, and `_cfg` records each one's `codehash`.
+
+| Test | Item | Shows |
+|---|---|---|
+| `test_IA_R3c_refusesOtherCodeAtTheSingleton` | 1 | other code, then no code, at a listed singleton (v1.4.1 and v1.5.0 shapes): only check 10 fails |
+| `test_IA_R3c_refusesOtherCodeAtTheFallbackHandler` | 1 | other code, then no code, at the Safe's own handler: check 11; zero handler passes |
+| `test_IA_R3c_refusesABadCodeHashConfig` | 1 | refusal: hash list length mismatch (singletons, handlers); a zero hash |
+| `test_IA_R3c_refusesAModuleGuardSlotOnV141` | 2 | `vm.store` on a v1.4.1 Safe's module-guard slot: refused (passes before) |
+| `test_IA_R3c_refusesAHotKeyAsAnOwner` | 3 | hot keys that are not owners pass; one that is an owner is refused (v1.4.1 and v1.5.0 shapes) |
+| `test_IA_R3c_refusesABadHotKeyConfig` | 3 | refusal: a null hot key; the Safe as a hot key |
+| `test_IA3_005_requireReadyRefusesANonSafe` (updated) | 1-3 | check 7 now passes on an empty slot; checks 10, 11, 12 fail |
+
+**Fork** (`test/deploy/fork/SafeVersionsFork.t.sol`): 7 → 12, on Arc's real Safe contracts. Each change to a Safe's
+owners is a Safe transaction with two owners' approvals.
+
+| Test | Item | Shows |
+|---|---|---|
+| `test_IA_R3c_configCodeHashesAreTheLiveCode` | 1 | every config hash equals the live `codehash` at the pin |
+| `test_IA_R3c_gateRefusesOtherCodeAtTheSingleton` | 1 | for each of the 4 singletons, `vm.etch` of its same-version sibling's code (Safe ↔ SafeL2) is refused with check 10's message (the views answer the same, so only the hash can fail); restored, it passes |
+| `test_IA_R3c_gateRefusesOtherCodeAtTheFallbackHandler` | 1 | `vm.etch` of the other version's handler code, then a factory's code, at the Safe's own handler: check 11 refuses (v1.4.1 and v1.5.0); restored, it passes |
+| `test_IA_R3c_gateRefusesTheModuleGuardSlotOnV141` | 2 | a real v1.4.1 Safe (plain and L2) with `vm.store` on the slot: refused; cleared, it passes |
+| `test_IA_R3c_gateRefusesAHotKeyAsAnOwner` | 3 | the committed `hotKeys` is empty; a hot key added as an owner by a Safe transaction is refused, and removed it passes (v1.4.1 and v1.5.0) |
+| `test_IA_R3b_gateRefusesAV150ModuleGuard` (updated) | 2 | the new check-7 message |
+
+**The checker on the fork** (`ArgusV6DeployScripts.t.sol`, `checkerRefusesEachNewCheck`). Each new case counts
+exactly 1 mismatch, and the run ends at 0:
+- **Case 11:** the keeper is listed as a hot key, then made an owner by a Safe transaction. One mismatch; the same
+  owner set without the listing: 0.
+- **Case 12:** `vm.etch` of Safe v1.4.1's code at the test Safe's SafeL2 v1.4.1 singleton. One mismatch.
+
+`_refuseSafesOnTheFork`'s one-singleton config now also gives one code hash.
+
+### Results (this machine)
+
+| Run | Result | Wall time |
+|---|---|---|
+| `forge build -D warnings` after items 1-3 | exit 0, no warnings (11 files) | 2 min 47 s |
+| `test/ia/IA3DeployChecks.t.sol` | 28 passed, 0 failed | < 1 s |
+| `env -u ARC_RPC_URL make ci`, HEAD | exit 0; **512 passed, 0 failed, 50 suites** (506 + 6); sizes and reqs pass | 3 min 35 s |
+| `test/deploy/fork/*` `--threads 1`, after items 1-3 | **24 passed, 0 failed, 3 suites** (19 + 5) | 13 s |
+| `test/deploy/fork/*` `--threads 1`, HEAD | 24 passed, 0 failed | 5 s |
+| `make ci-fork`, HEAD (prints `forge test --match-path 'test/*/fork/*' --threads 1`) | exit 0; **135 passed, 0 failed, 20 suites** (warm RPC cache) | 32 s |
+| `env -u ARC_RPC_URL make ci-fork` | exit 2 at `fork-env`, before the build (unchanged) | |
+| `make mutate-check` | exit 0: 11 lists, 192 mutants, all valid | < 1 s |
+| `env -u ARC_RPC_URL make mutate` / `mutate.py --target zap` | exit 1 / 1: refused, naming `portal` and `zap` / `zap`; no run directory | < 1 s |
+| `forge fmt --check` on the 5 changed Solidity files | clean | |
+
+No HTTP 429 in any run this time: every fork run was single-threaded on a warm cache.
+
+### Questions
+
+1. **The canary trader and the keeper are hot keys by M's definition.** Both are already `addresses.canaryTrader` and
+   `addresses.keeper` in the same config. As built, they are refused as owners only if M also lists them in
+   `hotKeys`. Should the gate add each one that is non-null automatically, so that a list left short cannot miss
+   them?
+2. **The anvil config at P7-prep (M's Q4 answer).** `measure.py --safe-only --write` writes only
+   `portal9-deploy-config.json`: `CONFIG_PATH` is fixed and there is no `--config` flag. The anvil config also lacks
+   the whole `safeChecks` block and `addresses.hotKeys`, so `_loadConfig` reverts on it today. Two options:
+   - add a `--config <path>` flag to `measure.py` at P7-prep, which keeps "re-measure, don't copy";
+   - point the run at the anvil node with the mainnet config path.
+
+   I recommend the flag. Not done now, per the answer.
+3. **Thread count for the fork lane on CI.** The local warm-cache run of the whole set took 32 s on one thread. IA-R3
+   measured 5 min 13 s on a colder cache. CI starts cold each run, under the job's 60-minute timeout. Nothing measured
+   suggests the timeout is at risk; I will report CI's first single-threaded wall time when it runs.
+4. **Fuzz-only kills in the committed `SUMMARY.md`.** The current summary was written by the old parser, so its
+   fuzz-only kills show an empty "Killed by" cell. Regenerating it is a full `make mutate` (hours, and now
+   `ARC_RPC_URL`). Should it be regenerated in W1's or W2's next mutation run, or by me?
