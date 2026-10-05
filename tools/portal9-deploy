@@ -35,6 +35,15 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     address re-derived, its immutables). Simulations only (no --broadcast, no sender).
                                     Fails if either half reports a mismatch. Run after the Safe's signer set and again
                                     right before the final unpause (PORTAL9_DEPLOY_SCRIPTS_REPORT.md §5.3).
+  tools/portal9-deploy safe-creation --rpc-url URL
+                                    IA-F3b: verifies addresses.safeCreationTx OFF CHAIN (tools/deploy-config/
+                                    safe_creation.py; read-only RPC, no forge): the Safe UI's createProxyWithNonce on
+                                    the version's canonical SafeProxyFactory, setup's delegatecall none or exactly
+                                    SafeToL2Setup.setupToL2(SafeL2), payment 0, ProxyCreation naming addresses.safe, and
+                                    no other log from the Safe. REFUSES while addresses.safeCreationTx is null. Run
+                                    before stage A (runbook §5.3 step 4); `check` runs it first too. No on-chain check
+                                    can replace it: a module or owner that setup's delegatecall wrote unlinked is
+                                    invisible to every view (test/deploy/fork/SafeSetupDelegatecallFork.t.sol).
   tools/portal9-deploy etherscan [--verify]
                                     R17 3e: per contract, the Etherscan standard-JSON input (exactly the sources and
                                     settings in the deployed build's metadata; the Portal's carries the library entry)
@@ -74,7 +83,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 PROJ = os.path.join(REPO, "contracts-portal9")
 sys.path.insert(0, os.path.join(HERE, "deploy-config"))
-from rpc import keccak256  # noqa: E402  (pure-Python keccak-256, stdlib only)
+from rpc import Rpc, keccak256  # noqa: E402  (pure-Python keccak-256, stdlib only)
+import safe_creation  # noqa: E402  (IA-F3b)
 
 DEPLOY = os.path.join(REPO, "docs", "portal9", "deploy")
 CONFIG = os.environ.get("PORTAL9_CONFIG", os.path.join(DEPLOY, "portal9-deploy-config.json"))
@@ -330,7 +340,20 @@ def cmd_etherscan(a):
     write_json(os.path.join(ETHERSCAN, "index.json"), index)
 
 
+def require_safe_creation(rpc_url):
+    """IA-F3b: the Safe's creation transaction, verified off chain (safe_creation.py); exit 1 on any refusal."""
+    try:
+        safe_creation.report(safe_creation.verify_config(json.load(open(CONFIG)), Rpc(endpoints=[rpc_url])))
+    except safe_creation.Refused as e:
+        sys.exit("portal9-deploy: Safe creation REFUSED (IA-F3b):\n" + "\n".join(f"  - {m}" for m in e.failures))
+
+
+def cmd_safe_creation(a):
+    require_safe_creation(a.rpc_url)
+
+
 def cmd_check(a):
+    require_safe_creation(a.rpc_url)  # IA-F3b: fail closed before the on-chain checks
     run(["forge", "build"])
     out = run(["forge", "script", "script/CheckPortal9.s.sol:CheckPortal9"], rpc=a.rpc_url)
     for line in out.splitlines():
@@ -360,6 +383,9 @@ def main():
     c = sub.add_parser("check")
     c.add_argument("--rpc-url", required=True, help="read-only: the chain to check (forge script simulation)")
     c.set_defaults(f=cmd_check)
+    sc = sub.add_parser("safe-creation")
+    sc.add_argument("--rpc-url", required=True, help="read-only: the chain the Safe was created on")
+    sc.set_defaults(f=cmd_safe_creation)
     e = sub.add_parser("etherscan")
     e.add_argument("--verify", action="store_true")
     e.set_defaults(f=cmd_etherscan)

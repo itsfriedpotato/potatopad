@@ -91,11 +91,24 @@ SAFE_PROXY_FACTORIES = [
     ("1.5.0", "0x14F2982D601c9458F93bd70B218933A6f8165e7b",
      "0x967dae4cda22b0c9ef7f31b010bdc1ceb0af9904b0c3dc060b5302e4c18a4529"),
 ]
+# IA-F3b: the canonical SafeToL2Setup of each version (safe-deployments src/assets/v1.4.1|v1.5.0/safe_to_l2_setup.json;
+# chain 5042 listed "canonical" for both, fetched 2026-10-05). The Safe UI creates a Safe on the plain singleton with
+# setup's (to, data) = (SafeToL2Setup, setupToL2(<that version's SafeL2>)), which moves slot 0 to SafeL2 (9 of the 13
+# SAFE_PROXY_SAMPLES; tools/deploy-config/safe_creation.py --samples). safe_creation.py admits exactly that delegatecall
+# target, besides none; measure_safe() requires its code hash on Arc to be the canonical one.
+# (version, SafeToL2Setup, its canonical codeHash in safe-deployments)
+SAFE_TO_L2_SETUPS = [
+    ("1.4.1", "0xBD89A1CE4DDe368FFAB0eC35506eEcE0b1fFdc54",
+     "0x2f25df28caf984366ee584e13241707e85dcd5a6ea0c14267928dafc1fd6274b"),
+    ("1.5.0", "0x900C7589200010D6C6eCaaE5B06EBe653bc2D82a",
+     "0xf6034d841bcbff8912aa55526b0f1609212536aaf60bb16f5e8a269a4ab38f18"),
+]
 # Real Safe proxies on Arc, found by scanning each factory's ProxyCreation / ProxyCreationL2 logs back from block
 # 24,429,489 (IA-F3, 2026-10-05; 446 chunks of 1,000 blocks, down to 23,983,489): every proxy found. All postdate the
 # 23,926,200 pin, so each is read at max(--block, its creation block); SafeProxy's runtime has no SELFDESTRUCT and no
 # upgrade path, so its code cannot change after creation. Most were created on the Safe singleton and hold SafeL2 in
-# slot 0, moved there by a delegatecall during setup (consistent with safe-deployments' SafeToL2Setup; not traced).
+# slot 0, moved there by setup's delegatecall to SAFE_TO_L2_SETUPS (IA-F3b: decoded from each creation transaction by
+# safe_creation.py --samples).
 # (version, proxy, creation block)
 SAFE_PROXY_SAMPLES = [
     ("1.4.1", "0x602b3617b56f43b99a53d164cc476f48376267e2", 24_389_810),  # Safe at creation, SafeL2 in slot 0
@@ -174,6 +187,8 @@ CANARY_ADDRESSES = ["canaryTrader", "keeper"]
 # deploy gate and the checker refuse any of them as a Safe owner. Empty here; M fills it; kept on --write. IA-R3d 1:
 # the gate and the checker also refuse a non-null canaryTrader or keeper as an owner, listed here or not.
 HOT_KEYS = "hotKeys"
+# IA-F3b: the Safe's creation transaction (addresses.safeCreationTx), filled by the team; kept on --write like the above.
+SAFE_CREATION_TX = "safeCreationTx"
 
 # ---------------------------------------------------------------- ABI bits
 SEL = {k: selector(v) for k, v in {
@@ -690,6 +705,11 @@ def measure_safe(rpc, block):
         got = _code_hash(rpc, a, block)
         assert got == ch, f"{name} {a}: code hash {got} at block {block}, not the canonical v{ver} {ch}"
         print(f"  safe handler   v{ver} {a} code hash {got[:18]}... = canonical")
+    for ver, a, ch in SAFE_TO_L2_SETUPS:  # IA-F3b
+        assert ver in SAFE_VERSIONS, f"SafeToL2Setup {a}: {ver} is not an admitted Safe version {SAFE_VERSIONS}"
+        got = _code_hash(rpc, a, block)
+        assert got == ch, f"SafeToL2Setup v{ver} {a}: code hash {got} at block {block}, not the canonical {ch}"
+        print(f"  safe toL2Setup v{ver} {a} code hash {got[:18]}... = canonical")
     proxies = measure_safe_proxies(rpc, block)
     return {
         "_comment": "IA3-005 (v2.24 §0.16) and IA-R3b (M's Q1 answer): the deploy gate (_requireReady) and the checker "
@@ -712,7 +732,11 @@ def measure_safe(rpc, block):
                     "SafeProxyFactory (`proxyFactories`, code hash = safe-deployments' `proxyFactoryCodeHashes`) "
                     "deploys from its proxyCreationCode(), and equal to the code of every real proxy in "
                     "`proxySamples` (each one's ProxyCreation log from that factory re-read; read at its creation "
-                    "block when that is after measuredAtBlock).",
+                    "block when that is after measuredAtBlock). IA-F3b: no view shows a module or owner that "
+                    "setup's (to, data) delegatecall wrote without linking it, so tools/deploy-config/safe_creation.py "
+                    "verifies addresses.safeCreationTx off chain (runbook §5.3): setup's `to` is zero with empty data, "
+                    "or the `toL2Setups` entry of the Safe's version (code hash = safe-deployments' "
+                    "`toL2SetupCodeHashes`) with data exactly setupToL2(that version's SafeL2 singleton).",
         "singletons": [a for _, a, _, _ in SAFE_SINGLETONS],
         "singletonNames": [n for n, _, _, _ in SAFE_SINGLETONS],
         "singletonVersions": [v for _, _, v, _ in SAFE_SINGLETONS],
@@ -726,6 +750,9 @@ def measure_safe(rpc, block):
         "proxyFactories": [f for _, f, _, _, _ in proxies],
         "proxyFactoryCodeHashes": [fh for _, _, fh, _, _ in proxies],
         "proxySamples": {v: s for v, _, _, _, s in proxies},
+        "toL2Setups": [a for _, a, _ in SAFE_TO_L2_SETUPS],
+        "toL2SetupVersions": [v for v, _, _ in SAFE_TO_L2_SETUPS],
+        "toL2SetupCodeHashes": [h for _, _, h in SAFE_TO_L2_SETUPS],
         "measuredAtBlock": block,
     }
 
@@ -807,7 +834,8 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note, safe_che
                    "windowFloorS": WINDOW_FLOOR_S, "windowStepS": WINDOW_STEP_S, "historyDays": HISTORY_DAYS,
                    "minCrankUsd": MIN_CRANK_USD, "basketUsdEachConstituent": BASKET_USD_EACH},
         "addresses": {
-            "safe": None, "pauser": None, "deployer": None, "buybackWallet": None, "teamWallet": None,
+            # IA-F3b: the Safe's creation transaction hash, verified off chain by safe_creation.py; kept on --write.
+            "safe": None, "safeCreationTx": None, "pauser": None, "deployer": None, "buybackWallet": None, "teamWallet": None,
             "create2Deployer": "0x4e59b44847b379578588920ca78fbf26c0b4956c",
             "poolManager": POOL_MANAGER, "positionManager": "0x6049c9a0e26405C0985f9E3685C87d0aE917f82B",
             "universalRouter": "0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1",
@@ -961,7 +989,7 @@ def main():
         if os.path.exists(path):  # keep the input addresses M or the team filled in (v2.18 Q6)
             with open(path) as f:
                 old = json.load(f).get("addresses", {})
-            for k in INPUT_ADDRESSES + CANARY_ADDRESSES + [HOT_KEYS]:
+            for k in INPUT_ADDRESSES + CANARY_ADDRESSES + [HOT_KEYS, SAFE_CREATION_TX]:
                 if old.get(k):
                     cfg["addresses"][k] = old[k]
         os.makedirs(os.path.dirname(path), exist_ok=True)

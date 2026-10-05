@@ -1,7 +1,8 @@
 """Read-only JSON-RPC client for the Portal 9 deploy-config measurement (Python 3 standard library only).
 
-- Only read methods are allowed (eth_call, eth_getLogs, eth_getBlockByNumber, eth_getStorageAt, eth_chainId,
-  eth_blockNumber); anything else raises before a request is made.
+- Only read methods are allowed (eth_call, eth_getLogs, eth_getBlockByNumber, eth_getStorageAt, eth_getCode,
+  eth_chainId, eth_blockNumber, and for IA-F3b's safe_creation.py eth_getTransactionByHash and
+  eth_getTransactionReceipt); anything else raises before a request is made.
 - Every response for a fixed block is cached on disk (default $TMPDIR/portal9-deploy-config-cache), so a re-run at the
   same block makes no requests. `eth_blockNumber` is never cached.
 - 429 / 5xx / network errors back off exponentially and rotate endpoints (two other windows share the free RPCs).
@@ -14,7 +15,7 @@ import urllib.error
 import urllib.request
 
 READ_METHODS = {"eth_call", "eth_getLogs", "eth_getBlockByNumber", "eth_getStorageAt", "eth_getCode", "eth_chainId",
-                "eth_blockNumber"}
+                "eth_blockNumber", "eth_getTransactionByHash", "eth_getTransactionReceipt"}
 # thirdweb first: its free getLogs range is 1,000 blocks; drpc's free plan refuses ranges much over ~500.
 DEFAULT_ENDPOINTS = ["https://5042.rpc.thirdweb.com", "https://arc.drpc.org"]
 

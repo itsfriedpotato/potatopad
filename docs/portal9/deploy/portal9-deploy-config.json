@@ -151,6 +151,7 @@
   },
   "addresses": {
     "safe": null,
+    "safeCreationTx": null,
     "pauser": null,
     "deployer": null,
     "buybackWallet": null,
@@ -166,7 +167,7 @@
     "hotKeys": []
   },
   "safeChecks": {
-    "_comment": "IA3-005 (v2.24 \u00a70.16) and IA-R3b (M's Q1 answer): the deploy gate (_requireReady) and the checker refuse unless addresses.safe is a Safe v1.4.1 or v1.5.0 proxy: slot 0 (its singleton) is one of `singletons`, its VERSION() equals that singleton's `singletonVersions` entry (and is 1.4.1 or 1.5.0: the gate compiles in that set), getOwners() answers and excludes the deploy key, threshold >= 2, no module (getModulesPaginated), no guard (GuardManager's slot), no module guard (v1.5.0 ModuleManager's MODULE_GUARD_STORAGE_SLOT, empty on every version: IA-R3c), the pauser and every addresses.hotKeys entry not an owner (IA-R3b, IA-R3c), nor addresses.canaryTrader or addresses.keeper when non-null (hot keys without being listed; IA-R3d); and (M's Q2 answer) the fallback handler (FallbackManager's slot) is zero or the `fallbackHandlers` entry whose version is the Safe's. IA-R3c: extcodehash of the singleton, and of a non-zero handler, must equal its `singletonCodeHashes` / `fallbackHandlerCodeHashes` entry. Each singleton's VERSION() and every contract's runtime code hash were read on Arc at measuredAtBlock by tools/deploy-config/measure.py (eth_call, eth_getCode, read-only); each code hash equals the canonical deployment's in safe-global/safe-deployments (the handlers answer no VERSION(); the hash is what identifies their version). IA-F3 (V-A-02): extcodehash of addresses.safe itself must equal the `proxyCodeHashes` entry whose `proxyVersions` entry is its singleton's version: the SafeProxy runtime, measured as the runtime each version's canonical SafeProxyFactory (`proxyFactories`, code hash = safe-deployments' `proxyFactoryCodeHashes`) deploys from its proxyCreationCode(), and equal to the code of every real proxy in `proxySamples` (each one's ProxyCreation log from that factory re-read; read at its creation block when that is after measuredAtBlock).",
+    "_comment": "IA3-005 (v2.24 \u00a70.16) and IA-R3b (M's Q1 answer): the deploy gate (_requireReady) and the checker refuse unless addresses.safe is a Safe v1.4.1 or v1.5.0 proxy: slot 0 (its singleton) is one of `singletons`, its VERSION() equals that singleton's `singletonVersions` entry (and is 1.4.1 or 1.5.0: the gate compiles in that set), getOwners() answers and excludes the deploy key, threshold >= 2, no module (getModulesPaginated), no guard (GuardManager's slot), no module guard (v1.5.0 ModuleManager's MODULE_GUARD_STORAGE_SLOT, empty on every version: IA-R3c), the pauser and every addresses.hotKeys entry not an owner (IA-R3b, IA-R3c), nor addresses.canaryTrader or addresses.keeper when non-null (hot keys without being listed; IA-R3d); and (M's Q2 answer) the fallback handler (FallbackManager's slot) is zero or the `fallbackHandlers` entry whose version is the Safe's. IA-R3c: extcodehash of the singleton, and of a non-zero handler, must equal its `singletonCodeHashes` / `fallbackHandlerCodeHashes` entry. Each singleton's VERSION() and every contract's runtime code hash were read on Arc at measuredAtBlock by tools/deploy-config/measure.py (eth_call, eth_getCode, read-only); each code hash equals the canonical deployment's in safe-global/safe-deployments (the handlers answer no VERSION(); the hash is what identifies their version). IA-F3 (V-A-02): extcodehash of addresses.safe itself must equal the `proxyCodeHashes` entry whose `proxyVersions` entry is its singleton's version: the SafeProxy runtime, measured as the runtime each version's canonical SafeProxyFactory (`proxyFactories`, code hash = safe-deployments' `proxyFactoryCodeHashes`) deploys from its proxyCreationCode(), and equal to the code of every real proxy in `proxySamples` (each one's ProxyCreation log from that factory re-read; read at its creation block when that is after measuredAtBlock). IA-F3b: no view shows a module or owner that setup's (to, data) delegatecall wrote without linking it, so tools/deploy-config/safe_creation.py verifies addresses.safeCreationTx off chain (runbook \u00a75.3): setup's `to` is zero with empty data, or the `toL2Setups` entry of the Safe's version (code hash = safe-deployments' `toL2SetupCodeHashes`) with data exactly setupToL2(that version's SafeL2 singleton).",
     "singletons": [
       "0x41675C099F32341bf84BFc5382aF534df5C7461a",
       "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762",
@@ -307,6 +308,18 @@
         }
       ]
     },
+    "toL2Setups": [
+      "0xBD89A1CE4DDe368FFAB0eC35506eEcE0b1fFdc54",
+      "0x900C7589200010D6C6eCaaE5B06EBe653bc2D82a"
+    ],
+    "toL2SetupVersions": [
+      "1.4.1",
+      "1.5.0"
+    ],
+    "toL2SetupCodeHashes": [
+      "0x2f25df28caf984366ee584e13241707e85dcd5a6ea0c14267928dafc1fd6274b",
+      "0xf6034d841bcbff8912aa55526b0f1609212536aaf60bb16f5e8a269a4ab38f18"
+    ],
     "measuredAtBlock": 23926200
   },
   "priceVenues": [
