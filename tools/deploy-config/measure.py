@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Portal 9 deploy config (spec v2.18 §0 item 10b, §0.10): measure every R-QR-4 price pool on Arc and derive the values
 the spec leaves to the builder, with the rules M approved in v2.18 §0.10: per pool `twapWindow` and `minLiquidity`, per quote `minCrankRaw`, the standard baskets'
-unit amounts. READ-ONLY: eth_call / eth_getLogs / eth_getBlockByNumber / eth_getStorageAt only (rpc.py refuses
+unit amounts. READ-ONLY: eth_call / eth_getLogs / eth_getBlockByNumber / eth_getStorageAt / eth_getCode only (rpc.py refuses
 anything else). Nothing is signed or sent.
 
 Usage (from the repo root; Python 3 standard library only):
@@ -10,6 +10,7 @@ Usage (from the repo root; Python 3 standard library only):
     python3 tools/deploy-config/measure.py --write                 # ... and (re)write the config JSON
     python3 tools/deploy-config/measure.py --block 24500000        # P7: propose from another block
     python3 tools/deploy-config/measure.py --no-head               # pin only
+    python3 tools/deploy-config/measure.py --safe-only --write     # only the safeChecks block (IA-R3b), nothing else
 
 A HAND-RUN TOOL (v2.24 §0.16, IA-0 Q2), like tools/p4b-crank-replay, tools/portal8-baseline and tools/v4-pin (v2.23
 §0.15 R16d Q4): CI and `make` never run it, and it KEEPS ITS RPC FALLBACKS (rpc.py: ARC_RPC_URL first if set, then
@@ -47,13 +48,25 @@ LOG_CHUNK = 1_000  # thirdweb's getLogs limit; chunks are aligned so the pin and
 MIN_CRANK_USD = 1  # §0 item 12 / R-QR-1: ~$1 of the quote
 BASKET_USD_EACH = 0.5  # standard baskets: $0.50 of each constituent per whole basket (a $1 basket at the pin)
 
-# ---------------------------------------------------------------- the Safe (IA3-005, v2.24 §0.16)
-# The deploy gate and the checker refuse unless addresses.safe is a proxy of one of these (slot 0). The canonical
-# safe-smart-account v1.4.1 singletons; measure_safe() reads each one's VERSION() on Arc and refuses unless it is 1.4.1,
-# so the config records what Arc serves at the proposal block, not what the documentation says.
-SAFE_VERSION = "1.4.1"
-SAFE_SINGLETONS = [("Safe", "0x41675C099F32341bf84BFc5382aF534df5C7461a"),
-                   ("SafeL2", "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762")]
+# ---------------------------------------------------------------- the Safe (IA3-005, v2.24 §0.16; IA-R3b Q1)
+# The deploy gate and the checker refuse unless addresses.safe is a proxy of one of these (slot 0) and its VERSION() is
+# the one recorded here for that singleton. M's IA-R3b Q1 answer admits Safe v1.4.1 AND v1.5.0, plain and L2; the gate
+# also compiles in that version set, so a config listing any other version is refused. measure_safe() reads each
+# singleton's VERSION() and runtime code on Arc and refuses unless VERSION() matches and keccak256(code) equals the
+# canonical deployment's codeHash in safe-global/safe-deployments (src/assets/v1.4.1|v1.5.0/safe{,_l2}.json), so the
+# config records what Arc serves at the proposal block, not what the documentation says.
+# (name, address, VERSION(), runtime code hash)
+SAFE_SINGLETONS = [
+    ("Safe", "0x41675C099F32341bf84BFc5382aF534df5C7461a", "1.4.1",
+     "0x1fe2df852ba3299d6534ef416eefa406e56ced995bca886ab7a553e6d0c5e1c4"),
+    ("SafeL2", "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762", "1.4.1",
+     "0xb1f926978a0f44a2c0ec8fe822418ae969bd8c3f18d61e5103100339894f81ff"),
+    ("Safe", "0xFf51A5898e281Db6DfC7855790607438dF2ca44b", "1.5.0",
+     "0xdda019cbd7c867a533a2a86e5c53434fdc50b13122b5a5ddb4a8df61b31c20f2"),
+    ("SafeL2", "0xEdd160fEBBD92E350D4D398fb636302fccd67C7e", "1.5.0",
+     "0x180193227186ccb85316c94db1f0d156ed932b14712cfaac78901899178572dc"),
+]
+SAFE_VERSIONS = ("1.4.1", "1.5.0")  # must equal the gate's compiled-in set (Portal9DeployBase._safeVersionAdmitted)
 
 # ---------------------------------------------------------------- addresses (spec §6.8 R-QR-3 / R-QR-4, §6.7 R-LC-3)
 USDC = "0x3600000000000000000000000000000000000000"
@@ -567,22 +580,36 @@ def quote_prices(m, pools):
     return prices
 
 
+def _code_hash(rpc, a, block):
+    return "0x" + keccak256(bytes.fromhex(rpc.code(a, block)[2:])).hex()
+
+
 def measure_safe(rpc, block):
-    """IA3-005: the config's safeChecks block. eth_call VERSION() on each v1.4.1 singleton at `block` (read-only)."""
-    for name, a in SAFE_SINGLETONS:
+    """IA3-005 / IA-R3b: the config's safeChecks block. For each singleton, eth_call VERSION() and eth_getCode at
+    `block` (read-only); refuses unless VERSION() is the recorded one and the code hash is the canonical deployment's."""
+    for name, a, ver, ch in SAFE_SINGLETONS:
+        assert ver in SAFE_VERSIONS, f"{name} {a}: {ver} is not an admitted Safe version {SAFE_VERSIONS}"
         raw = bytes.fromhex(rpc.eth_call(a, selector("VERSION()"), block)[2:])
         n = int.from_bytes(raw[32:64], "big") if len(raw) >= 64 else 0
         v = raw[64:64 + n].decode()
-        assert v == SAFE_VERSION, f"{name} {a}: VERSION() = {v!r} at block {block}, not {SAFE_VERSION}"
+        assert v == ver, f"{name} {a}: VERSION() = {v!r} at block {block}, not {ver}"
+        got = _code_hash(rpc, a, block)
+        assert got == ch, f"{name} {a}: code hash {got} at block {block}, not the canonical v{ver} {ch}"
+        print(f"  safe singleton {name:7} v{v} {a} code hash {got[:18]}... = canonical")
     return {
-        "_comment": "IA3-005 (v2.24 §0.16): the deploy gate (_requireReady) and the checker refuse unless addresses.safe "
-                    "is a Safe v1.4.1 proxy: slot 0 (its singleton) is one of `singletons`, VERSION() = 1.4.1, "
-                    "getOwners() answers and excludes the deploy key, threshold >= 2, no module "
-                    "(getModulesPaginated), no guard (GuardManager's slot). Each singleton's VERSION() was read on "
-                    "Arc at measuredAtBlock by tools/deploy-config/measure.py (eth_call, read-only).",
-        "version": SAFE_VERSION,
-        "singletons": [a for _, a in SAFE_SINGLETONS],
-        "singletonNames": [n for n, _ in SAFE_SINGLETONS],
+        "_comment": "IA3-005 (v2.24 §0.16) and IA-R3b (M's Q1 answer): the deploy gate (_requireReady) and the checker "
+                    "refuse unless addresses.safe is a Safe v1.4.1 or v1.5.0 proxy: slot 0 (its singleton) is one of "
+                    "`singletons`, its VERSION() equals that singleton's `singletonVersions` entry (and is 1.4.1 or "
+                    "1.5.0: the gate compiles in that set), getOwners() answers and excludes the deploy key, "
+                    "threshold >= 2, no module (getModulesPaginated), no guard (GuardManager's slot), and for v1.5.0 "
+                    "no module guard (ModuleManager's MODULE_GUARD_STORAGE_SLOT). Each singleton's VERSION() and "
+                    "runtime code hash were read on Arc at measuredAtBlock by tools/deploy-config/measure.py "
+                    "(eth_call, eth_getCode, read-only); each code hash equals the canonical deployment's in "
+                    "safe-global/safe-deployments.",
+        "singletons": [a for _, a, _, _ in SAFE_SINGLETONS],
+        "singletonNames": [n for n, _, _, _ in SAFE_SINGLETONS],
+        "singletonVersions": [v for _, _, v, _ in SAFE_SINGLETONS],
+        "singletonCodeHashes": [h for _, _, _, h in SAFE_SINGLETONS],
         "measuredAtBlock": block,
     }
 
@@ -734,6 +761,8 @@ def main():
     ap.add_argument("--write", action="store_true", help=f"write {os.path.relpath(CONFIG_PATH, REPO)}")
     ap.add_argument("--measurements", default=os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-deploy-measurements.json"))
     ap.add_argument("--history-days", type=float, default=HISTORY_DAYS, help="liquidity history length (default 7)")
+    ap.add_argument("--safe-only", action="store_true",
+                    help="measure only the safeChecks block at --block; with --write, replace only that block")
     args = ap.parse_args()
     globals()["HISTORY_DAYS"] = args.history_days
 
@@ -741,6 +770,19 @@ def main():
     cid = int(rpc.call("eth_chainId", [], cache=False), 16)
     assert cid == CHAIN_ID, f"chain id {cid} != {CHAIN_ID}"
     t0 = time.time()
+    if args.safe_only:
+        print(f"measuring the Safe contracts at block {args.block:,}")
+        sc = measure_safe(rpc, args.block)
+        if args.write:  # every other key is kept byte-for-byte (the file is json.dump(indent=2) output)
+            with open(CONFIG_PATH) as f:
+                cfg = json.load(f)
+            cfg["safeChecks"] = sc
+            with open(CONFIG_PATH, "w") as f:
+                json.dump(cfg, f, indent=2)
+                f.write("\n")
+            print(f"wrote safeChecks in {os.path.relpath(CONFIG_PATH, REPO)} ({os.path.getsize(CONFIG_PATH):,} bytes)")
+        print(f"done in {time.time() - t0:.0f}s; {rpc.requests} requests, {rpc.cache_hits} cache hits")
+        return
     print(f"measuring at the proposal block {args.block:,}")
     pin, pin_ch = measure(rpc, args.block)
     pin_pools, pin_flags = propose(pin, pin_ch)
@@ -785,7 +827,7 @@ def main():
         print("  -", fl)
     cfg = build_config(pin, pin_pools, pin_flags, head, head_check,
                        {"endpoints": rpc.endpoints, "methods": "eth_call, eth_getLogs, eth_getBlockByNumber, "
-                        "eth_getStorageAt, eth_chainId, eth_blockNumber (read-only)"},
+                        "eth_getStorageAt, eth_getCode, eth_chainId, eth_blockNumber (read-only)"},
                        measure_safe(rpc, args.block))
     print("\nquotes:")
     for q in QUOTE_ORDER:

@@ -47,8 +47,8 @@ interface ISafeOwned9 {
 ///         LINKED build); the Portal's immutables; every wiring link and one-shot is locked; the R-POR-11 cross-check
 ///         passed; the router's basket factory answers `isBasket(0) == false`; every config value on chain equals the
 ///         file (every price-pool field, the desk settings, the signer set: 3 signers, threshold 2); XAUM and GBPA
-///         (every `admitAtDeploy: false` quote) are not admitted; launches are paused; the Safe is a Safe v1.4.1 proxy
-///         with the §7 shape (`_safeChecks`). Each mismatch is logged; any mismatch reverts at the end (non-zero exit).
+///         (every `admitAtDeploy: false` quote) are not admitted; launches are paused; the Safe is a Safe v1.4.1 or
+///         v1.5.0 proxy with the §7 shape (`_safeChecks`, IA-R3b). Each mismatch is logged; any mismatch reverts at the end (non-zero exit).
 ///         TWO ENTRY POINTS, because the two builds cannot meet in one compilation (v2.20 R17 Q5: `--libraries` changes
 ///         every contract's metadata): `CheckPortal9` (plain build: everything but the Portal's re-derivation) and
 ///         `CheckPortal9Portal` (linked build: the Portal's re-derivation, its immutables, the Safe, paused).

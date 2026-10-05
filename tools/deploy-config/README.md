@@ -7,7 +7,7 @@ It writes `docs/portal9/deploy/portal9-deploy-config.json`, which the deploy scr
 `contracts-portal9/test/deploy/fork/ArgusV6DeployConfig.t.sol` applies on a fork.
 
 **Read-only.** `rpc.py` sends only `eth_call`, `eth_getLogs`, `eth_getBlockByNumber`, `eth_getStorageAt`,
-`eth_chainId` and `eth_blockNumber`, and refuses any other method before a request is made. No key, no signing.
+`eth_getCode` (the Safe contracts' code hashes, IA-R3b), `eth_chainId` and `eth_blockNumber`, and refuses any other method before a request is made. No key, no signing.
 Python 3 standard library only (`rpc.py` carries a pure-Python keccak-256 for the v4 pool-state slots).
 
 ## Run

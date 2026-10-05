@@ -62,11 +62,12 @@ struct Portal9Cfg {
     address usdc;
     address canaryTrader; // v2.22 R17c Q5: the canary's buys (a team wallet M names); only the canary needs it
     address keeper; // v2.22 R17c Q5: the canary's cranks (the production keeper wallet); only the canary needs it
-    address[] safeSingletons; // IA3-005 (v2.24 §0.16): `.safeChecks.singletons`, the Safe v1.4.1 singletons (from Arc)
+    address[] safeSingletons; // IA3-005 (v2.24 §0.16): `.safeChecks.singletons`, the Safe singletons (from Arc)
+    string[] safeSingletonVersions; // IA-R3b Q1: `.safeChecks.singletonVersions`, each singleton's VERSION() (from Arc)
     address[] identitySigners; // IA3-006: `.line.identitySigners.signers` (3, ascending; empty until M fills it)
 }
 
-/// @notice The Safe v1.4.1 views the deploy gate reads (IA3-005). Every one is called with a low-level staticcall, so a
+/// @notice The Safe v1.4.1 / v1.5.0 views the deploy gate reads (IA3-005; identical in both versions). Every one is called with a low-level staticcall, so a
 ///         contract without it fails the check instead of being skipped.
 interface ISafe141 {
     function getOwners() external view returns (address[] memory);
@@ -83,7 +84,7 @@ interface ISafe141 {
 ///         file under docs/portal9, e.g. a testnet rehearsal config).
 ///         FAIL CLOSED (v2.18 Q6): every entry point calls `_requireReady`, which reverts while any required address is
 ///         null, or has no code where code is required (the Safe, the lock vault), or the chain id differs, or (IA3-005,
-///         v2.24 §0.16) the Safe is not a Safe v1.4.1 proxy with the §7 shape (`_safeChecks`).
+///         v2.24 §0.16; IA-R3b) the Safe is not a Safe v1.4.1 or v1.5.0 proxy with the §7 shape (`_safeChecks`).
 ///         TWO BUILDS (measured, R17): compiling with `--libraries` changes EVERY contract's CBOR metadata hash, the
 ///         library's own included. So everything except the Portal is deployed from the plain build (stage A,
 ///         `DeployPortal9Line`), and the Portal from the build linked to the library's precomputed CREATE2 address
@@ -94,14 +95,22 @@ abstract contract Portal9DeployBase is Script {
     string internal constant DEFAULT_PREDICTED = "/../docs/portal9/deploy/portal9-predicted-addresses.json";
     uint256 internal constant N_LINE = 16; // CREATE2 deploys in stage A (the lock vault is an input, not deployed)
 
-    // IA3-005 (v2.24 §0.16, GOV-04): the Safe that binds every §7 power must be a Safe v1.4.1 proxy, threshold >= 2, no
-    // module, no guard, the deploy key not an owner. Slots and sentinel from Safe v1.4.1 (GuardManager, ModuleManager).
-    uint256 internal constant N_SAFE_CHECKS = 7;
+    // IA3-005 (v2.24 §0.16, GOV-04): the Safe that binds every §7 power must be a Safe proxy, threshold >= 2, no module,
+    // no guard, the deploy key not an owner. IA-R3b (M's Q1 answer): Safe v1.4.1 AND v1.5.0, plain and L2, and nothing
+    // else; a v1.5.0 proxy must also have no module guard. Slots and sentinel from safe-smart-account (GuardManager,
+    // ModuleManager; the guard slot and the sentinel are the same in both versions).
+    uint256 internal constant N_SAFE_CHECKS = 8;
     uint256 internal constant MIN_SAFE_THRESHOLD = 2;
-    string internal constant SAFE_VERSION = "1.4.1";
+    string internal constant SAFE_V141 = "1.4.1";
+    string internal constant SAFE_V150 = "1.5.0";
     address internal constant SAFE_MODULES_SENTINEL = address(0x1);
-    /// @dev keccak256("guard_manager.guard.address"), Safe v1.4.1 `GuardManager.GUARD_STORAGE_SLOT`.
+    /// @dev keccak256("guard_manager.guard.address"), `GuardManager.GUARD_STORAGE_SLOT` (v1.4.1 and v1.5.0).
     bytes32 internal constant SAFE_GUARD_SLOT = 0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8;
+    /// @dev keccak256("module_manager.module_guard.address"), Safe v1.5.0 `ModuleManager.MODULE_GUARD_STORAGE_SLOT`
+    ///      (safe-smart-account tag v1.5.0, contracts/base/ModuleManager.sol line 65; written by `setModuleGuard`,
+    ///      line 258). v1.4.1 has no module guard.
+    bytes32 internal constant SAFE_MODULE_GUARD_SLOT =
+        0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947;
 
     // ================================================================ config
     function _configPath() internal view returns (string memory) {
@@ -135,6 +144,7 @@ abstract contract Portal9DeployBase is Script {
         c.canaryTrader = _addr(c.json, ".addresses.canaryTrader");
         c.keeper = _addr(c.json, ".addresses.keeper");
         c.safeSingletons = vm.parseJsonAddressArray(c.json, ".safeChecks.singletons"); // absent key: reverts
+        c.safeSingletonVersions = vm.parseJsonStringArray(c.json, ".safeChecks.singletonVersions"); // absent: reverts
         c.identitySigners = vm.parseJsonAddressArray(c.json, ".line.identitySigners.signers");
     }
 
@@ -150,9 +160,20 @@ abstract contract Portal9DeployBase is Script {
         _requireSafe(c);
     }
 
-    /// @notice IA3-005 (v2.24 §0.16; §7, §10 step 1, GOV-04): every Safe check, fail closed. A view that reverts or
-    ///         answers malformed data FAILS its check (nothing is skipped). The checker logs each; the gate reverts on
-    ///         the first that fails, with its message.
+    /// @notice IA-R3b Q1: the Safe versions the gate admits, compiled in (a config cannot widen it).
+    function _safeVersionAdmitted(string memory v) internal pure returns (bool) {
+        return _strEq(v, SAFE_V141) || _strEq(v, SAFE_V150);
+    }
+
+    function _strEq(string memory a, string memory b) internal pure returns (bool) {
+        return keccak256(bytes(a)) == keccak256(bytes(b));
+    }
+
+    /// @notice IA3-005 (v2.24 §0.16; §7, §10 step 1, GOV-04) and IA-R3b: every Safe check, fail closed. A view that
+    ///         reverts or answers malformed data FAILS its check (nothing is skipped). The checker logs each; the gate
+    ///         reverts on the first that fails, with its message. The proxy's version is the one the config records for
+    ///         its singleton (slot 0); the checks that depend on the version (the module guard) fail while it is not
+    ///         established.
     function _safeChecks(Portal9Cfg memory c)
         internal
         view
@@ -164,7 +185,8 @@ abstract contract Portal9DeployBase is Script {
         what[3] = "Portal9: the Safe has a module enabled, or getModulesPaginated() fails (7, IA3-005)";
         what[4] = "Portal9: the Safe has a guard set (IA3-005)";
         what[5] = "Portal9: the Safe proxy's singleton (slot 0) is not a config safeChecks.singletons entry (IA3-005)";
-        what[6] = "Portal9: the Safe's VERSION() is not 1.4.1 (IA3-005)";
+        what[6] = "Portal9: the Safe's VERSION() is not its singleton's config version, or not 1.4.1 / 1.5.0 (IA-R3b)";
+        what[7] = "Portal9: the Safe v1.5.0 has a module guard set (IA-R3b)";
 
         (bool s, bytes memory r) = c.safe.staticcall(abi.encodeCall(ISafe141.getOwners, ()));
         address[] memory owners;
@@ -188,12 +210,21 @@ abstract contract Portal9DeployBase is Script {
         ok[4] = vm.load(c.safe, SAFE_GUARD_SLOT) == bytes32(0);
 
         address singleton = address(uint160(uint256(vm.load(c.safe, bytes32(0)))));
+        string memory version; // the config's version for the proxy's singleton ("" if it lists none)
         for (uint256 i; i < c.safeSingletons.length; ++i) {
-            if (singleton != address(0) && singleton == c.safeSingletons[i]) ok[5] = true;
+            if (singleton != address(0) && singleton == c.safeSingletons[i]) {
+                ok[5] = true;
+                if (i < c.safeSingletonVersions.length) version = c.safeSingletonVersions[i];
+            }
         }
 
         (s, r) = c.safe.staticcall(abi.encodeCall(ISafe141.VERSION, ()));
-        if (s && r.length >= 64) ok[6] = keccak256(bytes(abi.decode(r, (string)))) == keccak256(bytes(SAFE_VERSION));
+        if (s && r.length >= 64 && ok[5] && _safeVersionAdmitted(version)) {
+            ok[6] = _strEq(abi.decode(r, (string)), version);
+        }
+
+        // v1.5.0's ModuleManager adds a module guard; v1.4.1 has none (its slot is not read). Unknown version: fails.
+        if (ok[6]) ok[7] = _strEq(version, SAFE_V141) || vm.load(c.safe, SAFE_MODULE_GUARD_SLOT) == bytes32(0);
     }
 
     function _requireSafe(Portal9Cfg memory c) internal view {
@@ -219,6 +250,16 @@ abstract contract Portal9DeployBase is Script {
         _nonNull(c.usdc, "deploy.usdc");
         require(c.deployer != c.safe && c.pauser != c.safe, "Portal9: deployer / pauser must not be the Safe");
         require(c.safeSingletons.length > 0, "Portal9: config safeChecks.singletons is empty (IA3-005)");
+        require(
+            c.safeSingletonVersions.length == c.safeSingletons.length,
+            "Portal9: config safeChecks.singletonVersions does not give one version per singleton (IA-R3b)"
+        );
+        for (uint256 i; i < c.safeSingletonVersions.length; ++i) {
+            require(
+                _safeVersionAdmitted(c.safeSingletonVersions[i]),
+                "Portal9: config safeChecks.singletonVersions lists a version other than 1.4.1 / 1.5.0 (IA-R3b)"
+            );
+        }
     }
 
     /// @notice v2.22 R17c Q5: the canary (its scripts and its Safe bundles) also needs the canary trader and the keeper.

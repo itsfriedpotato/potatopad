@@ -807,13 +807,16 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         d.safe = _newSafe(SAFE_SINGLETON, 2, 0x14);
         d.safeSingletons = new address[](1);
         d.safeSingletons[0] = SAFE_SINGLETON_L2;
+        d.safeSingletonVersions = new string[](1);
+        d.safeSingletonVersions[0] = "1.4.1";
         vm.expectRevert(
             bytes("Portal9: the Safe proxy's singleton (slot 0) is not a config safeChecks.singletons entry (IA3-005)")
         );
         h.requireReady(d);
-        // The committed config lists both Arc v1.4.1 singletons (Safe, SafeL2); a 2-of-3 on the L1 singleton passes.
+        // The committed config lists the Arc v1.4.1 and v1.5.0 singletons (Safe, SafeL2 each; IA-R3b, the v1.5.0 cases:
+        // SafeVersionsFork.t.sol); a 2-of-3 on the v1.4.1 L1 singleton passes.
         d = cfg;
-        assertEq(committed.safeSingletons.length, 2, "config safeChecks.singletons: Safe and SafeL2 v1.4.1");
+        assertEq(committed.safeSingletons.length, 4, "config safeChecks.singletons: Safe and SafeL2, v1.4.1 and v1.5.0");
         assertEq(committed.safeSingletons[0], SAFE_SINGLETON);
         assertEq(committed.safeSingletons[1], SAFE_SINGLETON_L2);
         d.safe = _newSafe(SAFE_SINGLETON, 2, 0x15);

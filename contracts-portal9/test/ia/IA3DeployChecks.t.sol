@@ -14,8 +14,14 @@ contract IA3DeployHarness is Portal9DeployBase {
         _requireNonNull(c);
     }
 
-    function safeChecks(Portal9Cfg memory c) external view returns (bool[7] memory ok, string[7] memory what) {
-        return _safeChecks(c);
+    /// @dev Dynamic arrays, so the tests do not hard-code N_SAFE_CHECKS.
+    function safeChecks(Portal9Cfg memory c) external view returns (bool[] memory ok, string[] memory what) {
+        (bool[N_SAFE_CHECKS] memory o, string[N_SAFE_CHECKS] memory w) = _safeChecks(c);
+        ok = new bool[](N_SAFE_CHECKS);
+        what = new string[](N_SAFE_CHECKS);
+        for (uint256 i; i < N_SAFE_CHECKS; ++i) {
+            (ok[i], what[i]) = (o[i], w[i]);
+        }
     }
 }
 
@@ -53,9 +59,10 @@ contract IA3ModuleSafe {
     }
 }
 
-/// @notice OFFLINE stand-in with a Safe v1.4.1 proxy's observable shape: the singleton in slot 0 (as `SafeProxy`
-///         stores it), the four views the gate reads, each configurable, and the guard slot written by the test. The
-///         fork tests (test/deploy/fork) use a real Safe v1.4.1 proxy from Arc's SafeProxyFactory instead.
+/// @notice OFFLINE stand-in with a Safe v1.4.1 / v1.5.0 proxy's observable shape: the singleton in slot 0 (as
+///         `SafeProxy` stores it), the four views the gate reads, each configurable, and the guard (and v1.5.0 module
+///         guard) slots written by the test. The fork tests (test/deploy/fork) use real Safe v1.4.1 and v1.5.0 proxies
+///         from Arc's SafeProxyFactory contracts instead.
 contract IA3MockSafe {
     address internal singleton; // slot 0, as in SafeProxy
     address[] internal owners;
@@ -102,14 +109,19 @@ contract IA3MockSafe {
 
 /// @title IA3DeployChecks - IA3-005 regression tests on the deploy path (were the IA-3 PoCs; IA_SCOPE §9.2). OFFLINE.
 /// @notice v2.24 §0.16: `_requireReady` (every deploy, bundle-on-chain and canary entry point, and the checker's run)
-///         refuses unless the Safe is a Safe v1.4.1 proxy: `getOwners` answers (no silent skip), the deploy key is not
-///         an owner, threshold >= 2, no module, no guard, slot 0 is a singleton from the config's `safeChecks`, and
-///         `VERSION()` is 1.4.1. One test per refusal, one control that passes, and the two flipped PoCs.
+///         refuses unless the Safe is a Safe proxy: `getOwners` answers (no silent skip), the deploy key is not an
+///         owner, threshold >= 2, no module, no guard, slot 0 is a singleton from the config's `safeChecks`, and
+///         `VERSION()` is that singleton's recorded version. IA-R3b (M's Q1 answer): the versions are 1.4.1 and 1.5.0
+///         only (compiled in), and a v1.5.0 proxy has no module guard. One test per refusal, one control per version
+///         that passes, and the two flipped PoCs.
 contract IA3DeployChecksTest is Test {
     IA3DeployHarness internal h;
     address internal constant SINGLETON = address(0x5161E70); // offline stand-in for a config safeChecks.singletons entry
+    address internal constant SINGLETON_150 = address(0x5161E150); // ... and for a v1.5.0 entry
     address internal constant DEPLOYER = address(0xDE91);
     bytes32 internal constant GUARD_SLOT = 0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8;
+    /// @dev keccak256("module_manager.module_guard.address"): Safe v1.5.0 ModuleManager.sol line 65.
+    bytes32 internal constant MODULE_GUARD_SLOT = 0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947;
 
     function setUp() public {
         h = new IA3DeployHarness();
@@ -131,34 +143,55 @@ contract IA3DeployChecksTest is Test {
         c.universalRouter = address(0x4F);
         c.argusFeeOnTransferException = address(0xA4);
         c.usdc = address(0x3600000000000000000000000000000000000000);
-        c.safeSingletons = new address[](1);
+        c.safeSingletons = new address[](2);
         c.safeSingletons[0] = SINGLETON;
+        c.safeSingletons[1] = SINGLETON_150;
+        c.safeSingletonVersions = new string[](2);
+        c.safeSingletonVersions[0] = "1.4.1";
+        c.safeSingletonVersions[1] = "1.5.0";
     }
 
     /// @dev 2-of-3, no module, no guard, singleton from the config, VERSION 1.4.1: the shape §7 / §10 step 1 ask for.
     function _goodSafe() internal returns (IA3MockSafe s) {
-        address[] memory o = new address[](3);
+        s = new IA3MockSafe(SINGLETON, _owners(), 2);
+    }
+
+    /// @dev The same shape on the v1.5.0 singleton, answering VERSION() "1.5.0".
+    function _goodSafe150() internal returns (IA3MockSafe s) {
+        s = new IA3MockSafe(SINGLETON_150, _owners(), 2);
+        s.set(address(0), "1.5.0", false, false);
+    }
+
+    function _owners() internal pure returns (address[] memory o) {
+        o = new address[](3);
         o[0] = address(0x0A11CE);
         o[1] = address(0x0B0B);
         o[2] = address(0x0C0C);
-        s = new IA3MockSafe(SINGLETON, o, 2);
     }
 
     function _refuses(Portal9Cfg memory c, uint256 check) internal {
-        (bool[7] memory ok, string[7] memory what) = h.safeChecks(c);
+        (bool[] memory ok, string[] memory what) = h.safeChecks(c);
         assertFalse(ok[check], what[check]);
         vm.expectRevert(bytes(what[check]));
         h.requireReady(c);
     }
 
-    // ================================================================ control
-    function test_IA3_005_requireReadyAcceptsASafeV141Shape() public {
-        Portal9Cfg memory c = _cfg(address(_goodSafe()));
-        (bool[7] memory ok,) = h.safeChecks(c);
-        for (uint256 i; i < 7; ++i) {
-            assertTrue(ok[i]);
+    function _passes(Portal9Cfg memory c) internal view {
+        (bool[] memory ok, string[] memory what) = h.safeChecks(c);
+        for (uint256 i; i < ok.length; ++i) {
+            assertTrue(ok[i], what[i]);
         }
         h.requireReady(c); // does not revert
+    }
+
+    // ================================================================ control
+    function test_IA3_005_requireReadyAcceptsASafeV141Shape() public {
+        _passes(_cfg(address(_goodSafe())));
+    }
+
+    /// @notice IA-R3b Q1: a v1.5.0 proxy (v1.5.0 singleton, VERSION() 1.5.0, no module guard) passes.
+    function test_IA_R3b_requireReadyAcceptsASafeV150Shape() public {
+        _passes(_cfg(address(_goodSafe150())));
     }
 
     // ================================================================ the IA-3 PoCs, flipped
@@ -166,12 +199,13 @@ contract IA3DeployChecksTest is Test {
     ///         fails (no try/catch fallthrough), and so do the singleton and VERSION checks.
     function test_IA3_005_requireReadyRefusesANonSafe() public {
         Portal9Cfg memory c = _cfg(address(new IA3NotASafe()));
-        (bool[7] memory ok,) = h.safeChecks(c);
+        (bool[] memory ok,) = h.safeChecks(c);
         assertFalse(ok[0], "getOwners");
         assertFalse(ok[2], "threshold");
         assertFalse(ok[3], "modules");
         assertFalse(ok[5], "singleton");
         assertFalse(ok[6], "VERSION");
+        assertFalse(ok[7], "module guard (version unknown)");
         _refuses(c, 0);
     }
 
@@ -180,7 +214,7 @@ contract IA3DeployChecksTest is Test {
     function test_IA3_005_requireReadyRefusesASafeWithAModuleAndThresholdOne() public {
         IA3ModuleSafe s = new IA3ModuleSafe(address(0x0A11CE), address(0xBAD0));
         Portal9Cfg memory c = _cfg(address(s));
-        (bool[7] memory ok,) = h.safeChecks(c);
+        (bool[] memory ok,) = h.safeChecks(c);
         assertFalse(ok[3], "a module is enabled");
         _refuses(c, 2);
 
@@ -242,10 +276,58 @@ contract IA3DeployChecksTest is Test {
         _refuses(_cfg(address(new IA3MockSafe(address(0xBEEF), o, 2))), 5);
     }
 
+    /// @notice A proxy of the v1.4.1 singleton that answers a version other than 1.4.1 ("1.3.0", or "1.5.0", which
+    ///         is admitted but not this singleton's).
     function test_IA3_005_refusesAnotherVersion() public {
         IA3MockSafe s = _goodSafe();
+        s.set(address(0), "1.3.0", false, false);
+        _refuses(_cfg(address(s)), 6);
         s.set(address(0), "1.5.0", false, false);
         _refuses(_cfg(address(s)), 6);
+    }
+
+    /// @notice IA-R3b Q1: a proxy of the v1.5.0 singleton that answers another version.
+    function test_IA_R3b_refusesAV150SingletonAnsweringAnotherVersion() public {
+        IA3MockSafe s = _goodSafe150();
+        s.set(address(0), "1.4.1", false, false);
+        _refuses(_cfg(address(s)), 6);
+        s.set(address(0), "1.5.1", false, false);
+        _refuses(_cfg(address(s)), 6);
+    }
+
+    /// @notice IA-R3b Q1: a v1.5.0 proxy with a module guard (ModuleManager's MODULE_GUARD_STORAGE_SLOT) is refused.
+    function test_IA_R3b_refusesAV150ModuleGuard() public {
+        IA3MockSafe s = _goodSafe150();
+        vm.store(address(s), MODULE_GUARD_SLOT, bytes32(uint256(uint160(address(0x6A2E)))));
+        _refuses(_cfg(address(s)), 7);
+    }
+
+    /// @notice IA-R3b Q1, fail closed on any other version: a config that records a singleton as another version (here
+    ///         a v1.3.0 singleton, with a proxy answering "1.3.0") is refused before any chain read, and so is a config
+    ///         without one version per singleton. The gate's version set is compiled in; the config cannot widen it.
+    function test_IA_R3b_refusesAConfigVersionOtherThan141Or150() public {
+        IA3MockSafe s = new IA3MockSafe(address(0x5161E130), _owners(), 2);
+        s.set(address(0), "1.3.0", false, false);
+        Portal9Cfg memory c = _cfg(address(s));
+        c.safeSingletons[1] = address(0x5161E130);
+        c.safeSingletonVersions[1] = "1.3.0";
+        bytes memory err =
+            bytes("Portal9: config safeChecks.singletonVersions lists a version other than 1.4.1 / 1.5.0 (IA-R3b)");
+        vm.expectRevert(err);
+        h.requireNonNull(c);
+        vm.expectRevert(err);
+        h.requireReady(c);
+        // Even past the config check, the proxy fails the version check: "1.3.0" is not admitted.
+        (bool[] memory ok,) = h.safeChecks(c);
+        assertTrue(ok[5], "its singleton is listed");
+        assertFalse(ok[6], "1.3.0 is not admitted");
+
+        c = _cfg(address(_goodSafe()));
+        c.safeSingletonVersions = new string[](1);
+        c.safeSingletonVersions[0] = "1.4.1";
+        err = bytes("Portal9: config safeChecks.singletonVersions does not give one version per singleton (IA-R3b)");
+        vm.expectRevert(err);
+        h.requireNonNull(c);
     }
 
     function test_IA3_005_refusesAnEmptySingletonList() public {

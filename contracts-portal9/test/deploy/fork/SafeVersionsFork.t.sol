@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {Portal9DeployBase, Portal9Cfg} from "../../../script/Portal9DeployBase.sol";
+import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
+import {SafeV141Fixture, ISafeV141} from "./SafeV141.sol";
+
+/// @notice The deploy gate (`_requireReady`) and its Safe checks, over the committed config.
+contract SafeVersionsHarness is Portal9DeployBase {
+    function load() external view returns (Portal9Cfg memory) {
+        return _loadConfig(_configPath());
+    }
+
+    function requireReady(Portal9Cfg memory c) external view {
+        _requireReady(c);
+    }
+
+    function requireNonNull(Portal9Cfg memory c) external pure {
+        _requireNonNull(c);
+    }
+}
+
+/// @notice A v1.5.0 module guard: answers ERC-165 for IModuleGuard (0x58401ed8), which `setModuleGuard` requires (GS301).
+contract IAR3bModuleGuard {
+    function supportsInterface(bytes4 id) external pure returns (bool) {
+        return id == 0x58401ed8 || id == 0x01ffc9a7;
+    }
+}
+
+/// @title SafeVersionsFork - IA-R3b (M's IA_R3_REPORT answers Q1 / Q2 / Q3) on Arc's REAL Safe contracts, read-only fork
+/// @notice The deploy gate admits Safe v1.4.1 and v1.5.0 proxies (plain and L2 singletons, from the committed config's
+///         `safeChecks`), refuses a v1.5.0 proxy with a module guard, and refuses any other version (a real v1.3.0
+///         proxy). Every Safe is created through its version's SafeProxyFactory on Arc; every change to one is a Safe
+///         transaction with two owners' approvals (`_safeExec`). The offline one-per-refusal tests: test/ia/IA3DeployChecks.
+contract SafeVersionsForkTest is SafeV141Fixture {
+    uint256 constant PIN = 23_926_200;
+    /// @dev keccak256("module_manager.module_guard.address"): Safe v1.5.0 ModuleManager.sol line 65.
+    bytes32 constant MODULE_GUARD_SLOT = 0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947;
+
+    SafeVersionsHarness h;
+    Portal9Cfg cfg; // the committed config, its null addresses filled with TEST-ONLY stand-ins
+
+    function setUp() public {
+        vm.createSelectFork(ArcForkRpc.url(), PIN);
+        h = new SafeVersionsHarness();
+        cfg = h.load();
+        cfg.pauser = address(0x9A05E00000000000000000000000000000009A05);
+        cfg.deployer = address(0xDe91000000000000000000000000000000000DE9);
+        cfg.buybackWallet = address(0xb0B0000000000000000000000000000000000B0B);
+        cfg.teamWallet = address(0x7Ea000000000000000000000000000000000007e);
+        cfg.lockVault = SAFE_PROXY_FACTORY; // any contract: the gate only needs code here
+    }
+
+    function _with(address safe) internal view returns (Portal9Cfg memory c) {
+        c = cfg;
+        c.safe = safe;
+    }
+
+    /// @notice The committed config lists the four singletons with the versions measured on Arc.
+    function test_IA_R3b_configListsV141AndV150Singletons() public view {
+        assertEq(cfg.safeSingletons.length, 4);
+        assertEq(cfg.safeSingletons[0], SAFE_SINGLETON);
+        assertEq(cfg.safeSingletons[1], SAFE_SINGLETON_L2);
+        assertEq(cfg.safeSingletons[2], SAFE150_SINGLETON);
+        assertEq(cfg.safeSingletons[3], SAFE150_SINGLETON_L2);
+        string[4] memory v = ["1.4.1", "1.4.1", "1.5.0", "1.5.0"];
+        for (uint256 i; i < 4; ++i) {
+            assertEq(cfg.safeSingletonVersions[i], v[i]);
+        }
+    }
+
+    /// @notice A 2-of-3 on each of the four admitted singletons passes the gate.
+    function test_IA_R3b_gateAdmitsV141AndV150Proxies() public {
+        address[4] memory singletons = [SAFE_SINGLETON, SAFE_SINGLETON_L2, SAFE150_SINGLETON, SAFE150_SINGLETON_L2];
+        for (uint256 i; i < 4; ++i) {
+            h.requireReady(_with(_newSafe(singletons[i], 2, 0x30 + i)));
+        }
+    }
+
+    /// @notice A real v1.5.0 proxy that set a module guard by a Safe transaction: the guard lands in the slot the gate
+    ///         reads (so the cited slot is the one v1.5.0 writes), and the gate refuses. Cleared again, it passes.
+    function test_IA_R3b_gateRefusesAV150ModuleGuard() public {
+        address guard = address(new IAR3bModuleGuard());
+        address[2] memory singletons = [SAFE150_SINGLETON, SAFE150_SINGLETON_L2];
+        for (uint256 i; i < 2; ++i) {
+            address safe = _newSafe(singletons[i], 2, 0x40 + i);
+            _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.setModuleGuard, (guard)), 0);
+            assertEq(vm.load(safe, MODULE_GUARD_SLOT), bytes32(uint256(uint160(guard))), "v1.5.0 writes this slot");
+            vm.expectRevert(bytes("Portal9: the Safe v1.5.0 has a module guard set (IA-R3b)"));
+            h.requireReady(_with(safe));
+            _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.setModuleGuard, (address(0))), 0);
+            h.requireReady(_with(safe));
+        }
+    }
+
+    /// @notice Fail closed on any other version, with a real v1.3.0 proxy: (1) the committed config does not list its
+    ///         singleton; (2) a config recording it as "1.3.0" is refused before any chain read; (3) a config that
+    ///         mislabels it "1.5.0" gets past the config check, and the proxy's own VERSION() ("1.3.0") is refused.
+    function test_IA_R3b_gateRefusesAV130Proxy() public {
+        address safe = _newSafe(SAFE130_SINGLETON, 2, 0x50);
+        Portal9Cfg memory c = _with(safe);
+        vm.expectRevert(
+            bytes("Portal9: the Safe proxy's singleton (slot 0) is not a config safeChecks.singletons entry (IA3-005)")
+        );
+        h.requireReady(c);
+
+        c.safeSingletons[2] = SAFE130_SINGLETON;
+        c.safeSingletonVersions[2] = "1.3.0";
+        vm.expectRevert(
+            bytes("Portal9: config safeChecks.singletonVersions lists a version other than 1.4.1 / 1.5.0 (IA-R3b)")
+        );
+        h.requireReady(c);
+
+        c.safeSingletonVersions[2] = "1.5.0";
+        h.requireNonNull(c); // the config check passes
+        vm.expectRevert(
+            bytes("Portal9: the Safe's VERSION() is not its singleton's config version, or not 1.4.1 / 1.5.0 (IA-R3b)")
+        );
+        h.requireReady(c);
+    }
+
+    /// @notice A real v1.5.0 proxy under a config that records its singleton as v1.4.1: refused (VERSION() "1.5.0").
+    function test_IA_R3b_gateRefusesAVersionMismatch() public {
+        Portal9Cfg memory c = _with(_newSafe(SAFE150_SINGLETON_L2, 2, 0x51));
+        c.safeSingletonVersions[3] = "1.4.1";
+        vm.expectRevert(
+            bytes("Portal9: the Safe's VERSION() is not its singleton's config version, or not 1.4.1 / 1.5.0 (IA-R3b)")
+        );
+        h.requireReady(c);
+    }
+}
