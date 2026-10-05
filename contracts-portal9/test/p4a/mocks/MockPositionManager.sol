@@ -13,17 +13,22 @@ import {StateLibrary} from "v4-core/libraries/StateLibrary.sol";
 import {TransientStateLibrary} from "v4-core/libraries/TransientStateLibrary.sol";
 import {Position} from "v4-core/libraries/Position.sol";
 import {Actions} from "v4-periphery/src/libraries/Actions.sol";
+import {DeltaResolver} from "v4-periphery/src/base/DeltaResolver.sol";
+import {IPositionManager} from "v4-periphery/src/interfaces/IPositionManager.sol";
 import {PositionInfo, PositionInfoLibrary} from "v4-periphery/src/libraries/PositionInfoLibrary.sol";
 
 /// @title MockPositionManager - unit-test stand-in for v4-periphery's PositionManager (P4a)
-/// @notice The real PositionManager only compiles with via-IR, which this line's frozen compiler settings do not use
-///         (foundry.toml, DEC-6), so unit tests use this stand-in and the Arc fork tests use Arc's real PositionManager
-///         `0x6049…f82b`. It runs the SAME action encoding the locker and the Portal send - `modifyLiquidities` with
-///         MINT_POSITION / INCREASE_LIQUIDITY, DECREASE_LIQUIDITY (the locker's 0-liquidity poke, IA-R1) and TAKE_PAIR
-///         (its credit, IA-R1), SETTLE (from its own balance, `payerIsUser = false`) and SWEEP - in its
-///         own PoolManager unlock, keys each position `(owner = this, range, salt = bytes32(tokenId))` as the real one
-///         does, enforces the max-in check, and answers `msgSender()` with its direct caller, so the hook's
-///         outside-liquidity gate (R-HOOK-12) sees exactly what it sees on Arc.
+/// @notice Used by the p4a and p4c unit suites only (`P4aBase`). Every other suite runs the real PositionManager:
+///         the full line and the IA suites deploy v4-periphery's (`P1dBase`), the fork suites use Arc's
+///         `0x6049…f82b`. The line compiles with via-IR (foundry.toml, frozen v2.13), so the real one builds here
+///         too; the stand-in is kept for its p4a test knobs (`liquidityBoostBps`, `forceOwner`).
+///         It runs the SAME action encoding the locker and the Portal send - `modifyLiquidities` with MINT_POSITION /
+///         INCREASE_LIQUIDITY, DECREASE_LIQUIDITY (the locker's 0-liquidity poke, IA-R1) and TAKE_PAIR (its credit,
+///         IA-R1), SETTLE (from its own balance, `payerIsUser = false`; `OPEN_DELTA` on a credit reverts
+///         `DeltaNotNegative`, IA-F1) and SWEEP - in its own PoolManager unlock, keys each position
+///         `(owner = this, range, salt = bytes32(tokenId))` as the real one does, enforces the max-in check, refuses a
+///         decrease by a non-owner (`NotApproved`, IA-F1), and answers `msgSender()` with its direct caller, so the
+///         hook's outside-liquidity gate (R-HOOK-12) sees exactly what it sees on Arc.
 contract MockPositionManager is IUnlockCallback {
     using StateLibrary for IPoolManager;
     using TransientStateLibrary for IPoolManager;
@@ -127,9 +132,11 @@ contract MockPositionManager is IUnlockCallback {
         _modify(_keys[id], info.tickLower(), info.tickUpper(), liq, id, max0, max1);
     }
 
-    /// @dev As the real one: `liq = 0` removes nothing and credits the position's accrued fees (no min-out here).
+    /// @dev As the real one: `onlyIfApproved(msgSender(), id)` (approvals are not modelled: owner only), then
+    ///      `liq = 0` removes nothing and credits the position's accrued fees (no min-out here).
     function _decrease(bytes memory p) internal {
         (uint256 id, uint256 liq,,,) = abi.decode(p, (uint256, uint256, uint128, uint128, bytes));
+        if (_owner[id] != _locker) revert IPositionManager.NotApproved(_locker);
         PositionInfo info = _infos[id];
         // casting is safe: test liquidity is far below 2^255.
         // forge-lint: disable-next-line(unsafe-typecast)
@@ -168,14 +175,16 @@ contract MockPositionManager is IUnlockCallback {
     }
 
     /// @dev SETTLE with `payerIsUser = false` only: pays the open debt from this contract's own balance.
+    ///      `OPEN_DELTA` (0) is `_getFullDebt`, as in the real one: a credit reverts `DeltaNotNegative`.
     function _settle(bytes memory p) internal {
         (Currency c, uint256 amount, bool payerIsUser) = abi.decode(p, (Currency, uint256, bool));
         require(!payerIsUser, "mock: payerIsUser");
         if (amount == 0) {
             int256 delta = poolManager.currencyDelta(address(this), c);
+            if (delta > 0) revert DeltaResolver.DeltaNotNegative(c);
             // casting is safe: a debt is negative.
             // forge-lint: disable-next-line(unsafe-typecast)
-            amount = delta < 0 ? uint256(-delta) : 0;
+            amount = uint256(-delta);
         }
         if (amount == 0) return;
         poolManager.sync(c);
