@@ -68,7 +68,8 @@ struct Portal9Cfg {
     string[] safeFallbackHandlerVersions; // IA-R3b Q2: `.safeChecks.fallbackHandlerVersions`, each one's Safe version
     bytes32[] safeSingletonCodeHashes; // IA-R3c 1: `.safeChecks.singletonCodeHashes`, each singleton's runtime code hash
     bytes32[] safeFallbackHandlerCodeHashes; // IA-R3c 1: `.safeChecks.fallbackHandlerCodeHashes`, each handler's
-    address[] hotKeys; // IA-R3c 3: `.addresses.hotKeys`, every EOA that signs operationally (may be empty; M fills it)
+    address[] hotKeys; // IA-R3c 3: `.addresses.hotKeys`, every EOA that signs operationally (may be empty; M fills it);
+    //                    IA-R3d 1: the gate also treats a non-null canaryTrader and keeper as hot keys
     address[] identitySigners; // IA3-006: `.line.identitySigners.signers` (3, ascending; empty until M fills it)
 }
 
@@ -90,8 +91,8 @@ interface ISafe141 {
 ///         FAIL CLOSED (v2.18 Q6): every entry point calls `_requireReady`, which reverts while any required address is
 ///         null, or has no code where code is required (the Safe, the lock vault), or the chain id differs, or (IA3-005,
 ///         v2.24 §0.16; IA-R3b; IA-R3c) the Safe is not a Safe v1.4.1 or v1.5.0 proxy with the §7 shape, its
-///         singleton's (or non-zero fallback handler's) code is not the recorded code, or the pauser or a hot key is
-///         one of its owners (`_safeChecks`).
+///         singleton's (or non-zero fallback handler's) code is not the recorded code, or the pauser or a hot key
+///         (`hotKeys` ∪ a non-null `canaryTrader` / `keeper`, IA-R3d) is one of its owners (`_safeChecks`).
 ///         TWO BUILDS (measured, R17): compiling with `--libraries` changes EVERY contract's CBOR metadata hash, the
 ///         library's own included. So everything except the Portal is deployed from the plain build (stage A,
 ///         `DeployPortal9Line`), and the Portal from the build linked to the library's precomputed CREATE2 address
@@ -212,7 +213,7 @@ abstract contract Portal9DeployBase is Script {
         what[10] = "Portal9: the Safe's singleton's code hash is not its config singletonCodeHashes entry (IA-R3c)";
         what[11] =
             "Portal9: the Safe's fallback handler's code hash is not its config fallbackHandlerCodeHashes entry (IA-R3c)";
-        what[12] = "Portal9: a config hotKeys entry is an owner of the Safe (7, IA-R3c)";
+        what[12] = "Portal9: a config hotKeys entry, the canaryTrader or the keeper is an owner of the Safe (7, IA-R3c)";
 
         (bool s, bytes memory r) = c.safe.staticcall(abi.encodeCall(ISafe141.getOwners, ()));
         address[] memory owners;
@@ -227,6 +228,9 @@ abstract contract Portal9DeployBase is Script {
             for (uint256 j; j < c.hotKeys.length; ++j) {
                 if (owners[i] == c.hotKeys[j]) ok[12] = false;
             }
+            // IA-R3d 1: hotKeys ∪ {canaryTrader, keeper}, each when non-null (null still refuses only at the canary).
+            if (c.canaryTrader != address(0) && owners[i] == c.canaryTrader) ok[12] = false;
+            if (c.keeper != address(0) && owners[i] == c.keeper) ok[12] = false;
         }
 
         (s, r) = c.safe.staticcall(abi.encodeCall(ISafe141.getThreshold, ()));

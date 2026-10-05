@@ -41,6 +41,8 @@ contract SafeVersionsForkTest is SafeV141Fixture {
     /// @dev keccak256("fallback_manager.handler.address"): FallbackManager.sol (v1.4.1 line 14, v1.5.0 line 13).
     bytes32 constant HANDLER_SLOT = 0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5;
 
+    string constant HOT_KEY_ERR =
+        "Portal9: a config hotKeys entry, the canaryTrader or the keeper is an owner of the Safe (7, IA-R3c)";
     string constant MODULE_GUARD_ERR =
         "Portal9: the Safe has a module guard set (v1.5.0's slot, checked on every version; IA-R3c)";
 
@@ -254,11 +256,30 @@ contract SafeVersionsForkTest is SafeV141Fixture {
             c.hotKeys[1] = hot;
             h.requireReady(c);
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.addOwnerWithThreshold, (hot, 2)), 0);
-            vm.expectRevert(bytes("Portal9: a config hotKeys entry is an owner of the Safe (7, IA-R3c)"));
+            vm.expectRevert(bytes(HOT_KEY_ERR));
             h.requireReady(c);
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.removeOwner, (address(0x1), hot, 2)), 0);
             h.requireReady(c);
         }
+    }
+
+    /// @notice IA-R3d 1 (M's answer to IA-R3c Q1) on a real SafeL2 v1.4.1 proxy: with hotKeys empty, a non-null keeper
+    ///         that a Safe transaction made an owner is refused; removed, it passes again.
+    function test_IA_R3d_gateRefusesAKeeperOwnerWithHotKeysEmpty() public {
+        assertEq(cfg.hotKeys.length, 0, "committed addresses.hotKeys is empty");
+        assertEq(cfg.keeper, address(0), "committed addresses.keeper is null");
+        address keeper = address(0x4EE9E700000000000000000000000000004eE9e7); // TEST-ONLY keeper stand-in
+        address safe = _newSafe(SAFE_SINGLETON_L2, 2, 0xD0);
+        Portal9Cfg memory c = _with(safe);
+        c.keeper = keeper;
+        h.requireReady(c);
+        _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.addOwnerWithThreshold, (keeper, 2)), 0);
+        assertEq(ISafeV141(safe).getOwners()[0], keeper);
+        vm.expectRevert(bytes(HOT_KEY_ERR));
+        h.requireReady(c);
+        h.requireReady(_with(safe)); // null keeper: the gate does not compare it (the canary refuses it)
+        _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.removeOwner, (address(0x1), keeper, 2)), 0);
+        h.requireReady(c);
     }
 
     /// @notice A real v1.5.0 proxy under a config that records its singleton as v1.4.1: refused (VERSION() "1.5.0").

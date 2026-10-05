@@ -114,7 +114,7 @@ contract IA3MockSafe {
 ///         `VERSION()` is that singleton's recorded version. IA-R3b (M's Q1 answer): the versions are 1.4.1 and 1.5.0
 ///         only (compiled in), and a v1.5.0 proxy has no module guard. IA-R3c: the singleton's and a non-zero
 ///         handler's code hash equal the config's, the module-guard slot is empty on every version, and no
-///         `addresses.hotKeys` entry is an owner. One test per refusal, one control per version that passes, and the
+///         `addresses.hotKeys` entry (nor, IA-R3d, a non-null canaryTrader or keeper) is an owner. One test per refusal, one control per version that passes, and the
 ///         two flipped PoCs.
 contract IA3DeployChecksTest is Test {
     IA3DeployHarness internal h;
@@ -414,6 +414,33 @@ contract IA3DeployChecksTest is Test {
         _refuses(c, 12);
         c.safe = address(_goodSafe150());
         _refuses(c, 12);
+    }
+
+    /// @notice IA-R3d 1 (M's answer to IA-R3c Q1): a non-null keeper or canaryTrader is a hot key without being listed:
+    ///         with hotKeys empty, a keeper that is an owner is refused (each version), and so is a canaryTrader; null
+    ///         ones are not checked here (the canary refuses them).
+    function test_IA_R3d_refusesAKeeperOwnerWithHotKeysEmpty() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        assertEq(c.hotKeys.length, 0);
+        assertEq(c.keeper, address(0));
+        assertEq(c.canaryTrader, address(0));
+        _passes(c); // null keeper and canaryTrader: nothing to compare
+        c.keeper = address(0x4EE9E7); // not an owner
+        c.canaryTrader = address(0xC4EA7); // not an owner
+        _passes(c);
+        c.keeper = address(0x0B0B); // an owner
+        _refuses(c, 12);
+        c.safe = address(_goodSafe150());
+        _refuses(c, 12);
+        c.keeper = address(0x4EE9E7);
+        c.canaryTrader = address(0x0A11CE); // an owner
+        _refuses(c, 12);
+        c.hotKeys = new address[](1);
+        c.hotKeys[0] = address(0x0A11CE); // the same key listed twice over: harmless
+        _refuses(c, 12);
+        c.canaryTrader = address(0xC4EA7);
+        c.hotKeys[0] = address(0xC4EA7); // a duplicate that is not an owner
+        _passes(c);
     }
 
     /// @notice IA-R3c 3: a hot key is never null or the Safe.
