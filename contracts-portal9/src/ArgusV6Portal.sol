@@ -711,6 +711,7 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
     // ================================================================ views
     /// @inheritdoc IArgusV6Portal
     function isReserved(address token, address addr) public view returns (bool) {
+        if (addr == address(0)) return false; // v2.24 (IA1-003): never matches an empty launch record
         if (
             addr == token || addr == DEAD || addr == address(this) || addr == PERMIT2 || addr == universalRouter
                 || addr == address(poolManager) || addr == address(positionManager) || addr == address(lineControl)
