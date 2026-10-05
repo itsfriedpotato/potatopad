@@ -925,3 +925,284 @@ No HTTP 429 in any run.
 4. **The anvil rehearsal config has no `safeChecks`** (pre-existing since IA3-005, not changed here). `_loadConfig`
    reverts on it, so `tools/portal9-rehearsal` cannot run until it gets a `safeChecks` block (now with the proxy keys)
    and a real Safe. Fill it at the P7-prep re-run?
+
+## IA-F3b (W3): the Safe that hides a module through `setup`'s delegatecall
+
+Branch `portal9/iaf-3`, on top of `e66bbf19`. Source: IA-F3 question 1 above. M's grade: **Medium**, the same cell as
+V-A-02, fixed before G-IA. Not pushed.
+
+### Commits
+
+| # | Commit | What |
+|---|---|---|
+| 1 | `418119e6` | Regression first: the PoC as a fork test, and its calldata exported as a fixture |
+| 2 | `334352d8` | `tools/deploy-config/safe_creation.py`: the creation-transaction check. `measure.py`, `rpc.py`, the config (`addresses.safeCreationTx`, `safeChecks.toL2Setups*`), `tools/portal9-deploy safe-creation`, 35 Python tests |
+| 3 | `f5022c21` | Gate check 15: the Safe's `nonce()`; `--safe-nonce` in the tool; offline and fork tests |
+| 4 | `3932bce6` | Runbook §3.4 / §5.1 / §5.3 |
+| 5 | this section | Report |
+
+### The regression test (commit 1)
+
+`test/deploy/fork/SafeSetupDelegatecallFork.t.sol::test_IAF3b_fork_hiddenModulePassesEveryOnChainCheck`, on Arc at
+the pin. It is the IA-F3 scratch PoC, now committed, and it now covers both versions.
+- The Safe is a **real** SafeProxy, created by its version's canonical factory the way the Safe UI does it
+  (`createProxyWithNonce` + `setup`): SafeL2, 2-of-3, its version's handler.
+- One thing differs: `setup`'s `(to, data)` delegatecalls a writer, and the writer stores `modules[KEY] = 1` without
+  linking `KEY` from the sentinel.
+- The test asserts all of the following, on v1.4.1 and v1.5.0:
+  - the Safe's code is the config's proxy hash;
+  - `nonce()` is 0;
+  - `getModulesPaginated` lists nothing;
+  - **every check of the gate passes** (14 at commit 1; all 15 after commit 3, because the length is read
+    dynamically), and `requireReady` does not revert;
+  - `isModuleEnabled(KEY)` is true;
+  - `KEY` alone calls `execTransactionFromModule`, and the target sees the Safe as the caller.
+- **The test asserts that the hole exists on chain, by design.** Mappings are not enumerable, so nothing the gate can
+  read on chain shows the entry. The fix is off chain (commit 2). The test is green on every commit.
+
+`test_IAF3b_fork_exportPocFixture` logs the v1.4.1 creation as `IAF3B_POC` lines and pins the calldata's keccak-256
+(`0xcabe21d1…36f7`). `tools/deploy-config/fixtures/make_poc_fixture.py` runs the test and writes
+`fixtures/poc-hidden-module-v141.json` in the shape `eth_getTransactionByHash` / `eth_getTransactionReceipt` return.
+It is not a mined transaction, so its `hash` is a stand-in, labelled as one.
+
+### Measured first: the 13 real creations (`safe_creation.py --samples`)
+
+Read-only, chain 5042, each `measure.py` `SAFE_PROXY_SAMPLES` proxy. The tool finds its `ProxyCreation` log, fetches
+the transaction and receipt, decodes them, and runs the full verifier on each.
+
+| # | v | proxy | block | tx | call | singleton | setup (to, data) | handler | payment / receiver | Safe logs | verdict |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 1.4.1 | `0x602b3617b56f43b99a53d164cc476f48376267e2` | 24,389,810 | `0x4c636e7c…` | createProxyWithNonce (to = factory) | Safe | SafeToL2Setup, setupToL2(0x29fcb43b…) | 0xfd0732dc… | 0 / zero | ChangedMasterCopy + SafeSetup | admitted |
+| 2 | 1.4.1 | `0x3c84978a2427c4056ea67265ab5e6e34d910cb0c` | 24,196,100 | `0xa2cd5e8f…` | createProxyWithNonce + 32-byte 0x5afe00… suffix (to = factory) | SafeL2 | none | 0xfd0732dc… | 0 / zero | SafeSetup | admitted |
+| 3 | 1.4.1 | `0x8798245d1606712828731a238e5414eefbbbb59c` | 23,984,392 | `0xa2dd218e…` | createProxyWithNonce (to = factory) | SafeL2 | none | 0xfd0732dc… | 0 / zero | SafeSetup | admitted |
+| 4 | 1.4.1 | `0x544ebf74b3c00b5db21e365b5258a589451529e4` | 23,984,396 | `0x0e0ac580…` | createProxyWithNonce (to = factory) | SafeL2 | none | 0xfd0732dc… | 0 / zero | SafeSetup | admitted |
+| 5 | 1.5.0 | `0x9f1e49735b43af3ff923d186c57b3b43bc980768` | 24,424,743 | `0x0dd564bc…` | createProxyWithNonce (to = factory) | Safe | SafeToL2Setup, setupToL2(0xedd160fe…) | 0x3efcbb83… | 0 / 0x5afe7a11e7000000000000000000000000000000 | SafeSetup + ChangedMasterCopy | admitted |
+| 6 | 1.5.0 | `0x629513efef94b9e8c241b85dbd23a276ad9f8c66` | 24,392,241 | `0xe314f965…` | createProxyWithNonce (to = factory) | Safe | SafeToL2Setup, setupToL2(0xedd160fe…) | 0x3efcbb83… | 0 / 0x5afe7a11e7000000000000000000000000000000 | SafeSetup + ChangedMasterCopy | admitted |
+| 7 | 1.5.0 | `0xc8790966c69b0c69839f0b394a03c3dd2b995ecb` | 24,391,485 | `0x9aef0c34…` | createProxyWithNonce (to = factory) | Safe | SafeToL2Setup, setupToL2(0xedd160fe…) | 0x3efcbb83… | 0 / 0x5afe7a11e7000000000000000000000000000000 | SafeSetup + ChangedMasterCopy | admitted |
+| 8 | 1.5.0 | `0x2d79174325d5b6560b3dfa640cccca37347003ef` | 24,382,158 | `0x90c7b87f…` | createProxyWithNonce (to = factory) | Safe | SafeToL2Setup, setupToL2(0xedd160fe…) | 0x3efcbb83… | 0 / 0x5afe7a11e7000000000000000000000000000000 | SafeSetup + ChangedMasterCopy | admitted |
+| 9 | 1.5.0 | `0x5905ef0d67cf4d3401623dcc9456e50dcfdc3652` | 24,379,577 | `0xc5796e3b…` | createProxyWithNonce (to = factory) | Safe | SafeToL2Setup, setupToL2(0xedd160fe…) | 0x3efcbb83… | 0 / 0x5afe7a11e7000000000000000000000000000000 | SafeSetup + ChangedMasterCopy | admitted |
+| 10 | 1.5.0 | `0x72bb8416eefe38fe76a4568ed826359ac5253db1` | 24,373,084 | `0x6ef85003…` | createProxyWithNonce (to = factory) | Safe | SafeToL2Setup, setupToL2(0xedd160fe…) | 0x3efcbb83… | 0 / 0x5afe7a11e7000000000000000000000000000000 | SafeSetup + ChangedMasterCopy | admitted |
+| 11 | 1.5.0 | `0x54030de9e5ac2de5e9d1e073a914b527a314c7d3` | 24,249,203 | `0xf4bc9223…` | createProxyWithNonce (to = factory) | Safe | SafeToL2Setup, setupToL2(0xedd160fe…) | 0x3efcbb83… | 0 / 0x5afe7a11e7000000000000000000000000000000 | SafeSetup + ChangedMasterCopy | admitted |
+| 12 | 1.5.0 | `0x81d228d042fe451e9b0fe63ad782d4f30f2f3259` | 24,103,208 | `0xec47eb05…` | createProxyWithNonce (to = factory) | SafeL2 | none | 0x3efcbb83… | 0 / zero | SafeSetup | admitted |
+| 13 | 1.5.0 | `0x83c0608f4695e82b6658757f9a0b658001a73a73` | 24,044,619 | `0x0cdfff33…` | createProxyWithNonce (to = factory) | Safe | none | zero | 0 / zero | SafeSetup | admitted |
+
+13 / 13 admitted
+
+- **13 / 13 are direct calls to the canonical factory, `createProxyWithNonce`, and 13 / 13 are admitted.** None used
+  `createChainSpecificProxyWithNonce`, the v1.5.0 `…L2` variants, a relayer, or MultiSend.
+- **`(to, data)`:** 8 used SafeToL2Setup, each with data exactly `setupToL2(<that version's SafeL2>)` on the
+  plain Safe singleton: 1 on v1.4.1 and 7 on v1.5.0. 5 used none (`to` = 0, empty data): 4 created directly on
+  SafeL2 (3 on v1.4.1, 1 on v1.5.0), and 1 on the v1.5.0 plain Safe, which stays there.
+- **The Safe UI's standard path passes.** The recent v1.5.0 creations (7 of 9 v1.5.0) are SafeToL2Setup with
+  `paymentReceiver` `0x5afe7a11e7…` and payment 0. With payment 0 the receiver is inert, so it is admitted and printed.
+- **SafeToL2Setup is canonical on Arc:**
+  - safe-deployments `safe_to_l2_setup.json` lists chain 5042 as "canonical" for v1.4.1 (`0xBD89…dc54`) and v1.5.0
+    (`0x900C…D82a`), fetched 2026-10-05;
+  - the runtime code hash on Arc equals the canonical `codeHash` for both, at the pin (23,926,200) and at the head
+    (24,437,354): `0x2f25df28…274b` and `0xf6034d84…8f18`. Both are 820 bytes.
+- **One finding the strict decoder caught:** sample 2 (`0x3c84…0cb0c`) carries **32 bytes after
+  `createProxyWithNonce`'s canonical arguments**: `0x5afe00` followed by 29 ASCII hex characters, a Safe{Wallet}
+  on-chain identifier. The factory never reads past its arguments, so the suffix is inert.
+  - Admitted only in that shape: prefix `0x5afe`, at most 64 bytes, on the outer call only. The initializer must be
+    byte-exact canonical. The suffix is printed.
+  - Any other suffix is refused (`test_suffixNotASafeIdentifier`).
+- The Safe's logs are `SafeSetup` alone, or `SafeSetup` + `ChangedMasterCopy`. The order differs by version (v1.4.1
+  emits `ChangedMasterCopy` first), so the verifier counts the logs and does not depend on their order.
+
+### The creation-transaction check (commit 2): `tools/deploy-config/safe_creation.py`
+
+**Placement:** `tools/deploy-config`, beside `measure.py`, whose `rpc.py` (read-only, cached, fallbacks) and
+`SAFE_PROXY_SAMPLES` it reuses. `tools/portal9-deploy` calls it as the `safe-creation` subcommand, and `check` runs it
+before the forge checker. The tool sees no key and sends nothing.
+- `rpc.py`: `eth_getTransactionByHash` and `eth_getTransactionReceipt` are added to the read-only allowlist.
+- The deploy check reads both **uncached**. `--samples` may use the cache.
+
+**What it requires** (any failure exits 1, and every failure is printed):
+1. `addresses.safe` and `addresses.safeCreationTx` are non-null, and the hash is 32 bytes. **A null value refuses
+   before any RPC read.**
+2. The RPC's `eth_chainId` and the transaction's `chainId` are the config's (5042). The receipt has status `0x1`, and
+   the value is 0.
+3. `tx.to` is a `safeChecks.proxyFactories` entry, and its live code hash is the `proxyFactoryCodeHashes` entry. That
+   entry's `proxyVersions` value is the version.
+4. The selector is `createProxyWithNonce` or `createChainSpecificProxyWithNonce`, and the arguments re-encode byte
+   for byte (plus at most the identifier suffix above). The singleton is a `singletons` entry of that version.
+5. The initializer is `setup(...)`, byte-exact canonical, with these values:
+   - `(to, data)` = `(0, empty)`, **or** `to` = that version's `toL2Setups` entry, with its live code hash equal to
+     `toL2SetupCodeHashes` (= safe-deployments), data **exactly** `setupToL2(<that version's SafeL2>)`, and the
+     singleton the version's plain Safe;
+   - `fallbackHandler` zero or the version's `fallbackHandlers` entry;
+   - `payment` 0 and `paymentToken` 0. M asked for `payment == 0`. `paymentToken == 0` is stricter, holds on 13 / 13,
+     and is inert when payment is 0 anyway.
+6. Logs:
+   - **no log from any contract** other than the factory and the Safe;
+   - the factory emits exactly one `ProxyCreation(addresses.safe, singleton)`;
+   - the Safe emits exactly one `SafeSetup(factory, owners, threshold, to, fallbackHandler)` equal to the decoded
+     call, exactly one `ChangedMasterCopy(<SafeL2>)` when SafeToL2Setup ran (none otherwise), and **nothing else**.
+
+**Config:**
+- `addresses.safeCreationTx` is added, `null`, after `safe`. `measure.py --write` keeps it, like the other input
+  addresses.
+- `safeChecks` gains `toL2Setups`, `toL2SetupVersions` and `toL2SetupCodeHashes`, which `measure.py --safe-only`
+  measures against the canonical hashes. Its `_comment` describes the off-chain check.
+- `--safe-only --write` ran on a scratch copy first: only `safeChecks` changed, and in it only those three keys and
+  `_comment`. Then it ran on the committed config, byte-identical to the scratch copy (39,134 bytes). Adding
+  `safeCreationTx` makes 39,162 bytes. The Solidity side never reads the new keys.
+
+**Live runs (read-only):**
+- `tools/portal9-deploy safe-creation` on the committed config: refused, exit 1, "addresses.safe is null" and
+  "addresses.safeCreationTx is null".
+- On a scratch config naming sample 10 (`0x72bb…3db1`, v1.5.0, SafeToL2Setup) and its transaction: `Safe creation
+  verified`, exit 0.
+- The same transaction against another Safe address (`0x5403…c7d3`): refused, exit 1, with four failures (logs from
+  another contract, `ProxyCreation`, `SafeSetup`, `ChangedMasterCopy`).
+
+**Python tests** (`python3 -m unittest discover -s tools/deploy-config -p 'test_*.py'`): **35 passed**, offline. The
+fixtures are 4 real Arc creations (v1.4.1 plain, v1.4.1 SafeToL2Setup, v1.5.0 SafeToL2Setup, and the v1.4.1
+identifier-suffix creation) plus the PoC. Each refusal case is a clean creation with exactly one change.
+`test_rewriteIsIdentityWithNoChange` proves that the mutation helper alone changes nothing.
+- **Admitted (5):** a clean plain setup; a clean SafeToL2Setup setup on v1.5.0 and on v1.4.1; the identifier suffix;
+  the identity check.
+- **Refused (27):**
+  - **the PoC's calldata, with exactly one failure** (`setup DELEGATECALLs 0x…f3b0f3b0 with 36 bytes`): the proxy,
+    factory and singleton are all real;
+  - the PoC's data with `to` = 0;
+  - the factory: wrong factory (v1.3.0), a contract creation, the factory's code hash, another factory function;
+  - the singleton: wrong singleton (the other version's), an unlisted singleton;
+  - the payment: non-zero payment, non-zero paymentToken;
+  - the other version's handler;
+  - SafeToL2Setup: another target, trailing data, the other version's SafeToL2Setup, its code hash, SafeToL2Setup on
+    the L2 singleton;
+  - a non-identifier suffix, a non-canonical initializer;
+  - the logs: an extra Safe log (`EnabledModule`), a second `SafeSetup`, a missing `ChangedMasterCopy`, a log from
+    another contract;
+  - another Safe address, a failed receipt, another chain, a missing receipt, a config without `toL2Setups`.
+- **Config inputs (3):** the committed config's null value is refused; a malformed hash is refused; `main()` exits 1
+  while the value is null, before any RPC read.
+
+### Check 15: the Safe's nonce (commit 3)
+
+`_safeChecks` gains a check at index 14, the 15th, so `N_SAFE_CHECKS` goes from 14 to 15:
+- the check: `nonce()` (staticcall; a revert fails it) `== _expectedSafeNonce()`;
+- the message: `Portal9: the Safe's nonce() is not the expected number of executed Safe transactions (0 at stages A
+  and B; PORTAL9_SAFE_NONCE for the checker and the canary) (IA-F3b)`.
+
+`_expectedSafeNonce()` is virtual:
+- **`DeployPortal9Line` (stage A) and `DeployPortal9Portal` (stage B) override it to 0.** The Safe's first
+  transaction is bundle 1 (§5.3 step 6), so at both stages its storage is exactly what the verified creation wrote.
+- **Every other entry point reads `PORTAL9_SAFE_NONCE`:** `CheckPortal9`, `CheckPortal9Portal`, and the canary
+  scripts through `_ctx`. Unset, it returns `type(uint256).max`, which no Safe's nonce reaches, so the check **fails
+  closed**.
+- `tools/portal9-deploy check` **requires** `--safe-nonce N`, and `bundle --rpc-url` needs it too. The tool clears
+  any `PORTAL9_SAFE_NONCE` already set in the shell and passes only the flag's value to forge.
+
+**The count the checker requires** (runbook §5.3 step 10, derived step by step). Each Transaction Builder batch is one
+Safe transaction (MultiSendCallOnly):
+
+| Point | Safe transactions so far | Where it comes from |
+|---|---|---|
+| stages A, B (steps 4, 5) | **0** | nothing before bundle 1; compiled in |
+| checker, step 10; canary batches, step 12.2 | **3** | step 6 bundle 1, step 8 bundle 2, step 9 `setSignerSet` (step 7 is a transfer *to* the Safe: none) |
+| canary trades / status / crank, steps 12.5-12.7 | **11** | + step 12.3's seven canary files + step 12.4's fund |
+| checker before the unpause, step 12.11 | **12** | + step 12.8's claims |
+
+Each rejection the Safe executes adds one (§5.4 burns a nonce this way), and each is recorded in the session log. A
+Safe transaction that reverts as a whole uses no nonce.
+
+**Offline tests** (`IA3DeployChecks.t.sol`, +4). The stand-in singleton gains `nonce()` / `setNonce`, and the
+non-proxy shape answers `nonce()` 0.
+
+| Test | Shows |
+|---|---|
+| `test_IAF3b_refusesASafeThatHasExecutedATransaction` | v1.4.1 and v1.5.0: nonce 0 passes all 15; nonce 1 passes 0-13 and is refused by check 14 alone |
+| `test_IAF3b_requiresExactlyTheExpectedCount` | expected 3: nonce 0, 2 and 4 refused, 3 passes |
+| `test_IAF3b_refusesANonceViewThatReverts` | refused |
+| `test_IAF3b_stagesExpectZeroOthersReadPortal9SafeNonce` | unset: `type(uint256).max` and the check fails; set to 7: the default reads 7; **stage A's and stage B's own contracts return 0 while it is 7**; end to end, 7 passes and 6 fails |
+
+**Fork tests** (`SafeSetupDelegatecallFork.t.sol`, +2):
+
+| Test | Shows |
+|---|---|
+| `test_IAF3b_fork_nonceRefusesAModulePlantedAfterCreation` | **Why check 15 is needed alongside the creation check.** A clean creation (one `safe_creation.py` admits), then one 2-of-3 Safe transaction that delegatecalls the same writer. The module is planted and invisible, and checks 0-13 still pass. Check 14 refuses it alone, on v1.4.1 and v1.5.0 |
+| `test_IAF3b_fork_nonceMustEqualTheExpectedCount` | A real Safe after 3 Safe transactions: expected 2 and 4 refused, 3 passes |
+
+**Existing tests that send real Safe transactions now state their count**
+(`h.setExpectedSafeNonce(n)` after each `_safeExec`). Each harness overrides `_expectedSafeNonce` with a value the test
+sets, defaulting to the stages' 0.
+- Five `SafeVersionsFork` tests, and `checkerRefusesEachNewCheck`.
+- `safeBundleThenChecker` now also asserts that the checker reports the unexpected Safe transaction: **3** mismatches
+  (the tamper, the module, the nonce) before the count is set, and the existing 2 after.
+- No assertion was weakened. `SafeProxyCodeFork`'s "all 14" assertion becomes "all 15".
+
+### Runbook (commit 4)
+
+- **§5.1:**
+  - the Safe row: **the team creates the Safe itself in the Safe UI on Arc, with nothing else in that
+    transaction** (no other call batched, no setup module or transaction added in the UI), and its nonce is 0 until
+    bundle 1;
+  - a new row, `addresses.safeCreationTx`: committed `null`, refused while null, kept by `measure.py --write`.
+- **§5.3:**
+  - step 1: create the Safe and record its hash;
+  - **step 4 starts with `tools/portal9-deploy safe-creation --rpc-url "$ARC_RPC_URL"`, which must print `Safe
+    creation verified`. A refusal is a stop:** create a new Safe and start again from step 1. Nonce 0 at stages A
+    and B is stated;
+  - step 10: `--safe-nonce 3`, with the count table above in prose;
+  - step 12.2: `--safe-nonce 3`;
+  - steps 12.5-12.7: `PORTAL9_SAFE_NONCE=11`;
+  - step 12.11: `--safe-nonce 12`.
+- **§3.4:** check 15, and what no on-chain check can see.
+- **Fail closed, and where that stops:**
+  - the off-chain check fails closed (null, missing or any mismatch exits 1), and `check` runs it before the forge
+    checker;
+  - **stage A itself is a raw `forge script`, which cannot fetch a transaction**, so step 4's order is a runbook rule,
+    not a mechanism. What forge does enforce at stages A and B is the nonce. See question 1.
+
+### Results (this machine)
+
+| Run | Result | Wall time |
+|---|---|---|
+| `SafeSetupDelegatecallFork` at commit 1 | 2 passed. The regression **passes**: the backdoored Safe passes all 14 checks and `KEY` acts as the Safe; the export matches the pinned hash | < 1 s |
+| `safe_creation.py --samples` | 13 / 13 decoded and admitted (table above) | < 10 s |
+| Python unit tests | **35 passed**, 0 failed | < 1 s |
+| `test/ia/IA3DeployChecks.t.sol` | **37 passed**, 0 failed (33 + 4) | < 1 s |
+| `test/deploy/fork/*` `--threads 1`, HEAD | exit 0; **32 passed, 0 failed, 5 suites**: `ArgusV6DeployConfig` 5, `SafeProxyCodeFork` 3, `SafeSetupDelegatecallFork` 4, `SafeVersionsFork` 13, `ArgusV6DeployScripts` 7 | 6 s (warm build) |
+| `env -u ARC_RPC_URL make ci`, HEAD `3932bce6` | exit 0; **547 passed, 0 failed, 57 suites** (543 + 4); the size gate, reqs and `audit-index --strict` (238 rows, 39 files, 0 misses) pass | 5 min 49 s (warm build, full-line invariants included) |
+| `measure.py --safe-only --write` (a scratch copy, then the committed config) | exit 0 both; byte-identical | < 1 s (cache) |
+| `tools/portal9-deploy safe-creation`, live | committed config: refused, exit 1; sample 10: verified, exit 0; the same transaction against another Safe: refused, exit 1 | seconds |
+| `forge fmt --check` on the 9 changed Solidity files | clean (`script/CanaryPortal9.s.sol` has a fmt diff from before this branch; not touched) | |
+
+No HTTP 429 in any run.
+
+### Questions
+
+1. **Stage A cannot itself enforce step 4's order.** Stage A is a raw `forge script`, and forge cannot fetch a
+   transaction, so "safe-creation passed before stage A" is a runbook rule. Forge does enforce nonce 0 at stages A and
+   B, which still lets a backdoored creation through. Two ways to make it mechanical:
+   - (a) the gate also requires `addresses.safeCreationTx` to be non-null, so a forgotten hash is refused. Cheap,
+     but every offline test config needs the field;
+   - (b) the gate re-verifies the transaction through `vm.rpc("eth_getTransactionReceipt", …)`, duplicating the
+     Python in Solidity.
+
+   I recommend (a) and keeping the Python as the verifier. Which do you want, if either?
+2. **The Python tests are outside `make ci`** (the Makefile is not mine). Add a target that runs
+   `python3 -m unittest discover -s ../tools/deploy-config -p 'test_*.py'`, called by `make ci`? It is stdlib only,
+   offline, and takes < 1 s.
+3. **`tools/portal9-rehearsal` (not mine) needs, at the P7-prep re-run** (with your Q4 answer's `safeChecks`):
+   - `PORTAL9_SAFE_NONCE` for its checker and canary runs (11 / 12 there, as in §5.3);
+   - an anvil Safe creation transaction in the anvil config's `addresses.safeCreationTx`;
+   - the new `safeChecks.toL2Setups*` keys.
+
+   The fallback `CanaryPortal9Claim` script, off the runbook path, needs `PORTAL9_SAFE_NONCE` too (11 if it
+   replaces the Safe's claims batch).
+4. **The Safe{Wallet} identifier suffix.** I admit 32 bytes after `createProxyWithNonce`'s arguments only in its
+   measured shape (`0x5afe…`, at most 64 bytes, outer call only). It is inert, and refusing it could force a new
+   Safe if the UI adds it. Keep it, or require no suffix at all?
+5. **For IA-M2** (`AUDIT_TEST_INDEX.md` / `AUDIT_CHANGELOG.md`, not mine), the new tests:
+   - `SafeSetupDelegatecallFork`: 4 tests;
+   - `IA3DeployChecks`: 4 `test_IAF3b_*` tests;
+   - `test_safe_creation.py`: 35 tests;
+   - the IA-F3b entry.
+
+   `SafeProxyCodeFork::test_IAF3_fork_configProxyCodeHashesAreTheFactoriesProxies` now asserts "all 15".
+6. **Owners, not only modules.** The regression plants a module. An unlinked owner entry uses the same mechanism, and
+   the creation check refuses every `setup` delegatecall target except SafeToL2Setup, so no separate owner test was
+   added. Do you want one anyway?
