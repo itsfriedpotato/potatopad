@@ -79,8 +79,13 @@ contract ArgusV6FeeRouter is IArgusV6FeeRouter, IUnlockCallback, ArgusV6SafeOwne
         return "";
     }
 
+    /// @dev R-FR-4 / IA2-008: every call emits. A no-op (`NATIVE`, or nothing unallocated) emits `Distributed` with zero
+    ///      amounts, as `pushTreasury` does (§8.4).
     function distribute(address token) external nonReentrant {
-        if (token == NATIVE) return; // R-FR-1 no-op alias
+        if (token == NATIVE) {
+            emit Distributed(NATIVE, 0, 0, 0, buybackBps); // R-FR-1 no-op alias
+            return;
+        }
         address bf = basketFactory;
         if (bf != address(0) && IArgusV6BasketFactory(bf).isBasket(token)) _unwrap(token);
         else _distribute(token);
@@ -91,7 +96,10 @@ contract ArgusV6FeeRouter is IArgusV6FeeRouter, IUnlockCallback, ArgusV6SafeOwne
     ///      failure is caught here so it stalls nothing but this basket.
     function _unwrap(address basket) internal {
         uint256 amount = IERC20(basket).balanceOf(address(this)) - allocated[basket];
-        if (amount == 0) return;
+        if (amount == 0) {
+            emit Distributed(basket, 0, 0, 0, buybackBps); // IA2-008
+            return;
+        }
         address[] memory cs = IArgusV6Basket(basket).constituents();
         try IArgusV6Basket(basket).redeem(amount, address(this)) {
             emit BasketUnwrapped(basket, amount);
@@ -106,9 +114,12 @@ contract ArgusV6FeeRouter is IArgusV6FeeRouter, IUnlockCallback, ArgusV6SafeOwne
     function _distribute(address token) internal {
         uint256 balance = IERC20(token).balanceOf(address(this));
         uint256 alloc = allocated[token];
-        if (balance <= alloc) return;
-        uint256 amount = balance - alloc;
         uint16 bps = buybackBps;
+        if (balance <= alloc) {
+            emit Distributed(token, 0, 0, 0, bps); // IA2-008
+            return;
+        }
+        uint256 amount = balance - alloc;
         uint256 toBuyback = amount * bps / 10_000;
         uint256 toTeam = amount - toBuyback;
         _owed[RouterLeg.BUYBACK][token] += toBuyback;
@@ -117,12 +128,16 @@ contract ArgusV6FeeRouter is IArgusV6FeeRouter, IUnlockCallback, ArgusV6SafeOwne
         emit Distributed(token, amount, toBuyback, toTeam, bps);
     }
 
+    /// @dev IA2-008: with nothing owed it still emits `Withdrawn(leg, token, wallet, 0)`.
     function withdraw(RouterLeg leg, address token) external nonReentrant {
         uint256 amount = _owed[leg][token];
-        if (amount == 0) return;
+        address wallet = leg == RouterLeg.BUYBACK ? buybackWallet : teamWallet;
+        if (amount == 0) {
+            emit Withdrawn(leg, token, wallet, 0);
+            return;
+        }
         _owed[leg][token] = 0;
         allocated[token] -= amount;
-        address wallet = leg == RouterLeg.BUYBACK ? buybackWallet : teamWallet;
         IERC20(token).safeTransfer(wallet, amount);
         emit Withdrawn(leg, token, wallet, amount);
     }

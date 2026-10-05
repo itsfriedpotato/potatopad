@@ -53,7 +53,8 @@ interface IArgusV6IdentityClaims {
 
     /// @notice Records `old -> new` (O(1)); from then on the new key claims everything the old key could, on every
     ///         token, and the old key never claims again (v2.14 Q-P3-1: carry moves by claim right). The tokens still
-    ///         bound to the old key are remapped with `migrateTokens` ("paginated").
+    ///         bound to the old key are remapped with `migrateTokens` ("paginated"). v2.24 (IA2-009): both the old and
+    ///         the new identity must use an allowlisted provider and a non-zero subject.
     function migrateIdentity(bytes32 oldProvider, uint256 oldSubject, bytes32 newProvider, uint256 newSubject)
         external;
 

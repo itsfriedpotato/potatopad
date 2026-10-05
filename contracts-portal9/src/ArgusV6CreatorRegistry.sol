@@ -284,6 +284,7 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
         Launch storage l = _launch[token];
         if (msg.sender != l.escrow || msg.sender == address(0)) revert NotEscrow();
         l.lastActive = uint64(block.timestamp);
+        emit CreatorActivity(token, msg.sender); // IA2-008
     }
 
     /// @notice IdentityClaims reports a claim by `identityKey`. Counts only while it is the token's CURRENT payout
@@ -308,6 +309,11 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
     ///         signed by the leg's CURRENT payee, verified with OpenZeppelin `SignatureChecker` (ECDSA for an EOA,
     ///         ERC-1271 for a contract). `nonce` is the payee's sequential `nonces(payee)`. The event names the payee,
     ///         never the relayer.
+    ///         IA2-006 (Info, documented): that nonce is ONE sequence per payee, shared by every launch and leg the payee
+    ///         is on (OpenZeppelin `Nonces`). A signer service must relay a payee's signatures in signing order; a lost
+    ///         or unrelayed signature blocks every later one of that payee until it is relayed or the payee re-signs at
+    ///         the current nonce; and an unused signature stays usable (until its deadline) whenever its signer is again
+    ///         the current payee of that (token, leg) at that nonce. Liveness only: nobody but the payee can consume it.
     function heartbeatBySig(address token, uint8 leg, uint256 deadline, bytes calldata sig) external {
         // forge-lint: disable-next-line(block-timestamp) -- signature deadline
         if (block.timestamp > deadline) revert SignatureExpired(deadline);

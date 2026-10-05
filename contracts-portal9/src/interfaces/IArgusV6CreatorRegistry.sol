@@ -63,6 +63,9 @@ interface IArgusV6CreatorRegistry {
     ///         the payee being paid, or a claim by the creator of record); the registry sets `lastActive[token] = now`.
     ///         Signature named in P1b (the escrow calls it); implemented in P2.
     function markActive(address token) external;
+    /// @notice v2.24 §0.16 (IA2-008): emitted by `markActive`, so a keeper can verify every activity write by its event
+    ///         (the escrow's `CreatorClaimed` in the same transaction names the caller and why it counted).
+    event CreatorActivity(address indexed token, address indexed escrow);
 
     // ---------------------------------------------------------------- views (R-CR-6)
     function configOf(address token) external view returns (PayoutConfig memory);

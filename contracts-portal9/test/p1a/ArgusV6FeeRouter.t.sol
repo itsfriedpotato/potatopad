@@ -132,9 +132,12 @@ contract ArgusV6FeeRouterTest is Test {
         assertTrue(ok, "native USDC can arrive");
         assertEq(usdc.balanceOf(address(router)), 5e6);
 
+        // v2.24 IA2-008: a no-op still emits, with zero amounts (R-FR-4, as `pushTreasury`).
+        vm.expectEmit(address(router));
+        emit IArgusV6FeeRouter.Distributed(address(0), 0, 0, 0, 8_000);
         vm.recordLogs();
         router.distribute(router.NATIVE());
-        assertEq(vm.getRecordedLogs().length, 0, "distribute(native) is a no-op");
+        assertEq(vm.getRecordedLogs().length, 1, "distribute(native) is a no-op: one zero-amount event");
         assertEq(router.pending(RouterLeg.BUYBACK, address(0)), 0);
 
         router.distribute(address(usdc));
@@ -180,9 +183,12 @@ contract ArgusV6FeeRouterTest is Test {
         router.distribute(address(quote));
         assertEq(router.allocated(address(quote)), 1_001);
 
+        // v2.24 IA2-008: nothing to split, but the call still emits a zero-amount `Distributed`.
+        vm.expectEmit(address(router));
+        emit IArgusV6FeeRouter.Distributed(address(quote), 0, 0, 0, 8_000);
         vm.recordLogs();
         router.distribute(address(quote));
-        assertEq(vm.getRecordedLogs().length, 0, "no unallocated balance, nothing to split");
+        assertEq(vm.getRecordedLogs().length, 1, "no unallocated balance, nothing to split: one zero-amount event");
 
         quote.mint(address(router), 500);
         router.distribute(address(quote));
