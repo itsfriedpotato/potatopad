@@ -735,3 +735,193 @@ No HTTP 429 in any run.
 
 1. **CI's first single-threaded fork-lane wall time (M's Q3).** It is not measured yet. This branch has not been
    pushed, so the fork lane has not run on CI. I will report it from the first CI run.
+
+## IA-F3 (W3): IA-V-A's V-A-02, V-A-07, V-A-08, V-A-09
+
+Branch `portal9/iaf-3` from `portal9/ia-fixed` (`75feed18`). Source:
+`outputs/portal9-audit-log/IA_V_A.md` (IA3-003, IA3-005, V-A-02, V-A-07, V-A-08, V-A-09; tests A8, A10). Not pushed.
+
+### Commits
+
+| # | Commit | What |
+|---|---|---|
+| 1 | `7d270cda` | V-A-02 regression test alone, red on `75feed18` |
+| 2 | `d3bf50de` | V-A-02 fix: check 14 (gate and checker), `measure.py`, the committed config's `safeChecks`, the offline tests re-scoped, two more fork tests |
+| 3 | `1deb3c45` | V-A-09: runbook §5.4; V-A-02 in runbook §3.4 / §5.1 |
+| 4 | `a75643c9` | V-A-08: the workflow header records the fork-PR path as accepted (comment only) |
+| 5 | `6feb646c` | V-A-07 / A10: `tools/portal9-deploy` refuses other remapping settings; `IA3_003_build_env.sh` covers all 17 contracts |
+| 6 | this section | Report |
+
+### V-A-02 (Medium): the gate accepted a contract that is not a Safe
+
+**Regression test first** (`test/deploy/fork/SafeProxyCodeFork.t.sol::test_IAVA_fork_gateAcceptsANonSafeWithSingletonInSlot0`,
+IA-V-A A8; the name is IA-V-A's). The test builds `IAVASafeImpostor`:
+- slot 0 holds Arc's SafeL2 v1.4.1 singleton, and every other call is delegated to it;
+- its constructor runs the singleton's own `setup` (2-of-3 owners, the v1.4.1 handler);
+- `exec(to, value, data)` lets one key make any call as the contract.
+
+The test asserts that the contract passes each of the 13 checks of `75feed18`, and that the one key calls a target
+as the "Safe". It then requires `requireReady` to revert with check 14's message. It runs the same steps for the other
+three admitted singletons.
+
+- **Red on `75feed18`** (commit 1, the fix absent): `[FAIL: next call did not revert as expected]`. All 13 asserted
+  checks pass and the one-key call succeeds; only the refusal is missing.
+- **Green after commit 2:** `[PASS]`.
+
+**The fix.** `_safeChecks` (`script/Portal9DeployBase.sol`; it serves both the gate and the checker) gains check 13,
+so `N_SAFE_CHECKS` goes from 13 to 14. It requires `extcodehash(safe)` to equal the config's
+`safeChecks.proxyCodeHashes` entry whose `proxyVersions` entry is the version of the Safe's singleton. A Safe whose
+singleton is not listed has no version, and check 13 fails.
+- SafeProxy's runtime only delegates to slot 0, so once the code is fixed, the views the other 13 checks read are the
+  singleton's own answers.
+- `_loadConfig` fails closed when either key is absent.
+- `_requireNonNull` requires at least one entry, one hash per version, no zero hash, and only 1.4.1 or 1.5.0.
+- The failure message is `Portal9: the Safe's own code is not the config proxyCodeHashes entry of its singleton's version - not a SafeProxy (V-A-02)`.
+- The checker's NatSpec is updated. It logs the new check like the others.
+
+**Measured proxy hashes and their canonical match** (`measure.py --safe-only`; read-only, chain 5042):
+
+| Version | SafeProxyFactory | Factory code hash = safe-deployments canonical | Runtime its `proxyCreationCode()` deploys | Real proxies on Arc (all equal) |
+|---|---|---|---|---|
+| v1.4.1 | `0x4e1DCf7A…ec67` | `0x50c3cdc4…3317`, yes | `0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c`, 171 bytes | 4 |
+| v1.5.0 | `0x14F2982D…5e7b` | `0x967dae4c…4529`, yes | `0x4e381985ca68b3e5d27b4425fa581c19cf33146d3f887a3cfca96f55528ea46f`, 123 bytes | 9 |
+
+- **safe-deployments records no proxy code hash.** Its `safe_proxy_factory.json` has only the factory's
+  `codeHash`, and lists chain 5042 as "canonical" for both versions (fetched 2026-10-05). The proxy hash is therefore
+  tied to safe-deployments through the factory, in three steps that must agree:
+  1. the factory on Arc has the canonical code hash;
+  2. the factory's `proxyCreationCode()`, run as an `eth_call` contract creation with each of the version's two
+     singletons as the argument, deploys one runtime (the argument only fills slot 0);
+  3. every real proxy found on Arc has that runtime.
+- **The real proxies.** They come from a scan of both factories' `ProxyCreation` / `ProxyCreationL2` logs, back from
+  block 24,429,489 in 446 chunks of 1,000 blocks (to 23,983,489): 13 proxies in all.
+  - `measure.py` re-reads each one's creation log.
+  - The code hashes are equal within each version, across both singletons. Eight proxies were created on the plain
+    Safe singleton and now hold SafeL2 in slot 0; four were created on SafeL2; one stays on Safe.
+  - All 13 postdate the 23,926,200 pin, so each is read at its creation block. SafeProxy's runtime has no
+    SELFDESTRUCT and no SSTORE (disassembled), so its code cannot change after creation.
+- **The config.** `safeChecks` gains `proxyVersions`, `proxyCodeHashes`, `proxyFactories`, `proxyFactoryCodeHashes`
+  and `proxySamples`; its `_comment` describes check 14. The gate reads only `proxyVersions` and `proxyCodeHashes`.
+- **`--safe-only --write`, scratch copy first.** On a copy of the committed config, only `safeChecks` changed, and
+  every earlier `safeChecks` key kept its value. Then on the committed config: the result is byte-identical to the
+  scratch copy, 38,344 bytes.
+
+**The control tests re-scoped** (`IA3DeployChecks.t.sol:216` / `:221` on `75feed18`). Their names are kept, because
+`AUDIT_TEST_INDEX.md` names them and `make ci`'s `audit-index --strict` requires every indexed function to exist.
+- The old `IA3MockSafe` is now `IA3MockSafeSingleton`, a stand-in **singleton**. Every "Safe" in the suite is Arc's
+  **real SafeProxy runtime** (the 171- and 123-byte codes above, as constants whose hashes `setUp` asserts), etched,
+  with slot 0 pointing at the stand-in.
+- So the two controls now pass a real SafeProxy over a stand-in singleton. That proves the gate's logic. That a real
+  Safe passes is proved on Arc by `SafeVersionsFork::test_IA_R3b_gateAdmitsV141AndV150Proxies` and
+  `SafeProxyCodeFork::test_IAF3_fork_configProxyCodeHashesAreTheFactoriesProxies`.
+- The old mock's shape (a contract that answers the views itself) is `IA3SafeShapedNonProxy`. It is **refused**.
+- No test asserts that a contract which is not a SafeProxy passes.
+
+New tests:
+
+| Test | Kind | Shows |
+|---|---|---|
+| `SafeProxyCodeFork::test_IAVA_fork_gateAcceptsANonSafeWithSingletonInSlot0` | fork, 4 real singletons | V-A-02's contract passes checks 0-12 and acts with one key; refused by check 13 (red on `75feed18`) |
+| `SafeProxyCodeFork::test_IAF3_fork_configProxyCodeHashesAreTheFactoriesProxies` | fork | Proxies created at the pin by each version's canonical factory, one per singleton, have the config's hash and pass all 14 |
+| `SafeProxyCodeFork::test_IAF3_fork_gateRefusesAV130FactoryProxyOfAV141Singleton` | fork | A real Safe on SafeL2 v1.4.1, created by the v1.3.0 factory: passes 0-12, refused by check 13 alone |
+| `IA3DeployChecks::test_IAF3_refusesASafeShapedContractThatIsNotAProxy` | offline | The IA-R3 controls' old mock passes 0-12 and is refused by check 13, on each version |
+| `IA3DeployChecks::test_IAF3_refusesTheOtherVersionsProxyCode` | offline | A v1.5.0 proxy runtime over the v1.4.1 singleton, and the reverse: refused |
+| `IA3DeployChecks::test_IAF3_refusesOtherCodeAtTheSafe` | offline | The v1.4.1 runtime one byte short: refused; restored: passes |
+| `IA3DeployChecks::test_IAF3_refusesABadProxyCodeHashConfig` | offline | Empty, wrong length, zero hash, version 1.3.0: refused. Only the v1.5.0 hash recorded: a v1.4.1 Safe fails check 13 |
+
+Changed for the proxy design: `test_IA_R3c_refusesOtherCodeAtTheSingleton`.
+- Its "other code" is now the stand-in's sibling (`IA3MockSafeSingletonSibling`), which still answers every view, so
+  only check 10 fails.
+- In its no-code case the proxy delegates to nothing, so check 0 fails first. The test asserts that check 10 also
+  fails and that the gate reverts.
+
+### V-A-09: the Safe's `approvePayoutRequest` procedure
+
+Runbook §5.4 (`PORTAL9_DEPLOY_SCRIPTS_REPORT.md`):
+1. Read `pendingRequest(token, leg)` and `payeesOf(token)`.
+2. Review that wallet out of band, all 40 hex characters.
+3. Build `approvePayoutRequest(token, leg, <that wallet>)` with all three arguments. The third is copied from the
+   read. Each signer re-reads before signing.
+4. A reverted Safe transaction is **discarded, never executed later**. With `safeTxGas` 0 the whole `execTransaction`
+   reverts, so the nonce is not used and the signed transaction stays executable. The runbook therefore has the Safe
+   burn the nonce at once with a rejection, then start again.
+
+**Nothing builds the call.** `grep -rn approvePayoutRequest contracts-portal9/script tools docs/portal9/deploy` finds
+0 lines, so no bundle or script needs the third argument.
+
+### V-A-07 / A10: the remapping guarantee and the environment
+
+**`tools/portal9-deploy`.** Before any subcommand, it resolves `forge config --json` in `contracts-portal9`, with the
+caller's environment. It refuses (exit 1, before any build or write) unless the result has
+`auto_detect_remappings = false` and **exactly** foundry.toml's 8 remappings. Measured with forge 1.7.1, these
+settings each undo the fix without touching foundry.toml:
+- `FOUNDRY_AUTO_DETECT_REMAPPINGS=true` resolves 15 remappings;
+- `FOUNDRY_REMAPPINGS` is read even with auto-detection off;
+- a root `remappings.txt` is read even with auto-detection off (8 → 9).
+
+So the tool checks the resolved list, not only the flag.
+
+**`test/ia/IA3_003_build_env.sh`** now covers **all 17** deployed contracts:
+- the 16 stage-A contracts from the plain build;
+- the Portal from the build linked to each variant's own LaunchMath CREATE2 address (from the committed config).
+
+For every one of the 17, A == B == C byte for byte, the D control differs (8 vs 15 remappings), and A embeds exactly
+foundry.toml's remappings (the Portal: one library, `0xccaaf852…389b`).
+
+**New case E:**
+- E1: `FOUNDRY_AUTO_DETECT_REMAPPINGS=true tools/portal9-deploy predict`;
+- E2: `FOUNDRY_REMAPPINGS`;
+- E3: a `remappings.txt`, in a tool copy whose `contracts-portal9` is copy B.
+
+Each is refused, exit 1. The control passes in the clean environment. `docs/portal9/deploy` is unchanged (hashed
+before and after). Exit 0, 1 min 14 s.
+
+`make ci` still does not run the script (IA-V-A's third note); see question 2.
+
+### V-A-08: the fork-PR path
+
+The path is unchanged. The header of `.github/workflows/portal9.yml` now records it as **accepted**. A fork PR's
+`fork` check is green with nothing run, so it is never evidence. The fork suites count only from a run on a branch of
+this repository, or from a local `make ci-fork`.
+
+### Results (this machine)
+
+| Run | Result | Wall time |
+|---|---|---|
+| `SafeProxyCodeFork.t.sol` at commit 1 (fix absent) | **1 failed**: `[FAIL: next call did not revert as expected] test_IAVA_fork_gateAcceptsANonSafeWithSingletonInSlot0` | < 1 s |
+| `test/ia/IA3DeployChecks.t.sol` | **33 passed**, 0 failed (29 + 4) | < 1 s |
+| `test/deploy/fork/*` `--threads 1`, HEAD | exit 0; **28 passed, 0 failed, 4 suites** (`ArgusV6DeployConfig` 5, `SafeProxyCodeFork` 3, `SafeVersionsFork` 13, `ArgusV6DeployScripts` 7); after commit 2 before the two extra fork tests, 26 / 26 | 3 s (warm build) |
+| `bash test/ia/IA3_003_build_env.sh` | exit 0; 17 / 17; E1-E3 refused | 1 min 14 s |
+| `measure.py --safe-only --write` (scratch copy, then the committed config) | exit 0 both; byte-identical; 48 requests on the first run, then from the cache | 13 s / < 1 s |
+| `env -u ARC_RPC_URL make ci`, HEAD | exit 0; **543 passed, 0 failed, 57 suites**; sizes, reqs and `audit-index --strict` (238 rows, 39 files) pass | 15 min 45 s (full-line invariants included) |
+| `forge fmt --check` on the 4 changed Solidity files | clean | |
+
+No HTTP 429 in any run.
+
+### Questions
+
+1. **New, not fixed here: a real SafeProxy can hide a module (or an owner).** Safe's `setup(owners, threshold, to,
+   data, …)` delegatecalls `to` with `data`. At least 8 of the 13 real proxies above used that delegatecall, to move
+   slot 0 to SafeL2.
+   - A creator can use it to write `modules[KEY] = 1` without linking KEY from the sentinel.
+   - `getModulesPaginated` then reports no module, but `execTransactionFromModule` accepts KEY.
+   - The same works for an unlinked owner entry: `checkSignatures` reads `owners[x] != 0`; `getOwners` walks the list.
+   - **Measured** (a scratch fork test, not committed; it would assert that a backdoored Safe passes): a real v1.4.1
+     proxy from the canonical factory, set up this way on SafeL2, passes all 14 checks. KEY alone then calls a target
+     as the Safe.
+   - It is V-A-02's class with the same cell (Critical × Unlikely): the config must name a Safe that someone else
+     created. Storage cannot detect it, because mappings are not enumerable.
+   - One fix: the gate or the checker requires the Safe's creation to show `setup` with `to` = zero or a recorded
+     SafeToL2Setup. Checking this needs the creation transaction, so it would live in `measure.py` or the runbook, not
+     in forge.
+   - Alternatively the runbook requires that the team create the Safe itself, through the Safe UI, and record its
+     creation transaction. Which do you want?
+2. **`IA3_003_build_env.sh` is still outside `make ci`.** It now takes ~70 s and writes only under `$TMPDIR`. Add a
+   `make build-env` target, run by `make ci`? It needs rsync and three project copies (lib/ included).
+3. **`AUDIT_TEST_INDEX.md` / `AUDIT_CHANGELOG.md`** (not mine to edit) need, for IA-M or AL:
+   - the two re-scoped controls described as "real SafeProxy runtime, stand-in singleton", not "mock Safe";
+   - rows for the 3 `SafeProxyCodeFork` and 4 `IA3DeployChecks` IA-F3 tests;
+   - the IA-F3 entry.
+4. **The anvil rehearsal config has no `safeChecks`** (pre-existing since IA3-005, not changed here). `_loadConfig`
+   reverts on it, so `tools/portal9-rehearsal` cannot run until it gets a `safeChecks` block (now with the proxy keys)
+   and a real Safe. Fill it at the P7-prep re-run?
