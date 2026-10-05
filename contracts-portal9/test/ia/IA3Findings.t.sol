@@ -3,6 +3,7 @@ pragma solidity 0.8.26;
 
 import {Vm} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
 import {IUnlockCallback} from "v4-core/interfaces/callback/IUnlockCallback.sol";
 import {PoolKey} from "v4-core/types/PoolKey.sol";
@@ -18,6 +19,8 @@ import {FullLineUnitBase} from "../fullline/FullLineUnitBase.sol";
 ///         (`ArgusV6TaxHook.HOOK_FLAGS` = 0x28CC), so the PoolManager calls no hook and the donation accrues as fees to
 ///         the only in-range position: the launch's own locked position.
 contract IA3Donor is IUnlockCallback {
+    using SafeERC20 for IERC20;
+
     IPoolManager internal immutable pm;
 
     constructor(IPoolManager pm_) {
@@ -40,7 +43,7 @@ contract IA3Donor is IUnlockCallback {
     function _pay(Currency c, uint256 amount) internal {
         if (amount == 0) return;
         pm.sync(c);
-        IERC20(Currency.unwrap(c)).transfer(address(pm), amount);
+        IERC20(Currency.unwrap(c)).safeTransfer(address(pm), amount);
         pm.settle();
     }
 }
