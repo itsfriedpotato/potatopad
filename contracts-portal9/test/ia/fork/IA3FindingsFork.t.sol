@@ -8,7 +8,8 @@ import {IHooks} from "v4-core/interfaces/IHooks.sol";
 import {Currency} from "v4-core/types/Currency.sol";
 import {PoolKey} from "v4-core/types/PoolKey.sol";
 import {IPositionManager} from "v4-periphery/src/interfaces/IPositionManager.sol";
-import {DeltaResolver} from "v4-periphery/src/base/DeltaResolver.sol";
+import {Hooks} from "v4-core/libraries/Hooks.sol";
+import {CustomRevert} from "v4-core/libraries/CustomRevert.sol";
 import {ArgusV6AeroLiteTwapReader} from "../../../src/readers/ArgusV6AeroLiteTwapReader.sol";
 import {ArgusV6UniV4SpotReader} from "../../../src/readers/ArgusV6UniV4SpotReader.sol";
 import {ArgusV6PriceVenueKinds as Kinds} from "../../../src/libraries/ArgusV6PriceVenueKinds.sol";
@@ -23,7 +24,7 @@ import {IA3Donor} from "../IA3Findings.t.sol";
 /// @title IA3FindingsFork - IA3-001 on the Arc mainnet fork (block 23,926,200): Arc's REAL PoolManager and
 ///        PositionManager, the line deployed through Arc's CREATE2 deployer exactly as the full-line fork suite does
 ///        (same bring-up, copied: EURC on its R-QR-4 route and the USDC/EURC basket). Reads ARC_RPC_URL through
-///        ArcForkRpc only. PASSES while IA3-001 exists.
+///        ArcForkRpc only. Flipped by IA-R1: asserts the FIXED behaviour and fails on ia-base.
 contract IA3FindingsForkTest is FullLineFlow {
     uint256 constant FORK_BLOCK = 23_926_200;
     IPoolManager constant PM = IPoolManager(0x8366a39CC670B4001A1121B8F6A443A643e40951);
@@ -87,17 +88,11 @@ contract IA3FindingsForkTest is FullLineFlow {
         else deal(asset, who, IERC20(asset).balanceOf(who) + amount);
     }
 
-    function _selector(bytes memory err) internal pure returns (bytes4 s) {
-        if (err.length >= 4) {
-            assembly {
-                s := mload(add(err, 0x20))
-            }
-        }
-    }
-
-    /// @notice IA3-001 on Arc: control (no donation: the LIQUIDITY crank executes), then 1 USDC donated through Arc's
-    ///         PoolManager freezes `crankLiquidity` and `crank` (DeltaNotNegative from Arc's PositionManager); five
-    ///         later windows of trading, BUY still executing, every LIQUIDITY crank still reverting.
+    /// @notice IA3-001 on Arc (regression since IA-R1). Was: 1 USDC donated through Arc's PoolManager froze
+    ///         `crankLiquidity` and `crank` (DeltaNotNegative from Arc's PositionManager) for every later window. Now
+    ///         Arc's PoolManager calls the hook's `beforeDonate` (0x28EC) and the donation reverts `DonationRefused`;
+    ///         `crank(token)` executes both groups and five later windows' LIQUIDITY cranks all execute.
+    ///         Fails on ia-base (`4f507edc`).
     function test_IA3_001_fork_donationFreezesLiquidityLane() public {
         address token = _launchOne(USDC, _wallet(W));
         _next(10);
@@ -113,15 +108,18 @@ contract IA3FindingsForkTest is FullLineFlow {
 
         (PoolKey memory k, bool q0) = _key(token);
         _give(USDC, address(donor), 1e6);
-        donor.donate(k, q0 ? 1e6 : 0, q0 ? 0 : 1e6);
+        try donor.donate(k, q0 ? 1e6 : 0, q0 ? 0 : 1e6) {
+            fail("expected the donation to revert");
+        } catch (bytes memory err) {
+            assertEq(err, _donationRefused(portal.launches(token).hook), "Arc's PoolManager runs beforeDonate: refused");
+        }
 
         vm.prank(KEEPER, KEEPER);
-        try _ex().crank(token) {
-            fail("expected crank(token) to revert");
-        } catch (bytes memory err) {
-            assertEq(_selector(err), DeltaResolver.DeltaNotNegative.selector, "Arc's PositionManager refuses");
-        }
-        uint256 reverts;
+        _ex().crank(token);
+        (,, uint32 lb, uint32 ll2) = _ex().launchState(token);
+        assertEq(lb, vm.getBlockNumber(), "crank(token): BUY executes on Arc");
+        assertEq(ll2, vm.getBlockNumber(), "crank(token): LIQUIDITY executes on Arc");
+        uint256 executed;
         for (uint256 i; i < 5; ++i) {
             _tradeRounds(token, 1, 100e6);
             _next(ArgusV6Fees.BUCKET_WINDOW);
@@ -129,12 +127,23 @@ contract IA3FindingsForkTest is FullLineFlow {
             _ex().crankBuy(token);
             _next(ArgusV6Fees.K);
             vm.prank(KEEPER, KEEPER);
-            try _ex().crankLiquidity(token) {}
-            catch (bytes memory err) {
-                if (_selector(err) == DeltaResolver.DeltaNotNegative.selector) ++reverts;
-            }
+            _ex().crankLiquidity(token);
+            (,,, uint32 l) = _ex().launchState(token);
+            if (l == vm.getBlockNumber()) ++executed;
         }
-        assertEq(reverts, 5, "every later LIQUIDITY crank reverts on Arc");
-        emit log_named_uint("frozen LIQUIDITY budget (USDC raw)", _escrow(token).laneBudget(Lane.LIQUIDITY));
+        assertEq(executed, 5, "every later LIQUIDITY crank executes on Arc");
+        emit log_named_uint("LIQUIDITY budget after five windows (USDC raw)", _escrow(token).laneBudget(Lane.LIQUIDITY));
+    }
+
+    /// @dev The PoolManager's wrapping of the hook's `DonationRefused()` (v4-core `Hooks.callHook`), selector spelled out
+    ///      so this file also compiles against ia-base.
+    function _donationRefused(address hook) internal pure returns (bytes memory) {
+        return abi.encodeWithSelector(
+            CustomRevert.WrappedError.selector,
+            hook,
+            IHooks.beforeDonate.selector,
+            abi.encodeWithSelector(bytes4(keccak256("DonationRefused()"))),
+            abi.encodeWithSelector(Hooks.HookCallFailed.selector)
+        );
     }
 }

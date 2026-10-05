@@ -158,7 +158,7 @@ interface IArgusV6Portal {
 
     /// @notice R-POR-10 / R-FAC-3: the hook's init-code hash for this launch (fixed before mining: it embeds the
     ///         Portal, the predicted escrow and locker, and the PositionManager). A miner searches `hookSalt` until
-    ///         CREATE2(hookFactory, hookSalt, this hash) has low 14 bits 0x28CC.
+    ///         CREATE2(hookFactory, hookSalt, this hash) has low 14 bits 0x28EC.
     function hookInitCodeHash(address creator, bytes32 partsSalt, address quote, uint16 buyTaxBps, uint16 sellTaxBps)
         external
         view

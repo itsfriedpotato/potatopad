@@ -7,13 +7,15 @@ import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
 import {IUnlockCallback} from "v4-core/interfaces/callback/IUnlockCallback.sol";
 import {PoolKey} from "v4-core/types/PoolKey.sol";
 import {Currency} from "v4-core/types/Currency.sol";
-import {DeltaResolver} from "v4-periphery/src/base/DeltaResolver.sol";
+import {IHooks} from "v4-core/interfaces/IHooks.sol";
+import {Hooks} from "v4-core/libraries/Hooks.sol";
+import {CustomRevert} from "v4-core/libraries/CustomRevert.sol";
 import {IArgusV6LaneExecutor} from "../../src/interfaces/IArgusV6LaneExecutor.sol";
 import {LaunchRecord, Lane} from "../../src/types/ArgusV6Types.sol";
 import {FullLineUnitBase} from "../fullline/FullLineUnitBase.sol";
 
-/// @notice IA-1 helper: any account donates to a v4 pool through `PoolManager.donate` (the launch hook's bits, 0x28CC,
-///         carry no BEFORE_DONATE, so nothing gates it) and pays for it in the same unlock.
+/// @notice IA-1 helper: any account donates to a v4 pool through `PoolManager.donate` and pays for it in the same unlock.
+///         Since IA-R1 the launch hook carries BEFORE_DONATE (0x28EC) and refuses it; on ia-base (0x28CC) nothing gated it.
 contract IA1Donor is IUnlockCallback {
     IPoolManager public immutable pm;
 
@@ -41,8 +43,8 @@ contract IA1Donor is IUnlockCallback {
     }
 }
 
-/// @notice IA-1 findings PoCs (docs/portal9/audit/IA1_FINDINGS.md). Each test PASSES while its bug exists
-///         (IA_SCOPE §9.2). Fixture: the full line, unit environment (`FullLineUnitBase`: every contract real except
+/// @notice IA-1 findings PoCs (docs/portal9/audit/IA1_FINDINGS.md), flipped into regression tests by IA-R1: each now
+///         asserts the FIXED behaviour and fails on ia-base. Fixture: the full line, unit environment (`FullLineUnitBase`: every contract real except
 ///         the lock vault, which these tests do not reach).
 contract IA1FindingsTest is FullLineUnitBase {
     address constant GRIEFER = address(0x6B1EF);
@@ -64,11 +66,15 @@ contract IA1FindingsTest is FullLineUnitBase {
     }
 
     // ================================================================ IA1-001
-    /// @notice IA1-001: a donation to the launch pool, credited to the locker's position as fees, makes the PositionManager
-    ///         delta of the add POSITIVE, so the locker's `SETTLE(currency, OPEN_DELTA, false)` reverts
-    ///         `DeltaNotNegative`: every LIQUIDITY crank (and `crank(token)`) reverts instead of executing or skipping.
-    ///         The donation is uncollectable (only the locker could collect, and it has no path), so it stays there.
-    ///         Control: the same crank on the same state without the donation executes.
+    /// @notice IA1-001 (regression since IA-R1). Was: a donation to the launch pool, credited to the locker's position
+    ///         as fees, made the add's PositionManager delta POSITIVE, so the locker's `SETTLE(currency, OPEN_DELTA,
+    ///         false)` reverted `DeltaNotNegative` and every LIQUIDITY crank (and `crank(token)`) reverted. Fixed in two
+    ///         layers (v2.24 §0.16): the hook carries BEFORE_DONATE and `beforeDonate` refuses every donation (asserted
+    ///         here), and the locker resolves a credit if one ever reaches it (`test/ia/IAR1LockerCredit.t.sol`).
+    ///         Same scenario as the PoC: the griefer's donation of twice the crank's quote leg reverts in the
+    ///         PoolManager with the hook's `DonationRefused`, and the LIQUIDITY crank and `crank(token)` execute, then
+    ///         keep executing after four more rounds of trading, the position growing each time.
+    ///         Fails on ia-base (`4f507edc`): there the donation succeeds and the cranks revert.
     function test_IA1_001_donationBricksLiquidityCrank() public {
         address token = _tradedLaunch();
         LaunchRecord memory r = portal.launches(token);
@@ -85,32 +91,49 @@ contract IA1FindingsTest is FullLineUnitBase {
         assertGt(qAdd, 0, "control: the LIQUIDITY crank executed and added quote");
         vm.revertToState(snap);
 
-        // The griefer donates twice the quote that crank would have added (a few dollars), in the quote.
+        // The griefer tries to donate twice the quote that crank would have added, in the quote: refused.
         uint256 d = 2 * qAdd;
-        emit log_named_uint("liquidity crank quote leg (USDC raw)", qAdd);
-        emit log_named_uint("donation (USDC raw)", d);
-        emit log_named_uint("LIQUIDITY lane budget (USDC raw)", _escrow(token).laneBudget(Lane.LIQUIDITY));
         IA1Donor donor = new IA1Donor(pm);
         _give(USDC, address(donor), d);
         vm.prank(GRIEFER, GRIEFER);
+        vm.expectRevert(_donationRefused(r.hook));
         donor.donate(key, q0 ? d : 0, q0 ? 0 : d);
+        // The launch-token side is refused the same way (nothing is paid before the hook runs).
+        vm.prank(GRIEFER, GRIEFER);
+        vm.expectRevert(_donationRefused(r.hook));
+        donor.donate(key, q0 ? 0 : 1e18, q0 ? 1e18 : 0);
 
         uint256 budget0 = _escrow(token).laneBudget(Lane.LIQUIDITY);
         uint128 liq0 = posm.getPositionLiquidity(r.positionId);
         vm.prank(KEEPER, KEEPER);
-        vm.expectRevert(abi.encodeWithSelector(DeltaResolver.DeltaNotNegative.selector, Currency.wrap(USDC)));
         ex.crankLiquidity(token);
-        vm.prank(KEEPER, KEEPER);
-        vm.expectRevert(abi.encodeWithSelector(DeltaResolver.DeltaNotNegative.selector, Currency.wrap(USDC)));
-        ex.crank(token);
+        uint128 liq1 = posm.getPositionLiquidity(r.positionId);
+        assertGt(liq1, liq0, "the LIQUIDITY crank executes and grows the position");
 
-        // It persists: more public trading (the lane budget grows), later blocks, the crank still reverts.
+        // It stays live: more public trading, later blocks, `crank(token)` executes both groups.
         _tradeRounds(token, 4, 300e6);
         _next(10);
-        assertGt(_escrow(token).laneBudget(Lane.LIQUIDITY), budget0, "the lane keeps filling");
+        assertGt(_escrow(token).laneBudget(Lane.LIQUIDITY), 0, "the lane has budget");
         vm.prank(KEEPER, KEEPER);
-        vm.expectRevert(abi.encodeWithSelector(DeltaResolver.DeltaNotNegative.selector, Currency.wrap(USDC)));
-        ex.crankLiquidity(token);
-        assertEq(posm.getPositionLiquidity(r.positionId), liq0, "the launch's own position can no longer grow");
+        ex.crank(token);
+        (,, uint32 lb, uint32 ll) = ex.launchState(token);
+        assertEq(lb, vm.getBlockNumber(), "crank(token): BUY executed");
+        assertEq(ll, vm.getBlockNumber(), "crank(token): LIQUIDITY executed");
+        assertGt(posm.getPositionLiquidity(r.positionId), liq1, "the launch's own position keeps growing");
+        emit log_named_uint("liquidity crank quote leg (USDC raw)", qAdd);
+        emit log_named_uint("refused donation (USDC raw)", d);
+        emit log_named_uint("LIQUIDITY lane budget before the cranks (USDC raw)", budget0);
+    }
+
+    /// @dev The PoolManager's wrapping of the hook's `DonationRefused()` (v4-core `Hooks.callHook`). The selector is
+    ///      spelled out (not `IArgusV6TaxHook.DonationRefused.selector`) so this file also compiles against ia-base.
+    function _donationRefused(address hook) internal pure returns (bytes memory) {
+        return abi.encodeWithSelector(
+            CustomRevert.WrappedError.selector,
+            hook,
+            IHooks.beforeDonate.selector,
+            abi.encodeWithSelector(bytes4(keccak256("DonationRefused()"))),
+            abi.encodeWithSelector(Hooks.HookCallFailed.selector)
+        );
     }
 }

@@ -260,10 +260,10 @@ abstract contract P4aBase is Test, IUnlockCallback {
             buyTaxBps: c.buyBps,
             sellTaxBps: c.sellBps
         });
-        // An address whose low 14 bits are exactly 0x28CC (R-HOOK-1; salt mining is P1d).
+        // An address whose low 14 bits are exactly 0x28EC (R-HOOK-1; salt mining is P1d).
         // casting is safe: test values are bounded by construction.
         // forge-lint: disable-next-line(unsafe-typecast)
-        address at = address(uint160(0x4444000000000000000000000000000000000000) | (uint160(nLaunches) << 16) | 0x28CC);
+        address at = address(uint160(0x4444000000000000000000000000000000000000) | (uint160(nLaunches) << 16) | 0x28EC);
         deployCodeTo("ArgusV6TaxHook.sol:ArgusV6TaxHook", abi.encode(hc), at);
         return ArgusV6TaxHook(at);
     }

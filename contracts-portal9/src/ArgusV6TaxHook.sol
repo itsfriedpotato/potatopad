@@ -55,22 +55,23 @@ import {TaxHookConfig} from "./types/ArgusV6Types.sol";
 ///         latch, never resets the interval and never reverts the swap (I-16). USD quotes never read an oracle.
 ///
 ///         OUTSIDE-LIQUIDITY GATE (R-HOOK-12): `beforeAddLiquidity` allows only the locker, or the PositionManager when
-///         its `msgSender()` is the Portal or the locker.
+///         its `msgSender()` is the Portal or the locker. DONATIONS (v2.24, IA1-001): `beforeDonate` refuses every one.
 ///
 ///         INTEGRATOR NOTES (R-HOOK-11, HOOK-09): `PartialFill`, `InvalidAmount` (dust sells) and
 ///         `ExactOutputInSnipeWindow`, as documented in `ArgusV6SwapCases`.
 /// @dev Ported from Portal 8's byte-matched `ArgusV5TaxHook` (portal8-baseline): the four-shape fee table, the transient
 ///      handshake, the surcharge schedule and the snipe list are kept. Changed: the hidden 1% is gone (R-HOOK-2), fees
 ///      are 6909 mints (R-HOOK-3), the bond is USD-live (R-MCAP-7), KOTH is gone (R-HOOK-7), and the reference tick,
-///      the gate and `currentSurchargeBps` are new.
+///      the gate, the donation refusal and `currentSurchargeBps` are new.
 contract ArgusV6TaxHook is IArgusV6TaxHook {
     using StateLibrary for IPoolManager;
 
     // ---------------------------------------------------------------- constants
-    /// @notice R-HOOK-1: Portal 8's 0x20CC plus BEFORE_ADD_LIQUIDITY (R-HOOK-12).
+    /// @notice R-HOOK-1: Portal 8's 0x20CC plus BEFORE_ADD_LIQUIDITY (R-HOOK-12) plus BEFORE_DONATE (v2.24, IA1-001 =
+    ///         IA3-001: `beforeDonate` refuses every donation) = 0x28EC.
     uint160 public constant HOOK_FLAGS = Hooks.BEFORE_INITIALIZE_FLAG | Hooks.BEFORE_ADD_LIQUIDITY_FLAG
-        | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG
-        | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG;
+        | Hooks.BEFORE_SWAP_FLAG | Hooks.AFTER_SWAP_FLAG | Hooks.BEFORE_DONATE_FLAG
+        | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG | Hooks.AFTER_SWAP_RETURNS_DELTA_FLAG;
     /// @notice §5 step 8: dynamic-fee key, tick spacing 200.
     int24 public constant TICK_SPACING = 200;
     /// @notice R-POR-7: the Portal's swap tags, honoured only when `sender == portal`.
@@ -245,6 +246,19 @@ contract ArgusV6TaxHook is IArgusV6TaxHook {
             revert OutsideLiquidity(sender, ms);
         }
         revert OutsideLiquidity(sender, address(0));
+    }
+
+    // ================================================================ donations (v2.24, IA1-001 = IA3-001)
+    /// @notice Refuses every `PoolManager.donate` to the pool, from anyone. The LP fee is 0 by design (R-HOOK-1), so a
+    ///         donation has no legitimate use; it would accrue as fees to the launch's own locked position (the pool's
+    ///         only liquidity, R-HOOK-12) and, above an add's principal, freeze the LIQUIDITY crank. The locker also
+    ///         resolves a credit if one ever reaches it (R-LCK-1, v2.24); this closes the cause.
+    function beforeDonate(address, PoolKey calldata, uint256, uint256, bytes calldata)
+        external
+        pure
+        returns (bytes4)
+    {
+        revert DonationRefused();
     }
 
     // ================================================================ beforeSwap

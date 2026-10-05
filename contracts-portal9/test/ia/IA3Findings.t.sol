@@ -8,6 +8,9 @@ import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
 import {IUnlockCallback} from "v4-core/interfaces/callback/IUnlockCallback.sol";
 import {PoolKey} from "v4-core/types/PoolKey.sol";
 import {Currency} from "v4-core/types/Currency.sol";
+import {IHooks} from "v4-core/interfaces/IHooks.sol";
+import {Hooks} from "v4-core/libraries/Hooks.sol";
+import {CustomRevert} from "v4-core/libraries/CustomRevert.sol";
 import {DeltaResolver} from "v4-periphery/src/base/DeltaResolver.sol";
 import {ArgusV6LaneExecutor} from "../../src/ArgusV6LaneExecutor.sol";
 import {ArgusV6Fees} from "../../src/libraries/ArgusV6Fees.sol";
@@ -15,9 +18,9 @@ import {IArgusV6LaneExecutor} from "../../src/interfaces/IArgusV6LaneExecutor.so
 import {LaunchRecord, Lane} from "../../src/types/ArgusV6Types.sol";
 import {FullLineUnitBase} from "../fullline/FullLineUnitBase.sol";
 
-/// @notice IA-3 helper: anyone's `PoolManager.donate` to a launch pool. Launch hooks carry no before-donate flag
-///         (`ArgusV6TaxHook.HOOK_FLAGS` = 0x28CC), so the PoolManager calls no hook and the donation accrues as fees to
-///         the only in-range position: the launch's own locked position.
+/// @notice IA-3 helper: anyone's `PoolManager.donate` to a launch pool. On ia-base launch hooks carried no before-donate
+///         flag (0x28CC), so the donation accrued as fees to the launch's own locked position; since IA-R1 the hook
+///         carries BEFORE_DONATE (0x28EC) and refuses it.
 contract IA3Donor is IUnlockCallback {
     using SafeERC20 for IERC20;
 
@@ -48,7 +51,8 @@ contract IA3Donor is IUnlockCallback {
     }
 }
 
-/// @title IA3Findings - IA-3 PoCs (IA_SCOPE §9.2). Each test PASSES while its finding exists.
+/// @title IA3Findings - IA-3 PoCs (IA_SCOPE §9.2), flipped into regression tests by IA-R1: each asserts the FIXED
+///        behaviour and fails on ia-base.
 /// @notice Real full line, unit environment (`FullLineUnitBase`): every contract is real except the lock vault
 ///         (`MockLockVault`, R-LV-1 placeholder; not on any path these tests exercise).
 contract IA3FindingsTest is FullLineUnitBase {
@@ -65,13 +69,6 @@ contract IA3FindingsTest is FullLineUnitBase {
         _next(10);
         _tradeRounds(token, 4, 300e6);
         _next(ArgusV6Fees.K);
-    }
-
-    function _donate(address token, uint256 quoteAmt) internal {
-        (PoolKey memory k, bool q0) = _key(token);
-        (uint256 a0, uint256 a1) = q0 ? (quoteAmt, uint256(0)) : (uint256(0), quoteAmt);
-        _give(USDC, address(donor), quoteAmt);
-        donor.donate(k, a0, a1);
     }
 
     function _selector(bytes memory err) internal pure returns (bytes4 s) {
@@ -128,13 +125,11 @@ contract IA3FindingsTest is FullLineUnitBase {
     }
 
     // ================================================================ IA3-001
-    /// @notice IA3-001. Calibrated on the same launch and the same 20 windows: without a donation every LIQUIDITY crank
-    ///         executes (the largest quote leg one of them pays into the position is `maxQ`; it plateaus, being
-    ///         bucket-bound). With `5 x maxQ` of USDC
-    ///         donated to the pool first (no hook runs: `HOOK_FLAGS` has no before-donate bit), every one of those
-    ///         LIQUIDITY cranks reverts with the PositionManager's `DeltaNotNegative` (its SETTLE(OPEN_DELTA) sees the
-    ///         donated fees exceed the add's principal), `crank(token)` reverts with it, and BUY keeps running, so the
-    ///         LIQUIDITY budget only grows. No skip, no event: the freeze is invisible on chain.
+    /// @notice IA3-001 (regression since IA-R1). Was: with `5 x maxQ` of USDC donated to the pool first (no hook ran),
+    ///         every one of the 21 LIQUIDITY cranks reverted `DeltaNotNegative`, `crank(token)` with it, and the
+    ///         LIQUIDITY budget only grew. Now the hook carries BEFORE_DONATE (0x28EC) and refuses the donation, so the
+    ///         same 20 windows run exactly as the undonated control: 21 of 21 LIQUIDITY cranks execute with the same
+    ///         largest quote leg, `crank(token)` executes, and nothing reverts. Fails on ia-base (`4f507edc`).
     function test_IA3_001_donationFreezesLiquidityLane() public {
         address token = _readyLaunch();
         uint256 snap = vm.snapshotState();
@@ -144,32 +139,29 @@ contract IA3FindingsTest is FullLineUnitBase {
         vm.revertToState(snap);
 
         uint256 donation = 5 * ctl.maxQuoteAdded;
-        _donate(token, donation);
-        uint256 budget0 = _escrow(token).laneBudget(Lane.LIQUIDITY);
+        (bool donated, bytes memory err) = _tryDonate(token, donation);
+        assertFalse(donated, "the donation is refused");
+        assertEq(err, _donationRefused(portal.launches(token).hook), "by the hook's beforeDonate (DonationRefused)");
+        uint256 snap2 = vm.snapshotState();
         vm.prank(KEEPER, KEEPER);
-        try _ex().crank(token) {
-            fail("expected crank(token) to revert");
-        } catch (bytes memory err) {
-            assertEq(_selector(err), DeltaResolver.DeltaNotNegative.selector, "crank(token) dies with LIQUIDITY");
-        }
+        _ex().crank(token);
+        (,, uint32 lb, uint32 ll) = _ex().launchState(token);
+        assertEq(lb, vm.getBlockNumber(), "crank(token): BUY executes");
+        assertEq(ll, vm.getBlockNumber(), "crank(token): LIQUIDITY executes");
+        vm.revertToState(snap2);
         Windows memory atk = _windows(token, 20);
-        assertEq(atk.deltaReverts, 21, "every LIQUIDITY crank of the same 21 reverts");
-        assertEq(atk.executed + atk.otherReverts, 0);
-        uint256 budget1 = _escrow(token).laneBudget(Lane.LIQUIDITY);
-        assertGt(budget1, budget0, "the frozen LIQUIDITY budget keeps growing");
-        (,, uint32 lb,) = _ex().launchState(token);
-        assertGt(lb, 0, "BUY still executes through crankBuy");
+        assertEq(atk.executed, 21, "every LIQUIDITY crank of the same 21 executes");
+        assertEq(atk.deltaReverts + atk.otherReverts, 0, "none reverts");
+        assertEq(atk.maxQuoteAdded, ctl.maxQuoteAdded, "exactly as the control");
         emit log_named_uint("control: largest LIQUIDITY quote leg, 21 cranks (USDC raw)", ctl.maxQuoteAdded);
-        emit log_named_uint("donation (USDC raw)", donation);
-        emit log_named_uint("LIQUIDITY budget at the donation (USDC raw)", budget0);
-        emit log_named_uint("LIQUIDITY budget frozen after 20 windows (USDC raw)", budget1);
+        emit log_named_uint("refused donation (USDC raw)", donation);
     }
 
     // ================================================================ IA3-002
-    /// @notice IA3-002. A donation BELOW the add's principal does not revert: `increaseLiquidity` collects it as fees,
-    ///         SWEEP returns it to the executor, and `_addLiquidity` measures `quoteAdded` by what came back, so the
-    ///         event under-reports the LP quote by exactly the donation and `refundBudget` books the donation into the
-    ///         LIQUIDITY lane (it decrements `drawn[LIQUIDITY]`), outside R-ESC-1's split.
+    /// @notice IA3-002 (regression since IA-R1). Was: a donation BELOW the add's principal was collected as fees inside
+    ///         the add, `LiquidityAdded.quoteAdded` under-reported the LP quote by exactly the donation and the donation
+    ///         was booked into the LIQUIDITY lane. Now the donation is refused (hook), so the crank adds and reports
+    ///         exactly what the undonated control does. Fails on ia-base (`4f507edc`).
     function test_IA3_002_smallDonationMisreportedAndBookedToLiquidity() public {
         address token = _readyLaunch();
         uint256 snap = vm.snapshotState();
@@ -181,19 +173,37 @@ contract IA3FindingsTest is FullLineUnitBase {
 
         uint256 donation = ctl.maxQuoteAdded / 4;
         assertGt(donation, 0);
-        _donate(token, donation);
+        (bool donated,) = _tryDonate(token, donation);
+        assertFalse(donated, "the donation is refused");
         Windows memory w;
         _liq(token, w);
         assertEq(w.executed, 1, "the crank executes");
-        assertApproxEqAbs(
-            w.maxQuoteAdded, ctl.maxQuoteAdded - donation, 2, "LiquidityAdded.quoteAdded short by the donation"
-        );
-        assertApproxEqAbs(
-            _escrow(token).laneBudget(Lane.LIQUIDITY),
-            budgetCtl + donation,
-            2,
-            "the donation lands in the LIQUIDITY lane through refundBudget"
-        );
+        assertEq(w.maxQuoteAdded, ctl.maxQuoteAdded, "LiquidityAdded.quoteAdded is the control's principal");
+        assertEq(_escrow(token).laneBudget(Lane.LIQUIDITY), budgetCtl, "nothing extra lands in the LIQUIDITY lane");
         assertEq(IERC20(USDC).balanceOf(executor), 0, "the executor keeps nothing");
+    }
+
+    /// @dev Tries the donation; returns whether it went through and the revert data if not.
+    function _tryDonate(address token, uint256 quoteAmt) internal returns (bool ok, bytes memory err) {
+        (PoolKey memory k, bool q0) = _key(token);
+        (uint256 a0, uint256 a1) = q0 ? (quoteAmt, uint256(0)) : (uint256(0), quoteAmt);
+        _give(USDC, address(donor), quoteAmt);
+        try donor.donate(k, a0, a1) {
+            ok = true;
+        } catch (bytes memory e) {
+            err = e;
+        }
+    }
+
+    /// @dev The PoolManager's wrapping of the hook's `DonationRefused()` (v4-core `Hooks.callHook`). The selector is
+    ///      spelled out so this file also compiles against ia-base.
+    function _donationRefused(address hook) internal pure returns (bytes memory) {
+        return abi.encodeWithSelector(
+            CustomRevert.WrappedError.selector,
+            hook,
+            IHooks.beforeDonate.selector,
+            abi.encodeWithSelector(bytes4(keccak256("DonationRefused()"))),
+            abi.encodeWithSelector(Hooks.HookCallFailed.selector)
+        );
     }
 }

@@ -122,7 +122,7 @@ contract OutsideLp is IUnlockCallback {
 
 /// @notice Unit fixture for P1c: a fresh v4-core PoolManager, a real QuoteRegistry (USDC `isUsd`; other quotes priced
 ///         through a registered reader the test controls), the real FeeRouter, LineControl, token and escrow, and the
-///         hook deployed at an address carrying exactly 0x28CC (R-HOOK-1; salt mining is P1d). The test contract plays
+///         hook deployed at an address carrying exactly 0x28EC (R-HOOK-1; salt mining is P1d). The test contract plays
 ///         the Portal (P1d): it initialises the pool, seeds the whole supply single-sided through the locker stand-in,
 ///         binds the hook and makes the SEED / OPENING swaps. Later-phase contracts are mocks (v2.9 §12).
 abstract contract P1cBase is Test, IUnlockCallback {
@@ -315,11 +315,11 @@ abstract contract P1cBase is Test, IUnlockCallback {
         return ArgusV6TaxHook(at);
     }
 
-    /// @dev An address whose low 14 bits are exactly 0x28CC (R-HOOK-1).
+    /// @dev An address whose low 14 bits are exactly 0x28EC (R-HOOK-1).
     function _hookAddr(uint256 n) internal pure returns (address) {
         // casting is safe: test values are bounded by construction.
         // forge-lint: disable-next-line(unsafe-typecast)
-        return address(uint160(0x4444000000000000000000000000000000000000) | (uint160(n) << 16) | uint160(0x28CC));
+        return address(uint160(0x4444000000000000000000000000000000000000) | (uint160(n) << 16) | uint160(0x28EC));
     }
 
     function _admit(address q, bool usd, uint256 priceUsd) internal {

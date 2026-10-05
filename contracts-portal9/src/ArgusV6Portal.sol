@@ -108,8 +108,9 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
     uint256 internal constant MAX_SYMBOL_BYTES = 16;
     uint256 internal constant MAX_SNIPE = 25;
     uint256 internal constant MAX_SPLIT = 10;
-    /// @notice R-HOOK-1: the mined hook address must carry exactly these low 14 bits.
-    uint160 internal constant HOOK_FLAGS = 0x28CC;
+    /// @notice R-HOOK-1: the mined hook address must carry exactly these low 14 bits (`ArgusV6TaxHook.HOOK_FLAGS`;
+    ///         0x28EC since v2.24, IA1-001: BEFORE_DONATE added).
+    uint160 internal constant HOOK_FLAGS = 0x28EC;
     /// @notice R-POR-7: the Portal's swap tags (the hook's `SEED` / `OPENING`).
     bytes32 internal constant SEED = keccak256("argus.v6.hook.SEED");
     bytes32 internal constant OPENING = keccak256("argus.v6.hook.OPENING");
@@ -458,7 +459,7 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         // The predicted token, escrow and locker are empty (the factories refuse too, PORTAL-11).
         if (c.token.code.length != 0) revert TokenSaltUsed();
         if (c.escrow.code.length != 0 || c.locker.code.length != 0) revert PartsSaltUsed();
-        // Step 5, predicted: the mined hook salt must yield exactly 0x28CC on an empty address (R-HOOK-1).
+        // Step 5, predicted: the mined hook salt must yield exactly 0x28EC on an empty address (R-HOOK-1).
         if ((uint160(c.hook) & Hooks.ALL_HOOK_MASK) != HOOK_FLAGS || c.hook.code.length != 0) revert HookMismatch();
         // Step 11, known since step 1: the seed is within the launcher's bound (R-POR-6).
         if (t.seed > p.maxSeedQuote) revert SeedTooExpensive();

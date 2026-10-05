@@ -396,14 +396,14 @@ contract ArgusV6PortalWiringTest is P1dBase {
     }
 
     /// @notice B2 / R-HOOK-1 / §5 step 5: the test-side miner finds a `hookSalt` whose CREATE2 address carries exactly
-    ///         0x28CC in its low 14 bits, and the launch deploys the hook there. Any other salt is refused with
+    ///         0x28EC in its low 14 bits, and the launch deploys the hook there. Any other salt is refused with
     ///         `HookMismatch` before anything is deployed.
-    function test_B2_minedHookSaltCarries0x28CC() public {
+    function test_B2_minedHookSaltCarries0x28EC() public {
         LaunchParams memory p = _params(CREATOR, quotes[4]);
         address token = _launch(p, CREATOR);
         address hook = portal.launches(token).hook;
-        assertEq(uint160(hook) & 0x3FFF, 0x28CC, "exactly 0x28CC");
-        assertEq(ArgusV6TaxHook(hook).HOOK_FLAGS(), 0x28CC);
+        assertEq(uint160(hook) & 0x3FFF, 0x28EC, "exactly 0x28EC");
+        assertEq(ArgusV6TaxHook(hook).HOOK_FLAGS(), 0x28EC);
 
         LaunchParams memory q = _params(CREATOR, quotes[4]);
         q.hookSalt = bytes32(uint256(q.hookSalt) + 1); // the next salt: wrong bits (1 in 16,384 chance otherwise)
@@ -412,7 +412,7 @@ contract ArgusV6PortalWiringTest is P1dBase {
             q.hookSalt,
             portal.hookInitCodeHash(CREATOR, q.partsSalt, q.quote, q.buyTaxBps, q.sellTaxBps)
         );
-        assertTrue(uint160(next) & 0x3FFF != 0x28CC);
+        assertTrue(uint160(next) & 0x3FFF != 0x28EC);
         _fund(q.quote, CREATOR, 1e40);
         vm.prank(CREATOR);
         vm.expectRevert(IArgusV6Portal.HookMismatch.selector);

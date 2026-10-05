@@ -4,7 +4,8 @@ pragma solidity 0.8.26;
 /// @title IArgusV6TaxHook - per-launch quote-only fee machine with 6909 booking and the reference price
 /// @notice PRD §4.1, §6.2, §6.15. Phase P1, INCLUDING the reference tick (R-HOOK-8) and the outside-liquidity gate
 ///         (R-HOOK-12); P4 proves them (v2.9 §12, answering P0 Q-PH-1).
-///         - Permission bits 0x28CC = Portal 8's 0x20CC + BEFORE_ADD_LIQUIDITY (R-HOOK-1, R-HOOK-12).
+///         - Permission bits 0x28EC = Portal 8's 0x20CC + BEFORE_ADD_LIQUIDITY (R-HOOK-1, R-HOOK-12) + BEFORE_DONATE
+///           (v2.24, IA1-001: every donation is refused).
 ///         - Fee per leg = the creator's tax exactly, `pips = legBps * 100`; no base fee, no pool fee (R-HOOK-2,
 ///           R-HOOK-2b). Bounds come only from the `ArgusV6Fees` library (`MIN_FEE_BPS = 100`,
 ///           `MAX_FEE_BPS = 1_000`, src/libraries/ArgusV6Fees.sol) (R-HOOK-2b).
@@ -13,7 +14,8 @@ pragma solidity 0.8.26;
 ///           `sender == portal` (R-POR-7).
 ///         - Bond latch only from public-class swaps; no on-chain KOTH (R-HOOK-7); live-USD cached bond (R-MCAP-7).
 /// @dev The hook also implements v4's `IHooks` callbacks it has bits for (`beforeInitialize`, `beforeAddLiquidity`,
-///      `beforeSwap`, `afterSwap`), accepted from the PoolManager only (R-HOOK-12); not repeated here.
+///      `beforeSwap`, `afterSwap`, accepted from the PoolManager only, R-HOOK-12; and `beforeDonate`, which always
+///      reverts `DonationRefused`); not repeated here.
 ///      P1c builder names (PORTAL9_P1C_REPORT.md): `bindSnipeList` (§5 step 7), `bindBond` (§5 step 10), `SEED`,
 ///      `OPENING`, `bondTickLive`, `bondTickBlock`, the views and every event and error below except `FeeBooked`,
 ///      `Bonded`, `PartialFill`, `InvalidAmount` and `ExactOutputInSnipeWindow` (the PRD's / Portal 8's).
@@ -30,7 +32,7 @@ interface IArgusV6TaxHook {
     // ---------------------------------------------------------------- P1c errors
     error NotPoolManager();
     error NotPortal();
-    /// @notice The deployed address does not carry exactly the 0x28CC permission bits (R-HOOK-1).
+    /// @notice The deployed address does not carry exactly the 0x28EC permission bits (R-HOOK-1).
     error HookAddressNotValid(address self);
     /// @notice A leg tax outside [`ArgusV6Fees.MIN_FEE_BPS`, `ArgusV6Fees.MAX_FEE_BPS`] (R-HOOK-2b constructor check).
     error TaxOutOfBounds(uint16 buyTaxBps, uint16 sellTaxBps);
@@ -45,6 +47,8 @@ interface IArgusV6TaxHook {
     error BondMcapOutOfRange(uint256 bondMcapUsd);
     /// @notice R-HOOK-12: an add that is not the launch's own position.
     error OutsideLiquidity(address sender, address msgSender);
+    /// @notice v2.24 (IA1-001 = IA3-001): `beforeDonate` refuses every donation to the launch pool.
+    error DonationRefused();
 
     // ---------------------------------------------------------------- events
     /// @notice Replaces Portal 8's `QuoteFeeTaken` (R-HOOK-9, HOOK-07). Indexers read this, not Transfers (§8.5).
