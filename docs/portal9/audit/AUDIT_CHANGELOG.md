@@ -1,0 +1,396 @@
+# Portal 9 audit change log
+
+**Purpose.** What changed in Portal 9 because of each audit, and where the proof is, for whoever audits Portal 9 next
+(Potato, then the external auditor). One master table of every finding from the Portal 8 external audit and the Portal 9
+internal audit (IA-1, IA-2, IA-3), then one dated entry per run, newest first. The tests behind each row are in
+[`AUDIT_TEST_INDEX.md`](AUDIT_TEST_INDEX.md), checked against git by `tools/audit-log/check.py`.
+
+**Sources.** Every status, number and commit below comes from a report, a findings file or git, and each row or entry
+names it. Report names are short: `IA_R1` = `IA_R1_REPORT.md` (on `portal9/ia-fix-1`), `IA_R2` = `IA_R2_REPORT.md` (on
+`origin/portal9/ia-fix-2`), `IA_R3` = `IA_R3_REPORT.md` (on `origin/portal9/ia-fix-3`), `MAP` = `AUDIT_REGRESSION_MAP.md`,
+`§0.16` = spec v2.24 §0.16 (the triage; copy on `ia-fix-3`). Where nothing states a fact, the cell says **unverified**.
+
+## Severity (IA_SCOPE §9.1, approved as written in §0.16)
+
+Grade **impact** and **likelihood**, then take the cell.
+
+- **Impact.** *Critical:* loss or theft of user, creator, holder, treasury or Safe funds, or a permanent freeze of them,
+  or mainnet-irreversible breakage of a launch (the launch tx, its pool, its lanes) that no §7 power can repair.
+  *Major:* a bounded or temporary loss or freeze; a §9.1 invariant (I-1…I-18) or a §6 MUST broken with economic effect;
+  a privileged role able to do something §7 does not grant. *Minor:* a §6 MUST or SHOULD not met with no economic effect,
+  griefing that costs the attacker as much as the victim, gas or liveness degradation within the §9.2 budgets.
+  *None:* code quality, NatSpec, events, test gaps.
+- **Likelihood.** *Likely:* any unprivileged account can trigger it at will, or it happens in normal use. *Possible:* a
+  specific but reachable state (a market condition, a timing window, a token with an allowed behaviour, a blocklisting)
+  or a single compromised non-Safe key (pauser, signer, keeper, payee). *Unlikely:* the Safe itself misusing a §7
+  power, several conditions at once, or more than ~1e9 operations.
+
+| Impact \ Likelihood | Likely | Possible | Unlikely |
+|---|---|---|---|
+| Critical | **Critical** | **High** | **Medium** |
+| Major | **High** | **Medium** | **Low** |
+| Minor | **Medium** | **Low** | **Low** |
+| None | Info | Info | Info |
+
+Spec gate (§9.3): no mainnet deploy with an open Critical or High; every Medium fixed or accepted in writing by M.
+Gate G-IA (§0.16): holds until every Critical, High and Medium is fixed **and verified (IA-V)**. Portal 8 severities are
+the Portal 8 audit's own, as the map gives them; they were not re-graded under §9.1.
+
+## Status values
+
+| Status | Meaning |
+|---|---|
+| **Open** | no fix, no acceptance |
+| **Fixed** | fixed, and a review or regression map has verified it on the line (for Portal 8 rows: `MAP` verdict PROVEN) |
+| **Fixed-pending-verify** | a fix is committed on a remediation branch; IA-V has not reviewed it |
+| **Accepted (§15 ref)** | accepted in writing by M; the §15 entry is named (AR-n, or §15.n = its position in the v2.23 list, IA_SCOPE §8.1) |
+| **Carried (to a named review)** | moved, with M's ruling, to a later named review |
+| Not applicable / Off-chain | **Portal 8 rows only**, the map's own dispositions: the contract or path is gone in V6 (n/a), or the fix is docs, UI or ops, so no contract test exists (off-chain) |
+
+## How to append
+
+1. One dated entry per run, **at the top** of "Entries" (newest first): what ran; branch and head commit; findings
+   opened and closed; the checks and their results, with numbers exactly as the run's report states them; open
+   questions, with M's answers where given (never guessed; a run not yet reported is "pending").
+2. In the **same commit**, update the master table (status, fix commits, test count) and
+   [`AUDIT_TEST_INDEX.md`](AUDIT_TEST_INDEX.md) (one row per new test, with its home commit), and run
+   `python3 tools/audit-log/check.py`. Details: [`tools/audit-log/README.md`](../../../tools/audit-log/README.md).
+3. Keep source IDs. A duplicate is one row naming both IDs. A finding with no test says "no test" and gets a question.
+
+## Master findings table
+
+**Counts.** Portal 8: **55** rows (`MAP` §1: 52 open + 3 accepted whole; High 2, Medium 9, Low 31, Info 13; IDs the audit
+folded into another are named in the absorbing row's title, `MAP` §4). Internal: **20** rows for **21** findings
+(IA1-001 = IA3-001; IA-1 4, IA-2 9, IA-3 8; §0.16). Internal status today: **19 Fixed-pending-verify, 1 Carried, 0 Open**;
+no internal finding is Fixed until IA-V.
+
+### Internal audit (IA-1, IA-2, IA-3 of `portal9/ia-base` `4f507edc`, 2026-10-04)
+
+| ID | Source audit | Severity (§0.16) | Title | Status | Fix commit(s) + branch | Regression tests | Spec ref |
+|---|---|---|---|---|---|---|---|
+| IA1-001 = IA3-001 | IA-1 + IA-3 (found independently) | **Critical** (filed High by both; raised in §0.16) | Anyone can freeze a launch's LIQUIDITY lane and `crank(token)` by donating to its pool (`DeltaNotNegative`) | Fixed-pending-verify (IA_R1) | `3ab152fe` hook refuses donations (0x28CC → 0x28EC); `85d7b452` locker resolves both signs; `77a1551f` invariant donate action; NatSpec `6b9b8c4c`; `portal9/ia-fix-1` | [12 tests](AUDIT_TEST_INDEX.md#ia1-001) | §0.16; R-LCK-1, R-EX-0, R-EX-2, R-EX-4, R-HOOK-12, I-12 |
+| IA2-003 | IA-2 | **High** | A trader keeps most of its own fee's dividend slice by flash-borrowing launch tokens from the PoolManager during its swap (66% measured) | Fixed-pending-verify (IA_R2) | `a694a89a` `portal9/ia-fix-2` | [10 tests](AUDIT_TEST_INDEX.md#ia2-003) | §0.16; R-HOOK-6, R-TOK-3, R-ESC-6, §4.2 |
+| IA2-004 | IA-2 | **High** (rule as written; tiny per sell) | The Zap is an eligible dividend holder: a zap sell books the seller's dividend share to the Zap (I-14) | Fixed-pending-verify (IA_R2) | `06641a48` `portal9/ia-fix-2` | [1 test](AUDIT_TEST_INDEX.md#ia2-004) | §0.16; I-14, R-BSK-5, R-TOK-4 |
+| IA2-001 | IA-2 | **Medium** | `approvePayoutRequest` does not name the address it approves; the leg's key can swap the request under the Safe's signed transaction | Fixed-pending-verify (IA_R2) | `2888f347` `portal9/ia-fix-2` | [2 tests](AUDIT_TEST_INDEX.md#ia2-001) | §0.16; R-CR-3b, §7, I-6, §15.10 |
+| IA2-002 | IA-2 | **Medium** | A one-shot `FeeRouter.setBasketFactory` value that does not answer `isBasket` freezes every `distribute`, permanently | Fixed-pending-verify (IA_R2 setter; IA_R3 checker) | setter `fd5113af` `portal9/ia-fix-2`; checker `2ef04d74` `portal9/ia-fix-3` | [2 tests](AUDIT_TEST_INDEX.md#ia2-002) | §0.16; R-FR-2, R-BSK-6, I-5, §7 |
+| IA3-005 | IA-3 | **Medium** | The deploy gate and the checker never verify the Safe; a failing `getOwners` is swallowed (GOV-04's check, never built) | Fixed-pending-verify (IA_R3, IA-R3b, IA-R3c) | `67d260e3`; IA-R3b `167a1533`, `2f08c40d`, `7020861c`, runbook `dc629dd4`; IA-R3c `baf09b80`, runbook `90715851`; `portal9/ia-fix-3` | [43 tests](AUDIT_TEST_INDEX.md#ia3-005) | §0.16; §7; MAP §3.6 (GOV-04) |
+| IA1-002 | IA-1 | Low | A 3-pool route with two current-price pools prices launches at an in-transaction-movable price | Fixed-pending-verify (IA_R1) | `51222c8d` `portal9/ia-fix-1` | [1 test](AUDIT_TEST_INDEX.md#ia1-002) | §0.16; R-QR-3, R-QR-4, R-MCAP-2, I-15 |
+| IA3-003 | IA-3 | Low | Bytecode and every CREATE2 address depend on remappings auto-detected from nested submodules | Fixed-pending-verify (IA_R3; M signed off the `foundry.toml` change, §0.16) | `54a6a050` `portal9/ia-fix-3` | [1 script](AUDIT_TEST_INDEX.md#ia3-003) | §0.16; §10 step 5 (DEC-6) |
+| IA3-002 | IA-3 | Info | A donation below an add's principal is booked into the LIQUIDITY lane and `LiquidityAdded` under-reports | Fixed-pending-verify (IA_R1) | `57854bbf` `portal9/ia-fix-1` | [3 tests](AUDIT_TEST_INDEX.md#ia3-002) | §0.16; R-EX-5, R-ESC-7, R-ESC-1 |
+| IA1-003 | IA-1 | Info | `isReserved(token, address(0))` is true for any address that is not a launch | Fixed-pending-verify (IA_R1) | `4a20f80b` `portal9/ia-fix-1` | [2 tests](AUDIT_TEST_INDEX.md#ia1-003) | §0.16; R-POR-8 |
+| IA1-004 | IA-1 | Info | TWAP readers round the USD price up (< 1 tick) when the quote is token1 | Fixed-pending-verify (IA_R1; NatSpec, as §0.16 decided) | `0ca05796`, `6b9b8c4c` (PriceMath) `portal9/ia-fix-1` | no test (NatSpec; question 3) | §0.16; R-QR-3 |
+| IA3-007 | IA-3 | Info | Stale NatSpec: the crank constants say PROVISIONAL; the interface names `bucketLevelNow` | Fixed-pending-verify (IA_R1, IA-R1b) | `277a66e0`, `6b9b8c4c` (Fees.sol) `portal9/ia-fix-1` | no test (comments; question 3) | §0.16; §6.14 |
+| IA2-005 | IA-2 | Info | Per-leg flooring dust of every closed epoch is stranded in the escrow | Fixed-pending-verify (IA_R2; documented, as §0.16 decided) | `41fdb4ee` `portal9/ia-fix-2` | no test (NatSpec; question 3) | §0.16; R-ESC-4, R-ESC-5, I-3 |
+| IA2-006 | IA-2 | Info | `heartbeatBySig` uses one nonce per payee across every token and leg | Fixed-pending-verify (IA_R2; documented, as §0.16 decided) | `41fdb4ee` `portal9/ia-fix-2` | no test (NatSpec; question 3) | §0.16; R-CR-7 |
+| IA2-007 | IA-2 | Info | `CreatorClaimed.selfCalled` is true for a closed-epoch self-claim that is not activity | Fixed-pending-verify (IA_R2) | `41fdb4ee` `portal9/ia-fix-2` | [2 tests](AUDIT_TEST_INDEX.md#ia2-007) | §0.16; R-CR-7, R-ESC-5 |
+| IA2-008 | IA-2 | Info | No event on a no-op `distribute` / `withdraw` or on `markActive` | Fixed-pending-verify (IA_R2) | `41fdb4ee` `portal9/ia-fix-2` | [2 tests](AUDIT_TEST_INDEX.md#ia2-008) | §0.16; R-FR-4, R-CR-6 |
+| IA2-009 | IA-2 | Info | `migrateIdentity` does not check the old identity | Fixed-pending-verify (IA_R2) | `41fdb4ee` `portal9/ia-fix-2` | [1 test](AUDIT_TEST_INDEX.md#ia2-009) | §0.16; R-ID-8, §15.5 |
+| IA3-004 | IA-3 | Info | The `fork` CI job is skipped, not failed, without `ARC_RPC_URL`, and a skipped job satisfies a required check | Fixed-pending-verify (IA_R3) | `a7eebf74` `portal9/ia-fix-3` | no test (workflow; question 4) | §0.16; §9.2 |
+| IA3-006 | IA-3 | Info | The checker does not re-derive the Portal or read its immutables, nor check the signer set, desk settings and some price-pool fields | Fixed-pending-verify (IA_R3) | `2ef04d74` `portal9/ia-fix-3` | [2 tests](AUDIT_TEST_INDEX.md#ia3-006) | §0.16; R17 step 3d |
+| IA3-008 | IA-3 | Info | `_lock` measures the deposit by balance difference and reverts if the vault's call raises the executor's balance | **Carried** (to the lock-vault review, G5; §0.16) | none | no test (carried) | §0.16; R-LV-1, IA_SCOPE §8.2 |
+
+### Portal 8 external audit (2026-09-27), as dispositioned on V6
+
+Status and verdict from `MAP` §2 (R15a, updated R15b, R16a, R16b). "Fix commit": V6 was written to its requirements, so
+the map records no fix commit for most rows (question 6); the commits given are the ones the reports name.
+
+| ID | Source audit | Severity (Portal 8) | Title | Status | Fix commit(s) + branch | Regression tests | Spec ref |
+|---|---|---|---|---|---|---|---|
+| HOOK-01 | Portal 8 ext. 2026-09-27 | High | 1% base fee stacks on every leg (2–11%) | Fixed. Map verdict: PROVEN [MAP §2.1] | — (V6 built to the requirement; the map records no fix commit) | [5 tests](AUDIT_TEST_INDEX.md#hook-01) | R-HOOK-2, R-HOOK-2b |
+| GOV-02 | Portal 8 ext. 2026-09-27 | High | One hot key attests identities (absorbs CREATOR-04, NEW-V3-01) | Accepted (§15.6, unbounded identity risk). Map verdict: PROVEN (single-key property) [MAP §2.1] | — (V6 built to the requirement; the map records no fix commit) | [4 tests](AUDIT_TEST_INDEX.md#gov-02) | R-ID-3, §15, O1 |
+| HOOK-02 | Portal 8 ext. 2026-09-27 | Medium | Fee take spends the PoolManager float (absorbs the PORTAL-03 revert) | Fixed. Map verdict: PROVEN (explicit test added R15b) [MAP §2.2] | — (V6 built to the requirement; the map records no fix commit); tests added `c49889c3` portal9/p5-fixes (R15B commit 3) | [5 tests](AUDIT_TEST_INDEX.md#hook-02) | R-HOOK-3, R-POR-6 |
+| PORTAL-01 | Portal 8 ext. 2026-09-27 | Medium | Fee-free opening buy | Fixed. Map verdict: PROVEN [MAP §2.2] | — (V6 built to the requirement; the map records no fix commit) | [3 tests](AUDIT_TEST_INDEX.md#portal-01) | R-HOOK-4, R-POR-7 |
+| PORTAL-03 | Portal 8 ext. 2026-09-27 | Medium | Mandatory opening buy (`minSeedPpm` floor) | Fixed. Map verdict: PROVEN [MAP §2.2] | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#portal-03) | R-POR-6 |
+| ESCROW-01 | Portal 8 ext. 2026-09-27 | Medium | Reclassified dividend strands coverage (absorbs live-state 2.1) | Fixed. Map verdict: PROVEN (mock hook [MAP §2.2] | — (V6 built to the requirement; the map records no fix commit) | [5 tests](AUDIT_TEST_INDEX.md#escrow-01) | R-ESC-1, R-TOK-3 |
+| ESCROW-02 | Portal 8 ext. 2026-09-27 | Medium | Payout ≠ quote never works (absorbs EXEC-04) | Not applicable (P8-only value). Map verdict: n/a (supporting test) [MAP §2.2] | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#escrow-02) | §4.1; R-POR-2, R-ESC-8 |
+| EXEC-01 | Portal 8 ext. 2026-09-27 | Medium | Executor reference is the inherited price | Fixed (redesigned). Map verdict: PROVEN (full line, R16a) [MAP §2.2] | — (V6 built to the requirement; the map records no fix commit) | [21 tests](AUDIT_TEST_INDEX.md#exec-01) | R-EX-0…5, R-HOOK-8, R-HOOK-12, R-LCK-2 |
+| CREATOR-01 | Portal 8 ext. 2026-09-27 | Medium | Takeover not as designed (absorbs GOV-03); Safe authority accepted in part as AR-4 | Fixed (redesigned); accepted in part (AR-4). Map verdict: PROVEN [MAP §2.2] | — (V6 built to the requirement; the map records no fix commit) | [8 tests](AUDIT_TEST_INDEX.md#creator-01) | §6.9, §6.11; R-CTO-*, R-CR-4 |
+| HOOK-03 | Portal 8 ext. 2026-09-27 | Medium | Blocklisted escrow/treasury bricks trading | Accepted (AR-5) for payouts; trading brick Fixed. Map verdict: PROVEN [MAP §2.2] | — (V6 built to the requirement; the map records no fix commit) | [4 tests](AUDIT_TEST_INDEX.md#hook-03) | R-HOOK-3, R-ESC-4, R-FR-2 |
+| PORTAL-13 | Portal 8 ext. 2026-09-27 | Medium | Opening buy size uncapped | Accepted (AR-3). Map verdict: PROVEN (accepted behaviour pinned) [MAP §2.2] | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#portal-13) | R-POR-5 |
+| HOOK-04 | Portal 8 ext. 2026-09-27 | Low | Snipe-listed origin buys surcharge-free | Accepted (AR-2). Map verdict: PROVEN [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [2 tests](AUDIT_TEST_INDEX.md#hook-04) | R-HOOK-4 |
+| HOOK-05 | Portal 8 ext. 2026-09-27 | Low | Listed contract wallets never match | Off-chain (P8-only value). Map verdict: off-chain [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | no test (off-chain) | §8 |
+| HOOK-06 | Portal 8 ext. 2026-09-27 | Low | Bond latch on a price touch | Fixed. Map verdict: PROVEN [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [2 tests](AUDIT_TEST_INDEX.md#hook-06) | R-HOOK-7, R-POR-5 |
+| HOOK-07 | Portal 8 ext. 2026-09-27 | Low | Fee event overstates escrow income | Fixed. Map verdict: PROVEN (R15b, §3.1) [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit); tests added `c49889c3` portal9/p5-fixes (R15B commit 3) | [3 tests](AUDIT_TEST_INDEX.md#hook-07) | R-HOOK-9 (`FeeBooked`) |
+| HOOK-08 | Portal 8 ext. 2026-09-27 | Low | No surcharge view | Fixed. Map verdict: PROVEN [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#hook-08) | R-HOOK-10 |
+| HOOK-09 | Portal 8 ext. 2026-09-27 | Low | Integrator traps (price limit, dust sell, exact-out in window) | Off-chain (P8-only value). Map verdict: off-chain [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#hook-09) | R-HOOK-11, §8 |
+| HOOK-13 | Portal 8 ext. 2026-09-27 | Low | Hookless side pools trade untaxed | Off-chain (P8-only value). Map verdict: off-chain [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#hook-13) | §8.1, R-TOK-5 |
+| PORTAL-02 | Portal 8 ext. 2026-09-27 | Low | KOTH latch below start (absorbs HOOK-10) | Not applicable (P8-only value). Map verdict: n/a [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [2 tests](AUDIT_TEST_INDEX.md#portal-02) | R-HOOK-7 |
+| PORTAL-04 | Portal 8 ext. 2026-09-27 | Low | Payout to a line contract accepted | Fixed. Map verdict: PROVEN [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [2 tests](AUDIT_TEST_INDEX.md#portal-04) | R-POR-8 |
+| PORTAL-05 | Portal 8 ext. 2026-09-27 | Low | Factories permissionless (look-alike parts) | Fixed. Map verdict: PROVEN [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#portal-05) | §6.6, R-FAC-1 |
+| PORTAL-06 | Portal 8 ext. 2026-09-27 | Low | Events missing fields | Fixed. Map verdict: PROVEN [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [2 tests](AUDIT_TEST_INDEX.md#portal-06) | R-POR-9 |
+| PORTAL-10 | Portal 8 ext. 2026-09-27 | Low | Name and symbol unchecked | Fixed. Map verdict: PROVEN [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [2 tests](AUDIT_TEST_INDEX.md#portal-10) | R-POR-3 |
+| ESCROW-03 | Portal 8 ext. 2026-09-27 | Low | Plain-transfer income; tokens at the token address earn unclaimable dividends | Fixed. Map verdict: PROVEN (R15b) [MAP §2.3] | `bdceca1e` portal9/p5-fixes (fix; R15B commit 2) | [5 tests](AUDIT_TEST_INDEX.md#escrow-03) | R-ESC-9, R-TOK-1, R-TOK-4, R-TOK-5 |
+| ESCROW-06 | Portal 8 ext. 2026-09-27 | Low | Conversion spends flooring slack | Not applicable (P8-only value). Map verdict: n/a [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | no test (n/a) | §4.1 |
+| EXEC-02 | Portal 8 ext. 2026-09-27 | Low | Full-range sizing leaves residue | Fixed (redesigned). Map verdict: PROVEN (full line, R16a) [MAP §2.3]. Touched by IA-1: the position can be stopped from growing, IA1-001 (IA1_FINDINGS regression check) | — (V6 built to the requirement; the map records no fix commit) | [4 tests](AUDIT_TEST_INDEX.md#exec-02) | R-LCK-2, R-EX-4 |
+| EXEC-05 | Portal 8 ext. 2026-09-27 | Low | A 200-tick move reverts the crank | Fixed (redesigned). Map verdict: PROVEN (full line, R16a) [MAP §2.3]. Touched by IA-3: IA3-001 is a new revert path (IA3_FINDINGS regression check) | — (V6 built to the requirement; the map records no fix commit) | [4 tests](AUDIT_TEST_INDEX.md#exec-05) | R-EX-2 |
+| CREATOR-02 | Portal 8 ext. 2026-09-27 | Low | Narrow proof of life | Fixed (redesigned). Map verdict: PROVEN [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [4 tests](AUDIT_TEST_INDEX.md#creator-02) | R-CR-1b, R-CR-7, R-CTO-4, R-CTO-7 |
+| CREATOR-03 | Portal 8 ext. 2026-09-27 | Low | Identity holder cannot rotate or split | Fixed (redesigned). Map verdict: PROVEN [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#creator-03) | R-CR-1 |
+| CREATOR-05 | Portal 8 ext. 2026-09-27 | Low | Stale attestation replay | Fixed. Map verdict: PROVEN [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#creator-05) | R-ID-3 |
+| CREATOR-06 | Portal 8 ext. 2026-09-27 | Low | No accept step; narrow reserved check | Fixed (redesigned). Map verdict: PROVEN [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [2 tests](AUDIT_TEST_INDEX.md#creator-06) | §6.11; R-CTO-3, R-CR-4 |
+| CREATOR-07 | Portal 8 ext. 2026-09-27 | Low | Cancel event names the escrow | Fixed. Map verdict: PROVEN [MAP §2.3]. Touched by IA-2: `markActive` has no event, IA2-008 (IA2_FINDINGS §5) | — (V6 built to the requirement; the map records no fix commit) | [2 tests](AUDIT_TEST_INDEX.md#creator-07) | R-CR-6 |
+| CREATOR-08 | Portal 8 ext. 2026-09-27 | Low | Split recipients barely checked | Fixed. Map verdict: PROVEN [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [3 tests](AUDIT_TEST_INDEX.md#creator-08) | R-CR-1 |
+| CREATOR-09 | Portal 8 ext. 2026-09-27 | Low | Initiated takeover never expires | Fixed. Map verdict: PROVEN [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [2 tests](AUDIT_TEST_INDEX.md#creator-09) | R-CTO-2, -4, -5 |
+| CREATOR-10 | Portal 8 ext. 2026-09-27 | Low | Stale proposal survives | Fixed (redesigned). Map verdict: PROVEN [MAP §2.3]. Touched by IA-2: see IA2-001 (IA2_FINDINGS §5) | — (V6 built to the requirement; the map records no fix commit) | [3 tests](AUDIT_TEST_INDEX.md#creator-10) | R-CR-3b |
+| CREATOR-11 | Portal 8 ext. 2026-09-27 | Low | Variant provider spelling binds a different vault | Fixed. Map verdict: PROVEN (optional: add a literal `"Github"` case) [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [2 tests](AUDIT_TEST_INDEX.md#creator-11) | R-ID-1 |
+| GOV-01 | Portal 8 ext. 2026-09-27 | Low | Registry write re-prices an in-flight launch | Fixed. Map verdict: PROVEN [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [4 tests](AUDIT_TEST_INDEX.md#gov-01) | R-POR-4, R-POR-5 |
+| GOV-04 | Portal 8 ext. 2026-09-27 | Low | Admission module reach / Safe modules | Off-chain (P8-only value); deploy-gate check built as IA3-005 → Fixed-pending-verify. Map verdict: off-chain (recommended deploy check §3.6) [MAP §2.3]. Touched by IA-3: not implemented, IA3-005 (IA3_FINDINGS regression check) | IA3-005's gate: `67d260e3`, `167a1533`, `2f08c40d`, `7020861c`, `baf09b80` portal9/ia-fix-3 (IA_R3_REPORT) | no V6 contract test (off-chain); IA3-005 gate tests: [index](AUDIT_TEST_INDEX.md#ia3-005) | §7, §10 step 1 |
+| GOV-05 | Portal 8 ext. 2026-09-27 | Low | Converter accepts a non-canonical oracle pool | Not applicable (P8-only value). Map verdict: n/a [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | no test (n/a) | §4.1 |
+| GOV-06 | Portal 8 ext. 2026-09-27 | Low | Dead registry config (keep, tier, keeper) | Fixed. Map verdict: PROVEN [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#gov-06) | R-QR-5 |
+| GOV-07 | Portal 8 ext. 2026-09-27 | Low | Docs | Off-chain (P8-only value). Map verdict: off-chain [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | no test (off-chain) | R-QR-5, §11 |
+| GOV-08 | Portal 8 ext. 2026-09-27 | Low | Open factories (look-alikes from genuine factories) | Fixed. Map verdict: PROVEN [MAP §2.3] | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#gov-08) | §6.6, R-FAC-1 |
+| HOOK-11 | Portal 8 ext. 2026-09-27 | Info | Underflow and lifetime cap reachable under adjustable fees | Fixed; clamp edge Accepted (§15.22). Map verdict: PROVEN (R15b, §3.3) [MAP §2.4] | — (V6 built to the requirement; the map records no fix commit); tests `c49889c3` (R15B) and clamp bound `0b5302e5` portal9/p5-diff (R16B) | [4 tests](AUDIT_TEST_INDEX.md#hook-11) | R-HOOK-3, R-HOOK-6 |
+| HOOK-12 | Portal 8 ext. 2026-09-27 | Info | Block-opening tick NatSpec | Off-chain (P8-only value). Map verdict: off-chain [MAP §2.4] | — (V6 built to the requirement; the map records no fix commit) | no test (off-chain) | §8 |
+| PORTAL-07 | Portal 8 ext. 2026-09-27 | Info | Template length differs from NatSpec | Off-chain (P8-only value). Map verdict: off-chain [MAP §2.4] | — (V6 built to the requirement; the map records no fix commit) | no test (off-chain) | §8 |
+| PORTAL-08 | Portal 8 ext. 2026-09-27 | Info | `alloc[2] = 1` reverts late (`SharesNotWired`) | Fixed. Map verdict: PROVEN [MAP §2.4] | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#portal-08) | R-POR-3 |
+| PORTAL-09 | Portal 8 ext. 2026-09-27 | Info | Bad tax surfaces as `HookMismatch` | Fixed. Map verdict: PROVEN [MAP §2.4] | — (V6 built to the requirement; the map records no fix commit) | [2 tests](AUDIT_TEST_INDEX.md#portal-09) | R-POR-3 |
+| PORTAL-11 | Portal 8 ext. 2026-09-27 | Info | Salt reuse burns all gas | Fixed. Map verdict: PROVEN [MAP §2.4] | — (V6 built to the requirement; the map records no fix commit) | [2 tests](AUDIT_TEST_INDEX.md#portal-11) | R-POR-3, R-FAC-2 |
+| PORTAL-12 | Portal 8 ext. 2026-09-27 | Info | Bytecode margins | Fixed. Map verdict: PROVEN [MAP §2.4] | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#portal-12) | R-POR-12 |
+| ESCROW-04 | Portal 8 ext. 2026-09-27 | Info | Executor never cross-checked | Fixed. Map verdict: PROVEN [MAP §2.4] | — (V6 built to the requirement; the map records no fix commit) | [2 tests](AUDIT_TEST_INDEX.md#escrow-04) | R-POR-11 |
+| ESCROW-05 | Portal 8 ext. 2026-09-27 | Info | Lifetime dividend cap reverts | Fixed. Map verdict: PROVEN [MAP §2.4] | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#escrow-05) | R-HOOK-6 |
+| EXEC-03 | Portal 8 ext. 2026-09-27 | Info | Executors trust any escrow | Fixed. Map verdict: PROVEN (full line, R16a) [MAP §2.4] | — (V6 built to the requirement; the map records no fix commit) | [2 tests](AUDIT_TEST_INDEX.md#exec-03) | R-EX-1 |
+| EXEC-06 | Portal 8 ext. 2026-09-27 | Info | Executor parameters fixed at deploy | Not applicable (P8-only value). Map verdict: n/a [MAP §2.4] | — (V6 built to the requirement; the map records no fix commit) | no test (n/a) | E1d |
+| EXEC-07 | Portal 8 ext. 2026-09-27 | Info | Converter | Not applicable (P8-only value). Map verdict: n/a [MAP §2.4] | — (V6 built to the requirement; the map records no fix commit) | no test (n/a) | §4.1 |
+| GOV-09 | Portal 8 ext. 2026-09-27 | Info | Decimals guard; hot deployer | Fixed. Map verdict: PROVEN [MAP §2.4]. Touched by IA-3: hot-deployer check holds only partly, IA3-005 (IA3_FINDINGS regression check) | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#gov-09) | §5 step 1, §7 |
+
+## Entries
+
+### 2026-10-05 — AL-1: this change log and the test index
+
+- **What ran.** Docs and tooling only, on `portal9/ia-fix-1` from `3187af01`, after `git fetch origin`. Read W2's and W3's
+  work with `git show`, nothing checked out. **`origin/portal9/ia-fix-3` had moved** from the `0840be07` the brief named
+  to **`2ea293ed`** (IA-R3c: six commits dated 2026-10-05, on origin); IA-R3c is logged from it. `origin/portal9/ia-fix-2` was
+  `63b83f6f` as named.
+- **Added.** `docs/portal9/audit/AUDIT_CHANGELOG.md` (this file), `docs/portal9/audit/AUDIT_TEST_INDEX.md`,
+  `tools/audit-log/check.py`, `tools/audit-log/snapshot.sh`, `tools/audit-log/README.md`. No change to `src/`, `test/`,
+  `script/`, the Makefile, `.github/` or `tools/mutate`.
+- **Rows.** Master table: 55 Portal 8 + 20 internal (21 findings). Test index: **234** rows (132 Portal 8 over 46 findings,
+  84 internal, 18 invariants) in 39 files.
+- **Findings opened / closed:** none. No status changed: AL-1 records.
+- **Checks.** `python3 tools/audit-log/check.py` on the index before committing (`--index`, REF = `3187af01`): 234 rows,
+  168 resolved at REF, 66 at their home commit (`63b83f6f` 19, `2ea293ed` 46, `54a6a050` 1), **0 misses**, exit 0.
+  Negative control: a row naming a function that is not in its file, and one naming a file that does not exist, gave
+  exit 1 with both listed. `--strict` at `3187af01` lists the 66 off-branch rows (expected until IA-M).
+  **Snapshot:** cut at this commit after it lands; recorded in the follow-up commit.
+- **Questions:** below ("Questions from AL-1").
+
+### pending — IA-R2b (W2, `portal9/ia-fix-2`)
+
+Running, not pushed when AL-1 fetched (`origin/portal9/ia-fix-2` = `63b83f6f`). **Pending (IA-M fills in).**
+
+### pending — IA-R3d (W3, `portal9/ia-fix-3`)
+
+Running, not pushed when AL-1 fetched (`origin/portal9/ia-fix-3` = `2ea293ed`, IA-R3c). **Pending (IA-M fills in).**
+
+### 2026-10-05 — IA-R3c (W3): seven follow-ups
+
+- **Branch and head.** `portal9/ia-fix-3`, from `0840be07`; head **`2ea293ed`** (commits `baf09b80`, `90715851`, `3d836c78`,
+  `ae80876e`, report `14ac83f7` and `2ea293ed`). Source: IA_R3 section "IA-R3c".
+- **What changed.** Items 1–3 (IA3-005): the gate and checker check `extcodehash` of the singleton and of a non-zero
+  fallback handler against the config, read the v1.5.0 module-guard slot on every version, and refuse any
+  `addresses.hotKeys` entry as an owner (`N_SAFE_CHECKS` 10 → 13). Item 4: runbook §5.3 runs `forge clean` once after the
+  clone and asserts `foundry.toml` unchanged from the audit commit before each build. Item 5: `make ci-fork` runs on one
+  thread (`FORK_THREADS ?= 1`); forge's `--fork-retries` was measured not to reach `vm.createSelectFork` forks. Item 6:
+  `mutate.py` names fuzz-only and invariant killers and refuses fork lists without `ARC_RPC_URL`. Item 7:
+  `approvePayoutRequest` is called by no script, tool or bundle (0 files), so no bundle needs IA2-001's third argument.
+- **Findings:** none opened or closed; IA3-005 stays Fixed-pending-verify.
+- **Checks (as IA_R3 states them).** `env -u ARC_RPC_URL make ci` at HEAD: 512 passed, 0 failed, 50 suites;
+  `IA3DeployChecks.t.sol` 28 / 28; `test/deploy/fork/*` `--threads 1` 24 / 24; `make ci-fork` 135 / 135, 20 suites
+  (warm cache, 32 s); `make mutate-check` 11 lists, 192 mutants; `forge fmt --check` clean on the 5 changed files.
+- **M's answers recorded here** (to the IA-R3b questions): Q1 `forge clean` once after the clone, assert `foundry.toml`
+  before each build; Q2 check the singleton's and handler's code hash; Q3 add `hotKeys`, refused as owners; Q4 re-measure
+  the anvil config at P7-prep with `measure.py --safe-only`, no change now; Q5 the module-guard slot empty on every
+  version.
+- **Open questions** (no answer in the sources): Q1 should the gate add `canaryTrader` and `keeper` to the hot keys
+  automatically; Q2 a `--config` flag for `measure.py` at P7-prep; Q3 the CI fork lane's first single-threaded wall time
+  (to be reported); Q4 who regenerates `mutation/SUMMARY.md` (10 of its 187 KILLED rows name no killer).
+
+### 2026-10-05 — IA-R1b (W1): stale NatSpec
+
+- **Branch and head.** `portal9/ia-fix-1`, from `4909a476`; head **`3187af01`** (edits `6b9b8c4c`, report section `3187af01`).
+  Source: IA_R1 section "IA-R1b".
+- **What changed (NatSpec and doc text only).** `0x28CC` → `0x28EC` with BEFORE_DONATE named in `ArgusV6HookFactory`,
+  `IArgusV6Factories`, `ArgusV6Types`; `ArgusV6Fees`'s crank constants say DECIDED (IA3-007's other half);
+  `ArgusV6PriceMath:8` takes IA1-004's rounding wording (IA1-004's other half); a P1b fork comment, the REQUIREMENTS
+  R-HOOK-1 row and `INVARIANT_COVERAGE.md:191`.
+- **Findings:** none opened or closed (IA1-004 and IA3-007 completed; still Fixed-pending-verify).
+- **Checks.** `make ci`, `ARC_RPC_URL` unset: 496 tests, 0 failed; size gate OK (75 gated); reqs 107 / 107; 17:23.
+  Sizes: no runtime or init size changed; 51 of 74 contracts byte-identical, 20 differ only in metadata, 3 factories in
+  64 metadata bytes. Margins: PartsFactory 1,017, Portal 1,721. No mutation or fork run (comments only).
+- **M's answers** to IA-R1's nine questions are recorded in this section (see the IA-R1 entry). No new questions.
+
+### 2026-10-04 — IA-R3b (W3): four follow-ups
+
+- **Branch and head.** `portal9/ia-fix-3`, from `7eb729a4`; head **`0840be07`** (commits `167a1533`, `2f08c40d`,
+  `7020861c`, `dc629dd4`). Source: IA_R3 section "IA-R3b".
+- **What changed.** The gate admits Safe v1.4.1 and v1.5.0, plain and L2 (version set compiled in), refuses a v1.5.0
+  module guard (check 7); the fallback handler must be zero or that version's CompatibilityFallbackHandler (check 8); the
+  gate refuses a pauser that is a Safe owner (check 9); runbook §5.3 step 1 is a fresh clone at the audited commit with
+  `forge clean`. `safeChecks` written by `measure.py --safe-only --write` (4 singletons, 2 handlers, at block 23,926,200;
+  each code hash equals `safe-global/safe-deployments`).
+- **Findings:** none opened or closed (IA3-005 follow-ups).
+- **Checks.** `make ci` per commit: 501, 505, 506, 506, 506 passed, 0 failed; `test/deploy/fork/*` `--threads 1` at HEAD
+  19 / 19 (one HTTP 429 at commit 1, passed after a 60 s back-off); `IA3DeployChecks` 13 → 22.
+- **M's answers** to IA-R3's questions as acted on here: Q1 admit v1.4.1 and v1.5.0; Q2 pin the fallback handler; Q3 the
+  gate refuses the pauser as an owner; Q6 fresh clone and `forge clean`. IA-R3 Q4, Q5, Q7, Q8: **no answer recorded in
+  the sources read.**
+- **Questions** Q1–Q5 (cost of `forge clean` before every build; singleton code hash; the hot EOA; the anvil config;
+  the module-guard slot on v1.4.1): answered by M, recorded in IA-R3c.
+
+### 2026-10-04 — IA-R3 (W3): deploy and system fixes, docs to v2.24
+
+- **Branch and head.** `portal9/ia-fix-3`, from `ia-base` `4f507edc` with `--no-ff` merges of `ia-1`, `ia-2`, `ia-3`
+  (no conflicts); head **`7eb729a4`**. Commits `8828d62f` (spec v2.24 copy, README, REQUIREMENTS, the map's `p5diff:`
+  bullet), `67d260e3` (IA3-005), `54a6a050` (IA3-003), `2ef04d74` (IA3-006 and IA2-002's checker side), `a7eebf74`
+  (IA3-004), `d02db3b4` (IA-0 Q2). Source: IA_R3.
+- **Findings:** IA3-005, IA3-003, IA3-006, IA3-004 and IA2-002 (checker side) → Fixed-pending-verify.
+- **Checks.** `make ci` per commit: 486, 497, 497, 497, 497, 497 passed, 0 failed (commit 3 after `forge clean`: a
+  `foundry.toml` change alone left stale artifacts with 15 remappings, measured); `bash test/ia/IA3_003_build_env.sh`
+  exit 0 (11 s); `test/deploy/fork/*` 11 / 11 (commit 2), 12 / 12 (commit 4); `make ci-fork` final: 97 passed, 12 failed,
+  every failure HTTP 429; backed-off rerun 123 / 123, 19 suites. **Stale evidence, not regenerated** (scheduled for the
+  P7-prep re-run): 16 / 16 predicted anvil addresses move, 22 Safe-bundle files, the rehearsal log, the anvil config.
+- **Questions** Q1–Q8. M's answers to Q1, Q2, Q3, Q6 are acted on in IA-R3b; Q4 (signers before the checker), Q5
+  (`tools/portal9-rehearsal` rewrite at P7-prep?), Q7 (desk settings), Q8 (absence of anything extra): **no answer
+  recorded in the sources read.**
+
+### 2026-10-04 — IA-R2 (W2): the IA-2 findings
+
+- **Branch and head.** `portal9/ia-fix-2`, from `ia-base` `4f507edc` with `--no-ff` merges of `ia-1`, `ia-2`, `ia-3` (no
+  conflicts); head **`63b83f6f`**. Commits `a694a89a` (IA2-003), `06641a48` (IA2-004), `2888f347` (IA2-001), `fd5113af`
+  (IA2-002), `41fdb4ee` (IA2-005…009). Source: IA_R2.
+- **Findings:** IA2-001…IA2-009 → Fixed-pending-verify (IA2-002 also needs W3's checker side).
+- **Checks.** `make ci` per commit: 496, 496, 496, 496, **500 / 500** in 53 suites, exit 0; full-line invariants
+  under `ci` 18 / 18 at 512 × 500; `make ci-fork` first run 108 / 122 (12 HTTP 429, 2 the one-transaction class, 1 a
+  harness bug, fixed), then every suite green one at a time; flipped PoCs on `ia-base` 0 / 4 (by design); mutation
+  inflow 16/16, zap 16/16, feerouter 23/23, basket 16/16, token 3/3 (survivor `inflow:I12` closed by two tests).
+  Sizes: Token +1,133, TokenFactory +1,882, FeeRouter +416, PartsFactory 1,615 margin. Launch gas +~243k (the token's
+  larger init code); typical ≤ 12M (largest 11.69M), worst ≤ 15M.
+- **Decision made in-session (M):** `/// forge-config: default.isolate = true` on four W1 test suites; W2 applied the same
+  line to two more W1 fork suites under that decision (six in all; IA_R2 §7).
+- **Questions** Q1–Q8 (isolate headers; other flash lenders such as marked v3 pools; strays at the Zap; renaming
+  `selfCalled`; §7 runbook text; the `_exclusion` storage layout; same-transaction launches; mutation tooling). Q8 and
+  Q5 were taken up by W3 as IA-R3c items 6 and 7. **No other answer recorded in the sources read** (IA-R2b pending).
+
+### 2026-10-04/05 — IA-R1 (W1): the IA-1 findings and the donation freeze
+
+- **Branch and head.** `portal9/ia-fix-1`, from `ia-base` `4f507edc` with `--no-ff` merges of `ia-1`, `ia-2`, `ia-3`
+  (`ed544b02`, `e08219dd`, `c7a2b992`; no conflicts, no `src/` change); head **`4909a476`**. Commits `3ab152fe`,
+  `85d7b452`, `57854bbf`, `77a1551f`, `51222c8d`, `4a20f80b`, `0ca05796`, `277a66e0`, `4909a476`. Source: IA_R1.
+- **Findings:** IA1-001 = IA3-001, IA3-002, IA1-002, IA1-003, IA1-004, IA3-007 → Fixed-pending-verify.
+- **Checks.** `make ci` per commit 1–8: 490, 494, 494, 494, 494, 496, 496, 496 tests, 0 failed, size gate OK;
+  `make ci-fork`: 112 passed, 11 failed (all HTTP 429), throttled rerun **123 / 123**; full-line invariants under `ci`
+  **18 / 18** at 512 × 500, 0 reverts (24 donation attempts, all refused); mutation hook 3/3, locker 8/8,
+  quoteregistry 20/20, executor 34/34, portal P26 1/1; `make mutate-check` 13 lists, 211 mutants. Flipped PoCs and new
+  tests against ia-base's `src`: each FAILS at its fixed-behaviour assertion (10 listed; the Arc test with
+  `DeltaNotNegative(0x3600…0000)`). Sizes: PartsFactory margin **1,017** (embeds the locker), Portal 1,721. Launch gas
+  +142,793 (typical 11,140,586); `crankLiquidity` −26,596.
+- **Disclosure kept from the report:** commit 1's Arc fork PoC asserted 5 of 5 later cranks execute; on Arc 3 of 5
+  legitimately skip; commit 2 corrected it.
+- **Questions** Q1–Q9, **all answered by M** (IA_R1, IA-R1b): Q1 a launch-token credit joins the executor's residue;
+  Q2 quote above `drawn[LIQUIDITY]` goes to the escrow as income, POSM strays accepted; Q3 IA-M re-measures the size
+  gate on the merged tree; Q4 `LiquidityAdded` unchanged, `CreditReturned` stays separate; Q5 `DonationProbe` as a
+  second invariant target accepted; Q6 the `MockPositionManager` change accepted for IA-V; Q7 the stale text taken in
+  IA-R1b; Q8 the P7-prep re-run regenerates the rehearsal and salts; Q9 IA-V uses a keyed RPC, W3 throttles
+  `make ci-fork`.
+
+### 2026-10-04 — Triage: spec v2.24 §0.16
+
+- **What.** M's triage of IA-1…IA-3: 21 findings (20 distinct), severities under IA_SCOPE §9.1 (approved as written),
+  decisions and fix owners (W1, W2, W3). Spec copy committed on `portal9/ia-fix-3` (`8828d62f`). Source: §0.16.
+- **Severity changes.** IA1-001 = IA3-001 **High → Critical**. IA2-004 kept High ("rule as written; tiny per sell").
+  All others as filed.
+- **Decisions.** Fix: every Critical, High, Medium and Low; IA3-002 (with IA1-001), IA1-003, IA3-007, IA2-007, IA2-008,
+  IA2-009, IA3-004, IA3-006. Document: IA1-004, IA2-005, IA2-006. Carried: IA3-008 (G5). M signs off IA3-003's change
+  to the frozen build settings.
+- **Unconfirmed items answered:** IA2 U-1 consistent with v2.16 (sells deliver constituents); IA2 U-2 / Q5 accepted
+  under §15.17; IA2 Q4 (a 10% holder re-applying blocks a CTO) intended, **added to §15**; IA3 U-1 replay not needed
+  before verify; IA3 Q7 `VenueKind.ALGEBRA` a later Safe addition; IA1 Q3 the two-pool band is a sanity check; IA1 Q4
+  **§8 gains an off-chain requirement** (the site shows decoded launch details before a `launchWithPermit` signature).
+- **IA-0 questions** Q1–Q11 answered (Q2 `measure.py` keeps its fallbacks; Q5 the `p5diff:` bullet reworded in IA-R;
+  Q6 `portal9 / invariants` becomes a required check; Q8 AR numbers at the post-verify bump; Q9 severity rule approved).
+- **Next, per §0.16:** IA-M merges `ia-fix-1`, `-2`, `-3` into `portal9/ia-fixed`; IA-V (a fresh session) reviews every
+  fix's diff, flips every PoC, runs `make ci`, `make ci-fork`, the full-line invariants at 512 × 500, `make mutate` on the
+  changed contracts, and the donation and flash attacks on the Arc fork. G-IA passes when IA-V reports no open
+  Critical, High or Medium.
+
+### 2026-10-04 — IA-1, IA-2, IA-3: the internal audit of `portal9/ia-base`
+
+All three cut from `ia-base` `4f507edc`, against spec v2.23, severities per IA_SCOPE §9.1, PoCs that pass while the bug
+exists (§9.2). No `src/` change.
+
+| Pass | Branch, head | Scope | Filed | `make ci` with the PoCs | Source |
+|---|---|---|---|---|---|
+| IA-1 (W1, launch path) | `portal9/ia-1` `3471bb2e` | Portal, factories, LaunchMath, TaxHook, Token, Locker, QuoteRegistry, readers, FeeMath, SwapCases, SwapHandshake | High 1, Low 1, Info 2 | 478 / 478, 47 suites (IA-0 baseline 475); no fork test added | `IA1_FINDINGS.md` |
+| IA-2 (W2, money path) | `portal9/ia-2` `86f96918` | Escrow, CreatorRegistry, TakeoverDesk, IdentityClaims, FeeRouter, Basket, BasketFactory, Zap, RewardAccounting | High 2, Medium 2, Info 5; 2 unconfirmed | 479 / 479, 45 suites; fork not run (no PoC needs it) | `IA2_FINDINGS.md` |
+| IA-3 (W3, system, admin, deploy) | `portal9/ia-3` `c1937550` | LaneExecutor, LineControl, bases, Fees, PriceMath, deploy scripts, CI | High 1, Medium 1, Low 1, Info 5 | 479 / 479, 46 suites; fork: `test/p4b/fork/*` 36 / 36, the IA3-001 fork PoC 1 / 1 | `IA3_FINDINGS.md` |
+
+- **Opened:** 21 findings (IA1-001…004, IA2-001…009, IA3-001…008); IA1-001 and IA3-001 the same bug, found
+  independently.
+- **Each pass re-checked the Portal 8 rows in its scope in the code** (`IA1_FINDINGS.md` "Portal 8 regression check",
+  `IA2_FINDINGS.md` §5, `IA3_FINDINGS.md` "Portal 8 regression check"). Rows a new finding touches: EXEC-02 (the position
+  can be stopped from growing: IA1-001), EXEC-05 (a new revert path: IA3-001), GOV-04 (the recommended check not built:
+  IA3-005), GOV-09 (holds partly: IA3-005), CREATOR-07 (`markActive` emits nothing: IA2-008), CREATOR-10 (see IA2-001).
+  The map's dispositions were not changed; the master table notes each.
+- **Questions** (IA1 Q1–Q5, IA2 Q1–Q6, IA3 Q1–Q8): answered in §0.16 (triage entry), except IA1 Q5 (who notes the
+  executor-side effect of IA1-001) and IA3 Q8 (IA_SCOPE §7.3 still lists the four moved libraries under IA-3): no
+  recorded answer.
+
+### 2026-10-04 — IA-0 (W3): the internal-audit base and its scope
+
+- **Branch and head.** `portal9/ia-base` = `p5-full-line` `4cd3a689` + `deploy-scripts` `6a1d9913` + `p5-diff`
+  `95321a22`; head **`4f507edc`**. `src/` diff against the full line: empty. Source: `IA0_REPORT.md`.
+- **What.** Every fork test reads `ARC_RPC_URL` through `ArcForkRpc` under a `fork/` directory (2 files moved, 6
+  changed); CI split into `gate` and `invariants`; `IA_SCOPE.md` written: 50 `src/` files (5,884 SLOC), one owner each,
+  459 function rows, 39 Safe-only functions mapped to §7, the §9.1 severity matrix.
+- **Findings:** none (IA-0 reviews no contract code).
+- **Checks.** `make ci` (unset) 475 / 475; `make ci-fork` 121 / 121; bare fork run unset 18 / 18 fail at `setUp`; `ci` gate
+  457 / 457 (527 s); full-line invariants under `ci` 18 / 18 at 512 × 500 (1,100 s); sizes all < 24,000; launch gas typical
+  max 11,334,411, worst 12,527,217 (41.8% of the block); `make mutate-check` 11 lists, 192 mutants.
+- **Questions** Q1–Q11: answered in §0.16.
+
+### 2026-09-27 → 2026-10-03 — Portal 8 external audit and the regression map (R15a, R15b, R16a, R16b)
+
+- **The audit.** The Portal 8 external audit of 2026-09-27, extract `outputs/ARGUS_PORTAL8_AUDIT_2026-09-27_extract.txt`:
+  52 open findings (High 2, Medium 7, Low 30, Info 13) + 3 accepted whole = **55** (`MAP` §1). Its 270-test harness is
+  not on this machine (`HARNESS_PORT_PLAN.md`; still absent 2026-10-05).
+- **R15a, 2026-10-03** (`portal9/audit-prep`, `16c1d295`, spec v2.17; `R15A_REPORT.md`). The map: every finding traced to
+  its V6 disposition and proving tests. **39 PROVEN** (4 only on `p4c`), **2 PARTIAL**, **1 MISSING**, 7 off-chain, 6 n/a.
+  Also found: ESCROW-03 still reproduced on V6 (by reading); GOV-02 not built as the audit approved (2-of-3 signers,
+  accepted in §15); HOOK-11 unreachable by any test. Plus `INVARIANT_COVERAGE.md` (8 of 18 invariants with no
+  invariant or fuzz test), `MUTATION_COVERAGE.md`, `HARNESS_PORT_PLAN.md`, `AUDIT_PACKAGE_DRAFT.md`, `DIFFERENTIAL_PLAN.md`.
+  Questions Q1–Q12, answered in spec v2.19 §0.11 (copy in v2.24): among them Q1 present GOV-02 as replaced by the 2-of-3
+  signer set; Q2 **fix ESCROW-03**; Q4 "270-test port green" is a 270-row P / R / K table; **Q5 the harness copy: pending**;
+  Q6 the audit goes ahead with the placeholder vault (scoped delta review before G5); Q7 commit the mutation tooling;
+  Q12 auditor still to be booked.
+- **R15b, 2026-10-03** (`portal9/p5-fixes`; `R15B_REPORT.md`). ESCROW-03 **fixed** (`bdceca1e`, the token excludes its
+  own address; mutant `T-SELF` killed by both ESCROW03 tests); HOOK-07 and HOOK-11 tests (`c49889c3`), HOOK-02's
+  empty-float test; mutation tooling committed (91 mutants, final 86 killed, 0 survived, 5 equivalent); CI workflow.
+- **R16a, 2026-10-03** (`portal9/p5-full-line`; `MAP` header). Recount on the full line: **42 PROVEN, 0 PARTIAL, 0
+  MISSING**, 7 off-chain, 6 n/a. EXEC-01/02/03/05 now point at the full line; 18 full-line invariants, one per I-ID.
+- **R16b, 2026-10-03** (`portal9/p5-diff`, `0b5302e5`; `R16B_REPORT.md`). Differential tests against Portal 8; HOOK-11's
+  clamp edge accepted (v2.20 §15) and its bound pinned by `testFuzz_HOOK11_clampBoundReceiptsOverCountExactlyTheExcess`.
+- **Open from the map:** three *recommended* tests — §3.4 (EXEC-01 literal PoC port; needs the harness), §3.5 (done in
+  R15b), §3.6 (GOV-04 deploy check; now IA3-005's gate on `ia-fix-3`).
+
+## Questions from AL-1
+
+1. **`ia-fix-3` moved under the brief.** The brief named `0840be07`; the fetch gave `2ea293ed` (IA-R3c). I logged IA-R3c
+   from it and indexed W3's tests at `2ea293ed`. Confirm, or should the IA-R3c entry wait for IA-M?
+2. **Status vocabulary for Portal 8 rows.** The five status values have no place for the map's "n/a" (6 rows) and
+   "off-chain" (7 rows). I added *Not applicable* and *Off-chain*, labelled Portal 8 only. Keep, or map them to
+   *Accepted* with a §14 reference?
+3. **Four Info fixes have no test** because they are NatSpec or comments only: IA1-004, IA3-007, IA2-005, IA2-006. Is
+   IA-V's diff review the evidence for them, or do you want a test (e.g. a NatSpec grep) per row?
+4. **IA3-004 has no committed test.** IA-R3 ran the workflow step's script by hand for its three cases; the workflow had
+   not run on GitHub. Should IA-V record the first GitHub run (fork job failing without the secret on a branch PR) as
+   the evidence?
+5. **"Fails on" is measured only for IA-R1's and IA-R2's flipped PoCs and new tests** (each run on a `git archive` of
+   `4f507edc`). IA-R3's flipped IA3-005 PoCs and every other new regression test say "not stated". Should IA-V run the
+   whole IA set once against `4f507edc` the same way, so every IA row gets a measured pre-fix failure?
+6. **Portal 8 fix commits are "—"** for every row but ESCROW-03 (V6 was written to the requirements; the map records no
+   commit). Is that acceptable for the external auditor, or should a later run name, per row, the commit that introduced
+   its first proving test (`git log -S`)?
+7. **GOV-04's status.** The map says off-chain; §0.16 made its recommended deploy check IA3-005. I left GOV-04 as
+   *Off-chain* with a pointer to IA3-005 rather than changing a Portal 8 disposition. Should it become
+   *Fixed-pending-verify* with IA3-005?
+8. **Unanswered report questions** as far as the sources show: IA-R2 Q1–Q4, Q6, Q7; IA-R3 Q4, Q5, Q7, Q8; IA-R3c Q1–Q4;
+   IA1 Q5; IA3 Q8. IA-M should copy M's answers into the matching entries (IA-R2b may carry some).
