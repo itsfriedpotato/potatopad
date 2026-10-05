@@ -5,11 +5,15 @@ import {ArgusV6Token} from "../../src/ArgusV6Token.sol";
 import {ArgusV6RewardAccounting} from "../../src/libraries/ArgusV6RewardAccounting.sol";
 import {VenueKind} from "../../src/types/ArgusV6Types.sol";
 import {P1bBase} from "./P1bBase.sol";
-import {
-    MockTokenFactory, MockDexPool, MockDexFactory, MockPeriphery, MockBadFactoryReturn
-} from "./mocks/P1bMocks.sol";
+import {MockTokenFactory, MockDexPool, MockDexFactory, MockPeriphery, MockBadFactoryReturn} from "./mocks/P1bMocks.sol";
 
 /// @notice ArgusV6Token unit tests: R-TOK-1 ... R-TOK-6 and the hook's accrual entry (R-HOOK-6). I-7, I-8.
+/// @dev IA-F2: ISOLATED (every top-level call is its own transaction, as on chain). Under deny-by-default the base's
+///      `_give` (tokens out of the Portal, an excluded address) is inflow for the rest of its transaction, so a
+///      non-isolated test, ONE transaction, would see every `_give`n balance earn nothing on later accruals. The two
+///      tests that need inflow visible across several steps run those steps inside one external self-call
+///      (`this.oneTx_...`), which is one transaction.
+/// forge-config: default.isolate = true
 contract ArgusV6TokenTest is P1bBase {
     address constant ALICE = address(0xA11CE);
     address constant BOB = address(0xB0B);
@@ -366,12 +370,16 @@ contract ArgusV6TokenTest is P1bBase {
 
     /// @notice v2.24 IA2-003 + R-TOK-5: a pool that received launch tokens out of the PoolManager in this transaction
     ///         (a v4 -> v2 arbitrage leg) holds them as inflow: they earn nothing on this transaction's accruals, and
-    ///         `markPool` settles the pool at its earning balance and takes its inflow out of the total with it. (This
-    ///         test is one Forge transaction, so the inflow is visible throughout.)
+    ///         `markPool` settles the pool at its earning balance and takes its inflow out of the total with it. (The
+    ///         steps from the PoolManager's transfer on are one transaction, `oneTx_markPoolDropsThePoolsInflow`.)
     function test_IA2R2_markPoolDropsThePoolsInflow() public {
         MockDexFactory f = _listed(VenueKind.V2);
         MockDexPool p = _poolWithRewards(f, 0, 0); // holds 100e18, ALICE 100e18; the pool earned 1,000
         _give(address(pm), 50e18); // tokens inside the PoolManager (excluded)
+        this.oneTx_markPoolDropsThePoolsInflow(p);
+    }
+
+    function oneTx_markPoolDropsThePoolsInflow(MockDexPool p) external {
         vm.prank(address(pm));
         // forge-lint: disable-next-line(erc20-unchecked-transfer)
         token.transfer(address(p), 50e18); // out of the PoolManager: inflow
@@ -390,14 +398,19 @@ contract ArgusV6TokenTest is P1bBase {
         assertEq(token.inflowTotal(), 0, "and leaves the total with it");
     }
 
-    /// @notice IA-R2b (M's answer to IA-R2 Q2): once a pool is marked, launch tokens transferred out of it are this
-    ///         transaction's inflow, exactly as out of the PoolManager (a marked v2/v3 pool can flash-lend them). Out of
-    ///         any OTHER excluded address (the Portal, the vault, the desk, the escrow) they are not: those are payouts,
-    ///         not loans, and the receiver earns at once. Before the mark, the pool is an ordinary holder. (One Forge
-    ///         transaction, so the inflow is visible throughout.)
-    function test_IA2R2b_markedPoolOutflowIsInflowOtherExcludedIsNot() public {
+    /// @notice IA-F2 (V-A-01, M's deny-by-default, revising his IA-R2 Q2 answer): launch tokens transferred out of ANY
+    ///         excluded address are this transaction's inflow, not only out of the PoolManager and marked pools. An
+    ///         excluded address that pays out within a transaction is a hop that launders a loan (the PositionManager's
+    ///         `SWEEP` was one: test/ia/IAVAPosmSweep.t.sol), so no excluded sender is trusted to be "a payout only".
+    ///         Before the mark, a pool is an ordinary holder. Excluded-to-excluded transfers move no inflow. (Everything
+    ///         after the pool is funded is one transaction, `oneTx_everyExcludedSenderIsAnInflowSource`.)
+    function test_IAF2_everyExcludedSenderIsAnInflowSource() public {
         MockDexFactory f = _listed(VenueKind.V3_FEE);
         MockDexPool p = _poolWithRewards(f, 3_000, 0); // holds 100e18, ALICE 100e18
+        this.oneTx_everyExcludedSenderIsAnInflowSource(p);
+    }
+
+    function oneTx_everyExcludedSenderIsAnInflowSource(MockDexPool p) external {
         vm.prank(address(p));
         // forge-lint: disable-next-line(erc20-unchecked-transfer)
         token.transfer(BOB, 10e18);
@@ -408,29 +421,49 @@ contract ArgusV6TokenTest is P1bBase {
         token.transfer(BOB, 40e18);
         assertEq(token.inflowOf(BOB), 40e18, "out of a marked pool: inflow");
         assertEq(token.inflowTotal(), 40e18);
-        // The other excluded senders: no inflow.
+        // Every other excluded sender: inflow too.
         _give(ALICE, 5e18); // out of the Portal
-        address[3] memory others = [address(vault), address(desk), address(escrow)];
-        for (uint256 i; i < 3; ++i) {
+        address[8] memory others = [
+            address(vault),
+            address(desk),
+            address(escrow),
+            LOCKER,
+            address(executor),
+            address(identity),
+            ROUTER,
+            address(hook)
+        ];
+        for (uint256 i; i < others.length; ++i) {
             _give(others[i], 1e18);
             vm.prank(others[i]);
             // forge-lint: disable-next-line(erc20-unchecked-transfer)
             token.transfer(ALICE, 1e18);
         }
-        assertEq(token.inflowOf(ALICE), 0, "Portal, vault, desk and escrow payouts are not inflow");
-        assertEq(token.inflowTotal(), 40e18);
-        // An accrual over the earning supply: ALICE (108e18) and BOB's 10e18 earn; BOB's 40e18 inflow does not.
+        assertEq(token.inflowOf(ALICE), 13e18, "Portal, vault, desk, escrow, locker, executor, identity, router, hook");
+        assertEq(token.inflowTotal(), 53e18);
+        // Excluded to excluded: no inflow anywhere.
+        _give(address(vault), 2e18);
+        vm.prank(address(vault));
+        // forge-lint: disable-next-line(erc20-unchecked-transfer)
+        token.transfer(address(desk), 2e18);
+        assertEq(token.inflowOf(address(desk)), 0);
+        assertEq(token.inflowTotal(), 53e18);
+        // An accrual over the earning supply: only ALICE's 100e18 and BOB's 10e18 earn.
         uint256 a0 = token.pendingOf(ALICE);
         uint256 b0 = token.pendingOf(BOB);
         vm.prank(address(hook));
-        token.accrueQuoteReward(11_800);
-        assertApproxEqAbs(token.pendingOf(ALICE) - a0, 10_800, 1);
+        token.accrueQuoteReward(11_000);
+        assertApproxEqAbs(token.pendingOf(ALICE) - a0, 10_000, 1, "ALICE earns on its 100e18 only");
         assertApproxEqAbs(token.pendingOf(BOB) - b0, 1_000, 1, "BOB earns on its 10e18 only");
-        // The inflow returned to the marked pool leaves the total.
+        // Inflow returned to any excluded address leaves the total.
         vm.prank(BOB);
         // forge-lint: disable-next-line(erc20-unchecked-transfer)
         token.transfer(address(p), 40e18);
+        vm.prank(ALICE);
+        // forge-lint: disable-next-line(erc20-unchecked-transfer)
+        token.transfer(ROUTER, 13e18);
         assertEq(token.inflowOf(BOB), 0);
+        assertEq(token.inflowOf(ALICE), 0);
         assertEq(token.inflowTotal(), 0);
     }
 
