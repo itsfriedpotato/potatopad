@@ -62,18 +62,20 @@ the Portal 8 audit's own, as the map gives them; they were not re-graded under �
 **Counts.** Portal 8: **55** rows (`MAP` §1: 52 open + 3 accepted whole; High 2, Medium 9, Low 31, Info 13; IDs the audit
 folded into another are named in the absorbing row's title, `MAP` §4). Internal: **20** rows for **21** findings
 (IA1-001 = IA3-001; IA-1 4, IA-2 9, IA-3 8; §0.16). Internal status today: **19 Fixed-pending-verify, 1 Carried, 0 Open**;
-no internal finding is Fixed until IA-V.
+no internal finding is Fixed until IA-V. IA-V (IA-V-A, IA-V-B, 2026-10-05) found two of them not fixed as claimed
+(IA2-003 through V-A-01, IA3-005 through V-A-02), fixed again in the IA-F round. **IA-V and IA-F: 19 rows** (V-A-01 …
+V-A-10, N1 … N8, IA-F3-Q1): 1 High, 2 Medium, 1 Low, 15 Info; 14 Fixed-pending-verify, 1 Carried (N6), 4 not fixed in code (below).
 
 ### Internal audit (IA-1, IA-2, IA-3 of `portal9/ia-base` `4f507edc`, 2026-10-04)
 
 | ID | Source audit | Severity (§0.16) | Title | Status | Fix commit(s) + branch | Regression tests | Spec ref |
 |---|---|---|---|---|---|---|---|
 | IA1-001 = IA3-001 | IA-1 + IA-3 (found independently) | **Critical** (filed High by both; raised in §0.16) | Anyone can freeze a launch's LIQUIDITY lane and `crank(token)` by donating to its pool (`DeltaNotNegative`) | Fixed-pending-verify (IA_R1) | `3ab152fe` hook refuses donations (0x28CC → 0x28EC); `85d7b452` locker resolves both signs; `77a1551f` invariant donate action; NatSpec `6b9b8c4c`; `portal9/ia-fix-1` | [12 tests](AUDIT_TEST_INDEX.md#ia1-001) | §0.16; R-LCK-1, R-EX-0, R-EX-2, R-EX-4, R-HOOK-12, I-12 |
-| IA2-003 | IA-2 | **High** | A trader keeps most of its own fee's dividend slice by flash-borrowing launch tokens from the PoolManager during its swap (66% measured) | Fixed-pending-verify (IA_R2; IA-R2b extends the rule to marked pools) | `a694a89a`; IA-R2b `e6de5c63` `portal9/ia-fix-2` | [12 tests](AUDIT_TEST_INDEX.md#ia2-003) | §0.16; R-HOOK-6, R-TOK-3, R-ESC-6, §4.2 |
+| IA2-003 | IA-2 | **High** | A trader keeps most of its own fee's dividend slice by flash-borrowing launch tokens from the PoolManager during its swap (66% measured) | Fixed-pending-verify (IA_R2; IA-R2b extends the rule to marked pools; IA-V-A: **not fixed**, bypass [V-A-01](#ia-v-and-ia-f), fixed again by IA-F2) | `a694a89a`; IA-R2b `e6de5c63` `portal9/ia-fix-2` | [12 tests](AUDIT_TEST_INDEX.md#ia2-003) | §0.16; R-HOOK-6, R-TOK-3, R-ESC-6, §4.2 |
 | IA2-004 | IA-2 | **High** (rule as written; tiny per sell) | The Zap is an eligible dividend holder: a zap sell books the seller's dividend share to the Zap (I-14) | Fixed-pending-verify (IA_R2) | `06641a48` `portal9/ia-fix-2` | [1 test](AUDIT_TEST_INDEX.md#ia2-004) | §0.16; I-14, R-BSK-5, R-TOK-4 |
 | IA2-001 | IA-2 | **Medium** | `approvePayoutRequest` does not name the address it approves; the leg's key can swap the request under the Safe's signed transaction | Fixed-pending-verify (IA_R2) | `2888f347` `portal9/ia-fix-2` | [2 tests](AUDIT_TEST_INDEX.md#ia2-001) | §0.16; R-CR-3b, §7, I-6, §15.10 |
 | IA2-002 | IA-2 | **Medium** | A one-shot `FeeRouter.setBasketFactory` value that does not answer `isBasket` freezes every `distribute`, permanently | Fixed-pending-verify (IA_R2 setter; IA_R3 checker) | setter `fd5113af` `portal9/ia-fix-2`; checker `2ef04d74` `portal9/ia-fix-3` | [2 tests](AUDIT_TEST_INDEX.md#ia2-002) | §0.16; R-FR-2, R-BSK-6, I-5, §7 |
-| IA3-005 | IA-3 | **Medium** | The deploy gate and the checker never verify the Safe; a failing `getOwners` is swallowed (GOV-04's check, never built) | Fixed-pending-verify (IA_R3, IA-R3b, IA-R3c, IA-R3d) | `67d260e3`; IA-R3b `167a1533`, `2f08c40d`, `7020861c`, runbook `dc629dd4`; IA-R3c `baf09b80`, runbook `90715851`; IA-R3d `c7989935`, `93a5301a`; `portal9/ia-fix-3` | [45 tests](AUDIT_TEST_INDEX.md#ia3-005) | §0.16; §7; MAP §3.6 (GOV-04) |
+| IA3-005 | IA-3 | **Medium** | The deploy gate and the checker never verify the Safe; a failing `getOwners` is swallowed (GOV-04's check, never built) | Fixed-pending-verify (IA_R3, IA-R3b, IA-R3c, IA-R3d; IA-V-A: **not fixed as "is a Safe"**, [V-A-02](#ia-v-and-ia-f), fixed again by IA-F3 and IA-F3b) | `67d260e3`; IA-R3b `167a1533`, `2f08c40d`, `7020861c`, runbook `dc629dd4`; IA-R3c `baf09b80`, runbook `90715851`; IA-R3d `c7989935`, `93a5301a`; `portal9/ia-fix-3` | [45 tests](AUDIT_TEST_INDEX.md#ia3-005) | §0.16; §7; MAP §3.6 (GOV-04) |
 | IA1-002 | IA-1 | Low | A 3-pool route with two current-price pools prices launches at an in-transaction-movable price | Fixed-pending-verify (IA_R1) | `51222c8d` `portal9/ia-fix-1` | [1 test](AUDIT_TEST_INDEX.md#ia1-002) | §0.16; R-QR-3, R-QR-4, R-MCAP-2, I-15 |
 | IA3-003 | IA-3 | Low | Bytecode and every CREATE2 address depend on remappings auto-detected from nested submodules | Fixed-pending-verify (IA_R3; M signed off the `foundry.toml` change, §0.16) | `54a6a050` `portal9/ia-fix-3` | [1 script](AUDIT_TEST_INDEX.md#ia3-003) | §0.16; §10 step 5 (DEC-6) |
 | IA3-002 | IA-3 | Info | A donation below an add's principal is booked into the LIQUIDITY lane and `LiquidityAdded` under-reports | Fixed-pending-verify (IA_R1) | `57854bbf` `portal9/ia-fix-1` | [3 tests](AUDIT_TEST_INDEX.md#ia3-002) | §0.16; R-EX-5, R-ESC-7, R-ESC-1 |
@@ -88,6 +90,37 @@ no internal finding is Fixed until IA-V.
 | IA3-004 | IA-3 | Info | The `fork` CI job is skipped, not failed, without `ARC_RPC_URL`, and a skipped job satisfies a required check | Fixed-pending-verify (IA_R3) | `a7eebf74` `portal9/ia-fix-3` | no test (workflow; question 4) | §0.16; §9.2 |
 | IA3-006 | IA-3 | Info | The checker does not re-derive the Portal or read its immutables, nor check the signer set, desk settings and some price-pool fields | Fixed-pending-verify (IA_R3) | `2ef04d74` `portal9/ia-fix-3` | [2 tests](AUDIT_TEST_INDEX.md#ia3-006) | §0.16; R17 step 3d |
 | IA3-008 | IA-3 | Info | `_lock` measures the deposit by balance difference and reverts if the vault's call raises the executor's balance | **Carried** (to the lock-vault review, G5; §0.16) | none | no test (carried) | §0.16; R-LV-1, IA_SCOPE §8.2 |
+
+### <a id="ia-v-and-ia-f"></a>IA-V verification (IA-V-A, IA-V-B, 2026-10-05) and the IA-F fix round
+
+IA-V-A (`outputs/portal9-audit-log/IA_V_A.md`) verified W2 and W3, IA-V-B (`IA_V_B.md`) W1 and the cross-branch
+interactions. Their new issues, graded under §9.1 by the verifier, plus IA-F3's question 1 (graded by M). Fixes on
+`portal9/iaf-1` (IA-F1), `portal9/iaf-2` (IA-F2), `portal9/iaf-3` (IA-F3, IA-F3b), merged into `portal9/ia-fixed` by
+IA-M2. **Not fixed in code (4):** V-A-05 (a §15 line for the post-verify bump), V-A-08 and N7 (recorded; no acceptance
+with a §15 ref found), N4 (a measurement, not a defect). N6 is carried to the post-verify spec bump. V-A-06 is closed by
+construction (deny-by-default), not by a change of its own.
+
+| ID | Source audit | Severity | Title | Status | Fix commit(s) + branch | Regression tests | Spec ref |
+|---|---|---|---|---|---|---|---|
+| V-A-01 | IA-V-A | **High** (Major × Likely) | IA2-003's capture survives through the PositionManager: `take` to it, then a lone `SWEEP` to the trader (flag-1 sender, no inflow) | Fixed-pending-verify (IA-F2: deny-by-default, every excluded sender is an inflow source) | `668f2c5c`; tests `a9c2005b`, `a316f50c`; `portal9/iaf-2` | [5 tests + 1 renamed + the A3 fuzz](AUDIT_TEST_INDEX.md#va-01) | IA_V_A §2; §0.16 (deny-by-default: a §15 line, IA-F2) |
+| V-A-02 | IA-V-A | **Medium** (Critical × Unlikely) | The deploy gate accepts a contract that is not a Safe (a listed singleton in slot 0 is enough) | Fixed-pending-verify (IA-F3: check 14, the Safe's own code is its version's SafeProxy runtime) | `d3bf50de` (red first `7d270cda`); runbook `1deb3c45`; `portal9/iaf-3` | [7 tests](AUDIT_TEST_INDEX.md#va-02) | IA_V_A §2; §7 |
+| IA-F3-Q1 | IA-F3 question 1 (W3) | **Medium** (M's grade: V-A-02's cell) | A real SafeProxy can hide a module or owner through `setup`'s `(to, data)` delegatecall; no on-chain view shows it | Fixed-pending-verify (IA-F3b: `safe_creation.py` verifies the creation transaction off chain; check 15, the nonce; IA-M2 Part A: the gate refuses a null `safeCreationTx`) | `418119e6`, `334352d8`, `f5022c21`, runbook `3932bce6`; IA-M2 `2ca3f6e6`; `portal9/iaf-3` | [9 tests](AUDIT_TEST_INDEX.md#iaf3-q1) + [36 Python](AUDIT_TEST_INDEX.md#ia-f3-q1-py) | IA_R3 IA-F3 Q1, IA-F3b; runbook §5.3 step 4 |
+| V-A-03 | IA-V-A | Low (Minor × Possible) | The inflow re-checkpoint list is unbounded per transaction and anyone in the transaction can grow it | Fixed-pending-verify (IA-F2: deduped per account per transaction; not capped, per M; the cost is a §15 line) | `668f2c5c` `portal9/iaf-2` | [2 tests](AUDIT_TEST_INDEX.md#va-03) | IA_V_A §2 |
+| V-A-04 | IA-V-A | Info | The invariant runner's same-transaction model is unproven (no `inflowTotal() == 0` at each handler call) | Fixed-pending-verify (IA-F1: A5 in the `action` modifier and both probes) | `1fcb66df` `portal9/iaf-1` | [1 invariant suite](AUDIT_TEST_INDEX.md#va-04) | IA_V_A §2 |
+| V-A-05 | IA-V-A | Info | Unmarked pools and non-markable lenders lend without inflow | Not fixed in code: a §15 line listed by IA-F2 for the post-verify bump (not yet written) | none | no test | IA_V_A §2; IA_R2 IA-F2 "§15 lines" 1 |
+| V-A-06 | IA-V-A | Info | The lock vault is an unreviewed potential hop | Fixed-pending-verify (closed by construction under deny-by-default, IA-F2; G5 becomes informational) | `668f2c5c` `portal9/iaf-2` | no test (by construction) | IA_V_A §2; IA_R2 IA-F2 "§15 lines" 3 |
+| V-A-07 | IA-V-A | Info | IA3-003's remapping guarantee can be undone by the environment | Fixed-pending-verify (IA-F3: `tools/portal9-deploy` refuses any other resolved remapping set) | `6feb646c` `portal9/iaf-3` | [1 script](AUDIT_TEST_INDEX.md#va-07) | IA_V_A §2 |
+| V-A-08 | IA-V-A | Info | IA3-004's fork-PR path is a green check with nothing run | Not fixed in code: recorded as accepted in the workflow header (IA-F3, comment only); no §15 ref named | `a75643c9` `portal9/iaf-3` | no test (workflow comment) | IA_V_A §2; IA_R3 IA-F3 V-A-08 |
+| V-A-09 | IA-V-A | Info | IA2-001's Safe procedure exists only in NatSpec | Fixed-pending-verify (IA-F3: runbook §5.4) | `1deb3c45` `portal9/iaf-3` | no test (runbook) | IA_V_A §2 |
+| V-A-10 | IA-V-A | Info | Index and change-log drift | Fixed-pending-verify (IA-M2: this entry, the index rows; `make ci` runs `audit-index --strict`) | IA-M2 `portal9/ia-fixed` | `make audit-index` | IA_V_A §2 |
+| N1 | IA-V-B | Info | `DonationProbe` counts every non-`Donated()` revert as a refusal, so I-12's `accepted() == 0` could be vacuous | Fixed-pending-verify (IA-F1) | `1fcb66df` `portal9/iaf-1` | [1 invariant](AUDIT_TEST_INDEX.md#n1) | IA_V_B New issues |
+| N2 | IA-V-B | Info | Layer 2 (credits) has no fuzz or invariant coverage, `q0 = false` untested, R-ESC-1 not asserted across a credit | Fixed-pending-verify (IA-F1: CreditProbe, three IAVB tests) | `1fcb66df` `portal9/iaf-1` | [4 tests](AUDIT_TEST_INDEX.md#n2) | IA_V_B New issues |
+| N3 | IA-V-B | Info | W1's suites never ran with W2's transient ledger, none isolated; the crank gas is a warm one-transaction figure | Fixed-pending-verify (IA-F1: `IAR1Gas` isolated; M: the isolated column is the record) | `0f213a61` `portal9/iaf-1` | [1 test](AUDIT_TEST_INDEX.md#n3) | IA_V_B New issues |
+| N4 | IA-V-B | Info (pending measurement) | Estimated merged typical launch gas ≈ 11.92M against the 12M budget | Measured: IA-M, IA-F1, IA-F2, IA-M2 (see the IA-M2 entry; M's ruling: 12M target, 12.5M / 15M hard) | none (measurement) | the gas tests (IA-M2 entry) | IA_V_B New issues |
+| N5 | IA-V-B | Info | Stale text (`IArgusV6TaxHook.sol:93` PROVISIONAL; `MockPositionManager` comment, `_settle`, `_decrease`) | Fixed-pending-verify (IA-F1; p4a / p4c 45 / 45) | `1fcb66df` `portal9/iaf-1` | no test (NatSpec, test mock) | IA_V_B New issues |
+| N6 | IA-V-B | Info | Spec R-LCK-1's body says no decrease of liquidity; the bytecode now carries `DECREASE_LIQUIDITY(0)` + `TAKE_PAIR` | **Carried** (to the post-verify spec bump; §0.16 wins until then, IA-R1 Q4) | none | no test (spec text) | IA_V_B New issues |
+| N7 | IA-V-B | Info | `address(0)` is accepted on a snipe list after IA1-003 (inert: never `tx.origin`) | Not fixed in code: recorded only (IA-F1 item 8); no acceptance in writing found | none | no test | IA_V_B New issues; IA_R1 IA-F1 item 8 |
+| N8 | IA-V-B | Info | No mutant changes the poke's literal `uint256(0)` (the add-only property) | Fixed-pending-verify (IA-F1: mutant K9, killed by unit tests) | `1fcb66df` `portal9/iaf-1` | [K9's killers](AUDIT_TEST_INDEX.md#n8) | IA_V_B New issues |
 
 ### Portal 8 external audit (2026-09-27), as dispositioned on V6
 
@@ -153,6 +186,101 @@ the map records no fix commit for most rows (question 6); the commits given are 
 | GOV-09 | Portal 8 ext. 2026-09-27 | Info | Decimals guard; hot deployer | Fixed. Map verdict: PROVEN [MAP §2.4]. Touched by IA-3: hot-deployer check holds only partly, IA3-005 (IA3_FINDINGS regression check) | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#gov-09) | §5 step 1, §7 |
 
 ## Entries
+
+### 2026-10-05 — P7-EVENTSCAN (W2): the post-deploy event scan
+
+- **What ran.** Branch `portal9/p7-eventscan` from `75feed18`, head `8d6ca669` (`07478dd6` events and topic0 derived from
+  `src`, no compile; `d8bc818d` the scan; `8d6ca669` README). Merged by IA-M2 (`ac1733c1`). Source:
+  `tools/portal9-eventscan/README.md`.
+- **What it is.** IA3-006's open item ("the absence of anything extra"): the checker reads views, mappings cannot be
+  enumerated, so the tool reads every log the 17 line contracts emitted over the deploy's range, replays each
+  registry, and prints every EXTRA, MISSING, CHANGED and UNKNOWN entry against the set the config implies. Read-only:
+  `eth_chainId`, `eth_blockNumber`, `eth_getLogs` only; no key. Exit 0 clean, 1 differences, 2 bad input or an
+  unclassified src event.
+- **Tests.** 33, offline (a fake transport; fixture logs written by hand from the deploy sequence, not from the expected
+  set); decoding checked against `cast abi-encode` vectors; 8 throwaway mutants killed. Live run on real Arc logs (USDC
+  over three ranges) proved the RPC path; **no Portal 9 event exists on chain yet (n = 0 for the real population)**.
+- **Findings opened / closed:** none (IA3-006's last item now has a tool).
+- **M's answers (IA-M2):** the report is committed on deploy day; run at runbook §5.3 step 10 (`--stage configured`)
+  and at step 12.11 (`--stage final`); each run twice against two different RPCs; the CTO / recovery dry-runs stay
+  read-only; the keccak import from `tools/deploy-config/rpc.py` is fine. IA-M2 wrote the runbook lines.
+
+### 2026-10-05 — IA-F3b (W3): the Safe that hides a module through `setup`'s delegatecall (IA-F3-Q1)
+
+- **What ran.** `portal9/iaf-3` on top of IA-F3: `418119e6` regression first (green by design: it pins the hole), `334352d8`
+  `tools/deploy-config/safe_creation.py` + 35 Python tests, `f5022c21` gate check 15 (the Safe's `nonce()`), `3932bce6`
+  runbook §3.4 / §5.1 / §5.3, `a074059d` report. Then IA-M2 Part A `2ca3f6e6` (below). Source: `IA_R3` IA-F3b.
+- **Finding.** IA-F3-Q1 (Medium, M's grade) → Fixed-pending-verify. A real SafeProxy whose `setup` delegatecall wrote an
+  unlinked module passes every on-chain check (mappings are not enumerable), so the fix is off chain: the creation
+  transaction must be the factory's `createProxyWithNonce` with `setup`'s `(to, data)` zero/empty or exactly the
+  canonical `SafeToL2Setup.setupToL2(<SafeL2>)`, payment 0, and only the expected logs. Check 15 refuses a Safe that
+  has executed anything before bundle 1 (0 at stages A and B; `PORTAL9_SAFE_NONCE` elsewhere, unset fails closed).
+- **Measured first.** `safe_creation.py --samples`: the 13 real creations on Arc, 13 / 13 decoded and admitted (8
+  SafeToL2Setup, 5 none); one carries a 32-byte `0x5afe…` Safe{Wallet} identifier suffix, admitted only in that shape.
+- **Checks** (as the report states them): `make ci` at `3932bce6` **547 passed**, 57 suites; `IA3DeployChecks` 37 / 37;
+  `test/deploy/fork/*` 32 / 32; Python 35 / 35; `safe-creation` live: committed config refused (null), sample 10
+  verified, the same transaction against another Safe refused.
+- **M's answers (IA-M2):** Q1 (a): the gate refuses a null `addresses.safeCreationTx` whenever `addresses.safe` is set,
+  every stage. Q2: the Python tests (safe_creation, measure, eventscan) run in `make ci`. Q3: the rehearsal's needs at
+  the P7-prep re-run. Q4: keep accepting the `0x5afe` suffix. Q5: IA-M2 adds the index rows. Q6: add the hidden-owner
+  test, cheaply. **Done in IA-M2 Part A** (`2ca3f6e6`): Q1 (`_loadConfig` and `_requireNonNull`; the offline test drives
+  all 12 script entry points against the anvil config, which now carries `"safeCreationTx": null`), Q6
+  (`test_hiddenOwnerThroughSetupDelegatecall`), Q2 (`make pytests` in `make ci`; **`measure.py` has 0 unit tests**);
+  Part A also fixed two IA-F3b test helpers, `view` over a `pure` override, a `-D warnings` error a warm cache hid.
+
+### 2026-10-05 — IA-F3 (W3): IA-V-A's V-A-02, V-A-07, V-A-08, V-A-09
+
+- **What ran.** `portal9/iaf-3` from `75feed18`: `7d270cda` V-A-02 regression alone (red), `d3bf50de` the fix, `1deb3c45`
+  runbook §5.4 and §3.4 / §5.1, `a75643c9` workflow header, `6feb646c` V-A-07, `e66bbf19` report. Source: `IA_R3` IA-F3.
+- **Findings.** V-A-02 (Medium) → Fixed-pending-verify: check 14, `extcodehash(safe)` must equal the config's
+  `proxyCodeHashes` entry for its singleton's version (measured from each canonical factory's `proxyCreationCode()` and
+  equal on all 13 real proxies on Arc). Red first: `[FAIL: next call did not revert as expected]` at `7d270cda`.
+  V-A-07 → Fixed-pending-verify (`tools/portal9-deploy` refuses any resolved remapping set but foundry.toml's 8; the
+  build-env script covers all 17 contracts, case E). V-A-09 → Fixed-pending-verify (runbook §5.4). V-A-08: the fork-PR
+  path recorded as accepted (comment only).
+- **The re-scoped controls.** Every "Safe" in `IA3DeployChecks` is now Arc's real SafeProxy runtime over a stand-in
+  singleton; the old mock shape is refused. The index rows now say so (IA-M2).
+- **Checks:** `make ci` **543 passed**, 57 suites; `IA3DeployChecks` 33 / 33; `test/deploy/fork/*` 28 / 28; build-env
+  script exit 0, 17 / 17, E1-E3 refused.
+- **Questions:** Q1 became IA-F3b. Q2 (`IA3_003_build_env.sh` in `make ci`): **not answered in the IA-M2 brief; still
+  open**. Q3 (index and log rows): done in IA-M2. Q4 (anvil config `safeChecks`): the P7-prep re-run (IA-F3b Q3).
+
+### 2026-10-05 — IA-F2 (W2): IA-V-A's V-A-01 (High) and V-A-03 (Low)
+
+- **What ran.** `portal9/iaf-2` from the local `fe2b10ad` (M confirmed the base): `668f2c5c` fix + regression, `a9c2005b`
+  A3, `7067c32e` A7 / A9, `a316f50c` A2 / A4 (fork), `09c8e3fb` I13 / I18 equivalent, `77143667` + `d0defad5` report.
+  Source: `IA_R2` IA-F2.
+- **Findings.** V-A-01 (High) → Fixed-pending-verify: **deny-by-default**, `ArgusV6Token._update` treats every excluded
+  sender (`fromFlag != 0`) as an inflow source, so a `SWEEP` through the PositionManager no longer launders the loan.
+  Red / green: the three `test_IAVA_posmSweep…` tests fail on `fe2b10ad` (kept 923,333 / 509,788 / 920,475) and keep 0
+  after; fork A2 on Arc's PositionManager the same. Every excluded address enumerated before coding; no path breaks
+  safety or accounting. V-A-03 (Low) → Fixed-pending-verify: deduped per account per transaction, not capped (M);
+  ≈ 2,232 gas per listed holder per later accrual. V-A-06 closed by construction.
+- **What deny-by-default broke: test expectations only** (15 failures, all in non-isolated suites): p1b token and
+  escrow isolated; the p8diff harness's `endTx()` taught the new marker; `test_IA2R2b_markedPoolOutflowIsInflowOtherExcludedIsNot`
+  flipped into `test_IAF2_everyExcludedSenderIsAnInflowSource` (the index row renamed by IA-M2).
+- **Checks:** `make ci` **547 / 547** in 60 suites; full-line invariants 18 / 18, 512 × 500, 0 reverts; fork suites one
+  at a time all green except the full-line fork's `e2e_eurc` / `e2e_basket` over the old 12M assert (both under 12.5M;
+  IA-M's `bed87b2a` raised the assert). Mutation: inflow 19 / 19 (I13, I16, I18 equivalent), token 3 / 3.
+- **Gas / sizes.** Typical launch (unit) 11,942,627 (+17,346); worst 13,061,875; Token 7,853 B (+61), TokenFactory
+  11,806 B.
+- **Questions:** Q1 (flags 2 and 3 now labels only): IA-F2 recommends keeping them until the post-verify bump; not
+  answered in the IA-M2 brief. Q2 (`ArgusV6Escrow.t.sol` isolate header) and Q3 (`e2e_basket` in the threshold update):
+  the update was IA-M's `bed87b2a`; both fork flows pass under it at IA-M2 (below).
+
+### 2026-10-05 — IA-F1 (W1): IA-V-B's N1, N2, N3, N5, N7, N8 and IA-V-A's V-A-04
+
+- **What ran.** `portal9/iaf-1` from `75feed18`: `1fcb66df` N1, N2 (CreditProbe, three IAVB tests), A5, N5, N8 (K9);
+  `0f213a61` N3 (`IAR1Gas` isolated); `f5f66c25` report. Source: `IA_R1` IA-F1.
+- **Findings** → Fixed-pending-verify: N1 (`DonationProbe` matches the exact `WrappedError`, `refusedOther == 0`), N2
+  (CreditProbe: quote and token credits in the invariant run, R-ESC-1 asserted across every crank; `q0 = false`
+  covered), N3 (isolated gas), N5 (NatSpec, the p4a mock), N8 (mutant K9, killed by unit tests), V-A-04 (A5:
+  `inflowTotal() == 0` at the start of every handler call). N7: no change, recorded.
+- **Checks:** `make ci` at `0f213a61` **542**, 0 failed; full-line invariants 18 / 18, 512 × 500, 0 reverts
+  (`CreditProbe.credit` 10,062 calls, `DonationProbe.donate` 10,325); fork p4a 8 / 8, full-line fork 4 / 4. Mutation:
+  locker 9 / 9, hook 3 / 3, executor 34 / 34 (**X20 killed by fuzz only**).
+- **M's answers (IA-M2):** Q1: **the isolated gas column is the record** (the warm IA-R1 column stays in IA-R1 as
+  measured then). Q2: **the trader-funded credits stay** (no `deal` to the PoolManager).
 
 ### 2026-10-05 — AL-1: this change log and the test index
 

@@ -272,6 +272,17 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
     claims (**12 at step 12.11**). Add one for every rejection the Safe executes (§5.4 burns a nonce this way), and record
     each in the session log. A Safe transaction that reverts as a whole uses no nonce. A mismatch is a stop: find the
     unexpected Safe transaction in the Safe's history before anything else.
+    **Then the event scan, `--stage configured`** (IA3-006's "nothing extra"; `tools/portal9-eventscan/README.md`; M's
+    answers at IA-M2). The checker confirms what the config names; only the logs show what else was added. Read-only
+    (`eth_chainId`, `eth_blockNumber`, `eth_getLogs`), no key. `<A>` is stage A's first block (Foundry's broadcast record,
+    README). Take `TO=$(cast block-number --rpc-url "$ARC_RPC_URL")` **after** the checker passed, then run it **twice,
+    against two different RPCs** (`$ARC_RPC_URL` and a second, independent endpoint `$ARC_RPC_URL_2`, e.g. M's own
+    node), with the same `--to-block`:
+    `python3 tools/portal9-eventscan/eventscan.py --from-block <A> --to-block "$TO" --stage configured --rpc-url "$ARC_RPC_URL" --report docs/portal9/deploy/portal9-eventscan-step10-rpc1.json`
+    and the same with `--rpc-url "$ARC_RPC_URL_2" --report docs/portal9/deploy/portal9-eventscan-step10-rpc2.json`.
+    Each must print `Portal9 eventscan CLEAN`, and the two reports' `logs.total` must be equal (one RPC that omits
+    logs cannot be detected from itself). Any difference, or unequal totals, is a stop before the canary spends
+    anything. **Commit both reports on deploy day.**
 11. **Verify:** submit the Etherscan inputs and Sourcify; byte-match (§10 step 5).
 12. **The canary, all while launches stay paused** (v2.22 §10 step 6, R18 Q1, R17c; updated in R17d). Launches open
     to the public only at step 12.11. `<lc>`, `<portal>`, `<registry>`, `<desk>` are the predicted LineControl, Portal, CreatorRegistry and
@@ -329,6 +340,13 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
     11. **The checker again, then the Safe unpauses for good** (IA3-006, v2.24 §0.16). **Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0), then `tools/portal9-deploy check
         --rpc-url "$ARC_RPC_URL" --safe-nonce 12` must pass (both builds, the signer set included) immediately before the Safe's
         `LineControl.unpause()`; `launchesPaused()` then prints `false`. A failing checker means no unpause.
+        **Between the checker and the unpause: the event scan, `--stage final`**, the same way as step 10: `TO` taken
+        after this checker passed, run twice against two different RPCs with the same `--to-block`, reports
+        `docs/portal9/deploy/portal9-eventscan-step12-11-rpc1.json` and `-rpc2.json`, each `Portal9 eventscan CLEAN`
+        (exactly one `Launched` per admitted quote and standard basket, the Safe the creator) with equal `logs.total`.
+        Any difference means no unpause, as for the checker. No Safe transaction may run between the scan and the
+        unpause (the scan does not see blocks after `--to-block`). Commit both reports on deploy day. Step 12.9's CTO and
+        recovery dry-runs stay `eth_call` only; they add no log.
 
 ### 5.4 After launch: the Safe approves a payout change (IA2-001, v2.24 §0.16; IA-V-A V-A-09)
 

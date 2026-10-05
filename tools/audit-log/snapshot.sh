@@ -60,7 +60,7 @@ def ok(*a):
     return subprocess.run(["git", "--no-optional-locks", *a], capture_output=True).returncode == 0
 absent, older = {}, {}
 for r in check.parse_index(text):
-    f = check.TEST_ROOT + r["path"]
+    f = check.posixpath.normpath(check.TEST_ROOT + r["path"])  # IA-M2: ../tools/ rows
     if r["home"] and ok("merge-base", "--is-ancestor", r["home"], sha):
         continue
     (older if ok("cat-file", "-e", f"{sha}:{f}") else absent).setdefault(f, set()).add(r["home"])

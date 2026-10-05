@@ -52,7 +52,9 @@ replayed final state (including activity counts per event), and every difference
 
 ## Where it goes in the runbook (`PORTAL9_DEPLOY_SCRIPTS_REPORT.md` §5.3)
 
-The runbook line is for M or W3 to add; this branch does not edit the runbook. The proposed text:
+**Added to the runbook by IA-M2** (M's answers): step 10 with `--stage configured` and step 12.11 with `--stage final`,
+each run twice against two different RPCs with the same `--to-block`, both reports committed on deploy day. The
+runbook's text is authoritative; the original proposal was:
 
 - **Step 12.11**, between the checker and the Safe's `LineControl.unpause()`: run
   `python3 tools/portal9-eventscan/eventscan.py --from-block <stage A's first block> --to-block $(cast block-number --rpc-url "$ARC_RPC_URL") --stage final --rpc-url "$ARC_RPC_URL" --report docs/portal9/deploy/portal9-eventscan-report.json`.

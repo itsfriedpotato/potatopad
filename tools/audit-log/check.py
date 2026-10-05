@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Check docs/portal9/audit/AUDIT_TEST_INDEX.md against git.
 
-Every index row names a test as `test/<path>::<function>` (or a script, `test/<path>.sh`, with no function) and, in its
-"Passes on" column, the commit the source report ran it on (the row's home commit: the first 8-40 hex SHA in that
+Every index row names a test as `test/<path>::<function>` (or a script, `test/<path>.sh`, with no function; or, since
+IA-M2, a Python unit test of an off-chain tool, `../tools/<path>/test_<x>.py::<Class>.<method>`, found as `def <method>(`)
+and, in its "Passes on" column, the commit the source report ran it on (the row's home commit: the first 8-40 hex SHA in that
 cell). For each row this checks, read-only, that the file exists and that `function <name>(` appears in it:
 
   - at REF, when the home commit is REF or an ancestor of REF (the fix is on this line);
@@ -24,13 +25,15 @@ not in the local object store is a miss ("run git fetch").
 Exit 0 when every row resolves; 1 with the list of misses; 2 on a usage or git error.
 """
 import argparse
+import posixpath
 import re
 import subprocess
 import sys
 
 INDEX = "docs/portal9/audit/AUDIT_TEST_INDEX.md"
 TEST_ROOT = "contracts-portal9/"  # index paths are relative to contracts-portal9/, like every forge command
-TEST_REF = re.compile(r"`(test/[^`:\s]+?\.(?:t\.)?sol)::(\w+)`|`(test/[^`\s]+?\.sh)`")
+TEST_REF = re.compile(r"`(test/[^`:\s]+?\.(?:t\.)?sol)::(\w+)`|`(test/[^`\s]+?\.sh)`"
+                      r"|`(\.\./tools/[^`:\s]+?/test_\w+\.py)::(?:\w+\.)?(\w+)`")
 SHA = re.compile(r"\b[0-9a-f]{8,40}\b")
 
 
@@ -47,7 +50,7 @@ def resolve(ref):
 
 
 def show(commit, path):
-    p = git("show", f"{commit}:{path}", check=False)
+    p = git("show", f"{commit}:{posixpath.normpath(path)}", check=False)  # ../tools/ rows: contracts-portal9/../tools
     return p.stdout if p.returncode == 0 else None
 
 
@@ -69,8 +72,10 @@ def parse_index(text):
             continue
         if m.group(1):
             path, name = m.group(1), m.group(2)
-        else:
+        elif m.group(3):
             path, name = m.group(3), None
+        else:
+            path, name = m.group(4), m.group(5)
         shas = SHA.findall(c[5])
         rid = re.sub(r"<[^>]+>", "", c[0]).strip()
         rows.append(dict(line=n, id=rid, path=path, name=name, home=shas[0] if shas else None))
@@ -119,7 +124,7 @@ def main():
     if a.list_files:
         seen = []
         for r in rows:
-            f = TEST_ROOT + r["path"]
+            f = posixpath.normpath(TEST_ROOT + r["path"])
             if f not in seen and show(ref, f) is not None:
                 seen.append(f)
         print("\n".join(seen))
@@ -151,7 +156,8 @@ def main():
         if body is None:
             misses.append((r, f"file {TEST_ROOT}{r['path']} missing at {label}"))
             continue
-        if r["name"] and not re.search(r"\bfunction\s+" + re.escape(r["name"]) + r"\s*\(", body):
+        kw = "def" if r["path"].endswith(".py") else "function"
+        if r["name"] and not re.search(r"\b" + kw + r"\s+" + re.escape(r["name"]) + r"\s*\(", body):
             misses.append((r, f"function {r['name']} not in {r['path']} at {label}"))
             continue
         if where == ref:

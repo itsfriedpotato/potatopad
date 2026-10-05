@@ -16,7 +16,9 @@ everything from the repository root. Neither tool writes git state or opens a ne
    `| ID | `test/<path>::<function>` | kind | run command | fails on | passes on | source |`. Paths are relative to
    `contracts-portal9/`. The **first SHA in "Passes on" is the row's home commit**: the commit whose report ran it
    green. Put an `<a id="<id>"></a>` anchor on the first row of a new ID so the master table can link to it. A script
-   test is written `` `test/<path>.sh` `` with no function. A finding with no test goes in the "no test" list of its
+   test is written `` `test/<path>.sh` `` with no function. A Python unit test of an off-chain tool (IA-M2) is written
+   `` `../tools/<dir>/test_<x>.py::<Class>.<method>` `` (still relative to `contracts-portal9/`), and the check looks for
+   `def <method>(`; `make pytests` runs them. A finding with no test goes in the "no test" list of its
    section, and gets a question in the entry.
 4. **Check** (below) before committing, then commit the three changes together.
 
@@ -29,7 +31,7 @@ python3 tools/audit-log/check.py --index docs/portal9/audit/AUDIT_TEST_INDEX.md 
 python3 tools/audit-log/check.py --ref origin/portal9/ia-fixed --strict           # after IA-M: every row at the merged head
 ```
 
-For every row it checks that the file exists and that `function <name>(` is in it. A row whose home commit is in the
+For every row it checks that the file exists and that `function <name>(` (`def <name>(` for a Python row) is in it. A row whose home commit is in the
 checked ref is checked at the ref; a row whose fix is on a branch the ref does not contain yet (e.g. `ia-fix-2` seen from
 `ia-fix-1`) is checked at its home commit and counted as "resolved at their home commit". `--strict` turns those into
 misses: use it once the fix branches are merged. A home commit missing from the local object store is a miss: run
