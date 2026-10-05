@@ -24,6 +24,9 @@ python3 tools/deploy-config/measure.py --head-block 24004120 --write
 # P7: propose from the head (or any block); the fork test then needs its PIN moved to the same block
 python3 tools/deploy-config/measure.py --block <head> --no-head --write
 
+# IA-R3d 2: --config <path> makes --write (and --safe-only --write) read and write that file, keeping its addresses
+python3 tools/deploy-config/measure.py --config docs/portal9/deploy/portal9-deploy-config.anvil.json --safe-only --write
+
 # Check the written file on a fork (reads ARC_RPC_URL only, no fallback: v2.23 §0.15 R17d Q5)
 cd contracts-portal9 && forge test --match-path test/deploy/fork/ArgusV6DeployConfig.t.sol -vv
 ```

@@ -146,18 +146,18 @@ cd contracts-portal9 && forge script script/DeployPortal9Line.s.sol:DeployPortal
 
 | Input | Where | Rule |
 |---|---|---|
-| Safe | `addresses.safe` | new Safe **v1.4.1 or v1.5.0** proxy, plain or L2 (its singleton in `safeChecks.singletons`, its `VERSION()` that singleton's `singletonVersions` entry; any other version is refused), no module, no guard, the module-guard slot empty (on every version, IA-R3c), fallback handler zero or the CompatibilityFallbackHandler of its version (`safeChecks.fallbackHandlers`), the singleton's and a non-zero handler's code hash equal to `safeChecks.singletonCodeHashes` / `fallbackHandlerCodeHashes` (IA-R3c), threshold ≥ 2, neither the deploy key, the pauser nor any `addresses.hotKeys` entry an owner; every point checked by the gate and the checker (§10 step 1, IA3-005, IA-R3b, IA-R3c) |
+| Safe | `addresses.safe` | new Safe **v1.4.1 or v1.5.0** proxy, plain or L2 (its singleton in `safeChecks.singletons`, its `VERSION()` that singleton's `singletonVersions` entry; any other version is refused), no module, no guard, the module-guard slot empty (on every version, IA-R3c), fallback handler zero or the CompatibilityFallbackHandler of its version (`safeChecks.fallbackHandlers`), the singleton's and a non-zero handler's code hash equal to `safeChecks.singletonCodeHashes` / `fallbackHandlerCodeHashes` (IA-R3c), threshold ≥ 2, neither the deploy key, the pauser, any `addresses.hotKeys` entry, nor a non-null `addresses.canaryTrader` / `keeper` an owner; every point checked by the gate and the checker (§10 step 1, IA3-005, IA-R3b, IA-R3c, IA-R3d) |
 | Pauser | `addresses.pauser` | a separate key; can only pause; not a Safe owner (the gate refuses it, IA-R3b Q3) |
 | Deploy key | `addresses.deployer` | not the hot EOA; signs stages A and B only |
-| Hot keys | `addresses.hotKeys` (a list; committed empty) | every EOA that signs operationally: the canary trader, keeper or crank keys, desk ops. M fills it with the deploy addresses. None may be a Safe owner, null, or the Safe (the gate and the checker refuse; IA-R3c 3). `measure.py --write` keeps it |
+| Hot keys | `addresses.hotKeys` (a list; committed empty) | every EOA that signs operationally: the canary trader, keeper or crank keys, desk ops. M fills it with the deploy addresses. None may be a Safe owner, null, or the Safe (the gate and the checker refuse; IA-R3c 3). The gate and the checker check `hotKeys` ∪ {`canaryTrader`, `keeper`} (each when non-null), so those two need not be listed; listing them too is harmless (IA-R3d 1). `measure.py --write` keeps it |
 | Buyback / team wallets | `addresses.buybackWallet`, `teamWallet` | FeeRouter constructor + bundle 1 |
 | Lock vault | `addresses.lockVault` | Redbullish's, deployed and verified first (§10 step 3.4, DEC-4); must have code |
-| Re-measured values (P7) | `tools/deploy-config/measure.py --block <head> --no-head --write`, approved by M | v2.18 §0.10 |
+| Re-measured values (P7) | `tools/deploy-config/measure.py --block <head> --no-head --write`, approved by M (`--config <path>` for a file other than the mainnet config, IA-R3d 2) | v2.18 §0.10 |
 | Basket funding | the Safe holds bundle 2's unit amounts | §3.3 |
 | Signer set (3, threshold 2) | `line.identitySigners.signers` (3 addresses, ascending); the Safe calls `IdentityClaims.setSignerSet` with them **before** the checker, which requires them (§5.3 steps 9-10) | v2.14, IA3-006 |
 | A funded deploy key | ~41.1M gas of USDC (Arc gas) for 25 transactions | §6 |
-| Canary trader | `addresses.canaryTrader`: a team wallet M names (not the Safe, checked; not the deploy key). Null refuses at the canary (its scripts and `bundle --rpc-url`), not at the deploy stages | v2.22 R17c Q5 |
-| Keeper | `addresses.keeper`: the production keeper wallet, so the canary proves its real path (not the Safe, checked). Same null rule | v2.22 R17c Q5 |
+| Canary trader | `addresses.canaryTrader`: a team wallet M names (not the Safe, checked; not the deploy key). Null refuses at the canary (its scripts and `bundle --rpc-url`), not at the deploy stages. Non-null, it is a hot key: the gate and the checker refuse it as a Safe owner (IA-R3d 1) | v2.22 R17c Q5, IA-R3d |
+| Keeper | `addresses.keeper`: the production keeper wallet, so the canary proves its real path (not the Safe, checked). Same null rule; same hot-key rule (IA-R3d 1) | v2.22 R17c Q5, IA-R3d |
 | Canary funding | the treasury → the Safe: each canary seed (1 cent of each quote; the baskets' constituents for theirs) plus the trader's buys, which the Safe sends on in its canary-fund Safe transaction (~$2,940: 8 × $50 per launch at the live price + 5%, a basket's as constituents) | v2.21 R18 Q3, v2.22 R17c Q5 |
 
 ### 5.2 R18, the rehearsal (done; v2.20 §10 step 0)

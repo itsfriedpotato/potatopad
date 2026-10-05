@@ -11,6 +11,7 @@ Usage (from the repo root; Python 3 standard library only):
     python3 tools/deploy-config/measure.py --block 24500000        # P7: propose from another block
     python3 tools/deploy-config/measure.py --no-head               # pin only
     python3 tools/deploy-config/measure.py --safe-only --write     # only the safeChecks block (IA-R3b), nothing else
+    python3 tools/deploy-config/measure.py --config <path> ...     # IA-R3d 2: read and write another config file
 
 A HAND-RUN TOOL (v2.24 §0.16, IA-0 Q2), like tools/p4b-crank-replay, tools/portal8-baseline and tools/v4-pin (v2.23
 §0.15 R16d Q4): CI and `make` never run it, and it KEEPS ITS RPC FALLBACKS (rpc.py: ARC_RPC_URL first if set, then
@@ -135,7 +136,8 @@ INPUT_ADDRESSES = ["safe", "pauser", "deployer", "buybackWallet", "teamWallet", 
 # v2.22 R17c Q5: kept from the existing file on --write, like INPUT_ADDRESSES; required by the canary only
 CANARY_ADDRESSES = ["canaryTrader", "keeper"]
 # IA-R3c 3: addresses.hotKeys, every EOA that signs operationally (canary trader, keeper or crank keys, desk ops). The
-# deploy gate and the checker refuse any of them as a Safe owner. Empty here; M fills it; kept on --write.
+# deploy gate and the checker refuse any of them as a Safe owner. Empty here; M fills it; kept on --write. IA-R3d 1:
+# the gate and the checker also refuse a non-null canaryTrader or keeper as an owner, listed here or not.
 HOT_KEYS = "hotKeys"
 
 # ---------------------------------------------------------------- ABI bits
@@ -620,9 +622,10 @@ def measure_safe(rpc, block):
                     "1.5.0: the gate compiles in that set), getOwners() answers and excludes the deploy key, "
                     "threshold >= 2, no module (getModulesPaginated), no guard (GuardManager's slot), no module guard "
                     "(v1.5.0 ModuleManager's MODULE_GUARD_STORAGE_SLOT, empty on every version: IA-R3c), the pauser "
-                    "and every addresses.hotKeys entry not an owner (IA-R3b, IA-R3c); and (M's Q2 answer) the fallback "
-                    "handler (FallbackManager's slot) is zero or the `fallbackHandlers` entry whose version is the "
-                    "Safe's. IA-R3c: extcodehash of the singleton, and of a non-zero handler, must equal its "
+                    "and every addresses.hotKeys entry not an owner (IA-R3b, IA-R3c), nor addresses.canaryTrader or "
+                    "addresses.keeper when non-null (hot keys without being listed; IA-R3d); and (M's Q2 answer) the "
+                    "fallback handler (FallbackManager's slot) is zero or the `fallbackHandlers` entry whose version "
+                    "is the Safe's. IA-R3c: extcodehash of the singleton, and of a non-zero handler, must equal its "
                     "`singletonCodeHashes` / `fallbackHandlerCodeHashes` entry. "
                     "Each singleton's VERSION() and every contract's runtime code hash were read on Arc at "
                     "measuredAtBlock by tools/deploy-config/measure.py (eth_call, eth_getCode, read-only); each code "
@@ -785,13 +788,17 @@ def main():
     ap.add_argument("--block", type=int, default=PIN_BLOCK, help="block the proposal is computed at (default the pin)")
     ap.add_argument("--no-head", action="store_true", help="skip the current-head re-measurement")
     ap.add_argument("--head-block", type=int, help="fix the 'head' block (reproducible re-runs)")
-    ap.add_argument("--write", action="store_true", help=f"write {os.path.relpath(CONFIG_PATH, REPO)}")
+    ap.add_argument("--config", default=CONFIG_PATH,
+                    help=f"the config file --write reads and writes (default {os.path.relpath(CONFIG_PATH, REPO)})")
+    ap.add_argument("--write", action="store_true", help="write the --config file")
     ap.add_argument("--measurements", default=os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-deploy-measurements.json"))
     ap.add_argument("--history-days", type=float, default=HISTORY_DAYS, help="liquidity history length (default 7)")
     ap.add_argument("--safe-only", action="store_true",
                     help="measure only the safeChecks block at --block; with --write, replace only that block")
     args = ap.parse_args()
     globals()["HISTORY_DAYS"] = args.history_days
+    path = os.path.abspath(args.config)  # IA-R3d 2: --write reads and writes this file (its addresses kept as before)
+    shown = os.path.relpath(path, REPO) if path.startswith(REPO + os.sep) else path
 
     rpc = Rpc(verbose=True)
     cid = int(rpc.call("eth_chainId", [], cache=False), 16)
@@ -801,13 +808,13 @@ def main():
         print(f"measuring the Safe contracts at block {args.block:,}")
         sc = measure_safe(rpc, args.block)
         if args.write:  # every other key is kept byte-for-byte (the file is json.dump(indent=2) output)
-            with open(CONFIG_PATH) as f:
+            with open(path) as f:
                 cfg = json.load(f)
             cfg["safeChecks"] = sc
-            with open(CONFIG_PATH, "w") as f:
+            with open(path, "w") as f:
                 json.dump(cfg, f, indent=2)
                 f.write("\n")
-            print(f"wrote safeChecks in {os.path.relpath(CONFIG_PATH, REPO)} ({os.path.getsize(CONFIG_PATH):,} bytes)")
+            print(f"wrote safeChecks in {shown} ({os.path.getsize(path):,} bytes)")
         print(f"done in {time.time() - t0:.0f}s; {rpc.requests} requests, {rpc.cache_hits} cache hits")
         return
     print(f"measuring at the proposal block {args.block:,}")
@@ -864,17 +871,17 @@ def main():
         print(f"  basket {b['name']}: units {b['unitAmounts']} expected ${int(b['expectedUsd1e18']) / 1e18:.6f}")
     print(f"  zap whitelist {cfg['zapPoolWhitelist']}")
     if args.write:
-        if os.path.exists(CONFIG_PATH):  # keep the input addresses M or the team filled in (v2.18 Q6)
-            with open(CONFIG_PATH) as f:
+        if os.path.exists(path):  # keep the input addresses M or the team filled in (v2.18 Q6)
+            with open(path) as f:
                 old = json.load(f).get("addresses", {})
             for k in INPUT_ADDRESSES + CANARY_ADDRESSES + [HOT_KEYS]:
                 if old.get(k):
                     cfg["addresses"][k] = old[k]
-        os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
-        with open(CONFIG_PATH, "w") as f:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
             json.dump(cfg, f, indent=2)
             f.write("\n")
-        print(f"wrote {os.path.relpath(CONFIG_PATH, REPO)} ({os.path.getsize(CONFIG_PATH):,} bytes)")
+        print(f"wrote {shown} ({os.path.getsize(path):,} bytes)")
     print(f"done in {time.time() - t0:.0f}s; {rpc.requests} requests, {rpc.cache_hits} cache hits")
 
 
