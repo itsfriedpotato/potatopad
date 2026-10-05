@@ -90,7 +90,7 @@ interface IArgusV6TaxHook {
     function currentSurchargeBps(address origin, bool isBuy) external view returns (uint256);
 
     /// @notice Pool-orientation tick, clamped to `refTick +/- MAX_STEP * (b - refBlock)` (R-HOOK-8). The executor
-    ///         converts it to the buy direction (R-EX-2). `MAX_STEP = 10` is PROVISIONAL (E1a) until P4.
+    ///         converts it to the buy direction (R-EX-2). `MAX_STEP = 10` is DECIDED (E1a, DEC-1; v2.17 §6.14).
     function effectiveRefTick() external view returns (int24);
 
     /// @notice Read by the lane executor: `keccak(key) == hook.poolId()` (R-EX-1, EXEC-03).

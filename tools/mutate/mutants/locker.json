@@ -55,6 +55,12 @@
    "desc": "the residue swept to the locker instead of the executor (it would stay in the locker)",
    "find": "        params[5] = abi.encode(Currency.wrap(c0), msg.sender);",
    "replace": "        params[5] = abi.encode(Currency.wrap(c0), address(this));"
+  },
+  {
+   "id": "K9",
+   "desc": "the poke becomes a real decrease of 1 liquidity (N8, IA-V-B: add-only rests on the literal 0)",
+   "find": "        params[0] = abi.encode(id, uint256(0), uint128(0), uint128(0), bytes(\"\"));",
+   "replace": "        params[0] = abi.encode(id, uint256(1), uint128(0), uint128(0), bytes(\"\"));"
   }
  ]
 }

@@ -14,14 +14,20 @@ import {BalanceDelta} from "v4-core/types/BalanceDelta.sol";
 import {ModifyLiquidityParams, SwapParams} from "v4-core/types/PoolOperation.sol";
 import {Currency} from "v4-core/types/Currency.sol";
 import {IHooks} from "v4-core/interfaces/IHooks.sol";
+import {Hooks} from "v4-core/libraries/Hooks.sol";
+import {CustomRevert} from "v4-core/libraries/CustomRevert.sol";
 import {DeltaResolver} from "v4-periphery/src/base/DeltaResolver.sol";
+import {IPositionManager} from "v4-periphery/src/interfaces/IPositionManager.sol";
 import {ArgusV6Escrow} from "../../src/ArgusV6Escrow.sol";
+import {ArgusV6Locker} from "../../src/ArgusV6Locker.sol";
 import {ArgusV6Fees} from "../../src/libraries/ArgusV6Fees.sol";
 import {IArgusV6Token} from "../../src/interfaces/IArgusV6Token.sol";
 import {IArgusV6TaxHook} from "../../src/interfaces/IArgusV6TaxHook.sol";
 import {IArgusV6FeeRouter} from "../../src/interfaces/IArgusV6FeeRouter.sol";
 import {IArgusV6LaneExecutor} from "../../src/interfaces/IArgusV6LaneExecutor.sol";
 import {IArgusV6TakeoverDesk} from "../../src/interfaces/IArgusV6TakeoverDesk.sol";
+import {IArgusV6Portal} from "../../src/interfaces/IArgusV6Portal.sol";
+import {IArgusV6Basket} from "../../src/interfaces/IArgusV6Baskets.sol";
 import {
     Claim,
     CrankGroup,
@@ -35,7 +41,7 @@ import {
     RouterLeg,
     TaxHookConfig
 } from "../../src/types/ArgusV6Types.sol";
-import {MockBlocklistToken} from "../p1a/mocks/MockTokens.sol";
+import {MockBlocklistToken, MockERC20D} from "../p1a/mocks/MockTokens.sol";
 import {MockUniV3Pool} from "../p1a/mocks/PriceVenueMocks.sol";
 import {FullLineUnitBase} from "./FullLineUnitBase.sol";
 
@@ -65,7 +71,10 @@ contract OutsiderLiquidity is IUnlockCallback {
 /// @notice I-12 probe (v2.24, IA1-001): anyone's `PoolManager.donate` to a launch pool, in either currency or both.
 ///         The hook (0x28EC) must refuse every one. If the PoolManager ever accepts one, the callback reverts with
 ///         `Donated()` (nothing is paid, and an accepted donation is told apart from a refusal) and `accepted` counts
-///         it. Kept outside the fixture contract, which is at the assembler's code-size limit.
+///         it. IA-F1 (IA-V-B N1): a refusal counts only when its revert data is exactly the hook's wrapped
+///         `DonationRefused`; any other revert (a wrong probe key would give `PoolNotInitialized`, say) is
+///         `refusedOther`, which I-12 requires to stay 0, so `accepted == 0` cannot hold vacuously.
+///         Kept outside the fixture contract, which is at the assembler's code-size limit.
 contract DonationProbe is IUnlockCallback {
     error Donated();
 
@@ -73,6 +82,7 @@ contract DonationProbe is IUnlockCallback {
     address immutable owner;
     uint256 public attempts;
     uint256 public accepted;
+    uint256 public refusedOther;
 
     constructor(IPoolManager pm_) {
         pm = pm_;
@@ -82,6 +92,7 @@ contract DonationProbe is IUnlockCallback {
     /// @notice The fuzzer's action (this probe is a second invariant target): one donation of `a0` / `a1` (each below
     ///         1e24) to launch `i % 5`'s pool.
     function donate(uint256 i, uint256 a0, uint256 a1) external {
+        ArgusV6FullLineInvariantTest(owner).inflowBoundary(); // A5 (IA-V-A V-A-04)
         (address token, address quote,, address hook,,) = ArgusV6FullLineInvariantTest(owner).lsOf(i % 5);
         (address c0, address c1) = token < quote ? (token, quote) : (quote, token);
         PoolKey memory key = PoolKey(Currency.wrap(c0), Currency.wrap(c1), 0x800000, 200, IHooks(hook));
@@ -91,13 +102,99 @@ contract DonationProbe is IUnlockCallback {
         } catch (bytes memory err) {
             // forge-lint: disable-next-line(unsafe-typecast) -- the selector is the first four bytes by definition
             if (bytes4(err) == Donated.selector) ++accepted;
+            else if (keccak256(err) != keccak256(_refused(hook))) ++refusedOther;
         }
+    }
+
+    /// @dev The exact revert a refused donation carries: the PoolManager wraps the hook's `DonationRefused`.
+    function _refused(address hook) internal pure returns (bytes memory) {
+        return abi.encodeWithSelector(
+            CustomRevert.WrappedError.selector,
+            hook,
+            IHooks.beforeDonate.selector,
+            abi.encodeWithSelector(IArgusV6TaxHook.DonationRefused.selector),
+            abi.encodeWithSelector(Hooks.HookCallFailed.selector)
+        );
     }
 
     function unlockCallback(bytes calldata data) external returns (bytes memory) {
         (PoolKey memory key, uint256 a0, uint256 a1) = abi.decode(data, (PoolKey, uint256, uint256));
         pm.donate(key, a0, a1, "");
         revert Donated();
+    }
+}
+
+/// @notice IA-F1 (IA-V-B N2, "Add" 4): a credit on a launch's own position WITHOUT a donation, so the locker's
+///         layer-2 path (`DECREASE_LIQUIDITY(0)` + `TAKE_PAIR`, v2.24 §0.16) runs under fuzzing on the full line.
+///         `credit` raises launch `i % 5`'s `feeGrowthGlobal{0,1}X128` (StateLibrary's `Pool.State` slot + 1 / + 2) by
+///         `ceil(f * 2^128 / L)`, L being the position's liquidity (the pool's only liquidity, R-HOOK-12), so the
+///         position accrues exactly `f`, and gives the PoolManager `f` of that currency, as a donation's settle would:
+///         the quote is minted (the basket through its own `mint`), the launch token is paid by one of the three
+///         traders. Side 0: quote, 1: launch token, 2: both. The next executed LIQUIDITY crank of that launch resolves
+///         it; the fixture's `actCrank` then checks I-12 and R-ESC-1 across it. A second invariant target, as
+///         `DonationProbe` (the fixture is at the assembler's code-size limit); only `credit` is fuzzed.
+contract CreditProbe {
+    using StateLibrary for IPoolManager;
+
+    Vm constant VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
+    uint256 constant Q128 = 1 << 128;
+
+    IPoolManager immutable pm;
+    IPositionManager immutable posm;
+    IArgusV6Portal immutable portal;
+    IArgusV6Basket immutable basket;
+    address immutable owner;
+    uint256 public quoteCredits;
+    uint256 public tokenCredits;
+
+    constructor(IPoolManager pm_, IPositionManager posm_, IArgusV6Portal portal_, address basket_) {
+        (pm, posm, portal, basket, owner) = (pm_, posm_, portal_, IArgusV6Basket(basket_), msg.sender);
+    }
+
+    function credit(uint256 i, uint256 side, uint256 amt, uint256 actor) external {
+        ArgusV6FullLineInvariantTest t = ArgusV6FullLineInvariantTest(owner);
+        t.inflowBoundary(); // A5 (IA-V-A V-A-04)
+        (address token, address quote,,,,) = t.lsOf(i % 5);
+        LaunchRecord memory r = portal.launches(token);
+        uint256 l = posm.getPositionLiquidity(r.positionId);
+        side = side % 3;
+        if (side != 1) {
+            uint256 f = 1 + amt % (5_000 * 10 ** IDecimals(quote).decimals()); // up to 5,000 quote units
+            _mintTo(quote, address(pm), f);
+            _raise(r.poolId, r.tokenIsToken0 ? 2 : 1, f, l);
+            ++quoteCredits;
+        }
+        if (side != 0) {
+            // forge-lint: disable-next-line(unsafe-typecast) -- the three fixture traders
+            address who = [address(0xA11CE), address(0xB0B), address(0xCA201)][actor % 3];
+            uint256 bal = IERC20(token).balanceOf(who);
+            if (bal < 10) return;
+            uint256 f = 1 + (amt >> 8) % (bal / 10); // up to a tenth of the trader's tokens
+            VM.prank(who);
+            // forge-lint: disable-next-line(erc20-unchecked-transfer)
+            IERC20(token).transfer(address(pm), f);
+            _raise(r.poolId, r.tokenIsToken0 ? 1 : 2, f, l);
+            ++tokenCredits;
+        }
+    }
+
+    /// @dev `feeGrowthGlobal{offset - 1}X128` up by `ceil(f * 2^128 / l)`: the position accrues exactly `f`.
+    function _raise(bytes32 poolId, uint256 offset, uint256 f, uint256 l) internal {
+        bytes32 slot = bytes32(uint256(StateLibrary._getPoolStateSlot(PoolId.wrap(poolId))) + offset);
+        VM.store(
+            address(pm), slot, bytes32(uint256(VM.load(address(pm), slot)) + FullMath.mulDivRoundingUp(f, Q128, l))
+        );
+    }
+
+    function _mintTo(address asset, address to, uint256 amount) internal {
+        if (asset != address(basket)) return MockERC20D(asset).mint(to, amount);
+        address[] memory cs = basket.constituents();
+        uint256[] memory need = basket.amountsFor(amount, true);
+        for (uint256 k; k < cs.length; ++k) {
+            MockERC20D(cs[k]).mint(address(this), need[k]);
+            IERC20(cs[k]).approve(address(basket), need[k]);
+        }
+        basket.mint(amount, to);
     }
 }
 
@@ -249,6 +346,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     FullLineHandler handler;
     OutsiderLiquidity outsider;
     DonationProbe public donor;
+    CreditProbe public creditor;
     LaunchParams pausedLaunch;
 
     // ---------------------------------------------------------------- ghosts
@@ -277,6 +375,11 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     uint256 public crankReverts;
     uint256 public crankRevertsDelta; // v2.24: reverts carrying the PositionManager's DeltaNotNegative (IA1-001)
     uint256 public crankRevertsAR5;
+    uint256 public inflowChecks; // A5: handler calls that started with inflowTotal() == 0 on every launch token
+    uint256 public creditsReturned; // IA-F1: executed LIQUIDITY cranks that resolved a credit (CreditReturned)
+    uint256 public creditIncome; // IA-F1: of those, the ones where part of a quote credit was escrow income
+    uint256 public receiptsBad; // IA-F1: R-ESC-1 across a crank
+    uint256 creditIncomeLaunch; // 1 + the launch whose receipts a credit raised in this action (I-7 is exact there)
     uint256 public crankBad;
     string public crankBadWhy;
     uint256[5] firstCrankBlock;
@@ -351,12 +454,17 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
         routerTokens = [USDC, address(qb), Q18, address(basket)];
         outsider = new OutsiderLiquidity(pm);
         donor = new DonationProbe(pm);
+        creditor = new CreditProbe(pm, posm, portal, address(basket));
         handler = new FullLineHandler(this);
         targetContract(address(handler));
         // v2.24 (IA1-001): donations, refused by every launch hook. Only `donate` is fuzzed on the probe.
-        bytes4[] memory donateOnly = new bytes4[](1);
-        donateOnly[0] = DonationProbe.donate.selector;
-        targetSelector(FuzzSelector(address(donor), donateOnly));
+        bytes4[] memory only = new bytes4[](1);
+        only[0] = DonationProbe.donate.selector;
+        targetSelector(FuzzSelector(address(donor), only));
+        // IA-F1: credits on a launch's own position without a donation. Only `credit` is fuzzed on the probe.
+        only = new bytes4[](1);
+        only[0] = CreditProbe.credit.selector;
+        targetSelector(FuzzSelector(address(creditor), only));
     }
 
     function _setUpLaunch(uint256 i, address quote, bool quoteLow, PayoutConfig memory payout, uint16 b, uint16 s)
@@ -386,19 +494,43 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
         _;
     }
 
-    /// @dev Every action: accrual snapshots before; after it, the reference-step check (I-12) and, for any action but a
-    ///      swap, the accrual-unchanged check (I-7).
+    /// @dev Every action: the inflow boundary (A5) and accrual snapshots before; after it, the reference-step check
+    ///      (I-12) and, for any action but a swap, the accrual-unchanged check (I-7). IA-F1: a crank that books part of
+    ///      a quote credit as escrow income (above `drawn[LIQUIDITY]`, R-ESC-9) moves that launch's receipts by an
+    ///      amount `actCrank` checks exactly (R-ESC-1), so I-7 skips that one launch for that one action.
     modifier action(bool isSwap) {
+        bytes32[5] memory acc = _actionBefore();
+        _;
+        _actionAfter(acc, isSwap);
+    }
+
+    function _actionBefore() internal returns (bytes32[5] memory acc) {
         require(msg.sender == address(handler), "handler only");
-        bytes32[5] memory acc;
+        _inflowBoundary();
+        creditIncomeLaunch = 0;
         for (uint256 i; i < N; ++i) {
             acc[i] = _accrual(i);
         }
-        _;
+    }
+
+    function _actionAfter(bytes32[5] memory acc, bool isSwap) internal {
         for (uint256 i; i < N; ++i) {
-            if (!isSwap && _accrual(i) != acc[i]) ++accrualOutsideSwap;
+            if (!isSwap && creditIncomeLaunch != i + 1 && _accrual(i) != acc[i]) ++accrualOutsideSwap;
             _checkRef(i);
         }
+    }
+
+    /// @notice A5 (IA-V-A V-A-04): every handler call (the fixture's actions and both probes) starts a transaction with
+    ///         no inflow on any launch token, so the runner's model is one a chain can reach (inflow is transient).
+    function inflowBoundary() external {
+        _inflowBoundary();
+    }
+
+    function _inflowBoundary() internal {
+        for (uint256 i; i < N; ++i) {
+            assertEq(IArgusV6Token(ls[i].token).inflowTotal(), 0, "A5: inflowTotal() != 0 at a handler call's start");
+        }
+        ++inflowChecks;
     }
 
     function _hook(uint256 i) internal view returns (CheckpointHook) {
@@ -617,6 +749,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
         uint256 budLiq = e.laneBudget(Lane.LIQUIDITY);
         uint256 minRaw = e.minCrankRaw();
         bytes32 s0 = _execState(l.token);
+        uint256[3] memory r0 = [e.receipts(), e.drawn(Lane.LIQUIDITY), IArgusV6Token(l.token).totalAccruedRaw()];
         ++crankCalls;
         vm.recordLogs();
         vm.startPrank(KEEPER, KEEPER);
@@ -652,6 +785,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
             if (_spotTickUp(l.token) > anchorUp + ArgusV6Fees.MAX_MOVE) _crankFail("crank ended past bound");
         }
         if (!any && _execState(l.token) != s0) _crankFail("a skip changed state");
+        _checkReceipts(i, r0, logs);
         if (any) {
             (,,, uint64 cap,) = _ex().bucketState(l.token);
             uint256 h = vm.getBlockNumber() - firstCrankBlock[i];
@@ -660,6 +794,35 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
             }
         }
         if (IERC20(l.quote).balanceOf(executor) != 0) _crankFail("the executor kept quote");
+    }
+
+    /// @dev IA-F1, R-ESC-1 across a crank (v2.24 §0.16, IA-V-B "Add" 1). The executor refunds every quote wei the add
+    ///      returned (`draw - spent - quoteAdded + C`, C the locker's quote credit) through `refundBudget` up to
+    ///      `drawn[LIQUIDITY]` (`d0 + draw`); only the part above is a plain transfer, i.e. income. So receipts rise by
+    ///      exactly `max(0, C - spent - quoteAdded - d0)` and by nothing without a credit (executor swaps pay no tax),
+    ///      and no accrual moves.
+    function _checkReceipts(uint256 i, uint256[3] memory r0, Vm.Log[] memory logs) internal {
+        address locker = portal.launches(ls[i].token).locker;
+        uint256 c;
+        uint256 used;
+        for (uint256 k; k < logs.length; ++k) {
+            if (logs[k].emitter == locker && logs[k].topics[0] == ArgusV6Locker.CreditReturned.selector) {
+                (uint256 c0, uint256 c1) = abi.decode(logs[k].data, (uint256, uint256));
+                c = portal.launches(ls[i].token).tokenIsToken0 ? c1 : c0;
+                ++creditsReturned;
+            }
+            if (logs[k].emitter == executor && logs[k].topics[0] == IArgusV6LaneExecutor.LiquidityAdded.selector) {
+                (uint256 spent,, uint256 qa,,) = abi.decode(logs[k].data, (uint256, uint256, uint256, uint256, uint128));
+                used = spent + qa;
+            }
+        }
+        uint256 income = c > used + r0[1] ? c - used - r0[1] : 0;
+        if (_esc(i).receipts() != r0[0] + income) ++receiptsBad;
+        if (IArgusV6Token(ls[i].token).totalAccruedRaw() != r0[2]) ++receiptsBad;
+        if (income != 0) {
+            ++creditIncome;
+            creditIncomeLaunch = i + 1;
+        }
     }
 
     /// @dev The spot's tick in the executor's "up" orientation (token price in quote rising), computed as the executor
@@ -1088,6 +1251,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
                 + e.laneBudget(Lane.LOCK) + IArgusV6Token(ls[i].token).rawLiability();
             assertGe(holdings, owed, "I-3: escrow insolvent");
         }
+        assertEq(receiptsBad, 0, "R-ESC-1: receipts moved across a crank other than by the credit's income (IA-F1)");
     }
 
     /// forge-config: default.invariant.runs = 32
@@ -1227,6 +1391,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
         assertEq(crankReverts, 0, "I-12: a crank reverted (skips never revert)");
         assertEq(crankRevertsDelta, 0, "I-12: a crank reverted DeltaNotNegative (IA1-001)");
         assertEq(donor.accepted(), 0, "I-12: a donation reached a launch pool (IA1-001)");
+        assertEq(donor.refusedOther(), 0, "I-12: a donation failed for a reason other than DonationRefused (N1)");
         assertEq(crankBad, 0, crankBadWhy);
         assertEq(refBad, 0, "I-12: the reference moved more than MAX_STEP per block");
     }
@@ -1308,6 +1473,11 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
         emit log_named_uint("bond latches", bondLatched);
         emit log_named_uint("outsider liquidity attempts", outsiderAttempts);
         emit log_named_uint("donation attempts (all refused)", donor.attempts());
+        emit log_named_uint("quote credits planted", creditor.quoteCredits());
+        emit log_named_uint("launch-token credits planted", creditor.tokenCredits());
+        emit log_named_uint("cranks that returned a credit (CreditReturned)", creditsReturned);
+        emit log_named_uint("of which part was escrow income (above drawn)", creditIncome);
+        emit log_named_uint("handler calls past the A5 inflow boundary", inflowChecks);
         emit log_named_uint("factory pokes", factoryPokes);
         emit log_named_uint("sandwiches", sandwiches);
     }

@@ -13,6 +13,10 @@ import {FullLineUnitBase} from "../fullline/FullLineUnitBase.sol";
 ///        sell and each crank entry point on the full line (unit environment), so the report can state the per-swap and
 ///        crank gas deltas of the IA-R1 fixes. It asserts only that each crank executed; the numbers are logged.
 ///        The same file runs unchanged against the pre-fix tree for the "before" column.
+///        IA-F1 (IA-V-B N3): ISOLATED, so each measured call is its own transaction (cold storage, intrinsic gas
+///        included), as on chain and as W2's ledger needs. IA-R1's figures were warm, single-transaction ones; both
+///        are in IA_R1_REPORT.md §IA-F1.
+/// forge-config: default.isolate = true
 contract IAR1GasTest is FullLineUnitBase {
     /// @dev A USDC launch with lane income and a converged reference, ready for both crank groups.
     function _readyLaunch() internal returns (address token) {
