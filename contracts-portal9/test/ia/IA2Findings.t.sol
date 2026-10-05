@@ -7,6 +7,8 @@ import {ArgusV6FeeRouter} from "../../src/ArgusV6FeeRouter.sol";
 import {IArgusV6FeeRouter} from "../../src/interfaces/IArgusV6FeeRouter.sol";
 import {RouterLeg} from "../../src/types/ArgusV6Types.sol";
 import {ArgusV6Token} from "../../src/ArgusV6Token.sol";
+import {ArgusV6Zap} from "../../src/ArgusV6Zap.sol";
+import {IArgusV6Zap} from "../../src/interfaces/IArgusV6Baskets.sol";
 import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
 import {IUnlockCallback} from "v4-core/interfaces/callback/IUnlockCallback.sol";
 import {TickMath} from "v4-core/libraries/TickMath.sol";
@@ -181,6 +183,59 @@ contract IA2FindingsTest is FullLineUnitBase {
         uint256 paid = esc.claimDividends();
         assertGe(paid, capB);
         assertEq(IERC20(USDC).balanceOf(address(ft)) - b0, paid);
+    }
+
+    /// @notice IA2-004: the Zap is not excluded from dividends (§5 step 6 lists every other line contract that holds
+    ///         launch tokens; the Portal's `ex[10]` follows it). In `sell` the Zap holds the seller's `tokensIn` while the
+    ///         launch swap's `afterSwap` accrues the sell's dividend slice, so the seller's pro-rata share of it (which a
+    ///         direct seller keeps, IA2-003's control) is booked to the ZAP. After the transaction the Zap holds a
+    ///         dividend claim (I-14: "the zap holds nothing after a tx"), and anyone collects it: `claimDividendsFor(zap)`
+    ///         pays the Zap in basket tokens and the next zap's `_refund(basket, msg.sender)` hands them to its caller.
+    function test_IA2_004_zapSellBooksTheSellersDividendShareToTheZap() public {
+        address token = _launchOne(address(basket), _wallet(W));
+        ArgusV6Token tk = ArgusV6Token(token);
+        ArgusV6Escrow esc = _escrow(token);
+        _next(10);
+        _tradeRounds(token, 2, 100e18); // TRADER holds; the quote is the line's basket
+        (PoolKey memory key,) = _key(token);
+
+        // TRADER sells half its tokens through the Zap, taking the constituents (no constituent leg needed).
+        uint256 x = tk.balanceOf(TRADER) / 2;
+        assertEq(tk.pendingOf(zap), 0, "the Zap starts with no claim");
+        uint256 trader0 = tk.pendingOf(TRADER);
+        IArgusV6Zap.SellParams memory sp;
+        sp.launchKey = key;
+        sp.tokensIn = x;
+        sp.recipient = TRADER;
+        sp.deadline = vm.getBlockTimestamp();
+        vm.startPrank(TRADER, TRADER);
+        tk.approve(zap, x);
+        ArgusV6Zap(zap).sell(sp);
+        vm.stopPrank();
+        uint256 zapClaim = tk.pendingOf(zap);
+        emit log_named_uint("dividend claim left at the Zap after one zap sell (basket wei)", zapClaim);
+        assertGt(zapClaim, 0, "I-14: the Zap holds a dividend claim after the transaction");
+        assertEq(tk.balanceOf(zap), 0, "(it holds no tokens: only the ledger claim)");
+        assertGt(tk.pendingOf(TRADER), trader0, "TRADER still earns on the half it kept");
+
+        // A third party collects it: push the claim to the Zap, then sweep it with any zap of its own.
+        address third = address(0x7111D);
+        esc.claimDividendsFor(zap);
+        assertEq(IERC20(address(basket)).balanceOf(zap), zapClaim, "the claim, paid to the Zap in basket tokens");
+        _swap(third, token, true, 1e18);
+        uint256 own = tk.balanceOf(third);
+        IArgusV6Zap.SellParams memory s2;
+        s2.launchKey = key;
+        s2.tokensIn = own;
+        s2.recipient = third;
+        s2.deadline = vm.getBlockTimestamp();
+        uint256 b0 = IERC20(address(basket)).balanceOf(third);
+        vm.startPrank(third, third);
+        tk.approve(zap, own);
+        ArgusV6Zap(zap).sell(s2);
+        vm.stopPrank();
+        assertEq(IERC20(address(basket)).balanceOf(third) - b0, zapClaim, "the third party took the seller's share");
+        assertEq(IERC20(address(basket)).balanceOf(zap), 0);
     }
 
     /// @dev One `ft.trade`; returns the slice accrued on the ledger, the trader's and TRADER's pending increases.
