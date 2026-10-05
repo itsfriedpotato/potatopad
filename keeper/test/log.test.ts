@@ -1,7 +1,13 @@
 import { test, describe, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { inspect } from "node:util";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createLogger, Secret, registerSecret, safeUrl, _clearRegisteredSecrets } from "../src/core/log/index.ts";
+import { readPasswordFile, Signer } from "../src/core/signer/index.ts";
+import { decryptKeystore } from "../src/core/signer/keystore.ts";
+import { GasRefusal } from "../src/core/gas/index.ts";
 
 const PASSWORD = "correct-horse-battery-staple";
 const KEY = "0x" + "4f".repeat(32);
@@ -71,6 +77,47 @@ describe("log: JSON lines that never print a secret", () => {
     assert.equal(safeUrl("https://arc.example/v2/sk_abc?key=zzz"), "https://arc.example/…");
     assert.equal(safeUrl("https://rpc.mainnet.arc.io"), "https://rpc.mainnet.arc.io");
     assert.equal(safeUrl("not a url"), "(unparseable url)");
+  });
+
+  // GK-2: the signer's secrets enter the same three mechanisms.
+
+  test("GK-2: a password read from a file is registered: scrubbed from any line, error or nested cause it lands in", () => {
+    const d = mkdtempSync(join(tmpdir(), "gk2-log-"));
+    const f = join(d, "pw");
+    const pw = "file-password-for-redaction-91";
+    writeFileSync(f, pw + "\n");
+    const s = readPasswordFile(f);
+    rmSync(d, { recursive: true });
+    const { lines, log } = capture();
+    log.error(`opening with ${pw}`, { password: s, err: new Error(`x ${pw}`, { cause: new Error(pw) }), detail: { deeper: [`${pw}!`] } });
+    const all = lines.join("\n");
+    assert.ok(!all.includes(pw), all);
+    assert.equal(JSON.parse(lines[0]!).password, "[redacted]");
+  });
+
+  test("GK-2: a keystore decryption failure, logged whole, carries no password and no key material", async () => {
+    const pw = new Secret("another-wrong-password-55");
+    const ks = JSON.stringify({ version: 3, crypto: { kdf: "scrypt", cipher: "aes-128-ctr", kdfparams: { n: 1024, r: 8, p: 1, dklen: 32, salt: "aa".repeat(32) }, cipherparams: { iv: "bb".repeat(16) }, ciphertext: "cc".repeat(32), mac: "dd".repeat(32) } });
+    const { lines, log } = capture();
+    try {
+      await decryptKeystore(ks, pw);
+      assert.fail("must refuse");
+    } catch (e) {
+      log.error("keystore", { err: e });
+    }
+    const all = lines.join("\n");
+    assert.ok(all.includes("MAC mismatch"));
+    assert.ok(!all.includes(pw.reveal()) && !all.includes("cc".repeat(32)), "neither the password nor the ciphertext");
+  });
+
+  test("GK-2: a signer's key, in either form, is scrubbed from text, errors and refusal messages", () => {
+    const key = "0x" + "5a".repeat(31) + "01";
+    const s = new Signer(new Secret(key), { chainId: 1, gate: () => true, chainIdOf: async () => 1 });
+    const { lines, log } = capture();
+    log.warn(`echo ${key} / ${key.slice(2)}`, { signer: s, err: new GasRefusal("underfunded", `key ${key.slice(2)}`) });
+    const all = lines.join("\n");
+    assert.ok(!all.includes(key.slice(2)));
+    assert.ok(all.includes(s.address));
   });
 
   test("circular objects do not crash the logger", () => {

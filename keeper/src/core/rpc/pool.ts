@@ -8,8 +8,12 @@
  *    again whenever a benched endpoint is re-admitted. A mismatch disables the
  *    endpoint for the life of the process; it is never benched and retried,
  *    because an endpoint on the wrong chain answers every other call happily.
- *  - ONLY READ METHODS. GK-1 has no keys; eth_sendRawTransaction is refused
- *    before a byte is sent. GK-2 widens the allowlist on purpose, in review.
+ *  - READS ARE ALLOWLISTED. `request()` and `batch()` send only READ_METHODS;
+ *    eth_sendRawTransaction through them is refused before a byte is sent.
+ *  - THE SEND PATH IS SEPARATE (GK-2, R-RPC-6). `broadcast(raw)` is the only way
+ *    a raw transaction leaves, and it goes only to endpoints configured in
+ *    KEEPER_RPC_SEND_URLS (`canSend`), all of them in parallel. It reports what
+ *    each endpoint said; it never decides the outcome by reading error text.
  *  - Failover per R-RPC-3 (see errors.ts). Rate limits back off the ENDPOINT
  *    for 1–2 s; the caller moves to the next one instead of sleeping.
  *  - getLogs windows fit the endpoint's measured range and are halved on a
@@ -49,7 +53,21 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
   "eth_gasPrice",
   "eth_feeHistory",
   "eth_maxPriorityFeePerGas",
+  // GK-2: simulated gas. Returns gasUsed of a full execution at the block gas limit,
+  // not eth_estimateGas's binary search (R-SND-3b).
+  "eth_createAccessList",
 ]);
+
+/** The one write method, reachable only through broadcast(). */
+export const SEND_METHOD = "eth_sendRawTransaction";
+
+/** What one send endpoint said to one broadcast. */
+export type BroadcastReply =
+  | { endpoint: string; kind: "accepted" }
+  // A JSON-RPC error answer: the node processed the request and refused it. The code is kept; the text is not read.
+  | { endpoint: string; kind: "refused"; code: number }
+  // Timeout, 5xx, 429, network, bad body, or a hash that is not keccak(raw): it MAY have been accepted.
+  | { endpoint: string; kind: "failed"; cls: FailureClass | "hash-mismatch" };
 
 /** Upper bound on any window, whatever an endpoint accepts (largest measured Arc limit). */
 export const LOGS_RANGE_CEILING = 10_000;
@@ -225,7 +243,7 @@ export class RpcPool {
   }
 
   /** One call on one endpoint. Records health; applies rate-limit backoff. */
-  async #once(ep: Endpoint, method: string, params: unknown[], opts: { neutralIfRangeSuspect?: boolean } = {}): Promise<unknown> {
+  async #once(ep: Endpoint, method: string, params: unknown[], opts: { neutralIfRangeSuspect?: boolean; neutralIfAnswer?: boolean } = {}): Promise<unknown> {
     const id = this.#id++;
     const t0 = this.#now();
     try {
@@ -246,7 +264,8 @@ export class RpcPool {
         ep.health.record(method, true, this.#now() - t0, this.#now());
         throw e;
       }
-      if (e instanceof EndpointFailure) this.#onFailure(ep, method, e, t0, opts.neutralIfRangeSuspect === true && e.rangeSuspect);
+      if (e instanceof EndpointFailure)
+        this.#onFailure(ep, method, e, t0, (opts.neutralIfRangeSuspect === true && e.rangeSuspect) || (opts.neutralIfAnswer === true && e.cls === "rpc-error"));
       throw e;
     }
   }
@@ -505,6 +524,66 @@ export class RpcPool {
     return out;
   }
 
+  /**
+   * Ask every active endpoint in preference order and return the first non-null
+   * result: a receipt or a transaction "found on any endpoint" (R-SND-2), so one
+   * lagging endpoint's null is not the answer. Returns null only if at least one
+   * endpoint answered and none had it; throws if none answered at all. With
+   * `requireAll`, null additionally needs EVERY active endpoint to have answered
+   * (a negative that a decision rests on); otherwise it throws.
+   */
+  async findFirst<T = unknown>(method: string, params: unknown[], o: { requireAll?: boolean } = {}): Promise<T | null> {
+    this.#allow(method);
+    const attempts: { endpoint: string; cls: FailureClass; message: string }[] = [];
+    let answered = 0;
+    const now = this.#now();
+    for (const ep of [...this.#eps].filter((e) => e.state === "active" && now >= e.rateLimitedUntil).sort((a, b) => a.priority - b.priority)) {
+      try {
+        const r = await this.#once(ep, method, params);
+        answered++;
+        if (r !== null && r !== undefined) return r as T;
+      } catch (e) {
+        if (!(e instanceof EndpointFailure)) throw e;
+        attempts.push({ endpoint: e.endpoint, cls: e.cls, message: e.message });
+      }
+    }
+    if (answered === 0) throw new AllEndpointsFailed(method, attempts, "no endpoint answered");
+    if (o.requireAll && attempts.length > 0) throw new AllEndpointsFailed(method, attempts, "a negative needs every endpoint to answer");
+    return null;
+  }
+
+  /** Endpoints a broadcast would go to now: configured canSend, active, chain verified. */
+  sendEndpoints(): string[] {
+    return this.#eps.filter((ep) => ep.config.canSend && ep.state === "active").map((ep) => ep.label);
+  }
+
+  /**
+   * R-RPC-6: send one signed transaction to every active send endpoint in
+   * parallel. `hash` is keccak(raw), computed by the caller; an endpoint that
+   * acknowledges a different hash is a failure, not an acceptance (service/chain.mjs:62).
+   * Returns one reply per endpoint tried; an empty array means none was eligible.
+   */
+  async broadcast(raw: string, hash: string): Promise<BroadcastReply[]> {
+    const eps = this.#eps.filter((ep) => ep.config.canSend && ep.state === "active");
+    return Promise.all(
+      eps.map(async (ep): Promise<BroadcastReply> => {
+        try {
+          // A refusal ("nonce too low", "already known", "underpriced") is the node doing its job: not a health failure.
+          const r = await this.#once(ep, SEND_METHOD, [raw], { neutralIfAnswer: true });
+          if (typeof r === "string" && r.toLowerCase() === hash.toLowerCase()) return { endpoint: ep.label, kind: "accepted" };
+          return { endpoint: ep.label, kind: "failed", cls: "hash-mismatch" };
+        } catch (e) {
+          if (e instanceof ExecutionRevert) return { endpoint: ep.label, kind: "refused", code: e.code };
+          if (e instanceof EndpointFailure) {
+            if (e.cls === "rpc-error" && e.rpcCode !== undefined) return { endpoint: ep.label, kind: "refused", code: e.rpcCode };
+            return { endpoint: ep.label, kind: "failed", cls: e.cls };
+          }
+          throw e;
+        }
+      }),
+    );
+  }
+
   // ───────────────────────────── startup probe
 
   /**
@@ -547,7 +626,9 @@ export class RpcPool {
             return "refused";
           }
           if (!(e instanceof EndpointFailure)) throw e;
-          notes.push(tag(e));
+          // For a JSON-RPC error the endpoint's text is kept for a human reading the probe record
+          // (2026-10-05b recorded "-32012" three times with no way to tell what it meant). Nothing branches on it.
+          notes.push(e.cls === "rpc-error" ? `${tag(e)}: ${e.message.slice(e.message.indexOf(": ") + 2).slice(0, 100)}` : tag(e));
           if (refused(e)) return "refused";
           if (attempt >= PROBE_TRIES) return "inconclusive";
           await this.#sleep(PROBE_RETRY_MS * attempt);

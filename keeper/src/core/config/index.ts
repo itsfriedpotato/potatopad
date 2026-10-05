@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { safeUrl } from "../log/index.ts";
 import type { Level } from "../log/index.ts";
+import { rawKeyProblems } from "../signer/env.ts";
 
 export const ARC_MAINNET_CHAIN_ID = 5042;
 
@@ -43,6 +44,17 @@ export interface ModuleConfig {
   params: Record<string, unknown>;
 }
 
+/** GK-2. Present only when KEEPER_KEYSTORES is set. */
+export interface SenderConfig {
+  /** One lane per keystore file. */
+  keystores: string[];
+  /** The keystore password is read from this file, never from argv or a variable. */
+  passwordFile: string;
+  gas: { maxGas: bigint; maxGasPriceWei: bigint; marginPct: number; headroomPct: number };
+  dropMs: number;
+  leaseTtlMs: number;
+}
+
 export interface KeeperConfig {
   chainId: number;
   dbPath: string;
@@ -50,6 +62,7 @@ export interface KeeperConfig {
   send: boolean;
   rpc: { endpoints: EndpointConfig[]; timeoutMs: number };
   modules: Partial<Record<ModuleName, ModuleConfig>>;
+  sender: SenderConfig | undefined;
 }
 
 export class ConfigError extends Error {
@@ -73,7 +86,51 @@ const ENV_KEYS = new Set([
   "KEEPER_RPC_TIMEOUT_MS",
   "KEEPER_RPC_CAPS",
   "KEEPER_MODULES_DIR",
+  // GK-2
+  "KEEPER_KEYSTORES",
+  "KEEPER_PASSWORD_FILE",
+  "KEEPER_MAX_GAS",
+  "KEEPER_MAX_GAS_PRICE_WEI",
+  "KEEPER_GAS_MARGIN_PCT",
+  "KEEPER_GAS_PRICE_HEADROOM_PCT",
+  "KEEPER_TX_DROP_MS",
+  "KEEPER_LEASE_TTL_MS",
 ]);
+
+function wei(problems: string[], name: string, raw: string | undefined): bigint | undefined {
+  if (raw === undefined || raw === "") {
+    problems.push(`${name} is required when KEEPER_KEYSTORES is set (explicit ceilings; no default)`);
+    return undefined;
+  }
+  if (!/^[1-9]\d*$/.test(raw)) {
+    problems.push(`${name} must be a positive whole number, got ${JSON.stringify(raw)}`);
+    return undefined;
+  }
+  return BigInt(raw);
+}
+
+function senderConfig(problems: string[], env: NodeJS.ProcessEnv): SenderConfig | undefined {
+  const raw = env["KEEPER_KEYSTORES"];
+  const others = ["KEEPER_PASSWORD_FILE", "KEEPER_MAX_GAS", "KEEPER_MAX_GAS_PRICE_WEI", "KEEPER_GAS_MARGIN_PCT", "KEEPER_GAS_PRICE_HEADROOM_PCT", "KEEPER_TX_DROP_MS", "KEEPER_LEASE_TTL_MS"];
+  if (raw === undefined || raw.trim() === "") {
+    for (const k of others) if (env[k] !== undefined && env[k] !== "") problems.push(`${k} is set but KEEPER_KEYSTORES is not`);
+    return undefined;
+  }
+  // Paths may contain spaces ("Agent Mac"), so the separator is a comma or a newline only.
+  const keystores = raw.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
+  if (new Set(keystores).size !== keystores.length) problems.push("KEEPER_KEYSTORES lists the same file twice: one key, one lane (R-SND-1)");
+  const passwordFile = env["KEEPER_PASSWORD_FILE"] ?? "";
+  if (!passwordFile) problems.push("KEEPER_PASSWORD_FILE is required when KEEPER_KEYSTORES is set");
+  const maxGasRaw = env["KEEPER_MAX_GAS"];
+  const maxGas = wei(problems, "KEEPER_MAX_GAS", maxGasRaw);
+  const maxGasPriceWei = wei(problems, "KEEPER_MAX_GAS_PRICE_WEI", env["KEEPER_MAX_GAS_PRICE_WEI"]);
+  const marginPct = intIn(problems, "KEEPER_GAS_MARGIN_PCT", env["KEEPER_GAS_MARGIN_PCT"], 120, 100, 300);
+  const headroomPct = intIn(problems, "KEEPER_GAS_PRICE_HEADROOM_PCT", env["KEEPER_GAS_PRICE_HEADROOM_PCT"], 110, 100, 300);
+  const dropMs = intIn(problems, "KEEPER_TX_DROP_MS", env["KEEPER_TX_DROP_MS"], 30_000, 2_000, 600_000);
+  const leaseTtlMs = intIn(problems, "KEEPER_LEASE_TTL_MS", env["KEEPER_LEASE_TTL_MS"], 60_000, 5_000, 600_000);
+  if (maxGas === undefined || maxGasPriceWei === undefined) return undefined;
+  return { keystores, passwordFile, gas: { maxGas, maxGasPriceWei, marginPct, headroomPct }, dropMs, leaseTtlMs };
+}
 
 function intIn(problems: string[], name: string, raw: string | undefined, def: number, lo: number, hi: number): number {
   if (raw === undefined || raw === "") return def;
@@ -186,6 +243,7 @@ export function parseModuleYaml(name: string, text: string, problems: string[]):
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
   const problems: string[] = [];
   for (const k of Object.keys(env)) if (k.startsWith("KEEPER_") && !ENV_KEYS.has(k)) problems.push(`unknown env ${k}`);
+  for (const b of rawKeyProblems(env)) problems.push(`raw private key in the environment is refused (R-SND-5, R-SEC-2): ${b}`);
 
   const chainId = intIn(problems, "KEEPER_CHAIN_ID", env["KEEPER_CHAIN_ID"], ARC_MAINNET_CHAIN_ID, 1, 2 ** 32);
   const dbPath = env["KEEPER_DB_PATH"] ?? "";
@@ -223,8 +281,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
       }
   }
 
+  const sender = senderConfig(problems, env);
+  if (sender && sendUrls.size === 0) problems.push("KEEPER_KEYSTORES is set but KEEPER_RPC_SEND_URLS is empty: nothing could broadcast");
+
   if (problems.length) throw new ConfigError(problems);
-  return { chainId, dbPath, logLevel: level, send, rpc: { endpoints, timeoutMs }, modules };
+  return { chainId, dbPath, logLevel: level, send, rpc: { endpoints, timeoutMs }, modules, sender };
 }
 
 /** The only answer to "may this module sign?". Both switches must be on. */

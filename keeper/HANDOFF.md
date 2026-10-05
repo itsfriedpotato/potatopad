@@ -1,0 +1,91 @@
+# Global Keeper: hand-off blanks
+
+Everything Potato fills in at hand-off. Started in GK-2 (2026-10-05); **every later GK run appends to it**,
+and nothing is removed until it is filled, with who filled it and when.
+
+Format: one row per blank. *Source* is the run that created it. *Blocks* is what cannot happen until it is filled.
+
+## 1. Infrastructure and secrets (Potato's side)
+
+| # | Blank | Source | Blocks | Notes |
+|---|---|---|---|---|
+| H1 | **Railway project + a persistent volume** | M, GK-2 | GK-6 | The volume holds `KEEPER_DB_PATH` (SQLite, WAL). The journal, the wallet leases and the nonce floor live in that file: **one store per host**. Two hosts must never share one key (R-SND-1); the lease cannot see across stores, so cross-host safety rests on disjoint `KEEPER_KEYSTORES` plus the on-chain second-sender halt. |
+| H2 | **Fresh keys, created on Potato's side** | M, GK-2 | GK-6 | `cast wallet new <dir> <name>` per lane: 12 crank + 2 holders + 2 spare Portal 9 (R-SND-1 defaults). Mount read-only (R-SEC-2) and list them in `KEEPER_KEYSTORES`. No key from this Mac or from the legacy keeper, and no raw key in any variable: the process refuses to start if one is present. |
+| H3 | **Keystore password as a mounted secret file** | GK-2 | GK-6 | `KEEPER_PASSWORD_FILE`. One trailing newline is stripped. It is never read from a variable or argv. |
+| H4 | **Paid RPC** | M, GK-2 | GK-6 | Goes first in `KEEPER_RPC_URLS`. Measure it with `node scripts/probe.ts` before use: capabilities are measured, not configured. |
+| H5 | **Which endpoints receive broadcasts** (`KEEPER_RPC_SEND_URLS`) | GK-2 | GK-6 | A broadcast goes to all of them in parallel (R-RPC-6). At least the paid endpoint and one independent public one. |
+| H6 | **Gas ceilings** `KEEPER_MAX_GAS`, `KEEPER_MAX_GAS_PRICE_WEI` | GK-2 | GK-6 | Required; there are no defaults. Measured on Arc: base fee pinned at 20 gwei, `eth_gasPrice` 25 gwei, cranks paid 20–48 gwei, and the PRD saw 117 gwei on 09-15. A price ceiling under the market means nothing sends, by design. |
+| H7 | **Telegram bot token + chat id** | M, GK-2 | GK-5 alerts delivery | GK-2 records alerts in the store (`second-sender:*` critical, `silent-noop:*`, `reverted:*`, `stuck:*`); GK-5 delivers them. |
+
+## 2. Contract and cutover decisions
+
+| # | Blank | Source | Blocks | Notes |
+|---|---|---|---|---|
+| H8 | **The keeper address for the Portal 9 deploy config** | M, GK-2 | Portal 9 canary | `portal9-deploy-config.json` `keeper` field (P9-PRD:334). It comes from H2, so the keys must exist first. |
+| H9 | **Cutover from the legacy keeper** | M, GK-2 | GK-6 live | The legacy keeper and the GK must never sign with one key. If they do, the GK halts the lane with `second-sender:*` (a nonce consumed by a transaction it never signed). Order: stop the legacy key → start the GK lane on a fresh key. |
+| H10 | **The 72 h live run (GK-6)** | M, GK-2 | GK exit | After 72 h with `KEEPER_SEND=0` (dry, plans logged). |
+| H11 | **Which Portal 7 conversion call is live** | M, GK-2 | GK-4 p6p7 actions | |
+| H12 | **Which code runs Portal 8** | M, GK-2 | GK-10 | Today the team's key cranks it (MONITOR). |
+
+## 3. Measured-on-Arc items the sender depends on (GK-2)
+
+Each was built and tested on anvil and the simulated chain. None was measured on an Arc endpoint, because GK-2 sends nothing to mainnet. The first `KEEPER_SEND=0` start on Potato's host answers all of them from the logs.
+
+| # | Blank | What happens if it is wrong |
+|---|---|---|
+| H13 | `eth_createAccessList` served by the send/read endpoints (the simulated-gas source) | Every send is refused before signing (`rpc-unavailable` or a revert); fail closed. The fallback is a code change, not a config flag. |
+| H14 | `eth_getTransactionCount(addr, "pending")` served | The mempool-conflict guard is skipped (best effort); nothing else changes. |
+| H15 | Legacy (type 0) transactions, as `service/` sends them | Keep. Type 2 would refund the price headroom; it waits until it is measured on Arc. |
+| H16 | Replacement bump accepted at +15% (`bumpPct`) | Arc's node may need more; a refused bump is recorded `dropped` and the original stays pending. |
+| H17 | **Operator command to resume a halted lane** (`Lane.resume()`) | GK-5 must expose it (CLI or authed `/status` action). Until then a second-sender halt needs a code-level call. |
+
+## 4. CI (proposed, not added)
+
+M's call (GK-1 answer 5): no workflow is added by the GK runs. This is the proposal for Potato.
+
+**The cost to know first.** `contracts-ark.yml` runs on **every** pull request by design. Its comment says a path
+filter on a required check is a hole. So every keeper PR also pays for the forge lane. The proposal below does not
+change that; an exception is Potato's decision.
+
+```yaml
+# .github/workflows/global-keeper.yml (PROPOSED, not committed)
+name: global-keeper
+on:
+  pull_request:          # no paths filter, for the same reason contracts-ark.yml gives
+  push:
+    branches: [arc-chain]
+    paths: ['keeper/**', '.github/workflows/global-keeper.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: keeper
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+          cache: npm
+          cache-dependency-path: keeper/package-lock.json
+      # GK-2's tests start a local anvil (no fork) and call `cast wallet new`; no forge build.
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.7.1
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:a6
+      - run: GK_CRASH_KILLS=100 node --test --test-name-pattern=SIGKILL test/store.test.ts
+```
+
+It has no network access to Arc and no secrets. The mainnet probe stays a manual run.
+
+## 5. Filled
+
+| # | Filled with | By | Date |
+|---|---|---|---|
+| | | | |

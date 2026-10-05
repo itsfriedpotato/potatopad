@@ -12,8 +12,10 @@ for (;;) {
   store.tx((db) => {
     for (let i = 0; i < 10; i++)
       db.run(
-        "INSERT INTO tx_journal (wallet, nonce, hash, raw, state, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)",
-        "0xwallet", n, `0x${n.toString(16)}-${i}`, "0x" + "00".repeat(100), n, n,
+        `INSERT INTO tx_journal (chain_id, wallet, nonce, hash, raw, state, created_at, updated_at,
+                                 module, kind, action_id, to_addr, calldata, gas, gas_price, out, send_status)
+         VALUES (1, ?, ?, ?, ?, 'pending', ?, ?, 'test', 'crash', ?, '0xto', '0x', 21000, '1', 1, 'unknown')`,
+        `0xwallet${i}`, n, `0x${n.toString(16)}-${i}`, "0x" + "00".repeat(100), n, n, `a-${n}-${i}`,
       );
     store.setCursor("test", "topic", "crash", n, n);
   });

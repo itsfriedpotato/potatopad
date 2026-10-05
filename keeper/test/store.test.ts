@@ -13,14 +13,14 @@ const tmp = () => mkdtempSync(join(tmpdir(), "gk-store-"));
 const PRD_TABLES = ["launches", "cursors", "holders", "dirty", "targets", "tx_journal", "prices", "heartbeats", "alerts"];
 
 describe("store: migrations", () => {
-  test("001 creates every GK-PRD §8 table, STRICT, in WAL mode", () => {
+  test("001+002 create every GK-PRD §8 table, STRICT, in WAL mode", () => {
     const d = tmp();
     const s = Store.open(join(d, "k.sqlite"));
     const tables = s.db.all<{ name: string; strict: number }>("SELECT name, strict FROM pragma_table_list WHERE schema = 'main' AND name NOT LIKE 'sqlite_%'");
     for (const t of PRD_TABLES) assert.ok(tables.some((x) => x.name === t && x.strict === 1), `${t} STRICT`);
     assert.equal(s.db.get<{ journal_mode: string }>("PRAGMA journal_mode")!.journal_mode, "wal");
     assert.equal(s.db.get<{ synchronous: number }>("PRAGMA synchronous")!.synchronous, 2, "FULL");
-    assert.equal(s.applied.length, 1);
+    assert.equal(s.applied.length, 2);
     s.close();
     rmSync(d, { recursive: true });
   });
@@ -29,7 +29,7 @@ describe("store: migrations", () => {
     const s = Store.open(":memory:");
     assert.throws(() => s.db.run("INSERT INTO cursors VALUES ('m', 'topic', 'x', 'not a number', 0)"));
     assert.throws(() => s.db.run("INSERT INTO cursors VALUES ('m', 'bogus', 'x', 1, 0)"));
-    assert.throws(() => s.db.run("INSERT INTO tx_journal (wallet, nonce, hash, raw, state, created_at, updated_at) VALUES ('w', 1, 'h', 'r', 'lost', 0, 0)"));
+    assert.throws(() => s.db.run("INSERT INTO tx_journal (chain_id, wallet, nonce, hash, raw, state, created_at, updated_at, module, kind, action_id, to_addr, calldata, gas, gas_price, out, send_status) VALUES (1, 'w', 1, 'h', 'r', 'lost', 0, 0, 'm', 'k', 'a', 't', '0x', 1, '1', 1, 'unknown')"));
     s.close();
   });
 
@@ -41,7 +41,7 @@ describe("store: migrations", () => {
     s.close();
     s = Store.open(f);
     assert.equal(s.getCursor("p6p7", "topic", "0xabc"), 100);
-    assert.equal(s.db.all("SELECT * FROM schema_migrations").length, 1);
+    assert.equal(s.db.all("SELECT * FROM schema_migrations").length, 2);
     s.close();
     rmSync(d, { recursive: true });
   });
