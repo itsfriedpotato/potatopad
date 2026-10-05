@@ -11,6 +11,11 @@ Usage (from the repo root; Python 3 standard library only):
     python3 tools/deploy-config/measure.py --block 24500000        # P7: propose from another block
     python3 tools/deploy-config/measure.py --no-head               # pin only
 
+A HAND-RUN TOOL (v2.24 §0.16, IA-0 Q2), like tools/p4b-crank-replay, tools/portal8-baseline and tools/v4-pin (v2.23
+§0.15 R16d Q4): CI and `make` never run it, and it KEEPS ITS RPC FALLBACKS (rpc.py: ARC_RPC_URL first if set, then
+https://5042.rpc.thirdweb.com, then https://arc.drpc.org, rotating on 429 / 5xx). The fork tests are different: they
+read ARC_RPC_URL only (test/arc/ArcForkRpc.sol) and fail without it.
+
 Env: ARC_RPC_URL (optional; tried first). Cache: $TMPDIR/portal9-deploy-config-cache (a re-run at the same block makes
 no requests). The method, every model assumption and its limits: tools/deploy-config/README.md.
 """
