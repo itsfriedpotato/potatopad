@@ -7,9 +7,9 @@ and the evidence codes below say which. Nothing here was re-run in AL-1.
 
 **Checked by** `python3 tools/audit-log/check.py` (every file exists and every named function is in it; see
 [`tools/audit-log/README.md`](../../../tools/audit-log/README.md)). A row's **home commit** is the first SHA in its
-"Passes on" cell. Rows whose fix lives on a branch the checked ref does not contain yet (today: `portal9/ia-fix-2` and
-`portal9/ia-fix-3`, seen from `portal9/ia-fix-1`) are checked at their home commit; after IA-M merges the three fix
-branches, `check.py --strict` requires every row at the merged head.
+"Passes on" cell. Rows whose fix lives on a branch the checked ref does not contain are checked at their home commit;
+since IA-M merged the three fix branches into `portal9/ia-fixed`, `check.py --strict` requires every row at the merged
+head, and `make ci` runs it (`make audit-index`).
 
 **Paths and commands.** Paths are relative to `contracts-portal9/`; run every command from there. `ARC_RPC_URL=…` marks
 a fork test (Arc mainnet, read-only, at the suite's pinned block; the suites read it through `ArcForkRpc` and fail at
@@ -41,6 +41,10 @@ Foundry fuzz and invariant tests; *fork*: needs `ARC_RPC_URL`; *differential*: c
 | R2-inv | the full-line invariant suite (unchanged) under `FOUNDRY_PROFILE=ci`: 18 / 18, 512 × 500, 0 reverts | `IA_R2_REPORT.md` §9 |
 | R3-ci | `env -u ARC_RPC_URL make ci` at the IA-R3c head: 512 passed, 0 failed, 50 suites; `IA3DeployChecks.t.sol` 28 / 28 (`2ea293ed` is a report-only edit) | `IA_R3_REPORT.md` IA-R3c Results |
 | R3-fork | at the IA-R3c head: `test/deploy/fork/*` 24 / 24; `make ci-fork` 135 / 135, 20 suites | `IA_R3_REPORT.md` IA-R3c Results |
+| R2b-red | `test_IA2R2b_flashFromAMarkedV3PoolCapturesNothing` run on `63b83f6f` (before the fix): `[FAIL: IA-R2b: the marked pool's loan earns nothing in its transaction: 1018355 != 0]` | `IA_R2_REPORT.md` IA-R2b item 1 |
+| R2b-ci | `make ci`, `ARC_RPC_URL` unset, at `a2e2d828`: 502 / 502 in 53 suites, exit 0 (`8f5e80dd` adds only the report) | `IA_R2_REPORT.md` IA-R2b Results |
+| R3d-ci | `env -u ARC_RPC_URL make ci` at the IA-R3d tree: 513 passed, 0 failed, 50 suites; `IA3DeployChecks.t.sol` 29 / 29 (the report names no commit; `c8fdc90c` is the report-only head) | `IA_R3_REPORT.md` IA-R3d Results |
+| R3d-fork | at the IA-R3d tree: `test/deploy/fork/*` `--threads 1` 25 / 25, 3 suites | `IA_R3_REPORT.md` IA-R3d Results |
 | R3-sh | `bash test/ia/IA3_003_build_env.sh` exit 0 at IA-R3 commit 3 (`54a6a050`): builds B and C byte-identical to A, control D differs | `IA_R3_REPORT.md` Fix 2 and Results |
 
 "Not stated" means no report runs that test on a pre-fix commit; it is not a claim that the test would pass there.
@@ -195,7 +199,7 @@ listed and labelled. **132 rows** over **46 findings**; the other 9 findings hav
 | HOOK-05 | off-chain (UI copy) |
 | HOOK-12 | off-chain (NatSpec) |
 | PORTAL-07 | off-chain (NatSpec) |
-| GOV-04 | off-chain (new Safe, §7); the map's recommended deploy check (§3.6) is now IA3-005's gate, indexed under [IA3-005](#ia3-005) |
+| GOV-04 | no V6 contract test (new Safe, §7). Status Fixed-pending-verify since IA-M (M's answer to AL-1 Q7): the map's recommended deploy check (§3.6) is IA3-005's gate, indexed under [IA3-005](#ia3-005) |
 | GOV-07 | off-chain (docs) |
 | ESCROW-06 | n/a: payout ≠ quote removed |
 | GOV-05 | n/a: no converter |
@@ -208,9 +212,10 @@ harness's exact numbers (§4). EXEC-01 is PROVEN by the tests above without them
 
 ## 2. Internal audit findings (IA-1, IA-2, IA-3)
 
-Fixes are on three unmerged branches: W1 `portal9/ia-fix-1`, W2 `portal9/ia-fix-2` (`63b83f6f`), W3 `portal9/ia-fix-3`
-(`2ea293ed`). None is verified yet: IA-V runs after IA-M merges them (spec v2.24 §0.16). **84 rows.** A test can
-appear under two IDs when it proves both.
+Fixes were made on three branches, W1 `portal9/ia-fix-1` (`8e9f299e`), W2 `portal9/ia-fix-2` (`8f5e80dd`) and W3
+`portal9/ia-fix-3` (`c8fdc90c`), and merged by IA-M into `portal9/ia-fixed`. None is verified yet: IA-V runs on the
+merged branch (spec v2.24 §0.16). **88 rows** (84 at AL-1; IA-M added IA-R2b's 2 and IA-R3d's 2). A test can appear
+under two IDs when it proves both.
 
 | ID | Test | Kind | Run (from `contracts-portal9/`) | Fails on | Passes on | Source |
 |---|---|---|---|---|---|---|
@@ -242,15 +247,17 @@ appear under two IDs when it proves both.
 | IA2-003 | `test/p8diff/P8DiffLedger.t.sol::test_DDIV4_poolInflowEarnsNothingInItsTransaction` | differential (D-DIV-4, the intended difference from Portal 8) | `forge test --match-path test/p8diff/P8DiffLedger.t.sol --match-test '^test_DDIV4_poolInflowEarnsNothingInItsTransaction$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-2 63b83f6f [R2-ci] | IA_R2 §1 |
 | IA2-003 | `test/p8diff/P8DiffLedger.t.sol::testFuzz_DDIV4_inflowIsTheTransactionsAccrualsFirst` | differential fuzz (D-DIV-4) | `forge test --match-path test/p8diff/P8DiffLedger.t.sol --match-test '^testFuzz_DDIV4_inflowIsTheTransactionsAccrualsFirst$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-2 63b83f6f [R2-ci] | IA_R2 §1 |
 | IA2-003 | `test/p8diff/P8DiffLedger.t.sol::testFuzz_DDIV4_twoInflowHoldersOneAccrual` | differential fuzz (D-DIV-4; kills `inflow:I12`) | `forge test --match-path test/p8diff/P8DiffLedger.t.sol --match-test '^testFuzz_DDIV4_twoInflowHoldersOneAccrual$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-2 63b83f6f [R2-ci] | IA_R2 §1, §8 |
+| IA2-003 | `test/ia/IA2R2Inflow.t.sol::test_IA2R2b_flashFromAMarkedV3PoolCapturesNothing` | regression PoC (IA-R2b: flash loan from a marked v3 pool; isolated, full line, unit) | `forge test --match-path test/ia/IA2R2Inflow.t.sol --match-test '^test_IA2R2b_flashFromAMarkedV3PoolCapturesNothing$'` | ia-fix-2 63b83f6f: `1018355 != 0` [R2b-red] | ia-fix-2 a2e2d828 [R2b-ci] | IA_R2 IA-R2b item 1 |
+| IA2-003 | `test/p1b/ArgusV6Token.t.sol::test_IA2R2b_markedPoolOutflowIsInflowOtherExcludedIsNot` | regression (marked-pool outflow is inflow; Portal, vault, desk, escrow payouts are not) | `forge test --match-path test/p1b/ArgusV6Token.t.sol --match-test '^test_IA2R2b_markedPoolOutflowIsInflowOtherExcludedIsNot$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-2 a2e2d828 [R2b-ci] | IA_R2 IA-R2b item 1 |
 | <a id="ia2-004"></a>IA2-004 | `test/ia/IA2Findings.t.sol::test_IA2_004_zapSellBooksTheSellersDividendShareToTheZap` | flipped PoC | `forge test --match-path test/ia/IA2Findings.t.sol --match-test '^test_IA2_004_zapSellBooksTheSellersDividendShareToTheZap$'` | ia-base 4f507edc: `33939355210263586 != 0` [R2-base] | ia-fix-2 63b83f6f [R2-ci] | IA_R2 §2, §6 |
 | <a id="ia2-001"></a>IA2-001 | `test/ia/IA2Findings.t.sol::test_IA2_001_approvePayoutRequestAppliesASwappedAddress` | flipped PoC | `forge test --match-path test/ia/IA2Findings.t.sol --match-test '^test_IA2_001_approvePayoutRequestAppliesASwappedAddress$'` | ia-base 4f507edc: reverted without data (no 3-argument approval) [R2-base] | ia-fix-2 63b83f6f [R2-ci] | IA_R2 §3, §6 |
 | IA2-001 | `test/ia/IA2R2Info.t.sol::test_IA2R2_findingsSurfaceMatchesTheSources` | regression (pins the PoC file's local declarations to the sources) | `forge test --match-path test/ia/IA2R2Info.t.sol --match-test '^test_IA2R2_findingsSurfaceMatchesTheSources$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-2 63b83f6f [R2-ci] | IA_R2 §3 |
 | <a id="ia2-002"></a>IA2-002 | `test/ia/IA2Findings.t.sol::test_IA2_002_unansweringBasketFactoryFreezesEveryDistribute` | flipped PoC (setter side) | `forge test --match-path test/ia/IA2Findings.t.sol --match-test '^test_IA2_002_unansweringBasketFactoryFreezesEveryDistribute$'` | ia-base 4f507edc: next call did not revert [R2-base] | ia-fix-2 63b83f6f [R2-ci] | IA_R2 §4, §6 |
 | IA2-002 | `test/deploy/fork/ArgusV6DeployScripts.t.sol::test_deployScripts_checkerRefusesEachNewCheck` | fork (checker side, case 7: `isBasket(0)` true or reverting) | `ARC_RPC_URL=… forge test --match-path test/deploy/fork/ArgusV6DeployScripts.t.sol --match-test '^test_deployScripts_checkerRefusesEachNewCheck$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-3 2ea293ed [R3-fork] | IA_R3 Fix 3 |
-| <a id="ia2-007"></a>IA2-007 | `test/ia/IA2R2Info.t.sol::test_IA2R2_007_008_selfCalledMeansCountedAndMarkActiveEmits` | regression | `forge test --match-path test/ia/IA2R2Info.t.sol --match-test '^test_IA2R2_007_008_selfCalledMeansCountedAndMarkActiveEmits$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-2 63b83f6f [R2-ci] | IA_R2 §5 |
-| IA2-007 | `test/p1b/ArgusV6Escrow.t.sol::test_R_ESC_5_closedEpochClaimPaysButIsNotActivity` | regression (updated to expect `selfCalled == false`) | `forge test --match-path test/p1b/ArgusV6Escrow.t.sol --match-test '^test_R_ESC_5_closedEpochClaimPaysButIsNotActivity$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-2 63b83f6f [R2-ci] | IA_R2 §5 |
+| <a id="ia2-007"></a>IA2-007 | `test/ia/IA2R2Info.t.sol::test_IA2R2_007_008_selfActiveMeansCountedAndMarkActiveEmits` | regression (renamed from `…selfCalled…` with the event field, IA-R2b) | `forge test --match-path test/ia/IA2R2Info.t.sol --match-test '^test_IA2R2_007_008_selfActiveMeansCountedAndMarkActiveEmits$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-2 a2e2d828 [R2b-ci]; 63b83f6f under the old name [R2-ci] | IA_R2 §5; IA-R2b item 2 |
+| IA2-007 | `test/p1b/ArgusV6Escrow.t.sol::test_R_ESC_5_closedEpochClaimPaysButIsNotActivity` | regression (updated to expect `selfCalled == false`; the field is `selfActive` since IA-R2b) | `forge test --match-path test/p1b/ArgusV6Escrow.t.sol --match-test '^test_R_ESC_5_closedEpochClaimPaysButIsNotActivity$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-2 63b83f6f [R2-ci] | IA_R2 §5 |
 | <a id="ia2-008"></a>IA2-008 | `test/ia/IA2R2Info.t.sol::test_IA2R2_008_noOpRouterCallsEmit` | regression | `forge test --match-path test/ia/IA2R2Info.t.sol --match-test '^test_IA2R2_008_noOpRouterCallsEmit$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-2 63b83f6f [R2-ci] | IA_R2 §5 |
-| IA2-008 | `test/ia/IA2R2Info.t.sol::test_IA2R2_007_008_selfCalledMeansCountedAndMarkActiveEmits` | regression (`CreatorActivity` on `markActive`) | `forge test --match-path test/ia/IA2R2Info.t.sol --match-test '^test_IA2R2_007_008_selfCalledMeansCountedAndMarkActiveEmits$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-2 63b83f6f [R2-ci] | IA_R2 §5 |
+| IA2-008 | `test/ia/IA2R2Info.t.sol::test_IA2R2_007_008_selfActiveMeansCountedAndMarkActiveEmits` | regression (`CreatorActivity` on `markActive`; renamed IA-R2b) | `forge test --match-path test/ia/IA2R2Info.t.sol --match-test '^test_IA2R2_007_008_selfActiveMeansCountedAndMarkActiveEmits$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-2 a2e2d828 [R2b-ci]; 63b83f6f under the old name [R2-ci] | IA_R2 §5; IA-R2b item 2 |
 | <a id="ia2-009"></a>IA2-009 | `test/ia/IA2R2Info.t.sol::test_IA2R2_009_migrateIdentityChecksTheOldIdentity` | regression | `forge test --match-path test/ia/IA2R2Info.t.sol --match-test '^test_IA2R2_009_migrateIdentityChecksTheOldIdentity$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-2 63b83f6f [R2-ci] | IA_R2 §5 |
 | <a id="ia3-005"></a>IA3-005 | `test/ia/IA3DeployChecks.t.sol::test_IA3_005_requireReadyRefusesANonSafe` | flipped PoC (was `…AcceptsANonSafe`) (offline, mock Safe) | `forge test --match-path test/ia/IA3DeployChecks.t.sol --match-test '^test_IA3_005_requireReadyRefusesANonSafe$'` | not stated; the unflipped PoC passed on `portal9/ia-3` [IA3-ci] | ia-fix-3 2ea293ed [R3-ci] | IA_R3: IA_R3 Fix 1; IA-R3c |
 | IA3-005 | `test/ia/IA3DeployChecks.t.sol::test_IA3_005_requireReadyRefusesASafeWithAModuleAndThresholdOne` | flipped PoC (was `…AcceptsASafeWithAModuleAndThresholdOne`) (offline, mock Safe) | `forge test --match-path test/ia/IA3DeployChecks.t.sol --match-test '^test_IA3_005_requireReadyRefusesASafeWithAModuleAndThresholdOne$'` | not stated; the unflipped PoC passed on `portal9/ia-3` [IA3-ci] | ia-fix-3 2ea293ed [R3-ci] | IA_R3: IA_R3 Fix 1 |
@@ -294,7 +301,9 @@ appear under two IDs when it proves both.
 | IA3-005 | `test/deploy/fork/SafeVersionsFork.t.sol::test_IA_R3c_gateRefusesAHotKeyAsAnOwner` | fork (real Safe proxies on Arc) | `ARC_RPC_URL=… forge test --match-path test/deploy/fork/SafeVersionsFork.t.sol --match-test '^test_IA_R3c_gateRefusesAHotKeyAsAnOwner$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-3 2ea293ed [R3-fork] | IA_R3: IA-R3c item 3 |
 | IA3-005 | `test/deploy/fork/ArgusV6DeployScripts.t.sol::test_deployScripts_refuseNullOrCodeless` | fork (runs `_refuseSafesOnTheFork`: stand-in, threshold 1, module, guard, unlisted singleton) | `ARC_RPC_URL=… forge test --match-path test/deploy/fork/ArgusV6DeployScripts.t.sol --match-test '^test_deployScripts_refuseNullOrCodeless$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-3 2ea293ed [R3-fork] | IA_R3 Fix 1 |
 | IA3-005 | `test/deploy/fork/ArgusV6DeployScripts.t.sol::test_deployScripts_canaryAsSafeTransactions` | fork (canary batches as real Safe v1.4.1 `execTransaction`s) | `ARC_RPC_URL=… forge test --match-path test/deploy/fork/ArgusV6DeployScripts.t.sol --match-test '^test_deployScripts_canaryAsSafeTransactions$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-3 2ea293ed [R3-fork] | IA_R3 Fix 1 |
-| IA3-005 | `test/deploy/fork/ArgusV6DeployScripts.t.sol::test_deployScripts_checkerRefusesEachNewCheck` | fork (checker cases 9, 11, 12: pauser, hot key, singleton code) | `ARC_RPC_URL=… forge test --match-path test/deploy/fork/ArgusV6DeployScripts.t.sol --match-test '^test_deployScripts_checkerRefusesEachNewCheck$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-3 2ea293ed [R3-fork] | IA_R3 Fix 3; IA-R3b item 3; IA-R3c |
+| IA3-005 | `test/deploy/fork/ArgusV6DeployScripts.t.sol::test_deployScripts_checkerRefusesEachNewCheck` | fork (checker cases 9, 11, 12: pauser, hot key, singleton code; case 11 adds the keeper, IA-R3d) | `ARC_RPC_URL=… forge test --match-path test/deploy/fork/ArgusV6DeployScripts.t.sol --match-test '^test_deployScripts_checkerRefusesEachNewCheck$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-3 c8fdc90c [R3d-fork]; 2ea293ed [R3-fork] | IA_R3 Fix 3; IA-R3b item 3; IA-R3c; IA-R3d |
+| IA3-005 | `test/ia/IA3DeployChecks.t.sol::test_IA_R3d_refusesAKeeperOwnerWithHotKeysEmpty` | regression (offline, mock Safe; keeper and canary trader as hot keys, controls for null and non-owner) | `forge test --match-path test/ia/IA3DeployChecks.t.sol --match-test '^test_IA_R3d_refusesAKeeperOwnerWithHotKeysEmpty$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-3 c8fdc90c [R3d-ci] | IA_R3 IA-R3d item 1 |
+| IA3-005 | `test/deploy/fork/SafeVersionsFork.t.sol::test_IA_R3d_gateRefusesAKeeperOwnerWithHotKeysEmpty` | fork (real SafeL2 v1.4.1 proxy; keeper made an owner refused, null keeper passes) | `ARC_RPC_URL=… forge test --match-path test/deploy/fork/SafeVersionsFork.t.sol --match-test '^test_IA_R3d_gateRefusesAKeeperOwnerWithHotKeysEmpty$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-3 c8fdc90c [R3d-fork] | IA_R3 IA-R3d item 1 |
 | <a id="ia3-003"></a>IA3-003 | `test/ia/IA3_003_build_env.sh` | script regression (offline; four builds, control D must differ) | `bash test/ia/IA3_003_build_env.sh` | not stated (the PoC version exited 0 on `portal9/ia-3` while the bug existed [IA3-ci]) | ia-fix-3 54a6a050 [R3-sh] | IA_R3 Fix 2 |
 | <a id="ia3-006"></a>IA3-006 | `test/deploy/fork/ArgusV6DeployScripts.t.sol::test_deployScripts_checkerRefusesEachNewCheck` | fork (10 tampers, each reported alone) | `ARC_RPC_URL=… forge test --match-path test/deploy/fork/ArgusV6DeployScripts.t.sol --match-test '^test_deployScripts_checkerRefusesEachNewCheck$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-3 2ea293ed [R3-fork] | IA_R3 Fix 3 |
 | IA3-006 | `test/deploy/fork/ArgusV6DeployScripts.t.sol::test_deployScripts_safeBundleThenChecker` | fork (exactly 2 signer mismatches after bundle 1, 0 after `setSignerSet`) | `ARC_RPC_URL=… forge test --match-path test/deploy/fork/ArgusV6DeployScripts.t.sol --match-test '^test_deployScripts_safeBundleThenChecker$'` | not stated (no report runs it on a pre-fix commit) | ia-fix-3 2ea293ed [R3-fork] | IA_R3 Fix 3 |
@@ -303,11 +312,11 @@ appear under two IDs when it proves both.
 
 | ID | Severity | Why | Question |
 |---|---|---|---|
-| IA1-004 | Info | NatSpec only (`0ca05796`, `6b9b8c4c`): the TWAP readers' rounding is documented, not changed (§0.16 "Document in NatSpec") | AUDIT_CHANGELOG question 3 |
-| IA3-007 | Info | comments only (`277a66e0`, `6b9b8c4c`) | question 3 |
-| IA2-005 | Info | NatSpec only (`41fdb4ee`): the closed-epoch dust bound is documented (§0.16 "document the dust bound") | question 3 |
-| IA2-006 | Info | NatSpec only (`41fdb4ee`): the shared nonce is documented | question 3 |
-| IA3-004 | Info | a workflow change (`a7eebf74`). IA-R3 ran the step's script under bash for its three cases by hand; no committed test, and the workflow had not run on GitHub | question 4 |
+| IA1-004 | Info | NatSpec only (`0ca05796`, `6b9b8c4c`): the TWAP readers' rounding is documented, not changed (§0.16 "Document in NatSpec") | none: IA-V's diff review is the evidence (M, AL-1 Q3) |
+| IA3-007 | Info | comments only (`277a66e0`, `6b9b8c4c`) | none: IA-V's diff review (AL-1 Q3) |
+| IA2-005 | Info | NatSpec only (`41fdb4ee`): the closed-epoch dust bound is documented (§0.16 "document the dust bound") | none: IA-V's diff review (AL-1 Q3) |
+| IA2-006 | Info | NatSpec only (`41fdb4ee`): the shared nonce is documented | none: IA-V's diff review (AL-1 Q3) |
+| IA3-004 | Info | a workflow change (`a7eebf74`). IA-R3 ran the step's script under bash for its three cases by hand; no committed test, and the workflow had not run on GitHub | none: IA-V records the workflow's first GitHub run as the evidence (M, AL-1 Q4) |
 | IA3-008 | Info | carried to the lock-vault review (G5); no fix, no test | — (carried by §0.16) |
 
 ## 3. Invariants (§9.1 I-1 … I-18)
