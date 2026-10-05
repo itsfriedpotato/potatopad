@@ -48,7 +48,10 @@ contract IA2FlashTrader is IUnlockCallback {
         sp.sqrtPriceLimitX96 = zeroForOne ? TickMath.MIN_SQRT_PRICE + 1 : TickMath.MAX_SQRT_PRICE - 1;
         BalanceDelta d = pm.swap(key, sp, ""); // the hook accrues the dividend slice in afterSwap, right here
         bool t0 = Currency.unwrap(key.currency0) == token;
+        // casting is safe: `flash` is bounded by the PoolManager's balance of a 1e27-supply token.
+        // forge-lint: disable-next-line(unsafe-typecast)
         int256 n0 = int256(d.amount0()) - (t0 ? int256(flash) : int256(0));
+        // forge-lint: disable-next-line(unsafe-typecast)
         int256 n1 = int256(d.amount1()) - (t0 ? int256(0) : int256(flash));
         _settle(key.currency0, n0);
         _settle(key.currency1, n1);
