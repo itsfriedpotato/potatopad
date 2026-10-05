@@ -15,7 +15,7 @@ A test counts as proving only if its assertion would fail were the Portal 8 bug 
 - `main:` = `origin/portal9/main` (f6e56e65);
 - `p4c:` = `portal9/p4c-bucket-split` (f69791a2, not yet merged into main).
 - `full:` = `portal9/p5-full-line` (the full line, R16a: main + p4c + p2b-baskets + p5-fixes merged). Every `main:` and `p4c:` test below exists there at the same path (checked R16a: 101 references, 0 missing).
-- `p5diff:` = `portal9/p5-diff` (R16b, spec v2.20; based on `portal9/p5-fixes` 26f35bce, not yet merged).
+- `p5diff:` = `portal9/p5-diff` (R16b, spec v2.20; based on `portal9/p5-fixes` 26f35bce). Merged into `portal9/ia-base` by IA-0 (`7aee7f37`, merging `95321a22`); the one `p5diff:` test cited below exists there at the same path (checked IA-R3; v2.24 §0.16, IA-0 Q5).
 
 No finding depends on `portal9/p2b-baskets`.
 
