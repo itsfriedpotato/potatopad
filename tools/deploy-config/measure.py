@@ -134,6 +134,9 @@ DEPLOY_ORDER = ["LineControl", "QuoteRegistry", "FeeRouter", "LaneExecutor", "Id
 INPUT_ADDRESSES = ["safe", "pauser", "deployer", "buybackWallet", "teamWallet", "lockVault"]
 # v2.22 R17c Q5: kept from the existing file on --write, like INPUT_ADDRESSES; required by the canary only
 CANARY_ADDRESSES = ["canaryTrader", "keeper"]
+# IA-R3c 3: addresses.hotKeys, every EOA that signs operationally (canary trader, keeper or crank keys, desk ops). The
+# deploy gate and the checker refuse any of them as a Safe owner. Empty here; M fills it; kept on --write.
+HOT_KEYS = "hotKeys"
 
 # ---------------------------------------------------------------- ABI bits
 SEL = {k: selector(v) for k, v in {
@@ -615,10 +618,13 @@ def measure_safe(rpc, block):
                     "refuse unless addresses.safe is a Safe v1.4.1 or v1.5.0 proxy: slot 0 (its singleton) is one of "
                     "`singletons`, its VERSION() equals that singleton's `singletonVersions` entry (and is 1.4.1 or "
                     "1.5.0: the gate compiles in that set), getOwners() answers and excludes the deploy key, "
-                    "threshold >= 2, no module (getModulesPaginated), no guard (GuardManager's slot), and for v1.5.0 "
-                    "no module guard (ModuleManager's MODULE_GUARD_STORAGE_SLOT); and (M's Q2 answer) the fallback "
+                    "threshold >= 2, no module (getModulesPaginated), no guard (GuardManager's slot), no module guard "
+                    "(v1.5.0 ModuleManager's MODULE_GUARD_STORAGE_SLOT, empty on every version: IA-R3c), the pauser "
+                    "and every addresses.hotKeys entry not an owner (IA-R3b, IA-R3c); and (M's Q2 answer) the fallback "
                     "handler (FallbackManager's slot) is zero or the `fallbackHandlers` entry whose version is the "
-                    "Safe's. Each singleton's VERSION() and every contract's runtime code hash were read on Arc at "
+                    "Safe's. IA-R3c: extcodehash of the singleton, and of a non-zero handler, must equal its "
+                    "`singletonCodeHashes` / `fallbackHandlerCodeHashes` entry. "
+                    "Each singleton's VERSION() and every contract's runtime code hash were read on Arc at "
                     "measuredAtBlock by tools/deploy-config/measure.py (eth_call, eth_getCode, read-only); each code "
                     "hash equals the canonical deployment's in safe-global/safe-deployments (the handlers answer no "
                     "VERSION(); the hash is what identifies their version).",
@@ -720,6 +726,7 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note, safe_che
             # v2.22 R17c Q5: the canary's trader (a team wallet M names) and keeper (the production keeper wallet);
             # null refuses at the canary (its scripts and Safe bundles), not at the deploy stages.
             "canaryTrader": None, "keeper": None,
+            HOT_KEYS: [],
         },
         "safeChecks": safe_checks,
         "priceVenues": [{"kind": "UNI_V3_TWAP", "factory": UNI_V3_FACTORY, "reader": "ArgusV6UniV3TwapReader"},
@@ -860,7 +867,7 @@ def main():
         if os.path.exists(CONFIG_PATH):  # keep the input addresses M or the team filled in (v2.18 Q6)
             with open(CONFIG_PATH) as f:
                 old = json.load(f).get("addresses", {})
-            for k in INPUT_ADDRESSES + CANARY_ADDRESSES:
+            for k in INPUT_ADDRESSES + CANARY_ADDRESSES + [HOT_KEYS]:
                 if old.get(k):
                     cfg["addresses"][k] = old[k]
         os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)

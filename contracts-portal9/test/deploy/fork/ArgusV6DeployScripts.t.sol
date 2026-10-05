@@ -581,6 +581,21 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         );
         assertEq(h.check(cfg, l, portal), 1, "EURC's symbol hash");
         vm.clearMockedCalls();
+        // 11. IA-R3c 3: a config hotKeys entry (here the keeper) that the Safe makes an owner.
+        Portal9Cfg memory c3 = cfg;
+        c3.hotKeys = new address[](1);
+        c3.hotKeys[0] = TEST_KEEPER;
+        assertEq(h.check(c3, l, portal), 0, "the keeper listed as a hot key, not an owner");
+        _safeExec(testSafe, testSafe, 0, abi.encodeCall(ISafeV141.addOwnerWithThreshold, (TEST_KEEPER, 2)), 0);
+        assertEq(h.check(c3, l, portal), 1, "a hot key is a Safe owner");
+        assertEq(h.check(cfg, l, portal), 0, "the same owner set, not listed as a hot key");
+        _safeExec(testSafe, testSafe, 0, abi.encodeCall(ISafeV141.removeOwner, (address(0x1), TEST_KEEPER, 2)), 0);
+        // 12. IA-R3c 1: the Safe's singleton (SafeL2 v1.4.1) runs other code: Safe v1.4.1's, which answers every view
+        //     the same, so only the code hash check fails.
+        bytes memory l2Code = SAFE_SINGLETON_L2.code;
+        vm.etch(SAFE_SINGLETON_L2, SAFE_SINGLETON.code);
+        assertEq(h.check(cfg, l, portal), 1, "the singleton's code hash");
+        vm.etch(SAFE_SINGLETON_L2, l2Code);
         assertEq(h.check(cfg, l, portal), 0, "every tamper undone: passes again");
     }
 
@@ -809,6 +824,8 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         d.safeSingletons[0] = SAFE_SINGLETON_L2;
         d.safeSingletonVersions = new string[](1);
         d.safeSingletonVersions[0] = "1.4.1";
+        d.safeSingletonCodeHashes = new bytes32[](1); // IA-R3c 1: one recorded hash per singleton
+        d.safeSingletonCodeHashes[0] = SAFE_SINGLETON_L2.codehash;
         vm.expectRevert(
             bytes("Portal9: the Safe proxy's singleton (slot 0) is not a config safeChecks.singletons entry (IA3-005)")
         );

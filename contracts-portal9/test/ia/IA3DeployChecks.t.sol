@@ -112,8 +112,10 @@ contract IA3MockSafe {
 ///         refuses unless the Safe is a Safe proxy: `getOwners` answers (no silent skip), the deploy key is not an
 ///         owner, threshold >= 2, no module, no guard, slot 0 is a singleton from the config's `safeChecks`, and
 ///         `VERSION()` is that singleton's recorded version. IA-R3b (M's Q1 answer): the versions are 1.4.1 and 1.5.0
-///         only (compiled in), and a v1.5.0 proxy has no module guard. One test per refusal, one control per version
-///         that passes, and the two flipped PoCs.
+///         only (compiled in), and a v1.5.0 proxy has no module guard. IA-R3c: the singleton's and a non-zero
+///         handler's code hash equal the config's, the module-guard slot is empty on every version, and no
+///         `addresses.hotKeys` entry is an owner. One test per refusal, one control per version that passes, and the
+///         two flipped PoCs.
 contract IA3DeployChecksTest is Test {
     IA3DeployHarness internal h;
     address internal constant SINGLETON = address(0x5161E70); // offline stand-in for a config safeChecks.singletons entry
@@ -159,6 +161,18 @@ contract IA3DeployChecksTest is Test {
         c.safeFallbackHandlerVersions = new string[](2);
         c.safeFallbackHandlerVersions[0] = "1.4.1";
         c.safeFallbackHandlerVersions[1] = "1.5.0";
+        // IA-R3c 1: the stand-in singletons and handlers get code, and the config records its hash.
+        c.safeSingletonCodeHashes = new bytes32[](2);
+        c.safeSingletonCodeHashes[0] = _code(SINGLETON, hex"60016000f3");
+        c.safeSingletonCodeHashes[1] = _code(SINGLETON_150, hex"60026000f3");
+        c.safeFallbackHandlerCodeHashes = new bytes32[](2);
+        c.safeFallbackHandlerCodeHashes[0] = _code(HANDLER_141, hex"60036000f3");
+        c.safeFallbackHandlerCodeHashes[1] = _code(HANDLER_150, hex"60046000f3");
+    }
+
+    function _code(address a, bytes memory code) internal returns (bytes32) {
+        vm.etch(a, code);
+        return a.codehash;
     }
 
     function _setHandler(IA3MockSafe s, address handler) internal {
@@ -219,9 +233,12 @@ contract IA3DeployChecksTest is Test {
         assertFalse(ok[3], "modules");
         assertFalse(ok[5], "singleton");
         assertFalse(ok[6], "VERSION");
-        assertFalse(ok[7], "module guard (version unknown)");
+        assertTrue(ok[7], "module guard slot empty (IA-R3c: read on every version)");
         assertFalse(ok[8], "fallback handler (version unknown)");
         assertFalse(ok[9], "pauser not an owner (getOwners fails)");
+        assertFalse(ok[10], "singleton code hash (no listed singleton)");
+        assertFalse(ok[11], "fallback handler code hash (version unknown)");
+        assertFalse(ok[12], "hot keys not owners (getOwners fails)");
         _refuses(c, 0);
     }
 
@@ -326,6 +343,89 @@ contract IA3DeployChecksTest is Test {
         IA3MockSafe s = _goodSafe150();
         vm.store(address(s), MODULE_GUARD_SLOT, bytes32(uint256(uint160(address(0x6A2E)))));
         _refuses(_cfg(address(s)), 7);
+    }
+
+    /// @notice IA-R3c 2 (M's answer to IA-R3b Q5): the module-guard slot must be empty on a v1.4.1 Safe too.
+    function test_IA_R3c_refusesAModuleGuardSlotOnV141() public {
+        IA3MockSafe s = _goodSafe();
+        Portal9Cfg memory c = _cfg(address(s));
+        _passes(c);
+        vm.store(address(s), MODULE_GUARD_SLOT, bytes32(uint256(uint160(address(0x6A2E)))));
+        _refuses(c, 7);
+    }
+
+    /// @notice IA-R3c 1 (M's answer to IA-R3b Q2): the singleton at a listed address runs other code. Every other
+    ///         check passes (the mock answers the views), so only the code hash refuses.
+    function test_IA_R3c_refusesOtherCodeAtTheSingleton() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        vm.etch(SINGLETON, hex"60ff6000f3");
+        _refuses(c, 10);
+        c = _cfg(address(_goodSafe150())); // re-etches SINGLETON's recorded code
+        vm.etch(SINGLETON_150, hex"60ff6000f3");
+        _refuses(c, 10);
+        vm.etch(SINGLETON_150, ""); // no code at all
+        _refuses(c, 10);
+    }
+
+    /// @notice IA-R3c 1: a listed fallback handler of the Safe's version that runs other code; zero needs no hash.
+    function test_IA_R3c_refusesOtherCodeAtTheFallbackHandler() public {
+        IA3MockSafe s = _goodSafe();
+        _setHandler(s, HANDLER_141);
+        Portal9Cfg memory c = _cfg(address(s));
+        vm.etch(HANDLER_141, hex"60ff6000f3");
+        _refuses(c, 11);
+        s = _goodSafe150();
+        _setHandler(s, HANDLER_150);
+        c = _cfg(address(s));
+        vm.etch(HANDLER_150, "");
+        _refuses(c, 11);
+        _setHandler(s, address(0));
+        _passes(c); // no handler: no code to compare
+    }
+
+    /// @notice IA-R3c 1: the config gives one non-zero hash per singleton and per handler.
+    function test_IA_R3c_refusesABadCodeHashConfig() public {
+        bytes memory len = bytes(
+            "Portal9: config safeChecks.singletonCodeHashes / fallbackHandlerCodeHashes does not give one hash per entry (IA-R3c)"
+        );
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        c.safeSingletonCodeHashes = new bytes32[](1);
+        vm.expectRevert(len);
+        h.requireNonNull(c);
+        c = _cfg(address(_goodSafe()));
+        c.safeFallbackHandlerCodeHashes = new bytes32[](3);
+        vm.expectRevert(len);
+        h.requireReady(c);
+        c = _cfg(address(_goodSafe()));
+        c.safeFallbackHandlerCodeHashes[1] = bytes32(0);
+        vm.expectRevert(bytes("Portal9: config safeChecks lists a zero code hash (IA-R3c)"));
+        h.requireNonNull(c);
+    }
+
+    /// @notice IA-R3c 3 (M's answer to IA-R3b Q3): a config hotKeys entry that is a Safe owner is refused, on each
+    ///         version; hot keys that are not owners pass.
+    function test_IA_R3c_refusesAHotKeyAsAnOwner() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        c.hotKeys = new address[](2);
+        c.hotKeys[0] = address(0xC4EA7); // canary trader stand-in
+        c.hotKeys[1] = address(0x4EE9E7); // keeper stand-in
+        _passes(c);
+        c.hotKeys[1] = address(0x0B0B); // an owner
+        _refuses(c, 12);
+        c.safe = address(_goodSafe150());
+        _refuses(c, 12);
+    }
+
+    /// @notice IA-R3c 3: a hot key is never null or the Safe.
+    function test_IA_R3c_refusesABadHotKeyConfig() public {
+        bytes memory err = bytes("Portal9: config addresses.hotKeys lists a null address or the Safe (IA-R3c)");
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        c.hotKeys = new address[](1);
+        vm.expectRevert(err);
+        h.requireNonNull(c);
+        c.hotKeys[0] = c.safe;
+        vm.expectRevert(err);
+        h.requireReady(c);
     }
 
     /// @notice IA-R3b Q2: no handler (the mocks' default) passes, and so does each version's own handler.

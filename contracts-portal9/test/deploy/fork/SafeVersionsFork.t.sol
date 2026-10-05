@@ -27,7 +27,8 @@ contract IAR3bModuleGuard {
     }
 }
 
-/// @title SafeVersionsFork - IA-R3b (M's IA_R3_REPORT answers Q1 / Q2 / Q3) on Arc's REAL Safe contracts, read-only fork
+/// @title SafeVersionsFork - IA-R3b (M's IA_R3_REPORT answers Q1 / Q2 / Q3) and IA-R3c (his IA-R3b answers Q2 / Q3 /
+///        Q5) on Arc's REAL Safe contracts, read-only fork
 /// @notice The deploy gate admits Safe v1.4.1 and v1.5.0 proxies (plain and L2 singletons, from the committed config's
 ///         `safeChecks`), refuses a v1.5.0 proxy with a module guard, refuses any other version (a real v1.3.0 proxy),
 ///         admits only no fallback handler or the Safe's own version's CompatibilityFallbackHandler, and refuses a
@@ -39,6 +40,9 @@ contract SafeVersionsForkTest is SafeV141Fixture {
     bytes32 constant MODULE_GUARD_SLOT = 0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947;
     /// @dev keccak256("fallback_manager.handler.address"): FallbackManager.sol (v1.4.1 line 14, v1.5.0 line 13).
     bytes32 constant HANDLER_SLOT = 0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5;
+
+    string constant MODULE_GUARD_ERR =
+        "Portal9: the Safe has a module guard set (v1.5.0's slot, checked on every version; IA-R3c)";
 
     SafeVersionsHarness h;
     Portal9Cfg cfg; // the committed config, its null addresses filled with TEST-ONLY stand-ins
@@ -89,7 +93,7 @@ contract SafeVersionsForkTest is SafeV141Fixture {
             address safe = _newSafe(singletons[i], 2, 0x40 + i);
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.setModuleGuard, (guard)), 0);
             assertEq(vm.load(safe, MODULE_GUARD_SLOT), bytes32(uint256(uint160(guard))), "v1.5.0 writes this slot");
-            vm.expectRevert(bytes("Portal9: the Safe v1.5.0 has a module guard set (IA-R3b)"));
+            vm.expectRevert(bytes(MODULE_GUARD_ERR));
             h.requireReady(_with(safe));
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.setModuleGuard, (address(0))), 0);
             h.requireReady(_with(safe));
@@ -164,6 +168,96 @@ contract SafeVersionsForkTest is SafeV141Fixture {
             h.requireReady(_with(safe));
             _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.removeOwner, (address(0x1), cfg.pauser, 2)), 0);
             h.requireReady(_with(safe));
+        }
+    }
+
+    /// @notice IA-R3c 1 (M's answer to IA-R3b Q2): the committed config's code hashes are the live code's at the pin.
+    function test_IA_R3c_configCodeHashesAreTheLiveCode() public view {
+        for (uint256 i; i < cfg.safeSingletons.length; ++i) {
+            assertEq(cfg.safeSingletons[i].codehash, cfg.safeSingletonCodeHashes[i], "singleton code hash");
+        }
+        for (uint256 i; i < cfg.safeFallbackHandlers.length; ++i) {
+            assertEq(cfg.safeFallbackHandlers[i].codehash, cfg.safeFallbackHandlerCodeHashes[i], "handler code hash");
+        }
+    }
+
+    /// @notice IA-R3c 1: other code etched at each real singleton refuses its Safe. The other code is the same
+    ///         version's sibling (Safe <-> SafeL2), which answers every view the same, so only the code hash check
+    ///         can fail; restored, the Safe passes again.
+    function test_IA_R3c_gateRefusesOtherCodeAtTheSingleton() public {
+        address[4] memory singletons = [SAFE_SINGLETON, SAFE_SINGLETON_L2, SAFE150_SINGLETON, SAFE150_SINGLETON_L2];
+        address[4] memory sibling = [SAFE_SINGLETON_L2, SAFE_SINGLETON, SAFE150_SINGLETON_L2, SAFE150_SINGLETON];
+        for (uint256 i; i < 4; ++i) {
+            address safe = _newSafe(singletons[i], 2, 0x80 + i);
+            h.requireReady(_with(safe));
+            bytes memory code = singletons[i].code;
+            vm.etch(singletons[i], sibling[i].code);
+            vm.expectRevert(
+                bytes("Portal9: the Safe's singleton's code hash is not its config singletonCodeHashes entry (IA-R3c)")
+            );
+            h.requireReady(_with(safe));
+            vm.etch(singletons[i], code);
+            h.requireReady(_with(safe));
+        }
+    }
+
+    /// @notice IA-R3c 1: other code etched at the Safe's own (listed, same-version) fallback handler refuses it: the
+    ///         other version's handler code, then a factory's. Restored, it passes.
+    function test_IA_R3c_gateRefusesOtherCodeAtTheFallbackHandler() public {
+        address[2] memory singletons = [SAFE_SINGLETON_L2, SAFE150_SINGLETON_L2];
+        address[2] memory own = [SAFE_FALLBACK_HANDLER, SAFE150_FALLBACK_HANDLER];
+        address[2] memory other = [SAFE150_FALLBACK_HANDLER, SAFE_FALLBACK_HANDLER];
+        bytes memory err = bytes(
+            "Portal9: the Safe's fallback handler's code hash is not its config fallbackHandlerCodeHashes entry (IA-R3c)"
+        );
+        for (uint256 i; i < 2; ++i) {
+            address safe = _newSafe(singletons[i], 2, 0x90 + i);
+            h.requireReady(_with(safe));
+            bytes memory code = own[i].code;
+            vm.etch(own[i], other[i].code);
+            vm.expectRevert(err);
+            h.requireReady(_with(safe));
+            vm.etch(own[i], SAFE_PROXY_FACTORY.code);
+            vm.expectRevert(err);
+            h.requireReady(_with(safe));
+            vm.etch(own[i], code);
+            h.requireReady(_with(safe));
+        }
+    }
+
+    /// @notice IA-R3c 2 (M's answer to IA-R3b Q5): a real v1.4.1 Safe (plain and L2) with a value in the v1.5.0
+    ///         module-guard slot (v1.4.1 has no setter for it, so vm.store) is refused; cleared, it passes.
+    function test_IA_R3c_gateRefusesTheModuleGuardSlotOnV141() public {
+        address[2] memory singletons = [SAFE_SINGLETON, SAFE_SINGLETON_L2];
+        for (uint256 i; i < 2; ++i) {
+            address safe = _newSafe(singletons[i], 2, 0xA0 + i);
+            h.requireReady(_with(safe));
+            vm.store(safe, MODULE_GUARD_SLOT, bytes32(uint256(uint160(address(0x6A2E)))));
+            vm.expectRevert(bytes(MODULE_GUARD_ERR));
+            h.requireReady(_with(safe));
+            vm.store(safe, MODULE_GUARD_SLOT, bytes32(0));
+            h.requireReady(_with(safe));
+        }
+    }
+
+    /// @notice IA-R3c 3 (M's answer to IA-R3b Q3): the committed config's hotKeys is empty (M fills it); a hot key the
+    ///         Safe makes an owner by a Safe transaction is refused on each version, and passes once removed.
+    function test_IA_R3c_gateRefusesAHotKeyAsAnOwner() public {
+        assertEq(cfg.hotKeys.length, 0, "committed addresses.hotKeys is empty");
+        address hot = address(0xC4ea7000000000000000000000000000000C4Ea7); // TEST-ONLY canary-trader stand-in
+        address[2] memory singletons = [SAFE_SINGLETON_L2, SAFE150_SINGLETON_L2];
+        for (uint256 i; i < 2; ++i) {
+            address safe = _newSafe(singletons[i], 2, 0xB0 + i);
+            Portal9Cfg memory c = _with(safe);
+            c.hotKeys = new address[](2);
+            c.hotKeys[0] = address(0x4EE9E7); // keeper stand-in, not an owner
+            c.hotKeys[1] = hot;
+            h.requireReady(c);
+            _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.addOwnerWithThreshold, (hot, 2)), 0);
+            vm.expectRevert(bytes("Portal9: a config hotKeys entry is an owner of the Safe (7, IA-R3c)"));
+            h.requireReady(c);
+            _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.removeOwner, (address(0x1), hot, 2)), 0);
+            h.requireReady(c);
         }
     }
 
