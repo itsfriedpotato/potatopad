@@ -85,7 +85,7 @@ contract ArgusV6FullLineTest is FullLineUnitBase {
     // ================================================================ end to end
     /// @notice The whole line on USDC (plain quote): six launches (WALLET, SPLIT(10), IDENTITY x `launch`,
     ///         `launchWithPermit`) -> trades -> both crank groups -> dividends -> creator payouts -> CTO approve ->
-    ///         identity claim -> router distribute and withdraw. Typical launch gas <= 12M each.
+    ///         identity claim -> router distribute and withdraw. Typical launch gas <= 12.5M each (12M target, IA-M).
     function test_fullLine_e2e_plainQuote() public {
         _flow(USDC, 1e6);
     }

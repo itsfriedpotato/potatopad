@@ -10,7 +10,8 @@ import {LaunchParams, LaunchRecord, PayoutConfig, PayoutMode, RouterLeg} from ".
 import {FullLineBase} from "./FullLineBase.sol";
 
 /// @notice R14 end-to-end flow on the full line, shared by the unit and Arc-fork suites. One call runs, on one quote:
-///         1. six launches: WALLET, SPLIT(10), IDENTITY, each through `launch` and `launchWithPermit` (§9.2: <= 12M);
+///         1. six launches: WALLET, SPLIT(10), IDENTITY, each through `launch` and `launchWithPermit` (§9.2: <= 12.5M hard,
+///            12M target; IA-M);
 ///         2. public trades on each (the real hook books every lane);
 ///         3. both crank groups on each by a keeper (the real executor: BUY burns to dEaD and locks in the vault, LIQUIDITY
 ///            grows the launch's own position);
@@ -26,7 +27,11 @@ abstract contract FullLineFlow is FullLineBase {
     address constant APPLICANT = address(0xA991);
     address constant ID_RECIPIENT = address(0x1D1D);
     uint256 constant SUBJECT = 42;
-    uint256 constant TYPICAL_GAS = 12_000_000;
+    // IA-M (M's ruling, 2026-10-05; into the post-verify spec bump): 12M is §9.2's TARGET for a typical launch (Q-D7);
+    // the hard limits are typical <= 12.5M and worst <= 15M (<= 50% of Arc's 30M block). A typical launch above the
+    // target logs "TARGET EXCEEDED" and still passes.
+    uint256 constant TYPICAL_GAS_TARGET = 12_000_000;
+    uint256 constant TYPICAL_GAS = 12_500_000;
     uint256 constant WORST_GAS = 15_000_000;
 
     /// @dev The six launches of one flow, in order: WALLET/launch, WALLET/permit, SPLIT/launch, SPLIT/permit,
@@ -55,7 +60,15 @@ abstract contract FullLineFlow is FullLineBase {
                 emit log_named_uint(
                     string.concat("full-line launch gas, ", names[m], e == 0 ? ", launch" : ", launchWithPermit"), g
                 );
-                assertLe(g, TYPICAL_GAS, "typical launch <= 12M (9.2, v2.17 R11c Q2)");
+                if (g > TYPICAL_GAS_TARGET) {
+                    emit log_named_uint(
+                        string.concat(
+                            "TARGET EXCEEDED (typical > 12M), ", names[m], e == 0 ? ", launch" : ", launchWithPermit"
+                        ),
+                        g
+                    );
+                }
+                assertLe(g, TYPICAL_GAS, "typical launch <= 12.5M (9.2 hard limit; 12M target; IA-M ruling)");
                 LaunchRecord memory r = portal.launches(token);
                 assertEq(r.quote, quote);
                 assertEq(registry.escrowOf(token), r.escrow, "registry and Portal agree");
