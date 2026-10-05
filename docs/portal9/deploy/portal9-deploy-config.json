@@ -165,7 +165,7 @@
     "keeper": null
   },
   "safeChecks": {
-    "_comment": "IA3-005 (v2.24 \u00a70.16) and IA-R3b (M's Q1 answer): the deploy gate (_requireReady) and the checker refuse unless addresses.safe is a Safe v1.4.1 or v1.5.0 proxy: slot 0 (its singleton) is one of `singletons`, its VERSION() equals that singleton's `singletonVersions` entry (and is 1.4.1 or 1.5.0: the gate compiles in that set), getOwners() answers and excludes the deploy key, threshold >= 2, no module (getModulesPaginated), no guard (GuardManager's slot), and for v1.5.0 no module guard (ModuleManager's MODULE_GUARD_STORAGE_SLOT). Each singleton's VERSION() and runtime code hash were read on Arc at measuredAtBlock by tools/deploy-config/measure.py (eth_call, eth_getCode, read-only); each code hash equals the canonical deployment's in safe-global/safe-deployments.",
+    "_comment": "IA3-005 (v2.24 \u00a70.16) and IA-R3b (M's Q1 answer): the deploy gate (_requireReady) and the checker refuse unless addresses.safe is a Safe v1.4.1 or v1.5.0 proxy: slot 0 (its singleton) is one of `singletons`, its VERSION() equals that singleton's `singletonVersions` entry (and is 1.4.1 or 1.5.0: the gate compiles in that set), getOwners() answers and excludes the deploy key, threshold >= 2, no module (getModulesPaginated), no guard (GuardManager's slot), and for v1.5.0 no module guard (ModuleManager's MODULE_GUARD_STORAGE_SLOT); and (M's Q2 answer) the fallback handler (FallbackManager's slot) is zero or the `fallbackHandlers` entry whose version is the Safe's. Each singleton's VERSION() and every contract's runtime code hash were read on Arc at measuredAtBlock by tools/deploy-config/measure.py (eth_call, eth_getCode, read-only); each code hash equals the canonical deployment's in safe-global/safe-deployments (the handlers answer no VERSION(); the hash is what identifies their version).",
     "singletons": [
       "0x41675C099F32341bf84BFc5382aF534df5C7461a",
       "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762",
@@ -189,6 +189,22 @@
       "0xb1f926978a0f44a2c0ec8fe822418ae969bd8c3f18d61e5103100339894f81ff",
       "0xdda019cbd7c867a533a2a86e5c53434fdc50b13122b5a5ddb4a8df61b31c20f2",
       "0x180193227186ccb85316c94db1f0d156ed932b14712cfaac78901899178572dc"
+    ],
+    "fallbackHandlers": [
+      "0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99",
+      "0x3EfCBb83A4A7AfcB4F68D501E2c2203a38be77f4"
+    ],
+    "fallbackHandlerNames": [
+      "CompatibilityFallbackHandler",
+      "CompatibilityFallbackHandler"
+    ],
+    "fallbackHandlerVersions": [
+      "1.4.1",
+      "1.5.0"
+    ],
+    "fallbackHandlerCodeHashes": [
+      "0x7c6007a5d711cea8dfd5d91f5940ec29c7f200fe511eb1fc1397b367af3c42f9",
+      "0x3c6a85bcf7b563daa624b884b4e9a1b9fa5371edde7be945d998071a48f28bbc"
     ],
     "measuredAtBlock": 23926200
   },

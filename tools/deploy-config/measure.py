@@ -66,6 +66,15 @@ SAFE_SINGLETONS = [
     ("SafeL2", "0xEdd160fEBBD92E350D4D398fb636302fccd67C7e", "1.5.0",
      "0x180193227186ccb85316c94db1f0d156ed932b14712cfaac78901899178572dc"),
 ]
+# IA-R3b Q2: the fallback handler is zero or the CompatibilityFallbackHandler of the Safe's version. They answer no
+# VERSION(), so each is identified by its runtime code hash: the canonical deployment's in safe-deployments
+# (src/assets/v1.4.1|v1.5.0/compatibility_fallback_handler.json).
+SAFE_FALLBACK_HANDLERS = [
+    ("CompatibilityFallbackHandler", "0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99", "1.4.1",
+     "0x7c6007a5d711cea8dfd5d91f5940ec29c7f200fe511eb1fc1397b367af3c42f9"),
+    ("CompatibilityFallbackHandler", "0x3EfCBb83A4A7AfcB4F68D501E2c2203a38be77f4", "1.5.0",
+     "0x3c6a85bcf7b563daa624b884b4e9a1b9fa5371edde7be945d998071a48f28bbc"),
+]
 SAFE_VERSIONS = ("1.4.1", "1.5.0")  # must equal the gate's compiled-in set (Portal9DeployBase._safeVersionAdmitted)
 
 # ---------------------------------------------------------------- addresses (spec §6.8 R-QR-3 / R-QR-4, §6.7 R-LC-3)
@@ -596,20 +605,31 @@ def measure_safe(rpc, block):
         got = _code_hash(rpc, a, block)
         assert got == ch, f"{name} {a}: code hash {got} at block {block}, not the canonical v{ver} {ch}"
         print(f"  safe singleton {name:7} v{v} {a} code hash {got[:18]}... = canonical")
+    for name, a, ver, ch in SAFE_FALLBACK_HANDLERS:
+        assert ver in SAFE_VERSIONS, f"{name} {a}: {ver} is not an admitted Safe version {SAFE_VERSIONS}"
+        got = _code_hash(rpc, a, block)
+        assert got == ch, f"{name} {a}: code hash {got} at block {block}, not the canonical v{ver} {ch}"
+        print(f"  safe handler   v{ver} {a} code hash {got[:18]}... = canonical")
     return {
         "_comment": "IA3-005 (v2.24 §0.16) and IA-R3b (M's Q1 answer): the deploy gate (_requireReady) and the checker "
                     "refuse unless addresses.safe is a Safe v1.4.1 or v1.5.0 proxy: slot 0 (its singleton) is one of "
                     "`singletons`, its VERSION() equals that singleton's `singletonVersions` entry (and is 1.4.1 or "
                     "1.5.0: the gate compiles in that set), getOwners() answers and excludes the deploy key, "
                     "threshold >= 2, no module (getModulesPaginated), no guard (GuardManager's slot), and for v1.5.0 "
-                    "no module guard (ModuleManager's MODULE_GUARD_STORAGE_SLOT). Each singleton's VERSION() and "
-                    "runtime code hash were read on Arc at measuredAtBlock by tools/deploy-config/measure.py "
-                    "(eth_call, eth_getCode, read-only); each code hash equals the canonical deployment's in "
-                    "safe-global/safe-deployments.",
+                    "no module guard (ModuleManager's MODULE_GUARD_STORAGE_SLOT); and (M's Q2 answer) the fallback "
+                    "handler (FallbackManager's slot) is zero or the `fallbackHandlers` entry whose version is the "
+                    "Safe's. Each singleton's VERSION() and every contract's runtime code hash were read on Arc at "
+                    "measuredAtBlock by tools/deploy-config/measure.py (eth_call, eth_getCode, read-only); each code "
+                    "hash equals the canonical deployment's in safe-global/safe-deployments (the handlers answer no "
+                    "VERSION(); the hash is what identifies their version).",
         "singletons": [a for _, a, _, _ in SAFE_SINGLETONS],
         "singletonNames": [n for n, _, _, _ in SAFE_SINGLETONS],
         "singletonVersions": [v for _, _, v, _ in SAFE_SINGLETONS],
         "singletonCodeHashes": [h for _, _, _, h in SAFE_SINGLETONS],
+        "fallbackHandlers": [a for _, a, _, _ in SAFE_FALLBACK_HANDLERS],
+        "fallbackHandlerNames": [n for n, _, _, _ in SAFE_FALLBACK_HANDLERS],
+        "fallbackHandlerVersions": [v for _, _, v, _ in SAFE_FALLBACK_HANDLERS],
+        "fallbackHandlerCodeHashes": [h for _, _, _, h in SAFE_FALLBACK_HANDLERS],
         "measuredAtBlock": block,
     }
 

@@ -64,6 +64,8 @@ struct Portal9Cfg {
     address keeper; // v2.22 R17c Q5: the canary's cranks (the production keeper wallet); only the canary needs it
     address[] safeSingletons; // IA3-005 (v2.24 §0.16): `.safeChecks.singletons`, the Safe singletons (from Arc)
     string[] safeSingletonVersions; // IA-R3b Q1: `.safeChecks.singletonVersions`, each singleton's VERSION() (from Arc)
+    address[] safeFallbackHandlers; // IA-R3b Q2: `.safeChecks.fallbackHandlers`, CompatibilityFallbackHandlers (Arc)
+    string[] safeFallbackHandlerVersions; // IA-R3b Q2: `.safeChecks.fallbackHandlerVersions`, each one's Safe version
     address[] identitySigners; // IA3-006: `.line.identitySigners.signers` (3, ascending; empty until M fills it)
 }
 
@@ -99,7 +101,7 @@ abstract contract Portal9DeployBase is Script {
     // no guard, the deploy key not an owner. IA-R3b (M's Q1 answer): Safe v1.4.1 AND v1.5.0, plain and L2, and nothing
     // else; a v1.5.0 proxy must also have no module guard. Slots and sentinel from safe-smart-account (GuardManager,
     // ModuleManager; the guard slot and the sentinel are the same in both versions).
-    uint256 internal constant N_SAFE_CHECKS = 8;
+    uint256 internal constant N_SAFE_CHECKS = 9;
     uint256 internal constant MIN_SAFE_THRESHOLD = 2;
     string internal constant SAFE_V141 = "1.4.1";
     string internal constant SAFE_V150 = "1.5.0";
@@ -111,6 +113,10 @@ abstract contract Portal9DeployBase is Script {
     ///      line 258). v1.4.1 has no module guard.
     bytes32 internal constant SAFE_MODULE_GUARD_SLOT =
         0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947;
+    /// @dev keccak256("fallback_manager.handler.address"), `FallbackManager.FALLBACK_HANDLER_STORAGE_SLOT` (v1.4.1
+    ///      contracts/base/FallbackManager.sol line 14; v1.5.0 line 13).
+    bytes32 internal constant SAFE_FALLBACK_HANDLER_SLOT =
+        0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5;
 
     // ================================================================ config
     function _configPath() internal view returns (string memory) {
@@ -145,6 +151,8 @@ abstract contract Portal9DeployBase is Script {
         c.keeper = _addr(c.json, ".addresses.keeper");
         c.safeSingletons = vm.parseJsonAddressArray(c.json, ".safeChecks.singletons"); // absent key: reverts
         c.safeSingletonVersions = vm.parseJsonStringArray(c.json, ".safeChecks.singletonVersions"); // absent: reverts
+        c.safeFallbackHandlers = vm.parseJsonAddressArray(c.json, ".safeChecks.fallbackHandlers"); // absent: reverts
+        c.safeFallbackHandlerVersions = vm.parseJsonStringArray(c.json, ".safeChecks.fallbackHandlerVersions");
         c.identitySigners = vm.parseJsonAddressArray(c.json, ".line.identitySigners.signers");
     }
 
@@ -187,6 +195,8 @@ abstract contract Portal9DeployBase is Script {
         what[5] = "Portal9: the Safe proxy's singleton (slot 0) is not a config safeChecks.singletons entry (IA3-005)";
         what[6] = "Portal9: the Safe's VERSION() is not its singleton's config version, or not 1.4.1 / 1.5.0 (IA-R3b)";
         what[7] = "Portal9: the Safe v1.5.0 has a module guard set (IA-R3b)";
+        what[8] =
+            "Portal9: the Safe's fallback handler is neither zero nor its version's config fallbackHandlers entry (IA-R3b)";
 
         (bool s, bytes memory r) = c.safe.staticcall(abi.encodeCall(ISafe141.getOwners, ()));
         address[] memory owners;
@@ -225,6 +235,17 @@ abstract contract Portal9DeployBase is Script {
 
         // v1.5.0's ModuleManager adds a module guard; v1.4.1 has none (its slot is not read). Unknown version: fails.
         if (ok[6]) ok[7] = _strEq(version, SAFE_V141) || vm.load(c.safe, SAFE_MODULE_GUARD_SLOT) == bytes32(0);
+
+        // IA-R3b Q2: no fallback handler, or the CompatibilityFallbackHandler of the Safe's own version.
+        if (ok[6]) {
+            address handler = address(uint160(uint256(vm.load(c.safe, SAFE_FALLBACK_HANDLER_SLOT))));
+            ok[8] = handler == address(0);
+            for (uint256 i; i < c.safeFallbackHandlers.length && i < c.safeFallbackHandlerVersions.length; ++i) {
+                if (handler == c.safeFallbackHandlers[i] && _strEq(c.safeFallbackHandlerVersions[i], version)) {
+                    ok[8] = true;
+                }
+            }
+        }
     }
 
     function _requireSafe(Portal9Cfg memory c) internal view {
@@ -258,6 +279,16 @@ abstract contract Portal9DeployBase is Script {
             require(
                 _safeVersionAdmitted(c.safeSingletonVersions[i]),
                 "Portal9: config safeChecks.singletonVersions lists a version other than 1.4.1 / 1.5.0 (IA-R3b)"
+            );
+        }
+        require(
+            c.safeFallbackHandlerVersions.length == c.safeFallbackHandlers.length,
+            "Portal9: config safeChecks.fallbackHandlerVersions does not give one version per handler (IA-R3b)"
+        );
+        for (uint256 i; i < c.safeFallbackHandlers.length; ++i) {
+            require(
+                c.safeFallbackHandlers[i] != address(0) && _safeVersionAdmitted(c.safeFallbackHandlerVersions[i]),
+                "Portal9: config safeChecks.fallbackHandlers lists a null handler or a version other than 1.4.1 / 1.5.0 (IA-R3b)"
             );
         }
     }

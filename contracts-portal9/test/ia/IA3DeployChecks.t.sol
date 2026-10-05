@@ -122,6 +122,10 @@ contract IA3DeployChecksTest is Test {
     bytes32 internal constant GUARD_SLOT = 0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8;
     /// @dev keccak256("module_manager.module_guard.address"): Safe v1.5.0 ModuleManager.sol line 65.
     bytes32 internal constant MODULE_GUARD_SLOT = 0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947;
+    /// @dev keccak256("fallback_manager.handler.address"): FallbackManager.sol (v1.4.1 line 14, v1.5.0 line 13).
+    bytes32 internal constant HANDLER_SLOT = 0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5;
+    address internal constant HANDLER_141 = address(0xFB141); // offline stand-ins for the config's two handlers
+    address internal constant HANDLER_150 = address(0xFB150);
 
     function setUp() public {
         h = new IA3DeployHarness();
@@ -149,6 +153,16 @@ contract IA3DeployChecksTest is Test {
         c.safeSingletonVersions = new string[](2);
         c.safeSingletonVersions[0] = "1.4.1";
         c.safeSingletonVersions[1] = "1.5.0";
+        c.safeFallbackHandlers = new address[](2);
+        c.safeFallbackHandlers[0] = HANDLER_141;
+        c.safeFallbackHandlers[1] = HANDLER_150;
+        c.safeFallbackHandlerVersions = new string[](2);
+        c.safeFallbackHandlerVersions[0] = "1.4.1";
+        c.safeFallbackHandlerVersions[1] = "1.5.0";
+    }
+
+    function _setHandler(IA3MockSafe s, address handler) internal {
+        vm.store(address(s), HANDLER_SLOT, bytes32(uint256(uint160(handler))));
     }
 
     /// @dev 2-of-3, no module, no guard, singleton from the config, VERSION 1.4.1: the shape §7 / §10 step 1 ask for.
@@ -206,6 +220,7 @@ contract IA3DeployChecksTest is Test {
         assertFalse(ok[5], "singleton");
         assertFalse(ok[6], "VERSION");
         assertFalse(ok[7], "module guard (version unknown)");
+        assertFalse(ok[8], "fallback handler (version unknown)");
         _refuses(c, 0);
     }
 
@@ -300,6 +315,58 @@ contract IA3DeployChecksTest is Test {
         IA3MockSafe s = _goodSafe150();
         vm.store(address(s), MODULE_GUARD_SLOT, bytes32(uint256(uint160(address(0x6A2E)))));
         _refuses(_cfg(address(s)), 7);
+    }
+
+    /// @notice IA-R3b Q2: no handler (the mocks' default) passes, and so does each version's own handler.
+    function test_IA_R3b_acceptsEachVersionsOwnFallbackHandler() public {
+        IA3MockSafe s = _goodSafe();
+        _setHandler(s, HANDLER_141);
+        _passes(_cfg(address(s)));
+        s = _goodSafe150();
+        _setHandler(s, HANDLER_150);
+        _passes(_cfg(address(s)));
+    }
+
+    /// @notice IA-R3b Q2: a handler the config does not list is refused.
+    function test_IA_R3b_refusesAnUnlistedFallbackHandler() public {
+        IA3MockSafe s = _goodSafe();
+        _setHandler(s, address(0xBAD1));
+        _refuses(_cfg(address(s)), 8);
+        s = _goodSafe150();
+        _setHandler(s, address(0xBAD1));
+        _refuses(_cfg(address(s)), 8);
+    }
+
+    /// @notice IA-R3b Q2: the other version's handler is refused.
+    function test_IA_R3b_refusesTheOtherVersionsFallbackHandler() public {
+        IA3MockSafe s = _goodSafe();
+        _setHandler(s, HANDLER_150);
+        _refuses(_cfg(address(s)), 8);
+        s = _goodSafe150();
+        _setHandler(s, HANDLER_141);
+        _refuses(_cfg(address(s)), 8);
+    }
+
+    /// @notice IA-R3b Q2: the config's handler list must give one admitted version per non-null handler.
+    function test_IA_R3b_refusesABadFallbackHandlerConfig() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        c.safeFallbackHandlerVersions[1] = "1.3.0";
+        bytes memory err = bytes(
+            "Portal9: config safeChecks.fallbackHandlers lists a null handler or a version other than 1.4.1 / 1.5.0 (IA-R3b)"
+        );
+        vm.expectRevert(err);
+        h.requireReady(c);
+        c = _cfg(address(_goodSafe()));
+        c.safeFallbackHandlers[0] = address(0);
+        vm.expectRevert(err);
+        h.requireNonNull(c);
+        c = _cfg(address(_goodSafe()));
+        c.safeFallbackHandlerVersions = new string[](1);
+        c.safeFallbackHandlerVersions[0] = "1.4.1";
+        vm.expectRevert(
+            bytes("Portal9: config safeChecks.fallbackHandlerVersions does not give one version per handler (IA-R3b)")
+        );
+        h.requireNonNull(c);
     }
 
     /// @notice IA-R3b Q1, fail closed on any other version: a config that records a singleton as another version (here

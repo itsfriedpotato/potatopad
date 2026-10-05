@@ -29,13 +29,15 @@ contract IAR3bModuleGuard {
 
 /// @title SafeVersionsFork - IA-R3b (M's IA_R3_REPORT answers Q1 / Q2 / Q3) on Arc's REAL Safe contracts, read-only fork
 /// @notice The deploy gate admits Safe v1.4.1 and v1.5.0 proxies (plain and L2 singletons, from the committed config's
-///         `safeChecks`), refuses a v1.5.0 proxy with a module guard, and refuses any other version (a real v1.3.0
-///         proxy). Every Safe is created through its version's SafeProxyFactory on Arc; every change to one is a Safe
+///         `safeChecks`), refuses a v1.5.0 proxy with a module guard, refuses any other version (a real v1.3.0 proxy),
+///         and admits only no fallback handler or the Safe's own version's CompatibilityFallbackHandler. Every Safe is created through its version's SafeProxyFactory on Arc; every change to one is a Safe
 ///         transaction with two owners' approvals (`_safeExec`). The offline one-per-refusal tests: test/ia/IA3DeployChecks.
 contract SafeVersionsForkTest is SafeV141Fixture {
     uint256 constant PIN = 23_926_200;
     /// @dev keccak256("module_manager.module_guard.address"): Safe v1.5.0 ModuleManager.sol line 65.
     bytes32 constant MODULE_GUARD_SLOT = 0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947;
+    /// @dev keccak256("fallback_manager.handler.address"): FallbackManager.sol (v1.4.1 line 14, v1.5.0 line 13).
+    bytes32 constant HANDLER_SLOT = 0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5;
 
     SafeVersionsHarness h;
     Portal9Cfg cfg; // the committed config, its null addresses filled with TEST-ONLY stand-ins
@@ -117,6 +119,35 @@ contract SafeVersionsForkTest is SafeV141Fixture {
             bytes("Portal9: the Safe's VERSION() is not its singleton's config version, or not 1.4.1 / 1.5.0 (IA-R3b)")
         );
         h.requireReady(c);
+    }
+
+    /// @notice IA-R3b Q2 on real proxies: each version's own CompatibilityFallbackHandler (as created) and no handler
+    ///         pass; the other version's handler, or any other contract, set by a Safe transaction, is refused.
+    function test_IA_R3b_gateChecksTheFallbackHandler() public {
+        address[2] memory singletons = [SAFE_SINGLETON_L2, SAFE150_SINGLETON_L2];
+        address[2] memory own = [SAFE_FALLBACK_HANDLER, SAFE150_FALLBACK_HANDLER];
+        address[2] memory other = [SAFE150_FALLBACK_HANDLER, SAFE_FALLBACK_HANDLER];
+        assertEq(cfg.safeFallbackHandlers.length, 2, "config safeChecks.fallbackHandlers: v1.4.1 and v1.5.0");
+        assertEq(cfg.safeFallbackHandlers[0], SAFE_FALLBACK_HANDLER);
+        assertEq(cfg.safeFallbackHandlers[1], SAFE150_FALLBACK_HANDLER);
+        assertEq(cfg.safeFallbackHandlerVersions[0], "1.4.1");
+        assertEq(cfg.safeFallbackHandlerVersions[1], "1.5.0");
+        string memory err =
+            "Portal9: the Safe's fallback handler is neither zero nor its version's config fallbackHandlers entry (IA-R3b)";
+        for (uint256 i; i < 2; ++i) {
+            address safe = _newSafe(singletons[i], 2, 0x60 + i);
+            assertEq(vm.load(safe, HANDLER_SLOT), bytes32(uint256(uint160(own[i]))), "created with its own handler");
+            h.requireReady(_with(safe));
+            _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.setFallbackHandler, (other[i])), 0);
+            assertEq(vm.load(safe, HANDLER_SLOT), bytes32(uint256(uint160(other[i]))), "the slot the gate reads");
+            vm.expectRevert(bytes(err));
+            h.requireReady(_with(safe));
+            _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.setFallbackHandler, (SAFE_PROXY_FACTORY)), 0);
+            vm.expectRevert(bytes(err));
+            h.requireReady(_with(safe));
+            _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.setFallbackHandler, (address(0))), 0);
+            h.requireReady(_with(safe));
+        }
     }
 
     /// @notice A real v1.5.0 proxy under a config that records its singleton as v1.4.1: refused (VERSION() "1.5.0").
