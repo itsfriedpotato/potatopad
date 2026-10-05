@@ -42,6 +42,14 @@ LOG_CHUNK = 1_000  # thirdweb's getLogs limit; chunks are aligned so the pin and
 MIN_CRANK_USD = 1  # §0 item 12 / R-QR-1: ~$1 of the quote
 BASKET_USD_EACH = 0.5  # standard baskets: $0.50 of each constituent per whole basket (a $1 basket at the pin)
 
+# ---------------------------------------------------------------- the Safe (IA3-005, v2.24 §0.16)
+# The deploy gate and the checker refuse unless addresses.safe is a proxy of one of these (slot 0). The canonical
+# safe-smart-account v1.4.1 singletons; measure_safe() reads each one's VERSION() on Arc and refuses unless it is 1.4.1,
+# so the config records what Arc serves at the proposal block, not what the documentation says.
+SAFE_VERSION = "1.4.1"
+SAFE_SINGLETONS = [("Safe", "0x41675C099F32341bf84BFc5382aF534df5C7461a"),
+                   ("SafeL2", "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762")]
+
 # ---------------------------------------------------------------- addresses (spec §6.8 R-QR-3 / R-QR-4, §6.7 R-LC-3)
 USDC = "0x3600000000000000000000000000000000000000"
 POOL_MANAGER = "0x8366a39CC670B4001A1121B8F6A443A643e40951"
@@ -554,7 +562,27 @@ def quote_prices(m, pools):
     return prices
 
 
-def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note):
+def measure_safe(rpc, block):
+    """IA3-005: the config's safeChecks block. eth_call VERSION() on each v1.4.1 singleton at `block` (read-only)."""
+    for name, a in SAFE_SINGLETONS:
+        raw = bytes.fromhex(rpc.eth_call(a, selector("VERSION()"), block)[2:])
+        n = int.from_bytes(raw[32:64], "big") if len(raw) >= 64 else 0
+        v = raw[64:64 + n].decode()
+        assert v == SAFE_VERSION, f"{name} {a}: VERSION() = {v!r} at block {block}, not {SAFE_VERSION}"
+    return {
+        "_comment": "IA3-005 (v2.24 §0.16): the deploy gate (_requireReady) and the checker refuse unless addresses.safe "
+                    "is a Safe v1.4.1 proxy: slot 0 (its singleton) is one of `singletons`, VERSION() = 1.4.1, "
+                    "getOwners() answers and excludes the deploy key, threshold >= 2, no module "
+                    "(getModulesPaginated), no guard (GuardManager's slot). Each singleton's VERSION() was read on "
+                    "Arc at measuredAtBlock by tools/deploy-config/measure.py (eth_call, read-only).",
+        "version": SAFE_VERSION,
+        "singletons": [a for _, a in SAFE_SINGLETONS],
+        "singletonNames": [n for n, _ in SAFE_SINGLETONS],
+        "measuredAtBlock": block,
+    }
+
+
+def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note, safe_checks):
     prices = quote_prices(pin, pin_pools)
     quotes = {}
     for q in QUOTE_ORDER:
@@ -641,6 +669,7 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note):
             # null refuses at the canary (its scripts and Safe bundles), not at the deploy stages.
             "canaryTrader": None, "keeper": None,
         },
+        "safeChecks": safe_checks,
         "priceVenues": [{"kind": "UNI_V3_TWAP", "factory": UNI_V3_FACTORY, "reader": "ArgusV6UniV3TwapReader"},
                         {"kind": "AERO_LITE_TWAP", "factory": AERO_LITE_FACTORY, "reader": "ArgusV6AeroLiteTwapReader"},
                         {"kind": "UNI_V4_SPOT", "factory": POOL_MANAGER, "reader": "ArgusV6UniV4SpotReader"}],
@@ -747,7 +776,8 @@ def main():
         print("  -", fl)
     cfg = build_config(pin, pin_pools, pin_flags, head, head_check,
                        {"endpoints": rpc.endpoints, "methods": "eth_call, eth_getLogs, eth_getBlockByNumber, "
-                        "eth_getStorageAt, eth_chainId, eth_blockNumber (read-only)"})
+                        "eth_getStorageAt, eth_chainId, eth_blockNumber (read-only)"},
+                       measure_safe(rpc, args.block))
     print("\nquotes:")
     for q in QUOTE_ORDER:
         print(f"  {q:7} dec {cfg['quotes'][q]['decimals']:>2}  price ${int(cfg['quotes'][q]['priceUsd1e18AtPin']) / 1e18:,.6f}"

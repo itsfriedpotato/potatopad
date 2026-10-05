@@ -34,8 +34,9 @@ interface ISafeOwned9 {
 /// @notice After stage A, stage B and Safe bundle 1 (bundle 2 optional): every address has code and equals the
 ///         prediction (the line is re-predicted from this plain build); every wiring link and one-shot is locked; the
 ///         R-POR-11 cross-check passed; every config value on chain equals the file; XAUM and GBPA (every
-///         `admitAtDeploy: false` quote) are not admitted; launches are paused. Each mismatch is logged; any mismatch
-///         reverts at the end (non-zero exit).
+///         `admitAtDeploy: false` quote) are not admitted; launches are paused; the Safe is a Safe v1.4.1 proxy with
+///         the §7 shape (IA3-005: `_safeChecks`, each logged). Each mismatch is logged; any mismatch reverts at the end
+///         (non-zero exit).
 abstract contract Portal9Checker is Portal9Bundles {
     uint256 internal _fails;
     uint256 internal _checks;
@@ -69,6 +70,7 @@ abstract contract Portal9Checker is Portal9Bundles {
         _checks = 0;
         _checkAddresses(c, expected, portal);
         if (_fails != 0) return _fails; // nothing further is meaningful against the wrong contracts
+        _checkSafe(c);
         _checkWiring(c, expected, portal);
         _checkConfig(c, expected);
         _checkBaskets(c, expected);
@@ -86,6 +88,14 @@ abstract contract Portal9Checker is Portal9Bundles {
         _eqA(e.lockVault, c.lockVault, "lock vault = config");
         _ok(c.lockVault.code.length > 0, "lock vault has code");
         _ok(portal.code.length > 0, "Portal has code");
+    }
+
+    /// @notice IA3-005: each of `_safeChecks` (the deploy gate's) as one logged check.
+    function _checkSafe(Portal9Cfg memory c) internal {
+        (bool[N_SAFE_CHECKS] memory ok, string[N_SAFE_CHECKS] memory what) = _safeChecks(c);
+        for (uint256 i; i < N_SAFE_CHECKS; ++i) {
+            _ok(ok[i], what[i]);
+        }
     }
 
     function _checkWiring(Portal9Cfg memory c, Portal9Line memory l, address portal) internal {

@@ -62,10 +62,17 @@ struct Portal9Cfg {
     address usdc;
     address canaryTrader; // v2.22 R17c Q5: the canary's buys (a team wallet M names); only the canary needs it
     address keeper; // v2.22 R17c Q5: the canary's cranks (the production keeper wallet); only the canary needs it
+    address[] safeSingletons; // IA3-005 (v2.24 §0.16): `.safeChecks.singletons`, the Safe v1.4.1 singletons (from Arc)
 }
 
-interface ISafeOwners {
+/// @notice The Safe v1.4.1 views the deploy gate reads (IA3-005). Every one is called with a low-level staticcall, so a
+///         contract without it fails the check instead of being skipped.
+interface ISafe141 {
     function getOwners() external view returns (address[] memory);
+    function getThreshold() external view returns (uint256);
+    function getModulesPaginated(address start, uint256 pageSize) external view returns (address[] memory, address);
+    // forge-lint: disable-next-line(mixed-case-function)
+    function VERSION() external view returns (string memory);
 }
 
 /// @title Portal9DeployBase - shared core of the Portal 9 deploy scripts (spec v2.18 §10, R17)
@@ -74,7 +81,8 @@ interface ISafeOwners {
 ///         require for a simulation. Every input comes from the deploy config JSON (`PORTAL9_CONFIG` may point at another
 ///         file under docs/portal9, e.g. a testnet rehearsal config).
 ///         FAIL CLOSED (v2.18 Q6): every entry point calls `_requireReady`, which reverts while any required address is
-///         null, or has no code where code is required (the Safe, the lock vault), or the chain id differs.
+///         null, or has no code where code is required (the Safe, the lock vault), or the chain id differs, or (IA3-005,
+///         v2.24 §0.16) the Safe is not a Safe v1.4.1 proxy with the §7 shape (`_safeChecks`).
 ///         TWO BUILDS (measured, R17): compiling with `--libraries` changes EVERY contract's CBOR metadata hash, the
 ///         library's own included. So everything except the Portal is deployed from the plain build (stage A,
 ///         `DeployPortal9Line`), and the Portal from the build linked to the library's precomputed CREATE2 address
@@ -84,6 +92,15 @@ abstract contract Portal9DeployBase is Script {
     string internal constant DEFAULT_CONFIG = "/../docs/portal9/deploy/portal9-deploy-config.json";
     string internal constant DEFAULT_PREDICTED = "/../docs/portal9/deploy/portal9-predicted-addresses.json";
     uint256 internal constant N_LINE = 16; // CREATE2 deploys in stage A (the lock vault is an input, not deployed)
+
+    // IA3-005 (v2.24 §0.16, GOV-04): the Safe that binds every §7 power must be a Safe v1.4.1 proxy, threshold >= 2, no
+    // module, no guard, the deploy key not an owner. Slots and sentinel from Safe v1.4.1 (GuardManager, ModuleManager).
+    uint256 internal constant N_SAFE_CHECKS = 7;
+    uint256 internal constant MIN_SAFE_THRESHOLD = 2;
+    string internal constant SAFE_VERSION = "1.4.1";
+    address internal constant SAFE_MODULES_SENTINEL = address(0x1);
+    /// @dev keccak256("guard_manager.guard.address"), Safe v1.4.1 `GuardManager.GUARD_STORAGE_SLOT`.
+    bytes32 internal constant SAFE_GUARD_SLOT = 0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8;
 
     // ================================================================ config
     function _configPath() internal view returns (string memory) {
@@ -116,6 +133,7 @@ abstract contract Portal9DeployBase is Script {
         c.usdc = _addr(c.json, ".deploy.usdc");
         c.canaryTrader = _addr(c.json, ".addresses.canaryTrader");
         c.keeper = _addr(c.json, ".addresses.keeper");
+        c.safeSingletons = vm.parseJsonAddressArray(c.json, ".safeChecks.singletons"); // absent key: reverts
     }
 
     /// @notice v2.18 Q6: refuse to run while any required address is null or has no code where code is required.
@@ -127,12 +145,60 @@ abstract contract Portal9DeployBase is Script {
         _hasCode(c.create2Deployer, "create2Deployer");
         _hasCode(c.poolManager, "poolManager");
         _hasCode(c.positionManager, "positionManager");
-        // §7 / §10 step 1: the deploy key is not a Safe owner (checked when the Safe answers getOwners).
-        try ISafeOwners(c.safe).getOwners() returns (address[] memory owners) {
-            for (uint256 i; i < owners.length; ++i) {
-                require(owners[i] != c.deployer, "Portal9: the deploy key is an owner of the Safe (10 step 1)");
-            }
-        } catch {}
+        _requireSafe(c);
+    }
+
+    /// @notice IA3-005 (v2.24 §0.16; §7, §10 step 1, GOV-04): every Safe check, fail closed. A view that reverts or
+    ///         answers malformed data FAILS its check (nothing is skipped). The checker logs each; the gate reverts on
+    ///         the first that fails, with its message.
+    function _safeChecks(Portal9Cfg memory c)
+        internal
+        view
+        returns (bool[N_SAFE_CHECKS] memory ok, string[N_SAFE_CHECKS] memory what)
+    {
+        what[0] = "Portal9: the Safe's getOwners() fails or lists no owner - not a Safe (IA3-005)";
+        what[1] = "Portal9: the deploy key is an owner of the Safe (10 step 1)";
+        what[2] = "Portal9: the Safe's threshold is below 2 (7, IA3-005)";
+        what[3] = "Portal9: the Safe has a module enabled, or getModulesPaginated() fails (7, IA3-005)";
+        what[4] = "Portal9: the Safe has a guard set (IA3-005)";
+        what[5] = "Portal9: the Safe proxy's singleton (slot 0) is not a config safeChecks.singletons entry (IA3-005)";
+        what[6] = "Portal9: the Safe's VERSION() is not 1.4.1 (IA3-005)";
+
+        (bool s, bytes memory r) = c.safe.staticcall(abi.encodeCall(ISafe141.getOwners, ()));
+        address[] memory owners;
+        if (s && r.length >= 64) owners = abi.decode(r, (address[]));
+        ok[0] = owners.length > 0;
+        ok[1] = ok[0];
+        for (uint256 i; i < owners.length; ++i) {
+            if (owners[i] == c.deployer) ok[1] = false;
+        }
+
+        (s, r) = c.safe.staticcall(abi.encodeCall(ISafe141.getThreshold, ()));
+        ok[2] = s && r.length == 32 && abi.decode(r, (uint256)) >= MIN_SAFE_THRESHOLD;
+
+        // Page size 1 from the sentinel: an empty page means no module at all.
+        (s, r) = c.safe.staticcall(abi.encodeCall(ISafe141.getModulesPaginated, (SAFE_MODULES_SENTINEL, 1)));
+        if (s && r.length >= 96) {
+            (address[] memory modules,) = abi.decode(r, (address[], address));
+            ok[3] = modules.length == 0;
+        }
+
+        ok[4] = vm.load(c.safe, SAFE_GUARD_SLOT) == bytes32(0);
+
+        address singleton = address(uint160(uint256(vm.load(c.safe, bytes32(0)))));
+        for (uint256 i; i < c.safeSingletons.length; ++i) {
+            if (singleton != address(0) && singleton == c.safeSingletons[i]) ok[5] = true;
+        }
+
+        (s, r) = c.safe.staticcall(abi.encodeCall(ISafe141.VERSION, ()));
+        if (s && r.length >= 64) ok[6] = keccak256(bytes(abi.decode(r, (string)))) == keccak256(bytes(SAFE_VERSION));
+    }
+
+    function _requireSafe(Portal9Cfg memory c) internal view {
+        (bool[N_SAFE_CHECKS] memory ok, string[N_SAFE_CHECKS] memory what) = _safeChecks(c);
+        for (uint256 i; i < N_SAFE_CHECKS; ++i) {
+            require(ok[i], what[i]);
+        }
     }
 
     /// @notice The offline half (prediction touches no chain): every required address is non-null.
@@ -150,6 +216,7 @@ abstract contract Portal9DeployBase is Script {
         _nonNull(c.argusFeeOnTransferException, "argusFeeOnTransferException");
         _nonNull(c.usdc, "deploy.usdc");
         require(c.deployer != c.safe && c.pauser != c.safe, "Portal9: deployer / pauser must not be the Safe");
+        require(c.safeSingletons.length > 0, "Portal9: config safeChecks.singletons is empty (IA3-005)");
     }
 
     /// @notice v2.22 R17c Q5: the canary (its scripts and its Safe bundles) also needs the canary trader and the keeper.
