@@ -328,3 +328,121 @@ Short follow-up on `portal9/ia-fix-1` (on top of `4909a476`). NatSpec and doc te
 PartsFactory) differ in exactly 64 bytes, all inside CBOR metadata blobs: their own hash and the hash in the child
 creation code they embed. Margins to 24,000: **PartsFactory 22,983 → 1,017**, **Portal 22,279 → 1,721** (unchanged
 from IA-R1). No mutation or fork run: nothing but comments changed.
+
+## IA-F1
+
+Closes IA-V-B's N1, N2, N3, N5, N7 and N8 (all Info) and IA-V-A's V-A-04 (test A5). Branch `portal9/iaf-1`, worktree
+`argus-portal9`, from `75feed18` (= `origin/portal9/ia-fixed` after `git fetch`; both checked). The edits were drafted
+in an earlier session as a patch (5 files, +415/−32, never compiled); applied cleanly, `forge clean`, then built.
+No solc ICE. The split `IAR1LockerCredit` carries `using StateLibrary for IPoolManager` in both contracts (the earlier
+build failure). One fix on top: `_expectCreditReturnedTo` made `view` (a mutability warning, fatal under `-D warnings`).
+Not pushed. Not edited: the token, RewardAccounting, `script/`, `tools/deploy-config`, `AUDIT_CHANGELOG.md`,
+`AUDIT_TEST_INDEX.md`.
+
+**Commits.**
+
+| # | Commit | Item |
+|---|---|---|
+| 1 | `1fcb66df` | N1, N2 (CreditProbe + three IAVB tests), A5, N5, N8 (K9) |
+| 2 | `0f213a61` | N3: `IAR1Gas` isolated |
+| 3 | (this) | this section |
+
+**Items.**
+
+1. **N1.** `DonationProbe` compares the revert data with the exact
+   `WrappedError(hook, beforeDonate.selector, DonationRefused(), HookCallFailed())`; anything else is `refusedOther`,
+   and `invariant_I_12_laneExecutor` asserts `donor.refusedOther() == 0`. So `accepted == 0` cannot hold because the
+   probe hits the wrong pool.
+2. **CreditProbe (N2).** A second invariant target (only `credit` fuzzed). It raises one launch's
+   `feeGrowthGlobal{0,1}X128` by `vm.store`, so the launch's own position accrues exactly `f`, and funds the PoolManager
+   with `f`. Quote side: minted (basket through `mint`). Token side: paid by a fixture trader. `actCrank` now checks
+   R-ESC-1 across every crank: receipts move by exactly `max(0, C − spent − quoteAdded − drawn₀)` (the quote credit
+   above what the refund can absorb is income, R-ESC-9) and by nothing otherwise; `totalAccruedRaw` unchanged.
+   `invariant_I_3_escrowsSolvent` asserts `receiptsBad == 0`. I-7 skips only the one launch whose receipts a credit's
+   income raised in that one action, which `actCrank` checks exactly. No solc ICE: no unit-fuzz fallback needed.
+3. **A5 (V-A-04).** `assertEq(token.inflowTotal(), 0)` for all five launch tokens at the start of every handler call:
+   in the `action` modifier (every `act*`, so every `FullLineHandler` selector) and first thing in both probes. With
+   `fail-on-revert = true` a failed check fails the run.
+4. **Tests** in `test/ia/IAR1LockerCredit.t.sol` (helpers and the three credit cases moved to an abstract
+   `IAR1LockerCreditBase`; the IA-R1 test names and contract `IAR1LockerCreditTest` are unchanged):
+   - `test_IAVB_creditPreservesReceipts`: (a) a quote credit of 2 × quoteAdded leaves `receipts()` unchanged, raises
+     only the LIQUIDITY budget, by C; BURN and LOCK budgets and draws unchanged. (b) A credit above everything drawn
+     raises `receipts()` by exactly `C − swapped − quoteAdded − d₀`, and `drawn[LIQUIDITY] = 0`. I-3 after both.
+   - `test_IAVB_creditQuoteIsToken1`: a USDC launch salted so the token sorts below USDC; asserts `q0 == false` (and
+     `tokenIsToken0`) first, then the three IA-R1 credit cases.
+   - `test_IAVB_creditMovesNoInflow`: new contract `IAR1LockerCreditIsolatedTest` (`isolate = true`). A wrapper
+     cranks, then reads `inflowTotal()` and `inflowOf(locker | executor | PositionManager)` in the same transaction:
+     all 0, with one `CreditReturned` (credit in both currencies). Control first: a public buy into the wrapper shows
+     inflow in its own transaction and 0 at the next one (the suite really is isolated).
+5. **N8.** Mutant K9 in `locker.json`: the poke's `uint256(0)` → `uint256(1)`. Killed (below).
+6. **N5.** `IArgusV6TaxHook.sol:93` PROVISIONAL → DECIDED (E1a, DEC-1; v2.17 §6.14), NatSpec only. `MockPositionManager`:
+   the comment no longer says via-IR is unused (the line is via-IR, frozen v2.13; the mock is used by the p4a/p4c
+   suites only, kept for `liquidityBoostBps` / `forceOwner`); `_settle(OPEN_DELTA)` reverts `DeltaNotNegative` on a
+   credit, as the real `_getFullDebt`; `_decrease` reverts `NotApproved` unless the caller owns the position
+   (approvals not modelled). **Nothing broke:** p4a/p4c 45/45, `make ci` 542/542.
+7. **N3.** `test/ia/IAR1Gas.t.sol::test_IAR1_gas_swapAndCranks`, same tree, both ways:
+
+   | Measurement | As is (warm, one transaction) | Isolated (per transaction) |
+   |---|---|---|
+   | public buy, 100 USDC exact-in | 76,998 | 202,624 |
+   | public sell, exact-in | 76,722 | 201,539 |
+   | `crankLiquidity` (executed) | 661,890 | 671,838 |
+   | `crank` (BUY + LIQUIDITY) | 1,059,710 | 1,000,977 |
+   | `crankBuy` (executed) | 506,564 | 550,496 |
+
+   **Committed: isolated**, labelled in the NatSpec. Isolated figures include intrinsic gas and cold access per call;
+   they are what a chain pays, and the only mode in which W2's transient ledger behaves as on chain. IA-R1's −26,596
+   crank delta was a warm, as-is figure and is not comparable with the isolated column.
+8. **N7.** No change. `address(0)` on a snipe list is accepted after IA1-003; it can never equal `tx.origin`, so the
+   entry is inert. Recorded here only.
+
+**Checks.**
+
+| Run | Result | Time |
+|---|---|---|
+| `env -u ARC_RPC_URL make ci` at `0f213a61` | 542 tests, 0 failed; size gate OK (75 gated); reqs 107/107; audit-index 238 rows, 0 misses | 4:12 wall (warm build) |
+| `FOUNDRY_PROFILE=ci make fullline-invariants` | 18/18, 512 × 500 each, **0 reverts** on every selector incl. `CreditProbe.credit` (10,062 calls) and `DonationProbe.donate` (10,325) | 22:04 |
+| Fork, `--threads 1`, `ARC_RPC_URL=https://5042.rpc.thirdweb.com` (read-only) | `test/p4a/fork` 8/8, `test/fullline/fork` 4/4 | 3:01 |
+
+ci-profile invariant logs (last run of each of the 18 tests, depth 500): quote credits planted 16–18, launch-token
+credits 8–14, cranks that resolved a credit (`CreditReturned`) 4–6, of which 2–4 booked escrow income (both R-ESC-1
+branches reached), crank groups executed 13–19, donation attempts 21 (all `DonationRefused`, `refusedOther = 0`),
+500/500 handler calls past the A5 boundary. The default profile (32 × 100) logged 0 credit-resolving cranks in its last
+run: the default-profile run is a smoke test for the credit path, the ci profile is the evidence.
+
+**Sizes.** PartsFactory **22,992 → 1,008** margin, Portal 22,279 → 1,721 (`make ci` size table; no `src` bytecode
+changed in IA-F1, the interface edit is NatSpec).
+
+**Launch gas** (merged tree, isolated suites; rule: typical ≤ 12.5M hard / 12M target, worst ≤ 15M):
+
+| Figure | Gas | Margin |
+|---|---|---|
+| Typical max: `test_fullLine_e2e_basketQuote`, SPLIT(10) `launchWithPermit` | 11,930,003 | 69,997 under 12M target; 569,997 under 12.5M |
+| `test/p1d` `test_launchGas` typical / worst | 11,477,275 / 12,904,144 | |
+| `test/p1d` `test_launchGasWithPermit` typical / worst | 11,485,044 / 12,972,834 | |
+| Worst, unit (`test_fullLine_gas_worstCase`) max | 13,049,251 | 1,950,749 under 15M |
+| Worst, fork (`test_fork_fullLine_gas_worstCase`) max | 13,154,905 | 1,845,095 under 15M |
+
+IA-V-B's N4 estimate (≈ 11.92M) is confirmed by measurement: 11,930,003, inside both the 12M target and the 12.5M limit.
+
+**Mutants** (`make mutate`, default 32 × 100 invariant override, 2 jobs):
+
+| Target | Result |
+|---|---|
+| locker | 9/9 killed. **K9 killed** by `test_IAR1_b_lockerResolvesBothSigns`, `test_IAR1_b_tokenCreditJoinsTheResidue`, `test_IAVB_creditQuoteIsToken1`, `test_R_EX_4_liquiditySamePositionAllOrderingsDecimals`, `test_R_EX_4_openingPricePairsAtPlannedPrice`, `test_R_LV_1_pendingLockNotUsedByLiquidity` (unit tests, not fuzz-only) |
+| hook | 3/3 killed (none fuzz-only) |
+| executor | 34/34 killed. X20 is killed by fuzz only (`testFuzz_I_12_perGroupLevels`, seed `0x31e859df…af3575d`); every other kill includes a unit test |
+
+**For IA-M2 (audit index; not edited here).** No row misses. Not yet indexed: `IAR1LockerCreditTest::test_IAVB_creditPreservesReceipts`,
+`IAR1LockerCreditTest::test_IAVB_creditQuoteIsToken1`, `IAR1LockerCreditIsolatedTest::test_IAVB_creditMovesNoInflow`
+(new contract), and the full-line `CreditProbe` / `refusedOther` / A5 checks inside `invariant_I_3` and `invariant_I_12`.
+`IAR1Gas` is now isolated.
+
+**Questions.**
+
+1. N3: is the isolated `IAR1Gas` column the one the record should carry from now on? The warm IA-R1 column stays in
+   the IA-R1 section as measured then.
+2. CreditProbe pays launch-token credits out of a fixture trader's balance (the token's supply is fixed, so there is
+   no mint). The transfer is trader → PoolManager, eligible → excluded: it adds no inflow, and it lowers eligible supply
+   as any transfer to an excluded account does. All 18 invariants hold at 512 × 500 with it. The alternative is `deal`
+   to the PoolManager, which would break the token's supply accounting, so I kept the transfer. Confirm.
