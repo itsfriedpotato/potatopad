@@ -282,3 +282,49 @@ cheaper. Swap gas is unchanged (no swap path changed; the hook's new bit is chec
 9. **`make ci-fork` and the public RPC.** The unthrottled run lost 11 tests to HTTP 429; the throttled rerun passed
    123/123. Should `make ci-fork` (W3's Makefile) pass `--threads 1` / fork retries, or is a keyed RPC the answer for
    IA-V?
+
+## IA-R1b
+
+Short follow-up on `portal9/ia-fix-1` (on top of `4909a476`). NatSpec and doc text only; no logic changed.
+
+**M's answers to the questions above.**
+
+1. Confirmed: a launch-token credit joins the executor's residue under R-EX-4.
+2. Confirmed: quote above `drawn[LIQUIDITY]` goes to the escrow as income. Strays at the shared POSM refunded into
+   the LIQUIDITY lane are accepted (the sender's loss; SWEEP exists).
+3. Fine; IA-M re-measures the size gate on the merged tree.
+4. `LiquidityAdded` stays unchanged; `CreditReturned` stays a separate event.
+5. `DonationProbe` as a second invariant target is accepted; no solc patch hunt (toolchain frozen).
+6. The `MockPositionManager` change is accepted; IA-V reviews it with this branch.
+7. Taken here (below).
+8. Noted; the P7-prep re-run regenerates the rehearsal and the fixture salts.
+9. IA-V uses a keyed RPC; W3 adds the throttle to `make ci-fork`.
+
+**Edits (question 7).**
+
+- `0x28CC` → `0x28EC`, with BEFORE_DONATE named (v2.24, IA1-001): `src/factories/ArgusV6HookFactory.sol:13`,
+  `src/interfaces/IArgusV6Factories.sol:90`, `src/types/ArgusV6Types.sol:88`.
+- `src/libraries/ArgusV6Fees.sol`: the crank-constant block and its five per-constant notes say DECIDED (v2.17
+  §6.14: P4 reproduced the fork results in R10-R10c), as IA3-007 did for the executor.
+- `src/libraries/ArgusV6PriceMath.sol:8`: "Rounds down (truncates)" replaced with IA1-004's wording: each `mulDiv`
+  truncates, but a TWAP reader's floored mean tick raises a token1 quote's USD price by under one tick (< 1 bp);
+  pointer to `ArgusV6TwapReaderBase`.
+- Whole-tree grep (`src`, `script`, `test`, `docs/portal9` minus the PRD copies and `*_FINDINGS.md`) for
+  `0x28CC`/`0x28cc`, current text fixed: `test/p1b/fork/ArgusV6P1bFork.t.sol:306` (comment), `docs/portal9/REQUIREMENTS.md`
+  R-HOOK-1 row, `docs/portal9/audit/INVARIANT_COVERAGE.md:191` (the test was renamed `…Carries0x28EC` in IA-R1).
+  Left on purpose: dated reports (P1C, P1D1, P1D2), `IA_SCOPE.md` (describes ia-base, where 0x28CC was true),
+  `audit/mutation/SUMMARY.md` (tool output of a past run; IA-M regenerates it), the IA1/IA3/IAR1 tests (they name
+  0x28CC as the old value), `address(0x28CC)` as a mock hook in the QuoteRegistry and Zap tests, and the deploy logs
+  (substring matches inside hashes and the WETH address `0x128cC4…`). `script/` has none.
+
+**Checks.**
+
+| Run | Result | Time |
+|---|---|---|
+| `make ci`, `ARC_RPC_URL` unset | 496 tests, 0 failed; size gate OK (75 gated); reqs 107/107 | 17:23 (wall, incl. build) |
+
+**Sizes.** Built `4909a476`'s `src` in a scratch copy and compared artifacts. No runtime or init size changed. Of 74
+`src/` contracts, 51 are byte-identical, 20 differ only in their trailing metadata, and 3 (HookFactory, TokenFactory,
+PartsFactory) differ in exactly 64 bytes, all inside CBOR metadata blobs: their own hash and the hash in the child
+creation code they embed. Margins to 24,000: **PartsFactory 22,983 → 1,017**, **Portal 22,279 → 1,721** (unchanged
+from IA-R1). No mutation or fork run: nothing but comments changed.
