@@ -194,7 +194,52 @@ the map records no fix commit for most rows (question 6); the commits given are 
   `test_IA2R2_007_008_selfCalled…` to `…selfActive…` (`a2e2d828`) after AL-1 indexed it. Both rows renamed here; with
   the 4 new rows: **238 rows, 238 resolved, 0 misses**.
 - **Findings:** none opened or closed. GOV-04 → Fixed-pending-verify (M's answer to AL-1 Q7).
-- **Gate:** in the next IA-M commit, with the regenerated `mutation/SUMMARY.md`.
+- **Launch-gas ruling (M, 2026-10-05; into the post-verify spec bump).** §9.2's 12M for a typical launch is the
+  **target** (Q-D7); the hard limits are typical ≤ **12,500,000** and worst ≤ **15,000,000** (≤ 50% of Arc's 30M
+  block). Commit `bed87b2a`: `FullLineFlow` (shared by the unit and fork full-line suites) hard-asserts those and logs
+  `TARGET EXCEEDED (typical > 12M)` above 12M. Before it, the fork EURC flow failed the old 12M assert (below).
+- **Gate (merged tree; `src/` identical at `fe2b10ad` and `bed87b2a`).**
+  - **Sizes** (`make sizes`, 75 gated, all < 24,000): PartsFactory **22,992**, margin **1,008** (embeds the locker,
+    +607, and the escrow, +9); Portal **22,279**, margin **1,721** (≥ 1,500); LaneExecutor 20,011; HookFactory 18,350;
+    TaxHook 15,425; Escrow 14,962; Token 7,792.
+  - **Launch gas, unit full line** (`test/fullline/ArgusV6FullLine.t.sol`, isolated; `launch` / `launchWithPermit`):
+    USDC WALLET 11,402,344 / 11,385,980, SPLIT(10) 11,830,371 / 11,870,441, IDENTITY 11,366,671 / 11,406,573; basket
+    WALLET 11,459,959 / 11,457,896, SPLIT(10) 11,887,987 / **11,925,281**, IDENTITY 11,424,302 / 11,461,167. Typical
+    max **11,925,281** (74,719 under the 12M target). Worst case 12,978,969 / 12,966,639 (USDC), 13,016,800 /
+    **13,049,251** (basket). `test/p1d/ArgusV6Portal.t.sol::test_launchGas`: typical 11,477,275, worst 12,904,144.
+  - **Launch gas, Arc fork full line** (`test/fullline/fork/ArgusV6FullLineFork.t.sol`, block 23,926,200): USDC WALLET
+    11,406,898 / 11,425,862, SPLIT(10) 11,856,672 / 11,910,349, IDENTITY 11,392,986 / 11,441,507; EURC WALLET
+    11,514,838 / 11,536,003, SPLIT(10) 11,959,992 / **12,003,405** (**TARGET EXCEEDED** by 3,405; under the 12.5M
+    limit by 496,595), IDENTITY 11,496,297 / 11,534,586; basket WALLET 11,524,849 / 11,531,934, SPLIT(10) 11,957,331 /
+    11,999,359, IDENTITY 11,493,637 / 11,530,514. Typical max **12,003,405**. Worst case EURC 13,116,237 /
+    **13,150,287**, basket 13,109,193 / 13,129,359 (1,849,713 under 15M).
+  - **What the merge added** (per the reports; code deposit, so the same on unit and fork): IA-R1 ≈ +143k (locker
+    +607 B, hook +99 B; 143,257 measured here against IA-R2b's basket SPLIT(10) permit); IA-R2 +243,156 (token
+    +1,133 B); IA-R2b +47,091 (token +233 B); IA-R3 none (no `src/` change).
+  - **`env -u ARC_RPC_URL make ci`** at `fe2b10ad`: exit 0; build `-D warnings` clean; size gate OK; **539 passed, 0
+    failed, 57 suites** (172.6 s); reqs 107 / 107 MUST cited; **audit-index 238 / 238, 0 misses**; 178 s wall.
+  - **`make ci-fork`**, `FORK_THREADS=1`, `ARC_RPC_URL=https://5042.rpc.thirdweb.com`, at `fe2b10ad`: 135 / 137 in 20
+    suites (750 s): `test_fork_fullLine_e2e_basket` failed on HTTP 429; `test_fork_fullLine_e2e_eurc` failed the old 12M
+    assert (12,003,405). At `bed87b2a` (a `git archive` in scratch, the worktree's libs copied in), `--threads 1`: both
+    **pass** (2 / 2), the EURC run logging `TARGET EXCEEDED`; the unit full-line suite 6 / 6.
+  - **Full-line invariants**, `FOUNDRY_PROFILE=ci make fullline-invariants` at `bed87b2a` (same archive): **18 / 18**,
+    512 × 500 (256,000 calls each), **0 reverts**, 1,132 s.
+  - **`make mutate-check`**: 14 lists, **243 mutants**, all valid. **Full mutation deferred to IA-M2 after the IA-F fix
+    round** (M: IA-V-A found a High in the token, so token / inflow results would be stale). `mutation/SUMMARY.md` not
+    regenerated; the IA-R2b Q3 confirmation (killer names for the fuzz-only rows and zap Z13 / Z16) moves with it.
+  - **Flipped PoCs** (11 in the index), all pass on the merged tree: the 10 offline ones in `make ci` (`IA1Findings`
+    `test_IA1_001_donationBricksLiquidityCrank`; `IA3Findings` `test_IA3_001_donationFreezesLiquidityLane`,
+    `test_IA3_002_smallDonationMisreportedAndBookedToLiquidity`; `IA1RegistryFindings`
+    `test_IA1_002_twoCurrentPricePoolsOutvoteTheTwap`; `IA2Findings` `test_IA2_003_…`, `test_IA2_004_…`,
+    `test_IA2_001_…`, `test_IA2_002_…`; `IA3DeployChecks` `test_IA3_005_requireReadyRefusesANonSafe`,
+    `test_IA3_005_requireReadyRefusesASafeWithAModuleAndThresholdOne`) and the fork one in `make ci-fork`
+    (`IA3FindingsFork` `test_IA3_001_fork_donationFreezesLiquidityLane`).
+  - **Snapshot:** none (M: skipped at IA-M).
+- **Disclosure.** While the gate ran, another session's uncommitted edits appeared in this worktree (10:33–10:39:
+  `IArgusV6TaxHook.sol` NatSpec, the full-line invariant suite, `MockPositionManager.sol`, `locker.json` K9). They
+  postdate the `make ci` and `make ci-fork` runs; IA-M did not commit them, and ran the later checks on a `git archive`
+  of `bed87b2a` so they could not affect the results. They were gone from the worktree by 11:17.
+- **Questions:** none open from IA-M (M answered: the gas ruling above; `fetch-depth: 0` approved; M gives the push).
 
 ### 2026-10-05 — IA-R3d (W3): two follow-ups
 

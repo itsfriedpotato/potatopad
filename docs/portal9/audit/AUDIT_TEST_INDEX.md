@@ -403,7 +403,8 @@ refuses to start such a list without it. Score = killed / (generated − stillbo
 | `portal9/ia-fix-2` | 12: the 11 base lists + **inflow** | 220 | IA-R2: new `inflow` (17); `zap` +Z14–Z16; `feerouter` +R17–R24 (R6 equivalent, R16 re-anchored); `token` re-anchored | IA_R2 §8 |
 | `portal9/ia-fix-3` | 11 (the base lists) | 192 | none (W3 does not own the lists) | IA_R3 IA-R3c Results |
 
-IA-M merges the lists; the merged `make mutate-check` count is not measured yet.
+Merged (`portal9/ia-fixed`, IA-M): `make mutate-check` **14 lists, 243 mutants**, all valid. The full run on the merged
+tree is deferred to IA-M2, after the IA-F fix round.
 
 **Latest scores:**
 
