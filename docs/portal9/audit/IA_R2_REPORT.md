@@ -444,7 +444,7 @@ Not pushed.
 | `7067c32e` | A7 and A9 |
 | `a316f50c` | A2 and A4 (fork) |
 | `09c8e3fb` | I13 and I18 recorded as equivalent |
-| (this) | this section |
+| `77143667` | this section |
 
 ### V-A-01: the fix
 
@@ -555,7 +555,7 @@ earlier in the same transaction.
 It also gains the **capture property**: after every loan op (3, 4, 8, 10), the borrower's pending rises by at most
 `slices × b0 / S0 + 2`, where `b0` and `S0` are its balance and the eligible supply before the transaction.
 - Under the old predicate the fuzz fails on its first run ("PositionManager hop: … 5059 > 2").
-- Here: 512 runs (default), and 5,000 in `make ci`'s profile, green.
+- Here: green at 512 runs (default profile, `make ci`) and at 5,000 runs (`FOUNDRY_PROFILE=ci`).
 
 **A4.** `test_IAVA_fork_markedV3PoolFlashCapturesNothing`:
 - after a fork launch, a **real Uniswap v3 pool** for the launch token is created through Arc's v3 factory
