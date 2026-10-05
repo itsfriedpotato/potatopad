@@ -87,7 +87,8 @@
    "file": "src/ArgusV6Token.sol",
    "desc": "bindHook never flags the PoolManager (no inflow is ever recorded)",
    "find": "        _exclusion[pm] = EXCLUDED_POOL_MANAGER;\n",
-   "replace": "        _exclusion[pm] = EXCLUDED;\n"
+   "replace": "        _exclusion[pm] = EXCLUDED;\n",
+   "equivalent": "IA-F2 (deny-by-default): `_update` makes every non-zero flag an inflow source, so the PoolManager at flag 1 behaves exactly as at flag 2. `_exclusion` is private and `isExcluded` reads `!= 0`; `bindHook` checks the PoolManager's flag BEFORE it writes. No observable difference remains: flag 2 is now a label only (IA-F2 report, question 1)."
   },
   {
    "id": "I14",
@@ -123,7 +124,8 @@
    "file": "src/ArgusV6Token.sol",
    "desc": "IA-R2b: markPool flags the pool as plain EXCLUDED (the marked-pool check removed: a marked pool's flash loan earns at once)",
    "find": "        uint256 forfeit = _exclude(a, EXCLUDED_MARKED_POOL);\n",
-   "replace": "        uint256 forfeit = _exclude(a, EXCLUDED);\n"
+   "replace": "        uint256 forfeit = _exclude(a, EXCLUDED);\n",
+   "equivalent": "IA-F2 (deny-by-default): a marked pool at flag 1 behaves exactly as at flag 3 (every non-zero flag is an inflow source; `markPool`'s idempotency return and `isExcluded` both read `!= 0`). The marked-pool flag is now a label only (IA-F2 report, question 1); the marked-pool rule itself is guarded by I15/I19/I20 and the IA-R2b and IAVA tests."
   },
   {
    "id": "I19",
