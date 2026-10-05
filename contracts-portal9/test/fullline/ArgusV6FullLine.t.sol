@@ -24,6 +24,7 @@ import {
 import {FullLineUnitBase} from "./FullLineUnitBase.sol";
 
 /// @notice R14 (P5a): the full line end to end, unit environment. Every contract is real except the lock vault.
+/// forge-config: default.isolate = true
 contract ArgusV6FullLineTest is FullLineUnitBase {
     // ================================================================ R-POR-11 on the full line
     /// @notice §10 step 2-4 on the real line: every address is its CREATE2 prediction (asserted in `_c2`), the Portal is

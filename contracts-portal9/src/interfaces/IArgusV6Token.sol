@@ -43,6 +43,12 @@ interface IArgusV6Token is IERC20 {
     function totalAccruedRaw() external view returns (uint256);
     function pendingOf(address holder) external view returns (uint256);
     function rawLiability() external view returns (uint256);
+    /// @notice v2.24 §0.16 (IA2-003): launch tokens transferred out of the PoolManager are ineligible for any accrual in
+    ///         the same transaction. `inflowOf(a)` is that part of `a`'s balance (transient, 0 once the transaction
+    ///         ends); `pendingOf` and claims settle `balance - inflowOf`. A transfer moves the sender's inflow first.
+    function inflowOf(address account) external view returns (uint256);
+    /// @notice Σ `inflowOf` over eligible accounts; every accrual divides by `eligibleSupply - inflowTotal`.
+    function inflowTotal() external view returns (uint256);
     /// @notice Escrow-only.
     function consumeClaim(address holder) external returns (uint256 amount);
 

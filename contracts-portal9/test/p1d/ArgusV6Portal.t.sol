@@ -31,6 +31,7 @@ import {P1dBase} from "./P1dBase.sol";
 ///         including the in-flight launch (R-POR-8, v2.12), `Launched` and the record (R-POR-9, R-POR-10), each payout
 ///         mode with the v2.12 stray-field refusal, the launch fee (R-LC-5), the fee bounds (R-HOOK-2b) and USD
 ///         anchoring (R-MCAP-1, 2, 5, 6). Both token orderings; 6/8/18-decimal quotes.
+/// forge-config: default.isolate = true
 contract ArgusV6PortalTest is P1dBase {
     address constant RECIPIENT = address(0xB1B1);
     address constant STRANGER = address(0x5757);

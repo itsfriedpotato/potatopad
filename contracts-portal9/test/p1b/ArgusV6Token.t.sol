@@ -308,7 +308,12 @@ contract ArgusV6TokenTest is P1bBase {
         fresh.exclude(address(vault));
         vm.expectRevert(ArgusV6Token.ZeroAddress.selector);
         fresh.bindHook(address(hook), address(escrow), LOCKER, address(vault), address(0));
+        // v2.24 IA2-003: the escrow's PoolManager must be excluded too (it is flagged as the inflow source).
+        vm.expectRevert(abi.encodeWithSelector(ArgusV6Token.PlumbingNotExcluded.selector, address(pm)));
         fresh.bindHook(address(hook), address(escrow), LOCKER, address(vault), address(lineControl));
+        fresh.exclude(address(pm));
+        fresh.bindHook(address(hook), address(escrow), LOCKER, address(vault), address(lineControl));
+        assertTrue(fresh.isExcluded(address(pm)), "the PoolManager stays excluded (flagged, still excluded)");
         assertEq(fresh.hook(), address(hook));
         assertEq(fresh.vault(), address(vault));
         assertEq(fresh.lineControl(), address(lineControl));
@@ -357,6 +362,32 @@ contract ArgusV6TokenTest is P1bBase {
         }
         (uint256 accepted, uint256 reclassIn, uint256 withdrawn,) = token.ledgerTotals();
         assertEq(accepted, reclassIn + withdrawn + token.rawLiability(), "forfeits are withdrawn from the ledger");
+    }
+
+    /// @notice v2.24 IA2-003 + R-TOK-5: a pool that received launch tokens out of the PoolManager in this transaction
+    ///         (a v4 -> v2 arbitrage leg) holds them as inflow: they earn nothing on this transaction's accruals, and
+    ///         `markPool` settles the pool at its earning balance and takes its inflow out of the total with it. (This
+    ///         test is one Forge transaction, so the inflow is visible throughout.)
+    function test_IA2R2_markPoolDropsThePoolsInflow() public {
+        MockDexFactory f = _listed(VenueKind.V2);
+        MockDexPool p = _poolWithRewards(f, 0, 0); // holds 100e18, ALICE 100e18; the pool earned 1,000
+        _give(address(pm), 50e18); // tokens inside the PoolManager (excluded)
+        vm.prank(address(pm));
+        // forge-lint: disable-next-line(erc20-unchecked-transfer)
+        token.transfer(address(p), 50e18); // out of the PoolManager: inflow
+        assertEq(token.inflowOf(address(p)), 50e18);
+        assertEq(token.inflowTotal(), 50e18);
+        vm.prank(address(hook));
+        token.accrueQuoteReward(3_000); // over 200e18 earning: the pool's 100e18 earn 1,500, its inflow nothing
+        assertApproxEqAbs(token.pendingOf(address(p)), 2_500, 1);
+        assertApproxEqAbs(token.pendingOf(ALICE), 2_500, 1);
+        uint256 pending = token.pendingOf(address(p));
+        uint256 supplyBefore = token.eligibleSupply();
+        token.markPool(address(p));
+        assertEq(token.poolForfeitRaw(), pending, "forfeit = what its earning balance earned");
+        assertEq(token.eligibleSupply(), supplyBefore - 150e18, "its whole balance leaves the cohort");
+        assertEq(token.inflowOf(address(p)), 0, "its inflow is dropped");
+        assertEq(token.inflowTotal(), 0, "and leaves the total with it");
     }
 
     /// @notice R-TOK-5 refusals: no code; `factory()` not exactly 32 bytes / dirty / zero; factory not listed; a pool

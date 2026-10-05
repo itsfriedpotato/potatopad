@@ -15,6 +15,11 @@ import {ArgusV6RewardAccounting} from "../../src/libraries/ArgusV6RewardAccounti
 ///         - `accrueQuoteReward`, `consumeClaim`, `pendingOf`, `rawLiability`, `carryScaled`: one library call each.
 ///         Only the library differs: Portal 8's `ArgusV5RewardAccounting` (test/p8diff/v5/, pragma-only copy) and V6's
 ///         `ArgusV6RewardAccounting` (src/).
+///         v2.24 §0.16 (IA2-003, IA-R2): `P8DiffLedgerV6` mirrors the V6 token's IA-R2 logic too (`ArgusV6Token.sol`
+///         `_update`, `_eligibleBalance`, `accrueQuoteReward`): the first excluded address is the PoolManager, transfers
+///         out of it are transient inflow, checkpoints and settles use `balance - inflow`, and the accrual divides by
+///         `eligibleSupply - inflowTotal`. `endTx()` clears the transient state as the end of a transaction does (a
+///         Forge test is one transaction). `P8DiffLedgerV5` is Portal 8, unchanged.
 contract P8DiffLedgerV5 {
     using ArgusV5RewardAccounting for ArgusV5RewardAccounting.State;
 
@@ -110,11 +115,16 @@ contract P8DiffLedgerV6 {
     mapping(address => uint256) public balanceOf;
     mapping(address => bool) public isExcluded;
     uint256 public eligibleSupply;
+    /// @notice The PoolManager's role (IA-R2): the first excluded address; transfers out of it are inflow. None
+    ///         (`address(0)`, no inflow ever) when the harness starts with no exclusion: D-DIV-3 replays the live
+    ///         Portal 8 tokens, whose tapes have no PoolManager role, so it checks the library arithmetic alone.
+    address public immutable pool;
 
     constructor(address[] memory excluded) {
         for (uint256 i; i < excluded.length; ++i) {
             isExcluded[excluded[i]] = true;
         }
+        pool = excluded.length != 0 ? excluded[0] : address(0);
     }
 
     function transfer(address from, address to, uint256 value) external {
@@ -133,7 +143,34 @@ contract P8DiffLedgerV6 {
     }
 
     function accrue(uint256 quoteAmount) external returns (uint256) {
-        return _rewards.accrue(quoteAmount);
+        return _rewards.accrue(quoteAmount, _bal);
+    }
+
+    function inflowOf(address account) external view returns (uint256) {
+        return ArgusV6RewardAccounting.inflowOf(account);
+    }
+
+    function inflowTotal() external view returns (uint256) {
+        return ArgusV6RewardAccounting.inflowTotal();
+    }
+
+    /// @notice The end of a transaction: every transient slot the ledger wrote goes back to zero (EIP-1153).
+    function endTx() external {
+        bytes32 base = ArgusV6RewardAccounting.INFLOW_SLOT;
+        bytes32 total = ArgusV6RewardAccounting.INFLOW_TOTAL_SLOT;
+        bytes32 list = ArgusV6RewardAccounting.INFLOW_LIST_SLOT;
+        assembly ("memory-safe") {
+            let n := tload(list)
+            for { let i := 0 } lt(i, n) { i := add(i, 1) } {
+                let a := tload(add(add(list, 1), i))
+                mstore(0x00, a)
+                mstore(0x20, base)
+                tstore(keccak256(0x00, 0x40), 0)
+                tstore(add(add(list, 1), i), 0)
+            }
+            tstore(list, 0)
+            tstore(total, 0)
+        }
     }
 
     function consume(address holder) external returns (uint256) {
@@ -173,19 +210,30 @@ contract P8DiffLedgerV6 {
     function _update(address from, address to, uint256 value) internal {
         bool fromEligible = from != address(0) && !isExcluded[from];
         bool toEligible = to != address(0) && !isExcluded[to];
-        if (fromEligible) _rewards.checkpoint(from, balanceOf[from]);
-        if (toEligible) _rewards.checkpoint(to, balanceOf[to]);
+        if (fromEligible) _rewards.checkpoint(from, _earning(from));
+        if (toEligible) _rewards.checkpoint(to, _earning(to));
         if (fromEligible != toEligible && value != 0) {
             _rewards.retireActiveCarry();
             if (toEligible) eligibleSupply += value;
             else eligibleSupply -= value;
             _rewards.setEligibleSupply(eligibleSupply);
         }
+        ArgusV6RewardAccounting.moveInflow(
+            from, to, value, fromEligible, toEligible, pool != address(0) && from == pool
+        );
         if (from != address(0)) balanceOf[from] -= value;
         if (to != address(0)) balanceOf[to] += value;
     }
 
     function _eligibleBalance(address holder) internal view returns (uint256) {
-        return isExcluded[holder] ? 0 : balanceOf[holder];
+        return isExcluded[holder] ? 0 : _earning(holder);
+    }
+
+    function _earning(address holder) internal view returns (uint256) {
+        return balanceOf[holder] - ArgusV6RewardAccounting.inflowOf(holder);
+    }
+
+    function _bal(address holder) internal view returns (uint256) {
+        return balanceOf[holder];
     }
 }

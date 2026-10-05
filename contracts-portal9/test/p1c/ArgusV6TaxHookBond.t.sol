@@ -25,6 +25,7 @@ contract GasGuzzler {
 ///         public-class swaps only, the block-opening tick, the cached level and its adaptive refresh, the confirming
 ///         read, the permanent latch, USD quotes never reading an oracle, and every oracle failure leaving the swap
 ///         intact (I-15, I-16). Both token orderings, 6/8/18-decimal quotes.
+/// forge-config: default.isolate = true
 contract ArgusV6TaxHookBondTest is P1cBase {
     address constant ALICE = address(0xA11CE);
     address constant BOB = address(0xB0B);

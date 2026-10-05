@@ -18,11 +18,13 @@ import {BalanceDelta} from "v4-core/types/BalanceDelta.sol";
 import {SwapParams} from "v4-core/types/PoolOperation.sol";
 import {FullLineUnitBase} from "../fullline/FullLineUnitBase.sol";
 
-/// @notice IA-2 (internal audit, money path) proofs of concept. Each test PASSES while the finding it names exists
-///         (IA_SCOPE §9.2): it asserts the bad behaviour, so the fix turns it red and remediation flips it into a
-///         regression test. Fixture: the full line in the unit environment (`FullLineUnitBase`, R14): every contract
-///         is real except the lock vault (R-LV-1) and the unit environment's price venue (no Uniswap v3 on a unit EVM).
-///         Findings: docs/portal9/audit/IA2_FINDINGS.md.
+/// @notice IA-2 (internal audit, money path) proofs of concept, FLIPPED in IA-R2 (v2.24 §0.16): each test keeps its
+///         IA-2 name and now asserts the FIXED behaviour, so it is a regression test (it fails on `portal9/ia-base`,
+///         where the finding exists). Fixture: the full line in the unit environment (`FullLineUnitBase`, R14): every
+///         contract is real except the lock vault (R-LV-1) and the unit environment's price venue (no Uniswap v3 on a
+///         unit EVM). Findings: docs/portal9/audit/IA2_FINDINGS.md; fixes: docs/portal9/audit/IA_R2_REPORT.md.
+///         The suite runs ISOLATED (each top-level call is its own transaction, as on chain): IA2-003's fix makes
+///         PoolManager inflow ineligible until its transaction ends, and a non-isolated Forge test is one transaction.
 /// @notice IA2-003's attacker: an ordinary contract trader that, inside its own PoolManager unlock, borrows `flash` launch
 ///         tokens from the PoolManager (`take`, v4 flash accounting: no fee, settled before the unlock ends), makes one
 ///         exact-input swap on the launch pool, and returns the borrowed tokens. Nothing privileged: any EOA can deploy it.
@@ -71,6 +73,19 @@ contract IA2FlashTrader is IUnlockCallback {
     }
 }
 
+/// @notice IA-R2 surface named locally, so this file also compiles against `portal9/ia-base` (where the flipped tests
+///         must fail: §0.16 "a flipped PoC must fail on ia-base"). Identical to the declarations in
+///         `ArgusV6CreatorRegistry` (`RequestMismatch`, the 3-argument `approvePayoutRequest`) and `IArgusV6FeeRouter`
+///         (`BasketFactoryNoCode`, `BasketFactoryProbeFailed`).
+interface IA2R2Surface {
+    error RequestMismatch(uint8 leg, address pending, address expected);
+    error BasketFactoryNoCode(address factory);
+    error BasketFactoryProbeFailed(address factory);
+
+    function approvePayoutRequest(address token, uint8 legIndex, address expectedWallet) external;
+}
+
+/// forge-config: default.isolate = true
 contract IA2FindingsTest is FullLineUnitBase {
     address constant NEW_WALLET = address(0x0E3A11E7);
     address constant ATTACKER = address(0xBADBAD);
@@ -117,13 +132,12 @@ contract IA2FindingsTest is FullLineUnitBase {
         assertEq(IERC20(USDC).balanceOf(NEW_WALLET), 0, "the reviewed wallet got nothing");
     }
 
-    /// @notice IA2-003: a trader keeps almost all of the dividend slice of its OWN fee by flash-borrowing launch tokens
-    ///         from the PoolManager for the duration of its swap. The hook accrues the slice in `afterSwap`, inside the
-    ///         trader's unlock (R-HOOK-6); the ledger pays it pro rata to whoever is eligible at that instant
-    ///         (`ArgusV6RewardAccounting.accrue`); the token makes tokens taken out of the excluded PoolManager eligible at
-    ///         once (`ArgusV6Token._update`); v4 lends any currency it holds inside an unlock for free. So the holders
-    ///         lose that trade's dividend share and the trader gets it back. Shown for a buy and for a sell, against the
-    ///         same trade without the flash (state snapshots), on the real line.
+    /// @notice IA2-003 (regression since IA-R2): a trader that flash-borrows launch tokens from the PoolManager inside
+    ///         its own unlock keeps NOTHING of its own trade's dividend slice beyond what its real balance earns, and
+    ///         the holders get their full share. The borrowed tokens are transferred OUT of the PoolManager, so they
+    ///         are this transaction's inflow: the accrual divides by `eligibleSupply - inflowTotal` and the trader is
+    ///         settled at `balance - inflow` (v2.24 §0.16). Shown for a buy and for a sell, against the same trade
+    ///         without the flash (state snapshots), on the real line.
     function test_IA2_003_flashHeldTokensCaptureTheTradesOwnDividendSlice() public {
         address token = _launchOne(USDC, _wallet(W));
         ArgusV6Token tk = ArgusV6Token(token);
@@ -135,6 +149,7 @@ contract IA2FindingsTest is FullLineUnitBase {
         // Borrow 99% of the launch tokens the PoolManager holds (the launch pool's own reserve: here ~66% of supply).
         uint256 flash = tk.balanceOf(address(pm)) * 99 / 100;
         uint256 s0 = tk.eligibleSupply();
+        uint256 trader0 = tk.balanceOf(TRADER);
         emit log_named_uint("eligible supply before (1e18)", s0 / 1e18);
         emit log_named_uint("flash-borrowed from the PoolManager (1e18)", flash / 1e18);
 
@@ -151,11 +166,10 @@ contract IA2FindingsTest is FullLineUnitBase {
         emit log_named_uint("buy: to TRADER (a holder), flash", holdersB);
         assertEq(sliceA, sliceB, "the same trade books the same slice");
         assertGt(sliceB, 0);
-        assertEq(capA, 0, "a buyer never earns on its own buy without the flash (tokens arrive after afterSwap)");
-        // With the flash it keeps flash / (eligible + flash) of it: here ~2/3; the real holders share the rest.
-        assertApproxEqAbs(capB, sliceB * flash / (s0 + flash), 2, "the buyer keeps its flash share of its own slice");
-        assertGt(capB * 100, sliceB * 60, "> 60% of the buy's dividend slice stays with the buyer");
-        assertLt(holdersB * 100, holdersA * 40, "TRADER, a real holder, gets < 40% of what it gets without the flash");
+        assertEq(capA, 0, "a buyer never earns on its own buy (tokens arrive after afterSwap)");
+        assertEq(capB, 0, "FIXED: the flash-held tokens earn nothing either");
+        assertApproxEqAbs(holdersB, holdersA, 2, "FIXED: TRADER gets its full share, flash or not");
+        assertApproxEqAbs(holdersB, sliceB * trader0 / s0, 2, "TRADER's pro-rata share of the whole slice");
         assertEq(tk.balanceOf(address(ft)), boughtA, "the flash was repaid in full: only the bought tokens remain");
 
         // ---- SELL half of what was bought: without and with the flash (re-sized to what the PoolManager holds now).
@@ -169,22 +183,20 @@ contract IA2FindingsTest is FullLineUnitBase {
         emit log_named_uint("sell: kept by the seller, no flash (its pro-rata share)", capA);
         emit log_named_uint("sell: kept by the seller, flash", capB);
         assertEq(sliceA, sliceB);
-        // A seller still holds its tokens in afterSwap (they are settled after), so it keeps its pro-rata share anyway
-        // (as Portal 8). The flash adds the borrowed balance to that share.
+        // A seller still holds its tokens in afterSwap (they are settled after), so it keeps its pro-rata share (as
+        // Portal 8). The flash adds nothing to it any more.
         assertApproxEqAbs(capA, sliceA * boughtA / s1, 2, "without the flash: the seller's pro-rata share");
-        assertApproxEqAbs(
-            capB, sliceB * (boughtA + flash) / (s1 + flash), 2, "with the flash: its share plus the loan's"
-        );
-        assertGt(capB, capA * 2, "the flash more than doubles what the seller keeps of its own fee");
-        assertGt(capB * 100, sliceB * 60, "with the flash the seller keeps > 60% of its own sell's dividend slice");
-        assertLt(holdersB * 2, holdersA, "TRADER gets less than half of what it gets without the flash");
+        assertApproxEqAbs(capB, capA, 2, "FIXED: with the flash, the same pro-rata share and no more");
+        assertApproxEqAbs(holdersB, holdersA, 2, "FIXED: TRADER's share is untouched by the flash");
 
-        // The trader then simply claims it (pull), in the quote.
+        // The trader claims only what its real balance earned (pull, in the quote).
         uint256 b0 = IERC20(USDC).balanceOf(address(ft));
         ArgusV6Escrow esc = _escrow(token);
+        uint256 owedFt = tk.pendingOf(address(ft));
         vm.prank(address(ft));
         uint256 paid = esc.claimDividends();
-        assertGe(paid, capB);
+        assertEq(paid, owedFt);
+        assertApproxEqAbs(paid, capB, 2, "its own sell's pro-rata share only (its buy earned nothing)");
         assertEq(IERC20(USDC).balanceOf(address(ft)) - b0, paid);
     }
 
@@ -293,4 +305,16 @@ contract IA2FindingsTest is FullLineUnitBase {
         vm.expectRevert();
         r3.distribute(USDC);
     }
+}
+
+/// @notice A "factory" that answers `isBasket(anything) == true`: refused by the IA-R2 probe (IA2-002).
+contract IA2YesFactory {
+    function isBasket(address) external pure returns (bool) {
+        return true;
+    }
+}
+
+/// @notice A "factory" whose fallback succeeds with no return data: refused by the IA-R2 probe (exactly one word).
+contract IA2SilentFactory {
+    fallback() external {}
 }

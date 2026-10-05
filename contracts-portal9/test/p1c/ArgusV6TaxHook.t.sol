@@ -27,6 +27,7 @@ import {P1cBase, SwapHelper, OutsideLp, DirectLocker} from "./P1cBase.sol";
 ///         QuoteRegistry, LineControl, FeeRouter). Fee machine: R-HOOK-1 ... R-HOOK-6, R-HOOK-9 ... R-HOOK-12. Both token
 ///         orderings and 6/8/18-decimal quotes throughout. Invariants served: I-1 (exact tax), I-2 (no fee-delivery
 ///         revert), I-17 (outside liquidity refused).
+/// forge-config: default.isolate = true
 contract ArgusV6TaxHookTest is P1cBase {
     using StateLibrary for IPoolManager;
     using stdStorage for StdStorage;

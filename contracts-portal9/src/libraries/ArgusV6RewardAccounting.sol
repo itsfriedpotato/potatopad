@@ -25,10 +25,43 @@ import {FullMath} from "v4-core/libraries/FullMath.sol";
 ///      `SCALE = 2**128` keep every accrual product under 2**240; `pending` uses FullMath because a once-tiny cohort can
 ///      push the accumulator delta toward 2**240 (Portal 8's own analysis). FullMath here is v4-core's (Uniswap's
 ///      `mulDiv`, the same algorithm Portal 8 vendored).
+///
+///      SECOND DELIBERATE CHANGE (v2.24 §0.16, IA2-003): PoolManager inflow earns nothing in its own transaction.
+///      Inside a v4 unlock anyone can `take` launch tokens from the PoolManager for free and return them before the
+///      unlock ends, and the hook accrues each swap's dividend slice inside that unlock (`afterSwap`). Portal 8 counted
+///      such a flash-held balance at once, so a trader kept up to `Y / (S + Y)` of its own trade's slice. Here every
+///      launch token transferred OUT of the PoolManager is "inflow" for the rest of the transaction, tracked in
+///      transient storage per account and in total:
+///        - an accrual divides by `eligibleSupply - inflowTotal`;
+///        - every checkpoint and every settle uses `balance - inflow` (the account's EARNING balance);
+///        - a transfer moves the sender's inflow with the tokens first (a relay through other accounts stays inflow);
+///        - inflow leaving the eligible cohort (back to the PoolManager, to any excluded address, or by `markPool`)
+///          leaves the total;
+///        - it is all gone when the transaction ends (EIP-1153).
+///      Exactness at the transaction end: an account's earning balance rises from `balance - inflow` to `balance` when
+///      the transient slots clear, with no code running. That is exact only if the account was checkpointed AFTER the
+///      last accrual of the transaction. So every account that receives inflow is appended to a transient list, and
+///      `accrue` re-checkpoints the listed accounts that still hold inflow right after it moves the accumulator. Then
+///      at the transaction end every inflow holder's `paidAccumulator` is the final accumulator, and its full balance
+///      earns only from the next accrual on. No reward is stranded or counted twice: within the transaction the
+///      cohort's earning balances sum to exactly the accrual denominator, and nothing moves across the boundary.
+///      The active carry is not retired at the transaction end: it is less than the denominator it was computed with,
+///      and any later accrual distributes it over a cohort whose earning balances sum to that accrual's denominator, so
+///      it stays exact (the eligible supply itself still changes only under `retireActiveCarry`, as in Portal 8).
+///      Consequence (accepted, §0.16): launch tokens bought from the pool do not earn on later accruals in the same
+///      transaction. Across transactions nothing changes: a transaction with no accrual after its inflow (every plain
+///      buy, sell and transfer) leaves exactly Portal 8's ledger (test/p8diff/P8DiffLedger.t.sol, D-DIV-1 / D-DIV-4).
 library ArgusV6RewardAccounting {
     uint256 internal constant SCALE = 1 << 128;
     uint256 internal constant MAX_ELIGIBLE_SUPPLY = 1e27;
     uint256 internal constant MAX_LIFETIME_QUOTE = type(uint112).max;
+
+    /// @dev Transient slots (EIP-1153), in the calling token's own transient storage. Per-account inflow lives at
+    ///      `keccak256(abi.encode(account, INFLOW_SLOT))`; the list's entry `i` at `uint256(INFLOW_LIST_SLOT) + 1 + i`,
+    ///      its length at `INFLOW_LIST_SLOT`.
+    bytes32 internal constant INFLOW_SLOT = keccak256("argus.v6.ledger.inflow");
+    bytes32 internal constant INFLOW_TOTAL_SLOT = keccak256("argus.v6.ledger.inflowTotal");
+    bytes32 internal constant INFLOW_LIST_SLOT = keccak256("argus.v6.ledger.inflowList");
 
     struct Account {
         uint256 paidAccumulator;
@@ -67,9 +100,42 @@ library ArgusV6RewardAccounting {
         self.eligibleSupply = newSupply;
     }
 
+    /// @notice IA2-003: divide by the EARNING supply (`eligibleSupply - inflowTotal`), then re-checkpoint every account
+    ///         that still holds inflow (`balanceOf_` is the token's balance view), so the transaction end is exact.
+    function accrue(State storage self, uint256 quoteAmount, function(address) view returns (uint256) balanceOf_)
+        internal
+        returns (uint256 reclassifiedRaw)
+    {
+        uint256 ineligible = inflowTotal();
+        uint256 cumBefore = self.cumulativeQuotePerEligibleToken;
+        reclassifiedRaw = _accrue(self, quoteAmount, ineligible);
+        if (ineligible == 0 || self.cumulativeQuotePerEligibleToken == cumBefore) return reclassifiedRaw;
+        bytes32 listSlot = INFLOW_LIST_SLOT;
+        uint256 n;
+        assembly ("memory-safe") {
+            n := tload(listSlot)
+        }
+        for (uint256 i; i < n; ++i) {
+            address a;
+            assembly ("memory-safe") {
+                a := tload(add(add(listSlot, 1), i))
+            }
+            uint256 f = inflowOf(a);
+            if (f != 0) checkpoint(self, a, balanceOf_(a) - f);
+        }
+    }
+
     /// @return reclassifiedRaw what could not be divided: whole retired carry, the whole amount when nobody is
     ///         eligible, and (v2.10) any part past the lifetime bound. The hook sends it to the router (R-HOOK-6).
     function accrue(State storage self, uint256 quoteAmount) internal returns (uint256 reclassifiedRaw) {
+        return _accrue(self, quoteAmount, 0);
+    }
+
+    /// @dev Portal 8's body; `ineligible` (IA2-003's inflow total, never above the eligible supply) leaves the divisor.
+    function _accrue(State storage self, uint256 quoteAmount, uint256 ineligible)
+        private
+        returns (uint256 reclassifiedRaw)
+    {
         uint256 retiredWhole = self.retiredCarryScaled / SCALE;
         if (retiredWhole != 0) {
             self.retiredCarryScaled %= SCALE;
@@ -91,7 +157,7 @@ library ArgusV6RewardAccounting {
         }
         self.totalAcceptedRaw += quoteAmount;
 
-        uint256 supply = self.eligibleSupply;
+        uint256 supply = self.eligibleSupply - ineligible;
         if (supply == 0) {
             self.totalReclassifiedRaw += quoteAmount;
             return reclassifiedRaw + quoteAmount;
@@ -125,6 +191,93 @@ library ArgusV6RewardAccounting {
         uint256 combinedFraction = account.fractionalScaled + remainder;
         raw = account.accruedRaw + whole + combinedFraction / SCALE;
         fraction = combinedFraction % SCALE;
+    }
+
+    // ================================================================ IA2-003: transient PoolManager inflow
+    /// @notice The part of `account`'s balance that came out of the PoolManager in this transaction (earns nothing
+    ///         until the transaction ends). Never above the balance: it only rises with tokens received and falls first
+    ///         when tokens leave.
+    function inflowOf(address account) internal view returns (uint256 f) {
+        bytes32 slot = _inflowSlot(account);
+        assembly ("memory-safe") {
+            f := tload(slot)
+        }
+    }
+
+    /// @notice Σ inflow of the eligible accounts in this transaction; never above `eligibleSupply`.
+    function inflowTotal() internal view returns (uint256 t) {
+        bytes32 slot = INFLOW_TOTAL_SLOT;
+        assembly ("memory-safe") {
+            t := tload(slot)
+        }
+    }
+
+    /// @notice Book a transfer's inflow, AFTER both parties are checkpointed at their pre-transfer earning balances.
+    ///         The sender's inflow moves with the tokens first; tokens out of the PoolManager (`fromPool`) to an
+    ///         eligible account are new inflow; inflow reaching an excluded account leaves the total.
+    function moveInflow(address from, address to, uint256 value, bool fromEligible, bool toEligible, bool fromPool)
+        internal
+    {
+        if (value == 0 || from == to) return;
+        uint256 moved;
+        if (fromEligible) {
+            uint256 f = inflowOf(from);
+            if (f != 0) {
+                moved = f < value ? f : value;
+                _setInflow(from, f - moved);
+            }
+        }
+        if (toEligible) {
+            uint256 add = fromPool ? value : moved; // `fromPool` implies an excluded sender: `moved == 0`
+            if (add == 0) return;
+            uint256 t = inflowOf(to);
+            if (t == 0) _listPush(to);
+            _setInflow(to, t + add);
+            if (fromPool) _setInflowTotal(inflowTotal() + value);
+        } else if (moved != 0) {
+            _setInflowTotal(inflowTotal() - moved);
+        }
+    }
+
+    /// @notice `account` leaves the eligible cohort (`markPool`): its inflow leaves the total. Returns it.
+    function dropInflow(address account) internal returns (uint256 f) {
+        f = inflowOf(account);
+        if (f != 0) {
+            _setInflow(account, 0);
+            _setInflowTotal(inflowTotal() - f);
+        }
+    }
+
+    function _inflowSlot(address account) private pure returns (bytes32 slot) {
+        bytes32 base = INFLOW_SLOT;
+        assembly ("memory-safe") {
+            mstore(0x00, and(account, 0xffffffffffffffffffffffffffffffffffffffff))
+            mstore(0x20, base)
+            slot := keccak256(0x00, 0x40)
+        }
+    }
+
+    function _setInflow(address account, uint256 f) private {
+        bytes32 slot = _inflowSlot(account);
+        assembly ("memory-safe") {
+            tstore(slot, f)
+        }
+    }
+
+    function _setInflowTotal(uint256 t) private {
+        bytes32 slot = INFLOW_TOTAL_SLOT;
+        assembly ("memory-safe") {
+            tstore(slot, t)
+        }
+    }
+
+    function _listPush(address account) private {
+        bytes32 slot = INFLOW_LIST_SLOT;
+        assembly ("memory-safe") {
+            let n := tload(slot)
+            tstore(add(add(slot, 1), n), account)
+            tstore(slot, add(n, 1))
+        }
     }
 
     function _satAdd(uint256 a, uint256 b) private pure returns (uint256 c) {

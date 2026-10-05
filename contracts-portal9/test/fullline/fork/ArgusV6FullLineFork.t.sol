@@ -23,6 +23,7 @@ import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 ///         spot readers pricing EURC from Arc's pools (the R-QR-4 route). USDC is Arc's real FiatToken (EIP-3009) over
 ///         the P1b native-balance precompile mock. Quotes: EURC (plain) and the basket USDC/EURC ($0.50 each at the
 ///         pin) created through the REAL BasketFactory. The same flow as the unit suite runs on both.
+/// forge-config: default.isolate = true
 contract ArgusV6FullLineForkTest is FullLineFlow {
     uint256 constant FORK_BLOCK = 23_926_200;
     IPoolManager constant PM = IPoolManager(0x8366a39CC670B4001A1121B8F6A443A643e40951);
