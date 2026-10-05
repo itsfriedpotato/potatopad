@@ -18,7 +18,7 @@ import {ArgusV6PriceVenueKinds as Kinds} from "../../src/libraries/ArgusV6PriceV
 import {QuoteKind, PricePoolSpec} from "../../src/types/ArgusV6Types.sol";
 import {MockUniV3Pool, MockUniV3Factory} from "../p1a/mocks/PriceVenueMocks.sol";
 
-/// @notice IA-1 QuoteRegistry PoCs (IA1_FINDINGS.md). Fixture: the REAL registry and REAL v3 TWAP / v4 spot readers;
+/// @notice IA-1 QuoteRegistry PoCs (IA1_FINDINGS.md), flipped into regression tests by IA-R1 (fail on ia-base). Fixture: the REAL registry and REAL v3 TWAP / v4 spot readers;
 ///         the v3 venue is P1a's mock (a unit EVM has no Uniswap v3), the v4 venue a fresh v4-core PoolManager whose
 ///         pool price is written with `vm.store`, as P1a's registry tests do: that stands for any trader's swap in the
 ///         same transaction, the property R-QR-3 states for a v4 current price ("can be moved and restored inside one
@@ -86,35 +86,49 @@ contract IA1RegistryFindingsTest is Test {
     }
 
     // ================================================================ IA1-002
-    /// @notice IA1-002: `setPricePools` accepts ONE TWAP plus TWO current-price-only (v4) pools. The median of three is
-    ///         then always one of the two v4 prices whenever both sit on the same side of the TWAP, so a trader who moves
-    ///         both v4 pools inside the launch transaction sets the launch price outright, with the TWAP present but
-    ///         outvoted. R-QR-3: "A v4 current-price pool is a cross-check only. It never prices alone".
-    ///         Control: the same move against ONE TWAP + ONE v4 (band 25 bps) refuses the price.
+    /// @notice IA1-002 (regression since IA-R1). Was: `setPricePools` accepted ONE TWAP plus TWO current-price-only
+    ///         (v4) pools, so moving both v4 pools inside the launch transaction set the median, outvoting the TWAP
+    ///         (R-QR-3). Now a route holds at most one current-price pool: that route is refused with
+    ///         `TooManyCurrentPricePools(2)`, in either order of the two v4 entries, and the quote keeps pricing from
+    ///         an allowed route (TWAP + one v4, band 25 bps), which refuses the same in-transaction move.
+    ///         Fails on ia-base (`4f507edc`): there the three-pool route is accepted and prices at the v4 move.
     function test_IA1_002_twoCurrentPricePoolsOutvoteTheTwap() public {
         v3Hi.setMeanTick(0); // the TWAP: tick 0
+        bytes memory tooMany = abi.encodeWithSelector(bytes4(keccak256("TooManyCurrentPricePools(uint256)")), 2);
         PricePoolSpec[] memory three = new PricePoolSpec[](3);
         (three[0], three[1], three[2]) = (_twap(), _v4(keyA), _v4(keyB));
         vm.prank(SAFE);
-        reg.setPricePools(QHI, three, 25); // accepted: entries[0] is a TWAP, nothing else is checked
-        (uint256 p0,, bool ok0) = reg.priceUsd(QHI);
-        assertTrue(ok0);
-        assertEq(p0, _usd(0), "undisturbed: the TWAP's price");
+        vm.expectRevert(tooMany);
+        reg.setPricePools(QHI, three, 25);
+        (three[1], three[2]) = (_v4(keyB), _v4(keyA));
+        vm.prank(SAFE);
+        vm.expectRevert(tooMany);
+        reg.setPricePools(QHI, three, 25);
 
-        // In-transaction: both v4 pools pushed ~22% (2,000 ticks; QHI is token1, so its USD price falls).
-        _v4Tick(keyA, 2_000);
-        _v4Tick(keyB, 2_100);
-        (uint256 p1,, bool ok1) = reg.priceUsd(QHI);
-        assertTrue(ok1, "the launch-time price is accepted");
-        assertEq(p1, _usd(2_000), "the median is a v4 current price: the TWAP is outvoted");
-        assertLt(p1 * 100, p0 * 85, "more than 15% away from the TWAP");
-
-        // Control: with one TWAP and one v4 cross-check (the routes the P7 config uses), the same move is refused.
+        // The allowed route: one TWAP and one v4 cross-check (the routes the P7 config uses).
         PricePoolSpec[] memory two = new PricePoolSpec[](2);
         (two[0], two[1]) = (_twap(), _v4(keyA));
         vm.prank(SAFE);
         reg.setPricePools(QHI, two, 25);
-        (,, bool ok2) = reg.priceUsd(QHI);
-        assertFalse(ok2, "TWAP + one v4 out of band: refused");
+        (uint256 p0,, bool ok0) = reg.priceUsd(QHI);
+        assertTrue(ok0);
+        assertEq(p0, _usd(0), "undisturbed: the TWAP's price");
+        // In-transaction: both v4 pools pushed ~22%: the price is refused, never taken from the v4 pool.
+        _v4Tick(keyA, 2_000);
+        _v4Tick(keyB, 2_100);
+        (,, bool ok1) = reg.priceUsd(QHI);
+        assertFalse(ok1, "TWAP + one v4 out of band: refused");
+        // Two TWAPs and one v4 is still a valid route (one current-price pool).
+        MockUniV3Pool v3b = new MockUniV3Pool(USDC, QHI, 3_000);
+        v3f.register(v3b);
+        v3b.setMeanTick(0);
+        PricePoolSpec memory t2 = _twap();
+        t2.pool = address(v3b);
+        (three[0], three[1], three[2]) = (_twap(), t2, _v4(keyA));
+        vm.prank(SAFE);
+        reg.setPricePools(QHI, three, 25);
+        (uint256 p2,, bool ok2) = reg.priceUsd(QHI);
+        assertTrue(ok2, "two TWAPs outvote the moved v4 pool");
+        assertEq(p2, _usd(0));
     }
 }
