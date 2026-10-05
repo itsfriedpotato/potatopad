@@ -686,6 +686,10 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note, safe_che
             "identitySigners": {"count": 3, "threshold": 2, "signers": [],
                                 "note": "empty at deploy; the Safe calls setSignerSet before launches unpause (v2.14)"},
             "buybackBps": 8000,  # R-FR-2 / §6.12 default, the FeeRouter's constructor value (no call needed)
+            # IA3-006 (v2.24 §0.16): the TakeoverDesk's R-CTO-2 parameters the checker asserts. The constructor's
+            # defaults (src/ArgusV6TakeoverDesk.sol); no bundle sets them. lapse 14 days, inactivityWindow 3 days (s).
+            "takeoverDesk": {"holdBps": 1000, "burnBps": 500, "lapse": 1_209_600, "minAge": 0,
+                             "inactivityWindow": 259_200, "fee": "250000000"},
         },
         "zapPoolWhitelist": zap,
         "deploy": {

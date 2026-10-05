@@ -8,6 +8,10 @@ import {ArgusV6LineControl} from "../../../src/ArgusV6LineControl.sol";
 import {ArgusV6QuoteRegistry} from "../../../src/ArgusV6QuoteRegistry.sol";
 import {ArgusV6IdentityClaims} from "../../../src/ArgusV6IdentityClaims.sol";
 import {ArgusV6BasketFactory} from "../../../src/factories/ArgusV6BasketFactory.sol";
+import {ArgusV6AeroLiteTwapReader} from "../../../src/readers/ArgusV6AeroLiteTwapReader.sol";
+import {ArgusV6TakeoverDesk} from "../../../src/ArgusV6TakeoverDesk.sol";
+import {IArgusV6BasketFactory} from "../../../src/interfaces/IArgusV6Baskets.sol";
+import {ArgusV6PriceVenueKinds as Kinds} from "../../../src/libraries/ArgusV6PriceVenueKinds.sol";
 import {ArgusV6Basket} from "../../../src/ArgusV6Basket.sol";
 import {ArgusV6LaunchMath} from "../../../src/libraries/ArgusV6LaunchMath.sol";
 import {IArgusV6Portal} from "../../../src/interfaces/IArgusV6Portal.sol";
@@ -127,7 +131,7 @@ contract Portal9CanaryHarness is Portal9Canary {
 ///         `ArgusV6LaunchMath`, so `_portalCreationCode` re-links those bytes to the library's CREATE2 address (the
 ///         IntegrationBase technique). Production (`DeployPortal9Portal`) instead requires a `--libraries` build, whose
 ///         Portal differs only in the 53-byte CBOR tail (P1d-2 report §7).
-contract Portal9DeployHarness is Portal9Checker, Portal9PortalStage {
+contract Portal9DeployHarness is Portal9Checker {
     function _portalCreationCode(address lib) internal pure override returns (bytes memory code) {
         code = type(ArgusV6Portal).creationCode;
         address auto_ = address(ArgusV6LaunchMath);
@@ -209,6 +213,14 @@ contract Portal9DeployHarness is Portal9Checker, Portal9PortalStage {
     function check(Portal9Cfg memory c, Portal9Line memory l, address portal) external returns (uint256) {
         return _check(c, l, portal);
     }
+
+    /// @dev IA3-006: the plain-build half (`linePart`) or the linked-build half (`portalPart`) alone.
+    function checkParts(Portal9Cfg memory c, Portal9Line memory l, address portal, bool linePart, bool portalPart)
+        external
+        returns (uint256)
+    {
+        return _checkParts(c, l, portal, linePart, portalPart);
+    }
 }
 
 /// @notice R17 step 4 (spec v2.18 §10 steps 2-4): the deploy scripts on an Arc mainnet fork at 23,926,200, with
@@ -254,6 +266,15 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         cfg.lockVault = address(new MockLockVault());
         cfg.canaryTrader = address(0xC4EA7); // the canary test replaces it with its harness (which buys)
         cfg.keeper = TEST_KEEPER;
+        cfg.identitySigners = _signers(); // IA3-006: the checker asserts the signer set against the config's
+    }
+
+    /// @dev TEST-ONLY stand-in identity signer set (§10 step 4: 3 signers, threshold 2; ascending, as R-ID-3 needs).
+    function _signers() internal pure returns (address[] memory signers) {
+        signers = new address[](3);
+        signers[0] = address(0x51);
+        signers[1] = address(0x52);
+        signers[2] = address(0x53);
     }
 
     // ================================================================ helpers
@@ -426,7 +447,12 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         uint256 g1 = _apply(a);
         emit log_named_uint("bundle 1 (configure) transactions", a.length);
         emit log_named_uint("bundle 1 (configure) gas", g1);
-        assertEq(h.check(cfg, l, portal), 0, "checker passes after bundle 1");
+        // IA3-006 (v2.24 §0.16): the signer set is empty at deploy, so the checker fails on exactly its two on-chain
+        // signer checks (signers() != the config's 3, threshold 0 != 2) until the Safe sets it (runbook §5.3 9 -> 10).
+        assertEq(h.check(cfg, l, portal), 2, "bundle 1 applied, no signer set yet: exactly the two signer checks");
+        vm.prank(testSafe);
+        ArgusV6IdentityClaims(l.identityClaims).setSignerSet(_signers(), 2);
+        assertEq(h.check(cfg, l, portal), 0, "checker passes after bundle 1 and the signer set");
         uint256 g2 = _applyBaskets(l);
         emit log_named_uint("bundle 2 (baskets) gas", g2);
         assertEq(ArgusV6BasketFactory(l.basketFactory).basketCount(), 2);
@@ -461,16 +487,109 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         assertEq(h.check(cfg, l, portal), 2, "the tampered value and the Safe's module are reported");
     }
 
+    /// @notice IA3-006 / IA2-002 (v2.24 §0.16): the checker passes on the configured line with the signer set, then
+    ///         reports each new check alone when only that value is wrong (each tamper is undone before the next).
+    function test_deployScripts_checkerRefusesEachNewCheck() public {
+        (Portal9Line memory l, address portal) = _deployConfigured();
+        ArgusV6IdentityClaims ic = ArgusV6IdentityClaims(l.identityClaims);
+        vm.prank(testSafe);
+        ic.setSignerSet(_signers(), 2);
+        assertEq(h.check(cfg, l, portal), 0, "passes: the stand-in that should pass");
+        assertEq(h.checkParts(cfg, l, portal, true, false), 0, "the plain-build half passes");
+        assertEq(h.checkParts(cfg, l, portal, false, true), 0, "the linked-build half passes");
+
+        // 1. The signer set differs from the config's (one signer replaced).
+        address[] memory other = _signers();
+        other[2] = address(0x54);
+        vm.prank(testSafe);
+        ic.setSignerSet(other, 2);
+        assertEq(h.check(cfg, l, portal), 1, "signer set != config");
+        vm.prank(testSafe);
+        ic.setSignerSet(_signers(), 2);
+        // 2. The threshold is 3 instead of 2.
+        vm.prank(testSafe);
+        ic.setSignerSet(_signers(), 3);
+        assertEq(h.check(cfg, l, portal), 1, "threshold != 2");
+        vm.prank(testSafe);
+        ic.setSignerSet(_signers(), 2);
+        // 3. Signing paused.
+        vm.prank(testSafe);
+        ic.setPaused(true);
+        assertEq(h.check(cfg, l, portal), 1, "signing paused");
+        vm.prank(testSafe);
+        ic.setPaused(false);
+        // 4. The config lists fewer than 3 signers (a config left unfilled; the chain is right).
+        Portal9Cfg memory c2 = cfg;
+        c2.identitySigners = new address[](0);
+        assertEq(h.check(c2, l, portal), 2, "config lists 0 signers: its count and the on-chain comparison");
+        // 5. A desk setting differs from line.takeoverDesk.
+        ArgusV6TakeoverDesk dk = ArgusV6TakeoverDesk(l.takeoverDesk);
+        vm.prank(testSafe);
+        dk.setFee(251e6);
+        assertEq(h.check(cfg, l, portal), 1, "desk fee != config");
+        vm.prank(testSafe);
+        dk.setFee(250e6);
+        // 6. A price-pool field the old checker never read: EURC's AERO_LITE_TWAP pool re-registered through a reader
+        //    the line did not deploy (the kind's reader is replaced, then the Safe re-sets EURC's pools as bundle 1 did).
+        ArgusV6QuoteRegistry reg = ArgusV6QuoteRegistry(l.quoteRegistry);
+        address eurc = vm.parseJsonAddress(cfg.json, ".quotes.EURC.address");
+        SafeTx[] memory b1 = h.configureTxs(cfg, l);
+        bytes memory eurcPools;
+        for (uint256 i; i < b1.length; ++i) {
+            if (bytes4(b1[i].data) != ArgusV6QuoteRegistry.setPricePools.selector) continue;
+            (address q,,) = abi.decode(_args(b1[i].data), (address, bytes, uint16));
+            if (q == eurc) eurcPools = b1[i].data;
+        }
+        assertGt(eurcPools.length, 0, "bundle 1 sets EURC's pools");
+        address rogue = address(new ArgusV6AeroLiteTwapReader());
+        vm.startPrank(testSafe);
+        reg.setPriceReader(Kinds.AERO_LITE_TWAP, rogue);
+        (bool ok,) = address(reg).call(eurcPools);
+        vm.stopPrank();
+        assertTrue(ok, "the Safe re-set EURC's pools");
+        // 2: the venue kind's reader (as before IA-R3) and EURC pool 0's stored reader (new).
+        assertEq(h.check(cfg, l, portal), 2, "the venue's reader and EURC pool 0's reader");
+        vm.startPrank(testSafe);
+        reg.setPriceReader(Kinds.AERO_LITE_TWAP, l.aeroReader);
+        (ok,) = address(reg).call(eurcPools);
+        vm.stopPrank();
+        assertTrue(ok);
+        assertEq(h.check(cfg, l, portal), 0, "restored");
+        // 7. IA2-002: the router's basket factory answers isBasket(0) == true, or reverts.
+        bytes memory probe = abi.encodeCall(IArgusV6BasketFactory.isBasket, (address(0)));
+        vm.mockCall(l.basketFactory, probe, abi.encode(true));
+        assertEq(h.check(cfg, l, portal), 1, "isBasket(0) == true");
+        vm.clearMockedCalls();
+        vm.mockCallRevert(l.basketFactory, probe, "");
+        assertEq(h.check(cfg, l, portal), 1, "isBasket(0) reverts");
+        vm.clearMockedCalls();
+        // 8. A config the Portal was not built from (another UniversalRouter): the plain half reports the immutable,
+        //    the linked half the re-derived address (and stops there: nothing further is meaningful).
+        c2 = cfg;
+        c2.universalRouter = address(0x4F4F);
+        assertEq(h.checkParts(c2, l, portal, true, false), 1, "plain half: Portal.universalRouter() != config");
+        assertEq(h.checkParts(c2, l, portal, false, true), 1, "linked half: the re-derived Portal address differs");
+        // 9. The pauser is a Safe owner: the Safe adds it (one Safe transaction; the config is unchanged, so only this
+        //    check can fail), then removes it again (addOwner puts it first: its previous owner is the sentinel).
+        _safeExec(testSafe, testSafe, 0, abi.encodeCall(ISafeV141.addOwnerWithThreshold, (TEST_PAUSER, 2)), 0);
+        assertEq(ISafeV141(testSafe).getOwners()[0], TEST_PAUSER);
+        assertEq(h.check(cfg, l, portal), 1, "the pauser is a Safe owner");
+        _safeExec(testSafe, testSafe, 0, abi.encodeCall(ISafeV141.removeOwner, (address(0x1), TEST_PAUSER, 2)), 0);
+        // 10. A quote's symbol hash is not the config's name for it.
+        vm.mockCall(
+            l.quoteRegistry, abi.encodeCall(ArgusV6QuoteRegistry.symbolHash, (eurc)), abi.encode(keccak256("EURX"))
+        );
+        assertEq(h.check(cfg, l, portal), 1, "EURC's symbol hash");
+        vm.clearMockedCalls();
+        assertEq(h.check(cfg, l, portal), 0, "every tamper undone: passes again");
+    }
+
     /// @notice R17 4: after the Safe sets a stand-in 2-of-3 signer set and unpauses, one launch on each of the five
     ///         quotes and on each standard basket.
     function test_deployScripts_launchEveryQuoteAndBasket() public {
         (Portal9Line memory l, address portal) = _deployConfigured();
-        address[] memory signers = new address[](3);
-        signers[0] = address(0x51);
-        signers[1] = address(0x52);
-        signers[2] = address(0x53);
         vm.startPrank(testSafe);
-        ArgusV6IdentityClaims(l.identityClaims).setSignerSet(signers, 2);
+        ArgusV6IdentityClaims(l.identityClaims).setSignerSet(_signers(), 2);
         ArgusV6LineControl(l.lineControl).unpause();
         vm.stopPrank();
         string[] memory qs = vm.parseJsonStringArray(cfg.json, ".quoteOrder");
@@ -519,12 +638,8 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
     function test_deployScripts_canaryAsSafeTransactions() public {
         (Portal9Line memory l, address portal) = _deployConfigured();
         ArgusV6LineControl lc = ArgusV6LineControl(l.lineControl);
-        address[] memory signers = new address[](3);
-        signers[0] = address(0x51);
-        signers[1] = address(0x52);
-        signers[2] = address(0x53);
         vm.prank(testSafe);
-        ArgusV6IdentityClaims(l.identityClaims).setSignerSet(signers, 2);
+        ArgusV6IdentityClaims(l.identityClaims).setSignerSet(_signers(), 2);
         Portal9CanaryHarness k = new Portal9CanaryHarness();
         cfg.canaryTrader = address(k); // the harness is the canary trader here (it holds what it buys with)
         address multiSend = k.multiSend();

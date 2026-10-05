@@ -13,13 +13,24 @@ import {ArgusV6PartsFactory} from "../src/factories/ArgusV6PartsFactory.sol";
 import {ArgusV6BasketFactory} from "../src/factories/ArgusV6BasketFactory.sol";
 import {ArgusV6Basket} from "../src/ArgusV6Basket.sol";
 import {ArgusV6Zap} from "../src/ArgusV6Zap.sol";
+import {IArgusV6TakeoverDesk} from "../src/interfaces/IArgusV6TakeoverDesk.sol";
+import {IArgusV6BasketFactory} from "../src/interfaces/IArgusV6Baskets.sol";
+import {ArgusV6PriceVenueKinds as Kinds} from "../src/libraries/ArgusV6PriceVenueKinds.sol";
 import {QuoteKind, PricePool, PricePoolSpec, VenueKind} from "../src/types/ArgusV6Types.sol";
-import {Portal9Cfg, Portal9Line} from "./Portal9DeployBase.sol";
+import {Portal9Cfg, Portal9Line, ISafe141} from "./Portal9DeployBase.sol";
 import {Portal9Bundles} from "./Portal9SafeBundle.s.sol";
+import {Portal9PortalStage} from "./Portal9PortalStage.sol";
 
+/// @notice The Portal's views the checker reads: the wiring flag and its constructor immutables (IA3-006).
 interface IPortal9View {
     function wired() external view returns (bool);
     function deployer() external view returns (address);
+    function poolManager() external view returns (address);
+    function positionManager() external view returns (address);
+    function universalRouter() external view returns (address);
+    function lineControl() external view returns (address);
+    function quoteRegistry() external view returns (address);
+    function feeRouter() external view returns (address);
 }
 
 interface IPortalBound9 {
@@ -30,14 +41,24 @@ interface ISafeOwned9 {
     function safe() external view returns (address);
 }
 
-/// @title Portal9Checker - the read-only post-deploy check (R17 step 3d)
-/// @notice After stage A, stage B and Safe bundle 1 (bundle 2 optional): every address has code and equals the
-///         prediction (the line is re-predicted from this plain build); every wiring link and one-shot is locked; the
-///         R-POR-11 cross-check passed; every config value on chain equals the file; XAUM and GBPA (every
-///         `admitAtDeploy: false` quote) are not admitted; launches are paused; the Safe is a Safe v1.4.1 proxy with
-///         the §7 shape (IA3-005: `_safeChecks`, each logged). Each mismatch is logged; any mismatch reverts at the end
-///         (non-zero exit).
-abstract contract Portal9Checker is Portal9Bundles {
+/// @title Portal9Checker - the read-only post-deploy check (R17 step 3d; IA3-005, IA3-006, IA2-002)
+/// @notice After stage A, stage B, Safe bundle 1 (bundle 2 optional) and the Safe's signer set: every address has code
+///         and equals the prediction (the line is re-predicted from the PLAIN build, the Portal re-derived from the
+///         LINKED build); the Portal's immutables; every wiring link and one-shot is locked; the R-POR-11 cross-check
+///         passed; the router's basket factory answers `isBasket(0) == false`; every config value on chain equals the
+///         file (every price-pool field, the desk settings, the signer set: 3 signers, threshold 2); XAUM and GBPA
+///         (every `admitAtDeploy: false` quote) are not admitted; launches are paused; the Safe is a Safe v1.4.1 proxy
+///         with the §7 shape (`_safeChecks`). Each mismatch is logged; any mismatch reverts at the end (non-zero exit).
+///         TWO ENTRY POINTS, because the two builds cannot meet in one compilation (v2.20 R17 Q5: `--libraries` changes
+///         every contract's metadata): `CheckPortal9` (plain build: everything but the Portal's re-derivation) and
+///         `CheckPortal9Portal` (linked build: the Portal's re-derivation, its immutables, the Safe, paused).
+///         `tools/portal9-deploy check --rpc-url` runs both; the runbook requires both to pass before the final
+///         `unpause` (PORTAL9_DEPLOY_SCRIPTS_REPORT.md §5.3).
+abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
+    /// @dev §10 step 4: the identity signer set is 3 signers, threshold 2 (v2.14; IA3-006, v2.24 §0.16).
+    uint256 internal constant SIGNER_COUNT = 3;
+    uint256 internal constant SIGNER_THRESHOLD = 2;
+
     uint256 internal _fails;
     uint256 internal _checks;
 
@@ -63,20 +84,54 @@ abstract contract Portal9Checker is Portal9Bundles {
         if (ok && r.length == 32) p = abi.decode(r, (address));
     }
 
-    /// @notice Runs every check; returns the number of mismatches (logged). `expected` = the predicted line;
+    /// @notice Runs every check (one build that can produce both the line's and the Portal's init code: the fork
+    ///         test's harness); returns the number of mismatches (logged). `expected` = the predicted line;
     ///         `portal` = the predicted Portal.
     function _check(Portal9Cfg memory c, Portal9Line memory expected, address portal) internal returns (uint256) {
+        return _checkParts(c, expected, portal, true, true);
+    }
+
+    /// @param linePart   the checks that need the PLAIN build (the 16 line addresses re-predicted) and the config.
+    /// @param portalPart the Portal's CREATE2 address re-derived (IA3-006), which needs the LINKED build.
+    ///        Both parts read the Portal's immutables, the Safe and the pause.
+    function _checkParts(
+        Portal9Cfg memory c,
+        Portal9Line memory expected,
+        address portal,
+        bool linePart,
+        bool portalPart
+    ) internal returns (uint256) {
         _fails = 0;
         _checks = 0;
-        _checkAddresses(c, expected, portal);
+        if (linePart) _checkAddresses(c, expected, portal);
+        if (portalPart) {
+            _eqA(_predictPortal(c, expected), portal, "Portal re-derived (CREATE2, linked build) vs expected");
+            _ok(portal.code.length > 0, "Portal has code");
+        }
         if (_fails != 0) return _fails; // nothing further is meaningful against the wrong contracts
         _checkSafe(c);
-        _checkWiring(c, expected, portal);
-        _checkConfig(c, expected);
-        _checkBaskets(c, expected);
+        _checkPortal(c, expected, portal);
+        if (linePart) {
+            _checkWiring(c, expected, portal);
+            _checkConfig(c, expected);
+            _checkBaskets(c, expected);
+        }
         _ok(ArgusV6LineControl(expected.lineControl).launchesPaused(), "launches are paused (LineControl)");
         console2.log("checks:", _checks, "mismatches:", _fails);
         return _fails;
+    }
+
+    /// @notice IA3-006: the Portal's constructor immutables against the config and the line, and its wiring flag.
+    function _checkPortal(Portal9Cfg memory c, Portal9Line memory l, address portal) internal {
+        IPortal9View pv = IPortal9View(portal);
+        _ok(pv.wired(), "Portal wired: the R-POR-11 cross-check passed");
+        _eqA(pv.deployer(), c.deployer, "Portal.deployer()");
+        _eqA(pv.poolManager(), c.poolManager, "Portal.poolManager()");
+        _eqA(pv.positionManager(), c.positionManager, "Portal.positionManager()");
+        _eqA(pv.universalRouter(), c.universalRouter, "Portal.universalRouter()");
+        _eqA(pv.lineControl(), l.lineControl, "Portal.lineControl()");
+        _eqA(pv.quoteRegistry(), l.quoteRegistry, "Portal.quoteRegistry()");
+        _eqA(pv.feeRouter(), l.feeRouter, "Portal.feeRouter()");
     }
 
     function _checkAddresses(Portal9Cfg memory c, Portal9Line memory e, address portal) internal {
@@ -99,9 +154,6 @@ abstract contract Portal9Checker is Portal9Bundles {
     }
 
     function _checkWiring(Portal9Cfg memory c, Portal9Line memory l, address portal) internal {
-        IPortal9View pv = IPortal9View(portal);
-        _ok(pv.wired(), "Portal wired: the R-POR-11 cross-check passed");
-        _eqA(pv.deployer(), c.deployer, "Portal deployer");
         address[7] memory bound = [
             l.tokenFactory,
             l.partsFactory,
@@ -147,6 +199,14 @@ abstract contract Portal9Checker is Portal9Bundles {
             l.basketFactory,
             "FeeRouter.basketFactory() (one-shot)"
         );
+        // IA2-002 (v2.24 §0.16, checker side): the router's basket factory answers the Portal's wiring probe. A wrong
+        // or code-less value would make every `distribute` revert, forever (the setter is one-shot).
+        (bool probed, bytes memory isB) = ArgusV6FeeRouter(payable(l.feeRouter)).basketFactory()
+            .staticcall(abi.encodeCall(IArgusV6BasketFactory.isBasket, (address(0))));
+        _ok(
+            probed && isB.length == 32 && !abi.decode(isB, (bool)),
+            "FeeRouter.basketFactory() answers isBasket(address(0)) == false (IA2-002)"
+        );
         _eqA(address(ArgusV6Zap(l.zap).basketFactory()), l.basketFactory, "Zap.basketFactory()");
         _eqA(
             address(ArgusV6BasketFactory(l.basketFactory).quoteRegistry()),
@@ -168,6 +228,17 @@ abstract contract Portal9Checker is Portal9Bundles {
             _eqA(ISafeOwned9(owned[i]).safe(), c.safe, "safe() of a Safe-owned singleton");
         }
         _eqA(ArgusV6LineControl(l.lineControl).pauser(), c.pauser, "LineControl.pauser()");
+        // IA3-006: the pauser is a separate key (§7): not the Safe (also refused by the gate) and not a Safe owner.
+        _ok(c.pauser != c.safe, "the pauser is not the Safe");
+        (bool s, bytes memory r) = c.safe.staticcall(abi.encodeCall(ISafe141.getOwners, ()));
+        bool owner = !s || r.length < 64;
+        if (!owner) {
+            address[] memory owners = abi.decode(r, (address[]));
+            for (uint256 i; i < owners.length; ++i) {
+                if (owners[i] == c.pauser) owner = true;
+            }
+        }
+        _ok(!owner, "the pauser is not an owner of the Safe (7)");
     }
 
     function _checkConfig(Portal9Cfg memory c, Portal9Line memory l) internal {
@@ -218,6 +289,8 @@ abstract contract Portal9Checker is Portal9Bundles {
                 vm.parseJsonUint(c.json, string.concat(q, ".decimals")),
                 string.concat(qs[i], " decimals")
             );
+            // IA3-006: the registry hashed the token's own symbol at admission; the config names each quote by it.
+            _ok(reg.symbolHash(a) == keccak256(bytes(qs[i])), string.concat(qs[i], " symbolHash = keccak(config name)"));
             (PricePool[] memory pools, uint16 band) = reg.pricePools(a);
             PricePoolSpec[] memory s = reg.isUsd(a) ? new PricePoolSpec[](0) : _specs(c, qs[i]);
             _eqU(pools.length, s.length, string.concat(qs[i], " price pool count"));
@@ -228,11 +301,7 @@ abstract contract Portal9Checker is Portal9Bundles {
                 string.concat(qs[i], " maxDeviationBps")
             );
             for (uint256 j; j < s.length; ++j) {
-                string memory w = string.concat(qs[i], " pool ", vm.toString(j));
-                _eqU(pools[j].twapWindow, s[j].twapWindow, string.concat(w, " twapWindow"));
-                _eqU(pools[j].minLiquidity, s[j].minLiquidity, string.concat(w, " minLiquidity"));
-                if (s[j].pool != address(0)) _eqA(pools[j].pool, s[j].pool, string.concat(w, " pool"));
-                else _ok(pools[j].poolId == keccak256(abi.encode(s[j].v4Key)), string.concat(w, " v4 pool id"));
+                _checkPool(c, l, qs[i], a, j, pools[j], s[j]);
             }
         }
         _eqU(admittedCount, 5, "five quotes admitted at deploy (v2.18 0.10)");
@@ -248,6 +317,76 @@ abstract contract Portal9Checker is Portal9Bundles {
         for (uint256 i; i < provs.length; ++i) {
             _ok(ic.isProvider(_bytes32(provs[i])), string.concat("identity provider ", provs[i], " (DEC-5)"));
         }
+        _checkSigners(c, l);
+        _checkDesk(c, l);
+    }
+
+    /// @notice IA3-006: every stored field of one price pool against the config. The registry derives `reader`,
+    ///         `kind` and `currentPriceOnly` from the venue, and `quoteIsToken0` / `usdDecimals` from the pool's other
+    ///         currency (USDC, `deploy.usdc`); the config fixes each of them: the pool's `venue`, the line's reader
+    ///         for that kind, the quote's address against USDC's, and USDC's decimals.
+    function _checkPool(
+        Portal9Cfg memory c,
+        Portal9Line memory l,
+        string memory q,
+        address quote,
+        uint256 j,
+        PricePool memory got,
+        PricePoolSpec memory want
+    ) internal {
+        string memory w = string.concat(q, " pool ", vm.toString(j));
+        string memory p = string.concat(".quotes.", q, ".pricePools[", vm.toString(j), "]");
+        bytes32 kind = _bytes32(vm.parseJsonString(c.json, string.concat(p, ".venue")));
+        _ok(got.kind == kind, string.concat(w, " kind"));
+        _eqA(got.reader, _readerFor(l, kind), string.concat(w, " reader"));
+        _ok(got.currentPriceOnly == (kind == Kinds.UNI_V4_SPOT), string.concat(w, " currentPriceOnly"));
+        _ok(got.quoteIsToken0 == (quote < c.usdc), string.concat(w, " quoteIsToken0"));
+        _eqU(got.usdDecimals, vm.parseJsonUint(c.json, ".quotes.USDC.decimals"), string.concat(w, " usdDecimals"));
+        _eqU(got.twapWindow, want.twapWindow, string.concat(w, " twapWindow"));
+        _eqU(got.minLiquidity, want.minLiquidity, string.concat(w, " minLiquidity"));
+        if (want.pool != address(0)) {
+            _eqA(got.pool, want.pool, string.concat(w, " pool"));
+            _ok(got.poolId == bytes32(0), string.concat(w, " poolId 0 (a TWAP pool)"));
+        } else {
+            _eqA(got.pool, c.poolManager, string.concat(w, " pool = the PoolManager (v4)"));
+            _ok(got.poolId == keccak256(abi.encode(want.v4Key)), string.concat(w, " v4 pool id"));
+        }
+    }
+
+    /// @notice IA3-006 (v2.24 §0.16): the identity signer set, 3 signers, threshold 2, equal to the config's list
+    ///         (ascending, as `setSignerSet` requires), and signing not paused. Empty at deploy (v2.14): the Safe sets
+    ///         it before this check can pass, and this check must pass before the final `unpause` (runbook §5.3).
+    function _checkSigners(Portal9Cfg memory c, Portal9Line memory l) internal {
+        ArgusV6IdentityClaims ic = ArgusV6IdentityClaims(l.identityClaims);
+        _eqU(vm.parseJsonUint(c.json, ".line.identitySigners.count"), SIGNER_COUNT, "config identitySigners.count");
+        _eqU(
+            vm.parseJsonUint(c.json, ".line.identitySigners.threshold"),
+            SIGNER_THRESHOLD,
+            "config identitySigners.threshold"
+        );
+        _eqU(c.identitySigners.length, SIGNER_COUNT, "config identitySigners.signers: 3 addresses");
+        _ok(
+            keccak256(abi.encode(ic.signers())) == keccak256(abi.encode(c.identitySigners)),
+            "IdentityClaims.signers() = config identitySigners.signers (ascending)"
+        );
+        _eqU(ic.threshold(), SIGNER_THRESHOLD, "IdentityClaims.threshold()");
+        _ok(!ic.paused(), "IdentityClaims signing not paused");
+    }
+
+    /// @notice IA3-006: the TakeoverDesk's R-CTO-2 parameters against the config's `line.takeoverDesk` (the
+    ///         constructor's defaults; no bundle sets them).
+    function _checkDesk(Portal9Cfg memory c, Portal9Line memory l) internal {
+        IArgusV6TakeoverDesk.Params memory p = ArgusV6TakeoverDesk(l.takeoverDesk).params();
+        _eqU(p.holdBps, vm.parseJsonUint(c.json, ".line.takeoverDesk.holdBps"), "TakeoverDesk holdBps");
+        _eqU(p.burnBps, vm.parseJsonUint(c.json, ".line.takeoverDesk.burnBps"), "TakeoverDesk burnBps");
+        _eqU(p.lapse, vm.parseJsonUint(c.json, ".line.takeoverDesk.lapse"), "TakeoverDesk lapse");
+        _eqU(p.minAge, vm.parseJsonUint(c.json, ".line.takeoverDesk.minAge"), "TakeoverDesk minAge");
+        _eqU(
+            p.inactivityWindow,
+            vm.parseJsonUint(c.json, ".line.takeoverDesk.inactivityWindow"),
+            "TakeoverDesk inactivityWindow"
+        );
+        _eqU(p.fee, vm.parseJsonUint(c.json, ".line.takeoverDesk.fee"), "TakeoverDesk fee");
     }
 
     /// @dev Bundle 2 is optional at check time: either no basket yet, or exactly the file's baskets, in order.
@@ -277,17 +416,29 @@ abstract contract Portal9Checker is Portal9Bundles {
     }
 }
 
-/// @title CheckPortal9 - R17 step 3d entry point. READ-ONLY: view calls only; no sender, no key.
+/// @title CheckPortal9 - R17 step 3d entry point, PLAIN build. READ-ONLY: view calls only; no sender, no key.
 /// @notice forge script script/CheckPortal9.s.sol:CheckPortal9 --fork-url $ARC_RPC_URL   (non-zero exit on a mismatch)
+///         Everything except the Portal's re-derivation, which `CheckPortal9Portal` does from the linked build
+///         (`tools/portal9-deploy check --rpc-url` runs both).
 contract CheckPortal9 is Portal9Checker {
+    /// @dev The plain build has no linked Portal (v2.20 R17 Q5); `_checkParts(..., portalPart = false)` never asks.
+    ///      Reverts for every real library address. (Written as a branch, not a bare `revert`, because a function
+    ///      that always reverts makes solc flag the inherited stage-B code unreachable, which `-D warnings` refuses.)
+    function _portalCreationCode(address lib) internal pure override returns (bytes memory) {
+        if (lib != address(0)) {
+            revert("Portal9: the plain build cannot re-derive the Portal - run CheckPortal9Portal (linked build)");
+        }
+        return "";
+    }
+
     function run() external {
         Portal9Cfg memory c = _loadConfig(_configPath());
         _requireReady(c);
         require(vm.isFile(_predictedPath()), "Portal9: no predicted file");
         string memory pj = vm.readFile(_predictedPath());
         _requirePredictedMatches(c, pj);
-        uint256 f = _check(c, _readLine(pj), _addr(pj, ".portal.address"));
+        uint256 f = _checkParts(c, _readLine(pj), _addr(pj, ".portal.address"), true, false);
         require(f == 0, string.concat("Portal9 check FAILED: ", vm.toString(f), " mismatch(es) (logged above)"));
-        console2.log("Portal9 check passed");
+        console2.log("Portal9 check passed (plain build: the line, the config, the Safe)");
     }
 }

@@ -744,7 +744,15 @@
       "signers": [],
       "note": "empty at deploy; the Safe calls setSignerSet before launches unpause (v2.14)"
     },
-    "buybackBps": 8000
+    "buybackBps": 8000,
+    "takeoverDesk": {
+      "holdBps": 1000,
+      "burnBps": 500,
+      "lapse": 1209600,
+      "minAge": 0,
+      "inactivityWindow": 259200,
+      "fee": "250000000"
+    }
   },
   "zapPoolWhitelist": [
     "0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa",

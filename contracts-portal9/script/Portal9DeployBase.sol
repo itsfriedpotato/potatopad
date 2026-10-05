@@ -63,6 +63,7 @@ struct Portal9Cfg {
     address canaryTrader; // v2.22 R17c Q5: the canary's buys (a team wallet M names); only the canary needs it
     address keeper; // v2.22 R17c Q5: the canary's cranks (the production keeper wallet); only the canary needs it
     address[] safeSingletons; // IA3-005 (v2.24 §0.16): `.safeChecks.singletons`, the Safe v1.4.1 singletons (from Arc)
+    address[] identitySigners; // IA3-006: `.line.identitySigners.signers` (3, ascending; empty until M fills it)
 }
 
 /// @notice The Safe v1.4.1 views the deploy gate reads (IA3-005). Every one is called with a low-level staticcall, so a
@@ -134,6 +135,7 @@ abstract contract Portal9DeployBase is Script {
         c.canaryTrader = _addr(c.json, ".addresses.canaryTrader");
         c.keeper = _addr(c.json, ".addresses.keeper");
         c.safeSingletons = vm.parseJsonAddressArray(c.json, ".safeChecks.singletons"); // absent key: reverts
+        c.identitySigners = vm.parseJsonAddressArray(c.json, ".line.identitySigners.signers");
     }
 
     /// @notice v2.18 Q6: refuse to run while any required address is null or has no code where code is required.

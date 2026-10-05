@@ -89,6 +89,28 @@ After bundle 1 (bundle 2 optional), it checks:
 
 On the fork: 0 mismatches after bundle 1 and after bundle 2; **exactly 1** after EURC's `minCrankRaw` is raised by 1 raw unit.
 
+**IA-R3 (v2.24 §0.16: IA3-005, IA3-006, IA2-002 checker side).** The checker also checks:
+
+- **The Safe** (IA3-005, the deploy gate's own checks, each logged): `getOwners()` answers (no silent skip) and excludes
+  the deploy key; threshold ≥ 2; no module (`getModulesPaginated`); no guard (GuardManager's slot); slot 0 (the proxy's
+  singleton) is one of the config's `safeChecks.singletons` (Safe v1.4.1, read from Arc); `VERSION()` is `1.4.1`.
+- **The Portal** (IA3-006): its CREATE2 address re-derived from the **linked** build, and its immutables (`deployer`,
+  `poolManager`, `positionManager`, `universalRouter`, `lineControl`, `quoteRegistry`, `feeRouter`).
+- **The router's basket factory** answers `isBasket(address(0)) == false` (IA2-002).
+- **Every price-pool field:** `kind`, `reader`, `currentPriceOnly`, `quoteIsToken0`, `usdDecimals`, window, floor, and
+  pool (TWAP: the pool, id 0; v4: the PoolManager and the id).
+- **The desk settings** against `line.takeoverDesk`; **the signer set**: `signers()` equals `line.identitySigners.signers`
+  (3, ascending), threshold 2, signing not paused. The signer set is empty at deploy, so **the checker fails until the
+  Safe has set it** (§5.3 step 9 comes before step 10).
+- **Each admitted quote's `symbolHash`** equals keccak256 of its config name; **the pauser** is neither the Safe nor a
+  Safe owner (§7: a separate key).
+- Still **not** checked (mappings are not enumerable; only events show them): the absence of anything extra (other
+  admitted quotes, venues, readers, DEX factories, Zap pools).
+
+Two entry points, because the plain and linked builds cannot meet in one compilation: `CheckPortal9` (plain: the line,
+the config, the Safe) and `CheckPortal9Portal` (linked: the Portal re-derived). `tools/portal9-deploy check --rpc-url
+"$ARC_RPC_URL"` runs both and fails if either does. The fork test's harness runs both halves in one build.
+
 ### 3.5 Etherscan inputs (`docs/portal9/deploy/etherscan/`; generated, not committed since v2.20 Q12)
 
 - One `<Name>.standard-input.json` per contract (17).
@@ -124,14 +146,14 @@ cd contracts-portal9 && forge script script/DeployPortal9Line.s.sol:DeployPortal
 
 | Input | Where | Rule |
 |---|---|---|
-| Safe | `addresses.safe` | new Safe, no modules, threshold stated, the deploy key not an owner (checked) (§10 step 1) |
+| Safe | `addresses.safe` | new Safe **v1.4.1** proxy (singleton in `safeChecks.singletons`), no module, no guard, threshold ≥ 2, the deploy key not an owner; every point checked by the gate and the checker (§10 step 1, IA3-005) |
 | Pauser | `addresses.pauser` | a separate key; can only pause |
 | Deploy key | `addresses.deployer` | not the hot EOA; signs stages A and B only |
 | Buyback / team wallets | `addresses.buybackWallet`, `teamWallet` | FeeRouter constructor + bundle 1 |
 | Lock vault | `addresses.lockVault` | Redbullish's, deployed and verified first (§10 step 3.4, DEC-4); must have code |
 | Re-measured values (P7) | `tools/deploy-config/measure.py --block <head> --no-head --write`, approved by M | v2.18 §0.10 |
 | Basket funding | the Safe holds bundle 2's unit amounts | §3.3 |
-| Signer set (3, threshold 2) | Safe calls `IdentityClaims.setSignerSet` after the checker passes | v2.14 |
+| Signer set (3, threshold 2) | `line.identitySigners.signers` (3 addresses, ascending); the Safe calls `IdentityClaims.setSignerSet` with them **before** the checker, which requires them (§5.3 steps 9-10) | v2.14, IA3-006 |
 | A funded deploy key | ~41.1M gas of USDC (Arc gas) for 25 transactions | §6 |
 | Canary trader | `addresses.canaryTrader`: a team wallet M names (not the Safe, checked; not the deploy key). Null refuses at the canary (its scripts and `bundle --rpc-url`), not at the deploy stages | v2.22 R17c Q5 |
 | Keeper | `addresses.keeper`: the production keeper wallet, so the canary proves its real path (not the Safe, checked). Same null rule | v2.22 R17c Q5 |
@@ -183,9 +205,13 @@ runs every broadcast with the deploy key's wallet flag; an agent never does.** `
    - execute: 27 transactions in one batch, ~2.8M gas. `pause()` comes first.
 7. **Fund the Safe** for bundle 2: 1.0 USDC, 0.444217 EURC, 31.10 ARGUS (from the treasury, v2.20 Q6; each test transfer returns to the Safe).
 8. **Bundle 2:** `portal9-safe-bundle-baskets.json`, 6 transactions, ~3.1M gas.
-9. **Checker:** `forge script script/CheckPortal9.s.sol:CheckPortal9 --rpc-url "$ARC_RPC_URL"` must print `Portal9 check passed` (R18: 158 checks).
-10. **Verify:** submit the Etherscan inputs and Sourcify; byte-match (§10 step 5).
-11. **Signer set:** the Safe calls `IdentityClaims.setSignerSet(<3 signers>, 2)`.
+9. **Signer set:** the Safe calls `IdentityClaims.setSignerSet(<line.identitySigners.signers>, 2)` (3 signers,
+   ascending; IA3-006 moved this before the checker).
+10. **Checker (both builds):** `tools/portal9-deploy check --rpc-url "$ARC_RPC_URL"` must print `Portal9 check passed`
+    twice (plain build: the line, the config, the Safe, the signer set; linked build: the Portal re-derived). R18
+    measured 158 checks before IA-R3 added the Safe, the Portal's immutables, every price-pool field, the desk and
+    the signer set.
+11. **Verify:** submit the Etherscan inputs and Sourcify; byte-match (§10 step 5).
 12. **The canary, all while launches stay paused** (v2.22 §10 step 6, R18 Q1, R17c; updated in R17d). Launches open
     to the public only at step 12.11. `<lc>`, `<portal>`, `<registry>`, `<desk>` are the predicted LineControl, Portal, CreatorRegistry and
     TakeoverDesk. Check `cast call <lc> "launchesPaused()(bool)" --rpc-url "$ARC_RPC_URL"` prints `true` before and
@@ -239,7 +265,9 @@ runs every broadcast with the deploy key's wallet flag; an agent never does.** `
        - `cast call <registry> "recoverLeg(address,uint8,address)" <token> 0 <a fresh address> --from <safe> --rpc-url "$ARC_RPC_URL"`
        Each must return without a revert; `creatorOfRecord(<token>)` is still the Safe afterwards.
     10. Seed the per-launch exact-match verifications from the canary's contracts (§10 step 5).
-    11. **The Safe unpauses for good:** `LineControl.unpause()`; `launchesPaused()` now prints `false`.
+    11. **The checker again, then the Safe unpauses for good** (IA3-006, v2.24 §0.16): `tools/portal9-deploy check
+        --rpc-url "$ARC_RPC_URL"` must pass (both builds, the signer set included) immediately before the Safe's
+        `LineControl.unpause()`; `launchesPaused()` then prints `false`. A failing checker means no unpause.
 
 ## 6. Gas (Arc fork, 23,926,200; execution gas measured around each call)
 

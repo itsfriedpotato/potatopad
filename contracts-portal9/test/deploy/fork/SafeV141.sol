@@ -44,6 +44,9 @@ interface ISafeV141 {
     function enableModule(address module) external;
     function setGuard(address guard) external;
     function changeThreshold(uint256 threshold) external;
+    function addOwnerWithThreshold(address owner, uint256 threshold) external;
+    function removeOwner(address prevOwner, address owner, uint256 threshold) external;
+    function getOwners() external view returns (address[] memory);
 }
 
 interface ISafeProxyFactoryV141 {
