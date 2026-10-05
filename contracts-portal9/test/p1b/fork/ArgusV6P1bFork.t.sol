@@ -303,7 +303,7 @@ contract ArgusV6P1bForkTest is Test {
     function _lockerFixture() internal returns (LockerFixture memory f) {
         f.token = factory.deploy("LOCK", "LOCK");
         f.locker = new ArgusV6Locker(address(this), POSM, address(executor));
-        // A hook address carrying only BEFORE_ADD_LIQUIDITY (bit 11): the hook's 0x28CC includes it.
+        // A hook address carrying only BEFORE_ADD_LIQUIDITY (bit 11): the hook's 0x28EC includes it.
         address gateAddr = address(uint160(0x4444000000000000000000000000000000000000) | uint160(1 << 11));
         deployCodeTo(
             "ArgusV6P1bFork.t.sol:MockGateHook", abi.encode(PM, address(this), address(f.locker), address(POSM)), gateAddr

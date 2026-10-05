@@ -87,10 +87,10 @@ interface IArgusV6PartsFactory is IArgusV6FactoryWiring {
     function predictLocker(address creator, bytes32 partsSalt) external view returns (address);
 }
 
-/// @notice CREATE2 hook, Portal-only. The mined `hookSalt` must yield permission bits 0x28CC (R-HOOK-1); the init
-///         code embeds the Portal, the predicted escrow, the predicted locker and the PositionManager (R-FAC-2,
-///         R-HOOK-12), so it is fixed before mining starts. The salt is the mined `hookSalt` itself: the creator is
-///         folded in through the predicted escrow and locker in the init code.
+/// @notice CREATE2 hook, Portal-only. The mined `hookSalt` must yield permission bits 0x28EC (R-HOOK-1, v2.24:
+///         BEFORE_DONATE added, IA1-001); the init code embeds the Portal, the predicted escrow, the predicted locker
+///         and the PositionManager (R-FAC-2, R-HOOK-12), so it is fixed before mining starts. The salt is the mined
+///         `hookSalt` itself: the creator is folded in through the predicted escrow and locker in the init code.
 interface IArgusV6HookFactory is IArgusV6FactoryWiring {
     /// @notice CREATE2 of `ArgusV6TaxHook(c)` with salt `hookSalt`.
     function deployHook(bytes32 hookSalt, TaxHookConfig calldata c) external returns (address hook);

@@ -5,7 +5,10 @@ import {FullMath} from "v4-core/libraries/FullMath.sol";
 
 /// @title ArgusV6PriceMath - pool price to USD per whole token, 1e18 (R-QR-3)
 /// @notice The pool's other currency is a $1 quote (USDC), so the quote's USD price is the pool price, scaled for both
-///         tokens' decimals and the token0/token1 ordering. Rounds down (truncates); consumers round against the user.
+///         tokens' decimals and the token0/token1 ordering. Each `mulDiv` truncates. ROUNDING (v2.24, IA1-004): that
+///         does not make the result a lower bound on the venue's price. A TWAP reader's floored mean tick lowers the
+///         token1-per-token0 price, so a token1 quote's USD price (the INVERSE) rises by under one tick (< 1 bp,
+///         < 0.01%) before this library truncates; see `ArgusV6TwapReaderBase`. Consumers round against the user.
 library ArgusV6PriceMath {
     /// @notice The decimals combination cannot be scaled (decimals above 18 are refused at admission).
     error DecimalsOutOfRange();

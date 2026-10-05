@@ -188,7 +188,7 @@ Refs are written `main:`, `p4c:`, `p2b-baskets:`.
 | main:p1d/ArgusV6PortalWiring.t.sol::test_R_FAC_2_R_FAC_3_targetsFoldPortalAndCreator | UNIT | Fold-in for token, escrow, locker and hook; another creator gives other addresses; init-code hashes |
 | main:p1d/ArgusV6PortalWiring.t.sol::test_R_FAC_2_alreadyDeployedTargetRefused | UNIT | Salt reuse and squatting refused (Portal and each factory) |
 | main:p1d/ArgusV6PortalWiring.t.sol::test_R_FAC_1_factoriesPortalOnlyOneShot | UNIT | Portal-only factories |
-| main:p1d/ArgusV6PortalWiring.t.sol::test_B2_minedHookSaltCarries0x28CC, ::test_B2_offlineMinerMatchesPortalAndLaunches | UNIT | Hook salt |
+| main:p1d/ArgusV6PortalWiring.t.sol::test_B2_minedHookSaltCarries0x28EC, ::test_B2_offlineMinerMatchesPortalAndLaunches | UNIT | Hook salt |
 | main:p1d/fork/ArgusV6P1dFork.t.sol::test_fork_squattedCreate2TargetRefused, ::test_fork_offlineMinedSaltsLaunch_wrongBitsRefused | FORK | |
 | main:p2a/ArgusV6CreatorRegistry.t.sol / p2b/ArgusV6TakeoverDesk.t.sol / p3/ArgusV6IdentityClaims.t.sol::test_QD1_deployerArgThroughCreate2Factory | UNIT | Singleton deployer argument (adjacent) |
 

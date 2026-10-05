@@ -10,8 +10,9 @@ import {TaxHookConfig} from "../types/ArgusV6Types.sol";
 /// @notice R-FAC-2: the hook lands at CREATE2(this, `hookSalt`, `keccak256(creationCode ++ abi.encode(c))`). The init
 ///         code embeds the Portal, the predicted escrow and locker (both folding in the creator and `partsSalt`) and
 ///         the PositionManager (R-HOOK-12), so it is fixed before mining and each mining attempt hashes only the
-///         85-byte CREATE2 preimage. The hook's own constructor refuses an address whose low 14 bits are not 0x28CC
-///         (R-HOOK-1); the Portal checks the predicted address first (`HookMismatch`, §5 step 5).
+///         85-byte CREATE2 preimage. The hook's own constructor refuses an address whose low 14 bits are not 0x28EC
+///         (R-HOOK-1, v2.24: BEFORE_DONATE added, IA1-001); the Portal checks the predicted address first
+///         (`HookMismatch`, §5 step 5).
 ///         R-FAC-3: `hookInitCodeHash(c)`.
 contract ArgusV6HookFactory is IArgusV6HookFactory, ArgusV6FactoryBase {
     constructor(address deployer_) ArgusV6FactoryBase(deployer_) {}
