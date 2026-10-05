@@ -80,7 +80,7 @@ audit-index:
 # IA-F3b Q2 (M's answer, IA-M2): the off-chain tools' unit tests (stdlib only, offline, < 1 s). Each directory is a
 # `unittest discover` root (test_*.py); a directory that runs 0 tests fails, so a moved or renamed file cannot pass
 # silently. measure.py has no unit tests of its own; any test_*.py added beside it is picked up.
-PYTEST_DIRS := ../tools/deploy-config
+PYTEST_DIRS := ../tools/deploy-config ../tools/portal9-eventscan/tests
 pytests:
 	@set -e; for d in $(PYTEST_DIRS); do \
 		out=$$(python3 -m unittest discover -s "$$d" -p 'test_*.py' 2>&1) || { echo "$$out"; echo "pytests: $$d FAILED" >&2; exit 1; }; \
