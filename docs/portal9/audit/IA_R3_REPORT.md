@@ -653,3 +653,85 @@ No HTTP 429 in any run this time: every fork run was single-threaded on a warm c
    exactly when it cannot name any failing test, which is a fuzz-only or invariant-only kill, or a failure with no
    test line. Which of the two each row is, only a re-run shows. Regenerating is a full `make mutate` (hours, and now
    `ARC_RPC_URL`). Should it be regenerated in W1's or W2's next mutation run, or by me?
+
+## IA-R3d (W3): two follow-ups
+
+Same branch, from `2ea293ed`. Spec v2.24 §0.16 governs. Nothing was deployed, no key exists, nothing was pushed, and
+no history was rewritten. RPC use was read-only (`https://5042.rpc.thirdweb.com` as `ARC_RPC_URL`,
+`HOME=$TMPDIR/p9home`). These are untouched (`git diff --stat 2ea293ed HEAD` over them is empty): `src/`, `.github/`,
+`tools/mutate/` and `docs/portal9/deploy/portal9-deploy-config.anvil.json` (P7-prep fills it).
+
+### M's answers to the IA-R3c questions
+
+| IA-R3c question | M's answer | Where |
+|---|---|---|
+| Q1 the canary trader and keeper as hot keys | The gate (`_safeChecks`) and the checker check `hotKeys` ∪ {`canaryTrader`, `keeper`}, each when non-null; duplicates are harmless. A null `canaryTrader` or `keeper` still refuses only at the canary | item 1 |
+| Q2 the anvil config at P7-prep | Add `measure.py --config <path>` (default the mainnet config). `--write` and `--safe-only --write` read and write that path, keeping its addresses. Do not create or fill the anvil config now (P7-prep does) | item 2 |
+| Q3 the fork lane's thread count on CI | Fine. Report CI's first single-threaded fork-lane wall time when it runs | question 1 below |
+| Q4 the empty "Killed by" cells | IA-M regenerates `audit/mutation/SUMMARY.md` with its full `make mutate` on the merged tree (keyed `ARC_RPC_URL`). Nothing to do here | none |
+
+### Commits
+
+| # | Commit | Item |
+|---|---|---|
+| 1 | `c7989935` | Item 1: the gate and the checker treat a non-null `canaryTrader` / `keeper` as hot keys |
+| 2 | `93a5301a` | Item 2: `measure.py --config`; the §5.1 input rows; `measure.py`'s `safeChecks._comment` for item 1 |
+| 3 | this section | Report |
+
+`measure.py` carries item 1's `_comment` text and item 2's flag. Both are in commit 2, so commit 1's committed config
+`_comment` briefly runs ahead of the script that generates it. The §5.1 rows for both items are in commit 2 as well.
+
+### Item 1: hot keys include the canary trader and the keeper
+
+In `_safeChecks` (`script/Portal9DeployBase.sol`), check 12 now also fails when an owner equals a non-null
+`c.canaryTrader` or `c.keeper`. Its message is now `Portal9: a config hotKeys entry, the canaryTrader or the keeper is
+an owner of the Safe (7, IA-R3c)`. Nothing else changed:
+- `N_SAFE_CHECKS` is still 13.
+- A null address is skipped. `_requireCanary` still refuses it at the canary.
+- A key that appears both in `hotKeys` and as `keeper` sets the same flag twice.
+
+Text updated to match:
+- the `Portal9Cfg.hotKeys` comment and the contract docs (`Portal9DeployBase`, `CheckPortal9`);
+- `measure.py`'s `safeChecks._comment` and the committed config's copy of it, which is the same `json.dump(indent=2)`
+  round trip. The item 2 proof below shows `measure.py --safe-only` now writes a `safeChecks` block equal to the
+  committed one.
+- §5.1 of `PORTAL9_DEPLOY_SCRIPTS_REPORT.md`: the Safe, Hot keys, Canary trader and Keeper rows.
+
+### Item 2: `measure.py --config <path>`
+
+The default is `CONFIG_PATH` (the mainnet config). The path is used in three places:
+- `--safe-only --write` reads the file, replaces `safeChecks` and writes it back.
+- A full `--write` keeps that file's `INPUT_ADDRESSES`, `CANARY_ADDRESSES` and `hotKeys`.
+- The message names the file, relative to the repo if it is inside it.
+
+`tools/deploy-config/README.md` gains one command line. Nothing else in `measure.py` changed.
+
+### Tests
+
+| Test | Kind | Shows |
+|---|---|---|
+| `test_IA_R3d_refusesAKeeperOwnerWithHotKeysEmpty` (`test/ia/IA3DeployChecks.t.sol`) | offline | With `hotKeys` empty, null and non-owner keepers and trader pass. A keeper that is an owner is refused with check 12 (v1.4.1 and v1.5.0 shapes), and so is a trader that is an owner, also when it is listed in `hotKeys` too. A duplicate that is not an owner passes |
+| `test_IA_R3d_gateRefusesAKeeperOwnerWithHotKeysEmpty` (`test/deploy/fork/SafeVersionsFork.t.sol`) | fork, real SafeL2 v1.4.1 proxy | Checks that the committed `hotKeys` is empty and `keeper` is null. A keeper made an owner by a Safe transaction is refused with check 12's message. The same Safe with a null keeper passes. Removed, it passes |
+| `checkerRefusesEachNewCheck` case 11 (`ArgusV6DeployScripts.t.sol`) | fork, checker | With `cfg.hotKeys` empty and `cfg.keeper` (`TEST_KEEPER`) an owner: **exactly 1 mismatch**. With `keeper` nulled: 0. The run still ends at 0 |
+
+Case 11 had to change. Its old last assertion ("the same owner set, not listed as a hot key: 0") is what item 1 makes
+false, because `cfg.keeper` was already `TEST_KEEPER`.
+
+### Results (this machine)
+
+| Run | Result | Wall time |
+|---|---|---|
+| `forge build` after item 1 | exit 0 | 3 min 48 s |
+| `test/ia/IA3DeployChecks.t.sol` | 29 passed, 0 failed (28 + 1) | < 1 s |
+| `env -u ARC_RPC_URL make ci` | exit 0; **513 passed, 0 failed, 50 suites** (512 + 1); sizes and reqs pass | 6 min 27 s |
+| `test/deploy/fork/*` `--threads 1` | exit 0; **25 passed, 0 failed, 3 suites** (24 + 1) | 7 s |
+| `forge fmt --check` on the 5 changed Solidity files | clean | |
+| `measure.py --help` | exit 0; lists `--config CONFIG` (default `docs/portal9/deploy/portal9-deploy-config.json`) | |
+| `measure.py --config <scratch copy> --safe-only --write` | exit 0 (block 23,926,200, 1 request, 10 cache hits). The copy was outside the repo, with stale `safeChecks` and a filled `keeper` and `hotKeys`. Afterwards its `safeChecks` equals the committed file's; its `keeper` and `hotKeys` are kept; every other key equals the committed file's; the committed file's SHA-256 is unchanged | 1 s |
+
+No HTTP 429 in any run.
+
+### Questions
+
+1. **CI's first single-threaded fork-lane wall time (M's Q3).** It is not measured yet. This branch has not been
+   pushed, so the fork lane has not run on CI. I will report it from the first CI run.
