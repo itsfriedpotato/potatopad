@@ -3,9 +3,22 @@ pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
 import {Portal9DeployBase, Portal9Cfg} from "../../script/Portal9DeployBase.sol";
+import {DeployPortal9Line} from "../../script/DeployPortal9Line.s.sol";
+import {DeployPortal9Portal} from "../../script/DeployPortal9Portal.s.sol";
 
 /// @notice Exposes the deploy scripts' fail-closed gate (`_requireReady`, v2.18 Q6; IA3-005) and its Safe checks.
 contract IA3DeployHarness is Portal9DeployBase {
+    /// @dev IA-F3b: the `nonce()` check 14 expects; 0 (the stages') unless a test sets it.
+    uint256 public expectedSafeNonce;
+
+    function setExpectedSafeNonce(uint256 n) external {
+        expectedSafeNonce = n;
+    }
+
+    function _expectedSafeNonce() internal view override returns (uint256) {
+        return expectedSafeNonce;
+    }
+
     function requireReady(Portal9Cfg memory c) external view {
         _requireReady(c);
     }
@@ -22,6 +35,31 @@ contract IA3DeployHarness is Portal9DeployBase {
         for (uint256 i; i < N_SAFE_CHECKS; ++i) {
             (ok[i], what[i]) = (o[i], w[i]);
         }
+    }
+}
+
+/// @notice IA-F3b: the gate's DEFAULT expected nonce (`PORTAL9_SAFE_NONCE`, the checker's and the canary's).
+contract IA3bEnvNonceHarness is Portal9DeployBase {
+    function expected() external view returns (uint256) {
+        return _expectedSafeNonce();
+    }
+
+    function nonceOk(Portal9Cfg memory c) external view returns (bool) {
+        (bool[N_SAFE_CHECKS] memory ok,) = _safeChecks(c);
+        return ok[14];
+    }
+}
+
+/// @notice IA-F3b: stage A's and stage B's expected nonce (the production scripts' own override).
+contract IA3bStageANonce is DeployPortal9Line {
+    function expected() external view returns (uint256) {
+        return _expectedSafeNonce();
+    }
+}
+
+contract IA3bStageBNonce is DeployPortal9Portal {
+    function expected() external view returns (uint256) {
+        return _expectedSafeNonce();
     }
 }
 
@@ -74,6 +112,8 @@ contract IA3MockSafeSingleton {
     string internal version;
     bool internal ownersRevert;
     bool internal modulesRevert;
+    uint256 internal safeNonce; // IA-F3b: Safe's `nonce`, 0 at creation
+    bool internal nonceRevert;
 
     /// @dev Called through the proxy once, like Safe's `setup`.
     function init(address[] memory owners_, uint256 threshold_, string memory version_) external {
@@ -88,6 +128,17 @@ contract IA3MockSafeSingleton {
         version = version_;
         ownersRevert = ownersRevert_;
         modulesRevert = modulesRevert_;
+    }
+
+    /// @dev IA-F3b: the executed-transaction count `nonce()` answers (or a revert).
+    function setNonce(uint256 nonce_, bool nonceRevert_) external {
+        safeNonce = nonce_;
+        nonceRevert = nonceRevert_;
+    }
+
+    function nonce() external view returns (uint256) {
+        require(!nonceRevert, "GS000");
+        return safeNonce;
     }
 
     function getOwners() external view returns (address[] memory) {
@@ -140,6 +191,10 @@ contract IA3SafeShapedNonProxy {
 
     function getThreshold() external pure returns (uint256) {
         return 2;
+    }
+
+    function nonce() external pure returns (uint256) {
+        return 0;
     }
 
     function getModulesPaginated(address, uint256) external pure returns (address[] memory m, address next) {
@@ -308,7 +363,7 @@ contract IA3DeployChecksTest is Test {
 
     // ================================================================ control
     /// @notice IA-F3 (IA-V-A A8: re-scoped, name kept for the audit index): Arc's REAL v1.4.1 SafeProxy runtime over the
-    ///         stand-in v1.4.1 singleton passes all 14 checks. Until IA-F3 this passed `IA3MockSafe`, a contract that is
+    ///         stand-in v1.4.1 singleton passes all 15 checks (IA-F3b: nonce 0). Until IA-F3 this passed `IA3MockSafe`, a contract that is
     ///         not a Safe (V-A-02); that contract is now refused (`test_IAF3_refusesASafeShapedContractThatIsNotAProxy`).
     function test_IA3_005_requireReadyAcceptsASafeV141Shape() public {
         IA3MockSafeSingleton s = _goodSafe();
@@ -326,18 +381,20 @@ contract IA3DeployChecksTest is Test {
 
     // ================================================================ IA-F3 (IA-V-A V-A-02): the Safe's own code
     /// @notice V-A-02 offline: the IA-R3 controls' old mock, a contract that is not a SafeProxy but stores a listed
-    ///         singleton in slot 0 and answers every view like a 2-of-3, passes checks 0-12 and is refused by check 13
-    ///         alone, on each version. (On Arc, with a real singleton it delegates to: SafeProxyCodeFork.t.sol.)
+    ///         singleton in slot 0 and answers every view like a 2-of-3, passes checks 0-12 (and IA-F3b's 14) and is
+    ///         refused by check 13 alone, on each version. (On Arc, with a real singleton it delegates to:
+    ///         SafeProxyCodeFork.t.sol.)
     function test_IAF3_refusesASafeShapedContractThatIsNotAProxy() public {
         address[2] memory singletons = [SINGLETON, SINGLETON_150];
         string[2] memory versions = ["1.4.1", "1.5.0"];
         for (uint256 i; i < 2; ++i) {
             Portal9Cfg memory c = _cfg(address(new IA3SafeShapedNonProxy(singletons[i], _owners(), versions[i])));
             (bool[] memory ok, string[] memory what) = h.safeChecks(c);
-            assertEq(ok.length, 14);
+            assertEq(ok.length, 15);
             for (uint256 j; j < 13; ++j) {
                 assertTrue(ok[j], what[j]);
             }
+            assertTrue(ok[14], what[14]);
             assertEq(what[13], PROXY_ERR);
             _refuses(c, 13);
         }
@@ -719,6 +776,72 @@ contract IA3DeployChecksTest is Test {
         err = bytes("Portal9: config safeChecks.singletonVersions does not give one version per singleton (IA-R3b)");
         vm.expectRevert(err);
         h.requireNonNull(c);
+    }
+
+    // ================================================================ IA-F3b: the Safe's nonce (check 14, the 15th)
+    string internal constant NONCE_ERR =
+        "Portal9: the Safe's nonce() is not the expected number of executed Safe transactions (0 at stages A and B; PORTAL9_SAFE_NONCE for the checker and the canary) (IA-F3b)";
+
+    /// @notice IA-F3b, stages A and B (expected 0): a Safe that has executed one transaction passes checks 0-13 and is
+    ///         refused by check 14 alone; at nonce 0 it passes. A Safe transaction after creation could have planted the
+    ///         same unlisted module the creation check guards against (a delegatecall), so the stages admit none.
+    function test_IAF3b_refusesASafeThatHasExecutedATransaction() public {
+        address[2] memory safes = [address(_goodSafe()), address(_goodSafe150())];
+        for (uint256 i; i < 2; ++i) {
+            Portal9Cfg memory c = _cfg(safes[i]);
+            _passes(c);
+            IA3MockSafeSingleton(safes[i]).setNonce(1, false);
+            (bool[] memory ok, string[] memory what) = h.safeChecks(c);
+            assertEq(ok.length, 15);
+            for (uint256 j; j < 14; ++j) {
+                assertTrue(ok[j], what[j]);
+            }
+            assertEq(what[14], NONCE_ERR);
+            _refuses(c, 14);
+        }
+    }
+
+    /// @notice IA-F3b, the checker and the canary: the nonce must equal the expected count EXACTLY (runbook §5.3: 3 at
+    ///         step 10), neither fewer (a bundle not executed) nor more (an unexpected Safe transaction).
+    function test_IAF3b_requiresExactlyTheExpectedCount() public {
+        IA3MockSafeSingleton s = _goodSafe150();
+        Portal9Cfg memory c = _cfg(address(s));
+        h.setExpectedSafeNonce(3);
+        _refuses(c, 14); // nonce 0
+        s.setNonce(2, false);
+        _refuses(c, 14);
+        s.setNonce(4, false);
+        _refuses(c, 14);
+        s.setNonce(3, false);
+        _passes(c);
+    }
+
+    /// @notice IA-F3b: a `nonce()` that reverts fails check 14 (nothing is skipped).
+    function test_IAF3b_refusesANonceViewThatReverts() public {
+        IA3MockSafeSingleton s = _goodSafe();
+        s.setNonce(0, true);
+        _refuses(_cfg(address(s)), 14);
+    }
+
+    /// @notice IA-F3b: `DeployPortal9Line` (stage A) and `DeployPortal9Portal` (stage B) expect 0 whatever the
+    ///         environment says; every other entry point reads `PORTAL9_SAFE_NONCE`, and unset it expects
+    ///         type(uint256).max, which no Safe's nonce reaches (fails closed).
+    function test_IAF3b_stagesExpectZeroOthersReadPortal9SafeNonce() public {
+        IA3bEnvNonceHarness e = new IA3bEnvNonceHarness();
+        IA3MockSafeSingleton s = _goodSafe();
+        Portal9Cfg memory c = _cfg(address(s));
+        if (!vm.envExists("PORTAL9_SAFE_NONCE")) {
+            assertEq(e.expected(), type(uint256).max, "unset: no Safe's nonce matches");
+            assertFalse(e.nonceOk(c), "unset: check 14 fails");
+        }
+        vm.setEnv("PORTAL9_SAFE_NONCE", "7");
+        assertEq(e.expected(), 7);
+        assertEq(new IA3bStageANonce().expected(), 0, "stage A");
+        assertEq(new IA3bStageBNonce().expected(), 0, "stage B");
+        s.setNonce(7, false);
+        assertTrue(e.nonceOk(c), "nonce 7 = PORTAL9_SAFE_NONCE");
+        s.setNonce(6, false);
+        assertFalse(e.nonceOk(c), "nonce 6 != PORTAL9_SAFE_NONCE");
     }
 
     function test_IA3_005_refusesAnEmptySingletonList() public {

@@ -7,6 +7,17 @@ import {SafeV141Fixture, ISafeV141} from "./SafeV141.sol";
 
 /// @notice The deploy gate (`_requireReady`) and each of its Safe checks, over the committed config.
 contract SafeProxyCodeHarness is Portal9DeployBase {
+    /// @dev IA-F3b: the `nonce()` check 14 expects; 0 (the stages') unless a test sets it.
+    uint256 public expectedSafeNonce;
+
+    function setExpectedSafeNonce(uint256 n) external {
+        expectedSafeNonce = n;
+    }
+
+    function _expectedSafeNonce() internal view override returns (uint256) {
+        return expectedSafeNonce;
+    }
+
     function load() external view returns (Portal9Cfg memory) {
         return _loadConfig(_configPath());
     }
@@ -151,7 +162,7 @@ contract SafeProxyCodeForkTest is SafeV141Fixture {
     }
 
     /// @notice IA-F3: the committed config's `proxyCodeHashes` are the code of the proxies each version's canonical
-    ///         factory creates here at the pin (on all four singletons), and each such proxy passes all 14 checks.
+    ///         factory creates here at the pin (on all four singletons), and each such proxy passes all 15 checks.
     function test_IAF3_fork_configProxyCodeHashesAreTheFactoriesProxies() public {
         assertEq(cfg.safeProxyVersions.length, 2);
         assertEq(cfg.safeProxyVersions[0], "1.4.1");
@@ -161,7 +172,7 @@ contract SafeProxyCodeForkTest is SafeV141Fixture {
             address safe = _newSafe(singletons[i], 2, 0xF3 + i);
             assertEq(safe.codehash, cfg.safeProxyCodeHashes[i / 2], "the factory's proxy code = the config's");
             (bool[] memory ok, string[] memory what) = h.safeChecks(_with(safe));
-            assertEq(ok.length, 14);
+            assertEq(ok.length, 15); // IA-F3b: + the nonce (0: a fresh Safe)
             for (uint256 j; j < ok.length; ++j) {
                 assertTrue(ok[j], what[j]);
             }

@@ -146,6 +146,54 @@ contract SafeSetupDelegatecallForkTest is SafeV141Fixture {
         }
     }
 
+    string constant NONCE_ERR =
+        "Portal9: the Safe's nonce() is not the expected number of executed Safe transactions (0 at stages A and B; PORTAL9_SAFE_NONCE for the checker and the canary) (IA-F3b)";
+
+    /// @notice IA-F3b, why check 14 exists: a CLEAN creation (safe_creation.py would admit it) followed by one 2-of-3
+    ///         Safe transaction that DELEGATECALLs the same writer plants the same invisible module. Checks 0-13 still
+    ///         pass; at stages A and B (expected nonce 0) check 14 refuses it, alone, on v1.4.1 and v1.5.0.
+    function test_IAF3b_fork_nonceRefusesAModulePlantedAfterCreation() public {
+        address[2] memory singletons = [SAFE_SINGLETON_L2, SAFE150_SINGLETON_L2];
+        for (uint256 i; i < 2; ++i) {
+            address safe = _newSafe(singletons[i], 2, 0xF3B0 + i);
+            Portal9Cfg memory c = cfg;
+            c.safe = safe;
+            h.setExpectedSafeNonce(0);
+            h.requireReady(c); // fresh: passes
+            _safeExec(safe, WRITER, 0, abi.encodeCall(IAF3bHiddenModuleWriter.write, (KEY)), 1);
+            assertTrue(ISafeModuleExec(safe).isModuleEnabled(KEY), "the module is planted");
+            (address[] memory mods,) = ISafeModuleExec(safe).getModulesPaginated(SENTINEL, 10);
+            assertEq(mods.length, 0, "and invisible");
+            (bool[] memory ok, string[] memory what) = h.safeChecks(c);
+            for (uint256 j; j < 14; ++j) {
+                assertTrue(ok[j], what[j]);
+            }
+            assertEq(what[14], NONCE_ERR);
+            vm.expectRevert(bytes(NONCE_ERR));
+            h.requireReady(c);
+        }
+    }
+
+    /// @notice IA-F3b on a real Safe: the checker's expected count must be exact (runbook §5.3: 3 by step 10; here the
+    ///         Safe runs 3 transactions). 2 and 4 are refused by check 14; 3 passes.
+    function test_IAF3b_fork_nonceMustEqualTheExpectedCount() public {
+        address safe = _newSafe(SAFE150_SINGLETON_L2, 2, 0xF3B9);
+        Portal9Cfg memory c = cfg;
+        c.safe = safe;
+        for (uint256 i; i < 3; ++i) {
+            _safeExec(safe, safe, 0, abi.encodeCall(ISafeV141.changeThreshold, (2)), 0);
+        }
+        assertEq(ISafeV141(safe).nonce(), 3);
+        h.setExpectedSafeNonce(2);
+        vm.expectRevert(bytes(NONCE_ERR));
+        h.requireReady(c);
+        h.setExpectedSafeNonce(4);
+        vm.expectRevert(bytes(NONCE_ERR));
+        h.requireReady(c);
+        h.setExpectedSafeNonce(3);
+        h.requireReady(c);
+    }
+
     /// @notice Exports the v1.4.1 PoC's creation as `safe_creation.py` sees it: the calldata, the Safe, and the receipt's
     ///         logs (`IAF3B_POC` lines, read by tools/deploy-config/fixtures/make_poc_fixture.py). The calldata's hash is
     ///         pinned (POC_INPUT_HASH), so the committed fixture is this test's creation.

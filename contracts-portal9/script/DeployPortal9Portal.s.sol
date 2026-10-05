@@ -52,6 +52,12 @@ contract PredictPortal9Portal is Portal9LinkedBuild {
 ///         Simulation: forge script script/DeployPortal9Portal.s.sol:DeployPortal9Portal --libraries <...> \
 ///             --fork-url $ARC_RPC_URL --sender <deployer>
 contract DeployPortal9Portal is Portal9LinkedBuild {
+    /// @dev IA-F3b: the Safe has executed nothing before stage B ends (bundle 1 is the Safe's first transaction, runbook
+    ///      §5.3 step 6), so its storage is exactly its verified creation's (safe_creation.py).
+    function _expectedSafeNonce() internal pure override returns (uint256) {
+        return 0;
+    }
+
     function run() external returns (address portal) {
         Portal9Cfg memory c = _loadConfig(_configPath());
         _requireReady(c);
