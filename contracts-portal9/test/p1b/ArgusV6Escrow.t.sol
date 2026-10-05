@@ -49,6 +49,10 @@ contract UnlockedRunner is IUnlockCallback {
 /// @notice ArgusV6Escrow unit tests on a fresh v4-core PoolManager: R-ESC-1 ... R-ESC-9 (with R-CR-1b / R-CR-7 activity
 ///         reporting and the P2/P3/P4 mocks). Invariants served: I-3, I-4, I-11 (no settlement can revert a Safe
 ///         action), G3.
+///         IA-F2: ISOLATED, as on chain. Under deny-by-default the base's `_give` (tokens out of the Portal, an excluded
+///         address) is inflow for the rest of its transaction, so three dividend tests that `_give` and accrue in one
+///         Forge transaction would see those balances earn nothing (R-ESC-1, -3, -6); isolated, all pass unchanged.
+/// forge-config: default.isolate = true
 contract ArgusV6EscrowTest is P1bBase {
     address constant ALICE = address(0xA11CE);
     address constant BOB = address(0xB0B);

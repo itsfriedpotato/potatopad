@@ -1,11 +1,13 @@
 {
- "contract": "IA2-003 inflow logic (v2.24 §0.16): ArgusV6RewardAccounting's transient PoolManager (IA-R2b: and marked-pool) inflow and ArgusV6Token's use of it",
+ "contract": "IA2-003 inflow logic (v2.24 §0.16): ArgusV6RewardAccounting's transient inflow (IA-F2: out of ANY excluded address, deny-by-default; the re-checkpoint list deduped per transaction) and ArgusV6Token's use of it",
  "file": "src/libraries/ArgusV6RewardAccounting.sol",
  "tests": [
   "test/ia/IA2Findings.t.sol",
   "test/ia/IA2R2Inflow.t.sol",
   "test/p8diff/P8DiffLedger.t.sol",
-  "test/p1b/ArgusV6Token.t.sol"
+  "test/p1b/ArgusV6Token.t.sol",
+  "test/ia/IAVAPosmSweep.t.sol",
+  "test/ia/IAVAInflowGas.t.sol"
  ],
  "mutants": [
   {
@@ -46,14 +48,14 @@
   },
   {
    "id": "I7",
-   "desc": "tokens out of the PoolManager are not inflow",
-   "find": "            uint256 add = fromPool ? value : moved;",
+   "desc": "tokens out of an excluded address (PoolManager, PositionManager, marked pool, ...) are not inflow",
+   "find": "            uint256 add = fromExcluded ? value : moved;",
    "replace": "            uint256 add = moved;"
   },
   {
    "id": "I8",
-   "desc": "the inflow total is not raised by PoolManager inflow",
-   "find": "            if (fromPool) _setInflowTotal(inflowTotal() + value);\n",
+   "desc": "the inflow total is not raised by new inflow from an excluded sender",
+   "find": "            if (fromExcluded) _setInflowTotal(inflowTotal() + value);\n",
    "replace": ""
   },
   {
@@ -65,8 +67,8 @@
   {
    "id": "I10",
    "desc": "a relayed receiver gets none of the moved inflow",
-   "find": "            uint256 add = fromPool ? value : moved;",
-   "replace": "            uint256 add = fromPool ? value : 0;"
+   "find": "            uint256 add = fromExcluded ? value : moved;",
+   "replace": "            uint256 add = fromExcluded ? value : 0;"
   },
   {
    "id": "I11",
@@ -85,7 +87,8 @@
    "file": "src/ArgusV6Token.sol",
    "desc": "bindHook never flags the PoolManager (no inflow is ever recorded)",
    "find": "        _exclusion[pm] = EXCLUDED_POOL_MANAGER;\n",
-   "replace": "        _exclusion[pm] = EXCLUDED;\n"
+   "replace": "        _exclusion[pm] = EXCLUDED;\n",
+   "equivalent": "IA-F2 (deny-by-default): `_update` makes every non-zero flag an inflow source, so the PoolManager at flag 1 behaves exactly as at flag 2. `_exclusion` is private and `isExcluded` reads `!= 0`; `bindHook` checks the PoolManager's flag BEFORE it writes. No observable difference remains: flag 2 is now a label only (IA-F2 report, question 1)."
   },
   {
    "id": "I14",
@@ -97,9 +100,9 @@
   {
    "id": "I15",
    "file": "src/ArgusV6Token.sol",
-   "desc": "every excluded sender counts as an inflow source (Portal, desk, vault: inflow too; IA-R2b: the rule is the PoolManager and marked pools only)",
-   "find": "fromFlag >= EXCLUDED_POOL_MANAGER",
-   "replace": "fromFlag != 0"
+   "desc": "IA-F2 reverted: only flags 2 and 3 (PoolManager, marked pools) are inflow sources, as on ia-fixed; a loan hopped through the PositionManager (flag 1, permissionless SWEEP) earns at once (V-A-01). Must be killed by test/ia/IAVAPosmSweep.t.sol",
+   "find": "toEligible, fromFlag != 0",
+   "replace": "toEligible, fromFlag >= EXCLUDED_POOL_MANAGER"
   },
   {
    "id": "I16",
@@ -121,28 +124,37 @@
    "file": "src/ArgusV6Token.sol",
    "desc": "IA-R2b: markPool flags the pool as plain EXCLUDED (the marked-pool check removed: a marked pool's flash loan earns at once)",
    "find": "        uint256 forfeit = _exclude(a, EXCLUDED_MARKED_POOL);\n",
-   "replace": "        uint256 forfeit = _exclude(a, EXCLUDED);\n"
+   "replace": "        uint256 forfeit = _exclude(a, EXCLUDED);\n",
+   "equivalent": "IA-F2 (deny-by-default): a marked pool at flag 1 behaves exactly as at flag 3 (every non-zero flag is an inflow source; `markPool`'s idempotency return and `isExcluded` both read `!= 0`). The marked-pool flag is now a label only (IA-F2 report, question 1); the marked-pool rule itself is guarded by I15/I19/I20 and the IA-R2b and IAVA tests."
   },
   {
    "id": "I19",
    "file": "src/ArgusV6Token.sol",
-   "desc": "IA-R2b: only the PoolManager is an inflow source (the marked-pool flag ignored by the transfer)",
-   "find": "fromFlag >= EXCLUDED_POOL_MANAGER",
-   "replace": "fromFlag == EXCLUDED_POOL_MANAGER"
+   "desc": "only the PoolManager is an inflow source (marked pools and every flag-1 address ignored by the transfer)",
+   "find": "toEligible, fromFlag != 0",
+   "replace": "toEligible, fromFlag == EXCLUDED_POOL_MANAGER"
   },
   {
    "id": "I20",
    "file": "src/ArgusV6Token.sol",
-   "desc": "IA-R2b: only marked pools are inflow sources (the PoolManager flag ignored by the transfer)",
-   "find": "fromFlag >= EXCLUDED_POOL_MANAGER",
-   "replace": "fromFlag > EXCLUDED_POOL_MANAGER"
+   "desc": "only marked pools are inflow sources (the PoolManager and every flag-1 address ignored by the transfer)",
+   "find": "toEligible, fromFlag != 0",
+   "replace": "toEligible, fromFlag > EXCLUDED_POOL_MANAGER"
   },
   {
-   "id": "I21",
-   "file": "src/ArgusV6Token.sol",
-   "desc": "IA-R2b: the launch-transaction exclusions (escrow, vault, desk, ...) are flagged as marked pools (inflow sources)",
-   "find": "        _exclude(account, EXCLUDED);\n",
-   "replace": "        _exclude(account, EXCLUDED_MARKED_POOL);\n"
+   "id": "I22",
+   "desc": "IA-F2 (V-A-03) dedupe removed: an account is pushed on every 0 -> non-zero inflow transition, as on ia-fixed (duplicates; each later accrual re-checkpoints every duplicate)",
+   "find": "            if iszero(tload(listed)) {\n",
+   "replace": "            if 1 {\n"
+  },
+  {
+   "id": "I23",
+   "desc": "IA-F2 (V-A-03) the listed marker is never set (the dedupe check always passes)",
+   "find": "                tstore(listed, 1)\n",
+   "replace": ""
   }
- ]
+ ],
+ "retired": {
+  "I21": "IA-F2 (deny-by-default): `_update` treats every non-zero flag alike, so flagging the launch-transaction exclusions 3 instead of 1 no longer changes any transfer. The only remaining effect is that `bindHook` refuses the PoolManager (it requires flag 1 before it writes 2), which every launch test kills without testing inflow. Its inflow question is now I15/I19/I20's (which flags are sources), so it is retired rather than kept as a trivially-killed mutant."
+ }
 }

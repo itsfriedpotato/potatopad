@@ -429,3 +429,262 @@ The escrow rename touched only an event parameter name and a local: bytecode-ide
 4. **Fuzz coverage:** `testFuzz_IA2R2_ledgerExactAndSolventUnderInflow` has no marked-pool flash operation; item 1 is
    proven by the deterministic PoC, the p1b unit test and four killed mutants. Add a fuzz op (changes the fuzz's
    operation mix), or leave?
+
+## IA-F2 (2026-10-05): IA-V-A's V-A-01 (High) and V-A-03 (Low)
+
+Branch `portal9/iaf-2`, from the local `portal9/ia-fixed` at `fe2b10ad` (M confirmed this base; it is not on origin).
+Not pushed.
+
+### Commits
+
+| Commit | What |
+|---|---|
+| `668f2c5c` | V-A-01 fix (deny-by-default) and V-A-03 dedupe; NatSpec; the V-A-01 regression and V-A-03 gas tests; the p1b test flipped; p1b token/escrow unit contracts isolated; p8diff V6 harness; inflow mutants |
+| `a9c2005b` | A3: the inflow fuzz gets three ops and a capture property |
+| `7067c32e` | A7 and A9 |
+| `a316f50c` | A2 and A4 (fork) |
+| `09c8e3fb` | I13 and I18 recorded as equivalent |
+| `77143667` | this section |
+
+### V-A-01: the fix
+
+`ArgusV6Token._update`: the inflow source is `fromFlag != 0` (was `fromFlag >= EXCLUDED_POOL_MANAGER`, i.e. flags 2
+and 3). The library's parameter `fromPool` is now `fromExcluded`. Flags 2 and 3 are still written (`bindHook`,
+`markPool`) but no longer change any behaviour (question 1).
+
+**Every excluded address, and what it can send to an eligible account** (enumerated before coding, from
+`ArgusV6Portal._deployAndBind` step 6, the token's constructor and `markPool`). The consequence of deny-by-default is
+the same for every row: the recipient does not earn on those tokens for the rest of that transaction, and earns on
+them fully from the next one.
+
+| Excluded sender | Outflow to an eligible account | Under deny-by-default |
+|---|---|---|
+| PoolManager (flag 2) | `take` | unchanged (already inflow) |
+| Marked pools (flag 3) | `flash`, flash swap, LP withdraw | unchanged (already inflow, IA-R2b) |
+| **PositionManager** | `SWEEP` to any address, no lock needed (V-A-01) | swept tokens are inflow: **V-A-01 closed** |
+| TakeoverDesk | `approve` returns the deposit to the applicant (Safe); `_withdraw` pays a credited refund | that refund earns nothing for the rest of its transaction |
+| FeeRouter | `withdraw(leg, token)`, permissionless, to the buyback/team wallet | the wallet's receipt earns nothing for the rest of that transaction |
+| Locker | pays only the executor and the PositionManager (both excluded) | no eligible recipient: no effect |
+| LaneExecutor | pays only dEaD, the locker, the escrow and the PoolManager (all excluded) | no effect |
+| Lock vault | placeholder (`IArgusLockVault`) | any future same-transaction release is inflow: **V-A-06 closed by construction** |
+| Portal | after launch holds no launch token; the opening buy is paid out of the PoolManager | no effect |
+| Escrow, hook, IdentityClaims | move no launch token | no effect |
+| dEaD, the token itself | no code path sends from them | no effect |
+
+No path breaks safety or accounting, so no STOP was needed. The ledger arithmetic does not depend on the sender: an
+excluded-to-eligible transfer raises `eligibleSupply` and `inflowTotal` by the same value, so
+`inflowTotal <= eligibleSupply` and `balance - inflow >= 0` still hold. An excluded-to-excluded transfer moves no
+inflow.
+
+**What deny-by-default broke: test expectations only.** `make ci` on the first tree had 15 failures, all in
+non-isolated suites, which are one Forge transaction:
+- **p1b token (10) and p1b escrow (3).** `P1bBase._give` hands out tokens from the Portal, an excluded address, so
+  every `_give`n balance was inflow for the rest of the test.
+  - Isolated (`FOUNDRY_ISOLATE=true`), all 13 pass unchanged.
+  - Fix: both unit contracts are now isolated (`/// forge-config: default.isolate = true`).
+  - The two token tests that need inflow visible across several steps (`test_IA2R2_markPoolDropsThePoolsInflow` and
+    the flipped test) run those steps in one external self-call (`this.oneTx_...`), which is one transaction.
+  - **`test/p1b/ArgusV6Escrow.t.sol` is outside my owned list.** The only change there is the header and its
+    comment; it is not on the do-not-edit list.
+- **p8diff (2).** The V6 harness's `endTx()` simulates the transaction end by clearing transient slots by hand, and it
+  did not clear the new "listed" marker.
+  - That is a harness gap; on chain the EVM clears every transient slot.
+  - Fixed. The harness now also models deny-by-default (it applied the old PoolManager-only rule).
+  - `testFuzz_DDIV1_sameLedgerEveryStep`, which runs an excluded `SIDE` address's outflow across `endTx()`, still
+    equals Portal 8 at every step.
+
+### V-A-01: the regression test, red then green
+
+`test/ia/IAVAPosmSweep.t.sol` uses the real v4 PoolManager and the **real v4-periphery PositionManager** from the unit
+fixture (`IntegrationUnitBase`), on the real line. It compares each trade with the same trade without the loan, from
+one snapshot. All three tests fail on `fe2b10ad` and pass here:
+
+| Test | Slice | y/(S+y) of the slice | Trader kept, `fe2b10ad` | Trader kept, IA-F2 | TRADER got, `fe2b10ad` / IA-F2 / control |
+|---|---|---|---|---|---|
+| `test_IAVA_posmSweepLaundersPoolManagerInflow` (buy; S = 338.2M, y = 655.2M) | 1,400,000 | 923,333 | **923,333** | **0** | 423,613 / 1,244,179 / 1,244,179 |
+| `test_IAVA_posmSweepLaundersPoolManagerInflowSell` | 772,418 | 509,788 (y+b)/(S+y) | **509,788** (control 221,616) | **221,616** | 233,399 / 489,497 / 489,497 |
+| `test_IAVA_posmSweepLaundersMarkedPoolInflow` (marked v3 loan → PositionManager → SWEEP) | 1,400,000 | 920,475 | **920,475** | **0** | 426,153 / 1,244,179 / 1,244,179 |
+
+The capture before the fix is exactly `y/(S+y)` of the slice, IA2-003's 66%.
+
+**Fork, A2.** `test/ia/fork/IAVAFork.t.sol::test_IAVA_fork_posmSweepLaundersPoolManagerInflow` runs on Arc's
+PositionManager `0x6049…f82b` at 23,926,200. Red under the old predicate: 923,333 kept, `923333 != 0`. Green here: 0
+kept, TRADER 1,244,179 = control.
+
+**Flipped p1b test.** `test_IA2R2b_markedPoolOutflowIsInflowOtherExcludedIsNot` is now
+`test_IAF2_everyExcludedSenderIsAnInflowSource`. It checks:
+- out of the Portal, vault, desk, escrow, locker, executor, IdentityClaims, router and hook: inflow (13e18);
+- out of a marked pool: inflow (40e18);
+- excluded to excluded: none;
+- the accrual pays only the 110e18 that earn;
+- inflow sent back to an excluded address leaves the total.
+
+### V-A-03: dedupe and gas (no cap)
+
+`_listPush` writes a transient per-account "listed" marker (`INFLOW_LISTED_SLOT`), so an account is pushed at most
+once per transaction. Its re-checkpoint is unchanged: the loop still skips entries whose inflow is 0.
+
+`test/ia/IAVAInflowGas.t.sol::test_IAVA_inflowListGas`: the gas of a taxed buy after `n` inflow holders were listed
+earlier in the same transaction.
+
+| n inflow holders | 1st later buy | 5th later buy |
+|---|---|---|
+| 0 | 215,143 (first touch of the transaction: cold) | 86,685 |
+| 10 | 109,059 | 109,005 |
+| 100 | 309,944 | 309,887 |
+| 500 | 1,202,762 | 1,202,697 |
+
+- That is **2,232 gas per listed holder per later accrual** (5th buy, n=500 vs n=0), linear. k = 1 and k = 5 cost the
+  same per accrual, so a transaction with k later accruals pays about k × 2,232 × n.
+- **IA-V-A's two-call case.** A lone buy costs 237,339. With 1.5× that (356k) and no list, the second call succeeds.
+  After a first call in the same transaction listed 500 holders, the same 1.5× budget **reverts (out of gas)**. Per
+  M, documented, not capped.
+- `test_IAVA_inflowListDedupe`: the later buy after 1 take-and-return round trip costs 86,684; after 200 round trips,
+  86,694.
+- Without the dedupe (mutants I22 and I23), the 200 duplicate entries would each be re-checkpointed; both mutants are
+  killed by this test.
+
+### More tests (IA-V-A §3)
+
+**A3.** `testFuzz_IA2R2_ledgerExactAndSolventUnderInflow` gains three ops:
+- (8) a flash from a marked v3 pool;
+- (9) `IAVAMarkMidTx`: a buy whose output goes to a not-yet-marked pool, then `markPool` on it, then an accrual, all
+  in one transaction;
+- (10) the PositionManager hop (buy or sell).
+
+It also gains the **capture property**: after every loan op (3, 4, 8, 10), the borrower's pending rises by at most
+`slices × b0 / S0 + 2`, where `b0` and `S0` are its balance and the eligible supply before the transaction.
+- Under the old predicate the fuzz fails on its first run ("PositionManager hop: … 5059 > 2").
+- Here: green at 512 runs (default profile, `make ci`) and at 5,000 runs (`FOUNDRY_PROFILE=ci`).
+
+**A4.** `test_IAVA_fork_markedV3PoolFlashCapturesNothing`:
+- after a fork launch, a **real Uniswap v3 pool** for the launch token is created through Arc's v3 factory
+  `0xf0db…918` (`createPool`, `initialize`), funded with full-range liquidity (636.3M tokens and 10,000 USDC), the
+  factory listed and the pool marked;
+- the borrower flashes 636.3M tokens and pays the real 0.3% fee from its own tokens;
+- its share equals its 1-wei-loan control (9,959 both), and TRADER's share is unchanged.
+
+The pre-fix capture would have been 905,787 of the 1,400,000 slice. This test passes on both predicates, because the
+loan is direct; IA-R2b already covered that.
+
+**A7.** `test_IAVA_probePassingFactoryStillFreezesDistribute`: a factory answers `isBasket(0) == false` and reverts
+for anything else. The setter accepts it, and `distribute(USDC)` then reverts. The value is one-shot, so the Safe
+cannot replace it. This documents the bound that the checker closes.
+
+**A9.**
+- `test_IAVA_approveAfterSameWalletReRequestApplies`: a cancel and a re-request of the same wallet, then the approval
+  applies.
+- `test_IAVA_approveAfterRecoverOrCtoReverts`: after `recoverLeg`, and separately after the desk's `ctoApply`, the
+  pending request is cleared, so the approval reverts `NoPendingRequest(0)` and the recovery or takeover stands.
+
+### Mutation
+
+`make mutate-check`: 14 lists, 244 mutants, all valid.
+
+| List | Generated | Killed | Survived | Equivalent | Score |
+|---|---|---|---|---|---|
+| inflow | 22 | 19 | 0 | 3 (I13, I16, I18) | 19/19 |
+| token | 3 | 3 | 0 | 0 | 3/3 |
+
+Inflow list changes:
+
+| Mutant | Change | Result |
+|---|---|---|
+| **I15** | now "IA-F2 reverted: only flags 2 and 3" (`fromFlag != 0` → `>= EXCLUDED_POOL_MANAGER`) | killed by the three `test_IAVA_posmSweep…` tests, `test_IAF2_everyExcludedSenderIsAnInflowSource` and the fuzz (M's requirement) |
+| **I19** (`== 2`) | re-anchored on `toEligible, fromFlag != 0` | killed |
+| **I20** (`> 2`) | re-anchored on `toEligible, fromFlag != 0` | killed |
+| I7, I8, I10 | re-anchored on `fromExcluded` | killed |
+| **I21** | **retired** (launch exclusions flagged 3), reason in the list's `retired` field | under deny-by-default flags 1 and 3 behave alike in `_update`; the only remaining effect is `bindHook` refusing the PoolManager, a kill that tests nothing about inflow |
+| **I22, I23** (new) | the dedupe check removed / the marker never set | killed by `test_IAVA_inflowListDedupe` |
+| **I13, I18** | flags 2 and 3 never written | **now equivalent** (reason in the list): every non-zero flag is an inflow source, `_exclusion` is private, `isExcluded` and `markPool`'s idempotency read `!= 0`. See question 1 |
+
+### Results (M's machine, 2026-10-05)
+
+| Run | Result | Time |
+|---|---|---|
+| `env -u ARC_RPC_URL make ci` (final code tree) | exit 0. Build `-D warnings` clean, sizes OK, **547/547 in 60 suites**, reqs 107/107 cited | 183 s |
+| `make audit-index` at `09c8e3fb` | **1 miss**: index line 251 names `test_IA2R2b_markedPoolOutflowIsInflowOtherExcludedIsNot`, renamed here to `test_IAF2_everyExcludedSenderIsAnInflowSource`. With that row renamed (scratch `--index`), 238/238. IA-M2 updates the index | — |
+| `FOUNDRY_PROFILE=ci make fullline-invariants` | **18/18**, 512 runs × 500 depth, 0 reverts | 1,094 s |
+| fork, `--threads 1`, one at a time: p1b | 8/8 | 5 s |
+| fork: p1c | 8/8 | 5 s |
+| fork: p2b | 8/8 | 32 s |
+| fork: `P8DiffLedgerFork` | 1/1 | 5 s |
+| fork: `IAVAFork` (A2, A4) | 2/2 | 8 s |
+| fork: full line | **2/4**: `e2e_eurc` and `e2e_basket` fail the old 12M assertion (below); `e2e_usdc` and `gas_worstCase` pass | 139 s |
+| `make mutate TARGET=inflow JOBS=2` + I13, I18 re-run | above | 2,291 s + 194 s |
+| `make mutate TARGET=token JOBS=2` | 3/3 | 156 s |
+
+### Gas (against `fe2b10ad`)
+
+Measured on a `git archive` of `fe2b10ad` and on this branch, with the same test files; isolated.
+
+**Transactions** (`IA2R2Gas`):
+
+| Transaction | `fe2b10ad` | IA-F2 | Δ |
+|---|---|---|---|
+| transfer, holder → new holder | 97,492 | 97,477 | −15 |
+| transfer, holder → holder | 57,994 | 57,979 | −15 |
+| buy 500 USDC (first / again) | 237,831 / 195,071 | 238,129 / 195,369 | +298 / +298 |
+| sell ¼ of balance (first / again) | 197,676 / 198,559 | 197,643 / 198,526 | −33 / −33 |
+
+The buy pays the marker (keccak, `tload`, `tstore`) on its recipient's first push.
+
+**Launch, unit** (`test/fullline/ArgusV6FullLine.t.sol`):
+
+| Launch | `fe2b10ad` | IA-F2 | Δ |
+|---|---|---|---|
+| **typical max** (basket SPLIT(10) permit) | 11,925,281 | **11,942,627** | +17,346 (57,373 under the 12M target; 557,373 under the 12.5M limit) |
+| **worst case** (max of four) | 13,049,251 | **13,061,875** | +12,624 (1,938,125 under 15M) |
+
+**Launch, fork** (Arc, `test/fullline/fork/ArgusV6FullLineFork.t.sol`):
+
+| Launch | `fe2b10ad` | IA-F2 | Δ |
+|---|---|---|---|
+| EURC SPLIT(10) permit (`e2e_eurc`, M's known failure) | 12,003,405 | **12,016,041** | +12,636 |
+| basket SPLIT(10) permit (`e2e_basket`) | 11,999,359 | **12,007,563** | +8,204: **newly over the old 12M assertion** |
+| worst case | 13,150,287 | 13,162,923 | +12,636 |
+
+Both fork typical launches are under the new 12.5M hard limit. The old assertion `TYPICAL_GAS = 12_000_000` in
+`test/fullline/FullLineFlow.sol` is IA-M's to update on ia-fixed. Once it is at 12.5M, both pass.
+
+The launch increase is mostly the token's code deposit (+61 B × 200 = 12,200).
+
+### Sizes (runtime bytes; limit 24,000)
+
+| Contract | `fe2b10ad` | IA-F2 | Δ | Margin |
+|---|---|---|---|---|
+| ArgusV6Token | 7,792 | 7,853 | +61 | 16,147 |
+| ArgusV6TokenFactory | 11,685 | 11,806 | +121 | 12,194 |
+
+### For the post-verify bump: §15 lines (listed, not written)
+
+1. **V-A-05.** Unmarked v2/v3 pools and non-markable lenders (a Balancer vault, a lending market) are eligible
+   holders. A loan from one is not inflow, so the borrower earns on it in its transaction. The lender's own earning
+   falls by the same amount, so other holders lose nothing; what moves is the lender's share (for an unmarked pool,
+   the router's future `poolForfeitRaw`). The protection of a v2/v3 pool depends on a keeper running `markPool`.
+2. **Deny-by-default.** Launch tokens an eligible account receives from **any** excluded address earn nothing on
+   later accruals in the same transaction, and fully from the next one. That covers the PoolManager, a marked pool,
+   the PositionManager (`SWEEP`), a desk refund, a router withdrawal and a future vault release. §0.16's "out of the
+   PoolManager" becomes "out of any excluded address". IA-R2b's marked-pool wording is subsumed.
+3. **V-A-06** (vault review item G5) is closed in the token: a vault's same-transaction release can no longer launder
+   a loan. The G5 review item becomes informational.
+4. **V-A-03.** The re-checkpoint list is deduped per account per transaction and not capped: about 2,232 gas per
+   inflow holder per later accrual in the same transaction (n = 500: about 1.2M per later swap). A batch that creates
+   n inflow holders and then swaps k times pays about k × n × 2,232. A caller that estimates gas without the list can
+   run out (shown).
+
+### Not written
+
+None. Every test IA-F2 was asked for (step 1 and A2, A3, A4, A6, A7, A9) is written and run.
+
+### Questions for M (IA-F2)
+
+1. **Flags 2 and 3 are now labels only** (I13 and I18 are equivalent).
+   - Keep them? They record what the address is for a reader of storage, and `bindHook` still requires the
+     PoolManager at flag 1 before it writes 2.
+   - Or drop to one flag? That removes the two equivalent mutants and the `EXCLUDED_POOL_MANAGER` /
+     `EXCLUDED_MARKED_POOL` constants, saves a few bytes, and changes no behaviour.
+   - Recommendation: keep them until the post-verify bump, then decide with Potato's storage-reading tool in view.
+2. **`test/p1b/ArgusV6Escrow.t.sol`** (outside my list) got the isolate header. Confirm, or have its owner take it.
+3. **`e2e_basket` on the fork** now crosses the old 12M assertion by 7,563, on top of `e2e_eurc`'s known failure.
+   Both are under 12.5M. Please include it in IA-M's threshold update.

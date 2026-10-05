@@ -38,11 +38,15 @@ import {FullMath} from "v4-core/libraries/FullMath.sol";
 ///        - inflow leaving the eligible cohort (back to the PoolManager, to any excluded address, or by `markPool`)
 ///          leaves the total;
 ///        - it is all gone when the transaction ends (EIP-1153).
-///      IA-R2b: the token applies the same rule to every pool flagged by `markPool` (a marked v2/v3 pool lends by
-///      flash swap or `flash` exactly as the PoolManager does); here both are `fromPool`. No other excluded sender is.
+///      IA-R2b extended it to the pools flagged by `markPool`; IA-F2 (V-A-01) to EVERY excluded sender (deny-by-default:
+///      `fromExcluded`). Any excluded address that pays out within a transaction (the PositionManager's permissionless
+///      `SWEEP` did) would otherwise launder a loan out of the inflow; the ledger arithmetic below does not depend on
+///      which excluded address sent the tokens (an excluded-to-eligible transfer raises the eligible supply and the
+///      inflow total by the same value, so the total stays within the supply).
 ///      Exactness at the transaction end: an account's earning balance rises from `balance - inflow` to `balance` when
 ///      the transient slots clear, with no code running. That is exact only if the account was checkpointed AFTER the
-///      last accrual of the transaction. So every account that receives inflow is appended to a transient list, and
+///      last accrual of the transaction. So every account that receives inflow is appended to a transient list (IA-F2,
+///      V-A-03: at most once per transaction, by a transient "listed" marker), and
 ///      `accrue` re-checkpoints the listed accounts that still hold inflow right after it moves the accumulator. Then
 ///      at the transaction end every inflow holder's `paidAccumulator` is the final accumulator, and its full balance
 ///      earns only from the next accrual on. No reward is stranded or counted twice: within the transaction the
@@ -60,10 +64,12 @@ library ArgusV6RewardAccounting {
 
     /// @dev Transient slots (EIP-1153), in the calling token's own transient storage. Per-account inflow lives at
     ///      `keccak256(abi.encode(account, INFLOW_SLOT))`; the list's entry `i` at `uint256(INFLOW_LIST_SLOT) + 1 + i`,
-    ///      its length at `INFLOW_LIST_SLOT`.
+    ///      its length at `INFLOW_LIST_SLOT`; IA-F2 (V-A-03): an account's "already listed in this transaction" marker at
+    ///      `keccak256(abi.encode(account, INFLOW_LISTED_SLOT))`.
     bytes32 internal constant INFLOW_SLOT = keccak256("argus.v6.ledger.inflow");
     bytes32 internal constant INFLOW_TOTAL_SLOT = keccak256("argus.v6.ledger.inflowTotal");
     bytes32 internal constant INFLOW_LIST_SLOT = keccak256("argus.v6.ledger.inflowList");
+    bytes32 internal constant INFLOW_LISTED_SLOT = keccak256("argus.v6.ledger.inflowListed");
 
     struct Account {
         uint256 paidAccumulator;
@@ -195,9 +201,9 @@ library ArgusV6RewardAccounting {
         fraction = combinedFraction % SCALE;
     }
 
-    // ================================================================ IA2-003: transient PoolManager inflow
-    /// @notice The part of `account`'s balance that came out of the PoolManager in this transaction (earns nothing
-    ///         until the transaction ends). Never above the balance: it only rises with tokens received and falls first
+    // ================================================================ IA2-003 / IA-F2: transient inflow (out of any excluded address)
+    /// @notice The part of `account`'s balance that came out of an excluded address in this transaction (IA2-003, IA-F2;
+    ///         earns nothing until the transaction ends). Never above the balance: it only rises with tokens received and falls first
     ///         when tokens leave.
     function inflowOf(address account) internal view returns (uint256 f) {
         bytes32 slot = _inflowSlot(account);
@@ -215,10 +221,9 @@ library ArgusV6RewardAccounting {
     }
 
     /// @notice Book a transfer's inflow, AFTER both parties are checkpointed at their pre-transfer earning balances.
-    ///         The sender's inflow moves with the tokens first; tokens out of the PoolManager or a marked pool
-    ///         (`fromPool`, IA-R2b) to an eligible account are new inflow; inflow reaching an excluded account leaves
-    ///         the total.
-    function moveInflow(address from, address to, uint256 value, bool fromEligible, bool toEligible, bool fromPool)
+    ///         The sender's inflow moves with the tokens first; tokens out of any excluded address (`fromExcluded`,
+    ///         IA-F2) to an eligible account are new inflow; inflow reaching an excluded account leaves the total.
+    function moveInflow(address from, address to, uint256 value, bool fromEligible, bool toEligible, bool fromExcluded)
         internal
     {
         if (value == 0 || from == to) return;
@@ -231,12 +236,12 @@ library ArgusV6RewardAccounting {
             }
         }
         if (toEligible) {
-            uint256 add = fromPool ? value : moved; // `fromPool` implies an excluded sender: `moved == 0`
+            uint256 add = fromExcluded ? value : moved; // an excluded sender holds no inflow: `moved == 0`
             if (add == 0) return;
             uint256 t = inflowOf(to);
             if (t == 0) _listPush(to);
             _setInflow(to, t + add);
-            if (fromPool) _setInflowTotal(inflowTotal() + value);
+            if (fromExcluded) _setInflowTotal(inflowTotal() + value);
         } else if (moved != 0) {
             _setInflowTotal(inflowTotal() - moved);
         }
@@ -274,12 +279,22 @@ library ArgusV6RewardAccounting {
         }
     }
 
+    /// @dev IA-F2 (V-A-03): an account is listed at most once per transaction. Without the marker, every 0 -> non-zero
+    ///      inflow transition pushed again (a ping-pong through an excluded address grew the list without bound), and
+    ///      every later accrual walked every duplicate.
     function _listPush(address account) private {
         bytes32 slot = INFLOW_LIST_SLOT;
+        bytes32 base = INFLOW_LISTED_SLOT;
         assembly ("memory-safe") {
-            let n := tload(slot)
-            tstore(add(add(slot, 1), n), account)
-            tstore(slot, add(n, 1))
+            mstore(0x00, and(account, 0xffffffffffffffffffffffffffffffffffffffff))
+            mstore(0x20, base)
+            let listed := keccak256(0x00, 0x40)
+            if iszero(tload(listed)) {
+                tstore(listed, 1)
+                let n := tload(slot)
+                tstore(add(add(slot, 1), n), account)
+                tstore(slot, add(n, 1))
+            }
         }
     }
 

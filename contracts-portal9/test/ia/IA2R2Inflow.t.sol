@@ -16,6 +16,7 @@ import {SwapParams} from "v4-core/types/PoolOperation.sol";
 import {VenueKind} from "../../src/types/ArgusV6Types.sol";
 import {FullLineUnitBase} from "../fullline/FullLineUnitBase.sol";
 import {IA2FlashTrader} from "./IA2Findings.t.sol";
+import {IAVAPosmHop} from "./IAVAPosmSweep.t.sol";
 
 /// @notice Swaps exact-in on the pool it is told to and settles its own deltas, from inside SOMEONE ELSE's unlock (any
 ///         address may swap while the PoolManager is unlocked; its deltas are its own and must net to zero before the
@@ -152,9 +153,14 @@ contract IA2R2bV3Factory {
 contract IA2R2bV3FlashBorrower is IA2FlashTrader {
     constructor(IPoolManager pm_) IA2FlashTrader(pm_) {}
 
-    function attack(IA2R2bV3FlashPool pool, uint256 y, PoolKey calldata key, address token, bool zeroForOne, uint256 amt)
-        external
-    {
+    function attack(
+        IA2R2bV3FlashPool pool,
+        uint256 y,
+        PoolKey calldata key,
+        address token,
+        bool zeroForOne,
+        uint256 amt
+    ) external {
         bool t0 = pool.token0() == token;
         pool.flash(address(this), t0 ? y : 0, t0 ? 0 : y, abi.encode(pool, y, key, token, zeroForOne, amt));
     }
@@ -166,6 +172,42 @@ contract IA2R2bV3FlashBorrower is IA2FlashTrader {
         this.trade(key, token, zeroForOne, amt, 0); // the taxed v4 swap, while this contract holds the v3 loan
         // forge-lint: disable-next-line(erc20-unchecked-transfer)
         IERC20(token).transfer(pool, y); // repay
+    }
+}
+
+/// @notice IA-V-A A3 op (b): in ONE transaction, a buy whose output goes to a not-yet-marked pool (an eligible
+///         account: the tokens are its inflow), `markPool` on it (its inflow leaves the total, `dropInflow`), then a
+///         second taxed buy that accrues, with this contract as the recipient.
+contract IAVAMarkMidTx is IUnlockCallback {
+    IPoolManager public immutable pm;
+
+    constructor(IPoolManager pm_) {
+        pm = pm_;
+    }
+
+    function run(address pool, PoolKey calldata key, address token, bool q0, uint256 a1, uint256 a2) external {
+        pm.unlock(abi.encode(key, q0, a1, pool)); // the pool's inflow
+        ArgusV6Token(token).markPool(pool); // mid-transaction: its inflow is dropped from the total
+        pm.unlock(abi.encode(key, q0, a2, address(this))); // an accrual after the mark
+    }
+
+    function unlockCallback(bytes calldata data) external returns (bytes memory) {
+        (PoolKey memory key, bool q0, uint256 amt, address to) = abi.decode(data, (PoolKey, bool, uint256, address));
+        SwapParams memory sp;
+        sp.zeroForOne = q0;
+        // forge-lint: disable-next-line(unsafe-typecast)
+        sp.amountSpecified = -int256(amt);
+        sp.sqrtPriceLimitX96 = q0 ? TickMath.MIN_SQRT_PRICE + 1 : TickMath.MAX_SQRT_PRICE - 1;
+        BalanceDelta d = pm.swap(key, sp, "");
+        (int128 dq, int128 dt) = q0 ? (d.amount0(), d.amount1()) : (d.amount1(), d.amount0());
+        (Currency cq, Currency ct) = q0 ? (key.currency0, key.currency1) : (key.currency1, key.currency0);
+        pm.sync(cq);
+        // forge-lint: disable-next-line(erc20-unchecked-transfer, unsafe-typecast)
+        IERC20(Currency.unwrap(cq)).transfer(address(pm), uint256(uint128(-dq)));
+        pm.settle();
+        // forge-lint: disable-next-line(unsafe-typecast)
+        pm.take(ct, to, uint256(uint128(dt)));
+        return "";
     }
 }
 
@@ -426,14 +468,19 @@ contract IA2R2InflowTest is FullLineUnitBase {
 
     // ================================================================ I-3 and ledger exactness, fuzzed
     /// @notice Random sequences of whole transactions - buys, sells, transfers, flash buys and sells, relays, two buys
-    ///         in one transaction, claims - and after EVERY one: no inflow survives; the tracked holders are the whole
+    ///         in one transaction, claims, and (IA-V-A A3) a flash from a marked v3 pool, `markPool` on an account that
+    ///         holds inflow mid-transaction followed by an accrual, and a PoolManager loan hopped through the
+    ///         PositionManager (V-A-01) - and after EVERY one: no inflow survives; the tracked holders are the whole
     ///         eligible cohort; the ledger is exact (`rawLiability >= Σ pendingOf`, and the difference is only flooring
     ///         dust: < one wei per holder plus the two carries); I-3 (escrow holdings cover every owed lane plus
-    ///         `rawLiability`, the full-line suite's formula).
+    ///         `rawLiability`, the full-line suite's formula). CAPTURE (IA-V-A A3): after every loan op, the borrower's
+    ///         pending rises by at most its pro-rata share of the transaction's slices on the balance it held before
+    ///         the transaction (outside the loans). Without this property the fuzz could not fail on V-A-01.
     function testFuzz_IA2R2_ledgerExactAndSolventUnderInflow(uint256 seed) public {
+        _fuzzLenders();
         for (uint256 step; step < 10; ++step) {
             uint256 r = uint256(keccak256(abi.encode(seed, step)));
-            uint256 op = r % 8;
+            uint256 op = r % 11;
             uint256 x = r >> 8;
             address who = (x & 1) == 0 ? A1 : A2;
             if (op == 0) {
@@ -451,23 +498,108 @@ contract IA2R2InflowTest is FullLineUnitBase {
                     tk.transfer(to, (x >> 8) % (b + 1));
                 }
             } else if (op == 3) {
+                Cap memory c = _capBefore(address(ft));
                 ft.trade(key, token, q0, 1e6 + x % 1_000e6, tk.balanceOf(address(pm)) * (1 + x % 99) / 100);
+                _capAfter(c, "flash buy");
             } else if (op == 4) {
                 uint256 b = tk.balanceOf(address(ft));
                 if (b > 1) {
+                    Cap memory c = _capBefore(address(ft));
                     ft.trade(key, token, !q0, 1 + x % (b / 2), tk.balanceOf(address(pm)) * (1 + (x >> 4) % 99) / 100);
+                    _capAfter(c, "flash sell");
                 }
             } else if (op == 5) {
                 relay.run(key, token, q0, 1e6 + x % 1_000e6, 1 + tk.balanceOf(address(pm)) * (x % 50) / 100);
             } else if (op == 6) {
                 batch.twice(ft, key, token, q0, 1e6 + x % 500e6, 1e6 + (x >> 32) % 500e6);
-            } else {
+            } else if (op == 7) {
                 address c = holders[(x >> 2) % holders.length];
                 vm.prank(c);
                 esc.claimDividends();
+            } else if (op == 8) {
+                // (a) a flash from the marked v3 pool (W2's IA-R2b Q4: yes).
+                Cap memory c = _capBefore(address(fAtk));
+                _v3FlashBuy(
+                    fAtk, fPool, 1 + tk.balanceOf(address(fPool)) * (1 + x % 99) / 100, 1e6 + (x >> 8) % 1_000e6
+                );
+                _capAfter(c, "marked v3 flash");
+            } else if (op == 9) {
+                // (b) markPool on an account holding inflow, mid-transaction, then an accrual.
+                IA2R2bV3FlashPool p = new IA2R2bV3FlashPool(address(fFactory), token, USDC);
+                fFactory.register(p);
+                mid.run(address(p), key, token, q0, 1e6 + x % 1_000e6, 1e6 + (x >> 32) % 1_000e6);
+                assertTrue(tk.isExcluded(address(p)));
+                assertEq(tk.pendingOf(address(p)), 0, "a marked pool keeps no claim");
+            } else {
+                // (c) the PositionManager hop (V-A-01): a PoolManager loan swept out of the PositionManager.
+                uint256 b = tk.balanceOf(address(hop));
+                bool sell = (x & 4) != 0 && b > 1;
+                Cap memory c = _capBefore(address(hop));
+                hop.viaPoolManager(
+                    key,
+                    token,
+                    sell ? !q0 : q0,
+                    sell ? 1 + (x >> 3) % (b / 2) : 1e6 + (x >> 3) % 1_000e6,
+                    1 + tk.balanceOf(address(pm)) * (1 + (x >> 40) % 98) / 100
+                );
+                _capAfter(c, "PositionManager hop");
             }
             _checkLedger(vm.toString(step));
         }
+    }
+
+    IA2R2bV3Factory fFactory;
+    IA2R2bV3FlashPool fPool;
+    IA2R2bV3FlashBorrower fAtk;
+    IAVAPosmHop hop;
+    IAVAMarkMidTx mid;
+
+    /// @dev The fuzz's lenders: a marked v3 pool holding a whale's tokens (A2 buys them and deposits them, then the pool
+    ///      is marked; A2 stays a tracked holder at a zero balance), its borrower, the PositionManager hop and the
+    ///      mid-transaction marker.
+    function _fuzzLenders() internal {
+        fFactory = new IA2R2bV3Factory();
+        fPool = new IA2R2bV3FlashPool(address(fFactory), token, USDC);
+        fFactory.register(fPool);
+        vm.prank(SAFE);
+        lineControl.addDexFactory(address(fFactory), VenueKind.V3_FEE);
+        _swap(A2, token, true, 50_000e6);
+        uint256 y = tk.balanceOf(A2);
+        vm.prank(A2);
+        // forge-lint: disable-next-line(erc20-unchecked-transfer)
+        tk.transfer(address(fPool), y);
+        tk.markPool(address(fPool));
+        fAtk = new IA2R2bV3FlashBorrower(pm);
+        hop = new IAVAPosmHop(pm, posm);
+        mid = new IAVAMarkMidTx(pm);
+        _give(USDC, address(fAtk), 1_000_000e6);
+        _give(USDC, address(hop), 1_000_000e6);
+        _give(USDC, address(mid), 1_000_000e6);
+        holders.push(address(fAtk));
+        holders.push(address(hop));
+        holders.push(address(mid));
+        _checkLedger("lenders");
+    }
+
+    struct Cap {
+        address who;
+        uint256 pending;
+        uint256 balance;
+        uint256 supply;
+        uint256 accrued;
+    }
+
+    function _capBefore(address who) internal view returns (Cap memory c) {
+        c = Cap(who, tk.pendingOf(who), tk.balanceOf(who), tk.eligibleSupply(), tk.totalAccruedRaw());
+    }
+
+    /// @dev The borrower's own trades only: a buy accrues over the supply before it (its output is inflow); a sell of
+    ///      `x` over `S - x` with `b - x` earning, and `(b - x) / (S - x) <= b / S`. So `slices * b / S` bounds it.
+    function _capAfter(Cap memory c, string memory what) internal view {
+        uint256 rise = tk.pendingOf(c.who) - c.pending;
+        uint256 slices = tk.totalAccruedRaw() - c.accrued;
+        uint256 bound = c.supply == 0 ? 0 : slices * c.balance / c.supply;
+        assertLe(rise, bound + 2, string.concat(what, ": the borrower earned more than its own balance's share"));
     }
 
     function _checkLedger(string memory where) internal view {

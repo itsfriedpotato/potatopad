@@ -115,7 +115,8 @@ contract P8DiffLedgerV6 {
     mapping(address => uint256) public balanceOf;
     mapping(address => bool) public isExcluded;
     uint256 public eligibleSupply;
-    /// @notice The PoolManager's role (IA-R2): the first excluded address; transfers out of it are inflow. None
+    /// @notice The PoolManager's role (IA-R2): the first excluded address. IA-F2: when it is set, transfers out of ANY
+    ///         excluded address are inflow, as in the token (deny-by-default). None
     ///         (`address(0)`, no inflow ever) when the harness starts with no exclusion: D-DIV-3 replays the live
     ///         Portal 8 tokens, whose tapes have no PoolManager role, so it checks the library arithmetic alone.
     address public immutable pool;
@@ -154,9 +155,11 @@ contract P8DiffLedgerV6 {
         return ArgusV6RewardAccounting.inflowTotal();
     }
 
-    /// @notice The end of a transaction: every transient slot the ledger wrote goes back to zero (EIP-1153).
+    /// @notice The end of a transaction: every transient slot the ledger wrote goes back to zero (EIP-1153), IA-F2's
+    ///         per-account "listed" marker included (every marked account is in the list exactly once).
     function endTx() external {
         bytes32 base = ArgusV6RewardAccounting.INFLOW_SLOT;
+        bytes32 listed = ArgusV6RewardAccounting.INFLOW_LISTED_SLOT;
         bytes32 total = ArgusV6RewardAccounting.INFLOW_TOTAL_SLOT;
         bytes32 list = ArgusV6RewardAccounting.INFLOW_LIST_SLOT;
         assembly ("memory-safe") {
@@ -165,6 +168,8 @@ contract P8DiffLedgerV6 {
                 let a := tload(add(add(list, 1), i))
                 mstore(0x00, a)
                 mstore(0x20, base)
+                tstore(keccak256(0x00, 0x40), 0)
+                mstore(0x20, listed)
                 tstore(keccak256(0x00, 0x40), 0)
                 tstore(add(add(list, 1), i), 0)
             }
@@ -219,8 +224,8 @@ contract P8DiffLedgerV6 {
             _rewards.setEligibleSupply(eligibleSupply);
         }
         ArgusV6RewardAccounting.moveInflow(
-            from, to, value, fromEligible, toEligible, pool != address(0) && from == pool
-        );
+            from, to, value, fromEligible, toEligible, pool != address(0) && from != address(0) && isExcluded[from]
+        ); // IA-F2: deny-by-default, as the token (every excluded sender), when the harness models inflow at all
         if (from != address(0)) balanceOf[from] -= value;
         if (to != address(0)) balanceOf[to] += value;
     }

@@ -61,11 +61,13 @@ interface IPoolManagerSource {
 ///      v2.24 §0.16 (IA2-003): launch tokens transferred out of the PoolManager earn nothing in the same transaction
 ///      (transient "inflow", `ArgusV6RewardAccounting`): an account's earning balance is `balance - inflowOf`, and an
 ///      accrual divides by `eligibleSupply - inflowTotal`. Both are back to the plain balance and supply when the
-///      transaction ends. The PoolManager is recognised by an exclusion flag set once in `bindHook`, so a transfer
-///      costs no extra storage read. IA-R2b: the same holds for every pool flagged by `markPool` (a marked v2/v3 pool
-///      lends by flash swap or `flash` exactly as the PoolManager does inside an unlock); it carries its own flag.
-///      Other excluded senders (Portal, desk, vault, locker, escrow, hook, dEaD, the token) are NOT inflow sources:
-///      their transfers are payouts, not loans.
+///      transaction ends. IA-F2 (V-A-01), deny-by-default: EVERY excluded sender is an inflow source, not only the
+///      PoolManager (flag 2, set once in `bindHook`) and the pools flagged by `markPool` (flag 3, IA-R2b). An excluded
+///      address that can be made to pay out within a transaction is a laundering hop for a loan (the PositionManager's
+///      permissionless `SWEEP` was one), so the rule keys on "the sender is excluded", read from the flag `_update`
+///      already loads: no extra storage read. Consequence: launch tokens an eligible account receives from ANY excluded
+///      address (the Portal, PositionManager, desk refund, router withdrawal, vault, ...) earn nothing on later
+///      accruals in that transaction, and fully from the next one. Excluded-to-excluded transfers move no inflow.
 contract ArgusV6Token is ERC20, IArgusV6Token {
     using ArgusV6RewardAccounting for ArgusV6RewardAccounting.State;
 
@@ -77,8 +79,9 @@ contract ArgusV6Token is ERC20, IArgusV6Token {
     uint256 public constant FACTORY_CALL_GAS = 30_000;
     uint8 private constant EXCLUDED = 1;
     uint8 private constant EXCLUDED_POOL_MANAGER = 2;
-    /// @dev IA-R2b: a pool flagged by `markPool`. It lends like the PoolManager (v3 `flash`, v2 flash swaps), so its
-    ///      outflow is inflow too. Every flag at or above `EXCLUDED_POOL_MANAGER` is an inflow source.
+    /// @dev IA-R2b: a pool flagged by `markPool`. IA-F2: every non-zero flag is an inflow source, so flags 2 and 3 no
+    ///      longer change `_update`; they record what the address is (`bindHook` requires the PoolManager at flag 1
+    ///      before it writes 2; `markPool` is idempotent on any non-zero flag).
     uint8 private constant EXCLUDED_MARKED_POOL = 3;
 
     // forge-lint: disable-next-line(screaming-snake-case-immutable)
@@ -200,8 +203,9 @@ contract ArgusV6Token is ERC20, IArgusV6Token {
         return _exclusion[account] != 0;
     }
 
-    /// @notice IA2-003: the part of `account`'s balance that came out of the PoolManager in this transaction and earns
-    ///         nothing until it ends (always 0 outside the transaction, and for an excluded account).
+    /// @notice IA2-003 / IA-F2: the part of `account`'s balance that came out of an excluded address (the PoolManager,
+    ///         a marked pool, the PositionManager, ...) in this transaction and earns nothing until it ends (always 0
+    ///         outside the transaction, and for an excluded account).
     function inflowOf(address account) external view returns (uint256) {
         return ArgusV6RewardAccounting.inflowOf(account);
     }
@@ -253,8 +257,8 @@ contract ArgusV6Token is ERC20, IArgusV6Token {
     ///         `a.token1()` must be this token; the factory must confirm `a` by the lookup its stored kind fixes.
     ///         Then `a`'s pending rewards move to `poolForfeitRaw` and `a` is excluded. A periphery contract that
     ///         merely exposes `factory()` fails the confirmation. v4 side pools need nothing (the PoolManager is
-    ///         excluded at launch). IA-R2b: launch tokens transferred out of a marked pool are this transaction's
-    ///         inflow, as out of the PoolManager (a marked pool can flash-lend them).
+    ///         excluded at launch). IA-R2b / IA-F2: launch tokens transferred out of a marked pool are this
+    ///         transaction's inflow, as out of every excluded address (a marked pool can flash-lend them).
     function markPool(address a) external {
         address lc = lineControl;
         if (lc == address(0)) revert NotBound();
@@ -295,8 +299,8 @@ contract ArgusV6Token is ERC20, IArgusV6Token {
     // ================================================================ internals
     /// @dev Settle `account`, consume its pending rewards (forfeited to the router via `poolForfeitRaw` - zero for a
     ///      launch-tx exclusion, which happens before any accrual), retire the carry and shrink the eligible supply.
-    ///      IA2-003: settled at its earning balance; its inflow (a pool that received tokens from the PoolManager in this
-    ///      transaction) leaves the inflow total with it.
+    ///      IA2-003: settled at its earning balance; its inflow (a pool that received tokens from an excluded address in
+    ///      this transaction) leaves the inflow total with it.
     function _exclude(address account, uint8 flag) private returns (uint256 forfeit) {
         uint256 bal = balanceOf(account);
         // Consumed even at a zero balance: an excluded address must keep no claimable dividend behind it.
@@ -312,8 +316,8 @@ contract ArgusV6Token is ERC20, IArgusV6Token {
     }
 
     /// @dev Portal 8's checkpoint shape: settle both ELIGIBLE parties at their PRE-transfer earning balances, retire the
-    ///      carry, then move the eligible supply by the flow's direction, then this transaction's inflow (IA2-003: out
-    ///      of the PoolManager; IA-R2b: or out of a marked pool), and only then let the balances change.
+    ///      carry, then move the eligible supply by the flow's direction, then this transaction's inflow (IA2-003; IA-F2:
+    ///      out of ANY excluded address, `fromFlag != 0`), and only then let the balances change.
     function _update(address from, address to, uint256 value) internal override {
         uint8 fromFlag = _exclusion[from];
         bool fromEligible = from != address(0) && fromFlag == 0;
@@ -328,9 +332,7 @@ contract ArgusV6Token is ERC20, IArgusV6Token {
             else eligibleSupply -= value;
             _rewards.setEligibleSupply(eligibleSupply);
         }
-        ArgusV6RewardAccounting.moveInflow(
-            from, to, value, fromEligible, toEligible, fromFlag >= EXCLUDED_POOL_MANAGER
-        );
+        ArgusV6RewardAccounting.moveInflow(from, to, value, fromEligible, toEligible, fromFlag != 0);
 
         super._update(from, to, value);
     }
