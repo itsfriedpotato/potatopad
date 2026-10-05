@@ -4,7 +4,8 @@
  "tests": [
   "test/p1a/ArgusV6FeeRouter.t.sol",
   "test/p1c/ArgusV6TaxHook.t.sol",
-  "test/integration/ArgusV6Integration.t.sol"
+  "test/integration/ArgusV6Integration.t.sol",
+  "test/ia/IA2Findings.t.sol"
  ],
  "mutants": [
   {
@@ -102,6 +103,30 @@
    "desc": "distribute(NATIVE) no longer a no-op",
    "find": "if (token == NATIVE) return; // R-FR-1 no-op alias",
    "replace": "// R-FR-1 no-op alias (removed)"
+  },
+  {
+   "id": "R17",
+   "desc": "IA2-002: setBasketFactory accepts an address with no code (the code check removed)",
+   "find": "        if (factory.code.length == 0) revert BasketFactoryNoCode(factory);\n",
+   "replace": ""
+  },
+  {
+   "id": "R18",
+   "desc": "IA2-002: setBasketFactory without the isBasket(0) probe",
+   "find": "        if (!ok || ret.length != 32 || abi.decode(ret, (uint256)) != 0) revert BasketFactoryProbeFailed(factory);\n",
+   "replace": "        ok;\n        ret;\n"
+  },
+  {
+   "id": "R19",
+   "desc": "IA2-002: the probe accepts a factory answering isBasket(0) == true",
+   "find": "abi.decode(ret, (uint256)) != 0) revert BasketFactoryProbeFailed(factory);",
+   "replace": "abi.decode(ret, (uint256)) > 1) revert BasketFactoryProbeFailed(factory);"
+  },
+  {
+   "id": "R20",
+   "desc": "IA2-002: the probe's exactly-one-word check removed",
+   "find": "if (!ok || ret.length != 32 || abi.decode",
+   "replace": "if (!ok || abi.decode"
   }
  ]
 }

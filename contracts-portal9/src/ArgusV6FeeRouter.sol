@@ -146,10 +146,16 @@ contract ArgusV6FeeRouter is IArgusV6FeeRouter, IUnlockCallback, ArgusV6SafeOwne
         teamWallet = team;
     }
 
-    /// @notice P2b, one-shot. Instant, event. Listed for §7 in the P2b report.
+    /// @notice P2b, one-shot. Instant, event. Listed for §7 in the P2b report. v2.24 §0.16 (IA2-002): the factory must
+    ///         have code and answer `isBasket(address(0))` with exactly one word equal to `false` (the Portal's wiring
+    ///         probe), so a value that would make `distribute`'s `isBasket` call revert can never be stored.
     function setBasketFactory(address factory) external onlySafe {
         if (factory == address(0)) revert ZeroAddress();
         if (basketFactory != address(0)) revert BasketFactoryAlreadySet();
+        if (factory.code.length == 0) revert BasketFactoryNoCode(factory);
+        (bool ok, bytes memory ret) =
+            factory.staticcall(abi.encodeCall(IArgusV6BasketFactory.isBasket, (address(0))));
+        if (!ok || ret.length != 32 || abi.decode(ret, (uint256)) != 0) revert BasketFactoryProbeFailed(factory);
         basketFactory = factory;
         emit BasketFactorySet(address(0), factory);
     }

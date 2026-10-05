@@ -18,6 +18,11 @@ interface IArgusV6FeeRouter {
     error NotPoolManager();
     /// @notice P2b: `setBasketFactory` is one-shot.
     error BasketFactoryAlreadySet();
+    /// @notice v2.24 §0.16 (IA2-002): `setBasketFactory` refuses an address with no code.
+    error BasketFactoryNoCode(address factory);
+    /// @notice v2.24 §0.16 (IA2-002): `setBasketFactory` refuses a factory that does not answer `isBasket(address(0))`
+    ///         with exactly one word equal to `false` (the Portal's wiring probe, Q-R8-7).
+    error BasketFactoryProbeFailed(address factory);
 
     // ---------------------------------------------------------------- events (R-FR-4)
     event Redeemed(address indexed quote, uint256 amount);
@@ -56,6 +61,9 @@ interface IArgusV6FeeRouter {
     function setBuybackBps(uint16 x) external;
 
     /// @notice P2b, Safe-only, ONE-SHOT: the BasketFactory whose baskets `distribute` unwraps (R-BSK-6).
+    ///         v2.24 §0.16 (IA2-002): `factory` must have code and answer `isBasket(address(0)) == false` (exactly one
+    ///         word), else `BasketFactoryNoCode` / `BasketFactoryProbeFailed`: a value that cannot answer `isBasket` would
+    ///         freeze every `distribute` with no way to set it again.
     function setBasketFactory(address factory) external;
     function basketFactory() external view returns (address);
 

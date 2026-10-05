@@ -4,7 +4,6 @@ pragma solidity 0.8.26;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ArgusV6Escrow} from "../../src/ArgusV6Escrow.sol";
 import {ArgusV6FeeRouter} from "../../src/ArgusV6FeeRouter.sol";
-import {IArgusV6FeeRouter} from "../../src/interfaces/IArgusV6FeeRouter.sol";
 import {RouterLeg} from "../../src/types/ArgusV6Types.sol";
 import {ArgusV6Token} from "../../src/ArgusV6Token.sol";
 import {ArgusV6Zap} from "../../src/ArgusV6Zap.sol";
@@ -278,39 +277,41 @@ contract IA2FindingsTest is FullLineUnitBase {
         holders = tk.pendingOf(TRADER) - tr0;
     }
 
-    /// @notice IA2-002: `FeeRouter.setBasketFactory` is one-shot and unvalidated, and `distribute` calls
-    ///         `isBasket(token)` on it unguarded for EVERY token. A value that does not answer `isBasket` (no code yet: a
-    ///         mispredicted or not-yet-deployed CREATE2 address; or any contract without the function) makes every
-    ///         `distribute` revert, forever: there is no second `setBasketFactory` and no other path out of the router.
-    ///         All platform revenue (every quote's treasury share, CTO fees, forwarded Portal 1-8 funds) is frozen.
-    ///         A fresh router is used because the fixture's router is already wired to the real factory.
+    /// @notice IA2-002 (regression since IA-R2): `FeeRouter.setBasketFactory` refuses an address with no code
+    ///         (`BasketFactoryNoCode`) and one that does not answer `isBasket(address(0)) == false`
+    ///         (`BasketFactoryProbeFailed`), so the one-shot value can never freeze `distribute`. The router stays
+    ///         unwired, every `distribute` still works, and the real factory can still be set.
     function test_IA2_002_unansweringBasketFactoryFreezesEveryDistribute() public {
         ArgusV6FeeRouter r2 = new ArgusV6FeeRouter(SAFE, pm, BUYBACK, TEAM);
         address noCode = address(0xBA5CE7FAC70); // e.g. the factory's predicted address before (or without) its deploy
         assertEq(noCode.code.length, 0);
         vm.prank(SAFE);
-        r2.setBasketFactory(noCode); // accepted: only `!= 0` is checked
-        _give(USDC, address(r2), 1_000e6); // revenue arrives (6909 redeemed, CTO fee, forwarded funds: all the same)
+        vm.expectRevert(abi.encodeWithSelector(IA2R2Surface.BasketFactoryNoCode.selector, noCode));
+        r2.setBasketFactory(noCode);
+        // Code, but no `isBasket` (the QuoteRegistry), and a contract that answers `true` for address(0).
+        vm.prank(SAFE);
+        vm.expectRevert(abi.encodeWithSelector(IA2R2Surface.BasketFactoryProbeFailed.selector, address(reg)));
+        r2.setBasketFactory(address(reg));
+        IA2YesFactory yes = new IA2YesFactory();
+        vm.prank(SAFE);
+        vm.expectRevert(abi.encodeWithSelector(IA2R2Surface.BasketFactoryProbeFailed.selector, address(yes)));
+        r2.setBasketFactory(address(yes));
+        IA2SilentFactory silent = new IA2SilentFactory(); // answers every call with success and no data
+        vm.prank(SAFE);
+        vm.expectRevert(abi.encodeWithSelector(IA2R2Surface.BasketFactoryProbeFailed.selector, address(silent)));
+        r2.setBasketFactory(address(silent));
+        assertEq(r2.basketFactory(), address(0), "nothing stored");
 
-        vm.expectRevert(); // `isBasket` on an address with no code: empty return data, ABI decode fails
+        // Revenue still distributes (no factory: a plain split), and the real factory can still be wired.
+        _give(USDC, address(r2), 1_000e6);
         r2.distribute(USDC);
-        vm.expectRevert();
-        r2.distribute(Q18);
-
-        // Not repairable: the setter is one-shot, and nothing else moves unallocated funds.
+        assertEq(r2.pending(RouterLeg.BUYBACK, USDC) + r2.pending(RouterLeg.TEAM, USDC), 1_000e6, "allocated");
         vm.prank(SAFE);
-        vm.expectRevert(IArgusV6FeeRouter.BasketFactoryAlreadySet.selector);
         r2.setBasketFactory(basketFactory);
-        assertEq(r2.pending(RouterLeg.BUYBACK, USDC) + r2.pending(RouterLeg.TEAM, USDC), 0, "nothing ever allocated");
-        assertEq(IERC20(USDC).balanceOf(address(r2)), 1_000e6, "frozen in the router");
-
-        // The same with a contract that has code but no `isBasket` (e.g. the wrong one of two predicted addresses).
-        ArgusV6FeeRouter r3 = new ArgusV6FeeRouter(SAFE, pm, BUYBACK, TEAM);
-        vm.prank(SAFE);
-        r3.setBasketFactory(address(reg)); // the QuoteRegistry: code, no `isBasket`
-        _give(USDC, address(r3), 1e6);
-        vm.expectRevert();
-        r3.distribute(USDC);
+        assertEq(r2.basketFactory(), basketFactory);
+        _give(USDC, address(r2), 1e6);
+        r2.distribute(USDC);
+        assertEq(r2.pending(RouterLeg.BUYBACK, USDC) + r2.pending(RouterLeg.TEAM, USDC), 1_001e6, "still distributes");
     }
 }
 
