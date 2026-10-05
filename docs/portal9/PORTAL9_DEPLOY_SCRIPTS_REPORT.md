@@ -94,6 +94,10 @@ On the fork: 0 mismatches after bundle 1 and after bundle 2; **exactly 1** after
 - **The Safe** (IA3-005, the deploy gate's own checks, each logged): `getOwners()` answers (no silent skip) and excludes
   the deploy key; threshold ≥ 2; no module (`getModulesPaginated`); no guard (GuardManager's slot); slot 0 (the proxy's
   singleton) is one of the config's `safeChecks.singletons` (Safe v1.4.1, read from Arc); `VERSION()` is `1.4.1`.
+  Since IA-F3 (IA-V-A V-A-02), check 13 also requires the Safe's **own** runtime code (`extcodehash`) to be the
+  SafeProxy of its singleton's version (`safeChecks.proxyCodeHashes`). Without it, a contract that keeps a listed
+  singleton in slot 0 and delegates to it, plus a one-key entry point, passed all 13 earlier checks
+  (`SafeProxyCodeFork.t.sol`). 14 checks in all.
 - **The Portal** (IA3-006): its CREATE2 address re-derived from the **linked** build, and its immutables (`deployer`,
   `poolManager`, `positionManager`, `universalRouter`, `lineControl`, `quoteRegistry`, `feeRouter`).
 - **The router's basket factory** answers `isBasket(address(0)) == false` (IA2-002).
@@ -146,7 +150,7 @@ cd contracts-portal9 && forge script script/DeployPortal9Line.s.sol:DeployPortal
 
 | Input | Where | Rule |
 |---|---|---|
-| Safe | `addresses.safe` | new Safe **v1.4.1 or v1.5.0** proxy, plain or L2 (its singleton in `safeChecks.singletons`, its `VERSION()` that singleton's `singletonVersions` entry; any other version is refused), no module, no guard, the module-guard slot empty (on every version, IA-R3c), fallback handler zero or the CompatibilityFallbackHandler of its version (`safeChecks.fallbackHandlers`), the singleton's and a non-zero handler's code hash equal to `safeChecks.singletonCodeHashes` / `fallbackHandlerCodeHashes` (IA-R3c), threshold ≥ 2, neither the deploy key, the pauser, any `addresses.hotKeys` entry, nor a non-null `addresses.canaryTrader` / `keeper` an owner; every point checked by the gate and the checker (§10 step 1, IA3-005, IA-R3b, IA-R3c, IA-R3d) |
+| Safe | `addresses.safe` | new Safe **v1.4.1 or v1.5.0** proxy, plain or L2 (its singleton in `safeChecks.singletons`, its `VERSION()` that singleton's `singletonVersions` entry; any other version is refused), no module, no guard, the module-guard slot empty (on every version, IA-R3c), fallback handler zero or the CompatibilityFallbackHandler of its version (`safeChecks.fallbackHandlers`), the singleton's and a non-zero handler's code hash equal to `safeChecks.singletonCodeHashes` / `fallbackHandlerCodeHashes` (IA-R3c), **its own code the SafeProxy runtime of its version** (`safeChecks.proxyCodeHashes`; so create it through that version's canonical SafeProxyFactory, `safeChecks.proxyFactories`, as the Safe UI does; IA-F3, V-A-02), threshold ≥ 2, neither the deploy key, the pauser, any `addresses.hotKeys` entry, nor a non-null `addresses.canaryTrader` / `keeper` an owner; every point checked by the gate and the checker (§10 step 1, IA3-005, IA-R3b, IA-R3c, IA-R3d, IA-F3) |
 | Pauser | `addresses.pauser` | a separate key; can only pause; not a Safe owner (the gate refuses it, IA-R3b Q3) |
 | Deploy key | `addresses.deployer` | not the hot EOA; signs stages A and B only |
 | Hot keys | `addresses.hotKeys` (a list; committed empty) | every EOA that signs operationally: the canary trader, keeper or crank keys, desk ops. M fills it with the deploy addresses. None may be a Safe owner, null, or the Safe (the gate and the checker refuse; IA-R3c 3). The gate and the checker check `hotKeys` ∪ {`canaryTrader`, `keeper`} (each when non-null), so those two need not be listed; listing them too is harmless (IA-R3d 1). `measure.py --write` keeps it |
@@ -298,6 +302,44 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
     11. **The checker again, then the Safe unpauses for good** (IA3-006, v2.24 §0.16). **Assert `foundry.toml` first** (the `git diff --quiet "$AUDIT"` line above; exit 0), then `tools/portal9-deploy check
         --rpc-url "$ARC_RPC_URL"` must pass (both builds, the signer set included) immediately before the Safe's
         `LineControl.unpause()`; `launchesPaused()` then prints `false`. A failing checker means no unpause.
+
+### 5.4 After launch: the Safe approves a payout change (IA2-001, v2.24 §0.16; IA-V-A V-A-09)
+
+A payout leg's current wallet asks for a new wallet with `requestPayoutChange(token, leg, newWallet)` (event
+`PayoutChangeRequested`). The Safe applies it with `approvePayoutRequest(token, leg, expectedWallet)`. The call
+reverts `RequestMismatch` unless the pending request still names exactly `expectedWallet`, so the Safe signs the
+wallet it reviewed, not whatever the request says when the transaction lands. **No bundle or script builds this call**
+(IA-F3: 0 occurrences under `contracts-portal9/script/`, `tools/` and `docs/portal9/deploy/`). The Safe builds it by
+hand, in the Transaction Builder or the Safe UI's contract interaction, **always with all three arguments**.
+
+1. **Read the request.** `<registry>` is the CreatorRegistry. On M's Mac:
+
+   ```bash
+   cast call <registry> "pendingRequest(address,uint8)(address,uint64)" <token> <leg> --rpc-url "$ARC_RPC_URL"
+   cast call <registry> "payeesOf(address)(address[])" <token> --rpc-url "$ARC_RPC_URL"
+   ```
+
+   The first prints `newAddress` and `expiresAt`. A zero `newAddress` means there is no request: stop. If `expiresAt`
+   (unix seconds) is less than a day away, the approval may land after it (`RequestExpired`); ask the payee to
+   re-request once it expires. The second prints the legs: entry `<leg>` is the wallet that made the request.
+2. **Review that wallet**, the `newAddress` from step 1 and nothing else:
+   - Confirm out of band with the leg's current payee that they asked for exactly this address (all 40 hex
+     characters, not a prefix and suffix).
+   - It is not the Safe, a line contract, a hot key or a known-bad address.
+   - If it has code, the payee says why.
+3. **Build the Safe transaction:** `approvePayoutRequest(<token>, <leg>, <the reviewed newAddress>)`. Copy the third
+   argument from step 1's output, never from the request message or a chat. Before signing, each signer re-runs step 1
+   and checks that `newAddress` is still the third argument.
+4. **Execute.** On success, `PayoutChangeApproved(token, leg, old, new)` is emitted, `pendingRequest` reads zero, and
+   `payeesOf(token)[leg]` is the new wallet.
+5. **If the Safe transaction reverts** (`RequestMismatch`: the payee cancelled and re-requested another wallet
+   meanwhile; `NoPendingRequest`; `RequestExpired`), **discard it. Never execute it later.**
+   - With `safeTxGas` 0 (the default), a reverted inner call reverts the whole `execTransaction`. The Safe's nonce is
+     not used, so the signed transaction stays executable by anyone holding the signatures. It would apply as soon as
+     the request again names that wallet.
+   - **Burn the nonce at once:** sign and execute a rejection at the same nonce (the Safe UI's "Reject": a 0-value
+     call to the Safe itself), then check `nonce()` has moved past it.
+   - Then start again at step 1, against the new request.
 
 ## 6. Gas (Arc fork, 23,926,200; execution gas measured around each call)
 
