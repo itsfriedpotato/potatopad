@@ -7,10 +7,10 @@
 #   - docs/portal9/audit/AUDIT_CHANGELOG.md and AUDIT_TEST_INDEX.md;
 #   - every docs/portal9/audit/*_FINDINGS.md and *_REPORT.md, and IA_SCOPE.md;
 #   - every test file AUDIT_TEST_INDEX.md (at <ref>) names that exists at <ref>.
-# Writes <out-dir>/audit-snapshot-<shortsha>.zip and <out-dir>/MANIFEST.txt (ref, full SHA, commit date, snapshot date,
-# sha256 and size of every archived file, the zip's own sha256, and the index's test files absent at <ref> with their
-# home commit). MANIFEST.txt is overwritten on each run: use one <out-dir> per hand-off, or keep the copy in the zip's
-# name. Never writes inside the repository; read-only git; no network.
+# Writes <out-dir>/audit-snapshot-<shortsha>.zip and <out-dir>/MANIFEST.txt: ref, full SHA, commit date, snapshot
+# time, the zip's size and sha256, sha256 and size of every archived file, and the index rows whose fix is not in <ref>
+# (their file absent at <ref>, or archived only as its pre-fix copy), each with its home commit. MANIFEST.txt is
+# overwritten on each run: use one <out-dir> per hand-off. Never writes inside the repository; read-only git; no network.
 set -euo pipefail
 
 die() { echo "snapshot: $*" >&2; exit 2; }
@@ -56,14 +56,18 @@ import check
 sha = sys.argv[1]
 text = subprocess.run(["git", "--no-optional-locks", "show", f"{sha}:docs/portal9/audit/AUDIT_TEST_INDEX.md"],
                       capture_output=True, text=True, check=True).stdout
-seen = set()
+def ok(*a):
+    return subprocess.run(["git", "--no-optional-locks", *a], capture_output=True).returncode == 0
+absent, older = {}, {}
 for r in check.parse_index(text):
     f = check.TEST_ROOT + r["path"]
-    if f in seen:
+    if r["home"] and ok("merge-base", "--is-ancestor", r["home"], sha):
         continue
-    seen.add(f)
-    if subprocess.run(["git", "--no-optional-locks", "cat-file", "-e", f"{sha}:{f}"], capture_output=True).returncode:
-        print(f"{f}\thome {r['home']}")
+    (older if ok("cat-file", "-e", f"{sha}:{f}") else absent).setdefault(f, set()).add(r["home"])
+for f, h in absent.items():
+    print(f"absent\t{f}\thome {', '.join(sorted(map(str, h)))}")
+for f, h in older.items():
+    print(f"older\t{f}\tfixed copy at {', '.join(sorted(map(str, h)))}")
 PY
 
 ZIP="$OUT/audit-snapshot-$SHORT.zip"
@@ -88,10 +92,17 @@ git --no-optional-locks archive --format=zip --prefix="audit-snapshot-$SHORT/" -
   done < "$TMP/files.txt"
   echo
   if [ -s "$TMP/absent.txt" ]; then
-    echo "Test files the index names that are NOT at $SHORT (not in this snapshot; each lives at its home commit):"
-    sed 's/^/  /' "$TMP/absent.txt"
+    echo "Index rows whose home commit is not in $SHORT (their fix is on a branch this ref does not contain):"
+    if grep -q '^absent' "$TMP/absent.txt"; then
+      echo "  Not at $SHORT, so not in this snapshot (each lives at its home commit):"
+      grep '^absent' "$TMP/absent.txt" | cut -f2- | sed 's/^/    /'
+    fi
+    if grep -q '^older' "$TMP/absent.txt"; then
+      echo "  In this snapshot as they are at $SHORT, which predates the fix (the copy the index cites is at the commit named):"
+      grep '^older' "$TMP/absent.txt" | cut -f2- | sed 's/^/    /'
+    fi
   else
-    echo "Every test file the index names is at $SHORT."
+    echo "Every index row's home commit is in $SHORT: every cited test file is in this snapshot as cited."
   fi
 } > "$OUT/MANIFEST.txt"
 
