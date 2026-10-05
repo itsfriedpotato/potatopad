@@ -146,8 +146,8 @@ cd contracts-portal9 && forge script script/DeployPortal9Line.s.sol:DeployPortal
 
 | Input | Where | Rule |
 |---|---|---|
-| Safe | `addresses.safe` | new Safe **v1.4.1** proxy (singleton in `safeChecks.singletons`), no module, no guard, threshold ≥ 2, the deploy key not an owner; every point checked by the gate and the checker (§10 step 1, IA3-005) |
-| Pauser | `addresses.pauser` | a separate key; can only pause |
+| Safe | `addresses.safe` | new Safe **v1.4.1 or v1.5.0** proxy, plain or L2 (its singleton in `safeChecks.singletons`, its `VERSION()` that singleton's `singletonVersions` entry; any other version is refused), no module, no guard, no module guard (v1.5.0), fallback handler zero or the CompatibilityFallbackHandler of its version (`safeChecks.fallbackHandlers`), threshold ≥ 2, neither the deploy key nor the pauser an owner; every point checked by the gate and the checker (§10 step 1, IA3-005, IA-R3b) |
+| Pauser | `addresses.pauser` | a separate key; can only pause; not a Safe owner (the gate refuses it, IA-R3b Q3) |
 | Deploy key | `addresses.deployer` | not the hot EOA; signs stages A and B only |
 | Buyback / team wallets | `addresses.buybackWallet`, `teamWallet` | FeeRouter constructor + bundle 1 |
 | Lock vault | `addresses.lockVault` | Redbullish's, deployed and verified first (§10 step 3.4, DEC-4); must have code |
@@ -175,10 +175,21 @@ R17c (v2.21) it runs the canary as Safe transactions in the §5.3 order below (`
 
 ### 5.3 P7, Arc mainnet (updated after R18)
 
-Machine: M's Mac, repo root `~/Desktop/"Agent Mac"/argus-portal9`, on the commit being deployed (clean checkout). **M
-runs every broadcast with the deploy key's wallet flag; an agent never does.** `--slow` waits for each receipt.
+Machine: M's Mac, a **fresh clone** at the commit being deployed (step 1). **M runs every broadcast with the deploy
+key's wallet flag; an agent never does.** `--slow` waits for each receipt.
 
-1. **Inputs** (§5.1):
+**`forge clean` before every build** (IA-R3b, M's answer to IA-R3 Q6). In `contracts-portal9`, run `forge clean`
+immediately before each command below that builds: every `tools/portal9-deploy` subcommand (each runs `forge build` or
+`forge script`), each `forge script` of steps 4 and 5 (the simulation and the broadcast), and the checker. Why
+(measured in IA-R3, `audit/IA_R3_REPORT.md`, "The cache caveat"): after the one-line `foundry.toml` change
+`auto_detect_remappings = false`, `forge build` printed "No files changed, compilation skipped" and `out/` kept the
+old artifacts, built with 15 remappings, while `forge config` resolved 8. Forge's cache did not see a settings change,
+so a build can silently be the previous one. A cold build of this tree took 874 s (305 files) there.
+
+1. **A fresh clone at the audit commit, then the inputs** (§5.1):
+   - `git clone` the repository into a new directory and `git checkout <the audited commit>` (detached; never reuse a
+     checkout that has built before: its `out/` and `cache/` may predate a settings change, as above), then
+     `git submodule update --init --recursive` and `cd contracts-portal9 && forge clean`;
    - fill the six addresses in `docs/portal9/deploy/portal9-deploy-config.json` (the Safe and the lock vault must have code),
      and `canaryTrader` and `keeper` (v2.22 R17c Q5; only step 12 needs them, and it refuses while either is null);
    - re-measure at the head: `tools/deploy-config/measure.py --block <head> --no-head --write`;
