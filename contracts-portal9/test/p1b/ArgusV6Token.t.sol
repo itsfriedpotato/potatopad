@@ -390,6 +390,50 @@ contract ArgusV6TokenTest is P1bBase {
         assertEq(token.inflowTotal(), 0, "and leaves the total with it");
     }
 
+    /// @notice IA-R2b (M's answer to IA-R2 Q2): once a pool is marked, launch tokens transferred out of it are this
+    ///         transaction's inflow, exactly as out of the PoolManager (a marked v2/v3 pool can flash-lend them). Out of
+    ///         any OTHER excluded address (the Portal, the vault, the desk, the escrow) they are not: those are payouts,
+    ///         not loans, and the receiver earns at once. Before the mark, the pool is an ordinary holder. (One Forge
+    ///         transaction, so the inflow is visible throughout.)
+    function test_IA2R2b_markedPoolOutflowIsInflowOtherExcludedIsNot() public {
+        MockDexFactory f = _listed(VenueKind.V3_FEE);
+        MockDexPool p = _poolWithRewards(f, 3_000, 0); // holds 100e18, ALICE 100e18
+        vm.prank(address(p));
+        // forge-lint: disable-next-line(erc20-unchecked-transfer)
+        token.transfer(BOB, 10e18);
+        assertEq(token.inflowOf(BOB), 0, "an unmarked pool is an ordinary holder");
+        token.markPool(address(p));
+        vm.prank(address(p));
+        // forge-lint: disable-next-line(erc20-unchecked-transfer)
+        token.transfer(BOB, 40e18);
+        assertEq(token.inflowOf(BOB), 40e18, "out of a marked pool: inflow");
+        assertEq(token.inflowTotal(), 40e18);
+        // The other excluded senders: no inflow.
+        _give(ALICE, 5e18); // out of the Portal
+        address[3] memory others = [address(vault), address(desk), address(escrow)];
+        for (uint256 i; i < 3; ++i) {
+            _give(others[i], 1e18);
+            vm.prank(others[i]);
+            // forge-lint: disable-next-line(erc20-unchecked-transfer)
+            token.transfer(ALICE, 1e18);
+        }
+        assertEq(token.inflowOf(ALICE), 0, "Portal, vault, desk and escrow payouts are not inflow");
+        assertEq(token.inflowTotal(), 40e18);
+        // An accrual over the earning supply: ALICE (108e18) and BOB's 10e18 earn; BOB's 40e18 inflow does not.
+        uint256 a0 = token.pendingOf(ALICE);
+        uint256 b0 = token.pendingOf(BOB);
+        vm.prank(address(hook));
+        token.accrueQuoteReward(11_800);
+        assertApproxEqAbs(token.pendingOf(ALICE) - a0, 10_800, 1);
+        assertApproxEqAbs(token.pendingOf(BOB) - b0, 1_000, 1, "BOB earns on its 10e18 only");
+        // The inflow returned to the marked pool leaves the total.
+        vm.prank(BOB);
+        // forge-lint: disable-next-line(erc20-unchecked-transfer)
+        token.transfer(address(p), 40e18);
+        assertEq(token.inflowOf(BOB), 0);
+        assertEq(token.inflowTotal(), 0);
+    }
+
     /// @notice R-TOK-5 refusals: no code; `factory()` not exactly 32 bytes / dirty / zero; factory not listed; a pool
     ///         of another pair; a periphery contract that merely exposes `factory()`; a pool the factory does not
     ///         confirm (wrong fee / tick spacing); and nothing before the bind.

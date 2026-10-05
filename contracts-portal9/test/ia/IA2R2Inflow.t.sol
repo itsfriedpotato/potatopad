@@ -13,6 +13,7 @@ import {Currency} from "v4-core/types/Currency.sol";
 import {PoolKey} from "v4-core/types/PoolKey.sol";
 import {BalanceDelta} from "v4-core/types/BalanceDelta.sol";
 import {SwapParams} from "v4-core/types/PoolOperation.sol";
+import {VenueKind} from "../../src/types/ArgusV6Types.sol";
 import {FullLineUnitBase} from "../fullline/FullLineUnitBase.sol";
 import {IA2FlashTrader} from "./IA2Findings.t.sol";
 
@@ -104,6 +105,67 @@ contract IA2R2Batch3 {
         for (uint256 i; i < 3; ++i) {
             t[i].trade(key, token, zeroForOne, amt, 0);
         }
+    }
+}
+
+/// @notice IA-R2b: a Uniswap-v3-shaped pool for `markPool` (`factory`, `token0`, `token1`, `fee`) that lends what it
+///         holds through v3's `flash(recipient, amount0, amount1, data)` and checks repayment. A UNIT MOCK: the Arc
+///         fork has no v3 pool holding a launch token (launch tokens exist only after a launch on this line). The flash
+///         fee is 0 here; a real v3 fee only adds to the borrower's cost, not to what it captures.
+contract IA2R2bV3FlashPool {
+    address public immutable factory;
+    address public immutable token0;
+    address public immutable token1;
+    uint24 public constant fee = 3_000;
+
+    constructor(address factory_, address a, address b) {
+        factory = factory_;
+        (token0, token1) = a < b ? (a, b) : (b, a);
+    }
+
+    function flash(address recipient, uint256 amount0, uint256 amount1, bytes calldata data) external {
+        uint256 b0 = IERC20(token0).balanceOf(address(this));
+        uint256 b1 = IERC20(token1).balanceOf(address(this));
+        // forge-lint: disable-next-line(erc20-unchecked-transfer)
+        if (amount0 != 0) IERC20(token0).transfer(recipient, amount0);
+        // forge-lint: disable-next-line(erc20-unchecked-transfer)
+        if (amount1 != 0) IERC20(token1).transfer(recipient, amount1);
+        IA2R2bV3FlashBorrower(msg.sender).uniswapV3FlashCallback(0, 0, data);
+        require(IERC20(token0).balanceOf(address(this)) >= b0, "flash: token0 not repaid");
+        require(IERC20(token1).balanceOf(address(this)) >= b1, "flash: token1 not repaid");
+    }
+}
+
+/// @notice The v3 factory's `getPool(a, b, fee)` lookup that `markPool` confirms a `V3_FEE` pool by.
+contract IA2R2bV3Factory {
+    mapping(address => mapping(address => mapping(uint24 => address))) public getPool;
+
+    function register(IA2R2bV3FlashPool p) external {
+        getPool[p.token0()][p.token1()][p.fee()] = address(p);
+        getPool[p.token1()][p.token0()][p.fee()] = address(p);
+    }
+}
+
+/// @notice IA-R2b attacker (M's Q2): flash-borrows `y` launch tokens from a MARKED v3 pool, makes a taxed v4 swap while
+///         holding them (the hook accrues the swap's dividend slice in `afterSwap`), and repays the pool. Before IA-R2b
+///         the loan was an eligible balance at once and captured `y / (S + y)` of the slice.
+contract IA2R2bV3FlashBorrower is IA2FlashTrader {
+    constructor(IPoolManager pm_) IA2FlashTrader(pm_) {}
+
+    function attack(IA2R2bV3FlashPool pool, uint256 y, PoolKey calldata key, address token, bool zeroForOne, uint256 amt)
+        external
+    {
+        bool t0 = pool.token0() == token;
+        pool.flash(address(this), t0 ? y : 0, t0 ? 0 : y, abi.encode(pool, y, key, token, zeroForOne, amt));
+    }
+
+    function uniswapV3FlashCallback(uint256, uint256, bytes calldata data) external {
+        (address pool, uint256 y, PoolKey memory key, address token, bool zeroForOne, uint256 amt) =
+            abi.decode(data, (address, uint256, PoolKey, address, bool, uint256));
+        require(msg.sender == pool, "callback: not the pool");
+        this.trade(key, token, zeroForOne, amt, 0); // the taxed v4 swap, while this contract holds the v3 loan
+        // forge-lint: disable-next-line(erc20-unchecked-transfer)
+        IERC20(token).transfer(pool, y); // repay
     }
 }
 
@@ -285,6 +347,81 @@ contract IA2R2InflowTest is FullLineUnitBase {
         bGain = tk.pendingOf(address(relayee)) - b0;
         aGain = tk.pendingOf(address(relay)) - a0;
         hGain = tk.pendingOf(TRADER) - h0;
+    }
+
+    // ================================================================ IA-R2b: marked pools lend too (M's Q2)
+    /// @notice IA-R2b (M's answer to IA-R2 Q2): a pool flagged by `markPool` that offers flash loans (v3 `flash`, v2
+    ///         flash swaps) lends exactly as the PoolManager did in IA2-003. A whale's tokens sit in a marked v3 pool
+    ///         (excluded, so outside S); the attacker borrows them (`y`), makes a taxed v4 buy while holding them, and
+    ///         repays. Before IA-R2b the loan entered the eligible supply at once and the attacker captured
+    ///         `y / (S + y)` of its own buy's dividend slice. Now tokens out of a marked pool are this transaction's
+    ///         inflow: the attacker earns nothing and TRADER's share is the same as without the loan.
+    function test_IA2R2b_flashFromAMarkedV3PoolCapturesNothing() public {
+        IA2R2bV3Factory f = new IA2R2bV3Factory();
+        IA2R2bV3FlashPool v3 = new IA2R2bV3FlashPool(address(f), token, USDC);
+        f.register(v3);
+        vm.prank(SAFE);
+        lineControl.addDexFactory(address(f), VenueKind.V3_FEE);
+        // The pool's liquidity: a whale's launch tokens (here ~72% of the supply), then the pool is marked.
+        _swap(A2, token, true, 200_000e6);
+        uint256 y = tk.balanceOf(A2);
+        vm.prank(A2);
+        // forge-lint: disable-next-line(erc20-unchecked-transfer)
+        tk.transfer(address(v3), y);
+        tk.markPool(address(v3));
+        assertTrue(tk.isExcluded(address(v3)));
+        _next(1);
+        _settleRef(token);
+
+        IA2R2bV3FlashBorrower atk = new IA2R2bV3FlashBorrower(pm);
+        _give(USDC, address(atk), 10_000e6);
+        holders.push(address(atk));
+        uint256 s = tk.eligibleSupply();
+        uint256 trader0 = tk.balanceOf(TRADER);
+        emit log_named_uint("eligible supply S (1e18)", s / 1e18);
+        emit log_named_uint("borrowed from the marked v3 pool, y (1e18)", y / 1e18);
+
+        uint256 snap = vm.snapshotState();
+        (uint256 sliceA, uint256 capA, uint256 trA) = _v3FlashBuy(atk, v3, 1, 1_000e6); // control: a 1-wei loan
+        uint256 boughtA = tk.balanceOf(address(atk));
+        vm.revertToState(snap);
+        (uint256 sliceB, uint256 capB, uint256 trB) = _v3FlashBuy(atk, v3, y, 1_000e6);
+        emit log_named_uint("dividend slice of the buy", sliceB);
+        emit log_named_uint("y / (S + y) of the slice (the IA2-003 capture)", sliceB * y / (s + y));
+        emit log_named_uint("kept by the attacker, 1-wei loan", capA);
+        emit log_named_uint("kept by the attacker, loan y", capB);
+        emit log_named_uint("to TRADER, 1-wei loan", trA);
+        emit log_named_uint("to TRADER, loan y", trB);
+        assertEq(sliceA, sliceB, "the same buy books the same slice");
+        assertGt(sliceB, 0);
+        assertEq(capA, 0, "a buyer never earns on its own buy");
+        assertEq(capB, 0, "IA-R2b: the marked pool's loan earns nothing in its transaction");
+        assertApproxEqAbs(trB, trA, 2, "IA-R2b: TRADER gets its full share, loan or not");
+        assertApproxEqAbs(trB, sliceB * trader0 / s, 2, "TRADER's pro-rata share of the whole slice");
+        assertEq(tk.balanceOf(address(v3)), y, "the loan was repaid");
+        assertEq(tk.balanceOf(address(atk)), boughtA, "only the bought tokens remain");
+        _checkLedger("after the v3 flash");
+
+        // Next transaction: tokens bought out of the marked pool earn like any others (nothing survives the transaction).
+        uint256 bal = tk.balanceOf(address(atk));
+        s = tk.eligibleSupply();
+        uint256 acc0 = tk.totalAccruedRaw();
+        _swap(A1, token, true, 300e6);
+        assertApproxEqAbs(tk.pendingOf(address(atk)), (tk.totalAccruedRaw() - acc0) * bal / s, 1);
+        _checkLedger("next transaction");
+    }
+
+    function _v3FlashBuy(IA2R2bV3FlashBorrower atk, IA2R2bV3FlashPool v3, uint256 y, uint256 amt)
+        internal
+        returns (uint256 slice, uint256 cap, uint256 tr)
+    {
+        uint256 acc0 = tk.totalAccruedRaw();
+        uint256 a0 = tk.pendingOf(address(atk));
+        uint256 t0 = tk.pendingOf(TRADER);
+        atk.attack(v3, y, key, token, q0, amt);
+        slice = tk.totalAccruedRaw() - acc0;
+        cap = tk.pendingOf(address(atk)) - a0;
+        tr = tk.pendingOf(TRADER) - t0;
     }
 
     // ================================================================ I-3 and ledger exactness, fuzzed

@@ -38,6 +38,8 @@ import {FullMath} from "v4-core/libraries/FullMath.sol";
 ///        - inflow leaving the eligible cohort (back to the PoolManager, to any excluded address, or by `markPool`)
 ///          leaves the total;
 ///        - it is all gone when the transaction ends (EIP-1153).
+///      IA-R2b: the token applies the same rule to every pool flagged by `markPool` (a marked v2/v3 pool lends by
+///      flash swap or `flash` exactly as the PoolManager does); here both are `fromPool`. No other excluded sender is.
 ///      Exactness at the transaction end: an account's earning balance rises from `balance - inflow` to `balance` when
 ///      the transient slots clear, with no code running. That is exact only if the account was checkpointed AFTER the
 ///      last accrual of the transaction. So every account that receives inflow is appended to a transient list, and
@@ -213,8 +215,9 @@ library ArgusV6RewardAccounting {
     }
 
     /// @notice Book a transfer's inflow, AFTER both parties are checkpointed at their pre-transfer earning balances.
-    ///         The sender's inflow moves with the tokens first; tokens out of the PoolManager (`fromPool`) to an
-    ///         eligible account are new inflow; inflow reaching an excluded account leaves the total.
+    ///         The sender's inflow moves with the tokens first; tokens out of the PoolManager or a marked pool
+    ///         (`fromPool`, IA-R2b) to an eligible account are new inflow; inflow reaching an excluded account leaves
+    ///         the total.
     function moveInflow(address from, address to, uint256 value, bool fromEligible, bool toEligible, bool fromPool)
         internal
     {

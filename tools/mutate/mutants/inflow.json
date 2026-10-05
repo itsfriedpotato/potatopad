@@ -1,5 +1,5 @@
 {
- "contract": "IA2-003 inflow logic (v2.24 §0.16): ArgusV6RewardAccounting's transient PoolManager inflow and ArgusV6Token's use of it",
+ "contract": "IA2-003 inflow logic (v2.24 §0.16): ArgusV6RewardAccounting's transient PoolManager (IA-R2b: and marked-pool) inflow and ArgusV6Token's use of it",
  "file": "src/libraries/ArgusV6RewardAccounting.sol",
  "tests": [
   "test/ia/IA2Findings.t.sol",
@@ -97,8 +97,8 @@
   {
    "id": "I15",
    "file": "src/ArgusV6Token.sol",
-   "desc": "every excluded sender counts as the PoolManager (Portal, desk, marked pools: inflow too)",
-   "find": "fromFlag == EXCLUDED_POOL_MANAGER",
+   "desc": "every excluded sender counts as an inflow source (Portal, desk, vault: inflow too; IA-R2b: the rule is the PoolManager and marked pools only)",
+   "find": "fromFlag >= EXCLUDED_POOL_MANAGER",
    "replace": "fromFlag != 0"
   },
   {
@@ -115,6 +115,34 @@
    "desc": "_exclude (markPool) settles the pool at its whole balance and leaves its inflow in the total",
    "find": "        forfeit = _rewards.consume(account, bal - ArgusV6RewardAccounting.dropInflow(account));\n",
    "replace": "        forfeit = _rewards.consume(account, bal);\n"
+  },
+  {
+   "id": "I18",
+   "file": "src/ArgusV6Token.sol",
+   "desc": "IA-R2b: markPool flags the pool as plain EXCLUDED (the marked-pool check removed: a marked pool's flash loan earns at once)",
+   "find": "        uint256 forfeit = _exclude(a, EXCLUDED_MARKED_POOL);\n",
+   "replace": "        uint256 forfeit = _exclude(a, EXCLUDED);\n"
+  },
+  {
+   "id": "I19",
+   "file": "src/ArgusV6Token.sol",
+   "desc": "IA-R2b: only the PoolManager is an inflow source (the marked-pool flag ignored by the transfer)",
+   "find": "fromFlag >= EXCLUDED_POOL_MANAGER",
+   "replace": "fromFlag == EXCLUDED_POOL_MANAGER"
+  },
+  {
+   "id": "I20",
+   "file": "src/ArgusV6Token.sol",
+   "desc": "IA-R2b: only marked pools are inflow sources (the PoolManager flag ignored by the transfer)",
+   "find": "fromFlag >= EXCLUDED_POOL_MANAGER",
+   "replace": "fromFlag > EXCLUDED_POOL_MANAGER"
+  },
+  {
+   "id": "I21",
+   "file": "src/ArgusV6Token.sol",
+   "desc": "IA-R2b: the launch-transaction exclusions (escrow, vault, desk, ...) are flagged as marked pools (inflow sources)",
+   "find": "        _exclude(account, EXCLUDED);\n",
+   "replace": "        _exclude(account, EXCLUDED_MARKED_POOL);\n"
   }
  ]
 }

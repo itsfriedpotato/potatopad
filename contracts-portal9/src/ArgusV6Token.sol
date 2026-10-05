@@ -62,7 +62,10 @@ interface IPoolManagerSource {
 ///      (transient "inflow", `ArgusV6RewardAccounting`): an account's earning balance is `balance - inflowOf`, and an
 ///      accrual divides by `eligibleSupply - inflowTotal`. Both are back to the plain balance and supply when the
 ///      transaction ends. The PoolManager is recognised by an exclusion flag set once in `bindHook`, so a transfer
-///      costs no extra storage read.
+///      costs no extra storage read. IA-R2b: the same holds for every pool flagged by `markPool` (a marked v2/v3 pool
+///      lends by flash swap or `flash` exactly as the PoolManager does inside an unlock); it carries its own flag.
+///      Other excluded senders (Portal, desk, vault, locker, escrow, hook, dEaD, the token) are NOT inflow sources:
+///      their transfers are payouts, not loans.
 contract ArgusV6Token is ERC20, IArgusV6Token {
     using ArgusV6RewardAccounting for ArgusV6RewardAccounting.State;
 
@@ -74,6 +77,9 @@ contract ArgusV6Token is ERC20, IArgusV6Token {
     uint256 public constant FACTORY_CALL_GAS = 30_000;
     uint8 private constant EXCLUDED = 1;
     uint8 private constant EXCLUDED_POOL_MANAGER = 2;
+    /// @dev IA-R2b: a pool flagged by `markPool`. It lends like the PoolManager (v3 `flash`, v2 flash swaps), so its
+    ///      outflow is inflow too. Every flag at or above `EXCLUDED_POOL_MANAGER` is an inflow source.
+    uint8 private constant EXCLUDED_MARKED_POOL = 3;
 
     // forge-lint: disable-next-line(screaming-snake-case-immutable)
     address public immutable portal;
@@ -86,7 +92,8 @@ contract ArgusV6Token is ERC20, IArgusV6Token {
     address public vault;
     address public lineControl;
 
-    /// @dev 0 eligible, `EXCLUDED`, or `EXCLUDED_POOL_MANAGER` (set once, in `bindHook`; IA2-003).
+    /// @dev 0 eligible, `EXCLUDED`, `EXCLUDED_POOL_MANAGER` (set once, in `bindHook`; IA2-003) or `EXCLUDED_MARKED_POOL`
+    ///      (set by `markPool`; IA-R2b).
     mapping(address account => uint8) private _exclusion;
     /// @notice Circulating holder supply: total minus every excluded balance. The denominator of every accrual.
     uint256 public eligibleSupply;
@@ -137,7 +144,7 @@ contract ArgusV6Token is ERC20, IArgusV6Token {
         if (hook != address(0)) revert ExclusionsFrozen();
         if (account == address(0)) revert ZeroAddress();
         if (_exclusion[account] != 0) revert AlreadyExcluded();
-        _exclude(account);
+        _exclude(account, EXCLUDED);
     }
 
     /// @notice §5 step 7, R-TOK-6: one-shot, Portal-only. Freezes the exclusion list, so every bound part must already
@@ -246,7 +253,8 @@ contract ArgusV6Token is ERC20, IArgusV6Token {
     ///         `a.token1()` must be this token; the factory must confirm `a` by the lookup its stored kind fixes.
     ///         Then `a`'s pending rewards move to `poolForfeitRaw` and `a` is excluded. A periphery contract that
     ///         merely exposes `factory()` fails the confirmation. v4 side pools need nothing (the PoolManager is
-    ///         excluded at launch).
+    ///         excluded at launch). IA-R2b: launch tokens transferred out of a marked pool are this transaction's
+    ///         inflow, as out of the PoolManager (a marked pool can flash-lend them).
     function markPool(address a) external {
         address lc = lineControl;
         if (lc == address(0)) revert NotBound();
@@ -280,7 +288,7 @@ contract ArgusV6Token is ERC20, IArgusV6Token {
         }
         if (confirmed != a) revert PoolNotConfirmed();
 
-        uint256 forfeit = _exclude(a);
+        uint256 forfeit = _exclude(a, EXCLUDED_MARKED_POOL);
         emit PoolMarked(a, factory, forfeit);
     }
 
@@ -289,7 +297,7 @@ contract ArgusV6Token is ERC20, IArgusV6Token {
     ///      launch-tx exclusion, which happens before any accrual), retire the carry and shrink the eligible supply.
     ///      IA2-003: settled at its earning balance; its inflow (a pool that received tokens from the PoolManager in this
     ///      transaction) leaves the inflow total with it.
-    function _exclude(address account) private returns (uint256 forfeit) {
+    function _exclude(address account, uint8 flag) private returns (uint256 forfeit) {
         uint256 bal = balanceOf(account);
         // Consumed even at a zero balance: an excluded address must keep no claimable dividend behind it.
         forfeit = _rewards.consume(account, bal - ArgusV6RewardAccounting.dropInflow(account));
@@ -299,13 +307,13 @@ contract ArgusV6Token is ERC20, IArgusV6Token {
             eligibleSupply -= bal;
             _rewards.setEligibleSupply(eligibleSupply);
         }
-        _exclusion[account] = EXCLUDED;
+        _exclusion[account] = flag;
         emit Excluded(account);
     }
 
     /// @dev Portal 8's checkpoint shape: settle both ELIGIBLE parties at their PRE-transfer earning balances, retire the
-    ///      carry, then move the eligible supply by the flow's direction, then this transaction's inflow (IA2-003), and
-    ///      only then let the balances change.
+    ///      carry, then move the eligible supply by the flow's direction, then this transaction's inflow (IA2-003: out
+    ///      of the PoolManager; IA-R2b: or out of a marked pool), and only then let the balances change.
     function _update(address from, address to, uint256 value) internal override {
         uint8 fromFlag = _exclusion[from];
         bool fromEligible = from != address(0) && fromFlag == 0;
@@ -321,7 +329,7 @@ contract ArgusV6Token is ERC20, IArgusV6Token {
             _rewards.setEligibleSupply(eligibleSupply);
         }
         ArgusV6RewardAccounting.moveInflow(
-            from, to, value, fromEligible, toEligible, fromFlag == EXCLUDED_POOL_MANAGER
+            from, to, value, fromEligible, toEligible, fromFlag >= EXCLUDED_POOL_MANAGER
         );
 
         super._update(from, to, value);
