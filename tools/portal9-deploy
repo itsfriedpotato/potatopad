@@ -54,6 +54,14 @@ file paths (they must lie under docs/portal9, the only place forge may read). A 
 The two builds (measured in R17): `--libraries` changes the CBOR metadata hash of EVERY contract, the library's own
 included. So stage A (everything but the Portal) is the plain build (`out/`, the CI build), and stage B (the Portal) is
 the linked build, kept apart in `out/linked` / `cache/linked` (both git-ignored).
+
+BUILD SETTINGS (IA-F3, IA-V-A V-A-07 / A10): before ANY subcommand, `forge config --json` is resolved in
+contracts-portal9 with the caller's environment, and the tool refuses (exit 1, nothing built) unless it resolves
+`auto_detect_remappings = false` AND exactly foundry.toml's declared remappings. IA3-003's fix lives in foundry.toml,
+and either of these undoes it without touching the file: FOUNDRY_AUTO_DETECT_REMAPPINGS=true in the environment (forge
+then re-reads every nested lib/ remapping file: 15 remappings instead of 8, measured), or FOUNDRY_REMAPPINGS / a
+contracts-portal9/remappings.txt (each read even with auto-detection off, measured with forge 1.7.1). Unset the variable
+or remove the file; never work around the refusal. Regression: contracts-portal9/test/ia/IA3_003_build_env.sh, case E.
 """
 import argparse
 import hashlib
@@ -99,6 +107,37 @@ CONTRACTS = [
     ("LaunchMath", "src/libraries/ArgusV6LaunchMath.sol", "ArgusV6LaunchMath"),
     ("Portal", "src/ArgusV6Portal.sol", "ArgusV6Portal"),
 ]
+
+
+def declared_remappings():
+    """foundry.toml's `remappings = [...]` entries (comments and blank lines skipped)."""
+    with open(os.path.join(PROJ, "foundry.toml")) as f:
+        toml = f.read()
+    block = toml.split("\nremappings = [", 1)[1].split("\n]", 1)[0]
+    return sorted(line.strip().rstrip(",").strip('"') for line in block.splitlines()
+                  if line.strip() and not line.strip().startswith("#"))
+
+
+def require_build_settings():
+    """IA-F3 (V-A-07): refuse unless forge, in the caller's environment, resolves auto_detect_remappings = false and
+    exactly foundry.toml's remappings (see BUILD SETTINGS in the module docstring)."""
+    p = subprocess.run(["forge", "config", "--json"], cwd=PROJ, env=dict(os.environ), capture_output=True, text=True)
+    if p.returncode != 0:
+        sys.stderr.write(p.stderr[-4000:])
+        sys.exit("portal9-deploy: `forge config --json` failed; refusing to build")
+    cfg = json.loads(p.stdout)
+    if cfg.get("auto_detect_remappings") is not False:
+        sys.exit("portal9-deploy: REFUSING: forge resolves auto_detect_remappings = "
+                 f"{json.dumps(cfg.get('auto_detect_remappings'))}, not false (is FOUNDRY_AUTO_DETECT_REMAPPINGS set in "
+                 "the environment?). The build would depend on the nested lib/ remapping files (IA3-003, V-A-07). "
+                 "Unset it and re-run.")
+    got, want = sorted(cfg.get("remappings", [])), declared_remappings()
+    if got != want:
+        extra = sorted(set(got) - set(want))
+        missing = sorted(set(want) - set(got))
+        sys.exit(f"portal9-deploy: REFUSING: forge resolves {len(got)} remappings, not exactly foundry.toml's "
+                 f"{len(want)} (extra {extra}, missing {missing}). Is FOUNDRY_REMAPPINGS set, or is there a "
+                 "contracts-portal9/remappings.txt? (IA3-003, V-A-07). Remove it and re-run.")
 
 
 def run(cmd, rpc=None):
@@ -325,6 +364,7 @@ def main():
     e.add_argument("--verify", action="store_true")
     e.set_defaults(f=cmd_etherscan)
     a = ap.parse_args()
+    require_build_settings()  # IA-F3 (V-A-07): every subcommand builds or reads a build
     a.f(a)
 
 
