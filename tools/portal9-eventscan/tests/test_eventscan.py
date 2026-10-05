@@ -1,0 +1,530 @@
+"""Unit tests for tools/portal9-eventscan (no network: a fake transport serves fixture logs).
+
+Run from the repo root:  python3 -m unittest discover -s tools/portal9-eventscan/tests -v
+
+The clean event list below is written by hand from the deploy sequence (stage A/B constructors and wiring, bundle 1,
+bundle 2, step 9's signer set, the canary), NOT derived from `expected_state`, so a bug in the expected set cannot
+cancel out in the comparison. `fixtures/clean_logs.json` freezes the encoded logs; a test re-encodes and compares.
+"""
+import copy
+import json
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOL = os.path.dirname(HERE)
+REPO = os.path.abspath(os.path.join(TOOL, "..", ".."))
+sys.path.insert(0, TOOL)
+import abi  # noqa: E402
+import eventscan  # noqa: E402
+import scan  # noqa: E402
+from solevents import keccak256  # noqa: E402
+
+FIX = os.path.join(HERE, "fixtures")
+CONFIG = os.path.join(FIX, "config.json")
+PREDICTED = os.path.join(FIX, "predicted.json")
+CHAIN_HEX = hex(5042)
+TABLE = eventscan.event_table()
+with open(PREDICTED) as f:
+    PRED = json.load(f)
+C = {r: PRED["line"][r] for r in PRED["line"]}
+C["Portal"] = PRED["portal"]["address"]
+
+
+def a(h):
+    return "0x" + h * 20
+
+
+SAFE, PAUSER, BUYBACK, TEAM, LOCKVAULT = a("5a"), a("9a"), a("b0"), a("7e"), a("c1")
+USDC, EURC, XAUM, ARGUS = "0x3600000000000000000000000000000000000000", a("e0"), a("aa"), a("a9")
+F3, F2, PM = a("f3"), a("f2"), a("44")
+P1, P2 = a("a1"), a("a2")
+BASKET = a("bb")
+ZERO = "0x" + "00" * 20
+Z32 = "0x" + "00" * 32
+
+
+def k32(s):
+    return "0x" + s.encode().ljust(32, b"\0").hex()
+
+
+def kecc(s):
+    return "0x" + keccak256(s.encode()).hex()
+
+
+V3, V4 = k32("UNI_V3_TWAP"), k32("UNI_V4_SPOT")
+
+
+def pool(reader, cur, kind, addr, pid, q0, window, minl):
+    return {"reader": reader, "currentPriceOnly": cur, "kind": kind, "pool": addr, "poolId": pid,
+            "quoteIsToken0": q0, "usdDecimals": 6, "twapWindow": window, "minLiquidity": minl}
+
+
+EURC_POOLS = [pool(C["UniV3TwapReader"], False, V3, P1, Z32, False, 600, 43694589724216),
+              pool(C["UniV4SpotReader"], True, V4, PM, "0x" + "eb" * 32, False, 0, 2570616157231)]
+ARGUS_POOLS = [pool(C["UniV3TwapReader"], False, V3, P2, Z32, True, 1200, 917962724001284736)]
+
+
+def deploy_events():
+    """Stage A and B: constructor events, then the deployer's one-shot wiring (Portal9PortalStage.sol)."""
+    w = {"tokenFactory": C["TokenFactory"], "partsFactory": C["PartsFactory"], "hookFactory": C["HookFactory"],
+         "laneExecutor": C["LaneExecutor"], "creatorRegistry": C["CreatorRegistry"],
+         "takeoverDesk": C["TakeoverDesk"], "identityClaims": C["IdentityClaims"], "lockVault": LOCKVAULT,
+         "basketFactory": C["BasketFactory"], "zap": C["Zap"]}
+    return [
+        (100, "LineControl", "PauserSet", {"oldPauser": ZERO, "newPauser": PAUSER}),
+        (100, "LineControl", "TreasuryBpsSet", {"oldBps": 0, "newBps": 3000}),
+        (102, "FeeRouter", "WalletsSet", {"oldBuyback": ZERO, "oldTeam": ZERO, "newBuyback": BUYBACK,
+                                          "newTeam": TEAM}),
+        (102, "FeeRouter", "BuybackBpsSet", {"oldBps": 0, "newBps": 8000}),
+        (104, "IdentityClaims", "ProviderAdded", {"provider": k32("x")}),
+        (104, "IdentityClaims", "ProviderAdded", {"provider": k32("github")}),
+        (120, "LaneExecutor", "PortalSet", {"portal": C["Portal"]}),
+        (121, "IdentityClaims", "Wired", {"registry": C["CreatorRegistry"], "portal": C["Portal"]}),
+        (122, "CreatorRegistry", "Wired", {"portal": C["Portal"], "takeoverDesk": C["TakeoverDesk"],
+                                           "identityClaims": C["IdentityClaims"]}),
+        (123, "TakeoverDesk", "Wired", {"portal": C["Portal"]}),
+        (124, "TokenFactory", "PortalSet", {"portal": C["Portal"]}),
+        (125, "PartsFactory", "PortalSet", {"portal": C["Portal"]}),
+        (126, "HookFactory", "PortalSet", {"portal": C["Portal"]}),
+        (127, "Portal", "Wired", {"w": w}),
+    ]
+
+
+def admit(block, quote, is_usd, dec, sym, mcr, flags, kind=0):
+    return (block, "QuoteRegistry", "QuoteAdmitted", {"quote": quote, "kind": kind, "isUsd": is_usd, "decimals": dec,
+                                                      "symbolHash": kecc(sym), "minCrankRaw": mcr, "flags": flags})
+
+
+def pools_set(block, quote, pools, band):
+    return (block, "QuoteRegistry", "PricePoolsSet", {
+        "quote": quote, "oldPools": [], "oldMaxDeviationBps": 0, "oldPriceSourceHash": Z32, "newPools": pools,
+        "newMaxDeviationBps": band, "newPriceSourceHash": "0x" + "77" * 32})
+
+
+def bundle1_events():
+    """Bundle 1, in Portal9SafeBundle.s.sol's `_configureTxs` order, all in one block."""
+    b = 200
+    return [
+        (b, "LineControl", "LaunchesPausedSet", {"oldPaused": False, "newPaused": True, "by": SAFE}),
+        (b, "QuoteRegistry", "PriceReaderSet", {"kind": V3, "oldReader": ZERO, "newReader": C["UniV3TwapReader"],
+                                                "currentPriceOnly": False}),
+        (b, "QuoteRegistry", "PriceVenueSet", {"factory": F3, "oldApproved": False, "oldKind": Z32,
+                                               "newApproved": True, "newKind": V3}),
+        (b, "QuoteRegistry", "PriceReaderSet", {"kind": V4, "oldReader": ZERO, "newReader": C["UniV4SpotReader"],
+                                                "currentPriceOnly": True}),
+        (b, "QuoteRegistry", "PriceVenueSet", {"factory": PM, "oldApproved": False, "oldKind": Z32,
+                                               "newApproved": True, "newKind": V4}),
+        (b, "QuoteRegistry", "PriceReadGasCapSet", {"oldCap": 150000, "newCap": 150000}),
+        admit(b, USDC, True, 6, "USDC", 1000000, 0),
+        admit(b, EURC, False, 6, "EURC", 888435, 0),
+        admit(b, ARGUS, False, 18, "ARGUS", 62202229300080814174, 2),
+        pools_set(b, EURC, EURC_POOLS, 25),
+        pools_set(b, ARGUS, ARGUS_POOLS, 0),
+        (b, "LineControl", "LaunchFeeSet", {"oldFee": 0, "newFee": 0}),
+        (b, "LineControl", "TreasuryBpsSet", {"oldBps": 3000, "newBps": 3000}),
+        (b, "LineControl", "DexFactoryAdded", {"factory": F3, "kind": 1}),
+        (b, "LineControl", "DexFactoryAdded", {"factory": F2, "kind": 0}),
+        (b, "QuoteRegistry", "BasketFactorySet", {"oldFactory": ZERO, "newFactory": C["BasketFactory"]}),
+        (b, "FeeRouter", "BasketFactorySet", {"oldFactory": ZERO, "newFactory": C["BasketFactory"]}),
+        (b, "Zap", "PoolWhitelistSet", {"pool": P1, "oldAllowed": False, "newAllowed": True}),
+        (b, "Zap", "PoolWhitelistSet", {"pool": P2, "oldAllowed": False, "newAllowed": True}),
+        (b, "FeeRouter", "WalletsSet", {"oldBuyback": BUYBACK, "oldTeam": TEAM, "newBuyback": BUYBACK,
+                                        "newTeam": TEAM}),
+    ]
+
+
+def bundle2_and_signers():
+    cs, us, h = [USDC, EURC], [500000, 444217], "0x" + "cd" * 32
+    return [
+        admit(300, BASKET, False, 18, "bUSDC-EURC", 1000000415625400885, 0, kind=1),
+        (300, "QuoteRegistry", "BasketAdmitted", {"basket": BASKET, "compositionHash": h, "constituents": cs,
+                                                  "unitAmounts": us}),
+        (300, "BasketFactory", "BasketCreated", {"basket": BASKET, "constituents": cs, "unitAmounts": us,
+                                                 "compositionHash": h, "name": "USDC/EURC 50/50",
+                                                 "symbol": "bUSDC-EURC"}),
+        (310, "IdentityClaims", "SignerSetChanged", {"signers": [a("51"), a("52"), a("53")], "threshold": 2}),
+    ]
+
+
+def canary_events():
+    out, blk = [], 400
+    for i, q in enumerate([USDC, EURC, ARGUS, BASKET]):
+        tok = "0x" + ("%02x" % (0x70 + i)) * 20
+        launched = {"token": tok, "creator": SAFE, "quote": q, "poolId": "0x" + "99" * 32, "hook": a("68"),
+                    "escrow": a("e5"), "locker": a("10"), "positionId": 1 + i, "payoutMode": 0,
+                    "payoutHash": "0x" + "88" * 32, "identityKey": Z32, "buyTax": 300, "sellTax": 300,
+                    "alloc": [2000, 2000, 2000, 2000, 2000], "treasuryBps": 3000, "tickStart": -887220,
+                    "tickBond": -600, "quotePriceUsd": 10 ** 18, "launchFee": 0}
+        out += [
+            (blk, "LineControl", "LaunchesPausedSet", {"oldPaused": True, "newPaused": False, "by": SAFE}),
+            (blk, "QuoteRegistry", "BondPriceUpdated", {"quote": q, "price": 10 ** 18, "updatedAt": blk}),
+            (blk, "Portal", "Launched", launched),
+            (blk, "Portal", "SeedBurned", {"token": tok, "quoteIn": 10000, "tokensBurned": 5}),
+            (blk, "LineControl", "LaunchesPausedSet", {"oldPaused": False, "newPaused": True, "by": SAFE}),
+        ]
+        blk += 1
+    return out
+
+
+def all_events(stage="final"):
+    evs = deploy_events() + bundle1_events() + bundle2_and_signers()
+    return evs + (canary_events() if stage == "final" else [])
+
+
+def encode_log(block, role, name, args, log_index, tx_index=0):
+    ev = TABLE[role][name]
+    topics = [ev["topic0"]]
+    data = []
+    for p in ev["params"]:
+        if p["indexed"]:
+            topics.append(abi.encode_topic(p["tree"], args[p["name"]]))
+        else:
+            data.append(p)
+    blob = abi.encode([p["tree"] for p in data], [args[p["name"]] for p in data])
+    return {"address": C[role], "topics": topics, "data": "0x" + blob.hex(), "blockNumber": hex(block),
+            "blockHash": "0x" + keccak256(str(block).encode()).hex(),
+            "transactionHash": "0x" + keccak256(f"{block}:{tx_index}".encode()).hex(),
+            "transactionIndex": hex(tx_index), "logIndex": hex(log_index), "removed": False}
+
+
+def to_logs(events):
+    out, per_block = [], {}
+    for block, role, name, args in events:
+        i = per_block.get(block, 0)
+        per_block[block] = i + 1
+        out.append(encode_log(block, role, name, args, i))
+    return out
+
+
+class FakeChain:
+    """A transport serving eth_chainId / eth_blockNumber / eth_getLogs from fixture logs."""
+
+    def __init__(self, logs, head=10_000, max_range=1000, chain=CHAIN_HEX, rate_limit_first=0, duplicate=False):
+        self.logs, self.head, self.max_range, self.chain = logs, head, max_range, chain
+        self.rate_limit_left = rate_limit_first
+        self.duplicate = duplicate
+        self.calls = []
+
+    def __call__(self, url, body, timeout):
+        req = json.loads(body)
+        m, params = req["method"], req["params"]
+        self.calls.append((m, params))
+        if self.rate_limit_left:
+            self.rate_limit_left -= 1
+            return 429, b"Too Many Requests"
+        if m == "eth_chainId":
+            return 200, json.dumps({"jsonrpc": "2.0", "id": 1, "result": self.chain}).encode()
+        if m == "eth_blockNumber":
+            return 200, json.dumps({"jsonrpc": "2.0", "id": 1, "result": hex(self.head)}).encode()
+        if m == "eth_getLogs":
+            q = params[0]
+            frm, to = int(q["fromBlock"], 16), int(q["toBlock"], 16)
+            if to - frm + 1 > self.max_range:
+                return 200, json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                    "code": -32005, "message": "Log response size exceeded. Maximum allowed number of requested "
+                                               f"blocks is {self.max_range}"}}).encode()
+            addrs = {x.lower() for x in q["address"]}
+            got = [lg for lg in self.logs if frm <= int(lg["blockNumber"], 16) <= to and lg["address"] in addrs]
+            if self.duplicate:
+                got = got + got
+            return 200, json.dumps({"jsonrpc": "2.0", "id": 1, "result": got}).encode()
+        return 200, json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": "nope"}}).encode()
+
+
+def run(events=None, stage="final", frm=1, to=1000, chunk=1000, chain=None, config=CONFIG, report=None, logs=None):
+    if logs is None:
+        logs = to_logs(events if events is not None else all_events(stage))
+    chain = chain or FakeChain(logs)
+    lines = []
+    report = report or os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-eventscan-test-report.json")
+    args = eventscan.parse_args(["--from-block", str(frm), "--to-block", str(to), "--stage", stage, "--config", config,
+                                 "--predicted", PREDICTED, "--rpc-url", "https://fixture.invalid", "--chunk",
+                                 str(chunk), "--report", report])
+    code = eventscan.run(args, transport=chain, sleep=lambda s: None, log=lines.append)
+    with open(report) as f:
+        rep = json.load(f)
+    return code, rep, lines, chain
+
+
+def kinds(rep):
+    return sorted((d["kind"], d["registry"]) for d in rep["differences"])
+
+
+class TestClean(unittest.TestCase):
+    def test_clean_final(self):
+        code, rep, lines, _ = run()
+        self.assertEqual(rep["differences"], [], "\n".join(lines))
+        self.assertEqual(code, 0)
+        self.assertEqual(rep["result"], "CLEAN")
+        self.assertEqual(rep["logs"]["total"], len(all_events()))
+        self.assertEqual(rep["logs"]["unknown"], 0)
+        self.assertIn("Portal9 eventscan CLEAN", lines)
+
+    def test_clean_configured(self):
+        code, rep, lines, _ = run(stage="configured")
+        self.assertEqual((code, rep["differences"]), (0, []), "\n".join(lines))
+
+    def test_canary_launch_at_configured_stage_is_extra(self):
+        code, rep, _, _ = run(events=all_events("final"), stage="configured")
+        self.assertEqual(code, 1)
+        self.assertEqual(kinds(rep), [("EXTRA", "launches")] * 4)
+
+    def test_frozen_fixture_logs(self):
+        """The committed encoded logs equal a fresh encoding (catches drift in the encoder or the event table)."""
+        with open(os.path.join(FIX, "clean_logs.json")) as f:
+            frozen = json.load(f)
+        self.assertEqual(frozen, to_logs(all_events()))
+        code, rep, _, _ = run(logs=frozen)
+        self.assertEqual((code, rep["differences"]), (0, []))
+
+
+class TestDifferences(unittest.TestCase):
+    def test_extra_quote_not_admitted_in_config(self):
+        code, rep, lines, _ = run(events=all_events() + [admit(500, XAUM, False, 18, "XAUM", 1, 0)])
+        self.assertEqual(code, 1)
+        self.assertEqual(kinds(rep), [("EXTRA", "quotes")])
+        self.assertIn("XAUM: admitAtDeploy is false", rep["differences"][0]["note"])
+        self.assertTrue(any(ln.startswith("EXTRA    quotes: " + XAUM) for ln in lines), lines)
+
+    def test_extra_unknown_quote(self):
+        code, rep, _, _ = run(events=all_events() + [admit(500, a("77"), False, 18, "EVIL", 1, 0)])
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "quotes")]))
+        self.assertEqual(rep["differences"][0]["note"], "not in the config")
+
+    def test_extra_dex_factory(self):
+        extra = (500, "LineControl", "DexFactoryAdded", {"factory": a("fe"), "kind": 3})
+        code, rep, _, _ = run(events=all_events() + [extra])
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "dexFactories")]))
+        self.assertEqual(rep["differences"][0]["key"], a("fe"))
+
+    def test_missing_zap_pool(self):
+        evs = [e for e in all_events() if not (e[2] == "PoolWhitelistSet" and e[3]["pool"] == P2)]
+        code, rep, _, _ = run(events=evs)
+        self.assertEqual((code, kinds(rep)), (1, [("MISSING", "zapPools")]))
+        self.assertEqual(rep["differences"][0]["key"], P2)
+
+    def test_extra_zap_pool(self):
+        extra = (500, "Zap", "PoolWhitelistSet", {"pool": a("a3"), "oldAllowed": False, "newAllowed": True})
+        code, rep, _, _ = run(events=all_events() + [extra])
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "zapPools")]))
+        self.assertEqual(rep["differences"][0]["key"], a("a3"))
+
+    def test_zap_pool_removed_later_is_missing(self):
+        off = (500, "Zap", "PoolWhitelistSet", {"pool": P1, "oldAllowed": True, "newAllowed": False})
+        code, rep, _, _ = run(events=all_events() + [off])
+        self.assertEqual((code, kinds(rep)), (1, [("MISSING", "zapPools")]))
+
+    def test_missing_price_pools(self):
+        evs = [e for e in all_events() if not (e[2] == "PricePoolsSet" and e[3]["quote"] == ARGUS)]
+        code, rep, _, _ = run(events=evs)
+        self.assertEqual((code, kinds(rep)), (1, [("MISSING", "pricePools")]))
+
+    def test_changed_min_liquidity(self):
+        bad = copy.deepcopy(ARGUS_POOLS)
+        bad[0]["minLiquidity"] -= 1
+        code, rep, _, _ = run(events=all_events() + [pools_set(500, ARGUS, bad, 0)])
+        self.assertEqual((code, kinds(rep)), (1, [("CHANGED", "pricePools")]))
+
+    def test_replaced_reader_stays_extra(self):
+        """isPriceReader never clears: a reader registered then replaced is still EXTRA."""
+        rogue = (500, "QuoteRegistry", "PriceReaderSet", {"kind": V3, "oldReader": C["UniV3TwapReader"],
+                                                          "newReader": a("66"), "currentPriceOnly": False})
+        back = (501, "QuoteRegistry", "PriceReaderSet", {"kind": V3, "oldReader": a("66"),
+                                                         "newReader": C["UniV3TwapReader"], "currentPriceOnly": False})
+        code, rep, _, _ = run(events=all_events() + [rogue, back])
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "priceReaders")]))
+
+    def test_extra_basket_and_extra_venue(self):
+        evs = all_events() + [
+            (500, "BasketFactory", "BasketCreated", {"basket": a("bc"), "constituents": [USDC, ARGUS],
+                                                     "unitAmounts": [1, 2], "compositionHash": Z32, "name": "n",
+                                                     "symbol": "s"}),
+            (501, "QuoteRegistry", "PriceVenueSet", {"factory": a("fa"), "oldApproved": False, "oldKind": Z32,
+                                                     "newApproved": True, "newKind": V3})]
+        code, rep, _, _ = run(events=evs)
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "baskets"), ("EXTRA", "priceVenues")]))
+
+    def test_launches_left_unpaused(self):
+        evs = all_events() + [(600, "LineControl", "LaunchesPausedSet",
+                               {"oldPaused": True, "newPaused": False, "by": SAFE})]
+        code, rep, _, _ = run(events=evs)
+        self.assertEqual((code, kinds(rep)), (1, [("CHANGED", "pause")]))
+
+    def test_admin_action_and_foreign_launch(self):
+        evs = all_events() + [(600, "IdentityClaims", "IdentityEmergencySweep",
+                               {"token": USDC, "to": a("66"), "amount": 1})]
+        launched = dict(canary_events()[2][3], token=a("71"), creator=a("66"))
+        evs.append((601, "Portal", "Launched", launched))
+        code, rep, _, _ = run(events=evs)
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "adminActions"), ("EXTRA", "launches")]))
+        self.assertEqual([x["note"] for x in rep["differences"] if x["registry"] == "launches"],
+                         ["a launch whose creator is not the Safe"])
+
+    def test_missing_canary(self):
+        evs = [e for e in all_events() if not (e[2] == "Launched" and e[3]["quote"] == BASKET)]
+        code, rep, _, _ = run(events=evs)
+        self.assertEqual((code, kinds(rep)), (1, [("MISSING", "launches")]))
+
+    def test_signer_set_differs(self):
+        evs = [e for e in all_events() if e[2] != "SignerSetChanged"]
+        code, rep, _, _ = run(events=evs)
+        self.assertEqual((code, kinds(rep)), (1, [("CHANGED", "identitySigners")] * 2))
+
+    def test_unknown_topic(self):
+        logs = to_logs(all_events())
+        stray = dict(logs[0], topics=["0x" + "ab" * 32], logIndex="0x63")
+        code, rep, _, _ = run(logs=logs + [stray])
+        self.assertEqual((code, kinds(rep)), (1, [("UNKNOWN", "events")]))
+
+    def test_desk_setting_changed_from_default(self):
+        evs = all_events() + [(600, "TakeoverDesk", "FeeSet", {"oldValue": 250000000, "newValue": 1})]
+        code, rep, _, _ = run(events=evs)
+        self.assertEqual((code, kinds(rep)), (1, [("CHANGED", "deskSettings")]))
+
+
+class TestChunking(unittest.TestCase):
+    def test_chunk_boundary(self):
+        """Events on the last block of one chunk and the first block of the next are each counted once."""
+        evs = all_events()
+        boundary = [(999, "QuoteRegistry", "BondPriceUpdated", {"quote": EURC, "price": 1, "updatedAt": 999}),
+                    (1000, "QuoteRegistry", "BondPriceUpdated", {"quote": EURC, "price": 2, "updatedAt": 1000}),
+                    (1001, "QuoteRegistry", "BondPriceUpdated", {"quote": EURC, "price": 3, "updatedAt": 1001})]
+        code, rep, lines, chain = run(events=evs + boundary, frm=1, to=1001, chunk=500)
+        self.assertEqual((code, rep["differences"]), (0, []), "\n".join(lines))
+        self.assertEqual(rep["logs"]["total"], len(evs) + 3)
+        self.assertEqual(rep["state"]["activity"]["QuoteRegistry.BondPriceUpdated"], 4 + 3)
+        ranges = [(int(p[0]["fromBlock"], 16), int(p[0]["toBlock"], 16)) for m, p in chain.calls
+                  if m == "eth_getLogs"]
+        self.assertEqual(ranges, [(1, 500), (501, 1000), (1001, 1001)])
+
+    def test_range_refusal_splits(self):
+        """A chunk over the RPC's limit (thirdweb's message, measured) halves until it fits; nothing lost."""
+        chain = FakeChain(to_logs(all_events()), max_range=300)
+        code, rep, _, _ = run(chain=chain, frm=1, to=1000, chunk=1000)
+        self.assertEqual((code, rep["differences"]), (0, []))
+        self.assertGreater(rep["rpc"]["splits"], 0)
+        ranges = [(int(p[0]["fromBlock"], 16), int(p[0]["toBlock"], 16)) for m, p in chain.calls
+                  if m == "eth_getLogs" and int(p[0]["toBlock"], 16) - int(p[0]["fromBlock"], 16) < 300]
+        covered = sorted(b for lo_, hi in ranges for b in range(lo_, hi + 1))
+        self.assertEqual(covered, list(range(1, 1001)))
+
+    def test_duplicates_dropped(self):
+        chain = FakeChain(to_logs(all_events()), duplicate=True)
+        code, rep, _, _ = run(chain=chain)
+        self.assertEqual((code, rep["differences"]), (0, []))
+        self.assertEqual(rep["rpc"]["duplicatesDropped"], len(all_events()))
+
+    def test_rate_limit_backs_off(self):
+        chain = FakeChain(to_logs(all_events()), rate_limit_first=3)
+        code, rep, _, _ = run(chain=chain)
+        self.assertEqual(code, 0)
+        self.assertEqual(rep["rpc"]["retries"], 3)
+
+    def test_wrong_chain_refused(self):
+        chain = FakeChain([], chain=hex(1))
+        lines = []
+        args = eventscan.parse_args(["--from-block", "1", "--to-block", "10", "--stage", "final", "--config", CONFIG,
+                                     "--predicted", PREDICTED, "--rpc-url", "https://fixture.invalid"])
+        with self.assertRaises(scan.RpcError):
+            eventscan.run(args, transport=chain, sleep=lambda s: None, log=lines.append)
+        self.assertTrue(any("DROPPED" in ln for ln in lines))
+
+    def test_non_read_method_refused(self):
+        c = scan.Client(["https://fixture.invalid"], 5042, transport=FakeChain([]), sleep=lambda s: None,
+                        log=lambda s: None)
+        with self.assertRaises(scan.RpcError):
+            c.call("eth_sendRawTransaction", ["0x00"])
+
+    def test_classify_measured_messages(self):
+        self.assertEqual(scan.classify('{"code": -32005, "message": "Log response size exceeded. Maximum allowed '
+                                       'number of requested blocks is 1000"}'), "range")
+        self.assertEqual(scan.classify('{"message": "ranges over 10000 blocks are not supported on free plan", '
+                                       '"code": 35}'), "range")
+        self.assertEqual(scan.classify('{"message": "Too Many Requests"}'), "rate")
+
+
+class TestTableAndCodec(unittest.TestCase):
+    def test_dry_run_table(self):
+        import io
+        buf = io.StringIO()
+        eventscan.print_table(TABLE, buf)
+        rows = [r for r in buf.getvalue().splitlines() if r.startswith("| ") and not r.startswith("| Contract")]
+        self.assertEqual(len(rows), sum(len(v) for v in TABLE.values()))
+        import contextlib
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(eventscan.main(["--dry-run"]), 0)
+        self.assertEqual(out.getvalue(), buf.getvalue())
+
+    def test_topics_match_cast(self):
+        """Values from `cast sig-event` (foundry 1.7.1), 2026-10-05."""
+        self.assertEqual(TABLE["QuoteRegistry"]["PricePoolsSet"]["topic0"],
+                         "0x6c093067471a1699bb58c6414fe20817489bd3331707e4ac93796bfbab79fe01")
+        self.assertEqual(TABLE["Portal"]["Launched"]["topic0"],
+                         "0x46ecfa7c1e1499041f05d0f3320f4c371e983de519d59feff822c48815bde084")
+
+    def test_every_event_classified_and_registry_events_named(self):
+        for role, evs in TABLE.items():
+            for name, ev in evs.items():
+                if ev["class"] != eventscan.ACTIVITY and ev["class"] != eventscan.ADMIN:
+                    self.assertIn(name, eventscan.REGISTRY_OF, f"{role}.{name}")
+
+    def test_decode_matches_cast_vectors(self):
+        """`cast abi-encode` output (fixtures/*_cast.hex) decodes to the values cast was given."""
+        def load(n):
+            with open(os.path.join(FIX, n)) as f:
+                return bytes.fromhex(f.read().strip()[2:])
+        pp = TABLE["QuoteRegistry"]["PricePoolsSet"]
+        trees = [p["tree"] for p in pp["params"] if not p["indexed"]]
+        got = abi.decode(trees, load("pricepools_cast.hex"))
+        self.assertEqual(got[0], [])
+        self.assertEqual(got[3][1], {"reader": a("11"), "currentPriceOnly": True, "kind": V3, "pool": a("22"),
+                                     "poolId": Z32, "quoteIsToken0": True, "usdDecimals": 6, "twapWindow": 0,
+                                     "minLiquidity": 12345})
+        self.assertEqual((got[4], got[5]), (25, "0x" + "ab" * 32))
+        bc = TABLE["BasketFactory"]["BasketCreated"]
+        trees = [p["tree"] for p in bc["params"] if not p["indexed"]]
+        got = abi.decode(trees, load("basketcreated_cast.hex"))
+        self.assertEqual(got, [[USDC, "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1"], [500000, 444217],
+                               "0x" + "cd" * 32, "USDC/EURC 50/50", "bUSDC-EURC"])
+        got = abi.decode([("elem", "int24"), ("elem", "int24"), ("elem", "int256")], load("ints_cast.hex"))
+        self.assertEqual(got, [-887220, 600, -5])
+        bc_vals = [[USDC, "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1"], [500000, 444217], "0x" + "cd" * 32,
+                   "USDC/EURC 50/50", "bUSDC-EURC"]
+        self.assertEqual(abi.encode([p["tree"] for p in bc["params"] if not p["indexed"]], bc_vals),
+                         load("basketcreated_cast.hex"))
+
+
+class TestRealConfig(unittest.TestCase):
+    def test_mainnet_config_expected_set_matches_bundle1(self):
+        """The committed mainnet config (addresses filled from the anvil config) implies exactly bundle 1's entries:
+        5 quotes, 4 setPricePools, 3 venues and readers, 3 DEX factories, 2 Zap pools, 2 baskets."""
+        dep = os.path.join(REPO, "docs", "portal9", "deploy")
+        with open(os.path.join(dep, "portal9-deploy-config.json")) as f:
+            cfg = json.load(f)
+        with open(os.path.join(dep, "portal9-deploy-config.anvil.json")) as f:
+            cfg["addresses"] = json.load(f)["addresses"]
+        with open(os.path.join(dep, "portal9-predicted-addresses.anvil.json")) as f:
+            pred = json.load(f)
+        contracts = {r: pred["line"][r].lower() for r in pred["line"]}
+        contracts["Portal"] = pred["portal"]["address"].lower()
+        exp = eventscan.expected_state(cfg, contracts, "final")
+        self.assertEqual(sorted(q["name"] for q in exp["quotes"].values()), ["ARGUS", "EURC", "USDC", "WETH", "cirBTC"])
+        self.assertEqual(len(exp["pricePools"]), 4)
+        self.assertEqual(sum(len(p["pools"]) for p in exp["pricePools"].values()), 7)
+        self.assertEqual((len(exp["priceVenues"]), len(exp["priceReaders"])), (3, 3))
+        self.assertEqual(len(exp["dexFactories"]), 3)
+        self.assertEqual(len(exp["zapPools"]), 2)
+        self.assertEqual([b["symbol"] for b in exp["baskets"]], ["bUSDC-EURC", "bUSDC-ARGUS"])
+        self.assertEqual(sorted(exp["notAdmittedInConfig"].values()), ["GBPA", "XAUM"])
+
+    def test_source_defaults(self):
+        d = eventscan.source_defaults()
+        self.assertEqual(d["desk"], {"holdBps": 1000, "burnBps": 500, "lapse": 1209600, "minAge": 0,
+                                     "inactivityWindow": 259200, "fee": 250000000})
+        self.assertEqual(d["priceReadGasCap"], 150000)
+
+
+if __name__ == "__main__":
+    unittest.main()
