@@ -1,7 +1,8 @@
 # =============================================================================
 # Portal 9 (contracts-portal9): the CI gate for pull requests into portal9/**.
-# Spec v2.19 §0.11 Q10 / §9.2: build, `make ci`, sizes, requirement coverage; the fork lane runs only when the
-# ARC_RPC_URL secret is set and is SKIPPED (not failed) otherwise.
+# Spec v2.19 §0.11 Q10 / §9.2: build, `make ci`, sizes, requirement coverage, and the fork lane. Since IA-R3 (v2.24
+# §0.16, IA3-004) the fork lane FAILS when the ARC_RPC_URL secret is missing, except on a pull request from a fork
+# (GitHub passes no secrets there), where it passes with a notice and runs nothing.
 #
 # NOT YET RUN ON GITHUB. Written in R15b and checked locally only (YAML parse and, where installed, a linter; see
 # docs/portal9/audit/R15B_REPORT.md). The make targets it calls were run locally and are green. Treat the first run as
@@ -17,8 +18,13 @@
 #   invariants  `FOUNDRY_PROFILE=ci make fullline-invariants`: test/fullline/ArgusV6FullLineInvariant.t.sol alone
 #               under ci (512 x 500), in parallel with the gate (v2.23 §0.15 R16d Q1).
 #   fork        `make ci-fork`: the test/*/fork/* suites against ARC_RPC_URL (read-only eth_call / storage reads at a
-#               pinned block; nothing broadcasts); the target refuses to run without ARC_RPC_URL. Only when the secret
-#               exists; secrets are not passed to pull requests from forks, so it is skipped there too.
+#               pinned block; nothing broadcasts); the target refuses to run without ARC_RPC_URL. The job always runs
+#               (a skipped job would satisfy a required check, IA3-004); its first step decides:
+#                 secret set                                   -> make ci-fork runs; the job's result is its result;
+#                 secret empty, pull_request from a fork       -> notice, nothing runs, the job passes (no secrets reach
+#                                                                 a fork's PR; a maintainer re-runs it on a branch here);
+#                 secret empty, anything else (a PR from a branch of this repository, workflow_dispatch)
+#                                                              -> the job FAILS.
 # Locally `make ci` is unchanged: it still runs the full-line invariant suite (TEST_EXCLUDE is empty).
 # The contracts-ark workflows are separate and untouched.
 # =============================================================================
@@ -91,20 +97,9 @@ jobs:
       - name: make fullline-invariants (build -D warnings, test/fullline/ArgusV6FullLineInvariant.t.sol under ci)
         run: make fullline-invariants
 
-  detect-rpc:
-    runs-on: ubuntu-24.04
-    outputs:
-      has_rpc: ${{ steps.check.outputs.has_rpc }}
-    steps:
-      - id: check
-        env:
-          ARC_RPC_URL: ${{ secrets.ARC_RPC_URL }}
-        run: |
-          if [ -n "$ARC_RPC_URL" ]; then echo "has_rpc=true" >> "$GITHUB_OUTPUT"; else echo "has_rpc=false" >> "$GITHUB_OUTPUT"; fi
-
   fork:
-    needs: detect-rpc
-    if: needs.detect-rpc.outputs.has_rpc == 'true'
+    # IA3-004 (v2.24 §0.16): no job-level `if`. A skipped job satisfies a required check; this one fails instead,
+    # except on a pull request from a fork (see the header).
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -113,11 +108,29 @@ jobs:
     env:
       ARC_RPC_URL: ${{ secrets.ARC_RPC_URL }}
     steps:
+      - name: ARC_RPC_URL present, or a pull request from a fork (IA3-004)
+        id: rpc
+        working-directory: ${{ github.workspace }}
+        env:
+          FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          if [ -n "$ARC_RPC_URL" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif [ "$FROM_FORK" = "true" ]; then
+            echo "::notice::fork lane not run: a pull request from a fork gets no secrets (ARC_RPC_URL). Re-run it on a branch of this repository."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::the ARC_RPC_URL secret is missing or empty; the fork lane (test/*/fork/*) must run here (IA3-004)."
+            exit 1
+          fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: steps.rpc.outputs.run == 'true'
         with:
           submodules: recursive
       - uses: foundry-rs/foundry-toolchain@82dee4ba654bd2146511f85f0d013af94670c4de # v1.4.0
+        if: steps.rpc.outputs.run == 'true'
         with:
           version: v1.7.1
       - name: make ci-fork (build -D warnings, the fork suites only; Arc, pinned block, read-only)
+        if: steps.rpc.outputs.run == 'true'
         run: make ci-fork

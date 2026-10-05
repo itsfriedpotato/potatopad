@@ -13,7 +13,8 @@ import time
 import urllib.error
 import urllib.request
 
-READ_METHODS = {"eth_call", "eth_getLogs", "eth_getBlockByNumber", "eth_getStorageAt", "eth_chainId", "eth_blockNumber"}
+READ_METHODS = {"eth_call", "eth_getLogs", "eth_getBlockByNumber", "eth_getStorageAt", "eth_getCode", "eth_chainId",
+                "eth_blockNumber"}
 # thirdweb first: its free getLogs range is 1,000 blocks; drpc's free plan refuses ranges much over ~500.
 DEFAULT_ENDPOINTS = ["https://5042.rpc.thirdweb.com", "https://arc.drpc.org"]
 
@@ -94,6 +95,9 @@ class Rpc:
 
     def eth_call(self, to, data, block):
         return self.call("eth_call", [{"to": to, "data": data}, hex(block)])
+
+    def code(self, addr, block):
+        return self.call("eth_getCode", [addr, hex(block)])
 
     def storage(self, addr, slot, block):
         return int(self.call("eth_getStorageAt", [addr, hex(slot) if isinstance(slot, int) else slot, hex(block)]), 16)

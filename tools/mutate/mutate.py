@@ -16,6 +16,10 @@ Verdicts:
 
 Score per target = killed / (generated - stillborn - equivalent).
 
+A kill by fuzz / invariant tests only is seed-dependent: results.json and the summary record every killing test, the
+flag `fuzzOnly` and the run's fuzz seed (IA-R3c 6). A list whose test set includes a fork suite (a `/fork/` path) needs
+ARC_RPC_URL: without it the runner refuses before cloning anything.
+
 Usage (from contracts-portal9/, or via `make mutate [TARGET=feerouter] [JOBS=2]`):
   python3 ../tools/mutate/mutate.py --all [--jobs 2] [--summary ../docs/portal9/audit/mutation/SUMMARY.md]
   python3 ../tools/mutate/mutate.py --target feerouter --only R1,R7
@@ -121,8 +125,45 @@ def classify(rc, out):
     return "KILLED"
 
 
+# A test's result line ends with its signature and a trailer: `name(types) (gas: N)` for a unit test, `name(types)
+# (runs: ...)` for a fuzz or invariant test. Measured on forge 1.7.1 (IA-R3c 6): a unit FAIL is one line,
+# `[FAIL: reason] name() (gas: N)`; a fuzz FAIL is one line whose reason carries `counterexample: ... args=[...]`, so it
+# holds `]` before the name (the old `^\[FAIL[^\]]*\] (\w+)\(` matched none of them); an invariant FAIL puts
+# `[Sequence]` lines between `[FAIL: reason]` and ` name() (runs: ...)`. So: from a `[FAIL` line on, the first line that
+# ends in a trailer names the test; the name is the LAST `] name(` (or indented `name(`) on that line whose remainder is
+# the signature and trailer, so a custom error or a string in the reason cannot pose as the name.
+_NAME = re.compile(r"(?:^\s+|\] )(\w+)\(")
+_TRAILER = re.compile(r"\) \((runs|gas): [^()]*\)\s*$")
+
+
 def failing_tests(out):
-    return sorted(set(re.findall(r"^\[FAIL[^\]]*\] (\w+)\(", out, re.M)))
+    """{name: "unit" | "fuzz"} for every failing test in `out` ("fuzz" = fuzz or invariant: a `runs:` trailer)."""
+    found, in_fail = {}, False
+    for line in out.splitlines():
+        if line.startswith("[FAIL"):
+            in_fail = True
+        elif line.startswith("[PASS"):
+            in_fail = False
+        if not in_fail:
+            continue
+        for m in reversed(list(_NAME.finditer(line))):
+            t = _TRAILER.search(line, m.end())
+            if t:
+                found[m.group(1)] = "fuzz" if t.group(1) == "runs" else "unit"
+                in_fail = False
+                break
+    return found
+
+
+def fuzz_seed(out):
+    m = re.search(r"^Fuzz seed: (0x[0-9a-fA-F]+)", out, re.M)
+    return m.group(1) if m else ""
+
+
+def fork_globs(spec):
+    """The list's test paths that are fork suites (they read Arc through ARC_RPC_URL; test/arc/ArcForkRpc.sol)."""
+    tests = [spec["tests"]] if isinstance(spec["tests"], str) else spec["tests"]
+    return [t for t in tests if "/fork/" in t]
 
 
 def run_target(spec, proj, args, log, only):
@@ -156,10 +197,20 @@ def run_target(spec, proj, args, log, only):
         v = classify(rc, out)
         if v == "SURVIVED" and m.get("equivalent"):
             v = "EQUIVALENT"
-        killers = failing_tests(out) if v in ("KILLED",) else []
-        results.append({"id": m["id"], "desc": m["desc"], "file": rel, "verdict": v, "seconds": round(dt),
-                        "killedBy": killers[:6], "equivalent": m.get("equivalent", "")})
-        log.write(f"{m['id']:>6} {v:<10} {dt:5.0f}s  {m['desc']}  {' '.join(killers[:3])}\n")
+        failed = failing_tests(out) if v in ("KILLED",) else {}
+        killers = sorted(failed)
+        # IA-R3c 6 (W2's Q8): a kill by fuzz / invariant tests only depends on the run's seed: record every killer's
+        # name, that it was fuzz-only, and the seed forge printed (`--fuzz-seed` reproduces it).
+        fuzz_only = bool(failed) and all(k == "fuzz" for k in failed.values())
+        r = {"id": m["id"], "desc": m["desc"], "file": rel, "verdict": v, "seconds": round(dt),
+             "killedBy": killers if fuzz_only else killers[:6], "equivalent": m.get("equivalent", "")}
+        if fuzz_only:
+            r.update({"fuzzOnly": True, "fuzzSeed": fuzz_seed(out)})
+        results.append(r)
+        if v == "KILLED" and not failed:
+            log.write(f"{m['id']}: KILLED but no failing test name was parsed from forge's output:\n{out[-3000:]}\n")
+        tag = f" [fuzz-only, seed {r['fuzzSeed']}]" if fuzz_only else ""
+        log.write(f"{m['id']:>6} {v:<10} {dt:5.0f}s  {m['desc']}  {' '.join(killers if fuzz_only else killers[:3])}{tag}\n")
         if v == "STILLBORN":
             log.write("\n".join(l for l in out.splitlines() if "Error" in l)[:2000] + "\n")
         log.flush()
@@ -218,6 +269,8 @@ def write_summary(path, specs, reports, args, base):
               "| ID | Mutant | Verdict | Killed by (first failing tests) |", "|---|---|---|---|"]
         for x in r["results"]:
             note = x["equivalent"] if x["verdict"] == "EQUIVALENT" else ", ".join(f"`{t}`" for t in x["killedBy"])
+            if x.get("fuzzOnly"):
+                note += f" (fuzz-only kill, seed `{x.get('fuzzSeed') or 'not printed'}`)"
             L.append(f"| {x['id']} | {x['desc']} (`{os.path.basename(x['file'])}`) | {x['verdict']} | {note} |")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
@@ -247,6 +300,14 @@ def main():
         print(f"mutate: {len(specs)} lists, {sum(len(s['mutants']) for s in specs)} mutants, all valid")
         return
     only = set(args.only.split(",")) if args.only else None
+    # IA-R3c 6 (W2's Q8): a list whose test set includes a fork suite cannot run without ARC_RPC_URL (every fork suite
+    # reads it, with no public fallback: its baseline would fail at setUp, after the scratch clones). Fail fast.
+    if not os.environ.get("ARC_RPC_URL"):
+        forked = [f"{s['key']} ({', '.join(fork_globs(s))})" for s in specs if fork_globs(s)]
+        if forked:
+            die("ARC_RPC_URL is not set, and these lists' test sets include fork suites (test/*/fork/*), which read Arc "
+                "mainnet through it:\n  " + "\n  ".join(forked) + "\nexport ARC_RPC_URL=<an Arc RPC endpoint> and "
+                "re-run, or pick other targets with --target.")
 
     tmp = os.environ.get("TMPDIR") or tempfile.gettempdir()
     base = os.path.join(tmp, "argus-mutate", datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))

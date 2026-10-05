@@ -7,7 +7,7 @@ It writes `docs/portal9/deploy/portal9-deploy-config.json`, which the deploy scr
 `contracts-portal9/test/deploy/fork/ArgusV6DeployConfig.t.sol` applies on a fork.
 
 **Read-only.** `rpc.py` sends only `eth_call`, `eth_getLogs`, `eth_getBlockByNumber`, `eth_getStorageAt`,
-`eth_chainId` and `eth_blockNumber`, and refuses any other method before a request is made. No key, no signing.
+`eth_getCode` (the Safe contracts' code hashes, IA-R3b), `eth_chainId` and `eth_blockNumber`, and refuses any other method before a request is made. No key, no signing.
 Python 3 standard library only (`rpc.py` carries a pure-Python keccak-256 for the v4 pool-state slots).
 
 ## Run
@@ -23,6 +23,9 @@ python3 tools/deploy-config/measure.py --head-block 24004120 --write
 
 # P7: propose from the head (or any block); the fork test then needs its PIN moved to the same block
 python3 tools/deploy-config/measure.py --block <head> --no-head --write
+
+# IA-R3d 2: --config <path> makes --write (and --safe-only --write) read and write that file, keeping its addresses
+python3 tools/deploy-config/measure.py --config docs/portal9/deploy/portal9-deploy-config.anvil.json --safe-only --write
 
 # Check the written file on a fork (reads ARC_RPC_URL only, no fallback: v2.23 §0.15 R17d Q5)
 cd contracts-portal9 && forge test --match-path test/deploy/fork/ArgusV6DeployConfig.t.sol -vv

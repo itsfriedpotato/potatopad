@@ -1,0 +1,737 @@
+# IA-R3 (W3): deploy and system fixes, docs to v2.24
+
+Branch `portal9/ia-fix-3`, from `origin/portal9/ia-base` (`4f507edc`) with `--no-ff` merges of `origin/portal9/ia-1`
+(`3471bb2e`), `ia-2` (`86f96918`) and `ia-3` (`c1937550`). All four heads were checked after `git fetch`, and all
+matched. The tree was clean. The three merges had **no conflicts**. Spec: `ARGUS_PORTAL9_PRD_FINAL_v2.24_2026-10-04.md`,
+222,254 bytes, SHA-256 `3a9c5bf5b2c0a51c6d32365099f12e95d7788392ae330663cdc0a5fe7a72923b` (both measured, both match).
+§0.16 governs where it differs from the body.
+
+Nothing was deployed, no key exists, nothing was pushed, and no history was rewritten. RPC use was read-only
+(`https://5042.rpc.thirdweb.com`). No anvil was started, because no test needed one. `src/` and the other windows' test
+files are untouched (`git diff --stat 17cb0643 HEAD -- contracts-portal9/src` is empty).
+
+## Commits
+
+| # | Commit | Item |
+|---|---|---|
+| 1 | `8828d62f` | Docs: the v2.24 copy, README lines 3 and 6, the v2.23 history row and the sentence under the table, REQUIREMENTS line 3, the `p5diff:` bullet |
+| 2 | `67d260e3` | IA3-005 (Medium): the deploy gate and the checker verify the Safe |
+| 3 | `54a6a050` | IA3-003 (Low): `auto_detect_remappings = false` |
+| 4 | `2ef04d74` | IA3-006 (Info) and IA2-002 (Medium, checker side): the checker additions, `tools/portal9-deploy check`, runbook §5.3 |
+| 5 | `a7eebf74` | IA3-004 (Info): the fork CI job fails without the secret, except on PRs from forks |
+| 6 | `d02db3b4` | IA-0 Q2: `measure.py`'s usage text |
+| 7 | this file | Report |
+
+**Files changed outside the enumerated list**, because the items required them:
+- `docs/portal9/deploy/portal9-deploy-config.json`. Fix 1 says "record it in the config". Fix 3 asserts the desk
+  settings "from the config", which had none.
+- `docs/portal9/PORTAL9_DEPLOY_SCRIPTS_REPORT.md` (§3.4, §5.1, §5.3). Fix 3 makes the runbook require the checker.
+
+## Docs (commit 1)
+
+- The spec copy is `cmp` identical to `outputs/`. README lines 3 and 6 and REQUIREMENTS line 3 are exactly the given
+  text.
+- v2.23 has a history row: 213,538 bytes, `791471c6…77882`. I re-checked that the copy here is `cmp` identical.
+- The sentence under the table now covers v2.8 to v2.23 and records the v2.24 copy.
+- `AUDIT_REGRESSION_MAP.md`: the `p5diff:` bullet now says the branch was merged into `ia-base` by IA-0 (`7aee7f37`,
+  merging `95321a22`). The map cites exactly one `p5diff:` test, and it exists at that path on `ia-base` (checked).
+
+## Fix 1: IA3-005, the Safe (commit 2)
+
+**Diff.**
+- `script/Portal9DeployBase.sol`: `_requireReady` ends with `_requireSafe(c)`. The silent `try/catch {}` is gone.
+- `_safeChecks(c)` returns seven checks. Each is a low-level staticcall or a `vm.load`, and a revert or short return
+  data **fails** the check:
+
+| # | Check | How it is read |
+|---|---|---|
+| 0 | `getOwners()` answers with at least one owner | staticcall |
+| 1 | The deploy key is not an owner | the existing message is kept |
+| 2 | `getThreshold() ≥ 2` | staticcall |
+| 3 | No module | `getModulesPaginated(0x1, 1)` returns an empty page |
+| 4 | No guard | slot `keccak256("guard_manager.guard.address")` is zero |
+| 5 | The singleton is a configured v1.4.1 singleton | slot 0 is in `safeChecks.singletons` |
+| 6 | The version is 1.4.1 | `VERSION()` returns `"1.4.1"` |
+
+- `_requireNonNull` refuses an empty singleton list.
+- The checker logs each of the same seven checks (`_checkSafe`).
+- Config: a new `safeChecks` block lists Safe `0x41675C099F32341bf84BFc5382aF534df5C7461a` and SafeL2
+  `0x29fcB43b46531BcA003ddC8FCB67FFE91900C762`. Both answer `VERSION()` = `"1.4.1"` on Arc. I read them with
+  `measure.py`'s new `measure_safe` (eth_call at block 23,926,200), and the tool now emits the block on `--write`. The
+  factory and fallback handler are also present at the fork pin and at the head (24,304,709).
+
+**Tests.**
+- `test/ia/IA3DeployChecks.t.sol` (offline) has 13 tests, all passing:
+  - The two IA-3 PoCs are flipped: `test_IA3_005_requireReadyRefusesANonSafe` and
+    `…RefusesASafeWithAModuleAndThresholdOne`.
+  - One control passes.
+  - There is one test per refusal: `getOwners` reverting, no owners, the deploy key as an owner, threshold 1, a module,
+    `getModulesPaginated` reverting, a guard, a singleton not in the config, version 1.5.0, an empty singleton list.
+- `test/deploy/fork/` now uses a **real Safe v1.4.1 proxy**, built by the new `SafeV141.sol`:
+  - It is created with Arc's SafeProxyFactory: 2-of-3, SafeL2 singleton, CompatibilityFallbackHandler.
+  - The canary batches run as real `execTransaction` calls with two owners' approvals. The R18 stand-in checked no
+    signatures. Canary Safe transactions measured 10.73M–10.90M gas, under the test's 15M limit.
+  - `_refuseSafesOnTheFork` refuses, on Arc's real contracts: R18's `StandInSafe`, a v1.4.1 Safe with threshold 1, one
+    that enabled a module by a Safe transaction, one with a guard, and one whose singleton the config does not list. A
+    2-of-3 Safe on the other (L1) singleton passes.
+  - The checker reports a module, alongside an existing tamper, as exactly 2 mismatches.
+
+**What I chose.** I accept **both** v1.4.1 singletons, Safe and SafeL2. v2.24 says "the Safe v1.4.1 singleton" without
+choosing between them. Both are on Arc, and they share a storage layout and a guard slot. Question 1 asks whether to
+narrow this to one.
+
+## Fix 2: IA3-003, remappings (commit 3)
+
+**Diff.**
+- `foundry.toml` gains `auto_detect_remappings = false`, with a comment recording M's sign-off. The compiler settings
+  are unchanged.
+- The declared list has **8** entries. IA-3 said "declares 9", but one line in that block is a comment. I measured the
+  build-info of the last build before the change: all 310 source units resolve through these 8, and none sits under a
+  nested `lib/`.
+- After the change, every contract's metadata embeds exactly these 8 remappings. Before, it embedded 15 (measured
+  again here), and 3 of those pointed at directories that are absent here.
+
+**Test.** `test/ia/IA3_003_build_env.sh` is now a regression test. It ran offline in 11 s and exited 0. It builds
+LineControl, UniV4SpotReader and LaneExecutor four ways:
+
+| Build | Setup | Result |
+|---|---|---|
+| A | this checkout | baseline |
+| B | a copy with all 8 nested `lib/**/remappings.txt` files deleted | **byte-identical to A** |
+| C | a copy whose nested libs carry extra phantom remapping files | **byte-identical to A** |
+| D | the control: C with `FOUNDRY_AUTO_DETECT_REMAPPINGS=true` | **differs from A** (15 remappings), so the comparison is sensitive |
+
+A embeds exactly `foundry.toml`'s list. A's three artifacts are also byte-identical to the full `make ci` build's.
+
+**The cache caveat (measured).**
+- After this one-line change, `forge build` printed "No files changed, compilation skipped". `out/` kept the old
+  artifacts, still with 15 remappings, while `forge config` resolved 8.
+- My first two `make ci` attempts at this commit were therefore invalid. I stopped them, ran `forge clean`, and
+  rebuilt: 305 files in 874 s.
+- **Any checkout that built before this commit must `forge clean`.** CI is unaffected because it starts from a fresh
+  checkout. See question 6.
+
+### Stale evidence
+
+Nothing below was regenerated. v2.24 schedules all of it for the P7-prep re-run.
+
+- `docs/portal9/deploy/portal9-predicted-addresses.anvil.json`: **16 of 16** stage-A addresses differ.
+  - I re-predicted them with this build, using `PredictPortal9Line` on a temporary copy of the anvil config with
+    `safeChecks` added. The copy was deleted afterwards.
+  - The constructor args are unchanged, so the move is entirely the bytecode. For example, LineControl moves from
+    `0xFC45…b77C` to `0x923D…06c1`.
+  - The Portal moves too, because its init code embeds the moved line addresses.
+- Every Safe bundle built from those addresses (22 files: 11 `.anvil.json` plus their `.md` notes):
+  - `portal9-safe-bundle-configure` and `-baskets`;
+  - `-canary-{USDC,EURC,cirBTC,WETH,ARGUS,bUSDC-EURC,bUSDC-ARGUS}`, whose hook salts were mined against the old
+    HookFactory;
+  - `-canary-fund` and `-canary-claims`, whose escrows and tokens derive from the old Portal.
+- `portal9-rehearsal-log.anvil.txt` contains all 17 old addresses.
+- Cited addresses in `PORTAL9_R18_REHEARSAL.md` and `PORTAL9_DEPLOY_SCRIPTS_REPORT.md` (one each).
+- `portal9-deploy-config.anvil.json` lacks `safeChecks`, so the scripts now refuse to load it. Its stand-in Safe is the
+  R18 `StandInSafe`, which the gate now refuses (IA-0 Q4 already scheduled it for the P7-prep re-run).
+- `tools/portal9-rehearsal` still deploys `StandInSafe` and calls its `exec`. **Unchanged** (see question 5):
+  - Rewriting it now could not be run without regenerating the rehearsal.
+  - At the re-run it needs to create the Safe through Arc's SafeProxyFactory and run each batch via `execTransaction`
+    with two owners' approvals. `SafeV141.sol` shows both.
+  - `StandInSafe` stays in the test file only for that tool, and its NatSpec now says the gate refuses it.
+
+**Tests that compare the build with committed anvil evidence.** There is only one: the IA3-003 script. It still
+computes LineControl's address from the committed anvil salt and args, and prints it beside the committed one. It no
+longer requires them to differ (that was the PoC). It reports the move as stale evidence, and its pass condition is
+the reproducibility property. No forge test reads the anvil files.
+
+## Fix 3: IA2-002 (checker side) and IA3-006 (commit 4)
+
+**Two entry points.** The Portal can be re-derived only from the build linked to `ArgusV6LaunchMath`'s address. The
+line can be re-predicted only from the plain build. Since `--libraries` changes every contract's metadata (v2.20 R17
+Q5), the two cannot meet in one compilation. The checker therefore has two halves:
+- `CheckPortal9` (plain build) checks the line, wiring, config, Safe, signers, desk and pools.
+- `CheckPortal9Portal` (new, linked build) checks the Portal's CREATE2 address re-derived from that build, its
+  immutables, the Safe and the pause.
+- `tools/portal9-deploy check --rpc-url` runs both and fails if either does.
+- The fork harness runs both halves in one build (`_check`). `checkParts` runs each half alone.
+
+**New checks.**
+- The Portal's immutables: `deployer`, `poolManager`, `positionManager`, `universalRouter`, `lineControl`,
+  `quoteRegistry`, `feeRouter`.
+- **IA2-002:** `FeeRouter.basketFactory()` answers `isBasket(address(0)) == false`. This is a staticcall, so a revert
+  fails the check.
+- **The signer set:**
+  - `signers()` equals `line.identitySigners.signers` (3, ascending).
+  - The config's count is 3 and its threshold is 2.
+  - The on-chain threshold is 2.
+  - Signing is not paused.
+- **The desk:** `params()` equals the new `line.takeoverDesk` block. It holds the constructor's defaults, which
+  `measure.py` now emits.
+- **Every price-pool field:** `kind`, `reader`, `currentPriceOnly`, `quoteIsToken0`, `usdDecimals`, window and floor.
+  For the pool: a TWAP pool is checked against its config address with id 0; a v4 pool against the PoolManager with
+  its id.
+- From IA3-006's list, because §0.16 says "all of these":
+  - each quote's `symbolHash` equals keccak of its config name;
+  - the pauser is neither the Safe nor a Safe owner.
+- **Not done:** "the absence of anything extra" (other quotes, venues, readers, factories, Zap pools). Mappings are not
+  enumerable, and only events show those entries (question 8).
+
+**Runbook (`PORTAL9_DEPLOY_SCRIPTS_REPORT.md` §5.3).**
+- The Safe's signer set (now step 9) comes **before** the checker (step 10, both builds).
+- Step 12.11 requires the checker to pass again immediately before the final `unpause`. A failing checker means no
+  unpause.
+- §3.4 and §5.1 are updated to match.
+
+**Tests (fork; 12 passed in the deploy suites, 5 min 39 s).**
+- In `safeBundleThenChecker`, after bundle 1 the checker reports **exactly 2** mismatches: the two on-chain signer
+  checks. After the Safe's `setSignerSet` it reports 0.
+- The new `test_deployScripts_checkerRefusesEachNewCheck` first passes the stand-in, including each half alone. It then
+  makes 10 tampers, each reported alone with its own message:
+
+| # | Tamper | Mismatches reported |
+|---|---|---|
+| 1 | Signer set differs from the config | 1 |
+| 2 | Threshold 3 | 1 |
+| 3 | Signing paused | 1 |
+| 4 | Config lists 0 signers | 2: its count and the comparison |
+| 5 | Desk fee 251 USDC | 1 |
+| 6 | EURC re-registered through a reader the line did not deploy | 2: the venue's reader, as before, and pool 0's stored reader, new |
+| 7 | `isBasket(0)` returns true, or reverts | 1 each |
+| 8 | A config the Portal was not built from | 1 per half: the immutable in the plain half, the re-derived address in the linked half |
+| 9 | Pauser added as a Safe owner by a Safe transaction | 1 |
+| 10 | EURC's symbol hash | 1 |
+
+- The pass state is restored at the end.
+- **A mistake I caught:** my first case 9 changed the config's pauser. That moves LineControl's constructor args, so it
+  "passed" on the address check instead of the pauser check. I reworked it so the Safe adds the pauser as an owner.
+
+## Fix 4: IA3-004, the workflow (commit 5)
+
+The `detect-rpc` job and the `fork` job's job-level `if` are removed. The `fork` job always runs. Its first step works
+in the workspace before checkout, and covers three cases:
+
+| Case | What happens | Why |
+|---|---|---|
+| `ARC_RPC_URL` set | `run=true`; checkout, toolchain and `make ci-fork` run; the job's result is theirs | normal path |
+| Secret empty on a `pull_request` whose head repository ≠ `github.repository` (a fork) | `::notice::`, `run=false`; the other steps are skipped by their step-level `if`; **the job passes** | GitHub passes no secrets to a fork's PR, so it cannot run; v2.24 exempts it. A maintainer re-runs it on a branch here. |
+| Secret empty on a PR from a branch here, or on `workflow_dispatch` | `::error::`, exit 1; **the job fails** | the IA3-004 fix: a missing secret can no longer pass as a skip |
+
+**Shown.**
+- Ruby's YAML loader parses the file: jobs `gate`, `invariants`, `fork`; triggers `pull_request` on `portal9/**` and
+  `workflow_dispatch`. Ruby's YAML 1.1 reads the `on:` key as boolean `true`; that is a quirk of the loader, not a
+  defect in the file.
+- I extracted the step's script and ran it under bash for the three cases. The results were `run=true` with exit 0,
+  `run=false` with exit 0 and the notice, and exit 1 with the error.
+- `actionlint` and `yamllint` are not installed. The workflow has not yet run on GitHub.
+
+## Fix 5: IA-0 Q2 (commit 6)
+
+`measure.py`'s docstring, which is its `--help` text, now says three things:
+- It is a hand-run tool, like `p4b-crank-replay`, `portal8-baseline` and `v4-pin`.
+- CI and `make` never run it (I checked the Makefile and the workflow).
+- It keeps its fallbacks: `ARC_RPC_URL`, then thirdweb, then drpc. The fork tests use `ARC_RPC_URL` only.
+
+## Results (this machine; another window was compiling concurrently)
+
+| Run | Result | Wall time |
+|---|---|---|
+| `make ci`, commit 1 (cold build) | exit 0; 486 passed, 0 failed, 50 suites | 17 min 19 s |
+| `make ci`, commit 2 | exit 0; 497 passed, 0 failed | 5 min 16 s |
+| `make ci`, commit 3 (after `forge clean`; 305 files compiled in 874 s) | exit 0; 497 passed, 0 failed | 17 min 50 s |
+| `bash test/ia/IA3_003_build_env.sh`, commit 3 | exit 0 | 11 s |
+| `make ci`, commit 4 | exit 0; 497 passed, 0 failed | 4 min 56 s |
+| `make ci`, commit 5 | exit 0; 497 passed, 0 failed | 3 min 21 s |
+| `make ci`, commit 6 | exit 0; 497 passed, 0 failed | 6 min 59 s |
+| `test/deploy/fork/*`, commit 2 | 11 passed, 0 failed | 4 min 49 s |
+| `test/deploy/fork/*`, commit 4 | 12 passed, 0 failed | 5 min 39 s |
+| `make ci-fork`, final (parallel) | exit 2: 97 passed, **12 failed, every failure an HTTP 429** from thirdweb's public RPC (no assertion failed; another window shares the endpoint) | 22 min 42 s |
+| the fork suites again, backing off (`forge test --match-path 'test/*/fork/*' --rerun --threads 1`) | exit 0: **123 passed, 0 failed, 19 suites** (the whole fork set; the parallel run counted a suite whose `setUp` fork got a 429 as one failure) | 5 min 13 s (warm RPC cache) |
+
+- +11 tests in `make ci` (486 → 497) are the IA3-005 tests: 13, up from 2 PoCs.
+- The +1 fork test is `checkerRefusesEachNewCheck`.
+- **RPC cache.** One fork run (commit 2) left its RPC cache in `~/.foundry/cache/rpc`. I had wrongly set
+  `FOUNDRY_CACHE_PATH`, which relocates the *compiler* cache. Every later fork run used `HOME=$TMPDIR/p9home`, with the
+  svm directory symlinked, so the RPC cache stays under `$TMPDIR`.
+
+## Questions
+
+1. **Safe version on Arc.** I measured the Portal 8 treasury Safe `0x1D79…767f`. It is a **v1.5.0** proxy: singleton
+   `0xEdd1…7C7e`, `VERSION()` "1.5.0", threshold 3. If M creates the Portal 9 Safe in Safe{Wallet} today, it will
+   probably be v1.5.0, and the gate will refuse it.
+   - Option A: create the Safe as v1.4.1 explicitly, with the Safe CLI or SDK against the v1.4.1 factory.
+   - Option B: admit v1.5.0. It adds module guards, which §7 mentions ("or a module guard"), so the module and guard
+     checks would need a design.
+
+   I also accept both v1.4.1 singletons, Safe and SafeL2. Should this narrow to one?
+2. **Fallback handler.** It is not checked. In v1.4.1 a fallback handler cannot act as the Safe, but a non-standard one
+   changes what the Safe answers. Should it be pinned to CompatibilityFallbackHandler 1.4.1 (`0xfd07…Ec99`)?
+3. **Pauser as a Safe owner.** The checker refuses it (IA3-006's list), but the deploy gate does not, because §0.16's
+   gate list does not include it. Should the gate refuse it too, and also the hot EOA? The config has no field for the
+   hot EOA.
+4. **Signers before the checker.** The checker now fails until the Safe sets the signer set. The runbook moves
+   `setSignerSet` before the checker and re-runs the checker before the final unpause. Is that the order M wants? Also,
+   the config's `line.identitySigners.signers` must be filled (3, ascending) before step 10.
+5. **`tools/portal9-rehearsal`.** It still uses the R18 `StandInSafe`, which the gate refuses. Should its rewrite to a
+   real Safe v1.4.1 proxy with `execTransaction` batches belong to the P7-prep re-run, with the anvil config (IA-0 Q4)?
+6. **Stale build caches.** Should the runbook's §5.3 step 1 add `forge clean` (or a fresh clone), given the measured
+   cache behaviour above? It already says "clean checkout".
+7. **Desk settings in the config.** `line.takeoverDesk` mirrors the constructor's defaults. If M wants other launch
+   values, a bundle-1 call is needed, which v2.24 does not have.
+8. **Absence of anything extra** (IA3-006). This is not checkable from views. It needs an event-log scan over the deploy
+   blocks, from a tool rather than a forge script. Should it be built, or should it stay a manual review of the
+   bundles' events?
+
+## IA-R3b (W3): four follow-ups
+
+Same branch, from `7eb729a4`. M's answers to the questions above govern where they differ from §0.16's "Safe v1.4.1"
+wording. They will be recorded in the post-verify spec bump. Nothing was deployed, no key exists, nothing was pushed,
+and no history was rewritten. RPC use was read-only (`https://5042.rpc.thirdweb.com`; fork runs used
+`HOME=$TMPDIR/p9home`, so the RPC cache stayed under `$TMPDIR`). `src/`, `HookSaltMiner.sol` and `MineHookSalt.s.sol`
+are untouched (`git diff --stat 7eb729a4 HEAD -- contracts-portal9/src contracts-portal9/script/HookSaltMiner.sol
+contracts-portal9/script/MineHookSalt.s.sol` is empty).
+
+| # | Commit | Item |
+|---|---|---|
+| 1 | `167a1533` | Q1: admit Safe v1.4.1 and v1.5.0, plain and L2; a v1.5.0 proxy has no module guard |
+| 2 | `2f08c40d` | Q2: the fallback handler is zero or the CompatibilityFallbackHandler of the Safe's version |
+| 3 | `7020861c` | Q3: the deploy gate refuses a pauser that is a Safe owner |
+| 4 | `dc629dd4` | Q6: runbook §5.3 step 1 is a fresh clone, and `forge clean` comes before every build |
+| 5 | this section | Report |
+
+### What Arc serves (measured)
+
+I read each contract at the fork pin 23,926,200 and at head 24,322,793, with `eth_call VERSION()` and `eth_getCode`.
+Each runtime code hash equals the canonical deployment's `codeHash` in `safe-global/safe-deployments`
+(`src/assets/v1.4.1|v1.5.0/*.json`, fetched from `main`). The code is identical at both blocks.
+
+| Contract | Address | `VERSION()` | Runtime code hash (= safe-deployments) | Bytes |
+|---|---|---|---|---|
+| Safe v1.4.1 | `0x41675C099F32341bf84BFc5382aF534df5C7461a` | "1.4.1" | `0x1fe2df85…e1c4` | 23,579 |
+| SafeL2 v1.4.1 | `0x29fcB43b46531BcA003ddC8FCB67FFE91900C762` | "1.4.1" | `0xb1f92697…81ff` | 24,421 |
+| Safe v1.5.0 | `0xFf51A5898e281Db6DfC7855790607438dF2ca44b` | "1.5.0" | `0xdda019cb…20f2` | 21,451 |
+| SafeL2 v1.5.0 | `0xEdd160fEBBD92E350D4D398fb636302fccd67C7e` | "1.5.0" | `0x18019322…72dc` | 22,231 |
+| CompatibilityFallbackHandler v1.4.1 | `0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99` | none (reverts) | `0x7c6007a5…42f9` | 5,637 |
+| CompatibilityFallbackHandler v1.5.0 | `0x3EfCBb83A4A7AfcB4F68D501E2c2203a38be77f4` | none (reverts) | `0x3c6a85bc…8bbc` | 6,294 |
+| SafeProxyFactory v1.4.1 (tests) | `0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67` | | `0x50c3cdc4…3317` | 3,054 |
+| SafeProxyFactory v1.5.0 (tests) | `0x14F2982D601c9458F93bd70B218933A6f8165e7b` | | `0x967dae4c…4529` | 3,321 |
+| Safe v1.3.0 (tests: a version to refuse) | `0xd9Db270c1B5E3Bd161E8c8503c55cEABeE709552` | "1.3.0" | not compared | 22,958 |
+
+- **The handlers answer no `VERSION()`.** Their version therefore rests on the code-hash match, and `measure.py`
+  checks that hash, not a call.
+- **The Portal 8 treasury Safe** `0x1D79…767f` reads as follows:
+  - slot 0 = SafeL2 v1.5.0;
+  - the fallback handler slot = CompatibilityFallbackHandler v1.5.0;
+  - the module-guard and guard slots are empty.
+
+  This is the shape Safe{Wallet} creates today, and the new gate admits it (threshold and owners aside).
+- **`safeChecks` in `portal9-deploy-config.json`** is now written by `measure.py --safe-only --write`. The flag is new:
+  it replaces only that block and leaves every other key byte-identical (checked with `git diff`). The block records:
+  - `singletons`, `singletonNames`, `singletonVersions`, `singletonCodeHashes` (four each);
+  - `fallbackHandlers`, `fallbackHandlerNames`, `fallbackHandlerVersions`, `fallbackHandlerCodeHashes` (two each);
+  - `measuredAtBlock` 23,926,200.
+
+  The old single `"version": "1.4.1"` key is gone, and nothing read it. `rpc.py` now also allows `eth_getCode`, which
+  is read-only.
+
+### Item 1 (Q1): v1.4.1 and v1.5.0
+
+- **The version set is compiled in.** `_safeVersionAdmitted` accepts "1.4.1" and "1.5.0" and nothing else. A config
+  cannot widen it: `_requireNonNull` refuses a `singletonVersions` entry outside the set, and it refuses a list that does
+  not give one version per singleton.
+- **Check 6.** The proxy's `VERSION()` must equal the config version of its own singleton (slot 0), and that version
+  must be admitted. A v1.5.0 singleton answering "1.4.1" is refused.
+- **Check 7 (new).** For v1.5.0, `MODULE_GUARD_STORAGE_SLOT` must be empty. The slot is
+  `0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947`, which is
+  `keccak256("module_manager.module_guard.address")`.
+  - Source: safe-smart-account tag `v1.5.0`, `contracts/base/ModuleManager.sol` line 65. `setModuleGuard` writes it at
+    line 258.
+  - The fork test also checks this empirically: after a real v1.5.0 Safe's `setModuleGuard` transaction, the guard's
+    address is in that slot.
+  - v1.4.1 has no module guard, so its slot is not read.
+- **Fail closed.** While the version is not established (check 6 fails), checks 7 and 8 fail too.
+
+### Item 2 (Q2): the fallback handler
+
+- **Check 8 (new).** `FALLBACK_HANDLER_STORAGE_SLOT` (`0x6c9a6c4a…18d5`, `keccak256("fallback_manager.handler.address")`)
+  must be zero or a `fallbackHandlers` entry whose version equals the Safe's. The slot is at
+  `contracts/base/FallbackManager.sol` line 14 in v1.4.1 and line 13 in v1.5.0.
+- **Config refusals.** A null handler, an unadmitted handler version, or a length mismatch is refused.
+
+### Item 3 (Q3): the pauser
+
+- **Check 9 (new)** is in `_safeChecks`, so `_requireReady` refuses a pauser that is a Safe owner. The checker reports it
+  through `_checkSafe`.
+- **The checker's separate getOwners loop is removed**, along with its now-unused `ISafe141` import. It keeps "the
+  pauser is not the Safe".
+- `checkerRefusesEachNewCheck` case 9 still counts exactly 1 mismatch.
+
+### Item 4 (Q6): the runbook
+
+- **§5.3 header.** It now says to run `forge clean` in `contracts-portal9` before every build: each `tools/portal9-deploy`
+  subcommand (each runs `forge build` or `forge script`), the simulation and the broadcast of steps 4 and 5, and the
+  checker.
+- **The cited reason is the cache caveat measured above.** After the `auto_detect_remappings` change, forge printed "No
+  files changed, compilation skipped", and `out/` kept 15 remappings while `forge config` resolved 8.
+- **Step 1** starts with a fresh `git clone`, `git checkout <audited commit>`, `git submodule update --init --recursive`,
+  then `forge clean`.
+- **§5.1's Safe and Pauser rows** now state the IA-R3b rules. This is outside item 4's wording. I put it in that commit
+  because those rows would otherwise contradict items 1 to 3.
+
+### Tests
+
+The offline tests are in `test/ia/IA3DeployChecks.t.sol` and run in `make ci`: 13 before, 22 now. They use the mock;
+its checks now come back as dynamic arrays, so the tests no longer hard-code the number of checks.
+
+| Test | Item | Shows |
+|---|---|---|
+| `test_IA_R3b_requireReadyAcceptsASafeV150Shape` | 1 | a v1.5.0 proxy passes (control) |
+| `test_IA_R3b_refusesAV150ModuleGuard` | 1 | refusal: module guard set |
+| `test_IA_R3b_refusesAV150SingletonAnsweringAnotherVersion` | 1 | refusal: v1.5.0 singleton answering "1.4.1" or "1.5.1" |
+| `test_IA3_005_refusesAnotherVersion` (updated) | 1 | refusal: v1.4.1 singleton answering "1.3.0" or "1.5.0" |
+| `test_IA_R3b_refusesAConfigVersionOtherThan141Or150` | 1 | refusal: config records "1.3.0"; length mismatch |
+| `test_IA_R3b_acceptsEachVersionsOwnFallbackHandler` | 2 | each version's own handler passes (control; zero is the mocks' default) |
+| `test_IA_R3b_refusesAnUnlistedFallbackHandler` | 2 | refusal: unlisted handler (both versions) |
+| `test_IA_R3b_refusesTheOtherVersionsFallbackHandler` | 2 | refusal: the other version's handler (both ways) |
+| `test_IA_R3b_refusesABadFallbackHandlerConfig` | 2 | refusal: unadmitted handler version, null handler, length mismatch |
+| `test_IA_R3b_refusesThePauserAsAnOwner` | 3 | refusal: pauser an owner (v1.4.1 and v1.5.0 shapes) |
+
+The fork tests are in the new file `test/deploy/fork/SafeVersionsFork.t.sol`, on real Arc contracts. Each Safe comes
+from its own version's SafeProxyFactory, and each change is a Safe transaction with two owners' approvals. The fixture
+`SafeV141.sol` now also creates v1.5.0 and v1.3.0 proxies.
+
+| Test | Item | Shows |
+|---|---|---|
+| `test_IA_R3b_configListsV141AndV150Singletons` | 1 | the committed config's four singletons and versions |
+| `test_IA_R3b_gateAdmitsV141AndV150Proxies` | 1 | a 2-of-3 on each of the four singletons passes |
+| `test_IA_R3b_gateRefusesAV150ModuleGuard` | 1 | `setModuleGuard` lands in the cited slot; refused; cleared, passes (plain and L2) |
+| `test_IA_R3b_gateRefusesAV130Proxy` | 1 | a real v1.3.0 proxy: refused as unlisted, refused when recorded "1.3.0", refused on `VERSION()` when mislabelled "1.5.0" |
+| `test_IA_R3b_gateRefusesAVersionMismatch` | 1 | a real v1.5.0 proxy under a config calling its singleton 1.4.1: refused |
+| `test_IA_R3b_gateChecksTheFallbackHandler` | 2 | created with its own handler: passes; the other version's handler or another contract: refused; zero: passes (v1.4.1 and v1.5.0) |
+| `test_IA_R3b_gateRefusesThePauserAsAnOwner` | 3 | the Safe adds the pauser: refused; removes it: passes (v1.4.1 and v1.5.0) |
+
+`ArgusV6DeployScripts.t.sol` changes in two places:
+- `_refuseSafesOnTheFork` gives its one-singleton config one version;
+- the committed config has four singletons.
+
+### Results (this machine)
+
+| Run | Result | Wall time |
+|---|---|---|
+| `make ci`, commit 1 | exit 0; **501** passed, 0 failed, 50 suites | 3 min 1 s |
+| `make ci`, commit 2 | exit 0; **505** passed, 0 failed | 4 min 30 s |
+| `make ci`, commit 3 | exit 0; **506** passed, 0 failed | 4 min 3 s |
+| `make ci`, commit 4 | exit 0; 506 passed, 0 failed | 4 min 52 s |
+| `make ci`, this report | exit 0; 506 passed, 0 failed | 3 min 25 s |
+| `test/deploy/fork/*` `--threads 1`, commit 1 | 16 passed, **1 failed: an HTTP 429** in `gateRefusesAV130Proxy`'s fork read (no assertion failed) | 15 s |
+| the same suite after a 60 s back-off | 5 of 5 passed (`SafeVersionsFork`) | under 1 s of tests |
+| `test/deploy/fork/*` `--threads 1`, commit 2 | 18 passed, 0 failed | 5 s |
+| `test/deploy/fork/*` `--threads 1`, commit 3 (includes a 156 s recompile) | 19 passed, 0 failed | 2 min 31 s |
+| `test/deploy/fork/*` `--threads 1`, HEAD (warm RPC cache) | **19 passed, 0 failed, 3 suites** | 5 s |
+| `measure.py --safe-only` at the pin and at 24,322,793 | 4 singletons + 2 handlers = canonical, both blocks | 33 s (back-off on 429s), then 4 s cached |
+
+- `make ci` went from 497 to 506. The +9 are the offline tests above: 4 in commit 1, 4 in commit 2, 1 in commit 3.
+- The deploy fork set went from 12 to 19. The +7 are `SafeVersionsFork`.
+- Each incremental `forge build` after a script change took about 156 s. That is outside the 4 to 5 min `make ci`
+  figures, which compiled nothing new.
+
+### Questions
+
+1. **The cost of `forge clean` before every build.**
+   - A cold build of this tree took 874 s in IA-R3. §5.3 now cleans before about 9 builds: step 3 ×3, steps 4 and 5
+     ×2 each, step 10, and step 12.2. That is roughly 2 hours of compiling on deploy day.
+   - A fresh clone at a fixed commit has no `out/` or `cache/`, so only its first build can be affected by a stale
+     cache, and only if `foundry.toml` changes after that.
+   - Keep "before every build" as answered, or "once, after the clone, and again after any `foundry.toml` change"?
+2. **Singleton code in the gate.** The config records each singleton's code hash. The gate does not check it: it trusts
+   the canonical address, whose code `measure.py` verified at the pin and at head. Adding `extcodehash(singleton) ==
+   singletonCodeHashes[i]` costs one read. Add it?
+3. **The hot EOA** (the second half of IA-R3 Q3). M's answer covers the pauser only. The config still has no hot-EOA
+   field, so neither the gate nor the checker can refuse it as an owner. Leave it out?
+4. **The anvil config** still has no `safeChecks` (IA-R3, stale evidence). At the P7-prep re-run it needs the full
+   IA-R3b block: copy the mainnet config's block, or run `measure.py --safe-only` against it? Its Safe also needs to be
+   a real v1.4.1 or v1.5.0 proxy created with that version's handler. `SafeV141.sol`'s `_newSafe` shows how.
+5. **v1.4.1 and the module-guard slot.** For a v1.4.1 Safe, the gate does not read the v1.5.0 module-guard slot, as
+   item 1 specified. A v1.4.1 Safe never reads that slot, so a value there is inert. Requiring it empty for every
+   version would be stricter at no cost to a real Safe. Keep it v1.5.0-only?
+
+## IA-R3c (W3): seven follow-ups
+
+Same branch, from `0840be07`. Spec v2.24 §0.16 governs. M's answers to the IA-R3b questions follow; they will be
+recorded in the post-verify spec bump. Nothing was deployed, no key exists, nothing was pushed, and no history was
+rewritten. RPC use was read-only (`https://5042.rpc.thirdweb.com` as `ARC_RPC_URL`, `HOME=$TMPDIR/p9home`). These are
+untouched (`git diff --stat 0840be07 HEAD` over them is empty): `src/`, `HookSaltMiner.sol`, `MineHookSalt.s.sol`,
+`tools/mutate/mutants/*.json` (W1 and W2 own them) and `.github/`.
+
+### M's answers to the IA-R3b questions
+
+| IA-R3b question | M's answer | Where |
+|---|---|---|
+| Q1 `forge clean` before every build | Once, right after the fresh clone; again only after a `foundry.toml` change. Before each build, assert `foundry.toml` is unchanged from the audit commit (`git diff --quiet`) | item 4 |
+| Q2 singleton code in the gate | Require `extcodehash(singleton)` == the recorded hash; the same for a non-zero fallback handler | item 1 |
+| Q3 the hot EOA | Add a `hotKeys` array (may be empty); the gate and the checker refuse any of them as an owner. Hot keys are any EOA that signs operationally: the canary trader, keeper or crank keys, desk ops. The mainnet list stays empty; M fills it with the deploy addresses | item 3 |
+| Q4 the anvil config | At P7-prep, re-measure it with `measure.py --safe-only` (do not copy the mainnet block); its Safe is a real v1.4.1 or v1.5.0 proxy as in `SafeV141.sol`'s `_newSafe`. No change now | none (question 2 below) |
+| Q5 the module-guard slot | Require it empty for every version, v1.4.1 included | item 2 |
+
+Two more items came from other workers' questions: item 5 (W1's Q9) and items 6 and 7 (W2's Q8 and Q5).
+
+### Commits
+
+| # | Commit | Item |
+|---|---|---|
+| 1 | `baf09b80` | Items 1-3: the gate checks the Safe's code, the module-guard slot on every version, and hot keys |
+| 2 | `90715851` | Item 4: runbook §5.3 runs `forge clean` once after the clone and asserts `foundry.toml` before each build |
+| 3 | `3d836c78` | Item 5: `make ci-fork` runs on one thread (`FORK_THREADS` overrides it) |
+| 4 | `ae80876e` | Item 6: `mutate.py` names fuzz-only killers; fork lists fail fast without `ARC_RPC_URL` |
+| 5 | this section | Report |
+
+Items 1-3 are one commit. All three edit `_safeChecks` (`N_SAFE_CHECKS` 10 → 13) and the same three test files, so
+splitting them would have meant staging interleaved hunks.
+
+### Items 1-3: the deploy gate and the checker
+
+`_safeChecks` (`script/Portal9DeployBase.sol`) is shared. The gate (`_requireReady`) reverts on the first check that
+fails. The checker logs every failing check through `_checkSafe`. So each new check applies to both.
+
+| Check | Rule | Fails when |
+|---|---|---|
+| 7 (changed) | the v1.5.0 module-guard slot (`0xb104…9947`) is empty, **read on every version** | any non-zero value, v1.4.1 included |
+| 10 (new) | `singleton.codehash == safeChecks.singletonCodeHashes[i]`, where `i` is the listed singleton in the proxy's slot 0 | other code, or no code, at a listed singleton address |
+| 11 (new) | if the fallback handler is non-zero, `handler.codehash == safeChecks.fallbackHandlerCodeHashes[i]` (`i` is the listed handler of the Safe's version) | other code at the handler; it stays false while the version is not established, like check 8 |
+| 12 (new) | no `addresses.hotKeys` entry is in `getOwners()` | a hot key is an owner; also false while `getOwners()` fails, like checks 1 and 9 |
+
+- **Config refusals** (`_requireNonNull`) run before any chain read:
+  - each hash list must give one hash per singleton and per handler, and no hash may be zero;
+  - a `hotKeys` entry may not be null or the Safe.
+- **Loading.** `_loadConfig` reads `singletonCodeHashes`, `fallbackHandlerCodeHashes` and `addresses.hotKeys`. Each is
+  a required key, so an absent one reverts. `hotKeys: []` is valid.
+- **The hashes were already in the config.** `measure.py` measured them in IA-R3b: each equals the safe-deployments
+  hash, at the pin and at head. Until now nothing read them.
+- **Check 7 no longer depends on the version.** A non-Safe with an empty slot passes check 7, and it still fails
+  checks 0, 2, 3, 5, 6, 8 and 10-12.
+- **The config.** `addresses.hotKeys` is `[]`.
+  - `measure.py` writes `[]`, and a full `--write` keeps M's list, as it keeps the other input addresses. `--safe-only`
+    replaces only `safeChecks`.
+  - The `safeChecks._comment` was regenerated from `measure_safe` without an RPC: every other `safeChecks` value was
+    asserted unchanged first. The file is still exactly `json.dump(indent=2)` output.
+- **The runbook.** §5.1's Safe row now states checks 7 and 10-12. A new Hot keys row says what goes in the list.
+
+### Item 4: the runbook (§5.3)
+
+- **`forge clean` runs once,** in step 1, right after the clone. Step 1 now runs `export AUDIT=<the audited commit>`
+  and `git checkout "$AUDIT"`.
+- **Before every command that builds,** the runbook runs this assert:
+  `git diff --quiet "$AUDIT" -- foundry.toml || { echo "...: STOP"; false; }`.
+  - The steps that build: 3, 4, 5, 10, 12.2, 12.5-12.7 and 12.11. Each of these steps now says it in its own text.
+  - The assert compares the working tree with the audit commit, not with `HEAD`. So it still holds after step 1
+    commits the filled config.
+  - If it fails, the runbook says stop; it does not say `forge clean` and carry on. Only a deliberate, re-audited
+    change continues, with a new `$AUDIT` and a `forge clean` first.
+- **Checked here:** an appended line makes it exit 1 with the message; restored, it exits 0.
+- **The cited reason is unchanged:** the IA-R3 cache caveat. A fresh clone has no `out/` or `cache/`, so only a
+  settings change after the clone can bring the caveat back, and the assert catches that.
+
+### Item 5: the fork lane's threads, and forge's retry options
+
+- **`test-fork` runs on one thread by default.** It passes `--threads $(FORK_THREADS)`, and `FORK_THREADS ?= 1`.
+  - `make -n` gives `--threads 1` by default, `--threads 4` with `FORK_THREADS=4` in the environment, and
+    `--threads 0` with `FORK_THREADS=0` on the command line.
+  - The CI fork job still runs `make ci-fork`, unchanged. It is now single-threaded, and nothing else about it changes.
+- **Forge's retry options are not added.** The pinned forge (1.7.1, the CI pin) **has** `--fork-retries` and
+  `--fork-retry-backoff`, but neither helps these suites:
+  - **They require `--rpc-url`.** Without it, clap refuses: "the following required arguments were not provided:
+    --rpc-url". `--rpc-url` would make every test start on a run-wide fork, and these suites do not use one.
+  - **They do not reach `vm.createSelectFork` forks.** I measured this against a local endpoint that answers HTTP 429
+    to everything (`ArgusV6DeployConfig`'s setUp fork, `--threads 1`). Every variant made **18 requests: 9 attempts
+    about 0.8 s apart**, then failed:
+    - no flag;
+    - `--fork-retries 1 --fork-retry-backoff 100` and `--fork-retries 3 --fork-retry-backoff 2000`, each with a real
+      `--rpc-url` and `--fork-block-number`;
+    - `FOUNDRY_FORK_RETRIES` 0, 2 or 8, with `FOUNDRY_FORK_RETRY_BACKOFF` 100 or 3000.
+
+### Item 6: `tools/mutate/mutate.py`
+
+- **The old parser missed every fuzz and invariant kill.** The regex was `^\[FAIL[^\]]*\] (\w+)\(`. On forge 1.7.1,
+  measured on a scratch suite (one unit test, two fuzz tests and one invariant, all failing), it found **1 of 4**
+  names: the unit test. The two failure shapes it cannot read:
+  - a fuzz FAIL's reason contains `counterexample: … args=[…]`, so a `]` comes before the name;
+  - an invariant FAIL puts `[Sequence]` lines between `[FAIL: reason]` and ` name() (runs: …)`.
+- **The new parser** starts at a `[FAIL` line. The first line ending in a `(gas: …)` or `(runs: …)` trailer names the
+  test, and the name is the last `] name(` on that line whose remainder is the signature and trailer. It finds **4 of
+  4**. A custom error (`ERC20InsufficientBalance(…)`) or a string argument containing `] z(` in the reason is not
+  taken as the name (checked).
+- **A fuzz-only kill is now recorded in full.** This is a kill where every failing test has a `runs:` trailer, i.e.
+  only fuzz or invariant tests caught the mutant.
+  - `results.json` gets every killer's name (not only the first 6), `fuzzOnly: true`, and `fuzzSeed`, the seed forge
+    printed (`--fuzz-seed` reproduces it). The log line and the summary note carry the same.
+  - A `KILLED` verdict with no parsed name writes the output tail to the log.
+  - End-to-end through `run_target` on a scratch project: a mutant only a fuzz test catches gives `killedBy
+    [testFuzz_halfNeverAbove]`, `fuzzOnly`, and the seed. A unit kill records as before.
+- **Fork lists fail fast.** With `ARC_RPC_URL` unset, the runner refuses any selected list whose `tests` include a
+  `/fork/` path. It names each list and path and exits 1 before any scratch clone (run directories 18 before, 18
+  after).
+  - Two of the 11 lists have one: `portal` (`test/p1d/fork/ArgusV6P1dFork.t.sol`) and `zap`
+    (`test/p2b/fork/ArgusV6P2bFork.t.sol`). So `make mutate` (`--all`) now needs `ARC_RPC_URL`.
+  - `--check` runs no forge and needs no RPC.
+
+### Item 7: `approvePayoutRequest`
+
+**Nothing builds it.** `grep -rl approvePayoutRequest` over `contracts-portal9/script`, `tools` and
+`docs/portal9/deploy` (the Safe bundle generator, the deploy, canary and rehearsal tools, and the bundle files) finds
+**0** files. The 8 files under `test/` call the registry directly. No Safe bundle or script calls it, so none needs the
+third argument.
+
+On this branch `approvePayoutRequest(address token, uint8 legIndex)` still takes two arguments
+(`src/ArgusV6CreatorRegistry.sol:203`). W2's IA2-001 change is not here.
+
+### Tests
+
+**Offline** (`test/ia/IA3DeployChecks.t.sol`, in `make ci`): 22 → 28. The mock's singleton and handler stand-ins now
+have code, and `_cfg` records each one's `codehash`.
+
+| Test | Item | Shows |
+|---|---|---|
+| `test_IA_R3c_refusesOtherCodeAtTheSingleton` | 1 | other code, then no code, at a listed singleton (v1.4.1 and v1.5.0 shapes): only check 10 fails |
+| `test_IA_R3c_refusesOtherCodeAtTheFallbackHandler` | 1 | other code, then no code, at the Safe's own handler: check 11; zero handler passes |
+| `test_IA_R3c_refusesABadCodeHashConfig` | 1 | refusal: hash list length mismatch (singletons, handlers); a zero hash |
+| `test_IA_R3c_refusesAModuleGuardSlotOnV141` | 2 | `vm.store` on a v1.4.1 Safe's module-guard slot: refused (passes before) |
+| `test_IA_R3c_refusesAHotKeyAsAnOwner` | 3 | hot keys that are not owners pass; one that is an owner is refused (v1.4.1 and v1.5.0 shapes) |
+| `test_IA_R3c_refusesABadHotKeyConfig` | 3 | refusal: a null hot key; the Safe as a hot key |
+| `test_IA3_005_requireReadyRefusesANonSafe` (updated) | 1-3 | check 7 now passes on an empty slot; checks 10, 11, 12 fail |
+
+**Fork** (`test/deploy/fork/SafeVersionsFork.t.sol`): 7 → 12, on Arc's real Safe contracts. Each change to a Safe's
+owners is a Safe transaction with two owners' approvals.
+
+| Test | Item | Shows |
+|---|---|---|
+| `test_IA_R3c_configCodeHashesAreTheLiveCode` | 1 | every config hash equals the live `codehash` at the pin |
+| `test_IA_R3c_gateRefusesOtherCodeAtTheSingleton` | 1 | for each of the 4 singletons, `vm.etch` of its same-version sibling's code (Safe ↔ SafeL2) is refused with check 10's message (the views answer the same, so only the hash can fail); restored, it passes |
+| `test_IA_R3c_gateRefusesOtherCodeAtTheFallbackHandler` | 1 | `vm.etch` of the other version's handler code, then a factory's code, at the Safe's own handler: check 11 refuses (v1.4.1 and v1.5.0); restored, it passes |
+| `test_IA_R3c_gateRefusesTheModuleGuardSlotOnV141` | 2 | a real v1.4.1 Safe (plain and L2) with `vm.store` on the slot: refused; cleared, it passes |
+| `test_IA_R3c_gateRefusesAHotKeyAsAnOwner` | 3 | the committed `hotKeys` is empty; a hot key added as an owner by a Safe transaction is refused, and removed it passes (v1.4.1 and v1.5.0) |
+| `test_IA_R3b_gateRefusesAV150ModuleGuard` (updated) | 2 | the new check-7 message |
+
+**The checker on the fork** (`ArgusV6DeployScripts.t.sol`, `checkerRefusesEachNewCheck`). Each new case counts
+exactly 1 mismatch, and the run ends at 0:
+- **Case 11:** the keeper is listed as a hot key, then made an owner by a Safe transaction. One mismatch; the same
+  owner set without the listing: 0.
+- **Case 12:** `vm.etch` of Safe v1.4.1's code at the test Safe's SafeL2 v1.4.1 singleton. One mismatch.
+
+`_refuseSafesOnTheFork`'s one-singleton config now also gives one code hash.
+
+### Results (this machine)
+
+| Run | Result | Wall time |
+|---|---|---|
+| `forge build -D warnings` after items 1-3 | exit 0, no warnings (11 files) | 2 min 47 s |
+| `test/ia/IA3DeployChecks.t.sol` | 28 passed, 0 failed | < 1 s |
+| `env -u ARC_RPC_URL make ci`, HEAD | exit 0; **512 passed, 0 failed, 50 suites** (506 + 6); sizes and reqs pass | 3 min 35 s |
+| `test/deploy/fork/*` `--threads 1`, after items 1-3 | **24 passed, 0 failed, 3 suites** (19 + 5) | 13 s |
+| `test/deploy/fork/*` `--threads 1`, HEAD | 24 passed, 0 failed | 5 s |
+| `make ci-fork`, HEAD (prints `forge test --match-path 'test/*/fork/*' --threads 1`) | exit 0; **135 passed, 0 failed, 20 suites** (warm RPC cache) | 32 s |
+| `env -u ARC_RPC_URL make ci-fork` | exit 2 at `fork-env`, before the build (unchanged) | |
+| `make mutate-check` | exit 0: 11 lists, 192 mutants, all valid | < 1 s |
+| `env -u ARC_RPC_URL make mutate` / `mutate.py --target zap` | exit 1 / 1: refused, naming `portal` and `zap` / `zap`; no run directory | < 1 s |
+| `forge fmt --check` on the 5 changed Solidity files | clean | |
+
+No HTTP 429 in any run this time: every fork run was single-threaded on a warm cache.
+
+### Questions
+
+1. **The canary trader and the keeper are hot keys by M's definition.** Both are already `addresses.canaryTrader` and
+   `addresses.keeper` in the same config. As built, they are refused as owners only if M also lists them in
+   `hotKeys`. Should the gate add each one that is non-null automatically, so that a list left short cannot miss
+   them?
+2. **The anvil config at P7-prep (M's Q4 answer).** `measure.py --safe-only --write` writes only
+   `portal9-deploy-config.json`: `CONFIG_PATH` is fixed and there is no `--config` flag. The anvil config also lacks
+   the whole `safeChecks` block and `addresses.hotKeys`, so `_loadConfig` reverts on it today. Two options:
+   - add a `--config <path>` flag to `measure.py` at P7-prep, which keeps "re-measure, don't copy";
+   - point the run at the anvil node with the mainnet config path.
+
+   I recommend the flag. Not done now, per the answer.
+3. **Thread count for the fork lane on CI.** The local warm-cache run of the whole set took 32 s on one thread. IA-R3
+   measured 5 min 13 s on a colder cache. CI starts cold each run, under the job's 60-minute timeout. Nothing measured
+   suggests the timeout is at risk; I will report CI's first single-threaded wall time when it runs.
+4. **Empty "Killed by" cells in the committed `SUMMARY.md`.** The old parser wrote it. **10 of its 187 KILLED rows**
+   have an empty cell (counted with `grep`), for example BF5, X20 and R11. The old parser leaves the cell empty
+   exactly when it cannot name any failing test, which is a fuzz-only or invariant-only kill, or a failure with no
+   test line. Which of the two each row is, only a re-run shows. Regenerating is a full `make mutate` (hours, and now
+   `ARC_RPC_URL`). Should it be regenerated in W1's or W2's next mutation run, or by me?
+
+## IA-R3d (W3): two follow-ups
+
+Same branch, from `2ea293ed`. Spec v2.24 §0.16 governs. Nothing was deployed, no key exists, nothing was pushed, and
+no history was rewritten. RPC use was read-only (`https://5042.rpc.thirdweb.com` as `ARC_RPC_URL`,
+`HOME=$TMPDIR/p9home`). These are untouched (`git diff --stat 2ea293ed HEAD` over them is empty): `src/`, `.github/`,
+`tools/mutate/` and `docs/portal9/deploy/portal9-deploy-config.anvil.json` (P7-prep fills it).
+
+### M's answers to the IA-R3c questions
+
+| IA-R3c question | M's answer | Where |
+|---|---|---|
+| Q1 the canary trader and keeper as hot keys | The gate (`_safeChecks`) and the checker check `hotKeys` ∪ {`canaryTrader`, `keeper`}, each when non-null; duplicates are harmless. A null `canaryTrader` or `keeper` still refuses only at the canary | item 1 |
+| Q2 the anvil config at P7-prep | Add `measure.py --config <path>` (default the mainnet config). `--write` and `--safe-only --write` read and write that path, keeping its addresses. Do not create or fill the anvil config now (P7-prep does) | item 2 |
+| Q3 the fork lane's thread count on CI | Fine. Report CI's first single-threaded fork-lane wall time when it runs | question 1 below |
+| Q4 the empty "Killed by" cells | IA-M regenerates `audit/mutation/SUMMARY.md` with its full `make mutate` on the merged tree (keyed `ARC_RPC_URL`). Nothing to do here | none |
+
+### Commits
+
+| # | Commit | Item |
+|---|---|---|
+| 1 | `c7989935` | Item 1: the gate and the checker treat a non-null `canaryTrader` / `keeper` as hot keys |
+| 2 | `93a5301a` | Item 2: `measure.py --config`; the §5.1 input rows; `measure.py`'s `safeChecks._comment` for item 1 |
+| 3 | this section | Report |
+
+`measure.py` carries item 1's `_comment` text and item 2's flag. Both are in commit 2, so commit 1's committed config
+`_comment` briefly runs ahead of the script that generates it. The §5.1 rows for both items are in commit 2 as well.
+
+### Item 1: hot keys include the canary trader and the keeper
+
+In `_safeChecks` (`script/Portal9DeployBase.sol`), check 12 now also fails when an owner equals a non-null
+`c.canaryTrader` or `c.keeper`. Its message is now `Portal9: a config hotKeys entry, the canaryTrader or the keeper is
+an owner of the Safe (7, IA-R3c)`. Nothing else changed:
+- `N_SAFE_CHECKS` is still 13.
+- A null address is skipped. `_requireCanary` still refuses it at the canary.
+- A key that appears both in `hotKeys` and as `keeper` sets the same flag twice.
+
+Text updated to match:
+- the `Portal9Cfg.hotKeys` comment and the contract docs (`Portal9DeployBase`, `CheckPortal9`);
+- `measure.py`'s `safeChecks._comment` and the committed config's copy of it, which is the same `json.dump(indent=2)`
+  round trip. The item 2 proof below shows `measure.py --safe-only` now writes a `safeChecks` block equal to the
+  committed one.
+- §5.1 of `PORTAL9_DEPLOY_SCRIPTS_REPORT.md`: the Safe, Hot keys, Canary trader and Keeper rows.
+
+### Item 2: `measure.py --config <path>`
+
+The default is `CONFIG_PATH` (the mainnet config). The path is used in three places:
+- `--safe-only --write` reads the file, replaces `safeChecks` and writes it back.
+- A full `--write` keeps that file's `INPUT_ADDRESSES`, `CANARY_ADDRESSES` and `hotKeys`.
+- The message names the file, relative to the repo if it is inside it.
+
+`tools/deploy-config/README.md` gains one command line. Nothing else in `measure.py` changed.
+
+### Tests
+
+| Test | Kind | Shows |
+|---|---|---|
+| `test_IA_R3d_refusesAKeeperOwnerWithHotKeysEmpty` (`test/ia/IA3DeployChecks.t.sol`) | offline | With `hotKeys` empty, null and non-owner keepers and trader pass. A keeper that is an owner is refused with check 12 (v1.4.1 and v1.5.0 shapes), and so is a trader that is an owner, also when it is listed in `hotKeys` too. A duplicate that is not an owner passes |
+| `test_IA_R3d_gateRefusesAKeeperOwnerWithHotKeysEmpty` (`test/deploy/fork/SafeVersionsFork.t.sol`) | fork, real SafeL2 v1.4.1 proxy | Checks that the committed `hotKeys` is empty and `keeper` is null. A keeper made an owner by a Safe transaction is refused with check 12's message. The same Safe with a null keeper passes. Removed, it passes |
+| `checkerRefusesEachNewCheck` case 11 (`ArgusV6DeployScripts.t.sol`) | fork, checker | With `cfg.hotKeys` empty and `cfg.keeper` (`TEST_KEEPER`) an owner: **exactly 1 mismatch**. With `keeper` nulled: 0. The run still ends at 0 |
+
+Case 11 had to change. Its old last assertion ("the same owner set, not listed as a hot key: 0") is what item 1 makes
+false, because `cfg.keeper` was already `TEST_KEEPER`.
+
+### Results (this machine)
+
+| Run | Result | Wall time |
+|---|---|---|
+| `forge build` after item 1 | exit 0 | 3 min 48 s |
+| `test/ia/IA3DeployChecks.t.sol` | 29 passed, 0 failed (28 + 1) | < 1 s |
+| `env -u ARC_RPC_URL make ci` | exit 0; **513 passed, 0 failed, 50 suites** (512 + 1); sizes and reqs pass | 6 min 27 s |
+| `test/deploy/fork/*` `--threads 1` | exit 0; **25 passed, 0 failed, 3 suites** (24 + 1) | 7 s |
+| `forge fmt --check` on the 5 changed Solidity files | clean | |
+| `measure.py --help` | exit 0; lists `--config CONFIG` (default `docs/portal9/deploy/portal9-deploy-config.json`) | |
+| `measure.py --config <scratch copy> --safe-only --write` | exit 0 (block 23,926,200, 1 request, 10 cache hits). The copy was outside the repo, with stale `safeChecks` and a filled `keeper` and `hotKeys`. Afterwards its `safeChecks` equals the committed file's; its `keeper` and `hotKeys` are kept; every other key equals the committed file's; the committed file's SHA-256 is unchanged | 1 s |
+
+No HTTP 429 in any run.
+
+### Questions
+
+1. **CI's first single-threaded fork-lane wall time (M's Q3).** It is not measured yet. This branch has not been
+   pushed, so the fork lane has not run on CI. I will report it from the first CI run.

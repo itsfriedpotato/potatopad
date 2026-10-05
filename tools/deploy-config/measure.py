@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Portal 9 deploy config (spec v2.18 §0 item 10b, §0.10): measure every R-QR-4 price pool on Arc and derive the values
 the spec leaves to the builder, with the rules M approved in v2.18 §0.10: per pool `twapWindow` and `minLiquidity`, per quote `minCrankRaw`, the standard baskets'
-unit amounts. READ-ONLY: eth_call / eth_getLogs / eth_getBlockByNumber / eth_getStorageAt only (rpc.py refuses
+unit amounts. READ-ONLY: eth_call / eth_getLogs / eth_getBlockByNumber / eth_getStorageAt / eth_getCode only (rpc.py refuses
 anything else). Nothing is signed or sent.
 
 Usage (from the repo root; Python 3 standard library only):
@@ -10,6 +10,13 @@ Usage (from the repo root; Python 3 standard library only):
     python3 tools/deploy-config/measure.py --write                 # ... and (re)write the config JSON
     python3 tools/deploy-config/measure.py --block 24500000        # P7: propose from another block
     python3 tools/deploy-config/measure.py --no-head               # pin only
+    python3 tools/deploy-config/measure.py --safe-only --write     # only the safeChecks block (IA-R3b), nothing else
+    python3 tools/deploy-config/measure.py --config <path> ...     # IA-R3d 2: read and write another config file
+
+A HAND-RUN TOOL (v2.24 §0.16, IA-0 Q2), like tools/p4b-crank-replay, tools/portal8-baseline and tools/v4-pin (v2.23
+§0.15 R16d Q4): CI and `make` never run it, and it KEEPS ITS RPC FALLBACKS (rpc.py: ARC_RPC_URL first if set, then
+https://5042.rpc.thirdweb.com, then https://arc.drpc.org, rotating on 429 / 5xx). The fork tests are different: they
+read ARC_RPC_URL only (test/arc/ArcForkRpc.sol) and fail without it.
 
 Env: ARC_RPC_URL (optional; tried first). Cache: $TMPDIR/portal9-deploy-config-cache (a re-run at the same block makes
 no requests). The method, every model assumption and its limits: tools/deploy-config/README.md.
@@ -41,6 +48,35 @@ HISTORY_DAYS = 7
 LOG_CHUNK = 1_000  # thirdweb's getLogs limit; chunks are aligned so the pin and head runs share the cache
 MIN_CRANK_USD = 1  # §0 item 12 / R-QR-1: ~$1 of the quote
 BASKET_USD_EACH = 0.5  # standard baskets: $0.50 of each constituent per whole basket (a $1 basket at the pin)
+
+# ---------------------------------------------------------------- the Safe (IA3-005, v2.24 §0.16; IA-R3b Q1)
+# The deploy gate and the checker refuse unless addresses.safe is a proxy of one of these (slot 0) and its VERSION() is
+# the one recorded here for that singleton. M's IA-R3b Q1 answer admits Safe v1.4.1 AND v1.5.0, plain and L2; the gate
+# also compiles in that version set, so a config listing any other version is refused. measure_safe() reads each
+# singleton's VERSION() and runtime code on Arc and refuses unless VERSION() matches and keccak256(code) equals the
+# canonical deployment's codeHash in safe-global/safe-deployments (src/assets/v1.4.1|v1.5.0/safe{,_l2}.json), so the
+# config records what Arc serves at the proposal block, not what the documentation says.
+# (name, address, VERSION(), runtime code hash)
+SAFE_SINGLETONS = [
+    ("Safe", "0x41675C099F32341bf84BFc5382aF534df5C7461a", "1.4.1",
+     "0x1fe2df852ba3299d6534ef416eefa406e56ced995bca886ab7a553e6d0c5e1c4"),
+    ("SafeL2", "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762", "1.4.1",
+     "0xb1f926978a0f44a2c0ec8fe822418ae969bd8c3f18d61e5103100339894f81ff"),
+    ("Safe", "0xFf51A5898e281Db6DfC7855790607438dF2ca44b", "1.5.0",
+     "0xdda019cbd7c867a533a2a86e5c53434fdc50b13122b5a5ddb4a8df61b31c20f2"),
+    ("SafeL2", "0xEdd160fEBBD92E350D4D398fb636302fccd67C7e", "1.5.0",
+     "0x180193227186ccb85316c94db1f0d156ed932b14712cfaac78901899178572dc"),
+]
+# IA-R3b Q2: the fallback handler is zero or the CompatibilityFallbackHandler of the Safe's version. They answer no
+# VERSION(), so each is identified by its runtime code hash: the canonical deployment's in safe-deployments
+# (src/assets/v1.4.1|v1.5.0/compatibility_fallback_handler.json).
+SAFE_FALLBACK_HANDLERS = [
+    ("CompatibilityFallbackHandler", "0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99", "1.4.1",
+     "0x7c6007a5d711cea8dfd5d91f5940ec29c7f200fe511eb1fc1397b367af3c42f9"),
+    ("CompatibilityFallbackHandler", "0x3EfCBb83A4A7AfcB4F68D501E2c2203a38be77f4", "1.5.0",
+     "0x3c6a85bcf7b563daa624b884b4e9a1b9fa5371edde7be945d998071a48f28bbc"),
+]
+SAFE_VERSIONS = ("1.4.1", "1.5.0")  # must equal the gate's compiled-in set (Portal9DeployBase._safeVersionAdmitted)
 
 # ---------------------------------------------------------------- addresses (spec §6.8 R-QR-3 / R-QR-4, §6.7 R-LC-3)
 USDC = "0x3600000000000000000000000000000000000000"
@@ -99,6 +135,10 @@ DEPLOY_ORDER = ["LineControl", "QuoteRegistry", "FeeRouter", "LaneExecutor", "Id
 INPUT_ADDRESSES = ["safe", "pauser", "deployer", "buybackWallet", "teamWallet", "lockVault"]
 # v2.22 R17c Q5: kept from the existing file on --write, like INPUT_ADDRESSES; required by the canary only
 CANARY_ADDRESSES = ["canaryTrader", "keeper"]
+# IA-R3c 3: addresses.hotKeys, every EOA that signs operationally (canary trader, keeper or crank keys, desk ops). The
+# deploy gate and the checker refuse any of them as a Safe owner. Empty here; M fills it; kept on --write. IA-R3d 1:
+# the gate and the checker also refuse a non-null canaryTrader or keeper as an owner, listed here or not.
+HOT_KEYS = "hotKeys"
 
 # ---------------------------------------------------------------- ABI bits
 SEL = {k: selector(v) for k, v in {
@@ -554,7 +594,56 @@ def quote_prices(m, pools):
     return prices
 
 
-def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note):
+def _code_hash(rpc, a, block):
+    return "0x" + keccak256(bytes.fromhex(rpc.code(a, block)[2:])).hex()
+
+
+def measure_safe(rpc, block):
+    """IA3-005 / IA-R3b: the config's safeChecks block. For each singleton, eth_call VERSION() and eth_getCode at
+    `block` (read-only); refuses unless VERSION() is the recorded one and the code hash is the canonical deployment's."""
+    for name, a, ver, ch in SAFE_SINGLETONS:
+        assert ver in SAFE_VERSIONS, f"{name} {a}: {ver} is not an admitted Safe version {SAFE_VERSIONS}"
+        raw = bytes.fromhex(rpc.eth_call(a, selector("VERSION()"), block)[2:])
+        n = int.from_bytes(raw[32:64], "big") if len(raw) >= 64 else 0
+        v = raw[64:64 + n].decode()
+        assert v == ver, f"{name} {a}: VERSION() = {v!r} at block {block}, not {ver}"
+        got = _code_hash(rpc, a, block)
+        assert got == ch, f"{name} {a}: code hash {got} at block {block}, not the canonical v{ver} {ch}"
+        print(f"  safe singleton {name:7} v{v} {a} code hash {got[:18]}... = canonical")
+    for name, a, ver, ch in SAFE_FALLBACK_HANDLERS:
+        assert ver in SAFE_VERSIONS, f"{name} {a}: {ver} is not an admitted Safe version {SAFE_VERSIONS}"
+        got = _code_hash(rpc, a, block)
+        assert got == ch, f"{name} {a}: code hash {got} at block {block}, not the canonical v{ver} {ch}"
+        print(f"  safe handler   v{ver} {a} code hash {got[:18]}... = canonical")
+    return {
+        "_comment": "IA3-005 (v2.24 §0.16) and IA-R3b (M's Q1 answer): the deploy gate (_requireReady) and the checker "
+                    "refuse unless addresses.safe is a Safe v1.4.1 or v1.5.0 proxy: slot 0 (its singleton) is one of "
+                    "`singletons`, its VERSION() equals that singleton's `singletonVersions` entry (and is 1.4.1 or "
+                    "1.5.0: the gate compiles in that set), getOwners() answers and excludes the deploy key, "
+                    "threshold >= 2, no module (getModulesPaginated), no guard (GuardManager's slot), no module guard "
+                    "(v1.5.0 ModuleManager's MODULE_GUARD_STORAGE_SLOT, empty on every version: IA-R3c), the pauser "
+                    "and every addresses.hotKeys entry not an owner (IA-R3b, IA-R3c), nor addresses.canaryTrader or "
+                    "addresses.keeper when non-null (hot keys without being listed; IA-R3d); and (M's Q2 answer) the "
+                    "fallback handler (FallbackManager's slot) is zero or the `fallbackHandlers` entry whose version "
+                    "is the Safe's. IA-R3c: extcodehash of the singleton, and of a non-zero handler, must equal its "
+                    "`singletonCodeHashes` / `fallbackHandlerCodeHashes` entry. "
+                    "Each singleton's VERSION() and every contract's runtime code hash were read on Arc at "
+                    "measuredAtBlock by tools/deploy-config/measure.py (eth_call, eth_getCode, read-only); each code "
+                    "hash equals the canonical deployment's in safe-global/safe-deployments (the handlers answer no "
+                    "VERSION(); the hash is what identifies their version).",
+        "singletons": [a for _, a, _, _ in SAFE_SINGLETONS],
+        "singletonNames": [n for n, _, _, _ in SAFE_SINGLETONS],
+        "singletonVersions": [v for _, _, v, _ in SAFE_SINGLETONS],
+        "singletonCodeHashes": [h for _, _, _, h in SAFE_SINGLETONS],
+        "fallbackHandlers": [a for _, a, _, _ in SAFE_FALLBACK_HANDLERS],
+        "fallbackHandlerNames": [n for n, _, _, _ in SAFE_FALLBACK_HANDLERS],
+        "fallbackHandlerVersions": [v for _, _, v, _ in SAFE_FALLBACK_HANDLERS],
+        "fallbackHandlerCodeHashes": [h for _, _, _, h in SAFE_FALLBACK_HANDLERS],
+        "measuredAtBlock": block,
+    }
+
+
+def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note, safe_checks):
     prices = quote_prices(pin, pin_pools)
     quotes = {}
     for q in QUOTE_ORDER:
@@ -640,7 +729,9 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note):
             # v2.22 R17c Q5: the canary's trader (a team wallet M names) and keeper (the production keeper wallet);
             # null refuses at the canary (its scripts and Safe bundles), not at the deploy stages.
             "canaryTrader": None, "keeper": None,
+            HOT_KEYS: [],
         },
+        "safeChecks": safe_checks,
         "priceVenues": [{"kind": "UNI_V3_TWAP", "factory": UNI_V3_FACTORY, "reader": "ArgusV6UniV3TwapReader"},
                         {"kind": "AERO_LITE_TWAP", "factory": AERO_LITE_FACTORY, "reader": "ArgusV6AeroLiteTwapReader"},
                         {"kind": "UNI_V4_SPOT", "factory": POOL_MANAGER, "reader": "ArgusV6UniV4SpotReader"}],
@@ -657,6 +748,10 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note):
             "identitySigners": {"count": 3, "threshold": 2, "signers": [],
                                 "note": "empty at deploy; the Safe calls setSignerSet before launches unpause (v2.14)"},
             "buybackBps": 8000,  # R-FR-2 / §6.12 default, the FeeRouter's constructor value (no call needed)
+            # IA3-006 (v2.24 §0.16): the TakeoverDesk's R-CTO-2 parameters the checker asserts. The constructor's
+            # defaults (src/ArgusV6TakeoverDesk.sol); no bundle sets them. lapse 14 days, inactivityWindow 3 days (s).
+            "takeoverDesk": {"holdBps": 1000, "burnBps": 500, "lapse": 1_209_600, "minAge": 0,
+                             "inactivityWindow": 259_200, "fee": "250000000"},
         },
         "zapPoolWhitelist": zap,
         "deploy": {
@@ -693,16 +788,35 @@ def main():
     ap.add_argument("--block", type=int, default=PIN_BLOCK, help="block the proposal is computed at (default the pin)")
     ap.add_argument("--no-head", action="store_true", help="skip the current-head re-measurement")
     ap.add_argument("--head-block", type=int, help="fix the 'head' block (reproducible re-runs)")
-    ap.add_argument("--write", action="store_true", help=f"write {os.path.relpath(CONFIG_PATH, REPO)}")
+    ap.add_argument("--config", default=CONFIG_PATH,
+                    help=f"the config file --write reads and writes (default {os.path.relpath(CONFIG_PATH, REPO)})")
+    ap.add_argument("--write", action="store_true", help="write the --config file")
     ap.add_argument("--measurements", default=os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-deploy-measurements.json"))
     ap.add_argument("--history-days", type=float, default=HISTORY_DAYS, help="liquidity history length (default 7)")
+    ap.add_argument("--safe-only", action="store_true",
+                    help="measure only the safeChecks block at --block; with --write, replace only that block")
     args = ap.parse_args()
     globals()["HISTORY_DAYS"] = args.history_days
+    path = os.path.abspath(args.config)  # IA-R3d 2: --write reads and writes this file (its addresses kept as before)
+    shown = os.path.relpath(path, REPO) if path.startswith(REPO + os.sep) else path
 
     rpc = Rpc(verbose=True)
     cid = int(rpc.call("eth_chainId", [], cache=False), 16)
     assert cid == CHAIN_ID, f"chain id {cid} != {CHAIN_ID}"
     t0 = time.time()
+    if args.safe_only:
+        print(f"measuring the Safe contracts at block {args.block:,}")
+        sc = measure_safe(rpc, args.block)
+        if args.write:  # every other key is kept byte-for-byte (the file is json.dump(indent=2) output)
+            with open(path) as f:
+                cfg = json.load(f)
+            cfg["safeChecks"] = sc
+            with open(path, "w") as f:
+                json.dump(cfg, f, indent=2)
+                f.write("\n")
+            print(f"wrote safeChecks in {shown} ({os.path.getsize(path):,} bytes)")
+        print(f"done in {time.time() - t0:.0f}s; {rpc.requests} requests, {rpc.cache_hits} cache hits")
+        return
     print(f"measuring at the proposal block {args.block:,}")
     pin, pin_ch = measure(rpc, args.block)
     pin_pools, pin_flags = propose(pin, pin_ch)
@@ -747,7 +861,8 @@ def main():
         print("  -", fl)
     cfg = build_config(pin, pin_pools, pin_flags, head, head_check,
                        {"endpoints": rpc.endpoints, "methods": "eth_call, eth_getLogs, eth_getBlockByNumber, "
-                        "eth_getStorageAt, eth_chainId, eth_blockNumber (read-only)"})
+                        "eth_getStorageAt, eth_getCode, eth_chainId, eth_blockNumber (read-only)"},
+                       measure_safe(rpc, args.block))
     print("\nquotes:")
     for q in QUOTE_ORDER:
         print(f"  {q:7} dec {cfg['quotes'][q]['decimals']:>2}  price ${int(cfg['quotes'][q]['priceUsd1e18AtPin']) / 1e18:,.6f}"
@@ -756,17 +871,17 @@ def main():
         print(f"  basket {b['name']}: units {b['unitAmounts']} expected ${int(b['expectedUsd1e18']) / 1e18:.6f}")
     print(f"  zap whitelist {cfg['zapPoolWhitelist']}")
     if args.write:
-        if os.path.exists(CONFIG_PATH):  # keep the input addresses M or the team filled in (v2.18 Q6)
-            with open(CONFIG_PATH) as f:
+        if os.path.exists(path):  # keep the input addresses M or the team filled in (v2.18 Q6)
+            with open(path) as f:
                 old = json.load(f).get("addresses", {})
-            for k in INPUT_ADDRESSES + CANARY_ADDRESSES:
+            for k in INPUT_ADDRESSES + CANARY_ADDRESSES + [HOT_KEYS]:
                 if old.get(k):
                     cfg["addresses"][k] = old[k]
-        os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
-        with open(CONFIG_PATH, "w") as f:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
             json.dump(cfg, f, indent=2)
             f.write("\n")
-        print(f"wrote {os.path.relpath(CONFIG_PATH, REPO)} ({os.path.getsize(CONFIG_PATH):,} bytes)")
+        print(f"wrote {shown} ({os.path.getsize(path):,} bytes)")
     print(f"done in {time.time() - t0:.0f}s; {rpc.requests} requests, {rpc.cache_hits} cache hits")
 
 

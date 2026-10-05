@@ -1,6 +1,7 @@
 # Portal 9 CI gates (P0 Step 5). Every target is read-only on chain; nothing broadcasts.
 #   make ci      -> build (no warnings) + sizes + test (no fork suites) + reqs. Deterministic, no network (v2.20 R15b Q5).
 #   make ci-fork -> build (no warnings) + the fork suites only (test/*/fork/*); refuses to run without ARC_RPC_URL.
+#                   One test thread by default (FORK_THREADS=<n> overrides it).
 #   make fullline-invariants -> build (no warnings) + the full-line invariant suite alone (the GitHub `invariants` job).
 # Every run reports both (v2.20 §0.12 R15b Q5).
 SHELL := /bin/bash
@@ -51,8 +52,14 @@ fork-env:
 		exit 1; \
 	fi
 
+# IA-R3c 5 (W1's Q9): the fork suites run on ONE thread by default: in parallel they share one RPC endpoint, and a
+# suite whose setUp fork gets an HTTP 429 fails (IA-R3, IA-R3b measured it; --threads 1 passed). FORK_THREADS=<n>
+# overrides it. Forge's --fork-retries / --fork-retry-backoff are NOT added: forge 1.7.1 (the CI pin) has them, but
+# they require --rpc-url (a run-wide fork, which these suites do not use) and do not reach vm.createSelectFork forks
+# (measured against an always-429 endpoint: 9 attempts ~0.8 s apart with or without them, or FOUNDRY_FORK_RETRIES*).
+FORK_THREADS ?= 1
 test-fork: fork-env
-	forge test --match-path '$(FORK_TESTS)' $(TEST_ARGS)
+	forge test --match-path '$(FORK_TESTS)' --threads $(FORK_THREADS) $(TEST_ARGS)
 
 # Requirement coverage. Report only for now (P1a): strict fails on every later-phase row until those contracts exist.
 # OFF-CHAIN rows are excluded from both (PRD v2.9 §12).

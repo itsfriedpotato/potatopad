@@ -8,6 +8,10 @@ import {ArgusV6LineControl} from "../../../src/ArgusV6LineControl.sol";
 import {ArgusV6QuoteRegistry} from "../../../src/ArgusV6QuoteRegistry.sol";
 import {ArgusV6IdentityClaims} from "../../../src/ArgusV6IdentityClaims.sol";
 import {ArgusV6BasketFactory} from "../../../src/factories/ArgusV6BasketFactory.sol";
+import {ArgusV6AeroLiteTwapReader} from "../../../src/readers/ArgusV6AeroLiteTwapReader.sol";
+import {ArgusV6TakeoverDesk} from "../../../src/ArgusV6TakeoverDesk.sol";
+import {IArgusV6BasketFactory} from "../../../src/interfaces/IArgusV6Baskets.sol";
+import {ArgusV6PriceVenueKinds as Kinds} from "../../../src/libraries/ArgusV6PriceVenueKinds.sol";
 import {ArgusV6Basket} from "../../../src/ArgusV6Basket.sol";
 import {ArgusV6LaunchMath} from "../../../src/libraries/ArgusV6LaunchMath.sol";
 import {IArgusV6Portal} from "../../../src/interfaces/IArgusV6Portal.sol";
@@ -28,9 +32,12 @@ import {CheckPortal9} from "../../../script/CheckPortal9.s.sol";
 import {MockLockVault} from "../../mocks/MockLockVault.sol";
 import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
 import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
+import {SafeV141Fixture, ISafeV141} from "./SafeV141.sol";
 
-/// @notice TEST-ONLY stand-in for the Portal 9 Safe: code at the address (the scripts require it) and a `getOwners`
-///         that does not include the deploy key. It never signs anything; the test pranks its address.
+/// @notice R18 / R17c / R17d REHEARSAL STAND-IN, kept only because `tools/portal9-rehearsal` deploys it and the committed
+///         anvil evidence names it. SINCE IA-R3 (IA3-005, v2.24 §0.16) THE DEPLOY GATE REFUSES IT (it is not a Safe
+///         v1.4.1 proxy: no singleton in slot 0, no threshold, no `VERSION()`), as `test_deployScripts_refuseNullOrCodeless`
+///         asserts. The P7-prep re-run replaces it with a real Safe v1.4.1 proxy (these tests use one: SafeV141.sol).
 contract StandInSafe {
     function getOwners() external pure returns (address[] memory o) {
         o = new address[](2);
@@ -124,7 +131,7 @@ contract Portal9CanaryHarness is Portal9Canary {
 ///         `ArgusV6LaunchMath`, so `_portalCreationCode` re-links those bytes to the library's CREATE2 address (the
 ///         IntegrationBase technique). Production (`DeployPortal9Portal`) instead requires a `--libraries` build, whose
 ///         Portal differs only in the 53-byte CBOR tail (P1d-2 report §7).
-contract Portal9DeployHarness is Portal9Checker, Portal9PortalStage {
+contract Portal9DeployHarness is Portal9Checker {
     function _portalCreationCode(address lib) internal pure override returns (bytes memory code) {
         code = type(ArgusV6Portal).creationCode;
         address auto_ = address(ArgusV6LaunchMath);
@@ -206,6 +213,14 @@ contract Portal9DeployHarness is Portal9Checker, Portal9PortalStage {
     function check(Portal9Cfg memory c, Portal9Line memory l, address portal) external returns (uint256) {
         return _check(c, l, portal);
     }
+
+    /// @dev IA3-006: the plain-build half (`linePart`) or the linked-build half (`portalPart`) alone.
+    function checkParts(Portal9Cfg memory c, Portal9Line memory l, address portal, bool linePart, bool portalPart)
+        external
+        returns (uint256)
+    {
+        return _checkParts(c, l, portal, linePart, portalPart);
+    }
 }
 
 /// @notice R17 step 4 (spec v2.18 §10 steps 2-4): the deploy scripts on an Arc mainnet fork at 23,926,200, with
@@ -214,10 +229,13 @@ contract Portal9DeployHarness is Portal9Checker, Portal9PortalStage {
 ///         Safe bundles applied by pranking the Safe; the checker passes, then fails on one tampered value; after the
 ///         Safe sets a stand-in signer set and unpauses, one launch on each of the five quotes and on each standard
 ///         basket; XAUM and GBPA absent; every script refuses to run on the committed (null-address) config.
-contract ArgusV6DeployScriptsTest is Test {
+contract ArgusV6DeployScriptsTest is SafeV141Fixture {
     uint256 constant PIN = 23_926_200;
+    bytes32 constant SAFE_GUARD_SLOT_T = 0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8;
     // ---- TEST-ONLY stand-ins (never deploy with these) ----
-    address constant TEST_SAFE = address(0x5afE0000000000000000000000000000000005aF);
+    // IA3-005: a REAL Safe v1.4.1 proxy (SafeL2 singleton, owners 0x0A11CE / 0x0B0B / 0x0C0C, threshold 2, no module,
+    // no guard) from Arc's SafeProxyFactory, created in setUp. Safe-owned calls prank it; batches run as Safe txs.
+    address testSafe;
     address constant TEST_PAUSER = address(0x9A05E00000000000000000000000000000009A05);
     address constant TEST_DEPLOYER = address(0xDe91000000000000000000000000000000000DE9);
     address constant TEST_BUYBACK = address(0xb0B0000000000000000000000000000000000B0B);
@@ -239,8 +257,8 @@ contract ArgusV6DeployScriptsTest is Test {
         h = new Portal9DeployHarness();
         committed = h.load();
         cfg = h.load();
-        vm.etch(TEST_SAFE, address(new StandInSafe()).code);
-        cfg.safe = TEST_SAFE;
+        testSafe = _newSafe(SAFE_SINGLETON_L2, 2, 0x9);
+        cfg.safe = testSafe;
         cfg.pauser = TEST_PAUSER;
         cfg.deployer = TEST_DEPLOYER;
         cfg.buybackWallet = TEST_BUYBACK;
@@ -248,6 +266,15 @@ contract ArgusV6DeployScriptsTest is Test {
         cfg.lockVault = address(new MockLockVault());
         cfg.canaryTrader = address(0xC4EA7); // the canary test replaces it with its harness (which buys)
         cfg.keeper = TEST_KEEPER;
+        cfg.identitySigners = _signers(); // IA3-006: the checker asserts the signer set against the config's
+    }
+
+    /// @dev TEST-ONLY stand-in identity signer set (§10 step 4: 3 signers, threshold 2; ascending, as R-ID-3 needs).
+    function _signers() internal pure returns (address[] memory signers) {
+        signers = new address[](3);
+        signers[0] = address(0x51);
+        signers[1] = address(0x52);
+        signers[2] = address(0x53);
     }
 
     // ================================================================ helpers
@@ -266,7 +293,7 @@ contract ArgusV6DeployScriptsTest is Test {
 
     function _apply(SafeTx[] memory t) internal returns (uint256 gasUsed) {
         for (uint256 i; i < t.length; ++i) {
-            vm.prank(TEST_SAFE);
+            vm.prank(testSafe);
             uint256 g = gasleft();
             (bool ok, bytes memory ret) = t[i].to.call(t[i].data);
             gasUsed += g - gasleft();
@@ -289,7 +316,7 @@ contract ArgusV6DeployScriptsTest is Test {
         for (uint256 i; i < b.length; ++i) {
             if (b[i].to == l.basketFactory) continue;
             (, uint256 amount) = abi.decode(_args(b[i].data), (address, uint256));
-            _give(b[i].to, TEST_SAFE, amount);
+            _give(b[i].to, testSafe, amount);
         }
         g = _apply(b);
     }
@@ -420,7 +447,12 @@ contract ArgusV6DeployScriptsTest is Test {
         uint256 g1 = _apply(a);
         emit log_named_uint("bundle 1 (configure) transactions", a.length);
         emit log_named_uint("bundle 1 (configure) gas", g1);
-        assertEq(h.check(cfg, l, portal), 0, "checker passes after bundle 1");
+        // IA3-006 (v2.24 §0.16): the signer set is empty at deploy, so the checker fails on exactly its two on-chain
+        // signer checks (signers() != the config's 3, threshold 0 != 2) until the Safe sets it (runbook §5.3 9 -> 10).
+        assertEq(h.check(cfg, l, portal), 2, "bundle 1 applied, no signer set yet: exactly the two signer checks");
+        vm.prank(testSafe);
+        ArgusV6IdentityClaims(l.identityClaims).setSignerSet(_signers(), 2);
+        assertEq(h.check(cfg, l, portal), 0, "checker passes after bundle 1 and the signer set");
         uint256 g2 = _applyBaskets(l);
         emit log_named_uint("bundle 2 (baskets) gas", g2);
         assertEq(ArgusV6BasketFactory(l.basketFactory).basketCount(), 2);
@@ -447,21 +479,137 @@ contract ArgusV6DeployScriptsTest is Test {
         ArgusV6QuoteRegistry reg = ArgusV6QuoteRegistry(l.quoteRegistry);
         address eurc = vm.parseJsonAddress(cfg.json, ".quotes.EURC.address");
         uint256 tampered = reg.minCrankRaw(eurc) + 1;
-        vm.prank(TEST_SAFE);
+        vm.prank(testSafe);
         reg.setMinCrankRaw(eurc, tampered);
         assertEq(h.check(cfg, l, portal), 1, "exactly the tampered value is reported");
+        // IA3-005: the checker also logs each Safe check. The Safe enables a module (one Safe transaction).
+        _safeExec(testSafe, testSafe, 0, abi.encodeCall(ISafeV141.enableModule, (address(0xBAD0))), 0);
+        assertEq(h.check(cfg, l, portal), 2, "the tampered value and the Safe's module are reported");
+    }
+
+    /// @notice IA3-006 / IA2-002 (v2.24 §0.16): the checker passes on the configured line with the signer set, then
+    ///         reports each new check alone when only that value is wrong (each tamper is undone before the next).
+    function test_deployScripts_checkerRefusesEachNewCheck() public {
+        (Portal9Line memory l, address portal) = _deployConfigured();
+        ArgusV6IdentityClaims ic = ArgusV6IdentityClaims(l.identityClaims);
+        vm.prank(testSafe);
+        ic.setSignerSet(_signers(), 2);
+        assertEq(h.check(cfg, l, portal), 0, "passes: the stand-in that should pass");
+        assertEq(h.checkParts(cfg, l, portal, true, false), 0, "the plain-build half passes");
+        assertEq(h.checkParts(cfg, l, portal, false, true), 0, "the linked-build half passes");
+
+        // 1. The signer set differs from the config's (one signer replaced).
+        address[] memory other = _signers();
+        other[2] = address(0x54);
+        vm.prank(testSafe);
+        ic.setSignerSet(other, 2);
+        assertEq(h.check(cfg, l, portal), 1, "signer set != config");
+        vm.prank(testSafe);
+        ic.setSignerSet(_signers(), 2);
+        // 2. The threshold is 3 instead of 2.
+        vm.prank(testSafe);
+        ic.setSignerSet(_signers(), 3);
+        assertEq(h.check(cfg, l, portal), 1, "threshold != 2");
+        vm.prank(testSafe);
+        ic.setSignerSet(_signers(), 2);
+        // 3. Signing paused.
+        vm.prank(testSafe);
+        ic.setPaused(true);
+        assertEq(h.check(cfg, l, portal), 1, "signing paused");
+        vm.prank(testSafe);
+        ic.setPaused(false);
+        // 4. The config lists fewer than 3 signers (a config left unfilled; the chain is right).
+        Portal9Cfg memory c2 = cfg;
+        c2.identitySigners = new address[](0);
+        assertEq(h.check(c2, l, portal), 2, "config lists 0 signers: its count and the on-chain comparison");
+        // 5. A desk setting differs from line.takeoverDesk.
+        ArgusV6TakeoverDesk dk = ArgusV6TakeoverDesk(l.takeoverDesk);
+        vm.prank(testSafe);
+        dk.setFee(251e6);
+        assertEq(h.check(cfg, l, portal), 1, "desk fee != config");
+        vm.prank(testSafe);
+        dk.setFee(250e6);
+        // 6. A price-pool field the old checker never read: EURC's AERO_LITE_TWAP pool re-registered through a reader
+        //    the line did not deploy (the kind's reader is replaced, then the Safe re-sets EURC's pools as bundle 1 did).
+        ArgusV6QuoteRegistry reg = ArgusV6QuoteRegistry(l.quoteRegistry);
+        address eurc = vm.parseJsonAddress(cfg.json, ".quotes.EURC.address");
+        SafeTx[] memory b1 = h.configureTxs(cfg, l);
+        bytes memory eurcPools;
+        for (uint256 i; i < b1.length; ++i) {
+            if (bytes4(b1[i].data) != ArgusV6QuoteRegistry.setPricePools.selector) continue;
+            (address q,,) = abi.decode(_args(b1[i].data), (address, bytes, uint16));
+            if (q == eurc) eurcPools = b1[i].data;
+        }
+        assertGt(eurcPools.length, 0, "bundle 1 sets EURC's pools");
+        address rogue = address(new ArgusV6AeroLiteTwapReader());
+        vm.startPrank(testSafe);
+        reg.setPriceReader(Kinds.AERO_LITE_TWAP, rogue);
+        (bool ok,) = address(reg).call(eurcPools);
+        vm.stopPrank();
+        assertTrue(ok, "the Safe re-set EURC's pools");
+        // 2: the venue kind's reader (as before IA-R3) and EURC pool 0's stored reader (new).
+        assertEq(h.check(cfg, l, portal), 2, "the venue's reader and EURC pool 0's reader");
+        vm.startPrank(testSafe);
+        reg.setPriceReader(Kinds.AERO_LITE_TWAP, l.aeroReader);
+        (ok,) = address(reg).call(eurcPools);
+        vm.stopPrank();
+        assertTrue(ok);
+        assertEq(h.check(cfg, l, portal), 0, "restored");
+        // 7. IA2-002: the router's basket factory answers isBasket(0) == true, or reverts.
+        bytes memory probe = abi.encodeCall(IArgusV6BasketFactory.isBasket, (address(0)));
+        vm.mockCall(l.basketFactory, probe, abi.encode(true));
+        assertEq(h.check(cfg, l, portal), 1, "isBasket(0) == true");
+        vm.clearMockedCalls();
+        vm.mockCallRevert(l.basketFactory, probe, "");
+        assertEq(h.check(cfg, l, portal), 1, "isBasket(0) reverts");
+        vm.clearMockedCalls();
+        // 8. A config the Portal was not built from (another UniversalRouter): the plain half reports the immutable,
+        //    the linked half the re-derived address (and stops there: nothing further is meaningful).
+        c2 = cfg;
+        c2.universalRouter = address(0x4F4F);
+        assertEq(h.checkParts(c2, l, portal, true, false), 1, "plain half: Portal.universalRouter() != config");
+        assertEq(h.checkParts(c2, l, portal, false, true), 1, "linked half: the re-derived Portal address differs");
+        // 9. The pauser is a Safe owner: the Safe adds it (one Safe transaction; the config is unchanged, so only this
+        //    check can fail), then removes it again (addOwner puts it first: its previous owner is the sentinel).
+        _safeExec(testSafe, testSafe, 0, abi.encodeCall(ISafeV141.addOwnerWithThreshold, (TEST_PAUSER, 2)), 0);
+        assertEq(ISafeV141(testSafe).getOwners()[0], TEST_PAUSER);
+        assertEq(h.check(cfg, l, portal), 1, "the pauser is a Safe owner");
+        _safeExec(testSafe, testSafe, 0, abi.encodeCall(ISafeV141.removeOwner, (address(0x1), TEST_PAUSER, 2)), 0);
+        // 10. A quote's symbol hash is not the config's name for it.
+        vm.mockCall(
+            l.quoteRegistry, abi.encodeCall(ArgusV6QuoteRegistry.symbolHash, (eurc)), abi.encode(keccak256("EURX"))
+        );
+        assertEq(h.check(cfg, l, portal), 1, "EURC's symbol hash");
+        vm.clearMockedCalls();
+        // 11. IA-R3c 3 / IA-R3d 1: a config hotKeys entry (here the keeper) that the Safe makes an owner.
+        Portal9Cfg memory c3 = cfg;
+        c3.hotKeys = new address[](1);
+        c3.hotKeys[0] = TEST_KEEPER;
+        assertEq(h.check(c3, l, portal), 0, "the keeper listed as a hot key, not an owner");
+        _safeExec(testSafe, testSafe, 0, abi.encodeCall(ISafeV141.addOwnerWithThreshold, (TEST_KEEPER, 2)), 0);
+        assertEq(h.check(c3, l, portal), 1, "a hot key is a Safe owner");
+        // IA-R3d 1: hotKeys empty, the non-null keeper is a hot key all the same; listed twice, still one check.
+        assertEq(cfg.hotKeys.length, 0);
+        assertEq(h.check(cfg, l, portal), 1, "the keeper is a Safe owner, hotKeys empty");
+        c3 = cfg;
+        c3.keeper = address(0); // null: compared only at the canary
+        assertEq(h.check(c3, l, portal), 0, "the same owner set, a null keeper");
+        _safeExec(testSafe, testSafe, 0, abi.encodeCall(ISafeV141.removeOwner, (address(0x1), TEST_KEEPER, 2)), 0);
+        // 12. IA-R3c 1: the Safe's singleton (SafeL2 v1.4.1) runs other code: Safe v1.4.1's, which answers every view
+        //     the same, so only the code hash check fails.
+        bytes memory l2Code = SAFE_SINGLETON_L2.code;
+        vm.etch(SAFE_SINGLETON_L2, SAFE_SINGLETON.code);
+        assertEq(h.check(cfg, l, portal), 1, "the singleton's code hash");
+        vm.etch(SAFE_SINGLETON_L2, l2Code);
+        assertEq(h.check(cfg, l, portal), 0, "every tamper undone: passes again");
     }
 
     /// @notice R17 4: after the Safe sets a stand-in 2-of-3 signer set and unpauses, one launch on each of the five
     ///         quotes and on each standard basket.
     function test_deployScripts_launchEveryQuoteAndBasket() public {
         (Portal9Line memory l, address portal) = _deployConfigured();
-        address[] memory signers = new address[](3);
-        signers[0] = address(0x51);
-        signers[1] = address(0x52);
-        signers[2] = address(0x53);
-        vm.startPrank(TEST_SAFE);
-        ArgusV6IdentityClaims(l.identityClaims).setSignerSet(signers, 2);
+        vm.startPrank(testSafe);
+        ArgusV6IdentityClaims(l.identityClaims).setSignerSet(_signers(), 2);
         ArgusV6LineControl(l.lineControl).unpause();
         vm.stopPrank();
         string[] memory qs = vm.parseJsonStringArray(cfg.json, ".quoteOrder");
@@ -500,7 +648,8 @@ contract ArgusV6DeployScriptsTest is Test {
 
     /// @notice R17c / R17d (v2.22 §10 step 6, R18 Q1, R17c Q2 / Q5): the canary as Safe transactions. After bundles 1
     ///         and 2 and the signer set (launches paused), each canary batch (5 calls, a basket's 8) runs as ONE
-    ///         stand-in Safe transaction through MultiSendCallOnly, as the Transaction Builder sends it: launches are
+    ///         Safe transaction (a real Safe v1.4.1, two owners' approvals) through MultiSendCallOnly, as the Transaction
+    ///         Builder sends it: launches are
     ///         paused before and after each, a non-Safe launch is refused in between, each launch exists with the Safe
     ///         as creator of record, and the Safe's allowance to the Portal is exactly 0 afterwards. Then, still paused
     ///         (I-13): the canary-fund batch (one Safe transaction) pays the trader exactly what its buys need, 8 buys
@@ -509,12 +658,8 @@ contract ArgusV6DeployScriptsTest is Test {
     function test_deployScripts_canaryAsSafeTransactions() public {
         (Portal9Line memory l, address portal) = _deployConfigured();
         ArgusV6LineControl lc = ArgusV6LineControl(l.lineControl);
-        address[] memory signers = new address[](3);
-        signers[0] = address(0x51);
-        signers[1] = address(0x52);
-        signers[2] = address(0x53);
-        vm.prank(TEST_SAFE);
-        ArgusV6IdentityClaims(l.identityClaims).setSignerSet(signers, 2);
+        vm.prank(testSafe);
+        ArgusV6IdentityClaims(l.identityClaims).setSignerSet(_signers(), 2);
         Portal9CanaryHarness k = new Portal9CanaryHarness();
         cfg.canaryTrader = address(k); // the harness is the canary trader here (it holds what it buys with)
         address multiSend = k.multiSend();
@@ -527,7 +672,7 @@ contract ArgusV6DeployScriptsTest is Test {
         for (uint256 i; i < q.length; ++i) {
             isBasket[i] = ArgusV6BasketFactory(l.basketFactory).isBasket(q[i]);
             (SafeTx[] memory t, address token, uint256 seed) =
-                k.canaryTxs(l, ArgusV6Portal(portal), TEST_SAFE, q[i], names[i], deadline);
+                k.canaryTxs(l, ArgusV6Portal(portal), testSafe, q[i], names[i], deadline);
             assertEq(
                 t.length,
                 isBasket[i] ? ArgusV6Basket(q[i]).constituents().length + 6 : 5,
@@ -543,10 +688,10 @@ contract ArgusV6DeployScriptsTest is Test {
                 for (uint256 j; t[j].to != q[i]; ++j) {
                     // the constituent approvals come first, then Basket.mint (to = the basket)
                     (, uint256 amount) = abi.decode(_args(t[j].data), (address, uint256));
-                    _give(t[j].to, TEST_SAFE, amount);
+                    _give(t[j].to, testSafe, amount);
                 }
             } else {
-                _give(q[i], TEST_SAFE, seed);
+                _give(q[i], testSafe, seed);
             }
             assertTrue(lc.launchesPaused(), "paused before the canary transaction");
             vm.prank(CREATOR, CREATOR);
@@ -555,9 +700,8 @@ contract ArgusV6DeployScriptsTest is Test {
             // forge-lint: disable-next-line(unsafe-typecast) -- the revert selector: the first 4 bytes, by design
             assertEq(bytes4(ret), IArgusV6Portal.LaunchesPaused.selector);
             bytes memory batch = k.multiSendCall(t);
-            vm.prank(address(0x0A11CE));
             uint256 g = gasleft();
-            StandInSafe(payable(TEST_SAFE)).exec(multiSend, 0, batch, 1);
+            _safeExec(testSafe, multiSend, 0, batch, 1); // ONE Safe transaction, 2-of-3 approvals (IA3-005)
             g -= gasleft();
             emit log_named_uint(
                 string.concat("canary Safe transaction gas, ", names[i], " (", vm.toString(t.length), " calls)"), g
@@ -565,13 +709,13 @@ contract ArgusV6DeployScriptsTest is Test {
             assertLe(g, 15_000_000, "one canary Safe transaction is well under Arc's 30M block");
             assertTrue(lc.launchesPaused(), "paused after the canary transaction");
             assertTrue(ArgusV6Portal(portal).isPortal9Launch(token), names[i]);
-            assertEq(ArgusV6CreatorRegistry(l.creatorRegistry).creatorOfRecord(token), TEST_SAFE, "Safe = creator");
-            assertEq(ArgusV6CreatorRegistry(l.creatorRegistry).payeesOf(token)[0], TEST_SAFE, "Safe = payout");
-            assertEq(IERC20(q[i]).allowance(TEST_SAFE, portal), 0, "R17c Q2: the Safe's allowance to the Portal is 0");
+            assertEq(ArgusV6CreatorRegistry(l.creatorRegistry).creatorOfRecord(token), testSafe, "Safe = creator");
+            assertEq(ArgusV6CreatorRegistry(l.creatorRegistry).payeesOf(token)[0], testSafe, "Safe = payout");
+            assertEq(IERC20(q[i]).allowance(testSafe, portal), 0, "R17c Q2: the Safe's allowance to the Portal is 0");
             if (isBasket[i]) {
                 address[] memory cs = ArgusV6Basket(q[i]).constituents();
                 for (uint256 j; j < cs.length; ++j) {
-                    assertEq(IERC20(cs[j]).allowance(TEST_SAFE, q[i]), 0, "the mint used each constituent approval");
+                    assertEq(IERC20(cs[j]).allowance(testSafe, q[i]), 0, "the mint used each constituent approval");
                 }
             }
             tokens[i] = token;
@@ -589,15 +733,14 @@ contract ArgusV6DeployScriptsTest is Test {
             for (uint256 j; j < i; ++j) {
                 assertTrue(fund[j].to != fund[i].to, "one transfer per token");
             }
-            _give(fund[i].to, TEST_SAFE, amount);
+            _give(fund[i].to, testSafe, amount);
             sent[i] = IERC20(fund[i].to).balanceOf(address(k));
         }
         assertEq(fund.length, 5, "USDC, EURC, cirBTC, WETH, ARGUS (the baskets' constituents are among them)");
         {
             bytes memory fundBatch = k.multiSendCall(fund);
-            vm.prank(address(0x0A11CE));
             uint256 gf = gasleft();
-            StandInSafe(payable(TEST_SAFE)).exec(multiSend, 0, fundBatch, 1);
+            _safeExec(testSafe, multiSend, 0, fundBatch, 1);
             gf -= gasleft();
             emit log_named_uint(
                 string.concat("canary-fund Safe transaction gas (", vm.toString(fund.length), " calls)"), gf
@@ -647,15 +790,59 @@ contract ArgusV6DeployScriptsTest is Test {
         // The Safe's claims batch, one Safe transaction.
         uint256[] memory held = new uint256[](q.length);
         for (uint256 i; i < q.length; ++i) {
-            held[i] = IERC20(q[i]).balanceOf(TEST_SAFE);
+            held[i] = IERC20(q[i]).balanceOf(testSafe);
         }
-        bytes memory claims = k.multiSendCall(k.claimTxs(ArgusV6Portal(portal), TEST_SAFE, q, names));
-        vm.prank(address(0x0A11CE));
-        StandInSafe(payable(TEST_SAFE)).exec(multiSend, 0, claims, 1);
+        bytes memory claims = k.multiSendCall(k.claimTxs(ArgusV6Portal(portal), testSafe, q, names));
+        _safeExec(testSafe, multiSend, 0, claims, 1);
         for (uint256 i; i < q.length; ++i) {
-            assertGt(IERC20(q[i]).balanceOf(TEST_SAFE), held[i], string.concat("the Safe's claim pays: ", names[i]));
+            assertGt(IERC20(q[i]).balanceOf(testSafe), held[i], string.concat("the Safe's claim pays: ", names[i]));
         }
         assertTrue(lc.launchesPaused(), "still paused after trades, cranks and claims");
+    }
+
+    /// @dev IA3-005 on Arc's real Safe v1.4.1 contracts (the offline one-per-refusal tests: test/ia/IA3DeployChecks).
+    function _refuseSafesOnTheFork() internal {
+        Portal9Cfg memory d = cfg;
+        // The R18 rehearsal's stand-in (owners without the deploy key, but not a Safe): refused at its first missing
+        // view, getThreshold (it has no singleton in slot 0 and no VERSION() either).
+        vm.etch(address(0x5afE0000000000000000000000000000000005aF), address(new StandInSafe()).code);
+        d.safe = address(0x5afE0000000000000000000000000000000005aF);
+        vm.expectRevert(bytes("Portal9: the Safe's threshold is below 2 (7, IA3-005)"));
+        h.requireReady(d);
+        // A real Safe v1.4.1, threshold 1.
+        d.safe = _newSafe(SAFE_SINGLETON, 1, 0x11);
+        vm.expectRevert(bytes("Portal9: the Safe's threshold is below 2 (7, IA3-005)"));
+        h.requireReady(d);
+        // A real Safe v1.4.1 (2-of-3) that enabled a module by a Safe transaction.
+        d.safe = _newSafe(SAFE_SINGLETON, 2, 0x12);
+        _safeExec(d.safe, d.safe, 0, abi.encodeCall(ISafeV141.enableModule, (address(0xBAD0))), 0);
+        vm.expectRevert(bytes("Portal9: the Safe has a module enabled, or getModulesPaginated() fails (7, IA3-005)"));
+        h.requireReady(d);
+        // A real Safe v1.4.1 (2-of-3) with a guard in GuardManager's slot.
+        d.safe = _newSafe(SAFE_SINGLETON, 2, 0x13);
+        vm.store(d.safe, SAFE_GUARD_SLOT_T, bytes32(uint256(uint160(address(0x6A2D)))));
+        vm.expectRevert(bytes("Portal9: the Safe has a guard set (IA3-005)"));
+        h.requireReady(d);
+        // A real Safe v1.4.1 whose singleton the config does not list.
+        d.safe = _newSafe(SAFE_SINGLETON, 2, 0x14);
+        d.safeSingletons = new address[](1);
+        d.safeSingletons[0] = SAFE_SINGLETON_L2;
+        d.safeSingletonVersions = new string[](1);
+        d.safeSingletonVersions[0] = "1.4.1";
+        d.safeSingletonCodeHashes = new bytes32[](1); // IA-R3c 1: one recorded hash per singleton
+        d.safeSingletonCodeHashes[0] = SAFE_SINGLETON_L2.codehash;
+        vm.expectRevert(
+            bytes("Portal9: the Safe proxy's singleton (slot 0) is not a config safeChecks.singletons entry (IA3-005)")
+        );
+        h.requireReady(d);
+        // The committed config lists the Arc v1.4.1 and v1.5.0 singletons (Safe, SafeL2 each; IA-R3b, the v1.5.0 cases:
+        // SafeVersionsFork.t.sol); a 2-of-3 on the v1.4.1 L1 singleton passes.
+        d = cfg;
+        assertEq(committed.safeSingletons.length, 4, "config safeChecks.singletons: Safe and SafeL2, v1.4.1 and v1.5.0");
+        assertEq(committed.safeSingletons[0], SAFE_SINGLETON);
+        assertEq(committed.safeSingletons[1], SAFE_SINGLETON_L2);
+        d.safe = _newSafe(SAFE_SINGLETON, 2, 0x15);
+        h.requireReady(d);
     }
 
     /// @notice v2.18 §0.10 Q2 / Q3: XAUM and GBPA are not admitted by the bundles, and a launch on either is refused.
@@ -670,7 +857,7 @@ contract ArgusV6DeployScriptsTest is Test {
             (address q,,,,) = abi.decode(_args(a[i].data), (address, uint8, bool, uint256, uint8));
             assertTrue(q != XAUM && q != GBPA, "no admitQuote for XAUM / GBPA");
         }
-        vm.prank(TEST_SAFE);
+        vm.prank(testSafe);
         ArgusV6LineControl(l.lineControl).unpause();
         vm.expectRevert();
         ArgusV6Portal(portal).previewTerms(XAUM, 100, 100, [uint16(2_000), 2_000, 2_000, 2_000, 2_000]);
@@ -730,6 +917,7 @@ contract ArgusV6DeployScriptsTest is Test {
         d.deployer = address(0x0A11CE); // an owner of the stand-in Safe
         vm.expectRevert(bytes("Portal9: the deploy key is an owner of the Safe (10 step 1)"));
         h.requireReady(d);
+        _refuseSafesOnTheFork();
         d = cfg;
         d.chainId = 1;
         vm.expectRevert(bytes("Portal9: block.chainid differs from the config's chainId"));

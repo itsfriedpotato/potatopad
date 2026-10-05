@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Portal 9 deploy helper (spec v2.22 §10, R17 / R17c / R17d). Writes the files the forge scripts cannot (contracts-portal9's
 fs_permissions are read-only and foundry.toml is frozen). NO KEYS, NO BROADCAST: it only runs `forge build` and
-`forge script` WITHOUT --broadcast, and never reads a key. Every subcommand is offline except `bundle --rpc-url`, which
-READS the deployed line (a forge script simulation: no --broadcast, nothing is sent).
+`forge script` WITHOUT --broadcast, and never reads a key. Every subcommand is offline except `bundle --rpc-url` and `check`, which
+READ the deployed line (forge script simulations: no --broadcast, nothing is sent).
 
 Subcommands (run from anywhere; Python 3 standard library only):
 
@@ -28,6 +28,13 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     the live line (the seed and the buys at the live price, the basket addresses), so
                                     run it after bundle 2 and the checker, while launches are paused. Read-only.
                                     Refuses while addresses.canaryTrader or addresses.keeper is null.
+  tools/portal9-deploy check --rpc-url URL
+                                    R17 3d / IA3-006 (v2.24 §0.16): the READ-ONLY checker, both halves: CheckPortal9 on
+                                    the plain build (the line re-predicted, wiring, every config value, the Safe, the
+                                    signer set) and CheckPortal9Portal on the linked build (the Portal's CREATE2
+                                    address re-derived, its immutables). Simulations only (no --broadcast, no sender).
+                                    Fails if either half reports a mismatch. Run after the Safe's signer set and again
+                                    right before the final unpause (PORTAL9_DEPLOY_SCRIPTS_REPORT.md §5.3).
   tools/portal9-deploy etherscan [--verify]
                                     R17 3e: per contract, the Etherscan standard-JSON input (exactly the sources and
                                     settings in the deployed build's metadata; the Portal's carries the library entry)
@@ -284,6 +291,20 @@ def cmd_etherscan(a):
     write_json(os.path.join(ETHERSCAN, "index.json"), index)
 
 
+def cmd_check(a):
+    run(["forge", "build"])
+    out = run(["forge", "script", "script/CheckPortal9.s.sol:CheckPortal9"], rpc=a.rpc_url)
+    for line in out.splitlines():
+        if "MISMATCH" in line or "checks:" in line or "check passed" in line:
+            print(line.strip())
+    lib = json.load(open(PREDICTED))["line"]["LaunchMath"]
+    out = run(["forge", "script", "script/CheckPortal9Portal.s.sol:CheckPortal9Portal", "--libraries",
+               f"{LIB_ID}:{lib}", *LINKED], rpc=a.rpc_url)
+    for line in out.splitlines():
+        if "MISMATCH" in line or "checks:" in line or "check passed" in line:
+            print(line.strip())
+
+
 def _mk(d, fn):
     os.makedirs(d, exist_ok=True)
     return os.path.join(d, fn)
@@ -297,6 +318,9 @@ def main():
     b = sub.add_parser("bundle")
     b.add_argument("--rpc-url", help="read-only: also write the canary bundles from the deployed line (R17c)")
     b.set_defaults(f=cmd_bundle)
+    c = sub.add_parser("check")
+    c.add_argument("--rpc-url", required=True, help="read-only: the chain to check (forge script simulation)")
+    c.set_defaults(f=cmd_check)
     e = sub.add_parser("etherscan")
     e.add_argument("--verify", action="store_true")
     e.set_defaults(f=cmd_etherscan)

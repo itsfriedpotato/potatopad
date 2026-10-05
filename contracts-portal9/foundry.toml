@@ -38,6 +38,14 @@ cbor_metadata = true
 build_info = true
 extra_output = ["storageLayout"]
 
+# IA3-003 (v2.24 §0.16; M signed off this change to the frozen build settings: metadata only, the compiler settings
+# above are unchanged). Remappings come from this list ONLY. With auto-detection (the default) forge also read the nested
+# lib/ submodules (lib/*/remappings.txt, nested lib/ and node_modules folders) and embedded 15 remappings in every
+# contract's CBOR metadata (IA-3; again in IA-R3 on this machine), 3 of them pointing at directories absent here, so the
+# bytecode and every CREATE2 address depended on the build machine. Every source this build compiles resolves through
+# the 8 below (measured from build-info: 310 source units, none under a nested lib/). test/ia/IA3_003_build_env.sh
+# shows the bytecode is identical with and without the nested remapping files. Every address moved with this change.
+auto_detect_remappings = false
 remappings = [
     "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
     "@uniswap/v4-core/=lib/v4-core/",
