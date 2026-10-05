@@ -19,6 +19,7 @@ from contextlib import redirect_stderr
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import safe_creation as sc_mod  # noqa: E402
+from rpc import selector  # noqa: E402
 from safe_creation import (CREATE_TYPES, SETUP, SETUP_TO_L2, SETUP_TYPES, T_SAFE_SETUP, Refused, decode,  # noqa: E402
                            encode, verify, word)
 
@@ -105,6 +106,16 @@ class RefusedCases(unittest.TestCase):
     def test_pocHiddenModuleCalldata(self):
         fails = self.refused(POC, "DELEGATECALLs 0x00000000000000000000000000000000f3b0f3b0 with 36 bytes")
         self.assertEqual(len(fails), 1, fails)  # a real proxy, real factory, real singleton: only (to, data) is wrong
+
+    def test_hiddenOwnerThroughSetupDelegatecall(self):
+        # IA-F3b Q6 (M's answer, IA-M2): the owner variant of the PoC. setup's (to, data) delegatecalls a writer that
+        # stores owners[X] != 0 without linking X from the sentinel: getOwners() never lists X, checkSignatures accepts
+        # it. A clean creation with only (to, data) changed; the logs still show the clean setup, so they fail too.
+        owner_writer = "0x00000000000000000000000000000000f3b0f3b1"
+        data = bytes.fromhex(selector("writeOwner(address)")[2:]) + word("0x" + "0b" * 20)
+        fails = self.refused(rewrite(PLAIN, to=owner_writer, data=data),
+                             f"DELEGATECALLs {owner_writer} with 36 bytes")
+        self.assertTrue(any("SafeSetup" in m for m in fails), fails)
 
     def test_pocDataWithZeroTo(self):
         _, init, _ = decode(CREATE_TYPES, bytes.fromhex(POC["tx"]["input"][10:]))

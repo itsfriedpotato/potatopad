@@ -1206,3 +1206,75 @@ No HTTP 429 in any run.
 6. **Owners, not only modules.** The regression plants a module. An unlinked owner entry uses the same mechanism, and
    the creation check refuses every `setup` delegatecall target except SafeToL2Setup, so no separate owner test was
    added. Do you want one anyway?
+
+## IA-F3b follow-ups (IA-M2 Part A, W3)
+
+Branch `portal9/iaf-3`, on top of `a074059d`, one commit. Source: M's answers to the IA-F3b questions above. Not pushed.
+
+### M's answers
+
+| Q | Answer | Done here |
+|---|---|---|
+| 1 | (a): the gate refuses a null `addresses.safeCreationTx` whenever `addresses.safe` is set, at every stage | yes, below |
+| 2 | The Python tests (safe_creation, measure, eventscan) run as part of `make ci` | yes: `make pytests`; eventscan's directory is added at the IA-M2 merge (it is not on this branch) |
+| 3 | `tools/portal9-rehearsal`'s needs are handled at the P7-prep re-run | recorded; the anvil config gets `"safeCreationTx": null` here (below), nothing else |
+| 4 | Keep admitting the `0x5afe` Safe{Wallet} identifier suffix in its measured shape | recorded; no change |
+| 5 | IA-M2 adds the index and change-log rows | recorded; done in IA-M2 |
+| 6 | Add the hidden-owner test, kept cheap | yes, below |
+
+### Q1: the gate refuses a null creation transaction
+
+`script/Portal9DeployBase.sol`:
+- `Portal9Cfg` gains `bytes32 safeCreationTx`. `_loadConfig` reads it with `_hash`: JSON `null` decodes to 0 and a
+  32-byte hex string to itself (both measured with a scratch forge test); anything else (a shorter hex string decodes
+  as dynamic bytes, more than 32 bytes) refuses; an absent key reverts.
+- **At load:** `require(safe == 0 || safeCreationTx != 0)`. Every one of the 12 script entry points calls
+  `_loadConfig` first, so each refuses a config that names a Safe without its creation transaction.
+- **In `_requireNonNull`** (every entry point, and configs built in memory by the tests): right after the Safe's own
+  null check, so a null Safe is still refused first with the old message.
+- Message: `Portal9: config addresses.safeCreationTx is null - record the Safe's creation transaction and verify it
+  (tools/portal9-deploy safe-creation) before running (IA-F3b)`.
+- Forge only checks that the hash is recorded. `safe_creation.py` still verifies it (runbook §5.3 step 4).
+
+The anvil rehearsal config names a Safe and had no `safeCreationTx` key, so it already refused (absent key). It now
+has `"safeCreationTx": null`, so it refuses with the message above. That is the P7-prep work Q3 records.
+
+Tests:
+
+| Test | Shows |
+|---|---|
+| `IA3DeployChecks::test_IAM2_refusesANullSafeCreationTxWhereverTheSafeIsSet` (offline) | in memory: `requireNonNull` and `requireReady` refuse it, a null Safe is refused first; the anvil config refuses at load; with `PORTAL9_CONFIG` set to it, **each of the 12 entry points** (`PredictPortal9Line`, `DeployPortal9Line`, `PredictPortal9Portal`, `DeployPortal9Portal`, `Portal9SafeBundle`, `CheckPortal9`, `CheckPortal9Portal`, the five canary scripts) reverts with exactly this message; the committed config (Safe null) still loads; the decoder: null, a hash, a 4-byte string refused |
+| `ArgusV6DeployScripts::test_deployScripts_refuseNullOrCodeless` (fork) | + the stand-in config with only `safeCreationTx` nulled: `requireNonNull` and stage A refuse |
+
+Test-only changes: `_cfg` (offline) and the setUp of the four deploy fork suites fill a stand-in
+`safeCreationTx` (`0x…5afec4ea7e`) beside their other stand-ins.
+
+**Found while checking:** `IA3bStageANonce.expected()` and `IA3bStageBNonce.expected()` (IA-F3b, `test/ia/IA3DeployChecks.t.sol`)
+were `view` over a `pure` override. That is solc warning 2018, which `make build` (`-D warnings`) turns into an
+error. A warm cache hid it at `a074059d`; a forced build shows it. Both are now `pure` (test only).
+
+### Q6: the hidden owner
+
+`test_safe_creation.py::test_hiddenOwnerThroughSetupDelegatecall`: a clean v1.4.1 creation with only `setup`'s
+`(to, data)` changed to a writer of `owners[X]` (`writeOwner(address)`, 36 bytes). Refused with
+`setup DELEGATECALLs 0x…f3b0f3b1 with 36 bytes`. The unchanged logs also fail the `SafeSetup` comparison. No fork test:
+the creation check refuses every delegatecall target except SafeToL2Setup, so the owner and the module are one case.
+
+### Q2: `make pytests`, in `make ci`
+
+`contracts-portal9/Makefile`: `pytests` runs `python3 -m unittest discover -s <dir> -p 'test_*.py'` for each
+`PYTEST_DIRS` entry, and `ci` now ends with it. A directory that runs 0 tests fails (measured on `../tools/mutate`:
+`NO TESTS RAN`, exit 2), so a moved file cannot pass silently. **`measure.py` has no unit tests of its own (0 files
+found).** Any `test_*.py` added beside it is picked up.
+
+### Results (this machine; W1 compiling on ia-base at the same time)
+
+| Run | Result | Wall time |
+|---|---|---|
+| `test/ia/IA3DeployChecks.t.sol` | **38 passed**, 0 failed (37 + 1) | 3 min 9 s (build) |
+| `test/deploy/fork/*` `--threads 1`, `ARC_RPC_URL=https://5042.rpc.thirdweb.com` | **32 passed**, 0 failed, 5 suites | 2 min 59 s (build) |
+| `make pytests` | `../tools/deploy-config: 36 passed` (35 + 1) | < 1 s |
+| `forge build -D warnings --force` on the changed files (scratch out dir) | clean after the two `pure` fixes | 4 min 37 s |
+| `forge fmt --check` on the 6 changed Solidity files | clean | |
+
+The full gate runs on the merged head (IA-M2, `IA_M2_REPORT.md`).

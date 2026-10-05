@@ -270,6 +270,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         cfg = h.load();
         testSafe = _newSafe(SAFE_SINGLETON_L2, 2, 0x9);
         cfg.safe = testSafe;
+        cfg.safeCreationTx = bytes32(uint256(0x5AFEC4EA7E)); // IA-M2: TEST-ONLY stand-in (forge never fetches it)
         cfg.pauser = TEST_PAUSER;
         cfg.deployer = TEST_DEPLOYER;
         cfg.buybackWallet = TEST_BUYBACK;
@@ -881,6 +882,9 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         ArgusV6Portal(portal).previewTerms(XAUM, 100, 100, [uint16(2_000), 2_000, 2_000, 2_000, 2_000]);
     }
 
+    string constant SAFE_CREATION_TX_NULL =
+        "Portal9: config addresses.safeCreationTx is null - record the Safe's creation transaction and verify it (tools/portal9-deploy safe-creation) before running (IA-F3b)";
+
     /// @notice R17 3f / v2.18 Q6: every script refuses to run on the committed config (null addresses), and the
     ///         internals refuse each null, a lock vault or Safe without code, a wrong chain, a deploy key that owns the
     ///         Safe, and stage B before stage A.
@@ -944,6 +948,13 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         vm.expectRevert(bytes("Portal9: a stage-A contract has no code - run DeployPortal9Line first"));
         h.deployPortal(cfg, p);
         h.requireReady(cfg); // the stand-in config is complete
+        // IA-F3b Q1 (IA-M2): the Safe is set, its creation transaction is not: refused, at the gate and at stage A.
+        d = cfg;
+        d.safeCreationTx = bytes32(0);
+        vm.expectRevert(bytes(SAFE_CREATION_TX_NULL));
+        h.requireNonNull(d);
+        vm.expectRevert(bytes(SAFE_CREATION_TX_NULL));
+        h.deployLine(d);
         // v2.22 R17c Q5: the canary refuses a null canaryTrader or keeper; the deploy stages do not need them.
         d = cfg;
         d.canaryTrader = address(0);

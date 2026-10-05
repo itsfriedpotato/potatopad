@@ -69,6 +69,7 @@ contract SafeVersionsForkTest is SafeV141Fixture {
         cfg.buybackWallet = address(0xb0B0000000000000000000000000000000000B0B);
         cfg.teamWallet = address(0x7Ea000000000000000000000000000000000007e);
         cfg.lockVault = SAFE_PROXY_FACTORY; // any contract: the gate only needs code here
+        cfg.safeCreationTx = bytes32(uint256(0x5AFEC4EA7E)); // IA-M2: TEST-ONLY stand-in (forge never fetches it)
     }
 
     function _with(address safe) internal view returns (Portal9Cfg memory c) {

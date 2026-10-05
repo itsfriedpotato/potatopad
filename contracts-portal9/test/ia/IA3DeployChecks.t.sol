@@ -3,8 +3,18 @@ pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
 import {Portal9DeployBase, Portal9Cfg} from "../../script/Portal9DeployBase.sol";
-import {DeployPortal9Line} from "../../script/DeployPortal9Line.s.sol";
-import {DeployPortal9Portal} from "../../script/DeployPortal9Portal.s.sol";
+import {DeployPortal9Line, PredictPortal9Line} from "../../script/DeployPortal9Line.s.sol";
+import {DeployPortal9Portal, PredictPortal9Portal} from "../../script/DeployPortal9Portal.s.sol";
+import {Portal9SafeBundle} from "../../script/Portal9SafeBundle.s.sol";
+import {CheckPortal9} from "../../script/CheckPortal9.s.sol";
+import {CheckPortal9Portal} from "../../script/CheckPortal9Portal.s.sol";
+import {
+    CanaryPortal9SafeBundles,
+    CanaryPortal9Trade,
+    CanaryPortal9Status,
+    CanaryPortal9Crank,
+    CanaryPortal9Claim
+} from "../../script/CanaryPortal9.s.sol";
 
 /// @notice Exposes the deploy scripts' fail-closed gate (`_requireReady`, v2.18 Q6; IA3-005) and its Safe checks.
 contract IA3DeployHarness is Portal9DeployBase {
@@ -25,6 +35,15 @@ contract IA3DeployHarness is Portal9DeployBase {
 
     function requireNonNull(Portal9Cfg memory c) external pure {
         _requireNonNull(c);
+    }
+
+    /// @dev IA-M2: the loader's `addresses.safeCreationTx` decoder.
+    function hash(string memory json, string memory key) external pure returns (bytes32) {
+        return _hash(json, key);
+    }
+
+    function load(string memory path) external view returns (Portal9Cfg memory) {
+        return _loadConfig(path);
     }
 
     /// @dev Dynamic arrays, so the tests do not hard-code N_SAFE_CHECKS.
@@ -52,13 +71,13 @@ contract IA3bEnvNonceHarness is Portal9DeployBase {
 
 /// @notice IA-F3b: stage A's and stage B's expected nonce (the production scripts' own override).
 contract IA3bStageANonce is DeployPortal9Line {
-    function expected() external view returns (uint256) {
+    function expected() external pure returns (uint256) {
         return _expectedSafeNonce();
     }
 }
 
 contract IA3bStageBNonce is DeployPortal9Portal {
-    function expected() external view returns (uint256) {
+    function expected() external pure returns (uint256) {
         return _expectedSafeNonce();
     }
 }
@@ -280,6 +299,7 @@ contract IA3DeployChecksTest is Test {
         address code = address(new IA3NotASafe());
         c.chainId = block.chainid;
         c.safe = safe;
+        c.safeCreationTx = bytes32(uint256(0x5AFEC4EA7E)); // IA-M2: TEST-ONLY stand-in (forge never fetches it)
         c.pauser = address(0x9A05);
         c.deployer = DEPLOYER;
         c.buybackWallet = address(0xB0B0);
@@ -851,5 +871,69 @@ contract IA3DeployChecksTest is Test {
         h.requireNonNull(c);
         vm.expectRevert(bytes("Portal9: config safeChecks.singletons is empty (IA3-005)"));
         h.requireReady(c);
+    }
+
+    string internal constant SAFE_CREATION_TX_NULL =
+        "Portal9: config addresses.safeCreationTx is null - record the Safe's creation transaction and verify it (tools/portal9-deploy safe-creation) before running (IA-F3b)";
+    string internal constant DEPLOY_DIR = "/../docs/portal9/deploy/";
+
+    /// @notice IA-F3b Q1 (M's answer, IA-M2): wherever `addresses.safe` is set, a null `addresses.safeCreationTx` is
+    ///         refused, at every entry point. (1) In memory: `_requireNonNull` and `_requireReady` refuse it; a null
+    ///         Safe is still refused first. (2) At load: the anvil rehearsal config names a Safe and records no creation
+    ///         transaction; each of the 12 script entry points (both stages and their predictions, the Safe bundle, both
+    ///         checkers, the five canary scripts) refuses it. (3) The committed config (Safe null) still loads. (4) The
+    ///         decoder: null is 0, a hash is itself, anything else refuses.
+    function test_IAM2_refusesANullSafeCreationTxWhereverTheSafeIsSet() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        h.requireReady(c);
+        c.safeCreationTx = bytes32(0);
+        vm.expectRevert(bytes(SAFE_CREATION_TX_NULL));
+        h.requireNonNull(c);
+        vm.expectRevert(bytes(SAFE_CREATION_TX_NULL));
+        h.requireReady(c);
+        c.safe = address(0);
+        vm.expectRevert(bytes("Portal9: config address safe is null - fill it before running"));
+        h.requireNonNull(c);
+
+        string memory anvil = string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.anvil.json");
+        string memory json = vm.readFile(anvil);
+        assertTrue(abi.decode(vm.parseJson(json, ".addresses.safe"), (address)) != address(0), "anvil: a Safe");
+        assertEq(h.hash(json, ".addresses.safeCreationTx"), bytes32(0), "anvil: no creation transaction");
+        vm.expectRevert(bytes(SAFE_CREATION_TX_NULL));
+        h.load(anvil);
+
+        string memory committed = string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.json");
+        Portal9Cfg memory k = h.load(committed);
+        assertEq(k.safe, address(0), "committed: no Safe yet");
+        assertEq(k.safeCreationTx, bytes32(0), "committed: so no creation transaction, and it loads");
+
+        address[12] memory scripts = [
+            address(new PredictPortal9Line()),
+            address(new DeployPortal9Line()),
+            address(new PredictPortal9Portal()),
+            address(new DeployPortal9Portal()),
+            address(new Portal9SafeBundle()),
+            address(new CheckPortal9()),
+            address(new CheckPortal9Portal()),
+            address(new CanaryPortal9SafeBundles()),
+            address(new CanaryPortal9Trade()),
+            address(new CanaryPortal9Status()),
+            address(new CanaryPortal9Crank()),
+            address(new CanaryPortal9Claim())
+        ];
+        string memory prev = vm.envOr("PORTAL9_CONFIG", committed);
+        vm.setEnv("PORTAL9_CONFIG", anvil);
+        for (uint256 i; i < scripts.length; ++i) {
+            (bool ok, bytes memory r) = scripts[i].call(abi.encodeWithSignature("run()"));
+            assertFalse(ok, vm.toString(i));
+            assertEq(r, abi.encodeWithSignature("Error(string)", SAFE_CREATION_TX_NULL), vm.toString(i));
+        }
+        vm.setEnv("PORTAL9_CONFIG", prev);
+
+        bytes32 tx_ = 0x4c636e7c00000000000000000000000000000000000000000000000000000001;
+        assertEq(h.hash('{"t":null}', ".t"), bytes32(0));
+        assertEq(h.hash('{"t":"0x4c636e7c00000000000000000000000000000000000000000000000000000001"}', ".t"), tx_);
+        vm.expectRevert(bytes("Portal9: config .t is not null or a 32-byte hash"));
+        h.hash('{"t":"0x4c636e7c"}', ".t");
     }
 }

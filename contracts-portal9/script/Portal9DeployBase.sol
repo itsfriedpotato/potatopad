@@ -49,6 +49,7 @@ struct Portal9Cfg {
     string json;
     uint256 chainId;
     address safe;
+    bytes32 safeCreationTx; // IA-F3b Q1 (IA-M2): `.addresses.safeCreationTx`, the Safe's creation transaction (safe_creation.py)
     address pauser;
     address deployer;
     address buybackWallet;
@@ -143,6 +144,8 @@ abstract contract Portal9DeployBase is Script {
     ///      fails. Stages A and B override `_expectedSafeNonce` with 0 and do not read it.
     string internal constant SAFE_NONCE_ENV = "PORTAL9_SAFE_NONCE";
     uint256 internal constant SAFE_NONCE_UNSET = type(uint256).max;
+    string internal constant SAFE_CREATION_TX_NULL =
+        "Portal9: config addresses.safeCreationTx is null - record the Safe's creation transaction and verify it (tools/portal9-deploy safe-creation) before running (IA-F3b)";
 
     // ================================================================ config
     function _configPath() internal view returns (string memory) {
@@ -158,10 +161,22 @@ abstract contract Portal9DeployBase is Script {
         return abi.decode(vm.parseJson(json, key), (address));
     }
 
+    /// @dev IA-F3b Q1 (IA-M2): JSON `null` decodes to bytes32(0) (measured); a 32-byte hex string to itself. Anything
+    ///      else (a shorter hex string decodes as dynamic bytes, > 32 bytes) refuses; an absent key reverts.
+    function _hash(string memory json, string memory key) internal pure returns (bytes32) {
+        bytes memory raw = vm.parseJson(json, key);
+        require(raw.length == 32, string.concat("Portal9: config ", key, " is not null or a 32-byte hash"));
+        return abi.decode(raw, (bytes32));
+    }
+
     function _loadConfig(string memory path) internal view returns (Portal9Cfg memory c) {
         c.json = vm.readFile(path);
         c.chainId = vm.parseJsonUint(c.json, ".chainId");
         c.safe = _addr(c.json, ".addresses.safe");
+        c.safeCreationTx = _hash(c.json, ".addresses.safeCreationTx"); // absent key: reverts
+        // IA-F3b Q1 (IA-M2): a config that names a Safe names its creation transaction. Checked here, at load, so every
+        // entry point that reads a config refuses it; `_requireNonNull` repeats it for configs built in memory.
+        require(c.safe == address(0) || c.safeCreationTx != bytes32(0), SAFE_CREATION_TX_NULL);
         c.pauser = _addr(c.json, ".addresses.pauser");
         c.deployer = _addr(c.json, ".addresses.deployer");
         c.buybackWallet = _addr(c.json, ".addresses.buybackWallet");
@@ -340,6 +355,10 @@ abstract contract Portal9DeployBase is Script {
     /// @notice The offline half (prediction touches no chain): every required address is non-null.
     function _requireNonNull(Portal9Cfg memory c) internal pure {
         _nonNull(c.safe, "safe");
+        // IA-F3b Q1 (IA-M2): wherever the Safe is set, its creation transaction is recorded, at every entry point (both
+        // stages, their predictions, the bundles, the checkers, the canary). Forge cannot fetch it; safe_creation.py
+        // verifies it (runbook §5.3 step 4). This makes a forgotten hash a refusal, not a runbook slip.
+        require(c.safeCreationTx != bytes32(0), SAFE_CREATION_TX_NULL);
         _nonNull(c.pauser, "pauser");
         _nonNull(c.deployer, "deployer");
         _nonNull(c.buybackWallet, "buybackWallet");
