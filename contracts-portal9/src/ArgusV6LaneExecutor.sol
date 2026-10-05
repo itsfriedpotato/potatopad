@@ -41,7 +41,7 @@ interface IArgusV6EscrowDrawn {
 ///         R-EX-1: everything is authenticated from the Portal's launch record. R-EX-2: one-sided guard, the anchor,
 ///         the price bound, the size `min(full, est, bucketQ)`, the skips DUST → RATE → ROOM → BUCKET (each free and
 ///         emitted) and the quote-metered bucket. R-EX-3: draw before the own unlock; buy only, never sell.
-///         EVERY PARAMETER IS PROVISIONAL until R10 proves it (§0 item 12; DEC-1, E1a, E1b, E1i).
+///         Every parameter is DECIDED (v2.17 §6.14: P4 reproduced the fork results in R10-R10c; DEC-1, E1a, E1b, E1i).
 /// @dev BUY DIRECTION. `up(t) = quoteIsToken0 ? −t : t`, `sqrtUp = quoteIsToken0 ? 2^192 / sqrtP : sqrtP`, so in "up"
 ///      units the quote that moves the price from `U` to `U'` over own liquidity `L` is `L·(U' − U)/2^96` for both
 ///      orderings, and the own position's virtual quote depth at `U` is `L·U/2^96`. Every conversion into "up" rounds

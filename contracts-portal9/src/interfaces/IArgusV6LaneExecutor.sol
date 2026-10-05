@@ -7,8 +7,8 @@ import {CrankGroup, SkipReason} from "../types/ArgusV6Types.sol";
 /// @notice One singleton replacing Portal 8's Burn / Liquidity / Lock executors (R-EX-0, E1g). Two groups per
 ///         launch: BUY (burn + lock in one swap; tokens split pro rata - burn share to 0x...dEaD, lock share to the
 ///         lock vault through `IArgusLockVault`) and LIQUIDITY (swap share + add through the locker). Phase P4 (§12).
-///         EVERY PARAMETER AND SAFETY CLAIM IS PROVISIONAL until P4 reproduces the fork results (§6.14, §13
-///         E1a-E1j, DEC-1 option C decided): MAX_STEP 10, MAX_MOVE 100, K 10, MIN_FILL_BPS 5,000,
+///         Every parameter is DECIDED (v2.17 §6.14: P4 reproduced the fork results in R10-R10c; §13 E1a-E1j, DEC-1
+///         option C): MAX_STEP 10, MAX_MOVE 100, K 10, MIN_FILL_BPS 5,000,
 ///         BUCKET_WINDOW 1,200 blocks (DEC-3), CAP = theta/2.
 ///         - No amount argument: the executor sizes every crank (Andrew #7).
 ///         - Authenticate token/escrow/hook/pool/position (R-EX-1). Draw before opening its own unlock; BUY only,
@@ -18,7 +18,7 @@ import {CrankGroup, SkipReason} from "../types/ArgusV6Types.sol";
 ///      lands. Its deposit call must never revert a crank for reasons outside the executor's control, or the BUY
 ///      group needs a fallback where the burn share still executes (R-LV-1 q1).
 ///      P4a builder names (PORTAL9_P4A_REPORT.md): `setPortal` / `PortalSet` (§10 step 2 one-shot wiring),
-///      `LockDeferred`, the errors below, and the views `portal`, `launchState`, `bucketState`, `bucketLevelNow`,
+///      `LockDeferred`, the errors below, and the views `portal`, `launchState`, `bucketState`, `bucketLevelsNow`,
 ///      `theta`, `bucketQuote`, `bucketCharge`. v2.13 (PORTAL9_P4B_REPORT.md): `retryLock`, `deployer`, `lockVault`.
 ///      v2.14 (PORTAL9_P4C_REPORT.md): `bucketState` returns both group levels; `bucketLevelNow` → `bucketLevelsNow`.
 interface IArgusV6LaneExecutor {
