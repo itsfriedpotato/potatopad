@@ -1,0 +1,187 @@
+{
+ "_comment": "Test fixture for tools/portal9-eventscan: the deploy config's schema, trimmed (3 admitted quotes, 1 not admitted, 1 basket). Addresses are synthetic.",
+ "chainId": 5042,
+ "rpc": {
+  "endpoints": [
+   "https://fixture.invalid"
+  ]
+ },
+ "addresses": {
+  "safe": "0x5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+  "pauser": "0x9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a",
+  "deployer": "0xdededededededededededededededededededede",
+  "buybackWallet": "0xb0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0",
+  "teamWallet": "0x7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e",
+  "create2Deployer": "0x4e59b44847b379578588920ca78fbf26c0b4956c",
+  "poolManager": "0x4444444444444444444444444444444444444444",
+  "positionManager": "0x4545454545454545454545454545454545454545",
+  "universalRouter": "0x4646464646464646464646464646464646464646",
+  "argusFeeOnTransferException": "0xa9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9",
+  "lockVault": "0xc1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+  "canaryTrader": "0xc7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7",
+  "keeper": "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "hotKeys": []
+ },
+ "priceVenues": [
+  {
+   "kind": "UNI_V3_TWAP",
+   "factory": "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+   "reader": "ArgusV6UniV3TwapReader"
+  },
+  {
+   "kind": "UNI_V4_SPOT",
+   "factory": "0x4444444444444444444444444444444444444444",
+   "reader": "ArgusV6UniV4SpotReader"
+  }
+ ],
+ "priceReadGasCap": 150000,
+ "quoteOrder": [
+  "USDC",
+  "EURC",
+  "XAUM",
+  "ARGUS"
+ ],
+ "quotes": {
+  "USDC": {
+   "address": "0x3600000000000000000000000000000000000000",
+   "decimals": 6,
+   "isUsd": true,
+   "kind": "TOKEN",
+   "flags": 0,
+   "admitAtDeploy": true,
+   "minCrankRaw": "1000000",
+   "pricePools": [],
+   "maxDeviationBps": 0
+  },
+  "EURC": {
+   "address": "0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+   "decimals": 6,
+   "isUsd": false,
+   "kind": "TOKEN",
+   "flags": 0,
+   "admitAtDeploy": true,
+   "minCrankRaw": "888435",
+   "maxDeviationBps": 25,
+   "pricePools": [
+    {
+     "venue": "UNI_V3_TWAP",
+     "factory": "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+     "twapWindow": 600,
+     "minLiquidity": "43694589724216",
+     "pool": "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+     "poolId": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+     "venue": "UNI_V4_SPOT",
+     "factory": "0x4444444444444444444444444444444444444444",
+     "twapWindow": 0,
+     "minLiquidity": "2570616157231",
+     "pool": "0x0000000000000000000000000000000000000000",
+     "poolId": "0xebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebeb"
+    }
+   ]
+  },
+  "XAUM": {
+   "address": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "decimals": 18,
+   "isUsd": false,
+   "kind": "TOKEN",
+   "flags": 0,
+   "admitAtDeploy": false,
+   "minCrankRaw": "241464954440754",
+   "maxDeviationBps": 0,
+   "pricePools": [
+    {
+     "venue": "UNI_V3_TWAP",
+     "factory": "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+     "twapWindow": 960,
+     "minLiquidity": "1262175327464691",
+     "pool": "0xa3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3",
+     "poolId": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    }
+   ],
+   "notAdmittedReason": "fixture: not admitted"
+  },
+  "ARGUS": {
+   "address": "0xa9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9",
+   "decimals": 18,
+   "isUsd": false,
+   "kind": "TOKEN",
+   "flags": 2,
+   "admitAtDeploy": true,
+   "minCrankRaw": "62202229300080814174",
+   "maxDeviationBps": 0,
+   "pricePools": [
+    {
+     "venue": "UNI_V3_TWAP",
+     "factory": "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+     "twapWindow": 1200,
+     "minLiquidity": "917962724001284736",
+     "pool": "0xa2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+     "poolId": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    }
+   ]
+  }
+ },
+ "baskets": [
+  {
+   "name": "USDC/EURC 50/50",
+   "symbol": "bUSDC-EURC",
+   "constituents": [
+    "USDC",
+    "EURC"
+   ],
+   "constituentAddresses": [
+    "0x3600000000000000000000000000000000000000",
+    "0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0"
+   ],
+   "unitAmounts": [
+    "500000",
+    "444217"
+   ],
+   "expectedMinCrankRaw": "1000000415625400885"
+  }
+ ],
+ "line": {
+  "launchFee": 0,
+  "treasuryBps": 3000,
+  "dexFactories": [
+   {
+    "factory": "0xf3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3",
+    "kind": "V3_FEE",
+    "kindId": 1
+   },
+   {
+    "factory": "0xf2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+    "kind": "V2",
+    "kindId": 0
+   }
+  ],
+  "identityProviders": [
+   "x",
+   "github"
+  ],
+  "identitySigners": {
+   "count": 3,
+   "threshold": 2,
+   "signers": [
+    "0x5353535353535353535353535353535353535353",
+    "0x5151515151515151515151515151515151515151",
+    "0x5252525252525252525252525252525252525252"
+   ]
+  },
+  "buybackBps": 8000,
+  "takeoverDesk": {
+   "holdBps": 1000,
+   "burnBps": 500,
+   "lapse": 1209600,
+   "minAge": 0,
+   "inactivityWindow": 259200,
+   "fee": "250000000"
+  }
+ },
+ "zapPoolWhitelist": [
+  "0xa1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+  "0xa2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+ ]
+}

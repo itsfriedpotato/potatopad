@@ -1,0 +1,712 @@
+#!/usr/bin/env python3
+"""Portal 9 post-deploy event scan (IA3-006's open item; IA_R3_REPORT.md question 8: "the absence of anything extra").
+
+The checker (`tools/portal9-deploy check`) reads views, so it can confirm every entry the config names but not that
+nothing ELSE was added: quotes, venues, readers, DEX factories, baskets and Zap pools live in mappings, which cannot be
+enumerated. Only events show them. This tool replays every log the deployed line emitted over the deploy's block range,
+rebuilds each registry's final state, and compares it with the set the deploy config implies.
+
+READ-ONLY: `eth_chainId`, `eth_blockNumber` and `eth_getLogs` only; no key, no signing, nothing sent.
+Python 3 standard library only.
+
+  tools/portal9-eventscan/eventscan.py --dry-run
+      Print the event / topic0 table derived from contracts-portal9/src (no network) and exit.
+  tools/portal9-eventscan/eventscan.py --from-block <first deploy block> --to-block <checker block> --stage final
+      [--rpc-url URL ...] [--config PATH] [--predicted PATH] [--report PATH] [--chunk N]
+
+Exit 0: no difference. Exit 1: at least one EXTRA, MISSING, CHANGED or UNKNOWN entry. Exit 2: bad input or RPC failure.
+"""
+import argparse
+import hashlib
+import json
+import os
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, HERE)
+import abi  # noqa: E402
+import scan  # noqa: E402
+from solevents import Sources, SolParseError, keccak256  # noqa: E402
+
+SRC = os.path.join(REPO, "contracts-portal9", "src")
+DEPLOY = os.path.join(REPO, "docs", "portal9", "deploy")
+DEFAULT_CONFIG = os.path.join(DEPLOY, "portal9-deploy-config.json")
+DEFAULT_PREDICTED = os.path.join(DEPLOY, "portal9-predicted-addresses.json")
+
+# Every contract the deploy creates (predicted.line + predicted.portal), and its source unit.
+ROLES = ["LineControl", "QuoteRegistry", "FeeRouter", "LaneExecutor", "IdentityClaims", "CreatorRegistry",
+         "TakeoverDesk", "TokenFactory", "PartsFactory", "HookFactory", "UniV3TwapReader", "AeroLiteTwapReader",
+         "UniV4SpotReader", "BasketFactory", "Zap", "LaunchMath", "Portal"]
+
+# Class of every event each contract can emit. REGISTRY: adds, removes or changes a Safe-held entry or setting, compared
+# with the config. WIRING: one-shot deploy wiring, compared with the predicted addresses. ADMIN: a Safe action on a
+# launch; none is expected before the final unpause. LAUNCH: Portal.Launched, compared per --stage. ACTIVITY: users,
+# keepers and launches; counted, not compared. An event in src that is not classified here is an error, so a new event
+# cannot be skipped silently.
+REGISTRY, WIRING, ADMIN, LAUNCH, ACTIVITY = "registry", "wiring", "admin", "launch", "activity"
+CLASSES = {
+    "QuoteRegistry": {"QuoteAdmitted": REGISTRY, "QuoteRevokedSet": REGISTRY, "MinCrankRawSet": REGISTRY,
+                      "PriceVenueSet": REGISTRY, "PriceReaderSet": REGISTRY, "PricePoolsSet": REGISTRY,
+                      "PriceReadGasCapSet": REGISTRY, "BasketFactorySet": REGISTRY, "BasketAdmitted": REGISTRY,
+                      "BondPriceUpdated": ACTIVITY},
+    "LineControl": {"LaunchesPausedSet": REGISTRY, "PauserSet": REGISTRY, "TreasuryBpsSet": REGISTRY,
+                    "LaunchFeeSet": REGISTRY, "DexFactoryAdded": REGISTRY},
+    "BasketFactory": {"BasketCreated": REGISTRY},
+    "Zap": {"PoolWhitelistSet": REGISTRY, "ZapBuy": ACTIVITY, "ZapSell": ACTIVITY},
+    "FeeRouter": {"WalletsSet": REGISTRY, "BuybackBpsSet": REGISTRY, "BasketFactorySet": REGISTRY,
+                  "Redeemed": ACTIVITY, "Distributed": ACTIVITY, "Withdrawn": ACTIVITY, "NativeDustSwept": ACTIVITY,
+                  "BasketUnwrapped": ACTIVITY, "BasketUnwrapFailed": ACTIVITY},
+    "TakeoverDesk": {"Wired": WIRING, "HoldBpsSet": REGISTRY, "BurnBpsSet": REGISTRY, "FeeSet": REGISTRY,
+                     "LapseSet": REGISTRY, "MinAgeSet": REGISTRY, "InactivityWindowSet": REGISTRY,
+                     "Approved": ADMIN, "Rejected": ADMIN, "Applied": ACTIVITY, "Expired": ACTIVITY,
+                     "Cancelled": ACTIVITY, "RefundCredited": ACTIVITY, "RefundWithdrawn": ACTIVITY,
+                     "RouterFeesWithdrawn": ACTIVITY},
+    "IdentityClaims": {"Wired": WIRING, "SignerSetChanged": REGISTRY, "SignerPaused": REGISTRY,
+                       "ProviderAdded": REGISTRY, "Reassigned": ADMIN, "IdentityMigrated": ADMIN,
+                       "IdentityEmergencySweep": ADMIN, "Claimed": ACTIVITY},
+    "CreatorRegistry": {"Wired": WIRING, "PayoutRecovered": ADMIN, "ClosedPayoutRecovered": ADMIN,
+                        "PayoutChangeApproved": ADMIN, "CtoApplied": ADMIN, "PayoutReassigned": ADMIN,
+                        "PayoutMigrated": ADMIN, "CreatorOfRecordChanged": ACTIVITY, "PayoutBound": ACTIVITY,
+                        "PayoutChangeRequested": ACTIVITY, "PayoutChangeCancelled": ACTIVITY,
+                        "PayoutChangeCleared": ACTIVITY, "PayeeActive": ACTIVITY, "CreatorActivity": ACTIVITY},
+    "LaneExecutor": {"PortalSet": WIRING, "Cranked": ACTIVITY, "Burned": ACTIVITY, "Locked": ACTIVITY,
+                     "LiquidityAdded": ACTIVITY, "CrankSkipped": ACTIVITY, "LockDeferred": ACTIVITY},
+    "TokenFactory": {"PortalSet": WIRING},
+    "PartsFactory": {"PortalSet": WIRING},
+    "HookFactory": {"PortalSet": WIRING},
+    "Portal": {"Wired": WIRING, "Launched": LAUNCH, "OpeningBuy": ACTIVITY, "SeedBurned": ACTIVITY},
+    "UniV3TwapReader": {}, "AeroLiteTwapReader": {}, "UniV4SpotReader": {}, "LaunchMath": {},
+}
+
+# Registry each REGISTRY / WIRING / ADMIN / LAUNCH event feeds, for the table and the report.
+REGISTRY_OF = {
+    "QuoteAdmitted": "quotes", "QuoteRevokedSet": "quotes", "MinCrankRawSet": "quotes",
+    "BasketAdmitted": "baskets", "BasketCreated": "baskets",
+    "PricePoolsSet": "pricePools", "PriceVenueSet": "priceVenues", "PriceReaderSet": "priceReaders",
+    "PriceReadGasCapSet": "registrySettings", "BasketFactorySet": "basketFactory",
+    "DexFactoryAdded": "dexFactories", "LaunchesPausedSet": "pause", "PauserSet": "lineSettings",
+    "TreasuryBpsSet": "lineSettings", "LaunchFeeSet": "lineSettings", "PoolWhitelistSet": "zapPools",
+    "WalletsSet": "routerSettings", "BuybackBpsSet": "routerSettings",
+    "HoldBpsSet": "deskSettings", "BurnBpsSet": "deskSettings", "FeeSet": "deskSettings", "LapseSet": "deskSettings",
+    "MinAgeSet": "deskSettings", "InactivityWindowSet": "deskSettings",
+    "SignerSetChanged": "identitySigners", "SignerPaused": "identitySigners", "ProviderAdded": "identityProviders",
+    "Wired": "wiring", "PortalSet": "wiring", "Launched": "launches",
+}
+
+ZERO32 = "0x" + "00" * 32
+
+
+class InputError(Exception):
+    pass
+
+
+def lo(a):
+    return a.lower() if isinstance(a, str) else a
+
+
+def ascii32(s):
+    b = s.encode()
+    if len(b) > 32:
+        raise InputError(f"{s!r} is longer than 32 bytes")
+    return "0x" + b.ljust(32, b"\0").hex()
+
+
+def kecc(s):
+    return "0x" + keccak256(s.encode()).hex()
+
+
+def sha256_file(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+# ==================================================================== event table
+def event_table(src_dir=SRC):
+    """{role: {event: {signature, topic0, params, declaredIn, class}}}; refuses an unclassified event."""
+    srcs = Sources(src_dir)
+    table = {}
+    for role in ROLES:
+        evs = srcs.contract_events("ArgusV6" + role)
+        cls = CLASSES[role]
+        unclassified = sorted(set(evs) - set(cls))
+        if unclassified:
+            raise SolParseError(f"ArgusV6{role} emits {unclassified}, which eventscan.py does not classify")
+        stale = sorted(set(cls) - set(evs))
+        if stale:
+            raise SolParseError(f"eventscan.py classifies {stale} for ArgusV6{role}, which src no longer emits")
+        for name, ev in evs.items():
+            ev["class"] = cls[name]
+        table[role] = evs
+    return table
+
+
+def source_defaults(src_dir=SRC):
+    """Initial values a constructor sets WITHOUT an event, read from src (fail closed if the pattern moved)."""
+    import re
+    with open(os.path.join(src_dir, "ArgusV6TakeoverDesk.sol")) as f:
+        desk = f.read()
+    m = re.search(r"_params\s*=\s*Params\(\{(.*?)\}\)", desk, re.S)
+    if not m:
+        raise SolParseError("ArgusV6TakeoverDesk: the constructor's `_params = Params({...})` was not found")
+    units = {"days": 86400, "hours": 3600, "minutes": 60, "seconds": 1}
+    desk_defaults = {}
+    for part in m.group(1).split(","):
+        k, v = (x.strip() for x in part.split(":"))
+        num, *unit = v.replace("_", "").split()
+        mant, _, exp = num.partition("e")
+        desk_defaults[k] = int(mant) * 10 ** int(exp or 0) * (units[unit[0]] if unit else 1)
+    with open(os.path.join(src_dir, "ArgusV6QuoteRegistry.sol")) as f:
+        qr = f.read()
+    m = re.search(r"DEFAULT_PRICE_READ_GAS_CAP\s*=\s*([\d_]+)\s*;", qr)
+    if not m:
+        raise SolParseError("ArgusV6QuoteRegistry: DEFAULT_PRICE_READ_GAS_CAP not found")
+    with open(os.path.join(src_dir, "ArgusV6LineControl.sol")) as f:
+        lc = f.read()
+    if not re.search(r"\bbool public launchesPaused;", lc) or not re.search(r"\buint256 public launchFee;", lc):
+        raise SolParseError("ArgusV6LineControl: launchesPaused / launchFee are no longer zero-initialised")
+    return {"desk": desk_defaults, "priceReadGasCap": int(m.group(1).replace("_", "")),
+            "launchesPaused": False, "launchFee": 0}
+
+
+def print_table(table, out=None):
+    out = out or sys.stdout
+    out.write("| Contract | Event | Class | Registry | topic0 |\n|---|---|---|---|---|\n")
+    order = {REGISTRY: 0, WIRING: 1, ADMIN: 2, LAUNCH: 3, ACTIVITY: 4}
+    for role in ROLES:
+        for name, ev in sorted(table[role].items(), key=lambda kv: (order[kv[1]["class"]], kv[0])):
+            out.write(f"| {role} | `{ev['signature']}` | {ev['class']} | {REGISTRY_OF.get(name, '-')} | "
+                      f"`{ev['topic0']}` |\n")
+
+
+# ==================================================================== inputs
+def load_inputs(config_path, predicted_path):
+    with open(config_path) as f:
+        cfg = json.load(f)
+    with open(predicted_path) as f:
+        pred = json.load(f)
+    if pred.get("chainId") != cfg.get("chainId"):
+        raise InputError(f"chainId: config {cfg.get('chainId')}, predicted {pred.get('chainId')}")
+    addrs = cfg["addresses"]
+    for k in ("safe", "pauser", "buybackWallet", "teamWallet", "lockVault"):
+        if not addrs.get(k):
+            raise InputError(f"config addresses.{k} is null (fill it before the scan, runbook §5.3 step 1)")
+    for k in ("safe", "lockVault"):
+        if lo(pred.get(k)) != lo(addrs[k]):
+            raise InputError(f"{k}: config {addrs[k]}, predicted {pred.get(k)} (re-run predict)")
+    contracts = {}
+    for role in ROLES:
+        a = pred["portal"]["address"] if role == "Portal" else pred["line"].get(role)
+        if not a:
+            raise InputError(f"predicted file has no {role}")
+        contracts[role] = lo(a)
+    if len(set(contracts.values())) != len(contracts):
+        raise InputError("two predicted contracts share an address")
+    return cfg, pred, contracts
+
+
+def expected_state(cfg, contracts, stage):
+    """The registries' final state the config implies at the given stage."""
+    a = cfg["addresses"]
+    line = cfg["line"]
+    kind_reader = {"ArgusV6UniV3TwapReader": "UniV3TwapReader", "ArgusV6AeroLiteTwapReader": "AeroLiteTwapReader",
+                   "ArgusV6UniV4SpotReader": "UniV4SpotReader"}
+    venues, readers, venue_kind = {}, {}, {}
+    for v in cfg["priceVenues"]:
+        venues[lo(v["factory"])] = ascii32(v["kind"])
+        venue_kind[v["kind"]] = lo(v["factory"])
+        readers[ascii32(v["kind"])] = contracts[kind_reader[v["reader"]]]
+    quotes, pools, not_admitted = {}, {}, {}
+    for name in cfg["quoteOrder"]:
+        q = cfg["quotes"][name]
+        addr = lo(q["address"])
+        if not q.get("admitAtDeploy"):
+            not_admitted[addr] = name
+            continue
+        quotes[addr] = {"name": name, "kind": 0, "isUsd": bool(q["isUsd"]), "decimals": int(q["decimals"]),
+                        "symbolHash": kecc(name), "minCrankRaw": int(q["minCrankRaw"]), "flags": int(q["flags"]),
+                        "revoked": False}
+        if q["isUsd"]:
+            continue
+        entries = []
+        for p in q["pricePools"]:
+            pool = lo(p["pool"]) if int(p["pool"], 16) else lo(p["factory"])  # v4: the PoolManager, keyed by poolId
+            entries.append({"kind": ascii32(p["venue"]), "pool": pool, "poolId": lo(p.get("poolId") or ZERO32),
+                            "twapWindow": int(p["twapWindow"]), "minLiquidity": int(p["minLiquidity"]),
+                            "reader": readers[ascii32(p["venue"])]})
+        pools[addr] = {"maxDeviationBps": int(q["maxDeviationBps"]), "pools": entries}
+    baskets = [{"name": b["name"], "symbol": b["symbol"], "constituents": [lo(x) for x in b["constituentAddresses"]],
+                "unitAmounts": [int(x) for x in b["unitAmounts"]]} for b in cfg["baskets"]]
+    signers = sorted(lo(s) for s in line["identitySigners"]["signers"])
+    desk = line["takeoverDesk"]
+    portal = contracts["Portal"]
+    return {
+        "stage": stage,
+        "safe": lo(a["safe"]),
+        "quotes": quotes, "notAdmittedInConfig": not_admitted, "pricePools": pools,
+        "priceVenues": venues, "priceReaders": readers, "priceReadGasCap": int(cfg["priceReadGasCap"]),
+        "basketFactory": contracts["BasketFactory"], "baskets": baskets,
+        "dexFactories": {lo(d["factory"]): int(d["kindId"]) for d in line["dexFactories"]},
+        "lineSettings": {"pauser": lo(a["pauser"]), "treasuryBps": int(line["treasuryBps"]),
+                         "launchFee": int(line["launchFee"])},
+        "launchesPaused": True,
+        "zapPools": sorted(lo(p) for p in cfg["zapPoolWhitelist"]),
+        "routerSettings": {"buybackWallet": lo(a["buybackWallet"]), "teamWallet": lo(a["teamWallet"]),
+                           "buybackBps": int(line["buybackBps"])},
+        "deskSettings": {k: int(desk[k]) for k in ("holdBps", "burnBps", "fee", "lapse", "minAge", "inactivityWindow")},
+        "identityProviders": sorted(ascii32(p) for p in line["identityProviders"]),
+        "identitySigners": {"signers": signers, "threshold": int(line["identitySigners"]["threshold"]) if signers else 0,
+                            "paused": False},
+        "wiring": {
+            "TokenFactory.PortalSet": {"portal": portal}, "PartsFactory.PortalSet": {"portal": portal},
+            "HookFactory.PortalSet": {"portal": portal}, "LaneExecutor.PortalSet": {"portal": portal},
+            "TakeoverDesk.Wired": {"portal": portal},
+            "IdentityClaims.Wired": {"registry": contracts["CreatorRegistry"], "portal": portal},
+            "CreatorRegistry.Wired": {"portal": portal, "takeoverDesk": contracts["TakeoverDesk"],
+                                      "identityClaims": contracts["IdentityClaims"]},
+            "Portal.Wired": {"w": {"tokenFactory": contracts["TokenFactory"], "partsFactory": contracts["PartsFactory"],
+                                   "hookFactory": contracts["HookFactory"], "laneExecutor": contracts["LaneExecutor"],
+                                   "creatorRegistry": contracts["CreatorRegistry"],
+                                   "takeoverDesk": contracts["TakeoverDesk"],
+                                   "identityClaims": contracts["IdentityClaims"], "lockVault": lo(a["lockVault"]),
+                                   "basketFactory": contracts["BasketFactory"], "zap": contracts["Zap"]}},
+        },
+    }
+
+
+# ==================================================================== decode + replay
+def decode_logs(logs, table, contracts):
+    """Decoded events in log order, plus UNKNOWN entries for logs no src event explains."""
+    by_addr = {addr: role for role, addr in contracts.items()}
+    by_topic = {role: {ev["topic0"]: (name, ev) for name, ev in evs.items()} for role, evs in table.items()}
+    events, unknown = [], []
+    for lg in logs:
+        role = by_addr[lg["address"].lower()]
+        where = {"contract": role, "address": lg["address"].lower(), "block": int(lg["blockNumber"], 16),
+                 "tx": lg["transactionHash"], "logIndex": int(lg["logIndex"], 16)}
+        topics = lg.get("topics") or []
+        hit = by_topic[role].get(topics[0].lower()) if topics else None
+        if not hit:
+            unknown.append(dict(where, topic0=topics[0] if topics else None,
+                                why=f"no event of ArgusV6{role} in src has this topic0"))
+            continue
+        name, ev = hit
+        idx = [p for p in ev["params"] if p["indexed"]]
+        data_params = [p for p in ev["params"] if not p["indexed"]]
+        try:
+            if len(topics) != 1 + len(idx):
+                raise ValueError(f"{len(topics) - 1} indexed topics, the declaration has {len(idx)}")
+            args = {p["name"]: abi.decode_topic(p["tree"], t) for p, t in zip(idx, topics[1:])}
+            vals = abi.decode([p["tree"] for p in data_params], bytes.fromhex(lg["data"][2:]))
+            args.update({p["name"]: v for p, v in zip(data_params, vals)})
+        except (ValueError, UnicodeDecodeError) as e:
+            unknown.append(dict(where, topic0=topics[0], why=f"{name}: does not decode ({e})"))
+            continue
+        events.append(dict(where, event=name, cls=ev["class"], args=args))
+    return events, unknown
+
+
+def replay(events, defaults):
+    """Fold the events into each registry's final state (and its history for the report)."""
+    st = {
+        "quotes": {}, "pricePools": {}, "priceVenues": {}, "priceReaders": {}, "priceReadersEver": set(),
+        "priceReadGasCap": defaults["priceReadGasCap"], "registryBasketFactory": [], "routerBasketFactory": [],
+        "basketsCreated": {}, "basketsAdmitted": {}, "dexFactories": {}, "dexFactoryEvents": [],
+        "lineSettings": {"pauser": None, "treasuryBps": None, "launchFee": defaults["launchFee"]},
+        "launchesPaused": defaults["launchesPaused"], "pauseEvents": [],
+        "zapPools": {}, "routerSettings": {"buybackWallet": None, "teamWallet": None, "buybackBps": None},
+        "deskSettings": dict(defaults["desk"]), "identityProviders": [],
+        "identitySigners": {"signers": [], "threshold": 0, "paused": False},
+        "wiring": {}, "admin": [], "launches": [], "activity": {},
+    }
+
+    def ref(e):
+        return {"block": e["block"], "tx": e["tx"], "logIndex": e["logIndex"]}
+
+    for e in events:
+        n, a, c = e["event"], e["args"], e["contract"]
+        if e["cls"] == ACTIVITY:
+            st["activity"][f"{c}.{n}"] = st["activity"].get(f"{c}.{n}", 0) + 1
+        elif e["cls"] == ADMIN:
+            st["admin"].append(dict(ref(e), event=f"{c}.{n}", args=a))
+        elif e["cls"] == LAUNCH:
+            st["launches"].append(dict(ref(e), token=a["token"], creator=a["creator"], quote=a["quote"]))
+        elif e["cls"] == WIRING:
+            st["wiring"].setdefault(f"{c}.{n}", []).append(dict(ref(e), args=a))
+        elif n == "QuoteAdmitted":
+            q = a["quote"]
+            if q in st["quotes"]:
+                st["quotes"][q]["readmitted"] = True
+            st["quotes"][q] = {"kind": a["kind"], "isUsd": a["isUsd"], "decimals": a["decimals"],
+                               "symbolHash": a["symbolHash"], "minCrankRaw": a["minCrankRaw"], "flags": a["flags"],
+                               "revoked": False, "at": ref(e)}
+        elif n == "QuoteRevokedSet":
+            st["quotes"].setdefault(a["quote"], {"orphan": True, "at": ref(e)})["revoked"] = a["newRevoked"]
+        elif n == "MinCrankRawSet":
+            st["quotes"].setdefault(a["quote"], {"orphan": True, "at": ref(e)})["minCrankRaw"] = a["newMinCrankRaw"]
+        elif n == "PricePoolsSet":
+            st["pricePools"][a["quote"]] = {"maxDeviationBps": a["newMaxDeviationBps"], "pools": a["newPools"],
+                                           "at": ref(e)}
+        elif n == "PriceVenueSet":
+            st["priceVenues"][a["factory"]] = {"approved": a["newApproved"], "kind": a["newKind"], "at": ref(e)}
+        elif n == "PriceReaderSet":
+            st["priceReaders"][a["kind"]] = {"reader": a["newReader"], "currentPriceOnly": a["currentPriceOnly"],
+                                            "at": ref(e)}
+            st["priceReadersEver"].add(a["newReader"])
+        elif n == "PriceReadGasCapSet":
+            st["priceReadGasCap"] = a["newCap"]
+        elif n == "BasketFactorySet":
+            key = "registryBasketFactory" if c == "QuoteRegistry" else "routerBasketFactory"
+            st[key].append(dict(ref(e), factory=a["newFactory"]))
+        elif n == "BasketCreated":
+            st["basketsCreated"][a["basket"]] = {"constituents": a["constituents"], "unitAmounts": a["unitAmounts"],
+                                                 "compositionHash": a["compositionHash"], "name": a["name"],
+                                                 "symbol": a["symbol"], "at": ref(e)}
+        elif n == "BasketAdmitted":
+            st["basketsAdmitted"][a["basket"]] = {"constituents": a["constituents"], "unitAmounts": a["unitAmounts"],
+                                                  "compositionHash": a["compositionHash"], "at": ref(e)}
+        elif n == "DexFactoryAdded":
+            st["dexFactories"][a["factory"]] = a["kind"]
+            st["dexFactoryEvents"].append(dict(ref(e), factory=a["factory"], kind=a["kind"]))
+        elif n == "LaunchesPausedSet":
+            st["launchesPaused"] = a["newPaused"]
+            st["pauseEvents"].append(dict(ref(e), paused=a["newPaused"], by=a["by"]))
+        elif n == "PauserSet":
+            st["lineSettings"]["pauser"] = a["newPauser"]
+        elif n == "TreasuryBpsSet":
+            st["lineSettings"]["treasuryBps"] = a["newBps"]
+        elif n == "LaunchFeeSet":
+            st["lineSettings"]["launchFee"] = a["newFee"]
+        elif n == "PoolWhitelistSet":
+            st["zapPools"][a["pool"]] = a["newAllowed"]
+        elif n == "WalletsSet":
+            st["routerSettings"].update(buybackWallet=a["newBuyback"], teamWallet=a["newTeam"])
+        elif n == "BuybackBpsSet":
+            st["routerSettings"]["buybackBps"] = a["newBps"]
+        elif n in ("HoldBpsSet", "BurnBpsSet", "FeeSet", "LapseSet", "MinAgeSet", "InactivityWindowSet"):
+            key = {"HoldBpsSet": "holdBps", "BurnBpsSet": "burnBps", "FeeSet": "fee", "LapseSet": "lapse",
+                   "MinAgeSet": "minAge", "InactivityWindowSet": "inactivityWindow"}[n]
+            st["deskSettings"][key] = a["newValue"]
+        elif n == "SignerSetChanged":
+            st["identitySigners"].update(signers=sorted(a["signers"]), threshold=a["threshold"])
+        elif n == "SignerPaused":
+            st["identitySigners"]["paused"] = a["paused"]
+        elif n == "ProviderAdded":
+            st["identityProviders"].append(a["provider"])
+        else:
+            raise SolParseError(f"registry event {c}.{n} has no replay rule")
+    return st
+
+
+# ==================================================================== compare
+def compare(exp, st):
+    diffs = []
+
+    def d(kind, registry, key, expected=None, actual=None, at=None, note=None):
+        x = {"kind": kind, "registry": registry, "key": key}
+        if expected is not None:
+            x["expected"] = expected
+        if actual is not None:
+            x["actual"] = actual
+        if at is not None:
+            x["at"] = at
+        if note:
+            x["note"] = note
+        diffs.append(x)
+
+    def scalar(registry, key, want, got, at=None):
+        if want != got:
+            d("CHANGED", registry, key, want, got, at)
+
+    # --- baskets: match the factory's creations to the config by composition
+    matched = {}
+    for addr, b in st["basketsCreated"].items():
+        hit = [i for i, cb in enumerate(exp["baskets"])
+               if [lo(x) for x in b["constituents"]] == cb["constituents"] and b["unitAmounts"] == cb["unitAmounts"]]
+        if not hit or hit[0] in matched.values():
+            d("EXTRA", "baskets", addr, actual={"symbol": b["symbol"], "constituents": b["constituents"],
+                                                "unitAmounts": b["unitAmounts"]}, at=b["at"],
+              note="BasketFactory created a basket the config does not list")
+            continue
+        matched[addr] = hit[0]
+        cb = exp["baskets"][hit[0]]
+        scalar("baskets", f"{addr}.name", cb["name"], b["name"], b["at"])
+        scalar("baskets", f"{addr}.symbol", cb["symbol"], b["symbol"], b["at"])
+        adm = st["basketsAdmitted"].get(addr)
+        if not adm:
+            d("MISSING", "baskets", f"{addr}.BasketAdmitted", note="created but no QuoteRegistry.BasketAdmitted")
+        elif adm["compositionHash"] != b["compositionHash"]:
+            d("CHANGED", "baskets", f"{addr}.compositionHash", b["compositionHash"], adm["compositionHash"], adm["at"])
+    for i, cb in enumerate(exp["baskets"]):
+        if i not in matched.values():
+            d("MISSING", "baskets", cb["symbol"], expected={"constituents": cb["constituents"],
+                                                            "unitAmounts": cb["unitAmounts"]})
+    for addr, adm in st["basketsAdmitted"].items():
+        if addr not in st["basketsCreated"]:
+            d("EXTRA", "baskets", addr, at=adm["at"], note="BasketAdmitted with no BasketCreated from the BasketFactory")
+
+    # --- quotes: tokens from the config, plus the matched baskets
+    want_quotes = dict(exp["quotes"])
+    for addr, i in matched.items():
+        cb = exp["baskets"][i]
+        want_quotes[addr] = {"name": cb["symbol"], "kind": 1, "isUsd": False, "symbolHash": kecc(cb["symbol"]),
+                             "flags": 0, "revoked": False}  # decimals / minCrankRaw: the basket's own (price-derived)
+    for addr, q in st["quotes"].items():
+        if q.get("orphan"):
+            d("EXTRA", "quotes", addr, at=q["at"], note="a setter event for a quote never admitted")
+            continue
+        w = want_quotes.get(addr)
+        if w is None:
+            name = exp["notAdmittedInConfig"].get(addr)
+            d("EXTRA", "quotes", addr, actual={"kind": q["kind"], "symbolHash": q["symbolHash"]}, at=q["at"],
+              note=f"{name}: admitAtDeploy is false in the config" if name else "not in the config")
+            continue
+        for f in ("kind", "isUsd", "decimals", "symbolHash", "minCrankRaw", "flags", "revoked"):
+            if f in w:
+                scalar("quotes", f"{w['name']}.{f}", w[f], q.get(f), q["at"])
+        if q.get("readmitted"):
+            d("EXTRA", "quotes", f"{w['name']}", note="QuoteAdmitted more than once")
+    for addr, w in want_quotes.items():
+        if addr not in st["quotes"]:
+            d("MISSING", "quotes", f"{w['name']} {addr}")
+
+    # --- price pools
+    for addr, p in st["pricePools"].items():
+        w = exp["pricePools"].get(addr)
+        name = exp["quotes"].get(addr, {}).get("name", addr)
+        if w is None:
+            d("EXTRA", "pricePools", addr, at=p["at"], note="pools set for a quote the config gives none")
+            continue
+        scalar("pricePools", f"{name}.maxDeviationBps", w["maxDeviationBps"], p["maxDeviationBps"], p["at"])
+        got = [{"kind": x["kind"], "pool": lo(x["pool"]), "poolId": lo(x["poolId"]), "twapWindow": x["twapWindow"],
+                "minLiquidity": x["minLiquidity"], "reader": lo(x["reader"])} for x in p["pools"]]
+        if got != w["pools"]:
+            d("CHANGED", "pricePools", f"{name}.pools", w["pools"], got, p["at"])
+    for addr, w in exp["pricePools"].items():
+        if addr not in st["pricePools"]:
+            d("MISSING", "pricePools", exp["quotes"][addr]["name"])
+
+    # --- venues and readers
+    got_venues = {f: v["kind"] for f, v in st["priceVenues"].items() if v["approved"]}
+    for f, k in got_venues.items():
+        if f not in exp["priceVenues"]:
+            d("EXTRA", "priceVenues", f, actual=k, at=st["priceVenues"][f]["at"])
+        else:
+            scalar("priceVenues", f, exp["priceVenues"][f], k, st["priceVenues"][f]["at"])
+    for f in exp["priceVenues"]:
+        if f not in got_venues:
+            d("MISSING", "priceVenues", f, expected=exp["priceVenues"][f])
+    for k, r in st["priceReaders"].items():
+        if k not in exp["priceReaders"]:
+            d("EXTRA", "priceReaders", k, actual=r["reader"], at=r["at"])
+        else:
+            scalar("priceReaders", k, exp["priceReaders"][k], lo(r["reader"]), r["at"])
+    for k in exp["priceReaders"]:
+        if k not in st["priceReaders"]:
+            d("MISSING", "priceReaders", k, expected=exp["priceReaders"][k])
+    for r in sorted(st["priceReadersEver"]):
+        if lo(r) not in exp["priceReaders"].values():
+            d("EXTRA", "priceReaders", r, note="registered at some point: isPriceReader stays true (Portal.isReserved)")
+    scalar("registrySettings", "priceReadGasCap", exp["priceReadGasCap"], st["priceReadGasCap"])
+
+    # --- one-shot basket-factory pointers
+    for key, label in (("registryBasketFactory", "QuoteRegistry"), ("routerBasketFactory", "FeeRouter")):
+        evs = st[key]
+        if not evs:
+            d("MISSING", "basketFactory", label, expected=exp["basketFactory"])
+        for x in evs:
+            scalar("basketFactory", label, exp["basketFactory"], lo(x["factory"]), x)
+        if len(evs) > 1:
+            d("EXTRA", "basketFactory", label, note=f"{len(evs)} BasketFactorySet events on a one-shot setter")
+
+    # --- LineControl
+    for f, k in st["dexFactories"].items():
+        if f not in exp["dexFactories"]:
+            d("EXTRA", "dexFactories", f, actual=k)
+        else:
+            scalar("dexFactories", f, exp["dexFactories"][f], k)
+    for f, k in exp["dexFactories"].items():
+        if f not in st["dexFactories"]:
+            d("MISSING", "dexFactories", f, expected=k)
+    for k, v in exp["lineSettings"].items():
+        scalar("lineSettings", k, v, lo(st["lineSettings"][k]))
+    scalar("pause", "launchesPaused", exp["launchesPaused"], st["launchesPaused"])
+
+    # --- Zap
+    got_zap = sorted(p for p, ok in st["zapPools"].items() if ok)
+    for p in got_zap:
+        if p not in exp["zapPools"]:
+            d("EXTRA", "zapPools", p)
+    for p in exp["zapPools"]:
+        if p not in got_zap:
+            d("MISSING", "zapPools", p)
+
+    # --- FeeRouter, TakeoverDesk
+    for k, v in exp["routerSettings"].items():
+        scalar("routerSettings", k, v, lo(st["routerSettings"][k]))
+    for k, v in exp["deskSettings"].items():
+        scalar("deskSettings", k, v, st["deskSettings"].get(k))
+
+    # --- IdentityClaims
+    provs = st["identityProviders"]
+    for p in sorted(set(provs)):
+        if p not in exp["identityProviders"]:
+            d("EXTRA", "identityProviders", p)
+    for p in exp["identityProviders"]:
+        if p not in provs:
+            d("MISSING", "identityProviders", p)
+    for k, v in exp["identitySigners"].items():
+        got = st["identitySigners"][k]
+        scalar("identitySigners", k, v, [lo(x) for x in got] if k == "signers" else got)
+
+    # --- wiring (one-shot)
+    for key, want in exp["wiring"].items():
+        evs = st["wiring"].get(key, [])
+        if not evs:
+            d("MISSING", "wiring", key, expected=want)
+            continue
+        if len(evs) > 1:
+            d("EXTRA", "wiring", key, note=f"{len(evs)} events on a one-shot setter")
+        got = evs[-1]["args"]
+        got = {k: ({kk: lo(vv) for kk, vv in v.items()} if isinstance(v, dict) else lo(v)) for k, v in got.items()}
+        scalar("wiring", key, want, got, {k: evs[-1][k] for k in ("block", "tx", "logIndex")})
+
+    # --- Safe actions on launches: none before the final unpause
+    for x in st["admin"]:
+        d("EXTRA", "adminActions", x["event"], actual=x["args"], at={k: x[k] for k in ("block", "tx", "logIndex")},
+          note="a Safe action on a launch before the final unpause")
+
+    # --- launches, per stage
+    if exp["stage"] == "configured":
+        for x in st["launches"]:
+            d("EXTRA", "launches", x["token"], actual={"creator": x["creator"], "quote": x["quote"]},
+              at={k: x[k] for k in ("block", "tx", "logIndex")}, note="--stage configured expects no launch yet")
+    else:
+        want = set(want_quotes)
+        seen = {}
+        for x in st["launches"]:
+            at = {k: x[k] for k in ("block", "tx", "logIndex")}
+            q = lo(x["quote"])
+            if lo(x["creator"]) != exp["safe"]:
+                d("EXTRA", "launches", x["token"], actual={"creator": x["creator"], "quote": q}, at=at,
+                  note="a launch whose creator is not the Safe")
+            elif q not in want:
+                d("EXTRA", "launches", x["token"], actual={"quote": q}, at=at, note="a canary on a quote not expected")
+            elif q in seen:
+                d("EXTRA", "launches", x["token"], actual={"quote": q}, at=at, note="a second canary on this quote")
+            else:
+                seen[q] = x["token"]
+        for q in sorted(want - set(seen)):
+            d("MISSING", "launches", want_quotes[q]["name"], note="no canary launch on this quote")
+    return diffs
+
+
+# ==================================================================== main
+def jsonable(o):
+    if isinstance(o, set):
+        return sorted(o)
+    raise TypeError(type(o))
+
+
+def run(args, transport=None, sleep=None, log=print):
+    table = event_table(args.src)
+    if args.dry_run:
+        print_table(table)
+        return 0
+    cfg, pred, contracts = load_inputs(args.config, args.predicted)
+    try:
+        exp = expected_state(cfg, contracts, args.stage)
+    except KeyError as e:
+        raise InputError(f"{args.config} has no {e} (the scan needs every field bundle 1 and the checker use)")
+    defaults = source_defaults(args.src)
+    endpoints = args.rpc_url or ([os.environ["ARC_RPC_URL"]] if os.environ.get("ARC_RPC_URL") else []) + \
+        [e for e in cfg.get("rpc", {}).get("endpoints", []) if e != os.environ.get("ARC_RPC_URL")]
+    kw = {"log": log}
+    if transport:
+        kw["transport"] = transport
+    if sleep:
+        kw["sleep"] = sleep
+    client = scan.Client(endpoints, int(cfg["chainId"]), **kw)
+    head = client.head()
+    if args.to_block > head:
+        raise InputError(f"--to-block {args.to_block} is past the head {head}")
+    log(f"scan: chain {cfg['chainId']}, blocks {args.from_block}..{args.to_block} ({args.to_block - args.from_block + 1}),"
+        f" {len(contracts)} contracts, chunk {args.chunk}, head {head}")
+    logs, stats = scan.scan(client, list(contracts.values()), args.from_block, args.to_block, args.chunk, log=log)
+    events, unknown = decode_logs(logs, table, contracts)
+    st = replay(events, defaults)
+    diffs = compare(exp, st)
+    for u in unknown:
+        diffs.append({"kind": "UNKNOWN", "registry": "events", "key": u["topic0"], "at": u, "note": u["why"]})
+
+    by_class = {}
+    for e in events:
+        by_class[e["cls"]] = by_class.get(e["cls"], 0) + 1
+    report = {
+        "tool": "tools/portal9-eventscan/eventscan.py",
+        "inputs": {"config": os.path.relpath(args.config, REPO), "configSha256": sha256_file(args.config),
+                   "predicted": os.path.relpath(args.predicted, REPO), "predictedSha256": sha256_file(args.predicted),
+                   "stage": args.stage},
+        "chainId": int(cfg["chainId"]), "fromBlock": args.from_block, "toBlock": args.to_block, "head": head,
+        "endpoints": client.endpoints, "rpc": dict(stats, requests=client.requests, retries=client.retries),
+        "contracts": contracts,
+        "logs": {"total": len(logs), "decoded": len(events), "unknown": len(unknown), "byClass": by_class},
+        "expected": exp, "state": st, "differences": diffs, "result": "CLEAN" if not diffs else "DIFFERENCES",
+    }
+    report_path = args.report or os.path.join(tempfile.gettempdir(),
+                                              f"portal9-eventscan-{args.from_block}-{args.to_block}.json")
+    with open(report_path, "w") as f:
+        json.dump(report, f, indent=1, sort_keys=True, default=jsonable)
+        f.write("\n")
+
+    log(f"logs: {len(logs)} ({by_class}), unknown {len(unknown)}; rpc {client.requests} requests, "
+        f"{stats['chunks']} chunks, {stats['splits']} splits, {stats['duplicatesDropped']} duplicates dropped")
+    regs = ["quotes", "baskets", "pricePools", "priceVenues", "priceReaders", "registrySettings", "basketFactory",
+            "dexFactories", "lineSettings", "pause", "zapPools", "routerSettings", "deskSettings",
+            "identityProviders", "identitySigners", "wiring", "adminActions", "launches", "events"]
+    for r in regs:
+        n = [x for x in diffs if x["registry"] == r]
+        log(f"  {r:18} {'ok' if not n else f'{len(n)} difference(s)'}")
+    for x in diffs:
+        at = x.get("at") or {}
+        where = f" (block {at['block']} tx {at['tx']})" if isinstance(at, dict) and "block" in at else ""
+        extra = "".join(f" {k}={json.dumps(x[k], default=jsonable)}" for k in ("expected", "actual") if k in x)
+        log(f"{x['kind']:8} {x['registry']}: {x['key']}{extra}{where}{' - ' + x['note'] if x.get('note') else ''}")
+    log(f"report: {report_path}")
+    log("Portal9 eventscan CLEAN" if not diffs else f"Portal9 eventscan FAILED: {len(diffs)} difference(s)")
+    return 0 if not diffs else 1
+
+
+def parse_args(argv):
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--dry-run", action="store_true", help="print the event / topic0 table from src and exit")
+    p.add_argument("--from-block", type=int, help="the deploy's first block (stage A's first transaction)")
+    p.add_argument("--to-block", type=int, help="the checker's block (the head when the checker passed)")
+    p.add_argument("--stage", choices=["configured", "final"],
+                   help="configured: after step 10, no launch expected; final: after the canary (step 12.11), exactly "
+                        "one Safe-created canary per admitted quote and basket")
+    p.add_argument("--rpc-url", action="append", help="repeatable; default ARC_RPC_URL then the config's rpc.endpoints")
+    p.add_argument("--config", default=DEFAULT_CONFIG)
+    p.add_argument("--predicted", default=DEFAULT_PREDICTED)
+    p.add_argument("--report", help="JSON report path (default $TMPDIR/portal9-eventscan-<from>-<to>.json)")
+    p.add_argument("--chunk", type=int, default=1000, help="blocks per eth_getLogs (thirdweb's limit, measured)")
+    p.add_argument("--src", default=SRC, help=argparse.SUPPRESS)
+    a = p.parse_args(argv)
+    if not a.dry_run and (a.from_block is None or a.to_block is None or a.stage is None):
+        p.error("--from-block, --to-block and --stage are required (or --dry-run)")
+    if not a.dry_run and a.from_block > a.to_block:
+        p.error("--from-block is after --to-block")
+    return a
+
+
+def main(argv=None):
+    try:
+        return run(parse_args(argv))
+    except (InputError, SolParseError, scan.RpcError, OSError, KeyError, ValueError) as e:
+        print(f"portal9-eventscan: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
