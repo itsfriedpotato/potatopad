@@ -277,3 +277,176 @@ in the workspace before checkout, and covers three cases:
 8. **Absence of anything extra** (IA3-006). This is not checkable from views. It needs an event-log scan over the deploy
    blocks, from a tool rather than a forge script. Should it be built, or should it stay a manual review of the
    bundles' events?
+
+## IA-R3b (W3): four follow-ups
+
+Same branch, from `7eb729a4`. M's answers to the questions above govern where they differ from §0.16's "Safe v1.4.1"
+wording. They will be recorded in the post-verify spec bump. Nothing was deployed, no key exists, nothing was pushed,
+and no history was rewritten. RPC use was read-only (`https://5042.rpc.thirdweb.com`; fork runs used
+`HOME=$TMPDIR/p9home`, so the RPC cache stayed under `$TMPDIR`). `src/`, `HookSaltMiner.sol` and `MineHookSalt.s.sol`
+are untouched (`git diff --stat 7eb729a4 HEAD -- contracts-portal9/src contracts-portal9/script/HookSaltMiner.sol
+contracts-portal9/script/MineHookSalt.s.sol` is empty).
+
+| # | Commit | Item |
+|---|---|---|
+| 1 | `167a1533` | Q1: admit Safe v1.4.1 and v1.5.0, plain and L2; a v1.5.0 proxy has no module guard |
+| 2 | `2f08c40d` | Q2: the fallback handler is zero or the CompatibilityFallbackHandler of the Safe's version |
+| 3 | `7020861c` | Q3: the deploy gate refuses a pauser that is a Safe owner |
+| 4 | `dc629dd4` | Q6: runbook §5.3 step 1 is a fresh clone, and `forge clean` comes before every build |
+| 5 | this section | Report |
+
+### What Arc serves (measured)
+
+I read each contract at the fork pin 23,926,200 and at head 24,322,793, with `eth_call VERSION()` and `eth_getCode`.
+Each runtime code hash equals the canonical deployment's `codeHash` in `safe-global/safe-deployments`
+(`src/assets/v1.4.1|v1.5.0/*.json`, fetched from `main`). The code is identical at both blocks.
+
+| Contract | Address | `VERSION()` | Runtime code hash (= safe-deployments) | Bytes |
+|---|---|---|---|---|
+| Safe v1.4.1 | `0x41675C099F32341bf84BFc5382aF534df5C7461a` | "1.4.1" | `0x1fe2df85…e1c4` | 23,579 |
+| SafeL2 v1.4.1 | `0x29fcB43b46531BcA003ddC8FCB67FFE91900C762` | "1.4.1" | `0xb1f92697…81ff` | 24,421 |
+| Safe v1.5.0 | `0xFf51A5898e281Db6DfC7855790607438dF2ca44b` | "1.5.0" | `0xdda019cb…20f2` | 21,451 |
+| SafeL2 v1.5.0 | `0xEdd160fEBBD92E350D4D398fb636302fccd67C7e` | "1.5.0" | `0x18019322…72dc` | 22,231 |
+| CompatibilityFallbackHandler v1.4.1 | `0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99` | none (reverts) | `0x7c6007a5…42f9` | 5,637 |
+| CompatibilityFallbackHandler v1.5.0 | `0x3EfCBb83A4A7AfcB4F68D501E2c2203a38be77f4` | none (reverts) | `0x3c6a85bc…8bbc` | 6,294 |
+| SafeProxyFactory v1.4.1 (tests) | `0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67` | | `0x50c3cdc4…3317` | 3,054 |
+| SafeProxyFactory v1.5.0 (tests) | `0x14F2982D601c9458F93bd70B218933A6f8165e7b` | | `0x967dae4c…4529` | 3,321 |
+| Safe v1.3.0 (tests: a version to refuse) | `0xd9Db270c1B5E3Bd161E8c8503c55cEABeE709552` | "1.3.0" | not compared | 22,958 |
+
+- **The handlers answer no `VERSION()`.** Their version therefore rests on the code-hash match, and `measure.py`
+  checks that hash, not a call.
+- **The Portal 8 treasury Safe** `0x1D79…767f` reads as follows:
+  - slot 0 = SafeL2 v1.5.0;
+  - the fallback handler slot = CompatibilityFallbackHandler v1.5.0;
+  - the module-guard and guard slots are empty.
+
+  This is the shape Safe{Wallet} creates today, and the new gate admits it (threshold and owners aside).
+- **`safeChecks` in `portal9-deploy-config.json`** is now written by `measure.py --safe-only --write`. The flag is new:
+  it replaces only that block and leaves every other key byte-identical (checked with `git diff`). The block records:
+  - `singletons`, `singletonNames`, `singletonVersions`, `singletonCodeHashes` (four each);
+  - `fallbackHandlers`, `fallbackHandlerNames`, `fallbackHandlerVersions`, `fallbackHandlerCodeHashes` (two each);
+  - `measuredAtBlock` 23,926,200.
+
+  The old single `"version": "1.4.1"` key is gone, and nothing read it. `rpc.py` now also allows `eth_getCode`, which
+  is read-only.
+
+### Item 1 (Q1): v1.4.1 and v1.5.0
+
+- **The version set is compiled in.** `_safeVersionAdmitted` accepts "1.4.1" and "1.5.0" and nothing else. A config
+  cannot widen it: `_requireNonNull` refuses a `singletonVersions` entry outside the set, and it refuses a list that does
+  not give one version per singleton.
+- **Check 6.** The proxy's `VERSION()` must equal the config version of its own singleton (slot 0), and that version
+  must be admitted. A v1.5.0 singleton answering "1.4.1" is refused.
+- **Check 7 (new).** For v1.5.0, `MODULE_GUARD_STORAGE_SLOT` must be empty. The slot is
+  `0xb104e0b93118902c651344349b610029d694cfdec91c589c91ebafbcd0289947`, which is
+  `keccak256("module_manager.module_guard.address")`.
+  - Source: safe-smart-account tag `v1.5.0`, `contracts/base/ModuleManager.sol` line 65. `setModuleGuard` writes it at
+    line 258.
+  - The fork test also checks this empirically: after a real v1.5.0 Safe's `setModuleGuard` transaction, the guard's
+    address is in that slot.
+  - v1.4.1 has no module guard, so its slot is not read.
+- **Fail closed.** While the version is not established (check 6 fails), checks 7 and 8 fail too.
+
+### Item 2 (Q2): the fallback handler
+
+- **Check 8 (new).** `FALLBACK_HANDLER_STORAGE_SLOT` (`0x6c9a6c4a…18d5`, `keccak256("fallback_manager.handler.address")`)
+  must be zero or a `fallbackHandlers` entry whose version equals the Safe's. The slot is at
+  `contracts/base/FallbackManager.sol` line 14 in v1.4.1 and line 13 in v1.5.0.
+- **Config refusals.** A null handler, an unadmitted handler version, or a length mismatch is refused.
+
+### Item 3 (Q3): the pauser
+
+- **Check 9 (new)** is in `_safeChecks`, so `_requireReady` refuses a pauser that is a Safe owner. The checker reports it
+  through `_checkSafe`.
+- **The checker's separate getOwners loop is removed**, along with its now-unused `ISafe141` import. It keeps "the
+  pauser is not the Safe".
+- `checkerRefusesEachNewCheck` case 9 still counts exactly 1 mismatch.
+
+### Item 4 (Q6): the runbook
+
+- **§5.3 header.** It now says to run `forge clean` in `contracts-portal9` before every build: each `tools/portal9-deploy`
+  subcommand (each runs `forge build` or `forge script`), the simulation and the broadcast of steps 4 and 5, and the
+  checker.
+- **The cited reason is the cache caveat measured above.** After the `auto_detect_remappings` change, forge printed "No
+  files changed, compilation skipped", and `out/` kept 15 remappings while `forge config` resolved 8.
+- **Step 1** starts with a fresh `git clone`, `git checkout <audited commit>`, `git submodule update --init --recursive`,
+  then `forge clean`.
+- **§5.1's Safe and Pauser rows** now state the IA-R3b rules. This is outside item 4's wording. I put it in that commit
+  because those rows would otherwise contradict items 1 to 3.
+
+### Tests
+
+The offline tests are in `test/ia/IA3DeployChecks.t.sol` and run in `make ci`: 13 before, 22 now. They use the mock;
+its checks now come back as dynamic arrays, so the tests no longer hard-code the number of checks.
+
+| Test | Item | Shows |
+|---|---|---|
+| `test_IA_R3b_requireReadyAcceptsASafeV150Shape` | 1 | a v1.5.0 proxy passes (control) |
+| `test_IA_R3b_refusesAV150ModuleGuard` | 1 | refusal: module guard set |
+| `test_IA_R3b_refusesAV150SingletonAnsweringAnotherVersion` | 1 | refusal: v1.5.0 singleton answering "1.4.1" or "1.5.1" |
+| `test_IA3_005_refusesAnotherVersion` (updated) | 1 | refusal: v1.4.1 singleton answering "1.3.0" or "1.5.0" |
+| `test_IA_R3b_refusesAConfigVersionOtherThan141Or150` | 1 | refusal: config records "1.3.0"; length mismatch |
+| `test_IA_R3b_acceptsEachVersionsOwnFallbackHandler` | 2 | each version's own handler passes (control; zero is the mocks' default) |
+| `test_IA_R3b_refusesAnUnlistedFallbackHandler` | 2 | refusal: unlisted handler (both versions) |
+| `test_IA_R3b_refusesTheOtherVersionsFallbackHandler` | 2 | refusal: the other version's handler (both ways) |
+| `test_IA_R3b_refusesABadFallbackHandlerConfig` | 2 | refusal: unadmitted handler version, null handler, length mismatch |
+| `test_IA_R3b_refusesThePauserAsAnOwner` | 3 | refusal: pauser an owner (v1.4.1 and v1.5.0 shapes) |
+
+The fork tests are in the new file `test/deploy/fork/SafeVersionsFork.t.sol`, on real Arc contracts. Each Safe comes
+from its own version's SafeProxyFactory, and each change is a Safe transaction with two owners' approvals. The fixture
+`SafeV141.sol` now also creates v1.5.0 and v1.3.0 proxies.
+
+| Test | Item | Shows |
+|---|---|---|
+| `test_IA_R3b_configListsV141AndV150Singletons` | 1 | the committed config's four singletons and versions |
+| `test_IA_R3b_gateAdmitsV141AndV150Proxies` | 1 | a 2-of-3 on each of the four singletons passes |
+| `test_IA_R3b_gateRefusesAV150ModuleGuard` | 1 | `setModuleGuard` lands in the cited slot; refused; cleared, passes (plain and L2) |
+| `test_IA_R3b_gateRefusesAV130Proxy` | 1 | a real v1.3.0 proxy: refused as unlisted, refused when recorded "1.3.0", refused on `VERSION()` when mislabelled "1.5.0" |
+| `test_IA_R3b_gateRefusesAVersionMismatch` | 1 | a real v1.5.0 proxy under a config calling its singleton 1.4.1: refused |
+| `test_IA_R3b_gateChecksTheFallbackHandler` | 2 | created with its own handler: passes; the other version's handler or another contract: refused; zero: passes (v1.4.1 and v1.5.0) |
+| `test_IA_R3b_gateRefusesThePauserAsAnOwner` | 3 | the Safe adds the pauser: refused; removes it: passes (v1.4.1 and v1.5.0) |
+
+`ArgusV6DeployScripts.t.sol` changes in two places:
+- `_refuseSafesOnTheFork` gives its one-singleton config one version;
+- the committed config has four singletons.
+
+### Results (this machine)
+
+| Run | Result | Wall time |
+|---|---|---|
+| `make ci`, commit 1 | exit 0; **501** passed, 0 failed, 50 suites | 3 min 1 s |
+| `make ci`, commit 2 | exit 0; **505** passed, 0 failed | 4 min 30 s |
+| `make ci`, commit 3 | exit 0; **506** passed, 0 failed | 4 min 3 s |
+| `make ci`, commit 4 | exit 0; 506 passed, 0 failed | 4 min 52 s |
+| `make ci`, this report | exit 0; 506 passed, 0 failed | 3 min 25 s |
+| `test/deploy/fork/*` `--threads 1`, commit 1 | 16 passed, **1 failed: an HTTP 429** in `gateRefusesAV130Proxy`'s fork read (no assertion failed) | 15 s |
+| the same suite after a 60 s back-off | 5 of 5 passed (`SafeVersionsFork`) | under 1 s of tests |
+| `test/deploy/fork/*` `--threads 1`, commit 2 | 18 passed, 0 failed | 5 s |
+| `test/deploy/fork/*` `--threads 1`, commit 3 (includes a 156 s recompile) | 19 passed, 0 failed | 2 min 31 s |
+| `test/deploy/fork/*` `--threads 1`, HEAD (warm RPC cache) | **19 passed, 0 failed, 3 suites** | 5 s |
+| `measure.py --safe-only` at the pin and at 24,322,793 | 4 singletons + 2 handlers = canonical, both blocks | 33 s (back-off on 429s), then 4 s cached |
+
+- `make ci` went from 497 to 506. The +9 are the offline tests above: 4 in commit 1, 4 in commit 2, 1 in commit 3.
+- The deploy fork set went from 12 to 19. The +7 are `SafeVersionsFork`.
+- Each incremental `forge build` after a script change took about 156 s. That is outside the 4 to 5 min `make ci`
+  figures, which compiled nothing new.
+
+### Questions
+
+1. **The cost of `forge clean` before every build.**
+   - A cold build of this tree took 874 s in IA-R3. §5.3 now cleans before about 9 builds: step 3 ×3, steps 4 and 5
+     ×2 each, step 10, and step 12.2. That is roughly 2 hours of compiling on deploy day.
+   - A fresh clone at a fixed commit has no `out/` or `cache/`, so only its first build can be affected by a stale
+     cache, and only if `foundry.toml` changes after that.
+   - Keep "before every build" as answered, or "once, after the clone, and again after any `foundry.toml` change"?
+2. **Singleton code in the gate.** The config records each singleton's code hash. The gate does not check it: it trusts
+   the canonical address, whose code `measure.py` verified at the pin and at head. Adding `extcodehash(singleton) ==
+   singletonCodeHashes[i]` costs one read. Add it?
+3. **The hot EOA** (the second half of IA-R3 Q3). M's answer covers the pauser only. The config still has no hot-EOA
+   field, so neither the gate nor the checker can refuse it as an owner. Leave it out?
+4. **The anvil config** still has no `safeChecks` (IA-R3, stale evidence). At the P7-prep re-run it needs the full
+   IA-R3b block: copy the mainnet config's block, or run `measure.py --safe-only` against it? Its Safe also needs to be
+   a real v1.4.1 or v1.5.0 proxy created with that version's handler. `SafeV141.sol`'s `_newSafe` shows how.
+5. **v1.4.1 and the module-guard slot.** For a v1.4.1 Safe, the gate does not read the v1.5.0 module-guard slot, as
+   item 1 specified. A v1.4.1 Safe never reads that slot, so a value there is inert. Requiring it empty for every
+   version would be stricter at no cost to a real Safe. Keep it v1.5.0-only?
