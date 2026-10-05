@@ -109,6 +109,8 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
     error RequestPending(uint8 leg);
     error NoPendingRequest(uint8 leg);
     error RequestExpired(uint8 leg);
+    /// @notice v2.24 §0.16 (IA2-001): the pending request names another wallet than the one the Safe approved.
+    error RequestMismatch(uint8 leg, address pending, address expected);
     error SignatureExpired(uint256 deadline);
     error BadSignature();
 
@@ -200,9 +202,13 @@ contract ArgusV6CreatorRegistry is IArgusV6CreatorRegistry, ArgusV6SafeOwned, EI
 
     /// @notice Safe-only, instant. Moves the leg exactly like `recoverLeg` (address, undrawn, creator of record,
     ///         `lastActive`, CTO cancellations). The new address is re-checked: the config may have changed since.
-    function approvePayoutRequest(address token, uint8 legIndex) external onlySafe {
+    ///         v2.24 §0.16 (IA2-001): the Safe names the wallet it reviewed, `expectedWallet`; the call reverts
+    ///         `RequestMismatch` unless the pending request names exactly that wallet, so a cancel and re-request by
+    ///         the leg's key while the Safe's transaction is being signed can never apply an unreviewed address.
+    function approvePayoutRequest(address token, uint8 legIndex, address expectedWallet) external onlySafe {
         PayoutRequest memory r = _request[token][legIndex];
         if (r.newAddress == address(0)) revert NoPendingRequest(legIndex);
+        if (r.newAddress != expectedWallet) revert RequestMismatch(legIndex, r.newAddress, expectedWallet);
         // forge-lint: disable-next-line(block-timestamp) -- 7-day expiry
         if (block.timestamp > r.expiresAt) revert RequestExpired(legIndex);
         delete _request[token][legIndex];

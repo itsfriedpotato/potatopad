@@ -677,7 +677,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
         vm.prank(address(0xD00D));
         registry.requestPayoutChange(t, 0, address(0xD00E));
         vm.prank(SAFE);
-        registry.approvePayoutRequest(t, 0);
+        registry.approvePayoutRequest(t, 0, address(0xD00E));
         assertEq(uint8(desk.applicationOf(id2).status), uint8(IArgusV6TakeoverDesk.Status.CANCELLED));
 
         // Reassign and migrate cancel (IDENTITY launches).

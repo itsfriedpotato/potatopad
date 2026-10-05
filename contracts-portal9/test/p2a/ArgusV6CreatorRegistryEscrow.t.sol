@@ -45,7 +45,7 @@ contract ArgusV6CreatorRegistryEscrowTest is P2aBase {
         vm.prank(W);
         registry.requestPayoutChange(address(l.token), 0, NEW);
         vm.prank(SAFE);
-        registry.approvePayoutRequest(address(l.token), 0);
+        registry.approvePayoutRequest(address(l.token), 0, NEW);
         vm.prank(KEEPER);
         assertEq(l.escrow.claimCreator(), 140_000);
         assertEq(quote.balanceOf(NEW), 140_000);

@@ -158,7 +158,7 @@ contract ArgusV6IntegrationTest is IntegrationUnitBase {
         assertEq(registry.configOf(t).wallet, W2, "a request alone changes nothing (R-CR-2)");
         vm.warp(vm.getBlockTimestamp() + 2 days);
         vm.prank(SAFE);
-        registry.approvePayoutRequest(t, 0);
+        registry.approvePayoutRequest(t, 0, W3);
         assertEq(registry.configOf(t).wallet, W3);
         assertEq(registry.lastActive(t), vm.getBlockTimestamp(), "a payout change restarts the window");
         (address pending,) = registry.pendingRequest(t, 0);
@@ -210,7 +210,7 @@ contract ArgusV6IntegrationTest is IntegrationUnitBase {
         vm.prank(c.split[5].wallet);
         registry.requestPayoutChange(t, 5, W3);
         vm.prank(SAFE);
-        registry.approvePayoutRequest(t, 5);
+        registry.approvePayoutRequest(t, 5, W3);
         PayoutConfig memory now_ = registry.configOf(t);
         for (uint256 i; i < 10; ++i) {
             address want = i == 3 ? W2 : i == 5 ? W3 : c.split[i].wallet;

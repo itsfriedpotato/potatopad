@@ -90,12 +90,10 @@ contract IA2FindingsTest is FullLineUnitBase {
     address constant NEW_WALLET = address(0x0E3A11E7);
     address constant ATTACKER = address(0xBADBAD);
 
-    /// @notice IA2-001: `approvePayoutRequest(token, leg)` does not name the address it approves. Between the moment
-    ///         the Safe's owners review the pending request and the moment their transaction executes (hours on a
-    ///         multisig, R17c Q1), the leg's key can `cancelPayoutRequest` and re-request a different address; the
-    ///         Safe's transaction then moves the leg, its undrawn balance and (here) nothing else to the swapped
-    ///         address. With a compromised payee key (§15.10's case, the reason a change is requested at all) the
-    ///         attacker keeps the stream through the very approval meant to end it.
+    /// @notice IA2-001 (regression since IA-R2): `approvePayoutRequest(token, leg, expectedWallet)` names the address
+    ///         the Safe reviewed. If the leg's key cancels and re-requests a different address while the Safe's
+    ///         transaction is being signed (hours on a multisig, R17c Q1), the approval reverts `RequestMismatch`
+    ///         and nothing moves: the leg, its undrawn balance and every future fee stay with the current wallet.
     function test_IA2_001_approvePayoutRequestAppliesASwappedAddress() public {
         address token = _launchOne(USDC, _wallet(W));
         ArgusV6Escrow esc = _escrow(token);
@@ -111,25 +109,36 @@ contract IA2FindingsTest is FullLineUnitBase {
         (address reviewed,) = registry.pendingRequest(token, 0);
         assertEq(reviewed, NEW_WALLET, "the request the Safe reviewed");
 
-        // Before the Safe's transaction lands, whoever holds W's key swaps the request. No waiting period, no check.
+        // Before the Safe's transaction lands, whoever holds W's key swaps the request.
         vm.startPrank(W);
         registry.cancelPayoutRequest(token, 0);
         registry.requestPayoutChange(token, 0, ATTACKER);
         vm.stopPrank();
 
-        // The Safe's signed call carries only (token, leg): it applies whatever is pending at execution.
+        // The Safe's signed call names the reviewed wallet: it no longer applies whatever is pending.
         vm.prank(SAFE);
-        registry.approvePayoutRequest(token, 0);
-        assertEq(registry.configOf(token).wallet, ATTACKER, "the leg moved to an address the Safe never reviewed");
-        assertTrue(registry.configOf(token).wallet != reviewed);
+        vm.expectRevert(abi.encodeWithSelector(IA2R2Surface.RequestMismatch.selector, 0, ATTACKER, NEW_WALLET));
+        IA2R2Surface(address(registry)).approvePayoutRequest(token, 0, reviewed);
+        assertEq(registry.configOf(token).wallet, W, "the leg did not move");
+        (address stillPending,) = registry.pendingRequest(token, 0);
+        assertEq(stillPending, ATTACKER, "the swapped request is still only a request");
 
-        // The leg's undrawn balance followed it (R-ESC-5), and so does every future fee: a keeper's claim pays ATTACKER.
-        uint256 b0 = IERC20(USDC).balanceOf(ATTACKER);
+        // The undrawn balance stays with W: a keeper's claim pays W, not ATTACKER.
+        uint256 b0 = IERC20(USDC).balanceOf(W);
         vm.prank(KEEPER);
         uint256 paid = esc.claimCreator();
         assertEq(paid, owed, "the whole undrawn balance");
-        assertEq(IERC20(USDC).balanceOf(ATTACKER) - b0, owed, "paid to the swapped address");
-        assertEq(IERC20(USDC).balanceOf(NEW_WALLET), 0, "the reviewed wallet got nothing");
+        assertEq(IERC20(USDC).balanceOf(W) - b0, owed, "paid to the current wallet");
+        assertEq(IERC20(USDC).balanceOf(ATTACKER), 0, "the swapped address got nothing");
+
+        // The reviewed request itself still goes through when it is what is pending.
+        vm.startPrank(W);
+        registry.cancelPayoutRequest(token, 0);
+        registry.requestPayoutChange(token, 0, NEW_WALLET);
+        vm.stopPrank();
+        vm.prank(SAFE);
+        IA2R2Surface(address(registry)).approvePayoutRequest(token, 0, NEW_WALLET);
+        assertEq(registry.configOf(token).wallet, NEW_WALLET, "the reviewed change applies");
     }
 
     /// @notice IA2-003 (regression since IA-R2): a trader that flash-borrows launch tokens from the PoolManager inside

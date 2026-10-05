@@ -41,8 +41,11 @@ interface IArgusV6CreatorRegistry {
     /// @notice Only the leg's current payout address. One pending request per leg; expires after 7 days.
     function requestPayoutChange(address token, uint8 legIndex, address newAddress) external;
     function cancelPayoutRequest(address token, uint8 legIndex) external;
-    /// @notice Safe-only, instant; moves the leg exactly like `recoverLeg`.
-    function approvePayoutRequest(address token, uint8 legIndex) external;
+    /// @notice Safe-only, instant; moves the leg exactly like `recoverLeg`. v2.24 §0.16 (IA2-001): `expectedWallet` is
+    ///         the address the Safe reviewed in `pendingRequest`; the call reverts (`RequestMismatch`) unless the
+    ///         pending request still names exactly it. The Safe's runbook reads `pendingRequest(token, legIndex)` and
+    ///         signs that address.
+    function approvePayoutRequest(address token, uint8 legIndex, address expectedWallet) external;
 
     // ---------------------------------------------------------------- CTO (R-CR-4)
     /// @notice TakeoverDesk only, inside `approve`: settle, set `WALLET(newPayout)`, creator of record = winner.
