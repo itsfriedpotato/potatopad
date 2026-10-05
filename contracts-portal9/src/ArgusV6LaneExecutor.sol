@@ -445,11 +445,14 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         if (quoteHave != 0) q.safeTransfer(c.locker, quoteHave);
         if (tokensHave != 0) t.safeTransfer(c.locker, tokensHave);
         uint256 qBefore = q.balanceOf(address(this));
-        uint256 tBefore = t.balanceOf(address(this));
-        (added,,) = IArgusV6Locker(c.locker).increaseLiquidity(liq);
+        uint256 used0;
+        uint256 used1;
+        (added, used0, used1) = IArgusV6Locker(c.locker).increaseLiquidity(liq);
         quoteBack = q.balanceOf(address(this)) - qBefore;
-        quoteAdded = quoteHave - Math.min(quoteBack, quoteHave);
-        tokensAdded = tokensHave - Math.min(t.balanceOf(address(this)) - tBefore, tokensHave);
+        // v2.24 (IA3-002): the principal the locker measured, never net of a credit (`LiquidityAdded`, R-EX-5).
+        (quoteAdded, tokensAdded) = c.q0 ? (used0, used1) : (used1, used0);
+        quoteAdded = Math.min(quoteAdded, quoteHave);
+        tokensAdded = Math.min(tokensAdded, tokensHave);
     }
 
     /// @dev The liquidity both legs afford at the post-swap price over the locker's stored range, with one wei of

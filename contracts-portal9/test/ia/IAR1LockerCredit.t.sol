@@ -145,8 +145,8 @@ contract IAR1LockerCreditTest is FullLineUnitBase {
         Out memory o = _crank(token);
         assertTrue(o.executed, "the LIQUIDITY crank executes despite the credit");
         assertEq(o.liquidity, ctl.liquidity, "the same liquidity is added");
-        //IAR1C assertEq(o.quoteAdded, ctl.quoteAdded, "LiquidityAdded reports the principal actually added");
-        //IAR1C assertEq(o.tokensAdded, ctl.tokensAdded, "and the token principal");
+        assertEq(o.quoteAdded, ctl.quoteAdded, "LiquidityAdded reports the principal actually added");
+        assertEq(o.tokensAdded, ctl.tokensAdded, "and the token principal");
         assertEq(o.budgetAfter, ctl.budgetAfter + f, "the credit returns to the LIQUIDITY lane");
         assertEq(o.drawnAfter + f, ctl.drawnAfter, "through refundBudget (drawn[LIQUIDITY] falls by it)");
         assertEq(o.refunded, ctl.refunded + f, "ExecutorRefund carries it");
@@ -171,8 +171,8 @@ contract IAR1LockerCreditTest is FullLineUnitBase {
         Out memory o = _crank(token);
         assertTrue(o.executed, "the LIQUIDITY crank executes despite the credit");
         assertEq(o.liquidity, ctl.liquidity, "the same liquidity is added");
-        //IAR1C assertEq(o.quoteAdded, ctl.quoteAdded, "LiquidityAdded reports the quote principal");
-        //IAR1C assertEq(o.tokensAdded, ctl.tokensAdded, "and the token principal");
+        assertEq(o.quoteAdded, ctl.quoteAdded, "LiquidityAdded reports the quote principal");
+        assertEq(o.tokensAdded, ctl.tokensAdded, "and the token principal");
         assertEq(o.budgetAfter, ctl.budgetAfter, "the quote side is the control's");
         assertEq(o.execTokens, ctl.execTokens + f, "the token credit joins the executor's residue for this launch");
         _holdsNothing(token);

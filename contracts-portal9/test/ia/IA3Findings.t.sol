@@ -161,7 +161,9 @@ contract IA3FindingsTest is FullLineUnitBase {
     /// @notice IA3-002 (regression since IA-R1). Was: a donation BELOW the add's principal was collected as fees inside
     ///         the add, `LiquidityAdded.quoteAdded` under-reported the LP quote by exactly the donation and the donation
     ///         was booked into the LIQUIDITY lane. Now the donation is refused (hook), so the crank adds and reports
-    ///         exactly what the undonated control does. Fails on ia-base (`4f507edc`).
+    ///         exactly what the undonated control does. Fails on ia-base (`4f507edc`). The reporting fix itself (with a
+    ///         credit present, `quoteAdded` / `tokensAdded` are the principal the locker measured) is asserted with a
+    ///         credit made without a donation in `test/ia/IAR1LockerCredit.t.sol`.
     function test_IA3_002_smallDonationMisreportedAndBookedToLiquidity() public {
         address token = _readyLaunch();
         uint256 snap = vm.snapshotState();
