@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 export interface ServiceChild {
   name: string;
   args: string[];
+  env?: NodeJS.ProcessEnv;
 }
 export interface ServiceOptions {
   signal: AbortSignal;
@@ -38,7 +39,7 @@ export async function superviseServices(children: ServiceChild[], options: Servi
       const started = Date.now();
       await new Promise<void>(resolve => {
         const child = spawn(process.execPath, definition.args, {
-          env: options.env ?? process.env,
+          env: definition.env ?? options.env ?? process.env,
           stdio: "inherit",
           shell: false,
         });

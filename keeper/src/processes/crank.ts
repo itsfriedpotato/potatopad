@@ -1,3 +1,4 @@
+import { serviceHeartbeats } from "../core/supervisor/environment.ts";
 import { reconcileP9 } from "../modules/p9/reconcile.ts";
 import { HeadFollower } from "../core/follower/index.ts";
 import { p9Follower } from "../modules/p9/follower.ts";
@@ -124,7 +125,7 @@ try {
             }
         },
         alerts: async () => {
-            evaluateAlerts(store, log, status(store));
+            evaluateAlerts(store, log, status(store, serviceHeartbeats(Boolean(ops.holderFile))));
             if (hook)
                 await deliverAlerts(store, hook);
         },

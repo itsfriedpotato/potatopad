@@ -19,23 +19,26 @@ function alive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
-test("two actual local children: SIGKILL restarts only failed child; abort reaps both", async () => {
-  console.log("population: 2 actual local Node children; Railway deployments: 0 (none attempted)");
+test("three actual local children: holder SIGKILL preserves crank/API; abort reaps all", async () => {
+  console.log("population: 3 actual local Node children; Railway deployments: 0 (none attempted)");
   const controller = new AbortController();
   const starts = new Map<string, number[]>();
-  const running = superviseServices(["crank", "api"].map(name => ({
+  const running = superviseServices(["crank", "api", "holder"].map(name => ({
     name, args: ["-e", "setInterval(() => {}, 1000)"],
   })), {
     signal: controller.signal, restartMs: 10, stopMs: 100,
     onSpawn(name, pid) { starts.set(name, [...(starts.get(name) ?? []), pid]); },
   });
   try {
-    await until(() => starts.get("crank")?.length === 1 && starts.get("api")?.length === 1);
-    const original = starts.get("crank")![0]!;
+    await until(() => starts.get("crank")?.length === 1 && starts.get("api")?.length === 1 && starts.get("holder")?.length === 1);
+    const original = starts.get("holder")![0]!;
+    const crank = starts.get("crank")![0]!;
     const sibling = starts.get("api")![0]!;
     process.kill(original, "SIGKILL");
-    await until(() => starts.get("crank")?.length === 2);
-    assert.notEqual(starts.get("crank")![1], original);
+    await until(() => starts.get("holder")?.length === 2);
+    assert.notEqual(starts.get("holder")![1], original);
+    assert.deepEqual(starts.get("crank"), [crank]);
+    assert.ok(alive(crank));
     assert.deepEqual(starts.get("api"), [sibling]);
     assert.ok(alive(sibling));
     assert.equal(alive(original), false);
@@ -97,26 +100,36 @@ test("shutdown forcibly reaps a child that ignores SIGTERM", async () => {
 });
 
 
-test("production service argv contains exactly the two fixed entrypoint paths, no password or environment expressions", () => {
+test("production argv is fixed to crank/API and optional holder entrypoints, never passwords", () => {
   const entry = fileURLToPath(new URL("../src/processes/service.ts", import.meta.url));
   const source = ts.createSourceFile(entry, readFileSync(entry, "utf8"), ts.ScriptTarget.Latest, true);
-  const calls: ts.CallExpression[] = [];
+  const calls: ts.CallExpression[] = [], declarations: ts.VariableDeclaration[] = [], pushes: ts.CallExpression[] = [];
   const walk = (node: ts.Node) => {
     if (ts.isCallExpression(node) && node.expression.getText(source) === "superviseServices") calls.push(node);
+    if (ts.isCallExpression(node) && node.expression.getText(source) === "children.push") pushes.push(node);
+    if (ts.isVariableDeclaration(node) && node.name.getText(source) === "children") declarations.push(node);
     ts.forEachChild(node, walk);
   };
   walk(source);
   assert.equal(calls.length, 1);
-  const call = calls[0]!;
-  assert.equal(call.arguments.length, 2);
-  const children = call.arguments[0]!;
-  assert.ok(ts.isArrayLiteralExpression(children));
-  assert.equal(children.elements.length, 2);
-  for (const [index, name] of ["crank", "api"].entries()) {
-    const child: ts.Expression = children.elements[index]!;
+  assert.equal(calls[0]!.arguments.length, 2);
+  assert.equal(calls[0]!.arguments[0]!.getText(source), "children");
+  assert.equal(calls[0]!.arguments[1]!.getText(source), "{ signal: controller.signal }");
+  assert.equal(declarations.length, 1);
+  const initial = declarations[0]!.initializer!;
+  assert.ok(ts.isArrayLiteralExpression(initial));
+  assert.equal(initial.elements.length, 2);
+  assert.equal(pushes.length, 1);
+  assert.equal(pushes[0]!.arguments.length, 1);
+  const statement = pushes[0]!.parent.parent.parent;
+  assert.ok(ts.isIfStatement(statement));
+  assert.equal(statement.expression.getText(source), "config.holderFile");
+  const children: ts.Expression[] = [...initial.elements, pushes[0]!.arguments[0]!];
+  for (const [index, name] of ["crank", "api", "holder"].entries()) {
+    const child: ts.Expression = children[index]!;
     assert.ok(ts.isObjectLiteralExpression(child));
-    assert.equal(child.properties.length, 2);
-    const [label, args] = child.properties;
+    assert.equal(child.properties.length, 3);
+    const [label, args, env] = child.properties;
     assert.ok(label && ts.isPropertyAssignment(label));
     assert.equal(label.name.getText(source), "name");
     assert.ok(ts.isStringLiteral(label.initializer));
@@ -124,12 +137,12 @@ test("production service argv contains exactly the two fixed entrypoint paths, n
     assert.ok(args && ts.isPropertyAssignment(args));
     assert.equal(args.name.getText(source), "args");
     assert.ok(ts.isArrayLiteralExpression(args.initializer));
-    assert.equal(args.initializer.elements.length, 1, "only script path enters argv");
-    assert.equal(args.initializer.elements[0]!.getText(source),
-      `fileURLToPath(new URL("./${name}.ts", import.meta.url))`);
+    assert.equal(args.initializer.elements.length, 1);
+    assert.equal(args.initializer.elements[0]!.getText(source), `fileURLToPath(new URL("./${name}.ts", import.meta.url))`);
+    assert.ok(env && ts.isPropertyAssignment(env));
+    assert.equal(env.name.getText(source), "env");
+    assert.equal(env.initializer.getText(source), `childEnvironment("${name}", process.env)`);
   }
-  // No runtime environment/config/password can be supplied via alternate options.
-  assert.equal(call.arguments[1]!.getText(source), "{ signal: controller.signal }");
   const core = fileURLToPath(new URL("../src/core/supervisor/service.ts", import.meta.url));
   const coreSource = ts.createSourceFile(core, readFileSync(core, "utf8"), ts.ScriptTarget.Latest, true);
   const spawns: ts.CallExpression[] = [];

@@ -1,6 +1,6 @@
 # Railway deployment package
 
-One Railway service runs **two OS child processes**, crank and API. The Node supervisor restarts each independently, including clean unexpected exits, with 1–30 second crash backoff. SIGTERM stops both; children still running after 20 seconds receive SIGKILL. This package does not deploy anything.
+One Railway service runs **two OS child processes**, crank and API, plus a **third, holder**, whenever operations JSON specifies `holderFile`. The Node supervisor restarts each independently, including clean unexpected exits, with 1–30 second crash backoff. SIGTERM stops all children; children still running after 20 seconds receive SIGKILL. This package does not deploy anything.
 
 Use the repository's `/keeper` root directory and `/keeper/railway.toml` config path. Railway resolves the config path independently of the service root ([monorepo documentation](https://docs.railway.com/deployments/monorepo)). Select **one replica in one region**, attach **one persistent volume at `/state`**, and disable overlapping deployments. Do not create separate crank/API Railway services: SQLite requires this shared local volume. Scaling beyond one replica is unsupported.
 
@@ -11,3 +11,14 @@ Volumes are mounted at runtime as root ([Railway volumes](https://docs.railway.c
 The platform restart policy is ALWAYS ([config reference](https://docs.railway.com/config-as-code/reference)). Do not configure a platform HTTP health path unless Railway can supply the required bearer token. `/healthz` and `/status` retain authentication; use an authenticated external monitor for availability and stale-heartbeat detection. A process restart alone does not prove useful work or chain coverage.
 
 Validation is local: supervisor child termination/restart and shutdown tests. Actual Railway deployment count is zero; image build, volume mounting, platform restarts, ingress and deployment handover remain operator acceptance checks. No account, deployment, or mainnet action was performed.
+
+
+## Optional holder service and key separation
+
+Set operations `holderFile` only when the separate holder service is configured. Railway starts it automatically. Crank keeps `KEEPER_KEYSTORES` and `KEEPER_PASSWORD_FILE`; supply separate comma/newline-delimited `KEEPER_HOLDER_KEYSTORES` and `KEEPER_HOLDER_PASSWORD_FILE` for the holder. These contain paths, never raw key/password bytes. The launcher maps only the holder list to its child and removes both orchestration variables before any daemon loads strict config. Overlapping normalized keystore paths refuse; the holder daemon also verifies actual wallet roles, covering copied/aliased keys. Sending mode requires explicit holder paths. With sending disabled and no holder keys, signer-only settings are stripped from that child. No keystore is opened by the launcher.
+
+The API receives only its state/config paths and basic process settings, with no signer configuration. This is configuration isolation, not a separate operating-system security boundary: children share UID and volume. Restrict file access and protect the service account accordingly. Missing or stale `keeper-holder` heartbeat makes API health and crank alerts unhealthy whenever `holderFile` is configured.
+
+Compose uses the same fixed environment preload and an optional `holders` profile. On the operator host, run `docker compose -f deploy/compose.yaml --profile holders up -d` after provisioning operations/holder configuration. Omit the profile only when `holderFile` is absent; otherwise health correctly fails. Systemd uses the same preload with fixed roles: start `argus-keeper@crank`, `argus-keeper@api` and, when configured, `argus-keeper@holder`. All use the same persistent SQLite path and distinct keystore mappings. Do not simultaneously run Railway, Compose and systemd against the same wallets/store.
+
+Local validation includes three actual Node child processes, holder SIGKILL/restart without replacing crank/API, forced shutdown, actual Node preload mapping, strict fixed-argv AST assertions, and stale-holder health checks. No platform/container deployment or real holder opportunity is claimed.

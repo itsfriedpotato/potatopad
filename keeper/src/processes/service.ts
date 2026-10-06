@@ -1,6 +1,8 @@
 import { chownSync, lstatSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { operationsConfig } from "../core/supervisor/config.ts";
+import { childEnvironment } from "../core/supervisor/environment.ts";
+import type { ServiceChild } from "../core/supervisor/service.ts";
 import { superviseServices } from "../core/supervisor/service.ts";
 
 // Railway's mounted volume replaces image-time directory permissions. Limit the
@@ -33,7 +35,11 @@ if (process.env.PORT !== undefined && process.env.PORT !== String(config.port)) 
 const controller = new AbortController();
 process.once("SIGTERM", () => controller.abort());
 process.once("SIGINT", () => controller.abort());
-await superviseServices([
-  { name: "crank", args: [fileURLToPath(new URL("./crank.ts", import.meta.url))] },
-  { name: "api", args: [fileURLToPath(new URL("./api.ts", import.meta.url))] },
-], { signal: controller.signal });
+const children: ServiceChild[] = [
+  { name: "crank", args: [fileURLToPath(new URL("./crank.ts", import.meta.url))], env: childEnvironment("crank", process.env) },
+  { name: "api", args: [fileURLToPath(new URL("./api.ts", import.meta.url))], env: childEnvironment("api", process.env) },
+];
+if (config.holderFile) {
+  children.push({ name: "holder", args: [fileURLToPath(new URL("./holder.ts", import.meta.url))], env: childEnvironment("holder", process.env) });
+}
+await superviseServices(children, { signal: controller.signal });
