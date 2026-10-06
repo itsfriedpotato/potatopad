@@ -57,6 +57,8 @@ try {
         loop('holder-scan', async () => {
             const block = await rpc.blockNumber(), result = await runtime.scan(block);
             setRuntime(store, 'holders:scan', { ...result, block, at: Date.now() });
+            for (const error of result.errors)
+                raiseAlert(store, log, `holders:scan:${error.source}`, 'warn', error);
             if (!result.sources && !policy.p9)
                 raiseAlert(store, log, 'holders:no-sources', 'warn', { note: 'zero sources is not acceptance' });
         }, policy.intervalMs, abort.signal, log),

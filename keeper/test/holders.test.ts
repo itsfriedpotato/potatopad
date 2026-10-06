@@ -81,15 +81,15 @@ test('wrong emitter, continuity gaps and reorgs refuse without advancing', async
     let hash = H, logs = [{ ...share(a(100), 0n, 1n), address: a(99) }];
     const rpc = { async request(method: string) { return method === 'eth_getBlockByNumber' ? { hash, timestamp: '0x1' } : logs; } };
     const follower = new HolderFollower(f.db, fakeHolderRpc(rpc));
-    await assert.rejects(follower.tick(10), /invalid holder log/);
+    assert.match((await follower.tick(10)).errors[0]!.error, /invalid holder log/);
     assert.equal(f.db.get(a(1))!.scanned_block, null);
     logs = [share(a(100), 1n, 2n)];
-    await assert.rejects(follower.tick(10), /history gap/);
+    assert.match((await follower.tick(10)).errors[0]!.error, /history gap/);
     assert.deepEqual(f.db.holders(a(1)), []);
     logs = [share(a(100), 0n, 2n)];
     await follower.tick(10);
     hash = TX;
-    await assert.rejects(follower.tick(11), /reorg/);
+    assert.match((await follower.tick(11)).errors[0]!.error, /reorg/);
     f.store.close();
 });
 test('source binding cannot be silently replaced', () => { const f = setup(); assert.throws(() => f.db.register({ source: a(1), token: a(99), payout: a(3), portal: a(4), fromBlock: 10 }), /immutable/); f.store.close(); });
@@ -253,7 +253,7 @@ test('failure before cursor commit rolls back shareholder set atomically', async
     const f = setup();
     f.store.db.exec("CREATE TRIGGER reject_holder_cursor BEFORE UPDATE OF scanned_block ON holder_sources BEGIN SELECT RAISE(ABORT,'cursor write failed'); END");
     const follower = new HolderFollower(f.db, fakeHolderRpc({ async request(method) { return method === 'eth_getBlockByNumber' ? { hash: H, timestamp: '0x1' } : [share(a(100), 0n, 10n)]; } }));
-    await assert.rejects(follower.tick(10), /cursor write failed/);
+    assert.match((await follower.tick(10)).errors[0]!.error, /cursor write failed/);
     assert.equal(f.db.get(a(1))!.scanned_block, null);
     assert.equal(f.db.holders(a(1)).length, 0);
     f.store.close();
@@ -293,4 +293,34 @@ test('P9 first-launch price failure cannot starve healthy later launch or erase 
         if(name==='launchCount')return 2n;if(name==='priceUsd')return [10n**18n,0n,args[0]!==a(3)];if(name==='isExcluded')return false;if(name==='pendingOf')return 250000n;throw Error(name);
     }},external:async()=>6},followHolders:async()=>{}} as unknown as P9Module;
     const result=await runtime.p9(module,1n,10n,a(9));assert.equal(result.errors.length,1);assert.equal(result.eligible,1);assert.equal(f.db.due()[0]!.source,a(31));f.store.close();
+});
+
+test('failed cursor group and same-page share gap do not starve healthy sources', async () => {
+    const f = setup();
+    f.db.register({ source:a(5),token:a(6),payout:a(3),portal:a(4),fromBlock:11 });
+    const rpc = { async request() { return {hash:H,timestamp:'0x1'}; }, async getLogs(filter:LogFilter) {
+        if (filter.fromBlock === 10) throw Error('first group unavailable');
+        return [{...share(a(101),0n,1n,11),address:a(5)}];
+    }};
+    let result=await new HolderFollower(f.db,rpc).tick(11,1);
+    assert.equal(result.errors.length,1);assert.equal(result.complete,false);
+    assert.equal(f.db.get(a(1))!.scanned_block,null);assert.equal(f.db.get(a(5))!.scanned_block,11);
+    f.db.register({ source:a(7),token:a(8),payout:a(3),portal:a(4),fromBlock:10 });
+    rpc.getLogs=async()=>[share(a(100),9n,10n),{...share(a(102),0n,1n),address:a(7),logIndex:'0x1'}];
+    result=await new HolderFollower(f.db,rpc).tick(10,1,[f.db.get(a(1))!,f.db.get(a(7))!]);
+    assert.equal(result.errors.length,1);assert.match(result.errors[0]!.error,/history gap/);
+    assert.equal(f.db.get(a(1))!.scanned_block,null);assert.equal(f.db.get(a(7))!.scanned_block,10);
+    f.store.close();
+});
+test('older or same-block included receipt cannot erase a newer holder observation', () => {
+    for (const observed of [11,12]) {
+        const f=setup(), action=payout(a(1),[a(100)]), journal=new Journal(f.store,31337,()=>1);
+        f.db.observe(action,a(1),a(100),10,.25,0);
+        const id=journal.insert({...action,wallet:a(9),nonce:0,hash:H,raw:'0x01',actionId:'old',gas:100000n,gasPrice:1n});
+        f.db.observe(action,a(1),a(100),observed,.5,1);
+        journal.markIncluded(id,11,1,'proved',{proved:action.targets,unproved:[]});
+        f.db.reconcile(100);
+        assert.equal(f.db.due(100).length,1);assert.equal(f.db.due(100)[0]!.observed_block,observed);
+        f.store.close();
+    }
 });

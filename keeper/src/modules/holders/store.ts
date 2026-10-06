@@ -67,10 +67,11 @@ export class HolderStore {
         const rows = this.store.db.all<{
             id: number;
             state: string;
+            block: number | null;
             targets: string;
             verify: string | null;
             verdict: string | null;
-        }>(`SELECT id,state,targets,verify,verdict FROM tx_journal j WHERE j.module IN ('holders','p9') AND j.state IN ('included','dropped','foreign') AND NOT EXISTS(SELECT 1 FROM holder_receipts h WHERE h.journal_id=j.id) ORDER BY id`);
+        }>(`SELECT id,state,block,targets,verify,verdict FROM tx_journal j WHERE j.module IN ('holders','p9') AND j.state IN ('included','dropped','foreign') AND NOT EXISTS(SELECT 1 FROM holder_receipts h WHERE h.journal_id=j.id) ORDER BY id`);
         for (const row of rows)
             this.store.tx(db => {
                 const proof = JSON.parse(row.verify ?? '{"proved":[]}') as {
@@ -79,8 +80,10 @@ export class HolderStore {
                 for (const target of JSON.parse(row.targets) as string[]) {
                     if (this.pending(target))
                         continue;
+                    // Equal-block observations may occur after the payout. Re-read them
+                    // instead of treating the earlier receipt as acknowledgment.
                     if (row.state === 'included' && row.verdict !== 'reverted' && proof.proved.includes(target))
-                        db.run('DELETE FROM holder_jobs WHERE target=?', target);
+                        db.run('DELETE FROM holder_jobs WHERE target=? AND observed_block<?', target, row.block ?? -1);
                     else
                         this.defer(target, now + 30000);
                 }
