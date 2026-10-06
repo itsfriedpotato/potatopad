@@ -24,6 +24,13 @@ export class P9Store {
         launch_index: number;
         record: string;
     }>('SELECT launch_index,record FROM p9_launches WHERE portal=? ORDER BY launch_index', portal.toLowerCase()).map(r => ({ idx: r.launch_index, launch: parse(r.record) })); }
+    /** A launch record by token: recorded (quarantined or not), else its newest quarantined record (H22c). */
+    record(token: string): Launch | undefined {
+        const t = token.toLowerCase();
+        const r = this.store.db.get<{ record: string }>('SELECT record FROM p9_launches WHERE token=?', t)
+            ?? this.store.db.get<{ record: string }>('SELECT record FROM p9_quarantine WHERE token=? ORDER BY id DESC LIMIT 1', t);
+        return r ? parse(r.record) : undefined;
+    }
     /** Recorded positions: compared with the on-chain launchCount (registry completeness), independent of quarantine. */
     recordedCount(portal: Address): number { return this.store.db.get<{
         n: number;

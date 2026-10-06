@@ -364,3 +364,22 @@ test("bulk clear (M's ruling 4): several --token file one request each; one stil
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("H22a/H22c review: journalled work for a quarantined launch is recognised for P6/P7 targets and holder trackers", async () => {
+  const { journalWorkQuarantined } = await import("../src/core/registry/quarantine.ts");
+  const c = chain(), store = Store.open(":memory:"), census = new Census(store, c.reader), planner = new Planner(store);
+  c.tokens[P] = [T(1), T(2)];
+  await census.tick(100, 1_000_000);
+  for (const t of [T(1), T(2)]) planner.enqueue({ module: "p6p7", kind: "collect", token: t, calldata: "0x01", valueUsd: 50, hasValue: true, floorEligible: false }, 1_000_000);
+  store.db.run("INSERT INTO holder_sources(source,token,payout,portal,from_block,updated_at) VALUES(?,?,?,?,?,?)", a(0x77), T(2), a(0x78), P, 1, 1);
+  const id = (t: Address) => String(store.db.get<{ id: number }>("SELECT id FROM targets WHERE token=?", t)!.id);
+  const row = (module: string, targets: string[], to = a(1)) => ({ module, to_addr: to, targets: JSON.stringify(targets), proof: "[]" });
+  assert.equal(journalWorkQuarantined(store.db, row("p6p7", [id(T(2))])), false);
+  c.tokens[P] = [T(1), T(4)];
+  await census.tick(101, 1_000_000 + TAIL_MS);
+  assert.equal(journalWorkQuarantined(store.db, row("p6p7", [id(T(1)), id(T(2))])), true);
+  assert.equal(journalWorkQuarantined(store.db, row("p6p7", [id(T(1))])), false);
+  assert.equal(journalWorkQuarantined(store.db, row("holders", ["holder:x"], a(0x77))), true);
+  assert.equal(journalWorkQuarantined(store.db, row("ops", ["topup"])), false);
+  store.close();
+});

@@ -262,10 +262,11 @@ test('H22c: launches the chain swapped are both quarantined, and --index clears 
     r.reader.call = call;
     assert.deepEqual(reconciled.map(t => t.toLowerCase()), [L(1).token.toLowerCase()]);
     assert.deepEqual([...new Set(observed)], [L(1).escrow.toLowerCase()]);
-    requestQuarantineClear(r.s, { module: 'p9', token: L(2).token, operator: 'ops', reason: 'swapped by the reorg' });
+    // An explicit --index at the old position is refused; the default for a moved launch is its new index.
+    requestQuarantineClear(r.s, { module: 'p9', token: L(2).token, index: 1, operator: 'ops', reason: 'swapped by the reorg' });
     await r.m.applyQuarantineClears(101n);
     assert.equal(clearRequests(r.s, 'p9', L(2).token)[0]!.state, 'refused');
-    requestQuarantineClear(r.s, { module: 'p9', token: L(2).token, index: 2, operator: 'ops', reason: 'verified at index two' });
+    assert.equal(requestQuarantineClear(r.s, { module: 'p9', token: L(2).token, operator: 'ops', reason: 'verified at index two' }).idx, 2);
     await r.m.applyQuarantineClears(101n);
     assert.equal(clearRequests(r.s, 'p9', L(2).token)[1]!.state, 'applied');
     assert.deepEqual(r.store.launches().map(l => l.token), [L(1), L(2)].map(l => l.token.toLowerCase()));
@@ -307,4 +308,36 @@ test('H22c bulk: --all files one request per launch; one still not live is refus
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
+});
+
+test('H22c review: an included crank for a launch quarantined since does not wedge P9; status keeps the registry complete; launchCount 0 quarantines all', async () => {
+    const { Journal } = await import('../src/core/journal/index.ts');
+    const { p9Action } = await import('../src/modules/p9/receipts.ts');
+    const { reconcileP9Receipts } = await import('../src/modules/p9/operations.ts');
+    const { p9Snapshot } = await import('../src/modules/p9/status.ts');
+    const r = rig();
+    r.chain.registry = [L(1), L(2), L(3)];
+    await r.m.discover(100n);
+    const journal = new Journal(r.s, 5042, () => 1);
+    const id = journal.insert({ ...p9Action('crankBuy', a(3), [L(2).token], 'buy', { token: L(2).token }), wallet: W, nonce: 0, hash: ('0x' + 'cd'.repeat(32)) as Hex, raw: '0x01', actionId: 'crank-l2', gas: 100000n, gasPrice: 1n });
+    journal.markIncluded(id, 99, 1, 'proved', { proved: ['buy'], unproved: [] });
+    setRuntime(r.s, `p9:receipt-block:${L(2).token.toLowerCase()}:crankBuy`, 1_000);
+    r.chain.fork = 2;
+    r.chain.registry = [L(1), L(3), L(2)]; // L2 and L3 swapped: both quarantined, both still recorded
+    await r.m.discover(101n);
+    assert.equal(await reconcileP9Receipts(r.s, r.m), 1, 'the receipt resolves from the recorded record instead of throwing');
+    // Status: recorded positions match launchCount, so no registry gap and coverage is computed over the active launch.
+    setRuntime(r.s, 'p9:registry-expected', 3);
+    setRuntime(r.s, `p9:lanes:${L(1).token.toLowerCase()}`, { block: '101', at: Date.now(), quote: a(6), lanes: { creator: '1', burn: '0', dividends: '0', liquidity: '0', lock: '0', treasury: '0' } });
+    const snap = p9Snapshot(r.s, r.m);
+    assert.equal(snap.registrySeen, 3);
+    assert.equal(snap.completeCoverage, true);
+    // Every launch removed: re-anchoring quarantines all of them instead of failing for lack of progress.
+    r.chain.fork = 3;
+    r.chain.registry = [];
+    await r.m.discover(102n);
+    assert.equal(r.store.recordedCount(PORTAL), 0);
+    assert.equal(r.store.cursor(PORTAL), 0n);
+    assert.equal(firing(r.s, 'registry-quarantine:p9:').length, 3);
+    r.s.close();
 });

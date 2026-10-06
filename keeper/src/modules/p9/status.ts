@@ -33,7 +33,10 @@ export function p9Snapshot(store: Store, module: P9Module, now = Date.now()): Po
     const launches = module.planner.store.launches(), portal = module.planner.reader.portal!;
     const expected = getRuntime<number>(store, 'p9:registry-expected') ?? null;
     const rows = launches.map(l => getRuntime<Observation>(store, `p9:lanes:${l.token.toLowerCase()}`));
-    const complete = expected !== null && expected > 0 && launches.length === expected && rows.every(r => r && r.at <= now && now - r.at <= 3600000);
+    // H22c: the registry is complete when every on-chain position is recorded; a quarantined launch is
+    // recorded (or moved out) but excluded from coverage, so it neither opens a gap nor hides the rest.
+    const recorded = module.planner.store.recordedCount(portal);
+    const complete = expected !== null && expected > 0 && recorded === expected && rows.every(r => r && r.at <= now && now - r.at <= 3600000);
     const raw: Record<string, Record<string, string>> = {};
     if (complete)
         for (const row of rows) {
@@ -46,13 +49,13 @@ export function p9Snapshot(store: Store, module: P9Module, now = Date.now()): Po
     const scans = launches.map(l => module.planner.store.scan(l.token)?.block);
     const lag = block === undefined || scans.some(n => n === undefined) ? null : Math.max(0, ...scans.map(n => block - n!));
     const plans=launches.map(l=>getRuntime<{at:number;known:boolean;targets:string[]}>(store,`p9:plan:${l.token.toLowerCase()}`));
-    const targetsKnown=expected!==null&&expected>0&&launches.length===expected&&plans.every(p=>p&&p.known&&p.at<=now&&now-p.at<=3600000);
+    const targetsKnown=expected!==null&&expected>0&&recorded===expected&&plans.every(p=>p&&p.known&&p.at<=now&&now-p.at<=3600000);
     // A stale positive plan remains a backlog warning until refreshed, never a false zero.
     const targets=new Set(plans.flatMap(p=>p?.targets??[]));
     for(const row of store.db.all<{targets:string}>("SELECT targets FROM tx_journal WHERE module='p9' AND state='pending'"))
         for(const target of JSON.parse(row.targets) as string[])targets.add(target);
     return { portal, observedLaunches: rows.filter(Boolean).length, completeCoverage: complete,
-        registrySeen: launches.length, registryExpected: expected, followerLag: lag,
+        registrySeen: recorded, registryExpected: expected, followerLag: lag,
         censusAt: getRuntime<number>(store, 'p9:discovered-at') ?? null, tailAt: getRuntime<number>(store, 'p9:followed-at') ?? null,
         collectable: null, unallocatedQuote: null, unallocatedToken: null, creatorCredit: null, holderReserve: null,
         escrowLanes: Object.fromEntries(names.map(n => [n, null])), escrowRawByQuote: complete ? raw : null,

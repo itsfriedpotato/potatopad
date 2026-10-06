@@ -84,11 +84,14 @@ function checkRequest(input: { token?: string; index?: number; reason: string; o
 
 /** Inside the caller's transaction: file one pending request for one quarantined launch. */
 function fileClear(db: Db, module: string, token: string, index: number | undefined, reason: string, operator: string, now: number) {
-  const latest = db.get<{ portal: string; idx: number }>(`SELECT portal, idx FROM ${table(module)} WHERE ${moduleFilter(module)} AND token = ? AND cleared_at IS NULL ORDER BY id DESC LIMIT 1`, ...moduleArgs(module), token);
+  const latest = db.get<{ portal: string; idx: number; cause: string; detail: string }>(`SELECT portal, idx, cause, detail FROM ${table(module)} WHERE ${moduleFilter(module)} AND token = ? AND cleared_at IS NULL ORDER BY id DESC LIMIT 1`, ...moduleArgs(module), token);
   if (!latest) throw new QuarantineError(`${token}: this launch is not quarantined; nothing to clear`);
   const open = db.get<{ id: number }>("SELECT id FROM registry_quarantine_clears WHERE module = ? AND token = ? AND state = 'pending'", module, token);
   if (open) throw new QuarantineError(`${token}: request ${open.id} is already pending for this launch`);
-  const idx = index ?? latest.idx;
+  // A launch the chain moved is live at its new index, not the one it was quarantined at.
+  const nowAt = latest.cause === "moved" ? (JSON.parse(latest.detail) as { nowAt?: { portal?: string; index?: unknown } }).nowAt : undefined;
+  const moved = nowAt && nowAt.portal === latest.portal && Number.isSafeInteger(nowAt.index) ? nowAt.index as number : undefined;
+  const idx = index ?? moved ?? latest.idx;
   const id = Number(db.run(`INSERT INTO registry_quarantine_clears (module, token, portal, idx, reason, operator, requested_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)`, module, token, latest.portal, idx, reason.trim(), operator.trim(), now).lastInsertRowid);
   return { id, token, portal: latest.portal, idx };
@@ -177,7 +180,7 @@ export function applyClear(store: Store, req: ClearRow, block: number, now = Dat
     if (!isQuarantined(db, req.module, req.token)) return refuse({ why: "launch is no longer quarantined" });
     const atIndex = db.get<{ token: string }>("SELECT token FROM registry_positions WHERE module = ? AND portal = ? AND idx = ?", req.module, req.portal, req.idx);
     if (atIndex && atIndex.token !== req.token)
-      return refuse({ why: "that index is still recorded for another launch; retry after the next discovery pass", recorded: atIndex.token });
+      return refuse({ why: "that index is still recorded for another launch; file a new request after the next discovery pass", recorded: atIndex.token });
     const elsewhere = db.get<{ idx: number }>("SELECT idx FROM registry_positions WHERE module = ? AND token = ? AND NOT (portal = ? AND idx = ?)", req.module, req.token, req.portal, req.idx);
     if (elsewhere) return refuse({ why: "launch is recorded at another index", recordedIndex: elsewhere.idx });
     db.run("INSERT INTO registry_positions (module, portal, idx, token) VALUES (?, ?, ?, ?) ON CONFLICT (module, portal, idx) DO NOTHING", req.module, req.portal, req.idx, req.token);
@@ -186,4 +189,28 @@ export function applyClear(store: Store, req: ClearRow, block: number, now = Dat
     db.run("UPDATE registry_quarantine_clears SET state = 'applied', resolved_at = ?, detail = ? WHERE id = ?", now, JSON.stringify({ live: true, index: req.idx, block }), req.id);
     return "applied";
   });
+}
+
+/**
+ * H22a/H22c: does this journalled work belong to a launch that is quarantined NOW? The sender uses
+ * it before a fee-bumped replacement, which is a new signature: quarantined work is replaced by a
+ * 0-value cancel instead of being re-signed. P6/P7 maps its target ids to tokens, holder work maps
+ * its tracker (`to`) to a P6/P7 token, and P9 work names its token in the proof or calls its escrow.
+ */
+export function journalWorkQuarantined(db: Db, row: { module: string; to_addr: string; targets: string; proof: string }): boolean {
+  if (row.module === "p6p7") {
+    const ids = (JSON.parse(row.targets) as string[]).filter(t => /^[0-9]+$/.test(t)).map(Number);
+    return ids.some(id => db.get(`SELECT 1 FROM targets t WHERE t.id = ? AND t.module = 'p6p7' AND NOT (${notQuarantined("'p6p7'", "t.token")})`, id) !== undefined);
+  }
+  if (row.module === "holders")
+    return db.get(`SELECT 1 FROM holder_sources s WHERE s.source = ? AND NOT (${notQuarantined("'p6p7'", "s.token")})`, row.to_addr.toLowerCase()) !== undefined;
+  if (row.module === P9_MODULE) {
+    const tokens = (JSON.parse(row.proof) as { semantic?: string }[]).map(p => {
+      try { return (JSON.parse(p.semantic ?? "{}") as { match?: { token?: unknown } }).match?.token; } catch { return undefined; }
+    }).filter((t): t is string => typeof t === "string");
+    if (tokens.some(t => isQuarantined(db, P9_MODULE, t))) return true;
+    return db.get("SELECT 1 FROM p9_quarantine WHERE cleared_at IS NULL AND lower(json_extract(record, '$.escrow')) = ?", row.to_addr.toLowerCase()) !== undefined
+      && db.get("SELECT 1 FROM p9_launches WHERE lower(json_extract(record, '$.escrow')) = ? AND NOT EXISTS (SELECT 1 FROM p9_quarantine q WHERE q.token = p9_launches.token AND q.cleared_at IS NULL)", row.to_addr.toLowerCase()) === undefined;
+  }
+  return false;
 }

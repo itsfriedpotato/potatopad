@@ -386,7 +386,15 @@ test('H22c: a P9 holder job whose launch was quarantined after planning is not s
     assert.equal((await runtime.p9(module, 1n, 10n, a(9))).eligible, 1);
     launches = []; // quarantined by discovery in the crank while this job waited (the registry stays complete: recordedCount 1)
     let sent = 0;
-    await assert.rejects(runtime.dispatch(a(9), async () => { sent++; return { status: 'submitted' } as never; }, module, Date.now() + 10_000_000), /quarantined/);
+    const at = Date.now() + 10_000_000;
+    assert.equal(await runtime.dispatch(a(9), async () => { sent++; return { status: 'submitted' } as never; }, module, at), undefined, 'skipped without throwing, other lanes unaffected');
+    assert.equal(sent, 0);
+    assert.equal(f.db.due(at + 60_000).length, 0, 'deferred, not retried every 30 s');
+    assert.equal(f.db.due(at + 3_600_001).length, 1, 'kept: it waits an hour, nothing deleted');
+    // Quarantined between selection and submit (after simulation): refused at the re-check.
+    let flips = 0;
+    const racing = { ...module, planner: { ...(module as unknown as { planner: object }).planner, store: { launches: () => flips++ === 0 ? [{ token: a(20), escrow: a(21), quote: a(3) }] : [], recordedCount: () => 1, holders: () => [a(100)] } } } as unknown as P9Module;
+    await assert.rejects(runtime.dispatch(a(9), async () => { sent++; return { status: 'submitted' } as never; }, racing, at + 3_600_001), /quarantined/);
     assert.equal(sent, 0);
     f.store.close();
 });

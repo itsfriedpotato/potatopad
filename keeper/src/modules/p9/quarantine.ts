@@ -76,9 +76,9 @@ export function applyP9Clear(store: Store, req: ClearRow, fresh: Launch | undefi
             return refuse({ why: 'launch is still not live at that index', observed: fresh?.token.toLowerCase() ?? null, observedRecordHash: fresh ? p9RecordHash(fresh) : null });
         const at = db.get<{ token: string; record: string }>('SELECT token, record FROM p9_launches WHERE portal=? AND launch_index=?', req.portal, req.idx);
         if (!at)
-            return refuse({ why: 'that index is not recorded yet; retry after the next discovery pass' });
+            return refuse({ why: 'that index is not recorded yet; file a new request after the next discovery pass' });
         if (at.token !== req.token || canonicalJson(JSON.parse(at.record)) !== canonicalJson(fresh))
-            return refuse({ why: 'that index is still recorded for another launch; retry after the next discovery pass', recorded: at.token });
+            return refuse({ why: 'that index is still recorded for another launch; file a new request after the next discovery pass', recorded: at.token });
         db.run('UPDATE p9_quarantine SET cleared_at = ?, cleared_by = ? WHERE token = ? AND cleared_at IS NULL', now, req.id, req.token);
         db.run("UPDATE alerts SET state = 'resolved' WHERE key = ? AND state = 'firing'", quarantineAlertKey(P9_MODULE, req.token));
         db.run("UPDATE registry_quarantine_clears SET state = 'applied', resolved_at = ?, detail = ? WHERE id = ?", now, JSON.stringify({ live: true, index: req.idx, block }), req.id);

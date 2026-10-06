@@ -40,6 +40,7 @@ import type { Store } from "../store/index.ts";
 import type { Signer } from "../signer/index.ts";
 import { SignerError } from "../signer/index.ts";
 import { GasPlanner, GasRefusal, CANCEL_GAS } from "../gas/index.ts";
+import { journalWorkQuarantined } from "../registry/quarantine.ts";
 import type { GasRefusalReason } from "../gas/index.ts";
 import { Journal } from "../journal/index.ts";
 import type { JournalRow, SendStatus } from "../journal/index.ts";
@@ -520,7 +521,17 @@ export class Lane {
     let proof = newest.proof;
     let g: bigint;
     if (kind === "cancel") g = CANCEL_GAS;
-    else
+    else if (journalWorkQuarantined(store.db, newest)) {
+      // H22a/H22c: a replacement is a new signature. Work for a launch quarantined since it was
+      // signed is not re-signed; the nonce is filled with a cancel instead.
+      log.warn("quarantined work replaced by a cancel", { nonce, replaces: newest.hash, module: newest.module });
+      kind = "cancel";
+      to = this.wallet;
+      data = "0x";
+      value = 0n;
+      proof = "[]";
+      g = CANCEL_GAS;
+    } else
       try {
         const sim = await gas.simulate({ from: this.wallet, to, data, value });
         const fresh = gas.gasFor(sim);

@@ -67,6 +67,8 @@ export class P9Module {
             if (total !== undefined && page.total !== total)
                 throw Error('discovery launchCount changed within one block');
             total = page.total;
+            if (total <= start)
+                break; // the canonical chain has no launch at or beyond `start` (e.g. launchCount 0)
             if (page.next <= start || BigInt(page.launches.length) !== page.next - start)
                 throw Error('discovery re-anchor made no progress');
             fresh.push(...page.launches);

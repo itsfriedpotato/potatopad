@@ -141,3 +141,24 @@ test('native topup cancellation never reuses the positive value', async () => {
         assert.equal(tx.to?.toLowerCase(), lane.wallet.toLowerCase());
     } finally { rig.close(); }
 });
+test('H22c: a fee-bumped replacement of work for a launch quarantined since signing is a cancel, never a re-signed action', async () => {
+    for (const quarantine of [false, true]) {
+        const { rig, chain, clock } = await sim();
+        try {
+            let calls = 0;
+            const lane = await rig.lane(0, { options: { dropMs: 1, maxRebroadcasts: 0 }, semanticVerifiers: { p9: { ...p9Verifier, async preflight() { calls++; } } } });
+            const sent = await lane.submit(p9Action('crankBuy', A, [T], 'buy', { token: T }));
+            if (sent.status !== 'submitted') throw Error('submit');
+            if (quarantine)
+                rig.store.db.run(`INSERT INTO p9_quarantine (portal, idx, token, cause, replaced_by, block, block_hash, record, detail, quarantined_at)
+                    VALUES (?, 0, ?, 'removed', NULL, 1, ?, ?, '{}', 1)`, '0x' + '99'.repeat(20), T.toLowerCase(), '0x' + '00'.repeat(32), JSON.stringify({ token: T.toLowerCase(), escrow: '0x' + '33'.repeat(20) }));
+            chain.mempool.clear();
+            clock.advance(1000);
+            await lane.tick();
+            const rows = rig.journal.byAction(sent.actionId);
+            assert.equal(rows.length, 2);
+            assert.equal(rows[1]!.kind, quarantine ? 'cancel' : 'crankBuy');
+            assert.equal(calls, quarantine ? 1 : 2, 'quarantined work is not re-simulated for re-signing');
+        } finally { rig.close(); }
+    }
+});

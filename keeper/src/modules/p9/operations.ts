@@ -15,7 +15,9 @@ export async function reconcileP9Receipts(store: Store, module: P9Module): Promi
     for (const row of rows) {
         const proof = JSON.parse(row.proof);
         const token = JSON.parse(proof[0]?.semantic ?? '{}').match?.token as Address | undefined;
-        const launch = module.planner.store.launches().find(l => l.token.toLowerCase() === token?.toLowerCase());
+        // H22c: a launch quarantined after its crank was included still has its receipt scheduled
+        // (bookkeeping only, no send), from its recorded or quarantined record; never a wedge.
+        const launch = token === undefined ? undefined : module.planner.store.record(token);
         if (!launch)
             throw Error('included P9 crank has no registered launch');
         const scheduleKey = `p9:receipt-block:${launch.token}:${row.kind}`;

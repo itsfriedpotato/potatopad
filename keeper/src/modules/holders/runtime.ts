@@ -157,8 +157,14 @@ export class HolderRuntime {
     async dispatch(wallet: Address, submit: (action: Action) => Promise<SubmitResult>, p9?: P9Module, now = Date.now()) {
         this.db.reconcile(now);
         const sources = new Set(this.activeSources().map(s => s.source));
+        // H22c: a P9 job whose launch is quarantined waits an hour before anything is simulated.
+        const p9Active = p9 ? new Set(p9.planner.store.launches().map(l => l.escrow.toLowerCase())) : undefined;
         const jobs = this.db.due(now).filter(job => {
             const action = JSON.parse(job.action) as Action;
+            if (action.module === 'p9' && this.policy.p9 && p9Active && !p9Active.has(job.source.toLowerCase())) {
+                this.db.defer(job.target, now + 3_600_000);
+                return false;
+            }
             const enabled = action.module === 'p9' ? this.policy.p9 : sources.has(job.source) && !this.db.rebuilding(job.source);
             if (!enabled) this.db.defer(job.target, now + 60000);
             return enabled;
