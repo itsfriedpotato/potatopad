@@ -213,15 +213,17 @@ the map records no fix commit for most rows (question 6); the commits given are 
   `make mutate JOBS=2` (fresh, all 14 lists): **245 generated, 236 killed, 0 survived, 9 equivalent, 0 stillborn**,
   10,846.64 s; `mutation/SUMMARY.md` regenerated with its seed/fork section carried forward and a tool note
   (`killedBy` can under-list killers: A5).
-- **G-IA: criteria 1–8 met; declaration pending review round 2** (criterion 9, the final independent review C2 left
-  open). Round 1: 0 Critical/High, 5 Medium, 6 Low, all addressed. Limits: IA3-005's two flipped PoCs have no measured
+- **G-IA: DECLARED** — all nine criteria met on this branch (table in the report). Criterion 9, the final independent
+  review C2 left open: round 1 found 0 Critical/High, 5 Medium, 6 Low, all addressed; round 2 confirmed them fixed and
+  found nothing above Low (6 Low, 2 Info, logged in the report; one corrects this entry's sample peak to
+  3,425,452,032 bytes). Limits: IA3-005's two flipped PoCs have no measured
   pre-fix red (14 of 16 PoC rows do), a question for M below; IA3-008 carried to the real-vault review. G-IA is not
   GitHub CI, the real-vault delta review, the external audit or live acceptance; all four stay open.
 - **CI (separate from G-IA).** The portal9 workflow has run 7 times on GitHub; all **10 gate/invariants jobs** were
   killed 7.9–12.7 min into the cold `forge build -D warnings` ("runner has received a shutdown signal", exit 143), none
   near the 120-min timeout; no test ever ran there. Private-repo `ubuntu-24.04` runners have 2 CPUs / 8 GB RAM (GitHub
   docs). The local cold build took 1,104.6 s; maxrss 9,480,585,216 bytes, peak footprint 3,400,731,600 bytes, 10-s samples
-  ≤ 3.35 GB, so memory exhaustion is the leading hypothesis, not proven. `3cdb0a88` and `a3a426a4` add swap, a 30-s memory
+  ≤ 3,425,452,032 bytes, so memory exhaustion is the leading hypothesis, not proven. `3cdb0a88` and `a3a426a4` add swap, a 30-s memory
   log, a forge build cache saved straight after a passing `-D warnings` build, and failure diagnostics to all three jobs
   (`.github/scripts/portal9-ci.sh`); compiler settings and every make target are unchanged. **IA3-004's first hosted
   evidence:** runs 37413573506, 37421090860 and 37443409889 (same-repository PRs, secret empty) each failed the `fork`

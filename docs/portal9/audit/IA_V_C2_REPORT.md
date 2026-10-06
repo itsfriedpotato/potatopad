@@ -1,4 +1,4 @@
-# IA-V-C2 — G-IA: criteria 1–8 met by IA-V-C3 (2026-10-06); declaration pending review round 2
+# IA-V-C2 — G-IA DECLARED by IA-V-C3 (2026-10-06; see the last section)
 
 G-IA was left open by C2 below. IA-V-C3 re-ran the suite that hit HTTP 429, re-ran `make ci`, `make ci-fork` and the
 full-line invariants and `make mutate` on `codex/argus-portal9-integration`, and evaluated every G-IA criterion: see
@@ -255,10 +255,10 @@ invariants at 512 × 500, `make mutate` on the changed contracts, and the donati
 | 6 | Full-line invariants green at 512 × 500 | row 3 above (18/18, 0 reverts); C2's 18/18 at `727c6f9c` agrees | yes |
 | 7 | Mutation green on the changed contracts | **Fresh in C3:** `make mutate JOBS=2` from `e3e38374` (sources identical to HEAD), all 14 lists: **245 generated, 236 killed, 0 survived, 9 equivalent, 0 stillborn, 0 timeout**, 10,846.64 s; the same nine equivalents as IA-M2; 0 `HTTP error 429` / `Too Many Requests` / `connection reset` lines in any list log. `docs/portal9/audit/mutation/SUMMARY.md` regenerated, its seed- and fork-dependent section carried forward. Agrees with C2's fresh 46/46 subset and IA-M2's 245 at `04a7c19e` | yes |
 | 8 | Donation and flash attacks replayed on the Arc fork | the two fork selectors named in row 2, passing at the pinned block | yes |
-| 9 | C2's own open items: the basket HTTP 429; the final independent review | 429: resolved above. Review: round 1 (independent subagent, read-only, diff `a351c1a5..e3e38374` and the raw evidence) found 0 Critical/High, 5 Medium, 6 Low; every Medium was fixed or closed with evidence (mutation re-run above; this row made pending; evidence set completed; memory claims restated; cache saved straight after the build). Round 2 reviews those fixes | **pending round 2** |
+| 9 | C2's own open items: the basket HTTP 429; the final independent review | 429: resolved above. Review: round 1 (independent subagent, read-only, diff `a351c1a5..e3e38374` and the raw evidence) found 0 Critical/High, 5 Medium, 6 Low; every Medium was fixed or closed with evidence (mutation re-run above; this row held pending; evidence set completed; memory claims restated; cache saved straight after the build). Round 2 (a fresh independent subagent over `e3e38374..be7e7fe6`) confirmed all eleven fixed, re-derived every number, and found **nothing above Low** (6 Low, 2 Info, logged below) | yes |
 
-**Verdict: criteria 1–8 are met by evidence on this branch; G-IA is declared only when row 9 is.** Recorded limits,
-none of them a G-IA criterion as written:
+**Verdict: G-IA is DECLARED. All nine criteria are met by evidence on this branch.** Recorded limits, none of them a
+G-IA criterion as written:
 
 - **For M: IA3-005's two flipped PoCs have no measured pre-fix red.** M's AL-1 Q5 answer asked IA-V-C to measure the
   pre-fix failure of every flipped PoC; 14 of the 16 PoC rows have one. For these two the evidence is that the unflipped
@@ -276,3 +276,21 @@ none of them a G-IA criterion as written:
   secret. The workflow change is separate; its result is reported in the PR, not here.
 - G-IA unblocks nothing on its own beyond the internal-audit gate: Potato's review, the real-vault delta review, the
   external audit (G4) and live acceptance remain.
+
+### Review round 2: Lows logged, not fixed (the two-round rule)
+
+1. `mutation/SUMMARY.md` tool note: `results.json` names 6 killers for A5 (4 invariants, 2 `testFuzz_HOOK11_*`), not 3
+   (3 is the per-mutant log line); the cause is deliberate truncation in `tools/mutate/mutate.py` (`killers[:6]`,
+   `killers[:3]` over a sorted list), not a parser miss; `fuzzOnly` is computed on the full set and is reliable; "as
+   IA-M2 recorded" has no source. A5's raw log: 39 passed, 27 failed.
+2. The "≤ 3.35 GB" sample peak (workflow header, `portal9-ci.sh`, change-log entry) reads `ps` RSS KiB as 1,000 bytes:
+   the highest sample, 3,345,168 KiB, is **3,425,452,032 bytes**. The conclusion is unchanged.
+3. Mutation provenance: the run started at `e3e38374`; 12 of the 14 list logs record `a3a426a4` (the `.github/`-only
+   commit made during the run; contract sources identical). Index §8 wrongly puts `make mutate` "at `3cdb0a88`".
+4. The carried-forward SUMMARY section dropped IA-M2's `--fuzz-seed <seed>` reproduction hint and the IA-R2b Q3
+   traceability sentence (the killer names are present).
+5. `RUN_HEADS.txt` omits the invariants and mutation runs (their heads are in `invariants.start` / `mutate.start`);
+   `make ci`'s `audit-index` ran over an uncommitted index, re-confirmed 353/353 at committed `be7e7fe6`.
+6. The cache key's `v1.7.1` is a literal, not tied to the toolchain `version:` input; a bump must change both.
+7. (Info) A new PR's first run is always cold (caches are scoped to the PR merge ref); the warm cache helps re-runs.
+8. (Info) The save step runs before the tests; `actions/cache/save` v4 treats reserve/upload failures as warnings.
