@@ -189,6 +189,36 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-06 (g) — site fork e2e re-run (E2E-ZAP passes); per-launch verification inputs; runbook rulings
+
+- **What ran.** Branch `codex/argus-portal9-integration` from `98414b05`. Nothing under `contracts-portal9/` changed.
+  No finding opened or closed; no master-table row changes.
+- **Site fork e2e, final (E2E-g).** The `codex/argus-portal9-site-fork-e2e` branch was merged into PR #144 at
+  `43247e25`; the tests now live on #144. Re-run at site head `47f8d78e` (the Zap venue decoding and fresh-quote
+  fixes), detached in the `argus-portal9-site-e2e` worktree, loopback anvil fork of Arc at 23,926,200, free
+  `arc.drpc.org`, fork cache: **7 tests, 6 pass, 0 fail, 1 skip** (the USDC EIP-3009 skip, as before). **E2E-ZAP now
+  passes** (buy paying USDC, sell to USDC, sell to the constituents; each fill = the exact preview, each `FeeBooked` fee
+  = the preview fee). No site code was edited. The 11 mutants were not re-run. Rows:
+  [`AUDIT_TEST_INDEX.md` §9](AUDIT_TEST_INDEX.md) (new column "E2E-g").
+- **Per-launch verification inputs (runbook open question 2).** `tools/portal9-deploy etherscan-launch` +
+  `tools/deploy-config/launch_verify.py` + **`test_launch_verify.py` (20 new tests; offline, stdlib, a fixture
+  recorded from the USDC canary)**: for a launch, the standard-JSON input and the constructor args of its token, hook,
+  escrow and locker, read-only from the `Launched` event, the Portal's record and the parts' getters. Per part it
+  requires `keccak(creation ++ args)` = the factory's on-chain init-code hash and runtime = `eth_getCode` (immutables
+  masked); `--verify` repeats both on solc's recompilation. On the 7 canary launches of a local fork: **28/28
+  `recompiledEqual: true`**. Tool tests, not finding tests: no `AUDIT_TEST_INDEX.md` row.
+- **Runbook rulings (`DEPLOY_RUNBOOK.md`).** §6.1 / step 12.12: the trader sell-back is by hand in v1 (M), site panel or
+  `cast` with Universal Router calldata; the `cast` recipe and the return-to-treasury loop ran on a fork on all 7 canaries
+  (each fill = the simulated fill exactly; every balance 0 after). §7: the Portal 1–7 treasury EOA and the Portal 8
+  treasury Safe found in the repo and cited; their key holder and owners are Potato inputs; Portal 8 pays its treasury in
+  ERC-20; 6909 claims, if any, can be transferred to the FeeRouter and redeemed there (`ArgusV6FeeRouter.sol:66-79`, v4
+  `ERC6909.transfer` has no receiver callback) if they are on the router's PoolManager. Forwarding stays post-deploy.
+  §9: how `tools/portal9-rehearsal` locates the keeper driver; the `eth_getLogs` failure is routed to keeper step 3b.
+- **Gate.** `env -u ARC_RPC_URL make ci`: exit 0, 559/559 (61 suites; size gate OK; R-IDs 107 on-chain MUSTs indexed;
+  audit-index 353 resolved, 0 misses; pytests `tools/deploy-config` **72** (52 + 20), `tools/portal9-eventscan/tests` 33).
+  Not re-run: `make ci-fork` (146/146 in (e)) and the 512 × 500 invariant campaign; no contract, script, `foundry.toml`
+  or `lib/` file changed.
+
 ### 2026-10-06 (f) — the deploy handoff pack: runbook, preflight, dry run
 
 - **What ran.** Branch `codex/argus-portal9-integration` from `28788b17`. Added `docs/portal9/deploy/DEPLOY_RUNBOOK.md`,

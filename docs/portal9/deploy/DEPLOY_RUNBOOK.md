@@ -20,7 +20,7 @@
 | Config measurer | `tools/deploy-config/measure.py` | Re-measures pools and Safe code hashes at a block; `--write` keeps filled addresses | §5.3 step 1 |
 | Safe creation verifier | `tools/deploy-config/safe_creation.py` (via `tools/portal9-deploy safe-creation`) | IA-F3b: the Safe's creation transaction is exactly the Safe UI's, nothing else | `test_safe_creation.py` |
 | **Preflight (new)** | `tools/deploy-config/preflight.py` | Lists every missing / stand-in / wrong input at once; read-only (§2) | `test_preflight.py`, 14 tests |
-| Deploy helper | `tools/portal9-deploy` | `launchmath`, `predict`, `bundle [--rpc-url --safe-nonce]`, `check`, `safe-creation`, `etherscan [--verify]`. Refuses `--broadcast` and every wallet flag; refuses remapping overrides (IA-F3) | R17, IA-F3 |
+| Deploy helper | `tools/portal9-deploy` | `launchmath`, `predict`, `bundle [--rpc-url --safe-nonce]`, `check`, `safe-creation`, `etherscan [--verify]`, `etherscan-launch` (§5 item 4, new in (g)). Refuses `--broadcast` and every wallet flag; refuses remapping overrides (IA-F3) | R17, IA-F3 |
 | Gate | `contracts-portal9/script/Portal9DeployBase.sol` | `_requireNonNull` / `_requireReady` / `_requireSafe` (15 Safe checks) / `_requireCanaryReady`, at every forge entry point | IA3-005, IA-R3b–d, IA-F3b |
 | Stage A | `script/DeployPortal9Line.s.sol` | 16 CREATE2 deploys from the plain build; each address asserted equal to its prediction | R17 |
 | Stage B | `script/DeployPortal9Portal.s.sol`, `Portal9PortalStage.sol` | The Portal from the linked build, the one-shot setters, `portal.wire` | R17 |
@@ -55,7 +55,7 @@ Every row is checked by the preflight (§2) unless it says otherwise; the forge 
 | 15 | **Re-measured config** at the head, approved by M | the whole file (`measure.py --block <head> --no-head --write`) | still at the R12b pin 23,926,200 | preflight refuses `measuredAtBlock` = 23,926,200. M approves the diff (§5.3 step 1) |
 | 16 | **The audited commit** `$AUDIT` | the shell (`export AUDIT=…`), §5.3 | n/a | external audit gate (§9.3, P6) passed; `foundry.toml` asserted unchanged before every build |
 | 17 | **Funding** | the treasury, at the steps below | n/a | deploy key gas (#5); bundle 2's basket amounts (step 7, read from `portal9-safe-bundle-baskets.md`); canary seeds + the trader's buys (step 12.1, totals in `portal9-safe-bundle-canary-fund.md`, ~$2,940 in R17d); the trader's own USDC gas |
-| 18 | **Portal 1–7 treasury EOA and Portal 8 treasury Safe** addresses, and their owners | not in the config (only for §7) | n/a | by hand |
+| 18 | **Portal 1–7 treasury EOA and Portal 8 treasury Safe**: confirm the two addresses found in the repo (§7), and supply who holds the EOA's key and the Safe's owners (**not in the repo**) | not in the config: §7 is a post-deploy step, not a deploy input, so the preflight does not check it | n/a | by hand, before §7 |
 
 **By-design nulls (not inputs).** The v4 cross-check pools have no TWAP, so `measure.py` writes `null` for their
 observation and window fields (`quotes.EURC.pricePools[1].measured.*`, `quotes.ARGUS.pricePools[1].measured.*`, 11
@@ -103,8 +103,9 @@ nonce; every executed rejection adds one (record it). A mismatch is a stop.
 | 12.7 | keeper | `CanaryPortal9Crank` (sender `addresses.keeper`) | — | 11 | `cranked <name>` × 7 |
 | 12.8 | Safe | `portal9-safe-bundle-canary-claims.json` (7 `claimCreator`) | 11 | 12 | the Safe's quote balances rose |
 | 12.9 | anyone | CTO and recovery dry-runs, `eth_call` only | — | 12 | no revert; `creatorOfRecord` still the Safe |
-| 12.10 | team | Per-launch verification seeds (§5) | — | 12 | — |
+| 12.10 | M, team | `tools/portal9-deploy etherscan-launch --rpc-url "$ARC_RPC_URL" --token <the 7 canary tokens> --verify` (read-only), then the per-launch seeds by hand (§5 item 4) | — | 12 | every part `recompiledEqual: true`; each seed page an exact match |
 | 12.11 | M, Safe | `check --safe-nonce 12`, event scan `--stage final` twice, then **`LineControl.unpause()`** | 12 | 13 | §6 |
+| 12.12 | trader | **Sell-back by hand** (v1 ruling, M 2026-10-06): sell every canary token, return every balance to the treasury (§6) | — | 13 | the trader holds 0 of each canary token, quote and basket |
 
 Exact commands for every row: §5.3 of the report (steps 1–12.11). Before every command that builds (every
 `tools/portal9-deploy` subcommand, every `forge script`, the checker), assert
@@ -143,10 +144,32 @@ Exact commands for every row: §5.3 of the report (steps 1–12.11). Before ever
    build, v2.14 Q-R8-10, v2.20 R17 Q5); every other contract uses the plain build.
 3. **Byte-match:** each verified page must say exact match (the CBOR metadata hash is kept, DEC-6). A partial match
    means a different build: stop and compare `creationBytecodeSha256`.
-4. **Per-launch seeds (step 12.10):** one canary launch's token, hook, escrow and locker, so Etherscan's similarity
-   match covers every later launch (§8.4c). Their addresses: `CanaryPortal9Status`'s lines and the `Launched` event.
-   ⚠️ **No tool writes their standard-JSON inputs today** (`etherscan` covers the 17 singletons only). See open
-   question 2 in `STATUS.md`.
+4. **Per-launch seeds (step 12.10).** One canary launch's token, hook, escrow and locker, so Etherscan's similarity
+   match covers every later launch (§8.4c). Generate their inputs (read-only, no key; the clean clone at `$AUDIT`, after
+   stage B, so the broadcast record exists):
+   ```bash
+   # Machine: the deploy Mac, the clean clone at $AUDIT, repo root. No key. Read-only RPC.
+   git diff --quiet "$AUDIT" -- contracts-portal9/foundry.toml
+   # PORTAL9_SAFE_NONCE: the Safe's nonce() at this step (12, after the claims; the gate refuses any other, IA-F3b)
+   TOKENS=$(cd contracts-portal9 && PORTAL9_SAFE_NONCE=12 \
+     CANARY_CREATOR=$(jq -r .addresses.safe ../docs/portal9/deploy/portal9-deploy-config.json) forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$ARC_RPC_URL" | awk '/PORTAL9_CANARY_TOKEN/{print $3}')
+   python3 tools/portal9-deploy etherscan-launch --rpc-url "$ARC_RPC_URL" --token $TOKENS --verify
+   ```
+   It writes `docs/portal9/deploy/etherscan/launches/<token>/` (git-ignored, like the singletons): per part
+   `<Token|Hook|Escrow|Locker>.standard-input.json` and `index.json` with `contract`, `constructorArgs` (no `0x`, ready
+   to paste), `constructorArgsDecoded`, `address` and the proofs. How it reads the launch: the `Launched` event (scanned
+   from the stage B broadcast record's first block in 1,000-block windows; `--from-block N` overrides), the Portal's
+   `launches(token)` record, the Portal's immutables, and every part's own getters, all at one pinned block; it **refuses**
+   on any disagreement, on zero or two `Launched` logs, or if a factory is not this Portal's. Every part comes from the
+   plain build (its factory is a stage A contract). Per part it requires two proofs: `keccak(creation ++ args)` equals
+   the factory's own on-chain `tokenInitCodeHash` / `hookInitCodeHash` / `escrowInitCodeHash` / `lockerInitCodeHash`
+   (so the args are the ones the factory deployed with), and the runtime equals `eth_getCode` with only the compiler's
+   immutable slots masked. `--verify` repeats both on solc 0.8.26's recompilation of the emitted file, and requires the
+   recompiled creation code to equal the build's: `recompiledEqual: true`. Any `false` exits 1. **Proven on the
+   rehearsal's 7 canary launches (2026-10-06 (g), local fork): 28/28 parts `recompiledEqual: true`** (§9).
+   On the explorer, per part: the same form as item 2, the file `<Part>.standard-input.json`, the contract name and the
+   constructor arguments from `index.json`. Seed **one** launch (the USDC canary); check that a second launch's pages
+   show the similar-match.
 5. Sourcify too (§10 step 5 "Sourcify and Etherscan"): the same standard-JSON inputs.
 6. Watch coverage after launch (§12 metric; Portal 8: 27% of per-launch contracts verified nowhere).
 
@@ -160,9 +183,6 @@ Exact commands for every row: §5.3 of the report (steps 1–12.11). Before ever
   execution, the whole Safe transaction reverts and nothing changes (no nonce used): regenerate (step 12.2) and re-sign.
 - Then trades (12.5), convergence (12.6), keeper cranks (12.7), the Safe's claims (12.8), CTO / recovery dry-runs
   (12.9), seeds (12.10).
-- **v2.23 (R17d Q4), after the canary:** the trader sells its canary tokens and returns every remaining balance to the
-  treasury. ⚠️ **No script does this** (no sell or sweep in `CanaryPortal9.s.sol`, and the rehearsal does not do it):
-  the trader does it by hand in a wallet. Record the transactions.
 - **Final unpause (12.11), in this order, nothing between:**
   1. `git diff --quiet "$AUDIT" -- foundry.toml`, then `tools/portal9-deploy check --rpc-url "$ARC_RPC_URL"
      --safe-nonce 12` prints `Safe creation verified` and `Portal9 check passed` twice.
@@ -173,19 +193,127 @@ Exact commands for every row: §5.3 of the report (steps 1–12.11). Before ever
   4. `cast call <lc> "launchesPaused()(bool)"` prints `false`; `nonce()` is 13.
 - A failing checker or a scan difference means **no unpause**.
 
+### 6.1 Trader sell-back (12.12): by hand in v1
+
+**Ruling (M, 2026-10-06):** in v1 the canary trader's sell-back (v2.23, R17d Q4: sell the canary tokens, return every
+remaining balance to the treasury) is done **by hand**; no script. After 12.11. The trader signs with its own wallet;
+an agent never does. Record every transaction hash in the deploy session log. Two ways; the result must be the same.
+
+**A. The site's trade panel** (the trader's wallet connected). Per canary launch (7; tokens from `CanaryPortal9Status`,
+§5 item 4): open the launch's trade panel, Sell, the whole balance, receive the launch's quote (a basket launch can
+also sell through the Zap to USDC or to the constituents). Read the preview and its minimum received before signing;
+sign the Permit2 approval, then the swap. The site's preview is the router's exact fill at the quote block (site e2e
+E2E-ROUTER and E2E-ZAP, 2026-10-06 (g): received = preview, fee = preview fee). **Check after each:** the receipt's
+status is 1; the trader's balance of that canary token is 0; the quote received is at least the minimum.
+
+**B. `cast` with Universal Router calldata.** Exactly what was proven on the local fork (§9 (g)). Per canary token:
+
+```bash
+# Machine: the canary trader's Mac, the clean clone at $AUDIT, repo root. W = the trader's own wallet flag
+# (e.g. W=(--ledger --from <canaryTrader>)); no key is ever pasted. TOKEN = one canary token.
+CFG=docs/portal9/deploy/portal9-deploy-config.json; P=docs/portal9/deploy/portal9-predicted-addresses.json
+PORTAL=$(jq -r .portal.address "$P"); UR=$(jq -r .addresses.universalRouter "$CFG")
+TRADER=$(jq -r .addresses.canaryTrader "$CFG"); PERMIT2=0x000000000022D473030F116dDEE9F6B43aC78BA3
+# 1. The pool key, from the Portal's record (hook, quote, tokenIsToken0); fee = the dynamic-fee flag, spacing 200
+read -r HOOK QUOTE T0 < <(cast call "$PORTAL" \
+  "launches(address)(address,address,address,address,bytes32,uint256,int24,int24,bool)" "$TOKEN" --rpc-url "$ARC_RPC_URL" |
+  awk 'NR==1{h=$1} NR==4{q=$1} NR==9{t=$1} END{print h, q, t}')
+if [[ $T0 == true ]]; then KEY="($TOKEN,$QUOTE,8388608,200,$HOOK)"; Z=true; else KEY="($QUOTE,$TOKEN,8388608,200,$HOOK)"; Z=false; fi
+AMT=$(cast call "$TOKEN" "balanceOf(address)(uint256)" "$TRADER" --rpc-url "$ARC_RPC_URL" | cut -d' ' -f1)
+DEADLINE=$(( $(cast block --rpc-url "$ARC_RPC_URL" -f timestamp) + 1800 ))
+sellcall() { # $1 = the minimum quote out. V4_SWAP: SWAP_EXACT_IN_SINGLE, SETTLE_ALL (token), TAKE_ALL (quote)
+  local swap settle take inner
+  swap=$(cast abi-encode "f(((address,address,uint24,int24,address),bool,uint128,uint128,uint256,bytes))" "($KEY,$Z,$AMT,$1,0,0x)")
+  settle=$(cast abi-encode "f(address,uint256)" "$TOKEN" "$AMT")
+  take=$(cast abi-encode "f(address,uint256)" "$QUOTE" "$1")
+  inner=$(cast abi-encode "f(bytes,bytes[])" 0x060c0f "[$swap,$settle,$take]")
+  cast calldata "execute(bytes,bytes[],uint256)" 0x10 "[$inner]" "$DEADLINE"
+}
+# 2. Approvals: the token to Permit2, Permit2 to the Universal Router (until DEADLINE)
+cast send "$TOKEN" "approve(address,uint256)" "$PERMIT2" "$AMT" "${W[@]}" --rpc-url "$ARC_RPC_URL"
+cast send "$PERMIT2" "approve(address,address,uint160,uint48)" "$TOKEN" "$UR" "$AMT" "$DEADLINE" "${W[@]}" --rpc-url "$ARC_RPC_URL"
+cast call "$PERMIT2" "allowance(address,address,address)(uint160,uint48,uint48)" "$TRADER" "$TOKEN" "$UR" --rpc-url "$ARC_RPC_URL"
+# 3. The exact fill: simulate with an impossible minimum. The router reverts V4TooLittleReceived(min, received)
+#    (0x8b063d73, raw on a Portal 9 pool: E2E-REVERT); the second word is the fill at this block.
+SIM=$(cast call "$UR" "$(sellcall 340282366920938463463374607431768211455)" --from "$TRADER" --rpc-url "$ARC_RPC_URL" 2>&1 || true)
+HEX=$(grep -o '0x8b063d73[0-9a-fA-F]\{128\}' <<<"$SIM" | head -1); [[ -n "$HEX" ]] || { echo "STOP: $SIM"; }
+OUT=$(cast abi-decode "f()(uint256,uint256)" "0x${HEX:10}" | sed -n 2p | cut -d' ' -f1); MIN=$(python3 -c "print($OUT * 99 // 100)")
+echo "fill $OUT, minimum $MIN"
+# 4. Sell with a 1% bound
+cast send "$UR" "$(sellcall "$MIN")" "${W[@]}" --rpc-url "$ARC_RPC_URL"
+```
+
+**Check after each step:** (2) both receipts status 1, and the Permit2 allowance prints `AMT` and `DEADLINE`;
+(3) `fill` is a positive number (any other revert is a **stop**: read it, do not raise the bound); (4) the receipt's
+status is 1, `balanceOf(TRADER)` of the token is **0**, and the trader's quote balance rose by at least `MIN`.
+A failed sell (price moved more than 1%) reverts and costs only gas: repeat from 3.
+
+**Then return every balance to the treasury** (the wallet that funded step 12.1; record its address), one transfer per
+token, each followed by a balance check:
+
+```bash
+# Machine: the canary trader's Mac, same shell. TREASURY = the treasury wallet's address.
+FUND=docs/portal9/deploy/portal9-safe-bundle-canary-fund.json; BF=$(jq -r .line.BasketFactory "$P")
+N=$(cast call "$BF" "basketCount()(uint256)" --rpc-url "$ARC_RPC_URL" | cut -d' ' -f1)
+BASKETS=$(for ((i = 0; i < N; i++)); do cast call "$BF" "basketAt(uint256)(address)" $i --rpc-url "$ARC_RPC_URL"; done)
+for T in $(jq -r '.transactions[].to' "$FUND") $BASKETS; do
+  B=$(cast call "$T" "balanceOf(address)(uint256)" "$TRADER" --rpc-url "$ARC_RPC_URL" | cut -d' ' -f1)
+  [[ "$B" == 0 ]] && continue
+  cast send "$T" "transfer(address,uint256)" "$TREASURY" "$B" "${W[@]}" --rpc-url "$ARC_RPC_URL"
+  cast call "$T" "balanceOf(address)(uint256)" "$TRADER" --rpc-url "$ARC_RPC_URL"   # must print 0
+done
+```
+
+The canary-fund batch names the 5 quotes the trader was funded in (USDC, EURC, cirBTC, WETH, ARGUS); the baskets are
+the two basket quotes the basket launches sell into. Basket tokens may be returned as they are, or redeemed by the
+treasury later. The trader's native USDC kept for gas is not part of this step.
+
 ## 7. Portal 1–8 treasury forwarding into the router (A4)
 
 - **What the spec requires.** R-FR-1: the FeeRouter receives "forwarded funds from the Portal 1–7 treasury EOA and the
   Portal 8 treasury Safe". §8.4: this forwarding is "a **manual or Safe action** with the owners' keys, not a keeper
   duty". §11 lists it under Portal 8 ops: "A4 forwarding plus the manual 80/20 split".
-- **It is not a deploy step** and not a gate for the unpause; §10 does not list it. Do it after 12.11.
-- **How:** from each source wallet, `transfer(<line.FeeRouter>, amount)` of each ERC-20 (USDC through `0x3600…0000`;
-  R-FR-1: on Arc native USDC and `0x3600` are one balance). Then anyone calls `FeeRouter.distribute(token)` (splits the
-  whole unallocated balance by `buybackBps`) and `withdraw(leg, token)` per leg (R-FR-2). `pending(leg, token)` shows
-  what each leg is owed. Sub-1e12 native dust: `sweepNativeDust()`.
+- **It is a post-deploy step, not a deploy step and not a gate** for the unpause; §10 does not list it. Do it after
+  12.11. The preflight does not check its inputs (§1 row 18).
+- **The source wallets (found in the repo, 2026-10-06 (g); confirm them live before sending anything):**
+
+  | Source | Address | Evidence | Missing (Potato) |
+  |---|---|---|---|
+  | Portal 1–7 treasury EOA | `0x934DEA9Ab179De155db10519aA89a8C418C50705` | `contracts-ark/DEPLOYED.md:1563` ("is an EOA (code `0x`, re-read 2026-09-09)"); every `treasury` row in `DEPLOYED.md` (lines 18, 108, 378, 582, 668, 720, 1010, 1106); `freeze-portal5.json:386`, `freeze-portal6.json:375`, `freeze-portal7.json:513` (`ARGUS_V4_HOOKED_TREASURY`, "Immutable, no setter") | who holds its key |
+  | Portal 8 treasury Safe | `0x1D79DF4e2e8BF1847e9a07bBAa9aEd67EA09767f` | `docs/portal9/PORTAL9_P0_REPORT.md:164` ("the 3-of-4 **Safe** … (`Portal.treasury()` live)"); Portal 8 = `ArgusV5Portal` `0xeed7559B8A6ABf64427dc41Cb5cc6400109C5D93` (`portal8-baseline/MATCH_REPORT.md:9`), `treasury` an immutable (`ArgusV5Portal.sol:125` in its std-json) | its 4 owners; the repo records only the threshold |
+
+  Not the treasury: the Portal 5–8 **admin** Safe `0xf5A088fd51f93f798AD3f11e13B737DeD990eeEB` (2-of-3; spec v2.26
+  line 1965, `contracts-ark/ADMIN_SAFE_READINESS.md:24`). Live check before forwarding (read-only):
+  `cast call 0xeed7559B8A6ABf64427dc41Cb5cc6400109C5D93 "treasury()(address)" --rpc-url "$ARC_RPC_URL"` must print the
+  Safe above, and `cast code 0x934DEA9Ab179De155db10519aA89a8C418C50705` must print `0x`.
+- **ERC-20 (the normal case).** From each source wallet, `transfer(<line.FeeRouter>, amount)` of each ERC-20 (USDC
+  through `0x3600…0000`; R-FR-1: on Arc native USDC and `0x3600` are one balance). Then anyone calls
+  `FeeRouter.distribute(token)` (splits the whole unallocated balance by `buybackBps`) and `withdraw(leg, token)` per leg
+  (R-FR-2). `pending(leg, token)` shows what each leg is owed. Sub-1e12 native dust: `sweepNativeDust()`.
+  **Portal 8 pays its treasury in ERC-20**: its hook `take`s the fee to the splitter and the treasury inside the swap
+  ("No ERC-6909 custody yet", `ArgusV5TaxHook.sol:86`; `take(q, treasury, …)` at `:563`, both in
+  `portal8-baseline/ArgusV5TaxHook/ArgusV5TaxHook.std.json`), and its escrow's `claimTreasury` pays
+  `IERC20(quoteAsset).safeTransfer(treasury, amount)` (`ArgusV5PayoutEscrow.sol:255`). So the Safe is expected to
+  hold ERC-20, not 6909.
+- **ERC-6909 claims, if a source holds any: forward them directly; do not redeem first.** From the code:
+  - `FeeRouter.redeem(quote)` reads the router's **own** claim balance, `poolManager.balanceOf(address(this),
+    Currency.wrap(quote).toId())`, and burns and takes exactly that inside one unlock (`ArgusV6FeeRouter.sol:66-79`).
+    It is permissionless, and anything it takes is then an ERC-20 balance that `distribute` splits.
+  - v4's ERC-6909 `transfer(receiver, id, amount)` only moves the balance: no receiver callback, nothing the router
+    must implement (`contracts-portal9/lib/v4-core/src/ERC6909.sol:25-33`). `Currency.toId` is `uint160(currency)`
+    (`lib/v4-core/src/types/Currency.sol:110-112`), so the id is the token address.
+  - Hence: the source calls `PoolManager.transfer(<line.FeeRouter>, uint160(token), amount)`, then anyone calls
+    `FeeRouter.redeem(token)` and `distribute(token)`. This is the same path Portal 9's own escrows use (`pushTreasury`
+    sends its 6909 claims with `poolManager.transfer(router, quoteId(), …)` and only the remainder as ERC-20: `src/ArgusV6Escrow.sol:508-511`).
+  - **Conditions.** (1) The claims must be on the router's PoolManager, Portal 9's `0x8366a39CC670B4001A1121B8F6A443A643e40951`
+    (`FeeRouter.poolManager()`). Portal 8's own value is a constructor immutable that **no repo file records**; read it
+    first: `cast call 0xeed7559B8A6ABf64427dc41Cb5cc6400109C5D93 "poolManager()(address)"`. A claim on another
+    PoolManager must be redeemed there by its holder and forwarded as ERC-20. (2) Id 0 (native): `redeem(address(0))`
+    takes native USDC into the router's `receive()`; distribute it as `distribute(0x3600…0000)` (`distribute(NATIVE)` is
+    a no-op alias, R-FR-1). (3) A balance check before and after each step: `cast call <PoolManager>
+    "balanceOf(address,uint256)(uint256)" <source or router> <uint160(token)>`.
 - **The FeeRouter address comes from the predicted file** (`.line.FeeRouter`, §4), never typed.
-- Not in this repo: the source wallets' addresses (§1 row 18), and whether Portal 8's 6909 claims are forwarded or
-  redeemed first (§11 O9 covers the 6909 report). Open question 3 in `STATUS.md`.
+- §11 O9 (the treasury report, "including 6909") is not this step.
 
 ## 8. Abort and rollback points
 
@@ -203,7 +331,7 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 | A canary misbehaves after it executed | paused; the canary launch exists | Do not unpause. Canary launches are internal (the Safe is creator); they stay on chain |
 | After 12.11 | open | The pauser or the Safe calls `LineControl.pause()`: stops **new launches only**; existing launches keep trading (§7, I-13). There is no other rollback |
 
-## 9. Dry-run evidence (2026-10-06, local anvil fork)
+## 9. Dry-run evidence (2026-10-06, local anvil fork; (g) added below)
 
 Raw files: `~/Desktop/"Agent Mac"/outputs/argus/R18_RUNBOOK_DRYRUN_2026-10-06f/` (`deploy/` the generated config,
 predictions, bundles and log; `run/` the checker, event-scan and crank outputs; `driver/` the exact driver scripts,
@@ -244,8 +372,43 @@ sending anything: `AllEndpointsFailed: eth_getLogs: no endpoint can serve this c
 this node: `eth_getLogs` over ≤ 1,000 blocks answers at once; over 1,609 blocks (reaching pre-fork history, which anvil
 forwards to the free upstream) it fails after 62 s with the upstream's "Log response size exceeded". The driver's pool
 probe therefore measures no usable log range. The passing GK15 run used another node (`--no-storage-caching`, port
-8556). The production keeper path (step 12.7, `CanaryPortal9Crank`) ran instead and passed. Keeper owner to decide;
-not in this branch.
+8556). The production keeper path (step 12.7, `CanaryPortal9Crank`) ran instead and passed. Routed to the
+keeper's step 3b; not changed in this branch.
+
+**How `tools/portal9-rehearsal` locates the keeper driver** (for the keeper window to repoint; this branch does not
+change it). `step_crank` (`tools/portal9-rehearsal` lines 421–439, hook added in `9e16a050`, file last changed in
+`9339cd15`):
+- root: `REHEARSAL_KEEPER_ROOT`, default `"$ROOT/keeper"` (`$ROOT` = this repository's root). This repository has no
+  `keeper/` folder, so the recorded runs (GK15, the (f) dry run) ran the driver from `~/Desktop/"Agent Mac"/argus-gk/keeper`
+  (`REHEARSAL_KEEPER_ROOT` set to it);
+- file: `"$REHEARSAL_KEEPER_ROOT/scripts/rehearse-p9.ts"`; the step exits 1 with `keeper rehearsal driver missing` if it
+  is absent;
+- call: `node <file> "$RPC" "$PORTAL9_CONFIG" "$PORTAL9_PREDICTED" <scan start> docs/portal9/deploy/portal9-keeper-rehearsal.anvil.sqlite
+  docs/portal9/deploy/portal9-keeper-rehearsal.anvil.json "${REHEARSAL_KEEPER_PASSES:-30}"`, where `<scan start>` is the
+  earliest block in `contracts-portal9/broadcast/DeployPortal9Portal.s.sol/5042/run-latest.json` (all receipts status 1);
+- **commit: not pinned.** The rehearsal runs whatever is checked out at that path. The failing runs used `argus-gk`
+  branch `codex/argus-gk15-driver` at `657b0ac1` (still its head on 2026-10-06 (g)). To repoint: check out the fixed
+  driver at that path, or set `REHEARSAL_KEEPER_ROOT` to another checkout; nothing here needs to change unless the
+  driver's file name or arguments change.
+- The failure (`eth_getLogs` over more than 1,000 blocks on a forked node) belongs to keeper step 3b.
+
+### (g) Per-launch verification inputs and the trader sell-back (2026-10-06 (g), local anvil fork)
+
+Two fresh loopback anvil forks of Arc at 23,926,200 (port 8612, free `arc.drpc.org`, `--compute-units-per-second 50`,
+fork cache), each built by `tools/portal9-rehearsal` in a throwaway copy of this branch (node … canary; the second also
+`fundtrader`, `trade`). The committed `.anvil.*` files were not touched. Raw files:
+`~/Desktop/"Agent Mac"/outputs/argus/LAUNCH_VERIFY_E2E_2026-10-06g/`.
+
+| What | Result |
+|---|---|
+| `tools/portal9-deploy etherscan-launch --token <7 canary tokens> --verify` | **28/28 parts** (7 launches × token, hook, escrow, locker): `initCodeHashEqual`, `runtimeEqual` and `recompiledEqual` all `true`; 65 s; every `Launched` found from the stage B record's first block; no refusal |
+| the encodings | each part's args equal `cast abi-encode` byte for byte (the USDC canary, kept as the test fixture) |
+| §5 item 4's `TOKENS=` line | with `PORTAL9_SAFE_NONCE` set to the Safe's `nonce()`, prints the 7 tokens the rehearsal logged (without it, the gate refuses, IA-F3b) |
+| §6.1 B sell-back, all 7 canaries | each fill read from the simulated `V4TooLittleReceived`; each sell status 1 with a 1% bound; **received = the simulated fill exactly** on all 7; the trader's token balance 0 after each. 3 launches with the token as currency0 (EURC, ARGUS, bUSDC-ARGUS), 4 as currency1 |
+| §6.1 return to the treasury | 7 transfers (USDC, EURC, cirBTC, WETH, ARGUS, bUSDC-EURC, bUSDC-ARGUS), all status 1; the trader's balance of each 0 after |
+
+The sell-back ran from the trader's address by anvil impersonation (`--unlocked`), the only change from §6.1's text.
+The site panel path (§6.1 A) was not driven through the UI; the site e2e proves its preview equals the fill.
 
 **Preflight against the real config** (`portal9-deploy-config.json`, committed): **REFUSED, 12 problems offline** —
 `addresses.safe`, `safeCreationTx`, `pauser`, `deployer`, `buybackWallet`, `teamWallet`, `lockVault`,
@@ -263,7 +426,7 @@ anvil config: 19.
 | 10 / 12.11 `tools/portal9-deploy check` | `step_check` runs only the plain-build `CheckPortal9`; the dry run added `portal9-deploy check` (both builds) | covered in §9 |
 | 10 / 12.11 event scans, two RPCs | not run by the rehearsal; the dry run ran each once on the local node | two RPCs only exist on Arc |
 | 12.7 `CanaryPortal9Crank` | the keeper's production driver (`argus-gk/keeper/scripts/rehearse-p9.ts`, 30 passes); the dry run also ran `CanaryPortal9Crank` | — |
-| v2.23 trader sell-back | not done | no script (§6) |
+| v2.23 trader sell-back | not done by the rehearsal; proven separately in (g) on a fork (§9 (g)) | by hand in v1 (§6.1, 12.12) |
 | `usdc` step | Arc's USDC precompile replaced by `ArcUsdcAnvilStandIn` | anvil cannot run it; REHEARSAL-ONLY |
 | lock vault | `MockLockVault` | the real vault is R-LV-1 |
 | The report's §5.2 / `PORTAL9_R18_REHEARSAL.md` list `check` before `signers` | the script runs `signers` then `check`, as §5.3 steps 9–10 do | the old report text is stale; the script and §5.3 agree |

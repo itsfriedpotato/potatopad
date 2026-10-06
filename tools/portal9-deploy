@@ -59,6 +59,17 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     NOT COMMITTED (spec v2.20 §0.12 R17 Q12; the folder is git-ignored): the inputs go
                                     stale with any source change (e.g. ESCROW-03). Generate them with --verify at the
                                     audit tag and again at P7, from a clean checkout of the commit being deployed.
+  tools/portal9-deploy etherscan-launch --rpc-url URL --token T [T ...] [--from-block N] [--verify]
+                                    Runbook §5 item 4 (v2.12 DEC-6, §8.4c): per launch, the standard-JSON input and the
+                                    ABI-encoded constructor args of its token, hook, escrow and locker, into
+                                    docs/portal9/deploy/etherscan/launches/<token>/ (git-ignored, as above). READ-ONLY:
+                                    the Launched event (scanned in 1,000-block windows from --from-block, default the
+                                    stage B broadcast record's first block), Portal.launches(token), the Portal's
+                                    immutables and each part's getters, all at one pinned block; any disagreement
+                                    refuses (tools/deploy-config/launch_verify.py). Per part it requires keccak(creation
+                                    ++ args) == the factory's on-chain *InitCodeHash and runtime == eth_getCode with
+                                    the immutable slots masked; --verify repeats both on solc's recompilation of the
+                                    emitted input (recompiledEqual).
 
 Every subcommand refuses (non-zero exit, the forge script's message) while a required config address is null, except
 `launchmath` and `etherscan` without constructor args, which need none; `bundle --rpc-url` (the canary) also needs
@@ -352,6 +363,109 @@ def cmd_etherscan(a):
     write_json(os.path.join(ETHERSCAN, "index.json"), index)
 
 
+def solc_compile(inp, sol, cname):
+    """Recompile one standard-JSON input with solc 0.8.26; the input's own settings, plus the immutable references
+    (an output selection: it changes no bytecode, which the creation comparison below proves)."""
+    inp = dict(inp, settings=dict(inp["settings"], outputSelection={"*": {"*": [
+        "evm.bytecode.object", "evm.deployedBytecode.object", "evm.deployedBytecode.immutableReferences"]}}))
+    p = subprocess.run([SOLC, "--standard-json"], input=json.dumps(inp), capture_output=True, text=True, cwd=PROJ)
+    outj = json.loads(p.stdout)
+    errs = [e for e in outj.get("errors", []) if e["severity"] == "error"]
+    assert not errs, errs
+    return outj["contracts"][sol][cname]["evm"]
+
+
+def address_arg(s):
+    if len(s) != 42 or not s.startswith("0x") or any(c not in "0123456789abcdefABCDEF" for c in s[2:]):
+        raise argparse.ArgumentTypeError(f"not an address: {s!r}")
+    return s
+
+
+def portal_first_block():
+    """The stage B broadcast's first receipt block (no launch predates the Portal), as tools/portal9-rehearsal's crank
+    step reads it."""
+    f = os.path.join(PROJ, "broadcast", "DeployPortal9Portal.s.sol", "5042", "run-latest.json")
+    if not os.path.exists(f):
+        sys.exit(f"portal9-deploy: no {os.path.relpath(f, REPO)}; pass --from-block (the Portal's deploy block)")
+    rows = json.load(open(f))["receipts"]
+    if not rows or any(int(r["status"], 16) != 1 for r in rows):
+        sys.exit("portal9-deploy: the stage B broadcast record has no receipts or a failed one; pass --from-block")
+    return min(int(r["blockNumber"], 16) for r in rows)
+
+
+def cmd_etherscan_launch(a):
+    """Runbook §5 item 4 (open question 2): one launch's four per-launch parts, read-only (tools/deploy-config/
+    launch_verify.py)."""
+    import tempfile
+    import launch_verify as lv
+    run(["forge", "build"])
+    cfg, pred = json.load(open(CONFIG)), json.load(open(PREDICTED))
+    rpc = Rpc(endpoints=[a.rpc_url], cache_dir=tempfile.mkdtemp(prefix="p9-launch-verify-"))  # never a stale cache
+    cid = int(rpc.call("eth_chainId", [], cache=False), 16)
+    if cid != cfg["chainId"]:
+        sys.exit(f"portal9-deploy: the RPC's chain id is {cid}, not the config's {cfg['chainId']}")
+    block = rpc.head()
+    frm = a.from_block if a.from_block is not None else portal_first_block()
+    portal = pred["portal"]["address"]
+    ok_all = True
+    for token in a.token:
+        try:
+            info = lv.collect(rpc, portal, pred["line"], token, frm, block)
+        except lv.Refused as e:
+            sys.exit(f"portal9-deploy: launch {token} REFUSED:\n" + "\n".join(f"  - {m}" for m in e.failures))
+        ev = info["launch"]
+        outdir = os.path.join(ETHERSCAN, "launches", ev["token"])
+        os.makedirs(outdir, exist_ok=True)
+        index = {"compiler": "v0.8.26+commit.8a97fa7a", "chainId": cid, "portal": portal.lower(), "block": block,
+                 "launch": {k: ev[k] for k in ("token", "creator", "quote", "poolId", "blockNumber",
+                                               "transactionHash")}, "parts": {}}
+        print(f"launch {ev['token']} (Launched in block {ev['blockNumber']:,}, tx {ev['transactionHash']}); read at "
+              f"block {block:,}")
+        for name, sol, cname, _fac in lv.PARTS:
+            part = info["parts"][name]
+            art = artifact(cname, sol)  # every part's factory is stage A: the plain build
+            inp = standard_json(json.loads(art["rawMetadata"]))
+            fn = f"{name}.standard-input.json"
+            with open(os.path.join(outdir, fn), "w") as f:
+                json.dump(inp, f, indent=1, sort_keys=True)
+                f.write("\n")
+            build = lv.check_part(part, bytes.fromhex(art["bytecode"]["object"][2:]),
+                                  bytes.fromhex(art["deployedBytecode"]["object"][2:]),
+                                  art["deployedBytecode"]["immutableReferences"])
+            entry = {"address": part["address"], "input": fn, "contract": part["contract"], "build": "plain",
+                     "constructorArgs": part["args"][2:], "constructorArgsDecoded": part["argsDecoded"],
+                     "factory": part["factory"], "factoryInitCodeHash": part["factoryInitCodeHash"],
+                     "creationBytecodeSha256": hashlib.sha256(bytes.fromhex(art["bytecode"]["object"][2:])).hexdigest(),
+                     "build.initCodeHashEqual": build["initCodeHashEqual"],
+                     "build.runtimeEqual": build["runtimeEqual"]}
+            ok = build["initCodeHashEqual"] and build["runtimeEqual"]
+            if a.verify:
+                evm = solc_compile(inp, sol, cname)
+                re = lv.check_part(part, bytes.fromhex(evm["bytecode"]["object"]),
+                                   bytes.fromhex(evm["deployedBytecode"]["object"]),
+                                   evm["deployedBytecode"]["immutableReferences"])
+                entry["recompiled.creationEqualBuild"] = evm["bytecode"]["object"] == art["bytecode"]["object"][2:]
+                entry["recompiled.initCodeHashEqual"] = re["initCodeHashEqual"]
+                entry["recompiled.runtimeEqual"] = re["runtimeEqual"]
+                entry["recompiledEqual"] = all(entry[k] for k in ("recompiled.creationEqualBuild",
+                                                                  "recompiled.initCodeHashEqual",
+                                                                  "recompiled.runtimeEqual"))
+                ok = ok and entry["recompiledEqual"]
+            print(f"  {name:7} {part['address']}  initCode == factory: {entry['build.initCodeHashEqual']}  runtime == "
+                  f"eth_getCode: {entry['build.runtimeEqual']}"
+                  + (f"  recompiledEqual: {entry['recompiledEqual']}" if a.verify else ""))
+            ok_all = ok_all and ok
+            index["parts"][name] = entry
+        index["_comment"] = ("Per-launch verification inputs (runbook §5 item 4), generated by tools/portal9-deploy "
+                             "etherscan-launch; nothing is submitted. Args rebuilt from the Launched event, "
+                             "Portal.launches(token), the Portal's immutables and each part's getters (all agreed). "
+                             "initCodeHashEqual: keccak(creation ++ args) == the factory's on-chain *InitCodeHash; "
+                             "runtimeEqual: runtime == eth_getCode with the immutable slots masked.")
+        write_json(os.path.join(outdir, "index.json"), index)
+    if not ok_all:
+        sys.exit("portal9-deploy: a per-launch part does not reproduce its deployed code")
+
+
 def require_safe_creation(rpc_url):
     """IA-F3b: the Safe's creation transaction, verified off chain (safe_creation.py); exit 1 on any refusal."""
     try:
@@ -404,6 +518,13 @@ def main():
     e = sub.add_parser("etherscan")
     e.add_argument("--verify", action="store_true")
     e.set_defaults(f=cmd_etherscan)
+    el = sub.add_parser("etherscan-launch")
+    el.add_argument("--rpc-url", required=True, help="read-only: the chain the launch is on")
+    el.add_argument("--token", required=True, nargs="+", type=address_arg, help="the launch's token address(es)")
+    el.add_argument("--from-block", type=int,
+                    help="first block of the Launched scan (default: the stage B broadcast record's first block)")
+    el.add_argument("--verify", action="store_true")
+    el.set_defaults(f=cmd_etherscan_launch)
     a = ap.parse_args()
     if getattr(a, "rpc_url", None) and a.cmd == "bundle" and a.safe_nonce is None:
         sys.exit("portal9-deploy: bundle --rpc-url needs --safe-nonce N (IA-F3b; runbook §5.3 step 12.2: 3)")
