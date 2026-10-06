@@ -22,7 +22,7 @@ SAFE_HELPER="$ROOT/tools/deploy-config/rehearsal_safe.py"
 LIB_ID=src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath
 
 # ---- stand-ins (no keys) -------------------------------------------------------------------------------------------
-OPERATOR=0x1818000000000000000000000000000000001818 # deploys the stand-in Safe and lock vault
+OPERATOR=0x1818000000000000000000000000000000001818 # creates canonical Safe and local lock-vault fixture
 OWNER=0x00000000000000000000000000000000000A11CE    # a stand-in Safe owner: sends the Safe's one-transaction batches
 MULTISEND=0x9641d764fc13c8B624c04430C7356C1C7C8102e2 # Safe v1.4.1 MultiSendCallOnly (on Arc)
 CTO_TO=0x0000000000000000000000000000000000C70C70   # dry-run only: the CTO applicant's payout (never written)
@@ -405,7 +405,20 @@ step_crank() {
   guard
   need_canary
   paused true crank
-  CANARY_CREATOR=$SAFE fscript crank "$KEEPER" script/CanaryPortal9.s.sol:CanaryPortal9Crank
+  local keeper_root=${REHEARSAL_KEEPER_ROOT:-"$ROOT/keeper"} block
+  [[ -f "$keeper_root/scripts/rehearse-p9.ts" ]] || { echo "keeper rehearsal driver missing: $keeper_root"; exit 1; }
+  # Earliest confirmed stage-B receipt is a conservative explicit deployment scan start.
+  block=$(python3 - "$PROJ/broadcast/DeployPortal9Portal.s.sol/5042/run-latest.json" <<'PYBLOCK'
+import json,sys
+rows=json.load(open(sys.argv[1]))["receipts"]
+if not rows or any(int(r["status"],16)!=1 for r in rows):
+    raise SystemExit("stage-B successful receipt population required")
+print(min(int(r["blockNumber"],16) for r in rows))
+PYBLOCK
+)
+  node "$keeper_root/scripts/rehearse-p9.ts" "$RPC" "$PORTAL9_CONFIG" "$PORTAL9_PREDICTED" "$block" \
+    "$DEPLOY/portal9-keeper-rehearsal.anvil.sqlite" "$DEPLOY/portal9-keeper-rehearsal.anvil.json" "${REHEARSAL_KEEPER_PASSES:-30}" | tee -a "$LOG"
+  log "crank\tproduction keeper bounded pass complete; inspect per-duty proof counts before claiming GK15 acceptance"
 }
 
 step_claim() { # the Safe's creator claim on every canary launch: ONE Safe transaction (the claims batch)
