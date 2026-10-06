@@ -4,9 +4,13 @@
 # §0.16, IA3-004) the fork lane FAILS when the ARC_RPC_URL secret is missing, except on a pull request from a fork
 # (GitHub passes no secrets there), where it passes with a notice and runs nothing.
 #
-# NOT YET RUN ON GITHUB. Written in R15b and checked locally only (YAML parse and, where installed, a linter; see
-# docs/portal9/audit/R15B_REPORT.md). The make targets it calls were run locally and are green. Treat the first run as
-# the test of this file.
+# FIRST GITHUB RUNS (measured 2026-10-06): 7 runs, 10 gate/invariants jobs, 0 completed. Every one was killed during
+# the cold `forge build -D warnings` (via-IR, 320 files), 7.9-12.8 min in, with "The runner has received a shutdown
+# signal" and exit 143; no test ran. A private repository's ubuntu-24.04 runner has 2 CPUs / 8 GB RAM; the same cold
+# build peaked at 9.48 GB RSS on M's Mac. The compiler settings are frozen (R-POR-12), so each job now adds swap,
+# builds with a memory line every 30 s, saves the forge build cache once that build has passed, and prints the kernel
+# log on failure (.github/scripts/portal9-ci.sh). `make ci` / `make fullline-invariants` / `make ci-fork` are unchanged
+# and still run `forge build -D warnings` themselves.
 #
 # Lanes:
 #   gate        `FOUNDRY_PROFILE=ci make ci` WITHOUT the full-line invariant suite (TEST_EXCLUDE, spec v2.23 §0.15
@@ -75,6 +79,20 @@ jobs:
         run: |
           forge --version
           python3 --version
+      - name: Swap for the cold via-IR build (prints nproc, free, df)
+        run: bash ../.github/scripts/portal9-ci.sh swap
+      - name: Restore the forge build cache
+        id: forge-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            contracts-portal9/out
+            contracts-portal9/cache
+          key: portal9-forge-${{ runner.os }}-${{ github.job }}-${{ hashFiles('contracts-portal9/foundry.toml') }}-${{ github.sha }}
+          restore-keys: portal9-forge-${{ runner.os }}-${{ github.job }}-${{ hashFiles('contracts-portal9/foundry.toml') }}-
+      - name: make build (forge build -D warnings; memory logged every 30 s)
+        id: build
+        run: bash ../.github/scripts/portal9-ci.sh build
       - name: make ci without the full-line invariants (build -D warnings, sizes, tests without fork suites, reqs)
         run: make ci TEST_EXCLUDE='$(FULLLINE_INVARIANTS)'
       - name: Sizes (runtime bytes, limit 24,000)
@@ -83,6 +101,19 @@ jobs:
       - name: Requirement coverage (report)
         if: always()
         run: python3 ../tools/check-reqs --report
+      # Saved only after the -D warnings build passed (a later test failure still saves it): a cache saved from a
+      # failed build could hold warning-bearing artifacts that a later `forge build -D warnings` would skip recompiling.
+      - name: Save the forge build cache
+        if: always() && steps.build.outcome == 'success' && steps.forge-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            contracts-portal9/out
+            contracts-portal9/cache
+          key: portal9-forge-${{ runner.os }}-${{ github.job }}-${{ hashFiles('contracts-portal9/foundry.toml') }}-${{ github.sha }}
+      - name: Diagnostics (memory, disk, kernel log)
+        if: failure()
+        run: bash ../.github/scripts/portal9-ci.sh diag
 
   invariants:
     runs-on: ubuntu-24.04
@@ -103,8 +134,33 @@ jobs:
           version: v1.7.1
       - name: Versions
         run: forge --version
+      - name: Swap for the cold via-IR build (prints nproc, free, df)
+        run: bash ../.github/scripts/portal9-ci.sh swap
+      - name: Restore the forge build cache
+        id: forge-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            contracts-portal9/out
+            contracts-portal9/cache
+          key: portal9-forge-${{ runner.os }}-${{ github.job }}-${{ hashFiles('contracts-portal9/foundry.toml') }}-${{ github.sha }}
+          restore-keys: portal9-forge-${{ runner.os }}-${{ github.job }}-${{ hashFiles('contracts-portal9/foundry.toml') }}-
+      - name: make build (forge build -D warnings; memory logged every 30 s)
+        id: build
+        run: bash ../.github/scripts/portal9-ci.sh build
       - name: make fullline-invariants (build -D warnings, test/fullline/ArgusV6FullLineInvariant.t.sol under ci)
         run: make fullline-invariants
+      - name: Save the forge build cache (only after the -D warnings build passed; see the gate job)
+        if: always() && steps.build.outcome == 'success' && steps.forge-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            contracts-portal9/out
+            contracts-portal9/cache
+          key: portal9-forge-${{ runner.os }}-${{ github.job }}-${{ hashFiles('contracts-portal9/foundry.toml') }}-${{ github.sha }}
+      - name: Diagnostics (memory, disk, kernel log)
+        if: failure()
+        run: bash ../.github/scripts/portal9-ci.sh diag
 
   fork:
     # IA3-004 (v2.24 §0.16): no job-level `if`. A skipped job satisfies a required check; this one fails instead,
@@ -140,6 +196,34 @@ jobs:
         if: steps.rpc.outputs.run == 'true'
         with:
           version: v1.7.1
+      - name: Swap for the cold via-IR build (prints nproc, free, df)
+        if: steps.rpc.outputs.run == 'true'
+        run: bash ../.github/scripts/portal9-ci.sh swap
+      - name: Restore the forge build cache
+        id: forge-cache
+        if: steps.rpc.outputs.run == 'true'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            contracts-portal9/out
+            contracts-portal9/cache
+          key: portal9-forge-${{ runner.os }}-${{ github.job }}-${{ hashFiles('contracts-portal9/foundry.toml') }}-${{ github.sha }}
+          restore-keys: portal9-forge-${{ runner.os }}-${{ github.job }}-${{ hashFiles('contracts-portal9/foundry.toml') }}-
+      - name: make build (forge build -D warnings; memory logged every 30 s)
+        id: build
+        if: steps.rpc.outputs.run == 'true'
+        run: bash ../.github/scripts/portal9-ci.sh build
       - name: make ci-fork (build -D warnings, the fork suites only; Arc, pinned block, read-only)
         if: steps.rpc.outputs.run == 'true'
         run: make ci-fork
+      - name: Save the forge build cache (only after the -D warnings build passed; see the gate job)
+        if: always() && steps.rpc.outputs.run == 'true' && steps.build.outcome == 'success' && steps.forge-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            contracts-portal9/out
+            contracts-portal9/cache
+          key: portal9-forge-${{ runner.os }}-${{ github.job }}-${{ hashFiles('contracts-portal9/foundry.toml') }}-${{ github.sha }}
+      - name: Diagnostics (memory, disk, kernel log)
+        if: failure() && steps.rpc.outputs.run == 'true'
+        run: bash ../.github/scripts/portal9-ci.sh diag
