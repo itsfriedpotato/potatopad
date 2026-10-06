@@ -4,6 +4,8 @@ import type { Store } from '../../core/store/index.ts';
 import { event } from './abi.ts';
 import type { Launch, Log } from './read.ts';
 const stringify = (v: unknown) => JSON.stringify(v, (_k, x) => typeof x === 'bigint' ? x.toString() : x);
+/** Order-, case- and bigint-insensitive record identity, shared by reconciliation and reorg re-anchoring. */
+export const canonicalJson = (v: unknown) => JSON.stringify(v, (_k, x) => typeof x === 'bigint' ? String(x) : typeof x === 'string' && x.startsWith('0x') ? x.toLowerCase() : x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x);
 const number = (v: bigint) => { const n = Number(v); if (!Number.isSafeInteger(n) || n < 0)
     throw Error('unsafe block/index'); return n; };
 export class P9Store {
@@ -12,6 +14,28 @@ export class P9Store {
     launches(): Launch[] { return this.store.db.all<{
         record: string;
     }>('SELECT record FROM p9_launches ORDER BY portal,launch_index').map(r => { const l = JSON.parse(r.record); return { ...l, positionId: BigInt(l.positionId) } as Launch; }); }
+    launchesOf(portal: Address): Launch[] { return this.store.db.all<{
+        record: string;
+    }>('SELECT record FROM p9_launches WHERE portal=? ORDER BY launch_index', portal.toLowerCase()).map(r => { const l = JSON.parse(r.record); return { ...l, positionId: BigInt(l.positionId) } as Launch; }); }
+    anchor(portal: Address) { return this.store.db.get<{
+        block: number;
+        block_hash: string;
+    }>('SELECT block,block_hash FROM p9_anchors WHERE name=?', portal.toLowerCase()); }
+    /** H22: move the discovery anchor after every persisted record was re-verified at `block`. */
+    reanchor(portal: Address, expected: { block: number; block_hash: string }, block: bigint, blockHash: Hex): void {
+        this.store.tx(db => {
+            const changed = db.run('UPDATE p9_anchors SET block=?,block_hash=? WHERE name=? AND block=? AND block_hash=?', number(block), blockHash.toLowerCase(), portal.toLowerCase(), expected.block, expected.block_hash).changes;
+            if (changed !== 1)
+                throw Error('discovery anchor moved during re-anchor');
+        });
+    }
+    /** H22: forget a holder scan whose anchor left the canonical chain. Membership is kept (a superset is safe:
+     * former holders already stay members, and dividends are read on chain), so a rescan only adds. */
+    restartHolderScan(token: Address, expected: { block: number; block_hash: string }): void {
+        const changed = this.store.db.run('DELETE FROM p9_scans WHERE token=? AND block=? AND block_hash=?', token.toLowerCase(), expected.block, expected.block_hash).changes;
+        if (changed !== 1)
+            throw Error('holder scan moved during restart');
+    }
     cursor(portal: Address): bigint { return BigInt(this.store.getCursor('p9', 'portal', portal.toLowerCase()) ?? 0); }
     savePage(portal: Address, start: bigint, total: bigint, rows: Launch[], block: bigint, blockHash?: Hex): void {
         if (start !== this.cursor(portal) || start + BigInt(rows.length) > total)

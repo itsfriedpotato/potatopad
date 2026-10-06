@@ -158,26 +158,67 @@ test('native topup cannot disguise calldata/recipient/value; gas reserves value 
     assert.equal(value, '0x4b');
     await assert.rejects(gas.plan({ from: W, to: a(20), data: '0x', value: 76n }), /floor/);
 });
-test('holder follower refuses canonical hash changes before advancing; scans bounded chunks', async () => {
+test('H22: holder follower rescans canonical history after a hash change, keeping membership; scans bounded chunks', async () => {
+    const { getRuntime } = await import('../src/core/api/observations.ts');
     const f = fixture();
     const m = new P9Module(f.planner);
     let altered = false;
-    let scans = 0;
+    const ranges: string[] = [];
+    const H2 = ('0x' + '22'.repeat(32)) as Hex;
+    const orphan = log('Token', 'Transfer', { from: zeroAddress, to: a(20), value: 1n }, TOKEN);
+    const canonical = log('Token', 'Transfer', { from: zeroAddress, to: a(21), value: 1n }, TOKEN);
     f.reader.rpc.request = async <T>(method: string, params: unknown[] = []) => {
         if (method === 'eth_getBlockByNumber')
-            return { hash: altered ? ('0x' + '22'.repeat(32)) : H, timestamp: '0x64' } as T;
+            return { hash: altered ? H2 : H, timestamp: '0x64' } as T;
         if (method === 'eth_getLogs') {
-            scans++;
-            return [] as T;
+            const q = params[0] as { fromBlock: string; toBlock: string };
+            ranges.push(`${BigInt(q.fromBlock)}-${BigInt(q.toBlock)}`);
+            return (BigInt(q.fromBlock) === 10n ? [altered ? { ...canonical, blockNumber: '0xa' } : { ...orphan, blockNumber: '0xa' }] : []) as T;
         }
         throw Error('unexpected');
     };
     await m.followHolders(launch, 10n, 12n, 2n);
-    assert.equal(scans, 2);
-    assert.equal(f.store.scan(TOKEN)!.block, 12);
+    assert.deepEqual(ranges, ['10-11', '12-12']);
+    assert.deepEqual(f.store.holders(TOKEN), [a(20)]);
     altered = true;
-    await assert.rejects(m.followHolders(launch, 10n, 13n), /reorg/);
-    assert.equal(f.store.scan(TOKEN)!.block, 12);
+    await assert.rejects(m.followHolders(launch, 10n, 11n), /regressed/, 'a lagging head is not a reorg');
+    await m.followHolders(launch, 10n, 13n, 2n);
+    assert.deepEqual(ranges.slice(2), ['10-11', '12-13'], 'rescan from the deployment block, not from the orphaned cursor');
+    assert.deepEqual({ ...f.store.scan(TOKEN) }, { block: 13, block_hash: H2 });
+    assert.deepEqual(f.store.holders(TOKEN), [a(20), a(21)], 'orphaned holder kept, canonical holder added');
+    assert.equal(getRuntime<{ kind: string }>(f.s, 'p9:reorg-recovered')!.kind, 'holders');
+    f.s.close();
+});
+test('H22: discovery re-anchors after a reorg that left every persisted launch unchanged; replaced or removed launches refuse', async () => {
+    const { getRuntime } = await import('../src/core/api/observations.ts');
+    const f = fixture();
+    const m = new P9Module(f.planner);
+    const H2 = ('0x' + '22'.repeat(32)) as Hex, second = { ...launch, token: a(41), poolId: ('0x' + '33'.repeat(32)) as Hex, escrow: a(42) };
+    let hash: Hex = H, registry: Launch[] = [launch], reads = 0;
+    m.header = async () => ({ hash, timestamp: '0x64' });
+    f.reader.discover = async (block, start = 0n, limit = 100) => {
+        reads++;
+        const end = Math.min(registry.length, Number(start) + limit);
+        return { status: 'configured' as const, total: BigInt(registry.length), next: BigInt(end), launches: registry.slice(Number(start), end), block };
+    };
+    await m.discover(10n);
+    assert.deepEqual({ ...f.store.anchor(f.reader.portal!) }, { block: 10, block_hash: H.toLowerCase() });
+    // Same registry, new canonical hash: verify the prefix, move the anchor, then page onwards.
+    hash = H2;
+    registry = [launch, second];
+    await m.discover(11n);
+    assert.deepEqual({ ...f.store.anchor(f.reader.portal!) }, { block: 11, block_hash: H2.toLowerCase() });
+    assert.deepEqual(f.store.launches().map(l => l.token), [TOKEN, a(41)]);
+    assert.equal(getRuntime<{ kind: string; verified: number }>(f.s, 'p9:reorg-recovered')!.verified, 1);
+    // A launch the canonical chain replaced is a hard refusal; the anchor does not move.
+    hash = ('0x' + '44'.repeat(32)) as Hex;
+    registry = [launch, { ...second, escrow: a(43) }];
+    await assert.rejects(m.discover(12n), /replaced launch 1/);
+    registry = [launch];
+    await assert.rejects(m.discover(12n), /removed persisted launches/);
+    assert.deepEqual({ ...f.store.anchor(f.reader.portal!) }, { block: 11, block_hash: H2.toLowerCase() });
+    assert.equal(f.store.cursor(f.reader.portal!), 2n);
+    assert.ok(reads > 0);
     f.s.close();
 });
 

@@ -2,7 +2,7 @@ import type { HeadFollower } from '../../core/follower/index.ts';
 import type { P9Module } from './module.ts';
 import { getRuntime, setRuntime } from '../../core/api/observations.ts';
 import { observeP9Lanes } from './status.ts';
-const json = (v: unknown) => JSON.stringify(v, (_k, x) => typeof x === 'bigint' ? String(x) : typeof x === 'string' && x.startsWith('0x') ? x.toLowerCase() : x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x);
+import { canonicalJson as json } from './persistence.ts';
 /** Re-read the full registry and every escrow at one canonical pin, then permit
  * event following to resume. Changed immutable records remain a hard refusal. */
 export async function reconcileP9(module: P9Module, follower: HeadFollower, block: bigint, now = Date.now()) {

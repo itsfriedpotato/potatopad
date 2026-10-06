@@ -8,6 +8,8 @@ import { P9Planner } from './planner.ts';
 import type { PoolCandidate } from './planner.ts';
 import type { Launch, Log } from './read.ts';
 import { event } from './abi.ts';
+import { canonicalJson } from './persistence.ts';
+import { setRuntime } from '../../core/api/observations.ts';
 export class P9Module {
     readonly planner: P9Planner;
     constructor(planner: P9Planner) { this.planner = planner; }
@@ -27,15 +29,12 @@ export class P9Module {
         const { reader, store } = this.planner;
         if (!reader.portal)
             return [];
-        const anchor = store.store.db.get<{
-            block: number;
-            block_hash: string;
-        }>('SELECT block,block_hash FROM p9_anchors WHERE name=?', reader.portal.toLowerCase());
+        const anchor = store.anchor(reader.portal);
         if (anchor) {
             if (block < BigInt(anchor.block))
                 throw Error('discovery head regressed');
             if ((await this.header(BigInt(anchor.block))).hash.toLowerCase() !== anchor.block_hash)
-                throw Error('discovery reorg: reconciliation required');
+                await this.reanchor(anchor, block);
         }
         const head = await this.header(block), start = store.cursor(reader.portal), page = await reader.discover(block, start, pageSize);
         if (page.status !== 'configured')
@@ -45,15 +44,47 @@ export class P9Module {
         store.savePage(reader.portal, start, page.total, page.launches, block, head.hash);
         return page.launches;
     }
+    /** H22: the discovery anchor left the canonical chain. Re-read every persisted launch at
+     * `block`; if each is unchanged, move the anchor there. A launch that the canonical chain
+     * replaced or removed stays a hard refusal: its jobs, holders and journal rows need an
+     * operator decision, and silently deleting them could strand owed work. */
+    async reanchor(anchor: { block: number; block_hash: string }, block: bigint): Promise<void> {
+        const { reader, store } = this.planner, portal = reader.portal!;
+        const known = store.launchesOf(portal), head = await this.header(block);
+        let start = 0n;
+        while (start < BigInt(known.length)) {
+            const page = await reader.discover(block, start, Math.min(100, known.length - Number(start)));
+            if (page.status !== 'configured')
+                throw Error('portal configuration changed');
+            if (page.total < BigInt(known.length))
+                throw Error('discovery reorg removed persisted launches: operator reconciliation required');
+            if (page.next <= start)
+                throw Error('discovery re-anchor made no progress');
+            page.launches.forEach((fresh, i) => {
+                if (canonicalJson(fresh) !== canonicalJson(known[Number(start) + i]))
+                    throw Error(`discovery reorg replaced launch ${Number(start) + i}: operator reconciliation required`);
+            });
+            start = page.next;
+        }
+        if ((await this.header(block)).hash !== head.hash)
+            throw Error('discovery block changed');
+        store.reanchor(portal, anchor, block, head.hash);
+        setRuntime(store.store, 'p9:reorg-recovered', { kind: 'discovery', from: anchor, to: { block: Number(block), hash: head.hash.toLowerCase() }, verified: known.length });
+    }
     async followHolders(l: Launch, deploymentBlock: bigint, to: bigint, maxSpan = 1000n): Promise<void> {
         const { store, reader } = this.planner;
         if (maxSpan < 1n || maxSpan > 10000n)
             throw Error('invalid scan chunk');
-        const old = store.scan(l.token);
+        let old = store.scan(l.token);
         if (old && to < BigInt(old.block))
             throw Error('holder head regressed');
-        if (old && (await this.header(BigInt(old.block))).hash.toLowerCase() !== old.block_hash)
-            throw Error('holder reorg: reconciliation required');
+        if (old && (await this.header(BigInt(old.block))).hash.toLowerCase() !== old.block_hash) {
+            // H22: rescan from the deployment block. Only one hash per token is kept, so the
+            // depth of the reorg is unknown; membership is a retained superset, so this only adds.
+            store.restartHolderScan(l.token, old);
+            setRuntime(store.store, 'p9:reorg-recovered', { kind: 'holders', token: l.token.toLowerCase(), from: old, rescanFrom: Number(deploymentBlock) });
+            old = undefined;
+        }
         let from = old ? BigInt(old.block) + 1n : deploymentBlock;
         while (from <= to) {
             const end = from + maxSpan - 1n < to ? from + maxSpan - 1n : to, header = await this.header(end);
