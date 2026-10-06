@@ -473,6 +473,30 @@ refuses to start such a list without it. Score = killed / (generated − stillbo
 Merged (`portal9/ia-fixed`, IA-M): `make mutate-check` **14 lists, 243 mutants**, all valid. The full run on the merged
 tree is deferred to IA-M2, after the IA-F fix round.
 
+**IA-M2: the full run on the merged tree** (`make mutate JOBS=2`, sources `04a7c19e`, invariants 32 × 100, 11,027 s;
+`make mutate-check` 14 lists, **245 mutants**, all valid). **245 generated, 236 killed, 0 survived, 9 equivalent, 0
+stillborn.** Fuzz-only kills X20, P26, D13 and fork-only kills Z3-Z9, Z13, Z16 are named, with seeds, in
+`mutation/SUMMARY.md` ("Kills that depend on a seed or on the fork"). This table supersedes the per-branch scores below.
+
+| List | Generated | Killed | Survived | Equivalent | Score |
+|---|---|---|---|---|---|
+| basket | 16 | 16 | 0 | 0 | 16/16 |
+| escrow | 20 | 20 | 0 | 0 | 20/20 |
+| executor | 34 | 34 | 0 | 0 | 34/34 |
+| feemath | 19 | 16 | 0 | 3 | 16/16 |
+| feerouter | 24 | 23 | 0 | 1 | 23/23 |
+| hook | 3 | 3 | 0 | 0 | 3/3 |
+| inflow | 22 | 19 | 0 | 3 | 19/19 |
+| locker | 9 | 9 | 0 | 0 | 9/9 |
+| portal | 26 | 26 | 0 | 0 | 26/26 |
+| quoteregistry | 20 | 20 | 0 | 0 | 20/20 |
+| reward_accounting | 17 | 16 | 0 | 1 | 16/16 |
+| takeoverdesk | 16 | 15 | 0 | 1 | 15/15 |
+| token | 3 | 3 | 0 | 0 | 3/3 |
+| zap | 16 | 16 | 0 | 0 | 16/16 |
+
+Earlier per-branch scores (superseded by the IA-M2 run above):
+
 **Latest scores:**
 
 | List | Generated | Killed | Survived | Equivalent | Score | Run | Source |

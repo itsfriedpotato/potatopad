@@ -187,6 +187,46 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-05 — IA-M2: the IA-F branches merged, and the full gate
+
+- **What ran.** Part A on `portal9/iaf-3`: `2ca3f6e6` (IA-F3b Q1, Q2, Q6; `IA_R3` "IA-F3b follow-ups"). Then on
+  `portal9/ia-fixed` from `75feed18` (= origin), `git merge --no-ff` in order: `5c2c8936` iaf-2 (`d0defad5`), `6bd4cb3f`
+  iaf-1 (`f5f66c25`), `ca9bd4ba` iaf-3 (`2ca3f6e6`), `ac1733c1` p7-eventscan (`8d6ca669`). **No conflicts**, in docs or
+  src. **No IA-F1 test broke under deny-by-default**; no test fix was needed. Then `02ba7e87` (pytests adds the event
+  scan), `c01c91e6` (this record), `04a7c19e` (index run commands), and the commit holding this entry. Full report:
+  `IA_M2_REPORT.md`.
+- **Findings.** The 19 IA-V / IA-F rows above (master table). **New: the index's 271 `--match-test '^name$'` commands
+  matched no test under forge 1.7.1** (it matches against `name()`) and exited 0. All were rewritten to `'^name\('`, and
+  six sampled each ran 1 test. `check.py` does not run commands, so it could not see this.
+- **Gate (merged tree, `forge clean` first; W1 building in parallel, so every forge step ran alone).**
+  - **Sizes:** 75 gated, all < 24,000. PartsFactory **22,992** (margin 1,008 to 24,000, 1,584 to EIP-170's 24,576);
+    Portal 22,279 (1,721 / 2,297); Token 7,853; TokenFactory 11,806.
+  - **Launch gas.**
+    - Unit: typical max **11,942,627** (basket SPLIT(10) permit; 57,373 under the 12M target); worst **13,061,875**.
+    - Fork: typical max **12,016,053** (EURC SPLIT(10) permit, **TARGET EXCEEDED** by 16,053; 483,947 under the 12.5M
+      hard limit); basket 12,011,983 (TARGET EXCEEDED); worst **13,162,923** (1,837,077 under 15M).
+    - `p1d`: 11,489,899 / 12,916,768 (`launch`), 11,497,668 / 12,985,458 (permit).
+    - **No hard limit exceeded.**
+    - Per transaction, the isolated column (the record): buy 202,910, sell 201,494, `crankLiquidity` 671,769,
+      `crank` 1,000,871, `crankBuy` 550,439.
+  - **`env -u ARC_RPC_URL make ci`:** exit 0; **559 passed, 0 failed, 61 suites**; reqs 107 / 107; `audit-index --strict`
+    **342 / 342**; pytests **36 + 33**; 187 s.
+  - **`FORK_THREADS=1 make ci-fork`** (`https://5042.rpc.thirdweb.com`): **145 / 146, 23 suites**.
+    `test_fork_fullLine_e2e_basket` failed (`EvmError: Revert`, 2,215,250 gas) on a logged **HTTP 429**; re-run alone it
+    **passes** (139,726,509 gas).
+  - **`FOUNDRY_PROFILE=ci make fullline-invariants`:** **18 / 18, 512 × 500, 0 reverts**, 1,072 s.
+  - **Mutation.** `make mutate-check`: 14 lists, 245 mutants, valid. `make mutate JOBS=2` at `04a7c19e`: **245
+    generated, 236 killed, 0 survived, 9 equivalent, 0 stillborn**, 11,027 s. `mutation/SUMMARY.md` regenerated, with a
+    section naming the seed- and fork-dependent killers:
+    - fuzz-only: X20, P26, D13, with seeds;
+    - fork-only: Z13, Z16 and Z3-Z9 (0 HTTP 429 in the zap log).
+- **Index.** 238 → **342 rows** (48 files): one renamed, 29 reworded, §2.2 (35), §6 (69 Python rows; `check.py` now
+  resolves them; negative control exit 1), §5 the mutation table.
+- **M's answers recorded.** IA-F1 Q1, Q2; IA-F3b Q1–Q6; the event scan's five. The runbook's event-scan lines were
+  added at §5.3 steps 10 and 12.11.
+- **Snapshot:** SNAPSHOT_LINE
+- **Questions:** `IA_M2_REPORT.md` "Questions" (7).
+
 ### 2026-10-05 — P7-EVENTSCAN (W2): the post-deploy event scan
 
 - **What ran.** Branch `portal9/p7-eventscan` from `75feed18`, head `8d6ca669` (`07478dd6` events and topic0 derived from
