@@ -189,6 +189,33 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-06 (e) — Q-26-1 closed; the deferred Arc-fork end-to-end tests (site)
+
+- **Q-26-1 (M, 2026-10-06):** no separate USDC/ARGUS Zap buy limitation; the note meant the written v1 **sell**
+  limitation (v2.16 R12 Q6, IA2 U-1). Closed in place in spec v2.26 §0.18 (item 4, the Q-26-1 row, header, Appendix A),
+  no version bump. New SHA-256 `ff0d93a5…`, 245,291 bytes; `outputs/` copy `cmp`-identical; `check-reqs --strict` pass.
+- **Deferred fork e2e: what was deferred, and where.** None of this branch's records (STATUS, `IA_V_C2_REPORT.md`, this
+  file, `AUDIT_TEST_INDEX.md`, spec §0/§13, this branch's `SESSION_LOG.md`) defers a fork test. §13 E3b still says
+  "the burn-then-take fork test is still needed", but that text is stale: §0 item 9 marks it answered in P1b, and
+  `test/p1b/fork/ArgusV6P1bFork.t.sol::test_fork_E3b_burnThenTakeInsideOneUnlock_{EURC,USDC}` exist and pass. The only
+  written deferrals are two **site** items in the site branch's `SESSION_LOG.md` (2026-10-06 and (b)): a
+  `launchWithPermit` end-to-end through the site's submit path, and router/Zap trading on an Arc fork. M ruled: implement
+  them as site tests.
+- **What was added:** branch `codex/argus-portal9-site-fork-e2e` `1cd7b2bf` (off `codex/argus-portal9-site` `74edfc0f`):
+  `ark-web/lib/fork/portal9ForkE2e.test.ts`, `ark-web/tools/portal9-fork-e2e/run.sh`, `npm run test:fork`. Rows:
+  [`AUDIT_TEST_INDEX.md` §9](AUDIT_TEST_INDEX.md). Nothing under `contracts-portal9/` changed.
+- **Results (loopback anvil fork at 23,926,200, free `arc.drpc.org`, fork cache, 0 HTTP 429):** 7 tests, 5 pass, 1 fail,
+  1 skip. Raw `V4TooLittleReceived` on a Portal 9 pool. Router buy and sell fills equal the preview at the same block and
+  `FeeBooked` equals the preview fee. The bond refresh runs at the site's limit (estimate × 1.2 + 660k) but not at the
+  bare estimate or at estimate × 1.2. **Fail: a site bug.** `loadPortal9Basket` cannot decode the Aero Lite CL USDC/EURC
+  pool's 6-word `slot0()`, and that pool is in the mainnet `zapPoolWhitelist`. With the decoder narrowed (scratch only),
+  every Zap assertion passes. **Skip:** USDC EIP-3009 on anvil (Arc USDC precompile); forge covers it.
+  Mutation: 11/11 site mutants killed.
+- **Regression gate on this branch, after the docs:** `make ci-fork` 146/146 (23 suites, 0 transport errors);
+  `env -u ARC_RPC_URL make ci` exit 0, 559/559 (61 suites; reqs 107/107; audit-index 353 resolved, 0 misses).
+  Invariants: the 18 full-line tests ran inside `make ci` at the default profile; the 512 × 500 `ci`-profile campaign
+  was not re-run (no contract, script, `foundry.toml` or `lib/` change since IA-V-C3's 18/18).
+
 ### 2026-10-06 — IA-V-C3: the HTTP 429 re-run, the G-IA evaluation, and the CI compile fix
 
 - **What ran.** Branch `codex/argus-portal9-integration` from `a351c1a5`. Contract evidence at `3cdb0a88` (`make ci`,

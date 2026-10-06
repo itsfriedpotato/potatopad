@@ -634,3 +634,23 @@ invariants under `ci` (18/18, 512 × 500, 0 reverts); and, from `e3e38374`, `mak
 Every one of the 18 rows whose Kind names a PoC (16 PoCs, 2 pins) reported `[PASS]`.
 It also re-ran C2's HTTP-429 scratch suite (not an indexed test: a counterfactual with the isolation line removed).
 Details and the G-IA criteria: [`IA_V_C2_REPORT.md` § IA-V-C3](IA_V_C2_REPORT.md#ia-v-c3-g-ia-evaluation).
+
+## 9. Site end-to-end on an Arc fork (2026-10-06e; not on this branch)
+
+The deferred fork end-to-end tests (site `SESSION_LOG.md`, 2026-10-06 and (b), on `codex/argus-portal9-site`) are
+**TypeScript tests of the site**, not forge tests: they drive `ark-web/lib` against a loopback anvil fork of Arc. They
+live on branch `codex/argus-portal9-site-fork-e2e` at `1cd7b2bf` (cut from `codex/argus-portal9-site` `74edfc0f`), not
+on this branch, so `check.py` does not resolve them: their `ark-web/…` paths do not match its test pattern and the
+indexed population stays 353 rows. Paths below are relative to the repository root. Command (local Mac, from
+`ark-web/`): `tools/portal9-fork-e2e/run.sh [port]` (builds the fixture with `tools/portal9-rehearsal`, then runs
+`npm run test:fork`). Evidence code **E2E-e**: run 3 on 2026-10-06, 7 tests, 5 pass, 1 fail, 1 skip; 11 site-code
+mutants (K1–K10, K4b), 11 killed (`SESSION_LOG.md` 2026-10-06 (e)).
+
+| ID | Test | Kind | Result (E2E-e) | Mutants that kill it | Source |
+|---|---|---|---|---|---|
+| E2E-LAUNCH | `ark-web/lib/fork/portal9ForkE2e.test.ts` "launchWithPermit, Permit2 batch …" | site e2e, anvil fork | pass: plan → submit → confirm, one `Launched`, `Portal.launches`, Permit2 nonce spent, index row via `/api/portal9/launches` | K6 (indexer margin 100), K7 (single-form permit) | R-POR-13; site log 2026-10-06 |
+| E2E-3009 | same file, "launchWithPermit, USDC EIP-3009 …" | site e2e | **skipped**: anvil cannot run Arc USDC's `0x1800…0000` precompile and the rehearsal stand-in has no EIP-3009. The contract path is forge `test/p1d/fork/ArgusV6P1dFork.t.sol::test_fork_launchWithPermit_USDC_EIP3009` (indexed elsewhere) | — | R-POR-13 |
+| E2E-REVERT | same file, "router: the real Universal Router's V4TooLittleReceived …" | site e2e | pass: **raw** `V4TooLittleReceived` (`0x8b063d73`, 68 bytes) on a Portal 9 pool | K5 (always "wrapped") | site log (b) item 3 |
+| E2E-ROUTER | same file, "router: USDC buy and sell …" | site e2e | pass: received = `preview.amountOut` at the same block, buy and sell; `FeeBooked.fee` = preview fee (both exact) | K1, K2, K3 | §8.1 trading-UI bullet |
+| E2E-BOND | same file, "router: the 660k bond headroom …" | site e2e | pass: bare estimate → 0 `BondLevelUpdated`; site limit → 1 | K4, K4b | I-16, R-MCAP-7 |
+| E2E-ZAP | same file, "Zap (bUSDC-EURC) …" | site e2e | **FAIL: site bug.** `loadPortal9Basket` decodes the Aero Lite CL USDC/EURC pool's 6-word `slot0()` with the 7-word v3 ABI. Scratch-only with the decoder narrowed: all assertions pass | K8, K9, K10 (measured with the decoder narrowed) | R-BSK-5 |
