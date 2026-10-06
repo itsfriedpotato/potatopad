@@ -195,3 +195,34 @@ test('only sizing reverts halve executor amounts; unknown faults never become gu
     assert.equal((await f.runtime.plan(l, a(99), 10, 'CRANK', true)).actions.length, 0);
     f.store.close();
 });
+
+test('bounded monitor rotates past failed launches and API withholds partial discovery totals', async () => {
+    const { p8Snapshot } = await import('../src/modules/p8/operations.ts');
+    const { setRuntime } = await import('../src/core/api/observations.ts');
+    const f = setup();
+    const second = { ...l, token: a(40), escrow: a(42) }; f.runtime.db.save(second, 10);
+    const seen: string[] = [];
+    f.runtime.reader.fields = async launch => { seen.push(launch.token); if (launch.token === l.token) throw Error('unavailable'); return Object.fromEntries(FIELDS.map(k => [k, 11n])) as never; };
+    await f.runtime.monitor(10, 0, 1); await f.runtime.monitor(10, 1, 1);
+    assert.deepEqual(seen, [l.token, second.token]);
+    setRuntime(f.store, 'p8:registry', { expected: '3', complete: false, block: 10, at: 1 });
+    assert.equal(p8Snapshot(f.runtime, 1).escrowRawByQuote, null);
+    assert.equal(p8Snapshot(f.runtime, 1).completeCoverage, false);
+    f.store.close();
+});
+
+test('live failover gate revokes queued policy after disable, decision or floor change', async () => {
+    const { writeFileSync } = await import('node:fs');
+    const { p8LiveGate } = await import('../src/modules/p8/operations.ts');
+    const { stringify } = await import('yaml');
+    const dir = mkdtempSync(join(tmpdir(), 'p8-gate-')), f = setup(':memory:', true);
+    const env = { KEEPER_DB_PATH: ':memory:', KEEPER_RPC_URLS: 'https://fixture.test', KEEPER_SEND: '1', KEEPER_MODULES_DIR: dir };
+    const write = (params: unknown, mode = 'CRANK') => writeFileSync(join(dir, 'p8.yaml'), stringify({ mode, send: mode === 'CRANK', params }));
+    try {
+        write(f.config); assert.equal(p8LiveGate(f.runtime.config, env), true);
+        write({ ...f.config, failover: { ...f.config.failover, enabled: false } }); assert.equal(p8LiveGate(f.runtime.config, env), false);
+        write({ ...f.config, failover: { ...f.config.failover, teamDecision: 'changed' } }); assert.equal(p8LiveGate(f.runtime.config, env), false);
+        write({ ...f.config, failover: { ...f.config.failover, floors: { [l.quote]: '2' } } }); assert.equal(p8LiveGate(f.runtime.config, env), false);
+        write(f.config, 'MONITOR'); assert.equal(p8LiveGate(f.runtime.config, env), false);
+    } finally { f.store.close(); rmSync(dir, { recursive: true }); }
+});

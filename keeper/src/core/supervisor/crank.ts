@@ -9,6 +9,8 @@ export interface CrankJobs {
     gas(): Promise<void>;
     alerts(): Promise<void>;
     p9?(): Promise<void>;
+    p8?(): Promise<void>;
+    p8Monitor?(): Promise<void>;
     head?(): Promise<void>;
     dirty?(): Promise<void>;
     p9Identity?: {
@@ -35,6 +37,8 @@ export async function runCrank(store: Store, jobs: CrankJobs, signal: AbortSigna
             ...(jobs.p9Identity ? [loop("p9-identity", jobs.p9Identity.run, jobs.p9Identity.intervalMs, signal, log)] : []),
             ...(jobs.p9Reconcile ? [loop("p9-reconcile", jobs.p9Reconcile, 30000, signal, log)] : []),
             ...(jobs.p9Monitor ? [loop("p9-monitor", jobs.p9Monitor, 30000, signal, log)] : []),
+            ...(jobs.p8 ? [loop("p8", jobs.p8, 1000, signal, log)] : []),
+            ...(jobs.p8Monitor ? [loop("p8-monitor", jobs.p8Monitor, 30000, signal, log)] : []),
             ...(jobs.p9 ? [loop("p9", jobs.p9, 1000, signal, log)] : []),
         ]);
     }

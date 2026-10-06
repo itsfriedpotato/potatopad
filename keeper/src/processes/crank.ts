@@ -1,3 +1,5 @@
+import { P8Runtime } from "../modules/p8/runtime.ts";
+import { p8LiveGate, p8Snapshot } from "../modules/p8/operations.ts";
 import { serviceHeartbeats } from "../core/supervisor/environment.ts";
 import { reconcileP9 } from "../modules/p9/reconcile.ts";
 import { HeadFollower } from "../core/follower/index.ts";
@@ -45,11 +47,12 @@ const roles = new Map<string, string>();
 try {
     // Unsupported modules cannot silently claim that their requested work is running.
     for (const [name, module] of Object.entries(cfg.modules))
-        if (module?.mode !== "OFF" && !["p6p7", "p9"].includes(name))
+        if (module?.mode !== "OFF" && !["p6p7", "p8", "p9"].includes(name))
             throw new Error(`module ${name} runtime is not installed`);
     if (cfg.modules.p6p7 && Object.keys(cfg.modules.p6p7.params).length)
         throw new Error("p6p7 runtime currently uses PRD defaults; unknown params refused");
     const p6 = cfg.modules.p6p7 && cfg.modules.p6p7.mode !== "OFF" ? new P6P7Runtime(store, rpc) : undefined;
+    const p8 = cfg.modules.p8 && cfg.modules.p8.mode !== "OFF" ? new P8Runtime(store, rpc, cfg.modules.p8.params, log) : undefined;
     const p9 = cfg.modules.p9 && cfg.modules.p9.mode !== "OFF" ? createP9Runtime({ rpc, store, params: cfg.modules.p9.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as Address), maxGas: cfg.sender?.gas.maxGas ?? 30000000n }) : undefined;
     if (p9 && !ops.p9MonitorFile)
         throw new Error("P9 runtime requires explicit p9MonitorFile");
@@ -70,17 +73,17 @@ try {
             if (!wallet || wallet.role === "holder" || lanes.some(l => l.wallet === signer.address))
                 throw new Error("crank keystore must bind one unique crank/hub inventory wallet");
             const floor = effectiveFloor(wallet);
-            const gate = (module: string) => control.allowed(module) && (wallet.role === "hub" ? module === "ops" && ops.hubTopups?.enabled === true : module === "p6p7" || module === "p9");
+            const gate = (module: string) => control.allowed(module) && (wallet.role === "hub" ? module === "ops" && ops.hubTopups?.enabled === true : module === "p6p7" || module === "p9" || (module === "p8" && !!p8 && p8LiveGate(p8.config)));
             const lane = new Lane({ store, pool: rpc, signer, gas: new GasPlanner(rpc, { ...cfg.sender.gas, balanceFloorWei: floor }),
                 lease: new WalletLease(store, cfg.chainId, signer.address, { ttlMs: cfg.sender.leaseTtlMs }), journal: new Journal(store, cfg.chainId), gate, log,
-                options: { dropMs: cfg.sender.dropMs }, semanticVerifiers: { ops: nativeTopupVerifier, ...(p9 ? { p9: p9.verifier } : {}) } });
+                options: { dropMs: cfg.sender.dropMs }, semanticVerifiers: { ops: nativeTopupVerifier, ...(p8 ? { p8: p8.verifier } : {}), ...(p9 ? { p9: p9.verifier } : {}) } });
             await lane.open();
             lanes.push(lane);
             roles.set(lane.wallet, wallet.role);
         }
     }
     let wallets: WalletSnapshot[] = ops.wallets.map(w => ({ ...w, balanceWei: null, balanceUsd: null }));
-    let balancesAt = 0, launchIndex = 0;
+    let balancesAt = 0, launchIndex = 0, p8Index = 0;
     const refreshBalances = async () => {
         wallets = await Promise.all(ops.wallets.map(async (w) => {
             try {
@@ -117,7 +120,7 @@ try {
                 await refreshBalances();
             await p6?.dispatch(submit);
         },
-        observe: async () => { await refreshBalances(); recordSnapshot(store, { portals: [...(p6?.snapshots() ?? []), ...(p9 ? [p9Snapshot(store, p9.module)] : [])], wallets, dailyBurnUsd: await dailyBurn(store, rpc, cfg.chainId).catch(() => null) }); },
+        observe: async () => { await refreshBalances(); recordSnapshot(store, { portals: [...(p6?.snapshots() ?? []), ...(p8 ? [p8Snapshot(p8)] : []), ...(p9 ? [p9Snapshot(store, p9.module)] : [])], wallets, dailyBurnUsd: await dailyBurn(store, rpc, cfg.chainId).catch(() => null) }); },
         gas: async () => {
             if (gasManager && hub && ops.hubTopups?.enabled && cfg.sender) {
                 await refreshBalances();
@@ -129,6 +132,25 @@ try {
             if (hook)
                 await deliverAlerts(store, hook);
         },
+        ...(p8 ? {
+            p8Monitor: async () => { if (p8.db.launches().length) await p8.monitor(await rpc.blockNumber(), Date.now(), 40); },
+            p8: async () => {
+                const block = await rpc.blockNumber();
+                const registry = await p8.discover(block);
+                if (!registry.complete || !p8LiveGate(p8.config)) return;
+                const launches = p8.db.launches();
+                if (!launches.length) return;
+                const launch = launches[p8Index++ % launches.length]!;
+                const lane = idle();
+                if (!lane || !control.allowed("p8")) return;
+                const plan = await p8.plan(launch, lane.wallet, block, "CRANK", true, "crank");
+                for (const action of plan.actions) {
+                    const result = await lane.submit(action);
+                    if (result.status === "submitted") break;
+                    if (result.status === "refused" && result.reason === "underfunded") { defer(lane.wallet); break; }
+                }
+            },
+        } : {}),
         ...(p9 && p9Head ? { p9Reconcile: async () => { await reconcileP9(p9.module, p9Head, BigInt(await rpc.blockNumber())); } } : {}),
         ...(monitors ? { p9Identity: { intervalMs: monitors.identityPollMs, run: async () => { await monitors.runner.identity(BigInt(await rpc.blockNumber())); } }, p9Monitor: async () => { await monitors.runner.pass(BigInt(await rpc.blockNumber())); } } : {}),
         ...(p9 ? { p9: async () => {

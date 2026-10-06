@@ -29,3 +29,11 @@ Migration010 persists launch records, canonical cursors and observation clocks. 
 | Honest raw totals | Mixed quote isolation and stale-null snapshot |
 
 Validation:10/10 focused tests and TypeScript check passed using Node24.21.0. Tests are synthetic mechanism checks except the recorded raw response replay. No full chain backfill, process wiring or live failover fork acceptance is claimed. Raw floors do not claim the legacy USDC-only100x-gas profitability calculation; price/gas integration remains an obligation before enabling failover. No actual threshold or team decision was supplied. Automatic P8 reorg rebuild is not implemented; canonical reconciliation is required before affected scans resume. Two independent reviews remain pending.
+
+## Process integration
+
+The crank now runs discovery and monitoring in independent loops. Monitoring reserves a rotating slice of 40 launches before reads every 30 seconds; failures cannot permanently starve later launches. The status API exposes quote-separated raw totals only with a complete, fresh registry and all six observations. Failover policy is re-read at every lane gate, including retries: disabling it or changing the recorded decision, floors or bindings revokes the cached plan until restart.
+
+Treasury/executor actions use crank wallets. Portal8 holder pushes run only in the separate holder process when its optional `p8` policy flag is true, with the holder master, Portal8 send switch and live failover policy all required. The two planning scopes cannot cross. No active deployment configuration or team decision has been created.
+
+Validation after integration: 12 Portal8 tests and 21 holder tests pass; TypeScript passes. These include bounded failed-source rotation, partial-registry status, and live policy revocation. Process integration is under independent review. Full live backfill and hosted acceptance remain open.

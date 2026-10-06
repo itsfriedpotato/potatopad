@@ -75,16 +75,21 @@ export class P8Runtime {
         }>(this.db.store, 'p8:registry');
         return { known: launches.length, fresh, registry: registry ?? null, rawByQuote: fresh === launches.length && fresh > 0 ? rawByQuote : null };
     }
-    async monitor(block: number, now = Date.now()) {
+    async monitor(block: number, now = Date.now(), limit = Number.MAX_SAFE_INTEGER) {
         const launches = this.db.launches();
         if (!launches.length)
             throw Error('zero P8 launches is not monitored coverage');
+        if (!Number.isSafeInteger(limit) || limit < 1) throw Error("invalid P8 monitor limit");
+        const offset = Number(getRuntime(this.db.store, "p8:monitor-offset") ?? 0) % launches.length;
+        const selected = Array.from({ length: Math.min(limit, launches.length) }, (_, i) => launches[(offset + i) % launches.length]!);
+        // Reserve the bounded slice before any RPC: a broken launch cannot starve its neighbours.
+        setRuntime(this.db.store, "p8:monitor-offset", (offset + selected.length) % launches.length, now);
         let observed = 0, skipped = 0;
         const errors: {
             token: string;
             error: string;
         }[] = [];
-        for (const l of launches) {
+        for (const l of selected) {
             const last = this.db.store.db.get<{
                 at: number | null;
             }>('SELECT max(observed_at) at FROM p8_values WHERE token=?', l.token)!.at;
@@ -128,7 +133,7 @@ export class P8Runtime {
         setRuntime(this.db.store, 'p8:monitor', result, now);
         return result;
     }
-    async plan(l: Launch, wallet: Address, block: number, mode = 'MONITOR', send = false) {
+    async plan(l: Launch, wallet: Address, block: number, mode = 'MONITOR', send = false, scope: 'all' | 'crank' | 'holders' = 'all') {
         const actions: Action[] = [], errors: {
             target: string;
             error: string;
@@ -151,7 +156,7 @@ export class P8Runtime {
             if (decodeFunctionResult({ abi: ACTIONS, functionName: action.kind as Kind, data: result }) === 0n)
                 throw Error('P8 simulation did no work');
         };
-        if (values.owedTreasury >= floor) {
+        if (scope !== 'holders' && values.owedTreasury >= floor) {
             const action = p8Action(l, 'claimTreasury');
             if (!pending(action))
                 try {
@@ -167,7 +172,7 @@ export class P8Runtime {
             Field
         ][] = [['buyAndBurn', 'budgetBurn'], ['buyAndAdd', 'budgetLiquidity'], ['buyAndLock', 'budgetLock']];
         lanes.sort((a, b) => values[a[1]] === values[b[1]] ? 0 : values[a[1]] > values[b[1]] ? -1 : 1);
-        for (const [kind, field] of lanes) {
+        for (const [kind, field] of scope === 'holders' ? [] : lanes) {
             if (values[field] < floor)
                 continue;
             let amount = values[field];
@@ -206,7 +211,7 @@ export class P8Runtime {
             }
         }
         let count = 0;
-        for (const holder of this.db.holders(l.token)) {
+        for (const holder of scope === 'crank' ? [] : this.db.holders(l.token)) {
             if (count >= 25)
                 break;
             const action = p8Action(l, 'claimDividendsFor', 0n, holder);

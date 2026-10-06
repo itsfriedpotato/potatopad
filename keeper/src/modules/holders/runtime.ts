@@ -20,13 +20,15 @@ import { payout } from './actions.ts';
 export interface HolderPolicy {
     p6p7FromBlock: Readonly<Record<string, number>>;
     p9: boolean;
+    p8?: boolean;
     intervalMs: number;
     scanSpan: number;
 }
 export function holderPolicy(file: string): HolderPolicy {
     const c = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
-    if (!c || typeof c !== 'object' || Array.isArray(c) || Object.keys(c).some(k => !['p6p7FromBlock', 'p9', 'intervalMs', 'scanSpan'].includes(k)))
+    if (!c || typeof c !== 'object' || Array.isArray(c) || Object.keys(c).some(k => !['p6p7FromBlock', 'p9', 'p8', 'intervalMs', 'scanSpan'].includes(k)))
         throw Error('invalid holder config');
+    if (c.p8 !== undefined && typeof c.p8 !== 'boolean') throw Error('invalid holder p8 flag');
     if (typeof c.p9 !== 'boolean' || !Number.isSafeInteger(c.intervalMs) || Number(c.intervalMs) < 100 || Number(c.intervalMs) > 60000 || !Number.isInteger(c.scanSpan) || Number(c.scanSpan) < 1 || Number(c.scanSpan) > 10000)
         throw Error('invalid holder intervals');
     if (!c.p6p7FromBlock || typeof c.p6p7FromBlock !== 'object' || Array.isArray(c.p6p7FromBlock))
@@ -37,9 +39,9 @@ export function holderPolicy(file: string): HolderPolicy {
             throw Error('invalid/duplicate holder portal start');
         starts[portal.toLowerCase()] = Number(start);
     }
-    if (!Object.keys(starts).length && !c.p9)
+    if (!Object.keys(starts).length && !c.p9 && !c.p8)
         throw Error('no holder modules configured');
-    return { p6p7FromBlock: starts, p9: c.p9, intervalMs: Number(c.intervalMs), scanSpan: Number(c.scanSpan) };
+    return { p6p7FromBlock: starts, p9: c.p9, p8: c.p8 === true, intervalMs: Number(c.intervalMs), scanSpan: Number(c.scanSpan) };
 }
 export class HolderRuntime {
     readonly db: HolderStore;

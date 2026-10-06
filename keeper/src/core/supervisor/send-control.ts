@@ -10,7 +10,7 @@ export class SendControl {
             const raw = JSON.parse(readFileSync(this.file, "utf8"));
             if (!raw || typeof raw !== "object" || Object.keys(raw).some(k => !["send", "modules"].includes(k)) || raw.send !== true || !raw.modules || typeof raw.modules !== "object" || Array.isArray(raw.modules))
                 return false;
-            if (Object.entries(raw.modules).some(([k, v]) => !["p6p7", "p9", "ops", "holders"].includes(k) || typeof v !== "boolean"))
+            if (Object.entries(raw.modules).some(([k, v]) => !["p6p7", "p8", "p9", "ops", "holders"].includes(k) || typeof v !== "boolean"))
                 return false;
             const cfg = loadConfig(this.env);
             if (!cfg.send)
@@ -19,7 +19,7 @@ export class SendControl {
                 return true;
             if (raw.modules[module] !== true)
                 return false;
-            return module === "ops" || module === "holders" || ((module === "p6p7" || module === "p9") && maySend(cfg, module));
+            return module === "ops" || module === "holders" || ((module === "p6p7" || module === "p8" || module === "p9") && maySend(cfg, module));
         }
         catch {
             return false;
