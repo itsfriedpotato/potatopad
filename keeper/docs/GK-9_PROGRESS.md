@@ -8,4 +8,6 @@ The full real Phase0 snapshot imported into a disposable local SQLite file and r
 
 The outage-drill test drives the production RPC pool, signer, gas planner, wallet lease and journal against a simulated chain/transport. The short run passed360/360 proved sends with63 injected530 responses and3,241 fallback requests. The extended wall-clock-hour run is in progress. Neither run is a deployed-host or real-provider acceptance claim. The seven-day A1/A6 runtime gates remain operational acceptance.
 
-Remaining GK9 work: independent reviews, complete-process restart measurement with persisted populations, JSONL source import if available, and final extended outage result. No host is deployed and the existing laptop processes remain untouched.
+A bounded complete-process restart drill now starts the production crank twice against a synthetic local RPC server, kills the first with SIGKILL, and restores 3,323 recorded launch rows. The second process resumed in 334 ms and all 10 business log requests began at the next block; the transaction journal remained empty. This measures the actual daemon restart mechanism with persisted records, not a deployed host or the full live population. Both independent reviews found no critical/high/medium issues in the import and simulation changes; the new daemon test is under follow-up review.
+
+Remaining GK9 work: JSONL source import if available, final extended outage result, and operational acceptance against the deployed population. No host is deployed and the existing laptop processes remain untouched.
