@@ -2,6 +2,7 @@ import type { Store } from '../store/index.ts';
 import { raiseAlert } from '../alerts/index.ts';
 import { nullLogger } from '../log/index.ts';
 import { Journal } from '../journal/index.ts';
+import { isQuarantined, notQuarantined } from '../registry/quarantine.ts';
 export type PlanningLane = 'normal' | 'big' | 'tail';
 export interface TargetInput {
     module: string;
@@ -51,6 +52,9 @@ export class Planner {
         // Raw nonzero evidence is the escape from an unknown-price $0 blind spot.
         const actionable = input.hasValue && (input.valueUsd >= this.options.floorUsd || (input.valueUsd === 0 && input.floorEligible));
         const key = [input.module, input.kind, input.token.toLowerCase()];
+        // H22a: a quarantined launch gets no new target, and its existing rows are kept as they are.
+        if (isQuarantined(this.store.db, input.module, input.token))
+            return undefined;
         if (!actionable) {
             this.store.db.run("DELETE FROM targets WHERE module=? AND kind=? AND token=? AND next_eligible_at<>9007199254740991 AND NOT EXISTS (SELECT 1 FROM tx_journal j,json_each(j.targets) t WHERE j.state='pending' AND CAST(t.value AS TEXT)=CAST(targets.id AS TEXT))", ...key);
             return undefined;
@@ -79,7 +83,7 @@ export class Planner {
         const big = "kind='distribute' AND value_usd>=?";
         const filter = lane === 'big' ? ` AND (${big})` : lane === 'normal' ? ` AND NOT (${big})` : '';
         const order = lane === 'tail' ? 'created_at ASC,id ASC' : 'value_usd DESC,created_at ASC,id ASC';
-        return this.store.db.all<TargetRow>(`SELECT * FROM targets WHERE next_eligible_at<=? AND NOT EXISTS (SELECT 1 FROM tx_journal j,json_each(j.targets) t WHERE j.state='pending' AND CAST(t.value AS TEXT)=CAST(targets.id AS TEXT))${filter} ORDER BY ${order} LIMIT ?`, now, ...(lane === 'tail' ? [] : [this.options.bigUsd]), Math.min(limit, lane === 'tail' ? this.options.tailN : limit));
+        return this.store.db.all<TargetRow>(`SELECT * FROM targets WHERE next_eligible_at<=? AND NOT EXISTS (SELECT 1 FROM tx_journal j,json_each(j.targets) t WHERE j.state='pending' AND CAST(t.value AS TEXT)=CAST(targets.id AS TEXT)) AND ${notQuarantined('targets.module', 'targets.token')}${filter} ORDER BY ${order} LIMIT ?`, now, ...(lane === 'tail' ? [] : [this.options.bigUsd]), Math.min(limit, lane === 'tail' ? this.options.tailN : limit));
     }
     /** Atomic reservation across worker lanes. Caller releases on pre-submit failure.
      * Pending journal targets remain excluded even after their cooldown expires. */

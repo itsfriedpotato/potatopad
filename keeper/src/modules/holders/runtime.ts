@@ -59,7 +59,8 @@ export class HolderRuntime {
         this.reader = new MulticallReader(rpc, '0x0000000000000000000000000000000000000001');
     }
     activeSources() {
-        return this.db.sources().filter(s => this.policy.p6p7FromBlock[s.portal] === s.from_block);
+        // H22a: a quarantined launch's source is kept but neither scanned, planned nor dispatched.
+        return this.db.sources().filter(s => this.policy.p6p7FromBlock[s.portal] === s.from_block && !this.registry.isQuarantined(s.token));
     }
     register() {
         for (const l of this.registry.list()) {

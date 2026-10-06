@@ -188,15 +188,19 @@ test('failed full census leaves a persisted reconciliation request, tail is inde
     assert.equal(await census.tick(100, 2001), null);
     store.close();
 });
-test('repeated pages and same-count reorg replacement cannot certify registry progress', () => {
+test('H22a: a repeated page under new indices or a same-count replacement quarantines, never silently re-registers', () => {
     const store = Store.open(':memory:');
     const registry = new LaunchRegistry(store);
     registry.savePage([launch], launch.portal, 1, 100, 1, [{index: 0, token: launch.token}]);
-    assert.throws(() => registry.savePage([], launch.portal, 2, 100, 2, [{index: 1, token: launch.token}]), /UNIQUE/);
+    // The same token at a new index: its recorded position is quarantined, not trusted twice.
+    registry.savePage([], launch.portal, 1, 100, 2, [{index: 1, token: launch.token}]);
+    assert.equal(registry.isQuarantined(launch.token), true);
     assert.equal(registry.cursor(launch.portal), 1);
+    assert.equal(registry.list().length, 0);
     const replacement = {...launch, token: a(100)};
-    assert.throws(() => registry.savePage([replacement], launch.portal, 1, 101, 3, [{index: 0, token: replacement.token}]), /reconcile reorg/);
-    assert.equal(registry.list().length, 1);
-    assert.equal(registry.get(replacement.token), undefined);
+    registry.savePage([replacement], launch.portal, 1, 101, 3, [{index: 0, token: replacement.token}]);
+    assert.deepEqual(registry.list().map(l => l.token), [replacement.token]);
+    assert.ok(registry.get(launch.token), 'the quarantined launch is kept');
+    assert.equal(store.db.get<{ n: number }>("SELECT count(*) n FROM alerts WHERE key LIKE 'registry-quarantine:%' AND severity='critical'")!.n, 1);
     store.close();
 });

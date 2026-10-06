@@ -25,18 +25,24 @@ const countToNumber = (n: bigint) => {
 export async function counts(reader: MulticallReader, block: number, portals = PORTALS): Promise<number[]> {
     return (await reader.read(portals.map(target => ({ target, data: "0x9f181b5e" })), block)).map((r, i) => countToNumber(uint(r, `tokenCount ${portals[i]}`)));
 }
-/** Explicit range supports bounded evidence capture as well as a full 0..count census. */
+/** Portal.getTokens(start, n) pinned at `block`: exactly n distinct nonzero tokens or a throw. */
+export async function tokensAt(reader: MulticallReader, portal: Address, start: number, n: number, block: number): Promise<Address[]> {
+    const data = ("0x494cfc6c" + encodeAbiParameters(parseAbiParameters("uint256,uint256"), [BigInt(start), BigInt(n)]).slice(2)) as Hex;
+    const page = required((await reader.read([{ target: portal, data }], block))[0], "getTokens");
+    const toks = decodeAbiParameters(parseAbiParameters("address[]"), page)[0].map(t => t.toLowerCase() as Address);
+    if (toks.length !== n || new Set(toks).size !== n || toks.includes(ZERO))
+        throw new Error("partial/duplicate/zero token page");
+    return toks;
+}
+/** Explicit range supports bounded evidence capture as well as a full 0..count census.
+ * Quarantined launches (H22a) are recorded at their index but not returned. */
 export async function discoverRange(reader: MulticallReader, registry: LaunchRegistry, portal: Address, from: number, to: number, block: number): Promise<Launch[]> {
     if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to < from)
         throw new Error("bad discovery range");
     const out: Launch[] = [];
     for (let start = from; start < to; start += 200) {
         const n = Math.min(200, to - start);
-        const data = ("0x494cfc6c" + encodeAbiParameters(parseAbiParameters("uint256,uint256"), [BigInt(start), BigInt(n)]).slice(2)) as Hex;
-        const page = required((await reader.read([{ target: portal, data }], block))[0], "getTokens");
-        const toks = decodeAbiParameters(parseAbiParameters("address[]"), page)[0].map(t => t.toLowerCase() as Address);
-        if (toks.length !== n || new Set(toks).size !== n || toks.includes(ZERO))
-            throw new Error("partial/duplicate/zero token page");
+        const toks = await tokensAt(reader, portal, start, n, block);
         const missing = toks.filter(t => !registry.get(t));
         const rs = await reader.read(missing.map(t => ({ target: portal, data: arg("0x1f2d8550", t) })), block);
         const ls = missing.map((token, i) => {
@@ -55,7 +61,7 @@ export async function discoverRange(reader: MulticallReader, registry: LaunchReg
         // Bounded ranges may start beyond a missing prefix: never claim the prefix was seen.
         const old = registry.cursor(portal);
         registry.savePage(complete, portal, start <= old ? Math.max(old, start + n) : old, block, Date.now(), toks.map((token, index) => ({ token, index: start + index })));
-        out.push(...toks.map(t => registry.get(t)!));
+        out.push(...toks.filter(t => !registry.isQuarantined(t)).map(t => registry.get(t)!));
     }
     return out;
 }
@@ -68,9 +74,9 @@ export class Discovery {
         const ns = await counts(this.reader, block);
         const out: Launch[] = [];
         for (let i = 0; i < PORTALS.length; i++) {
-            const p = PORTALS[i]!, n = ns[i]!, cursor = this.registry.cursor(p);
-            if (n < cursor)
-                throw new Error("tokenCount decreased; reconcile reorg before discovery");
+            const p = PORTALS[i]!, n = ns[i]!;
+            // H22a: a shrinking tokenCount quarantines the removed launches instead of wedging the tail.
+            this.registry.quarantineBeyond(p, n, block);
             // The tail stays bounded even on first startup. The independent full pass fills
             // any older prefix or >3000 burst; its cursor cannot be certified by this tail.
             out.push(...await discoverRange(this.reader, this.registry, p, full ? 0 : Math.max(0, n - TAIL_N), n, block));

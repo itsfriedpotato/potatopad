@@ -39,7 +39,13 @@ export class P6P7Runtime {
         await this.follower.tick(head);
     }
     async dirty() {
-        const pending = this.follower.pending(40);
+        // H22a: a quarantined launch's dirty marks are kept but not read until it is cleared.
+        const pending = this.follower.pending(40).filter(d => {
+            if (!this.census.registry.isQuarantined(d.token))
+                return true;
+            this.follower.defer(d, Date.now() + 3600000);
+            return false;
+        });
         if (!pending.length)
             return;
         for (const dirty of pending)
@@ -67,6 +73,9 @@ export class P6P7Runtime {
                 prices[asset] = price.price;
         }
         for (const state of states) {
+            // H22a: no observation and no target for a quarantined launch.
+            if (this.census.registry.isQuarantined(state.launch.token))
+                continue;
             const existing = this.store.db.get<{
                 block: number;
             }>("SELECT block FROM keeper_observations WHERE module='p6p7' AND token=?", state.launch.token);

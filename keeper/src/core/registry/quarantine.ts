@@ -1,0 +1,133 @@
+/**
+ * H22a (M's ruling, 2026-10-06): a reorg that replaces or removes a P6/P7 launch quarantines
+ * THAT launch. Its state (launch row, targets, observations, holder sources and jobs, dirty
+ * marks, journal rows) is kept; it gets no new targets, observations or sends; a critical alert
+ * names it; every other launch keeps cranking. Only the stale registry position is moved out of
+ * `registry_positions` (into `registry_quarantine`), so enumeration can continue.
+ *
+ * An operator clears a quarantine with a durable request (`scripts/registry-quarantine.ts`). That
+ * side makes no RPC call and opens no key. The census applies the request on its next tail pass
+ * only if the launch is live at the requested index again; otherwise it refuses it with what it
+ * observed.
+ */
+import { isAddress, keccak256, stringToBytes } from "viem";
+import type { Db, Store } from "../store/index.ts";
+import { raiseAlert } from "../alerts/index.ts";
+import { nullLogger } from "../log/index.ts";
+
+export type QuarantineCause = "replaced" | "removed" | "moved";
+export const quarantineAlertKey = (module: string, token: string) => `registry-quarantine:${module}:${token.toLowerCase()}`;
+/** Identity hash of a stored launch record (the normalized `launches.extra` JSON). */
+export const recordHash = (extra: string | undefined) => extra === undefined ? null : keccak256(stringToBytes(extra));
+
+export interface QuarantineRow {
+  id: number; module: string; portal: string; idx: number; token: string; cause: QuarantineCause;
+  replaced_by: string | null; block: number; detail: string; quarantined_at: number;
+  cleared_at: number | null; cleared_by: number | null;
+}
+export interface ClearRow {
+  id: number; module: string; token: string; portal: string; idx: number; reason: string; operator: string;
+  state: "pending" | "applied" | "refused"; requested_at: number; resolved_at: number | null; detail: string | null;
+}
+export class QuarantineError extends Error {
+  override name = "QuarantineError";
+}
+
+/** SQL predicate for a row (module column, token column) that is NOT quarantined now. */
+export const notQuarantined = (moduleCol: string, tokenCol: string) =>
+  `NOT EXISTS (SELECT 1 FROM registry_quarantine q WHERE q.module = ${moduleCol} AND q.token = ${tokenCol} AND q.cleared_at IS NULL)`;
+export function isQuarantined(db: Db, module: string, token: string): boolean {
+  return db.get("SELECT 1 FROM registry_quarantine WHERE module = ? AND token = ? AND cleared_at IS NULL", module, token.toLowerCase()) !== undefined;
+}
+
+/**
+ * Inside the caller's transaction: move the position (module, portal, idx) → token into
+ * quarantine and raise the critical alert. Deletes nothing but that one enumeration row.
+ */
+export function quarantinePosition(db: Db, store: Store, q: {
+  module: string; portal: string; idx: number; token: string; cause: QuarantineCause;
+  replacedBy: string | null; block: number; extra?: Record<string, unknown>;
+}, now: number): void {
+  const portal = q.portal.toLowerCase(), token = q.token.toLowerCase(), replacedBy = q.replacedBy?.toLowerCase() ?? null;
+  const record = (t: string | null) => t === null ? undefined : db.get<{ extra: string }>("SELECT extra FROM launches WHERE module = ? AND token = ?", q.module, t)?.extra;
+  const detail = { portal, index: q.idx, token, cause: q.cause, replacedBy, block: q.block,
+    oldRecordHash: recordHash(record(token)), newRecordHash: recordHash(record(replacedBy)), ...q.extra };
+  db.run("DELETE FROM registry_positions WHERE module = ? AND portal = ? AND idx = ? AND token = ?", q.module, portal, q.idx, token);
+  db.run(`INSERT INTO registry_quarantine (module, portal, idx, token, cause, replaced_by, block, detail, quarantined_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, q.module, portal, q.idx, token, q.cause, replacedBy, q.block, JSON.stringify(detail), now);
+  raiseAlert(store, nullLogger, quarantineAlertKey(q.module, token), "critical",
+    { ...detail, note: "launch quarantined: no new targets or sends for it; every other launch continues. Clear with scripts/registry-quarantine.ts once it is live at its index again." }, now);
+}
+
+export function quarantines(store: Store, module: string, token?: string): QuarantineRow[] {
+  return token === undefined
+    ? store.db.all<QuarantineRow>("SELECT * FROM registry_quarantine WHERE module = ? AND cleared_at IS NULL ORDER BY id", module)
+    : store.db.all<QuarantineRow>("SELECT * FROM registry_quarantine WHERE module = ? AND token = ? ORDER BY id", module, token.toLowerCase());
+}
+
+export interface ClearRequestInput { module?: string; token: string; index?: number; reason: string; operator: string; now?: number }
+
+/** File a clear request. Refuses unless the token is quarantined now. */
+export function requestQuarantineClear(store: Store, input: ClearRequestInput): { id: number; portal: string; idx: number } {
+  const module = input.module ?? "p6p7";
+  if (!isAddress(input.token, { strict: false })) throw new QuarantineError("invalid token address");
+  if (input.index !== undefined && (!Number.isSafeInteger(input.index) || input.index < 0)) throw new QuarantineError("index must be a non-negative integer");
+  if (input.reason.trim().length < 8) throw new QuarantineError("reason must say what was investigated (at least 8 characters)");
+  if (!input.operator.trim()) throw new QuarantineError("operator name is required");
+  const token = input.token.toLowerCase(), now = input.now ?? Date.now();
+  return store.tx(db => {
+    const latest = db.get<{ portal: string; idx: number }>("SELECT portal, idx FROM registry_quarantine WHERE module = ? AND token = ? AND cleared_at IS NULL ORDER BY id DESC LIMIT 1", module, token);
+    if (!latest) throw new QuarantineError("this launch is not quarantined; nothing to clear");
+    const open = db.get<{ id: number }>("SELECT id FROM registry_quarantine_clears WHERE module = ? AND token = ? AND state = 'pending'", module, token);
+    if (open) throw new QuarantineError(`request ${open.id} is already pending for this launch`);
+    const idx = input.index ?? latest.idx;
+    const id = Number(db.run(`INSERT INTO registry_quarantine_clears (module, token, portal, idx, reason, operator, requested_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`, module, token, latest.portal, idx, input.reason.trim(), input.operator.trim(), now).lastInsertRowid);
+    return { id, portal: latest.portal, idx };
+  });
+}
+
+export function cancelQuarantineClear(store: Store, module: string, token: string, id: number, operator: string, now = Date.now()): void {
+  if (!operator.trim()) throw new QuarantineError("operator name is required");
+  const changed = store.db.run(
+    "UPDATE registry_quarantine_clears SET state = 'refused', resolved_at = ?, detail = ? WHERE id = ? AND module = ? AND token = ? AND state = 'pending'",
+    now, JSON.stringify({ why: "cancelled by operator", operator: operator.trim() }), id, module, token.toLowerCase()).changes;
+  if (changed !== 1) throw new QuarantineError(`no pending request ${id} for this launch`);
+}
+
+export function clearRequests(store: Store, module: string, token?: string): ClearRow[] {
+  return token === undefined
+    ? store.db.all<ClearRow>("SELECT * FROM registry_quarantine_clears WHERE module = ? AND state = 'pending' ORDER BY id", module)
+    : store.db.all<ClearRow>("SELECT * FROM registry_quarantine_clears WHERE module = ? AND token = ? ORDER BY id", module, token.toLowerCase());
+}
+
+/** End a pending request `refused` with what was observed. A refused request is never retried. */
+export function refuseClear(store: Store, id: number, detail: Record<string, unknown>, now = Date.now()): void {
+  store.db.run("UPDATE registry_quarantine_clears SET state = 'refused', resolved_at = ?, detail = ? WHERE id = ? AND state = 'pending'", now, JSON.stringify(detail), id);
+}
+
+/**
+ * The census observed `token` live at `idx` at `block`. Atomically: restore its position, clear
+ * every active quarantine row for it, resolve its alert and mark the request applied. Refuses if
+ * the request was cancelled meanwhile, or the index or token is recorded for something else.
+ */
+export function applyClear(store: Store, req: ClearRow, block: number, now = Date.now()): "applied" | "refused" {
+  return store.tx(db => {
+    if (!db.get("SELECT 1 FROM registry_quarantine_clears WHERE id = ? AND state = 'pending'", req.id)) return "refused";
+    const refuse = (detail: Record<string, unknown>) => {
+      db.run("UPDATE registry_quarantine_clears SET state = 'refused', resolved_at = ?, detail = ? WHERE id = ?", now, JSON.stringify({ ...detail, block }), req.id);
+      return "refused" as const;
+    };
+    if (!isQuarantined(db, req.module, req.token)) return refuse({ why: "launch is no longer quarantined" });
+    const atIndex = db.get<{ token: string }>("SELECT token FROM registry_positions WHERE module = ? AND portal = ? AND idx = ?", req.module, req.portal, req.idx);
+    if (atIndex && atIndex.token !== req.token)
+      return refuse({ why: "that index is still recorded for another launch; retry after the next discovery pass", recorded: atIndex.token });
+    const elsewhere = db.get<{ idx: number }>("SELECT idx FROM registry_positions WHERE module = ? AND token = ? AND NOT (portal = ? AND idx = ?)", req.module, req.token, req.portal, req.idx);
+    if (elsewhere) return refuse({ why: "launch is recorded at another index", recordedIndex: elsewhere.idx });
+    db.run("INSERT INTO registry_positions (module, portal, idx, token) VALUES (?, ?, ?, ?) ON CONFLICT (module, portal, idx) DO NOTHING", req.module, req.portal, req.idx, req.token);
+    db.run("UPDATE registry_quarantine SET cleared_at = ?, cleared_by = ? WHERE module = ? AND token = ? AND cleared_at IS NULL", now, req.id, req.module, req.token);
+    db.run("UPDATE alerts SET state = 'resolved' WHERE key = ? AND state = 'firing'", quarantineAlertKey(req.module, req.token));
+    db.run("UPDATE registry_quarantine_clears SET state = 'applied', resolved_at = ?, detail = ? WHERE id = ?", now, JSON.stringify({ live: true, index: req.idx, block }), req.id);
+    return "applied";
+  });
+}

@@ -3,7 +3,8 @@ import { LaunchRegistry } from "../../core/registry/index.ts";
 import { raiseAlert } from "../../core/alerts/index.ts";
 import { nullLogger } from "../../core/log/index.ts";
 import type { MulticallReader } from "../../core/rpc/multicall.ts";
-import { Discovery, counts, PORTALS, TAIL_MS, CENSUS_MS } from "./discover.ts";
+import { Discovery, counts, tokensAt, PORTALS, TAIL_MS, CENSUS_MS } from "./discover.ts";
+import { applyClear, clearRequests, refuseClear } from "../../core/registry/quarantine.ts";
 import { readStates } from "./read.ts";
 import type { RawState } from "./buckets.ts";
 export class Census {
@@ -41,6 +42,7 @@ export class Census {
         try {
             await this.checkGap(block, now);
             const launches = await this.discovery.run(block, false);
+            await this.applyQuarantineClears(block, now);
             const states = await readStates(this.reader, launches, block, states => this.onStates?.(states, block));
             // An incomplete read is returned explicitly, but does not postpone a retry for a day.
             if (states.every(r => r.failures.length === 0))
@@ -89,6 +91,31 @@ export class Census {
         }
         finally {
             this.#fullRunning = false;
+        }
+    }
+    /** H22a: apply each pending operator clear only if the launch is live at its index at `block`
+     * (after this pass's discovery has corrected recorded positions); otherwise refuse it with
+     * what was observed. A cleared launch rejoins on the next pass. */
+    async applyQuarantineClears(block: number, now = Date.now()) {
+        const pending = clearRequests(this.store, this.registry.module);
+        if (!pending.length)
+            return;
+        const ns = await counts(this.reader, block);
+        for (const req of pending) {
+            const i = PORTALS.findIndex(p => p.toLowerCase() === req.portal);
+            if (i < 0) {
+                refuseClear(this.store, req.id, { why: "portal is not enumerated by this keeper", block }, now);
+                continue;
+            }
+            if (req.idx >= ns[i]!) {
+                refuseClear(this.store, req.id, { why: "index is beyond the live tokenCount", tokenCount: ns[i], block }, now);
+                continue;
+            }
+            const [live] = await tokensAt(this.reader, PORTALS[i]!, req.idx, 1, block);
+            if (live !== req.token)
+                refuseClear(this.store, req.id, { why: "launch is still not live at that index", observed: live, block }, now);
+            else
+                applyClear(this.store, req, block, now);
         }
     }
     async checkGap(block: number, now = Date.now()) {
