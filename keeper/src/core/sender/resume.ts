@@ -20,6 +20,12 @@ export interface ResumeRequestInput {
   reason: string;
   operator: string;
   now?: number;
+  /**
+   * Audit A-1 (step 3a): 'fill-gap' asks the owning lane to fill the wallet nonce a firing
+   * `nonce-gap` alert names (`ackNonce` is that nonce): it re-opens our own row there, or signs a
+   * 0-value cancel when the journal has none. Default 'resume' (H17).
+   */
+  kind?: "resume" | "fill-gap";
 }
 
 export interface ResumeRequestRow {
@@ -30,6 +36,7 @@ export interface ResumeRequestRow {
   reason: string;
   operator: string;
   state: "pending" | "applied" | "refused";
+  kind: "resume" | "fill-gap";
   requested_at: number;
   resolved_at: number | null;
   detail: string | null;
@@ -40,8 +47,9 @@ export class ResumeRequestError extends Error {
 }
 
 export const secondSenderKey = (chainId: number, wallet: string) => `second-sender:${chainId}:${wallet.toLowerCase()}`;
+export const nonceGapKey = (chainId: number, wallet: string, nonce: number) => `nonce-gap:${chainId}:${wallet.toLowerCase()}:${nonce}`;
 
-/** File a resume request. Refuses unless a second-sender alert is firing for exactly this wallet. */
+/** File a request. 'resume' needs a firing second-sender alert for exactly this wallet; 'fill-gap' a firing nonce-gap alert for this wallet and nonce. */
 export function requestLaneResume(store: Store, input: ResumeRequestInput): { id: number; alert: unknown } {
   if (!Number.isSafeInteger(input.chainId) || input.chainId <= 0) throw new ResumeRequestError("invalid chain id");
   if (!isAddress(input.wallet, { strict: false })) throw new ResumeRequestError("invalid wallet address");
@@ -51,14 +59,18 @@ export function requestLaneResume(store: Store, input: ResumeRequestInput): { id
   const wallet = input.wallet.toLowerCase();
   const now = input.now ?? Date.now();
   // One write transaction: two racing operators get a ResumeRequestError, not a raw constraint error.
+  const kind = input.kind ?? "resume";
   return store.tx(db => {
-    const alert = db.get<{ payload: string }>("SELECT payload FROM alerts WHERE key = ? AND state = 'firing'", secondSenderKey(input.chainId, wallet));
-    if (!alert) throw new ResumeRequestError("no second-sender alert is firing for this wallet on this chain; nothing to resume");
+    const key = kind === "fill-gap" ? nonceGapKey(input.chainId, wallet, input.ackNonce) : secondSenderKey(input.chainId, wallet);
+    const alert = db.get<{ payload: string }>("SELECT payload FROM alerts WHERE key = ? AND state = 'firing'", key);
+    if (!alert) throw new ResumeRequestError(kind === "fill-gap"
+      ? `no nonce-gap alert is firing for this wallet at nonce ${input.ackNonce}; nothing to fill`
+      : "no second-sender alert is firing for this wallet on this chain; nothing to resume");
     const open = db.get<{ id: number }>("SELECT id FROM lane_resume_requests WHERE chain_id = ? AND wallet = ? AND state = 'pending'", input.chainId, wallet);
     if (open) throw new ResumeRequestError(`request ${open.id} is already pending for this wallet`);
     const id = Number(db.run(
-      "INSERT INTO lane_resume_requests (chain_id, wallet, ack_nonce, reason, operator, requested_at) VALUES (?, ?, ?, ?, ?, ?)",
-      input.chainId, wallet, input.ackNonce, input.reason.trim(), input.operator.trim(), now,
+      "INSERT INTO lane_resume_requests (chain_id, wallet, ack_nonce, reason, operator, requested_at, kind) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      input.chainId, wallet, input.ackNonce, input.reason.trim(), input.operator.trim(), now, kind,
     ).lastInsertRowid);
     return { id, alert: JSON.parse(alert.payload) as unknown };
   });

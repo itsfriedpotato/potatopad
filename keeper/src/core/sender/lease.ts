@@ -12,6 +12,20 @@
  * caught on chain instead: a nonce consumed by a transaction this journal never
  * signed halts the lane and raises a critical alert (sender).
  *
+ * RENEWAL (B-1). `renew()` runs on the lane's own timer, off the lane's serial
+ * queue, so slow RPC cannot starve it. A row that still names this owner is
+ * renewed even if its heartbeat lapsed: a taker overwrites `owner` inside BEGIN
+ * IMMEDIATE, so "still ours" proves nobody took it.
+ *
+ * SUPERVISOR-ATTESTED TAKEOVER (B-3). The service wrapper (processes/service.ts)
+ * gives each child a fresh generation token (KEEPER_LEASE_GENERATION) and, on a
+ * restart, the tokens of that service's earlier children whose exit it OBSERVED
+ * (KEEPER_LEASE_DEAD_GENERATIONS). Owners are `<generation>:<host>:<pid>:<rand>`.
+ * A row whose owner belongs to an attested-dead generation is taken at once,
+ * not after the TTL. Nothing is inferred from a pid or a hostname; a container or
+ * host restart (no attesting parent) still waits the TTL. The wrapper strips both
+ * variables from the environment it inherits: they are never operator input.
+ *
  * Lifted from service/main.mjs:80-101, which refused a second sender by
  * comparing keys in one process's environment. This generalises it across
  * processes.
@@ -42,7 +56,22 @@ export interface LeaseOptions {
   owner?: string;
   pid?: number;
   host?: string;
+  /** B-3: this child's generation token. Default: KEEPER_LEASE_GENERATION. */
+  generation?: string;
+  /** B-3: generations whose process the supervisor saw exit. Default: KEEPER_LEASE_DEAD_GENERATIONS. */
+  deadGenerations?: readonly string[];
 }
+
+export const LEASE_GENERATION_ENV = "KEEPER_LEASE_GENERATION";
+export const LEASE_DEAD_GENERATIONS_ENV = "KEEPER_LEASE_DEAD_GENERATIONS";
+const GENERATION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export type RenewResult =
+  | { status: "renewed" }
+  /** The heartbeat had lapsed but nobody took the lease: renewed, worth a warning. */
+  | { status: "reacquired"; lapsedMs: number }
+  /** Another owner holds it, or the row is gone: this process must not sign. */
+  | { status: "lost"; holder: { owner: string; pid: number; host: string; heartbeatAgeMs: number } | null };
 
 export class WalletLease {
   readonly owner: string;
@@ -53,6 +82,7 @@ export class WalletLease {
   readonly #now: () => number;
   readonly #pid: number;
   readonly #host: string;
+  readonly #dead: readonly string[];
 
   constructor(store: Store, chainId: number, wallet: string, o: LeaseOptions) {
     if (!(o.ttlMs > 0)) throw new Error("lease TTL must be positive");
@@ -63,7 +93,15 @@ export class WalletLease {
     this.#now = o.now ?? Date.now;
     this.#pid = o.pid ?? process.pid;
     this.#host = o.host ?? hostname();
-    this.owner = o.owner ?? `${this.#host}:${this.#pid}:${randomUUID().slice(0, 8)}`;
+    const generation = o.generation ?? process.env[LEASE_GENERATION_ENV];
+    const gen = generation !== undefined && GENERATION.test(generation) ? `${generation}:` : "";
+    this.owner = o.owner ?? `${gen}${this.#host}:${this.#pid}:${randomUUID().slice(0, 8)}`;
+    this.#dead = (o.deadGenerations ?? (process.env[LEASE_DEAD_GENERATIONS_ENV] ?? "").split(",")).filter((g) => GENERATION.test(g) && g !== generation);
+  }
+
+  /** B-3: the owner belongs to a generation whose exit the supervisor observed. */
+  #attestedDead(owner: string): boolean {
+    return this.#dead.some((g) => owner.startsWith(`${g}:`));
   }
 
   /** Take the lease, or renew it if already ours. Throws LeaseHeld if a live owner has it. */
@@ -73,7 +111,7 @@ export class WalletLease {
       const cur = db.get<{ owner: string; pid: number; host: string; heartbeat_at: number }>(
         "SELECT owner, pid, host, heartbeat_at FROM wallet_leases WHERE chain_id = ? AND wallet = ?", this.chainId, this.wallet,
       );
-      if (cur && cur.owner !== this.owner && now - cur.heartbeat_at <= this.ttlMs)
+      if (cur && cur.owner !== this.owner && now - cur.heartbeat_at <= this.ttlMs && !this.#attestedDead(cur.owner))
         throw new LeaseHeld(this.wallet, { owner: cur.owner, pid: cur.pid, host: cur.host, heartbeatAgeMs: now - cur.heartbeat_at });
       db.run(
         `INSERT INTO wallet_leases (chain_id, wallet, owner, pid, host, acquired_at, heartbeat_at) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -101,6 +139,26 @@ export class WalletLease {
       now, this.chainId, this.wallet, this.owner, now, this.ttlMs,
     ).changes;
     if (ch !== 1) throw new LeaseLost(this.wallet);
+  }
+
+  /**
+   * B-1: renew on the lane's own timer. A row that still names this owner is
+   * renewed whatever its age (only a taker changes `owner`, inside BEGIN
+   * IMMEDIATE); another owner, or no row at all, is a loss.
+   */
+  renew(): RenewResult {
+    const now = this.#now();
+    return this.#store.tx((db) => {
+      const cur = db.get<{ owner: string; pid: number; host: string; heartbeat_at: number }>(
+        "SELECT owner, pid, host, heartbeat_at FROM wallet_leases WHERE chain_id = ? AND wallet = ?", this.chainId, this.wallet,
+      );
+      if (!cur) return { status: "lost", holder: null } as const;
+      if (cur.owner !== this.owner)
+        return { status: "lost", holder: { owner: cur.owner, pid: cur.pid, host: cur.host, heartbeatAgeMs: now - cur.heartbeat_at } } as const;
+      db.run("UPDATE wallet_leases SET heartbeat_at = ? WHERE chain_id = ? AND wallet = ? AND owner = ?", now, this.chainId, this.wallet, this.owner);
+      const age = now - cur.heartbeat_at;
+      return age > this.ttlMs ? { status: "reacquired", lapsedMs: age } as const : { status: "renewed" } as const;
+    });
   }
 
   /** Throws LeaseLost unless held. Called before every signature and broadcast. */

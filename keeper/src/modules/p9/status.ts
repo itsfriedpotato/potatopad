@@ -1,3 +1,4 @@
+import { IN_FLIGHT } from '../../core/journal/index.ts';
 import type { Store } from '../../core/store/index.ts';
 import type { PortalSnapshot } from '../../core/api/status.ts';
 import { getRuntime, setRuntime } from '../../core/api/observations.ts';
@@ -52,7 +53,7 @@ export function p9Snapshot(store: Store, module: P9Module, now = Date.now()): Po
     const targetsKnown=expected!==null&&expected>0&&recorded===expected&&plans.length>0&&plans.every(p=>p&&p.known&&p.at<=now&&now-p.at<=3600000);
     // A stale positive plan remains a backlog warning until refreshed, never a false zero.
     const targets=new Set(plans.flatMap(p=>p?.targets??[]));
-    for(const row of store.db.all<{targets:string}>("SELECT targets FROM tx_journal WHERE module='p9' AND state='pending'"))
+    for(const row of store.db.all<{targets:string}>(`SELECT targets FROM tx_journal j WHERE module='p9' AND ${IN_FLIGHT('j')}`))
         for(const target of JSON.parse(row.targets) as string[])targets.add(target);
     return { portal, observedLaunches: rows.filter(Boolean).length, completeCoverage: complete,
         registrySeen: recorded, registryExpected: expected, followerLag: lag,

@@ -1,7 +1,7 @@
 import type { Store } from '../store/index.ts';
 import { raiseAlert } from '../alerts/index.ts';
 import { nullLogger } from '../log/index.ts';
-import { Journal } from '../journal/index.ts';
+import { IN_FLIGHT, Journal } from '../journal/index.ts';
 import { isQuarantined, notQuarantined } from '../registry/quarantine.ts';
 export type PlanningLane = 'normal' | 'big' | 'tail';
 export interface TargetInput {
@@ -56,7 +56,7 @@ export class Planner {
         if (isQuarantined(this.store.db, input.module, input.token))
             return undefined;
         if (!actionable) {
-            this.store.db.run("DELETE FROM targets WHERE module=? AND kind=? AND token=? AND next_eligible_at<>9007199254740991 AND NOT EXISTS (SELECT 1 FROM tx_journal j,json_each(j.targets) t WHERE j.state='pending' AND CAST(t.value AS TEXT)=CAST(targets.id AS TEXT))", ...key);
+            this.store.db.run(`DELETE FROM targets WHERE module=? AND kind=? AND token=? AND next_eligible_at<>9007199254740991 AND NOT EXISTS (SELECT 1 FROM tx_journal j,json_each(j.targets) t WHERE ${IN_FLIGHT('j')} AND CAST(t.value AS TEXT)=CAST(targets.id AS TEXT))`, ...key);
             return undefined;
         }
         this.store.tx(db => {
@@ -83,17 +83,17 @@ export class Planner {
         const big = "kind='distribute' AND value_usd>=?";
         const filter = lane === 'big' ? ` AND (${big})` : lane === 'normal' ? ` AND NOT (${big})` : '';
         const order = lane === 'tail' ? 'created_at ASC,id ASC' : 'value_usd DESC,created_at ASC,id ASC';
-        return this.store.db.all<TargetRow>(`SELECT * FROM targets WHERE next_eligible_at<=? AND NOT EXISTS (SELECT 1 FROM tx_journal j,json_each(j.targets) t WHERE j.state='pending' AND CAST(t.value AS TEXT)=CAST(targets.id AS TEXT)) AND ${notQuarantined('targets.module', 'targets.token')}${filter} ORDER BY ${order} LIMIT ?`, now, ...(lane === 'tail' ? [] : [this.options.bigUsd]), Math.min(limit, lane === 'tail' ? this.options.tailN : limit));
+        return this.store.db.all<TargetRow>(`SELECT * FROM targets WHERE next_eligible_at<=? AND NOT EXISTS (SELECT 1 FROM tx_journal j,json_each(j.targets) t WHERE ${IN_FLIGHT('j')} AND CAST(t.value AS TEXT)=CAST(targets.id AS TEXT)) AND ${notQuarantined('targets.module', 'targets.token')}${filter} ORDER BY ${order} LIMIT ?`, now, ...(lane === 'tail' ? [] : [this.options.bigUsd]), Math.min(limit, lane === 'tail' ? this.options.tailN : limit));
     }
     /** Atomic reservation across worker lanes. Caller releases on pre-submit failure.
      * Pending journal targets remain excluded even after their cooldown expires. */
     reserve(row: TargetRow, now = Date.now()): boolean {
         // H22a: a launch quarantined between due() and here is not reserved.
-        return this.store.db.run(`UPDATE targets SET next_eligible_at=? WHERE id=? AND next_eligible_at<=? AND NOT EXISTS (SELECT 1 FROM tx_journal j,json_each(j.targets) t WHERE j.state='pending' AND CAST(t.value AS TEXT)=CAST(targets.id AS TEXT)) AND ${notQuarantined('targets.module', 'targets.token')}`, Number.MAX_SAFE_INTEGER, row.id, now).changes === 1;
+        return this.store.db.run(`UPDATE targets SET next_eligible_at=? WHERE id=? AND next_eligible_at<=? AND NOT EXISTS (SELECT 1 FROM tx_journal j,json_each(j.targets) t WHERE ${IN_FLIGHT('j')} AND CAST(t.value AS TEXT)=CAST(targets.id AS TEXT)) AND ${notQuarantined('targets.module', 'targets.token')}`, Number.MAX_SAFE_INTEGER, row.id, now).changes === 1;
     }
     /** Only call during single-owner startup, before dispatching any workers. */
     recoverReservations(now = Date.now()): void {
-        this.store.db.run("UPDATE targets SET next_eligible_at=? WHERE next_eligible_at=? AND NOT EXISTS (SELECT 1 FROM tx_journal j,json_each(j.targets) t WHERE j.state='pending' AND CAST(t.value AS TEXT)=CAST(targets.id AS TEXT))", now, Number.MAX_SAFE_INTEGER);
+        this.store.db.run(`UPDATE targets SET next_eligible_at=? WHERE next_eligible_at=? AND NOT EXISTS (SELECT 1 FROM tx_journal j,json_each(j.targets) t WHERE ${IN_FLIGHT('j')} AND CAST(t.value AS TEXT)=CAST(targets.id AS TEXT))`, now, Number.MAX_SAFE_INTEGER);
     }
     markSubmitted(row: TargetRow, now = Date.now()): void {
         const gap = row.kind === 'distribute' && row.value_usd >= this.options.bigUsd ? Math.ceil(3600000 / this.options.bigPerHour) : this.options.normalGapMs;
@@ -118,6 +118,10 @@ export class Planner {
                 continue;
             const outcome = journal.actionOutcome(action_id);
             if (outcome.state === 'pending' || !outcome.row)
+                continue;
+            // Review round 2 (M-1): a provisional inclusion is still in flight; the target is completed (and its id
+            // freed for re-creation) only once the inclusion has settled. The cursor waits with it.
+            if (outcome.state === 'included' && outcome.row.settled === 0)
                 continue;
             const record = outcome.row, targets = JSON.parse(record.targets) as string[];
             const proof = JSON.parse(record.verify ?? '{"proved":[],"unproved":[]}') as {

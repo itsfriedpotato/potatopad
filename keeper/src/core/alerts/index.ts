@@ -9,6 +9,15 @@ import type { Logger } from "../log/index.ts";
 
 export type Severity = "info" | "warn" | "critical";
 
+/**
+ * G-1 (alert lifecycle). An EVENT is announced once and then resolves itself at
+ * delivery; raising it again later is a new announcement (coalesced at the dedup
+ * window). A CONDITION fires until its owner resolves it and is re-sent on a
+ * backoff (engine.ts). These keys name one-off occurrences that nothing resolves.
+ */
+export const EVENT_PREFIXES: readonly string[] = ["p9:identity:", "silent-noop:", "reverted:", "holders:", "oldest-target", "lease-lapsed:", "p9-receipt:", "alert-undeliverable:"];
+export const isEventKey = (key: string) => EVENT_PREFIXES.some((p) => key.startsWith(p));
+
 export function raiseAlert(
   store: Store,
   log: Logger,
@@ -16,14 +25,28 @@ export function raiseAlert(
   severity: Severity,
   payload: Record<string, unknown>,
   now = Date.now(),
+  o: { event?: boolean } = {},
 ): void {
+  const kind = o.event === true || isEventKey(key) ? "event" : "condition";
+  // A row that was resolved and fires again starts a new episode (G-9): a condition is announced at
+  // once (sent_at cleared); an event keeps its last sent_at, so a recurring event is coalesced.
   store.db.run(
-    `INSERT INTO alerts (key, severity, state, first_at, last_at, count, payload) VALUES (?, ?, 'firing', ?, ?, 1, ?)
-     ON CONFLICT (key) DO UPDATE SET severity = excluded.severity, state = 'firing', last_at = excluded.last_at,
-       count = alerts.count + 1, payload = excluded.payload`,
-    key, severity, now, now, JSON.stringify(payload),
+    `INSERT INTO alerts (key, severity, state, first_at, last_at, count, payload, kind) VALUES (?, ?, 'firing', ?, ?, 1, ?, ?)
+     ON CONFLICT (key) DO UPDATE SET severity = excluded.severity, kind = excluded.kind,
+       sends = CASE WHEN alerts.state = 'resolved' THEN 0 ELSE alerts.sends END,
+       sent_at = CASE WHEN alerts.state = 'resolved' AND excluded.kind = 'condition' THEN NULL ELSE alerts.sent_at END,
+       first_at = CASE WHEN alerts.state = 'resolved' THEN excluded.first_at ELSE alerts.first_at END,
+       fails = CASE WHEN alerts.state = 'resolved' THEN 0 ELSE alerts.fails END,
+       parked_at = CASE WHEN alerts.state = 'resolved' THEN NULL ELSE alerts.parked_at END,
+       state = 'firing', resolved_at = NULL, last_at = excluded.last_at, count = alerts.count + 1, payload = excluded.payload`,
+    key, severity, now, now, JSON.stringify(payload), kind,
   );
   log[severity === "critical" ? "error" : severity === "warn" ? "warn" : "info"]("alert", { key, severity, ...payload });
+}
+
+/** End a firing condition. Its next raise is a new episode, announced at once. */
+export function resolveAlert(store: Store, key: string, now = Date.now()): void {
+  store.db.run("UPDATE alerts SET state = 'resolved', resolved_at = ? WHERE key = ? AND state = 'firing'", now, key);
 }
 
 /** Alert payload text from an error: never a remote body verbatim. Any `HTTP nnn: …` response

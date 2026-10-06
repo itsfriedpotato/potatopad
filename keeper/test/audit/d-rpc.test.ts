@@ -191,7 +191,7 @@ test("AUDIT D-4: getLogs is not served by an endpoint whose head is below the wi
 
 // ───────────────────────────────────────────── D-5 (M, feeds H1): a receipt is accepted uncorroborated
 
-test("AUDIT D-5: findFirst does not return a receipt whose block another endpoint contradicts", { skip: RUN ? false : 'AUDIT D-5: merged into A-1 (H1) in round 2; repro, un-skip in step 3 or retarget at the Lane' }, async () => {
+test("AUDIT D-5: findFirst does not return a receipt whose block another endpoint contradicts", async () => {
   // A (preferred) is a backend on an orphaned branch: it has our tx at block N with hash X.
   // B is canonical, past N, has no receipt, and its block N hash is Y != X.
   const clock = new FakeClock();
@@ -256,7 +256,7 @@ test("AUDIT D-7: picking an endpoint costs the same at 20k samples in the window
 
 // ───────────────────────────────────────────── D-8 (M): a server error on send is read as a refusal
 
-test("AUDIT D-8: eth_sendRawTransaction answered -32603 (internal error) is 'failed' (may have landed), not 'refused'", { skip: RUN ? false : 'AUDIT D-8: merged into A-2 in round 2; repro, un-skip in step 3' }, async () => {
+test("AUDIT D-8: eth_sendRawTransaction answered -32603 (internal error) is 'failed' (may have landed), not 'refused'", async () => {
   // Sender: every reply refused on the first broadcast => neverOut => markDropped (sender/index.ts:309-319),
   // guarded only by #visible, which counts a failed read as "not seen". A gateway that forwarded the tx
   // and then failed answers exactly this.

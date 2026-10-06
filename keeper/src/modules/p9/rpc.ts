@@ -30,3 +30,24 @@ export function windowedReadRpc(pool: ReadRpc & Partial<Pick<RpcPool, 'getLogs'>
         }) as T;
     } };
 }
+
+/** Where each read method carries its block tag. */
+const BLOCK_PARAM: Readonly<Record<string, number>> = { eth_call: 1, eth_getBalance: 1, eth_getCode: 1, eth_getStorageAt: 2, eth_getBlockByNumber: 0, eth_simulateV1: 1 };
+
+/**
+ * Audit C-5 (step 3a): remember the highest block any P9 read was answered at. The final-gas
+ * preflight simulates at or above it, so a lagging endpoint's head can never re-prove work the
+ * planner already saw done at a later block.
+ */
+export function highWaterRpc(rpc: ReadRpc): ReadRpc & { highWater(): bigint } {
+    let high = 0n;
+    return {
+        highWater: () => high,
+        async request<T>(method: string, params: unknown[] = []): Promise<T> {
+            const result = await rpc.request<T>(method, params);
+            const i = BLOCK_PARAM[method], tag = i === undefined ? undefined : params[i];
+            if (typeof tag === 'string' && /^0x[0-9a-fA-F]+$/.test(tag) && BigInt(tag) > high) high = BigInt(tag);
+            return result;
+        },
+    };
+}

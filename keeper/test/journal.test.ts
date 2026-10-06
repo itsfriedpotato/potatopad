@@ -235,12 +235,17 @@ describe("config: sender", () => {
 });
 
 describe("lane: paths only the simulated chain can drive", () => {
-  test("every node refuses the first broadcast → dropped (out = 0); the nonce is reused by the next send", async () => {
-    const { rig, chain, action } = await simRig({ bSends: true });
+  test("every node refuses the first broadcast → written off (out = 0) once verified dropMs later; the nonce is reused by the next send", async () => {
+    const { rig, chain, action, clock } = await simRig({ bSends: true });
     const lane = await rig.lane(0);
     chain.rejectRate = 1;
     const r = await lane.submit(action(1));
-    assert.equal(r.status, "dropped");
+    // Audit step 3a (A-2, review round 1): a refusal is not written off at once; a gateway can forward and still refuse.
+    assert.deepEqual([r.status, (r as { send: string }).send], ["submitted", "rejected"]);
+    await lane.tick();
+    assert.equal(rig.journal.all()[0]!.state, "pending", "not before dropMs");
+    clock.advance(lane.opts.dropMs);
+    await lane.tick();
     const d = rig.journal.all()[0]!;
     assert.deepEqual([d.state, d.out, d.nonce], ["dropped", 0, 0]);
     chain.rejectRate = 0;

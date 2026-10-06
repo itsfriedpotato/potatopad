@@ -1,3 +1,4 @@
+import { IN_FLIGHT } from '../../core/journal/index.ts';
 import { decodeFunctionResult, toFunctionSelector } from 'viem';
 import type { Address, Hex } from 'viem';
 import type { Store } from '../../core/store/index.ts';
@@ -149,7 +150,7 @@ export class P8Runtime {
         const floor = this.config.failover.floors[l.quote];
         if (floor === undefined)
             throw Error('P8 failover quote floor missing');
-        const values = await this.reader.fields(l, block), pending = (a: Action) => !!this.db.store.db.get("SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE j.state='pending' AND t.value=? LIMIT 1", a.targets[0]!);
+        const values = await this.reader.fields(l, block), pending = (a: Action) => !!this.db.store.db.get(`SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE ${IN_FLIGHT('j')} AND t.value=? LIMIT 1`, a.targets[0]!);
         const simulate = async (action: Action) => {
             this.verifier.validate(action, wallet);
             const result = await this.reader.rpc.request<Hex>('eth_call', [{ from: wallet, to: action.to, data: action.data }, '0x' + block.toString(16)]);

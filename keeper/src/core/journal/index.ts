@@ -28,8 +28,16 @@
  * `out` is set to 1 in the SAME write that inserts the row, before the broadcast,
  * so a crash between the broadcast and the status update leaves a row that is
  * treated as possibly out, and is rebroadcast (same raw, same hash) on restart.
+ * `send_attempts` is raised before every broadcast leaves the process (A-2): only a
+ * row whose FIRST attempt was refused everywhere can become `dropped`.
+ *
+ * PROVISIONAL INCLUSION (A-1/H1). `included` carries `settled`: 0 until the
+ * receipt is confirmed at the configured depth. Planners treat an unsettled row's
+ * targets as in flight (`IN_FLIGHT`). A row whose inclusion left the canonical
+ * chain is RE-OPENED (`reopen`): back to pending at the same nonce with the same
+ * raw, so at most one transaction can ever land at that nonce.
  */
-import type { Store } from "../store/index.ts";
+import type { Db, Store } from "../store/index.ts";
 import type { ProofRequirement, Verdict } from "../verify/index.ts";
 
 export type TxState = "pending" | "included" | "dropped" | "replaced";
@@ -67,7 +75,16 @@ export interface JournalRow {
   verdict: Verdict | null;
   verify: string | null;
   note: string | null;
+  send_attempts: number;
+  settled: number;
 }
+
+/**
+ * SQL predicate: journal row `j` may still execute its work (pending, or included
+ * but not yet settled at the confirmation depth). Planners skip a target while one
+ * of its rows is in flight.
+ */
+export const IN_FLIGHT = (j = "j") => `(${j}.state = 'pending' OR (${j}.state = 'included' AND ${j}.settled = 0))`;
 
 export interface NewRow {
   value?: bigint;
@@ -177,12 +194,17 @@ export class Journal {
     return n;
   }
 
-  /** Insert BEFORE broadcast: pending, out = 1, send_status unknown. */
-  insert(r: NewRow): number {
+  /**
+   * Insert BEFORE broadcast: pending, out = 1, send_status unknown. `gapFill` (an
+   * operator fill-gap request only) skips the one-pending-per-wallet rule: the lane
+   * already waits behind the gap it fills.
+   */
+  insert(r: NewRow, o: { gapFill?: boolean; check?: (db: Db) => void } = {}): number {
     if ((r.value ?? 0n) < 0n) throw new JournalError("negative native value");
     const now = this.#now();
     return this.store.tx((db) => {
-      if (r.replaces === undefined) {
+      o.check?.(db);
+      if (r.replaces === undefined && !o.gapFill) {
         const open = db.get<{ n: number }>("SELECT count(*) AS n FROM tx_journal WHERE chain_id = ? AND wallet = ? AND state = 'pending'", this.chainId, r.wallet);
         if (open && open.n > 0) throw new JournalError(`wallet ${r.wallet} already has a pending transaction; lanes are serial`);
       }
@@ -211,11 +233,37 @@ export class Journal {
     const now = this.#now();
     this.store.db.run(
       `UPDATE tx_journal SET send_status = CASE WHEN send_status = 'accepted' AND ? = 'rejected' THEN 'accepted' ELSE ? END,
-         out = CASE WHEN ? = 1 AND broadcasts = 0 THEN 0 ELSE out END,
+         out = CASE WHEN ? = 1 AND broadcasts = 0 AND send_attempts <= 1 THEN 0 ELSE out END,
          broadcasts = broadcasts + 1, last_broadcast_at = ?, updated_at = ?
        WHERE id = ? AND state = 'pending'`,
       status, status, o.neverOut ? 1 : 0, now, now, id,
     );
+  }
+
+  /**
+   * A2: written BEFORE a broadcast leaves the process. Returns the attempts made
+   * before this one: a first attempt is the only one whose refusal can free a nonce.
+   */
+  noteSendAttempt(id: number): number {
+    const r = this.store.db.get<{ send_attempts: number }>(
+      "UPDATE tx_journal SET send_attempts = send_attempts + 1, updated_at = ? WHERE id = ? AND state = 'pending' RETURNING send_attempts",
+      this.#now(), id);
+    return r ? r.send_attempts - 1 : Number.MAX_SAFE_INTEGER;
+  }
+
+  /**
+   * Write off a row that verifiably never reached a node, in one guarded write:
+   * either its only broadcast was refused everywhere (and the caller verified no
+   * endpoint holds it), or (`unsent`) no broadcast attempt was ever made. Returns
+   * false if the row no longer matches (it moved on meanwhile).
+   */
+  writeOff(id: number, note: string, o: { unsent?: boolean } = {}): boolean {
+    const now = this.#now();
+    return this.store.db.run(
+      o.unsent
+        ? "UPDATE tx_journal SET state = 'dropped', out = 0, note = ?, updated_at = ? WHERE id = ? AND state = 'pending' AND send_attempts = 0 AND broadcasts = 0"
+        : "UPDATE tx_journal SET state = 'dropped', out = 0, note = ?, updated_at = ? WHERE id = ? AND state = 'pending' AND send_status = 'rejected' AND broadcasts = 1 AND send_attempts = 1",
+      note, now, id).changes === 1;
   }
 
   /** A row that never reached a node. Refused by the schema if out = 1. */
@@ -227,22 +275,73 @@ export class Journal {
   /**
    * Row `id` was included. In one transaction: it becomes included (with its
    * verdict) and every other PENDING row at the same nonce becomes replaced by
-   * it. Dropped rows stay dropped: they never reached a node.
+   * it. Dropped rows stay dropped: they never reached a node. A row the lane had
+   * recorded as consumed by a foreign transaction (A-4: its receipt lagged) is
+   * revived the same way, and so are its foreign-marked siblings.
    */
-  markIncluded(id: number, block: number, receiptStatus: 0 | 1, verdict: Verdict, verify: { proved: string[]; unproved: string[]; details?: unknown }): void {
+  markIncluded(id: number, block: number, receiptStatus: 0 | 1, verdict: Verdict, verify: { proved: string[]; unproved: string[]; details?: unknown }, o: { settled?: boolean; demote?: number } = {}): void {
     const now = this.#now();
     this.store.tx((db) => {
       const r = db.get<JournalRow>("SELECT * FROM tx_journal WHERE id = ?", id);
       if (!r) throw new JournalError(`no row ${id}`);
       if (r.state === "included") return;
+      if (r.state === "dropped") throw new JournalError(`row ${id} never reached a node; it cannot be included`);
+      // Review round 2 (H-2): a provisional inclusion lost to its own same-nonce sibling. In this same
+      // transaction it becomes replaced by the sibling, and every row it replaced follows the winner.
+      const demoted = o.demote === undefined ? undefined : db.get<JournalRow>("SELECT * FROM tx_journal WHERE id = ? AND state = 'included' AND settled = 0 AND nonce = ? AND wallet = ? AND chain_id = ?", o.demote, r.nonce, r.wallet, r.chain_id);
+      if (o.demote !== undefined && !demoted) throw new JournalError(`row ${o.demote} is not an unsettled inclusion at nonce ${r.nonce}`);
+      if (demoted) {
+        db.run("UPDATE tx_journal SET state = 'replaced', replaced_by = ?, block = NULL, receipt_status = NULL, verdict = NULL, verify = NULL, settled = 1, updated_at = ? WHERE id = ?", r.hash, now, demoted.id);
+        db.run("UPDATE tx_journal SET replaced_by = ?, updated_at = ? WHERE chain_id = ? AND wallet = ? AND nonce = ? AND state = 'replaced' AND replaced_by = ? AND id <> ?", r.hash, now, r.chain_id, r.wallet, r.nonce, demoted.hash, id);
+      }
       db.run(
-        "UPDATE tx_journal SET state = 'included', block = ?, receipt_status = ?, verdict = ?, verify = ?, replaced_by = NULL, updated_at = ? WHERE id = ?",
-        block, receiptStatus, verdict, JSON.stringify(verify), now, id,
+        "UPDATE tx_journal SET state = 'included', block = ?, receipt_status = ?, verdict = ?, verify = ?, replaced_by = NULL, settled = ?, nonce_passed_at = NULL, updated_at = ? WHERE id = ?",
+        block, receiptStatus, verdict, JSON.stringify(verify), o.settled === false ? 0 : 1, now, id,
       );
       db.run(
-        "UPDATE tx_journal SET state = 'replaced', replaced_by = ?, updated_at = ? WHERE chain_id = ? AND wallet = ? AND nonce = ? AND id <> ? AND state = 'pending'",
+        "UPDATE tx_journal SET state = 'replaced', replaced_by = ?, updated_at = ? WHERE chain_id = ? AND wallet = ? AND nonce = ? AND id <> ? AND (state = 'pending' OR (state = 'replaced' AND replaced_by = 'foreign'))",
         r.hash, now, r.chain_id, r.wallet, r.nonce, id,
       );
+    });
+  }
+
+  /** The inclusion was confirmed at the configured depth. */
+  settle(id: number, block: number): void {
+    this.store.db.run("UPDATE tx_journal SET settled = 1, block = ?, updated_at = ? WHERE id = ? AND state = 'included'", block, this.#now(), id);
+  }
+
+  /** Included rows not yet confirmed at the configured depth, oldest nonce first. */
+  unsettled(wallet: string): JournalRow[] {
+    return this.store.db
+      .all<JournalRow>("SELECT * FROM tx_journal WHERE chain_id = ? AND wallet = ? AND state = 'included' AND settled = 0 ORDER BY nonce, id", this.chainId, wallet)
+      .map((r) => ({ ...r }));
+  }
+
+  /** Rows the lane recorded as consumed by a foreign transaction since `since` (A-4 re-check). */
+  foreignSince(wallet: string, since: number): JournalRow[] {
+    return this.store.db
+      .all<JournalRow>("SELECT * FROM tx_journal WHERE chain_id = ? AND wallet = ? AND state = 'replaced' AND replaced_by = 'foreign' AND updated_at >= ? ORDER BY nonce, id", this.chainId, wallet, since)
+      .map((r) => ({ ...r }));
+  }
+
+  /**
+   * A-1/H1: the inclusion at `nonce` left the canonical chain. Every row at that
+   * nonce that this journal signed and that may still land (the included one and
+   * its own replaced siblings; never a dropped row, never one written off as
+   * foreign, whose work was re-planned) goes back to pending, same raw, same hash.
+   * Returns the number of rows re-opened (0: nothing of ours to re-open).
+   */
+  reopen(wallet: string, nonce: number, note: string): number {
+    const now = this.#now();
+    return this.store.tx((db) => {
+      const inc = db.get<{ id: number; hash: string }>("SELECT id, hash FROM tx_journal WHERE chain_id = ? AND wallet = ? AND nonce = ? AND state = 'included'", this.chainId, wallet, nonce);
+      if (!inc) return 0;
+      return db.run(
+        `UPDATE tx_journal SET state = 'pending', block = NULL, receipt_status = NULL, verdict = NULL, verify = NULL, replaced_by = NULL,
+           settled = 1, out = 1, nonce_passed_at = NULL, note = ?, updated_at = ?
+         WHERE chain_id = ? AND wallet = ? AND nonce = ? AND (id = ? OR (state = 'replaced' AND replaced_by = ?))`,
+        note, now, this.chainId, wallet, nonce, inc.id, inc.hash,
+      ).changes;
     });
   }
 

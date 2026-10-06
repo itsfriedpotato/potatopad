@@ -1,3 +1,4 @@
+import { IN_FLIGHT } from "../journal/index.ts";
 import type { Store } from "../store/index.ts";
 import type { SubmitResult, ActionOutcome } from "../sender/index.ts";
 import { getRuntime, setRuntime } from "../api/observations.ts";
@@ -20,7 +21,7 @@ export class GasManager {
         if (cycle !== previous)
             setRuntime(this.store, "hub-cycle", cycle, now);
         // A previous-hour pending action must resolve before a new cycle can fund it again.
-        if (this.store.db.get("SELECT id FROM tx_journal WHERE module='ops' AND kind='native-topup' AND state='pending' LIMIT 1"))
+        if (this.store.db.get(`SELECT id FROM tx_journal j WHERE module='ops' AND kind='native-topup' AND ${IN_FLIGHT("j")} LIMIT 1`))
             return undefined;
         for (const plan of topups(inventory)) {
             const actionId = `hub:${inventory.hub.toLowerCase()}:${cycle}:${plan.to.toLowerCase()}`;

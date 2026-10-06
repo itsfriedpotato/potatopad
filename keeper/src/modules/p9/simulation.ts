@@ -41,12 +41,14 @@ export class P9Simulator implements ActionSimulator {
 }
 
 /** Production sender plugin. Re-checks actual execution at the final signed gas. */
-export function createP9Verifier(rpc: ReadRpc): SemanticVerifier {
+export function createP9Verifier(rpc: ReadRpc & { highWater?(): bigint }): SemanticVerifier {
     return {
         ...p9Verifier,
         async preflight(action, wallet, gas) {
-            const head = await rpc.request<string>('eth_blockNumber', []);
-            const receipt = await new P9Simulator(rpc, gas).simulate(action, wallet as Address, BigInt(head));
+            // C-5: never below the highest block a P9 read was already answered at (a lagging endpoint's head).
+            const head = BigInt(await rpc.request<string>('eth_blockNumber', []));
+            const high = rpc.highWater?.() ?? 0n;
+            const receipt = await new P9Simulator(rpc, gas).simulate(action, wallet as Address, head > high ? head : high);
             if (verifyP9(receipt, action.proof, action.kind).verdict !== 'proved')
                 throw new GasRefusal('simulated-revert', 'P9 final-gas simulation did not prove completed work');
         },

@@ -61,7 +61,7 @@ async function setup(o: { bSends?: boolean; aFaults?: ConstructorParameters<type
 }
 
 describe("audit (a): sender, nonce and journal", () => {
-  test("A-1 (H1): an included row whose transaction leaves the canonical chain must not wedge the lane forever", skip("A-1"), async () => {
+  test("A-1 (H1): an included row whose transaction leaves the canonical chain must not wedge the lane forever", async () => {
     const { chain, clock, rig, action } = await setup();
     try {
       const lane = await rig.lane(0);
@@ -98,7 +98,7 @@ describe("audit (a): sender, nonce and journal", () => {
     }
   });
 
-  test("A-2: a row that was broadcast before a crash is not written off as 'dropped' when the restart's broadcast is refused as 'already known' and no endpoint shows the hash", skip("A-2"), async () => {
+  test("A-2: a row that was broadcast before a crash is not written off as 'dropped' when the restart's broadcast is refused as 'already known' and no endpoint shows the hash", async () => {
     const { chain, rig, action, override } = await setup();
     try {
       // A load-balanced endpoint whose answering backend has no txpool view: pending transactions are invisible by hash.
@@ -156,7 +156,7 @@ describe("audit (a): sender, nonce and journal", () => {
     }
   });
 
-  test("A-4: an included transaction whose receipt lags its nonce is not recorded as 'foreign' permanently", skip("A-4"), async () => {
+  test("A-4: an included transaction whose receipt lags its nonce is not recorded as 'foreign' permanently", async () => {
     const { chain, clock, rig, action, override } = await setup({ bFaults: { lag: 1_000 } });
     try {
       // Endpoint A is a load balancer: eth_getTransactionCount reaches a synced backend, receipts a lagging one.
@@ -184,7 +184,7 @@ describe("audit (a): sender, nonce and journal", () => {
     }
   });
 
-  test("A-5: one endpoint's malformed receipt (null blockNumber) does not make every tick throw while another endpoint has the real receipt", skip("A-5"), async () => {
+  test("A-5: one endpoint's malformed receipt (null blockNumber) does not make every tick throw while another endpoint has the real receipt", async () => {
     const { chain, rig, action, override } = await setup();
     try {
       const lane = await rig.lane(0);

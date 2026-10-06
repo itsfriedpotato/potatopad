@@ -4,7 +4,7 @@ export type ServiceRole = "crank" | "api" | "holder" | "ledger";
 const orchestration = ["KEEPER_HOLDER_KEYSTORES", "KEEPER_HOLDER_PASSWORD_FILE"];
 const signerSettings = ["KEEPER_KEYSTORES", "KEEPER_PASSWORD_FILE", "KEEPER_MAX_GAS",
   "KEEPER_MAX_GAS_PRICE_WEI", "KEEPER_GAS_MARGIN_PCT", "KEEPER_GAS_PRICE_HEADROOM_PCT",
-  "KEEPER_TX_DROP_MS", "KEEPER_LEASE_TTL_MS", "KEEPER_GAS_FLOOR_WEI"];
+  "KEEPER_TX_DROP_MS", "KEEPER_LEASE_TTL_MS", "KEEPER_GAS_FLOOR_WEI", "KEEPER_CONFIRM_DEPTH"];
 const paths = (value: string | undefined) => (value ?? "").split(/[,\n]/).map(p => p.trim()).filter(Boolean);
 
 /** Only paths cross this boundary; no password file or keystore is read here. */

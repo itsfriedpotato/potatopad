@@ -63,11 +63,41 @@ export const SEND_METHOD = "eth_sendRawTransaction";
 
 /** What one send endpoint said to one broadcast. */
 export type BroadcastReply =
-  | { endpoint: string; kind: "accepted" }
-  // A JSON-RPC error answer: the node processed the request and refused it. The code is kept; the text is not read.
-  | { endpoint: string; kind: "refused"; code: number }
-  // Timeout, 5xx, 429, network, bad body, or a hash that is not keccak(raw): it MAY have been accepted.
+  // `known`: the node answered that it already holds this transaction (A-2): it is out.
+  | { endpoint: string; kind: "accepted"; known?: true }
+  // A definitive refusal: the node evaluated the transaction and will not hold it. `nonceLow`: the
+  // nonce is already consumed, by this transaction or another; the sender checks which (A-2).
+  | { endpoint: string; kind: "refused"; code: number; nonceLow?: true }
+  // Timeout, 5xx, 429, network, bad body, a server-side error (-32603 and every code not listed
+  // below), or a hash that is not keccak(raw): it MAY have been accepted (D-8).
   | { endpoint: string; kind: "failed"; cls: FailureClass | "hash-mismatch" };
+
+/**
+ * Codes with which a node REFUSES a transaction it evaluated: geth/reth/erigon txpool errors
+ * (-32000), "transaction rejected" (-32003), parity/nethermind (-32010), malformed raw (-32602).
+ * Any other code, -32603 (internal error) first among them, is a server failing, which a gateway
+ * returns after it may already have forwarded the transaction (D-8): it never frees the nonce.
+ */
+export const SEND_REFUSAL_CODES: ReadonlySet<number> = new Set([-32000, -32003, -32010, -32602]);
+/**
+ * THE ONE PLACE ERROR TEXT IS READ, and only in the direction that keeps a transaction "may be
+ * out" (A-2): a node that already holds our exact bytes says so only in text, under the same
+ * -32000 code as a real refusal. Misreading a refusal as "known" leaves the row pending, never
+ * frees its nonce; the reverse misread is the double send.
+ */
+const KNOWN_TX = /already known|known transaction|alreadyknown|already[ _-]?exists|already imported|already in (the )?(tx|mem)?pool/i;
+const NONCE_LOW = /nonce too low|nonce is too low|oldnonce|old nonce|nonce has already been used/i;
+
+/** Classify one endpoint's error answer to eth_sendRawTransaction. */
+export function sendReply(endpoint: string, e: unknown): BroadcastReply | undefined {
+  if (e instanceof ExecutionRevert) return { endpoint, kind: "refused", code: e.code };
+  if (!(e instanceof EndpointFailure)) return undefined;
+  if (e.cls !== "rpc-error" || e.rpcCode === undefined) return { endpoint, kind: "failed", cls: e.cls };
+  const text = e.rpcMessage ?? "";
+  if (KNOWN_TX.test(text)) return { endpoint, kind: "accepted", known: true };
+  if (!SEND_REFUSAL_CODES.has(e.rpcCode)) return { endpoint, kind: "failed", cls: e.cls };
+  return NONCE_LOW.test(text) ? { endpoint, kind: "refused", code: e.rpcCode, nonceLow: true } : { endpoint, kind: "refused", code: e.rpcCode };
+}
 
 /** Upper bound on any window, whatever an endpoint accepts (largest measured Arc limit). */
 export const LOGS_RANGE_CEILING = 10_000;
@@ -239,7 +269,8 @@ export class RpcPool {
   #fromRpcError(ep: Endpoint, err: JsonRpcError): Error {
     if (isExecutionAnswer(err)) return new ExecutionRevert(ep.label, err.code, String(err.message ?? ""), err.data as string | undefined);
     const cls: FailureClass = err.code === -32005 ? "rate-limit" : "rpc-error";
-    return new EndpointFailure(cls, ep.label, `${err.code} ${String(err.message ?? "").slice(0, 160)}`, { rpcCode: err.code });
+    const text = String(err.message ?? "").slice(0, 160);
+    return new EndpointFailure(cls, ep.label, `${err.code} ${text}`, { rpcCode: err.code, rpcMessage: text });
   }
 
   /** One call on one endpoint. Records health; applies rate-limit backoff. */
@@ -531,17 +562,35 @@ export class RpcPool {
    * endpoint answered and none had it; throws if none answered at all. With
    * `requireAll`, null additionally needs EVERY active endpoint to have answered
    * (a negative that a decision rests on); otherwise it throws.
+   *
+   * `accept` (A-5): an answer it rejects (a malformed receipt) is that endpoint's
+   * failure, and the next endpoint is asked. A receipt that names a block hash is
+   * CORROBORATED (D-5, A-1): another endpoint that holds a different block at that
+   * height contradicts it, and the answer is discarded as if that endpoint had no
+   * receipt. An endpoint below that height, or that cannot say, abstains.
    */
-  async findFirst<T = unknown>(method: string, params: unknown[], o: { requireAll?: boolean } = {}): Promise<T | null> {
+  async findFirst<T = unknown>(method: string, params: unknown[], o: { requireAll?: boolean; accept?: (v: unknown) => boolean } = {}): Promise<T | null> {
     this.#allow(method);
     const attempts: { endpoint: string; cls: FailureClass; message: string }[] = [];
-    let answered = 0;
+    let answered = 0, contradicted = false;
     const now = this.#now();
-    for (const ep of [...this.#eps].filter((e) => e.state === "active" && now >= e.rateLimitedUntil).sort((a, b) => a.priority - b.priority)) {
+    const eps = [...this.#eps].filter((e) => e.state === "active" && now >= e.rateLimitedUntil).sort((a, b) => a.priority - b.priority);
+    for (const ep of eps) {
       try {
         const r = await this.#once(ep, method, params);
+        if (r !== null && r !== undefined && o.accept && !o.accept(r)) {
+          attempts.push({ endpoint: ep.label, cls: "bad-body", message: `malformed ${method} answer` });
+          this.#log.warn("rpc malformed answer", { method, endpoint: ep.label });
+          continue;
+        }
         answered++;
-        if (r !== null && r !== undefined) return r as T;
+        if (r === null || r === undefined) continue;
+        if (method === "eth_getTransactionReceipt" && (await this.#contradicted(ep, eps, r))) {
+          this.#log.warn("receipt contradicted by another endpoint; not used", { endpoint: ep.label });
+          contradicted = true;
+          continue;
+        }
+        return r as T;
       } catch (e) {
         if (!(e instanceof EndpointFailure)) throw e;
         attempts.push({ endpoint: e.endpoint, cls: e.cls, message: e.message });
@@ -549,7 +598,55 @@ export class RpcPool {
     }
     if (answered === 0) throw new AllEndpointsFailed(method, attempts, "no endpoint answered");
     if (o.requireAll && attempts.length > 0) throw new AllEndpointsFailed(method, attempts, "a negative needs every endpoint to answer");
+    // Review round 2 (H-1): "every endpoint" means every endpoint that is not disabled. One that is benched
+    // or rate-limited right now was not asked, so it has not answered: the negative waits for it.
+    const unasked = this.#eps.filter((e) => e.state !== "disabled" && e.state !== "unprobed" && !eps.includes(e));
+    if (o.requireAll && unasked.length > 0)
+      throw new AllEndpointsFailed(method, unasked.map((e) => ({ endpoint: e.label, cls: "rate-limit" as FailureClass, message: `not asked (${e.state})` })), "a negative needs every endpoint to answer");
+    // Review round 1 (M3): endpoints that disagree about a receipt's block make the negative inconclusive,
+    // so one divergent endpoint can neither veto a true receipt nor prove a false absence.
+    if (o.requireAll && contradicted) throw new AllEndpointsFailed(method, attempts, "endpoints disagree about the receipt's block; inconclusive");
     return null;
+  }
+
+  /**
+   * A-1 settle: ask EVERY active endpoint for `hash`'s receipt. `agree` counts
+   * mined receipts for that hash in block `block`; `answered` counts endpoints
+   * that answered at all; `moved` is another block a receipt named, if any.
+   * A null answer abstains (a lagging endpoint); a failure is not an answer.
+   */
+  async receiptAgreement(hash: string, block: number): Promise<{ agree: number; answered: number; moved?: number }> {
+    const now = this.#now();
+    const eps = this.#eps.filter((e) => e.state === "active" && now >= e.rateLimitedUntil);
+    const views = await Promise.all(eps.map(async (ep) => {
+      try {
+        const rc = (await this.#once(ep, "eth_getTransactionReceipt", [hash])) as { transactionHash?: unknown; blockNumber?: unknown } | null;
+        if (rc === null || rc === undefined) return { answered: true, block: null };
+        const n = typeof rc.transactionHash === "string" && rc.transactionHash.toLowerCase() === hash.toLowerCase() ? parseQuantity(rc.blockNumber) : null;
+        return { answered: n !== null, block: n };
+      } catch (e) {
+        if (!(e instanceof EndpointFailure)) throw e;
+        return { answered: false, block: null };
+      }
+    }));
+    const moved = views.find((v) => v.block !== null && v.block !== block)?.block ?? undefined;
+    return { agree: views.filter((v) => v.block === block).length, answered: views.filter((v) => v.answered).length, ...(moved !== undefined ? { moved } : {}) };
+  }
+
+  /** D-5: does another active endpoint hold a DIFFERENT block at the receipt's height? */
+  async #contradicted(from: Endpoint, eps: Endpoint[], receipt: unknown): Promise<boolean> {
+    const rc = receipt as { blockNumber?: unknown; blockHash?: unknown };
+    const n = parseQuantity(rc.blockNumber);
+    if (n === null || typeof rc.blockHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(rc.blockHash)) return false;
+    const views = await Promise.all(eps.filter((ep) => ep !== from).map(async (ep) => {
+      try {
+        const b = (await this.#once(ep, "eth_getBlockByNumber", [hex(n), false], { neutralIfAnswer: true })) as { hash?: unknown } | null;
+        return b && typeof b.hash === "string" ? b.hash.toLowerCase() : null;
+      } catch {
+        return null; // cannot say: abstains
+      }
+    }));
+    return views.some((h) => h !== null && h !== (rc.blockHash as string).toLowerCase());
   }
 
   /** Endpoints a broadcast would go to now: configured canSend, active, chain verified. */
@@ -573,11 +670,8 @@ export class RpcPool {
           if (typeof r === "string" && r.toLowerCase() === hash.toLowerCase()) return { endpoint: ep.label, kind: "accepted" };
           return { endpoint: ep.label, kind: "failed", cls: "hash-mismatch" };
         } catch (e) {
-          if (e instanceof ExecutionRevert) return { endpoint: ep.label, kind: "refused", code: e.code };
-          if (e instanceof EndpointFailure) {
-            if (e.cls === "rpc-error" && e.rpcCode !== undefined) return { endpoint: ep.label, kind: "refused", code: e.rpcCode };
-            return { endpoint: ep.label, kind: "failed", cls: e.cls };
-          }
+          const reply = sendReply(ep.label, e);
+          if (reply) return reply;
           throw e;
         }
       }),

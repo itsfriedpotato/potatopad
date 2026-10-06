@@ -1,4 +1,4 @@
-import { windowedReadRpc } from './rpc.ts';
+import { highWaterRpc, windowedReadRpc } from './rpc.ts';
 import type { RpcPool } from '../../core/rpc/pool.ts';
 import { P9FactoryFollower } from './factories.ts';
 import type { FactoryConfig } from './factories.ts';
@@ -46,7 +46,7 @@ export function createP9Runtime(input: {
             throw Error('invalid/duplicate P9 floor address');
         floorRaw[quote.toLowerCase()] = integer(value, 'floorRaw');
     }
-    const rpc = windowedReadRpc(input.rpc);
+    const rpc = highWaterRpc(windowedReadRpc(input.rpc));
     const reader = new P9Reader(rpc, address('portal'));
     const store = new P9Store(input.store);
     const addresses = {

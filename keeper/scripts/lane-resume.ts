@@ -3,6 +3,7 @@
  * lane halted by second-sender evidence. No RPC call, no key, no signing.
  *
  *   node scripts/lane-resume.ts --wallet 0x… --ack-nonce N --operator NAME --reason "what was investigated"
+ *   node scripts/lane-resume.ts --wallet 0x… --fill-gap N --operator NAME --reason "what was investigated"
  *   node scripts/lane-resume.ts --wallet 0x… --status
  *   node scripts/lane-resume.ts --wallet 0x… --cancel ID --operator NAME
  *
@@ -11,6 +12,10 @@
  * and passes it as --ack-nonce. The lane applies the request on its next tick
  * only if the live nonce still equals it; otherwise the request is refused with
  * what the lane observed, and the operator investigates again.
+ *
+ * --fill-gap N (audit A-1, HANDOFF H24): for a firing `nonce-gap:<chain>:<wallet>:N` alert whose
+ * gap the lane could not re-open by itself. The lane applies it only while the alert fires and the
+ * live `latest` nonce is still N: it re-opens its own row at N, or fills N with a 0-value cancel.
  */
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +26,7 @@ import { cancelLaneResume, requestLaneResume, resumeRequests } from "../src/core
 export function laneResume(argv: string[], env: NodeJS.ProcessEnv): unknown {
   const { values } = parseArgs({ args: argv, strict: true, options: {
     wallet: { type: "string" }, "ack-nonce": { type: "string" }, operator: { type: "string" },
-    reason: { type: "string" }, status: { type: "boolean" }, cancel: { type: "string" } } });
+    reason: { type: "string" }, status: { type: "boolean" }, cancel: { type: "string" }, "fill-gap": { type: "string" } } });
   if (!env.KEEPER_DB_PATH) throw Error("KEEPER_DB_PATH is required");
   if (!env.KEEPER_CHAIN_ID || !/^[1-9][0-9]*$/.test(env.KEEPER_CHAIN_ID)) throw Error("KEEPER_CHAIN_ID is required");
   if (!values.wallet) throw Error("--wallet is required");
@@ -34,10 +39,12 @@ export function laneResume(argv: string[], env: NodeJS.ProcessEnv): unknown {
       cancelLaneResume(store, chainId, values.wallet, Number(values.cancel), values.operator ?? "");
       return resumeRequests(store, chainId, values.wallet);
     }
-    const ack = values["ack-nonce"];
-    if (!ack || !/^(0|[1-9][0-9]*)$/.test(ack)) throw Error("--ack-nonce must be the decimal latest nonce read from the chain");
+    const gap = values["fill-gap"];
+    if (gap !== undefined && values["ack-nonce"] !== undefined) throw Error("give --ack-nonce (resume) or --fill-gap (nonce gap), not both");
+    const ack = gap ?? values["ack-nonce"];
+    if (!ack || !/^(0|[1-9][0-9]*)$/.test(ack)) throw Error(gap !== undefined ? "--fill-gap must be the decimal gap nonce the nonce-gap alert names" : "--ack-nonce must be the decimal latest nonce read from the chain");
     const filed = requestLaneResume(store, { chainId, wallet: values.wallet, ackNonce: Number(ack),
-      reason: values.reason ?? "", operator: values.operator ?? "" });
+      reason: values.reason ?? "", operator: values.operator ?? "", kind: gap !== undefined ? "fill-gap" : "resume" });
     return { ...filed, state: "pending", note: "the owning lane applies or refuses this on its next tick; check with --status" };
   } finally {
     store.close();

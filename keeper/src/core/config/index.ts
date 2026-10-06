@@ -53,6 +53,8 @@ export interface SenderConfig {
   gas: { maxGas: bigint; maxGasPriceWei: bigint; marginPct: number; headroomPct: number; balanceFloorWei: bigint };
   dropMs: number;
   leaseTtlMs: number;
+  /** Audit A-1: blocks before an inclusion is settled. Arc finalises each block as served: 1. Raise it on a chain that reorgs. */
+  confirmDepth: number;
 }
 
 export interface KeeperConfig {
@@ -96,7 +98,11 @@ const ENV_KEYS = new Set([
   "KEEPER_TX_DROP_MS",
   "KEEPER_LEASE_TTL_MS",
   "KEEPER_GAS_FLOOR_WEI",
+  "KEEPER_CONFIRM_DEPTH",
   "KEEPER_OPERATIONS_FILE",
+  // Audit B-3: set by the service wrapper (processes/service.ts) for its own children only; it strips inherited values.
+  "KEEPER_LEASE_GENERATION",
+  "KEEPER_LEASE_DEAD_GENERATIONS",
 ]);
 
 function wei(problems: string[], name: string, raw: string | undefined): bigint | undefined {
@@ -113,7 +119,7 @@ function wei(problems: string[], name: string, raw: string | undefined): bigint 
 
 function senderConfig(problems: string[], env: NodeJS.ProcessEnv): SenderConfig | undefined {
   const raw = env["KEEPER_KEYSTORES"];
-  const others = ["KEEPER_PASSWORD_FILE", "KEEPER_MAX_GAS", "KEEPER_MAX_GAS_PRICE_WEI", "KEEPER_GAS_MARGIN_PCT", "KEEPER_GAS_PRICE_HEADROOM_PCT", "KEEPER_TX_DROP_MS", "KEEPER_LEASE_TTL_MS", "KEEPER_GAS_FLOOR_WEI"];
+  const others = ["KEEPER_PASSWORD_FILE", "KEEPER_MAX_GAS", "KEEPER_MAX_GAS_PRICE_WEI", "KEEPER_GAS_MARGIN_PCT", "KEEPER_GAS_PRICE_HEADROOM_PCT", "KEEPER_TX_DROP_MS", "KEEPER_LEASE_TTL_MS", "KEEPER_GAS_FLOOR_WEI", "KEEPER_CONFIRM_DEPTH"];
   if (raw === undefined || raw.trim() === "") {
     for (const k of others) if (env[k] !== undefined && env[k] !== "") problems.push(`${k} is set but KEEPER_KEYSTORES is not`);
     return undefined;
@@ -133,8 +139,9 @@ function senderConfig(problems: string[], env: NodeJS.ProcessEnv): SenderConfig 
   const headroomPct = intIn(problems, "KEEPER_GAS_PRICE_HEADROOM_PCT", env["KEEPER_GAS_PRICE_HEADROOM_PCT"], 110, 100, 300);
   const dropMs = intIn(problems, "KEEPER_TX_DROP_MS", env["KEEPER_TX_DROP_MS"], 30_000, 2_000, 600_000);
   const leaseTtlMs = intIn(problems, "KEEPER_LEASE_TTL_MS", env["KEEPER_LEASE_TTL_MS"], 60_000, 5_000, 600_000);
+  const confirmDepth = intIn(problems, "KEEPER_CONFIRM_DEPTH", env["KEEPER_CONFIRM_DEPTH"], 1, 1, 128);
   if (maxGas === undefined || maxGasPriceWei === undefined) return undefined;
-  return { keystores, passwordFile, gas: { maxGas, maxGasPriceWei, marginPct, headroomPct, balanceFloorWei }, dropMs, leaseTtlMs };
+  return { keystores, passwordFile, gas: { maxGas, maxGasPriceWei, marginPct, headroomPct, balanceFloorWei }, dropMs, leaseTtlMs, confirmDepth };
 }
 
 function intIn(problems: string[], name: string, raw: string | undefined, def: number, lo: number, hi: number): number {

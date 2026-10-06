@@ -50,13 +50,16 @@ export class EndpointFailure extends Error {
   readonly endpoint: string;
   readonly httpStatus: number | undefined;
   readonly rpcCode: number | undefined;
-  constructor(cls: FailureClass, endpoint: string, detail: string, extra: { httpStatus?: number; rpcCode?: number } = {}) {
+  /** The JSON-RPC error text (≤ 160 chars). Read ONLY by the send classifier (pool.ts sendReply). */
+  readonly rpcMessage: string | undefined;
+  constructor(cls: FailureClass, endpoint: string, detail: string, extra: { httpStatus?: number; rpcCode?: number; rpcMessage?: string } = {}) {
     super(`${cls} from ${endpoint}: ${detail}`);
     this.name = "EndpointFailure";
     this.cls = cls;
     this.endpoint = endpoint;
     this.httpStatus = extra.httpStatus;
     this.rpcCode = extra.rpcCode;
+    this.rpcMessage = extra.rpcMessage;
   }
   get rangeSuspect(): boolean {
     return this.cls === "http-4xx" || (this.rpcCode !== undefined && RANGE_SUSPECT_CODES.has(this.rpcCode));

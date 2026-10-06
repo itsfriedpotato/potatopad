@@ -1,3 +1,4 @@
+import { IN_FLIGHT } from '../../core/journal/index.ts';
 import { isAddress, zeroAddress } from 'viem';
 import type { Address } from 'viem';
 import type { Store } from '../../core/store/index.ts';
@@ -63,7 +64,7 @@ export class HolderStore {
             db.run('INSERT INTO keeper_runtime(key,value,at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,at=excluded.at', 'holders:rebuild:' + source.source, JSON.stringify({fromBlock:source.from_block,detectedAt,oldBlock:source.scanned_block,oldHash:source.block_hash}), Date.now());
         });
     }
-    pending(target: string) { return !!this.store.db.get("SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE j.state='pending' AND t.value=? LIMIT 1", target); }
+    pending(target: string) { return !!this.store.db.get(`SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE ${IN_FLIGHT('j')} AND t.value=? LIMIT 1`, target); }
     observe(action: Action, source: Address, holder: Address | null, block: number, valueUsd: number, now = Date.now()) {
         if (action.targets.length !== 1 || !Number.isFinite(valueUsd) || valueUsd < 0)
             throw Error('one observed holder target required');
@@ -76,7 +77,7 @@ export class HolderStore {
     }
     clear(target: string, block: number) { if (!this.pending(target))
         this.store.db.run('DELETE FROM holder_jobs WHERE target=? AND observed_block<=?', target, block); }
-    due(now = Date.now(), limit = 400) { return this.store.db.all<HolderJob>(`SELECT * FROM holder_jobs h WHERE next_at<=? AND NOT EXISTS(SELECT 1 FROM tx_journal j,json_each(j.targets) t WHERE j.state='pending' AND t.value=h.target) ORDER BY CASE kind WHEN 'syncDeposit' THEN 0 WHEN 'flushBank' THEN 1 ELSE 2 END,next_at,updated_at,target LIMIT ?`, now, limit); }
+    due(now = Date.now(), limit = 400) { return this.store.db.all<HolderJob>(`SELECT * FROM holder_jobs h WHERE next_at<=? AND NOT EXISTS(SELECT 1 FROM tx_journal j,json_each(j.targets) t WHERE ${IN_FLIGHT('j')} AND t.value=h.target) ORDER BY CASE kind WHEN 'syncDeposit' THEN 0 WHEN 'flushBank' THEN 1 ELSE 2 END,next_at,updated_at,target LIMIT ?`, now, limit); }
     defer(target: string, at: number) { this.store.db.run('UPDATE holder_jobs SET next_at=? WHERE target=?', at, target); }
     reconcile(now = Date.now()) {
         const rows = this.store.db.all<{
@@ -86,7 +87,7 @@ export class HolderStore {
             targets: string;
             verify: string | null;
             verdict: string | null;
-        }>(`SELECT id,state,block,targets,verify,verdict FROM tx_journal j WHERE j.module IN ('holders','p9') AND j.state IN ('included','dropped','foreign') AND NOT EXISTS(SELECT 1 FROM holder_receipts h WHERE h.journal_id=j.id) ORDER BY id`);
+        }>(`SELECT id,state,block,targets,verify,verdict FROM tx_journal j WHERE j.module IN ('holders','p9') AND j.state IN ('included','dropped','foreign') AND NOT (j.state='included' AND j.settled=0) AND NOT EXISTS(SELECT 1 FROM holder_receipts h WHERE h.journal_id=j.id) ORDER BY id`);
         for (const row of rows)
             this.store.tx(db => {
                 const proof = JSON.parse(row.verify ?? '{"proved":[]}') as {
