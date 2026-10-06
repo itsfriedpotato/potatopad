@@ -332,7 +332,7 @@ singleton" (IA-F3 replaced the mock Safe); the IA-V findings and the IA-F rows a
 | IA3-007 | Info | comments only (`277a66e0`, `6b9b8c4c`) | none: IA-V's diff review (AL-1 Q3) |
 | IA2-005 | Info | NatSpec only (`41fdb4ee`): the closed-epoch dust bound is documented (§0.16 "document the dust bound") | none: IA-V's diff review (AL-1 Q3) |
 | IA2-006 | Info | NatSpec only (`41fdb4ee`): the shared nonce is documented | none: IA-V's diff review (AL-1 Q3) |
-| IA3-004 | Info | a workflow change (`a7eebf74`). IA-R3 ran the step's script under bash for its three cases by hand; no committed test, and the workflow had not run on GitHub | none: IA-V records the workflow's first GitHub run as the evidence (M, AL-1 Q4) |
+| IA3-004 | Info | a workflow change (`a7eebf74`). IA-R3 ran the step's script under bash for its three cases by hand; no committed test. **First GitHub runs (IA-V-C3, 2026-10-06):** on every `pull_request` run from a branch of this repository since the job lost its `if` (37413573506, 37421090860, 37443409889) the `fork` job failed in 4–6 s with the IA3-004 error, the secret being empty (e.g. job `112202355894`). The secret-set and fork-PR paths have not run on GitHub | none: IA-V records the workflow's first GitHub run as the evidence (M, AL-1 Q4); recorded |
 | IA3-008 | Info | carried to the lock-vault review (G5); no fix, no test | — (carried by §0.16) |
 
 ### 2.2 IA-V findings and the IA-F fix round (IA-F1, IA-F2, IA-F3, IA-F3b; merged by IA-M2)
@@ -623,3 +623,12 @@ zero-selection control are recorded in `IA_V_C2_REPORT.md`.
 | IA-V-C2-RUNNER | `../tools/audit-log/test_run_index.py::EvidenceParsing.test_malformed_selected_row_refuses_partial_selection` | Python mechanism control | `python3 -m unittest discover -s ../tools/audit-log -p test_run_index.py -k test_malformed_selected_row_refuses_partial_selection` | no pre-existing runner; controls include empty/skipped output and malformed rows | C2 f4db5d08 (11/11) | IA_V_C2_REPORT.md |
 | IA-V-C2-RUNNER | `../tools/audit-log/test_run_index.py::EvidenceParsing.test_existing_evidence_is_preserved` | Python mechanism control | `python3 -m unittest discover -s ../tools/audit-log -p test_run_index.py -k test_existing_evidence_is_preserved` | no pre-existing runner; controls include empty/skipped output and malformed rows | C2 f4db5d08 (11/11) | IA_V_C2_REPORT.md |
 | IA-V-C2-RUNNER | `../tools/audit-log/test_run_index.py::EvidenceParsing.test_empty_output_directory_is_usable` | Python mechanism control | `python3 -m unittest discover -s ../tools/audit-log -p test_run_index.py -k test_empty_output_directory_is_usable` | no pre-existing runner; controls include empty/skipped output and malformed rows | C2 f4db5d08 (11/11) | IA_V_C2_REPORT.md |
+
+## 8. IA-V-C3 execution record (2026-10-06)
+
+No new test rows: the indexed population is unchanged (353 rows, 49 files). IA-V-C3 re-ran indexed tests on
+`codex/argus-portal9-integration` at `3cdb0a88`: `make ci` (559 passed, 61 suites; `audit-index --strict` 353/353),
+`make ci-fork FORK_THREADS=1` (146 passed, 23 suites, public `arc.drpc.org`, 0 transport retries) and the full-line
+invariants under `ci` (18/18, 512 × 500, 0 reverts). Every one of the 19 rows whose Kind names a PoC reported `[PASS]`.
+It also re-ran C2's HTTP-429 scratch suite (not an indexed test: a counterfactual with the isolation line removed).
+Details and the G-IA criteria: [`IA_V_C2_REPORT.md` § IA-V-C3](IA_V_C2_REPORT.md#ia-v-c3-g-ia-evaluation).
