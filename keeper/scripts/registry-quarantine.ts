@@ -8,6 +8,7 @@
  *   node scripts/registry-quarantine.ts [--module p9] --token 0x… --token 0x… --operator NAME --reason "…"
  *   node scripts/registry-quarantine.ts [--module p9] --all [--portal 0x…] --operator NAME --reason "…"
  *   node scripts/registry-quarantine.ts [--module p9] --token 0x… --cancel ID --operator NAME
+ *   node scripts/registry-quarantine.ts --module p9 --token 0x… --operator NAME --reason "…" --ack-record-change
  *
  * Reads KEEPER_DB_PATH. A clear is a durable REQUEST: the crank applies it on its next pass (the
  * P6/P7 census tail, or P9 discovery) only if the canonical chain shows the launch live at the
@@ -18,6 +19,11 @@
  * Bulk (several --token, or --all [--portal]) files ONE request per launch at that same default
  * index, so each is still verified individually; it never changes quarantine state itself.
  * A --token list is all-or-nothing; --all skips launches that already have a pending request.
+ *
+ * Q1 (M's ruling, 2026-10-06d): a P9 launch whose record changed while the same token stayed at the
+ * same index clears by token only with --ack-record-change (one launch at a time). Without it the
+ * request is refused and the old and new records are printed. The acknowledgment is bound to the new
+ * record's hash, so the crank applies it only if that exact record is still canonical at the index.
  */
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,7 +37,7 @@ export function registryQuarantine(argv: string[], env: NodeJS.ProcessEnv): unkn
   const { values } = parseArgs({ args: argv, strict: true, options: {
     module: { type: "string" }, list: { type: "boolean" }, token: { type: "string", multiple: true }, status: { type: "boolean" },
     operator: { type: "string" }, reason: { type: "string" }, index: { type: "string" }, cancel: { type: "string" },
-    all: { type: "boolean" }, portal: { type: "string" } } });
+    all: { type: "boolean" }, portal: { type: "string" }, "ack-record-change": { type: "boolean" } } });
   const module = values.module ?? "p6p7";
   if (!MODULES.includes(module)) throw Error(`--module must be one of ${MODULES.join(", ")}`);
   if (!env.KEEPER_DB_PATH) throw Error("KEEPER_DB_PATH is required");
@@ -41,6 +47,9 @@ export function registryQuarantine(argv: string[], env: NodeJS.ProcessEnv): unkn
     throw Error("--all and several --token file clear requests only; --status, --cancel, --index and --list take one launch");
   if (values.portal !== undefined && !values.all) throw Error("--portal filters --all only");
   if (values.all && tokens.length) throw Error("give --all or --token, not both");
+  const ack = values["ack-record-change"] === true;
+  if (ack && (bulk || values.list || values.status || values.cancel !== undefined))
+    throw Error("--ack-record-change files a clear request for exactly one launch");
   const store = Store.open(env.KEEPER_DB_PATH);
   try {
     if (values.list) return { quarantined: quarantines(store, module), pendingClears: clearRequests(store, module) };
@@ -59,7 +68,7 @@ export function registryQuarantine(argv: string[], env: NodeJS.ProcessEnv): unkn
     }
     if (values.index !== undefined && !/^(0|[1-9][0-9]*)$/.test(values.index)) throw Error("--index must be a decimal registry index");
     const filed = requestQuarantineClear(store, { module, token, reason: values.reason ?? "", operator: values.operator ?? "",
-      ...(values.index !== undefined ? { index: Number(values.index) } : {}) });
+      ...(values.index !== undefined ? { index: Number(values.index) } : {}), ...(ack ? { ackRecordChange: true } : {}) });
     return { ...filed, state: "pending", note: "the crank applies or refuses this on its next pass; check with --status" };
   } finally {
     store.close();
@@ -71,6 +80,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     process.stdout.write(JSON.stringify(registryQuarantine(process.argv.slice(2), process.env), null, 2) + "\n");
   } catch (cause) {
     process.stderr.write(`registry-quarantine failed: ${cause instanceof Error ? cause.message : String(cause)}\n`);
+    const detail = (cause as { detail?: unknown }).detail;
+    if (detail !== undefined) process.stderr.write(JSON.stringify(detail, null, 2) + "\n");
     process.exitCode = 1;
   }
 }

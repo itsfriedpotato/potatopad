@@ -367,3 +367,87 @@ test('H22c review 2: a crank receipt orphaned by a reorg is alerted and skipped;
     assert.equal(isP9Quarantined(r.s.db, L(2).token), true, 'discovery and quarantine still ran');
     r.s.close();
 });
+
+/** Q1 (M's ruling, 2026-10-06d): the same token at the same index with a changed record clears by
+ * token, but only with --ack-record-change; without it the request is refused and both records are printed. */
+const reRecord = (l: Launch, positionId: bigint): Launch => ({ ...l, positionId });
+
+test('Q1: a same-token record change is refused without --ack-record-change (old and new records shown) and applied with it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gk-q1-'));
+    try {
+        const file = join(dir, 'keeper.sqlite'), r = rig(file), env = { KEEPER_DB_PATH: file };
+        const cli = (...args: string[]) => registryQuarantine(['--module', 'p9', ...args], env);
+        r.chain.registry = [L(1), L(2), L(3)];
+        await r.m.discover(100n);
+        r.chain.fork = 2;
+        const changed = reRecord(L(2), 77n);
+        r.chain.registry = [L(1), changed, L(3)];
+        await r.m.discover(101n);
+        const [q] = quarantines(r.s, 'p9', L(2).token);
+        assert.deepEqual([q!.cause, q!.replaced_by, q!.idx], ['replaced', L(2).token.toLowerCase(), 1], 'H22c quarantines it as replaced by itself');
+
+        // Without the flag: refused at filing, and the error carries both records.
+        let err: unknown;
+        try { cli('--token', L(2).token, '--operator', 'ops', '--reason', 'positionId changed in the reorg'); } catch (e) { err = e; }
+        assert.match(String(err), /record changed; a clear needs --ack-record-change/);
+        const d = (err as { detail: { oldRecord: { positionId: string }; newRecord: { positionId: string }; oldRecordHash: string; newRecordHash: string } }).detail;
+        assert.deepEqual([d.oldRecord.positionId, d.newRecord.positionId], ['2', '77']);
+        assert.deepEqual([d.oldRecordHash, d.newRecordHash], [p9RecordHash(L(2)), p9RecordHash(changed)]);
+        assert.equal(clearRequests(r.s, 'p9', L(2).token).length, 0, 'nothing filed');
+        // Bulk never acknowledges: a --token list is refused whole, --all skips it and reports both records.
+        assert.throws(() => cli('--token', L(2).token, '--token', L(1).token, '--operator', 'ops', '--reason', 'bulk attempt here'), /--ack-record-change/);
+        assert.throws(() => cli('--all', '--ack-record-change', '--operator', 'ops', '--reason', 'bulk attempt here'), /exactly one launch/);
+        const all = cli('--all', '--operator', 'ops', '--reason', 'bulk attempt here') as { filed: unknown[]; skipped: { token: string; newRecord: { positionId: string } }[] };
+        assert.deepEqual([all.filed.length, all.skipped[0]!.token, all.skipped[0]!.newRecord.positionId], [0, L(2).token.toLowerCase(), '77']);
+        // The flag is not a reflex: refused on a launch whose record did not change in place, at another index, and for P6/P7.
+        assert.throws(() => cli('--token', L(2).token, '--index', '2', '--ack-record-change', '--operator', 'ops', '--reason', 'wrong index here'), /quarantined index 1 only/);
+        assert.throws(() => registryQuarantine(['--token', L(2).token, '--ack-record-change', '--operator', 'ops', '--reason', 'wrong module'], env), /not quarantined|Portal 9 only/);
+
+        // With the flag: filed, bound to the new record's hash, and applied by the next pass.
+        const filed = cli('--token', L(2).token, '--ack-record-change', '--operator', 'ops', '--reason', 'positionId 2 -> 77 verified on two endpoints') as { idx: number; ackRecordHash: string };
+        assert.deepEqual([filed.idx, filed.ackRecordHash], [1, p9RecordHash(changed)]);
+        await r.m.applyQuarantineClears(101n);
+        const [row] = clearRequests(r.s, 'p9', L(2).token);
+        assert.equal(row!.state, 'applied');
+        assert.deepEqual(JSON.parse(row!.detail!).recordChangeAcknowledged, { oldRecordHash: p9RecordHash(L(2)), newRecordHash: p9RecordHash(changed) });
+        assert.equal(isP9Quarantined(r.s.db, L(2).token), false);
+        assert.equal(firing(r.s, quarantineAlertKey('p9', L(2).token)).length, 0);
+        assert.deepEqual(r.store.launches().map(l => [l.token, l.positionId]), [[L(1).token.toLowerCase(), 1n], [L(2).token.toLowerCase(), 77n], [L(3).token.toLowerCase(), 3n]]);
+        r.s.close();
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('Q1: an unacknowledged request is refused by the crank with both records; an acknowledgment is bound to the exact new record', async () => {
+    const r = rig();
+    r.chain.registry = [L(1), L(2)];
+    await r.m.discover(100n);
+    r.chain.fork = 2;
+    r.chain.registry = [L(1), reRecord(L(2), 77n)];
+    await r.m.discover(101n);
+    // A request without the acknowledgment (filed before migration 016, or by hand) reaches the crank: refused, both records recorded.
+    r.s.db.run("INSERT INTO registry_quarantine_clears (module, token, portal, idx, reason, operator, requested_at) VALUES ('p9', ?, ?, 1, 'legacy request', 'ops', 1)", L(2).token.toLowerCase(), PORTAL);
+    await r.m.applyQuarantineClears(101n);
+    let rows = clearRequests(r.s, 'p9', L(2).token);
+    const d = JSON.parse(rows[0]!.detail!);
+    assert.equal(rows[0]!.state, 'refused');
+    assert.match(d.why, /record changed; file a new request with --ack-record-change/);
+    assert.deepEqual([d.oldRecord.positionId, d.newRecord.positionId], ['2', '77']);
+    assert.equal(isP9Quarantined(r.s.db, L(2).token), true);
+    // Acknowledged for positionId 77, but the chain changes the record again before the next pass: refused.
+    requestQuarantineClear(r.s, { module: 'p9', token: L(2).token, operator: 'ops', reason: 'acked 77', ackRecordChange: true });
+    r.chain.fork = 3;
+    r.chain.registry = [L(1), reRecord(L(2), 78n)];
+    await r.m.discover(102n);
+    await r.m.applyQuarantineClears(102n);
+    rows = clearRequests(r.s, 'p9', L(2).token);
+    assert.equal(rows[1]!.state, 'refused');
+    assert.match(JSON.parse(rows[1]!.detail!).why, /not the one acknowledged/);
+    assert.equal(JSON.parse(rows[1]!.detail!).acknowledgedRecordHash, p9RecordHash(reRecord(L(2), 77n)));
+    assert.equal(isP9Quarantined(r.s.db, L(2).token), true);
+    // The migration's CHECK refuses an acknowledgment on a P6/P7 request.
+    assert.throws(() => r.s.db.run("INSERT INTO registry_quarantine_clears (module, token, portal, idx, reason, operator, requested_at, ack_record_hash) VALUES ('p6p7', ?, ?, 1, 'bad request', 'ops', 1, ?)",
+        L(3).token.toLowerCase(), PORTAL, p9RecordHash(L(3))));
+    r.s.close();
+});

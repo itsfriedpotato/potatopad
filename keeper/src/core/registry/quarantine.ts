@@ -14,6 +14,7 @@ import { isAddress, keccak256, stringToBytes } from "viem";
 import type { Db, Store } from "../store/index.ts";
 import { raiseAlert } from "../alerts/index.ts";
 import { nullLogger } from "../log/index.ts";
+import { canonicalJson } from "../../modules/p9/persistence.ts";
 
 export type QuarantineCause = "replaced" | "removed" | "moved";
 export const quarantineAlertKey = (module: string, token: string) => `registry-quarantine:${module}:${token.toLowerCase()}`;
@@ -28,9 +29,14 @@ export interface QuarantineRow {
 export interface ClearRow {
   id: number; module: string; token: string; portal: string; idx: number; reason: string; operator: string;
   state: "pending" | "applied" | "refused"; requested_at: number; resolved_at: number | null; detail: string | null;
+  /** Q1 (migrations/016.sql): the new-record hash the operator acknowledged, or null. */
+  ack_record_hash: string | null;
 }
 export class QuarantineError extends Error {
   override name = "QuarantineError";
+  /** Structured context for the operator (Q1: the old and new records). */
+  readonly detail: Record<string, unknown> | undefined;
+  constructor(message: string, detail?: Record<string, unknown>) { super(message); this.detail = detail; }
 }
 
 /** H22c: Portal 9 keeps its quarantine rows (with the moved launch record) in `p9_quarantine`
@@ -73,7 +79,28 @@ export function quarantines(store: Store, module: string, token?: string): Quara
     : store.db.all<QuarantineRow>(`SELECT * FROM ${table(module)} WHERE ${moduleFilter(module)} AND token = ? ORDER BY id`, ...moduleArgs(module), token.toLowerCase());
 }
 
-export interface ClearRequestInput { module?: string; token: string; index?: number; reason: string; operator: string; now?: number }
+export interface ClearRequestInput { module?: string; token: string; index?: number; reason: string; operator: string; now?: number; ackRecordChange?: boolean }
+
+/** keccak-256 of a P9 launch record's canonical JSON (equals `p9RecordHash` of the parsed record). */
+const p9Hash = (record: string) => keccak256(stringToBytes(canonicalJson(JSON.parse(record))));
+
+/**
+ * Q1 (M's ruling, 2026-10-06d): a P9 launch quarantined as `replaced` by ITSELF, i.e. the same token
+ * is still at the same index but its record changed. Returns both records and the new record's hash
+ * (taken from the position the keeper recorded at that index), or undefined for any other quarantine.
+ */
+export function p9RecordChange(db: Db, token: string): { portal: string; idx: number; oldRecord: unknown; newRecord: unknown; oldRecordHash: string; newRecordHash: string } | undefined {
+  const q = db.get<{ portal: string; idx: number; cause: string; replaced_by: string | null; record: string }>(
+    "SELECT portal, idx, cause, replaced_by, record FROM p9_quarantine WHERE token = ? AND cleared_at IS NULL ORDER BY id DESC LIMIT 1", token);
+  if (!q || q.cause !== "replaced" || q.replaced_by !== token) return undefined;
+  const at = db.get<{ token: string; record: string }>("SELECT token, record FROM p9_launches WHERE portal = ? AND launch_index = ?", q.portal, q.idx);
+  if (!at || at.token !== token) return undefined;
+  return { portal: q.portal, idx: q.idx, oldRecord: JSON.parse(q.record), newRecord: JSON.parse(at.record), oldRecordHash: p9Hash(q.record), newRecordHash: p9Hash(at.record) };
+}
+
+const recordChangeRefusal = (token: string, change: NonNullable<ReturnType<typeof p9RecordChange>>) => new QuarantineError(
+  `${token}: the same token is at index ${change.idx} but its record changed; a clear needs --ack-record-change (compare the old and new records)`,
+  { token, index: change.idx, oldRecord: change.oldRecord, newRecord: change.newRecord, oldRecordHash: change.oldRecordHash, newRecordHash: change.newRecordHash });
 
 function checkRequest(input: { token?: string; index?: number; reason: string; operator: string }): void {
   if (input.token !== undefined && !isAddress(input.token, { strict: false })) throw new QuarantineError(`invalid token address ${input.token}`);
@@ -83,7 +110,7 @@ function checkRequest(input: { token?: string; index?: number; reason: string; o
 }
 
 /** Inside the caller's transaction: file one pending request for one quarantined launch. */
-function fileClear(db: Db, module: string, token: string, index: number | undefined, reason: string, operator: string, now: number) {
+function fileClear(db: Db, module: string, token: string, index: number | undefined, reason: string, operator: string, now: number, ackRecordChange = false) {
   const latest = db.get<{ portal: string; idx: number; cause: string; detail: string }>(`SELECT portal, idx, cause, detail FROM ${table(module)} WHERE ${moduleFilter(module)} AND token = ? AND cleared_at IS NULL ORDER BY id DESC LIMIT 1`, ...moduleArgs(module), token);
   if (!latest) throw new QuarantineError(`${token}: this launch is not quarantined; nothing to clear`);
   const open = db.get<{ id: number }>("SELECT id FROM registry_quarantine_clears WHERE module = ? AND token = ? AND state = 'pending'", module, token);
@@ -92,18 +119,28 @@ function fileClear(db: Db, module: string, token: string, index: number | undefi
   const nowAt = latest.cause === "moved" ? (JSON.parse(latest.detail) as { nowAt?: { portal?: string; index?: unknown } }).nowAt : undefined;
   const moved = nowAt && nowAt.portal === latest.portal && Number.isSafeInteger(nowAt.index) ? nowAt.index as number : undefined;
   const idx = index ?? moved ?? latest.idx;
-  const id = Number(db.run(`INSERT INTO registry_quarantine_clears (module, token, portal, idx, reason, operator, requested_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`, module, token, latest.portal, idx, reason.trim(), operator.trim(), now).lastInsertRowid);
-  return { id, token, portal: latest.portal, idx };
+  // Q1: a same-token record change clears by token only with an explicit acknowledgment, bound to the new record shown.
+  const change = module === P9_MODULE ? p9RecordChange(db, token) : undefined;
+  if (ackRecordChange) {
+    if (module !== P9_MODULE) throw new QuarantineError("--ack-record-change applies to Portal 9 only (P6/P7 positions carry no record to change)");
+    if (!change) throw new QuarantineError(`${token}: --ack-record-change applies only to a launch whose record changed under the same token at the same index; this one did not`);
+    if (idx !== change.idx) throw new QuarantineError(`${token}: --ack-record-change clears at the quarantined index ${change.idx} only`);
+  } else if (change && idx === change.idx) {
+    throw recordChangeRefusal(token, change);
+  }
+  const ack = ackRecordChange ? change!.newRecordHash : null;
+  const id = Number(db.run(`INSERT INTO registry_quarantine_clears (module, token, portal, idx, reason, operator, requested_at, ack_record_hash)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, module, token, latest.portal, idx, reason.trim(), operator.trim(), now, ack).lastInsertRowid);
+  return { id, token, portal: latest.portal, idx, ...(ack ? { ackRecordHash: ack, oldRecordHash: change!.oldRecordHash } : {}) };
 }
 
 /** File a clear request. Refuses unless the token is quarantined now. */
-export function requestQuarantineClear(store: Store, input: ClearRequestInput): { id: number; portal: string; idx: number } {
+export function requestQuarantineClear(store: Store, input: ClearRequestInput): { id: number; portal: string; idx: number; ackRecordHash?: string; oldRecordHash?: string } {
   checkRequest(input);
   const now = input.now ?? Date.now();
   return store.tx(db => {
-    const { id, portal, idx } = fileClear(db, input.module ?? "p6p7", input.token.toLowerCase(), input.index, input.reason, input.operator, now);
-    return { id, portal, idx };
+    const { token: _t, ...filed } = fileClear(db, input.module ?? "p6p7", input.token.toLowerCase(), input.index, input.reason, input.operator, now, input.ackRecordChange === true);
+    return filed;
   });
 }
 
@@ -117,7 +154,7 @@ export interface BulkClearInput { module?: string; tokens?: string[]; all?: bool
  * token files none) or `all` (every quarantined launch of the module, optionally of one portal;
  * a launch that already has a pending request is skipped and reported).
  */
-export function requestQuarantineClears(store: Store, input: BulkClearInput): { filed: { id: number; token: string; portal: string; idx: number }[]; skipped: { token: string; why: string }[] } {
+export function requestQuarantineClears(store: Store, input: BulkClearInput): { filed: { id: number; token: string; portal: string; idx: number }[]; skipped: { token: string; why: string; [k: string]: unknown }[] } {
   const module = input.module ?? "p6p7", now = input.now ?? Date.now();
   checkRequest(input);
   if (input.all === (input.tokens !== undefined)) throw new QuarantineError("give either a token list or all, not both");
@@ -136,10 +173,13 @@ export function requestQuarantineClears(store: Store, input: BulkClearInput): { 
       AND id = (SELECT max(id) FROM ${table(module)} r WHERE r.token = q.token AND r.cleared_at IS NULL${module === P9_MODULE ? "" : " AND r.module = q.module"}) ORDER BY id`, ...moduleArgs(module));
     const candidates = latest.filter(r => portal === undefined || r.portal === portal).map(r => r.token);
     if (!candidates.length) throw new QuarantineError(`no quarantined ${module} launch${portal ? ` on portal ${portal}` : ""}`);
-    const filed: { id: number; token: string; portal: string; idx: number }[] = [], skipped: { token: string; why: string }[] = [];
+    const filed: { id: number; token: string; portal: string; idx: number }[] = [], skipped: { token: string; why: string; [k: string]: unknown }[] = [];
     for (const token of candidates) {
       const open = db.get<{ id: number }>("SELECT id FROM registry_quarantine_clears WHERE module = ? AND token = ? AND state = 'pending'", module, token);
+      // Q1: a same-token record change is acknowledged one launch at a time, never in bulk.
+      const change = module === P9_MODULE && !open ? p9RecordChange(db, token) : undefined;
       if (open) skipped.push({ token, why: `request ${open.id} is already pending` });
+      else if (change) skipped.push({ token, why: "record changed under the same token; clear it alone with --ack-record-change", ...recordChangeRefusal(token, change).detail });
       else filed.push(fileClear(db, module, token, undefined, input.reason, input.operator, now));
     }
     return { filed, skipped };

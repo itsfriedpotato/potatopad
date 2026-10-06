@@ -72,8 +72,21 @@ export function applyP9Clear(store: Store, req: ClearRow, fresh: Launch | undefi
         const q = activeP9Quarantine(db, req.token);
         if (!q)
             return refuse({ why: 'launch is no longer quarantined' });
-        if (!fresh || canonicalJson(fresh) !== canonicalJson(JSON.parse(q.record)))
-            return refuse({ why: 'launch is still not live at that index', observed: fresh?.token.toLowerCase() ?? null, observedRecordHash: fresh ? p9RecordHash(fresh) : null });
+        if (!fresh)
+            return refuse({ why: 'launch is still not live at that index', observed: null, observedRecordHash: null });
+        const sameRecord = canonicalJson(fresh) === canonicalJson(JSON.parse(q.record));
+        const sameToken = fresh.token.toLowerCase() === req.token;
+        // Q1 (M's ruling, 2026-10-06d): the same token with a changed record clears by token only when the
+        // operator acknowledged the change, and only for the exact new record they were shown.
+        const acked = sameToken && !sameRecord && req.ack_record_hash !== null && p9RecordHash(fresh) === req.ack_record_hash;
+        if (sameToken && !sameRecord && !acked)
+            return refuse({ why: req.ack_record_hash === null
+                    ? 'the same token is live at that index but its record changed; file a new request with --ack-record-change'
+                    : 'the record at that index is not the one acknowledged; file a new request with --ack-record-change',
+                oldRecord: JSON.parse(q.record), newRecord: JSON.parse(canonicalJson(fresh)), oldRecordHash: p9RecordHash(JSON.parse(q.record)), newRecordHash: p9RecordHash(fresh),
+                ...(req.ack_record_hash !== null ? { acknowledgedRecordHash: req.ack_record_hash } : {}) });
+        if (!sameRecord && !acked)
+            return refuse({ why: 'launch is still not live at that index', observed: fresh.token.toLowerCase(), observedRecordHash: p9RecordHash(fresh) });
         const at = db.get<{ token: string; record: string }>('SELECT token, record FROM p9_launches WHERE portal=? AND launch_index=?', req.portal, req.idx);
         if (!at)
             return refuse({ why: 'that index is not recorded yet; file a new request after the next discovery pass' });
@@ -81,7 +94,8 @@ export function applyP9Clear(store: Store, req: ClearRow, fresh: Launch | undefi
             return refuse({ why: 'that index is still recorded for another launch; file a new request after the next discovery pass', recorded: at.token });
         db.run('UPDATE p9_quarantine SET cleared_at = ?, cleared_by = ? WHERE token = ? AND cleared_at IS NULL', now, req.id, req.token);
         db.run("UPDATE alerts SET state = 'resolved' WHERE key = ? AND state = 'firing'", quarantineAlertKey(P9_MODULE, req.token));
-        db.run("UPDATE registry_quarantine_clears SET state = 'applied', resolved_at = ?, detail = ? WHERE id = ?", now, JSON.stringify({ live: true, index: req.idx, block }), req.id);
+        db.run("UPDATE registry_quarantine_clears SET state = 'applied', resolved_at = ?, detail = ? WHERE id = ?", now,
+            JSON.stringify({ live: true, index: req.idx, block, ...(acked ? { recordChangeAcknowledged: { oldRecordHash: p9RecordHash(JSON.parse(q.record)), newRecordHash: req.ack_record_hash } } : {}) }), req.id);
         return 'applied';
     });
 }
