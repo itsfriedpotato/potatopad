@@ -88,6 +88,43 @@ export class AllEndpointsFailed extends Error {
   }
 }
 
+/**
+ * AUDIT D-3 (step 3b): an answer every honest endpoint gives identically for the same call. It is the
+ * CALL's fault, not the endpoint's: it never counts against health, never sets a backoff, and never
+ * starts another failover round. Classified by code and method only (no text is read):
+ *  - "unsupported": -32601 method not found. Remembered per endpoint and method until the next probe.
+ *  - "invalid": -32602 / -32600 on a call that is not eth_getLogs (there they mean "range too large").
+ *  - "revert": a data-less -32000 from an execution method (geth answers a revert with no reason this way).
+ */
+export type DeterministicKind = "unsupported" | "invalid" | "revert";
+export const EXECUTION_METHODS: ReadonlySet<string> = new Set(["eth_call", "eth_estimateGas", "eth_createAccessList", "eth_simulateV1"]);
+
+export function deterministicKind(method: string, f: EndpointFailure): DeterministicKind | undefined {
+  if (f.cls !== "rpc-error" || f.rpcCode === undefined || method === "eth_getLogs" || method === "batch") return undefined;
+  if (f.rpcCode === -32601) return "unsupported";
+  if (f.rpcCode === -32602 || f.rpcCode === -32600) return "invalid";
+  if (f.rpcCode === -32000 && EXECUTION_METHODS.has(method)) return "revert";
+  return undefined;
+}
+
+/**
+ * Every endpoint that answered gave the same deterministic error. Extends AllEndpointsFailed so every
+ * caller that already fails closed on unavailability keeps doing so; the class and `kind` let the crank
+ * raise a specific alert (an unsupported eth_simulateV1 stops P9 sends with a critical alert).
+ */
+export class DeterministicRpcError extends AllEndpointsFailed {
+  readonly kind: DeterministicKind;
+  readonly method: string;
+  readonly code: number;
+  constructor(method: string, kind: DeterministicKind, code: number, attempts: { endpoint: string; cls: FailureClass; message: string }[]) {
+    super(method, attempts, `every endpoint answered ${code} (${kind})`);
+    this.name = kind === "unsupported" ? "MethodUnsupported" : "DeterministicRpcError";
+    this.kind = kind;
+    this.method = method;
+    this.code = code;
+  }
+}
+
 export class MethodNotAllowed extends Error {
   constructor(method: string) {
     super(`${method} is not on the RPC allowlist`);

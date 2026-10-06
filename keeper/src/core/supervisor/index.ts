@@ -41,16 +41,29 @@ export function onShutdownSignals(start: () => void, log?: Logger): void {
   process.on("SIGINT", handler);
 }
 
-/** One invocation at a time, interruptible backoff, no 24-hour self-exit. */
-export async function loop(name: string, work: () => Promise<void>, interval: number, signal: AbortSignal, log: Logger) {
+/** Something that can wake a backing-off loop early (step 3b, L2): the RPC pool's "calls succeed again". */
+export interface Wake {
+  onRecovered(fn: () => void): () => void;
+}
+
+/**
+ * One invocation at a time, interruptible backoff, no 24-hour self-exit. L2 (step 3b): a loop backing
+ * off after failures is woken when `wake` reports recovery, and its backoff resets, so an RPC outage
+ * heals in seconds instead of up to 60 s per loop.
+ */
+export async function loop(name: string, work: () => Promise<void>, interval: number, signal: AbortSignal, log: Logger, wake?: Wake) {
   let failures = 0;
   while (!signal.aborted) {
     try { await work(); failures = 0; } catch (error) { failures++; log.error("loop-failed", { process: name, error }); }
     if (signal.aborted) break;
-    await new Promise<void>(resolve => {
-      const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
-      const timer = setTimeout(done, Math.min(60_000, interval * 2 ** Math.min(failures, 6)));
-      signal.addEventListener("abort", done, { once: true });
+    const woke = await new Promise<boolean>(resolve => {
+      let off: (() => void) | undefined;
+      const done = (early: boolean) => { clearTimeout(timer); off?.(); signal.removeEventListener("abort", abort); resolve(early); };
+      const abort = () => done(false);
+      const timer = setTimeout(() => done(false), Math.min(60_000, interval * 2 ** Math.min(failures, 6)));
+      signal.addEventListener("abort", abort, { once: true });
+      if (failures > 0 && wake) off = wake.onRecovered(() => done(true));
     });
+    if (woke) failures = 0;
   }
 }

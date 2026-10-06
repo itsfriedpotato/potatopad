@@ -31,7 +31,7 @@ const lanes: Lane[] = [];
 const releaseAll = () => { for (const lane of lanes) { try { lane.close(); } catch { /* store may be gone */ } } };
 const beat = heartbeat(store, 'keeper-holder', () => { releaseAll(); process.exit(1); });
 onShutdownSignals(() => abort.abort(), log);
-const rpc = new RpcPool({ chainId: cfg.chainId, endpoints: cfg.rpc.endpoints, timeoutMs: cfg.rpc.timeoutMs, logger: log });
+const rpc = new RpcPool({ chainId: cfg.chainId, endpoints: cfg.rpc.endpoints, timeoutMs: cfg.rpc.timeoutMs, deadlineMs: cfg.rpc.deadlineMs, logger: log });
 const runtime = new HolderRuntime(store, rpc, policy);
 try {
     if (Object.keys(policy.p6p7FromBlock).length && (!cfg.modules.p6p7 || cfg.modules.p6p7.mode === 'OFF'))

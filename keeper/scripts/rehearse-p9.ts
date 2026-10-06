@@ -133,6 +133,15 @@ export interface RehearsalOptions {
     output: string;
     passes: number;
 }
+/**
+ * The rehearsal's one-endpoint pool (exported so the step-3b test drives exactly this construction).
+ * Step 3b: the GK15 dry run on a forked node failed here with "AllEndpointsFailed: eth_getLogs ... after 0
+ * attempt(s)": windows reaching pre-fork history time out upstream, and the probe read those timeouts as
+ * "inconclusive", leaving no usable range or depth. The pool now reads a timeout on a size rung as "too big".
+ */
+export function rehearsalPool(local: LocalAnvil) {
+    return new RpcPool({ chainId: 5042, endpoints: [{ url: local.url, canSend: true, priority: 0, logsMaxRange: 500 }], transport: local.transport, logger: nullLogger });
+}
 export async function runRehearsal(options: RehearsalOptions) {
     if (!Number.isSafeInteger(options.passes) || options.passes < 1 || options.passes > 300)
         throw Error('passes must be1..300');
@@ -142,7 +151,7 @@ export async function runRehearsal(options: RehearsalOptions) {
     const local = new LocalAnvil(options.rpc);
     await local.guard();
     const bindings = deploymentBindings(JSON.parse(readFileSync(options.config, 'utf8')), JSON.parse(readFileSync(options.predicted, 'utf8')), options.deploymentBlock);
-    const store = Store.open(options.database), pool = new RpcPool({ chainId: 5042, endpoints: [{ url: local.url, canSend: true, priority: 0, logsMaxRange: 500 }], transport: local.transport, logger: nullLogger });
+    const store = Store.open(options.database), pool = rehearsalPool(local);
     let lane: Lane | undefined;
     const evidence: unknown[] = [];
     const report: Record<string, unknown> = { scope: 'local-Anvil-only', liveDeploymentAcceptance: false, keeper: REHEARSAL_KEEPER, creator: bindings.safe, expectedLaunches: 7, discoveredLaunches: 0, passesCompleted: 0, actions: evidence, dutiesNotDemonstrated: ['seven-launch full fork until run', 'identity recovery/CTO lifecycle', 'hosted restart and seven-day operation'] };

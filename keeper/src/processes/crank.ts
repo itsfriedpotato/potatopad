@@ -21,7 +21,7 @@ import type { WalletSnapshot } from "../core/api/status.ts";
 import { evaluateAlerts, deliverAlerts } from "../core/alerts/engine.ts";
 import { scanP9Factories } from "../modules/p9/factories.ts";
 import { isP9Quarantined } from "../modules/p9/quarantine.ts";
-import { alertText, raiseAlert } from "../core/alerts/index.ts";
+import { alertText, raiseAlert, resolveAlert } from "../core/alerts/index.ts";
 import { GasPlanner } from "../core/gas/index.ts";
 import { Lane, WalletLease } from "../core/sender/index.ts";
 import type { Action, SubmitResult } from "../core/sender/index.ts";
@@ -53,7 +53,7 @@ const fatal = () => { releaseAll(); process.exit(1); };
 setRuntime(store, "crank:starts", [...(getRuntime<number[]>(store, "crank:starts") ?? []).filter(t => Date.now() - t <= 3_600_000).slice(-9), Date.now()]);
 const stopBootHeartbeat = heartbeat(store, "keeper-crank", fatal, 30_000, { phase: "boot" });
 onShutdownSignals(() => controller.abort(), log);
-const rpc = new RpcPool({ chainId: cfg.chainId, endpoints: cfg.rpc.endpoints, timeoutMs: cfg.rpc.timeoutMs, logger: log });
+const rpc = new RpcPool({ chainId: cfg.chainId, endpoints: cfg.rpc.endpoints, timeoutMs: cfg.rpc.timeoutMs, deadlineMs: cfg.rpc.deadlineMs, logger: log });
 const roles = new Map<string, string>();
 try {
     const ledger = ops.ledgerFile ? ledgerPolicy(ops.ledgerFile) : undefined;
@@ -198,6 +198,15 @@ try {
                     error => raiseAlert(store, log, "registry-quarantine-clear:p9", "warn", { error: alertText(error) }));
                 // Factory discovery only feeds markPool candidates: a refused pair must not stop planning.
                 await scanP9Factories(store, log, p9.factories, block);
+                // Step 3b (D-3): every plan and every final-gas preflight needs eth_simulateV1. If no endpoint serves it,
+                // P9 stops planning and sending cleanly with one critical alert (not a per-launch storm, not a generic
+                // warn); discovery above keeps the census fresh, and the endpoints are re-probed every minute.
+                if (!rpc.supports("eth_simulateV1") && !(await rpc.recheckSimulate())) {
+                    raiseAlert(store, log, "rpc:simulate-unsupported", "critical", { endpoints: rpc.snapshot().map(e => ({ endpoint: e.endpoint, state: e.state, simulate: e.caps.simulate, unsupported: e.unsupported })),
+                        note: "no RPC endpoint serves eth_simulateV1 (method not found). P9 needs it for every plan and every final-gas preflight: P9 planning and sends are stopped until an endpoint serves it. Add or switch to an endpoint that supports it." });
+                    return;
+                }
+                resolveAlert(store, "rpc:simulate-unsupported");
                 const launches = p9.store.launches();
                 setRuntime(store, "p9:head", Number(block));
                 setRuntime(store, "p9:discovered-at", Date.now());
@@ -283,7 +292,9 @@ try {
                     }
                 }
             } } : {}),
-    }, controller.signal, log, fatal);
+        // D-6 (step 3b): unmeasured capabilities (a 429 burst during the startup probe) are re-measured, not kept until a restart.
+        reprobe: async () => { await rpc.reprobeIncomplete(); },
+    }, controller.signal, log, fatal, rpc);
 }
 finally {
     stopBootHeartbeat();

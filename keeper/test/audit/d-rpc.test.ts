@@ -20,7 +20,6 @@ import type { Transport } from "../../src/core/rpc/transport.ts";
 import { nullLogger } from "../../src/core/log/index.ts";
 import { FakeClock } from "../fakes/arc.ts";
 
-const RUN = process.env.AUDIT_RUN === '1';
 
 const CHAIN = 5042;
 const HEAD = 1_000_000;
@@ -82,7 +81,7 @@ const A = "https://a.test/rpc", B = "https://b.test/rpc";
 
 // ───────────────────────────────────────────── D-1 (M3 refined): findFirst ignores health
 
-test("AUDIT D-1: findFirst stops paying a 50%-flaky preferred endpoint's hangs once it has evidence", { skip: RUN ? false : 'AUDIT D-1: repro, un-skip in step 3' }, async () => {
+test("AUDIT D-1: findFirst stops paying a 50%-flaky preferred endpoint's hangs once it has evidence", async () => {
   // soak chaos 5b: endpoint 0 answers 50 % of requests with a third each of HTTP 502, -32603 and a hang.
   const clock = new FakeClock();
   let seed = 7, flaky = false;
@@ -129,7 +128,7 @@ function rpcServer(onCall: (r: Rpc) => unknown | "HANG"): Promise<{ url: string;
   });
 }
 
-test("AUDIT D-2: broadcast returns once a send endpoint accepted, not after a hung one times out", { skip: RUN ? false : 'AUDIT D-2: repro, un-skip in step 3' }, async () => {
+test("AUDIT D-2: broadcast returns once a send endpoint accepted, not after a hung one times out", async () => {
   const HASH = h32("cd");
   const base = (r: Rpc) => (r.method === "eth_chainId" ? hex(CHAIN) : r.method === "eth_blockNumber" ? hex(HEAD) : r.method === "eth_getLogs" ? [] : null);
   const a = await rpcServer((r) => (r.method === "eth_sendRawTransaction" ? "HANG" : base(r)));
@@ -151,7 +150,7 @@ test("AUDIT D-2: broadcast returns once a send endpoint accepted, not after a hu
 
 // ───────────────────────────────────────────── D-3 (H): one deterministic error benches every endpoint
 
-test("AUDIT D-3: an error every endpoint returns identically does not bench the whole pool", { skip: RUN ? false : 'AUDIT D-3: repro, un-skip in step 3' }, async () => {
+test("AUDIT D-3: an error every endpoint returns identically does not bench the whole pool", async () => {
   // e.g. eth_simulateV1 unsupported (-32601) on every endpoint: P9 preflight calls it on every send
   // (modules/p9/simulation.ts:21). The same holds for a data-less geth revert (-32000) or a -32602.
   const clock = new FakeClock();
@@ -167,7 +166,7 @@ test("AUDIT D-3: an error every endpoint returns identically does not bench the 
 
 // ───────────────────────────────────────────── D-4 (M): a lagging endpoint truncates getLogs silently
 
-test("AUDIT D-4: getLogs is not served by an endpoint whose head is below the window", { skip: RUN ? false : 'AUDIT D-4: repro, un-skip in step 3' }, async () => {
+test("AUDIT D-4: getLogs is not served by an endpoint whose head is below the window", async () => {
   // A: widest range (preferred for getLogs, pool.ts:330) but 100 blocks behind; like geth it clamps
   // toBlock to its own head and answers [] for blocks it has not seen. B: current head, holds the log.
   const clock = new FakeClock();
@@ -211,7 +210,7 @@ test("AUDIT D-5: findFirst does not return a receipt whose block another endpoin
 
 // ───────────────────────────────────────────── D-6 (M): incomplete probes are never re-run
 
-test("AUDIT D-6: an endpoint whose startup probe was rate-limited regains getLogs without a restart", { skip: RUN ? false : 'AUDIT D-6: repro, un-skip in step 3' }, async () => {
+test("AUDIT D-6: an endpoint whose startup probe was rate-limited regains getLogs without a restart", async () => {
   // Measured 2026-10-05: rpc.mainnet.arc.io answered HTTP 429 to every getLogs rung during the probe.
   const clock = new FakeClock();
   let limited = true;
@@ -230,7 +229,7 @@ test("AUDIT D-6: an endpoint whose startup probe was rate-limited regains getLog
 
 // ───────────────────────────────────────────── D-7 (M): health bookkeeping is O(window) per call
 
-test("AUDIT D-7: picking an endpoint costs the same at 20k samples in the window as at 0", { skip: RUN ? false : 'AUDIT D-7: repro, un-skip in step 3' }, async () => {
+test("AUDIT D-7: picking an endpoint costs the same at 20k samples in the window as at 0", async () => {
   // Health.view() filters and sorts the whole 5-minute window (health.ts:53-61); #pick calls it from the
   // sort comparator on every request with >= 2 endpoints (pool.ts:324-332). Soak N=50: ~208 calls/s.
   const clock = new FakeClock();

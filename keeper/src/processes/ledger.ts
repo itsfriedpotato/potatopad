@@ -9,7 +9,7 @@ import { LedgerRuntime, ledgerPolicy } from '../modules/ledger/runtime.ts';
 const policyFile = process.argv[2] ?? operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? '').ledgerFile;
 const policy = ledgerPolicy(policyFile ?? '');
 const cfg = loadConfig(), log = createLogger({ level: cfg.logLevel });
-const store = Store.open(cfg.dbPath), rpc = new RpcPool({ endpoints: cfg.rpc.endpoints.map(e => ({ ...e, canSend: false })), chainId: cfg.chainId, timeoutMs: cfg.rpc.timeoutMs, logger: log });
+const store = Store.open(cfg.dbPath), rpc = new RpcPool({ endpoints: cfg.rpc.endpoints.map(e => ({ ...e, canSend: false })), chainId: cfg.chainId, timeoutMs: cfg.rpc.timeoutMs, deadlineMs: cfg.rpc.deadlineMs, logger: log });
 const abort = new AbortController();
 onShutdownSignals(() => abort.abort(), log);
 const stop = heartbeat(store, 'keeper-ledger', () => process.exit(1));

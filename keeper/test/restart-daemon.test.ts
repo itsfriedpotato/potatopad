@@ -40,7 +40,8 @@ test('actual crank SIGKILL/restart restores recorded registry and resumes head c
             const reply = (result: unknown) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result })); };
             if (!Array.isArray(rpc) && rpc.method === 'eth_blockNumber') return reply('0x' + head.toString(16));
             if (!Array.isArray(rpc) && rpc.method === 'eth_getBlockByNumber') return reply({ hash, timestamp: '0x1' });
-            if (!Array.isArray(rpc) && rpc.method === 'eth_getLogs' && rpc.params[0].address !== PROBE_ADDRESS) {
+            if (!Array.isArray(rpc) && rpc.method === 'eth_getLogs' && rpc.params[0].address !== PROBE_ADDRESS && !(Array.isArray(rpc.params[0].address) && rpc.params[0].address[0] === PROBE_ADDRESS)) {
+                // Step 3b: the startup probe also measures the address-list limit with lists that start at PROBE_ADDRESS.
                 const f = rpc.params[0]; businessRanges.push({ from: Number(BigInt(f.fromBlock)), to: Number(BigInt(f.toBlock)) });
                 return reply([]);
             }

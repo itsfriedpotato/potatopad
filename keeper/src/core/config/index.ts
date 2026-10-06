@@ -34,6 +34,9 @@ export interface EndpointConfig {
   /** Upper bounds. The startup probe measures; config can only lower. */
   logsMaxRange?: number;
   batchMax?: number;
+  /** Step 3b: topic0 and address list sizes per eth_getLogs filter (provider limits are unknown until measured). */
+  logsMaxTopics?: number;
+  logsMaxAddresses?: number;
 }
 
 export interface ModuleConfig {
@@ -62,9 +65,12 @@ export interface KeeperConfig {
   dbPath: string;
   logLevel: Level;
   send: boolean;
-  rpc: { endpoints: EndpointConfig[]; timeoutMs: number };
+  /** deadlineMs: hard cap on one call, failover included (step 3b, D-14). multicall: Multicall3 address, or null when disabled. */
+  rpc: { endpoints: EndpointConfig[]; timeoutMs: number; deadlineMs: number; multicall: string | null };
   modules: Partial<Record<ModuleName, ModuleConfig>>;
   sender: SenderConfig | undefined;
+  /** Step 3b (F-1/F-2): settled journal history older than this is archived and pruned. */
+  retentionDays: number;
 }
 
 export class ConfigError extends Error {
@@ -86,7 +92,10 @@ const ENV_KEYS = new Set([
   "KEEPER_RPC_URLS",
   "KEEPER_RPC_SEND_URLS",
   "KEEPER_RPC_TIMEOUT_MS",
+  "KEEPER_RPC_DEADLINE_MS",
   "KEEPER_RPC_CAPS",
+  "KEEPER_MULTICALL3",
+  "KEEPER_RETENTION_DAYS",
   "KEEPER_MODULES_DIR",
   // GK-2
   "KEEPER_KEYSTORES",
@@ -180,25 +189,30 @@ function urls(problems: string[], name: string, raw: string | undefined): string
   return out;
 }
 
+type CapEntry = { logsMaxRange?: number; batchMax?: number; logsMaxTopics?: number; logsMaxAddresses?: number };
+
 /**
- * KEEPER_RPC_CAPS lowers measured caps per host: "host=logs:1000/batch:3;host2=logs:100".
- * Keyed by host so the value never repeats a URL path that may carry an API key.
+ * KEEPER_RPC_CAPS lowers measured caps per host: "host=logs:1000/batch:3/topics:4/addresses:10;host2=logs:100".
+ * Keyed by host so the value never repeats a URL path that may carry an API key. Every limit is also
+ * measured at startup; a configured value can only lower what the probe measured.
  */
-function caps(problems: string[], raw: string | undefined): Map<string, { logsMaxRange?: number; batchMax?: number }> {
-  const m = new Map<string, { logsMaxRange?: number; batchMax?: number }>();
+function caps(problems: string[], raw: string | undefined): Map<string, CapEntry> {
+  const m = new Map<string, CapEntry>();
   for (const part of String(raw ?? "").split(";").map((s) => s.trim()).filter(Boolean)) {
     const [host, spec] = part.split("=");
     if (!host || !spec) {
       problems.push(`KEEPER_RPC_CAPS: cannot parse ${JSON.stringify(part)}`);
       continue;
     }
-    const entry: { logsMaxRange?: number; batchMax?: number } = {};
+    const entry: CapEntry = {};
     for (const kv of spec.split("/")) {
       const [k, v] = kv.split(":");
       const n = Number(v);
       if (!v || !/^\d+$/.test(v) || n < 1) problems.push(`KEEPER_RPC_CAPS: ${host}: bad value ${JSON.stringify(kv)}`);
       else if (k === "logs") entry.logsMaxRange = n;
       else if (k === "batch") entry.batchMax = n;
+      else if (k === "topics") entry.logsMaxTopics = n;
+      else if (k === "addresses") entry.logsMaxAddresses = n;
       else problems.push(`KEEPER_RPC_CAPS: ${host}: unknown cap ${JSON.stringify(k)}`);
     }
     m.set(host.toLowerCase(), entry);
@@ -264,6 +278,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
   if (!["debug", "info", "warn", "error"].includes(level)) problems.push(`KEEPER_LOG_LEVEL must be debug|info|warn|error`);
   const send = bool01(problems, "KEEPER_SEND", env["KEEPER_SEND"]);
   const timeoutMs = intIn(problems, "KEEPER_RPC_TIMEOUT_MS", env["KEEPER_RPC_TIMEOUT_MS"], 15_000, 1_000, 120_000);
+  // Step 3b (D-14): a hard cap on one call, failover included. Default 30 s, so the default 60 s lease TTL is 2× it (B-L3).
+  const deadlineMs = intIn(problems, "KEEPER_RPC_DEADLINE_MS", env["KEEPER_RPC_DEADLINE_MS"], 30_000, 1_000, 300_000);
+  if (deadlineMs < timeoutMs) problems.push(`KEEPER_RPC_DEADLINE_MS (${deadlineMs}) must be at least KEEPER_RPC_TIMEOUT_MS (${timeoutMs})`);
+  // Step 3b (O-4): per-pass reads go through Multicall3 aggregate3 (deployed on Arc, measured 2026-10-06). "off" disables it;
+  // the crank also checks for code at the address at startup and falls back to plain eth_call if there is none.
+  const mcRaw = (env["KEEPER_MULTICALL3"] ?? "0xca11bde05977b3631167028862be2a173976ca11").trim();
+  let multicall: string | null = null;
+  if (mcRaw.toLowerCase() !== "off") {
+    if (!/^0x[0-9a-fA-F]{40}$/.test(mcRaw)) problems.push(`KEEPER_MULTICALL3 must be an address or "off", got ${JSON.stringify(mcRaw)}`);
+    else multicall = mcRaw.toLowerCase();
+  }
 
   const readUrls = urls(problems, "KEEPER_RPC_URLS", env["KEEPER_RPC_URLS"]);
   if (readUrls.length === 0) problems.push("KEEPER_RPC_URLS needs at least one endpoint");
@@ -293,11 +318,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
       }
   }
 
+  // Step 3b (F-1/F-2, F-8): retention of settled history, in days (decimals allowed). Production floor 7 days; only the
+  // anvil dev chain (31337, the soak harness) may go lower, so a soak can show disk flattening within hours.
+  const retRaw = env["KEEPER_RETENTION_DAYS"] ?? "14";
+  const retentionDays = Number(retRaw);
+  const retFloor = chainId === 31337 ? 0.001 : 7;
+  if (!/^\d+(\.\d+)?$/.test(retRaw) || !(retentionDays >= retFloor) || retentionDays > 3650)
+    problems.push(`KEEPER_RETENTION_DAYS must be a number of days in [${retFloor}, 3650], got ${JSON.stringify(retRaw)}`);
+
   const sender = senderConfig(problems, env);
   if (sender && sendUrls.size === 0) problems.push("KEEPER_KEYSTORES is set but KEEPER_RPC_SEND_URLS is empty: nothing could broadcast");
+  // Audit B-L3: the lease must outlive two full RPC deadlines, so one stalled call can never let it lapse.
+  if (sender && sender.leaseTtlMs < 2 * deadlineMs)
+    problems.push(`KEEPER_LEASE_TTL_MS (${sender.leaseTtlMs}) must be at least 2 × KEEPER_RPC_DEADLINE_MS (${deadlineMs})`);
 
   if (problems.length) throw new ConfigError(problems);
-  return { chainId, dbPath, logLevel: level, send, rpc: { endpoints, timeoutMs }, modules, sender };
+  return { chainId, dbPath, logLevel: level, send, rpc: { endpoints, timeoutMs, deadlineMs, multicall }, modules, sender, retentionDays };
 }
 
 /** The only answer to "may this module sign?". Both switches must be on. */

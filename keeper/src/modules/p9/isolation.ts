@@ -16,7 +16,7 @@ import type { Store } from "../../core/store/index.ts";
 import type { Logger } from "../../core/log/index.ts";
 import { getRuntime, setRuntime } from "../../core/api/observations.ts";
 import { alertText, raiseAlert, resolveAlert } from "../../core/alerts/index.ts";
-import { AllEndpointsFailed } from "../../core/rpc/errors.ts";
+import { AllEndpointsFailed, DeterministicRpcError } from "../../core/rpc/errors.ts";
 
 export interface Isolation { reason: string; since: number; fails: number; retryAt: number }
 export const ISOLATION_BACKOFF_MS = 30_000;
@@ -34,9 +34,13 @@ export function isolatedUntil(store: Store, token: string, now = Date.now()): Is
   return r && r.retryAt > now ? r : undefined;
 }
 
-/** Record one failed plan of `token`. Rethrows RPC unavailability (not a launch fault). */
+/**
+ * Record one failed plan of `token`. Rethrows RPC unavailability (not a launch fault). Step 3b (D-3): a
+ * deterministic answer (a data-less revert, invalid params) IS this launch's fault and is isolated like a
+ * revert; only "method unsupported" stays global (the crank stops P9 with a critical alert for it).
+ */
 export function isolate(store: Store, log: Logger, token: string, error: unknown, now = Date.now()): Isolation {
-  if (error instanceof AllEndpointsFailed) throw error;
+  if (error instanceof AllEndpointsFailed && !(error instanceof DeterministicRpcError && error.kind !== "unsupported")) throw error;
   const prior = getRuntime<Isolation>(store, key(token));
   const fails = (prior?.fails ?? 0) + 1;
   const reason = alertText(error);
