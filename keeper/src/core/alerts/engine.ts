@@ -26,6 +26,7 @@ export function evaluateAlerts(store: Store, log: Logger, s: KeeperStatus, now =
   // Stale snapshots cannot clear balance/backlog alerts using old observations.
   if (s.observationsStale) return;
   for (const p of s.portals) {
+    check(`targets-stale:${p.portal}`,p.targetsKnown===false);
     check(`census-stale:${p.portal}`, p.censusAt === null || now - p.censusAt > 1_800_000);
     check(`tail-stale:${p.portal}`, p.tailAt === null || now - p.tailAt > 300_000);
     check(`registry-gap:${p.portal}`, p.registryExpected !== null && p.registrySeen < p.registryExpected, 300_000, { seen: p.registrySeen, expected: p.registryExpected });

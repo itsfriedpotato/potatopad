@@ -17,6 +17,7 @@ export interface PortalSnapshot {
   censusAt: number | null;
   tailAt: number | null;
   targets: number;
+  targetsKnown?: boolean;
   largeLaunches: { token: string; valueUsd: number; waitingSince: number }[];
   oldestLargeTargetAt: number | null;
 }

@@ -252,7 +252,7 @@ test('included crank scheduling recovers after restart and older late receipts c
 });
 
 test('P9 status keeps six escrow lanes exact and separated by quote; partial/stale totals stay unknown',async()=>{
-    const {observeP9Lanes,p9Snapshot}=await import('../src/modules/p9/status.ts');
+    const {observeP9Lanes,p9Snapshot,recordP9Plan}=await import('../src/modules/p9/status.ts');
     const {setRuntime}=await import('../src/core/api/observations.ts');
     const f=fixture({creatorAccrued:10n,creatorDrawn:3n,laneAccrued:20n,dividendSpent:5n,laneBudget:9007199254740993n,owedTreasury:2n});
     const module=new P9Module(f.planner);
@@ -267,6 +267,21 @@ test('P9 status keeps six escrow lanes exact and separated by quote; partial/sta
     assert.equal(snapshot.escrowRawByQuote![other.quote]!.creator,'7');
     assert.equal(snapshot.escrowRawByQuote![launch.quote]!.dividends,'15');
     assert.equal(snapshot.creatorCredit,null);
+    assert.equal(snapshot.targetsKnown,false);
+    recordP9Plan(f.s,launch.token,['ready-before-send'],100);
+    recordP9Plan(f.s,other.token,[],100);
+    assert.equal(p9Snapshot(f.s,module,100).targets,1);
+    assert.equal(p9Snapshot(f.s,module,100).targetsKnown,true);
+    assert.equal(p9Snapshot(f.s,module,3600101).targetsKnown,false);
+    assert.equal(p9Snapshot(f.s,module,3600101).targets,1);
+    const {evaluateAlerts}=await import('../src/core/alerts/engine.ts');
+    const {recordSnapshot,status}=await import('../src/core/api/status.ts');
+    const {nullLogger}=await import('../src/core/log/index.ts');
+    for(const now of [100,900100]){
+        recordSnapshot(f.s,{portals:[p9Snapshot(f.s,module,now)],wallets:[],dailyBurnUsd:null},now);
+        evaluateAlerts(f.s,nullLogger,status(f.s,[],now),now);
+    }
+    assert.equal(f.s.db.get<{state:string}>("SELECT state FROM alerts WHERE key='send-idle'")!.state,'firing');
     assert.equal(p9Snapshot(f.s,module,3600101).escrowRawByQuote,null);
     f.s.close();
 });

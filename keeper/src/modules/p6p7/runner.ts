@@ -25,8 +25,11 @@ export async function dispatch(deps: DispatchDeps, lane: PlanningLane = 'normal'
                 price = await deps.priceNow(row);
             }
             catch { /* Only this pool is withheld. */ }
-            if (!gate.check(row, price, now, deps.planner.options.bigUsd).allow)
+            const decision=gate.check(row, price, now, deps.planner.options.bigUsd);
+            if (!decision.allow) {
+                if(decision.reason==='price-unavailable')deps.planner.requeue(row.id,now+30_000,decision.reason);
                 continue;
+            }
             if (selected.length && (row.value_usd > 25 || selected[0]!.value_usd > 25))
                 continue;
         }

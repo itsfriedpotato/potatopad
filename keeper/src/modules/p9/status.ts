@@ -26,6 +26,9 @@ export async function observeP9Lanes(module: P9Module, launch: Launch, block: bi
         return;
     setRuntime(store, key, { block: String(block), at: now, quote: launch.quote, lanes: Object.fromEntries(names.map((name, i) => [name, String(values[i])])) } satisfies Observation, now);
 }
+export function recordP9Plan(store:Store,token:string,targets:readonly string[],now=Date.now()) {
+    setRuntime(store,`p9:plan:${token.toLowerCase()}`,{at:now,targets:[...new Set(targets)]},now);
+}
 export function p9Snapshot(store: Store, module: P9Module, now = Date.now()): PortalSnapshot {
     const launches = module.planner.store.launches(), portal = module.planner.reader.portal!;
     const expected = getRuntime<number>(store, 'p9:registry-expected') ?? null;
@@ -42,13 +45,17 @@ export function p9Snapshot(store: Store, module: P9Module, now = Date.now()): Po
     const block = getRuntime<number>(store, 'p9:head');
     const scans = launches.map(l => module.planner.store.scan(l.token)?.block);
     const lag = block === undefined || scans.some(n => n === undefined) ? null : Math.max(0, ...scans.map(n => block - n!));
+    const plans=launches.map(l=>getRuntime<{at:number;targets:string[]}>(store,`p9:plan:${l.token.toLowerCase()}`));
+    const targetsKnown=expected!==null&&expected>0&&launches.length===expected&&plans.every(p=>p&&p.at<=now&&now-p.at<=3600000);
+    // A stale positive plan remains a backlog warning until refreshed, never a false zero.
+    const targets=new Set(plans.flatMap(p=>p?.targets??[]));
+    for(const row of store.db.all<{targets:string}>("SELECT targets FROM tx_journal WHERE module='p9' AND state='pending'"))
+        for(const target of JSON.parse(row.targets) as string[])targets.add(target);
     return { portal, observedLaunches: rows.filter(Boolean).length, completeCoverage: complete,
         registrySeen: launches.length, registryExpected: expected, followerLag: lag,
         censusAt: getRuntime<number>(store, 'p9:discovered-at') ?? null, tailAt: getRuntime<number>(store, 'p9:followed-at') ?? null,
         collectable: null, unallocatedQuote: null, unallocatedToken: null, creatorCredit: null, holderReserve: null,
         escrowLanes: Object.fromEntries(names.map(n => [n, null])), escrowRawByQuote: complete ? raw : null,
-        targets: store.db.get<{
-            n: number;
-        }>("SELECT count(*) n FROM tx_journal WHERE module='p9' AND state='pending'")!.n,
+        targets: targets.size, targetsKnown,
         largeLaunches: [], oldestLargeTargetAt: null };
 }

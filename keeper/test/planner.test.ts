@@ -279,3 +279,18 @@ test('zero-value or malformed P6P7 event cannot complete queued work',()=>{
     }
     s.close();
 });
+
+test('unpriced top100 are deferred so healthy lower-ranked pool is reached next pass',async()=>{
+    const s=Store.open(':memory:'),p=new Planner(s),registry=new LaunchRegistry(s),l=state().launch;
+    const launches=Array.from({length:101},(_,i)=>({...l,token:addr(i+1),splitter:addr(i+1000),poolId:('0x'+(i+1).toString(16).padStart(64,'0')) as `0x${string}`}));
+    registry.savePage(launches,l.portal,101,1);
+    launches.forEach((launch,i)=>{p.enqueue({...input(i+1,i===100?10:1000,'distribute'),token:launch.token},0);new PriceGate(s).observe(launch.token,1,0);});
+    let submissions=0;
+    const deps={planner:p,registry,priceNow:async(row:TargetRow)=>row.token===launches[100]!.token?1:undefined,
+        submit:async()=>{submissions++;return {status:'refused',reason:'send-off',detail:'test'} as const;}};
+    await dispatch(deps,'normal',1);
+    assert.equal(submissions,0);assert.equal(p.due('normal',1).length,1);
+    await dispatch(deps,'normal',2);
+    assert.equal(submissions,1);
+    s.close();
+});

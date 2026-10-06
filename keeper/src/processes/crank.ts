@@ -21,7 +21,7 @@ import { dailyBurn } from "../core/gasmgr/burn.ts";
 import { routeAction } from "../core/gasmgr/routing.ts";
 import { P6P7Runtime } from "../modules/p6p7/runtime.ts";
 import { setRuntime } from "../core/api/observations.ts";
-import { observeP9Lanes, p9Snapshot } from "../modules/p9/status.ts";
+import { observeP9Lanes, p9Snapshot, recordP9Plan } from "../modules/p9/status.ts";
 import { reconcileP9Receipts } from "../modules/p9/operations.ts";
 import { createP9Runtime } from "../modules/p9/runtime.ts";
 const cfg = loadConfig(), ops = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? "");
@@ -127,7 +127,8 @@ try {
                 if (!wallet)
                     return;
                 const plan = await p9.module.plan(launch, wallet, block, p9.factories.candidates(launch.token));
-                log.info("p9-plan", { token: launch.token, block, actions: plan.actions.length, refused: plan.refused.length });
+                recordP9Plan(store,launch.token,plan.actions.flatMap(a=>a.targets));
+                    log.info("p9-plan", { token: launch.token, block, actions: plan.actions.length, refused: plan.refused.length });
                 if (!lane || !control.allowed("p9"))
                     return;
                 for (const action of plan.actions) {
