@@ -1,0 +1,29 @@
+{
+  "mechanism": "synthetic SSTORE clear",
+  "realInstances": 0,
+  "syntheticSlots": 20,
+  "chainId": 31337,
+  "source": "EIP-3529 refund quotient5",
+  "results": [
+    {
+      "margin": 120,
+      "simulatedNetGas": "95616",
+      "gasLimit": "114740",
+      "receiptGas": "114740",
+      "status": "0x0",
+      "traceGas": 114740,
+      "failed": true,
+      "steps": 0
+    },
+    {
+      "margin": 150,
+      "simulatedNetGas": "95616",
+      "gasLimit": "143424",
+      "receiptGas": "96896",
+      "status": "0x1",
+      "traceGas": 96896,
+      "failed": false,
+      "steps": 0
+    }
+  ]
+}

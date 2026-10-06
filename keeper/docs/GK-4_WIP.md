@@ -11,3 +11,11 @@ Offline:typecheck clean;24/24 GK3+GK4 targeted tests. Real quote replay:7 quotes
 Fork state is **incomplete**: a real collect succeeded at simulatedgas×150% with event proof;120%failed. Investigating possible gasrefund bound, not declaring rootcause yet. First chosen claim simulation returned TransferFailed(); distribute not yet reached. RPC work paused for prioritized audit. Full end-to-end sender/fork acceptance and two independent reviews are pending.
 
 APIs: `new Census(store, reader, {onStates: async(states, block)=>...})`; `createQuotePricer(store,rpc,pin)`; `readLaunchPrice(rpc,launch,pin,quoteUsd)`; `enqueueState(planner,state,valuation,now)`; `dispatch({planner,registry,submit,priceNow},lane,now)`; `planner.reconcileJournal(now)` after sender ticks. Call `recoverReservations()` only during single-owner process startup before dispatch workers. All signing remains behind existing Lane.
+
+## Offline follow-up
+
+156/156 regression tests, zero skipped, passed after pending/reserved identity preservation, failed-big-action cadence and early40-row callback tests. Seven-quote runtime factory memoizes canonical discovery perasset/pin. Pending observations0→positive retain the same targetID, so another wallet cannot bypass the unresolved journal.
+
+A **synthetic mechanism proof**, not live-deployment evidence, isolated the gas problem without using public RPC:20SSTORE clears; access-list simulation reports95,616 netgas; legacy120%limit114,740 runs out of gas;150%limit143,424 succeeds with96,896 netreceiptgas. Opcode-derived gross121,120 produces receipt exactly80% after refund. Access-list simulation itself is1,600grossgas cheaper than the legacy transaction (generated list is not attached to legacy sends).
+
+References: [EIP-3529 refund cap](https://eips.ethereum.org/EIPS/eip-3529), [EIP-2930 access-list charges](https://eips.ethereum.org/EIPS/eip-2930), [EIP-2929 cold accesses](https://eips.ethereum.org/EIPS/eip-2929). Root coordinates correction of GK-2 gas accounting; simply increasing the configured multiplier is not claimed as a completed fix.

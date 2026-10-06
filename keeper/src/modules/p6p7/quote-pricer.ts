@@ -72,5 +72,17 @@ export async function onchainQuotePrices(rpc: ReadRpc, asset: Address, block: nu
 /** Runtime factory: every asset tries actual canonical onchain pools first.
  * Pin callback should return the current observed head (same as the census). */
 export function createQuotePricer(store: Store, rpc: ReadRpc, pin: () => number, now = Date.now): Pricer {
-    return new Pricer(store, { onchain: asset => onchainQuotePrices(rpc, asset, pin()), now });
+    let cachedBlock: number | undefined;
+    const prices = new Map<string, Promise<number[]>>();
+    return new Pricer(store, { onchain: asset => {
+            const block = pin();
+            if (cachedBlock !== block) {
+                prices.clear();
+                cachedBlock = block;
+            }
+            const key = asset.toLowerCase();
+            if (!prices.has(key))
+                prices.set(key, onchainQuotePrices(rpc, asset, block));
+            return prices.get(key)!;
+        }, now });
 }
