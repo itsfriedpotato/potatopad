@@ -1,0 +1,54 @@
+import { decodeFunctionResult, encodeFunctionData, parseAbi } from "viem";
+import type { Address, Hex } from "viem";
+export interface ReadRpc {
+    request(method: string, params: unknown[]): Promise<unknown>;
+}
+export interface ReadCall {
+    target: Address;
+    data: Hex;
+}
+export interface ReadResult {
+    success: boolean;
+    data: Hex;
+}
+export const MULTICALL3: Address = "0xca11bde05977b3631167028862be2a173976ca11";
+export const AGGREGATE3 = parseAbi(["function aggregate3((address target,bool allowFailure,bytes callData)[] calls) payable returns ((bool success,bytes returnData)[] returnData)"]);
+/** Every request is eth_call, pinned, with an explicit caller. No transaction is sent.
+ * Cheap reads cap at 400; collect simulations cap at 40. Failed subcalls remain
+ * failures; short/malformed transport responses are retried then thrown. */
+export class MulticallReader {
+    readonly rpc: ReadRpc;
+    readonly from: Address;
+    readonly address: Address;
+    constructor(rpc: ReadRpc, from: Address, address = MULTICALL3) { this.rpc = rpc; this.from = from; this.address = address; }
+    async read(calls: ReadCall[], block: number, heavy = false): Promise<ReadResult[]> {
+        if (!Number.isSafeInteger(block) || block < 0)
+            throw new Error("a pinned block is required");
+        const out: ReadResult[] = [];
+        const cap = heavy ? 40 : 400;
+        for (let i = 0; i < calls.length; i += cap) {
+            const chunk = calls.slice(i, i + cap);
+            let last: unknown;
+            for (let attempt = 0; attempt < 3; attempt++) {
+                try {
+                    const data = encodeFunctionData({ abi: AGGREGATE3, functionName: "aggregate3", args: [chunk.map(c => ({ target: c.target, allowFailure: true, callData: c.data }))] });
+                    const raw = await this.rpc.request("eth_call", [{ to: this.address, from: this.from, data, gas: "0x1c9c380" }, "0x" + block.toString(16)]);
+                    if (typeof raw !== "string")
+                        throw new Error("aggregate3 response missing");
+                    const rows = decodeFunctionResult({ abi: AGGREGATE3, functionName: "aggregate3", data: raw as Hex });
+                    if (rows.length !== chunk.length)
+                        throw new Error(`partial aggregate3: ${rows.length}/${chunk.length}`);
+                    out.push(...rows.map(r => ({ success: r.success, data: r.returnData })));
+                    last = undefined;
+                    break;
+                }
+                catch (e) {
+                    last = e;
+                }
+            }
+            if (last !== undefined)
+                throw last;
+        }
+        return out;
+    }
+}
