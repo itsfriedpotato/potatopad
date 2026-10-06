@@ -1,0 +1,217 @@
+import { createP9Runtime } from '../src/modules/p9/runtime.ts';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { encodeAbiParameters, encodeEventTopics, zeroAddress } from 'viem';
+import type { Address, Hex } from 'viem';
+import { Store } from '../src/core/store/index.ts';
+import { P9Store } from '../src/modules/p9/persistence.ts';
+import { P9Reader } from '../src/modules/p9/read.ts';
+import type { Launch, Log } from '../src/modules/p9/read.ts';
+import { P9Planner } from '../src/modules/p9/planner.ts';
+import { P9Module } from '../src/modules/p9/module.ts';
+import { P9Simulator, createP9Verifier } from '../src/modules/p9/simulation.ts';
+import { event } from '../src/modules/p9/abi.ts';
+import { p9Action, p9Verifier, verifyP9 } from '../src/modules/p9/receipts.ts';
+import { nativeTopup, nativeTopupVerifier } from '../src/core/topup/index.ts';
+import { GasPlanner } from '../src/core/gas/index.ts';
+const a = (n: number) => ('0x' + n.toString(16).padStart(40, '0')) as Address;
+const H = ('0x' + '11'.repeat(32)) as Hex, W = a(99), TOKEN = a(1), ESC = a(2), EX = a(3);
+const launch: Launch = { token: TOKEN, hook: a(4), escrow: ESC, locker: a(5), quote: a(6), poolId: H, positionId: 1n, tickStart: -1, tickBond: 1, tokenIsToken0: true };
+const addresses = { executor: EX, router: a(10), creatorRegistry: a(11), desk: a(12), lineControl: a(13), quoteRegistry: a(14) };
+function log(contract: Parameters<typeof event>[0], name: string, args: Record<string, unknown>, address: Address): Log {
+    const e = event(contract, name);
+    return { address, topics: encodeEventTopics({ abi: [e], eventName: name, args }) as Hex[], data: encodeAbiParameters(e.inputs.filter(i => !i.indexed), e.inputs.filter(i => !i.indexed).map(i => args[i.name!])), blockNumber: '0xa' };
+}
+console.log('GK13 source population: 11 pinned production ABIs,18 declared action kinds,2 crank groups,4 skip reasons. No deployed P9 address: synthetic behavior tests only. Native transfer integration uses local Anvil only.');
+test('persisted discovery index/pool/token uniqueness, atomic cursor and no lost sold-out holders', () => {
+    const s = Store.open(':memory:'), store = new P9Store(s);
+    store.savePage(a(9), 0n, 2n, [launch], 10n, H);
+    assert.equal(store.cursor(a(9)), 1n);
+    assert.deepEqual(store.launches(), [launch]);
+    assert.throws(() => store.savePage(a(9), 1n, 2n, [launch], 10n, H));
+    assert.equal(store.cursor(a(9)), 1n);
+    const incoming = log('Token', 'Transfer', { from: zeroAddress, to: a(20), value: 100n }, TOKEN);
+    const outgoing = log('Token', 'Transfer', { from: a(20), to: a(21), value: 100n }, TOKEN);
+    store.applyTransfers(TOKEN, 10n, 10n, H, [incoming, outgoing], 10n);
+    assert.deepEqual(store.holders(TOKEN), [a(20), a(21)]);
+    assert.throws(() => store.applyTransfers(TOKEN, 10n, 11n, H, [], 10n), /contiguous/);
+    assert.throws(() => store.applyTransfers(TOKEN, 11n, 11n, H, [{ ...incoming, blockNumber: '0xb', removed: true }], 10n));
+    assert.equal(store.scan(TOKEN)!.block, 10);
+    s.close();
+});
+test('P9 receipt recognizes skipped group/reason but never completes it; exact calldata identities required', () => {
+    const action = p9Action('crankBuy', EX, [TOKEN], 'buy', { token: TOKEN });
+    p9Verifier.validate(action, W);
+    for (let reason = 0; reason < 4; reason++) {
+        const receipt = { status: '0x1', blockNumber: '0xa', logs: [log('LaneExecutor', 'CrankSkipped', { token: TOKEN, group: 0, reason }, EX)] };
+        const v = verifyP9(receipt, JSON.parse(JSON.stringify(action.proof)), 'crankBuy');
+        assert.equal(v.verdict, 'no-proof');
+        assert.deepEqual(v.unproved, ['buy']);
+        assert.deepEqual(v.details, [{ target: 'buy', status: 'skipped', group: 0, reason }]);
+    }
+    const rc = { status: '0x1', blockNumber: '0xa', logs: [log('LaneExecutor', 'Cranked', { token: TOKEN, group: 0, refTick: 0, anchorTickUp: 0, bucketCharge: 1n, bucketLevel: 2n }, EX)] };
+    assert.equal(verifyP9(rc, action.proof, 'crankBuy').verdict, 'proved');
+    assert.throws(() => p9Verifier.validate({ ...action, data: p9Action('crankBuy', EX, [a(88)], 'buy', { token: TOKEN }).data }, W), /argument/);
+    assert.throws(() => p9Verifier.validate({ ...action, value: 1n }, W), /value/);
+});
+test('creator semantic proof survives serialization, checks caller/leg and rejects either activity flag', () => {
+    const action = p9Action('claimCreatorLeg', ESC, [3n, 2n], 'creator', { token: TOKEN, leg: 2n, payee: a(20), caller: W });
+    p9Verifier.validate(action, W);
+    const args = { token: TOKEN, leg: 2n, payee: a(20), caller: W, amount: 2n, selfActive: false, byCreatorOfRecord: false };
+    for (const flag of ['none', 'selfActive', 'byCreatorOfRecord']) {
+        const logs = [log('Escrow', 'CreatorClaimed', { ...args, ...(flag === 'none' ? {} : { [flag]: true }) }, ESC)];
+        assert.equal(verifyP9({ status: '0x1', blockNumber: '0xa', logs }, action.proof, action.kind).verdict, flag === 'none' ? 'proved' : 'no-proof');
+    }
+    assert.throws(() => p9Verifier.validate(action, a(98)), /caller/);
+});
+function fixture(values: Record<string, unknown> = {}) {
+    const s = Store.open(':memory:'), store = new P9Store(s);
+    const reader = new P9Reader({ async request<T>() { return '0x0' as T; } });
+    reader.call = async <T>(...[_c, _to, name, args, _block]: Parameters<P9Reader["call"]>): Promise<T> => {
+        if (name === 'legOwed')
+            return [a(20), 10000, 10n] as T;
+        if (name === 'epochInfo')
+            return [0, 10n, [a(20)], [10000]] as T;
+        return (values[name] ?? ({ creatorOfRecord: a(22), payeesOf: [a(20)], currentEpoch: 2n, isExcluded: false, pendingOf: 10n }[name as string])) as T;
+    };
+    const planner = new P9Planner(reader, store, addresses, [W], { floorRaw: { [launch.quote]: 1n }, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage: 2 }, { async simulate() { return { status: '0x1', blockNumber: '0xb', logs: [] }; } });
+    return { s, store, reader, planner };
+}
+test('R-CR-7 startup/pass guard rejects creator/current or historical payee; closed epochs rotate', async () => {
+    const f = fixture();
+    await f.planner.assertWallets([launch], 10n);
+    const page = await f.planner.creators(launch, W, 10n, 0n);
+    assert.equal(page.actions.length, 2);
+    assert.equal(page.nextEpoch, 2n);
+    assert.equal((await f.planner.creators(launch, W, 10n, 2n)).nextEpoch, 0n);
+    const old = f.reader.call;
+    f.reader.call = async <T>(...[c, t, n, a, b]: Parameters<P9Reader["call"]>) => n === 'creatorOfRecord' ? W as T : old(c, t, n, a, b);
+    await assert.rejects(f.planner.assertWallets([launch], 10n), /R-CR-7/);
+    f.s.close();
+});
+test('dividends include zero-balance ex-holders by pendingOf and never read balanceOf', async () => {
+    const f = fixture();
+    const actions = await f.planner.dividends(launch, W, 10n, [a(20)]);
+    assert.equal(actions.length, 1);
+    const old = f.reader.call;
+    f.reader.call = async <T>(...[c, t, n, a, b]: Parameters<P9Reader["call"]>) => n === 'isExcluded' ? true as T : old(c, t, n, a, b);
+    assert.equal((await f.planner.dividends(launch, W, 10n, [a(20)])).length, 0);
+    f.s.close();
+});
+test('skip scheduling RATE exact boundary, BUCKET ceil refill, ROOM and DUST next head', () => {
+    const f = fixture();
+    f.planner.reschedule(TOKEN, 0, 1, 100n, 95n, 1n, 2n);
+    assert.equal(f.store.due(TOKEN, 0, 104n), false);
+    assert.equal(f.store.due(TOKEN, 0, 105n), true);
+    f.planner.reschedule(TOKEN, 0, 3, 100n, 0n, 1n, 3n);
+    assert.equal(f.store.due(TOKEN, 0, 899n), false);
+    assert.equal(f.store.due(TOKEN, 0, 900n), true);
+    for (const r of [0, 2]) {
+        f.planner.reschedule(TOKEN, 1, r, 100n, 0n, 0n, 0n);
+        assert.equal(f.store.due(TOKEN, 1, 100n), false);
+        assert.equal(f.store.due(TOKEN, 1, 101n), true);
+    }
+    assert.throws(() => f.planner.reschedule(TOKEN, 0, 9, 100n, 0n, 0n, 0n));
+    f.s.close();
+});
+test('expiry uses PENDING=1 and each application snapshotted lapse', async () => {
+    const f = fixture({ pendingOf: [1n], applicationOf: { token: TOKEN, status: 1, appliedAt: 100n, snap: { lapse: 20n } } });
+    assert.equal((await f.planner.desk(launch, 10n, 119n)).length, 0);
+    assert.equal((await f.planner.desk(launch, 10n, 120n)).length, 1);
+    f.s.close();
+});
+test('simulation enforces exact next-block result and complete logs; no eth_call fallback', async () => {
+    const action = p9Action('crankBuy', EX, [TOKEN], 'buy', { token: TOKEN });
+    let method = '';
+    const simulator = new P9Simulator({ async request<T>(m: string, p: unknown[] = []) { method = m; assert.equal(p![1], '0xa'); return [{ number: '0xb', calls: [{ status: '0x1', logs: [] }] }] as T; } }, 1000000n);
+    assert.equal((await simulator.simulate(action, W, 10n)).blockNumber, '0xb');
+    assert.equal(method, 'eth_simulateV1');
+    await assert.rejects(new P9Simulator({ async request<T>() { return [] as T; } }, 100n).simulate(action, W, 10n), /partial/);
+});
+test('native topup cannot disguise calldata/recipient/value; gas reserves value plus floor', async () => {
+    const action = nativeTopup(a(20), 100n);
+    nativeTopupVerifier.validate(action, W);
+    assert.throws(() => nativeTopupVerifier.validate({ ...action, value: 101n }, W));
+    assert.throws(() => nativeTopupVerifier.validate({ ...action, data: '0x1234' }, W));
+    let value: unknown;
+    const gas = new GasPlanner({ async request<T>(m: string, p: unknown[] = []) { if (m === 'eth_call') {
+            value = (p![0] as {
+                value: string;
+            }).value;
+            return '0x' as T;
+        } if (m === 'eth_createAccessList')
+            return { gasUsed: '0x64' } as T; return (m === 'eth_gasPrice' ? '0x1' : '0xfa') as T; } }, { maxGas: 1000n, maxGasPriceWei: 10n, marginPct: 100, headroomPct: 100, balanceFloorWei: 50n });
+    const plan = await gas.plan({ from: W, to: a(20), data: '0x', value: 100n });
+    assert.equal(plan.balance, 250n);
+    assert.equal(value, '0x64');
+    await assert.rejects(gas.plan({ from: W, to: a(20), data: '0x', value: 101n }), /floor/);
+});
+test('holder follower refuses canonical hash changes before advancing; scans bounded chunks', async () => {
+    const f = fixture();
+    const m = new P9Module(f.planner);
+    let altered = false;
+    let scans = 0;
+    f.reader.rpc.request = async <T>(method: string, params: unknown[] = []) => {
+        if (method === 'eth_getBlockByNumber')
+            return { hash: altered ? ('0x' + '22'.repeat(32)) : H, timestamp: '0x64' } as T;
+        if (method === 'eth_getLogs') {
+            scans++;
+            return [] as T;
+        }
+        throw Error('unexpected');
+    };
+    await m.followHolders(launch, 10n, 12n, 2n);
+    assert.equal(scans, 2);
+    assert.equal(f.store.scan(TOKEN)!.block, 12);
+    altered = true;
+    await assert.rejects(m.followHolders(launch, 10n, 13n), /reorg/);
+    assert.equal(f.store.scan(TOKEN)!.block, 12);
+    f.s.close();
+});
+
+test('basket treasury withdraws constituent allocations even with zero basket balance', async () => {
+    const f = fixture({ owedTreasury: 0n, poolForfeitOwed: 0n, dividendSurplusOwed: 0n,
+        poolManager: a(40), allocated: 0n, kind: 1, basketParts: [[a(30)], [1n]] });
+    const old = f.reader.call;
+    f.reader.call = async <T>(...[c, t, n, args, b]: Parameters<P9Reader['call']>) =>
+        n === 'pending' ? (args[1] === a(30) && args[0] === 1 ? 10n : 0n) as T : old(c, t, n, args, b);
+    f.planner.external = async <T>() => 0n as T;
+    (f.planner.policy.floorRaw as Record<string, bigint>)[a(30)] = 2n;
+    const actions = await f.planner.treasury(launch, 10n);
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0]!.targets[0], `router:withdraw:1:${a(30)}`);
+    p9Verifier.validate(actions[0]!, W);
+    f.s.close();
+});
+test('production P9 verifier simulates exact final gas and refuses semantic skips', async () => {
+    const action = p9Action('crankBuy', EX, [TOKEN], 'buy', { token: TOKEN });
+    let gasSeen = '', reason = false;
+    const rpc = { async request<T>(method: string, params?: unknown[]) {
+        if (method === 'eth_blockNumber') return '0xa' as T;
+        const payload = params![0] as { blockStateCalls: { calls: { gas: string }[] }[] };
+        gasSeen = payload.blockStateCalls[0]!.calls[0]!.gas;
+        const logs = reason ? [log('LaneExecutor', 'CrankSkipped', { token: TOKEN, group: 0, reason: 2 }, EX)] :
+            [log('LaneExecutor', 'Cranked', { token: TOKEN, group: 0, refTick: 0, anchorTickUp: 0, bucketCharge: 1n, bucketLevel: 2n }, EX)];
+        return [{ number: '0xb', calls: [{ status: '0x1', logs }] }] as T;
+    } };
+    const verifier = createP9Verifier(rpc);
+    await verifier.preflight!(action, W, 123456n);
+    assert.equal(gasSeen, '0x1e240');
+    reason = true;
+    await assert.rejects(verifier.preflight!(action, W, 123456n), /did not prove/);
+});
+
+test('P9 runtime requires explicit deployment bindings and constituent floors', () => {
+    const s = Store.open(':memory:');
+    const params = { portal: a(80), ...addresses, deploymentBlock: '10', floorRaw: { [launch.quote]: '1' } };
+    const input = { rpc: { async request<T>() { throw Error('config must not read RPC'); return undefined as T; } }, store: s, params, wallets: [W], maxGas: 1000000n };
+    const runtime = createP9Runtime(input);
+    assert.equal(runtime.deploymentBlock, 10n);
+    assert.equal(runtime.reader.portal, a(80));
+    assert.ok(runtime.verifier.preflight);
+    assert.throws(() => createP9Runtime({ ...input, params: { ...params, deploymentBlock: 10 } }), /decimal string/);
+    assert.throws(() => createP9Runtime({ ...input, params: { ...params, router: zeroAddress } }), /router/);
+    assert.throws(() => createP9Runtime({ ...input, params: { ...params, typo: 1 } }), /unknown/);
+    assert.throws(() => createP9Runtime({ ...input, params: { ...params, floorRaw: { [launch.quote]: '0' } } }), /positive/);
+    s.close();
+});
