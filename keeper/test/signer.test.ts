@@ -192,7 +192,7 @@ describe("signer: the password never reaches argv, logs or errors of a running p
     assert.ok(!out.includes(PASSWORD), "password not in any output");
   });
 
-  test("no source file starts a child process (so no code path can put the password in one's argv)", () => {
+  test("only the reviewed fixed-entrypoint supervisor may start child processes", () => {
     const src = join(here, "../src");
     const files: string[] = [];
     const walk = (d: string) => {
@@ -203,6 +203,16 @@ describe("signer: the password never reaches argv, logs or errors of a running p
     };
     walk(src);
     assert.ok(files.length > 10, `scanned ${files.length} files`);
-    for (const f of files) assert.ok(!/child_process|\bexecSync\b|\bspawn\(/.test(readFileSync(f, "utf8")), `${f} must not start processes`);
+    const allowed = join(src, "core/supervisor/service.ts");
+    assert.equal(files.filter(f => f === allowed).length, 1, "exactly one reviewed exception exists");
+    console.log(`process-spawn security census: ${files.length} real source files; one exact supervisor exception`);
+    for (const f of files) {
+      if (f === allowed) continue;
+      const source = readFileSync(f, "utf8");
+      assert.ok(!/child_process|\bexecSync\b|\bspawn\(/.test(source), `${f} must not start processes`);
+      if (f !== join(src, "processes/service.ts")) {
+        assert.ok(!/superviseServices|supervisor\/service/.test(source), `${f} must not introduce another supervisor caller`);
+      }
+    }
   });
 });

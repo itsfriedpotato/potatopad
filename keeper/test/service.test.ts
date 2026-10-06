@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, existsSync, rmSync } from "node:fs";
+import ts from "typescript";
+import { fileURLToPath } from "node:url";
+import { mkdtempSync, existsSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -92,4 +94,52 @@ test("shutdown forcibly reaps a child that ignores SIGTERM", async () => {
     await running;
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+
+test("production service argv contains exactly the two fixed entrypoint paths, no password or environment expressions", () => {
+  const entry = fileURLToPath(new URL("../src/processes/service.ts", import.meta.url));
+  const source = ts.createSourceFile(entry, readFileSync(entry, "utf8"), ts.ScriptTarget.Latest, true);
+  const calls: ts.CallExpression[] = [];
+  const walk = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && node.expression.getText(source) === "superviseServices") calls.push(node);
+    ts.forEachChild(node, walk);
+  };
+  walk(source);
+  assert.equal(calls.length, 1);
+  const call = calls[0]!;
+  assert.equal(call.arguments.length, 2);
+  const children = call.arguments[0]!;
+  assert.ok(ts.isArrayLiteralExpression(children));
+  assert.equal(children.elements.length, 2);
+  for (const [index, name] of ["crank", "api"].entries()) {
+    const child: ts.Expression = children.elements[index]!;
+    assert.ok(ts.isObjectLiteralExpression(child));
+    assert.equal(child.properties.length, 2);
+    const [label, args] = child.properties;
+    assert.ok(label && ts.isPropertyAssignment(label));
+    assert.equal(label.name.getText(source), "name");
+    assert.ok(ts.isStringLiteral(label.initializer));
+    assert.equal(label.initializer.text, name);
+    assert.ok(args && ts.isPropertyAssignment(args));
+    assert.equal(args.name.getText(source), "args");
+    assert.ok(ts.isArrayLiteralExpression(args.initializer));
+    assert.equal(args.initializer.elements.length, 1, "only script path enters argv");
+    assert.equal(args.initializer.elements[0]!.getText(source),
+      `fileURLToPath(new URL("./${name}.ts", import.meta.url))`);
+  }
+  // No runtime environment/config/password can be supplied via alternate options.
+  assert.equal(call.arguments[1]!.getText(source), "{ signal: controller.signal }");
+  const core = fileURLToPath(new URL("../src/core/supervisor/service.ts", import.meta.url));
+  const coreSource = ts.createSourceFile(core, readFileSync(core, "utf8"), ts.ScriptTarget.Latest, true);
+  const spawns: ts.CallExpression[] = [];
+  const inspect = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && node.expression.getText(coreSource) === "spawn") spawns.push(node);
+    ts.forEachChild(node, inspect);
+  };
+  inspect(coreSource);
+  assert.equal(spawns.length, 1);
+  assert.equal(spawns[0]!.arguments[0]!.getText(coreSource), "process.execPath");
+  assert.equal(spawns[0]!.arguments[1]!.getText(coreSource), "definition.args");
+  assert.match(spawns[0]!.arguments[2]!.getText(coreSource), /shell:\s*false/);
 });
