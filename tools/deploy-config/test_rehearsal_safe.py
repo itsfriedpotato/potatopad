@@ -52,6 +52,13 @@ class RehearsalSafeTest(unittest.TestCase):
                 verified = safe_creation.verify_config(json.loads(config.read_text()), ReadAdapter())
                 self.assertEqual(verified["threshold"], 2)
                 self.assertEqual(verified["version"], "1.4.1")
+                target = "0x000000000000000000000000000000000000dead"
+                node.rpc("anvil_setCode", [target, "0x60006000fd"])
+                before = state.read_bytes()
+                with self.assertRaises(RuntimeError):
+                    rs.execute(node, created["safe"], target, 0, "0x", 0, state)
+                self.assertEqual(state.read_bytes(), before)
+                self.assertEqual(int(node.call(created["safe"], rs.calldata("nonce()")), 16), 0)
                 result = rs.execute(node, created["safe"], rs.ZERO, 0, "0x", 0, state)
                 self.assertEqual(result["nonce"], 1)
                 self.assertEqual(len(result["approvals"]), 2)
