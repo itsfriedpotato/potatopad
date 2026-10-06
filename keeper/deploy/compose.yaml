@@ -40,6 +40,27 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     stop_grace_period: 30s
+  keeper-ledger:
+    profiles: ["ledger"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: always
+    init: true
+    command: ["node", "--import", "./src/core/supervisor/prepare-environment.ts", "src/processes/ledger.ts"]
+    env_file: /etc/argus-keeper/keeper.env
+    environment:
+      KEEPER_DB_PATH: /state/keeper.sqlite
+      KEEPER_OPERATIONS_FILE: /config/operations.json
+    volumes:
+      - keeper-state:/state
+      - /etc/argus-keeper/operations.json:/config/operations.json:ro
+      - /etc/argus-keeper/ledger.json:/config/ledger.json:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 30s
   keeper-api:
     build:
       context: ..

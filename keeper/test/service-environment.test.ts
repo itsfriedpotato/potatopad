@@ -15,7 +15,7 @@ const environment = {
   KEEPER_HOLDER_KEYSTORES: '/secrets/holder.json', KEEPER_HOLDER_PASSWORD_FILE: '/secrets/holder-password',
   KEEPER_MAX_GAS: '1000000', KEEPER_MAX_GAS_PRICE_WEI: '100',
 };
-console.log('service environment census: 3 fixed roles; 0 hosted deployments; synthetic paths, no key/password bytes');
+console.log('service environment census: 4 fixed roles; 0 hosted deployments; synthetic paths, no key/password bytes');
 test('three role environments keep signer paths separate and remove orchestration settings', () => {
   const crank = childEnvironment('crank', environment), holder = childEnvironment('holder', environment), api = childEnvironment('api', environment);
   assert.equal(crank.KEEPER_KEYSTORES, '/secrets/crank.json');
@@ -36,7 +36,7 @@ test('real Node preload transforms each fixed service environment before entrypo
   const dir = mkdtempSync(join(tmpdir(), 'keeper-env-'));
   const preload = fileURLToPath(new URL('../src/core/supervisor/prepare-environment.ts', import.meta.url));
   try {
-    for (const role of ['crank', 'holder', 'api'] as const) {
+    for (const role of ['crank', 'holder', 'api', 'ledger'] as const) {
       const path = join(dir, role + '.ts');
       writeFileSync(path, 'process.stdout.write(JSON.stringify(process.env));');
       const output = JSON.parse(execFileSync(process.execPath, ['--import', preload, path], { env: environment, encoding: 'utf8' }));
@@ -58,4 +58,18 @@ test('configured holder heartbeat is required; missing/dead holder cannot report
     store.heartbeat('keeper-api', 2, 120101);
     assert.equal(status(store, serviceHeartbeats(true), 120101).healthy, false);
   } finally { store.close(); }
+});
+
+
+test('ledger environment cannot inherit signer settings or send capability; heartbeat is required when configured', () => {
+  const env = childEnvironment('ledger', { ...environment, KEEPER_RPC_URLS: 'https://fixture.test', KEEPER_RPC_SEND_URLS: 'https://fixture.test', UNRELATED_SECRET: 'fixture' });
+  assert.equal(env.KEEPER_SEND, '0');
+  assert.equal(env.KEEPER_RPC_URLS, 'https://fixture.test');
+  for (const key of ['KEEPER_KEYSTORES','KEEPER_PASSWORD_FILE','KEEPER_HOLDER_KEYSTORES','KEEPER_RPC_SEND_URLS','KEEPER_MAX_GAS','UNRELATED_SECRET']) assert.equal(env[key], undefined);
+  const store = Store.open(':memory:');
+  store.heartbeat('keeper-crank', 1, 100); store.heartbeat('keeper-api', 2, 100);
+  assert.equal(status(store, serviceHeartbeats(false, true), 100).healthy, false);
+  store.heartbeat('keeper-ledger', 3, 100);
+  assert.equal(status(store, serviceHeartbeats(false, true), 100).healthy, true);
+  store.close();
 });

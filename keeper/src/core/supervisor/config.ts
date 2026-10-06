@@ -14,6 +14,7 @@ export interface OperationsConfig {
     sendControlFile?: string;
     p9MonitorFile?: string;
     holderFile?: string;
+    ledgerFile?: string;
     hubTopups?: {
         enabled: boolean;
         reserveWei: string;
@@ -24,7 +25,7 @@ export function operationsConfig(file: string): OperationsConfig {
     if (!raw || typeof raw !== "object" || Array.isArray(raw))
         throw new Error("operations config must be object");
     const c = raw as Record<string, unknown>;
-    if (Object.keys(c).some(k => !["apiTokenFile", "port", "wallets", "webhookFile", "hubTopups", "sendControlFile", "p9MonitorFile", "holderFile"].includes(k)))
+    if (Object.keys(c).some(k => !["apiTokenFile", "port", "wallets", "webhookFile", "hubTopups", "sendControlFile", "p9MonitorFile", "holderFile", "ledgerFile"].includes(k)))
         throw new Error("unknown operations field");
     if (typeof c.apiTokenFile !== "string" || !c.apiTokenFile || !Number.isInteger(c.port) || Number(c.port) < 1 || Number(c.port) > 65535)
         throw new Error("operations requires API token file and port");
@@ -38,6 +39,7 @@ export function operationsConfig(file: string): OperationsConfig {
         throw new Error("duplicate wallet or multiple hubs");
     if (c.webhookFile !== undefined && typeof c.webhookFile !== "string")
         throw new Error("webhookFile must be path");
+    if(c.ledgerFile!==undefined && (typeof c.ledgerFile!=="string" || !c.ledgerFile))throw new Error("ledgerFile must be path");
     if(c.holderFile!==undefined && (typeof c.holderFile!=="string" || !c.holderFile))throw new Error("holderFile must be path");
     if(c.p9MonitorFile!==undefined && (typeof c.p9MonitorFile!=="string" || !c.p9MonitorFile))throw new Error("p9MonitorFile must be path");
     if (c.sendControlFile !== undefined && (typeof c.sendControlFile !== "string" || !c.sendControlFile))

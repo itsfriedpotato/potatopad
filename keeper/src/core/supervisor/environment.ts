@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 
-export type ServiceRole = "crank" | "api" | "holder";
+export type ServiceRole = "crank" | "api" | "holder" | "ledger";
 const orchestration = ["KEEPER_HOLDER_KEYSTORES", "KEEPER_HOLDER_PASSWORD_FILE"];
 const signerSettings = ["KEEPER_KEYSTORES", "KEEPER_PASSWORD_FILE", "KEEPER_MAX_GAS",
   "KEEPER_MAX_GAS_PRICE_WEI", "KEEPER_GAS_MARGIN_PCT", "KEEPER_GAS_PRICE_HEADROOM_PCT",
@@ -9,6 +9,12 @@ const paths = (value: string | undefined) => (value ?? "").split(/[,\n]/).map(p 
 
 /** Only paths cross this boundary; no password file or keystore is read here. */
 export function childEnvironment(role: ServiceRole, input: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (role === "ledger") {
+    const output: NodeJS.ProcessEnv = { KEEPER_SEND: "0" };
+    for (const key of ["PATH", "TZ", "TMPDIR", "KEEPER_DB_PATH", "KEEPER_OPERATIONS_FILE", "KEEPER_CHAIN_ID", "KEEPER_LOG_LEVEL", "KEEPER_RPC_URLS", "KEEPER_RPC_TIMEOUT_MS", "KEEPER_RPC_CAPS"])
+      if (input[key] !== undefined) output[key] = input[key];
+    return output;
+  }
   if (role === "api") {
     const output: NodeJS.ProcessEnv = {};
     for (const key of ["PATH", "TZ", "TMPDIR", "PORT", "KEEPER_DB_PATH", "KEEPER_OPERATIONS_FILE"])
@@ -33,6 +39,6 @@ export function childEnvironment(role: ServiceRole, input: NodeJS.ProcessEnv): N
   return output;
 }
 
-export function serviceHeartbeats(holderEnabled: boolean): string[] {
-  return ["keeper-crank", "keeper-api", ...(holderEnabled ? ["keeper-holder"] : [])];
+export function serviceHeartbeats(holderEnabled: boolean, ledgerEnabled = false): string[] {
+  return ["keeper-crank", "keeper-api", ...(holderEnabled ? ["keeper-holder"] : []), ...(ledgerEnabled ? ["keeper-ledger"] : [])];
 }

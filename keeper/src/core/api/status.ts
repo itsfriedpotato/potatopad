@@ -1,3 +1,4 @@
+import { getRuntime } from "./observations.ts";
 import type { Store } from "../store/index.ts";
 
 export interface PortalSnapshot {
@@ -58,6 +59,8 @@ export function status(store: Store, required = ["keeper-crank", "keeper-api"], 
     observationsAt: observations?.at ?? null,
     observationsStale: !observations || observations.at > now || now - observations.at > 120_000,
     portals: snapshot?.portals ?? [], wallets: snapshot?.wallets ?? [], dailyBurnUsd: snapshot?.dailyBurnUsd ?? null,
+    ledger: { tick: getRuntime(store, "ledger:tick") ?? null, publication: getRuntime(store, "ledger:status") ?? null,
+      feeCoverage: getRuntime(store, "ledger:coverage:fees") ?? null, transferCoverage: getRuntime(store, "ledger:coverage:treasury-transfers") ?? null },
     sends, successRate10m: recent.total ? recent.proved / recent.total : null,
     resolved10m: recent.total, lastSuccessfulSendAt: last,
     alerts: store.db.all<{ key: string; severity: string; first_at: number; last_at: number; count: number }>(

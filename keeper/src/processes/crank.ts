@@ -1,3 +1,4 @@
+import { ledgerPolicy } from "../modules/ledger/runtime.ts";
 import { P8Runtime } from "../modules/p8/runtime.ts";
 import { p8LiveGate, p8Snapshot } from "../modules/p8/operations.ts";
 import { serviceHeartbeats } from "../core/supervisor/environment.ts";
@@ -45,10 +46,15 @@ const rpc = new RpcPool({ chainId: cfg.chainId, endpoints: cfg.rpc.endpoints, ti
 const lanes: Lane[] = [];
 const roles = new Map<string, string>();
 try {
+    const ledger = ops.ledgerFile ? ledgerPolicy(ops.ledgerFile) : undefined;
     // Unsupported modules cannot silently claim that their requested work is running.
-    for (const [name, module] of Object.entries(cfg.modules))
-        if (module?.mode !== "OFF" && !["p6p7", "p8", "p9"].includes(name))
-            throw new Error(`module ${name} runtime is not installed`);
+    for (const [name, module] of Object.entries(cfg.modules)) {
+        if (module?.mode === "OFF") continue;
+        if (name === "legacy" || name === "v3") {
+            if (!ledger?.[name] || module.mode !== "MONITOR" || module.send || Object.keys(module.params).length)
+                throw Error(`${name} requires matching read-only ledger policy and empty params`);
+        } else if (!["p6p7", "p8", "p9"].includes(name)) throw new Error(`module ${name} runtime is not installed`);
+    }
     if (cfg.modules.p6p7 && Object.keys(cfg.modules.p6p7.params).length)
         throw new Error("p6p7 runtime currently uses PRD defaults; unknown params refused");
     const p6 = cfg.modules.p6p7 && cfg.modules.p6p7.mode !== "OFF" ? new P6P7Runtime(store, rpc) : undefined;
@@ -128,7 +134,7 @@ try {
             }
         },
         alerts: async () => {
-            evaluateAlerts(store, log, status(store, serviceHeartbeats(Boolean(ops.holderFile))));
+            evaluateAlerts(store, log, status(store, serviceHeartbeats(Boolean(ops.holderFile), Boolean(ops.ledgerFile))));
             if (hook)
                 await deliverAlerts(store, hook);
         },

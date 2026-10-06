@@ -100,7 +100,7 @@ test("shutdown forcibly reaps a child that ignores SIGTERM", async () => {
 });
 
 
-test("production argv is fixed to crank/API and optional holder entrypoints, never passwords", () => {
+test("production argv is fixed to crank/API and optional holder/ledger entrypoints, never passwords", () => {
   const entry = fileURLToPath(new URL("../src/processes/service.ts", import.meta.url));
   const source = ts.createSourceFile(entry, readFileSync(entry, "utf8"), ts.ScriptTarget.Latest, true);
   const calls: ts.CallExpression[] = [], declarations: ts.VariableDeclaration[] = [], pushes: ts.CallExpression[] = [];
@@ -119,13 +119,15 @@ test("production argv is fixed to crank/API and optional holder entrypoints, nev
   const initial = declarations[0]!.initializer!;
   assert.ok(ts.isArrayLiteralExpression(initial));
   assert.equal(initial.elements.length, 2);
-  assert.equal(pushes.length, 1);
-  assert.equal(pushes[0]!.arguments.length, 1);
-  const statement = pushes[0]!.parent.parent.parent;
-  assert.ok(ts.isIfStatement(statement));
-  assert.equal(statement.expression.getText(source), "config.holderFile");
-  const children: ts.Expression[] = [...initial.elements, pushes[0]!.arguments[0]!];
-  for (const [index, name] of ["crank", "api", "holder"].entries()) {
+  assert.equal(pushes.length, 2);
+  for (const [i, field] of ["holderFile", "ledgerFile"].entries()) {
+    assert.equal(pushes[i]!.arguments.length, 1);
+    const statement = pushes[i]!.parent.parent.parent;
+    assert.ok(ts.isIfStatement(statement));
+    assert.equal(statement.expression.getText(source), "config." + field);
+  }
+  const children: ts.Expression[] = [...initial.elements, ...pushes.map(p => p.arguments[0]!)];
+  for (const [index, name] of ["crank", "api", "holder", "ledger"].entries()) {
     const child: ts.Expression = children[index]!;
     assert.ok(ts.isObjectLiteralExpression(child));
     assert.equal(child.properties.length, 3);

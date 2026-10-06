@@ -42,4 +42,7 @@ const children: ServiceChild[] = [
 if (config.holderFile) {
   children.push({ name: "holder", args: [fileURLToPath(new URL("./holder.ts", import.meta.url))], env: childEnvironment("holder", process.env) });
 }
+if (config.ledgerFile) {
+  children.push({ name: "ledger", args: [fileURLToPath(new URL("./ledger.ts", import.meta.url))], env: childEnvironment("ledger", process.env) });
+}
 await superviseServices(children, { signal: controller.signal });
