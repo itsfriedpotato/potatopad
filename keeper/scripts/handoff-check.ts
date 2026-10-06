@@ -6,8 +6,10 @@ import { loadConfig } from "../src/core/config/index.ts";
 import { operationsConfig } from "../src/core/supervisor/config.ts";
 import { childEnvironment } from "../src/core/supervisor/environment.ts";
 
-function regularFile(path: string, label: string): void {
-  if (!statSync(path).isFile()) throw Error(`${label} is not a regular file`);
+function regularFile(path: string, label: string): number {
+  const stat = statSync(path);
+  if (!stat.isFile()) throw Error(`${label} is not a regular file`);
+  return stat.size;
 }
 
 export function checkHandoff(env: NodeJS.ProcessEnv): { chainId: number; endpoints: number;
@@ -26,7 +28,9 @@ export function checkHandoff(env: NodeJS.ProcessEnv): { chainId: number; endpoin
   if (!operationsFile) throw Error("KEEPER_OPERATIONS_FILE is required");
   regularFile(operationsFile, "operations file");
   const ops = operationsConfig(operationsFile);
-  regularFile(ops.apiTokenFile, "API token file"); // Existence only; never read or print credentials.
+  // A token shorter than 24 bytes cannot satisfy the API's minimum length.
+  // The runtime checks the trimmed token; this offline check never reads it.
+  if (regularFile(ops.apiTokenFile, "API token file") < 24) throw Error("API token file is too short");
   if (!ops.sendControlFile) throw Error("sendControlFile is required for host handoff");
   regularFile(ops.sendControlFile, "send control file");
   const control = JSON.parse(readFileSync(ops.sendControlFile, "utf8")) as unknown;

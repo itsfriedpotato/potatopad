@@ -11,7 +11,7 @@ test("offline handoff validates a SEND=0 host without reading keys or calling RP
   try {
     const operations = join(dir, "operations.json"), token = join(dir, "api-token");
     const control = join(dir, "send.json"), modules = join(dir, "modules");
-    writeFileSync(token, "dummy-not-read");
+    writeFileSync(token, "a".repeat(32));
     writeFileSync(control, JSON.stringify({send: false, modules: {p6p7: false, p9: false, ops: false}}));
     writeFileSync(operations, JSON.stringify({apiTokenFile: token, port: 8787, wallets: [], sendControlFile: control}));
     mkdirSync(modules);
@@ -21,6 +21,9 @@ test("offline handoff validates a SEND=0 host without reading keys or calling RP
       KEEPER_OPERATIONS_FILE: operations};
     assert.deepEqual(checkHandoff(env), {chainId: 5042, endpoints: 1, modules: ["p6p7"],
       wallets: {crank: 0, holder: 0, hub: 0}, send: false});
+    writeFileSync(token, "short");
+    assert.throws(() => checkHandoff(env), /API token file is too short/);
+    writeFileSync(token, "a".repeat(32));
     assert.throws(() => checkHandoff({...env, KEEPER_SEND: "1"}), /KEEPER_SEND=0/);
     writeFileSync(control, JSON.stringify({send: true, modules: {p6p7: false}}));
     assert.throws(() => checkHandoff(env), /switches must be false/);
