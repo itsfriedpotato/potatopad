@@ -239,7 +239,7 @@ invariant and a fuzz test. `check.py` never runs commands, so it could not see t
   - at 12.11, nothing may run between the scan and the unpause;
   - §5.1's `safeCreationTx` row says forge refuses a null value;
   - the eventscan README points to the runbook.
-- **Snapshot:** SNAPSHOT_LINE
+- **Snapshot:** `tools/audit-log/snapshot.sh dca2acad ~/Desktop/"Agent Mac"/outputs/portal9-audit-log/ia-m2`: `audit-snapshot-dca2acad.zip`, **62 files** (docs, 46 test files, 2 Python test files), **531,743 bytes**, sha256 `5b78f7ff4cd7682072c25e609530785228daa553123a99ae99399a13e79f1010`; `MANIFEST.txt` beside it; every index row's home commit is in `dca2acad`. Cut at `dca2acad`, the commit before the one recording this line. The outputs mirror (`outputs/portal9-audit-log/AUDIT_CHANGELOG.md`, `AUDIT_TEST_INDEX.md`) is refreshed from the recording commit.
 
 ## Questions
 

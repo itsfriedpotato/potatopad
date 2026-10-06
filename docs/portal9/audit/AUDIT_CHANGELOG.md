@@ -224,7 +224,7 @@ the map records no fix commit for most rows (question 6); the commits given are 
   resolves them; negative control exit 1), §5 the mutation table.
 - **M's answers recorded.** IA-F1 Q1, Q2; IA-F3b Q1–Q6; the event scan's five. The runbook's event-scan lines were
   added at §5.3 steps 10 and 12.11.
-- **Snapshot:** SNAPSHOT_LINE
+- **Snapshot:** `tools/audit-log/snapshot.sh dca2acad ~/Desktop/"Agent Mac"/outputs/portal9-audit-log/ia-m2`: `audit-snapshot-dca2acad.zip`, **62 files** (docs, 46 test files, 2 Python test files), **531,743 bytes**, sha256 `5b78f7ff4cd7682072c25e609530785228daa553123a99ae99399a13e79f1010`; `MANIFEST.txt` beside it; every index row's home commit is in `dca2acad`. Cut at `dca2acad`, the commit before the one recording this line. The outputs mirror (`outputs/portal9-audit-log/AUDIT_CHANGELOG.md`, `AUDIT_TEST_INDEX.md`) is refreshed from the recording commit.
 - **Questions:** `IA_M2_REPORT.md` "Questions" (7).
 
 ### 2026-10-05 — P7-EVENTSCAN (W2): the post-deploy event scan
