@@ -1,0 +1,71 @@
+/** Portal 9 only: never decode launches(address) with the Portal 6/7 ABI. */
+import {encodeFunctionData,decodeFunctionResult,decodeEventLog,toEventSelector,isAddress,zeroAddress} from 'viem';
+import type {Address,Hex} from 'viem';
+import {abis,event} from './abi.ts';
+import type {Contract} from './abi.ts';
+export interface ReadRpc { request<T=unknown>(method:string,params?:unknown[]):Promise<T>; }
+export interface Launch {token:Address;hook:Address;escrow:Address;locker:Address;quote:Address;poolId:Hex;positionId:bigint;tickStart:number;tickBond:number;tokenIsToken0:boolean;}
+export interface Log {address:string;topics:Hex[];data:Hex;removed?:boolean;blockNumber?:Hex;}
+const addr=(v:string):Address=>{if(!isAddress(v)||v===zeroAddress)throw Error('invalid contract/token address');return v.toLowerCase() as Address;};
+export class P9Reader {
+ readonly rpc:ReadRpc; readonly portal:Address|undefined;
+ constructor(rpc:ReadRpc,portal?:Address){this.rpc=rpc;this.portal=portal===undefined?undefined:addr(portal);}
+ async call<T>(contract:Contract,to:Address,name:string,args:readonly unknown[],block:bigint):Promise<T>{
+  if(block<0n)throw Error('negative block');
+  const data=encodeFunctionData({abi:abis[contract],functionName:name,args});
+  const result=await this.rpc.request<Hex>('eth_call',[{to:addr(to),data},`0x${block.toString(16)}`]);
+  return decodeFunctionResult({abi:abis[contract],functionName:name,data:result}) as T;
+ }
+ /** Explicit no-deployment status is not an RPC failure or live acceptance. Bounded pages at one block. */
+ async discover(block:bigint,start=0n,limit=100){
+  if(start<0n||!Number.isSafeInteger(limit)||limit<1||limit>1000)throw Error('invalid discovery page');
+  if(!this.portal)return {status:'not-configured' as const,total:0n,next:0n,launches:[] as Launch[],block};
+  const code=await this.rpc.request<Hex>('eth_getCode',[this.portal,`0x${block.toString(16)}`]);
+  if(code==='0x')throw Error('configured Portal 9 address has no code');
+  const total=await this.call<bigint>('Portal',this.portal,'launchCount',[],block);
+  if(start>total)throw Error('launch count regressed; rebuild registry from canonical block');
+  const end=start+BigInt(limit)<total?start+BigInt(limit):total; const launches:Launch[]=[];
+  for(let i=start;i<end;i++){
+   const token=addr(await this.call<Address>('Portal',this.portal,'tokenAt',[i],block));
+   const record=await this.call<Omit<Launch,'token'>>('Portal',this.portal,'launches',[token],block);
+   addr(record.hook);addr(record.escrow);addr(record.locker);
+   launches.push({token,...record});
+  }
+  poolMap(launches);return {status:'configured' as const,total,next:end,launches,block};
+ }
+ decodeLaunch(log:Log){
+  if(!this.portal||log.address.toLowerCase()!==this.portal||log.removed)throw Error('noncanonical/foreign launch log');
+  return decodeEventLog({abi:[event('Portal','Launched')],data:log.data,topics:log.topics as [Hex,...Hex[]],strict:true}).args as unknown as Record<string,unknown>;
+ }
+ async launchLogs(from:bigint,to:bigint){
+  if(from<0n||to<from)throw Error('invalid log range');
+  if(!this.portal)return [];
+  const logs=await this.rpc.request<Log[]>('eth_getLogs',[{address:this.portal,fromBlock:`0x${from.toString(16)}`,toBlock:`0x${to.toString(16)}`,topics:[toEventSelector(event('Portal','Launched'))]}]);
+  return logs.map(l=>this.decodeLaunch(l));
+ }
+ async state(executor:Address,launch:Launch,block:bigint){
+  const [launchState,bucketState,bucketLevelsNow,burn,liquidity,lock,minCrankRaw]=await Promise.all([
+   this.call<readonly [bigint,number,number,number]>('LaneExecutor',executor,'launchState',[launch.token],block),
+   this.call<readonly [number,number,number,bigint,bigint]>('LaneExecutor',executor,'bucketState',[launch.token],block),
+   this.call<readonly [bigint,bigint,bigint,bigint]>('LaneExecutor',executor,'bucketLevelsNow',[launch.token],block),
+   ...[1,3,4].map(l=>this.call<bigint>('Escrow',launch.escrow,'laneBudget',[l],block)),
+   this.call<bigint>('Escrow',launch.escrow,'minCrankRaw',[],block),
+  ]);
+  return {block,launchState,bucketState,bucketLevelsNow,budgets:{burn,liquidity,lock},minCrankRaw};
+ }
+}
+export function poolMap(launches:readonly Launch[]):Map<string,Address>{
+ const result=new Map<string,Address>();const tokens=new Set<string>();
+ for(const l of launches){const p=l.poolId.toLowerCase(),t=l.token.toLowerCase();if(result.has(p)||tokens.has(t))throw Error('duplicate pool/token in launch census');result.set(p,l.token);tokens.add(t);}
+ return result;
+}
+
+/** Reject spoofed FeeBooked logs: poolId AND emitting hook must match the census. */
+export function dirtyToken(log:Log,launches:readonly Launch[]):Address|undefined {
+ if(log.removed)return undefined;
+ try {
+  const decoded=decodeEventLog({abi:[event('TaxHook','FeeBooked')],data:log.data,topics:log.topics as [Hex,...Hex[]],strict:true});
+  const args=decoded.args as unknown as {poolId:Hex};
+  return launches.find(l=>l.poolId.toLowerCase()===args.poolId.toLowerCase()&&l.hook.toLowerCase()===log.address.toLowerCase())?.token;
+ } catch{return undefined;}
+}

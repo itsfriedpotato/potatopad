@@ -89,3 +89,15 @@ It has no network access to Arc and no secrets. The mainnet probe stays a manual
 | # | Filled with | By | Date |
 |---|---|---|---|
 | | | | |
+
+## 6. GK-12 Portal 9 read-side inputs (2026-10-06)
+
+| ID | Blank / integration work | Blocks |
+|---|---|---|
+| P9-H1 | Deployed Portal/executor/router/registry/desk/line-control addresses, deployment block, chain identity and confirmation/reorg policy. Undefined Portal is explicitly `not-configured`; a configured address without code is an error. | Live discovery; never report synthetic vectors as live acceptance. |
+| P9-H2 | GK-13 integrates `P9Reader` pages into the persisted registry/cursors, rebuilding on canonical-chain regression. Supply a confirmed numeric block to every snapshot. `launchLogs` accepts bounded ranges supplied by the capability-aware caller. | Production discovery/recovery. |
+| P9-H3 | GK-13 attaches `proveAction` to receipt handling. Core GK-2 topic-only verifier cannot express Cranked OR CrankSkipped per group or data-level creator inactivity. Do not dispatch P9 work through that verifier alone. | Sending Portal 9 actions. |
+| P9-H4 | Measure each actual contract action and vault gas floor in GK-15 / real-vault R13. GK-12 sim gas vectors are integration checks, not deployment measurements. Keep one action per transaction. | Crank bundling and production gas sizing. |
+| P9-H5 | Re-vendor/check ABIs on every contract merge. `scripts/vendor-p9.ts` verifies every first-party compiler input against the pinned git commit, writes hashes plus selectors/topics. Review pin changes; tests do not establish that a newer contract deployment still matches the old pin. | Contract upgrade/release integration. |
+
+Silent no-op policy: pre-read known-empty retryLock / withdrawRouterFees / already-excluded markPool / optional bond refresh and skip dispatch. A missing event after dispatch is **no-proof**, even if an earlier pre-read was empty. A LockDeferred or BasketUnwrapFailed receipt is **deferred**, not successful completion. Creator claims require both `selfActive` and `byCreatorOfRecord` false, and match token, leg, payee and caller; GK-13 enumerates each expected leg for multi-leg calls. Optional bond refresh remains off unless enabled by the operator's final policy.
