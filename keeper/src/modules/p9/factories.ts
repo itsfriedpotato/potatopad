@@ -54,8 +54,11 @@ export class P9FactoryFollower {
         for (const factory of this.factories) {
             const [approved, kind] = await reader.call<readonly [boolean, number]>(
                 'LineControl', addresses.lineControl, 'dexFactories', [factory.address], block);
-            if (!approved || kind !== venueKind[factory.kind])
-                throw Error(`configured factory is not approved for ${factory.kind}: ${factory.address}`);
+            if (!approved || kind !== venueKind[factory.kind]) {
+                // A de-approved factory is one failed pair group, not a stop for the factories after it.
+                failures.push(`${factory.address}: configured factory is not approved for ${factory.kind}`);
+                continue;
+            }
             for (const launch of store.launches()) {
               try {
                 const key = `factory:${factory.address.toLowerCase()}:${launch.token.toLowerCase()}`;

@@ -399,3 +399,18 @@ test('H22: discovery re-anchor is rate limited before moving the anchor; a stepp
     assert.equal(f.s.db.get<{ state: string }>("SELECT state FROM alerts WHERE key='p9-reorg-loop:holders:x'")!.state, 'resolved');
     f.s.close();
 });
+test('H22: a recovery whose compare-and-swap fails is neither counted nor applied', async () => {
+    const { admitReorgRecovery } = await import('../src/modules/p9/reorg.ts');
+    const { getRuntime } = await import('../src/core/api/observations.ts');
+    const f = fixture();
+    f.store.savePage(a(9), 0n, 1n, [launch], 10n, H);
+    const stale = { block: 9, block_hash: H.toLowerCase() };
+    assert.throws(() => f.store.reanchor(a(9), stale, 11n, ('0x' + '22'.repeat(32)) as Hex, () => admitReorgRecovery(f.s, 'discovery', a(9), {})), /anchor moved/);
+    assert.equal(getRuntime(f.s, `p9:reorg:discovery:${a(9)}`), undefined, 'rolled back with the CAS');
+    assert.equal(f.s.db.get("SELECT key FROM alerts WHERE key LIKE 'p9-reorg:%'"), undefined);
+    f.store.store.db.run("INSERT INTO p9_scans(token,block,block_hash) VALUES(?,?,?)", TOKEN, 10, H.toLowerCase());
+    assert.throws(() => f.store.restartHolderScan(TOKEN, { block: 9, block_hash: H.toLowerCase() }, () => admitReorgRecovery(f.s, 'holders', TOKEN, {})), /moved during restart/);
+    assert.equal(getRuntime(f.s, `p9:reorg:holders:${TOKEN}`), undefined);
+    assert.equal(f.store.scan(TOKEN)!.block, 10);
+    f.s.close();
+});

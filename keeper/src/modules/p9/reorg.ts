@@ -61,6 +61,7 @@ export function admitReorgRecovery(store: Store, kind: ReorgKind, subject: strin
 /** After the subject's next successful canonical scan: resolve its recovery alert once it has been
  * delivered (or has been visible long enough), so one benign reorg is not re-sent forever. */
 export function settleReorgAlert(store: Store, kind: ReorgKind, subject: string, now = Date.now()): void {
-    store.db.run("UPDATE alerts SET state='resolved' WHERE key=? AND state='firing' AND (sent_at IS NOT NULL OR last_at<=?)",
+    // raiseAlert never clears sent_at, so a delivery only counts if it happened after the latest raise.
+    store.db.run("UPDATE alerts SET state='resolved' WHERE key=? AND state='firing' AND ((sent_at IS NOT NULL AND sent_at>last_at) OR last_at<=?)",
         `p9-reorg:${subjectKey(kind, subject)}`, now - REORG_ALERT_MIN_MS);
 }

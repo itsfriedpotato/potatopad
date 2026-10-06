@@ -175,3 +175,28 @@ test("H17: a request cancelled while the lane reads nonces is not applied", asyn
   assert.equal(JSON.parse(resumeRequests(rig.store, SIM_CHAIN_ID, lane.wallet)[0]!.detail!).why, "cancelled by operator");
   rig.close();
 });
+
+test("H17: an alert resolved while the lane reads nonces leaves the request pending and the lane halted", async () => {
+  const { chain, rig, action } = await simRig();
+  const lane = await rig.lane(0);
+  await lane.submit(action(1));
+  chain.mine();
+  await lane.tick();
+  chain.foreign(lane.wallet);
+  await lane.submit(action(2));
+  request(rig, lane.wallet, 2);
+  const original = rig.pool.request.bind(rig.pool);
+  let armed = true;
+  rig.pool.request = (async (method: string, params?: unknown[]) => {
+    if (armed && method === "eth_getTransactionCount") { armed = false; rig.store.db.run("UPDATE alerts SET state='resolved' WHERE key LIKE 'second-sender:%'"); }
+    return original(method, params as never);
+  }) as typeof rig.pool.request;
+  await lane.tick();
+  assert.equal(armed, false);
+  assert.ok(lane.halted);
+  assert.equal(rig.journal.floor(lane.wallet), 0);
+  assert.equal(resumeRequests(rig.store, SIM_CHAIN_ID, lane.wallet)[0]!.state, "pending");
+  await lane.tick();
+  assert.equal(JSON.parse(resumeRequests(rig.store, SIM_CHAIN_ID, lane.wallet)[0]!.detail!).why, "no second-sender alert is firing for this wallet");
+  rig.close();
+});

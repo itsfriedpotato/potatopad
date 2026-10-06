@@ -148,8 +148,17 @@ test('H22: factory recovery is rate limited before deleting; one refused pair do
     await h.follower.tick(10n);
     h.module.header = async () => ({ hash: ('0x' + '22'.repeat(32)) as Hex, timestamp: '0x1' });
     await h.follower.tick(11n);
-    h.db.db.run("UPDATE alerts SET sent_at=1 WHERE key=?", key(launch.token));
+    h.db.db.run("UPDATE alerts SET sent_at=last_at+1 WHERE key=?", key(launch.token));
     await h.follower.tick(12n);
+    assert.equal(h.db.db.get<{ state: string }>("SELECT state FROM alerts WHERE key=?", key(launch.token))!.state, 'resolved');
+    // A later recovery re-raises the same key; the old sent_at predates it, so it stays firing until delivered.
+    // That delivery happened in the past; the new raise below stamps last_at = now, after it.
+    h.db.db.run("UPDATE alerts SET last_at=last_at-10, sent_at=last_at-9 WHERE key=?", key(launch.token));
+    h.module.header = async () => ({ hash: ('0x' + '33'.repeat(32)) as Hex, timestamp: '0x1' });
+    await h.follower.tick(13n);
+    assert.equal(h.db.db.get<{ state: string }>("SELECT state FROM alerts WHERE key=?", key(launch.token))!.state, 'firing', 'second recovery not resolved before delivery');
+    h.db.db.run("UPDATE alerts SET sent_at=last_at+1 WHERE key=?", key(launch.token));
+    await h.follower.tick(14n);
     assert.equal(h.db.db.get<{ state: string }>("SELECT state FROM alerts WHERE key=?", key(launch.token))!.state, 'resolved');
     f.db.close(); g.db.close(); h.db.close();
 });
