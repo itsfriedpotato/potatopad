@@ -18,7 +18,7 @@ export class P9Simulator implements ActionSimulator {
     async simulate(action: Action, from: Address, parent: bigint): Promise<ReceiptLike> {
         if (parent < 0n || (action.value ?? 0n) !== 0n)
             throw Error('invalid P9 simulation');
-        const response = await this.rpc.request<unknown>('eth_simulateV1', [{ blockStateCalls: [{ calls: [{ from, to: action.to, data: action.data, value: '0x0', gas: `0x${this.maxGas.toString(16)}` }] }], validation: false, traceTransfers: false }, `0x${parent.toString(16)}`]);
+        const response = await this.rpc.request<unknown>('eth_simulateV1', [{ blockStateCalls: [{ blockOverrides: { number: `0x${(parent + 1n).toString(16)}` }, calls: [{ from, to: action.to, data: action.data, value: '0x0', gas: `0x${this.maxGas.toString(16)}` }] }], validation: false, traceTransfers: false }, `0x${parent.toString(16)}`]);
         if (!Array.isArray(response) || response.length !== 1)
             throw Error('partial simulation block response');
         const block = response[0] as {
