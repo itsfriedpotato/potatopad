@@ -47,7 +47,7 @@ export function p9Snapshot(store: Store, module: P9Module, now = Date.now()): Po
         }
     const block = getRuntime<number>(store, 'p9:head');
     const scans = launches.map(l => module.planner.store.scan(l.token)?.block);
-    const lag = block === undefined || scans.some(n => n === undefined) ? null : Math.max(0, ...scans.map(n => block - n!));
+    const lag = block === undefined || launches.length === 0 || scans.some(n => n === undefined) ? null : Math.max(0, ...scans.map(n => block - n!));
     const plans=launches.map(l=>getRuntime<{at:number;known:boolean;targets:string[]}>(store,`p9:plan:${l.token.toLowerCase()}`));
     const targetsKnown=expected!==null&&expected>0&&recorded===expected&&plans.length>0&&plans.every(p=>p&&p.known&&p.at<=now&&now-p.at<=3600000);
     // A stale positive plan remains a backlog warning until refreshed, never a false zero.

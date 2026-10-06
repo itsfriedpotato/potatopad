@@ -202,7 +202,7 @@ export function journalWorkQuarantined(db: Db, row: { module: string; to_addr: s
   try {
     return workQuarantined(db, row);
   } catch {
-    return false; // keeper-written JSON; a malformed row keeps the lane's existing replacement path
+    return true; // fail toward the side that signs no work: an unreadable row is replaced by a 0-value cancel
   }
 }
 function workQuarantined(db: Db, row: { module: string; to_addr: string; targets: string; proof: string }): boolean {

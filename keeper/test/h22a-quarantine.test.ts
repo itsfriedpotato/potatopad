@@ -383,3 +383,11 @@ test("H22a/H22c review: journalled work for a quarantined launch is recognised f
   assert.equal(journalWorkQuarantined(store.db, row("ops", ["topup"])), false);
   store.close();
 });
+
+test("H22c review 3: an unreadable journal row counts as quarantined work (cancel, never a re-sign)", async () => {
+  const { journalWorkQuarantined } = await import("../src/core/registry/quarantine.ts");
+  const store = Store.open(":memory:");
+  assert.equal(journalWorkQuarantined(store.db, { module: "p6p7", to_addr: a(1), targets: "{", proof: "[]" }), true);
+  assert.equal(journalWorkQuarantined(store.db, { module: "p9", to_addr: a(1), targets: "[]", proof: "not json" }), true);
+  store.close();
+});
