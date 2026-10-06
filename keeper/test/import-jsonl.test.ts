@@ -17,3 +17,12 @@ test('historical JSONL exact replay is idempotent and cannot create proved sends
     assert.equal(store.db.get<{n:number}>('SELECT count(*) n FROM legacy_imports')!.n, 1);
     store.close();
 });
+
+
+test('BOM input refuses without byte loss and prototype-named events count numerically', () => {
+    const store = Store.open(':memory:');
+    const raw = '{"t":"2026-10-05T00:00:00Z","event":"constructor"}\n';
+    assert.throws(() => importJsonl(store, 'bom.jsonl', bytes('\ufeff'+raw)));
+    assert.equal(importJsonl(store, 'constructor.jsonl', bytes(raw)).events.constructor, 1);
+    store.close();
+});

@@ -4,9 +4,9 @@ import type { Store } from './index.ts';
 export function importJsonl(store: Store, source: string, bytes: Uint8Array, now = Date.now()) {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,199}\.jsonl$/.test(source)) throw Error('JSONL source must be a plain filename');
     if (!bytes.byteLength || bytes.byteLength > 100_000_000) throw Error('JSONL size outside 1..100000000 bytes');
-    const payload = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const payload = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     let records = 0;
-    const events: Record<string, number> = {};
+    const events: Record<string, number> = Object.create(null);
     for (const line of payload.split(/\r?\n/)) {
         if (!line.trim()) continue;
         const row = JSON.parse(line);
