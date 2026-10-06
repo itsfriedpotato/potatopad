@@ -1,4 +1,7 @@
 node_modules/
+# The symlink form: `node_modules/` (trailing slash) matches only a directory, and
+# keeper/node_modules is a symlink in a worktree that shares another checkout's install.
+node_modules
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
