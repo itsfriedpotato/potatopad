@@ -57,8 +57,10 @@ export class HolderFollower {
                         hash = (await this.header(s.scanned_block)).hash.toLowerCase();
                         checked.set(s.scanned_block, hash);
                     }
-                    if (hash !== s.block_hash)
-                        throw Error('holder reorg requires reconciliation');
+                    if (hash !== s.block_hash) {
+                        this.db.beginRebuild(s, to);
+                        throw Error('holder reorg: bounded canonical rebuild started');
+                    }
                 }
                 const from = s.scanned_block === null ? s.from_block : s.scanned_block + 1;
                 if (from > to)
@@ -119,6 +121,8 @@ export class HolderFollower {
                                     db.run('INSERT INTO holders(source,holder,share,changed_block,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(source,holder) DO UPDATE SET share=excluded.share,changed_block=excluded.changed_block,updated_at=excluded.updated_at', e.source, e.holder, e.share.toString(), e.block, Date.now());
                                 }
                                 db.run('UPDATE holder_sources SET scanned_block=?,block_hash=?,updated_at=? WHERE source=?', group.end, head.hash.toLowerCase(), Date.now(), source.source);
+                                if (group.end >= to)
+                                    db.run('DELETE FROM keeper_runtime WHERE key=?', 'holders:rebuild:' + source.source);
                             });
                         }
                         catch (error) {
@@ -132,6 +136,6 @@ export class HolderFollower {
                 }
             }
         const current = sources.map(s => this.db.get(s.source)!);
-        return { sources: current.length, errors, complete: errors.length === 0 && current.length > 0 && current.every(s => s.scanned_block !== null && s.scanned_block >= to) };
+        return { sources: current.length, rebuilding: current.filter(s => this.db.rebuilding(s.source)).map(s => s.source), errors, complete: errors.length === 0 && current.length > 0 && current.every(s => s.scanned_block !== null && s.scanned_block >= to) };
     }
 }

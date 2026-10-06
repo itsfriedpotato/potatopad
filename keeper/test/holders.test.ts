@@ -324,3 +324,51 @@ test('older or same-block included receipt cannot erase a newer holder observati
         f.store.close();
     }
 });
+
+test('canonical reorg rebuild is bounded, retains candidate union and pending work, and isolates healthy trackers', async () => {
+    const f=setup();
+    f.db.register({source:a(5),token:a(6),payout:a(3),portal:a(4),fromBlock:10});
+    let reorg=false;
+    const rpc={async request(){return {hash:reorg?TX:H,timestamp:'0x1'};},async getLogs(filter:LogFilter){
+        const emitters=filter.address as Address[];
+        return emitters.includes(a(1)) && filter.fromBlock<=10 && filter.toBlock>=10
+            ? [share(reorg?a(101):a(100),0n,reorg?7n:5n)] : [];
+    }};
+    await new HolderFollower(f.db,rpc).tick(10,1);
+    const action=payout(a(1),[a(100)]);
+    f.db.observe(action,a(1),a(100),10,.25,0);
+    const journal=new Journal(f.store,31337,()=>1);
+    journal.insert({...action,wallet:a(9),nonce:0,hash:H,raw:'0x01',actionId:'pending-reorg',gas:100000n,gasPrice:1n});
+    // Only the affected source's stored hash differs; the second stays canonical.
+    f.store.db.run('UPDATE holder_sources SET block_hash=? WHERE source=?',TX,a(5));
+    reorg=true;
+    let result=await new HolderFollower(f.db,rpc).tick(12,1);
+    assert.equal(result.complete,false);assert.deepEqual(result.rebuilding,[a(1)]);
+    assert.equal(f.db.get(a(5))!.scanned_block,11);
+    assert.equal(f.db.get(a(1))!.scanned_block,null);
+    assert.deepEqual(f.db.holders(a(1)),[a(100)]);
+    assert.equal(f.store.db.get<{share:string}>('SELECT share FROM holders WHERE source=?',a(1))!.share,'0');
+    assert.equal(f.db.pending(action.targets[0]!),true);
+    // Recreate follower/store wrapper to prove the marker is durable, not local state.
+    const restored=new HolderStore(f.store), follower=new HolderFollower(restored,rpc);
+    result=await follower.tick(12,1);assert.equal(restored.rebuilding(a(1)),true);
+    assert.equal(restored.get(a(1))!.scanned_block,10);
+    assert.deepEqual(restored.holders(a(1)),[a(100),a(101)]);
+    const runtime=new HolderRuntime(f.store,rpc,{p6p7FromBlock:{[a(4)]:10},p9:false,intervalMs:1000,scanSpan:1});
+    f.db.observe(payout(a(1),[a(101)]),a(1),a(101),12,.25,0);
+    let submitted=0;await runtime.dispatch(a(9),async()=>{submitted++;throw Error('must not send during rebuild');},undefined,1);
+    assert.equal(submitted,0);
+    await follower.tick(12,1);result=await follower.tick(12,1);
+    assert.equal(result.complete,true);assert.deepEqual(result.rebuilding,[]);
+    assert.equal(restored.get(a(1))!.block_hash,TX);
+    assert.equal(f.db.pending(action.targets[0]!),true);
+    assert.equal(f.store.db.get<{n:number}>('SELECT count(*) n FROM holder_jobs')!.n,2);
+    f.store.close();
+});
+
+test('invalid replay start remains rebuilding and cannot certify completion', async()=>{
+    const f=setup();f.db.beginRebuild(f.source,12);
+    const result=await new HolderFollower(f.db,{async request(){return {hash:H,timestamp:'0x1'};},async getLogs(){return [share(a(100),5n,7n)];}}).tick(10);
+    assert.equal(result.complete,false);assert.match(result.errors[0]!.error,/history gap/);
+    assert.equal(f.db.rebuilding(a(1)),true);assert.equal(f.db.get(a(1))!.scanned_block,null);f.store.close();
+});

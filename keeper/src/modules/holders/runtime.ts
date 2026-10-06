@@ -90,6 +90,7 @@ export class HolderRuntime {
         const seconds = Number(BigInt((await this.follower.header(block)).timestamp)), results = [], errors = [];
         for (const source of this.activeSources()) {
             try {
+                if (this.db.rebuilding(source.source)) throw Error('holder source rebuilding');
                 results.push(await planner.plan(source, block, seconds));
             }
             catch (error) {
@@ -154,7 +155,7 @@ export class HolderRuntime {
         const sources = new Set(this.activeSources().map(s => s.source));
         const jobs = this.db.due(now).filter(job => {
             const action = JSON.parse(job.action) as Action;
-            const enabled = action.module === 'p9' ? this.policy.p9 : sources.has(job.source);
+            const enabled = action.module === 'p9' ? this.policy.p9 : sources.has(job.source) && !this.db.rebuilding(job.source);
             if (!enabled) this.db.defer(job.target, now + 60000);
             return enabled;
         });
@@ -179,6 +180,8 @@ export class HolderRuntime {
                 if (result === 0n)
                     throw Error('holder simulation paid/moved zero');
             }
+            if (action.module === 'holders' && this.db.rebuilding(first.source))
+                throw Error('holder source rebuilding');
             const result = await submit(action);
             for (const job of selected)
                 this.db.defer(job.target, now + (result.status === 'submitted' ? 60000 : 30000));

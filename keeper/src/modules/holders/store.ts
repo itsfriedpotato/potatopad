@@ -48,6 +48,21 @@ export class HolderStore {
     holders(source: Address) { return this.store.db.all<{
         holder: Address;
     }>('SELECT holder FROM holders WHERE source=? ORDER BY holder', source.toLowerCase()).map(r => r.holder); }
+    rebuilding(source: Address) {
+        return !!this.store.db.get('SELECT key FROM keeper_runtime WHERE key=?', 'holders:rebuild:' + source.toLowerCase());
+    }
+    beginRebuild(source: HolderSource, detectedAt: number) {
+        this.store.tx(db => {
+            const current = this.get(source.source);
+            if (current?.scanned_block !== source.scanned_block || current?.block_hash !== source.block_hash)
+                throw Error('holder rebuild cursor raced');
+            // Keep the historical candidate union, jobs and pending receipts. Only
+            // canonical share reconstruction and its cursor restart from genesis.
+            db.run("UPDATE holders SET share='0',changed_block=?,updated_at=? WHERE source=?", source.from_block, Date.now(), source.source);
+            db.run('UPDATE holder_sources SET scanned_block=NULL,block_hash=NULL,updated_at=? WHERE source=?', Date.now(), source.source);
+            db.run('INSERT INTO keeper_runtime(key,value,at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,at=excluded.at', 'holders:rebuild:' + source.source, JSON.stringify({fromBlock:source.from_block,detectedAt,oldBlock:source.scanned_block,oldHash:source.block_hash}), Date.now());
+        });
+    }
     pending(target: string) { return !!this.store.db.get("SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE j.state='pending' AND t.value=? LIMIT 1", target); }
     observe(action: Action, source: Address, holder: Address | null, block: number, valueUsd: number, now = Date.now()) {
         if (action.targets.length !== 1 || !Number.isFinite(valueUsd) || valueUsd < 0)
