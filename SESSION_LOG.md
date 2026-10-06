@@ -1,0 +1,18 @@
+# Argus Portal 9 / Global Keeper — session log
+
+## 2026-10-06 — Codex continuation (in progress)
+
+User authorized continued implementation toward reviewable PRs. Base remote heads confirmed: Portal9 3dab81ac, keeper6a579407, arc-chain bc76ca5d. Five relevant worktrees were clean before work; old branches preserved. Three workers plus coordinator, sole Forge campaign IA-V-C2.
+
+- Local Portal integration44069382: v2.25 spec, source IDs preserved, two independent review rounds with Low precision fixes applied; arc-chain workflow trigger; audit snapshot63 files534327 bytes,342 index rows resolved.
+- GK12 head ebfd96e7:11 ABIs464 pins,18 action kinds;139 total expected after final test addition,138 full regression run before final fix and10/10 focused afterward. Independent two-round review closed Medium native-dust false-proof bug.
+- GK3 in progress: P6 population323/P7 population179063; sample3323 at block24482332 independently read within$1 per bucket (all deltas0), not full P7 acceptance.
+- IA-V-C2 running on separate scratch branch. No G-IA declaration, no new PR, no mainnet signing/broadcast/deploy. External dependencies unchanged.
+
+Reports and continuation state: outputs/argus/, outputs/portal9-audit-log/, control/status/argus/STATUS.md and build plan v1.30.
+
+## 2026-10-06 — evidence closeout
+
+Portal integration branch `codex/argus-portal9-integration` now merges IA-V-C2 at `b001ee97`; production Solidity/deploy settings remain byte-identical to `3dab81ac`. Fresh audit evidence: core 559/559, fork 146/146, 18 full-depth invariants, inflow fuzz 5,000, mutation 46/46 killed with named tests, fixed registry and 17-contract build-environment replays passed. The report `docs/portal9/audit/IA_V_C2_REPORT.md` keeps G-IA open because a scratch basket fork hit public RPC 429. Evidence manifest: `outputs/portal9-audit-log/ia_v_c2_20261006/final-evidence-manifest.json` (187 hashed entries).
+
+Safe 1.4.1 two-owner local EVM helper and keeper-driver hook are committed; full seven-launch fork rehearsal has not run. Keeper branch `codex/argus-gk5` has a completed one-hour simulated 530 outage drill (360/360 proved sends), JSONL import/restart checks, and focused keeper tests. The post-integration full keeper suite remains unverified because the default sandbox refuses localhost binding. `gh auth status` reports the `degenanddreams` token invalid; no branch has been pushed and no PR was created. Network-enabled test escalation was rejected by automatic approval due to account usage limit. No mainnet transaction or signing occurred.
