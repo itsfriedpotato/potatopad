@@ -17,6 +17,7 @@ import {ArgusV6PriceMath} from "../../src/libraries/ArgusV6PriceMath.sol";
 import {ArgusV6PriceVenueKinds as Kinds} from "../../src/libraries/ArgusV6PriceVenueKinds.sol";
 import {QuoteKind, PricePoolSpec} from "../../src/types/ArgusV6Types.sol";
 import {MockUniV3Pool, MockUniV3Factory} from "../p1a/mocks/PriceVenueMocks.sol";
+import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
 
 /// @notice IA-1 QuoteRegistry PoCs (IA1_FINDINGS.md), flipped into regression tests by IA-R1 (fail on ia-base). Fixture: the REAL registry and REAL v3 TWAP / v4 spot readers;
 ///         the v3 venue is P1a's mock (a unit EVM has no Uniswap v3), the v4 venue a fresh v4-core PoolManager whose
