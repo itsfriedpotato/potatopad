@@ -179,16 +179,16 @@ describe("gas: explicit, simulated, ceilinged", () => {
     },
   });
   const limits = { maxGas: 1_000_000n, maxGasPriceWei: 100n * 10n ** 9n, marginPct: 120, headroomPct: 110 };
-  test("gas = simulated gasUsed × margin (rounded up); price = market × headroom; balance covers gas × price", async () => {
-    const g = new GasPlanner(stub({ eth_call: "0x", eth_createAccessList: { gasUsed: "0x" + (61_234).toString(16) }, eth_gasPrice: "0x" + (25n * 10n ** 9n).toString(16), eth_getBalance: "0x" + (10n ** 18n).toString(16) }), limits);
+  test("gas = refund-corrected gross bound × margin (rounded up); price = market × headroom; balance covers gas × price", async () => {
+    const g = new GasPlanner(stub({ eth_call: "0x", eth_createAccessList: { accessList: [], gasUsed: "0x" + (61_234).toString(16) }, eth_gasPrice: "0x" + (25n * 10n ** 9n).toString(16), eth_getBalance: "0x" + (10n ** 18n).toString(16) }), limits);
     const p = await g.plan({ from: W, to: WORK, data: "0x" });
     assert.equal(p.simulatedGas, 61_234n);
-    assert.equal(p.gas, 73_481n, "61,234 × 1.2 = 73,480.8 → 73,481");
+    assert.equal(p.gas, 91_852n, "ceil(61,234 × 1.25) × 1.2 → 91,852");
     assert.equal(p.gasPrice, 27_500_000_000n);
-    assert.equal(p.maxCost, 73_481n * 27_500_000_000n);
+    assert.equal(p.maxCost, 91_852n * 27_500_000_000n);
   });
   test("refusals before signing: simulated revert (either form), gas ceiling, market above the price ceiling, underfunded", async () => {
-    const ok = { eth_call: "0x", eth_createAccessList: { gasUsed: "0x5208" }, eth_gasPrice: "0x" + (25n * 10n ** 9n).toString(16), eth_getBalance: "0x" + (10n ** 18n).toString(16) };
+    const ok = { eth_call: "0x", eth_createAccessList: { accessList: [], gasUsed: "0x5208" }, eth_gasPrice: "0x" + (25n * 10n ** 9n).toString(16), eth_getBalance: "0x" + (10n ** 18n).toString(16) };
     const reason = async (a: Record<string, unknown>, l = limits) => {
       try {
         await new GasPlanner(stub({ ...ok, ...a }), l).plan({ from: W, to: WORK, data: "0x" });
@@ -199,8 +199,8 @@ describe("gas: explicit, simulated, ceilinged", () => {
     };
     const { ExecutionRevert } = await import("../src/core/rpc/errors.ts");
     assert.equal(await reason({ eth_call: new ExecutionRevert("x", 3, "reverted", "0x") }), "simulated-revert");
-    assert.equal(await reason({ eth_createAccessList: { gasUsed: "0x5208", error: "execution reverted" } }), "simulated-revert");
-    assert.equal(await reason({ eth_createAccessList: { gasUsed: "0x" + (900_000).toString(16) } }), "gas-ceiling");
+    assert.equal(await reason({ eth_createAccessList: { accessList: [], gasUsed: "0x5208", error: "execution reverted" } }), "simulated-revert");
+    assert.equal(await reason({ eth_createAccessList: { accessList: [], gasUsed: "0x" + (900_000).toString(16) } }), "gas-ceiling");
     assert.equal(await reason({ eth_gasPrice: "0x" + (101n * 10n ** 9n).toString(16) }), "gas-price-ceiling");
     assert.equal(await reason({ eth_getBalance: "0x1" }), "underfunded");
     // Headroom never pushes the price above the ceiling: market 95 gwei × 1.1 is capped at 100.

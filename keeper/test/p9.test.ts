@@ -97,7 +97,7 @@ test('retry deferred is distinct; creator keeper must never count as activity; s
 const actionArgs: Record<Action, readonly unknown[]> = { crank: [A], crankBuy: [A], crankLiquidity: [A], retryLock: [A], pushTreasury: [], claimDividendsFor: [A], claimCreator: [], claimCreatorEpoch: [1n], claimCreatorLeg: [1n, 0n], redeem: [A], distribute: [A], withdraw: [0, A], sweepNativeDust: [], expire: [1n], withdrawRouterFees: [], markPool: [A], refreshBond: [], refreshBondPrice: [A] };
 test('all 18 real action kinds map to ABI events and per-action GK2 gas simulation; revert/ceilings refuse', async () => {
     const calls: string[] = [];
-    const rpc = { async request<T>(m: string, p: unknown[] = []): Promise<T> { calls.push(m); return (m === 'eth_call' ? '0x' : m === 'eth_createAccessList' ? { gasUsed: '0x186a0' } : m === 'eth_gasPrice' ? '0x1' : '0xffffffffff') as T; } };
+    const rpc = { async request<T>(m: string, p: unknown[] = []): Promise<T> { calls.push(m); return (m === 'eth_call' ? '0x' : m === 'eth_createAccessList' ? { accessList: [], gasUsed: '0x186a0' } : m === 'eth_gasPrice' ? '0x1' : '0xffffffffff') as T; } };
     const planner = new GasPlanner(rpc, { maxGas: 1000000n, maxGasPriceWei: 10n, marginPct: 120, headroomPct: 110 });
     assert.equal(Object.keys(ACTION_EVENTS).length, 18);
     for (const action of Object.keys(actionArgs) as Action[]) {
@@ -105,8 +105,8 @@ test('all 18 real action kinds map to ABI events and per-action GK2 gas simulati
             assert.ok(event(ACTION_EVENTS[action].contract, e));
         const p = await estimateAction(planner, action, B, C, actionArgs[action]);
         assert.equal(p.simulatedGas, 100000n);
-        assert.equal(p.gas, 120000n);
-        assert.equal(p.maxCost, 120000n);
+        assert.equal(p.gas, 150000n);
+        assert.equal(p.maxCost, 150000n);
     }
     assert.equal(calls.filter(m => m === 'eth_createAccessList').length, 18);
     await assert.rejects(estimateAction(new GasPlanner(rpc, { ...planner.limits, maxGas: 119999n }), 'crank', B, C, [A]), /ceiling/);

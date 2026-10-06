@@ -12,7 +12,7 @@
  *    with explicit gas and gas-price ceilings and eth_estimateGas × 1.2. Legacy
  *    is the only transaction type with a record of being sent on Arc from this
  *    repo, so GK-2 keeps it. It changes two things:
- *      1. Gas is the SIMULATED gasUsed × margin, from eth_createAccessList
+ *      1. Gas is a refund/access-list corrected bound × margin, from eth_createAccessList
  *         executed from the signer, not eth_estimateGas. estimateGas
  *         binary-searches the least gas at which the OUTER call succeeds, and
  *         in a failure-tolerant Multicall3 batch that is a limit at which the
@@ -39,7 +39,7 @@ export interface GasLimits {
   balanceFloorWei?: bigint;
   /** Gas-price ceiling, wei. */
   maxGasPriceWei: bigint;
-  /** gas = simulated × marginPct / 100. ≥ 100. */
+  /** gas = gross legacy bound × marginPct / 100. ≥ 100. */
   marginPct: number;
   /** gasPrice = eth_gasPrice × headroomPct / 100, capped at maxGasPriceWei. ≥ 100. */
   headroomPct: number;
@@ -92,20 +92,51 @@ export class GasPlanner {
   }
 
   /**
-   * R-SND-3: simulate from the signer. A revert at either step is a refusal; the
-   * transaction is never signed. Returns gasUsed of the full execution.
+   * EIP-3529 caps refunds at one fifth of gross gas. eth_createAccessList
+   * reports net gas for its generated warm list, while we send legacy calls.
+   * Removing each list address/key can add at most 200 gas: EIP-2930 charges
+   * 2400/1900 intrinsic, versus EIP-2929 cold access 2600/2100. Counting
+   * duplicates and unused/nonexistent entries overestimates, never discounts.
+   * Gas-dependent control flow is checked again at the final explicit limit.
    */
-  async simulate(c: CallSpec): Promise<bigint> {
+  async simulation(c: CallSpec): Promise<{ net: bigint; grossLegacyBound: bigint }> {
     if ((c.value ?? 0n) < 0n) throw new Error("negative native value");
     const call = { from: c.from, to: c.to, data: c.data, value: "0x" + (c.value ?? 0n).toString(16) };
     try {
       await this.#rpc.request("eth_call", [call, "latest"]);
-      const r = await this.#rpc.request<{ gasUsed?: string; error?: string }>("eth_createAccessList", [call, "latest"]);
-      // geth and reth report a revert inside the result, not as a JSON-RPC error.
+      const r = await this.#rpc.request<{ gasUsed?: string; error?: string; accessList?: unknown }>("eth_createAccessList", [call, "latest"]);
       if (r && typeof r === "object" && r.error) throw new GasRefusal("simulated-revert", "simulation reverted (eth_createAccessList)");
-      return big(r?.gasUsed, "eth_createAccessList gasUsed");
+      const net = big(r?.gasUsed, "eth_createAccessList gasUsed");
+      if (net <= 0n || !Array.isArray(r.accessList)) throw new Error("invalid access-list simulation");
+      let entries = 0n;
+      for (const item of r.accessList) {
+        if (!item || typeof item !== "object" ||
+            typeof item.address !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(item.address) ||
+            !Array.isArray(item.storageKeys) || item.storageKeys.some((key: unknown) =>
+              typeof key !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(key))) {
+          throw new Error("invalid access-list entry");
+        }
+        entries += 1n + BigInt(item.storageKeys.length);
+      }
+      return { net, grossLegacyBound: (net * 5n + 3n) / 4n + entries * 200n };
     } catch (e) {
       if (e instanceof ExecutionRevert) throw new GasRefusal("simulated-revert", `simulation reverted (code ${e.code})`);
+      throw e;
+    }
+  }
+
+  /** Corrected gross bound, suitable for gasFor (not a receipt gasUsed). */
+  async simulate(c: CallSpec): Promise<bigint> {
+    return (await this.simulation(c)).grossLegacyBound;
+  }
+
+  /** Same legacy envelope and explicit gas as the proposed transaction. */
+  async assertExecutable(c: CallSpec, gas: bigint): Promise<void> {
+    try {
+      await this.#rpc.request("eth_call", [{ from: c.from, to: c.to, data: c.data,
+        value: "0x" + (c.value ?? 0n).toString(16), gas: "0x" + gas.toString(16) }, "latest"]);
+    } catch (e) {
+      if (e instanceof ExecutionRevert) throw new GasRefusal("simulated-revert", `explicit-gas simulation reverted (code ${e.code})`);
       throw e;
     }
   }
@@ -119,7 +150,7 @@ export class GasPlanner {
     return withHeadroom > this.limits.maxGasPriceWei ? this.limits.maxGasPriceWei : withHeadroom;
   }
 
-  /** gas from a simulated gasUsed: × margin, ceiling-checked. */
+  /** Gas from a gross legacy bound: × margin, ceiling-checked. */
   gasFor(simulated: bigint): bigint {
     const gas = (simulated * BigInt(Math.round(this.limits.marginPct * 100)) + 9_999n) / 10_000n;
     if (gas > this.limits.maxGas) throw new GasRefusal("gas-ceiling", `gas ${gas} (simulated ${simulated}) is above the ceiling ${this.limits.maxGas}`);
@@ -139,9 +170,15 @@ export class GasPlanner {
   }
 
   /** The full pre-signature sequence for one call. */
-  async plan(c: CallSpec, o: { minGasPrice?: bigint } = {}): Promise<GasPlan> {
-    const simulatedGas = await this.simulate(c);
-    const gas = this.gasFor(simulatedGas);
+  async plan(c: CallSpec, o: { minGasPrice?: bigint; minGas?: bigint } = {}): Promise<GasPlan> {
+    const simulation = await this.simulation(c);
+    const simulatedGas = simulation.net;
+    let gas = this.gasFor(simulation.grossLegacyBound);
+    if (o.minGas !== undefined) {
+      if (o.minGas < 0n || o.minGas > this.limits.maxGas) throw new GasRefusal("gas-ceiling", "requested gas floor exceeds ceiling");
+      if (o.minGas > gas) gas = o.minGas;
+    }
+    await this.assertExecutable(c, gas);
     let gasPrice = await this.price();
     if (o.minGasPrice !== undefined && o.minGasPrice > gasPrice) {
       if (o.minGasPrice > this.limits.maxGasPriceWei)

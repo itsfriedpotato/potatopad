@@ -243,7 +243,8 @@ export class Lane {
         this.#foreign(nonce, `the mempool holds ${pendingCount - nonce} transaction(s) from this wallet at or after nonce ${nonce} that this journal never signed`);
         return refused("halted", this.#halted!);
       }
-      const plan = await gas.plan({ from: this.wallet, to: a.to, data: a.data, value: a.value ?? 0n });
+      const plan = await gas.plan({ from: this.wallet, to: a.to, data: a.data, value: a.value ?? 0n },
+        a.module === "p9" ? { minGas: gas.limits.maxGas } : {});
       // P9 capped subcalls enforce gasleft guards. gasUsed × margin can be
       // below the gas needed to reach those guards even when the call is cheap.
       // Reserve the configured ceiling, then prove execution at that exact limit.
@@ -458,6 +459,7 @@ export class Lane {
         const fresh = gas.gasFor(sim);
         g = fresh > BigInt(newest.gas) ? fresh : BigInt(newest.gas);
         if (newest.module === "p9") g = gas.limits.maxGas;
+        await gas.assertExecutable({ from: this.wallet, to, data, value }, g);
         await this.#preflight({ module: newest.module, kind, to, data, value,
           targets: JSON.parse(newest.targets), proof: JSON.parse(proof) }, g);
       } catch (e) {

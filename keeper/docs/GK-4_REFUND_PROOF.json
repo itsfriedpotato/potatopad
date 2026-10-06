@@ -24,6 +24,16 @@
       "traceGas": 96896,
       "failed": false,
       "steps": 0
+    },
+    {
+      "margin": "corrected",
+      "simulatedNetGas": "95616",
+      "gasLimit": "148464",
+      "receiptGas": "96896",
+      "status": "0x1",
+      "traceGas": 96896,
+      "failed": false,
+      "steps": 0
     }
   ]
 }

@@ -140,11 +140,11 @@ test('native topup cannot disguise calldata/recipient/value; gas reserves value 
             }).value;
             return '0x' as T;
         } if (m === 'eth_createAccessList')
-            return { gasUsed: '0x64' } as T; return (m === 'eth_gasPrice' ? '0x1' : '0xfa') as T; } }, { maxGas: 1000n, maxGasPriceWei: 10n, marginPct: 100, headroomPct: 100, balanceFloorWei: 50n });
-    const plan = await gas.plan({ from: W, to: a(20), data: '0x', value: 100n });
+            return { accessList: [], gasUsed: '0x64' } as T; return (m === 'eth_gasPrice' ? '0x1' : '0xfa') as T; } }, { maxGas: 1000n, maxGasPriceWei: 10n, marginPct: 100, headroomPct: 100, balanceFloorWei: 50n });
+    const plan = await gas.plan({ from: W, to: a(20), data: '0x', value: 75n });
     assert.equal(plan.balance, 250n);
-    assert.equal(value, '0x64');
-    await assert.rejects(gas.plan({ from: W, to: a(20), data: '0x', value: 101n }), /floor/);
+    assert.equal(value, '0x4b');
+    await assert.rejects(gas.plan({ from: W, to: a(20), data: '0x', value: 76n }), /floor/);
 });
 test('holder follower refuses canonical hash changes before advancing; scans bounded chunks', async () => {
     const f = fixture();
