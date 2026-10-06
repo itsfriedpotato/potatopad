@@ -337,7 +337,7 @@ test('H22c review: an included crank for a launch quarantined since does not wed
     setRuntime(r.s, 'p9:head', 101);
     const all = p9Snapshot(r.s, r.m);
     assert.deepEqual([all.completeCoverage, all.targetsKnown, all.followerLag, all.escrowRawByQuote], [false, false, null, null]);
-    r.s.db.run("DELETE FROM p9_quarantine WHERE token=? AND cause='moved' AND block=101 AND record='{}'", L(1).token.toLowerCase());
+    assert.equal(r.s.db.run("DELETE FROM p9_quarantine WHERE token=? AND cause='moved' AND block=101 AND record='{}'", L(1).token.toLowerCase()).changes, 1);
     // Every launch removed: re-anchoring quarantines all of them instead of failing for lack of progress.
     r.chain.fork = 3;
     r.chain.registry = [];
