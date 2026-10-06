@@ -1,4 +1,4 @@
-# IA-V-C2 — G-IA NOT YET DECLARED (public basket retry open)
+# IA-V-C2 — G-IA NOT YET DECLARED (final review open)
 
 Independent verification dated 2026-10-06 UTC. This report is an internal verification draft for the final audit owners. It does not authorize deployment or replace the separate real-vault delta review or external audit.
 
@@ -38,7 +38,7 @@ These campaigns overlap; do not add their counts as distinct tests.
 | Gas suites |4 isolated audit-gas tests, 2 unit launch tests, 4 fork launch tests passed | `gas-*.log` |
 | Build-environment script |17/17 bytecode comparisons positive and 17/17 negative controls sensitive; E3 harness dependency repaired; fresh fixed full replay passed | `build-env.log`, `build-env-fixed.log` |
 | V-A-03 red baseline |2 tests executed: dedupe fails at intended gas-delta assertion, unique-holder gas control passes | `red-va03.log` |
-| Isolation counterfactual |70 tests: 57 pass, 12 expected semantic mismatches, 1 RPC429 failure; focused retry pending | `isolation-counterfactual.log` |
+| Isolation counterfactual |Initial 70-test scratch run: 57 pass, 12 semantic mismatches, 1 RPC429. Focused retry reached the expected dividend mismatch; unchanged isolated control passed 1/1. Cumulative: 57 pass, 13 expected mismatches, 0 unresolved infrastructure cases | `isolation-counterfactual.log`, `isolation-basket-retry.log`, `isolation-basket-control.log` |
 | Mutation definitions |14 lists, 245 definitions valid; fresh required subset 46/46 killed serially (34 executor, 3 hook, 9 locker), each by named tests | `mutations-check.log`, `mutation-results.json` |
 | Evidence runner |11/11 unit controls and 11/11 exact new indexed commands; actual zero-test Forge exit 0 rejected by runner exit 1 | `runner-unit-r2.log`, `runner-index-results.json`, `zero-control/` |
 
@@ -94,7 +94,7 @@ IA3-008's historical report labels it Info but explicitly gives Minor×Unlikely,
 | V-A-10 | Info | Verified fix | All 342 original structural rows resolve; C2 extends to 353 rows/49 files.115 unique original Forge commands:114 initially passed, one F6b setup failure fixed by explicit import and passed on clean and exact-selector retries. Real empty Forge selection exits0; runner correctly exits1. |
 | N1 | Info | Verified fix | All 18 invariant campaigns executed10,208 DonationProbe calls, with zero probe-call reverts/discards. Each terminal sequence logged 16 donation attempts; exact wrapped refusal and refusedOther==0 assertions passed. |
 | N2 | Info | Verified fix | Four indexed credit selectors passed. All 18 full-depth campaigns executed10,079 CreditProbe calls; terminal sequences planted14–16 quote and 5–8 token credits, returned3–5 credits, including2–4 above-drawn income cases. No standalone I-3 red; I-12 plus K9 is the accepted evidence rule. |
-| N3 | Info | Counterfactual basket retry pending | All isolated committed suites passed. Removing seven isolate directives selected70 tests: 57 passed,12 expected dividend/carry/event mismatches and one basket HTTP429 infrastructure failure. A focused `-vvvv` replay confirmed the event expectation fails on an intervening token `Transfer` before `FeeBooked`, not a generic revert. Basket retry remains open. Warm gas measured separately below. |
+| N3 | Info | Counterfactual classified | All isolated committed suites passed. Removing seven isolate directives selected70 tests: 57 passed,12 expected dividend/carry/event mismatches and one basket HTTP429 infrastructure failure. A focused retry reached the same dividend assertion as the nonfork basket counterfactual; the unchanged isolated fork basket passed1/1. Across runs:57 pass,13 expected semantic mismatches,0 unresolved RPC cases. A focused `-vvvv` trace confirmed an intervening token `Transfer` before `FeeBooked`. Warm gas measured separately below. |
 | N4 | Info (pending measurement) | Measured; hard limits pass | Fresh typical maximum12,016,053:16,053 above 12M target,483,947 below 12.5M hard. Worst13,162,923:1,837,077 below 15M hard. Recorded separately from historical variance. |
 | N5 | Info | Verified documentation | Stale PROVISIONAL/interface/mock settlement comments corrected; p4a/p4c in fresh 559-test CI passed. |
 | N6 | Info | Carried at pin; fixed in paired spec integration | At pinned3dab81ac, §0.16 precedence still governs the zero-liquidity poke. Separately reviewed v2.25 integration44069382 explicitly permits DECREASE_LIQUIDITY(0), preserving no principal withdrawal. |
@@ -159,7 +159,7 @@ The fifth-buy increment at 500 holders is 1,116,012 over the 0-holder control, a
 | V-A A9 | Same-wallet re-request and recovery/CTO pending-request controls passed; runbook matches. |
 | V-A A10 | All 17 bytecodes measured with sensitive negative control; repaired E3 full script replay passed. A/B/C bytecodes match, remapped D differs, and the deploy tool rejects unwanted remappings. |
 | V-A A11 | Three exact local workflow-condition branches passed. No hosted run IDs or branch-protection proof; open Info operational follow-up. |
-| V-A’s 13 isolated W1 expectations |70-test scratch control measured; one basket RPC retry pending; the focused event trace was captured and classified. No generic revert accepted as a valid expected mismatch. |
+| V-A’s 13 isolated W1 expectations |70-test scratch control measured:57 pass,13 expected semantic mismatches across initial run and focused basket retry. The unchanged isolated basket passed1/1. Event trace classified; no generic revert accepted as an expected mismatch. |
 | V-B credit additions 1–3 |Receipts/other lanes/solvency, quote-as-currency1 and excluded inflow controls passed. |
 | V-B CreditProbe + DonationProbe |Nonzero full-depth execution and exact refusal reasons demonstrated; no standalone I-3 red is claimed. |
 | V-B K9 + locker/hook/executor mutations | Fresh 46/46 mutants killed (34 executor, 3 hook, 9 locker), with named test killers for every mutant and zero survivors, timeouts, equivalents or stillborn. K9 is killed. |
@@ -177,7 +177,7 @@ The fifth-buy increment at 500 holders is 1,116,012 over the 0-holder control, a
 
 - No production-vault code or complete vault integration is certified. V-A-06 closure does not close IA3-008.
 - No hosted GitHub three-path exercise, first-PR workflow execution, or required-check configuration is certified. Local branching logic is separately proven.
-- Paid independent RPC rerun remains Potato's follow-up under handoff §4; public RPC was used. One scratch basket test hit HTTP 429 and is pending focused replay.
+- Paid independent RPC rerun remains Potato's follow-up under handoff §4; public RPC was used. The initial scratch basket test hit HTTP429; a focused retry reached the expected dividend assertion and the unchanged isolated test passed1/1. GitHub-hosted fork jobs currently fail because `ARC_RPC_URL` is absent from Actions secrets.
 - CreditProbe has no standalone I-3 red; the handoff explicitly accepts I-12 and K9. Fresh K9 mutation proof passed.
 - The required 46-mutant subset is fresh C2 work: 46/46 KILLED, each with named test killers, zero timeout or infrastructure-only outcomes. Historical 245-mutant results are not presented as freshly rerun.
 - Accepted boundaries include unmarked/non-markable lenders, uncapped distinct-holder inflow growth, inert zero snipe entries, fork-PR skip, fork-only Zap killers, and the gas target/hard-limit distinction. v2.25 §15 records the parent-reviewed acceptances; no new product parameter was chosen here.
@@ -185,4 +185,4 @@ The fifth-buy increment at 500 holders is 1,116,012 over the 0-holder control, a
 
 ## Remaining C2 actions before final verdict
 
-The 46-mutation campaign, repaired 17-contract script, exact registry selector and verbose event trace are complete. The isolated basket fork needs a fresh public RPC attempt; its prior run ended on HTTP 429 rather than an assertion. The final evidence manifest records the current source and artifacts, including this open item. G-IA remains undeclared until the basket retry and separate release gates are resolved.
+The 46-mutation campaign, repaired 17-contract script, exact registry selector and paired basket counterfactual/control are complete. The final evidence manifest records the current source and artifacts. G-IA remains undeclared pending final independent review; GitHub-hosted fork jobs need `ARC_RPC_URL`. Real-vault and external audits remain separate release gates.
