@@ -191,7 +191,7 @@ test('pending targets survive zero observations; partial receipt requeues only u
 test('P9 uses Token.pendingOf, retains sold-out candidates, checks every-wallet guard before planning', async () => {
     const f = setup(), runtime = new HolderRuntime(f.store, fakeHolderRpc({ async request() { throw Error('unexpected'); } }), { p6p7FromBlock: {}, p9: true, intervalMs: 1000, scanSpan: 1000 });
     let blocked = false, guards = 0, follows = 0, total = 1n;
-    const module = { planner: { store: { launches: () => [{ token: a(20), escrow: a(21), quote: a(3) }], holders: () => [a(100), a(101)] }, addresses: { quoteRegistry: a(30) }, assertWallets: async () => {
+    const module = { planner: { store: { launches: () => [{ token: a(20), escrow: a(21), quote: a(3) }], recordedCount: () => 1, holders: () => [a(100), a(101)] }, addresses: { quoteRegistry: a(30) }, assertWallets: async () => {
                 guards++;
                 if (blocked)
                     throw Error('R-CR-7');
@@ -289,7 +289,7 @@ test('holder master allows P9-only while P6 gate remains mandatory for tracker s
 test('P9 first-launch price failure cannot starve healthy later launch or erase earlier queued work',async()=>{
     const f=setup(),runtime=new HolderRuntime(f.store,fakeHolderRpc({async request(){throw Error('unexpected');}}),{p6p7FromBlock:{},p9:true,intervalMs:1000,scanSpan:1000});
     const launches=[{token:a(20),escrow:a(21),quote:a(3)},{token:a(30),escrow:a(31),quote:a(4)}];
-    const module={planner:{store:{launches:()=>launches,holders:()=>[a(100)]},addresses:{quoteRegistry:a(40)},assertWallets:async()=>{},reader:{portal:a(99),call:async(_c:string,_to:string,name:string,args:unknown[])=>{
+    const module={planner:{store:{launches:()=>launches,recordedCount:()=>launches.length,holders:()=>[a(100)]},addresses:{quoteRegistry:a(40)},assertWallets:async()=>{},reader:{portal:a(99),call:async(_c:string,_to:string,name:string,args:unknown[])=>{
         if(name==='launchCount')return 2n;if(name==='priceUsd')return [10n**18n,0n,args[0]!==a(3)];if(name==='isExcluded')return false;if(name==='pendingOf')return 250000n;throw Error(name);
     }},external:async()=>6},followHolders:async()=>{}} as unknown as P9Module;
     const result=await runtime.p9(module,1n,10n,a(9));assert.equal(result.errors.length,1);assert.equal(result.eligible,1);assert.equal(f.db.due()[0]!.source,a(31));f.store.close();
@@ -371,4 +371,22 @@ test('invalid replay start remains rebuilding and cannot certify completion', as
     const result=await new HolderFollower(f.db,{async request(){return {hash:H,timestamp:'0x1'};},async getLogs(){return [share(a(100),5n,7n)];}}).tick(10);
     assert.equal(result.complete,false);assert.match(result.errors[0]!.error,/history gap/);
     assert.equal(f.db.rebuilding(a(1)),true);assert.equal(f.db.get(a(1))!.scanned_block,null);f.store.close();
+});
+test('H22c: a P9 holder job whose launch was quarantined after planning is not sent', async () => {
+    const f = setup(), runtime = new HolderRuntime(f.store, fakeHolderRpc({ async request() { return '0xa'; } }), { p6p7FromBlock: {}, p9: true, intervalMs: 1000, scanSpan: 1000 });
+    let launches = [{ token: a(20), escrow: a(21), quote: a(3) }];
+    const module = { planner: { store: { launches: () => launches, recordedCount: () => 1, holders: () => [a(100)] }, addresses: { quoteRegistry: a(30) }, assertWallets: async () => {},
+        verified: async () => true, reader: { portal: a(99), call: async (_c: string, _to: string, name: string) => {
+            if (name === 'launchCount') return 1n;
+            if (name === 'priceUsd') return [10n ** 18n, 0n, true];
+            if (name === 'isExcluded') return false;
+            if (name === 'pendingOf') return 250000n;
+            throw Error(name);
+        } }, external: async () => 6 }, followHolders: async () => {} } as unknown as P9Module;
+    assert.equal((await runtime.p9(module, 1n, 10n, a(9))).eligible, 1);
+    launches = []; // quarantined by discovery in the crank while this job waited (the registry stays complete: recordedCount 1)
+    let sent = 0;
+    await assert.rejects(runtime.dispatch(a(9), async () => { sent++; return { status: 'submitted' } as never; }, module, Date.now() + 10_000_000), /quarantined/);
+    assert.equal(sent, 0);
+    f.store.close();
 });

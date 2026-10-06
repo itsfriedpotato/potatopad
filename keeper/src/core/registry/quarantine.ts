@@ -33,11 +33,19 @@ export class QuarantineError extends Error {
   override name = "QuarantineError";
 }
 
+/** H22c: Portal 9 keeps its quarantine rows (with the moved launch record) in `p9_quarantine`
+ * (migrations/015.sql); every other module uses `registry_quarantine`. Clear requests share
+ * `registry_quarantine_clears`, keyed by module. */
+export const P9_MODULE = "p9";
+const table = (module: string) => module === P9_MODULE ? "p9_quarantine" : "registry_quarantine";
+const moduleFilter = (module: string) => module === P9_MODULE ? "1 = 1" : "module = ?";
+const moduleArgs = (module: string) => module === P9_MODULE ? [] : [module];
+
 /** SQL predicate for a row (module column, token column) that is NOT quarantined now. */
 export const notQuarantined = (moduleCol: string, tokenCol: string) =>
   `NOT EXISTS (SELECT 1 FROM registry_quarantine q WHERE q.module = ${moduleCol} AND q.token = ${tokenCol} AND q.cleared_at IS NULL)`;
 export function isQuarantined(db: Db, module: string, token: string): boolean {
-  return db.get("SELECT 1 FROM registry_quarantine WHERE module = ? AND token = ? AND cleared_at IS NULL", module, token.toLowerCase()) !== undefined;
+  return db.get(`SELECT 1 FROM ${table(module)} WHERE ${moduleFilter(module)} AND token = ? AND cleared_at IS NULL`, ...moduleArgs(module), token.toLowerCase()) !== undefined;
 }
 
 /**
@@ -61,29 +69,38 @@ export function quarantinePosition(db: Db, store: Store, q: {
 
 export function quarantines(store: Store, module: string, token?: string): QuarantineRow[] {
   return token === undefined
-    ? store.db.all<QuarantineRow>("SELECT * FROM registry_quarantine WHERE module = ? AND cleared_at IS NULL ORDER BY id", module)
-    : store.db.all<QuarantineRow>("SELECT * FROM registry_quarantine WHERE module = ? AND token = ? ORDER BY id", module, token.toLowerCase());
+    ? store.db.all<QuarantineRow>(`SELECT * FROM ${table(module)} WHERE ${moduleFilter(module)} AND cleared_at IS NULL ORDER BY id`, ...moduleArgs(module))
+    : store.db.all<QuarantineRow>(`SELECT * FROM ${table(module)} WHERE ${moduleFilter(module)} AND token = ? ORDER BY id`, ...moduleArgs(module), token.toLowerCase());
 }
 
 export interface ClearRequestInput { module?: string; token: string; index?: number; reason: string; operator: string; now?: number }
 
-/** File a clear request. Refuses unless the token is quarantined now. */
-export function requestQuarantineClear(store: Store, input: ClearRequestInput): { id: number; portal: string; idx: number } {
-  const module = input.module ?? "p6p7";
-  if (!isAddress(input.token, { strict: false })) throw new QuarantineError("invalid token address");
+function checkRequest(input: { token?: string; index?: number; reason: string; operator: string }): void {
+  if (input.token !== undefined && !isAddress(input.token, { strict: false })) throw new QuarantineError(`invalid token address ${input.token}`);
   if (input.index !== undefined && (!Number.isSafeInteger(input.index) || input.index < 0)) throw new QuarantineError("index must be a non-negative integer");
   if (input.reason.trim().length < 8) throw new QuarantineError("reason must say what was investigated (at least 8 characters)");
   if (!input.operator.trim()) throw new QuarantineError("operator name is required");
-  const token = input.token.toLowerCase(), now = input.now ?? Date.now();
+}
+
+/** Inside the caller's transaction: file one pending request for one quarantined launch. */
+function fileClear(db: Db, module: string, token: string, index: number | undefined, reason: string, operator: string, now: number) {
+  const latest = db.get<{ portal: string; idx: number }>(`SELECT portal, idx FROM ${table(module)} WHERE ${moduleFilter(module)} AND token = ? AND cleared_at IS NULL ORDER BY id DESC LIMIT 1`, ...moduleArgs(module), token);
+  if (!latest) throw new QuarantineError(`${token}: this launch is not quarantined; nothing to clear`);
+  const open = db.get<{ id: number }>("SELECT id FROM registry_quarantine_clears WHERE module = ? AND token = ? AND state = 'pending'", module, token);
+  if (open) throw new QuarantineError(`${token}: request ${open.id} is already pending for this launch`);
+  const idx = index ?? latest.idx;
+  const id = Number(db.run(`INSERT INTO registry_quarantine_clears (module, token, portal, idx, reason, operator, requested_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`, module, token, latest.portal, idx, reason.trim(), operator.trim(), now).lastInsertRowid);
+  return { id, token, portal: latest.portal, idx };
+}
+
+/** File a clear request. Refuses unless the token is quarantined now. */
+export function requestQuarantineClear(store: Store, input: ClearRequestInput): { id: number; portal: string; idx: number } {
+  checkRequest(input);
+  const now = input.now ?? Date.now();
   return store.tx(db => {
-    const latest = db.get<{ portal: string; idx: number }>("SELECT portal, idx FROM registry_quarantine WHERE module = ? AND token = ? AND cleared_at IS NULL ORDER BY id DESC LIMIT 1", module, token);
-    if (!latest) throw new QuarantineError("this launch is not quarantined; nothing to clear");
-    const open = db.get<{ id: number }>("SELECT id FROM registry_quarantine_clears WHERE module = ? AND token = ? AND state = 'pending'", module, token);
-    if (open) throw new QuarantineError(`request ${open.id} is already pending for this launch`);
-    const idx = input.index ?? latest.idx;
-    const id = Number(db.run(`INSERT INTO registry_quarantine_clears (module, token, portal, idx, reason, operator, requested_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`, module, token, latest.portal, idx, input.reason.trim(), input.operator.trim(), now).lastInsertRowid);
-    return { id, portal: latest.portal, idx };
+    const { id, portal, idx } = fileClear(db, input.module ?? "p6p7", input.token.toLowerCase(), input.index, input.reason, input.operator, now);
+    return { id, portal, idx };
   });
 }
 

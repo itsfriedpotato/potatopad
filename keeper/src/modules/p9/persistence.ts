@@ -1,35 +1,52 @@
 import { decodeEventLog, isAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
-import type { Store } from '../../core/store/index.ts';
+import type { Db, Store } from '../../core/store/index.ts';
 import { event } from './abi.ts';
 import { recoverWithLimit } from './reorg.ts';
 import type { Launch, Log } from './read.ts';
 const stringify = (v: unknown) => JSON.stringify(v, (_k, x) => typeof x === 'bigint' ? x.toString() : x);
 /** Order-, case- and bigint-insensitive record identity, shared by reconciliation and reorg re-anchoring. */
 export const canonicalJson = (v: unknown) => JSON.stringify(v, (_k, x) => typeof x === 'bigint' ? String(x) : typeof x === 'string' && x.startsWith('0x') ? x.toLowerCase() : x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x);
+const parse = (record: string) => { const l = JSON.parse(record); return { ...l, positionId: BigInt(l.positionId) } as Launch; };
+const ACTIVE = "NOT EXISTS (SELECT 1 FROM p9_quarantine q WHERE q.token = p9_launches.token AND q.cleared_at IS NULL)";
 const number = (v: bigint) => { const n = Number(v); if (!Number.isSafeInteger(n) || n < 0)
     throw Error('unsafe block/index'); return n; };
 export class P9Store {
     readonly store: Store;
     constructor(store: Store) { this.store = store; }
+    /** Active launches. H22c: a quarantined launch is not a canonical member: no discovery-driven
+     * work, target, monitor pass or send reads it, even while the chain shows it at a new index. */
     launches(): Launch[] { return this.store.db.all<{
         record: string;
-    }>('SELECT record FROM p9_launches ORDER BY portal,launch_index').map(r => { const l = JSON.parse(r.record); return { ...l, positionId: BigInt(l.positionId) } as Launch; }); }
-    launchesOf(portal: Address): Launch[] { return this.store.db.all<{
+    }>(`SELECT record FROM p9_launches WHERE ${ACTIVE} ORDER BY portal,launch_index`).map(r => parse(r.record)); }
+    /** Every recorded registry position of a portal, quarantined tokens included (re-anchoring verifies positions). */
+    positionsOf(portal: Address): { idx: number; launch: Launch }[] { return this.store.db.all<{
+        launch_index: number;
         record: string;
-    }>('SELECT record FROM p9_launches WHERE portal=? ORDER BY launch_index', portal.toLowerCase()).map(r => { const l = JSON.parse(r.record); return { ...l, positionId: BigInt(l.positionId) } as Launch; }); }
+    }>('SELECT launch_index,record FROM p9_launches WHERE portal=? ORDER BY launch_index', portal.toLowerCase()).map(r => ({ idx: r.launch_index, launch: parse(r.record) })); }
+    /** Recorded positions: compared with the on-chain launchCount (registry completeness), independent of quarantine. */
+    recordedCount(portal: Address): number { return this.store.db.get<{
+        n: number;
+    }>('SELECT count(*) n FROM p9_launches WHERE portal=?', portal.toLowerCase())!.n; }
     anchor(portal: Address) { return this.store.db.get<{
         block: number;
         block_hash: string;
     }>('SELECT block,block_hash FROM p9_anchors WHERE name=?', portal.toLowerCase()); }
-    /** H22: move the discovery anchor after every persisted record was re-verified at `block`. */
-    reanchor(portal: Address, expected: { block: number; block_hash: string }, block: bigint, blockHash: Hex, admit: () => void = () => {}): void {
+    /** H22: move the discovery anchor after every persisted record was re-verified at `block`.
+     * H22c: `apply` (quarantine and re-record changed positions) runs in the same transaction. */
+    reanchor(portal: Address, expected: { block: number; block_hash: string }, block: bigint, blockHash: Hex, admit: () => void = () => {}, apply: (db: Db) => void = () => {}): void {
         recoverWithLimit(this.store, () => this.store.tx(db => {
             admit();
             const changed = db.run('UPDATE p9_anchors SET block=?,block_hash=? WHERE name=? AND block=? AND block_hash=?', number(block), blockHash.toLowerCase(), portal.toLowerCase(), expected.block, expected.block_hash).changes;
             if (changed !== 1)
                 throw Error('discovery anchor moved during re-anchor');
+            apply(db);
         }));
+    }
+    /** Record one canonical launch at a registry position (inside the caller's transaction). */
+    insertLaunch(db: Db, portal: Address, index: number, row: Launch, block: bigint): void {
+        const normalized = { ...row, token: row.token.toLowerCase(), hook: row.hook.toLowerCase(), escrow: row.escrow.toLowerCase(), locker: row.locker.toLowerCase(), quote: row.quote.toLowerCase(), poolId: row.poolId.toLowerCase() };
+        db.run('INSERT INTO p9_launches(portal,launch_index,token,pool_id,record,block) VALUES(?,?,?,?,?,?)', portal.toLowerCase(), index, normalized.token, normalized.poolId, stringify(normalized), number(block));
     }
     /** H22: forget a holder scan whose anchor left the canonical chain. Membership is kept (a superset is safe:
      * former holders already stay members, and dividends are read on chain), so a rescan only adds. */
@@ -47,10 +64,7 @@ export class P9Store {
         if (new Set(rows.map(r => r.token.toLowerCase())).size !== rows.length)
             throw Error('duplicate page token');
         this.store.tx(db => {
-            rows.forEach((row, i) => {
-                const normalized = { ...row, token: row.token.toLowerCase(), hook: row.hook.toLowerCase(), escrow: row.escrow.toLowerCase(), locker: row.locker.toLowerCase(), quote: row.quote.toLowerCase(), poolId: row.poolId.toLowerCase() };
-                db.run('INSERT INTO p9_launches(portal,launch_index,token,pool_id,record,block) VALUES(?,?,?,?,?,?)', portal.toLowerCase(), number(start) + i, normalized.token, normalized.poolId, stringify(normalized), number(block));
-            });
+            rows.forEach((row, i) => this.insertLaunch(db, portal, number(start) + i, row, block));
             this.store.setCursor('p9', 'portal', portal.toLowerCase(), number(start) + rows.length);
             if (blockHash)
                 db.run('INSERT INTO p9_anchors(name,block,block_hash) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET block=excluded.block,block_hash=excluded.block_hash', portal.toLowerCase(), number(block), blockHash.toLowerCase());

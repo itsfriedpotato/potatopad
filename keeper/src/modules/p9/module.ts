@@ -10,6 +10,8 @@ import type { Launch, Log } from './read.ts';
 import { event } from './abi.ts';
 import { canonicalJson } from './persistence.ts';
 import { admitReorgRecovery, settleReorgAlert } from './reorg.ts';
+import { activeP9Quarantine, applyP9Clear, isP9Quarantined, quarantineP9Position } from './quarantine.ts';
+import { clearRequests, P9_MODULE, refuseClear } from '../../core/registry/quarantine.ts';
 export class P9Module {
     readonly planner: P9Planner;
     constructor(planner: P9Planner) { this.planner = planner; }
@@ -45,31 +47,90 @@ export class P9Module {
         settleReorgAlert(store.store, 'discovery', reader.portal);
         return page.launches;
     }
-    /** H22: the discovery anchor left the canonical chain. Re-read every persisted launch at
-     * `block`; if each is unchanged, move the anchor there. A launch that the canonical chain
-     * replaced or removed stays a hard refusal: its jobs, holders and journal rows need an
-     * operator decision, and silently deleting them could strand owed work. */
+    /** H22: the discovery anchor left the canonical chain. Re-read every recorded position at
+     * `block` and move the anchor there. H22c (M's ruling): a position the canonical chain replaced
+     * or removed quarantines the launch recorded there, in the same transaction as the anchor move
+     * and under the same reorg rate limit; the canonical launch is recorded at that index, the
+     * cursor follows a shrunken launchCount, and nothing else is touched. Every other launch and
+     * discovery itself keep running. */
     async reanchor(anchor: { block: number; block_hash: string }, block: bigint): Promise<void> {
         const { reader, store } = this.planner, portal = reader.portal!;
-        const known = store.launchesOf(portal), head = await this.header(block);
-        let start = 0n;
-        while (start < BigInt(known.length)) {
+        // H22c high-water: a read older than the recorded discovery anchor is not evidence.
+        if (block < BigInt(anchor.block))
+            throw Error('discovery head regressed');
+        const known = store.positionsOf(portal), head = await this.header(block), fresh: Launch[] = [];
+        let start = 0n, total: bigint | undefined;
+        while (start < BigInt(known.length) && (total === undefined || start < total)) {
             const page = await reader.discover(block, start, Math.min(100, known.length - Number(start)));
             if (page.status !== 'configured')
                 throw Error('portal configuration changed');
-            if (page.total < BigInt(known.length))
-                throw Error('discovery reorg removed persisted launches: operator reconciliation required');
-            if (page.next <= start)
+            if (total !== undefined && page.total !== total)
+                throw Error('discovery launchCount changed within one block');
+            total = page.total;
+            if (page.next <= start || BigInt(page.launches.length) !== page.next - start)
                 throw Error('discovery re-anchor made no progress');
-            page.launches.forEach((fresh, i) => {
-                if (canonicalJson(fresh) !== canonicalJson(known[Number(start) + i]))
-                    throw Error(`discovery reorg replaced launch ${Number(start) + i}: operator reconciliation required`);
-            });
+            fresh.push(...page.launches);
             start = page.next;
         }
         if ((await this.header(block)).hash !== head.hash)
             throw Error('discovery block changed');
-        store.reanchor(portal, anchor, block, head.hash, () => admitReorgRecovery(store.store, 'discovery', portal, { from: { ...anchor }, to: { block: Number(block), hash: head.hash.toLowerCase() }, verified: known.length }));
+        if (known.some((k, i) => k.idx !== i))
+            throw Error('recorded P9 positions are not contiguous');
+        const changed = known.filter((k, i) => fresh[i] === undefined || canonicalJson(fresh[i]) !== canonicalJson(k.launch));
+        const blockNo = Number(block), hash = head.hash.toLowerCase();
+        store.reanchor(portal, anchor, block, head.hash, () => admitReorgRecovery(store.store, 'discovery', portal, { from: { ...anchor }, to: { block: blockNo, hash }, verified: known.length - changed.length, quarantined: changed.map(k => k.launch.token.toLowerCase()) }), db => {
+            const now = Date.now();
+            for (const k of changed) {
+                const canonical = fresh[k.idx], token = k.launch.token.toLowerCase();
+                const nowAt = fresh.findIndex(f => f.token.toLowerCase() === token);
+                const cause = canonical === undefined ? 'removed' : nowAt >= 0 && nowAt !== k.idx ? 'moved' : 'replaced';
+                quarantineP9Position(db, store.store, { portal, idx: k.idx, block: blockNo, blockHash: hash, cause, ...(canonical ? { fresh: canonical } : {}),
+                    extra: { ...(cause === 'moved' ? { nowAt: { portal: portal.toLowerCase(), index: nowAt } } : {}), ...(total !== undefined ? { launchCount: Number(total) } : {}) } }, now);
+            }
+            for (const k of changed)
+                if (fresh[k.idx] !== undefined)
+                    store.insertLaunch(db, portal, k.idx, fresh[k.idx]!, block);
+            // The only backwards cursor move: the chain itself no longer has that prefix.
+            if (total !== undefined && store.cursor(portal) > total)
+                db.run("UPDATE cursors SET value=?, updated_at=? WHERE module='p9' AND kind='portal' AND name=?", Number(total), now, portal.toLowerCase());
+        });
+    }
+    /** H22c: apply each pending P9 clear request only if a canonical read at or above the discovery
+     * high-water shows the same launch record at its index; otherwise refuse it with what was
+     * observed. A read below the high-water leaves the request pending. Run after discover(block). */
+    async applyQuarantineClears(block: bigint, now = Date.now()): Promise<void> {
+        const { reader, store } = this.planner, pending = clearRequests(store.store, P9_MODULE);
+        if (!pending.length)
+            return;
+        const portal = reader.portal?.toLowerCase(), anchor = portal ? store.anchor(portal as Address) : undefined;
+        for (const req of pending) {
+            if (req.portal !== portal) {
+                refuseClear(store.store, req.id, { why: 'portal is not enumerated by this keeper', block: Number(block) }, now);
+                continue;
+            }
+            const q = activeP9Quarantine(store.store.db, req.token);
+            // A read older than the recorded discovery anchor, or than the evidence that quarantined
+            // the launch, cannot clear it: stay pending.
+            if (!anchor || block < BigInt(anchor.block) || (q && block < BigInt(q.block)))
+                continue;
+            const head = await this.header(block);
+            // The recorded positions are only comparable with a chain on which the anchor is canonical;
+            // otherwise the next discovery pass re-anchors (and quarantines) first. Stay pending.
+            if ((await this.header(BigInt(anchor.block))).hash.toLowerCase() !== anchor.block_hash)
+                continue;
+            const total = await reader.call<bigint>('Portal', reader.portal!, 'launchCount', [], block);
+            if (BigInt(req.idx) >= total) {
+                refuseClear(store.store, req.id, { why: 'index is beyond the live launchCount', launchCount: Number(total), block: Number(block) }, now);
+                continue;
+            }
+            // Live on chain but not paged in yet (discovery records at most one page per pass): stay pending.
+            if (BigInt(req.idx) >= store.cursor(reader.portal!))
+                continue;
+            const page = await reader.discover(block, BigInt(req.idx), 1);
+            if ((await this.header(block)).hash !== head.hash)
+                throw Error('quarantine clear block changed');
+            applyP9Clear(store.store, req, page.launches[0], Number(block), now);
+        }
     }
     async followHolders(l: Launch, deploymentBlock: bigint, to: bigint, maxSpan = 1000n): Promise<void> {
         const { store, reader } = this.planner;
@@ -100,6 +161,9 @@ export class P9Module {
         const p = this.planner;
         if (!p.wallets.some(w => w.toLowerCase() === wallet.toLowerCase()))
             throw Error('unknown sending wallet');
+        // H22c: no target or send for a quarantined launch.
+        if (isP9Quarantined(p.store.store.db, l.token))
+            throw Error('P9 launch is quarantined (H22c)');
         const launches = p.store.launches();
         if (!launches.some(x => x.token.toLowerCase() === l.token.toLowerCase() && x.escrow.toLowerCase() === l.escrow.toLowerCase()))
             throw Error('unregistered launch');

@@ -199,7 +199,7 @@ test('H22: holder follower rescans canonical history after a hash change, keepin
     assert.equal(f.s.db.get<{ severity: string }>("SELECT severity FROM alerts WHERE key=?", `p9-reorg-loop:holders:${TOKEN}`)!.severity, 'critical');
     f.s.close();
 });
-test('H22: discovery re-anchors after a reorg that left every persisted launch unchanged; replaced or removed launches refuse', async () => {
+test('H22: discovery re-anchors after a reorg that left every persisted launch unchanged; a head change inside re-anchoring refuses', async () => {
     const { getRuntime } = await import('../src/core/api/observations.ts');
     const f = fixture();
     const m = new P9Module(f.planner);
@@ -220,14 +220,7 @@ test('H22: discovery re-anchors after a reorg that left every persisted launch u
     assert.deepEqual({ ...f.store.anchor(f.reader.portal!) }, { block: 11, block_hash: H2.toLowerCase() });
     assert.deepEqual(f.store.launches().map(l => l.token), [TOKEN, a(41)]);
     assert.equal(getRuntime<{ last: { verified: number } }>(f.s, `p9:reorg:discovery:${f.reader.portal!}`)!.last.verified, 1);
-    // A launch the canonical chain replaced is a hard refusal; the anchor does not move.
-    hash = ('0x' + '44'.repeat(32)) as Hex;
-    registry = [launch, { ...second, escrow: a(43) }];
-    await assert.rejects(m.discover(12n), /replaced launch 1/);
-    registry = [launch];
-    await assert.rejects(m.discover(12n), /removed persisted launches/);
-    assert.deepEqual({ ...f.store.anchor(f.reader.portal!) }, { block: 11, block_hash: H2.toLowerCase() });
-    assert.equal(f.store.cursor(f.reader.portal!), 2n);
+    // A launch the canonical chain replaced or removed is quarantined since H22c: test/h22c-p9-quarantine.test.ts.
     // The head itself changes while re-anchoring: refuse, keep the old anchor.
     registry = [launch, second];
     let calls = 0;

@@ -64,7 +64,9 @@ export function publish(db: LedgerStore, path: string, now = Date.now(), force =
             if (log.topics[0] === TOPICS.FEEBOOKED && log.topics[1]) {
                 const launch = db.store.db.get<{
                     record: string;
-                }>('SELECT record FROM p9_launches WHERE pool_id=?', log.topics[1]!.toLowerCase());
+                }>(`SELECT record FROM p9_launches WHERE pool_id=?1
+                    UNION ALL SELECT record FROM (SELECT record FROM p9_quarantine WHERE lower(json_extract(record,'$.poolId'))=?1 ORDER BY id DESC LIMIT 1)
+                    LIMIT 1`, log.topics[1]!.toLowerCase()); // H22c: a quarantined launch's record moved, its fee history still resolves
                 if (launch) {
                     const l = JSON.parse(launch.record);
                     if (l.hook?.toLowerCase() === log.address.toLowerCase())

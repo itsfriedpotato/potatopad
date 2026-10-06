@@ -107,9 +107,10 @@ export class HolderRuntime {
         if (!p.reader.portal)
             throw Error('P9 holder portal binding missing');
         const total = await p.reader.call<bigint>('Portal', p.reader.portal, 'launchCount', [], block);
-        const launches = p.store.launches();
-        if (BigInt(launches.length) !== total)
+        // Completeness counts recorded positions: a quarantined launch (H22c) is excluded, not missing.
+        if (BigInt(p.store.recordedCount(p.reader.portal)) !== total)
             throw Error('P9 holder registry incomplete');
+        const launches = p.store.launches();
         await p.assertWallets(launches, block);
     }
     async p9(module: P9Module, deploymentBlock: bigint, block: bigint, wallet: Address) {
@@ -176,6 +177,9 @@ export class HolderRuntime {
                 action = p9Action('claimDividendsFor', first.source, [first.holder!], first.target, { holder: first.holder!, caller: wallet });
                 if (!await p9.planner.verified(action, wallet, block))
                     throw Error('P9 holder semantic simulation did not prove payout');
+                // H22c: the launch may have been quarantined while this job was simulated.
+                if (!p9.planner.store.launches().some(l => l.escrow.toLowerCase() === first.source.toLowerCase()))
+                    throw Error('P9 holder launch quarantined or unregistered');
             }
             else {
                 const data = await this.rpc.request('eth_call', [{ from: wallet, to: action.to, data: action.data }, 'latest']) as Hex;
