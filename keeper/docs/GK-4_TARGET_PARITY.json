@@ -1,0 +1,56 @@
+{
+  "block": 24482332,
+  "blockHash": "0x899a1452982bd3593d3c6a7c3e3be32e4777ab73f39dbfa2fa32d4ecae97db05",
+  "population": 3323,
+  "deploymentTotal": 179386,
+  "independentEndpoint": "https://rpc.drpc.mainnet.arc.io",
+  "independentRequests": 251,
+  "source": "ARGUS_KEEPER_BACKLOG_2026-09-15/swarm.mjs scan rules lines175-224",
+  "prices": "Recorded historical inputs; no current-price claim",
+  "threshold": "0.01 for all three kinds; stronger than source defaults collect2/distribute1/claim1",
+  "expected": {
+    "collect": [
+      "0x202e6d0213d154516ddf5aed4d5b274711a38ea8",
+      "0x18e691d9e0604682568d25941a9b7d55ff9cd77b"
+    ],
+    "distribute": [
+      "0x5c5df057603622b2f2c1a9b53b0eb4d17a2e28e2",
+      "0x202e6d0213d154516ddf5aed4d5b274711a38ea8",
+      "0x18e691d9e0604682568d25941a9b7d55ff9cd77b"
+    ],
+    "claim": []
+  },
+  "historicalDefaults": {
+    "collect": [],
+    "distribute": [
+      "0x5c5df057603622b2f2c1a9b53b0eb4d17a2e28e2",
+      "0x202e6d0213d154516ddf5aed4d5b274711a38ea8",
+      "0x18e691d9e0604682568d25941a9b7d55ff9cd77b"
+    ],
+    "claim": []
+  },
+  "planned": [
+    {
+      "kind": "collect",
+      "token": "0x18e691d9e0604682568d25941a9b7d55ff9cd77b"
+    },
+    {
+      "kind": "collect",
+      "token": "0x202e6d0213d154516ddf5aed4d5b274711a38ea8"
+    },
+    {
+      "kind": "distribute",
+      "token": "0x18e691d9e0604682568d25941a9b7d55ff9cd77b"
+    },
+    {
+      "kind": "distribute",
+      "token": "0x202e6d0213d154516ddf5aed4d5b274711a38ea8"
+    },
+    {
+      "kind": "distribute",
+      "token": "0x5c5df057603622b2f2c1a9b53b0eb4d17a2e28e2"
+    }
+  ],
+  "missing": [],
+  "superset": true
+}

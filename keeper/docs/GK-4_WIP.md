@@ -19,3 +19,7 @@ APIs: `new Census(store, reader, {onStates: async(states, block)=>...})`; `creat
 A **synthetic mechanism proof**, not live-deployment evidence, isolated the gas problem without using public RPC:20SSTORE clears; access-list simulation reports95,616 netgas; legacy120%limit114,740 runs out of gas;150%limit143,424 succeeds with96,896 netreceiptgas. Opcode-derived gross121,120 produces receipt exactly80% after refund. Access-list simulation itself is1,600grossgas cheaper than the legacy transaction (generated list is not attached to legacy sends).
 
 References: [EIP-3529 refund cap](https://eips.ethereum.org/EIPS/eip-3529), [EIP-2930 access-list charges](https://eips.ethereum.org/EIPS/eip-2930), [EIP-2929 cold accesses](https://eips.ethereum.org/EIPS/eip-2929). Root coordinates correction of GK-2 gas accounting; simply increasing the configured multiplier is not claimed as a completed fix.
+
+## Review-ready successor
+
+This checkpoint history is superseded by `GK-4_REPORT.md`, `GK-4_REQUIREMENTS.md` and `GK-4_GAS_CORRECTION.md`. Three ARGUS action forks now proved, corrected refund/access-list gas model tested, same-pin independent parity5/5 recorded. Native-USDC limitations and full-population gap remain explicit.
