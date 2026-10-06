@@ -1,0 +1,53 @@
+{
+  "at": "2026-10-06T02:06:14.050Z",
+  "realCandidateCount": 2,
+  "source": "https://arc.drpc.org",
+  "results": [
+    {
+      "token": "0xfde3fd6c293e65ec68ee3b5e6fc5a9eedef09584",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "eth_call",
+        "params": [
+          {
+            "from": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+            "to": "0x89e555f232662e5976548d45383f5edaef6b3841",
+            "data": "0x1e83409a000000000000000000000000110610b41ff55785c959db31793ce1f301767be0",
+            "gas": "0x1c9c380"
+          },
+          "0x175921c"
+        ]
+      },
+      "httpStatus": 200,
+      "response": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "result": "0x00000000000000000000000000000000000000000000000000000000000016830000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "token": "0xdac59a34aa347cacaf46332ae9ae9615c3243faa",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "eth_call",
+        "params": [
+          {
+            "from": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+            "to": "0xc339185029d2c96971ceb68110781fb919285774",
+            "data": "0x1e83409a0000000000000000000000008cca3797fe58af79926f2e68a9d06d1c2149be4c",
+            "gas": "0x1c9c380"
+          },
+          "0x175921c"
+        ]
+      },
+      "httpStatus": 200,
+      "response": {
+        "id": 1,
+        "jsonrpc": "2.0",
+        "result": "0x000000000000000000000000000000000000000000000000063d5b669bb49d800000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  ]
+}

@@ -240,3 +240,17 @@ test('census read callback streams first40 before next chunk, awaits callback, p
     await assert.rejects(readStates(reader, Array.from({ length: 41 }, () => launch), 100, () => { throw new Error('queue failed'); }), /queue failed/);
     assert.equal(calls, 2);
 });
+
+test('successful completion and re-observation preserve per-pool send cadence', () => {
+ const store=Store.open(':memory:'), planner=new Planner(store);
+ const row=planner.enqueue(input(91,6000),0)!;
+ planner.markSubmitted(row,0);
+ planner.complete(row.id);
+ const newer=planner.enqueue(input(91,6000),1)!;
+ assert.notEqual(newer.id,row.id);
+ assert.equal(planner.due('big',119999).length,0);
+ assert.equal(planner.due('big',120000).length,1);
+ const restarted=new Planner(store);
+ assert.equal(restarted.due('tail',119999).length,0);
+ store.close();
+});

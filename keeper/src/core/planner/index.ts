@@ -64,11 +64,12 @@ export class Planner {
             }>('SELECT COALESCE(MAX(id),0) AS n FROM targets')!.n;
             const sequence = this.store.getCursor('planner', 'topic', 'target-id') ?? 0;
             const id = existing?.id ?? Math.max(maximum, sequence) + 1;
+            const eligibleAt = Math.max(now, this.store.getCursor('planner', 'topic', 'cooldown:' + key.join(':')) ?? 0);
             if (!Number.isSafeInteger(id))
                 throw new Error('target sequence exhausted');
             this.store.setCursor('planner', 'topic', 'target-id', Math.max(sequence, id), now);
             db.run(`INSERT INTO targets(id,module,kind,token,calldata,value_usd,next_eligible_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)
-             ON CONFLICT(module,kind,token) DO UPDATE SET calldata=excluded.calldata,value_usd=excluded.value_usd,updated_at=excluded.updated_at`, id, ...key, input.calldata, input.valueUsd, now, now, now);
+             ON CONFLICT(module,kind,token) DO UPDATE SET calldata=excluded.calldata,value_usd=excluded.value_usd,updated_at=excluded.updated_at`, id, ...key, input.calldata, input.valueUsd, eligibleAt, now, now);
         });
         return this.store.db.get<TargetRow>('SELECT * FROM targets WHERE module=? AND kind=? AND token=?', ...key)!;
     }
@@ -91,7 +92,10 @@ export class Planner {
     }
     markSubmitted(row: TargetRow, now = Date.now()): void {
         const gap = row.kind === 'distribute' && row.value_usd >= this.options.bigUsd ? Math.ceil(3600000 / this.options.bigPerHour) : this.options.normalGapMs;
-        this.store.db.run('UPDATE targets SET next_eligible_at=?,attempts=attempts+1,updated_at=? WHERE id=?', now + gap, now, row.id);
+        this.store.tx(() => {
+            this.store.setCursor('planner', 'topic', 'cooldown:' + [row.module, row.kind, row.token.toLowerCase()].join(':'), now + gap, now);
+            this.store.db.run('UPDATE targets SET next_eligible_at=?,attempts=attempts+1,updated_at=? WHERE id=?', now + gap, now, row.id);
+        });
     }
     requeue(id: number, next = Date.now(), error: string | null = null) { this.store.db.run('UPDATE targets SET next_eligible_at=?,last_error=?,updated_at=? WHERE id=?', next, error, Date.now(), id); }
     complete(id: number) { this.store.db.run('DELETE FROM targets WHERE id=?', id); }
