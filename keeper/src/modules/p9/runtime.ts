@@ -1,3 +1,5 @@
+import { P9FactoryFollower } from './factories.ts';
+import type { FactoryConfig } from './factories.ts';
 import { isAddress, zeroAddress } from 'viem';
 import type { Address } from 'viem';
 import type { Store } from '../../core/store/index.ts';
@@ -20,7 +22,7 @@ export function createP9Runtime(input: {
     if (!p || typeof p !== 'object' || Array.isArray(p)) throw Error('P9 params required');
     const params = p as Record<string, unknown>;
     const addressKeys = ['portal', 'executor', 'router', 'creatorRegistry', 'desk', 'lineControl', 'quoteRegistry'] as const;
-    const allowed = new Set<string>([...addressKeys, 'deploymentBlock', 'floorRaw', 'creatorEpochPage']);
+    const allowed = new Set<string>([...addressKeys, 'deploymentBlock', 'floorRaw', 'creatorEpochPage', 'dexFactories']);
     for (const key of Object.keys(params)) if (!allowed.has(key)) throw Error(`unknown P9 param: ${key}`);
     const address = (key: string): Address => {
         const value = params[key];
@@ -53,5 +55,18 @@ export function createP9Runtime(input: {
     const planner = new P9Planner(reader, store, addresses, input.wallets, {
         floorRaw, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage,
     }, new P9Simulator(input.rpc, input.maxGas));
-    return { module: new P9Module(planner), store, reader, deploymentBlock, verifier: createP9Verifier(input.rpc) };
+    const module = new P9Module(planner);
+    const bindings = params.dexFactories ?? [];
+    if (!Array.isArray(bindings)) throw Error('P9 dexFactories must be an array');
+    const factories: FactoryConfig[] = bindings.map(binding => {
+        if (!binding || typeof binding !== 'object' || Array.isArray(binding) ||
+            Object.keys(binding).some(key => !['address', 'kind', 'fromBlock'].includes(key))) throw Error('invalid factory params');
+        if (typeof binding.address !== 'string' || !isAddress(binding.address) || binding.address.toLowerCase() === zeroAddress)
+            throw Error('invalid factory address');
+        if (!['v2', 'v3', 'cl', 'algebra'].includes(binding.kind)) throw Error('unsupported factory event schema');
+        return { address: binding.address.toLowerCase() as Address, kind: binding.kind as FactoryConfig['kind'],
+            fromBlock: integer(binding.fromBlock, 'factory fromBlock') };
+    });
+    return { module, store, reader, deploymentBlock, verifier: createP9Verifier(input.rpc),
+        factories: new P9FactoryFollower(module, factories) };
 }

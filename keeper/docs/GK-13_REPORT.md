@@ -34,7 +34,7 @@ Shared native transfer extension: only explicit `ops/native-topup` actions carry
 | Dividends / holder sets | Transfer membership, pendingOf; sold-out holder regression | Full historical scan from explicit deployment block required |
 | Treasury / basket / blocked leg | planner treasury; constituent withdrawal regression; deferred evidence inherited GK12 | Full contract chain canary not yet run |
 | CTO expiry | PENDING=1, snap.lapse test | Synthetic snapshot boundary |
-| Pool marking O6 | planner markPools validates supplied candidate factory, allowed list, token registration, exclusion and simulation | Automatic factory-event ingestion still open |
+| Pool marking O6 | planner markPools validates supplied candidate factory, allowed list, token registration, exclusion and simulation | Automatic four-schema follower implemented; configured factory deployment/source verification remains required |
 | Optional bond refresh | GK12 ABI/event catalog; no automatic scheduler | Disabled, optional policy not inferred |
 | Native topup/floor | topup/gas/sender/journal; actual Anvil recipient delta + replacement, negative/mismatch/floor boundaries, zero-value cancel | Local-only integration; production topup cadence root GK5 |
 | R-SND-3 final gas | sender P9 ceiling + createP9Verifier; exact gas RPC vector + missing-preflight refusal | `eth_simulateV1` availability and real contract deployment pending |
@@ -53,6 +53,19 @@ On a confirmed block, call `module.discover(block,100)` until caught up, then ta
 
 ## Validation and remaining work
 
-Node24 strict TypeScript passed. Full keeper suite: **157 tests,25 suites,157 pass,0 fail,0 skipped** (includes local Anvil and existing SIGKILL/property coverage); log `/tmp/argus-gk13-final-tests.log`. New GK13 files contain18 focused tests; inherited GK12 contains10.
+Node24 strict TypeScript passed. Core checkpoint full keeper suite: **157 tests,25 suites,157 pass,0 fail,0 skipped** (includes local Anvil and existing SIGKILL/property coverage); log `/tmp/argus-gk13-final-tests.log`. New GK13 files contain18 focused tests; inherited GK12 contains10.
 
-Still required: independent R1/R2 reviews before push; parent daemon/config integration and cross-module tests; factory event ingestion for provisional O6; deployment address/code/source confirmation, confirmation policy and actual endpoint simulation support; GK-15 seven-launch rehearsal; actual-vault R13 integration. This is a tested implementation slice, not a declaration that GK-13/GK-15 live acceptance is complete.
+Still required: independent R1/R2 reviews before push; parent daemon/config integration and cross-module tests; deployment address/code/source confirmation, confirmation policy and actual endpoint simulation support; GK-15 seven-launch rehearsal; actual-vault R13 integration. This is a tested implementation slice, not a declaration that GK-13/GK-15 live acceptance is complete.
+
+
+## O6 factory-event ingestion extension
+
+Population: **4 opened upstream factory event schemas**, matching the four pinned Portal9 VenueKind values; **0 deployed factories queried**. Sources are the official [Uniswap V2 v1.0.1 interface](https://raw.githubusercontent.com/Uniswap/v2-core/v1.0.1/contracts/interfaces/IUniswapV2Factory.sol), [Uniswap V3 v1.0.0 interface](https://raw.githubusercontent.com/Uniswap/v3-core/v1.0.0/contracts/interfaces/IUniswapV3Factory.sol), [Slipstream CL interface at f8717faa](https://raw.githubusercontent.com/aerodrome-finance/slipstream/f8717faaae6e6717db3c8e3850149c01a79c0603/contracts/core/interfaces/ICLFactory.sol), and [AlgebraV1 interface at 789384bc](https://raw.githubusercontent.com/cryptoalgebra/AlgebraV1/789384bc5084dd694f3d1e189250491086e44653/src/core/contracts/interfaces/IAlgebraFactory.sol). `abi/p9/FACTORY_SOURCES.json` records the full minimal event ABI, ABI SHA256 and topic for each. This is coverage of these exact event schemas, not every fork sharing a lookup function.
+
+`factories.ts` checks each explicitly configured factory against current LineControl approval **and kind**, scans both indexed token orderings, rejects foreign/removed/out-of-range/malformed logs, checks canonical block anchors before and after scans, and saves pool candidates plus checkpoint atomically. Per-factory **per-token** cursors prevent a newly discovered launch from inheriting an older launch's cursor and missing its historical pools. Each tick scans at most one configured chunk per token/factory. Candidate rows survive worker restart and remain safe to re-read; Token.isExcluded and final semantic simulation prevent repeated completed marks. Pool identities remain subject to Token.markPool's on-chain factory lookup confirmation; event discovery alone cannot authorize a mark.
+
+Migration005 is a byte-identical dependency copied from parent64e9aad1 (SHA256 `fce41a58d40503aa83609f44a0808f82b09ddd5a58de80cea40c7270280b0c13`). Migration006 adds the durable candidate queue.
+
+Additional runtime param: `dexFactories: [{address, kind, fromBlock}]`, optional empty by default. `kind` is exactly `v2`, `v3`, `cl`, or `algebra`; `fromBlock` is a decimal string identifying the historical scan start. Use the verified factory deployment block to include counterfactual pools created before a token launch. Wrong schema/kind bindings refuse; omission means factory watching is disabled, not an empty live acceptance pass. Runtime returns `factories`; call `await runtime.factories.tick(confirmedBlock)` and pass `runtime.factories.candidates(launch.token)` to `module.plan`.
+
+Five focused tests cover ABI/topic pins, all four schema decoders, both token orderings, persistent replay/deduplication, late-discovered launch history, approval/kind mismatch, foreign/removed events, reorg refusal, and injected checkpoint failure proving queue/cursor rollback. Full suite after this extension: **162/162 tests,25 suites,0 fail,0 skipped**; `/tmp/argus-gk13-o6-tests.log`. Strict typecheck passed. Parent GK4 gas correction is concurrent and not included in this worktree's evidence.
