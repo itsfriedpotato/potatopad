@@ -10,6 +10,8 @@ export interface Descriptor {
     version: 1;
     action: Action;
     match: Record<string, string | number | boolean>;
+    /** Calldata binding: CreatorClaimed itself does not contain the epoch. */
+    epoch?: string;
 }
 const numeric = new Set(['leg', 'appId']);
 function parse(proof: ProofRequirement): Descriptor {
@@ -25,6 +27,7 @@ export function p9Action(kind: Action, to: Address, args: readonly unknown[], ta
     const alias = kind === 'claimCreatorEpoch' ? 'claimCreator' : kind;
     const abi: Abi = kind === 'claimCreator' ? [parseAbiItem('function claimCreator() returns (uint256)')] : kind === 'claimCreatorEpoch' ? [parseAbiItem('function claimCreator(uint256) returns (uint256)')] : abis[ACTION_EVENTS[kind].contract];
     const descriptor: Descriptor = { version: 1, action: kind, match: Object.fromEntries(Object.entries(match).map(([k, v]) => [k, typeof v === 'bigint' ? v.toString() : v])) };
+    if(kind==='claimCreatorLeg'||kind==='claimCreatorEpoch')descriptor.epoch=String(args[0]);
     return { module: 'p9', kind, to, data: encodeFunctionData({ abi, functionName: alias, args }), targets: [target], proof: [{ target, address: to, topic0: toEventSelector(event(ACTION_EVENTS[kind].contract, ACTION_EVENTS[kind].events[0])), semantic: JSON.stringify(descriptor) }] };
 }
 export interface OutcomeDetail {
@@ -105,6 +108,10 @@ export const p9Verifier: SemanticVerifier = {
         if (decoded.functionName !== expected)
             throw Error('P9 calldata/proof mismatch');
         const a = decoded.args ?? [], m = decodeMatch(d);
+        if(d.action==='claimCreator'&&a.length!==0)throw Error('P9 creator overload mismatch');
+        if(d.action==='claimCreatorEpoch'&&a.length!==1)throw Error('P9 creator overload mismatch');
+        if((d.action==='claimCreatorLeg'||d.action==='claimCreatorEpoch') && String(a[0])!==d.epoch)
+            throw Error('P9 creator epoch mismatch');
         const argKey: Partial<Record<Action, string>> = { crankBuy: 'token', crankLiquidity: 'token', retryLock: 'token', claimDividendsFor: 'holder', redeem: 'quote', distribute: 'token', expire: 'appId', markPool: 'pool', refreshBondPrice: 'quote' };
         const key = argKey[d.action];
         if (key && String(a[0]).toLowerCase() !== String(m[key]).toLowerCase())

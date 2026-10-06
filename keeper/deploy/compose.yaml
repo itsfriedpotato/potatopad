@@ -1,0 +1,42 @@
+services:
+  keeper-crank:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: always
+    init: true
+    command: ["node", "src/processes/crank.ts"]
+    env_file: /etc/argus-keeper/keeper.env
+    environment:
+      KEEPER_DB_PATH: /state/keeper.sqlite
+      KEEPER_OPERATIONS_FILE: /config/operations.json
+    volumes:
+      - keeper-state:/state
+      - /etc/argus-keeper:/config:ro
+      - /etc/argus-keeper/secrets:/secrets:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 30s
+  keeper-api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: always
+    init: true
+    command: ["node", "src/processes/api.ts"]
+    environment:
+      KEEPER_DB_PATH: /state/keeper.sqlite
+      KEEPER_OPERATIONS_FILE: /config/operations.json
+    ports: ["127.0.0.1:8787:8787"]
+    volumes:
+      - keeper-state:/state
+      - /etc/argus-keeper/operations.json:/config/operations.json:ro
+      - /etc/argus-keeper/secrets/api-token:/secrets/api-token:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+volumes:
+  keeper-state:

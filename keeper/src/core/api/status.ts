@@ -10,6 +10,7 @@ export interface PortalSnapshot {
   creatorCredit: number | null;
   holderReserve: number | null;
   escrowLanes: Record<string, number | null>;
+  escrowRawByQuote?: Record<string, Record<string,string>> | null;
   registrySeen: number;
   registryExpected: number | null;
   followerLag: number | null;

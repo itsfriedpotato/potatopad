@@ -1,0 +1,6 @@
+{
+  "apiTokenFile": "/secrets/api-token",
+  "port": 8787,
+  "wallets": [],
+  "sendControlFile": "/config/send.json"
+}

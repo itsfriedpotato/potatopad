@@ -11,12 +11,13 @@ export function heartbeat(store: Store, name: string, onFailure: (error: unknown
 
 /** One invocation at a time, interruptible backoff, no 24-hour self-exit. */
 export async function loop(name: string, work: () => Promise<void>, interval: number, signal: AbortSignal, log: Logger) {
+  let failures = 0;
   while (!signal.aborted) {
-    try { await work(); } catch (error) { log.error("loop-failed", { process: name, error }); }
+    try { await work(); failures = 0; } catch (error) { failures++; log.error("loop-failed", { process: name, error }); }
     if (signal.aborted) break;
     await new Promise<void>(resolve => {
       const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
-      const timer = setTimeout(done, interval);
+      const timer = setTimeout(done, Math.min(60_000, interval * 2 ** Math.min(failures, 6)));
       signal.addEventListener("abort", done, { once: true });
     });
   }

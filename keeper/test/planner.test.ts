@@ -21,6 +21,15 @@ const addr = (n: number) => ('0x' + n.toString(16).padStart(40, '0')) as Address
 const fixture = JSON.parse(gunzipSync(readFileSync(new URL('./fixtures/census-2026-10-06.json.gz', import.meta.url))).toString());
 const state = (i = 0): RawState => Object.fromEntries(Object.entries(fixture.states[i]).map(([k, v]) => [k, k === 'launch' || k === 'failures' ? v : v === null ? null : BigInt(v as string)])) as unknown as RawState;
 const input = (n: number, valueUsd: number, kind = 'distribute') => ({ module: 'p6p7', kind, token: addr(n), calldata: '0x', valueUsd, hasValue: true, floorEligible: false });
+test('pool drawdown pause survives a zero balance and target recreation',()=>{
+    const s=Store.open(':memory:'),p=new Planner(s),g=new PriceGate(s);
+    const row=p.enqueue(input(1,10),1000)!;g.observe(row.token,100,1000);
+    assert.equal(g.check(row,90,1001).allow,false);
+    p.enqueue({...input(1,0),hasValue:false},1002);
+    const replacement=p.enqueue(input(1,10),1003)!;assert.notEqual(replacement.id,row.id);
+    assert.equal(g.check(replacement,100,1004).allow,false);
+    assert.equal(g.check(replacement,100,901001).allow,true);s.close();
+});
 test('streaming queue is immediately durable; .01 floor, no gas multiple; lanes and oldest tail', () => {
     const s = Store.open(':memory:'), p = new Planner(s);
     assert.equal(p.enqueue(input(1, .009), 1), undefined);

@@ -84,14 +84,15 @@ export class Signer {
   }
 
   /** Signs a legacy (type 0) transaction with value 0. Returns the raw bytes and keccak(raw). */
-  async sign(tx: UnsignedTx): Promise<{ raw: `0x${string}`; hash: `0x${string}` }> {
-    if (!this.#gate()) throw new SignerError("kill switch: KEEPER_SEND is off; nothing signs");
+  async sign(tx: UnsignedTx, actionGate:()=>boolean=()=>true): Promise<{ raw: `0x${string}`; hash: `0x${string}` }> {
+    if (!this.#gate() || !actionGate()) throw new SignerError("kill switch: module/global SEND is off; nothing signs");
     if (!this.#chainChecked) {
       const got = await this.#chainIdOf();
       if (got !== this.chainId) throw new SignerError(`chain mismatch before first signature: eth_chainId ${got} ≠ ${this.chainId}`);
       this.#chainChecked = true;
     }
     if (!Number.isSafeInteger(tx.nonce) || tx.nonce < 0) throw new SignerError("nonce out of range");
+    if(!this.#gate() || !actionGate())throw new SignerError("kill switch: config changed before signing");
     let raw: `0x${string}`;
     try {
       raw = await this.#account.signTransaction({

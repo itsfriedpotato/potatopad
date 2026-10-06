@@ -158,6 +158,8 @@ export class PriceGate {
     } {
         if (row.kind !== 'distribute')
             return { allow: true, reason: 'not-swap' };
+        const pausedUntil=this.store.getCursor('p6p7','topic','price-pause:'+row.token)??0;
+        if(now<pausedUntil)return {allow:false,reason:'pool-price-drawdown'};
         const ref = this.store.db.get<{
             price: number;
         }>('SELECT price FROM prices WHERE asset=? AND source=\'p6p7-read\'', row.token);
@@ -165,6 +167,7 @@ export class PriceGate {
             return { allow: false, reason: 'price-unavailable' };
         const big = row.value_usd >= bigUsd, threshold = big ? .15 : .03, pause = big ? 600000 : 900000;
         if (price < ref.price * (1 - threshold)) {
+            this.store.setCursor('p6p7','topic','price-pause:'+row.token,now+pause,now);
             this.store.db.run('UPDATE targets SET next_eligible_at=?,last_error=? WHERE id=?', now + pause, 'pool-price-drawdown', row.id);
             return { allow: false, reason: 'pool-price-drawdown' };
         }

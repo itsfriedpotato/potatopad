@@ -117,7 +117,7 @@ export interface LaneDeps {
   gas: GasPlanner;
   lease: WalletLease;
   /** The kill switch, read live (maySend). */
-  gate: () => boolean;
+  gate: (module: string) => boolean;
   log?: Logger;
   now?: () => number;
   options?: Partial<LaneOptions>;
@@ -212,7 +212,7 @@ export class Lane {
     const { journal, gas, signer, lease, pool, log } = this.#d;
     const refused = (reason: RefusalReason, detail: string): SubmitResult => ({ status: "refused", reason, detail });
     if (this.#halted) return refused("halted", this.#halted);
-    if (!this.#d.gate()) return refused("send-off", "KEEPER_SEND is off");
+    if (!this.#d.gate(a.module)) return refused("send-off", "module/global SEND is off");
     if (!lease.held()) return refused("lease-lost", "this process does not hold the wallet lease");
     if ((a.value ?? 0n) < 0n) return refused("no-proof-declared", "negative native value");
     if ((a.value ?? 0n) > 0n && (a.module !== "ops" || a.kind !== "native-topup")) return refused("no-proof-declared", "native value requires explicit ops topup");
@@ -254,7 +254,7 @@ export class Lane {
         plan.maxCost = plan.gas * plan.gasPrice;
       }
       await this.#preflight(a, plan.gas);
-      const signed = await signer.sign({ nonce, to: a.to, data: a.data, value: a.value ?? 0n, gas: plan.gas, gasPrice: plan.gasPrice });
+      const signed = await signer.sign({ nonce, to: a.to, data: a.data, value: a.value ?? 0n, gas: plan.gas, gasPrice: plan.gasPrice },()=>this.#d.gate(a.module));
       if (!lease.held()) return refused("lease-lost", "lease lost while signing; the signed transaction was discarded unsent");
       const actionId = a.actionId ?? randomUUID();
       const id = journal.insert({
@@ -297,6 +297,7 @@ export class Lane {
   async #broadcast(id: number): Promise<JournalRow> {
     const { journal, pool, log } = this.#d;
     const row = journal.get(id)!;
+    if(!this.#d.gate(row.module) || !this.#d.lease.held())return row;
     const replies = await pool.broadcast(row.raw, row.hash);
     this.stats.broadcasts++;
     let status: SendStatus;
@@ -392,8 +393,8 @@ export class Lane {
     if (group.some((r) => r.nonce_passed_at !== null)) journal.setNoncePassed(this.wallet, nonce, null);
 
     // 3. The nonce is free and nothing is included. Everything below broadcasts.
-    if (!this.#d.gate() || this.#halted || !lease.held()) return;
     const newest = group[group.length - 1]!;
+    if (!this.#d.gate(newest.module) || this.#halted || !lease.held()) return;
     if (newest.broadcasts === 0) {
       // Journaled but never broadcast: the process died in between. Same raw, same hash.
       log.warn("journaled row was never broadcast (restart); broadcasting it now", { nonce, hash: newest.hash });
@@ -479,7 +480,7 @@ export class Lane {
       if (e instanceof GasRefusal) return stuck(e.message);
       throw e;
     }
-    const signed = await signer.sign({ nonce, to, data, value, gas: g, gasPrice: bumped });
+    const signed = await signer.sign({ nonce, to, data, value, gas: g, gasPrice: bumped },()=>this.#d.gate(newest.module));
     if (!this.#d.lease.held()) return;
     const id = journal.insert({
       wallet: this.wallet, nonce, hash: signed.hash, raw: signed.raw, targets: JSON.parse(newest.targets) as string[],

@@ -23,6 +23,18 @@ function log(contract: Parameters<typeof event>[0], name: string, args: Record<s
     return { address, topics: encodeEventTopics({ abi: [e], eventName: name, args }) as Hex[], data: encodeAbiParameters(e.inputs.filter(i => !i.indexed), e.inputs.filter(i => !i.indexed).map(i => args[i.name!])), blockNumber: '0xa' };
 }
 console.log('GK13 source population: 11 pinned production ABIs,18 declared action kinds,2 crank groups,4 skip reasons. No deployed P9 address: synthetic behavior tests only. Native transfer integration uses local Anvil only.');
+test('creator epoch is bound before signing even though payout event omits epoch',()=>{
+    for(const kind of ['claimCreatorLeg','claimCreatorEpoch'] as const){
+        const args=kind==='claimCreatorLeg'?[2n,0n]:[2n];
+        const action=p9Action(kind,ESC,args,'epoch-two',{token:TOKEN,leg:0n,payee:a(20),caller:W});
+        p9Verifier.validate(action,W);
+        const changed=p9Action(kind,ESC,kind==='claimCreatorLeg'?[3n,0n]:[3n],'epoch-three',{token:TOKEN,leg:0n,payee:a(20),caller:W});
+        assert.throws(()=>p9Verifier.validate({...action,data:changed.data},W),/epoch mismatch/);
+    }
+    const current=p9Action('claimCreator',ESC,[],'current',{token:TOKEN,leg:0n,payee:a(20),caller:W});
+    const historical=p9Action('claimCreatorEpoch',ESC,[3n],'historical',{token:TOKEN,leg:0n,payee:a(20),caller:W});
+    assert.throws(()=>p9Verifier.validate({...current,data:historical.data},W),/overload mismatch/);
+});
 test('persisted discovery index/pool/token uniqueness, atomic cursor and no lost sold-out holders', () => {
     const s = Store.open(':memory:'), store = new P9Store(s);
     store.savePage(a(9), 0n, 2n, [launch], 10n, H);
@@ -66,7 +78,7 @@ test('creator semantic proof survives serialization, checks caller/leg and rejec
 });
 function fixture(values: Record<string, unknown> = {}) {
     const s = Store.open(':memory:'), store = new P9Store(s);
-    const reader = new P9Reader({ async request<T>() { return '0x0' as T; } });
+    const reader = new P9Reader({ async request<T>() { return '0x0' as T; } }, a(9));
     reader.call = async <T>(...[_c, _to, name, args, _block]: Parameters<P9Reader["call"]>): Promise<T> => {
         if (name === 'legOwed')
             return [a(20), 10000, 10n] as T;
@@ -214,4 +226,47 @@ test('P9 runtime requires explicit deployment bindings and constituent floors', 
     assert.throws(() => createP9Runtime({ ...input, params: { ...params, typo: 1 } }), /unknown/);
     assert.throws(() => createP9Runtime({ ...input, params: { ...params, floorRaw: { [launch.quote]: '0' } } }), /positive/);
     s.close();
+});
+
+test('included crank scheduling recovers after restart and older late receipts cannot regress it',async()=>{
+    const {reconcileP9Receipts}=await import('../src/modules/p9/operations.ts');
+    const {Journal}=await import('../src/core/journal/index.ts');
+    const f=fixture(), module=new P9Module(f.planner);
+    f.store.savePage(a(9),0n,1n,[launch],10n,H);
+    const journal=new Journal(f.s,31337);
+    const action=p9Action('crankBuy',EX,[TOKEN],'buy',{token:TOKEN});
+    const insert=(n:number)=>journal.insert({wallet:a(99+n),nonce:n,hash:('0x'+String(n+1).padStart(64,'0')),raw:'0x01',targets:action.targets,module:'p9',kind:action.kind,actionId:`recover:${n}`,to:EX,data:action.data,gas:100000n,gasPrice:1n,proof:action.proof});
+    const old=insert(0),newer=insert(1);
+    journal.markIncluded(newer,20,1,'proved',{proved:['buy'],unproved:[]});
+    let calls=0;
+    module.planner.reader.rpc.request=async<T>()=>{calls++;return {transactionHash:'0x'+String(2).padStart(64,'0'),status:'0x1',blockNumber:'0x14',logs:[log('LaneExecutor','Cranked',{token:TOKEN,group:0,refTick:0,anchorTickUp:0,bucketCharge:1n,bucketLevel:2n},EX)]} as T;};
+    assert.equal(await reconcileP9Receipts(f.s,module),1);
+    assert.equal(f.store.due(TOKEN,0,29n),false);
+    assert.equal(f.store.due(TOKEN,0,30n),true);
+    assert.equal(await reconcileP9Receipts(f.s,module),0);
+    journal.markIncluded(old,10,1,'proved',{proved:['buy'],unproved:[]});
+    assert.equal(await reconcileP9Receipts(f.s,module),1);
+    assert.equal(calls,1);
+    assert.equal(f.store.due(TOKEN,0,29n),false);
+    f.s.close();
+});
+
+test('P9 status keeps six escrow lanes exact and separated by quote; partial/stale totals stay unknown',async()=>{
+    const {observeP9Lanes,p9Snapshot}=await import('../src/modules/p9/status.ts');
+    const {setRuntime}=await import('../src/core/api/observations.ts');
+    const f=fixture({creatorAccrued:10n,creatorDrawn:3n,laneAccrued:20n,dividendSpent:5n,laneBudget:9007199254740993n,owedTreasury:2n});
+    const module=new P9Module(f.planner);
+    const other={...launch,token:a(2),escrow:a(50),poolId:('0x'+'22'.repeat(32)) as Hex,quote:a(60)};
+    f.store.savePage(a(9),0n,2n,[launch,other],10n,H);
+    setRuntime(f.s,'p9:registry-expected',2);
+    await observeP9Lanes(module,launch,10n,100);
+    assert.equal(p9Snapshot(f.s,module,100).escrowRawByQuote,null);
+    await observeP9Lanes(module,other,10n,100);
+    const snapshot=p9Snapshot(f.s,module,100);
+    assert.equal(snapshot.escrowRawByQuote![launch.quote]!.burn,'9007199254740993');
+    assert.equal(snapshot.escrowRawByQuote![other.quote]!.creator,'7');
+    assert.equal(snapshot.escrowRawByQuote![launch.quote]!.dividends,'15');
+    assert.equal(snapshot.creatorCredit,null);
+    assert.equal(p9Snapshot(f.s,module,3600101).escrowRawByQuote,null);
+    f.s.close();
 });

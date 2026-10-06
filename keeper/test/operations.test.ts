@@ -15,6 +15,8 @@ import { evaluateAlerts, deliverAlerts } from "../src/core/alerts/engine.ts";
 import { raiseAlert } from "../src/core/alerts/index.ts";
 import { fundedWallets, topups } from "../src/core/gasmgr/index.ts";
 import { observe, portalSnapshot } from "../src/core/api/observations.ts";
+import { runCrank } from "../src/core/supervisor/crank.ts";
+import { GasManager } from "../src/core/gasmgr/manager.ts";
 
 const unit = 10n ** 18n;
 const wallet = (address: string, role: WalletSnapshot["role"], dollars: number | null): WalletSnapshot => ({
@@ -120,6 +122,32 @@ test("partial registry coverage never becomes a whole-portal total; old full pas
   assert.equal(portalSnapshot(store,"p6p7","p6",2,1003).collectable,20);
   assert.equal(portalSnapshot(store,"p6p7","p6",2,86_402_000).collectable,null);
   store.close();
+});
+
+test("long full census does not starve tail, sends, observations or heartbeat", async () => {
+  const store=Store.open(":memory:"); const controller=new AbortController(); const seen:string[]=[];
+  let finish!:()=>void; const blocked=new Promise<void>(r=>{finish=r;});
+  const job=(name:string)=>async()=>{seen.push(name);};
+  const running=runCrank(store,{full:async()=>{seen.push("full");await blocked;},tail:job("tail"),dispatch:job("dispatch"),observe:job("observe"),gas:job("gas"),alerts:job("alerts")},controller.signal,nullLogger,e=>{throw e;});
+  await new Promise(r=>setTimeout(r,10));
+  assert.deepEqual(new Set(seen),new Set(["full","tail","dispatch","observe","gas","alerts"]));
+  assert.ok(store.db.get("SELECT process FROM heartbeats WHERE process='keeper-crank'"));
+  controller.abort();finish();await running;store.close();
+});
+
+test("hub retries use a stable hourly id and completed transfers cannot refill twice in the hour", async () => {
+  const store=Store.open(":memory:"); const ids:string[]=[]; const done=new Set<string>();
+  const sender={
+    outcome:(id:string)=>done.has(id)?{state:"included" as const,hash:"h",nonce:0,block:1,verdict:"proved" as const,proved:[],unproved:[]}:{state:"unknown-action" as const},
+    submit:async(_to:string,_value:bigint,id:string)=>{ids.push(id);return {status:"refused" as const,reason:"busy" as const,detail:"test"};},
+  };
+  const inventory={hub:"hub",balances:snapshot().wallets,hubReserveWei:50n*unit,maxFeeWei:unit};
+  const manager=new GasManager(store,sender);
+  await manager.tick(inventory,1000);await manager.tick(inventory,2000);
+  assert.equal(ids[0],ids[1]); done.add(ids[0]!);
+  await manager.tick(inventory,3000);assert.notEqual(ids[1],ids[2]);done.add(ids[2]!);
+  assert.equal(await manager.tick(inventory,4000),undefined);
+  await manager.tick(inventory,3_601_000);assert.notEqual(ids[0],ids[3]);store.close();
 });
 
 test("production API process survives SIGKILL/restart with persisted status and no RPC", {timeout:30000}, async () => {
