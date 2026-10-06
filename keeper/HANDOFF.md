@@ -99,3 +99,29 @@ It has no network access to Arc and no secrets. The mainnet probe stays a manual
 | H20 | Re-measure rpc.mainnet.arc.io topic cap | RPC capability confirmation | Probe plus minimal1-block controls all returned HTTP429 (even1 topic). The historical-32012 message is still unverified; existing topic ladder already includes10. |
 | H21 | Live price source wiring (GK-4) | Economic planner | Quote decimals and raw token-side amounts are present. Captured fixture valuation uses explicitly historical constant prices; do not deploy those constants as current prices. Token-side cap/valuation remains GK-4. |
 | H22 | Operator reconciliation policy for an enumeration-index replacement | Reorg recovery | Same-count replacement, repeated page, and shrinking tokenCount fail closed; registry never silently accepts orphan/replaced index records. Automated canonical reorg rollback is not yet supplied. |
+
+## 7. GK-12 Portal 9 read-side inputs (2026-10-06)
+
+| ID | Blank / integration work | Blocks |
+|---|---|---|
+| P9-H1 | Deployed Portal/executor/router/registry/desk/line-control addresses, deployment block, chain identity and confirmation/reorg policy. Undefined Portal is explicitly `not-configured`; a configured address without code is an error. | Live discovery; never report synthetic vectors as live acceptance. |
+| P9-H2 | GK-13 integrates `P9Reader` pages into the persisted registry/cursors, rebuilding on canonical-chain regression. Supply a confirmed numeric block to every snapshot. `launchLogs` accepts bounded ranges supplied by the capability-aware caller. | Production discovery/recovery. |
+| P9-H3 | GK-13 attaches `proveAction` to receipt handling. Core GK-2 topic-only verifier cannot express Cranked OR CrankSkipped per group or data-level creator inactivity. Do not dispatch P9 work through that verifier alone. | Sending Portal 9 actions. |
+| P9-H4 | Measure each actual contract action and vault gas floor in GK-15 / real-vault R13. GK-12 sim gas vectors are integration checks, not deployment measurements. Keep one action per transaction. | Crank bundling and production gas sizing. |
+| P9-H5 | Re-vendor/check ABIs on every contract merge. `scripts/vendor-p9.ts` verifies every first-party compiler input against the pinned git commit, writes hashes plus selectors/topics. Review pin changes; tests do not establish that a newer contract deployment still matches the old pin. | Contract upgrade/release integration. |
+
+Silent no-op policy: pre-read known-empty retryLock / withdrawRouterFees / already-excluded markPool / optional bond refresh and skip dispatch. A missing event after dispatch is **no-proof**, even if an earlier pre-read was empty. A LockDeferred or BasketUnwrapFailed receipt is **deferred**, not successful completion. Creator claims require both `selfActive` and `byCreatorOfRecord` false, and match token, leg, payee and caller; GK-13 enumerates each expected leg for multi-leg calls. Optional bond refresh remains off unless enabled by the operator's final policy.
+
+GK12-R1-01 correction: `sweepNativeDust` is silent when `balance % NATIVE_DUST_UNIT == 0`. Otherwise `NativeDustSwept` proves completed payment only with both `buybackPaid` and `teamPaid` true; either failure is deferred and must be re-read, including the one-leg-success case. Do not blindly replay amounts from the prior event.
+
+## 8. GK-13 implementation handoff (2026-10-06)
+
+See `docs/GK-13_REPORT.md` for the requirement map, exact runtime params and remaining acceptance. Migration004 is additive and already shared with parent; root migration005 must follow it, not replace it. GK13 uses separate P9 tables/string targets, not the shared planner targets IDs.
+
+Production P9 lane plugin is `createP9Verifier(pool)` from `modules/p9/simulation.ts`, **not plain p9Verifier**. It requires `eth_simulateV1`, verifies completion at the exact signed gas ceiling, and refuses unavailable/partial/skipped/deferred simulation. Gas funding reserves configured maxGas plus value and balanceFloorWei. Missing plugin on restart never marks a P9 outcome proved.
+
+`createP9Runtime` strictly binds deployment addresses/block/floors; disabled configuration must not be treated as an empty successful deployment. Persisted discovery/holder scans fail closed on canonical hash regression; operator reconciliation remains necessary. Former holders stay in membership. Source constants K10/window1200 are pinned to the contract revision, not presumed mutable parameters.
+
+Native ops API: `nativeTopup(recipient,value)` and `nativeTopupVerifier` from `core/topup/index.ts`. The existing sender gate still controls all signing/broadcasting; root must additionally enable only its configured ops process. Positive value is refused outside the explicit native topup kind. Durable value survives replacements and resets to zero on cancel. A receipt transaction hash mismatch is a refusal.
+
+Open work: parent runtime wiring; O6 automatic factory event ingestion (candidate validation is implemented); GK14 monitoring; live/deployed GK15 and actual-vault acceptance. No live Portal9 instances measured by this slice. Optional bond refresh remains disabled. Independent reviews still required before push.

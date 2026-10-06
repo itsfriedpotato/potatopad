@@ -55,7 +55,7 @@ export const READ_METHODS: ReadonlySet<string> = new Set([
   "eth_maxPriorityFeePerGas",
   // GK-2: simulated gas. Returns gasUsed of a full execution at the block gas limit,
   // not eth_estimateGas's binary search (R-SND-3b).
-  "eth_createAccessList",
+  "eth_createAccessList", "eth_simulateV1",
 ]);
 
 /** The one write method, reachable only through broadcast(). */

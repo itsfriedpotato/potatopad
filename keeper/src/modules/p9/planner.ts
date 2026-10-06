@@ -1,0 +1,253 @@
+import { decodeFunctionResult, encodeFunctionData, parseAbi, zeroAddress } from 'viem';
+import type { Address, Hex, Abi } from 'viem';
+import type { Action as SendAction } from '../../core/sender/index.ts';
+import type { ReceiptLike } from '../../core/verify/index.ts';
+import { P9Reader } from './read.ts';
+import type { Launch } from './read.ts';
+import { P9Store } from './persistence.ts';
+import { p9Action, verifyP9 } from './receipts.ts';
+import type { OutcomeDetail } from './receipts.ts';
+export interface P9Addresses {
+    executor: Address;
+    router: Address;
+    creatorRegistry: Address;
+    desk: Address;
+    lineControl: Address;
+    quoteRegistry: Address;
+}
+export interface P9Policy {
+    floorRaw: Readonly<Record<string, bigint>>; /** Source-pinned ArgusV6Fees K=10, BUCKET_WINDOW=1200. */
+    rateBlocks: bigint;
+    bucketWindow: bigint;
+    creatorEpochPage: number;
+}
+/** Mandatory execution simulation with logs. eth_call returning 0x alone cannot distinguish a skip. */
+export interface ActionSimulator {
+    simulate(action: SendAction, from: Address, block: bigint): Promise<ReceiptLike>;
+}
+export interface PoolCandidate {
+    token: Address;
+    pool: Address;
+    factory: Address;
+}
+export class P9Planner {
+    readonly reader: P9Reader;
+    readonly store: P9Store;
+    readonly addresses: P9Addresses;
+    readonly wallets: readonly Address[];
+    readonly policy: P9Policy;
+    readonly simulator: ActionSimulator;
+    constructor(reader: P9Reader, store: P9Store, addresses: P9Addresses, wallets: readonly Address[], policy: P9Policy, simulator: ActionSimulator) {
+        this.reader = reader;
+        this.store = store;
+        this.addresses = addresses;
+        this.wallets = wallets;
+        this.policy = policy;
+        this.simulator = simulator;
+        if (wallets.length === 0 || new Set(wallets.map(a => a.toLowerCase())).size !== wallets.length)
+            throw Error('unique keeper wallets required');
+        if (policy.rateBlocks !== 10n || policy.bucketWindow !== 1200n)
+            throw Error('policy differs from source-pinned crank constants');
+        if (!Number.isSafeInteger(policy.creatorEpochPage) || policy.creatorEpochPage < 1 || policy.creatorEpochPage > 100)
+            throw Error('invalid creator epoch page');
+        for (const f of Object.values(policy.floorRaw))
+            if (f < 1n)
+                throw Error('positive raw floors required');
+    }
+    floor(quote: Address) { const value = this.policy.floorRaw[quote.toLowerCase()]; if (value === undefined)
+        throw Error('unknown quote floor'); return value; }
+    forbidden(address: Address) { return this.wallets.some(w => w.toLowerCase() === address.toLowerCase()); }
+    async assertWallets(launches: readonly Launch[], block: bigint): Promise<void> {
+        for (const l of launches) {
+            const [creator, payees] = await Promise.all([
+                this.reader.call<Address>('CreatorRegistry', this.addresses.creatorRegistry, 'creatorOfRecord', [l.token], block),
+                this.reader.call<Address[]>('CreatorRegistry', this.addresses.creatorRegistry, 'payeesOf', [l.token], block),
+            ]);
+            if ([creator, ...payees].some(a => this.forbidden(a)))
+                throw Error(`R-CR-7 keeper is creator/payee: ${l.token}`);
+        }
+    }
+    async external<T>(to: Address, signature: string, name: string, args: readonly unknown[], block: bigint): Promise<T> {
+        const abi = parseAbi([signature] as readonly string[]) as Abi;
+        const data = encodeFunctionData({ abi, functionName: name, args });
+        const result = await this.reader.rpc.request<Hex>('eth_call', [{ to, data }, `0x${block.toString(16)}`]);
+        return decodeFunctionResult({ abi, functionName: name, data: result }) as T;
+    }
+    async verified(action: SendAction, wallet: Address, block: bigint): Promise<boolean> {
+        const receipt = await this.simulator.simulate(action, wallet, block);
+        return verifyP9(receipt, action.proof, action.kind).verdict === 'proved';
+    }
+    /** Fresh views remain authoritative; receipt skip reasons only delay the next simulation. */
+    async cranks(l: Launch, wallet: Address, block: bigint): Promise<SendAction[]> {
+        const state = await this.reader.state(this.addresses.executor, l, block);
+        const stamps = state.launchState!, levels = state.bucketLevelsNow!;
+        const budgets = [state.budgets.burn! + state.budgets.lock!, state.budgets.liquidity!];
+        const out: SendAction[] = [];
+        for (const group of [0, 1] as const) {
+            if (!this.store.due(l.token, group, block) || budgets[group]! < state.minCrankRaw! || budgets[group] === 0n)
+                continue;
+            const last = BigInt(stamps[group === 0 ? 2 : 3]);
+            if (block < last + this.policy.rateBlocks) {
+                this.store.schedule(l.token, group, last + this.policy.rateBlocks, 'RATE');
+                continue;
+            }
+            const kind = group === 0 ? 'crankBuy' : 'crankLiquidity';
+            const action = p9Action(kind, this.addresses.executor, [l.token], `${l.token}:${kind}`, { token: l.token });
+            const simulation = await this.simulator.simulate(action, wallet, block);
+            const verdict = verifyP9(simulation, action.proof, action.kind);
+            if (verdict.verdict === 'proved')
+                out.push(action);
+            else {
+                const detail = (verdict.details as OutcomeDetail[] | undefined)?.find(d => d.status === 'skipped');
+                if (detail?.reason !== undefined)
+                    this.reschedule(l.token, group, detail.reason, block, last, levels[group], levels[group + 2]!);
+            }
+        }
+        if (state.bucketState![4] > 0n) {
+            const retry = p9Action('retryLock', this.addresses.executor, [l.token], `${l.token}:retryLock`, { token: l.token });
+            // A known still-failing vault is not sent merely because its transaction would succeed.
+            if (await this.verified(retry, wallet, block))
+                out.push(retry);
+        }
+        return out;
+    }
+    reschedule(token: Address, group: 0 | 1, reason: number, block: bigint, last: bigint, level: bigint, cap: bigint) {
+        if (reason === 0)
+            this.store.schedule(token, group, block + 1n, 'DUST: re-read budget');
+        else if (reason === 1)
+            this.store.schedule(token, group, last + this.policy.rateBlocks > block ? last + this.policy.rateBlocks : block + 1n, 'RATE');
+        else if (reason === 2)
+            this.store.schedule(token, group, block + 1n, 'ROOM: re-simulate after head/sell pressure');
+        else if (reason === 3) {
+            // Conservatively wait for full current group allowance; no float division or invented trade sizing.
+            const deficit = cap > level ? cap - level : 0n;
+            const wait = cap > 0n ? (deficit * this.policy.bucketWindow + cap - 1n) / cap : 1n;
+            this.store.schedule(token, group, block + (wait > 0n ? wait : 1n), 'BUCKET');
+        }
+        else
+            throw Error('unknown CrankSkipped reason');
+    }
+    async dividends(l: Launch, wallet: Address, block: bigint, holders: readonly Address[]): Promise<SendAction[]> {
+        const out: SendAction[] = [];
+        for (const holder of holders) {
+            if (await this.reader.call<boolean>('Token', l.token, 'isExcluded', [holder], block))
+                continue;
+            const pending = await this.reader.call<bigint>('Token', l.token, 'pendingOf', [holder], block);
+            if (pending >= this.floor(l.quote))
+                out.push(p9Action('claimDividendsFor', l.escrow, [holder], `${l.token}:dividend:${holder}`, { holder, caller: wallet }));
+        }
+        return out;
+    }
+    /** Bounded epoch pages; caller rotates the returned cursor forever so closed epochs remain claimable. */
+    async creators(l: Launch, wallet: Address, block: bigint, startEpoch: bigint) {
+        const current = await this.reader.call<bigint>('Escrow', l.escrow, 'currentEpoch', [], block);
+        if (startEpoch < 0n || startEpoch > current)
+            startEpoch = 0n;
+        const end = startEpoch + BigInt(this.policy.creatorEpochPage) - 1n < current ? startEpoch + BigInt(this.policy.creatorEpochPage) - 1n : current;
+        const actions: SendAction[] = [];
+        for (let epoch = startEpoch; epoch <= end; epoch++) {
+            const [mode, , payees] = await this.reader.call<readonly [
+                number,
+                bigint,
+                Address[],
+                number[]
+            ]>('Escrow', l.escrow, 'epochInfo', [epoch], block);
+            if (mode === 2)
+                continue; // IdentityClaims pays the identity; no keeper claim action.
+            for (let leg = 0; leg < payees.length; leg++) {
+                const [payee, , owed] = await this.reader.call<readonly [
+                    Address,
+                    number,
+                    bigint
+                ]>('Escrow', l.escrow, 'legOwed', [epoch, BigInt(leg)], block);
+                if (this.forbidden(payee))
+                    throw Error('R-CR-7 keeper is historical payee');
+                if (owed >= this.floor(l.quote))
+                    actions.push(p9Action('claimCreatorLeg', l.escrow, [epoch, BigInt(leg)], `${l.token}:creator:${epoch}:${leg}`, { token: l.token, leg: BigInt(leg), payee, caller: wallet }));
+            }
+        }
+        return { actions, nextEpoch: end === current ? 0n : end + 1n };
+    }
+    async treasury(l: Launch, block: bigint): Promise<SendAction[]> {
+        const a = this.addresses, out: SendAction[] = [];
+        const due = await Promise.all(['owedTreasury', 'poolForfeitOwed', 'dividendSurplusOwed'].map(name => this.reader.call<bigint>('Escrow', l.escrow, name, [], block)));
+        if (due.reduce((x, y) => x + y, 0n) >= this.floor(l.quote))
+            out.push(p9Action('pushTreasury', l.escrow, [], `${l.token}:treasury`, {}));
+        const manager = await this.reader.call<Address>('FeeRouter', a.router, 'poolManager', [], block);
+        const claims = await this.external<bigint>(manager, 'function balanceOf(address,uint256) view returns (uint256)', 'balanceOf', [a.router, BigInt(l.quote)], block);
+        if (claims >= this.floor(l.quote))
+            out.push(p9Action('redeem', a.router, [l.quote], `router:redeem:${l.quote}`, { quote: l.quote }));
+        const [balance, allocated] = await Promise.all([
+            this.external<bigint>(l.quote, 'function balanceOf(address) view returns (uint256)', 'balanceOf', [a.router], block),
+            this.reader.call<bigint>('FeeRouter', a.router, 'allocated', [l.quote], block),
+        ]);
+        if (balance > allocated && balance - allocated >= this.floor(l.quote))
+            out.push(p9Action('distribute', a.router, [l.quote], `router:distribute:${l.quote}`, { token: l.quote }));
+        const quoteKind = await this.reader.call<number>('QuoteRegistry', a.quoteRegistry, 'kind', [l.quote], block);
+        const assets: Address[] = [l.quote];
+        if (quoteKind === 1) {
+            const [parts] = await this.reader.call<readonly [Address[], bigint[]]>(
+                'QuoteRegistry', a.quoteRegistry, 'basketParts', [l.quote], block);
+            if (parts.length === 0) throw Error('basket has no constituents');
+            assets.push(...parts);
+        } else if (quoteKind !== 0) throw Error('unknown quote kind');
+        // Basket distribute() unwraps into constituent allocations. These remain
+        // withdrawable after the basket itself has no balance or pending amount.
+        for (const asset of new Set(assets.map(x => x.toLowerCase() as Address))) {
+            for (const leg of [0, 1]) {
+                const pending = await this.reader.call<bigint>('FeeRouter', a.router, 'pending', [leg, asset], block);
+                if (pending >= this.floor(asset))
+                    out.push(p9Action('withdraw', a.router, [leg, asset], `router:withdraw:${leg}:${asset}`, { leg, token: asset }));
+            }
+        }
+        return out;
+    }
+    async desk(l: Launch, block: bigint, timestamp: bigint): Promise<SendAction[]> {
+        const out: SendAction[] = [];
+        for (const id of await this.reader.call<bigint[]>('TakeoverDesk', this.addresses.desk, 'pendingOf', [l.token], block)) {
+            const app = await this.reader.call<{
+                token: Address;
+                appliedAt: bigint;
+                status: number;
+                snap: {
+                    lapse: bigint;
+                };
+            }>('TakeoverDesk', this.addresses.desk, 'applicationOf', [id], block);
+            if (app.token.toLowerCase() !== l.token.toLowerCase())
+                throw Error('application token mismatch');
+            if (app.status === 1 && timestamp >= app.appliedAt + app.snap.lapse)
+                out.push(p9Action('expire', this.addresses.desk, [id], `desk:expire:${id}`, { appId: id }));
+        }
+        return out;
+    }
+    async singletonActions(block: bigint): Promise<SendAction[]> {
+        const actions: SendAction[] = [];
+        const owed = await this.reader.call<bigint>('TakeoverDesk', this.addresses.desk, 'routerFeesOwed', [], block);
+        if (owed > 0n)
+            actions.push(p9Action('withdrawRouterFees', this.addresses.desk, [], 'desk:routerFees', {}));
+        const native = BigInt(await this.reader.rpc.request<Hex>('eth_getBalance', [this.addresses.router, `0x${block.toString(16)}`]));
+        if (native % 1000000000000n > 0n)
+            actions.push(p9Action('sweepNativeDust', this.addresses.router, [], 'router:nativeDust', {}));
+        return actions;
+    }
+    async markPools(candidates: readonly PoolCandidate[], block: bigint): Promise<SendAction[]> {
+        const known = new Set(this.store.launches().map(l => l.token.toLowerCase()));
+        const actions: SendAction[] = [];
+        for (const c of candidates) {
+            if (!known.has(c.token.toLowerCase()))
+                throw Error('pool candidate is not a discovered P9 token');
+            const [approved] = await this.reader.call<readonly [
+                boolean,
+                number
+            ]>('LineControl', this.addresses.lineControl, 'dexFactories', [c.factory], block);
+            if (!approved)
+                continue;
+            const factory = await this.external<Address>(c.pool, 'function factory() view returns (address)', 'factory', [], block);
+            if (factory.toLowerCase() !== c.factory.toLowerCase())
+                throw Error('pool factory mismatch');
+            if (!await this.reader.call<boolean>('Token', c.token, 'isExcluded', [c.pool], block))
+                actions.push(p9Action('markPool', c.token, [c.pool], `${c.token}:pool:${c.pool}`, { pool: c.pool }));
+        }
+        return actions;
+    }
+}

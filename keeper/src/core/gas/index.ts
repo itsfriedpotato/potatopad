@@ -35,6 +35,8 @@ export interface GasReader {
 export interface GasLimits {
   /** Per-transaction gas ceiling. */
   maxGas: bigint;
+  /** Preserve this native balance after maximum gas cost and transferred value. */
+  balanceFloorWei?: bigint;
   /** Gas-price ceiling, wei. */
   maxGasPriceWei: bigint;
   /** gas = simulated × marginPct / 100. ≥ 100. */
@@ -47,6 +49,7 @@ export interface CallSpec {
   from: string;
   to: string;
   data: string;
+  value?: bigint;
 }
 
 export interface GasPlan {
@@ -83,6 +86,7 @@ export class GasPlanner {
   constructor(rpc: GasReader, limits: GasLimits) {
     if (limits.maxGas <= 0n || limits.maxGasPriceWei <= 0n) throw new Error("explicit gas and gas-price ceilings are required");
     if (!(limits.marginPct >= 100) || !(limits.headroomPct >= 100)) throw new Error("gas margin and price headroom must be ≥ 100%");
+    if ((limits.balanceFloorWei ?? 0n) < 0n) throw new Error("negative native floor");
     this.#rpc = rpc;
     this.limits = limits;
   }
@@ -92,7 +96,8 @@ export class GasPlanner {
    * transaction is never signed. Returns gasUsed of the full execution.
    */
   async simulate(c: CallSpec): Promise<bigint> {
-    const call = { from: c.from, to: c.to, data: c.data, value: "0x0" };
+    if ((c.value ?? 0n) < 0n) throw new Error("negative native value");
+    const call = { from: c.from, to: c.to, data: c.data, value: "0x" + (c.value ?? 0n).toString(16) };
     try {
       await this.#rpc.request("eth_call", [call, "latest"]);
       const r = await this.#rpc.request<{ gasUsed?: string; error?: string }>("eth_createAccessList", [call, "latest"]);
@@ -126,9 +131,10 @@ export class GasPlanner {
   }
 
   /** Throws underfunded unless balance ≥ gas × price. */
-  async assertFunded(addr: string, gas: bigint, gasPrice: bigint): Promise<bigint> {
+  async assertFunded(addr: string, gas: bigint, gasPrice: bigint, value = 0n): Promise<bigint> {
     const balance = await this.balanceOf(addr);
-    if (balance < gas * gasPrice) throw new GasRefusal("underfunded", `balance ${balance} < gas ${gas} × price ${gasPrice}`);
+    if (value < 0n) throw new Error("negative native value");
+    if (balance < gas * gasPrice + value + (this.limits.balanceFloorWei ?? 0n)) throw new GasRefusal("underfunded", `balance ${balance} < gas cost + value + reserved native floor`);
     return balance;
   }
 
@@ -142,7 +148,7 @@ export class GasPlanner {
         throw new GasRefusal("gas-price-ceiling", `replacement needs ${o.minGasPrice} wei, above the ceiling ${this.limits.maxGasPriceWei}`);
       gasPrice = o.minGasPrice;
     }
-    const balance = await this.assertFunded(c.from, gas, gasPrice);
+    const balance = await this.assertFunded(c.from, gas, gasPrice, c.value ?? 0n);
     return { simulatedGas, gas, gasPrice, maxCost: gas * gasPrice, balance };
   }
 }
