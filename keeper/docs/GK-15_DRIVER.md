@@ -26,10 +26,10 @@ Report completed=true means the requested bounded passes ended, not GK15 accepta
 4. Run enough explicit bounded passes to exercise available duties. Inspect actual positive proof counts per launch and global router actions. Creator-claim, dividend, treasury, buy/liquidity and basket constituent obligations need explicit evidence; missing opportunity is not successful acceptance. Identity recovery/CTO, delayed lock and other edge duties need separately prepared opportunities/tests.
 5. Review the report and retained DB, then continue the Safe-only rehearsal stages. Do not treat later Safe creator claims returning zero after keeper payouts as independent positive payout evidence.
 
-Machine: local Mac. Connect by opening the project directory first. The deployment-block variable must come from the actual local receipt; this command intentionally refuses if it was not supplied.
+Machine: local Mac. Connect by opening the project directory first. The deployment-block variable must come from the actual local receipt; this command intentionally refuses if it was not supplied. The w3 rehearsal wrapper derives it from the successful Stage B receipt automatically and passes `REHEARSAL_KEEPER_ROOT` when this code lives in its separate worktree.
 
 ```sh
-cd '/Users/slabz/Desktop/Agent Mac/argus-gk/keeper'
+cd '/Users/slabz/Desktop/Agent Mac/argus-portal9/keeper'
 : "${PORTAL9_DEPLOYMENT_BLOCK:?set from actual local deployment receipt}"
 PATH=/opt/homebrew/opt/node@24/bin:$PATH node scripts/rehearse-p9.ts \
   http://127.0.0.1:8545 \
