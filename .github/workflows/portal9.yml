@@ -8,11 +8,18 @@
 # the cold `forge build -D warnings` (via-IR; 243-320 files), 7.9-12.7 min in, with "The runner has received a shutdown
 # signal" and exit 143; no test ran, and no job was near its timeout. A private repository's ubuntu-24.04 runner has
 # 2 CPUs / 8 GB RAM. The same cold build on M's Mac (one solc process, 1,104.6 s): maxrss 9,480,585,216 bytes, but peak
-# memory footprint 3,400,731,600 bytes and <= 3.35 GB in 10-s samples, so memory exhaustion is the leading hypothesis,
-# not a proven cause. The compiler settings are frozen (R-POR-12), so each job now adds swap, builds with a memory line
-# every 30 s (a run that still dies names its killer), saves the forge build cache straight after that build passes,
-# and prints the kernel log on failure (.github/scripts/portal9-ci.sh). `make ci` / `make fullline-invariants` /
+# memory footprint 3,400,731,600 bytes and <= 3.35 GB in 10-s samples. The compiler settings are frozen (R-POR-12), so
+# each job adds swap, builds with a memory line every 30 s, saves the forge build cache straight after that build
+# passes, and prints the kernel log on failure (.github/scripts/portal9-ci.sh). `make ci` / `make fullline-invariants` /
 # `make ci-fork` are unchanged and still run `forge build -D warnings` themselves.
+#
+# MEMORY EXHAUSTION PROVEN; SWAP DID NOT FIX IT (run 37481904241 at f6989e76, 2026-10-06). Gate and invariants each
+# added 9 GB of swap (12,287 MB in all). Their last memory lines before the kill read used=7913MB avail=24MB
+# swap_used=12287MB/12287MB: 7.9 GB of RAM and all of the swap full. Both were then shut down mid-build, exit 143.
+# The cold via-IR compile needs more than 8 GB, so the heavy jobs take their runner from the repository variable
+# PORTAL9_RUNNER (one label: a >= 16 GB GitHub larger runner or a self-hosted runner). Unset, they run on
+# ubuntu-24.04 exactly as before. The swap/build/diag steps use sudo, nproc, free and dmesg, so the runner must be
+# Linux with passwordless sudo.
 #
 # Lanes:
 #   gate        `FOUNDRY_PROFILE=ci make ci` WITHOUT the full-line invariant suite (TEST_EXCLUDE, spec v2.23 §0.15
@@ -58,7 +65,7 @@ concurrency:
 
 jobs:
   gate:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.PORTAL9_RUNNER || 'ubuntu-24.04' }}  # header: MEMORY EXHAUSTION PROVEN (run 37481904241)
     # 120 since R16d (v2.22 R16a Q1): the full-line invariants at 512 x 500 put `ci` at ~11,600 test CPU-seconds,
     # >= 97 min on a 2-vCPU runner (estimate: docs/portal9/PORTAL9_R16A_REPORT.md, R16d section).
     timeout-minutes: 120
@@ -118,7 +125,7 @@ jobs:
         run: bash ../.github/scripts/portal9-ci.sh diag
 
   invariants:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.PORTAL9_RUNNER || 'ubuntu-24.04' }}  # header: MEMORY EXHAUSTION PROVEN (run 37481904241)
     # The full-line invariant suite alone (I-1...I-18, 512 x 500 under ci; ~30 min locally on 8 cores). 120 as the gate
     # had it before the split (R16d estimate: >= 97 min for the whole ci lane on a 2-vCPU runner, mostly this suite).
     timeout-minutes: 120
@@ -169,7 +176,7 @@ jobs:
   fork:
     # IA3-004 (v2.24 §0.16): no job-level `if`. A skipped job satisfies a required check; this one fails instead,
     # except on a pull request from a fork (see the header).
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.PORTAL9_RUNNER || 'ubuntu-24.04' }}  # header: MEMORY EXHAUSTION PROVEN (run 37481904241)
     timeout-minutes: 60
     defaults:
       run:

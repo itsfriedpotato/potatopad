@@ -1,9 +1,9 @@
 # Portal 9 (the V6 line): spec
 
-**The spec is [`ARGUS_PORTAL9_PRD_FINAL_v2.25_2026-10-06.md`](ARGUS_PORTAL9_PRD_FINAL_v2.25_2026-10-06.md), version v2.25.** Its §0.17 reconciles post-audit fixes and recorded decisions into the requirement body; §0.16 preserves the initial audit triage. Earlier versions remain history. G-IA is determined by IA-V-C2, not by the version bump.
+**The spec is [`ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md`](ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md), version v2.26.** Its §0.18 records M's 2026-10-06 rulings (gas estimates, no relayer, Permit2 in v1, trading UI, IA3-005, Zap address source) and one open question (Q-26-1); §0.17 reconciles post-audit fixes and recorded decisions into the requirement body; §0.16 preserves the initial audit triage. Earlier versions remain history. G-IA is determined by IA-V-C2, not by the version bump.
 
 - **§0 of the spec is the open-items list.** Anything not listed there is decided and is built as written. §13 gives the DECIDED / PROVISIONAL / OPEN status of each engineering item.
-- Copied byte-identically from the v2.25 source document on **2026-10-06**. Size 234,945 bytes. SHA-256 `e0c05fd05b92dc258cf903c2f9dad374e0006e704aac30849e32680319624cce`.
+- Written on **2026-10-06** from v2.25 (documentation only) and copied byte-identically to `~/Desktop/Agent Mac/outputs/`. Size 244,535 bytes. SHA-256 `cbbff72b167d2b166a98e98c03c96e25326cb278cb81590430ed60423bf80e21`.
 - Do not edit a spec here. A new version is copied in as a new file and this README is updated to point at it.
 - Requirement IDs (`R-HOOK-3`, `R-ESC-7`, …) are stable. Cite them in tests, NatSpec and PR titles.
 - **Names the spec does not give** (v2.9 header): the builder names them in each phase and lists every new name in the phase report; once merged they are part of the spec.
@@ -12,6 +12,7 @@
 
 | File | Version | Role | Size | SHA-256 |
 |---|---|---|---|---|
+| `ARGUS_PORTAL9_PRD_FINAL_v2.25_2026-10-06.md` | v2.25 | Post-internal-audit reconciliation (§0.17), kept for history | 234,945 bytes | `e0c05fd05b92dc258cf903c2f9dad374e0006e704aac30849e32680319624cce` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.24_2026-10-04.md` | v2.24 | Internal-audit triage, preserved | 222,254 bytes | `3a9c5bf5b2c0a51c6d32365099f12e95d7788392ae330663cdc0a5fe7a72923b` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.23_2026-10-04.md` | v2.23 | The internal-audit (IA-0 to IA-3) spec: §0.15 answers the full-line follow-up (R16d) and canary follow-up (R17d) questions, kept for history | 213,538 bytes | `791471c64d26f882c8e2400a30a28f07841ddae5662b11f4bfc4af28dda77882` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.22_2026-10-04.md` | v2.22 | The full-line follow-up (R16d) and canary (R17d) spec: §0.14 answers the full-line follow-up (R16a) and canary (R17c) questions, kept for history | 211,060 bytes | `8804bc7ce0c1191d6f1551ead00ccf84dce49724eedace25533f7b261e1b68ac` |
@@ -30,7 +31,7 @@
 | `ARGUS_PORTAL9_PRD_FINAL_v2.9_2026-10-02.md` | v2.9 | The Phase 1a (P1a) spec, kept for history | 142,799 bytes | `5e847aff041e875b5c18e104a3331825a90df4a5ccaa3b8897ac76ca51b660f3` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.8_2026-10-02.md` | v2.8 | The Phase 0 (P0) spec, kept for history | 139,492 bytes | `0e1c66a368c0e42f5f4cd590f79425724340943d0b750bd038560142cce05aa6` |
 
-These are history only and are not in this folder: `ARGUS_PORTAL9_PRD_v2_2026-10-01.md`, its changes addendum, and `ARGUS_PORTAL9_OPEN_ITEMS_2026-10-02.md` (the v2.8 header supersedes all three). Every row above, v2.8 to v2.23 with none missing, is `cmp` identical to its copy in `~/Desktop/Agent Mac/outputs/` (checked IA-0, v2.23 re-checked IA-R3; v2.18 and v2.21 were copied in R16d, v2.22 in R16d, v2.23 in IA-0 and v2.24 in IA-R3). The current spec, v2.24, is described at the top of this file.
+These are history only and are not in this folder: `ARGUS_PORTAL9_PRD_v2_2026-10-01.md`, its changes addendum, and `ARGUS_PORTAL9_OPEN_ITEMS_2026-10-02.md` (the v2.8 header supersedes all three). Every row above, v2.8 to v2.23 with none missing, is `cmp` identical to its copy in `~/Desktop/Agent Mac/outputs/` (checked IA-0, v2.23 re-checked IA-R3; v2.18 and v2.21 were copied in R16d, v2.22 in R16d, v2.23 in IA-0 and v2.24 in IA-R3). The current spec, v2.26, is described at the top of this file.
 
 Other files in this folder:
 

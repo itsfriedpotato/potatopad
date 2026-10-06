@@ -7,9 +7,10 @@
 # 120-min job timeout. A private repository's ubuntu-24.04 runner has 2 CPUs and 8 GB RAM (GitHub docs, "Standard
 # GitHub-hosted runners for private repositories"). The same cold build on M's Mac: one solc process, 1,104.6 s wall;
 # /usr/bin/time -l gave maxrss 9,480,585,216 bytes but peak footprint 3,400,731,600 bytes, and 10-s samples never
-# exceeded 3.35 GB. Memory exhaustion is the leading hypothesis, not a proven cause. The compiler settings are frozen
-# (v2.13, R-POR-12), so the runner gets swap, and the build logs memory every 30 s so a run that still dies names its
-# killer in the log.
+# exceeded 3.35 GB. The compiler settings are frozen (v2.13, R-POR-12), so the runner gets swap, and the build logs
+# memory every 30 s so a run that still dies names its killer in the log. It did: run 37481904241 (f6989e76) ended both
+# builds at used=7913MB avail=24MB swap_used=12287MB/12287MB, then exit 143. Memory exhaustion is proven and swap does
+# not fix it; the workflow takes a bigger runner from vars.PORTAL9_RUNNER (see its header).
 #
 #   swap   print nproc/free/df, then add up to PORTAL9_SWAP_GB (default 10) GB of swap on the roomier of / and /mnt
 #   build  `make build` (forge build -D warnings, unchanged) with a memory line every 30 s
