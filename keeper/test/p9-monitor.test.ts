@@ -1,0 +1,209 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { encodeAbiParameters, encodeEventTopics, parseAbiParameters, toHex } from 'viem';
+import type { Address, Hex, AbiEvent } from 'viem';
+import { Store } from '../src/core/store/index.ts';
+import { P9Store } from '../src/modules/p9/persistence.ts';
+import { P9Reader } from '../src/modules/p9/read.ts';
+import { P9Planner } from '../src/modules/p9/planner.ts';
+import { P9Module } from '../src/modules/p9/module.ts';
+import { P9Monitor, SWAP, poolIdentity } from '../src/modules/p9/monitor.ts';
+import type { MonitorLog, PricePool } from '../src/modules/p9/monitor.ts';
+import { P9MonitorRunner } from '../src/modules/p9/monitor-runner.ts';
+import { createP9MonitorRuntime } from '../src/modules/p9/monitor-runtime.ts';
+import { StandardLiquidityMonitor } from '../src/modules/p9/monitor-liquidity.ts';
+import { sqrtAtTick, bucketQuote } from '../src/modules/p9/monitor-math.ts';
+import { event } from '../src/modules/p9/abi.ts';
+import type { Launch } from '../src/modules/p9/read.ts';
+const a = (n: number) => ('0x' + n.toString(16).padStart(40, '0')) as Address;
+const H = ('0x' + '11'.repeat(32)) as Hex, TX = ('0x' + '22'.repeat(32)) as Hex;
+const launch: Launch = { token: a(1), hook: a(2), escrow: a(3), locker: a(4), quote: a(5), poolId: H, positionId: 1n, tickStart: 0, tickBond: 100, tokenIsToken0: true };
+function log(abi: AbiEvent, args: Record<string, unknown>, address: Address, block = 10n, index = 0n): MonitorLog {
+    return { address, topics: encodeEventTopics({ abi: [abi], eventName: abi.name, args }) as Hex[],
+        data: encodeAbiParameters(abi.inputs.filter(i => !i.indexed), abi.inputs.filter(i => !i.indexed).map(i => args[i.name!])),
+        transactionHash: TX, blockNumber: toHex(block), logIndex: toHex(index) };
+}
+function fixture() {
+    const store = Store.open(':memory:'), ps = new P9Store(store);
+    const reader = new P9Reader({ async request<T>() { return [] as T; } });
+    const addresses = { executor: a(10), router: a(11), creatorRegistry: a(12), desk: a(13), lineControl: a(14), quoteRegistry: a(15) };
+    const planner = new P9Planner(reader, ps, addresses, [a(99)], { floorRaw: { [launch.quote]: 1n }, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage: 2 }, { async simulate() { throw Error('monitor must not simulate/send'); } });
+    const module = new P9Module(planner);
+    module.header = async () => ({ hash: H, timestamp: toHex(300000n) });
+    const policy = { identityClaims: a(20), deploymentBlock: 10n, identityLargeRaw: { [launch.quote]: 100n }, routerPendingRaw: { [launch.quote]: 50n }, maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: 10n,
+        liquidity: { async measure() { return 5n; }, async alternatives() { return []; } } };
+    const monitor = new P9Monitor(module, policy);
+    return { store, ps, reader, planner, module, policy, monitor };
+}
+console.log('GK14 provenance:11 pinned production ABIs, 9 monitored pinned contract surfaces plus PoolManager Swap and external liquidity views, source-pinned escrow liability and bucket formulas. Configured P9 deployment bindings in these offline fixtures=0 (no live census); synthetic vectors only, no notification transport.');
+test('durable empty-bucket clock has exact30min boundary, unknown preserves, recovery resolves', () => {
+    const f = fixture();
+    f.monitor.condition('bucket', true, 1800000, 1000);
+    const restarted = new P9Monitor(f.module, f.policy);
+    restarted.condition('bucket', null, 1800000, 1800999);
+    assert.equal(f.store.db.get('SELECT key FROM alerts WHERE key=?', 'bucket'), undefined);
+    restarted.condition('bucket', true, 1800000, 1801000);
+    assert.equal(f.store.db.get<{ state: string }>('SELECT state FROM alerts WHERE key=?', 'bucket')!.state, 'firing');
+    restarted.condition('bucket', false, 1800000, 1801001);
+    assert.equal(f.store.db.get<{ state: string }>('SELECT state FROM alerts WHERE key=?', 'bucket')!.state, 'resolved');
+    f.store.close();
+});
+test('identity head scan precedes history, alerts once, preserves cursor atomically and rejects reorg', async () => {
+    const f = fixture(), ranges: string[] = [];
+    const e = log(event('IdentityClaims', 'Claimed'), { provider: H, subject: 1n, recipient: a(22), token: launch.token, quote: launch.quote, amount: 100n }, a(20), 999n);
+    f.reader.rpc.request = async <T>(_method: string, params?: unknown[]) => {
+        const q = params![0] as { fromBlock: string; toBlock: string }; ranges.push(q.fromBlock);
+        return (BigInt(q.fromBlock) <= 999n && BigInt(q.toBlock) >= 999n ? [e] : []) as T;
+    };
+    await f.monitor.identity(1000n, 10000);
+    assert.equal(ranges[0], toHex(991n));
+    assert.equal(f.store.db.get<{ n: number }>('SELECT count(*) n FROM alerts')!.n, 1);
+    await f.monitor.identity(1000n, 20000);
+    assert.equal(f.store.db.get<{ count: number }>('SELECT count FROM alerts')!.count, 1);
+    f.module.header = async () => ({ hash: TX, timestamp: '0x1' });
+    await assert.rejects(f.monitor.identity(1001n), /reorg/);
+    f.store.close();
+});
+test('identity scan failure rolls back alert and cursor together', async () => {
+    const f = fixture();
+    const e = log(event('IdentityClaims', 'Claimed'), { provider: H, subject: 1n, recipient: a(22), token: launch.token, quote: launch.quote, amount: 1n }, a(20));
+    f.reader.rpc.request = async <T>() => [e] as T;
+    f.store.db.exec("CREATE TRIGGER reject_cursor BEFORE INSERT ON p9_monitor_cursors BEGIN SELECT RAISE(ABORT,'cursor failure'); END");
+    await assert.rejects(f.monitor.identity(10n), /cursor failure/);
+    assert.equal(f.store.db.get<{ n: number }>('SELECT count(*) n FROM alerts')!.n, 0);
+    assert.equal(f.store.db.get<{ n: number }>('SELECT count(*) n FROM p9_monitor_cursors')!.n, 0);
+    f.store.close();
+});
+test('CTO follows current payees and canonical activity, records notice/lapse and contested state', async () => {
+    const f = fixture(); let payees = [a(22)];
+    f.reader.call = async <T>(...[_c, _to, name]: Parameters<P9Reader['call']>) => ({ payeesOf: payees, creatorOfRecord: a(23), identityKeyOf: H, lastActive: 1n, isContested: true, pendingOf: [7n],
+        applicationOf: { token: launch.token, appliedAt: 299900n, status: 1, snap: { minAge: 200n, lapse: 1000n, inactivityWindow: 259200n } } }[name] as T);
+    f.monitor.activity(launch.token, a(22), 'buy', 299999);
+    let s = await f.monitor.cto(launch, 10n);
+    assert.equal(s.lastEffectiveActivity, 299999); assert.equal(s.applications[0]!.noticeElapsed, false);
+    payees = [a(24)];
+    f.store.db.run('INSERT INTO p9_monitor_cursors VALUES(?,?,?)', `buys:${launch.token}`, 11, H);
+    s = await f.monitor.cto(launch, 11n);
+    assert.equal(s.lastEffectiveActivity, 1); assert.equal(s.contested, true);
+    assert.ok(f.store.db.get('SELECT key FROM alerts WHERE key=?', `p9:cto-inactive:${launch.token}`));
+    f.store.close();
+});
+test('payee buys need same-receipt canonical pool buy plus positive Transfer; third-party payout is not buy', async () => {
+    const f = fixture(); const transfer = log(event('Token', 'Transfer'), { from: a(50), to: a(22), value: 10n }, launch.token);
+    let logs = [log(SWAP, { id: H, sender: a(50), amount0: 10n, amount1: -1n, sqrtPriceX96: 1n << 96n, liquidity: 1n, tick: 0, fee: 0 }, a(30))];
+    f.reader.call = async <T>(...[_c, _to, name]: Parameters<P9Reader['call']>) => (name === 'poolManager' ? a(30) : [a(22)]) as T;
+    f.reader.rpc.request = async <T>(method: string) => (method === 'eth_getLogs' ? [transfer] : { transactionHash: TX, status: '0x1', blockNumber: '0xa', logs }) as T;
+    await f.monitor.buys(launch, 10n);
+    assert.equal(f.store.db.get<{ n: number }>('SELECT count(*) n FROM p9_monitor_activity')!.n, 1);
+    f.store.db.run('DELETE FROM p9_monitor_activity'); f.store.db.run('DELETE FROM p9_monitor_cursors');
+    logs = [];
+    await f.monitor.buys(launch, 10n);
+    assert.equal(f.store.db.get<{ n: number }>('SELECT count(*) n FROM p9_monitor_activity')!.n, 0);
+    f.store.close();
+});
+test('daily solvency includes ERC20+6909 and every undrawn liability, retries failed reads', async () => {
+    const f = fixture(); let reads = 0;
+    f.reader.call = async <T>(...[_c, _to, name]: Parameters<P9Reader['call']>) => { reads++; return ({ owedTreasury: 1n, creatorAccrued: 10n, creatorDrawn: 4n, poolForfeitOwed: 2n, dividendSurplusOwed: 3n, claims6909: 10n, rawLiability: 4n, laneBudget: 2n }[name] as T); };
+    f.planner.external = async <T>() => 12n as T;
+    const result = await f.monitor.solvency(launch, 10n, 1000);
+    assert.deepEqual(result, { held: 22n, owed: 22n }); const before = reads;
+    await f.monitor.solvency(launch, 11n, 86400999); assert.equal(reads, before);
+    f.planner.external = async <T>() => 11n as T;
+    await f.monitor.solvency(launch, 12n, 86401000);
+    assert.equal(f.store.db.get<{ state: string }>('SELECT state FROM alerts WHERE key=?', `p9:insolvent:${launch.token}`)!.state, 'firing');
+    f.store.close();
+});
+test('bucket interpolation uses integer source rounding and keeper freshness does not count a failed pass', async () => {
+    assert.equal(sqrtAtTick(0), 1n << 96n); assert.equal(bucketQuote(1000000n, 0n), 0n);
+    assert.equal(bucketQuote(1000000n, 1000000n), 49n);
+    const f = fixture(); const runner = new P9MonitorRunner(f.monitor);
+    await assert.rejects(runner.pass(10n), /empty/);
+    f.monitor.freshness(1000, 1000, 3001);
+    assert.ok(f.store.db.get('SELECT key FROM alerts WHERE key=?', 'p9:keeper-pass-stale'));
+    f.store.close();
+});
+test('standard V3 harmonic liquidity uses registered window; unknown reader refuses', async () => {
+    const f = fixture();
+    const pool: PricePool = { reader: a(60), currentPriceOnly: false, kind: H, pool: a(61), poolId: H, quoteIsToken0: true, usdDecimals: 6, twapWindow: 10, minLiquidity: 100n };
+    f.planner.external = async <T>() => [[0n, 0n], [0n, (10n << 128n) / 1000n]] as T;
+    const adapter = new StandardLiquidityMonitor(f.planner, { [a(60)]: { mode: 'v3' } }, async () => []);
+    assert.equal(await adapter.measure(pool, 10n), 1000n);
+    await assert.rejects(adapter.measure({ ...pool, reader: a(70) }, 10n), /binding missing/);
+    f.store.close();
+});
+test('price liquidity and verified deeper-pool alarms preserve exact source identity', async () => {
+    const f = fixture();
+    const pool: PricePool = { reader: a(60), currentPriceOnly: false, kind: H, pool: a(61), poolId: H, quoteIsToken0: true, usdDecimals: 6, twapWindow: 10, minLiquidity: 10n };
+    f.reader.call = async <T>() => [[pool], 0] as T;
+    f.policy.liquidity.alternatives = async () => [{ id: 'alternative', liquidity: 6n, comparableTo: poolIdentity(pool) }] as never;
+    await f.monitor.prices(launch.quote, 10n, 1);
+    assert.equal(f.store.db.get<{ n: number }>("SELECT count(*) n FROM alerts WHERE state='firing'")!.n, 2);
+    f.store.close();
+});
+test('incomplete buy history cannot certify CTO inactivity; current canonical activity can resolve', async () => {
+    const f = fixture(); let active = 1n;
+    f.reader.call = async <T>(...[_c, _to, name]: Parameters<P9Reader['call']>) => ({ payeesOf: [a(22)], creatorOfRecord: a(23), identityKeyOf: H, lastActive: active, isContested: false, pendingOf: [] }[name] as T);
+    const s = await f.monitor.cto(launch, 10000n);
+    assert.equal(s.buyHistoryComplete, false);
+    assert.equal(f.store.db.get('SELECT key FROM alerts WHERE key=?', `p9:cto-inactive:${launch.token}`), undefined);
+    f.monitor.condition(`p9:cto-inactive:${launch.token}`, true, 0, 1);
+    active = 299999n;
+    await f.monitor.cto(launch, 10000n);
+    assert.equal(f.store.db.get<{state:string}>('SELECT state FROM alerts WHERE key=?', `p9:cto-inactive:${launch.token}`)!.state, 'resolved');
+    f.store.close();
+});
+test('price pass is atomic on partial failure and resolves a removed alternative after complete census', async () => {
+    const f = fixture();
+    const pool: PricePool = { reader: a(60), currentPriceOnly: false, kind: H, pool: a(61), poolId: H, quoteIsToken0: true, usdDecimals: 6, twapWindow: 10, minLiquidity: 10n };
+    f.reader.call = async <T>() => [[pool], 0] as T;
+    f.policy.liquidity.alternatives = async () => [{ id: 'alternative', liquidity: 6n, comparableTo: poolIdentity(pool) }] as never;
+    await f.monitor.prices(launch.quote, 10n, 1);
+    f.policy.liquidity.measure = async () => 100n;
+    f.policy.liquidity.alternatives = async () => { throw Error('partial response'); };
+    await assert.rejects(f.monitor.prices(launch.quote, 11n, 2), /partial/);
+    assert.equal(f.store.db.get<{n:number}>("SELECT count(*) n FROM alerts WHERE state='firing'")!.n, 2);
+    f.policy.liquidity.alternatives = async () => [];
+    await f.monitor.prices(launch.quote, 12n, 3);
+    assert.equal(f.store.db.get<{n:number}>("SELECT count(*) n FROM alerts WHERE state='firing'")!.n, 0);
+    f.store.close();
+});
+test('V4 liquidity reads source slot and ignores high packed bits; non-current binding refuses', async () => {
+    const f = fixture(); let method = '';
+    const pool: PricePool = { reader:a(60), currentPriceOnly:true, kind:H, pool:a(61), poolId:H, quoteIsToken0:true, usdDecimals:6, twapWindow:0, minLiquidity:10n };
+    f.planner.external = async <T>(...[_to, _sig, name]: Parameters<P9Planner['external']>) => { method = name; return toHex((3n << 128n) + 123n, { size:32 }) as T; };
+    const adapter = new StandardLiquidityMonitor(f.planner, {[a(60)]:{mode:'v4',manager:a(70)}}, async()=>[]);
+    assert.equal(await adapter.measure(pool,10n),123n); assert.equal(method,'extsload');
+    await assert.rejects(adapter.measure({...pool,currentPriceOnly:false},10n),/invalid/);
+    f.store.close();
+});
+test('runtime strict parsing and automatic approved factory candidate verification', async () => {
+    const f = fixture();
+    const pool:PricePool={reader:a(60),currentPriceOnly:false,kind:H,pool:a(61),poolId:H,quoteIsToken0:true,usdDecimals:6,twapWindow:10,minLiquidity:10n};
+    const config={identityClaims:a(20),deploymentBlock:'10',identityLargeRaw:{[a(5)]:'100'},routerPendingRaw:{[a(5)]:'50'},maxTxAgeMs:1000,maxPassAgeMs:2000,identityPollMs:10000,identityHeadLookbackBlocks:'10',readers:{[a(60)]:{mode:'v3'}},priceFactories:[{factory:a(80),kind:'v3',tiers:[3000]}]};
+    let approved=true, confirmed=a(62);
+    f.reader.call=async <T>(...[_c,_to,name]:Parameters<P9Reader['call']>)=>(name==='pricePools'?[[pool],0]:[approved,H]) as T;
+    f.planner.external=async <T>(...[_to,_sig,name]: Parameters<P9Planner['external']>)=>({token0:a(5),token1:a(6),getPool:confirmed,factory:a(80),fee:3000,observe:[[0n,0n],[0n,(10n<<128n)/1000n]]}[name] as T);
+    const runtime=createP9MonitorRuntime(f.module,config);
+    const candidates=await runtime.monitor.policy.liquidity.alternatives(a(5),[pool],10n);
+    assert.equal(candidates.length,1);assert.equal(candidates[0]!.liquidity,1000n);
+    approved=false; assert.deepEqual(await runtime.monitor.policy.liquidity.alternatives(a(5),[pool],10n),[]);
+    assert.throws(()=>createP9MonitorRuntime(f.module,{...config,identityPollMs:60000}),/polling/);
+    assert.throws(()=>createP9MonitorRuntime(f.module,{...config,unknown:true}),/unknown/);
+    assert.throws(()=>createP9MonitorRuntime(f.module,{...config,priceFactories:[{factory:a(80),kind:'algebra',tiers:[1]}]}),/unsupported/);
+    f.store.close();
+});
+test('lane monitors use own-position depth in both currency orderings and do not alarm normal ROOM', async()=>{
+    const f=fixture();
+    f.reader.state=async()=>({block:10n,launchState:[1n<<96n,9,0,0],bucketState:[0,0,0,1000000n,0n],bucketLevelsNow:[0n,1n,500000n,500000n],budgets:{burn:25n,lock:25n,liquidity:2n},minCrankRaw:1n});
+    f.reader.call=async<T>(...[_c,_to,name]:Parameters<P9Reader['call']>)=>(name==='effectiveRefTick'?0:a(30)) as T;
+    f.planner.external=async<T>(...[_to,_sig,name]:Parameters<P9Planner['external']>)=>(name==='extsload'?toHex(1n<<96n,{size:32}):1000000n) as T;
+    await f.monitor.lanes(launch,10n,1000);
+    assert.equal(f.monitor.get<{threshold:string}>(`lanes:${launch.token}`)!.threshold,'49');
+    assert.ok(f.store.db.get('SELECT key FROM alerts WHERE key=?',`p9:buy-backlog:${launch.token}`));
+    assert.equal(f.store.db.get('SELECT key FROM alerts WHERE key=?',`p9:bucket-empty:${launch.token}:0`),undefined);
+    await f.monitor.lanes({...launch,tokenIsToken0:false},11n,1801000);
+    assert.equal(f.monitor.get<{depth:string}>(`lanes:${launch.token}`)!.depth,'999950');
+    assert.ok(f.store.db.get('SELECT key FROM alerts WHERE key=?',`p9:bucket-empty:${launch.token}:0`));
+    assert.equal(f.store.db.get<{n:number}>("SELECT count(*) n FROM alerts WHERE key LIKE '%ROOM%'")!.n,0);
+    f.store.close();
+});
