@@ -288,3 +288,30 @@ test('P9 status keeps six escrow lanes exact and separated by quote; partial/sta
     assert.equal(p9Snapshot(f.s,module,3600101).escrowRawByQuote,null);
     f.s.close();
 });
+
+test('P9 event binding and full reconciliation persist every launch before cursor recovery',async()=>{
+    const {HeadFollower}=await import('../src/core/follower/index.ts');
+    const {p9Follower}=await import('../src/modules/p9/follower.ts');
+    const {reconcileP9}=await import('../src/modules/p9/reconcile.ts');
+    const {getRuntime,setRuntime}=await import('../src/core/api/observations.ts');
+    const f=fixture({creatorAccrued:10n,creatorDrawn:3n,laneAccrued:20n,dividendSpent:5n,laneBudget:1n,owedTreasury:2n});
+    f.store.savePage(a(9),0n,1n,[launch],10n,H);
+    const module=new P9Module(f.planner);module.header=async()=>({hash:H,timestamp:'0xa'});
+    const binding=p9Follower(module,a(80),()=>{});binding.watches();
+    const booked=log('TaxHook','FeeBooked',{poolId:H,isBuy:true,exactInput:true,fee:1n,toEscrow:1n,toRouter:0n,reclassified:0n,surcharge:0n},launch.hook);
+    const asRpc={...booked,blockNumber:'0xa',blockHash:H,transactionHash:H,transactionIndex:'0x0',logIndex:'0x0',removed:false};
+    assert.deepEqual(binding.tokens(asRpc),[TOKEN]);assert.deepEqual(binding.tokens({...asRpc,address:a(81)}),[]);
+    const rpc={async request<T>(){return {hash:H} as T;},async getLogs(){return [];}};
+    const follower=new HeadFollower(f.s,rpc,binding);
+    f.reader.discover=async(block)=>({status:'configured' as const,total:1n,next:1n,launches:[launch],block});
+    setRuntime(f.s,'p9:head-gap',true);
+    assert.equal(await reconcileP9(module,follower,10n,100),true);
+    assert.equal(getRuntime(f.s,'p9:head-gap'),false);assert.equal(follower.pending().length,1);
+    assert.equal(await reconcileP9(module,follower,11n,101),false);
+    setRuntime(f.s,'p9:head-gap',true);
+    f.reader.discover=async(block)=>({status:'configured' as const,total:1n,next:1n,launches:[{...launch,escrow:a(99)}],block});
+    await assert.rejects(reconcileP9(module,follower,11n,102),/immutable/);
+    assert.equal(getRuntime(f.s,'p9:head-gap'),true);
+    assert.equal(getRuntime<{block:number}>(f.s,'head:p9')!.block,10);
+    f.s.close();
+});

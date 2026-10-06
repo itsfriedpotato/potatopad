@@ -277,7 +277,10 @@ export class P9Monitor {
             // One candidate can be comparable to several references. Any inferior
             // registered reference warrants the alarm; iteration order cannot clear it.
             const old = deeper.get(key);
-            if (!old || registered < old.registered) deeper.set(key, { liquidity: alt.liquidity, registered, active: alt.liquidity > registered });
+            const active=alt.liquidity>registered;
+            // Different references may use different windows: keep a positive
+            // comparison as its own witness rather than mixing liquidity values.
+            if (!old || (!old.active && active)) deeper.set(key, { liquidity: alt.liquidity, registered, active });
         }
         for (const [key, value] of deeper) conditions.push({ key, active: value.active,
             payload: { liquidity: value.liquidity.toString(), registered: value.registered.toString() } });

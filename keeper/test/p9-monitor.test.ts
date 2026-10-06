@@ -232,3 +232,18 @@ test('manager payout amount mismatch cannot prove buy even with canonical Swap',
     assert.equal(f.store.db.get<{n:number}>("SELECT count(*) n FROM p9_monitor_activity WHERE kind='uncertain-buy'")!.n,1);
     f.store.close();
 });
+
+test('deeper venue warning survives opposite comparisons across different TWAP windows',async()=>{
+    const f=fixture();
+    const first:PricePool={reader:a(60),currentPriceOnly:false,kind:H,pool:a(61),poolId:H,quoteIsToken0:true,usdDecimals:6,twapWindow:10,minLiquidity:1n};
+    const second={...first,pool:a(62),twapWindow:100};
+    f.reader.call=async<T>()=>[[first,second],0] as T;
+    f.monitor.policy.liquidity.measure=async(pool)=>pool.twapWindow===10?100n:50n;
+    const alternatives=[{id:'alternative',liquidity:200n,comparableTo:poolIdentity(first)},{id:'alternative',liquidity:40n,comparableTo:poolIdentity(second)}];
+    for(const rows of [alternatives,[...alternatives].reverse()]){
+        f.monitor.policy.liquidity.alternatives=async()=>rows;
+        await f.monitor.prices(launch.quote,10n,1);
+        assert.equal(f.store.db.get<{state:string}>("SELECT state FROM alerts WHERE key=?",`p9:deeper-pool:${launch.quote}:alternative`)!.state,'firing');
+    }
+    f.store.close();
+});

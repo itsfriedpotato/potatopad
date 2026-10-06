@@ -1,3 +1,6 @@
+import { HeadFollower } from "../../core/follower/index.ts";
+import { p6p7Follower } from "./events.ts";
+import { readStates } from "./read.ts";
 import type { Address } from "viem";
 import type { Store } from "../../core/store/index.ts";
 import type { RpcPool } from "../../core/rpc/pool.ts";
@@ -21,13 +24,35 @@ export class P6P7Runtime {
     readonly rpc: RpcPool;
     readonly planner: Planner;
     readonly census: Census;
+    readonly follower: HeadFollower;
     constructor(store: Store, rpc: RpcPool) {
         this.store = store;
         this.rpc = rpc;
         this.planner = new Planner(store);
         this.census = new Census(store, new MulticallReader(rpc, CALLER), { onStates: (states, block) => this.accept(states, block) });
         this.planner.recoverReservations();
+        this.follower = new HeadFollower(store, rpc, p6p7Follower(this.census.registry, () => this.census.markHeadGap()));
         this.census.restored(); // Explicit startup restoration; no network enumeration.
+    }
+    async follow() {
+        const head = await this.rpc.blockNumber();
+        await this.follower.tick(head);
+    }
+    async dirty() {
+        const pending = this.follower.pending(40);
+        if (!pending.length)
+            return;
+        const block = await this.rpc.blockNumber();
+        const launches = pending.map(d => this.census.registry.get(d.token as Address));
+        if (launches.some(l => !l))
+            throw new Error('dirty launch no longer registered');
+        const states = await readStates(this.census.reader, launches.filter(l => l !== undefined), block);
+        await this.accept(states, block);
+        for (let i = 0; i < states.length; i++)
+            if (states[i]!.failures.length === 0)
+                this.follower.ack(pending[i]!);
+            else
+                this.follower.defer(pending[i]!, Date.now() + 30000);
     }
     async accept(states: RawState[], block: number) {
         const pricer = createQuotePricer(this.store, this.rpc, () => block);
@@ -84,7 +109,17 @@ export class P6P7Runtime {
         const block = await this.rpc.blockNumber();
         const ns = await counts(this.census.reader, block);
         PORTALS.forEach((p, i) => setRuntime(this.store, `expected:${p}`, ns[i]));
+        const fullHash = full ? await this.follower.header(block) : undefined;
         const result = full ? await this.census.fullCensus(block) : await this.census.tick(block);
+        if (result && full && result.states.every(state => state.failures.length === 0)) {
+            try {
+                await this.follower.reconciled(block, [], Date.now(), fullHash);
+            }
+            catch (error) {
+                this.census.markHeadGap();
+                throw error;
+            }
+        }
         if (result && !full && result.states.every(state => state.failures.length === 0)) {
             const successful = this.store.db.get<{
                 tail_at: number | null;

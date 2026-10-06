@@ -1,5 +1,8 @@
-import {readFileSync} from "node:fs";
-import {createP9MonitorRuntime} from "../modules/p9/monitor-runtime.ts";
+import { reconcileP9 } from "../modules/p9/reconcile.ts";
+import { HeadFollower } from "../core/follower/index.ts";
+import { p9Follower } from "../modules/p9/follower.ts";
+import { readFileSync } from "node:fs";
+import { createP9MonitorRuntime } from "../modules/p9/monitor-runtime.ts";
 import type { Address } from "viem";
 import { loadConfig } from "../core/config/index.ts";
 import { Store } from "../core/store/index.ts";
@@ -22,7 +25,7 @@ import { GasManager } from "../core/gasmgr/manager.ts";
 import { dailyBurn } from "../core/gasmgr/burn.ts";
 import { routeAction } from "../core/gasmgr/routing.ts";
 import { P6P7Runtime } from "../modules/p6p7/runtime.ts";
-import { setRuntime } from "../core/api/observations.ts";
+import { setRuntime, getRuntime } from "../core/api/observations.ts";
 import { observeP9Lanes, p9Snapshot, recordP9Plan } from "../modules/p9/status.ts";
 import { reconcileP9Receipts } from "../modules/p9/operations.ts";
 import { createP9Runtime } from "../modules/p9/runtime.ts";
@@ -47,8 +50,10 @@ try {
         throw new Error("p6p7 runtime currently uses PRD defaults; unknown params refused");
     const p6 = cfg.modules.p6p7 && cfg.modules.p6p7.mode !== "OFF" ? new P6P7Runtime(store, rpc) : undefined;
     const p9 = cfg.modules.p9 && cfg.modules.p9.mode !== "OFF" ? createP9Runtime({ rpc, store, params: cfg.modules.p9.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as Address), maxGas: cfg.sender?.gas.maxGas ?? 30000000n }) : undefined;
-    if(p9&&!ops.p9MonitorFile)throw new Error("P9 runtime requires explicit p9MonitorFile");
-    const monitors=p9 ? createP9MonitorRuntime(p9.module,JSON.parse(readFileSync(ops.p9MonitorFile!,"utf8"))) : undefined;
+    if (p9 && !ops.p9MonitorFile)
+        throw new Error("P9 runtime requires explicit p9MonitorFile");
+    const monitors = p9 ? createP9MonitorRuntime(p9.module, JSON.parse(readFileSync(ops.p9MonitorFile!, "utf8"))) : undefined;
+    const p9Head = p9 && monitors ? new HeadFollower(store, rpc, p9Follower(p9.module, monitors.monitor.policy.identityClaims, () => setRuntime(store, "p9:head-gap", Number(getRuntime(store, "p9:head-gap") ?? 0) + 1))) : undefined;
     const hook = webhook(ops);
     await rpc.start();
     if (controller.signal.aborted)
@@ -101,17 +106,30 @@ try {
     const gasManager = hub ? new GasManager(store, { outcome: id => hub.outcome(id), submit: (to, value, actionId) => hub.submit({ ...nativeTopup(to as Address, value), actionId }) }) : undefined;
     stopBootHeartbeat();
     await runCrank(store, {
+        head: async () => { const results = await Promise.allSettled([p6?.follow(), p9Head?.tick(await rpc.blockNumber())]); const failed = results.find(r => r.status === "rejected"); if (failed?.status === "rejected")
+            throw failed.reason; },
+        dirty: async () => { await p6?.dirty(); },
         tail: async () => { await p6?.scan(false); }, full: async () => { await p6?.scan(true); },
-        dispatch: async () => { await Promise.all(lanes.map(l => l.tick())); if (Date.now() - balancesAt > 30000)
-            await refreshBalances(); await p6?.dispatch(submit); },
+        dispatch: async () => {
+            await Promise.all(lanes.map(l => l.tick()));
+            if (Date.now() - balancesAt > 30000)
+                await refreshBalances();
+            await p6?.dispatch(submit);
+        },
         observe: async () => { await refreshBalances(); recordSnapshot(store, { portals: [...(p6?.snapshots() ?? []), ...(p9 ? [p9Snapshot(store, p9.module)] : [])], wallets, dailyBurnUsd: await dailyBurn(store, rpc, cfg.chainId).catch(() => null) }); },
-        gas: async () => { if (gasManager && hub && ops.hubTopups?.enabled && cfg.sender) {
-            await refreshBalances();
-            await gasManager.tick({ hub: hub.wallet, balances: wallets, hubReserveWei: BigInt(ops.hubTopups.reserveWei), maxFeeWei: cfg.sender.gas.maxGas * cfg.sender.gas.maxGasPriceWei });
-        } },
-        alerts: async () => { evaluateAlerts(store, log, status(store)); if (hook)
-            await deliverAlerts(store, hook); },
-        ...(monitors ? {p9Identity:{intervalMs:monitors.identityPollMs,run:async()=>{await monitors.runner.identity(BigInt(await rpc.blockNumber()));}},p9Monitor:async()=>{await monitors.runner.pass(BigInt(await rpc.blockNumber()));}}:{}),
+        gas: async () => {
+            if (gasManager && hub && ops.hubTopups?.enabled && cfg.sender) {
+                await refreshBalances();
+                await gasManager.tick({ hub: hub.wallet, balances: wallets, hubReserveWei: BigInt(ops.hubTopups.reserveWei), maxFeeWei: cfg.sender.gas.maxGas * cfg.sender.gas.maxGasPriceWei });
+            }
+        },
+        alerts: async () => {
+            evaluateAlerts(store, log, status(store));
+            if (hook)
+                await deliverAlerts(store, hook);
+        },
+        ...(p9 && p9Head ? { p9Reconcile: async () => { await reconcileP9(p9.module, p9Head, BigInt(await rpc.blockNumber())); } } : {}),
+        ...(monitors ? { p9Identity: { intervalMs: monitors.identityPollMs, run: async () => { await monitors.runner.identity(BigInt(await rpc.blockNumber())); } }, p9Monitor: async () => { await monitors.runner.pass(BigInt(await rpc.blockNumber())); } } : {}),
         ...(p9 ? { p9: async () => {
                 await reconcileP9Receipts(store, p9.module);
                 const block = BigInt(await rpc.blockNumber());
@@ -124,7 +142,8 @@ try {
                 setRuntime(store, "p9:registry-expected", Number(total));
                 if (!launches.length || BigInt(launches.length) !== total)
                     return;
-                const launch = launches[launchIndex++ % launches.length]!;
+                const dirty = p9Head?.pending(1)[0];
+                const launch = launches.find(l => l.token === dirty?.token) ?? launches[launchIndex++ % launches.length]!;
                 await p9.module.followHolders(launch, p9.deploymentBlock, block);
                 setRuntime(store, "p9:followed-at", Date.now());
                 await observeP9Lanes(p9.module, launch, block);
@@ -132,11 +151,19 @@ try {
                 if (!wallet)
                     return;
                 const plan = await p9.module.plan(launch, wallet, block, p9.factories.candidates(launch.token));
-                recordP9Plan(store,launch.token,plan.actions.flatMap(a=>a.targets),Date.now(),plan.refused.map(r=>r.target));
-                    log.info("p9-plan", { token: launch.token, block, actions: plan.actions.length, refused: plan.refused.length });
+                recordP9Plan(store, launch.token, plan.actions.flatMap(a => a.targets), Date.now(), plan.refused.map(r => r.target));
+                if (dirty) {
+                    if (plan.refused.length === 0)
+                        p9Head!.ack(dirty);
+                    else
+                        p9Head!.defer(dirty, Date.now() + 30000);
+                }
+                log.info("p9-plan", { token: launch.token, block, actions: plan.actions.length, refused: plan.refused.length });
                 if (!lane || !control.allowed("p9"))
                     return;
                 for (const action of plan.actions) {
+                    if (ops.holderFile && action.kind === "claimDividendsFor")
+                        continue;
                     if (store.db.get("SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE j.state='pending' AND t.value=? LIMIT 1", action.targets[0]!))
                         continue;
                     const result = await lane.submit(action);
