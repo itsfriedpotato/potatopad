@@ -19,7 +19,7 @@ import { SendControl } from "../core/supervisor/send-control.ts";
 import { status, recordSnapshot } from "../core/api/status.ts";
 import type { WalletSnapshot } from "../core/api/status.ts";
 import { evaluateAlerts, deliverAlerts } from "../core/alerts/engine.ts";
-import { raiseAlert } from "../core/alerts/index.ts";
+import { scanP9Factories } from "../modules/p9/factories.ts";
 import { GasPlanner } from "../core/gas/index.ts";
 import { Lane, WalletLease } from "../core/sender/index.ts";
 import type { Action, SubmitResult } from "../core/sender/index.ts";
@@ -165,9 +165,7 @@ try {
                 const block = BigInt(await rpc.blockNumber());
                 await p9.module.discover(block);
                 // Factory discovery only feeds markPool candidates: a refused pair must not stop planning.
-                await p9.factories.tick(block).then(
-                    () => { store.db.run("UPDATE alerts SET state='resolved' WHERE key='p9-factory-scan' AND state='firing'"); },
-                    error => raiseAlert(store, log, "p9-factory-scan", "warn", { error: String(error).slice(0, 500) }));
+                await scanP9Factories(store, log, p9.factories, block);
                 const launches = p9.store.launches();
                 setRuntime(store, "p9:head", Number(block));
                 setRuntime(store, "p9:discovered-at", Date.now());

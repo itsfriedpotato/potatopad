@@ -9,7 +9,12 @@ import { P9Store } from '../src/modules/p9/persistence.ts';
 import { P9Reader } from '../src/modules/p9/read.ts';
 import { P9Planner } from '../src/modules/p9/planner.ts';
 import { P9Module } from '../src/modules/p9/module.ts';
-import { P9FactoryFollower, FACTORY_EVENTS } from '../src/modules/p9/factories.ts';
+import { P9FactoryFollower, FACTORY_EVENTS, scanP9Factories } from '../src/modules/p9/factories.ts';
+import { P9MonitorRunner } from '../src/modules/p9/monitor-runner.ts';
+import type { P9Monitor } from '../src/modules/p9/monitor.ts';
+import { EndpointFailure } from '../src/core/rpc/errors.ts';
+import { alertText } from '../src/core/alerts/index.ts';
+import { nullLogger } from '../src/core/log/index.ts';
 import type { Launch, Log } from '../src/modules/p9/read.ts';
 const a = (n: number) => ('0x' + n.toString(16).padStart(40, '0')) as Address;
 const H = ('0x' + '11'.repeat(32)) as Hex;
@@ -161,4 +166,64 @@ test('H22: factory recovery is rate limited before deleting; one refused pair do
     await h.follower.tick(14n);
     assert.equal(h.db.db.get<{ state: string }>("SELECT state FROM alerts WHERE key=?", key(launch.token))!.state, 'resolved');
     f.db.close(); g.db.close(); h.db.close();
+});
+
+/** Two configured v2 factories, a(30) and a(31); `approval` answers dexFactories per factory. */
+function twoFactories(approval: (factory: string) => readonly [boolean, number]) {
+    const f = fixture('v2');
+    f.reader.call = async <T>(...[, , , args]: Parameters<P9Reader['call']>) => approval(String(args![0]).toLowerCase()) as T;
+    const config = [{ address: a(30), kind: 'v2' as const, fromBlock: 10n }, { address: a(31), kind: 'v2' as const, fromBlock: 10n }];
+    const follower = new P9FactoryFollower(f.module, config);
+    const raise = (factory: Address, prefix: string, delivered: boolean, at: number) => f.db.db.run(
+        "INSERT INTO alerts(key,severity,state,first_at,last_at,count,payload,sent_at) VALUES(?,?,'firing',?,?,1,'{}',?)",
+        `${prefix}:factory:${factory}:${launch.token}`.toLowerCase(), prefix === 'p9-reorg' ? 'warn' : 'critical', at, at, delivered ? at + 1 : null);
+    const state = (factory: Address, prefix: string) => f.db.db.get<{ state: string }>('SELECT state FROM alerts WHERE key=?', `${prefix}:factory:${factory}:${launch.token}`.toLowerCase())!.state;
+    return { ...f, follower, raise, state };
+}
+test('round-4 Low 1+4: a de-approved factory fails alone, the next factory still scans, and retired factories\' reorg alerts settle', async () => {
+    const now = Date.now();
+    const f = twoFactories(factory => factory === a(30) ? [false, 0] : [true, 0]);
+    f.setPage([]);
+    f.raise(a(30), 'p9-reorg', true, now - 1000);          // de-approved, delivered: settles
+    f.raise(a(30), 'p9-reorg-loop', false, now - 1000);    // de-approved, undelivered and fresh: stays until visible 15 min
+    f.raise(a(32), 'p9-reorg', false, now - 900_001);      // no longer configured, visible > 15 min: settles
+    f.raise(a(31), 'p9-reorg-loop', false, now - 1000);    // approved and configured: untouched by this rule
+    await assert.rejects(f.follower.tick(10n, 1000n, now), /1 pair\(s\).*not approved/);
+    assert.equal(f.db.db.get<{ n: number }>("SELECT count(*) n FROM p9_anchors WHERE name LIKE ?", `factory:${a(31)}:%`)!.n, 1, 'the factory after the de-approved one scanned');
+    assert.deepEqual([f.state(a(30), 'p9-reorg'), f.state(a(30), 'p9-reorg-loop'), f.state(a(32), 'p9-reorg'), f.state(a(31), 'p9-reorg-loop')],
+        ['resolved', 'firing', 'resolved', 'firing']);
+    await assert.rejects(f.follower.tick(11n, 1000n, now + 900_000), /not approved/);
+    assert.equal(f.state(a(30), 'p9-reorg-loop'), 'resolved');
+});
+test('round-4 Low 2: an RPC failure on one factory\'s approval read fails only that factory and settles nothing', async () => {
+    const now = Date.now();
+    const f = twoFactories(factory => { if (factory === a(30)) throw new EndpointFailure('timeout', 'paid', 'request timed out'); return [true, 0]; });
+    f.setPage([]);
+    f.raise(a(30), 'p9-reorg', true, now - 1000);
+    await assert.rejects(f.follower.tick(10n, 1000n, now), /1 pair\(s\): .*approval read failed/);
+    assert.equal(f.db.db.get<{ n: number }>("SELECT count(*) n FROM p9_anchors WHERE name LIKE ?", `factory:${a(31)}:%`)!.n, 1);
+    assert.equal(f.state(a(30), 'p9-reorg'), 'firing', 'approval unknown: not treated as retired');
+});
+test('round-4 Low 3+4: the crank\'s p9-factory-scan alert carries sanitised text, raises on failure and resolves on the next clean pass', async () => {
+    const db = Store.open(':memory:');
+    const body = '<html><script>token=SECRET</script>\u0007' + 'x'.repeat(5000);
+    let fail: Error | undefined = new AggregateError([Error('x')], `factory scan failed for 1 pair(s): ${a(30)}: ${new EndpointFailure('http-4xx', 'paid', `HTTP 403: ${body}`).message}`);
+    const factories = { async tick() { if (fail) throw fail; return { scans: 1, queued: 0 }; } };
+    assert.equal(await scanP9Factories(db, nullLogger, factories, 10n, 1000), undefined);
+    const row = db.db.get<{ severity: string; state: string; payload: string }>("SELECT severity,state,payload FROM alerts WHERE key='p9-factory-scan'")!;
+    assert.deepEqual([row.severity, row.state], ['warn', 'firing']);
+    const text = JSON.parse(row.payload).error as string;
+    assert.match(text, /HTTP 403: \[remote body withheld\]$/);
+    assert.ok(!/SECRET|<|script/.test(text) && text.length <= 240, text);
+    fail = undefined;
+    assert.deepEqual(await scanP9Factories(db, nullLogger, factories, 11n, 2000), { scans: 1, queued: 0 });
+    assert.equal(db.db.get<{ state: string }>("SELECT state FROM alerts WHERE key='p9-factory-scan'")!.state, 'resolved');
+    // P9 monitor alerts use the same text; any remote text that is not an HTTP body is still capped and stripped.
+    const monitor = { store: db, log: nullLogger, condition() {}, async identity() { throw new EndpointFailure('http-4xx', 'paid', `HTTP 400: ${body}`); } } as unknown as P9Monitor;
+    await assert.rejects(new P9MonitorRunner(monitor).identity(10n, 3000));
+    assert.equal(JSON.parse(db.db.get<{ payload: string }>("SELECT payload FROM alerts WHERE key='p9:identity-monitor-error'")!.payload).error,
+        'EndpointFailure: http-4xx from paid: HTTP 400: [remote body withheld]');
+    const long = alertText(Error(`execution reverted: "${'\u0000'.repeat(3)}<b>${'y'.repeat(400)}`));
+    assert.ok(long.length === 240 && long.endsWith('…') && !/[<>"\u0000]/.test(long));
+    db.close();
 });

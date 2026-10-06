@@ -26,6 +26,16 @@ export function raiseAlert(
   log[severity === "critical" ? "error" : severity === "warn" ? "warn" : "info"]("alert", { key, severity, ...payload });
 }
 
+/** Alert payload text from an error: never a remote body verbatim. Any `HTTP nnn: …` response
+ * excerpt is withheld, non-printable and markup/quote characters are dropped, and the result is
+ * capped at `max` characters. */
+export function alertText(error: unknown, max = 240): string {
+  const raw = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  const text = raw.replace(/(HTTP \d{3}): [\s\S]*$/, "$1: [remote body withheld]")
+    .replace(/[^\x20-\x7e]/g, " ").replace(/[<>"'`\\]/g, "").replace(/\s+/g, " ").trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
 export function firing(store: Store, prefix = ""): { key: string; severity: string; count: number; payload: string }[] {
   return store.db.all("SELECT key, severity, count, payload FROM alerts WHERE state = 'firing' AND key LIKE ? ORDER BY key", `${prefix}%`);
 }

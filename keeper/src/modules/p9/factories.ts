@@ -3,7 +3,10 @@ import type { Address, Hex } from 'viem';
 import type { P9Module } from './module.ts';
 import type { Log } from './read.ts';
 import type { PoolCandidate } from './planner.ts';
-import { admitReorgRecovery, recoverWithLimit, settleReorgAlert } from './reorg.ts';
+import { admitReorgRecovery, recoverWithLimit, settleReorgAlert, settleRetiredReorgAlerts } from './reorg.ts';
+import type { Store } from '../../core/store/index.ts';
+import type { Logger } from '../../core/log/index.ts';
+import { alertText, raiseAlert } from '../../core/alerts/index.ts';
 
 /** Event ABIs opened at the official tagged/commit-pinned upstream interfaces; see FACTORY_SOURCES.json. */
 export const FACTORY_EVENTS = {
@@ -23,6 +26,20 @@ const integer = (value: bigint) => {
     if (!Number.isSafeInteger(n) || n < 0) throw Error('unsafe factory block');
     return n;
 };
+
+/** The crank's factory step. Factory discovery only feeds markPool candidates, so a failed pass
+ * raises the `p9-factory-scan` warn alert (sanitised text, never a remote body) and planning
+ * continues; the next clean pass resolves it. */
+export async function scanP9Factories(store: Store, log: Logger, factories: Pick<P9FactoryFollower, 'tick'>, block: bigint, now = Date.now()) {
+    try {
+        const result = await factories.tick(block, 1000n, now);
+        store.db.run("UPDATE alerts SET state='resolved' WHERE key='p9-factory-scan' AND state='firing'");
+        return result;
+    } catch (error) {
+        raiseAlert(store, log, 'p9-factory-scan', 'warn', { error: alertText(error) }, now);
+        return undefined;
+    }
+}
 
 /** Two indexed-token scans cover both pair orderings, independently for each discovered token. */
 export class P9FactoryFollower {
@@ -46,16 +63,24 @@ export class P9FactoryFollower {
             'SELECT token,pool,factory FROM p9_pool_candidates WHERE token=? ORDER BY factory,pool', token.toLowerCase());
     }
     /** Bounded one chunk per token/factory per tick. Missing/partial/foreign logs never advance a cursor. */
-    async tick(block: bigint, maxSpan = 1000n): Promise<{ scans: number; queued: number }> {
+    async tick(block: bigint, maxSpan = 1000n, now = Date.now()): Promise<{ scans: number; queued: number }> {
         if (maxSpan < 1n || maxSpan > 10000n) throw Error('invalid factory scan chunk');
         const { reader, store, addresses } = this.module.planner;
         let scans = 0, queued = 0;
-        const failures: string[] = [];
+        const failures: string[] = [], retired = new Set<string>();
         for (const factory of this.factories) {
-            const [approved, kind] = await reader.call<readonly [boolean, number]>(
-                'LineControl', addresses.lineControl, 'dexFactories', [factory.address], block);
+            let approval: readonly [boolean, number];
+            try {
+                approval = await reader.call<readonly [boolean, number]>('LineControl', addresses.lineControl, 'dexFactories', [factory.address], block);
+            } catch (error) {
+                // An unreadable approval fails this factory only; its alerts are left as they are.
+                failures.push(`${factory.address}: approval read failed: ${error instanceof Error ? error.message : String(error)}`);
+                continue;
+            }
+            const [approved, kind] = approval;
             if (!approved || kind !== venueKind[factory.kind]) {
                 // A de-approved factory is one failed pair group, not a stop for the factories after it.
+                retired.add(factory.address.toLowerCase());
                 failures.push(`${factory.address}: configured factory is not approved for ${factory.kind}`);
                 continue;
             }
@@ -124,6 +149,12 @@ export class P9FactoryFollower {
               }
             }
         }
+        // Recovery and loop alerts of a factory that is de-approved or no longer configured settle here.
+        const configured = new Set(this.factories.map(f => f.address.toLowerCase()));
+        settleRetiredReorgAlerts(store.store, 'factory', subject => {
+            const address = subject.split(':')[0]!;
+            return configured.has(address) && !retired.has(address);
+        }, now);
         if (failures.length)
             throw new AggregateError(failures.map(f => Error(f)), `factory scan failed for ${failures.length} pair(s): ${failures[0]}`);
         return { scans, queued };

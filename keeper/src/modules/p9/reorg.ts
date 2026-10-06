@@ -68,6 +68,18 @@ export function admitReorgRecovery(store: Store, kind: ReorgKind, subject: strin
     raiseAlert(store, nullLogger, `p9-reorg:${id}`, 'warn', { ...detail, recoveriesInWindow: times.length }, now);
 }
 
+/** The settle rule (delivered after the latest raise, or visible REORG_ALERT_MIN_MS) for every
+ * firing recovery and loop alert of `kind` whose subject `keep` rejects: a factory that was
+ * de-approved or removed from config is never scanned again, so its alerts would fire forever. */
+export function settleRetiredReorgAlerts(store: Store, kind: ReorgKind, keep: (subject: string) => boolean, now = Date.now()): void {
+    for (const prefix of [`p9-reorg:${kind}:`, `p9-reorg-loop:${kind}:`]) {
+        for (const { key } of store.db.all<{ key: string }>("SELECT key FROM alerts WHERE state='firing' AND substr(key,1,?)=?", prefix.length, prefix)) {
+            if (keep(key.slice(prefix.length))) continue;
+            store.db.run("UPDATE alerts SET state='resolved' WHERE key=? AND state='firing' AND ((sent_at IS NOT NULL AND sent_at>last_at) OR last_at<=?)", key, now - REORG_ALERT_MIN_MS);
+        }
+    }
+}
+
 /** After the subject's next successful canonical scan: resolve its recovery alert once it has been
  * delivered (or has been visible long enough), so one benign reorg is not re-sent forever. */
 export function settleReorgAlert(store: Store, kind: ReorgKind, subject: string, now = Date.now()): void {

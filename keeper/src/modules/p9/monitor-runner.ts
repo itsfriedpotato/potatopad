@@ -1,5 +1,5 @@
 import type { Address } from 'viem';
-import { raiseAlert } from '../../core/alerts/index.ts';
+import { alertText, raiseAlert } from '../../core/alerts/index.ts';
 import type { P9Monitor } from './monitor.ts';
 
 /** Keep identity on its own short loop; a daily/large launch pass must not block it. */
@@ -11,7 +11,7 @@ export class P9MonitorRunner {
             await this.monitor.identity(block, now);
             this.monitor.condition('p9:identity-monitor-error', false, 0, now);
         } catch (error) {
-            raiseAlert(this.monitor.store, this.monitor.log, 'p9:identity-monitor-error', 'critical', { error: String(error) }, now);
+            raiseAlert(this.monitor.store, this.monitor.log, 'p9:identity-monitor-error', 'critical', { error: alertText(error) }, now);
             throw error;
         }
     }
@@ -22,8 +22,8 @@ export class P9MonitorRunner {
         const run = async (target: string, fn: () => Promise<unknown>) => {
             try { await fn(); m.condition(`p9:monitor-error:${target}`, false, 0, now); }
             catch (error) {
-                errors.push({ target, error: String(error) });
-                raiseAlert(m.store, m.log, `p9:monitor-error:${target}`, 'warn', { error: String(error) }, now);
+                errors.push({ target, error: alertText(error) });
+                raiseAlert(m.store, m.log, `p9:monitor-error:${target}`, 'warn', { error: alertText(error) }, now);
             }
         };
         for (const l of launches) {
