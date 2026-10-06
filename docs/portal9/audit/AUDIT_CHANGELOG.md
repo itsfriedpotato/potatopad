@@ -88,7 +88,7 @@ IA-F round. **IA-V and IA-F: 19 rows** (V-A-01 … V-A-10, N1 … N8, IA-F3-Q1):
 | IA2-007 | IA-2 | Info | `CreatorClaimed.selfCalled` is true for a closed-epoch self-claim that is not activity | **Fixed** ([IA-V-C2](IA_V_C2_REPORT.md); was Fixed-pending-verify: IA_R2; field renamed `selfActive` in IA-R2b) | `41fdb4ee`; IA-R2b `a2e2d828` `portal9/ia-fix-2` | [2 tests](AUDIT_TEST_INDEX.md#ia2-007) | §0.16; R-CR-7, R-ESC-5 |
 | IA2-008 | IA-2 | Info | No event on a no-op `distribute` / `withdraw` or on `markActive` | **Fixed** ([IA-V-C2](IA_V_C2_REPORT.md); was Fixed-pending-verify: IA_R2) | `41fdb4ee` `portal9/ia-fix-2` | [2 tests](AUDIT_TEST_INDEX.md#ia2-008) | §0.16; R-FR-4, R-CR-6 |
 | IA2-009 | IA-2 | Info | `migrateIdentity` does not check the old identity | **Fixed** ([IA-V-C2](IA_V_C2_REPORT.md); was Fixed-pending-verify: IA_R2) | `41fdb4ee` `portal9/ia-fix-2` | [1 test](AUDIT_TEST_INDEX.md#ia2-009) | §0.16; R-ID-8, §15.5 |
-| IA3-004 | IA-3 | Info | The `fork` CI job is skipped, not failed, without `ARC_RPC_URL`, and a skipped job satisfies a required check | **Fixed** ([IA-V-C2](IA_V_C2_REPORT.md): the three branch conditions verified locally; first GitHub run [37443409889](https://github.com/iRedFox/ArgusPad/actions/runs/37443409889) job `112202355894`, a same-repository PR with the secret empty, failed in 4 s with the IA3-004 error, as designed; the secret-set and fork-PR paths have not run on GitHub; was Fixed-pending-verify (IA_R3)) | `a7eebf74` `portal9/ia-fix-3` | no test (workflow; question 4) | §0.16; §9.2 |
+| IA3-004 | IA-3 | Info | The `fork` CI job is skipped, not failed, without `ARC_RPC_URL`, and a skipped job satisfies a required check | **Fixed** (1 of 3 paths hosted) ([IA-V-C2](IA_V_C2_REPORT.md): the three branch conditions verified locally; first GitHub run [37443409889](https://github.com/iRedFox/ArgusPad/actions/runs/37443409889) job `112202355894`, a same-repository PR with the secret empty, failed in 4 s with the IA3-004 error, as designed; the secret-set and fork-PR paths have not run on GitHub; was Fixed-pending-verify (IA_R3)) | `a7eebf74` `portal9/ia-fix-3` | no test (workflow; question 4) | §0.16; §9.2 |
 | IA3-006 | IA-3 | Info | The checker does not re-derive the Portal or read its immutables, nor check the signer set, desk settings and some price-pool fields | **Fixed** ([IA-V-C2](IA_V_C2_REPORT.md); was Fixed-pending-verify: IA_R3) | `2ef04d74` `portal9/ia-fix-3` | [2 tests](AUDIT_TEST_INDEX.md#ia3-006) | §0.16; R17 step 3d |
 | IA3-008 | IA-3 | Info | `_lock` measures the deposit by balance difference and reverts if the vault's call raises the executor's balance | **Carried** (to the lock-vault review, G5; §0.16) | none | no test (carried) | §0.16; R-LV-1, IA_SCOPE §8.2 |
 
@@ -191,16 +191,18 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ### 2026-10-06 — IA-V-C3: the HTTP 429 re-run, the G-IA evaluation, and the CI compile fix
 
-- **What ran.** Branch `codex/argus-portal9-integration` from `a351c1a5`; contract evidence at `3cdb0a88` (the CI commit
-  below; no contract, script, `foundry.toml` or `lib/` change since the pin `3dab81ac`). Full record:
-  [`IA_V_C2_REPORT.md` § IA-V-C3](IA_V_C2_REPORT.md#ia-v-c3-g-ia-evaluation); raw logs and SHA-256 manifest (29 files):
-  `outputs/portal9-audit-log/ia_v_c3_20261006/`. Public RPC `https://arc.drpc.org` (in `foundry.toml`), read-only,
-  pinned blocks, one fork thread; transport-only retries (HTTP 429 / connection reset), none needed.
-- **IA-V-C2 (not entered here before).** Its report (`c562d508`, `a351c1a5`) verified every internal and IA-V/IA-F
-  fix, re-ran `make ci`, `make ci-fork`, the invariants and a fresh 46/46 mutation subset, and left G-IA open on the
-  final review and one scratch basket fork test that hit HTTP 429. This entry records C2's statuses in the master table:
-  **32 rows Fixed-pending-verify → Fixed**, IA3-004 → Fixed (logic verified; first hosted runs below), N6 → Fixed (v2.25
-  R-LCK-1, `44069382`), V-A-05 / V-A-08 / N7 point at their v2.25 §15 lines. IA3-008 stays Carried; N4 stays Measured.
+- **What ran.** Branch `codex/argus-portal9-integration` from `a351c1a5`. Contract evidence at `3cdb0a88` (`make ci`,
+  `make ci-fork`, invariants) and `e3e38374` (mutation); neither changes anything under `contracts-portal9/` since the
+  pin `3dab81ac` except C2's test fixes. Full record: [`IA_V_C2_REPORT.md` § IA-V-C3](IA_V_C2_REPORT.md#ia-v-c3-g-ia-evaluation);
+  raw logs (including `make ci`, the mutation log and `RUN_HEADS.txt`) and a SHA-256 manifest:
+  `outputs/portal9-audit-log/ia_v_c3_20261006/`. Public RPC `https://arc.drpc.org` (in `foundry.toml`), read-only, pinned
+  blocks, one fork thread; transport-only retries (HTTP 429 / connection reset), none needed. Most fork reads were hits in
+  Foundry's local RPC cache, so this says nothing about the endpoint's limits.
+- **IA-V-C2 (not entered here before).** Its report (`c562d508`, `a351c1a5`) verified every internal and IA-V/IA-F fix,
+  ran `make ci`, `make ci-fork`, the invariants and a fresh 46/46 mutation subset, and left G-IA open on the final review
+  and one scratch basket fork test that hit HTTP 429. This entry records C2's statuses in the master table: **32 rows
+  Fixed-pending-verify → Fixed**; IA3-004 → Fixed (1 of 3 paths hosted); N6 → Fixed (v2.25 R-LCK-1, `44069382`); V-A-05,
+  V-A-08, N7 point at their v2.25 §15 lines. IA3-008 stays Carried; N4 stays Measured.
 - **The 429'd suite.** `test/fullline/fork/ArgusV6FullLineFork.t.sol` in a scratch copy with its `isolate` line removed
   (hashes `f58ea494…` → `f55b5f8a…`, exactly C2's): 1 pass, 3 expected `dividends accrued to the holder: 0 <= 0`
   mismatches (basket 106,352,137 gas, as C2's focused retry), **0 transport errors**. The unchanged isolated suite passes
@@ -208,21 +210,26 @@ the map records no fix commit for most rows (question 6); the commits given are 
 - **Checks.** `env -u ARC_RPC_URL make ci`: exit 0, **559 passed, 0 failed, 0 skipped, 61 suites**, size gate OK, reqs
   107/107, `audit-index --strict` 353/353 (0 misses), pytests 38 + 33. `make ci-fork FORK_THREADS=1`: **146 / 146, 23
   suites**, 0 retries. `FOUNDRY_PROFILE=ci make fullline-invariants`: **18 / 18, 512 × 500, 0 reverts**, 1,532.64 s.
-  Mutation not re-run (C2 46/46; IA-M2 245: 236 killed, 0 survived, 9 equivalent; `src/` unchanged since both).
-- **G-IA: DECLARED** — all nine criteria met on this branch (table in the report). Limits recorded there: IA3-005's two
-  flipped PoCs have no measured pre-fix red (AL-1 Q5; 14 of 16 PoC rows do); IA3-008 carried to the real-vault review.
-  G-IA is not GitHub CI, the real-vault delta review, the external audit or live acceptance; all four stay open.
-- **CI (separate from G-IA).** The portal9 workflow has run 7 times on GitHub; all **10 gate/invariants jobs** were killed
-  7.9–12.8 min into the cold `forge build -D warnings` ("runner has received a shutdown signal", exit 143), none near the
-  120-min timeout; no test ever ran there. Private-repo `ubuntu-24.04` runners have 2 CPUs / 8 GB RAM (GitHub docs);
-  the cold build here took 1,104.6 s with max RSS 9,480,585,216 bytes. `3cdb0a88` adds swap, a 30 s memory log, a
-  forge build cache saved only after a passing `-D warnings` build, and failure diagnostics to all three jobs
-  (`.github/scripts/portal9-ci.sh`); compiler settings and every make target unchanged. **IA3-004's first hosted
+  `make mutate JOBS=2` (fresh, all 14 lists): **245 generated, 236 killed, 0 survived, 9 equivalent, 0 stillborn**,
+  10,846.64 s; `mutation/SUMMARY.md` regenerated with its seed/fork section carried forward and a tool note
+  (`killedBy` can under-list killers: A5).
+- **G-IA: criteria 1–8 met; declaration pending review round 2** (criterion 9, the final independent review C2 left
+  open). Round 1: 0 Critical/High, 5 Medium, 6 Low, all addressed. Limits: IA3-005's two flipped PoCs have no measured
+  pre-fix red (14 of 16 PoC rows do), a question for M below; IA3-008 carried to the real-vault review. G-IA is not
+  GitHub CI, the real-vault delta review, the external audit or live acceptance; all four stay open.
+- **CI (separate from G-IA).** The portal9 workflow has run 7 times on GitHub; all **10 gate/invariants jobs** were
+  killed 7.9–12.7 min into the cold `forge build -D warnings` ("runner has received a shutdown signal", exit 143), none
+  near the 120-min timeout; no test ever ran there. Private-repo `ubuntu-24.04` runners have 2 CPUs / 8 GB RAM (GitHub
+  docs). The local cold build took 1,104.6 s; maxrss 9,480,585,216 bytes, peak footprint 3,400,731,600 bytes, 10-s samples
+  ≤ 3.35 GB, so memory exhaustion is the leading hypothesis, not proven. `3cdb0a88` and `a3a426a4` add swap, a 30-s memory
+  log, a forge build cache saved straight after a passing `-D warnings` build, and failure diagnostics to all three jobs
+  (`.github/scripts/portal9-ci.sh`); compiler settings and every make target are unchanged. **IA3-004's first hosted
   evidence:** runs 37413573506, 37421090860 and 37443409889 (same-repository PRs, secret empty) each failed the `fork`
-  job in 4–6 s with the IA3-004 error. The secret-set and fork-PR paths have not run on GitHub.
+  job in 4–6 s with the IA3-004 error.
 - **Index.** No new test rows (353 / 49 files unchanged); IA3-004's "no test" line in §2.1 records the hosted runs; §8
   records this run.
-- **Questions.** None new. Open from before: M's sign-off of the v2.25 §15 lines is not recorded in this log.
+- **Questions.** (1) IA3-005's flipped PoCs: accept the missing pre-fix red in writing, or require a port to
+  `portal9/ia-3`? (2) Still open: M's sign-off of the v2.25 §15 lines is not recorded in this log.
 
 ### 2026-10-06 — Codex continuation integration (pending review)
 

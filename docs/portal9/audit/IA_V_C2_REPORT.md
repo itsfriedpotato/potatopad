@@ -1,7 +1,7 @@
-# IA-V-C2 — G-IA DECLARED by IA-V-C3 (2026-10-06; see the last section)
+# IA-V-C2 — G-IA: criteria 1–8 met by IA-V-C3 (2026-10-06); declaration pending review round 2
 
 G-IA was left open by C2 below. IA-V-C3 re-ran the suite that hit HTTP 429, re-ran `make ci`, `make ci-fork` and the
-full-line invariants on `codex/argus-portal9-integration`, and evaluated every G-IA criterion: see
+full-line invariants and `make mutate` on `codex/argus-portal9-integration`, and evaluated every G-IA criterion: see
 [IA-V-C3](#ia-v-c3-g-ia-evaluation). G-IA is an internal-audit gate only: the real-vault delta review, the external
 audit, live acceptance and the GitHub CI state remain separate and open.
 
@@ -194,16 +194,22 @@ The 46-mutation campaign, repaired 17-contract script, exact registry selector a
 
 ## <a id="ia-v-c3-g-ia-evaluation"></a>IA-V-C3 — the HTTP 429 re-run and the G-IA evaluation (2026-10-06)
 
-Branch `codex/argus-portal9-integration`. Contract evidence head `3cdb0a88` (= `a351c1a5` plus a CI-workflow commit; no
-contract, script, `foundry.toml` or `lib/` change). Measured: `git diff 3dab81ac HEAD -- contracts-portal9/{src,script,
+Branch `codex/argus-portal9-integration`. Contract evidence heads `3cdb0a88` (`make ci`, `make ci-fork`, invariants) and
+`e3e38374` (mutation): `a351c1a5` plus CI-workflow and audit-doc commits; no contract, script, `foundry.toml` or `lib/` change. Measured: `git diff 3dab81ac HEAD -- contracts-portal9/{src,script,
 foundry.toml,lib}` is empty; since C2's `727c6f9c` one test file changed (`test/ia/IA3DeployChecks.t.sol`, 2 lines, in
 `9339cd15`); C2's `727c6f9c` and IA-M2's mutation commit `04a7c19e` are ancestors of HEAD, with `src/` and `test/fullline/`
 unchanged since both. RPC: the free public `https://arc.drpc.org` (named in `contracts-portal9/foundry.toml`; answered
 `eth_chainId` 0x13b2 = 5042), read-only, each suite's pinned block, one fork thread, one Forge campaign at a time. M's
 instruction for this run (public endpoint; M does not manage RPCs) supersedes the earlier "IA-V uses a keyed RPC" (IA-R1
 Q9). Retries: only on a test whose failure text is an HTTP 429 or a connection reset, that test alone, 30 s × 2ⁿ backoff,
-at most 4; never on an assertion. Raw logs, the retry wrapper and a SHA-256 manifest (29 files):
-`outputs/portal9-audit-log/ia_v_c3_20261006/` in the shared workspace.
+at most 4; never on an assertion. Raw logs (including `make ci` and the mutation run), the retry wrapper and a SHA-256
+manifest: `outputs/portal9-audit-log/ia_v_c3_20261006/` in the shared workspace.
+
+**What "0 transport errors" does and does not show.** Foundry keeps fork state per chain and block in
+`~/.foundry/cache/rpc/5042/<block>`; that cache already held the pinned blocks from earlier runs (some through
+thirdweb). `make ci-fork` took 28.47 s for 146 tests (IA-M2: 705 s), so most storage reads were cache hits, not
+requests to `arc.drpc.org`. The results are valid because the blocks are pinned and immutable, but this run is not
+evidence about the public endpoint's rate limits, and the 429 could not recur on a cache hit.
 
 **The suite that hit 429.** C2's initial isolation counterfactual ran 7 files in a scratch copy with the sole
 `default.isolate = true` line removed from each; the 429 was in `test/fullline/fork/ArgusV6FullLineFork.t.sol`
@@ -243,26 +249,30 @@ invariants at 512 × 500, `make mutate` on the changed contracts, and the donati
 |---|---|---|---|
 | 1 | No open Critical or High | 4 rows: IA1-001 = IA3-001 (Critical), IA2-003, IA2-004, V-A-01 (High), each "Verified fix" above, with green real-line unit and fork regressions; master table updated to Fixed | yes |
 | 2 | Every Medium fixed or accepted by M in §15 | 5 Mediums: IA2-001, IA2-002, IA3-005, V-A-02, IA-F3-Q1, each "Verified fix" above; none relies on an acceptance | yes |
-| 3 | Every PoC flipped to a green regression test | `AUDIT_TEST_INDEX.md`'s Kind column names a PoC in 19 rows: 16 PoCs (11 flipped, 5 regression PoCs) and 3 regressions or pins that cite one. All 19 report `[PASS]` in this run's `make ci` or `make ci-fork` logs (matched by function name), and all are in C2's 115/115 exact-command replay | yes |
+| 3 | Every PoC flipped to a green regression test | `AUDIT_TEST_INDEX.md`'s Kind column names a PoC in 18 rows: 16 PoCs (11 flipped, 5 regression PoCs) and 2 pins that cite one. All 18 report `[PASS]` in this run's `make ci` or `make ci-fork` logs (matched by function name), and all are in C2's 115/115 exact-command replay | yes |
 | 4 | `make ci` green | row 1 of the table above | yes |
 | 5 | `make ci-fork` green | row 2 above; 0 retries | yes |
 | 6 | Full-line invariants green at 512 × 500 | row 3 above (18/18, 0 reverts); C2's 18/18 at `727c6f9c` agrees | yes |
-| 7 | Mutation green on the changed contracts | C2: required subset **46 / 46 killed** (34 executor, 3 hook, 9 locker), named killers, 0 survivors / timeouts / equivalents / stillborn. IA-M2 at `04a7c19e`: **245 generated, 236 killed, 0 survived, 9 equivalent, 0 stillborn**. Not re-run in C3 (hours); `src/` is byte-identical at HEAD to both runs' sources | yes |
+| 7 | Mutation green on the changed contracts | **Fresh in C3:** `make mutate JOBS=2` from `e3e38374` (sources identical to HEAD), all 14 lists: **245 generated, 236 killed, 0 survived, 9 equivalent, 0 stillborn, 0 timeout**, 10,846.64 s; the same nine equivalents as IA-M2; 0 `HTTP error 429` / `Too Many Requests` / `connection reset` lines in any list log. `docs/portal9/audit/mutation/SUMMARY.md` regenerated, its seed- and fork-dependent section carried forward. Agrees with C2's fresh 46/46 subset and IA-M2's 245 at `04a7c19e` | yes |
 | 8 | Donation and flash attacks replayed on the Arc fork | the two fork selectors named in row 2, passing at the pinned block | yes |
-| 9 | C2's own open items: the basket HTTP 429; the final independent review | the 429 case is resolved above; the review is this run's two independent rounds over the diff that records this verdict (`AUDIT_CHANGELOG.md`, IA-V-C3 entry) | yes |
+| 9 | C2's own open items: the basket HTTP 429; the final independent review | 429: resolved above. Review: round 1 (independent subagent, read-only, diff `a351c1a5..e3e38374` and the raw evidence) found 0 Critical/High, 5 Medium, 6 Low; every Medium was fixed or closed with evidence (mutation re-run above; this row made pending; evidence set completed; memory claims restated; cache saved straight after the build). Round 2 reviews those fixes | **pending round 2** |
 
-**Verdict: G-IA is met by evidence on this branch.** Recorded limits, none of them a G-IA criterion:
+**Verdict: criteria 1–8 are met by evidence on this branch; G-IA is declared only when row 9 is.** Recorded limits,
+none of them a G-IA criterion as written:
 
-- **IA3-005's two flipped PoCs have no measured pre-fix red.** M's AL-1 Q5 answer asked IA-V-C to measure the pre-fix
-  failure of every flipped PoC; 14 of the 16 PoC rows have one. For these two, the evidence is that the unflipped PoCs
-  (`…AcceptsANonSafe`, `…AcceptsASafeWithAModuleAndThresholdOne`) passed on `portal9/ia-3`; the flipped assertions were
-  not run there. `portal9/ia-base` has no `test/ia/` and different deploy-script APIs, so a measurement needs a port.
-  V-A-02's impostor case has a measured red (`7d270cda`).
+- **For M: IA3-005's two flipped PoCs have no measured pre-fix red.** M's AL-1 Q5 answer asked IA-V-C to measure the
+  pre-fix failure of every flipped PoC; 14 of the 16 PoC rows have one. For these two the evidence is that the unflipped
+  PoCs (`…AcceptsANonSafe`, `…AcceptsASafeWithAModuleAndThresholdOne`) passed on `portal9/ia-3`; the flipped assertions
+  were not run there. `portal9/ia-base` has no `test/ia/` and different deploy-script APIs, so a measurement needs a port.
+  V-A-02's impostor case has a measured red (`7d270cda`). **Question for M:** accept this in writing, or require the port
+  before G-IA counts for Potato's review.
 - **IA3-008** (Low on its stated basis) stays carried to the real-vault delta review; V-A-05, V-A-08 and N7 are accepted
-  behaviour in v2.25 §15; N4 is a measurement within the hard limits.
+  behaviour in v2.25 §15 (M's sign-off of those lines is not recorded in the audit log); N4 is a measurement within the
+  hard limits.
+- **IA3-004** is Fixed on one of its three paths hosted (same-repository PR, secret empty: fails, as designed). The
+  secret-set and fork-PR paths have run only locally.
 - **GitHub CI is not part of this verdict.** At the time of this run no portal9 `gate` or `invariants` job has ever completed
   on GitHub (7 runs, 10 jobs, every one killed in the cold compile); the `fork` jobs fail without the `ARC_RPC_URL`
-  secret (IA3-004 working as designed). The workflow fix for the compile is a separate commit; its result is reported in
-  the PR, not here.
+  secret. The workflow change is separate; its result is reported in the PR, not here.
 - G-IA unblocks nothing on its own beyond the internal-audit gate: Potato's review, the real-vault delta review, the
   external audit (G4) and live acceptance remain.

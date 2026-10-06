@@ -629,6 +629,7 @@ zero-selection control are recorded in `IA_V_C2_REPORT.md`.
 No new test rows: the indexed population is unchanged (353 rows, 49 files). IA-V-C3 re-ran indexed tests on
 `codex/argus-portal9-integration` at `3cdb0a88`: `make ci` (559 passed, 61 suites; `audit-index --strict` 353/353),
 `make ci-fork FORK_THREADS=1` (146 passed, 23 suites, public `arc.drpc.org`, 0 transport retries) and the full-line
-invariants under `ci` (18/18, 512 × 500, 0 reverts). Every one of the 19 rows whose Kind names a PoC reported `[PASS]`.
+invariants under `ci` (18/18, 512 × 500, 0 reverts), and `make mutate` (245: 236 killed, 0 survived, 9 equivalent).
+Every one of the 18 rows whose Kind names a PoC (16 PoCs, 2 pins) reported `[PASS]`.
 It also re-ran C2's HTTP-429 scratch suite (not an indexed test: a counterfactual with the isolation line removed).
 Details and the G-IA criteria: [`IA_V_C2_REPORT.md` § IA-V-C3](IA_V_C2_REPORT.md#ia-v-c3-g-ia-evaluation).
