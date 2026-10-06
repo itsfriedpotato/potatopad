@@ -1,0 +1,56 @@
+{
+  "reference": "12535a83dcca186544c24bee689aa5e48f1502b7",
+  "integrationReference": "90bc8f5ef98d30c48c85cfed56dc313500ae94ae",
+  "files": [
+    {
+      "path": "contracts-ark/src/ArgusV5Portal.sol",
+      "bytes": 48594,
+      "sha256": "d0b2b6ec3810eece8224d2f1720f91cd64c872f8a3dd723118d73e7fbd0dcb8b"
+    },
+    {
+      "path": "contracts-ark/src/ArgusV5PayoutEscrow.sol",
+      "bytes": 29501,
+      "sha256": "76049ccca85295203f3cce36411ea242b8b3660c242e7cbf2007e7abe217222c"
+    },
+    {
+      "path": "contracts-ark/src/ArgusV5RewardedToken.sol",
+      "bytes": 12141,
+      "sha256": "c0afb45697347719e463ebfa07c6842d4294b55cc0fcf894751a5b301526253c"
+    },
+    {
+      "path": "contracts-ark/src/ArgusV5TaxHook.sol",
+      "bytes": 33559,
+      "sha256": "ec8ed52a551827c6cd8083acda8d1245be4d273aa6bdef4be782834f6713981c"
+    },
+    {
+      "path": "contracts-ark/src/ArgusV5BurnExecutor.sol",
+      "bytes": 13429,
+      "sha256": "8ed2c035cf6d07e8c5dfb44619d27a1aa35e2d3578a904a8fbdc0bc2c661b054"
+    },
+    {
+      "path": "contracts-ark/src/ArgusV5LiquidityExecutor.sol",
+      "bytes": 14040,
+      "sha256": "3ed57032ceb0c4ca90b7ed00c9d2ea5c5518aa18b59cf908ffa8c2562e212145"
+    },
+    {
+      "path": "contracts-ark/src/ArgusV5LockExecutor.sol",
+      "bytes": 15014,
+      "sha256": "90b518671b2e8ca11df95aa5526fb080e248416e9248011fd797b830320e2422"
+    },
+    {
+      "path": "contracts-ark/tools/keeper/lib/discoverv5.mjs",
+      "bytes": 13391,
+      "sha256": "c75eef10d7f0b0f87527b21ebb5e9047cee2cd99c99b99d7c2af68204fd32fb1"
+    },
+    {
+      "path": "contracts-ark/tools/keeper/lib/planv5.mjs",
+      "bytes": 8223,
+      "sha256": "63b828de8cc52d03132252357fc17ca3b4642c484676b19f2e3d031789ed0a1a"
+    },
+    {
+      "path": "contracts-ark/tools/keeper/lib/cranksv5.mjs",
+      "bytes": 20494,
+      "sha256": "d844d5e83a47db6f9734c7f1e1f57ebfcbc25a31abe6c68a2c078b9dc6840b04"
+    }
+  ]
+}
