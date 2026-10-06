@@ -4,6 +4,7 @@ import { operationsConfig } from "../core/supervisor/config.ts";
 import { childEnvironment } from "../core/supervisor/environment.ts";
 import type { ServiceChild } from "../core/supervisor/service.ts";
 import { superviseServices } from "../core/supervisor/service.ts";
+import { onShutdownSignals } from "../core/supervisor/index.ts";
 
 // Railway's mounted volume replaces image-time directory permissions. Limit the
 // root bootstrap to the fixed state directory and SQLite's three known files.
@@ -33,8 +34,7 @@ if (process.env.PORT !== undefined && process.env.PORT !== String(config.port)) 
   throw new Error("Railway PORT must match operations.json port");
 }
 const controller = new AbortController();
-process.once("SIGTERM", () => controller.abort());
-process.once("SIGINT", () => controller.abort());
+onShutdownSignals(() => controller.abort());
 const children: ServiceChild[] = [
   { name: "crank", args: [fileURLToPath(new URL("./crank.ts", import.meta.url))], env: childEnvironment("crank", process.env) },
   { name: "api", args: [fileURLToPath(new URL("./api.ts", import.meta.url))], env: childEnvironment("api", process.env) },

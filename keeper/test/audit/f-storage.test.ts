@@ -119,7 +119,7 @@ describe("audit f: storage", () => {
     });
 
   test("F-3: one transient SQLITE_BUSY (a writer holding the lock > busy_timeout once) does not make the heartbeat fatal",
-    { skip: RUN ? false : 'AUDIT F-3: repro, un-skip in step 3', timeout: 30_000 }, async () => {
+    { timeout: 30_000 }, async () => {
       const d = tmp();
       const f = join(d, "k.sqlite");
       const keeper = Store.open(f), other = Store.open(f);

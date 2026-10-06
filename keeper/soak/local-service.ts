@@ -13,13 +13,13 @@ import { operationsConfig } from "../src/core/supervisor/config.ts";
 import { childEnvironment } from "../src/core/supervisor/environment.ts";
 import type { ServiceChild } from "../src/core/supervisor/service.ts";
 import { superviseServices } from "../src/core/supervisor/service.ts";
+import { onShutdownSignals } from "../src/core/supervisor/index.ts";
 
 if (process.env.SOAK_HARNESS !== "1") throw new Error("soak/local-service.ts runs only under the soak harness");
 const config = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? "");
 if (process.env.PORT !== undefined && process.env.PORT !== String(config.port)) throw new Error("PORT must match operations.json port");
 const controller = new AbortController();
-process.once("SIGTERM", () => controller.abort());
-process.once("SIGINT", () => controller.abort());
+onShutdownSignals(() => controller.abort()); // as src/processes/service.ts (audit B-3: a second signal is ignored)
 const proc = (name: string) => fileURLToPath(new URL(`../src/processes/${name}.ts`, import.meta.url));
 const env = { ...process.env };
 delete env.SOAK_HARNESS;

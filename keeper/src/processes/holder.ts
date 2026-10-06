@@ -8,7 +8,8 @@ import { RpcPool } from '../core/rpc/pool.ts';
 import { createLogger } from '../core/log/index.ts';
 import { operationsConfig } from '../core/supervisor/config.ts';
 import { SendControl } from '../core/supervisor/send-control.ts';
-import { heartbeat, loop } from '../core/supervisor/index.ts';
+import { heartbeat, loop, onShutdownSignals } from '../core/supervisor/index.ts';
+import { alertText } from '../core/alerts/index.ts';
 import { openKeystore } from '../core/signer/index.ts';
 import { Lane, WalletLease } from '../core/sender/index.ts';
 import { Journal } from '../core/journal/index.ts';
@@ -25,11 +26,13 @@ if (cfg.send && !ops.sendControlFile)
     throw Error('holder signing requires live send-control file');
 const policy = holderPolicy(ops.holderFile), control = new SendControl(ops.sendControlFile ?? ''), log = createLogger({ level: cfg.logLevel });
 const store = Store.open(cfg.dbPath), abort = new AbortController();
-const beat = heartbeat(store, 'keeper-holder', () => process.exit(1));
-process.once('SIGTERM', () => abort.abort());
-process.once('SIGINT', () => abort.abort());
+const lanes: Lane[] = [];
+/** B-3: every exit path releases the leases first. */
+const releaseAll = () => { for (const lane of lanes) { try { lane.close(); } catch { /* store may be gone */ } } };
+const beat = heartbeat(store, 'keeper-holder', () => { releaseAll(); process.exit(1); });
+onShutdownSignals(() => abort.abort(), log);
 const rpc = new RpcPool({ chainId: cfg.chainId, endpoints: cfg.rpc.endpoints, timeoutMs: cfg.rpc.timeoutMs, logger: log });
-const runtime = new HolderRuntime(store, rpc, policy), lanes: Lane[] = [];
+const runtime = new HolderRuntime(store, rpc, policy);
 try {
     if (Object.keys(policy.p6p7FromBlock).length && (!cfg.modules.p6p7 || cfg.modules.p6p7.mode === 'OFF'))
         throw Error('holder P6/P7 source config requires enabled p6p7 module');
@@ -52,9 +55,10 @@ try {
             if (!wallet || wallet.role !== 'holder' || lanes.some(l => l.wallet === signer.address))
                 throw Error('holder keystore must bind one unique holder inventory wallet');
             const floor = BigInt(wallet.gasFloorWei) > cfg.sender.gas.balanceFloorWei ? BigInt(wallet.gasFloorWei) : cfg.sender.gas.balanceFloorWei;
-            const lane = new Lane({ store, pool: rpc, signer, gas: new GasPlanner(rpc, { ...cfg.sender.gas, balanceFloorWei: floor }), lease: new WalletLease(store, cfg.chainId, signer.address, { ttlMs: cfg.sender.leaseTtlMs }), journal: new Journal(store, cfg.chainId), gate: moduleGate, log, options: { dropMs: cfg.sender.dropMs }, semanticVerifiers: { ...(p9 ? { p9: p9.verifier } : {}), ...(p8 ? { p8: p8.verifier } : {}) } });
+            const lane = new Lane({ store, pool: rpc, signer, gas: new GasPlanner(rpc, { ...cfg.sender.gas, balanceFloorWei: floor }), lease: new WalletLease(store, cfg.chainId, signer.address, { ttlMs: cfg.sender.leaseTtlMs }), journal: new Journal(store, cfg.chainId), gate: moduleGate, log, options: { dropMs: cfg.sender.dropMs, confirmDepth: cfg.sender.confirmDepth }, semanticVerifiers: { ...(p9 ? { p9: p9.verifier } : {}), ...(p8 ? { p8: p8.verifier } : {}) } });
+            lanes.push(lane); // B-3: registered before open(), so a failed open is released on the way out
             await lane.open();
-            lanes.push(lane);
+            lane.startLeaseRenewal();
         }
     }
     const deferred = new Map<string, number>();
@@ -97,7 +101,9 @@ try {
             }
         }, policy.intervalMs, abort.signal, log)] : []),
         loop('holder-send', async () => {
-            await Promise.all(lanes.map(l => l.tick()));
+            // Lane isolation: one lane's fault never stops the others' ticks or dispatch.
+            const ticks = await Promise.allSettled(lanes.map(l => l.tick()));
+            ticks.forEach((t, i) => { if (t.status === 'rejected') log.error('lane-tick-failed', { wallet: lanes[i]!.wallet, error: alertText(t.reason) }); });
             runtime.db.reconcile();
             if (!control.allowed('holders'))
                 return;
@@ -113,7 +119,6 @@ try {
 }
 finally {
     beat();
-    for (const lane of lanes)
-        lane.close();
+    releaseAll();
     store.close();
 }
