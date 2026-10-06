@@ -43,6 +43,13 @@ export class HeadFollower {
             value: string;
         }>("SELECT value FROM keeper_runtime WHERE key LIKE ? AND coalesce(json_extract(value,'$.retryAt'),0)<=? ORDER BY at,key LIMIT ?", `dirty:${this.module.name}:%`, now, limit).map(r => JSON.parse(r.value) as Dirty);
     }
+    /** Persist retry delay before any fallible launch work, including a no-wallet return. */
+    take(now = Date.now()): Dirty | undefined {
+        const dirty = this.pending(1, now)[0];
+        if (dirty)
+            this.defer(dirty, now + 30000);
+        return dirty;
+    }
     defer(d: Dirty, until: number) {
         const key = `dirty:${this.module.name}:${d.token}`, current = getRuntime<Dirty>(this.store, key);
         if (current && current.block === d.block)

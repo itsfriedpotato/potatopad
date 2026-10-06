@@ -79,3 +79,18 @@ test('slow event page cannot rewind a newer completed full reconciliation',async
  assert.equal(getRuntime<{block:number}>(f.store,'head:p6p7')!.block,20);
  assert.equal(follow.pending()[0]!.block,20);f.store.close();
 });
+
+
+test('taken dirty work yields after throws or no-wallet returns and survives restart',async()=>{
+ const f=fixture(),follow=new HeadFollower(f.store,f.rpc,f.module);
+ await follow.reconciled(10,[a(1),a(2)],100,h(10));
+ const bad=follow.take(100)!;assert.equal(bad.token,a(1));
+ await assert.rejects((async()=>{throw Error('holder RPC failed');})(),/holder RPC/);
+ const restarted=new HeadFollower(f.store,f.rpc,f.module);
+ const good=restarted.take(101)!;assert.equal(good.token,a(2));
+ // A no-wallet return leaves the reservation intact, without acknowledging work.
+ assert.equal(restarted.take(102),undefined);
+ assert.equal(restarted.take(30100)!.token,a(1));
+ restarted.ack(good);assert.equal(restarted.pending(10,60101).length,1);
+ f.store.close();
+});

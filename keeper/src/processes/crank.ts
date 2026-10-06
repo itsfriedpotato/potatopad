@@ -142,7 +142,7 @@ try {
                 setRuntime(store, "p9:registry-expected", Number(total));
                 if (!launches.length || BigInt(launches.length) !== total)
                     return;
-                const dirty = p9Head?.pending(1)[0];
+                const dirty = p9Head?.take();
                 const launch = launches.find(l => l.token === dirty?.token) ?? launches[launchIndex++ % launches.length]!;
                 await p9.module.followHolders(launch, p9.deploymentBlock, block);
                 setRuntime(store, "p9:followed-at", Date.now());
