@@ -60,6 +60,31 @@ export class P9Monitor {
             throw Error('identity polling must be 1..30000ms');
         for (const age of [policy.maxTxAgeMs, policy.maxPassAgeMs]) if (!Number.isSafeInteger(age) || age <= 0) throw Error('explicit keeper age thresholds required');
         for (const value of [...Object.values(policy.identityLargeRaw), ...Object.values(policy.routerPendingRaw)]) if (value <= 0n) throw Error('positive explicit raw thresholds required');
+        this.seedLegacyEvidence();
+    }
+    /**
+     * H22b: state written before migration 014 has no per-block evidence, so a rollback could not
+     * tell it from orphaned state. Seed it once: each activity aggregate not already covered by
+     * evidence gets a `legacy:` row at block 0 (its block is unknown; it is kept as canonical), and
+     * each identity-claim alert without evidence gets a row at its recorded block.
+     */
+    seedLegacyEvidence(now = Date.now()) {
+        if (this.get('evidence:seeded')) return;
+        const insert = 'INSERT INTO p9_monitor_evidence(grp,key,block,subject,value) VALUES(?,?,?,?,?) ON CONFLICT(grp,key) DO NOTHING';
+        this.store.tx(db => {
+            for (const r of db.all<{ token: string; actor: string; kind: string; at: number }>('SELECT token,actor,kind,at FROM p9_monitor_activity')) {
+                const grp = `buys:${r.token}`;
+                if (!db.get("SELECT 1 FROM p9_monitor_evidence WHERE grp=? AND subject=? AND json_extract(value,'$.kind')=? AND json_extract(value,'$.at')>=?", grp, r.actor, r.kind, r.at))
+                    db.run(insert, grp, `legacy:${r.kind}:${r.actor}`, 0, r.actor, stringify({ kind: r.kind, at: r.at }));
+            }
+            for (const a of db.all<{ key: string; payload: string }>("SELECT key,payload FROM alerts WHERE key LIKE 'p9:identity:0x%'")) {
+                const id = a.key.slice('p9:identity:'.length), p = JSON.parse(a.payload) as { provider?: Hex; subject?: string; recipient?: string; block?: string; orphanedAt?: number };
+                if (p.orphanedAt !== undefined || !p.provider || p.subject === undefined || !p.recipient || !p.block) continue;
+                const subject = keccak256(encodeAbiParameters(parseAbiParameters('bytes32,uint256'), [p.provider, BigInt(p.subject)]));
+                db.run(insert, 'identity', id, num(BigInt(p.block)), subject, stringify({ recipient: p.recipient.toLowerCase(), block: p.block, index: id.split(':')[1] }));
+            }
+            this.put('evidence:seeded', { at: now }, now);
+        });
     }
     get<T>(key: string): T | undefined {
         const row = this.store.db.get<{ value: string }>('SELECT value FROM p9_monitor_state WHERE key=?', key);
@@ -209,7 +234,12 @@ export class P9Monitor {
                     const record = () => this.store.db.run('INSERT INTO p9_monitor_evidence(grp,key,block,subject,value) VALUES(?,?,?,?,?) ON CONFLICT(grp,key) DO UPDATE SET block=excluded.block,subject=excluded.subject,value=excluded.value',
                         'identity', id, num(BigInt(log.blockNumber!)), key, stringify(evidence));
                     // A claim announced before migration 014 has an alert but no evidence: record it, do not re-announce.
-                    if (this.store.db.get("SELECT 1 FROM alerts WHERE key=? AND json_extract(payload,'$.orphanedAt') IS NULL", alertKey)) { record(); continue; }
+                    if (this.store.db.get("SELECT 1 FROM alerts WHERE key=? AND json_extract(payload,'$.orphanedAt') IS NULL", alertKey)) {
+                        record();
+                        const prior = this.get<IdentityEvidence>(`identity:${key}`);
+                        if (!prior || newerClaim(evidence, prior)) this.put(`identity:${key}`, evidence, now);
+                        continue;
+                    }
                     const old = this.get<{ recipient: string; block: string; index: string }>(`identity:${key}`), threshold = this.policy.identityLargeRaw[args.quote.toLowerCase()];
                     const newer = old === undefined || BigInt(log.blockNumber!) > BigInt(old.block) || BigInt(log.blockNumber!) === BigInt(old.block) && BigInt(log.logIndex) > BigInt(old.index);
                     const unusual = newer && old !== undefined && old.recipient !== args.recipient.toLowerCase();
@@ -305,7 +335,9 @@ export class P9Monitor {
         const buyHistoryComplete = this.caughtUp(`buys:${l.token}`, block);
         const snapshot = { block, payees, creator, identityKey, lastActive: active, lastEffectiveActivity: latest, lastUncertainBuy, buyHistoryComplete, contested, applications };
         this.put(`cto:${l.token.toLowerCase()}`, snapshot, at * 1000);
-        this.condition(`p9:cto-inactive:${l.token.toLowerCase()}`, at - latest < 3 * 86400 ? false : buyHistoryComplete && (lastUncertainBuy === 0 || at - lastUncertainBuy >= 3 * 86400) ? true : null, 0, at * 1000, { token: l.token, lastActive: latest, contested });
+        // Recent activity proves "active" on its own only when it is the on-chain lastActive or the
+        // buy history it came from is complete; otherwise the condition is unknown (kept as is).
+        this.condition(`p9:cto-inactive:${l.token.toLowerCase()}`, at - latest < 3 * 86400 ? (buyHistoryComplete || latest === num(active) ? false : null) : buyHistoryComplete && (lastUncertainBuy === 0 || at - lastUncertainBuy >= 3 * 86400) ? true : null, 0, at * 1000, { token: l.token, lastActive: latest, contested });
         return snapshot;
     }
     async solvency(l: Launch, block: bigint, now = Date.now()) {

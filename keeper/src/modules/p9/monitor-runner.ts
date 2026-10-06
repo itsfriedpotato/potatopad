@@ -27,11 +27,18 @@ export class P9MonitorRunner {
             }
         };
         for (const l of launches) {
+            let buysCanonical = false;
             await run(`buys:${l.token}`, async () => {
                 await m.buys(l, block);
                 if (!m.caughtUp(`buys:${l.token}`, block)) throw Error('buy history backfill incomplete');
+                buysCanonical = true;
             });
-            await run(`cto:${l.token}`, () => m.cto(l, block));
+            // H22b: a failed or refused buy recovery leaves orphaned activity in place; never derive
+            // CTO state from it. The previous snapshot and condition stand until buys recover.
+            await run(`cto:${l.token}`, async () => {
+                if (!buysCanonical) throw Error('cto skipped: buy history not canonical and caught up this pass');
+                await m.cto(l, block);
+            });
             await run(`lanes:${l.token}`, () => m.lanes(l, block, now));
             await run(`solvency:${l.token}`, () => m.solvency(l, block, now));
         }

@@ -88,7 +88,8 @@ export class Planner {
     /** Atomic reservation across worker lanes. Caller releases on pre-submit failure.
      * Pending journal targets remain excluded even after their cooldown expires. */
     reserve(row: TargetRow, now = Date.now()): boolean {
-        return this.store.db.run("UPDATE targets SET next_eligible_at=? WHERE id=? AND next_eligible_at<=? AND NOT EXISTS (SELECT 1 FROM tx_journal j,json_each(j.targets) t WHERE j.state='pending' AND CAST(t.value AS TEXT)=CAST(targets.id AS TEXT))", Number.MAX_SAFE_INTEGER, row.id, now).changes === 1;
+        // H22a: a launch quarantined between due() and here is not reserved.
+        return this.store.db.run(`UPDATE targets SET next_eligible_at=? WHERE id=? AND next_eligible_at<=? AND NOT EXISTS (SELECT 1 FROM tx_journal j,json_each(j.targets) t WHERE j.state='pending' AND CAST(t.value AS TEXT)=CAST(targets.id AS TEXT)) AND ${notQuarantined('targets.module', 'targets.token')}`, Number.MAX_SAFE_INTEGER, row.id, now).changes === 1;
     }
     /** Only call during single-owner startup, before dispatching any workers. */
     recoverReservations(now = Date.now()): void {

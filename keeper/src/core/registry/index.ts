@@ -35,6 +35,10 @@ export class LaunchRegistry {
      * shows at a new index), in this same transaction; the rest of the page still commits. */
     savePage(rows: Launch[], portal: Address, count: number, block: number, now = Date.now(), positions: { index: number; token: Address }[] = []): void {
         this.store.tx(db => {
+            // Only a read at or above every recorded read's block may contradict the record (H22a).
+            // An older one (the slow daily pass, a lagging endpoint) that disagrees fails this page.
+            // Equal is allowed: every page of one pass reads at the same block.
+            const authoritative = block >= this.highWater(portal);
             for (const r of rows) {
                 const normalized = Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.toLowerCase()])) as unknown as Launch;
                 const existing = this.get(normalized.token);
@@ -48,23 +52,34 @@ export class LaunchRegistry {
                 const existing = db.get<{ token: string }>(
                     "SELECT token FROM registry_positions WHERE module=? AND portal=? AND idx=?",
                     this.module, portal.toLowerCase(), position.index);
+                if (existing && existing.token !== token && !authoritative)
+                    throw new Error(`registry index ${position.index} disagrees at block ${block}, older than block ${this.highWater(portal)}: stale read`);
                 if (existing && existing.token !== token)
                     quarantinePosition(db, this.store, { module: this.module, portal, idx: position.index, token: existing.token, cause: "replaced", replacedBy: token, block }, now);
                 const elsewhere = db.get<{ portal: string; idx: number }>(
                     "SELECT portal, idx FROM registry_positions WHERE module=? AND token=? AND NOT (portal=? AND idx=?)",
                     this.module, token, portal.toLowerCase(), position.index);
+                if (elsewhere && !authoritative)
+                    throw new Error(`registry token ${token} moved at block ${block}, older than block ${this.highWater(portal)}: stale read`);
                 if (elsewhere)
                     quarantinePosition(db, this.store, { module: this.module, portal: elsewhere.portal, idx: elsewhere.idx, token, cause: "moved", replacedBy: null, block, extra: { nowAt: { portal: portal.toLowerCase(), index: position.index } } }, now);
                 db.run("INSERT INTO registry_positions(module,portal,idx,token) VALUES(?,?,?,?) ON CONFLICT(module,portal,idx) DO NOTHING",
                     this.module, portal.toLowerCase(), position.index, token);
             }
             this.store.setCursor(this.module, "portal", portal.toLowerCase(), count, now);
+            if (authoritative)
+                this.store.setCursor(this.module, "portal", `hw:${portal.toLowerCase()}`, block, now);
         });
     }
+    /** The newest block at which this portal's enumeration was recorded (H22a high-water). */
+    highWater(portal: Address | string): number { return this.store.getCursor(this.module, "portal", `hw:${portal.toLowerCase()}`) ?? -1; }
     /** H22a: tokenCount is `count` at `block`. Every recorded position at or beyond it was removed
      * by the canonical chain: quarantine those launches and pull the contiguous cursor back to it. */
     quarantineBeyond(portal: Address, count: number, block: number, now = Date.now()): number {
         const p = portal.toLowerCase();
+        // A count read at a block older than a recorded read is not evidence of removal.
+        if (block < this.highWater(p))
+            return 0;
         const stale = this.store.db.all<{ idx: number; token: string }>("SELECT idx, token FROM registry_positions WHERE module=? AND portal=? AND idx>=? ORDER BY idx", this.module, p, count);
         const cursor = this.cursor(portal);
         if (!stale.length && cursor <= count)
@@ -75,6 +90,7 @@ export class LaunchRegistry {
             // The only backwards cursor move: the chain itself no longer has that prefix.
             if (cursor > count)
                 db.run("UPDATE cursors SET value=?, updated_at=? WHERE module=? AND kind='portal' AND name=?", count, now, this.module, p);
+            this.store.setCursor(this.module, "portal", `hw:${p}`, block, now);
         });
         return stale.length;
     }

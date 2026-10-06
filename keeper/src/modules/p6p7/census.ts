@@ -1,6 +1,6 @@
 import type { Store } from "../../core/store/index.ts";
 import { LaunchRegistry } from "../../core/registry/index.ts";
-import { raiseAlert } from "../../core/alerts/index.ts";
+import { alertText, raiseAlert } from "../../core/alerts/index.ts";
 import { nullLogger } from "../../core/log/index.ts";
 import type { MulticallReader } from "../../core/rpc/multicall.ts";
 import { Discovery, counts, tokensAt, PORTALS, TAIL_MS, CENSUS_MS } from "./discover.ts";
@@ -42,7 +42,10 @@ export class Census {
         try {
             await this.checkGap(block, now);
             const launches = await this.discovery.run(block, false);
-            await this.applyQuarantineClears(block, now);
+            // A clear that cannot be read stays pending; it never aborts the tail for every launch.
+            await this.applyQuarantineClears(block, now).then(
+                () => this.store.db.run("UPDATE alerts SET state='resolved' WHERE key='registry-quarantine-clear:p6p7' AND state='firing'"),
+                error => raiseAlert(this.store, nullLogger, "registry-quarantine-clear:p6p7", "warn", { error: alertText(error) }, now));
             const states = await readStates(this.reader, launches, block, states => this.onStates?.(states, block));
             // An incomplete read is returned explicitly, but does not postpone a retry for a day.
             if (states.every(r => r.failures.length === 0))

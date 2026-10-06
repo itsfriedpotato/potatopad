@@ -14,6 +14,8 @@ import { P9Reader } from '../src/modules/p9/read.ts';
 import { P9Planner } from '../src/modules/p9/planner.ts';
 import { P9Module } from '../src/modules/p9/module.ts';
 import { P9Monitor, SWAP } from '../src/modules/p9/monitor.ts';
+import { P9MonitorRunner } from '../src/modules/p9/monitor-runner.ts';
+import { nullLogger } from '../src/core/log/index.ts';
 import type { MonitorLog } from '../src/modules/p9/monitor.ts';
 import { event } from '../src/modules/p9/abi.ts';
 import type { Launch } from '../src/modules/p9/read.ts';
@@ -62,7 +64,7 @@ function fixture() {
     const claim = (tx: Hex, block: bigint, recipient: Address) =>
         logs.push(mk(event('IdentityClaims', 'Claimed'), { provider: H, subject: 1n, recipient, token: launch.token, quote: launch.quote, amount: 1n }, a(20), tx, block));
     const drop = (block: bigint) => { for (let i = logs.length - 1; i >= 0; i--) if (BigInt(logs[i]!.blockNumber!) === block) logs.splice(i, 1); hashes.set(block, FORK); };
-    return { store, monitor, module, hashes, logs, buy, claim, drop, headers: () => headers };
+    return { store, monitor, module, policy, hashes, logs, buy, claim, drop, headers: () => headers };
 }
 const plain = (r: unknown[]) => JSON.parse(JSON.stringify(r));
 const rows = (s: Store, table: string) => plain(s.db.all(`SELECT * FROM ${table} ORDER BY 1,2`));
@@ -170,5 +172,52 @@ test('H22b: the recovery alert settles after the next clean scan once delivered;
     f.store.db.run('UPDATE alerts SET sent_at=last_at+1 WHERE key=?', key);
     await f.monitor.buys(launch, 62n);
     assert.equal(alert(f.store, key)!.state, 'resolved');
+    f.store.close();
+});
+
+test('H22b review: after a refused recovery cto() cannot clear cto-inactive from the orphaned buy, and the runner skips cto', async () => {
+    const f = fixture(), inactive = `p9:cto-inactive:${launch.token}`;
+    await f.monitor.buys(launch, 10n);
+    await f.monitor.cto(launch, 10n); // lastActive 1, no buys, history complete: inactive
+    assert.equal(alert(f.store, inactive)!.state, 'firing');
+    f.buy(h(0xb2), 12n);
+    await f.monitor.buys(launch, 12n);
+    const now = Date.now();
+    setRuntime(f.store, `p9:reorg:monitor:buys:${launch.token}`, { times: [now - 3000, now - 2000, now - 1000] }, now);
+    f.drop(12n);
+    await assert.rejects(f.monitor.buys(launch, 13n), /rate limit/);
+    // History is no longer complete at 13 and the recency comes only from buys: unknown, alert kept.
+    await f.monitor.cto(launch, 13n);
+    assert.equal(alert(f.store, inactive)!.state, 'firing');
+    // The runner does not call cto at all for a launch whose buys step failed this pass.
+    let ctoCalls = 0;
+    const stub = { module: { planner: { store: { launches: () => [launch] }, reader: { async call() { throw Error('not needed'); } }, addresses: {} } },
+        store: f.store, log: nullLogger, condition() {}, put() {}, get() { return undefined; }, freshness() {},
+        async buys() { throw Error('repeated monitor reorg recovery refused (rate limit)'); }, caughtUp: () => false,
+        async cto() { ctoCalls++; }, async lanes() {}, async solvency() {}, async router() {}, async prices() {} } as unknown as P9Monitor;
+    const result = await new P9MonitorRunner(stub).pass(13n, now);
+    assert.equal(ctoCalls, 0);
+    assert.ok(result.errors.some(e => e.target === `cto:${launch.token}` && /not canonical/.test(e.error)));
+    f.store.close();
+});
+
+test('H22b review: state from before migration 014 is seeded as evidence once, so a rollback keeps canonical legacy history', async () => {
+    const f = fixture();
+    // Simulate a pre-014 store: an activity aggregate and a claim alert with no evidence, not yet seeded.
+    f.store.db.run("INSERT INTO p9_monitor_activity(token,actor,kind,at) VALUES(?,?,'buy',300005)", launch.token, PAYEE);
+    f.store.db.run("INSERT INTO alerts(key,severity,state,first_at,last_at,count,payload) VALUES(?,'info','firing',1,1,1,?)", `p9:identity:${h(0xc9)}:0x0`,
+        JSON.stringify({ provider: H, subject: '1', recipient: a(22), block: '0xf' }));
+    f.store.db.run("DELETE FROM p9_monitor_state WHERE key='evidence:seeded'");
+    const monitor = new P9Monitor(f.module, f.policy);
+    assert.deepEqual(plain(f.store.db.all('SELECT grp,key,block FROM p9_monitor_evidence ORDER BY grp')), [
+        { grp: `buys:${launch.token}`, key: `legacy:buy:${PAYEE}`, block: 0 }, { grp: 'identity', key: `${h(0xc9)}:0x0`, block: 15 }]);
+    new P9Monitor(f.module, f.policy); // seeding is once only
+    assert.equal(f.store.db.get<{ n: number }>('SELECT count(*) n FROM p9_monitor_evidence')!.n, 2);
+    await monitor.buys(launch, 11n);
+    f.buy(h(0xb2), 12n);
+    await monitor.buys(launch, 12n);
+    f.drop(12n);
+    await monitor.buys(launch, 13n);
+    assert.deepEqual(plain(f.store.db.all('SELECT at FROM p9_monitor_activity')), [{ at: 300005 }], 'falls back to the legacy buy, not deleted');
     f.store.close();
 });

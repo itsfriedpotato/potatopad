@@ -185,6 +185,9 @@ export class HolderRuntime {
             }
             if (action.module === 'holders' && this.db.rebuilding(first.source))
                 throw Error('holder source rebuilding');
+            // H22a: the launch may have been quarantined while this job was simulated.
+            if (action.module === 'holders' && !this.activeSources().some(s => s.source === first.source))
+                throw Error('holder source quarantined or inactive');
             const result = await submit(action);
             for (const job of selected)
                 this.db.defer(job.target, now + (result.status === 'submitted' ? 60000 : 30000));

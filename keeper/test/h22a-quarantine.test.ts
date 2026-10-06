@@ -227,3 +227,68 @@ test("H22a: launches the chain reordered are both quarantined, and --index clear
   assert.equal(census.registry.isQuarantined(T(3)), true);
   store.close();
 });
+
+test("H22a review: a read older than the recorded high-water never quarantines (slow full pass, lagging endpoint)", async () => {
+  const c = chain(), store = Store.open(":memory:"), census = new Census(store, c.reader);
+  // Append-only chain: T1, T2 by block 100; T3 created at 105 and recorded by the tail at 106.
+  c.tokens[P] = [T(1), T(2), T(3)];
+  await census.tick(106, 1_000_000);
+  assert.equal(census.registry.highWater(P), 106);
+  // The daily full pass pinned at 100 sees tokenCount 2; a lagging tail at 103 sees the same.
+  c.tokens[P] = [T(1), T(2)];
+  await census.discovery.run(100, true);
+  await census.tick(103, 1_000_000 + TAIL_MS);
+  assert.equal(quarantines(store, "p6p7").length, 0);
+  assert.equal(census.registry.cursor(P), 3, "no cursor rewind from a stale count");
+  assert.equal(firing(store, "registry-quarantine:").length, 0);
+  // A stale page that disagrees fails that page only; nothing is quarantined, the record stands.
+  c.tokens[P] = [T(1), T(9), T(3)];
+  await assert.rejects(census.discovery.run(104, true), /stale read/);
+  assert.equal(quarantines(store, "p6p7").length, 0);
+  assert.equal(census.registry.isQuarantined(T(2)), false);
+  // The same disagreement at a newer block is a reorg: quarantined.
+  await census.tick(107, 1_000_000 + 2 * TAIL_MS);
+  assert.equal(census.registry.isQuarantined(T(2)), true);
+  store.close();
+});
+
+test("H22a review: a clear request that cannot be read stays pending and does not abort the tail", async () => {
+  const c = chain(), store = Store.open(":memory:"), census = new Census(store, c.reader);
+  let now = 1_000_000;
+  c.tokens[P] = [T(1), T(2)];
+  await census.tick(100, now);
+  c.tokens[P] = [T(1), T(4)];
+  await census.tick(101, now += TAIL_MS);
+  requestQuarantineClear(store, { token: T(2), operator: "ops", reason: "checking after the reorg" });
+  // getTokens(idx,1) for the clear fails; the discovery pages (n=2) still succeed.
+  const request = c.rpc.request.bind(c.rpc);
+  let failClear = true;
+  c.rpc.request = async (method: string, params: unknown[]) => {
+    const data = (params[0] as { data: string }).data;
+    if (failClear && data.includes("494cfc6c") && data.includes("0".repeat(63) + "1" + "0".repeat(63) + "1")) throw new Error("HTTP 500 boom");
+    return request(method, params);
+  };
+  let states = 0;
+  const watched = new Census(store, c.reader, { onStates: s => { states += s.length; } });
+  await watched.tick(102, now += TAIL_MS);
+  assert.ok(states > 0, "the tail still read launch states");
+  assert.equal(clearRequests(store, "p6p7", T(2))[0]!.state, "pending");
+  assert.equal(firing(store, "registry-quarantine-clear:").length, 1);
+  failClear = false;
+  await watched.tick(103, now += TAIL_MS);
+  assert.equal(clearRequests(store, "p6p7", T(2))[0]!.state, "refused");
+  assert.equal(firing(store, "registry-quarantine-clear:").length, 0);
+  store.close();
+});
+
+test("H22a review: a target selected before its launch was quarantined is not reserved", async () => {
+  const c = chain(), store = Store.open(":memory:"), census = new Census(store, c.reader), planner = new Planner(store);
+  c.tokens[P] = [T(1), T(2)];
+  await census.tick(100, 1_000_000);
+  planner.enqueue({ module: "p6p7", kind: "collect", token: T(2), calldata: "0x01", valueUsd: 50, hasValue: true, floorEligible: false }, 1_000_000);
+  const [row] = planner.due("normal", 1_000_001);
+  c.tokens[P] = [T(1), T(4)];
+  await census.tick(101, 1_000_000 + TAIL_MS); // quarantined while dispatch awaited a price
+  assert.equal(planner.reserve(row!, 1_000_002), false);
+  store.close();
+});
