@@ -314,3 +314,15 @@ test("H22a review 2: an older read cannot re-insert a quarantined launch or appl
   assert.equal(clearRequests(store, "p6p7", T(3))[0]!.state, "pending");
   store.close();
 });
+
+test("H22a review 3: an older page that agrees with a quarantined launch's recorded position still commits", async () => {
+  const c = chain(), store = Store.open(":memory:"), census = new Census(store, c.reader);
+  c.tokens[P] = [T(1), T(2), T(3)];
+  await census.tick(100, 1_000_000);
+  c.tokens[P] = [T(1), T(3), T(2)];
+  await census.tick(110, 1_000_000 + TAIL_MS); // T2 replaced, T3 moved: both quarantined, positions now [T1,T3,T2]
+  assert.equal(census.registry.isQuarantined(T(3)), true);
+  await census.discovery.run(108, true); // the daily pass pinned before the tail: agrees, no stale read
+  assert.equal(quarantines(store, "p6p7").length, 2);
+  store.close();
+});

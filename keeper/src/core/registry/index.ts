@@ -49,8 +49,10 @@ export class LaunchRegistry {
             }
             for (const position of positions) {
                 const token = position.token.toLowerCase();
-                // An older read cannot bring back a launch that a newer read quarantined.
-                if (!authoritative && isQuarantined(db, this.module, token))
+                // An older read cannot bring back a launch that a newer read quarantined. One that only
+                // agrees with the recorded position (a 'moved' launch still live) is fine.
+                if (!authoritative && isQuarantined(db, this.module, token) &&
+                    !db.get("SELECT 1 FROM registry_positions WHERE module=? AND portal=? AND idx=? AND token=?", this.module, portal.toLowerCase(), position.index, token))
                     throw new Error(`registry token ${token} is quarantined and block ${block} is older than block ${this.highWater(portal)}: stale read`);
                 const existing = db.get<{ token: string }>(
                     "SELECT token FROM registry_positions WHERE module=? AND portal=? AND idx=?",
