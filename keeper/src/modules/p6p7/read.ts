@@ -6,7 +6,7 @@ import type { RawState } from "./buckets.ts";
 import { arg, ZERO } from "./discover.ts";
 /** Reads never substitute events or accounted totals for balances. A reverted
  * subcall is retried once alone; a persistent failure stays null with evidence. */
-export async function readStates(reader: MulticallReader, launches: Launch[], block: number): Promise<RawState[]> {
+export async function readStates(reader: MulticallReader, launches: Launch[], block: number, onBatch?: (states: RawState[]) => void | Promise<void>): Promise<RawState[]> {
     const out: RawState[] = [];
     for (let start = 0; start < launches.length; start += 40) {
         const ls = launches.slice(start, start + 40);
@@ -52,6 +52,8 @@ export async function readStates(reader: MulticallReader, launches: Launch[], bl
             const r = rows.slice(i * 8, i * 8 + 8);
             out.push({ launch, collect0, collect1, balanceQuote: value(r[0], "balanceQuote"), accountedQuote: value(r[1], "accountedQuote"), balanceToken: value(r[2], "balanceToken"), accountedToken: value(r[3], "accountedToken"), creatorQuote: value(r[4], "creatorQuote"), creatorToken: value(r[5], "creatorToken"), principalQuote: value(r[6], "principalQuote"), holderReserve: launch.tracker === ZERO ? 0n : value(r[7], "holderReserve"), failures });
         });
+        if (onBatch)
+            await onBatch(out.slice(start));
     }
     return out;
 }

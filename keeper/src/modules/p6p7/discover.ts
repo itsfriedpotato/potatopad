@@ -54,8 +54,7 @@ export async function discoverRange(reader: MulticallReader, registry: LaunchReg
         const complete = tracked.map(l => ({ ...l, payout: l.tracker === ZERO ? ZERO : address(payoutRows[pi++], "payoutAsset") }));
         // Bounded ranges may start beyond a missing prefix: never claim the prefix was seen.
         const old = registry.cursor(portal);
-        registry.savePage(complete, portal, start <= old ? Math.max(old, start + n) : old, block, Date.now(),
-            toks.map((token, index) => ({ token, index: start + index })));
+        registry.savePage(complete, portal, start <= old ? Math.max(old, start + n) : old, block, Date.now(), toks.map((token, index) => ({ token, index: start + index })));
         out.push(...toks.map(t => registry.get(t)!));
     }
     return out;
