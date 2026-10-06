@@ -189,6 +189,22 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-06 (f) — the deploy handoff pack: runbook, preflight, dry run
+
+- **What ran.** Branch `codex/argus-portal9-integration` from `28788b17`. Added `docs/portal9/deploy/DEPLOY_RUNBOOK.md`,
+  `tools/deploy-config/preflight.py` and **`tools/deploy-config/test_preflight.py` (14 new tests; offline, stdlib, a
+  stub RPC)**. These are tool tests, not finding tests: no master-table row changes and no `AUDIT_TEST_INDEX.md` row.
+  Nothing under `contracts-portal9/` changed.
+- **Preflight** on the committed config: REFUSED, 12 problems (9 null addresses, the R12b pin, no signers, no RPC).
+- **Dry run** of the runbook on a loopback anvil fork of Arc at 23,926,200:
+  - `tools/portal9-deploy check` at Safe nonces 3 and 12 found 240 checks with 0 mismatches (plain) and 26 with 0 (linked);
+  - both event scans were CLEAN;
+  - `nonce()` was 13 after the unpause.
+- **Keeper driver.** `argus-gk` `rehearse-p9.ts` failed (`AllEndpointsFailed` eth_getLogs), so `CanaryPortal9Crank`
+  ran instead. Details: `DEPLOY_RUNBOOK.md` §9.
+- **Gate.** `env -u ARC_RPC_URL make ci`: exit 0, 559/559 (61 suites; reqs 107/107; audit-index 353 resolved, 0 misses;
+  pytests `tools/deploy-config` 52, `tools/portal9-eventscan/tests` 33).
+
 ### 2026-10-06 (e) — Q-26-1 closed; the deferred Arc-fork end-to-end tests (site)
 
 - **Q-26-1 (M, 2026-10-06):** no separate USDC/ARGUS Zap buy limitation; the note meant the written v1 **sell**
