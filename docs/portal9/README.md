@@ -1,9 +1,9 @@
 # Portal 9 (the V6 line): spec
 
-**The spec is [`ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md`](ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md), version v2.26.** Its §0.18 records M's 2026-10-06 rulings (gas estimates, no relayer, Permit2 in v1, trading UI, IA3-005, Zap address source) and one open question (Q-26-1); §0.17 reconciles post-audit fixes and recorded decisions into the requirement body; §0.16 preserves the initial audit triage. Earlier versions remain history. G-IA is determined by IA-V-C2, not by the version bump.
+**The spec is [`ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md`](ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md), version v2.26.** Its §0.18 records M's 2026-10-06 rulings (gas estimates, no relayer, Permit2 in v1, trading UI, IA3-005, Zap address source) and closes Q-26-1 (no separate USDC/ARGUS Zap buy limitation; see v2.16 R12 Q6 / IA2 U-1); §0.17 reconciles post-audit fixes and recorded decisions into the requirement body; §0.16 preserves the initial audit triage. Earlier versions remain history. G-IA is determined by IA-V-C2, not by the version bump.
 
 - **§0 of the spec is the open-items list.** Anything not listed there is decided and is built as written. §13 gives the DECIDED / PROVISIONAL / OPEN status of each engineering item.
-- Written on **2026-10-06** from v2.25 (documentation only) and copied byte-identically to `~/Desktop/Agent Mac/outputs/`. Size 244,535 bytes. SHA-256 `cbbff72b167d2b166a98e98c03c96e25326cb278cb81590430ed60423bf80e21`.
+- Written on **2026-10-06** from v2.25 (documentation only) and copied byte-identically to `~/Desktop/Agent Mac/outputs/`. Edited in place the same day, without a version bump, to close Q-26-1 (M's ruling; §0.18 item 4, the Q-26-1 row, the header and Appendix A only). Size 245,291 bytes. SHA-256 `ff0d93a5b090b91a1d1738bfa6ddb90902bbea972cc5c1ed8fea2743c931e6e7` (was 244,535 bytes, `cbbff72b167d2b166a98e98c03c96e25326cb278cb81590430ed60423bf80e21`, before the Q-26-1 edit).
 - Do not edit a spec here. A new version is copied in as a new file and this README is updated to point at it.
 - Requirement IDs (`R-HOOK-3`, `R-ESC-7`, …) are stable. Cite them in tests, NatSpec and PR titles.
 - **Names the spec does not give** (v2.9 header): the builder names them in each phase and lists every new name in the phase report; once merged they are part of the spec.
