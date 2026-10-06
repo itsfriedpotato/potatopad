@@ -1,0 +1,78 @@
+# =============================================================================
+# keeper: the Global Keeper package (keeper/) on every pull request into arc-chain.
+#
+# Before this file, keeper/ had no CI: fee-orchestration.yml tests only
+# contracts-ark/tools/keeper/service, and contracts-ark.yml (and portal9.yml on the
+# Portal 9 integration branch) run forge.
+#
+# NO `paths:` FILTER ON PULL REQUESTS, for the reason contracts-ark.yml gives: a
+# required check that is filtered out of a pull request does not run, and branch
+# protection reports that as pending or passing. Every PR into arc-chain pays for
+# this job (151 s measured locally on a clean copy, npm ci through A6) so that its
+# coverage never depends on which files somebody edited. Pushes to arc-chain are filtered; they are not a
+# gate.
+#
+# WHAT IT NEEDS: Node (24.11.0 = deploy/Dockerfile's runtime, inside the
+# package.json engines range), the lockfile, and anvil for the tests that start a
+# local chain (no fork, no forge build, no RPC URL, no secret). Tests bind
+# localhost ports, which a GitHub runner allows. KEEPER_SEND is 0 throughout.
+#
+# KNOWN SKIP: test/ledger.test.ts reads a real ledger snapshot from outside the
+# repository (Agent Mac/outputs/...). On a runner it is absent and that one test
+# is reported skipped, not passed.
+#
+# NOT YET RUN ON GITHUB when written: checked locally by running the same npm
+# commands on Node 24. Treat the first run as the test of this file.
+# =============================================================================
+
+name: keeper
+
+on:
+  pull_request:
+    branches:
+      - arc-chain
+  push:
+    branches:
+      - arc-chain
+    paths:
+      - 'keeper/**'
+      - '.github/workflows/keeper.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keeper-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: keeper
+    env:
+      KEEPER_SEND: '0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.11.0'
+          cache: npm
+          cache-dependency-path: keeper/package-lock.json
+      # anvil only: the sender/signer tests start a local chain on a free port.
+      - uses: foundry-rs/foundry-toolchain@82dee4ba654bd2146511f85f0d013af94670c4de # v1.4.0
+        with:
+          version: v1.7.1
+      - name: Versions
+        run: |
+          node --version
+          npm --version
+          anvil --version
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+      # A6: the 10,000-send property run (zero double sends, every nonce reconciled).
+      - run: npm run test:a6
