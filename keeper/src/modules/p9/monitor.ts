@@ -80,8 +80,11 @@ export class P9Monitor {
             for (const a of db.all<{ key: string; payload: string }>("SELECT key,payload FROM alerts WHERE key LIKE 'p9:identity:0x%'")) {
                 const id = a.key.slice('p9:identity:'.length), p = JSON.parse(a.payload) as { provider?: Hex; subject?: string; recipient?: string; block?: string; orphanedAt?: number };
                 if (p.orphanedAt !== undefined || !p.provider || p.subject === undefined || !p.recipient || !p.block) continue;
-                const subject = keccak256(encodeAbiParameters(parseAbiParameters('bytes32,uint256'), [p.provider, BigInt(p.subject)]));
-                db.run(insert, 'identity', id, num(BigInt(p.block)), subject, stringify({ recipient: p.recipient.toLowerCase(), block: p.block, index: id.split(':')[1] }));
+                // A malformed legacy payload is skipped, never a startup failure.
+                try {
+                    const subject = keccak256(encodeAbiParameters(parseAbiParameters('bytes32,uint256'), [p.provider, BigInt(p.subject)]));
+                    db.run(insert, 'identity', id, num(BigInt(p.block)), subject, stringify({ recipient: p.recipient.toLowerCase(), block: p.block, index: id.split(':')[1] }));
+                } catch { /* left without evidence, as before migration 014 */ }
             }
             this.put('evidence:seeded', { at: now }, now);
         });

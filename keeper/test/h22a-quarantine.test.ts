@@ -292,3 +292,25 @@ test("H22a review: a target selected before its launch was quarantined is not re
   assert.equal(planner.reserve(row!, 1_000_002), false);
   store.close();
 });
+
+test("H22a review 2: an older read cannot re-insert a quarantined launch or apply its clear", async () => {
+  const c = chain(), store = Store.open(":memory:"), census = new Census(store, c.reader);
+  let now = 1_000_000;
+  c.tokens[P] = [T(1), T(2), T(3)];
+  await census.tick(100, now);
+  c.tokens[P] = [T(1), T(2)];
+  await census.tick(110, now += TAIL_MS);
+  assert.equal(census.registry.isQuarantined(T(3)), true);
+  requestQuarantineClear(store, { token: T(3), operator: "ops", reason: "lagging endpoint check" });
+  // A lagging endpoint still on the orphaned fork answers at block 105 with T3 at index 2.
+  c.tokens[P] = [T(1), T(2), T(3)];
+  await assert.rejects(census.tick(105, now += TAIL_MS), /quarantined.*stale read/);
+  assert.equal(census.registry.isQuarantined(T(3)), true);
+  assert.equal(census.registry.cursor(P), 2);
+  assert.equal(clearRequests(store, "p6p7", T(3))[0]!.state, "pending");
+  assert.equal(quarantines(store, "p6p7").length, 1);
+  // The same request at an older block, via the clear path alone, also stays pending.
+  await census.applyQuarantineClears(105, now);
+  assert.equal(clearRequests(store, "p6p7", T(3))[0]!.state, "pending");
+  store.close();
+});

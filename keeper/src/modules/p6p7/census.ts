@@ -110,6 +110,9 @@ export class Census {
                 refuseClear(this.store, req.id, { why: "portal is not enumerated by this keeper", block }, now);
                 continue;
             }
+            // A read older than the evidence that quarantined the launch cannot clear it: stay pending.
+            if (block < this.registry.highWater(req.portal))
+                continue;
             if (req.idx >= ns[i]!) {
                 refuseClear(this.store, req.id, { why: "index is beyond the live tokenCount", tokenCount: ns[i], block }, now);
                 continue;
