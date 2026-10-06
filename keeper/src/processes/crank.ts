@@ -1,3 +1,5 @@
+import {readFileSync} from "node:fs";
+import {createP9MonitorRuntime} from "../modules/p9/monitor-runtime.ts";
 import type { Address } from "viem";
 import { loadConfig } from "../core/config/index.ts";
 import { Store } from "../core/store/index.ts";
@@ -45,6 +47,8 @@ try {
         throw new Error("p6p7 runtime currently uses PRD defaults; unknown params refused");
     const p6 = cfg.modules.p6p7 && cfg.modules.p6p7.mode !== "OFF" ? new P6P7Runtime(store, rpc) : undefined;
     const p9 = cfg.modules.p9 && cfg.modules.p9.mode !== "OFF" ? createP9Runtime({ rpc, store, params: cfg.modules.p9.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as Address), maxGas: cfg.sender?.gas.maxGas ?? 30000000n }) : undefined;
+    if(p9&&!ops.p9MonitorFile)throw new Error("P9 runtime requires explicit p9MonitorFile");
+    const monitors=p9 ? createP9MonitorRuntime(p9.module,JSON.parse(readFileSync(ops.p9MonitorFile!,"utf8"))) : undefined;
     const hook = webhook(ops);
     await rpc.start();
     if (controller.signal.aborted)
@@ -107,6 +111,7 @@ try {
         } },
         alerts: async () => { evaluateAlerts(store, log, status(store)); if (hook)
             await deliverAlerts(store, hook); },
+        ...(monitors ? {p9Identity:{intervalMs:monitors.identityPollMs,run:async()=>{await monitors.runner.identity(BigInt(await rpc.blockNumber()));}},p9Monitor:async()=>{await monitors.runner.pass(BigInt(await rpc.blockNumber()));}}:{}),
         ...(p9 ? { p9: async () => {
                 await reconcileP9Receipts(store, p9.module);
                 const block = BigInt(await rpc.blockNumber());
@@ -127,7 +132,7 @@ try {
                 if (!wallet)
                     return;
                 const plan = await p9.module.plan(launch, wallet, block, p9.factories.candidates(launch.token));
-                recordP9Plan(store,launch.token,plan.actions.flatMap(a=>a.targets));
+                recordP9Plan(store,launch.token,plan.actions.flatMap(a=>a.targets),Date.now(),plan.refused.map(r=>r.target));
                     log.info("p9-plan", { token: launch.token, block, actions: plan.actions.length, refused: plan.refused.length });
                 if (!lane || !control.allowed("p9"))
                     return;

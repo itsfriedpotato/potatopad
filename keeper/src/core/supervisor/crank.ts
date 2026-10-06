@@ -9,6 +9,8 @@ export interface CrankJobs {
     gas(): Promise<void>;
     alerts(): Promise<void>;
     p9?(): Promise<void>;
+    p9Identity?: {run:()=>Promise<void>; intervalMs:number};
+    p9Monitor?():Promise<void>;
 }
 /** Separate loops keep sends/heartbeats/tails moving while a full census runs.
  * All jobs recover their cursors and pending work from the same store. */
@@ -22,6 +24,8 @@ export async function runCrank(store: Store, jobs: CrankJobs, signal: AbortSigna
             loop("observations", jobs.observe, 30000, signal, log),
             loop("gas", jobs.gas, 30000, signal, log),
             loop("alerts", jobs.alerts, 30000, signal, log),
+            ...(jobs.p9Identity ? [loop("p9-identity",jobs.p9Identity.run,jobs.p9Identity.intervalMs,signal,log)]:[]),
+            ...(jobs.p9Monitor ? [loop("p9-monitor",jobs.p9Monitor,30000,signal,log)]:[]),
             ...(jobs.p9 ? [loop("p9", jobs.p9, 1000, signal, log)] : []),
         ]);
     }

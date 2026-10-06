@@ -32,6 +32,7 @@ export async function onchainQuotePrices(rpc: ReadRpc, asset: Address, block: nu
     }
     const prices: number[] = [];
     for (const [fee] of TIERS) {
+      try {
         const [pool] = decodeAbiParameters(parseAbiParameters('address'), await call(ARC_V3_FACTORY, 'getPool(address,address,uint24)', encodeAbiParameters(parseAbiParameters('address,address,uint24'), [asset, USDC, fee])));
         if (pool.toLowerCase() === ZERO)
             continue;
@@ -46,12 +47,15 @@ export async function onchainQuotePrices(rpc: ReadRpc, asset: Address, block: nu
         const [sqrt] = decodeAbiParameters(parseAbiParameters('uint160'), await call(pool, 'slot0()'));
         if (liq > 0n && held > 0n && sqrt > 0n)
             prices.push(quotePerToken(sqrt, asset, USDC, quote.decimals, 6));
+      } catch { /* One unreadable/unverified candidate cannot erase earlier verified prices. */ }
     }
-    const [view] = decodeAbiParameters(parseAbiParameters('address'), await call(PORTALS[0]!, 'stateView()'));
+    let view:Address;
+    try { [view] = decodeAbiParameters(parseAbiParameters('address'), await call(PORTALS[0]!, 'stateView()')); } catch { return prices; }
     if (view === ZERO)
-        throw new Error('no state view');
+        return prices;
     for (const counter of [{ asset: USDC, decimals: 6 }, { asset: ZERO, decimals: 18 }])
         for (const [fee, spacing] of TIERS) {
+          try {
             const [a0, a1] = [asset.toLowerCase() as Address, counter.asset].sort() as [
                 Address,
                 Address
@@ -66,6 +70,7 @@ export async function onchainQuotePrices(rpc: ReadRpc, asset: Address, block: nu
             const [liquidity] = decodeAbiParameters(parseAbiParameters('uint128'), await call(view, 'getLiquidity(bytes32)', encoded));
             if (liquidity > 0n)
                 prices.push(quotePerToken(sqrt, asset, counter.asset, quote.decimals, counter.decimals));
+          } catch { /* Try every independent canonical venue before falling back. */ }
         }
     return prices;
 }

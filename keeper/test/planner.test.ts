@@ -294,3 +294,15 @@ test('unpriced top100 are deferred so healthy lower-ranked pool is reached next 
     assert.equal(submissions,1);
     s.close();
 });
+
+test('one failed optional pool cannot discard an earlier verified lower onchain quote',async()=>{
+    const {onchainQuotePrices}=await import('../src/modules/p6p7/quote-pricer.ts');
+    const asset='0xece5ca8bf9220718e5727754026757512212cb3c',usdc='0x3600000000000000000000000000000000000000',pool=addr(111);
+    const word=(x:bigint|string)=>'0x'+BigInt(x).toString(16).padStart(64,'0');
+    const replies=[word(pool),word(usdc),word(asset),word(100n),word(1000n),word(1000000n),word((1n<<96n)*1000000n)];let i=0, fallbacks=0;
+    const rpc={async request(){if(i>=replies.length)throw Error('later pool unavailable');return replies[i++]!;}};
+    const store=Store.open(':memory:');
+    const price=await new Pricer(store,{onchain:a=>onchainQuotePrices(rpc,a,1),defillama:async()=>{fallbacks++;return {price:10,at:100};},now:()=>100}).resolve(asset);
+    assert.equal(i,7);assert.equal(price!.price,1);assert.equal(price!.source,'pool');assert.equal(fallbacks,0);
+    store.close();
+});

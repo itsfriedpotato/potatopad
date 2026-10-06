@@ -282,6 +282,9 @@ test('P9 status keeps six escrow lanes exact and separated by quote; partial/sta
         evaluateAlerts(f.s,nullLogger,status(f.s,[],now),now);
     }
     assert.equal(f.s.db.get<{state:string}>("SELECT state FROM alerts WHERE key='send-idle'")!.state,'firing');
+    recordP9Plan(f.s,launch.token,[],900100,['ready-before-send']);
+    assert.equal(p9Snapshot(f.s,module,900100).targetsKnown,false);
+    assert.equal(p9Snapshot(f.s,module,900100).targets,1);
     assert.equal(p9Snapshot(f.s,module,3600101).escrowRawByQuote,null);
     f.s.close();
 });
