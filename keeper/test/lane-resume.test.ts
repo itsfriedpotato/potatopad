@@ -10,7 +10,7 @@ import { Rig, tmpDir } from "./fakes/rig.ts";
 import { FakeClock } from "./fakes/arc.ts";
 import { firing, raiseAlert } from "../src/core/alerts/index.ts";
 import { nullLogger } from "../src/core/log/index.ts";
-import { requestLaneResume, resumeRequests, ResumeRequestError } from "../src/core/sender/resume.ts";
+import { cancelLaneResume, requestLaneResume, resumeRequests, ResumeRequestError } from "../src/core/sender/resume.ts";
 import { laneResume } from "../scripts/lane-resume.ts";
 
 async function simRig(dbPath?: string, chain = new SimChain(), clock = new FakeClock()) {
@@ -124,5 +124,30 @@ test("H17: the operator CLI files and lists requests from KEEPER_DB_PATH without
   const listed = laneResume(["--wallet", lane.wallet, "--status"], env) as { state: string }[];
   assert.deepEqual(listed.map(r => r.state), ["applied"]);
   assert.equal(lane.halted, undefined);
+  rig.close();
+});
+
+test("H17: a failure inside the apply transaction changes nothing; a stuck request can be cancelled", async () => {
+  const { chain, rig, action } = await simRig();
+  const lane = await rig.lane(0);
+  await lane.submit(action(1));
+  chain.mine();
+  await lane.tick();
+  chain.foreign(lane.wallet);
+  await lane.submit(action(2));
+  const { id } = request(rig, lane.wallet, 2);
+  rig.store.db.exec("CREATE TRIGGER fail_apply BEFORE UPDATE OF state ON lane_resume_requests WHEN NEW.state = 'applied' BEGIN SELECT RAISE(ABORT, 'injected'); END");
+  await assert.rejects(lane.tick(), /injected/);
+  assert.equal(rig.journal.floor(lane.wallet), 0, "floor unchanged");
+  assert.equal(firing(rig.store, "second-sender:").length, 1, "alert still firing");
+  assert.ok(lane.halted);
+  assert.equal(resumeRequests(rig.store, SIM_CHAIN_ID, lane.wallet)[0]!.state, "pending");
+  rig.store.db.exec("DROP TRIGGER fail_apply");
+  assert.throws(() => cancelLaneResume(rig.store, SIM_CHAIN_ID, lane.wallet, id, " "), /operator/);
+  cancelLaneResume(rig.store, SIM_CHAIN_ID, lane.wallet, id, "ops");
+  assert.throws(() => cancelLaneResume(rig.store, SIM_CHAIN_ID, lane.wallet, id, "ops"), /no pending request/);
+  assert.equal(JSON.parse(resumeRequests(rig.store, SIM_CHAIN_ID, lane.wallet)[0]!.detail!).why, "cancelled by operator");
+  await lane.tick();
+  assert.ok(lane.halted, "a cancelled request is never applied");
   rig.close();
 });

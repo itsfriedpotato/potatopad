@@ -83,8 +83,7 @@ test('factory kind and foreign/removed logs refuse without advancing; H22 reorg 
     await f.follower.tick(11n);
     assert.equal(f.follower.candidates(launch.token).length, 0, 'orphaned candidate dropped');
     assert.equal(f.db.db.get<{ block: number }>("SELECT block FROM p9_anchors WHERE name LIKE 'factory:%'")!.block, 11);
-    const { getRuntime } = await import('../src/core/api/observations.ts');
-    assert.equal(getRuntime<{ kind: string }>(f.db, 'p9:reorg-recovered')!.kind, 'factory');
+    assert.equal(f.db.db.get<{ n: number }>("SELECT count(*) n FROM alerts WHERE key LIKE 'p9-reorg:factory:%' AND state='firing'")!.n, 1);
     f.db.close();
 });
 test('newly discovered launches start independent factory history, not the older launch cursor', async () => {

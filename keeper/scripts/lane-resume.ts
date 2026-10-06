@@ -4,6 +4,7 @@
  *
  *   node scripts/lane-resume.ts --wallet 0x… --ack-nonce N --operator NAME --reason "what was investigated"
  *   node scripts/lane-resume.ts --wallet 0x… --status
+ *   node scripts/lane-resume.ts --wallet 0x… --cancel ID --operator NAME
  *
  * Reads KEEPER_DB_PATH and KEEPER_CHAIN_ID. Before filing, the operator stops
  * whatever else used the key, reads the wallet's `latest` nonce from the chain
@@ -15,12 +16,12 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Store } from "../src/core/store/index.ts";
-import { requestLaneResume, resumeRequests } from "../src/core/sender/resume.ts";
+import { cancelLaneResume, requestLaneResume, resumeRequests } from "../src/core/sender/resume.ts";
 
 export function laneResume(argv: string[], env: NodeJS.ProcessEnv): unknown {
   const { values } = parseArgs({ args: argv, strict: true, options: {
     wallet: { type: "string" }, "ack-nonce": { type: "string" }, operator: { type: "string" },
-    reason: { type: "string" }, status: { type: "boolean" } } });
+    reason: { type: "string" }, status: { type: "boolean" }, cancel: { type: "string" } } });
   if (!env.KEEPER_DB_PATH) throw Error("KEEPER_DB_PATH is required");
   if (!env.KEEPER_CHAIN_ID || !/^[1-9][0-9]*$/.test(env.KEEPER_CHAIN_ID)) throw Error("KEEPER_CHAIN_ID is required");
   if (!values.wallet) throw Error("--wallet is required");
@@ -28,6 +29,11 @@ export function laneResume(argv: string[], env: NodeJS.ProcessEnv): unknown {
   const store = Store.open(env.KEEPER_DB_PATH);
   try {
     if (values.status) return resumeRequests(store, chainId, values.wallet);
+    if (values.cancel !== undefined) {
+      if (!/^[1-9][0-9]*$/.test(values.cancel)) throw Error("--cancel takes a request id");
+      cancelLaneResume(store, chainId, values.wallet, Number(values.cancel), values.operator ?? "");
+      return resumeRequests(store, chainId, values.wallet);
+    }
     const ack = values["ack-nonce"];
     if (!ack || !/^(0|[1-9][0-9]*)$/.test(ack)) throw Error("--ack-nonce must be the decimal latest nonce read from the chain");
     const filed = requestLaneResume(store, { chainId, wallet: values.wallet, ackNonce: Number(ack),

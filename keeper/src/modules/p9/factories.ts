@@ -3,7 +3,7 @@ import type { Address, Hex } from 'viem';
 import type { P9Module } from './module.ts';
 import type { Log } from './read.ts';
 import type { PoolCandidate } from './planner.ts';
-import { setRuntime } from '../../core/api/observations.ts';
+import { admitReorgRecovery } from './reorg.ts';
 
 /** Event ABIs opened at the official tagged/commit-pinned upstream interfaces; see FACTORY_SOURCES.json. */
 export const FACTORY_EVENTS = {
@@ -66,12 +66,12 @@ export class P9FactoryFollower {
                     // re-checked on chain before any mark. Drop them with the anchor and rebuild from the
                     // configured start, so an orphaned pool cannot keep failing simulation forever.
                     const old = anchor;
+                    admitReorgRecovery(store.store, 'factory', `${factory.address}:${launch.token}`, { from: { ...old }, rescanFrom: Number(factory.fromBlock) });
                     store.store.tx(db => {
                         if (db.run('DELETE FROM p9_anchors WHERE name=? AND block=? AND block_hash=?', key, old.block, old.block_hash).changes !== 1)
                             throw Error('factory anchor moved during reorg recovery');
                         db.run('DELETE FROM p9_pool_candidates WHERE token=? AND factory=?', launch.token.toLowerCase(), factory.address.toLowerCase());
                     });
-                    setRuntime(store.store, 'p9:reorg-recovered', { kind: 'factory', factory: factory.address.toLowerCase(), token: launch.token.toLowerCase(), from: old, rescanFrom: Number(factory.fromBlock) });
                     anchor = undefined;
                 }
                 const from = anchor ? BigInt(anchor.block) + 1n : factory.fromBlock;

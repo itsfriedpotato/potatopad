@@ -186,7 +186,17 @@ test('H22: holder follower rescans canonical history after a hash change, keepin
     assert.deepEqual(ranges.slice(2), ['10-11', '12-13'], 'rescan from the deployment block, not from the orphaned cursor');
     assert.deepEqual({ ...f.store.scan(TOKEN) }, { block: 13, block_hash: H2 });
     assert.deepEqual(f.store.holders(TOKEN), [a(20), a(21)], 'orphaned holder kept, canonical holder added');
-    assert.equal(getRuntime<{ kind: string }>(f.s, 'p9:reorg-recovered')!.kind, 'holders');
+    assert.equal(getRuntime<{ times: number[] }>(f.s, `p9:reorg:holders:${TOKEN}`)!.times.length, 1);
+    assert.equal(f.s.db.get<{ severity: string }>("SELECT severity FROM alerts WHERE key=? AND state='firing'", `p9-reorg:holders:${TOKEN}`)!.severity, 'warn');
+    // Repeated recoveries (e.g. failover endpoints on different forks) fail closed before deleting anything.
+    const hashes = ['0x' + '33'.repeat(32), '0x' + '44'.repeat(32), '0x' + '55'.repeat(32)] as Hex[];
+    for (const [i, h] of hashes.entries()) {
+        f.reader.rpc.request = async <T>(method: string) => (method === 'eth_getBlockByNumber' ? { hash: h, timestamp: '0x64' } : []) as T;
+        if (i < 2) await m.followHolders(launch, 10n, 13n, 2n);
+        else await assert.rejects(m.followHolders(launch, 10n, 13n, 2n), /repeated holders reorg recovery/);
+    }
+    assert.equal(f.store.scan(TOKEN)!.block_hash, hashes[1], 'the refused recovery deleted nothing');
+    assert.equal(f.s.db.get<{ severity: string }>("SELECT severity FROM alerts WHERE key=?", `p9-reorg-loop:holders:${TOKEN}`)!.severity, 'critical');
     f.s.close();
 });
 test('H22: discovery re-anchors after a reorg that left every persisted launch unchanged; replaced or removed launches refuse', async () => {
@@ -209,7 +219,7 @@ test('H22: discovery re-anchors after a reorg that left every persisted launch u
     await m.discover(11n);
     assert.deepEqual({ ...f.store.anchor(f.reader.portal!) }, { block: 11, block_hash: H2.toLowerCase() });
     assert.deepEqual(f.store.launches().map(l => l.token), [TOKEN, a(41)]);
-    assert.equal(getRuntime<{ kind: string; verified: number }>(f.s, 'p9:reorg-recovered')!.verified, 1);
+    assert.equal(getRuntime<{ last: { verified: number } }>(f.s, `p9:reorg:discovery:${f.reader.portal!}`)!.last.verified, 1);
     // A launch the canonical chain replaced is a hard refusal; the anchor does not move.
     hash = ('0x' + '44'.repeat(32)) as Hex;
     registry = [launch, { ...second, escrow: a(43) }];
@@ -218,7 +228,16 @@ test('H22: discovery re-anchors after a reorg that left every persisted launch u
     await assert.rejects(m.discover(12n), /removed persisted launches/);
     assert.deepEqual({ ...f.store.anchor(f.reader.portal!) }, { block: 11, block_hash: H2.toLowerCase() });
     assert.equal(f.store.cursor(f.reader.portal!), 2n);
-    assert.ok(reads > 0);
+    // The head itself changes while re-anchoring: refuse, keep the old anchor.
+    registry = [launch, second];
+    let calls = 0;
+    const before = reads;
+    // Block 11 is orphaned (new hash) AND block 13 changes between the two reads inside reanchor.
+    m.header = async (b: bigint) => ({ hash: (b === 11n ? '0x' + '88'.repeat(32) : '0x' + (calls++ === 0 ? '66' : '77').repeat(32)) as Hex, timestamp: '0x64' });
+    await assert.rejects(m.discover(13n), /discovery block changed/);
+    assert.equal(reads - before, 1, 'the failure came from inside reanchor, after its registry read');
+    assert.equal(calls, 2);
+    assert.deepEqual({ ...f.store.anchor(f.reader.portal!) }, { block: 11, block_hash: H2.toLowerCase() });
     f.s.close();
 });
 
