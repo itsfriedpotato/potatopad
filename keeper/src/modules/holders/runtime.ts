@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { decodeFunctionResult, encodeFunctionData, isAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import type { Store } from '../../core/store/index.ts';
-import type { ReadRpc } from '../../core/rpc/multicall.ts';
+import type { HolderRpc } from './follower.ts';
 import { MulticallReader } from '../../core/rpc/multicall.ts';
 import { LaunchRegistry } from '../../core/registry/index.ts';
 import { createQuotePricer } from '../p6p7/quote-pricer.ts';
@@ -45,10 +45,10 @@ export class HolderRuntime {
     readonly db: HolderStore;
     readonly follower: HolderFollower;
     readonly registry: LaunchRegistry;
-    readonly rpc: ReadRpc;
+    readonly rpc: HolderRpc;
     readonly policy: HolderPolicy;
     readonly reader: MulticallReader;
-    constructor(store: Store, rpc: ReadRpc, policy: HolderPolicy) {
+    constructor(store: Store, rpc: HolderRpc, policy: HolderPolicy) {
         this.db = new HolderStore(store);
         this.rpc = rpc;
         this.policy = policy;
@@ -110,13 +110,15 @@ export class HolderRuntime {
     }
     async p9(module: P9Module, deploymentBlock: bigint, block: bigint, wallet: Address) {
         if (!this.policy.p9)
-            return { launches: 0, eligible: 0 };
+            return { launches: 0, eligible: 0, errors: [] };
         const p = module.planner, launches = p.store.launches();
         if (!launches.length)
-            return { launches: 0, eligible: 0 };
+            return { launches: 0, eligible: 0, errors: [] };
         await this.assertP9(module, block); // complete registry and all configured keeper wallets
         let eligible = 0;
+        const errors: {token:Address;holder?:Address;error:string}[] = [];
         for (const l of launches) {
+          try {
             await module.followHolders(l, deploymentBlock, block, BigInt(this.policy.scanSpan));
             const [price, , ok] = await p.reader.call<readonly [
                 bigint,
@@ -128,6 +130,7 @@ export class HolderRuntime {
                 throw Error('P9 holder quote unavailable');
             const threshold = (250000000000000000n * 10n ** BigInt(decimals) + price - 1n) / price;
             for (const holder of p.store.holders(l.token)) {
+              try {
                 const target = `${l.token}:dividend:${holder}`;
                 if (await p.reader.call<boolean>('Token', l.token, 'isExcluded', [holder], block)) {
                     this.db.clear(target, Number(block));
@@ -140,9 +143,11 @@ export class HolderRuntime {
                 }
                 else
                     this.db.clear(target, Number(block));
+              } catch(error) { errors.push({token:l.token,holder,error:String(error)}); }
             }
+          } catch(error) { errors.push({token:l.token,error:String(error)}); }
         }
-        return { launches: launches.length, eligible };
+        return { launches: launches.length, eligible, errors };
     }
     async dispatch(wallet: Address, submit: (action: Action) => Promise<SubmitResult>, p9?: P9Module, now = Date.now()) {
         this.db.reconcile(now);

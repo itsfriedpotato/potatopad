@@ -1,6 +1,8 @@
 import { decodeEventLog, toEventSelector, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import type { ReadRpc } from '../../core/rpc/multicall.ts';
+import type { LogFilter } from '../../core/rpc/pool.ts';
+export interface HolderRpc extends ReadRpc { getLogs(filter: LogFilter): Promise<unknown[]> }
 import { TRACKER } from './abi.ts';
 import { HolderStore } from './store.ts';
 import type { HolderSource } from './store.ts';
@@ -16,8 +18,8 @@ interface Log {
 const SHARE = toEventSelector('ShareUpdated(address,uint256,uint256)');
 export class HolderFollower {
     readonly db: HolderStore;
-    readonly rpc: ReadRpc;
-    constructor(db: HolderStore, rpc: ReadRpc) { this.db = db; this.rpc = rpc; }
+    readonly rpc: HolderRpc;
+    constructor(db: HolderStore, rpc: HolderRpc) { this.db = db; this.rpc = rpc; }
     async header(block: number) {
         const h = await this.rpc.request('eth_getBlockByNumber', ['0x' + block.toString(16), false]) as {
             hash: Hex;
@@ -61,7 +63,7 @@ export class HolderFollower {
         for (const group of groups.values())
             for (let n = 0; n < group.sources.length; n += 100) {
                 const sources = group.sources.slice(n, n + 100), head = await this.header(group.end), emitters = new Set(sources.map(s => s.source));
-                const raw = await this.rpc.request('eth_getLogs', [{ address: [...emitters], fromBlock: '0x' + group.from.toString(16), toBlock: '0x' + group.end.toString(16), topics: [SHARE] }]);
+                const raw = await this.rpc.getLogs({ address: [...emitters], fromBlock: group.from, toBlock: group.end, topics: [SHARE] });
                 if (!Array.isArray(raw))
                     throw Error('partial holder logs');
                 const seen = new Set<string>();

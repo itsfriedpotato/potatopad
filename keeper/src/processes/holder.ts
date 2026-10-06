@@ -14,6 +14,7 @@ import { GasPlanner } from '../core/gas/index.ts';
 import { raiseAlert } from '../core/alerts/index.ts';
 import { setRuntime } from '../core/api/observations.ts';
 import { createP9Runtime } from '../modules/p9/runtime.ts';
+import { holderGate } from '../modules/holders/control.ts';
 import { HolderRuntime, holderPolicy } from '../modules/holders/runtime.ts';
 const cfg = loadConfig(), ops = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? '');
 if (!ops.holderFile)
@@ -36,7 +37,7 @@ try {
     await rpc.start();
     if (abort.signal.aborted)
         throw Error('holder startup stopped');
-    const moduleGate = (module: string) => control.allowed('holders') && (module === 'holders' || module === 'p9' && policy.p9 && control.allowed('p9'));
+    const moduleGate = (module: string) => holderGate(control, policy.p9, module);
     if (cfg.send) {
         if (!cfg.sender)
             throw Error('holder send enabled without sender config');

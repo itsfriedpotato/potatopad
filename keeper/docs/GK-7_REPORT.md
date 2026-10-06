@@ -62,3 +62,11 @@ Focused14/14 tests pass, strict TypeScript passes. Broader regression run:238/23
 No positive deployed holder opportunity, live holder set coverage, real-state holder fork payout, process SIGKILL test, under-two-minute process restart measurement or mainnet runtime acceptance is claimed. The file-backed persistence test is not a kill drill. Existing sender tests cover nonce/lease mechanisms; real holder contract execution still needs coordinated local fork evidence when the audit RPC lane is available. The three pinned source files describe supported code, not a fresh bytecode census of all291 deployed trackers.
 
 First backfill is bounded and may span many ticks; status explicitly reports whether all configured source cursors caught up. Known candidates can be paid during backfill. Reorgs fail closed and require reconciliation. The configured price/factory source limitations of GK4 and P9 remain. This work needs two independent adversarial reviews before outward handoff.
+
+## Independent R1 fixes
+
+The production RpcPool rejects generic `request('eth_getLogs')`; the initial isolated follower fakes failed to expose that mismatch. HolderRpc now requires the typed `getLogs` API, and the follower uses it directly, preserving measured range windowing and endpoint failover. New integration test uses the actual RpcPool with fake transports, fails the primary, scans multiple secondary windows, commits a real decoded ShareUpdated vector and resumes its cursor. No external endpoint was contacted.
+
+The holder master gate is now independent of p6p7 (shared root fix ffca14ee). The holder daemon additionally checks the actual source module per action: tracker payouts require p6p7; P9 requires p9 plus configured P9 policy. A P9-only policy is supported without enabling P6/P7. Shared createP9Runtime adapts its request-oriented consumers centrally, including holder Transfer scans.
+
+P9 launch failures are isolated; an unavailable quote/scan on the first launch cannot block later launches. Per-holder read failures likewise remain explicit and do not delete existing queued work. The global complete-registry/all-wallet R-CR-7 guard still fails the whole P9 pass when it cannot be established. Focused suite now17/17 and strict TypeScript passes; broader238-test result above precedes these targeted fixes.

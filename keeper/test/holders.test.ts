@@ -1,3 +1,6 @@
+import type { ReadRpc } from '../src/core/rpc/multicall.ts';
+import type { LogFilter } from '../src/core/rpc/pool.ts';
+function fakeHolderRpc(rpc: ReadRpc) { return {request: rpc.request.bind(rpc), async getLogs(f:LogFilter) { return await rpc.request('eth_getLogs',[{...f,fromBlock:toHex(f.fromBlock),toBlock:toHex(f.toBlock)}]) as unknown[]; }}; }
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -29,8 +32,10 @@ function setup() {
     return { store, db, source: db.get(a(1))! };
 }
 function share(user: Address, oldShare: bigint, newShare: bigint, block = 10, index = 0) { return { address: a(1), topics: encodeEventTopics({ abi: TRACKER, eventName: 'ShareUpdated', args: { user } }) as Hex[], data: encodeAbiParameters(parseAbiParameters('uint256,uint256'), [oldShare, newShare]), blockNumber: toHex(block), transactionHash: TX, logIndex: toHex(index) }; }
-function addHolders(db: HolderStore, count: number) { for (let i = 0; i < count; i++)
-    db.store.db.run('INSERT INTO holders VALUES(?,?,?,?,?)', a(1), a(i + 100), '0', 10, 0); }
+function addHolders(db: HolderStore, count: number) {
+    for (let i = 0; i < count; i++)
+        db.store.db.run('INSERT INTO holders VALUES(?,?,?,?,?)', a(1), a(i + 100), '0', 10, 0);
+}
 function reads(f: ReturnType<typeof setup>) {
     const amounts = new Map<string, bigint>(), failed = new Set<string>();
     let balance = 1000000n, accounted = 1000000n, bank = 0n, shares = 1000n;
@@ -55,15 +60,19 @@ test('ShareUpdated sold-out holder persists and restart scans from committed cur
     const f = setup();
     let logs = [share(a(100), 0n, 10n, 10, 0), share(a(100), 10n, 0n, 10, 1)];
     const starts: string[] = [];
-    const rpc = { async request(method: string, params: unknown[]) { if (method === 'eth_getBlockByNumber')
-            return { hash: H, timestamp: '0x1' }; starts.push((params[0] as any).fromBlock); return logs; } };
-    await new HolderFollower(f.db, rpc).tick(10);
+    const rpc = { async request(method: string, params: unknown[]) {
+            if (method === 'eth_getBlockByNumber')
+                return { hash: H, timestamp: '0x1' };
+            starts.push((params[0] as any).fromBlock);
+            return logs;
+        } };
+    await new HolderFollower(f.db, fakeHolderRpc(rpc)).tick(10);
     assert.deepEqual(f.db.holders(a(1)), [a(100)]);
     assert.equal(f.store.db.get<{
         share: string;
     }>('SELECT share FROM holders')!.share, '0');
     logs = [];
-    await new HolderFollower(new HolderStore(f.store), rpc).tick(11);
+    await new HolderFollower(new HolderStore(f.store), fakeHolderRpc(rpc)).tick(11);
     assert.deepEqual(starts, ['0xa', '0xb']);
     f.store.close();
 });
@@ -71,7 +80,7 @@ test('wrong emitter, continuity gaps and reorgs refuse without advancing', async
     const f = setup();
     let hash = H, logs = [{ ...share(a(100), 0n, 1n), address: a(99) }];
     const rpc = { async request(method: string) { return method === 'eth_getBlockByNumber' ? { hash, timestamp: '0x1' } : logs; } };
-    const follower = new HolderFollower(f.db, rpc);
+    const follower = new HolderFollower(f.db, fakeHolderRpc(rpc));
     await assert.rejects(follower.tick(10), /invalid holder log/);
     assert.equal(f.db.get(a(1))!.scanned_block, null);
     logs = [share(a(100), 1n, 2n)];
@@ -144,7 +153,7 @@ test('81 queued payouts dispatch40/40/1 and all calldata recipients have distinc
     const f = setup();
     for (let i = 0; i < 81; i++)
         f.db.observe(payout(a(1), [a(100 + i)]), a(1), a(100 + i), 10, .25, 0);
-    const runtime = new HolderRuntime(f.store, { async request() { return encodeAbiParameters(parseAbiParameters('uint256'), [40n]); } }, { p6p7FromBlock: { [a(4)]: 10 }, p9: false, intervalMs: 1000, scanSpan: 1000 });
+    const runtime = new HolderRuntime(f.store, fakeHolderRpc({ async request() { return encodeAbiParameters(parseAbiParameters('uint256'), [40n]); } }), { p6p7FromBlock: { [a(4)]: 10 }, p9: false, intervalMs: 1000, scanSpan: 1000 });
     const sizes: number[] = [];
     for (let n = 0; n < 3; n++)
         await runtime.dispatch(a(9), async (action) => { sizes.push(action.targets.length); assert.equal(action.proof.length, action.targets.length); return { status: 'refused', reason: 'send-off', detail: 'synthetic' }; }, undefined, 1);
@@ -154,7 +163,7 @@ test('81 queued payouts dispatch40/40/1 and all calldata recipients have distinc
 test('zero payout simulation never submits and defers retry', async () => {
     const f = setup();
     f.db.observe(payout(a(1), [a(100)]), a(1), a(100), 10, .25, 0);
-    const runtime = new HolderRuntime(f.store, { async request() { return encodeAbiParameters(parseAbiParameters('uint256'), [0n]); } }, { p6p7FromBlock: { [a(4)]: 10 }, p9: false, intervalMs: 1000, scanSpan: 1000 });
+    const runtime = new HolderRuntime(f.store, fakeHolderRpc({ async request() { return encodeAbiParameters(parseAbiParameters('uint256'), [0n]); } }), { p6p7FromBlock: { [a(4)]: 10 }, p9: false, intervalMs: 1000, scanSpan: 1000 });
     let calls = 0;
     await assert.rejects(runtime.dispatch(a(9), async () => { calls++; throw Error('unexpected'); }, undefined, 1), /zero/);
     assert.equal(calls, 0);
@@ -180,14 +189,24 @@ test('pending targets survive zero observations; partial receipt requeues only u
     f.store.close();
 });
 test('P9 uses Token.pendingOf, retains sold-out candidates, checks every-wallet guard before planning', async () => {
-    const f = setup(), runtime = new HolderRuntime(f.store, { async request() { throw Error('unexpected'); } }, { p6p7FromBlock: {}, p9: true, intervalMs: 1000, scanSpan: 1000 });
+    const f = setup(), runtime = new HolderRuntime(f.store, fakeHolderRpc({ async request() { throw Error('unexpected'); } }), { p6p7FromBlock: {}, p9: true, intervalMs: 1000, scanSpan: 1000 });
     let blocked = false, guards = 0, follows = 0, total = 1n;
-    const module = { planner: { store: { launches: () => [{ token: a(20), escrow: a(21), quote: a(3) }], holders: () => [a(100), a(101)] }, addresses: { quoteRegistry: a(30) }, assertWallets: async () => { guards++; if (blocked)
-                throw Error('R-CR-7'); }, reader: { portal: a(99), call: async (c: string, _to: string, name: string, args: unknown[]) => { if (name === 'launchCount')
-                    return total; if (name === 'priceUsd')
-                    return [10n ** 18n, 0n, true]; assert.equal(c, 'Token'); if (name === 'isExcluded')
-                    return args[0] === a(101); if (name === 'pendingOf')
-                    return 250000n; throw Error(name); } }, external: async () => 6 }, followHolders: async () => { follows++; } } as unknown as P9Module;
+    const module = { planner: { store: { launches: () => [{ token: a(20), escrow: a(21), quote: a(3) }], holders: () => [a(100), a(101)] }, addresses: { quoteRegistry: a(30) }, assertWallets: async () => {
+                guards++;
+                if (blocked)
+                    throw Error('R-CR-7');
+            }, reader: { portal: a(99), call: async (c: string, _to: string, name: string, args: unknown[]) => {
+                    if (name === 'launchCount')
+                        return total;
+                    if (name === 'priceUsd')
+                        return [10n ** 18n, 0n, true];
+                    assert.equal(c, 'Token');
+                    if (name === 'isExcluded')
+                        return args[0] === a(101);
+                    if (name === 'pendingOf')
+                        return 250000n;
+                    throw Error(name);
+                } }, external: async () => 6 }, followHolders: async () => { follows++; } } as unknown as P9Module;
     const result = await runtime.p9(module, 1n, 10n, a(9));
     assert.equal(result.eligible, 1);
     assert.equal(follows, 1);
@@ -196,7 +215,8 @@ test('P9 uses Token.pendingOf, retains sold-out candidates, checks every-wallet 
     blocked = true;
     await assert.rejects(runtime.p9(module, 1n, 11n, a(9)), /R-CR-7/);
     assert.equal(follows, 1);
-    blocked = false; total = 2n;
+    blocked = false;
+    total = 2n;
     await assert.rejects(runtime.p9(module, 1n, 12n, a(9)), /registry incomplete/);
     f.store.close();
 });
@@ -206,7 +226,7 @@ test('file-backed restart restores source cursor and pending jobs; same wallet c
     try {
         const db = new HolderStore(first);
         db.register({ source: a(1), token: a(2), payout: a(3), portal: a(4), fromBlock: 10 }, 0);
-        await new HolderFollower(db, { async request(method) { return method === 'eth_getBlockByNumber' ? { hash: H, timestamp: '0x1' } : [share(a(100), 0n, 1n)]; } }).tick(10);
+        await new HolderFollower(db, fakeHolderRpc({ async request(method) { return method === 'eth_getBlockByNumber' ? { hash: H, timestamp: '0x1' } : [share(a(100), 0n, 1n)]; } })).tick(10);
         db.observe(payout(a(1), [a(100)]), a(1), a(100), 10, .25, 0);
         first.close();
         first = Store.open(path);
@@ -232,9 +252,45 @@ test('file-backed restart restores source cursor and pending jobs; same wallet c
 test('failure before cursor commit rolls back shareholder set atomically', async () => {
     const f = setup();
     f.store.db.exec("CREATE TRIGGER reject_holder_cursor BEFORE UPDATE OF scanned_block ON holder_sources BEGIN SELECT RAISE(ABORT,'cursor write failed'); END");
-    const follower = new HolderFollower(f.db, { async request(method) { return method === 'eth_getBlockByNumber' ? { hash: H, timestamp: '0x1' } : [share(a(100), 0n, 10n)]; } });
+    const follower = new HolderFollower(f.db, fakeHolderRpc({ async request(method) { return method === 'eth_getBlockByNumber' ? { hash: H, timestamp: '0x1' } : [share(a(100), 0n, 10n)]; } }));
     await assert.rejects(follower.tick(10), /cursor write failed/);
     assert.equal(f.db.get(a(1))!.scanned_block, null);
     assert.equal(f.db.holders(a(1)).length, 0);
     f.store.close();
+});
+test('production RpcPool log windowing/failover feeds holder cursor and resumes without generic request',async()=>{
+    const {RpcPool}=await import('../src/core/rpc/pool.ts');
+    const {FakeEndpoint,FakeClock,fakeNet,CHAIN_ID}=await import('./fakes/arc.ts');
+    const clock=new FakeClock(),primary=new FakeEndpoint('https://holder-primary.test',{rangeLimit:1000}),secondary=new FakeEndpoint('https://holder-secondary.test',{rangeLimit:100});
+    const net=fakeNet(primary,secondary);let live=false,failed=false;const spans:number[]=[];
+    const pool=new RpcPool({chainId:CHAIN_ID,endpoints:[primary,secondary].map((e,i)=>({url:e.url,priority:i,canSend:false})),now:clock.now,sleep:clock.sleep,random:()=>.5,
+        transport:async(url,body,timeout)=>{
+            const q=JSON.parse(body);
+            if(live&&!Array.isArray(q)&&q.method==='eth_getBlockByNumber')return {status:200,body:JSON.stringify({jsonrpc:'2.0',id:q.id,result:{hash:H,timestamp:'0x1'}})};
+            if(live&&!Array.isArray(q)&&q.method==='eth_getLogs'){
+                if(url===primary.url&&!failed){failed=true;return {status:503,body:'unavailable'};}
+                const filter=q.params[0],from=Number(BigInt(filter.fromBlock)),to=Number(BigInt(filter.toBlock));spans.push(to-from+1);
+                const logs=from<=10&&to>=10?[{...share(a(100),0n,1n),blockHash:H,transactionIndex:'0x0'}]:[];
+                return {status:200,body:JSON.stringify({jsonrpc:'2.0',id:q.id,result:logs})};
+            }
+            return net(url,body,timeout);
+        }});
+    await pool.start();live=true;await assert.rejects(pool.request('eth_getLogs',[]),/use getLogs/);
+    const f=setup();await new HolderFollower(f.db,pool).tick(1500,2000);
+    assert.equal(f.db.get(a(1))!.scanned_block,1500);assert.deepEqual(f.db.holders(a(1)),[a(100)]);assert.ok(spans.length>1);assert.ok(pool.stats.failovers>0);
+    await new HolderFollower(f.db,pool).tick(1501,2000);assert.equal(f.db.get(a(1))!.scanned_block,1501);f.store.close();
+});
+test('holder master allows P9-only while P6 gate remains mandatory for tracker sends',async()=>{
+    const {holderGate}=await import('../src/modules/holders/control.ts');
+    const flags:Record<string,boolean>={holders:true,p6p7:false,p9:true},control={allowed:(name:string)=>flags[name]===true};
+    assert.equal(holderGate(control,true,'p9'),true);assert.equal(holderGate(control,true,'holders'),false);
+    flags.holders=false;assert.equal(holderGate(control,true,'p9'),false);flags.holders=true;flags.p9=false;assert.equal(holderGate(control,true,'p9'),false);
+});
+test('P9 first-launch price failure cannot starve healthy later launch or erase earlier queued work',async()=>{
+    const f=setup(),runtime=new HolderRuntime(f.store,fakeHolderRpc({async request(){throw Error('unexpected');}}),{p6p7FromBlock:{},p9:true,intervalMs:1000,scanSpan:1000});
+    const launches=[{token:a(20),escrow:a(21),quote:a(3)},{token:a(30),escrow:a(31),quote:a(4)}];
+    const module={planner:{store:{launches:()=>launches,holders:()=>[a(100)]},addresses:{quoteRegistry:a(40)},assertWallets:async()=>{},reader:{portal:a(99),call:async(_c:string,_to:string,name:string,args:unknown[])=>{
+        if(name==='launchCount')return 2n;if(name==='priceUsd')return [10n**18n,0n,args[0]!==a(3)];if(name==='isExcluded')return false;if(name==='pendingOf')return 250000n;throw Error(name);
+    }},external:async()=>6},followHolders:async()=>{}} as unknown as P9Module;
+    const result=await runtime.p9(module,1n,10n,a(9));assert.equal(result.errors.length,1);assert.equal(result.eligible,1);assert.equal(f.db.due()[0]!.source,a(31));f.store.close();
 });
