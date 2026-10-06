@@ -52,6 +52,7 @@ export interface JournalRow {
   action_id: string;
   to_addr: string;
   calldata: string;
+  value: string;
   gas: number;
   gas_price: string;
   proof: string;
@@ -69,6 +70,7 @@ export interface JournalRow {
 }
 
 export interface NewRow {
+  value?: bigint;
   wallet: string;
   nonce: number;
   hash: string;
@@ -177,6 +179,7 @@ export class Journal {
 
   /** Insert BEFORE broadcast: pending, out = 1, send_status unknown. */
   insert(r: NewRow): number {
+    if ((r.value ?? 0n) < 0n) throw new JournalError("negative native value");
     const now = this.#now();
     return this.store.tx((db) => {
       if (r.replaces === undefined) {
@@ -190,10 +193,10 @@ export class Journal {
       if (taken && taken.n > 0 && r.replaces === undefined) throw new JournalError(`nonce ${r.nonce} of ${r.wallet} is already in use`);
       const res = db.run(
         `INSERT INTO tx_journal (chain_id, wallet, nonce, hash, raw, targets, state, created_at, updated_at,
-           module, kind, action_id, to_addr, calldata, gas, gas_price, proof, replaces, out, send_status, broadcasts)
-         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'unknown', 0)`,
+           module, kind, action_id, to_addr, calldata, gas, gas_price, proof, replaces, value, out, send_status, broadcasts)
+         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'unknown', 0)`,
         this.chainId, r.wallet, r.nonce, r.hash.toLowerCase(), r.raw, JSON.stringify(r.targets), now, now,
-        r.module, r.kind, r.actionId, r.to.toLowerCase(), r.data, Number(r.gas), r.gasPrice.toString(), JSON.stringify(r.proof), r.replaces ?? null,
+        r.module, r.kind, r.actionId, r.to.toLowerCase(), r.data, Number(r.gas), r.gasPrice.toString(), JSON.stringify(r.proof), r.replaces ?? null, (r.value ?? 0n).toString(),
       );
       return Number(res.lastInsertRowid);
     });
@@ -226,7 +229,7 @@ export class Journal {
    * verdict) and every other PENDING row at the same nonce becomes replaced by
    * it. Dropped rows stay dropped: they never reached a node.
    */
-  markIncluded(id: number, block: number, receiptStatus: 0 | 1, verdict: Verdict, verify: { proved: string[]; unproved: string[] }): void {
+  markIncluded(id: number, block: number, receiptStatus: 0 | 1, verdict: Verdict, verify: { proved: string[]; unproved: string[]; details?: unknown }): void {
     const now = this.#now();
     this.store.tx((db) => {
       const r = db.get<JournalRow>("SELECT * FROM tx_journal WHERE id = ?", id);

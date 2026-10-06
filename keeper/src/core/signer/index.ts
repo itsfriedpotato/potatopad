@@ -52,6 +52,7 @@ export function readPasswordFile(path: string): Secret {
 export type PasswordSource = { file: string } | Secret;
 
 export interface UnsignedTx {
+  value?: bigint;
   nonce: number;
   to: `0x${string}`;
   data: `0x${string}`;
@@ -98,7 +99,7 @@ export class Signer {
         type: "legacy",
         to: tx.to,
         data: tx.data,
-        value: 0n,
+        value: tx.value ?? 0n,
         nonce: tx.nonce,
         gas: tx.gas,
         gasPrice: tx.gasPrice,

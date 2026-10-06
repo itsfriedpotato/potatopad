@@ -44,13 +44,14 @@ import type { GasRefusalReason } from "../gas/index.ts";
 import { Journal } from "../journal/index.ts";
 import type { JournalRow, SendStatus } from "../journal/index.ts";
 import { verifyReceipt } from "../verify/index.ts";
-import type { ProofRequirement, ReceiptLike, Verdict } from "../verify/index.ts";
+import type { ProofRequirement, ReceiptLike, Verdict, VerifyResult } from "../verify/index.ts";
 import { raiseAlert } from "../alerts/index.ts";
 import { WalletLease, LeaseLost } from "./lease.ts";
 
 export { WalletLease, LeaseHeld, LeaseLost } from "./lease.ts";
 
 export interface Action {
+  value?: bigint;
   module: string;
   kind: string;
   to: `0x${string}`;
@@ -99,7 +100,16 @@ export const DEFAULT_LANE_OPTIONS: LaneOptions = {
   foreignGraceMs: 10_000,
 };
 
+export interface SemanticVerifier {
+  validate(action: Action, wallet: string): void;
+  /** Semantic execution at the final signed gas limit; mandatory for P9. */
+  preflight?(action: Action, wallet: string, gas: bigint): Promise<void>;
+  verify(receipt: ReceiptLike, proof: ProofRequirement[], kind: string): VerifyResult;
+}
+
 export interface LaneDeps {
+  /** P9 is fail-closed without its semantic verifier, including after restart. */
+  semanticVerifiers?: Readonly<Record<string, SemanticVerifier>>;
   store: Store;
   pool: RpcPool;
   journal: Journal;
@@ -204,7 +214,15 @@ export class Lane {
     if (this.#halted) return refused("halted", this.#halted);
     if (!this.#d.gate()) return refused("send-off", "KEEPER_SEND is off");
     if (!lease.held()) return refused("lease-lost", "this process does not hold the wallet lease");
+    if ((a.value ?? 0n) < 0n) return refused("no-proof-declared", "negative native value");
+    if ((a.value ?? 0n) > 0n && (a.module !== "ops" || a.kind !== "native-topup")) return refused("no-proof-declared", "native value requires explicit ops topup");
     if (a.proof.length === 0) return refused("no-proof-declared", `${a.module}/${a.kind} declares no proving event`);
+    if (a.module === "p9" || a.kind === "native-topup" || (a.value ?? 0n) !== 0n || a.proof.some(p => p.semantic !== undefined)) {
+      const verifier = this.#d.semanticVerifiers?.[a.module];
+      if (!verifier) return refused("no-proof-declared", "semantic verifier not installed");
+      try { verifier.validate(a, this.wallet); }
+      catch (error) { return refused("no-proof-declared", String(error)); }
+    }
     try {
       await this.#reconcile();
       if (this.#halted) return refused("halted", this.#halted);
@@ -225,13 +243,22 @@ export class Lane {
         this.#foreign(nonce, `the mempool holds ${pendingCount - nonce} transaction(s) from this wallet at or after nonce ${nonce} that this journal never signed`);
         return refused("halted", this.#halted!);
       }
-      const plan = await gas.plan({ from: this.wallet, to: a.to, data: a.data });
-      const signed = await signer.sign({ nonce, to: a.to, data: a.data, gas: plan.gas, gasPrice: plan.gasPrice });
+      const plan = await gas.plan({ from: this.wallet, to: a.to, data: a.data, value: a.value ?? 0n });
+      // P9 capped subcalls enforce gasleft guards. gasUsed × margin can be
+      // below the gas needed to reach those guards even when the call is cheap.
+      // Reserve the configured ceiling, then prove execution at that exact limit.
+      if (a.module === "p9") {
+        plan.gas = gas.limits.maxGas;
+        plan.balance = await gas.assertFunded(this.wallet, plan.gas, plan.gasPrice, a.value ?? 0n);
+        plan.maxCost = plan.gas * plan.gasPrice;
+      }
+      await this.#preflight(a, plan.gas);
+      const signed = await signer.sign({ nonce, to: a.to, data: a.data, value: a.value ?? 0n, gas: plan.gas, gasPrice: plan.gasPrice });
       if (!lease.held()) return refused("lease-lost", "lease lost while signing; the signed transaction was discarded unsent");
       const actionId = a.actionId ?? randomUUID();
       const id = journal.insert({
         wallet: this.wallet, nonce, hash: signed.hash, raw: signed.raw, targets: a.targets, module: a.module, kind: a.kind,
-        actionId, to: a.to, data: a.data, gas: plan.gas, gasPrice: plan.gasPrice, proof: a.proof,
+        actionId, to: a.to, data: a.data, value: a.value ?? 0n, gas: plan.gas, gasPrice: plan.gasPrice, proof: a.proof,
       });
       this.stats.submitted++;
       log.info("tx journaled", { nonce, hash: signed.hash, module: a.module, kind: a.kind, gas: plan.gas, gasPrice: plan.gasPrice, simulatedGas: plan.simulatedGas });
@@ -340,6 +367,7 @@ export class Lane {
     for (const r of [...group].reverse()) {
       const rc = await pool.findFirst<ReceiptLike & { transactionHash: string }>("eth_getTransactionReceipt", [r.hash]);
       if (rc) {
+        if (rc.transactionHash.toLowerCase() !== r.hash.toLowerCase()) throw new Error("receipt transaction hash mismatch");
         this.#included(r, rc);
         return;
       }
@@ -395,6 +423,16 @@ export class Lane {
     await this.#broadcast(row.id);
   }
 
+  async #preflight(action: Action, gas: bigint): Promise<void> {
+    const verifier = this.#d.semanticVerifiers?.[action.module];
+    if (action.module === "p9" && !verifier?.preflight)
+      throw new GasRefusal("simulated-revert", "P9 requires final-gas semantic simulation");
+    if (verifier) {
+      verifier.validate(action, this.wallet);
+      await verifier.preflight?.(action, this.wallet, gas);
+    }
+  }
+
   /** Same-nonce replacement with a fee bump. Re-simulates; a reverting action is replaced by a cancel. */
   async #replace(nonce: number, group: JournalRow[], newest: JournalRow, market: bigint): Promise<void> {
     const { journal, gas, signer, store, log } = this.#d;
@@ -410,14 +448,18 @@ export class Lane {
     let kind = newest.kind;
     let to = newest.to_addr as `0x${string}`;
     let data = newest.calldata as `0x${string}`;
+    let value = BigInt(newest.value);
     let proof = newest.proof;
     let g: bigint;
     if (kind === "cancel") g = CANCEL_GAS;
     else
       try {
-        const sim = await gas.simulate({ from: this.wallet, to, data });
+        const sim = await gas.simulate({ from: this.wallet, to, data, value });
         const fresh = gas.gasFor(sim);
         g = fresh > BigInt(newest.gas) ? fresh : BigInt(newest.gas);
+        if (newest.module === "p9") g = gas.limits.maxGas;
+        await this.#preflight({ module: newest.module, kind, to, data, value,
+          targets: JSON.parse(newest.targets), proof: JSON.parse(proof) }, g);
       } catch (e) {
         if (!(e instanceof GasRefusal)) throw e;
         if (e.reason !== "simulated-revert") return stuck(e.message);
@@ -425,20 +467,21 @@ export class Lane {
         kind = "cancel";
         to = this.wallet;
         data = "0x";
+        value = 0n;
         proof = "[]";
         g = CANCEL_GAS;
       }
     try {
-      await gas.assertFunded(this.wallet, g, bumped);
+      await gas.assertFunded(this.wallet, g, bumped, value);
     } catch (e) {
       if (e instanceof GasRefusal) return stuck(e.message);
       throw e;
     }
-    const signed = await signer.sign({ nonce, to, data, gas: g, gasPrice: bumped });
+    const signed = await signer.sign({ nonce, to, data, value, gas: g, gasPrice: bumped });
     if (!this.#d.lease.held()) return;
     const id = journal.insert({
       wallet: this.wallet, nonce, hash: signed.hash, raw: signed.raw, targets: JSON.parse(newest.targets) as string[],
-      module: newest.module, kind, actionId: newest.action_id, to, data, gas: g, gasPrice: bumped,
+      module: newest.module, kind, actionId: newest.action_id, to, data, value, gas: g, gasPrice: bumped,
       proof: JSON.parse(proof) as ProofRequirement[], replaces: newest.id,
     });
     if (kind === "cancel") this.stats.cancels++;
@@ -450,9 +493,16 @@ export class Lane {
 
   #included(row: JournalRow, rc: ReceiptLike): void {
     const { journal, store, log } = this.#d;
-    const v = verifyReceipt(rc, JSON.parse(row.proof) as ProofRequirement[], row.kind);
+    const proof = JSON.parse(row.proof) as ProofRequirement[];
+    const requiresSemantic = row.module === "p9" || row.kind === "native-topup" || BigInt(row.value) !== 0n || proof.some(p => p.semantic !== undefined);
+    const verifier = this.#d.semanticVerifiers?.[row.module];
+    const v: VerifyResult = row.kind === "cancel" ? verifyReceipt(rc, proof, row.kind)
+      : requiresSemantic
+        ? verifier ? verifier.verify(rc, proof, row.kind)
+          : { verdict: "no-proof", proved: [], unproved: JSON.parse(row.targets) as string[] }
+        : verifyReceipt(rc, proof, row.kind);
     const block = hexNum(rc.blockNumber);
-    journal.markIncluded(row.id, block, rc.status === "0x1" ? 1 : 0, v.verdict, { proved: v.proved, unproved: v.unproved });
+    journal.markIncluded(row.id, block, rc.status === "0x1" ? 1 : 0, v.verdict, { proved: v.proved, unproved: v.unproved, ...(v.details === undefined ? {} : { details: v.details }) });
     this.stats.included++;
     log.info("tx included", { nonce: row.nonce, hash: row.hash, block, verdict: v.verdict });
     if (v.verdict === "no-proof" || v.verdict === "partial")

@@ -1,0 +1,57 @@
+import { isAddress, zeroAddress } from 'viem';
+import type { Address } from 'viem';
+import type { Store } from '../../core/store/index.ts';
+import { P9Reader } from './read.ts';
+import type { ReadRpc } from './read.ts';
+import { P9Store } from './persistence.ts';
+import { P9Planner } from './planner.ts';
+import { P9Module } from './module.ts';
+import { P9Simulator, createP9Verifier } from './simulation.ts';
+
+/** Explicit operator deployment bindings. Undefined configuration means disabled. */
+export function createP9Runtime(input: {
+    rpc: ReadRpc;
+    store: Store;
+    params: unknown;
+    wallets: readonly Address[];
+    maxGas: bigint;
+}) {
+    const p = input.params;
+    if (!p || typeof p !== 'object' || Array.isArray(p)) throw Error('P9 params required');
+    const params = p as Record<string, unknown>;
+    const addressKeys = ['portal', 'executor', 'router', 'creatorRegistry', 'desk', 'lineControl', 'quoteRegistry'] as const;
+    const allowed = new Set<string>([...addressKeys, 'deploymentBlock', 'floorRaw', 'creatorEpochPage']);
+    for (const key of Object.keys(params)) if (!allowed.has(key)) throw Error(`unknown P9 param: ${key}`);
+    const address = (key: string): Address => {
+        const value = params[key];
+        if (typeof value !== 'string' || !isAddress(value) || value.toLowerCase() === zeroAddress)
+            throw Error(`invalid P9 ${key}`);
+        return value.toLowerCase() as Address;
+    };
+    const integer = (value: unknown, key: string): bigint => {
+        if (typeof value !== 'string' || !/^(0|[1-9][0-9]*)$/.test(value)) throw Error(`P9 ${key} must be decimal string`);
+        return BigInt(value);
+    };
+    const deploymentBlock = integer(params.deploymentBlock, 'deploymentBlock');
+    const raw = params.floorRaw;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length === 0)
+        throw Error('P9 floorRaw requires explicit quote and constituent floors');
+    const floorRaw: Record<string, bigint> = {};
+    for (const [quote, value] of Object.entries(raw)) {
+        if (!isAddress(quote) || quote.toLowerCase() === zeroAddress || floorRaw[quote.toLowerCase()] !== undefined)
+            throw Error('invalid/duplicate P9 floor address');
+        floorRaw[quote.toLowerCase()] = integer(value, 'floorRaw');
+    }
+    const reader = new P9Reader(input.rpc, address('portal'));
+    const store = new P9Store(input.store);
+    const addresses = {
+        executor: address('executor'), router: address('router'), creatorRegistry: address('creatorRegistry'),
+        desk: address('desk'), lineControl: address('lineControl'), quoteRegistry: address('quoteRegistry'),
+    };
+    const creatorEpochPage = params.creatorEpochPage ?? 2;
+    if (typeof creatorEpochPage !== 'number') throw Error('P9 creatorEpochPage must be an integer');
+    const planner = new P9Planner(reader, store, addresses, input.wallets, {
+        floorRaw, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage,
+    }, new P9Simulator(input.rpc, input.maxGas));
+    return { module: new P9Module(planner), store, reader, deploymentBlock, verifier: createP9Verifier(input.rpc) };
+}

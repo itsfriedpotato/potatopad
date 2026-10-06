@@ -24,6 +24,8 @@ export interface ProofRequirement {
   /** The emitting contract. */
   address: string;
   topic0: string;
+  /** Durable module-specific proof descriptor; interpreted only by its registered verifier. */
+  semantic?: string;
   /** Optional filters on topic1..topic3; null matches anything. */
   topics?: (string | null)[];
 }
@@ -33,13 +35,14 @@ export type Verdict = "proved" | "partial" | "no-proof" | "reverted" | "cancel";
 export interface ReceiptLike {
   status: string; // "0x1" | "0x0"
   blockNumber: string;
-  logs: { address: string; topics: string[] }[];
+  logs: { address: string; topics: string[]; data?: string }[];
 }
 
 export interface VerifyResult {
   verdict: Verdict;
   proved: string[];
   unproved: string[];
+  details?: unknown;
 }
 
 const lc = (s: string) => s.toLowerCase();

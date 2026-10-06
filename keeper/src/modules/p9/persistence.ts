@@ -1,0 +1,74 @@
+import { decodeEventLog, isAddress, zeroAddress } from 'viem';
+import type { Address, Hex } from 'viem';
+import type { Store } from '../../core/store/index.ts';
+import { event } from './abi.ts';
+import type { Launch, Log } from './read.ts';
+const stringify = (v: unknown) => JSON.stringify(v, (_k, x) => typeof x === 'bigint' ? x.toString() : x);
+const number = (v: bigint) => { const n = Number(v); if (!Number.isSafeInteger(n) || n < 0)
+    throw Error('unsafe block/index'); return n; };
+export class P9Store {
+    readonly store: Store;
+    constructor(store: Store) { this.store = store; }
+    launches(): Launch[] { return this.store.db.all<{
+        record: string;
+    }>('SELECT record FROM p9_launches ORDER BY portal,launch_index').map(r => { const l = JSON.parse(r.record); return { ...l, positionId: BigInt(l.positionId) } as Launch; }); }
+    cursor(portal: Address): bigint { return BigInt(this.store.getCursor('p9', 'portal', portal.toLowerCase()) ?? 0); }
+    savePage(portal: Address, start: bigint, total: bigint, rows: Launch[], block: bigint, blockHash?: Hex): void {
+        if (start !== this.cursor(portal) || start + BigInt(rows.length) > total)
+            throw Error('noncontiguous discovery page');
+        if (new Set(rows.map(r => r.token.toLowerCase())).size !== rows.length)
+            throw Error('duplicate page token');
+        this.store.tx(db => {
+            rows.forEach((row, i) => {
+                const normalized = { ...row, token: row.token.toLowerCase(), hook: row.hook.toLowerCase(), escrow: row.escrow.toLowerCase(), locker: row.locker.toLowerCase(), quote: row.quote.toLowerCase(), poolId: row.poolId.toLowerCase() };
+                db.run('INSERT INTO p9_launches(portal,launch_index,token,pool_id,record,block) VALUES(?,?,?,?,?,?)', portal.toLowerCase(), number(start) + i, normalized.token, normalized.poolId, stringify(normalized), number(block));
+            });
+            this.store.setCursor('p9', 'portal', portal.toLowerCase(), number(start) + rows.length);
+            if (blockHash)
+                db.run('INSERT INTO p9_anchors(name,block,block_hash) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET block=excluded.block,block_hash=excluded.block_hash', portal.toLowerCase(), number(block), blockHash.toLowerCase());
+        });
+    }
+    scan(token: Address) { return this.store.db.get<{
+        block: number;
+        block_hash: string;
+    }>('SELECT block,block_hash FROM p9_scans WHERE token=?', token.toLowerCase()); }
+    holders(token: Address): Address[] { return this.store.db.all<{
+        holder: Address;
+    }>('SELECT holder FROM holders WHERE source=? ORDER BY holder', token.toLowerCase()).map(r => r.holder); }
+    /** Caller verifies prior hash and obtains all logs for the inclusive range before this atomic advance. */
+    applyTransfers(token: Address, from: bigint, to: bigint, hash: Hex, logs: readonly Log[], deploymentBlock: bigint): void {
+        const old = this.scan(token), expected = old ? BigInt(old.block) + 1n : deploymentBlock;
+        if (from !== expected || to < from || !/^0x[0-9a-fA-F]{64}$/.test(hash))
+            throw Error('noncontiguous holder scan');
+        const addresses = new Set<Address>();
+        for (const log of logs) {
+            if (log.address.toLowerCase() !== token.toLowerCase() || log.removed || log.blockNumber === undefined || BigInt(log.blockNumber) < from || BigInt(log.blockNumber) > to)
+                throw Error('foreign/noncanonical transfer log');
+            const { args } = decodeEventLog({ abi: [event('Token', 'Transfer')], topics: log.topics as [
+                    Hex,
+                    ...Hex[]
+                ], data: log.data, strict: true });
+            const a = args as unknown as {
+                from: Address;
+                to: Address;
+            };
+            for (const holder of [a.from, a.to])
+                if (holder.toLowerCase() !== zeroAddress && isAddress(holder))
+                    addresses.add(holder.toLowerCase() as Address);
+        }
+        this.store.tx(db => {
+            for (const holder of addresses)
+                db.run('INSERT INTO holders(source,holder,share,changed_block,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(source,holder) DO UPDATE SET changed_block=excluded.changed_block,updated_at=excluded.updated_at', token.toLowerCase(), holder, '0', number(to), Date.now());
+            db.run('INSERT INTO p9_scans(token,block,block_hash) VALUES(?,?,?) ON CONFLICT(token) DO UPDATE SET block=excluded.block,block_hash=excluded.block_hash', token.toLowerCase(), number(to), hash.toLowerCase());
+        });
+    }
+    due(token: Address, group: 0 | 1, block: bigint): boolean {
+        const row = this.store.db.get<{
+            next_block: number;
+        }>('SELECT next_block FROM p9_groups WHERE token=? AND group_id=?', token.toLowerCase(), group);
+        return !row || BigInt(row.next_block) <= block;
+    }
+    schedule(token: Address, group: 0 | 1, next: bigint, reason: string): void {
+        this.store.db.run('INSERT INTO p9_groups(token,group_id,next_block,reason) VALUES(?,?,?,?) ON CONFLICT(token,group_id) DO UPDATE SET next_block=excluded.next_block,reason=excluded.reason', token.toLowerCase(), group, number(next), reason);
+    }
+}
