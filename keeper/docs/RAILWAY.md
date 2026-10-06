@@ -10,6 +10,8 @@ Volumes are mounted at runtime as root ([Railway volumes](https://docs.railway.c
 
 The platform restart policy is ALWAYS ([config reference](https://docs.railway.com/config-as-code/reference)). Do not configure a platform HTTP health path unless Railway can supply the required bearer token. `/healthz` and `/status` retain authentication; use an authenticated external monitor for availability and stale-heartbeat detection. A process restart alone does not prove useful work or chain coverage.
 
+The image ships the keyless operator commands that need the volume: `scripts/handoff-check.ts`, `scripts/lane-resume.ts`, `scripts/registry-quarantine.ts`, plus the read-only `scripts/probe.ts` and `scripts/finality-probe.ts` (2026-10-06c). Run them in the service container with the service's `KEEPER_DB_PATH`. CI job `image` in `.github/workflows/keeper.yml` builds this Dockerfile and runs the handoff-check inside it with `KEEPER_SEND=0`, no keys, no network and a throwaway volume; it had not run on GitHub when written.
+
 Validation is local: supervisor child termination/restart and shutdown tests. Actual Railway deployment count is zero; image build, volume mounting, platform restarts, ingress and deployment handover remain operator acceptance checks. No account, deployment, or mainnet action was performed.
 
 
