@@ -10,17 +10,17 @@ import { Store, StoreError, MIGRATIONS_DIR, readMigrations } from "../src/core/s
 const here = dirname(fileURLToPath(import.meta.url));
 const tmp = () => mkdtempSync(join(tmpdir(), "gk-store-"));
 
-const PRD_TABLES = ["launches", "cursors", "holders", "dirty", "targets", "tx_journal", "prices", "heartbeats", "alerts"];
+const PRD_TABLES = ["launches", "cursors", "holders", "dirty", "targets", "tx_journal", "prices", "heartbeats", "alerts", "p8_launches", "p8_cursors", "p8_values", "ledger_heads", "ledger_logs", "ledger_bindings", "ledger_candidates"];
 
 describe("store: migrations", () => {
-  test("001–009 create every GK-PRD §8 table, STRICT, in WAL mode", () => {
+  test("001–011 create every GK-PRD §8 table, STRICT, in WAL mode", () => {
     const d = tmp();
     const s = Store.open(join(d, "k.sqlite"));
     const tables = s.db.all<{ name: string; strict: number }>("SELECT name, strict FROM pragma_table_list WHERE schema = 'main' AND name NOT LIKE 'sqlite_%'");
     for (const t of PRD_TABLES) assert.ok(tables.some((x) => x.name === t && x.strict === 1), `${t} STRICT`);
     assert.equal(s.db.get<{ journal_mode: string }>("PRAGMA journal_mode")!.journal_mode, "wal");
     assert.equal(s.db.get<{ synchronous: number }>("PRAGMA synchronous")!.synchronous, 2, "FULL");
-    assert.equal(s.applied.length, 9);
+    assert.equal(s.applied.length, 11);
     s.close();
     rmSync(d, { recursive: true });
   });
@@ -41,7 +41,7 @@ describe("store: migrations", () => {
     s.close();
     s = Store.open(f);
     assert.equal(s.getCursor("p6p7", "topic", "0xabc"), 100);
-    assert.equal(s.db.all("SELECT * FROM schema_migrations").length, 9);
+    assert.equal(s.db.all("SELECT * FROM schema_migrations").length, 11);
     s.close();
     rmSync(d, { recursive: true });
   });
