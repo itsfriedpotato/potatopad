@@ -149,7 +149,7 @@ test('unknown emitters retain raw evidence and publisher cadence survives restar
     }
 });
 test('legacy discovery retries incomplete reads and binds actual tracker payout currency', async () => {
-    const f = setup(), monitor = new LegacyMonitor(f.db, { async request() { throw Error('unexpected'); }, async getLogs() { return []; } }, nullLogger);
+    const f = setup(), monitor = new LegacyMonitor(f.db, { async request() { return { hash: H, timestamp: '0x1' }; }, async getLogs() { return []; } }, nullLogger);
     f.db.candidate(a(1));
     let fail = true;
     monitor.reader.read = async (calls) => calls.map(c => { const { functionName } = decodeFunctionData({ abi: DISCOVERY_ABI, data: c.data }); const addresses: Record<string, Address> = { treasury: TREASURY, token: a(2), quoteAsset: USDC, rewardTracker: a(9), payoutAsset: a(99) }; const value = addresses[functionName]; return { success: !!value && !(fail && functionName === 'quoteAsset'), data: value ? encodeFunctionResult({ abi: DISCOVERY_ABI, functionName: functionName as 'treasury', result: value }) : '0x' }; });
@@ -274,4 +274,39 @@ test('failed publication cannot consume30-minute publish slot or replace existin
         f.store.close();
         rmSync(dir, { recursive: true });
     }
+});
+test('reorg invalidates dynamic roots and aliases for canonical asset rebinding', async () => {
+    const f = setup(); let fork = false;
+    const c = new LedgerCrawler(f.db, { async request(_m,p) { return { hash: fork && p[0] !== '0xa' ? H2 : H, timestamp:'0x1' }; }, async getLogs() { return [{...log(),blockHash:fork?H2:H}]; } });
+    await c.seed(); await c.tick('fees',11);
+    f.db.bind(binding()); f.db.bind({...binding('tracker'),emitter:a(9),parent:a(1)});
+    fork=true; await c.tick('fees',11);
+    assert.equal(f.db.binding(a(1)),undefined); assert.equal(f.db.binding(a(9)),undefined);
+    assert.equal(f.store.db.all('SELECT * FROM ledger_candidates').length,2);
+    assert.throws(()=>f.db.assertPublishable(),/coverage invalid/);
+    await c.tick('fees',11);
+    f.db.bind({...binding(),quote:a(99)});
+    f.db.bind({...binding('tracker'),emitter:a(9),parent:a(1),quote:a(98)});
+    assert.equal(f.db.binding(a(1))!.quote,a(99)); assert.equal(f.db.binding(a(9))!.quote,a(98));
+    f.db.assertPublishable(); f.store.close();
+});
+test('baseline refusal persists publication block across runtime recreation and force', async () => {
+    const f=setup(),dir=mkdtempSync(join(tmpdir(),'ledger-invalid-')),path=join(dir,'data.js'); let fork=false;
+    const c=new LedgerCrawler(f.db,{async request(){return {hash:fork?H2:H,timestamp:'0x1'};},async getLogs(){return [log()];}});
+    try {
+        await c.seed(); await c.tick('fees',11); f.db.bind(binding()); publish(f.db,path,100);
+        const before=readFileSync(path,'utf8'); fork=true;
+        await assert.rejects(c.tick('fees',12),/baseline/);
+        assert.throws(()=>publish(new LedgerStore(f.store),path,1800100,true),/coverage invalid/);
+        assert.equal(readFileSync(path,'utf8'),before);
+        fork=false; await c.tick('fees',11); assert.equal(publish(f.db,path,1800100),true);
+    } finally { f.store.close(); rmSync(dir,{recursive:true,force:true}); }
+});
+test('discovery reorg between binding reads refuses both root and alias atomically', async () => {
+    const f=setup(); let headers=0;
+    const monitor=new LegacyMonitor(f.db,{async request(){return {hash:++headers===1?H:H2,timestamp:'0x1'};},async getLogs(){return[];}},nullLogger);
+    f.db.candidate(a(1));
+    monitor.reader.read=async calls=>calls.map(c=>{const {functionName}=decodeFunctionData({abi:DISCOVERY_ABI,data:c.data});const values:Record<string,Address>={treasury:TREASURY,token:a(2),quoteAsset:USDC,rewardTracker:a(9),payoutAsset:a(99)};const v=values[functionName];return {success:!!v,data:v?encodeFunctionResult({abi:DISCOVERY_ABI,functionName:'treasury',result:v}):'0x'};});
+    const result=await monitor.discover(11,10,0);assert.equal(result.resolved,0);assert.match(result.errors[0]!.error,/pin changed/);
+    assert.equal(f.db.binding(a(1)),undefined);assert.equal(f.db.binding(a(9)),undefined);f.store.close();
 });

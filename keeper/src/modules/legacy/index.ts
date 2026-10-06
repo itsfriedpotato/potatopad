@@ -5,6 +5,7 @@ import { importedLedger } from '../../core/store/import.ts';
 import { setRuntime } from '../../core/api/observations.ts';
 import { raiseAlert } from '../../core/alerts/index.ts';
 import type { Logger } from '../../core/log/index.ts';
+import { LedgerCrawler } from '../ledger/crawler.ts';
 import { LedgerStore } from '../ledger/store.ts';
 import type { Binding, LedgerRpc } from '../ledger/types.ts';
 import { TREASURY, P8_PORTAL, V3, USDC } from '../ledger/constants.ts';
@@ -56,6 +57,11 @@ export class LegacyMonitor {
                     resolved++;
                     continue;
                 }
+                const crawler = new LedgerCrawler(this.db, this.rpc);
+                const pin = await crawler.header(block);
+                const checkPin = async () => {
+                    if ((await crawler.header(block)).hash !== pin.hash) throw Error('ledger discovery canonical pin changed');
+                };
                 const values = await this.reader.read(names.map(functionName => ({ target: emitter, data: encodeFunctionData({ abi: DISCOVERY_ABI, functionName }) })), block);
                 const address = (i: number): Address | undefined => values[i]?.success ? String(decodeFunctionResult({ abi: DISCOVERY_ABI, functionName: names[i]!, data: values[i]!.data })).toLowerCase() as Address : undefined;
                 const [treasury, token, quote, portal, splitter, tracker] = names.map((_, i) => address(i));
@@ -73,6 +79,7 @@ export class LegacyMonitor {
                     if (bps.some(n => !Number.isSafeInteger(n) || n < 0 || n > 10000) || bps[0]! >= 10000 || bps.slice(1).reduce((a, b) => a + b, 0) !== 10000)
                         throw Error('invalid P8 split');
                     root = { emitter, kind: 'p8', token, quote, parent: null, detail: JSON.stringify({ portal, bps }), checked_block: block, updated_at: now };
+                    await checkPin();
                     this.db.store.tx(() => { this.db.bind(root); this.db.bind({ ...root, emitter: splitter, kind: 'escrow', parent: emitter, detail: '{}' }); });
                     resolved++;
                     continue;
@@ -90,6 +97,7 @@ export class LegacyMonitor {
                         throw Error('tracker payout asset zero');
                     alias = { ...root, emitter: tracker, kind: 'tracker', quote: payout, parent: emitter, detail: '{}' };
                 }
+                await checkPin();
                 this.db.store.tx(() => { this.db.bind(root); if (alias)
                     this.db.bind(alias); });
                 resolved++;
@@ -162,7 +170,7 @@ export class LegacyMonitor {
                     string,
                     string
                 ]);
-                const record = { ...buckets, emitter: row.emitter, token: row.token, quote: row.quote, tokenRaw: raw[0], quoteRaw: raw[1], usd: null, block, at: now, mode: 'MONITOR', generation: 'unclassified legacy-compatible' };
+                const record = { ...buckets, emitter: row.emitter, token: row.token, quote: row.quote, tokenRaw: raw[0], quoteRaw: raw[1], usd: null, block, at: now, mode: 'MONITOR', generation: 'unclassified legacy-compatible', balanceMeaning: 'total holdings; may include accounted principal, not certified collectable fees' };
                 setRuntime(this.db.store, 'legacy:balance:' + row.emitter, record, now);
                 observations.push(record);
                 if (raw.some(x => BigInt(x) > 0n))

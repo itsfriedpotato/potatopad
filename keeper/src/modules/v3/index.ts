@@ -34,7 +34,7 @@ export class V3Monitor {
                     this.rpc.request('eth_call', [{ to: row.token, data: encodeFunctionData({ abi: DISCOVERY_ABI, functionName: 'balanceOf', args: [row.emitter] }) }, toHex(block)])
                 ]);
                 const nativeRaw = BigInt(native as Hex).toString(), tokenRaw = decodeFunctionResult({ abi: DISCOVERY_ABI, functionName: 'balanceOf', data: token as Hex }).toString();
-                const record = { emitter: row.emitter, token: row.token, nativeRaw, nativeDecimals: 18, tokenRaw, usd: null, block, at: now, mode: 'MONITOR', bindingSource: 'historical fixed registry' };
+                const record = { emitter: row.emitter, token: row.token, nativeRaw, nativeDecimals: 18, tokenRaw, usd: null, block, at: now, mode: 'MONITOR', bindingSource: 'historical fixed registry', balanceMeaning: 'total holdings; not certified collectable fees' };
                 setRuntime(this.db.store, 'v3:balance:' + row.emitter, record, now);
                 observations.push(record);
                 if (BigInt(nativeRaw) > 0n || BigInt(tokenRaw) > 0n)

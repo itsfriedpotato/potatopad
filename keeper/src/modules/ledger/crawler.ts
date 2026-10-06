@@ -49,6 +49,7 @@ export class LedgerCrawler {
         const old = this.head(stream);
         if (!old)
             throw Error('ledger not seeded');
+        this.db.coverage(stream, false, 'canonical validation pending');
         if (to < old.seed_block)
             throw Error('ledger chain behind imported baseline');
         const canonical = to < old.block ? null : await this.header(old.block);
@@ -60,13 +61,16 @@ export class LedgerCrawler {
                 const current = this.head(stream);
                 if (current?.block !== old.block || current.hash !== old.hash)
                     throw Error('ledger cursor raced');
+                this.db.invalidateDynamicBindings();
                 db.run('DELETE FROM ledger_logs WHERE stream=?', stream);
                 db.run('UPDATE ledger_heads SET block=seed_block,hash=seed_hash,updated_at=? WHERE stream=?', Date.now(), stream);
             });
             return { stream, rebuilding: true, head: old.seed_block, logs: 0 };
         }
-        if (to <= old.block)
+        if (to <= old.block) {
+            this.db.coverage(stream, true, 'canonical cursor verified');
             return { stream, rebuilding: false, head: old.block, logs: 0 };
+        }
         const from = old.block + 1, end = Math.min(to, from + span - 1), pin = await this.header(end);
         const topics = Object.values(TOPICS);
         const caps = this.rpc.snapshot?.().filter(e => e.state !== 'disabled' && e.caps.logsMaxRange > 0 && e.caps.logsMaxTopics > 0).map(e => e.caps.logsMaxTopics) ?? [];
@@ -113,6 +117,7 @@ export class LedgerCrawler {
             }
             db.run('UPDATE ledger_heads SET block=?,hash=?,updated_at=? WHERE stream=?', end, pin.hash, Date.now(), stream);
         });
+        this.db.coverage(stream, true, 'canonical page verified');
         return { stream, rebuilding: false, head: end, logs: seen.size };
     }
 }

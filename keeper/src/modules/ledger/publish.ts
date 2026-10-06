@@ -40,6 +40,7 @@ export function atomicPublish(path: string, value: unknown) {
     }
 }
 export function publish(db: LedgerStore, path: string, now = Date.now(), force = false) {
+    db.assertPublishable();
     const last = getRuntime<number>(db.store, 'ledger:published-at');
     if (!force && last !== undefined && last <= now && now - last < 1800000)
         return false;

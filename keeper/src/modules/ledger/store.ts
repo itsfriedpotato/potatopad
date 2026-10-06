@@ -1,9 +1,26 @@
+import { getRuntime, setRuntime } from '../../core/api/observations.ts';
 import type { Address } from 'viem';
 import type { Store } from '../../core/store/index.ts';
 import type { Binding } from './types.ts';
 export class LedgerStore {
     readonly store: Store;
     constructor(store: Store) { this.store = store; }
+    coverage(stream: string, valid: boolean, reason: string) {
+        setRuntime(this.store, 'ledger:coverage:' + stream, { valid, reason, at: Date.now() });
+    }
+    assertPublishable() {
+        for (const stream of ['fees', 'treasury-transfers']) {
+            const status = getRuntime<{ valid: boolean; reason: string }>(this.store, 'ledger:coverage:' + stream);
+            if (status && !status.valid) throw Error('ledger coverage invalid: ' + stream + ': ' + status.reason);
+        }
+    }
+    invalidateDynamicBindings() {
+        // Discovery reads can be ahead of either crawler. Conservatively re-resolve
+        // every dynamic root and alias; fixed historical registry remains labelled.
+        const rows = this.store.db.all<{ emitter: Address }>("SELECT emitter FROM ledger_bindings WHERE kind NOT IN ('v3-processor','v3-locker')");
+        this.store.db.run("DELETE FROM ledger_bindings WHERE kind NOT IN ('v3-processor','v3-locker')");
+        for (const row of rows) this.candidate(row.emitter);
+    }
     binding(emitter: Address) { return this.store.db.get<Binding>('SELECT * FROM ledger_bindings WHERE emitter=?', emitter.toLowerCase()); }
     bind(b: Binding) {
         const old = this.binding(b.emitter);
