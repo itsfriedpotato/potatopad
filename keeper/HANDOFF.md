@@ -114,7 +114,7 @@ Silent no-op policy: pre-read known-empty retryLock / withdrawRouterFees / alrea
 
 GK12-R1-01 correction: `sweepNativeDust` is silent when `balance % NATIVE_DUST_UNIT == 0`. Otherwise `NativeDustSwept` proves completed payment only with both `buybackPaid` and `teamPaid` true; either failure is deferred and must be re-read, including the one-leg-success case. Do not blindly replay amounts from the prior event.
 
-## 7. GK-13 implementation handoff (2026-10-06)
+## 8. GK-13 implementation handoff (2026-10-06)
 
 See `docs/GK-13_REPORT.md` for the requirement map, exact runtime params and remaining acceptance. Migration004 is additive and already shared with parent; root migration005 must follow it, not replace it. GK13 uses separate P9 tables/string targets, not the shared planner targets IDs.
 
