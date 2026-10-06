@@ -1,0 +1,24 @@
+{
+  "readAtBase": "0fa99df7d16df912d42bb5fd8824c6ced6a0975a",
+  "sources": {
+    "contracts-ark/src/ArgusV4RewardTracker6.sol": {
+      "sha256": "65fe190b1e5d2c2f931a48876c0885ebd2bd491b7430ac1d60e95c233df14a16",
+      "gitBlob": "05b94866786a1c859448010801e2aa74a2519224"
+    },
+    "contracts-ark/src/ArgusV4LaunchToken6.sol": {
+      "sha256": "75443e25cdbb743164ab35e1dcaf3819d79d8362276afd6a4c1a1db5fb52a556",
+      "gitBlob": "f55713100bfe6d7c653b432fe95e2a4f20e8d4c0"
+    },
+    "contracts-ark/src/ArgusV4LaunchToken7.sol": {
+      "sha256": "1c448c368938cc4cf5651755deacf6e84c8e1b185efedc5aa09f81143aefc213",
+      "gitBlob": "3b744b2c3d0e460828e4d1aeb5a9db4a744a259d"
+    }
+  },
+  "trackerPopulation": {
+    "fixture": "test/fixtures/census-2026-10-06.json.gz",
+    "block": 24482332,
+    "launches": 3323,
+    "uniqueNonzeroTrackers": 291
+  },
+  "liveHolderOpportunity": "not measured; no live RPC in this slice"
+}

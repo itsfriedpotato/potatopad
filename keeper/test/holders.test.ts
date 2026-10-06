@@ -1,0 +1,240 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { WalletLease } from '../src/core/sender/lease.ts';
+import { gunzipSync } from 'node:zlib';
+import { decodeFunctionData, encodeFunctionResult, encodeEventTopics, encodeAbiParameters, parseAbiParameters, toHex } from 'viem';
+import type { Address, Hex } from 'viem';
+import { Store } from '../src/core/store/index.ts';
+import { Journal } from '../src/core/journal/index.ts';
+import { verifyReceipt } from '../src/core/verify/index.ts';
+import { MulticallReader } from '../src/core/rpc/multicall.ts';
+import type { ReadCall } from '../src/core/rpc/multicall.ts';
+import { HolderStore } from '../src/modules/holders/store.ts';
+import { HolderFollower } from '../src/modules/holders/follower.ts';
+import { HolderPlanner } from '../src/modules/holders/planner.ts';
+import { HolderRuntime } from '../src/modules/holders/runtime.ts';
+import { payout, maintenance, holderTarget } from '../src/modules/holders/actions.ts';
+import { TRACKER } from '../src/modules/holders/abi.ts';
+import type { P9Module } from '../src/modules/p9/module.ts';
+const a = (n: number) => ('0x' + n.toString(16).padStart(40, '0')) as Address, H = ('0x' + '11'.repeat(32)) as Hex, TX = ('0x' + '22'.repeat(32)) as Hex;
+const fixture = JSON.parse(gunzipSync(readFileSync(new URL('./fixtures/census-2026-10-06.json.gz', import.meta.url))).toString());
+const trackers = new Set(fixture.states.map((s: any) => s.launch.tracker).filter((s: string) => BigInt(s) > 0n));
+console.log(`GK7 measured provenance: ${fixture.states.length} recorded launches, ${trackers.size} nonzero trackers, pin ${fixture.block}.0 recorded ShareUpdated/withdrawable holder opportunities in this fixture; following tests prove synthetic mechanisms only.`);
+function setup() {
+    const store = Store.open(':memory:'), db = new HolderStore(store);
+    db.register({ source: a(1), token: a(2), payout: a(3), portal: a(4), fromBlock: 10 }, 0);
+    return { store, db, source: db.get(a(1))! };
+}
+function share(user: Address, oldShare: bigint, newShare: bigint, block = 10, index = 0) { return { address: a(1), topics: encodeEventTopics({ abi: TRACKER, eventName: 'ShareUpdated', args: { user } }) as Hex[], data: encodeAbiParameters(parseAbiParameters('uint256,uint256'), [oldShare, newShare]), blockNumber: toHex(block), transactionHash: TX, logIndex: toHex(index) }; }
+function addHolders(db: HolderStore, count: number) { for (let i = 0; i < count; i++)
+    db.store.db.run('INSERT INTO holders VALUES(?,?,?,?,?)', a(1), a(i + 100), '0', 10, 0); }
+function reads(f: ReturnType<typeof setup>) {
+    const amounts = new Map<string, bigint>(), failed = new Set<string>();
+    let balance = 1000000n, accounted = 1000000n, bank = 0n, shares = 1000n;
+    const reader = new MulticallReader({ async request() { throw Error('unexpected network'); } }, a(9));
+    reader.read = async (calls: ReadCall[]) => calls.map(c => {
+        if (c.target === a(3))
+            return { success: true, data: encodeAbiParameters(parseAbiParameters('uint256'), [balance]) };
+        if (c.target === a(2))
+            return { success: true, data: encodeAbiParameters(parseAbiParameters('uint256'), [1000000n]) };
+        const decoded = decodeFunctionData({ abi: TRACKER, data: c.data }), name = decoded.functionName;
+        if (name === 'withdrawableOf') {
+            const holder = decoded.args[0].toLowerCase();
+            return { success: !failed.has(holder), data: encodeFunctionResult({ abi: TRACKER, functionName: name, result: amounts.get(holder) ?? 250000n }) };
+        }
+        const values: Record<string, unknown> = { token: a(2), payoutAsset: a(3), payoutDecimals: 6, accountedBalance: accounted, heldPayout: bank, heldSince: 1n, totalShares: shares, HELD_FLUSH_MAX_WAIT: 604800n, HELD_FLUSH_MIN_SHARE_BPS: 10 };
+        return { success: true, data: encodeFunctionResult({ abi: TRACKER, functionName: name, result: values[name] as never }) };
+    });
+    return { reader, amounts, failed, setBalance: (v: bigint) => { balance = v; }, setAccounted: (v: bigint) => { accounted = v; }, setBank: (v: bigint) => { bank = v; }, setShares: (v: bigint) => { shares = v; } };
+}
+test('real bounded registry has291 trackers, no invented holder opportunity', () => { assert.equal(trackers.size, 291); assert.equal(fixture.states.length, 3323); });
+test('ShareUpdated sold-out holder persists and restart scans from committed cursor', async () => {
+    const f = setup();
+    let logs = [share(a(100), 0n, 10n, 10, 0), share(a(100), 10n, 0n, 10, 1)];
+    const starts: string[] = [];
+    const rpc = { async request(method: string, params: unknown[]) { if (method === 'eth_getBlockByNumber')
+            return { hash: H, timestamp: '0x1' }; starts.push((params[0] as any).fromBlock); return logs; } };
+    await new HolderFollower(f.db, rpc).tick(10);
+    assert.deepEqual(f.db.holders(a(1)), [a(100)]);
+    assert.equal(f.store.db.get<{
+        share: string;
+    }>('SELECT share FROM holders')!.share, '0');
+    logs = [];
+    await new HolderFollower(new HolderStore(f.store), rpc).tick(11);
+    assert.deepEqual(starts, ['0xa', '0xb']);
+    f.store.close();
+});
+test('wrong emitter, continuity gaps and reorgs refuse without advancing', async () => {
+    const f = setup();
+    let hash = H, logs = [{ ...share(a(100), 0n, 1n), address: a(99) }];
+    const rpc = { async request(method: string) { return method === 'eth_getBlockByNumber' ? { hash, timestamp: '0x1' } : logs; } };
+    const follower = new HolderFollower(f.db, rpc);
+    await assert.rejects(follower.tick(10), /invalid holder log/);
+    assert.equal(f.db.get(a(1))!.scanned_block, null);
+    logs = [share(a(100), 1n, 2n)];
+    await assert.rejects(follower.tick(10), /history gap/);
+    assert.deepEqual(f.db.holders(a(1)), []);
+    logs = [share(a(100), 0n, 2n)];
+    await follower.tick(10);
+    hash = TX;
+    await assert.rejects(follower.tick(11), /reorg/);
+    f.store.close();
+});
+test('source binding cannot be silently replaced', () => { const f = setup(); assert.throws(() => f.db.register({ source: a(1), token: a(99), payout: a(3), portal: a(4), fromBlock: 10 }), /immutable/); f.store.close(); });
+test('funded$1 and owed$.25 boundaries are exact and former holders stay candidates', async () => {
+    const f = setup();
+    addHolders(f.db, 2);
+    const r = reads(f);
+    r.amounts.set(a(100), 249999n);
+    r.amounts.set(a(101), 250000n);
+    const p = new HolderPlanner(f.db, r.reader, async () => ({ price: 1, decimals: 6 }));
+    r.setBalance(999999n);
+    assert.equal((await p.plan(f.source, 10, 100, 0)).eligible, 0);
+    r.setBalance(1000000n);
+    assert.equal((await p.plan(f.source, 11, 100, 0)).eligible, 1);
+    assert.equal(f.db.due(1)[0]!.holder, a(101));
+    assert.equal(f.db.holders(a(1)).length, 2);
+    f.store.close();
+});
+test('partial withdrawable read preserves queued target; successful zero clears it', async () => {
+    const f = setup();
+    addHolders(f.db, 1);
+    const r = reads(f), p = new HolderPlanner(f.db, r.reader, async () => ({ price: 1, decimals: 6 }));
+    await p.plan(f.source, 10, 100, 0);
+    r.failed.add(a(100));
+    const result = await p.plan(f.source, 11, 100, 0);
+    assert.deepEqual(result.failures, [a(100)]);
+    assert.equal(f.db.due(1).length, 1);
+    r.failed.clear();
+    r.amounts.set(a(100), 0n);
+    await p.plan(f.source, 12, 100, 0);
+    assert.equal(f.db.due(1).length, 0);
+    f.store.close();
+});
+test('unsynced deposits and releasable bank plan maintenance without inventing funded payout', async () => {
+    const f = setup(), r = reads(f), p = new HolderPlanner(f.db, r.reader, async () => ({ price: 1, decimals: 6 }));
+    r.setBalance(1n);
+    r.setAccounted(0n);
+    r.setBank(1n);
+    r.setShares(1n);
+    let result = await p.plan(f.source, 10, 604801, 0);
+    assert.equal(result.funded, false);
+    assert.equal(result.canFlush, true);
+    assert.deepEqual(f.db.due(1).map(j => j.kind), ['syncDeposit', 'flushBank']);
+    r.setShares(0n);
+    result = await p.plan(f.source, 11, 604802, 0);
+    assert.equal(result.canFlush, false);
+    assert.deepEqual(f.db.due(1).map(j => j.kind), ['syncDeposit']);
+    f.store.close();
+});
+test('Paid requires tracker emitter, exact holder/destination and nonzero amount for each target', () => {
+    const action = payout(a(1), [a(100), a(101)]);
+    const log = (holder: Address, amount: bigint) => ({ address: a(1), topics: encodeEventTopics({ abi: TRACKER, eventName: 'Paid', args: { user: holder, destination: holder } }) as string[], data: encodeAbiParameters(parseAbiParameters('uint256'), [amount]) });
+    const receipt = { status: '0x1', blockNumber: '0xa', logs: [log(a(100), 1n), log(a(101), 0n)] };
+    assert.deepEqual(verifyReceipt(receipt, action.proof).proved, [holderTarget(a(1), a(100))]);
+    receipt.logs[0]!.address = a(90);
+    assert.equal(verifyReceipt(receipt, action.proof).verdict, 'no-proof');
+    assert.throws(() => payout(a(1), Array.from({ length: 41 }, (_, i) => a(100 + i))), /1..40/);
+    assert.throws(() => payout(a(1), [a(100), a(100)]), /unique/);
+});
+test('81 queued payouts dispatch40/40/1 and all calldata recipients have distinct proof requirements', async () => {
+    const f = setup();
+    for (let i = 0; i < 81; i++)
+        f.db.observe(payout(a(1), [a(100 + i)]), a(1), a(100 + i), 10, .25, 0);
+    const runtime = new HolderRuntime(f.store, { async request() { return encodeAbiParameters(parseAbiParameters('uint256'), [40n]); } }, { p6p7FromBlock: { [a(4)]: 10 }, p9: false, intervalMs: 1000, scanSpan: 1000 });
+    const sizes: number[] = [];
+    for (let n = 0; n < 3; n++)
+        await runtime.dispatch(a(9), async (action) => { sizes.push(action.targets.length); assert.equal(action.proof.length, action.targets.length); return { status: 'refused', reason: 'send-off', detail: 'synthetic' }; }, undefined, 1);
+    assert.deepEqual(sizes, [40, 40, 1]);
+    f.store.close();
+});
+test('zero payout simulation never submits and defers retry', async () => {
+    const f = setup();
+    f.db.observe(payout(a(1), [a(100)]), a(1), a(100), 10, .25, 0);
+    const runtime = new HolderRuntime(f.store, { async request() { return encodeAbiParameters(parseAbiParameters('uint256'), [0n]); } }, { p6p7FromBlock: { [a(4)]: 10 }, p9: false, intervalMs: 1000, scanSpan: 1000 });
+    let calls = 0;
+    await assert.rejects(runtime.dispatch(a(9), async () => { calls++; throw Error('unexpected'); }, undefined, 1), /zero/);
+    assert.equal(calls, 0);
+    assert.equal(f.db.due(2).length, 0);
+    f.store.close();
+});
+test('pending targets survive zero observations; partial receipt requeues only unpaid holders and survives restart', () => {
+    const f = setup(), journal = new Journal(f.store, 31337, () => 1), action = payout(a(1), [a(100), a(101)]);
+    for (const h of [a(100), a(101)])
+        f.db.observe(payout(a(1), [h]), a(1), h, 10, .25, 0);
+    const id = journal.insert({ ...action, wallet: a(9), nonce: 0, hash: H, raw: '0x01', actionId: 'holders', gas: 100000n, gasPrice: 1n });
+    f.db.clear(action.targets[0]!, 11);
+    assert.equal(f.db.due(1).length, 0);
+    assert.equal(f.store.db.get<{
+        n: number;
+    }>('SELECT count(*) n FROM holder_jobs')!.n, 2);
+    journal.markIncluded(id, 11, 1, 'partial', { proved: [action.targets[0]!], unproved: [action.targets[1]!] });
+    new HolderStore(f.store).reconcile(100);
+    assert.equal(f.db.due(30100).length, 1);
+    assert.equal(f.db.due(30100)[0]!.holder, a(101));
+    f.db.reconcile(50000);
+    assert.equal(f.db.due(50000).length, 1);
+    f.store.close();
+});
+test('P9 uses Token.pendingOf, retains sold-out candidates, checks every-wallet guard before planning', async () => {
+    const f = setup(), runtime = new HolderRuntime(f.store, { async request() { throw Error('unexpected'); } }, { p6p7FromBlock: {}, p9: true, intervalMs: 1000, scanSpan: 1000 });
+    let blocked = false, guards = 0, follows = 0, total = 1n;
+    const module = { planner: { store: { launches: () => [{ token: a(20), escrow: a(21), quote: a(3) }], holders: () => [a(100), a(101)] }, addresses: { quoteRegistry: a(30) }, assertWallets: async () => { guards++; if (blocked)
+                throw Error('R-CR-7'); }, reader: { portal: a(99), call: async (c: string, _to: string, name: string, args: unknown[]) => { if (name === 'launchCount')
+                    return total; if (name === 'priceUsd')
+                    return [10n ** 18n, 0n, true]; assert.equal(c, 'Token'); if (name === 'isExcluded')
+                    return args[0] === a(101); if (name === 'pendingOf')
+                    return 250000n; throw Error(name); } }, external: async () => 6 }, followHolders: async () => { follows++; } } as unknown as P9Module;
+    const result = await runtime.p9(module, 1n, 10n, a(9));
+    assert.equal(result.eligible, 1);
+    assert.equal(follows, 1);
+    assert.equal(guards, 1);
+    assert.equal(f.db.due()[0]!.holder, a(100));
+    blocked = true;
+    await assert.rejects(runtime.p9(module, 1n, 11n, a(9)), /R-CR-7/);
+    assert.equal(follows, 1);
+    blocked = false; total = 2n;
+    await assert.rejects(runtime.p9(module, 1n, 12n, a(9)), /registry incomplete/);
+    f.store.close();
+});
+test('file-backed restart restores source cursor and pending jobs; same wallet cannot lease twice', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gk7-restart-')), path = join(dir, 'state.sqlite');
+    let first = Store.open(path);
+    try {
+        const db = new HolderStore(first);
+        db.register({ source: a(1), token: a(2), payout: a(3), portal: a(4), fromBlock: 10 }, 0);
+        await new HolderFollower(db, { async request(method) { return method === 'eth_getBlockByNumber' ? { hash: H, timestamp: '0x1' } : [share(a(100), 0n, 1n)]; } }).tick(10);
+        db.observe(payout(a(1), [a(100)]), a(1), a(100), 10, .25, 0);
+        first.close();
+        first = Store.open(path);
+        const second = Store.open(path), restored = new HolderStore(second), one = new WalletLease(first, 31337, a(9), { ttlMs: 1000, owner: 'holder', now: () => 10 }), two = new WalletLease(second, 31337, a(9), { ttlMs: 1000, owner: 'crank', now: () => 10 });
+        try {
+            assert.equal(restored.get(a(1))!.scanned_block, 10);
+            assert.equal(restored.due(1).length, 1);
+            one.acquire();
+            assert.throws(() => two.acquire(), /another process/);
+            one.release();
+            two.acquire();
+            two.release();
+        }
+        finally {
+            second.close();
+        }
+    }
+    finally {
+        first.close();
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+test('failure before cursor commit rolls back shareholder set atomically', async () => {
+    const f = setup();
+    f.store.db.exec("CREATE TRIGGER reject_holder_cursor BEFORE UPDATE OF scanned_block ON holder_sources BEGIN SELECT RAISE(ABORT,'cursor write failed'); END");
+    const follower = new HolderFollower(f.db, { async request(method) { return method === 'eth_getBlockByNumber' ? { hash: H, timestamp: '0x1' } : [share(a(100), 0n, 10n)]; } });
+    await assert.rejects(follower.tick(10), /cursor write failed/);
+    assert.equal(f.db.get(a(1))!.scanned_block, null);
+    assert.equal(f.db.holders(a(1)).length, 0);
+    f.store.close();
+});
