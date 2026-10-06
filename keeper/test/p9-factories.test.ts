@@ -1,0 +1,105 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { encodeAbiParameters, encodeEventTopics, toEventSelector } from 'viem';
+import type { Address, Hex } from 'viem';
+import { Store } from '../src/core/store/index.ts';
+import { P9Store } from '../src/modules/p9/persistence.ts';
+import { P9Reader } from '../src/modules/p9/read.ts';
+import { P9Planner } from '../src/modules/p9/planner.ts';
+import { P9Module } from '../src/modules/p9/module.ts';
+import { P9FactoryFollower, FACTORY_EVENTS } from '../src/modules/p9/factories.ts';
+import type { Launch, Log } from '../src/modules/p9/read.ts';
+const a = (n: number) => ('0x' + n.toString(16).padStart(40, '0')) as Address;
+const H = ('0x' + '11'.repeat(32)) as Hex;
+const launch: Launch = { token: a(1), hook: a(2), escrow: a(3), locker: a(4), quote: a(5), poolId: H,
+    positionId: 1n, tickStart: 0, tickBond: 1, tokenIsToken0: true };
+console.log('O6 population: 4 official factory interfaces opened (V2,V3,CL,Algebra); 0 configured deployed P9 factories queried. SQLite/log tests are synthetic mechanisms.');
+function fixture(kind: keyof typeof FACTORY_EVENTS) {
+    const db = Store.open(':memory:'), store = new P9Store(db);
+    store.savePage(a(9), 0n, 1n, [launch], 10n, H);
+    const requests: unknown[][] = [];
+    let page: Log[] = [];
+    const reader = new P9Reader({ async request<T>(_method: string, params?: unknown[]) {
+        requests.push(params!);
+        return page as T;
+    } });
+    reader.call = async <T>() => [true, ({ v2: 0, v3: 1, cl: 2, algebra: 3 })[kind]] as T;
+    const planner = new P9Planner(reader, store, { executor: a(10), router: a(11), creatorRegistry: a(12), desk: a(13),
+        lineControl: a(14), quoteRegistry: a(15) }, [a(20)], { floorRaw: { [a(5)]: 1n }, rateBlocks: 10n,
+        bucketWindow: 1200n, creatorEpochPage: 2 }, { async simulate() { throw Error('not used'); } });
+    const module = new P9Module(planner);
+    module.header = async () => ({ hash: H, timestamp: '0x1' });
+    const config = [{ address: a(30), kind, fromBlock: 10n }];
+    const follower = new P9FactoryFollower(module, config);
+    function event(token0 = launch.token, token1 = a(88)): Log {
+        const abi = FACTORY_EVENTS[kind];
+        const args = { token0, token1, pair: a(50), count: 1n, fee: 3000, tickSpacing: 60, pool: a(50) };
+        return { address: a(30), blockNumber: '0xa', topics: encodeEventTopics({ abi: [abi], eventName: abi.name, args }) as Hex[],
+            data: encodeAbiParameters(abi.inputs.filter(i => !('indexed' in i && i.indexed)), abi.inputs.filter(i => !('indexed' in i && i.indexed)).map(i => (args as Record<string, unknown>)[i.name])) };
+    }
+    return { db, store, reader, module, follower, requests, config, event, setPage: (logs: Log[]) => { page = logs; } };
+}
+test('factory event ABI hashes and topics remain pinned to opened official interfaces', () => {
+    const pins = JSON.parse(readFileSync(new URL('../abi/p9/FACTORY_SOURCES.json', import.meta.url), 'utf8'));
+    for (const [kind, abi] of Object.entries(FACTORY_EVENTS)) {
+        assert.equal(pins.events[kind].sha256, createHash('sha256').update(JSON.stringify(abi)).digest('hex'));
+        assert.equal(pins.events[kind].topic0, toEventSelector(abi));
+    }
+});
+test('All four factory schemas queue once, scan both token orderings, and survive follower restart', async () => {
+    for (const kind of ['v2', 'v3', 'cl', 'algebra'] as const) {
+        const f = fixture(kind);
+        f.setPage([f.event(a(88), launch.token)]);
+        assert.deepEqual(await f.follower.tick(10n), { scans: 1, queued: 1 });
+        assert.equal(f.requests.length, 2);
+        assert.equal((f.requests[1]![0] as { topics: unknown[] }).topics[1], null);
+        assert.deepEqual(f.follower.candidates(launch.token).map(row => ({ ...row })), [{ token: launch.token, pool: a(50), factory: a(30) }]);
+        const restarted = new P9FactoryFollower(f.module, f.config);
+        assert.equal(restarted.candidates(launch.token).length, 1);
+        assert.deepEqual(await restarted.tick(10n), { scans: 0, queued: 0 });
+        f.db.close();
+    }
+});
+test('factory kind, foreign/removed logs and reorg refuse without advancing candidates/checkpoint', async () => {
+    const f = fixture('v2');
+    f.reader.call = async <T>() => [true, 1] as T;
+    await assert.rejects(f.follower.tick(10n), /not approved/);
+    f.reader.call = async <T>() => [true, 0] as T;
+    for (const bad of [{ ...f.event(), removed: true }, { ...f.event(), address: a(99) }, f.event(a(87), a(88))]) {
+        f.setPage([bad]);
+        await assert.rejects(f.follower.tick(10n));
+        assert.equal(f.follower.candidates(launch.token).length, 0);
+        assert.equal(f.db.db.get<{ n: number }>("SELECT count(*) n FROM p9_anchors WHERE name LIKE 'factory:%'")!.n, 0);
+    }
+    f.setPage([f.event()]);
+    await f.follower.tick(10n);
+    f.module.header = async () => ({ hash: ('0x' + '22'.repeat(32)) as Hex, timestamp: '0x1' });
+    await assert.rejects(f.follower.tick(11n), /reorg/);
+    assert.equal(f.follower.candidates(launch.token).length, 1);
+    f.db.close();
+});
+test('newly discovered launches start independent factory history, not the older launch cursor', async () => {
+    const f = fixture('v3');
+    await f.follower.tick(12n, 1n);
+    const next = { ...launch, token: a(60), poolId: ('0x' + '33'.repeat(32)) as Hex };
+    f.store.savePage(a(9), 1n, 2n, [next], 12n, H);
+    f.requests.length = 0;
+    await f.follower.tick(12n, 1n);
+    const starts = f.requests.map(r => (r[0] as { fromBlock: string }).fromBlock);
+    assert.deepEqual(starts, ['0xb', '0xb', '0xa', '0xa']);
+    f.db.close();
+});
+
+test('factory candidate and cursor commit atomically when checkpoint write fails', async () => {
+    const f = fixture('v2');
+    f.setPage([f.event()]);
+    f.db.db.exec("CREATE TRIGGER reject_factory_anchor BEFORE INSERT ON p9_anchors WHEN NEW.name LIKE 'factory:%' BEGIN SELECT RAISE(ABORT, 'injected checkpoint failure'); END");
+    await assert.rejects(f.follower.tick(10n), /injected checkpoint/);
+    assert.equal(f.follower.candidates(launch.token).length, 0);
+    f.db.db.exec('DROP TRIGGER reject_factory_anchor');
+    await f.follower.tick(10n);
+    assert.equal(f.follower.candidates(launch.token).length, 1);
+    f.db.close();
+});
