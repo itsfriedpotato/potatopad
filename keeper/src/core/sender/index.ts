@@ -134,6 +134,9 @@ const hexNum = (v: unknown): number => {
 
 type LaneInternals = Required<Omit<LaneDeps, "hooks" | "options">> & { hooks: NonNullable<LaneDeps["hooks"]> };
 
+/** The request stopped being pending while the lane read nonces; the apply transaction rolls back. */
+class ResumeWithdrawn extends Error {}
+
 export class Lane {
   readonly wallet: `0x${string}`;
   readonly #d: LaneInternals;
@@ -381,11 +384,26 @@ export class Lane {
     if (latest !== req.ack_nonce) return refuse("acknowledged nonce does not match the chain", { ackNonce: req.ack_nonce, latest });
     // A foreign transaction still waiting in a mempool would consume the next nonce: not resolved yet.
     if (pending !== undefined && pending !== latest) return refuse("foreign transactions are still pending in the mempool", { latest, pending });
-    store.tx(() => {
-      journal.raiseFloor(this.wallet, latest, `operator resume request ${req.id} by ${req.operator}: ${req.reason}`);
-      store.db.run("UPDATE alerts SET state = 'resolved' WHERE key = ?", this.#secondSenderKey());
-      finish("applied", { latest, pending: pending ?? null, previousHalt: this.#halted ?? null });
-    });
+    // Re-check inside the write transaction: the operator may have cancelled the request, or the
+    // alert state may have changed, while the nonce reads above were awaited.
+    let applied: boolean;
+    try {
+      applied = store.tx(db => {
+        if (!db.get("SELECT key FROM alerts WHERE key = ? AND state = 'firing'", this.#secondSenderKey())) return false;
+        journal.raiseFloor(this.wallet, latest, `operator resume request ${req.id} by ${req.operator}: ${req.reason}`);
+        db.run("UPDATE alerts SET state = 'resolved' WHERE key = ?", this.#secondSenderKey());
+        if (finish("applied", { latest, pending: pending ?? null, previousHalt: this.#halted ?? null }).changes !== 1)
+          throw new ResumeWithdrawn();
+        return true;
+      });
+    } catch (e) {
+      if (!(e instanceof ResumeWithdrawn)) throw e;
+      applied = false;
+    }
+    if (!applied) {
+      log.warn("operator resume not applied: request withdrawn or alert no longer firing", { request: req.id });
+      return;
+    }
     this.#halted = undefined;
     this.#seenLatest = undefined;
     log.warn("lane resumed by operator request", { request: req.id, operator: req.operator, floor: latest });

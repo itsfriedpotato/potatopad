@@ -163,7 +163,8 @@ try {
                 await reconcileP9Receipts(store, p9.module);
                 const block = BigInt(await rpc.blockNumber());
                 await p9.module.discover(block);
-                await p9.factories.tick(block);
+                // Factory discovery only feeds markPool candidates: a refused pair must not stop planning.
+                await p9.factories.tick(block).catch(error => log.warn("p9-factory-scan", { error: String(error) }));
                 const launches = p9.store.launches();
                 setRuntime(store, "p9:head", Number(block));
                 setRuntime(store, "p9:discovered-at", Date.now());

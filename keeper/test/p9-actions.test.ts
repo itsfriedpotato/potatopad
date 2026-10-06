@@ -375,3 +375,27 @@ test('P9 event binding and full reconciliation persist every launch before curso
     assert.equal(getRuntime<{block:number}>(f.s,'head:p9')!.block,10);
     f.s.close();
 });
+test('H22: discovery re-anchor is rate limited before moving the anchor; a stepped-back clock cannot reset the count', async () => {
+    const { admitReorgRecovery, REORG_RECOVERY_WINDOW_MS } = await import('../src/modules/p9/reorg.ts');
+    const f = fixture();
+    const m = new P9Module(f.planner);
+    let hash = '11';
+    m.header = async () => ({ hash: ('0x' + hash.repeat(32)) as Hex, timestamp: '0x64' });
+    f.reader.discover = async (block, start = 0n) => ({ status: 'configured' as const, total: 1n, next: 1n, launches: start === 0n ? [launch] : [], block });
+    await m.discover(10n);
+    for (const h of ['22', '33', '44']) { hash = h; await m.discover(11n); }
+    hash = '55';
+    await assert.rejects(m.discover(12n), /discovery reorg recovery refused/);
+    assert.deepEqual({ ...f.store.anchor(f.reader.portal!) }, { block: 11, block_hash: '0x' + '44'.repeat(32) });
+    assert.equal(f.s.db.get<{ severity: string }>("SELECT severity FROM alerts WHERE key=? AND state='firing'", `p9-reorg-loop:discovery:${f.reader.portal!}`)!.severity, 'critical');
+    // Clock: three recoveries "in the future", then the clock steps back 100 ms: still refused.
+    const now = 10 * REORG_RECOVERY_WINDOW_MS;
+    for (let i = 0; i < 3; i++) admitReorgRecovery(f.s, 'holders', 'x', {}, now + i);
+    assert.throws(() => admitReorgRecovery(f.s, 'holders', 'x', {}, now - 100), /rate limit/);
+    // After the window the next recovery is admitted again and the critical alert is resolved.
+    assert.throws(() => admitReorgRecovery(f.s, 'holders', 'x', {}, now + REORG_RECOVERY_WINDOW_MS - 1), /rate limit/);
+    f.s.db.run("INSERT INTO alerts(key,severity,state,first_at,last_at) VALUES('p9-reorg-loop:holders:x','critical','firing',1,1) ON CONFLICT(key) DO UPDATE SET state='firing'");
+    admitReorgRecovery(f.s, 'holders', 'x', {}, now + REORG_RECOVERY_WINDOW_MS + 5);
+    assert.equal(f.s.db.get<{ state: string }>("SELECT state FROM alerts WHERE key='p9-reorg-loop:holders:x'")!.state, 'resolved');
+    f.s.close();
+});

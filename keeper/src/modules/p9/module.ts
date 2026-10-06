@@ -9,7 +9,7 @@ import type { PoolCandidate } from './planner.ts';
 import type { Launch, Log } from './read.ts';
 import { event } from './abi.ts';
 import { canonicalJson } from './persistence.ts';
-import { admitReorgRecovery } from './reorg.ts';
+import { admitReorgRecovery, settleReorgAlert } from './reorg.ts';
 export class P9Module {
     readonly planner: P9Planner;
     constructor(planner: P9Planner) { this.planner = planner; }
@@ -42,6 +42,7 @@ export class P9Module {
         if ((await this.header(block)).hash !== head.hash)
             throw Error('discovery block changed');
         store.savePage(reader.portal, start, page.total, page.launches, block, head.hash);
+        settleReorgAlert(store.store, 'discovery', reader.portal);
         return page.launches;
     }
     /** H22: the discovery anchor left the canonical chain. Re-read every persisted launch at
@@ -68,8 +69,7 @@ export class P9Module {
         }
         if ((await this.header(block)).hash !== head.hash)
             throw Error('discovery block changed');
-        admitReorgRecovery(store.store, 'discovery', portal, { from: { ...anchor }, to: { block: Number(block), hash: head.hash.toLowerCase() }, verified: known.length });
-        store.reanchor(portal, anchor, block, head.hash);
+        store.reanchor(portal, anchor, block, head.hash, () => admitReorgRecovery(store.store, 'discovery', portal, { from: { ...anchor }, to: { block: Number(block), hash: head.hash.toLowerCase() }, verified: known.length }));
     }
     async followHolders(l: Launch, deploymentBlock: bigint, to: bigint, maxSpan = 1000n): Promise<void> {
         const { store, reader } = this.planner;
@@ -81,8 +81,8 @@ export class P9Module {
         if (old && (await this.header(BigInt(old.block))).hash.toLowerCase() !== old.block_hash) {
             // H22: rescan from the deployment block. Only one hash per token is kept, so the
             // depth of the reorg is unknown; membership is a retained superset, so this only adds.
-            admitReorgRecovery(store.store, 'holders', l.token, { from: { ...old }, rescanFrom: Number(deploymentBlock) });
-            store.restartHolderScan(l.token, old);
+            const orphaned = old;
+            store.restartHolderScan(l.token, orphaned, () => admitReorgRecovery(store.store, 'holders', l.token, { from: { ...orphaned }, rescanFrom: Number(deploymentBlock) }));
             old = undefined;
         }
         let from = old ? BigInt(old.block) + 1n : deploymentBlock;
@@ -94,6 +94,7 @@ export class P9Module {
             store.applyTransfers(l.token, from, end, header.hash, logs, deploymentBlock);
             from = end + 1n;
         }
+        settleReorgAlert(store.store, 'holders', l.token);
     }
     async plan(l: Launch, wallet: Address, block: bigint, pools: readonly PoolCandidate[] = []) {
         const p = this.planner;

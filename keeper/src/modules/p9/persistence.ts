@@ -2,6 +2,7 @@ import { decodeEventLog, isAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
 import type { Store } from '../../core/store/index.ts';
 import { event } from './abi.ts';
+import { recoverWithLimit } from './reorg.ts';
 import type { Launch, Log } from './read.ts';
 const stringify = (v: unknown) => JSON.stringify(v, (_k, x) => typeof x === 'bigint' ? x.toString() : x);
 /** Order-, case- and bigint-insensitive record identity, shared by reconciliation and reorg re-anchoring. */
@@ -22,19 +23,22 @@ export class P9Store {
         block_hash: string;
     }>('SELECT block,block_hash FROM p9_anchors WHERE name=?', portal.toLowerCase()); }
     /** H22: move the discovery anchor after every persisted record was re-verified at `block`. */
-    reanchor(portal: Address, expected: { block: number; block_hash: string }, block: bigint, blockHash: Hex): void {
-        this.store.tx(db => {
+    reanchor(portal: Address, expected: { block: number; block_hash: string }, block: bigint, blockHash: Hex, admit: () => void = () => {}): void {
+        recoverWithLimit(this.store, () => this.store.tx(db => {
+            admit();
             const changed = db.run('UPDATE p9_anchors SET block=?,block_hash=? WHERE name=? AND block=? AND block_hash=?', number(block), blockHash.toLowerCase(), portal.toLowerCase(), expected.block, expected.block_hash).changes;
             if (changed !== 1)
                 throw Error('discovery anchor moved during re-anchor');
-        });
+        }));
     }
     /** H22: forget a holder scan whose anchor left the canonical chain. Membership is kept (a superset is safe:
      * former holders already stay members, and dividends are read on chain), so a rescan only adds. */
-    restartHolderScan(token: Address, expected: { block: number; block_hash: string }): void {
-        const changed = this.store.db.run('DELETE FROM p9_scans WHERE token=? AND block=? AND block_hash=?', token.toLowerCase(), expected.block, expected.block_hash).changes;
-        if (changed !== 1)
-            throw Error('holder scan moved during restart');
+    restartHolderScan(token: Address, expected: { block: number; block_hash: string }, admit: () => void = () => {}): void {
+        recoverWithLimit(this.store, () => this.store.tx(db => {
+            admit();
+            if (db.run('DELETE FROM p9_scans WHERE token=? AND block=? AND block_hash=?', token.toLowerCase(), expected.block, expected.block_hash).changes !== 1)
+                throw Error('holder scan moved during restart');
+        }));
     }
     cursor(portal: Address): bigint { return BigInt(this.store.getCursor('p9', 'portal', portal.toLowerCase()) ?? 0); }
     savePage(portal: Address, start: bigint, total: bigint, rows: Launch[], block: bigint, blockHash?: Hex): void {

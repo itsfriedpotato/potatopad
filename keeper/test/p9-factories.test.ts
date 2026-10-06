@@ -109,3 +109,47 @@ test('factory candidate and cursor commit atomically when checkpoint write fails
     assert.equal(f.follower.candidates(launch.token).length, 1);
     f.db.close();
 });
+test('H22: factory recovery is rate limited before deleting; one refused pair does not stall the others; alerts settle', async () => {
+    const f = fixture('v2');
+    const second = { ...launch, token: a(61), poolId: ('0x' + '44'.repeat(32)) as Hex };
+    f.store.savePage(a(9), 1n, 2n, [second], 10n, H);
+    const forFirst = (params?: unknown[]) => (params![0] as { topics: (string | null)[] }).topics
+        .some(t => t !== null && t.toLowerCase().endsWith(launch.token.slice(2).toLowerCase()));
+    let firstLogs: Log[] = [];
+    f.reader.rpc.request = async <T>(_m: string, params?: unknown[]) => (forFirst(params) ? firstLogs : []) as T;
+    f.setPage = (logs: Log[]) => { firstLogs = logs; };
+    f.setPage([f.event()]);
+    await f.follower.tick(10n);
+    const key = (t: Address) => `p9-reorg:factory:${a(30)}:${t}`.toLowerCase();
+    // Three admitted recoveries for both pairs; pages differ per token so a(1) keeps its candidate.
+    for (const [i, h] of ['22', '33', '44'].entries()) {
+        f.module.header = async () => ({ hash: ('0x' + h.repeat(32)) as Hex, timestamp: '0x1' });
+        f.setPage(i === 2 ? [f.event()] : []);
+        await f.follower.tick(BigInt(11 + i));
+    }
+    assert.equal(f.db.db.get<{ severity: string }>("SELECT severity FROM alerts WHERE key=?", key(launch.token))!.severity, 'warn');
+    // The 4th recovery in the window refuses for both pairs, keeps the candidate, raises a critical alert,
+    // and the follower still reports the failure after trying every pair.
+    f.module.header = async () => ({ hash: ('0x' + '55'.repeat(32)) as Hex, timestamp: '0x1' });
+    await assert.rejects(f.follower.tick(14n), /2 pair\(s\).*rate limit/);
+    assert.equal(f.follower.candidates(launch.token).length, 1, 'refused recovery deleted nothing');
+    assert.equal(f.db.db.get<{ n: number }>("SELECT count(*) n FROM alerts WHERE key LIKE 'p9-reorg-loop:factory:%' AND state='firing' AND severity='critical'")!.n, 2);
+    // Pair isolation: a malformed log for one token does not stop the other token's scan.
+    const g = fixture('v2');
+    g.store.savePage(a(9), 1n, 2n, [second], 10n, H);
+    g.reader.rpc.request = async <T>(_m: string, params?: unknown[]) => {
+        return (forFirst(params) ? [{ ...g.event(), removed: true }] : []) as T;
+    };
+    await assert.rejects(g.follower.tick(10n), /1 pair\(s\)/);
+    assert.equal(g.db.db.get<{ n: number }>(`SELECT count(*) n FROM p9_anchors WHERE name LIKE 'factory:%${second.token.slice(2)}'`)!.n, 1, 'healthy pair advanced');
+    // A delivered recovery alert resolves on the next successful scan of that pair.
+    const h = fixture('v2');
+    h.setPage([]);
+    await h.follower.tick(10n);
+    h.module.header = async () => ({ hash: ('0x' + '22'.repeat(32)) as Hex, timestamp: '0x1' });
+    await h.follower.tick(11n);
+    h.db.db.run("UPDATE alerts SET sent_at=1 WHERE key=?", key(launch.token));
+    await h.follower.tick(12n);
+    assert.equal(h.db.db.get<{ state: string }>("SELECT state FROM alerts WHERE key=?", key(launch.token))!.state, 'resolved');
+    f.db.close(); g.db.close(); h.db.close();
+});

@@ -151,3 +151,27 @@ test("H17: a failure inside the apply transaction changes nothing; a stuck reque
   assert.ok(lane.halted, "a cancelled request is never applied");
   rig.close();
 });
+
+test("H17: a request cancelled while the lane reads nonces is not applied", async () => {
+  const { chain, rig, action } = await simRig();
+  const lane = await rig.lane(0);
+  await lane.submit(action(1));
+  chain.mine();
+  await lane.tick();
+  chain.foreign(lane.wallet);
+  await lane.submit(action(2));
+  const { id } = request(rig, lane.wallet, 2);
+  const original = rig.pool.request.bind(rig.pool);
+  let armed = true;
+  rig.pool.request = (async (method: string, params?: unknown[]) => {
+    if (armed && method === "eth_getTransactionCount") { armed = false; cancelLaneResume(rig.store, SIM_CHAIN_ID, lane.wallet, id, "ops"); }
+    return original(method, params as never);
+  }) as typeof rig.pool.request;
+  await lane.tick();
+  assert.equal(armed, false, "the cancel ran inside the nonce read");
+  assert.ok(lane.halted, "still halted");
+  assert.equal(firing(rig.store, "second-sender:").length, 1);
+  assert.equal(rig.journal.floor(lane.wallet), 0);
+  assert.equal(JSON.parse(resumeRequests(rig.store, SIM_CHAIN_ID, lane.wallet)[0]!.detail!).why, "cancelled by operator");
+  rig.close();
+});

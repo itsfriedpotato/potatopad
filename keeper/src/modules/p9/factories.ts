@@ -3,7 +3,7 @@ import type { Address, Hex } from 'viem';
 import type { P9Module } from './module.ts';
 import type { Log } from './read.ts';
 import type { PoolCandidate } from './planner.ts';
-import { admitReorgRecovery } from './reorg.ts';
+import { admitReorgRecovery, recoverWithLimit, settleReorgAlert } from './reorg.ts';
 
 /** Event ABIs opened at the official tagged/commit-pinned upstream interfaces; see FACTORY_SOURCES.json. */
 export const FACTORY_EVENTS = {
@@ -50,12 +50,14 @@ export class P9FactoryFollower {
         if (maxSpan < 1n || maxSpan > 10000n) throw Error('invalid factory scan chunk');
         const { reader, store, addresses } = this.module.planner;
         let scans = 0, queued = 0;
+        const failures: string[] = [];
         for (const factory of this.factories) {
             const [approved, kind] = await reader.call<readonly [boolean, number]>(
                 'LineControl', addresses.lineControl, 'dexFactories', [factory.address], block);
             if (!approved || kind !== venueKind[factory.kind])
                 throw Error(`configured factory is not approved for ${factory.kind}: ${factory.address}`);
             for (const launch of store.launches()) {
+              try {
                 const key = `factory:${factory.address.toLowerCase()}:${launch.token.toLowerCase()}`;
                 let anchor = store.store.db.get<{ block: number; block_hash: string }>(
                     'SELECT block,block_hash FROM p9_anchors WHERE name=?', key);
@@ -66,12 +68,12 @@ export class P9FactoryFollower {
                     // re-checked on chain before any mark. Drop them with the anchor and rebuild from the
                     // configured start, so an orphaned pool cannot keep failing simulation forever.
                     const old = anchor;
-                    admitReorgRecovery(store.store, 'factory', `${factory.address}:${launch.token}`, { from: { ...old }, rescanFrom: Number(factory.fromBlock) });
-                    store.store.tx(db => {
+                    recoverWithLimit(store.store, () => store.store.tx(db => {
+                        admitReorgRecovery(store.store, 'factory', `${factory.address}:${launch.token}`, { from: { ...old }, rescanFrom: Number(factory.fromBlock) });
                         if (db.run('DELETE FROM p9_anchors WHERE name=? AND block=? AND block_hash=?', key, old.block, old.block_hash).changes !== 1)
                             throw Error('factory anchor moved during reorg recovery');
                         db.run('DELETE FROM p9_pool_candidates WHERE token=? AND factory=?', launch.token.toLowerCase(), factory.address.toLowerCase());
-                    });
+                    }));
                     anchor = undefined;
                 }
                 const from = anchor ? BigInt(anchor.block) + 1n : factory.fromBlock;
@@ -109,10 +111,18 @@ export class P9FactoryFollower {
                     db.run('INSERT INTO p9_anchors(name,block,block_hash) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET block=excluded.block,block_hash=excluded.block_hash',
                         key, integer(to), header.hash.toLowerCase());
                 });
+                settleReorgAlert(store.store, 'factory', `${factory.address}:${launch.token}`);
                 queued += candidates.size;
                 scans++;
+              } catch (error) {
+                // One refused factory/token pair (malformed log, reorg rate limit) must not stall the
+                // other pairs; the caller sees every failure after the pass.
+                failures.push(`${factory.address}:${launch.token}: ${error instanceof Error ? error.message : String(error)}`);
+              }
             }
         }
+        if (failures.length)
+            throw new AggregateError(failures.map(f => Error(f)), `factory scan failed for ${failures.length} pair(s): ${failures[0]}`);
         return { scans, queued };
     }
 }
