@@ -3,7 +3,7 @@ import { raiseAlert } from '../../core/alerts/index.ts';
 import { nullLogger } from '../../core/log/index.ts';
 import { getRuntime, setRuntime } from '../../core/api/observations.ts';
 
-export type ReorgKind = 'discovery' | 'holders' | 'factory';
+export type ReorgKind = 'discovery' | 'holders' | 'factory' | 'monitor';
 export const REORG_RECOVERY_LIMIT = 3;
 export const REORG_RECOVERY_WINDOW_MS = 3_600_000;
 /** A recovery alert stays firing until it was delivered once, or for this long without a webhook. */
@@ -45,10 +45,20 @@ const subjectKey = (kind: ReorgKind, subject: string) => `${kind}:${subject.toLo
  * when the window allows a recovery again, that critical alert is resolved. A persistent
  * flap therefore costs at most REORG_RECOVERY_LIMIT recoveries per window per subject.
  */
+/** Recoveries of this subject still inside the window (a clock stepped backwards is clamped). */
+function recentRecoveries(store: Store, id: string, now: number): number[] {
+    return (getRuntime<{ times: number[] }>(store, `p9:reorg:${id}`)?.times ?? []).map(t => Math.min(t, now)).filter(t => now - t < REORG_RECOVERY_WINDOW_MS);
+}
+
+/** True when admitReorgRecovery would refuse now: lets a caller skip expensive pre-work. */
+export function reorgRecoveryRefused(store: Store, kind: ReorgKind, subject: string, now = Date.now()): boolean {
+    return recentRecoveries(store, subjectKey(kind, subject), now).length >= REORG_RECOVERY_LIMIT;
+}
+
 export function admitReorgRecovery(store: Store, kind: ReorgKind, subject: string, detail: Record<string, unknown>, now = Date.now()): void {
     const id = subjectKey(kind, subject), key = `p9:reorg:${id}`;
     // A clock stepped backwards must not erase recent recoveries: clamp, never drop, future entries.
-    const times = (getRuntime<{ times: number[] }>(store, key)?.times ?? []).map(t => Math.min(t, now)).filter(t => now - t < REORG_RECOVERY_WINDOW_MS);
+    const times = recentRecoveries(store, id, now);
     if (times.length >= REORG_RECOVERY_LIMIT) {
         throw new ReorgRateLimited(kind, `p9-reorg-loop:${id}`, { ...detail, recoveries: times.length, note: `recovery refused: ${REORG_RECOVERY_LIMIT} recoveries within ${REORG_RECOVERY_WINDOW_MS / 60000} min; check endpoints for divergent forks` }, now);
     }

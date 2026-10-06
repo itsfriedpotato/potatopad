@@ -8,6 +8,7 @@ import type { P9Module } from './module.ts';
 import type { Launch, Log } from './read.ts';
 import { event } from './abi.ts';
 import { bucketQuote, sqrtAtTick } from './monitor-math.ts';
+import { admitReorgRecovery, recoverWithLimit, reorgRecoveryRefused, settleReorgAlert } from './reorg.ts';
 
 // Opened source: pinned v4-core IPoolManager.sol Swap declaration and StateLibrary slot6.
 export const SWAP = parseAbiItem('event Swap(bytes32 indexed id,address indexed sender,int128 amount0,int128 amount1,uint160 sqrtPriceX96,uint128 liquidity,int24 tick,uint24 fee)');
@@ -37,6 +38,15 @@ export interface MonitorPolicy {
 const stringify = (v: unknown) => JSON.stringify(v, (_k, x) => typeof x === 'bigint' ? x.toString() : x);
 const num = (n: bigint) => { const x = Number(n); if (!Number.isSafeInteger(x) || x < 0) throw Error('unsafe monitor number'); return x; };
 export const poolIdentity = (p: PricePool) => `${p.reader.toLowerCase()}:${p.pool.toLowerCase()}:${p.poolId.toLowerCase()}`;
+/** H22b: committed scan ends kept per stream; the walk for a canonical ancestor after a reorg. */
+export const MONITOR_CHECKPOINTS = 32;
+/** Streams that share derived state roll back together: both identity streams feed one claim set. */
+export const monitorGroup = (stream: string) => stream.startsWith('identity:')
+    ? { name: 'identity', streams: ['identity:head', 'identity:history'] }
+    : { name: stream, streams: [stream] };
+interface Point { block: number; hash: string }
+interface IdentityEvidence { recipient: string; block: string; index: string }
+const newerClaim = (x: IdentityEvidence, y: IdentityEvidence) => BigInt(x.block) > BigInt(y.block) || BigInt(x.block) === BigInt(y.block) && BigInt(x.index) > BigInt(y.index);
 
 export class P9Monitor {
     readonly module: P9Module;
@@ -71,14 +81,21 @@ export class P9Monitor {
         if (now - since >= delayMs) raiseAlert(this.store, this.log, key, 'warn', { ...payload, since }, now);
     }
     async scan(stream: string, address: Address, topics: (Hex | Hex[] | null)[], to: bigint,
-        consume: (logs: MonitorLog[]) => Promise<() => void>, maxSpan = 1000n, startFloor = this.policy.deploymentBlock) {
+        consume: (logs: MonitorLog[]) => Promise<() => void>, maxSpan = 1000n, startFloor = this.policy.deploymentBlock, now = Date.now()) {
         if (maxSpan < 1n || maxSpan > 10000n) throw Error('invalid monitor span');
-        const cursor = this.store.db.get<{ block: number; hash: string }>('SELECT block,hash FROM p9_monitor_cursors WHERE stream=?', stream);
-        if (cursor && (to < BigInt(cursor.block) || (await this.module.header(BigInt(cursor.block))).hash.toLowerCase() !== cursor.hash))
-            throw Error('monitor reorg requires reconciliation');
+        const group = monitorGroup(stream);
+        let cursor = this.cursor(stream);
+        if (cursor && to < BigInt(cursor.block)) throw Error('monitor head regressed');
+        if (cursor && (await this.module.header(BigInt(cursor.block))).hash.toLowerCase() !== cursor.hash) {
+            await this.recover(stream, cursor, now);
+            cursor = this.cursor(stream);
+        }
         const previous = cursor ? BigInt(cursor.block) + 1n : this.policy.deploymentBlock;
         const from = previous > startFloor ? previous : startFloor;
-        if (from > to) return false;
+        if (from > to) {
+            settleReorgAlert(this.store, 'monitor', group.name, now);
+            return false;
+        }
         const end = from + maxSpan - 1n < to ? from + maxSpan - 1n : to, header = await this.module.header(end);
         const logs = await this.module.planner.reader.rpc.request<MonitorLog[]>('eth_getLogs', [{ address, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${end.toString(16)}`, topics }]);
         if (!Array.isArray(logs)) throw Error('partial monitor logs');
@@ -95,8 +112,85 @@ export class P9Monitor {
         this.store.tx(db => {
             commit();
             db.run('INSERT INTO p9_monitor_cursors(stream,block,hash) VALUES(?,?,?) ON CONFLICT(stream) DO UPDATE SET block=excluded.block,hash=excluded.hash', stream, num(end), header.hash.toLowerCase());
+            db.run('INSERT INTO p9_monitor_checkpoints(stream,block,hash) VALUES(?,?,?) ON CONFLICT(stream,block) DO UPDATE SET hash=excluded.hash', stream, num(end), header.hash.toLowerCase());
+            db.run('DELETE FROM p9_monitor_checkpoints WHERE stream=? AND block NOT IN (SELECT block FROM p9_monitor_checkpoints WHERE stream=? ORDER BY block DESC LIMIT ?)', stream, stream, MONITOR_CHECKPOINTS);
         });
+        settleReorgAlert(this.store, 'monitor', group.name, now);
         return true;
+    }
+    cursor(stream: string): Point | undefined {
+        return this.store.db.get<Point>('SELECT block,hash FROM p9_monitor_cursors WHERE stream=?', stream);
+    }
+    /**
+     * H22b: `stream`'s cursor hash left the canonical chain. Walk its checkpoints newest-first to the
+     * newest one still canonical (none: back to the deployment floor), then in ONE transaction,
+     * after admitReorgRecovery and only if the cursor is unchanged: rewind every stream of the
+     * group there and roll back what was derived from the orphaned range (identity: claim
+     * evidence, the claims' alerts are resolved and marked orphanedAt, identity:<key> falls back to
+     * the newest surviving claim, lastPoll; buys: evidence, the activity aggregate falls back to the
+     * newest surviving buy, the cto:<token> snapshot is dropped). A refused (rate-limited) recovery
+     * deletes nothing and raises the critical p9-reorg-loop alert.
+     */
+    async recover(stream: string, orphaned: Point, now = Date.now()) {
+        const group = monitorGroup(stream), detail = { stream, from: { ...orphaned } };
+        // Refused anyway: skip the header walk, just record the refusal.
+        if (reorgRecoveryRefused(this.store, 'monitor', group.name, now))
+            recoverWithLimit(this.store, () => this.store.tx(() => admitReorgRecovery(this.store, 'monitor', group.name, detail, now)));
+        let to: Point | undefined;
+        for (const point of this.store.db.all<Point>('SELECT block,hash FROM p9_monitor_checkpoints WHERE stream=? AND block<? ORDER BY block DESC', stream, orphaned.block))
+            if ((await this.module.header(BigInt(point.block))).hash.toLowerCase() === point.hash) { to = point; break; }
+        recoverWithLimit(this.store, () => this.store.tx(db => {
+            const current = this.cursor(stream);
+            if (!current || current.block !== orphaned.block || current.hash !== orphaned.hash) throw Error('monitor cursor changed during recovery');
+            const orphanedEvidence = db.get<{ n: number }>('SELECT count(*) n FROM p9_monitor_evidence WHERE grp=? AND block>?', group.name, to?.block ?? -1)!.n;
+            admitReorgRecovery(this.store, 'monitor', group.name, { ...detail, to: to ? { ...to } : null, rescanFrom: to ? to.block + 1 : 'deployment floor', orphanedEvidence }, now);
+            this.rollback(group, to, now);
+        }));
+    }
+    private rollback(group: { name: string; streams: string[] }, to: Point | undefined, now: number) {
+        const db = this.store.db, last = to?.block ?? -1;
+        if (group.name === 'identity') {
+            for (const e of db.all<{ key: string }>("SELECT key FROM p9_monitor_evidence WHERE grp='identity' AND block>?", last))
+                db.run("UPDATE alerts SET state='resolved',payload=json_set(payload,'$.orphanedAt',?) WHERE key=?", now, `p9:identity:${e.key}`);
+            db.run("DELETE FROM p9_monitor_evidence WHERE grp='identity' AND block>?", last);
+            for (const state of db.all<{ key: string; value: string }>("SELECT key,value FROM p9_monitor_state WHERE key LIKE 'identity:0x%'")) {
+                if (BigInt((JSON.parse(state.value) as IdentityEvidence).block) <= BigInt(last)) continue;
+                const left = db.all<{ value: string }>("SELECT value FROM p9_monitor_evidence WHERE grp='identity' AND subject=?", state.key.slice('identity:'.length)).map(r => JSON.parse(r.value) as IdentityEvidence);
+                const newest = left.reduce<IdentityEvidence | undefined>((best, x) => !best || newerClaim(x, best) ? x : best, undefined);
+                if (newest) this.put(state.key, newest, now);
+                else db.run('DELETE FROM p9_monitor_state WHERE key=?', state.key);
+            }
+            const poll = this.get<{ block: string }>('identity:lastPoll');
+            if (poll && BigInt(poll.block) > BigInt(last)) {
+                if (to) this.put('identity:lastPoll', { block: String(last) }, now);
+                else db.run("DELETE FROM p9_monitor_state WHERE key='identity:lastPoll'");
+            }
+        } else {
+            const token = group.name.slice('buys:'.length).toLowerCase();
+            const gone = new Map<string, { actor: string; kind: string; at: number }>();
+            for (const e of db.all<{ subject: string; value: string }>('SELECT subject,value FROM p9_monitor_evidence WHERE grp=? AND block>?', group.name, last)) {
+                const v = JSON.parse(e.value) as { kind: string; at: number }, id = `${e.subject}:${v.kind}`;
+                if ((gone.get(id)?.at ?? -1) < v.at) gone.set(id, { actor: e.subject, kind: v.kind, at: v.at });
+            }
+            db.run('DELETE FROM p9_monitor_evidence WHERE grp=? AND block>?', group.name, last);
+            for (const g of gone.values()) {
+                const row = db.get<{ at: number }>('SELECT at FROM p9_monitor_activity WHERE token=? AND actor=? AND kind=?', token, g.actor, g.kind);
+                if (!row || row.at > g.at) continue; // the aggregate came from a surviving buy
+                const kept = db.get<{ at: number | null }>("SELECT max(json_extract(value,'$.at')) at FROM p9_monitor_evidence WHERE grp=? AND subject=? AND json_extract(value,'$.kind')=?", group.name, g.actor, g.kind)!.at;
+                if (kept === null) db.run('DELETE FROM p9_monitor_activity WHERE token=? AND actor=? AND kind=?', token, g.actor, g.kind);
+                else db.run('UPDATE p9_monitor_activity SET at=? WHERE token=? AND actor=? AND kind=?', kept, token, g.actor, g.kind);
+            }
+            db.run('DELETE FROM p9_monitor_state WHERE key=?', `cto:${token}`);
+        }
+        for (const s of group.streams) {
+            if (to) {
+                db.run('UPDATE p9_monitor_cursors SET block=?,hash=? WHERE stream=? AND block>?', to.block, to.hash, s, to.block);
+                db.run('DELETE FROM p9_monitor_checkpoints WHERE stream=? AND block>?', s, to.block);
+            } else {
+                db.run('DELETE FROM p9_monitor_cursors WHERE stream=?', s);
+                db.run('DELETE FROM p9_monitor_checkpoints WHERE stream=?', s);
+            }
+        }
     }
     async identity(to: bigint, now = Date.now()) {
         const claimed = event('IdentityClaims', 'Claimed');
@@ -106,9 +200,16 @@ export class P9Monitor {
             } }));
             return () => {
                 for (const { log, args } of decoded) {
-                    const alertKey = `p9:identity:${log.transactionHash}:${log.logIndex}`;
-                    if (this.store.db.get('SELECT key FROM alerts WHERE key=?', alertKey)) continue;
+                    const id = `${log.transactionHash}:${log.logIndex}`, alertKey = `p9:identity:${id}`;
+                    // Evidence, not the alert row, marks a claim seen: an orphaned claim's alert
+                    // survives its rollback, and the claim re-included must be announced again.
+                    if (this.store.db.get("SELECT 1 FROM p9_monitor_evidence WHERE grp='identity' AND key=?", id)) continue;
                     const key = keccak256(encodeAbiParameters(parseAbiParameters('bytes32,uint256'), [args.provider, args.subject]));
+                    const evidence: IdentityEvidence = { recipient: args.recipient.toLowerCase(), block: log.blockNumber!, index: log.logIndex };
+                    const record = () => this.store.db.run('INSERT INTO p9_monitor_evidence(grp,key,block,subject,value) VALUES(?,?,?,?,?) ON CONFLICT(grp,key) DO UPDATE SET block=excluded.block,subject=excluded.subject,value=excluded.value',
+                        'identity', id, num(BigInt(log.blockNumber!)), key, stringify(evidence));
+                    // A claim announced before migration 014 has an alert but no evidence: record it, do not re-announce.
+                    if (this.store.db.get("SELECT 1 FROM alerts WHERE key=? AND json_extract(payload,'$.orphanedAt') IS NULL", alertKey)) { record(); continue; }
                     const old = this.get<{ recipient: string; block: string; index: string }>(`identity:${key}`), threshold = this.policy.identityLargeRaw[args.quote.toLowerCase()];
                     const newer = old === undefined || BigInt(log.blockNumber!) > BigInt(old.block) || BigInt(log.blockNumber!) === BigInt(old.block) && BigInt(log.logIndex) > BigInt(old.index);
                     const unusual = newer && old !== undefined && old.recipient !== args.recipient.toLowerCase();
@@ -116,25 +217,29 @@ export class P9Monitor {
                     // Every claim is promptly visible; unknown pricing never suppresses the monitor.
                     raiseAlert(this.store, this.log, alertKey, unusual || large !== false ? 'warn' : 'info',
                         { ...args, amount: args.amount.toString(), subject: args.subject.toString(), large, recipientChanged: unusual, block: log.blockNumber }, now);
-                    if (newer) this.put(`identity:${key}`, { recipient: args.recipient.toLowerCase(), block: log.blockNumber, index: log.logIndex }, now);
+                    record();
+                    if (newer) this.put(`identity:${key}`, evidence, now);
                 }
                 this.put('identity:lastPoll', { block: to.toString() }, now);
             };
         };
         // Prioritize current claims while the independent historical cursor catches up.
         const floor = to >= this.policy.identityHeadLookbackBlocks ? to - this.policy.identityHeadLookbackBlocks + 1n : 0n;
-        await this.scan('identity:head', this.policy.identityClaims, [toEventSelector(claimed)], to, consume, this.policy.identityHeadLookbackBlocks, floor > this.policy.deploymentBlock ? floor : this.policy.deploymentBlock);
-        return this.scan('identity:history', this.policy.identityClaims, [toEventSelector(claimed)], to, consume);
+        await this.scan('identity:head', this.policy.identityClaims, [toEventSelector(claimed)], to, consume, this.policy.identityHeadLookbackBlocks, floor > this.policy.deploymentBlock ? floor : this.policy.deploymentBlock, now);
+        return this.scan('identity:history', this.policy.identityClaims, [toEventSelector(claimed)], to, consume, 1000n, this.policy.deploymentBlock, now);
     }
-    activity(token: Address, actor: Address, kind: string, seconds: number) {
+    /** `evidence` records the block behind the aggregate so an H22b rollback can undo it. */
+    activity(token: Address, actor: Address, kind: string, seconds: number, evidence?: { grp: string; key: string; block: bigint }) {
         this.store.db.run('INSERT INTO p9_monitor_activity(token,actor,kind,at) VALUES(?,?,?,?) ON CONFLICT(token,actor,kind) DO UPDATE SET at=max(at,excluded.at)', token.toLowerCase(), actor.toLowerCase(), kind, seconds);
+        if (evidence) this.store.db.run('INSERT INTO p9_monitor_evidence(grp,key,block,subject,value) VALUES(?,?,?,?,?) ON CONFLICT(grp,key) DO UPDATE SET block=excluded.block,subject=excluded.subject,value=excluded.value',
+            evidence.grp, evidence.key, num(evidence.block), actor.toLowerCase(), stringify({ kind, at: seconds }));
     }
     /** Swap and Transfer must share a receipt and the swap must be the canonical launch pool. */
     async buys(l: Launch, to: bigint) {
         const transfer = event('Token', 'Transfer'), p = this.module.planner;
         const manager = await p.reader.call<Address>('LaneExecutor', p.addresses.executor, 'poolManager', [], to);
         return this.scan(`buys:${l.token}`, l.token, [toEventSelector(transfer)], to, async logs => {
-            const updates: { actor: Address; at: number; kind: 'buy' | 'uncertain-buy' }[] = [];
+            const updates: { actor: Address; at: number; kind: 'buy' | 'uncertain-buy'; hash: string; block: bigint }[] = [];
             const txs = new Map<string, MonitorLog[]>();
             for (const log of logs) txs.set(log.transactionHash, [...txs.get(log.transactionHash) ?? [], log]);
             for (const [hash, txLogs] of txs) {
@@ -162,10 +267,10 @@ export class P9Monitor {
                 const payees = await p.reader.call<Address[]>('CreatorRegistry', p.addresses.creatorRegistry, 'payeesOf', [l.token], block);
                 for (const a of transfers) {
                     if (a.value > 0n && payees.some(payee => payee.toLowerCase() === a.to.toLowerCase()))
-                        updates.push({ actor: a.to, at: timestamp, kind: attributable && a.from.toLowerCase() === manager.toLowerCase() ? 'buy' : 'uncertain-buy' });
+                        updates.push({ actor: a.to, at: timestamp, kind: attributable && a.from.toLowerCase() === manager.toLowerCase() ? 'buy' : 'uncertain-buy', hash, block });
                 }
             }
-            return () => { for (const update of updates) this.activity(l.token, update.actor, update.kind, update.at); };
+            return () => { for (const u of updates) this.activity(l.token, u.actor, u.kind, u.at, { grp: `buys:${l.token}`, key: `${u.hash.toLowerCase()}:${u.kind}:${u.actor.toLowerCase()}`, block: u.block }); };
         });
     }
     caughtUp(stream: string, block: bigint) {

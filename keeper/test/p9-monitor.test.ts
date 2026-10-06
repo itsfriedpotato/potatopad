@@ -48,7 +48,7 @@ test('durable empty-bucket clock has exact30min boundary, unknown preserves, rec
     assert.equal(f.store.db.get<{ state: string }>('SELECT state FROM alerts WHERE key=?', 'bucket')!.state, 'resolved');
     f.store.close();
 });
-test('identity head scan precedes history, alerts once, preserves cursor atomically and rejects reorg', async () => {
+test('identity head scan precedes history, alerts once, preserves cursor atomically and recovers a reorg (H22b)', async () => {
     const f = fixture(), ranges: string[] = [];
     const e = log(event('IdentityClaims', 'Claimed'), { provider: H, subject: 1n, recipient: a(22), token: launch.token, quote: launch.quote, amount: 100n }, a(20), 999n);
     f.reader.rpc.request = async <T>(_method: string, params?: unknown[]) => {
@@ -60,8 +60,13 @@ test('identity head scan precedes history, alerts once, preserves cursor atomica
     assert.equal(f.store.db.get<{ n: number }>('SELECT count(*) n FROM alerts')!.n, 1);
     await f.monitor.identity(1000n, 20000);
     assert.equal(f.store.db.get<{ count: number }>('SELECT count FROM alerts')!.count, 1);
+    // Every hash changed and no checkpoint is canonical: both identity streams rescan from their
+    // floors; the claim, still in the new chain, is announced once more rather than skipped.
     f.module.header = async () => ({ hash: TX, timestamp: '0x1' });
-    await assert.rejects(f.monitor.identity(1001n), /reorg/);
+    await f.monitor.identity(1001n, 30000);
+    assert.equal(f.store.db.get<{ count: number; state: string }>("SELECT count FROM alerts WHERE key LIKE 'p9:identity:%'")!.count, 2);
+    assert.equal(f.store.db.get<{ severity: string }>("SELECT severity FROM alerts WHERE key='p9-reorg:monitor:identity'")!.severity, 'warn');
+    await assert.rejects(f.monitor.identity(1000n), /head regressed/);
     f.store.close();
 });
 test('identity scan failure rolls back alert and cursor together', async () => {
