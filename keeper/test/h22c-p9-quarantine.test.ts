@@ -272,3 +272,39 @@ test('H22c: launches the chain swapped are both quarantined, and --index clears 
     assert.equal(isP9Quarantined(r.s.db, L(3).token), true);
     r.s.close();
 });
+
+test('H22c bulk: --all files one request per launch; one still not live is refused while the others apply', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gk-h22c-'));
+    try {
+        const file = join(dir, 'keeper.sqlite'), r = rig(file), env = { KEEPER_DB_PATH: file };
+        const cli = (...args: string[]) => registryQuarantine(['--module', 'p9', ...args], env);
+        r.chain.registry = [L(1), L(2), L(3), L(4)];
+        await r.m.discover(100n);
+        r.chain.fork = 2;
+        r.chain.registry = [L(1), L(5), L(6), L(7)];
+        await r.m.discover(101n);
+        assert.equal(quarantines(r.s, 'p9').length, 3);
+        // The chain reverts for indices 1 and 2 only.
+        r.chain.fork = 3;
+        r.chain.registry = [L(1), L(2), L(3), L(7)];
+        await r.m.discover(102n);
+        assert.throws(() => cli('--all', '--index', '1', '--operator', 'ops', '--reason', 'bulk after revert'), /take one launch/);
+        assert.throws(() => cli('--all', '--token', L(2).token, '--operator', 'ops', '--reason', 'bulk after revert'), /not both/);
+        assert.throws(() => cli('--all', '--portal', a(8), '--operator', 'ops', '--reason', 'bulk after revert'), /no quarantined p9 launch on portal/);
+        const out = cli('--all', '--portal', PORTAL, '--operator', 'ops', '--reason', 'bulk after revert') as { filed: { token: string; idx: number }[]; skipped: unknown[] };
+        // Quarantined now: L2, L3, L4 (by the first reorg) and L5, L6 (by the revert).
+        assert.deepEqual(out.filed.map(f => [f.token, f.idx]).sort(), [[L(2), 1], [L(3), 2], [L(4), 3], [L(5), 1], [L(6), 2]].map(([l, i]) => [(l as Launch).token.toLowerCase(), i]).sort());
+        assert.equal(quarantines(r.s, 'p9').length, 5, 'filing changed no quarantine state');
+        // A second --all skips launches with a pending request instead of filing duplicates.
+        assert.deepEqual((cli('--all', '--operator', 'ops', '--reason', 'bulk after revert') as { filed: unknown[]; skipped: unknown[] }).skipped.length, 5);
+        await r.m.applyQuarantineClears(102n);
+        const state = (l: Launch) => clearRequests(r.s, 'p9', l.token).at(-1)!.state;
+        assert.deepEqual([L(2), L(3), L(4), L(5), L(6)].map(state), ['applied', 'applied', 'refused', 'refused', 'refused']);
+        assert.deepEqual(JSON.parse(clearRequests(r.s, 'p9', L(4).token)[0]!.detail!).observed, L(7).token.toLowerCase());
+        assert.deepEqual(r.store.launches().map(l => l.token), [L(1), L(2), L(3), L(7)].map(l => l.token.toLowerCase()));
+        assert.deepEqual(quarantines(r.s, 'p9').map(q => q.token).sort(), [L(4), L(5), L(6)].map(l => l.token.toLowerCase()).sort());
+        r.s.close();
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});

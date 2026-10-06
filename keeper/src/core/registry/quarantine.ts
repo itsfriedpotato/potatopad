@@ -104,6 +104,45 @@ export function requestQuarantineClear(store: Store, input: ClearRequestInput): 
   });
 }
 
+export interface BulkClearInput { module?: string; tokens?: string[]; all?: boolean; portal?: string; reason: string; operator: string; now?: number }
+
+/**
+ * Bulk clear (M's ruling 4, 2026-10-06c): file ONE durable request per launch, each at that
+ * launch's quarantined index, so the tail still verifies and applies or refuses each one
+ * individually. Never a blanket state change: no quarantine row, position or alert is touched here.
+ * Either an explicit token list (all-or-nothing: any invalid, unquarantined or already-pending
+ * token files none) or `all` (every quarantined launch of the module, optionally of one portal;
+ * a launch that already has a pending request is skipped and reported).
+ */
+export function requestQuarantineClears(store: Store, input: BulkClearInput): { filed: { id: number; token: string; portal: string; idx: number }[]; skipped: { token: string; why: string }[] } {
+  const module = input.module ?? "p6p7", now = input.now ?? Date.now();
+  checkRequest(input);
+  if (input.all === (input.tokens !== undefined)) throw new QuarantineError("give either a token list or all, not both");
+  if (input.portal !== undefined && !input.all) throw new QuarantineError("portal filters only an all-launch clear");
+  if (input.portal !== undefined && !isAddress(input.portal, { strict: false })) throw new QuarantineError("invalid portal address");
+  return store.tx(db => {
+    if (input.tokens !== undefined) {
+      const tokens = input.tokens.map(t => t.toLowerCase());
+      if (!tokens.length) throw new QuarantineError("no token given");
+      tokens.forEach(t => checkRequest({ ...input, token: t }));
+      if (new Set(tokens).size !== tokens.length) throw new QuarantineError("a token is listed twice");
+      return { filed: tokens.map(t => fileClear(db, module, t, undefined, input.reason, input.operator, now)), skipped: [] };
+    }
+    const portal = input.portal?.toLowerCase();
+    const latest = db.all<{ token: string; portal: string }>(`SELECT token, portal FROM ${table(module)} q WHERE ${moduleFilter(module)} AND cleared_at IS NULL
+      AND id = (SELECT max(id) FROM ${table(module)} r WHERE r.token = q.token AND r.cleared_at IS NULL${module === P9_MODULE ? "" : " AND r.module = q.module"}) ORDER BY id`, ...moduleArgs(module));
+    const candidates = latest.filter(r => portal === undefined || r.portal === portal).map(r => r.token);
+    if (!candidates.length) throw new QuarantineError(`no quarantined ${module} launch${portal ? ` on portal ${portal}` : ""}`);
+    const filed: { id: number; token: string; portal: string; idx: number }[] = [], skipped: { token: string; why: string }[] = [];
+    for (const token of candidates) {
+      const open = db.get<{ id: number }>("SELECT id FROM registry_quarantine_clears WHERE module = ? AND token = ? AND state = 'pending'", module, token);
+      if (open) skipped.push({ token, why: `request ${open.id} is already pending` });
+      else filed.push(fileClear(db, module, token, undefined, input.reason, input.operator, now));
+    }
+    return { filed, skipped };
+  });
+}
+
 export function cancelQuarantineClear(store: Store, module: string, token: string, id: number, operator: string, now = Date.now()): void {
   if (!operator.trim()) throw new QuarantineError("operator name is required");
   const changed = store.db.run(

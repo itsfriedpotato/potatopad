@@ -326,3 +326,41 @@ test("H22a review 3: an older page that agrees with a quarantined launch's recor
   assert.equal(quarantines(store, "p6p7").length, 2);
   store.close();
 });
+
+test("bulk clear (M's ruling 4): several --token file one request each; one still not live is refused while the others apply", async () => {
+  const { dir, file } = tmpStore();
+  try {
+    const c = chain(), store = Store.open(file), census = new Census(store, c.reader), env = { KEEPER_DB_PATH: file };
+    const cli = (...args: string[]) => registryQuarantine(args, env);
+    let now = 1_000_000;
+    const tick = async (block: number) => { now += TAIL_MS; await census.tick(block, now); };
+    c.tokens[P] = [T(1), T(2), T(3), T(4)];
+    await tick(100);
+    c.tokens[P] = [T(1), T(5), T(6), T(7)];
+    await tick(101);
+    assert.equal(quarantines(store, "p6p7").length, 3);
+    // All-or-nothing: an unquarantined token in the list files nothing.
+    assert.throws(() => cli("--token", T(2), "--token", T(1), "--operator", "ops", "--reason", "reverted on two endpoints"), /not quarantined/);
+    assert.throws(() => cli("--token", T(2), "--token", T(2), "--operator", "ops", "--reason", "reverted on two endpoints"), /listed twice/);
+    assert.throws(() => cli("--token", T(2), "--token", T(3), "--index", "1", "--operator", "ops", "--reason", "reverted on two endpoints"), /take one launch/);
+    assert.throws(() => cli("--token", T(2), "--token", T(3), "--portal", P, "--operator", "ops", "--reason", "reverted on two endpoints"), /--portal filters --all only/);
+    assert.equal(count(store, "registry_quarantine_clears"), 0);
+    // The chain reverts indices 1 and 2 only; index 3 keeps T7.
+    c.tokens[P] = [T(1), T(2), T(3), T(7)];
+    const out = cli("--token", T(2), "--token", T(3), "--token", T(4), "--operator", "ops", "--reason", "reverted on two endpoints") as { filed: { token: string; idx: number }[] };
+    assert.deepEqual(out.filed.map(f => [f.token, f.idx]), [[T(2), 1], [T(3), 2], [T(4), 3]]);
+    assert.equal(quarantines(store, "p6p7").length, 3, "filing changed no quarantine state");
+    await tick(102);
+    assert.deepEqual([T(2), T(3), T(4)].map(t => clearRequests(store, "p6p7", t)[0]!.state), ["applied", "applied", "refused"]);
+    assert.deepEqual(JSON.parse(clearRequests(store, "p6p7", T(4))[0]!.detail!), { why: "launch is still not live at that index", observed: T(7), block: 102 });
+    assert.equal(census.registry.isQuarantined(T(4)), true);
+    assert.equal(firing(store, quarantineAlertKey("p6p7", T(4))).length, 1);
+    assert.deepEqual(census.registry.list(P).map(l => l.token).sort(), [T(1), T(2), T(3), T(7)].sort());
+    // --all (one portal) picks up what is left: T4 and the reverted-out T5, T6.
+    const rest = cli("--all", "--portal", P, "--operator", "ops", "--reason", "sweep after the revert") as { filed: { token: string }[] };
+    assert.deepEqual(rest.filed.map(f => f.token).sort(), [T(4), T(5), T(6)].sort());
+    store.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
