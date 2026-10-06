@@ -1,8 +1,9 @@
 # tools/audit-log
 
 The rolling audit record for Portal 9: `docs/portal9/audit/AUDIT_CHANGELOG.md` (what changed because of each audit) and
-`docs/portal9/audit/AUDIT_TEST_INDEX.md` (the test behind every finding and invariant), plus two read-only tools. Run
-everything from the repository root. Neither tool writes git state or opens a network connection.
+`docs/portal9/audit/AUDIT_TEST_INDEX.md` (the test behind every finding and invariant), plus inspection and replay tools.
+Run everything from the repository root. `check.py` and `snapshot.sh` do not write git state or open network connections.
+`run_index.py` executes local Forge tests; fork rows read the RPC supplied by the caller.
 
 ## Append (every audit, remediation or verify run)
 
@@ -37,6 +38,31 @@ checked ref is checked at the ref; a row whose fix is on a branch the ref does n
 misses: use it once the fix branches are merged. A home commit missing from the local object store is a miss: run
 `git fetch origin` first. Exit 0 = every row resolves; 1 = misses, listed with their index line; 2 = usage or git error.
 Zero parsed rows is a failure, not a pass.
+
+## Replay finding commands
+
+The structural check proves that an indexed function exists, not that its command selects or executes it.
+`run_index.py` reads the exact Forge commands for the original internal findings and verifier follow-ups, deduplicates
+identical commands while retaining every source row, and runs them sequentially with one Forge thread. It refuses an
+empty selection, malformed selected Forge rows, a command that executes zero tests, skipped tests, or a nonzero exit.
+Pipes within inline command code remain part of the command. An existing nonempty output directory is refused so
+that a rerun cannot overwrite evidence; select a new directory for each run. Only `forge test` and the
+documented `ARC_RPC_URL` / `FOUNDRY_PROFILE` prefixes are accepted; no shell evaluation occurs. Each command's output
+and an execution count are saved alongside `results.json`.
+
+```bash
+# Machine: M's Mac; local terminal, no remote connection.
+cd ~/Desktop/"Agent Mac"/argus-portal9-vc
+python3 tools/audit-log/run_index.py --list --output /private/tmp/portal9-index-list
+python3 tools/audit-log/run_index.py --offline --output /private/tmp/portal9-index-offline
+# With ARC_RPC_URL already supplied in the environment, include read-only fork tests:
+python3 tools/audit-log/run_index.py --output /private/tmp/portal9-index-all
+python3 -m unittest discover -s tools/audit-log -p test_run_index.py
+```
+
+`--limit N` permits a bounded sample and `--findings REGEX` changes the selected finding IDs. The runner reports the
+selected command count before execution. An empty or synthetic population is only a mechanism control; it is never
+finding-verification evidence. Python and shell-script index rows must be run separately.
 
 ## Cut a snapshot at a hand-off (Potato, the external auditor, IA-V)
 
