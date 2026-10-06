@@ -23,6 +23,8 @@ P9-H1–P9-H5), counted from this file's tables. Each row gets exactly one class
 
 2026-10-06e: H23 was added (POTATO INPUT, audit step 2). The population is now **28 rows**, of which 22 are POTATO INPUT. The table above is the 2026-10-06 count.
 
+2026-10-06f: H24 was added (DONE, audit step 3a: the nonce-gap operator path). The population is now **29 rows**: 7 DONE, 22 POTATO INPUT, 0 ENGINEERING GAP.
+
 **M's rulings (2026-10-06, recorded 2026-10-06b):**
 1. **H22a.** When a reorg replaces or removes a P6/P7 launch, the keeper does **not** delete that launch's state. It
    quarantines that one launch: no new targets and no sends for it. It raises a critical alert naming the launch, the
@@ -91,6 +93,30 @@ P9-H1–P9-H5), counted from this file's tables. Each row gets exactly one class
    - **K-1 (Low), for H6:** set `KEEPER_MAX_GAS_PRICE_WEI` to about 3–5× the measured market price. The example's 200 gwei
      is 8× the measured 25 gwei, and a single endpoint's `eth_gasPrice` can move the signed price anywhere up to the
      ceiling.
+5. **Audit step 3a (2026-10-06f): phases 1 and 2 of the step-2 fix plan.** Commits `93e7e8ad`, `6bb810b3`,
+   `ae321c8a`, `e0a98a97`. All 5 Highs and every phase 1–2 Medium are fixed; 35 of the 47 step-2 repros are
+   un-skipped and pass. The other 12 (A-3, C-4 ×2, D-1/2/3/4/6/7, F-1/2, K-1) are step 3b. Status per finding:
+   `AUDIT_STEP2_2026-10-06.md` §8. **What changes for whoever runs it:**
+   - **A webhook is required to send (G-8).** A crank with `KEEPER_SEND=1` refuses to start without `webhookFile` (H7).
+   - **`/healthz` measures work (G-4, G-7).** It is 503, with an `unhealthy` list of reasons, when the crank never
+     reached its run loop, is crash-looping (3 starts in 5 min and not yet up 2 min), a lane is halted, observations or
+     a progress marker (P9 discovery and planning, dispatch, a successful RPC) are over 120 s old, or the alert channel
+     has failed for 5 min. The external monitor (H23) can now rely on it.
+   - **Alerts (G-1, G-2, G-6, G-9).** One-off events are sent once. Conditions re-send at 15 min, 1 h, 4 h, then daily,
+     and at once on re-fire or escalation. Delivery is critical-first and honours 429 `retry_after`. A message the
+     channel refuses 5 times is parked with a critical `alert-undeliverable:<key>`. New criticals: `lease-lost:*`,
+     `nonce-gap:*`, `unsettled:*`, `p9:r-cr-7:<token>`, `heartbeat:*`, `hub-low:*`, `keeper-unhealthy`.
+   - **New env: `KEEPER_CONFIRM_DEPTH`** (default 1, Arc finalises each block as it is served). An inclusion is
+     provisional until it is that deep **and a second endpoint reports the same receipt**. A critical
+     `unsettled:<chain>:<wallet>:<nonce>` after 10 min means a read endpoint is not serving receipts: fix or remove it.
+     Raise the depth only on a chain that reorgs.
+   - **`KEEPER_LEASE_GENERATION` / `KEEPER_LEASE_DEAD_GENERATIONS`** are set by the service wrapper for its own
+     children (B-3: a crashed child's leases are taken at once by its restart). Never set them by hand: a value copied
+     from a live child would let that process take a live lease.
+   - **Nonce gaps (A-1/H1).** A gap the lane can prove (its own inclusion is gone on every endpoint) is re-opened by
+     itself with a critical `nonce-gap` alert. A gap with nothing of ours to re-open needs H24.
+   - **One launch can no longer stop P9 (C-1, C-2).** A launch whose plan fails (R-CR-7 included) is isolated with
+     backoff and an alert, and recovers by itself on its next good plan.
 
 | Row | Class | Evidence or what is missing |
 |---|---|---|
@@ -110,7 +136,8 @@ P9-H1–P9-H5), counted from this file's tables. Each row gets exactly one class
 | P9-H3 | DONE | A P9 action without the semantic verifier is refused before signing (`src/core/sender/index.ts:224-225`). A P9 action without final-gas preflight is refused (`:497`). P9 receipts go only through `verifyP9`/`proveAction`, never the topic-only `verifyReceipt` (`:566`). The production plugin is `createP9Verifier` (`src/modules/p9/simulation.ts:44`), installed at `src/processes/crank.ts:86`. Tests: `test/p9-sender.test.ts:16,43,97`, `test/p9-actions.test.ts:258`, `test/rehearse-p9.test.ts:52`. |
 | P9-H4 | POTATO INPUT | Real-vault and deployed-contract gas (Redbullish vault, GK-15 against the real deployment). |
 | P9-H5 | POTATO INPUT | `scripts/vendor-p9.ts` and the drift tests exist. The blank is the final contract commit to re-vendor against. |
-| H23 | POTATO INPUT | Added 2026-10-06e (audit step 2, G-3): an external liveness monitor. See §1. |
+| H23 | POTATO INPUT | Added 2026-10-06e (audit step 2, G-3): an external liveness monitor. See §1. Its prerequisite G-4 was fixed in audit step 3a (2026-10-06f). |
+| H24 | DONE | Added 2026-10-06f (audit step 3a, A-1/H1): the nonce-gap operator path. `scripts/lane-resume.ts --fill-gap N`, `src/core/sender/resume.ts` (`kind` `fill-gap`, `migrations/017.sql`), `src/core/sender/index.ts` (`#checkGap`, `#operatorFillGap`). Tests: `test/audit/step3a.test.ts` "A-1 operator path …", `test/audit/a-sender.test.ts` "A-1 (H1) …". See §3. |
 
 ## 1. Infrastructure and secrets (Potato's side)
 
@@ -122,8 +149,8 @@ P9-H1–P9-H5), counted from this file's tables. Each row gets exactly one class
 | H4 | **Paid RPC** | M, GK-2 | GK-6 | Goes first in `KEEPER_RPC_URLS`. Measure it with `node scripts/probe.ts` before use: capabilities are measured, not configured. |
 | H5 | **Which endpoints receive broadcasts** (`KEEPER_RPC_SEND_URLS`) | GK-2 | GK-6 | A broadcast goes to all of them in parallel (R-RPC-6). At least the paid endpoint and one independent public one. |
 | H6 | **Gas ceilings** `KEEPER_MAX_GAS`, `KEEPER_MAX_GAS_PRICE_WEI` | GK-2 | GK-6 | Required; there are no defaults. Measured on Arc: base fee pinned at 20 gwei, `eth_gasPrice` 25 gwei, cranks paid 20–48 gwei, and the PRD saw 117 gwei on 09-15. A price ceiling under the market means nothing sends, by design. |
-| H7 | **Telegram bot token + chat id** | M, GK-2 | GK-5 alerts delivery | GK-2 records alerts in the store (`second-sender:*` critical, `silent-noop:*`, `reverted:*`, `stuck:*`); GK-5 delivers them. |
-| H23 | **External liveness monitor (dead-man switch)** | audit step 2 (G-3), 2026-10-06e | GK-6 | `docs/RAILWAY.md` delegates liveness to "an authenticated external monitor", but none is named in `docs/POTATO_HOST_HANDOFF_DRAFT.md`. A dead or crash-looping crank cannot alert, because only the crank delivers alerts. The monitor polls `/healthz` with the API bearer and pages on a channel **separate from the keeper's own bot**. Optionally the keeper also pushes a heartbeat to the monitor, sent only when healthy. **Depends on the step-3 fix for G-4.** Until then `/healthz` reads 200 through a crash loop, so the monitor would read green. |
+| H7 | **Telegram bot token + chat id** | M, GK-2 | GK-5 alerts delivery | GK-2 records alerts in the store (`second-sender:*` critical, `silent-noop:*`, `reverted:*`, `stuck:*`); GK-5 delivers them. **Since audit step 3a (G-8) a crank with `KEEPER_SEND=1` refuses to start without `webhookFile`**, and a channel that refuses or fails every message for 5 min turns `/healthz` red (G-7). |
+| H23 | **External liveness monitor (dead-man switch)** | audit step 2 (G-3), 2026-10-06e | GK-6 | `docs/RAILWAY.md` delegates liveness to "an authenticated external monitor", but none is named in `docs/POTATO_HOST_HANDOFF_DRAFT.md`. A dead or crash-looping crank cannot alert, because only the crank delivers alerts. The monitor polls `/healthz` with the API bearer every 30 s or less and pages on a channel **separate from the keeper's own bot** after 2 consecutive non-200 answers (or no answer). Optionally the keeper also pushes a heartbeat to the monitor, sent only when healthy. **G-4 is fixed (audit step 3a, 2026-10-06f, `ae321c8a`):** `/healthz` answers 503 with an `unhealthy` list when the crank never reached its run loop, is crash-looping, has a halted lane, has stale observations or progress markers, or its alert channel has failed for 5 min. Measured on the soak: non-200 1.5 s after a crank crash loop began (`audit-b4-crank-crashloop-healthz`). After a whole-service restart it stays 503 until the new crank has run 2 min (the crash-loop rule); the monitor's page threshold should allow for that. What remains is Potato's: the monitor itself and its channel. |
 
 ## 2. Contract and cutover decisions
 
@@ -145,6 +172,7 @@ Each was built and tested on anvil and the simulated chain. None was measured on
 | H14 | `eth_getTransactionCount(addr, "pending")` served | The mempool-conflict guard is skipped (best effort); nothing else changes. **M's ruling (2026-10-06):** the H17 resume path keeps this best-effort behaviour. The logged Low (a capability flag, and deferring on transient errors) waits until H14 is measured on Potato's endpoint. |
 | H15 | Legacy (type 0) transactions, as `service/` sends them | Keep. Type 2 would refund the price headroom; it waits until it is measured on Arc. |
 | H16 | Replacement bump accepted at +15% (`bumpPct`) | Arc's node may need more; a refused bump is recorded `dropped` and the original stays pending. |
+| H24 | **Operator path for a nonce gap** (audit A-1/H1, **DONE 2026-10-06f**) | A critical `nonce-gap:<chain>:<wallet>:<N>` with `action: "operator"` means the chain's nonce for that wallet is N, the lane's next transaction waits above N, and nothing this journal signed sits at N (a re-orged transaction from outside the keeper, for example). Procedure: stop anything else that signs with the key; confirm on two endpoints that the wallet's `latest` nonce is N; then `node scripts/lane-resume.ts --wallet 0x… --fill-gap N --operator NAME --reason "…"` (`KEEPER_DB_PATH`, `KEEPER_CHAIN_ID`). No RPC call, no key. The owning lane applies it on its next tick only while that alert fires, the lane holds the lease and is not halted, sending is on for the waiting work, and the live `latest` is still N: it re-opens its own row at N if one exists, otherwise it signs a 0-value self-send cancel at N, so the queued work can mine. Otherwise it is refused with what was observed (`--status`). A gap the lane can prove by itself (its own inclusion gone on every endpoint for 30 s) needs no request: it is re-opened automatically and the alert says `action: "re-opened"`. |
 | H17 | ~~Operator command to resume a halted lane~~ **DONE 2026-10-06** | `node scripts/lane-resume.ts --wallet 0x… --ack-nonce N --operator NAME --reason "…"` (with `KEEPER_DB_PATH`, `KEEPER_CHAIN_ID`) files a durable request. It makes no RPC call and opens no key. The owning crank/holder lane applies it on its next tick only if all of these hold: a second-sender alert is firing for that wallet; the lane holds the lease; none of its own nonces is unresolved; the live `latest` nonce equals N; and, **when the endpoint serves the `pending` tag (H14)**, no foreign transaction is still pending. If the `pending` read fails, that check is skipped and the request records `pending: null`, the same best effort as the send path. A transient failure is not distinguished from an unserved tag (logged Low: when H14 is measured, make it a capability flag and defer on transient errors). A request cancelled, or an alert resolved, while the lane reads nonces is not applied. Floor, alert and request change atomically; anything else is refused with what was observed (`--status`). `--cancel ID --operator NAME` withdraws a request whose lane is not running. **Operator procedure:** stop the other sender, read the chain nonce, then file. |
 
 ## 4. CI: `.github/workflows/keeper.yml` (added 2026-10-06; supersedes the proposal below)

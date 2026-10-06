@@ -97,6 +97,18 @@ Options:
 - `--initial-launches N` (default 5)
 - `--latency-ms MS`: base RPC latency added by the proxy, for throughput at realistic latency
 - `--endpoints 2`: two keeper endpoints, both to the same anvil, so the one-of-two failover scenarios run
+- `--confirm-depth N` (default 6): `KEEPER_CONFIRM_DEPTH` for the keeper, above the depth-5 reorgs the chaos run injects
+
+### Alert channel (audit step 3a)
+
+A sending crank refuses to start without an alert channel (G-8), and a channel that fails for 5 min turns `/healthz`
+red (G-7). The harness therefore runs `lib/alert-sink.ts`: a loopback HTTPS stand-in for the Telegram Bot API, with a
+self-signed certificate for 127.0.0.1 generated per run (`openssl`) and trusted by the keeper only through
+`NODE_EXTRA_CA_CERTS`. It answers `{"ok":true}` and counts messages per key and severity; the report carries them as
+`alertsDelivered`. Local runtime only: `--runtime docker` refuses to start until it has an equivalent channel.
+
+Step 3a's runs on the final code: `runs/step3a-final-chaos` (13 named scenarios) and `runs/step3a-final-soak30`. Results
+against the targets are in `AUDIT_STEP2_2026-10-06.md` §8.
 
 ## Chaos scenarios (in order)
 
