@@ -142,12 +142,12 @@ export async function runRehearsal(options: RehearsalOptions) {
     const local = new LocalAnvil(options.rpc);
     await local.guard();
     const bindings = deploymentBindings(JSON.parse(readFileSync(options.config, 'utf8')), JSON.parse(readFileSync(options.predicted, 'utf8')), options.deploymentBlock);
-    const store = Store.open(options.database), pool = new RpcPool({ chainId: 5042, endpoints: [{ url: local.url, canSend: true, priority: 0 }], transport: local.transport, logger: nullLogger });
+    const store = Store.open(options.database), pool = new RpcPool({ chainId: 5042, endpoints: [{ url: local.url, canSend: true, priority: 0, logsMaxRange: 500 }], transport: local.transport, logger: nullLogger });
     let lane: Lane | undefined;
     const evidence: unknown[] = [];
     const report: Record<string, unknown> = { scope: 'local-Anvil-only', liveDeploymentAcceptance: false, keeper: REHEARSAL_KEEPER, creator: bindings.safe, expectedLaunches: 7, discoveredLaunches: 0, passesCompleted: 0, actions: evidence, dutiesNotDemonstrated: ['seven-launch full fork until run', 'identity recovery/CTO lifecycle', 'hosted restart and seven-day operation'] };
     try {
-        await pool.start();
+        console.log(JSON.stringify({ measurement: 'local rehearsal RPC probe', probes: await pool.start() }));
         const initial = BigInt(await pool.blockNumber());
         if (BigInt(options.deploymentBlock) > initial)
             throw Error('deployment block beyond head');
@@ -207,9 +207,13 @@ export async function runRehearsal(options: RehearsalOptions) {
                 await local.mine(10);
         }
         report.journal = store.db.all("SELECT kind,verdict,count(*) count FROM tx_journal WHERE module='p9' GROUP BY kind,verdict");
-        report.dutyEvidence = launches.map(l => ({ token: l.token, duties: Object.fromEntries(['crankBuy', 'crankLiquidity', 'pushTreasury', 'claimDividendsFor', 'claimCreatorLeg'].map(kind => [kind, store.db.get<{
+        const dutyEvidence = launches.map(l => ({ token: l.token, duties: Object.fromEntries(['crankBuy', 'crankLiquidity', 'pushTreasury', 'claimDividendsFor', 'claimCreatorLeg'].map(kind => [kind, store.db.get<{
                     n: number;
                 }>("SELECT count(*) n FROM tx_journal WHERE module='p9' AND kind=? AND verdict='proved' AND (to_addr=? OR EXISTS(SELECT 1 FROM json_each(targets) t WHERE t.value LIKE ?))", kind, l.escrow.toLowerCase(), l.token.toLowerCase() + ':%')!.n])) }));
+        report.dutyEvidence = dutyEvidence;
+        if (dutyEvidence.some(row => Object.values(row.duties).some(count => count < 1)))
+            throw Error('each of the seven launches needs a proved receipt for all five keeper duties');
+        report.dutiesNotDemonstrated = ['identity recovery/CTO lifecycle', 'hosted restart and seven-day operation'];
         report.completed = true;
         return report;
     }

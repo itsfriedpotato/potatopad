@@ -101,11 +101,13 @@ describe("R-RPC-1 capabilities are measured by the startup probe", () => {
   });
 
   test("config can lower a measured cap, never raise it", async () => {
-    const { pool } = setup([["arcio", MODELS.arcio!], ["drpc", MODELS.drpc!]], [{ logsMaxRange: 500, batchMax: 2 }, { logsMaxRange: 5_000 }]);
+    const { pool, eps } = setup([["arcio", MODELS.arcio!], ["drpc", MODELS.drpc!]], [{ logsMaxRange: 500, batchMax: 2 }, { logsMaxRange: 5_000 }]);
     const [a, d] = await pool.start();
     assert.equal(a!.caps.logsMaxRange, 500);
     assert.equal(a!.caps.batchMax, 2);
     assert.equal(d!.caps.logsMaxRange, 100, "config 5,000 does not lift drpc's measured 100");
+    assert.ok(spans(eps[0]!).every((n) => n <= 500), "probe respects the configured range ceiling");
+    assert.ok(spans(eps[1]!).every((n) => n <= 5_000), "probe does not exceed a looser ceiling");
   });
 
   test("dRPC is never first for logs: windows go to the widest endpoint", async () => {

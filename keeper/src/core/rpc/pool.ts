@@ -667,7 +667,7 @@ export class RpcPool {
     const logs = (from: number, to: number, topics?: string[]) =>
       this.#once(ep, "eth_getLogs", [{ address: PROBE_ADDRESS, fromBlock: hex(from), toBlock: hex(to), ...(topics ? { topics: [topics] } : {}) }], { neutralIfRangeSuspect: true });
 
-    ladder: for (const w of RANGE_LADDER) {
+    ladder: for (const w of RANGE_LADDER.filter(w => w <= (ep.config.logsMaxRange ?? Number.POSITIVE_INFINITY))) {
       switch (await rung(() => logs(Math.max(0, top - w + 1), top), (f) => f.rangeSuspect)) {
         case "ok":
           caps.logsMaxRange = Math.min(w, ep.config.logsMaxRange ?? w);
