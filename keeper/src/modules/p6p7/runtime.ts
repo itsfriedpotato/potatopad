@@ -42,6 +42,8 @@ export class P6P7Runtime {
         const pending = this.follower.pending(40);
         if (!pending.length)
             return;
+        for (const dirty of pending)
+            this.follower.defer(dirty, Date.now() + 30000);
         const block = await this.rpc.blockNumber();
         const launches = pending.map(d => this.census.registry.get(d.token as Address));
         if (launches.some(l => !l))

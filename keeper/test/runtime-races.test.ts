@@ -52,3 +52,15 @@ test('failed tail does not renew successful freshness', async () => {
     console.log('PASS tail: partial failure preserves123; actual successful timestamp777 propagates');
     store.close();
 });
+
+
+test('failing first dirty batch yields to the forty-first launch before any RPC',async()=>{
+ const store=Store.open(':memory:');
+ const runtime=new P6P7Runtime(store,{async blockNumber(){throw Error('head RPC unavailable');}} as unknown as RpcPool);
+ const now=Date.now();
+ for(let n=1;n<=41;n++) setRuntime(store,`dirty:p6p7:${a(n)}`,{token:a(n),block:10,at:now},now);
+ await assert.rejects(runtime.dirty(),/head RPC unavailable/);
+ assert.equal(runtime.follower.pending(40).length,1);
+ assert.equal(runtime.follower.pending(1)[0]!.token,a(41));
+ store.close();
+});
