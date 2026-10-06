@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { childEnvironment, serviceHeartbeats } from '../src/core/supervisor/environment.ts';
 import { Store } from '../src/core/store/index.ts';
-import { status } from '../src/core/api/status.ts';
+import { status, recordSnapshot } from '../src/core/api/status.ts';
 
 const environment = {
   KEEPER_SEND: '1', KEEPER_DB_PATH: '/state/keeper.sqlite', KEEPER_OPERATIONS_FILE: '/config/operations.json',
@@ -50,6 +50,7 @@ test('configured holder heartbeat is required; missing/dead holder cannot report
   try {
     store.heartbeat('keeper-crank', 1, 100);
     store.heartbeat('keeper-api', 2, 100);
+    recordSnapshot(store, { portals: [], wallets: [], dailyBurnUsd: null }, 100); // audit G-4: the crank's work, not only its timer
     assert.equal(status(store, serviceHeartbeats(false), 100).healthy, true);
     assert.equal(status(store, serviceHeartbeats(true), 100).healthy, false);
     store.heartbeat('keeper-holder', 3, 100);
@@ -68,6 +69,7 @@ test('ledger environment cannot inherit signer settings or send capability; hear
   for (const key of ['KEEPER_KEYSTORES','KEEPER_PASSWORD_FILE','KEEPER_HOLDER_KEYSTORES','KEEPER_RPC_SEND_URLS','KEEPER_MAX_GAS','UNRELATED_SECRET']) assert.equal(env[key], undefined);
   const store = Store.open(':memory:');
   store.heartbeat('keeper-crank', 1, 100); store.heartbeat('keeper-api', 2, 100);
+  recordSnapshot(store, { portals: [], wallets: [], dailyBurnUsd: null }, 100); // audit G-4
   assert.equal(status(store, serviceHeartbeats(false, true), 100).healthy, false);
   store.heartbeat('keeper-ledger', 3, 100);
   assert.equal(status(store, serviceHeartbeats(false, true), 100).healthy, true);

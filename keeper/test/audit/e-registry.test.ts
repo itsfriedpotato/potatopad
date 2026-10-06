@@ -51,7 +51,7 @@ async function laneRig(hooks?: { afterInsert?: (id: number) => void }) {
   return { chain, clock, rig, action, quarantine, id };
 }
 
-test("E-1: a new send for a launch quarantined since the caller's last check is refused at sign time", { skip: RUN ? false : 'AUDIT E-1 (L, merged with C-6 after round 2): repro, un-skip in step 3' }, async () => {
+test("E-1: a new send for a launch quarantined since the caller's last check is refused at sign time", async () => {
   const { chain, rig, action, quarantine, id } = await laneRig();
   try {
     const lane = await rig.lane(0);
@@ -70,7 +70,7 @@ test("E-1: a new send for a launch quarantined since the caller's last check is 
   }
 });
 
-test("E-2: a dropped tx for a launch quarantined since it was signed is not rebroadcast; its nonce is filled by a cancel", { skip: RUN ? false : 'AUDIT E-2 (L, merged into A-6 after round 2): repro, un-skip in step 3' }, async () => {
+test("E-2: a dropped tx for a launch quarantined since it was signed is not rebroadcast; its nonce is filled by a cancel", async () => {
   const { chain, clock, rig, action, quarantine, id } = await laneRig();
   try {
     const lane = await rig.lane(0);
@@ -90,7 +90,7 @@ test("E-2: a dropped tx for a launch quarantined since it was signed is not rebr
   }
 });
 
-test("E-2 (restart variant): a journaled-but-never-broadcast tx for a launch quarantined meanwhile is never first-broadcast", { skip: RUN ? false : 'AUDIT E-2 (L, merged into A-6 after round 2): repro, un-skip in step 3' }, async () => {
+test("E-2 (restart variant): a journaled-but-never-broadcast tx for a launch quarantined meanwhile is never first-broadcast", async () => {
   let crash = true;
   const { chain, rig, action, quarantine, id } = await laneRig({ afterInsert: () => { if (crash) throw new Error("simulated crash"); } });
   try {
@@ -137,7 +137,7 @@ function p9rig() {
   return { chain, s, store, m };
 }
 
-test("E-3: a launch the reorg moved AND re-recorded (positionId follows mint order) has a clear path", { skip: RUN ? false : 'AUDIT E-3 (M after round 2): repro, un-skip in step 3' }, async () => {
+test("E-3: a launch the reorg moved AND re-recorded (positionId follows mint order) has a clear path", async () => {
   const r = p9rig();
   r.chain.registry = [L(1), L(2), L(3)];
   await r.m.discover(100n);
@@ -165,7 +165,7 @@ test("E-3: a launch the reorg moved AND re-recorded (positionId follows mint ord
   r.s.close();
 });
 
-test("E-4: an unacknowledged Q1 record change cannot be cleared keylessly after a later remove-and-restore reorg", { skip: RUN ? false : 'AUDIT E-4 (L after round 2): repro, un-skip in step 3' }, async () => {
+test("E-4: an unacknowledged Q1 record change cannot be cleared keylessly after a later remove-and-restore reorg", async () => {
   const r = p9rig();
   r.chain.registry = [L(1), L(2)];
   await r.m.discover(100n);

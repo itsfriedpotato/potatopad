@@ -85,17 +85,24 @@ export interface ClearRequestInput { module?: string; token: string; index?: num
 const p9Hash = (record: string) => keccak256(stringToBytes(canonicalJson(JSON.parse(record))));
 
 /**
- * Q1 (M's ruling, 2026-10-06d): a P9 launch quarantined as `replaced` by ITSELF, i.e. the same token
- * is still at the same index but its record changed. Returns both records and the new record's hash
- * (taken from the position the keeper recorded at that index), or undefined for any other quarantine.
+ * Q1 (M's ruling, 2026-10-06d), generalised by audit E-3/E-4 (step 3a): a quarantined P9 token whose
+ * record the keeper has recorded again with a DIFFERENT record than its OLDEST active quarantine row
+ * (the record it had before any of the reorgs), at whatever index it is recorded now. Returns both
+ * records, the new record's hash, the index it is recorded at (`idx`) and the index it was first
+ * quarantined at (`quarantinedIdx`); undefined when the token is not recorded or its record is
+ * unchanged. Comparing against the OLDEST row is what keeps a later remove-and-restore reorg (E-4)
+ * from laundering an unacknowledged change; allowing any index is what gives a launch the reorg both
+ * moved and re-recorded (E-3) a clear path.
  */
-export function p9RecordChange(db: Db, token: string): { portal: string; idx: number; oldRecord: unknown; newRecord: unknown; oldRecordHash: string; newRecordHash: string } | undefined {
-  const q = db.get<{ portal: string; idx: number; cause: string; replaced_by: string | null; record: string }>(
-    "SELECT portal, idx, cause, replaced_by, record FROM p9_quarantine WHERE token = ? AND cleared_at IS NULL ORDER BY id DESC LIMIT 1", token);
-  if (!q || q.cause !== "replaced" || q.replaced_by !== token) return undefined;
-  const at = db.get<{ token: string; record: string }>("SELECT token, record FROM p9_launches WHERE portal = ? AND launch_index = ?", q.portal, q.idx);
-  if (!at || at.token !== token) return undefined;
-  return { portal: q.portal, idx: q.idx, oldRecord: JSON.parse(q.record), newRecord: JSON.parse(at.record), oldRecordHash: p9Hash(q.record), newRecordHash: p9Hash(at.record) };
+export function p9RecordChange(db: Db, token: string): { portal: string; idx: number; quarantinedIdx: number; oldRecord: unknown; newRecord: unknown; oldRecordHash: string; newRecordHash: string } | undefined {
+  const rows = db.all<{ portal: string; idx: number; record: string }>(
+    "SELECT portal, idx, record FROM p9_quarantine WHERE token = ? AND cleared_at IS NULL ORDER BY id", token);
+  const q = rows[0];
+  if (!q) return undefined;
+  const at = db.get<{ portal: string; launch_index: number; record: string }>("SELECT portal, launch_index, record FROM p9_launches WHERE token = ?", token);
+  // Review round 1 (M5): a change against ANY active row counts (records R0 → R1 → back to R0 must still be acknowledgeable).
+  if (!at || at.portal !== q.portal || rows.every((r) => p9Hash(r.record) === p9Hash(at.record))) return undefined;
+  return { portal: q.portal, idx: at.launch_index, quarantinedIdx: q.idx, oldRecord: JSON.parse(q.record), newRecord: JSON.parse(at.record), oldRecordHash: p9Hash(q.record), newRecordHash: p9Hash(at.record) };
 }
 
 const recordChangeRefusal = (token: string, change: NonNullable<ReturnType<typeof p9RecordChange>>) => new QuarantineError(
@@ -123,9 +130,11 @@ function fileClear(db: Db, module: string, token: string, index: number | undefi
   const change = module === P9_MODULE ? p9RecordChange(db, token) : undefined;
   if (ackRecordChange) {
     if (module !== P9_MODULE) throw new QuarantineError("--ack-record-change applies to Portal 9 only (P6/P7 positions carry no record to change)");
-    if (!change) throw new QuarantineError(`${token}: --ack-record-change applies only to a launch whose record changed under the same token at the same index; this one did not`);
-    if (idx !== change.idx) throw new QuarantineError(`${token}: --ack-record-change clears at the quarantined index ${change.idx} only`);
-  } else if (change && idx === change.idx) {
+    if (!change) throw new QuarantineError(`${token}: --ack-record-change applies only to a launch whose record changed under the same token; this one did not`);
+    if (idx !== change.idx) throw new QuarantineError(`${token}: --ack-record-change clears at the quarantined index ${change.idx} only (where the changed record is recorded now)`);
+  } else if (change && idx === change.idx && change.idx === change.quarantinedIdx) {
+    // Q1 at filing time: the same token at the same index with a changed record. A moved-and-changed launch
+    // (E-3) is filed and refused by the crank with both records, which is where the operator sees them.
     throw recordChangeRefusal(token, change);
   }
   const ack = ackRecordChange ? change!.newRecordHash : null;

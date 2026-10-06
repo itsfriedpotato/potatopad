@@ -34,6 +34,9 @@ test("health requires every configured process; observations remain unknown befo
   let s = status(store, undefined, 100);
   assert.equal(s.healthy, false); assert.equal(s.successRate10m, null); assert.deepEqual(s.portals, []);
   store.heartbeat("keeper-crank", 2, 100);
+  // Audit G-4: a live crank is healthy only once its observation pass has run.
+  assert.equal(status(store, undefined, 120100).healthy, false);
+  recordSnapshot(store, snapshot(), 100);
   assert.equal(status(store, undefined, 120100).healthy, true);
   assert.equal(status(store, undefined, 120101).healthy, false);
   store.close();
@@ -103,6 +106,8 @@ test("HTTP auth protects status and health; dead required process produces503", 
     const headers={authorization:`Bearer ${token}`};
     assert.equal((await fetch(url+"/healthz",{headers})).status,503);
     store.heartbeat("keeper-api",1); store.heartbeat("keeper-crank",2);
+    assert.equal((await fetch(url+"/healthz",{headers})).status,503, "audit G-4: no observation pass yet");
+    recordSnapshot(store,{portals:[],wallets:[],dailyBurnUsd:null});
     assert.equal((await fetch(url+"/healthz",{headers})).status,200);
     assert.equal((await fetch(url+"/status",{headers})).status,200);
     assert.equal((await fetch(url+"/unknown",{headers})).status,404);

@@ -64,7 +64,7 @@ function rig(n: number, hook: (name: string, args: readonly unknown[], to: Addre
 }
 
 // ─── C-1 (H): one launch's R-CR-7 read stalls P9 planning for every launch ────────────────────
-test('AUDIT C-1: a keeper wallet named as payee of ONE launch does not stop plan() for any other launch', { skip: RUN ? false : 'AUDIT C-1: repro, un-skip in step 3' }, async () => {
+test('AUDIT C-1: a keeper wallet named as payee of ONE launch does not stop plan() for any other launch', async () => {
     const victim = L(3).token.toLowerCase();
     const r = rig(3, (name, args) => name === 'payeesOf' && String(args[0]).toLowerCase() === victim ? [W] : undefined);
     await r.m.discover(100n);
@@ -75,7 +75,7 @@ test('AUDIT C-1: a keeper wallet named as payee of ONE launch does not stop plan
     r.s.close();
 });
 
-test('AUDIT C-1: a reverting creatorOfRecord read for ONE launch does not stop plan() for any other launch', { skip: RUN ? false : 'AUDIT C-1: repro, un-skip in step 3' }, async () => {
+test('AUDIT C-1: a reverting creatorOfRecord read for ONE launch does not stop plan() for any other launch', async () => {
     const victim = L(2).token.toLowerCase();
     const r = rig(3, (name, args) => {
         if (name === 'creatorOfRecord' && String(args[0]).toLowerCase() === victim) throw Error('execution reverted');
@@ -91,7 +91,7 @@ test('AUDIT C-1: a reverting creatorOfRecord read for ONE launch does not stop p
 // creators() throws 'R-CR-7 keeper is historical payee' BEFORE plan() persists the epoch cursor: that launch throws on
 // every plan forever (and, via crank.ts:196, fails the whole pass). A closed-epoch claim is never activity (R-ESC-5
 // v2.11), so the safe behaviour is to skip that leg, advance the cursor, and still plan the launch's other work.
-test('AUDIT C-1: a keeper named as HISTORICAL payee on one epoch leg does not wedge that launch (cursor advances, leg skipped)', { skip: RUN ? false : 'AUDIT C-1: repro, un-skip in step 3' }, async () => {
+test('AUDIT C-1: a keeper named as HISTORICAL payee on one epoch leg does not wedge that launch (cursor advances, leg skipped)', async () => {
     const victim = L(2).escrow.toLowerCase();
     const r = rig(2, (name, args, to) => {
         if (to.toLowerCase() !== victim) return undefined;
@@ -108,7 +108,7 @@ test('AUDIT C-1: a keeper named as HISTORICAL payee on one epoch leg does not we
 });
 
 // ─── C-3 (M, report M4): plan() reads every launch's creator and payees ───────────────────────
-test('AUDIT C-3: plan() issues O(1) creatorOfRecord/payeesOf reads per pass, independent of launch count', { skip: RUN ? false : 'AUDIT C-3: repro, un-skip in step 3' }, async () => {
+test('AUDIT C-3: plan() issues O(1) creatorOfRecord/payeesOf reads per pass, independent of launch count', async () => {
     for (const n of [5, 50]) {
         const r = rig(n);
         await r.m.discover(100n);
@@ -136,7 +136,7 @@ function followerRig() {
     return { s, follower: new HeadFollower(s, rpc, module), set logs(x: PoolLog[]) { logs = x; }, trade };
 }
 
-test('AUDIT C-2: two launches that trade every block are both planned (no key-order tie starvation)', { skip: RUN ? false : 'AUDIT C-2: repro, un-skip in step 3' }, async () => {
+test('AUDIT C-2: two launches that trade every block are both planned (no key-order tie starvation)', async () => {
     const f = followerRig(), A = a(0x10), B = a(0x20), taken: string[] = [];
     for (let block = 1; block <= 10; block++) {
         const now = block * 1000;
@@ -152,7 +152,7 @@ test('AUDIT C-2: two launches that trade every block are both planned (no key-or
     f.s.close();
 });
 
-test('AUDIT C-2: refused/throwing dirty launches do not starve a healthy dirty launch (15 s passes, 2 poisoned)', { skip: RUN ? false : 'AUDIT C-2: repro, un-skip in step 3' }, async () => {
+test('AUDIT C-2: refused/throwing dirty launches do not starve a healthy dirty launch (15 s passes, 2 poisoned)', async () => {
     const f = followerRig(), P1 = a(0x31), P2 = a(0x32), H = a(0x40), poisoned = new Set([P1, P2].map(x => x.toLowerCase()));
     f.logs = [f.trade(P1, 1), f.trade(P2, 1)];
     await f.follower.tick(1, 100, 0);
@@ -220,7 +220,7 @@ test('AUDIT C-4: multi-lane dispatch never sends one target twice and reports un
 });
 
 // ─── C-5 (M): preflight simulates at a lagging endpoint's head, below a block the keeper already read ──
-test('AUDIT C-5: final-gas preflight never simulates below the highest block the P9 reader already used', { skip: RUN ? false : 'AUDIT C-5 (L after round 2): repro, un-skip in step 3' }, async () => {
+test('AUDIT C-5: final-gas preflight never simulates below the highest block the P9 reader already used', async () => {
     const s = Store.open(':memory:'), EX = addresses.executor, TOKEN = L(1).token;
     const parents: bigint[] = [];
     const rpc = { async request<T>(method: string, params: unknown[] = []): Promise<T> {

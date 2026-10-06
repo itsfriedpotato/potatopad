@@ -31,7 +31,7 @@ const keyOf = (init: RequestInit | undefined) => (JSON.parse(JSON.parse(String(i
 const sentAt = (store: Store, key: string) => store.db.get<{ sent_at: number | null }>("SELECT sent_at FROM alerts WHERE key=?", key)!.sent_at;
 const src = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 
-test("G-1: a one-shot event alert (identity claim) is announced once, not re-sent every 15 min forever", { skip: RUN ? false : 'AUDIT G-1: repro, un-skip in step 3' }, async () => {
+test("G-1: a one-shot event alert (identity claim) is announced once, not re-sent every 15 min forever", async () => {
   const store = Store.open(":memory:");
   try {
     // Same shape as src/modules/p9/monitor.ts identity(): one key per Claimed log, never resolved.
@@ -44,7 +44,7 @@ test("G-1: a one-shot event alert (identity claim) is announced once, not re-sen
   } finally { store.close(); }
 });
 
-test("G-2a: a new critical alert is delivered ahead of a backlog of older warns when the channel rate-limits", { skip: RUN ? false : 'AUDIT G-2: repro, un-skip in step 3' }, async () => {
+test("G-2a: a new critical alert is delivered ahead of a backlog of older warns when the channel rate-limits", async () => {
   const store = Store.open(":memory:");
   try {
     for (let i = 0; i < 30; i++) raiseAlert(store, nullLogger, `stuck:5042:0xw:${i}`, "warn", {}, 1_000 + i);
@@ -57,7 +57,7 @@ test("G-2a: a new critical alert is delivered ahead of a backlog of older warns 
   } finally { store.close(); }
 });
 
-test("G-2b: one permanently rejected message does not block delivery of every later alert", { skip: RUN ? false : 'AUDIT G-2: repro, un-skip in step 3' }, async () => {
+test("G-2b: one permanently rejected message does not block delivery of every later alert", async () => {
   const store = Store.open(":memory:");
   try {
     raiseAlert(store, nullLogger, "poison", "warn", {}, 1);
@@ -69,7 +69,7 @@ test("G-2b: one permanently rejected message does not block delivery of every la
   } finally { store.close(); }
 });
 
-test("G-4a: /healthz is not 200 for boot-only heartbeats that never reached a working pass (crash loop, L1)", { skip: RUN ? false : 'AUDIT G-4: repro, un-skip in step 3' }, async () => {
+test("G-4a: /healthz is not 200 for boot-only heartbeats that never reached a working pass (crash loop, L1)", async () => {
   const store = Store.open(":memory:");
   const token = "audit-only-api-bearer-32-characters!";
   const server = apiServer(store, token);
@@ -92,7 +92,7 @@ test("G-4a: /healthz is not 200 for boot-only heartbeats that never reached a wo
   } finally { server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); store.close(); }
 });
 
-test("G-4b: health fails when work progress is stale even though every heartbeat timer is fresh (wedged/stalled crank)", { skip: RUN ? false : 'AUDIT G-4: repro, un-skip in step 3' }, () => {
+test("G-4b: health fails when work progress is stale even though every heartbeat timer is fresh (wedged/stalled crank)", () => {
   const store = Store.open(":memory:");
   try {
     const now = 10_000_000;
@@ -105,7 +105,7 @@ test("G-4b: health fails when work progress is stale even though every heartbeat
   } finally { store.close(); }
 });
 
-test("G-5: a lane halted by LeaseLost raises an alert (today: one log line, halted until restart, healthz 200)", { skip: RUN ? false : 'AUDIT G-5: repro, un-skip in step 3' }, async () => {
+test("G-5: a lane halted by LeaseLost raises an alert (today: one log line, halted until restart, healthz 200)", async () => {
   const chain = new SimChain(), clock = new FakeClock();
   const A = new SimEndpoint("https://a.sim", chain);
   const rig = await Rig.open({ chainId: SIM_CHAIN_ID, transport: simNet(A), urls: [{ url: A.url, canSend: true }], now: clock.now, sleep: clock.sleep });
@@ -121,7 +121,7 @@ test("G-5: a lane halted by LeaseLost raises an alert (today: one log line, halt
   } finally { rig.close(); }
 });
 
-test("G-6: dead heartbeat, gas insolvency and success-rate collapse alert as critical, not warn", { skip: RUN ? false : 'AUDIT G-6: repro, un-skip in step 3' }, () => {
+test("G-6: dead heartbeat, gas insolvency and success-rate collapse alert as critical, not warn", () => {
   const store = Store.open(":memory:");
   try {
     const now = 10_000_000;
@@ -135,7 +135,7 @@ test("G-6: dead heartbeat, gas insolvency and success-rate collapse alert as cri
   } finally { store.close(); }
 });
 
-test("G-7: an alert that cannot be delivered for 5 min makes the keeper unhealthy (channel broken is not silent)", { skip: RUN ? false : 'AUDIT G-7: repro, un-skip in step 3' }, async () => {
+test("G-7: an alert that cannot be delivered for 5 min makes the keeper unhealthy (channel broken is not silent)", async () => {
   const store = Store.open(":memory:");
   try {
     const t0 = 10_000_000;
@@ -148,14 +148,14 @@ test("G-7: an alert that cannot be delivered for 5 min makes the keeper unhealth
   } finally { store.close(); }
 });
 
-test("G-8: a sending crank refuses to start without an alert channel", { skip: RUN ? false : 'AUDIT G-8: repro, un-skip in step 3' }, () => {
+test("G-8: a sending crank refuses to start without an alert channel", () => {
   // operations.json.example has no webhookFile; crank.ts:70 `const hook = webhook(ops)` may be undefined and
   // crank.ts:141 then skips delivery silently, even with KEEPER_SEND=1.
   const crank = src("../../src/processes/crank.ts");
   assert.ok(/cfg\.send\s*&&\s*!hook|!hook\s*&&\s*cfg\.send/.test(crank), "KEEPER_SEND=1 with no webhookFile starts with zero alert delivery");
 });
 
-test("G-9: a critical alert that re-fires after being resolved is delivered at once, not after the 15 min dedup", { skip: RUN ? false : 'AUDIT G-9: repro, un-skip in step 3' }, async () => {
+test("G-9: a critical alert that re-fires after being resolved is delivered at once, not after the 15 min dedup", async () => {
   const store = Store.open(":memory:");
   try {
     const key = "second-sender:5042:0xw";

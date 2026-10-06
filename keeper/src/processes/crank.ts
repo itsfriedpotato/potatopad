@@ -13,7 +13,7 @@ import { Store } from "../core/store/index.ts";
 import { RpcPool } from "../core/rpc/pool.ts";
 import { createLogger } from "../core/log/index.ts";
 import { operationsConfig, webhook } from "../core/supervisor/config.ts";
-import { heartbeat } from "../core/supervisor/index.ts";
+import { heartbeat, onShutdownSignals } from "../core/supervisor/index.ts";
 import { runCrank } from "../core/supervisor/crank.ts";
 import { SendControl } from "../core/supervisor/send-control.ts";
 import { status, recordSnapshot } from "../core/api/status.ts";
@@ -33,6 +33,8 @@ import { dailyBurn } from "../core/gasmgr/burn.ts";
 import { routeAction } from "../core/gasmgr/routing.ts";
 import { P6P7Runtime } from "../modules/p6p7/runtime.ts";
 import { setRuntime, getRuntime } from "../core/api/observations.ts";
+import { IN_FLIGHT } from "../core/journal/index.ts";
+import { isolate, isolatedUntil, recovered } from "../modules/p9/isolation.ts";
 import { observeP9Lanes, p9Snapshot, recordP9Plan } from "../modules/p9/status.ts";
 import { reconcileP9Receipts } from "../modules/p9/operations.ts";
 import { createP9Runtime } from "../modules/p9/runtime.ts";
@@ -42,11 +44,16 @@ if (cfg.send && !ops.sendControlFile)
 const control = new SendControl(ops.sendControlFile ?? "");
 const log = createLogger({ level: cfg.logLevel });
 const store = Store.open(cfg.dbPath), controller = new AbortController();
-const stopBootHeartbeat = heartbeat(store, "keeper-crank", () => process.exit(1));
-process.once("SIGTERM", () => controller.abort());
-process.once("SIGINT", () => controller.abort());
-const rpc = new RpcPool({ chainId: cfg.chainId, endpoints: cfg.rpc.endpoints, timeoutMs: cfg.rpc.timeoutMs, logger: log });
 const lanes: Lane[] = [];
+/** B-3: every exit path releases the leases first (a fatal heartbeat used to exit with them held). */
+const releaseAll = () => { for (const lane of lanes) { try { lane.close(); } catch { /* store may be gone */ } } };
+const fatal = () => { releaseAll(); process.exit(1); };
+// G-4: the boot heartbeat says "boot"; /healthz is not green until runCrank says "running". Each start is
+// recorded, so a crash loop that reaches its run loop between crashes is still visible (3 starts in 5 min).
+setRuntime(store, "crank:starts", [...(getRuntime<number[]>(store, "crank:starts") ?? []).filter(t => Date.now() - t <= 3_600_000).slice(-9), Date.now()]);
+const stopBootHeartbeat = heartbeat(store, "keeper-crank", fatal, 30_000, { phase: "boot" });
+onShutdownSignals(() => controller.abort(), log);
+const rpc = new RpcPool({ chainId: cfg.chainId, endpoints: cfg.rpc.endpoints, timeoutMs: cfg.rpc.timeoutMs, logger: log });
 const roles = new Map<string, string>();
 try {
     const ledger = ops.ledgerFile ? ledgerPolicy(ops.ledgerFile) : undefined;
@@ -68,6 +75,9 @@ try {
     const monitors = p9 ? createP9MonitorRuntime(p9.module, JSON.parse(readFileSync(ops.p9MonitorFile!, "utf8"))) : undefined;
     const p9Head = p9 && monitors ? new HeadFollower(store, rpc, p9Follower(p9.module, monitors.monitor.policy.identityClaims, () => setRuntime(store, "p9:head-gap", Number(getRuntime(store, "p9:head-gap") ?? 0) + 1))) : undefined;
     const hook = webhook(ops);
+    // G-8: a sending crank with no alert channel would sign with every critical alert going nowhere.
+    if (cfg.send && !hook)
+        throw new Error("sending requires an alert channel: set webhookFile in operations.json");
     await rpc.start();
     if (controller.signal.aborted)
         throw new Error("startup stopped");
@@ -85,14 +95,16 @@ try {
             const gate = (module: string) => control.allowed(module) && (wallet.role === "hub" ? module === "ops" && ops.hubTopups?.enabled === true : module === "p6p7" || module === "p9" || (module === "p8" && !!p8 && p8LiveGate(p8.config)));
             const lane = new Lane({ store, pool: rpc, signer, gas: new GasPlanner(rpc, { ...cfg.sender.gas, balanceFloorWei: floor }),
                 lease: new WalletLease(store, cfg.chainId, signer.address, { ttlMs: cfg.sender.leaseTtlMs }), journal: new Journal(store, cfg.chainId), gate, log,
-                options: { dropMs: cfg.sender.dropMs }, semanticVerifiers: { ops: nativeTopupVerifier, ...(p8 ? { p8: p8.verifier } : {}), ...(p9 ? { p9: p9.verifier } : {}) } });
-            await lane.open();
+                options: { dropMs: cfg.sender.dropMs, confirmDepth: cfg.sender.confirmDepth }, semanticVerifiers: { ops: nativeTopupVerifier, ...(p8 ? { p8: p8.verifier } : {}), ...(p9 ? { p9: p9.verifier } : {}) } });
+            // B-3: registered before open(), so a failed open is released on the way out.
             lanes.push(lane);
             roles.set(lane.wallet, wallet.role);
+            await lane.open();
+            lane.startLeaseRenewal();
         }
     }
     let wallets: WalletSnapshot[] = ops.wallets.map(w => ({ ...w, balanceWei: null, balanceUsd: null }));
-    let balancesAt = 0, launchIndex = 0, p8Index = 0;
+    let balancesAt = 0, launchIndex = 0, p8Index = 0, p9Pass = 0;
     const refreshBalances = async () => {
         wallets = await Promise.all(ops.wallets.map(async (w) => {
             try {
@@ -118,18 +130,32 @@ try {
     const hub = lanes.find(l => roles.get(l.wallet) === "hub");
     const gasManager = hub ? new GasManager(store, { outcome: id => hub.outcome(id), submit: (to, value, actionId) => hub.submit({ ...nativeTopup(to as Address, value), actionId }) }) : undefined;
     stopBootHeartbeat();
+    // G-4: progress markers are this process's. Ones it maintains start fresh now (and go stale if never
+    // rewritten); ones it does not maintain (a module since disabled) are removed, so they cannot hold
+    // /healthz red forever. `crank:running-since` ends a crash loop once this crank has stayed up.
+    const runningAt = Date.now();
+    for (const key of ["crank:dispatch-at", "crank:rpc-ok-at", ...(p9 ? ["p9:discovered-at", "p9:planned-at"] : [])]) setRuntime(store, key, runningAt);
+    if (!p9) store.db.run("DELETE FROM keeper_runtime WHERE key IN ('p9:discovered-at','p9:planned-at')");
+    setRuntime(store, "crank:running-since", runningAt);
     await runCrank(store, {
         head: async () => { const results = await Promise.allSettled([p6?.follow(), p9Head?.tick(await rpc.blockNumber())]); const failed = results.find(r => r.status === "rejected"); if (failed?.status === "rejected")
             throw failed.reason; },
         dirty: async () => { await p6?.dirty(); },
         tail: async () => { await p6?.scan(false); }, full: async () => { await p6?.scan(true); },
         dispatch: async () => {
-            await Promise.all(lanes.map(l => l.tick()));
+            // A-5 / lane isolation: one lane's fault never stops the others' ticks or P6/P7 dispatch.
+            const ticks = await Promise.allSettled(lanes.map(l => l.tick()));
+            ticks.forEach((t, i) => { if (t.status === "rejected") log.error("lane-tick-failed", { wallet: lanes[i]!.wallet, error: alertText(t.reason) }); });
+            setRuntime(store, "crank:lanes", { halted: lanes.filter(l => l.halted).map(l => ({ wallet: l.wallet, why: l.halted })) });
             if (Date.now() - balancesAt > 30000)
                 await refreshBalances();
             await p6?.dispatch(submit);
+            setRuntime(store, "crank:dispatch-at", Date.now());
         },
-        observe: async () => { await refreshBalances(); recordSnapshot(store, { portals: [...(p6?.snapshots() ?? []), ...(p8 ? [p8Snapshot(p8)] : []), ...(p9 ? [p9Snapshot(store, p9.module)] : [])], wallets, dailyBurnUsd: await dailyBurn(store, rpc, cfg.chainId).catch(() => null) }); },
+        observe: async () => {
+            // G-4: "last successful RPC" progress marker; observations themselves are recorded even with RPC down.
+            await rpc.blockNumber().then(() => setRuntime(store, "crank:rpc-ok-at", Date.now()), () => undefined);
+            await refreshBalances(); recordSnapshot(store, { portals: [...(p6?.snapshots() ?? []), ...(p8 ? [p8Snapshot(p8)] : []), ...(p9 ? [p9Snapshot(store, p9.module)] : [])], wallets, dailyBurnUsd: await dailyBurn(store, rpc, cfg.chainId).catch(() => null) }); },
         gas: async () => {
             if (gasManager && hub && ops.hubTopups?.enabled && cfg.sender) {
                 await refreshBalances();
@@ -178,28 +204,66 @@ try {
                 const total = await p9.reader.call<bigint>("Portal", p9.reader.portal!, "launchCount", [], block);
                 setRuntime(store, "p9:registry-expected", Number(total));
                 // Completeness counts recorded positions; a quarantined launch (H22c) is recorded or moved, never missing.
-                if (!launches.length || BigInt(p9.store.recordedCount(p9.reader.portal!)) !== total)
+                if (BigInt(p9.store.recordedCount(p9.reader.portal!)) !== total)
                     return;
-                let dirty = p9Head?.take();
+                // G-4: a complete registry with nothing launched yet is P9 doing its work.
+                if (!launches.length) {
+                    setRuntime(store, "p9:planned-at", Date.now());
+                    return;
+                }
+                // C-2: every 4th pass is a round-robin pass, so dirty marks can never take every pass.
+                let dirty = ++p9Pass % 4 === 0 ? undefined : p9Head?.take();
                 // H22c: a quarantined launch's dirty mark is kept but waits; it is never acked by another launch's plan.
                 if (dirty && isP9Quarantined(store.db, dirty.token)) {
                     p9Head!.defer(dirty, Date.now() + 3_600_000);
                     dirty = undefined;
                 }
-                const launch = launches.find(l => l.token === dirty?.token) ?? launches[launchIndex++ % launches.length]!;
-                await p9.module.followHolders(launch, p9.deploymentBlock, block);
-                setRuntime(store, "p9:followed-at", Date.now());
-                await observeP9Lanes(p9.module, launch, block);
-                const lane = idle(), wallet = lane?.wallet ?? ops.wallets.find(w => w.role === "crank")?.address as Address | undefined;
-                if (!wallet)
+                // C-1: an isolated launch's mark waits for its retry time.
+                const held = dirty && isolatedUntil(store, dirty.token);
+                if (dirty && held) {
+                    p9Head!.defer(dirty, held.retryAt);
+                    dirty = undefined;
+                }
+                let launch = launches.find(l => l.token === dirty?.token);
+                // The round robin always advances, past quarantined and isolated launches.
+                for (let i = 0; !launch && i < launches.length; i++) {
+                    const next = launches[launchIndex++ % launches.length]!;
+                    if (!isP9Quarantined(store.db, next.token) && !isolatedUntil(store, next.token)) launch = next;
+                }
+                if (!launch)
                     return;
-                const plan = await p9.module.plan(launch, wallet, block, p9.factories.candidates(launch.token));
+                const lane = idle(), wallet = lane?.wallet ?? ops.wallets.find(w => w.role === "crank")?.address as Address | undefined;
+                let plan: Awaited<ReturnType<typeof p9.module.plan>>;
+                try {
+                    await p9.module.followHolders(launch, p9.deploymentBlock, block);
+                    setRuntime(store, "p9:followed-at", Date.now());
+                    await observeP9Lanes(p9.module, launch, block);
+                    if (!wallet)
+                        return;
+                    plan = await p9.module.plan(launch, wallet, block, p9.factories.candidates(launch.token));
+                }
+                catch (error) {
+                    // C-1/C-7: this launch alone is isolated with backoff and an alert; RPC unavailability rethrows.
+                    isolate(store, log, launch.token, error);
+                    if (dirty)
+                        p9Head!.backoff(dirty);
+                    return;
+                }
+                recovered(store, log, launch.token);
+                // G-4: the "last completed plan" marker; stale if every launch is isolated or the registry never completes.
+                setRuntime(store, "p9:planned-at", Date.now());
                 recordP9Plan(store, launch.token, plan.actions.flatMap(a => a.targets), Date.now(), plan.refused.map(r => r.target));
                 if (dirty) {
-                    if (plan.refused.length === 0)
+                    if (plan.refused.length === 0) {
                         p9Head!.ack(dirty);
-                    else
-                        p9Head!.defer(dirty, Date.now() + 30000);
+                        store.db.run("UPDATE alerts SET state='resolved',resolved_at=? WHERE key=? AND state='firing'", Date.now(), `p9:refusing:${dirty.token}`);
+                    }
+                    else {
+                        // C-2: a launch refused again and again backs off (30 s → 10 min) and alerts after 5 in a row.
+                        const fails = p9Head!.backoff(dirty);
+                        if (fails >= 5)
+                            raiseAlert(store, log, `p9:refusing:${dirty.token}`, "warn", { token: dirty.token, fails, refused: plan.refused.slice(0, 5) });
+                    }
                 }
                 log.info("p9-plan", { token: launch.token, block, actions: plan.actions.length, refused: plan.refused.length });
                 if (!lane || !control.allowed("p9"))
@@ -207,7 +271,8 @@ try {
                 for (const action of plan.actions) {
                     if (ops.holderFile && action.kind === "claimDividendsFor")
                         continue;
-                    if (store.db.get("SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE j.state='pending' AND t.value=? LIMIT 1", action.targets[0]!))
+                    // A-1: a target whose work is pending, or included but not yet settled, is in flight.
+                    if (store.db.get(`SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE ${IN_FLIGHT("j")} AND t.value=? LIMIT 1`, action.targets[0]!))
                         continue;
                     const result = await lane.submit(action);
                     if (result.status === "submitted")
@@ -218,11 +283,10 @@ try {
                     }
                 }
             } } : {}),
-    }, controller.signal, log, () => process.exit(1));
+    }, controller.signal, log, fatal);
 }
 finally {
     stopBootHeartbeat();
-    for (const lane of lanes)
-        lane.close();
+    releaseAll();
     store.close();
 }

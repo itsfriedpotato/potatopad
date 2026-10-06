@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { decodeFunctionResult, encodeFunctionData, isAddress, zeroAddress } from 'viem';
 import type { Address, Hex } from 'viem';
+import type { Launch } from '../p9/read.ts';
 import type { Store } from '../../core/store/index.ts';
 import type { HolderRpc } from './follower.ts';
 import { MulticallReader } from '../../core/rpc/multicall.ts';
@@ -102,7 +103,8 @@ export class HolderRuntime {
         }
         return { sources: this.activeSources().length, results, errors };
     }
-    async assertP9(module: P9Module, block: bigint) {
+    /** Registry completeness, then R-CR-7 for the given launches only (C-1: one launch never stops the others). */
+    async assertP9(module: P9Module, block: bigint, launches: readonly Launch[]) {
         const p = module.planner;
         if (!p.reader.portal)
             throw Error('P9 holder portal binding missing');
@@ -110,8 +112,8 @@ export class HolderRuntime {
         // Completeness counts recorded positions: a quarantined launch (H22c) is excluded, not missing.
         if (BigInt(p.store.recordedCount(p.reader.portal)) !== total)
             throw Error('P9 holder registry incomplete');
-        const launches = p.store.launches();
-        await p.assertWallets(launches, block);
+        if (launches.length)
+            await p.assertWallets(launches, block);
     }
     async p9(module: P9Module, deploymentBlock: bigint, block: bigint, wallet: Address) {
         if (!this.policy.p9)
@@ -119,11 +121,12 @@ export class HolderRuntime {
         const p = module.planner, launches = p.store.launches();
         if (!launches.length)
             return { launches: 0, eligible: 0, errors: [] };
-        await this.assertP9(module, block); // complete registry and all configured keeper wallets
+        await this.assertP9(module, block, []); // complete registry; R-CR-7 per launch below
         let eligible = 0;
         const errors: {token:Address;holder?:Address;error:string}[] = [];
         for (const l of launches) {
           try {
+            await p.assertWallets([l], block);
             await module.followHolders(l, deploymentBlock, block, BigInt(this.policy.scanSpan));
             const [price, , ok] = await p.reader.call<readonly [
                 bigint,
@@ -179,7 +182,10 @@ export class HolderRuntime {
                 if (!p9 || !this.policy.p9)
                     throw Error('P9 holder runtime unavailable');
                 const block = BigInt(await this.rpc.request('eth_blockNumber', []) as Hex);
-                await this.assertP9(p9, block);
+                const launch = p9.planner.store.launches().find(l => l.escrow.toLowerCase() === first.source.toLowerCase());
+                if (!launch)
+                    throw Error('P9 holder launch quarantined or unregistered');
+                await this.assertP9(p9, block, [launch]);
                 action = p9Action('claimDividendsFor', first.source, [first.holder!], first.target, { holder: first.holder!, caller: wallet });
                 if (!await p9.planner.verified(action, wallet, block))
                     throw Error('P9 holder semantic simulation did not prove payout');

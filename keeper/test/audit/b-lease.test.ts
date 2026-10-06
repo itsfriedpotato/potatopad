@@ -39,7 +39,7 @@ async function simRig(o: { leaseTtlMs: number; transport?: (net: Transport) => T
 }
 
 test("AUDIT B-1a: a lease that lapsed with no other owner (stall, sleep, clock step) does not wedge the lane forever",
-  { skip: RUN ? false : 'AUDIT B-1: repro, un-skip in step 3' }, async () => {
+  {}, async () => {
     const { clock, rig } = await simRig({ leaseTtlMs: 60_000 });
     try {
       const lane = await rig.lane(0);
@@ -57,7 +57,7 @@ test("AUDIT B-1a: a lease that lapsed with no other owner (stall, sleep, clock s
   });
 
 test("AUDIT B-1b: a slow submit that outlasts the TTL (RPC deadline 60 s = TTL) does not wedge the lane",
-  { skip: RUN ? false : 'AUDIT B-1: repro, un-skip in step 3' }, async () => {
+  {}, async () => {
     let slow = false, clockRef: FakeClock | undefined;
     // 4 s of simulated latency per RPC call while `slow`: one submit is ~10 serial calls.
     const { clock, rig } = await simRig({ leaseTtlMs: 20_000,
@@ -76,7 +76,7 @@ test("AUDIT B-1b: a slow submit that outlasts the TTL (RPC deadline 60 s = TTL) 
   });
 
 test("AUDIT B-2: losing the lease to another owner raises a critical alert, not only a log line",
-  { skip: RUN ? false : 'AUDIT B-2: repro, un-skip in step 3' }, async () => {
+  {}, async () => {
     const { clock, rig } = await simRig({ leaseTtlMs: 60_000 });
     try {
       const lane = await rig.lane(0);
@@ -97,7 +97,7 @@ const W = "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266";
 
 for (const mode of ["kill", "exit"] as const) {
   test(`AUDIT B-3 (${mode === "kill" ? "SIGKILL / OOM" : "process.exit(1), heartbeat-fatal"}): the restart after a same-host owner died takes the lease at once, not after the TTL`,
-    { skip: RUN ? false : 'AUDIT B-3: repro, un-skip in step 3', timeout: 30_000 }, async () => {
+    { timeout: 30_000 }, async () => {
       const dir = tmpDir("audit-b3-"), db = join(dir, "keeper.sqlite"), log = join(dir, "runs.log");
       Store.open(db).close(); // migrate once, outside the children
       const controller = new AbortController();
@@ -120,7 +120,7 @@ for (const mode of ["kill", "exit"] as const) {
 }
 
 test("AUDIT B-4: a crank that heartbeats at boot and then crash-loops is not reported healthy",
-  { skip: RUN ? false : 'AUDIT B-4: repro, un-skip in step 3', timeout: 60_000 }, () => {
+  { timeout: 60_000 }, () => {
     const dir = tmpDir("audit-b4-"), db = join(dir, "keeper.sqlite"), modules = join(dir, "modules"), ops = join(dir, "operations.json");
     mkdirSync(modules);
     // A failure after crank.ts:45 (boot heartbeat) and before runCrank: any startup throw does it

@@ -19,7 +19,7 @@ export function apiServer(store: Store, token: string, required?: string[]) {
     try {
       const result = status(store, required);
       res.writeHead(req.url === "/healthz" && !result.healthy ? 503 : 200);
-      res.end(JSON.stringify(req.url === "/healthz" ? { healthy: result.healthy, heartbeat: result.heartbeat } : result));
+      res.end(JSON.stringify(req.url === "/healthz" ? { healthy: result.healthy, unhealthy: result.unhealthy, heartbeat: result.heartbeat } : result));
     } catch {
       res.writeHead(503); res.end(JSON.stringify({ error: "state unavailable" }));
     }

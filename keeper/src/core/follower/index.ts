@@ -10,7 +10,14 @@ export interface Dirty {
     block: number;
     at: number;
     retryAt?: number;
+    /** C-2: when this launch first became dirty; kept when a newer event re-marks it, so a launch
+     * that trades every block cannot jump ahead of one that has waited longer. */
+    since?: number;
+    /** C-2: consecutive refused or failed plans (exponential backoff); reset by ack. */
+    fails?: number;
 }
+/** C-2 backoff for a launch whose plans keep being refused or throwing: 30 s doubling to 10 min. */
+export const DIRTY_BACKOFF_MS = 30_000, DIRTY_BACKOFF_MAX_MS = 600_000;
 interface Anchor {
     block: number;
     hash: string;
@@ -41,7 +48,8 @@ export class HeadFollower {
             throw Error('invalid dirty limit');
         return this.store.db.all<{
             value: string;
-        }>("SELECT value FROM keeper_runtime WHERE key LIKE ? AND coalesce(json_extract(value,'$.retryAt'),0)<=? ORDER BY at,key LIMIT ?", `dirty:${this.module.name}:%`, now, limit).map(r => JSON.parse(r.value) as Dirty);
+        }>(`SELECT value FROM keeper_runtime WHERE key LIKE ? AND coalesce(json_extract(value,'$.retryAt'),0)<=?
+            ORDER BY coalesce(json_extract(value,'$.retryAt'),json_extract(value,'$.since'),at),key LIMIT ?`, `dirty:${this.module.name}:%`, now, limit).map(r => JSON.parse(r.value) as Dirty);
     }
     /** Persist retry delay before any fallible launch work, including a no-wallet return. */
     take(now = Date.now()): Dirty | undefined {
@@ -55,10 +63,26 @@ export class HeadFollower {
         if (current && current.block === d.block)
             setRuntime(this.store, key, { ...current, retryAt: until }, current.at);
     }
+    /** C-2: the launch's plan was refused or threw. Back it off exponentially, whatever event re-marked
+     * it meanwhile, so K failing launches cannot take every pass. Returns the consecutive failures. */
+    backoff(d: Dirty, now = Date.now()): number {
+        const key = `dirty:${this.module.name}:${d.token}`, current = getRuntime<Dirty>(this.store, key);
+        if (!current)
+            return 0;
+        const fails = (current.fails ?? 0) + 1;
+        const wait = Math.min(DIRTY_BACKOFF_MAX_MS, DIRTY_BACKOFF_MS * 2 ** Math.min(fails - 1, 10));
+        setRuntime(this.store, key, { ...current, fails, retryAt: now + wait }, current.at);
+        return fails;
+    }
     ack(d: Dirty) {
         const key = `dirty:${this.module.name}:${d.token}`, current = getRuntime<Dirty>(this.store, key);
         if (current && current.block === d.block)
             this.store.db.run('DELETE FROM keeper_runtime WHERE key=?', key);
+        // A newer event re-marked it meanwhile: keep the mark, but the plan succeeded, so its backoff ends.
+        else if (current && (current.fails ?? 0) > 0) {
+            const { fails: _f, retryAt: _r, ...fresh } = current;
+            setRuntime(this.store, key, fresh, current.at);
+        }
     }
     /** Only after a complete canonical population/state reconciliation. */
     async reconciled(block: number, allTokens: readonly string[] = [], now = Date.now(), expectedHash?: string) {
@@ -73,7 +97,7 @@ export class HeadFollower {
                     throw Error('invalid reconciliation token');
                 const dirtyKey = `dirty:${this.module.name}:${token.toLowerCase()}`, current = getRuntime<Dirty>(this.store, dirtyKey);
                 if (!current || current.block <= block)
-                    setRuntime(this.store, dirtyKey, { token: token.toLowerCase(), block, at: now } satisfies Dirty, now);
+                    setRuntime(this.store, dirtyKey, { token: token.toLowerCase(), block, at: now, since: current?.since ?? current?.at ?? now } satisfies Dirty, now);
             }
             const current = getRuntime<Anchor>(this.store, key);
             if (!preserveNewer && (!current || current.block <= block || (current.block === old?.block && current.hash === old.hash)))
@@ -125,8 +149,12 @@ export class HeadFollower {
                 if (current?.block !== old?.block || current?.hash !== old?.hash)
                     return;
                 committed = true;
-                for (const token of tokens)
-                    setRuntime(this.store, `dirty:${this.module.name}:${token}`, { token, block: to, at: now } satisfies Dirty, now);
+                for (const token of tokens) {
+                    // C-2: a re-mark keeps `since` (and a failing launch's backoff); a fresh mark starts now.
+                    const prior = getRuntime<Dirty>(this.store, `dirty:${this.module.name}:${token}`);
+                    const backedOff = prior && (prior.fails ?? 0) > 0 ? { fails: prior.fails!, ...(prior.retryAt !== undefined ? { retryAt: prior.retryAt } : {}) } : {};
+                    setRuntime(this.store, `dirty:${this.module.name}:${token}`, { token, block: to, at: now, since: prior?.since ?? prior?.at ?? now, ...backedOff } satisfies Dirty, now);
+                }
                 setRuntime(this.store, key, { block: to, hash } satisfies Anchor, now);
                 setRuntime(this.store, `lag:${this.module.name}`, head - to, now);
             });

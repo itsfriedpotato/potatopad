@@ -57,6 +57,8 @@ export class P9Planner {
     floor(quote: Address) { const value = this.policy.floorRaw[quote.toLowerCase()]; if (value === undefined)
         throw Error('unknown quote floor'); return value; }
     forbidden(address: Address) { return this.wallets.some(w => w.toLowerCase() === address.toLowerCase()); }
+    /** R-CR-7 for the given launches only. C-1/C-3: callers pass the ONE launch they plan, so one
+     * launch naming a keeper wallet (or one unreadable launch) stops that launch alone, in O(1) reads. */
     async assertWallets(launches: readonly Launch[], block: bigint): Promise<void> {
         for (const l of launches) {
             const [creator, payees] = await Promise.all([
@@ -160,8 +162,15 @@ export class P9Planner {
                     number,
                     bigint
                 ]>('Escrow', l.escrow, 'legOwed', [epoch, BigInt(leg)], block);
-                if (this.forbidden(payee))
-                    throw Error('R-CR-7 keeper is historical payee');
+                // C-1: a CLOSED epoch can still name a keeper wallet after the Safe recovered the leg
+                // (legOwed reads the epoch snapshot). The keeper never claims to itself (R-CR-7): skip
+                // that leg and keep rotating the cursor. The CURRENT epoch's payees are payeesOf, which
+                // assertWallets refuses for the whole launch.
+                if (this.forbidden(payee)) {
+                    if (epoch === current)
+                        throw Error('R-CR-7 keeper is current-epoch payee');
+                    continue;
+                }
                 if (owed >= this.floor(l.quote))
                     actions.push(p9Action('claimCreatorLeg', l.escrow, [epoch, BigInt(leg)], `${l.token}:creator:${epoch}:${leg}`, { token: l.token, leg: BigInt(leg), payee, caller: wallet }));
             }

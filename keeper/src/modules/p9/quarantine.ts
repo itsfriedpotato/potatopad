@@ -69,12 +69,15 @@ export function applyP9Clear(store: Store, req: ClearRow, fresh: Launch | undefi
             db.run("UPDATE registry_quarantine_clears SET state = 'refused', resolved_at = ?, detail = ? WHERE id = ?", now, JSON.stringify({ ...detail, block }), req.id);
             return 'refused' as const;
         };
-        const q = activeP9Quarantine(db, req.token);
+        // E-3/E-4 (step 3a): every ACTIVE row must be satisfied, and the OLDEST row's record is what an
+        // acknowledgment is measured against: a later reorg's row cannot stand in for the original record.
+        const rows = db.all<P9QuarantineRow>('SELECT * FROM p9_quarantine WHERE token=? AND cleared_at IS NULL ORDER BY id', req.token);
+        const q = rows[0];
         if (!q)
             return refuse({ why: 'launch is no longer quarantined' });
         if (!fresh)
             return refuse({ why: 'launch is still not live at that index', observed: null, observedRecordHash: null });
-        const sameRecord = canonicalJson(fresh) === canonicalJson(JSON.parse(q.record));
+        const sameRecord = rows.every(r => canonicalJson(fresh) === canonicalJson(JSON.parse(r.record)));
         const sameToken = fresh.token.toLowerCase() === req.token;
         // Q1 (M's ruling, 2026-10-06d): the same token with a changed record clears by token only when the
         // operator acknowledged the change, and only for the exact new record they were shown.

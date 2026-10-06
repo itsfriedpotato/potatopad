@@ -169,7 +169,8 @@ export class P9Module {
         const launches = p.store.launches();
         if (!launches.some(x => x.token.toLowerCase() === l.token.toLowerCase() && x.escrow.toLowerCase() === l.escrow.toLowerCase()))
             throw Error('unregistered launch');
-        await p.assertWallets(launches, block);
+        // C-1/C-3: R-CR-7 for THIS launch (its creator and payees against every keeper wallet), not all of them.
+        await p.assertWallets([l], block);
         const timestamp = BigInt((await this.header(block)).timestamp);
         const row = p.store.store.db.get<{
             next_epoch: string;

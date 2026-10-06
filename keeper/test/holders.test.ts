@@ -213,7 +213,10 @@ test('P9 uses Token.pendingOf, retains sold-out candidates, checks every-wallet 
     assert.equal(guards, 1);
     assert.equal(f.db.due()[0]!.holder, a(100));
     blocked = true;
-    await assert.rejects(runtime.p9(module, 1n, 11n, a(9)), /R-CR-7/);
+    // Audit C-1 (step 3a): R-CR-7 stops THAT launch (reported, not followed or planned), never the whole pass.
+    const isolated = await runtime.p9(module, 1n, 11n, a(9));
+    assert.match(isolated.errors.map(e => e.error).join(), /R-CR-7/);
+    assert.equal(isolated.eligible, 0);
     assert.equal(follows, 1);
     blocked = false;
     total = 2n;

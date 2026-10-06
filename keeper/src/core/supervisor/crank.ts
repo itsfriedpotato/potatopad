@@ -23,7 +23,8 @@ export interface CrankJobs {
 /** Separate loops keep sends/heartbeats/tails moving while a full census runs.
  * All jobs recover their cursors and pending work from the same store. */
 export async function runCrank(store: Store, jobs: CrankJobs, signal: AbortSignal, log: Logger, fatal: (error: unknown) => void) {
-    const stop = heartbeat(store, "keeper-crank", fatal);
+    // G-4: "running" only from here, after RPC start and lane open; /healthz treats "boot" as not working.
+    const stop = heartbeat(store, "keeper-crank", fatal, 30_000, { phase: "running" });
     try {
         await Promise.all([
             ...(jobs.head ? [loop("head", jobs.head, 1000, signal, log)] : []),
