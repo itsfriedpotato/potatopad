@@ -1,6 +1,6 @@
 # Global Keeper host handoff — draft for Potato
 
-Source: `iRedFox/ArgusPad` draft PR #142, head `55ef853a` as checked 2026-10-06, plus the local, unpushed handoff-check changes in this worktree. This is the **Global Keeper**, not the older Phase 0 script kit in `outputs/ARGUS_GK_PHASE0_KIT_2026-10-05/`. Choose one service stack and one wallet set; never run both against the same store or keys. No hosted run or Docker image execution has been proved by this draft.
+Source: `iRedFox/ArgusPad` draft PR #142, including the offline host preflight and this handoff. This is the **Global Keeper**, not the older Phase 0 script kit in `outputs/ARGUS_GK_PHASE0_KIT_2026-10-05/`. Choose one service stack and one wallet set; never run both against the same store or keys. No hosted run or Docker image execution has been proved by this draft.
 
 ## What Potato supplies
 
