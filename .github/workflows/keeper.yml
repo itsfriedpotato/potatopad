@@ -23,6 +23,16 @@
 #
 # NOT YET RUN ON GITHUB when written: checked locally by running the same npm
 # commands on Node 24. Treat the first run as the test of this file.
+#
+# JOB `image` (added 2026-10-06c): builds the keeper image from Railway's
+# Dockerfile (keeper/railway.toml -> deploy/Dockerfile.railway) and runs the
+# offline handoff-check INSIDE it, because the Mac's Docker engine answers HTTP
+# 500 and no image build or run had ever been observed. KEEPER_SEND=0, no key
+# file of any kind, synthetic config written on the runner, no network for the
+# container, and a throwaway named volume at /state that is removed afterwards.
+# It never logs in to or pushes to any registry (the base image is an anonymous
+# pull). Same triggers as `test`, so the same no-paths-filter reasoning applies.
+# NOT YET RUN ON GITHUB when written: YAML parsed locally only.
 # =============================================================================
 
 name: keeper
@@ -76,3 +86,68 @@ jobs:
       - run: npm test
       # A6: the 10,000-send property run (zero double sends, every nonce reconciled).
       - run: npm run test:a6
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      KEEPER_SEND: '0'
+      IMAGE: argus-keeper-ci:${{ github.run_id }}-${{ github.run_attempt }}
+      VOLUME: keeper-ci-state-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Docker version
+        run: docker version
+      # Exactly what Railway builds: root directory keeper/, dockerfilePath from railway.toml.
+      - name: Build the Railway image (local only; no login, no push)
+        working-directory: keeper
+        run: |
+          dockerfile=$(sed -n 's/^dockerfilePath = "\(.*\)"$/\1/p' railway.toml)
+          test "$dockerfile" = "deploy/Dockerfile.railway"
+          docker build --file "$dockerfile" --tag "$IMAGE" .
+      - name: Write a synthetic SEND=0 host config (no keys, no secrets)
+        run: |
+          cfg="$RUNNER_TEMP/keeper-config"
+          mkdir -p "$cfg/modules"
+          head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$cfg/api-token"
+          printf '%s' '{"send":false,"modules":{"p6p7":false,"p9":false,"ops":false}}' > "$cfg/send.json"
+          printf '%s' '{"apiTokenFile":"/config/api-token","port":8787,"wallets":[],"sendControlFile":"/config/send.json"}' > "$cfg/operations.json"
+          printf 'mode: MONITOR\nsend: false\nparams: {}\n' > "$cfg/modules/p6p7.yaml"
+          chmod -R a+rX "$cfg"
+          docker volume create "$VOLUME"
+      # One argument list for every run below: read-only root, no network, throwaway state volume.
+      - name: Run the offline handoff-check inside the image
+        run: |
+          set -euo pipefail
+          run() {
+            docker run --rm --network none --read-only --tmpfs /tmp --user 1000:1000 \
+              --volume "$VOLUME:/state" --volume "$RUNNER_TEMP/keeper-config:/config:ro" \
+              --env KEEPER_CHAIN_ID=5042 --env KEEPER_DB_PATH=/state/keeper.sqlite \
+              --env KEEPER_RPC_URLS=https://rpc.example.invalid --env KEEPER_MODULES_DIR=/config/modules \
+              --env KEEPER_OPERATIONS_FILE=/config/operations.json "$@" "$IMAGE" node scripts/handoff-check.ts
+          }
+          out=$(run --env KEEPER_SEND=0)
+          echo "$out"
+          test "$out" = '{"chainId":5042,"endpoints":1,"modules":["p6p7"],"wallets":{"crank":0,"holder":0,"hub":0},"send":false}'
+          # The gate is live inside the image: SEND=1 must be refused.
+          if run --env KEEPER_SEND=1; then echo "handoff-check accepted KEEPER_SEND=1"; exit 1; fi
+      # The operator CLIs (H22 quarantine, H17 lane resume) open the store on the mounted volume.
+      - name: Open the store on the throwaway volume through the operator CLIs
+        run: |
+          set -euo pipefail
+          # Root here only because a fresh named volume is root-owned; on Railway the bootstrap prepares /state.
+          box() {
+            docker run --rm --network none --read-only --tmpfs /tmp --user 0:0 \
+              --volume "$VOLUME:/state" --env KEEPER_DB_PATH=/state/keeper.sqlite --env KEEPER_SEND=0 "$IMAGE" "$@"
+          }
+          box node scripts/registry-quarantine.ts --list
+          box node scripts/registry-quarantine.ts --module p9 --list
+          migrations=$(box node -e "const {DatabaseSync}=require('node:sqlite');const d=new DatabaseSync(process.env.KEEPER_DB_PATH,{readOnly:true});process.stdout.write(JSON.stringify(d.prepare('SELECT max(version) v, count(*) n FROM schema_migrations').get()))")
+          echo "$migrations"
+          expected=$(ls keeper/migrations | grep -c '^[0-9][0-9][0-9]\.sql$')
+          test "$migrations" = "{\"v\":$expected,\"n\":$expected}"
+      - name: Remove the throwaway volume and image
+        if: always()
+        run: |
+          docker volume rm --force "$VOLUME" || true
+          docker image rm --force "$IMAGE" || true
