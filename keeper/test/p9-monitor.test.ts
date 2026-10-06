@@ -89,10 +89,10 @@ test('CTO follows current payees and canonical activity, records notice/lapse an
     f.store.close();
 });
 test('payee buys need same-receipt canonical pool buy plus positive Transfer; third-party payout is not buy', async () => {
-    const f = fixture(); const transfer = log(event('Token', 'Transfer'), { from: a(50), to: a(22), value: 10n }, launch.token);
+    const f = fixture(); const transfer = log(event('Token', 'Transfer'), { from: a(30), to: a(22), value: 10n }, launch.token);
     let logs = [log(SWAP, { id: H, sender: a(50), amount0: 10n, amount1: -1n, sqrtPriceX96: 1n << 96n, liquidity: 1n, tick: 0, fee: 0 }, a(30))];
     f.reader.call = async <T>(...[_c, _to, name]: Parameters<P9Reader['call']>) => (name === 'poolManager' ? a(30) : [a(22)]) as T;
-    f.reader.rpc.request = async <T>(method: string) => (method === 'eth_getLogs' ? [transfer] : { transactionHash: TX, status: '0x1', blockNumber: '0xa', logs }) as T;
+    f.reader.rpc.request = async <T>(method: string) => (method === 'eth_getLogs' ? [transfer] : { transactionHash: TX, status: '0x1', blockNumber: '0xa', logs: [...logs,transfer] }) as T;
     await f.monitor.buys(launch, 10n);
     assert.equal(f.store.db.get<{ n: number }>('SELECT count(*) n FROM p9_monitor_activity')!.n, 1);
     f.store.db.run('DELETE FROM p9_monitor_activity'); f.store.db.run('DELETE FROM p9_monitor_cursors');
@@ -205,5 +205,30 @@ test('lane monitors use own-position depth in both currency orderings and do not
     assert.equal(f.monitor.get<{depth:string}>(`lanes:${launch.token}`)!.depth,'999950');
     assert.ok(f.store.db.get('SELECT key FROM alerts WHERE key=?',`p9:bucket-empty:${launch.token}:0`));
     assert.equal(f.store.db.get<{n:number}>("SELECT count(*) n FROM alerts WHERE key LIKE '%ROOM%'")!.n,0);
+    f.store.close();
+});
+test('canonical buy to stranger plus third-party push to payee never refreshes activity; ambiguity stays unknown',async()=>{
+    const f=fixture();
+    const push=log(event('Token','Transfer'),{from:a(50),to:a(22),value:10n},launch.token,10n,2n);
+    const output=log(event('Token','Transfer'),{from:a(30),to:a(51),value:10n},launch.token,10n,1n);
+    const swap=log(SWAP,{id:H,sender:a(50),amount0:10n,amount1:-1n,sqrtPriceX96:1n<<96n,liquidity:1n,tick:0,fee:0},a(30));
+    f.reader.call=async<T>(...[_c,_to,name]:Parameters<P9Reader['call']>)=>({poolManager:a(30),payeesOf:[a(22)],creatorOfRecord:a(23),identityKeyOf:H,lastActive:1n,isContested:false,pendingOf:[]}[name] as T);
+    f.reader.rpc.request=async<T>(method:string)=>(method==='eth_getLogs'?[output,push]:{transactionHash:TX,status:'0x1',blockNumber:'0xa',logs:[swap,output,push]}) as T;
+    await f.monitor.buys(launch,10n);
+    assert.equal(f.store.db.get<{n:number}>("SELECT count(*) n FROM p9_monitor_activity WHERE kind='buy'")!.n,0);
+    const snapshot=await f.monitor.cto(launch,10n);
+    assert.equal(snapshot.lastEffectiveActivity,1);assert.equal(snapshot.lastUncertainBuy,300000);
+    assert.equal(snapshot.buyHistoryComplete,true);
+    assert.equal(f.store.db.get('SELECT key FROM alerts WHERE key=?',`p9:cto-inactive:${launch.token}`),undefined);
+    f.store.close();
+});
+test('manager payout amount mismatch cannot prove buy even with canonical Swap',async()=>{
+    const f=fixture();const transfer=log(event('Token','Transfer'),{from:a(30),to:a(22),value:20n},launch.token);
+    const swap=log(SWAP,{id:H,sender:a(50),amount0:10n,amount1:-1n,sqrtPriceX96:1n<<96n,liquidity:1n,tick:0,fee:0},a(30));
+    f.reader.call=async<T>(...[_c,_to,name]:Parameters<P9Reader['call']>)=>(name==='poolManager'?a(30):[a(22)]) as T;
+    f.reader.rpc.request=async<T>(method:string)=>(method==='eth_getLogs'?[transfer]:{transactionHash:TX,status:'0x1',blockNumber:'0xa',logs:[swap,transfer]}) as T;
+    await f.monitor.buys(launch,10n);
+    assert.equal(f.store.db.get<{n:number}>("SELECT count(*) n FROM p9_monitor_activity WHERE kind='buy'")!.n,0);
+    assert.equal(f.store.db.get<{n:number}>("SELECT count(*) n FROM p9_monitor_activity WHERE kind='uncertain-buy'")!.n,1);
     f.store.close();
 });

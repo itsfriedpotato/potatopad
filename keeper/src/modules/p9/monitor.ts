@@ -134,27 +134,38 @@ export class P9Monitor {
         const transfer = event('Token', 'Transfer'), p = this.module.planner;
         const manager = await p.reader.call<Address>('LaneExecutor', p.addresses.executor, 'poolManager', [], to);
         return this.scan(`buys:${l.token}`, l.token, [toEventSelector(transfer)], to, async logs => {
-            const updates: { actor: Address; at: number }[] = [];
+            const updates: { actor: Address; at: number; kind: 'buy' | 'uncertain-buy' }[] = [];
             const txs = new Map<string, MonitorLog[]>();
             for (const log of logs) txs.set(log.transactionHash, [...txs.get(log.transactionHash) ?? [], log]);
             for (const [hash, txLogs] of txs) {
                 const receipt = await p.reader.rpc.request<{ transactionHash: string; status: string; blockNumber: Hex; logs: Log[] } | null>('eth_getTransactionReceipt', [hash]);
                 if (!receipt || receipt.transactionHash.toLowerCase() !== hash.toLowerCase() || receipt.status !== '0x1' || receipt.blockNumber !== txLogs[0]!.blockNumber) throw Error('buy receipt unavailable/mismatch');
-                const swap = receipt.logs.some(log => {
-                    if (log.address.toLowerCase() !== manager.toLowerCase()) return false;
-                    try { const a = decodeEventLog({ abi: [SWAP], topics: log.topics as [Hex, ...Hex[]], data: log.data, strict: true }).args;
-                        return a.id.toLowerCase() === l.poolId.toLowerCase() && (l.tokenIsToken0 ? a.amount0 > 0n : a.amount1 > 0n);
-                    } catch { return false; }
+                const swaps = receipt.logs.flatMap(log => {
+                    if (log.address.toLowerCase() !== manager.toLowerCase()) return [];
+                    try { return [decodeEventLog({ abi: [SWAP], topics: log.topics as [Hex, ...Hex[]], data: log.data, strict: true }).args]; }
+                    catch { return []; }
                 });
-                if (!swap) continue;
+                const canonical = swaps.filter(a => a.id.toLowerCase() === l.poolId.toLowerCase() && (l.tokenIsToken0 ? a.amount0 > 0n : a.amount1 > 0n));
+                if (!canonical.length) continue;
+                const transfers = receipt.logs.flatMap(log => {
+                    if (log.address.toLowerCase() !== l.token.toLowerCase()) return [];
+                    try { return [decodeEventLog({ abi: [transfer], topics: log.topics as [Hex, ...Hex[]], data: log.data, strict: true }).args as unknown as { from: Address; to: Address; value: bigint }]; }
+                    catch { return []; }
+                });
+                const output = canonical.reduce((n,a) => n + (l.tokenIsToken0 ? a.amount0 : a.amount1), 0n);
+                const direct = transfers.filter(a => a.from.toLowerCase() === manager.toLowerCase());
+                // A positive Swap elsewhere in a multicall cannot attribute an
+                // arbitrary push to a payee. Only unambiguous direct manager
+                // output with matching aggregate amount proves a payee buy.
+                const attributable = swaps.length === canonical.length && direct.reduce((n,a) => n + a.value, 0n) === output;
                 const block = BigInt(receipt.blockNumber), timestamp = num(BigInt((await this.module.header(block)).timestamp));
                 const payees = await p.reader.call<Address[]>('CreatorRegistry', p.addresses.creatorRegistry, 'payeesOf', [l.token], block);
-                for (const log of txLogs) {
-                    const a = decodeEventLog({ abi: [transfer], topics: log.topics as [Hex, ...Hex[]], data: log.data, strict: true }).args as unknown as { to: Address; value: bigint };
-                    if (a.value > 0n && payees.some(payee => payee.toLowerCase() === a.to.toLowerCase())) updates.push({ actor: a.to, at: timestamp });
+                for (const a of transfers) {
+                    if (a.value > 0n && payees.some(payee => payee.toLowerCase() === a.to.toLowerCase()))
+                        updates.push({ actor: a.to, at: timestamp, kind: attributable && a.from.toLowerCase() === manager.toLowerCase() ? 'buy' : 'uncertain-buy' });
                 }
             }
-            return () => { for (const update of updates) this.activity(l.token, update.actor, 'buy', update.at); };
+            return () => { for (const update of updates) this.activity(l.token, update.actor, update.kind, update.at); };
         });
     }
     caughtUp(stream: string, block: bigint) {
@@ -174,6 +185,8 @@ export class P9Monitor {
         // lastActive is the canonical source for PayeeActive/self/creator/identity claims;
         // third-party keeper pushes do not advance it. Buy evidence is separately filtered.
         const buys = this.store.db.all<{ actor: string; at: number }>('SELECT actor,at FROM p9_monitor_activity WHERE token=? AND kind=?', l.token.toLowerCase(), 'buy');
+        const uncertain = this.store.db.all<{ actor: string; at: number }>('SELECT actor,at FROM p9_monitor_activity WHERE token=? AND kind=?', l.token.toLowerCase(), 'uncertain-buy');
+        const lastUncertainBuy = Math.max(0, ...uncertain.filter(b => payees.some(a => a.toLowerCase() === b.actor)).map(b => b.at));
         const latest = Math.max(num(active), ...buys.filter(b => payees.some(a => a.toLowerCase() === b.actor)).map(b => b.at));
         const applications = [];
         for (const id of ids) {
@@ -183,11 +196,11 @@ export class P9Monitor {
                 lapseAt: app.appliedAt + app.snap.lapse, noticeElapsed: BigInt(at) >= app.appliedAt + app.snap.minAge,
                 lapsed: BigInt(at) >= app.appliedAt + app.snap.lapse });
         }
-        if (latest > at) throw Error('activity timestamp exceeds observation block');
+        if (latest > at || lastUncertainBuy > at) throw Error('activity timestamp exceeds observation block');
         const buyHistoryComplete = this.caughtUp(`buys:${l.token}`, block);
-        const snapshot = { block, payees, creator, identityKey, lastActive: active, lastEffectiveActivity: latest, buyHistoryComplete, contested, applications };
+        const snapshot = { block, payees, creator, identityKey, lastActive: active, lastEffectiveActivity: latest, lastUncertainBuy, buyHistoryComplete, contested, applications };
         this.put(`cto:${l.token.toLowerCase()}`, snapshot, at * 1000);
-        this.condition(`p9:cto-inactive:${l.token.toLowerCase()}`, at - latest < 3 * 86400 ? false : buyHistoryComplete ? true : null, 0, at * 1000, { token: l.token, lastActive: latest, contested });
+        this.condition(`p9:cto-inactive:${l.token.toLowerCase()}`, at - latest < 3 * 86400 ? false : buyHistoryComplete && (lastUncertainBuy === 0 || at - lastUncertainBuy >= 3 * 86400) ? true : null, 0, at * 1000, { token: l.token, lastActive: latest, contested });
         return snapshot;
     }
     async solvency(l: Launch, block: bigint, now = Date.now()) {
