@@ -339,8 +339,56 @@ export class Lane {
         else throw e;
       }
       await this.#reconcile();
+      await this.#operatorResume();
       return { pending: this.#d.journal.pending(this.wallet).length, halted: this.#halted };
     });
+  }
+
+  /**
+   * H17: apply a durable operator resume request (`requestLaneResume`, filed from
+   * another process). Applied only when a second-sender alert is firing for this
+   * wallet, this process holds the lease, none of our own transactions is
+   * unresolved, and the live `latest` nonce equals the nonce the operator
+   * acknowledged. Anything else refuses the request with what was observed; the
+   * operator files a new one. An unavailable RPC leaves it pending for the next tick.
+   */
+  async #operatorResume(): Promise<void> {
+    const { store, journal, lease, log } = this.#d;
+    const req = store.db.get<{ id: number; ack_nonce: number; operator: string; reason: string }>(
+      "SELECT id, ack_nonce, operator, reason FROM lane_resume_requests WHERE chain_id = ? AND wallet = ? AND state = 'pending' ORDER BY id LIMIT 1",
+      journal.chainId, this.wallet);
+    if (!req) return;
+    const finish = (state: "applied" | "refused", detail: Record<string, unknown>) =>
+      store.db.run("UPDATE lane_resume_requests SET state = ?, resolved_at = ?, detail = ? WHERE id = ? AND state = 'pending'",
+        state, this.#d.now(), JSON.stringify(detail), req.id);
+    const refuse = (why: string, detail: Record<string, unknown> = {}) => {
+      finish("refused", { why, ...detail });
+      log.warn("operator resume refused", { request: req.id, why, ...detail });
+    };
+    const firingAlert = store.db.get("SELECT key FROM alerts WHERE key = ? AND state = 'firing'", this.#secondSenderKey());
+    if (!firingAlert) return refuse("no second-sender alert is firing for this wallet", { halted: this.#halted ?? null });
+    if (!lease.held()) return refuse("this process does not hold the wallet lease");
+    const own = journal.pending(this.wallet);
+    if (own.length > 0) return refuse("this lane has unresolved transactions", { pendingNonces: own.map(r => r.nonce) });
+    let latest: number, pending: number | undefined;
+    try {
+      latest = await this.#nonce("latest");
+      pending = await this.#nonce("pending").catch(() => undefined);
+    } catch (e) {
+      log.warn("operator resume deferred: nonce unavailable", { request: req.id, error: String(e) });
+      return;
+    }
+    if (latest !== req.ack_nonce) return refuse("acknowledged nonce does not match the chain", { ackNonce: req.ack_nonce, latest });
+    // A foreign transaction still waiting in a mempool would consume the next nonce: not resolved yet.
+    if (pending !== undefined && pending !== latest) return refuse("foreign transactions are still pending in the mempool", { latest, pending });
+    store.tx(() => {
+      journal.raiseFloor(this.wallet, latest, `operator resume request ${req.id} by ${req.operator}: ${req.reason}`);
+      store.db.run("UPDATE alerts SET state = 'resolved' WHERE key = ?", this.#secondSenderKey());
+      finish("applied", { latest, pending: pending ?? null, previousHalt: this.#halted ?? null });
+    });
+    this.#halted = undefined;
+    this.#seenLatest = undefined;
+    log.warn("lane resumed by operator request", { request: req.id, operator: req.operator, floor: latest });
   }
 
   async #reconcile(): Promise<void> {
