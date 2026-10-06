@@ -1,0 +1,70 @@
+import { spawn } from "node:child_process";
+
+export interface ServiceChild {
+  name: string;
+  args: string[];
+}
+export interface ServiceOptions {
+  signal: AbortSignal;
+  env?: NodeJS.ProcessEnv;
+  restartMs?: number;
+  maxRestartMs?: number;
+  stableMs?: number;
+  stopMs?: number;
+  onSpawn?: (name: string, pid: number) => void;
+}
+
+function delay(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise(resolve => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
+/** One independent always-restart loop per child, with bounded crash backoff. */
+export async function superviseServices(children: ServiceChild[], options: ServiceOptions): Promise<void> {
+  if (new Set(children.map(child => child.name)).size !== children.length) {
+    throw new Error("Duplicate service child name");
+  }
+  await Promise.all(children.map(async definition => {
+    let failures = 0;
+    while (!options.signal.aborted) {
+      const started = Date.now();
+      await new Promise<void>(resolve => {
+        const child = spawn(process.execPath, definition.args, {
+          env: options.env ?? process.env,
+          stdio: "inherit",
+          shell: false,
+        });
+        let killTimer: NodeJS.Timeout | undefined;
+        const stop = () => {
+          child.kill("SIGTERM");
+          killTimer = setTimeout(() => child.kill("SIGKILL"), options.stopMs ?? 20_000);
+        };
+        options.signal.addEventListener("abort", stop, { once: true });
+        child.once("spawn", () => {
+          if (child.pid !== undefined) options.onSpawn?.(definition.name, child.pid);
+        });
+        // close follows exit OR spawn error, after stdio closes. Resolve only once.
+        child.once("error", () => console.error(`keeper child ${definition.name}: spawn failed`));
+        child.once("close", (code, signal) => {
+          clearTimeout(killTimer);
+          options.signal.removeEventListener("abort", stop);
+          if (!options.signal.aborted) console.error(`keeper child ${definition.name}: closed (${code ?? signal}); restarting`);
+          resolve();
+        });
+        if (options.signal.aborted) stop();
+      });
+      if (options.signal.aborted) return;
+      failures = Date.now() - started >= (options.stableMs ?? 60_000) ? 0 : failures + 1;
+      await delay(Math.min(options.maxRestartMs ?? 30_000,
+        (options.restartMs ?? 1_000) * 2 ** Math.min(Math.max(0, failures - 1), 10)), options.signal);
+    }
+  }));
+}

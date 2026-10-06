@@ -1,0 +1,39 @@
+import { chownSync, lstatSync, mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { operationsConfig } from "../core/supervisor/config.ts";
+import { superviseServices } from "../core/supervisor/service.ts";
+
+// Railway's mounted volume replaces image-time directory permissions. Limit the
+// root bootstrap to the fixed state directory and SQLite's three known files.
+if (process.env.KEEPER_DB_PATH !== "/state/keeper.sqlite") {
+  throw new Error("Railway service requires KEEPER_DB_PATH=/state/keeper.sqlite");
+}
+mkdirSync("/state", { recursive: true });
+if (!lstatSync("/state").isDirectory() || lstatSync("/state").isSymbolicLink()) {
+  throw new Error("State mount must be a directory, not a symlink");
+}
+if (process.getuid?.() === 0) {
+  for (const path of ["/state", "/state/keeper.sqlite", "/state/keeper.sqlite-wal", "/state/keeper.sqlite-shm"]) {
+    try {
+      const stat = lstatSync(path);
+      if (stat.isSymbolicLink() || (path !== "/state" && !stat.isFile())) throw new Error("Unsafe state file");
+      chownSync(path, 1000, 1000);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  process.setgroups!([]);
+  process.setgid!(1000);
+  process.setuid!(1000);
+}
+const config = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? "");
+if (process.env.PORT !== undefined && process.env.PORT !== String(config.port)) {
+  throw new Error("Railway PORT must match operations.json port");
+}
+const controller = new AbortController();
+process.once("SIGTERM", () => controller.abort());
+process.once("SIGINT", () => controller.abort());
+await superviseServices([
+  { name: "crank", args: [fileURLToPath(new URL("./crank.ts", import.meta.url))] },
+  { name: "api", args: [fileURLToPath(new URL("./api.ts", import.meta.url))] },
+], { signal: controller.signal });

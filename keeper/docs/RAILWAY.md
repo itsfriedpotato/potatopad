@@ -1,0 +1,13 @@
+# Railway deployment package
+
+One Railway service runs **two OS child processes**, crank and API. The Node supervisor restarts each independently, including clean unexpected exits, with 1–30 second crash backoff. SIGTERM stops both; children still running after 20 seconds receive SIGKILL. This package does not deploy anything.
+
+Use the repository's `/keeper` root directory and `/keeper/railway.toml` config path. Railway resolves the config path independently of the service root ([monorepo documentation](https://docs.railway.com/deployments/monorepo)). Select **one replica in one region**, attach **one persistent volume at `/state`**, and disable overlapping deployments. Do not create separate crank/API Railway services: SQLite requires this shared local volume. Scaling beyond one replica is unsupported.
+
+Set `KEEPER_DB_PATH=/state/keeper.sqlite`, `KEEPER_OPERATIONS_FILE` to the provisioned operations JSON, and existing required module/RPC configuration variables as described in GK-5_OPERATIONS.md. Set `PORT` to exactly the operations JSON `port` (for example 8787), with public ingress targeting that port. A mismatch fails startup. Keep sending disabled until separately authorized and configured. Provision operator-owned configuration and secret files outside the image; never commit private keys, API tokens, or webhook secrets. Files must be readable by UID/GID 1000; root-owned mode-0600 files will not work. The bootstrap does not change config/secret ownership.
+
+Volumes are mounted at runtime as root ([Railway volumes](https://docs.railway.com/volumes)). The image starts as root only to prepare `/state` and the three exact SQLite files, then clears supplementary groups and drops permanently to UID/GID 1000 before reading configuration or spawning children. It refuses symlink state paths. Leave the image user unchanged (or set `RAILWAY_RUN_UID=0` when required); alternatively operators may pre-provision the volume for UID 1000 and run under that UID. Build-time chown does not prepare a runtime mount.
+
+The platform restart policy is ALWAYS ([config reference](https://docs.railway.com/config-as-code/reference)). Do not configure a platform HTTP health path unless Railway can supply the required bearer token. `/healthz` and `/status` retain authentication; use an authenticated external monitor for availability and stale-heartbeat detection. A process restart alone does not prove useful work or chain coverage.
+
+Validation is local: supervisor child termination/restart and shutdown tests. Actual Railway deployment count is zero; image build, volume mounting, platform restarts, ingress and deployment handover remain operator acceptance checks. No account, deployment, or mainnet action was performed.

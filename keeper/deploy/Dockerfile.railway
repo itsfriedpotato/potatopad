@@ -1,0 +1,11 @@
+FROM node:24.11.0-bookworm-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+COPY src ./src
+COPY abi ./abi
+COPY migrations ./migrations
+ENV KEEPER_DB_PATH=/state/keeper.sqlite
+# Runtime bootstrap fixes mounted-volume ownership, then drops to node (1000).
+USER root
+CMD ["node", "src/processes/service.ts"]
