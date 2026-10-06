@@ -89,9 +89,14 @@ export class P8Reader {
         const seen = new Set<string>();
         for (const l of logs) {
             const n = Number(BigInt(l.blockNumber)), id = l.transactionHash.toLowerCase() + ':' + l.logIndex;
-            if (!/^0x[0-9a-f]{64}$/i.test(l.transactionHash) || !/^0x[0-9a-f]+$/i.test(l.logIndex) || l.removed || l.address.toLowerCase() !== address.toLowerCase() || n < from || n > end || !Number.isSafeInteger(n) || seen.has(id))
+            if (!/^0x[0-9a-f]{64}$/i.test(l.blockHash) || !/^0x[0-9a-f]{64}$/i.test(l.transactionHash) || !/^0x[0-9a-f]+$/i.test(l.logIndex) || l.removed || l.address.toLowerCase() !== address.toLowerCase() || n < from || n > end || !Number.isSafeInteger(n) || seen.has(id))
                 throw Error('P8 noncanonical/duplicate log');
             seen.add(id);
+        }
+        for (const block of new Set(logs.map(l => Number(BigInt(l.blockNumber))))) {
+            const pin = block === end ? header : await this.header(block);
+            if (logs.some(l => Number(BigInt(l.blockNumber)) === block && l.blockHash.toLowerCase() !== pin.hash))
+                throw Error('P8 log block hash is noncanonical');
         }
         const commit = await consume(logs);
         if ((await this.header(end)).hash !== header.hash)
@@ -106,6 +111,7 @@ export class P8Reader {
         return true;
     }
     async discover(block: number, span = 1000) {
+        const bindingPin = await this.header(block);
         const code = await this.rpc.request<Hex>('eth_getCode', [this.config.portal, '0x' + block.toString(16)]);
         if (code === '0x')
             throw Error('P8 portal has no code');
@@ -127,6 +133,7 @@ export class P8Reader {
                     throw Error('duplicate P8 launch event');
                 fresh.push({ launch: l, block: Number(BigInt(log.blockNumber)) });
             }
+            if ((await this.header(block)).hash !== bindingPin.hash) throw Error('P8 binding pin changed');
             return () => { for (const x of fresh)
                 this.db.save(x.launch, x.block); };
         });

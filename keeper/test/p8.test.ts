@@ -226,3 +226,29 @@ test('live failover gate revokes queued policy after disable, decision or floor 
         write(f.config, 'MONITOR'); assert.equal(p8LiveGate(f.runtime.config, env), false);
     } finally { f.store.close(); rmSync(dir, { recursive: true }); }
 });
+
+test('orphan event block hash cannot commit holder evidence or canonical cursor', async () => {
+    const f = setup(), transfer = READ.find(e => e.type === 'event' && e.name === 'Transfer') as AbiEvent;
+    f.rpc.getLogs = async () => [{ address: l.token, topics: encodeEventTopics({ abi: [transfer], eventName: 'Transfer', args: { from: a(30), to: a(31) } }), data: encodeAbiParameters(parseAbiParameters('uint256'), [1n]), blockNumber: '0xa', transactionHash: H, logIndex: '0x0', blockHash: '0x' + 'ff'.repeat(32), transactionIndex: '0x0', removed: false }] as Log[];
+    await assert.rejects(f.runtime.reader.followHolders(l, 10), /noncanonical/);
+    assert.equal(f.runtime.db.cursor('holders:' + l.token), undefined);
+    assert.equal(f.runtime.db.holders(l.token).length, 0);
+    f.store.close();
+});
+
+test('one thousand zero-owed holders consume only100 reads per pass and rotate durably', async () => {
+    const f = setup(':memory:', true), seen: string[] = [];
+    for (let i = 100; i < 1100; i++) f.store.db.run('INSERT INTO holders(source,holder,share,changed_block,updated_at) VALUES(?,?,?,?,?)', l.token, a(i), '0', 10, 0);
+    f.runtime.reader.call = async <T>(_to: Address, name: string, args: readonly unknown[]) => {
+        if (name === 'pendingOf') { seen.push(String(args[0])); return 0n as T; }
+        return 1n as T;
+    };
+    for (let i = 0; i < 10; i++) {
+        const plan = await f.runtime.plan(l, a(99), 10, 'CRANK', true, 'holders');
+        assert.equal(plan.actions.length, 0); assert.equal(seen.length, 100 * (i+1));
+    }
+    assert.equal(new Set(seen).size, 1000);
+    assert.equal((await f.runtime.plan(l, a(99), 10, 'CRANK', true, 'crank')).actions.some(a => a.kind === 'claimDividendsFor'), false);
+    assert.equal(seen.length, 1000);
+    f.store.close();
+});

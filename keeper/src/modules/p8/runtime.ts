@@ -211,7 +211,13 @@ export class P8Runtime {
             }
         }
         let count = 0;
-        for (const holder of scope === 'crank' ? [] : this.db.holders(l.token)) {
+        const holders = scope === 'crank' ? [] : this.db.holders(l.token);
+        const key = 'p8:holder-plan-offset:' + l.token;
+        const offset = holders.length ? Number(getRuntime(this.db.store, key) ?? 0) % holders.length : 0;
+        const selected = Array.from({ length: Math.min(100, holders.length) }, (_, i) => holders[(offset + i) % holders.length]!);
+        // Reserve before RPC; zero balances and failed reads also consume the bounded budget.
+        if (holders.length) setRuntime(this.db.store, key, (offset + selected.length) % holders.length);
+        for (const holder of selected) {
             if (count >= 25)
                 break;
             const action = p8Action(l, 'claimDividendsFor', 0n, holder);
