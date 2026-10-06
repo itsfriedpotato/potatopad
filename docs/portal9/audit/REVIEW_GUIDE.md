@@ -19,9 +19,8 @@ admin is one Safe with the powers listed in spec §7 and no others.
 
 ## 2. The spec and the scope
 
-- **Spec:** [`docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.24_2026-10-04.md`](../ARGUS_PORTAL9_PRD_FINAL_v2.24_2026-10-04.md)
-  (v2.24; [`docs/portal9/README.md`](../README.md) gives its size and SHA-256). §0 is the open-items list; **§0.16 is the
-  internal-audit triage and overrides the body until the post-verify bump**. §4.1 is the contract inventory, §5 the
+- **Spec:** [`docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.25_2026-10-06.md`](../ARGUS_PORTAL9_PRD_FINAL_v2.25_2026-10-06.md)
+  (v2.25; [`docs/portal9/README.md`](../README.md) gives its size and SHA-256). §0 is the open-items list; **§0.17 reconciles the post-audit fixes into the body; §0.16 preserves the original triage**. §4.1 is the contract inventory, §5 the
   launch flow, §6 the per-contract requirements (R-IDs), §7 the complete admin powers, §9.1 the invariants I-1…I-18,
   §15 the accepted risks.
 - **Requirements index:** [`docs/portal9/REQUIREMENTS.md`](../REQUIREMENTS.md) (every R-ID, its level and status;
@@ -32,7 +31,7 @@ admin is one Safe with the powers listed in spec §7 and no others.
 
 ## 3. Reading order of `src/`
 
-Core launch path first, then the money after a swap, then the singletons around it. Spec sections are v2.24.
+Core launch path first, then the money after a swap, then the singletons around it. Spec sections are v2.25.
 
 | # | Contract (`src/…`) | Role | Spec |
 |---|---|---|---|
@@ -40,7 +39,7 @@ Core launch path first, then the money after a swap, then the singletons around 
 | 2 | `libraries/ArgusV6LaunchMath.sol` | The Portal's launch arithmetic (USD start and bond ticks, the seed range) and permit building; a deployed, linked library kept out of the Portal's runtime | §6.1 R-POR-12, §6.15 |
 | 3 | `factories/ArgusV6TokenFactory.sol`, `ArgusV6PartsFactory.sol`, `ArgusV6HookFactory.sol`, `base/ArgusV6FactoryBase.sol` | Portal-only CREATE2 deploys of the token; the escrow and locker; the hook (mined permission bits) | §6.6 |
 | 4 | `ArgusV6Token.sol` | The fixed 1B ERC-20 with the per-swap dividend ledger, exclusions and pool classification | §6.3 |
-| 5 | `libraries/ArgusV6RewardAccounting.sol` | The O(1) dividend ledger the token uses, including the same-transaction inflow rule (IA2-003) | §6.3 R-TOK-3 |
+| 5 | `libraries/ArgusV6RewardAccounting.sol` | The dividend ledger and transient inflow rule (IA2-003 / IA-F2); later accruals re-checkpoint the uncapped list of distinct inflow holders | §6.3 R-TOK-3 |
 | 6 | `ArgusV6TaxHook.sol` | The per-launch v4 hook: quote-side fee, 6909 booking, snipe surcharge, bond latch, reference price; refuses donations (permission bits `0x28EC`) | §6.2 |
 | 7 | `libraries/ArgusV6FeeMath.sol`, `ArgusV6SwapCases.sol`, `ArgusV6SwapHandshake.sol`, `ArgusV6Fees.sol` | The hook's fee equations, which callback carries the fee, the before→after swap record (transient storage), and the one definition of the fee bounds and crank constants | §6.2, §4.1 |
 | 8 | `ArgusV6Locker.sol` | Per-launch LP NFT custody, add-only, stores the position range | §6.5 |
@@ -116,8 +115,7 @@ default) avoids most of it. Two mutation lists (`portal`, `zap`) include a fork 
 `ArgusV6Token`'s exclusion mapping (`_exclusion`, `uint8`, at the slot index the earlier `bool isExcluded` mapping had)
 now holds **0** (not excluded), **1** (excluded), **2** (the PoolManager) or **3** (a pool marked by `markPool`)
 (IA-R2, IA-R2b). `isExcluded(a)` is unchanged: true for any non-zero value. A tool that reads the slot directly sees 1,
-2 or 3 rather than a boolean. The PoolManager (2) and marked pools (3) are inflow sources for IA2-003's
-same-transaction rule; tokens out of them earn no dividend until the next transaction.
+2 or 3 rather than a boolean. Every excluded sender (`fromFlag != 0`) is an inflow source after IA-F2; values 2 and 3 are labels only. Tokens received from any excluded address earn no dividend on later accruals in that transaction. The list is deduped per holder per transaction, without a cap.
 
 ## 8. Generated files (collapsed in the review diff)
 

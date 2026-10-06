@@ -1,9 +1,9 @@
 # Portal 9 (the V6 line): spec
 
-**The spec is [`ARGUS_PORTAL9_PRD_FINAL_v2.24_2026-10-04.md`](ARGUS_PORTAL9_PRD_FINAL_v2.24_2026-10-04.md), version v2.24.** It is the only source of truth for this build. Its §0.16 is the internal-audit triage (IA-0 to IA-3: every finding's severity, decision and fix owner; it overrides the body until the post-verify bump), §0.15 answers the full-line (R16d) and canary (R17d) follow-up reports' questions, §0.14 the full-line follow-up (R16a) and canary (R17c) reports', §0.13 the differential-test (R16b) and rehearsal (R18) reports', §0.12 the full-line (R14), P5-fixes (R15b) and deploy-scripts (R17) reports', §0.11 the audit-prep report's, §0.10 the deploy config proposal's, §0.9 the R11c and R10c integration reports', §0.8 the baskets report's, §0.7 the P3-fixes and P4c reports', §0.6 the P1d-2, P3 and P4b reports' and §0.5 the P1d-1, P2b and P4a reports'; earlier answers are in its Appendix A.
+**The spec is [`ARGUS_PORTAL9_PRD_FINAL_v2.25_2026-10-06.md`](ARGUS_PORTAL9_PRD_FINAL_v2.25_2026-10-06.md), version v2.25.** Its §0.17 reconciles post-audit fixes and recorded decisions into the requirement body; §0.16 preserves the initial audit triage. Earlier versions remain history. G-IA is determined by IA-V-C2, not by the version bump.
 
 - **§0 of the spec is the open-items list.** Anything not listed there is decided and is built as written. §13 gives the DECIDED / PROVISIONAL / OPEN status of each engineering item.
-- Copied unchanged on **2026-10-04** from `~/Desktop/Agent Mac/outputs/ARGUS_PORTAL9_PRD_FINAL_v2.24_2026-10-04.md` (`cmp` identical). Size 222,254 bytes. SHA-256 `3a9c5bf5b2c0a51c6d32365099f12e95d7788392ae330663cdc0a5fe7a72923b`.
+- Copied byte-identically from the v2.25 source document on **2026-10-06**. Size 234,945 bytes. SHA-256 `e0c05fd05b92dc258cf903c2f9dad374e0006e704aac30849e32680319624cce`.
 - Do not edit a spec here. A new version is copied in as a new file and this README is updated to point at it.
 - Requirement IDs (`R-HOOK-3`, `R-ESC-7`, …) are stable. Cite them in tests, NatSpec and PR titles.
 - **Names the spec does not give** (v2.9 header): the builder names them in each phase and lists every new name in the phase report; once merged they are part of the spec.
@@ -12,6 +12,7 @@
 
 | File | Version | Role | Size | SHA-256 |
 |---|---|---|---|---|
+| `ARGUS_PORTAL9_PRD_FINAL_v2.24_2026-10-04.md` | v2.24 | Internal-audit triage, preserved | 222,254 bytes | `3a9c5bf5b2c0a51c6d32365099f12e95d7788392ae330663cdc0a5fe7a72923b` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.23_2026-10-04.md` | v2.23 | The internal-audit (IA-0 to IA-3) spec: §0.15 answers the full-line follow-up (R16d) and canary follow-up (R17d) questions, kept for history | 213,538 bytes | `791471c64d26f882c8e2400a30a28f07841ddae5662b11f4bfc4af28dda77882` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.22_2026-10-04.md` | v2.22 | The full-line follow-up (R16d) and canary (R17d) spec: §0.14 answers the full-line follow-up (R16a) and canary (R17c) questions, kept for history | 211,060 bytes | `8804bc7ce0c1191d6f1551ead00ccf84dce49724eedace25533f7b261e1b68ac` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.21_2026-10-03.md` | v2.21 | The full-line follow-up (R16a) and canary (R17c) spec: §0.13 answers the differential-test (R16b) and rehearsal (R18) questions, kept for history | 206,455 bytes | `8bf7646219f6d17d03b02d9d00ebd2c1df242ea4f4e471527ad831d91bc59568` |

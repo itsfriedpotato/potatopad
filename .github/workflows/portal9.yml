@@ -1,5 +1,5 @@
 # =============================================================================
-# Portal 9 (contracts-portal9): the CI gate for pull requests into portal9/**.
+# Portal 9 (contracts-portal9): the CI gate for pull requests into portal9/** and arc-chain.
 # Spec v2.19 §0.11 Q10 / §9.2: build, `make ci`, sizes, requirement coverage, and the fork lane. Since IA-R3 (v2.24
 # §0.16, IA3-004) the fork lane FAILS when the ARC_RPC_URL secret is missing, except on a pull request from a fork
 # (GitHub passes no secrets there), where it passes with a notice and runs nothing.
@@ -40,6 +40,7 @@ on:
   pull_request:
     branches:
       - 'portal9/**'
+      - 'arc-chain'
   workflow_dispatch:
 
 permissions:

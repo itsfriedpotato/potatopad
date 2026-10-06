@@ -187,6 +187,11 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-06 — Codex continuation integration (pending review)
+
+Base `3dab81ac`, branch `codex/argus-portal9-integration`. No contract source change. Added `arc-chain` to the Portal9 workflow's PR base filter (three original jobs and read-only permission unchanged). Reconciled spec v2.25 and updated README/review guide. YAML structure assertions and diff whitespace check passed; GitHub execution not claimed. Evidence: `CODEX_INTEGRATION_REPORT.md`. IA-V-C2 verdict and independent review pending; no finding status promoted by this entry.
+
+
 ### 2026-10-05 — IA-M2: the IA-F branches merged, and the full gate
 
 - **What ran.** Part A on `portal9/iaf-3`: `2ca3f6e6` (IA-F3b Q1, Q2, Q6; `IA_R3` "IA-F3b follow-ups"). Then on
