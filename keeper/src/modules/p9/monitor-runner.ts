@@ -1,0 +1,61 @@
+import type { Address } from 'viem';
+import { raiseAlert } from '../../core/alerts/index.ts';
+import type { P9Monitor } from './monitor.ts';
+
+/** Keep identity on its own short loop; a daily/large launch pass must not block it. */
+export class P9MonitorRunner {
+    readonly monitor: P9Monitor;
+    constructor(monitor: P9Monitor) { this.monitor = monitor; }
+    async identity(block: bigint, now = Date.now()) {
+        try {
+            await this.monitor.identity(block, now);
+            this.monitor.condition('p9:identity-monitor-error', false, 0, now);
+        } catch (error) {
+            raiseAlert(this.monitor.store, this.monitor.log, 'p9:identity-monitor-error', 'critical', { error: String(error) }, now);
+            throw error;
+        }
+    }
+    async pass(block: bigint, now = Date.now()) {
+        const m = this.monitor, p = m.module.planner, launches = p.store.launches();
+        if (launches.length === 0) throw Error('empty P9 population is not a completed monitor pass');
+        const errors: { target: string; error: string }[] = [];
+        const run = async (target: string, fn: () => Promise<unknown>) => {
+            try { await fn(); m.condition(`p9:monitor-error:${target}`, false, 0, now); }
+            catch (error) {
+                errors.push({ target, error: String(error) });
+                raiseAlert(m.store, m.log, `p9:monitor-error:${target}`, 'warn', { error: String(error) }, now);
+            }
+        };
+        for (const l of launches) {
+            await run(`buys:${l.token}`, async () => {
+                await m.buys(l, block);
+                if (!m.caughtUp(`buys:${l.token}`, block)) throw Error('buy history backfill incomplete');
+            });
+            await run(`cto:${l.token}`, () => m.cto(l, block));
+            await run(`lanes:${l.token}`, () => m.lanes(l, block, now));
+            await run(`solvency:${l.token}`, () => m.solvency(l, block, now));
+        }
+        const quotes = new Set(launches.map(l => l.quote.toLowerCase() as Address));
+        const assets = new Set(quotes);
+        for (const quote of quotes) await run(`quote:${quote}`, async () => {
+            const kind = await p.reader.call<number>('QuoteRegistry', p.addresses.quoteRegistry, 'kind', [quote], block);
+            if (kind === 1) {
+                const [parts] = await p.reader.call<readonly [Address[], bigint[]]>('QuoteRegistry', p.addresses.quoteRegistry, 'basketParts', [quote], block);
+                if (!parts.length) throw Error('empty basket composition');
+                for (const part of parts) assets.add(part.toLowerCase() as Address);
+            } else if (kind !== 0) throw Error('unknown quote kind');
+        });
+        for (const asset of assets) {
+            await run(`router:${asset}`, () => m.router([asset], block, now));
+            await run(`price:${asset}`, async () => {
+                if (!await p.reader.call<boolean>('QuoteRegistry', p.addresses.quoteRegistry, 'isUsd', [asset], block) &&
+                    await p.reader.call<number>('QuoteRegistry', p.addresses.quoteRegistry, 'kind', [asset], block) === 0)
+                    await m.prices(asset, block, now);
+            });
+        }
+        if (errors.length === 0) m.put('pass:lastFinished', { at: now, block }, now);
+        const tx = m.store.db.get<{ at: number | null }>("SELECT max(updated_at) at FROM tx_journal WHERE module='p9' AND state='included' AND verdict='proved'")!.at;
+        m.freshness(tx, m.get<{ at: number }>('pass:lastFinished')?.at ?? null, now);
+        return { launches: launches.length, errors, finished: errors.length === 0 };
+    }
+}
