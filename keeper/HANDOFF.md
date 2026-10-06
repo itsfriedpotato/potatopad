@@ -94,7 +94,8 @@ P9-H1–P9-H5), counted from this file's tables. Each row gets exactly one class
      is 8× the measured 25 gwei, and a single endpoint's `eth_gasPrice` can move the signed price anywhere up to the
      ceiling.
 5. **Audit step 3a (2026-10-06f): phases 1 and 2 of the step-2 fix plan.** Commits `93e7e8ad`, `6bb810b3`,
-   `ae321c8a`, `e0a98a97`. All 5 Highs and every phase 1–2 Medium are fixed; 35 of the 47 step-2 repros are
+   `ae321c8a`, `e0a98a97`, plus `d7633171` (F-4: crank and api opening the store together no longer race to apply a
+   new migration; the soak hit it on the upgrade to 017). All 5 Highs and every phase 1–2 Medium are fixed; 35 of the 47 step-2 repros are
    un-skipped and pass. The other 12 (A-3, C-4 ×2, D-1/2/3/4/6/7, F-1/2, K-1) are step 3b. Status per finding:
    `AUDIT_STEP2_2026-10-06.md` §8. **What changes for whoever runs it:**
    - **A webhook is required to send (G-8).** A crank with `KEEPER_SEND=1` refuses to start without `webhookFile` (H7).
