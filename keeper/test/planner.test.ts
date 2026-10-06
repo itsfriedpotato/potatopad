@@ -147,7 +147,7 @@ test('same-kind bundles25/100/20, max25 distribute, proofs consume distinct logs
     assert.equal(decoded.args[0].length, 25);
     assert.ok(decoded.args[0].every(c => c.allowFailure));
     assert.throws(() => bundle([...rows, { ...rows[0]!, row: { ...rows[0]!.row, id: 99 } }]), /over-cap/);
-    assert.equal(verifyReceipt({ status: '0x1', blockNumber: '0x1', logs: [{ address: b.proof[0]!.address, topics: [b.proof[0]!.topic0] }] }, b.proof).verdict, 'partial');
+    assert.equal(verifyReceipt({ status: '0x1', blockNumber: '0x1', logs: [{ address: b.proof[0]!.address, topics: [b.proof[0]!.topic0], data: '0x'+ '0'.repeat(63)+'1'+'0'.repeat(64) }] }, b.proof).verdict, 'partial');
     const dr = rows.slice(0, 2).map(x => ({ ...x, row: { ...x.row, kind: 'distribute', value_usd: 26 } }));
     assert.throws(() => bundle(dr), /alone/);
     s.close();
@@ -262,4 +262,20 @@ test('successful completion and re-observation preserve per-pool send cadence', 
  const restarted=new Planner(store);
  assert.equal(restarted.due('tail',119999).length,0);
  store.close();
+});
+
+test('zero-value or malformed P6P7 event cannot complete queued work',()=>{
+    const s=Store.open(':memory:'),p=new Planner(s),l=state().launch;
+    for(const kind of ['collect','distribute','claim'] as const){
+        const row=p.enqueue({...input(1,2,kind),token:l.token},0)!;
+        const built=action(row,l),proof=JSON.parse(JSON.stringify(built.proof));
+        const words=proof[0].nonzeroDataWords;
+        const topics=[proof[0].topic0,...(proof[0].topics??[])];
+        const verdict=(data:string)=>verifyReceipt({status:'0x1',blockNumber:'0x1',logs:[{address:proof[0].address,topics,data}]},proof).verdict;
+        assert.equal(verdict('0x'+'0'.repeat(64*words)),'no-proof');
+        assert.equal(verdict('0x'+'0'.repeat(64*words-1)+'1'),'proved');
+        assert.equal(verdict('0x01'),'no-proof');
+        assert.equal(verdict('0x'+'0'.repeat(64*words)+'1'),'no-proof');
+    }
+    s.close();
 });

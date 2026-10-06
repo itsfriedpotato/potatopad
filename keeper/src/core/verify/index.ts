@@ -24,6 +24,8 @@ export interface ProofRequirement {
   /** The emitting contract. */
   address: string;
   topic0: string;
+  /** Exact count of ABI uint256 data words; at least one must be positive. */
+  nonzeroDataWords?: number;
   /** Durable module-specific proof descriptor; interpreted only by its registered verifier. */
   semantic?: string;
   /** Optional filters on topic1..topic3; null matches anything. */
@@ -47,8 +49,14 @@ export interface VerifyResult {
 
 const lc = (s: string) => s.toLowerCase();
 
-function matches(req: ProofRequirement, log: { address: string; topics: string[] }): boolean {
+function matches(req: ProofRequirement, log: { address: string; topics: string[]; data?: string }): boolean {
   if (lc(log.address) !== lc(req.address) || lc(log.topics[0] ?? "") !== lc(req.topic0)) return false;
+  if (req.nonzeroDataWords !== undefined) {
+    const n = req.nonzeroDataWords;
+    if (!Number.isSafeInteger(n) || n < 1 || n > 32 || typeof log.data !== 'string' ||
+        !/^0x[0-9a-fA-F]+$/.test(log.data) || log.data.length !== 2 + n * 64) return false;
+    if (!Array.from({length:n},(_,i)=>BigInt('0x'+log.data!.slice(2+i*64,2+(i+1)*64))).some(v=>v>0n)) return false;
+  }
   return (req.topics ?? []).every((t, i) => t === null || lc(log.topics[i + 1] ?? "") === lc(t));
 }
 

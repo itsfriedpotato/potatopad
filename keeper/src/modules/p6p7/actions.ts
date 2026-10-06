@@ -19,7 +19,7 @@ export function action(row: TargetRow, launch: Launch): Action {
         throw new Error('unknown p6p7 action');
     const to = kind === 'collect' ? launch.locker : launch.splitter;
     const data: Hex = kind === 'collect' ? '0xe5225381' : kind === 'distribute' ? '0xe4fc6b6d' : arg('0x1e83409a', launch.creator);
-    return { module: 'p6p7', kind, to, data, targets: [target], proof: [{ target, address: to, topic0: P6P7_EVENTS[kind], ...(kind === 'claim' ? { topics: [encodeAbiParameters(parseAbiParameters('address'), [launch.creator])] } : {}) }] };
+    return { module: 'p6p7', kind, to, data, targets: [target], proof: [{ target, address: to, topic0: P6P7_EVENTS[kind], nonzeroDataWords: kind === 'collect' ? 2 : kind === 'distribute' ? 4 : 1, ...(kind === 'claim' ? { topics: [encodeAbiParameters(parseAbiParameters('address'), [launch.creator])] } : {}) }] };
 }
 export const BUNDLE_CAPS = { collect: 25, claim: 100, distribute: 20 } as const;
 export function bundle(rows: {
