@@ -3,6 +3,7 @@ import type { Address, Hex } from 'viem';
 import type { P9Module } from './module.ts';
 import type { Log } from './read.ts';
 import type { PoolCandidate } from './planner.ts';
+import { setRuntime } from '../../core/api/observations.ts';
 
 /** Event ABIs opened at the official tagged/commit-pinned upstream interfaces; see FACTORY_SOURCES.json. */
 export const FACTORY_EVENTS = {
@@ -56,11 +57,23 @@ export class P9FactoryFollower {
                 throw Error(`configured factory is not approved for ${factory.kind}: ${factory.address}`);
             for (const launch of store.launches()) {
                 const key = `factory:${factory.address.toLowerCase()}:${launch.token.toLowerCase()}`;
-                const anchor = store.store.db.get<{ block: number; block_hash: string }>(
+                let anchor = store.store.db.get<{ block: number; block_hash: string }>(
                     'SELECT block,block_hash FROM p9_anchors WHERE name=?', key);
-                if (anchor && (block < BigInt(anchor.block) ||
-                    (await this.module.header(BigInt(anchor.block))).hash.toLowerCase() !== anchor.block_hash))
-                    throw Error('factory reorg: reconciliation required');
+                if (anchor && block < BigInt(anchor.block))
+                    throw Error('factory head regressed');
+                if (anchor && (await this.module.header(BigInt(anchor.block))).hash.toLowerCase() !== anchor.block_hash) {
+                    // H22: candidates are derived only from this factory's logs for this token, and each is
+                    // re-checked on chain before any mark. Drop them with the anchor and rebuild from the
+                    // configured start, so an orphaned pool cannot keep failing simulation forever.
+                    const old = anchor;
+                    store.store.tx(db => {
+                        if (db.run('DELETE FROM p9_anchors WHERE name=? AND block=? AND block_hash=?', key, old.block, old.block_hash).changes !== 1)
+                            throw Error('factory anchor moved during reorg recovery');
+                        db.run('DELETE FROM p9_pool_candidates WHERE token=? AND factory=?', launch.token.toLowerCase(), factory.address.toLowerCase());
+                    });
+                    setRuntime(store.store, 'p9:reorg-recovered', { kind: 'factory', factory: factory.address.toLowerCase(), token: launch.token.toLowerCase(), from: old, rescanFrom: Number(factory.fromBlock) });
+                    anchor = undefined;
+                }
                 const from = anchor ? BigInt(anchor.block) + 1n : factory.fromBlock;
                 if (from > block) continue;
                 const to = from + maxSpan - 1n < block ? from + maxSpan - 1n : block;

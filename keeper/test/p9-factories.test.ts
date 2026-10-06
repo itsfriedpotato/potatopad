@@ -62,7 +62,7 @@ test('All four factory schemas queue once, scan both token orderings, and surviv
         f.db.close();
     }
 });
-test('factory kind, foreign/removed logs and reorg refuse without advancing candidates/checkpoint', async () => {
+test('factory kind and foreign/removed logs refuse without advancing; H22 reorg rebuilds candidates from the configured start', async () => {
     const f = fixture('v2');
     f.reader.call = async <T>() => [true, 1] as T;
     await assert.rejects(f.follower.tick(10n), /not approved/);
@@ -75,9 +75,16 @@ test('factory kind, foreign/removed logs and reorg refuse without advancing cand
     }
     f.setPage([f.event()]);
     await f.follower.tick(10n);
-    f.module.header = async () => ({ hash: ('0x' + '22'.repeat(32)) as Hex, timestamp: '0x1' });
-    await assert.rejects(f.follower.tick(11n), /reorg/);
     assert.equal(f.follower.candidates(launch.token).length, 1);
+    await assert.rejects(f.follower.tick(9n), /regressed/, 'a lagging head is not a reorg');
+    // H22: the anchor left the canonical chain and the orphaned pool is gone from the canonical logs.
+    f.module.header = async () => ({ hash: ('0x' + '22'.repeat(32)) as Hex, timestamp: '0x1' });
+    f.setPage([]);
+    await f.follower.tick(11n);
+    assert.equal(f.follower.candidates(launch.token).length, 0, 'orphaned candidate dropped');
+    assert.equal(f.db.db.get<{ block: number }>("SELECT block FROM p9_anchors WHERE name LIKE 'factory:%'")!.block, 11);
+    const { getRuntime } = await import('../src/core/api/observations.ts');
+    assert.equal(getRuntime<{ kind: string }>(f.db, 'p9:reorg-recovered')!.kind, 'factory');
     f.db.close();
 });
 test('newly discovered launches start independent factory history, not the older launch cursor', async () => {
