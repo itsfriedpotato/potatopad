@@ -112,6 +112,10 @@ def run_tests(proj, glob, args, log):
         out, rc = (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or ""), None
     dt = time.time() - t0
     log.write(f"$ {' '.join(cmd)}  ({dt:.0f}s, rc={rc})\n")
+    # Preserve actual test counts and failure reasons, not only parsed killer names.
+    log.write(out)
+    if not out.endswith("\n"):
+        log.write("\n")
     return rc, out, dt
 
 
