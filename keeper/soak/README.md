@@ -118,6 +118,25 @@ Options:
 13. `db-locked-20s`: an external `BEGIN EXCLUSIVE`.
 14. `restart-with-backlog`: the keeper is down while 200 items queue.
 
+### Audit step 2 scenarios (`keeper/AUDIT_STEP2_2026-10-06.md`)
+
+Each one is named after the finding it reproduces. It records `auditPass` against the step-3 target and does not call
+`fail()`, because a red result is the expected state before the fix. Run them with `--only <name>,...`.
+`reorg-audit-a1-…` sorts with the other reorgs, so it runs last.
+
+| Scenario | Finding | Fault (new proxy or runtime option) | Step-3 target |
+|---|---|---|---|
+| `audit-a3-stale-nonce-120s` | A-3 | endpoint 0: `staleNonceBy: 3` | 0 second-sender alerts |
+| `audit-a4-receipt-lag-60s` | A-4 | `hideReceipts` for 60 s | 0 `replaced` rows with a canonical receipt |
+| `audit-d3-simulate-unsupported-120s` | D-3 | `errorMethods: { eth_simulateV1: -32601 }` | 0 bench log lines |
+| `audit-d2-send-hang-endpoint0-120s` | D-2, M3 | endpoint 0: `hangMethods: [eth_sendRawTransaction]`; needs `--endpoints 2` | included within 10 % of baseline |
+| `audit-d8-send-forward-then-error-120s` | D-8 | `sendForwardThenError: -32603` | 0 `dropped` rows whose hash mined |
+| `audit-c1-one-launch-read-reverts-120s` | C-1 | `revertCalls: creatorOfRecord(<launch 0>)` | other launches keep sending |
+| `audit-f3-db-lock-6s-repeat-5min` | F-3 | 7 × `tools.ts lock 6000`, 40 s apart | 0 restarts, 0 `LeaseHeld` |
+| `audit-b1-crank-sigstop-70s` | B-1 | `Runtime.signalCrank(SIGSTOP)` for 70 s (TTL 60 s) | 0 "lease lost" lines; every lane sends after SIGCONT |
+| `audit-b4-crank-crashloop-healthz` | B-4 / G-3 / G-4 (soak L1) | kill the crank, then `tools.ts hold-lease` on lane 0 for 180 s | `/healthz` non-200 within 30 s |
+| `reorg-audit-a1-reinclude-depth5` | A-1 (soak H1) | `anvil_reorg 5`, then re-send the orphaned keeper raws (a re-including chain) | 0 wedged lanes, 0 noops |
+
 Notes:
 
 - anvil **drops** the transactions of orphaned blocks, so a reorg here is harsher than a real chain, which usually

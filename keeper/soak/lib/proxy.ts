@@ -21,8 +21,23 @@ export interface Faults {
   flaky: number;
   holdSends: boolean;
   dropSends: boolean;
+  /** Audit step 2: requests containing any of these methods are never answered (and not forwarded). */
+  hangMethods: string[];
+  /** Audit step 2: a single (non-batch) call to one of these methods is answered with this JSON-RPC error code. */
+  errorMethods: Record<string, number>;
+  /** Audit step 2: eth_call whose calldata starts with `selector` (and contains `contains`, lowercase hex, no 0x) reverts (code 3). */
+  revertCalls: { selector: string; contains?: string }[];
+  /** Audit step 2 (H1 / A-3): eth_getTransactionCount answers are lowered by this many (a lagging backend). */
+  staleNonceBy: number;
+  /** Audit step 2 (H1 / A-4): eth_getTransactionReceipt answers null (a receipt lagging its nonce). */
+  hideReceipts: boolean;
+  /** Audit step 2 (D-8): eth_sendRawTransaction IS forwarded, then answered with this JSON-RPC error code (0 = off). */
+  sendForwardThenError: number;
 }
-export const NO_FAULTS: Faults = { outage: false, latencyMs: 0, jitterMs: 0, flaky: 0, holdSends: false, dropSends: false };
+export const NO_FAULTS: Faults = {
+  outage: false, latencyMs: 0, jitterMs: 0, flaky: 0, holdSends: false, dropSends: false,
+  hangMethods: [], errorMethods: {}, revertCalls: [], staleNonceBy: 0, hideReceipts: false, sendForwardThenError: 0,
+};
 
 interface Rpc { jsonrpc?: string; id?: unknown; method?: string; params?: unknown[] }
 
@@ -35,7 +50,7 @@ export class RpcProxy {
   readonly sends: { at: number; hash: string; dropped: boolean }[] = [];
   /** eth_call / eth_simulateV1 attribution: "<method>:<4-byte selector>" -> count (whole run). */
   readonly bySelector = new Map<string, number>();
-  injected = { outage: 0, flaky502: 0, flakyRpcError: 0, flakyHang: 0, held: 0, dropped: 0 };
+  injected = { outage: 0, flaky502: 0, flakyRpcError: 0, flakyHang: 0, held: 0, dropped: 0, hung: 0, errored: 0, reverted: 0, staleNonce: 0, hiddenReceipt: 0, sendThenError: 0 };
   #held: (() => void)[] = [];
   #onSend: ((hash: string) => void)[] = [];
   #server: Server | undefined;
@@ -116,6 +131,18 @@ export class RpcProxy {
       this.injected.flakyHang++;
       return; // never answered: the keeper's own timeout must fire
     }
+    // Audit step 2 faults (all off by default).
+    if ((f.hangMethods ?? []).length && calls.some(c => f.hangMethods.includes(String(c.method)))) { this.injected.hung++; return; }
+    const one = Array.isArray(parsed) ? undefined : calls[0]!;
+    const rpcError = (c: Rpc, code: number, message: string) =>
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: c.id ?? null, error: { code, message, ...(code === 3 ? { data: "0x" } : {}) } }));
+    if (one && f.errorMethods && f.errorMethods[String(one.method)] !== undefined) { this.injected.errored++; rpcError(one, f.errorMethods[String(one.method)]!, "soak fault (audit)"); return; }
+    if (one && one.method === "eth_call" && (f.revertCalls ?? []).length) {
+      const data = String((one.params?.[0] as { data?: string; input?: string } | undefined)?.data ?? (one.params?.[0] as { input?: string } | undefined)?.input ?? "").toLowerCase();
+      if (f.revertCalls.some(r => data.startsWith(r.selector.toLowerCase()) && (!r.contains || data.includes(r.contains.toLowerCase())))) {
+        this.injected.reverted++; rpcError(one, 3, "execution reverted (soak fault)"); return;
+      }
+    }
     const sendIdx = calls.findIndex(c => c.method === "eth_sendRawTransaction");
     if (sendIdx >= 0) {
       const raw = String((calls[sendIdx]!.params ?? [])[0]);
@@ -141,7 +168,19 @@ export class RpcProxy {
       await new Promise<void>(r => this.#held.push(r));
     }
     if (res.destroyed) return;
-    res.writeHead(upstream.status, { "content-type": "application/json" }).end(text);
+    let out = text;
+    if (one && sendIdx >= 0 && f.sendForwardThenError) { this.injected.sendThenError++; rpcError(one, f.sendForwardThenError, "internal error after forwarding (soak fault)"); return; }
+    if (one && ((one.method === "eth_getTransactionCount" && f.staleNonceBy > 0) || (one.method === "eth_getTransactionReceipt" && f.hideReceipts))) {
+      try {
+        const j = JSON.parse(text) as { result?: unknown };
+        if (one.method === "eth_getTransactionCount" && typeof j.result === "string") {
+          const n = BigInt(j.result), lowered = n > BigInt(f.staleNonceBy) ? n - BigInt(f.staleNonceBy) : 0n;
+          if (lowered !== n) { this.injected.staleNonce++; j.result = "0x" + lowered.toString(16); }
+        } else if (one.method === "eth_getTransactionReceipt" && j.result) { this.injected.hiddenReceipt++; j.result = null; }
+        out = JSON.stringify(j);
+      } catch { /* leave the upstream answer alone */ }
+    }
+    res.writeHead(upstream.status, { "content-type": "application/json" }).end(out);
   }
 }
 

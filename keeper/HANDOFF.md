@@ -21,6 +21,8 @@ P9-H1–P9-H5), counted from this file's tables. Each row gets exactly one class
 | POTATO INPUT | 21 | 21 | H1–H16, H18, H20, P9-H1, P9-H4, P9-H5 |
 | ENGINEERING GAP | 1 | 0 | none: H22(c), a replaced **P9** launch, closed 2026-10-06c under M's ruling (§6) |
 
+2026-10-06e: H23 was added (POTATO INPUT, audit step 2). The population is now **28 rows**, of which 22 are POTATO INPUT. The table above is the 2026-10-06 count.
+
 **M's rulings (2026-10-06, recorded 2026-10-06b):**
 1. **H22a.** When a reorg replaces or removes a P6/P7 launch, the keeper does **not** delete that launch's state. It
    quarantines that one launch: no new targets and no sends for it. It raises a critical alert naming the launch, the
@@ -74,6 +76,21 @@ P9-H1–P9-H5), counted from this file's tables. Each row gets exactly one class
    - **M3:** a half-flaky preferred endpoint stalls sending.
    - **M4:** `assertWallets` makes O(N) calls per pass.
    - **L1–L5:** see the report.
+4. **Adversarial audit (audit step 2, 2026-10-06e).** `AUDIT_STEP2_2026-10-06.md`. Eight round-1 auditors, then four
+   round-2 challengers. Result: **5 High, 19 Medium, 51 Low, 1 hand-off (H23)**. There are 47 skipped repro tests
+   under `test/audit/`, run with `AUDIT_RUN=1`. Nothing in `src/` changed. Step 3 fixes in the order of that file's §5.
+   - **H1 on Arc:** a lagging or load-balanced backend cannot produce it (lag yields a stale count or a null receipt,
+     never a non-canonical receipt). Only a divergent endpoint can, so it is rated M on Arc and H on a chain that
+     reorgs. It is still first in the fix order, because the wedge is permanent and has no operator path.
+   - **The Highs:**
+     - **B-1:** a lapsed lease halts lanes until a restart. About 60 s of hanging RPC is enough; one call was measured at 63.5 s against a 60 s TTL.
+     - **C-1:** one launch naming a keeper wallet as payee, which is permissionless, stops all P9 planning.
+     - **C-2:** dirty-queue starvation.
+     - **G-1:** event alerts re-sent every 15 min forever.
+     - **G-4** (was soak L1): `/healthz` is 200 through a crank crash loop.
+   - **K-1 (Low), for H6:** set `KEEPER_MAX_GAS_PRICE_WEI` to about 3–5× the measured market price. The example's 200 gwei
+     is 8× the measured 25 gwei, and a single endpoint's `eth_gasPrice` can move the signed price anywhere up to the
+     ceiling.
 
 | Row | Class | Evidence or what is missing |
 |---|---|---|
@@ -93,6 +110,7 @@ P9-H1–P9-H5), counted from this file's tables. Each row gets exactly one class
 | P9-H3 | DONE | A P9 action without the semantic verifier is refused before signing (`src/core/sender/index.ts:224-225`). A P9 action without final-gas preflight is refused (`:497`). P9 receipts go only through `verifyP9`/`proveAction`, never the topic-only `verifyReceipt` (`:566`). The production plugin is `createP9Verifier` (`src/modules/p9/simulation.ts:44`), installed at `src/processes/crank.ts:86`. Tests: `test/p9-sender.test.ts:16,43,97`, `test/p9-actions.test.ts:258`, `test/rehearse-p9.test.ts:52`. |
 | P9-H4 | POTATO INPUT | Real-vault and deployed-contract gas (Redbullish vault, GK-15 against the real deployment). |
 | P9-H5 | POTATO INPUT | `scripts/vendor-p9.ts` and the drift tests exist. The blank is the final contract commit to re-vendor against. |
+| H23 | POTATO INPUT | Added 2026-10-06e (audit step 2, G-3): an external liveness monitor. See §1. |
 
 ## 1. Infrastructure and secrets (Potato's side)
 
@@ -105,6 +123,7 @@ P9-H1–P9-H5), counted from this file's tables. Each row gets exactly one class
 | H5 | **Which endpoints receive broadcasts** (`KEEPER_RPC_SEND_URLS`) | GK-2 | GK-6 | A broadcast goes to all of them in parallel (R-RPC-6). At least the paid endpoint and one independent public one. |
 | H6 | **Gas ceilings** `KEEPER_MAX_GAS`, `KEEPER_MAX_GAS_PRICE_WEI` | GK-2 | GK-6 | Required; there are no defaults. Measured on Arc: base fee pinned at 20 gwei, `eth_gasPrice` 25 gwei, cranks paid 20–48 gwei, and the PRD saw 117 gwei on 09-15. A price ceiling under the market means nothing sends, by design. |
 | H7 | **Telegram bot token + chat id** | M, GK-2 | GK-5 alerts delivery | GK-2 records alerts in the store (`second-sender:*` critical, `silent-noop:*`, `reverted:*`, `stuck:*`); GK-5 delivers them. |
+| H23 | **External liveness monitor (dead-man switch)** | audit step 2 (G-3), 2026-10-06e | GK-6 | `docs/RAILWAY.md` delegates liveness to "an authenticated external monitor", but none is named in `docs/POTATO_HOST_HANDOFF_DRAFT.md`. A dead or crash-looping crank cannot alert, because only the crank delivers alerts. The monitor polls `/healthz` with the API bearer and pages on a channel **separate from the keeper's own bot**. Optionally the keeper also pushes a heartbeat to the monitor, sent only when healthy. **Depends on the step-3 fix for G-4.** Until then `/healthz` reads 200 through a crash loop, so the monitor would read green. |
 
 ## 2. Contract and cutover decisions
 

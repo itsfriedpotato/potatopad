@@ -30,6 +30,8 @@ export interface Runtime {
   killCrank(): Promise<number | undefined>;
   /** SIGKILL the whole service (the runtime's restart policy restarts it). */
   killAll(): Promise<void>;
+  /** Audit step 2: send a signal (SIGSTOP / SIGCONT) to the crank child only. Returns its pid. */
+  signalCrank(signal: "SIGSTOP" | "SIGCONT"): Promise<number | undefined>;
   /** Stop and keep stopped until start() (a deploy gap). */
   pause(): Promise<void>;
   sample(): Promise<Sample>;
@@ -141,6 +143,14 @@ export class LocalRuntime implements Runtime {
     return pid;
   }
 
+  async signalCrank(signal: "SIGSTOP" | "SIGCONT"): Promise<number | undefined> {
+    const pid = this.#children.get("crank");
+    if (!pid) return undefined;
+    try { process.kill(pid, signal); } catch { return undefined; }
+    this.events.push({ at: Date.now(), event: `signal-crank-${signal}`, detail: { pid } });
+    return pid;
+  }
+
   async killAll(): Promise<void> {
     const p = this.#proc;
     if (!p?.pid) return;
@@ -180,6 +190,13 @@ export class DockerRuntime implements Runtime {
     if (!pid) return undefined;
     this.#docker(["exec", this.opts.name, "sh", "-c", `kill -9 ${Number(pid)}`]);
     this.events.push({ at: Date.now(), event: "kill-9-crank", detail: { pid } });
+    return Number(pid);
+  }
+  async signalCrank(signal: "SIGSTOP" | "SIGCONT"): Promise<number | undefined> {
+    const pid = this.#docker(["exec", this.opts.name, "sh", "-c", "for p in /proc/[0-9]*; do grep -qa src/processes/crank.ts $p/cmdline 2>/dev/null && basename $p; done | head -1"]);
+    if (!pid) return undefined;
+    this.#docker(["exec", this.opts.name, "sh", "-c", `kill -s ${signal === "SIGSTOP" ? "STOP" : "CONT"} ${Number(pid)}`]);
+    this.events.push({ at: Date.now(), event: `signal-crank-${signal}`, detail: { pid } });
     return Number(pid);
   }
   /** SIGKILL PID 1 from outside (a process inside cannot SIGKILL its namespace's init). If Docker treats the

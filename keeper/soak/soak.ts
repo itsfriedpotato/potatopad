@@ -573,6 +573,120 @@ try {
         const t = now();
         return { lockedMs: t - t0l, ...(await recovery(t)) };
       },
+      // ---------------------------------------------------------------- audit step 2 scenarios (keeper/AUDIT_STEP2_2026-10-06.md)
+      // Each names the finding it reproduces. They record a verdict field `auditPass` against the step-3 target and
+      // never call fail() for a finding that is already known: a red result here is the expected pre-fix state.
+      "audit-a3-stale-nonce-120s": async () => {
+        // A-3 / D-13: endpoint 0 serves `latest` nonces 3 behind (a lagging backend). Target: no second-sender halt.
+        const ss0 = q1<{ n: number }>("SELECT count(*) n FROM alerts WHERE key LIKE 'second-sender:%'")!.n;
+        const before = q1<{ n: number }>("SELECT count(*) n FROM tx_journal WHERE state='included'")!.n;
+        await faults({ staleNonceBy: 3 }, 0); await sleep(120_000); await faults({ staleNonceBy: 0 }, 0);
+        const falseHalts = q1<{ n: number }>("SELECT count(*) n FROM alerts WHERE key LIKE 'second-sender:%'")!.n - ss0;
+        return { falseHalts, includedDuring: q1<{ n: number }>("SELECT count(*) n FROM tx_journal WHERE state='included'")!.n - before, auditPass: falseHalts === 0, ...(await recovery(now())) };
+      },
+      "audit-a4-receipt-lag-60s": async () => {
+        // A-4: receipts hidden for 60 s (> foreignGraceMs 10 s) while nonces advance. Target: 0 rows journaled replaced
+        // for a transaction that has a canonical receipt, 0 second-sender halts.
+        const t = now(), ss0 = q1<{ n: number }>("SELECT count(*) n FROM alerts WHERE key LIKE 'second-sender:%'")!.n;
+        await faults({ hideReceipts: true }); await sleep(60_000); await faults({ hideReceipts: false });
+        const replaced = q<{ hash: string }>("SELECT hash FROM tx_journal WHERE state='replaced' AND updated_at >= ?", t);
+        let replacedButMined = 0;
+        for (const r of replaced) if (await anvil.rpc<unknown>("eth_getTransactionReceipt", [r.hash])) replacedButMined++;
+        const halts = q1<{ n: number }>("SELECT count(*) n FROM alerts WHERE key LIKE 'second-sender:%'")!.n - ss0;
+        return { replacedRows: replaced.length, replacedButMined, secondSenderAlerts: halts, auditPass: replacedButMined === 0 && halts === 0, ...(await recovery(now())) };
+      },
+      "audit-d3-simulate-unsupported-120s": async () => {
+        // D-3: every endpoint answers eth_simulateV1 with -32601. P9 failing closed (0 sends) is correct. Targets: no
+        // endpoint benched, a specific P9 alert (not only the generic targets-stale warn), working within 5 s of the heal.
+        // Smoke 2026-10-06 (1 endpoint): 0 bench lines, 0 sends, only targets-stale warns, working 56.6 s after (L2).
+        const log0 = DOCKER ? 0 : logBytes(), t0 = now(), before = q1<{ n: number }>("SELECT count(*) n FROM tx_journal WHERE state='included'")!.n;
+        await faults({ errorMethods: { eth_simulateV1: -32601 } }); await sleep(120_000); await faults({ errorMethods: {} });
+        const benched = DOCKER ? null : logSince(log0).filter(l => /rpc endpoint benched/.test(l)).length;
+        const includedDuring = q1<{ n: number }>("SELECT count(*) n FROM tx_journal WHERE state='included'")!.n - before;
+        const specificAlerts = q<{ key: string }>("SELECT key FROM alerts WHERE first_at >= ? AND key NOT LIKE '%-stale:%'", t0).map(r => r.key);
+        const r = await recovery(now());
+        return { benchedLines: benched, includedDuring, specificAlerts, auditPass: benched === 0 && specificAlerts.length > 0 && (r.crankWorkingMs ?? Infinity) <= 5_000, ...r };
+      },
+      "audit-d2-send-hang-endpoint0-120s": async () => {
+        // D-2: endpoint 0 never answers eth_sendRawTransaction (endpoint 1 healthy). Target: included within 10 % of baseline.
+        if (CONTROLS.length < 2) return { skipped: "needs --endpoints 2" };
+        const before = q1<{ n: number }>("SELECT count(*) n FROM tx_journal WHERE state='included'")!.n;
+        await faults({ hangMethods: ["eth_sendRawTransaction"] }, 0); await sleep(120_000); await faults({ hangMethods: [] }, 0);
+        return { includedDuring: q1<{ n: number }>("SELECT count(*) n FROM tx_journal WHERE state='included'")!.n - before, ...(await recovery(now())) };
+      },
+      "audit-d8-send-forward-then-error-120s": async () => {
+        // D-8: sends reach the chain but every endpoint answers -32603. Target: 0 rows written off `dropped` whose hash mined.
+        const t = now();
+        await faults({ sendForwardThenError: -32603 }); await sleep(120_000); await faults({ sendForwardThenError: 0 });
+        await sleep(15_000);
+        const dropped = q<{ hash: string }>("SELECT hash FROM tx_journal WHERE state='dropped' AND updated_at >= ?", t);
+        let droppedButMined = 0;
+        for (const r of dropped) if (await anvil.rpc<unknown>("eth_getTransactionReceipt", [r.hash])) droppedButMined++;
+        const halts = q("SELECT key FROM alerts WHERE key LIKE 'second-sender:%' AND state='firing'");
+        return { droppedRows: dropped.length, droppedButMined, secondSenderFiring: halts, auditPass: droppedButMined === 0, ...(await recovery(now())) };
+      },
+      "audit-c1-one-launch-read-reverts-120s": async () => {
+        // C-1: creatorOfRecord(<one token>) reverts. Target: sends for every OTHER launch continue (>= 80 % of baseline).
+        const victim = w.launches[0]!.token.toLowerCase().slice(2);
+        const before = q1<{ n: number }>("SELECT count(*) n FROM tx_journal WHERE state='included'")!.n;
+        await faults({ revertCalls: [{ selector: toFunctionSelector("creatorOfRecord(address)"), contains: victim }] });
+        await sleep(120_000); await faults({ revertCalls: [] });
+        const includedDuring = q1<{ n: number }>("SELECT count(*) n FROM tx_journal WHERE state='included'")!.n - before;
+        return { victim: `0x${victim}`, includedDuring, injected: (await proxyStats()).injected, auditPass: includedDuring > 0, ...(await recovery(now())) };
+      },
+      "audit-f3-db-lock-6s-repeat-5min": async () => {
+        // F-3: a 6 s write lock every 40 s for 5 min (busy_timeout 5 s). Target: 0 crank restarts, 0 LeaseHeld.
+        const r0 = rt.restarts;
+        for (let i = 0; i < 7; i++) { await inKeeperAsync("soak/tools.ts", ["lock", "6000"]); await sleep(34_000); }
+        return { serviceRestarts: rt.restarts - r0, ...(await recovery(now())) };
+      },
+      "audit-b1-crank-sigstop-70s": async () => {
+        // B-1: the crank is frozen past the 60 s lease TTL with no competing owner. Target: no lane left halted with
+        // "lease lost"; every lane sends again within 5 s of SIGCONT.
+        const log0 = DOCKER ? 0 : logBytes();
+        const pid = await rt.signalCrank("SIGSTOP");
+        if (!pid) return { skipped: "no crank pid" };
+        await sleep(70_000);
+        await rt.signalCrank("SIGCONT");
+        const t = now();
+        const r = await recovery(t);
+        await sleep(60_000);
+        const leaseLost = DOCKER ? null : logSince(log0).filter(l => /lease .*lost|LeaseLost/i.test(l)).length;
+        const sendersAfter = q<{ wallet: string; n: number }>("SELECT wallet, count(*) n FROM tx_journal WHERE created_at > ? GROUP BY wallet", t);
+        return { pid, leaseLostLines: leaseLost, sendersAfter, auditPass: leaseLost === 0, ...r };
+      },
+      "audit-b4-crank-crashloop-healthz": async () => {
+        // B-4 / G-3 / G-4 (soak L1): kill the crank and hold one lane's lease as a live foreign owner for 3 min, so the
+        // crank crash-loops on LeaseHeld. Target: /healthz non-200 within 30 s; an alert row while it is down.
+        const wallet = keeperAddrs[0]!, alerts0 = q1<{ n: number }>("SELECT count(*) n FROM alerts")!.n;
+        await rt.killCrank();
+        const hold = inKeeperAsync("soak/tools.ts", ["hold-lease", "31337", wallet, "180000"]);
+        const t = now();
+        const unhealthyAfterMs = await until(async () => !(await health()), 150_000);
+        await hold;
+        const r = await recovery(now());
+        const newAlerts = q1<{ n: number }>("SELECT count(*) n FROM alerts")!.n - alerts0;
+        return { heldWallet: wallet, unhealthyAfterMs: unhealthyAfterMs ?? null, newAlertRows: newAlerts, auditPass: unhealthyAfterMs !== undefined && unhealthyAfterMs <= 30_000, sinceKillMs: now() - t, ...r };
+      },
+      "reorg-audit-a1-reinclude-depth5": async () => {
+        // A-1 (soak H1) on a chain that RE-INCLUDES orphaned transactions (anvil drops them; this re-sends their raw).
+        // Target: no wedged lane, 0 duplicate executions (mock noops), work drains.
+        const lastLaunch = Number((await w.pub.getLogs({ address: d.portal, fromBlock: BigInt(d.deploymentBlock), toBlock: "latest" })).at(-1)?.blockNumber ?? 0n);
+        await until(async () => Number(await w.pub.getBlockNumber()) > lastLaunch + 8, 60_000);
+        await anvil.rpc("evm_setIntervalMining", [0]);
+        const head = Number(await w.pub.getBlockNumber());
+        const orphans = q<{ raw: string; hash: string }>("SELECT raw, hash FROM tx_journal WHERE state='included' AND block > ?", head - 5);
+        await anvil.rpc("anvil_reorg", [5, []]);
+        w.resyncNonces();
+        let resent = 0;
+        for (const o of orphans) { try { await anvil.rpc("eth_sendRawTransaction", [o.raw]); resent++; } catch { /* nonce already reused */ } }
+        await anvil.rpc("evm_setIntervalMining", [Number(a["block-time"])]);
+        const t = now();
+        const r = await recovery(t);
+        await sleep(60_000);
+        const lanes = await laneHealth();
+        return { orphanedKeeperTxs: orphans.length, resent, wedgedLanes: lanes.filter(l => l.orphanedGap).map(l => l.wallet), auditPass: !lanes.some(l => l.orphanedGap), ...r };
+      },
       "restart-with-backlog": async () => {
         await rt.pause();
         workloadOn = false;
