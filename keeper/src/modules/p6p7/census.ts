@@ -5,14 +5,19 @@ import { nullLogger } from "../../core/log/index.ts";
 import type { MulticallReader } from "../../core/rpc/multicall.ts";
 import { Discovery, counts, PORTALS, TAIL_MS, CENSUS_MS } from "./discover.ts";
 import { readStates } from "./read.ts";
+import type { RawState } from "./buckets.ts";
 export class Census {
     readonly store: Store;
     readonly registry: LaunchRegistry;
     readonly discovery: Discovery;
     readonly reader: MulticallReader;
+    readonly onStates: ((states: RawState[], block: number) => void | Promise<void>) | undefined;
     #running = false;
     #fullRunning = false;
-    constructor(store: Store, reader: MulticallReader) {
+    constructor(store: Store, reader: MulticallReader, options: {
+        onStates?: (states: RawState[], block: number) => void | Promise<void>;
+    } = {}) {
+        this.onStates = options.onStates;
         this.store = store;
         this.reader = reader;
         this.registry = new LaunchRegistry(store);
@@ -36,7 +41,7 @@ export class Census {
         try {
             await this.checkGap(block, now);
             const launches = await this.discovery.run(block, false);
-            const states = await readStates(this.reader, launches, block);
+            const states = await readStates(this.reader, launches, block, states => this.onStates?.(states, block));
             // An incomplete read is returned explicitly, but does not postpone a retry for a day.
             if (states.every(r => r.failures.length === 0))
                 this.store.db.run("UPDATE registry_schedule SET tail_at=? WHERE module='p6p7'", now);
@@ -68,7 +73,7 @@ export class Census {
             const launches = await this.discovery.run(block, true);
             if (launches.length === 0)
                 throw new Error("empty full census: population not verified");
-            const states = await readStates(this.reader, launches, block);
+            const states = await readStates(this.reader, launches, block, states => this.onStates?.(states, block));
             if (states.every(row => row.failures.length === 0)) {
                 this.store.db.run("UPDATE registry_schedule SET full_at=? WHERE module='p6p7'", now);
             }
