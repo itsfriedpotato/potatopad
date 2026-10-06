@@ -103,7 +103,7 @@ refuses E2 "remappings, not exactly foundry.toml" env FOUNDRY_REMAPPINGS="solmat
   ../tools/portal9-deploy predict
 mkdir -p "$W/repo/tools/deploy-config"
 cp ../tools/portal9-deploy "$W/repo/tools/"
-cp ../tools/deploy-config/rpc.py "$W/repo/tools/deploy-config/"
+cp ../tools/deploy-config/rpc.py ../tools/deploy-config/safe_creation.py "$W/repo/tools/deploy-config/"
 ln -s "$W/copyB" "$W/repo/contracts-portal9"
 printf 'solmate/=lib/does-not-exist/\n' >"$W/copyB/remappings.txt" # after B's build
 refuses E3 "remappings, not exactly foundry.toml" python3 "$W/repo/tools/portal9-deploy" predict
