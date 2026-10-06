@@ -111,7 +111,7 @@ export interface BulkClearInput { module?: string; tokens?: string[]; all?: bool
 
 /**
  * Bulk clear (M's ruling 4, 2026-10-06c): file ONE durable request per launch, each at that
- * launch's quarantined index, so the tail still verifies and applies or refuses each one
+ * launch's quarantined index (a moved launch: its new index), so the tail still verifies and applies or refuses each one
  * individually. Never a blanket state change: no quarantine row, position or alert is touched here.
  * Either an explicit token list (all-or-nothing: any invalid, unquarantined or already-pending
  * token files none) or `all` (every quarantined launch of the module, optionally of one portal;
@@ -196,8 +196,16 @@ export function applyClear(store: Store, req: ClearRow, block: number, now = Dat
  * it before a fee-bumped replacement, which is a new signature: quarantined work is replaced by a
  * 0-value cancel instead of being re-signed. P6/P7 maps its target ids to tokens, holder work maps
  * its tracker (`to`) to a P6/P7 token, and P9 work names its token in the proof or calls its escrow.
+ * One quarantined target cancels its whole bundle; the healthy launches' work is planned again.
  */
 export function journalWorkQuarantined(db: Db, row: { module: string; to_addr: string; targets: string; proof: string }): boolean {
+  try {
+    return workQuarantined(db, row);
+  } catch {
+    return false; // keeper-written JSON; a malformed row keeps the lane's existing replacement path
+  }
+}
+function workQuarantined(db: Db, row: { module: string; to_addr: string; targets: string; proof: string }): boolean {
   if (row.module === "p6p7") {
     const ids = (JSON.parse(row.targets) as string[]).filter(t => /^[0-9]+$/.test(t)).map(Number);
     return ids.some(id => db.get(`SELECT 1 FROM targets t WHERE t.id = ? AND t.module = 'p6p7' AND NOT (${notQuarantined("'p6p7'", "t.token")})`, id) !== undefined);

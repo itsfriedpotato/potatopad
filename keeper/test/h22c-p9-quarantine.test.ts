@@ -341,3 +341,23 @@ test('H22c review: an included crank for a launch quarantined since does not wed
     assert.equal(firing(r.s, 'registry-quarantine:p9:').length, 3);
     r.s.close();
 });
+
+test('H22c review 2: a crank receipt orphaned by a reorg is alerted and skipped; it never stops P9 discovery', async () => {
+    const { Journal } = await import('../src/core/journal/index.ts');
+    const { p9Action } = await import('../src/modules/p9/receipts.ts');
+    const { reconcileP9Receipts } = await import('../src/modules/p9/operations.ts');
+    const r = rig();
+    r.chain.registry = [L(1), L(2)];
+    await r.m.discover(100n);
+    const journal = new Journal(r.s, 5042, () => 1);
+    const id = journal.insert({ ...p9Action('crankBuy', a(3), [L(1).token], 'buy', { token: L(1).token }), wallet: W, nonce: 0, hash: ('0x' + 'ef'.repeat(32)) as Hex, raw: '0x01', actionId: 'orphan', gas: 100000n, gasPrice: 1n });
+    journal.markIncluded(id, 99, 1, 'proved', { proved: ['buy'], unproved: [] });
+    r.reader.rpc.request = async <T>() => null as T; // the receipt left the canonical chain
+    assert.equal(await reconcileP9Receipts(r.s, r.m), 0);
+    assert.equal(firing(r.s, `p9-receipt:${id}`).length, 1);
+    r.chain.fork = 2;
+    r.chain.registry = [L(1), L(3)];
+    await r.m.discover(101n);
+    assert.equal(isP9Quarantined(r.s.db, L(2).token), true, 'discovery and quarantine still ran');
+    r.s.close();
+});

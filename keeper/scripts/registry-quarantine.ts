@@ -11,10 +11,11 @@
  *
  * Reads KEEPER_DB_PATH. A clear is a durable REQUEST: the crank applies it on its next pass (the
  * P6/P7 census tail, or P9 discovery) only if the canonical chain shows the launch live at the
- * index (default: the index it was quarantined at; --index for a launch the chain moved).
+ * index (default: the index it was quarantined at, or for a launch the chain moved within the
+ * re-read range, its new index; --index for any other index).
  * Otherwise the request is refused with what was observed, and the quarantine stays.
  *
- * Bulk (several --token, or --all [--portal]) files ONE request per launch at its quarantined
+ * Bulk (several --token, or --all [--portal]) files ONE request per launch at that same default
  * index, so each is still verified individually; it never changes quarantine state itself.
  * A --token list is all-or-nothing; --all skips launches that already have a pending request.
  */
