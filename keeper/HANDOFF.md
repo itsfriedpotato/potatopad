@@ -89,3 +89,13 @@ It has no network access to Arc and no secrets. The mainnet probe stays a manual
 | # | Filled with | By | Date |
 |---|---|---|---|
 | | | | |
+
+## 6. GK-3 registry and census (2026-10-06)
+
+| # | Blank / integration item | Blocks | Evidence / behavior |
+|---|---|---|---|
+| H18 | Paid endpoint's pinned historical-state support and full P7 census capacity | Full-deployment GK-3 acceptance / GK-6 | Measured 179,063 P7 +323 P6 launches. Recorded full P6 and newest3,000 P7 at24,482,332; all5 bucket comparisons matched independent dRPC exactly. Older176,063 P7 launches were not read in this bounded verification. |
+| H19 | GK-5 independently schedule tail and full census | Runtime backstops | `Census.tick` is newest3,000/90s; `fullCensus` is initial/daily/head-gap. Distinct locks prevent an hour-long full scan from blocking a tail pass. `restored()` makes zero RPC calls. |
+| H20 | Re-measure rpc.mainnet.arc.io topic cap | RPC capability confirmation | Probe plus minimal1-block controls all returned HTTP429 (even1 topic). The historical-32012 message is still unverified; existing topic ladder already includes10. |
+| H21 | Live price source wiring (GK-4) | Economic planner | Quote decimals and raw token-side amounts are present. Captured fixture valuation uses explicitly historical constant prices; do not deploy those constants as current prices. Token-side cap/valuation remains GK-4. |
+| H22 | Operator reconciliation policy for an enumeration-index replacement | Reorg recovery | Same-count replacement, repeated page, and shrinking tokenCount fail closed; registry never silently accepts orphan/replaced index records. Automated canonical reorg rollback is not yet supplied. |

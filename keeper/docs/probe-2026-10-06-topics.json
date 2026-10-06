@@ -1,0 +1,21 @@
+{
+  "url": "https://rpc.mainnet.arc.io",
+  "at": "2026-10-06T01:30:28.186Z",
+  "results": [
+    {
+      "topics": 32,
+      "status": 429,
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":32,\"error\":{\"code\":-32005,\"message\":\"rate limit exceeded\"}}"
+    },
+    {
+      "topics": 10,
+      "status": 429,
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":10,\"error\":{\"code\":-32005,\"message\":\"rate limit exceeded\"}}"
+    },
+    {
+      "topics": 1,
+      "status": 429,
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32005,\"message\":\"rate limit exceeded\"}}"
+    }
+  ]
+}

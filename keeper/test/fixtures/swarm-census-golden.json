@@ -1,0 +1,415 @@
+{
+  "source": "swarm_log_2026-10-02T201209746Z.jsonl",
+  "rows": [
+    {
+      "t": "2026-10-02T20:55:25.699Z",
+      "event": "census",
+      "launches": 178736,
+      "secs": 2586.2,
+      "unallocatedUSD": 143,
+      "collectableUSD": 673,
+      "creatorCreditUSD": 1377,
+      "claimTargets": 37,
+      "activeTargets": 401,
+      "newTargets": 401,
+      "unallocatedBy": {
+        "USDC": 140.386973,
+        "ARGUS": 81.423372,
+        "ARCASH": 215.748568,
+        "EURC": 0.021298,
+        "cirBTC": 1e-05,
+        "WETH": 1e-06,
+        "XAUM": 4e-05
+      },
+      "collectableBy": {
+        "USDC": 669.347154,
+        "ARGUS": 223.950842,
+        "ARCASH": 312.352846,
+        "EURC": 0.011425,
+        "cirBTC": 1e-06,
+        "WETH": 5e-06,
+        "XAUM": 2.9e-05
+      },
+      "creatorCreditBy": {
+        "USDC": 1372.148375,
+        "ARGUS": 31.296314,
+        "ARCASH": 15017.999388,
+        "EURC": 0.021627,
+        "cirBTC": 0
+      },
+      "unallocatedUSDC": 140,
+      "unallocatedARGUS": 81,
+      "collectableUSDC": 669,
+      "creatorCreditUSDC": 1372
+    },
+    {
+      "t": "2026-10-02T22:19:05.667Z",
+      "event": "census",
+      "launches": 178747,
+      "secs": 4120,
+      "unallocatedUSD": 109,
+      "collectableUSD": 103,
+      "creatorCreditUSD": 982,
+      "claimTargets": 81,
+      "activeTargets": 148,
+      "newTargets": 72,
+      "unallocatedBy": {
+        "USDC": 108.185372,
+        "ARGUS": 26.117107,
+        "ARCASH": 89.594416,
+        "EURC": 0.021298,
+        "cirBTC": 0,
+        "WETH": 1e-06,
+        "XAUM": 0.000202
+      },
+      "collectableBy": {
+        "USDC": 102.999983,
+        "ARGUS": 10.620478,
+        "ARCASH": 48.896766,
+        "EURC": 0.011425,
+        "cirBTC": 0,
+        "WETH": 5e-06,
+        "XAUM": 4e-06
+      },
+      "creatorCreditBy": {
+        "USDC": 980.35249,
+        "ARGUS": 101.125723,
+        "ARCASH": 1447.563728,
+        "EURC": 0.021627,
+        "cirBTC": 1e-06
+      },
+      "unallocatedUSDC": 108,
+      "unallocatedARGUS": 26,
+      "collectableUSDC": 103,
+      "creatorCreditUSDC": 980
+    },
+    {
+      "t": "2026-10-02T23:29:26.248Z",
+      "event": "census",
+      "launches": 178163,
+      "secs": 3320.6,
+      "unallocatedUSD": 78,
+      "collectableUSD": 90,
+      "creatorCreditUSD": 174,
+      "claimTargets": 26,
+      "activeTargets": 87,
+      "newTargets": 26,
+      "unallocatedBy": {
+        "USDC": 77.159157,
+        "ARGUS": 58.546822,
+        "ARCASH": 89.594416,
+        "EURC": 0.021298,
+        "cirBTC": 0,
+        "WETH": 1e-06,
+        "XAUM": 1.7e-05
+      },
+      "collectableBy": {
+        "USDC": 89.299082,
+        "ARGUS": 13.346926,
+        "ARCASH": 48.896766,
+        "EURC": 0.011425,
+        "cirBTC": 0,
+        "WETH": 5e-06,
+        "XAUM": 5e-06
+      },
+      "creatorCreditBy": {
+        "USDC": 174.196405,
+        "ARGUS": 3.441851,
+        "ARCASH": 16.305967,
+        "EURC": 0.021627,
+        "cirBTC": 0
+      },
+      "unallocatedUSDC": 77,
+      "unallocatedARGUS": 59,
+      "collectableUSDC": 89,
+      "creatorCreditUSDC": 174
+    },
+    {
+      "t": "2026-10-03T00:41:09.952Z",
+      "event": "census",
+      "launches": 178172,
+      "secs": 3403.7,
+      "unallocatedUSD": 151,
+      "collectableUSD": 75,
+      "creatorCreditUSD": 285,
+      "claimTargets": 21,
+      "activeTargets": 79,
+      "newTargets": 14,
+      "unallocatedBy": {
+        "USDC": 145.134538,
+        "ARGUS": 429.098044,
+        "ARCASH": 54.188602,
+        "EURC": 0.021298,
+        "cirBTC": 0,
+        "WETH": 1e-06,
+        "XAUM": 1.7e-05
+      },
+      "collectableBy": {
+        "USDC": 73.094675,
+        "ARGUS": 139.430402,
+        "ARCASH": 48.896766,
+        "EURC": 0.006467,
+        "cirBTC": 0,
+        "WETH": 5e-06,
+        "XAUM": 4e-06
+      },
+      "creatorCreditBy": {
+        "USDC": 285.043686,
+        "ARGUS": 2.101902,
+        "ARCASH": 16.305967,
+        "EURC": 0.01464,
+        "cirBTC": 0
+      },
+      "unallocatedUSDC": 145,
+      "unallocatedARGUS": 429,
+      "collectableUSDC": 73,
+      "creatorCreditUSDC": 285
+    },
+    {
+      "t": "2026-10-03T01:50:28.268Z",
+      "event": "census",
+      "launches": 178583,
+      "secs": 3258.3,
+      "unallocatedUSD": 74,
+      "collectableUSD": 78,
+      "creatorCreditUSD": 251,
+      "claimTargets": 21,
+      "activeTargets": 78,
+      "newTargets": 19,
+      "unallocatedBy": {
+        "USDC": 73.73969,
+        "ARGUS": 30.086743,
+        "ARCASH": 89.594416,
+        "EURC": 0.021214,
+        "cirBTC": 0,
+        "WETH": 1e-06,
+        "XAUM": 1.7e-05
+      },
+      "collectableBy": {
+        "USDC": 78.019158,
+        "ARGUS": 11.539069,
+        "ARCASH": 48.896766,
+        "EURC": 0.006448,
+        "cirBTC": 0,
+        "WETH": 5e-06,
+        "XAUM": 6e-06
+      },
+      "creatorCreditBy": {
+        "USDC": 251.094823,
+        "ARGUS": 3.4448,
+        "ARCASH": 16.305967,
+        "EURC": 0.013931,
+        "cirBTC": 0
+      },
+      "unallocatedUSDC": 74,
+      "unallocatedARGUS": 30,
+      "collectableUSDC": 78,
+      "creatorCreditUSDC": 251
+    },
+    {
+      "t": "2026-10-03T02:58:03.823Z",
+      "event": "census",
+      "launches": 177990,
+      "secs": 3155.6,
+      "unallocatedUSD": 107,
+      "collectableUSD": 105,
+      "creatorCreditUSD": 114,
+      "claimTargets": 18,
+      "activeTargets": 87,
+      "newTargets": 14,
+      "unallocatedBy": {
+        "USDC": 106.635179,
+        "ARGUS": 34.001041,
+        "ARCASH": 89.594416,
+        "EURC": 0.018982,
+        "cirBTC": 1e-06,
+        "WETH": 1e-06,
+        "XAUM": 1.7e-05
+      },
+      "collectableBy": {
+        "USDC": 105.165643,
+        "ARGUS": 10.672845,
+        "ARCASH": 48.896766,
+        "EURC": 0.010548,
+        "cirBTC": 0,
+        "WETH": 5e-06,
+        "XAUM": 6e-06
+      },
+      "creatorCreditBy": {
+        "USDC": 113.739248,
+        "ARGUS": 2.497844,
+        "EURC": 0.014611,
+        "cirBTC": 0
+      },
+      "unallocatedUSDC": 107,
+      "unallocatedARGUS": 34,
+      "collectableUSDC": 105,
+      "creatorCreditUSDC": 114
+    },
+    {
+      "t": "2026-10-03T04:08:09.346Z",
+      "event": "census",
+      "launches": 178803,
+      "secs": 3305.5,
+      "unallocatedUSD": 238,
+      "collectableUSD": 72,
+      "creatorCreditUSD": 257,
+      "claimTargets": 22,
+      "activeTargets": 102,
+      "newTargets": 21,
+      "unallocatedBy": {
+        "USDC": 233.314442,
+        "ARGUS": 301.065582,
+        "ARCASH": 89.594416,
+        "EURC": 0.021298,
+        "cirBTC": 0,
+        "WETH": 1e-06,
+        "XAUM": 2.2e-05
+      },
+      "collectableBy": {
+        "USDC": 69.017548,
+        "ARGUS": 219.605211,
+        "ARCASH": 48.896766,
+        "EURC": 0.011425,
+        "cirBTC": 1e-06,
+        "WETH": 5e-06,
+        "XAUM": 6e-06
+      },
+      "creatorCreditBy": {
+        "USDC": 256.946127,
+        "ARGUS": 4.050504,
+        "EURC": 0.021627,
+        "cirBTC": 1e-06,
+        "ARCASH": 16.305967
+      },
+      "unallocatedUSDC": 233,
+      "unallocatedARGUS": 301,
+      "collectableUSDC": 69,
+      "creatorCreditUSDC": 257
+    },
+    {
+      "t": "2026-10-03T05:18:04.167Z",
+      "event": "census",
+      "launches": 178820,
+      "secs": 3294.8,
+      "unallocatedUSD": 151,
+      "collectableUSD": 160,
+      "creatorCreditUSD": 243,
+      "claimTargets": 13,
+      "activeTargets": 99,
+      "newTargets": 9,
+      "unallocatedBy": {
+        "USDC": 150.343977,
+        "ARGUS": 28.817071,
+        "ARCASH": 89.594416,
+        "EURC": 0.021298,
+        "cirBTC": 0,
+        "WETH": 1e-06,
+        "XAUM": 2.2e-05
+      },
+      "collectableBy": {
+        "USDC": 156.342602,
+        "ARGUS": 231.570708,
+        "ARCASH": 48.896766,
+        "EURC": 0.011425,
+        "cirBTC": 1e-06,
+        "WETH": 5e-06,
+        "XAUM": 6e-06
+      },
+      "creatorCreditBy": {
+        "USDC": 243.335501,
+        "ARGUS": 3.033668,
+        "EURC": 0.01464,
+        "cirBTC": 0
+      },
+      "unallocatedUSDC": 150,
+      "unallocatedARGUS": 29,
+      "collectableUSDC": 156,
+      "creatorCreditUSDC": 243
+    },
+    {
+      "t": "2026-10-03T06:29:01.932Z",
+      "event": "census",
+      "launches": 178831,
+      "secs": 3357.8,
+      "unallocatedUSD": 166,
+      "collectableUSD": 120,
+      "creatorCreditUSD": 268,
+      "claimTargets": 24,
+      "activeTargets": 133,
+      "newTargets": 23,
+      "unallocatedBy": {
+        "USDC": 164.668728,
+        "ARGUS": 46.839346,
+        "ARCASH": 89.594416,
+        "EURC": 0.021298,
+        "cirBTC": 1e-06,
+        "WETH": 1e-06,
+        "XAUM": 1.7e-05
+      },
+      "collectableBy": {
+        "USDC": 116.914869,
+        "ARGUS": 232.714247,
+        "ARCASH": 48.896766,
+        "EURC": 0.011425,
+        "cirBTC": 0,
+        "WETH": 5e-06,
+        "XAUM": 6e-06
+      },
+      "creatorCreditBy": {
+        "USDC": 267.571901,
+        "ARGUS": 3.866669,
+        "ARCASH": 16.305967,
+        "EURC": 0.021627,
+        "cirBTC": 0
+      },
+      "unallocatedUSDC": 165,
+      "unallocatedARGUS": 47,
+      "collectableUSDC": 117,
+      "creatorCreditUSDC": 268
+    },
+    {
+      "t": "2026-10-03T07:37:22.775Z",
+      "event": "census",
+      "launches": 178633,
+      "secs": 3200.8,
+      "unallocatedUSD": 81,
+      "collectableUSD": 76,
+      "creatorCreditUSD": 164,
+      "claimTargets": 31,
+      "activeTargets": 102,
+      "newTargets": 13,
+      "unallocatedBy": {
+        "USDC": 79.273173,
+        "ARGUS": 105.86331,
+        "ARCASH": 89.594416,
+        "EURC": 0.021298,
+        "cirBTC": 0,
+        "WETH": 1e-06,
+        "XAUM": 1.6e-05
+      },
+      "collectableBy": {
+        "USDC": 74.962052,
+        "ARGUS": 37.512996,
+        "ARCASH": 48.896766,
+        "EURC": 0.011425,
+        "cirBTC": 0,
+        "WETH": 5e-06,
+        "XAUM": 6e-06
+      },
+      "creatorCreditBy": {
+        "USDC": 163.47234,
+        "ARGUS": 8.949256,
+        "ARCASH": 16.305967,
+        "EURC": 0.021627,
+        "cirBTC": 1e-06
+      },
+      "unallocatedUSDC": 79,
+      "unallocatedARGUS": 106,
+      "collectableUSDC": 75,
+      "creatorCreditUSDC": 163
+    }
+  ],
+  "ARGUS_USD": 0.014,
+  "priceProvenance": "ARGUS_USD=0.014 in start.cfg; other symbols use swarm.mjs defaults; rounded By fields are lossy."
+}
