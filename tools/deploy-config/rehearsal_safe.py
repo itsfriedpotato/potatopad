@@ -48,9 +48,12 @@ class Local:
     def call(self, to, data):
         return self.rpc("eth_call", [{"to": to, "data": data}, "latest"])
 
-    def send(self, sender, to, data):
+    def send(self, sender, to, data, gas=None):
         self.guard()
-        tx = self.rpc("eth_sendTransaction", [{"from": sender, "to": to, "data": data}])
+        request = {"from": sender, "to": to, "data": data}
+        if gas is not None:
+            request["gas"] = hex(gas)
+        tx = self.rpc("eth_sendTransaction", [request])
         for _ in range(120):
             receipt = self.rpc("eth_getTransactionReceipt", [tx])
             if receipt:
@@ -95,7 +98,9 @@ def execute(node, safe, to, value, data, operation, state):
     for owner in OWNERS:
         approvals.append(node.send(owner, safe, calldata("approveHash(bytes32)", digest))["transactionHash"])
     signatures = "0x" + "".join(owner[2:].rjust(64, "0") + "0" * 64 + "01" for owner in sorted(OWNERS, key=lambda a: int(a, 16)))
-    receipt = node.send(OWNERS[0], safe, calldata("execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes)", to, value, data, operation, 0, 0, 0, ZERO, ZERO, signatures))
+    # Anvil's estimate for a multi-call launch has proved too low for cirBTC.
+    # This is a local-only fork; give execution the fork block's 30m gas limit.
+    receipt = node.send(OWNERS[0], safe, calldata("execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes)", to, value, data, operation, 0, 0, 0, ZERO, ZERO, signatures), gas=30_000_000)
     success = subprocess.check_output(["cast", "sig-event", "ExecutionSuccess(bytes32,uint256)"], text=True).strip().lower()
     failures = subprocess.check_output(["cast", "sig-event", "ExecutionFailure(bytes32,uint256)"], text=True).strip().lower()
     safe_logs = [l for l in receipt["logs"] if l["address"].lower() == safe.lower()]

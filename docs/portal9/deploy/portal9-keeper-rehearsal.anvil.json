@@ -1,0 +1,2953 @@
+{
+  "scope": "local-Anvil-only",
+  "liveDeploymentAcceptance": false,
+  "keeper": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+  "creator": "0xa9bf19e95cd5a03ab4e7d8aa0b7f4f7e357395c5",
+  "expectedLaunches": 7,
+  "discoveredLaunches": 7,
+  "passesCompleted": 30,
+  "actions": [
+    {
+      "pass": 0,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926609",
+      "refused": []
+    },
+    {
+      "pass": 0,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "target": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56:crankBuy",
+      "kind": "crankBuy",
+      "sent": {
+        "status": "submitted",
+        "actionId": "014b3d44-2db6-4633-b3b1-2a7a5e456ed2",
+        "id": 1,
+        "hash": "0xe71aeec89864c7cbcb78bff88be10222f21ecfbc4e7d8d1db2f0f95296acbc28",
+        "nonce": 638,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xe71aeec89864c7cbcb78bff88be10222f21ecfbc4e7d8d1db2f0f95296acbc28",
+        "nonce": 638,
+        "block": 23926610,
+        "verdict": "proved",
+        "proved": [
+          "0x3e54749f063e09f09858cf9db90f0a8d462d1e56:crankBuy"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "target": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56:crankLiquidity",
+      "kind": "crankLiquidity",
+      "sent": {
+        "status": "submitted",
+        "actionId": "70039bc4-9678-41b9-abf2-1a6095aa2627",
+        "id": 2,
+        "hash": "0xb7634231ab08554b284568f1d65667428ae788cff0abbd9d21e2cfe4e930f8c8",
+        "nonce": 639,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xb7634231ab08554b284568f1d65667428ae788cff0abbd9d21e2cfe4e930f8c8",
+        "nonce": 639,
+        "block": 23926611,
+        "verdict": "proved",
+        "proved": [
+          "0x3e54749f063e09f09858cf9db90f0a8d462d1e56:crankLiquidity"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "target": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56:dividend:0xc4ea700000000000000000000000000000c4ea70",
+      "kind": "claimDividendsFor",
+      "sent": {
+        "status": "submitted",
+        "actionId": "4790283d-5e6a-416c-89ed-dd706bc670aa",
+        "id": 3,
+        "hash": "0xb2cf8265dad58a10f0fae381f1af6b68b9407b88f73ac25ba77633a98b769fdf",
+        "nonce": 640,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xb2cf8265dad58a10f0fae381f1af6b68b9407b88f73ac25ba77633a98b769fdf",
+        "nonce": 640,
+        "block": 23926612,
+        "verdict": "proved",
+        "proved": [
+          "0x3e54749f063e09f09858cf9db90f0a8d462d1e56:dividend:0xc4ea700000000000000000000000000000c4ea70"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "target": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56:creator:0:0",
+      "kind": "claimCreatorLeg",
+      "sent": {
+        "status": "submitted",
+        "actionId": "9dbaeba6-74f8-4cf0-af0e-008fa9e83687",
+        "id": 4,
+        "hash": "0x5a03980c3c30c655cc7bed181da65654e6556a37072a61e3b13e69a55c618d43",
+        "nonce": 641,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x5a03980c3c30c655cc7bed181da65654e6556a37072a61e3b13e69a55c618d43",
+        "nonce": 641,
+        "block": 23926613,
+        "verdict": "proved",
+        "proved": [
+          "0x3e54749f063e09f09858cf9db90f0a8d462d1e56:creator:0:0"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "target": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56:treasury",
+      "kind": "pushTreasury",
+      "sent": {
+        "status": "submitted",
+        "actionId": "62a68e5f-3044-4656-ac75-431610c1cdc9",
+        "id": 5,
+        "hash": "0x0a4c30e47a66a5782ec46ac3d33ee3394a49ed5579037a7b3bcb6737072db63b",
+        "nonce": 642,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x0a4c30e47a66a5782ec46ac3d33ee3394a49ed5579037a7b3bcb6737072db63b",
+        "nonce": 642,
+        "block": 23926614,
+        "verdict": "proved",
+        "proved": [
+          "0x3e54749f063e09f09858cf9db90f0a8d462d1e56:treasury"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "target": "router:redeem:0x3600000000000000000000000000000000000000",
+      "kind": "redeem",
+      "sent": {
+        "status": "submitted",
+        "actionId": "d624e171-e7d4-42a9-8080-604725916ea2",
+        "id": 6,
+        "hash": "0xd673ca49501a336ea4e2f23dc69ca460ac3a6f8403d3be9573e2cdf9c4e6d555",
+        "nonce": 643,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xd673ca49501a336ea4e2f23dc69ca460ac3a6f8403d3be9573e2cdf9c4e6d555",
+        "nonce": 643,
+        "block": 23926615,
+        "verdict": "proved",
+        "proved": [
+          "router:redeem:0x3600000000000000000000000000000000000000"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926615",
+      "refused": []
+    },
+    {
+      "pass": 0,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "target": "0xa0cb7c6154e88430da5104bee7713887473aad54:crankBuy",
+      "kind": "crankBuy",
+      "sent": {
+        "status": "submitted",
+        "actionId": "32e8cbd0-00d2-4463-a4c8-9907ca301b51",
+        "id": 7,
+        "hash": "0xe4a1d7c2463ea40077c694ba68ab2ff2ad22175a5537ad0d505c5c61db20357d",
+        "nonce": 644,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xe4a1d7c2463ea40077c694ba68ab2ff2ad22175a5537ad0d505c5c61db20357d",
+        "nonce": 644,
+        "block": 23926616,
+        "verdict": "proved",
+        "proved": [
+          "0xa0cb7c6154e88430da5104bee7713887473aad54:crankBuy"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "target": "0xa0cb7c6154e88430da5104bee7713887473aad54:crankLiquidity",
+      "kind": "crankLiquidity",
+      "sent": {
+        "status": "submitted",
+        "actionId": "acd7eef2-5784-4b11-8857-214a9825669f",
+        "id": 8,
+        "hash": "0xcbf54114c56220e84c12ddb51360092cec2023bf432b428f59d5a92586970954",
+        "nonce": 645,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xcbf54114c56220e84c12ddb51360092cec2023bf432b428f59d5a92586970954",
+        "nonce": 645,
+        "block": 23926617,
+        "verdict": "proved",
+        "proved": [
+          "0xa0cb7c6154e88430da5104bee7713887473aad54:crankLiquidity"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "target": "0xa0cb7c6154e88430da5104bee7713887473aad54:dividend:0xc4ea700000000000000000000000000000c4ea70",
+      "kind": "claimDividendsFor",
+      "sent": {
+        "status": "submitted",
+        "actionId": "5275a439-7d17-4de0-b989-8ec03d3da6df",
+        "id": 9,
+        "hash": "0x9c77120241be04a007448248479b67de394b6f0307d98a13af415ce97ca79140",
+        "nonce": 646,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x9c77120241be04a007448248479b67de394b6f0307d98a13af415ce97ca79140",
+        "nonce": 646,
+        "block": 23926618,
+        "verdict": "proved",
+        "proved": [
+          "0xa0cb7c6154e88430da5104bee7713887473aad54:dividend:0xc4ea700000000000000000000000000000c4ea70"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "target": "0xa0cb7c6154e88430da5104bee7713887473aad54:creator:0:0",
+      "kind": "claimCreatorLeg",
+      "sent": {
+        "status": "submitted",
+        "actionId": "1fdabafc-dd52-4dc5-8487-df0241cb9a5e",
+        "id": 10,
+        "hash": "0xbfa705fce13da26d25bb47140d92cca9a12d2e1ad1ae1761767609a0308d56b6",
+        "nonce": 647,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xbfa705fce13da26d25bb47140d92cca9a12d2e1ad1ae1761767609a0308d56b6",
+        "nonce": 647,
+        "block": 23926619,
+        "verdict": "proved",
+        "proved": [
+          "0xa0cb7c6154e88430da5104bee7713887473aad54:creator:0:0"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "target": "0xa0cb7c6154e88430da5104bee7713887473aad54:treasury",
+      "kind": "pushTreasury",
+      "sent": {
+        "status": "submitted",
+        "actionId": "e171d266-789f-4ef4-adac-8786787c9d04",
+        "id": 11,
+        "hash": "0x834c91a25eb872770b5e1e3ae105a0a647cb3abc47ae4cddd93f564e22ae6a71",
+        "nonce": 648,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x834c91a25eb872770b5e1e3ae105a0a647cb3abc47ae4cddd93f564e22ae6a71",
+        "nonce": 648,
+        "block": 23926620,
+        "verdict": "proved",
+        "proved": [
+          "0xa0cb7c6154e88430da5104bee7713887473aad54:treasury"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "target": "router:redeem:0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "kind": "redeem",
+      "sent": {
+        "status": "submitted",
+        "actionId": "f7dcb9fc-3376-4d30-95e7-4b6371bb18d4",
+        "id": 12,
+        "hash": "0x709805e26ed189a2c52dcb6e0d4ed439ae3a1c94315b0207dd72c3f6b5c0e978",
+        "nonce": 649,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x709805e26ed189a2c52dcb6e0d4ed439ae3a1c94315b0207dd72c3f6b5c0e978",
+        "nonce": 649,
+        "block": 23926621,
+        "verdict": "proved",
+        "proved": [
+          "router:redeem:0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926621",
+      "refused": []
+    },
+    {
+      "pass": 0,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "target": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d:crankBuy",
+      "kind": "crankBuy",
+      "sent": {
+        "status": "submitted",
+        "actionId": "8082c71f-e929-40cc-8f83-7c25bb91dec2",
+        "id": 13,
+        "hash": "0xccffc1938cd05ff15667ea818aeb65827bd0b46a2e29db0ac036d330684938e2",
+        "nonce": 650,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xccffc1938cd05ff15667ea818aeb65827bd0b46a2e29db0ac036d330684938e2",
+        "nonce": 650,
+        "block": 23926622,
+        "verdict": "proved",
+        "proved": [
+          "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d:crankBuy"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "target": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d:crankLiquidity",
+      "kind": "crankLiquidity",
+      "sent": {
+        "status": "submitted",
+        "actionId": "699ea0be-b0c4-4aba-8ab5-06af453c582a",
+        "id": 14,
+        "hash": "0xc6c30a03e079bbdb8b2b80a69f9aaaacdf2de7cf635ef994877627e2daa029ab",
+        "nonce": 651,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xc6c30a03e079bbdb8b2b80a69f9aaaacdf2de7cf635ef994877627e2daa029ab",
+        "nonce": 651,
+        "block": 23926623,
+        "verdict": "proved",
+        "proved": [
+          "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d:crankLiquidity"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "target": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d:dividend:0xc4ea700000000000000000000000000000c4ea70",
+      "kind": "claimDividendsFor",
+      "sent": {
+        "status": "submitted",
+        "actionId": "b375da8f-bac6-43c9-a075-84f599777152",
+        "id": 15,
+        "hash": "0xf637192e969bbbe8a1a145fb040419c624e04c2cc80e92ac1bfc01d98a2209a4",
+        "nonce": 652,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xf637192e969bbbe8a1a145fb040419c624e04c2cc80e92ac1bfc01d98a2209a4",
+        "nonce": 652,
+        "block": 23926624,
+        "verdict": "proved",
+        "proved": [
+          "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d:dividend:0xc4ea700000000000000000000000000000c4ea70"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "target": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d:creator:0:0",
+      "kind": "claimCreatorLeg",
+      "sent": {
+        "status": "submitted",
+        "actionId": "58854f17-9b14-47fc-bf3a-ac4e16ae87db",
+        "id": 16,
+        "hash": "0xc6fd4500e0cee13f3c9e9283bd48ced63219626b782ce9d09b8b69006c68798f",
+        "nonce": 653,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xc6fd4500e0cee13f3c9e9283bd48ced63219626b782ce9d09b8b69006c68798f",
+        "nonce": 653,
+        "block": 23926625,
+        "verdict": "proved",
+        "proved": [
+          "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d:creator:0:0"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "target": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d:treasury",
+      "kind": "pushTreasury",
+      "sent": {
+        "status": "submitted",
+        "actionId": "19cd2d77-8322-4037-940f-7bc19bbc4462",
+        "id": 17,
+        "hash": "0x180a5df36a9e549dc915c7d8a1f08751a2d7b112a13ff51c4b053bedb6a8fedd",
+        "nonce": 654,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x180a5df36a9e549dc915c7d8a1f08751a2d7b112a13ff51c4b053bedb6a8fedd",
+        "nonce": 654,
+        "block": 23926626,
+        "verdict": "proved",
+        "proved": [
+          "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d:treasury"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "target": "router:redeem:0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "kind": "redeem",
+      "sent": {
+        "status": "submitted",
+        "actionId": "056437df-295c-44a5-ba3d-7c1f4c489b93",
+        "id": 18,
+        "hash": "0x202babd36a32448e0c9b175b1a0c2f96980d1f38b5cca73d3188395cc80dcdf0",
+        "nonce": 655,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x202babd36a32448e0c9b175b1a0c2f96980d1f38b5cca73d3188395cc80dcdf0",
+        "nonce": 655,
+        "block": 23926627,
+        "verdict": "proved",
+        "proved": [
+          "router:redeem:0x171a4217b86a807a64eb94757db6849fb4bdbaa0"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926627",
+      "refused": []
+    },
+    {
+      "pass": 0,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "target": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f:crankBuy",
+      "kind": "crankBuy",
+      "sent": {
+        "status": "submitted",
+        "actionId": "7a12f480-8f6c-4403-bfca-f06e14c0f9ce",
+        "id": 19,
+        "hash": "0xed95ef82a4b02c501370330e29c000b9b8bf3608f42fe6402ed4798327750040",
+        "nonce": 656,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xed95ef82a4b02c501370330e29c000b9b8bf3608f42fe6402ed4798327750040",
+        "nonce": 656,
+        "block": 23926628,
+        "verdict": "proved",
+        "proved": [
+          "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f:crankBuy"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "target": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f:crankLiquidity",
+      "kind": "crankLiquidity",
+      "sent": {
+        "status": "submitted",
+        "actionId": "c50b8258-d835-4dc8-92d1-dbff12b074c8",
+        "id": 20,
+        "hash": "0x9f4a83b10546e82c0c7dc900ce42e6ba7efaf8569f5af8abc5e001f056b78aa2",
+        "nonce": 657,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x9f4a83b10546e82c0c7dc900ce42e6ba7efaf8569f5af8abc5e001f056b78aa2",
+        "nonce": 657,
+        "block": 23926629,
+        "verdict": "proved",
+        "proved": [
+          "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f:crankLiquidity"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "target": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f:dividend:0xc4ea700000000000000000000000000000c4ea70",
+      "kind": "claimDividendsFor",
+      "sent": {
+        "status": "submitted",
+        "actionId": "d2e7d308-55e0-4a47-b25e-79b5ae628025",
+        "id": 21,
+        "hash": "0x9c0b1a6c998f74f2e660d1a24cdfc26dfc1eb6b573402ed75ccf90c3445a1199",
+        "nonce": 658,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x9c0b1a6c998f74f2e660d1a24cdfc26dfc1eb6b573402ed75ccf90c3445a1199",
+        "nonce": 658,
+        "block": 23926630,
+        "verdict": "proved",
+        "proved": [
+          "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f:dividend:0xc4ea700000000000000000000000000000c4ea70"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "target": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f:creator:0:0",
+      "kind": "claimCreatorLeg",
+      "sent": {
+        "status": "submitted",
+        "actionId": "06bc1dba-51ba-43be-a711-f8540e8da5db",
+        "id": 22,
+        "hash": "0x164b23bf4dddaff122ab6b3e604ea1bbb7fa70998632be1c2444f87f7ac30d83",
+        "nonce": 659,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x164b23bf4dddaff122ab6b3e604ea1bbb7fa70998632be1c2444f87f7ac30d83",
+        "nonce": 659,
+        "block": 23926631,
+        "verdict": "proved",
+        "proved": [
+          "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f:creator:0:0"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "target": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f:treasury",
+      "kind": "pushTreasury",
+      "sent": {
+        "status": "submitted",
+        "actionId": "3d12a58d-9e35-4c12-83f6-ec3006a0de32",
+        "id": 23,
+        "hash": "0xbab46cbb8c613345532671d5ce6bd09f679b08fbc6e25736b05fd1d521cc9b7c",
+        "nonce": 660,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xbab46cbb8c613345532671d5ce6bd09f679b08fbc6e25736b05fd1d521cc9b7c",
+        "nonce": 660,
+        "block": 23926632,
+        "verdict": "proved",
+        "proved": [
+          "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f:treasury"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "target": "router:redeem:0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "kind": "redeem",
+      "sent": {
+        "status": "submitted",
+        "actionId": "bba3e553-0454-4d84-ad0b-fa961b484d77",
+        "id": 24,
+        "hash": "0x2302cdb5556c11bf51244f69a0acfc9b21b000850b98e59c4214d0b4140effbb",
+        "nonce": 661,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x2302cdb5556c11bf51244f69a0acfc9b21b000850b98e59c4214d0b4140effbb",
+        "nonce": 661,
+        "block": 23926633,
+        "verdict": "proved",
+        "proved": [
+          "router:redeem:0x128cc466b61f542da60c70e3aa11c10e19b84edb"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926633",
+      "refused": []
+    },
+    {
+      "pass": 0,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "target": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140:crankBuy",
+      "kind": "crankBuy",
+      "sent": {
+        "status": "submitted",
+        "actionId": "5011da37-522e-4175-ab5e-373e71feb59b",
+        "id": 25,
+        "hash": "0x74453387a56743013864f3f278efeebb59424e5e78be1f0f474dd0bf0e65f353",
+        "nonce": 662,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x74453387a56743013864f3f278efeebb59424e5e78be1f0f474dd0bf0e65f353",
+        "nonce": 662,
+        "block": 23926634,
+        "verdict": "proved",
+        "proved": [
+          "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140:crankBuy"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "target": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140:crankLiquidity",
+      "kind": "crankLiquidity",
+      "sent": {
+        "status": "submitted",
+        "actionId": "0d471571-92a4-4fae-9e31-4f58ee5d6ccd",
+        "id": 26,
+        "hash": "0xf74e227926fc571d992028a15ea6c93776c9a3008adc99ac98dd3ceac4353602",
+        "nonce": 663,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xf74e227926fc571d992028a15ea6c93776c9a3008adc99ac98dd3ceac4353602",
+        "nonce": 663,
+        "block": 23926635,
+        "verdict": "proved",
+        "proved": [
+          "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140:crankLiquidity"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "target": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140:dividend:0xc4ea700000000000000000000000000000c4ea70",
+      "kind": "claimDividendsFor",
+      "sent": {
+        "status": "submitted",
+        "actionId": "8fda6e88-ec11-4872-a14c-10bac44f1e34",
+        "id": 27,
+        "hash": "0x5387a2fa18cb4d9c1d29ee7e0c5c9b8a27038cf4bfe8d0f023aeeae294ea0eea",
+        "nonce": 664,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x5387a2fa18cb4d9c1d29ee7e0c5c9b8a27038cf4bfe8d0f023aeeae294ea0eea",
+        "nonce": 664,
+        "block": 23926636,
+        "verdict": "proved",
+        "proved": [
+          "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140:dividend:0xc4ea700000000000000000000000000000c4ea70"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "target": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140:creator:0:0",
+      "kind": "claimCreatorLeg",
+      "sent": {
+        "status": "submitted",
+        "actionId": "eee59e13-547c-4e5d-8519-aa4bc35d673d",
+        "id": 28,
+        "hash": "0xa86bcbec4306c13590ca4ae193242ed90eeb300d34c8f45586274c03b68aec18",
+        "nonce": 665,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xa86bcbec4306c13590ca4ae193242ed90eeb300d34c8f45586274c03b68aec18",
+        "nonce": 665,
+        "block": 23926637,
+        "verdict": "proved",
+        "proved": [
+          "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140:creator:0:0"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "target": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140:treasury",
+      "kind": "pushTreasury",
+      "sent": {
+        "status": "submitted",
+        "actionId": "e59c0659-8a1f-4855-bb2b-09746d01a7d1",
+        "id": 29,
+        "hash": "0x7ca75d53a58c536c1c20fddff26a5cc67fce9a11e95e0df0bb464fb1c2bec324",
+        "nonce": 666,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x7ca75d53a58c536c1c20fddff26a5cc67fce9a11e95e0df0bb464fb1c2bec324",
+        "nonce": 666,
+        "block": 23926638,
+        "verdict": "proved",
+        "proved": [
+          "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140:treasury"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "target": "router:redeem:0xece5ca8bf9220718e5727754026757512212cb3c",
+      "kind": "redeem",
+      "sent": {
+        "status": "submitted",
+        "actionId": "3e6a6c00-b876-455a-a202-188f9588b2be",
+        "id": 30,
+        "hash": "0x8d9f5653015850f8947e1c49870bf3deb93876ca3d688e0d9daa6a1e0cf67df0",
+        "nonce": 667,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x8d9f5653015850f8947e1c49870bf3deb93876ca3d688e0d9daa6a1e0cf67df0",
+        "nonce": 667,
+        "block": 23926639,
+        "verdict": "proved",
+        "proved": [
+          "router:redeem:0xece5ca8bf9220718e5727754026757512212cb3c"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926639",
+      "refused": []
+    },
+    {
+      "pass": 0,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "target": "0xf854799368f19eefad1eebd7469e79ec857d313c:crankBuy",
+      "kind": "crankBuy",
+      "sent": {
+        "status": "submitted",
+        "actionId": "f1e65452-6bfc-4691-a31e-fb37cf2240d2",
+        "id": 31,
+        "hash": "0xeab99d57e6d7b35d70c9dc8e1f034f4c382ecddc0a0b1ae0d0e39539039daf70",
+        "nonce": 668,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xeab99d57e6d7b35d70c9dc8e1f034f4c382ecddc0a0b1ae0d0e39539039daf70",
+        "nonce": 668,
+        "block": 23926640,
+        "verdict": "proved",
+        "proved": [
+          "0xf854799368f19eefad1eebd7469e79ec857d313c:crankBuy"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "target": "0xf854799368f19eefad1eebd7469e79ec857d313c:crankLiquidity",
+      "kind": "crankLiquidity",
+      "sent": {
+        "status": "submitted",
+        "actionId": "6cc8d8d4-4b9f-49f2-8777-d602884c3ab7",
+        "id": 32,
+        "hash": "0x862621d4c51c9835e27e24d26b339ae73933f48a9d744547416511bece004b22",
+        "nonce": 669,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x862621d4c51c9835e27e24d26b339ae73933f48a9d744547416511bece004b22",
+        "nonce": 669,
+        "block": 23926641,
+        "verdict": "proved",
+        "proved": [
+          "0xf854799368f19eefad1eebd7469e79ec857d313c:crankLiquidity"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "target": "0xf854799368f19eefad1eebd7469e79ec857d313c:dividend:0xc4ea700000000000000000000000000000c4ea70",
+      "kind": "claimDividendsFor",
+      "sent": {
+        "status": "submitted",
+        "actionId": "f8925937-cffb-4dc7-b4cf-b78c0cf496a6",
+        "id": 33,
+        "hash": "0x4d1913e370d1faa356b2e389c597eb0aec06d6e46dafda78ff0d5a98f060b6df",
+        "nonce": 670,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x4d1913e370d1faa356b2e389c597eb0aec06d6e46dafda78ff0d5a98f060b6df",
+        "nonce": 670,
+        "block": 23926642,
+        "verdict": "proved",
+        "proved": [
+          "0xf854799368f19eefad1eebd7469e79ec857d313c:dividend:0xc4ea700000000000000000000000000000c4ea70"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "target": "0xf854799368f19eefad1eebd7469e79ec857d313c:creator:0:0",
+      "kind": "claimCreatorLeg",
+      "sent": {
+        "status": "submitted",
+        "actionId": "9fb8d00d-ed83-4278-9a1b-a4fd17e8e16b",
+        "id": 34,
+        "hash": "0x02a3fc64081720a6ce174b68816a4508d12571c6fd0154126e47cef51c3dc514",
+        "nonce": 671,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x02a3fc64081720a6ce174b68816a4508d12571c6fd0154126e47cef51c3dc514",
+        "nonce": 671,
+        "block": 23926643,
+        "verdict": "proved",
+        "proved": [
+          "0xf854799368f19eefad1eebd7469e79ec857d313c:creator:0:0"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "target": "0xf854799368f19eefad1eebd7469e79ec857d313c:treasury",
+      "kind": "pushTreasury",
+      "sent": {
+        "status": "submitted",
+        "actionId": "269b296b-6d99-4e90-ae0a-918d26b68228",
+        "id": 35,
+        "hash": "0xb840cbb7cde4dfa7e28c6b2a83ec2841624a48a7d50cc09476c193fdd9ce3032",
+        "nonce": 672,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xb840cbb7cde4dfa7e28c6b2a83ec2841624a48a7d50cc09476c193fdd9ce3032",
+        "nonce": 672,
+        "block": 23926644,
+        "verdict": "proved",
+        "proved": [
+          "0xf854799368f19eefad1eebd7469e79ec857d313c:treasury"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "target": "router:redeem:0x7764254234bf9ff633f3914ce91a7e0a8eb081ab",
+      "kind": "redeem",
+      "sent": {
+        "status": "submitted",
+        "actionId": "98804328-676c-4698-8196-8675259ddcbb",
+        "id": 36,
+        "hash": "0x2e16c9150ebb7f95404d890f0588d55b4db27317e79624b20d617d58e2b1f8c8",
+        "nonce": 673,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x2e16c9150ebb7f95404d890f0588d55b4db27317e79624b20d617d58e2b1f8c8",
+        "nonce": 673,
+        "block": 23926645,
+        "verdict": "proved",
+        "proved": [
+          "router:redeem:0x7764254234bf9ff633f3914ce91a7e0a8eb081ab"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926645",
+      "refused": []
+    },
+    {
+      "pass": 0,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "target": "0x46d1a8ce8b898892ff556009a7a68d541306c295:crankBuy",
+      "kind": "crankBuy",
+      "sent": {
+        "status": "submitted",
+        "actionId": "8f36d1ae-43ff-4da7-9e7e-98480abb253b",
+        "id": 37,
+        "hash": "0x12730cc7e0f5801d7f1137a07386092af274276f0d3fbcd66e58920395ea00b2",
+        "nonce": 674,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x12730cc7e0f5801d7f1137a07386092af274276f0d3fbcd66e58920395ea00b2",
+        "nonce": 674,
+        "block": 23926646,
+        "verdict": "proved",
+        "proved": [
+          "0x46d1a8ce8b898892ff556009a7a68d541306c295:crankBuy"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "target": "0x46d1a8ce8b898892ff556009a7a68d541306c295:crankLiquidity",
+      "kind": "crankLiquidity",
+      "sent": {
+        "status": "submitted",
+        "actionId": "6e9df68a-e864-4503-9561-b93e5d5ad765",
+        "id": 38,
+        "hash": "0x7e772b0ce1b3eaf54f2bab2ac0b622ea140f5bcf6aa5ba960f903647a69197e3",
+        "nonce": 675,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x7e772b0ce1b3eaf54f2bab2ac0b622ea140f5bcf6aa5ba960f903647a69197e3",
+        "nonce": 675,
+        "block": 23926647,
+        "verdict": "proved",
+        "proved": [
+          "0x46d1a8ce8b898892ff556009a7a68d541306c295:crankLiquidity"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "target": "0x46d1a8ce8b898892ff556009a7a68d541306c295:dividend:0xc4ea700000000000000000000000000000c4ea70",
+      "kind": "claimDividendsFor",
+      "sent": {
+        "status": "submitted",
+        "actionId": "516c1679-cd10-4f8d-b42a-955ec03777a7",
+        "id": 39,
+        "hash": "0xa68faf0672f63d88c03288bcda8a906efd4becebf256c632c1212ecfda9a22ab",
+        "nonce": 676,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xa68faf0672f63d88c03288bcda8a906efd4becebf256c632c1212ecfda9a22ab",
+        "nonce": 676,
+        "block": 23926648,
+        "verdict": "proved",
+        "proved": [
+          "0x46d1a8ce8b898892ff556009a7a68d541306c295:dividend:0xc4ea700000000000000000000000000000c4ea70"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "target": "0x46d1a8ce8b898892ff556009a7a68d541306c295:creator:0:0",
+      "kind": "claimCreatorLeg",
+      "sent": {
+        "status": "submitted",
+        "actionId": "22b9a9ca-828f-46ba-aef1-7ac09b206189",
+        "id": 40,
+        "hash": "0x70159114c920f8bc7750de23d062043b1b91b52ffae69f68b10d3def9b5501ac",
+        "nonce": 677,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x70159114c920f8bc7750de23d062043b1b91b52ffae69f68b10d3def9b5501ac",
+        "nonce": 677,
+        "block": 23926649,
+        "verdict": "proved",
+        "proved": [
+          "0x46d1a8ce8b898892ff556009a7a68d541306c295:creator:0:0"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "target": "0x46d1a8ce8b898892ff556009a7a68d541306c295:treasury",
+      "kind": "pushTreasury",
+      "sent": {
+        "status": "submitted",
+        "actionId": "06a7e5b2-2a4c-41f4-af8f-9bf321812268",
+        "id": 41,
+        "hash": "0xde5cbdd5f45fa4fb5e89478551c22fbf5b6109a9002d07cb16c494665badc5e9",
+        "nonce": 678,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xde5cbdd5f45fa4fb5e89478551c22fbf5b6109a9002d07cb16c494665badc5e9",
+        "nonce": 678,
+        "block": 23926650,
+        "verdict": "proved",
+        "proved": [
+          "0x46d1a8ce8b898892ff556009a7a68d541306c295:treasury"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 0,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "target": "router:redeem:0x89c2c8de19b0c66b9708b7529449174ee6e8a6aa",
+      "kind": "redeem",
+      "sent": {
+        "status": "submitted",
+        "actionId": "a71d3403-e142-4f85-81ed-8a94047f380c",
+        "id": 42,
+        "hash": "0x7c85de836d331e43b7df3fe52afa436403d5e3bc19347b3cd19afa0c1d613a8b",
+        "nonce": 679,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x7c85de836d331e43b7df3fe52afa436403d5e3bc19347b3cd19afa0c1d613a8b",
+        "nonce": 679,
+        "block": 23926651,
+        "verdict": "proved",
+        "proved": [
+          "router:redeem:0x89c2c8de19b0c66b9708b7529449174ee6e8a6aa"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 1,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926661",
+      "refused": []
+    },
+    {
+      "pass": 1,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "target": "router:distribute:0x3600000000000000000000000000000000000000",
+      "kind": "distribute",
+      "sent": {
+        "status": "submitted",
+        "actionId": "7d7d84ff-53dc-4eda-9278-6cee6becfaaf",
+        "id": 43,
+        "hash": "0xa7c54fc4315202d9ea15811964453b4fd83eb24cc2855d8362e52e284d2c505e",
+        "nonce": 680,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xa7c54fc4315202d9ea15811964453b4fd83eb24cc2855d8362e52e284d2c505e",
+        "nonce": 680,
+        "block": 23926662,
+        "verdict": "proved",
+        "proved": [
+          "router:distribute:0x3600000000000000000000000000000000000000"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 1,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926662",
+      "refused": []
+    },
+    {
+      "pass": 1,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "target": "router:distribute:0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "kind": "distribute",
+      "sent": {
+        "status": "submitted",
+        "actionId": "6410d08e-c04e-437b-a231-ab8957d8d65b",
+        "id": 44,
+        "hash": "0x288b3bb35b841ab3951001b0a3addbd0a874fbf8c56de4eb21d8be52416d5851",
+        "nonce": 681,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x288b3bb35b841ab3951001b0a3addbd0a874fbf8c56de4eb21d8be52416d5851",
+        "nonce": 681,
+        "block": 23926663,
+        "verdict": "proved",
+        "proved": [
+          "router:distribute:0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 1,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926663",
+      "refused": []
+    },
+    {
+      "pass": 1,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "target": "router:distribute:0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "kind": "distribute",
+      "sent": {
+        "status": "submitted",
+        "actionId": "a0ee049c-fc10-4e3b-bc41-e4fa9c7810e6",
+        "id": 45,
+        "hash": "0xbcc795f6cc975a0c6125aede7cafbfee7a01b5942dce1aeb632fd6d6b30d5818",
+        "nonce": 682,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xbcc795f6cc975a0c6125aede7cafbfee7a01b5942dce1aeb632fd6d6b30d5818",
+        "nonce": 682,
+        "block": 23926664,
+        "verdict": "proved",
+        "proved": [
+          "router:distribute:0x171a4217b86a807a64eb94757db6849fb4bdbaa0"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 1,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926664",
+      "refused": []
+    },
+    {
+      "pass": 1,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "target": "router:distribute:0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "kind": "distribute",
+      "sent": {
+        "status": "submitted",
+        "actionId": "753fbf55-d4f7-4be7-bf60-f61c3e93f7a3",
+        "id": 46,
+        "hash": "0x6c107fa469a730aa98f008edc8d054854a14d9035e324405b8bd9314b60998b4",
+        "nonce": 683,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x6c107fa469a730aa98f008edc8d054854a14d9035e324405b8bd9314b60998b4",
+        "nonce": 683,
+        "block": 23926665,
+        "verdict": "proved",
+        "proved": [
+          "router:distribute:0x128cc466b61f542da60c70e3aa11c10e19b84edb"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 1,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926665",
+      "refused": []
+    },
+    {
+      "pass": 1,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "target": "router:distribute:0xece5ca8bf9220718e5727754026757512212cb3c",
+      "kind": "distribute",
+      "sent": {
+        "status": "submitted",
+        "actionId": "fdca721d-aaa1-4e78-8c5d-b0182d889752",
+        "id": 47,
+        "hash": "0xaba8366edba3062f56fb5fde574f5d01f447b3e1cc6ef418be78365df4033066",
+        "nonce": 684,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xaba8366edba3062f56fb5fde574f5d01f447b3e1cc6ef418be78365df4033066",
+        "nonce": 684,
+        "block": 23926666,
+        "verdict": "proved",
+        "proved": [
+          "router:distribute:0xece5ca8bf9220718e5727754026757512212cb3c"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 1,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926666",
+      "refused": []
+    },
+    {
+      "pass": 1,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "target": "router:distribute:0x7764254234bf9ff633f3914ce91a7e0a8eb081ab",
+      "kind": "distribute",
+      "sent": {
+        "status": "submitted",
+        "actionId": "129f8d7b-bff3-4698-8b75-d9a86d6e8b5b",
+        "id": 48,
+        "hash": "0xf31ab3a626f12cc88ea57987df18aa4bfb51545f3f43eecc556f78fb869d497c",
+        "nonce": 685,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xf31ab3a626f12cc88ea57987df18aa4bfb51545f3f43eecc556f78fb869d497c",
+        "nonce": 685,
+        "block": 23926667,
+        "verdict": "proved",
+        "proved": [
+          "router:distribute:0x7764254234bf9ff633f3914ce91a7e0a8eb081ab"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 1,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "target": "router:withdraw:0:0x3600000000000000000000000000000000000000",
+      "kind": "withdraw",
+      "sent": {
+        "status": "submitted",
+        "actionId": "7e9f8a3c-3c34-4b5b-86f6-57f4bd830844",
+        "id": 49,
+        "hash": "0xfb812d3c697ea6af79ed4f6927257b43f2c93416bc3d1237533bfdb3d268f576",
+        "nonce": 686,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xfb812d3c697ea6af79ed4f6927257b43f2c93416bc3d1237533bfdb3d268f576",
+        "nonce": 686,
+        "block": 23926668,
+        "verdict": "proved",
+        "proved": [
+          "router:withdraw:0:0x3600000000000000000000000000000000000000"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 1,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "target": "router:withdraw:1:0x3600000000000000000000000000000000000000",
+      "kind": "withdraw",
+      "sent": {
+        "status": "submitted",
+        "actionId": "ed2a3b03-0805-4c68-9cc8-00535263ebcf",
+        "id": 50,
+        "hash": "0x3a720220300dda400767ca3b2d37d6e97666ca8e72943abaa9bb773179c0ab5d",
+        "nonce": 687,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x3a720220300dda400767ca3b2d37d6e97666ca8e72943abaa9bb773179c0ab5d",
+        "nonce": 687,
+        "block": 23926669,
+        "verdict": "proved",
+        "proved": [
+          "router:withdraw:1:0x3600000000000000000000000000000000000000"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 1,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "target": "router:withdraw:0:0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "kind": "withdraw",
+      "sent": {
+        "status": "submitted",
+        "actionId": "79f1cc41-cf98-4a9c-a8e5-f2559a536985",
+        "id": 51,
+        "hash": "0x76dad3c2f46b940912dbce48ee1f65234957b938b839e13a62bd593510168140",
+        "nonce": 688,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x76dad3c2f46b940912dbce48ee1f65234957b938b839e13a62bd593510168140",
+        "nonce": 688,
+        "block": 23926670,
+        "verdict": "proved",
+        "proved": [
+          "router:withdraw:0:0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 1,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "target": "router:withdraw:1:0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "kind": "withdraw",
+      "sent": {
+        "status": "submitted",
+        "actionId": "98598547-b8d4-4aee-90e9-2450e759f90b",
+        "id": 52,
+        "hash": "0x5ef00e7bd4cdd59b390baccf866cbd8b2699e7b4f3b0e3fe5c5a2a66cadd326d",
+        "nonce": 689,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x5ef00e7bd4cdd59b390baccf866cbd8b2699e7b4f3b0e3fe5c5a2a66cadd326d",
+        "nonce": 689,
+        "block": 23926671,
+        "verdict": "proved",
+        "proved": [
+          "router:withdraw:1:0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 1,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926671",
+      "refused": []
+    },
+    {
+      "pass": 1,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "target": "router:distribute:0x89c2c8de19b0c66b9708b7529449174ee6e8a6aa",
+      "kind": "distribute",
+      "sent": {
+        "status": "submitted",
+        "actionId": "552b306f-1508-4858-910a-8f2b86672122",
+        "id": 53,
+        "hash": "0x299973016de21429d4aa1a5948a63c6d048b6662b9c63590acf91ab2b54310f3",
+        "nonce": 690,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x299973016de21429d4aa1a5948a63c6d048b6662b9c63590acf91ab2b54310f3",
+        "nonce": 690,
+        "block": 23926672,
+        "verdict": "proved",
+        "proved": [
+          "router:distribute:0x89c2c8de19b0c66b9708b7529449174ee6e8a6aa"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 1,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "target": "router:withdraw:0:0xece5ca8bf9220718e5727754026757512212cb3c",
+      "kind": "withdraw",
+      "sent": {
+        "status": "submitted",
+        "actionId": "9607d795-82c4-4ad9-b5c1-583201ff3340",
+        "id": 54,
+        "hash": "0x6963290c37bb995491d55ac059c59ba4b542f2787ffb477e9158a649f75c1662",
+        "nonce": 691,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x6963290c37bb995491d55ac059c59ba4b542f2787ffb477e9158a649f75c1662",
+        "nonce": 691,
+        "block": 23926673,
+        "verdict": "proved",
+        "proved": [
+          "router:withdraw:0:0xece5ca8bf9220718e5727754026757512212cb3c"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 1,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "target": "router:withdraw:1:0xece5ca8bf9220718e5727754026757512212cb3c",
+      "kind": "withdraw",
+      "sent": {
+        "status": "submitted",
+        "actionId": "b8e18a65-09fc-4cc9-8033-d4d7698c2139",
+        "id": 55,
+        "hash": "0xc01296866d6ff01b501ef41aab77fa0ad3020bb660b2ff83f263b256d63cd057",
+        "nonce": 692,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xc01296866d6ff01b501ef41aab77fa0ad3020bb660b2ff83f263b256d63cd057",
+        "nonce": 692,
+        "block": 23926674,
+        "verdict": "proved",
+        "proved": [
+          "router:withdraw:1:0xece5ca8bf9220718e5727754026757512212cb3c"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 2,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926684",
+      "refused": []
+    },
+    {
+      "pass": 2,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "target": "router:withdraw:0:0x3600000000000000000000000000000000000000",
+      "kind": "withdraw",
+      "sent": {
+        "status": "submitted",
+        "actionId": "394710dc-1e49-497e-8eb7-0dff96b863a0",
+        "id": 56,
+        "hash": "0x01feaf9a186d4f0821da84a6af9784d57652bed91cdd2030fdd0985dea4774ad",
+        "nonce": 693,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x01feaf9a186d4f0821da84a6af9784d57652bed91cdd2030fdd0985dea4774ad",
+        "nonce": 693,
+        "block": 23926685,
+        "verdict": "proved",
+        "proved": [
+          "router:withdraw:0:0x3600000000000000000000000000000000000000"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 2,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "target": "router:withdraw:1:0x3600000000000000000000000000000000000000",
+      "kind": "withdraw",
+      "sent": {
+        "status": "submitted",
+        "actionId": "3985b13a-1c4a-467e-9c50-0efcd05e0f5e",
+        "id": 57,
+        "hash": "0x49bcb15ce98991bdbbca90a0172c87b0039d3e1852415457f68b7d6eabe84d94",
+        "nonce": 694,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x49bcb15ce98991bdbbca90a0172c87b0039d3e1852415457f68b7d6eabe84d94",
+        "nonce": 694,
+        "block": 23926686,
+        "verdict": "proved",
+        "proved": [
+          "router:withdraw:1:0x3600000000000000000000000000000000000000"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 2,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926686",
+      "refused": []
+    },
+    {
+      "pass": 2,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926686",
+      "refused": []
+    },
+    {
+      "pass": 2,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "target": "router:withdraw:0:0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "kind": "withdraw",
+      "sent": {
+        "status": "submitted",
+        "actionId": "8262a02d-a696-4d3a-934a-fbc0681a0c34",
+        "id": 58,
+        "hash": "0x6a849971f5ea2e37f1e682fd1efd6a60ef33f0e77e207051133b07c5265f31cc",
+        "nonce": 695,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x6a849971f5ea2e37f1e682fd1efd6a60ef33f0e77e207051133b07c5265f31cc",
+        "nonce": 695,
+        "block": 23926687,
+        "verdict": "proved",
+        "proved": [
+          "router:withdraw:0:0x171a4217b86a807a64eb94757db6849fb4bdbaa0"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 2,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "target": "router:withdraw:1:0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "kind": "withdraw",
+      "sent": {
+        "status": "submitted",
+        "actionId": "e7fac976-7679-48ff-b9c2-cddc2ab843c2",
+        "id": 59,
+        "hash": "0x3180aa72e15c79944506fca4ba795aef6c1c45ec7488b30bac391447b8e5c229",
+        "nonce": 696,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x3180aa72e15c79944506fca4ba795aef6c1c45ec7488b30bac391447b8e5c229",
+        "nonce": 696,
+        "block": 23926688,
+        "verdict": "proved",
+        "proved": [
+          "router:withdraw:1:0x171a4217b86a807a64eb94757db6849fb4bdbaa0"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 2,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926688",
+      "refused": []
+    },
+    {
+      "pass": 2,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "target": "router:withdraw:0:0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "kind": "withdraw",
+      "sent": {
+        "status": "submitted",
+        "actionId": "c92c69fa-378b-455f-a0be-6371713da75e",
+        "id": 60,
+        "hash": "0xc455e99dead8067bffc237099db8eb8a846f558780b9d76e6ea9e0de224bafdc",
+        "nonce": 697,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0xc455e99dead8067bffc237099db8eb8a846f558780b9d76e6ea9e0de224bafdc",
+        "nonce": 697,
+        "block": 23926689,
+        "verdict": "proved",
+        "proved": [
+          "router:withdraw:0:0x128cc466b61f542da60c70e3aa11c10e19b84edb"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 2,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "target": "router:withdraw:1:0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "kind": "withdraw",
+      "sent": {
+        "status": "submitted",
+        "actionId": "a0bded3b-8335-4b91-a9da-f0c23b55fb4c",
+        "id": 61,
+        "hash": "0x360af7f749ec8b0c147bdc3cc5ce7e005f95b58b27cbfafb3d1a58ee3ac7eaf7",
+        "nonce": 698,
+        "send": "accepted"
+      },
+      "outcome": {
+        "state": "included",
+        "hash": "0x360af7f749ec8b0c147bdc3cc5ce7e005f95b58b27cbfafb3d1a58ee3ac7eaf7",
+        "nonce": 698,
+        "block": 23926690,
+        "verdict": "proved",
+        "proved": [
+          "router:withdraw:1:0x128cc466b61f542da60c70e3aa11c10e19b84edb"
+        ],
+        "unproved": []
+      }
+    },
+    {
+      "pass": 2,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926690",
+      "refused": []
+    },
+    {
+      "pass": 2,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926690",
+      "refused": []
+    },
+    {
+      "pass": 2,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926690",
+      "refused": []
+    },
+    {
+      "pass": 3,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926700",
+      "refused": []
+    },
+    {
+      "pass": 3,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926700",
+      "refused": []
+    },
+    {
+      "pass": 3,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926700",
+      "refused": []
+    },
+    {
+      "pass": 3,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926700",
+      "refused": []
+    },
+    {
+      "pass": 3,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926700",
+      "refused": []
+    },
+    {
+      "pass": 3,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926700",
+      "refused": []
+    },
+    {
+      "pass": 3,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926700",
+      "refused": []
+    },
+    {
+      "pass": 4,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926710",
+      "refused": []
+    },
+    {
+      "pass": 4,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926710",
+      "refused": []
+    },
+    {
+      "pass": 4,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926710",
+      "refused": []
+    },
+    {
+      "pass": 4,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926710",
+      "refused": []
+    },
+    {
+      "pass": 4,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926710",
+      "refused": []
+    },
+    {
+      "pass": 4,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926710",
+      "refused": []
+    },
+    {
+      "pass": 4,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926710",
+      "refused": []
+    },
+    {
+      "pass": 5,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926720",
+      "refused": []
+    },
+    {
+      "pass": 5,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926720",
+      "refused": []
+    },
+    {
+      "pass": 5,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926720",
+      "refused": []
+    },
+    {
+      "pass": 5,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926720",
+      "refused": []
+    },
+    {
+      "pass": 5,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926720",
+      "refused": []
+    },
+    {
+      "pass": 5,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926720",
+      "refused": []
+    },
+    {
+      "pass": 5,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926720",
+      "refused": []
+    },
+    {
+      "pass": 6,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926730",
+      "refused": []
+    },
+    {
+      "pass": 6,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926730",
+      "refused": []
+    },
+    {
+      "pass": 6,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926730",
+      "refused": []
+    },
+    {
+      "pass": 6,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926730",
+      "refused": []
+    },
+    {
+      "pass": 6,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926730",
+      "refused": []
+    },
+    {
+      "pass": 6,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926730",
+      "refused": []
+    },
+    {
+      "pass": 6,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926730",
+      "refused": []
+    },
+    {
+      "pass": 7,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926740",
+      "refused": []
+    },
+    {
+      "pass": 7,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926740",
+      "refused": []
+    },
+    {
+      "pass": 7,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926740",
+      "refused": []
+    },
+    {
+      "pass": 7,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926740",
+      "refused": []
+    },
+    {
+      "pass": 7,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926740",
+      "refused": []
+    },
+    {
+      "pass": 7,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926740",
+      "refused": []
+    },
+    {
+      "pass": 7,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926740",
+      "refused": []
+    },
+    {
+      "pass": 8,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926750",
+      "refused": []
+    },
+    {
+      "pass": 8,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926750",
+      "refused": []
+    },
+    {
+      "pass": 8,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926750",
+      "refused": []
+    },
+    {
+      "pass": 8,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926750",
+      "refused": []
+    },
+    {
+      "pass": 8,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926750",
+      "refused": []
+    },
+    {
+      "pass": 8,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926750",
+      "refused": []
+    },
+    {
+      "pass": 8,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926750",
+      "refused": []
+    },
+    {
+      "pass": 9,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926760",
+      "refused": []
+    },
+    {
+      "pass": 9,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926760",
+      "refused": []
+    },
+    {
+      "pass": 9,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926760",
+      "refused": []
+    },
+    {
+      "pass": 9,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926760",
+      "refused": []
+    },
+    {
+      "pass": 9,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926760",
+      "refused": []
+    },
+    {
+      "pass": 9,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926760",
+      "refused": []
+    },
+    {
+      "pass": 9,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926760",
+      "refused": []
+    },
+    {
+      "pass": 10,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926770",
+      "refused": []
+    },
+    {
+      "pass": 10,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926770",
+      "refused": []
+    },
+    {
+      "pass": 10,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926770",
+      "refused": []
+    },
+    {
+      "pass": 10,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926770",
+      "refused": []
+    },
+    {
+      "pass": 10,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926770",
+      "refused": []
+    },
+    {
+      "pass": 10,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926770",
+      "refused": []
+    },
+    {
+      "pass": 10,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926770",
+      "refused": []
+    },
+    {
+      "pass": 11,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926780",
+      "refused": []
+    },
+    {
+      "pass": 11,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926780",
+      "refused": []
+    },
+    {
+      "pass": 11,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926780",
+      "refused": []
+    },
+    {
+      "pass": 11,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926780",
+      "refused": []
+    },
+    {
+      "pass": 11,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926780",
+      "refused": []
+    },
+    {
+      "pass": 11,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926780",
+      "refused": []
+    },
+    {
+      "pass": 11,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926780",
+      "refused": []
+    },
+    {
+      "pass": 12,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926790",
+      "refused": []
+    },
+    {
+      "pass": 12,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926790",
+      "refused": []
+    },
+    {
+      "pass": 12,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926790",
+      "refused": []
+    },
+    {
+      "pass": 12,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926790",
+      "refused": []
+    },
+    {
+      "pass": 12,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926790",
+      "refused": []
+    },
+    {
+      "pass": 12,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926790",
+      "refused": []
+    },
+    {
+      "pass": 12,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926790",
+      "refused": []
+    },
+    {
+      "pass": 13,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926800",
+      "refused": []
+    },
+    {
+      "pass": 13,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926800",
+      "refused": []
+    },
+    {
+      "pass": 13,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926800",
+      "refused": []
+    },
+    {
+      "pass": 13,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926800",
+      "refused": []
+    },
+    {
+      "pass": 13,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926800",
+      "refused": []
+    },
+    {
+      "pass": 13,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926800",
+      "refused": []
+    },
+    {
+      "pass": 13,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926800",
+      "refused": []
+    },
+    {
+      "pass": 14,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926810",
+      "refused": []
+    },
+    {
+      "pass": 14,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926810",
+      "refused": []
+    },
+    {
+      "pass": 14,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926810",
+      "refused": []
+    },
+    {
+      "pass": 14,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926810",
+      "refused": []
+    },
+    {
+      "pass": 14,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926810",
+      "refused": []
+    },
+    {
+      "pass": 14,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926810",
+      "refused": []
+    },
+    {
+      "pass": 14,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926810",
+      "refused": []
+    },
+    {
+      "pass": 15,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926820",
+      "refused": []
+    },
+    {
+      "pass": 15,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926820",
+      "refused": []
+    },
+    {
+      "pass": 15,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926820",
+      "refused": []
+    },
+    {
+      "pass": 15,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926820",
+      "refused": []
+    },
+    {
+      "pass": 15,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926820",
+      "refused": []
+    },
+    {
+      "pass": 15,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926820",
+      "refused": []
+    },
+    {
+      "pass": 15,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926820",
+      "refused": []
+    },
+    {
+      "pass": 16,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926830",
+      "refused": []
+    },
+    {
+      "pass": 16,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926830",
+      "refused": []
+    },
+    {
+      "pass": 16,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926830",
+      "refused": []
+    },
+    {
+      "pass": 16,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926830",
+      "refused": []
+    },
+    {
+      "pass": 16,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926830",
+      "refused": []
+    },
+    {
+      "pass": 16,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926830",
+      "refused": []
+    },
+    {
+      "pass": 16,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926830",
+      "refused": []
+    },
+    {
+      "pass": 17,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926840",
+      "refused": []
+    },
+    {
+      "pass": 17,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926840",
+      "refused": []
+    },
+    {
+      "pass": 17,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926840",
+      "refused": []
+    },
+    {
+      "pass": 17,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926840",
+      "refused": []
+    },
+    {
+      "pass": 17,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926840",
+      "refused": []
+    },
+    {
+      "pass": 17,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926840",
+      "refused": []
+    },
+    {
+      "pass": 17,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926840",
+      "refused": []
+    },
+    {
+      "pass": 18,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926850",
+      "refused": []
+    },
+    {
+      "pass": 18,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926850",
+      "refused": []
+    },
+    {
+      "pass": 18,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926850",
+      "refused": []
+    },
+    {
+      "pass": 18,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926850",
+      "refused": []
+    },
+    {
+      "pass": 18,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926850",
+      "refused": []
+    },
+    {
+      "pass": 18,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926850",
+      "refused": []
+    },
+    {
+      "pass": 18,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926850",
+      "refused": []
+    },
+    {
+      "pass": 19,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926860",
+      "refused": []
+    },
+    {
+      "pass": 19,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926860",
+      "refused": []
+    },
+    {
+      "pass": 19,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926860",
+      "refused": []
+    },
+    {
+      "pass": 19,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926860",
+      "refused": []
+    },
+    {
+      "pass": 19,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926860",
+      "refused": []
+    },
+    {
+      "pass": 19,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926860",
+      "refused": []
+    },
+    {
+      "pass": 19,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926860",
+      "refused": []
+    },
+    {
+      "pass": 20,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926870",
+      "refused": []
+    },
+    {
+      "pass": 20,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926870",
+      "refused": []
+    },
+    {
+      "pass": 20,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926870",
+      "refused": []
+    },
+    {
+      "pass": 20,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926870",
+      "refused": []
+    },
+    {
+      "pass": 20,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926870",
+      "refused": []
+    },
+    {
+      "pass": 20,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926870",
+      "refused": []
+    },
+    {
+      "pass": 20,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926870",
+      "refused": []
+    },
+    {
+      "pass": 21,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926880",
+      "refused": []
+    },
+    {
+      "pass": 21,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926880",
+      "refused": []
+    },
+    {
+      "pass": 21,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926880",
+      "refused": []
+    },
+    {
+      "pass": 21,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926880",
+      "refused": []
+    },
+    {
+      "pass": 21,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926880",
+      "refused": []
+    },
+    {
+      "pass": 21,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926880",
+      "refused": []
+    },
+    {
+      "pass": 21,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926880",
+      "refused": []
+    },
+    {
+      "pass": 22,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926890",
+      "refused": []
+    },
+    {
+      "pass": 22,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926890",
+      "refused": []
+    },
+    {
+      "pass": 22,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926890",
+      "refused": []
+    },
+    {
+      "pass": 22,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926890",
+      "refused": []
+    },
+    {
+      "pass": 22,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926890",
+      "refused": []
+    },
+    {
+      "pass": 22,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926890",
+      "refused": []
+    },
+    {
+      "pass": 22,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926890",
+      "refused": []
+    },
+    {
+      "pass": 23,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926900",
+      "refused": []
+    },
+    {
+      "pass": 23,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926900",
+      "refused": []
+    },
+    {
+      "pass": 23,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926900",
+      "refused": []
+    },
+    {
+      "pass": 23,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926900",
+      "refused": []
+    },
+    {
+      "pass": 23,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926900",
+      "refused": []
+    },
+    {
+      "pass": 23,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926900",
+      "refused": []
+    },
+    {
+      "pass": 23,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926900",
+      "refused": []
+    },
+    {
+      "pass": 24,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926910",
+      "refused": []
+    },
+    {
+      "pass": 24,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926910",
+      "refused": []
+    },
+    {
+      "pass": 24,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926910",
+      "refused": []
+    },
+    {
+      "pass": 24,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926910",
+      "refused": []
+    },
+    {
+      "pass": 24,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926910",
+      "refused": []
+    },
+    {
+      "pass": 24,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926910",
+      "refused": []
+    },
+    {
+      "pass": 24,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926910",
+      "refused": []
+    },
+    {
+      "pass": 25,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926920",
+      "refused": []
+    },
+    {
+      "pass": 25,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926920",
+      "refused": []
+    },
+    {
+      "pass": 25,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926920",
+      "refused": []
+    },
+    {
+      "pass": 25,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926920",
+      "refused": []
+    },
+    {
+      "pass": 25,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926920",
+      "refused": []
+    },
+    {
+      "pass": 25,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926920",
+      "refused": []
+    },
+    {
+      "pass": 25,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926920",
+      "refused": []
+    },
+    {
+      "pass": 26,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926930",
+      "refused": []
+    },
+    {
+      "pass": 26,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926930",
+      "refused": []
+    },
+    {
+      "pass": 26,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926930",
+      "refused": []
+    },
+    {
+      "pass": 26,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926930",
+      "refused": []
+    },
+    {
+      "pass": 26,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926930",
+      "refused": []
+    },
+    {
+      "pass": 26,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926930",
+      "refused": []
+    },
+    {
+      "pass": 26,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926930",
+      "refused": []
+    },
+    {
+      "pass": 27,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926940",
+      "refused": []
+    },
+    {
+      "pass": 27,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926940",
+      "refused": []
+    },
+    {
+      "pass": 27,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926940",
+      "refused": []
+    },
+    {
+      "pass": 27,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926940",
+      "refused": []
+    },
+    {
+      "pass": 27,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926940",
+      "refused": []
+    },
+    {
+      "pass": 27,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926940",
+      "refused": []
+    },
+    {
+      "pass": 27,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926940",
+      "refused": []
+    },
+    {
+      "pass": 28,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926950",
+      "refused": []
+    },
+    {
+      "pass": 28,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926950",
+      "refused": []
+    },
+    {
+      "pass": 28,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926950",
+      "refused": []
+    },
+    {
+      "pass": 28,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926950",
+      "refused": []
+    },
+    {
+      "pass": 28,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926950",
+      "refused": []
+    },
+    {
+      "pass": 28,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926950",
+      "refused": []
+    },
+    {
+      "pass": 28,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926950",
+      "refused": []
+    },
+    {
+      "pass": 29,
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "block": "23926960",
+      "refused": []
+    },
+    {
+      "pass": 29,
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "block": "23926960",
+      "refused": []
+    },
+    {
+      "pass": 29,
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "block": "23926960",
+      "refused": []
+    },
+    {
+      "pass": 29,
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "block": "23926960",
+      "refused": []
+    },
+    {
+      "pass": 29,
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "block": "23926960",
+      "refused": []
+    },
+    {
+      "pass": 29,
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "block": "23926960",
+      "refused": []
+    },
+    {
+      "pass": 29,
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "block": "23926960",
+      "refused": []
+    }
+  ],
+  "dutiesNotDemonstrated": [
+    "identity recovery/CTO lifecycle",
+    "hosted restart and seven-day operation"
+  ],
+  "launches": [
+    {
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "quote": "0x3600000000000000000000000000000000000000",
+      "escrow": "0xa9fea36f1ee01d11467dd994a6df171ccebe6c4a"
+    },
+    {
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "quote": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
+      "escrow": "0x2fc566468bcfa7225a59856c47c39f5aafcf6ff0"
+    },
+    {
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "quote": "0x171a4217b86a807a64eb94757db6849fb4bdbaa0",
+      "escrow": "0x601d0250d6708a96ba3169cf77b2cb96ddedc119"
+    },
+    {
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "quote": "0x128cc466b61f542da60c70e3aa11c10e19b84edb",
+      "escrow": "0xf2454eadf08ec33592d7f4bfa98e784f0aede174"
+    },
+    {
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "quote": "0xece5ca8bf9220718e5727754026757512212cb3c",
+      "escrow": "0xf8009b36169c23ee37914f43960f3a9a67dc3cbb"
+    },
+    {
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "quote": "0x7764254234bf9ff633f3914ce91a7e0a8eb081ab",
+      "escrow": "0x363bf9931805ebd326483bb24e4cde33360a868d"
+    },
+    {
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "quote": "0x89c2c8de19b0c66b9708b7529449174ee6e8a6aa",
+      "escrow": "0x1bda769aaae7a362713c60cee2380558f95b70a5"
+    }
+  ],
+  "journal": [
+    {
+      "kind": "claimCreatorLeg",
+      "verdict": "proved",
+      "count": 7
+    },
+    {
+      "kind": "claimDividendsFor",
+      "verdict": "proved",
+      "count": 7
+    },
+    {
+      "kind": "crankBuy",
+      "verdict": "proved",
+      "count": 7
+    },
+    {
+      "kind": "crankLiquidity",
+      "verdict": "proved",
+      "count": 7
+    },
+    {
+      "kind": "distribute",
+      "verdict": "proved",
+      "count": 7
+    },
+    {
+      "kind": "pushTreasury",
+      "verdict": "proved",
+      "count": 7
+    },
+    {
+      "kind": "redeem",
+      "verdict": "proved",
+      "count": 7
+    },
+    {
+      "kind": "withdraw",
+      "verdict": "proved",
+      "count": 12
+    }
+  ],
+  "dutyEvidence": [
+    {
+      "token": "0x3e54749f063e09f09858cf9db90f0a8d462d1e56",
+      "duties": {
+        "crankBuy": 1,
+        "crankLiquidity": 1,
+        "pushTreasury": 1,
+        "claimDividendsFor": 1,
+        "claimCreatorLeg": 1
+      }
+    },
+    {
+      "token": "0xa0cb7c6154e88430da5104bee7713887473aad54",
+      "duties": {
+        "crankBuy": 1,
+        "crankLiquidity": 1,
+        "pushTreasury": 1,
+        "claimDividendsFor": 1,
+        "claimCreatorLeg": 1
+      }
+    },
+    {
+      "token": "0x4f1e495bcb4d59383ad5f0003ca662cd41540d7d",
+      "duties": {
+        "crankBuy": 1,
+        "crankLiquidity": 1,
+        "pushTreasury": 1,
+        "claimDividendsFor": 1,
+        "claimCreatorLeg": 1
+      }
+    },
+    {
+      "token": "0xc43dfc54d2895d9e6d210dd468db011997f9ef8f",
+      "duties": {
+        "crankBuy": 1,
+        "crankLiquidity": 1,
+        "pushTreasury": 1,
+        "claimDividendsFor": 1,
+        "claimCreatorLeg": 1
+      }
+    },
+    {
+      "token": "0xc7f6da44a93d4a88bf34f8cfc34f76d1c1507140",
+      "duties": {
+        "crankBuy": 1,
+        "crankLiquidity": 1,
+        "pushTreasury": 1,
+        "claimDividendsFor": 1,
+        "claimCreatorLeg": 1
+      }
+    },
+    {
+      "token": "0xf854799368f19eefad1eebd7469e79ec857d313c",
+      "duties": {
+        "crankBuy": 1,
+        "crankLiquidity": 1,
+        "pushTreasury": 1,
+        "claimDividendsFor": 1,
+        "claimCreatorLeg": 1
+      }
+    },
+    {
+      "token": "0x46d1a8ce8b898892ff556009a7a68d541306c295",
+      "duties": {
+        "crankBuy": 1,
+        "crankLiquidity": 1,
+        "pushTreasury": 1,
+        "claimDividendsFor": 1,
+        "claimCreatorLeg": 1
+      }
+    }
+  ],
+  "completed": true,
+  "finishedAt": "2026-10-06T05:41:58.677Z"
+}

@@ -59,6 +59,13 @@ refresh_nonce() {
   fi
 }
 refresh_nonce
+expect_nonce() { # config 3, launches 10, trader 11, claims 12, unpause 13
+  local got
+  got=$(cast call "$SAFE" 'nonce()(uint256)' --rpc-url "$RPC" | cut -d' ' -f1)
+  [[ "${PORTAL9_SAFE_NONCE:-}" == "$1" && "$got" == "$1" ]] ||
+    { echo "Safe nonce mismatch at $2: state ${PORTAL9_SAFE_NONCE:-unset}, chain $got, want $1"; exit 1; }
+  log "$2  Safe nonce = $got"
+}
 safe_exec() {
   python3 "$SAFE_HELPER" --rpc "$RPC" --state "$SAFE_STATE" exec "$SAFE" "$@" | tee -a "$LOG"
   refresh_nonce
@@ -149,6 +156,10 @@ step_gas() { # native gas from a real holder to every stand-in that sends a tran
   for a in "$OPERATOR:5" "$DEPLOYER:10" "$TRADER:5" "$KEEPER:20" "$OWNER:2" "$OWNER2:2"; do
     send gas "$H_USDC" "${a%%:*}" --value "${a##*:}ether"
   done
+  # Arc's forked native-USDC balance presents the keeper's 20ether transfer as
+  # only 20 wei to eth_getBalance. Supply local gas via Anvil's test fixture.
+  cast rpc anvil_setBalance "$KEEPER" 0x3635c9adc5dea00000 --rpc-url "$RPC" >/dev/null
+  log "gas\tlocal anvil_setBalance keeper $KEEPER = $(cast balance "$KEEPER" --rpc-url "$RPC") wei (REHEARSAL-ONLY)"
 }
 
 step_standins() { # Canonical Safe1.4.1; the lock vault remains a local fixture.
@@ -189,20 +200,10 @@ step_stageB() {
     --libraries "$LIB_ID:$lib" --out out/linked --cache-path cache/linked
 }
 
-apply_bundle() { # step file: every transaction of a Transaction Builder batch, sent from the stand-in Safe
-  local step=$1 f=$2 n i to data
-  n=$(jq '.transactions | length' "$f")
-  for ((i = 0; i < n; i++)); do
-    to=$(jq -r ".transactions[$i].to" "$f")
-    data=$(jq -r ".transactions[$i].data" "$f")
-    [[ $(jq -r ".transactions[$i].value" "$f") == 0 ]] || { echo "non-zero value"; exit 1; }
-    send "$step#$((i + 1))" "$SAFE" "$to" "$data"
-  done
-}
-
 step_bundle1() {
   guard
-  apply_bundle bundle1 "$DEPLOY/portal9-safe-bundle-configure.anvil.json"
+  exec_batch bundle1 "$DEPLOY/portal9-safe-bundle-configure.anvil.json"
+  expect_nonce 1 bundle1
 }
 
 step_fundsafe() { # bundle 2's basket test transfers: the Safe holds one unit of each constituent (from real holders)
@@ -215,7 +216,8 @@ step_fundsafe() { # bundle 2's basket test transfers: the Safe holds one unit of
 
 step_bundle2() {
   guard
-  apply_bundle bundle2 "$DEPLOY/portal9-safe-bundle-baskets.anvil.json"
+  exec_batch bundle2 "$DEPLOY/portal9-safe-bundle-baskets.anvil.json"
+  expect_nonce 2 bundle2
 }
 
 step_check() { # read-only, no broadcast
@@ -230,6 +232,13 @@ step_check() { # read-only, no broadcast
 step_signers() { # the Safe's stand-in 2-of-3 signer set (§10 step 4). NO unpause here (R17c: the Safe unpauses last)
   guard
   send signers "$SAFE" "$(pred "c['line']['IdentityClaims']")" "setSignerSet(address[],uint8)" "$SIGNERS" 2
+  python3 - "$PORTAL9_CONFIG" "$SIGNERS" <<'PYCFG'
+import json,sys
+p=sys.argv[1]; c=json.load(open(p))
+c['line']['identitySigners']['signers']=sys.argv[2].strip('[]').split(',')
+open(p,'w').write(json.dumps(c,indent=2)+'\n')
+PYCFG
+  expect_nonce 3 signers
 }
 
 paused() { # must be "true" or "false"; logs it
@@ -272,6 +281,7 @@ exec_batch() { # step file: one canonical Safe transaction through MultiSendCall
   packed=$(python3 - "$f" <<'EOF'
 import json, sys
 b = json.load(open(sys.argv[1]))
+assert str(b["chainId"]) == "5042" and b["transactions"]
 out = ""
 for t in b["transactions"]:
     assert t["value"] == "0"
@@ -297,12 +307,16 @@ EOF
 step_canary() { # each canary batch as ONE Safe transaction; paused before and after; a non-Safe launch refused between;
   guard          # the Safe's allowance to the Portal is 0 after each (R17d, v2.22 R17c Q2)
   need_canary
-  local f name launch sel out portal approved allow c
+  local f name launch sel out portal approved allow c resume=${REHEARSAL_CANARY_START:-}
   sel=$(cast sig "LaunchesPaused()")
   portal=$(pred "c['portal']['address']")
   while IFS= read -r f; do # one path per line (the repo path has a space)
     name=$(basename "$f" .anvil.json)
     name=${name#portal9-safe-bundle-}
+    if [[ -n "$resume" ]]; then
+      [[ "$name" == "$resume" ]] || continue
+      resume=
+    fi
     paused true "$name"
     launch=$(jq -r '.transactions[-3].data' "$f")
     approved=$(jq -r '.transactions[-1].to' "$f")
@@ -324,6 +338,7 @@ step_canary() { # each canary batch as ONE Safe transaction; paused before and a
       [[ "$allow" == 0 ]] || { echo "a constituent allowance to the basket is $allow, not 0 ($name)"; exit 1; }
     done
   done < <(canary_files)
+  [[ -z "$resume" ]] || { echo "unknown REHEARSAL_CANARY_START: $resume"; exit 1; }
   out=$(cd "$PROJ" && CANARY_CREATOR=$SAFE forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$RPC" 2>&1) ||
     { echo "$out" | tail -20; exit 1; }
   grep PORTAL9_CANARY_TOKEN <<<"$out" | sed 's/^ */canary	/' | tee -a "$LOG" >/dev/null
@@ -334,6 +349,7 @@ rows = [l.split() for l in sys.stdin if "PORTAL9_CANARY_TOKEN" in l]
 assert len(rows) == 7, rows
 assert all(r[3].lower() == safe and r[4].lower() == safe for r in rows), rows
 ' "$SAFE" <<<"$out" || { echo "a canary launch is missing, or its creator of record or payee is not the Safe"; exit 1; }
+  expect_nonce 10 canary
 }
 
 trader_balances() { # tag: the trader's balance of each canary-fund token, logged; prints "token=balance" per line
@@ -369,6 +385,7 @@ step_fundtrader() { # R17d (v2.22 R17c Q5): the Safe funds the canary trader wit
     log "fundTrader	$t: trader received $want (= the batch's amount)"
   done
   paused true fundTrader
+  expect_nonce 11 fundTrader
 }
 
 step_trade() { # 8 buys per launch by the trader, one block apart, after the hook's 3-second window; still paused
@@ -429,6 +446,7 @@ step_claim() { # the Safe's creator claim on every canary launch: ONE Safe trans
   exec_batch claim "$DEPLOY/portal9-safe-bundle-canary-claims.anvil.json"
   after=$(cast call $USDC 'balanceOf(address)(uint256)' "$SAFE" --rpc-url "$RPC" | cut -d' ' -f1)
   log "claim	the Safe's USDC: $before -> $after"
+  expect_nonce 12 claim
 }
 
 step_dryrun() { # §10 step 6's CTO and recovery dry-runs: eth_call only (no transaction), from the desk and the Safe
@@ -443,7 +461,7 @@ step_dryrun() { # §10 step 6's CTO and recovery dry-runs: eth_call only (no tra
       { echo "CTO dry-run failed on ${t%%:*}"; exit 1; }
     cast call "$reg" "recoverLeg(address,uint8,address)" "${t#*:}" 0 "$RECOVER_TO" --from "$SAFE" --rpc-url "$RPC" \
       >/dev/null || { echo "recovery dry-run failed on ${t%%:*}"; exit 1; }
-    [[ $(cast call "$reg" "creatorOfRecord(address)(address)" "${t#*:}" --rpc-url "$RPC") == "$SAFE" ]] ||
+    [[ $(cast call "$reg" "creatorOfRecord(address)(address)" "${t#*:}" --rpc-url "$RPC" | tr '[:upper:]' '[:lower:]') == "$(tr '[:upper:]' '[:lower:]' <<<"$SAFE")" ]] ||
       { echo "the dry-run changed state on ${t%%:*}"; exit 1; }
     log "dryrun	${t%%:*}: eth_call CreatorRegistry.ctoApply(token, $CTO_TO) from the desk $desk: ok; eth_call recoverLeg(token, 0, $RECOVER_TO) from the Safe: ok; creator of record still the Safe"
   done
@@ -454,9 +472,10 @@ step_unpause() { # the Safe unpauses for good, after the canary passed (§10 ste
   paused true unpause
   send unpause "$SAFE" "$(pred "c['line']['LineControl']")" "unpause()"
   paused false unpause
+  expect_nonce 13 unpause
 }
 
-STEPS=(node usdc gas standins predict stageA stageB bundle1 fundsafe bundle2 check signers fundcanary canarybundle
+STEPS=(node usdc gas standins predict stageA stageB bundle1 fundsafe bundle2 signers check fundcanary canarybundle
   canary fundtrader trade converge crank claim dryrun unpause)
 if [[ "${1:-}" == all ]]; then
   for s in "${STEPS[@]}"; do echo "== $s"; "step_$s"; done

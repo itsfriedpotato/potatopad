@@ -879,7 +879,7 @@ contract IA3DeployChecksTest is Test {
 
     /// @notice IA-F3b Q1 (M's answer, IA-M2): wherever `addresses.safe` is set, a null `addresses.safeCreationTx` is
     ///         refused, at every entry point. (1) In memory: `_requireNonNull` and `_requireReady` refuse it; a null
-    ///         Safe is still refused first. (2) At load: the anvil rehearsal config names a Safe and records no creation
+    ///         Safe is still refused first. (2) At load: the anvil rehearsal config has a nonzero placeholder Safe and no creation
     ///         transaction; each of the 12 script entry points (both stages and their predictions, the Safe bundle, both
     ///         checkers, the five canary scripts) refuses it. (3) The committed config (Safe null) still loads. (4) The
     ///         decoder: null is 0, a hash is itself, anything else refuses.
@@ -897,7 +897,7 @@ contract IA3DeployChecksTest is Test {
 
         string memory anvil = string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.anvil.json");
         string memory json = vm.readFile(anvil);
-        assertTrue(abi.decode(vm.parseJson(json, ".addresses.safe"), (address)) != address(0), "anvil: a Safe");
+        assertTrue(abi.decode(vm.parseJson(json, ".addresses.safe"), (address)) != address(0), "anvil: a nonzero placeholder");
         assertEq(h.hash(json, ".addresses.safeCreationTx"), bytes32(0), "anvil: no creation transaction");
         vm.expectRevert(bytes(SAFE_CREATION_TX_NULL));
         h.load(anvil);
