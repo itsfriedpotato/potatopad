@@ -264,6 +264,26 @@ describe("audit step 3a: phase 1 (correctness)", () => {
   });
 });
 
+describe("audit step 3a: found by the soak", () => {
+  test("F-4: processes that open a fresh database at the same moment all migrate it (crank and api start together)", { timeout: 60_000 }, async () => {
+    const { spawn } = await import("node:child_process");
+    const child = join(here, "../fakes/store-open-child.ts");
+    for (let trial = 0; trial < 5; trial++) {
+      const dir = tmpDir("step3a-f4-"), db = join(dir, "k.sqlite");
+      try {
+        const codes = await Promise.all(Array.from({ length: 4 }, () => new Promise<number | null>((resolve) => {
+          const p = spawn(process.execPath, ["--no-warnings", child, db], { stdio: "ignore" });
+          p.on("close", (code) => resolve(code));
+        })));
+        assert.deepEqual(codes, [0, 0, 0, 0], `trial ${trial}: a concurrent open failed to migrate`);
+        const s = Store.open(db);
+        assert.equal(s.db.all("SELECT version FROM schema_migrations").length, 17);
+        s.close();
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    }
+  });
+});
+
 describe("audit step 3a: phase 2 (liveness)", () => {
   const telegram = { url: "https://example.invalid/bot-test/sendMessage", kind: "telegram" as const, chatId: "1" };
   const ok = () => new Response('{"ok":true}', { status: 200 });

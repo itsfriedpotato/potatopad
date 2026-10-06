@@ -92,10 +92,18 @@ export class Store {
   static open(path: string, opts: { migrationsDir?: string; now?: () => number } = {}): Store {
     const db = new NodeSqliteDb(path);
     try {
-      db.exec("PRAGMA journal_mode = WAL");
+      // Audit F-4 (fixed in step 3a): busy_timeout first, so a concurrent open waits instead of failing at once.
+      db.exec("PRAGMA busy_timeout = 5000");
+      // Switching a fresh file to WAL can answer SQLITE_BUSY without consulting the busy handler while another
+      // process does the same: retry for up to the busy timeout.
+      for (let waited = 0; ; waited += 50) {
+        try { db.exec("PRAGMA journal_mode = WAL"); break; } catch (e) {
+          if (!/locked|busy/i.test((e as Error).message) || waited >= 5_000) throw e;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+        }
+      }
       db.exec("PRAGMA synchronous = FULL");
       db.exec("PRAGMA foreign_keys = ON");
-      db.exec("PRAGMA busy_timeout = 5000");
       const mode = db.get<{ journal_mode: string }>("PRAGMA journal_mode");
       if (path !== ":memory:" && mode?.journal_mode !== "wal") throw new StoreError(`journal_mode is ${mode?.journal_mode}, expected wal`);
       const ic = db.get<{ quick_check: string }>("PRAGMA quick_check");
@@ -120,6 +128,14 @@ export class Store {
     for (const f of files.slice(done.length)) {
       db.exec("BEGIN IMMEDIATE");
       try {
+        // Audit F-4 (fixed in step 3a): another process opening the same file (crank and api start together)
+        // may have applied this migration since `done` was read. Re-read under the write lock and skip it.
+        const already = db.get<{ sha256: string }>("SELECT sha256 FROM schema_migrations WHERE version = ?", f.version);
+        if (already) {
+          if (already.sha256 !== f.sha256) throw new Error(`changed after it was applied (sha256 ${already.sha256.slice(0, 12)}… → ${f.sha256.slice(0, 12)}…); write a new migration instead`);
+          db.exec("COMMIT");
+          continue;
+        }
         db.exec(f.sql);
         db.run("INSERT INTO schema_migrations (version, name, sha256, applied_at) VALUES (?, ?, ?, ?)", f.version, f.name, f.sha256, now());
         db.exec("COMMIT");
