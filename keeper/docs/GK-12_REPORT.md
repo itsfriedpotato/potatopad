@@ -16,7 +16,7 @@ Portal 9 has no deployed address in the provided handoff; no live launch census 
 - 18 action kinds cover GK0 §2.1, including creator overloads, retryLock, sweepNativeDust and optional bond functions. Decoded proofs support alternative crank events, both required groups, creator activity exclusions, target identities and deferred outcomes. Silent no-event receipts never prove completion.
 - Single-action GK-2 GasPlanner integration using ABI calldata; no invented production gas constants.
 
-Source corrections to GK0 Appendix A: retryLock can emit LockDeferred (not only Locked); sweepNativeDust emits NativeDustSwept; basket distribute can emit BasketUnwrapped or BasketUnwrapFailed instead of Distributed for the basket itself. Pins include these real signatures.
+Source corrections to GK0 Appendix A: retryLock can emit LockDeferred (not only Locked); sweepNativeDust silently returns when dust is zero; otherwise emits NativeDustSwept with per-recipient payment booleans; basket distribute can emit BasketUnwrapped or BasketUnwrapFailed instead of Distributed for the basket itself. Pins include these real signatures.
 
 ## Requirement → evidence
 
@@ -40,3 +40,8 @@ Strict typecheck and 9/9 focused tests pass. Full keeper regression: 138/138 tes
 2. GK-15/R13: actual contract/vault simulation and per-action gas measurement; one action per transaction until then.
 3. Operator supplies addresses/deployment block/RPC and confirmations. Existing HANDOFF blanks remain; P9-specific rows appended.
 4. No contract gas/size gate changed or measured. Canonical Portal audit index/changelog reconciliation belongs to the parent integration commit; this scoped table is the keeper evidence map.
+
+
+## Adversarial review correction GK12-R1-01 (Medium)
+
+Parent review identified that `NativeDustSwept` is not proof of payment when either native recipient refuses the send. Source re-opened at `3dab81ac:contracts-portal9/src/ArgusV6FeeRouter.sol:146-153`: zero dust silently returns, non-zero dust logs both independent payment booleans. Added silent condition to action metadata; semantic verifier returns deferred when either boolean is false. Focused regression covers no event (zero dust), both paid, each single-recipient refusal, and both refused. Strict typecheck and 10/10 focused tests pass after fix (previous full regression 138/138 remains prior-fix evidence). Source/test formatting expanded for review. Native-dust receipt statuses now distinguish execution from completed payment; the next planner pass must read the remaining balance.
