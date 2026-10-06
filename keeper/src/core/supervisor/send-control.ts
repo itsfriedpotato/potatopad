@@ -19,7 +19,7 @@ export class SendControl {
                 return true;
             if (raw.modules[module] !== true)
                 return false;
-            return module === "ops" || (module === "holders" && maySend(cfg,"p6p7")) || ((module === "p6p7" || module === "p9") && maySend(cfg, module));
+            return module === "ops" || module === "holders" || ((module === "p6p7" || module === "p9") && maySend(cfg, module));
         }
         catch {
             return false;

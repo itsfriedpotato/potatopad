@@ -42,6 +42,14 @@ test('live send control rereads module and global pauses; malformed/missing file
     for (const malformed of [{send:false,modules:{p6p7:true}}, {send:true,modules:{p6p7:'true'}}, {send:true,modules:{typo:true}}, {send:true,modules:{p6p7:true},typo:1}]) {
       set(malformed); assert.equal(control.allowed('p6p7'),false);
     }
+    writeFileSync(join(modules,'p6p7.yaml'),'mode: OFF\nsend: false\nparams: {}\n');
+    writeFileSync(join(modules,'p9.yaml'),'mode: CRANK\nsend: true\nparams: {}\n');
+    set({send:true,modules:{holders:true,p6p7:false,p9:true}});
+    assert.equal(control.allowed('holders'),true);
+    assert.equal(control.allowed('p6p7'),false);
+    assert.equal(control.allowed('p9'),true);
+    set({send:true,modules:{holders:false,p6p7:false,p9:true}});
+    assert.equal(control.allowed('holders'),false);
     writeFileSync(file,'{'); assert.equal(control.allowed(),false);
     rmSync(file); assert.equal(control.allowed('ops'),false);
   } finally { rmSync(dir,{recursive:true,force:true}); }

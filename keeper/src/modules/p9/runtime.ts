@@ -1,3 +1,5 @@
+import { windowedReadRpc } from './rpc.ts';
+import type { RpcPool } from '../../core/rpc/pool.ts';
 import { P9FactoryFollower } from './factories.ts';
 import type { FactoryConfig } from './factories.ts';
 import { isAddress, zeroAddress } from 'viem';
@@ -12,7 +14,7 @@ import { P9Simulator, createP9Verifier } from './simulation.ts';
 
 /** Explicit operator deployment bindings. Undefined configuration means disabled. */
 export function createP9Runtime(input: {
-    rpc: ReadRpc;
+    rpc: ReadRpc & Partial<Pick<RpcPool, 'getLogs'>>;
     store: Store;
     params: unknown;
     wallets: readonly Address[];
@@ -44,7 +46,8 @@ export function createP9Runtime(input: {
             throw Error('invalid/duplicate P9 floor address');
         floorRaw[quote.toLowerCase()] = integer(value, 'floorRaw');
     }
-    const reader = new P9Reader(input.rpc, address('portal'));
+    const rpc = windowedReadRpc(input.rpc);
+    const reader = new P9Reader(rpc, address('portal'));
     const store = new P9Store(input.store);
     const addresses = {
         executor: address('executor'), router: address('router'), creatorRegistry: address('creatorRegistry'),
@@ -54,7 +57,7 @@ export function createP9Runtime(input: {
     if (typeof creatorEpochPage !== 'number') throw Error('P9 creatorEpochPage must be an integer');
     const planner = new P9Planner(reader, store, addresses, input.wallets, {
         floorRaw, rateBlocks: 10n, bucketWindow: 1200n, creatorEpochPage,
-    }, new P9Simulator(input.rpc, input.maxGas));
+    }, new P9Simulator(rpc, input.maxGas));
     const module = new P9Module(planner);
     const bindings = params.dexFactories ?? [];
     if (!Array.isArray(bindings)) throw Error('P9 dexFactories must be an array');
@@ -67,6 +70,6 @@ export function createP9Runtime(input: {
         return { address: binding.address.toLowerCase() as Address, kind: binding.kind as FactoryConfig['kind'],
             fromBlock: integer(binding.fromBlock, 'factory fromBlock') };
     });
-    return { module, store, reader, deploymentBlock, verifier: createP9Verifier(input.rpc),
+    return { module, store, reader, deploymentBlock, verifier: createP9Verifier(rpc),
         factories: new P9FactoryFollower(module, factories) };
 }
