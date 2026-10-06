@@ -5,6 +5,41 @@ and nothing is removed until it is filled, with who filled it and when.
 
 Format: one row per blank. *Source* is the run that created it. *Blocks* is what cannot happen until it is filled.
 
+## 0. Reconciliation against the code (2026-10-06, branch `codex/argus-gk5`)
+
+Every numbered row below was re-checked against the code on this branch. Population: **27 rows** (H1–H22 and
+P9-H1–P9-H5), counted from this file's tables. Each row gets exactly one class:
+
+- **DONE**: implemented and tested here. File:line and the proving test are cited.
+- **POTATO INPUT**: a real external blank (host, keys, RPC, Telegram, addresses, cutover, live runs, the team's
+  answers). No code can fill it.
+- **ENGINEERING GAP**: code still owed.
+
+| Class | At session start | After this session | Rows now |
+|---|---|---|---|
+| DONE | 4 | 5 | H17, H19, H21, P9-H2, P9-H3 |
+| POTATO INPUT | 21 | 21 | H1–H16, H18, H20, P9-H1, P9-H4, P9-H5 |
+| ENGINEERING GAP | 2 | 1 | H22 (partly closed; remainder below) |
+
+| Row | Class | Evidence or what is missing |
+|---|---|---|
+| H1–H7 | POTATO INPUT | Host + volume, fresh keys, password file, paid RPC, send endpoints, gas ceilings, Telegram/webhook. |
+| H8, H9 | POTATO INPUT | Keeper address for the deploy config (from H2); legacy-keeper cutover order (M). |
+| H10 | POTATO INPUT | The 72 h SEND=0 run. Offline tests cannot stand in for it. |
+| H11, H12 | POTATO INPUT | Team answers: live Portal 7 converter; who runs Portal 8. |
+| H13–H16 | POTATO INPUT | Code exists. The blank is the measurement on the paid/send endpoints at the first host start (`scripts/probe.ts`; first SEND=0 logs; first live send for H15/H16). |
+| H17 | DONE | `src/core/sender/resume.ts` (request), `scripts/lane-resume.ts` (operator CLI), `src/core/sender/index.ts:342,355` (lane applies it on tick), `migrations/012.sql`. Tests: `test/lane-resume.test.ts:27,78,108`. |
+| H18 | POTATO INPUT | Full P7 census and pinned historical state on the paid endpoint. |
+| H19 | DONE | `src/core/supervisor/crank.ts:31-32` (separate `tail` and `full` loops), `src/modules/p6p7/census.ts:15-16,30,58` (distinct locks). Tests: `test/operations.test.ts:127`, `test/p6p7.test.ts:178`. |
+| H20 | POTATO INPUT | Re-measure the rpc.mainnet.arc.io topic cap. The probe returned HTTP 429. |
+| H21 | DONE | `src/modules/p6p7/runtime.ts:60,145` use `createQuotePricer` (on-chain pools → DefiLlama → last good ≤ 24 h, R-PRC-1). `src/core/pricer/index.ts:42` serves last-good only from `pool`/`defillama` rows, never from imports or fixtures. Tests: `test/planner.test.ts:70,186`. |
+| H22 | ENGINEERING GAP | Closed here for Portal 9 discovery and holder scans (`src/modules/p9/module.ts:37,51,84`; tests `test/p9-actions.test.ts:161,192`). Still owed: P6/P7 registry orphan rollback, P9 factory and monitor cursor recovery. Details in §6. |
+| P9-H1 | POTATO INPUT | Deployed Portal 9 addresses, deployment block, confirmation policy. |
+| P9-H2 | DONE | `src/modules/p9/module.ts:30-46` pages `P9Reader` into `p9_launches` with an atomic cursor and anchor (`src/modules/p9/persistence.ts:40`). It is wired in `src/processes/crank.ts:165`. Tests: `test/p9-actions.test.ts:38,333`. |
+| P9-H3 | DONE | A P9 action without the semantic verifier is refused before signing (`src/core/sender/index.ts:221-222`). A P9 action without final-gas preflight is refused (`:479`). P9 receipts go only through `verifyP9`/`proveAction`, never the topic-only `verifyReceipt` (`:548`). The production plugin is `createP9Verifier` (`src/modules/p9/simulation.ts:44`), installed at `src/processes/crank.ts:85`. Tests: `test/p9-sender.test.ts:16,43,97`, `test/p9-actions.test.ts:239`, `test/rehearse-p9.test.ts:52`. |
+| P9-H4 | POTATO INPUT | Real-vault and deployed-contract gas (Redbullish vault, GK-15 against the real deployment). |
+| P9-H5 | POTATO INPUT | `scripts/vendor-p9.ts` and the drift tests exist. The blank is the final contract commit to re-vendor against. |
+
 ## 1. Infrastructure and secrets (Potato's side)
 
 | # | Blank | Source | Blocks | Notes |
@@ -37,11 +72,15 @@ Each was built and tested on anvil and the simulated chain. None was measured on
 | H14 | `eth_getTransactionCount(addr, "pending")` served | The mempool-conflict guard is skipped (best effort); nothing else changes. |
 | H15 | Legacy (type 0) transactions, as `service/` sends them | Keep. Type 2 would refund the price headroom; it waits until it is measured on Arc. |
 | H16 | Replacement bump accepted at +15% (`bumpPct`) | Arc's node may need more; a refused bump is recorded `dropped` and the original stays pending. |
-| H17 | **Operator command to resume a halted lane** (`Lane.resume()`) | GK-5 must expose it (CLI or authed `/status` action). Until then a second-sender halt needs a code-level call. |
+| H17 | ~~Operator command to resume a halted lane~~ **DONE 2026-10-06** | `node scripts/lane-resume.ts --wallet 0x… --ack-nonce N --operator NAME --reason "…"` (with `KEEPER_DB_PATH`, `KEEPER_CHAIN_ID`) files a durable request. It makes no RPC call and opens no key. The owning crank/holder lane applies it on its next tick only if all of these hold: a second-sender alert is firing for that wallet; the lane holds the lease; none of its own nonces is unresolved; the live `latest` nonce equals N; and no foreign transaction is still pending. Floor, alert and request change atomically; anything else is refused with what was observed (`--status`). **Operator procedure:** stop the other sender, read the chain nonce, then file. |
 
-## 4. CI (proposed, not added)
+## 4. CI: `.github/workflows/keeper.yml` (added 2026-10-06; supersedes the proposal below)
 
-M's call (GK-1 answer 5): no workflow is added by the GK runs. This is the proposal for Potato.
+M's later instruction (2026-10-06) added the workflow: pull requests into `arc-chain` with no paths filter (same
+reasoning as `contracts-ark.yml`), Node 24.11.0 (the Docker pin), `npm ci`, typecheck, `npm test`, `npm run test:a6`,
+anvil from foundry v1.7.1, actions pinned by commit SHA. On a runner `test/ledger.test.ts`'s real-snapshot test is
+**skipped** (the snapshot lives outside the repository). It has not yet run on GitHub. A push needs a token with the
+`workflow` scope. The historical proposal follows.
 
 **The cost to know first.** `contracts-ark.yml` runs on **every** pull request by design. Its comment says a path
 filter on a required check is a hole. So every keeper PR also pays for the forge lane. The proposal below does not
@@ -94,21 +133,21 @@ It has no network access to Arc and no secrets. The mainnet probe stays a manual
 
 | # | Blank / integration item | Blocks | Evidence / behavior |
 |---|---|---|---|
-| H18 | Paid endpoint's pinned historical-state support and full P7 census capacity | Full-deployment GK-3 acceptance / GK-6 | Measured 179,063 P7 +323 P6 launches. Recorded full P6 and newest3,000 P7 at24,482,332; all5 bucket comparisons matched independent dRPC exactly. Older176,063 P7 launches were not read in this bounded verification. |
-| H19 | GK-5 independently schedule tail and full census | Runtime backstops | `Census.tick` is newest3,000/90s; `fullCensus` is initial/daily/head-gap. Distinct locks prevent an hour-long full scan from blocking a tail pass. `restored()` makes zero RPC calls. |
-| H20 | Re-measure rpc.mainnet.arc.io topic cap | RPC capability confirmation | Probe plus minimal1-block controls all returned HTTP429 (even1 topic). The historical-32012 message is still unverified; existing topic ladder already includes10. |
-| H21 | Live price source wiring (GK-4) | Economic planner | Quote decimals and raw token-side amounts are present. Captured fixture valuation uses explicitly historical constant prices; do not deploy those constants as current prices. Token-side cap/valuation remains GK-4. |
-| H22 | Operator reconciliation policy for an enumeration-index replacement | Reorg recovery | Same-count replacement, repeated page, and shrinking tokenCount fail closed; registry never silently accepts orphan/replaced index records. Automated canonical reorg rollback is not yet supplied. |
+| H18 | **POTATO INPUT.** Paid endpoint's pinned historical-state support and full P7 census capacity | Full-deployment GK-3 acceptance / GK-6 | Measured 179,063 P7 +323 P6 launches. Recorded full P6 and newest3,000 P7 at24,482,332; all5 bucket comparisons matched independent dRPC exactly. Older176,063 P7 launches were not read in this bounded verification. |
+| H19 | **DONE (GK-5).** Tail and full census scheduled independently | — | `runCrank` runs separate `tail` (1 s loop, 90 s gate) and `full` (30 s loop, daily/head-gap gate) loops (`src/core/supervisor/crank.ts:31-32`); distinct locks in `census.ts`. Tests: `operations.test.ts` "long full census does not starve tail, sends, observations or heartbeat"; `p6p7.test.ts` "failed full census leaves a persisted reconciliation request, tail is independently callable". |
+| H20 | **POTATO INPUT.** Re-measure rpc.mainnet.arc.io topic cap | RPC capability confirmation | Probe plus minimal1-block controls all returned HTTP429 (even1 topic). The historical-32012 message is still unverified; existing topic ladder already includes10. |
+| H21 | **DONE (GK-4).** Live price source wiring | — | `P6P7Runtime` prices through `createQuotePricer`: verified on-chain v3/v4 pools, then DefiLlama `prices/current`, then last good ≤ 24 h (R-PRC-1). No historical constant reaches runtime. Last-good reads only `pool`/`defillama` rows, and the fixture prices live only in the labelled `scripts/gk4-parity.ts` evidence. Tests: `planner.test.ts` "pricing order … lastgood expiry and no hardcoded USD"; "real sevenquote source replay … no historical constants". |
+| H22 | **ENGINEERING GAP (partly closed 2026-10-06).** Automated canonical reorg recovery | Unattended reorg recovery | **Closed:** Portal 9 discovery re-anchors automatically when every persisted launch is unchanged at the new head; a P9 holder scan whose anchor left the chain rescans from the deployment block with membership kept (tests: `p9-actions.test.ts` "H22: …"). The holder lane (GK-7) and ledger (GK-11) already rebuild. **Still owed:** (a) P6/P7 `registry_positions` orphan replacement and a shrinking `tokenCount` still fail closed and wedge the tail. An automated fix must delete an orphaned launch's targets, observations and holder jobs, so **M must rule on the policy first**. (b) P9 factory-candidate and monitor cursors (`factories.ts`, `monitor.ts`) still refuse on a hash change. (c) A P9 launch the canonical chain replaced still needs an operator. Estimate: (b) ≈ 0.5 run; (a) ≈ 1 run after the ruling. |
 
 ## 7. GK-12 Portal 9 read-side inputs (2026-10-06)
 
 | ID | Blank / integration work | Blocks |
 |---|---|---|
-| P9-H1 | Deployed Portal/executor/router/registry/desk/line-control addresses, deployment block, chain identity and confirmation/reorg policy. Undefined Portal is explicitly `not-configured`; a configured address without code is an error. | Live discovery; never report synthetic vectors as live acceptance. |
-| P9-H2 | GK-13 integrates `P9Reader` pages into the persisted registry/cursors, rebuilding on canonical-chain regression. Supply a confirmed numeric block to every snapshot. `launchLogs` accepts bounded ranges supplied by the capability-aware caller. | Production discovery/recovery. |
-| P9-H3 | GK-13 attaches `proveAction` to receipt handling. Core GK-2 topic-only verifier cannot express Cranked OR CrankSkipped per group or data-level creator inactivity. Do not dispatch P9 work through that verifier alone. | Sending Portal 9 actions. |
-| P9-H4 | Measure each actual contract action and vault gas floor in GK-15 / real-vault R13. GK-12 sim gas vectors are integration checks, not deployment measurements. Keep one action per transaction. | Crank bundling and production gas sizing. |
-| P9-H5 | Re-vendor/check ABIs on every contract merge. `scripts/vendor-p9.ts` verifies every first-party compiler input against the pinned git commit, writes hashes plus selectors/topics. Review pin changes; tests do not establish that a newer contract deployment still matches the old pin. | Contract upgrade/release integration. |
+| P9-H1 | **POTATO INPUT.** Deployed Portal/executor/router/registry/desk/line-control addresses, deployment block, chain identity and confirmation/reorg policy. Undefined Portal is explicitly `not-configured`; a configured address without code is an error. | Live discovery; never report synthetic vectors as live acceptance. |
+| P9-H2 | **DONE (GK-13/GK-5).** `P9Module.discover` pages `P9Reader` into `p9_launches` with an atomic cursor and block anchor, called each pass by `src/processes/crank.ts`. Since 2026-10-06 it re-anchors automatically after a reorg that left the registry unchanged (H22). | — |
+| P9-H3 | **DONE (GK-13).** Every `p9` action and receipt goes through the semantic verifier (`verifyP9` → `proveAction`). The lane refuses to sign P9 work without that verifier or without the final-gas `eth_simulateV1` preflight (`createP9Verifier`). A receipt included without the plugin stays `no-proof` after restart. Tests: `p9-sender.test.ts`, `p9-actions.test.ts` "production P9 verifier …", `rehearse-p9.test.ts`. | — |
+| P9-H4 | **POTATO INPUT.** Measure each actual contract action and vault gas floor in GK-15 / real-vault R13. GK-12 sim gas vectors are integration checks, not deployment measurements. Keep one action per transaction. | Crank bundling and production gas sizing. |
+| P9-H5 | **POTATO INPUT** (final contract commit). Re-vendor/check ABIs on every contract merge. `scripts/vendor-p9.ts` verifies every first-party compiler input against the pinned git commit, writes hashes plus selectors/topics. Review pin changes; tests do not establish that a newer contract deployment still matches the old pin. | Contract upgrade/release integration. |
 
 Silent no-op policy: pre-read known-empty retryLock / withdrawRouterFees / already-excluded markPool / optional bond refresh and skip dispatch. A missing event after dispatch is **no-proof**, even if an earlier pre-read was empty. A LockDeferred or BasketUnwrapFailed receipt is **deferred**, not successful completion. Creator claims require both `selfActive` and `byCreatorOfRecord` false, and match token, leg, payee and caller; GK-13 enumerates each expected leg for multi-leg calls. Optional bond refresh remains off unless enabled by the operator's final policy.
 
@@ -124,13 +163,13 @@ Production P9 lane plugin is `createP9Verifier(pool)` from `modules/p9/simulatio
 
 Native ops API: `nativeTopup(recipient,value)` and `nativeTopupVerifier` from `core/topup/index.ts`. The existing sender gate still controls all signing/broadcasting; root must additionally enable only its configured ops process. Positive value is refused outside the explicit native topup kind. Durable value survives replacements and resets to zero on cancel. A receipt transaction hash mismatch is a refusal.
 
-Open work: parent runtime wiring; configured-factory deployment/schema verification; GK14 monitoring; live/deployed GK15 and actual-vault acceptance. No live Portal9 instances measured by this slice. Optional bond refresh remains disabled. Independent reviews still required before push.
+Since done (2026-10-06 reconciliation): parent runtime wiring (`src/processes/crank.ts`), GK14 monitoring, independent reviews, and the push to PR #142. Still open: configured-factory deployment/schema verification, live/deployed GK15 and actual-vault acceptance. No live Portal9 instances measured by this slice. Optional bond refresh remains disabled.
 
 O6 extension: `createP9Runtime` also returns `factories`. Optional `params.dexFactories` entries require address, explicit schema kind (`v2`, `v3`, `cl`, `algebra`), and decimal-string fromBlock. Run `factories.tick(confirmedBlock)` then pass `factories.candidates(launch.token)` into `module.plan`. Four upstream event ABI/topic hashes are pinned in `abi/p9/FACTORY_SOURCES.json`. No implicit factory enumeration/schema guessing; omitted configuration disables this watcher. Migration006 queues candidates atomically with scan checkpoints, and migration005 is copied byte-identical from parent. All four schemas have synthetic tests; no deployed-factory acceptance claim.
 
 ## 9. GK-4 planner/pricer integration (2026-10-06)
 
-See `docs/GK-4_REPORT.md` and requirement map. GK-5 consumes Census.onStates, createQuotePricer, readLaunchPrice, enqueueState, dispatch, reconcileJournal. Ignore older full-pass states after newer tail observations; recover reservations only during single-owner startup. Prices are live factories with bounded fallback, never historical fixture constants. Full deployment179,386 versus recorded3,323 stays explicit. Same-pin independent target parity5/5; three ARGUS action forks proved. Native-USDC fork fidelity remains limited; direct claim read succeeds on actual RPC. Two reviews and runtime integration remain required. No dependencies added. Sender gate edits now owned by parent; do not overwrite its module-aware guard changes.
+See `docs/GK-4_REPORT.md` and requirement map. GK-5 consumes Census.onStates, createQuotePricer, readLaunchPrice, enqueueState, dispatch, reconcileJournal. Ignore older full-pass states after newer tail observations; recover reservations only during single-owner startup. Prices are live factories with bounded fallback, never historical fixture constants. Full deployment179,386 versus recorded3,323 stays explicit. Same-pin independent target parity5/5; three ARGUS action forks proved. Native-USDC fork fidelity remains limited; direct claim read succeeds on actual RPC. Runtime integration is in `P6P7Runtime` (`src/modules/p6p7/runtime.ts`), driven by `src/processes/crank.ts`. No dependencies added. Sender gate edits now owned by parent; do not overwrite its module-aware guard changes.
 
 
 ### GK7 second-review recovery fixes
