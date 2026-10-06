@@ -129,8 +129,11 @@ jobs:
           out=$(run --env KEEPER_SEND=0)
           echo "$out"
           test "$out" = '{"chainId":5042,"endpoints":1,"modules":["p6p7"],"wallets":{"crank":0,"holder":0,"hub":0},"send":false}'
-          # The gate is live inside the image: SEND=1 must be refused.
-          if run --env KEEPER_SEND=1; then echo "handoff-check accepted KEEPER_SEND=1"; exit 1; fi
+          # The gate is live inside the image: the same config with SEND=1 must be refused BY THE
+          # CHECK (its own failure line), not by docker or a missing file.
+          if refused=$(run --env KEEPER_SEND=1 2>&1); then echo "handoff-check accepted KEEPER_SEND=1"; exit 1; fi
+          echo "$refused"
+          case "$refused" in *"handoff check failed:"*) ;; *) echo "SEND=1 failed for another reason"; exit 1 ;; esac
       # The operator CLIs (H22 quarantine, H17 lane resume) open the store on the mounted volume.
       - name: Open the store on the throwaway volume through the operator CLIs
         run: |
