@@ -30,7 +30,7 @@ The exact remaining blanks are in [`HANDOFF.md`](../HANDOFF.md), H1–H22 and P9
 
 - Finish the 72-hour SEND=0 comparison required by GK-6, with actual paid RPC and persistent restart state. Verify complete Portal 6/7 enumeration rather than treating the recorded newest-3,000 sample as a full census.
 - Generate fresh host-owned keystores, mount password files read-only, and prove crank/holder paths and wallet addresses are disjoint. Keep the hub key separate. Record every address and role in `operations.json`.
-- Resolve H11/H12 (live Portal 7 converter and Portal 8 keeper), the legacy-keeper overlap, send endpoint capabilities H13–H16, and a reviewed operator recovery for H17. `Lane.resume()` exists in code but no operator CLI/API was verified for this draft.
+- Resolve H11/H12 (live Portal 7 converter and Portal 8 keeper), the legacy-keeper overlap, send endpoint capabilities H13–H16, and a reviewed operator recovery for H17. `Lane.resume()` exists only inside each sender process. The authenticated API runs in a separate process and exposes GET status only. Editing the SQLite alert or nonce floor from an external script would bypass the lane's live state and is **not** a recovery procedure; H17 needs a reviewed, wallet-specific control path and a second-sender restart test before sending.
 - Re-vendor Portal 9 ABIs against the final contract commit; install actual deployed addresses, vault, gas floors, and monitor policy. The local seven-launch Anvil rehearsal with MockLockVault is not a live or real-vault pass.
 - Audit the complete PR diff and run the combined Portal 9 + Keeper gates. Independent contract/security audit and live canary are still required. Enabling sends or cutover is an M/Potato action after these checks.
 
