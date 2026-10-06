@@ -32,6 +32,7 @@ import type { LaunchInfo } from "./lib/chain.ts";
 import { fidelity } from "./lib/fidelity.ts";
 import { ANVIL_ADDRESSES, ANVIL_KEYS, assertSoakTarget } from "./lib/guard.ts";
 import { writeKeystore } from "./lib/keystore.ts";
+import { startAlertSink } from "./lib/alert-sink.ts";
 import { DockerRuntime, LocalRuntime } from "./lib/runtime.ts";
 import type { Runtime, Sample } from "./lib/runtime.ts";
 import type { Faults } from "./lib/proxy.ts";
@@ -49,6 +50,8 @@ const { values: a } = parseArgs({ options: {
   rates: { type: "string", default: "" }, "burst-at": { type: "string", default: "30m" }, "burst-size": { type: "string", default: "300" },
   "reorgs-per-hour": { type: "string", default: "2" }, "drain-timeout": { type: "string", default: "15m" }, "sample-s": { type: "string", default: "10" },
   out: { type: "string" }, only: { type: "string" }, image: { type: "string", default: "argus-keeper-soak:local" }, "no-build": { type: "boolean" }, "initial-launches": { type: "string", default: "5" }, "latency-ms": { type: "string", default: "0" }, endpoints: { type: "string", default: "1" },
+  // Audit step 3a (A-1): blocks before an inclusion settles. Above the depth-5 reorgs the chaos run injects.
+  "confirm-depth": { type: "string", default: "6" },
 } });
 const dur = (s: string): number => { const m = /^(\d+(?:\.\d+)?)(ms|s|m|h)?$/.exec(s); if (!m) throw new Error(`bad duration ${s}`); return Number(m[1]) * ({ ms: 1, s: 1e3, m: 6e4, h: 36e5 }[m[2] ?? "s"]!); };
 const bytes = (s: string): number => { const m = /^(\d+)([kmg])?$/i.exec(s); if (!m) throw new Error(`bad size ${s}`); return Number(m[1]) * ({ k: 1024, m: 1024 ** 2, g: 1024 ** 3 }[(m[2] ?? "").toLowerCase()] ?? 1); };
@@ -147,8 +150,10 @@ logEvent("anvil", { url: anvil.url, runtime: a.runtime });
 let proxyProc: ChildProcess | undefined;
 const extraProxies: ChildProcess[] = [];
 let runtime: Runtime | undefined;
+let alertSink: Awaited<ReturnType<typeof startAlertSink>> | undefined;
 const cleanup = async () => {
   try { await runtime?.stop(); } catch { /* best effort */ }
+  try { await alertSink?.close(); } catch { /* best effort */ }
   if (DOCKER) { for (const c of [KEEPER_CONTAINER]) { try { docker("rm", "-f", c); } catch { /* gone */ } } }
   proxyProc?.kill("SIGTERM");
   for (const pp of extraProxies) pp.kill("SIGTERM");
@@ -219,8 +224,13 @@ try {
   writeFileSync(join(cfgDir, "send.json"), JSON.stringify({ send: true, modules: { p9: true } }));
   const apiPort = DOCKER ? 8787 : await freePort();
   const API = dockerParts?.api ?? `http://127.0.0.1:${apiPort}`;
+  // Audit step 3a (G-8, G-7): a sending crank needs a working alert channel. Loopback HTTPS stand-in, local runtime only.
+  if (DOCKER) throw new Error("docker runtime: the loopback alert-channel stand-in (soak/lib/alert-sink.ts) is local-only; a sending crank refuses to start without one (audit G-8)");
+  const sink = await startAlertSink(cfgDir);
+  alertSink = sink;
+  writeFileSync(join(cfgDir, "webhook.json"), JSON.stringify({ kind: "telegram", url: sink.url, chatId: "1" }), { mode: fileMode });
   writeFileSync(join(cfgDir, "operations.json"), JSON.stringify({ apiTokenFile: kp("api-token"), port: apiPort, wallets: keeperAddrs.map(address => ({ address, role: "crank", gasFloorWei: "0" })),
-    sendControlFile: kp("send.json"), p9MonitorFile: kp("p9-monitor.json") }, null, 1));
+    sendControlFile: kp("send.json"), p9MonitorFile: kp("p9-monitor.json"), webhookFile: kp("webhook.json") }, null, 1));
   writeFileSync(join(cfgDir, "p9-monitor.json"), JSON.stringify({ identityClaims: d.identity, deploymentBlock: String(d.deploymentBlock), identityLargeRaw: { [d.quote]: "1000000" }, routerPendingRaw: { [d.quote]: "1000000000" },
     maxTxAgeMs: 600000, maxPassAgeMs: 600000, identityPollMs: 5000, identityHeadLookbackBlocks: "100", readers: {}, priceFactories: [] }, null, 1));
   writeFileSync(join(cfgDir, "modules", "p9.yaml"), [
@@ -235,6 +245,7 @@ try {
     KEEPER_RPC_URLS: PROXY, KEEPER_RPC_SEND_URLS: PROXY, KEEPER_RPC_TIMEOUT_MS: "5000", KEEPER_MODULES_DIR: kp("modules"),
     KEEPER_KEYSTORES: keystores.join(","), KEEPER_PASSWORD_FILE: kp("keystore-password"),
     KEEPER_MAX_GAS: "3000000", KEEPER_MAX_GAS_PRICE_WEI: "200000000000", KEEPER_TX_DROP_MS: a["drop-ms"], KEEPER_OPERATIONS_FILE: kp("operations.json"),
+    KEEPER_CONFIRM_DEPTH: a["confirm-depth"], NODE_EXTRA_CA_CERTS: sink.caFile,
   };
   if (DOCKER) {
     const { PATH: _p, ...rest } = keeperEnv;
@@ -792,6 +803,9 @@ try {
     restarts: rt.restarts, oomKills: rt.oomKills,
   };
   report.keeperAlerts = q("SELECT key, severity, state, count(*) n FROM alerts GROUP BY key, severity, state ORDER BY severity, key LIMIT 200");
+  // G-1: what the channel actually received (the loopback stand-in counts every message).
+  report.alertsDelivered = { ...sink.stats(), alertRows: q1<{ n: number }>("SELECT count(*) n FROM alerts WHERE key NOT LIKE 'condition:%'")!.n,
+    perHour: Math.round(sink.stats().messages / Math.max(elapsedH, 1 / 60)) };
   report.journal = q("SELECT module, kind, state, count(*) n FROM tx_journal GROUP BY module, kind, state ORDER BY n DESC");
   report.loopFailures = countLoopFailures(join(OUT, "keeper.log"));
   report.runtimeEvents = rt.events;
