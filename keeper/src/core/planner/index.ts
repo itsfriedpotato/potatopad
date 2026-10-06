@@ -52,7 +52,7 @@ export class Planner {
         const actionable = input.hasValue && (input.valueUsd >= this.options.floorUsd || (input.valueUsd === 0 && input.floorEligible));
         const key = [input.module, input.kind, input.token.toLowerCase()];
         if (!actionable) {
-            this.store.db.run('DELETE FROM targets WHERE module=? AND kind=? AND token=?', ...key);
+            this.store.db.run("DELETE FROM targets WHERE module=? AND kind=? AND token=? AND next_eligible_at<>9007199254740991 AND NOT EXISTS (SELECT 1 FROM tx_journal j,json_each(j.targets) t WHERE j.state='pending' AND CAST(t.value AS TEXT)=CAST(targets.id AS TEXT))", ...key);
             return undefined;
         }
         this.store.tx(db => {
@@ -122,8 +122,11 @@ export class Planner {
                         throw new Error('invalid journal target id');
                     if (proved.has(target))
                         this.complete(id);
-                    else
-                        this.requeue(id, now, 'journal:' + outcome.state);
+                    else {
+                        const queued = this.store.db.get<TargetRow>('SELECT * FROM targets WHERE id=?', id);
+                        const next = outcome.state === 'included' && queued?.kind === 'distribute' && queued.value_usd >= this.options.bigUsd ? Math.max(now, queued.next_eligible_at) : now;
+                        this.requeue(id, next, 'journal:' + outcome.state);
+                    }
                 }
                 this.store.setCursor('planner', 'topic', 'journal:' + action_id, latest.id, now);
             });

@@ -178,8 +178,14 @@ test('real sevenquote source replay:14 positive pool/unit observations, no histo
     const { onchainQuotePrices } = await import('../src/modules/p6p7/quote-pricer.ts');
     const f = JSON.parse(readFileSync(new URL('../docs/GK-4_PRICE_EVIDENCE_drpc.json', import.meta.url), 'utf8'));
     let i = 2;
-    const rpc = { async request(method: string, params: unknown[]) { const r = f.transcript[i++]; assert.equal(r.method, method); assert.deepEqual(r.params, params); if (r.response.error)
-            throw new Error('recorded RPC failure'); return r.response.result; } };
+    const rpc = { async request(method: string, params: unknown[]) {
+            const r = f.transcript[i++];
+            assert.equal(r.method, method);
+            assert.deepEqual(r.params, params);
+            if (r.response.error)
+                throw new Error('recorded RPC failure');
+            return r.response.result;
+        } };
     let observations = 0;
     for (const expected of f.results) {
         assert.equal(expected.error, undefined);
@@ -189,4 +195,48 @@ test('real sevenquote source replay:14 positive pool/unit observations, no histo
     }
     assert.equal(observations, 14);
     assert.equal(i, f.transcript.length);
+});
+test('zero to positive observations cannot replace pending or reserved target identity', async () => {
+    const { Journal } = await import('../src/core/journal/index.ts');
+    const s = Store.open(':memory:'), p = new Planner(s), j = new Journal(s, 31337);
+    const row = p.enqueue(input(1, 2, 'collect'), 0)!;
+    assert.ok(p.reserve(row, 0));
+    p.enqueue({ ...input(1, 0, 'collect'), hasValue: false }, 1);
+    assert.equal(p.enqueue(input(1, 3, 'collect'), 2)!.id, row.id);
+    j.insert({ wallet: addr(500), nonce: 0, hash: '0x' + '22'.repeat(32), raw: '0x00', targets: [String(row.id)], module: 'p6p7', kind: 'collect', actionId: 'pending-zero', to: addr(500), data: '0x00', gas: 100000n, gasPrice: 1n, proof: [] });
+    p.markSubmitted(row, 3);
+    p.enqueue({ ...input(1, 0, 'collect'), hasValue: false }, 4);
+    assert.equal(p.enqueue(input(1, 4, 'collect'), 5)!.id, row.id);
+    assert.equal(p.due('normal', 999999999).length, 0);
+    s.close();
+});
+test('failed included big action retains the30perhour cadence', async () => {
+    const { Journal } = await import('../src/core/journal/index.ts');
+    const s = Store.open(':memory:'), p = new Planner(s), j = new Journal(s, 31337);
+    const row = p.enqueue(input(1, 5000), 0)!;
+    const id = j.insert({ wallet: addr(500), nonce: 0, hash: '0x' + '33'.repeat(32), raw: '0x00', targets: [String(row.id)], module: 'p6p7', kind: 'distribute', actionId: 'big-revert', to: addr(500), data: '0x00', gas: 100000n, gasPrice: 1n, proof: [] });
+    p.markSubmitted(row, 0);
+    j.markIncluded(id, 1, 0, 'reverted', { proved: [], unproved: [String(row.id)] });
+    p.reconcileJournal(100);
+    assert.equal(p.due('big', 119999).length, 0);
+    assert.equal(p.due('big', 120000).length, 1);
+    s.close();
+});
+test('census read callback streams first40 before next chunk, awaits callback, propagates enqueue failure', async () => {
+    const { MulticallReader } = await import('../src/core/rpc/multicall.ts');
+    const { readStates } = await import('../src/modules/p6p7/read.ts');
+    const { encodeAbiParameters, parseAbiParameters } = await import('viem');
+    let calls = 0;
+    const reader = new MulticallReader({ request: async () => { throw new Error('offline'); } }, addr(1));
+    reader.read = async (reqs) => { calls++; return reqs.map(r => ({ success: true, data: r.data === '0xe5225381' ? encodeAbiParameters(parseAbiParameters('uint256,uint256'), [1n, 1n]) : encodeAbiParameters(parseAbiParameters('uint256'), [1n]) })); };
+    const launch = state().launch, batches: number[] = [];
+    await readStates(reader, Array.from({ length: 41 }, () => launch), 100, async (batch) => { batches.push(batch.length); if (batches.length === 1) {
+        assert.equal(calls, 2);
+        await Promise.resolve();
+        assert.equal(calls, 2);
+    } });
+    assert.deepEqual(batches, [40, 1]);
+    calls = 0;
+    await assert.rejects(readStates(reader, Array.from({ length: 41 }, () => launch), 100, () => { throw new Error('queue failed'); }), /queue failed/);
+    assert.equal(calls, 2);
 });
