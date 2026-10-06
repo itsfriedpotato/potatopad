@@ -50,7 +50,7 @@ export interface SenderConfig {
   keystores: string[];
   /** The keystore password is read from this file, never from argv or a variable. */
   passwordFile: string;
-  gas: { maxGas: bigint; maxGasPriceWei: bigint; marginPct: number; headroomPct: number };
+  gas: { maxGas: bigint; maxGasPriceWei: bigint; marginPct: number; headroomPct: number; balanceFloorWei: bigint };
   dropMs: number;
   leaseTtlMs: number;
 }
@@ -95,6 +95,8 @@ const ENV_KEYS = new Set([
   "KEEPER_GAS_PRICE_HEADROOM_PCT",
   "KEEPER_TX_DROP_MS",
   "KEEPER_LEASE_TTL_MS",
+  "KEEPER_GAS_FLOOR_WEI",
+  "KEEPER_OPERATIONS_FILE",
 ]);
 
 function wei(problems: string[], name: string, raw: string | undefined): bigint | undefined {
@@ -111,7 +113,7 @@ function wei(problems: string[], name: string, raw: string | undefined): bigint 
 
 function senderConfig(problems: string[], env: NodeJS.ProcessEnv): SenderConfig | undefined {
   const raw = env["KEEPER_KEYSTORES"];
-  const others = ["KEEPER_PASSWORD_FILE", "KEEPER_MAX_GAS", "KEEPER_MAX_GAS_PRICE_WEI", "KEEPER_GAS_MARGIN_PCT", "KEEPER_GAS_PRICE_HEADROOM_PCT", "KEEPER_TX_DROP_MS", "KEEPER_LEASE_TTL_MS"];
+  const others = ["KEEPER_PASSWORD_FILE", "KEEPER_MAX_GAS", "KEEPER_MAX_GAS_PRICE_WEI", "KEEPER_GAS_MARGIN_PCT", "KEEPER_GAS_PRICE_HEADROOM_PCT", "KEEPER_TX_DROP_MS", "KEEPER_LEASE_TTL_MS", "KEEPER_GAS_FLOOR_WEI"];
   if (raw === undefined || raw.trim() === "") {
     for (const k of others) if (env[k] !== undefined && env[k] !== "") problems.push(`${k} is set but KEEPER_KEYSTORES is not`);
     return undefined;
@@ -124,12 +126,15 @@ function senderConfig(problems: string[], env: NodeJS.ProcessEnv): SenderConfig 
   const maxGasRaw = env["KEEPER_MAX_GAS"];
   const maxGas = wei(problems, "KEEPER_MAX_GAS", maxGasRaw);
   const maxGasPriceWei = wei(problems, "KEEPER_MAX_GAS_PRICE_WEI", env["KEEPER_MAX_GAS_PRICE_WEI"]);
+  const floorRaw = env["KEEPER_GAS_FLOOR_WEI"] ?? "0";
+  if (!/^\d+$/.test(floorRaw)) problems.push("KEEPER_GAS_FLOOR_WEI must be nonnegative whole wei");
+  const balanceFloorWei = /^\d+$/.test(floorRaw) ? BigInt(floorRaw) : 0n;
   const marginPct = intIn(problems, "KEEPER_GAS_MARGIN_PCT", env["KEEPER_GAS_MARGIN_PCT"], 120, 100, 300);
   const headroomPct = intIn(problems, "KEEPER_GAS_PRICE_HEADROOM_PCT", env["KEEPER_GAS_PRICE_HEADROOM_PCT"], 110, 100, 300);
   const dropMs = intIn(problems, "KEEPER_TX_DROP_MS", env["KEEPER_TX_DROP_MS"], 30_000, 2_000, 600_000);
   const leaseTtlMs = intIn(problems, "KEEPER_LEASE_TTL_MS", env["KEEPER_LEASE_TTL_MS"], 60_000, 5_000, 600_000);
   if (maxGas === undefined || maxGasPriceWei === undefined) return undefined;
-  return { keystores, passwordFile, gas: { maxGas, maxGasPriceWei, marginPct, headroomPct }, dropMs, leaseTtlMs };
+  return { keystores, passwordFile, gas: { maxGas, maxGasPriceWei, marginPct, headroomPct, balanceFloorWei }, dropMs, leaseTtlMs };
 }
 
 function intIn(problems: string[], name: string, raw: string | undefined, def: number, lo: number, hi: number): number {
