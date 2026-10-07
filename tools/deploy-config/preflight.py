@@ -117,6 +117,15 @@ def is_address(v):
 
 
 def offline_problems(cfg):
+    """Every offline problem; a config whose shape the checks cannot read is one problem, never a traceback (round 2)."""
+    try:
+        return _offline_problems(cfg)
+    except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:
+        return [f"the config's shape is not what measure.py writes ({type(e).__name__}: {e}); the offline checks "
+                "could not run"]
+
+
+def _offline_problems(cfg):
     p = []
     add = p.append
     if cfg.get("chainId") != ARC_CHAIN_ID:
@@ -371,7 +380,10 @@ def main(argv=None):
             problems.append(f"{var} is set ({os.environ[var]}): unset it (runbook §5.3 step 1) so every tool reads the "
                             "committed files this preflight checked")
     if a.rpc_url:
-        problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url]), a.rpc_url, a.rpc_url_2)
+        try:
+            problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url]), a.rpc_url, a.rpc_url_2)
+        except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:  # round 2: a refusal, not a traceback
+            problems.append(f"the live checks could not read the config's shape ({type(e).__name__}: {e})")
     else:
         problems.append("no --rpc-url: the live checks (chain, code at the Safe and the lock vault, the Safe's shape, "
                         "nonce and creation transaction) did not run")

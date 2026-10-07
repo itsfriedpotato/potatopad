@@ -1,5 +1,5 @@
 {
- "_comment": "2026-10-06 (i): the guards added for the pre-handoff Lows 8, 11-15, 17, 20 (tools/mutate/pymutate.py). One guard per mutant; killed by tools/deploy-config/test_*.py.",
+ "_comment": "2026-10-06 (i): the guards added for the pre-handoff Lows 8, 11-15, 17, 20 (tools/mutate/pymutate.py). One guard per mutant; killed by tools/deploy-config/test_*.py. I43 (round-1 redact) was replaced by I52 when round 2 rewrote redact.",
  "tests": [
   "python3",
   "-m",
@@ -306,18 +306,74 @@
    "desc": "R1-L3: the cache key drops the endpoints (a 5042 fork shares mainnet's cache)"
   },
   {
-   "id": "I43",
-   "file": "tools/portal9-deploy",
-   "find": "    return f\"{u.scheme}://{u.netloc.rsplit('@', 1)[-1]}/…\" if u.netloc else \"<unparsable URL>\"",
-   "replace": "    return url",
-   "desc": "R1-L5: the RPC URL (and its key) is printed"
-  },
-  {
    "id": "I44",
    "file": "tools/deploy-config/preflight.py",
    "find": "    except (RpcError, ValueError, TypeError, KeyError) as e:  # round-1 L6",
    "replace": "    except (RpcError, ValueError) as e:  # round-1 L6",
    "desc": "R1-L6: a null eth_blockNumber result is a traceback"
+  },
+  {
+   "id": "I45",
+   "file": "tools/portal9-deploy",
+   "find": "    diff = sorted(k for k in set(want) | set(have) if k not in (\"_comment\", \"portal\") and want.get(k) != have.get(k))",
+   "replace": "    diff = []",
+   "desc": "R2-M: an edited predicted line is admitted by bundle"
+  },
+  {
+   "id": "I46",
+   "file": "tools/portal9-deploy",
+   "find": "    if not diff and predict_portal(want[\"line\"][\"LaunchMath\"]) != have.get(\"portal\"):",
+   "replace": "    if False:",
+   "desc": "R2-M: an edited predicted Portal is admitted by bundle"
+  },
+  {
+   "id": "I47",
+   "file": "tools/portal9-deploy",
+   "find": "    require_predictions_current()  # (i) round 2: never a bundle from an edited prediction",
+   "replace": "    pass  # (i) round 2: never a bundle from an edited prediction",
+   "desc": "R2-M: bundle does not run the prediction check"
+  },
+  {
+   "id": "I48",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "            if type(q.get(k)) is not type(w) or q.get(k) != w:",
+   "replace": "            if False:",
+   "desc": "R2-L: a quote's admission field (isUsd, admitAtDeploy, flags...) is not compared"
+  },
+  {
+   "id": "I49",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    if cfg.get(\"quoteOrder\") != measure.QUOTE_ORDER:",
+   "replace": "    if False:",
+   "desc": "R2-L: quoteOrder is not compared"
+  },
+  {
+   "id": "I50",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    if not isinstance(venues, list) or len(venues) != len(VENUE_FACTORY) or \\",
+   "replace": "    if not isinstance(venues, list) or \\",
+   "desc": "R2-I: a duplicated priceVenues entry is admitted"
+  },
+  {
+   "id": "I51",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    try:\n        return _offline_problems(cfg)\n    except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:",
+   "replace": "    try:\n        return _offline_problems(cfg)\n    except ZeroDivisionError as e:",
+   "desc": "R2-L: a preflight shape error is a traceback"
+  },
+  {
+   "id": "I52",
+   "file": "tools/portal9-deploy",
+   "find": "    host = f\"[{host}]\" if \":\" in host else host  # round 2: never the netloc (a password may contain '/')\n    return f\"{u.scheme}://{host}{f':{port}' if port else ''}/…\"",
+   "replace": "    return url",
+   "desc": "R2-L: redact prints the URL"
+  },
+  {
+   "id": "I53",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        if d > MAX_DEPTH:",
+   "replace": "        if False:",
+   "desc": "R2-I: an absurdly deep config is not refused at load"
   }
  ]
 }

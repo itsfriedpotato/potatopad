@@ -169,5 +169,42 @@ class RoundOne(unittest.TestCase):
         self.assertEqual(ac.load_config(os.path.join(DEPLOY, "portal9-deploy-config.json"))["chainId"], 5042)
 
 
+class RoundTwo(unittest.TestCase):
+    """2026-10-06 (i) review round 2: the admission fields, the order, duplicate entries, load errors."""
+
+    def problems(self, mutate):
+        c = load("portal9-deploy-config.json")
+        mutate(c)
+        return ac.infra_problems(c)
+
+    def test_R2_admission_fields_and_quote_order_are_pinned(self):
+        for sym, k, v in (("EURC", "isUsd", True), ("USDC", "isUsd", False), ("XAUM", "admitAtDeploy", True),
+                          ("EURC", "admitAtDeploy", False), ("ARGUS", "flags", 0), ("EURC", "flags", 2),
+                          ("EURC", "maxDeviationBps", 500), ("ARGUS", "maxDeviationBps", 25), ("EURC", "kind", "BASKET"),
+                          ("EURC", "isUsd", 0)):
+            p = self.problems(lambda c: c["quotes"][sym].__setitem__(k, v))
+            self.assertTrue(any(f".quotes.{sym}.{k} is" in x for x in p), (sym, k, v, p))
+        p = self.problems(lambda c: c["quoteOrder"].remove("WETH"))
+        self.assertTrue(any("quoteOrder is" in x for x in p), p)
+        p = self.problems(lambda c: c["quoteOrder"].reverse())
+        self.assertTrue(any("quoteOrder is" in x for x in p), p)
+
+    def test_R2_a_duplicated_venue_or_dex_entry_is_refused(self):
+        p = self.problems(lambda c: c["priceVenues"].append(dict(c["priceVenues"][0])))
+        self.assertTrue(any("priceVenues does not list" in x for x in p), p)
+        p = self.problems(lambda c: c["line"]["dexFactories"].append(dict(c["line"]["dexFactories"][0])))
+        self.assertTrue(any("line.dexFactories does not list" in x for x in p), p)
+
+    def test_R2_a_file_that_does_not_load_is_a_refusal(self):
+        for raw in (b"\xff\xfe{", b"{not json", b"[" * 100000 + b"]" * 100000):
+            with tempfile.NamedTemporaryFile("wb", suffix=".json", delete=False) as f:
+                f.write(raw)
+            try:
+                with self.assertRaises(ac.ConfigLoadError):
+                    ac.load_config(f.name)
+            finally:
+                os.remove(f.name)
+
+
 if __name__ == "__main__":
     unittest.main()

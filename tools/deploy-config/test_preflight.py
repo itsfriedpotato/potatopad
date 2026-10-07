@@ -396,6 +396,30 @@ class PreHandoffI(unittest.TestCase):
         finally:
             os.remove(path)
 
+    def test_R2_odd_shapes_are_refusals_not_tracebacks(self):
+        for mutate in (lambda c: c.__setitem__("line", None), lambda c: c.__setitem__("addresses", []),
+                       lambda c: c.__setitem__("addresses", None), lambda c: c.__setitem__("safeChecks", None),
+                       lambda c: c.__setitem__("quotes", None), lambda c: c["quotes"].__setitem__("USDC", None),
+                       lambda c: c["quotes"]["EURC"].__setitem__("pricePools", None),
+                       lambda c: c["line"]["identitySigners"].__setitem__("signers", 1)):
+            c = filled()
+            mutate(c)
+            p = pf.offline_problems(c)
+            self.assertTrue(p, mutate)
+        self.assertTrue(pf.offline_problems(None))
+        c = filled()
+        c["addresses"] = []
+        path = os.path.join(os.environ.get("TMPDIR", "/tmp"), "i-shape-config.json")
+        with open(path, "w") as f:
+            json.dump(c, f)
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(pf.main(["--config", path]), 1)
+            self.assertIn("REFUSED: the config's shape", out.getvalue())
+        finally:
+            os.remove(path)
+
     def test_L14_keeper_or_canary_trader_as_the_deploy_key_is_refused(self):
         for k in ("keeper", "canaryTrader"):
             c = filled()

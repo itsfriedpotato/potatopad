@@ -10,6 +10,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import unittest
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -452,6 +453,65 @@ class KnownArc(Exits):
         finally:
             pd.CONFIG = real
             os.remove(f.name)
+
+class PredictionsCurrent(Exits):
+    """(i) review round 2: `bundle` refuses a predicted file that differs from the predictions recomputed now."""
+
+    LINE = {"chainId": 5042, "deployer": "0x" + "d" * 40, "line": {"LaunchMath": "0x" + "1" * 40,
+                                                                    "BasketFactory": "0x" + "2" * 40}}
+    PORTAL = {"address": "0x" + "3" * 40, "constructorArgs": "0x00"}
+
+    def run_with(self, have):
+        import tempfile
+        saved = (pd.PREDICTED, pd.predict_line, pd.predict_portal)
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(have, f)
+        pd.PREDICTED = f.name
+        pd.predict_line = lambda: copy.deepcopy(self.LINE)
+        pd.predict_portal = lambda lib: copy.deepcopy(self.PORTAL)
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                return pd.require_predictions_current()
+        finally:
+            pd.PREDICTED, pd.predict_line, pd.predict_portal = saved
+            os.remove(f.name)
+
+    def good(self):
+        return dict(copy.deepcopy(self.LINE), portal=copy.deepcopy(self.PORTAL), _comment="any")
+
+    def test_R2_the_recomputed_file_passes(self):
+        self.run_with(self.good())
+
+    def test_R2_an_edited_line_address_is_refused(self):
+        have = self.good()
+        have["line"]["BasketFactory"] = "0x" + "e" * 40
+        self.refused(self.run_with, have, want="differs from the predictions recomputed now in ['line']")
+
+    def test_R2_an_edited_portal_or_a_missing_file_is_refused(self):
+        have = self.good()
+        have["portal"]["address"] = "0x" + "e" * 40
+        self.refused(self.run_with, have, want="in ['portal']")
+        self.refused(self.run_with, [], want="not a JSON object")
+
+    def test_R2_bundle_runs_the_check_before_any_forge_script(self):
+        calls = []
+        saved = (pd.require_predictions_current, pd.run)
+        pd.require_predictions_current = lambda: calls.append("check") or sys.exit("stop")
+        pd.run = lambda *a, **k: calls.append("forge")
+        try:
+            with self.assertRaises(SystemExit):
+                pd.cmd_bundle(type("A", (), {"rpc_url": None})())
+        finally:
+            pd.require_predictions_current, pd.run = saved
+        self.assertEqual(calls, ["check"])
+
+    def test_R2_redact_never_shows_userinfo_path_or_query(self):
+        for url in ("https://user:pa/ss@host.example/x", "https://u:p@host.example:8443/v2/KEY?k=KEY2#f"):
+            r = pd.redact(url)
+            for secret in ("pa/ss", "user", "KEY", "u:p", "#f"):
+                self.assertNotIn(secret, r, url)
+        self.assertEqual(pd.redact("http://[::1]:8545"), "http://[::1]:8545/…")
+
 
 if __name__ == "__main__":
     unittest.main()

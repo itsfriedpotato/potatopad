@@ -58,8 +58,14 @@ ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
 ADDRESS_ANY_PREFIX = re.compile(r"0[xX][0-9a-fA-F]{40}")
 
 
-class DuplicateKey(ValueError):
-    pass
+MAX_DEPTH = 64
+
+
+class ConfigLoadError(ValueError):
+    """The config file does not load cleanly (a duplicated key, not UTF-8, not JSON, nested too deep)."""
+
+
+DuplicateKey = ConfigLoadError
 
 
 def _no_duplicates(pairs):
@@ -71,9 +77,22 @@ def _no_duplicates(pairs):
 
 
 def load_config(path):
-    """The config, refusing a duplicated JSON key (round-1 I2: Python keeps the last value; forge's reader need not)."""
-    with open(path) as f:
-        return json.load(f, object_pairs_hook=_no_duplicates)
+    """The config, refusing a duplicated JSON key (round-1 I2: Python keeps the last value; forge's reader need not).
+    Any file that does not load (not UTF-8, not JSON, nested too deep) is a DuplicateKey-class refusal too (round 2)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            cfg = json.load(f, object_pairs_hook=_no_duplicates)
+    except ConfigLoadError:
+        raise
+    except (UnicodeDecodeError, ValueError, RecursionError) as e:
+        raise ConfigLoadError(f"the config does not load as JSON ({type(e).__name__}: {e})") from None
+    stack = [(cfg, 1)]  # iterative: the checks walk recursively, so a config nested absurdly deep is refused here
+    while stack:
+        o, d = stack.pop()
+        if d > MAX_DEPTH:
+            raise ConfigLoadError(f"the config nests deeper than {MAX_DEPTH} levels (measure.py writes 7)")
+        stack.extend((v, d + 1) for v in (o.values() if isinstance(o, dict) else o if isinstance(o, list) else ()))
+    return cfg
 
 
 def eip55(a):
@@ -136,6 +155,8 @@ def _infra_problems(cfg, script):
         quotes = {}
     elif set(quotes) != set(measure.QUOTES):  # round-1 M2 (Info): a removed or added quote
         add(f"quotes has {sorted(quotes)}, not measure.py's {sorted(measure.QUOTES)}")
+    if cfg.get("quoteOrder") != measure.QUOTE_ORDER:  # round 2: the admission order and set (Portal9SafeBundle)
+        add(f"quoteOrder is {cfg.get('quoteOrder')!r}, not measure.py's {measure.QUOTE_ORDER}")
     for sym, q in quotes.items():
         want = measure.QUOTES.get(sym)
         if want is None:
@@ -144,6 +165,16 @@ def _infra_problems(cfg, script):
         v = q.get("address") if isinstance(q, dict) else None
         if not _same(v, want):
             add(f".quotes.{sym}.address is {v!r}, not {want} (measure.py QUOTES; USDC: {SPEC_USDC})")
+        if not isinstance(q, dict):
+            add(f".quotes.{sym} is not an object")
+            continue
+        # Round 2: the admission fields the Safe bundle sends (admitQuote), as measure.py writes them.
+        fields = {"isUsd": sym == "USDC", "kind": "TOKEN", "admitAtDeploy": sym not in measure.NOT_AT_DEPLOY,
+                  "flags": measure.FLAG_FEE_ON_TRANSFER if sym == "ARGUS" else 0,
+                  "maxDeviationBps": measure.ROUTES[sym]["maxDeviationBps"] if sym in measure.ROUTES else 0}
+        for k, w in fields.items():
+            if type(q.get(k)) is not type(w) or q.get(k) != w:
+                add(f".quotes.{sym}.{k} is {q.get(k)!r}, not {w!r} (measure.py)")
         routes = measure.ROUTES.get(sym, {"pools": []})["pools"]
         pools = q.get("pricePools", []) if isinstance(q, dict) else None
         if not isinstance(pools, list):
@@ -183,15 +214,17 @@ def _infra_problems(cfg, script):
             if set(key) != set(want_key):
                 add(f"{at}.v4Key has keys {sorted(key)}, not {sorted(want_key)}")
     venues = cfg.get("priceVenues")
-    if not isinstance(venues, list) or {v.get("kind") for v in venues if isinstance(v, dict)} != set(VENUE_FACTORY):
-        add(f"priceVenues does not list exactly the venues {sorted(VENUE_FACTORY)}")
+    if not isinstance(venues, list) or len(venues) != len(VENUE_FACTORY) or \
+            {v.get("kind") for v in venues if isinstance(v, dict) and isinstance(v.get("kind"), str)} != set(VENUE_FACTORY):
+        add(f"priceVenues does not list exactly the venues {sorted(VENUE_FACTORY)}, once each")
     for i, v in enumerate(venues if isinstance(venues, list) else []):
         want = VENUE_FACTORY.get(v.get("kind")) if isinstance(v, dict) else None
         if want and not _same(v.get("factory"), want):
             add(f".priceVenues[{i}].factory is {v.get('factory')!r}, not {want} ({v.get('kind')}, measure.py VENUE)")
     dex = (cfg.get("line") or {}).get("dexFactories")
-    if not isinstance(dex, list) or {d.get("kind") for d in dex if isinstance(d, dict)} != set(DEX_FACTORY):
-        add(f"line.dexFactories does not list exactly the kinds {sorted(DEX_FACTORY)}")
+    if not isinstance(dex, list) or len(dex) != len(DEX_FACTORY) or \
+            {d.get("kind") for d in dex if isinstance(d, dict) and isinstance(d.get("kind"), str)} != set(DEX_FACTORY):
+        add(f"line.dexFactories does not list exactly the kinds {sorted(DEX_FACTORY)}, once each")
     for i, d in enumerate(dex if isinstance(dex, list) else []):
         kind = d.get("kind") if isinstance(d, dict) else None
         want = DEX_FACTORY.get(kind) if isinstance(kind, str) else None

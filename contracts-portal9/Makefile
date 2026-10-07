@@ -25,8 +25,10 @@ session-log:
 	w=$$(git --no-optional-locks hash-object ../SESSION_LOG.md 2>/dev/null); \
 	if [ "$$h" != "$(SESSION_LOG_BLOB)" ] || [ "$$w" != "$(SESSION_LOG_BLOB)" ]; then \
 		echo "session-log: the root SESSION_LOG.md is frozen (blob $(SESSION_LOG_BLOB)); HEAD has $${h:-none}," \
-			"the working tree $${w:-none}. Restore it (git checkout 975360975f3c -- :/SESSION_LOG.md) and log in" \
-			"docs/portal9/SESSION_LOG.md instead" >&2; exit 1; \
+			"the working tree $${w:-none}. Do not delete history: MOVE every entry the frozen file lacks" \
+			"(git diff 975360975f3c -- :/SESSION_LOG.md) into docs/portal9/SESSION_LOG.md, then restore the" \
+			"root file (git checkout 975360975f3c -- :/SESSION_LOG.md) and COMMIT both (HEAD is checked)." \
+			"See AGENTS.md." >&2; exit 1; \
 	fi; echo "session-log: root SESSION_LOG.md is the frozen blob $(SESSION_LOG_BLOB)"
 
 # `forge build` with no warnings: -D warnings turns any solc/forge warning into a failure.

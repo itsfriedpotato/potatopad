@@ -339,8 +339,15 @@ def require_known_arc(cfg=None):
 def redact(url):
     """scheme://host[:port] only: a paid endpoint may carry its key in the path or query (round-1 L5)."""
     import urllib.parse
-    u = urllib.parse.urlsplit(url.strip())
-    return f"{u.scheme}://{u.netloc.rsplit('@', 1)[-1]}/…" if u.netloc else "<unparsable URL>"
+    try:
+        u = urllib.parse.urlsplit(url.strip())
+        host, port = u.hostname, u.port
+    except ValueError:
+        return "<unparsable URL>"
+    if not host:
+        return "<unparsable URL>"
+    host = f"[{host}]" if ":" in host else host  # round 2: never the netloc (a password may contain '/')
+    return f"{u.scheme}://{host}{f':{port}' if port else ''}/…"
 
 
 def rpc_chain_id(url):
@@ -445,21 +452,54 @@ def cmd_launchmath(_):
     print(f"stage B flag: --libraries {LIB_ID}:{a}")
 
 
-def cmd_predict(_):
+def predict_line():
+    """The stage-A line predictions (plain build), computed now from the config and the build."""
     run(["forge", "build"])
     out = run(["forge", "script", "script/DeployPortal9Line.s.sol:PredictPortal9Line"])
     pred = marker(out, "PORTAL9_PREDICTED_LINE")
+    if pred["line"]["LaunchMath"].lower() != launchmath_address().lower():
+        sys.exit("portal9-deploy: the library prediction differs between forge and this tool")
+    return pred
+
+
+def predict_portal(lib):
+    """The Portal's prediction (linked build). PredictPortal9Portal reads the stage-A line from the PREDICTED file,
+    so the caller makes sure that file's line is the one just predicted."""
+    out = run(["forge", "script", "script/DeployPortal9Portal.s.sol:PredictPortal9Portal", "--libraries",
+               f"{LIB_ID}:{lib}", *LINKED])
+    return marker(out, "PORTAL9_PREDICTED_PORTAL")
+
+
+def require_predictions_current():
+    """(i) round 2: the bundles take every transaction's `to` (and the BasketFactory the Safe approves) from the
+    predicted file, which no gate re-derived before bundle 1 executes (the checker does, after it). So `bundle` first
+    recomputes the predictions and refuses unless the file equals them, field for field: the line first, then the
+    Portal (whose prediction reads the line from the file, now known to be the recomputed one)."""
+    try:
+        with open(PREDICTED) as f:
+            have = json.load(f)
+    except (OSError, ValueError) as e:
+        sys.exit(f"portal9-deploy: REFUSING: cannot read {os.path.basename(PREDICTED)} ({e}); run `predict` first")
+    if not isinstance(have, dict):
+        sys.exit(f"portal9-deploy: REFUSING: {os.path.basename(PREDICTED)} is not a JSON object; run `predict`")
+    want = predict_line()
+    diff = sorted(k for k in set(want) | set(have) if k not in ("_comment", "portal") and want.get(k) != have.get(k))
+    if not diff and predict_portal(want["line"]["LaunchMath"]) != have.get("portal"):
+        diff = ["portal"]
+    if diff:
+        sys.exit(f"portal9-deploy: REFUSING: {os.path.basename(PREDICTED)} differs from the predictions recomputed now "
+                 f"in {diff}: re-run `predict` (and find out who edited the file) before any bundle")
+    print(f"portal9-deploy: {os.path.basename(PREDICTED)} equals the recomputed predictions", file=sys.stderr)
+
+
+def cmd_predict(_):
+    pred = predict_line()
     pred["portal"] = None
     pred["_comment"] = ("R17 predictions (tools/portal9-deploy predict). line = stage A, plain build; portal = stage B, "
                         "built with --libraries " + LIB_ID + ":<line.LaunchMath>. Every address is CREATE2 through "
                         "create2Deployer with the explicit deployer argument (v2.13 Q-D1).")
     write_json(PREDICTED, pred)
-    lib = pred["line"]["LaunchMath"]
-    if lib.lower() != launchmath_address().lower():
-        sys.exit("portal9-deploy: the library prediction differs between forge and this tool")
-    out = run(["forge", "script", "script/DeployPortal9Portal.s.sol:PredictPortal9Portal", "--libraries",
-               f"{LIB_ID}:{lib}", *LINKED])
-    pred["portal"] = marker(out, "PORTAL9_PREDICTED_PORTAL")
+    pred["portal"] = predict_portal(pred["line"]["LaunchMath"])
     write_json(PREDICTED, pred)
     print(f"\n{'#':>3} {'contract':20} address")
     for i, (k, v) in enumerate(pred["line"].items()):
@@ -506,6 +546,7 @@ def write_bundle(name, batch, notes):
 
 
 def cmd_bundle(a):
+    require_predictions_current()  # (i) round 2: never a bundle from an edited prediction
     out = run(["forge", "script", "script/Portal9SafeBundle.s.sol:Portal9SafeBundle"])
     write_bundle("portal9-safe-bundle-configure", marker(out, "PORTAL9_SAFE_BUNDLE_CONFIGURE"),
                  marker(out, "PORTAL9_SAFE_BUNDLE_CONFIGURE_NOTES"))
