@@ -128,7 +128,7 @@ export function clearReorgLoopAlert(store: Store, input: { key: string; operator
         const id = Number(db.run('INSERT INTO operator_audit(at,action,subject,operator,reason,detail) VALUES(?,?,?,?,?,?)',
             now, 'reorg-loop-alert-clear', input.key, input.operator.trim(), input.reason.trim(), JSON.stringify(detail)).lastInsertRowid);
         return { cleared: input.key, auditId: id, ...detail.guard,
-            note: guard.refusing ? 'the guard is still refusing recoveries of this subject until admitsAgainAt: if its anchor is still off the canonical chain, the next pass refuses again and the alert re-fires at once' : 'the guard admits recoveries again; the alert re-fires only on a new refusal' };
+            note: guard.refusing ? 'the guard is still refusing recoveries of this subject until admitsAgainAt: if its anchor is still off the canonical chain, the next scan of it refuses again and re-raises the alert as a new episode (for holders, up to ~10 min away while the launch is isolated)' : 'the guard admits recoveries again; the alert re-fires only on a new refusal' };
     });
 }
 

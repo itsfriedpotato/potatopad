@@ -14,6 +14,50 @@ the image has never been built (the Mac's Docker engine answers HTTP 500; CI job
 **Decided 2026-10-06 (Potato, recorded by M):** the production RPC is **QuickNode (Enterprise plan)**, and the host is
 **Railway with ample memory (24 GB)**. The QuickNode endpoint is still unmeasured: step 2 is the first measurement.
 
+**Every operator script below answers `--help`** (usage, environment, examples, exit codes; exit 0, writes nothing),
+added 2026-10-07: `node /app/scripts/<name>.ts --help`.
+
+### 0. Volume bootstrap: get config, secrets and keystores onto `/state` before the first real start (2026-10-07)
+
+A fresh volume is empty, and the normal start exits at once without `operations.json`, so the restart loop leaves no
+shell. **Bootstrap mode** is the designed path (it replaces the unverified `sleep infinity` workaround of 2026-10-06h):
+
+1. Create the service and volume as in step 1, and set **`KEEPER_BOOTSTRAP=1`** plus the step-1.4 variables you
+   already know (`KEEPER_DB_PATH`, `KEEPER_CHAIN_ID`, `KEEPER_OPERATIONS_FILE`, `KEEPER_MODULES_DIR`, `PORT`,
+   `KEEPER_RPC_URLS`, `KEEPER_SEND=0`; the keystore path variables too if the keystores are placed now). Deploy.
+2. The service stays up **with nothing running**: no crank, API, holder or ledger child, no store opened, no RPC call,
+   nothing signed, `KEEPER_SEND` forced to `0` (a `KEEPER_SEND=1` is ignored and says so). Every keeper process
+   refuses to start while `KEEPER_BOOTSTRAP` is present (`loadConfig`), so nothing can sign in this mode even by
+   accident. It logs one `keeper bootstrap mode` line with these steps, then `bootstrap: still missing` with a list of
+   `{item, path, state, note}` (`state`: `unset`, `missing`, `unreadable`, `not-a-file`, `not-a-directory`,
+   `invalid`), re-checked every 60 s and logged again only when something changes. The checks run **as UID 1000, after
+   the drop**, so `unreadable` is exactly what the keeper would hit (this is the ownership check `handoff-check` cannot
+   make). Keystores, password files and the API token are only `stat`ed and access-checked, **never opened or read**;
+   the log carries paths and states only, never file content and never an RPC URL (only the endpoint count). The
+   webhook file is validated as the crank would (H-1) and `operations.json`, `send.json` and the module directory are
+   parsed.
+3. Open a shell in the service (`railway ssh`, or the dashboard; not exercised here) and place the files of 1.3.
+   **Pipe secrets in on stdin, never as variables or command arguments** (they would land in the environment or shell
+   history). Paste-and-end-with-Ctrl-D, for example:
+   ```sh
+   mkdir -p /state/config/modules /state/secrets /state/keys
+   cat > /state/secrets/keystore-password     # paste, Enter, Ctrl-D
+   cat > /state/keys/crank01                  # paste the keystore JSON, Enter, Ctrl-D
+   cat > /state/secrets/webhook.json          # {"kind":"telegram","url":"…/sendMessage","chatId":"-100…"}
+   chown -R 1000:1000 /state/config /state/secrets /state/keys
+   chmod 0400 /state/secrets/* /state/keys/*
+   ```
+   The keystore password and keystore JSON pass only through the SSH session and the file; none is a variable.
+4. Watch the log until `bootstrap: every configured file is in place; run handoff-check, then delete KEEPER_BOOTSTRAP`.
+   Then `node /app/scripts/handoff-check.ts` in the same shell (it ignores `KEEPER_BOOTSTRAP`; step 3.2).
+5. **Delete the `KEEPER_BOOTSTRAP` variable** and redeploy with `KEEPER_SEND=0` (step 3). Only an **absent** variable
+   leaves bootstrap: `KEEPER_BOOTSTRAP=0`, `false` or empty all stay in it, so a half-edited variable can never start
+   the keeper by accident.
+
+Bootstrap is also the **maintenance mode**: set the variable again to stop everything while keeping a shell, e.g. for a
+restore (step 5, backup and restore). Not exercised on Railway (no deployment exists); verified locally by
+`test/handoff-fixes.test.ts` and, once CI runs, inside the image by the `image` job.
+
 ### 1. Railway service from `deploy/Dockerfile.railway`
 
 **1.1 Service.** Root directory `/keeper`, config path `/keeper/railway.toml` (builder `DOCKERFILE`, `dockerfilePath =
@@ -27,7 +71,7 @@ Memory: the soak's keeper process group peaked at 379 MiB (`AUDIT_STEP2_2026-10-
 **1.2 Volume.** One persistent volume mounted at **`/state`**. The store is `/state/keeper.sqlite` (plus `-wal`, `-shm`);
 `service.ts` refuses any other `KEEPER_DB_PATH`. The image starts as root, chowns only `/state` and those three files to
 UID/GID 1000, then drops to 1000 before reading config. A fresh volume has nothing to back up; for a later upgrade with a
-migration, back up first (open item F-5: no backup/restore runbook exists yet).
+migration, back up first: `node /app/scripts/store-backup.ts` (F-5, step 5 "Backup and restore").
 
 **1.3 Files.** The keeper reads every secret from a **file**, never from a variable or argv. The service has one volume,
 so config and secrets go under `/state` (suggested layout below; any paths work if the variables point at them). Every
@@ -41,17 +85,13 @@ secret mount (R-SEC-2) is not available on the one shared volume (unverified on 
 | `/state/config/send.json` | `{"send":false,"modules":{"p6p7":false,"p9":false,"ops":false}}` (allowed module keys: `p6p7`, `p8`, `p9`, `ops`, `holders`). **Read on every signature**: setting `"send": false` stops all signing without a restart; malformed or missing also stops it. | `sendControlFile` |
 | `/state/config/modules/<module>.yaml` | `mode: CRANK\|MONITOR\|OFF`, `send: true\|false`, `params: {…}`, modules `legacy`, `p6p7`, `p8`, `p9`, `v3`. First run: `p6p7.yaml` = `mode: MONITOR`, `send: false`, `params: {}` (p6p7 refuses any params); `p9` absent or `mode: OFF` until P9-H1. | `KEEPER_MODULES_DIR` |
 | `/state/secrets/api-token` | ≥ 24 characters (the CI job uses 32 random bytes as hex) | `apiTokenFile` |
-| `/state/secrets/webhook.json` | `{"kind":"telegram","url":"https://api.telegram.org/bot<BOT_TOKEN>/sendMessage","chatId":"<CHAT_ID>"}`. The keeper POSTs `{chat_id, text}` to `url` as given, so `url` is the full `sendMessage` URL. **`chatId` is required for Telegram, but nothing checks it at startup** (see §B, finding H-1): test it with the command in 1.5. | `webhookFile` |
+| `/state/secrets/webhook.json` | `{"kind":"telegram","url":"https://api.telegram.org/bot<BOT_TOKEN>/sendMessage","chatId":"<CHAT_ID>"}`. The keeper POSTs `{chat_id, text}` to `url` as given, so `url` is the full `sendMessage` URL. **Checked at startup and by `handoff-check` (H-1, fixed 2026-10-07):** `url` https with path `/bot<token>/sendMessage`; `chatId` required, a non-zero integer (string or number; groups and channels are negative, e.g. `-1001234567890`) or `@channelname`; no other field. Discord: `{"kind":"discord","url":"https://discord.com/api/webhooks/<ID>/<TOKEN>"}`, no `chatId`. A refusal says which field and never prints the URL. Still send the 1.5 test message: validation proves the shape, not that the bot is in the chat. | `webhookFile` |
 | `/state/secrets/keystore-password` | the crank keystores' password; one trailing newline is stripped | `KEEPER_PASSWORD_FILE` |
 | `/state/keys/crank01` … | Foundry keystores, created on Potato's side (H2) | `KEEPER_KEYSTORES` |
 | `/state/secrets/holder-keystore-password`, `/state/keys/holder01` … | holder lane keystores, disjoint paths and addresses | `KEEPER_HOLDER_PASSWORD_FILE`, `KEEPER_HOLDER_KEYSTORES` |
 
-**Open (unverified on Railway):** how the files reach the volume. `service.ts` exits at once without
-`KEEPER_OPERATIONS_FILE`, and `ALWAYS` then restarts it in a loop, so a shell in the running service is not available on
-the very first deploy. One path: deploy once with the start command temporarily replaced by `sleep infinity` (in
-`railway.toml`, since config-as-code takes precedence over the dashboard), open a shell in the service (Railway CLI
-`railway ssh` or the dashboard), write and chown the files, then restore `node src/processes/service.ts`. Nothing here
-has tried it; the Railway CLI is not installed on this Mac.
+**How the files reach the volume: step 0 (bootstrap mode, 2026-10-07).** The 2026-10-06h `sleep infinity` workaround
+is withdrawn: `railway.toml` keeps its start command, and no image or config edit is needed.
 
 **1.4 Variables** (exact names; an unknown `KEEPER_*` variable, any variable whose whole value is 64 hex characters with or
 without `0x`, and any variable whose name matches `private_key`, `mnemonic`, `seed_phrase`, `ARK_KEEPER_KEY` or
@@ -69,6 +109,7 @@ monitor pages; no keeper alert is sent, because only the crank delivers them):
 | `PORT` | exactly the operations `port` (e.g. `8787`); a mismatch fails startup. Point Railway's public networking at this port (per `docs/RAILWAY.md`; unverified on Railway). | always |
 | `KEEPER_RPC_URLS` | **QuickNode URL first**, then at least one independent endpoint, comma-separated, `https` only. Holds the QuickNode token in its path: keep it in a secret variable (Railway's sealed variables; unverified). Logs show `https://host/…` only. | always |
 | `KEEPER_SEND` | `0` | `1` only at the end of step 3 |
+| `KEEPER_BOOTSTRAP` | `1` while placing files (step 0); **delete it** to start the keeper. Present with any value, nothing runs. | step 0 and maintenance only |
 | `KEEPER_RPC_SEND_URLS` | QuickNode plus one independent endpoint, each also in `KEEPER_RPC_URLS` (H5) | required with `KEEPER_KEYSTORES` |
 | `KEEPER_KEYSTORES` | `/state/keys/crank01,…` (comma or newline separated). Each keystore must be listed in `wallets[]` as `crank` or `hub`. | for sending; leave unset for the SEND=0 run |
 | `KEEPER_PASSWORD_FILE` | `/state/secrets/keystore-password` | with `KEEPER_KEYSTORES` |
@@ -81,7 +122,8 @@ monitor pages; no keeper alert is sent, because only the crank delivers them):
 The signer variables (`KEEPER_PASSWORD_FILE`, the two ceilings, margins, drop, lease TTL, floor, confirm depth) are
 refused while `KEEPER_KEYSTORES` is unset, so leave them all unset for the SEND=0 run.
 
-**1.5 Webhook test (Telegram).** Run once in the service shell; it posts one test message using the file, so the bot
+**1.5 Webhook test (Telegram).** The file's shape is now checked at startup (H-1), but only a real message proves the
+bot can post to that chat. Run once in the service shell; it posts one test message using the file, so the bot
 token never appears in a command line:
 
 ```sh
@@ -157,7 +199,9 @@ included: keep the terminal output and the file private.**
    `{"chainId":5042,"endpoints":N,"modules":["p6p7"],"wallets":{"crank":0,"holder":0,"hub":0},"send":false}`.
    Failure prints only `handoff check failed: <ErrorName>; inspect host config locally` (exit 1; `ConfigError` for env
    and YAML problems, `SyntaxError` for bad JSON, `Error` for `operations.json`, missing files and the script's own
-   checks; it never prints a path or URL).
+   checks; it never prints a path or URL). The one exception (2026-10-07): an `OperatorConfigError`, written to name no
+   path, URL or secret, adds its message, e.g. `handoff check failed: OperatorConfigError: webhook file: telegram
+   requires chatId (…); inspect host config locally` (H-1). It also runs from a bootstrap-mode shell (step 0).
    **It does not test what UID 1000 can read.** The image runs as root until `service.ts` drops to UID 1000, and a
    shell in the service is most likely root (unverified on Railway), so the check can pass on root-owned 0600 files
    that the service then cannot open (EACCES at startup). Check ownership too (Debian coreutils syntax; not run here):
@@ -218,7 +262,7 @@ is also what catches a broken alert channel.
 
 ### 5. Operator procedures
 
-The `lane-resume.ts` and `registry-quarantine.ts` commands are keyless, make no RPC call, and only file or read durable requests in the store. Run them in
+The `lane-resume.ts`, `registry-quarantine.ts` and `reorg-alert-clear.ts` commands are keyless, make no RPC call, and only file or read durable requests (or, for `reorg-alert-clear.ts`, resolve one alert with an audit line) in the store; `store-backup.ts` and `store-restore.ts` are keyless too. Each answers `--help`. Run them in
 the service shell, where `KEEPER_DB_PATH` and `KEEPER_CHAIN_ID` are set if the shell carries the service's variables
 (unverified on Railway; otherwise export them first). `cast` commands run on Potato's machine
 (`cast` is not in the image). A refusal prints `<script> failed: <reason>` and exits 1.
@@ -228,10 +272,12 @@ the service shell, where `KEEPER_DB_PATH` and `KEEPER_CHAIN_ID` are set if the s
 | **Second sender, lane halted** (`second-sender:<chain>:<wallet>`, critical; `/healthz` `lane-halted:<wallet>`) | (1) Stop everything else that signs with that key (the legacy keeper, H9). (2) Read the nonce on two endpoints: `cast nonce 0xWALLET --block latest --rpc-url "$URL"`. Both must agree on N. (3) `node /app/scripts/lane-resume.ts --wallet 0xWALLET --ack-nonce N --operator NAME --reason "…"`. (4) `node /app/scripts/lane-resume.ts --wallet 0xWALLET --status` until `applied` or `refused` (a refusal states what was observed; file a new request). Filing is refused if no second-sender alert is firing for that wallet. `--cancel ID --operator NAME` withdraws a pending request. The lane applies it only while the alert fires, it holds the lease, none of its own nonces is unresolved, live `latest` = N and (when the endpoint serves `pending`) nothing foreign is pending. |
 | **Nonce gap, operator** (`nonce-gap:<chain>:<wallet>:<N>` with `action: "operator"`, critical) | The chain's nonce is N, the lane's next work waits above N, and nothing this journal signed sits at N. (1) Stop anything else signing with the key. (2) Confirm `latest` = N on two endpoints (`cast nonce …`). (3) `node /app/scripts/lane-resume.ts --wallet 0xWALLET --fill-gap N --operator NAME --reason "…"`. Filing is refused if no such alert is firing. The lane re-opens its own row at N if it has one, otherwise signs a 0-value self-send cancel at N, only while the alert fires, sending is on and live `latest` is still N. With `action: "re-opened"` nothing is needed: the lane re-sends its own transaction and the alert resolves when the nonce settles. |
 | **Launch quarantined** (`registry-quarantine:p6p7:<token>` or `registry-quarantine:p9:<token>`, critical) | Only that launch stops; everything else runs and nothing is deleted. `node /app/scripts/registry-quarantine.ts [--module p9] --list` shows quarantines and pending clears; `--token 0x… --status` one launch. Once the launch is live at its index again: `node /app/scripts/registry-quarantine.ts [--module p9] --token 0x… --operator NAME --reason "…" [--index N]`. Bulk: several `--token` flags (all-or-nothing) or `--all [--portal 0x…]`, one verified request per launch. The next pass applies or refuses each. A launch the chain truly dropped stays quarantined. **P9 record changed in place** (same token, same index, new record, e.g. a new `positionId`): the plain request is refused at filing and prints both records and both hashes. Check them, then `node /app/scripts/registry-quarantine.ts --module p9 --token 0x… --operator NAME --reason "…" --ack-record-change` (one launch only; bound to the new record's hash, applied only if that exact record is still canonical at the index). A failed clear raises `registry-quarantine-clear:<module>` (warn) and never stops the module. |
-| **Reorg loop** (`p9-reorg-loop:<kind>:<subject>`, critical) | Accepted by design (M, 2026-10-06h): the 4th P9 reorg recovery of one subject within an hour is refused before anything is deleted. For kind `discovery` the refusal stops the **whole P9 pass** (every launch; `/healthz` turns red with `progress-stale:p9:discovered-at`); for `holders` that launch is isolated in the crank (no plans or sends for it, `p9:plan-error` after 3 failures), and with `holderFile` set the holder lane also skips that launch's dividend claims; for `factory` and `monitor` only that scan. It resumes by itself when the anchor reads canonical again or when a recovery is admitted (the oldest of the last 3 leaves the 60 min window). Four real reorgs an hour on Arc is not expected; the usual cause is endpoints on different forks. Compare the endpoints at one height: `cast block N --field hash --rpc-url "$URL"` on each `KEEPER_RPC_URLS` endpoint (the hashes must match). For a divergent endpoint, remove it from `KEEPER_RPC_URLS`, from `KEEPER_RPC_SEND_URLS` and from any `KEEPER_RPC_CAPS` entry for its host (startup refuses a send URL or a caps host that is not in `KEEPER_RPC_URLS`, and keystores with an empty send list, so keep at least one send URL). A config error here makes the crank child restart in a loop (the service stays up; `/healthz` turns 503, the external monitor pages, no keeper alert is sent): `handoff-check.ts` refuses a sending config and cannot pre-check it. Then redeploy. **There is no command to clear the alert, and it resolves only when a later recovery of that subject is admitted, or (factory, monitor) its subject is retired**: if removing the endpoint leaves nothing to recover, it keeps firing (re-sent at 15 min, 1 h, 4 h, then daily) although P9 is running (finding H-2, §B). Check `/healthz` and `p9:discovered-at` progress rather than the alert. |
+| **Reorg loop** (`p9-reorg-loop:<kind>:<subject>`, critical) | Accepted by design (M, 2026-10-06h): the 4th P9 reorg recovery of one subject within an hour is refused before anything is deleted. For kind `discovery` the refusal stops the **whole P9 pass** (every launch; `/healthz` turns red with `progress-stale:p9:discovered-at`); for `holders` that launch is isolated in the crank (no plans or sends for it, `p9:plan-error` after 3 failures), and with `holderFile` set the holder lane also skips that launch's dividend claims; for `factory` and `monitor` only that scan. It resumes by itself when the anchor reads canonical again or when a recovery is admitted (the oldest of the last 3 leaves the 60 min window). Four real reorgs an hour on Arc is not expected; the usual cause is endpoints on different forks. Compare the endpoints at one height: `cast block N --field hash --rpc-url "$URL"` on each `KEEPER_RPC_URLS` endpoint (the hashes must match). For a divergent endpoint, remove it from `KEEPER_RPC_URLS`, from `KEEPER_RPC_SEND_URLS` and from any `KEEPER_RPC_CAPS` entry for its host (startup refuses a send URL or a caps host that is not in `KEEPER_RPC_URLS`, and keystores with an empty send list, so keep at least one send URL). A config error here makes the crank child restart in a loop (the service stays up; `/healthz` turns 503, the external monitor pages, no keeper alert is sent): `handoff-check.ts` refuses a sending config and cannot pre-check it. Then redeploy. **The alert resolves by itself once its cause is gone (H-2, fixed 2026-10-07):** after the subject's next canonical scan, provided the guard would admit a recovery again (fewer than 3 in the last 60 min) and the alert was delivered or has been visible 15 min; so at most about an hour after the fix while the window drains (a recovery admitted in that time resolves it at once, as before). To end it sooner after review: `node /app/scripts/reorg-alert-clear.ts --list` (shows `recoveriesInWindow`, `refusing`, `admitsAgainAt`), then `node /app/scripts/reorg-alert-clear.ts --key p9-reorg-loop:<kind>:<subject> --operator NAME --reason "…"`. That resolves the one alert and appends an `operator_audit` line (time, operator, reason, the alert and guard state; `--audit` lists them; the table refuses updates and deletes). It never touches the guard: if the anchor is still off the canonical chain, the next pass refuses again and the alert re-fires at once. |
 | **Lease lost** (`lease-lost:<chain>:<wallet>`, critical, lane halted) | Another process holds the wallet's lease (two senders on one key or store), or its row was removed. Find and stop the other process (an overlapping deployment, a second service on the volume, compose or systemd against the same store). Then restart the service. |
 | **Unsettled inclusion** (`unsettled:<chain>:<wallet>:<nonce>`, critical after 10 min) | A second endpoint does not corroborate a receipt, so the work stays in flight. A read endpoint is not serving receipts: fix it, or remove it from `KEEPER_RPC_URLS`, from `KEEPER_RPC_SEND_URLS` and from any `KEEPER_RPC_CAPS` entry for its host (startup refuses a send URL or a caps host that is not in `KEEPER_RPC_URLS`, and keystores with an empty send list, so keep at least one send URL). A config error here makes the crank child restart in a loop (the service stays up; `/healthz` turns 503, the external monitor pages, no keeper alert is sent): `handoff-check.ts` refuses a sending config and cannot pre-check it. |
 | **Stop all signing now** | `"send": false` in `/state/config/send.json` (read on every signature; no restart). `KEEPER_SEND=0` also stops it, but needs a redeploy. |
+| **Backup** (F-5, 2026-10-07; before any upgrade that adds a migration, and on a schedule Potato chooses) | `node /app/scripts/store-backup.ts` while the service runs: one SQLite read transaction (`VACUUM INTO`), which never blocks the crank's writes. It refuses unless the volume has room for the copy plus 64 MiB headroom (a full `/state` would stop the crank's own writes), writes `/state/backups/keeper-<UTC stamp>.sqlite` (or `--out PATH`; an existing PATH is refused; a failed run leaves no partial file), checks it with a full `integrity_check` before it gets its final name, fsyncs it, mode 0600, and prints `{"path","bytes","sha256","integrity":"ok","migrations","at"}`. Never `cp` the live file: it misses the `-wal`. **A backup on `/state` does not survive losing the volume**: copy it off and compare the `sha256` (how to copy a file out of a Railway service is not verified here; one option is `railway ssh` with `base64 FILE` and decoding locally). The store holds no key material (keystores are separate files). Backups are never pruned automatically: delete old ones from `/state/backups` yourself. |
+| **Restore** (F-5) | (1) Stop the keeper without losing the shell: set `KEEPER_BOOTSTRAP=1` and redeploy (step 0). (2) Wait 2 min: the restore refuses while any keeper heartbeat or wallet-lease renewal is under 120 s old. (3) `node /app/scripts/store-restore.ts --verify /state/backups/<file>` (read-only: `integrity` must be `ok`). (4) `node /app/scripts/store-restore.ts --from /state/backups/<file>`: it re-verifies the backup (full `integrity_check`; it must be a keeper store with this build's migrations, same SHA-256, and, with `KEEPER_CHAIN_ID` set, journal and leases on that chain only), moves `/state/keeper.sqlite` and its `-wal`/`-shm` aside to `keeper.sqlite.pre-restore-<stamp>[-wal\|-shm]` (never deleted), copies the backup in (as root, with the old store's owner), fsyncs and runs `integrity_check` on the result. If the current store is destroyed so badly it cannot be opened, the liveness check cannot read it and the restore refuses; in bootstrap mode (with `KEEPER_BOOTSTRAP` exported in that shell) add `--target-unreadable`. (5) `node /app/scripts/handoff-check.ts`. (6) Delete `KEEPER_BOOTSTRAP` and start with **`KEEPER_SEND=0` first** (the service re-chowns the store); check `/healthz` and `/status`. (7) Then sending as in step 3.5. **Expected after a restore:** any lane that sent after the backup was taken halts with `second-sender` (its nonces were consumed by transactions the restored journal never saw, `src/core/sender/index.ts:339`): the guard working. Follow "Second sender" above for each. Quarantines, clear requests and alerts are also as of the backup. |
 
 ### 6. Alert catalogue
 
@@ -293,7 +339,7 @@ Portal 9:
 | `p9:plan-error:<token>` | warn | Planning that launch keeps failing; isolated with backoff | Payload `reason`; others keep running. |
 | `p9:refusing:<token>` | warn | The lane keeps refusing that launch's plan | Payload `refused`. |
 | `p9-reorg:<kind>:<subject>` | warn | One automatic reorg recovery (`discovery`, `holders`, `factory`, `monitor`) | None; resolves after the next good scan. |
-| `p9-reorg-loop:<kind>:<subject>` | critical | 4th recovery within an hour refused; kind `discovery` stops P9 discovery, planning and sending for every launch (monitors and settlement of in-flight sends continue); the others stop that scan or launch | Step 5, reorg loop. |
+| `p9-reorg-loop:<kind>:<subject>` | critical | 4th recovery within an hour refused; kind `discovery` stops P9 discovery, planning and sending for every launch (monitors and settlement of in-flight sends continue); the others stop that scan or launch. Resolves after the subject's next canonical scan once the guard admits again (H-2) | Step 5, reorg loop (`reorg-alert-clear.ts` after review). |
 | `p9-receipt:<id>` | warn, event | A crank receipt could not be reconciled this pass (e.g. orphaned) | Retried per row; check if it persists. |
 | `p9-factory-scan` | warn | A DEX factory scan failed | Logs; that factory only. |
 | `p9:identity:<tx>:<logIndex>` | warn (info when small and unchanged), event | An identity claim; `recipientChanged`, `large` in the payload | Review recipient changes. |
@@ -337,19 +383,19 @@ Holders, Portal 8, legacy and v3:
      (`AUDIT_STEP2_2026-10-06.md` §9, row "Gas per action").
    - **The 4th P9 reorg recovery of one subject within an hour is refused with a critical `p9-reorg-loop:*`; for kind
      `discovery` this stops P9 discovery, planning and sending for every launch (monitors and settlement of in-flight sends continue).** By design (the reorg-loop guard, H22); the full chaos pass hit it with four
-     injected reorgs in 3 min. The alert can outlive its cause (finding H-2, §B).
+     injected reorgs in 3 min. The alert could outlive its cause (finding H-2, §B; fixed 2026-10-07).
 3. **Facts from Potato (2026-10-06):** the production RPC is QuickNode (Enterprise plan); the host is Railway with ample
    memory (24 GB).
 
 ### B. Findings from writing this checklist (2026-10-06h; docs-only round, no code changed)
 
-- **H-1 (Low, open): a Telegram `webhookFile` without `chatId` passes every startup check and then delivers nothing,
+- **H-1 (Low, FIXED 2026-10-07, see below): a Telegram `webhookFile` without `chatId` passes every startup check and then delivers nothing,
   with `/healthz` staying green.** `webhook()` (`src/core/supervisor/config.ts`) validates `kind` and `url` only, and
   `deliverAlerts` throws `Telegram chat id required` before it records a channel failure
   (`src/core/alerts/engine.ts:92`), so G-7's `alert-delivery-failing` never trips and G-8's "a sending crank needs a
   webhook" is satisfied. Mitigation now: the 1.5 test command refuses such a file. Fix (code, later): validate
   `chatId` in `webhook()` at startup.
-- **H-2 (Low, open): a `p9-reorg-loop:*` alert can outlive its cause.** It is resolved only when a later recovery of
+- **H-2 (Low, FIXED 2026-10-07, see below): a `p9-reorg-loop:*` alert can outlive its cause.** It is resolved only when a later recovery of
   the same subject is admitted (`src/modules/p9/reorg.ts:67`); `settleRetiredReorgAlerts` covers only de-configured
   factories. After the operator removes a divergent endpoint, the anchor can already be canonical, no recovery runs,
   and the critical alert keeps re-sending (15 min, 1 h, 4 h, daily) while P9 works. No operator command clears it.
@@ -359,11 +405,65 @@ Holders, Portal 8, legacy and v3:
   `rpc:simulate-unsupported` alert). Both corrected. Showing them in `/status` would be a code change.
 - **Doc correction: H23's restart window.** The 2-minute crash-loop rule applies only from the 3rd crank start within 5
   min; a single restart is red only until the run loop and first observations. Corrected in H23 and step 4.
-- **No operator script has `--help`.** `lane-resume.ts` and `registry-quarantine.ts` reject unknown options
+- **No operator script has `--help`** (FIXED 2026-10-07: every script the checklist names answers it). `lane-resume.ts` and `registry-quarantine.ts` reject unknown options
   (`Unknown option '--help'`); their usage is in the file header and this checklist. Each was verified offline through
   its read-only mode instead (§C).
 - **`finality-probe.ts` prints the full endpoint URL (with any token) on stdout and in its JSON.** Noted in step 2;
   keep both private.
+
+#### B.1 Hand-off fixes (2026-10-07, branch `codex/argus-gk5-handoff-fixes`)
+
+No change to send, nonce, journal, lease or planner logic. One migration (`019.sql`, a new table only).
+
+- **H-1 fixed.** `validateWebhook()` (`src/core/supervisor/config.ts`) checks every field delivery needs, at crank
+  startup (`webhook()`, before any RPC call) and in `handoff-check.ts`: Telegram `url` https with path
+  `/bot<token>/sendMessage`, `chatId` required (non-zero integer as string or number, or `@channelname`); Discord `url`
+  https with path `/api/webhooks/<id>/<token>`, no `chatId`; unknown fields refused; credentials in the URL refused.
+  The refusal is an `OperatorConfigError` whose message names the field and never the URL; a JSON syntax error in the
+  file (whose message would quote the bot token) is replaced by `webhook file is not valid JSON`. Hosts are not
+  pinned (a self-hosted Bot API server or proxy keeps working).
+- **H-2 fixed.** "Gone" is defined from the guard: `settleReorgAlert` (called only after the subject's scan read its
+  anchor as canonical and completed; a refused recovery throws before it) now also resolves `p9-reorg-loop:<id>` when
+  `reorgRecoveryRefused` is false, i.e. fewer than 3 admitted recoveries remain in the 60-min window, with the same
+  delivered-or-visible-15-min rule as `p9-reorg:*`. While the window is full the alert stays, so a flapping endpoint
+  pair cannot resolve and re-announce it every pass; after the cause is gone it lives at most until the window drains
+  (≤ 60 min). The guard's own state is never written. Operator command `scripts/reorg-alert-clear.ts` (`--list`,
+  `--key … --operator … --reason …`, `--audit`) resolves one alert after review and appends an `operator_audit` row
+  in the same transaction (`migrations/019.sql`; triggers refuse UPDATE and DELETE).
+- **Volume bootstrap (new, step 0).** `KEEPER_BOOTSTRAP` present (any value) → `service.ts`, after the UID drop and
+  before reading `operations.json`, forces `KEEPER_SEND=0`, spawns nothing, opens no store and logs what is missing
+  (`src/core/supervisor/bootstrap.ts`); `loadConfig` refuses while the variable is present, so crank and holder cannot
+  start in that mode. Replaces the `sleep infinity` workaround.
+- **`--help`** on `handoff-check`, `probe`, `finality-probe`, `lane-resume`, `registry-quarantine`, and the new
+  `reorg-alert-clear`, `store-backup`, `store-restore` (`scripts/help.ts`, checked before any other work).
+- **F-5 fixed.** `scripts/store-backup.ts` (online, `VACUUM INTO`) and `scripts/store-restore.ts` (offline, step 5).
+  `inspectStore` reports an `integrity_check` that itself fails with SQLITE_CORRUPT as a failed check (found by the
+  damaged-backup test).
+- **Dockerfiles** (`deploy/Dockerfile`, `deploy/Dockerfile.railway`) copy `help.ts` and the three new scripts; a test
+  pins that every script they copy exists and that every `--help` script is copied. **CI** `image` job: `--help`
+  inside the image, an online backup and `--verify` on the throwaway volume, and bootstrap mode staying up with no
+  crank (all unexercised: CI has never run, §1.6).
+- **Tests:** `test/handoff-fixes.test.ts` (15). Migration-count pins 18 → 19 in `store.test.ts` and
+  `audit/step3a.test.ts`. Every new guard was mutation-checked (24 mutations, all killed).
+- **Not verified:** anything on Railway (`railway ssh`, the bootstrap on a real volume, copying a backup out).
+
+**Adversarial review round 1** (fresh agent, read-only; 1 High, 3 Medium, 7 Low): all High and Medium fixed, six Lows fixed, one logged.
+- **High, fixed:** the bootstrap report logged the *value* of every path variable, so a password pasted into
+  `KEEPER_PASSWORD_FILE` or a key into `KEEPER_KEYSTORES` would land in the Railway logs (reproduced). Now only a value
+  shaped like a plain absolute path (no 32-hex run) is logged or touched; anything else is `invalid` with the value
+  withheld, and raw-key variables are reported by name only (`rawKeyProblems`).
+- **Medium, fixed:** (M1) a failed `VACUUM INTO` left its full-size partial on `/state` (disk-full would then stop the
+  crank): removed on any failure, per-process partial name, free-space precondition. (M2) restore accepted any intact
+  SQLite file, e.g. an empty one: it must now be a keeper store (core tables, ≥ 1 migration) and match `KEEPER_CHAIN_ID`.
+  (M3) a destroyed current store made restore impossible: explicit refusal, `--target-unreadable` in bootstrap mode only.
+- **Low, fixed:** (L1) a same-second restore could overwrite the first restore's aside copy: refused. (L2)
+  `inspectStore`/`--verify` and the liveness read open read-only. (L3) a root restore keeps the old store's owner.
+  (L4) the clear command's wording: a live loop re-raises on the subject's next scan (holders: up to ~10 min away).
+  (L5) Discord `/api/v10/webhooks/…` and a trailing slash or lower-case `sendmessage` on Telegram are accepted. (L6) CI:
+  no `docker | grep -q` under `pipefail`; the bootstrap container is removed in the `always()` step.
+- **Low, logged (L7):** `service.ts` checks `KEEPER_DB_PATH` and refuses a symlinked or non-file SQLite path before the
+  bootstrap branch, so bootstrap cannot be used to repair those two states (fix them with a one-off shell or a fresh
+  volume). Left as is: those checks protect the root-owned chown step that runs before the UID drop.
 
 ### C. Commands named in this checklist, verified offline (2026-10-06h, Node 24.21.0)
 

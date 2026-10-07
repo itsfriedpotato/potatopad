@@ -90,14 +90,14 @@ export function validateWebhook(raw: unknown): Webhook {
     if (url.username || url.password) fail("url must not carry credentials before the host");
     if (kind === "telegram") {
         // The keeper POSTs {chat_id, text} to url as given: it must be the full sendMessage URL.
-        if (!/^\/bot[^/]+\/sendMessage$/.test(url.pathname)) fail("telegram url must be the full https://api.telegram.org/bot<BOT_TOKEN>/sendMessage URL");
+        if (!/^\/bot[^/]+\/sendMessage\/?$/i.test(url.pathname)) fail("telegram url must be the full https://api.telegram.org/bot<BOT_TOKEN>/sendMessage URL");
         let chatId = h.chatId;
         if (chatId === undefined || chatId === null || chatId === "") fail("telegram requires chatId (a numeric chat id such as -1001234567890, or @channelname)");
         if (typeof chatId === "number" && Number.isSafeInteger(chatId)) chatId = String(chatId);
         if (typeof chatId !== "string" || !TELEGRAM_CHAT_ID.test(chatId)) fail("telegram chatId is malformed: use a numeric chat id such as -1001234567890, or @channelname");
         return { kind, url: h.url as string, chatId: chatId as string };
     }
-    if (!/^\/api\/webhooks\/[0-9]+\/[A-Za-z0-9_-]+$/.test(url.pathname)) fail("discord url must be the full https://discord.com/api/webhooks/<ID>/<TOKEN> URL");
+    if (!/^\/api(\/v[0-9]+)?\/webhooks\/[0-9]+\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)) fail("discord url must be the full https://discord.com/api/webhooks/<ID>/<TOKEN> URL");
     return { kind, url: h.url as string };
 }
 export function webhook(config: OperationsConfig): Webhook | undefined {

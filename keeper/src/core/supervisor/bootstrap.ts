@@ -15,6 +15,7 @@ import { accessSync, constants, readdirSync, readFileSync, statSync } from "node
 import type { Logger } from "../log/index.ts";
 import { OperatorConfigError, operationsConfig, webhook } from "./config.ts";
 import type { OperationsConfig } from "./config.ts";
+import { rawKeyProblems } from "../signer/env.ts";
 
 export const BOOTSTRAP_ENV = "KEEPER_BOOTSTRAP";
 /** Bootstrap is left only when the variable is absent: "0", "false" or "" all stay in bootstrap. */
@@ -26,8 +27,17 @@ export interface BootstrapReport { ready: boolean; items: BootstrapItem[] }
 
 const paths = (value: string | undefined) => (value ?? "").split(/[,\n]/).map(p => p.trim()).filter(Boolean);
 
+/**
+ * Review round 1 (H1): a path variable is where an operator who is placing secrets pastes the secret itself
+ * (a password into KEEPER_PASSWORD_FILE, a keystore JSON or hex key into KEEPER_KEYSTORES). Only a value
+ * shaped like a plain absolute path is ever logged or touched; anything else is withheld.
+ */
+const PATH_SHAPE = /^\/[A-Za-z0-9._\/-]{1,255}$/;
+export const plainPath = (value: string) => PATH_SHAPE.test(value) && !/[0-9a-fA-F]{32}/.test(value);
+
 /** stat + access(R_OK) as the current user. Never opens the file. */
 function probe(item: string, path: string, kind: "file" | "directory" = "file"): BootstrapItem {
+  if (!plainPath(path)) return { item, state: "invalid", note: "value is not a plain absolute file path (withheld; it may be a secret: put secrets in files, never in variables)" };
   let stat;
   try { stat = statSync(path); } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -45,6 +55,8 @@ const safeError = (error: unknown) => error instanceof OperatorConfigError ? err
 
 export function bootstrapReport(env: NodeJS.ProcessEnv): BootstrapReport {
   const items: BootstrapItem[] = [];
+  // Names only: the same raw-key refusal loadConfig applies, without ever echoing a value.
+  for (const bad of rawKeyProblems(env)) items.push({ item: bad.split(" ")[0]!, state: "invalid", note: "raw private key in the environment is refused (value withheld): remove the variable" });
   const required = (item: string, value: string | undefined, kind: "file" | "directory" = "file") =>
     items.push(value ? probe(item, value, kind) : { item, state: "unset" });
   items.push(env.KEEPER_CHAIN_ID === "5042" ? { item: "KEEPER_CHAIN_ID", state: "ok" } : { item: "KEEPER_CHAIN_ID", state: env.KEEPER_CHAIN_ID ? "invalid" : "unset", note: "must be 5042" });

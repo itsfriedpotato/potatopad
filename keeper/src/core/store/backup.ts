@@ -17,7 +17,7 @@
  */
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, chownSync, closeSync, copyFileSync, statfsSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { readMigrations, StoreError } from "./index.ts";
 
@@ -36,10 +36,20 @@ function regularFile(path: string, what: string) {
   if (!stat.isFile() || stat.isSymbolicLink()) throw new StoreError(`${what} ${path} is not a regular file`);
 }
 
-/** Full integrity_check and the applied migrations of a store file. Opens it without migrating. */
-export function inspectStore(path: string): { integrity: string; migrations: { version: number; name: string; sha256: string }[] } {
+/** Tables every keeper store has; a file without them is not a keeper store (review round 1, M2). */
+const CORE_TABLES = ["schema_migrations", "tx_journal", "wallet_leases", "heartbeats", "alerts", "keeper_runtime"];
+
+export interface StoreInspection {
+  integrity: string;
+  migrations: { version: number; name: string; sha256: string }[];
+  keeperStore: boolean;
+  chainIds: number[];
+}
+
+/** Full integrity_check, the applied migrations, and whether it is a keeper store. Opened read-only, never migrated. */
+export function inspectStore(path: string): StoreInspection {
   regularFile(path, "store");
-  const db = new DatabaseSync(path);
+  const db = new DatabaseSync(path, { readOnly: true });
   try {
     db.exec("PRAGMA busy_timeout = 5000");
     // Some damage makes integrity_check itself fail with SQLITE_CORRUPT instead of listing problems.
@@ -47,12 +57,14 @@ export function inspectStore(path: string): { integrity: string; migrations: { v
     try {
       integrity = (db.prepare("PRAGMA integrity_check").all() as { integrity_check: string }[]).map(r => r.integrity_check).join("; ");
     } catch (error) {
-      return { integrity: `integrity_check failed: ${(error as Error).message}`, migrations: [] };
+      return { integrity: `integrity_check failed: ${(error as Error).message}`, migrations: [], keeperStore: false, chainIds: [] };
     }
-    if (integrity !== "ok") return { integrity, migrations: [] };
-    const hasTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
-    const migrations = hasTable ? db.prepare("SELECT version, name, sha256 FROM schema_migrations ORDER BY version").all() as { version: number; name: string; sha256: string }[] : [];
-    return { integrity, migrations };
+    if (integrity !== "ok") return { integrity, migrations: [], keeperStore: false, chainIds: [] };
+    const tables = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map(t => t.name));
+    const keeperStore = CORE_TABLES.every(t => tables.has(t));
+    const migrations = tables.has("schema_migrations") ? db.prepare("SELECT version, name, sha256 FROM schema_migrations ORDER BY version").all() as { version: number; name: string; sha256: string }[] : [];
+    const chainIds = keeperStore ? (db.prepare("SELECT chain_id FROM tx_journal UNION SELECT chain_id FROM wallet_leases ORDER BY 1").all() as { chain_id: number }[]).map(r => r.chain_id) : [];
+    return { integrity, migrations, keeperStore, chainIds };
   } finally {
     db.close();
   }
@@ -60,53 +72,85 @@ export function inspectStore(path: string): { integrity: string; migrations: { v
 
 export interface BackupResult { path: string; bytes: number; sha256: string; integrity: "ok"; migrations: number; at: string }
 
+const fileSize = (path: string) => { try { return lstatSync(path).size; } catch { return 0; } };
+/** Headroom kept free on the volume beyond the copy itself, so the running crank can keep writing. */
+export const BACKUP_HEADROOM_BYTES = 64 * 1024 * 1024;
+
 /** Online backup of `source` to `out` (default: <dir>/backups/keeper-<UTC stamp>.sqlite). Safe while the keeper runs. */
 export function backupStore(source: string, out?: string, now = Date.now()): BackupResult {
   regularFile(source, "store");
   const target = out ?? join(dirname(source), "backups", `${basename(source, ".sqlite")}-${stamp(now)}.sqlite`);
   if (existsSync(target)) throw new StoreError(`backup ${target} already exists; choose another path`);
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-  const partial = `${target}.partial`;
-  rmSync(partial, { force: true });
-  const db = new DatabaseSync(source);
+  // Review round 1 (M1): the copy is at most the store's size; on the keeper's only volume a full disk would stop
+  // the crank's own writes, so refuse unless the copy plus headroom fits.
+  const need = fileSize(source) + fileSize(`${source}-wal`) + BACKUP_HEADROOM_BYTES;
+  const fs = statfsSync(dirname(target));
+  const free = Number(fs.bavail) * Number(fs.bsize);
+  if (free < need) throw new StoreError(`not enough free space for a backup: ${free} bytes free, ${need} needed (store, WAL and ${BACKUP_HEADROOM_BYTES} bytes headroom); prune old backups first`);
+  // Per-process name: two concurrent backups never share a partial file (review round 1, L1).
+  const partial = `${target}.${process.pid}.partial`;
   try {
-    db.exec("PRAGMA busy_timeout = 5000");
-    db.prepare("VACUUM INTO ?").run(partial);
-  } finally {
-    db.close();
-  }
-  try {
+    const db = new DatabaseSync(source);
+    try {
+      db.exec("PRAGMA busy_timeout = 5000");
+      db.prepare("VACUUM INTO ?").run(partial);
+    } finally {
+      db.close();
+    }
     chmodSync(partial, 0o600);
     const { integrity, migrations } = inspectStore(partial);
     if (integrity !== "ok") throw new StoreError(`backup failed integrity_check: ${integrity.slice(0, 200)}`);
     fsyncPath(partial);
+    if (existsSync(target)) throw new StoreError(`backup ${target} appeared while writing; choose another path`);
     renameSync(partial, target);
     fsyncPath(dirname(target));
     return { path: target, bytes: lstatSync(target).size, sha256: sha256(target), integrity: "ok", migrations: migrations.length, at: new Date(now).toISOString() };
   } catch (error) {
+    // Review round 1 (M1): a failed VACUUM INTO (e.g. disk full) must not leave its partial copy behind.
     rmSync(partial, { force: true });
     throw error;
   }
 }
 
 export interface RestoreResult { restored: string; from: string; sha256: string; integrity: "ok"; migrations: number; movedAside: string[]; note: string }
+export interface RestoreOptions {
+  /** Expected chain id (KEEPER_CHAIN_ID): a backup whose journal or leases name another chain is refused. */
+  chainId?: number;
+  /** The current store cannot even be opened (destroyed): restore over it without the liveness check. The caller
+   * allows this only in bootstrap mode, where no keeper process runs (review round 1, M3). */
+  targetUnreadable?: boolean;
+}
 
 /** Offline restore of `backup` over `target`. Refuses while a keeper process is live on `target`. */
-export function restoreStore(backup: string, target: string, now = Date.now()): RestoreResult {
+export function restoreStore(backup: string, target: string, now = Date.now(), opts: RestoreOptions = {}): RestoreResult {
   const checked = inspectStore(backup);
   if (checked.integrity !== "ok") throw new StoreError(`backup failed integrity_check: ${checked.integrity.slice(0, 200)}`);
+  // Review round 1 (M2): an empty or foreign SQLite file passed the prefix check vacuously.
+  if (!checked.keeperStore || checked.migrations.length === 0) throw new StoreError(`backup is not a keeper store (it lacks the keeper's tables or applied migrations)`);
   const known = readMigrations();
   checked.migrations.forEach((m, i) => {
     const f = known[i];
     if (!f || f.version !== m.version || f.sha256 !== m.sha256)
       throw new StoreError(`backup migration ${m.name} is not this build's (newer or changed schema); restore it with the build that wrote it`);
   });
+  if (opts.chainId !== undefined && checked.chainIds.some(c => c !== opts.chainId))
+    throw new StoreError(`backup is from chain ${checked.chainIds.join(",")}, not ${opts.chainId}`);
   if (existsSync(target)) {
     regularFile(target, "store");
-    const db = new DatabaseSync(target);
+    let db: DatabaseSync | undefined;
     try {
+      db = new DatabaseSync(target, { readOnly: true });
       db.exec("PRAGMA busy_timeout = 5000");
-      const table = (name: string) => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined;
+      db.prepare("SELECT count(*) FROM sqlite_master").get();
+    } catch (error) {
+      db?.close();
+      db = undefined;
+      if (!opts.targetUnreadable)
+        throw new StoreError(`the current store cannot be opened (${(error as Error).message}), so liveness cannot be checked: in bootstrap mode (KEEPER_BOOTSTRAP set) re-run with --target-unreadable`);
+    }
+    if (db) try {
+      const table = (name: string) => db!.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined;
       const beat = table("heartbeats") ? db.prepare("SELECT process, at FROM heartbeats WHERE at > ? ORDER BY at DESC LIMIT 1").get(now - LIVE_MS) as { process: string; at: number } | undefined : undefined;
       if (beat) throw new StoreError(`${beat.process} heartbeated ${Math.round((now - beat.at) / 1000)} s ago: stop the service first (KEEPER_BOOTSTRAP=1), wait ${LIVE_MS / 1000} s, then restore`);
       const lease = table("wallet_leases") ? db.prepare("SELECT wallet, heartbeat_at FROM wallet_leases WHERE heartbeat_at > ? LIMIT 1").get(now - LIVE_MS) as { wallet: string; heartbeat_at: number } | undefined : undefined;
@@ -115,13 +159,18 @@ export function restoreStore(backup: string, target: string, now = Date.now()): 
       db.close();
     }
   }
+  const aside = `${target}.pre-restore-${stamp(now)}`;
+  // Review round 1 (L1): never overwrite an earlier restore's moved-aside store.
+  if (["", "-wal", "-shm"].some(x => existsSync(aside + x))) throw new StoreError(`${aside} already exists; wait a second and retry`);
+  const owner = existsSync(target) ? lstatSync(target) : undefined;
   const tmp = `${target}.restore-tmp`;
   rmSync(tmp, { force: true });
   copyFileSync(backup, tmp);
   chmodSync(tmp, 0o600);
+  // Review round 1 (L3): a root shell restores a file the keeper's own user must open; keep the old owner.
+  if (owner && process.getuid?.() === 0) chownSync(tmp, owner.uid, owner.gid);
   fsyncPath(tmp);
   const movedAside: string[] = [];
-  const aside = `${target}.pre-restore-${stamp(now)}`;
   for (const suffix of ["", "-wal", "-shm"]) {
     if (!existsSync(target + suffix)) continue;
     renameSync(target + suffix, aside + suffix);

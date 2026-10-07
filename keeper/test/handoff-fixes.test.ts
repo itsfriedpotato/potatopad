@@ -152,7 +152,7 @@ test("H-2: the operator clear resolves one loop alert, appends an audit line, an
     assert.equal(operatorAudit(store).length, 0, "a refusal writes no audit line");
     const out = clearReorgLoopAlert(store, { key: LOOP, operator: "potato", reason: "removed the divergent endpoint; hashes match" }, t0 + 200_000);
     assert.equal(out.refusing, true);
-    assert.match(out.note, /re-fires at once/);
+    assert.match(out.note, /re-raises the alert as a new episode/);
     assert.equal(alert()!.state, "resolved");
     const [line] = operatorAudit(store, LOOP);
     assert.equal(line!.action, "reorg-loop-alert-clear");
@@ -417,3 +417,70 @@ test("F-5: restore refuses a live keeper and a foreign or damaged backup; then r
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
+
+// ---------------------------------------------------------------- review round 1 fixes
+
+test("review R1-H1: a secret pasted into a path variable is withheld from the bootstrap report", () => {
+  const hex = "ab".repeat(32), json = '{"crypto":{"ciphertext":"CIPHERTEXT-SENTINEL-0123456789abcdef0123456789abcdef","kdf":"scrypt"}}';
+  const r = bootstrapReport({ KEEPER_CHAIN_ID: "5042", KEEPER_PASSWORD_FILE: "correct horse battery staple", KEEPER_KEYSTORES: `0x${hex}`,
+    KEEPER_HOLDER_KEYSTORES: json, KEEPER_HOLDER_PASSWORD_FILE: "/state/secrets/../hunter2-SENTINEL", KEEPER_OPERATIONS_FILE: "relative/ops.json" });
+  const text = JSON.stringify(r);
+  for (const secret of ["correct horse", hex, "CIPHERTEXT-SENTINEL", "scrypt", "relative/ops.json"]) assert.ok(!text.includes(secret), `${secret} leaked: ${text}`);
+  assert.equal(r.ready, false);
+  assert.ok(r.items.some(i => i.item === "KEEPER_KEYSTORES" && /raw private key/.test(i.note ?? "")));
+  assert.ok(r.items.filter(i => i.item === "KEEPER_HOLDER_KEYSTORES").every(i => i.state === "invalid" && i.path === undefined));
+  // A plain absolute path is still reported, so the operator knows where to put the file.
+  assert.deepEqual(bootstrapReport({ KEEPER_OPERATIONS_FILE: "/nonexistent/ops.json" }).items.find(i => i.item === "KEEPER_OPERATIONS_FILE"),
+    { item: "KEEPER_OPERATIONS_FILE", path: "/nonexistent/ops.json", state: "missing" });
+});
+
+test("review R1-M1/M2/M3/L1: a failed backup leaves nothing; foreign stores, other chains and a destroyed target are handled", () => {
+  const d = dir();
+  try {
+    // M1: VACUUM INTO fails part-way through (a damaged table page in the source, read after the copy has
+    // started); no partial file stays on the volume.
+    const src = join(d, "src.sqlite");
+    const w = new DatabaseSync(src);
+    w.exec("CREATE TABLE a(x TEXT); CREATE TABLE b(x TEXT)");
+    for (let i = 0; i < 400; i++) { w.prepare("INSERT INTO a VALUES(?)").run("a".repeat(500)); w.prepare("INSERT INTO b VALUES(?)").run("b".repeat(500)); }
+    const pageSize = (w.prepare("PRAGMA page_size").get() as { page_size: number }).page_size;
+    const { rootpage } = w.prepare("SELECT rootpage FROM sqlite_master WHERE name='b'").get() as { rootpage: number };
+    w.close();
+    const raw = readFileSync(src); raw.fill(0x00, (rootpage - 1) * pageSize, rootpage * pageSize); writeFileSync(src, raw);
+    mkdirSync(join(d, "out"));
+    assert.throws(() => backupStore(src, join(d, "out", "b.sqlite")));
+    assert.deepEqual(readdirSync(join(d, "out")), []);
+    // M2: an intact SQLite file that is not a keeper store is refused.
+    const foreign = join(d, "foreign.sqlite");
+    const f = new DatabaseSync(foreign); f.exec("CREATE TABLE notes(x TEXT)"); f.close();
+    assert.equal(inspectStore(foreign).keeperStore, false);
+    const db = join(d, "keeper.sqlite");
+    let s = Store.open(db);
+    s.db.run("INSERT INTO wallet_leases(chain_id,wallet,owner,pid,host,acquired_at,heartbeat_at) VALUES(1,'0xabc','o',1,'h',1,1)");
+    s.close();
+    assert.throws(() => restoreStore(foreign, db), /not a keeper store/);
+    // M2: a keeper store from another chain is refused when the chain id is given.
+    const other = backupStore(db, join(d, "other.sqlite"));
+    assert.deepEqual(inspectStore(other.path).chainIds, [1]);
+    assert.throws(() => restoreStore(other.path, db, Date.now(), { chainId: 5042 }), /chain 1, not 5042/);
+    s = Store.open(db); s.db.run("DELETE FROM wallet_leases"); s.close();
+    const good = backupStore(db, join(d, "good.sqlite"));
+    // M3: a destroyed current store: refused with a clear way out, restored with targetUnreadable.
+    writeFileSync(db, Buffer.alloc(8192, 0x41));
+    rmSync(`${db}-wal`, { force: true }); rmSync(`${db}-shm`, { force: true });
+    assert.throws(() => restoreStore(good.path, db), /cannot be opened.*--target-unreadable/);
+    const cli = spawnSync(process.execPath, [join(root, "scripts/store-restore.ts"), "--from", good.path, "--target-unreadable"], { encoding: "utf8", env: { PATH: process.env.PATH, KEEPER_DB_PATH: db } });
+    assert.equal(cli.status, 1);
+    assert.match(cli.stderr, /only in bootstrap mode/);
+    const now = Date.now();
+    const r = restoreStore(good.path, db, now, { targetUnreadable: true });
+    assert.equal(r.integrity, "ok");
+    // L1: a second restore within the same second never overwrites the first one's moved-aside store.
+    assert.throws(() => restoreStore(good.path, db, now, { targetUnreadable: true }), /already exists/);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test("review R1-L5: versioned Discord paths and a trailing slash are accepted", () => {
+  assert.equal(validateWebhook({ kind: "discord", url: "https://discord.com/api/v10/webhooks/1/tok-en_X" }).kind, "discord");
+  assert.equal(validateWebhook({ kind: "telegram", url: "https://api.telegram.org/bot1:A/sendMessage/", chatId: "5" }).chatId, "5");
+});

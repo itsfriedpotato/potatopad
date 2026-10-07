@@ -18,7 +18,8 @@ export const HELP = `Usage:
 Clears one firing p9-reorg-loop alert after review (HANDOFF step 5, "Reorg loop") and appends an
 operator_audit line (time, operator, reason, the alert and the guard state) in the same transaction.
 Only the alert row changes. The reorg guard's window is not touched: if the subject's anchor is still
-off the canonical chain, the next pass refuses the recovery again and the alert re-fires at once.
+off the canonical chain, the next scan of that subject refuses the recovery again and re-raises the alert as a new
+episode (sent at once). For kind holders that scan can be up to ~10 min away (the launch is isolated with backoff).
 The alert also resolves by itself after the subject's next canonical scan once the guard admits
 recoveries again (fewer than 3 in the last 60 min).
 
