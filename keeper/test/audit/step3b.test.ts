@@ -5,6 +5,7 @@
  * Fakes and loopback anvil only. Nothing leaves 127.0.0.1, nothing signs except anvil dev keys.
  */
 import { test, describe } from "node:test";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { RpcPool, READMIT_EARLY_MS } from "../../src/core/rpc/pool.ts";
 import { AllEndpointsFailed, DeterministicRpcError, EndpointFailure } from "../../src/core/rpc/errors.ts";
@@ -476,7 +477,7 @@ describe("step 3b: the head follower with a merged query (O-3, O-8)", () => {
 });
 
 describe("step 3b: the per-pass header cache (O-8)", () => {
-  test("a read of the pass's block is reused; a fresh read is always made; a fresh read that disagrees drops every cached header", async () => {
+  test("reads are fresh unless the caller opts into reuse; a fresh read that disagrees drops every cached header", async () => {
     const { P9Module } = await import("../../src/modules/p9/module.ts");
     const reads: string[] = [];
     let fork = false;
@@ -487,15 +488,23 @@ describe("step 3b: the per-pass header cache (O-8)", () => {
       return { hash: H(n, fork), timestamp: "0x1" } as T;
     } } } };
     const m = new P9Module(planner as never);
-    await m.header(11n);
-    await m.header(11n);
-    assert.deepEqual(reads, ["11"], "the second read of block 11 came from the cache");
     await m.header(11n, true);
-    assert.deepEqual(reads, ["11", "11"], "a fresh read always goes out");
-    await m.header(12n);
+    await m.header(11n, true);
+    assert.deepEqual(reads, ["11"], "the second reusable read of block 11 came from the cache");
+    await m.header(11n);
+    assert.deepEqual(reads, ["11", "11"], "a default read always goes out (anchor checks and after-reads)");
+    await m.header(12n, true);
     fork = true;
-    assert.equal((await m.header(12n, true)).hash, H(12, true));
-    assert.equal((await m.header(11n)).hash, H(11, true), "after a disagreeing fresh read, block 11 is read again, not served stale");
+    assert.equal((await m.header(12n)).hash, H(12, true));
+    assert.equal((await m.header(11n, true)).hash, H(11, true), "after a disagreeing fresh read, block 11 is read again, not served stale");
+  });
+
+  test("only P9Module's own before-reads opt into reuse: the monitor, factories and reorg checks stay fresh", () => {
+    const root = fileURLToPath(new URL("../../src/modules/p9/", import.meta.url));
+    for (const f of readdirSync(root).filter((x) => x.endsWith(".ts") && x !== "module.ts"))
+      assert.ok(!/\.header\([^)]*,\s*true\)/.test(readFileSync(join(root, f), "utf8")), `${f} reuses a cached header`);
+    const mod = readFileSync(join(root, "module.ts"), "utf8");
+    assert.equal((mod.match(/this\.header\([^)]*,\s*true\)/g) ?? []).length, 5, "the five before-reads in module.ts, no more");
   });
 });
 

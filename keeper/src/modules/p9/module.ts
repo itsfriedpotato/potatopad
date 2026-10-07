@@ -22,16 +22,17 @@ export class P9Module {
     readonly #headers = new Map<bigint, { h: { hash: Hex; timestamp: Hex }; at: number }>();
     constructor(planner: P9Planner) { this.planner = planner; }
     /**
-     * A canonical header. O-8: a header read in the last HEADER_CACHE_MS is reused, EXCEPT where `fresh` is set:
-     * every reorg check of a recorded anchor, and the after-read of every "read, then check the block did not
-     * change" pair, is always a new read. Only reads of the pass's own block before it is used are shared.
+     * A canonical header, read fresh. O-8: a caller that passes `reuse` may get a header read in the last
+     * HEADER_CACHE_MS instead. Only the BEFORE-read of a "read, then check the block did not change" pair, or a
+     * timestamp lookup, may reuse: every reorg check of a recorded anchor and every after-read stays fresh (the
+     * default), so a stale before-read can only fail the check, never pass it.
      */
-    async header(block: bigint, fresh = false): Promise<{
+    async header(block: bigint, reuse = false): Promise<{
         hash: Hex;
         timestamp: Hex;
     }> {
         const now = Date.now(), hit = this.#headers.get(block);
-        if (!fresh && hit && now - hit.at < HEADER_CACHE_MS)
+        if (reuse && hit && now - hit.at < HEADER_CACHE_MS)
             return hit.h;
         const h = await this.planner.reader.rpc.request<{
             hash: Hex;
@@ -55,13 +56,13 @@ export class P9Module {
         if (anchor) {
             if (block < BigInt(anchor.block))
                 throw Error('discovery head regressed');
-            if ((await this.header(BigInt(anchor.block), true)).hash.toLowerCase() !== anchor.block_hash)
+            if ((await this.header(BigInt(anchor.block))).hash.toLowerCase() !== anchor.block_hash)
                 await this.reanchor(anchor, block);
         }
-        const head = await this.header(block), start = store.cursor(reader.portal), page = await reader.discover(block, start, pageSize);
+        const head = await this.header(block, true), start = store.cursor(reader.portal), page = await reader.discover(block, start, pageSize);
         if (page.status !== 'configured')
             throw Error('portal configuration changed');
-        if ((await this.header(block, true)).hash !== head.hash)
+        if ((await this.header(block)).hash !== head.hash)
             throw Error('discovery block changed');
         this.lastDiscovery = { block, total: page.total };
         store.savePage(reader.portal, start, page.total, page.launches, block, head.hash);
@@ -79,7 +80,7 @@ export class P9Module {
         // H22c high-water: a read older than the recorded discovery anchor is not evidence.
         if (block < BigInt(anchor.block))
             throw Error('discovery head regressed');
-        const known = store.positionsOf(portal), head = await this.header(block), fresh: Launch[] = [];
+        const known = store.positionsOf(portal), head = await this.header(block, true), fresh: Launch[] = [];
         let start = 0n, total: bigint | undefined;
         while (start < BigInt(known.length) && (total === undefined || start < total)) {
             const page = await reader.discover(block, start, Math.min(100, known.length - Number(start)));
@@ -95,7 +96,7 @@ export class P9Module {
             fresh.push(...page.launches);
             start = page.next;
         }
-        if ((await this.header(block, true)).hash !== head.hash)
+        if ((await this.header(block)).hash !== head.hash)
             throw Error('discovery block changed');
         if (known.some((k, i) => k.idx !== i))
             throw Error('recorded P9 positions are not contiguous');
@@ -136,10 +137,10 @@ export class P9Module {
             // the launch, cannot clear it: stay pending.
             if (!anchor || block < BigInt(anchor.block) || (q && block < BigInt(q.block)))
                 continue;
-            const head = await this.header(block);
+            const head = await this.header(block, true);
             // The recorded positions are only comparable with a chain on which the anchor is canonical;
             // otherwise the next discovery pass re-anchors (and quarantines) first. Stay pending.
-            if ((await this.header(BigInt(anchor.block), true)).hash.toLowerCase() !== anchor.block_hash)
+            if ((await this.header(BigInt(anchor.block))).hash.toLowerCase() !== anchor.block_hash)
                 continue;
             const total = await reader.call<bigint>('Portal', reader.portal!, 'launchCount', [], block);
             if (BigInt(req.idx) >= total) {
@@ -150,7 +151,7 @@ export class P9Module {
             if (BigInt(req.idx) >= store.cursor(reader.portal!))
                 continue;
             const page = await reader.discover(block, BigInt(req.idx), 1);
-            if ((await this.header(block, true)).hash !== head.hash)
+            if ((await this.header(block)).hash !== head.hash)
                 throw Error('quarantine clear block changed');
             applyP9Clear(store.store, req, page.launches[0], Number(block), now);
         }
@@ -162,7 +163,7 @@ export class P9Module {
         let old = store.scan(l.token);
         if (old && to < BigInt(old.block))
             throw Error('holder head regressed');
-        if (old && (await this.header(BigInt(old.block), true)).hash.toLowerCase() !== old.block_hash) {
+        if (old && (await this.header(BigInt(old.block))).hash.toLowerCase() !== old.block_hash) {
             // H22: rescan from the deployment block. Only one hash per token is kept, so the
             // depth of the reorg is unknown; membership is a retained superset, so this only adds.
             const orphaned = old;
@@ -171,9 +172,9 @@ export class P9Module {
         }
         let from = old ? BigInt(old.block) + 1n : deploymentBlock;
         while (from <= to) {
-            const end = from + maxSpan - 1n < to ? from + maxSpan - 1n : to, header = await this.header(end);
+            const end = from + maxSpan - 1n < to ? from + maxSpan - 1n : to, header = await this.header(end, true);
             const logs = await reader.rpc.request<Log[]>('eth_getLogs', [{ address: l.token, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${end.toString(16)}`, topics: [toEventSelector(event('Token', 'Transfer'))] }]);
-            if ((await this.header(end, true)).hash !== header.hash)
+            if ((await this.header(end)).hash !== header.hash)
                 throw Error('holder block changed');
             store.applyTransfers(l.token, from, end, header.hash, logs, deploymentBlock);
             from = end + 1n;
@@ -192,7 +193,7 @@ export class P9Module {
             throw Error('unregistered launch');
         // C-1/C-3: R-CR-7 for THIS launch (its creator and payees against every keeper wallet), not all of them.
         // It completes before any candidate is built; the header read rides along (O-4: one round trip, not two).
-        const [, header] = await Promise.all([p.assertWallets([l], block), this.header(block)]);
+        const [, header] = await Promise.all([p.assertWallets([l], block), this.header(block, true)]);
         const timestamp = BigInt(header.timestamp);
         const row = p.store.store.db.get<{
             next_epoch: string;
