@@ -65,7 +65,7 @@ folded into another are named in the absorbing row's title, `MAP` §4). Internal
 (Fixed = verified by [IA-V-C2](IA_V_C2_REPORT.md), recorded in the IA-V-C3 entry, 2026-10-06). IA-V (IA-V-A, IA-V-B,
 2026-10-05) found two of them not fixed as claimed (IA2-003 through V-A-01, IA3-005 through V-A-02), fixed again in the
 IA-F round. **IA-V and IA-F: 19 rows** (V-A-01 … V-A-10, N1 … N8, IA-F3-Q1): 1 High, 2 Medium, 1 Low, 15 Info; 15 Fixed
-(N6 by the v2.25 spec text), 4 not fixed in code (below; V-A-05, V-A-08, N7 now have v2.25 §15 lines; N4 is a measurement).
+(N6 by the v2.25 spec text), 4 not fixed in code (below; V-A-05, V-A-08, N7 now have v2.25 §15 lines; N4 is a measurement). **Pre-handoff review (2026-10-06 (h)): 8 rows**, all Medium, all Fixed ([below](#pre-handoff)); no High.
 
 ### Internal audit (IA-1, IA-2, IA-3 of `portal9/ia-base` `4f507edc`, 2026-10-04)
 
@@ -123,6 +123,23 @@ lines for V-A-03, V-A-05, V-A-08 and N7 and the R-LCK-1 text that closes N6; sta
 | N6 | IA-V-B | Info | Spec R-LCK-1's body says no decrease of liquidity; the bytecode now carries `DECREASE_LIQUIDITY(0)` + `TAKE_PAIR` | **Fixed** (documentation: v2.25 R-LCK-1 and §15 "N6", `44069382`; [IA-V-C2](IA_V_C2_REPORT.md); was Carried to the post-verify spec bump, IA-R1 Q4) | none | no test (spec text) | IA_V_B New issues |
 | N7 | IA-V-B | Info | `address(0)` is accepted on a snipe list after IA1-003 (inert: never `tx.origin`) | Not fixed in code (accepted behaviour): v2.25 §15 "N7" (`44069382`); M's sign-off of the v2.25 §15 lines is not recorded in this log | none | no test | IA_V_B New issues; IA_R1 IA-F1 item 8 |
 | N8 | IA-V-B | Info | No mutant changes the poke's literal `uint256(0)` (the add-only property) | **Fixed** ([IA-V-C2](IA_V_C2_REPORT.md); was Fixed-pending-verify: IA-F1: mutant K9, killed by unit tests) | `1fcb66df` `portal9/iaf-1` | [K9's killers](AUDIT_TEST_INDEX.md#n8) | IA_V_B New issues |
+
+### <a id="pre-handoff"></a>Pre-handoff review of the deploy and verification tooling (2026-10-06 (h))
+
+Fresh adversarial reviewers, three rounds, over everything Potato runs against Arc mainnet
+([`PRE_HANDOFF_DELTA_2026-10-06.md`](PRE_HANDOFF_DELTA_2026-10-06.md)). Severity by the reviewers, in mainnet terms. **No
+High.** 8 Medium, all fixed in `428a9dfb`; the Lows fixed or logged are listed in that report §3. No contract change.
+
+| ID | Source audit | Severity | Title | Status | Fix commit(s) + branch | Regression tests | Spec ref |
+|---|---|---|---|---|---|---|---|
+| PH-1 | Pre-handoff review | **Medium** | `tools/portal9-deploy` gated remappings only: a `FOUNDRY_*` compiler override (via-IR, runs, EVM version, CBOR hash, solc, out dir) or a global foundry.toml changes the deployed build while predict, stage A, check and `etherscan --verify` all agree | **Fixed** | 428a9dfb; `codex/argus-portal9-integration` | [tests](AUDIT_TEST_INDEX.md#ph) | §10 step 5, R-POR-12, DEC-6 |
+| PH-2 | Pre-handoff review | **Medium** | The runbook's `git diff --quiet "$AUDIT" -- foundry.toml` is cwd-relative and exits 0 from the repo root; nothing bound the tool to `$AUDIT` | **Fixed** | 428a9dfb; `codex/argus-portal9-integration` | [tests](AUDIT_TEST_INDEX.md#ph) | §10 step 5; scripts report §5.3 |
+| PH-3 | Pre-handoff review | **Medium** | `Portal9DeployBase._addr` decodes a malformed config address (41 / 39 hex digits, a string, a number) to a wrong non-null address; no gate catches it for the no-code addresses (pauser, team / buyback wallets, universalRouter, usdc, keeper, canaryTrader) | **Fixed** | 428a9dfb; `codex/argus-portal9-integration` | [tests](AUDIT_TEST_INDEX.md#ph) | §10 steps 1–2, R-FR-3 |
+| PH-4 | Pre-handoff review | **Medium** | `preflight.py` passes (exit 0) when an input key is deleted rather than nulled; every live Safe check and the creation check are skipped | **Fixed** | 428a9dfb; `codex/argus-portal9-integration` | [tests](AUDIT_TEST_INDEX.md#ph) | runbook §1–§2 |
+| PH-5 | Pre-handoff review | **Medium** | `measure.py --no-head --write` (the runbook's re-measure) writes `headCheck: null`, which the preflight refuses | **Fixed** | 428a9dfb; `codex/argus-portal9-integration` | [tests](AUDIT_TEST_INDEX.md#ph) | runbook §1 row 15 |
+| PH-6 | Pre-handoff review | **Medium** | The hot ARGUS dev wallet (`buybackWallet`) is never refused as a Safe owner (preflight, gate, checker), though runbook §1 row 2 said it was | **Fixed** | 428a9dfb; `codex/argus-portal9-integration` | [tests](AUDIT_TEST_INDEX.md#ph) | §7, R-FR-3 |
+| PH-7 | Pre-handoff review | **Medium** | The canonical Safe factories, singletons, handlers and proxy code hashes are taken from the config being checked: a hand-added factory admits a non-canonical Safe through preflight, safe-creation and the gate | **Fixed** | 428a9dfb; `codex/argus-portal9-integration` | [tests](AUDIT_TEST_INDEX.md#ph) | §10 step 1, IA-F3 |
+| N1 (PH round 2) | Pre-handoff review | **Medium** | git config (`diff.ignoreSubmodules`, `submodule.<p>.ignore`, `GIT_CONFIG_*`) or `GIT_DIR` silences PH-2's binding for an edited `lib/` source; round 3: assume-unchanged / skip-worktree bits and nested submodules too | **Fixed** | 428a9dfb; `codex/argus-portal9-integration` | [tests](AUDIT_TEST_INDEX.md#ph) | §10 step 5 |
 
 ### Portal 8 external audit (2026-09-27), as dispositioned on V6
 
@@ -188,6 +205,27 @@ the map records no fix commit for most rows (question 6); the commits given are 
 | GOV-09 | Portal 8 ext. 2026-09-27 | Info | Decimals guard; hot deployer | Fixed. Map verdict: PROVEN [MAP §2.4]. Touched by IA-3: hot-deployer check holds only partly, IA3-005 (IA3_FINDINGS regression check) | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#gov-09) | §5 step 1, §7 |
 
 ## Entries
+
+### 2026-10-06 (h) — pre-handoff audit of the deploy and verification tooling
+
+- **What ran.** Branch `codex/argus-portal9-integration` from `9da470ef`; fixes in `428a9dfb`. Report:
+  [`PRE_HANDOFF_DELTA_2026-10-06.md`](PRE_HANDOFF_DELTA_2026-10-06.md).
+- **Delta since G-IA (`f6989e76`):** 14 files; on-chain code 0, deploy scripts 0 (`git diff --quiet f6989e76..9da470ef --
+  contracts-portal9/` exit 0); 4 deploy/verify tool files, 2 CI, the rest docs.
+- **Portal 8, read live at block 24,639,000 (two public RPCs agree):** its PoolManager is `0x8366…0951`, the FeeRouter's,
+  so forwarded 6909 claims are redeemable. Treasury Safe `0x1D79…767f`: v1.5.0, threshold 3, 4 owners, nonce 0, no
+  module or guard. Runbook §7 and §1 row 18 updated. Key holders stay a Potato input.
+- **Review:** three rounds of fresh reviewers (3, then 2, then 1). **No High. 8 Medium, all fixed** (master table,
+  [pre-handoff](#pre-handoff)); Lows fixed or logged (report §3). Every fix has a regression test:
+  [`AUDIT_TEST_INDEX.md` §10](AUDIT_TEST_INDEX.md#ph), 45 rows. Gate change in `script/Portal9DeployBase.sol` only
+  (`_addr`, check 12); no `src/`, `foundry.toml` or `lib/` file changed.
+- **Mutation of the deploy-tool guards (new):** Python 53 (51 killed, 0 survived, 2 equivalent); Solidity gates
+  `deploygates` 20 (19 killed, 0 survived, 1 equivalent). `make mutate-check`: 15 lists, 265 mutants.
+- **Gate at `428a9dfb`.** `env -u ARC_RPC_URL make ci`: exit 0, **562/562** (559 + 3 new gate tests; 61 suites; size
+  gate OK; R-IDs 107 on-chain MUSTs; audit-index 353 resolved at that commit, 0 misses; pytests `tools/deploy-config`
+  **114** (72 + 42), eventscan 33). `make ci-fork` **146/146** (23 suites, 0 HTTP 429), at `9da470ef` and again at
+  `428a9dfb`. Full-line invariants under `ci`: **18/18 at 512 × 500**, 256,000 calls each, 0 reverts, 1,648.99 s
+  (sources identical to `428a9dfb`'s `src/`). `IA3_003_build_env.sh` exit 0.
 
 ### 2026-10-06 (g) — site fork e2e re-run (E2E-ZAP passes); per-launch verification inputs; runbook rulings
 
