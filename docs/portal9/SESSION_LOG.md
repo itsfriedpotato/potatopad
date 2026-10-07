@@ -175,3 +175,20 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   round, fresh reviewer): 0 High, 1 Medium (this entry was not yet written), 1 Low (the register's exceptions list
   lacked (p)), 1 cosmetic (date form at runbook §6.3); all fixed.
 - **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; root `SESSION_LOG.md` untouched.
+
+## 2026-10-07 (q) — the overnight keeper soak result and M's disk-target ruling (docs only)
+
+- **Source:** `[KEEP]` `codex/argus-gk5` at `2da61d50` (unchanged since (o)), `keeper/soak/REPORT_2026-10-06.md`,
+  addendum "2026-10-07: overnight soak `overnight-3b`": all 8 H findings harness artifacts, no keeper `src/` change
+  (`:399`); re-run on the final code 13 of 13 reorgs applied first attempt, 0 findings (`:548-550`, `:572`); disk after
+  the 6 h retention window +3.48 MB/day (`:413`) against the ≤ 1 MiB/day target (`AUDIT_STEP2_2026-10-06.md:664`).
+- **M's ruling (2026-10-07):** the disk target is missed (about 1.2 GiB a year) and accepted for the hand-off; tightening
+  retention (report item 10, `:342`) is Potato's call.
+- **Hand-off:** (f) row "Overnight keeper soak" filled in with the result, the ruling and `[KEEP]` line citations
+  (was "running; result: to be filled in"). No other row or pending list said the soak was running. Line-neutral
+  (258 lines); no (c) row added, to keep it so.
+- **Register:** no entry covers the soak or the disk target (DR-K-08 is the step-3b results only), so it is unchanged.
+  No `RB:` or `SPEC:` citation moved (runbook, spec and register not edited).
+- **Checks:** `make ci` exit 0 (session-log; 578/578; reqs; audit-index 475 / 0 misses; pytests 174 + 33).
+  `tools/check-reqs --strict` PASS against v2.28.
+- **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; root `SESSION_LOG.md` untouched.
