@@ -56,7 +56,7 @@ class GeneratedSolidity(unittest.TestCase):
     this module; a hand edit there, or a change here without `--write-sol`, fails `make ci` here."""
 
     def test_the_committed_solidity_is_what_the_generator_writes(self):
-        with open(ac.SOL_PATH) as f:
+        with open(ac.SOL_PATH, encoding="utf-8") as f:
             got = f.read()
         self.assertEqual(got, ac.solidity(), "run: python3 tools/deploy-config/arc_constants.py --write-sol")
         self.assertEqual(ac.main(["--check-sol"]), 0)
@@ -96,15 +96,28 @@ class GeneratedSolidity(unittest.TestCase):
         for v, h in proxies:
             self.assertIn(f'("{v}", {h.lower()})', sol)
 
-    def test_no_gate_or_canary_script_repeats_a_pinned_address_literal(self):
-        """The gate and the canary use the generated constants, never a second copy of a value."""
+    def test_no_script_repeats_a_pinned_literal(self):
+        """Round 1 L1: every script/*.sol but the generated file uses the generated constants, never a second copy of a
+        pinned address or code hash."""
         script = os.path.dirname(ac.SOL_PATH)
-        values = {v.lower() for _, v, _ in ac.sol_pins()}
-        values |= {a.lower() for a, _, _ in ac._safe_rows()[0] + ac._safe_rows()[1]}
-        for name in ("Portal9DeployBase.sol", "CanaryPortal9.s.sol"):
-            with open(os.path.join(script, name)) as f:
-                lits = {m.lower() for m in ac.ADDRESS.findall(f.read())}
-            self.assertEqual(lits & values, set(), name)
+        singletons, handlers, proxies = ac._safe_rows()
+        values = {v.lower()[2:] for _, v, _ in ac.sol_pins()}
+        values |= {a.lower()[2:] for a, _, _ in singletons + handlers}
+        values |= {h.lower()[2:] for _, _, h in singletons + handlers} | {h.lower()[2:] for _, h in proxies}
+        names = sorted(n for n in os.listdir(script) if n.endswith(".sol") and n != os.path.basename(ac.SOL_PATH))
+        self.assertIn("Portal9DeployBase.sol", names)
+        for name in names:
+            with open(os.path.join(script, name), encoding="utf-8") as f:
+                src = f.read().lower()
+            self.assertEqual({v for v in values if v in src}, set(), name)
+
+    def test_no_script_overrides_the_canonical_safe_rows(self):
+        """Round 1 L3: `_safeCanon` is virtual only for the offline gate tests; no script may override it."""
+        script = os.path.dirname(ac.SOL_PATH)
+        for name in os.listdir(script):
+            if name.endswith(".sol") and name != "Portal9DeployBase.sol":
+                with open(os.path.join(script, name), encoding="utf-8") as f:
+                    self.assertNotIn("_safeCanon", f.read(), name)
 
     def test_the_canary_permit2_resolves_through_the_generated_file(self):
         self.assertEqual(ac._constant_in(ac.CANARY_SCRIPT, "PERMIT2"), "Portal9ArcConstants.PERMIT2")

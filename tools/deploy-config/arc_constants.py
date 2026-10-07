@@ -125,7 +125,7 @@ def _constant_in(path, name):
     unreadable or the constant is not declared exactly once. Comments are stripped first (round-1 I1: a commented-out
     declaration is not the constant)."""
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             src = f.read()
     except OSError:
         return None
@@ -399,12 +399,12 @@ def main(argv=None):
     a = ap.parse_args(argv)
     want = solidity()
     if a.write_sol:
-        with open(SOL_PATH, "w") as f:
+        with open(SOL_PATH, "w", encoding="utf-8") as f:
             f.write(want)
         print(f"wrote {os.path.relpath(SOL_PATH, REPO)} ({len(want.encode())} bytes)")
         return 0
     try:
-        with open(SOL_PATH) as f:
+        with open(SOL_PATH, encoding="utf-8") as f:
             got = f.read()
     except OSError:
         got = None

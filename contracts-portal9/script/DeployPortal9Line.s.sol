@@ -13,6 +13,7 @@ contract PredictPortal9Line is Portal9DeployBase {
     function run() external returns (Portal9Line memory l) {
         Portal9Cfg memory c = _loadConfig(_configPath());
         _requireNonNull(c);
+        _requireArcPins(c); // (j) review round 1 M1: offline entry points pin Arc's values too
         string[N_LINE] memory names;
         (names,,, l) = _lineSpec(c);
         console2.log("Portal 9 CREATE2 predictions (stage A, plain build) via", c.create2Deployer);

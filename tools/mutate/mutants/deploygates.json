@@ -1,5 +1,5 @@
 {
- "contract": "Deploy gates (script/Portal9DeployBase.sol): _requireReady / _requireNonNull / _safeChecks / _addr. Pre-handoff review 2026-10-06 (h). (j) M's ruling 1: G21-G38, the Arc pins (_requireArcPins).",
+ "contract": "Deploy gates (script/Portal9DeployBase.sol): _requireReady / _requireNonNull / _safeChecks / _addr. Pre-handoff review 2026-10-06 (h). (j) M's ruling 1: G21-G39, the Arc pins (_requireArcPins).",
  "file": "script/Portal9DeployBase.sol",
  "tests": [
   "test/ia/IA3DeployChecks.t.sol"
@@ -129,8 +129,8 @@
   {
    "id": "G21",
    "desc": "(j) chain id pin dropped",
-   "find": "        require(c.chainId == ArcK.CHAIN_ID, \"Portal9: config chainId",
-   "replace": "        require(true || c.chainId == ArcK.CHAIN_ID, \"Portal9: config chainId"
+   "find": "            c.chainId == ArcK.CHAIN_ID,\n",
+   "replace": "            true || c.chainId == ArcK.CHAIN_ID,\n"
   },
   {
    "id": "G22",
@@ -233,6 +233,12 @@
    "desc": "(j) the production canonical rows are replaced by the config's own (a config pins itself)",
    "find": "        (k.singletons, k.singletonVersions, k.singletonCodeHashes) = ArcK.safeSingletons();",
    "replace": "        (k.singletons, k.singletonVersions, k.singletonCodeHashes) = (new address[](0), new string[](0), new bytes32[](0));"
+  },
+  {
+   "id": "G39",
+   "desc": "(j) round 1 M2: quotes.USDC.address pin dropped",
+   "find": "        _requirePinned(c.quoteUsdc, ArcK.USDC, \"quotes.USDC.address\");\n",
+   "replace": "\n"
   }
  ]
 }

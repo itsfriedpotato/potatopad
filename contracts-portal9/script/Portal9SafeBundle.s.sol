@@ -393,6 +393,7 @@ contract Portal9SafeBundle is Portal9Bundles {
     function run() external view {
         Portal9Cfg memory c = _loadConfig(_configPath());
         _requireNonNull(c);
+        _requireArcPins(c); // (j) review round 1 M1: offline entry points pin Arc's values too
         require(vm.isFile(_predictedPath()), "Portal9: no predicted file - run `tools/portal9-deploy predict` first");
         string memory pj = vm.readFile(_predictedPath());
         _requirePredictedMatches(c, pj);

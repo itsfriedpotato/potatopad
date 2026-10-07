@@ -136,6 +136,27 @@
    "find": "    if got != want:\n        print(f\"{os.path.relpath(SOL_PATH, REPO)} differs",
    "replace": "    if False:\n        print(f\"{os.path.relpath(SOL_PATH, REPO)} differs",
    "desc": "ruling 1: --check-sol passes on drift"
+  },
+  {
+   "id": "J19",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    return v.lower() if is_address(v) else None",
+   "replace": "    return v if is_address(v) else None",
+   "desc": "round 1 L2: the cold signer is compared to the owners in its config case"
+  },
+  {
+   "id": "J20",
+   "file": "tools/deploy-config/measure.py",
+   "find": "[HOT_KEYS, SAFE_CREATION_TX, COLD_SIGNER]:",
+   "replace": "[HOT_KEYS, SAFE_CREATION_TX]:",
+   "desc": "round 1 L3: --write drops the cold identity signer"
+  },
+  {
+   "id": "J21",
+   "file": "tools/deploy-config/measure.py",
+   "find": "    if MAX_AGE_KEY in old_cfg:  # (j)",
+   "replace": "    if False:  # (j)",
+   "desc": "round 1 L3: --write drops a lowered freshness limit"
   }
  ]
 }

@@ -62,6 +62,7 @@ struct Portal9Cfg {
     address universalRouter;
     address argusFeeOnTransferException;
     address usdc;
+    address quoteUsdc; // (j) review round 1 M2: `.quotes.USDC.address`, the USDC the configure bundle admits (isUsd)
     address canaryTrader; // v2.22 R17c Q5: the canary's buys (a team wallet M names); only the canary needs it
     address keeper; // v2.22 R17c Q5: the canary's cranks (the production keeper wallet); only the canary needs it
     address[] safeSingletons; // IA3-005 (v2.24 §0.16): `.safeChecks.singletons`, the Safe singletons (from Arc)
@@ -106,15 +107,19 @@ interface ISafe141 {
 /// @notice NO KEYS: the scripts take addresses only. `vm.startBroadcast(deployer)` names the sender; nothing is signed
 ///         unless the operator runs `forge script` with `--broadcast` and a wallet flag, which these scripts never
 ///         require for a simulation. Every input comes from the deploy config JSON (`PORTAL9_CONFIG` may point at another
-///         file under docs/portal9, e.g. a testnet rehearsal config).
-///         FAIL CLOSED (v2.18 Q6): every entry point calls `_requireReady`, which reverts while any required address is
+///         file under docs/portal9, e.g. the anvil rehearsal config; since (j) it must still be chain 5042 with Arc's
+///         known infrastructure addresses, so a testnet config is refused).
+///         FAIL CLOSED (v2.18 Q6): every entry point that reads the chain calls `_requireReady`; the offline ones (both
+///         predictions, Portal9SafeBundle) call `_requireNonNull` and, since (j), `_requireArcPins`. `_requireReady`
+///         reverts while any required address is
 ///         null, or has no code where code is required (the Safe, the lock vault), or the chain id differs, or (IA3-005,
 ///         v2.24 §0.16; IA-R3b; IA-R3c) the Safe is not a Safe v1.4.1 or v1.5.0 proxy with the §7 shape, its
 ///         singleton's (or non-zero fallback handler's) code is not the recorded code, or the pauser or a hot key
 ///         (`hotKeys` ∪ a non-null `canaryTrader` / `keeper`, IA-R3d) is one of its owners, or (IA-F3, V-A-02) the
 ///         Safe's own code is not the recorded SafeProxy code of its version, or (IA-F3b) its `nonce()` is not the
 ///         number of Safe transactions expected by then (`_expectedSafeNonce`: 0 at stages A and B) (`_safeChecks`),
-///         or ((j), M's ruling 1) the config's chain id, PoolManager, PositionManager, Universal Router, USDC, CREATE2
+///         or ((j), M's ruling 1) the config's chain id, PoolManager, PositionManager, Universal Router, USDC (deploy.usdc
+///         and quotes.USDC.address), CREATE2
 ///         deployer, ARGUS fee-on-transfer exception or any safeChecks row is not Arc's known value
 ///         (`_requireArcPins`, against `Portal9ArcConstants`, generated from tools/deploy-config/arc_constants.py).
 ///         TWO BUILDS (measured, R17): compiling with `--libraries` changes EVERY contract's CBOR metadata hash, the
@@ -219,6 +224,7 @@ abstract contract Portal9DeployBase is Script {
         c.universalRouter = _addr(c.json, ".addresses.universalRouter");
         c.argusFeeOnTransferException = _addr(c.json, ".addresses.argusFeeOnTransferException");
         c.usdc = _addr(c.json, ".deploy.usdc");
+        c.quoteUsdc = _addr(c.json, ".quotes.USDC.address"); // absent key: reverts
         c.canaryTrader = _addr(c.json, ".addresses.canaryTrader");
         c.keeper = _addr(c.json, ".addresses.keeper");
         c.safeSingletons = vm.parseJsonAddressArray(c.json, ".safeChecks.singletons"); // absent key: reverts
@@ -254,12 +260,20 @@ abstract contract Portal9DeployBase is Script {
     ///         drift fails test_arc_constants.py. Permit2 is not a config key: the canary trade compiles in
     ///         `Portal9ArcConstants.PERMIT2` itself. The quotes, pools, factories, baskets and Zap whitelist are not read
     ///         by the gate (the Safe bundles read them; tools/portal9-deploy refuses a mismatch before `bundle`).
+    ///         (j) review round 1: the offline entry points (both predictions, Portal9SafeBundle) call it too, after
+    ///         `_requireNonNull`; it reads no chain state.
     function _requireArcPins(Portal9Cfg memory c) internal view {
-        require(c.chainId == ArcK.CHAIN_ID, "Portal9: config chainId is not Arc mainnet's 5042 (Portal9ArcConstants, (j))");
+        require(
+            c.chainId == ArcK.CHAIN_ID,
+            string.concat(
+                "Portal9: config chainId is not Arc mainnet's ", vm.toString(ArcK.CHAIN_ID), " (Portal9ArcConstants, (j))"
+            )
+        );
         _requirePinned(c.poolManager, ArcK.POOL_MANAGER, "addresses.poolManager");
         _requirePinned(c.positionManager, ArcK.POSITION_MANAGER, "addresses.positionManager");
         _requirePinned(c.universalRouter, ArcK.UNIVERSAL_ROUTER, "addresses.universalRouter");
         _requirePinned(c.usdc, ArcK.USDC, "deploy.usdc");
+        _requirePinned(c.quoteUsdc, ArcK.USDC, "quotes.USDC.address");
         _requirePinned(c.create2Deployer, ArcK.CREATE2_DEPLOYER, "addresses.create2Deployer");
         _requirePinned(c.argusFeeOnTransferException, ArcK.ARGUS_TOKEN, "addresses.argusFeeOnTransferException");
         _requireCanonicalSafeRows(c);

@@ -7,6 +7,7 @@ import json
 import os
 import unittest
 
+import arc_constants as ac
 import preflight as pf
 from rpc import RpcError, keccak256, selector
 
@@ -462,11 +463,6 @@ class PreHandoffI(unittest.TestCase):
         for u in ("http://10.1:8545", "https://arc.drpc.org"):
             self.assertFalse(pf.is_local_host(u), u)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 class RulingsJ(unittest.TestCase):
     """2026-10-06 (j), M's rulings 2-4: teamWallet may be the Safe; measuredAtBlock at most ~24 h old against the live
     head (the config may only lower the limit); the cold identity signer is never a role key or a Safe owner."""
@@ -550,7 +546,32 @@ class RulingsJ(unittest.TestCase):
         p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), cold])), "https://x",
                              "https://y", version=lambda u: "", rpc2=STUB2)
         self.assertTrue(has(p, f"addresses.{pf.COLD_SIGNER} {cold.lower()} is a Safe owner"), p)
+        # round 1 L2: the config's EIP-55 (mixed-case) spelling of the same key is still caught
+        c["addresses"][pf.COLD_SIGNER] = ac.eip55(cold)
+        self.assertNotEqual(c["addresses"][pf.COLD_SIGNER], cold)
+        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), cold])), "https://x",
+                             "https://y", version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(p, f"addresses.{pf.COLD_SIGNER} {cold.lower()} is a Safe owner"), p)
         p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), addr("owner2")])), "https://x",
                              "https://y", version=lambda u: "", rpc2=STUB2)
         self.assertFalse(has(p, pf.COLD_SIGNER), p)
 
+    def test_measure_write_keeps_the_cold_signer_and_a_lowered_limit(self):
+        """Round 1 L3: `measure.py --write` carries the filled inputs over (keep_inputs), (j)'s two included; the
+        signer list is not kept (runbook §1 row 15)."""
+        import measure
+        old = filled()
+        old[pf.MAX_AGE_KEY] = 1000
+        fresh = load("portal9-deploy-config.json")
+        fresh.pop(pf.MAX_AGE_KEY, None)
+        out = measure.keep_inputs(copy.deepcopy(fresh), old)
+        self.assertEqual(out["addresses"][pf.COLD_SIGNER], old["addresses"][pf.COLD_SIGNER])
+        self.assertEqual(out[pf.MAX_AGE_KEY], 1000)
+        for k in pf.REQUIRED_ADDRESSES + ["safeCreationTx", "hotKeys"]:
+            self.assertEqual(out["addresses"][k], old["addresses"][k], k)
+        self.assertEqual(out["line"]["identitySigners"]["signers"], [])
+        self.assertNotIn(pf.MAX_AGE_KEY, measure.keep_inputs(copy.deepcopy(fresh), load("portal9-deploy-config.json")))
+        self.assertEqual((pf.COLD_SIGNER, pf.MAX_AGE_KEY), (measure.COLD_SIGNER, measure.MAX_AGE_KEY))
+
+if __name__ == "__main__":
+    unittest.main()

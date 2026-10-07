@@ -920,6 +920,19 @@ def summarize(tag, m, pools):
               f"{'' if p['reconstructionMatches'] else '  (recon!=)'}")
 
 
+def keep_inputs(cfg, old_cfg):
+    """--write: carry over what M or the team filled in (v2.18 Q6) from the file being replaced: the input, canary and
+    hot-key addresses, the Safe's creation transaction, (j) the cold identity signer and a lowered freshness limit.
+    line.identitySigners.signers is NOT kept (runbook §1 row 15)."""
+    old = old_cfg.get("addresses", {})
+    for k in INPUT_ADDRESSES + CANARY_ADDRESSES + [HOT_KEYS, SAFE_CREATION_TX, COLD_SIGNER]:
+        if old.get(k):
+            cfg["addresses"][k] = old[k]
+    if MAX_AGE_KEY in old_cfg:  # (j): a lowered freshness limit survives a re-measure
+        cfg[MAX_AGE_KEY] = old_cfg[MAX_AGE_KEY]
+    return cfg
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--block", type=int, default=PIN_BLOCK, help="block the proposal is computed at (default the pin)")
@@ -1011,13 +1024,7 @@ def main():
     if args.write:
         if os.path.exists(path):  # keep the input addresses M or the team filled in (v2.18 Q6)
             with open(path) as f:
-                old_cfg = json.load(f)
-            old = old_cfg.get("addresses", {})
-            for k in INPUT_ADDRESSES + CANARY_ADDRESSES + [HOT_KEYS, SAFE_CREATION_TX, COLD_SIGNER]:
-                if old.get(k):
-                    cfg["addresses"][k] = old[k]
-            if MAX_AGE_KEY in old_cfg:  # (j): a lowered freshness limit survives a re-measure
-                cfg[MAX_AGE_KEY] = old_cfg[MAX_AGE_KEY]
+                keep_inputs(cfg, json.load(f))
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             json.dump(cfg, f, indent=2)

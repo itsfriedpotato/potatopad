@@ -38,6 +38,7 @@ contract PredictPortal9Portal is Portal9LinkedBuild {
     function run() external returns (address portal) {
         Portal9Cfg memory c = _loadConfig(_configPath());
         _requireNonNull(c);
+        _requireArcPins(c); // (j) review round 1 M1: offline entry points pin Arc's values too
         (Portal9Line memory l,) = _loadLine(c);
         portal = _predictPortal(c, l);
         console2.log("  17. Portal (linked to LaunchMath", l.launchMath, ")", portal);

@@ -268,6 +268,8 @@ def cold_problems(a, signers, hot, add):
     if cold not in [s.lower() for s in (signers if isinstance(signers, list) else []) if is_address(s)]:
         add(f"addresses.{COLD_SIGNER} {v} is not one of line.identitySigners.signers (option A: the cold key is the "
             "third of the three signers, runbook §1 row 9)")
+    # Defense in depth: a signer equal to any role address is already refused above (the signer check), and the cold
+    # key must be a signer; these name the rule M gave. hotKeys and the Safe owners (live) are checked only here.
     for k in COLD_SIGNER_NOT:
         if is_address(a.get(k)) and a[k].lower() == cold:
             add(f"addresses.{COLD_SIGNER} is addresses.{k} (option A: the cold signer is its own key, M's ruling 4)")

@@ -375,6 +375,7 @@ contract IA3DeployChecksTest is Test {
         c.universalRouter = ArcK.UNIVERSAL_ROUTER;
         c.argusFeeOnTransferException = ArcK.ARGUS_TOKEN;
         c.usdc = ArcK.USDC;
+        c.quoteUsdc = ArcK.USDC;
         c.safeSingletons = new address[](2);
         c.safeSingletons[0] = SINGLETON;
         c.safeSingletons[1] = SINGLETON_150;
@@ -1049,6 +1050,35 @@ contract IA3DeployChecksTest is Test {
         c.usdc = _other(4);
         vm.expectRevert(_pinErr("deploy.usdc", c.usdc, ArcK.USDC));
         h.requireReady(c);
+    }
+
+    /// @notice (j) review round 1 M2: `quotes.USDC.address` (the USDC the configure bundle admits, isUsd) other than
+    ///         Arc's USDC is refused, though `deploy.usdc` is right.
+    function test_J_gateRefusesAnotherQuoteUsdc() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        c.quoteUsdc = _other(7);
+        vm.expectRevert(_pinErr("quotes.USDC.address", c.quoteUsdc, ArcK.USDC));
+        h.requireReady(c);
+    }
+
+    /// @notice (j) review round 1 M1: the offline entry points (both predictions and the Safe bundle) refuse a config
+    ///         that is not pinned to Arc, before reading the predicted file. Fixture: the committed config with stand-in
+    ///         inputs (so `_requireNonNull` passes) and only the PoolManager changed (test/ia/fixtures/j-unpinned-config.json).
+    function test_J_offlineEntryPointsRefuseAnUnpinnedConfig() public {
+        string memory path = string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.json");
+        string memory tmp = string.concat(vm.projectRoot(), "/test/ia/fixtures/j-unpinned-config.json");
+        Portal9Cfg memory k = h.load(tmp);
+        h.requireNonNull(k); // the inputs alone pass
+        bytes memory err = _pinErr("addresses.poolManager", k.poolManager, ArcK.POOL_MANAGER);
+        address[3] memory scripts = [address(new PredictPortal9Line()), address(new PredictPortal9Portal()), address(new Portal9SafeBundle())];
+        string memory prev = vm.envOr("PORTAL9_CONFIG", path);
+        vm.setEnv("PORTAL9_CONFIG", tmp);
+        for (uint256 i; i < scripts.length; ++i) {
+            (bool ok, bytes memory r) = scripts[i].call(abi.encodeWithSignature("run()"));
+            assertFalse(ok, vm.toString(i));
+            assertEq(r, abi.encodeWithSignature("Error(string)", string(err)), vm.toString(i));
+        }
+        vm.setEnv("PORTAL9_CONFIG", prev);
     }
 
     /// @notice (j): `addresses.create2Deployer` other than the canonical CREATE2 deployer (spec §10) is refused.
