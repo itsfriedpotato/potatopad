@@ -19,8 +19,9 @@
 | Rehearsal config | `portal9-deploy-config.anvil.json` | The same, with stand-ins (`_standIns`). **Never a source for Arc** (v2.26 §0.18 item 7) | R18 |
 | Config measurer | `tools/deploy-config/measure.py` | Re-measures pools and Safe code hashes at a block; `--write` keeps filled addresses | §5.3 step 1 |
 | Safe creation verifier | `tools/deploy-config/safe_creation.py` (via `tools/portal9-deploy safe-creation`) | IA-F3b: the Safe's creation transaction is exactly the Safe UI's, nothing else | `test_safe_creation.py` |
-| **Preflight (new)** | `tools/deploy-config/preflight.py` | Lists every missing / stand-in / wrong input at once; read-only (§2) | `test_preflight.py`, 24 tests (14 + 10 pre-handoff, 2026-10-06 (h)) |
-| Deploy helper | `tools/portal9-deploy` | `launchmath`, `predict`, `bundle [--rpc-url --safe-nonce]`, `check`, `safe-creation`, `etherscan [--verify]`, `etherscan-launch` (§5 item 4, new in (g)). Refuses `--broadcast` and every wallet flag; refuses remapping overrides (IA-F3) | R17, IA-F3 |
+| **Preflight (new)** | `tools/deploy-config/preflight.py` | Lists every missing / stand-in / wrong input at once; read-only (§2) | `test_preflight.py`, 35 tests (25 through (h), 10 new in (i)); `test_arc_constants.py`, 18; `test_rpc.py`, 3 |
+| Known Arc values (new, (i)) | `tools/deploy-config/arc_constants.py` | Arc's PoolManager, PositionManager, Universal Router, Permit2 (spec v2.26 header), USDC (§3), the CREATE2 deployer (§10), and `measure.py`'s quotes, factories, pools and v4 pool keys, DEX kind ids, standard baskets and Zap whitelist; EIP-55; duplicated JSON keys refused. Used by the preflight and by `tools/portal9-deploy` before every subcommand | `test_arc_constants.py`, `test_portal9_deploy.py` KnownArc |
+| Deploy helper | `tools/portal9-deploy` | `launchmath`, `predict`, `bundle [--rpc-url --safe-nonce]`, `check`, `safe-creation`, `etherscan [--verify]`, `etherscan-launch` (§5 item 4, new in (g)). Refuses `--broadcast` and every wallet flag; refuses remapping overrides (IA-F3). Since (i): refuses a config whose infrastructure addresses are not Arc's known values or whose mixed-case addresses fail EIP-55, and (production config) an `--rpc-url` that is a loopback host, a local node or not chain 5042 | R17, IA-F3, (i) |
 | Gate | `contracts-portal9/script/Portal9DeployBase.sol` | `_requireNonNull` / `_requireReady` / `_requireSafe` (15 Safe checks) / `_requireCanaryReady`, at every forge entry point | IA3-005, IA-R3b–d, IA-F3b |
 | Stage A | `script/DeployPortal9Line.s.sol` | 16 CREATE2 deploys from the plain build; each address asserted equal to its prediction | R17 |
 | Stage B | `script/DeployPortal9Portal.s.sol`, `Portal9PortalStage.sol` | The Portal from the linked build, the one-shot setters, `portal.wire` | R17 |
@@ -45,17 +46,36 @@ Every row is checked by the preflight (§2) unless it says otherwise; the forge 
 | 5 | **Deploy key** (not the hot EOA), funded with ~42M gas in USDC (Arc gas; this dry run: 41,966,239 execution gas for 25 transactions, R18: 41,158,760) | `addresses.deployer` | yes | not the Safe, not `buybackWallet` (spec §10 step 2; R-FR-3: the dev wallet is the hot EOA), not a Safe owner |
 | 6 | **buybackWallet: the existing ARGUS dev wallet**, receives 80% (`line.buybackBps` 8,000) | `addresses.buybackWallet` | yes | not null / stand-in; ≠ deployer. FeeRouter constructor + bundle 1 `setWallets` (R-FR-3). ⚠️ It is the hot EOA, accepted by M (R-FR-3) |
 | 7 | **teamWallet: a NEW team treasury**, receives 20% | `addresses.teamWallet` | yes | not null / stand-in; ≠ buybackWallet (R-FR-3) |
-| 8 | **Paid RPC** for the deploy, and a **second, independent** RPC for the event scans | **not in the config**: `ARC_RPC_URL` and `ARC_RPC_URL_2` in the deploy shell. `rpc.endpoints` holds the free public read endpoints `measure.py` uses; leave them | n/a | preflight `--rpc-url` / `--rpc-url-2`: **each** answers chain 5042 (the second since PH-L1), neither a local node (anvil/hardhat/ganache by `web3_clientVersion`, or a loopback host; a LAN node such as M's own is allowed), the two differ after normalising scheme, host case, default port and trailing slash. Free endpoints are rate-limited (R18 D6: a 408 killed a fork node) |
-| 9 | **Identity signer set**: 3 independent signer addresses, threshold 2 | `line.identitySigners.signers` (ascending); `count` 3 and `threshold` 2 are already set | empty list | preflight: exactly 3, strictly ascending, not stand-ins, none equal to any `addresses.*`. The Safe sets them at §5.3 step 9; the checker requires them. **Also open (§13 ID1):** who runs each signer and the claim monitor |
+| 8 | **Paid RPC** for the deploy, and a **second, independent** RPC for the event scans | **not in the config**: `ARC_RPC_URL` and `ARC_RPC_URL_2` in the deploy shell. `rpc.endpoints` holds the free public read endpoints `measure.py` uses; leave them | n/a | preflight `--rpc-url` / `--rpc-url-2`: **each** answers chain 5042 (the second since PH-L1), neither a local node (anvil/hardhat/ganache by `web3_clientVersion`, or a loopback host; a LAN node such as M's own is allowed), the two differ after normalising scheme, host case, default port and trailing slash; short and octal IPv4 loopback forms (`127.1`, `0177.0.0.1`) are refused too ((i)). `tools/portal9-deploy` runs the same loopback / client / chain tests on its own `--rpc-url` for the production config ((i)). Free endpoints are rate-limited (R18 D6: a 408 killed a fork node) |
+| 9 | **Identity signer set**: 3 signer addresses, threshold 2. **Option A (M, 2026-10-06):** `IdentityClaims` stays as audited (`MIN_THRESHOLD` 2). Potato's **one** signing service holds **2 of the 3** keys; the **third is held cold** (by a Safe signer, or offline) as the backup. The Safe can rotate the keys or split them across independent services later with `setSignerSet`, no redeploy. **Accepted risk:** until the keys are split, one compromised signing service can sign any identity claim | `line.identitySigners.signers` (ascending); `count` 3 and `threshold` 2 are already set | empty list | preflight (unchanged): exactly 3, strictly ascending, distinct, not stand-ins, none equal to any of the eight role addresses (`addresses.safe` … `keeper`). It does not compare signers to the Safe's owners. The Safe sets them at §5.3 step 9; the checker requires them. **Still open (spec §13 ID1):** who runs the claim monitor. **Spec wording that option A departs from** (to align at the next spec bump; the external auditor is to be told, since GOV-02 was accepted on a 2-of-3 independent set): §1 item 11 ("no single hot key … 2-of-3 independent signer set"); R-ID-3 ("each signer runs on independent infrastructure … no single server breach can forge a claim"); §8.2 ("three independent signers … separate cloud account with its own KMS key"); §13 ID1 ("DECIDED: 2-of-3 independent signers"); §14 GOV-02 and §0 audit-prep Q1 (the audit package presents a 2-of-3 signer set) |
 | 10 | **Lock vault** (Redbullish's, R-LV-1, DEC-4): deployed **and verified** before Portal 9 | `addresses.lockVault` | yes | preflight live: has code. **By hand:** verified on Arc's Etherscan, and its interface is the one the executor was built for (spec §0.11 Q6: before deploy, an interface change means a new executor build, and the vault gets a scoped delta review). One vault for Portal 9's life (v2.13 Q-7). **Portal 9 cannot deploy without it** |
-| 11 | **Keeper**: the production keeper wallet | `addresses.keeper` | yes | not null / stand-in / the Safe; not a Safe owner (hot key). The canary refuses while null (`_requireCanaryReady`) |
+| 11 | **Keeper**: the production keeper wallet | `addresses.keeper` | yes | not null / stand-in / the Safe / the deployer ((i): the deploy key signs stages A and B only); not a Safe owner (hot key). The canary refuses while null (`_requireCanaryReady`) |
 | 12 | **Canary trader**: a team wallet | `addresses.canaryTrader` | yes | same as the keeper |
 | 13 | **Other hot keys** (crank keys, desk ops: every EOA that signs operationally) | `addresses.hotKeys` | empty list | each not null / stand-in / the Safe; none a Safe owner. `canaryTrader` and `keeper` are included automatically (IA-R3d 1). Empty is allowed |
 | 14 | **Launch fee** | `line.launchFee` | 0 | spec §10 step 4: `launchFee = 0`. The preflight refuses any other value; a fee needs M's spec ruling first. Same for `treasuryBps` 3,000 and `buybackBps` 8,000 |
-| 15 | **Re-measured config** at the head, approved by M | the whole file (`measure.py --block <head> --no-head --write`) | still at the R12b pin 23,926,200 | preflight refuses `measuredAtBlock` absent, not an integer, or ≤ 23,926,200. `--no-head` writes `"headCheck": null`, which the preflight admits by design (PH-5; before, the runbook's own command produced a config it refused). **Re-measure before filling row 9:** `--write` keeps filled addresses but resets `line.identitySigners.signers` to `[]` (fails closed: the preflight then refuses). M approves the diff (§5.3 step 1) |
+| 15 | **Re-measured config** at the head, approved by M | the whole file (`measure.py --block <head> --no-head --write`) | still at the R12b pin 23,926,200 | preflight refuses `measuredAtBlock` absent, not an integer, ≤ 23,926,200, or (live) above the RPC's head; and a `headCheck` whose `proposedValuesHold` is not `true` ((i)). No freshness bound is enforced (how old a re-measure may be is M's call). `--no-head` writes `"headCheck": null`, which the preflight admits by design (PH-5; before, the runbook's own command produced a config it refused). **Re-measure before filling row 9:** `--write` keeps filled addresses but resets `line.identitySigners.signers` to `[]` (fails closed: the preflight then refuses). M approves the diff (§5.3 step 1) |
 | 16 | **The audited commit** `$AUDIT` | the shell (`export AUDIT=…`), §5.3 | n/a | external audit gate (§9.3, P6) passed; `foundry.toml` asserted unchanged before every build. `tools/portal9-deploy` refuses the production config without `AUDIT`, or when the checkout differs from it (PH-2) |
 | 17 | **Funding** | the treasury, at the steps below | n/a | deploy key gas (#5); bundle 2's basket amounts (step 7, read from `portal9-safe-bundle-baskets.md`); canary seeds + the trader's buys (step 12.1, totals in `portal9-safe-bundle-canary-fund.md`, ~$2,940 in R17d); the trader's own USDC gas |
 | 18 | **Portal 1–7 treasury EOA and Portal 8 treasury Safe**: confirm the two addresses (§7; both re-read live at block 24,639,000, 2026-10-06 (h)), and supply who holds the EOA's key and **which person holds each of the Safe's 4 owner keys** (the owner addresses and the 3-of-4 threshold are now read live, §7; the key holders are not in the repo or on chain) | not in the config: §7 is a post-deploy step, not a deploy input, so the preflight does not check it | n/a | by hand, before §7: re-read owners/threshold (§7 command) and confirm they still equal §7's table |
+
+**Identity verification in front of the signing service (row 9).** The X / GitHub verification that decides whether
+the signing service signs a claim is **Potato's** (an "addon" he mentioned; details pending). It is off-chain and not
+in this repo; nothing here checks it.
+
+**Known Arc values ((i), pre-handoff Lows 11 and 13).** Rows 1–18 are the inputs. The infrastructure addresses already
+in the config are not inputs: the preflight and `tools/portal9-deploy` refuse any that differs from Arc's known value
+(`tools/deploy-config/arc_constants.py`: `addresses.poolManager`, `positionManager`, `universalRouter`, the canary
+script's `PERMIT2`, all four from the spec v2.26 header; `deploy.usdc` and `quotes.USDC.address`, spec §3;
+`addresses.create2Deployer`, spec §10; `argusFeeOnTransferException`, the quotes, the venue and DEX factories and the
+price pools, from `measure.py`'s constants). The forge gate reads these from the config and does not compare them to
+constants. The same checks pin each v4 cross-check pool's full `v4Key` (forge builds the pool from it, not from
+`poolId`), the DEX factories' `kindId`, the standard baskets' constituent addresses and the Zap whitelist, which the
+Safe bundles send to the chain. Every mixed-case address must pass its EIP-55 checksum, and a `0X` prefix is refused;
+an all-one-case address (lowercase or uppercase) carries no checksum and is allowed: each operator input in that form
+is printed as a `NOTE:` line (paste the checksummed form where you have it), the measured rest as one count line. A
+JSON key that appears twice in an object is refused (readers may disagree on which value wins). **A known-value
+refusal is a stop:** the fix is never an edit of the config to match; if an Arc address legitimately changed, that is
+an `arc_constants.py` / `measure.py` change, an audited path, so it goes to M (spec ruling, then a new `$AUDIT`).
 
 **By-design nulls (not inputs).** The v4 cross-check pools have no TWAP, so `measure.py` writes `null` for their
 observation and window fields (`quotes.EURC.pricePools[1].measured.*`, `quotes.ARGUS.pricePools[1].measured.*`, 11
@@ -71,8 +91,9 @@ python3 tools/deploy-config/preflight.py --rpc-url "$ARC_RPC_URL" --rpc-url-2 "$
 
 It prints one `REFUSED:` line per problem and `Portal9 preflight REFUSED: N problem(s). Do not start stage A.` (exit
 1), or `Portal9 preflight PASSED` (exit 0). Without `--rpc-url` it still checks the file and counts the skipped live
-checks as a problem, so it never passes offline. **It is a pre-check, not the gate:** the forge gate, `safe-creation`
-and the checker still run at their steps. **Against the committed config today it refuses with 12 problems offline and 12 with both RPCs** (re-measured 2026-10-06 (h): with the RPCs, "no --rpc-url" is replaced by "addresses.safe None is not an address: the live Safe checks and the creation check did not run", PH-4; both RPCs pass), listed in §9.
+checks as a problem, so it never passes offline. It also prints `NOTE:` lines (never a refusal) for all-lowercase
+addresses, which carry no EIP-55 checksum. **It is a pre-check, not the gate:** the forge gate, `safe-creation`
+and the checker still run at their steps. **Against the committed config today it refuses with 12 problems offline and 12 with both RPCs** (re-measured 2026-10-06 (h), and again in (i) with the known-value, EIP-55 and head checks added: unchanged, 12 / 12, anvil config 19; with the RPCs, "no --rpc-url" is replaced by "addresses.safe None is not an address: the live Safe checks and the creation check did not run", PH-4; both RPCs pass), listed in §9.
 
 ## 3. Deploy order, Safe transactions and expected nonces
 
@@ -84,7 +105,7 @@ nonce; every executed rejection adds one (record it). A mismatch is a stop.
 | Step | Who | What | Safe tx nonce | `nonce()` after | Check after |
 |---|---|---|---|---|---|
 | 1 | team, M | Fresh clone at `$AUDIT`, `forge clean` once; Safe created in the Safe UI; fill §1; re-measure; M approves; commit | — | 0 | §2 preflight; `git diff --quiet "$AUDIT" -- ':/contracts-portal9/foundry.toml'` |
-| 2 | optional | Rehearse the filled config (`.anvil.json` copy, `tools/portal9-rehearsal all`) | — | — | §9 |
+| 2 | optional | Rehearse the filled config (`.anvil.json` copy, `tools/portal9-rehearsal all`). **The copy must keep the anvil file's `_standIns` block:** without it the tool treats the file as the production config and, since (i), refuses the rehearsal's loopback `--rpc-url` | — | — | §9 |
 | 3 | M | `tools/portal9-deploy predict`, `bundle`, `etherscan --verify` (offline) | — | 0 | §4; every contract `recompiledEqual: true` |
 | 4 | M | `tools/portal9-deploy safe-creation --rpc-url "$ARC_RPC_URL"`, then stage A simulate, then broadcast (16 transactions; 36,372,511 gas in the dry run) | — | 0 | prints `Safe creation verified`; each of the 16 `line.*` addresses in the predicted file has code (`cast code`) |
 | 5 | M | Stage B simulate, then broadcast (9 transactions, 5,593,728 gas in the dry run; ends with `portal.wire`) | — | 0 | the Portal has code at `portal.address`; no quote admitted, so no launch can start |
@@ -94,7 +115,7 @@ nonce; every executed rejection adds one (record it). A mismatch is a stop.
 | 9 | Safe | `IdentityClaims.setSignerSet(<line.identitySigners.signers>, 2)` (Safe UI contract interaction) | 2 | 3 | `cast call <IdentityClaims> "signers()(address[])"` = the config's 3 |
 | 10 | M | `tools/portal9-deploy check --rpc-url "$ARC_RPC_URL" --safe-nonce 3`, then the event scan `--stage configured` twice (two RPCs, same `--to-block`) | — | 3 | `Portal9 check passed` twice; both scans `CLEAN`, equal `logs.total`; commit both reports |
 | 11 | team | Verification by hand (§5) | — | 3 | each singleton verified |
-| 12.1 | treasury | Fund the Safe: seeds + the trader's buys | — | 3 | — |
+| 12.1 | treasury | Fund the Safe: seeds + the trader's buys. **Record every funding transaction hash** in the deploy session log (§6.1's return reads one) | — | 3 | — |
 | 12.2 | M | `tools/portal9-deploy bundle --rpc-url "$ARC_RPC_URL" --safe-nonce 3` (read-only) | — | 3 | 9 canary files + `.md` written |
 | 12.3 | Safe | Canary USDC, EURC, cirBTC, WETH, ARGUS, bUSDC-EURC, bUSDC-ARGUS (this order: admitted quotes in `quoteOrder`, then baskets) | 3…9 | 10 | after each: `launchesPaused()` = `true`; `allowance(Safe, Portal)` = 0 |
 | 12.4 | Safe | `portal9-safe-bundle-canary-fund.json` (5 transfers to the trader) | 10 | 11 | the trader received exactly the batch's amounts |
@@ -105,7 +126,8 @@ nonce; every executed rejection adds one (record it). A mismatch is a stop.
 | 12.9 | anyone | CTO and recovery dry-runs, `eth_call` only | — | 12 | no revert; `creatorOfRecord` still the Safe |
 | 12.10 | M, team | `tools/portal9-deploy etherscan-launch --rpc-url "$ARC_RPC_URL" --token <the 7 canary tokens> --verify` (read-only), then the per-launch seeds by hand (§5 item 4) | — | 12 | every part `recompiledEqual: true`; each seed page an exact match |
 | 12.11 | M, Safe | `check --safe-nonce 12`, event scan `--stage final` twice, then **`LineControl.unpause()`** | 12 | 13 | §6 |
-| 12.12 | trader | **Sell-back by hand** (v1 ruling, M 2026-10-06): sell every canary token, return every balance to the treasury (§6) | — | 13 | the trader holds 0 of each canary token, quote and basket |
+| 12.12 | trader | **Sell-back by hand** (v1 ruling, M 2026-10-06): sell every canary token, return every balance to the wallet that funded 12.1 (§6.1) | — | 13 | the trader holds 0 of each canary token, quote and basket |
+| 12.13 | Potato | **Post-deploy live acceptance** by hand (§6.2): the trade panel's sell path once | — | 13 | §6.2's pass column |
 
 Exact commands for every row: §5.3 of the report (steps 1–12.11). Before every command that builds (every
 `tools/portal9-deploy` subcommand, every `forge script`, the checker), assert
@@ -254,16 +276,27 @@ else echo "STOP: fill $OUT is not a positive number"; fi; fi
 status is 1, `balanceOf(TRADER)` of the token is **0**, and the trader's quote balance rose by at least `MIN`.
 A failed sell (price moved more than 1%) reverts and costs only gas: repeat from 3.
 
-**Then return every balance to the treasury** (the wallet that funded step 12.1; record its address), one transfer per
-token, each followed by a balance check:
+**Then return every balance to the treasury.** **Ruling (M, 2026-10-06):** the sell-back balances go to **the wallet
+that funded step 12.1** (`TREASURY` below; record its address in the deploy session log). One transfer per token, each
+followed by a balance check:
 
 ```bash
-# Machine: the canary trader's Mac, same shell. TREASURY = the treasury wallet's address.
+# Machine: the canary trader's Mac, same shell (bash or zsh). TREASURY = the wallet that funded step 12.1 (M's ruling,
+# above); FUND_TXS = EVERY 12.1 funding transaction hash, space-separated, from the session log. The funders are read
+# from those transactions' token Transfer logs into the Safe (a Safe or contract treasury is its own `from` there, not
+# the owner who executed it). The loop stops unless there is exactly one funder and it is TREASURY.
+SAFE=$(jq -r .addresses.safe docs/portal9/deploy/portal9-deploy-config.json | tr A-F a-f)
+FUNDERS=$(for H in $(echo "$FUND_TXS"); do cast receipt "$H" --json --rpc-url "$ARC_RPC_URL"; done | jq -r --arg s "$SAFE" '
+  .logs[] | select(.topics[0] == "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+                   and (.topics[2][26:] | ascii_downcase) == ($s[2:])) | "0x" + (.topics[1][26:] | ascii_downcase)' | sort -u)
+echo "TREASURY=$TREASURY; funder(s) of the 12.1 transactions into the Safe: ${FUNDERS:-none}"
 FUND=docs/portal9/deploy/portal9-safe-bundle-canary-fund.json; BF=$(jq -r .line.BasketFactory "$P")
 N=$(cast call "$BF" "basketCount()(uint256)" --rpc-url "$ARC_RPC_URL" | cut -d' ' -f1)
 BASKETS=$(for ((i = 0; i < N; i++)); do cast call "$BF" "basketAt(uint256)(address)" $i --rpc-url "$ARC_RPC_URL"; done)
 USDC=0x3600000000000000000000000000000000000000; GAS_RESERVE=${GAS_RESERVE:-5000000}  # 5 USDC kept for gas (6 dp)
-for T in $(jq -r '.transactions[].to' "$FUND") $BASKETS; do
+for T in $(jq -r '.transactions[].to' "$FUND"; echo "$BASKETS"); do
+  [[ "$TREASURY" =~ ^0x[0-9a-fA-F]{40}$ && "$FUNDERS" == "$(tr A-F a-f <<<"$TREASURY")" ]] ||
+    { echo "STOP: TREASURY is not the single 12.1 funder (see the funder line above)"; break; }
   B=$(cast call "$T" "balanceOf(address)(uint256)" "$TRADER" --rpc-url "$ARC_RPC_URL" | cut -d' ' -f1)
   # Arc: native gas and 0x3600 are ONE balance, so the full USDC balance cannot also pay this transfer's gas.
   [[ "$(tr A-F a-f <<<"$T")" == "$USDC" ]] && B=$(( B > GAS_RESERVE ? B - GAS_RESERVE : 0 ))
@@ -276,7 +309,24 @@ done
 
 The canary-fund batch names the 5 quotes the trader was funded in (USDC, EURC, cirBTC, WETH, ARGUS); the baskets are
 the two basket quotes the basket launches sell into. Basket tokens may be returned as they are, or redeemed by the
-treasury later. The trader's native USDC kept for gas (`GAS_RESERVE`) is not part of this step: on Arc the USDC ERC-20 and the gas balance are one balance, so the loop leaves the reserve and prints it (PH-L7; the (g) fork run could not see this, its USDC was `ArcUsdcAnvilStandIn` with gas in anvil ETH). Return the reserve last, by hand, leaving only that transfer's gas.
+treasury later. The trader's native USDC kept for gas (`GAS_RESERVE`) is not part of this step: on Arc the USDC ERC-20 and the gas balance are one balance, so the loop leaves the reserve and prints it (PH-L7; the (g) fork run could not see this, its USDC was `ArcUsdcAnvilStandIn` with gas in anvil ETH). Return the reserve last, by hand, to the same `TREASURY`, leaving only that transfer's gas. **If 12.1 was funded from
+more than one wallet** (e.g. ARGUS from the dev wallet), the ruling names "the wallet" in the singular: stop and ask M
+which wallet receives each token before sending anything (the loop already stops: more than one funder). A funding
+transfer that reaches the Safe through a router or disperse contract, or as native value with no Transfer log, also
+reads as the wrong funder and stops; resolve it by hand.
+
+### 6.2 Post-deploy live acceptance (by hand; step 12.13)
+
+A checklist of the by-hand checks on the live line that no script runs. Record each result (and every transaction
+hash) in the deploy session log.
+
+| # | Check | Who | Pass |
+|---|---|---|---|
+| 1 | **Drive the trade panel's sell path once by hand** on the live site. **Preferred, inside 12.12:** the trader sells at least one canary token through the panel (§6.1 A); that sell is this check, recorded as such. **If 12.12 used only way B** (the trader then holds no canary token): with a team wallet Potato controls (never the Safe, the deploy key or the treasury), buy about $5 of one canary token in the panel, then sell the whole balance in the panel, reading the preview and its minimum received and signing the Permit2 approval and the swap; return what is left to the 12.1 funder (§6.1's ruling) | Potato, or the trader when the 12.12 sell counts | receipt status 1; the received amount is at least the preview's minimum; that wallet's balance of the token is 0 |
+
+**Ruling (M, 2026-10-06):** the site e2e tests (E2E-ROUTER, E2E-ZAP; §6.1 A) are accepted as the evidence for the
+panel sell path before deploy; item 1 is the one live confirmation of it. It is not a gate for the unpause (12.11 is
+already done).
 
 ## 7. Portal 1–8 treasury forwarding into the router (A4)
 
@@ -454,7 +504,9 @@ fork cache), each built by `tools/portal9-rehearsal` in a throwaway copy of this
 | §6.1 B sell-back, all 7 canaries | each fill read from the simulated `V4TooLittleReceived`; each sell status 1 with a 1% bound; **received = the simulated fill exactly** on all 7; the trader's token balance 0 after each. 3 launches with the token as currency0 (EURC, ARGUS, bUSDC-ARGUS), 4 as currency1 |
 | §6.1 return to the treasury | 7 transfers (USDC, EURC, cirBTC, WETH, ARGUS, bUSDC-EURC, bUSDC-ARGUS), all status 1; the trader's balance of each 0 after |
 
-The sell-back ran from the trader's address by anvil impersonation (`--unlocked`), the only change from §6.1's text.
+The sell-back ran from the trader's address by anvil impersonation (`--unlocked`), the only change from §6.1's text as
+it stood then. The 12.1-funder check (`FUND_TXS` / `FUNDERS`) was added in (i), after this run, and was exercised only
+with a stubbed `cast` (real `jq`), in bash and zsh, not on the fork.
 The site panel path (§6.1 A) was not driven through the UI; the site e2e proves its preview equals the fill.
 
 **Preflight against the real config** (`portal9-deploy-config.json`, committed): **REFUSED, 12 problems offline** —

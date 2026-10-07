@@ -141,6 +141,22 @@ High.** 8 Medium, all fixed in `428a9dfb`; the Lows fixed or logged are listed i
 | PH-7 | Pre-handoff review | **Medium** | The canonical Safe factories, singletons, handlers and proxy code hashes are taken from the config being checked: a hand-added factory admits a non-canonical Safe through preflight, safe-creation and the gate | **Fixed** | 428a9dfb; `codex/argus-portal9-integration` | [tests](AUDIT_TEST_INDEX.md#ph) | §10 step 1, IA-F3 |
 | N1 (PH round 2) | Pre-handoff review | **Medium** | git config (`diff.ignoreSubmodules`, `submodule.<p>.ignore`, `GIT_CONFIG_*`) or `GIT_DIR` silences PH-2's binding for an edited `lib/` source; round 3: assume-unchanged / skip-worktree bits and nested submodules too | **Fixed** | 428a9dfb; `codex/argus-portal9-integration` | [tests](AUDIT_TEST_INDEX.md#ph) | §10 step 5 |
 
+### <a id="pre-handoff-i"></a>Pre-handoff Lows and the (i) review (2026-10-06 (i))
+
+The cheap Lows of [`PRE_HANDOFF_DELTA_2026-10-06.md`](PRE_HANDOFF_DELTA_2026-10-06.md) §3 that touch a mainnet path,
+fixed in tools only (no `src/`, `script/`, `foundry.toml` or `lib/` change), then three rounds of fresh review of those
+fixes (2, 2, 1 reviewers). Severity by the reviewers. **No High on a mainnet path**; the one High was the CI guard.
+
+| ID | Source audit | Severity | Title | Status | Fix commit(s) + branch | Regression tests | Spec ref |
+|---|---|---|---|---|---|---|---|
+| PH-L11 / L13 | Pre-handoff Lows | Low | Infrastructure addresses not pinned to Arc's known values; no EIP-55 check | **Fixed** | e2bd300d; `codex/argus-portal9-integration` | [tests](AUDIT_TEST_INDEX.md#phi) | header "Chain", §3, §10 |
+| PH-L8, L12, L14 (part), L15 (part), L17, L20 | Pre-handoff Lows | Low | RPC cache key, tool RPC gate, keeper/canaryTrader = deployer, headCheck / head, asserts, loopback short forms | **Fixed** | e2bd300d; `codex/argus-portal9-integration` | [tests](AUDIT_TEST_INDEX.md#phi) | runbook §1 |
+| I-R1-H | (i) review round 1 | High (CI only) | `make ci`'s session-log guard walked `--first-parent`: on GitHub's PR merge ref it never visited the PR's own commits | **Fixed** (content pin) | 6b67010f | scratch-clone proof, 9 cases (session log) | — |
+| I-R1-M1 | (i) review round 1 | **Medium** | A v4 cross-check pool's `v4Key` (what forge builds the pool from) was not pinned, only `poolId` | **Fixed** | 6b67010f | [tests](AUDIT_TEST_INDEX.md#phi) | R-QR-3 |
+| I-R1-M2 | (i) review round 1 | **Medium** | `zapPoolWhitelist`, basket constituent addresses and DEX `kindId` (all sent on chain by the Safe bundles) not pinned | **Fixed** | 6b67010f | [tests](AUDIT_TEST_INDEX.md#phi) | R-BSK-5, §10 |
+| I-R2-M1 | (i) review round 2 | **Medium** | `bundle` took every `to` (and the BasketFactory the Safe approves) from the predicted file, re-derived only by the checker after bundle 1 | **Fixed** (bundle re-derives the predictions; forge-proven) | 0978d753 | [tests](AUDIT_TEST_INDEX.md#phi) | §10 steps 5-6 |
+| I-R2-M2 | (i) review round 2 | **Medium** (process) | The session-log guard told a branch with its own root-log entries to restore the file, which deletes history | **Fixed** (move, then restore, then commit) | 0978d753 | — | — |
+
 ### Portal 8 external audit (2026-09-27), as dispositioned on V6
 
 Status and verdict from `MAP` §2 (R15a, updated R15b, R16a, R16b). "Fix commit": V6 was written to its requirements, so
@@ -205,6 +221,31 @@ the map records no fix commit for most rows (question 6); the commits given are 
 | GOV-09 | Portal 8 ext. 2026-09-27 | Info | Decimals guard; hot deployer | Fixed. Map verdict: PROVEN [MAP §2.4]. Touched by IA-3: hot-deployer check holds only partly, IA3-005 (IA3_FINDINGS regression check) | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#gov-09) | §5 step 1, §7 |
 
 ## Entries
+
+### 2026-10-06 (i) — recorded rulings; pre-handoff Lows fixed; three review rounds
+
+- **What ran.** Branch `codex/argus-portal9-integration` from `97536097`: `b55e7cf9` (root SESSION_LOG.md frozen, guard),
+  `e2bd300d` (Lows), `6b67010f` (round-1 fixes), `0978d753` (round-2 fixes), then docs. **No `src/`, `script/`,
+  `foundry.toml` or `lib/` change** (`git diff --stat 97536097..HEAD -- contracts-portal9/` lists only the Makefile), so
+  no `ci-fork` or invariant re-run (as instructed).
+- **Rulings recorded (M, 2026-10-06), docs only:** identity signers option A (runbook §1 row 9: one Potato signing
+  service holds 2 of 3 keys, the third cold; accepted risk: until split, one compromised service can sign any claim;
+  **GOV-02 was accepted on a 2-of-3 independent set, so the external auditor must be told**); the X/GitHub verification
+  in front of the service is Potato's; the sell-back returns to the 12.1 funder (§6.1); the site e2e tests are the
+  evidence for the panel sell path, plus one live drive by hand (§6.2, step 12.13). The root `SESSION_LOG.md` is frozen;
+  sessions log in `docs/portal9/SESSION_LOG.md`, and `make ci` fails otherwise.
+- **Lows fixed** (delta report §3 numbering): 8, 11, 12, 13, 14 (keeper / canaryTrader = deployer), 15 (proposedValuesHold;
+  pin above head), 17, 20. **Left**, with reasons: [master table](#pre-handoff-i) and `outputs/argus/PR143_BODY_2026-10-06i.md`.
+- **Review:** round 1 ×2 (code; guard + docs), round 2 ×2 (verify; fresh sweep), round 3 ×1 (targeted). Round 1: one
+  High (CI guard) and two Mediums; round 2: two Mediums; round 3: Lows only. All Highs and Mediums fixed. Round-3 Lows
+  logged, not fixed: the predicted file is read without the duplicate-key hook (forge likely last-wins too); `etherscan`
+  / `etherscan-launch` take constructor args / the Portal address from the predicted file unchecked (verification
+  inputs only); a missing or unreadable config file is a traceback, not a REFUSED line (fails closed); a bad
+  `--rpc-url` in the preflight is reported as a config-shape problem. Round-3 runbook Lows were fixed (docs).
+- **Mutation:** `py-mutants/deploytools-i.json`, 52 mutants on the new guards; the final full run of both lists: see
+  [`AUDIT_TEST_INDEX.md` §11](AUDIT_TEST_INDEX.md#phi).
+- **Gate:** `env -u ARC_RPC_URL make ci` at `0978d753`: exit 0, **562/562** (61 suites), size gate OK, audit-index 398,
+  pytests `tools/deploy-config` **158** (114 + 44), eventscan 33; session-log guard green.
 
 ### 2026-10-06 (h) — pre-handoff audit of the deploy and verification tooling
 
