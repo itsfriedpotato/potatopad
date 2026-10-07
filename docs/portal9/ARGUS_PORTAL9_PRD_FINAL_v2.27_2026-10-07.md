@@ -40,7 +40,7 @@ contracts, so nothing in §6.14 is PROVISIONAL any more.
 | # | Item | Owner | Needed by | Where |
 |---|---|---|---|---|
 | 1 | **Lock vault interface.** The six answers R-LV-1 needs: deposit call, per-launch terms, recipient, dividends, address, events. Portal 9 codes against a placeholder `IArgusLockVault` and a mock until then. **Portal 9 is not complete until the vault is** | Redbullish designs and builds it (M hopes so; if he doesn't, this line builds it later to the same interface) | Interface frozen before **P4 exit** (the lane executor's lock path); vault in the P6 audit; deployed and verified before Portal 9 deploys (P7). **P1–P3 do not wait for it** | R-LV-1, DEC-4, §10, §12 |
-| 2 | **Independent auditor** for the V6 line, including the lock vault. Not yet named; Andrew Seb is not re-auditing | M / team | P6 | §9.3 |
+| 2 | **Independent auditor** for the V6 line, including the lock vault. Not yet named; Andrew Seb is not re-auditing. **v2.27 (M 2026-10-07, Q-27-4; §0.19 answer 8):** Potato commissions the external audit; the register and the hand-off tell him about option A, and the audit package's GOV-02 text carries a note on it | Potato (commissions; M 2026-10-07) | P6 | §9.3 |
 | 3 | **Identity signers:** owners and infrastructure for the three signers and the claim monitor. **v2.27 (option A, M 2026-10-06; §0.19 item 11):** three signer keys, two in Potato's one signing service and one held cold; still open: the service's infrastructure, the cold key's holder (a deploy input) and who runs the claim monitor (§13 ID1) | Potato / team | P3 exit | ID1, R-ID-3, §8.2 |
 
 ### 0.2 Answered by the build (the builder decides and reports it in the phase pull request)
@@ -245,7 +245,7 @@ Source: `docs/portal9/audit/` on `portal9/audit-prep` (`16c1d295`).
 
 | Q | Answer | Where |
 |---|---|---|
-| Q1 | Confirmed: the audit package presents GOV-02 as "the approved Portal 8 fix (the Safe approves each claim) was replaced by a 2-of-3 signer set, accepted in §15", so the auditor reviews the signer-set design. **v2.27 (§0.19 item 11):** the production set is option A (one service holds two of the three keys); GOV-02 was accepted on a 2-of-3 **independent** set, so the external auditor is to be told | §14, §15, R-ID-3 |
+| Q1 | Confirmed: the audit package presents GOV-02 as "the approved Portal 8 fix (the Safe approves each claim) was replaced by a 2-of-3 signer set, accepted in §15", so the auditor reviews the signer-set design. **v2.27 (§0.19 item 11):** the production set is option A (one service holds two of the three keys); GOV-02 was accepted on a 2-of-3 **independent** set, so the external auditor is to be told: Potato commissions the audit (told about option A by the register and the hand-off), and the package's GOV-02 text carries a note on option A (M 2026-10-07, Q-27-4; §0.19 answer 8) | §14, §15, R-ID-3 |
 | Q2 | **Fix ESCROW-03:** `ArgusV6Token`'s constructor also excludes `address(this)` from dividends. Tokens sent to the token's own address then earn nothing (as tokens sent to `0x…dEaD`). The init code stays constants-only (R-TOK-1), so vanity grinding is unchanged in kind; the grinder must use the new init-code hash. §14's row becomes "Fixed (v2.19)" | R-TOK-1, R-TOK-4, §14 |
 | Q3 | Keep `f6e56e65` (the live `portal9/main` after G2) as the base | — |
 | Q4 | **"The 270-test port green" (§12) means a 270-row table**, one row per Portal 8 harness test, each marked P (ported to V6), R (replaced by a named V6 regression test) or K (kept on Portal 8 only: removed contracts such as the Converter, IdentityEscrow, attest module and the V5 executors, and live-chain checks). Every P and R row is green on V6; every K row says why it does not apply. All 55 findings are P or R | §9.2, §12 |
@@ -455,11 +455,17 @@ item 2:
 Documentation only, so that Potato reads one consistent document: no contract, deploy script, tool, test or compiler
 setting changes, and no new decision. Each row aligns the spec with a decision that is already recorded, and names
 the record and, where it is a ruling, who decided (rows 3, 4, 6, 7 and 8 describe built tooling and the runbook's
-recorded procedure; rows 12, 13 and 15 restate earlier spec answers). Two rows (5 and 16) write in **builder defaults** that M has not ruled on, because the
-built tooling and contracts already behave that way; their body text is tagged "builder default" or "builder
-choice" and stays open as Q-27-2 and Q-27-3 until M confirms it. Where the right wording is not recorded at all, the
+recorded procedure; rows 12, 13 and 15 restate earlier spec answers). Two rows (5 and 16) write in **builder defaults** that M had not ruled on when v2.27 was written, because the
+built tooling and contracts already behave that way; their body text was tagged "builder default" or "builder
+choice" and stayed open as Q-27-2 and Q-27-3 until M confirmed it (the update below). Where the right wording is not recorded at all, the
 spec is left as it was and the question is listed below.
 The contracts stay frozen after G-IA (IA-V-C2 § IA-V-C3).
+
+**Update, same day (2026-10-07, session (n); in place, no version bump, as v2.26 did for Q-26-1).** M answered
+Q-27-1…5 and ruled on five hand-off points. These answers are new decisions; they are listed in "M's answers" at the
+end of this section and written into the passages they touch (§0 item 2, §0.11 Q1, R-ESC-2, §5 step 7, R-ID-11,
+§8.4, §11, §14 GOV-02). Rows 5 and 16 are no longer builder defaults: M confirmed both (answers 6 and 7). Still no
+contract, deploy script, tool, test or compiler setting change.
 
 Inputs: the "next spec bump" list kept in `control/status/argus/STATUS.md` across sessions (f)–(k) (items 1–11
 below, in that list's order), and the "Inconsistencies found while building this register" list in
@@ -472,44 +478,62 @@ and "register" is `DECISIONS_REGISTER.md`, both on `codex/argus-portal9-integrat
 | 2 | **The canary trader's sell-back is done by hand in v1**, after the final unpause; "the treasury" of v2.23 R17d Q4 is the wallet that funded step 12.1, and the return stops unless exactly one funder appears in the 12.1 Transfer logs and it is that wallet (the runbook §6.1 script's check, added in (i); M ruled the destination) | §10 step 6 | M, 2026-10-06: runbook §3 step 12.12 and §6.1; `control/decisions.md` (2026-10-06, canary sell-back); register DR-OPS-06 |
 | 3 | **The per-launch verification seeds have a tool**: `tools/portal9-deploy etherscan-launch --verify` (singletons: `etherscan --verify`). Named in §8.4c, with its rehearsal proof (28/28 parts `recompiledEqual: true`) | §8.4c | Runbook §0, §5 item 4, step 12.10, §9 (g). Recorded as the tool's name; DEC-6 itself is unchanged |
 | 4 | **The signer set is set before the configured checker** (step 9, before step 10), which requires it; "before launches unpause" still holds | §10 step 4 | §0.16 IA3-006 (the checker requires the signer set); runbook §3 step 9; deployment report §5.3 step 9 |
-| 5 | **A4 forwarding is a post-deploy step after the final unpause**, not a deploy step or an unpause gate. The two source addresses and the ERC-20 / ERC-6909 procedure are written into §8.4 (6909 claims: `PoolManager.transfer` to the FeeRouter, then `redeem` and `distribute`; valid only on the FeeRouter's PoolManager, which Portal 8 shares) | §8.4, §11 | Runbook §7 ((g); addresses and the shared PoolManager read live in (h), block 24,639,000). **Who decided:** the builder's runbook ((g)); no M ruling text was found (register DR-OPS-03). Question Q-27-2 |
+| 5 | **A4 forwarding is a post-deploy step after the final unpause**, not a deploy step or an unpause gate. The two source addresses and the ERC-20 / ERC-6909 procedure are written into §8.4 (6909 claims: `PoolManager.transfer` to the FeeRouter, then `redeem` and `distribute`; valid only on the FeeRouter's PoolManager, which Portal 8 shares) | §8.4, §11 | Runbook §7 ((g); addresses and the shared PoolManager read live in (h), block 24,639,000). **Who decided:** the builder's runbook ((g)); **confirmed by M, 2026-10-07 (Q-27-2, answer 6)** (register DR-OPS-03) |
 | 6 | **Safe-check numbering**: the spec counts from 1, the code from 0 (spec check 14 = code check 13; spec check 15 = code check 14, "the 15th"); the runbook and the deploy-scripts report mix the two (runbook §1 row 2 "gate check 12" and report "check 13" zero-based; runbook §3 "gate check 15" and report "check 15" one-based). A note only; no check changes | §10 step 1 | `script/Portal9DeployBase.sol` comments ("check 13 requires the address's own runtime code…", "check 14 (`nonce()`, the 15th)") and `what[12]`; runbook §1 row 2; `PORTAL9_DEPLOY_SCRIPTS_REPORT.md` §3.4 |
 | 7 | **The deploy RPCs are environment variables** (`ARC_RPC_URL`, `ARC_RPC_URL_2`), not config fields; the config's `rpc.endpoints` are the measurement's public read endpoints | §10 step 5 (configured event scan) and step 6 (final event scan) | Runbook §1 row 8 and §2 |
 | 8 | **`$AUDIT`**: the audited commit is exported in the deploy shell; `tools/portal9-deploy` refuses the production config without it or from a differing checkout (PH-2); every build asserts `git diff --quiet "$AUDIT" -- ':/contracts-portal9/foundry.toml'` | §10 step 5 | Runbook §1 row 16 and §3; `docs/portal9/audit/PRE_HANDOFF_DELTA_2026-10-06.md` (PH-2) |
 | 9 | **Not a spec item**: `PORTAL9_R18_REHEARSAL.md` §2 (referenced by the deployment report's §5.2) lists `check` before `signers`; the script and §5.3 run `signers` first. **No spec change**; those reports are history and are not edited; the runbook records the difference (§9, "Where the rehearsal differs") | — | Runbook §9 |
 | 10 | **Post-deploy live acceptance**: Potato drives the site trade panel's sell path once by hand (step 12.13); not an unpause gate; the site e2e tests are the pre-deploy evidence | §10 step 6 | M, 2026-10-06: runbook §6.2; `control/decisions.md` (2026-10-06, canary sell-back); register DR-OPS-08 |
-| 11 | **Identity signers, option A.** `IdentityClaims` stays as audited (`MIN_THRESHOLD` 2); production set 3 signers, threshold 2; Potato's **one** signing service holds 2 of the 3 keys; the third is held cold (`addresses.identityColdSigner`), never a Safe owner key (a Safe signer person may hold it as a separate key); the Safe can rotate or split the keys later with `setSignerSet`, no redeploy. **Accepted risk:** until the keys are split, one compromised signing service can sign any identity claim. **The external auditor is to be told**, because GOV-02 was accepted on a 2-of-3 **independent** set. The v2.0 "independent signers" wording is kept for history, marked as superseded | §0 items 3 and 18, §0.11 Q1, §1 item 11, R-ID-3, R-ID-11, §8.2, §12 (acceptance, P3 row, parallel-work line), §13 ID1, §14 GOV-02, §15 | M, 2026-10-06: runbook §1 row 9; `control/decisions.md` (2026-10-06, option A); the cold-key rule: (j) ruling 4 (`docs/portal9/audit/AUDIT_CHANGELOG.md` (j)); register DR-OPS-01. The X / GitHub verification in front of the service is Potato's (same ruling) |
+| 11 | **Identity signers, option A.** `IdentityClaims` stays as audited (`MIN_THRESHOLD` 2); production set 3 signers, threshold 2; Potato's **one** signing service holds 2 of the 3 keys; the third is held cold (`addresses.identityColdSigner`), never a Safe owner key (a Safe signer person may hold it as a separate key); the Safe can rotate or split the keys later with `setSignerSet`, no redeploy. **Accepted risk:** until the keys are split, one compromised signing service can sign any identity claim. **The external auditor is to be told**, because GOV-02 was accepted on a 2-of-3 **independent** set (M, 2026-10-07, Q-27-4: Potato commissions the external audit, and the audit package's GOV-02 text carries a note on option A, answer 8). The v2.0 "independent signers" wording is kept for history, marked as superseded | §0 items 3 and 18, §0.11 Q1, §1 item 11, R-ID-3, R-ID-11, §8.2, §12 (acceptance, P3 row, parallel-work line), §13 ID1, §14 GOV-02, §15 | M, 2026-10-06: runbook §1 row 9; `control/decisions.md` (2026-10-06, option A); the cold-key rule: (j) ruling 4 (`docs/portal9/audit/AUDIT_CHANGELOG.md` (j)); register DR-OPS-01. The X / GitHub verification in front of the service is Potato's (same ruling) |
 | 12 | **§0 item 7 printed the withdrawn 120,000 price-read gas cap.** It now points to v2.11 C23: 150,000 default (+10,000 overhead), Safe-settable [120,000, 500,000] | §0 item 7 | R-QR-3 (v2.11, dev review C23); `src/ArgusV6QuoteRegistry.sol`. Register inconsistency 1, DR-C-08 |
 | 13 | **§8.1 still called USDC/ARGUS Zap buys an open question.** §0.18 item 4 closed Q-26-1: Zap buys are not limited | §8.1 trading-UI bullet | §0.18 item 4 and Q-26-1. Register inconsistency 2, DR-C-48 |
 | 14 | **§15 "two compromised signers"** restated for option A: one compromised signing service can sign any identity claim until the keys are split; "mitigations kept" no longer says the signers are independent | §15 | Item 11's ruling. Register inconsistency 4 |
 | 15 | **IA2 Q7 written in**: the opening-buy recipient counts as inflow for the rest of the launch transaction; today nothing runs after the opening buy. The behaviour was already covered by §15's deny-by-default consequence; only the explicit note was missing | §15 (deny-by-default consequence) | `docs/portal9/audit/IA_R2_REPORT.md` §10 Q7 (M: "recorded for the post-verify bump; no code"). Register inconsistency 6, DR-C-34 |
-| 16 | **Built but not in the spec (P1b Q-B8, Q-B12).** The escrow binds the CreatorRegistry ("registry") **and** IdentityClaims, the only caller of `payIdentity` and `emergencySweepIdentity`; the `expectingCallback` flag is in transient storage. Recorded as built | §5 step 7, R-ESC-2 | `docs/portal9/PORTAL9_P1B_REPORT.md` §8 Q-B8, Q-B12 and §9 ("built as described"); `src/ArgusV6Escrow.sol` (`EXPECTING_CALLBACK_SLOT`, `NotIdentityClaims`). **Who decided:** the builder (register DR-C-50: B, not reviewed by M). Register inconsistency 5. Question Q-27-3 |
+| 16 | **Built but not in the spec (P1b Q-B8, Q-B12).** The escrow binds the CreatorRegistry ("registry") **and** IdentityClaims, the only caller of `payIdentity` and `emergencySweepIdentity`; the `expectingCallback` flag is in transient storage. Recorded as built | §5 step 7, R-ESC-2 | `docs/portal9/PORTAL9_P1B_REPORT.md` §8 Q-B8, Q-B12 and §9 ("built as described"); `src/ArgusV6Escrow.sol` (`EXPECTING_CALLBACK_SLOT`, `NotIdentityClaims`). **Who decided:** the builder; **confirmed by M, 2026-10-07 (Q-27-3, answer 7)** (register DR-C-50). Register inconsistency 5 |
 
 **Left for their owners (not spec; flagged in the register, unchanged here):**
 
 - Register inconsistency 7: the site's operator preview does not echo payout, identity or recipient (site branch,
   PR #144; DR-S-21). §0.16 IA1 Q4's off-chain requirement stands as written.
-- Register inconsistency 8: the keeper versus §8.4 (gas limit, preflight method, keys). §8.4 is unchanged: question
-  Q-27-1.
+- Register inconsistency 8: the keeper versus §8.4 (gas limit, preflight method, keys). Answered by M, 2026-10-07
+  (Q-27-1, answer 5): the Global Keeper PRD governs; §8.4 carries a note saying so.
 - Register inconsistency 9: `control/decisions.md` lacked M's (j) rulings 1–5, the (k) tool-first rule and the CTO
   monitor follow-up ruling. Added to that file in the same session (M's machine; not in this repository).
 - Register inconsistency 10: `tools/portal9-deploy` lines 103–104 still say the forge gate does not compare the
   infrastructure addresses to constants; untrue since `50f0ccbe` (DR-D-04). A tools file: for the next tools change.
 - Register inconsistency 11: site doc drift (`ark-web/tools/portal9-claims/README.md:45`,
   `ark-web/tools/portal9-cto-monitor/README.md:3`, `ark-web/DEPLOYING.md:101-102`): site branch.
-- Register inconsistency 12: the keeper cutover plan is in no committed file (DR-OPS-20): keeper branch.
-- Item 11's action, not a wording: telling the external auditor (question Q-27-4).
+- Register inconsistency 12: the keeper cutover plan was in no committed file (DR-OPS-20). Now committed on
+  `codex/argus-gk5-handoff-fixes` as `keeper/docs/CUTOVER_RUNBOOK.md` (`c683d1e3`); M's rulings on it: answer 10.
+- Item 11's action, not a wording: telling the external auditor. Answered (Q-27-4, answer 8): Potato commissions the
+  audit; the audit package's GOV-02 text carries a note on option A.
 
-**Open questions for M (v2.27).** None of these blocks the deploy tooling; each is a wording or ownership question
-the records do not answer.
+**Open questions for M (v2.27)** — none open; Q-27-1…5 are resolved (M, 2026-10-07; "M's answers" below). The
+original questions are kept for history.
 
 | ID | Question | What was found |
 |---|---|---|
-| Q-27-1 | **Which document governs the Portal 9 keeper: spec §8.4 (the interim keeper) or the Global Keeper PRD §7.4, which says it replaces §8.4?** They differ on the gas limit (§8.4: planned gas plus a margin; the keeper signs every Portal 9 send at `KEEPER_MAX_GAS`, O-15), the preflight (§8.4: `eth_call`; the keeper: `eth_simulateV1`) and keys (§8.4: one signing key per service; the keeper: 16 Portal 9 signing keys, DR-OPS-23). The gas-limit and keys departures are M's rulings (DR-K-01, DR-OPS-23); the `eth_simulateV1` preflight is a builder default (DR-K-02). Only which document governs is open | Register inconsistency 8, DR-K-01, DR-K-02, DR-OPS-23, DR-K-12. No ruling on which document governs was found. §8.4 is unchanged in v2.27 |
-| Q-27-2 | **Confirm A4's timing and procedure** (item 5): after the final unpause, not a gate; ERC-20 by transfer, 6909 by `PoolManager.transfer` then `redeem` | Written in v2.27 from the builder's runbook §7 ((g)); register DR-OPS-03 found no M ruling text. If M rules otherwise, §8.4's v2.27 sentence changes |
-| Q-27-3 | **Confirm P1b Q-B8** (the escrow also binds IdentityClaims) and **Q-B12** (transient callback flag), written in as built (item 16) | P1b asked M to confirm Q-B8; no confirmation was found in v2.11–v2.26. Q-B12 was "a builder choice and needs no answer". Changing either is a contract change (REDEPLOY) |
-| Q-27-4 | **Who tells the external auditor about option A, and does the audit package's GOV-02 text change?** §0.11 Q1 confirmed the package presents a 2-of-3 signer set | The records say only that the auditor "is to be told" (runbook §1 row 9; register DR-OPS-01). The auditor is not yet named (§0 item 2) |
-| Q-27-5 | **Claim monitor under option A (R-ID-11):** the monitor compares every `Claimed` with the signing services' logs. With one service plus a cold key, how is a claim signed with the cold key matched to a log (or is any cold-key signature itself an alert)? | Not recorded. R-ID-11 is tagged in v2.27; the monitor's owner is still open (§13 ID1) |
+| Q-27-1 | **Resolved (M, 2026-10-07): the Global Keeper PRD governs the keeper; §8.4 is the interim Portal 9 coverage it supersedes where they differ (answer 5).** Original question, kept for history: **Which document governs the Portal 9 keeper: spec §8.4 (the interim keeper) or the Global Keeper PRD §7.4, which says it replaces §8.4?** They differ on the gas limit (§8.4: planned gas plus a margin; the keeper signs every Portal 9 send at `KEEPER_MAX_GAS`, O-15), the preflight (§8.4: `eth_call`; the keeper: `eth_simulateV1`) and keys (§8.4: one signing key per service; the keeper: 16 Portal 9 signing keys, DR-OPS-23). The gas-limit and keys departures are M's rulings (DR-K-01, DR-OPS-23); the `eth_simulateV1` preflight is a builder default (DR-K-02). Only which document governs is open | Register inconsistency 8, DR-K-01, DR-K-02, DR-OPS-23, DR-K-12. When v2.27 was written no ruling on which document governs had been found; §8.4 now carries a note at its head (answer 5) |
+| Q-27-2 | **Resolved (M, 2026-10-07): confirmed; A4 runs after the final unpause and is not a deploy gate (answer 6).** Original question, kept for history: **Confirm A4's timing and procedure** (item 5): after the final unpause, not a gate; ERC-20 by transfer, 6909 by `PoolManager.transfer` then `redeem` | Written in v2.27 from the builder's runbook §7 ((g)); register DR-OPS-03 found no M ruling text. If M rules otherwise, §8.4's v2.27 sentence changes |
+| Q-27-3 | **Resolved (M, 2026-10-07): Q-B8 and Q-B12 confirmed as built (answer 7).** Original question, kept for history: **Confirm P1b Q-B8** (the escrow also binds IdentityClaims) and **Q-B12** (transient callback flag), written in as built (item 16) | P1b asked M to confirm Q-B8; no confirmation was found in v2.11–v2.26. Q-B12 was "a builder choice and needs no answer". Changing either is a contract change (REDEPLOY) |
+| Q-27-4 | **Resolved (M, 2026-10-07): Potato commissions the external audit; the register and the hand-off tell him about option A, and the audit package's GOV-02 text carries a note on it (answer 8).** Original question, kept for history: **Who tells the external auditor about option A, and does the audit package's GOV-02 text change?** §0.11 Q1 confirmed the package presents a 2-of-3 signer set | The records say only that the auditor "is to be told" (runbook §1 row 9; register DR-OPS-01). The auditor is not yet named (§0 item 2) |
+| Q-27-5 | **Resolved (M, 2026-10-07): a claim signed with the cold key is an anomaly and the monitor flags it; building that is deferred (answer 9).** Original question, kept for history: **Claim monitor under option A (R-ID-11):** the monitor compares every `Claimed` with the signing services' logs. With one service plus a cold key, how is a claim signed with the cold key matched to a log (or is any cold-key signature itself an alert)? | Not recorded. R-ID-11 is tagged in v2.27; the monitor's owner is still open (§13 ID1) |
+
+**M's answers (2026-10-07, session (n); recorded in place, no version bump).** Each is also in
+`docs/portal9/DECISIONS_REGISTER.md` and `docs/portal9/POTATO_HANDOFF.md`.
+
+| # | Answer (M, 2026-10-07) | Where it lands |
+|---|---|---|
+| 1 | **PR #143 is merged with a merge commit, not a squash.** A recommendation to Potato, who merges: #144 carries merge commits of #143's branch, and a squash would leave #144, retargeted to `arc-chain`, re-carrying #143's diff | Not spec. `POTATO_HANDOFF.md` (a) "Merge method"; register DR-OPS-32 |
+| 2 | **The tool-first reading is confirmed.** Stages A and B (simulate, then broadcast), `CanaryPortal9Trade`, `CanaryPortal9Crank` and the read-only `CanaryPortal9Status` stay direct `forge script` runs, in the runbook §3 order; everything else goes through `tools/portal9-deploy` | Not spec. Runbook §3, "The tool-first rule"; register DR-D-01 |
+| 3 | **A canary batch that reverts after a canary has launched has a written procedure** (docs only): the state the line is in, what to check, how to rebuild and re-sign the batch at the current price, and when to stop and escalate. Until now the only recorded action was "stop and tell M" | Not spec (§10 step 6 is unchanged). Runbook §6.3 (new), §6, §8; register DR-D-21. The rebuild in §6.3 step 3 is a hand-built batch outside the tool; whether it is an exception to the tool-first rule is open for M, and until then it needs M's go in the deploy session |
+| 4 | **The existing `argus-keeper` Railway service's start command is a Potato input**; Potato confirms it in the hand-off | Not spec. `POTATO_HANDOFF.md` (b) item 5; register DR-OPS-31 |
+| 5 | **Q-27-1: the Global Keeper PRD governs the Portal 9 keeper.** Spec §8.4 is the interim Portal 9 coverage, and the PRD supersedes it where they differ (gas limit, preflight method, keys: DR-K-01, DR-K-02, DR-OPS-23) | §8.4 (note at its head); register DR-K-12 |
+| 6 | **Q-27-2: confirmed.** A4 forwarding happens after the final unpause and is not a deploy gate (item 5's procedure stands) | §8.4, §11; register DR-OPS-03 |
+| 7 | **Q-27-3: confirmed.** P1b Q-B8 (the escrow also binds IdentityClaims) and Q-B12 (the transient callback flag) as built (item 16) | §5 step 7, R-ESC-2; register DR-C-50 |
+| 8 | **Q-27-4: Potato commissions the external audit.** The register and the hand-off tell him about option A, and the audit package's GOV-02 text must carry a note on it | §0 item 2, §0.11 Q1, §14 GOV-02; `POTATO_HANDOFF.md` (d) (the note's text); register DR-OPS-01 |
+| 9 | **Q-27-5: a claim signed with the cold third key is an anomaly**, because the cold key never signs in normal operation; the claim monitor must flag it. Building it needs signer recovery from each claim's calldata in the site's claim monitor (`ark-web/lib/portal9ClaimMonitor.ts`, PR #144), and it is **deferred to the follow-up PR with the CTO monitor**: an open build item. Until then nothing flags a cold-key claim | R-ID-11; register DR-S-29 |
+| 10 | **Keeper cutover** (`keeper/docs/CUTOVER_RUNBOOK.md`, committed on `codex/argus-gk5-handoff-fixes` at `c683d1e3`): the shadow run lasts **72 h, as three 24 h windows with at least one Global Keeper restart inside them** (satisfies keeper HANDOFF H10). **Portal 8 must be enabled in the Global Keeper's crank and holder paths before the old keeper stops** (H12): a hard step | Not spec (keeper). Register DR-OPS-20, DR-OPS-21 |
 
 ---
 
@@ -677,7 +701,7 @@ opening buy, and the burn/lock/liquidity lanes.
 | 4 | Deploy the token: TokenFactory, CREATE2 salt `keccak(portal, msg.sender, p.tokenSalt)`. 1,000,000,000e18 minted to the Portal | `TokenSaltUsed` |
 | 5 | Deploy the escrow and locker (PartsFactory; escrow salt `keccak(portal, msg.sender, p.partsSalt)`), then the hook (HookFactory; the mined `p.hookSalt` must yield the permission bits) | `HookMismatch` |
 | 6 | Token exclusions, all before any trade and then frozen (DEX-pool classification §6.3 R-TOK-5 excepted):<br>PoolManager, PositionManager, Portal, escrow, locker, hook, the lane executor, LockVault, TakeoverDesk, IdentityClaims, FeeRouter, `0x000000000000000000000000000000000000dEaD` | — |
-| 7 | Bind the token (hook, escrow, locker, vault). Write the snipe list to the hook. Bind the escrow (snapshot `treasuryBps`, allocation, quote, `minCrankRaw`, router, lane executor, registry) and assert `sharesHash`. **v2.27 (P1b Q-B8, as built: a builder choice pending M, Q-27-3; §0.19 item 16):** "registry" is the CreatorRegistry; the escrow also binds IdentityClaims, the only caller of `payIdentity` and `emergencySweepIdentity` | `SharesMismatch` |
+| 7 | Bind the token (hook, escrow, locker, vault). Write the snipe list to the hook. Bind the escrow (snapshot `treasuryBps`, allocation, quote, `minCrankRaw`, router, lane executor, registry) and assert `sharesHash`. **v2.27 (P1b Q-B8, as built; confirmed by M 2026-10-07, Q-27-3; §0.19 item 16):** "registry" is the CreatorRegistry; the escrow also binds IdentityClaims, the only caller of `payIdentity` and `emergencySweepIdentity` | `SharesMismatch` |
 | 7b | **Anchor the milestones in USD (§6.15):** read `priceUsd(quote)`; compute `tickStart` from `START_MCAP_USD` and `tickBond` from `BOND_MCAP_USD` | `PriceUnavailable` |
 | 8 | Initialise the pool at the opening tick (dynamic-fee key, tick spacing 200). Seed the whole supply single-sided into the locker. Store the position range in the locker | `SeedFailed` |
 | 9 | `CreatorRegistry.bind(token, config, launcher = msg.sender)` | per §6.9 |
@@ -977,7 +1001,7 @@ launches in one transaction.
     The two deltas net to zero on the escrow, so v4's settlement check passes. This lets IdentityClaims pay ~50
     escrows under **one** unlock.
   - `unlockCallback` sits **outside** the `nonReentrant` lock. It requires `msg.sender == PoolManager` and an internal
-    one-shot `expectingCallback` flag set by `_ensureLiquid`. **v2.27 (P1b Q-B12, as built: a builder choice pending M, Q-27-3; §0.19 item 16):**
+    one-shot `expectingCallback` flag set by `_ensureLiquid`. **v2.27 (P1b Q-B12, as built; confirmed by M 2026-10-07, Q-27-3; §0.19 item 16):**
     the flag is in transient storage (`TSTORE` / `TLOAD` at `keccak256("argus.v6.escrow.expectingCallback")`),
     so it clears at the end of the transaction.
 - **R-ESC-3 MUST.** `pushTreasury()` is permissionless. It pays the treasury lane plus `poolForfeitRaw` to the router:
@@ -1415,8 +1439,10 @@ launches in one transaction.
   `IdentityMigrated`, `IdentityEmergencySweep(token, to, amount)`.
 - **R-ID-11 MUST (v2.5).** The claim monitor compares every `Claimed` with the three signing services' own logs, and
   alerts on any claim they did not issue. **v2.27 (option A; §0.19 item 11):** at deploy there is one signing service
-  (two keys) plus the cold key, so "the three signing services" is that one service; how a claim signed with the cold
-  key is matched to a log is not recorded (Q-27-5). Today's exposure is $793.70 across 21 identities on 24 Portal 8 launches
+  (two keys) plus the cold key, so "the three signing services" is that one service. **A claim signed with the cold
+  key is itself an anomaly**, because the cold key never signs in normal operation: the monitor must flag it (M
+  2026-10-07, Q-27-5; §0.19 answer 9). That needs the signers recovered from each claim's calldata (`claim(c, sigs)`
+  against `claimDigest(c)`); it is deferred to the follow-up PR with the CTO monitor and is not built yet. Today's exposure is $793.70 across 21 identities on 24 Portal 8 launches
   (block 23,630,780).
 
 ### 6.11 `ArgusV6TakeoverDesk` (CTO) — permanent singleton
@@ -1846,13 +1872,15 @@ and with a stated threshold (e.g. 2-of-3 or 3-of-5). The **pauser** is a separat
   - Flags 3-day inactivity.
   - Tracks applications, the notice period and contested state.
   - The team reviews daily.
-- **8.4 Interim Portal 9 keeper (launch blocker).**
+- **8.4 Interim Portal 9 keeper (launch blocker).** **v2.27 (M 2026-10-07, Q-27-1; §0.19 answer 5):** the Global
+  Keeper PRD governs the Portal 9 keeper. This section is the interim Portal 9 coverage, and the PRD supersedes it
+  where they differ (the gas limit, the preflight method and the keys below: DR-K-01, DR-K-02, DR-OPS-23).
   - Quote-agnostic lane cranks at a ~$1 cadence, respecting the rate limits;
   - dividend pushes (including sold-out holders);
   - `pushTreasury`, then router `redeem`, `distribute` and `withdraw`;
   - forwarding funds from the Portal 1–7 treasury EOA and the Portal 8 treasury Safe into the router (A4): a **manual or
-    Safe action** with the owners' keys, not a keeper duty. **v2.27 (§0.19 item 5; a builder default from deploy runbook
-    §7, pending M: Q-27-2):** a
+    Safe action** with the owners' keys, not a keeper duty. **v2.27 (§0.19 item 5; deploy runbook §7's procedure,
+    confirmed by M 2026-10-07: Q-27-2):** a
     post-deploy step after the final unpause (§10 step 6), not a deploy step and not an unpause gate. Sources: the
     Portal 1–7 treasury EOA `0x934DEA9Ab179De155db10519aA89a8C418C50705` and the Portal 8 treasury Safe
     `0x1D79DF4e2e8BF1847e9a07bBAa9aEd67EA09767f` (Safe v1.5.0, 3-of-4; both read live 2026-10-06, block
@@ -2084,7 +2112,7 @@ Medium must be fixed or accepted in writing by M. After deploy, a byte-match of 
   - O8 docs;
   - O9 treasury report including 6909;
   - O10 tell creators about ~$4.8k in unclaimed shares;
-  - A4 forwarding plus the manual 80/20 split (post-deploy, after the final unpause; §8.4, v2.27: a builder default pending Q-27-2).
+  - A4 forwarding plus the manual 80/20 split (post-deploy, after the final unpause; §8.4, v2.27: confirmed by M, Q-27-2).
 
 ## 12. Acceptance criteria, metrics, milestones
 **Acceptance (all MUST):**
@@ -2174,7 +2202,7 @@ Nothing in the crank system is finalised with certainty yet. **DEC-1…DEC-8 are
 | Finding | Disposition | Where |
 |---|---|---|
 | HOOK-01 (High) | Fixed | R-HOOK-2 |
-| GOV-02 (High) | **Reduced and accepted** (v2.4/2.5): a 2-of-3 signer set authorises identity payouts with no limits; the Safe can change and pause the set. Portal 8's O1 attest module is still enabled (§11). **v2.27 (option A, §0.19 item 11):** at deploy one service holds two of the three keys; this acceptance was given on an independent set, so the external auditor is to be told | §6.10 (R-ID-3), §15, O1 |
+| GOV-02 (High) | **Reduced and accepted** (v2.4/2.5): a 2-of-3 signer set authorises identity payouts with no limits; the Safe can change and pause the set. Portal 8's O1 attest module is still enabled (§11). **v2.27 (option A, §0.19 item 11):** at deploy one service holds two of the three keys; this acceptance was given on an independent set, so the external auditor is to be told (M 2026-10-07, Q-27-4: Potato commissions the audit; the audit package's GOV-02 text carries a note on option A) | §6.10 (R-ID-3), §15, O1 |
 | HOOK-02, PORTAL-03 | Fixed: 6909 booking; seed replaces the forced buy | R-HOOK-3, R-POR-6 |
 | HOOK-03 | Trading brick removed; payout-side blocklist accepted (AR-5); independent legs | R-HOOK-3, R-ESC-4, R-FR-2 |
 | PORTAL-01 | Fixed: opening buy taxed | R-HOOK-4 |
@@ -2463,7 +2491,7 @@ and a much larger audit surface. Not recommended for v1 (**BSK-2**).
 
 ## Appendix A. Version history
 
-- **v2.27 (2026-10-07: the hand-off reconciliation, §0.19 — identity signers option A written into §0 items 3 and 18, §0.11 Q1, §1 item 11, R-ID-3, §8.2, §12, §13 ID1, §14 GOV-02 and §15; the deploy runbook's recorded steps (sell-back by hand, `etherscan-launch`, signer set before the checker, A4 after the unpause (§8.4, §11; a builder default pending Q-27-2), Safe-check numbering, RPCs as environment variables, `$AUDIT`, the panel sell as live acceptance); stale rows fixed (§0 item 7's cap, §8.1's Zap-buy question, §13 E3b); IA2 Q7 and P1b Q-B8 / Q-B12 written in (builder choices pending Q-27-3); documentation only)**
+- **v2.27 (2026-10-07: the hand-off reconciliation, §0.19 — identity signers option A written into §0 items 3 and 18, §0.11 Q1, §1 item 11, R-ID-3, §8.2, §12, §13 ID1, §14 GOV-02 and §15; the deploy runbook's recorded steps (sell-back by hand, `etherscan-launch`, signer set before the checker, A4 after the unpause (§8.4, §11; confirmed by M, Q-27-2), Safe-check numbering, RPCs as environment variables, `$AUDIT`, the panel sell as live acceptance); stale rows fixed (§0 item 7's cap, §8.1's Zap-buy question, §13 E3b); IA2 Q7 and P1b Q-B8 / Q-B12 written in (confirmed by M, Q-27-3); documentation only. Same day, in place without a version bump: M's answers to Q-27-1…5 and five hand-off rulings (§0.19 "M's answers"; session (n)))**
 - **v2.26 (2026-10-06: M's rulings, §0.18 — UI gas figures are estimates, not guarantees (§8.1); no relayer in v1 (§8.1; relayer wording flagged); the Permit2 path ships in v1 (§0 item 8, R-POR-13); §8.1 gains a trading-UI bullet; IA3-005 accepted without a measured pre-fix red; the Zap address comes only from `portal9-predicted-addresses.json` `.line.Zap` (R-BSK-5). Q-26-1 resolved the same day, in place without a version bump: there is no separate USDC/ARGUS Zap buy limitation; the note referred to the R12 Q6 / IA2 U-1 sell limitation. Documentation only.)**
 
 - **v2.25 (2026-10-06: §0.17 post-internal-audit reconciliation — 12M target / 12.5M typical hard ceiling; deny-by-default inflow and dedupe; donation refusal and locker credit wording; selfActive; Safe runtime/nonce/creation proof/hot keys; two-RPC event scans; remapping refusal; CI evidence and recorded limitations. G-IA remains IA-V-C2’s verdict.)**

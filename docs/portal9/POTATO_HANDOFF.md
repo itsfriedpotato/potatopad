@@ -3,7 +3,8 @@
 - **Date:** 2026-10-07. **Repository:** `iRedFox/ArgusPad`. **Written on:** `codex/argus-portal9-integration` (PR #143).
 - **What this is.** The single entry point across the three draft PRs. Every line points at the file or commit that
   holds the fact. Where this file and a cited file differ, the cited file wins; report it. One owner instruction is
-  recorded here first: the CTO monitor ships in a follow-up PR (M, 2026-10-07; (c)).
+  recorded here first: the CTO monitor ships in a follow-up PR (M, 2026-10-07; (c)). M's 2026-10-07 answers to the
+  spec's open questions (Q-27-1…5) and five hand-off rulings are in (c) and spec v2.27 §0.19, "M's answers".
 - **Decisions register: [`docs/portal9/DECISIONS_REGISTER.md`](DECISIONS_REGISTER.md).** Every decision taken during
   the build that changes, adds to, or fills a gap in the spec, across all three PRs: who decided it, where it is
   recorded, the risk accepted, where it lives, and **how to change it** (a Safe call, a config value, or code plus
@@ -15,36 +16,40 @@
 **How to read the citations.** `[P9]` = `codex/argus-portal9-integration` (PR #143), `[SITE]` =
 `codex/argus-portal9-site` (PR #144), `[KEEP]` = `codex/argus-gk5` (PR #142), `[KFIX]` =
 `codex/argus-gk5-handoff-fixes` (the keeper's latest hand-off fixes; see the warning in (a)). Paths are from the
-repository root. Line numbers are at the head named in (a).
+repository root. Line numbers are at the head named in (a); `[KFIX]` citations are at `b821d65c` except where a line
+names `c683d1e3` (the cutover runbook).
 
 ## (a) What is in each PR, and the merge order
 
 | PR | Branch | Base (read live from GitHub, 2026-10-07) | Pushed head | What it carries |
 |---|---|---|---|---|
-| **#143** contracts, deploy tooling, audit | `codex/argus-portal9-integration` | `arc-chain` | `a28b652c`, plus this hand-off commit once M pushes | The Portal 9 contract line (`contracts-portal9/src/`, spec v2.27 `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.27_2026-10-07.md`, the hand-off spec); deploy scripts (`contracts-portal9/script/`); the deploy helper `tools/portal9-deploy`, preflight and measurer (`tools/deploy-config/`); event scan (`tools/portal9-eventscan/`); local rehearsal (`tools/portal9-rehearsal`); the internal audit (`docs/portal9/audit/`); the runbook `docs/portal9/deploy/DEPLOY_RUNBOOK.md` |
-| **#144** site, indexers, claim monitor, integrations | `codex/argus-portal9-site` | `codex/argus-portal9-integration` (stacked on #143) | `30443d23` | Site pages `ark-web/app/portal9/*`, `ark-web/app/create/portal9`; APIs `ark-web/app/api/portal9/*`; indexers `ark-web/tools/portal9-indexer/`; their supervisor `ark-web/tools/portal9-service/`; claim monitor `ark-web/lib/portal9ClaimMonitor.ts` (`ark-web/tools/portal9-claims/README.md`); integrations `ark-web/integrations/` (DefiLlama, GeckoTerminal; local only, nothing submitted: `ark-web/integrations/README.md:5`); operator guide `ark-web/DEPLOYING.md` |
+| **#143** contracts, deploy tooling, audit | `codex/argus-portal9-integration` | `arc-chain` | `30380541` (read 2026-10-07, session (n)), plus `35c1916e` (spec v2.27) and the (n) commit once M pushes | The Portal 9 contract line (`contracts-portal9/src/`, spec v2.27 `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.27_2026-10-07.md`, the hand-off spec); deploy scripts (`contracts-portal9/script/`); the deploy helper `tools/portal9-deploy`, preflight and measurer (`tools/deploy-config/`); event scan (`tools/portal9-eventscan/`); local rehearsal (`tools/portal9-rehearsal`); the internal audit (`docs/portal9/audit/`); the runbook `docs/portal9/deploy/DEPLOY_RUNBOOK.md` |
+| **#144** site, indexers, claim monitor, integrations | `codex/argus-portal9-site` | `codex/argus-portal9-integration` (stacked on #143) | `0ccfbe40` (read 2026-10-07, session (n)) | Site pages `ark-web/app/portal9/*`, `ark-web/app/create/portal9`; APIs `ark-web/app/api/portal9/*`; indexers `ark-web/tools/portal9-indexer/`; their supervisor `ark-web/tools/portal9-service/`; claim monitor `ark-web/lib/portal9ClaimMonitor.ts` (`ark-web/tools/portal9-claims/README.md`); integrations `ark-web/integrations/` (DefiLlama, GeckoTerminal; local only, nothing submitted: `ark-web/integrations/README.md:5`); operator guide `ark-web/DEPLOYING.md` |
 | **#142** Global Keeper | `codex/argus-gk5` | `arc-chain` | `3d9ed679` | `keeper/` (the keeper service, its Railway image `keeper/deploy/Dockerfile.railway`, `keeper/railway.toml`, the operator checklist `keeper/HANDOFF.md`, the soak harness and audit reports) |
 
 **Merge order.**
 1. **#143 first**, into `arc-chain`.
 2. **Then #144, retargeted to `arc-chain`.** It is stacked on #143 today. Its root `SESSION_LOG.md` already equals the
-   frozen copy that #143's `make ci` pins (blob `90ece721`; `[SITE]` `ark-web/SESSION_LOG.md:12` records the move), so
+   frozen copy that #143's `make ci` pins (blob `90ece721`; `[SITE]` `ark-web/SESSION_LOG.md:163` records the move), so
    that gate passes once it targets `arc-chain` (the #144 PR body, (j) push). Its CI already runs on
-   both bases (`[SITE]` `.github/workflows/ark-web.yml:35-38`).
+   both bases (`[SITE]` `.github/workflows/ark-web.yml:36-39`).
 3. **#142 is independent** (base `arc-chain`; `[KEEP]` `.github/workflows/keeper.yml:2`). It can merge before or after.
 
-**Merge method (recommendation, not yet an M ruling).** #144 carries merge commits of #143's branch. Merge #143 with
-a merge commit, not a squash; a squash leaves #144, retargeted, re-carrying #143's diff and likely conflicting.
+**Merge method: M's recommendation (2026-10-07; Potato merges).** Merge #143 with a **merge commit, not a squash**.
+#144 carries merge commits of #143's branch; a squash leaves #144, retargeted, re-carrying #143's diff and likely
+conflicting (register DR-OPS-32; spec v2.27 §0.19 answer 1).
 
-**Unpushed work M must push before Potato reads this** (measured 2026-10-07 with `git status` / `git ls-remote`):
-- #143: this hand-off commit (on top of `a28b652c`), which also carries the runbook's tool-first rule and the
-  `AUDIT_CHANGELOG.md` (k) entry.
-- #144: the local branch is 7 commits ahead of `30443d23` (it merged #143's (j) work, `a28b652c`). Until it is
-  pushed, #144 does not carry the (j) runbook rulings (teamWallet = Safe, the cold signer, freshness).
+**Unpushed work M must push before Potato reads this** (re-measured 2026-10-07, session (n), with `git ls-remote`):
+- #143: `35c1916e` (spec v2.27) and the (n) commit (M's answers, runbook §6.3), on top of the pushed `30380541`.
+- #144: nothing; `0ccfbe40` is pushed (it merges #143's `30380541`, so it carries the (j) rulings and the (k)
+  tool-first rule, and adds the site's session (l) work). It does not yet carry #143's `35c1916e` or the (n) commit.
 - #142: `[KFIX]` `b821d65c` is 3 commits ahead of `3d9ed679` and fast-forwards onto it (`03cf8354`, `cbe7a90e`,
   `b821d65c`: volume bootstrap, H-1 and H-2 fixed, `--help`, backup/restore). It is not on GitHub yet; it goes to
   #142's branch with `git push origin b821d65c:codex/argus-gk5` (a fast-forward). **The keeper citations below are to
-  `[KFIX]`**; at `3d9ed679` the checklist lacks step 0 and lists H-1 / H-2 as open.
+  `[KFIX]`**; at `3d9ed679` the checklist lacks step 0 and lists H-1 / H-2 as open. Since then the branch has moved to
+  `c683d1e3` (3 more commits: the cutover runbook `keeper/docs/CUTOVER_RUNBOOK.md`, a read-only shadow comparison and
+  two review rounds); `c683d1e3` also fast-forwards `3d9ed679` and is not on GitHub either (read 2026-10-07 with
+  `git ls-remote`). Which head goes to #142 is M's call.
 
 ## (b) Potato's actions, in order
 
@@ -74,7 +79,17 @@ The owner's list, reordered where a step depends on another: the `argus-keeper` 
    20-62), step 1 service from `deploy/Dockerfile.railway` (line 64), step 2 the probe, step 3 `KEEPER_SEND=0` then
    the 72 h SEND=0 run (H10, line 234) before `SEND=1`, step 4 the external dead-man monitor (line 249), step 5
    procedures, step 6 the alert catalogue. Give it a name distinct from the existing `argus-keeper` service (item 5).
-5. **The existing `argus-keeper` Railway service: confirm its start command.** It is ark-web's fills indexer, not the
+   **Cutover from the old keeper** (Portals 6/7/8): `[KFIX]` `keeper/docs/CUTOVER_RUNBOOK.md` at `c683d1e3`, with M's
+   rulings (2026-10-07; register DR-OPS-20, DR-OPS-21):
+   - **the shadow run is 72 h, as three 24 h comparison windows, all passing, with at least one Global Keeper restart
+     (a redeploy) inside them** (this is keeper HANDOFF H10's 72 h `KEEPER_SEND=0` run; runbook §A.1–§A.2);
+   - **hard step: enable Portal 8 in the Global Keeper's crank and holder paths before the old keeper stops** (H12;
+     runbook §0 item 5 lists the settings: `p8.yaml` `mode: CRANK`, `send: true`, failover with a team decision and
+     floors, `send.json` `modules.p8` and `modules.holders`, the holder file, holder wallets and keystores). Otherwise
+     stopping the old keeper stops Portal 8's cranks and dividend claims;
+   - then the runbook's §B sequence, §C acceptance window and §D rollback.
+5. **The existing `argus-keeper` Railway service: confirm its start command. A Potato input (M, 2026-10-07; register
+   DR-OPS-31).** It is ark-web's fills indexer, not the
    Global Keeper (`[SITE]` `ark-web/DEPLOYING.md:38`). `ark-web/railway.json`'s `startCommand` overrides the image's
    CMD, so a service using it has run `next start`, never `container-entrypoint.sh`'s keeper branch; on #144 it is
    `sh tools/portal9-service/start.sh` (`[SITE]` `ark-web/railway.json:5`), which keeps that behaviour for
@@ -107,9 +122,11 @@ The owner's list, reordered where a step depends on another: the `argus-keeper` 
     `tools/portal9-deploy`.** The only direct `forge script` runs allowed are the ones the tool has no subcommand for
     (stage A and B simulations and broadcasts, the canary trade, crank and read-only status), each in §3's order with
     no config or predicted-file change in between: before stage A broadcasts, a change means restarting from step 1
-    (re-measure, M's approval, preflight, then step 3); after a stage A or B broadcast it is a stop (tell M). `CanaryPortal9Claim` only if M says so. A reverted canary
-    batch is regenerated only if `nonce()` is still 3; otherwise stop and tell M. Full list: runbook §3, "The tool-first rule"; it overrides
-    §4 and §5.3 of the deploy-scripts report where they differ.
+    (re-measure, M's approval, preflight, then step 3); after a stage A or B broadcast it is a stop (tell M). `CanaryPortal9Claim` only if M says so. M confirmed
+    this reading on 2026-10-07. A reverted canary batch is regenerated with 12.2 only if `nonce()` is still 3; **after a
+    canary has launched, follow runbook §6.3** (M, 2026-10-07): check the state, then re-execute the signed batch or
+    rebuild that one batch at the current price and re-sign it at the same nonce (the rebuild is a hand-built batch: M's go first, until M confirms it is an exception to the tool-first rule); §6.3 lists when to stop and tell M.
+    Full list: runbook §3, "The tool-first rule"; it overrides §4 and §5.3 of the deploy-scripts report where they differ.
 11. **Live acceptance**: first the canary sell-back by hand (§6.1, step 12.12), then runbook §6.2 (step 12.13),
     including **driving the trade panel's sell path once by hand** (M, 2026-10-06; runbook §6.2).
 
@@ -121,7 +138,7 @@ A summary. The full register, with alternatives, risks and how to change each de
 | Date | Decision | Where recorded |
 |---|---|---|
 | 2026-10-06 | Spec **v2.26** rulings (M): UI gas figures are estimates; no relayer in v1; Permit2 ships in v1; trading-UI bullet; IA3-005 accepted without a measured pre-fix red; the Zap address only from `portal9-predicted-addresses.json` `.line.Zap` | `[P9]` spec v2.27 §0.18 items 1–7 (unchanged from v2.26) |
-| 2026-10-07 | Spec **v2.27**, the hand-off reconciliation (documentation only): option A written into the signer passages; the runbook's recorded steps written into §8.4, §8.4c and §10; stale rows fixed; five open questions for M (Q-27-1…5) | `[P9]` spec v2.27 §0.19 |
+| 2026-10-07 | Spec **v2.27**, the hand-off reconciliation (documentation only): option A written into the signer passages; the runbook's recorded steps written into §8.4, §8.4c and §10; stale rows fixed; five questions for M (Q-27-1…5), all answered the same day (row (n) below) | `[P9]` spec v2.27 §0.19 |
 | 2026-10-06 | **Q-26-1** closed: no separate USDC/ARGUS Zap **buy** limitation; the note meant the v1 sell limitation (v2.16 R12 Q6, IA2 U-1) | spec v2.27 §0.18 item 4 and the Q-26-1 row; §8.1 aligned in v2.27 (§0.19 item 13) |
 | since v2.10 | **80/20 FeeRouter**: `buybackBps` default 8,000 (80% buyback / 20% team), **Safe-adjustable** 0–10,000 (`setBuybackBps`, `onlySafe`); deploys at 8,000 | spec v2.27 §0 item 10, §6.12 R-FR-2 / R-FR-3; `contracts-portal9/src/ArgusV6FeeRouter.sol:178`; runbook §1 rows 6, 14 |
 | before v2.26 | buybackWallet is the existing ARGUS dev wallet, a hot EOA (accepted) | spec v2.27 §6.12 R-FR-3; runbook §1 row 6 |
@@ -129,7 +146,7 @@ A summary. The full register, with alternatives, risks and how to change each de
 | 2026-10-06 | Canary sell-back by hand to the 12.1 funder; panel sell path driven once by hand | runbook §6.1, §6.2 |
 | 2026-10-06 | Root `SESSION_LOG.md` frozen; log in `docs/portal9/SESSION_LOG.md` | `[P9]` `AGENTS.md`, `CLAUDE.md`; `make ci` target `session-log` |
 | 2026-10-06 (j) | Rulings 1–5: forge gate pins Arc's values from one source; teamWallet may be the Safe; freshness 170,000 blocks; `identityColdSigner`; rehearsal with the real keeper | `[P9]` `docs/portal9/audit/AUDIT_CHANGELOG.md` (j); runbook §1 rows 7, 9, 15, §9 (j) |
-| 2026-10-06 (j) | Index runners run inside `argus-web` on its volume (OPS-M2) | `[SITE]` `ark-web/DEPLOYING.md:190` |
+| 2026-10-06 (j) | Index runners run inside `argus-web` on its volume (OPS-M2) | `[SITE]` `ark-web/DEPLOYING.md:203` |
 | 2026-10-06 | **QuickNode Enterprise** as production RPC; **Railway, 24 GB** host. Potato's decision, recorded by M | `[KFIX]` `keeper/HANDOFF.md:14-15` |
 | 2026-10-06h | **O-15**: keep signing Portal 9 sends at `KEEPER_MAX_GAS` (Arc charges gas used) | `[KFIX]` `keeper/HANDOFF.md:371` (§A item 1) |
 | 2026-10-06h | Step-3b items accepted as-is (burst drain time, RSS above 300 MiB on a 24 GB host, gas at 50 launches, 4th reorg recovery refused) | `[KFIX]` `keeper/HANDOFF.md` §A item 2 (from line 380) |
@@ -137,6 +154,7 @@ A summary. The full register, with alternatives, risks and how to change each de
 | 2026-10-06 (e) | Signer services out of scope for #144 | `[SITE]` `ark-web/lib/portal9SignerLogs.ts:9` |
 | 2026-10-06 | Other site rulings: forfeits, the 80% leg stays `ProtocolRevenue`, JSON bearer-only, GeckoTerminal unverified | `[SITE]` `ark-web/integrations/README.md:21-28` |
 | 2026-10-07 | The two (j) questions stay logged, not fixed (J-R2-SC, Medium, pre-existing; the canary Low); the tool-first rule instead | runbook top and §3; `AUDIT_CHANGELOG.md` row J-R2-SC and entry (k) |
+| 2026-10-07 (n) | **M's answers** (recorded in place in spec v2.27, no version bump): (1) merge #143 with a merge commit (recommendation; Potato merges); (2) the tool-first reading confirmed; (3) a canary batch that reverts after a launch has a procedure, runbook §6.3; (4) the `argus-keeper` start command is a Potato input; (5) Q-27-1: the Global Keeper PRD governs the keeper, spec §8.4 is interim coverage it supersedes where they differ; (6) Q-27-2: A4 after the final unpause, not a deploy gate; (7) Q-27-3: Q-B8 and Q-B12 confirmed as built; (8) Q-27-4: Potato commissions the external audit (see (d)); (9) Q-27-5: a cold-key-signed claim is an anomaly the claim monitor must flag, built in the follow-up PR with the CTO monitor; (10) keeper cutover: 72 h shadow as three 24 h windows with a restart, and Portal 8 enabled in the GK's crank and holder paths before the old keeper stops | `[P9]` spec v2.27 §0.19 "M's answers"; register DR-OPS-32, DR-D-01, DR-D-21, DR-OPS-31, DR-K-12, DR-OPS-03, DR-C-50, DR-OPS-01, DR-S-29, DR-OPS-20, DR-OPS-21; runbook §6.3 |
 
 Earlier keeper rulings (H22a/H22c quarantine, H14, `--ack-record-change`, scripts in the image): `[KFIX]`
 `keeper/HANDOFF.md` §0, from line 574.
@@ -154,6 +172,22 @@ Earlier keeper rulings (H22a/H22c quarantine, H14, `--ack-record-change`, script
 3. **Rehearsal:** runbook §9, `docs/portal9/deploy/R18_GK15_LOCAL_REHEARSAL_2026-10-06.md`.
 4. **Raw evidence** (logs, mutation results): `outputs/argus/PRE_HANDOFF_2026-10-06/`, `…06i/`, `…06j/` on M's
    machine; not in the repository. Ask M for a copy.
+
+5. **External audit: Potato commissions it** (M, 2026-10-07, Q-27-4; spec v2.27 §0 item 2). Not started; the auditor
+   is not named; `$AUDIT` is its commit (runbook §1 row 16). **Option A changes GOV-02's basis**: put this note
+   in the audit package's GOV-02 text (spec §0.11 Q1 describes that text: "the approved Portal 8 fix (the Safe
+   approves each claim) was replaced by a 2-of-3 signer set, accepted in §15"):
+
+   > **Note on GOV-02 (option A, M 2026-10-06).** `ArgusV6IdentityClaims` is deployed as audited (`MIN_THRESHOLD`
+   > 2; production signer set 3, threshold 2), but the keys are not independent at deploy: one signing service holds
+   > two of the three keys, and the third is held cold, outside the Safe's owner keys. The "reduced and accepted"
+   > disposition was given on a 2-of-3 **independent** set. Until the Safe moves the keys to independent services
+   > (`setSignerSet`, no redeploy), **one compromised signing service can sign any identity claim**, and claims pay
+   > out immediately with no limit. Mitigations: the Safe can pause, rotate or replace the signer set. Detection is
+   > specified but **not yet in place**: spec R-ID-11 requires the claim monitor to compare every claim with the
+   > signing service's logs and to flag any claim signed with the cold key, but the monitor shipped for launch is
+   > event-only, sends no alerts, and has signer-log reconciliation disabled; the cold-key check is deferred to a
+   > follow-up release. Please review GOV-02 on this basis (spec v2.27 §0.19 item 11, §14, §15).
 
 **#144, site.** `[SITE]` `ark-web/PORTAL9_SITE_PRE_HANDOFF_AUDIT_2026-10-06.md`: rounds 1–3 (§2), round 4 and two
 rounds on the session (j) work (§6). Rounds 1–3: 0 High; 21 Medium, 20 fixed, 1 accepted (R3-M4); OPS-M2 closed
@@ -173,7 +207,8 @@ Per-step summaries: `keeper/HANDOFF.md` §0, "Reconciliation against the code" (
 
 | Item | Pointer |
 |---|---|
-| Option A: until the keys are split, one compromised signing service can sign any identity claim. The external auditor must be told (GOV-02 was accepted on a 2-of-3 independent set) | runbook §1 row 9; spec v2.27 §0.19 item 11, §15 |
+| Option A: until the keys are split, one compromised signing service can sign any identity claim. The external auditor must be told (GOV-02 was accepted on a 2-of-3 independent set): the note in (d) item 5 goes in the audit package | runbook §1 row 9; spec v2.27 §0.19 item 11, answer 8, §15 |
+| Until the follow-up PR, nothing flags a claim signed with the cold identity key (M ruled it an anomaly to flag) | register DR-S-29; spec R-ID-11 |
 | buybackWallet is a hot EOA | runbook §1 row 6 |
 | J-R2-SC (Medium, pre-existing): forge does not verify `safeCreationTx`; logged, not fixed (M, 2026-10-07), covered by the tool-first rule | `AUDIT_CHANGELOG.md` row J-R2-SC, entry (k); runbook top and §3 |
 | (j) Lows: the canary path trusts the predicted line and Portal on a direct forge run (exposure: the seed approvals and canary-fund amounts, bounded by what the Safe holds; on a direct `CanaryPortal9Trade`, the trader's balances of the canary quotes, USDC gas included); stage B trusts the predicted line; MultiSendCallOnly literal (tests only); venue order exact in forge; freshness only at the preflight | `AUDIT_CHANGELOG.md` (j), (k) |
@@ -191,12 +226,15 @@ Per-step summaries: `keeper/HANDOFF.md` §0, "Reconciliation against the code" (
 | Lock vault | Redbullish; no deploy without it | runbook §1 row 10 |
 | Identity verification addon | Potato's; details pending | runbook §1, after the table |
 | Who runs the claim monitor | open, spec §13 ID1 | runbook §1 row 9 |
-| Spec questions for M (v2.27) | Q-27-1 which document governs the Portal 9 keeper (spec §8.4 or the Global Keeper PRD); Q-27-2 confirm A4's timing and procedure; Q-27-3 confirm P1b Q-B8 / Q-B12 as built; Q-27-4 who tells the external auditor about option A; Q-27-5 how the claim monitor treats a cold-key signature under option A | `[P9]` spec v2.27 §0.19, "Open questions for M (v2.27)" |
+| Claim monitor: flag a claim signed with the cold key | **open build item** (M, 2026-10-07): recover the signers from each claim's calldata in `[SITE]` `ark-web/lib/portal9ClaimMonitor.ts`; deferred to the follow-up PR with the CTO monitor | register DR-S-29; spec v2.27 §0.19 answer 9 |
+| Spec questions for M (v2.27) | **none open**: Q-27-1…5 answered by M on 2026-10-07 ((c), row (n)) | `[P9]` spec v2.27 §0.19, "M's answers" |
+| `argus-keeper` start command | a Potato input: confirm it ((b) item 5) | register DR-OPS-31 |
+| Keeper cutover | runbook committed on `[KFIX]` at `c683d1e3`, not on GitHub; M's rulings in (b) item 4 | register DR-OPS-20, DR-OPS-21 |
 | CTO monitor | deferred to a follow-up PR | `[SITE]` `ark-web/tools/portal9-cto-monitor/README.md` |
-| External audit | not started; `$AUDIT` is its commit | runbook §1 row 16 |
+| External audit | not started; **Potato commissions it** (M, 2026-10-07); option A changes GOV-02's basis, so the package carries the GOV-02 note in (d) item 5; `$AUDIT` is its commit | runbook §1 row 16; spec v2.27 §0 item 2 |
 | Overnight keeper soak (disk ≤ 1 MiB/day) | **running; result: _to be filled in_** | `[KEEP]` `keeper/AUDIT_STEP2_2026-10-06.md:664` |
 | CI | **No check has passed at any current head.** Billing has blocked every job since about 2026-10-06 23:00 UTC (failures within seconds; e.g. #143 run 37630660497, #144 at `30443d23` run 37574427833). Before that: #142's keeper `test` and `image` passed (`fe5ae8c9`, run 37528838782); #144's ark-web passed (`107b7279`, `07864810`, `d7e4c4da`); `contracts-ark`'s fork lane and `verify` were red (e.g. run 37528839051); #143's `gate` / `invariants` jobs were killed in the cold compile on 8 GB, and its fork jobs need `ARC_RPC_URL`. `[KFIX]` `keeper/HANDOFF.md:12, :141` ("never run") is wrong on this point | (b) items 1–2; `IA_V_C2_REPORT.md` § IA-V-C3; `gh run list --repo iRedFox/ArgusPad` |
 | Docker image | Keeper: built and smoke-tested in CI at `fe5ae8c9` (run 37528838782, 2026-10-06); not built at `3d9ed679` or `b821d65c` (billing; the Mac's engine answers HTTP 500). Site (ark-web) image: never built | `gh run view 37528838782 --repo iRedFox/ArgusPad`; `[SITE]` audit report line 161 |
 | Railway | nothing deployed; bootstrap, `railway ssh` and volume copy unverified on Railway | `[KFIX]` `keeper/HANDOFF.md:11-12` |
-| Mainnet deployment manifest | does not exist until deploy | `[SITE]` `ark-web/DEPLOYING.md:257-259` |
+| Mainnet deployment manifest | does not exist until deploy | `[SITE]` `ark-web/DEPLOYING.md:270-272` |
 | Forge `safeCreationTx` (J-R2-SC), canary line binding | J-R2-SC (Medium, pre-existing) and the (j) canary Low: logged, not fixed (M, 2026-10-07); covered by the tool-first rule | runbook top and §3; `AUDIT_CHANGELOG.md` (k) |

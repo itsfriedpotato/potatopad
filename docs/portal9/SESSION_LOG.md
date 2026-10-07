@@ -91,3 +91,31 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   the round-2 fixes.
 - **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; no forge or anvil run; root
   `SESSION_LOG.md` untouched.
+
+## 2026-10-07 (n) — M's answers to Q-27-1…5 and five hand-off rulings recorded; runbook §6.3 (docs only)
+
+- **Recorded in place (no version bump):** spec v2.27 §0.19 "M's answers" 1–10, with Q-27-1…5 marked resolved and the
+  passages they touch updated (§0 item 2, §0.11 Q1, §5 step 7, R-ESC-2, R-ID-11, §8.4 head note, §11, §14 GOV-02,
+  Appendix A). Spec now 272,707 bytes, SHA-256 `24532c6b…5441`; README updated; `outputs/` copy `cmp` identical.
+- **Answers:** (1) #143 merge commit, not squash (recommendation; Potato merges); (2) tool-first reading confirmed;
+  (3) canary revert after a launch: new runbook §6.3; (4) `argus-keeper` start command a Potato input; (5) Global
+  Keeper PRD governs, §8.4 interim; (6) A4 after the final unpause, not a gate; (7) Q-B8 / Q-B12 confirmed;
+  (8) Potato commissions the external audit, GOV-02 note in `POTATO_HANDOFF.md` (d) item 5; (9) cold-key claim is an
+  anomaly to flag, build deferred to the CTO-monitor follow-up PR (DR-S-29); (10) keeper cutover: 72 h shadow as three
+  24 h windows with a restart (H10), Portal 8 enabled in the GK's crank and holder paths before the old keeper stops
+  (H12), citing `[KFIX]` `keeper/docs/CUTOVER_RUNBOOK.md` at `c683d1e3`.
+- **Runbook §6.3:** state, checks, re-execute the signed batch or rebuild that one batch from its own file (only the
+  price words; helper script in the runbook, tested read-only against the 7 `.anvil.json` canary batches, checksum via
+  `tools/portal9-deploy`'s function) and re-sign at the same nonce; stop conditions. `CanaryPortal9SafeBundles`
+  refuses after any launch (`script/CanaryPortal9.s.sol:465`), so 12.2 cannot do it. **Open for M:** whether the
+  rebuild is a tool-first exception; until then step 3 needs M's go.
+- **Register:** 147 entries (new DR-S-29, DR-OPS-32; DR-C-50, DR-D-01, DR-D-21, DR-K-12, DR-OPS-01/03/20/21/31
+  updated); counts re-measured from the index; 87 `SPEC:` / `RB:` citations remapped by line diff. **Hand-off:** (a)
+  heads re-read with `ls-remote` (#143 `30380541`, #144 `0ccfbe40`, #142 `3d9ed679`; `[KFIX]` now `c683d1e3`, not on
+  GitHub), (b) items 4, 5, 10, (c), (d) item 5, (e), (f).
+- **Checks:** `tools/check-reqs --strict` PASS. Fact-check: round 1 (2 High, 4 Medium, 5 Low: shell overflow in
+  NEW_MAX, GOV-02 note overstated the monitor, balance check, exception wrongly attributed to M, shifted citations,
+  #144 head), round 2 (0 High, 1 Medium, 3 Low: stale `[SITE]` lines, wrapped one-liner, alert wording, pointer
+  caveats); all fixed; no third round.
+- **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; no forge or anvil run; root
+  `SESSION_LOG.md` untouched.

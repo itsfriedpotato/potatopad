@@ -130,8 +130,8 @@ after it executes, which is what `--safe-nonce` and `PORTAL9_SAFE_NONCE` take (g
 Builder batch is **one** Safe transaction (MultiSendCallOnly). A Safe transaction that reverts as a whole uses no
 nonce; every executed rejection adds one (record it). A mismatch is a stop.
 
-**The tool-first rule (M, 2026-10-07).** Never run the forge deploy, bundle or canary scripts directly; always go
-through `tools/portal9-deploy`. Each subcommand runs its gates first: `safe-creation` and `check` verify the Safe's
+**The tool-first rule (M, 2026-10-07; this reading confirmed by M the same day, (n)).** Never run the forge deploy,
+bundle or canary scripts directly; always go through `tools/portal9-deploy`. Each subcommand runs its gates first: `safe-creation` and `check` verify the Safe's
 creation transaction, `bundle` re-predicts and refuses a predicted file that differs (`require_predictions_current`).
 This rule overrides §4 and §5.3 of the deploy-scripts report where they differ. The rehearsal on an `.anvil.json` copy
 (step 2) is exempt.
@@ -152,7 +152,9 @@ This rule overrides §4 and §5.3 of the deploy-scripts report where they differ
   stage B broadcast, a change is a stop: tell M** (§8). Not covered by this rule and unchanged: report §4's `--fork-url`
   simulation is not used on deploy day; §8's stage-B partial recovery (`cast send` of the missing setters, not a forge
   script) stays as §8 writes it. 12.2 cannot be re-run once a canary has launched:
-  `CanaryPortal9SafeBundles` refuses a launched token, and the gate refuses `--safe-nonce 3` at a later nonce. Never
+  `CanaryPortal9SafeBundles` refuses a launched token, and the gate refuses `--safe-nonce 3` at a later nonce; a
+  canary batch that reverts then is handled by §6.3 (M asked for it, 2026-10-07; its step 3 is a hand-built batch,
+  and whether that is an exception to this rule is for M to confirm). Never
   run any of these ad hoc, out of order, or to "try" something.
 - **Why (M, 2026-10-07: logged, not fixed; `AUDIT_CHANGELOG.md` J-R2-SC and (k)):** (1) J-R2-SC (Medium,
   pre-existing): forge never verifies `safeCreationTx`, it only checks that it is recorded; (2) (j) Low: the canary
@@ -264,8 +266,9 @@ resolves any other compiler setting (PH-1).
   mints (8 calls) (spec §10 step 6, v2.22 R17c). Before and after each, `launchesPaused()` reads `true`, and an
   `eth_call` of `Portal.launch` from any other address reverts `LaunchesPaused` (the rehearsal checks both).
 - `maxSeedQuote` = seed at generation + 5% (`CANARY_SEED_TOLERANCE_BPS`). If the price moves more than that before
-  execution, the whole Safe transaction reverts and nothing changes (no nonce used): regenerate (step 12.2) and re-sign **only if `nonce()` is still 3 (so no canary has launched)**; otherwise stop and tell
-  M: 12.2 refuses once any canary has launched, and no procedure exists yet (tool-first rule, §3).
+  execution, the whole Safe transaction reverts and nothing changes (no nonce used): regenerate (step 12.2) and re-sign **only if `nonce()` is still 3 (so no canary has launched)**. After a canary has
+  launched, 12.2 refuses: follow §6.3 (re-execute, or rebuild that one batch at the current price; the rebuild needs
+  M's go until M confirms it as a tool-first exception), which also says when to stop and tell M.
 - Then trades (12.5), convergence (12.6), keeper cranks (12.7), the Safe's claims (12.8), CTO / recovery dry-runs
   (12.9), seeds (12.10).
 - **Final unpause (12.11), in this order, nothing between:**
@@ -387,6 +390,170 @@ hash) in the deploy session log.
 panel sell path before deploy; item 1 is the one live confirmation of it. It is not a gate for the unpause (12.11 is
 already done).
 
+### 6.3 A canary batch reverts after a canary has launched (`nonce()` 4–9; M, 2026-10-07)
+
+M's ruling (2026-10-07, (n); spec v2.27 §0.19 answer 3): this case gets a written procedure. Before it, the only
+action was "stop and tell M". It applies when one of the seven 12.3 canary Safe transactions reverts **after at least
+one earlier canary executed**. If the **first** canary (Safe tx nonce 3) reverts, `nonce()` is still 3: regenerate
+with 12.2 and re-sign (§6, §8); this section does not apply.
+
+**Why 12.2 cannot be used.** `CanaryPortal9SafeBundles` refuses the whole run once any canary token is launched
+(`contracts-portal9/script/CanaryPortal9.s.sol:465`, "already launched"), and the gate refuses `--safe-nonce 3` at a
+later nonce. So the batch is **rebuilt from its own file**: the same calls, targets and order, with only the
+price-dependent words changed. M asked for this procedure (2026-10-07, answer 3); the rebuild itself is a
+hand-built Safe batch made outside `tools/portal9-deploy`, by a helper script written into this runbook (docs, not a
+tool; not audited). **Whether it is an exception to the tool-first rule is for M to confirm**; until M does, do not
+use step 3 without M's go in the deploy session. Every other rule in §3 still holds, and no forge script is run.
+
+**What can move.** The launch's terms hash does not include the price (`ArgusV6Portal._terms`), so a price move breaks
+only `maxSeedQuote` (the seed is one cent of the quote at the live price; a quote whose price fell by more than about 4.8% since 12.2, so
+that the seed exceeds the 5% tolerance added to it, makes the launch revert `SeedTooExpensive`), and time breaks only the deadline (`LaunchExpired`,
+7 days from the 12.2 read by default). Those are the only words this procedure changes: `approve(Portal,
+maxSeedQuote)`, `Portal.launch`'s `maxSeedQuote` (and, if needed, its `deadline`), and for a basket `Basket.mint`'s
+amount and each constituent's `approve(basket, amountsFor(maxSeedQuote, true))`.
+
+**State of the line.** Launches are paused: the reverted Safe transaction undid all of its calls, its own `unpause`
+included, and used no nonce. `nonce()` is N = 3 + k, where k canaries executed, the first k of the 12.3 order. Those k
+launches exist and stay (canary launches are internal; the Safe is creator). The failed canary's quote is still in
+the Safe. The batches signed for nonces N+1 … 9, the canary-fund (10) and the claims (11) wait behind nonce N.
+
+**1. Check the state** (read-only; any unexpected answer is a stop):
+
+```bash
+# Machine: the deploy Mac, the clean clone at $AUDIT, repo root, bash or zsh. Read-only; no key.
+CFG=docs/portal9/deploy/portal9-deploy-config.json; P=docs/portal9/deploy/portal9-predicted-addresses.json
+SAFE=$(jq -r .addresses.safe "$CFG"); PORTAL=$(jq -r .portal.address "$P"); LC=$(jq -r .line.LineControl "$P")
+cast call "$LC" "launchesPaused()(bool)" --rpc-url "$ARC_RPC_URL"   # must print true
+cast call "$SAFE" "nonce()(uint256)" --rpc-url "$ARC_RPC_URL"       # N
+for f in USDC EURC cirBTC WETH ARGUS bUSDC-EURC bUSDC-ARGUS; do      # 12.3's order
+  T=$(grep -o 'token 0x[0-9a-fA-F]\{40\}' "docs/portal9/deploy/portal9-safe-bundle-canary-$f.md" | head -1 | cut -d' ' -f2)
+  echo "$f $T $(cast call "$PORTAL" "isPortal9Launch(address)(bool)" "$T" --rpc-url "$ARC_RPC_URL")"
+done   # must print true for exactly the first N-3 names and false for the rest
+```
+
+Then, for the failed canary (`NAME` = its name in the loop above), save the script below once as
+`$TMPDIR/rebuild-canary.py` (outside the repository; it writes nothing unless `NEW` is set) and read the batch:
+
+```bash
+unset NEW NEW_MAX NEW_NEEDS NEW_DEADLINE   # read-only mode
+export B=docs/portal9/deploy/portal9-safe-bundle-canary-$NAME.json
+python3 "$TMPDIR/rebuild-canary.py"   # prints QUOTE, OLD_MAX, TERMS, DEADLINE (a basket: OLD_NEEDS)
+QUOTE=<the printed QUOTE>
+cast call "$PORTAL" "previewTerms(address,uint16,uint16,uint16[5])(bytes32,uint256,uint16,uint256,uint256)" \
+  "$QUOTE" 300 500 "[2000,2000,2000,2000,2000]" --rpc-url "$ARC_RPC_URL"   # 1st: terms hash, 2nd: the seed now
+SEED=$(cast call --json "$PORTAL" "previewTerms(address,uint16,uint16,uint16[5])(bytes32,uint256,uint16,uint256,uint256)" \
+  "$QUOTE" 300 500 "[2000,2000,2000,2000,2000]" --rpc-url "$ARC_RPC_URL" | python3 -c 'import json,sys; print(json.load(sys.stdin)[1])')
+cast call "$QUOTE" "allowance(address,address)(uint256)" "$SAFE" "$PORTAL" --rpc-url "$ARC_RPC_URL"   # must be 0
+date +%s   # compare with DEADLINE
+```
+
+Taxes 300/500 and allocation 2000 × 5 are the canary's (its `.md` row for `Portal.launch` prints them). The revert is
+explained only if the terms hash equals `TERMS` **and** either `SEED` is above `OLD_MAX` or the time is past
+`DEADLINE`. Anything else is a stop.
+
+The script (`$TMPDIR/rebuild-canary.py`; run from the repository root; Python 3 standard library only):
+
+```python
+import importlib.machinery, importlib.util, json, os, sys
+B = json.load(open(os.environ["B"])); tx = B["transactions"]
+W = lambda d: [d[10 + 64 * i:74 + 64 * i] for i in range((len(d) - 10) // 64)]
+sel = lambda t: t["data"][:10]
+L = [i for i, t in enumerate(tx) if sel(t) == "0x59a8d3e5"]
+assert len(L) == 1, "not one Portal.launch"
+portal = int(tx[L[0]]["to"], 16)
+A = [i for i, t in enumerate(tx) if sel(t) == "0x095ea7b3" and int(W(t["data"])[0], 16) == portal and int(W(t["data"])[1], 16)]
+assert len(A) == 1, "not one non-zero approve(Portal)"
+old = int(W(tx[A[0]]["data"])[1], 16); lw = W(tx[L[0]]["data"])
+m = [j for j, w in enumerate(lw) if int(w, 16) == old]
+assert len(m) == 1, "maxSeedQuote is not exactly one word of Portal.launch"
+M = [i for i, t in enumerate(tx) if sel(t) == "0x94bf804d"]
+C = [i for i, t in enumerate(tx) if M and sel(t) == "0x095ea7b3" and int(W(t["data"])[0], 16) == int(tx[M[0]]["to"], 16)]
+print(f"QUOTE={tx[A[0]]['to']} OLD_MAX={old} TERMS=0x{lw[m[0] + 1]} DEADLINE={int(lw[m[0] + 2], 16)}"
+      + (f" OLD_NEEDS={','.join(str(int(W(tx[c]['data'])[1], 16)) for c in C)}" if M else ""))
+if "NEW" not in os.environ:
+    sys.exit(0)
+NEW_MAX = int(os.environ["NEW_MAX"]); NEEDS = [int(x) for x in os.environ.get("NEW_NEEDS", "").split(",") if x]
+edits = [(A[0], 1, NEW_MAX), (L[0], m[0], NEW_MAX)]
+if os.environ.get("NEW_DEADLINE"):
+    edits.append((L[0], m[0] + 2, int(os.environ["NEW_DEADLINE"])))
+if M:
+    assert len(M) == 1 and int(W(tx[M[0]]["data"])[0], 16) == old, "Basket.mint is not maxSeedQuote"
+    assert C == list(range(len(C))) and len(NEEDS) == len(C), "NEW_NEEDS: one amount per constituent, in order"
+    edits += [(M[0], 0, NEW_MAX)] + [(c, 1, n) for c, n in zip(C, NEEDS)]
+else:
+    assert not NEEDS, "NEW_NEEDS is for a basket canary only"
+for i, j, v in edits:
+    d = tx[i]["data"]; s = 10 + 64 * j
+    print(f"call {i + 1}, word {j}: {int(d[s:s + 64], 16)} -> {v}")
+    tx[i]["data"] = d[:s] + format(v, "064x") + d[s + 64:]
+o = json.load(open(os.environ["B"]))["transactions"]
+assert len(o) == len(tx) and all((a["to"], a["value"], len(a["data"]), a["data"][:10]) == (b["to"], b["value"], len(b["data"]), b["data"][:10]) for a, b in zip(o, tx))
+n = sum(x != y for a, b in zip(o, tx) for x, y in zip(W(a["data"]), W(b["data"])))
+assert n <= len(edits), "more than the price words changed"
+sys.path.insert(0, "tools/deploy-config")
+ld = importlib.machinery.SourceFileLoader("p9d", "tools/portal9-deploy")
+p9 = importlib.util.module_from_spec(importlib.util.spec_from_loader("p9d", ld)); ld.exec_module(p9)
+B["meta"]["name"] += " (rebuilt, runbook 6.3)"; B["meta"]["checksum"] = p9.tx_builder_checksum(B)
+json.dump(B, open(os.environ["NEW"], "w"), indent=2)
+print(f"wrote {os.environ['NEW']}: {n} word(s) changed; checksum {B['meta']['checksum']}")
+```
+
+**2. Without rebuilding: re-execute the signed batch.** If `SEED` has come back to `OLD_MAX` or below and `DEADLINE`
+has not passed, the Safe transaction already signed at nonce N is still valid: execute it again from the Safe queue.
+No new signature.
+
+**3. Rebuild at the current price and re-sign at nonce N.**
+1. `NEW_MAX` = the seed now plus 5%, rounded up as the generator does (`_withTol`), in Python's exact integers
+   (shell `$(( ))` is 64-bit and overflows on an 18-decimal seed such as ARGUS's, about 6.5e17):
+   `NEW_MAX=$(python3 -c 'import sys; s=int(sys.argv[1]); print(s + (s * 500 + 9999) // 10000)' "$SEED")`.
+   A basket (one line; paste it whole):
+
+   ```bash
+   NEW_NEEDS=$(cast call --json "$QUOTE" "amountsFor(uint256,bool)(uint256[])" "$NEW_MAX" true --rpc-url "$ARC_RPC_URL" | python3 -c 'import json,sys; f=lambda x: sum(map(f,x),[]) if isinstance(x,list) else [x]; print(",".join(map(str,f(json.load(sys.stdin)))))')
+   ```
+
+   (comma-separated, in the basket's constituent order). Never copy numbers from `cast`'s plain output: it appends
+   annotations such as `[6.531e17]`. If `DEADLINE` is less than 24 hours away or past,
+   `NEW_DEADLINE=$(( $(date +%s) + 604800 ))` (the generator's 7 days); otherwise leave `NEW_DEADLINE` unset.
+2. The Safe must hold enough for **everything still to come**, not only this batch. For each token this batch pulls
+   (the quote, or a basket's constituents), `cast call <token> "balanceOf(address)(uint256)" "$SAFE" --rpc-url
+   "$ARC_RPC_URL"` must be at least: this batch's new amount, plus every amount the later canary batches (nonces
+   N+1 … 9) pull from that token, plus the canary-fund batch's transfers of it (read both from their `.md` files; USDC,
+   EURC and ARGUS are also basket constituents). If not, the wallet that funded 12.1 sends the difference to the Safe,
+   and the hash is recorded with the 12.1 hashes (§6.1's return reads them).
+3. `export NEW=docs/portal9/deploy/portal9-safe-bundle-canary-$NAME.rebuilt.json NEW_MAX NEW_NEEDS NEW_DEADLINE`, then
+   `python3 "$TMPDIR/rebuild-canary.py"` again. It prints every word it changes (`call i, word j: old -> new`), refuses
+   (`AssertionError`) if the batch does not have the expected shape or if anything besides those words would change,
+   and writes the rebuilt batch with `meta.checksum` from `tools/portal9-deploy`'s own Transaction Builder checksum.
+4. Two people check the printout before anyone signs: exactly two words change (`approve(Portal)` and
+   `Portal.launch`'s `maxSeedQuote`), three with a new deadline, and for a basket also `Basket.mint` and one per
+   constituent approve; every new value is the one computed in 3.1.
+5. Import the rebuilt file in the Transaction Builder and propose it **at nonce N** (it replaces the queued, reverted
+   one). Each signer checks the Safe UI's decoded calls against the original batch's `.md`: same targets, same
+   selectors, same order; only the values from 3.4 differ. Execute.
+6. After it executes: the 12.3 checks (`launchesPaused()` true; `allowance(Safe, Portal)` 0), the canary's token
+   `isPortal9Launch` true, and `nonce()` N+1. Record the rebuilt file, its checksum and the transaction hash in the
+   deploy session log.
+
+**4. The batches after it.** Before executing each later canary batch (nonces N+1 … 9), run step 1 for it: if its
+seed is still within its `OLD_MAX` and its deadline holds, execute it as signed; otherwise steps 2–3 at its own nonce.
+The canary-fund (12.4) and claims (12.8) batches are never rebuilt this way; before executing the canary-fund batch,
+check again that the Safe holds each of its transfer amounts.
+
+**Stop and tell M** (do not unpause; launches stay paused, so the line is safe to leave as it is) if:
+- `launchesPaused()` is false, any `allowance(Safe, Portal)` is not 0, or the launched canaries are not exactly the
+  first N−3 of the 12.3 order;
+- the terms hash from `previewTerms` differs from the batch's `TERMS` (a Safe setting or a price source changed since
+  12.2), or the revert is explained by neither the seed nor the deadline;
+- the script refuses, or its printout or the Safe UI's decode shows any other difference;
+- a re-executed or rebuilt batch reverts again, or the canary-fund batch reverts or the Safe is short of its amounts;
+- 12.5 refuses for lack of a canary quote ("the trader lacks the buy's quote"): the canary-fund batch was priced at
+  12.2 with the same 5% margin, so a quote that fell further leaves the trader short. `forge script` simulates the
+  whole round before it broadcasts, so a refused round sends nothing, but earlier rounds may already have bought.
+
+Never run 12.2, `CanaryPortal9SafeBundles` or any canary forge script outside §3's list to recover, and never
+hand-edit any other batch.
+
 ## 7. Portal 1–8 treasury forwarding into the router (A4)
 
 - **What the spec requires.** R-FR-1: the FeeRouter receives "forwarded funds from the Portal 1–7 treasury EOA and the
@@ -483,7 +650,7 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 | After stage B, before bundle 1 | `launchesPaused` = false but no quote admitted: no launch can start (deploy-scripts report §8 Q1) | Stop freely; the pauser may `pause()` |
 | Bundle 1 / 2 / signer set | paused (bundle 1 calls `pause()` first) | A reverting batch uses no nonce: fix and regenerate. A wrong value set: the Safe re-sets it (§7 powers), except the one-shot `setBasketFactory` calls. A signed batch you will not execute: **burn its nonce** with a Safe UI "Reject" at the same nonce (the §5.4 step 5 pattern) |
 | Checker mismatch / scan difference (10, 12.11) | paused | **Stop.** Find the cause (the unexpected Safe transaction, the extra registry entry) before anything else |
-| A canary batch reverts | paused; no nonce used | Only if `nonce()` is still 3 (so no canary has launched): regenerate (12.2) at the current price and re-sign. Otherwise **stop and tell M** (12.2 refuses; no procedure yet; §3 tool-first rule) |
+| A canary batch reverts | paused; no nonce used | If `nonce()` is still 3 (so no canary has launched): regenerate (12.2) at the current price and re-sign. Otherwise **§6.3** (M, 2026-10-07): re-execute the signed batch, or rebuild that one batch at the current price and re-sign it at the same nonce (the rebuild: M's go first, until M confirms it as a tool-first exception); §6.3 lists when to stop and tell M |
 | A canary misbehaves after it executed | paused; the canary launch exists | Do not unpause. Canary launches are internal (the Safe is creator); they stay on chain |
 | After 12.11 | open | The pauser or the Safe calls `LineControl.pause()`: stops **new launches only**; existing launches keep trading (§7, I-13). There is no other rollback |
 
