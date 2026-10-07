@@ -19,7 +19,7 @@
 | Rehearsal config | `portal9-deploy-config.anvil.json` | The same, with stand-ins (`_standIns`). **Never a source for Arc** (v2.26 §0.18 item 7) | R18 |
 | Config measurer | `tools/deploy-config/measure.py` | Re-measures pools and Safe code hashes at a block; `--write` keeps filled addresses | §5.3 step 1 |
 | Safe creation verifier | `tools/deploy-config/safe_creation.py` (via `tools/portal9-deploy safe-creation`) | IA-F3b: the Safe's creation transaction is exactly the Safe UI's, nothing else | `test_safe_creation.py` |
-| **Preflight (new)** | `tools/deploy-config/preflight.py` | Lists every missing / stand-in / wrong input at once; read-only (§2) | `test_preflight.py`, 35 tests (25 through (h), 10 new in (i)); `test_arc_constants.py`, 18; `test_rpc.py`, 3 |
+| **Preflight (new)** | `tools/deploy-config/preflight.py` | Lists every missing / stand-in / wrong input at once; read-only (§2) | `test_preflight.py`, 43 tests (25 through (h), 10 new in (i), 8 in (j)); `test_arc_constants.py`, 24 (6 in (j): the generated Solidity); `test_rpc.py`, 3 |
 | Known Arc values (new, (i)) | `tools/deploy-config/arc_constants.py` | Arc's PoolManager, PositionManager, Universal Router, Permit2 (spec v2.26 header), USDC (§3), the CREATE2 deployer (§10), and `measure.py`'s quotes, factories, pools and v4 pool keys, DEX kind ids, standard baskets and Zap whitelist; EIP-55; duplicated JSON keys refused. Used by the preflight and by `tools/portal9-deploy` before every subcommand | `test_arc_constants.py`, `test_portal9_deploy.py` KnownArc |
 | Deploy helper | `tools/portal9-deploy` | `launchmath`, `predict`, `bundle [--rpc-url --safe-nonce]`, `check`, `safe-creation`, `etherscan [--verify]`, `etherscan-launch` (§5 item 4, new in (g)). Refuses `--broadcast` and every wallet flag; refuses remapping overrides (IA-F3). Since (i): refuses a config whose infrastructure addresses are not Arc's known values or whose mixed-case addresses fail EIP-55, and (production config) an `--rpc-url` that is a loopback host, a local node or not chain 5042 | R17, IA-F3, (i) |
 | Gate | `contracts-portal9/script/Portal9DeployBase.sol` | `_requireNonNull` / `_requireReady` / `_requireSafe` (15 Safe checks) / `_requireCanaryReady`, at every forge entry point | IA3-005, IA-R3b–d, IA-F3b |
@@ -40,20 +40,20 @@ Every row is checked by the preflight (§2) unless it says otherwise; the forge 
 | # | Input | Where it goes | Null today | Validated by |
 |---|---|---|---|---|
 | 1 | **The Safe**: a NEW Safe v1.4.1 or v1.5.0, created in the Safe UI on Arc through that version's canonical SafeProxyFactory, **nothing else in the creation transaction** | `addresses.safe` | yes | preflight: not a stand-in; live: code, its own code hash in `safeChecks.proxyCodeHashes`, `VERSION()` 1.4.1/1.5.0, threshold ≥ 2, `nonce()` 0, no operational key an owner. Gate: `_requireSafe`, all 15 checks (§5.1 of the report; spec §10 step 1) |
-| 2 | **Safe owners and threshold** | not in the config: they live on the Safe. Record the owner list and threshold in the deploy session log | n/a | threshold ≥ 2 (§7: "e.g. 2-of-3 or 3-of-5"); no owner is the deployer, pauser, a `hotKeys` entry, `canaryTrader`, `keeper` or `buybackWallet` (preflight live, gate check 12, checker). The hot EOA (the ARGUS dev wallet, `buybackWallet`) is not an owner (§7): **checked since PH-6** (2026-10-06 (h)); before, this row claimed a check nothing ran |
+| 2 | **Safe owners and threshold** | not in the config: they live on the Safe. Record the owner list and threshold in the deploy session log | n/a | threshold ≥ 2 (§7: "e.g. 2-of-3 or 3-of-5"); no owner is the deployer, pauser, a `hotKeys` entry, `canaryTrader`, `keeper` or `buybackWallet` (preflight live, gate check 12, checker), nor `identityColdSigner` (preflight live, (j): row 9). The hot EOA (the ARGUS dev wallet, `buybackWallet`) is not an owner (§7): **checked since PH-6** (2026-10-06 (h)); before, this row claimed a check nothing ran |
 | 3 | **Safe creation transaction hash** | `addresses.safeCreationTx` | yes | 32-byte hash (preflight); `safe_creation.py` verifies it (preflight live; `tools/portal9-deploy safe-creation`, §5.3 step 4). Every forge entry point refuses a Safe without it (IA-M2) |
 | 4 | **Pauser**: a separate key that can only pause | `addresses.pauser` | yes | not null / stand-in / the Safe / the deployer; not a Safe owner |
 | 5 | **Deploy key** (not the hot EOA), funded with ~42M gas in USDC (Arc gas; this dry run: 41,966,239 execution gas for 25 transactions, R18: 41,158,760) | `addresses.deployer` | yes | not the Safe, not `buybackWallet` (spec §10 step 2; R-FR-3: the dev wallet is the hot EOA), not a Safe owner |
 | 6 | **buybackWallet: the existing ARGUS dev wallet**, receives 80% (`line.buybackBps` 8,000) | `addresses.buybackWallet` | yes | not null / stand-in; ≠ deployer. FeeRouter constructor + bundle 1 `setWallets` (R-FR-3). ⚠️ It is the hot EOA, accepted by M (R-FR-3) |
-| 7 | **teamWallet: a NEW team treasury**, receives 20% | `addresses.teamWallet` | yes | not null / stand-in; ≠ buybackWallet (R-FR-3) |
+| 7 | **teamWallet: a NEW team treasury**, receives 20%. **It may be the Safe itself** (M, 2026-10-06 (j)): the preflight and the forge gate admit `teamWallet` = `addresses.safe` (tests: `test_ruling2_team_wallet_may_be_the_safe`, `test_J_gateAdmitsTheSafeAsTeamWallet`). The 20% then accrues to the Safe: anyone can call `FeeRouter.withdraw(TEAM, token)`, an ERC-20 transfer to the Safe; native dust goes by `sweepNativeDust` with a 100,000-gas stipend (not measured against a Safe proxy here) | `addresses.teamWallet` | yes | not null / stand-in; ≠ buybackWallet (R-FR-3); may equal the Safe |
 | 8 | **Paid RPC** for the deploy, and a **second, independent** RPC for the event scans | **not in the config**: `ARC_RPC_URL` and `ARC_RPC_URL_2` in the deploy shell. `rpc.endpoints` holds the free public read endpoints `measure.py` uses; leave them | n/a | preflight `--rpc-url` / `--rpc-url-2`: **each** answers chain 5042 (the second since PH-L1), neither a local node (anvil/hardhat/ganache by `web3_clientVersion`, or a loopback host; a LAN node such as M's own is allowed), the two differ after normalising scheme, host case, default port and trailing slash; short and octal IPv4 loopback forms (`127.1`, `0177.0.0.1`) are refused too ((i)). `tools/portal9-deploy` runs the same loopback / client / chain tests on its own `--rpc-url` for the production config ((i)). Free endpoints are rate-limited (R18 D6: a 408 killed a fork node) |
-| 9 | **Identity signer set**: 3 signer addresses, threshold 2. **Option A (M, 2026-10-06):** `IdentityClaims` stays as audited (`MIN_THRESHOLD` 2). Potato's **one** signing service holds **2 of the 3** keys; the **third is held cold** (by a Safe signer, or offline) as the backup. The Safe can rotate the keys or split them across independent services later with `setSignerSet`, no redeploy. **Accepted risk:** until the keys are split, one compromised signing service can sign any identity claim | `line.identitySigners.signers` (ascending); `count` 3 and `threshold` 2 are already set | empty list | preflight (unchanged): exactly 3, strictly ascending, distinct, not stand-ins, none equal to any of the eight role addresses (`addresses.safe` … `keeper`). It does not compare signers to the Safe's owners. The Safe sets them at §5.3 step 9; the checker requires them. **Still open (spec §13 ID1):** who runs the claim monitor. **Spec wording that option A departs from** (to align at the next spec bump; the external auditor is to be told, since GOV-02 was accepted on a 2-of-3 independent set): §1 item 11 ("no single hot key … 2-of-3 independent signer set"); R-ID-3 ("each signer runs on independent infrastructure … no single server breach can forge a claim"); §8.2 ("three independent signers … separate cloud account with its own KMS key"); §13 ID1 ("DECIDED: 2-of-3 independent signers"); §14 GOV-02 and §0 audit-prep Q1 (the audit package presents a 2-of-3 signer set) |
+| 9 | **Identity signer set**: 3 signer addresses, threshold 2. **Option A (M, 2026-10-06):** `IdentityClaims` stays as audited (`MIN_THRESHOLD` 2). Potato's **one** signing service holds **2 of the 3** keys; the **third is held cold** (by a Safe signer, or offline) as the backup. The Safe can rotate the keys or split them across independent services later with `setSignerSet`, no redeploy. **Accepted risk:** until the keys are split, one compromised signing service can sign any identity claim | `line.identitySigners.signers` (ascending); `count` 3 and `threshold` 2 are already set. **The cold key: `addresses.identityColdSigner`** ((j), M's ruling 4), one of the three | empty list; `identityColdSigner` null | preflight: exactly 3, strictly ascending, distinct, not stand-ins, none equal to any of the eight role addresses (`addresses.safe` … `keeper`). **The cold key ((j)):** required (absent or null refuses), one of the three signers, not a stand-in, and never the deployer, the pauser, the keeper, the canary trader, a `hotKeys` entry, `buybackWallet` or `teamWallet` (offline), **nor any Safe owner (live)**. **A Safe signer PERSON may hold the cold key, as a separate key: never one of their Safe owner keys.** The two hot signer keys are not compared to the Safe's owners. The Safe sets them at §5.3 step 9; the checker requires them. **Still open (spec §13 ID1):** who runs the claim monitor. **Spec wording that option A departs from** (to align at the next spec bump; the external auditor is to be told, since GOV-02 was accepted on a 2-of-3 independent set): §1 item 11 ("no single hot key … 2-of-3 independent signer set"); R-ID-3 ("each signer runs on independent infrastructure … no single server breach can forge a claim"); §8.2 ("three independent signers … separate cloud account with its own KMS key"); §13 ID1 ("DECIDED: 2-of-3 independent signers"); §14 GOV-02 and §0 audit-prep Q1 (the audit package presents a 2-of-3 signer set) |
 | 10 | **Lock vault** (Redbullish's, R-LV-1, DEC-4): deployed **and verified** before Portal 9 | `addresses.lockVault` | yes | preflight live: has code. **By hand:** verified on Arc's Etherscan, and its interface is the one the executor was built for (spec §0.11 Q6: before deploy, an interface change means a new executor build, and the vault gets a scoped delta review). One vault for Portal 9's life (v2.13 Q-7). **Portal 9 cannot deploy without it** |
 | 11 | **Keeper**: the production keeper wallet | `addresses.keeper` | yes | not null / stand-in / the Safe / the deployer ((i): the deploy key signs stages A and B only); not a Safe owner (hot key). The canary refuses while null (`_requireCanaryReady`) |
 | 12 | **Canary trader**: a team wallet | `addresses.canaryTrader` | yes | same as the keeper |
 | 13 | **Other hot keys** (crank keys, desk ops: every EOA that signs operationally) | `addresses.hotKeys` | empty list | each not null / stand-in / the Safe; none a Safe owner. `canaryTrader` and `keeper` are included automatically (IA-R3d 1). Empty is allowed |
 | 14 | **Launch fee** | `line.launchFee` | 0 | spec §10 step 4: `launchFee = 0`. The preflight refuses any other value; a fee needs M's spec ruling first. Same for `treasuryBps` 3,000 and `buybackBps` 8,000 |
-| 15 | **Re-measured config** at the head, approved by M | the whole file (`measure.py --block <head> --no-head --write`) | still at the R12b pin 23,926,200 | preflight refuses `measuredAtBlock` absent, not an integer, ≤ 23,926,200, or (live) above the RPC's head; and a `headCheck` whose `proposedValuesHold` is not `true` ((i)). No freshness bound is enforced (how old a re-measure may be is M's call). `--no-head` writes `"headCheck": null`, which the preflight admits by design (PH-5; before, the runbook's own command produced a config it refused). **Re-measure before filling row 9:** `--write` keeps filled addresses but resets `line.identitySigners.signers` to `[]` (fails closed: the preflight then refuses). M approves the diff (§5.3 step 1) |
+| 15 | **Re-measured config** at the head, approved by M | the whole file (`measure.py --block <head> --no-head --write`) | still at the R12b pin 23,926,200 | preflight refuses `measuredAtBlock` absent, not an integer, ≤ 23,926,200, or (live) above the RPC's head; and a `headCheck` whose `proposedValuesHold` is not `true` ((i)). **Freshness ((j), M's ruling 3): live, `measuredAtBlock` may be at most 170,000 blocks below the RPC's head (~24 h at ~0.508 s per block); older is refused: re-measure.** An optional top-level `measuredAtBlockMaxAge` (blocks, 1 to 170,000) may only LOWER that limit; any other value is refused offline and the live check keeps 170,000. `measure.py --write` keeps it, and keeps `addresses.identityColdSigner`. Plan the re-measure, M's diff approval and the preflight inside one day. `--no-head` writes `"headCheck": null`, which the preflight admits by design (PH-5; before, the runbook's own command produced a config it refused). **Re-measure before filling row 9:** `--write` keeps filled addresses but resets `line.identitySigners.signers` to `[]` (fails closed: the preflight then refuses). M approves the diff (§5.3 step 1) |
 | 16 | **The audited commit** `$AUDIT` | the shell (`export AUDIT=…`), §5.3 | n/a | external audit gate (§9.3, P6) passed; `foundry.toml` asserted unchanged before every build. `tools/portal9-deploy` refuses the production config without `AUDIT`, or when the checkout differs from it (PH-2) |
 | 17 | **Funding** | the treasury, at the steps below | n/a | deploy key gas (#5); bundle 2's basket amounts (step 7, read from `portal9-safe-bundle-baskets.md`); canary seeds + the trader's buys (step 12.1, totals in `portal9-safe-bundle-canary-fund.md`, ~$2,940 in R17d); the trader's own USDC gas |
 | 18 | **Portal 1–7 treasury EOA and Portal 8 treasury Safe**: confirm the two addresses (§7; both re-read live at block 24,639,000, 2026-10-06 (h)), and supply who holds the EOA's key and **which person holds each of the Safe's 4 owner keys** (the owner addresses and the 3-of-4 threshold are now read live, §7; the key holders are not in the repo or on chain) | not in the config: §7 is a post-deploy step, not a deploy input, so the preflight does not check it | n/a | by hand, before §7: re-read owners/threshold (§7 command) and confirm they still equal §7's table |
@@ -67,15 +67,26 @@ in the config are not inputs: the preflight and `tools/portal9-deploy` refuse an
 (`tools/deploy-config/arc_constants.py`: `addresses.poolManager`, `positionManager`, `universalRouter`, the canary
 script's `PERMIT2`, all four from the spec v2.26 header; `deploy.usdc` and `quotes.USDC.address`, spec §3;
 `addresses.create2Deployer`, spec §10; `argusFeeOnTransferException`, the quotes, the venue and DEX factories and the
-price pools, from `measure.py`'s constants). The forge gate reads these from the config and does not compare them to
-constants. The same checks pin each v4 cross-check pool's full `v4Key` (forge builds the pool from it, not from
+price pools, from `measure.py`'s constants). **Since (j) (M's ruling 1) the forge gate compares them too:** `_requireArcPins`
+(in `_requireReady`, and in the offline entry points: both predictions and `Portal9SafeBundle`) refuses a config whose
+`chainId`, PoolManager, PositionManager, Universal Router, `deploy.usdc`, `quotes.USDC.address`, CREATE2 deployer,
+`argusFeeOnTransferException`, or any `safeChecks` singleton / fallback-handler / proxy row differs from
+`script/Portal9ArcConstants.sol`, and the canary trade compiles in that file's `PERMIT2`. **`Portal9SafeBundle` also
+refuses ((j) review round 2) any measured value it sends on chain that differs from the same file** (`_requireMeasuredPins`:
+the quote order, each quote's address, `isUsd`, `admitAtDeploy`, `flags` and band, each price pool's factory, pool and
+full `v4Key`, the price venues, the DEX factories and kind ids, the baskets' constituents and the Zap whitelist, in
+`measure.py`'s order). Not pinned anywhere: the measured-at-block numbers (TWAP windows, liquidity floors,
+`minCrankRaw`, basket unit amounts), which a re-measure changes and M approves in the diff. That file is generated from
+`arc_constants.py` (`python3 tools/deploy-config/arc_constants.py --write-sol`; `--check-sol` verifies it), and `make
+ci` fails while they differ: one source of truth. The Python checks pin the same values first (`tools/portal9-deploy` refuses before every subcommand). The same checks pin each v4 cross-check pool's full `v4Key` (forge builds the pool from it, not from
 `poolId`), the DEX factories' `kindId`, the standard baskets' constituent addresses and the Zap whitelist, which the
 Safe bundles send to the chain. Every mixed-case address must pass its EIP-55 checksum, and a `0X` prefix is refused;
 an all-one-case address (lowercase or uppercase) carries no checksum and is allowed: each operator input in that form
 is printed as a `NOTE:` line (paste the checksummed form where you have it), the measured rest as one count line. A
 JSON key that appears twice in an object is refused (readers may disagree on which value wins). **A known-value
 refusal is a stop:** the fix is never an edit of the config to match; if an Arc address legitimately changed, that is
-an `arc_constants.py` / `measure.py` change, an audited path, so it goes to M (spec ruling, then a new `$AUDIT`).
+an `arc_constants.py` / `measure.py` change (and, since (j), a regenerated `script/Portal9ArcConstants.sol`), an
+audited path, so it goes to M (spec ruling, then a new `$AUDIT`).
 
 **By-design nulls (not inputs).** The v4 cross-check pools have no TWAP, so `measure.py` writes `null` for their
 observation and window fields (`quotes.EURC.pricePools[1].measured.*`, `quotes.ARGUS.pricePools[1].measured.*`, 11
@@ -93,7 +104,7 @@ It prints one `REFUSED:` line per problem and `Portal9 preflight REFUSED: N prob
 1), or `Portal9 preflight PASSED` (exit 0). Without `--rpc-url` it still checks the file and counts the skipped live
 checks as a problem, so it never passes offline. It also prints `NOTE:` lines (never a refusal) for all-lowercase
 addresses, which carry no EIP-55 checksum. **It is a pre-check, not the gate:** the forge gate, `safe-creation`
-and the checker still run at their steps. **Against the committed config today it refuses with 12 problems offline and 12 with both RPCs** (re-measured 2026-10-06 (h), and again in (i) with the known-value, EIP-55 and head checks added: unchanged, 12 / 12, anvil config 19; with the RPCs, "no --rpc-url" is replaced by "addresses.safe None is not an address: the live Safe checks and the creation check did not run", PH-4; both RPCs pass), listed in §9.
+and the checker still run at their steps. **Against the committed config today it refuses with 13 problems offline and 14 with both RPCs** (re-measured 2026-10-06 (j); were 12 / 12 in (h) and (i)). (j) adds `.addresses.identityColdSigner is null` (both modes) and, live, the freshness refusal `measuredAtBlock 23,926,200 is 747,409 blocks below the RPC's head 24,673,609, more than the limit 170,000` (thirdweb's head at the (j) run). With the RPCs, "no --rpc-url" is replaced by "addresses.safe None is not an address: the live Safe checks and the creation check did not run" (PH-4); both RPCs pass. The anvil config: 20 (was 19). Listed in §9.
 
 ## 3. Deploy order, Safe transactions and expected nonces
 
@@ -463,31 +474,35 @@ their stdout and the node log). Not committed: a fresh rehearsal regenerates the
 256 logged sends (gas funding, stages A and B, trades), 13 Safe executions (each with 2 `approveHash`) and 7 cranks:
 0 failures. The runbook's commands matched what the scripts do at every step; no script was changed.
 
-**One failure, outside the deploy scripts:** the rehearsal's `crank` step runs the keeper's own rehearsal driver
-(`argus-gk/keeper/scripts/rehearse-p9.ts`, branch `codex/argus-gk15-driver` `657b0ac1`). It failed twice, before
-sending anything: `AllEndpointsFailed: eth_getLogs: no endpoint can serve this call after 0 attempt(s)`. Measured on
-this node: `eth_getLogs` over ≤ 1,000 blocks answers at once; over 1,609 blocks (reaching pre-fork history, which anvil
-forwards to the free upstream) it fails after 62 s with the upstream's "Log response size exceeded". The driver's pool
-probe therefore measures no usable log range. The passing GK15 run used another node (`--no-storage-caching`, port
-8556). The production keeper path (step 12.7, `CanaryPortal9Crank`) ran instead and passed. Routed to the
-keeper's step 3b; not changed in this branch.
+**The keeper driver at step 12.7: resolved in (j).** In this (f) dry run the keeper's own rehearsal driver failed
+before sending anything (`eth_getLogs` over more than 1,000 forked blocks), and `CanaryPortal9Crank` ran in its place.
+The keeper fixed the log-range bug (`argus-portal9/keeper` `c5adaba8`), and the (j) rehearsal below ran the crank step
+with the real driver: no fallback. The fallback (`CanaryPortal9Crank`) stays the production command of step 12.7.
+`step_crank` finds the driver at `$REHEARSAL_KEEPER_ROOT/scripts/rehearse-p9.ts` (default `$ROOT/keeper`; this repository
+has none, so set it) and runs whatever is checked out there: **the commit is not pinned**, so record it with each run.
 
-**How `tools/portal9-rehearsal` locates the keeper driver** (for the keeper window to repoint; this branch does not
-change it). `step_crank` (`tools/portal9-rehearsal` lines 421–439, hook added in `9e16a050`, file last changed in
-`9339cd15`):
-- root: `REHEARSAL_KEEPER_ROOT`, default `"$ROOT/keeper"` (`$ROOT` = this repository's root). This repository has no
-  `keeper/` folder, so the recorded runs (GK15, the (f) dry run) ran the driver from `~/Desktop/"Agent Mac"/argus-gk/keeper`
-  (`REHEARSAL_KEEPER_ROOT` set to it);
-- file: `"$REHEARSAL_KEEPER_ROOT/scripts/rehearse-p9.ts"`; the step exits 1 with `keeper rehearsal driver missing` if it
-  is absent;
-- call: `node <file> "$RPC" "$PORTAL9_CONFIG" "$PORTAL9_PREDICTED" <scan start> docs/portal9/deploy/portal9-keeper-rehearsal.anvil.sqlite
-  docs/portal9/deploy/portal9-keeper-rehearsal.anvil.json "${REHEARSAL_KEEPER_PASSES:-30}"`, where `<scan start>` is the
-  earliest block in `contracts-portal9/broadcast/DeployPortal9Portal.s.sol/5042/run-latest.json` (all receipts status 1);
-- **commit: not pinned.** The rehearsal runs whatever is checked out at that path. The failing runs used `argus-gk`
-  branch `codex/argus-gk15-driver` at `657b0ac1` (still its head on 2026-10-06 (g)). To repoint: check out the fixed
-  driver at that path, or set `REHEARSAL_KEEPER_ROOT` to another checkout; nothing here needs to change unless the
-  driver's file name or arguments change.
-- The failure (`eth_getLogs` over more than 1,000 blocks on a forked node) belongs to keeper step 3b.
+### (j) Full rehearsal with the real keeper driver (2026-10-07 UTC, local anvil fork)
+
+`tools/portal9-rehearsal all` at `0d9884a9` (the (j) gate pins in force), one fresh loopback anvil fork of Arc at
+**23,926,200** (`127.0.0.1:8571`, anvil 1.7.1, free `https://5042.rpc.thirdweb.com`, `--compute-units-per-second 100
+--retries 20 --fork-retry-backoff 2000`, the Foundry fork cache reused, `--chain-id 5042 --hardfork prague
+--auto-impersonate`), `REHEARSAL_KEEPER_ROOT=~/Desktop/"Agent Mac"/argus-portal9/keeper` (head `c5adaba8`, read only),
+node 24.21.0. The committed `.anvil.*` files were restored byte for byte afterwards (SHA-256 before = after). Raw:
+`~/Desktop/"Agent Mac"/outputs/argus/PRE_HANDOFF_2026-10-06j/rehearsal/`.
+
+| Step | Result |
+|---|---|
+| all 22 steps | exit 0, 09:01:28–09:03:57 UTC; 256 logged sends, every one status 1, 0 failures |
+| stage A / B | 16 transactions, 36,372,511 gas / 9, 5,593,728 gas (the (f) figures, to the gas) |
+| bundles 1, 2, signers; check | `nonce()` 1, 2, 3; `CheckPortal9` **240 checks, 0 mismatches** |
+| canary, canary-fund, trades | `nonce()` 10, 11; 8 × 27 trades; `PORTAL9_CANARY_CONVERGED 7/7` after 100 mined blocks |
+| **crank (12.7): the keeper's real driver** | probe: `logsMaxRange` 500, 7/7 launches discovered; **30 passes completed, 0 refusals**; each of the 7 launches `crankBuy`, `crankLiquidity`, `pushTreasury`, `claimDividendsFor`, `claimCreatorLeg` proved once; journal: 8 duty kinds proved (`distribute`, `redeem` 7 each, `withdraw` 12). The driver lists as **not demonstrated**: identity recovery / CTO lifecycle, hosted restart and seven-day operation |
+| claims, dry-runs, unpause | `nonce()` 12; CTO and recovery `eth_call` dry-runs ok on all 7; `unpause`: `launchesPaused` false, `nonce()` **13** |
+
+One difference from (f), by design of the keeper: its `claimCreatorLeg` duty already paid each creator leg to the Safe,
+so the Safe's claims batch (12.8) executed with nothing left to claim (the Safe's USDC 1,169,638,405 before and after;
+(f): 1,167,937,405 → 1,169,617,405 when the batch did the claiming). Production order is unchanged: the batch is
+harmless when the keeper got there first.
 
 ### (g) Per-launch verification inputs and the trader sell-back (2026-10-06 (g), local anvil fork)
 
@@ -514,6 +529,8 @@ The site panel path (§6.1 A) was not driven through the UI; the site e2e proves
 `canaryTrader`, `keeper` null; `measuredAtBlock` still the R12b pin; `line.identitySigners.signers` empty; no
 `--rpc-url`. With `--rpc-url https://5042.rpc.thirdweb.com --rpc-url-2 https://arc.drpc.org`: 11 (the RPCs pass); 12 since
 PH-4 (2026-10-06 (h): the skipped live Safe checks are now a problem, not a silent skip). The anvil config: 19.
+**(j):** 13 offline (+ `addresses.identityColdSigner` null), 14 with both RPCs (+ the null, + the ~24 h freshness
+refusal: the R12b pin is 747,409 blocks below the head), anvil config 20. Raw: `outputs/argus/PRE_HANDOFF_2026-10-06j/preflight-*.txt`.
 
 ### Where the rehearsal differs from this runbook (by design; not script bugs)
 
@@ -524,7 +541,7 @@ PH-4 (2026-10-06 (h): the skipped live Safe checks are now a problem, not a sile
 | 7 / 12.1 treasury funding | transfers from real holders, impersonated | — |
 | 10 / 12.11 `tools/portal9-deploy check` | `step_check` runs only the plain-build `CheckPortal9`; the dry run added `portal9-deploy check` (both builds) | covered in §9 |
 | 10 / 12.11 event scans, two RPCs | not run by the rehearsal; the dry run ran each once on the local node | two RPCs only exist on Arc |
-| 12.7 `CanaryPortal9Crank` | the keeper's production driver (`argus-gk/keeper/scripts/rehearse-p9.ts`, 30 passes); the dry run also ran `CanaryPortal9Crank` | — |
+| 12.7 `CanaryPortal9Crank` | the keeper's production driver (`argus-portal9/keeper/scripts/rehearse-p9.ts` at `c5adaba8`, 30 passes; it passed in (j)); the (f) dry run ran `CanaryPortal9Crank` when that driver failed | the driver exercises the keeper that will run in production; `CanaryPortal9Crank` stays step 12.7's command |
 | v2.23 trader sell-back | not done by the rehearsal; proven separately in (g) on a fork (§9 (g)) | by hand in v1 (§6.1, 12.12) |
 | `usdc` step | Arc's USDC precompile replaced by `ArcUsdcAnvilStandIn` | anvil cannot run it; REHEARSAL-ONLY |
 | lock vault | `MockLockVault` | the real vault is R-LV-1 |

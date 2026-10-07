@@ -21,3 +21,19 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   Preflight on the committed config: 12 offline, 12 with both public RPCs (read-only), anvil 19. Raw logs:
   `outputs/argus/PRE_HANDOFF_2026-10-06i/`.
 - **Review:** round 1 ×2, round 2 ×2, round 3 ×1. Highs and Mediums fixed; round-3 Lows logged (`AUDIT_CHANGELOG.md`).
+
+## 2026-10-06 (j) — M's rulings 1–5: forge gate pins Arc's values; preflight rulings; rehearsal with the real keeper
+
+- **Ruling 1 (script change):** `script/Portal9ArcConstants.sol` generated from `tools/deploy-config/arc_constants.py`
+  (`--write-sol` / `--check-sol`; drift fails `make ci`). `_requireArcPins` at every forge entry point (chain id,
+  PoolManager, PositionManager, Universal Router, USDC ×2, CREATE2 deployer, ARGUS exception, canonical `safeChecks`
+  rows); canary `PERMIT2` from the generated file; after review, `_requireMeasuredPins` (bundle + canary) and
+  `_requireLineIsPredicted` (bundle). Commits `50f0ccbe`, `77e8f3b3`, `f39d6f95`, `dd6e3509`, `0d9884a9`.
+- **Rulings 2–4 (preflight):** teamWallet = Safe allowed; live freshness 170,000 blocks (config may only lower it);
+  `addresses.identityColdSigner` checked offline and against the Safe owners live. Preflight: 13 / 14 / anvil 20.
+- **Evidence:** `make ci` 578/578 at `dd6e3509` (baseline 562); `ci-fork` 146/146 and invariants 18/18 at 512×500 at
+  `0d9884a9`; forge gate mutants 47/47 killed; Python mutants 125/125 (2 equivalent). Rehearsal `all`: exit 0, real
+  keeper driver at crank (30 passes, every duty proved), `nonce()` 13, `.anvil.*` restored byte for byte. Raw:
+  `outputs/argus/PRE_HANDOFF_2026-10-06j/`.
+- **Review:** 2 rounds × 2 reviewers + 2 verifications; Mediums fixed; open: forge does not verify `safeCreationTx`
+  (question for M); Lows logged in `AUDIT_CHANGELOG.md` (j).
