@@ -1,7 +1,7 @@
 import type { Store } from '../store/index.ts';
 import { raiseAlert } from '../alerts/index.ts';
 import { nullLogger } from '../log/index.ts';
-import { IN_FLIGHT, Journal, journalSeq, seqMark, setSeqMark } from '../journal/index.ts';
+import { IN_FLIGHT, Journal, journalSeq, registerSeqConsumer, seqMark, setSeqMark } from '../journal/index.ts';
 import { isQuarantined, notQuarantined } from '../registry/quarantine.ts';
 export type PlanningLane = 'normal' | 'big' | 'tail';
 export interface TargetInput {
@@ -112,6 +112,7 @@ export class Planner {
     reconcileJournal(now = Date.now()): void {
         // F-1 (step 3b): only actions with a journal row changed since the last pass (seq high-water), not every
         // settled action every second. An action skipped below (still pending, or unsettled) changes again later.
+        registerSeqConsumer(this.store, RECONCILE_CONSUMER);
         const from = seqMark(this.store, RECONCILE_CONSUMER), top = journalSeq(this.store.db);
         if (top <= from)
             return;

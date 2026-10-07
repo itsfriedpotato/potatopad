@@ -39,6 +39,7 @@ import { observeP9Lanes, p9Snapshot, recordP9Plan } from "../modules/p9/status.t
 import { reconcileP9Receipts } from "../modules/p9/operations.ts";
 import { createP9Runtime } from "../modules/p9/runtime.ts";
 import { dispatchP9Plan } from "../modules/p9/dispatch.ts";
+import { bindCaller, p9Group, P9_GROUPS } from "../modules/p9/receipts.ts";
 import { pruneJournal } from "../core/store/retention.ts";
 const cfg = loadConfig(), ops = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? "");
 if (cfg.send && !ops.sendControlFile)
@@ -296,6 +297,14 @@ try {
                         lanes: lanesNow.map(l => ({ wallet: l.wallet, submit: (a: Action) => l.submit(a) })),
                         isPending: inFlight,
                         skip: a => doneAfter(a.targets[0]!, plan.block),
+                        // Review round 1: R1 claims are proven for the lane that sends them; R2 grouped work goes one at a time.
+                        bind: (a, w) => bindCaller(a, w),
+                        group: p9Group,
+                        groupPending: g => {
+                            const [name, token] = g.split(":"), kinds = P9_GROUPS[name!] ?? [];
+                            return store.db.get(`SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE ${IN_FLIGHT("j")} AND j.module='p9' AND j.kind IN (SELECT value FROM json_each(?))${token ? " AND lower(t.value) LIKE ? || ':%'" : ""} LIMIT 1`,
+                                JSON.stringify(kinds), ...(token ? [token] : [])) !== undefined;
+                        },
                     });
                     for (const w of out.underfunded) defer(w);
                     unsent = out.unsent;

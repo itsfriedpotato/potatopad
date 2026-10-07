@@ -438,24 +438,24 @@ export class RpcPool {
   // ───────────────────────────── chain id
 
   /** Returns true if the endpoint is on the configured chain. Disables it if not. Throws on failure. */
-  async #assertChain(ep: Endpoint): Promise<boolean> {
-    const got = parseQuantity(await this.#once(ep, "eth_chainId", []));
+  async #assertChain(ep: Endpoint, timeoutMs = this.#timeoutMs): Promise<boolean> {
+    const got = parseQuantity(await this.#once(ep, "eth_chainId", [], { timeoutMs }));
     if (got === this.chainId) return true;
     this.#disable(ep, `chain-mismatch: eth_chainId ${got} ≠ ${this.chainId}`);
     return false;
   }
 
   /** A benched endpoint whose time is up must pass eth_chainId again before it is used. D-12: single-flight. */
-  #readmit(ep: Endpoint): Promise<boolean> {
-    ep.readmitting ??= this.#doReadmit(ep).finally(() => { ep.readmitting = undefined; });
+  #readmit(ep: Endpoint, timeoutMs = this.#timeoutMs): Promise<boolean> {
+    ep.readmitting ??= this.#doReadmit(ep, timeoutMs).finally(() => { ep.readmitting = undefined; });
     return ep.readmitting;
   }
 
-  async #doReadmit(ep: Endpoint): Promise<boolean> {
+  async #doReadmit(ep: Endpoint, timeoutMs: number): Promise<boolean> {
     ep.lastReadmitAt = this.#now();
     try {
       ep.health.reset();
-      if (!(await this.#assertChain(ep))) return false;
+      if (!(await this.#assertChain(ep, timeoutMs))) return false;
       ep.state = "active";
       this.#log.info("rpc endpoint re-admitted", { endpoint: ep.label });
       return true;
@@ -477,16 +477,24 @@ export class RpcPool {
     return !ep.unsupported.has(method);
   }
 
-  async #pick(method: string, tried: Set<Endpoint>, eligible: (ep: Endpoint) => boolean): Promise<Endpoint | undefined> {
+  async #pick(method: string, tried: Set<Endpoint>, eligible: (ep: Endpoint) => boolean, deadline = Number.POSITIVE_INFINITY): Promise<Endpoint | undefined> {
     let now = this.#now();
+    // Review round 1 (R5): a re-admission is part of this call, so it is bounded by the call's deadline. One lapsed
+    // endpoint is re-admitted inline (at most half the time left); any others are re-admitted in the background, so a
+    // call never spends its deadline re-probing blackholed endpoints while a healthy one is active.
+    let inline = false;
     for (const ep of this.#eps)
-      if (ep.state === "benched" && now >= ep.benchedUntil && !tried.has(ep) && eligible(ep)) await this.#readmit(ep);
+      if (ep.state === "benched" && now >= ep.benchedUntil && !tried.has(ep) && eligible(ep)) {
+        if (inline) { setImmediate(() => void this.#readmit(ep)); continue; }
+        inline = true;
+        await this.#readmit(ep, Math.max(1, Math.min(this.#timeoutMs, Math.floor((deadline - this.#now()) / 2))));
+      }
     // L2: nothing active can serve this call at all. Rather than wait out a 60 s bench, re-try the
     // earliest-benched endpoint every READMIT_EARLY_MS (single-flight), so a heal is seen within seconds.
     if (!this.#eps.some((ep) => ep.state === "active" && eligible(ep) && this.#serves(ep, method)))
       for (const ep of this.#eps)
         if (ep.state === "benched" && !tried.has(ep) && eligible(ep) && now - ep.lastReadmitAt >= READMIT_EARLY_MS) {
-          await this.#readmit(ep);
+          await this.#readmit(ep, Math.max(1, Math.min(this.#timeoutMs, deadline - this.#now())));
           break;
         }
     now = this.#now();
@@ -537,7 +545,7 @@ export class RpcPool {
     let deterministic: { kind: DeterministicKind; code: number } | undefined;
     let transient = false;
     for (;;) {
-      const ep = await this.#pick(method, tried, eligible);
+      const ep = await this.#pick(method, tried, eligible, deadline);
       if (!ep) {
         if (tried.size > 0) {
           if (deterministic && !transient) throw new DeterministicRpcError(method, deterministic.kind, deterministic.code, attempts);

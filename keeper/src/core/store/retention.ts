@@ -6,7 +6,9 @@
  * F-8's constraints, each enforced here:
  *  - a WHOLE action only (every row of the action_id), and only when every row is terminal (no pending row, no
  *    included-but-unsettled row) and its newest change is older than the window (≥ 7 days on a live chain);
- *  - only once every journal consumer has passed it (every high-water mark ≥ the action's newest seq);
+ *  - only once every live journal consumer has passed it (every high-water mark ≥ the action's newest seq), and never
+ *    a row a consumer holds for a retry (`journal-hold:<consumer>`); a consumer whose mark has not moved for a whole
+ *    window is reported (`journal-consumer-stale:<name>`) and no longer waited for;
  *  - never the newest row of any wallet (nonce continuity) and never the global max id (SQLite reuses
  *    max(rowid)+1 for a new row: deleting the top row would let a new row take an id a consumer already saw);
  *  - the wallet's nonce floor is raised past every pruned nonce first, in the same transaction;
@@ -18,6 +20,8 @@
 import { appendFileSync, fsyncSync, mkdirSync, openSync, closeSync } from "node:fs";
 import { join } from "node:path";
 import type { Store } from "./index.ts";
+import { raiseAlert, resolveAlert } from "../alerts/index.ts";
+import { nullLogger } from "../log/index.ts";
 
 export const RETENTION_BATCH_ACTIONS = 500;
 export const ALERT_RETENTION_MS = 30 * 86_400_000;
@@ -46,16 +50,30 @@ export function pruneJournal(store: Store, o: RetentionOptions): RetentionResult
   const out: RetentionResult = { actions: 0, rows: 0, archived: 0, alerts: 0 };
   for (let b = 0; b < (o.maxBatches ?? 20); b++) {
     const db = store.db;
-    // Every consumer's high-water mark; with none recorded, nothing reads the journal by seq.
-    const marks = db.all<{ value: number }>("SELECT value FROM cursors WHERE module = 'journal' AND kind = 'topic'").map((r) => r.value);
-    const passed = marks.length ? Math.min(...marks) : (db.get<{ n: number }>("SELECT n FROM journal_seq WHERE id = 1")?.n ?? 0);
+    // Every consumer's high-water mark; with none recorded, nothing reads the journal by seq. Review round 1 (R4): a
+    // consumer whose mark has not moved for a whole window is disabled or stuck; it no longer holds retention back
+    // (that was silent, unbounded growth) and a warn alert names it.
+    const consumers = db.all<{ name: string; value: number; updated_at: number }>("SELECT name, value, updated_at FROM cursors WHERE module = 'journal' AND kind = 'topic'");
+    const top = db.get<{ n: number }>("SELECT n FROM journal_seq WHERE id = 1")?.n ?? 0;
+    const stale = (c: { value: number; updated_at: number }) => c.updated_at < cutoff && c.value < top; // behind, and not moving
+    const live = consumers.filter((c) => !stale(c));
+    if (b === 0)
+      for (const c of consumers) {
+        if (stale(c))
+          raiseAlert(store, nullLogger, `journal-consumer-stale:${c.name}`, "warn", { consumer: c.name, mark: c.value, since: c.updated_at,
+            note: "this journal consumer's mark has not moved for a whole retention window (disabled or stuck); retention no longer waits for it" }, now);
+        else resolveAlert(store, `journal-consumer-stale:${c.name}`, now);
+      }
+    const passed = live.length ? Math.min(...live.map((c) => c.value)) : top;
+    // Rows a consumer must revisit (it failed on them) are kept.
+    const held = JSON.stringify(db.all<{ value: string }>("SELECT value FROM keeper_runtime WHERE key LIKE 'journal-hold:%'").flatMap((r) => JSON.parse(r.value) as number[]));
     const ids = db.all<{ action_id: string }>(
       `SELECT action_id FROM tx_journal GROUP BY action_id
-       HAVING max(updated_at) < ? AND max(seq) <= ?
+       HAVING max(updated_at) < ? AND max(seq) <= ? AND sum(id IN (SELECT value FROM json_each(?))) = 0
          AND sum(state = 'pending' OR (state = 'included' AND settled = 0)) = 0
          AND sum(id IN (SELECT max(id) FROM tx_journal GROUP BY chain_id, wallet)) = 0
          AND max(id) < (SELECT max(id) FROM tx_journal)
-       ORDER BY min(id) LIMIT ?`, cutoff, passed, batch).map((r) => r.action_id);
+       ORDER BY min(id) LIMIT ?`, cutoff, passed, held, batch).map((r) => r.action_id);
     if (ids.length === 0) break;
     const list = JSON.stringify(ids);
     const rows = db.all<Record<string, unknown> & { id: number; chain_id: number; wallet: string; nonce: number; hash: string; module: string; action_id: string }>(

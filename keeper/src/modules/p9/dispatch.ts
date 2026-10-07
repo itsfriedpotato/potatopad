@@ -14,6 +14,13 @@
  *    ACTION itself is final for this pass and reported as unsent;
  *  - `dropped` (never reached a node, nonce free) is the same as an action refusal: unsent, not retried here.
  *
+ * Review round 1 (step 3b):
+ *  - R1: a claim's proof names its caller (the planning wallet). `bind` rebinds an action to the lane that sends it
+ *    (the lane's own final-gas preflight simulates it from that wallet), so claims spread over every idle lane.
+ *  - R2 (design 8): actions that move the same pool or budget (`group`: a launch's cranks, lock retry and treasury
+ *    push; the router; the desk) go out one at a time: at most one per group in a pass, and none while one of the
+ *    group is in flight in the journal (`groupPending`). Claims pay distinct holders or legs and are not grouped.
+ *
  * The caller acknowledges the launch's dirty mark only when `unsent` is empty (and the plan refused nothing).
  */
 import type { Action, SubmitResult } from "../../core/sender/index.ts";
@@ -41,16 +48,28 @@ export async function dispatchP9Plan(input: {
   lanes: readonly DispatchLane[];
   isPending(target: string): boolean;
   skip?(a: Action): boolean;
+  bind?(a: Action, wallet: string): Action;
+  group?(a: Action): string | undefined;
+  groupPending?(group: string): boolean;
 }): Promise<DispatchResult> {
-  const claimed = new Set<string>();
+  const claimed = new Set<string>(), claimedGroups = new Set<string>();
+  const groupOf = (a: Action) => input.group?.(a);
   const done = new Set<number>();
   const out: DispatchResult = { submitted: [], unsent: [], underfunded: [], refused: [] };
   const actions = input.actions;
-  const free = (i: number) => !done.has(i) && actions[i]!.targets.every((t) => !claimed.has(t));
+  const free = (i: number) => {
+    if (done.has(i) || !actions[i]!.targets.every((t) => !claimed.has(t))) return false;
+    const g = groupOf(actions[i]!);
+    return g === undefined || !claimedGroups.has(g);
+  };
+  const unsentLater = new Set<number>();
   // Drop duplicates, in-flight targets and already-done work up front (synchronously, before any lane awaits).
   for (let i = 0; i < actions.length; i++) {
     const a = actions[i]!;
+    const g = groupOf(a);
     if (actions.findIndex((b) => b.targets[0] === a.targets[0]) !== i || a.targets.some((t) => input.isPending(t)) || input.skip?.(a) === true) done.add(i);
+    // A group with work in flight already: the rest of the group waits (not sent, but not this pass's to do either).
+    else if (g !== undefined && input.groupPending?.(g) === true) { done.add(i); unsentLater.add(i); }
   }
   const unsent = new Set<number>();
   // A lane that finds nothing free waits while other lanes' claims are unresolved: a lane-level refusal releases its
@@ -67,13 +86,15 @@ export async function dispatchP9Plan(input: {
         continue;
       }
       const a = actions[i]!;
-      // Claim synchronously: no other worker can pick these targets once this line has run.
+      // Claim synchronously: no other worker can pick these targets (or this group) once this line has run.
       for (const t of a.targets) claimed.add(t);
+      const g = groupOf(a);
+      if (g !== undefined) claimedGroups.add(g);
       done.add(i);
       let r: { status: string; reason?: string };
       inFlight++;
       try {
-        r = await lane.submit(a);
+        r = await lane.submit(input.bind ? input.bind(a, lane.wallet) : a);
       } catch (e) {
         // A thrown submit may have signed and journaled (the journal is the truth): never hand it to another lane.
         unsent.add(i);
@@ -91,16 +112,19 @@ export async function dispatchP9Plan(input: {
       if (r.status === "refused" && LANE_REFUSALS.has(r.reason ?? "")) {
         // Nothing was signed and the action is not at fault: release it for another lane, and this lane stops.
         for (const t of a.targets) claimed.delete(t);
+        if (g !== undefined) claimedGroups.delete(g);
         done.delete(i);
         if (r.reason === "underfunded") out.underfunded.push(lane.wallet);
         return;
       }
       // The action itself was refused (or dropped before reaching a node): unsent this pass; the lane is still idle.
+      // Nothing of it is in flight, so its group is free again.
       unsent.add(i);
+      if (g !== undefined) claimedGroups.delete(g);
       out.refused.push({ target: a.targets[0]!, reason: r.reason ?? r.status });
     }
   };
   await Promise.all(input.lanes.map(worker));
-  for (let i = 0; i < actions.length; i++) if (unsent.has(i) || !done.has(i)) out.unsent.push(actions[i]!.targets[0]!);
+  for (let i = 0; i < actions.length; i++) if (unsent.has(i) || unsentLater.has(i) || !done.has(i)) out.unsent.push(actions[i]!.targets[0]!);
   return out;
 }

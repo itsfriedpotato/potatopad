@@ -1,7 +1,7 @@
 import type { Address } from 'viem';
 import type { Store } from '../../core/store/index.ts';
 import type { JournalRow } from '../../core/journal/index.ts';
-import { journalSeq, seqMark, setSeqMark } from '../../core/journal/index.ts';
+import { heldRows, holdRows, journalSeq, registerSeqConsumer, seqMark, setSeqMark } from '../../core/journal/index.ts';
 import type { ReceiptLike } from '../../core/verify/index.ts';
 import type { P9Module } from './module.ts';
 import { getRuntime, setRuntime } from '../../core/api/observations.ts';
@@ -16,12 +16,17 @@ export const P9_RECEIPTS_SQL = `SELECT j.* FROM tx_journal j
 /** Retry-safe receipt scheduling survives a process exit after inclusion. */
 export async function reconcileP9Receipts(store: Store, module: P9Module): Promise<number> {
     // F-2 (step 3b): rows changed since the high-water mark only. A row that resolves later (an older pending row
-    // included afterwards) is stamped with a newer seq; a row that fails holds the mark below itself, so it is retried.
+    // included afterwards) is stamped with a newer seq. Review round 1 (R4): a row that fails goes on this consumer's
+    // hold list and is retried every pass; the mark moves on (it never pins retention), and retention keeps held rows.
+    registerSeqConsumer(store, P9_RECEIPTS_CONSUMER);
     const from = seqMark(store, P9_RECEIPTS_CONSUMER), top = journalSeq(store.db);
-    if (top <= from)
-        return 0;
-    const rows = store.db.all<JournalRow & { seq: number }>(P9_RECEIPTS_SQL, from, top);
-    let processed = 0, failedAt: number | undefined;
+    const held = heldRows(store, P9_RECEIPTS_CONSUMER);
+    const fresh = top > from ? store.db.all<JournalRow & { seq: number }>(P9_RECEIPTS_SQL, from, top) : [];
+    const retry = held.length ? store.db.all<JournalRow & { seq: number }>(`SELECT j.* FROM tx_journal j WHERE j.id IN (SELECT value FROM json_each(?))
+      AND NOT EXISTS(SELECT 1 FROM keeper_runtime r WHERE r.key='p9:receipt:'||j.id) ORDER BY j.seq LIMIT 100`, JSON.stringify(held)) : [];
+    const rows = [...retry, ...fresh.filter(r => !held.includes(r.id))];
+    const failed = new Set<number>();
+    let processed = 0;
     for (const row of rows) {
         // One row that cannot be reconciled (receipt orphaned by a reorg, launch never recorded) is
         // alerted and retried next pass; it never stops discovery, quarantine and planning for every
@@ -32,11 +37,15 @@ export async function reconcileP9Receipts(store: Store, module: P9Module): Promi
             store.db.run("UPDATE alerts SET state='resolved' WHERE key=? AND state='firing'", `p9-receipt:${row.id}`);
         }
         catch (error) {
-            failedAt ??= row.seq;
+            failed.add(row.id);
             raiseAlert(store, nullLogger, `p9-receipt:${row.id}`, 'warn', { journalId: row.id, hash: row.hash, block: row.block, error: alertText(error) });
         }
     }
-    setSeqMark(store, P9_RECEIPTS_CONSUMER, failedAt !== undefined ? failedAt - 1 : rows.length === 100 ? rows.at(-1)!.seq : top);
+    // Held rows not retried this pass (more than 100) stay held; retried ones stay only if they failed again.
+    const retried = new Set(retry.map(r => r.id));
+    holdRows(store, P9_RECEIPTS_CONSUMER, [...held.filter(id => !retried.has(id) && store.db.get("SELECT 1 FROM tx_journal WHERE id=?", id)), ...failed]);
+    if (top > from)
+        setSeqMark(store, P9_RECEIPTS_CONSUMER, fresh.length === 100 ? fresh.at(-1)!.seq : top);
     return processed;
 }
 async function reconcileOne(store: Store, module: P9Module, row: JournalRow): Promise<boolean> {

@@ -30,6 +30,33 @@ export function p9Action(kind: Action, to: Address, args: readonly unknown[], ta
     if(kind==='claimCreatorLeg'||kind==='claimCreatorEpoch')descriptor.epoch=String(args[0]);
     return { module: 'p9', kind, to, data: encodeFunctionData({ abi, functionName: alias, args }), targets: [target], proof: [{ target, address: to, topic0: toEventSelector(event(ACTION_EVENTS[kind].contract, ACTION_EVENTS[kind].events[0])), semantic: JSON.stringify(descriptor) }] };
 }
+/**
+ * Review round 1 (step 3b, R1): the same action proven for another caller. A claim's proof names the wallet that
+ * sends it (the planning wallet); multi-lane dispatch rebinds it to the lane that sends it. Calldata is unchanged.
+ */
+export function bindCaller(action: SendAction, wallet: string): SendAction {
+    let changed = false;
+    const proof = action.proof.map(p => {
+        if (p.semantic === undefined) return p;
+        const d = JSON.parse(p.semantic) as Descriptor;
+        if (d.match?.caller === undefined || String(d.match.caller).toLowerCase() === wallet.toLowerCase()) return p;
+        changed = true;
+        return { ...p, semantic: JSON.stringify({ ...d, match: { ...d.match, caller: wallet.toLowerCase() } }) };
+    });
+    return changed ? { ...action, proof } : action;
+}
+/** Review round 1 (R2, design 8): actions that move the same pool, budget or contract balance go out one at a time. */
+export const P9_GROUPS: Readonly<Record<string, readonly string[]>> = {
+    launch: ['crankBuy', 'crankLiquidity', 'retryLock', 'pushTreasury'],
+    router: ['redeem', 'distribute', 'withdraw', 'sweepNativeDust'],
+    desk: ['expire', 'withdrawRouterFees'],
+};
+export function p9Group(action: SendAction): string | undefined {
+    for (const [g, kinds] of Object.entries(P9_GROUPS))
+        if (kinds.includes(action.kind))
+            return g === 'launch' ? `launch:${action.targets[0]!.split(':')[0]!.toLowerCase()}` : g;
+    return undefined;
+}
 export interface OutcomeDetail {
     target: string;
     status: string;

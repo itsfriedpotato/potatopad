@@ -100,7 +100,23 @@ export function seqMark(store: Store, consumer: string): number {
   return store.getCursor("journal", "topic", consumer) ?? 0;
 }
 export function setSeqMark(store: Store, consumer: string, seq: number, now = Date.now()): void {
-  if (seq > seqMark(store, consumer)) store.setCursor("journal", "topic", consumer, seq, now);
+  if (seq > seqMark(store, consumer) || store.getCursor("journal", "topic", consumer) === undefined) store.setCursor("journal", "topic", consumer, Math.max(0, seq), now);
+}
+/** Review round 1 (R4): a consumer records its mark (0) the first time it runs, so retention waits for it. */
+export function registerSeqConsumer(store: Store, consumer: string, now = Date.now()): void {
+  if (store.getCursor("journal", "topic", consumer) === undefined) store.setCursor("journal", "topic", consumer, 0, now);
+}
+/** Review round 1 (R4): rows a consumer must revisit (it failed on them); retention never prunes them. */
+export const HOLD_PREFIX = "journal-hold:";
+export function heldRows(store: Store, consumer: string): number[] {
+  const v = store.db.get<{ value: string }>("SELECT value FROM keeper_runtime WHERE key = ?", HOLD_PREFIX + consumer)?.value;
+  return v ? (JSON.parse(v) as number[]) : [];
+}
+export function holdRows(store: Store, consumer: string, ids: number[], now = Date.now()): void {
+  const unique = [...new Set(ids)].sort((a, b) => a - b);
+  if (unique.length === 0) store.db.run("DELETE FROM keeper_runtime WHERE key = ?", HOLD_PREFIX + consumer);
+  else store.db.run("INSERT INTO keeper_runtime (key, value, at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, at = excluded.at",
+    HOLD_PREFIX + consumer, JSON.stringify(unique), now);
 }
 
 export interface NewRow {

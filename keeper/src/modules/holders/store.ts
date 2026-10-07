@@ -1,4 +1,4 @@
-import { IN_FLIGHT, journalSeq, seqMark, setSeqMark } from '../../core/journal/index.ts';
+import { IN_FLIGHT, journalSeq, registerSeqConsumer, seqMark, setSeqMark } from '../../core/journal/index.ts';
 import { isAddress, zeroAddress } from 'viem';
 import type { Address } from 'viem';
 import type { Store } from '../../core/store/index.ts';
@@ -84,6 +84,7 @@ export class HolderStore {
     defer(target: string, at: number) { this.store.db.run('UPDATE holder_jobs SET next_at=? WHERE target=?', at, target); }
     reconcile(now = Date.now()) {
         // F-2 (step 3b): rows changed since the high-water mark only; an unsettled inclusion is stamped again when it settles.
+        registerSeqConsumer(this.store, HOLDER_RECEIPTS_CONSUMER);
         const from = seqMark(this.store, HOLDER_RECEIPTS_CONSUMER), top = journalSeq(this.store.db);
         if (top <= from)
             return;

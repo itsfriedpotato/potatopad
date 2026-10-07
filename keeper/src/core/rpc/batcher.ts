@@ -54,8 +54,9 @@ export class BatchingRpc implements BatchableRpc {
   readonly #queue = new Map<string, Pending[]>();
   #scheduled = false;
   readonly #cache = new Map<string, Promise<string>>();
+  readonly #hashes = new Map<bigint, string>();
   #newest = -1n;
-  readonly stats = { reads: 0, aggregates: 0, cached: 0, fallbacks: 0 };
+  readonly stats = { reads: 0, aggregates: 0, cached: 0, fallbacks: 0, reorgClears: 0 };
 
   constructor(inner: BatchableRpc, multicall: Address, log: Logger = nullLogger) {
     this.inner = inner;
@@ -64,6 +65,7 @@ export class BatchingRpc implements BatchableRpc {
   }
 
   request<T = unknown>(method: string, params: unknown[] = []): Promise<T> {
+    if (method === "eth_getBlockByNumber") return this.#watchHeader<T>(params);
     if (this.#present === false) return this.inner.request<T>(method, params);
     const read = this.#batchable(method, params);
     if (!read) return this.inner.request<T>(method, params);
@@ -85,6 +87,29 @@ export class BatchingRpc implements BatchableRpc {
     });
     this.#remember(key, BigInt(read.block), p);
     return p as Promise<T>;
+  }
+
+  /**
+   * Review round 1 (R3): the cache is keyed by block NUMBER. Every header read passes through here (P9Module.header
+   * reads through this reader); when a block number comes back with a hash other than the one seen before, the chain
+   * changed under the cache: every cached answer is dropped, so a read after a reorg is never served from the
+   * orphaned block. Consistency checks that compare two fresh headers of the new chain then also see fresh reads.
+   */
+  async #watchHeader<T>(params: unknown[]): Promise<T> {
+    const h = await this.inner.request<{ hash?: unknown } | null>("eth_getBlockByNumber", params);
+    const tag = params[0];
+    if (isBlock(tag) && h && typeof h === "object" && typeof h.hash === "string") {
+      const n = BigInt(tag), hash = h.hash.toLowerCase(), seen = this.#hashes.get(n);
+      if (seen !== undefined && seen !== hash) {
+        this.#cache.clear();
+        this.#hashes.clear();
+        this.stats.reorgClears++;
+        this.#log.warn("a block's hash changed: the read cache was dropped", { block: n.toString() });
+      }
+      this.#hashes.set(n, hash);
+      if (this.#hashes.size > 256) for (const k of [...this.#hashes.keys()].slice(0, 128)) this.#hashes.delete(k);
+    }
+    return h as T;
   }
 
   #batchable(method: string, params: unknown[]): { block: string; kind: "call" | "balance"; target: string; data: Hex } | undefined {
