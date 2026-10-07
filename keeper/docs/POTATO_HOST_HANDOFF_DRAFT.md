@@ -13,7 +13,7 @@ Source: `iRedFox/ArgusPad` draft PR #142, including the offline host preflight a
 | Fresh, disjoint crank/holder/hub keystores and password files | Sender env and operations wallet inventory | Needed for live sending; no raw keys in env |
 | Portal 9 deployed addresses, deployment block, vault interface/gas floor | `p9.yaml` parameters and monitor policy | Portal 9 live module; leave p9 OFF until supplied |
 
-The exact remaining blanks are in [`HANDOFF.md`](../HANDOFF.md), H1–H22 and P9-H1–H5. Potato owns the host and credentials; M owns the cutover decision and funding. The real vault, audit, and live Portal 9 deployment remain separate gates.
+**Start with the Potato checklist at the top of [`HANDOFF.md`](../HANDOFF.md) (2026-10-06h): it supersedes the order below where they differ.** The exact remaining blanks are in [`HANDOFF.md`](../HANDOFF.md), H1–H24 and P9-H1–H5. Potato owns the host and credentials; M owns the cutover decision and funding. The real vault, audit, and live Portal 9 deployment remain separate gates.
 
 ## First host run: read only
 
