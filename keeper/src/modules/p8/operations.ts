@@ -26,6 +26,8 @@ export function p8Snapshot(runtime: P8Runtime, now = Date.now()): PortalSnapshot
         censusAt: registry?.complete ? registry.at : null, tailAt: registry?.at ?? null,
         collectable: null, unallocatedQuote: null, unallocatedToken: null, creatorCredit: null, holderReserve: null,
         escrowLanes: Object.fromEntries(['owedTreasury','owedCreator','budgetBurn','budgetLiquidity','budgetLock','rawLiability'].map(k => [k,null])),
-        escrowRawByQuote: complete ? s.rawByQuote : null, targets: 0, targetsKnown: false,
+        // P8 has no target queue (targets: 0): targetsKnown is left unset. `false` raised targets-stale:<portal>
+        // on every alert pass with nothing to act on (cutover review round 2, H1).
+        escrowRawByQuote: complete ? s.rawByQuote : null, targets: 0,
         largeLaunches: [], oldestLargeTargetAt: null };
 }

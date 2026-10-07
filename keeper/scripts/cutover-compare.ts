@@ -12,13 +12,18 @@ import { ARC_MAINNET_CHAIN_ID } from "../src/core/config/index.ts";
 
 import { IncompleteError, blockAtOrAfter, classifyTx, compare, oldKeeperGas, poolChain, uptimeGaps, walletTransactions } from "../src/core/cutover/shadow.ts";
 import type { ChainBlock, ChainReader, GasStat } from "../src/core/cutover/shadow.ts";
-import { acceptance, historySince, loadEpisodes, loadRegistry, loadUptime, openReadOnly, registryCoverage } from "../src/core/cutover/store.ts";
+import { acceptance, historySince, inFlight, loadEpisodes, loadRegistry, loadUptime, openReadOnly, registryCoverage } from "../src/core/cutover/store.ts";
+
+/** A crank gap longer than this makes a shadow run incomplete even with no old-keeper duty inside it. A restart is
+ * shorter: /healthz was green again 183.6 s after a whole-service kill -9 (AUDIT_STEP2_2026-10-06.md §8). */
+export const GAP_MAX_MS = 10 * 60_000;
 import { helpRequested } from "./help.ts";
 
 export const HELP = `Usage:
   node scripts/cutover-compare.ts shadow --wallets 0xOLD1,0xOLD2 --from 2026-10-08T00:00:00Z --to 2026-10-09T00:00:00Z
   node scripts/cutover-compare.ts shadow --wallets 0xOLD1,0xOLD2 --from-block N --to-block M
   node scripts/cutover-compare.ts acceptance --since 2026-10-10T12:00:00Z [--baseline shadow.json]
+  node scripts/cutover-compare.ts inflight
   node scripts/cutover-compare.ts --help
 
 Read-only cutover checks (keeper/docs/CUTOVER_RUNBOOK.md). Opens no key, signs nothing, sends nothing; the store is
@@ -31,6 +36,8 @@ shadow      Lists every transaction the old keeper's wallets sent in the window 
               matched       old-keeper duty that proved work, and the Global Keeper had that target open then
               missed        old-keeper duty that proved work, with no Global Keeper target open then (or the launch
                             is quarantined)
+              withheld      old-keeper duty on a Global Keeper target its price gate was holding back at that moment
+                            (price-unavailable, pool-price-drawdown): planned, but it would not have been sent then
               extra         Global Keeper target open in the window that no old-keeper send served (expected for
                             dust below the old keeper's own thresholds; review the large ones)
               unclassified  an old-keeper call that is not a P6/P7/P8 duty the Global Keeper knows: another product
@@ -38,7 +45,8 @@ shadow      Lists every transaction the old keeper's wallets sent in the window 
               notCompared   P8 duties (the Global Keeper runs P8 as MONITOR and plans no P8 sends at SEND=0)
               noop/reverted old-keeper sends that proved nothing or reverted (informational)
               uncovered     old-keeper duties at a moment the Global Keeper's crank was not running (crank_uptime,
-                            migration 020) or before its history began
+                            migration 020: last running heartbeat + 30 s, ±10 s clock) or before its history began.
+                            crankGaps lists every gap (restarts included) and crankIntervals the running intervals
             Also prints the old keeper's gas per duty by kind (oldKeeperGas), the baseline for acceptance.
   --wallets         the old keeper's sending addresses, comma separated (Potato supplies them; HANDOFF §D)
   --from, --to      window as ISO time or ms epoch (resolved to the first and last block inside it), or
@@ -51,6 +59,9 @@ acceptance  After switching sending on (runbook §C): backlog, duplicate and no-
   --since T         start of the acceptance window (ISO time or ms epoch), normally the moment sending went on
   --baseline FILE   a shadow run's JSON; its oldKeeperGas is the range for gas per duty (median ≤ 1.5×)
 
+inflight    What the Global Keeper still has in flight per wallet (pending, or included and not yet settled): one
+            indexed query, for the rollback (runbook §D step 2). Store only.
+
 Environment:
   KEEPER_DB_PATH   required; the keeper store (/state/keeper.sqlite on Railway)
   KEEPER_RPC_URLS  required for shadow; as the service has it (needs historical state: eth_getTransactionCount
@@ -62,11 +73,13 @@ Examples:
   node /app/scripts/cutover-compare.ts acceptance --since 2026-10-10T12:00:00Z --baseline /state/shadow-1.json
 
 Exit codes:
-  0  shadow: no missed duty and nothing unclassified; acceptance: every criterion passed
+  0  shadow: no missed or withheld duty and nothing unclassified; acceptance: every criterion passed;
+     inflight: nothing in flight
   1  usage or runtime error ("cutover-compare failed: <reason>" on stderr)
-  2  shadow: at least one missed or unclassified entry; acceptance: at least one criterion failed
+  2  shadow: at least one missed, withheld or unclassified entry; acceptance: at least one criterion failed;
+     inflight: something is still in flight
   3  incomplete, the result is not evidence: shadow: the store has no target_history (deploy this build), part of
-     the window precedes it, the crank was not running for part of the window, the P6/P7 registry is incomplete, or
+     the window precedes it, a crank gap over 10 min or any old-keeper duty in a gap, the P6/P7 registry is incomplete, or
      the endpoint's answers were inconsistent; acceptance: a criterion could not be evaluated (no --baseline, gas
      costs not yet recorded)
 `;
@@ -142,8 +155,11 @@ export async function shadow(argv: string[], env: NodeJS.ProcessEnv, deps?: Shad
     // and an old-keeper duty in such a gap is `uncovered`, never matched (review round 1, finding 2).
     // Clipped to when the history began: before migration 020 nothing recorded what the crank planned.
     const uptime = since === null ? [] : loadUptime(ro.store).filter((u) => u.to_at >= since).map((u) => ({ from_at: Math.max(u.from_at, since), to_at: u.to_at }));
-    const gaps = uptimeGaps(uptime, fromMs, toMs, skewMs);
-    if (gaps.length) incomplete.push(`the crank was not running for part of the window: ${gaps.slice(0, 5).map((g) => `${new Date(g.from).toISOString()}..${new Date(g.to).toISOString()}`).join(", ")}${gaps.length > 5 ? ` and ${gaps.length - 5} more` : ""}`);
+    // A gap with no old-keeper duty in it (a restart, H10 asks for some) is listed; one over GAP_MAX_MS, or any duty
+    // inside a gap (`uncovered`, below), makes the run incomplete.
+    const gaps = uptimeGaps(uptime, fromMs, toMs), long = gaps.filter((g) => g.to - g.from > GAP_MAX_MS);
+    if (long.length) incomplete.push(`the crank was not running for part of the window: ${long.slice(0, 5).map((g) => `${new Date(g.from).toISOString()}..${new Date(g.to).toISOString()}`).join(", ")}${long.length > 5 ? ` and ${long.length - 5} more` : ""}`);
+    const restarts = uptime.filter((u) => u.to_at >= fromMs && u.from_at <= toMs).length - 1;
 
     const txs = await walletTransactions(cached, wallets, fromBlock, toBlock, cache);
     const classified = [];
@@ -151,19 +167,20 @@ export async function shadow(argv: string[], env: NodeJS.ProcessEnv, deps?: Shad
     const episodes = since === null ? [] : loadEpisodes(ro.store, fromMs, toMs, skewMs);
     const result = compare({ txs: classified, episodes, fromMs, toMs, uptime, skewMs });
     if (result.uncovered.length) incomplete.push(`${result.uncovered.length} old-keeper duties fall where the Global Keeper was not running or had no history yet`);
-    const differences = result.missed.length + result.unclassified.length;
+    const differences = result.missed.length + result.withheld.length + result.unclassified.length;
     const verdict = incomplete.length ? "incomplete" : differences ? "differences" : "match";
     const cap = <T>(xs: T[]) => xs.slice(0, limit);
     const oldGas: Record<string, GasStat> = oldKeeperGas(classified);
     const report = {
       tool: "keeper/scripts/cutover-compare.ts shadow", at: new Date(now).toISOString(), verdict, incomplete,
       window: { fromBlock, toBlock, from: new Date(fromMs).toISOString(), to: new Date(toMs).toISOString(), skewSec },
-      historySince: since === null ? null : new Date(since).toISOString(), crankGaps: gaps.map((g) => ({ from: new Date(g.from).toISOString(), to: new Date(g.to).toISOString() })),
+      historySince: since === null ? null : new Date(since).toISOString(), crankGaps: gaps.map((g) => ({ from: new Date(g.from).toISOString(), to: new Date(g.to).toISOString(), seconds: Math.round((g.to - g.from) / 1000) })),
+      crankIntervals: Math.max(0, restarts + 1),
       registry: coverage, wallets: txs.accounts,
-      summary: { oldTxs: classified.length, oldDuties: classified.reduce((n, t) => n + t.duties.length, 0), matched: result.matched.length, missed: result.missed.length,
+      summary: { oldTxs: classified.length, oldDuties: classified.reduce((n, t) => n + t.duties.length, 0), matched: result.matched.length, missed: result.missed.length, withheld: result.withheld.length,
         extra: result.extra.length, extraOverUsd1: result.extra.filter((e) => e.max_value_usd >= 1).length, unclassified: result.unclassified.length,
         notCompared: result.notCompared.length, noop: result.noop.length, reverted: result.reverted.length, uncovered: result.uncovered.length, gkEpisodes: episodes.length },
-      missed: cap(result.missed), unclassified: cap(result.unclassified), extra: cap([...result.extra].sort((a, b) => b.max_value_usd - a.max_value_usd)),
+      missed: cap(result.missed), withheld: cap(result.withheld), unclassified: cap(result.unclassified), extra: cap([...result.extra].sort((a, b) => b.max_value_usd - a.max_value_usd)),
       notCompared: cap(result.notCompared), noop: cap(result.noop), reverted: cap(result.reverted), uncovered: cap(result.uncovered), matched: cap(result.matched),
       truncated: Object.entries(result).filter(([, v]) => (v as unknown[]).length > limit).map(([k]) => k),
       oldKeeperGas: oldGas,
@@ -200,11 +217,23 @@ export function acceptanceCommand(argv: string[], env: NodeJS.ProcessEnv, now = 
   }
 }
 
+/** Rollback step 2 (runbook §D): what the GK still has in flight. One indexed query; exit 0 when nothing, 2 otherwise. */
+export function inflightCommand(argv: string[], env: NodeJS.ProcessEnv): { code: number; report: unknown } {
+  parseArgs({ args: argv, strict: true, options: {} });
+  if (!env.KEEPER_DB_PATH) throw Error("KEEPER_DB_PATH is required");
+  const ro = openReadOnly(env.KEEPER_DB_PATH);
+  try {
+    const rows = inFlight(ro.store);
+    return { code: rows.length ? 2 : 0, report: { tool: "keeper/scripts/cutover-compare.ts inflight", inFlight: rows } };
+  } finally { ro.close(); }
+}
+
 export async function cutoverCompare(argv: string[], env: NodeJS.ProcessEnv, deps?: ShadowDeps): Promise<{ code: number; report: unknown }> {
   const [mode, ...rest] = argv;
   if (mode === "shadow") return shadow(rest, env, deps);
   if (mode === "acceptance") return acceptanceCommand(rest, env, deps?.now);
-  throw Error("give a mode: shadow or acceptance (see --help)");
+  if (mode === "inflight") return inflightCommand(rest, env);
+  throw Error("give a mode: shadow, acceptance or inflight (see --help)");
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url) && !helpRequested(process.argv.slice(2), HELP)) {

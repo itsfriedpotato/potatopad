@@ -55,9 +55,13 @@ export function loadRegistry(store: Store): Registry {
 
 /** Episodes that could touch [fromMs, toMs]: opened by the end, and not closed before the start (with slack). */
 export function loadEpisodes(store: Store, fromMs: number, toMs: number, slackMs: number): Episode[] {
-  return store.db.all<Episode>(`SELECT target_id,module,kind,lower(token) token,opened_at,last_seen_at,first_value_usd,max_value_usd,closed_at FROM target_history
+  return store.db.all<Episode>(`SELECT target_id,module,kind,lower(token) token,opened_at,last_seen_at,first_value_usd,max_value_usd,closed_at,gate_error,gate_at FROM target_history
     WHERE opened_at<=? AND (closed_at IS NULL OR closed_at>=?) ORDER BY opened_at,target_id`, toMs + slackMs, fromMs - slackMs);
 }
+
+/** In flight now, any age: pending, or included but not yet settled (rollback step 2 waits for this to be empty). */
+export const IN_FLIGHT_SQL = "SELECT wallet,count(*) rows,min(nonce) minNonce,max(nonce) maxNonce FROM tx_journal WHERE state='pending' OR (state='included' AND settled=0) GROUP BY wallet ORDER BY wallet";
+export function inFlight(store: Store) { return store.db.all<{ wallet: string; rows: number; minNonce: number; maxNonce: number }>(IN_FLIGHT_SQL); }
 
 export function loadUptime(store: Store): Uptime[] {
   const has = store.db.get<{ n: number }>("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name='crank_uptime'")!.n;
@@ -94,7 +98,9 @@ export function acceptance(store: Store, o: AcceptanceOptions) {
     `SELECT id,kind,lower(token) token,value_usd,created_at,last_error FROM targets WHERE module='p6p7' AND value_usd>=? AND created_at<=? ORDER BY value_usd DESC LIMIT 50`,
     BACKLOG_MIN_USD, nowMs - BACKLOG_AGE_MS);
   const queued = store.db.get<{ n: number; usd: number | null }>("SELECT count(*) n,sum(value_usd) usd FROM targets WHERE module='p6p7'")!;
-  const backlogAlerts = s.alerts.filter((a) => /^(backlog|single-launch|old-target):/.test(a.key));
+  // Round 2 (L7): read the alerts table directly; /status caps its list at 100.
+  const firing = store.db.all<{ key: string }>("SELECT key FROM alerts WHERE state='firing' AND key NOT LIKE 'condition:%'");
+  const backlogAlerts = firing.filter((a) => /^(backlog|single-launch|old-target):/.test(a.key));
   // Sends since `sinceMs`. A no-op: included, succeeded, proved nothing or only part of its targets.
   const sends = store.db.all<{ module: string; kind: string; state: string; verdict: string | null; n: number }>(
     "SELECT module,kind,state,verdict,count(*) n FROM tx_journal WHERE created_at>=? AND kind<>'cancel' GROUP BY module,kind,state,verdict ORDER BY module,kind,state,verdict", sinceMs);
@@ -106,18 +112,28 @@ export function acceptance(store: Store, o: AcceptanceOptions) {
   // target of an earlier included send, either created while the earlier one was still unsettled, or, for P6/P7,
   // after the earlier one proved that target (a proved P6/P7 target is deleted; new work gets a new id). P8, P9,
   // holder and top-up targets keep one id for every repeat, so a later send after settlement is normal (round 1, M3).
-  const duplicates = store.db.all<{ target: string; module: string; first: string; second: string }>(
-    `SELECT t.value target,a.module module,a.hash first,b.hash second FROM tx_journal a JOIN json_each(a.targets) t
-     JOIN tx_journal b ON b.id>a.id AND b.module=a.module AND b.action_id<>a.action_id AND b.state='included' AND b.kind<>'cancel'
-     JOIN json_each(b.targets) u ON CAST(u.value AS TEXT)=CAST(t.value AS TEXT)
-     WHERE a.state='included' AND a.kind<>'cancel' AND b.created_at>=?
-       AND (b.created_at<a.updated_at OR (a.module='p6p7' AND EXISTS (SELECT 1 FROM json_each(a.verify,'$.proved') p WHERE CAST(p.value AS TEXT)=CAST(t.value AS TEXT))))
-     ORDER BY b.id LIMIT 50`, sinceMs);
+  // Round 2 (M2): linear. One pass over included rows in id order with a map from (module, target) to the earlier
+  // sends carrying it; only rows created since `sinceMs` are judged (a self-join was quadratic: 33 s at 4,000 rows).
+  const duplicates: { target: string; module: string; first: string; second: string }[] = [];
+  const seen = new Map<string, { id: number; action: string; updatedAt: number; hash: string; proved: boolean }[]>();
+  for (const r of store.db.all<{ id: number; module: string; action_id: string; created_at: number; updated_at: number; hash: string; targets: string; verify: string | null }>(
+    "SELECT id,module,action_id,created_at,updated_at,hash,targets,verify FROM tx_journal WHERE state='included' AND kind<>'cancel' ORDER BY id")) {
+    const proved = new Set(((r.verify ? JSON.parse(r.verify) as { proved?: unknown[] } : {}).proved ?? []).map(String));
+    for (const target of (JSON.parse(r.targets) as unknown[]).map(String)) {
+      const key = `${r.module}\u0000${target}`, earlier = seen.get(key) ?? [];
+      if (r.created_at >= sinceMs && duplicates.length < 50) {
+        const first = earlier.find((a) => a.action !== r.action_id && (r.created_at < a.updatedAt || (r.module === "p6p7" && a.proved)));
+        if (first) duplicates.push({ target, module: r.module, first: first.hash, second: r.hash });
+      }
+      earlier.push({ id: r.id, action: r.action_id, updatedAt: r.updated_at, hash: r.hash, proved: proved.has(target) });
+      seen.set(key, earlier);
+    }
+  }
   // Wedged lanes: halted, a pending send older than 10 min, or a firing sender alert.
   const halted = getRuntime<{ halted: { wallet: string; why: unknown }[] }>(store, "crank:lanes")?.halted ?? [];
   const oldPending = store.db.all<{ wallet: string; nonce: number; created_at: number }>(
     "SELECT wallet,min(nonce) nonce,min(created_at) created_at FROM tx_journal WHERE state='pending' AND created_at<=? GROUP BY wallet", nowMs - PENDING_WEDGE_MS);
-  const wedgeAlerts = s.alerts.filter((a) => WEDGE_ALERTS.test(a.key));
+  const wedgeAlerts = firing.filter((a) => WEDGE_ALERTS.test(a.key));
   // Alerts: every alert firing now, or first raised in the window (a re-fire after resolution resets first_at), apart
   // from informational ones and the engine's own `condition:<key>` delay timers (round 1, M5). A shadow-era condition that resolves after cutover (send-idle, which fires by design at
   // KEEPER_SEND=0) began before the window and does not count.
@@ -135,7 +151,11 @@ export function acceptance(store: Store, o: AcceptanceOptions) {
     return [{ module: r.module, kind: r.kind.replace(/^bundle-/, ""), gasUsed: Number(wei / price), duties: (JSON.parse(r.targets) as unknown[]).length }];
   }));
   const included = store.db.get<{ n: number }>("SELECT count(*) n FROM tx_journal WHERE created_at>=? AND state='included' AND receipt_status=1 AND kind<>'cancel'", sinceMs)!.n;
-  const uncosted = included - costed.length;
+  // Round 2 (L8): the crank costs only inclusions of the last 24 h (BURN_MISSING_SQL), so an older uncosted one never
+  // will be: it is listed, and only recent ones (still being costed) hold the criterion at null.
+  const uncostedRows = store.db.all<{ hash: string; updated_at: number }>(`SELECT j.hash,j.updated_at FROM tx_journal j LEFT JOIN keeper_runtime r ON r.key='gas-cost:'||j.hash
+    WHERE j.created_at>=? AND j.state='included' AND j.receipt_status=1 AND j.kind<>'cancel' AND r.key IS NULL`, sinceMs);
+  const uncosted = uncostedRows.filter((r) => r.updated_at >= nowMs - 86_400_000).length, neverCosted = uncostedRows.filter((r) => r.updated_at < nowMs - 86_400_000).map((r) => r.hash);
   // Only kinds the old keeper also sent are compared; the rest (hub top-ups, holder claims, P9) are listed, not judged (round 1, M4).
   const gasChecks = o.baseline ? Object.entries(gas).filter(([k]) => o.baseline![k]).map(([k, v]) => {
     const base = o.baseline![k]!;
@@ -148,12 +168,10 @@ export function acceptance(store: Store, o: AcceptanceOptions) {
     { name: "no-wedged-lane", pass: halted.length === 0 && oldPending.length === 0 && wedgeAlerts.length === 0, detail: { halted, pendingOver10min: oldPending, firing: wedgeAlerts.map((a) => a.key) } },
     { name: "alerts-quiet", pass: loud.length === 0 && s.healthy, detail: { healthy: s.healthy, unhealthy: s.unhealthy, alerts: loud } },
     { name: "gas-per-duty-in-range", pass: !o.baseline || gasChecks.length === 0 ? null : gasChecks.some((c) => !c.pass) ? false : uncosted > 0 ? null : true,
-      detail: { gas, baseline: o.baseline ?? null, checks: gasChecks, notCompared: gasNotCompared, ratioMax: GAS_RATIO_MAX, includedSends: included, withoutRecordedCost: uncosted,
+      detail: { gas, baseline: o.baseline ?? null, checks: gasChecks, notCompared: gasNotCompared, ratioMax: GAS_RATIO_MAX, includedSends: included, withoutRecordedCost: uncosted, neverCosted,
         ...(!o.baseline ? { note: "no --baseline: pass the shadow comparison's JSON to compare with the old keeper" } : uncosted > 0 ? { note: "some included sends have no gas-cost record yet (the crank records them within a minute); re-run" } : {}) } },
   ];
   // In flight now, any age (rollback step 1 waits for this to be empty): pending, or included but not yet settled.
-  const inFlight = store.db.all<{ wallet: string; rows: number; minNonce: number; maxNonce: number }>(
-    "SELECT wallet,count(*) rows,min(nonce) minNonce,max(nonce) maxNonce FROM tx_journal WHERE state='pending' OR (state='included' AND settled=0) GROUP BY wallet ORDER BY wallet");
-  return { since: sinceMs, at: nowMs, windowHours: Math.round(((nowMs - sinceMs) / 3_600_000) * 10) / 10, inFlight, sends, criteria,
+  return { since: sinceMs, at: nowMs, windowHours: Math.round(((nowMs - sinceMs) / 3_600_000) * 10) / 10, inFlight: inFlight(store), sends, criteria,
     verdict: criteria.some((c) => c.pass === false) ? "fail" : criteria.some((c) => c.pass === null) ? "incomplete" : "pass" };
 }

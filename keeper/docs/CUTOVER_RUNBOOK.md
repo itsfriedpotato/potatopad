@@ -16,7 +16,8 @@ below does not depend on that: it reads the old keeper's transactions from the c
 for every flag and exit code). It opens no key, signs nothing, sends nothing, opens the store read-only and sends
 the RPC pool's read methods only. Run it in the GK service shell, where `KEEPER_DB_PATH` and `KEEPER_RPC_URLS` are
 set (as in HANDOFF step 5; unverified on Railway). Exit codes: **0** pass, **1** usage or runtime error, **2**
-differences or a failed criterion, **3** incomplete: the output is not evidence yet.
+differences or a failed criterion, **3** incomplete: the output is not evidence yet. A third mode, `inflight`, lists
+what the GK still has in flight (rollback, §D).
 
 ## 0. Before the shadow phase
 
@@ -50,7 +51,9 @@ differences or a failed criterion, **3** incomplete: the output is not evidence 
        `src/processes/crank.ts`). They come from the **holder process** (`src/processes/holder.ts`), which needs
        `operations.json` `holderFile` with a P8 entry, holder-role wallets in `wallets[]`, `KEEPER_HOLDER_KEYSTORES`
        and `KEEPER_HOLDER_PASSWORD_FILE` (HANDOFF 1.3, 1.4), and `send.json` `modules.holders: true` as well as
-       `modules.p8: true`.
+       `modules.p8: true`. The holder gate also requires `p8LiveGate` (`src/processes/holder.ts`), so dividend
+       claims need **the whole crank-duty configuration above as well** (`mode: CRANK`, `send: true`, failover
+       enabled with a team decision and floors) and `KEEPER_SEND=1`. Dividends cannot be taken over on their own.
 
      Both are the team's decision (H12), and it has to be made before §B step 1, or P8 needs another keeper. The
      shadow's `notCompared[]` shows which of these kinds the old keeper actually sends.
@@ -95,12 +98,16 @@ default 120.) Copy each report off the volume. The last passing one is the gas b
 | Must show | Pass when | Where |
 |---|---|---|
 | **It discovers every launch the old keeper serves** | `summary.unclassified` = 0, with no entry whose `why` is "…on an address that is not a launch in the Global Keeper's registry", and `registry[]` seen = expected | report `unclassified[]`, `registry[]`; `/status` `portals[].registrySeen`, `registryExpected`; no `registry-gap:*` |
-| **It plans the same duties** | `summary.missed` = 0. Every P6/P7 duty the old keeper proved on chain (`matched`) had a GK target open at that moment | report `summary.matched`, `missed[]` (each with `hash`, `kind`, `token`, `reason`) |
+| **It plans the same duties** | `summary.missed` = 0 and `summary.withheld` = 0. Every P6/P7 duty the old keeper proved on chain (`matched`) had a GK target open at that moment that its price gate was not holding back (`withheld`: `price-unavailable` or `pool-price-drawdown` at that moment) | report `summary.matched`, `missed[]` (each with `hash`, `kind`, `token`, `reason`), `withheld[]` (with `gate`) |
 | **Extra planned work is explained** | each `extra[]` entry with `max_value_usd` ≥ $1 (`summary.extraOverUsd1`) is explained. Smaller extras are expected, because the GK's floor is $0.01 (`src/core/planner/index.ts` `floorUsd`) and the old keeper has its own thresholds | report `extra[]`, sorted by value, `open: true` if still waiting at the window's end |
 | **Nothing outside P6/P7/P8 is lost** | every `unclassified[]` entry has an owner after cutover (another keeper, or a code change). Stopping the old keeper stops that work too | report `unclassified[]` (`to`, `selector`, `why`) |
 | **P8 is accounted for** | `notCompared[]` lists the P8 duties the GK must take over (§0 item 5) | report `notCompared[]` |
 | **No unexpected alerts** | over the window, nothing but the expected set below fired | `/status` `alerts`, `alertsFiring`; Telegram |
-| **The GK ran throughout** | `crankGaps` = `[]`, and exit is not 3. Every moment of the window must fall inside an interval of running crank heartbeats (`crank_uptime`, last beat valid for 120 s + skew). A gap makes the run incomplete, and an old-keeper duty inside it is `uncovered`, never `matched` | report `crankGaps[]`, `uncovered[]`, `incomplete[]` |
+| **The GK ran throughout** | exit is not 3. The crank's running intervals (`crank_uptime`: running heartbeats every 30 s from one pid; the last one counts 30 s, ±10 s for clocks) cover the window apart from short gaps. Any gap is listed in `crankGaps` (a restart makes one, and `crankIntervals` counts the intervals, which is the evidence for H10's restarts). A gap over 10 min, or any old-keeper P6/P7 duty inside a gap (`uncovered`, never `matched`), makes the run incomplete | report `crankGaps[]`, `crankIntervals`, `uncovered[]`, `incomplete[]` |
+
+(`targets-stale:<portal>` used to fire for the P8 portal all the time, because the P8 snapshot reported its
+non-existent target queue as unknown. Fixed on this branch, `src/modules/p8/operations.ts`, so it is now unexpected
+for every portal.)
 
 **Expected alerts at `KEEPER_SEND=0`:** `send-idle` (warn: targets exist and nothing is sent, by design here; it
 must resolve after cutover), `oldest-target` (informational event), and during warm-up only `registry-gap:*` and
@@ -114,6 +121,7 @@ cranks P8 they describe its work, and a persistent one is a question for it).
 
 **Reading the rest of the report.** `noop[]` and `reverted[]` are the old keeper's own wasted sends
 (informational, and a fair comparison for §C). `oldKeeperGas` is its gas per duty by kind (bundles split evenly).
+A no-op does not count as serving a GK target, so a target for work that no longer exists stays in `extra[]`.
 `wallets[]` gives each old wallet's nonce at the window's edges and the number of transactions found. These must
 agree, or the run is incomplete. `uncovered[]` lists duties from before the GK's history began or from a crank gap (`crankGaps[]`).
 
@@ -135,8 +143,14 @@ agree, or the run is incomplete. `uncovered[]` lists duties from before the GK's
   keep one history row per target (opened, last read, max value, closed). They add no planner, sender, journal or
   lease code. A duty is **matched** if the GK had that `(kind, token)` target open at the block's time ± skew.
 - **GK side: `crank_uptime`.** A trigger on the crank's 30-s heartbeat (phase `running` only, not `boot`) keeps
-  its running intervals; a gap over 120 s starts a new one. During downtime the GK's targets stay open but nothing
+  its running intervals; a gap over 120 s or a new pid (a restart) starts a new one. During downtime the GK's targets stay open but nothing
   reads or sends, so a duty there must not count as `matched`: it is `uncovered`, and the run exits 3.
+- **The price gate.** At SEND=0 the P6/P7 runner still runs the price gate before it hands a distribute to the
+  (refusing) sender. Migration 020 records the gate's current refusal per target (`gate_error`, `gate_at`), and a
+  duty on a target the gate was holding back at that moment is `withheld`, a difference. Only the latest gate state
+  per target is kept, so a gate period that ended before a later one is not seen.
+- **What the shadow cannot test.** At SEND=0 nothing reaches the sender: simulation, gas limits, balance floors and
+  receipt proof are first exercised by the real sends of §B step 4, and judged by criteria C.2 and C.3.
 - **Quarantined launches** (H22a). A quarantined launch keeps its queued targets, but the GK never sends for it. An
   old-keeper duty on a launch that was quarantined at that moment (`registry_quarantine` `quarantined_at`, until
   `cleared_at`) is therefore always `missed` with reason `quarantined`, even though a target is open.
@@ -208,8 +222,9 @@ gas criteria. The backlog criterion covers P6/P7 targets only; for P8 read the `
 | **C.5 Gas per action within range** | for each kind the old keeper also sent, the GK's median gas per duty ≤ 1.5 × the old keeper's median from the final shadow (`oldKeeperGas`, built from its sends where every duty proved work). Kinds it never sent (hub top-ups, holder claims, P9) are listed under `notCompared`, not judged. 1.5× allows the cold/warm storage mix, which moved means by +22–51 % in the soak (`AUDIT_STEP2_2026-10-06.md` §9) | `gas-per-duty-in-range` (`gas`, `checks[]` with `ratio`) | `dailyBurnUsd`; `wallets[].balanceUsd` | `wallet-low:*`, `hub-low:*`, `gas-price-skew:*` |
 
 `gas-per-duty-in-range` is `null` (exit 3) without `--baseline`, when no kind is in both, or while some included
-sends have no recorded gas cost yet. The crank records each one within about a minute
-(`gas-cost:<hash>`). Re-run.
+sends from the last 24 h have no recorded gas cost yet. The crank records each one within about a minute
+(`gas-cost:<hash>`), so re-run. It never costs a send older than 24 h (`src/core/gasmgr/burn.ts`), so such a send is
+listed under `neverCosted` and does not hold the criterion back.
 
 **After acceptance:** the old keeper stays stopped. Retire it: remove the service, and drain or keep its wallets'
 remaining balance (Potato's call). **Never reuse an old-keeper key in the GK** (H9). Rollback (§D) stays possible
@@ -219,9 +234,10 @@ until the old service is removed.
 
 1. **Stop the GK signing now:** set `"send": false` in `/state/config/send.json`. It is read on every signature, so
    it takes effect with no restart (HANDOFF step 5). Lanes keep watching what they already sent.
-2. **Make sure nothing of the GK's is pending.** In the GK shell, until `inFlight` is `[]`:
+2. **Make sure nothing of the GK's is pending.** In the GK shell, until it exits 0 (`"inFlight": []`; exit 2 while
+   anything is pending or included but not yet settled):
    ```sh
-   node /app/scripts/cutover-compare.ts acceptance --since "$ON" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.stringify(JSON.parse(s).inFlight)))'
+   node /app/scripts/cutover-compare.ts inflight; echo "exit $?"
    ```
    Then, for each GK wallet on two endpoints, `cast nonce 0xGK --block latest` = `--block pending`. A GK send
    still pending cannot collide with the old keeper's nonces (separate wallets). It can only make one duplicate crank

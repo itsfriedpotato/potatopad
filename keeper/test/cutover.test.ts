@@ -88,14 +88,14 @@ function fixtureStore(dir: string, o: { now: number; episodes?: Episode[]; regis
     for (const l of F.registry.p8) store.db.run("INSERT INTO p8_launches(portal,token,record,block) VALUES(?,?,?,1)", lc(l.portal), lc(l.token), JSON.stringify(l));
     if (!o.noHistory)
       for (const e of o.episodes ?? F.episodes)
-        store.db.run("INSERT INTO target_history(target_id,module,kind,token,opened_at,last_seen_at,first_value_usd,max_value_usd,closed_at) VALUES(?,?,?,?,?,?,?,?,?)",
-          e.target_id, e.module, e.kind, lc(e.token), e.opened_at, e.last_seen_at, e.first_value_usd, e.max_value_usd, e.closed_at);
+        store.db.run("INSERT INTO target_history(target_id,module,kind,token,opened_at,last_seen_at,first_value_usd,max_value_usd,closed_at,gate_error,gate_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+          e.target_id, e.module, e.kind, lc(e.token), e.opened_at, e.last_seen_at, e.first_value_usd, e.max_value_usd, e.closed_at, e.gate_error ?? null, e.gate_at ?? null);
     const expected = o.registryExpected ?? F.registry.p6p7.length;
     const portal = (p: string, seen: number, exp: number | null) => ({ portal: p, collectable: 0, unallocatedQuote: 0, unallocatedToken: 0, creatorCredit: 0, holderReserve: 0, escrowLanes: {},
       registrySeen: seen, registryExpected: exp, followerLag: null, censusAt: null, tailAt: null, targets: 0, largeLaunches: [], oldestLargeTargetAt: null });
     recordSnapshot(store, { portals: [portal(PORTALS[0]!, F.registry.p6p7.length, expected), portal(PORTALS[1]!, 0, 0)], wallets: [], dailyBurnUsd: null }, o.now);
     if (!o.noHistory)
-      for (const [a, b] of o.uptime ?? [[F.coverageFrom, o.crankAt ?? o.now]]) store.db.run("INSERT INTO crank_uptime(from_at,to_at) VALUES(?,?)", a, b);
+      for (const [a, b] of o.uptime ?? [[F.coverageFrom, o.crankAt ?? o.now]]) store.db.run("INSERT INTO crank_uptime(pid,from_at,to_at) VALUES(1,?,?)", a, b);
     store.heartbeat("keeper-crank", 1, o.crankAt ?? o.now, { phase: "running" });
     store.heartbeat("keeper-api", 2, o.now);
   } finally { store.close(); }
@@ -113,9 +113,18 @@ test("020 target_history: opened on enqueue, max value and last read tracked, cl
     const input = (valueUsd: number) => ({ module: "p6p7", kind: "collect", token: "0xAbC0000000000000000000000000000000000001", calldata: "0xe5225381", valueUsd, hasValue: valueUsd > 0, floorEligible: false });
     const row = planner.enqueue(input(2), 1_000)!;
     let h = store.db.get<Episode>("SELECT * FROM target_history WHERE target_id=?", row.id)!;
-    assert.deepEqual({ ...h }, { target_id: row.id, module: "p6p7", kind: "collect", token: "0xabc0000000000000000000000000000000000001", opened_at: 1_000, last_seen_at: 1_000, first_value_usd: 2, max_value_usd: 2, closed_at: null });
+    assert.deepEqual({ ...h }, { target_id: row.id, module: "p6p7", kind: "collect", token: "0xabc0000000000000000000000000000000000001", opened_at: 1_000, last_seen_at: 1_000, first_value_usd: 2, max_value_usd: 2, closed_at: null, gate_error: null, gate_at: null });
     planner.enqueue(input(5), 2_000); planner.enqueue(input(3), 3_000); planner.enqueue(input(3), 2_500); // a clock step back keeps the latest read
-    planner.requeue(row.id, 9_000, "send-off"); // the SEND=0 dispatch path: not a read
+    planner.requeue(row.id, 9_000, "price-unavailable"); // the price gate holds it back
+    assert.equal(store.db.get<Episode>("SELECT * FROM target_history WHERE target_id=?", row.id)!.gate_error, "price-unavailable");
+    assert.ok((store.db.get<Episode>("SELECT * FROM target_history WHERE target_id=?", row.id)!.gate_at ?? 0) > 1_000_000_000_000, "wall clock");
+    store.db.run("UPDATE target_history SET gate_at=1 WHERE target_id=?", row.id);
+    planner.requeue(row.id, 9_000, "price-unavailable");
+    assert.equal(store.db.get<Episode>("SELECT * FROM target_history WHERE target_id=?", row.id)!.gate_at, 1, "unchanged state: no write");
+    store.db.run("UPDATE targets SET last_error='pool-price-drawdown' WHERE id=?", row.id);
+    assert.equal(store.db.get<Episode>("SELECT * FROM target_history WHERE target_id=?", row.id)!.gate_error, "pool-price-drawdown");
+    planner.requeue(row.id, 9_000, "send-off"); // the SEND=0 dispatch path: passed the gate, not a read
+    assert.equal(store.db.get<Episode>("SELECT * FROM target_history WHERE target_id=?", row.id)!.gate_error, null);
     assert.equal(planner.reserve({ ...row, next_eligible_at: 0 }, 9_500), true);
     planner.requeue(row.id, 9_600, "send-off");
     h = store.db.get<Episode>("SELECT * FROM target_history WHERE target_id=?", row.id)!;
@@ -161,7 +170,7 @@ test("020 target_history: retention prunes closed rows older than the window and
   const store = Store.open(":memory:");
   try {
     const DAY = 86_400_000, now = 100 * DAY;
-    const put = (id: number, closed: number | null) => store.db.run("INSERT INTO target_history VALUES(?,?,?,?,?,?,?,?,?)", id, "p6p7", "collect", "0x" + String(id).padStart(40, "0"), 1, 1, 1, 1, closed);
+    const put = (id: number, closed: number | null) => store.db.run("INSERT INTO target_history(target_id,module,kind,token,opened_at,last_seen_at,first_value_usd,max_value_usd,closed_at) VALUES(?,?,?,?,?,?,?,?,?)", id, "p6p7", "collect", "0x" + String(id).padStart(40, "0"), 1, 1, 1, 1, closed);
     put(1, now - 15 * DAY); put(2, now - 13 * DAY); put(3, null);
     const r = pruneJournal(store, { windowMs: 14 * DAY, now });
     assert.equal(r.targetHistory, 1);
@@ -334,8 +343,14 @@ test("compare: matched, missed (no episode, quarantined), uncovered, no-op, reve
   assert.equal(r.uncovered.length, 1); assert.equal(r.matched.length, 0, "not running: never matched");
   r = compare({ ...base, uptime: [{ from_at: 50_000, to_at: 10 ** 12 }], txs: [duty({})], episodes: [] });
   assert.equal(r.uncovered.length, 1); assert.equal(r.missed.length, 0);
-  r = compare({ ...base, txs: [duty({ proved: false })], episodes: [ep({ opened_at: 9_000, closed_at: 11_000 })] });
-  assert.equal(r.noop.length, 1); assert.equal(r.matched.length, 0); assert.equal(r.extra.length, 0, "a no-op send on an open episode still served it");
+  r = compare({ ...base, txs: [duty({ proved: false })], episodes: [ep({ opened_at: 9_000, last_seen_at: 20_000, closed_at: null })] });
+  assert.equal(r.noop.length, 1); assert.equal(r.matched.length, 0); assert.equal(r.extra.length, 1, "a no-op served nothing (round 2, L5)");
+  // Round 2, M3: a target its price gate held back at the duty's time is withheld, not matched.
+  const gated = (gate_at: number | null, gate_error: string | null) => compare({ ...base, txs: [duty({})], episodes: [ep({ opened_at: 9_000, closed_at: 11_000, gate_at, gate_error })] });
+  r = gated(10_000, "pool-price-drawdown");
+  assert.equal(r.withheld.length, 1); assert.equal(r.matched.length, 0); assert.equal(r.withheld[0]!.gate, "pool-price-drawdown");
+  assert.equal(gated(10_001, "price-unavailable").matched.length, 1, "gated only after the duty");
+  assert.equal(gated(5_000, null).matched.length, 1, "gate cleared");
   r = compare({ ...base, txs: [duty({ proved: null })], episodes: [] });
   assert.equal(r.reverted.length, 1); assert.equal(r.missed.length, 0);
   r = compare({ ...base, txs: [duty({ module: "p8", kind: "claimTreasury" })], episodes: [] });
@@ -405,12 +420,23 @@ test("cutover-compare shadow: a clean window exits 0; a time window resolves to 
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
-test("cutover-compare shadow: a crank heartbeat within 120 s (+ skew) of the window's end counts as running", async () => {
+test("cutover-compare shadow: a short crank gap with no old-keeper duty in it (a restart) is listed, not incomplete", async () => {
   const d = tmp();
   try {
-    const path = fixtureStore(d, { now: NOW, crankAt: (F.blocks.find((b) => b.number === 120)!.timestamp) * 1000 - 240_000 });
+    const t = (b: number) => F.blocks.find((x) => x.number === b)!.timestamp * 1000;
+    const path = fixtureStore(d, { now: NOW, uptime: [[F.coverageFrom, t(105) + 30_000], [t(106) + 30_000, NOW]] });
     const r = await cutoverCompare(shadowArgs(), { KEEPER_DB_PATH: path }, { chain: fixtureChain(), now: NOW }) as { code: number; report: Record<string, any> };
     assert.equal(r.code, 2, JSON.stringify(r.report.incomplete));
+    assert.equal(r.report.crankGaps.length, 1);
+    assert.equal(r.report.crankIntervals, 2);
+    // Over 10 min with no P6/P7 duty inside (window 106..120: a revert, an unclassified call, P8): incomplete.
+    const d2 = tmp();
+    try {
+      const p2 = fixtureStore(d2, { now: NOW, uptime: [[F.coverageFrom, t(104)], [NOW, NOW]] });
+      const r2 = await cutoverCompare(shadowArgs(106, 120), { KEEPER_DB_PATH: p2 }, { chain: fixtureChain(), now: NOW }) as { code: number; report: Record<string, any> };
+      assert.equal(r2.code, 3);
+      assert.equal(r2.report.summary.uncovered, 0);
+    } finally { rmSync(d2, { recursive: true, force: true }); }
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
@@ -418,11 +444,11 @@ test("cutover-compare shadow: crank downtime inside the window is a gap: exit 3,
   const d = tmp();
   try {
     const t = (b: number) => F.blocks.find((x) => x.number === b)!.timestamp * 1000;
-    const path = fixtureStore(d, { now: NOW, uptime: [[F.coverageFrom, t(100)], [t(112), NOW]] });
+    const path = fixtureStore(d, { now: NOW, uptime: [[F.coverageFrom, t(104)], [t(112), NOW]] });
     const r = await cutoverCompare(shadowArgs(), { KEEPER_DB_PATH: path }, { chain: fixtureChain(), now: NOW }) as { code: number; report: Record<string, any> };
     assert.equal(r.code, 3);
     assert.equal(r.report.crankGaps.length, 1);
-    assert.ok(r.report.incomplete.some((m: string) => /not running for part of the window/.test(m)));
+    assert.ok(r.report.incomplete.some((m: string) => /not running or had no history/.test(m)));
     assert.deepEqual(r.report.uncovered.map((u: { block: number }) => u.block), [105]);
     assert.equal(r.report.summary.matched, 2);
   } finally { rmSync(d, { recursive: true, force: true }); }
@@ -443,6 +469,10 @@ test("020 crank_uptime: running crank heartbeats build intervals; boot beats and
     store.heartbeat("keeper-crank", 1, 310_001, { phase: "running" }); // over 120 s: a new one
     store.heartbeat("keeper-crank", 1, 320_000, { phase: "boot" });
     assert.deepEqual(rows(), [[10_000, 190_000], [310_001, 310_001]]);
+    // A restart (new pid) starts a new interval even within 120 s (round 2, L4).
+    store.heartbeat("keeper-crank", 7, 330_000, { phase: "running" });
+    assert.deepEqual(rows(), [[10_000, 190_000], [310_001, 310_001], [330_000, 330_000]]);
+    store.db.run("DELETE FROM crank_uptime WHERE from_at=330000");
     const DAY = 86_400_000;
     pruneJournal(store, { windowMs: 14 * DAY, now: 15 * DAY + 400_000 });
     assert.deepEqual(rows(), [[310_001, 310_001]], "old intervals pruned, the newest kept");
@@ -451,19 +481,18 @@ test("020 crank_uptime: running crank heartbeats build intervals; boot beats and
   } finally { store.close(); }
 });
 
-test("running / uptimeGaps: the last heartbeat counts for 120 s, plus the skew; gaps are the rest of the window", () => {
+test("running / uptimeGaps: the last running beat counts for one heartbeat period (30 s) ± 10 s clock; gaps are the rest", () => {
   const u = [{ from_at: 1_000_000, to_at: 2_000_000 }, { from_at: 3_000_000, to_at: 4_000_000 }];
-  assert.equal(running(u, 2_120_000, 0), true);
-  assert.equal(running(u, 2_120_001, 0), false);
-  assert.equal(running(u, 2_130_000, 10_000), true);
-  assert.equal(running(u, 999_999, 0), false);
-  assert.equal(running(u, 990_000, 10_000), true);
-  assert.deepEqual(uptimeGaps(u, 1_500_000, 3_500_000, 0), [{ from: 2_120_000, to: 3_000_000 }]);
-  assert.deepEqual(uptimeGaps(u, 500_000, 4_200_000, 0), [{ from: 500_000, to: 1_000_000 }, { from: 2_120_000, to: 3_000_000 }, { from: 4_120_000, to: 4_200_000 }]);
-  assert.deepEqual(uptimeGaps(u, 1_100_000, 1_900_000, 0), []);
-  assert.deepEqual(uptimeGaps([], 1, 2, 0), [{ from: 1, to: 2 }]);
+  assert.equal(running(u, 2_040_000), true);
+  assert.equal(running(u, 2_040_001), false);
+  assert.equal(running(u, 990_000), true);
+  assert.equal(running(u, 989_999), false);
+  assert.deepEqual(uptimeGaps(u, 1_500_000, 3_500_000), [{ from: 2_040_000, to: 2_990_000 }]);
+  assert.deepEqual(uptimeGaps(u, 500_000, 4_200_000), [{ from: 500_000, to: 990_000 }, { from: 2_040_000, to: 2_990_000 }, { from: 4_040_000, to: 4_200_000 }]);
+  assert.deepEqual(uptimeGaps(u, 1_100_000, 1_900_000), []);
+  assert.deepEqual(uptimeGaps([], 1, 2), [{ from: 1, to: 2 }]);
   // A span inside an earlier, longer one does not shorten it.
-  assert.deepEqual(uptimeGaps([{ from_at: 0, to_at: 1_000_000 }, { from_at: 100_000, to_at: 200_000 }], 0, 1_100_000, 0), []);
+  assert.deepEqual(uptimeGaps([{ from_at: 0, to_at: 1_000_000 }, { from_at: 100_000, to_at: 200_000 }], 0, 1_000_000), []);
 });
 
 test("cutover-compare shadow: a missed duty alone, or an unclassified call alone, is a difference (exit 2); a cleared quarantine is not a quarantine", async () => {
@@ -476,6 +505,22 @@ test("cutover-compare shadow: a missed duty alone, or an unclassified call alone
     assert.equal(r.report.missed[0].reason, "no-episode");
     r = await run(110, 110);
     assert.deepEqual([r.code, r.report.summary.missed, r.report.summary.unclassified], [2, 0, 1]);
+    assert.equal((await run(101, 101)).code, 0);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+  // A withheld duty alone is a difference too (round 2, M3).
+  const d3 = tmp();
+  try {
+    const t = (b: number) => F.blocks.find((x) => x.number === b)!.timestamp * 1000;
+    const path3 = fixtureStore(d3, { now: NOW, episodes: F.episodes.map((e) => e.target_id === 11 ? { ...e, gate_error: "price-unavailable", gate_at: t(100) } : e) });
+    const r3 = await cutoverCompare(shadowArgs(101, 101), { KEEPER_DB_PATH: path3 }, { chain: fixtureChain(), now: NOW }) as { code: number; report: Record<string, any> };
+    assert.deepEqual([r3.code, r3.report.summary.withheld, r3.report.summary.matched], [2, 1, 0]);
+  } finally { rmSync(d3, { recursive: true, force: true }); }
+  {
+    const d = tmp();
+    try {
+    const path = fixtureStore(d, { now: NOW });
+    const run = async (from: number, to: number) => await cutoverCompare(shadowArgs(from, to), { KEEPER_DB_PATH: path }, { chain: fixtureChain(), now: NOW }) as { code: number; report: Record<string, any> };
+    let r: { code: number; report: Record<string, any> };
     const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(path);
     const B = lc(F.registry.p6p7[1]!.token), P = lc(F.registry.p6p7[1]!.portal);
@@ -489,6 +534,7 @@ test("cutover-compare shadow: a missed duty alone, or an unclassified call alone
     r = await run(103, 103);
     assert.equal(r.report.missed[0].reason, "quarantined");
   } finally { rmSync(d, { recursive: true, force: true }); }
+  }
 });
 
 test("poolChain: an endpoint that answers another block or another receipt is refused as incomplete", async () => {
@@ -505,7 +551,7 @@ test("cutover-compare shadow: exit 3 when the result is not evidence (no history
   const cases: [string, Parameters<typeof fixtureStore>[1], ChainReader?][] = [
     ["no target_history", { now: NOW, noHistory: true }],
     ["registry incomplete", { now: NOW, registryExpected: 4 }],
-    ["crank not running", { now: NOW, crankAt: (F.blocks.find((b) => b.number === 120)!.timestamp) * 1000 - 240_001 }],
+    ["crank not running", { now: NOW, crankAt: (F.blocks.find((b) => b.number === 100)!.timestamp) * 1000 }],
   ];
   for (const [name, o] of cases) {
     const d = tmp();
@@ -550,7 +596,7 @@ test("cutover-compare shadow: usage errors are refused before any read", async (
     await assert.rejects(run(["shadow", "--wallets", F.wallets[0]!, "--from-block", "100", "--to-block", "120", "--skew-sec", "-1"]), /skew-sec/);
     await assert.rejects(run(["shadow", "--wallets", F.wallets[0]!, "--from-block", "100", "--to-block", "120", "--bogus"]), /Unknown option/);
     await assert.rejects(run(shadowArgs(), {}), /KEEPER_DB_PATH is required/);
-    await assert.rejects(run(["nope"]), /give a mode/);
+    await assert.rejects(run(["nope"]), /give a mode: shadow, acceptance or inflight/);
     assert.equal(chain.calls.nonceAt ?? 0, 0);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
@@ -658,6 +704,10 @@ test("acceptance: a clean window passes every criterion against a baseline; with
     try {
       const r = acceptance(ro2.store, { sinceMs: T, nowMs: now, baseline: { "p6p7:collect": { n: 3, min: 60_000, median: 65_000, max: 65_000 } } });
       assert.equal(crit(r, "gas-per-duty-in-range").pass, null);
+      // Round 2, L8: one included over 24 h ago without a cost will never get one: listed, not holding the criterion.
+      const later = acceptance(ro2.store, { sinceMs: T, nowMs: T + 1000 + 86_400_001, baseline: { "p6p7:collect": { n: 3, min: 60_000, median: 65_000, max: 65_000 } } });
+      assert.equal(crit(later, "gas-per-duty-in-range").pass, true);
+      assert.deepEqual((crit(later, "gas-per-duty-in-range").detail as { neverCosted: string[] }).neverCosted, ["0xhash4"]);
     } finally { ro2.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -709,6 +759,40 @@ test("acceptance: each failure is caught by its criterion (backlog, no-op, dupli
   assert.equal(crit(run((s) => s.db.run("INSERT INTO alerts(key,severity,state,first_at,last_at,resolved_at) VALUES('send-idle','warn','resolved',?,?,?)", T - 86_400_000, T + 60_000, T + 60_000)), "alerts-quiet").pass, true);
   assert.equal(crit(run((s) => s.db.run("INSERT INTO alerts(key,severity,state,first_at,last_at) VALUES('send-idle','warn','firing',?,?)", T - 86_400_000, now)), "alerts-quiet").pass, false, "still firing");
   assert.equal(crit(run((s) => s.heartbeat("keeper-crank", 1, now - 200_000, { phase: "running" })), "alerts-quiet").pass, false, "unhealthy");
+});
+
+test("cutover-compare inflight: exit 0 with nothing in flight, 2 with a pending or unsettled send", async () => {
+  const { path, dir, store } = acceptanceStore();
+  try {
+    store.close();
+    let r = await cutoverCompare(["inflight"], { KEEPER_DB_PATH: path }) as { code: number; report: Record<string, any> };
+    assert.deepEqual([r.code, r.report.inFlight], [0, []]);
+    const w = Store.open(path);
+    journal(w, { id: 1, action: "a", targets: [1], state: "pending" });
+    w.close();
+    r = await cutoverCompare(["inflight"], { KEEPER_DB_PATH: path }) as { code: number; report: Record<string, any> };
+    assert.equal(r.code, 2);
+    assert.equal(r.report.inFlight[0].wallet, "0xw1");
+    await assert.rejects(cutoverCompare(["inflight", "--x"], { KEEPER_DB_PATH: path }), /Unknown option/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("acceptance: the duplicate query is linear: 20,000 journal rows of 5 targets each in well under 10 s (round 2, M2)", () => {
+  const { path, dir, store } = acceptanceStore();
+  try {
+    store.tx(() => { for (let i = 1; i <= 20_000; i++) journal(store, { id: i, action: "a" + i, targets: [5 * i, 5 * i + 1, 5 * i + 2, 5 * i + 3, 5 * i + 4], at: T + i }); });
+    healthy(store, T + 3_600_000);
+    store.close();
+    const ro = openReadOnly(path);
+    try {
+      const t0 = performance.now();
+      const r = acceptance(ro.store, { sinceMs: T, nowMs: T + 3_600_000 });
+      const ms = performance.now() - t0;
+      assert.equal(crit(r, "no-duplicate-or-noop-sends").pass, true);
+      assert.ok(ms < 10_000, `${Math.round(ms)} ms`);
+      console.log(`acceptance over 20,000 journal rows: ${Math.round(ms)} ms`);
+    } finally { ro.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("cutover-compare acceptance: exit codes and refusals; never writes", async () => {

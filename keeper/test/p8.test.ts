@@ -208,6 +208,13 @@ test('bounded monitor rotates past failed launches and API withholds partial dis
     setRuntime(f.store, 'p8:registry', { expected: '3', complete: false, block: 10, at: 1 });
     assert.equal(p8Snapshot(f.runtime, 1).escrowRawByQuote, null);
     assert.equal(p8Snapshot(f.runtime, 1).completeCoverage, false);
+    // Cutover review round 2, H1: no target queue, so no claim about it, and no targets-stale alert from P8.
+    assert.equal('targetsKnown' in p8Snapshot(f.runtime, 1), false);
+    const { evaluateAlerts } = await import('../src/core/alerts/engine.ts');
+    const { status, recordSnapshot } = await import('../src/core/api/status.ts');
+    recordSnapshot(f.store, { portals: [p8Snapshot(f.runtime, Date.now())], wallets: [], dailyBurnUsd: null });
+    evaluateAlerts(f.store, { debug() {}, info() {}, warn() {}, error() {} } as never, status(f.store));
+    assert.equal(f.store.db.get("SELECT 1 FROM alerts WHERE key LIKE 'targets-stale:%' AND state='firing'"), undefined);
     f.store.close();
 });
 

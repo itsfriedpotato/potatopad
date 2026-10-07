@@ -491,6 +491,67 @@ No change to send, nonce, journal, lease or planner logic. One migration (`019.s
 - **Low, logged (L-4):** the chain-id check passes when the backup's journal and leases are empty (nothing names a
   chain). Matches the documented wording; such a store holds no sending history to confuse.
 
+#### B.2 Cutover runbook (2026-10-07, branch `codex/argus-gk5-handoff-fixes`)
+
+M's direction: run only the Global Keeper once it is proven to work as intended. Procedure: `docs/CUTOVER_RUNBOOK.md`
+(shadow at `KEEPER_SEND=0` beside the old Railway keeper, cutover, 24–72 h acceptance, rollback, Portal 9). Inputs:
+§D rows C1–C3.
+
+- **`scripts/cutover-compare.ts`** (`src/core/cutover/`), read-only (no key, no signing, store opened read-only, RPC
+  read methods only):
+  - `shadow` lists the old keeper's transactions in a window by nonce, so reverted and no-op sends are included and an
+    inconsistent endpoint gives "incomplete", not a short list. It splits them into P6/P7 and P8 duties (direct
+    calls or Multicall3-style aggregates) and compares the P6/P7 ones with what the GK planned. The categories are
+    matched, missed, withheld, extra, unclassified, notCompared, noop, reverted and uncovered.
+  - `acceptance` reports five criteria from the store: backlog, duplicate and no-op sends, wedged lanes, alerts, and
+    gas per duty against the shadow's old-keeper baseline.
+  - `inflight` is for the rollback.
+  - Exit codes: 0, 1 error, 2 differences, 3 incomplete.
+- **Migration 020** (new tables and triggers only; no planner, sender, journal or lease code changed):
+  - `target_history`: one row per planner target with open, last read, max value, close, and the price gate's
+    refusal. A SEND=0 target row vanishes once the old keeper serves it, so without this record "what did the GK
+    plan" could not be answered later.
+  - `crank_uptime`: the crank's running intervals, from its heartbeats.
+  - Both are pruned with the journal retention window.
+- **`src/modules/p8/operations.ts`**: the P8 snapshot no longer sets `targetsKnown: false`. P8 has no target queue,
+  and that value fired a `targets-stale:<P8 portal>` warn on every alert pass (round 2, H1).
+- **Tests:** `test/cutover.test.ts` (29), on fixture `test/fixtures/cutover-shadow.json` (generator
+  `make-cutover-shadow.ts`) and a real `RpcPool` over a fake transport. Migration-count pins went from 19 to 20.
+  Mutation check: 94 mutants, 91 killed. The 3 survivors are equivalent, each masked by an invariant or a prior guard.
+- **Not verified:** Railway; the old keeper's real wallets, code and call shapes (anything outside the decoded set
+  shows as `unclassified`); whether QuickNode serves historical state (`eth_getTransactionCount` at past blocks).
+
+**Adversarial review round 1** (fresh agent, read-only): 0 High, 6 Medium, 4 Low, 1 informational. All Mediums
+fixed, the Lows fixed (L8 in part).
+- **M1:** a quarantined launch's open target gave a false match. Now judged at the send's time and reported
+  missed.
+- **M2:** crank downtime inside a window was not detected. Fixed by `crank_uptime`.
+- **M3:** the duplicate rule failed legitimate repeats in the stable-id modules (P8, P9, holders, top-ups).
+- **M4:** gas kinds missing from the baseline nulled the gas criterion.
+- **M5:** the alert engine's `condition:*` timers counted as alerts.
+- **M6:** the runbook omitted that P8 dividend claims come from the holder process.
+- **Lows:** no-op sends biased the gas baseline; extras appeared at the window edges; the disjointness check could
+  pass vacuously; the list of expected shadow alerts was incomplete.
+
+**Adversarial review round 2** (fresh agent, read-only): 1 High, 2 Medium, 6 Low. High and Mediums fixed, five Lows
+fixed, one logged.
+- **H1:** `alerts-quiet` could never pass with P8 enabled (reproduced): the P8 snapshot fix above.
+- **M2:** the duplicate query was quadratic (33 s at 4,000 rows). It is now one linear pass, 109 ms at 20,000 rows
+  (pinned by a test). Rollback uses the new `inflight` mode.
+- **M3:** a target the price gate was holding back counted as matched. It is now `withheld`, a difference. The
+  runbook says the sending path is first exercised by the real sends.
+- **Lows fixed:**
+  - Crank uptime now splits on a new pid and gives the last beat a 30 s grace. Gaps are listed, and restarts are
+    counted as the evidence for H10. A gap over 10 min, or any duty inside a gap, makes the run incomplete.
+  - A no-op no longer serves a GK target.
+  - The backlog and wedge criteria read alerts uncapped.
+  - Sends older than 24 h that were never costed are listed under `neverCosted` instead of holding the gas
+    criterion at null.
+  - The runbook says the holder path also needs `p8LiveGate`.
+- **Low logged (R2-L6):** `migrations/020.sql` changed between the checkpoint `a3905498` and the round-1 fix, so a
+  store that ran the checkpoint would refuse to open. No persistent store did: the soak branch `codex/argus-gk5`
+  stops at migration 018.
+
 ### C. Commands named in this checklist, verified offline (2026-10-06h, Node 24.21.0)
 
 Run in a scratch directory against a scratch store and synthetic config (`$H`), with no Arc contact; the probes ran
@@ -522,6 +583,9 @@ against a local anvil started with `--chain-id 5042`. Full transcript: `docs/HAN
 | `node scripts/reorg-alert-clear.ts --list`, `--key … --operator … --reason …`, `--audit` | scratch store, one synthetic firing loop alert | listed with guard state; a reason under 8 characters refused (exit 1); cleared with `auditId` 1; the audit line printed. |
 | `node scripts/store-backup.ts --out …`; `store-restore.ts --verify …`, `--from …` | scratch store | backup `integrity: ok`, 19 migrations; verify `keeperStore: true`; `--target-unreadable` without `KEEPER_BOOTSTRAP` refused; restore moved the store and its `-wal`/`-shm` aside, exit 0. |
 | Bootstrap mode | child-process harness of `runBootstrap` (`test/handoff-fixes.test.ts`) | stays up, reports missing items, flips to ready once files are placed, never prints key, password, bot-token or RPC-token sentinels, writes nothing, exits 0 on SIGTERM. **Not run inside the image or on Railway.** |
+| **Added 2026-10-07 (cutover)** | | |
+| `node scripts/cutover-compare.ts shadow --wallets … --from-block 1 --to-block 3` | scratch store, local anvil (chain 5042, empty blocks, nothing signed), the real `RpcPool` | exit 3 in 0.19 s: `registry is not complete` (correct for an empty store; the 2-s window's crank gap is only listed, since it is under 10 min with no duty in it); `wallets[].startNonce = endNonce = 0`; store SHA-256 unchanged. Every category and exit code on the fixture: `test/cutover.test.ts`. |
+| `node scripts/cutover-compare.ts acceptance --since …`, `inflight`, `--help` | scratch store | acceptance exit 2 on an empty store (`alerts-quiet` false: no heartbeats); `inflight` exit 0 with `[]`; `--help` exit 0. A malformed `--wallets` is refused with exit 1. |
 
 ### D. Row resolution: every POTATO INPUT row to its exact config or env name
 

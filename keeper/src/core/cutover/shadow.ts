@@ -16,7 +16,6 @@ import { decodeAbiParameters, decodeFunctionData, parseAbi, parseAbiParameters, 
 import type { Hex } from "viem";
 import { P6P7_EVENTS } from "../../modules/p6p7/actions.ts";
 import { ACTIONS as P8_ACTIONS } from "../../modules/p8/abi.ts";
-import { HEARTBEAT_MAX_MS } from "../api/status.ts";
 
 // ───────────────────────────── chain side
 
@@ -255,7 +254,9 @@ export function classifyTx(tx: OldTx, receipt: ChainReceipt, registry: Registry)
 
 // ───────────────────────────── comparison
 
-export interface Episode { target_id: number; module: string; kind: string; token: string; opened_at: number; last_seen_at: number; first_value_usd: number; max_value_usd: number; closed_at: number | null }
+export interface Episode { target_id: number; module: string; kind: string; token: string; opened_at: number; last_seen_at: number; first_value_usd: number; max_value_usd: number; closed_at: number | null;
+  /** The latest price-gate refusal on this target (migration 020), when it was set; null when none. */
+  gate_error?: string | null; gate_at?: number | null }
 export interface OldDuty extends Duty { hash: string; block: number; atMs: number }
 export interface CompareInput {
   txs: ClassifiedTx[];
@@ -271,6 +272,7 @@ export interface CompareInput {
 export interface Comparison {
   matched: (OldDuty & { targetId: number })[];
   missed: (OldDuty & { reason: "no-episode" | "quarantined" })[];
+  withheld: (OldDuty & { targetId: number; gate: string })[];
   extra: (Episode & { open: boolean })[];
   uncovered: OldDuty[];
   noop: OldDuty[];
@@ -280,11 +282,15 @@ export interface Comparison {
 }
 
 export interface Uptime { from_at: number; to_at: number }
-/** The crank was running at t: inside an interval of running heartbeats, the last one counting for HEARTBEAT_MAX_MS. */
-export const running = (uptime: Uptime[], t: number, skewMs: number) => uptime.some((u) => t >= u.from_at - skewMs && t <= u.to_at + HEARTBEAT_MAX_MS + skewMs);
+/** The crank's heartbeat period: after its last beat an interval counts this long (round 2, L4: not 120 s + skew). */
+export const BEAT_MS = 30_000;
+/** Tolerance between block timestamps and the host clock (both NTP time). */
+export const CLOCK_MS = 10_000;
+/** The crank was running at t: inside an interval of its running heartbeats, the last one counting for one period. */
+export const running = (uptime: Uptime[], t: number) => uptime.some((u) => t >= u.from_at - CLOCK_MS && t <= u.to_at + BEAT_MS + CLOCK_MS);
 /** The parts of [fromMs, toMs] the crank was not running (same rule as running()). */
-export function uptimeGaps(uptime: Uptime[], fromMs: number, toMs: number, skewMs: number): { from: number; to: number }[] {
-  const spans = uptime.map((u) => [u.from_at - skewMs, u.to_at + HEARTBEAT_MAX_MS + skewMs] as const).sort((a, b) => a[0] - b[0]);
+export function uptimeGaps(uptime: Uptime[], fromMs: number, toMs: number): { from: number; to: number }[] {
+  const spans = uptime.map((u) => [u.from_at - CLOCK_MS, u.to_at + BEAT_MS + CLOCK_MS] as const).sort((a, b) => a[0] - b[0]);
   const gaps: { from: number; to: number }[] = [];
   let at = fromMs;
   for (const [a, b] of spans) {
@@ -302,7 +308,7 @@ export function uptimeGaps(uptime: Uptime[], fromMs: number, toMs: number, skewM
 export const covers = (e: Episode, t: number, skewMs: number) => e.opened_at <= t + skewMs && (e.closed_at === null || e.closed_at >= t - skewMs);
 
 export function compare(input: CompareInput): Comparison {
-  const out: Comparison = { matched: [], missed: [], extra: [], uncovered: [], noop: [], reverted: [], notCompared: [], unclassified: [] };
+  const out: Comparison = { matched: [], missed: [], withheld: [], extra: [], uncovered: [], noop: [], reverted: [], notCompared: [], unclassified: [] };
   const byKey = new Map<string, Episode[]>();
   for (const e of input.episodes) {
     if (e.module !== "p6p7") continue;
@@ -318,12 +324,17 @@ export function compare(input: CompareInput): Comparison {
       if (d.module !== "p6p7") { out.notCompared.push(duty); continue; }
       // A no-op had nothing to do, so the Global Keeper planning nothing for it is correct; it may still match.
       const hit = (byKey.get(`${d.kind}:${d.token}`) ?? []).find((e) => covers(e, duty.atMs, input.skewMs));
-      if (hit) served.add(hit.target_id);
+      // Round 2 (L5): a no-op served nothing, so it does not take a GK target out of `extra`.
       if (!d.proved) { out.noop.push(duty); continue; }
+      if (hit) served.add(hit.target_id);
       // H22a: the Global Keeper never sends for a quarantined launch, though its queued target stays open (review
       // round 1, finding 1), so a duty on one is missed whatever the history shows.
       if (d.quarantined) out.missed.push({ ...duty, reason: "quarantined" });
-      else if (!running(input.uptime, duty.atMs, input.skewMs)) out.uncovered.push(duty);
+      else if (!running(input.uptime, duty.atMs)) out.uncovered.push(duty);
+      // Round 2 (M3): an open target the price gate held back at that moment (last_error set at or before the duty
+      // and not cleared by a later read) is work the GK would not have sent then: withheld, a difference.
+      else if (hit && hit.gate_error != null && hit.gate_at != null && hit.gate_at <= duty.atMs)
+        out.withheld.push({ ...duty, targetId: hit.target_id, gate: hit.gate_error });
       else if (hit) out.matched.push({ ...duty, targetId: hit.target_id });
       else out.missed.push({ ...duty, reason: "no-episode" });
     }
