@@ -4,10 +4,9 @@ pre-handoff Lows 11 and 13). Python 3 standard library only; offline (one file r
 Used by preflight.py (offline problems) and tools/portal9-deploy (refused before every subcommand). It is also the ONE
 source of the forge gate's pins (2026-10-06 (j), M's ruling 1): `python3 tools/deploy-config/arc_constants.py
 --write-sol` generates contracts-portal9/script/Portal9ArcConstants.sol (chain id, the six config addresses below, the
-canary's Permit2, and the canonical safeChecks rows the gate reads), `_requireReady` compares the config to it, and
-test_arc_constants.py fails while the committed file differs from what this module generates. The quotes, factories,
-pools, baskets and Zap whitelist are pinned here only: the gate does not read them (the Safe bundles do, and
-tools/portal9-deploy refuses a mismatch before `bundle`).
+canary's Permit2, the canonical safeChecks rows the gate reads, and (round 2) the measured tables the Safe bundles
+send), `_requireArcPins` (every forge entry point) and `_requireMeasuredPins` (Portal9SafeBundle) compare the config
+to it, and test_arc_constants.py fails while the committed file differs from what this module generates.
 
 Sources (each value is copied from one, and test_arc_constants.py re-reads the source):
   SPEC_HEADER   docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md, header table, row "Chain": PoolManager,
@@ -212,8 +211,141 @@ def solidity():
           f"        (v, h) = (new string[]({len(proxies)}), new bytes32[]({len(proxies)}));"]
     for i, (v, h) in enumerate(proxies):
         o.append(f'        (v[{i}], h[{i}]) = ("{v}", {h.lower()});')
-    o += ["    }", "}", ""]
+    o += ["    }"]
+    o += _sol_measured()
+    o += ["}", ""]
     return "\n".join(o)
+
+
+def _sol_measured():
+    """(j) round 2: the measured values the configure and basket bundles send on chain, for `_requireMeasuredPins`."""
+    q = measure.QUOTE_ORDER
+    o = ["",
+         "    /// @notice (j) review round 2: what the Safe bundles send on chain, measured (measure.py; arc_constants.py",
+         "    ///         quote_fields / expected_pools / expected_zap), checked by `_requireMeasuredPins`.",
+         "    struct Quote {",
+         "        string symbol;",
+         "        address token;",
+         "        bool isUsd;",
+         "        bool admitAtDeploy;",
+         "        uint8 flags;",
+         "        uint16 maxDeviationBps;",
+         "    }",
+         "",
+         "    struct PricePool {",
+         "        uint256 quote; // index into quotes()",
+         "        address factory;",
+         "        address pool;",
+         "        address currency0;",
+         "        address currency1;",
+         "        uint24 fee;",
+         "        int24 tickSpacing;",
+         "    }",
+         "",
+         "    struct Venue {",
+         "        string kind;",
+         "        address factory;",
+         "    }",
+         "",
+         "    struct DexFactory {",
+         "        string kind;",
+         "        address factory;",
+         "        uint8 kindId;",
+         "    }",
+         "",
+         "    struct Basket {",
+         "        string symbol;",
+         "        address[] constituents;",
+         "    }",
+         "",
+         "    /// @notice The quotes in `quoteOrder` (measure.py QUOTE_ORDER), each with its admission fields.",
+         "    function quotes() internal pure returns (Quote[] memory q) {",
+         f"        q = new Quote[]({len(q)});"]
+    for i, sym in enumerate(q):
+        f = quote_fields(sym)
+        o.append(f'        q[{i}] = Quote("{sym}", {eip55(measure.QUOTES[sym])}, {str(f["isUsd"]).lower()}, '
+                 f'{str(f["admitAtDeploy"]).lower()}, {f["flags"]}, {f["maxDeviationBps"]});')
+    pools = [(i, p) for i, sym in enumerate(q) for p in expected_pools(sym)]
+    o += ["    }",
+          "",
+          "    /// @notice Every quote's price pools in `quotes()` order, then ROUTES order (measure.py ROUTES, VENUE).",
+          "    function pricePools() internal pure returns (PricePool[] memory p) {",
+          f"        p = new PricePool[]({len(pools)});"]
+    for j, (i, p) in enumerate(pools):
+        k = p["v4Key"]
+        o.append(f'        p[{j}] = PricePool({i}, {eip55(p["factory"])}, {eip55(p["pool"])}, {eip55(k["currency0"])}, '
+                 f'{eip55(k["currency1"])}, {k["fee"]}, {k["tickSpacing"]});')
+    venues = list(measure.VENUE.values())
+    o += ["    }",
+          "",
+          "    /// @notice `priceVenues`, in measure.py's order.",
+          "    function priceVenues() internal pure returns (Venue[] memory v) {",
+          f"        v = new Venue[]({len(venues)});"]
+    for i, (kind, factory) in enumerate(venues):
+        o.append(f'        v[{i}] = Venue("{kind}", {eip55(factory)});')
+    o += ["    }",
+          "",
+          "    /// @notice `line.dexFactories`, in measure.py's order (kindId: ArgusV6Types VenueKind).",
+          "    function dexFactories() internal pure returns (DexFactory[] memory d) {",
+          f"        d = new DexFactory[]({len(DEX_FACTORY)});"]
+    for i, (kind, factory) in enumerate(DEX_FACTORY.items()):
+        o.append(f'        d[{i}] = DexFactory("{kind}", {eip55(factory)}, {DEX_KIND_ID[kind]});')
+    o += ["    }",
+          "",
+          "    /// @notice The standard baskets' symbols and constituent addresses (measure.py STANDARD_BASKETS).",
+          "    function baskets() internal pure returns (Basket[] memory b) {",
+          f"        b = new Basket[]({len(measure.STANDARD_BASKETS)});"]
+    for i, (_, sym, cs) in enumerate(measure.STANDARD_BASKETS):
+        o.append(f"        b[{i}].symbol = \"{sym}\";")
+        o.append(f"        b[{i}].constituents = new address[]({len(cs)});")
+        for j, c in enumerate(cs):
+            o.append(f"        b[{i}].constituents[{j}] = {eip55(measure.QUOTES[c])};")
+    zap = expected_zap()
+    o += ["    }",
+          "",
+          "    /// @notice `zapPoolWhitelist`: each basket constituent's primary pool (arc_constants.py expected_zap).",
+          "    function zapPoolWhitelist() internal pure returns (address[] memory z) {",
+          f"        z = new address[]({len(zap)});"]
+    for i, a in enumerate(zap):
+        o.append(f"        z[{i}] = {eip55(a)};")
+    o += ["    }"]
+    return o
+
+
+# ---------------------------------------------------------------- the measured pins, one definition ((j) round 2)
+# infra_problems (Python) and the generated Solidity (`_requireMeasuredPins`, run by Portal9SafeBundle) both read these.
+def quote_fields(sym):
+    """The admission fields the configure bundle sends for `sym` (admitQuote / setPricePools), as measure.py writes."""
+    return {"isUsd": sym == "USDC", "kind": "TOKEN", "admitAtDeploy": sym not in measure.NOT_AT_DEPLOY,
+            "flags": measure.FLAG_FEE_ON_TRANSFER if sym == "ARGUS" else 0,
+            "maxDeviationBps": measure.ROUTES[sym]["maxDeviationBps"] if sym in measure.ROUTES else 0}
+
+
+def expected_pools(sym):
+    """Each price pool of `sym`, in ROUTES order: venue kind, factory, pool, the full v4Key (zero for v3 / Aero pools)
+    and, for a v4 pool, its pool id."""
+    out = []
+    for venue, ref in measure.ROUTES.get(sym, {"pools": []})["pools"]:
+        kind, factory = measure.VENUE[venue]
+        if venue == "V4":
+            fee, spacing = ref
+            pid, c0, c1 = measure.v4_pool_id(measure.QUOTES[sym], fee, spacing)
+            out.append({"venue": venue, "kind": kind, "factory": factory, "pool": ZERO, "poolId": pid,
+                        "v4Key": {"currency0": c0, "currency1": c1, "fee": fee, "tickSpacing": spacing, "hooks": ZERO}})
+        else:
+            out.append({"venue": venue, "kind": kind, "factory": factory, "pool": ref, "poolId": None,
+                        "v4Key": {"currency0": ZERO, "currency1": ZERO, "fee": 0, "tickSpacing": 0, "hooks": ZERO}})
+    return out
+
+
+def expected_zap():
+    """The Zap whitelist: each standard basket constituent's primary pool, first occurrence order."""
+    want = []
+    for _, _, cs in measure.STANDARD_BASKETS:
+        for c in cs:
+            if c != "USDC" and measure.ROUTES[c]["pools"][0][1] not in want:
+                want.append(measure.ROUTES[c]["pools"][0][1])
+    return want
 
 
 def infra_problems(cfg, script=CANARY_SCRIPT):
@@ -256,9 +388,7 @@ def _infra_problems(cfg, script):
             add(f".quotes.{sym} is not an object")
             continue
         # Round 2: the admission fields the Safe bundle sends (admitQuote), as measure.py writes them.
-        fields = {"isUsd": sym == "USDC", "kind": "TOKEN", "admitAtDeploy": sym not in measure.NOT_AT_DEPLOY,
-                  "flags": measure.FLAG_FEE_ON_TRANSFER if sym == "ARGUS" else 0,
-                  "maxDeviationBps": measure.ROUTES[sym]["maxDeviationBps"] if sym in measure.ROUTES else 0}
+        fields = quote_fields(sym)
         for k, w in fields.items():
             if type(q.get(k)) is not type(w) or q.get(k) != w:
                 add(f".quotes.{sym}.{k} is {q.get(k)!r}, not {w!r} (measure.py)")
@@ -270,8 +400,8 @@ def _infra_problems(cfg, script):
         if len(pools) != len(routes):
             add(f".quotes.{sym}.pricePools has {len(pools)} pool(s), not measure.py's {len(routes)} (ROUTES)")
             continue
-        for i, ((venue, ref), pool) in enumerate(zip(routes, pools)):
-            kind, factory = measure.VENUE[venue]
+        for i, ((venue, ref), pool, exp) in enumerate(zip(routes, pools, expected_pools(sym))):
+            kind, factory = exp["kind"], exp["factory"]
             at = f".quotes.{sym}.pricePools[{i}]"
             if not isinstance(pool, dict) or pool.get("venue") != kind:
                 add(f"{at}.venue is {pool.get('venue') if isinstance(pool, dict) else pool!r}, not {kind} (ROUTES)")
@@ -283,15 +413,13 @@ def _infra_problems(cfg, script):
             if venue == "V4":
                 # Round-1 M1: forge builds the PoolKey from v4Key (Portal9SafeBundle._specs), not from poolId, so the
                 # key itself is pinned: the currencies, fee and tick spacing measure.py derives, no hook, no address.
-                fee, spacing = ref
-                pid, c0, c1 = measure.v4_pool_id(measure.QUOTES[sym], fee, spacing)
-                want_key = {"currency0": c0, "currency1": c1, "fee": fee, "tickSpacing": spacing, "hooks": ZERO}
+                pid, want_key = exp["poolId"], exp["v4Key"]
                 if not _same(pool.get("poolId"), measure.SPEC_V4_IDS.get(sym, "")) or not _same(pid, pool.get("poolId")):
                     add(f"{at}.poolId is {pool.get('poolId')!r}, not {measure.SPEC_V4_IDS.get(sym)} (SPEC_V4_IDS)")
                 if not _same(pool.get("pool"), ZERO):
                     add(f"{at}.pool is {pool.get('pool')!r}, not the zero address (a v4 pool is keyed, not addressed)")
             else:
-                want_key = {"currency0": ZERO, "currency1": ZERO, "fee": 0, "tickSpacing": 0, "hooks": ZERO}
+                want_key = exp["v4Key"]
                 if not _same(pool.get("pool"), ref):
                     add(f"{at}.pool is {pool.get('pool')!r}, not {ref} (measure.py ROUTES)")
             for k, want in want_key.items():
@@ -333,11 +461,7 @@ def _infra_problems(cfg, script):
             if not (isinstance(got, list) and len(got) == len(cs) and all(_same(g, measure.QUOTES[c])
                                                                            for g, c in zip(got, cs))):
                 add(f".baskets[{i}].constituentAddresses is {got!r}, not {[measure.QUOTES[c] for c in cs]} ({sym})")
-    want_zap = []
-    for _, _, cs in measure.STANDARD_BASKETS:
-        for c in cs:
-            if c != "USDC" and measure.ROUTES[c]["pools"][0][1] not in want_zap:
-                want_zap.append(measure.ROUTES[c]["pools"][0][1])
+    want_zap = expected_zap()
     zap = cfg.get("zapPoolWhitelist")
     if not (isinstance(zap, list) and len(zap) == len(want_zap) and all(_same(z, w) for z, w in zip(zap, want_zap))):
         add(f"zapPoolWhitelist is {zap!r}, not {want_zap} (each basket constituent's primary pool, measure.py)")

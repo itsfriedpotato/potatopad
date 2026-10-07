@@ -46,4 +46,103 @@ library Portal9ArcConstants {
         (v[0], h[0]) = ("1.4.1", 0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c);
         (v[1], h[1]) = ("1.5.0", 0x4e381985ca68b3e5d27b4425fa581c19cf33146d3f887a3cfca96f55528ea46f);
     }
+
+    /// @notice (j) review round 2: what the Safe bundles send on chain, measured (measure.py; arc_constants.py
+    ///         quote_fields / expected_pools / expected_zap), checked by `_requireMeasuredPins`.
+    struct Quote {
+        string symbol;
+        address token;
+        bool isUsd;
+        bool admitAtDeploy;
+        uint8 flags;
+        uint16 maxDeviationBps;
+    }
+
+    struct PricePool {
+        uint256 quote; // index into quotes()
+        address factory;
+        address pool;
+        address currency0;
+        address currency1;
+        uint24 fee;
+        int24 tickSpacing;
+    }
+
+    struct Venue {
+        string kind;
+        address factory;
+    }
+
+    struct DexFactory {
+        string kind;
+        address factory;
+        uint8 kindId;
+    }
+
+    struct Basket {
+        string symbol;
+        address[] constituents;
+    }
+
+    /// @notice The quotes in `quoteOrder` (measure.py QUOTE_ORDER), each with its admission fields.
+    function quotes() internal pure returns (Quote[] memory q) {
+        q = new Quote[](7);
+        q[0] = Quote("USDC", 0x3600000000000000000000000000000000000000, true, true, 0, 0);
+        q[1] = Quote("EURC", 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1, false, true, 0, 25);
+        q[2] = Quote("cirBTC", 0x171A4217b86A807A64eB94757Db6849fb4bDbAA0, false, true, 0, 25);
+        q[3] = Quote("XAUM", 0x178b01f61CBeA1D2a5581Fe1621Be607835EC349, false, false, 0, 0);
+        q[4] = Quote("WETH", 0x128cC466B61f542da60c70e3aA11c10e19B84EDB, false, true, 0, 0);
+        q[5] = Quote("ARGUS", 0xeCe5cA8bf9220718E5727754026757512212cb3c, false, true, 2, 500);
+        q[6] = Quote("GBPA", 0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b, false, false, 0, 0);
+    }
+
+    /// @notice Every quote's price pools in `quotes()` order, then ROUTES order (measure.py ROUTES, VENUE).
+    function pricePools() internal pure returns (PricePool[] memory p) {
+        p = new PricePool[](9);
+        p[0] = PricePool(1, 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03, 0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
+        p[1] = PricePool(1, 0x8366a39CC670B4001A1121B8F6A443A643e40951, 0x0000000000000000000000000000000000000000, 0x3600000000000000000000000000000000000000, 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1, 500, 10);
+        p[2] = PricePool(2, 0xf0db7b58379503491d857dB50AC9ece64c653918, 0x82916bee18fCEF517B26C72d7Cb5F13694E1dB41, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
+        p[3] = PricePool(2, 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03, 0xd945cAEe4635BcD7FB8A9fA74dC1D0c4C1472782, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
+        p[4] = PricePool(3, 0xf0db7b58379503491d857dB50AC9ece64c653918, 0x5E82892d361A6C680027A97da2280064B8FC8A52, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
+        p[5] = PricePool(4, 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03, 0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
+        p[6] = PricePool(5, 0xf0db7b58379503491d857dB50AC9ece64c653918, 0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
+        p[7] = PricePool(5, 0x8366a39CC670B4001A1121B8F6A443A643e40951, 0x0000000000000000000000000000000000000000, 0x3600000000000000000000000000000000000000, 0xeCe5cA8bf9220718E5727754026757512212cb3c, 9850, 99);
+        p[8] = PricePool(6, 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03, 0x5e9331bf2731887556F7064CEBCA00BA6d0b02AE, 0x0000000000000000000000000000000000000000, 0x0000000000000000000000000000000000000000, 0, 0);
+    }
+
+    /// @notice `priceVenues`, in measure.py's order.
+    function priceVenues() internal pure returns (Venue[] memory v) {
+        v = new Venue[](3);
+        v[0] = Venue("UNI_V3_TWAP", 0xf0db7b58379503491d857dB50AC9ece64c653918);
+        v[1] = Venue("AERO_LITE_TWAP", 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03);
+        v[2] = Venue("UNI_V4_SPOT", 0x8366a39CC670B4001A1121B8F6A443A643e40951);
+    }
+
+    /// @notice `line.dexFactories`, in measure.py's order (kindId: ArgusV6Types VenueKind).
+    function dexFactories() internal pure returns (DexFactory[] memory d) {
+        d = new DexFactory[](3);
+        d[0] = DexFactory("V3_FEE", 0xf0db7b58379503491d857dB50AC9ece64c653918, 1);
+        d[1] = DexFactory("CL_TICKSPACING", 0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03, 2);
+        d[2] = DexFactory("V2", 0x89e5DB8B5aA49aA85AC63f691524311AEB649eba, 0);
+    }
+
+    /// @notice The standard baskets' symbols and constituent addresses (measure.py STANDARD_BASKETS).
+    function baskets() internal pure returns (Basket[] memory b) {
+        b = new Basket[](2);
+        b[0].symbol = "bUSDC-EURC";
+        b[0].constituents = new address[](2);
+        b[0].constituents[0] = 0x3600000000000000000000000000000000000000;
+        b[0].constituents[1] = 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1;
+        b[1].symbol = "bUSDC-ARGUS";
+        b[1].constituents = new address[](2);
+        b[1].constituents[0] = 0x3600000000000000000000000000000000000000;
+        b[1].constituents[1] = 0xeCe5cA8bf9220718E5727754026757512212cb3c;
+    }
+
+    /// @notice `zapPoolWhitelist`: each basket constituent's primary pool (arc_constants.py expected_zap).
+    function zapPoolWhitelist() internal pure returns (address[] memory z) {
+        z = new address[](2);
+        z[0] = 0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa;
+        z[1] = 0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02;
+    }
 }

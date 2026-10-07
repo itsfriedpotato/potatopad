@@ -72,6 +72,20 @@ class GeneratedSolidity(unittest.TestCase):
             ac.SOL_PATH = real
             os.remove(f.name)
 
+    def test_the_measured_tables_are_in_the_solidity(self):
+        """Round 2: `_requireMeasuredPins`' tables are measure.py's values, through the same helpers infra_problems uses."""
+        sol = ac.solidity()
+        for i, s in enumerate(measure.QUOTE_ORDER):
+            f = ac.quote_fields(s)
+            self.assertIn(f'q[{i}] = Quote("{s}", {ac.eip55(measure.QUOTES[s])}, {str(f["isUsd"]).lower()}, '
+                          f'{str(f["admitAtDeploy"]).lower()}, {f["flags"]}, {f["maxDeviationBps"]});', sol)
+        self.assertEqual(sol.count("PricePool("), sum(len(ac.expected_pools(s)) for s in measure.QUOTE_ORDER) + 0)
+        for z in ac.expected_zap():
+            self.assertIn(ac.eip55(z), sol)
+        c = load("portal9-deploy-config.json")
+        self.assertEqual(c["zapPoolWhitelist"], ac.expected_zap())
+        self.assertEqual(c["quoteOrder"], measure.QUOTE_ORDER)
+
     def test_every_pin_and_canonical_row_is_in_the_solidity(self):
         sol = ac.solidity()
         self.assertIn(f"uint256 internal constant CHAIN_ID = {measure.CHAIN_ID};", sol)
@@ -104,6 +118,11 @@ class GeneratedSolidity(unittest.TestCase):
         values = {v.lower()[2:] for _, v, _ in ac.sol_pins()}
         values |= {a.lower()[2:] for a, _, _ in singletons + handlers}
         values |= {h.lower()[2:] for _, _, h in singletons + handlers} | {h.lower()[2:] for _, h in proxies}
+        # round 2: the measured addresses the bundles send (quotes, pools, factories); the zero address excluded
+        values |= {a.lower()[2:] for a in measure.QUOTES.values()} | {z.lower()[2:] for z in ac.expected_zap()}
+        values |= {p[k].lower()[2:] for s in measure.QUOTE_ORDER for p in ac.expected_pools(s) for k in ("factory", "pool")}
+        values |= {f.lower()[2:] for f in ac.DEX_FACTORY.values()}
+        values.discard("0" * 40)
         names = sorted(n for n in os.listdir(script) if n.endswith(".sol") and n != os.path.basename(ac.SOL_PATH))
         self.assertIn("Portal9DeployBase.sol", names)
         for name in names:

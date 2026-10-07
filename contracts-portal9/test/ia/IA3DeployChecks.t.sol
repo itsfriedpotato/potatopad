@@ -34,6 +34,11 @@ contract IA3DeployHarness is Portal9DeployBase {
         _requireReady(c);
     }
 
+    /// @dev (j) review round 2: the measured values the Safe bundles send.
+    function requireMeasuredPins(Portal9Cfg memory c) external view {
+        _requireMeasuredPins(c);
+    }
+
     /// @dev (j): the Arc pins alone (chain id, infrastructure addresses, canonical safeChecks rows).
     function requireArcPins(Portal9Cfg memory c) external view {
         _requireArcPins(c);
@@ -1061,26 +1066,6 @@ contract IA3DeployChecksTest is Test {
         h.requireReady(c);
     }
 
-    /// @notice (j) review round 1 M1: the offline entry points (both predictions and the Safe bundle) refuse a config
-    ///         that is not pinned to Arc, before reading the predicted file. Fixture: the committed config with stand-in
-    ///         inputs (so `_requireNonNull` passes) and only the PoolManager changed (test/ia/fixtures/j-unpinned-config.json).
-    function test_J_offlineEntryPointsRefuseAnUnpinnedConfig() public {
-        string memory path = string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.json");
-        string memory tmp = string.concat(vm.projectRoot(), "/test/ia/fixtures/j-unpinned-config.json");
-        Portal9Cfg memory k = h.load(tmp);
-        h.requireNonNull(k); // the inputs alone pass
-        bytes memory err = _pinErr("addresses.poolManager", k.poolManager, ArcK.POOL_MANAGER);
-        address[3] memory scripts = [address(new PredictPortal9Line()), address(new PredictPortal9Portal()), address(new Portal9SafeBundle())];
-        string memory prev = vm.envOr("PORTAL9_CONFIG", path);
-        vm.setEnv("PORTAL9_CONFIG", tmp);
-        for (uint256 i; i < scripts.length; ++i) {
-            (bool ok, bytes memory r) = scripts[i].call(abi.encodeWithSignature("run()"));
-            assertFalse(ok, vm.toString(i));
-            assertEq(r, abi.encodeWithSignature("Error(string)", string(err)), vm.toString(i));
-        }
-        vm.setEnv("PORTAL9_CONFIG", prev);
-    }
-
     /// @notice (j): `addresses.create2Deployer` other than the canonical CREATE2 deployer (spec §10) is refused.
     function test_J_gateRefusesAnotherCreate2Deployer() public {
         Portal9Cfg memory c = _cfg(address(_goodSafe()));
@@ -1233,6 +1218,121 @@ contract IA3DeployChecksTest is Test {
         assertEq(ArcK.PERMIT2, 0x000000000022D473030F116dDEE9F6B43aC78BA3);
     }
 
+    // ================================================================ (j) offline entry points (env: run from IAM2)
+    function _fixture(string memory name) internal view returns (string memory) {
+        return string.concat(vm.projectRoot(), "/test/ia/fixtures/", name);
+    }
+
+    function _runRefuses(address[] memory scripts, string memory config, bytes memory err) internal {
+        string memory prev =
+            vm.envOr("PORTAL9_CONFIG", string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.json"));
+        vm.setEnv("PORTAL9_CONFIG", config);
+        for (uint256 i; i < scripts.length; ++i) {
+            (bool ok, bytes memory r) = scripts[i].call(abi.encodeWithSignature("run()"));
+            assertFalse(ok, vm.toString(i));
+            assertEq(r, abi.encodeWithSignature("Error(string)", string(err)), vm.toString(i));
+        }
+        vm.setEnv("PORTAL9_CONFIG", prev);
+    }
+
+    /// @notice (j) review rounds 1 (M1) and 2: the offline entry points (both predictions and the Safe bundle) refuse
+    ///         a config not pinned to Arc, before reading the predicted file; the Safe bundle also refuses one whose
+    ///         measured values differ. Fixtures: the committed config with stand-in inputs (so `_requireNonNull`
+    ///         passes) and ONE value changed (test/ia/fixtures/j-*.json). Called from
+    ///         `test_IAM2_refusesANullSafeCreationTxWhereverTheSafeIsSet` (the env is process-wide).
+    function _offlineEntryPointsRefuseUnpinnedConfigs() internal {
+        Portal9Cfg memory k = h.load(_fixture("j-unpinned-config.json"));
+        h.requireNonNull(k); // the inputs alone pass
+        address[] memory s3 = new address[](3);
+        (s3[0], s3[1], s3[2]) =
+            (address(new PredictPortal9Line()), address(new PredictPortal9Portal()), address(new Portal9SafeBundle()));
+        _runRefuses(s3, _fixture("j-unpinned-config.json"), _pinErr("addresses.poolManager", k.poolManager, ArcK.POOL_MANAGER));
+        // round 2 L-a: `quotes.USDC.address` is loaded from its own key (deploy.usdc is right in this fixture)
+        k = h.load(_fixture("j-quoteusdc-config.json"));
+        assertEq(k.usdc, ArcK.USDC);
+        _runRefuses(s3, _fixture("j-quoteusdc-config.json"), _pinErr("quotes.USDC.address", k.quoteUsdc, ArcK.USDC));
+        // round 2: the bundle pins what it sends on chain; the predictions do not read it
+        k = h.load(_fixture("j-unmeasured-config.json"));
+        h.useArcCanon(true); // the production safeChecks rows (the fixture's are the committed, canonical ones)
+        h.requireArcPins(k); // every Arc pin passes: only the measured value differs
+        h.useArcCanon(false);
+        address[] memory s1 = new address[](1);
+        s1[0] = address(new Portal9SafeBundle());
+        _runRefuses(s1, _fixture("j-unmeasured-config.json"), bytes(_measuredErr(".zapPoolWhitelist")));
+    }
+
+    function _measuredErr(string memory path) internal pure returns (string memory) {
+        return string.concat("Portal9: config ", path, " is not Arc's measured value (Portal9ArcConstants, (j))");
+    }
+
+    /// @notice (j) review round 2: `_requireMeasuredPins` admits the committed config, and refuses each measured value
+    ///         the Safe bundles send, changed alone: a quote's address, isUsd, admitAtDeploy, flags, band, the quote
+    ///         order, a price pool's factory, pool and v4 key, a venue, a DEX factory and its kind id, a basket
+    ///         constituent, and the Zap whitelist.
+    function test_J_measuredPinsRefuseEachChangedValue() public {
+        Portal9Cfg memory k = h.load(string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.json"));
+        h.requireMeasuredPins(k); // control
+        string memory j = k.json;
+        string[14] memory from = [
+            string('"address": "0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1"'),
+            '"isUsd": false',
+            '"admitAtDeploy": false',
+            '"flags": 2',
+            '"maxDeviationBps": 500',
+            '"quoteOrder": [\n    "USDC",\n    "EURC"',
+            '"pool": "0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC"',
+            '"fee": 9850',
+            '"tickSpacing": 99',
+            '"factory": "0x89e5db8b5aa49aa85ac63f691524311aeb649eba"',
+            '"kindId": 0',
+            '"kind": "UNI_V4_SPOT"',
+            '"0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02"\n  ]',
+            '"constituentAddresses": [\n        "0x3600000000000000000000000000000000000000",\n        "0xeCe5cA8bf9220718E5727754026757512212cb3c"'
+        ];
+        string[14] memory to = [
+            string('"address": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c2"'),
+            '"isUsd": true',
+            '"admitAtDeploy": true',
+            '"flags": 0',
+            '"maxDeviationBps": 5000',
+            '"quoteOrder": [\n    "EURC",\n    "USDC"',
+            '"pool": "0x6f302decb49fb30b2d2c609bdd16e04e7dd096fd"',
+            '"fee": 9851',
+            '"tickSpacing": 98',
+            '"factory": "0x89e5db8b5aa49aa85ac63f691524311aeb649ebb"',
+            '"kindId": 1',
+            '"kind": "UNI_V3_TWAP"',
+            '"0x6a3bacaa6493734c1ac221ebf42cf530a96c1e03"\n  ]',
+            '"constituentAddresses": [\n        "0x3600000000000000000000000000000000000000",\n        "0xece5ca8bf9220718e5727754026757512212cb3d"'
+        ];
+        string[14] memory at = [
+            string(".quotes.EURC.address"),
+            ".quotes.EURC.isUsd",
+            ".quotes.XAUM.admitAtDeploy",
+            ".quotes.ARGUS.flags",
+            ".quotes.ARGUS.maxDeviationBps",
+            ".quoteOrder[0]",
+            ".quotes.WETH.pricePools[0]",
+            ".quotes.ARGUS.pricePools[1]",
+            ".quotes.ARGUS.pricePools[1]",
+            ".line.dexFactories[2]",
+            ".line.dexFactories[2]",
+            ".priceVenues[2]",
+            ".zapPoolWhitelist",
+            ".baskets[1].constituentAddresses"
+        ];
+        for (uint256 i; i < from.length; ++i) {
+            string memory bad = vm.replace(j, from[i], to[i]);
+            assertTrue(keccak256(bytes(bad)) != keccak256(bytes(j)), string.concat("case did not apply: ", vm.toString(i)));
+            k.json = bad;
+            (bool ok, bytes memory r) = address(h).call(abi.encodeCall(h.requireMeasuredPins, (k)));
+            assertFalse(ok, vm.toString(i));
+            assertEq(r, abi.encodeWithSignature("Error(string)", _measuredErr(at[i])), vm.toString(i));
+        }
+        k.json = j;
+        h.requireMeasuredPins(k); // restored
+    }
+
     string internal constant SAFE_CREATION_TX_NULL =
         "Portal9: config addresses.safeCreationTx is null - record the Safe's creation transaction and verify it (tools/portal9-deploy safe-creation) before running (IA-F3b)";
     string internal constant DEPLOY_DIR = "/../docs/portal9/deploy/";
@@ -1289,6 +1389,9 @@ contract IA3DeployChecksTest is Test {
             assertEq(r, abi.encodeWithSignature("Error(string)", SAFE_CREATION_TX_NULL), vm.toString(i));
         }
         vm.setEnv("PORTAL9_CONFIG", prev);
+        // (j) review round 2 M-a: the only other test that sets PORTAL9_CONFIG runs here, in sequence (forge runs a
+        // contract's tests in parallel threads and the environment is process-wide).
+        _offlineEntryPointsRefuseUnpinnedConfigs();
 
         bytes32 tx_ = 0x4c636e7c00000000000000000000000000000000000000000000000000000001;
         assertEq(h.hash('{"t":null}', ".t"), bytes32(0));

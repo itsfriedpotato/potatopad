@@ -1,5 +1,5 @@
 {
- "contract": "Deploy gates (script/Portal9DeployBase.sol): _requireReady / _requireNonNull / _safeChecks / _addr. Pre-handoff review 2026-10-06 (h). (j) M's ruling 1: G21-G39, the Arc pins (_requireArcPins).",
+ "contract": "Deploy gates (script/Portal9DeployBase.sol): _requireReady / _requireNonNull / _safeChecks / _addr. Pre-handoff review 2026-10-06 (h). (j) M's ruling 1: G21-G39, the Arc pins (_requireArcPins); G40-G53, the measured pins (_requireMeasuredPins, review round 2).",
  "file": "script/Portal9DeployBase.sol",
  "tests": [
   "test/ia/IA3DeployChecks.t.sol"
@@ -239,6 +239,90 @@
    "desc": "(j) round 1 M2: quotes.USDC.address pin dropped",
    "find": "        _requirePinned(c.quoteUsdc, ArcK.USDC, \"quotes.USDC.address\");\n",
    "replace": "\n"
+  },
+  {
+   "id": "G40",
+   "desc": "(j) r2: a quoteOrder symbol not compared",
+   "find": "            _requireMeasured(_strEq(order[i], q[i].symbol), string.concat(\".quoteOrder[\", vm.toString(i), \"]\"));",
+   "replace": "            _requireMeasured(true, string.concat(\".quoteOrder[\", vm.toString(i), \"]\"));"
+  },
+  {
+   "id": "G41",
+   "desc": "(j) r2: a quote address not compared",
+   "find": "            _requireMeasured(vm.parseJsonAddress(j, string.concat(p, \".address\")) == q[i].token, string.concat(p, \".address\"));",
+   "replace": "            _requireMeasured(true, string.concat(p, \".address\"));"
+  },
+  {
+   "id": "G42",
+   "desc": "(j) r2: isUsd not compared",
+   "find": "            _requireMeasured(vm.parseJsonBool(j, string.concat(p, \".isUsd\")) == q[i].isUsd, string.concat(p, \".isUsd\"));",
+   "replace": "            _requireMeasured(true, string.concat(p, \".isUsd\"));"
+  },
+  {
+   "id": "G43",
+   "desc": "(j) r2: admitAtDeploy not compared",
+   "find": "                vm.parseJsonBool(j, string.concat(p, \".admitAtDeploy\")) == q[i].admitAtDeploy,",
+   "replace": "                true,"
+  },
+  {
+   "id": "G44",
+   "desc": "(j) r2: flags not compared",
+   "find": "            _requireMeasured(vm.parseJsonUint(j, string.concat(p, \".flags\")) == q[i].flags, string.concat(p, \".flags\"));",
+   "replace": "            _requireMeasured(true, string.concat(p, \".flags\"));"
+  },
+  {
+   "id": "G45",
+   "desc": "(j) r2: maxDeviationBps not compared",
+   "find": "                vm.parseJsonUint(j, string.concat(p, \".maxDeviationBps\")) == q[i].maxDeviationBps,",
+   "replace": "                true,"
+  },
+  {
+   "id": "G46",
+   "desc": "(j) r2: a price pool's pool address not compared",
+   "find": "                        && vm.parseJsonAddress(j, string.concat(p, \".pool\")) == e.pool\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G47",
+   "desc": "(j) r2: a v4 key's fee not compared",
+   "find": "                        && vm.parseJsonUint(j, string.concat(p, \".v4Key.fee\")) == e.fee\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G48",
+   "desc": "(j) r2: a v4 key's tick spacing not compared",
+   "find": "                        && vm.parseJsonInt(j, string.concat(p, \".v4Key.tickSpacing\")) == e.tickSpacing\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G49",
+   "desc": "(j) r2: a price venue's kind not compared",
+   "find": "                _strEq(vm.parseJsonString(j, string.concat(p, \".kind\")), v[i].kind)\n                    && vm.parseJsonAddress(j, string.concat(p, \".factory\")) == v[i].factory,",
+   "replace": "                vm.parseJsonAddress(j, string.concat(p, \".factory\")) == v[i].factory,"
+  },
+  {
+   "id": "G50",
+   "desc": "(j) r2: a DEX factory address not compared",
+   "find": "                    && vm.parseJsonAddress(j, string.concat(p, \".factory\")) == d[i].factory\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G51",
+   "desc": "(j) r2: a DEX kindId not compared",
+   "find": "                    && vm.parseJsonUint(j, string.concat(p, \".kindId\")) == d[i].kindId,",
+   "replace": "                    && true,"
+  },
+  {
+   "id": "G52",
+   "desc": "(j) r2: basket constituents not compared",
+   "find": "                keccak256(abi.encode(vm.parseJsonAddressArray(j, string.concat(p, \".constituentAddresses\"))))\n                    == keccak256(abi.encode(b[i].constituents)),",
+   "replace": "                true,"
+  },
+  {
+   "id": "G53",
+   "desc": "(j) r2: the Zap whitelist not compared",
+   "find": "            keccak256(abi.encode(vm.parseJsonAddressArray(j, \".zapPoolWhitelist\")))\n                == keccak256(abi.encode(ArcK.zapPoolWhitelist())),",
+   "replace": "            true,"
   }
  ]
 }
