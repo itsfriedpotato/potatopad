@@ -319,17 +319,26 @@ class Wiring(Exits):
     def test_N4_main_runs_both_gates_before_the_subcommand(self):
         import sys as _sys
         calls = []
-        saved = (pd.require_build_settings, pd.require_audit_binding, pd.cmd_launchmath, _sys.argv)
+        saved = (pd.require_build_settings, pd.require_audit_binding, pd.require_known_arc, pd.require_arc_rpc,
+                 pd.cmd_launchmath, pd.cmd_safe_creation, _sys.argv)
         pd.require_build_settings = lambda: calls.append("build")
         pd.require_audit_binding = lambda: calls.append("audit")
+        pd.require_known_arc = lambda: calls.append("arc")  # (i) Lows 11, 13
+        pd.require_arc_rpc = lambda u: calls.append("rpc " + u)  # (i) Low 12
         pd.cmd_launchmath = lambda a: calls.append("cmd")
-        _sys.argv = ["portal9-deploy", "launchmath"]
+        pd.cmd_safe_creation = lambda a: calls.append("cmd")
         try:
             with contextlib.redirect_stderr(io.StringIO()):
+                _sys.argv = ["portal9-deploy", "launchmath"]
                 pd.main()
+                self.assertEqual(calls, ["build", "audit", "arc", "cmd"])
+                calls.clear()
+                _sys.argv = ["portal9-deploy", "safe-creation", "--rpc-url", "https://x"]
+                pd.main()
+                self.assertEqual(calls, ["build", "audit", "arc", "rpc https://x", "cmd"])
         finally:
-            pd.require_build_settings, pd.require_audit_binding, pd.cmd_launchmath, _sys.argv = saved
-        self.assertEqual(calls, ["build", "audit", "cmd"])
+            (pd.require_build_settings, pd.require_audit_binding, pd.require_known_arc, pd.require_arc_rpc,
+             pd.cmd_launchmath, pd.cmd_safe_creation, _sys.argv) = saved
 
     def test_N4_artifact_refuses_a_non_frozen_artifact(self):
         import tempfile
@@ -364,6 +373,70 @@ class NoAsserts(Exits):
         with open(TOOL) as f:
             tree = ast.parse(f.read())
         self.assertEqual([n.lineno for n in ast.walk(tree) if isinstance(n, ast.Assert)], [])
+
+    def test_L17_no_deploy_config_module_gates_on_an_assert(self):
+        """(i) Low 17: measure.py (it writes the mainnet config) and every module the gates import: explicit exits."""
+        import ast
+        names = sorted(f for f in os.listdir(HERE) if f.endswith(".py") and not f.startswith("test_"))
+        self.assertIn("measure.py", names)
+        for name in names:
+            with open(os.path.join(HERE, name)) as f:
+                tree = ast.parse(f.read())
+            self.assertEqual([n.lineno for n in ast.walk(tree) if isinstance(n, ast.Assert)], [], name)
+
+
+class KnownArc(Exits):
+    """2026-10-06 (i): the tool's own gates for Lows 11-13 (the forge gate reads these values from the config)."""
+
+    def cfg(self, name="portal9-deploy-config.json"):
+        with open(os.path.join(os.path.dirname(os.path.dirname(HERE)), "docs", "portal9", "deploy", name)) as f:
+            return json.load(f)
+
+    def test_L11_committed_and_rehearsal_configs_pass(self):
+        for name in ("portal9-deploy-config.json", "portal9-deploy-config.anvil.json"):
+            with contextlib.redirect_stderr(io.StringIO()):
+                pd.require_known_arc(self.cfg(name))
+
+    def test_L11_another_router_pool_manager_or_usdc_is_refused(self):
+        for path in (("addresses", "universalRouter"), ("addresses", "poolManager"), ("deploy", "usdc"),
+                     ("quotes", "USDC", "address")):
+            c = self.cfg()
+            o = c
+            for k in path[:-1]:
+                o = o[k]
+            o[path[-1]] = "0x" + "ab" * 20
+            self.refused(pd.require_known_arc, c, want="." + ".".join(path) + " is ")
+        c = self.cfg("portal9-deploy-config.anvil.json")  # the rehearsal is not exempt
+        c["addresses"]["universalRouter"] = "0x" + "ab" * 20
+        self.refused(pd.require_known_arc, c, want="universalRouter")
+
+    def test_L13_a_bad_checksum_is_refused(self):
+        c = self.cfg()
+        c["addresses"]["universalRouter"] = "0x4FcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1"  # one letter's case flipped
+        self.refused(pd.require_known_arc, c, want="fails its EIP-55 checksum")
+
+    def stub(self, chain=5042, fail=False):
+        class R:
+            def call(self, method, params, cache=True):
+                if fail:
+                    raise OSError("connection refused")
+                return hex(chain)
+        return lambda u: R()
+
+    def test_L12_production_rpc_must_be_remote_arc(self):
+        c = self.cfg()
+        ok = dict(version=lambda u: "", rpc=self.stub())
+        pd.require_arc_rpc("https://arc.example", c, **ok)  # control: passes
+        self.refused(pd.require_arc_rpc, "http://127.0.0.1:8545", c, lambda u: "", self.stub(), want="loopback")
+        self.refused(pd.require_arc_rpc, "http://127.1:8545", c, lambda u: "", self.stub(), want="loopback")
+        self.refused(pd.require_arc_rpc, "https://n.lan", c, lambda u: "anvil/v1.7.1", self.stub(), want="local node")
+        self.refused(pd.require_arc_rpc, "https://n.lan", c, lambda u: "", self.stub(chain=1), want="chain id 1")
+        self.refused(pd.require_arc_rpc, "https://n.lan", c, lambda u: "", self.stub(fail=True),
+                     want="did not answer eth_chainId")
+
+    def test_L12_the_rehearsal_reads_its_loopback_fork(self):
+        c = self.cfg("portal9-deploy-config.anvil.json")
+        pd.require_arc_rpc("http://127.0.0.1:8545", c, lambda u: "anvil/v1.7.1", self.stub(chain=1))
 
 
 if __name__ == "__main__":

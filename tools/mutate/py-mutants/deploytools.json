@@ -373,9 +373,9 @@
   {
    "id": "F22",
    "file": "tools/deploy-config/preflight.py",
-   "find": "    for parse in (lambda x: ipaddress.ip_address(x), lambda x: ipaddress.ip_address(int(x, 0))):",
+   "find": "    for parse in (lambda x: ipaddress.ip_address(x), lambda x: ipaddress.ip_address(int(x, 0)),\n                  lambda x: ipaddress.ip_address(socket.inet_aton(x))):",
    "replace": "    for parse in (lambda x: ipaddress.ip_address(x),):",
-   "desc": "N6: integer / hex host spellings admitted"
+   "desc": "N6: integer / hex host spellings admitted (both numeric parsers dropped; (i) added inet_aton, which also reads them)"
   },
   {
    "id": "D21",

@@ -126,12 +126,16 @@ class Offline(unittest.TestCase):
 class StubRpc:
     """eth_* answers from a table; no network."""
 
-    def __init__(self, chain=5042, code="0x6001", calls=None):
-        self.chain, self.code_, self.calls = chain, code, calls or {}
+    def __init__(self, chain=5042, code="0x6001", calls=None, head=pf.R12B_PIN + 10 ** 6):
+        self.chain, self.code_, self.calls, self.head = chain, code, calls or {}, head
 
     def call(self, method, params, cache=True):
         if method == "eth_chainId":
             return hex(self.chain)
+        if method == "eth_blockNumber":
+            if self.head is None:
+                raise RpcError("stub: no head")
+            return hex(self.head)
         if method == "eth_getCode":
             return self.code_
         if method == "eth_call":
@@ -310,6 +314,107 @@ class PreHandoff(unittest.TestCase):
             self.assertIn("REFUSED: PORTAL9_CONFIG is set", out.getvalue())
         finally:
             os.environ.pop("PORTAL9_CONFIG") if old is None else os.environ.__setitem__("PORTAL9_CONFIG", old)
+
+
+class PreHandoffI(unittest.TestCase):
+    """2026-10-06 (i): the pre-handoff Lows fixed in the preflight (11, 13, 14, 15, 20). Offline stubs, no network."""
+
+    def test_L11_each_infrastructure_address_is_pinned(self):
+        evil = addr("evil")
+        for path in (("addresses", "universalRouter"), ("addresses", "poolManager"), ("addresses", "positionManager"),
+                     ("deploy", "usdc"), ("addresses", "create2Deployer"), ("addresses", "argusFeeOnTransferException"),
+                     ("quotes", "USDC", "address"), ("quotes", "EURC", "address")):
+            c = filled()
+            o = c
+            for k in path[:-1]:
+                o = o[k]
+            o[path[-1]] = evil
+            p = pf.offline_problems(c)
+            self.assertTrue(has(p, "." + ".".join(path) + " is '" + evil + "', not "), (path, p))
+        c = filled()
+        c["quotes"]["cirBTC"]["pricePools"][0]["pool"] = evil
+        self.assertTrue(has(pf.offline_problems(c), ".quotes.cirBTC.pricePools[0].pool is"))
+        c = filled()
+        c["priceVenues"][2]["factory"] = evil
+        self.assertTrue(has(pf.offline_problems(c), ".priceVenues[2].factory is"))
+        c = filled()  # pymutate I6 survived without this: a price pool's own factory
+        c["quotes"]["EURC"]["pricePools"][0]["factory"] = evil
+        self.assertTrue(has(pf.offline_problems(c), ".quotes.EURC.pricePools[0].factory is"))
+        c = filled()  # pymutate I8 survived without this: the line's DEX factories
+        c["line"]["dexFactories"][2]["factory"] = evil
+        self.assertTrue(has(pf.offline_problems(c), ".line.dexFactories[2].factory is"))
+
+    def test_L11_a_case_change_of_a_known_value_is_not_a_mismatch(self):
+        c = filled()
+        c["addresses"]["universalRouter"] = c["addresses"]["universalRouter"].lower()
+        self.assertEqual(pf.offline_problems(c), [])
+
+    def test_L13_a_mistyped_mixed_case_address_is_refused(self):
+        def flip_one(a):  # one letter's case flipped: still mixed case, no longer the EIP-55 spelling
+            i = next(i for i, ch in enumerate(a) if i >= 2 and ch.isalpha())
+            return a[:i] + a[i].swapcase() + a[i + 1:]
+        c = filled()
+        c["quotes"]["WETH"]["address"] = flip_one(c["quotes"]["WETH"]["address"])
+        p = pf.offline_problems(c)
+        self.assertTrue(has(p, ".quotes.WETH.address 0x"), p)
+        self.assertTrue(has(p, "fails its EIP-55 checksum"), p)
+        c = filled()
+        c["addresses"]["safe"] = pf.arc_constants.eip55(c["addresses"]["safe"])  # a valid checksum passes
+        self.assertEqual(pf.offline_problems(c), [])
+        c["addresses"]["safe"] = flip_one(c["addresses"]["safe"])
+        self.assertTrue(has(pf.offline_problems(c), ".addresses.safe 0x"))
+        # EIP-55's own test vectors
+        for v in ("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359",
+                  "0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB", "0xD1220A0cf47c7B9Be7A2E6BA89F429762e7b9aDb"):
+            self.assertEqual(pf.arc_constants.eip55(v.lower()), v)
+
+    def test_L13_main_notes_lowercase_inputs_and_still_refuses_only_on_problems(self):
+        c = filled()  # filled() addresses are all lowercase: notes, not problems
+        path = os.path.join(os.environ.get("TMPDIR", "/tmp"), "i-preflight-config.json")
+        with open(path, "w") as f:
+            json.dump(c, f)
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                pf.main(["--config", path])
+            self.assertIn("NOTE: .addresses.safe is all one case", out.getvalue())
+            self.assertIn("NOTE: .line.identitySigners.signers[0] is all one case", out.getvalue())
+            self.assertNotIn("NOTE: .addresses.create2Deployer", out.getvalue())  # pinned by value instead
+            self.assertNotIn("EIP-55", "".join(x for x in out.getvalue().splitlines() if "REFUSED" in x))
+        finally:
+            os.remove(path)
+
+    def test_L14_keeper_or_canary_trader_as_the_deploy_key_is_refused(self):
+        for k in ("keeper", "canaryTrader"):
+            c = filled()
+            c["addresses"][k] = c["addresses"]["deployer"]
+            self.assertTrue(has(pf.offline_problems(c), f"addresses.{k} equals the deployer"), k)
+
+    def test_L15_head_check_that_does_not_hold_is_refused(self):
+        c = filled()
+        self.assertIs(c["headCheck"]["proposedValuesHold"], True)
+        for bad in (False, None, "true", 1):
+            c["headCheck"]["proposedValuesHold"] = bad
+            self.assertTrue(has(pf.offline_problems(c), "proposedValuesHold"), bad)
+        del c["headCheck"]["proposedValuesHold"]
+        self.assertTrue(has(pf.offline_problems(c), "proposedValuesHold"))
+
+    def test_L15_measured_at_block_above_the_head_is_refused(self):
+        c = filled()
+        p = pf.live_problems(c, StubRpc(head=c["measuredAtBlock"] - 1), "https://x", "https://y",
+                             version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(p, "is above the RPC's head"), p)
+        p = pf.live_problems(c, StubRpc(head=c["measuredAtBlock"]), "https://x", "https://y",
+                             version=lambda u: "", rpc2=STUB2)
+        self.assertFalse(has(p, "above the RPC's head"), p)
+        p = pf.live_problems(c, StubRpc(head=None), "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(p, "did not answer eth_blockNumber"), p)
+
+    def test_L20_short_and_octal_loopback_forms_are_refused(self):
+        for u in ("http://127.1:8545", "http://0177.0.0.1:8545", "http://0x7f.1:8545", "http://127.0.1:8545"):
+            self.assertTrue(pf.is_local_host(u), u)
+        for u in ("http://10.1:8545", "https://arc.drpc.org"):
+            self.assertFalse(pf.is_local_host(u), u)
 
 
 if __name__ == "__main__":

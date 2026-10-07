@@ -96,6 +96,12 @@ AUDIT BINDING (PH-2): with the production config (no variant), every subcommand 
 checkout equals it in AUDITED_PATHS (contracts-portal9 foundry.toml / src / script / lib, this tool, tools/deploy-config;
 no untracked files there; every lib/ submodule at its recorded commit). A variant config (the rehearsal) only warns.
 Regression for both: tools/deploy-config/test_portal9_deploy.py.
+KNOWN ARC VALUES (2026-10-06 (i), pre-handoff Lows 11-13): every subcommand also refuses a config whose PoolManager,
+PositionManager, Universal Router, USDC, CREATE2 deployer, quotes, factories or pools differ from Arc's known values,
+or whose canary script's PERMIT2 differs (tools/deploy-config/arc_constants.py, sources cited there), or any mixed-case
+address that fails EIP-55; and with --rpc-url, for the production config, an RPC that is a loopback host, a local
+node (anvil / hardhat / ganache) or not chain 5042. The forge gate does not compare these to constants (it reads them
+from the config), so this is the gate in front of it.
 """
 import argparse
 import hashlib
@@ -111,6 +117,8 @@ PROJ = os.path.join(REPO, "contracts-portal9")
 sys.path.insert(0, os.path.join(HERE, "deploy-config"))
 from rpc import Rpc, keccak256  # noqa: E402  (pure-Python keccak-256, stdlib only)
 import safe_creation  # noqa: E402  (IA-F3b)
+import arc_constants  # noqa: E402  ((i) Lows 11, 13)
+import preflight  # noqa: E402  ((i) Low 12: its local-node tests)
 
 DEPLOY = os.path.join(REPO, "docs", "portal9", "deploy")
 CONFIG = os.environ.get("PORTAL9_CONFIG", os.path.join(DEPLOY, "portal9-deploy-config.json"))
@@ -306,6 +314,48 @@ def require_audit_binding(cfg=None):
     if bad:
         sys.exit("portal9-deploy: REFUSING: this checkout is not the audited commit (PH-2):\n  - " + "\n  - ".join(bad))
     print(f"portal9-deploy: checkout equals AUDIT {audit} in {len(AUDITED_PATHS)} audited paths", file=sys.stderr)
+
+
+def require_known_arc(cfg=None):
+    """(i) Lows 11 and 13: every infrastructure address is Arc's known value (arc_constants.py: the spec header's
+    PoolManager / PositionManager / Universal Router / Permit2, USDC, the quotes, factories and pools), and every
+    mixed-case address passes EIP-55. Any config, the rehearsal's too (it forks Arc, so it holds the same values)."""
+    if cfg is None:
+        with open(CONFIG) as f:
+            cfg = json.load(f)
+    bad = arc_constants.infra_problems(cfg) + arc_constants.eip55_problems(cfg)[0]
+    if bad:
+        sys.exit("portal9-deploy: REFUSING: the config is not pinned to Arc's known addresses ((i), arc_constants.py):"
+                 "\n  - " + "\n  - ".join(bad))
+    notes = arc_constants.eip55_problems(cfg)[1]
+    if notes:
+        print(f"portal9-deploy: note: {len(notes)} address(es) in the config are all one case (no EIP-55 checksum); "
+              "tools/deploy-config/preflight.py lists the inputs among them", file=sys.stderr)
+
+
+def require_arc_rpc(url, cfg=None, version=preflight.client_version, rpc=lambda u: Rpc(endpoints=[u])):
+    """(i) Low 12: --rpc-url is Arc mainnet and not a local node (the preflight's tests, run here too, so `check`,
+    `bundle`, `safe-creation` and `etherscan-launch` never read a fork for the production config). A rehearsal config
+    (`_standIns`) reads its loopback fork by design and is exempt."""
+    if cfg is None:
+        with open(CONFIG) as f:
+            cfg = json.load(f)
+    if is_rehearsal(cfg):
+        return
+    bad = []
+    if preflight.is_local_host(url):
+        bad.append(f"{url} is a loopback address (a local node), not Arc mainnet")
+    v = version(url)
+    if v.lower().startswith(preflight.LOCAL_CLIENTS):
+        bad.append(f"{url} is a local node ({v}), not Arc mainnet")
+    try:
+        cid = int(rpc(url).call("eth_chainId", [], cache=False), 16)
+        if cid != preflight.ARC_CHAIN_ID:
+            bad.append(f"{url} answers chain id {cid}, not Arc mainnet {preflight.ARC_CHAIN_ID}")
+    except Exception as e:  # noqa: BLE001  (no answer is a refusal, never a skip)
+        bad.append(f"{url} did not answer eth_chainId: {e}")
+    if bad:
+        sys.exit("portal9-deploy: REFUSING --rpc-url ((i) Low 12):\n  - " + "\n  - ".join(bad))
 
 
 SAFE_NONCE = None  # IA-F3b: --safe-nonce, passed to forge as PORTAL9_SAFE_NONCE (gate check 14)
@@ -685,6 +735,9 @@ def main():
         globals()["SAFE_NONCE"] = a.safe_nonce
     require_build_settings()  # IA-F3 (V-A-07): every subcommand builds or reads a build
     require_audit_binding()  # PH-2: the production config builds from $AUDIT only
+    require_known_arc()  # (i) Lows 11, 13: infrastructure addresses pinned to Arc's known values, EIP-55
+    if getattr(a, "rpc_url", None):
+        require_arc_rpc(a.rpc_url)  # (i) Low 12: never a local node for the production config
     print(f"portal9-deploy: config {os.path.relpath(os.path.abspath(CONFIG), REPO)}, predicted "
           f"{os.path.relpath(os.path.abspath(PREDICTED), REPO)}", file=sys.stderr)
     a.f(a)

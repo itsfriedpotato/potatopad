@@ -488,7 +488,8 @@ def measure(rpc, block, log_progress=True):
         for i, (kind, ref) in enumerate(route["pools"]):
             if kind == "V4":
                 pid, c0, c1 = v4_pool_id(QUOTES[q], *ref)
-                assert pid == SPEC_V4_IDS[q], (q, pid)
+                if pid != SPEC_V4_IDS[q]:
+                    raise SystemExit(f"measure.py: {(q, pid)}")
                 v4_pools.append((q, i, pid, ref, c0, c1))
             else:
                 twap_pools.append((q, i, kind, ref))
@@ -653,9 +654,11 @@ def measure_safe_proxies(rpc, block):
     creation_topics = [topic("ProxyCreation(address,address)"), topic("ProxyCreationL2(address,address,bytes,uint256)")]
     out = []
     for ver, factory, fch in SAFE_PROXY_FACTORIES:
-        assert ver in SAFE_VERSIONS, f"factory {factory}: {ver} is not an admitted Safe version {SAFE_VERSIONS}"
+        if ver not in SAFE_VERSIONS:
+            raise SystemExit(f"measure.py: factory {factory}: {ver} is not an admitted Safe version {SAFE_VERSIONS}")
         got = _code_hash(rpc, factory, block)
-        assert got == fch, f"SafeProxyFactory v{ver} {factory}: code hash {got} at block {block}, not canonical {fch}"
+        if got != fch:
+            raise SystemExit(f"measure.py: SafeProxyFactory v{ver} {factory}: code hash {got} at block {block}, not canonical {fch}")
         raw = bytes.fromhex(rpc.eth_call(factory, selector("proxyCreationCode()"), block)[2:])
         creation = raw[64:64 + int.from_bytes(raw[32:64], "big")]
         derived = set()
@@ -664,7 +667,8 @@ def measure_safe_proxies(rpc, block):
                 continue
             rt = rpc.call("eth_call", [{"data": "0x" + creation.hex() + addr_word(s).hex()}, hex(block)])
             derived.add("0x" + keccak256(bytes.fromhex(rt[2:])).hex())
-        assert len(derived) == 1, f"v{ver}: the factory's proxy runtime differs by singleton: {derived}"
+        if len(derived) != 1:
+            raise SystemExit(f"measure.py: v{ver}: the factory's proxy runtime differs by singleton: {derived}")
         h = derived.pop()
         print(f"  safe proxy     v{ver} factory {factory} code hash {got[:18]}... = canonical; its proxyCreationCode "
               f"deploys runtime {h}")
@@ -674,15 +678,19 @@ def measure_safe_proxies(rpc, block):
             if sver != ver:
                 continue
             logs = rpc.logs(factory, [creation_topics, "0x" + "00" * 12 + proxy[2:].lower()], created, created)
-            assert logs, f"v{ver} sample {proxy}: no ProxyCreation log from {factory} at block {created}"
+            if not logs:
+                raise SystemExit(f"measure.py: v{ver} sample {proxy}: no ProxyCreation log from {factory} at block {created}")
             at = max(block, created)
             ph = _code_hash(rpc, proxy, at)
             s0 = "0x" + hex(rpc.storage(proxy, 0, at))[2:].rjust(40, "0")
-            assert ph == h, f"v{ver} sample {proxy}: code hash {ph} at block {at}, not the factory's runtime {h}"
-            assert s0 in singletons, f"v{ver} sample {proxy}: slot 0 {s0} is not a v{ver} singleton"
+            if ph != h:
+                raise SystemExit(f"measure.py: v{ver} sample {proxy}: code hash {ph} at block {at}, not the factory's runtime {h}")
+            if s0 not in singletons:
+                raise SystemExit(f"measure.py: v{ver} sample {proxy}: slot 0 {s0} is not a v{ver} singleton")
             samples.append({"proxy": proxy, "singleton": s0, "createdAtBlock": created, "readAtBlock": at})
             print(f"    proxy {proxy} (created {created:,}, singleton {s0[:10]}...) code hash = {h[:18]}...")
-        assert samples, f"v{ver}: no real proxy sample to confirm the factory's runtime"
+        if not samples:
+            raise SystemExit(f"measure.py: v{ver}: no real proxy sample to confirm the factory's runtime")
         out.append((ver, factory, fch, h, samples))
     return out
 
@@ -692,23 +700,30 @@ def measure_safe(rpc, block):
     `block` (read-only); refuses unless VERSION() is the recorded one and the code hash is the canonical deployment's.
     IA-F3 (V-A-02): and each version's SafeProxy runtime code hash (measure_safe_proxies)."""
     for name, a, ver, ch in SAFE_SINGLETONS:
-        assert ver in SAFE_VERSIONS, f"{name} {a}: {ver} is not an admitted Safe version {SAFE_VERSIONS}"
+        if ver not in SAFE_VERSIONS:
+            raise SystemExit(f"measure.py: {name} {a}: {ver} is not an admitted Safe version {SAFE_VERSIONS}")
         raw = bytes.fromhex(rpc.eth_call(a, selector("VERSION()"), block)[2:])
         n = int.from_bytes(raw[32:64], "big") if len(raw) >= 64 else 0
         v = raw[64:64 + n].decode()
-        assert v == ver, f"{name} {a}: VERSION() = {v!r} at block {block}, not {ver}"
+        if v != ver:
+            raise SystemExit(f"measure.py: {name} {a}: VERSION() = {v!r} at block {block}, not {ver}")
         got = _code_hash(rpc, a, block)
-        assert got == ch, f"{name} {a}: code hash {got} at block {block}, not the canonical v{ver} {ch}"
+        if got != ch:
+            raise SystemExit(f"measure.py: {name} {a}: code hash {got} at block {block}, not the canonical v{ver} {ch}")
         print(f"  safe singleton {name:7} v{v} {a} code hash {got[:18]}... = canonical")
     for name, a, ver, ch in SAFE_FALLBACK_HANDLERS:
-        assert ver in SAFE_VERSIONS, f"{name} {a}: {ver} is not an admitted Safe version {SAFE_VERSIONS}"
+        if ver not in SAFE_VERSIONS:
+            raise SystemExit(f"measure.py: {name} {a}: {ver} is not an admitted Safe version {SAFE_VERSIONS}")
         got = _code_hash(rpc, a, block)
-        assert got == ch, f"{name} {a}: code hash {got} at block {block}, not the canonical v{ver} {ch}"
+        if got != ch:
+            raise SystemExit(f"measure.py: {name} {a}: code hash {got} at block {block}, not the canonical v{ver} {ch}")
         print(f"  safe handler   v{ver} {a} code hash {got[:18]}... = canonical")
     for ver, a, ch in SAFE_TO_L2_SETUPS:  # IA-F3b
-        assert ver in SAFE_VERSIONS, f"SafeToL2Setup {a}: {ver} is not an admitted Safe version {SAFE_VERSIONS}"
+        if ver not in SAFE_VERSIONS:
+            raise SystemExit(f"measure.py: SafeToL2Setup {a}: {ver} is not an admitted Safe version {SAFE_VERSIONS}")
         got = _code_hash(rpc, a, block)
-        assert got == ch, f"SafeToL2Setup v{ver} {a}: code hash {got} at block {block}, not the canonical {ch}"
+        if got != ch:
+            raise SystemExit(f"measure.py: SafeToL2Setup v{ver} {a}: code hash {got} at block {block}, not the canonical {ch}")
         print(f"  safe toL2Setup v{ver} {a} code hash {got[:18]}... = canonical")
     proxies = measure_safe_proxies(rpc, block)
     return {
@@ -917,7 +932,8 @@ def main():
 
     rpc = Rpc(verbose=True)
     cid = int(rpc.call("eth_chainId", [], cache=False), 16)
-    assert cid == CHAIN_ID, f"chain id {cid} != {CHAIN_ID}"
+    if cid != CHAIN_ID:
+        raise SystemExit(f"measure.py: chain id {cid} != {CHAIN_ID}")
     t0 = time.time()
     if args.safe_only:
         print(f"measuring the Safe contracts at block {args.block:,}")

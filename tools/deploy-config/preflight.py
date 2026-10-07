@@ -14,10 +14,14 @@ rpc.py beside it.
 Offline it refuses: any null outside the by-design list (`BY_DESIGN_NULL`), a stand-in or anvil address, a
 rehearsal-marked config, the wrong chain id, an un-re-measured config (still at the R12b pin), the identity signer set
 not 3 ascending addresses, line values that differ from spec §10 step 4, and the address-role rules of
-PORTAL9_DEPLOY_SCRIPTS_REPORT.md §5.1. With --rpc-url it also refuses: an RPC that is not chain 5042 or is a local
+PORTAL9_DEPLOY_SCRIPTS_REPORT.md §5.1, an infrastructure address that is not Arc's known value (arc_constants.py:
+the spec header's PoolManager / PositionManager / Universal Router / Permit2, USDC, the quotes, factories and pools),
+a mixed-case address that fails its EIP-55 checksum, and a headCheck whose proposedValuesHold is not true; it notes
+every all-lowercase input address (no checksum). With --rpc-url it also refuses: an RPC that is not chain 5042 or is a local
 node (anvil, hardhat, ganache), no code at the Safe or the lock vault, a Safe whose own code is not a listed SafeProxy
 runtime, whose VERSION() is not 1.4.1 / 1.5.0, whose threshold is < 2, which an operational key owns, whose nonce() is
-not 0, or whose creation transaction does not verify (safe_creation.py, IA-F3b).
+not 0, or whose creation transaction does not verify (safe_creation.py, IA-F3b), and a measuredAtBlock above the
+RPC's head.
 """
 import argparse
 import json
@@ -30,6 +34,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from rpc import Rpc, RpcError, keccak256, selector  # noqa: E402
+import arc_constants  # noqa: E402
 import safe_creation  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -157,6 +162,9 @@ def offline_problems(cfg):
         add("addresses.teamWallet equals buybackWallet (R-FR-3: the team wallet is a NEW team treasury)")
     if "deployer" in lo and lo.get("pauser") == lo["deployer"]:
         add("addresses.pauser equals the deployer (§5.1: the pauser is a separate key)")
+    for k in ("keeper", "canaryTrader"):  # (i) Low 14: §5.1, the deploy key signs stages A and B only
+        if "deployer" in lo and lo.get(k) == lo["deployer"]:
+            add(f"addresses.{k} equals the deployer (§5.1: the deploy key signs stages A and B only)")
     hot = a.get("hotKeys")
     if not isinstance(hot, list):
         add("addresses.hotKeys is not a list")
@@ -176,6 +184,11 @@ def offline_problems(cfg):
     if mab == R12B_PIN:
         add(f"measuredAtBlock is still the R12b pin {R12B_PIN:,}: re-measure at the head "
             "(tools/deploy-config/measure.py --block <head> --no-head --write) and have M approve the diff")
+    hc = cfg.get("headCheck")
+    if hc is not None and not (isinstance(hc, dict) and hc.get("proposedValuesHold") is True):
+        # (i) Low 15: measure.py's head re-measurement says the pinned values no longer hold at the head
+        add(f"headCheck.proposedValuesHold is {hc.get('proposedValuesHold') if isinstance(hc, dict) else hc!r}, not "
+            "true: the values do not hold at the head; re-measure (runbook §1 row 15)")
     line = cfg.get("line", {})
     for k, want in SPEC_LINE.items():
         if line.get(k) != want:
@@ -201,6 +214,9 @@ def offline_problems(cfg):
                 add(f"line.identitySigners signer {s} is also one of addresses.* (the signers are independent keys)")
     # PH-7: the Safe facts every gate trusts are measure.py's canonical deployments, not just this file's say-so.
     p += safe_creation.canonical_problems(cfg.get("safeChecks", {}))
+    # (i) Lows 11 and 13: infrastructure addresses pinned to Arc's known values; mixed-case addresses EIP-55 valid.
+    p += arc_constants.infra_problems(cfg)
+    p += arc_constants.eip55_problems(cfg)[0]
     return p
 
 
@@ -219,10 +235,13 @@ def is_local_host(url):
     h = (urllib.parse.urlsplit(url.strip()).hostname or "").lower().rstrip(".")
     if h == "localhost" or h.endswith(".localhost"):
         return True
-    for parse in (lambda x: ipaddress.ip_address(x), lambda x: ipaddress.ip_address(int(x, 0))):
+    import socket
+    # (i) Low 20: inet_aton also reads the short and octal IPv4 forms a URL host may use (127.1, 0177.0.0.1, 0x7f.1).
+    for parse in (lambda x: ipaddress.ip_address(x), lambda x: ipaddress.ip_address(int(x, 0)),
+                  lambda x: ipaddress.ip_address(socket.inet_aton(x))):
         try:
             ip = parse(h)
-        except ValueError:
+        except (ValueError, OSError):
             continue
         ip = getattr(ip, "ipv4_mapped", None) or ip
         return ip.is_loopback or ip.is_unspecified
@@ -273,6 +292,13 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
                 add(f"--rpc-url-2's chain id is {cid2}, not Arc mainnet {ARC_CHAIN_ID}")
         except RpcError as e:
             add(f"--rpc-url-2 did not answer eth_chainId: {e}")
+    mab = cfg.get("measuredAtBlock")
+    try:  # (i) Low 15: a pin above the head is a typo, not a measurement
+        head = int(rpc.call("eth_blockNumber", [], cache=False), 16)
+        if isinstance(mab, int) and not isinstance(mab, bool) and mab > head:
+            add(f"measuredAtBlock {mab:,} is above the RPC's head {head:,}")
+    except (RpcError, ValueError) as e:
+        add(f"the RPC did not answer eth_blockNumber: {e}")
     a = cfg.get("addresses", {})
     block = "latest"
     for k in ("safe", "lockVault"):
@@ -332,7 +358,8 @@ def main(argv=None):
     ap.add_argument("--rpc-url", help="read-only: the deploy RPC (ARC_RPC_URL, M's paid endpoint)")
     ap.add_argument("--rpc-url-2", help="read-only: the second, independent RPC for the event scans (ARC_RPC_URL_2)")
     a = ap.parse_args(argv)
-    cfg = json.load(open(a.config))
+    with open(a.config) as f:
+        cfg = json.load(f)
     problems = offline_problems(cfg)
     # PH-L10: the forge scripts and tools/portal9-deploy honour these; a PASS must be for the file they will build from.
     for var in ("PORTAL9_CONFIG", "PORTAL9_PREDICTED"):
@@ -347,6 +374,7 @@ def main(argv=None):
     if a.rpc_url and not a.rpc_url_2:
         problems.append("no --rpc-url-2: the event scans need a second, independent RPC (runbook §5.3 steps 10, 12.11)")
     print(f"Portal 9 preflight: {os.path.relpath(os.path.abspath(a.config), REPO)}")
+    arc_constants.report_notes(arc_constants.eip55_problems(cfg)[1], sys.stdout)
     if problems:
         for x in problems:
             print(f"  REFUSED: {x}")

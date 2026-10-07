@@ -4,7 +4,8 @@
   eth_chainId, eth_blockNumber, and for IA-F3b's safe_creation.py eth_getTransactionByHash and
   eth_getTransactionReceipt); anything else raises before a request is made.
 - Every response for a fixed block is cached on disk (default $TMPDIR/portal9-deploy-config-cache), so a re-run at the
-  same block makes no requests. `eth_blockNumber` is never cached.
+  same block makes no requests. `eth_blockNumber` is never cached. The key includes the endpoints' chain id (one
+  uncached eth_chainId per instance), so a cache written for one chain never answers another (2026-10-06 (i), Low 8).
 - 429 / 5xx / network errors back off exponentially and rotate endpoints (two other windows share the free RPCs).
 """
 import hashlib
@@ -36,14 +37,19 @@ class Rpc:
         self._ep = 0
         self.requests = 0
         self.cache_hits = 0
+        self._chain = None
 
     def _key(self, method, params):
-        return hashlib.sha256(json.dumps([method, params], sort_keys=True).encode()).hexdigest()
+        # (i) Low 8: the chain id is part of the key, so one cache directory never answers one chain with another's
+        # responses (the endpoints' chain is read once per instance, uncached).
+        if self._chain is None:
+            self._chain = int(self.call("eth_chainId", [], cache=False), 16)
+        return hashlib.sha256(json.dumps([self._chain, method, params], sort_keys=True).encode()).hexdigest()
 
     def call(self, method, params, cache=True):
         if method not in READ_METHODS:
             raise RpcError(f"refusing non-read method {method}")
-        path = os.path.join(self.cache_dir, self._key(method, params) + ".json")
+        path = os.path.join(self.cache_dir, self._key(method, params) + ".json") if cache else None
         if cache and os.path.exists(path):
             self.cache_hits += 1
             with open(path) as f:
@@ -156,4 +162,5 @@ def topic(sig: str) -> str:
     return "0x" + keccak256(sig.encode()).hex()
 
 
-assert keccak256(b"").hex() == "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
+if keccak256(b"").hex() != "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470":  # (i) Low 17: not an assert
+    raise SystemExit("rpc.py: the keccak-256 self-test failed")
