@@ -296,7 +296,7 @@ test("bootstrap: service.ts enters it after the UID drop and before any config o
 
 // ---------------------------------------------------------------- --help
 
-const SCRIPTS = ["lane-resume", "registry-quarantine", "handoff-check", "probe", "finality-probe", "reorg-alert-clear", "store-backup", "store-restore"];
+const SCRIPTS = ["lane-resume", "registry-quarantine", "handoff-check", "probe", "finality-probe", "reorg-alert-clear", "store-backup", "store-restore", "cutover-compare"];
 
 test("--help: every operator script the checklist names prints usage, environment, examples and exit codes, exits 0, writes nothing", () => {
   for (const name of SCRIPTS) for (const flag of ["--help", "-h"]) {
@@ -347,7 +347,7 @@ s.close(); process.stdout.write(String(n));
     for (let i = 0; i < 3; i++) {
       const b = backupStore(db, join(d, "backups", `b${i}.sqlite`));
       assert.equal(b.integrity, "ok");
-      assert.equal(b.migrations, 19);
+      assert.equal(b.migrations, 20);
       assert.equal(inspectStore(b.path).integrity, "ok");
       counts.push(count(b.path));
       assert.equal(counts[i]! % 20, 0, "a backup holds whole transactions only");
@@ -398,13 +398,13 @@ test("F-5: restore refuses a live keeper and a foreign or damaged backup; then r
     const bytes = readFileSync(b.path); bytes.fill(0x00, (rootpage - 1) * pageSize, rootpage * pageSize); writeFileSync(damaged, bytes);
     assert.notEqual(inspectStore(damaged).integrity, "ok");
     const raw = new DatabaseSync(damaged);
-    assert.equal((raw.prepare("SELECT count(*) n FROM schema_migrations").get() as { n: number }).n, 19, "the damage leaves schema_migrations readable");
+    assert.equal((raw.prepare("SELECT count(*) n FROM schema_migrations").get() as { n: number }).n, 20, "the damage leaves schema_migrations readable");
     raw.close();
     assert.throws(() => restoreStore(damaged, db, now), /backup failed integrity_check/);
     assert.ok(!readdirSync(d).some(n => n.includes("pre-restore") || n.includes("restore-tmp")), "a refusal moved nothing");
     const r = restoreStore(b.path, db, now);
     assert.equal(r.integrity, "ok");
-    assert.equal(inspectStore(db).migrations.length, 19);
+    assert.equal(inspectStore(db).migrations.length, 20);
     assert.ok(r.movedAside.length >= 1 && r.movedAside.every(p => existsSync(p)));
     assert.match(r.note, /KEEPER_SEND=0/);
     s = Store.open(db);

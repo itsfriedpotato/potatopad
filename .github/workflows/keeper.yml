@@ -157,7 +157,7 @@ jobs:
       - name: Operator scripts answer --help inside the image
         run: |
           set -euo pipefail
-          for s in handoff-check lane-resume registry-quarantine reorg-alert-clear store-backup store-restore probe finality-probe; do
+          for s in handoff-check lane-resume registry-quarantine reorg-alert-clear store-backup store-restore probe finality-probe cutover-compare; do
             out=$(docker run --rm --network none --read-only --tmpfs /tmp --user 1000:1000 "$IMAGE" node "scripts/$s.ts" --help)
             case "$out" in "Usage:"*) ;; *) echo "$s --help printed no usage"; exit 1 ;; esac
           done

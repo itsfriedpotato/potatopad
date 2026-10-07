@@ -277,7 +277,7 @@ describe("audit step 3a: found by the soak", () => {
         })));
         assert.deepEqual(codes, [0, 0, 0, 0], `trial ${trial}: a concurrent open failed to migrate`);
         const s = Store.open(db);
-        assert.equal(s.db.all("SELECT version FROM schema_migrations").length, 19);
+        assert.equal(s.db.all("SELECT version FROM schema_migrations").length, 20);
         s.close();
       } finally { rmSync(dir, { recursive: true, force: true }); }
     }

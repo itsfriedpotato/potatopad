@@ -7,6 +7,12 @@ Format: one row per blank. *Source* is the run that created it. *Blocks* is what
 
 ## Potato checklist (2026-10-06h)
 
+> **Cutover from the old keeper: [`docs/CUTOVER_RUNBOOK.md`](docs/CUTOVER_RUNBOOK.md)** (2026-10-07). It starts
+> where this checklist leaves the GK running at `KEEPER_SEND=0`: a shadow phase compared on chain with the old
+> Railway keeper (Portals 6/7/8), the cutover sequence (stop the old keeper, confirm nothing in flight, then switch
+> sending on), a 24–72 h acceptance window with measurable criteria, rollback, and Portal 9. Both checks are one
+> read-only command, `node /app/scripts/cutover-compare.ts shadow|acceptance`. Its inputs are §D rows C1–C3.
+
 Do these in order. Each step names the exact file, variable or command, and every command below exists on this branch
 and was run offline here (outputs: §C). Railway itself was not exercised: **no Railway deployment has been made**, and
 the image has never been built (the Mac's Docker engine answers HTTP 500; CI job `image` has never started, see 1.6).
@@ -231,7 +237,8 @@ included: keep the terminal output and the file private.**
    `alert-delivery-failing`. Right after a start it is 503 for a while (step 4).
    `/status` adds `portals[]` (`registrySeen` vs `registryExpected`, `censusAt`, `tailAt`, `targets`, backlog values),
    `wallets[]`, `sends`, `successRate10m`, `lastSuccessfulSendAt`, `alerts` (critical first) and `alertsFiring`.
-5. **The 72 h SEND=0 run (H10)** with persistent restarts, compared with the existing swarm at the same blocks. Then,
+5. **The 72 h SEND=0 run (H10)** with persistent restarts, compared with the existing swarm at the same blocks
+   (the comparison is `cutover-compare.ts shadow`, `docs/CUTOVER_RUNBOOK.md` §A; switching on follows its §B). Then,
    for sending, every one of these must hold (each is checked by the code; any one missing means nothing signs):
    - `KEEPER_SEND=1`;
    - `KEEPER_KEYSTORES`, `KEEPER_PASSWORD_FILE`, `KEEPER_MAX_GAS`, `KEEPER_MAX_GAS_PRICE_WEI` and a non-empty
@@ -542,6 +549,9 @@ against a local anvil started with `--chain-id 5042`. Full transcript: `docs/HAN
 | P9-H1 | `KEEPER_MODULES_DIR/p9.yaml` `params.{portal,executor,router,creatorRegistry,desk,lineControl,quoteRegistry,deploymentBlock,floorRaw}` (optional `creatorEpochPage`, `dexFactories[{address,kind,fromBlock}]`); `operations.json` `p9MonitorFile` | open |
 | P9-H4 | `KEEPER_MAX_GAS` (must cover the measured worst P9 action plus bond-refresh headroom) | open (measurement) |
 | P9-H5 | none: re-vendor `abi/p9/` with `scripts/vendor-p9.ts` against the final contract commit (a development step, not a host command; not run here) | open |
+| C1 | **The old keeper's wallet addresses** (every address its Railway service sends from, Portals 6/7/8): `cutover-compare.ts shadow --wallets 0x…,0x…`; also the §0 item 4 disjointness check in `docs/CUTOVER_RUNBOOK.md` | open (Potato; added 2026-10-07) |
+| C2 | **The old keeper's Railway service name** (and any cron schedule on it): the service stopped in runbook §B step 1 and restarted in §D step 4 | open (Potato; added 2026-10-07) |
+| C3 | **The shadow-period length**: recommended 24 h of clean comparison (runbook §A.1: one full P6/P7 census per 24 h, every hour of day once); if H10's 72 h stands, three clean 24 h windows with at least one GK restart | open (Potato with M; added 2026-10-07) |
 
 
 ## 0. Reconciliation against the code (2026-10-06, branch `codex/argus-gk5`)
@@ -570,6 +580,11 @@ P9-H1–P9-H5), counted from this file's tables. Each row gets exactly one class
 POTATO INPUT rows are narrowed by decisions: **H4**, the provider is chosen (QuickNode Enterprise) and only Potato's probe
 run remains; **H1**, the host is chosen and sizing is resolved (Railway, 24 GB), and only the project and volume remain.
 Every POTATO INPUT row is mapped to its exact config or env name in the checklist's §D. O-15 is decided (checklist §A).
+
+2026-10-07 (cutover runbook): rows **C1–C3** added, all POTATO INPUT (the old keeper's wallet addresses, its Railway
+service name, the shadow-period length; checklist §D, `docs/CUTOVER_RUNBOOK.md`). The population is now **32 rows**:
+7 DONE, 25 POTATO INPUT, 0 ENGINEERING GAP. H9 (cutover order) and H10 (the SEND=0 run) now have a procedure
+(runbook §B and §A); both stay POTATO INPUT until run.
 
 **M's rulings (2026-10-06, recorded 2026-10-06b):**
 1. **H22a.** When a reorg replaces or removes a P6/P7 launch, the keeper does **not** delete that launch's state. It
@@ -754,7 +769,7 @@ Every POTATO INPUT row is mapped to its exact config or env name in the checklis
 | # | Blank | Source | Blocks | Notes |
 |---|---|---|---|---|
 | H8 | **The keeper address for the Portal 9 deploy config** | M, GK-2 | Portal 9 canary | `portal9-deploy-config.json` `keeper` field (P9-PRD:334). It comes from H2, so the keys must exist first. |
-| H9 | **Cutover from the legacy keeper** | M, GK-2 | GK-6 live | The legacy keeper and the GK must never sign with one key. If they do, the GK halts the lane with `second-sender:*` (a nonce consumed by a transaction it never signed). Order: stop the legacy key → start the GK lane on a fresh key. |
+| H9 | **Cutover from the legacy keeper** | M, GK-2 | GK-6 live | The legacy keeper and the GK must never sign with one key. If they do, the GK halts the lane with `second-sender:*` (a nonce consumed by a transaction it never signed). Order: stop the legacy key → start the GK lane on a fresh key. **2026-10-07:** the full procedure (shadow comparison, stop, in-flight check, switch on, acceptance, rollback) is `docs/CUTOVER_RUNBOOK.md`. |
 | H10 | **The 72 h live run (GK-6)** | M, GK-2 | GK exit | After 72 h with `KEEPER_SEND=0` (dry, plans logged). |
 | H11 | **Which Portal 7 conversion call is live** | M, GK-2 | GK-4 p6p7 actions | |
 | H12 | **Which code runs Portal 8** | M, GK-2 | GK-10 | Today the team's key cranks it (MONITOR). |
