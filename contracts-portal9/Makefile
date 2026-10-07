@@ -1,7 +1,6 @@
 # Portal 9 CI gates (P0 Step 5). Every target is read-only on chain; nothing broadcasts.
-#   make ci      -> build (no warnings) + sizes + test (no fork suites) + reqs + audit-index + pytests. Deterministic,
-#                   no network
-#                   (v2.20 R15b Q5).
+#   make ci      -> session-log + build (no warnings) + sizes + test (no fork suites) + reqs + audit-index + pytests.
+#                   Deterministic, no network (v2.20 R15b Q5).
 #   make ci-fork -> build (no warnings) + the fork suites only (test/*/fork/*); refuses to run without ARC_RPC_URL.
 #                   One test thread by default (FORK_THREADS=<n> overrides it).
 #   make fullline-invariants -> build (no warnings) + the full-line invariant suite alone (the GitHub `invariants` job).
@@ -9,9 +8,24 @@
 SHELL := /bin/bash
 MAX_RUNTIME_BYTES ?= 24000   # PRD R-POR-12 / §9.2: every contract < 24,000 bytes (stricter than EIP-170's 24,576)
 
-.PHONY: ci ci-fork fork-env build sizes test test-fork fullline-invariants reqs reqs-strict audit-index pytests stdjson fmt-check clean mutate mutate-check
+.PHONY: session-log ci ci-fork fork-env build sizes test test-fork fullline-invariants reqs reqs-strict audit-index pytests stdjson fmt-check clean mutate mutate-check
 
-ci: build sizes test reqs audit-index pytests
+ci: session-log build sizes test reqs audit-index pytests
+
+# M, 2026-10-06 (i): the root SESSION_LOG.md is frozen after $(SESSION_LOG_FREEZE). Every edit to it made PR #144
+# conflict, and GitHub then runs no CI there. Sessions log in docs/portal9/SESSION_LOG.md. Fails (first, in seconds)
+# when a commit after the freeze on this branch's own line (first parent, merges excluded) touches the root file.
+# Read-only git, no network; GitHub's checkout has full history (fetch-depth 0, for audit-index).
+SESSION_LOG_FREEZE := 97536097
+session-log:
+	@git --no-optional-locks merge-base --is-ancestor $(SESSION_LOG_FREEZE) HEAD || { \
+		echo "session-log: $(SESSION_LOG_FREEZE) is not an ancestor of HEAD (missing history?); cannot check" >&2; exit 1; }
+	@c=$$(git --no-optional-locks log --first-parent --no-merges --format='%h %s' $(SESSION_LOG_FREEZE)..HEAD \
+		-- ':/SESSION_LOG.md'); \
+	if [ -n "$$c" ]; then \
+		echo "session-log: commits after $(SESSION_LOG_FREEZE) touch the root SESSION_LOG.md, which is frozen;" \
+			"log in docs/portal9/SESSION_LOG.md instead:" >&2; echo "$$c" >&2; exit 1; \
+	fi; echo "session-log: root SESSION_LOG.md untouched since $(SESSION_LOG_FREEZE)"
 
 # `forge build` with no warnings: -D warnings turns any solc/forge warning into a failure.
 build:
