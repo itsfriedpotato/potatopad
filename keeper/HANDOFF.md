@@ -25,6 +25,8 @@ P9-H1–P9-H5), counted from this file's tables. Each row gets exactly one class
 
 2026-10-06f: H24 was added (DONE, audit step 3a: the nonce-gap operator path). The population is now **29 rows**: 7 DONE, 22 POTATO INPUT, 0 ENGINEERING GAP.
 
+2026-10-06g (audit step 3b): no rows added or reclassified; operator changes are in item 6 below.
+
 **M's rulings (2026-10-06, recorded 2026-10-06b):**
 1. **H22a.** When a reorg replaces or removes a P6/P7 launch, the keeper does **not** delete that launch's state. It
    quarantines that one launch: no new targets and no sends for it. It raises a critical alert naming the launch, the
@@ -118,6 +120,56 @@ P9-H1–P9-H5), counted from this file's tables. Each row gets exactly one class
      itself with a critical `nonce-gap` alert. A gap with nothing of ours to re-open needs H24.
    - **One launch can no longer stop P9 (C-1, C-2).** A launch whose plan fails (R-CR-7 included) is isolated with
      backoff and an alert, and recovers by itself on its next good plan.
+
+6. **Audit step 3b (2026-10-06g): phases 3–5 of the step-2 fix plan.** Commits `891c534c` (RPC), `a153ee4d`
+   (throughput), `62601a9f` (storage), `564c583a` (stale nonce reads, fees, RSS), `9d93d25d` (header cache), plus the
+   review and soak fixes listed in `AUDIT_STEP2_2026-10-06.md` §9 (`a0eaf4c7`, `c40d77b2`, `60bc169a`). All 47 step-2 repros now run and pass (0 skipped). Measured
+   results against the step-3 targets, and what is not met: §9 of the audit. **What changes for whoever runs it:**
+   - **The paid RPC (Potato's, H4) needs no capability settings.** At startup each endpoint is probed for its
+     `eth_getLogs` block range, topic0 and address list sizes, JSON-RPC batch size, `eth_simulateV1` support and the
+     `finalized` tag; the `rpc probe` log line and `/status` show what was measured. A cap the probe could not measure
+     (a 429 burst) is re-probed every minute. A getLogs range or size error, or a timeout, halves the window and the
+     working size is remembered; oversized topic or address lists are split. `KEEPER_RPC_CAPS` can only lower a
+     measured cap (`host=logs:N/batch:N/topics:N/addresses:N`).
+   - **`eth_simulateV1` is required for P9.** If no endpoint serves it, P9 stops planning and sending cleanly and a
+     **critical `rpc:simulate-unsupported`** alert fires (not a generic warn); it resolves by itself within seconds of an
+     endpoint serving it. Check the probe log on the paid endpoint before the first P9 send (H13).
+   - **New env.** `KEEPER_RPC_DEADLINE_MS` (default 30000, at least `KEEPER_RPC_TIMEOUT_MS`): a hard cap on one call,
+     failover included. Startup refuses `KEEPER_LEASE_TTL_MS` below twice it (B-L3). `KEEPER_MULTICALL3` (default the
+     canonical address, deployed on Arc, measured 2026-10-06; `off` disables): per-pass reads are aggregated through it.
+     `KEEPER_RETENTION_DAYS` (default 14, minimum 7): settled journal history older than this is pruned every 5 min;
+     set `KEEPER_ARCHIVE_DIR` to keep a JSONL copy of every pruned row (that directory then grows instead of the DB).
+   - **Migration 018** adds a change sequence and indexes to `tx_journal`; on first start it stamps every existing row
+     once. Back up first (F-5's `VACUUM INTO`).
+   - **Multi-lane dispatch (C-4).** One P9 action per idle crank lane per pass, so all lanes send. A submit that signed
+     but could not broadcast (SEND switched off between the checks) now reports `journaled-unsent` (B-L4); the lane
+     sends its same raw later or cancels it.
+   - **Fees (K-1).** An `eth_gasPrice` more than 3× the head base fee is cross-checked against the other endpoints (the
+     lowest is used) and raises a `gas-price-skew` warn. The H6 ceiling guidance (3–5× measured market) still stands.
+     On anvil it fires constantly (its `eth_gasPrice` is ~30× its base fee); on Arc (measured 25 vs 20 gwei) it should
+     not, so if it fires at the first host start, check the endpoints before trusting the price.
+   - **Stale nonce reads (A-3).** A key with history the journal lacks (a reused key, behind a lagging load balancer)
+     no longer halts its lane with a false second-sender alert; nonces consumed outside the journal still do.
+   - **Memory.** Every keeper child runs with `--max-semi-space-size=2` (set by the service wrapper; compose and systemd
+     pass it on the command line).
+   - **The GK15 rehearsal driver (`scripts/rehearse-p9.ts`) works on a node that caps `eth_getLogs` at 1,000 blocks.**
+     The contracts window's dry run failed with `AllEndpointsFailed: eth_getLogs: no endpoint can serve this call
+     after 0 attempt(s)`: on the forked node, probe windows reaching pre-fork history timed out, the probe read the
+     timeouts as "inconclusive" and left no usable range or history depth. Fixed in `891c534c` (a timeout on a size
+     rung is "too big"; history depth decides preference, never servability); test `test/audit/step3b.test.ts`
+     "the P9 rehearsal driver's pool against a node that caps eth_getLogs at 1,000 blocks" (timeout and refusal
+     variants, real anvil). **How the contracts repo finds the driver:** `tools/portal9-rehearsal` `step_crank` runs
+     `node "$REHEARSAL_KEEPER_ROOT/scripts/rehearse-p9.ts" …`, with `REHEARSAL_KEEPER_ROOT` defaulting to
+     `"$ROOT/keeper"`. The contracts repos have no `keeper/` folder, so every recorded run (GK15 and the (f) dry run)
+     pointed it at the stale `argus-gk` checkout (`codex/argus-gk15-driver`, `657b0ac1`), which does not have this fix.
+     Point it at this worktree's keeper (Node 24, from the contracts repo root):
+
+     ```sh
+     export REHEARSAL_KEEPER_ROOT="$HOME/Desktop/Agent Mac/argus-portal9/keeper"
+     ```
+
+     i.e. `/Users/slabz/Desktop/Agent Mac/argus-portal9/keeper` (quoted: the path has a space; the tool quotes it). The
+     commit the rehearsal runs is whatever that worktree has checked out (`codex/argus-gk5`); it is not pinned.
 
 | Row | Class | Evidence or what is missing |
 |---|---|---|
