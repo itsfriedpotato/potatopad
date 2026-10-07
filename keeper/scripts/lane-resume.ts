@@ -22,6 +22,38 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Store } from "../src/core/store/index.ts";
 import { cancelLaneResume, requestLaneResume, resumeRequests } from "../src/core/sender/resume.ts";
+import { helpRequested } from "./help.ts";
+
+export const HELP = `Usage:
+  node scripts/lane-resume.ts --wallet 0x… --ack-nonce N --operator NAME --reason "what was investigated"
+  node scripts/lane-resume.ts --wallet 0x… --fill-gap N --operator NAME --reason "what was investigated"
+  node scripts/lane-resume.ts --wallet 0x… --status
+  node scripts/lane-resume.ts --wallet 0x… --cancel ID --operator NAME
+  node scripts/lane-resume.ts --help
+
+Files a durable request that the owning lane applies or refuses on its next tick (HANDOFF step 5). No RPC
+call, no key, no signing.
+  --ack-nonce N  resume a lane halted by a second-sender alert; N is the wallet's latest nonce, read on two
+                 endpoints (cast nonce 0xWALLET --block latest --rpc-url "$URL"). Refused unless a
+                 second-sender alert is firing for the wallet. Applied only while live latest = N.
+  --fill-gap N   for a firing nonce-gap:<chain>:<wallet>:N alert with action "operator": the lane re-opens
+                 its own row at N or fills N with a 0-value self-send cancel, only while latest is still N.
+  --status       the wallet's requests (pending, applied, refused with what the lane observed)
+  --cancel ID    withdraw a pending request
+  --reason       at least 8 characters
+
+Environment:
+  KEEPER_DB_PATH   required; the keeper store (/state/keeper.sqlite on Railway)
+  KEEPER_CHAIN_ID  required; 5042 on Arc
+
+Examples:
+  node /app/scripts/lane-resume.ts --wallet 0xWALLET --ack-nonce 41 --operator potato --reason "legacy keeper stopped; nonce 41 on two endpoints"
+  node /app/scripts/lane-resume.ts --wallet 0xWALLET --status
+
+Exit codes:
+  0  request filed, cancelled, or status printed (JSON on stdout)
+  1  refused: "lane-resume failed: <reason>" on stderr, nothing filed
+`;
 
 export function laneResume(argv: string[], env: NodeJS.ProcessEnv): unknown {
   const { values } = parseArgs({ args: argv, strict: true, options: {
@@ -51,7 +83,7 @@ export function laneResume(argv: string[], env: NodeJS.ProcessEnv): unknown {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url) && !helpRequested(process.argv.slice(2), HELP)) {
   try {
     process.stdout.write(JSON.stringify(laneResume(process.argv.slice(2), process.env), null, 2) + "\n");
   } catch (cause) {

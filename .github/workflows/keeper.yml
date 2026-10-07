@@ -150,8 +150,35 @@ jobs:
           echo "$migrations"
           expected=$(ls keeper/migrations | grep -c '^[0-9][0-9][0-9]\.sql$')
           test "$migrations" = "{\"v\":$expected,\"n\":$expected}"
+          # F-5 (2026-10-07): an online backup of that store, verified, on the same volume.
+          box node scripts/store-backup.ts --out /state/backups/ci.sqlite
+          box node scripts/store-restore.ts --verify /state/backups/ci.sqlite
+      # 2026-10-07: every operator script shipped in the image answers --help (exit 0) without the volume.
+      - name: Operator scripts answer --help inside the image
+        run: |
+          set -euo pipefail
+          for s in handoff-check lane-resume registry-quarantine reorg-alert-clear store-backup store-restore probe finality-probe cutover-compare; do
+            out=$(docker run --rm --network none --read-only --tmpfs /tmp --user 1000:1000 "$IMAGE" node "scripts/$s.ts" --help)
+            case "$out" in "Usage:"*) ;; *) echo "$s --help printed no usage"; exit 1 ;; esac
+          done
+      # Volume bootstrap (HANDOFF step 0): with KEEPER_BOOTSTRAP set the service stays up and runs nothing.
+      - name: Bootstrap mode stays up with nothing running
+        run: |
+          set -euo pipefail
+          id=$(docker run -d --name keeper-ci-bootstrap-${{ github.run_id }} --network none --read-only --tmpfs /tmp --volume "$VOLUME:/state" \
+            --env KEEPER_BOOTSTRAP=1 --env KEEPER_SEND=1 --env KEEPER_CHAIN_ID=5042 "$IMAGE")
+          sleep 5
+          test "$(docker inspect -f '{{.State.Running}}' "$id")" = true
+          logs=$(docker logs "$id" 2>&1)
+          case "$logs" in *"keeper bootstrap mode"*) ;; *) echo "no bootstrap banner"; exit 1 ;; esac
+          # (an `if`, not `!`: set -e ignores a negated pipeline; `cran[k]` so the probe does not match its own sh)
+          if docker exec "$id" sh -c 'cat /proc/[0-9]*/cmdline 2>/dev/null | tr "\0" " " | grep -q "processes/cran[k].ts"'; then echo "a crank runs in bootstrap"; exit 1; fi
+          docker stop "$id" >/dev/null
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$id")" = 0
+          docker rm "$id" >/dev/null
       - name: Remove the throwaway volume and image
         if: always()
         run: |
+          docker rm --force "keeper-ci-bootstrap-${{ github.run_id }}" >/dev/null 2>&1 || true
           docker volume rm --force "$VOLUME" || true
           docker image rm --force "$IMAGE" || true

@@ -15,7 +15,8 @@
  *  - side rows go in the same transaction: gas costs (`gas-cost:<hash>`), P9 receipt marks (`p9:receipt:<id>`),
  *    holder receipts, and the p6p7 planner's per-action cursors;
  *  - at most `batchActions` actions per transaction, so a write lock is never held long.
- * Resolved alerts older than ALERT_RETENTION_MS are pruned too (G-1's 30 days).
+ * Resolved alerts older than ALERT_RETENTION_MS are pruned too (G-1's 30 days), and closed `target_history` rows
+ * and `crank_uptime` intervals (migration 020, the cutover shadow record) older than the same window as the journal.
  */
 import { appendFileSync, fsyncSync, mkdirSync, openSync, closeSync } from "node:fs";
 import { join } from "node:path";
@@ -41,13 +42,15 @@ export interface RetentionResult {
   rows: number;
   archived: number;
   alerts: number;
+  /** Closed target_history rows pruned (cutover shadow record, migration 020). */
+  targetHistory: number;
 }
 
 export function pruneJournal(store: Store, o: RetentionOptions): RetentionResult {
   const now = o.now ?? Date.now();
   const cutoff = now - o.windowMs;
   const batch = o.batchActions ?? RETENTION_BATCH_ACTIONS;
-  const out: RetentionResult = { actions: 0, rows: 0, archived: 0, alerts: 0 };
+  const out: RetentionResult = { actions: 0, rows: 0, archived: 0, alerts: 0, targetHistory: 0 };
   for (let b = 0; b < (o.maxBatches ?? 20); b++) {
     const db = store.db;
     // Every consumer's high-water mark; with none recorded, nothing reads the journal by seq. Review round 1 (R4): a
@@ -101,6 +104,8 @@ export function pruneJournal(store: Store, o: RetentionOptions): RetentionResult
     if (ids.length < batch) break;
   }
   out.alerts = store.db.run("DELETE FROM alerts WHERE state = 'resolved' AND coalesce(resolved_at, last_at) < ?", now - ALERT_RETENTION_MS).changes;
+  out.targetHistory = store.db.run("DELETE FROM target_history WHERE closed_at IS NOT NULL AND closed_at < ?", cutoff).changes;
+  store.db.run("DELETE FROM crank_uptime WHERE to_at < ? AND id < (SELECT max(id) FROM crank_uptime)", cutoff);
   return out;
 }
 

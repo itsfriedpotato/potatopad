@@ -5,6 +5,8 @@ import { childEnvironment } from "../core/supervisor/environment.ts";
 import type { ServiceChild } from "../core/supervisor/service.ts";
 import { superviseServices } from "../core/supervisor/service.ts";
 import { onShutdownSignals } from "../core/supervisor/index.ts";
+import { bootstrapRequested, runBootstrap } from "../core/supervisor/bootstrap.ts";
+import { createLogger } from "../core/log/index.ts";
 
 // Railway's mounted volume replaces image-time directory permissions. Limit the
 // root bootstrap to the fixed state directory and SQLite's three known files.
@@ -28,6 +30,16 @@ if (process.getuid?.() === 0) {
   process.setgroups!([]);
   process.setgid!(1000);
   process.setuid!(1000);
+}
+// Volume bootstrap (HANDOFF step 0): with KEEPER_BOOTSTRAP present (any value), stay up with nothing
+// running so files can be placed on /state. Checked after the drop to UID 1000, so its readability
+// report is the keeper's own; before operations.json is read, so a missing file is reported, not fatal.
+if (bootstrapRequested(process.env)) {
+  process.env.KEEPER_SEND = "0";
+  const stop = new AbortController();
+  onShutdownSignals(() => stop.abort());
+  await runBootstrap(process.env, { signal: stop.signal, log: createLogger({ level: "info", base: { process: "keeper-service" } }) });
+  process.exit(0);
 }
 const config = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? "");
 if (process.env.PORT !== undefined && process.env.PORT !== String(config.port)) {

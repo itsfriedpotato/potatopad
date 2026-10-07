@@ -335,7 +335,7 @@ try {
         retention: async () => {
             const r = pruneJournal(store, { windowMs: cfg.retentionDays * 86_400_000, ...(cfg.archiveDir ? { archiveDir: cfg.archiveDir } : {}) });
             setRuntime(store, "retention:last", { ...r, at: Date.now(), windowDays: cfg.retentionDays });
-            if (r.rows || r.alerts) log.info("retention", { ...r, windowDays: cfg.retentionDays });
+            if (r.rows || r.alerts || r.targetHistory) log.info("retention", { ...r, windowDays: cfg.retentionDays });
         },
     }, controller.signal, log, fatal, rpc);
 }
