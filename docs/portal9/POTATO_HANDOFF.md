@@ -4,6 +4,11 @@
 - **What this is.** The single entry point across the three draft PRs. Every line points at the file or commit that
   holds the fact. Where this file and a cited file differ, the cited file wins; report it. One owner instruction is
   recorded here first: the CTO monitor ships in a follow-up PR (M, 2026-10-07; (c)).
+- **Decisions register: [`docs/portal9/DECISIONS_REGISTER.md`](DECISIONS_REGISTER.md).** Every decision taken during
+  the build that changes, adds to, or fills a gap in the spec, across all three PRs: who decided it, where it is
+  recorded, the risk accepted, where it lives, and **how to change it** (a Safe call, a config value, or code plus
+  re-audit). **Start with its "Top 10 for Potato to review"**, then the index; anything you disagree with can be
+  changed there.
 - **Nothing here is approved for production.** All three PRs are drafts. Nothing has been deployed, signed or
   broadcast by these branches. Owner decisions are written as "M".
 
@@ -109,6 +114,9 @@ The owner's list, reordered where a step depends on another: the `argus-keeper` 
     including **driving the trade panel's sell path once by hand** (M, 2026-10-06; runbook §6.2).
 
 ## (c) Decisions log
+
+A summary. The full register, with alternatives, risks and how to change each decision, is
+[`DECISIONS_REGISTER.md`](DECISIONS_REGISTER.md).
 
 | Date | Decision | Where recorded |
 |---|---|---|

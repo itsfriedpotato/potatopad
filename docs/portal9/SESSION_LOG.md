@@ -52,3 +52,25 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   (~2026-10-06 22:58 UTC); the keeper image was built in CI at `fe5ae8c9`.
 - **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; no forge or anvil run. The keeper soak in
   `argus-portal9` was not touched.
+
+## 2026-10-07 (l) — decisions register for Potato (docs only)
+
+- **New:** `docs/portal9/DECISIONS_REGISTER.md`: every decision taken during the build that changes, adds to, or fills a
+  gap in spec v2.26, across #143, #144 and #142, each with who decided, where it is recorded, alternatives, reason,
+  risk accepted, where it lives and how to change it (Safe call / config / code plus re-audit / redeploy). "Top 10 for
+  Potato to review" first, then the register by area, then an index. 145 entries (contracts 50, deploy tooling 24,
+  site 28, keeper 12, ops 31; 92 flagged for review) plus 22 contract confirmation ledger rows. Linked from the top of
+  `POTATO_HANDOFF.md` and its (c).
+- **Sources:** spec §0.1–§0.18 and the inline v2.9–v2.12 answers, DEC-1…8, §15 additions, the builder-named surface,
+  `docs/portal9/audit/`, the runbook, `control/decisions.md`, the keeper (`[KFIX]` `b821d65c`: HANDOFF §A/§0, AUDIT_STEP2
+  §8–§10, the keeper PRD), the site (`306a0c6b`, its docs and 11 PR bodies). Swept by four read-only subagents.
+- **Found, not fixed (other branches or the frozen spec):** 12 inconsistencies, listed in the register (e.g. `SPEC:51`
+  stale price-read gas cap, `SPEC:1741` stale Zap-buy question, `SPEC:2100` "two compromised signers" under option A,
+  `control/decisions.md` lacks the (j)/(k) rulings, the keeper cutover plan is in no committed file).
+- **Fact-check:** round 1, three fresh reviewers by slice (~530 citations): 2 High (QuoteRegistry `setBasketFactory`
+  does not validate; the keeper PRD does define phase-exit criteria for the cutover), 9 Medium, ~30 Low; all fixed.
+  Round 2, one reviewer on every fix plus counts, index and a random sample: 1 High from source drift (the site PR body
+  gained 47 lines and M answered the (k) log-leak questions during the session: `PR144k` lines shifted, DR-S-28
+  rewritten), 2 Medium, 6 Low; all fixed. No third round checked the round-2 fixes.
+- **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; no forge or anvil run; the root
+  `SESSION_LOG.md` untouched.
