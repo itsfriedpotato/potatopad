@@ -37,3 +37,18 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   `outputs/argus/PRE_HANDOFF_2026-10-06j/`.
 - **Review:** 2 rounds × 2 reviewers + 2 verifications; Mediums fixed; open: forge does not verify `safeCreationTx`
   (question for M); Lows logged in `AUDIT_CHANGELOG.md` (j).
+
+## 2026-10-07 (k) — M's ruling on the (j) questions; Potato hand-off (docs only)
+
+- **Ruling (M, 2026-10-07):** J-R2-SC (forge never verifies `safeCreationTx`, Medium, pre-existing) and the (j) canary
+  Low stay logged, not fixed. Instead, the tool-first rule at the top of `DEPLOY_RUNBOOK.md` and in §3: no forge
+  deploy, bundle or canary script directly; only the listed direct runs, in order, inputs unchanged from step 3; a
+  reverted canary batch is regenerated only while `nonce()` is 3. CTO monitor: a follow-up PR (M).
+  `AUDIT_CHANGELOG.md` row J-R2-SC and entry (k).
+- **New:** `docs/portal9/POTATO_HANDOFF.md`, the single entry point for Potato across #143, #144 and #142. Facts
+  gathered read-only from the site, keeper and keeper-fix worktrees and GitHub's run history. Fact-check: fresh
+  read-only reviewers, round 1 (4 High, 10 Medium, 11 Low), round 2 (0 High, 4 Medium, 10 Low), round 3, targeted
+  (0 High, 2 Medium, 6 Low); all fixed or reworded. Round 1 corrected the CI history: checks passed on #142 and #144 before GitHub billing broke
+  (~2026-10-06 22:58 UTC); the keeper image was built in CI at `fe5ae8c9`.
+- **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; no forge or anvil run. The keeper soak in
+  `argus-portal9` was not touched.

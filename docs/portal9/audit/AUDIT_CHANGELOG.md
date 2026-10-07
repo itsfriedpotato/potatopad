@@ -44,6 +44,7 @@ the Portal 8 audit's own, as the map gives them; they were not re-graded under �
 | **Fixed** | fixed, and a review or regression map has verified it on the line (for Portal 8 rows: `MAP` verdict PROVEN) |
 | **Fixed-pending-verify** | a fix is committed on a remediation branch; IA-V has not reviewed it |
 | **Accepted (§15 ref)** | accepted in writing by M; the §15 entry is named (AR-n, or §15.n = its position in the v2.23 list, IA_SCOPE §8.1) |
+| **Accepted (M ruling, no §15 entry)** | accepted in writing by M in a dated entry below; not a §15 item (used for post-G-IA deploy-tooling findings) |
 | **Carried (to a named review)** | moved, with M's ruling, to a later named review |
 | Not applicable / Off-chain | **Portal 8 rows only**, the map's own dispositions: the contract or path is gone in V6 (n/a), or the fix is docs, UI or ops, so no contract test exists (off-chain) |
 
@@ -172,7 +173,7 @@ Severity by the reviewers. **No High.**
 | J-R2-M | (j) review round 2 | **Medium** | The bundle sent measured values (quotes, pools, v4 keys, venues, DEX factories, baskets, Zap whitelist) only Python checked; a direct `forge script` run or a config edited after the check reached the chain | **Fixed**: `_requireMeasuredPins` (generated tables) | f39d6f95 | [tests](AUDIT_TEST_INDEX.md#j) | R-QR-3/4, R-LC-3, R-BSK-5 |
 | J-R2-M-a | (j) review round 2 | **Medium** (test) | Two IA3 tests set `PORTAL9_CONFIG` (process-wide) in parallel: flaky, and could fake mutant kills | **Fixed** (one function) | f39d6f95 | — | — |
 | J-R2V-M | round-2 verification | **Medium** | `setWallets` took the wallets from the config with the predicted line unchecked in forge | **Fixed**: `_requireLineIsPredicted` | dd6e3509 | [tests](AUDIT_TEST_INDEX.md#j) | R-FR-3 |
-| J-R2-SC | (j) review round 2 | **Medium** (pre-existing) | Forge requires `safeCreationTx` non-zero but never verifies it; only `safe_creation.py` does | **Open**: question for M (PR body) | — | — | §10 step 1 |
+| J-R2-SC | (j) review round 2 | **Medium** (pre-existing) | Forge requires `safeCreationTx` non-zero but never verifies it; only `safe_creation.py` does | **Accepted (M ruling, no §15 entry)** (M, 2026-10-07): logged, not fixed; covered by the tool-first rule, `DEPLOY_RUNBOOK.md` top and §3; entry (k) | — | — | §10 step 1 |
 
 ### Portal 8 external audit (2026-09-27), as dispositioned on V6
 
@@ -238,6 +239,28 @@ the map records no fix commit for most rows (question 6); the commits given are 
 | GOV-09 | Portal 8 ext. 2026-09-27 | Info | Decimals guard; hot deployer | Fixed. Map verdict: PROVEN [MAP §2.4]. Touched by IA-3: hot-deployer check holds only partly, IA3-005 (IA3_FINDINGS regression check) | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#gov-09) | §5 step 1, §7 |
 
 ## Entries
+
+### 2026-10-07 (k) — M's ruling on the two (j) questions; Potato hand-off (docs only)
+
+- **What ran.** Branch `codex/argus-portal9-integration` on `a28b652c`; docs only.
+- **Ruling (M, 2026-10-07):** both (j) questions stay logged, not fixed: **J-R2-SC** (Medium, pre-existing: forge
+  never verifies `safeCreationTx`) and the (j) Low "the canary path trusts the predicted file's line and Portal on a
+  direct `forge script` run". Instead, **the tool-first rule**: never run the forge deploy, bundle or canary scripts
+  directly; go through `tools/portal9-deploy`; the only direct `forge script` runs are the ones the tool has no
+  subcommand for (the stage A and B simulations and broadcasts, the canary trade and crank, the read-only canary
+  status), listed in `DEPLOY_RUNBOOK.md` §3, in order, with no config or predicted-file change in between (before
+  stage A: restart from step 1; after a stage A or B broadcast: stop, tell M; §8 updated to match). It
+  overrides §4 and §5.3 of the deploy-scripts report where they differ. Runbook §6 and §8: a canary batch revert is
+  regenerated (12.2) only while no canary has launched; otherwise stop and tell M.
+- **Also (M, 2026-10-07):** the CTO monitor ships in a follow-up PR, not in #144.
+- **Correction to (j)'s wording of the canary Low:** on the Safe path the exposure is the seed approvals and the
+  canary-fund amounts, bounded by what the Safe holds; on a direct `CanaryPortal9Trade` run it is the trader's balances
+  of the canary quotes (its canary fund plus its USDC gas) (`_requirePredictedMatches` checks chain, deployer,
+  Safe and lock vault, not the Portal; runbook §1 row 17).
+- **Docs:** `DEPLOY_RUNBOOK.md` (rule at the top and in §3); new `docs/portal9/POTATO_HANDOFF.md`, the single entry
+  point for Potato across PRs #143, #144 and #142, fact-checked by fresh read-only reviewers (round 1: 4 High, 10
+  Medium, 11 Low; round 2: 0 High, 4 Medium, 10 Low; round 3, targeted: 0 High, 2 Medium, 6 Low; all fixed or reworded). No `contracts-portal9/`,
+  `script/` or `tools/` change; no forge or anvil run.
 
 ### 2026-10-06 (j) — M's rulings 1–5: forge gate pins Arc's values; preflight rulings; rehearsal with the real keeper
 

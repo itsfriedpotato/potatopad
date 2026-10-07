@@ -6,10 +6,27 @@
   exists. **The authoritative command text is `docs/portal9/PORTAL9_DEPLOY_SCRIPTS_REPORT.md` §5.3** (written in R17,
   updated through IA-F3b and IA-M2). This runbook adds the inputs list (§1), a preflight (§2), the Safe-nonce table
   (§3), the post-step checks, verification by hand (§5), forwarding (§7) and abort points (§8). Where this file and
-  §5.3 differ, §5.3 wins; report the difference.
+  §5.3 differ, §5.3 wins (except the tool-first rule, §3, which overrides it); report the difference.
 - **Who does what.** Potato and the Safe signers do the real deploy. **M (or Potato) runs every broadcast with the
   deploy key's wallet flag; an agent never does.** Nothing here signs, holds or reads a key.
 - **Evidence it matches the scripts:** the dry run on a local anvil fork, §9.
+
+> 🔴 **RULE (M, 2026-10-07): never run the forge deploy, bundle or canary scripts directly. Always go through
+> `tools/portal9-deploy`**, whose subcommands run their gates first (`safe-creation` and `check` verify the Safe's
+> creation transaction; `bundle` re-predicts and refuses a predicted file that differs). The only direct `forge script`
+> runs allowed are the ones the tool has no subcommand for (it never broadcasts or signs), listed in §3, "The
+> tool-first rule", in that table's order. **This rule overrides §4 and §5.3 of the deploy-scripts report where they
+> differ.** The rehearsal on an `.anvil.json` copy (§3 step 2) is exempt.
+>
+> **Why: M ruled (2026-10-07) that two (j) findings stay logged, not fixed** (`docs/portal9/audit/AUDIT_CHANGELOG.md`,
+> row J-R2-SC, the (j) entry's Lows, and entry (k)):
+> 1. **J-R2-SC (Medium, pre-existing): forge never verifies `safeCreationTx`.** Every forge entry point only checks
+>    that it is recorded when `addresses.safe` is set (IA-M2); `tools/deploy-config/safe_creation.py` verifies it,
+>    through `tools/portal9-deploy safe-creation`, `check` and the live preflight only.
+> 2. **(j) Low: the canary path trusts the predicted file's line and Portal** when `CanaryPortal9.s.sol` runs
+>    directly. `tools/portal9-deploy bundle` re-predicts first. Exposure on a direct run: the seed approvals and the
+>    canary-fund amounts, bounded by what the Safe holds of the canary quotes (§1 row 17); on a direct
+>    `CanaryPortal9Trade`, the trader's balances of the canary quotes (its canary fund plus its USDC gas).
 
 ## 0. What already exists (do not rebuild)
 
@@ -112,6 +129,36 @@ Steps are §5.3's numbers. "Safe tx nonce" is the nonce the signers sign at; "`n
 after it executes, which is what `--safe-nonce` and `PORTAL9_SAFE_NONCE` take (gate check 15). Each Transaction
 Builder batch is **one** Safe transaction (MultiSendCallOnly). A Safe transaction that reverts as a whole uses no
 nonce; every executed rejection adds one (record it). A mismatch is a stop.
+
+**The tool-first rule (M, 2026-10-07).** Never run the forge deploy, bundle or canary scripts directly; always go
+through `tools/portal9-deploy`. Each subcommand runs its gates first: `safe-creation` and `check` verify the Safe's
+creation transaction, `bundle` re-predicts and refuses a predicted file that differs (`require_predictions_current`).
+This rule overrides §4 and §5.3 of the deploy-scripts report where they differ. The rehearsal on an `.anvil.json` copy
+(step 2) is exempt.
+- **Through the tool only, never by hand:** the predictions (`predict`), `Portal9SafeBundle` and
+  `CanaryPortal9SafeBundles` (`bundle`), both checkers (`check`), `safe-creation`, `etherscan`, `etherscan-launch`.
+- **The only direct `forge script` runs allowed** (the tool has no subcommand for these, and never broadcasts or
+  signs), each with §5.3's exact command and in this table's order:
+  - stage A, simulate then broadcast (step 4), only after `safe-creation` printed `Safe creation verified` in the same
+    step;
+  - stage B, simulate then broadcast (step 5), straight after stage A;
+  - `CanaryPortal9Trade` (12.5), `CanaryPortal9Crank` (12.7), and the read-only `CanaryPortal9Status` (12.6, 12.10,
+    §6.1), only after `bundle --rpc-url "$ARC_RPC_URL" --safe-nonce 3` (12.2) and the Safe steps 12.3–12.4;
+  - `CanaryPortal9Claim` (the fallback claim): never, unless M says so in the deploy session.
+- **No change in between.** From step 3 on, run from the same checkout, config and
+  `portal9-predicted-addresses.json`. **Before stage A broadcasts**, a change (including a re-measure after a freshness
+  refusal) means restarting from step 1 (§8 "Before stage A"): the re-measure, M's diff approval and commit, the
+  preflight (§2), then step 3 (`predict`, `bundle`, `etherscan --verify`), then `safe-creation`. **After any stage A or
+  stage B broadcast, a change is a stop: tell M** (§8). Not covered by this rule and unchanged: report §4's `--fork-url`
+  simulation is not used on deploy day; §8's stage-B partial recovery (`cast send` of the missing setters, not a forge
+  script) stays as §8 writes it. 12.2 cannot be re-run once a canary has launched:
+  `CanaryPortal9SafeBundles` refuses a launched token, and the gate refuses `--safe-nonce 3` at a later nonce. Never
+  run any of these ad hoc, out of order, or to "try" something.
+- **Why (M, 2026-10-07: logged, not fixed; `AUDIT_CHANGELOG.md` J-R2-SC and (k)):** (1) J-R2-SC (Medium,
+  pre-existing): forge never verifies `safeCreationTx`, it only checks that it is recorded; (2) (j) Low: the canary
+  path trusts the predicted file's line and Portal on a direct forge run (exposure: the seed approvals and canary-fund
+  amounts, bounded by the Safe's holdings; on a direct `CanaryPortal9Trade`, the trader's balances of the canary quotes, its
+  USDC gas included). Only the tool's gates and this order cover both.
 
 | Step | Who | What | Safe tx nonce | `nonce()` after | Check after |
 |---|---|---|---|---|---|
@@ -217,7 +264,8 @@ resolves any other compiler setting (PH-1).
   mints (8 calls) (spec §10 step 6, v2.22 R17c). Before and after each, `launchesPaused()` reads `true`, and an
   `eth_call` of `Portal.launch` from any other address reverts `LaunchesPaused` (the rehearsal checks both).
 - `maxSeedQuote` = seed at generation + 5% (`CANARY_SEED_TOLERANCE_BPS`). If the price moves more than that before
-  execution, the whole Safe transaction reverts and nothing changes (no nonce used): regenerate (step 12.2) and re-sign.
+  execution, the whole Safe transaction reverts and nothing changes (no nonce used): regenerate (step 12.2) and re-sign **only if `nonce()` is still 3 (so no canary has launched)**; otherwise stop and tell
+  M: 12.2 refuses once any canary has launched, and no procedure exists yet (tool-first rule, §3).
 - Then trades (12.5), convergence (12.6), keeper cranks (12.7), the Safe's claims (12.8), CTO / recovery dry-runs
   (12.9), seeds (12.10).
 - **Final unpause (12.11), in this order, nothing between:**
@@ -430,12 +478,12 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 | Point | State if you stop | How to stop or recover |
 |---|---|---|
 | Before stage A | only the Safe exists | Fix the input and restart from step 1. A `safe-creation` refusal: create a new Safe (§5.1) and restart |
-| During stage A (partial broadcast) | some CREATE2 contracts exist | Re-run the same command: `_c2Deploy` skips an address that already has the predicted code. **If any input changes**, every prediction changes: the deployed ones are orphaned (no quote, no wiring) and you restart from step 3 |
+| During stage A (partial broadcast) | some CREATE2 contracts exist | Re-run the same command (inputs unchanged): `_c2Deploy` skips an address that already has the predicted code. **If any input changes, stop and tell M** (§3 tool-first rule): every prediction changes and the deployed ones are orphaned (no quote, no wiring) |
 | During stage B (partial broadcast) | the Portal and some one-shot setters ran | **A re-run does not resume** (PH-L1b): `_c2Deploy` skips the Portal, but the 7 setters and `portal.wire` are one-shot (`PortalAlreadySet`, `AlreadyWired`), so the simulation reverts at the first one that already ran. Stop; read which ran (`portal()` on LaneExecutor, IdentityClaims, CreatorRegistry, TakeoverDesk and the three factories; `wired()` on the Portal), and send only the missing calls, in `Portal9PortalStage.sol` order, from the deploy key, each with the exact arguments of the simulation's broadcast record. Every one is deployer-only, so nobody else can take the slot meanwhile. Then `check` (§5.3 step 10) |
 | After stage B, before bundle 1 | `launchesPaused` = false but no quote admitted: no launch can start (deploy-scripts report §8 Q1) | Stop freely; the pauser may `pause()` |
 | Bundle 1 / 2 / signer set | paused (bundle 1 calls `pause()` first) | A reverting batch uses no nonce: fix and regenerate. A wrong value set: the Safe re-sets it (§7 powers), except the one-shot `setBasketFactory` calls. A signed batch you will not execute: **burn its nonce** with a Safe UI "Reject" at the same nonce (the §5.4 step 5 pattern) |
 | Checker mismatch / scan difference (10, 12.11) | paused | **Stop.** Find the cause (the unexpected Safe transaction, the extra registry entry) before anything else |
-| A canary batch reverts | paused; no nonce used | Regenerate (12.2) at the current price and re-sign |
+| A canary batch reverts | paused; no nonce used | Only if `nonce()` is still 3 (so no canary has launched): regenerate (12.2) at the current price and re-sign. Otherwise **stop and tell M** (12.2 refuses; no procedure yet; §3 tool-first rule) |
 | A canary misbehaves after it executed | paused; the canary launch exists | Do not unpause. Canary launches are internal (the Safe is creator); they stay on chain |
 | After 12.11 | open | The pauser or the Safe calls `LineControl.pause()`: stops **new launches only**; existing launches keep trading (§7, I-13). There is no other rollback |
 
