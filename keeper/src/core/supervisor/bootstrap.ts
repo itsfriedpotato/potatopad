@@ -33,7 +33,9 @@ const paths = (value: string | undefined) => (value ?? "").split(/[,\n]/).map(p 
  * shaped like a plain absolute path is ever logged or touched; anything else is withheld.
  */
 const PATH_SHAPE = /^\/[A-Za-z0-9._\/-]{1,255}$/;
-export const plainPath = (value: string) => PATH_SHAPE.test(value) && !/[0-9a-fA-F]{32}/.test(value);
+// A hex run of 32+ characters may be key material; exactly 40 is an address (geth-style UTC--…--<address>,
+// /state/keys/0x<address>) and is allowed (review round 2, L-2).
+export const plainPath = (value: string) => PATH_SHAPE.test(value) && !(value.match(/[0-9a-fA-F]+/g) ?? []).some(run => run.length >= 32 && run.length !== 40);
 
 /** stat + access(R_OK) as the current user. Never opens the file. */
 function probe(item: string, path: string, kind: "file" | "directory" = "file"): BootstrapItem {

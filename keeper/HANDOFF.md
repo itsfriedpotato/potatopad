@@ -50,7 +50,10 @@ shell. **Bootstrap mode** is the designed path (it replaces the unverified `slee
    The keystore password and keystore JSON pass only through the SSH session and the file; none is a variable.
 4. Watch the log until `bootstrap: every configured file is in place; run handoff-check, then delete KEEPER_BOOTSTRAP`.
    Then `node /app/scripts/handoff-check.ts` in the same shell (it ignores `KEEPER_BOOTSTRAP`; step 3.2).
-5. **Delete the `KEEPER_BOOTSTRAP` variable** and redeploy with `KEEPER_SEND=0` (step 3). Only an **absent** variable
+5. **Delete the `KEEPER_BOOTSTRAP` variable** and redeploy with `KEEPER_SEND=0` (step 3). Also **remove
+   `KEEPER_KEYSTORES` and every signer variable** (1.4) if you set them for the bootstrap check: the SEND=0 run needs
+   them unset, and with `KEEPER_KEYSTORES` set the crank requires the password file, both ceilings and
+   `KEEPER_RPC_SEND_URLS`, or it restarts in a loop. Only an **absent** variable
    leaves bootstrap: `KEEPER_BOOTSTRAP=0`, `false` or empty all stay in it, so a half-edited variable can never start
    the keeper by accident.
 
@@ -277,7 +280,7 @@ the service shell, where `KEEPER_DB_PATH` and `KEEPER_CHAIN_ID` are set if the s
 | **Unsettled inclusion** (`unsettled:<chain>:<wallet>:<nonce>`, critical after 10 min) | A second endpoint does not corroborate a receipt, so the work stays in flight. A read endpoint is not serving receipts: fix it, or remove it from `KEEPER_RPC_URLS`, from `KEEPER_RPC_SEND_URLS` and from any `KEEPER_RPC_CAPS` entry for its host (startup refuses a send URL or a caps host that is not in `KEEPER_RPC_URLS`, and keystores with an empty send list, so keep at least one send URL). A config error here makes the crank child restart in a loop (the service stays up; `/healthz` turns 503, the external monitor pages, no keeper alert is sent): `handoff-check.ts` refuses a sending config and cannot pre-check it. |
 | **Stop all signing now** | `"send": false` in `/state/config/send.json` (read on every signature; no restart). `KEEPER_SEND=0` also stops it, but needs a redeploy. |
 | **Backup** (F-5, 2026-10-07; before any upgrade that adds a migration, and on a schedule Potato chooses) | `node /app/scripts/store-backup.ts` while the service runs: one SQLite read transaction (`VACUUM INTO`), which never blocks the crank's writes. It refuses unless the volume has room for the copy plus 64 MiB headroom (a full `/state` would stop the crank's own writes), writes `/state/backups/keeper-<UTC stamp>.sqlite` (or `--out PATH`; an existing PATH is refused; a failed run leaves no partial file), checks it with a full `integrity_check` before it gets its final name, fsyncs it, mode 0600, and prints `{"path","bytes","sha256","integrity":"ok","migrations","at"}`. Never `cp` the live file: it misses the `-wal`. **A backup on `/state` does not survive losing the volume**: copy it off and compare the `sha256` (how to copy a file out of a Railway service is not verified here; one option is `railway ssh` with `base64 FILE` and decoding locally). The store holds no key material (keystores are separate files). Backups are never pruned automatically: delete old ones from `/state/backups` yourself. |
-| **Restore** (F-5) | (1) Stop the keeper without losing the shell: set `KEEPER_BOOTSTRAP=1` and redeploy (step 0). (2) Wait 2 min: the restore refuses while any keeper heartbeat or wallet-lease renewal is under 120 s old. (3) `node /app/scripts/store-restore.ts --verify /state/backups/<file>` (read-only: `integrity` must be `ok`). (4) `node /app/scripts/store-restore.ts --from /state/backups/<file>`: it re-verifies the backup (full `integrity_check`; it must be a keeper store with this build's migrations, same SHA-256, and, with `KEEPER_CHAIN_ID` set, journal and leases on that chain only), moves `/state/keeper.sqlite` and its `-wal`/`-shm` aside to `keeper.sqlite.pre-restore-<stamp>[-wal\|-shm]` (never deleted), copies the backup in (as root, with the old store's owner), fsyncs and runs `integrity_check` on the result. If the current store is destroyed so badly it cannot be opened, the liveness check cannot read it and the restore refuses; in bootstrap mode (with `KEEPER_BOOTSTRAP` exported in that shell) add `--target-unreadable`. (5) `node /app/scripts/handoff-check.ts`. (6) Delete `KEEPER_BOOTSTRAP` and start with **`KEEPER_SEND=0` first** (the service re-chowns the store); check `/healthz` and `/status`. (7) Then sending as in step 3.5. **Expected after a restore:** any lane that sent after the backup was taken halts with `second-sender` (its nonces were consumed by transactions the restored journal never saw, `src/core/sender/index.ts:339`): the guard working. Follow "Second sender" above for each. Quarantines, clear requests and alerts are also as of the backup. |
+| **Restore** (F-5) | (1) Stop the keeper without losing the shell: set `KEEPER_BOOTSTRAP=1` and redeploy (step 0). (2) Wait 2 min: the restore refuses while any keeper heartbeat or wallet-lease renewal is under 120 s old. (3) `node /app/scripts/store-restore.ts --verify /state/backups/<file>` (read-only: `integrity` must be `ok`). (4) `node /app/scripts/store-restore.ts --from /state/backups/<file>`: it re-verifies the backup (full `integrity_check`; it must be a keeper store with this build's migrations, same SHA-256, and, with `KEEPER_CHAIN_ID` set, journal and leases on that chain only), moves `/state/keeper.sqlite` and its `-wal`/`-shm` aside to `keeper.sqlite.pre-restore-<stamp>[-wal\|-shm]` (never deleted), writes the backup in through SQLite (`VACUUM INTO`, so a backup that carries its own `-wal`, such as a moved-aside store of a killed keeper, is restored whole), as root with the old store's owner, fsyncs, and checks the result is the verified database (integrity, tables, migrations, chain ids); if the final rename fails, the old store is put back. If the current store is too damaged for the liveness check to read it, the restore refuses; in bootstrap mode add `--target-unreadable`, which skips that check. It only tests that `KEEPER_BOOTSTRAP` is in **the shell's** environment, not that the service is in bootstrap: a speed bump, not proof; confirm the service log shows `keeper bootstrap mode` first. (5) `node /app/scripts/handoff-check.ts`. (6) Delete `KEEPER_BOOTSTRAP` and start with **`KEEPER_SEND=0` first** (the service re-chowns the store); check `/healthz` and `/status`. (7) Then sending as in step 3.5. **Expected after a restore:** any lane that sent after the backup was taken halts with `second-sender` (its nonces were consumed by transactions the restored journal never saw, `src/core/sender/index.ts:339`): the guard working. Follow "Second sender" above for each. Quarantines, clear requests and alerts are also as of the backup. |
 
 ### 6. Alert catalogue
 
@@ -443,8 +446,10 @@ No change to send, nonce, journal, lease or planner logic. One migration (`019.s
   pins that every script they copy exists and that every `--help` script is copied. **CI** `image` job: `--help`
   inside the image, an online backup and `--verify` on the throwaway volume, and bootstrap mode staying up with no
   crank (all unexercised: CI has never run, §1.6).
-- **Tests:** `test/handoff-fixes.test.ts` (15). Migration-count pins 18 → 19 in `store.test.ts` and
-  `audit/step3a.test.ts`. Every new guard was mutation-checked (24 mutations, all killed).
+- **Tests:** `test/handoff-fixes.test.ts` (19). Migration-count pins 18 → 19 in `store.test.ts` and
+  `audit/step3a.test.ts`. Every new guard was mutation-checked: 24 mutations before review, 8 after round 1, 5 after round 2; all killed but
+  one, the post-restore "result equals the verified backup" check, which the round-2 `VACUUM INTO` copy makes
+  unreachable without fault injection (kept as defence in depth).
 - **Not verified:** anything on Railway (`railway ssh`, the bootstrap on a real volume, copying a backup out).
 
 **Adversarial review round 1** (fresh agent, read-only; 1 High, 3 Medium, 7 Low): all High and Medium fixed, six Lows fixed, one logged.
@@ -464,6 +469,20 @@ No change to send, nonce, journal, lease or planner logic. One migration (`019.s
 - **Low, logged (L7):** `service.ts` checks `KEEPER_DB_PATH` and refuses a symlinked or non-file SQLite path before the
   bootstrap branch, so bootstrap cannot be used to repair those two states (fix them with a one-off shell or a fresh
   volume). Left as is: those checks protect the root-owned chown step that runs before the UID drop.
+
+**Adversarial review round 2** (fresh agent, read-only; 0 High, 2 Medium, 5 Low): both Mediums fixed, four Lows fixed, one logged.
+- **Medium, fixed:** (M-A) restore verified the backup through SQLite (main file plus its `-wal`) but byte-copied the
+  main file only, and the after-check accepted an empty database: rolling back from a killed keeper's moved-aside
+  store restored an empty store (reproduced). Now the copy is `VACUUM INTO` from the verified backup, and the result
+  must match it (tables, migrations, chain ids). (M-B) `--target-unreadable` did not cover a store that opens but is
+  corrupt (the liveness queries threw a bare SQLite error): every liveness read is now inside the refusal that names
+  the flag, and the flag skips the whole check.
+- **Low, fixed:** (L-1) `--target-unreadable` checks the shell, not the service: said so in `--help` and step 5.
+  (L-2) a keystore path with a 40-hex address (`UTC--…--<address>`, `0x<address>`) was reported as a possible secret:
+  allowed. (L-3) a failed final rename left no store (a later start creates an empty one): the old store is put back.
+  (L-5) step 0.5 now says to remove the signer variables for the SEND=0 run; the §B.1 test count is corrected.
+- **Low, logged (L-4):** the chain-id check passes when the backup's journal and leases are empty (nothing names a
+  chain). Matches the documented wording; such a store holds no sending history to confuse.
 
 ### C. Commands named in this checklist, verified offline (2026-10-06h, Node 24.21.0)
 
@@ -490,6 +509,12 @@ against a local anvil started with `--chain-id 5042`. Full transcript: `docs/HAN
 | Telegram test (1.5) | webhook file pointing at a local fake Telegram | `telegram ok`; a file without `chatId` throws `webhook file: kind telegram and chatId required`. |
 | `cast wallet new`, `cast nonce`, `cast block` | `--help` (Foundry 1.7.1) | all exist (`cast nonce` takes `-B/--block`, `-r/--rpc-url`; `cast block` takes `-f/--field`, `-r/--rpc-url`). |
 | Railway CLI (`railway ssh`), Railway dashboard settings | — | **not verified**: the Railway CLI is not installed here and no Railway deployment exists. |
+| **Added 2026-10-07** (transcript: `docs/HANDOFF_COMMANDS_2026-10-07.md`) | | |
+| `node scripts/handoff-check.ts` | webhook file without `chatId` | `handoff check failed: OperatorConfigError: webhook file: telegram requires chatId (…); inspect host config locally`, exit 1. With `chatId`: the JSON line, exit 0; also with `KEEPER_BOOTSTRAP=1` in the shell. |
+| `node scripts/<each script>.ts --help` | all eight scripts | usage on stdout, exit 0, no file written (also pinned by `test/handoff-fixes.test.ts`). |
+| `node scripts/reorg-alert-clear.ts --list`, `--key … --operator … --reason …`, `--audit` | scratch store, one synthetic firing loop alert | listed with guard state; a reason under 8 characters refused (exit 1); cleared with `auditId` 1; the audit line printed. |
+| `node scripts/store-backup.ts --out …`; `store-restore.ts --verify …`, `--from …` | scratch store | backup `integrity: ok`, 19 migrations; verify `keeperStore: true`; `--target-unreadable` without `KEEPER_BOOTSTRAP` refused; restore moved the store and its `-wal`/`-shm` aside, exit 0. |
+| Bootstrap mode | child-process harness of `runBootstrap` (`test/handoff-fixes.test.ts`) | stays up, reports missing items, flips to ready once files are placed, never prints key, password, bot-token or RPC-token sentinels, writes nothing, exits 0 on SIGTERM. **Not run inside the image or on Railway.** |
 
 ### D. Row resolution: every POTATO INPUT row to its exact config or env name
 

@@ -404,7 +404,7 @@ test("F-5: restore refuses a live keeper and a foreign or damaged backup; then r
     assert.ok(!readdirSync(d).some(n => n.includes("pre-restore") || n.includes("restore-tmp")), "a refusal moved nothing");
     const r = restoreStore(b.path, db, now);
     assert.equal(r.integrity, "ok");
-    assert.equal(r.sha256, b.sha256);
+    assert.equal(inspectStore(db).migrations.length, 19);
     assert.ok(r.movedAside.length >= 1 && r.movedAside.every(p => existsSync(p)));
     assert.match(r.note, /KEEPER_SEND=0/);
     s = Store.open(db);
@@ -468,7 +468,7 @@ test("review R1-M1/M2/M3/L1: a failed backup leaves nothing; foreign stores, oth
     // M3: a destroyed current store: refused with a clear way out, restored with targetUnreadable.
     writeFileSync(db, Buffer.alloc(8192, 0x41));
     rmSync(`${db}-wal`, { force: true }); rmSync(`${db}-shm`, { force: true });
-    assert.throws(() => restoreStore(good.path, db), /cannot be opened.*--target-unreadable/);
+    assert.throws(() => restoreStore(good.path, db), /cannot be read.*--target-unreadable/);
     const cli = spawnSync(process.execPath, [join(root, "scripts/store-restore.ts"), "--from", good.path, "--target-unreadable"], { encoding: "utf8", env: { PATH: process.env.PATH, KEEPER_DB_PATH: db } });
     assert.equal(cli.status, 1);
     assert.match(cli.stderr, /only in bootstrap mode/);
@@ -483,4 +483,45 @@ test("review R1-M1/M2/M3/L1: a failed backup leaves nothing; foreign stores, oth
 test("review R1-L5: versioned Discord paths and a trailing slash are accepted", () => {
   assert.equal(validateWebhook({ kind: "discord", url: "https://discord.com/api/v10/webhooks/1/tok-en_X" }).kind, "discord");
   assert.equal(validateWebhook({ kind: "telegram", url: "https://api.telegram.org/bot1:A/sendMessage/", chatId: "5" }).chatId, "5");
+});
+
+test("review R2-M-A/M-B/L-2: a backup with its own WAL restores whole; rollback from the aside copy works; a corrupt but openable target points to --target-unreadable", () => {
+  const d = dir();
+  try {
+    // A store whose data sits in its -wal (a killed keeper's store, or its moved-aside copy).
+    const walStore = join(d, "killed.sqlite");
+    const harness = join(d, "kill.mjs");
+    writeFileSync(harness, `import { Store } from ${JSON.stringify(pathToFileURL(join(root, "src/core/store/index.ts")).href)};
+const s = Store.open(process.argv[2]);
+s.db.exec("PRAGMA wal_autocheckpoint = 0");
+for (let i = 0; i < 200; i++) s.db.run("INSERT INTO keeper_runtime(key,value,at) VALUES(?,?,?)", "k" + i, "\\"" + "v".repeat(300) + "\\"", i);
+process.kill(process.pid, "SIGKILL");
+`);
+    spawnSync(process.execPath, [harness, walStore]);
+    assert.ok(readFileSync(`${walStore}-wal`).length > 0, "the data is in the WAL");
+    const target = join(d, "keeper.sqlite");
+    Store.open(target).close();
+    const r = restoreStore(walStore, target);
+    let s = Store.open(target);
+    assert.equal(s.db.get<{ n: number }>("SELECT count(*) n FROM keeper_runtime WHERE key LIKE 'k%'")!.n, 200, "the WAL's rows were restored");
+    s.close();
+    // Roll back from the moved-aside copy (a WAL-less store here), the documented safety net, and forward again.
+    Store.open(target).close();
+    const back = restoreStore(r.movedAside[0]!, target, Date.now() + 1000);
+    assert.equal(back.integrity, "ok");
+    // M-B: a store that opens but has a corrupt heartbeats page.
+    s = Store.open(target); s.heartbeat("keeper-crank", 1, 1); s.close();
+    const raw = new DatabaseSync(target);
+    const pageSize = (raw.prepare("PRAGMA page_size").get() as { page_size: number }).page_size;
+    const { rootpage } = raw.prepare("SELECT rootpage FROM sqlite_master WHERE name='heartbeats'").get() as { rootpage: number };
+    raw.exec("PRAGMA wal_checkpoint(TRUNCATE)"); raw.close();
+    const bytes = readFileSync(target); bytes.fill(0x00, (rootpage - 1) * pageSize, rootpage * pageSize); writeFileSync(target, bytes);
+    const good = backupStore(walStore, join(d, "good.sqlite"));
+    assert.throws(() => restoreStore(good.path, target, Date.now() + 2000), /cannot be read.*--target-unreadable/);
+    assert.equal(restoreStore(good.path, target, Date.now() + 2000, { targetUnreadable: true }).integrity, "ok");
+    // L-2: an address-named keystore path is a path; a 64-hex run is not.
+    const addr = "ab".repeat(20);
+    assert.equal(bootstrapReport({ KEEPER_KEYSTORES: `/state/keys/UTC--2026-10-07T00-00-00.000Z--${addr}`, KEEPER_PASSWORD_FILE: "/state/p" }).items.find(i => i.item === "KEEPER_KEYSTORES")!.state, "missing");
+    assert.equal(bootstrapReport({ KEEPER_KEYSTORES: `/state/keys/${"ab".repeat(32)}`, KEEPER_PASSWORD_FILE: "/state/p" }).items.find(i => i.item === "KEEPER_KEYSTORES")!.state, "invalid");
+  } finally { rmSync(d, { recursive: true, force: true }); }
 });

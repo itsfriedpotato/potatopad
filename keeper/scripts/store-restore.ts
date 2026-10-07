@@ -20,7 +20,8 @@ redeploying with KEEPER_BOOTSTRAP=1 (nothing runs; the shell stays available), t
                  store and its -wal/-shm aside to <store>.pre-restore-<stamp>[-wal|-shm] (never deleted),
                  copy the backup in, fsync, and integrity_check the result
   --target-unreadable  only when the current store cannot even be opened (so liveness cannot be read from it);
-                 accepted only with KEEPER_BOOTSTRAP present in this shell's environment (bootstrap mode)
+                 accepted only with KEEPER_BOOTSTRAP present in this shell's environment; that proves nothing about
+                 the service: confirm its log shows "keeper bootstrap mode" first. Skips the liveness check.
 
 After a restore: node /app/scripts/handoff-check.ts, then delete KEEPER_BOOTSTRAP and start with
 KEEPER_SEND=0 first. A lane that sent after the backup was taken halts with second-sender (its nonces were

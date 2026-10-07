@@ -12,12 +12,12 @@
  * RESTORE is offline: it refuses while any keeper process has written a heartbeat or renewed a
  * wallet lease within LIVE_MS. It verifies the backup (integrity_check; its migrations must be a
  * prefix of this build's, same SHA-256), moves the current store and its -wal/-shm aside (never
- * deletes them), copies the backup in under a temporary name, fsyncs, renames, and runs
- * integrity_check on the result. The next keeper start applies any newer migration.
+ * deletes them), writes the backup in under a temporary name with VACUUM INTO (so a backup's own -wal is
+ * included), fsyncs, renames, and checks that the result is the verified database. The next keeper start applies any newer migration.
  */
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import { chmodSync, chownSync, closeSync, copyFileSync, statfsSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, chownSync, closeSync, statfsSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { readMigrations, StoreError } from "./index.ts";
 
@@ -136,28 +136,26 @@ export function restoreStore(backup: string, target: string, now = Date.now(), o
   });
   if (opts.chainId !== undefined && checked.chainIds.some(c => c !== opts.chainId))
     throw new StoreError(`backup is from chain ${checked.chainIds.join(",")}, not ${opts.chainId}`);
-  if (existsSync(target)) {
+  if (existsSync(target) && !opts.targetUnreadable) {
     regularFile(target, "store");
+    // Review round 2 (M-B): every liveness read is inside the catch, so a store that opens but is corrupt
+    // points to --target-unreadable too, instead of failing with a bare SQLite error.
+    let live: string | undefined;
     let db: DatabaseSync | undefined;
     try {
       db = new DatabaseSync(target, { readOnly: true });
       db.exec("PRAGMA busy_timeout = 5000");
-      db.prepare("SELECT count(*) FROM sqlite_master").get();
-    } catch (error) {
-      db?.close();
-      db = undefined;
-      if (!opts.targetUnreadable)
-        throw new StoreError(`the current store cannot be opened (${(error as Error).message}), so liveness cannot be checked: in bootstrap mode (KEEPER_BOOTSTRAP set) re-run with --target-unreadable`);
-    }
-    if (db) try {
       const table = (name: string) => db!.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined;
       const beat = table("heartbeats") ? db.prepare("SELECT process, at FROM heartbeats WHERE at > ? ORDER BY at DESC LIMIT 1").get(now - LIVE_MS) as { process: string; at: number } | undefined : undefined;
-      if (beat) throw new StoreError(`${beat.process} heartbeated ${Math.round((now - beat.at) / 1000)} s ago: stop the service first (KEEPER_BOOTSTRAP=1), wait ${LIVE_MS / 1000} s, then restore`);
       const lease = table("wallet_leases") ? db.prepare("SELECT wallet, heartbeat_at FROM wallet_leases WHERE heartbeat_at > ? LIMIT 1").get(now - LIVE_MS) as { wallet: string; heartbeat_at: number } | undefined : undefined;
-      if (lease) throw new StoreError(`the lease of ${lease.wallet} was renewed ${Math.round((now - lease.heartbeat_at) / 1000)} s ago: stop the service first, then restore`);
+      if (beat) live = `${beat.process} heartbeated ${Math.round((now - beat.at) / 1000)} s ago: stop the service first (KEEPER_BOOTSTRAP=1), wait ${LIVE_MS / 1000} s, then restore`;
+      else if (lease) live = `the lease of ${lease.wallet} was renewed ${Math.round((now - lease.heartbeat_at) / 1000)} s ago: stop the service first, then restore`;
+    } catch (error) {
+      throw new StoreError(`the current store cannot be read (${(error as Error).message}), so liveness cannot be checked: in bootstrap mode (KEEPER_BOOTSTRAP set) re-run with --target-unreadable`);
     } finally {
-      db.close();
+      db?.close();
     }
+    if (live) throw new StoreError(live);
   }
   const aside = `${target}.pre-restore-${stamp(now)}`;
   // Review round 1 (L1): never overwrite an earlier restore's moved-aside store.
@@ -165,7 +163,10 @@ export function restoreStore(backup: string, target: string, now = Date.now(), o
   const owner = existsSync(target) ? lstatSync(target) : undefined;
   const tmp = `${target}.restore-tmp`;
   rmSync(tmp, { force: true });
-  copyFileSync(backup, tmp);
+  // Review round 2 (M-A): a store copied byte-for-byte loses whatever sits in its -wal (e.g. a moved-aside store of a
+  // killed keeper). VACUUM INTO reads through SQLite, so the copy is exactly the database that was verified above.
+  const source = new DatabaseSync(backup, { readOnly: true });
+  try { source.prepare("VACUUM INTO ?").run(tmp); } catch (error) { rmSync(tmp, { force: true }); throw error; } finally { source.close(); }
   chmodSync(tmp, 0o600);
   // Review round 1 (L3): a root shell restores a file the keeper's own user must open; keep the old owner.
   if (owner && process.getuid?.() === 0) chownSync(tmp, owner.uid, owner.gid);
@@ -176,10 +177,19 @@ export function restoreStore(backup: string, target: string, now = Date.now(), o
     renameSync(target + suffix, aside + suffix);
     movedAside.push(aside + suffix);
   }
-  renameSync(tmp, target);
+  try {
+    renameSync(tmp, target);
+  } catch (error) {
+    // Review round 2 (L-3): never leave no store behind (a later start would create an empty one): put it back.
+    for (const moved of movedAside) renameSync(moved, target + moved.slice(aside.length));
+    throw new StoreError(`restore failed before the backup was in place (${(error as Error).message}); the previous store was put back`);
+  }
   fsyncPath(dirname(target));
   const after = inspectStore(target);
   if (after.integrity !== "ok") throw new StoreError(`restored store failed integrity_check: ${after.integrity.slice(0, 200)}; the previous store is at ${aside}`);
+  // Review round 2 (M-A): integrity "ok" alone is true of an empty database: the result must be the verified backup.
+  if (!after.keeperStore || JSON.stringify(after.migrations) !== JSON.stringify(checked.migrations) || JSON.stringify(after.chainIds) !== JSON.stringify(checked.chainIds))
+    throw new StoreError(`restored store does not match the verified backup (tables, migrations or chain ids); the previous store is at ${aside}`);
   return { restored: target, from: backup, sha256: sha256(target), integrity: "ok", migrations: after.migrations.length, movedAside,
     note: "start with KEEPER_SEND=0 first; any lane that sent after this backup was taken halts with second-sender (expected): follow HANDOFF step 5" };
 }
