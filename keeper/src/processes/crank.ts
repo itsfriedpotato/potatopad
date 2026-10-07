@@ -95,7 +95,8 @@ try {
                 throw new Error("crank keystore must bind one unique crank/hub inventory wallet");
             const floor = effectiveFloor(wallet);
             const gate = (module: string) => control.allowed(module) && (wallet.role === "hub" ? module === "ops" && ops.hubTopups?.enabled === true : module === "p6p7" || module === "p9" || (module === "p8" && !!p8 && p8LiveGate(p8.config)));
-            const lane = new Lane({ store, pool: rpc, signer, gas: new GasPlanner(rpc, { ...cfg.sender.gas, balanceFloorWei: floor }),
+            const lane = new Lane({ store, pool: rpc, signer, gas: new GasPlanner(rpc, { ...cfg.sender.gas, balanceFloorWei: floor }, { onSkew: (k) => raiseAlert(store, log, `gas-price-skew:${cfg.chainId}`, "warn",
+                    { market: String(k.market), baseFee: String(k.baseFee), second: k.second === undefined ? null : String(k.second), used: String(k.used), note: "eth_gasPrice is far above the head base fee: the lower cross-checked price was used (K-1)" }, Date.now(), { event: true }) }),
                 lease: new WalletLease(store, cfg.chainId, signer.address, { ttlMs: cfg.sender.leaseTtlMs }), journal: new Journal(store, cfg.chainId), gate, log,
                 options: { dropMs: cfg.sender.dropMs, confirmDepth: cfg.sender.confirmDepth }, semanticVerifiers: { ops: nativeTopupVerifier, ...(p8 ? { p8: p8.verifier } : {}), ...(p9 ? { p9: p9.verifier } : {}) } });
             // B-3: registered before open(), so a failed open is released on the way out.

@@ -5,7 +5,7 @@ services:
       dockerfile: deploy/Dockerfile
     restart: always
     init: true
-    command: ["node", "--import", "./src/core/supervisor/prepare-environment.ts", "src/processes/crank.ts"]
+    command: ["node", "--max-semi-space-size=2", "--import", "./src/core/supervisor/prepare-environment.ts", "src/processes/crank.ts"]
     env_file: /etc/argus-keeper/keeper.env
     environment:
       KEEPER_DB_PATH: /state/keeper.sqlite
@@ -26,7 +26,7 @@ services:
       dockerfile: deploy/Dockerfile
     restart: always
     init: true
-    command: ["node", "--import", "./src/core/supervisor/prepare-environment.ts", "src/processes/holder.ts"]
+    command: ["node", "--max-semi-space-size=2", "--import", "./src/core/supervisor/prepare-environment.ts", "src/processes/holder.ts"]
     env_file: /etc/argus-keeper/keeper.env
     environment:
       KEEPER_DB_PATH: /state/keeper.sqlite
@@ -47,7 +47,7 @@ services:
       dockerfile: deploy/Dockerfile
     restart: always
     init: true
-    command: ["node", "--import", "./src/core/supervisor/prepare-environment.ts", "src/processes/ledger.ts"]
+    command: ["node", "--max-semi-space-size=2", "--import", "./src/core/supervisor/prepare-environment.ts", "src/processes/ledger.ts"]
     env_file: /etc/argus-keeper/keeper.env
     environment:
       KEEPER_DB_PATH: /state/keeper.sqlite

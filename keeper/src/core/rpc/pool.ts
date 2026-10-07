@@ -839,6 +839,30 @@ export class RpcPool {
   }
 
   /**
+   * A-3 (step 3b): the same read on EVERY active endpoint, for a decision that must not rest on one view.
+   * Throws AllEndpointsFailed unless every active endpoint answered.
+   */
+  async allAnswers<T = unknown>(method: string, params: unknown[]): Promise<T[]> {
+    this.#allow(method);
+    const now = this.#now();
+    const eps = this.#eps.filter((e) => e.state !== "disabled" && e.state !== "unprobed");
+    if (eps.length === 0 || eps.some((e) => e.state !== "active" || now < e.rateLimitedUntil))
+      throw new AllEndpointsFailed(method, [], "a decision needs every endpoint to answer");
+    const attempts: Attempt[] = [];
+    const out = await Promise.all(eps.map(async (ep) => {
+      try {
+        return (await this.#once(ep, method, params)) as T;
+      } catch (e) {
+        if (!(e instanceof EndpointFailure) && !(e instanceof ExecutionRevert)) throw e;
+        attempts.push({ endpoint: ep.label, cls: e instanceof EndpointFailure ? e.cls : "rpc-error", message: e.message });
+        return undefined;
+      }
+    }));
+    if (attempts.length) throw new AllEndpointsFailed(method, attempts, "a decision needs every endpoint to answer");
+    return out as T[];
+  }
+
+  /**
    * A-1 settle: ask EVERY active endpoint for `hash`'s receipt. `agree` counts
    * mined receipts for that hash in block `block`; `answered` counts endpoints
    * that answered at all; `moved` is another block a receipt named, if any.

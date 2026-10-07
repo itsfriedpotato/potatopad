@@ -136,9 +136,9 @@ describe("audit (a): sender, nonce and journal", () => {
     }
   });
 
-  test("A-3: a stale-low 'latest' from a lagging backend does not turn our own 'nonce too low' refusal into a second-sender halt", skip("A-3"), async () => {
+  test("A-3: a stale-low 'latest' from a lagging backend does not turn our own 'nonce too low' refusal into a second-sender halt", async () => {
     // The key has history (3 nonces consumed before this journal existed); endpoint A's backend is one block behind.
-    const { chain, A, rig, action } = await setup({ bSends: false, aFaults: { lag: 1 } });
+    const { chain, A, rig, action, clock } = await setup({ bSends: false, aFaults: { lag: 1 } });
     try {
       const lane = await rig.lane(0, {
         // The next nonce read is served by a synced backend (an LB switching backends between calls).
@@ -147,10 +147,48 @@ describe("audit (a): sender, nonce and journal", () => {
       for (let i = 0; i < 3; i++) chain.foreign(lane.wallet);
       assert.equal(chain.nonceOf(lane.wallet), 3);
       const r = await lane.submit(action(1));
-      assert.equal(r.status, "dropped", "precondition: nonce 0 signed from the stale count and refused as too low");
+      // Step 3b: since step 3a (A-2) a first broadcast refused everywhere is kept out and verified after dropMs, so the
+      // stale signing shows as 'submitted' with every endpoint refusing; the false halt came at the passed-nonce verdict.
+      assert.ok(r.status === "submitted" && r.send === "rejected" && r.nonce === 0, `precondition: nonce 0 signed from the stale count and refused as too low (${JSON.stringify(r)})`);
+      for (let i = 0; i < 6; i++) {
+        clock.advance(Math.max(lane.opts.dropMs, lane.opts.foreignGraceMs));
+        await lane.tick();
+      }
       // Desired: the nonce was consumed BEFORE we signed (our own stale read), not by a second sender.
       assert.equal(lane.halted, undefined, `false second-sender halt: ${lane.halted}`);
       assert.equal(firing(rig.store, "second-sender:").length, 0, "false critical alert");
+      assert.equal(rig.journal.atNonce(lane.wallet, 0)[0]!.state, "replaced", "the stale row is written off, its work planned again");
+      const next = await lane.submit(action(2));
+      assert.ok(next.status === "submitted" && next.nonce === 3, `the lane goes on at the chain's nonce: ${JSON.stringify(next)}`);
+    } finally {
+      rig.close();
+    }
+  });
+
+  test("A-3 (step 3b): a real second sender behind a stale read still halts: nonces consumed outside the journal before signing", async () => {
+    const { chain, A, rig, action, clock } = await setup({ bSends: false });
+    try {
+      const lane = await rig.lane(0, { hooks: { afterInsert: () => { A.faults.lag = 0; } } });
+      const r0 = await lane.submit(action(1));
+      assert.equal(r0.status, "submitted");
+      chain.mine();
+      await lane.tick();
+      // Nonces 1 and 2 are taken by a transaction this journal never signed, and the pool has SEEN that block (its
+      // head high-water includes it). Endpoint A then serves a count from before that block, which hides them at submit.
+      chain.foreign(lane.wallet);
+      chain.foreign(lane.wallet);
+      chain.mine();
+      chain.mine();
+      await rig.pool.allAnswers("eth_blockNumber", []);
+      A.faults.lag = 3;
+      const r = await lane.submit(action(2));
+      assert.ok(r.status === "submitted" && r.nonce === 1, `precondition: the stale count hid the foreign nonces at submit (${JSON.stringify(r)})`);
+      for (let i = 0; i < 6 && !lane.halted; i++) {
+        clock.advance(Math.max(lane.opts.dropMs, lane.opts.foreignGraceMs));
+        await lane.tick();
+      }
+      assert.ok(lane.halted !== undefined, "a real second sender behind a stale read was not caught");
+      assert.equal(firing(rig.store, "second-sender:").length, 1, "critical second-sender alert");
     } finally {
       rig.close();
     }

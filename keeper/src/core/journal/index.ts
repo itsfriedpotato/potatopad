@@ -77,6 +77,8 @@ export interface JournalRow {
   note: string | null;
   send_attempts: number;
   settled: number;
+  /** A-3 (step 3b): the pool's head high-water when this row was signed (null for rows before migration 018). */
+  signed_head: number | null;
 }
 
 /**
@@ -117,6 +119,8 @@ export interface NewRow {
   gasPrice: bigint;
   proof: ProofRequirement[];
   replaces?: number;
+  /** A-3 (step 3b): the pool's head high-water at signing. */
+  signedHead?: number;
 }
 
 export class JournalError extends Error {
@@ -230,10 +234,11 @@ export class Journal {
       if (taken && taken.n > 0 && r.replaces === undefined) throw new JournalError(`nonce ${r.nonce} of ${r.wallet} is already in use`);
       const res = db.run(
         `INSERT INTO tx_journal (chain_id, wallet, nonce, hash, raw, targets, state, created_at, updated_at,
-           module, kind, action_id, to_addr, calldata, gas, gas_price, proof, replaces, value, out, send_status, broadcasts)
-         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'unknown', 0)`,
+           module, kind, action_id, to_addr, calldata, gas, gas_price, proof, replaces, value, out, send_status, broadcasts, signed_head)
+         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'unknown', 0, ?)`,
         this.chainId, r.wallet, r.nonce, r.hash.toLowerCase(), r.raw, JSON.stringify(r.targets), now, now,
         r.module, r.kind, r.actionId, r.to.toLowerCase(), r.data, Number(r.gas), r.gasPrice.toString(), JSON.stringify(r.proof), r.replaces ?? null, (r.value ?? 0n).toString(),
+        r.signedHead ?? null,
       );
       return Number(res.lastInsertRowid);
     });
@@ -361,6 +366,18 @@ export class Journal {
   }
 
   /** The nonce was consumed by a transaction this journal never signed. */
+  /**
+   * A-3 (step 3b): the nonce was consumed BEFORE these rows were signed (a stale-low count read), so none of them
+   * can ever be included. They are written off as replaced by 'stale-nonce'; their work is planned again.
+   */
+  markStale(wallet: string, nonce: number, note: string): number {
+    const now = this.#now();
+    return this.store.db.run(
+      "UPDATE tx_journal SET state = 'replaced', replaced_by = 'stale-nonce', note = ?, updated_at = ? WHERE chain_id = ? AND wallet = ? AND nonce = ? AND state = 'pending'",
+      note, now, this.chainId, wallet, nonce,
+    ).changes;
+  }
+
   markForeign(wallet: string, nonce: number): number {
     const now = this.#now();
     return this.store.db.run(

@@ -10,7 +10,6 @@ import assert from "node:assert/strict";
 import { GasPlanner, GasRefusal } from "../../src/core/gas/index.ts";
 import type { GasReader } from "../../src/core/gas/index.ts";
 
-const RUN = process.env.AUDIT_RUN === '1';
 
 const GWEI = 1_000_000_000n;
 const hex = (n: bigint) => "0x" + n.toString(16);
@@ -45,7 +44,7 @@ function skewedReader(): { reader: GasReader; calls: string[] } {
 }
 
 test("AUDIT K-1: one endpoint's eth_gasPrice far above the head base fee does not set the signed price",
-  { skip: RUN ? false : 'AUDIT K-1: repro, un-skip in step 3' }, async () => {
+  async () => {
     const { reader, calls } = skewedReader();
     const planner = new GasPlanner(reader, { maxGas: 3_000_000n, maxGasPriceWei: 200n * GWEI, marginPct: 120, headroomPct: 110 });
     let price: bigint | undefined;

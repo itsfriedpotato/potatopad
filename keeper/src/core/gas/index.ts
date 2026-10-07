@@ -30,6 +30,22 @@ import { ExecutionRevert } from "../rpc/errors.ts";
 
 export interface GasReader {
   request<T = unknown>(method: string, params?: unknown[]): Promise<T>;
+  /** Present on RpcPool: the same read on every endpoint (K-1's cross-check). */
+  allAnswers?<T = unknown>(method: string, params: unknown[]): Promise<T[]>;
+}
+
+/**
+ * Audit K-1 (step 3b): eth_gasPrice above this many times the head base fee is not taken from one endpoint on trust.
+ * Arc's base fee was measured pinned at 20 gwei with eth_gasPrice 25 gwei: a 3x gap is far outside normal.
+ */
+export const GAS_PRICE_SKEW_K = 3n;
+
+export interface GasSkew {
+  market: bigint;
+  baseFee: bigint;
+  /** The lowest eth_gasPrice across endpoints, when more than one answered. */
+  second?: bigint;
+  used: bigint;
 }
 
 export interface GasLimits {
@@ -82,13 +98,44 @@ const big = (v: unknown, what: string): bigint => {
 export class GasPlanner {
   readonly #rpc: GasReader;
   readonly limits: GasLimits;
+  readonly #onSkew: ((s: GasSkew) => void) | undefined;
 
-  constructor(rpc: GasReader, limits: GasLimits) {
+  constructor(rpc: GasReader, limits: GasLimits, o: { onSkew?: (s: GasSkew) => void } = {}) {
     if (limits.maxGas <= 0n || limits.maxGasPriceWei <= 0n) throw new Error("explicit gas and gas-price ceilings are required");
     if (!(limits.marginPct >= 100) || !(limits.headroomPct >= 100)) throw new Error("gas margin and price headroom must be ≥ 100%");
     if ((limits.balanceFloorWei ?? 0n) < 0n) throw new Error("negative native floor");
     this.#rpc = rpc;
     this.limits = limits;
+    this.#onSkew = o.onSkew;
+  }
+
+  /**
+   * K-1 (step 3b): one validated market price, shared by new sends, replacements and gap fills. eth_gasPrice is
+   * read with the head block's base fee. When it is more than GAS_PRICE_SKEW_K × the base fee, it is cross-checked:
+   * with several endpoints the lowest answer is used; with one source it is capped at K × base fee + tip (the
+   * tip itself capped at the base fee). Either way `onSkew` reports it (the crank raises `gas-price-skew`).
+   */
+  async market(): Promise<bigint> {
+    const [gp, head] = await Promise.all([
+      this.#rpc.request("eth_gasPrice", []),
+      this.#rpc.request<{ baseFeePerGas?: unknown } | null>("eth_getBlockByNumber", ["latest", false]).catch(() => null),
+    ]);
+    const market = big(gp, "eth_gasPrice");
+    const baseFee = typeof head?.baseFeePerGas === "string" && /^0x[0-9a-fA-F]+$/.test(head.baseFeePerGas) ? BigInt(head.baseFeePerGas) : undefined;
+    if (baseFee === undefined || baseFee === 0n || market <= baseFee * GAS_PRICE_SKEW_K) return market;
+    let used = market, second: bigint | undefined;
+    const answers = this.#rpc.allAnswers ? await this.#rpc.allAnswers<string>("eth_gasPrice", []).catch(() => undefined) : undefined;
+    if (answers && answers.length > 1) {
+      second = answers.map((a) => big(a, "eth_gasPrice")).reduce((x, y) => (x < y ? x : y));
+      used = second < market ? second : market;
+    } else {
+      const tipRaw = await this.#rpc.request("eth_maxPriorityFeePerGas", []).catch(() => undefined);
+      const tip = typeof tipRaw === "string" && /^0x[0-9a-fA-F]+$/.test(tipRaw) ? BigInt(tipRaw) : 0n;
+      const anchor = baseFee * GAS_PRICE_SKEW_K + (tip < baseFee ? tip : baseFee);
+      used = anchor < market ? anchor : market;
+    }
+    this.#onSkew?.({ market, baseFee, ...(second !== undefined ? { second } : {}), used });
+    return used;
   }
 
   /**
@@ -143,7 +190,7 @@ export class GasPlanner {
 
   /** Live price with headroom, capped. Throws gas-price-ceiling if the market itself is above the cap. */
   async price(): Promise<bigint> {
-    const market = big(await this.#rpc.request("eth_gasPrice", []), "eth_gasPrice");
+    const market = await this.market();
     if (market > this.limits.maxGasPriceWei)
       throw new GasRefusal("gas-price-ceiling", `eth_gasPrice ${market} wei is above the ceiling ${this.limits.maxGasPriceWei}`);
     const withHeadroom = (market * BigInt(Math.round(this.limits.headroomPct * 100))) / 10_000n;

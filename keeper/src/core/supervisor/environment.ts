@@ -8,20 +8,27 @@ const signerSettings = ["KEEPER_KEYSTORES", "KEEPER_PASSWORD_FILE", "KEEPER_MAX_
 const paths = (value: string | undefined) => (value ?? "").split(/[,\n]/).map(p => p.trim()).filter(Boolean);
 
 /** Only paths cross this boundary; no password file or keystore is read here. */
+/**
+ * Step 3b (steady RSS ≤ 300 MiB): every keeper child runs with a small V8 young generation. The default
+ * semi-space lets each process hold tens of MiB of short-lived garbage between scavenges; the keeper's
+ * allocations are small and short-lived. Set here (never inherited) so a parent's NODE_OPTIONS cannot inject flags.
+ */
+export const CHILD_NODE_OPTIONS = "--max-semi-space-size=2";
+
 export function childEnvironment(role: ServiceRole, input: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   if (role === "ledger") {
-    const output: NodeJS.ProcessEnv = { KEEPER_SEND: "0" };
-    for (const key of ["PATH", "TZ", "TMPDIR", "KEEPER_DB_PATH", "KEEPER_OPERATIONS_FILE", "KEEPER_CHAIN_ID", "KEEPER_LOG_LEVEL", "KEEPER_RPC_URLS", "KEEPER_RPC_TIMEOUT_MS", "KEEPER_RPC_CAPS"])
+    const output: NodeJS.ProcessEnv = { KEEPER_SEND: "0", NODE_OPTIONS: CHILD_NODE_OPTIONS };
+    for (const key of ["PATH", "TZ", "TMPDIR", "KEEPER_DB_PATH", "KEEPER_OPERATIONS_FILE", "KEEPER_CHAIN_ID", "KEEPER_LOG_LEVEL", "KEEPER_RPC_URLS", "KEEPER_RPC_TIMEOUT_MS", "KEEPER_RPC_DEADLINE_MS", "KEEPER_RPC_CAPS"])
       if (input[key] !== undefined) output[key] = input[key];
     return output;
   }
   if (role === "api") {
-    const output: NodeJS.ProcessEnv = {};
+    const output: NodeJS.ProcessEnv = { NODE_OPTIONS: CHILD_NODE_OPTIONS };
     for (const key of ["PATH", "TZ", "TMPDIR", "PORT", "KEEPER_DB_PATH", "KEEPER_OPERATIONS_FILE"])
       if (input[key] !== undefined) output[key] = input[key];
     return output;
   }
-  const output = { ...input };
+  const output: NodeJS.ProcessEnv = { ...input, NODE_OPTIONS: CHILD_NODE_OPTIONS };
   for (const key of orchestration) delete output[key];
   if (role === "holder") {
     const holders = paths(input.KEEPER_HOLDER_KEYSTORES);

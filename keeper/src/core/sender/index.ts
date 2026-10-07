@@ -328,6 +328,9 @@ export class Lane {
       if (this.#halted) return refused("halted", this.#halted);
       if (journal.pending(this.wallet).length > 0) return refused("busy", "the lane has an unresolved nonce");
       const latest = await this.#nonce("latest");
+      // A-3 (step 3b): the head the pool had seen when this nonce was chosen. If the chain's count at THIS block already
+      // passes the nonce, it was consumed before we signed (a stale-low read), not by a sender racing us.
+      const signedHead = pool.headHighWater();
       // Nonces consumed beyond anything this journal ever signed: another sender used the key while the
       // lane was idle. (An empty journal takes the chain's count as its baseline: the key may have history.)
       const known = journal.maxNonce(this.wallet);
@@ -367,6 +370,7 @@ export class Lane {
         id = journal.insert({
           wallet: this.wallet, nonce, hash: signed.hash, raw: signed.raw, targets: a.targets, module: a.module, kind: a.kind,
           actionId, to: a.to, data: a.data, value: a.value ?? 0n, gas: plan.gas, gasPrice: plan.gasPrice, proof: a.proof,
+          ...(signedHead > 0 ? { signedHead } : {}),
         }, { check: (db) => { if (journalWorkQuarantined(db, workRow)) throw new QuarantinedAtInsert(); } });
       } catch (e) {
         if (e instanceof QuarantinedAtInsert) return refused("quarantined", `${a.module}/${a.kind}: quarantined while signing; the signed transaction was discarded unsent`);
@@ -379,8 +383,13 @@ export class Lane {
       if (row.state === "dropped") {
         // It never left. If the chain's nonce moved past it meanwhile, something we did not sign took it.
         const now = await this.#nonce("latest").catch(() => latest);
-        if (now > nonce && journal.atNonce(this.wallet, nonce).every((r) => r.state !== "included"))
-          this.#foreign(nonce, `nonce ${nonce} was consumed while our transaction was being refused`, "second-sender");
+        const rows = journal.atNonce(this.wallet, nonce);
+        if (now > nonce && rows.every((r) => r.state !== "included")) {
+          // A-3: consumed before we signed (our own stale read of a key with history) is not a second sender.
+          const verdict = await this.#consumedBeforeSigning(nonce, rows);
+          if (verdict === "history") log.warn("A-3: nonce was consumed before signing (stale-low count read); not a second sender", { nonce });
+          else this.#foreign(nonce, `nonce ${nonce} was consumed while our transaction was being refused`, "second-sender");
+        }
         return { status: "dropped", actionId, id, hash: signed.hash, nonce };
       }
       if (row.broadcasts === 0 && row.send_attempts === 0) {
@@ -614,7 +623,7 @@ export class Lane {
     }
     if (journal.atNonce(this.wallet, n).some((r) => r.state === "pending" || r.state === "included")) return refuse("our own row already occupies the gap nonce", { gap: n });
     try {
-      const price = BigInt(await this.#d.pool.request<string>("eth_gasPrice", []));
+      const price = await gas.market();
       const gasPrice = (price * BigInt(Math.round(gas.limits.headroomPct * 100))) / 10_000n;
       await gas.assertFunded(this.wallet, CANCEL_GAS, gasPrice, 0n);
       if (!this.#renewLease()) return refuse("lease lost before signing");
@@ -745,6 +754,14 @@ export class Lane {
     // 2. Has the chain moved past this nonce?
     const latest = await this.#nonce("latest");
     if (latest > nonce) {
+      // A-3 (step 3b): the nonce was consumed before these rows were signed (a stale-low count read on a key with
+      // history the journal lacks): write them off and plan the work again; no second-sender halt.
+      if ((await this.#consumedBeforeSigning(nonce, group)) === "history") {
+        const n = journal.markStale(this.wallet, nonce, `stale-low nonce read: nonce ${nonce} was consumed before signing`);
+        resolveAlert(this.#d.store, `stuck:${journal.chainId}:${this.wallet}:${nonce}`, now);
+        log.warn("A-3: nonce consumed before signing (stale-low count read); rows written off, not a second sender", { nonce, rows: n });
+        return;
+      }
       const first = group[0]!.nonce_passed_at;
       if (first === null) {
         journal.setNoncePassed(this.wallet, nonce, now);
@@ -792,7 +809,8 @@ export class Lane {
     }
     const since = now - (newest.last_broadcast_at ?? newest.created_at);
     if (since < this.opts.dropMs && !(cancel && newest.broadcasts === 0)) return;
-    const market = BigInt(await pool.request<string>("eth_gasPrice", []));
+    // K-1 (step 3b): the same validated market price as new sends.
+    const market = await this.#d.gas.market();
     if (cancel) {
       await this.#replace(nonce, group, newest, market, true);
       return;
@@ -810,6 +828,36 @@ export class Lane {
       return;
     }
     // In a mempool, fairly priced, not yet stale: wait.
+  }
+
+  /**
+   * A-3 (step 3b): had the chain already consumed `nonce` at the head the pool had seen when these rows were
+   * signed? Asked of EVERY endpoint at that block (a decision must not rest on one view). "history": yes, and every
+   * nonce consumed then is accounted for (an empty journal takes them as the key's history and raises its floor;
+   * otherwise they are within what the journal knows). "no": consumed after we signed, or nonces nobody in this
+   * journal signed were consumed before it (a real second sender: the existing path halts). "unknown": cannot say.
+   */
+  async #consumedBeforeSigning(nonce: number, rows: JournalRow[]): Promise<"history" | "no" | "unknown"> {
+    const { journal, pool, store } = this.#d;
+    const heads = rows.map((r) => r.signed_head).filter((h): h is number => h !== null && h > 0);
+    if (heads.length === 0 || rows.length === 0) return "unknown";
+    const at = Math.min(...heads);
+    let counts: unknown[];
+    try {
+      counts = await pool.allAnswers("eth_getTransactionCount", [this.wallet, "0x" + at.toString(16)]);
+    } catch (e) {
+      if (e instanceof AllEndpointsFailed) return "unknown";
+      throw e;
+    }
+    const consumed = Math.min(...counts.map(hexNum));
+    if (consumed <= nonce) return "no";
+    const firstId = Math.min(...rows.map((r) => r.id));
+    const known = store.db.get<{ m: number | null }>("SELECT max(nonce) m FROM tx_journal WHERE chain_id = ? AND wallet = ? AND id < ?", journal.chainId, this.wallet, firstId)?.m ?? null;
+    if (known === null) {
+      journal.raiseFloor(this.wallet, consumed, `A-3: nonces below ${consumed} were consumed before this journal's first transaction (key history)`);
+      return "history";
+    }
+    return consumed <= Math.max(known + 1, journal.floor(this.wallet)) ? "history" : "no";
   }
 
   async #rebroadcast(row: JournalRow): Promise<void> {
@@ -913,6 +961,7 @@ export class Lane {
       wallet: this.wallet, nonce, hash: signed.hash, raw: signed.raw, targets: JSON.parse(newest.targets) as string[],
       module: newest.module, kind, actionId: newest.action_id, to, data, value, gas: g, gasPrice: bumped,
       proof: JSON.parse(proof) as ProofRequirement[], replaces: newest.id,
+      ...(group.some((r) => r.signed_head !== null) ? { signedHead: Math.min(...group.flatMap((r) => (r.signed_head === null ? [] : [r.signed_head]))) } : {}),
     });
     if (kind === "cancel") this.stats.cancels++;
     this.stats.replacements++;

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { childEnvironment, serviceHeartbeats } from '../src/core/supervisor/environment.ts';
+import { childEnvironment, serviceHeartbeats, CHILD_NODE_OPTIONS } from '../src/core/supervisor/environment.ts';
 import { Store } from '../src/core/store/index.ts';
 import { status, recordSnapshot } from '../src/core/api/status.ts';
 
@@ -23,7 +23,8 @@ test('three role environments keep signer paths separate and remove orchestratio
   assert.equal(holder.KEEPER_PASSWORD_FILE, '/secrets/holder-password');
   assert.equal(crank.KEEPER_PASSWORD_FILE, '/secrets/crank-password');
   for (const child of [crank, holder, api]) assert.ok(!Object.keys(child).some(k => k.startsWith('KEEPER_HOLDER_')));
-  assert.deepEqual(api, { KEEPER_DB_PATH: environment.KEEPER_DB_PATH, KEEPER_OPERATIONS_FILE: environment.KEEPER_OPERATIONS_FILE });
+  // Step 3b: every child gets a fixed NODE_OPTIONS (small young generation, never inherited).
+  assert.deepEqual(api, { NODE_OPTIONS: CHILD_NODE_OPTIONS, KEEPER_DB_PATH: environment.KEEPER_DB_PATH, KEEPER_OPERATIONS_FILE: environment.KEEPER_OPERATIONS_FILE });
   assert.equal(environment.KEEPER_HOLDER_KEYSTORES, '/secrets/holder.json');
   assert.throws(() => childEnvironment('holder', { ...environment, KEEPER_HOLDER_KEYSTORES: '/secrets/../secrets/crank.json' }), /separate/);
   assert.throws(() => childEnvironment('holder', { ...environment, KEEPER_HOLDER_KEYSTORES: '' }), /requires/);
@@ -40,7 +41,8 @@ test('real Node preload transforms each fixed service environment before entrypo
       const path = join(dir, role + '.ts');
       writeFileSync(path, 'process.stdout.write(JSON.stringify(process.env));');
       const output = JSON.parse(execFileSync(process.execPath, ['--import', preload, path], { env: environment, encoding: 'utf8' }));
-      assert.deepEqual(Object.fromEntries(Object.entries(output).filter(([key]) => key.startsWith("KEEPER_"))), childEnvironment(role, environment));
+      const keeperKeys = (env: Record<string, unknown>) => Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith("KEEPER_")));
+      assert.deepEqual(keeperKeys(output), keeperKeys(childEnvironment(role, environment)));
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

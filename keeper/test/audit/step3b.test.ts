@@ -656,3 +656,53 @@ describe("step 3b: journal retention (F-1/F-2 (b), F-8)", () => {
     }
   });
 });
+
+// ───────────────────────────────────────────── fees and config (phase 5: K-1, B-L3)
+
+import { GasPlanner } from "../../src/core/gas/index.ts";
+import type { GasSkew } from "../../src/core/gas/index.ts";
+import { loadConfig, ConfigError } from "../../src/core/config/index.ts";
+
+describe("step 3b: fee sanity and startup checks", () => {
+  const GWEI = 1_000_000_000n;
+  const hexg = (g: bigint) => "0x" + (g * GWEI).toString(16);
+  function twoEndpoints(aPrice: bigint, bPrice: bigint) {
+    const answer = (price: bigint) => (body: string) => {
+      const q = JSON.parse(body) as { id: number; method: string };
+      const result = q.method === "eth_gasPrice" ? hexg(price) : q.method === "eth_getBlockByNumber" ? { number: "0x1", baseFeePerGas: hexg(20n) } : q.method === "eth_chainId" ? "0x13b2" : q.method === "eth_blockNumber" ? "0x10" : null;
+      return { status: 200, body: JSON.stringify({ jsonrpc: "2.0", id: q.id, result }) };
+    };
+    const a = answer(aPrice), b = answer(bPrice);
+    const transport: Transport = async (url, body) => (url.startsWith("https://a") ? a(body) : b(body));
+    return new RpcPool({ chainId: 5042, endpoints: [{ url: "https://a.test", priority: 0, canSend: false }, { url: "https://b.test", priority: 1, canSend: false }], transport, logger: nullLogger });
+  }
+
+  test("K-1: with two endpoints, an eth_gasPrice far above the base fee is cross-checked and the lower answer used, with a skew report", async () => {
+    const pool = twoEndpoints(190n, 25n);
+    await pool.start();
+    const skews: GasSkew[] = [];
+    const planner = new GasPlanner(pool, { maxGas: 3_000_000n, maxGasPriceWei: 200n * GWEI, marginPct: 120, headroomPct: 110 }, { onSkew: (s) => skews.push(s) });
+    assert.equal(await planner.market(), 25n * GWEI);
+    assert.equal(skews.length, 1);
+    assert.equal(skews[0]!.second, 25n * GWEI);
+  });
+
+  test("K-1: a normal market price (within 3x the base fee) is used as it is, with no skew report", async () => {
+    const pool = twoEndpoints(25n, 26n);
+    await pool.start();
+    const skews: GasSkew[] = [];
+    const planner = new GasPlanner(pool, { maxGas: 3_000_000n, maxGasPriceWei: 200n * GWEI, marginPct: 120, headroomPct: 110 }, { onSkew: (s) => skews.push(s) });
+    assert.equal(await planner.market(), 25n * GWEI);
+    assert.equal(skews.length, 0);
+  });
+
+  test("B-L3: startup refuses a lease TTL below twice the RPC deadline; the defaults pass", () => {
+    const env = { KEEPER_DB_PATH: "/tmp/k.sqlite", KEEPER_RPC_URLS: "https://rpc.mainnet.arc.io", KEEPER_RPC_SEND_URLS: "https://rpc.mainnet.arc.io",
+      KEEPER_KEYSTORES: "/k/a", KEEPER_PASSWORD_FILE: "/k/p", KEEPER_MAX_GAS: "3000000", KEEPER_MAX_GAS_PRICE_WEI: "200000000000" };
+    assert.doesNotThrow(() => loadConfig(env));
+    assert.throws(() => loadConfig({ ...env, KEEPER_LEASE_TTL_MS: "50000" }), (e: unknown) => e instanceof ConfigError && e.problems.some((p) => /KEEPER_LEASE_TTL_MS .* 2 × KEEPER_RPC_DEADLINE_MS/.test(p)));
+    assert.throws(() => loadConfig({ ...env, KEEPER_RPC_DEADLINE_MS: "40000" }), ConfigError);
+    assert.throws(() => loadConfig({ ...env, KEEPER_RETENTION_DAYS: "3" }), ConfigError, "below the 7-day floor on a live chain");
+    assert.equal(loadConfig({ ...env, KEEPER_CHAIN_ID: "31337", KEEPER_RETENTION_DAYS: "0.01" }).retentionDays, 0.01, "the anvil dev chain may go lower (soak)");
+  });
+});
