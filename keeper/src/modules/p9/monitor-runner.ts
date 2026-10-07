@@ -2,6 +2,8 @@ import type { Address } from 'viem';
 import { alertText, raiseAlert } from '../../core/alerts/index.ts';
 import type { P9Monitor } from './monitor.ts';
 
+/** F-2 (step 3b): served by the tx_journal_proved_at partial index (migration 018), O(log n). */
+export const MONITOR_NEWEST_PROVED_SQL = "SELECT max(updated_at) at FROM tx_journal WHERE module='p9' AND state='included' AND verdict='proved'";
 /** Keep identity on its own short loop; a daily/large launch pass must not block it. */
 export class P9MonitorRunner {
     readonly monitor: P9Monitor;
@@ -61,7 +63,7 @@ export class P9MonitorRunner {
             });
         }
         if (errors.length === 0) m.put('pass:lastFinished', { at: now, block }, now);
-        const tx = m.store.db.get<{ at: number | null }>("SELECT max(updated_at) at FROM tx_journal WHERE module='p9' AND state='included' AND verdict='proved'")!.at;
+        const tx = m.store.db.get<{ at: number | null }>(MONITOR_NEWEST_PROVED_SQL)!.at;
         m.freshness(tx, m.get<{ at: number }>('pass:lastFinished')?.at ?? null, now);
         return { launches: launches.length, errors, finished: errors.length === 0 };
     }

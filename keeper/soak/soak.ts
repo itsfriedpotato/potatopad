@@ -52,6 +52,8 @@ const { values: a } = parseArgs({ options: {
   out: { type: "string" }, only: { type: "string" }, image: { type: "string", default: "argus-keeper-soak:local" }, "no-build": { type: "boolean" }, "initial-launches": { type: "string", default: "5" }, "latency-ms": { type: "string", default: "0" }, endpoints: { type: "string", default: "1" },
   // Audit step 3a (A-1): blocks before an inclusion settles. Above the depth-5 reorgs the chaos run injects.
   "confirm-depth": { type: "string", default: "6" },
+  // Step 3b (F-1/F-2): KEEPER_RETENTION_DAYS for the keeper (the anvil chain may go below the 7-day production floor).
+  "retention-days": { type: "string", default: "" },
 } });
 const dur = (s: string): number => { const m = /^(\d+(?:\.\d+)?)(ms|s|m|h)?$/.exec(s); if (!m) throw new Error(`bad duration ${s}`); return Number(m[1]) * ({ ms: 1, s: 1e3, m: 6e4, h: 36e5 }[m[2] ?? "s"]!); };
 const bytes = (s: string): number => { const m = /^(\d+)([kmg])?$/i.exec(s); if (!m) throw new Error(`bad size ${s}`); return Number(m[1]) * ({ k: 1024, m: 1024 ** 2, g: 1024 ** 3 }[(m[2] ?? "").toLowerCase()] ?? 1); };
@@ -249,6 +251,7 @@ try {
     KEEPER_KEYSTORES: keystores.join(","), KEEPER_PASSWORD_FILE: kp("keystore-password"),
     KEEPER_MAX_GAS: "3000000", KEEPER_MAX_GAS_PRICE_WEI: "200000000000", KEEPER_TX_DROP_MS: a["drop-ms"], KEEPER_OPERATIONS_FILE: kp("operations.json"),
     KEEPER_CONFIRM_DEPTH: a["confirm-depth"], NODE_EXTRA_CA_CERTS: sink.caFile,
+    ...(a["retention-days"] ? { KEEPER_RETENTION_DAYS: a["retention-days"] } : {}),
   };
   if (DOCKER) {
     const { PATH: _p, ...rest } = keeperEnv;
@@ -805,6 +808,18 @@ try {
     diskFirstBytes: firstDisk, diskLastBytes: lastDisk, diskGrowthBytesPerHour: s.length > 1 ? Math.round((lastDisk - firstDisk) / ((s.at(-1)!.at - s[0]!.at) / 3_600_000)) : null,
     restarts: rt.restarts, oomKills: rt.oomKills,
   };
+  // Step 3b: disk past the retention window. The slope of the state volume's size over samples taken at least
+  // 5 min after the window has passed (the WAL fluctuates by up to its checkpoint size, so a fit, not first/last).
+  if (a["retention-days"]) {
+    const windowMs = Number(a["retention-days"]) * 86_400_000, t0 = s[0]?.at ?? 0;
+    const late = s.filter(x => x.at >= t0 + windowMs + 300_000);
+    const n = late.length, mx = late.reduce((acc, x) => acc + x.at, 0) / Math.max(n, 1), my = late.reduce((acc, x) => acc + x.diskBytes, 0) / Math.max(n, 1);
+    const slope = n > 2 ? late.reduce((acc, x) => acc + (x.at - mx) * (x.diskBytes - my), 0) / late.reduce((acc, x) => acc + (x.at - mx) ** 2, 0) : null;
+    const pages = q1<{ page_count: number }>("PRAGMA page_count"), free = q1<{ freelist_count: number }>("PRAGMA freelist_count");
+    (report.resources as Record<string, unknown>).retention = { windowMs, samplesAfterWindow: n, diskBytesPerHourAfterWindow: slope === null ? null : Math.round(slope * 3_600_000),
+      diskBytesPerDayAfterWindow: slope === null ? null : Math.round(slope * 86_400_000), dbPages: pages?.page_count ?? null, freePages: free?.freelist_count ?? null,
+      journalRows: q1<{ n: number }>("SELECT count(*) n FROM tx_journal")!.n, last: q1<{ value: string }>("SELECT value FROM keeper_runtime WHERE key='retention:last'")?.value ?? null };
+  }
   report.keeperAlerts = q("SELECT key, severity, state, count(*) n FROM alerts GROUP BY key, severity, state ORDER BY severity, key LIMIT 200");
   // G-1: what the channel actually received (the loopback stand-in counts every message).
   report.alertsDelivered = { ...sink.stats(), alertRows: q1<{ n: number }>("SELECT count(*) n FROM alerts WHERE key NOT LIKE 'condition:%'")!.n,

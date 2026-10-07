@@ -565,3 +565,94 @@ describe("step 3b: multi-lane dispatch edge cases (C-4)", () => {
     assert.equal(out.unsent.length, 3, "15 distinct targets, 12 lanes");
   });
 });
+
+// ───────────────────────────────────────────── storage (phase 5)
+
+import { mkdtempSync, rmSync, readdirSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pruneJournal } from "../../src/core/store/retention.ts";
+import { Journal, journalSeq } from "../../src/core/journal/index.ts";
+
+describe("step 3b: journal retention (F-1/F-2 (b), F-8)", () => {
+  let n = 0;
+  /** One action (one row) per call: a settled inclusion by default. */
+  function row(db: Store["db"], o: { wallet?: string; nonce?: number; at: number; state?: "included" | "pending" | "replaced"; settled?: 0 | 1; module?: string; action?: string }) {
+    const i = ++n, state = o.state ?? "included";
+    db.run(`INSERT INTO tx_journal (chain_id, wallet, nonce, hash, raw, targets, state, block, created_at, updated_at, module, kind, action_id,
+        to_addr, calldata, gas, gas_price, proof, out, send_status, broadcasts, receipt_status, verdict, verify, settled, replaced_by)
+      VALUES (5042, ?, ?, ?, '0x' || hex(randomblob(180)), ?, ?, ?, ?, ?, ?, 'crankBuy', ?, '0xt', '0x', 1, '1', '[]', 1, 'accepted', 1, ?, ?, '{"proved":[],"unproved":[]}', ?, ?)`,
+      o.wallet ?? "0xw", o.nonce ?? i, "0x" + i.toString(16).padStart(64, "0"), JSON.stringify([String(i)]), state, state === "included" ? i : null, o.at, o.at,
+      o.module ?? "p9", o.action ?? `a${i}`, state === "included" ? 1 : null, state === "included" ? "proved" : null, o.settled ?? 1, state === "replaced" ? "0xother" : null);
+    return i;
+  }
+  const DAY = 86_400_000;
+
+  test("prunes whole, terminal, old actions every consumer passed; keeps the newest row per wallet, the max id, in-flight and recent rows; raises the floor; deletes side rows; archives", () => {
+    const store = Store.open(":memory:"), db = store.db, now = Date.now();
+    const old = (k: number) => now - 20 * DAY + k;
+    const pruned = [row(db, { at: old(1), nonce: 0 }), row(db, { at: old(2), nonce: 1 })];
+    const replacedPair = [row(db, { at: old(3), nonce: 2, state: "replaced", action: "pair" }), row(db, { at: old(4), nonce: 2, action: "pair" })];
+    const inflight = row(db, { at: old(5), nonce: 3, settled: 0 });
+    const recent = row(db, { at: now - DAY, nonce: 4 });
+    const newestOther = row(db, { at: old(6), wallet: "0xv", nonce: 0 });
+    const top = row(db, { at: old(7), wallet: "0xu", nonce: 0 });
+    db.run("INSERT INTO keeper_runtime(key, value, at) VALUES (?, '{}', 0), (?, 'true', 0)", "gas-cost:0x" + pruned[0]!.toString(16).padStart(64, "0"), `p9:receipt:${pruned[1]}`);
+    db.run("INSERT INTO holder_receipts VALUES (?, 0)", pruned[0]!);
+    store.setCursor("journal", "topic", "p9-receipts", journalSeq(db));
+    const dir = mkdtempSync(join(tmpdir(), "step3b-archive-"));
+    try {
+      const r = pruneJournal(store, { windowMs: 14 * DAY, archiveDir: dir, now });
+      const left = db.all<{ id: number }>("SELECT id FROM tx_journal ORDER BY id").map((x) => x.id);
+      assert.deepEqual(left, [inflight, recent, newestOther, top]);
+      assert.equal(r.rows, 4);
+      assert.equal(r.actions, 3);
+      assert.ok(!left.some((id) => [...pruned, ...replacedPair].includes(id)));
+      assert.equal(new Journal(store, 5042).floor("0xw"), 3, "the floor covers every pruned nonce");
+      assert.equal(db.get<{ n: number }>("SELECT count(*) n FROM keeper_runtime")!.n, 0, "gas cost and receipt marks went with their rows");
+      assert.equal(db.get<{ n: number }>("SELECT count(*) n FROM holder_receipts")!.n, 0);
+      const files = readdirSync(dir);
+      assert.equal(files.length, 1);
+      assert.equal(readFileSync(join(dir, files[0]!), "utf8").trim().split("\n").length, 4, "every pruned row archived first");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      store.close();
+    }
+  });
+
+  test("a consumer that has not passed an action holds it back", () => {
+    const store = Store.open(":memory:"), db = store.db, now = Date.now();
+    row(db, { at: now - 20 * DAY, nonce: 0 });
+    row(db, { at: now - 20 * DAY, nonce: 1 });
+    row(db, { at: now - 20 * DAY, nonce: 2 });
+    store.setCursor("journal", "topic", "holder-receipts", 1);
+    store.setCursor("journal", "topic", "p9-receipts", 3);
+    assert.equal(pruneJournal(store, { windowMs: 14 * DAY, now }).rows, 1);
+    store.close();
+  });
+
+  test("disk flattens past the window: a file database's page count stops growing while rows keep arriving", () => {
+    const dir = mkdtempSync(join(tmpdir(), "step3b-flat-"));
+    const f = join(dir, "k.sqlite");
+    const store = Store.open(f), db = store.db;
+    const HOUR = 3_600_000, t0 = Date.now() - 400 * HOUR;
+    const pages: number[] = [];
+    try {
+      for (let h = 0; h < 60; h++) {
+        const now = t0 + h * HOUR;
+        store.tx(() => { for (let i = 0; i < 300; i++) row(db, { at: now, nonce: n + 1 }); });
+        store.setCursor("journal", "topic", "p9-receipts", Math.max(journalSeq(db), store.getCursor("journal", "topic", "p9-receipts") ?? 0));
+        pruneJournal(store, { windowMs: 10 * HOUR, now });
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+        pages.push(db.get<{ page_count: number }>("PRAGMA page_count")!.page_count);
+      }
+      const late = pages.slice(20);
+      assert.ok(Math.max(...late) <= Math.min(...late) * 1.1, `page count kept growing past the window: ${late.join(",")}`);
+      assert.ok(statSync(f).size <= pages[19]! * 4096 * 1.15);
+      assert.ok(db.get<{ n: number }>("SELECT count(*) n FROM tx_journal")!.n <= 300 * 12);
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

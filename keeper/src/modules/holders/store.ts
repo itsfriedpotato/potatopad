@@ -1,8 +1,11 @@
-import { IN_FLIGHT } from '../../core/journal/index.ts';
+import { IN_FLIGHT, journalSeq, seqMark, setSeqMark } from '../../core/journal/index.ts';
 import { isAddress, zeroAddress } from 'viem';
 import type { Address } from 'viem';
 import type { Store } from '../../core/store/index.ts';
 import type { Action } from '../../core/sender/index.ts';
+/** F-2 (step 3b): the holder receipt reconciler's journal high-water consumer and its per-pass query. */
+export const HOLDER_RECEIPTS_CONSUMER = 'holder-receipts';
+export const HOLDER_RECEIPTS_SQL = `SELECT id,state,block,targets,verify,verdict FROM tx_journal j WHERE j.seq>? AND j.seq<=? AND j.module IN ('holders','p9') AND j.state IN ('included','dropped','foreign') AND NOT (j.state='included' AND j.settled=0) AND NOT EXISTS(SELECT 1 FROM holder_receipts h WHERE h.journal_id=j.id) ORDER BY id`;
 export interface HolderSource {
     source: Address;
     token: Address;
@@ -80,6 +83,10 @@ export class HolderStore {
     due(now = Date.now(), limit = 400) { return this.store.db.all<HolderJob>(`SELECT * FROM holder_jobs h WHERE next_at<=? AND NOT EXISTS(SELECT 1 FROM tx_journal j,json_each(j.targets) t WHERE ${IN_FLIGHT('j')} AND t.value=h.target) ORDER BY CASE kind WHEN 'syncDeposit' THEN 0 WHEN 'flushBank' THEN 1 ELSE 2 END,next_at,updated_at,target LIMIT ?`, now, limit); }
     defer(target: string, at: number) { this.store.db.run('UPDATE holder_jobs SET next_at=? WHERE target=?', at, target); }
     reconcile(now = Date.now()) {
+        // F-2 (step 3b): rows changed since the high-water mark only; an unsettled inclusion is stamped again when it settles.
+        const from = seqMark(this.store, HOLDER_RECEIPTS_CONSUMER), top = journalSeq(this.store.db);
+        if (top <= from)
+            return;
         const rows = this.store.db.all<{
             id: number;
             state: string;
@@ -87,7 +94,7 @@ export class HolderStore {
             targets: string;
             verify: string | null;
             verdict: string | null;
-        }>(`SELECT id,state,block,targets,verify,verdict FROM tx_journal j WHERE j.module IN ('holders','p9') AND j.state IN ('included','dropped','foreign') AND NOT (j.state='included' AND j.settled=0) AND NOT EXISTS(SELECT 1 FROM holder_receipts h WHERE h.journal_id=j.id) ORDER BY id`);
+        }>(HOLDER_RECEIPTS_SQL, from, top);
         for (const row of rows)
             this.store.tx(db => {
                 const proof = JSON.parse(row.verify ?? '{"proved":[]}') as {
@@ -105,5 +112,6 @@ export class HolderStore {
                 }
                 db.run('INSERT INTO holder_receipts VALUES(?,?)', row.id, now);
             });
+        setSeqMark(this.store, HOLDER_RECEIPTS_CONSUMER, top, now);
     }
 }

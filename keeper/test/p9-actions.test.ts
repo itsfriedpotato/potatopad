@@ -304,6 +304,28 @@ test('included crank scheduling recovers after restart and older late receipts c
     f.s.close();
 });
 
+test('step 3b (F-2): a receipt that cannot be reconciled holds the high-water mark below itself and is retried',async()=>{
+    const {reconcileP9Receipts}=await import('../src/modules/p9/operations.ts');
+    const {Journal}=await import('../src/core/journal/index.ts');
+    const f=fixture(), module=new P9Module(f.planner);
+    f.store.savePage(a(9),0n,1n,[launch],10n,H);
+    const journal=new Journal(f.s,31337);
+    const action=p9Action('crankBuy',EX,[TOKEN],'buy',{token:TOKEN});
+    const insert=(n:number)=>journal.insert({wallet:a(99+n),nonce:n,hash:('0x'+String(n+1).padStart(64,'0')),raw:'0x01',targets:action.targets,module:'p9',kind:action.kind,actionId:`hold:${n}`,to:EX,data:action.data,gas:100000n,gasPrice:1n,proof:action.proof});
+    const old=insert(0),newer=insert(1);
+    journal.markIncluded(old,10,1,'proved',{proved:['buy'],unproved:[]});
+    journal.markIncluded(newer,20,1,'proved',{proved:['buy'],unproved:[]});
+    let down=true;
+    module.planner.reader.rpc.request=async<T>(_m:string,params:unknown[]=[])=>{
+        if(down&&params[0]===('0x'+String(1).padStart(64,'0')))throw Error('receipt endpoint down');
+        return {transactionHash:params[0],status:'0x1',blockNumber:params[0]===('0x'+String(1).padStart(64,'0'))?'0xa':'0x14',logs:[log('LaneExecutor','Cranked',{token:TOKEN,group:0,refTick:0,anchorTickUp:0,bucketCharge:1n,bucketLevel:2n},EX)]} as T;};
+    assert.equal(await reconcileP9Receipts(f.s,module),1,'the newer row is processed; the older one fails');
+    down=false;
+    assert.equal(await reconcileP9Receipts(f.s,module),1,'the failed row is retried on the next pass, not skipped by the mark');
+    assert.equal(await reconcileP9Receipts(f.s,module),0);
+    f.s.close();
+});
+
 test('P9 status keeps six escrow lanes exact and separated by quote; partial/stale totals stay unknown',async()=>{
     const {observeP9Lanes,p9Snapshot,recordP9Plan}=await import('../src/modules/p9/status.ts');
     const {setRuntime}=await import('../src/core/api/observations.ts');

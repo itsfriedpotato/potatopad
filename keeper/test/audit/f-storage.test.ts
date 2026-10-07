@@ -13,6 +13,12 @@ import { join } from "node:path";
 import { Store, type Db } from "../../src/core/store/index.ts";
 import { Planner } from "../../src/core/planner/index.ts";
 import { heartbeat } from "../../src/core/supervisor/index.ts";
+import { IN_FLIGHT, journalSeq } from "../../src/core/journal/index.ts";
+import { RECONCILE_SQL } from "../../src/core/planner/index.ts";
+import { P9_RECEIPTS_SQL } from "../../src/modules/p9/operations.ts";
+import { HOLDER_RECEIPTS_SQL } from "../../src/modules/holders/store.ts";
+import { BURN_COSTS_SQL, BURN_MISSING_SQL } from "../../src/core/gasmgr/burn.ts";
+import { MONITOR_NEWEST_PROVED_SQL } from "../../src/modules/p9/monitor-runner.ts";
 
 const RUN = process.env.AUDIT_RUN === '1';
 const tmp = () => mkdtempSync(join(process.env.AUDIT_TMP ?? tmpdir(), "audit-f-"));
@@ -48,7 +54,7 @@ function countStatements(db: Db, fn: () => void): number {
 
 describe("audit f: storage", () => {
   test("F-1: a steady dispatch tick does not revisit every settled p6p7 action (Planner.reconcileJournal is O(new rows), not O(history))",
-    { skip: RUN ? false : 'AUDIT F-1: repro, un-skip in step 3' }, () => {
+    () => {
       const store = Store.open(":memory:");
       const planner = new Planner(store);
       settledActions(store, 2_000);
@@ -61,7 +67,7 @@ describe("audit f: storage", () => {
     });
 
   test("F-2: with a long settled history, each per-pass journal/runtime query costs O(recent work), not O(history)",
-    { skip: RUN ? false : 'AUDIT F-2: repro, un-skip in step 3', timeout: 120_000 }, () => {
+    { timeout: 120_000 }, () => {
       const store = Store.open(":memory:");
       const now = 1_759_700_000_000, N = 100_000, mods = ["p9", "p9", "p9", "p6p7", "holders"], kinds = ["claimDividendsFor", "crankBuy", "crankLiquidity", "collect", "syncDeposit"];
       // Realistic payload sizes (a legacy-signed P9 call: ~180-byte raw, 68-byte calldata, one proof requirement).
@@ -83,25 +89,23 @@ describe("audit f: storage", () => {
             if (m !== 3) db.run("INSERT INTO holder_receipts VALUES (?, ?)", i + 1, at);
           }
         });
-      // Copied verbatim from the cited lines; each runs on a 1–30 s loop in the crank (or the holder process), synchronously.
-      // Round 2: RETENTION ALONE CANNOT PASS THIS TEST, by design. The rows are 2.0–6.2 days old, inside any
-      // retention window R >= 7 d that F-8 allows, so a prune deletes nothing here. At 100k rows a full scan costs
-      // 15–55 ms on this host and an indexed / high-water-mark query costs < 1 ms, so the 5 ms budget separates the
-      // two with margin on either side. The fix must make each query O(new work) (F-2 fix (a)); retention is (b).
+      // Step 3b: the queries the source runs NOW, imported from the source (so this test cannot drift from it). Each
+      // per-pass journal consumer reads rows changed since its high-water mark (migration 018 `seq`); in the steady
+      // state that mark is the top, so nothing is left. The other three use partial indexes (migration 018).
+      // Round 2 of step 2: RETENTION ALONE CANNOT PASS THIS TEST, by design (rows 2.0–6.2 days old are inside any
+      // retention window); the fix must make each query O(new work) (F-2 fix (a)). Retention is (b).
+      const top = journalSeq(store.db);
       const hot: [string, string, (string | number)[]][] = [
-        ["src/modules/p9/monitor-runner.ts:64", "SELECT max(updated_at) at FROM tx_journal WHERE module='p9' AND state='included' AND verdict='proved'", []],
-        ["src/modules/p9/operations.ts:12", `SELECT j.* FROM tx_journal j
-      WHERE j.module='p9' AND j.state='included' AND j.kind IN ('crankBuy','crankLiquidity')
-      AND NOT EXISTS(SELECT 1 FROM keeper_runtime r WHERE r.key='p9:receipt:'||j.id)
-      ORDER BY j.id LIMIT 100`, []],
-        ["src/core/gasmgr/burn.ts:12", `SELECT j.hash,j.updated_at FROM tx_journal j
-    LEFT JOIN keeper_runtime r ON r.key='gas-cost:'||j.hash
-    WHERE j.state='included' AND j.updated_at>=? AND r.key IS NULL ORDER BY j.id LIMIT 100`, [now - 86400000]],
+        ["src/modules/p9/monitor-runner.ts (newest proved P9 inclusion)", MONITOR_NEWEST_PROVED_SQL, []],
+        ["src/modules/p9/operations.ts P9_RECEIPTS_SQL", P9_RECEIPTS_SQL, [top, top]],
+        ["src/core/gasmgr/burn.ts BURN_MISSING_SQL", BURN_MISSING_SQL, [now - 86400000]],
         ["src/core/gasmgr/burn.ts:32", `SELECT count(*) n FROM tx_journal j LEFT JOIN keeper_runtime r ON r.key='gas-cost:'||j.hash
     WHERE j.state='included' AND j.updated_at>=? AND r.key IS NULL`, [now - 86400000]],
-        ["src/core/gasmgr/burn.ts:38", "SELECT value FROM keeper_runtime WHERE key LIKE 'gas-cost:%' AND json_extract(value,'$.at')>=?", [now - 86400000]],
-        ["src/modules/holders/store.ts:89", "SELECT id,state,block,targets,verify,verdict FROM tx_journal j WHERE j.module IN ('holders','p9') AND j.state IN ('included','dropped','foreign') AND NOT EXISTS(SELECT 1 FROM holder_receipts h WHERE h.journal_id=j.id) ORDER BY id", []],
-        ["src/core/planner/index.ts:113", "SELECT DISTINCT action_id,chain_id FROM tx_journal WHERE module='p6p7' AND state<>'pending'", []],
+        ["src/core/gasmgr/burn.ts BURN_COSTS_SQL", BURN_COSTS_SQL, [now - 86400000, now - 86400000]],
+        ["src/modules/holders/store.ts HOLDER_RECEIPTS_SQL", HOLDER_RECEIPTS_SQL, [top, top]],
+        ["src/core/planner/index.ts RECONCILE_SQL", RECONCILE_SQL, [top, top]],
+        ["IN_FLIGHT per target (crank, holders, status)", `SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE ${IN_FLIGHT("j")} AND t.value=? LIMIT 1`, ["123"]],
+        ["src/processes/crank.ts doneAfter (C-4)", "SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE j.state='included' AND j.block>? AND t.value=? LIMIT 1", [1_000 + N - 100, "123"]],
       ];
       const slow: string[] = [];
       for (const [where, sql, p] of hot) {

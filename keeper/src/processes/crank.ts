@@ -39,6 +39,7 @@ import { observeP9Lanes, p9Snapshot, recordP9Plan } from "../modules/p9/status.t
 import { reconcileP9Receipts } from "../modules/p9/operations.ts";
 import { createP9Runtime } from "../modules/p9/runtime.ts";
 import { dispatchP9Plan } from "../modules/p9/dispatch.ts";
+import { pruneJournal } from "../core/store/retention.ts";
 const cfg = loadConfig(), ops = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? "");
 if (cfg.send && !ops.sendControlFile)
     throw new Error("sending requires a live sendControlFile");
@@ -320,6 +321,12 @@ try {
             } } : {}),
         // D-6 (step 3b): unmeasured capabilities (a 429 burst during the startup probe) are re-measured, not kept until a restart.
         reprobe: async () => { await rpc.reprobeIncomplete(); },
+        // F-1/F-2 (step 3b): settled history past the window is pruned in batches (archived first if KEEPER_ARCHIVE_DIR).
+        retention: async () => {
+            const r = pruneJournal(store, { windowMs: cfg.retentionDays * 86_400_000, ...(cfg.archiveDir ? { archiveDir: cfg.archiveDir } : {}) });
+            setRuntime(store, "retention:last", { ...r, at: Date.now(), windowDays: cfg.retentionDays });
+            if (r.rows || r.alerts) log.info("retention", { ...r, windowDays: cfg.retentionDays });
+        },
     }, controller.signal, log, fatal, rpc);
 }
 finally {

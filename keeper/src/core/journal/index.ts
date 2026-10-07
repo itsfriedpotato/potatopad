@@ -86,6 +86,21 @@ export interface JournalRow {
  */
 export const IN_FLIGHT = (j = "j") => `(${j}.state = 'pending' OR (${j}.state = 'included' AND ${j}.settled = 0))`;
 
+/**
+ * Audit F-1 / F-2 (step 3b): journal change high-water marks. Every insert and update of a journal row
+ * stamps it with the next `seq` (migration 018, one writer at a time, so seq follows commit order). A
+ * per-pass consumer reads only rows whose seq is above its mark, then moves the mark: O(new work).
+ */
+export function journalSeq(db: Db): number {
+  return db.get<{ n: number }>("SELECT n FROM journal_seq WHERE id = 1")?.n ?? 0;
+}
+export function seqMark(store: Store, consumer: string): number {
+  return store.getCursor("journal", "topic", consumer) ?? 0;
+}
+export function setSeqMark(store: Store, consumer: string, seq: number, now = Date.now()): void {
+  if (seq > seqMark(store, consumer)) store.setCursor("journal", "topic", consumer, seq, now);
+}
+
 export interface NewRow {
   value?: bigint;
   wallet: string;

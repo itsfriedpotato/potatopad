@@ -22,6 +22,8 @@ export interface CrankJobs {
     p9Reconcile?(): Promise<void>;
     /** D-6 (step 3b): re-probe endpoints whose capabilities are unmeasured. */
     reprobe?(): Promise<void>;
+    /** F-1/F-2 (step 3b): prune settled journal history older than the retention window. */
+    retention?(): Promise<void>;
 }
 /** Separate loops keep sends/heartbeats/tails moving while a full census runs.
  * All jobs recover their cursors and pending work from the same store. */
@@ -46,6 +48,7 @@ export async function runCrank(store: Store, jobs: CrankJobs, signal: AbortSigna
             ...(jobs.p8Monitor ? [run("p8-monitor", jobs.p8Monitor, 30000)] : []),
             ...(jobs.p9 ? [run("p9", jobs.p9, 1000)] : []),
             ...(jobs.reprobe ? [run("rpc-reprobe", jobs.reprobe, 60000)] : []),
+            ...(jobs.retention ? [run("retention", jobs.retention, 300000)] : []),
         ]);
     }
     finally {

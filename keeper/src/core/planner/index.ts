@@ -1,7 +1,7 @@
 import type { Store } from '../store/index.ts';
 import { raiseAlert } from '../alerts/index.ts';
 import { nullLogger } from '../log/index.ts';
-import { IN_FLIGHT, Journal } from '../journal/index.ts';
+import { IN_FLIGHT, Journal, journalSeq, seqMark, setSeqMark } from '../journal/index.ts';
 import { isQuarantined, notQuarantined } from '../registry/quarantine.ts';
 export type PlanningLane = 'normal' | 'big' | 'tail';
 export interface TargetInput {
@@ -34,6 +34,9 @@ export interface PlannerOptions {
     tailN: number;
     normalGapMs: number;
 }
+/** F-1 (step 3b): the p6p7 reconcile's journal high-water consumer, and its per-pass query (O(rows changed since)). */
+export const RECONCILE_CONSUMER = 'p6p7-planner';
+export const RECONCILE_SQL = "SELECT DISTINCT action_id,chain_id FROM tx_journal WHERE seq>? AND seq<=? AND module='p6p7' AND state<>'pending'";
 export const PLANNER_DEFAULTS: PlannerOptions = { floorUsd: .01, bigUsd: 5000, bigPerHour: 30, tailN: 3000, normalGapMs: 600000 };
 export class Planner {
     readonly store: Store;
@@ -107,10 +110,15 @@ export class Planner {
     /** Durable per-action reconciliation; successful outer receipts never suffice.
      * Replacements share actionId, so unresolved siblings keep the target blocked. */
     reconcileJournal(now = Date.now()): void {
+        // F-1 (step 3b): only actions with a journal row changed since the last pass (seq high-water), not every
+        // settled action every second. An action skipped below (still pending, or unsettled) changes again later.
+        const from = seqMark(this.store, RECONCILE_CONSUMER), top = journalSeq(this.store.db);
+        if (top <= from)
+            return;
         const actions = this.store.db.all<{
             action_id: string;
             chain_id: number;
-        }>("SELECT DISTINCT action_id,chain_id FROM tx_journal WHERE module='p6p7' AND state<>'pending'");
+        }>(RECONCILE_SQL, from, top);
         for (const { action_id, chain_id } of actions) {
             const journal = new Journal(this.store, chain_id);
             const rows = journal.byAction(action_id), latest = rows.at(-1)!;
@@ -144,6 +152,7 @@ export class Planner {
                 this.store.setCursor('planner', 'topic', 'journal:' + action_id, latest.id, now);
             });
         }
+        setSeqMark(this.store, RECONCILE_CONSUMER, top, now);
     }
     alertOldest(now = Date.now()): void {
         const r = this.store.db.get<TargetRow>('SELECT * FROM targets WHERE value_usd>100 AND created_at<? ORDER BY created_at LIMIT 1', now - 3600000);

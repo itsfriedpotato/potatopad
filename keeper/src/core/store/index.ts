@@ -13,11 +13,17 @@
  */
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), "../../../migrations");
+/**
+ * Audit F-2 (step 3b): `quick_check` reads the whole file, and every child process and operator script opens the
+ * store. Above this size it is skipped at open (and logged by the caller's probe of the file size); retention keeps a
+ * running keeper's file far below it. WAL with synchronous=FULL is what keeps the file consistent across crashes.
+ */
+export const QUICK_CHECK_MAX_BYTES = 256 * 1024 * 1024;
 
 export type Row = Record<string, unknown>;
 export type Param = string | number | bigint | null | Uint8Array;
@@ -89,7 +95,7 @@ export class Store {
     this.applied = applied;
   }
 
-  static open(path: string, opts: { migrationsDir?: string; now?: () => number } = {}): Store {
+  static open(path: string, opts: { migrationsDir?: string; now?: () => number; quickCheckMaxBytes?: number } = {}): Store {
     const db = new NodeSqliteDb(path);
     try {
       // Audit F-4 (fixed in step 3a): busy_timeout first, so a concurrent open waits instead of failing at once.
@@ -106,8 +112,11 @@ export class Store {
       db.exec("PRAGMA foreign_keys = ON");
       const mode = db.get<{ journal_mode: string }>("PRAGMA journal_mode");
       if (path !== ":memory:" && mode?.journal_mode !== "wal") throw new StoreError(`journal_mode is ${mode?.journal_mode}, expected wal`);
-      const ic = db.get<{ quick_check: string }>("PRAGMA quick_check");
-      if (ic?.quick_check !== "ok") throw new StoreError(`quick_check failed: ${ic?.quick_check}`);
+      const size = path === ":memory:" ? 0 : (statSync(path, { throwIfNoEntry: false })?.size ?? 0);
+      if (size <= (opts.quickCheckMaxBytes ?? QUICK_CHECK_MAX_BYTES)) {
+        const ic = db.get<{ quick_check: string }>("PRAGMA quick_check");
+        if (ic?.quick_check !== "ok") throw new StoreError(`quick_check failed: ${ic?.quick_check}`);
+      }
       const applied = Store.#migrate(db, readMigrations(opts.migrationsDir), opts.now ?? Date.now);
       return new Store(db, applied);
     } catch (e) {

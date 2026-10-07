@@ -69,8 +69,9 @@ export interface KeeperConfig {
   rpc: { endpoints: EndpointConfig[]; timeoutMs: number; deadlineMs: number; multicall: string | null };
   modules: Partial<Record<ModuleName, ModuleConfig>>;
   sender: SenderConfig | undefined;
-  /** Step 3b (F-1/F-2): settled journal history older than this is archived and pruned. */
+  /** Step 3b (F-1/F-2): settled journal history older than this is pruned (archived first when archiveDir is set). */
   retentionDays: number;
+  archiveDir: string | undefined;
 }
 
 export class ConfigError extends Error {
@@ -96,6 +97,7 @@ const ENV_KEYS = new Set([
   "KEEPER_RPC_CAPS",
   "KEEPER_MULTICALL3",
   "KEEPER_RETENTION_DAYS",
+  "KEEPER_ARCHIVE_DIR",
   "KEEPER_MODULES_DIR",
   // GK-2
   "KEEPER_KEYSTORES",
@@ -333,7 +335,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
     problems.push(`KEEPER_LEASE_TTL_MS (${sender.leaseTtlMs}) must be at least 2 × KEEPER_RPC_DEADLINE_MS (${deadlineMs})`);
 
   if (problems.length) throw new ConfigError(problems);
-  return { chainId, dbPath, logLevel: level, send, rpc: { endpoints, timeoutMs, deadlineMs, multicall }, modules, sender, retentionDays };
+  return { chainId, dbPath, logLevel: level, send, rpc: { endpoints, timeoutMs, deadlineMs, multicall }, modules, sender, retentionDays, archiveDir: env["KEEPER_ARCHIVE_DIR"] || undefined };
 }
 
 /** The only answer to "may this module sign?". Both switches must be on. */
