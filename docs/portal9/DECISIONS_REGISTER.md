@@ -1,6 +1,6 @@
 # Argus Portal 9: decisions register
 
-- **Date:** 2026-10-07 (session (l); spec citations repointed to v2.27 in session (m); M's 2026-10-07 answers recorded in session (n); the basket cap measurement, spec v2.28, and the site's (l) resolutions recorded in session (o)). **Written on:** `codex/argus-portal9-integration` (PR #143). Docs only.
+- **Date:** 2026-10-07 (session (l); spec citations repointed to v2.27 in session (m); M's 2026-10-07 answers recorded in session (n); the basket cap measurement, spec v2.28, and the site's (l) resolutions recorded in session (o); M's confirmation of the runbook §6.3 rebuild as a tool-first exception recorded in session (p): DR-D-01, DR-D-21). **Written on:** `codex/argus-portal9-integration` (PR #143). Docs only.
 - **What this is.** Every decision taken during the build that changes, adds to, or fills a gap in the PRD (spec
   v2.26, `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md`; since (m) the spec was v2.27, whose §0.19 writes
   the recorded decisions below into the requirement body; since (o) it is v2.28,
@@ -8,12 +8,12 @@
   audit), PR #144 (site, indexers, claim monitor, integrations) and PR #142 (Global Keeper). It exists so **Potato can
   review what was decided and change anything he disagrees with**. Each entry says how to change it.
 - **Where this file and a cited file differ, the cited file wins.** Report the difference.
-- **Nothing here is a new decision**, with two labelled exceptions: the keeper cutover plan (DR-OPS-20), which M
+- **Nothing here is a new decision**, with these labelled exceptions: the keeper cutover plan (DR-OPS-20), which M
   stated in session (l)'s prompt, and **M's 2026-10-07 answers recorded in session (n)** (spec v2.27 §0.19 "M's
   answers" 1–10): DR-C-50, DR-D-01, DR-D-21, DR-K-12, DR-OPS-01, DR-OPS-03, DR-OPS-20, DR-OPS-21 and DR-OPS-31 are
   updated, and DR-S-29 and DR-OPS-32 are new; and **M's 2026-10-07 basket-cap rulings recorded in session (o)** (spec
   v2.28 §0.20): DR-C-51 (the cap stays 3) and DR-C-52 (a griefed route is a worst-case launch) are new, DR-C-53 (F1)
-  is new and open for Potato, and DR-C-08 and DR-C-46 are updated.
+  is new and open for Potato, and DR-C-08 and DR-C-46 are updated; and **M's 2026-10-07 confirmation recorded in session (p)**: runbook §6.3's rebuild is a tool-first exception (DR-D-01, DR-D-21 updated).
 
 ## How to read an entry
 
@@ -684,8 +684,8 @@ unless marked ★.
 - **Recorded.** M, 2026-10-07: `RB:14-29` and §3 (`RB:133-163`); `ACL:246-254` (entry (k)); commit `9cf4d29d`.
   **This reading confirmed by M, 2026-10-07 (n)** (spec v2.27 §0.19 answer 2): stages A and B, `CanaryPortal9Trade`,
   `CanaryPortal9Crank` and `CanaryPortal9Status` stay direct forge runs in the runbook's order; everything else goes
-  through the tool. Runbook §6.3's step 3 (DR-D-21) is a hand-built batch; whether it is an exception to this rule is
-  for M to confirm (until then, step 3 needs M's go in the deploy session).
+  through the tool. Runbook §6.3's step 3 (DR-D-21) is a hand-built batch; **M confirmed it as an exception to this
+  rule, 2026-10-07 (p)**: it needs no go from M first (§6.3's stop-and-tell-M conditions unchanged).
 - **Alternatives.** Fix J-R2-SC and the canary Low in `script/` (DR-D-02, DR-D-03). **Reason.** Covers both without a
   `script/` change after G-IA. **Risk accepted.** A procedural control: nothing in code stops a direct forge run.
 - **Lives in.** The runbook; the gates it relies on are in `tools/portal9-deploy` (`require_predictions_current`,
@@ -864,14 +864,14 @@ unless marked ★.
   state and the cause (live seed above `maxSeedQuote`, or the deadline passed, with the terms hash unchanged); then
   either re-execute the signed batch once the seed is back within it, or rebuild **that one batch** from its own file
   with only the price words changed (`maxSeedQuote`, a basket's mint and constituent approvals, the deadline if
-  needed) and re-sign it at the same nonce (step 3: M's go first, see below). Stop and tell M on any other state, cause or difference, a second revert,
+  needed) and re-sign it at the same nonce (step 3: a tool-first exception, confirmed by M 2026-10-07 (p)). Stop and tell M on any other state, cause or difference, a second revert,
   or a trader short of a canary quote at 12.5.
 - **Why a rebuild and not 12.2.** `CanaryPortal9SafeBundles` refuses the whole run once any canary is launched
   (`script/CanaryPortal9.s.sol:465`); a `script/` change is out of scope after G-IA.
-- **Recorded.** `RB` §6.3, §6 and §8 ("A canary batch reverts"); `ACL:253-254` (the earlier rule). **Open for M:**
-  the rebuild (step 3) is a hand-built Safe batch made outside `tools/portal9-deploy` by a helper script written into
-  the runbook (docs; not audited). M asked for the procedure but has not ruled that it is an exception to the
-  tool-first rule; until M confirms, step 3 needs M's go in the deploy session. **Risk.** The controls are the
+- **Recorded.** `RB` §6.3, §6 and §8 ("A canary batch reverts"); `ACL:253-254` (the earlier rule). **Confirmed by M,
+  2026-10-07 (p):** the rebuild (step 3), a hand-built Safe batch made outside `tools/portal9-deploy` by a helper script
+  written into the runbook (docs; not audited), is an exception to the tool-first rule and needs no go from M first;
+  §6.3's stop-and-tell-M conditions are unchanged. **Risk.** The controls are the
   script's refusals, a printout of every changed word, a balance check covering the later batches, and two-person and
   signer checks against the original `.md`. The canary-fund batch is not rebuilt, so a quote that fell further than
   its margin still stops at 12.5.

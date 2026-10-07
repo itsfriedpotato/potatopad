@@ -155,3 +155,23 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   report provenance wording, runbook "§7 powers", a register "v2.27 lines" phrase) and one nit (constructor
   `:56-63`); all fixed. Counts, all 197 `SPEC:` and 32 `RB:` citations, code citations and tables: no findings.
 - **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; root `SESSION_LOG.md` untouched.
+
+## 2026-10-07 (p) — M confirms the runbook §6.3 rebuild as a tool-first exception (docs only)
+
+- **M's ruling (2026-10-07):** §6.3's canary-batch rebuild (rebuild that one batch at the current price and re-sign it
+  at the same nonce) is confirmed as an exception to the tool-first rule; M's go is no longer needed first. §6.3's
+  stop-and-tell-M conditions are unchanged.
+- **Runbook:** the pending wording removed and the confirmation stated with its date in §3 (the tool-first rule's 12.2
+  note), §6 (the canary seed note), §6.3 (the rebuild paragraph; the only §6.3 hunk) and §8 ("A canary batch reverts").
+- **Register:** DR-D-01 and DR-D-21 say "confirmed by M 2026-10-07 (p)"; the header names (p) among the labelled new
+  decisions ("two labelled exceptions", already stale at three, now "these labelled exceptions"). Index, counts and
+  Top 10 unchanged.
+- **Spec v2.28:** §0.19 answer 3 records the confirmation in place (no version bump, as (n) did). 284,206 bytes,
+  SHA-256 `18ecd6956f00768fdd3d48aa17af91e39c84158677961e5303e8d158e6544d30`; README updated; `outputs/` copy `cmp`
+  identical. **Hand-off:** (b) item 10 says confirmed; (c) gains a (p) row.
+- **Line-neutral:** the runbook, spec and register keep their line counts (777 / 2631 / 1702), so no `RB:` or `SPEC:`
+  citation moved.
+- **Checks:** `tools/check-reqs --strict` PASS; `make ci` result in the commit message / PR body. Review (one internal
+  round, fresh reviewer): 0 High, 1 Medium (this entry was not yet written), 1 Low (the register's exceptions list
+  lacked (p)), 1 cosmetic (date form at runbook §6.3); all fixed.
+- **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; root `SESSION_LOG.md` untouched.

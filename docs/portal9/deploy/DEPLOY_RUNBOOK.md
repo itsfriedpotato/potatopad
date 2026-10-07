@@ -154,7 +154,7 @@ This rule overrides §4 and §5.3 of the deploy-scripts report where they differ
   script) stays as §8 writes it. 12.2 cannot be re-run once a canary has launched:
   `CanaryPortal9SafeBundles` refuses a launched token, and the gate refuses `--safe-nonce 3` at a later nonce; a
   canary batch that reverts then is handled by §6.3 (M asked for it, 2026-10-07; its step 3 is a hand-built batch,
-  and whether that is an exception to this rule is for M to confirm). Never
+  confirmed by M, 2026-10-07 (p), as an exception to this rule: no go from M needed first). Never
   run any of these ad hoc, out of order, or to "try" something.
 - **Why (M, 2026-10-07: logged, not fixed; `AUDIT_CHANGELOG.md` J-R2-SC and (k)):** (1) J-R2-SC (Medium,
   pre-existing): forge never verifies `safeCreationTx`, it only checks that it is recorded; (2) (j) Low: the canary
@@ -281,8 +281,8 @@ tools change (not applied; `tools/` was frozen when this rule was written).
   `eth_call` of `Portal.launch` from any other address reverts `LaunchesPaused` (the rehearsal checks both).
 - `maxSeedQuote` = seed at generation + 5% (`CANARY_SEED_TOLERANCE_BPS`). If the price moves more than that before
   execution, the whole Safe transaction reverts and nothing changes (no nonce used): regenerate (step 12.2) and re-sign **only if `nonce()` is still 3 (so no canary has launched)**. After a canary has
-  launched, 12.2 refuses: follow §6.3 (re-execute, or rebuild that one batch at the current price; the rebuild needs
-  M's go until M confirms it as a tool-first exception), which also says when to stop and tell M.
+  launched, 12.2 refuses: follow §6.3 (re-execute, or rebuild that one batch at the current price; the rebuild is
+  confirmed by M, 2026-10-07 (p), as a tool-first exception: no go from M needed first), which also says when to stop and tell M.
 - Then trades (12.5), convergence (12.6), keeper cranks (12.7), the Safe's claims (12.8), CTO / recovery dry-runs
   (12.9), seeds (12.10).
 - **Final unpause (12.11), in this order, nothing between:**
@@ -416,8 +416,8 @@ with 12.2 and re-sign (§6, §8); this section does not apply.
 later nonce. So the batch is **rebuilt from its own file**: the same calls, targets and order, with only the
 price-dependent words changed. M asked for this procedure (2026-10-07, answer 3); the rebuild itself is a
 hand-built Safe batch made outside `tools/portal9-deploy`, by a helper script written into this runbook (docs, not a
-tool; not audited). **Whether it is an exception to the tool-first rule is for M to confirm**; until M does, do not
-use step 3 without M's go in the deploy session. Every other rule in §3 still holds, and no forge script is run.
+tool; not audited). **M confirmed it as an exception to the tool-first rule (M, 2026-10-07 (p)): step 3 needs no go
+from M first.** Every other rule in §3 still holds, and no forge script is run.
 
 **What can move.** The launch's terms hash does not include the price (`ArgusV6Portal._terms`), so a price move breaks
 only `maxSeedQuote` (the seed is one cent of the quote at the live price; a quote whose price fell by more than about 4.8% since 12.2, so
@@ -664,7 +664,7 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 | After stage B, before bundle 1 | `launchesPaused` = false but no quote admitted: no launch can start (deploy-scripts report §8 Q1) | Stop freely; the pauser may `pause()` |
 | Bundle 1 / 2 / signer set | paused (bundle 1 calls `pause()` first) | A reverting batch uses no nonce: fix and regenerate. A wrong value set: the Safe re-sets it (spec §7, admin powers), except the one-shot `setBasketFactory` calls; a price-read gas cap only to a value ≥ 150,000 (§3, "Price-read gas cap"). A signed batch you will not execute: **burn its nonce** with a Safe UI "Reject" at the same nonce (the §5.4 step 5 pattern) |
 | Checker mismatch / scan difference (10, 12.11) | paused | **Stop.** Find the cause (the unexpected Safe transaction, the extra registry entry) before anything else |
-| A canary batch reverts | paused; no nonce used | If `nonce()` is still 3 (so no canary has launched): regenerate (12.2) at the current price and re-sign. Otherwise **§6.3** (M, 2026-10-07): re-execute the signed batch, or rebuild that one batch at the current price and re-sign it at the same nonce (the rebuild: M's go first, until M confirms it as a tool-first exception); §6.3 lists when to stop and tell M |
+| A canary batch reverts | paused; no nonce used | If `nonce()` is still 3 (so no canary has launched): regenerate (12.2) at the current price and re-sign. Otherwise **§6.3** (M, 2026-10-07): re-execute the signed batch, or rebuild that one batch at the current price and re-sign it at the same nonce (the rebuild is a tool-first exception, confirmed by M 2026-10-07 (p); no go needed first); §6.3 lists when to stop and tell M |
 | A canary misbehaves after it executed | paused; the canary launch exists | Do not unpause. Canary launches are internal (the Safe is creator); they stay on chain |
 | After 12.11 | open | The pauser or the Safe calls `LineControl.pause()`: stops **new launches only**; existing launches keep trading (§7, I-13). There is no other rollback |
 
