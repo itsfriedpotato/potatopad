@@ -169,7 +169,7 @@ This rule overrides §4 and §5.3 of the deploy-scripts report where they differ
 | 3 | M | `tools/portal9-deploy predict`, `bundle`, `etherscan --verify` (offline) | — | 0 | §4; every contract `recompiledEqual: true` |
 | 4 | M | `tools/portal9-deploy safe-creation --rpc-url "$ARC_RPC_URL"`, then stage A simulate, then broadcast (16 transactions; 36,372,511 gas in the dry run) | — | 0 | prints `Safe creation verified`; each of the 16 `line.*` addresses in the predicted file has code (`cast code`) |
 | 5 | M | Stage B simulate, then broadcast (9 transactions, 5,593,728 gas in the dry run; ends with `portal.wire`) | — | 0 | the Portal has code at `portal.address`; no quote admitted, so no launch can start |
-| 6 | Safe | **Bundle 1** `portal9-safe-bundle-configure.json` (27 calls, `pause()` first), checked against its `.md` | 0 | 1 | `launchesPaused()` = `true` |
+| 6 | Safe | **Bundle 1** `portal9-safe-bundle-configure.json` (27 calls, `pause()` first), checked against its `.md`; its `setPriceReadGasCap` call must be **≥ 150,000** ("Price-read gas cap" below) | 0 | 1 | `launchesPaused()` = `true`; `priceReadGasCap()` ≥ 150,000 |
 | 7 | treasury | Fund the Safe with bundle 2's amounts (`portal9-safe-bundle-baskets.md`) | — | 1 | Safe balances ≥ the approve amounts |
 | 8 | Safe | **Bundle 2** `portal9-safe-bundle-baskets.json` (6 calls) | 1 | 2 | the Safe's constituent balances are back (each test transfer returns) |
 | 9 | Safe | `IdentityClaims.setSignerSet(<line.identitySigners.signers>, 2)` (Safe UI contract interaction) | 2 | 3 | `cast call <IdentityClaims> "signers()(address[])"` = the config's 3 |
@@ -196,6 +196,20 @@ the repository top, so it holds from any directory (PH-2: the old `-- foundry.to
 and always exited 0). `export AUDIT=<the audited commit>` in the deploy shell: with the production config,
 `tools/portal9-deploy` refuses without it, and refuses a checkout that differs from it (PH-2) or a shell whose forge
 resolves any other compiler setting (PH-1).
+
+**Price-read gas cap: the Safe keeps it ≥ 150,000** (interim operational rule, M 2026-10-07; spec v2.28 §0.20 item 4,
+F1, open question Q-28-1 for Potato; register DR-C-53). At `priceReadGasCap` = 120,000 (the contract's floor) a griefed
+pool read can leave too little gas for the bond-price write, so `bondPriceUsd` reverts and loses that call's progress;
+there were no reverts at 150,000 or 500,000. The rule applies wherever the Safe sets or changes the cap:
+- **Bundle 1 (step 6)** sets it from the config's `priceReadGasCap` (`docs/portal9/deploy/portal9-deploy-config.json:343`,
+  committed 150000; `script/Portal9SafeBundle.s.sol:126-134`). Before generating the bundle, confirm the config value is
+  ≥ 150,000, and confirm the bundle `.md`'s `QuoteRegistry.setPriceReadGasCap(...)` line shows the same value.
+- **Any later `setPriceReadGasCap`** (Safe-only, instant, range 120,000–500,000; spec §7 (admin powers), §8 "a wrong value set"):
+  never sign a value below 150,000 while Q-28-1 is open.
+
+No tool enforces the floor: the preflight does not check `priceReadGasCap`, and the checker
+(`script/CheckPortal9.s.sol:255`) only compares the live value with the config. A preflight floor is proposed for the next
+tools change (not applied; `tools/` was frozen when this rule was written).
 
 ## 4. Predicted addresses: the one source of every address
 
@@ -648,7 +662,7 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 | During stage A (partial broadcast) | some CREATE2 contracts exist | Re-run the same command (inputs unchanged): `_c2Deploy` skips an address that already has the predicted code. **If any input changes, stop and tell M** (§3 tool-first rule): every prediction changes and the deployed ones are orphaned (no quote, no wiring) |
 | During stage B (partial broadcast) | the Portal and some one-shot setters ran | **A re-run does not resume** (PH-L1b): `_c2Deploy` skips the Portal, but the 7 setters and `portal.wire` are one-shot (`PortalAlreadySet`, `AlreadyWired`), so the simulation reverts at the first one that already ran. Stop; read which ran (`portal()` on LaneExecutor, IdentityClaims, CreatorRegistry, TakeoverDesk and the three factories; `wired()` on the Portal), and send only the missing calls, in `Portal9PortalStage.sol` order, from the deploy key, each with the exact arguments of the simulation's broadcast record. Every one is deployer-only, so nobody else can take the slot meanwhile. Then `check` (§5.3 step 10) |
 | After stage B, before bundle 1 | `launchesPaused` = false but no quote admitted: no launch can start (deploy-scripts report §8 Q1) | Stop freely; the pauser may `pause()` |
-| Bundle 1 / 2 / signer set | paused (bundle 1 calls `pause()` first) | A reverting batch uses no nonce: fix and regenerate. A wrong value set: the Safe re-sets it (§7 powers), except the one-shot `setBasketFactory` calls. A signed batch you will not execute: **burn its nonce** with a Safe UI "Reject" at the same nonce (the §5.4 step 5 pattern) |
+| Bundle 1 / 2 / signer set | paused (bundle 1 calls `pause()` first) | A reverting batch uses no nonce: fix and regenerate. A wrong value set: the Safe re-sets it (spec §7, admin powers), except the one-shot `setBasketFactory` calls; a price-read gas cap only to a value ≥ 150,000 (§3, "Price-read gas cap"). A signed batch you will not execute: **burn its nonce** with a Safe UI "Reject" at the same nonce (the §5.4 step 5 pattern) |
 | Checker mismatch / scan difference (10, 12.11) | paused | **Stop.** Find the cause (the unexpected Safe transaction, the extra registry entry) before anything else |
 | A canary batch reverts | paused; no nonce used | If `nonce()` is still 3 (so no canary has launched): regenerate (12.2) at the current price and re-sign. Otherwise **§6.3** (M, 2026-10-07): re-execute the signed batch, or rebuild that one batch at the current price and re-sign it at the same nonce (the rebuild: M's go first, until M confirms it as a tool-first exception); §6.3 lists when to stop and tell M |
 | A canary misbehaves after it executed | paused; the canary launch exists | Do not unpause. Canary launches are internal (the Safe is creator); they stay on chain |

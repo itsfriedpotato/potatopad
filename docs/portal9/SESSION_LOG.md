@@ -119,3 +119,39 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   caveats); all fixed; no third round.
 - **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; no forge or anvil run; root
   `SESSION_LOG.md` untouched.
+
+## 2026-10-07 (o) — basket cap measurement; spec v2.28 (§0.20); register, runbook, hand-off (docs only)
+
+- **Measurement (before the docs, same session):** can `MAX_CONSTITUENTS` go from 3 to 5? Measured in local scratchpad
+  copies only (forge, Arc fork 23,926,200, solc 0.8.26 / 200 / via-IR unchanged), griefed worst case (3 UniV3 TWAP pools
+  per constituent, 65,535-slot histories, `isolate`) and live routes, at 3 / 4 / 5. Worktree untouched: SHA-256 of all
+  271 files under `contracts-portal9/{src,script,test}` and `tools/` identical before and after. Two full scratch
+  compiles were OOM-killed (default jobs, then `-j 1`, max RSS 6.42 GB); sparse compiles only. Report:
+  `docs/portal9/reports/BASKET_CAP_MEASUREMENT_2026-10-07.md` (copy of `outputs/argus/BASKET_CAP_5_MEASUREMENT_2026-10-07.md`).
+- **M's rulings (2026-10-07):** the cap stays 3 (a griefed one-call basket bond refresh needs 480,000 at 3, 622,500 at
+  4, 767,500 at 5, against the hook's 600,000); a griefed price route is a worst-case launch (≤ 15M), live routes
+  typical (≤ 12.5M); F1 open for Potato (Q-28-1) with the interim rule `priceReadGasCap` ≥ 150,000.
+- **Spec v2.28** = v2.27 + §0.20 (cap kept, 3 / 4 / 5 table, path to 4; F3 measured figures replace the "~420k
+  griefed" model in the §0.8 cap row, R-BSK-1 and R-QR-3; F2; F1 and Q-28-1, also in R-QR-7, §0.8 R12 Q4, §9.2 and
+  §13). 284,121 bytes; `outputs/` copy `cmp` identical; README repointed (v2.27 to history).
+- **Register:** 150 entries (new DR-C-51, DR-C-52, DR-C-53; DR-C-08, DR-C-46 updated); DR-C-53 (F1) is Top 10 #4 and
+  bumps DR-S-22 / DR-S-23 to "Next in line"; counts re-measured (M 112, OPEN 2); 197 `SPEC:` citations remapped
+  v2.27 → v2.28 and 8 `RB:` citations remapped, by line diff. Inconsistencies 7 and 11 and DR-S-28 RESOLVED by site
+  session (l) (`[SITE]` `0ccfbe40`, `2a9b75f2`; code `c1edcb33`): 12 inconsistencies, 11 closed, 1 open (10, tools).
+  #142's cutover runbook is on GitHub since `2da61d50` (read with `ls-remote`).
+- **Runbook §3:** "Price-read gas cap" rule (≥ 150,000) at bundle 1 (step 6) and at any later `setPriceReadGasCap`
+  (§8 row too). No tool checks a floor: `tools/deploy-config` only writes 150,000 (`measure.py:875`); the preflight
+  has no `priceReadGasCap` check; a floor is proposed, not applied (`tools/` frozen this session).
+- **Hand-off:** review list (F1, F2, cap 3 / path to 4); (a) heads re-read with `ls-remote` (#143 `d2e7467e`, #144
+  `2a9b75f2`, #142 `2da61d50`); (c) row (o); (f) F1 row.
+- **ARGUS check:** ARGUS is a constituent of the planned standard basket `bUSDC-ARGUS`
+  (`deploy/portal9-deploy-config.json:845-846`; spec §0.10 Q4). Production names ARGUS as the fee-on-transfer
+  exception (`addresses.argusFeeOnTransferException`, config :163, pinned at `script/Portal9DeployBase.sol:278`); the
+  measurement could not admit it only because the test fixture passes `address(0)` (`test/integration/IntegrationBase.sol:300-302`).
+- **Checks:** `make ci` exit 0 (session-log; build skipped, cache warm; sizes; 578/578; reqs; audit-index 475 / 0 misses;
+  pytests 174 + 33). `tools/check-reqs --strict` PASS against v2.28. Review (one internal round, fresh reviewer):
+  0 High, 6 Medium (README and hand-off still naming v2.27 as current; README's unbacked outputs-copy and session-log
+  claims; "exactly" for a 1-gas difference against P2b), 5 Low (`~660k` vs `~640k`, missing TARGET EXCEEDED labels,
+  report provenance wording, runbook "§7 powers", a register "v2.27 lines" phrase) and one nit (constructor
+  `:56-63`); all fixed. Counts, all 197 `SPEC:` and 32 `RB:` citations, code citations and tables: no findings.
+- **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; root `SESSION_LOG.md` untouched.

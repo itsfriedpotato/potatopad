@@ -4,12 +4,25 @@
 - **What this is.** The single entry point across the three draft PRs. Every line points at the file or commit that
   holds the fact. Where this file and a cited file differ, the cited file wins; report it. One owner instruction is
   recorded here first: the CTO monitor ships in a follow-up PR (M, 2026-10-07; (c)). M's 2026-10-07 answers to the
-  spec's open questions (Q-27-1…5) and five hand-off rulings are in (c) and spec v2.27 §0.19, "M's answers".
+  spec's open questions (Q-27-1…5) and five hand-off rulings are in (c) and spec v2.27 §0.19, "M's answers". The
+  current spec is **v2.28** (`docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.28_2026-10-07.md`): v2.27 plus §0.20, the basket
+  cap measurement (session (o)).
 - **Decisions register: [`docs/portal9/DECISIONS_REGISTER.md`](DECISIONS_REGISTER.md).** Every decision taken during
   the build that changes, adds to, or fills a gap in the spec, across all three PRs: who decided it, where it is
   recorded, the risk accepted, where it lives, and **how to change it** (a Safe call, a config value, or code plus
   re-audit). **Start with its "Top 10 for Potato to review"**, then the index; anything you disagree with can be
   changed there.
+- **Added to the review list in session (o)** (spec v2.28 §0.20; report
+  `docs/portal9/reports/BASKET_CAP_MEASUREMENT_2026-10-07.md`):
+  1. **F1, a decision for you (Q-28-1; register DR-C-53, Top 10 #4).** At `priceReadGasCap` = 120,000 a griefed pool
+     read can leave too little gas for the bond-price write, so `bondPriceUsd` reverts and loses that call's progress.
+     Not reached by hook-driven refreshes at today's cap; I-16 holds; none at 150,000 or 500,000. Decide: fix before
+     deploy (a QuoteRegistry change, a re-audit delta), or deploy as audited under M's interim rule that the Safe keeps
+     the cap ≥ 150,000 (runbook §3, "Price-read gas cap").
+  2. **F2, a classification to review (register DR-C-52).** M: a launch on a griefed price route counts as a worst case
+     (≤ 15M), a launch on live routes as typical (≤ 12.5M). At 3 constituents: griefed typical shape 12,924,710, griefed
+     worst 14,071,594, live typical 12,265,628.
+  3. **The basket cap stays 3; the path to 4 is documented in spec v2.28 §0.20** (register DR-C-51).
 - **Nothing here is approved for production.** All three PRs are drafts. Nothing has been deployed, signed or
   broadcast by these branches. Owner decisions are written as "M".
 
@@ -23,9 +36,9 @@ names `c683d1e3` (the cutover runbook).
 
 | PR | Branch | Base (read live from GitHub, 2026-10-07) | Pushed head | What it carries |
 |---|---|---|---|---|
-| **#143** contracts, deploy tooling, audit | `codex/argus-portal9-integration` | `arc-chain` | `30380541` (read 2026-10-07, session (n)), plus `35c1916e` (spec v2.27) and the (n) commit once M pushes | The Portal 9 contract line (`contracts-portal9/src/`, spec v2.27 `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.27_2026-10-07.md`, the hand-off spec); deploy scripts (`contracts-portal9/script/`); the deploy helper `tools/portal9-deploy`, preflight and measurer (`tools/deploy-config/`); event scan (`tools/portal9-eventscan/`); local rehearsal (`tools/portal9-rehearsal`); the internal audit (`docs/portal9/audit/`); the runbook `docs/portal9/deploy/DEPLOY_RUNBOOK.md` |
-| **#144** site, indexers, claim monitor, integrations | `codex/argus-portal9-site` | `codex/argus-portal9-integration` (stacked on #143) | `0ccfbe40` (read 2026-10-07, session (n)) | Site pages `ark-web/app/portal9/*`, `ark-web/app/create/portal9`; APIs `ark-web/app/api/portal9/*`; indexers `ark-web/tools/portal9-indexer/`; their supervisor `ark-web/tools/portal9-service/`; claim monitor `ark-web/lib/portal9ClaimMonitor.ts` (`ark-web/tools/portal9-claims/README.md`); integrations `ark-web/integrations/` (DefiLlama, GeckoTerminal; local only, nothing submitted: `ark-web/integrations/README.md:5`); operator guide `ark-web/DEPLOYING.md` |
-| **#142** Global Keeper | `codex/argus-gk5` | `arc-chain` | `3d9ed679` | `keeper/` (the keeper service, its Railway image `keeper/deploy/Dockerfile.railway`, `keeper/railway.toml`, the operator checklist `keeper/HANDOFF.md`, the soak harness and audit reports) |
+| **#143** contracts, deploy tooling, audit | `codex/argus-portal9-integration` | `arc-chain` | `d2e7467e` (read 2026-10-07, session (o)), plus the (o) commit (spec v2.28) once M pushes | The Portal 9 contract line (`contracts-portal9/src/`, spec v2.28 `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.28_2026-10-07.md`, the hand-off spec); deploy scripts (`contracts-portal9/script/`); the deploy helper `tools/portal9-deploy`, preflight and measurer (`tools/deploy-config/`); event scan (`tools/portal9-eventscan/`); local rehearsal (`tools/portal9-rehearsal`); the internal audit (`docs/portal9/audit/`); the runbook `docs/portal9/deploy/DEPLOY_RUNBOOK.md` |
+| **#144** site, indexers, claim monitor, integrations | `codex/argus-portal9-site` | `codex/argus-portal9-integration` (stacked on #143) | `2a9b75f2` (read 2026-10-07, session (o)) | Site pages `ark-web/app/portal9/*`, `ark-web/app/create/portal9`; APIs `ark-web/app/api/portal9/*`; indexers `ark-web/tools/portal9-indexer/`; their supervisor `ark-web/tools/portal9-service/`; claim monitor `ark-web/lib/portal9ClaimMonitor.ts` (`ark-web/tools/portal9-claims/README.md`); integrations `ark-web/integrations/` (DefiLlama, GeckoTerminal; local only, nothing submitted: `ark-web/integrations/README.md:5`); operator guide `ark-web/DEPLOYING.md` |
+| **#142** Global Keeper | `codex/argus-gk5` | `arc-chain` | `2da61d50` (read 2026-10-07, session (o); merges `[KFIX]` through `c683d1e3`) | `keeper/` (the keeper service, its Railway image `keeper/deploy/Dockerfile.railway`, `keeper/railway.toml`, the operator checklist `keeper/HANDOFF.md`, the soak harness and audit reports) |
 
 **Merge order.**
 1. **#143 first**, into `arc-chain`.
@@ -39,17 +52,19 @@ names `c683d1e3` (the cutover runbook).
 #144 carries merge commits of #143's branch; a squash leaves #144, retargeted, re-carrying #143's diff and likely
 conflicting (register DR-OPS-32; spec v2.27 §0.19 answer 1).
 
-**Unpushed work M must push before Potato reads this** (re-measured 2026-10-07, session (n), with `git ls-remote`):
-- #143: `35c1916e` (spec v2.27) and the (n) commit (M's answers, runbook §6.3), on top of the pushed `30380541`.
-- #144: nothing; `0ccfbe40` is pushed (it merges #143's `30380541`, so it carries the (j) rulings and the (k)
-  tool-first rule, and adds the site's session (l) work). It does not yet carry #143's `35c1916e` or the (n) commit.
-- #142: `[KFIX]` `b821d65c` is 3 commits ahead of `3d9ed679` and fast-forwards onto it (`03cf8354`, `cbe7a90e`,
-  `b821d65c`: volume bootstrap, H-1 and H-2 fixed, `--help`, backup/restore). It is not on GitHub yet; it goes to
-  #142's branch with `git push origin b821d65c:codex/argus-gk5` (a fast-forward). **The keeper citations below are to
-  `[KFIX]`**; at `3d9ed679` the checklist lacks step 0 and lists H-1 / H-2 as open. Since then the branch has moved to
-  `c683d1e3` (3 more commits: the cutover runbook `keeper/docs/CUTOVER_RUNBOOK.md`, a read-only shadow comparison and
-  two review rounds); `c683d1e3` also fast-forwards `3d9ed679` and is not on GitHub either (read 2026-10-07 with
-  `git ls-remote`). Which head goes to #142 is M's call.
+**Unpushed work M must push before Potato reads this** (re-measured 2026-10-07, session (o), with `git ls-remote`):
+- #143: the (o) commit (spec v2.28, §0.20; the register, runbook and this file), on top of the pushed `d2e7467e`.
+- #144: nothing; `2a9b75f2` is pushed (it merges #143's `d2e7467e`, so it carries spec v2.27 and the (n) answers, and
+  adds the site's sessions (l) and (m)). It does not yet carry the (o) commit (spec v2.28).
+- #142: `2da61d50` is pushed and merges `[KFIX]` through `c683d1e3` (the cutover runbook). The history below is as it
+  was read in session (n):
+  - (n) reading, kept for history: `[KFIX]` `b821d65c` is 3 commits ahead of `3d9ed679` and fast-forwards onto it (`03cf8354`, `cbe7a90e`,
+    `b821d65c`: volume bootstrap, H-1 and H-2 fixed, `--help`, backup/restore). It is not on GitHub yet; it goes to
+    #142's branch with `git push origin b821d65c:codex/argus-gk5` (a fast-forward). **The keeper citations below are to
+    `[KFIX]`**; at `3d9ed679` the checklist lacks step 0 and lists H-1 / H-2 as open. Since then the branch has moved to
+    `c683d1e3` (3 more commits: the cutover runbook `keeper/docs/CUTOVER_RUNBOOK.md`, a read-only shadow comparison and
+    two review rounds); `c683d1e3` also fast-forwards `3d9ed679` and is not on GitHub either (read 2026-10-07 with
+    `git ls-remote`). Which head goes to #142 is M's call.
 
 ## (b) Potato's actions, in order
 
@@ -155,6 +170,7 @@ A summary. The full register, with alternatives, risks and how to change each de
 | 2026-10-06 | Other site rulings: forfeits, the 80% leg stays `ProtocolRevenue`, JSON bearer-only, GeckoTerminal unverified | `[SITE]` `ark-web/integrations/README.md:21-28` |
 | 2026-10-07 | The two (j) questions stay logged, not fixed (J-R2-SC, Medium, pre-existing; the canary Low); the tool-first rule instead | runbook top and §3; `AUDIT_CHANGELOG.md` row J-R2-SC and entry (k) |
 | 2026-10-07 (n) | **M's answers** (recorded in place in spec v2.27, no version bump): (1) merge #143 with a merge commit (recommendation; Potato merges); (2) the tool-first reading confirmed; (3) a canary batch that reverts after a launch has a procedure, runbook §6.3; (4) the `argus-keeper` start command is a Potato input; (5) Q-27-1: the Global Keeper PRD governs the keeper, spec §8.4 is interim coverage it supersedes where they differ; (6) Q-27-2: A4 after the final unpause, not a deploy gate; (7) Q-27-3: Q-B8 and Q-B12 confirmed as built; (8) Q-27-4: Potato commissions the external audit (see (d)); (9) Q-27-5: a cold-key-signed claim is an anomaly the claim monitor must flag, built in the follow-up PR with the CTO monitor; (10) keeper cutover: 72 h shadow as three 24 h windows with a restart, and Portal 8 enabled in the GK's crank and holder paths before the old keeper stops | `[P9]` spec v2.27 §0.19 "M's answers"; register DR-OPS-32, DR-D-01, DR-D-21, DR-OPS-31, DR-K-12, DR-OPS-03, DR-C-50, DR-OPS-01, DR-S-29, DR-OPS-20, DR-OPS-21; runbook §6.3 |
+| 2026-10-07 (o) | Spec **v2.28**, the basket cap measurement (§0.20): **`MAX_CONSTITUENTS` stays 3** (M), the path to 4 documented; measured figures replace the "~420k griefed" model; **a griefed price route is a worst-case launch (≤ 15M), live routes typical (≤ 12.5M)** (M); **F1 open for Potato** (Q-28-1) with M's interim rule `priceReadGasCap` ≥ 150,000 | `[P9]` spec v2.28 §0.20; register DR-C-51…DR-C-53; runbook §3; `docs/portal9/reports/BASKET_CAP_MEASUREMENT_2026-10-07.md` |
 
 Earlier keeper rulings (H22a/H22c quarantine, H14, `--ack-record-change`, scripts in the image): `[KFIX]`
 `keeper/HANDOFF.md` §0, from line 574.
@@ -228,8 +244,9 @@ Per-step summaries: `keeper/HANDOFF.md` §0, "Reconciliation against the code" (
 | Who runs the claim monitor | open, spec §13 ID1 | runbook §1 row 9 |
 | Claim monitor: flag a claim signed with the cold key | **open build item** (M, 2026-10-07): recover the signers from each claim's calldata in `[SITE]` `ark-web/lib/portal9ClaimMonitor.ts`; deferred to the follow-up PR with the CTO monitor | register DR-S-29; spec v2.27 §0.19 answer 9 |
 | Spec questions for M (v2.27) | **none open**: Q-27-1…5 answered by M on 2026-10-07 ((c), row (n)) | `[P9]` spec v2.27 §0.19, "M's answers" |
+| **F1: price-read write reserve (Q-28-1)** | **open, Potato decides**: fix before deploy, or deploy as audited under the interim rule (the Safe keeps `priceReadGasCap` ≥ 150,000) | `[P9]` spec v2.28 §0.20 item 4; register DR-C-53; runbook §3 |
 | `argus-keeper` start command | a Potato input: confirm it ((b) item 5) | register DR-OPS-31 |
-| Keeper cutover | runbook committed on `[KFIX]` at `c683d1e3`, not on GitHub; M's rulings in (b) item 4 | register DR-OPS-20, DR-OPS-21 |
+| Keeper cutover | runbook committed on `[KFIX]` at `c683d1e3`, on #142 since `2da61d50` (read (o)); M's rulings in (b) item 4 | register DR-OPS-20, DR-OPS-21 |
 | CTO monitor | deferred to a follow-up PR | `[SITE]` `ark-web/tools/portal9-cto-monitor/README.md` |
 | External audit | not started; **Potato commissions it** (M, 2026-10-07); option A changes GOV-02's basis, so the package carries the GOV-02 note in (d) item 5; `$AUDIT` is its commit | runbook §1 row 16; spec v2.27 §0 item 2 |
 | Overnight keeper soak (disk ≤ 1 MiB/day) | **running; result: _to be filled in_** | `[KEEP]` `keeper/AUDIT_STEP2_2026-10-06.md:664` |
