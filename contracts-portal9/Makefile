@@ -12,20 +12,22 @@ MAX_RUNTIME_BYTES ?= 24000   # PRD R-POR-12 / §9.2: every contract < 24,000 byt
 
 ci: session-log build sizes test reqs audit-index pytests
 
-# M, 2026-10-06 (i): the root SESSION_LOG.md is frozen after $(SESSION_LOG_FREEZE). Every edit to it made PR #144
-# conflict, and GitHub then runs no CI there. Sessions log in docs/portal9/SESSION_LOG.md. Fails (first, in seconds)
-# when a commit after the freeze on this branch's own line (first parent, merges excluded) touches the root file.
-# Read-only git, no network; GitHub's checkout has full history (fetch-depth 0, for audit-index).
-SESSION_LOG_FREEZE := 97536097
+# M, 2026-10-06 (i): the root SESSION_LOG.md is frozen at its content in 975360975f3c (blob below). Every edit to it
+# made PR #144 conflict, and GitHub then runs no CI there. Sessions log in docs/portal9/SESSION_LOG.md. Round-1 review
+# H1: the check pins CONTENT, not history, so it holds on GitHub's pull_request merge ref (first parent = the base),
+# for merges (incl. an edit inside a merge), squash / rebase merges and shallow clones. It fails (first, in seconds)
+# when HEAD's or the working tree's root SESSION_LOG.md differs from the frozen blob, or is gone. A branch that
+# carries other root-log content (the site branch's own pre-rule entries) fails here until it restores the frozen file.
+# Read-only git, no network.
+SESSION_LOG_BLOB := 90ece72130cb2e55ec4ca6aa4ce684462024320e
 session-log:
-	@git --no-optional-locks merge-base --is-ancestor $(SESSION_LOG_FREEZE) HEAD || { \
-		echo "session-log: $(SESSION_LOG_FREEZE) is not an ancestor of HEAD (missing history?); cannot check" >&2; exit 1; }
-	@c=$$(git --no-optional-locks log --first-parent --no-merges --format='%h %s' $(SESSION_LOG_FREEZE)..HEAD \
-		-- ':/SESSION_LOG.md'); \
-	if [ -n "$$c" ]; then \
-		echo "session-log: commits after $(SESSION_LOG_FREEZE) touch the root SESSION_LOG.md, which is frozen;" \
-			"log in docs/portal9/SESSION_LOG.md instead:" >&2; echo "$$c" >&2; exit 1; \
-	fi; echo "session-log: root SESSION_LOG.md untouched since $(SESSION_LOG_FREEZE)"
+	@h=$$(git --no-optional-locks rev-parse --verify --quiet HEAD:SESSION_LOG.md); \
+	w=$$(git --no-optional-locks hash-object ../SESSION_LOG.md 2>/dev/null); \
+	if [ "$$h" != "$(SESSION_LOG_BLOB)" ] || [ "$$w" != "$(SESSION_LOG_BLOB)" ]; then \
+		echo "session-log: the root SESSION_LOG.md is frozen (blob $(SESSION_LOG_BLOB)); HEAD has $${h:-none}," \
+			"the working tree $${w:-none}. Restore it (git checkout 975360975f3c -- :/SESSION_LOG.md) and log in" \
+			"docs/portal9/SESSION_LOG.md instead" >&2; exit 1; \
+	fi; echo "session-log: root SESSION_LOG.md is the frozen blob $(SESSION_LOG_BLOB)"
 
 # `forge build` with no warnings: -D warnings turns any solc/forge warning into a failure.
 build:

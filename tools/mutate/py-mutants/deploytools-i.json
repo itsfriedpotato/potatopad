@@ -35,14 +35,14 @@
   {
    "id": "I4",
    "file": "tools/deploy-config/arc_constants.py",
-   "find": "            elif not _same(pool.get(\"pool\"), ref):",
-   "replace": "            elif False:",
+   "find": "                if not _same(pool.get(\"pool\"), ref):",
+   "replace": "                if False:",
    "desc": "L11: a TWAP price pool address is not compared"
   },
   {
    "id": "I5",
    "file": "tools/deploy-config/arc_constants.py",
-   "find": "                if not _same(pool.get(\"poolId\"), measure.SPEC_V4_IDS.get(sym, \"\")):",
+   "find": "                if not _same(pool.get(\"poolId\"), measure.SPEC_V4_IDS.get(sym, \"\")) or not _same(pid, pool.get(\"poolId\")):",
    "replace": "                if False:",
    "desc": "L11: a v4 pool id is not compared"
   },
@@ -210,15 +210,15 @@
   {
    "id": "I29",
    "file": "tools/portal9-deploy",
-   "find": "        bad.append(f\"{url} did not answer eth_chainId: {e}\")",
+   "find": "        bad.append(f\"{shown} did not answer eth_chainId: {type(e).__name__}\")",
    "replace": "        pass",
    "desc": "L12: an RPC that does not answer is admitted by the tool"
   },
   {
    "id": "I30",
    "file": "tools/deploy-config/rpc.py",
-   "find": "json.dumps([self._chain, method, params], sort_keys=True)",
-   "replace": "json.dumps([method, params], sort_keys=True)",
+   "find": "json.dumps([self._chain, eps, method, params], sort_keys=True)",
+   "replace": "json.dumps([eps, method, params], sort_keys=True)",
    "desc": "L8: the cache key drops the chain id"
   },
   {
@@ -227,6 +227,97 @@
    "find": "    if cid != CHAIN_ID:\n        raise SystemExit(f\"measure.py: chain id {cid} != {CHAIN_ID}\")",
    "replace": "    assert cid == CHAIN_ID, f\"chain id {cid} != {CHAIN_ID}\"",
    "desc": "L17: an assert gates measure.py again (vanishes under python3 -O)"
+  },
+  {
+   "id": "I32",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "                if not (_same(v, want) if isinstance(want, str) else (type(v) is int and v == want)):",
+   "replace": "                if False:",
+   "desc": "R1-M1: a v4Key field is not compared"
+  },
+  {
+   "id": "I33",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "(type(v) is int and v == want)):",
+   "replace": "(v == want)):",
+   "desc": "R1-M1: a v4Key integer given as another type (True for 1) is admitted"
+  },
+  {
+   "id": "I34",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        if want and not (type(d.get(\"kindId\")) is int and d.get(\"kindId\") == DEX_KIND_ID[kind]):",
+   "replace": "        if False:",
+   "desc": "R1-M2: a dexFactories kindId is not compared"
+  },
+  {
+   "id": "I35",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "                add(f\".baskets[{i}].constituentAddresses is",
+   "replace": "                pass  # add(f\".baskets[{i}].constituentAddresses is",
+   "desc": "R1-M2: a basket constituent address is not compared"
+  },
+  {
+   "id": "I36",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    if not (isinstance(zap, list) and len(zap) == len(want_zap) and all(_same(z, w) for z, w in zip(zap, want_zap))):",
+   "replace": "    if not (isinstance(zap, list) and all(_same(z, w) for z, w in zip(zap, want_zap))):",
+   "desc": "R1-M2: an extra Zap whitelist entry is admitted (length not compared)"
+  },
+  {
+   "id": "I37",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "            problems.append(f\"{path} {v} has an uppercase 0X prefix",
+   "replace": "            pass  # problems.append(f\"{path} {v} has an uppercase 0X prefix",
+   "desc": "R1-L2: a 0X-prefixed address is admitted"
+  },
+  {
+   "id": "I38",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    src = re.sub(r\"//[^\\n]*\", \"\", src)\n",
+   "replace": "",
+   "desc": "R1-I1: a commented-out PERMIT2 declaration is read"
+  },
+  {
+   "id": "I39",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    return m[0] if len(m) == 1 else None",
+   "replace": "    return m[0] if m else None",
+   "desc": "R1-I1: a second PERMIT2 declaration is ignored"
+  },
+  {
+   "id": "I40",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "        raise DuplicateKey(f\"duplicate JSON key(s)",
+   "replace": "        return dict(pairs)\n        raise DuplicateKey(f\"duplicate JSON key(s)",
+   "desc": "R1-I2: a duplicated JSON key is admitted"
+  },
+  {
+   "id": "I41",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:\n        return [",
+   "replace": "    except ZeroDivisionError as e:\n        return [",
+   "desc": "R1-L1: a malformed shape raises a traceback"
+  },
+  {
+   "id": "I42",
+   "file": "tools/deploy-config/rpc.py",
+   "find": "        return hashlib.sha256(json.dumps([self._chain, eps, method, params]",
+   "replace": "        return hashlib.sha256(json.dumps([self._chain, method, params]",
+   "desc": "R1-L3: the cache key drops the endpoints (a 5042 fork shares mainnet's cache)"
+  },
+  {
+   "id": "I43",
+   "file": "tools/portal9-deploy",
+   "find": "    return f\"{u.scheme}://{u.netloc.rsplit('@', 1)[-1]}/…\" if u.netloc else \"<unparsable URL>\"",
+   "replace": "    return url",
+   "desc": "R1-L5: the RPC URL (and its key) is printed"
+  },
+  {
+   "id": "I44",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    except (RpcError, ValueError, TypeError, KeyError) as e:  # round-1 L6",
+   "replace": "    except (RpcError, ValueError) as e:  # round-1 L6",
+   "desc": "R1-L6: a null eth_blockNumber result is a traceback"
   }
  ]
 }

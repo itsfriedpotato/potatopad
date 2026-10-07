@@ -93,5 +93,81 @@ class Configs(unittest.TestCase):
         self.assertNotIn(".deploy.usdc", notes)  # no letters: nothing to checksum
 
 
+class RoundOne(unittest.TestCase):
+    """2026-10-06 (i) review round 1: M1, M2, L1, L2, I1, I2."""
+
+    def problems(self, mutate):
+        c = load("portal9-deploy-config.json")
+        mutate(c)
+        return ac.infra_problems(c) + ac.eip55_problems(c)[0]
+
+    def test_M1_each_v4_key_field_is_pinned(self):
+        for sym in ("EURC", "ARGUS"):
+            for k, v in (("fee", 3000), ("tickSpacing", 60), ("hooks", "0x" + "11" * 20),
+                         ("currency0", "0x" + "22" * 20), ("currency1", "0x" + "33" * 20)):
+                p = self.problems(lambda c: c["quotes"][sym]["pricePools"][1]["v4Key"].__setitem__(k, v))
+                self.assertTrue(any(f".quotes.{sym}.pricePools[1].v4Key.{k} is" in x for x in p), (sym, k, p))
+        p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][1]["v4Key"].__setitem__("fee", "500"))
+        self.assertTrue(any("v4Key.fee is '500'" in x for x in p), p)  # a string is not the integer fee
+        p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][0]["v4Key"].__setitem__("fee", False))
+        self.assertTrue(any("v4Key.fee is False" in x for x in p), p)  # pymutate I33: a bool is not the integer 0
+        p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][0]["v4Key"].__setitem__("fee", 500))
+        self.assertTrue(any(".quotes.EURC.pricePools[0].v4Key.fee is 500" in x for x in p), p)  # TWAP: zero key
+        p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][1].__setitem__("pool", "0x" + "44" * 20))
+        self.assertTrue(any(".quotes.EURC.pricePools[1].pool is" in x for x in p), p)
+
+    def test_M2_dex_kind_ids_baskets_and_zap_whitelist_are_pinned(self):
+        p = self.problems(lambda c: c["line"]["dexFactories"][0].__setitem__("kindId", 99))
+        self.assertTrue(any(".line.dexFactories[0].kindId is 99" in x for x in p), p)
+        p = self.problems(lambda c: c["baskets"][1]["constituentAddresses"].__setitem__(1, "0x" + "55" * 20))
+        self.assertTrue(any(".baskets[1].constituentAddresses is" in x for x in p), p)
+        p = self.problems(lambda c: c["baskets"].pop())
+        self.assertTrue(any("baskets are" in x for x in p), p)
+        p = self.problems(lambda c: c["zapPoolWhitelist"].append("0x000000000000000000000000000000000000dEaD"))
+        self.assertTrue(any("zapPoolWhitelist is" in x for x in p), p)
+        p = self.problems(lambda c: c["zapPoolWhitelist"].__setitem__(0, "0x" + "66" * 20))
+        self.assertTrue(any("zapPoolWhitelist is" in x for x in p), p)
+        p = self.problems(lambda c: c["quotes"].pop("GBPA"))
+        self.assertTrue(any("quotes has" in x for x in p), p)
+
+    def test_L1_malformed_shapes_are_problems_not_tracebacks(self):
+        for mutate in (lambda c: c["priceVenues"][0].__setitem__("kind", []),
+                       lambda c: c["line"]["dexFactories"][0].__setitem__("kind", []),
+                       lambda c: c["quotes"]["EURC"].__setitem__("pricePools", None),
+                       lambda c: c["quotes"].__setitem__("EURC", None),
+                       lambda c: c.__setitem__("line", []),
+                       lambda c: c["baskets"].__setitem__(0, None)):
+            p = self.problems(mutate)
+            self.assertTrue(p, mutate)
+
+    def test_L2_an_uppercase_0X_prefix_is_refused(self):
+        p = self.problems(lambda c: c["addresses"].__setitem__("safe", "0XaBcdef0000000000000000000000000000000001"))
+        self.assertTrue(any("uppercase 0X prefix" in x for x in p), p)
+
+    def test_I1_a_commented_out_or_second_permit2_declaration_is_not_read(self):
+        decl = "address internal constant PERMIT2 = {};\n"
+        other = "0x000000000022D473030F116dDEE9F6B43aC78BA4"
+        for text in ("// " + decl.format(ac.PERMIT2), "/* " + decl.format(ac.PERMIT2) + " */",  # pymutate I38
+                     "// " + decl.format(ac.PERMIT2) + "    " + decl.format(other),
+                     "/* " + decl.format(ac.PERMIT2) + " */ " + decl.format(other),
+                     decl.format(ac.PERMIT2) + decl.format(other)):
+            with tempfile.NamedTemporaryFile("w", suffix=".sol", delete=False) as f:
+                f.write(text)
+            try:
+                self.assertNotEqual(ac.permit2_in_script(f.name), ac.PERMIT2, text)
+            finally:
+                os.remove(f.name)
+
+    def test_I2_a_duplicated_json_key_is_refused(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            f.write('{"addresses": {"universalRouter": "0x1", "universalRouter": "0x2"}}')
+        try:
+            with self.assertRaises(ac.DuplicateKey):
+                ac.load_config(f.name)
+        finally:
+            os.remove(f.name)
+        self.assertEqual(ac.load_config(os.path.join(DEPLOY, "portal9-deploy-config.json"))["chainId"], 5042)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,8 @@
   eth_getTransactionReceipt); anything else raises before a request is made.
 - Every response for a fixed block is cached on disk (default $TMPDIR/portal9-deploy-config-cache), so a re-run at the
   same block makes no requests. `eth_blockNumber` is never cached. The key includes the endpoints' chain id (one
-  uncached eth_chainId per instance), so a cache written for one chain never answers another (2026-10-06 (i), Low 8).
+  uncached eth_chainId per instance) and the endpoint list, so a cache written for one chain, or for a local fork,
+  never answers another (2026-10-06 (i), Low 8). A fully cached re-run therefore still makes that one request.
 - 429 / 5xx / network errors back off exponentially and rotate endpoints (two other windows share the free RPCs).
 """
 import hashlib
@@ -44,7 +45,9 @@ class Rpc:
         # responses (the endpoints' chain is read once per instance, uncached).
         if self._chain is None:
             self._chain = int(self.call("eth_chainId", [], cache=False), 16)
-        return hashlib.sha256(json.dumps([self._chain, method, params], sort_keys=True).encode()).hexdigest()
+        # Round-1 L3: the endpoints too. A loopback anvil fork answers chain 5042 as well; its URL differs.
+        eps = sorted(e.strip().rstrip("/").lower() for e in self.endpoints)
+        return hashlib.sha256(json.dumps([self._chain, eps, method, params], sort_keys=True).encode()).hexdigest()
 
     def call(self, method, params, cache=True):
         if method not in READ_METHODS:

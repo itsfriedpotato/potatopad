@@ -11,9 +11,11 @@ Sources (each value is copied from one, and test_arc_constants.py re-reads the s
                 PositionManager, Permit2, Universal Router.
   SPEC_USDC     the same spec, §3 Definitions, "Quote:" (and §8, "Arc USDC logs Transfer twice"): USDC 0x3600…0000.
   SPEC_CREATE2  the same spec, §10 (and §13 X3): the canonical CREATE2 deployer.
-  measure.py    the quote tokens, venue factories and price pools (its constants are what `--write` emits; spec §6.8
+  measure.py    the quote tokens, venue factories, price pools (TWAP pool addresses; each v4 pool's full key and id),
+                the DEX factories and their kind ids, the standard baskets' constituents and the Zap whitelist (its constants are what `--write` emits; spec §6.8
                 R-QR-3 / R-QR-4, §6.7 R-LC-3).
 """
+import json
 import os
 import re
 import sys
@@ -49,8 +51,29 @@ FIXED = {
 }
 VENUE_FACTORY = {kind: factory for kind, factory in measure.VENUE.values()}  # UNI_V3_TWAP / AERO_LITE_TWAP / UNI_V4_SPOT
 DEX_FACTORY = {"V3_FEE": measure.UNI_V3_FACTORY, "CL_TICKSPACING": measure.AERO_LITE_FACTORY, "V2": measure.UNI_V2_FACTORY}
+DEX_KIND_ID = {"V2": 0, "V3_FEE": 1, "CL_TICKSPACING": 2}  # ArgusV6Types VenueKind, as measure.py writes kindId
+ZERO = "0x" + "0" * 40
 
 ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
+ADDRESS_ANY_PREFIX = re.compile(r"0[xX][0-9a-fA-F]{40}")
+
+
+class DuplicateKey(ValueError):
+    pass
+
+
+def _no_duplicates(pairs):
+    keys = [k for k, _ in pairs]
+    dup = sorted({k for k in keys if keys.count(k) > 1})
+    if dup:
+        raise DuplicateKey(f"duplicate JSON key(s) {dup}: a reader may take either value")
+    return dict(pairs)
+
+
+def load_config(path):
+    """The config, refusing a duplicated JSON key (round-1 I2: Python keeps the last value; forge's reader need not)."""
+    with open(path) as f:
+        return json.load(f, object_pairs_hook=_no_duplicates)
 
 
 def eip55(a):
@@ -74,17 +97,30 @@ def _same(v, want):
 
 
 def permit2_in_script(path=CANARY_SCRIPT):
-    """The PERMIT2 constant the canary trade compiles in (the config has no Permit2 key), or None if not found."""
+    """The PERMIT2 constant the canary trade compiles in (the config has no Permit2 key), or None if not found or not
+    declared exactly once. Comments are stripped first (round-1 I1: a commented-out declaration is not the constant)."""
     try:
         with open(path) as f:
-            m = re.search(r"address\s+internal\s+constant\s+PERMIT2\s*=\s*(0x[0-9a-fA-F]{40})\s*;", f.read())
+            src = f.read()
     except OSError:
         return None
-    return m.group(1) if m else None
+    src = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+    src = re.sub(r"//[^\n]*", "", src)
+    m = re.findall(r"address\s+internal\s+constant\s+PERMIT2\s*=\s*(0x[0-9a-fA-F]{40})\s*;", src)
+    return m[0] if len(m) == 1 else None
 
 
 def infra_problems(cfg, script=CANARY_SCRIPT):
-    """Every infrastructure address in the config that is not Arc's known value (each with its source)."""
+    """Every infrastructure address in the config that is not Arc's known value (each with its source). A config whose
+    shape the checks cannot read is one problem, never a traceback (round-1 L1)."""
+    try:
+        return _infra_problems(cfg, script)
+    except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:
+        return [f"the config's shape is not what measure.py writes ({type(e).__name__}: {e}); the known-value checks "
+                "could not run"]
+
+
+def _infra_problems(cfg, script):
     p = []
     add = p.append
     for path, (want, src) in FIXED.items():
@@ -98,6 +134,8 @@ def infra_problems(cfg, script=CANARY_SCRIPT):
     if not isinstance(quotes, dict) or not quotes:
         add("quotes is absent or empty")
         quotes = {}
+    elif set(quotes) != set(measure.QUOTES):  # round-1 M2 (Info): a removed or added quote
+        add(f"quotes has {sorted(quotes)}, not measure.py's {sorted(measure.QUOTES)}")
     for sym, q in quotes.items():
         want = measure.QUOTES.get(sym)
         if want is None:
@@ -107,7 +145,10 @@ def infra_problems(cfg, script=CANARY_SCRIPT):
         if not _same(v, want):
             add(f".quotes.{sym}.address is {v!r}, not {want} (measure.py QUOTES; USDC: {SPEC_USDC})")
         routes = measure.ROUTES.get(sym, {"pools": []})["pools"]
-        pools = q.get("pricePools", []) if isinstance(q, dict) else []
+        pools = q.get("pricePools", []) if isinstance(q, dict) else None
+        if not isinstance(pools, list):
+            add(f".quotes.{sym}.pricePools is not a list")
+            continue
         if len(pools) != len(routes):
             add(f".quotes.{sym}.pricePools has {len(pools)} pool(s), not measure.py's {len(routes)} (ROUTES)")
             continue
@@ -119,11 +160,28 @@ def infra_problems(cfg, script=CANARY_SCRIPT):
                 continue
             if not _same(pool.get("factory"), factory):
                 add(f"{at}.factory is {pool.get('factory')!r}, not {factory} (measure.py VENUE)")
+            key = pool.get("v4Key")
+            key = key if isinstance(key, dict) else {}
             if venue == "V4":
-                if not _same(pool.get("poolId"), measure.SPEC_V4_IDS.get(sym, "")):
+                # Round-1 M1: forge builds the PoolKey from v4Key (Portal9SafeBundle._specs), not from poolId, so the
+                # key itself is pinned: the currencies, fee and tick spacing measure.py derives, no hook, no address.
+                fee, spacing = ref
+                pid, c0, c1 = measure.v4_pool_id(measure.QUOTES[sym], fee, spacing)
+                want_key = {"currency0": c0, "currency1": c1, "fee": fee, "tickSpacing": spacing, "hooks": ZERO}
+                if not _same(pool.get("poolId"), measure.SPEC_V4_IDS.get(sym, "")) or not _same(pid, pool.get("poolId")):
                     add(f"{at}.poolId is {pool.get('poolId')!r}, not {measure.SPEC_V4_IDS.get(sym)} (SPEC_V4_IDS)")
-            elif not _same(pool.get("pool"), ref):
-                add(f"{at}.pool is {pool.get('pool')!r}, not {ref} (measure.py ROUTES)")
+                if not _same(pool.get("pool"), ZERO):
+                    add(f"{at}.pool is {pool.get('pool')!r}, not the zero address (a v4 pool is keyed, not addressed)")
+            else:
+                want_key = {"currency0": ZERO, "currency1": ZERO, "fee": 0, "tickSpacing": 0, "hooks": ZERO}
+                if not _same(pool.get("pool"), ref):
+                    add(f"{at}.pool is {pool.get('pool')!r}, not {ref} (measure.py ROUTES)")
+            for k, want in want_key.items():
+                v = key.get(k)
+                if not (_same(v, want) if isinstance(want, str) else (type(v) is int and v == want)):
+                    add(f"{at}.v4Key.{k} is {v!r}, not {want!r} (measure.py ROUTES / v4_pool_id)")
+            if set(key) != set(want_key):
+                add(f"{at}.v4Key has keys {sorted(key)}, not {sorted(want_key)}")
     venues = cfg.get("priceVenues")
     if not isinstance(venues, list) or {v.get("kind") for v in venues if isinstance(v, dict)} != set(VENUE_FACTORY):
         add(f"priceVenues does not list exactly the venues {sorted(VENUE_FACTORY)}")
@@ -135,9 +193,34 @@ def infra_problems(cfg, script=CANARY_SCRIPT):
     if not isinstance(dex, list) or {d.get("kind") for d in dex if isinstance(d, dict)} != set(DEX_FACTORY):
         add(f"line.dexFactories does not list exactly the kinds {sorted(DEX_FACTORY)}")
     for i, d in enumerate(dex if isinstance(dex, list) else []):
-        want = DEX_FACTORY.get(d.get("kind")) if isinstance(d, dict) else None
+        kind = d.get("kind") if isinstance(d, dict) else None
+        want = DEX_FACTORY.get(kind) if isinstance(kind, str) else None
         if want and not _same(d.get("factory"), want):
-            add(f".line.dexFactories[{i}].factory is {d.get('factory')!r}, not {want} ({d.get('kind')}, measure.py)")
+            add(f".line.dexFactories[{i}].factory is {d.get('factory')!r}, not {want} ({kind}, measure.py)")
+        if want and not (type(d.get("kindId")) is int and d.get("kindId") == DEX_KIND_ID[kind]):
+            add(f".line.dexFactories[{i}].kindId is {d.get('kindId')!r}, not {DEX_KIND_ID[kind]} ({kind}; round-1 M2)")
+    # Round-1 M2: the Safe bundles also send these to the chain (Portal9SafeBundle.s.sol: Zap.setPoolWhitelisted per
+    # zapPoolWhitelist entry; approve(BasketFactory) per basket constituent address).
+    want_baskets = [(sym, cs) for _, sym, cs in measure.STANDARD_BASKETS]
+    baskets = cfg.get("baskets")
+    got_baskets = [(b.get("symbol"), b.get("constituents")) for b in baskets if isinstance(b, dict)] \
+        if isinstance(baskets, list) else None
+    if got_baskets != want_baskets:
+        add(f"baskets are {got_baskets!r}, not measure.py's STANDARD_BASKETS {want_baskets!r}")
+    else:
+        for i, (b, (sym, cs)) in enumerate(zip(baskets, want_baskets)):
+            got = b.get("constituentAddresses")
+            if not (isinstance(got, list) and len(got) == len(cs) and all(_same(g, measure.QUOTES[c])
+                                                                           for g, c in zip(got, cs))):
+                add(f".baskets[{i}].constituentAddresses is {got!r}, not {[measure.QUOTES[c] for c in cs]} ({sym})")
+    want_zap = []
+    for _, _, cs in measure.STANDARD_BASKETS:
+        for c in cs:
+            if c != "USDC" and measure.ROUTES[c]["pools"][0][1] not in want_zap:
+                want_zap.append(measure.ROUTES[c]["pools"][0][1])
+    zap = cfg.get("zapPoolWhitelist")
+    if not (isinstance(zap, list) and len(zap) == len(want_zap) and all(_same(z, w) for z, w in zip(zap, want_zap))):
+        add(f"zapPoolWhitelist is {zap!r}, not {want_zap} (each basket constituent's primary pool, measure.py)")
     return p
 
 
@@ -158,6 +241,9 @@ def eip55_problems(cfg):
     headCheck keys are pool ids and addresses measure.py writes in lower case)."""
     problems, notes = [], []
     for path, v in walk(cfg):
+        if isinstance(v, str) and ADDRESS_ANY_PREFIX.fullmatch(v) and not v.startswith("0x"):
+            problems.append(f"{path} {v} has an uppercase 0X prefix: write 0x (round-1 L2)")
+            continue
         if not (isinstance(v, str) and ADDRESS.fullmatch(v)):
             continue
         h = v[2:]

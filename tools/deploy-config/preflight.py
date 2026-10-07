@@ -186,7 +186,8 @@ def offline_problems(cfg):
             "(tools/deploy-config/measure.py --block <head> --no-head --write) and have M approve the diff")
     hc = cfg.get("headCheck")
     if hc is not None and not (isinstance(hc, dict) and hc.get("proposedValuesHold") is True):
-        # (i) Low 15: measure.py's head re-measurement says the pinned values no longer hold at the head
+        # (i) Low 15: measure.py's head re-measurement says the pinned values no longer hold at the head. A config written
+        # with --no-head has headCheck null (PH-5): there is no head re-measurement to read, and nothing is checked here.
         add(f"headCheck.proposedValuesHold is {hc.get('proposedValuesHold') if isinstance(hc, dict) else hc!r}, not "
             "true: the values do not hold at the head; re-measure (runbook §1 row 15)")
     line = cfg.get("line", {})
@@ -211,7 +212,7 @@ def offline_problems(cfg):
             if stand_in_reason(s):
                 add(f"line.identitySigners signer {s} is {stand_in_reason(s)}")
             if s.lower() in lo.values():
-                add(f"line.identitySigners signer {s} is also one of addresses.* (the signers are independent keys)")
+                add(f"line.identitySigners signer {s} is also one of addresses.* (a signer key is never a role address)")
     # PH-7: the Safe facts every gate trusts are measure.py's canonical deployments, not just this file's say-so.
     p += safe_creation.canonical_problems(cfg.get("safeChecks", {}))
     # (i) Lows 11 and 13: infrastructure addresses pinned to Arc's known values; mixed-case addresses EIP-55 valid.
@@ -297,7 +298,7 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
         head = int(rpc.call("eth_blockNumber", [], cache=False), 16)
         if isinstance(mab, int) and not isinstance(mab, bool) and mab > head:
             add(f"measuredAtBlock {mab:,} is above the RPC's head {head:,}")
-    except (RpcError, ValueError) as e:
+    except (RpcError, ValueError, TypeError, KeyError) as e:  # round-1 L6: a null or missing result too
         add(f"the RPC did not answer eth_blockNumber: {e}")
     a = cfg.get("addresses", {})
     block = "latest"
@@ -358,8 +359,11 @@ def main(argv=None):
     ap.add_argument("--rpc-url", help="read-only: the deploy RPC (ARC_RPC_URL, M's paid endpoint)")
     ap.add_argument("--rpc-url-2", help="read-only: the second, independent RPC for the event scans (ARC_RPC_URL_2)")
     a = ap.parse_args(argv)
-    with open(a.config) as f:
-        cfg = json.load(f)
+    try:
+        cfg = arc_constants.load_config(a.config)
+    except arc_constants.DuplicateKey as e:
+        print(f"Portal 9 preflight: {a.config}\n  REFUSED: {e}\nPortal9 preflight REFUSED: 1 problem(s). Do not start stage A.")
+        return 1
     problems = offline_problems(cfg)
     # PH-L10: the forge scripts and tools/portal9-deploy honour these; a PASS must be for the file they will build from.
     for var in ("PORTAL9_CONFIG", "PORTAL9_PREDICTED"):

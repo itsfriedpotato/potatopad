@@ -98,8 +98,8 @@ no untracked files there; every lib/ submodule at its recorded commit). A varian
 Regression for both: tools/deploy-config/test_portal9_deploy.py.
 KNOWN ARC VALUES (2026-10-06 (i), pre-handoff Lows 11-13): every subcommand also refuses a config whose PoolManager,
 PositionManager, Universal Router, USDC, CREATE2 deployer, quotes, factories or pools differ from Arc's known values,
-or whose canary script's PERMIT2 differs (tools/deploy-config/arc_constants.py, sources cited there), or any mixed-case
-address that fails EIP-55; and with --rpc-url, for the production config, an RPC that is a loopback host, a local
+or whose canary script's PERMIT2 differs (tools/deploy-config/arc_constants.py, sources cited there; also v4 keys,
+baskets, the Zap whitelist), any mixed-case address that fails EIP-55, or a duplicated JSON key; and with --rpc-url, for the production config, an RPC that is a loopback host, a local
 node (anvil / hardhat / ganache) or not chain 5042. The forge gate does not compare these to constants (it reads them
 from the config), so this is the gate in front of it.
 """
@@ -318,11 +318,14 @@ def require_audit_binding(cfg=None):
 
 def require_known_arc(cfg=None):
     """(i) Lows 11 and 13: every infrastructure address is Arc's known value (arc_constants.py: the spec header's
-    PoolManager / PositionManager / Universal Router / Permit2, USDC, the quotes, factories and pools), and every
-    mixed-case address passes EIP-55. Any config, the rehearsal's too (it forks Arc, so it holds the same values)."""
+    PoolManager / PositionManager / Universal Router / Permit2, USDC, the quotes, factories, pools and v4 keys, the
+    baskets and the Zap whitelist), and every mixed-case address passes EIP-55; a duplicated JSON key is refused. Any
+    config, the rehearsal's too (it forks Arc, so it holds the same values)."""
     if cfg is None:
-        with open(CONFIG) as f:
-            cfg = json.load(f)
+        try:
+            cfg = arc_constants.load_config(CONFIG)
+        except arc_constants.DuplicateKey as e:
+            sys.exit(f"portal9-deploy: REFUSING {os.path.basename(CONFIG)}: {e}")
     bad = arc_constants.infra_problems(cfg) + arc_constants.eip55_problems(cfg)[0]
     if bad:
         sys.exit("portal9-deploy: REFUSING: the config is not pinned to Arc's known addresses ((i), arc_constants.py):"
@@ -333,27 +336,44 @@ def require_known_arc(cfg=None):
               "tools/deploy-config/preflight.py lists the inputs among them", file=sys.stderr)
 
 
-def require_arc_rpc(url, cfg=None, version=preflight.client_version, rpc=lambda u: Rpc(endpoints=[u])):
+def redact(url):
+    """scheme://host[:port] only: a paid endpoint may carry its key in the path or query (round-1 L5)."""
+    import urllib.parse
+    u = urllib.parse.urlsplit(url.strip())
+    return f"{u.scheme}://{u.netloc.rsplit('@', 1)[-1]}/…" if u.netloc else "<unparsable URL>"
+
+
+def rpc_chain_id(url):
+    """One read-only eth_chainId POST, 20 s timeout, no retry (round-1 L5: never minutes of backoff before a refusal)."""
+    import urllib.request
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": []}).encode()
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return int(json.loads(r.read())["result"], 16)
+
+
+def require_arc_rpc(url, cfg=None, version=preflight.client_version, chain_id=rpc_chain_id):
     """(i) Low 12: --rpc-url is Arc mainnet and not a local node (the preflight's tests, run here too, so `check`,
     `bundle`, `safe-creation` and `etherscan-launch` never read a fork for the production config). A rehearsal config
-    (`_standIns`) reads its loopback fork by design and is exempt."""
+    (`_standIns`) reads its loopback fork by design and is exempt. Messages show the host only."""
     if cfg is None:
         with open(CONFIG) as f:
             cfg = json.load(f)
     if is_rehearsal(cfg):
         return
     bad = []
+    shown = redact(url)
     if preflight.is_local_host(url):
-        bad.append(f"{url} is a loopback address (a local node), not Arc mainnet")
+        bad.append(f"{shown} is a loopback address (a local node), not Arc mainnet")
     v = version(url)
     if v.lower().startswith(preflight.LOCAL_CLIENTS):
-        bad.append(f"{url} is a local node ({v}), not Arc mainnet")
+        bad.append(f"{shown} is a local node ({v}), not Arc mainnet")
     try:
-        cid = int(rpc(url).call("eth_chainId", [], cache=False), 16)
+        cid = chain_id(url)
         if cid != preflight.ARC_CHAIN_ID:
-            bad.append(f"{url} answers chain id {cid}, not Arc mainnet {preflight.ARC_CHAIN_ID}")
+            bad.append(f"{shown} answers chain id {cid}, not Arc mainnet {preflight.ARC_CHAIN_ID}")
     except Exception as e:  # noqa: BLE001  (no answer is a refusal, never a skip)
-        bad.append(f"{url} did not answer eth_chainId: {e}")
+        bad.append(f"{shown} did not answer eth_chainId: {type(e).__name__}")
     if bad:
         sys.exit("portal9-deploy: REFUSING --rpc-url ((i) Low 12):\n  - " + "\n  - ".join(bad))
 

@@ -384,6 +384,18 @@ class PreHandoffI(unittest.TestCase):
         finally:
             os.remove(path)
 
+    def test_I2_main_refuses_a_duplicated_json_key(self):
+        path = os.path.join(os.environ.get("TMPDIR", "/tmp"), "i-dup-config.json")
+        with open(path, "w") as f:
+            f.write('{"chainId": 5042, "chainId": 1}')
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(pf.main(["--config", path]), 1)
+            self.assertIn("REFUSED: duplicate JSON key", out.getvalue())
+        finally:
+            os.remove(path)
+
     def test_L14_keeper_or_canary_trader_as_the_deploy_key_is_refused(self):
         for k in ("keeper", "canaryTrader"):
             c = filled()
@@ -409,6 +421,11 @@ class PreHandoffI(unittest.TestCase):
         self.assertFalse(has(p, "above the RPC's head"), p)
         p = pf.live_problems(c, StubRpc(head=None), "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
         self.assertTrue(has(p, "did not answer eth_blockNumber"), p)
+        stub = StubRpc()
+        real = stub.call
+        stub.call = lambda m, params, cache=True: None if m == "eth_blockNumber" else real(m, params, cache)
+        p = pf.live_problems(c, stub, "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(p, "did not answer eth_blockNumber"), p)  # round-1 L6: a null result, not a traceback
 
     def test_L20_short_and_octal_loopback_forms_are_refused(self):
         for u in ("http://127.1:8545", "http://0177.0.0.1:8545", "http://0x7f.1:8545", "http://127.0.1:8545"):

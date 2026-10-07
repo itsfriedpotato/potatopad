@@ -416,17 +416,15 @@ class KnownArc(Exits):
         self.refused(pd.require_known_arc, c, want="fails its EIP-55 checksum")
 
     def stub(self, chain=5042, fail=False):
-        class R:
-            def call(self, method, params, cache=True):
-                if fail:
-                    raise OSError("connection refused")
-                return hex(chain)
-        return lambda u: R()
+        def chain_id(u):
+            if fail:
+                raise OSError("connection refused")
+            return chain
+        return chain_id
 
     def test_L12_production_rpc_must_be_remote_arc(self):
         c = self.cfg()
-        ok = dict(version=lambda u: "", rpc=self.stub())
-        pd.require_arc_rpc("https://arc.example", c, **ok)  # control: passes
+        pd.require_arc_rpc("https://arc.example", c, lambda u: "", self.stub())  # control: passes
         self.refused(pd.require_arc_rpc, "http://127.0.0.1:8545", c, lambda u: "", self.stub(), want="loopback")
         self.refused(pd.require_arc_rpc, "http://127.1:8545", c, lambda u: "", self.stub(), want="loopback")
         self.refused(pd.require_arc_rpc, "https://n.lan", c, lambda u: "anvil/v1.7.1", self.stub(), want="local node")
@@ -434,10 +432,26 @@ class KnownArc(Exits):
         self.refused(pd.require_arc_rpc, "https://n.lan", c, lambda u: "", self.stub(fail=True),
                      want="did not answer eth_chainId")
 
+    def test_L12_messages_never_show_the_endpoints_path_or_key(self):
+        msg = self.refused(pd.require_arc_rpc, "https://user:pw@n.example/v2/SECRETKEY?k=SECRET2", self.cfg(),
+                           lambda u: "", self.stub(chain=1), want="chain id 1")
+        for secret in ("SECRETKEY", "SECRET2", "pw"):
+            self.assertNotIn(secret, msg)
+
     def test_L12_the_rehearsal_reads_its_loopback_fork(self):
         c = self.cfg("portal9-deploy-config.anvil.json")
         pd.require_arc_rpc("http://127.0.0.1:8545", c, lambda u: "anvil/v1.7.1", self.stub(chain=1))
 
+    def test_I2_a_duplicated_json_key_is_refused(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            f.write('{"chainId": 5042, "chainId": 1}')
+        real, pd.CONFIG = pd.CONFIG, f.name
+        try:
+            self.refused(pd.require_known_arc, want="duplicate JSON key")
+        finally:
+            pd.CONFIG = real
+            os.remove(f.name)
 
 if __name__ == "__main__":
     unittest.main()
