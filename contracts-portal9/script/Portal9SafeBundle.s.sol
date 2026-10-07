@@ -399,6 +399,7 @@ contract Portal9SafeBundle is Portal9Bundles {
         string memory pj = vm.readFile(_predictedPath());
         _requirePredictedMatches(c, pj);
         Portal9Line memory l = _readLine(pj);
+        _requireLineIsPredicted(c, l); // (j) r2 verify: the wallets (and every `to`) are the config's predicted line
         SafeTx[] memory a = _configureTxs(c, l);
         SafeTx[] memory b = _basketTxs(c, l);
         for (uint256 i; i < a.length; ++i) {

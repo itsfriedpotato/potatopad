@@ -45,7 +45,7 @@ CONFIG = os.path.join(REPO, "docs", "portal9", "deploy", "portal9-deploy-config.
 
 ARC_CHAIN_ID = 5042
 R12B_PIN = 23926200  # measuredAtBlock as committed (R12b); P7 re-measures at the head (runbook §5.3 step 1)
-SPEC_LINE = {"launchFee": 0, "treasuryBps": 3000, "buybackBps": 8000}  # spec §10 step 4, R-FR-2
+SPEC_LINE = arc_constants.SPEC_LINE  # spec §10 step 4, R-FR-2; (j): one definition, also generated for forge
 SIGNER_COUNT, SIGNER_THRESHOLD = 3, 2  # spec §10 step 4, R-ID-3
 # (j) M's ruling 3: measuredAtBlock may be at most ~24 hours old at the live preflight: 170,000 blocks at ~0.508 s
 # (86,360 s). The config may only LOWER it (`measuredAtBlockMaxAge`, optional; measure.py keeps it on --write).

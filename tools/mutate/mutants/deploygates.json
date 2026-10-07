@@ -1,5 +1,5 @@
 {
- "contract": "Deploy gates (script/Portal9DeployBase.sol): _requireReady / _requireNonNull / _safeChecks / _addr. Pre-handoff review 2026-10-06 (h). (j) M's ruling 1: G21-G39, the Arc pins (_requireArcPins); G40-G53, the measured pins (_requireMeasuredPins, review round 2).",
+ "contract": "Deploy gates (script/Portal9DeployBase.sol): _requireReady / _requireNonNull / _safeChecks / _addr. Pre-handoff review 2026-10-06 (h). (j) M's ruling 1: G21-G39, the Arc pins (_requireArcPins); G40-G62, the measured pins (_requireMeasuredPins, review round 2); G63, the bundle's predicted-line check.",
  "file": "script/Portal9DeployBase.sol",
  "tests": [
   "test/ia/IA3DeployChecks.t.sol"
@@ -323,6 +323,66 @@
    "desc": "(j) r2: the Zap whitelist not compared",
    "find": "            keccak256(abi.encode(vm.parseJsonAddressArray(j, \".zapPoolWhitelist\")))\n                == keccak256(abi.encode(ArcK.zapPoolWhitelist())),",
    "replace": "            true,"
+  },
+  {
+   "id": "G54",
+   "desc": "(j) r2v: basket name not compared",
+   "find": "            _requireMeasured(_strEq(vm.parseJsonString(j, string.concat(p, \".name\")), b[i].name), string.concat(p, \".name\"));",
+   "replace": "            _requireMeasured(true, string.concat(p, \".name\"));"
+  },
+  {
+   "id": "G55",
+   "desc": "(j) r2v: basket symbol not compared",
+   "find": "            _requireMeasured(_strEq(vm.parseJsonString(j, string.concat(p, \".symbol\")), b[i].symbol), string.concat(p, \".symbol\"));",
+   "replace": "            _requireMeasured(true, string.concat(p, \".symbol\"));"
+  },
+  {
+   "id": "G56",
+   "desc": "(j) r2v: launchFee not compared",
+   "find": "        _requireMeasured(vm.parseJsonUint(j, \".line.launchFee\") == ArcK.LAUNCH_FEE, \".line.launchFee\");",
+   "replace": "        _requireMeasured(true, \".line.launchFee\");"
+  },
+  {
+   "id": "G57",
+   "desc": "(j) r2v: treasuryBps not compared",
+   "find": "        _requireMeasured(vm.parseJsonUint(j, \".line.treasuryBps\") == ArcK.TREASURY_BPS, \".line.treasuryBps\");",
+   "replace": "        _requireMeasured(true, \".line.treasuryBps\");"
+  },
+  {
+   "id": "G58",
+   "desc": "(j) r2v: quoteOrder length not compared",
+   "find": "        _requireMeasured(order.length == q.length, \".quoteOrder\");",
+   "replace": "        _requireMeasured(true, \".quoteOrder\");"
+  },
+  {
+   "id": "G59",
+   "desc": "(j) r2v: a price pool's factory not compared",
+   "find": "                    vm.parseJsonAddress(j, string.concat(p, \".factory\")) == e.factory\n                        && vm.parseJsonAddress(j, string.concat(p, \".pool\")) == e.pool",
+   "replace": "                    vm.parseJsonAddress(j, string.concat(p, \".pool\")) == e.pool"
+  },
+  {
+   "id": "G60",
+   "desc": "(j) r2v: a v4 key's currency1 not compared",
+   "find": "                        && vm.parseJsonAddress(j, string.concat(p, \".v4Key.currency1\")) == e.currency1\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G61",
+   "desc": "(j) r2v: a v4 key's hooks not compared",
+   "find": "                        && vm.parseJsonAddress(j, string.concat(p, \".v4Key.hooks\")) == address(0),",
+   "replace": "                        && true,"
+  },
+  {
+   "id": "G62",
+   "desc": "(j) r2v: a price venue's factory not compared",
+   "find": "                    && vm.parseJsonAddress(j, string.concat(p, \".factory\")) == v[i].factory,",
+   "replace": "                    && true,"
+  },
+  {
+   "id": "G63",
+   "desc": "(j) r2v: the predicted line is not compared with the config's predictions",
+   "find": "                _lineAt(l, i) == _lineAt(want, i),",
+   "replace": "                true,"
   }
  ]
 }

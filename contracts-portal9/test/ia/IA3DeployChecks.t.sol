@@ -2,7 +2,7 @@
 pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
-import {Portal9DeployBase, Portal9Cfg, Portal9SafeCanon} from "../../script/Portal9DeployBase.sol";
+import {Portal9DeployBase, Portal9Cfg, Portal9Line, Portal9SafeCanon} from "../../script/Portal9DeployBase.sol";
 import {Portal9ArcConstants as ArcK} from "../../script/Portal9ArcConstants.sol";
 import {DeployPortal9Line, PredictPortal9Line} from "../../script/DeployPortal9Line.s.sol";
 import {DeployPortal9Portal, PredictPortal9Portal} from "../../script/DeployPortal9Portal.s.sol";
@@ -32,6 +32,15 @@ contract IA3DeployHarness is Portal9DeployBase {
 
     function requireReady(Portal9Cfg memory c) external view {
         _requireReady(c);
+    }
+
+    /// @dev (j) r2 verify: the bundle's predicted-line check.
+    function requireLineIsPredicted(Portal9Cfg memory c, Portal9Line memory l) external pure {
+        _requireLineIsPredicted(c, l);
+    }
+
+    function lineSpec(Portal9Cfg memory c) external pure returns (Portal9Line memory l) {
+        (,,, l) = _lineSpec(c);
     }
 
     /// @dev (j) review round 2: the measured values the Safe bundles send.
@@ -1273,7 +1282,7 @@ contract IA3DeployChecksTest is Test {
         Portal9Cfg memory k = h.load(string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.json"));
         h.requireMeasuredPins(k); // control
         string memory j = k.json;
-        string[14] memory from = [
+        string[23] memory from = [
             string('"address": "0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1"'),
             '"isUsd": false',
             '"admitAtDeploy": false',
@@ -1287,9 +1296,18 @@ contract IA3DeployChecksTest is Test {
             '"kindId": 0',
             '"kind": "UNI_V4_SPOT"',
             '"0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02"\n  ]',
-            '"constituentAddresses": [\n        "0x3600000000000000000000000000000000000000",\n        "0xeCe5cA8bf9220718E5727754026757512212cb3c"'
+            '"constituentAddresses": [\n        "0x3600000000000000000000000000000000000000",\n        "0xeCe5cA8bf9220718E5727754026757512212cb3c"',
+            '"factory": "0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03"',
+            '"currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1"',
+            '"hooks": "0x0000000000000000000000000000000000000000"',
+            '"kind": "UNI_V3_TWAP",\n      "factory": "0xf0db7b58379503491d857dB50AC9ece64c653918"',
+            '"symbol": "bUSDC-ARGUS"',
+            '"name": "USDC/ARGUS 50/50"',
+            '"launchFee": 0',
+            '"treasuryBps": 3000',
+            ',\n    "GBPA"\n  ]'
         ];
-        string[14] memory to = [
+        string[23] memory to = [
             string('"address": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c2"'),
             '"isUsd": true',
             '"admitAtDeploy": true',
@@ -1303,9 +1321,18 @@ contract IA3DeployChecksTest is Test {
             '"kindId": 1',
             '"kind": "UNI_V3_TWAP"',
             '"0x6a3bacaa6493734c1ac221ebf42cf530a96c1e03"\n  ]',
-            '"constituentAddresses": [\n        "0x3600000000000000000000000000000000000000",\n        "0xece5ca8bf9220718e5727754026757512212cb3d"'
+            '"constituentAddresses": [\n        "0x3600000000000000000000000000000000000000",\n        "0xece5ca8bf9220718e5727754026757512212cb3d"',
+            '"factory": "0xb89df768af2cfe637ceb352c587fe8edaf491d04"',
+            '"currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c2"',
+            '"hooks": "0x0000000000000000000000000000000000000001"',
+            '"kind": "UNI_V3_TWAP",\n      "factory": "0xf0db7b58379503491d857db50ac9ece64c653919"',
+            '"symbol": "bUSDC-ARGUZ"',
+            '"name": "USDC/ARGUS 60/40"',
+            '"launchFee": 1',
+            '"treasuryBps": 3001',
+            ' ]'
         ];
-        string[14] memory at = [
+        string[23] memory at = [
             string(".quotes.EURC.address"),
             ".quotes.EURC.isUsd",
             ".quotes.XAUM.admitAtDeploy",
@@ -1319,7 +1346,16 @@ contract IA3DeployChecksTest is Test {
             ".line.dexFactories[2]",
             ".priceVenues[2]",
             ".zapPoolWhitelist",
-            ".baskets[1].constituentAddresses"
+            ".baskets[1].constituentAddresses",
+            ".quotes.EURC.pricePools[0]",
+            ".quotes.EURC.pricePools[1]",
+            ".quotes.EURC.pricePools[0]",
+            ".priceVenues[0]",
+            ".baskets[1].symbol",
+            ".baskets[1].name",
+            ".line.launchFee",
+            ".line.treasuryBps",
+            ".quoteOrder"
         ];
         for (uint256 i; i < from.length; ++i) {
             string memory bad = vm.replace(j, from[i], to[i]);
@@ -1331,6 +1367,24 @@ contract IA3DeployChecksTest is Test {
         }
         k.json = j;
         h.requireMeasuredPins(k); // restored
+    }
+
+    /// @notice (j) r2 verify: the Safe bundle refuses a predicted line that is not this config's CREATE2 predictions,
+    ///         so a wallet (or any constructor argument) edited after the predictions cannot reach `setWallets`.
+    function test_J_bundleRequiresThePredictedLineOfThisConfig() public {
+        Portal9Cfg memory k = h.load(_fixture("j-unmeasured-config.json")); // filled inputs, Arc's infrastructure
+        Portal9Line memory l = h.lineSpec(k);
+        h.requireLineIsPredicted(k, l); // control
+        bytes memory err = bytes(
+            "Portal9: the predicted file's line is not this config's CREATE2 predictions (a constructor argument changed?) ((j))"
+        );
+        k.buybackWallet = address(0xB0B1); // edited after the predictions: FeeRouter's constructor args differ
+        vm.expectRevert(err);
+        h.requireLineIsPredicted(k, l);
+        k = h.load(_fixture("j-unmeasured-config.json"));
+        l.zap = address(0x2A9); // a predicted file edited by hand
+        vm.expectRevert(err);
+        h.requireLineIsPredicted(k, l);
     }
 
     string internal constant SAFE_CREATION_TX_NULL =

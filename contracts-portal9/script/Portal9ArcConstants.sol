@@ -11,6 +11,8 @@ pragma solidity 0.8.26;
 ///         tools/deploy-config/arc_constants.py.
 library Portal9ArcConstants {
     uint256 internal constant CHAIN_ID = 5042; // Arc mainnet (measure.py CHAIN_ID)
+    uint256 internal constant LAUNCH_FEE = 0; // spec §10 step 4 (arc_constants.py SPEC_LINE)
+    uint256 internal constant TREASURY_BPS = 3000; // spec §10 step 4, R-LC-2 (SPEC_LINE)
     address internal constant POOL_MANAGER = 0x8366a39CC670B4001A1121B8F6A443A643e40951; // spec v2.26 header, row Chain
     address internal constant POSITION_MANAGER = 0x6049c9a0e26405C0985f9E3685C87d0aE917f82B; // spec v2.26 header, row Chain
     address internal constant UNIVERSAL_ROUTER = 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1; // spec v2.26 header, row Chain
@@ -80,6 +82,7 @@ library Portal9ArcConstants {
     }
 
     struct Basket {
+        string name;
         string symbol;
         address[] constituents;
     }
@@ -126,13 +129,15 @@ library Portal9ArcConstants {
         d[2] = DexFactory("V2", 0x89e5DB8B5aA49aA85AC63f691524311AEB649eba, 0);
     }
 
-    /// @notice The standard baskets' symbols and constituent addresses (measure.py STANDARD_BASKETS).
+    /// @notice The standard baskets' names, symbols and constituents (measure.py STANDARD_BASKETS).
     function baskets() internal pure returns (Basket[] memory b) {
         b = new Basket[](2);
+        b[0].name = "USDC/EURC 50/50";
         b[0].symbol = "bUSDC-EURC";
         b[0].constituents = new address[](2);
         b[0].constituents[0] = 0x3600000000000000000000000000000000000000;
         b[0].constituents[1] = 0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1;
+        b[1].name = "USDC/ARGUS 50/50";
         b[1].symbol = "bUSDC-ARGUS";
         b[1].constituents = new address[](2);
         b[1].constituents[0] = 0x3600000000000000000000000000000000000000;

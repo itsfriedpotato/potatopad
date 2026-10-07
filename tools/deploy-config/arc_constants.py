@@ -57,6 +57,7 @@ VENUE_FACTORY = {kind: factory for kind, factory in measure.VENUE.values()}  # U
 DEX_FACTORY = {"V3_FEE": measure.UNI_V3_FACTORY, "CL_TICKSPACING": measure.AERO_LITE_FACTORY, "V2": measure.UNI_V2_FACTORY}
 DEX_KIND_ID = {"V2": 0, "V3_FEE": 1, "CL_TICKSPACING": 2}  # ArgusV6Types VenueKind, as measure.py writes kindId
 ZERO = "0x" + "0" * 40
+SPEC_LINE = {"launchFee": 0, "treasuryBps": 3000, "buybackBps": 8000}  # spec §10 step 4, R-FR-2 (preflight.py checks it)
 
 ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
 ADDRESS_ANY_PREFIX = re.compile(r"0[xX][0-9a-fA-F]{40}")
@@ -183,7 +184,9 @@ def solidity():
          "///         rows differ from these; the canary trade's PERMIT2 is `PERMIT2` here. One source of truth:",
          "///         tools/deploy-config/arc_constants.py.",
          f"library {SOL_LIBRARY} {{",
-         f"    uint256 internal constant CHAIN_ID = {measure.CHAIN_ID}; // Arc mainnet (measure.py CHAIN_ID)"]
+         f"    uint256 internal constant CHAIN_ID = {measure.CHAIN_ID}; // Arc mainnet (measure.py CHAIN_ID)",
+         f"    uint256 internal constant LAUNCH_FEE = {SPEC_LINE['launchFee']}; // spec §10 step 4 (arc_constants.py SPEC_LINE)",
+         f"    uint256 internal constant TREASURY_BPS = {SPEC_LINE['treasuryBps']}; // spec §10 step 4, R-LC-2 (SPEC_LINE)"]
     for name, v, src in sol_pins():
         o.append(f"    address internal constant {name} = {eip55(v)}; // {src}")
     o += ["",
@@ -254,6 +257,7 @@ def _sol_measured():
          "    }",
          "",
          "    struct Basket {",
+         "        string name;",
          "        string symbol;",
          "        address[] constituents;",
          "    }",
@@ -292,10 +296,11 @@ def _sol_measured():
         o.append(f'        d[{i}] = DexFactory("{kind}", {eip55(factory)}, {DEX_KIND_ID[kind]});')
     o += ["    }",
           "",
-          "    /// @notice The standard baskets' symbols and constituent addresses (measure.py STANDARD_BASKETS).",
+          "    /// @notice The standard baskets' names, symbols and constituents (measure.py STANDARD_BASKETS).",
           "    function baskets() internal pure returns (Basket[] memory b) {",
           f"        b = new Basket[]({len(measure.STANDARD_BASKETS)});"]
-    for i, (_, sym, cs) in enumerate(measure.STANDARD_BASKETS):
+    for i, (name, sym, cs) in enumerate(measure.STANDARD_BASKETS):
+        o.append(f"        b[{i}].name = \"{name}\";")
         o.append(f"        b[{i}].symbol = \"{sym}\";")
         o.append(f"        b[{i}].constituents = new address[]({len(cs)});")
         for j, c in enumerate(cs):
@@ -455,6 +460,9 @@ def _infra_problems(cfg, script):
         if isinstance(baskets, list) else None
     if got_baskets != want_baskets:
         add(f"baskets are {got_baskets!r}, not measure.py's STANDARD_BASKETS {want_baskets!r}")
+    elif [b.get("name") for b in baskets] != [n for n, _, _ in measure.STANDARD_BASKETS]:  # (j) r2: on chain, immutable
+        add(f"baskets' names are {[b.get('name') for b in baskets]!r}, not measure.py's "
+            f"{[n for n, _, _ in measure.STANDARD_BASKETS]!r}")
     else:
         for i, (b, (sym, cs)) in enumerate(zip(baskets, want_baskets)):
             got = b.get("constituentAddresses")

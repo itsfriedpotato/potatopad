@@ -108,6 +108,7 @@ abstract contract Portal9Canary is Portal9Bundles {
     function _ctx() internal view returns (Portal9Cfg memory c, Portal9Line memory l, ArgusV6Portal portal) {
         c = _loadConfig(_configPath());
         _requireReady(c);
+        _requireMeasuredPins(c); // (j) r2 verify: the quotes the canary launches and funds are Arc's
         _requireCanaryReady(c);
         require(vm.isFile(_predictedPath()), "Portal9: no predicted file");
         string memory pj = vm.readFile(_predictedPath());
