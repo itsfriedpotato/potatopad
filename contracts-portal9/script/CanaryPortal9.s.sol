@@ -22,6 +22,7 @@ import {IArgusV6TaxHook} from "../src/interfaces/IArgusV6TaxHook.sol";
 import {LaunchParams, LaunchRecord, PayoutMode, Lane} from "../src/types/ArgusV6Types.sol";
 import {IV4Router} from "v4-periphery/src/interfaces/IV4Router.sol";
 import {HookSaltMiner} from "./HookSaltMiner.sol";
+import {Portal9ArcConstants} from "./Portal9ArcConstants.sol";
 import {Portal9Cfg, Portal9Line} from "./Portal9DeployBase.sol";
 import {Portal9Bundles, SafeTx} from "./Portal9SafeBundle.s.sol";
 
@@ -65,7 +66,7 @@ abstract contract Portal9Canary is Portal9Bundles {
     string internal constant SYMBOL = "CNRY";
     uint16 internal constant BUY_TAX = 300;
     uint16 internal constant SELL_TAX = 500;
-    address internal constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
+    address internal constant PERMIT2 = Portal9ArcConstants.PERMIT2; // (j): one source, tools/deploy-config/arc_constants.py
     bytes1 internal constant V4_SWAP = 0x10;
     /// @notice Buys per canary launch (§10 step 6, R18 Q3: 8 x $50); the funding batch sends exactly what they need.
     uint256 internal constant CANARY_BUYS = 8;

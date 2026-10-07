@@ -174,7 +174,8 @@
     "lockVault": "0x0000000000000000000000000000000000000000",
     "canaryTrader": "0xC4EA700000000000000000000000000000C4EA70",
     "keeper": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
-    "hotKeys": []
+    "hotKeys": [],
+    "identityColdSigner": null
   },
   "priceVenues": [
     {

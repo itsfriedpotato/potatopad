@@ -51,6 +51,79 @@ class Sources(unittest.TestCase):
         self.assertEqual(ac.permit2_in_script(), ac.PERMIT2)
 
 
+class GeneratedSolidity(unittest.TestCase):
+    """(j) M's ruling 1: ONE source of truth. The forge gate's pins (script/Portal9ArcConstants.sol) are generated from
+    this module; a hand edit there, or a change here without `--write-sol`, fails `make ci` here."""
+
+    def test_the_committed_solidity_is_what_the_generator_writes(self):
+        with open(ac.SOL_PATH) as f:
+            got = f.read()
+        self.assertEqual(got, ac.solidity(), "run: python3 tools/deploy-config/arc_constants.py --write-sol")
+        self.assertEqual(ac.main(["--check-sol"]), 0)
+
+    def test_check_sol_fails_on_drift(self):
+        real = ac.SOL_PATH
+        with tempfile.NamedTemporaryFile("w", suffix=".sol", delete=False) as f:
+            f.write(ac.solidity().replace(ac.eip55(ac.POOL_MANAGER), ac.eip55("0x" + "8" * 40)))
+        try:
+            ac.SOL_PATH = f.name
+            self.assertEqual(ac.main(["--check-sol"]), 1)
+        finally:
+            ac.SOL_PATH = real
+            os.remove(f.name)
+
+    def test_every_pin_and_canonical_row_is_in_the_solidity(self):
+        sol = ac.solidity()
+        self.assertIn(f"uint256 internal constant CHAIN_ID = {measure.CHAIN_ID};", sol)
+        self.assertEqual(measure.CHAIN_ID, 5042)
+        for name, v, _ in ac.sol_pins():
+            self.assertEqual(ac._constant_in(ac.SOL_PATH, name), ac.eip55(v), name)
+        # the six config paths the gate compares, each pinned to the value the Python check uses
+        by_path = {".addresses.poolManager": "POOL_MANAGER", ".addresses.positionManager": "POSITION_MANAGER",
+                   ".addresses.universalRouter": "UNIVERSAL_ROUTER", ".deploy.usdc": "USDC",
+                   ".addresses.create2Deployer": "CREATE2_DEPLOYER",
+                   ".addresses.argusFeeOnTransferException": "ARGUS_TOKEN"}
+        self.assertEqual(set(by_path), set(ac.FIXED))
+        pins = {n: v for n, v, _ in ac.sol_pins()}
+        for path, name in by_path.items():
+            self.assertEqual(pins[name].lower(), ac.FIXED[path][0].lower(), path)
+        singletons, handlers, proxies = ac._safe_rows()
+        self.assertEqual(len(singletons), 4)
+        self.assertEqual(len(handlers), 2)
+        self.assertEqual(len(proxies), 2)
+        for a, v, h in singletons + handlers:
+            self.assertIn(f'({ac.eip55(a)}, "{v}", {h.lower()})', sol)
+        for v, h in proxies:
+            self.assertIn(f'("{v}", {h.lower()})', sol)
+
+    def test_no_gate_or_canary_script_repeats_a_pinned_address_literal(self):
+        """The gate and the canary use the generated constants, never a second copy of a value."""
+        script = os.path.dirname(ac.SOL_PATH)
+        values = {v.lower() for _, v, _ in ac.sol_pins()}
+        values |= {a.lower() for a, _, _ in ac._safe_rows()[0] + ac._safe_rows()[1]}
+        for name in ("Portal9DeployBase.sol", "CanaryPortal9.s.sol"):
+            with open(os.path.join(script, name)) as f:
+                lits = {m.lower() for m in ac.ADDRESS.findall(f.read())}
+            self.assertEqual(lits & values, set(), name)
+
+    def test_the_canary_permit2_resolves_through_the_generated_file(self):
+        self.assertEqual(ac._constant_in(ac.CANARY_SCRIPT, "PERMIT2"), "Portal9ArcConstants.PERMIT2")
+        with tempfile.NamedTemporaryFile("w", suffix=".sol", delete=False) as f:
+            f.write(ac.solidity().replace(ac.PERMIT2, "0x000000000022D473030F116dDEE9F6B43aC78BA4"))
+        try:
+            # a generated file holding another Permit2 is what the canary compiles in: the check sees it
+            self.assertEqual(ac.permit2_in_script(sol=f.name), "0x000000000022D473030F116dDEE9F6B43aC78BA4")
+        finally:
+            os.remove(f.name)
+        with tempfile.NamedTemporaryFile("w", suffix=".sol", delete=False) as f:
+            f.write("    address internal constant PERMIT2 = Portal9ArcConstants.PERMIT2;\n")
+        try:
+            self.assertEqual(ac.permit2_in_script(f.name), ac.PERMIT2)
+            self.assertIsNone(ac.permit2_in_script(f.name, sol="/nonexistent.sol"))
+        finally:
+            os.remove(f.name)
+
+
 class Configs(unittest.TestCase):
     def test_both_committed_configs_hold_the_known_values(self):
         for name in ("portal9-deploy-config.json", "portal9-deploy-config.anvil.json"):

@@ -31,9 +31,14 @@ def filled():
         a[k] = addr(k)
     a["safeCreationTx"] = "0x" + keccak256(b"creation").hex()
     a["hotKeys"] = [addr("hot1")]
-    c["measuredAtBlock"] = pf.R12B_PIN + 100000
+    # (j) ruling 3: 1,000 blocks below StubRpc's default head, inside the live freshness limit
+    c["measuredAtBlock"] = STUB_HEAD - 1000
     c["line"]["identitySigners"]["signers"] = sorted((addr(f"signer{i}") for i in range(3)), key=lambda s: int(s, 16))
+    a[pf.COLD_SIGNER] = c["line"]["identitySigners"]["signers"][1]  # (j) ruling 4: the cold third key
     return c
+
+
+STUB_HEAD = pf.R12B_PIN + 10 ** 6
 
 
 def has(problems, text):
@@ -44,14 +49,14 @@ class Offline(unittest.TestCase):
     def test_committed_config_refuses_every_null_input(self):
         p = pf.offline_problems(load("portal9-deploy-config.json"))
         for k in ["safe", "safeCreationTx", "pauser", "deployer", "buybackWallet", "teamWallet", "lockVault",
-                  "canaryTrader", "keeper"]:
+                  "canaryTrader", "keeper", pf.COLD_SIGNER]:
             self.assertTrue(has(p, f".addresses.{k} is null"), k)
         self.assertTrue(has(p, "identitySigners.signers has 0"))
         self.assertTrue(has(p, "R12b pin"))
         # The v4 cross-check pools' measured nulls are by design, never reported.
         self.assertFalse(has(p, "pricePools[1].measured"))
         self.assertFalse(has(p, "headroomOfPinFloors"))
-        self.assertEqual(len(p), 11, p)
+        self.assertEqual(len(p), 12, p)  # (j): + addresses.identityColdSigner is null
 
     def test_filled_config_passes_offline(self):
         self.assertEqual(pf.offline_problems(filled()), [])
@@ -126,7 +131,7 @@ class Offline(unittest.TestCase):
 class StubRpc:
     """eth_* answers from a table; no network."""
 
-    def __init__(self, chain=5042, code="0x6001", calls=None, head=pf.R12B_PIN + 10 ** 6):
+    def __init__(self, chain=5042, code="0x6001", calls=None, head=STUB_HEAD):
         self.chain, self.code_, self.calls, self.head = chain, code, calls or {}, head
 
     def call(self, method, params, cache=True):
@@ -460,3 +465,92 @@ class PreHandoffI(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RulingsJ(unittest.TestCase):
+    """2026-10-06 (j), M's rulings 2-4: teamWallet may be the Safe; measuredAtBlock at most ~24 h old against the live
+    head (the config may only lower the limit); the cold identity signer is never a role key or a Safe owner."""
+
+    def test_ruling2_team_wallet_may_be_the_safe(self):
+        c = filled()
+        c["addresses"]["teamWallet"] = c["addresses"]["safe"]
+        self.assertEqual(pf.offline_problems(c), [])
+        code = "0x60016002"
+        c["safeChecks"]["proxyCodeHashes"] = ["0x" + keccak256(bytes.fromhex(code[2:])).hex()]
+        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), addr("owner2")])), "https://x",
+                             "https://y", version=lambda u: "", rpc2=STUB2)
+        self.assertEqual(len(p), 1, p)  # only the stub's unreadable creation transaction
+        self.assertTrue(has(p, "creation transaction"))
+
+    def test_ruling3_the_limit_is_170000_blocks(self):
+        self.assertEqual(pf.MAX_MEASURE_AGE_BLOCKS, 170_000)
+        self.assertAlmostEqual(170_000 * 0.508 / 3600, 24.0, delta=0.05)
+
+    def _live(self, c, head):
+        return pf.live_problems(c, StubRpc(head=head), "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+
+    def test_ruling3_live_refuses_a_pin_older_than_the_limit(self):
+        c = filled()
+        mab = c["measuredAtBlock"]
+        self.assertFalse(has(self._live(c, mab + 170_000), "blocks below the RPC's head"))  # exactly the limit: ok
+        p = self._live(c, mab + 170_001)
+        self.assertTrue(has(p, f"measuredAtBlock {mab:,} is 170,001 blocks below the RPC's head"), p)
+        self.assertTrue(has(p, "more than the limit 170,000"), p)
+        self.assertFalse(has(self._live(c, mab), "blocks below"))  # the head itself
+
+    def test_ruling3_the_config_may_only_lower_the_limit(self):
+        c = filled()
+        mab = c["measuredAtBlock"]
+        c[pf.MAX_AGE_KEY] = 1000
+        self.assertEqual(pf.offline_problems(c), [])
+        self.assertFalse(has(self._live(c, mab + 1000), "blocks below"))
+        self.assertTrue(has(self._live(c, mab + 1001), "more than the limit 1,000"))
+        for bad in (170_001, 10 ** 9, 0, -1, True, 1000.0, "1000", None):
+            c[pf.MAX_AGE_KEY] = bad
+            self.assertTrue(has(pf.offline_problems(c), "it may only lower the limit"), bad)
+            # live: the ruled limit stands whatever the bad value says
+            self.assertTrue(has(self._live(c, mab + 170_001), "more than the limit 170,000"), bad)
+            self.assertFalse(has(self._live(c, mab + 170_000), "blocks below"), bad)
+        c[pf.MAX_AGE_KEY] = 170_000
+        self.assertEqual(pf.offline_problems(c), [])
+
+    def test_ruling4_the_cold_signer_is_required_and_one_of_the_signers(self):
+        c = filled()
+        del c["addresses"][pf.COLD_SIGNER]
+        self.assertTrue(has(pf.offline_problems(c), f"addresses.{pf.COLD_SIGNER} is absent"))
+        c = filled()
+        c["addresses"][pf.COLD_SIGNER] = None
+        self.assertTrue(has(pf.offline_problems(c), f".addresses.{pf.COLD_SIGNER} is null"))
+        c["addresses"][pf.COLD_SIGNER] = "0x1234"
+        self.assertTrue(has(pf.offline_problems(c), "is not a 20-byte hex address"))
+        c["addresses"][pf.COLD_SIGNER] = addr("not a signer")
+        self.assertTrue(has(pf.offline_problems(c), "is not one of line.identitySigners.signers"))
+        c["addresses"][pf.COLD_SIGNER] = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+        self.assertTrue(has(pf.offline_problems(c), "is an anvil default account"))
+        for s in c["line"]["identitySigners"]["signers"]:  # any of the three, any case
+            c["addresses"][pf.COLD_SIGNER] = s.upper().replace("0X", "0x")
+            self.assertEqual([x for x in pf.offline_problems(c) if pf.COLD_SIGNER in x], [], s)
+
+    def test_ruling4_the_cold_signer_is_no_role_key_or_hot_key(self):
+        for k in pf.COLD_SIGNER_NOT:
+            c = filled()
+            c["addresses"][pf.COLD_SIGNER] = c["addresses"][k]
+            self.assertTrue(has(pf.offline_problems(c), f"addresses.{pf.COLD_SIGNER} is addresses.{k}"), k)
+        self.assertEqual(set(pf.COLD_SIGNER_NOT),
+                         {"deployer", "pauser", "keeper", "canaryTrader", "buybackWallet", "teamWallet"})
+        c = filled()
+        c["addresses"]["hotKeys"] = [addr("hot1"), c["addresses"][pf.COLD_SIGNER]]
+        self.assertTrue(has(pf.offline_problems(c), f"addresses.{pf.COLD_SIGNER} is addresses.hotKeys[1]"))
+
+    def test_ruling4_live_refuses_a_cold_signer_that_owns_the_safe(self):
+        code = "0x60016002"
+        c = filled()
+        c["safeChecks"]["proxyCodeHashes"] = ["0x" + keccak256(bytes.fromhex(code[2:])).hex()]
+        cold = c["addresses"][pf.COLD_SIGNER]
+        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), cold])), "https://x",
+                             "https://y", version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(p, f"addresses.{pf.COLD_SIGNER} {cold.lower()} is a Safe owner"), p)
+        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), addr("owner2")])), "https://x",
+                             "https://y", version=lambda u: "", rpc2=STUB2)
+        self.assertFalse(has(p, pf.COLD_SIGNER), p)
+

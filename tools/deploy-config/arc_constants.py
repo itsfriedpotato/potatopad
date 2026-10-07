@@ -1,10 +1,13 @@
 """Arc mainnet's known infrastructure addresses, and the config checks that pin a deploy config to them (2026-10-06 (i),
 pre-handoff Lows 11 and 13). Python 3 standard library only; offline (one file read: the canary script's Permit2).
 
-Used by preflight.py (offline problems) and tools/portal9-deploy (refused before every subcommand). Neither the forge
-gate (`_requireReady`, script/Portal9DeployBase.sol) nor the checker compares these values to constants: they read
-them from the config. A config edited to another router, PoolManager or USDC therefore deploys and checks green
-against itself; this module is the guard in front of that.
+Used by preflight.py (offline problems) and tools/portal9-deploy (refused before every subcommand). It is also the ONE
+source of the forge gate's pins (2026-10-06 (j), M's ruling 1): `python3 tools/deploy-config/arc_constants.py
+--write-sol` generates contracts-portal9/script/Portal9ArcConstants.sol (chain id, the six config addresses below, the
+canary's Permit2, and the canonical safeChecks rows the gate reads), `_requireReady` compares the config to it, and
+test_arc_constants.py fails while the committed file differs from what this module generates. The quotes, factories,
+pools, baskets and Zap whitelist are pinned here only: the gate does not read them (the Safe bundles do, and
+tools/portal9-deploy refuses a mismatch before `bundle`).
 
 Sources (each value is copied from one, and test_arc_constants.py re-reads the source):
   SPEC_HEADER   docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md, header table, row "Chain": PoolManager,
@@ -28,6 +31,8 @@ import measure  # noqa: E402  (constants only; its main() runs only as a script)
 REPO = os.path.dirname(os.path.dirname(HERE))
 SPEC = os.path.join(REPO, "docs", "portal9", "ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md")
 CANARY_SCRIPT = os.path.join(REPO, "contracts-portal9", "script", "CanaryPortal9.s.sol")
+SOL_PATH = os.path.join(REPO, "contracts-portal9", "script", "Portal9ArcConstants.sol")  # generated: --write-sol
+SOL_LIBRARY = "Portal9ArcConstants"
 
 SPEC_HEADER = "spec v2.26 header, row Chain"
 SPEC_USDC = "spec v2.26 §3 Definitions, Quote"
@@ -115,9 +120,10 @@ def _same(v, want):
     return isinstance(v, str) and v.lower() == want.lower()
 
 
-def permit2_in_script(path=CANARY_SCRIPT):
-    """The PERMIT2 constant the canary trade compiles in (the config has no Permit2 key), or None if not found or not
-    declared exactly once. Comments are stripped first (round-1 I1: a commented-out declaration is not the constant)."""
+def _constant_in(path, name):
+    """The right-hand side of `address internal constant <name> = <rhs>;` in a Solidity file, or None if the file is
+    unreadable or the constant is not declared exactly once. Comments are stripped first (round-1 I1: a commented-out
+    declaration is not the constant)."""
     try:
         with open(path) as f:
             src = f.read()
@@ -125,8 +131,89 @@ def permit2_in_script(path=CANARY_SCRIPT):
         return None
     src = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
     src = re.sub(r"//[^\n]*", "", src)
-    m = re.findall(r"address\s+internal\s+constant\s+PERMIT2\s*=\s*(0x[0-9a-fA-F]{40})\s*;", src)
+    m = re.findall(r"address\s+internal\s+constant\s+" + name + r"\s*=\s*([^;]*?)\s*;", src)
     return m[0] if len(m) == 1 else None
+
+
+def permit2_in_script(path=CANARY_SCRIPT, sol=None):
+    """The PERMIT2 the canary trade compiles in (the config has no Permit2 key), or None if not found or not declared
+    exactly once. (j): the canary declares it as `Portal9ArcConstants.PERMIT2`, resolved here from the generated file
+    (whose content test_arc_constants.py pins to this module); a 40-hex literal is read as itself."""
+    rhs = _constant_in(path, "PERMIT2")
+    if rhs is not None and rhs == f"{SOL_LIBRARY}.PERMIT2":
+        rhs = _constant_in(sol or SOL_PATH, "PERMIT2")
+    return rhs if rhs is not None and ADDRESS.fullmatch(rhs) else None
+
+
+# ---------------------------------------------------------------- the forge gate's constants ((j), ruling 1)
+def sol_pins():
+    """(Solidity name, value, source) for every address constant the generated library declares, in file order."""
+    return [
+        ("POOL_MANAGER", POOL_MANAGER, SPEC_HEADER),
+        ("POSITION_MANAGER", POSITION_MANAGER, SPEC_HEADER),
+        ("UNIVERSAL_ROUTER", UNIVERSAL_ROUTER, SPEC_HEADER),
+        ("PERMIT2", PERMIT2, SPEC_HEADER),
+        ("USDC", USDC, SPEC_USDC),
+        ("CREATE2_DEPLOYER", CREATE2_DEPLOYER, SPEC_CREATE2),
+        ("ARGUS_TOKEN", measure.ARGUS_TOKEN, "measure.py ARGUS_TOKEN (addresses.argusFeeOnTransferException)"),
+    ]
+
+
+def _safe_rows():
+    """The canonical safeChecks rows (PH-7's sources): singletons and handlers from measure.py, proxy code hashes from
+    safe_creation.py."""
+    import safe_creation  # noqa: E402  (imported here: it is heavier and only the generator needs it)
+    singletons = [(a, v, h) for _, a, v, h in measure.SAFE_SINGLETONS]
+    handlers = [(a, v, h) for _, a, v, h in measure.SAFE_FALLBACK_HANDLERS]
+    proxies = sorted(safe_creation.CANONICAL_PROXY_CODE_HASHES.items())
+    return singletons, handlers, proxies
+
+
+def solidity():
+    """The generated contracts-portal9/script/Portal9ArcConstants.sol, byte for byte."""
+    singletons, handlers, proxies = _safe_rows()
+    o = ["// SPDX-License-Identifier: MIT",
+         "pragma solidity 0.8.26;",
+         "",
+         "// GENERATED by `python3 tools/deploy-config/arc_constants.py --write-sol`. DO NOT EDIT: edit arc_constants.py",
+         "// (or the measure.py / safe_creation.py constants it reads) and regenerate. test_arc_constants.py, run by",
+         "// `make ci`, fails while this file differs from what the generator writes.",
+         "",
+         f"/// @title {SOL_LIBRARY} - Arc mainnet's known values, pinned by the deploy gate (2026-10-06 (j), M's ruling 1)",
+         "/// @notice `Portal9DeployBase._requireReady` refuses a config whose chain id, infrastructure addresses or safeChecks",
+         "///         rows differ from these; the canary trade's PERMIT2 is `PERMIT2` here. One source of truth:",
+         "///         tools/deploy-config/arc_constants.py.",
+         f"library {SOL_LIBRARY} {{",
+         f"    uint256 internal constant CHAIN_ID = {measure.CHAIN_ID}; // Arc mainnet (measure.py CHAIN_ID)"]
+    for name, v, src in sol_pins():
+        o.append(f"    address internal constant {name} = {eip55(v)}; // {src}")
+    o += ["",
+          "    /// @notice The canonical Safe singletons: (address, version, runtime code hash), measure.py SAFE_SINGLETONS.",
+          "    function safeSingletons() internal pure returns (address[] memory a, string[] memory v, bytes32[] memory h) {",
+          f"        (a, v, h) = (new address[]({len(singletons)}), new string[]({len(singletons)}), new bytes32[]({len(singletons)}));"]
+    for i, (a, v, h) in enumerate(singletons):
+        o.append(f'        (a[{i}], v[{i}], h[{i}]) = ({eip55(a)}, "{v}", {h.lower()});')
+    o += ["    }",
+          "",
+          "    /// @notice The canonical CompatibilityFallbackHandlers: (address, version, runtime code hash), measure.py",
+          "    ///         SAFE_FALLBACK_HANDLERS.",
+          "    function safeFallbackHandlers()",
+          "        internal",
+          "        pure",
+          "        returns (address[] memory a, string[] memory v, bytes32[] memory h)",
+          "    {",
+          f"        (a, v, h) = (new address[]({len(handlers)}), new string[]({len(handlers)}), new bytes32[]({len(handlers)}));"]
+    for i, (a, v, h) in enumerate(handlers):
+        o.append(f'        (a[{i}], v[{i}], h[{i}]) = ({eip55(a)}, "{v}", {h.lower()});')
+    o += ["    }",
+          "",
+          "    /// @notice The SafeProxy runtime code hash of each version, safe_creation.py CANONICAL_PROXY_CODE_HASHES.",
+          "    function safeProxyCodeHashes() internal pure returns (string[] memory v, bytes32[] memory h) {",
+          f"        (v, h) = (new string[]({len(proxies)}), new bytes32[]({len(proxies)}));"]
+    for i, (v, h) in enumerate(proxies):
+        o.append(f'        (v[{i}], h[{i}]) = ("{v}", {h.lower()});')
+    o += ["    }", "}", ""]
+    return "\n".join(o)
 
 
 def infra_problems(cfg, script=CANARY_SCRIPT):
@@ -301,3 +388,32 @@ def report_notes(notes, out):
     if len(notes) > len(inputs):
         print(f"  NOTE: {len(notes) - len(inputs)} {'other ' if inputs else ''}address(es) are all one case (as measure.py writes them); "
               "the known-value checks pin the infrastructure ones", file=out)
+
+
+def main(argv=None):
+    import argparse
+    ap = argparse.ArgumentParser(description="Generate or check contracts-portal9/script/Portal9ArcConstants.sol")
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument("--write-sol", action="store_true", help="write the generated Solidity file")
+    g.add_argument("--check-sol", action="store_true", help="exit 1 if the committed file differs from the generator")
+    a = ap.parse_args(argv)
+    want = solidity()
+    if a.write_sol:
+        with open(SOL_PATH, "w") as f:
+            f.write(want)
+        print(f"wrote {os.path.relpath(SOL_PATH, REPO)} ({len(want.encode())} bytes)")
+        return 0
+    try:
+        with open(SOL_PATH) as f:
+            got = f.read()
+    except OSError:
+        got = None
+    if got != want:
+        print(f"{os.path.relpath(SOL_PATH, REPO)} differs from arc_constants.py: run --write-sol", file=sys.stderr)
+        return 1
+    print(f"{os.path.relpath(SOL_PATH, REPO)} matches arc_constants.py")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

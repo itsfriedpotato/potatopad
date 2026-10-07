@@ -22,6 +22,7 @@ import {ArgusV6UniV4SpotReader} from "../src/readers/ArgusV6UniV4SpotReader.sol"
 import {ArgusV6LaunchMath} from "../src/libraries/ArgusV6LaunchMath.sol";
 import {IArgusV6QuoteRegistry} from "../src/interfaces/IArgusV6QuoteRegistry.sol";
 import {IArgusV6BasketFactory} from "../src/interfaces/IArgusV6Baskets.sol";
+import {Portal9ArcConstants as ArcK} from "./Portal9ArcConstants.sol";
 
 /// @notice The deployed singletons except the Portal, in §10 step 3's order (the lock vault, step 4, is an input).
 struct Portal9Line {
@@ -76,6 +77,20 @@ struct Portal9Cfg {
     address[] identitySigners; // IA3-006: `.line.identitySigners.signers` (3, ascending; empty until M fills it)
 }
 
+/// @notice (j) M's ruling 1: the canonical safeChecks rows the gate admits (`_safeCanon`; production: the generated
+///         `Portal9ArcConstants`, measure.py SAFE_SINGLETONS / SAFE_FALLBACK_HANDLERS and safe_creation.py
+///         CANONICAL_PROXY_CODE_HASHES). Each config row must be one of these, (address, version, code hash) together.
+struct Portal9SafeCanon {
+    address[] singletons;
+    string[] singletonVersions;
+    bytes32[] singletonCodeHashes;
+    address[] handlers;
+    string[] handlerVersions;
+    bytes32[] handlerCodeHashes;
+    string[] proxyVersions;
+    bytes32[] proxyCodeHashes;
+}
+
 /// @notice The Safe v1.4.1 / v1.5.0 views the deploy gate reads (IA3-005; identical in both versions). Every one is called with a low-level staticcall, so a
 ///         contract without it fails the check instead of being skipped.
 interface ISafe141 {
@@ -98,7 +113,10 @@ interface ISafe141 {
 ///         singleton's (or non-zero fallback handler's) code is not the recorded code, or the pauser or a hot key
 ///         (`hotKeys` ∪ a non-null `canaryTrader` / `keeper`, IA-R3d) is one of its owners, or (IA-F3, V-A-02) the
 ///         Safe's own code is not the recorded SafeProxy code of its version, or (IA-F3b) its `nonce()` is not the
-///         number of Safe transactions expected by then (`_expectedSafeNonce`: 0 at stages A and B) (`_safeChecks`).
+///         number of Safe transactions expected by then (`_expectedSafeNonce`: 0 at stages A and B) (`_safeChecks`),
+///         or ((j), M's ruling 1) the config's chain id, PoolManager, PositionManager, Universal Router, USDC, CREATE2
+///         deployer, ARGUS fee-on-transfer exception or any safeChecks row is not Arc's known value
+///         (`_requireArcPins`, against `Portal9ArcConstants`, generated from tools/deploy-config/arc_constants.py).
 ///         TWO BUILDS (measured, R17): compiling with `--libraries` changes EVERY contract's CBOR metadata hash, the
 ///         library's own included. So everything except the Portal is deployed from the plain build (stage A,
 ///         `DeployPortal9Line`), and the Portal from the build linked to the library's precomputed CREATE2 address
@@ -225,6 +243,101 @@ abstract contract Portal9DeployBase is Script {
         _hasCode(c.poolManager, "poolManager");
         _hasCode(c.positionManager, "positionManager");
         _requireSafe(c);
+        _requireArcPins(c); // last, so every earlier refusal keeps its message
+    }
+
+    // ================================================================ (j) Arc's known values
+    /// @notice (j) M's ruling 1: the same pins as tools/deploy-config/arc_constants.py, in the gate. Before (j) the gate
+    ///         read these from the config only, so a config edited to another PoolManager, router, USDC or Safe
+    ///         singleton deployed and checked green against itself (pre-handoff Low 11). ONE source of truth: every
+    ///         constant comes from `Portal9ArcConstants`, which arc_constants.py generates (`--write-sol`) and whose
+    ///         drift fails test_arc_constants.py. Permit2 is not a config key: the canary trade compiles in
+    ///         `Portal9ArcConstants.PERMIT2` itself. The quotes, pools, factories, baskets and Zap whitelist are not read
+    ///         by the gate (the Safe bundles read them; tools/portal9-deploy refuses a mismatch before `bundle`).
+    function _requireArcPins(Portal9Cfg memory c) internal view {
+        require(c.chainId == ArcK.CHAIN_ID, "Portal9: config chainId is not Arc mainnet's 5042 (Portal9ArcConstants, (j))");
+        _requirePinned(c.poolManager, ArcK.POOL_MANAGER, "addresses.poolManager");
+        _requirePinned(c.positionManager, ArcK.POSITION_MANAGER, "addresses.positionManager");
+        _requirePinned(c.universalRouter, ArcK.UNIVERSAL_ROUTER, "addresses.universalRouter");
+        _requirePinned(c.usdc, ArcK.USDC, "deploy.usdc");
+        _requirePinned(c.create2Deployer, ArcK.CREATE2_DEPLOYER, "addresses.create2Deployer");
+        _requirePinned(c.argusFeeOnTransferException, ArcK.ARGUS_TOKEN, "addresses.argusFeeOnTransferException");
+        _requireCanonicalSafeRows(c);
+    }
+
+    function _requirePinned(address got, address want, string memory key) internal pure {
+        require(
+            got == want,
+            string.concat(
+                "Portal9: config ", key, " is ", vm.toString(got), ", not Arc's ", vm.toString(want), " (Portal9ArcConstants, (j))"
+            )
+        );
+    }
+
+    /// @notice The canonical safeChecks rows. Virtual only so the offline gate tests (IA3DeployChecks) can run every
+    ///         Safe check over stand-in singletons; no script overrides it.
+    function _safeCanon() internal view virtual returns (Portal9SafeCanon memory k) {
+        (k.singletons, k.singletonVersions, k.singletonCodeHashes) = ArcK.safeSingletons();
+        (k.handlers, k.handlerVersions, k.handlerCodeHashes) = ArcK.safeFallbackHandlers();
+        (k.proxyVersions, k.proxyCodeHashes) = ArcK.safeProxyCodeHashes();
+    }
+
+    /// @notice PH-7 in the gate ((j)): every safeChecks row the Safe checks trust (singletons, fallback handlers, proxy
+    ///         code hashes) is a canonical one, as a whole row. `_requireNonNull` (run first) gives equal lengths.
+    function _requireCanonicalSafeRows(Portal9Cfg memory c) internal view {
+        Portal9SafeCanon memory k = _safeCanon();
+        for (uint256 i; i < c.safeSingletons.length; ++i) {
+            require(
+                _isRow(
+                    c.safeSingletons[i],
+                    c.safeSingletonVersions[i],
+                    c.safeSingletonCodeHashes[i],
+                    k.singletons,
+                    k.singletonVersions,
+                    k.singletonCodeHashes
+                ),
+                "Portal9: config safeChecks lists a singleton (address, version, code hash) that is not a canonical Safe deployment (PH-7, (j))"
+            );
+        }
+        for (uint256 i; i < c.safeFallbackHandlers.length; ++i) {
+            require(
+                _isRow(
+                    c.safeFallbackHandlers[i],
+                    c.safeFallbackHandlerVersions[i],
+                    c.safeFallbackHandlerCodeHashes[i],
+                    k.handlers,
+                    k.handlerVersions,
+                    k.handlerCodeHashes
+                ),
+                "Portal9: config safeChecks lists a fallback handler (address, version, code hash) that is not a canonical Safe deployment (PH-7, (j))"
+            );
+        }
+        for (uint256 i; i < c.safeProxyVersions.length; ++i) {
+            bool found;
+            for (uint256 j; j < k.proxyVersions.length; ++j) {
+                if (_strEq(c.safeProxyVersions[i], k.proxyVersions[j]) && c.safeProxyCodeHashes[i] == k.proxyCodeHashes[j]) {
+                    found = true;
+                }
+            }
+            require(
+                found,
+                "Portal9: config safeChecks lists a proxy (version, code hash) that is not a canonical SafeProxy runtime (PH-7, (j))"
+            );
+        }
+    }
+
+    function _isRow(
+        address a,
+        string memory v,
+        bytes32 h,
+        address[] memory as_,
+        string[] memory vs,
+        bytes32[] memory hs
+    ) internal pure returns (bool) {
+        for (uint256 j; j < as_.length; ++j) {
+            if (a == as_[j] && _strEq(v, vs[j]) && h == hs[j]) return true;
+        }
+        return false;
     }
 
     /// @notice IA-F3b: the number of Safe transactions the Safe must have executed (its `nonce()`) at this entry point.

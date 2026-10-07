@@ -1,0 +1,141 @@
+{
+ "_comment": "2026-10-06 (j): the preflight guards for M's rulings 3 (measuredAtBlock freshness) and 4 (the cold identity signer), and the Solidity generator's Permit2 resolution and drift check (ruling 1). One guard per mutant; killed by tools/deploy-config/test_*.py.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_*.py"
+ ],
+ "mutants": [
+  {
+   "id": "J1",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "        if not (type(m) is int and 0 < m <= MAX_MEASURE_AGE_BLOCKS):\n            add(f\"{MAX_AGE_KEY}",
+   "replace": "        if False:\n            add(f\"{MAX_AGE_KEY}",
+   "desc": "ruling 3: a config measuredAtBlockMaxAge is never checked offline"
+  },
+  {
+   "id": "J2",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "        if not (type(m) is int and 0 < m <= MAX_MEASURE_AGE_BLOCKS):\n            add(f\"{MAX_AGE_KEY}",
+   "replace": "        if not (type(m) is int and m <= MAX_MEASURE_AGE_BLOCKS):\n            add(f\"{MAX_AGE_KEY}",
+   "desc": "ruling 3: offline admits a zero or negative limit"
+  },
+  {
+   "id": "J3",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "        if not (type(m) is int and 0 < m <= MAX_MEASURE_AGE_BLOCKS):\n            add(f\"{MAX_AGE_KEY}",
+   "replace": "        if not (type(m) is int and 0 < m):\n            add(f\"{MAX_AGE_KEY}",
+   "desc": "ruling 3: offline admits a limit above 170,000 (raising it)"
+  },
+  {
+   "id": "J4",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "        if not (type(m) is int and 0 < m <= MAX_MEASURE_AGE_BLOCKS):\n            add(f\"{MAX_AGE_KEY}",
+   "replace": "        if not (isinstance(m, int) and 0 < m <= MAX_MEASURE_AGE_BLOCKS):\n            add(f\"{MAX_AGE_KEY}",
+   "desc": "ruling 3: offline admits a JSON bool (isinstance)"
+  },
+  {
+   "id": "J5",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "and head - mab > limit:",
+   "replace": "and head - mab >= limit:",
+   "desc": "ruling 3: live refuses a pin exactly at the limit (off by one)"
+  },
+  {
+   "id": "J6",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "and head - mab > limit:",
+   "replace": "and False:",
+   "desc": "ruling 3: live freshness never checked"
+  },
+  {
+   "id": "J7",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    return m if type(m) is int and 0 < m <= MAX_MEASURE_AGE_BLOCKS else MAX_MEASURE_AGE_BLOCKS",
+   "replace": "    return m if type(m) is int else MAX_MEASURE_AGE_BLOCKS",
+   "desc": "ruling 3: the live limit takes any integer the config gives (a config can raise it)"
+  },
+  {
+   "id": "J8",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "MAX_MEASURE_AGE_BLOCKS = 170_000",
+   "replace": "MAX_MEASURE_AGE_BLOCKS = 170_001",
+   "desc": "ruling 3: the ruled limit is 170,001"
+  },
+  {
+   "id": "J9",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if cold not in [s.lower() for s in (signers if isinstance(signers, list) else []) if is_address(s)]:",
+   "replace": "    if False:",
+   "desc": "ruling 4: the cold signer need not be one of the three signers"
+  },
+  {
+   "id": "J10",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    for k in COLD_SIGNER_NOT:\n",
+   "replace": "    for k in ():\n",
+   "desc": "ruling 4: the cold signer may be a role key"
+  },
+  {
+   "id": "J11",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "        if is_address(h) and h.lower() == cold:",
+   "replace": "        if False:",
+   "desc": "ruling 4: the cold signer may be a hot key"
+  },
+  {
+   "id": "J12",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if cold in owners:  # (j) M's ruling 4",
+   "replace": "    if False:  # (j) M's ruling 4",
+   "desc": "ruling 4: live: the cold signer may own the Safe"
+  },
+  {
+   "id": "J13",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    for k in REQUIRED_ADDRESSES + [\"safeCreationTx\", \"hotKeys\", COLD_SIGNER]:",
+   "replace": "    for k in REQUIRED_ADDRESSES + [\"safeCreationTx\", \"hotKeys\"]:",
+   "desc": "ruling 4: an absent cold-signer key is not refused"
+  },
+  {
+   "id": "J14",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    cold_problems(a, signers, hot, add)\n",
+   "replace": "\n",
+   "desc": "ruling 4: the offline cold-signer checks never run"
+  },
+  {
+   "id": "J15",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if stand_in_reason(v):\n        add(f\"addresses.{COLD_SIGNER}",
+   "replace": "    if False:\n        add(f\"addresses.{COLD_SIGNER}",
+   "desc": "ruling 4: a stand-in cold signer is admitted"
+  },
+  {
+   "id": "J16",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if not is_address(v):\n        add(f\"addresses.{COLD_SIGNER} {v!r} is not",
+   "replace": "    if False:\n        add(f\"addresses.{COLD_SIGNER} {v!r} is not",
+   "desc": "ruling 4: a malformed cold signer is admitted"
+  },
+  {
+   "id": "J17",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    if rhs is not None and rhs == f\"{SOL_LIBRARY}.PERMIT2\":",
+   "replace": "    if False:",
+   "desc": "ruling 1: the canary's Portal9ArcConstants.PERMIT2 is not resolved through the generated file"
+  },
+  {
+   "id": "J18",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    if got != want:\n        print(f\"{os.path.relpath(SOL_PATH, REPO)} differs",
+   "replace": "    if False:\n        print(f\"{os.path.relpath(SOL_PATH, REPO)} differs",
+   "desc": "ruling 1: --check-sol passes on drift"
+  }
+ ]
+}

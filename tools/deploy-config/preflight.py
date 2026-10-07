@@ -20,8 +20,11 @@ a mixed-case address that fails its EIP-55 checksum, and a headCheck whose propo
 every all-lowercase input address (no checksum). With --rpc-url it also refuses: an RPC that is not chain 5042 or is a local
 node (anvil, hardhat, ganache), no code at the Safe or the lock vault, a Safe whose own code is not a listed SafeProxy
 runtime, whose VERSION() is not 1.4.1 / 1.5.0, whose threshold is < 2, which an operational key owns, whose nonce() is
-not 0, or whose creation transaction does not verify (safe_creation.py, IA-F3b), and a measuredAtBlock above the
-RPC's head.
+not 0, or whose creation transaction does not verify (safe_creation.py, IA-F3b), a measuredAtBlock above the
+RPC's head or more than MAX_MEASURE_AGE_BLOCKS (~24 h) below it ((j), M's ruling 3), and an identity cold signer that
+is a Safe owner ((j), M's ruling 4). Offline, (j) also refuses a measuredAtBlockMaxAge that would raise that limit, and
+an addresses.identityColdSigner that is absent, not one of the three signers, or any of the deployer, the pauser, the
+keeper, the canary trader, a hotKeys entry, buybackWallet or teamWallet. teamWallet may be the Safe ((j), M's ruling 2).
 """
 import argparse
 import json
@@ -44,6 +47,14 @@ ARC_CHAIN_ID = 5042
 R12B_PIN = 23926200  # measuredAtBlock as committed (R12b); P7 re-measures at the head (runbook §5.3 step 1)
 SPEC_LINE = {"launchFee": 0, "treasuryBps": 3000, "buybackBps": 8000}  # spec §10 step 4, R-FR-2
 SIGNER_COUNT, SIGNER_THRESHOLD = 3, 2  # spec §10 step 4, R-ID-3
+# (j) M's ruling 3: measuredAtBlock may be at most ~24 hours old at the live preflight: 170,000 blocks at ~0.508 s
+# (86,360 s). The config may only LOWER it (`measuredAtBlockMaxAge`, optional; measure.py keeps it on --write).
+MAX_MEASURE_AGE_BLOCKS = 170_000
+MAX_AGE_KEY = "measuredAtBlockMaxAge"
+# (j) M's ruling 4 (identity signers option A): the cold third signer key, one of line.identitySigners.signers. It is
+# never any of these roles (nor a Safe owner, checked live); a Safe signer PERSON may hold it, as a separate key.
+COLD_SIGNER = "identityColdSigner"
+COLD_SIGNER_NOT = ("deployer", "pauser", "keeper", "canaryTrader", "buybackWallet", "teamWallet")
 
 # Every address the preflight requires, with the input it is (DEPLOY_RUNBOOK.md §1).
 REQUIRED_ADDRESSES = ["safe", "pauser", "deployer", "buybackWallet", "teamWallet", "lockVault", "canaryTrader", "keeper"]
@@ -142,7 +153,7 @@ def _offline_problems(cfg):
             add(f"{path} is null")
     a = cfg.get("addresses", {})
     # PH-4: a deleted key is as missing as a null one (the null walk sees only keys that exist).
-    for k in REQUIRED_ADDRESSES + ["safeCreationTx", "hotKeys"]:
+    for k in REQUIRED_ADDRESSES + ["safeCreationTx", "hotKeys", COLD_SIGNER]:
         if k not in a:
             add(f"addresses.{k} is absent (a required input: set it, or null while unknown)")
     for k in ("chainId", "measuredAtBlock", "line", "safeChecks"):
@@ -185,6 +196,12 @@ def _offline_problems(cfg):
             add(f"addresses.hotKeys[{i}] {h} is {stand_in_reason(h)}")
         elif h.lower() == lo.get("safe"):
             add(f"addresses.hotKeys[{i}] is the Safe")
+    # (j) M's ruling 3: the config may only lower the live freshness limit.
+    if MAX_AGE_KEY in cfg:
+        m = cfg[MAX_AGE_KEY]
+        if not (type(m) is int and 0 < m <= MAX_MEASURE_AGE_BLOCKS):
+            add(f"{MAX_AGE_KEY} is {m!r}: it may only lower the limit, to an integer from 1 to "
+                f"{MAX_MEASURE_AGE_BLOCKS:,} blocks (~24 h at ~0.508 s; M's ruling, 2026-10-06 (j))")
     # Re-measured at P7 (runbook §5.3 step 1).
     mab = cfg.get("measuredAtBlock")
     if not isinstance(mab, int) or isinstance(mab, bool) or mab <= R12B_PIN:
@@ -222,12 +239,41 @@ def _offline_problems(cfg):
                 add(f"line.identitySigners signer {s} is {stand_in_reason(s)}")
             if s.lower() in lo.values():
                 add(f"line.identitySigners signer {s} is also one of addresses.* (a signer key is never a role address)")
+    cold_problems(a, signers, hot, add)
     # PH-7: the Safe facts every gate trusts are measure.py's canonical deployments, not just this file's say-so.
     p += safe_creation.canonical_problems(cfg.get("safeChecks", {}))
     # (i) Lows 11 and 13: infrastructure addresses pinned to Arc's known values; mixed-case addresses EIP-55 valid.
     p += arc_constants.infra_problems(cfg)
     p += arc_constants.eip55_problems(cfg)[0]
     return p
+
+
+def cold_signer(a):
+    """addresses.identityColdSigner in lower case, or None when it is not an address."""
+    v = a.get(COLD_SIGNER)
+    return v.lower() if is_address(v) else None
+
+
+def cold_problems(a, signers, hot, add):
+    """(j) M's ruling 4: the offline half of the cold-signer rule (the Safe owners are compared live)."""
+    v = a.get(COLD_SIGNER)
+    if v is None:
+        return  # null: reported by the null walk; absent: by the absence check
+    if not is_address(v):
+        add(f"addresses.{COLD_SIGNER} {v!r} is not a 20-byte hex address")
+        return
+    if stand_in_reason(v):
+        add(f"addresses.{COLD_SIGNER} {v} is {stand_in_reason(v)}")
+    cold = v.lower()
+    if cold not in [s.lower() for s in (signers if isinstance(signers, list) else []) if is_address(s)]:
+        add(f"addresses.{COLD_SIGNER} {v} is not one of line.identitySigners.signers (option A: the cold key is the "
+            "third of the three signers, runbook §1 row 9)")
+    for k in COLD_SIGNER_NOT:
+        if is_address(a.get(k)) and a[k].lower() == cold:
+            add(f"addresses.{COLD_SIGNER} is addresses.{k} (option A: the cold signer is its own key, M's ruling 4)")
+    for i, h in enumerate(hot):
+        if is_address(h) and h.lower() == cold:
+            add(f"addresses.{COLD_SIGNER} is addresses.hotKeys[{i}] (option A: the cold signer is never a hot key)")
 
 
 def endpoint_key(url):
@@ -277,6 +323,13 @@ def _call(rpc, to, sig, block):
     return rpc.call("eth_call", [{"to": to, "data": selector(sig)}, block], cache=False)
 
 
+def max_measure_age(cfg):
+    """(j) M's ruling 3: the live freshness limit, in blocks. The config may only lower it; any other value is an
+    offline problem and the live check then keeps the ruled limit."""
+    m = cfg.get(MAX_AGE_KEY)
+    return m if type(m) is int and 0 < m <= MAX_MEASURE_AGE_BLOCKS else MAX_MEASURE_AGE_BLOCKS
+
+
 def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda u: Rpc(endpoints=[u])):
     p = []
     add = p.append
@@ -307,6 +360,10 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
         head = int(rpc.call("eth_blockNumber", [], cache=False), 16)
         if isinstance(mab, int) and not isinstance(mab, bool) and mab > head:
             add(f"measuredAtBlock {mab:,} is above the RPC's head {head:,}")
+        limit = max_measure_age(cfg)
+        if isinstance(mab, int) and not isinstance(mab, bool) and head - mab > limit:
+            add(f"measuredAtBlock {mab:,} is {head - mab:,} blocks below the RPC's head {head:,}, more than the limit "
+                f"{limit:,} (~{limit * 0.508 / 3600:.1f} h at ~0.508 s; M's ruling 3, (j)): re-measure at the head")
     except (RpcError, ValueError, TypeError, KeyError) as e:  # round-1 L6: a null or missing result too
         add(f"the RPC did not answer eth_blockNumber: {e}")
     a = cfg.get("addresses", {})
@@ -351,6 +408,10 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
     for k, v in ops.items():
         if v in owners:
             add(f"addresses.{k} {v} is a Safe owner (§5.1: no operational key owns the Safe)")
+    cold = cold_signer(a)
+    if cold in owners:  # (j) M's ruling 4
+        add(f"addresses.{COLD_SIGNER} {cold} is a Safe owner (option A: a Safe signer person may hold the cold signer "
+            "key, but as a separate key, never an owner key)")
     if nonce != 0:
         add(f"the Safe's nonce() is {nonce}, not 0: it has executed a transaction before bundle 1 (gate check 15)")
     try:

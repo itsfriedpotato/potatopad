@@ -188,6 +188,12 @@ CANARY_ADDRESSES = ["canaryTrader", "keeper"]
 # the gate and the checker also refuse a non-null canaryTrader or keeper as an owner, listed here or not.
 HOT_KEYS = "hotKeys"
 # IA-F3b: the Safe's creation transaction (addresses.safeCreationTx), filled by the team; kept on --write like the above.
+# (j) M's ruling 4: addresses.identityColdSigner, the cold third identity signer key (option A), filled by the team; kept
+# on --write like the above (line.identitySigners.signers is not: it is reset to [], runbook §1 row 15).
+COLD_SIGNER = "identityColdSigner"
+# (j) M's ruling 3: an optional top-level measuredAtBlockMaxAge (blocks) that only lowers preflight's live freshness
+# limit; kept on --write when the file has it.
+MAX_AGE_KEY = "measuredAtBlockMaxAge"
 SAFE_CREATION_TX = "safeCreationTx"
 
 # ---------------------------------------------------------------- ABI bits
@@ -860,6 +866,7 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note, safe_che
             # null refuses at the canary (its scripts and Safe bundles), not at the deploy stages.
             "canaryTrader": None, "keeper": None,
             HOT_KEYS: [],
+            COLD_SIGNER: None,
         },
         "safeChecks": safe_checks,
         "priceVenues": [{"kind": "UNI_V3_TWAP", "factory": UNI_V3_FACTORY, "reader": "ArgusV6UniV3TwapReader"},
@@ -1004,10 +1011,13 @@ def main():
     if args.write:
         if os.path.exists(path):  # keep the input addresses M or the team filled in (v2.18 Q6)
             with open(path) as f:
-                old = json.load(f).get("addresses", {})
-            for k in INPUT_ADDRESSES + CANARY_ADDRESSES + [HOT_KEYS, SAFE_CREATION_TX]:
+                old_cfg = json.load(f)
+            old = old_cfg.get("addresses", {})
+            for k in INPUT_ADDRESSES + CANARY_ADDRESSES + [HOT_KEYS, SAFE_CREATION_TX, COLD_SIGNER]:
                 if old.get(k):
                     cfg["addresses"][k] = old[k]
+            if MAX_AGE_KEY in old_cfg:  # (j): a lowered freshness limit survives a re-measure
+                cfg[MAX_AGE_KEY] = old_cfg[MAX_AGE_KEY]
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             json.dump(cfg, f, indent=2)

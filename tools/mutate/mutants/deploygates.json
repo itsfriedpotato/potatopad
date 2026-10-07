@@ -1,5 +1,5 @@
 {
- "contract": "Deploy gates (script/Portal9DeployBase.sol): _requireReady / _requireNonNull / _safeChecks / _addr. Pre-handoff review 2026-10-06 (h).",
+ "contract": "Deploy gates (script/Portal9DeployBase.sol): _requireReady / _requireNonNull / _safeChecks / _addr. Pre-handoff review 2026-10-06 (h). (j) M's ruling 1: G21-G38, the Arc pins (_requireArcPins).",
  "file": "script/Portal9DeployBase.sol",
  "tests": [
   "test/ia/IA3DeployChecks.t.sol"
@@ -125,6 +125,114 @@
    "desc": "_requireReady: a Safe with no code admitted",
    "find": "        _hasCode(c.safe, \"safe\");",
    "replace": ""
+  },
+  {
+   "id": "G21",
+   "desc": "(j) chain id pin dropped",
+   "find": "        require(c.chainId == ArcK.CHAIN_ID, \"Portal9: config chainId",
+   "replace": "        require(true || c.chainId == ArcK.CHAIN_ID, \"Portal9: config chainId"
+  },
+  {
+   "id": "G22",
+   "desc": "(j) PoolManager pin dropped",
+   "find": "        _requirePinned(c.poolManager, ArcK.POOL_MANAGER, \"addresses.poolManager\");\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G23",
+   "desc": "(j) PositionManager pin dropped",
+   "find": "        _requirePinned(c.positionManager, ArcK.POSITION_MANAGER, \"addresses.positionManager\");\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G24",
+   "desc": "(j) Universal Router pin dropped",
+   "find": "        _requirePinned(c.universalRouter, ArcK.UNIVERSAL_ROUTER, \"addresses.universalRouter\");\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G25",
+   "desc": "(j) USDC pin dropped",
+   "find": "        _requirePinned(c.usdc, ArcK.USDC, \"deploy.usdc\");\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G26",
+   "desc": "(j) CREATE2 deployer pin dropped",
+   "find": "        _requirePinned(c.create2Deployer, ArcK.CREATE2_DEPLOYER, \"addresses.create2Deployer\");\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G27",
+   "desc": "(j) ARGUS fee-on-transfer exception pin dropped",
+   "find": "        _requirePinned(c.argusFeeOnTransferException, ArcK.ARGUS_TOKEN, \"addresses.argusFeeOnTransferException\");\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G28",
+   "desc": "(j) _requirePinned compares the value with itself",
+   "find": "            got == want,\n",
+   "replace": "            got == got,\n"
+  },
+  {
+   "id": "G29",
+   "desc": "(j) canonical safeChecks rows not checked",
+   "find": "        _requireCanonicalSafeRows(c);\n    }\n",
+   "replace": "    }\n"
+  },
+  {
+   "id": "G30",
+   "desc": "(j) a singleton/handler row matches on its address alone",
+   "find": "            if (a == as_[j] && _strEq(v, vs[j]) && h == hs[j]) return true;",
+   "replace": "            if (a == as_[j]) return true;"
+  },
+  {
+   "id": "G31",
+   "desc": "(j) a singleton/handler row matches without its address",
+   "find": "            if (a == as_[j] && _strEq(v, vs[j]) && h == hs[j]) return true;",
+   "replace": "            if (_strEq(v, vs[j]) && h == hs[j]) return true;"
+  },
+  {
+   "id": "G32",
+   "desc": "(j) a singleton/handler row matches without its code hash",
+   "find": "            if (a == as_[j] && _strEq(v, vs[j]) && h == hs[j]) return true;",
+   "replace": "            if (a == as_[j] && _strEq(v, vs[j])) return true;"
+  },
+  {
+   "id": "G33",
+   "desc": "(j) the handler rows are not checked",
+   "find": "        for (uint256 i; i < c.safeFallbackHandlers.length; ++i) {\n            require(\n                _isRow(",
+   "replace": "        for (uint256 i; i < 0; ++i) {\n            require(\n                _isRow("
+  },
+  {
+   "id": "G34",
+   "desc": "(j) the singleton rows are not checked",
+   "find": "        for (uint256 i; i < c.safeSingletons.length; ++i) {\n            require(\n                _isRow(",
+   "replace": "        for (uint256 i; i < 0; ++i) {\n            require(\n                _isRow("
+  },
+  {
+   "id": "G35",
+   "desc": "(j) a proxy row matches without its version",
+   "find": "                if (_strEq(c.safeProxyVersions[i], k.proxyVersions[j]) && c.safeProxyCodeHashes[i] == k.proxyCodeHashes[j]) {",
+   "replace": "                if (c.safeProxyCodeHashes[i] == k.proxyCodeHashes[j]) {"
+  },
+  {
+   "id": "G36",
+   "desc": "(j) a proxy row matches without its code hash",
+   "find": "                if (_strEq(c.safeProxyVersions[i], k.proxyVersions[j]) && c.safeProxyCodeHashes[i] == k.proxyCodeHashes[j]) {",
+   "replace": "                if (_strEq(c.safeProxyVersions[i], k.proxyVersions[j])) {"
+  },
+  {
+   "id": "G37",
+   "desc": "(j) _requireReady never calls the Arc pins",
+   "find": "        _requireArcPins(c); // last, so every earlier refusal keeps its message\n",
+   "replace": "\n"
+  },
+  {
+   "id": "G38",
+   "desc": "(j) the production canonical rows are replaced by the config's own (a config pins itself)",
+   "find": "        (k.singletons, k.singletonVersions, k.singletonCodeHashes) = ArcK.safeSingletons();",
+   "replace": "        (k.singletons, k.singletonVersions, k.singletonCodeHashes) = (new address[](0), new string[](0), new bytes32[](0));"
   }
  ]
 }

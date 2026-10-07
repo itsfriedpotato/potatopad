@@ -2,7 +2,8 @@
 pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
-import {Portal9DeployBase, Portal9Cfg} from "../../script/Portal9DeployBase.sol";
+import {Portal9DeployBase, Portal9Cfg, Portal9SafeCanon} from "../../script/Portal9DeployBase.sol";
+import {Portal9ArcConstants as ArcK} from "../../script/Portal9ArcConstants.sol";
 import {DeployPortal9Line, PredictPortal9Line} from "../../script/DeployPortal9Line.s.sol";
 import {DeployPortal9Portal, PredictPortal9Portal} from "../../script/DeployPortal9Portal.s.sol";
 import {Portal9SafeBundle} from "../../script/Portal9SafeBundle.s.sol";
@@ -31,6 +32,44 @@ contract IA3DeployHarness is Portal9DeployBase {
 
     function requireReady(Portal9Cfg memory c) external view {
         _requireReady(c);
+    }
+
+    /// @dev (j): the Arc pins alone (chain id, infrastructure addresses, canonical safeChecks rows).
+    function requireArcPins(Portal9Cfg memory c) external view {
+        _requireArcPins(c);
+    }
+
+    /// @dev (j): the canonical safeChecks rows `_requireCanonicalSafeRows` admits. Default: the offline stand-in
+    ///      singletons and handlers the tests' configs list (so every Safe check runs over them), with Arc's real proxy
+    ///      rows (the tests etch Arc's real SafeProxy runtimes). `useArcCanon(true)`: the production rows, unchanged.
+    bool public arcCanon;
+    address[2] internal standInSingletons;
+    address[2] internal standInHandlers;
+    bytes32[4] internal standInHashes; // singleton 1.4.1, singleton 1.5.0, handler 1.4.1, handler 1.5.0
+
+    function setStandIns(address[2] memory singletons, address[2] memory handlers, bytes32[4] memory hashes) external {
+        (standInSingletons, standInHandlers, standInHashes) = (singletons, handlers, hashes);
+    }
+
+    function useArcCanon(bool b) external {
+        arcCanon = b;
+    }
+
+    function _safeCanon() internal view override returns (Portal9SafeCanon memory k) {
+        k = super._safeCanon();
+        if (arcCanon) return k;
+        k.singletons = new address[](2);
+        k.singletonVersions = new string[](2);
+        k.singletonCodeHashes = new bytes32[](2);
+        k.handlers = new address[](2);
+        k.handlerVersions = new string[](2);
+        k.handlerCodeHashes = new bytes32[](2);
+        for (uint256 i; i < 2; ++i) {
+            string memory v = i == 0 ? "1.4.1" : "1.5.0";
+            (k.singletons[i], k.singletonVersions[i], k.singletonCodeHashes[i]) =
+                (standInSingletons[i], v, standInHashes[i]);
+            (k.handlers[i], k.handlerVersions[i], k.handlerCodeHashes[i]) = (standInHandlers[i], v, standInHashes[2 + i]);
+        }
     }
 
     function requireNonNull(Portal9Cfg memory c) external pure {
@@ -84,6 +123,13 @@ contract IA3bStageANonce is DeployPortal9Line {
 contract IA3bStageBNonce is DeployPortal9Portal {
     function expected() external pure returns (uint256) {
         return _expectedSafeNonce();
+    }
+}
+
+/// @notice (j): reads the canary trade's compiled-in PERMIT2.
+contract IA3CanaryPermit2Probe is CanaryPortal9Trade {
+    function permit2() external pure returns (address) {
+        return PERMIT2;
     }
 }
 
@@ -256,6 +302,8 @@ contract IA3DeployChecksTest is Test {
     bytes32 internal constant HANDLER_SLOT = 0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5;
     address internal constant HANDLER_141 = address(0xFB141); // offline stand-ins for the config's two handlers
     address internal constant HANDLER_150 = address(0xFB150);
+    bytes internal constant HANDLER_141_CODE = hex"60036000f3";
+    bytes internal constant HANDLER_150_CODE = hex"60046000f3";
     /// @dev IA-F3: Arc's SafeProxy runtime code, v1.4.1 (171 bytes) and v1.5.0 (123 bytes), read on Arc from proxies of
     ///      each version's canonical SafeProxyFactory (0x8798245d…b59c, 0x83c0608f…3a73; measure.py, `proxyCodeHashes`
     ///      0xd7d408eb…fb4c / 0x4e381985…a46f, asserted in setUp).
@@ -269,6 +317,7 @@ contract IA3DeployChecksTest is Test {
     uint256 internal nProxies;
 
     function setUp() public {
+        vm.chainId(ArcK.CHAIN_ID); // (j): the gate pins Arc mainnet's chain id
         h = new IA3DeployHarness();
         assertEq(
             keccak256(PROXY_141), 0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c, "v1.4.1 proxy"
@@ -279,6 +328,12 @@ contract IA3DeployChecksTest is Test {
         singletonCode = address(new IA3MockSafeSingleton()).code;
         vm.etch(SINGLETON, singletonCode);
         vm.etch(SINGLETON_150, singletonCode);
+        // (j): the stand-in singletons and handlers are the harness's canonical rows (see `_cfg` for the handler code).
+        h.setStandIns(
+            [SINGLETON, SINGLETON_150],
+            [HANDLER_141, HANDLER_150],
+            [keccak256(singletonCode), keccak256(singletonCode), keccak256(HANDLER_141_CODE), keccak256(HANDLER_150_CODE)]
+        );
     }
 
     /// @dev A proxy with `runtime` (Arc's real SafeProxy code) whose slot 0 is `singleton`, initialised through it.
@@ -299,9 +354,13 @@ contract IA3DeployChecksTest is Test {
         return _proxy(PROXY_141, SINGLETON, owners, threshold, "1.4.1");
     }
 
-    /// @dev A config whose every required address is non-null and has code where `_requireReady` wants code.
+    /// @dev A config whose every required address is non-null and has code where `_requireReady` wants code. (j): the
+    ///      infrastructure addresses are Arc's (`Portal9ArcConstants`), with stand-in code etched where code is wanted.
     function _cfg(address safe) internal returns (Portal9Cfg memory c) {
         address code = address(new IA3NotASafe());
+        vm.etch(ArcK.CREATE2_DEPLOYER, code.code);
+        vm.etch(ArcK.POOL_MANAGER, code.code);
+        vm.etch(ArcK.POSITION_MANAGER, code.code);
         c.chainId = block.chainid;
         c.safe = safe;
         c.safeCreationTx = bytes32(uint256(0x5AFEC4EA7E)); // IA-M2: TEST-ONLY stand-in (forge never fetches it)
@@ -310,12 +369,12 @@ contract IA3DeployChecksTest is Test {
         c.buybackWallet = address(0xB0B0);
         c.teamWallet = address(0x7EA0);
         c.lockVault = code;
-        c.create2Deployer = code;
-        c.poolManager = code;
-        c.positionManager = code;
-        c.universalRouter = address(0x4F);
-        c.argusFeeOnTransferException = address(0xA4);
-        c.usdc = address(0x3600000000000000000000000000000000000000);
+        c.create2Deployer = ArcK.CREATE2_DEPLOYER;
+        c.poolManager = ArcK.POOL_MANAGER;
+        c.positionManager = ArcK.POSITION_MANAGER;
+        c.universalRouter = ArcK.UNIVERSAL_ROUTER;
+        c.argusFeeOnTransferException = ArcK.ARGUS_TOKEN;
+        c.usdc = ArcK.USDC;
         c.safeSingletons = new address[](2);
         c.safeSingletons[0] = SINGLETON;
         c.safeSingletons[1] = SINGLETON_150;
@@ -333,8 +392,8 @@ contract IA3DeployChecksTest is Test {
         c.safeSingletonCodeHashes[0] = _code(SINGLETON, singletonCode);
         c.safeSingletonCodeHashes[1] = _code(SINGLETON_150, singletonCode);
         c.safeFallbackHandlerCodeHashes = new bytes32[](2);
-        c.safeFallbackHandlerCodeHashes[0] = _code(HANDLER_141, hex"60036000f3");
-        c.safeFallbackHandlerCodeHashes[1] = _code(HANDLER_150, hex"60046000f3");
+        c.safeFallbackHandlerCodeHashes[0] = _code(HANDLER_141, HANDLER_141_CODE);
+        c.safeFallbackHandlerCodeHashes[1] = _code(HANDLER_150, HANDLER_150_CODE);
         // IA-F3 (V-A-02): the SafeProxy runtime code hash per version.
         c.safeProxyVersions = new string[](2);
         c.safeProxyVersions[0] = "1.4.1";
@@ -933,6 +992,215 @@ contract IA3DeployChecksTest is Test {
         h.requireNonNull(c);
         vm.expectRevert(bytes("Portal9: config safeChecks.singletons is empty (IA3-005)"));
         h.requireReady(c);
+    }
+
+    // ================================================================ (j) M's ruling 1: the gate pins Arc's known values
+    function _pinErr(string memory key, address got, address want) internal pure returns (bytes memory) {
+        return bytes(
+            string.concat(
+                "Portal9: config ", key, " is ", vm.toString(got), ", not Arc's ", vm.toString(want), " (Portal9ArcConstants, (j))"
+            )
+        );
+    }
+
+    /// @dev Another address with code (so only the pin can refuse it).
+    function _other(uint256 salt) internal returns (address a) {
+        a = address(uint160(uint256(keccak256(abi.encode("(j) other", salt)))));
+        vm.etch(a, address(new IA3NotASafe()).code);
+    }
+
+    /// @notice (j) M's ruling 1: a config chain id other than Arc mainnet's is refused, even when the node agrees.
+    function test_J_gateRefusesAnotherChainId() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        _passes(c); // control: chain 5042
+        vm.chainId(5042002);
+        c.chainId = 5042002;
+        vm.expectRevert(bytes("Portal9: config chainId is not Arc mainnet's 5042 (Portal9ArcConstants, (j))"));
+        h.requireReady(c);
+    }
+
+    /// @notice (j): `addresses.poolManager` other than Arc's (spec v2.26 header) is refused.
+    function test_J_gateRefusesAnotherPoolManager() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        c.poolManager = _other(1);
+        vm.expectRevert(_pinErr("addresses.poolManager", c.poolManager, ArcK.POOL_MANAGER));
+        h.requireReady(c);
+    }
+
+    /// @notice (j): `addresses.positionManager` other than Arc's (spec v2.26 header) is refused.
+    function test_J_gateRefusesAnotherPositionManager() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        c.positionManager = _other(2);
+        vm.expectRevert(_pinErr("addresses.positionManager", c.positionManager, ArcK.POSITION_MANAGER));
+        h.requireReady(c);
+    }
+
+    /// @notice (j): `addresses.universalRouter` other than Arc's (spec v2.26 header) is refused.
+    function test_J_gateRefusesAnotherUniversalRouter() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        c.universalRouter = _other(3);
+        vm.expectRevert(_pinErr("addresses.universalRouter", c.universalRouter, ArcK.UNIVERSAL_ROUTER));
+        h.requireReady(c);
+    }
+
+    /// @notice (j): `deploy.usdc` other than Arc's USDC (spec §3) is refused.
+    function test_J_gateRefusesAnotherUsdc() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        c.usdc = _other(4);
+        vm.expectRevert(_pinErr("deploy.usdc", c.usdc, ArcK.USDC));
+        h.requireReady(c);
+    }
+
+    /// @notice (j): `addresses.create2Deployer` other than the canonical CREATE2 deployer (spec §10) is refused.
+    function test_J_gateRefusesAnotherCreate2Deployer() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        c.create2Deployer = _other(5);
+        vm.expectRevert(_pinErr("addresses.create2Deployer", c.create2Deployer, ArcK.CREATE2_DEPLOYER));
+        h.requireReady(c);
+    }
+
+    /// @notice (j): `addresses.argusFeeOnTransferException` other than the ARGUS token (measure.py) is refused.
+    function test_J_gateRefusesAnotherArgusFeeOnTransferException() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        c.argusFeeOnTransferException = _other(6);
+        vm.expectRevert(
+            _pinErr("addresses.argusFeeOnTransferException", c.argusFeeOnTransferException, ArcK.ARGUS_TOKEN)
+        );
+        h.requireReady(c);
+    }
+
+    string internal constant J_SINGLETON_ERR =
+        "Portal9: config safeChecks lists a singleton (address, version, code hash) that is not a canonical Safe deployment (PH-7, (j))";
+    string internal constant J_HANDLER_ERR =
+        "Portal9: config safeChecks lists a fallback handler (address, version, code hash) that is not a canonical Safe deployment (PH-7, (j))";
+    string internal constant J_PROXY_ERR =
+        "Portal9: config safeChecks lists a proxy (version, code hash) that is not a canonical SafeProxy runtime (PH-7, (j))";
+
+    /// @notice (j): a safeChecks singleton row that is not canonical is refused, even unused by this Safe (every Safe
+    ///         check still passes), and a canonical address with another version or code hash is not canonical.
+    function test_J_gateRefusesANonCanonicalSingletonRow() public {
+        IA3MockSafeSingleton s = _goodSafe();
+        Portal9Cfg memory c = _cfg(address(s));
+        _passes(c); // control
+        address[] memory a = new address[](3);
+        string[] memory v = new string[](3);
+        bytes32[] memory hs = new bytes32[](3);
+        for (uint256 i; i < 2; ++i) {
+            (a[i], v[i], hs[i]) = (c.safeSingletons[i], c.safeSingletonVersions[i], c.safeSingletonCodeHashes[i]);
+        }
+        (a[2], v[2], hs[2]) = (address(0xBEEF), "1.4.1", _code(address(0xBEEF), singletonCode)); // not canonical
+        (c.safeSingletons, c.safeSingletonVersions, c.safeSingletonCodeHashes) = (a, v, hs);
+        (bool[] memory ok,) = h.safeChecks(c);
+        for (uint256 i; i < ok.length; ++i) {
+            assertTrue(ok[i], "every Safe check still passes");
+        }
+        vm.expectRevert(bytes(J_SINGLETON_ERR));
+        h.requireReady(c);
+        a[2] = SINGLETON_150; // a canonical address, listed as 1.4.1 (it is 1.5.0)
+        vm.expectRevert(bytes(J_SINGLETON_ERR));
+        h.requireReady(c);
+        (v[2], hs[2]) = ("1.5.0", bytes32(uint256(1))); // the right version, another code hash
+        vm.expectRevert(bytes(J_SINGLETON_ERR));
+        h.requireReady(c);
+        hs[2] = c.safeSingletonCodeHashes[1]; // the whole canonical row again: a duplicate, admitted
+        h.requireReady(c);
+    }
+
+    /// @notice (j): a safeChecks fallback-handler row that is not canonical is refused, even unused by this Safe.
+    function test_J_gateRefusesANonCanonicalHandlerRow() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        address[] memory a = new address[](3);
+        string[] memory v = new string[](3);
+        bytes32[] memory hs = new bytes32[](3);
+        for (uint256 i; i < 2; ++i) {
+            (a[i], v[i], hs[i]) =
+                (c.safeFallbackHandlers[i], c.safeFallbackHandlerVersions[i], c.safeFallbackHandlerCodeHashes[i]);
+        }
+        (a[2], v[2], hs[2]) = (address(0xFB999), "1.4.1", _code(address(0xFB999), hex"60056000f3"));
+        (c.safeFallbackHandlers, c.safeFallbackHandlerVersions, c.safeFallbackHandlerCodeHashes) = (a, v, hs);
+        (bool[] memory ok,) = h.safeChecks(c);
+        for (uint256 i; i < ok.length; ++i) {
+            assertTrue(ok[i], "every Safe check still passes");
+        }
+        vm.expectRevert(bytes(J_HANDLER_ERR));
+        h.requireReady(c);
+        (a[2], hs[2]) = (HANDLER_141, keccak256(HANDLER_150_CODE)); // a canonical address with another code hash
+        vm.expectRevert(bytes(J_HANDLER_ERR));
+        h.requireReady(c);
+    }
+
+    /// @notice (j): a safeChecks proxy row that is not a canonical SafeProxy runtime is refused, even unused.
+    function test_J_gateRefusesANonCanonicalProxyRow() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        string[] memory v = new string[](3);
+        bytes32[] memory hs = new bytes32[](3);
+        (v[0], hs[0]) = (c.safeProxyVersions[0], c.safeProxyCodeHashes[0]);
+        (v[1], hs[1]) = (c.safeProxyVersions[1], c.safeProxyCodeHashes[1]);
+        (v[2], hs[2]) = ("1.4.1", keccak256("another proxy runtime"));
+        (c.safeProxyVersions, c.safeProxyCodeHashes) = (v, hs);
+        (bool[] memory ok,) = h.safeChecks(c);
+        for (uint256 i; i < ok.length; ++i) {
+            assertTrue(ok[i], "every Safe check still passes");
+        }
+        vm.expectRevert(bytes(J_PROXY_ERR));
+        h.requireReady(c);
+        hs[2] = c.safeProxyCodeHashes[1]; // the v1.5.0 runtime, labelled 1.4.1
+        vm.expectRevert(bytes(J_PROXY_ERR));
+        h.requireReady(c);
+    }
+
+    /// @notice (j): with the PRODUCTION canonical rows (`Portal9ArcConstants`, no test override), the committed config
+    ///         passes every Arc pin, each pinned field changed alone is refused, and the offline stand-in singletons
+    ///         and handlers the other tests use are refused (so they pass only through the harness's stand-in rows).
+    function test_J_productionPinsAdmitTheCommittedConfigOnly() public {
+        h.useArcCanon(true);
+        Portal9Cfg memory k = h.load(string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.json"));
+        h.requireArcPins(k); // control
+        assertEq(k.safeSingletons.length, 4, "the committed config lists all four canonical singletons");
+        Portal9Cfg memory c = h.load(string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.json"));
+        c.chainId = 1;
+        vm.expectRevert(bytes("Portal9: config chainId is not Arc mainnet's 5042 (Portal9ArcConstants, (j))"));
+        h.requireArcPins(c);
+        c.chainId = k.chainId;
+        c.poolManager = address(0x8366);
+        vm.expectRevert(_pinErr("addresses.poolManager", c.poolManager, ArcK.POOL_MANAGER));
+        h.requireArcPins(c);
+        c.poolManager = k.poolManager;
+        c.safeSingletonCodeHashes[3] = c.safeSingletonCodeHashes[2]; // SafeL2 1.5.0 with Safe 1.5.0's code hash
+        vm.expectRevert(bytes(J_SINGLETON_ERR));
+        h.requireArcPins(c);
+        c.safeSingletonCodeHashes[3] = k.safeSingletonCodeHashes[3];
+        c.safeFallbackHandlerVersions[0] = "1.5.0"; // the v1.4.1 handler labelled 1.5.0
+        vm.expectRevert(bytes(J_HANDLER_ERR));
+        h.requireArcPins(c);
+        c.safeFallbackHandlerVersions[0] = "1.4.1";
+        c.safeProxyCodeHashes[0] = c.safeProxyCodeHashes[1];
+        vm.expectRevert(bytes(J_PROXY_ERR));
+        h.requireArcPins(c);
+        c.safeProxyCodeHashes[0] = k.safeProxyCodeHashes[0];
+        h.requireArcPins(c); // restored: passes again
+        Portal9Cfg memory s = _cfg(address(_goodSafe()));
+        vm.expectRevert(bytes(J_SINGLETON_ERR));
+        h.requireReady(s);
+    }
+
+    /// @notice (j) M's ruling 2: `teamWallet` may be the Safe. The gate admits it (only the deployer and the pauser
+    ///         must not be the Safe), and the FeeRouter's constructor and `setWallets` take any non-zero address.
+    function test_J_gateAdmitsTheSafeAsTeamWallet() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        c.teamWallet = c.safe;
+        h.requireNonNull(c);
+        _passes(c);
+        c.safe = address(_goodSafe150());
+        c.teamWallet = c.safe;
+        _passes(c);
+    }
+
+    /// @notice (j): the canary trade's PERMIT2 is the generated constant, Arc's canonical Permit2 (spec v2.26 header).
+    function test_J_canaryPermit2IsArcs() public {
+        IA3CanaryPermit2Probe p = new IA3CanaryPermit2Probe();
+        assertEq(p.permit2(), ArcK.PERMIT2);
+        assertEq(ArcK.PERMIT2, 0x000000000022D473030F116dDEE9F6B43aC78BA3);
     }
 
     string internal constant SAFE_CREATION_TX_NULL =
