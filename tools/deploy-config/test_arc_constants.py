@@ -72,6 +72,13 @@ class GeneratedSolidity(unittest.TestCase):
             ac.SOL_PATH = real
             os.remove(f.name)
 
+    def test_a_renamed_basket_is_refused(self):
+        """(j) round-2 verification: the basket names go on chain (BasketFactory.create, immutable)."""
+        c = load("portal9-deploy-config.json")
+        self.assertEqual(ac.infra_problems(c), [])
+        c["baskets"][1]["name"] = "USDC/ARGUS 60/40"
+        self.assertTrue(any("baskets' names are" in p for p in ac.infra_problems(c)))
+
     def test_the_measured_tables_are_in_the_solidity(self):
         """Round 2: `_requireMeasuredPins`' tables are measure.py's values, through the same helpers infra_problems uses."""
         sol = ac.solidity()

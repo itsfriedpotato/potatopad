@@ -157,6 +157,13 @@
    "find": "    if MAX_AGE_KEY in old_cfg:  # (j)",
    "replace": "    if False:  # (j)",
    "desc": "round 1 L3: --write drops a lowered freshness limit"
+  },
+  {
+   "id": "J22",
+   "file": "tools/deploy-config/arc_constants.py",
+   "find": "    elif [b.get(\"name\") for b in baskets] != [n for n, _, _ in measure.STANDARD_BASKETS]:",
+   "replace": "    elif False:",
+   "desc": "round-2 verification: basket names not compared"
   }
  ]
 }
