@@ -84,14 +84,45 @@ export class Workload {
   /** Workload transactions sent, by kind. */
   readonly sent: Record<string, number> = {};
   failures = 0;
+  /** Every holder the workload ever accrued a dividend to, by token (kept when a launch leaves `launches`). */
+  readonly holdersByToken = new Map<Address, Set<Address>>();
   #salt = 0;
+  /** Workload operations started and not yet returned (a dividend is two sends: mint, then accrue). */
+  #ops = 0;
+  #op<T>(f: () => Promise<T>): Promise<T> { this.#ops++; return f().finally(() => { this.#ops--; }); }
+
+  /**
+   * Wait until no workload operation is in progress and every transaction the workload and deployer
+   * accounts sent is mined (pending nonce == latest nonce). The caller must have stopped starting new
+   * operations. A registry reorg needs this: anvil DROPS the transactions of the blocks it orphans, and
+   * a dropped workload transaction is work that never existed, or worse, half of a dividend (the mint
+   * dropped, the accrue mined: owed to a holder the keeper can never learn of).
+   */
+  async quiesce(timeoutMs = 60_000): Promise<number> {
+    const t0 = Date.now();
+    const settled = async () => {
+      if (this.#ops > 0) return false;
+      for (const c of [this.deployer, this.sender]) {
+        const [p, l] = await Promise.all(["pending", "latest"].map(tag => this.anvil.rpc<string>("eth_getTransactionCount", [c.account!.address, tag])));
+        if (BigInt(p!) !== BigInt(l!)) return false;
+      }
+      return true;
+    };
+    while (Date.now() - t0 < timeoutMs) { if (await settled()) return Date.now() - t0; await new Promise(r => setTimeout(r, 100)); }
+    throw new Error(`workload did not quiesce within ${timeoutMs} ms (ops in progress: ${this.#ops})`);
+  }
 
   constructor(anvil: ChainHandle) {
     this.anvil = anvil;
     const transport = http(anvil.url, { timeout: 30_000, retryCount: 0 });
-    this.pub = createPublicClient({ chain, transport }) as PublicClient;
+    // cacheTime 0: viem otherwise caches getBlockNumber for the polling interval (4 s over HTTP). The overnight
+    // soak of 2026-10-06 read a head one block stale before 6 of 20 anvil_reorg calls, so the reorg removed the
+    // block AFTER the launch and left the launch canonical (measured: 8 of 20 stale reads in soak/runs/_diag).
+    this.pub = createPublicClient({ chain, transport, cacheTime: 0 }) as PublicClient;
     this.deployer = createWalletClient({ chain, transport, account: privateKeyToAccount(ANVIL_KEYS[ROLES.deployer], { nonceManager }) });
     this.sender = createWalletClient({ chain, transport, account: privateKeyToAccount(ANVIL_KEYS[ROLES.workload], { nonceManager }) });
+    // viem's nonceManager is process-wide: a second Workload (a new anvil) would otherwise reuse the last one's nonces.
+    this.resyncNonces();
   }
 
   async #deploy(name: string, args: unknown[] = []): Promise<Address> {
@@ -152,7 +183,8 @@ export class Workload {
   nextSalt(): Hex { return keccak256(toHex(`soak-launch-${++this.#salt}-${Date.now()}`)); }
 
   /** A launch from the workload account; returns once mined so its addresses are known. */
-  async launch(salt = this.nextSalt(), positionId = BigInt(this.launches.length + 1)): Promise<LaunchInfo | undefined> {
+  launch(salt = this.nextSalt(), positionId = BigInt(this.launches.length + 1)): Promise<LaunchInfo | undefined> { return this.#op(() => this.#launch(salt, positionId)); }
+  async #launch(salt: Hex, positionId: bigint): Promise<LaunchInfo | undefined> {
     const hash = await this.write("launch", this.d.portal, "SoakPortal", "soakLaunch", [salt, positionId], false, 8_000_000n);
     if (!hash) return undefined;
     const r = await this.pub.waitForTransactionReceipt({ hash, pollingInterval: 100, timeout: 60_000 });
@@ -178,21 +210,24 @@ export class Workload {
 
   pick(): LaunchInfo | undefined { return this.launches[Math.floor(Math.random() * this.launches.length)]; }
 
-  async fundCrank(l: LaunchInfo) { return this.write("fundCrank", l.escrow, "SoakEscrow", "fund", [Math.random() < 0.5 ? 1 : 3, 1000n + BigInt(Math.floor(Math.random() * 9000))]); }
-  async dividend(l: LaunchInfo) {
+  fundCrank(l: LaunchInfo) { return this.#op(() => this.write("fundCrank", l.escrow, "SoakEscrow", "fund", [Math.random() < 0.5 ? 1 : 3, 1000n + BigInt(Math.floor(Math.random() * 9000))])); }
+  dividend(l: LaunchInfo) { return this.#op(() => this.#dividend(l)); }
+  async #dividend(l: LaunchInfo) {
     let holder = l.holders[Math.floor(Math.random() * Math.max(1, l.holders.length))];
     if (!holder || Math.random() < 0.2) {
       holder = privateKeyToAccount(keccak256(toHex(`holder-${l.token}-${l.holders.length}`))).address.toLowerCase() as Address;
       l.holders.push(holder);
+      const set = this.holdersByToken.get(l.token) ?? this.holdersByToken.set(l.token, new Set()).get(l.token)!;
+      set.add(holder);
       await this.write("transfer", l.token, "SoakToken", "mint", [holder, 10n ** 18n]);
     }
     return this.write("dividend", l.escrow, "SoakEscrow", "accrueDividend", [holder, 1000n + BigInt(Math.floor(Math.random() * 1000))]);
   }
-  async creator(l: LaunchInfo) { return this.write("creator", l.escrow, "SoakEscrow", "accrueCreator", [5000n]); }
-  async treasury(l: LaunchInfo) { return this.write("treasury", l.escrow, "SoakEscrow", "accrueTreasury", [5000n]); }
-  async trade(l: LaunchInfo) { return this.write("trade", this.d.hook, "SoakHook", "book", [l.poolId, 100n]); }
-  async router() { return this.write("router", this.d.router, "SoakRouter", "arrive", [this.d.quote, 10_000n]); }
-  async desk(l: LaunchInfo) { return this.write("desk", this.d.desk, "SoakDesk", "apply_", [l.token]); }
+  creator(l: LaunchInfo) { return this.#op(() => this.write("creator", l.escrow, "SoakEscrow", "accrueCreator", [5000n])); }
+  treasury(l: LaunchInfo) { return this.#op(() => this.write("treasury", l.escrow, "SoakEscrow", "accrueTreasury", [5000n])); }
+  trade(l: LaunchInfo) { return this.#op(() => this.write("trade", this.d.hook, "SoakHook", "book", [l.poolId, 100n])); }
+  router() { return this.#op(() => this.write("router", this.d.router, "SoakRouter", "arrive", [this.d.quote, 10_000n])); }
+  desk(l: LaunchInfo) { return this.#op(() => this.write("desk", this.d.desk, "SoakDesk", "apply_", [l.token])); }
 
   /** Work created vs settled vs keeper no-ops, read from the mocks' own counters at `block`. */
   async ledger(): Promise<{ created: bigint; settled: bigint; noops: bigint; owedNow: bigint; byContract: Record<string, { created: string; settled: string; noops: string }> }> {

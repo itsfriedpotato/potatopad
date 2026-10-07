@@ -30,6 +30,9 @@ import { abiOf, freePort, jsonRpc, ROLES, SoakAnvil, Workload } from "./lib/chai
 import type { ChainHandle } from "./lib/chain.ts";
 import type { LaunchInfo } from "./lib/chain.ts";
 import { fidelity } from "./lib/fidelity.ts";
+import { applyRegistryReorg } from "./lib/reorg.ts";
+import type { ReorgRead } from "./lib/reorg.ts";
+import { owedJson, owedReport } from "./lib/accounting.ts";
 import { ANVIL_ADDRESSES, ANVIL_KEYS, assertSoakTarget } from "./lib/guard.ts";
 import { writeKeystore } from "./lib/keystore.ts";
 import { startAlertSink } from "./lib/alert-sink.ts";
@@ -85,12 +88,14 @@ function mountVolume(): void {
 function unmountVolume(): void { if (dmg) { try { execFileSync("hdiutil", ["detach", mountPoint, "-force"], { stdio: "ignore" }); } catch { /* already */ } } }
 
 // ---------------------------------------------------------------- report
-const report: Record<string, unknown> & { failures: { severity: "H" | "M" | "L"; what: string; evidence?: unknown }[] } = {
+const report: Record<string, unknown> & { failures: { severity: "H" | "M" | "L"; what: string; evidence?: unknown }[]; harnessErrors: { what: string; evidence?: unknown }[] } = {
   harness: "keeper/soak (audit step 1)", mode: MODE, startedAt: new Date().toISOString(), runtime: a.runtime,
   limits: { cpus: Number(a.cpus), memoryBytes: bytes(a.memory!), volumeBytes: bytes(a["volume-size"]!), cpuEnforced: a.runtime === "docker", memoryEnforcedBy: a.runtime === "docker" ? "cgroup" : "RSS watchdog (SIGKILL group)" },
-  rates: RATES, failures: [], endpoints: Number(a.endpoints), baseLatencyMs: Number(a["latency-ms"]), initialLaunches: Number(a["initial-launches"]),
+  rates: RATES, failures: [], harnessErrors: [], endpoints: Number(a.endpoints), baseLatencyMs: Number(a["latency-ms"]), initialLaunches: Number(a["initial-launches"]),
 };
 const fail = (severity: "H" | "M" | "L", what: string, evidence?: unknown) => { report.failures.push({ severity, what, evidence }); logEvent("finding", { severity, what, evidence }); };
+/** The harness itself did not do what a scenario needed (e.g. a reorg that did not apply). Never a keeper finding. */
+const harnessError = (what: string, evidence?: unknown) => { report.harnessErrors.push({ what, evidence }); logEvent("harness-error", { what, evidence }); };
 
 // ---------------------------------------------------------------- next to the keeper's state
 // Local: the host opens the keeper's SQLite read-only. Docker: everything runs inside the keeper
@@ -354,22 +359,38 @@ try {
     logEvent("burst", { size, mined: hashes.length, ms: now() - t, owedAfterBurst: String(owed) });
     return now();
   };
-  /** Excludes launches that are quarantined at the end (parked by design, not lost). */
-  const owedActive = async () => {
-    const led = await w.ledger();
-    return led;
+  const quarantinedNow = () => new Set(q<{ token: string }>("SELECT DISTINCT token FROM p9_quarantine WHERE cleared_at IS NULL").map(r => r.token));
+  /** Owed work the keeper is expected to settle: excludes launches quarantined now (parked by design) and
+   * dividends owed to holders with no canonical balance (harness-orphaned; see lib/accounting.ts). */
+  const owedActive = async (): Promise<bigint> => {
+    if ((await w.ledger()).owedNow === 0n) return 0n;
+    return (await owedReport(w, quarantinedNow())).active;
   };
   const drain = async (label: string, timeoutMs = dur(a["drain-timeout"]!)) => {
-    const t = now();
-    const ms = await until(async () => (await owedActive()).owedNow === 0n, timeoutMs);
+    const ms = await until(async () => (await owedActive()) === 0n, timeoutMs);
     logEvent("drain", { label, ms: ms ?? null });
     return ms === undefined ? null : ms;
   };
 
   // ------------------------------------------------------------ registry reorgs (quarantine traffic)
   const blockOf = async (hash: Hex) => Number((await w.pub.getTransactionReceipt({ hash })).blockNumber);
-  /** Launch, wait until the keeper records it, then reorg it away: replaced (new token) or same token with a changed record (Q1). */
+  /** Launch, wait until the keeper records it, then reorg it away: replaced (new token) or same token with a changed record (Q1).
+   * The workload is paused and quiesced first, so the orphaned blocks hold only the launch and keeper transactions
+   * (anvil DROPS orphaned transactions: a dropped workload transaction would be work that silently never existed,
+   * or the mint half of a dividend; both happened overnight 2026-10-06/07). The reorg is verified on chain and
+   * retried; one that still does not apply is a harness error, and the keeper is not judged on it. */
   const registryReorg = async (kind: "replace" | "record") => {
+    const resume = workloadOn;
+    workloadOn = false;
+    try { return await registryReorgQuiet(kind); } finally { workloadOn = resume; }
+  };
+  const reorgRead: ReorgRead = {
+    positionIdOf: async token => (await w.read<{ positionId: bigint }>(d.portal, "SoakPortal", "launches", [token])).positionId,
+    launchCount: () => w.read<bigint>(d.portal, "SoakPortal", "launchCount"),
+    tokenAt: i => w.read<Address>(d.portal, "SoakPortal", "tokenAt", [i]),
+  };
+  const registryReorgQuiet = async (kind: "replace" | "record") => {
+    const quiesceMs = await w.quiesce();
     const salt = w.nextSalt();
     const before = w.launches.length;
     const l = await w.launch(salt, 1000n + BigInt(before));
@@ -379,20 +400,28 @@ try {
     const launchBlock = Number((await w.pub.getTransactionReceipt({ hash: (await findLaunchTx(l.token))! })).blockNumber);
     const newPosition = kind === "replace" ? 2000n + BigInt(before) : 3000n + BigInt(before);
     const replacement = kind === "replace" ? w.launchTx(w.nextSalt(), newPosition) : w.launchTx(salt, newPosition);
-    // Stop mining so the head cannot move between reading it and the reorg (1 s blocks raced this: measured).
+    const noops0 = (await w.ledger()).noops;
+    // Stop mining so the head cannot move between reading it and the reorg; the head is read raw (lib/reorg.ts).
     await anvil.rpc("evm_setIntervalMining", [0]);
-    const head = Number(await w.pub.getBlockNumber());
-    const depth = head - launchBlock + 1;
     const t = now();
-    await anvil.rpc("anvil_reorg", [depth, [[replacement, 0]]]);
-    await anvil.rpc("evm_setIntervalMining", [Number(a["block-time"])]);
+    let outcome;
+    try { outcome = await applyRegistryReorg(anvil, reorgRead, { kind, token: l.token, launchBlock, replacement, newPosition }); }
+    finally { await anvil.rpc("evm_setIntervalMining", [Number(a["block-time"])]); }
     w.resyncNonces();
-    const onChain = await w.read<{ positionId: bigint }>(d.portal, "SoakPortal", "launches", [l.token]).then(r => String(r.positionId)).catch(e => `error ${String(e).slice(0, 80)}`);
-    logEvent("reorg-chain-state", { kind, launchBlock, head, depth, positionIdNow: onChain, expected: kind === "record" ? String(newPosition) : "0 (token gone)" });
+    const last = outcome.attempts.at(-1);
+    logEvent("reorg-chain-state", { kind, token: l.token, launchBlock, applied: outcome.applied, attempts: outcome.attempts });
+    const out: Record<string, unknown> = { kind, token: l.token, launchBlock, depth: last?.depth ?? null, applied: outcome.applied, attempts: outcome.attempts.length, quiesceMs };
+    if (!outcome.applied) {
+      // Not a keeper finding: the chain never showed the keeper a reorg of this launch. The launch is live with its
+      // original record (or a stray replacement launch exists); leave it out of the workload and say so.
+      w.launches.splice(w.launches.indexOf(l), 1);
+      harnessError(`registry reorg (${kind}) did not apply after ${outcome.attempts.length} attempts; the keeper is not judged on it`, { ...out, attemptsDetail: outcome.attempts });
+      return out;
+    }
     w.launches.splice(w.launches.indexOf(l), 1);
-    logEvent("reorg", { kind, depth, token: l.token });
+    logEvent("reorg", { kind, depth: last!.depth, token: l.token, attempts: outcome.attempts.length });
     const quarantined = await until(() => !!q1("SELECT 1 FROM p9_quarantine WHERE token=? AND cleared_at IS NULL", l.token), 180_000);
-    const out: Record<string, unknown> = { kind, depth, token: l.token, quarantinedMs: quarantined ?? null };
+    out.quarantinedMs = quarantined ?? null;
     if (quarantined === undefined) { fail("H", `registry reorg (${kind}): the reorged launch was not quarantined within 180 s`, out); return out; }
     const alert = q1<{ severity: string; state: string }>("SELECT severity, state FROM alerts WHERE key=?", `registry-quarantine:p9:${l.token}`);
     out.alert = alert ?? null;
@@ -410,7 +439,7 @@ try {
       // The same token is live again with its new record: the workload keeps feeding it.
       w.launches.push({ ...l, positionId: 3000n + BigInt(before) });
     } else {
-      const fresh = (await w.read<Address>(d.portal, "SoakPortal", "tokenAt", [BigInt(Number(await w.read<bigint>(d.portal, "SoakPortal", "launchCount")) - 1)])).toLowerCase() as Address;
+      const fresh = outcome.fresh!;
       const rec = await w.read<{ escrow: Address; poolId: Hex }>(d.portal, "SoakPortal", "launches", [fresh]);
       w.launches.push({ token: fresh, escrow: rec.escrow.toLowerCase() as Address, poolId: rec.poolId, salt: "0x", positionId: 0n, holders: [] });
       const refused = cli("--token", l.token, "--operator", "soak", "--reason", "soak: replaced launch, expect refusal on next pass");
@@ -421,6 +450,8 @@ try {
       if (req?.state === "applied") fail("H", "a replaced launch's clear was applied although it is not live at its index", out);
     }
     out.totalMs = now() - t;
+    // Keeper no-ops on chain while this reorg was handled (the run-wide count is checked at the end).
+    out.noopsDuringReorg = String((await w.ledger()).noops - noops0);
     return out;
   };
   const findLaunchTx = async (token: string): Promise<Hex | undefined> => {
@@ -445,7 +476,7 @@ try {
         burstDone = true;
         const tb = now();
         const end = await burst(Number(a["burst-size"]));
-        const ms = await until(async () => (await owedActive()).owedNow === 0n, Math.max(60_000, total - (now() - soakStart)));
+        const ms = await until(async () => (await owedActive()) === 0n, Math.max(60_000, total - (now() - soakStart)));
         burstResult = { size: Number(a["burst-size"]), queuedAndMinedInMs: end - tb, drainMs: ms ?? null, note: "drain = from the last burst transaction mined until no work is owed on the canonical chain, with the steady workload still running (so owed must reach exactly 0 between steady arrivals)" };
         logEvent("burst-drained", burstResult as Record<string, unknown>);
       }
@@ -712,7 +743,7 @@ try {
         const t = now();
         await rt.start();
         const r = await recovery(t);
-        const ms = await until(async () => (await owedActive()).owedNow === 0n, dur(a["drain-timeout"]!));
+        const ms = await until(async () => (await owedActive()) === 0n, dur(a["drain-timeout"]!));
         workloadOn = true;
         return { backlog: 200, ...r, drainMs: ms ?? null };
       },
@@ -752,6 +783,10 @@ try {
     results.finalDrainMs = await drain("final");
   }
   report.results = results;
+  if (Array.isArray(results.reorgs)) {
+    const rs = results.reorgs as { applied?: boolean; attempts?: number }[];
+    results.reorgSummary = { injected: rs.length, applied: rs.filter(r => r?.applied).length, notApplied: rs.filter(r => r && r.applied === false).length, retried: rs.filter(r => (r?.attempts ?? 1) > 1).length };
+  }
 
   // ------------------------------------------------------------ final accounting
   clearInterval(sampleTimer);
@@ -760,12 +795,19 @@ try {
   report.ledger = { ...ledger, created: String(ledger.created), settled: String(ledger.settled), noops: String(ledger.noops), owedNow: String(ledger.owedNow), quarantinedAtEnd: parked.map(p => p.token) };
   report.workload = { sent: w.sent, failures: w.failures, launches: w.launches.length };
   report.duplicateActions = { onChainNoops: Number(ledger.noops), journalDuplicateIncluded: q<{ action_id: string; n: number }>("SELECT action_id, count(*) n FROM tx_journal WHERE state='included' GROUP BY action_id HAVING n > 1 LIMIT 50") };
-  report.lostActions = { owedAfterDrain: String(ledger.owedNow) };
+  // Owed work after the drain, by escrow and leg, split into active (keeper-reachable), quarantined by design
+  // (an uncleared p9_quarantine row: waiting for an operator) and harness-orphaned (see lib/accounting.ts).
+  const owed = await owedReport(w, new Set(parked.map(p => p.token)));
+  const inFlight = q<{ wallet: string; nonce: number; kind: string; state: string; targets: string; created_at: number }>(
+    "SELECT wallet, nonce, kind, state, targets, created_at FROM tx_journal WHERE state='pending' OR (state='included' AND settled=0) ORDER BY id LIMIT 50");
+  report.lostActions = { owedAfterDrain: String(ledger.owedNow), ...owedJson(owed), keeperInFlightAtEnd: inFlight };
   report.lanesAtEnd = await laneHealth();
   for (const l of report.lanesAtEnd as Awaited<ReturnType<typeof laneHealth>>) if (l.orphanedGap && !report.failures.some(f => f.what.includes(l.wallet)))
     fail("H", `lane ${l.wallet} is wedged at the end: an included transaction is no longer on chain (chain nonce ${l.chainNonce} < journal next ${l.journalNext})`, l);
   if (ledger.noops !== 0n) fail("H", `${ledger.noops} keeper transaction(s) found nothing owed on chain (duplicate actions)`, ledger.byContract);
-  if (ledger.owedNow !== 0n) fail("H", `${ledger.owedNow} raw units of work still owed after the drain (lost or stuck actions)`, ledger.byContract);
+  if (owed.active !== 0n) fail("H", `${owed.active} raw units of keeper-reachable work still owed after the drain (lost or stuck actions)`, { byLaunch: owed.byLaunch.filter(x => x.class === "active"), router: String(owed.router), desk: String(owed.desk), keeperInFlightAtEnd: inFlight });
+  if (owed.harness !== 0n) harnessError(`${owed.harness} raw units of dividends owed to holders with no canonical balance (a workload mint was dropped; no keeper can learn of these holders)`, owed.byLaunch.filter(x => x.orphanedDividends.length));
+  for (const x of owed.byLaunch) if (!x.legsMatch) harnessError(`escrow ${x.escrow}: owed legs do not sum to created - settled`, x);
 
   // gas per action type, from canonical receipts of keeper-wallet transactions
   const head = Number(await w.pub.getBlockNumber());

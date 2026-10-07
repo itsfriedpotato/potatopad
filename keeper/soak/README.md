@@ -49,7 +49,11 @@ Every mock counts work it was given (`created`), work the keeper settled (`settl
 nothing owed (`noops`).
 
 - **duplicate actions** = keeper no-ops on chain, plus journal action ids included more than once;
-- **lost actions** = created − settled on the canonical chain after the drain.
+- **lost actions** = created − settled on the canonical chain after the drain, attributed to escrow, launch and leg
+  (`soak/lib/accounting.ts`) and split three ways: **active** (keeper-reachable: any left is an H finding),
+  **quarantined by design** (an uncleared `p9_quarantine` row, waiting for an operator: reported, not a finding) and
+  **harness-orphaned** (a dividend owed to a holder with no canonical balance, which no keeper can learn of: a
+  harness error). The drain waits for active work only.
 
 ## Runtimes
 
@@ -165,7 +169,13 @@ Notes:
 
 - anvil **drops** the transactions of orphaned blocks, so a reorg here is harsher than a real chain, which usually
   re-includes them.
-- The registry reorgs pause mining around `anvil_reorg`, so the head cannot move between reading it and reorging.
+- The registry reorgs pause and quiesce the workload first (no workload transaction in an orphaned block: a dropped
+  `mint` whose holder is later accrued to is owed work no keeper can find, and a workload transaction left in the
+  pool across a reorg wedges the workload's nonce), pause mining around `anvil_reorg`, read the head raw
+  (`eth_blockNumber`; viem's `getBlockNumber` caches for 4 s and misapplied 6 of 20 overnight reorgs), verify the
+  result on chain and retry up to 3 times (`soak/lib/reorg.ts`). A reorg that still does not apply is a
+  **harness error** (`report.harnessErrors`), never a keeper finding; every reorg's `applied` and `attempts` are in
+  `results.reorgs`, totals in `results.reorgSummary`.
 - Discovery recovery is rate-limited (H22: a 4th within an hour refuses), so soak mode caps registry reorgs at
   3 per hour.
 
@@ -173,6 +183,6 @@ Notes:
 
 `soak/runs/<stamp>-<mode>/` (gitignored) holds:
 
-- `report.json`: guard, startup, results, ledger, duplicates, lost work, gas by action, RPC by method and hour,
+- `report.json`: guard, startup, results, findings (`failures`, keeper) and `harnessErrors` (the harness's own), ledger, duplicates, lost work, gas by action, RPC by method and hour,
   resources, keeper alerts, journal, loop failures, runtime events;
 - `events.jsonl`, `samples.jsonl` and `keeper.log`.
