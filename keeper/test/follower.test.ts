@@ -19,7 +19,7 @@ console.log('GK8: 10 source-pinned P6/P7 event kinds; live sample6 swaps/10block
 function fixture(){
  const store=Store.open(':memory:'),registry=new LaunchRegistry(store);registry.savePage([launch],launch.portal,1,1);
  let logs:Log[]=[],fail=false,reorg=false,gaps=0;
- const rpc={async request<T>(_m:string,params:unknown[]=[]):Promise<T>{const n=Number(BigInt(params[0] as string));return {hash:h(reorg?n+1:n)} as T;},async getLogs(filter:LogFilter){if(fail)throw Error('injected partial RPC');return logs.filter(l=>Number(BigInt(l.blockNumber))>=filter.fromBlock&&Number(BigInt(l.blockNumber))<=filter.toBlock&&l.topics[0]===filter.topics?.[0]);}};
+ const rpc={async request<T>(_m:string,params:unknown[]=[]):Promise<T>{const n=Number(BigInt(params[0] as string));return {hash:h(reorg?n+1:n)} as T;},async getLogs(filter:LogFilter){if(fail)throw Error('injected partial RPC');return logs.filter(l=>Number(BigInt(l.blockNumber))>=filter.fromBlock&&Number(BigInt(l.blockNumber))<=filter.toBlock&&(Array.isArray(filter.topics?.[0])?(filter.topics[0] as string[]).includes(l.topics[0]!):l.topics[0]===filter.topics?.[0]));}};
  const module=p6p7Follower(registry,()=>{gaps++;});
  return {store,registry,rpc,module,get gaps(){return gaps;},set logs(x:Log[]){logs=x;},set fail(x:boolean){fail=x;},set reorg(x:boolean){reorg=x;}};
 }

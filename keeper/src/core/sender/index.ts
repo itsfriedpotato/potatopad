@@ -91,6 +91,10 @@ export type RefusalReason = "send-off" | "lease-lost" | "halted" | "busy" | "no-
 export type SubmitResult =
   | { status: "refused"; reason: RefusalReason; detail: string }
   | { status: "submitted"; actionId: string; id: number; hash: string; nonce: number; send: SendStatus }
+  /** Audit B-L4 (step 3b): signed and journaled, but the broadcast was skipped (SEND switched off or the lease lost
+   * between signing and sending). The row is pending: the lane broadcasts its same raw on a later tick, or cancels it.
+   * Callers treat it as in flight, exactly like `submitted`; it is never retried elsewhere. */
+  | { status: "journaled-unsent"; actionId: string; id: number; hash: string; nonce: number }
   /** Never reached a node; the nonce is free and the work may be retried anywhere. */
   | { status: "dropped"; actionId: string; id: number; hash: string; nonce: number };
 
@@ -378,6 +382,10 @@ export class Lane {
         if (now > nonce && journal.atNonce(this.wallet, nonce).every((r) => r.state !== "included"))
           this.#foreign(nonce, `nonce ${nonce} was consumed while our transaction was being refused`, "second-sender");
         return { status: "dropped", actionId, id, hash: signed.hash, nonce };
+      }
+      if (row.broadcasts === 0 && row.send_attempts === 0) {
+        log.warn("signed and journaled, but not broadcast: sending was switched off or the lease was lost", { nonce, hash: signed.hash });
+        return { status: "journaled-unsent", actionId, id, hash: signed.hash, nonce };
       }
       return { status: "submitted", actionId, id, hash: signed.hash, nonce, send: row.send_status };
     } catch (e) {

@@ -206,7 +206,7 @@ export class HolderRuntime {
                 throw Error('holder source quarantined or inactive');
             const result = await submit(action);
             for (const job of selected)
-                this.db.defer(job.target, now + (result.status === 'submitted' ? 60000 : 30000));
+                this.db.defer(job.target, now + (result.status === 'submitted' || result.status === 'journaled-unsent' ? 60000 : 30000));
             return result;
         }
         catch (error) {

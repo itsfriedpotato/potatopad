@@ -28,6 +28,24 @@ export interface FollowModule {
     tokens(log: Log): string[];
     gap(): void;
 }
+/** Would `log` have been returned by `w`'s own eth_getLogs filter? (O-3: merged queries are filtered back per watch.) */
+export function matchesWatch(w: Watch, log: Log): boolean {
+    const addr = log.address.toLowerCase();
+    if (w.address !== undefined && !(Array.isArray(w.address) ? w.address : [w.address]).some(a => a.toLowerCase() === addr))
+        return false;
+    return w.topics.every((t, i) => t === null || (Array.isArray(t) ? t : [t]).some(x => x.toLowerCase() === log.topics[i]?.toLowerCase()));
+}
+/** O-3 (step 3b): every watch as ONE filter: the union of topic0s (and of addresses when every watch names one).
+ * Only watches that filter on topic0 alone can merge; anything else keeps its own query. */
+export function mergeWatches(watches: readonly Watch[]): Watch[] {
+    const mergeable = watches.filter(w => w.topics.length === 1 && w.topics[0] !== null && w.topics[0] !== undefined);
+    if (mergeable.length < 2)
+        return [...watches];
+    const topic0 = [...new Set(mergeable.flatMap(w => (Array.isArray(w.topics[0]) ? w.topics[0] : [w.topics[0] as string]).map(t => t.toLowerCase())))];
+    const addressed = mergeable.every(w => w.address !== undefined);
+    const address = addressed ? [...new Set(mergeable.flatMap(w => (Array.isArray(w.address) ? w.address : [w.address!]).map(a => a.toLowerCase())))] : undefined;
+    return [{ ...(address ? { address } : {}), topics: [topic0] }, ...watches.filter(w => !mergeable.includes(w))];
+}
 /** Event cursors and dirty marks commit atomically; acknowledging an old read
  * cannot erase a newer event. Startup/reorg gaps require the census backstop. */
 export class HeadFollower {
@@ -36,12 +54,17 @@ export class HeadFollower {
     readonly module: FollowModule;
     constructor(store: Store, rpc: Pick<RpcPool, 'request' | 'getLogs'>, module: FollowModule) { this.store = store; this.rpc = rpc; this.module = module; }
     async header(block: number): Promise<string> {
+        return (await this.#header(block)).hash;
+    }
+    async #header(block: number): Promise<{ hash: string; parent?: string }> {
         const h = await this.rpc.request<{
             hash: string;
+            parentHash?: string;
         } | null>('eth_getBlockByNumber', ['0x' + block.toString(16), false]);
         if (!h || !/^0x[0-9a-fA-F]{64}$/.test(h.hash))
             throw Error('missing follower block');
-        return h.hash.toLowerCase();
+        const parent = typeof h.parentHash === 'string' && /^0x[0-9a-fA-F]{64}$/.test(h.parentHash) ? h.parentHash.toLowerCase() : undefined;
+        return { hash: h.hash.toLowerCase(), ...(parent ? { parent } : {}) };
     }
     pending(limit = 40, now = Date.now()): Dirty[] {
         if (!Number.isSafeInteger(limit) || limit < 1)
@@ -108,25 +131,37 @@ export class HeadFollower {
         if (!Number.isSafeInteger(head) || head < 0 || !Number.isSafeInteger(maxSpan) || maxSpan < 1 || maxSpan > 1000)
             throw Error('invalid follower range');
         const key = `head:${this.module.name}`, old = getRuntime<Anchor>(this.store, key);
-        if (old && (head < old.block || await this.header(old.block) !== old.hash)) {
+        const reorged = () => {
             setRuntime(this.store, `lag:${this.module.name}`, null, now);
             this.module.gap();
-            throw Error('head follower reorg: reconciliation required');
-        }
+            return Error('head follower reorg: reconciliation required');
+        };
+        if (old && head < old.block)
+            throw reorged();
         if (!old)
             this.module.gap();
         const from = old ? old.block + 1 : head;
+        // O-8 (step 3b): with no new block there is nothing to read (a reorg at this height shows on the next block).
+        if (old && from > head) {
+            setRuntime(this.store, `lag:${this.module.name}`, 0, now);
+            return 0;
+        }
+        const to = Math.min(head, from + maxSpan - 1), top = await this.#header(to);
+        // O-8: one new block (the steady state) proves continuity by its parentHash; otherwise the anchor is re-read.
+        if (old && !(to === from && top.parent !== undefined ? top.parent === old.hash : await this.header(old.block) === old.hash))
+            throw reorged();
         if (from > head) {
             setRuntime(this.store, `lag:${this.module.name}`, 0, now);
             return 0;
         }
-        const to = Math.min(head, from + maxSpan - 1), hash = await this.header(to);
+        const hash = top.hash;
         if (head - from >= maxSpan)
             this.module.gap();
         const tokens = new Set<string>();
         try {
-            for (const watch of this.module.watches()) {
-                const filter: LogFilter = { ...watch, fromBlock: from, toBlock: to };
+            const watches = this.module.watches();
+            for (const query of mergeWatches(watches)) {
+                const filter: LogFilter = { ...query, fromBlock: from, toBlock: to };
                 const logs = await this.rpc.getLogs(filter);
                 if (!Array.isArray(logs))
                     throw Error('partial follower logs');
@@ -134,6 +169,9 @@ export class HeadFollower {
                     const block = Number(BigInt(log.blockNumber));
                     if (log.removed || !Number.isSafeInteger(block) || block < from || block > to)
                         throw Error('noncanonical follower log');
+                    // A merged query returns the union: keep only what one of the original filters would have returned.
+                    if (query.topics.length === 1 && !watches.some(w => matchesWatch(w, log)))
+                        continue;
                     for (const token of this.module.tokens(log)) {
                         if (!/^0x[0-9a-fA-F]{40}$/.test(token))
                             throw Error('invalid dirty token');

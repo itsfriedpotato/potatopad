@@ -203,6 +203,9 @@ try {
   const w = new Workload(anvil);
   const d = await w.deploy();
   logEvent("deployed", { ...d });
+  // Step 3b: the keeper batches per-pass reads through Multicall3, which Arc has; the soak chain carries Arc's exact code.
+  report.multicall3 = d.multicall3 ?? null;
+  if (!d.multicall3?.matchesArc) throw new Error(`soak Multicall3 does not match the code measured on Arc: ${JSON.stringify(d.multicall3)}`);
   const INITIAL = Number(a["initial-launches"]);
   for (let i = 0; i < INITIAL; i++) await w.launch();
   if (w.launches.length !== INITIAL) throw new Error(`only ${w.launches.length} of ${INITIAL} initial launches succeeded`);

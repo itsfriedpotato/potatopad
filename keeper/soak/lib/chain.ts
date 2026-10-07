@@ -11,6 +11,9 @@ import { createPublicClient, createWalletClient, decodeEventLog, encodeFunctionD
 import type { Abi, Address, Hex, PublicClient, WalletClient } from "viem";
 import { privateKeyToAccount, nonceManager } from "viem/accounts";
 import { ARTIFACT } from "./fidelity.ts";
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { ANVIL_ADDRESSES, ANVIL_CHAIN_ID, ANVIL_KEYS, assertLocalAnvil } from "./guard.ts";
 
 export const ROLES = {
@@ -62,7 +65,13 @@ export async function jsonRpc<T>(url: string, method: string, params: unknown[] 
 export interface Deployment {
   portal: Address; executor: Address; router: Address; registry: Address; desk: Address; hook: Address; quote: Address; manager: Address; identity: Address;
   deploymentBlock: number;
+  /** Step 3b: Multicall3 at the canonical address, as on Arc; sha256 of its runtime code. */
+  multicall3?: { address: Address; codeBytes: number; sha256: string; matchesArc: boolean };
 }
+
+/** Arc (5042), measured 2026-10-06 on two endpoints: eth_getCode at the canonical Multicall3 address. */
+export const MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11" as Address;
+export const ARC_MULTICALL3 = { codeBytes: 3808, sha256Prefix: "2756d7c52baee85c" };
 export interface LaunchInfo { token: Address; escrow: Address; poolId: Hex; salt: Hex; positionId: bigint; holders: Address[] }
 
 export class Workload {
@@ -98,9 +107,24 @@ export class Workload {
     const hook = await this.#deploy("SoakHook"), portal = await this.#deploy("SoakPortal", [hook, quote, ANVIL_ADDRESSES[ROLES.payee], manager]);
     const router = await this.#deploy("SoakRouter", [manager]), desk = await this.#deploy("SoakDesk");
     const executor = (await this.read<Address>(portal, "SoakPortal", "executor")).toLowerCase() as Address;
+    const multicall3 = await this.#multicall3();
     const deploymentBlock = Number(await this.pub.getBlockNumber());
-    this.d = { portal, executor, router, registry, desk, hook, quote, manager, identity, deploymentBlock };
+    this.d = { portal, executor, router, registry, desk, hook, quote, manager, identity, deploymentBlock, multicall3 };
     return this.d;
+  }
+
+  /**
+   * Step 3b: Arc has Multicall3 at the canonical address; anvil does not. Place the exact runtime code read from
+   * Arc (soak/artifacts/Multicall3.arc.json, eth_getCode on two endpoints, identical) at the same address.
+   */
+  async #multicall3(): Promise<NonNullable<Deployment["multicall3"]>> {
+    const art = JSON.parse(readFileSync(fileURLToPath(new URL("../artifacts/Multicall3.arc.json", import.meta.url)), "utf8")) as { runtime: Hex; sha256: string; codeBytes: number };
+    if (createHash("sha256").update(Buffer.from(art.runtime.slice(2), "hex")).digest("hex") !== art.sha256) throw new Error("Multicall3 artifact does not match its recorded sha256");
+    await this.anvil.rpc("anvil_setCode", [MULTICALL3, art.runtime]);
+    const code = await this.anvil.rpc<Hex>("eth_getCode", [MULTICALL3, "latest"]);
+    const sha256 = createHash("sha256").update(Buffer.from(code.slice(2), "hex")).digest("hex");
+    const codeBytes = (code.length - 2) / 2;
+    return { address: MULTICALL3, codeBytes, sha256, matchesArc: codeBytes === ARC_MULTICALL3.codeBytes && sha256.startsWith(ARC_MULTICALL3.sha256Prefix) };
   }
 
   read<T>(to: Address, contract: string, functionName: string, args: unknown[] = []): Promise<T> {

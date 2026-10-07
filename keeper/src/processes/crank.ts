@@ -38,6 +38,7 @@ import { isolate, isolatedUntil, recovered } from "../modules/p9/isolation.ts";
 import { observeP9Lanes, p9Snapshot, recordP9Plan } from "../modules/p9/status.ts";
 import { reconcileP9Receipts } from "../modules/p9/operations.ts";
 import { createP9Runtime } from "../modules/p9/runtime.ts";
+import { dispatchP9Plan } from "../modules/p9/dispatch.ts";
 const cfg = loadConfig(), ops = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? "");
 if (cfg.send && !ops.sendControlFile)
     throw new Error("sending requires a live sendControlFile");
@@ -69,7 +70,7 @@ try {
         throw new Error("p6p7 runtime currently uses PRD defaults; unknown params refused");
     const p6 = cfg.modules.p6p7 && cfg.modules.p6p7.mode !== "OFF" ? new P6P7Runtime(store, rpc) : undefined;
     const p8 = cfg.modules.p8 && cfg.modules.p8.mode !== "OFF" ? new P8Runtime(store, rpc, cfg.modules.p8.params, log) : undefined;
-    const p9 = cfg.modules.p9 && cfg.modules.p9.mode !== "OFF" ? createP9Runtime({ rpc, store, params: cfg.modules.p9.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as Address), maxGas: cfg.sender?.gas.maxGas ?? 30000000n }) : undefined;
+    const p9 = cfg.modules.p9 && cfg.modules.p9.mode !== "OFF" ? createP9Runtime({ rpc, store, params: cfg.modules.p9.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as Address), maxGas: cfg.sender?.gas.maxGas ?? 30000000n, multicall: cfg.rpc.multicall as Address | null, log }) : undefined;
     if (p9 && !ops.p9MonitorFile)
         throw new Error("P9 runtime requires explicit p9MonitorFile");
     const monitors = p9 ? createP9MonitorRuntime(p9.module, JSON.parse(readFileSync(ops.p9MonitorFile!, "utf8"))) : undefined;
@@ -121,6 +122,17 @@ try {
     const eligible = (address: string) => roles.get(address) === "crank" && (deferredWallets.get(address) ?? 0) <= Date.now() && wallets.some(w => w.address.toLowerCase() === address && w.balanceWei !== null && BigInt(w.balanceWei) >= effectiveFloor(w));
     const defer = (address: string) => { deferredWallets.set(address, Date.now() + 30000); };
     const idle = () => lanes.find(l => !l.halted && !l.hasPending() && eligible(l.wallet));
+    /** C-4: every idle, eligible crank lane, rotated so no lane is always first (lane 3 sent 0 in the step-1 soak). */
+    let laneRotation = 0;
+    const idleLanes = () => {
+        const all = lanes.filter(l => !l.halted && !l.hasPending() && eligible(l.wallet));
+        const k = all.length ? laneRotation++ % all.length : 0;
+        return [...all.slice(k), ...all.slice(0, k)];
+    };
+    /** A-1: a target whose work is pending, or included but not yet settled, is in flight. */
+    const inFlight = (target: string) => store.db.get(`SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE ${IN_FLIGHT("j")} AND t.value=? LIMIT 1`, target) !== undefined;
+    /** C-4: work included at a block after the plan's read block was done after we read the state: never re-sent. */
+    const doneAfter = (target: string, block: bigint) => store.db.get(`SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE j.state='included' AND j.block>? AND t.value=? LIMIT 1`, Number(block), target) !== undefined;
     const refused = (reason: "send-off" | "busy", detail: string): SubmitResult => ({ status: "refused", reason, detail });
     const submit = async (action: Action): Promise<SubmitResult> => {
         if (!control.allowed("p6p7") || action.module !== "p6p7")
@@ -181,7 +193,7 @@ try {
                 const plan = await p8.plan(launch, lane.wallet, block, "CRANK", true, "crank");
                 for (const action of plan.actions) {
                     const result = await lane.submit(action);
-                    if (result.status === "submitted") break;
+                    if (result.status === "submitted" || result.status === "journaled-unsent") break;
                     if (result.status === "refused" && result.reason === "underfunded") { defer(lane.wallet); break; }
                 }
             },
@@ -210,7 +222,8 @@ try {
                 const launches = p9.store.launches();
                 setRuntime(store, "p9:head", Number(block));
                 setRuntime(store, "p9:discovered-at", Date.now());
-                const total = await p9.reader.call<bigint>("Portal", p9.reader.portal!, "launchCount", [], block);
+                // O-9 (step 3b): discovery already read launchCount at this block; it is not read twice.
+                const total = p9.module.lastDiscovery?.block === block ? p9.module.lastDiscovery.total : await p9.reader.call<bigint>("Portal", p9.reader.portal!, "launchCount", [], block);
                 setRuntime(store, "p9:registry-expected", Number(total));
                 // Completeness counts recorded positions; a quarantined launch (H22c) is recorded or moved, never missing.
                 if (BigInt(p9.store.recordedCount(p9.reader.portal!)) !== total)
@@ -220,6 +233,12 @@ try {
                     setRuntime(store, "p9:planned-at", Date.now());
                     return;
                 }
+                // O-6 (step 3b): with sending on and every crank lane busy, nothing planned now could be sent: skip the
+                // plan (its reads) and leave the dirty marks where they are. Monitor-only keepers keep planning for /status.
+                const sendingP9 = control.allowed("p9") && lanes.some(l => roles.get(l.wallet) === "crank");
+                const lanesNow = sendingP9 ? idleLanes() : [];
+                if (sendingP9 && lanesNow.length === 0)
+                    return;
                 // C-2: every 4th pass is a round-robin pass, so dirty marks can never take every pass.
                 let dirty = ++p9Pass % 4 === 0 ? undefined : p9Head?.take();
                 // H22c: a quarantined launch's dirty mark is kept but waits; it is never acked by another launch's plan.
@@ -241,15 +260,19 @@ try {
                 }
                 if (!launch)
                     return;
-                const lane = idle(), wallet = lane?.wallet ?? ops.wallets.find(w => w.role === "crank")?.address as Address | undefined;
+                const wallet = lanesNow[0]?.wallet ?? ops.wallets.find(w => w.role === "crank")?.address as Address | undefined;
                 let plan: Awaited<ReturnType<typeof p9.module.plan>>;
                 try {
                     await p9.module.followHolders(launch, p9.deploymentBlock, block);
                     setRuntime(store, "p9:followed-at", Date.now());
-                    await observeP9Lanes(p9.module, launch, block);
-                    if (!wallet)
+                    // O-4/O-7 (step 3b): the lane observation runs alongside the plan, so its escrow reads share the plan's
+                    // batched requests (and its laneBudget reads are answered once per block).
+                    const observed = observeP9Lanes(p9.module, launch, block);
+                    if (!wallet) {
+                        await observed;
                         return;
-                    plan = await p9.module.plan(launch, wallet, block, p9.factories.candidates(launch.token));
+                    }
+                    [, plan] = await Promise.all([observed, p9.module.plan(launch, wallet, block, p9.factories.candidates(launch.token))]);
                 }
                 catch (error) {
                     // C-1/C-7: this launch alone is isolated with backoff and an alert; RPC unavailability rethrows.
@@ -262,33 +285,36 @@ try {
                 // G-4: the "last completed plan" marker; stale if every launch is isolated or the registry never completes.
                 setRuntime(store, "p9:planned-at", Date.now());
                 recordP9Plan(store, launch.token, plan.actions.flatMap(a => a.targets), Date.now(), plan.refused.map(r => r.target));
+                log.info("p9-plan", { token: launch.token, block, actions: plan.actions.length, refused: plan.refused.length });
+                // C-4: one action per idle lane, targets claimed before any await, in-flight and already-done work skipped.
+                let unsent: string[] = [];
+                if (lanesNow.length > 0) {
+                    const out = await dispatchP9Plan({
+                        actions: plan.actions.filter(a => !(ops.holderFile && a.kind === "claimDividendsFor")),
+                        lanes: lanesNow.map(l => ({ wallet: l.wallet, submit: (a: Action) => l.submit(a) })),
+                        isPending: inFlight,
+                        skip: a => doneAfter(a.targets[0]!, plan.block),
+                    });
+                    for (const w of out.underfunded) defer(w);
+                    unsent = out.unsent;
+                    if (out.submitted.length || out.refused.length)
+                        log.info("p9-dispatch", { token: launch.token, submitted: out.submitted, unsent: out.unsent.length, refused: out.refused.slice(0, 5) });
+                }
                 if (dirty) {
-                    if (plan.refused.length === 0) {
+                    if (plan.refused.length === 0 && unsent.length === 0) {
                         p9Head!.ack(dirty);
                         store.db.run("UPDATE alerts SET state='resolved',resolved_at=? WHERE key=? AND state='firing'", Date.now(), `p9:refusing:${dirty.token}`);
+                    }
+                    else if (plan.refused.length === 0) {
+                        // C-4: planned work left unsent this pass (more actions than idle lanes, or an action refused at
+                        // the lane): the mark is kept and is due again at once, ordered behind marks that waited longer.
+                        p9Head!.defer(dirty, Date.now());
                     }
                     else {
                         // C-2: a launch refused again and again backs off (30 s → 10 min) and alerts after 5 in a row.
                         const fails = p9Head!.backoff(dirty);
                         if (fails >= 5)
                             raiseAlert(store, log, `p9:refusing:${dirty.token}`, "warn", { token: dirty.token, fails, refused: plan.refused.slice(0, 5) });
-                    }
-                }
-                log.info("p9-plan", { token: launch.token, block, actions: plan.actions.length, refused: plan.refused.length });
-                if (!lane || !control.allowed("p9"))
-                    return;
-                for (const action of plan.actions) {
-                    if (ops.holderFile && action.kind === "claimDividendsFor")
-                        continue;
-                    // A-1: a target whose work is pending, or included but not yet settled, is in flight.
-                    if (store.db.get(`SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE ${IN_FLIGHT("j")} AND t.value=? LIMIT 1`, action.targets[0]!))
-                        continue;
-                    const result = await lane.submit(action);
-                    if (result.status === "submitted")
-                        break;
-                    if (result.status === "refused" && result.reason === "underfunded") {
-                        defer(lane.wallet);
-                        break;
                     }
                 }
             } } : {}),

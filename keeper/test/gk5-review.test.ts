@@ -82,8 +82,9 @@ test('module pause after journaling blocks initial/restart broadcasts despite gl
     rig=await Rig.open({chainId:ANVIL_CHAIN_ID,transport:wire.transport,urls:[{url:anvil.url,canSend:true}]});
     const lane=await rig.lane(0,{gate:module=>module==='ops'?ops:true,semanticVerifiers:{ops:nativeTopupVerifier},hooks:{afterInsert:()=>{ops=false;}}});
     const sent=await lane.submit(nativeTopup(recipient,1n));
-    assert.equal(sent.status,'submitted');
-    if(sent.status!=='submitted')throw Error('expected durable signed row');
+    // Audit B-L4 (step 3b): signed and journaled but not broadcast is reported as such, no longer as 'submitted'.
+    assert.equal(sent.status,'journaled-unsent');
+    if(sent.status!=='journaled-unsent')throw Error('expected durable signed row');
     assert.equal(rig.journal.get(sent.id)!.broadcasts,0);
     await lane.tick(); assert.equal(rig.journal.get(sent.id)!.broadcasts,0);
     const original=rig.journal.get(sent.id)!;

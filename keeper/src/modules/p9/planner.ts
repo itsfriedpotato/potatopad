@@ -30,6 +30,20 @@ export interface PoolCandidate {
     pool: Address;
     factory: Address;
 }
+/** At most `limit` of `fn` in flight at once; results in input order. Rejects with the first error. */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
+    const out: R[] = new Array(items.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (next < items.length) {
+            const i = next++;
+            out[i] = await fn(items[i]!, i);
+        }
+    }));
+    return out;
+}
+/** O-4 (step 3b): simulations in flight at once per plan (reads are batched separately). */
+export const SIMULATE_CONCURRENCY = 8;
 export class P9Planner {
     readonly reader: P9Reader;
     readonly store: P9Store;
@@ -130,14 +144,18 @@ export class P9Planner {
             throw Error('unknown CrankSkipped reason');
     }
     async dividends(l: Launch, wallet: Address, block: bigint, holders: readonly Address[]): Promise<SendAction[]> {
+        // O-4: every holder's two reads are issued together (one batched request), not two round trips per holder.
+        const floor = this.floor(l.quote);
+        const reads = await Promise.all(holders.map(holder => Promise.all([
+            this.reader.call<boolean>('Token', l.token, 'isExcluded', [holder], block),
+            this.reader.call<bigint>('Token', l.token, 'pendingOf', [holder], block),
+        ])));
         const out: SendAction[] = [];
-        for (const holder of holders) {
-            if (await this.reader.call<boolean>('Token', l.token, 'isExcluded', [holder], block))
-                continue;
-            const pending = await this.reader.call<bigint>('Token', l.token, 'pendingOf', [holder], block);
-            if (pending >= this.floor(l.quote))
+        holders.forEach((holder, i) => {
+            const [excluded, pending] = reads[i]!;
+            if (!excluded && pending >= floor)
                 out.push(p9Action('claimDividendsFor', l.escrow, [holder], `${l.token}:dividend:${holder}`, { holder, caller: wallet }));
-        }
+        });
         return out;
     }
     /** Bounded epoch pages; caller rotates the returned cursor forever so closed epochs remain claimable. */
@@ -147,21 +165,28 @@ export class P9Planner {
             startEpoch = 0n;
         const end = startEpoch + BigInt(this.policy.creatorEpochPage) - 1n < current ? startEpoch + BigInt(this.policy.creatorEpochPage) - 1n : current;
         const actions: SendAction[] = [];
-        for (let epoch = startEpoch; epoch <= end; epoch++) {
-            const [mode, , payees] = await this.reader.call<readonly [
-                number,
-                bigint,
-                Address[],
-                number[]
-            ]>('Escrow', l.escrow, 'epochInfo', [epoch], block);
+        // O-4: the page's epochInfo reads together, then every leg's legOwed together (batched); same order as before.
+        const epochs: bigint[] = [];
+        for (let epoch = startEpoch; epoch <= end; epoch++)
+            epochs.push(epoch);
+        const infos = await Promise.all(epochs.map(epoch => this.reader.call<readonly [
+            number,
+            bigint,
+            Address[],
+            number[]
+        ]>('Escrow', l.escrow, 'epochInfo', [epoch], block)));
+        const legs = await Promise.all(epochs.map((epoch, i) => infos[i]![0] === 2 ? Promise.resolve([]) : Promise.all(infos[i]![2].map((_, leg) => this.reader.call<readonly [
+            Address,
+            number,
+            bigint
+        ]>('Escrow', l.escrow, 'legOwed', [epoch, BigInt(leg)], block)))));
+        for (let i = 0; i < epochs.length; i++) {
+            const epoch = epochs[i]!;
+            const [mode, , payees] = infos[i]!;
             if (mode === 2)
                 continue; // IdentityClaims pays the identity; no keeper claim action.
             for (let leg = 0; leg < payees.length; leg++) {
-                const [payee, , owed] = await this.reader.call<readonly [
-                    Address,
-                    number,
-                    bigint
-                ]>('Escrow', l.escrow, 'legOwed', [epoch, BigInt(leg)], block);
+                const [payee, , owed] = legs[i]![leg]!;
                 // C-1: a CLOSED epoch can still name a keeper wallet after the Safe recovered the leg
                 // (legOwed reads the epoch snapshot). The keeper never claims to itself (R-CR-7): skip
                 // that leg and keep rotating the cursor. The CURRENT epoch's payees are payeesOf, which
@@ -179,20 +204,21 @@ export class P9Planner {
     }
     async treasury(l: Launch, block: bigint): Promise<SendAction[]> {
         const a = this.addresses, out: SendAction[] = [];
-        const due = await Promise.all(['owedTreasury', 'poolForfeitOwed', 'dividendSurplusOwed'].map(name => this.reader.call<bigint>('Escrow', l.escrow, name, [], block)));
-        if (due.reduce((x, y) => x + y, 0n) >= this.floor(l.quote))
-            out.push(p9Action('pushTreasury', l.escrow, [], `${l.token}:treasury`, {}));
-        const manager = await this.reader.call<Address>('FeeRouter', a.router, 'poolManager', [], block);
-        const claims = await this.external<bigint>(manager, 'function balanceOf(address,uint256) view returns (uint256)', 'balanceOf', [a.router, BigInt(l.quote)], block);
-        if (claims >= this.floor(l.quote))
-            out.push(p9Action('redeem', a.router, [l.quote], `router:redeem:${l.quote}`, { quote: l.quote }));
-        const [balance, allocated] = await Promise.all([
+        // O-4: the independent reads together (one batched request), then the ones that depend on them.
+        const [due0, due1, due2, manager, balance, allocated, quoteKind] = await Promise.all([
+            ...['owedTreasury', 'poolForfeitOwed', 'dividendSurplusOwed'].map(name => this.reader.call<bigint>('Escrow', l.escrow, name, [], block)),
+            this.reader.call<Address>('FeeRouter', a.router, 'poolManager', [], block),
             this.external<bigint>(l.quote, 'function balanceOf(address) view returns (uint256)', 'balanceOf', [a.router], block),
             this.reader.call<bigint>('FeeRouter', a.router, 'allocated', [l.quote], block),
-        ]);
-        if (balance > allocated && balance - allocated >= this.floor(l.quote))
+            this.reader.call<number>('QuoteRegistry', a.quoteRegistry, 'kind', [l.quote], block),
+        ] as const);
+        if ((due0 as bigint) + (due1 as bigint) + (due2 as bigint) >= this.floor(l.quote))
+            out.push(p9Action('pushTreasury', l.escrow, [], `${l.token}:treasury`, {}));
+        const claims = await this.external<bigint>(manager as Address, 'function balanceOf(address,uint256) view returns (uint256)', 'balanceOf', [a.router, BigInt(l.quote)], block);
+        if (claims >= this.floor(l.quote))
+            out.push(p9Action('redeem', a.router, [l.quote], `router:redeem:${l.quote}`, { quote: l.quote }));
+        if ((balance as bigint) > (allocated as bigint) && (balance as bigint) - (allocated as bigint) >= this.floor(l.quote))
             out.push(p9Action('distribute', a.router, [l.quote], `router:distribute:${l.quote}`, { token: l.quote }));
-        const quoteKind = await this.reader.call<number>('QuoteRegistry', a.quoteRegistry, 'kind', [l.quote], block);
         const assets: Address[] = [l.quote];
         if (quoteKind === 1) {
             const [parts] = await this.reader.call<readonly [Address[], bigint[]]>(
@@ -202,26 +228,27 @@ export class P9Planner {
         } else if (quoteKind !== 0) throw Error('unknown quote kind');
         // Basket distribute() unwraps into constituent allocations. These remain
         // withdrawable after the basket itself has no balance or pending amount.
-        for (const asset of new Set(assets.map(x => x.toLowerCase() as Address))) {
-            for (const leg of [0, 1]) {
-                const pending = await this.reader.call<bigint>('FeeRouter', a.router, 'pending', [leg, asset], block);
-                if (pending >= this.floor(asset))
-                    out.push(p9Action('withdraw', a.router, [leg, asset], `router:withdraw:${leg}:${asset}`, { leg, token: asset }));
-            }
-        }
+        const pairs = [...new Set(assets.map(x => x.toLowerCase() as Address))].flatMap(asset => [0, 1].map(leg => [asset, leg] as const));
+        const pendings = await Promise.all(pairs.map(([asset, leg]) => this.reader.call<bigint>('FeeRouter', a.router, 'pending', [leg, asset], block)));
+        pairs.forEach(([asset, leg], i) => {
+            if (pendings[i]! >= this.floor(asset))
+                out.push(p9Action('withdraw', a.router, [leg, asset], `router:withdraw:${leg}:${asset}`, { leg, token: asset }));
+        });
         return out;
     }
     async desk(l: Launch, block: bigint, timestamp: bigint): Promise<SendAction[]> {
         const out: SendAction[] = [];
-        for (const id of await this.reader.call<bigint[]>('TakeoverDesk', this.addresses.desk, 'pendingOf', [l.token], block)) {
-            const app = await this.reader.call<{
+        const ids = await this.reader.call<bigint[]>('TakeoverDesk', this.addresses.desk, 'pendingOf', [l.token], block);
+        const apps = await Promise.all(ids.map(id => this.reader.call<{
                 token: Address;
                 appliedAt: bigint;
                 status: number;
                 snap: {
                     lapse: bigint;
                 };
-            }>('TakeoverDesk', this.addresses.desk, 'applicationOf', [id], block);
+            }>('TakeoverDesk', this.addresses.desk, 'applicationOf', [id], block)));
+        for (const [i, id] of ids.entries()) {
+            const app = apps[i]!;
             if (app.token.toLowerCase() !== l.token.toLowerCase())
                 throw Error('application token mismatch');
             if (app.status === 1 && timestamp >= app.appliedAt + app.snap.lapse)
@@ -231,10 +258,13 @@ export class P9Planner {
     }
     async singletonActions(block: bigint): Promise<SendAction[]> {
         const actions: SendAction[] = [];
-        const owed = await this.reader.call<bigint>('TakeoverDesk', this.addresses.desk, 'routerFeesOwed', [], block);
+        const [owed, nativeHex] = await Promise.all([
+            this.reader.call<bigint>('TakeoverDesk', this.addresses.desk, 'routerFeesOwed', [], block),
+            this.reader.rpc.request<Hex>('eth_getBalance', [this.addresses.router, `0x${block.toString(16)}`]),
+        ]);
         if (owed > 0n)
             actions.push(p9Action('withdrawRouterFees', this.addresses.desk, [], 'desk:routerFees', {}));
-        const native = BigInt(await this.reader.rpc.request<Hex>('eth_getBalance', [this.addresses.router, `0x${block.toString(16)}`]));
+        const native = BigInt(nativeHex);
         if (native % 1000000000000n > 0n)
             actions.push(p9Action('sweepNativeDust', this.addresses.router, [], 'router:nativeDust', {}));
         return actions;

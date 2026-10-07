@@ -34,6 +34,7 @@ function addr(v: string): Address {
 export class P9Reader {
     readonly rpc: ReadRpc;
     readonly portal: Address | undefined;
+    #portalHasCode = false;
     constructor(rpc: ReadRpc, portal?: Address) {
         this.rpc = rpc;
         this.portal = portal === undefined ? undefined : addr(portal);
@@ -51,9 +52,13 @@ export class P9Reader {
             throw Error('invalid discovery page');
         if (!this.portal)
             return { status: 'not-configured' as const, total: 0n, next: 0n, launches: [] as Launch[], block };
-        const code = await this.rpc.request<Hex>('eth_getCode', [this.portal, `0x${block.toString(16)}`]);
-        if (code === '0x')
-            throw Error('configured Portal 9 address has no code');
+        // O-9 (step 3b): a deployed portal does not lose its code: checked until it is seen once, not on every pass.
+        if (!this.#portalHasCode) {
+            const code = await this.rpc.request<Hex>('eth_getCode', [this.portal, `0x${block.toString(16)}`]);
+            if (code === '0x')
+                throw Error('configured Portal 9 address has no code');
+            this.#portalHasCode = true;
+        }
         const total = await this.call<bigint>('Portal', this.portal, 'launchCount', [], block);
         if (start > total)
             throw Error('launch count regressed; rebuild registry from canonical block');

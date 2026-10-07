@@ -1,4 +1,6 @@
 import { highWaterRpc, windowedReadRpc } from './rpc.ts';
+import { BatchingRpc } from '../../core/rpc/batcher.ts';
+import type { Logger } from '../../core/log/index.ts';
 import type { RpcPool } from '../../core/rpc/pool.ts';
 import { P9FactoryFollower } from './factories.ts';
 import type { FactoryConfig } from './factories.ts';
@@ -19,6 +21,9 @@ export function createP9Runtime(input: {
     params: unknown;
     wallets: readonly Address[];
     maxGas: bigint;
+    /** O-4 (step 3b): Multicall3 address for per-pass read batching; null or absent disables it. */
+    multicall?: Address | null;
+    log?: Logger;
 }) {
     const p = input.params;
     if (!p || typeof p !== 'object' || Array.isArray(p)) throw Error('P9 params required');
@@ -46,7 +51,8 @@ export function createP9Runtime(input: {
             throw Error('invalid/duplicate P9 floor address');
         floorRaw[quote.toLowerCase()] = integer(value, 'floorRaw');
     }
-    const rpc = highWaterRpc(windowedReadRpc(input.rpc));
+    const windowed = windowedReadRpc(input.rpc);
+    const rpc = highWaterRpc(input.multicall ? new BatchingRpc(windowed, input.multicall, input.log) : windowed);
     const reader = new P9Reader(rpc, address('portal'));
     const store = new P9Store(input.store);
     const addresses = {

@@ -196,7 +196,7 @@ function fakeLane(wallet: string, log: string[], delayMs = 5) {
     } };
 }
 
-test('AUDIT C-4: a pass with 3 idle lanes and 3 ready actions on 3 launches submits 3, one per lane', { skip: RUN ? false : 'AUDIT C-4: repro, un-skip in step 3' }, async () => {
+test('AUDIT C-4: a pass with 3 idle lanes and 3 ready actions on 3 launches submits 3, one per lane', async () => {
     const { dispatchP9Plan } = await seam();
     const sent: string[] = [];
     const out = await dispatchP9Plan({ actions: [crank(1), crank(2), crank(3)], lanes: ['l1', 'l2', 'l3'].map(w => fakeLane(w, sent)), isPending: () => false });
@@ -205,7 +205,7 @@ test('AUDIT C-4: a pass with 3 idle lanes and 3 ready actions on 3 launches subm
     assert.deepEqual(out.unsent, []);
 });
 
-test('AUDIT C-4: multi-lane dispatch never sends one target twice and reports unsent work so the dirty mark is kept', { skip: RUN ? false : 'AUDIT C-4: repro, un-skip in step 3' }, async () => {
+test('AUDIT C-4: multi-lane dispatch never sends one target twice and reports unsent work so the dirty mark is kept', async () => {
     const { dispatchP9Plan } = await seam();
     const sent: string[] = [];
     const dup = crank(1), pendingElsewhere = crank(2);

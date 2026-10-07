@@ -5,6 +5,7 @@ import { p9Verifier, verifyP9 } from './receipts.ts';
 import type { OutcomeDetail } from './receipts.ts';
 import type { ReceiptLike } from '../../core/verify/index.ts';
 import { P9Planner } from './planner.ts';
+import { mapLimit, SIMULATE_CONCURRENCY } from './planner.ts';
 import type { PoolCandidate } from './planner.ts';
 import type { Launch, Log } from './read.ts';
 import { event } from './abi.ts';
@@ -12,19 +13,38 @@ import { canonicalJson } from './persistence.ts';
 import { admitReorgRecovery, settleReorgAlert } from './reorg.ts';
 import { activeP9Quarantine, applyP9Clear, isP9Quarantined, quarantineP9Position } from './quarantine.ts';
 import { clearRequests, P9_MODULE, refuseClear } from '../../core/registry/quarantine.ts';
+/** O-8 (step 3b): how long a header read may be reused by a later read of the same block in the same pass. */
+export const HEADER_CACHE_MS = 2_000;
 export class P9Module {
     readonly planner: P9Planner;
+    /** O-9 (step 3b): launchCount as read by the last discovery, so a pass reads it once. */
+    lastDiscovery: { block: bigint; total: bigint } | undefined;
+    readonly #headers = new Map<bigint, { h: { hash: Hex; timestamp: Hex }; at: number }>();
     constructor(planner: P9Planner) { this.planner = planner; }
-    async header(block: bigint): Promise<{
+    /**
+     * A canonical header. O-8: a header read in the last HEADER_CACHE_MS is reused, EXCEPT where `fresh` is set:
+     * every reorg check of a recorded anchor, and the after-read of every "read, then check the block did not
+     * change" pair, is always a new read. Only reads of the pass's own block before it is used are shared.
+     */
+    async header(block: bigint, fresh = false): Promise<{
         hash: Hex;
         timestamp: Hex;
     }> {
+        const now = Date.now(), hit = this.#headers.get(block);
+        if (!fresh && hit && now - hit.at < HEADER_CACHE_MS)
+            return hit.h;
         const h = await this.planner.reader.rpc.request<{
             hash: Hex;
             timestamp: Hex;
         } | null>('eth_getBlockByNumber', [`0x${block.toString(16)}`, false]);
         if (!h || !/^0x[0-9a-fA-F]{64}$/.test(h.hash))
             throw Error('missing canonical block');
+        // A fresh read that disagrees with the cache means the chain changed under us: nothing cached is kept.
+        if (hit && hit.h.hash.toLowerCase() !== h.hash.toLowerCase())
+            this.#headers.clear();
+        this.#headers.set(block, { h, at: now });
+        if (this.#headers.size > 64)
+            for (const [k, v] of this.#headers) if (now - v.at >= HEADER_CACHE_MS || this.#headers.size > 64) this.#headers.delete(k);
         return h;
     }
     async discover(block: bigint, pageSize = 100): Promise<Launch[]> {
@@ -35,14 +55,15 @@ export class P9Module {
         if (anchor) {
             if (block < BigInt(anchor.block))
                 throw Error('discovery head regressed');
-            if ((await this.header(BigInt(anchor.block))).hash.toLowerCase() !== anchor.block_hash)
+            if ((await this.header(BigInt(anchor.block), true)).hash.toLowerCase() !== anchor.block_hash)
                 await this.reanchor(anchor, block);
         }
         const head = await this.header(block), start = store.cursor(reader.portal), page = await reader.discover(block, start, pageSize);
         if (page.status !== 'configured')
             throw Error('portal configuration changed');
-        if ((await this.header(block)).hash !== head.hash)
+        if ((await this.header(block, true)).hash !== head.hash)
             throw Error('discovery block changed');
+        this.lastDiscovery = { block, total: page.total };
         store.savePage(reader.portal, start, page.total, page.launches, block, head.hash);
         settleReorgAlert(store.store, 'discovery', reader.portal);
         return page.launches;
@@ -74,7 +95,7 @@ export class P9Module {
             fresh.push(...page.launches);
             start = page.next;
         }
-        if ((await this.header(block)).hash !== head.hash)
+        if ((await this.header(block, true)).hash !== head.hash)
             throw Error('discovery block changed');
         if (known.some((k, i) => k.idx !== i))
             throw Error('recorded P9 positions are not contiguous');
@@ -118,7 +139,7 @@ export class P9Module {
             const head = await this.header(block);
             // The recorded positions are only comparable with a chain on which the anchor is canonical;
             // otherwise the next discovery pass re-anchors (and quarantines) first. Stay pending.
-            if ((await this.header(BigInt(anchor.block))).hash.toLowerCase() !== anchor.block_hash)
+            if ((await this.header(BigInt(anchor.block), true)).hash.toLowerCase() !== anchor.block_hash)
                 continue;
             const total = await reader.call<bigint>('Portal', reader.portal!, 'launchCount', [], block);
             if (BigInt(req.idx) >= total) {
@@ -129,7 +150,7 @@ export class P9Module {
             if (BigInt(req.idx) >= store.cursor(reader.portal!))
                 continue;
             const page = await reader.discover(block, BigInt(req.idx), 1);
-            if ((await this.header(block)).hash !== head.hash)
+            if ((await this.header(block, true)).hash !== head.hash)
                 throw Error('quarantine clear block changed');
             applyP9Clear(store.store, req, page.launches[0], Number(block), now);
         }
@@ -141,7 +162,7 @@ export class P9Module {
         let old = store.scan(l.token);
         if (old && to < BigInt(old.block))
             throw Error('holder head regressed');
-        if (old && (await this.header(BigInt(old.block))).hash.toLowerCase() !== old.block_hash) {
+        if (old && (await this.header(BigInt(old.block), true)).hash.toLowerCase() !== old.block_hash) {
             // H22: rescan from the deployment block. Only one hash per token is kept, so the
             // depth of the reorg is unknown; membership is a retained superset, so this only adds.
             const orphaned = old;
@@ -152,7 +173,7 @@ export class P9Module {
         while (from <= to) {
             const end = from + maxSpan - 1n < to ? from + maxSpan - 1n : to, header = await this.header(end);
             const logs = await reader.rpc.request<Log[]>('eth_getLogs', [{ address: l.token, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${end.toString(16)}`, topics: [toEventSelector(event('Token', 'Transfer'))] }]);
-            if ((await this.header(end)).hash !== header.hash)
+            if ((await this.header(end, true)).hash !== header.hash)
                 throw Error('holder block changed');
             store.applyTransfers(l.token, from, end, header.hash, logs, deploymentBlock);
             from = end + 1n;
@@ -170,34 +191,48 @@ export class P9Module {
         if (!launches.some(x => x.token.toLowerCase() === l.token.toLowerCase() && x.escrow.toLowerCase() === l.escrow.toLowerCase()))
             throw Error('unregistered launch');
         // C-1/C-3: R-CR-7 for THIS launch (its creator and payees against every keeper wallet), not all of them.
-        await p.assertWallets([l], block);
-        const timestamp = BigInt((await this.header(block)).timestamp);
+        // It completes before any candidate is built; the header read rides along (O-4: one round trip, not two).
+        const [, header] = await Promise.all([p.assertWallets([l], block), this.header(block)]);
+        const timestamp = BigInt(header.timestamp);
         const row = p.store.store.db.get<{
             next_epoch: string;
         }>('SELECT next_epoch FROM p9_epoch_cursors WHERE token=?', l.token.toLowerCase());
-        const creators = await p.creators(l, wallet, block, BigInt(row?.next_epoch ?? '0'));
-        const candidates = [...await p.cranks(l, wallet, block), ...await p.dividends(l, wallet, block, p.store.holders(l.token)), ...creators.actions, ...await p.treasury(l, block), ...await p.desk(l, block, timestamp), ...await p.singletonActions(block), ...await p.markPools(pools, block)];
+        // O-4 (step 3b): the duties read independently, so their reads go out together and are batched; the
+        // candidate order is the same as when they ran one after another.
+        const [creators, cranks, dividends, treasury, desk, singletons, marks] = await Promise.all([
+            p.creators(l, wallet, block, BigInt(row?.next_epoch ?? '0')), p.cranks(l, wallet, block), p.dividends(l, wallet, block, p.store.holders(l.token)),
+            p.treasury(l, block), p.desk(l, block, timestamp), p.singletonActions(block), p.markPools(pools, block),
+        ]);
+        const candidates = [...cranks, ...dividends, ...creators.actions, ...treasury, ...desk, ...singletons, ...marks];
         const actions: SendAction[] = [], refused: {
             target: string;
             reason: string;
         }[] = [];
         const seen = new Set<string>();
-        for (const action of candidates) {
+        const unique = candidates.filter(action => {
             const target = action.targets[0]!;
             if (seen.has(target))
-                continue;
+                return false;
             seen.add(target);
+            return true;
+        });
+        // O-4: the proving simulations run SIMULATE_CONCURRENCY at a time; verdicts are applied in candidate order.
+        const verdicts = await mapLimit(unique, SIMULATE_CONCURRENCY, async (action) => {
             try {
                 p9Verifier.validate(action, wallet);
-                if (await p.verified(action, wallet, block))
-                    actions.push(action);
-                else
-                    refused.push({ target, reason: 'simulation did not prove completion' });
+                return await p.verified(action, wallet, block) ? undefined : 'simulation did not prove completion';
             }
             catch (error) {
-                refused.push({ target, reason: String(error) });
+                return String(error);
             }
-        }
+        });
+        unique.forEach((action, i) => {
+            const reason = verdicts[i];
+            if (reason === undefined)
+                actions.push(action);
+            else
+                refused.push({ target: action.targets[0]!, reason });
+        });
         p.store.store.db.run('INSERT INTO p9_epoch_cursors(token,next_epoch) VALUES(?,?) ON CONFLICT(token) DO UPDATE SET next_epoch=excluded.next_epoch', l.token.toLowerCase(), creators.nextEpoch.toString());
         return { actions, refused, block };
     }

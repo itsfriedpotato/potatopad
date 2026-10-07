@@ -96,7 +96,7 @@ try {
             const plan = await p8.plan(launch, lane.wallet, block, 'CRANK', true, 'holders');
             for (const action of plan.actions) {
                 const result = await lane.submit(action);
-                if (result.status === 'submitted') break;
+                if (result.status === 'submitted' || result.status === 'journaled-unsent') break;
                 if (result.status === 'refused' && result.reason === 'underfunded') { deferred.set(lane.wallet, Date.now() + 30000); break; }
             }
         }, policy.intervalMs, abort.signal, log)] : []),

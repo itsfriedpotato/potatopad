@@ -48,7 +48,7 @@ export async function dispatch(deps: DispatchDeps, lane: PlanningLane = 'normal'
             throw new Error('missing registry target'); return { row, launch }; }));
         const result = await deps.submit(action);
         for (const row of selected) {
-            if (result.status === 'submitted')
+            if (result.status === 'submitted' || result.status === 'journaled-unsent')
                 deps.planner.markSubmitted(row, now);
             else
                 deps.planner.requeue(row.id, now + 1000, result.status === 'refused' ? result.reason : 'dropped');
