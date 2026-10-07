@@ -1,9 +1,9 @@
 # Portal 9 (the V6 line): spec
 
-**The spec is [`ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md`](ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md), version v2.26.** Its §0.18 records M's 2026-10-06 rulings (gas estimates, no relayer, Permit2 in v1, trading UI, IA3-005, Zap address source) and closes Q-26-1 (no separate USDC/ARGUS Zap buy limitation; see v2.16 R12 Q6 / IA2 U-1); §0.17 reconciles post-audit fixes and recorded decisions into the requirement body; §0.16 preserves the initial audit triage. Earlier versions remain history. G-IA is determined by IA-V-C2, not by the version bump.
+**The spec is [`ARGUS_PORTAL9_PRD_FINAL_v2.27_2026-10-07.md`](ARGUS_PORTAL9_PRD_FINAL_v2.27_2026-10-07.md), version v2.27, the hand-off spec.** Its §0.19 reconciles the spec with the hand-off records (documentation only): identity signers option A written into the signer passages; the deploy runbook's recorded steps (sell-back by hand, `etherscan-launch`, signer set before the checker, A4 after the unpause, Safe-check numbering, RPCs as environment variables, `$AUDIT`, the panel sell as live acceptance); stale rows fixed (§0 item 7's cap, §8.1's Zap-buy question, §13 E3b); IA2 Q7 and P1b Q-B8 / Q-B12 written in; five open questions for M (Q-27-1…5). §0.18 records M's 2026-10-06 rulings; §0.17 reconciles post-audit fixes; §0.16 preserves the initial audit triage. Earlier versions remain history. G-IA is determined by IA-V-C2, not by the version bump.
 
 - **§0 of the spec is the open-items list.** Anything not listed there is decided and is built as written. §13 gives the DECIDED / PROVISIONAL / OPEN status of each engineering item.
-- Written on **2026-10-06** from v2.25 (documentation only) and copied byte-identically to `~/Desktop/Agent Mac/outputs/`. Edited in place the same day, without a version bump, to close Q-26-1 (M's ruling; §0.18 item 4, the Q-26-1 row, the header and Appendix A only). Size 245,291 bytes. SHA-256 `ff0d93a5b090b91a1d1738bfa6ddb90902bbea972cc5c1ed8fea2743c931e6e7` (was 244,535 bytes, `cbbff72b167d2b166a98e98c03c96e25326cb278cb81590430ed60423bf80e21`, before the Q-26-1 edit).
+- Written on **2026-10-07** from v2.26 (documentation only; session (m)) and copied byte-identically to `~/Desktop/Agent Mac/outputs/`. Size 266,150 bytes. SHA-256 `e2e48ba9f155dc2a5a0bd2e262134e5275239e4969b896f30ab988b7b76d1c95`. Fact-checked by two fresh read-only reviewer rounds (round 1: 0 High, 3 Medium, 11 Low; round 2: 0 High, 1 Medium, 4 Low; all fixed). `tools/check-reqs --strict` passes against it.
 - Do not edit a spec here. A new version is copied in as a new file and this README is updated to point at it.
 - Requirement IDs (`R-HOOK-3`, `R-ESC-7`, …) are stable. Cite them in tests, NatSpec and PR titles.
 - **Names the spec does not give** (v2.9 header): the builder names them in each phase and lists every new name in the phase report; once merged they are part of the spec.
@@ -12,6 +12,7 @@
 
 | File | Version | Role | Size | SHA-256 |
 |---|---|---|---|---|
+| `ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md` | v2.26 | M's 2026-10-06 rulings (§0.18) and Q-26-1 closed, kept for history | 245,291 bytes | `ff0d93a5b090b91a1d1738bfa6ddb90902bbea972cc5c1ed8fea2743c931e6e7` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.25_2026-10-06.md` | v2.25 | Post-internal-audit reconciliation (§0.17), kept for history | 234,945 bytes | `e0c05fd05b92dc258cf903c2f9dad374e0006e704aac30849e32680319624cce` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.24_2026-10-04.md` | v2.24 | Internal-audit triage, preserved | 222,254 bytes | `3a9c5bf5b2c0a51c6d32365099f12e95d7788392ae330663cdc0a5fe7a72923b` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.23_2026-10-04.md` | v2.23 | The internal-audit (IA-0 to IA-3) spec: §0.15 answers the full-line follow-up (R16d) and canary follow-up (R17d) questions, kept for history | 213,538 bytes | `791471c64d26f882c8e2400a30a28f07841ddae5662b11f4bfc4af28dda77882` |
@@ -31,7 +32,7 @@
 | `ARGUS_PORTAL9_PRD_FINAL_v2.9_2026-10-02.md` | v2.9 | The Phase 1a (P1a) spec, kept for history | 142,799 bytes | `5e847aff041e875b5c18e104a3331825a90df4a5ccaa3b8897ac76ca51b660f3` |
 | `ARGUS_PORTAL9_PRD_FINAL_v2.8_2026-10-02.md` | v2.8 | The Phase 0 (P0) spec, kept for history | 139,492 bytes | `0e1c66a368c0e42f5f4cd590f79425724340943d0b750bd038560142cce05aa6` |
 
-These are history only and are not in this folder: `ARGUS_PORTAL9_PRD_v2_2026-10-01.md`, its changes addendum, and `ARGUS_PORTAL9_OPEN_ITEMS_2026-10-02.md` (the v2.8 header supersedes all three). Every row above, v2.8 to v2.23 with none missing, is `cmp` identical to its copy in `~/Desktop/Agent Mac/outputs/` (checked IA-0, v2.23 re-checked IA-R3; v2.18 and v2.21 were copied in R16d, v2.22 in R16d, v2.23 in IA-0 and v2.24 in IA-R3). The current spec, v2.26, is described at the top of this file.
+These are history only and are not in this folder: `ARGUS_PORTAL9_PRD_v2_2026-10-01.md`, its changes addendum, and `ARGUS_PORTAL9_OPEN_ITEMS_2026-10-02.md` (the v2.8 header supersedes all three). Every row above, v2.8 to v2.23 with none missing, is `cmp` identical to its copy in `~/Desktop/Agent Mac/outputs/` (checked IA-0, v2.23 re-checked IA-R3; v2.18 and v2.21 were copied in R16d, v2.22 in R16d, v2.23 in IA-0 and v2.24 in IA-R3). v2.26 is `cmp` identical to its `outputs/` copy (re-checked (m)). The current spec, v2.27, is described at the top of this file.
 
 Other files in this folder:
 

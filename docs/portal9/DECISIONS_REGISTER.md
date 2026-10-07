@@ -1,8 +1,10 @@
 # Argus Portal 9: decisions register
 
-- **Date:** 2026-10-07 (session (l)). **Written on:** `codex/argus-portal9-integration` (PR #143). Docs only.
+- **Date:** 2026-10-07 (session (l); spec citations repointed to v2.27 in session (m)). **Written on:** `codex/argus-portal9-integration` (PR #143). Docs only.
 - **What this is.** Every decision taken during the build that changes, adds to, or fills a gap in the PRD (spec
-  v2.26, `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md`), across PR #143 (contracts, deploy tooling,
+  v2.26, `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md`; since (m) the spec is v2.27,
+  `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.27_2026-10-07.md`, whose §0.19 writes the recorded decisions below into the
+  requirement body), across PR #143 (contracts, deploy tooling,
   audit), PR #144 (site, indexers, claim monitor, integrations) and PR #142 (Global Keeper). It exists so **Potato can
   review what was decided and change anything he disagrees with**. Each entry says how to change it.
 - **Where this file and a cited file differ, the cited file wins.** Report the difference.
@@ -36,7 +38,8 @@ record, alternatives, reason, risk accepted, and where it lives.
 - **SPEC**: a spec edit only (wording).
 
 **Citations.** Line numbers are at these heads:
-- `SPEC` = `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md`; `RB` = `docs/portal9/deploy/DEPLOY_RUNBOOK.md`;
+- `SPEC` = `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.27_2026-10-07.md` (since (m); every `SPEC:` line was remapped
+  from v2.26 by a line diff; where a cited passage was rewritten in v2.27 the line is its new start); `RB` = `docs/portal9/deploy/DEPLOY_RUNBOOK.md`;
   `ACL` = `docs/portal9/audit/AUDIT_CHANGELOG.md`; `src/`, `script/` = `contracts-portal9/src/`, `contracts-portal9/script/`.
   All on `codex/argus-portal9-integration` at `9cf4d29d`.
 - `[SITE]` = `codex/argus-portal9-site` at local `306a0c6b` (pushed head `30443d23`; the local branch is ahead, see
@@ -66,15 +69,16 @@ Plus 22 contract confirmation ledger rows (L-C-01…L-C-22), each grouping one o
 By who decided: M 107, B 23, M / B 8, M✓B 2, OPEN 2, P 2, M✓B / M 1.
 
 Sources swept, and what each gave (each answered question counts once, under the first place it was recorded):
-- spec §0.1–§0.18 (v2.13–v2.26 answer tables, lines 36–448), plus the v2.9–v2.12 answers, which exist only as inline
-  "v2.9:" … "v2.12:" tags in the requirement body (Appendix A, `SPEC:2362-2365`, lists them); DEC-1…DEC-8
-  (`SPEC:2025-2032`); §15 entries added during the build;
+- spec §0.1–§0.18 (v2.13–v2.26 answer tables, v2.27 lines 38–450), plus the v2.9–v2.12 answers, which exist only as inline
+  "v2.9:" … "v2.12:" tags in the requirement body (Appendix A, `SPEC:2483-2486`, lists them); DEC-1…DEC-8
+  (`SPEC:2139-2146`); §15 entries added during the build;
 - the builder-named surface (`SPEC:19-21`; the "New names" sections of the phase reports, DR-C-19);
 - `docs/portal9/audit/`: `IA*_FINDINGS.md`, `IA_R*_REPORT.md`, `IA_V_C2_REPORT.md` § IA-V-C3, `PRE_HANDOFF_DELTA_2026-10-06.md`
   §3, `AUDIT_CHANGELOG.md` (h)–(k);
 - `RB` (all of it), `docs/portal9/PORTAL9_DEPLOY_CONFIG_PROPOSAL.md` and `PORTAL9_DEPLOY_SCRIPTS_REPORT.md` (every
   question in both is answered in spec §0.10 and §0.12, so they add no rows of their own);
-- `decisions.md` lines 74–76 (the 3 Portal 9 build-time entries; all already here; 77–78 predate the build);
+- `decisions.md` lines 81–83 (the 3 Portal 9 build-time entries; all already here; 84–85 predate the build; lines as
+  of (m), after the seven (j)/(k) rulings were added above them at 74–80);
 - `[KFIX]` `HO` §A, §0, the Potato checklist and rows H1–H24 / P9-H1–H5; `AS2` §8–§10; `GKPRD` §13 O1–O10; the #142
   PR bodies;
 - `[SITE]` `ark-web/DEPLOYING.md`, `ark-web/integrations/README.md`, `ark-web/tools/portal9-claims/README.md`,
@@ -90,47 +94,52 @@ Q4; §0.14 R16a Q2, Q4, Q5, Q7, Q8, R17c Q3, Q4, Q6–Q8; §0.15 R16d Q2–Q4; �
 ## Inconsistencies found while building this register
 
 Not fixed here (the spec is frozen at v2.26 and the other branches are read-only for this session). For the next spec
-bump or the owning branch:
+bump or the owning branch. **Update (m), 2026-10-07:** spec v2.27 §0.19 fixes the spec-side items (1–6) and lists
+item 8 as question Q-27-1; item 9 was done in `control/decisions.md`; items 7, 10, 11 and 12 stay flagged for their
+owners.
 
-1. **Stale price-read gas cap.** `SPEC:51` (§0 item 7) still says 120,000 per pool (v2.10). v2.11 C23 replaced it:
-   default 150,000, Safe-settable 120,000–500,000 (`SPEC:1084-1091`; `src/ArgusV6QuoteRegistry.sol:36-40`). DR-C-08.
-2. **Stale open question.** `SPEC:1741` (§8.1) still says "USDC/ARGUS Zap **buys** are an open question for M
-   (§0.18)". §0.18 item 4 closed it (no buy limitation, `SPEC:426`, `SPEC:448`). DR-C-48.
-3. **Stale §13 row.** `SPEC:2049` (§13 E3b) says the burn-then-take fork test "is still needed"; §0 item 9 (`SPEC:53`)
-   says it passed.
-4. **Option A versus the spec's signer text.** `SPEC:2100` (§15) says "**Two** compromised signers can drain every
+1. **Stale price-read gas cap.** `SPEC:53` (§0 item 7) still says 120,000 per pool (v2.10). v2.11 C23 replaced it:
+   default 150,000, Safe-settable 120,000–500,000 (`SPEC:1150-1157`; `src/ArgusV6QuoteRegistry.sol:36-40`). DR-C-08. **Fixed in v2.27 §0.19** (item 12).
+2. **Stale open question.** `SPEC:1819` (§8.1) still says "USDC/ARGUS Zap **buys** are an open question for M
+   (§0.18)". §0.18 item 4 closed it (no buy limitation, `SPEC:428`, `SPEC:450`). DR-C-48. **Fixed in v2.27 §0.19** (item 13).
+3. **Stale §13 row.** `SPEC:2163` (§13 E3b) says the burn-then-take fork test "is still needed"; §0 item 9 (`SPEC:55`)
+   says it passed. **Fixed in v2.27 §0.19** (item 1).
+4. **Option A versus the spec's signer text.** `SPEC:2214` (§15) says "**Two** compromised signers can drain every
    identity balance". Under option A one compromised service holds two signers. The full list of passages option A
-   departs from is in DR-OPS-01.
+   departs from is in DR-OPS-01. **Fixed in v2.27 §0.19** (items 11 and 14).
 5. **Built but not in the spec.** P1b Q-B8 (the escrow binds the CreatorRegistry and IdentityClaims) and Q-B12 (the
    callback flag in transient storage) were "built as described" (`docs/portal9/PORTAL9_P1B_REPORT.md:279-297`) with no
-   spec trace. DR-C-50.
+   spec trace. DR-C-50. **Fixed in v2.27 §0.19** (item 16, recorded as built; M to confirm: Q-27-3).
 6. **IA2 Q7** ("the opening-buy recipient is inflow for the rest of the launch transaction", recorded "for the
    post-verify bump") has no explicit text in spec v2.25 or v2.26. The behaviour is covered generically by §15's
-   "deny-by-default consequence" (`SPEC:2171-2173`); only the explicit note is missing. DR-C-34.
+   "deny-by-default consequence" (`SPEC:2287-2289`); only the explicit note is missing. DR-C-34. **Fixed in v2.27 §0.19** (item 15).
 7. **The site's operator preview does not echo payout, identity or recipient** (site audit Funds I1, logged Low), while
-   spec §0.16 IA1 Q4 (`SPEC:378`) made "the site shows the decoded launch details before it asks for a
-   `launchWithPermit` signature" an off-chain requirement. DR-S-21.
+   spec §0.16 IA1 Q4 (`SPEC:380`) made "the site shows the decoded launch details before it asks for a
+   `launchWithPermit` signature" an off-chain requirement. DR-S-21. **Still open (site branch)**; not spec.
 8. **Keeper versus spec §8.4.** `GKPRD` §7.4 says it replaces Portal 9 spec §8.4; spec §8.4 calls itself the interim
-   keeper. The keeper departs from §8.4 on gas limit (`SPEC:1772`), preflight method (`SPEC:1782`) and keys
-   (`SPEC:1777`). No ruling on which document governs was found. DR-K-01, DR-K-02, DR-OPS-23, DR-K-12.
+   keeper. The keeper departs from §8.4 on gas limit (`SPEC:1865`), preflight method (`SPEC:1875`) and keys
+   (`SPEC:1870`). No ruling on which document governs was found. DR-K-01, DR-K-02, DR-OPS-23, DR-K-12. **Open: v2.27 §0.19 Q-27-1**
+   (§8.4 unchanged).
 9. **`control/decisions.md` lacks** M's (j) rulings 1–5 (2026-10-06), the (k) tool-first rule and the CTO-monitor
-   follow-up ruling (2026-10-07).
+   follow-up ruling (2026-10-07). **Done (m):** added to `control/decisions.md` (M's machine; the root repo is not
+   committed by agents).
 10. **`tools/portal9-deploy:103-104`** still says "The forge gate does not compare these to constants"; untrue since
-    `50f0ccbe` added `_requireArcPins` (DR-D-04).
+    `50f0ccbe` added `_requireArcPins` (DR-D-04). **Still open (tools)**; not spec.
 11. **Site doc drift** (`[SITE]`): `ark-web/tools/portal9-claims/README.md:45` says the login limiter keys on "the last
     x-forwarded-for entry", but the code is hop-aware (`ark-web/lib/portal9ClaimSession.ts:114`);
     `ark-web/tools/portal9-cto-monitor/README.md:3` still says "DEFERRED (h)" and not "follow-up PR (2026-10-07)";
     `ark-web/DEPLOYING.md:101-102` says `restartPolicyType` ALWAYS where `ark-web/railway.json:8` says ON_FAILURE.
+    **Still open (site branch)**; not spec.
 12. **The keeper cutover plan ("shadow, then Global-only") is in no committed file** under that name; `GKPRD` §10–§11
     has phase-exit criteria for Portals 6/7, and uncommitted cutover code and a missing `CUTOVER_RUNBOOK.md` sit in the
-    keeper worktree (DR-OPS-20).
+    keeper worktree (DR-OPS-20). **Still open (keeper branch)**; not spec.
 ## Top 10 for Potato to review
 
 Chosen as the most consequential, or the cheapest to change now (a Safe call or a config value before the deploy).
 
 | # | ID | Decision | Why review it | How to change |
 |---|---|---|---|---|
-| 1 | DR-OPS-01 | **Identity signers, option A**: one service holds 2 of the 3 keys; the third is cold and never a Safe owner key | Until the keys are split, one compromised service can sign any identity claim, paid instantly with no limit. It departs from §1 item 11, R-ID-3, §8.2, §13 ID1, §14 GOV-02 and §15; the external auditor must be told | Safe `setSignerSet`, no redeploy |
+| 1 | DR-OPS-01 | **Identity signers, option A**: one service holds 2 of the 3 keys; the third is cold and never a Safe owner key | Until the keys are split, one compromised service can sign any identity claim, paid instantly with no limit. It departed from §1 item 11, R-ID-3, §8.2, §13 ID1, §14 GOV-02 and §15; spec v2.27 §0.19 item 11 writes option A into them; the external auditor must be told (Q-27-4) | Safe `setSignerSet`, no redeploy |
 | 2 | DR-C-01, DR-C-02 | **80/20 FeeRouter split**, Safe-adjustable 0–100% at any time; the 80% leg goes to a **hot EOA** (the ARGUS dev wallet) | Where 80% of platform revenue lands; the Safe can move the split instantly | Safe `setBuybackBps`, `setWallets` |
 | 3 | DR-C-03 | **Treasury (platform) share 30%**, Safe-adjustable 0–70%, new launches only | Sets the creator / platform economics of every launch | Safe `setTreasuryBps` (the 70% ceiling is REDEPLOY) |
 | 4 | DR-D-01, DR-D-02 | **Tool-first rule**: the deploy tooling is the only supported path; J-R2-SC (Medium) accepted instead of fixed | Potato runs the deploy; the control is procedural, not code | DOC now; a `script/` fix needs a re-audit |
@@ -156,17 +165,17 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Decision.** The FeeRouter splits every distribution by `buybackBps`: default 8,000 (80% buyback, 20% team). The
   Safe sets it instantly with `setBuybackBps(x)`, 0–10,000; the bound was **not narrowed** (v2.10). `distribute` and
   `withdraw` are permissionless; the legs are independent.
-- **Recorded.** `SPEC:473` (§1 item 10); R-FR-2 / R-FR-3 `SPEC:1422-1430`; `SPEC:54` (§0 item 10, v2.10); deploy value
+- **Recorded.** `SPEC:537` (§1 item 10); R-FR-2 / R-FR-3 `SPEC:1500-1508`; `SPEC:56` (§0 item 10, v2.10); deploy value
   pinned at 8,000 (`RB:72`).
-- **Alternatives.** Narrow the bound (the spec allowed engineering to, `SPEC:1429`). **Reason.** "The Safe already
-  controls both wallets" (`SPEC:54`). **Risk accepted.** The Safe can send 100% to either leg, instantly.
+- **Alternatives.** Narrow the bound (the spec allowed engineering to, `SPEC:1507`). **Reason.** "The Safe already
+  controls both wallets" (`SPEC:56`). **Risk accepted.** The Safe can send 100% to either leg, instantly.
 - **Lives in.** `src/ArgusV6FeeRouter.sol:40` (default), `:178` (`setBuybackBps`, `onlySafe`).
 
 #### DR-C-02 · buybackWallet is the existing ARGUS dev wallet, a hot EOA
 **M** · SAFE · ★
 - **Decision.** The 80% leg goes to the existing ARGUS dev wallet, a hot EOA. It must not be the deployer or a Safe
   owner (PH-6).
-- **Recorded.** `SPEC:1431`; `RB:64`; `ACL:141` (PH-6).
+- **Recorded.** `SPEC:1509`; `RB:64`; `ACL:141` (PH-6).
 - **Alternatives.** Not recorded. **Reason.** Buybacks are done by hand from that wallet. **Risk accepted.** 80% of
   platform revenue accrues to a hot key until the Safe calls `setWallets`.
 - **Lives in.** `addresses.buybackWallet` in the deploy config; FeeRouter constructor and bundle 1 `setWallets`.
@@ -176,12 +185,12 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 **M** · SAFE · ★
 - **Decision.** `treasuryBps` default 3,000; Safe-only, instant, `0 ≤ x ≤ 7,000`; the Portal snapshots it into each
   launch, so a change applies to **new launches only**.
-- **Recorded.** `SPEC:469` (§1 item 6); R-LC-2 `SPEC:1011`; deploy value pinned at 3,000 (`RB:72`).
+- **Recorded.** `SPEC:533` (§1 item 6); R-LC-2 `SPEC:1077`; deploy value pinned at 3,000 (`RB:72`).
 - **Alternatives / reason.** Not recorded (scope ruling before the build). **Risk accepted.** Platform revenue per
   launch is lower than Portal 8's (spec §15).
 - **Lives in.** `src/ArgusV6LineControl.sol:14` (`MAX_TREASURY_BPS` 7,000), `:25` (default), `:53`
   (`setTreasuryBps`); read into the launch terms at `src/ArgusV6Portal.sol:356` and stored per launch in
-  `src/ArgusV6Escrow.sol:70` (`SPEC:1012`). The bound itself is REDEPLOY.
+  `src/ArgusV6Escrow.sol:70` (`SPEC:1078`). The bound itself is REDEPLOY.
 
 #### DR-C-04 · Launch fee 0 at deploy
 **M** · SAFE
@@ -193,7 +202,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 **M✓B** · REDEPLOY · ★
 - **Decision.** V6's anti-snipe surcharge cap omits Portal 8's `BASE_FEE_BPS`, so in second 0 the V6 surcharge can be
   up to 100 bps larger than Portal 8's.
-- **Recorded.** `SPEC:254` (§0.11 Q9(a)). **Reason.** No base fee exists in V6 (§1 item 1). **Risk accepted.** Snipers
+- **Recorded.** `SPEC:256` (§0.11 Q9(a)). **Reason.** No base fee exists in V6 (§1 item 1). **Risk accepted.** Snipers
   in second 0 pay up to 1% more than on Portal 8. **Lives in.** `src/ArgusV6TaxHook.sol` (R-HOOK-5).
 
 ### Pricing and quotes
@@ -202,7 +211,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 **M** · SAFE · ★
 - **Decision.** Venue kinds are not a fixed enum: the Safe registers a kind together with its audited reader, which
   confirms pools and reads prices. Supersedes v2.9's separate fixed enum.
-- **Recorded.** `SPEC:1050-1056` (v2.10). **Alternatives.** A fixed enum (v2.9, `SPEC:1049`). **Reason.** "Be ready for
+- **Recorded.** `SPEC:1116-1122` (v2.10). **Alternatives.** A fixed enum (v2.9, `SPEC:1115`). **Reason.** "Be ready for
   any venue, e.g. where tokenized stocks trade." **Risk accepted.** A malicious or buggy reader the Safe registers
   prices quotes. **Lives in.** `src/ArgusV6QuoteRegistry.sol` (`setPriceReader` / `setPriceVenue`).
 
@@ -210,15 +219,15 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 **M** · REDEPLOY · ★
 - **Decision.** The reserved-symbol check is exact and case-sensitive; `usdc`, `USDC.e` or Unicode lookalikes are
   allowed (as memes).
-- **Recorded.** `SPEC:612` (v2.10). **Alternatives.** A normalised match. **Risk accepted.** Ticker impersonation of
+- **Recorded.** `SPEC:676` (v2.10). **Alternatives.** A normalised match. **Risk accepted.** Ticker impersonation of
   quote assets. **Lives in.** `src/ArgusV6QuoteRegistry.sol` (`isQuoteSymbol`); the refusal is
   `src/ArgusV6Portal.sol:444` (`SymbolIsQuoteSymbol`).
 
 #### DR-C-08 · Price-read gas cap 150,000 per pool, Safe-settable 120,000–500,000
 **M** · SAFE
 - **Decision.** Default 150,000 per pool read plus 10,000 overhead, with a `gasleft()` guard; the Safe sets it within
-  [120,000, 500,000]. Replaces v2.10's fixed 120,000 (still printed at `SPEC:51`; inconsistency 1).
-- **Recorded.** `SPEC:1084-1091` (v2.11, dev review C23). **Alternatives.** Fixed 120,000; 80,000; ~85,000.
+  [120,000, 500,000]. Replaces v2.10's fixed 120,000 (printed at `SPEC:53` until v2.27, which marks it superseded; inconsistency 1).
+- **Recorded.** `SPEC:1150-1157` (v2.11, dev review C23). **Alternatives.** Fixed 120,000; 80,000; ~85,000.
   **Reason.** A griefer can enlarge a pool's history for ~$28; measured worst 92,116 after that. **Risk accepted.** A
   high cap the Safe sets costs launch gas.
 - **Lives in.** `src/ArgusV6QuoteRegistry.sol:36-40`.
@@ -228,22 +237,22 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Decision.** Two TWAP pools return their mean; TWAP plus a v4 cross-check returns the TWAP. Every price pool pairs
   with USDC `0x3600…`; native-keyed pools are refused. A v4 pool is checked per read (in-range liquidity ≥
   `minLiquidity`, `twapWindow` 0). v4 pools are registered by full PoolKey with `hooks == 0`.
-- **Recorded.** `SPEC:1068-1074` (v2.10), `SPEC:1063`, `:1106-1107` (v2.9). IA1 Q3: the two-pool band is a sanity
-  check, not a manipulation defence (`SPEC:377`).
+- **Recorded.** `SPEC:1134-1140` (v2.10), `SPEC:1129`, `:1172-1173` (v2.9). IA1 Q3: the two-pool band is a sanity
+  check, not a manipulation defence (`SPEC:379`).
 - **Lives in.** `src/ArgusV6QuoteRegistry.sol`, the price readers.
 
 #### DR-C-10 · A route holds at most one current-price pool
 **M** · REDEPLOY
 - **Decision.** `setPricePools` reverts if a quote's route has more than one current-price-only pool, so two v4 spot
   prices cannot outvote the TWAP.
-- **Recorded.** `SPEC:360` (IA1-002, Low, fixed). **Lives in.** `src/ArgusV6QuoteRegistry.sol:356` (`TooManyCurrentPricePools`).
+- **Recorded.** `SPEC:362` (IA1-002, Low, fixed). **Lives in.** `src/ArgusV6QuoteRegistry.sol:356` (`TooManyCurrentPricePools`).
 
 #### DR-C-11 · Withdrawn venue stops new registrations only; revocation is reversible
 **M** · SAFE · ★
 - **Decision.** Withdrawing a venue stops new pool registrations; existing pools keep pricing until the Safe re-points
   them. `setRevoked(quote, bool)` is reversible and never touches existing launches. Add-only setters emit only the new
   value.
-- **Recorded.** `SPEC:1042-1044`, `:1055-1057` (v2.10). **Alternatives.** Cascade removal; one-way revoke. **Risk
+- **Recorded.** `SPEC:1108-1110`, `:1121-1123` (v2.10). **Alternatives.** Cascade removal; one-way revoke. **Risk
   accepted.** A withdrawn venue's pools keep pricing until re-pointed.
 - **Lives in.** `src/ArgusV6QuoteRegistry.sol:282` (`setRevoked`).
 
@@ -251,7 +260,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 **M** · SAFE · ★
 - **Decision.** One shared bond price per quote from its primary pool; price-pool changes are instant and clear the
   shared bond price. Admission is instant.
-- **Recorded.** `SPEC:2031-2032` (decided v2.6, before the build; listed because §0.10 Q2–Q3 rely on instant admission).
+- **Recorded.** `SPEC:2145-2146` (decided v2.6, before the build; listed because §0.10 Q2–Q3 rely on instant admission).
 - **Risk accepted.** An instant source change can move every launch on that quote toward its bond (spec §15).
 - **Lives in.** `src/ArgusV6QuoteRegistry.sol` (`setPricePools`).
 
@@ -263,8 +272,8 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
   `receiveWithAuthorization` with nonce = launch digest; no `permit`, no standing-approval fallback. Non-USDC quotes
   sign one Permit2 witness transfer. **The Permit2 path ships in v1** (closes the builder's call open since v2.11);
   plain `launch()` stays.
-- **Recorded.** `SPEC:52` (§0 item 8), `SPEC:710-728` (v2.11, dev review C22), `SPEC:425` (§0.18 item 3, M,
-  2026-10-06). Deadline, maximum and witness details: `SPEC:133-138`, `:141` (Q-R8-1…6, 11, confirmed).
+- **Recorded.** `SPEC:54` (§0 item 8), `SPEC:774-792` (v2.11, dev review C22), `SPEC:427` (§0.18 item 3, M,
+  2026-10-06). Deadline, maximum and witness details: `SPEC:135-140`, `:143` (Q-R8-1…6, 11, confirmed).
 - **Alternatives.** `permit` or an allowance fallback; shipping without Permit2 (non-USDC through plain `launch()`).
   **Reason.** A third-party submitter could otherwise change the launch details. **Risk accepted.** At
   `block.timestamp == p.deadline` the permit path refuses one second earlier than plain `launch` (Q-R8-1).
@@ -274,7 +283,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 **M** · REDEPLOY
 - **Decision.** Every contract with a one-shot setter takes `deployer` as a constructor argument (deploys go through the
   CREATE2 deployer `0x4e59…956c`, so `msg.sender` is that contract).
-- **Recorded.** `SPEC:84` (Q-D1). **Lives in.** Portal, the factories, CreatorRegistry, TakeoverDesk, lane executor,
+- **Recorded.** `SPEC:86` (Q-D1). **Lives in.** Portal, the factories, CreatorRegistry, TakeoverDesk, lane executor,
   IdentityClaims constructors.
 
 #### DR-C-15 · Compiler and build settings frozen line-wide
@@ -282,7 +291,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Decision.** via-IR line-wide: solc 0.8.26, EVM cancun, `via_ir = true`, optimizer 200 runs, CBOR metadata kept;
   set once (P1d-2) and frozen; any change needs M's sign-off. IA3-003: `auto_detect_remappings = false`, every
   remapping declared (M signed off; every address moved).
-- **Recorded.** `SPEC:85` (§0.5 "Compiler"), `SPEC:1931-1932` (§10 step 5), `SPEC:361` (IA3-003).
+- **Recorded.** `SPEC:87` (§0.5 "Compiler"), `SPEC:2033-2034` (§10 step 5), `SPEC:363` (IA3-003).
 - **Alternatives.** Legacy pipeline. **Reason.** Legacy cannot fit `launchWithPermit` (448 bytes of margin); exact-match
   Etherscan verification. **Lives in.** `contracts-portal9/foundry.toml`.
 
@@ -291,7 +300,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Decision.** Typical launch target ≤ 12,000,000, hard limit ≤ 12,500,000 (`TARGET EXCEEDED` reported above 12M);
   worst case ≤ 15,000,000 and ≤ 50% of Arc's block gas limit; if over, the snipe-list cap drops from 25 to 15 first. A
   10-leg `SPLIT` launch counts as typical.
-- **Recorded.** `SPEC:86` (Q-D7), `SPEC:211` (R11c Q2), `SPEC:408` (§0.17: IA-M2 typical 12,016,053, 16,053 over the
+- **Recorded.** `SPEC:88` (Q-D7), `SPEC:213` (R11c Q2), `SPEC:410` (§0.17: IA-M2 typical 12,016,053, 16,053 over the
   target and 483,947 under the hard limit; worst 13,162,923).
 - **Risk accepted.** The typical launch is measured **above the 12M target**, inside the hard limit.
 - **Lives in.** `src/ArgusV6Portal.sol:109` (`MAX_SNIPE` 25); gas gates in the test suite (§9.2).
@@ -301,7 +310,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Decision.** The library stays deployed and linked under via-IR (keeps ≥ 1,500 bytes of Portal margin for audit
   fixes); deployed via CREATE2 just before the Portal. PartsFactory splits only if its margin falls below 1,000 bytes.
   The lane executor stays one contract (no F5 split).
-- **Recorded.** `SPEC:87-88` (Q-D8, PartsFactory), `SPEC:49` (§0 item 5). Deploy procedure: DR-D-16.
+- **Recorded.** `SPEC:89-90` (Q-D8, PartsFactory), `SPEC:51` (§0 item 5). Deploy procedure: DR-D-16.
 
 #### DR-C-18 · Launch parts are reserved line-wide; wiring cross-check widened
 **M** · REDEPLOY
@@ -309,7 +318,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
   launch A's escrow can never be launch B's payee, snipe entry, opening-buy recipient or CTO applicant. "Every basket" =
   `basketFactory.isBasket(addr)` for every basket ever created. `wire` cross-checks the P2–P4 getters,
   `laneExecutor.lockVault()`, non-zero BasketFactory and Zap, and `isBasket(address(0)) == false`.
-- **Recorded.** `SPEC:95` (Q-D10), `SPEC:89` (Q-D2), `SPEC:90` (Q-D3), `SPEC:139` (Q-R8-7).
+- **Recorded.** `SPEC:97` (Q-D10), `SPEC:91` (Q-D2), `SPEC:92` (Q-D3), `SPEC:141` (Q-R8-7).
 - **Lives in.** `src/ArgusV6Portal.sol:140` (`isLaunchPart`).
 
 #### DR-C-19 · Builder-named functions, events and errors become spec once merged
@@ -325,13 +334,13 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Alternatives.** Names fixed by the spec up front (P0 offered this, `PORTAL9_P0_REPORT.md:308`). **Risk accepted.**
   The only review of these names was each phase PR's own.
 - **Notable renames:** `apply` → `applyForTakeover` (reserved word), errors `LaunchExpired` / `PayeeStillActive`, the
-  `feeBounds()` view (`SPEC:1360`, `:608`, `:759`; v2.9).
+  `feeBounds()` view (`SPEC:1438`, `:672`, `:823`; v2.9).
 
 #### DR-C-20 · Off-chain MUSTs are excluded from the contract requirement check
 **M** · CODE · ★
 - **Decision.** R-QR-4b, R-ID-11, R-CTO-7, R-CTO-8 and R-BSK-8 are tagged OFF-CHAIN and excluded from the contract
   repository's requirement check.
-- **Recorded.** `SPEC:1977-1979` (v2.9). **Risk accepted.** No CI checks these MUSTs; the site and keeper owners must.
+- **Recorded.** `SPEC:2091-2093` (v2.9). **Risk accepted.** No CI checks these MUSTs; the site and keeper owners must.
   Today R-ID-11 (signer-log reconciliation) and R-CTO-7 (payee-buy check) are **not built** (DR-S-08, DR-S-22).
 
 ### Tokens, escrow and dividends
@@ -340,16 +349,16 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 **M** · REDEPLOY
 - **Decision.** `ArgusV6Token`'s constructor also excludes `address(this)`; tokens sent to the token earn nothing. The
   init code stays constants-only, so vanity grinding is unchanged in kind (the grinder uses the new init-code hash).
-- **Recorded.** `SPEC:247` (§0.11 Q2). **Lives in.** `src/ArgusV6Token.sol` (R-TOK-1, R-TOK-4).
+- **Recorded.** `SPEC:249` (§0.11 Q2). **Lives in.** `src/ArgusV6Token.sol` (R-TOK-1, R-TOK-4).
 
 #### DR-C-22 · Flash-loan dividend fix: inflow from excluded addresses is deny-by-default
 **M** · REDEPLOY · ★
 - **Decision.** Tokens transferred out of any excluded address are ineligible for accrual in the same transaction
   (tracked in transient storage); the inflow list is deduped per account per transaction with **no cap**.
-- **Recorded.** `SPEC:355` (IA2-003, High), `SPEC:409` (§0.17). **Alternatives.** Pools only (the first version);
+- **Recorded.** `SPEC:357` (IA2-003, High), `SPEC:411` (§0.17). **Alternatives.** Pools only (the first version);
   flags 2 and 3 as different policies. **Reason.** A trader could keep up to 66% of its own trade's dividend slice.
 - **Risk accepted.** Tokens received from any excluded address earn nothing on later accruals in the same transaction;
-  an uncapped inflow list costs ~2,232 gas per holder (spec §15 V-A-03, `SPEC:2164-2167`). The Portal 8 differential records it
+  an uncapped inflow list costs ~2,232 gas per holder (spec §15 V-A-03, `SPEC:2280-2283`). The Portal 8 differential records it
   as an intended difference.
 - **Lives in.** `src/ArgusV6Token.sol`.
 
@@ -357,7 +366,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 **M** · REDEPLOY · ★
 - **Decision.** `isExcluded`'s backing mapping changed from `bool` to `uint8 _exclusion` (same slot, same ABI). A
   direct storage read returns 1 or 2, not `true`. M accepted it and flagged it for Potato's off-chain review.
-- **Recorded.** `docs/portal9/audit/IA_R2_REPORT.md` §10 Q6 and M's answers (`:292-296`). Not in spec v2.26.
+- **Recorded.** `docs/portal9/audit/IA_R2_REPORT.md` §10 Q6 and M's answers (`:292-296`). Not in spec v2.26 or v2.27.
 - **Risk accepted.** Off-chain tools that read the slot directly (not through the getter) misread it.
 
 #### DR-C-24 · Identity carry per identity; donation share to the router; zero claims succeed
@@ -365,14 +374,14 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Decision.** Identity carry is kept per identity (`identityCarry[key]`); a donation's dividend share and flooring /
   dust surplus go to the router; the hook never accrues on a zero or dust fee; a zero-owed dividend claim returns 0 and
   emits; `pushTreasury` with nothing owed emits `TreasuryPushed(0,0)`.
-- **Recorded.** `SPEC:951-953` (Q-B4), `:969-973` (Q-B7, FQ-B4), `:788-789` (Q-B6), `:961-962` (Q-B9), `:919-920`
+- **Recorded.** `SPEC:1017-1019` (Q-B4), `:1035-1039` (Q-B7, FQ-B4), `:852-853` (Q-B6), `:1027-1028` (Q-B9), `:985-986`
   (Q-B10); all v2.11–v2.12. **Reason.** Holders cannot reach the surplus; the keeper verifies actions by event.
 
 #### DR-C-25 · Closed-epoch payee is Safe-recoverable
 **M** · REDEPLOY · ★
 - **Decision.** A closed epoch's payee leg can be recovered by the Safe (`recoverClosedLeg`); a closed-epoch claim is
   not CTO activity.
-- **Recorded.** `SPEC:954-958`, `:1204-1205` (v2.11 Q-B5, Q-B3). **Alternatives.** Leave the old balance stranded.
+- **Recorded.** `SPEC:1020-1024`, `:1270-1271` (v2.11 Q-B5, Q-B3). **Alternatives.** Leave the old balance stranded.
   **Risk accepted.** A new Safe power over an old leg's balance.
 - **Lives in.** `src/ArgusV6CreatorRegistry.sol`, `src/ArgusV6Escrow.sol` (`recoverClosedLeg`).
 
@@ -380,7 +389,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 **M** · REDEPLOY
 - **Decision.** When `reclassified > fee`, the clamped excess stays in the escrow and is also counted in
   `totalReclassifiedRaw`, so `receipts()` can over-count by that excess (whole wei).
-- **Recorded.** `SPEC:273` (R15b Q4); spec §15. **Reason.** Reaching it needs ~1e11 carry retirements; I-3 already
+- **Recorded.** `SPEC:275` (R15b Q4); spec §15. **Reason.** Reaching it needs ~1e11 carry retirements; I-3 already
   allows flooring dust. A test pins the bound; the auditor is told.
 
 ### Hook, lanes, crank and lock
@@ -389,14 +398,14 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 **M** · REDEPLOY
 - **Decision.** `HOOK_FLAGS` gains `BEFORE_DONATE` (0x28CC → 0x28EC) and `beforeDonate` reverts; the locker settles a
   debt and returns a credit to the escrow's LIQUIDITY lane; `LiquidityAdded` reports principal actually added.
-- **Recorded.** `SPEC:354` (IA1-001 = IA3-001, Critical), `SPEC:410` (§0.17). **Lives in.** `src/ArgusV6Portal.sol:113`,
+- **Recorded.** `SPEC:356` (IA1-001 = IA3-001, Critical), `SPEC:412` (§0.17). **Lives in.** `src/ArgusV6Portal.sol:113`,
   `src/ArgusV6TaxHook.sol:72`, `src/ArgusV6Locker.sol`.
 
 #### DR-C-28 · Crank numbers final
 **M** · REDEPLOY
 - **Decision.** `MAX_STEP` 10, `MAX_MOVE` 100, `K` 10, `MIN_FILL_BPS` 5,000, `minCrankRaw` ~$1, bucket `CAP` θ/2 per
   1,200 blocks, one level per group. Re-measured at P5/P6; any change is M's. Option C (DEC-1) itself is decided.
-- **Recorded.** `SPEC:57` (§0 item 12), `SPEC:173`, `SPEC:190` (Q-C9), `SPEC:2025` (DEC-1).
+- **Recorded.** `SPEC:59` (§0 item 12), `SPEC:175`, `SPEC:192` (Q-C9), `SPEC:2139` (DEC-1).
 - **Lives in.** `src/libraries/ArgusV6Fees.sol:23-34`. `minCrankRaw` per quote is CFG / SAFE (DR-OPS-11).
 
 #### DR-C-29 · One bucket level per group; the griefer property stated as measured
@@ -405,7 +414,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
   BUCKET_WINDOW` per block; a sub-floor group counts 0. M kept this rule (option (a)) and accepted the 1-tick griefer
   property **as measured**: the R10 griefer test stays as an expected-fail tracker. D2 (freezing a sub-floor group's
   level) was not adopted.
-- **Recorded.** `SPEC:169` (Q-B2 / F-1), `SPEC:182` (Q-C1); supersedes Q-1 (`SPEC:116`); Q-2 stands, extended by Q-B1.
+- **Recorded.** `SPEC:171` (Q-B2 / F-1), `SPEC:184` (Q-C1); supersedes Q-1 (`SPEC:118`); Q-2 stands, extended by Q-B1.
 - **Alternatives.** One shared level with fair-share measurement (Q-1); D2. **Reason.** D2 shrinks the active group's
   cap while the other is dormant. **Risk accepted.** A griefer can delay a crank as measured (§6.14).
 
@@ -414,26 +423,26 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Decision.** All skips ≤ 12% of replayed cranks; DUST + RATE + BUCKET ≤ 1%; launches the bucket ever slows by more
   than 10 minutes ≤ 5% of launches with lane income; no ceiling on a bucket wait's length (the keeper alert covers
   it); the attack acceptance line is "first profit ≥ `BUCKET_WINDOW` with the gate on".
-- **Recorded.** `SPEC:170` (Q-B3), `SPEC:183-184` (Q-C2, Q-C3). Pacing of ~1 BUY crank per 545–600 blocks at 1%/1% with
-  a deep backlog is accepted (`SPEC:171`, `:188`).
+- **Recorded.** `SPEC:172` (Q-B3), `SPEC:185-186` (Q-C2, Q-C3). Pacing of ~1 BUY crank per 545–600 blocks at 1%/1% with
+  a deep backlog is accepted (`SPEC:173`, `:190`).
 
 #### DR-C-31 · The liquidity gate is the only JIT defence
 **M** · REDEPLOY
 - **Decision.** R-HOOK-12's liquidity gate stays the only JIT defence; CAP is not resized from the buy tax.
-- **Recorded.** `SPEC:172` (Q-B6). **Reason.** `MAX_MOVE` 50 starves LIQUIDITY.
+- **Recorded.** `SPEC:174` (Q-B6). **Reason.** `MAX_MOVE` 50 starves LIQUIDITY.
 
 #### DR-C-32 · Liquidity swap share computed at the planned post-swap price
 **M** · REDEPLOY
 - **Decision.** The liquidity swap share uses the price the swap is planned to reach (at most the bound); the residue
   carry stays as a backstop; unpaired quote is refunded.
-- **Recorded.** `SPEC:119` (Q-4). **Lives in.** `src/ArgusV6LaneExecutor.sol`.
+- **Recorded.** `SPEC:121` (Q-4). **Lives in.** `src/ArgusV6LaneExecutor.sol`.
 
 #### DR-C-33 · Blocklisted escrow: cranks revert, no executor change
 **M** · REDEPLOY · ★
 - **Decision.** A launch whose escrow the quote issuer blocklisted cannot pay any lane; its executed cranks revert
   inside `drawBudget` (not a skip). No executor change; the keeper simulates and never sends them. Arc's WETH also
   checks Circle's USDC blocklist, so this extends to WETH launches.
-- **Recorded.** `SPEC:264` (R14 Q1), `SPEC:300` (R18 Q2); spec §15 (AR-5). **Risk accepted.** That launch's lanes
+- **Recorded.** `SPEC:266` (R14 Q1), `SPEC:302` (R18 Q2); spec §15 (AR-5). **Risk accepted.** That launch's lanes
   freeze.
 
 #### DR-C-34 · Opening-buy recipient is inflow for the rest of the launch transaction
@@ -441,7 +450,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Decision.** Recorded "for the post-verify bump; no code": the opening-buy recipient counts as inflow for the rest of
   the launch transaction.
 - **Recorded.** `docs/portal9/audit/IA_R2_REPORT.md` §10 Q7 (answer at `:295`). **Not found** in spec v2.25 / v2.26
-  (inconsistency 6); covered generically by `SPEC:2171-2173`. **Risk accepted.** Today nothing runs after the opening swap; a future same-transaction swap would
+  (inconsistency 6); covered generically by `SPEC:2287-2289`. **Written in v2.27** §15 (§0.19 item 15). **Risk accepted.** Today nothing runs after the opening swap; a future same-transaction swap would
   not pay that recipient.
 
 #### DR-C-35 · Permissionless `retryLock`; one lock vault for Portal 9's life
@@ -449,7 +458,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Decision.** A permissionless `retryLock(token)` offers `lockPending` under the same gas guard. The vault is an
   executor constructor immutable and a token whose `vault()` differs is refused: **one vault for Portal 9's life**;
   replacing it means a new executor **and a new Portal**.
-- **Recorded.** `SPEC:120` (Q-5), `SPEC:122` (Q-7). **Risk accepted.** A vault bug cannot be fixed by the Safe.
+- **Recorded.** `SPEC:122` (Q-5), `SPEC:124` (Q-7). **Risk accepted.** A vault bug cannot be fixed by the Safe.
 - **Lives in.** `src/ArgusV6LaneExecutor.sol:210`.
 
 #### DR-C-36 · Audit proceeds on the placeholder vault interface; the vault is a scoped delta review
@@ -458,7 +467,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
   builds it to the same interface). P5 and P6 proceed without the vault; the vault, the executor's lock leg and any
   interface change are a scoped delta review before G5. Before deploy, an interface change means a new executor build
   only. IA3-008 (`_lock` reverts if the deposit raises the executor's token balance) is carried to that review.
-- **Recorded.** `SPEC:40` (§0 item 1, DEC-4 `SPEC:2028`), `SPEC:251` (§0.11 Q6), `SPEC:369` (IA3-008). Deploy gate:
+- **Recorded.** `SPEC:42` (§0 item 1, DEC-4 `SPEC:2142`), `SPEC:253` (§0.11 Q6), `SPEC:371` (IA3-008). Deploy gate:
   DR-OPS-04. **Risk accepted.** The lock leg is unaudited against the real vault until that review.
 
 ### Takeover desk (CTO) and creator registry
@@ -468,32 +477,32 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Decision.** At most 10 unresolved applications per token (`MAX_PENDING_PER_TOKEN`). Setter bounds:
   `inactivityWindow` 3–30 days (the default is the floor, so the Safe can only lengthen it); `minAge` 0–7 days; `lapse`
   ≥ `minAge` + 1 day and ≤ 60 days; `holdBps` 100–2,000; `burnBps` ≤ `holdBps`; `fee` ≤ 5,000 USDC.
-- **Recorded.** `SPEC:105` (Q-P2B-1), `SPEC:107` (Q-P2B-3), `SPEC:157` (Q-P3-9).
+- **Recorded.** `SPEC:107` (Q-P2B-1), `SPEC:109` (Q-P2B-3), `SPEC:159` (Q-P3-9).
 - **Lives in.** `src/ArgusV6TakeoverDesk.sol:44`, setters `:113-144`. The desk is a permanent singleton.
 
 #### DR-C-38 · A 10% holder can block a CTO by re-applying
 **M** · REDEPLOY · ★
 - **Decision.** Intended ("nobody wins", R-CTO-4); added to §15.
-- **Recorded.** `SPEC:374` (IA2 Q4). **Risk accepted.** A large holder can stall a takeover indefinitely.
+- **Recorded.** `SPEC:376` (IA2 Q4). **Risk accepted.** A large holder can stall a takeover indefinitely.
 
 #### DR-C-39 · A callable creator-of-record contract keeps its launch safe from takeover
 **M** · REDEPLOY · ★
 - **Decision.** A contract creator of record that anyone can call makes its launch takeover-proof; accepted under
   §15.17 ("the creator chose that contract").
-- **Recorded.** `SPEC:373` (IA2 U-2, Q5).
+- **Recorded.** `SPEC:375` (IA2 U-2, Q5).
 
 #### DR-C-40 · DEC-2 sub-defaults built as written
 **M** · REDEPLOY · ★
 - **Decision.** The creator of record's buys do not count as activity; it follows a recovery of its own address; a CTO
   hands it to the winner; on identity launches only the identity's claims count; no Safe setter. "Changeable on
   request."
-- **Recorded.** `SPEC:65` (§0 item 15), `SPEC:2026` (DEC-2). **Risk accepted.** These defaults were never reviewed one
+- **Recorded.** `SPEC:67` (§0 item 15), `SPEC:2140` (DEC-2). **Risk accepted.** These defaults were never reviewed one
   by one.
 
 #### DR-C-41 · Payout request binds the expected wallet
 **M** · REDEPLOY
 - **Decision.** `approvePayoutRequest(token, leg, expectedWallet)` reverts unless the pending request's wallet equals it.
-- **Recorded.** `SPEC:357` (IA2-001, Medium). A request is valid through `requestedAt + 7 days` inclusive (`SPEC:1167`,
+- **Recorded.** `SPEC:359` (IA2-001, Medium). A request is valid through `requestedAt + 7 days` inclusive (`SPEC:1233`,
   v2.12 Q-P2A-9).
 
 ### Identity claims
@@ -503,7 +512,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Decision.** The signer set is empty at deploy; the Safe's `setSignerSet` (3 signers, threshold 2) enables claims;
   the checker requires the set before the final `unpause`. Exactly `threshold` signatures; more are refused. Never
   1-of-n.
-- **Recorded.** `SPEC:154` (Q-P3-6), `SPEC:153` (Q-P3-5), `SPEC:368` (IA3-006), `SPEC:1292`. Who holds the keys:
+- **Recorded.** `SPEC:156` (Q-P3-6), `SPEC:155` (Q-P3-5), `SPEC:370` (IA3-006), `SPEC:1358`. Who holds the keys:
   DR-OPS-01. **Lives in.** `src/ArgusV6IdentityClaims.sol:72` (`MIN_THRESHOLD` 2), `:148` (`setSignerSet`).
 
 #### DR-C-43 · Carry moves by claim right; `migrateTokens` Safe-only; `bind` refuses a migrated key
@@ -511,27 +520,27 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Decision.** FQ-B1 carry moves by claim right inside IdentityClaims (the migrated-to key claims everything the old
   key could; the old key never claims again); no escrow entry. `migrateTokens` stays Safe-only. The CreatorRegistry's
   `bind` refuses an IDENTITY config whose key has migrated away (`IdentityMigrated`). `MAX_CARRIED_FROM` = 4.
-- **Recorded.** `SPEC:149-151` (Q-P3-1…3), `SPEC:159`. Supersedes v2.12 FQ-B1's escrow entry (`SPEC:1328-1332`).
+- **Recorded.** `SPEC:151-153` (Q-P3-1…3), `SPEC:161`. Supersedes v2.12 FQ-B1's escrow entry (`SPEC:1404-1408`).
 - **Lives in.** `src/ArgusV6IdentityClaims.sol:76`, `:301`.
 
 #### DR-C-44 · No Portal pre-check for a migrated-away identity key
 **M** · REDEPLOY · ★
 - **Decision.** The Portal does not check for a migrated-away key (Portal bytes; margin 1,809). The site reads
   `migratedTo(key)` and simulates every launch.
-- **Recorded.** `SPEC:210` (R11c Q1); spec §15. **Risk accepted.** A key migrated between simulation and inclusion
+- **Recorded.** `SPEC:212` (R11c Q1); spec §15. **Risk accepted.** A key migrated between simulation and inclusion
   burns the sender's ~10.3M gas.
 
 #### DR-C-45 · `MAX_TOKENS_PER_CLAIM` 50
 **M** · REDEPLOY
 - **Decision.** 50 tokens per claim (8.73M gas legacy; ≤ 15M ceiling under via-IR).
-- **Recorded.** `SPEC:158` (Q-P3-10), `SPEC:213` (R11c Q4). **Lives in.** `src/ArgusV6IdentityClaims.sol:70`.
+- **Recorded.** `SPEC:160` (Q-P3-10), `SPEC:215` (R11c Q4). **Lives in.** `src/ArgusV6IdentityClaims.sol:70`.
 
 ### Baskets and the Zap
 
 #### DR-C-46 · Baskets are fixed-quantity; at most 3 constituents
 **M** · REDEPLOY
 - **Decision.** Fixed quantities (the value split drifts; no oracle, no rebalancing). `MAX_CONSTITUENTS` = 3.
-- **Recorded.** `SPEC:64` (§0 item 14, v2.14), `SPEC:204`. **Reason.** Worst cold refresh at 3 = +197k gas; 4 is
+- **Recorded.** `SPEC:66` (§0 item 14, v2.14), `SPEC:206`. **Reason.** Worst cold refresh at 3 = +197k gas; 4 is
   ~420k with griefed pool histories. **Lives in.** `src/factories/ArgusV6BasketFactory.sol:26`.
 
 #### DR-C-47 · `setBasketFactory` is Safe-only and one-shot; only the FeeRouter's is validated
@@ -541,15 +550,15 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
   false` probe (IA2-002); the QuoteRegistry's checks non-zero and one-shot only, so a wrong value there is caught by the
   checker only (`script/CheckPortal9.s.sol:196-199` compares it with the line's BasketFactory); `wire`'s probe
   (`src/ArgusV6Portal.sol:248`) tests the address handed to `wire`, not the QuoteRegistry's stored value.
-- **Recorded.** `SPEC:196` (R12 Q1), `SPEC:358` (IA2-002). **Lives in.** `src/ArgusV6FeeRouter.sol:167`,
+- **Recorded.** `SPEC:198` (R12 Q1), `SPEC:360` (IA2-002). **Lives in.** `src/ArgusV6FeeRouter.sol:167`,
   `src/ArgusV6QuoteRegistry.sol:229`.
 
 #### DR-C-48 · No v4 constituent legs in v1; USDC/ARGUS Zap sells deliver constituents; Zap buys not limited
 **M** · REDEPLOY (a new Zap; the Zap is replaceable) · ★
 - **Decision.** No v4 constituent legs in v1: a USDC/ARGUS basket's Zap **sell** delivers the constituents instead of
   USDC, and the site says so. **Q-26-1 closed:** there is no separate Zap **buy** limitation.
-- **Recorded.** `SPEC:201` (R12 Q6), `SPEC:372` (IA2 U-1), `SPEC:426` and `SPEC:448` (§0.18 item 4, Q-26-1). Stale text
-  at `SPEC:1741` (inconsistency 2). **Reason.** v4 legs are a later Zap; the Zap holds nothing and has no launch-side
+- **Recorded.** `SPEC:203` (R12 Q6), `SPEC:374` (IA2 U-1), `SPEC:428` and `SPEC:450` (§0.18 item 4, Q-26-1). Stale text
+  at `SPEC:1819` until v2.27 (inconsistency 2; fixed, §0.19 item 13). **Reason.** v4 legs are a later Zap; the Zap holds nothing and has no launch-side
   role. **Risk accepted.** Sellers of USDC/ARGUS launches receive two assets.
 
 #### DR-C-49 · Zap trust and stray tokens; no fallback for a blocklisted router
@@ -557,13 +566,14 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Decision.** The Zap trusts the caller's pool key; a launch token sent to the Zap outside a zap is the sender's loss
   (the next zap returns it to its caller); a router blocklisted by a constituent keeps the basket tokens and retries,
   with no fallback to splitting. In a Zap sell the seller's tokens settle from the seller inside the Zap's unlock.
-- **Recorded.** `SPEC:202` (R12 Q7), `SPEC:316` (R16a Q6), `SPEC:200` (R12 Q5), `SPEC:356` (IA2-004).
+- **Recorded.** `SPEC:204` (R12 Q7), `SPEC:318` (R16a Q6), `SPEC:202` (R12 Q5), `SPEC:358` (IA2-004).
 
 #### DR-C-50 · Built but not in the spec: escrow binds IdentityClaims; transient callback flag
 **B** · SPEC · ★
 - **Decision.** P1b Q-B8 (the escrow binds the CreatorRegistry and also IdentityClaims) and Q-B12 (the callback flag in
   transient storage) were built as described.
-- **Recorded.** `docs/portal9/PORTAL9_P1B_REPORT.md:279-297`; no spec text (inconsistency 5).
+- **Recorded.** `docs/portal9/PORTAL9_P1B_REPORT.md:279-297`; no spec text until v2.27, which records both as built (§5 step 7, R-ESC-2;
+  §0.19 item 16; inconsistency 5). Open for M: Q-27-3.
 - **Lives in.** `src/ArgusV6Escrow.sol:56` (transient flag).
 
 ### Contracts: confirmations ledger
@@ -574,28 +584,28 @@ unless marked ★.
 
 | L-ID | Q | Confirmed behaviour | Recorded |
 |---|---|---|---|
-| L-C-01 | Q-D4 | Bond tick rounds toward the start; an opening buy may be refused up to one spacing (~2%) early | `SPEC:91` |
-| L-C-02 | Q-D5, Q-D6 | Steps 0–3 in order, then `HookMismatch` / `SeedTooExpensive`; seed dust to `0x…dEaD` | `SPEC:92-93` |
-| L-C-03 | Q-D9 | The latch's confirming read uses the refresh's `interval − 1` maxAge (119 blocks near the bond) | `SPEC:94` |
-| L-C-04 | Q-D11, Q-D12 | No separate "executor wired" check; a registered price reader stays reserved forever | `SPEC:96-97` |
-| L-C-05 | Escrow views, `positionId` | `IArgusV6Escrow` declares `token`, `quote`, `laneExecutor`, `laneBudget`; `launches(token)` carries `positionId` | `SPEC:98-99` |
-| L-C-06 | Q-P2B-2 | Refund events widened to `RefundCredited` / `RefundWithdrawn(applicant, asset, amount)` | `SPEC:106` |
-| L-C-07 | Q-P2B-4…6 | `routerFeesOwed` credited in `approve`, permissionless `withdrawRouterFees`; the returned half pushed in `approve`; `approve` resolves only the approved application | `SPEC:108-110`; `src/ArgusV6TakeoverDesk.sol:269` |
-| L-C-08 | Q-3, Q-6 | BUY pacing recorded; `Cranked.refTick` in pool orientation | `SPEC:118`, `:121` |
-| L-C-09 | Q-R8-1…7, 11 | Permit digest deadline semantics; Permit2 signs a maximum; witness struct; `bytes` EIP-3009 signature (ERC-1271 can launch); no digest view; `collect` re-decodes calldata; no opening-buy residue check | `SPEC:133-139`, `:141` |
-| L-C-10 | Q-P3-4…14 (not 6, 9, 10) | `claimedFrom` set only by the current identity; provider id = ASCII left-aligned `bytes32`; `emergencySweepIdentity`; one bad token reverts a claim; zero-amount claim emits and counts; one unlock per claim | `SPEC:152-162` |
-| L-C-11 | Q-B1, Q-B4 | Level and both budgets read at the call's start; ~1 BUY crank per ~545 blocks is the designed pacing | `SPEC:168`, `:171` |
-| L-C-12 | Q-C4…C8 | `bucketQ == 0` skips; each `cap_g` rounds down; cuts stored only on execution; views `bucketLevelsNow` / `bucketState` | `SPEC:185-189` |
-| L-C-13 | R11b Q1, Q2 | Migrated-key check in `bind` only; both error names kept | `SPEC:179-180` |
-| L-C-14 | R12 Q2…Q4 | A revoked constituent stops new launches on its basket; a basket's `minCrankRaw` $1 at admission; partial basket bond read writes no basket price | `SPEC:197-199` |
-| L-C-15 | R10c Q5 | P1d fixture `minCrankRaw` 1 raw unit; integration fixtures ~$1 | `SPEC:220` |
-| L-C-16 | v2.10 | No share multiplier; add-only setters emit only the new value | `SPEC:1152-1153`, `:1043-1044` |
-| L-C-17 | v2.11 Q-B1, Q-B2, Q-B11 | Token learns its Portal from `TokenFactory.portal()`; `bindHook` takes LineControl; the locker grants no approvals | `SPEC:862-863`, `:895-897`, `:984-986` |
-| L-C-18 | v2.12 Q-C1…C6 | A snipe-listed origin is a public trader after 3 s; dust-floor over-count accepted; bond refresh at `interval − 1`; "within 4×" = 13,863 ticks; `refreshBond()` never latches; initial refTick keyed on `sender == portal` | `SPEC:779-793`, `:2233-2238` |
-| L-C-19 | v2.12 FQ-B3, Q-P2A-1…11 | Closed-epoch self-claims are not activity; migrate restarts the CTO window; recovery moves neither `lastActive` nor the creator of record; `identityKey` uses `abi.encode`; a replacement that is already a leg is refused; `ctoApply` refuses a reserved winner; stray payout fields refused; `payeesOf` empty on IDENTITY launches | `SPEC:1162-1167`, `:1230-1232`, `:1255-1261`, `:1276-1277` |
-| L-C-20 | §0.16 Infos | `isReserved(token, 0)` false for a non-launch; TWAP rounding documented; IA2 event flag, missing events, `migrateIdentity` check fixed; dust bound and shared heartbeat nonce documented | `SPEC:362-366` |
-| L-C-21 | IA3 Q7 | `VenueKind.ALGEBRA` allowed as a later Safe addition | `SPEC:376` |
-| L-C-22 | §0.2 items 6, 9, 11 | Reference tick 430 gas via-IR; burn-then-take passes on Arc's PoolManager; `heartbeatBySig` (ERC-1271) ships | `SPEC:50`, `:53`, `:56` |
+| L-C-01 | Q-D4 | Bond tick rounds toward the start; an opening buy may be refused up to one spacing (~2%) early | `SPEC:93` |
+| L-C-02 | Q-D5, Q-D6 | Steps 0–3 in order, then `HookMismatch` / `SeedTooExpensive`; seed dust to `0x…dEaD` | `SPEC:94-95` |
+| L-C-03 | Q-D9 | The latch's confirming read uses the refresh's `interval − 1` maxAge (119 blocks near the bond) | `SPEC:96` |
+| L-C-04 | Q-D11, Q-D12 | No separate "executor wired" check; a registered price reader stays reserved forever | `SPEC:98-99` |
+| L-C-05 | Escrow views, `positionId` | `IArgusV6Escrow` declares `token`, `quote`, `laneExecutor`, `laneBudget`; `launches(token)` carries `positionId` | `SPEC:100-101` |
+| L-C-06 | Q-P2B-2 | Refund events widened to `RefundCredited` / `RefundWithdrawn(applicant, asset, amount)` | `SPEC:108` |
+| L-C-07 | Q-P2B-4…6 | `routerFeesOwed` credited in `approve`, permissionless `withdrawRouterFees`; the returned half pushed in `approve`; `approve` resolves only the approved application | `SPEC:110-112`; `src/ArgusV6TakeoverDesk.sol:269` |
+| L-C-08 | Q-3, Q-6 | BUY pacing recorded; `Cranked.refTick` in pool orientation | `SPEC:120`, `:123` |
+| L-C-09 | Q-R8-1…7, 11 | Permit digest deadline semantics; Permit2 signs a maximum; witness struct; `bytes` EIP-3009 signature (ERC-1271 can launch); no digest view; `collect` re-decodes calldata; no opening-buy residue check | `SPEC:135-141`, `:143` |
+| L-C-10 | Q-P3-4…14 (not 6, 9, 10) | `claimedFrom` set only by the current identity; provider id = ASCII left-aligned `bytes32`; `emergencySweepIdentity`; one bad token reverts a claim; zero-amount claim emits and counts; one unlock per claim | `SPEC:154-164` |
+| L-C-11 | Q-B1, Q-B4 | Level and both budgets read at the call's start; ~1 BUY crank per ~545 blocks is the designed pacing | `SPEC:170`, `:173` |
+| L-C-12 | Q-C4…C8 | `bucketQ == 0` skips; each `cap_g` rounds down; cuts stored only on execution; views `bucketLevelsNow` / `bucketState` | `SPEC:187-191` |
+| L-C-13 | R11b Q1, Q2 | Migrated-key check in `bind` only; both error names kept | `SPEC:181-182` |
+| L-C-14 | R12 Q2…Q4 | A revoked constituent stops new launches on its basket; a basket's `minCrankRaw` $1 at admission; partial basket bond read writes no basket price | `SPEC:199-201` |
+| L-C-15 | R10c Q5 | P1d fixture `minCrankRaw` 1 raw unit; integration fixtures ~$1 | `SPEC:222` |
+| L-C-16 | v2.10 | No share multiplier; add-only setters emit only the new value | `SPEC:1218-1219`, `:1109-1110` |
+| L-C-17 | v2.11 Q-B1, Q-B2, Q-B11 | Token learns its Portal from `TokenFactory.portal()`; `bindHook` takes LineControl; the locker grants no approvals | `SPEC:926-927`, `:959-961`, `:1050-1052` |
+| L-C-18 | v2.12 Q-C1…C6 | A snipe-listed origin is a public trader after 3 s; dust-floor over-count accepted; bond refresh at `interval − 1`; "within 4×" = 13,863 ticks; `refreshBond()` never latches; initial refTick keyed on `sender == portal` | `SPEC:843-857`, `:2353-2358` |
+| L-C-19 | v2.12 FQ-B3, Q-P2A-1…11 | Closed-epoch self-claims are not activity; migrate restarts the CTO window; recovery moves neither `lastActive` nor the creator of record; `identityKey` uses `abi.encode`; a replacement that is already a leg is refused; `ctoApply` refuses a reserved winner; stray payout fields refused; `payeesOf` empty on IDENTITY launches | `SPEC:1228-1233`, `:1296-1298`, `:1321-1327`, `:1342-1343` |
+| L-C-20 | §0.16 Infos | `isReserved(token, 0)` false for a non-launch; TWAP rounding documented; IA2 event flag, missing events, `migrateIdentity` check fixed; dust bound and shared heartbeat nonce documented | `SPEC:364-368` |
+| L-C-21 | IA3 Q7 | `VenueKind.ALGEBRA` allowed as a later Safe addition | `SPEC:378` |
+| L-C-22 | §0.2 items 6, 9, 11 | Reference tick 430 gas via-IR; burn-then-take passes on Arc's PoolManager; `heartbeatBySig` (ERC-1271) ships | `SPEC:52`, `:55`, `:58` |
 ## Deploy tooling (PR #143, `contracts-portal9/script/`, `tools/portal9-deploy`, `tools/deploy-config/`)
 
 #### DR-D-01 · The deploy tooling is the only supported path (tool-first rule)
@@ -705,7 +715,7 @@ unless marked ★.
   against accidents only; anyone with write access can defeat it (Low 18, logged).
 
 #### DR-D-11 · RPC rules for the deploy
-**M** (two independent RPC scans, `SPEC:412`) / **B** (the rest) · CODE
+**M** (two independent RPC scans, `SPEC:414`) / **B** (the rest) · CODE
 - **Decision.** A paid RPC (`ARC_RPC_URL`) plus a second, independent one (`ARC_RPC_URL_2`) for the two event scans;
   neither may be loopback or a local dev node; both must answer chain 5042; a LAN node (M's own) is allowed; RPC URLs
   are never stored in the config.
@@ -716,7 +726,7 @@ unless marked ★.
 - **Decision.** `_requireReady` and the checker require: `getOwners` succeeds; threshold ≥ 2; deploy key not an owner;
   no module; no guard; the proxy's singleton is a canonical Safe (v1.4.1 or v1.5.0); fallback handler zero or
   canonical. M accepts IA3-005 as verified although its flipped PoCs have no measured pre-fix failure.
-- **Recorded.** `SPEC:359` (IA3-005), `SPEC:428` (§0.18 item 6), `SPEC:412` (§0.17: creation verification, nonce,
+- **Recorded.** `SPEC:361` (IA3-005), `SPEC:430` (§0.18 item 6), `SPEC:414` (§0.17: creation verification, nonce,
   two RPC scans mandatory); v1.5.0 and the fallback-handler rule are M's IA-R3b/c answers
   (`docs/portal9/audit/IA_R3_REPORT.md:283`, `:292-293`).
 - **Lives in.** `script/Portal9DeployBase.sol` (`_requireReady`), `tools/deploy-config/safe_creation.py`.
@@ -726,14 +736,14 @@ unless marked ★.
 - **Decision.** The Safe, pauser, deployer, wallets and lock vault stay null in the JSON until supplied; the scripts
   refuse while any required address is null or has no code where code is required. A null `canaryTrader` or `keeper`
   refuses only at the canary.
-- **Recorded.** `SPEC:234` (R12b Q6), `SPEC:338` (R17d Q3).
+- **Recorded.** `SPEC:236` (R12b Q6), `SPEC:340` (R17d Q3).
 
 #### DR-D-14 · Every off-chain consumer takes addresses from the predicted file
 **M** (Zap) / **B** (extension to every address) · DOC
 - **Decision.** The Zap address comes from `docs/portal9/deploy/portal9-predicted-addresses.json` `.line.Zap`, never
   hardcoded; this applies to the site, keeper, indexer, deploy and canary tooling. The runbook extends the rule to every
   line address. The anvil copy is never a source for an Arc consumer.
-- **Recorded.** `SPEC:429` (§0.18 item 7, M, 2026-10-06); runbook extension `RB:206-207`.
+- **Recorded.** `SPEC:431` (§0.18 item 7, M, 2026-10-06); runbook extension `RB:206-207`.
 
 #### DR-D-15 · Bundle structure
 **M** · SCRIPT
@@ -741,7 +751,7 @@ unless marked ★.
   explicit default setters stay; bundles follow the Safe Transaction Builder schema with a sidecar `.md`; the Safe
   funds bundle 2's basket test transfers from the treasury (returned in the same transaction); no vanity salts for the
   singletons.
-- **Recorded.** `SPEC:280-284`, `:286` (R17 Q1–Q4, Q6, Q8).
+- **Recorded.** `SPEC:282-286`, `:288` (R17 Q1–Q4, Q6, Q8).
 
 #### DR-D-16 · Linked Portal build; Etherscan inputs generated, not committed
 **M** · SCRIPT
@@ -749,21 +759,21 @@ unless marked ★.
   CREATE2 address, so Etherscan's recompile matches byte for byte. Etherscan inputs are generated by
   `tools/portal9-deploy etherscan --verify` at the audit tag and at P7, never committed. No verification service
   (DR-OPS-13).
-- **Recorded.** `SPEC:140` (Q-R8-10), `SPEC:283` (R17 Q5), `SPEC:288` (R17 Q12).
+- **Recorded.** `SPEC:142` (Q-R8-10), `SPEC:285` (R17 Q5), `SPEC:290` (R17 Q12).
 
 #### DR-D-17 · Canary order: one Safe transaction per canary launch
 **M** · SCRIPT
 - **Decision.** Each canary launch is one Safe transaction `unpause` → `launch` (the Safe is the creator and pays the
   seed) → `pause`, so the line is never publicly open before the canary passes; trades, cranks and claims run while
   paused; after the canary the Safe unpauses for good.
-- **Recorded.** `SPEC:299` (R18 Q1). **Reason.** A paused line refuses launches; seven launches cannot share one transaction (~10.7M gas each
+- **Recorded.** `SPEC:301` (R18 Q1). **Reason.** A paused line refuses launches; seven launches cannot share one transaction (~10.7M gas each
   against Arc's 30M block).
 
 #### DR-D-18 · Canary seed tolerance 5% and allowance reset
 **M** · CFG (env) · ★
 - **Decision.** `CANARY_SEED_TOLERANCE_BPS` default 500; each canary batch ends with `approve(Portal, 0)`; batches
   expire 7 days from generation.
-- **Recorded.** `SPEC:319-321` (R17c Q1–Q3). **Reason.** Mainnet signing takes hours; the seed is one cent.
+- **Recorded.** `SPEC:321-323` (R17c Q1–Q3). **Reason.** Mainnet signing takes hours; the seed is one cent.
 - **Lives in.** `script/CanaryPortal9.s.sol:77`.
 
 #### DR-D-19 · Canary roles and funding
@@ -771,7 +781,7 @@ unless marked ★.
 - **Decision.** At P7 the keeper is the production keeper wallet and the canary trader is a team wallet M names; the
   Safe funds the trader in its own Safe transaction (`portal9-safe-bundle-canary-fund.json`); each buy is $50 at the
   live price (~$2,800 across the canary, mostly recovered by selling back); the trader pays its gas from its USDC.
-- **Recorded.** `SPEC:301` (R18 Q3), `SPEC:323` (R17c Q5), `SPEC:336-337` (R17d Q1–Q2).
+- **Recorded.** `SPEC:303` (R18 Q3), `SPEC:325` (R17c Q5), `SPEC:338-339` (R17d Q1–Q2).
 
 #### DR-D-20 · Canary buys use `amountOutMinimum` 0
 **B** (logged Low) · SCRIPT · ★
@@ -799,7 +809,7 @@ unless marked ★.
   price pools); it uses a mock lock vault and a real Safe v1.4.1 proxy with `approveHash` owners; it is **mandatory to
   re-run** against the P7 re-measured config at the deploy head. Ruling 5: the rehearsal drives the real keeper at the
   crank step. The keeper commit is not pinned (whatever is checked out at `$REHEARSAL_KEEPER_ROOT` runs).
-- **Recorded.** `SPEC:285`, `:287`, `:304`, `:324-325`; `RB:525-548`; `ACL:293-296`.
+- **Recorded.** `SPEC:287`, `:289`, `:306`, `:326-327`; `RB:525-548`; `ACL:293-296`.
 - **Risk accepted.** The keeper's identity recovery, CTO lifecycle, hosted restart and 7-day operation were not
   demonstrated.
 
@@ -892,7 +902,7 @@ Paths are `[SITE]` at `306a0c6b` unless marked. `PR144k:N` is the site PR body (
   `judged.throughBlock`.
 - **Recorded.** M, 2026-10-06 (e): `SL:501-504`; `PR144k:561-580`; `ark-web/lib/portal9ClaimMonitor.ts:168-178`.
 - **Alternatives.** Wait for the signers; a webhook / Slack / Telegram target. **Risk accepted.** Nobody is alerted
-  until Potato stands up the poller. Who runs the monitor is still open (spec §13 ID1, `SPEC:2043`; `SPEC:42`).
+  until Potato stands up the poller. Who runs the monitor is still open (spec §13 ID1, `SPEC:2157`; `SPEC:44`).
 
 #### DR-S-10 · Large-claim threshold keyed by quote token, off unless set
 **M** · CFG · ★
@@ -951,21 +961,21 @@ Paths are `[SITE]` at `306a0c6b` unless marked. `PR144k:N` is the site PR body (
 - **Decision.** Argus runs no relayer, gas sponsor or submission service; users' wallets send every launch, trade,
   claim and approval. `launchWithPermit` stays callable by any address (a contract property). The spec passages that
   mention relayers are flagged, not rewritten.
-- **Recorded.** `SPEC:424` and `SPEC:431-442` (§0.18 item 2, M, 2026-10-06); site PR body (b)
+- **Recorded.** `SPEC:426` and `SPEC:433-444` (§0.18 item 2, M, 2026-10-06); site PR body (b)
   (`outputs/argus/PR144_BODY_2026-10-06b.md:51-52`). **Alternatives.** A relayer later ("on Potato's list").
 
 #### DR-S-16 · Gas figures are estimates; estimate after the typed-data signature
 **M** · CODE
 - **Decision.** The UI labels every pre-inclusion gas, gas-price and fee figure as an estimate; only the receipt is
   final. The launch gas estimate runs after the gas-free typed-data signature and before the transaction signature.
-- **Recorded.** `SPEC:423` (§0.18 item 1); site PR body (b) (`outputs/argus/PR144_BODY_2026-10-06b.md:50`).
+- **Recorded.** `SPEC:425` (§0.18 item 1); site PR body (b) (`outputs/argus/PR144_BODY_2026-10-06b.md:50`).
 - **Reason.** A pre-signature estimate cannot reach the step-9 bind (the authorization is consumed in `collect`).
 
 #### DR-S-17 · Trading UI: slippage 0.1–10% (default 1%), 60 s quote life
 **M✓B** · CODE · ★
 - **Decision.** Router path for single-asset launches, the Zap for basket launches, simulate before signing, slippage
   0.1–10% (default 1%), 60 s quote life, tax / surcharge behaviours shown, the R12 Q6 sell copy.
-- **Recorded.** `SPEC:427` (§0.18 item 5); builder choice in (b), kept by M in (c)
+- **Recorded.** `SPEC:429` (§0.18 item 5); builder choice in (b), kept by M in (c)
   (`outputs/argus/PR144_BODY_2026-10-06c.md:58`); `ark-web/lib/portal9Trade.ts:50-53`.
 - **Risk accepted.** None stated. Not configurable: constants in code.
 
@@ -997,7 +1007,7 @@ Paths are `[SITE]` at `306a0c6b` unless marked. `PR144k:N` is the site PR body (
 **M** (requirement) · CODE · ★
 - **Decision.** §8 gains an off-chain requirement: before it asks for a `launchWithPermit` signature, the site shows
   the decoded launch details (the wallet sees only an opaque nonce or witness).
-- **Recorded.** `SPEC:378` (IA1 Q4). **Conflict.** The site audit's logged Low Funds I1 says the preview does not echo
+- **Recorded.** `SPEC:380` (IA1 Q4). **Conflict.** The site audit's logged Low Funds I1 says the preview does not echo
   payout, identity or recipient (`ark-web/PORTAL9_SITE_PRE_HANDOFF_AUDIT_2026-10-06.md`, §4). Inconsistency 7.
 
 ### CTO monitor
@@ -1063,7 +1073,7 @@ Paths are `[SITE]` at `306a0c6b` unless marked. `PR144k:N` is the site PR body (
   `ARC_RPC_URL` at startup; add `.env` and `.env.production` to `.gitignore`.
 ## Keeper (PR #142, `keeper/`)
 
-`HO` and `AS2` are at `[KFIX]` `b821d65c`. Spec §8.4 (the interim keeper, `SPEC:1765-1788`) is the PRD text the
+`HO` and `AS2` are at `[KFIX]` `b821d65c`. Spec §8.4 (the interim keeper, `SPEC:1849-1881`) is the PRD text the
 keeper fills or departs from.
 
 #### DR-K-01 · O-15: sign every Portal 9 send at `KEEPER_MAX_GAS`
@@ -1075,7 +1085,7 @@ keeper fills or departs from.
   limit; the bond refresh needs headroom (the site's Arc-fork e2e: estimate × 1.2 gave no `BondLevelUpdated`, +660k
   did). **Risk accepted.** Each lane must hold `KEEPER_MAX_GAS` × gas price per send (0.0825 USDC at market, 0.375 at
   the 125 gwei ceiling); "charged on gas used" was not measured on an Arc receipt (`HO:375-376`).
-- **Departs from** spec §8.4 "planned gas plus a margin" (`SPEC:1772`).
+- **Departs from** spec §8.4 "planned gas plus a margin" (`SPEC:1865`).
 - **Lives in.** `keeper/src/core/sender/index.ts`; env `KEEPER_MAX_GAS`.
 
 #### DR-K-02 · `eth_simulateV1` at the exact signed gas is the mandatory P9 preflight
@@ -1086,7 +1096,7 @@ keeper fills or departs from.
 - **Alternatives.** Enable the method on QuickNode, or append a second endpoint that serves it (`HO:176-189`).
   **Reason.** Verifies completion at the exact signed ceiling. **Risk accepted.** If QuickNode lacks it, P9 does not run;
   a non -32601 error reads as "serving" and P9 fails per launch (`HO:168`).
-- **Departs from** spec §8.4 "simulate every crank with `eth_call`" (`SPEC:1782`).
+- **Departs from** spec §8.4 "simulate every crank with `eth_call`" (`SPEC:1875`).
 
 #### DR-K-03 · The 4th reorg recovery of one subject within 60 min is refused
 **M** · CODE · ★
@@ -1145,7 +1155,7 @@ keeper fills or departs from.
 - **Decision.** The keeper simulates every crank and never sends one that would revert (a blocklisted escrow, DR-C-33);
   it alerts when a bucket backlog exceeds the θ/2-equivalent of depth; it does **not** alert when LIQUIDITY skips ROOM
   after a room-bound BUY in the same block.
-- **Recorded.** `SPEC:264` (R14 Q1), `SPEC:171` (Q-B4), `SPEC:218` (R10c Q3).
+- **Recorded.** `SPEC:266` (R14 Q1), `SPEC:173` (Q-B4), `SPEC:220` (R10c Q3).
 
 #### DR-K-10 · Portal 8 failover crank off; optional P9 bond refresh off
 **B** (P8 per the keeper PRD's O5 recommendation) · CFG · ★
@@ -1162,7 +1172,7 @@ keeper fills or departs from.
 **OPEN** · SPEC · ★
 - **Decision.** None found. `GKPRD` §7.4 says it replaces spec §8.4; spec §8.4 calls itself the interim keeper. DR-K-01,
   DR-K-02 and DR-OPS-23 depart from §8.4.
-- **Recorded.** `GKPRD` line 384; `SPEC:1772`, `:1777`, `:1782`. Inconsistency 8.
+- **Recorded.** `GKPRD` line 384; `SPEC:1865`, `:1870`, `:1875`. Inconsistency 8. Open in spec v2.27 §0.19 as Q-27-1.
 
 ## Ops (deploy operations, infrastructure, process)
 
@@ -1172,7 +1182,7 @@ keeper fills or departs from.
   **one** signing service holds **2 of the 3** keys; the **third is held cold** as the backup, in
   `addresses.identityColdSigner`, and is **never a Safe owner key** (a Safe signer person may hold it as a separate
   key). The Safe can rotate the keys or split them across independent services later.
-- **Recorded.** M, 2026-10-06: `RB:67` (§1 row 9); `decisions.md:74`; `docs/portal9/SESSION_LOG.md` (i); cold-key
+- **Recorded.** M, 2026-10-06: `RB:67` (§1 row 9); `decisions.md:81`; `docs/portal9/SESSION_LOG.md` (i); cold-key
   checks: (j) ruling 4 (DR-D-08). **Who asked.** Potato asked to remove the 2-of-3; M kept the contract and chose
   option A (as stated in M's prompt for session (l); no earlier file records Potato's request).
 - **Alternatives.** Remove 2-of-3 (a contract change: below `MIN_THRESHOLD`, a redeploy and re-audit); the spec's three
@@ -1181,14 +1191,14 @@ keeper fills or departs from.
 - **Risk accepted.** **Until the keys are split, one compromised signing service can sign any identity claim**, and
   claims pay out immediately with no limit. GOV-02 was accepted on a 2-of-3 **independent** set: the external auditor
   must be told.
-- **Spec passages it departs from** (to align at the next spec bump): §1 item 11 "no single hot key … 2-of-3
-  independent signer set" (`SPEC:474`); R-ID-3 "each signer runs on independent infrastructure … no single server
-  breach can forge a claim" and "protects against … compromise of up to one signer" (`SPEC:1294-1296`); §8.2 "three
-  independent signers … separate cloud account with its own KMS key" (`SPEC:1745-1746`); §13 ID1 "DECIDED: 2-of-3
-  independent signers" (`SPEC:2043`); §14 **GOV-02** "reduced and accepted: a 2-of-3 signer set" (`SPEC:2063`); §0.11
-  Q1, the audit package's GOV-02 framing (`SPEC:246`); §15 "**two** compromised signers can drain every identity
-  balance" and "mitigations kept: 2-of-3 independent signers" (`SPEC:2100`, `:2102`); also §0 items 3 and 18 and §12
-  (`SPEC:42`, `:73`, `:1985`, `:2006`).
+- **Spec passages it departed from** (aligned in spec v2.27, §0.19 items 11 and 14; listed at their v2.27 lines): §1 item 11 "no single hot key … 2-of-3
+  independent signer set" (`SPEC:538`); R-ID-3 "each signer runs on independent infrastructure … no single server
+  breach can forge a claim" and "protects against … compromise of up to one signer" (`SPEC:1360-1372`); §8.2 "three
+  independent signers … separate cloud account with its own KMS key" (`SPEC:1823-1830`); §13 ID1 "DECIDED: 2-of-3
+  independent signers" (`SPEC:2157`); §14 **GOV-02** "reduced and accepted: a 2-of-3 signer set" (`SPEC:2177`); §0.11
+  Q1, the audit package's GOV-02 framing (`SPEC:248`); §15 "**two** compromised signers can drain every identity
+  balance" and "mitigations kept: 2-of-3 independent signers" (`SPEC:2214`, `:2218`); also §0 items 3 and 18 and §12
+  (`SPEC:44`, `:75`, `:2099`, `:2120`).
 - **How to change.** Safe `setSignerSet(signers, threshold)` on IdentityClaims (`src/ArgusV6IdentityClaims.sol:148`):
   replace the two hot keys with keys held by independent services, or rotate. No redeploy.
 
@@ -1196,7 +1206,7 @@ keeper fills or departs from.
 **M** · — · ★
 - **Decision.** Off-chain, details pending; nothing in the repository checks it. Who runs the claim monitor is still open
   (spec §13 ID1).
-- **Recorded.** M, 2026-10-06: `RB:78-80`; `decisions.md:74`. **Risk accepted.** Identity correctness rests on that
+- **Recorded.** M, 2026-10-06: `RB:78-80`; `decisions.md:81`. **Risk accepted.** Identity correctness rests on that
   add-on.
 
 #### DR-OPS-03 · Portal 1–8 treasury forwarding is post-deploy
@@ -1205,13 +1215,14 @@ keeper fills or departs from.
   deploy step and not an unpause gate; the preflight does not check its inputs. ERC-6909 claims move by
   `PoolManager.transfer(FeeRouter, …)`, then `redeem` and `distribute` (valid only on the shared PoolManager).
 - **Recorded.** `RB:390-396`, `RB:443-469`; `ACL:366-367`. **Reason.** Spec §10 does not list it. **Risk accepted.**
-  Fees from the old portals accrue unforwarded until someone acts.
+  Fees from the old portals accrue unforwarded until someone acts. **Spec v2.27** writes it into §8.4 and §11
+  (§0.19 item 5) as the runbook's procedure; M to confirm: Q-27-2.
 
 #### DR-OPS-04 · No deploy without the lock vault
 **M** · — · ★
 - **Decision.** The lock vault (Redbullish, R-LV-1) is deployed and verified before Portal 9; its interface is checked
   by hand.
-- **Recorded.** `SPEC:40`; `RB:68`. See DR-C-35, DR-C-36.
+- **Recorded.** `SPEC:42`; `RB:68`. See DR-C-35, DR-C-36.
 
 #### DR-OPS-05 · Treasury key holders are Potato inputs
 **B** · — · ★
@@ -1224,9 +1235,9 @@ keeper fills or departs from.
 - **Decision.** After the canary the trader sells its canary tokens by hand (site panel or `cast`) and returns every
   remaining balance to the wallet that funded step 12.1; the return loop stops unless exactly one funder appears in the
   12.1 Transfer logs and it equals the treasury.
-- **Recorded.** `SPEC:339` (R17d Q4); M, 2026-10-06 (g) by hand and (i) the funder: `RB:283-285`, `:338-375`;
-  `decisions.md:75`. **Risk accepted.** Manual error; the rehearsal does not run the sell-back ((g) proved it on a
-  separate fork).
+- **Recorded.** `SPEC:341` (R17d Q4); M, 2026-10-06 (g) by hand and (i) the funder: `RB:283-285`, `:338-375`;
+  `decisions.md:82`. **Risk accepted.** Manual error; the rehearsal does not run the sell-back ((g) proved it on a
+  separate fork). **Spec v2.27** §10 step 6 (§0.19 item 2).
 
 #### DR-OPS-07 · Sell-back parameters
 **B** · DOC · ★
@@ -1239,20 +1250,20 @@ keeper fills or departs from.
 **M** · DOC · ★
 - **Decision.** The site e2e tests are accepted as evidence for the panel's sell path; Potato drives it once live (step
   12.13). It is not a gate for the unpause.
-- **Recorded.** M, 2026-10-06: `RB:384-388` (§6.2); `decisions.md:75`.
+- **Recorded.** M, 2026-10-06: `RB:384-388` (§6.2); `decisions.md:82`. **Spec v2.27** §10 step 6 (§0.19 item 10).
 
 #### DR-OPS-09 · Liquidity floors: 25% of the 7-day median L for every pool
 **M** · CFG (before deploy) / SAFE (after) · ★
 - **Decision.** `minLiquidity` = 25% of the pool's 7-day time-weighted median L, never above the harmonic-mean L over
   the window (v4: never above current L); one rule for every pool. A drained pool pauses new launches on its quote.
-- **Recorded.** `SPEC:229` (R12b Q1). **Alternatives.** 25% of the minimum (missed the EURC and GBPA drains).
+- **Recorded.** `SPEC:231` (R12b Q1). **Alternatives.** 25% of the minimum (missed the EURC and GBPA drains).
   **Risk accepted.** EURC's floor has the least headroom (~1.3× current L at the pin).
 
 #### DR-OPS-10 · Five quotes at deploy; XAUM and GBPA not admitted
 **M** · SAFE (admit later) · ★
 - **Decision.** The line admits USDC, EURC, cirBTC, WETH and ARGUS. XAUM and GBPA are not admitted; the Safe admits each
   later once a re-measure passes the $10k test (GBPA also needs cardinality ≥ 2,161).
-- **Recorded.** `SPEC:230-231`, `SPEC:238`. **Reason.** XAUM: a 5% hold costs ~$214–$863 over the longest window;
+- **Recorded.** `SPEC:232-233`, `SPEC:240`. **Reason.** XAUM: a 5% hold costs ~$214–$863 over the longest window;
   GBPA: thin trading, an 8.6 h drain in the measured week.
 
 #### DR-OPS-11 · TWAP windows, `minCrankRaw` and the window test
@@ -1260,36 +1271,36 @@ keeper fills or departs from.
 - **Decision.** Windows WETH 600 s, EURC 600 s, cirBTC 600 s (both pools), ARGUS 1,200 s; v4 cross-check pools 0;
   `minCrankRaw` $1 per quote at the measuring block, rounded up; the window test keeps a 5% reference move and a $10,000
   target. All re-measured at P7 with the same rules.
-- **Recorded.** `SPEC:233`, `SPEC:235`; `SPEC:55` (§0 item 10b).
+- **Recorded.** `SPEC:235`, `SPEC:237`; `SPEC:57` (§0 item 10b).
 
 #### DR-OPS-12 · Standard baskets USDC/EURC and USDC/ARGUS, $1 unit
 **M** · SAFE
 - **Decision.** Standard basket unit $1 at creation (0.5 + 0.5 of each constituent's value); v1 standard baskets are
   USDC/EURC and USDC/ARGUS only.
-- **Recorded.** `SPEC:232` (R12b Q4).
+- **Recorded.** `SPEC:234` (R12b Q4).
 
 #### DR-OPS-13 · No verification service; Etherscan by hand (DEC-6)
 **M** · —
 - **Decision.** The team submits the Portal 9 contracts to Etherscan by hand; Etherscan's similarity verification covers
   each launch; a keeper module stays a future option; the reproducible build stays a MUST.
-- **Recorded.** `SPEC:63` (§0 item 13, v2.12), `SPEC:2030`.
+- **Recorded.** `SPEC:65` (§0 item 13, v2.12), `SPEC:2144`.
 
 #### DR-OPS-14 · X and GitHub at launch; other providers later (DEC-5)
 **M** · SAFE
 - **Decision.** Launch is X + GitHub; Instagram, Facebook and TikTok are added by the Safe after their app reviews, with
   no contract change.
-- **Recorded.** `SPEC:66`, `SPEC:2029`.
+- **Recorded.** `SPEC:68`, `SPEC:2143`.
 
 #### DR-OPS-15 · Portal 8's attest module must be disabled now
 **M** · SAFE (Portal 8 Safe) · ★
 - **Decision.** The Portal 8 admin Safe disables module `0xb4f1…204b` and removes the hot owner (O1, O7). Still open.
-- **Recorded.** `SPEC:72` (§0 item 17).
+- **Recorded.** `SPEC:74` (§0 item 17).
 
 #### DR-OPS-16 · The root `SESSION_LOG.md` is frozen
 **M** · CODE
 - **Decision.** Never modify the root `SESSION_LOG.md` again; log in `docs/portal9/SESSION_LOG.md` (#143) and
   `ark-web/SESSION_LOG.md` (#144). `make ci`'s first target fails unless the root file equals blob `90ece721`.
-- **Recorded.** M, 2026-10-06: `CLAUDE.md`, `AGENTS.md`; `decisions.md:76`; `[SITE]` `ark-web/integrations/README.md:25`.
+- **Recorded.** M, 2026-10-06: `CLAUDE.md`, `AGENTS.md`; `decisions.md:83`; `[SITE]` `ark-web/integrations/README.md:25`.
 - **Reason.** Every change to it made PR #144 conflict, and GitHub then ran no CI.
 
 #### DR-OPS-17 · CI shape
@@ -1298,7 +1309,7 @@ keeper fills or departs from.
   Arc fork test reads `ARC_RPC_URL` only; the gate job and the full-line invariant job (512 × 500) run in parallel and
   become required checks after their first green runs; the fork job fails when the secret is missing (except PRs from
   forks). The runner needs ≥ 16 GB (`PORTAL9_RUNNER`). GitHub CI is not part of the G-IA verdict.
-- **Recorded.** `SPEC:274` (R15b Q5), `SPEC:277` (R15b Q8), `SPEC:332` (R16d Q1), `SPEC:340` (R17d Q5), `SPEC:367`
+- **Recorded.** `SPEC:276` (R15b Q5), `SPEC:279` (R15b Q8), `SPEC:334` (R16d Q1), `SPEC:342` (R17d Q5), `SPEC:369`
   (IA3-004); runner `.github/workflows/portal9.yml:20`, `:68`; verdict scope `docs/portal9/audit/IA_V_C2_REPORT.md:274`.
 
 #### DR-OPS-18 · QuickNode Enterprise is the production RPC
@@ -1346,7 +1357,7 @@ keeper fills or departs from.
 **M** (GK-2, defaults from R-SND-1) · CFG · ★
 - **Decision.** 12 crank, 2 holder and 2 spare P9 keys, created on Potato's side; holder keys disjoint; no legacy or Mac
   key; no raw key in any variable.
-- **Recorded.** `HO:744` (row H2). **Departs from** spec §8.4 "one signing key per service" (`SPEC:1777`).
+- **Recorded.** `HO:744` (row H2). **Departs from** spec §8.4 "one signing key per service" (`SPEC:1870`).
 - **Risk accepted.** On Railway, file modes stand in for a read-only secret mount (`HO:83`).
 
 #### DR-OPS-24 · Keeper alerting: webhook required, kill switch, dead-man monitor

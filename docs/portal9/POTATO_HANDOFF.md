@@ -21,7 +21,7 @@ repository root. Line numbers are at the head named in (a).
 
 | PR | Branch | Base (read live from GitHub, 2026-10-07) | Pushed head | What it carries |
 |---|---|---|---|---|
-| **#143** contracts, deploy tooling, audit | `codex/argus-portal9-integration` | `arc-chain` | `a28b652c`, plus this hand-off commit once M pushes | The Portal 9 contract line (`contracts-portal9/src/`, spec v2.26 `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md`); deploy scripts (`contracts-portal9/script/`); the deploy helper `tools/portal9-deploy`, preflight and measurer (`tools/deploy-config/`); event scan (`tools/portal9-eventscan/`); local rehearsal (`tools/portal9-rehearsal`); the internal audit (`docs/portal9/audit/`); the runbook `docs/portal9/deploy/DEPLOY_RUNBOOK.md` |
+| **#143** contracts, deploy tooling, audit | `codex/argus-portal9-integration` | `arc-chain` | `a28b652c`, plus this hand-off commit once M pushes | The Portal 9 contract line (`contracts-portal9/src/`, spec v2.27 `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.27_2026-10-07.md`, the hand-off spec); deploy scripts (`contracts-portal9/script/`); the deploy helper `tools/portal9-deploy`, preflight and measurer (`tools/deploy-config/`); event scan (`tools/portal9-eventscan/`); local rehearsal (`tools/portal9-rehearsal`); the internal audit (`docs/portal9/audit/`); the runbook `docs/portal9/deploy/DEPLOY_RUNBOOK.md` |
 | **#144** site, indexers, claim monitor, integrations | `codex/argus-portal9-site` | `codex/argus-portal9-integration` (stacked on #143) | `30443d23` | Site pages `ark-web/app/portal9/*`, `ark-web/app/create/portal9`; APIs `ark-web/app/api/portal9/*`; indexers `ark-web/tools/portal9-indexer/`; their supervisor `ark-web/tools/portal9-service/`; claim monitor `ark-web/lib/portal9ClaimMonitor.ts` (`ark-web/tools/portal9-claims/README.md`); integrations `ark-web/integrations/` (DefiLlama, GeckoTerminal; local only, nothing submitted: `ark-web/integrations/README.md:5`); operator guide `ark-web/DEPLOYING.md` |
 | **#142** Global Keeper | `codex/argus-gk5` | `arc-chain` | `3d9ed679` | `keeper/` (the keeper service, its Railway image `keeper/deploy/Dockerfile.railway`, `keeper/railway.toml`, the operator checklist `keeper/HANDOFF.md`, the soak harness and audit reports) |
 
@@ -96,7 +96,7 @@ The owner's list, reordered where a step depends on another: the `argus-keeper` 
    front of the service is Potato's; details pending (`DEPLOY_RUNBOOK.md` §1, "Identity verification in front of the
    signing service"). The signer services are not in #144 (`[SITE]` `ark-web/lib/portal9SignerLogs.ts:9`).
 8. **The lock vault (Redbullish), R-LV-1.** Deployed and verified before Portal 9. **No deploy without it**
-   (`DEPLOY_RUNBOOK.md` §1 row 10; spec v2.26 §0 item 1).
+   (`DEPLOY_RUNBOOK.md` §1 row 10; spec v2.27 §0 item 1).
 9. **Every deploy input**: `[P9]` `DEPLOY_RUNBOOK.md` §1 rows 1–18, including row 9's `identityColdSigner` and row 18
    (who holds the Portal 1–7 treasury EOA key and each of the Portal 8 treasury Safe's 4 owner keys). Then the
    preflight (§2). The re-measure, M's diff approval and the preflight must fall within one day (row 15: at most
@@ -120,11 +120,12 @@ A summary. The full register, with alternatives, risks and how to change each de
 
 | Date | Decision | Where recorded |
 |---|---|---|
-| 2026-10-06 | Spec **v2.26** rulings (M): UI gas figures are estimates; no relayer in v1; Permit2 ships in v1; trading-UI bullet; IA3-005 accepted without a measured pre-fix red; the Zap address only from `portal9-predicted-addresses.json` `.line.Zap` | `[P9]` spec v2.26 §0.18 items 1–7 |
-| 2026-10-06 | **Q-26-1** closed: no separate USDC/ARGUS Zap **buy** limitation; the note meant the v1 sell limitation (v2.16 R12 Q6, IA2 U-1) | spec v2.26 §0.18 item 4 and the Q-26-1 row |
-| since v2.10 | **80/20 FeeRouter**: `buybackBps` default 8,000 (80% buyback / 20% team), **Safe-adjustable** 0–10,000 (`setBuybackBps`, `onlySafe`); deploys at 8,000 | spec v2.26 §0 item 10, §6.12 R-FR-2 / R-FR-3; `contracts-portal9/src/ArgusV6FeeRouter.sol:178`; runbook §1 rows 6, 14 |
-| before v2.26 | buybackWallet is the existing ARGUS dev wallet, a hot EOA (accepted) | spec v2.26 §6.12 R-FR-3; runbook §1 row 6 |
-| 2026-10-06 | **Option A** identity signers (2 of 3 in one service, third cold) | runbook §1 row 9; `[P9]` `docs/portal9/SESSION_LOG.md` (i) |
+| 2026-10-06 | Spec **v2.26** rulings (M): UI gas figures are estimates; no relayer in v1; Permit2 ships in v1; trading-UI bullet; IA3-005 accepted without a measured pre-fix red; the Zap address only from `portal9-predicted-addresses.json` `.line.Zap` | `[P9]` spec v2.27 §0.18 items 1–7 (unchanged from v2.26) |
+| 2026-10-07 | Spec **v2.27**, the hand-off reconciliation (documentation only): option A written into the signer passages; the runbook's recorded steps written into §8.4, §8.4c and §10; stale rows fixed; five open questions for M (Q-27-1…5) | `[P9]` spec v2.27 §0.19 |
+| 2026-10-06 | **Q-26-1** closed: no separate USDC/ARGUS Zap **buy** limitation; the note meant the v1 sell limitation (v2.16 R12 Q6, IA2 U-1) | spec v2.27 §0.18 item 4 and the Q-26-1 row; §8.1 aligned in v2.27 (§0.19 item 13) |
+| since v2.10 | **80/20 FeeRouter**: `buybackBps` default 8,000 (80% buyback / 20% team), **Safe-adjustable** 0–10,000 (`setBuybackBps`, `onlySafe`); deploys at 8,000 | spec v2.27 §0 item 10, §6.12 R-FR-2 / R-FR-3; `contracts-portal9/src/ArgusV6FeeRouter.sol:178`; runbook §1 rows 6, 14 |
+| before v2.26 | buybackWallet is the existing ARGUS dev wallet, a hot EOA (accepted) | spec v2.27 §6.12 R-FR-3; runbook §1 row 6 |
+| 2026-10-06 | **Option A** identity signers (2 of 3 in one service, third cold) | runbook §1 row 9; `[P9]` `docs/portal9/SESSION_LOG.md` (i); spec v2.27 §0.19 item 11 (R-ID-3, §8.2, §13 ID1, §14 GOV-02, §15) |
 | 2026-10-06 | Canary sell-back by hand to the 12.1 funder; panel sell path driven once by hand | runbook §6.1, §6.2 |
 | 2026-10-06 | Root `SESSION_LOG.md` frozen; log in `docs/portal9/SESSION_LOG.md` | `[P9]` `AGENTS.md`, `CLAUDE.md`; `make ci` target `session-log` |
 | 2026-10-06 (j) | Rulings 1–5: forge gate pins Arc's values from one source; teamWallet may be the Safe; freshness 170,000 blocks; `identityColdSigner`; rehearsal with the real keeper | `[P9]` `docs/portal9/audit/AUDIT_CHANGELOG.md` (j); runbook §1 rows 7, 9, 15, §9 (j) |
@@ -172,13 +173,13 @@ Per-step summaries: `keeper/HANDOFF.md` §0, "Reconciliation against the code" (
 
 | Item | Pointer |
 |---|---|
-| Option A: until the keys are split, one compromised signing service can sign any identity claim. The external auditor must be told (GOV-02 was accepted on a 2-of-3 independent set) | runbook §1 row 9 |
+| Option A: until the keys are split, one compromised signing service can sign any identity claim. The external auditor must be told (GOV-02 was accepted on a 2-of-3 independent set) | runbook §1 row 9; spec v2.27 §0.19 item 11, §15 |
 | buybackWallet is a hot EOA | runbook §1 row 6 |
 | J-R2-SC (Medium, pre-existing): forge does not verify `safeCreationTx`; logged, not fixed (M, 2026-10-07), covered by the tool-first rule | `AUDIT_CHANGELOG.md` row J-R2-SC, entry (k); runbook top and §3 |
 | (j) Lows: the canary path trusts the predicted line and Portal on a direct forge run (exposure: the seed approvals and canary-fund amounts, bounded by what the Safe holds; on a direct `CanaryPortal9Trade`, the trader's balances of the canary quotes, USDC gas included); stage B trusts the predicted line; MultiSendCallOnly literal (tests only); venue order exact in forge; freshness only at the preflight | `AUDIT_CHANGELOG.md` (j), (k) |
 | (i) round-3 Lows | `AUDIT_CHANGELOG.md` (i) |
 | (h) Lows, logged not fixed | `PRE_HANDOFF_DELTA_2026-10-06.md` §3 "Logged, not fixed" |
-| IA3-005 without a measured pre-fix red; IA3-008 carried to the real-vault review; V-A-05, V-A-08, N7 accepted behaviour in v2.25 §15 (M's sign-off of those lines is not recorded in the audit log) | spec v2.26 §0.18 item 6; `IA_V_C2_REPORT.md` § IA-V-C3 "Recorded limits" |
+| IA3-005 without a measured pre-fix red; IA3-008 carried to the real-vault review; V-A-05, V-A-08, N7 accepted behaviour in v2.25 §15 (M's sign-off of those lines is not recorded in the audit log) | spec v2.27 §0.18 item 6; `IA_V_C2_REPORT.md` § IA-V-C3 "Recorded limits" |
 | Site: R3-M4 accepted; 24 residual Lows; R4-L5, R4-L6; (j) new-work Lows | `[SITE]` audit report §2 (line 77), §4, §6 |
 | Keeper: step-3b accepted items; O-15; reorg-loop alert accepted by design | `[KFIX]` `keeper/HANDOFF.md` §A, step 5 (line 278) |
 | Keeper logged Lows: R1-L7, R2-L4 (hand-off fixes); step-3b Lows | `[KFIX]` `keeper/HANDOFF.md` §B.1; `AUDIT_STEP2` §9 |
@@ -190,6 +191,7 @@ Per-step summaries: `keeper/HANDOFF.md` §0, "Reconciliation against the code" (
 | Lock vault | Redbullish; no deploy without it | runbook §1 row 10 |
 | Identity verification addon | Potato's; details pending | runbook §1, after the table |
 | Who runs the claim monitor | open, spec §13 ID1 | runbook §1 row 9 |
+| Spec questions for M (v2.27) | Q-27-1 which document governs the Portal 9 keeper (spec §8.4 or the Global Keeper PRD); Q-27-2 confirm A4's timing and procedure; Q-27-3 confirm P1b Q-B8 / Q-B12 as built; Q-27-4 who tells the external auditor about option A; Q-27-5 how the claim monitor treats a cold-key signature under option A | `[P9]` spec v2.27 §0.19, "Open questions for M (v2.27)" |
 | CTO monitor | deferred to a follow-up PR | `[SITE]` `ark-web/tools/portal9-cto-monitor/README.md` |
 | External audit | not started; `$AUDIT` is its commit | runbook §1 row 16 |
 | Overnight keeper soak (disk ≤ 1 MiB/day) | **running; result: _to be filled in_** | `[KEEP]` `keeper/AUDIT_STEP2_2026-10-06.md:664` |

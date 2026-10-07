@@ -74,3 +74,20 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   rewritten), 2 Medium, 6 Low; all fixed. No third round checked the round-2 fixes.
 - **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; no forge or anvil run; the root
   `SESSION_LOG.md` untouched.
+
+## 2026-10-07 (m) — spec v2.27, the hand-off spec (docs only)
+
+- **New:** `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.27_2026-10-07.md` from v2.26 (266,150 bytes, SHA-256 `e2e48ba9…1c95`;
+  `outputs/` copy `cmp` identical). §0.19 "Handoff reconciliation" records 16 changes: STATUS's "next spec bump"
+  items 1–11 (item 9 is not spec: no change) and the register's spec-side inconsistencies 1–6. Option A is written into
+  §0 items 3/18, §0.11 Q1, §1 item 11, R-ID-3, R-ID-11, §8.2, §12, §13 ID1, §14 GOV-02, §15. Builder defaults (A4
+  timing, P1b Q-B8/Q-B12) are tagged as such. Open questions for M: Q-27-1…Q-27-5.
+- **Repointed:** `README.md` (current spec, v2.26 into history); `DECISIONS_REGISTER.md` (`SPEC` = v2.27, 473 citations
+  remapped by line diff, 2 mis-mapped non-spec citations caught and restored; inconsistencies marked fixed / open /
+  flagged for owners; `decisions.md` lines +7); `POTATO_HANDOFF.md` (spec v2.27, Q-27 list). `control/decisions.md`
+  (root repo, not committed): (j) rulings 1–5, (k) tool-first rule, CTO-monitor follow-up.
+- **Checks:** `tools/check-reqs --strict` PASS (107/107 on-chain MUSTs). Fact-check: fresh read-only reviewers, round 1
+  (58 items: 0 High, 3 Medium, 11 Low), round 2 (63 items: 0 High, 1 Medium, 4 Low); all fixed. No third round checked
+  the round-2 fixes.
+- **Scope:** docs only. No `contracts-portal9/`, `script/` or `tools/` change; no forge or anvil run; root
+  `SESSION_LOG.md` untouched.
