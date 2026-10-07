@@ -1,0 +1,130 @@
+{
+ "contract": "Deploy gates (script/Portal9DeployBase.sol): _requireReady / _requireNonNull / _safeChecks / _addr. Pre-handoff review 2026-10-06 (h).",
+ "file": "script/Portal9DeployBase.sol",
+ "tests": [
+  "test/ia/IA3DeployChecks.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "G1",
+   "desc": "check 1: the deploy key as a Safe owner admitted",
+   "find": "            if (owners[i] == c.deployer) ok[1] = false;",
+   "replace": "            if (false) ok[1] = false;"
+  },
+  {
+   "id": "G2",
+   "desc": "check 2: threshold 1 admitted",
+   "find": "        ok[2] = s && r.length == 32 && abi.decode(r, (uint256)) >= MIN_SAFE_THRESHOLD;",
+   "replace": "        ok[2] = s && r.length == 32 && abi.decode(r, (uint256)) >= 1;"
+  },
+  {
+   "id": "G3",
+   "desc": "check 3: an enabled module admitted",
+   "find": "            ok[3] = modules.length == 0;",
+   "replace": "            ok[3] = true;"
+  },
+  {
+   "id": "G4",
+   "desc": "check 4: a guard admitted",
+   "find": "        ok[4] = vm.load(c.safe, SAFE_GUARD_SLOT) == bytes32(0);",
+   "replace": "        ok[4] = true;"
+  },
+  {
+   "id": "G5",
+   "desc": "check 10: singleton code hash unchecked",
+   "find": "                ok[10] = i < c.safeSingletonCodeHashes.length && singleton.codehash == c.safeSingletonCodeHashes[i];",
+   "replace": "                ok[10] = i < c.safeSingletonCodeHashes.length;"
+  },
+  {
+   "id": "G6",
+   "desc": "check 13 (V-A-02): the Safe's own code unchecked",
+   "find": "                if (_strEq(c.safeProxyVersions[i], version) && c.safe.codehash == c.safeProxyCodeHashes[i]) {",
+   "replace": "                if (_strEq(c.safeProxyVersions[i], version)) {"
+  },
+  {
+   "id": "G7",
+   "desc": "check 14 (IA-F3b): a higher nonce admitted",
+   "find": "        ok[14] = s && r.length == 32 && abi.decode(r, (uint256)) == _expectedSafeNonce();",
+   "replace": "        ok[14] = s && r.length == 32 && abi.decode(r, (uint256)) >= _expectedSafeNonce();"
+  },
+  {
+   "id": "G8",
+   "desc": "check 7: a module guard admitted",
+   "find": "        ok[7] = vm.load(c.safe, SAFE_MODULE_GUARD_SLOT) == bytes32(0);",
+   "replace": "        ok[7] = true;"
+  },
+  {
+   "id": "G9",
+   "desc": "check 9: the pauser as a Safe owner admitted",
+   "find": "            if (owners[i] == c.pauser) ok[9] = false;",
+   "replace": "            if (false) ok[9] = false;"
+  },
+  {
+   "id": "G10",
+   "desc": "check 12: a hotKeys owner admitted",
+   "find": "                if (owners[i] == c.hotKeys[j]) ok[12] = false;",
+   "replace": "                if (false) ok[12] = false;"
+  },
+  {
+   "id": "G11",
+   "desc": "check 12 (IA-R3d): the keeper as a Safe owner admitted",
+   "find": "            if (c.keeper != address(0) && owners[i] == c.keeper) ok[12] = false;",
+   "replace": "            if (false) ok[12] = false;"
+  },
+  {
+   "id": "G12",
+   "desc": "check 12 (PH-6): the buybackWallet as a Safe owner admitted",
+   "find": "            if (c.buybackWallet != address(0) && owners[i] == c.buybackWallet) ok[12] = false;",
+   "replace": "            if (false) ok[12] = false;"
+  },
+  {
+   "id": "G13",
+   "desc": "IA-R3b: any Safe version admitted",
+   "find": "        return _strEq(v, SAFE_V141) || _strEq(v, SAFE_V150);",
+   "replace": "        return true;"
+  },
+  {
+   "id": "G14",
+   "desc": "_requireReady: chain id unchecked",
+   "find": "        require(block.chainid == c.chainId, \"Portal9: block.chainid differs from the config's chainId\");",
+   "replace": ""
+  },
+  {
+   "id": "G15",
+   "desc": "IA-M2: _requireNonNull admits a null creation tx",
+   "find": "        require(c.safeCreationTx != bytes32(0), SAFE_CREATION_TX_NULL);\n        _nonNull(c.pauser, \"pauser\");",
+   "replace": "        _nonNull(c.pauser, \"pauser\");"
+  },
+  {
+   "id": "G16",
+   "desc": "deployer / pauser equal to the Safe admitted",
+   "find": "        require(c.deployer != c.safe && c.pauser != c.safe, \"Portal9: deployer / pauser must not be the Safe\");",
+   "replace": ""
+  },
+  {
+   "id": "G17",
+   "desc": "IA-R3c: a hot key equal to the Safe admitted",
+   "find": "                c.hotKeys[i] != address(0) && c.hotKeys[i] != c.safe,",
+   "replace": "                c.hotKeys[i] != address(0),"
+  },
+  {
+   "id": "G18",
+   "desc": "PH-3: a dynamic-bytes / string value decodes to its offset word",
+   "find": "        require(raw.length == 32, string.concat(\"Portal9: config \", key, \" is not null or a 20-byte hex address\"));",
+   "replace": ""
+  },
+  {
+   "id": "G19",
+   "desc": "PH-3: a 39-hex-digit address admitted",
+   "find": "            bytes(s).length == 42 && bytes(s)[0] == \"0\" && (bytes(s)[1] == \"x\" || bytes(s)[1] == \"X\")\n                && vm.parseAddress(s) == a,",
+   "replace": "            bytes(s).length >= 40 && vm.parseAddress(s) == a,",
+   "equivalent": "Every value reaching this line already passed raw.length == 32 and decoded non-zero: a 0x+40-hex string (both versions admit), a 0x+39-hex string (zero-padded to 20 bytes; vm.parseAddress refuses odd-length hex in both), a JSON number or bool (its string form is not 0x+40 hex: refused in both, by length or by parseAddress != a), or a 0x+64-hex bytes32 (abi.decode as address reverts on dirty high bits in both). No input separates `== 42 && 0x` from `>= 40 && parseAddress == a` (pre-handoff gate mutation run 2026-10-06 (h))."
+  },
+  {
+   "id": "G20",
+   "desc": "_requireReady: a Safe with no code admitted",
+   "find": "        _hasCode(c.safe, \"safe\");",
+   "replace": ""
+  }
+ ]
+}

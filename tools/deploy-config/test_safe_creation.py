@@ -149,6 +149,25 @@ class RefusedCases(unittest.TestCase):
         fails = self.refused(rewrite(PLAIN, singleton="0x" + "ab" * 20), "not a config safeChecks.singletons entry")
         self.assertTrue(any("ProxyCreation" in m for m in fails), fails)  # the log names the real singleton
 
+    def test_PH_S3_creationSendsValue(self):
+        # Pre-handoff mutation run (S3 survived): the outer transaction's value.
+        f = copy.deepcopy(PLAIN)
+        f["tx"]["value"] = "0x1"
+        self.refused(f, "the transaction sends value")
+
+    def test_PH7_verifyConfigRefusesNonCanonicalSafeChecksBeforeAnyRead(self):
+        # Pre-handoff mutation run (S2 survived): verify_config's own pin, not only the preflight's.
+        import safe_creation
+
+        class NoRpc:
+            def call(self, *a, **k):
+                raise AssertionError("verify_config read the chain before refusing a non-canonical config")
+        cfg = copy.deepcopy(CONFIG)
+        cfg["safeChecks"]["proxyFactoryCodeHashes"][0] = "0x" + "ee" * 32
+        with self.assertRaises(Refused) as e:
+            safe_creation.verify_config(cfg, NoRpc())
+        self.assertTrue(any("not a canonical Safe deployment" in m for m in e.exception.failures), e.exception.failures)
+
     # -- setup's arguments
     def test_nonZeroPayment(self):
         self.refused(rewrite(PLAIN, payment=1), "setup's payment is 1, not 0")

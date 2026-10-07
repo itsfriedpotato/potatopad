@@ -24,6 +24,7 @@ import json
 import os
 import re
 import sys
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -72,6 +73,10 @@ def by_design_null(cfg, path):
     if m:  # a 32-byte key is a v4 pool id (v3 / Aero pools are keyed by their 20-byte address)
         return any(p.get("poolId") == m.group(1) and p.get("venue") == "UNI_V4_SPOT"
                    for q in cfg.get("quotes", {}).values() for p in q.get("pricePools", []))
+    # PH-5: `measure.py --block <head> --no-head --write` (runbook §1 row 15, §5.3 step 1) writes "headCheck": null by
+    # design (the pin IS the head, so there is no separate head re-measurement). Only the whole object, exactly null.
+    if path == ".headCheck":
+        return cfg.get("headCheck", 0) is None
     return False
 
 
@@ -122,10 +127,17 @@ def offline_problems(cfg):
         if v is None and not by_design_null(cfg, path):
             add(f"{path} is null")
     a = cfg.get("addresses", {})
+    # PH-4: a deleted key is as missing as a null one (the null walk sees only keys that exist).
+    for k in REQUIRED_ADDRESSES + ["safeCreationTx", "hotKeys"]:
+        if k not in a:
+            add(f"addresses.{k} is absent (a required input: set it, or null while unknown)")
+    for k in ("chainId", "measuredAtBlock", "line", "safeChecks"):
+        if k not in cfg:
+            add(f"{k} is absent")
     for k in REQUIRED_ADDRESSES:
         v = a.get(k)
         if v is None:
-            continue  # reported by the null walk
+            continue  # reported by the null walk or the absence check
         if not is_address(v):
             add(f"addresses.{k} {v!r} is not a 20-byte hex address")
         elif stand_in_reason(v):
@@ -136,7 +148,7 @@ def offline_problems(cfg):
     # Address roles (PORTAL9_DEPLOY_SCRIPTS_REPORT.md §5.1; spec §10 steps 1-2, R-FR-3).
     lo = {k: a[k].lower() for k in REQUIRED_ADDRESSES if is_address(a.get(k))}
     if "safe" in lo:
-        for k in ("deployer", "pauser", "canaryTrader", "keeper"):
+        for k in ("deployer", "pauser", "canaryTrader", "keeper", "buybackWallet", "lockVault"):
             if lo.get(k) == lo["safe"]:
                 add(f"addresses.{k} is the Safe (§5.1: an operational key is never the Safe)")
     if "deployer" in lo and lo.get("buybackWallet") == lo["deployer"]:
@@ -157,7 +169,11 @@ def offline_problems(cfg):
         elif h.lower() == lo.get("safe"):
             add(f"addresses.hotKeys[{i}] is the Safe")
     # Re-measured at P7 (runbook §5.3 step 1).
-    if cfg.get("measuredAtBlock") == R12B_PIN:
+    mab = cfg.get("measuredAtBlock")
+    if not isinstance(mab, int) or isinstance(mab, bool) or mab <= R12B_PIN:
+        if mab != R12B_PIN:
+            add(f"measuredAtBlock is {mab!r}: not a block number after the R12b pin {R12B_PIN:,}")
+    if mab == R12B_PIN:
         add(f"measuredAtBlock is still the R12b pin {R12B_PIN:,}: re-measure at the head "
             "(tools/deploy-config/measure.py --block <head> --no-head --write) and have M approve the diff")
     line = cfg.get("line", {})
@@ -183,7 +199,34 @@ def offline_problems(cfg):
                 add(f"line.identitySigners signer {s} is {stand_in_reason(s)}")
             if s.lower() in lo.values():
                 add(f"line.identitySigners signer {s} is also one of addresses.* (the signers are independent keys)")
+    # PH-7: the Safe facts every gate trusts are measure.py's canonical deployments, not just this file's say-so.
+    p += safe_creation.canonical_problems(cfg.get("safeChecks", {}))
     return p
+
+
+def endpoint_key(url):
+    """PH-L1: two spellings of one endpoint compare equal (scheme / host case, default port, trailing slash, spaces)."""
+    u = urllib.parse.urlsplit(url.strip())
+    port = u.port or {"http": 80, "https": 443}.get(u.scheme.lower())
+    return (u.hostname or "", port, u.path.rstrip("/"), u.query)
+
+
+def is_local_host(url):
+    """Loopback only (a rehearsal fork on this Mac). A LAN host stays allowed: §5.3 step 10 suggests M's own node
+    for the second RPC; it must still answer chain 5042 and not be anvil / hardhat / ganache (round-2 I-1). Round-2 N6:
+    the host is parsed as an address (decimal / hex / IPv4-mapped forms), not matched by string prefix."""
+    import ipaddress
+    h = (urllib.parse.urlsplit(url.strip()).hostname or "").lower().rstrip(".")
+    if h == "localhost" or h.endswith(".localhost"):
+        return True
+    for parse in (lambda x: ipaddress.ip_address(x), lambda x: ipaddress.ip_address(int(x, 0))):
+        try:
+            ip = parse(h)
+        except ValueError:
+            continue
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        return ip.is_loopback or ip.is_unspecified
+    return False
 
 
 def client_version(url):
@@ -205,14 +248,17 @@ def _call(rpc, to, sig, block):
     return rpc.call("eth_call", [{"to": to, "data": selector(sig)}, block], cache=False)
 
 
-def live_problems(cfg, rpc, url, url2=None, version=client_version):
+def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda u: Rpc(endpoints=[u])):
     p = []
     add = p.append
     for u in [url] + ([url2] if url2 else []):
         v = version(u)
         if v.lower().startswith(LOCAL_CLIENTS):
             add(f"the RPC {u} is a local node ({v}), not Arc mainnet")
-    if url2 and url2.rstrip("/") == url.rstrip("/"):
+    for u in [url] + ([url2] if url2 else []):
+        if is_local_host(u):
+            add(f"the RPC {u} is a loopback address (a local node), not Arc mainnet")
+    if url2 and endpoint_key(url2) == endpoint_key(url):
         add("--rpc-url-2 is the same endpoint as --rpc-url (the event scans need two independent RPCs, §5.3 step 10)")
     try:
         cid = int(rpc.call("eth_chainId", [], cache=False), 16)
@@ -220,6 +266,13 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version):
         return p + [f"the RPC did not answer eth_chainId: {e}"]
     if cid != ARC_CHAIN_ID:
         return p + [f"the RPC's chain id is {cid}, not Arc mainnet {ARC_CHAIN_ID}"]
+    if url2:  # PH-L1: the second RPC is checked for its chain too
+        try:
+            cid2 = int(rpc2(url2).call("eth_chainId", [], cache=False), 16)
+            if cid2 != ARC_CHAIN_ID:
+                add(f"--rpc-url-2's chain id is {cid2}, not Arc mainnet {ARC_CHAIN_ID}")
+        except RpcError as e:
+            add(f"--rpc-url-2 did not answer eth_chainId: {e}")
     a = cfg.get("addresses", {})
     block = "latest"
     for k in ("safe", "lockVault"):
@@ -227,8 +280,8 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version):
             add(f"addresses.{k} {a[k]} has no code on chain {cid}"
                 + (" (R-LV-1: the lock vault is deployed and verified before Portal 9)" if k == "lockVault" else ""))
     safe = a.get("safe")
-    if not is_address(safe):
-        return p
+    if not is_address(safe):  # PH-4: never a silent skip of every Safe check
+        return p + [f"addresses.safe {safe!r} is not an address: the live Safe checks and the creation check did not run"]
     code = rpc.call("eth_getCode", [safe, block], cache=False)
     if code in ("0x", "", None):
         return p
@@ -255,7 +308,9 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version):
         return p + [f"the Safe did not answer getThreshold / getOwners / nonce: {e}"]
     if threshold is None or threshold < 2:
         add(f"the Safe's threshold is {threshold}, not >= 2")
-    ops = {k: a[k].lower() for k in ("deployer", "pauser", "canaryTrader", "keeper") if is_address(a.get(k))}
+    # PH-6: buybackWallet is the hot ARGUS dev wallet (R-FR-3), an operational key like the deployer (runbook §1 row 2).
+    ops = {k: a[k].lower() for k in ("deployer", "pauser", "canaryTrader", "keeper", "buybackWallet")
+           if is_address(a.get(k))}
     ops.update({f"hotKeys[{i}]": h.lower() for i, h in enumerate(a.get("hotKeys") or []) if is_address(h)})
     for k, v in ops.items():
         if v in owners:
@@ -279,6 +334,11 @@ def main(argv=None):
     a = ap.parse_args(argv)
     cfg = json.load(open(a.config))
     problems = offline_problems(cfg)
+    # PH-L10: the forge scripts and tools/portal9-deploy honour these; a PASS must be for the file they will build from.
+    for var in ("PORTAL9_CONFIG", "PORTAL9_PREDICTED"):
+        if os.environ.get(var):
+            problems.append(f"{var} is set ({os.environ[var]}): unset it (runbook §5.3 step 1) so every tool reads the "
+                            "committed files this preflight checked")
     if a.rpc_url:
         problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url]), a.rpc_url, a.rpc_url_2)
     else:

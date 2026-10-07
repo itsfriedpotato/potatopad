@@ -149,6 +149,15 @@ class Collect(unittest.TestCase):
         f = refusals(mutate(call_key("portal()"), set_word(0, "0x" + "33" * 20)))
         self.assertTrue(any(m.startswith("TokenFactory ") for m in f), f)
 
+    def test_PH_L3_refuses_a_token_of_another_portal(self):
+        # Pre-handoff mutation run (L3 survived): only the TOKEN's portal() answer changes, the factories' stay.
+        r = copy.deepcopy(FX["rpc"])
+        keys = [k for k in r if selector("portal()") in k and FX["token"].lower() in k.lower()]
+        self.assertEqual(len(keys), 1, keys)
+        r[keys[0]] = set_word(0, "0x" + "33" * 20)(r[keys[0]])
+        f = refusals(r)
+        self.assertTrue(any(m.startswith("token.portal()") for m in f), f)
+
     def test_unrecorded_read_is_an_error(self):
         with self.assertRaises(KeyError):
             lv.collect(FakeRpc(FX["rpc"]), FX["portal"], FX["line"], FX["token"], FX["fromBlock"] + 1, FX["block"])

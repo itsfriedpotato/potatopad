@@ -157,8 +157,21 @@ abstract contract Portal9DeployBase is Script {
     }
 
     /// @dev JSON `null` decodes to address(0) through `parseJson` (measured); `parseJsonAddress` would revert instead.
-    function _addr(string memory json, string memory key) internal pure returns (address) {
-        return abi.decode(vm.parseJson(json, key), (address));
+    ///      PH-3 (pre-handoff review 2026-10-06 (h)): anything else must be exactly a 0x-prefixed 40-hex-digit string
+    ///      naming that address. Without this, a typo decoded silently to a different non-null address (41 hex digits,
+    ///      or a non-hex string, as dynamic bytes: its 0x20 offset word; 39 digits, zero-padded; a JSON number), and
+    ///      no gate caught it for the addresses that need no code (pauser, the two router wallets, ...).
+    function _addr(string memory json, string memory key) internal pure returns (address a) {
+        bytes memory raw = vm.parseJson(json, key);
+        require(raw.length == 32, string.concat("Portal9: config ", key, " is not null or a 20-byte hex address"));
+        a = abi.decode(raw, (address));
+        if (a == address(0)) return a; // null: refused later by _nonNull wherever the address is required
+        string memory s = vm.parseJsonString(json, key);
+        require(
+            bytes(s).length == 42 && bytes(s)[0] == "0" && (bytes(s)[1] == "x" || bytes(s)[1] == "X")
+                && vm.parseAddress(s) == a,
+            string.concat("Portal9: config ", key, " is not null or a 0x-prefixed 40-hex-digit address")
+        );
     }
 
     /// @dev IA-F3b Q1 (IA-M2): JSON `null` decodes to bytes32(0) (measured); a 32-byte hex string to itself. Anything
@@ -259,7 +272,8 @@ abstract contract Portal9DeployBase is Script {
         what[10] = "Portal9: the Safe's singleton's code hash is not its config singletonCodeHashes entry (IA-R3c)";
         what[11] =
             "Portal9: the Safe's fallback handler's code hash is not its config fallbackHandlerCodeHashes entry (IA-R3c)";
-        what[12] = "Portal9: a config hotKeys entry, the canaryTrader or the keeper is an owner of the Safe (7, IA-R3c)";
+        what[12] =
+            "Portal9: a config hotKeys entry, the canaryTrader, the keeper or the buybackWallet is an owner of the Safe (7, IA-R3c, PH-6)";
         what[13] =
             "Portal9: the Safe's own code is not the config proxyCodeHashes entry of its singleton's version - not a SafeProxy (V-A-02)";
         what[14] =
@@ -281,6 +295,9 @@ abstract contract Portal9DeployBase is Script {
             // IA-R3d 1: hotKeys ∪ {canaryTrader, keeper}, each when non-null (null still refuses only at the canary).
             if (c.canaryTrader != address(0) && owners[i] == c.canaryTrader) ok[12] = false;
             if (c.keeper != address(0) && owners[i] == c.keeper) ok[12] = false;
+            // PH-6 (pre-handoff review 2026-10-06 (h)): buybackWallet is the hot ARGUS dev wallet (R-FR-3, spec §7: the
+            // hot EOA is not an owner); runbook §1 row 2 listed this as checked, and nothing checked it.
+            if (c.buybackWallet != address(0) && owners[i] == c.buybackWallet) ok[12] = false;
         }
 
         (s, r) = c.safe.staticcall(abi.encodeCall(ISafe141.getThreshold, ()));

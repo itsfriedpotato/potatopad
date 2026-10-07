@@ -53,7 +53,7 @@ contract SafeVersionsForkTest is SafeV141Fixture {
     bytes32 constant HANDLER_SLOT = 0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5;
 
     string constant HOT_KEY_ERR =
-        "Portal9: a config hotKeys entry, the canaryTrader or the keeper is an owner of the Safe (7, IA-R3c)";
+        "Portal9: a config hotKeys entry, the canaryTrader, the keeper or the buybackWallet is an owner of the Safe (7, IA-R3c, PH-6)";
     string constant MODULE_GUARD_ERR =
         "Portal9: the Safe has a module guard set (v1.5.0's slot, checked on every version; IA-R3c)";
 

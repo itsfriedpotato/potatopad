@@ -199,8 +199,16 @@ replaces IA-R3b's "`forge clean` before every build", which cost about 2 hours o
   audit commit:
 
   ```bash
-  git diff --quiet "$AUDIT" -- foundry.toml || { echo "foundry.toml differs from the audit commit $AUDIT: STOP"; false; }
+  git diff --quiet "$AUDIT" -- ':/contracts-portal9/foundry.toml' || { echo "foundry.toml differs from the audit commit $AUDIT: STOP"; false; }
   ```
+
+  **PH-2 (pre-handoff review 2026-10-06 (h)):** the pathspec is rooted at the repository top (`:/`), so the line means
+  the same file from any directory. The earlier `-- foundry.toml` named no file when run from the repository root,
+  where `tools/portal9-deploy` runs, and exited 0 whatever `foundry.toml` held (measured). `tools/portal9-deploy` now
+  also checks this itself: with the production config it refuses unless `AUDIT` is exported and the checkout equals
+  it in `contracts-portal9/{foundry.toml,src,script,lib}`, `tools/portal9-deploy` and `tools/deploy-config` (no
+  untracked files there, every `lib/` submodule at its recorded commit), and unless `forge config --json` resolves
+  the frozen compiler settings (PH-1: any `FOUNDRY_*` override or global foundry.toml is refused).
 
   It must exit 0. The commands that build: every `tools/portal9-deploy` subcommand (each runs `forge build` or
   `forge script`), each `forge script` of steps 4, 5 and 12 (each simulation and each broadcast), and the checker

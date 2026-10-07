@@ -282,8 +282,52 @@ def fetch(rpc, txh, cache=False):
             rpc.call("eth_getTransactionReceipt", [txh], cache=cache))
 
 
+# PH-7 (pre-handoff review 2026-10-06 (h)): the SafeProxy runtime code hash of each version, as measure.py measured it
+# (IA-F3: the canonical factory's proxyCreationCode and 13 real Arc proxies agree; committed config at 23,926,200).
+CANONICAL_PROXY_CODE_HASHES = {
+    "1.4.1": "0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c",
+    "1.5.0": "0x4e381985ca68b3e5d27b4425fa581c19cf33146d3f887a3cfca96f55528ea46f",
+}
+
+
+def canonical_problems(sc):
+    """PH-7: every safeChecks entry the gate, the preflight and verify() trust is one of measure.py's compiled-in
+    canonical Safe deployments (safe-deployments), not merely what the config being checked says. A config that lists
+    any other factory, singleton, handler, SafeToL2Setup or code hash is refused (empty list: all canonical)."""
+    from measure import SAFE_FALLBACK_HANDLERS, SAFE_PROXY_FACTORIES, SAFE_SINGLETONS, SAFE_TO_L2_SETUPS
+    canon = {
+        ("singletons", "singletonNames", "singletonVersions", "singletonCodeHashes"):
+            {(a.lower(), n, v, h.lower()) for n, a, v, h in SAFE_SINGLETONS},
+        ("fallbackHandlers", "fallbackHandlerNames", "fallbackHandlerVersions", "fallbackHandlerCodeHashes"):
+            {(a.lower(), n, v, h.lower()) for n, a, v, h in SAFE_FALLBACK_HANDLERS},
+        ("proxyFactories", "proxyVersions", "proxyFactoryCodeHashes"):
+            {(f.lower(), v, h.lower()) for v, f, h in SAFE_PROXY_FACTORIES},
+        ("toL2Setups", "toL2SetupVersions", "toL2SetupCodeHashes"):
+            {(t.lower(), v, h.lower()) for v, t, h in SAFE_TO_L2_SETUPS},
+        ("proxyVersions", "proxyCodeHashes"): {(v, h) for v, h in CANONICAL_PROXY_CODE_HASHES.items()},
+    }
+    bad = []
+    for keys, allowed in canon.items():
+        cols = [sc.get(k) for k in keys]
+        if any(not isinstance(c, list) for c in cols) or len({len(c) for c in cols}) != 1 or not cols[0]:
+            bad.append(f"safeChecks {' / '.join(keys)}: missing, empty or of unequal lengths")
+            continue
+        for row in zip(*cols):
+            norm = tuple(x.lower() if isinstance(x, str) and x.startswith("0x") else x for x in row)
+            if keys[0] == "proxyVersions":
+                norm = (row[0], str(row[1]).lower())
+            if norm not in allowed:
+                bad.append(f"safeChecks {' / '.join(keys)} lists {row}: not a canonical Safe deployment "
+                           "(measure.py SAFE_* constants; PH-7)")
+    return bad
+
+
 def verify_config(cfg, rpc):
-    """The deploy check: addresses.safeCreationTx, read live (never from the cache)."""
+    """The deploy check: addresses.safeCreationTx, read live (never from the cache). PH-7: the config's safeChecks
+    must be canonical first."""
+    bad = canonical_problems(cfg.get("safeChecks", {}))
+    if bad:
+        raise Refused(bad)
     safe, txh = config_inputs(cfg)
     cid = int(rpc.call("eth_chainId", [], cache=False), 16)
     if cid != cfg["chainId"]:

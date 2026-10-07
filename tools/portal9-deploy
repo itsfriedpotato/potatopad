@@ -88,10 +88,19 @@ and either of these undoes it without touching the file: FOUNDRY_AUTO_DETECT_REM
 then re-reads every nested lib/ remapping file: 15 remappings instead of 8, measured), or FOUNDRY_REMAPPINGS / a
 contracts-portal9/remappings.txt (each read even with auto-detection off, measured with forge 1.7.1). Unset the variable
 or remove the file; never work around the refusal. Regression: contracts-portal9/test/ia/IA3_003_build_env.sh, case E.
+PH-1 (pre-handoff review, 2026-10-06 (h)): it also refuses unless every frozen compiler setting resolves to its frozen
+value (FROZEN_BUILD: solc 0.8.26, cancun, optimizer 200, via-IR, ipfs CBOR hash, out/, ...; FOUNDRY_VIA_IR,
+FOUNDRY_OPTIMIZER_RUNS, FOUNDRY_EVM_VERSION, FOUNDRY_BYTECODE_HASH, FOUNDRY_OUT each measured to change it), foundry.toml's
+remappings are the frozen 8, and every artifact it reads was compiled with those settings (its metadata).
+AUDIT BINDING (PH-2): with the production config (no variant), every subcommand refuses unless AUDIT is exported and the
+checkout equals it in AUDITED_PATHS (contracts-portal9 foundry.toml / src / script / lib, this tool, tools/deploy-config;
+no untracked files there; every lib/ submodule at its recorded commit). A variant config (the rehearsal) only warns.
+Regression for both: tools/deploy-config/test_portal9_deploy.py.
 """
 import argparse
 import hashlib
 import json
+import re
 import os
 import subprocess
 import sys
@@ -108,7 +117,9 @@ CONFIG = os.environ.get("PORTAL9_CONFIG", os.path.join(DEPLOY, "portal9-deploy-c
 # A variant config `portal9-deploy-config.<v>.json` (e.g. the R18 `anvil` rehearsal) writes `<file>.<v>.json` outputs,
 # so a rehearsal never overwrites the production-named files.
 _base = os.path.basename(CONFIG)
-VARIANT = _base[len("portal9-deploy-config"):-len(".json")] if _base.startswith("portal9-deploy-config.") else ""
+# Round-2 N2: only `portal9-deploy-config.<lowercase alnum>.json` names a variant (`.json.bak` named one before).
+_m = re.fullmatch(r"portal9-deploy-config(\.[a-z0-9]+)?\.json", _base)
+VARIANT = (_m.group(1) or "") if _m else "." + hashlib.sha256(_base.encode()).hexdigest()[:8]
 PREDICTED = os.environ.get("PORTAL9_PREDICTED", os.path.join(DEPLOY, f"portal9-predicted-addresses{VARIANT}.json"))
 ETHERSCAN = os.path.join(DEPLOY, "etherscan")
 LIB_ID = "src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath"
@@ -145,14 +156,59 @@ def declared_remappings():
                   if line.strip() and not line.strip().startswith("#"))
 
 
+# PH-1 (pre-handoff review 2026-10-06 (h)): the frozen compiler settings (foundry.toml, v2.13 R-POR-12, DEC-6), as
+# `forge config --json` resolves them. Compiled in, so neither the environment (FOUNDRY_VIA_IR, FOUNDRY_OPTIMIZER_RUNS,
+# FOUNDRY_EVM_VERSION, FOUNDRY_BYTECODE_HASH, FOUNDRY_SOLC, FOUNDRY_OUT, ..., each measured to change the resolved
+# value with forge 1.7.1), a global ~/.foundry/foundry.toml, nor an edited foundry.toml can change what is built.
+FROZEN_BUILD = {
+    "solc": "0.8.26", "auto_detect_solc": False, "evm_version": "cancun", "optimizer": True, "optimizer_runs": 200,
+    "optimizer_details": None, "via_ir": True, "bytecode_hash": "ipfs", "cbor_metadata": True, "libraries": [],
+    "model_checker": None, "revert_strings": None, "use_literal_content": False, "compilation_restrictions": [],
+    "additional_compiler_profiles": [], "out": "out", "cache_path": "cache", "src": "src", "libs": ["lib"],
+}
+FROZEN_REMAPPINGS = sorted([
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/", "@uniswap/v4-core/=lib/v4-core/",
+    "@uniswap/v4-periphery/=lib/v4-periphery/", "v4-core/=lib/v4-core/src/", "v4-periphery/=lib/v4-periphery/",
+    "permit2/=lib/permit2/", "solmate/=lib/v4-core/lib/solmate/", "forge-std/=lib/forge-std/src/",
+])
+SOLC_LONG = "0.8.26+commit.8a97fa7a"
+
+
+def build_settings_problems(cfg, declared):
+    """Every way the resolved forge config `cfg` differs from the frozen build (empty: it is the frozen build)."""
+    bad = [f"{k} = {json.dumps(cfg.get(k, '<absent>'))}, frozen {json.dumps(v)}" for k, v in FROZEN_BUILD.items()
+           if cfg.get(k, "<absent>") != v]
+    if declared != FROZEN_REMAPPINGS:
+        bad.append(f"foundry.toml declares {declared}, not the frozen {len(FROZEN_REMAPPINGS)} remappings")
+    return bad
+
+
+def require_frozen_metadata(meta, what):
+    """PH-1: an artifact (or its standard-JSON input) was compiled with exactly the frozen settings."""
+    st = meta["settings"]
+    got = (meta["compiler"]["version"], st.get("evmVersion"), st.get("viaIR"), st.get("optimizer", {}).get("enabled"),
+           st.get("optimizer", {}).get("runs"), st.get("metadata", {}).get("bytecodeHash", "ipfs"),
+           sorted(r[1:] if r.startswith(":") else r for r in st.get("remappings", [])))  # solc: ":" = no context
+    want = (SOLC_LONG, "cancun", True, True, 200, "ipfs", FROZEN_REMAPPINGS)
+    if got != want:
+        sys.exit(f"portal9-deploy: REFUSING: {what} was not built with the frozen settings (compiler, evm, viaIR, "
+                 f"optimizer, runs, bytecodeHash, remappings): {got}, frozen {want}. Rebuild from a clean shell.")
+
+
 def require_build_settings():
     """IA-F3 (V-A-07): refuse unless forge, in the caller's environment, resolves auto_detect_remappings = false and
-    exactly foundry.toml's remappings (see BUILD SETTINGS in the module docstring)."""
+    exactly foundry.toml's remappings (see BUILD SETTINGS in the module docstring). PH-1: and every frozen compiler
+    setting (FROZEN_BUILD), and foundry.toml's remappings are the frozen ones."""
     p = subprocess.run(["forge", "config", "--json"], cwd=PROJ, env=dict(os.environ), capture_output=True, text=True)
     if p.returncode != 0:
         sys.stderr.write(p.stderr[-4000:])
         sys.exit("portal9-deploy: `forge config --json` failed; refusing to build")
     cfg = json.loads(p.stdout)
+    bad = build_settings_problems(cfg, declared_remappings())
+    if bad:
+        sys.exit("portal9-deploy: REFUSING: forge resolves other compiler settings than the frozen build (PH-1; "
+                 "is a FOUNDRY_* variable set, a ~/.foundry/foundry.toml present, or foundry.toml edited?):\n  "
+                 + "\n  ".join(bad) + "\nUnset it and re-run; never work around the refusal.")
     if cfg.get("auto_detect_remappings") is not False:
         sys.exit("portal9-deploy: REFUSING: forge resolves auto_detect_remappings = "
                  f"{json.dumps(cfg.get('auto_detect_remappings'))}, not false (is FOUNDRY_AUTO_DETECT_REMAPPINGS set in "
@@ -167,6 +223,91 @@ def require_build_settings():
                  "contracts-portal9/remappings.txt? (IA3-003, V-A-07). Remove it and re-run.")
 
 
+# PH-2 (pre-handoff review 2026-10-06 (h)): what must equal the audited commit $AUDIT. The runbook's
+# `git diff --quiet "$AUDIT" -- foundry.toml` is cwd-relative: from the repo root (where tools/portal9-deploy is run)
+# it names no file and exits 0 whatever foundry.toml holds (measured). The tool now checks it itself.
+AUDITED_PATHS = ["contracts-portal9/foundry.toml", "contracts-portal9/src", "contracts-portal9/script",
+                 "contracts-portal9/lib", "contracts-portal9/remappings.txt", "tools/portal9-deploy",
+                 "tools/deploy-config"]
+
+
+def git(*args, repo=None):
+    """Read-only git in `repo` (default REPO). Round-2 N1: no GIT_* variable from the caller (GIT_DIR / GIT_WORK_TREE
+    re-point `-C`; GIT_CONFIG_COUNT/KEY/VALUE inject config), no system or global config, and the settings that let git
+    report a changed tree as clean forced off (submodule ignores, fsmonitor, the untracked cache). SCOPE (round 3): this
+    guards against ACCIDENTAL drift (a leftover edit, a stray config line, a stale submodule). It is not a defence
+    against someone with write access to this checkout, who can edit the tool itself; that is the clean-clone rule
+    (runbook §5.3 step 1). Known residuals (logged): files git is told to ignore (.gitignore / info/exclude) and a
+    repository-level core.worktree."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    return subprocess.run(["git", "--no-optional-locks", "-c", "diff.ignoreSubmodules=none", "-c", "core.fsmonitor=false",
+                           "-c", "core.untrackedCache=false", "-C", repo or REPO, *args],
+                          capture_output=True, text=True, env=env)
+
+
+def audit_problems(audit, repo=None):
+    """Every way the checkout differs from the audited commit `audit` in AUDITED_PATHS (empty: it is the audit)."""
+    bad = []
+    if not re.fullmatch(r"[0-9a-f]{40}", audit or ""):  # round-2 N3: a full commit hash, never a moving ref
+        return [f"AUDIT={audit!r} is not a full 40-hex-digit commit hash (HEAD, a branch or a short hash can move)"]
+    p = git("rev-parse", "--verify", "--quiet", f"{audit}^{{commit}}", repo=repo)
+    if p.returncode != 0:
+        return [f"AUDIT={audit!r} is not a commit in this repository"]
+    p = git("diff", "--quiet", "--ignore-submodules=none", p.stdout.strip(), "--", *AUDITED_PATHS, repo=repo)
+    if p.returncode != 0:
+        bad.append(f"the checkout differs from AUDIT in {' / '.join(AUDITED_PATHS)} (`git diff {audit} -- ...`)")
+    p = git("status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none", "--", *AUDITED_PATHS,
+            repo=repo)
+    if p.returncode != 0 or p.stdout.strip():
+        bad.append("untracked or modified files under the audited paths:\n    " + p.stdout.strip().replace("\n", "\n    "))
+    p = git("submodule", "status", "--recursive", "--", "contracts-portal9/lib", repo=repo)
+    if p.returncode != 0 or any(line[:1] in "+-U" for line in p.stdout.splitlines() if line):
+        bad.append("a contracts-portal9/lib submodule is not checked out at its recorded commit (`git submodule "
+                   "status --recursive`: a +, - or U line)")
+    # Round 3: an assume-unchanged (h) or skip-worktree (S) index bit makes diff and status skip an edited file.
+    flags = git("ls-files", "-v", "--", *AUDITED_PATHS, repo=repo).stdout.splitlines()
+    flags += git("submodule", "foreach", "--quiet", "--recursive", "git ls-files -v", repo=repo).stdout.splitlines()
+    hidden = [ln for ln in flags if ln and not ln.startswith("H ")]
+    if hidden:
+        bad.append("index entries git is told not to check (assume-unchanged / skip-worktree):\n    "
+                   + "\n    ".join(hidden[:20]))
+    # Round-2 N1: inside every submodule, nothing modified or untracked (whatever the submodule's own config says).
+    p = git("submodule", "foreach", "--quiet", "--recursive",
+            "git -c diff.ignoreSubmodules=none -c core.fsmonitor=false -c core.untrackedCache=false status --porcelain "
+            "--untracked-files=all --ignore-submodules=none",
+            repo=repo)
+    if p.returncode != 0 or p.stdout.strip():
+        bad.append("a submodule has modified or untracked files (`git submodule foreach --recursive git status`):\n    "
+                   + p.stdout.strip().replace("\n", "\n    "))
+    return bad
+
+
+def is_rehearsal(cfg):
+    """Round-2 N2: a rehearsal config is one that says so (`_standIns`, as tools/portal9-rehearsal writes), never one
+    that is merely named like a variant: a copy of the real config under another name is still the real config."""
+    return isinstance(cfg, dict) and "_standIns" in cfg
+
+
+def require_audit_binding(cfg=None):
+    """PH-2: a non-rehearsal config builds only from a checkout equal to $AUDIT; a rehearsal config only warns."""
+    if cfg is None:
+        with open(CONFIG) as f:
+            cfg = json.load(f)
+    audit = os.environ.get("AUDIT")
+    if not audit:
+        if is_rehearsal(cfg):
+            print(f"portal9-deploy: note: AUDIT is not set; rehearsal config {os.path.basename(CONFIG)} (`_standIns`) "
+                  "is not bound to an audited commit", file=sys.stderr)
+            return
+        sys.exit("portal9-deploy: REFUSING: AUDIT is not set. A config without `_standIns` builds from the audited "
+                 "commit only: `export AUDIT=<the audited commit, 40 hex digits>` (runbook §5.3) and re-run (PH-2).")
+    bad = audit_problems(audit)
+    if bad:
+        sys.exit("portal9-deploy: REFUSING: this checkout is not the audited commit (PH-2):\n  - " + "\n  - ".join(bad))
+    print(f"portal9-deploy: checkout equals AUDIT {audit} in {len(AUDITED_PATHS)} audited paths", file=sys.stderr)
+
+
 SAFE_NONCE = None  # IA-F3b: --safe-nonce, passed to forge as PORTAL9_SAFE_NONCE (gate check 14)
 
 
@@ -175,10 +316,14 @@ def run(cmd, rpc=None):
     script without --broadcast only simulates against it) is appended after the check."""
     banned = {"--broadcast", "--private-key", "--private-keys", "--mnemonic", "--keystore", "--account", "--ledger",
               "--trezor", "--rpc-url", "--fork-url", "-f"}
-    assert not banned.intersection(cmd), f"refusing: {cmd}"
+    if banned.intersection(cmd):  # PH-I1: an explicit refusal (an assert vanishes under python3 -O)
+        sys.exit(f"portal9-deploy: refusing: {cmd}")
     if rpc:
         cmd = [*cmd, "--rpc-url", rpc]
     env = dict(os.environ)
+    if not rpc:  # round 3: an "offline" forge run never forks whatever chain the shell's ETH_RPC_URL names
+        for k in ("ETH_RPC_URL", "FOUNDRY_ETH_RPC_URL"):
+            env.pop(k, None)
     env["PORTAL9_CONFIG"] = os.path.abspath(CONFIG)
     env["PORTAL9_PREDICTED"] = os.path.abspath(PREDICTED)
     env.pop("PORTAL9_SAFE_NONCE", None)  # IA-F3b: only --safe-nonce sets it, never a stale shell variable
@@ -209,7 +354,9 @@ def write_json(path, obj):
 
 def artifact(name, sol, out="out"):
     with open(os.path.join(PROJ, out, os.path.basename(sol), name + ".json")) as f:
-        return json.load(f)
+        art = json.load(f)
+    require_frozen_metadata(json.loads(art["rawMetadata"]), f"{out}/{os.path.basename(sol)}/{name}.json")
+    return art
 
 
 def launchmath_address():
@@ -238,7 +385,8 @@ def cmd_predict(_):
                         "create2Deployer with the explicit deployer argument (v2.13 Q-D1).")
     write_json(PREDICTED, pred)
     lib = pred["line"]["LaunchMath"]
-    assert lib.lower() == launchmath_address().lower(), "library prediction differs between forge and this tool"
+    if lib.lower() != launchmath_address().lower():
+        sys.exit("portal9-deploy: the library prediction differs between forge and this tool")
     out = run(["forge", "script", "script/DeployPortal9Portal.s.sol:PredictPortal9Portal", "--libraries",
                f"{LIB_ID}:{lib}", *LINKED])
     pred["portal"] = marker(out, "PORTAL9_PREDICTED_PORTAL")
@@ -268,7 +416,8 @@ def tx_builder_checksum(batch):
 
 def write_bundle(name, batch, notes):
     """The batch file (exactly the Transaction Builder schema, plus meta.checksum) and its sidecar notes `.md`."""
-    assert len(notes) == len(batch["transactions"]), "one note per transaction"
+    if len(notes) != len(batch["transactions"]):  # PH-I1: else zip() would silently drop .md rows
+        sys.exit(f"portal9-deploy: {name}: {len(notes)} notes for {len(batch['transactions'])} transactions")
     batch["meta"]["checksum"] = tx_builder_checksum(batch)
     path = os.path.join(DEPLOY, f"{name}{VARIANT}.json")
     write_json(path, batch)
@@ -348,7 +497,8 @@ def cmd_etherscan(a):
                                cwd=PROJ)
             outj = json.loads(p.stdout)
             errs = [e for e in outj.get("errors", []) if e["severity"] == "error"]
-            assert not errs, errs
+            if errs:
+                sys.exit(f"portal9-deploy: solc errors: {errs}")
             got = outj["contracts"][sol][cname]["evm"]["bytecode"]["object"]
             ok = got == art["bytecode"]["object"][2:]
             entry["recompiledEqual"] = ok
@@ -371,7 +521,8 @@ def solc_compile(inp, sol, cname):
     p = subprocess.run([SOLC, "--standard-json"], input=json.dumps(inp), capture_output=True, text=True, cwd=PROJ)
     outj = json.loads(p.stdout)
     errs = [e for e in outj.get("errors", []) if e["severity"] == "error"]
-    assert not errs, errs
+    if errs:
+        sys.exit(f"portal9-deploy: solc errors: {errs}")
     return outj["contracts"][sol][cname]["evm"]
 
 
@@ -533,6 +684,9 @@ def main():
             sys.exit("portal9-deploy: --safe-nonce must be >= 0")
         globals()["SAFE_NONCE"] = a.safe_nonce
     require_build_settings()  # IA-F3 (V-A-07): every subcommand builds or reads a build
+    require_audit_binding()  # PH-2: the production config builds from $AUDIT only
+    print(f"portal9-deploy: config {os.path.relpath(os.path.abspath(CONFIG), REPO)}, predicted "
+          f"{os.path.relpath(os.path.abspath(PREDICTED), REPO)}", file=sys.stderr)
     a.f(a)
 
 

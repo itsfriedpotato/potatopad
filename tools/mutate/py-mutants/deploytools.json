@@ -1,0 +1,388 @@
+{
+ "_comment": "Pre-handoff review 2026-10-06 (h): the Python deploy-tool guards (tools/mutate/pymutate.py). One guard per mutant; killed by tools/deploy-config/test_*.py.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_*.py"
+ ],
+ "mutants": [
+  {
+   "id": "F1",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "        if k not in a:\n            add(f\"addresses.{k} is absent",
+   "replace": "        if False:\n            add(f\"addresses.{k} is absent",
+   "desc": "PH-4: a deleted address key is not reported"
+  },
+  {
+   "id": "F2",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if not is_address(safe):  # PH-4: never a silent skip of every Safe check\n        return p + [",
+   "replace": "    if not is_address(safe):  # PH-4: never a silent skip of every Safe check\n        return p + 0 * [",
+   "desc": "PH-4: a non-address Safe silently skips the live checks"
+  },
+  {
+   "id": "F3",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if not isinstance(mab, int) or isinstance(mab, bool) or mab <= R12B_PIN:",
+   "replace": "    if False:",
+   "desc": "PH-4: measuredAtBlock type/range unchecked"
+  },
+  {
+   "id": "F4",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "        return cfg.get(\"headCheck\", 0) is None",
+   "replace": "        return False",
+   "desc": "PH-5: a null headCheck is reported (re-measured config refused)"
+  },
+  {
+   "id": "F5",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    ops = {k: a[k].lower() for k in (\"deployer\", \"pauser\", \"canaryTrader\", \"keeper\", \"buybackWallet\")",
+   "replace": "    ops = {k: a[k].lower() for k in (\"deployer\", \"pauser\", \"canaryTrader\", \"keeper\")",
+   "desc": "PH-6: buybackWallet as a Safe owner admitted"
+  },
+  {
+   "id": "F6",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "\"canaryTrader\", \"keeper\", \"buybackWallet\", \"lockVault\"):",
+   "replace": "\"canaryTrader\", \"keeper\"):",
+   "desc": "PH-6: buybackWallet / lockVault equal to the Safe admitted"
+  },
+  {
+   "id": "F7",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    p += safe_creation.canonical_problems(cfg.get(\"safeChecks\", {}))",
+   "replace": "    p += []",
+   "desc": "PH-7: non-canonical safeChecks admitted offline"
+  },
+  {
+   "id": "F8",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if url2 and endpoint_key(url2) == endpoint_key(url):",
+   "replace": "    if url2 and url2.rstrip(\"/\") == url.rstrip(\"/\"):",
+   "desc": "PH-L1: endpoint spelling normalisation dropped"
+  },
+  {
+   "id": "F9",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "            if cid2 != ARC_CHAIN_ID:",
+   "replace": "            if False:",
+   "desc": "PH-L1: the second RPC's chain id unchecked"
+  },
+  {
+   "id": "F10",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "        if is_local_host(u):",
+   "replace": "        if False:",
+   "desc": "PH-L1: loopback hosts admitted"
+  },
+  {
+   "id": "F11",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "        if os.environ.get(var):",
+   "replace": "        if False:",
+   "desc": "PH-L10: PORTAL9_CONFIG / PORTAL9_PREDICTED set admitted"
+  },
+  {
+   "id": "F12",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if \"_standIns\" in cfg:",
+   "replace": "    if False:",
+   "desc": "a rehearsal (_standIns) config admitted"
+  },
+  {
+   "id": "F13",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if lo in ANVIL_ACCOUNTS:",
+   "replace": "    if False:",
+   "desc": "anvil default accounts admitted"
+  },
+  {
+   "id": "F14",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "        if ints != sorted(ints) or len(set(ints)) != len(ints):",
+   "replace": "        if False:",
+   "desc": "identity signers order unchecked"
+  },
+  {
+   "id": "F15",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "        if line.get(k) != want:",
+   "replace": "        if False:",
+   "desc": "spec line values (fee, bps) unchecked"
+  },
+  {
+   "id": "F16",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if threshold is None or threshold < 2:",
+   "replace": "    if threshold is None or threshold < 1:",
+   "desc": "Safe threshold 1 admitted"
+  },
+  {
+   "id": "F17",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if nonce != 0:",
+   "replace": "    if False:",
+   "desc": "a used Safe (nonce > 0) admitted"
+  },
+  {
+   "id": "F18",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if h not in [x.lower() for x in sc.get(\"proxyCodeHashes\", [])]:",
+   "replace": "    if False:",
+   "desc": "a non-SafeProxy Safe admitted"
+  },
+  {
+   "id": "F19",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "        if v.lower().startswith(LOCAL_CLIENTS):",
+   "replace": "        if False:",
+   "desc": "anvil/hardhat client admitted"
+  },
+  {
+   "id": "F20",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    if \"buybackWallet\" in lo and lo.get(\"teamWallet\") == lo[\"buybackWallet\"]:",
+   "replace": "    if False:",
+   "desc": "teamWallet == buybackWallet admitted (80/20 to one wallet)"
+  },
+  {
+   "id": "S1",
+   "file": "tools/deploy-config/safe_creation.py",
+   "find": "            if norm not in allowed:",
+   "replace": "            if False:",
+   "desc": "PH-7: canonical pin admits anything"
+  },
+  {
+   "id": "S2",
+   "file": "tools/deploy-config/safe_creation.py",
+   "find": "    bad = canonical_problems(cfg.get(\"safeChecks\", {}))\n    if bad:",
+   "replace": "    bad = canonical_problems(cfg.get(\"safeChecks\", {}))\n    if False:",
+   "desc": "PH-7: verify_config skips the canonical pin"
+  },
+  {
+   "id": "S3",
+   "file": "tools/deploy-config/safe_creation.py",
+   "find": "    need(int(tx.get(\"value\") or \"0x0\", 16) == 0, \"the transaction sends value\")",
+   "replace": "    need(int(tx.get(\"value\") or \"0x0\", 16) >= 0, \"the transaction sends value\")",
+   "desc": "a creation that sends value admitted"
+  },
+  {
+   "id": "L1",
+   "file": "tools/deploy-config/launch_verify.py",
+   "find": "    if len(logs) != 1:",
+   "replace": "    if len(logs) < 1:",
+   "desc": "two Launched logs admitted"
+  },
+  {
+   "id": "L2",
+   "file": "tools/deploy-config/launch_verify.py",
+   "find": "        if got != portal:",
+   "replace": "        if False:",
+   "desc": "a factory of another Portal admitted"
+  },
+  {
+   "id": "L3",
+   "file": "tools/deploy-config/launch_verify.py",
+   "find": "    if addr(token, \"portal()\") != portal:",
+   "replace": "    if False:",
+   "desc": "a token of another Portal admitted"
+  },
+  {
+   "id": "L4",
+   "file": "tools/deploy-config/launch_verify.py",
+   "find": "            if got != want:",
+   "replace": "            if False:",
+   "desc": "a part getter that disagrees with the rebuilt args admitted"
+  },
+  {
+   "id": "L5",
+   "file": "tools/deploy-config/launch_verify.py",
+   "find": "    return len(compiled) == len(deployed) and mask_immutables(compiled, refs) == mask_immutables(deployed, refs)",
+   "replace": "    return len(compiled) == len(deployed)",
+   "desc": "runtime equality reduced to length"
+  },
+  {
+   "id": "L6",
+   "file": "tools/deploy-config/launch_verify.py",
+   "find": "\"initCodeHashEqual\": \"0x\" + keccak256(creation + args).hex() == part[\"factoryInitCodeHash\"].lower(),",
+   "replace": "\"initCodeHashEqual\": True,",
+   "desc": "initCodeHashEqual always true"
+  },
+  {
+   "id": "L7",
+   "file": "tools/deploy-config/launch_verify.py",
+   "find": "            b[s[\"start\"]:s[\"start\"] + s[\"length\"]] = b\"\\x00\" * s[\"length\"]",
+   "replace": "            b[0:len(b)] = b\"\\x00\" * len(b)",
+   "desc": "immutable mask zeroes the whole runtime"
+  },
+  {
+   "id": "D1",
+   "file": "tools/portal9-deploy",
+   "find": "           if cfg.get(k, \"<absent>\") != v]",
+   "replace": "           if False]",
+   "desc": "PH-1: frozen compiler settings unchecked"
+  },
+  {
+   "id": "D2",
+   "file": "tools/portal9-deploy",
+   "find": "    if declared != FROZEN_REMAPPINGS:",
+   "replace": "    if False:",
+   "desc": "PH-1: foundry.toml remappings unpinned"
+  },
+  {
+   "id": "D3",
+   "file": "tools/portal9-deploy",
+   "find": "    want = (SOLC_LONG, \"cancun\", True, True, 200, \"ipfs\", FROZEN_REMAPPINGS)\n    if got != want:",
+   "replace": "    want = (SOLC_LONG, \"cancun\", True, True, 200, \"ipfs\", FROZEN_REMAPPINGS)\n    if False:",
+   "desc": "PH-1: artifact metadata unchecked"
+  },
+  {
+   "id": "D4",
+   "file": "tools/portal9-deploy",
+   "find": "    if bad:\n        sys.exit(\"portal9-deploy: REFUSING: forge resolves other compiler settings",
+   "replace": "    if False:\n        sys.exit(\"portal9-deploy: REFUSING: forge resolves other compiler settings",
+   "desc": "PH-1: require_build_settings ignores the problems"
+  },
+  {
+   "id": "D5",
+   "file": "tools/portal9-deploy",
+   "find": "    if cfg.get(\"auto_detect_remappings\") is not False:",
+   "replace": "    if False:",
+   "desc": "IA-F3: auto-detected remappings admitted"
+  },
+  {
+   "id": "D6",
+   "file": "tools/portal9-deploy",
+   "find": "    got, want = sorted(cfg.get(\"remappings\", [])), declared_remappings()\n    if got != want:",
+   "replace": "    got, want = sorted(cfg.get(\"remappings\", [])), declared_remappings()\n    if False:",
+   "desc": "IA-F3: extra resolved remappings admitted"
+  },
+  {
+   "id": "D7",
+   "file": "tools/portal9-deploy",
+   "find": "    if p.returncode != 0:\n        bad.append(f\"the checkout differs from AUDIT",
+   "replace": "    if False:\n        bad.append(f\"the checkout differs from AUDIT",
+   "desc": "PH-2: a checkout that differs from AUDIT admitted"
+  },
+  {
+   "id": "D8",
+   "file": "tools/portal9-deploy",
+   "find": "        if is_rehearsal(cfg):\n            print(",
+   "replace": "        if True:\n            print(",
+   "desc": "PH-2: a non-rehearsal config without AUDIT only warns"
+  },
+  {
+   "id": "D9",
+   "file": "tools/portal9-deploy",
+   "find": "    if banned.intersection(cmd):",
+   "replace": "    if False:",
+   "desc": "PH-I1: a broadcast/wallet flag passed to forge"
+  },
+  {
+   "id": "D10",
+   "file": "tools/portal9-deploy",
+   "find": "    if len(notes) != len(batch[\"transactions\"]):",
+   "replace": "    if False:",
+   "desc": "PH-I1: bundle notes count unchecked"
+  },
+  {
+   "id": "D11",
+   "file": "tools/portal9-deploy",
+   "find": "        return [f\"AUDIT={audit!r} is not a commit in this repository\"]",
+   "replace": "        return []",
+   "desc": "PH-2: an unknown AUDIT commit admitted"
+  },
+  {
+   "id": "D12",
+   "file": "tools/portal9-deploy",
+   "find": "    env = {k: v for k, v in os.environ.items() if not k.startswith(\"GIT_\")}\n    env.update(GIT_CONFIG_NOSYSTEM=\"1\", GIT_CONFIG_GLOBAL=os.devnull)\n    return subprocess.run([\"git\", \"--no-optional-locks\", \"-c\", \"diff.ignoreSubmodules=none\", \"-c\", \"core.fsmonitor=false\",\n                           \"-c\", \"core.untrackedCache=false\", \"-C\", repo or REPO, *args],",
+   "replace": "    env = dict(os.environ)\n    return subprocess.run([\"git\", \"--no-optional-locks\", \"-C\", repo or REPO, *args],",
+   "desc": "N1: git() honours GIT_* and diff.ignoreSubmodules"
+  },
+  {
+   "id": "D13",
+   "file": "tools/portal9-deploy",
+   "find": "    p = git(\"diff\", \"--quiet\", \"--ignore-submodules=none\", p.stdout.strip(),",
+   "replace": "    p = git(\"diff\", \"--quiet\", p.stdout.strip(),",
+   "desc": "N1: diff honours submodule.<p>.ignore",
+   "equivalent": "Redundant layer: with `diff --ignore-submodules=none` gone, `status --ignore-submodules=none` (and the per-submodule foreach) still report an edited submodule under every git config the tests set (diff.ignoreSubmodules all/dirty, submodule.<p>.ignore=all, GIT_CONFIG_*). Kept as defence in depth."
+  },
+  {
+   "id": "D14",
+   "file": "tools/portal9-deploy",
+   "find": "    if p.returncode != 0 or p.stdout.strip():\n        bad.append(\"a submodule has modified",
+   "replace": "    if False:\n        bad.append(\"a submodule has modified",
+   "desc": "N1: the per-submodule status check dropped"
+  },
+  {
+   "id": "D15",
+   "file": "tools/portal9-deploy",
+   "find": "    if not re.fullmatch(r\"[0-9a-f]{40}\", audit or \"\"):",
+   "replace": "    if not audit:",
+   "desc": "N3: a moving ref (HEAD, a branch) admitted as AUDIT"
+  },
+  {
+   "id": "D16",
+   "file": "tools/portal9-deploy",
+   "find": "    return isinstance(cfg, dict) and \"_standIns\" in cfg",
+   "replace": "    return bool(VARIANT)",
+   "desc": "N2: rehearsal decided by file name again"
+  },
+  {
+   "id": "D17",
+   "file": "tools/portal9-deploy",
+   "find": "    require_audit_binding()  # PH-2",
+   "replace": "    pass  # PH-2",
+   "desc": "N4: main() skips the audit binding"
+  },
+  {
+   "id": "D18",
+   "file": "tools/portal9-deploy",
+   "find": "    require_build_settings()  # IA-F3 (V-A-07): every subcommand",
+   "replace": "    pass  # IA-F3 (V-A-07): every subcommand",
+   "desc": "N4: main() skips the build-settings gate"
+  },
+  {
+   "id": "D19",
+   "file": "tools/portal9-deploy",
+   "find": "    require_frozen_metadata(json.loads(art[\"rawMetadata\"]), f\"{out}/{os.path.basename(sol)}/{name}.json\")",
+   "replace": "    pass",
+   "desc": "N4: artifact() skips the metadata pin"
+  },
+  {
+   "id": "D20",
+   "file": "tools/portal9-deploy",
+   "find": "    p = git(\"status\", \"--porcelain\", \"--untracked-files=all\", \"--ignore-submodules=none\", \"--\", *AUDITED_PATHS,\n            repo=repo)\n    if p.returncode != 0 or p.stdout.strip():",
+   "replace": "    p = git(\"status\", \"--porcelain\", \"--untracked-files=all\", \"--ignore-submodules=none\", \"--\", *AUDITED_PATHS,\n            repo=repo)\n    if False:",
+   "desc": "PH-2: untracked files under the audited paths admitted"
+  },
+  {
+   "id": "F21",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "        ip = getattr(ip, \"ipv4_mapped\", None) or ip",
+   "replace": "        pass",
+   "desc": "N6: IPv4-mapped loopback admitted",
+   "equivalent": "Equivalent on this Python: measured on 3.14.6 and 3.12.13, IPv6Address('::ffff:127.0.0.1').is_loopback is already True (round 3). The line matters only on older 3.12 point releases (e.g. ubuntu-24.04's stock 3.12.3), where is_loopback ignored the mapped address; kept for them."
+  },
+  {
+   "id": "F22",
+   "file": "tools/deploy-config/preflight.py",
+   "find": "    for parse in (lambda x: ipaddress.ip_address(x), lambda x: ipaddress.ip_address(int(x, 0))):",
+   "replace": "    for parse in (lambda x: ipaddress.ip_address(x),):",
+   "desc": "N6: integer / hex host spellings admitted"
+  },
+  {
+   "id": "D21",
+   "file": "tools/portal9-deploy",
+   "find": "    hidden = [ln for ln in flags if ln and not ln.startswith(\"H \")]",
+   "replace": "    hidden = []",
+   "desc": "round 3: assume-unchanged / skip-worktree bits admitted"
+  }
+ ]
+}

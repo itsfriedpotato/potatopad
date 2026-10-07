@@ -42,6 +42,11 @@ contract IA3DeployHarness is Portal9DeployBase {
         return _hash(json, key);
     }
 
+    /// @dev PH-3: the loader's address decoder.
+    function addr(string memory json, string memory key) external pure returns (address) {
+        return _addr(json, key);
+    }
+
     function load(string memory path) external view returns (Portal9Cfg memory) {
         return _loadConfig(path);
     }
@@ -704,6 +709,63 @@ contract IA3DeployChecksTest is Test {
         c.canaryTrader = address(0xC4EA7);
         c.hotKeys[0] = address(0xC4EA7); // a duplicate that is not an owner
         _passes(c);
+    }
+
+    /// @notice Pre-handoff gate mutation run (G14, G16, G20 survived): the `_requireReady` / `_requireNonNull` lines that
+    ///         no test reached directly. Each refusal is asserted by its own message.
+    function test_PH_gateRefusesWrongChainSafeRolesAndCodelessSafe() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        _passes(c); // control
+        c.chainId = block.chainid + 1;
+        vm.expectRevert(bytes("Portal9: block.chainid differs from the config's chainId"));
+        h.requireReady(c);
+        c = _cfg(address(_goodSafe()));
+        c.deployer = c.safe;
+        vm.expectRevert(bytes("Portal9: deployer / pauser must not be the Safe"));
+        h.requireNonNull(c);
+        c = _cfg(address(_goodSafe()));
+        c.pauser = c.safe;
+        vm.expectRevert(bytes("Portal9: deployer / pauser must not be the Safe"));
+        h.requireNonNull(c);
+        c = _cfg(address(0x5aFe0000000000000000000000000000000c0De0)); // no code here
+        vm.expectRevert(bytes("Portal9: config address safe has no code on this chain"));
+        h.requireReady(c);
+    }
+
+    /// @notice PH-6 (pre-handoff review 2026-10-06 (h)): the buybackWallet (the hot ARGUS dev wallet, R-FR-3) is never
+    ///         an owner of the Safe (spec §7; runbook §1 row 2), like the other operational keys (check 12).
+    function test_PH6_refusesABuybackWalletOwner() public {
+        Portal9Cfg memory c = _cfg(address(_goodSafe()));
+        _passes(c); // control: buybackWallet 0xB0B0 is not an owner
+        c.buybackWallet = address(0x0B0B); // an owner
+        _refuses(c, 12);
+        c.safe = address(_goodSafe150());
+        _refuses(c, 12);
+        c.buybackWallet = address(0xB0B0);
+        _passes(c);
+    }
+
+    /// @notice PH-3 (pre-handoff review 2026-10-06 (h)): a config address that is not exactly null or a 0x-prefixed
+    ///         40-hex-digit string is refused at load; before, each decoded silently to some other non-null address.
+    function test_PH3_addrRefusesMalformedAddresses() public {
+        // control: null, a checksummed and a lower-case address decode as before
+        assertEq(h.addr('{"a":null}', ".a"), address(0));
+        address w = address(uint160(uint256(keccak256("PH-3 team wallet"))));
+        assertEq(h.addr(string.concat('{"a":"', vm.toString(w), '"}'), ".a"), w); // EIP-55 checksummed
+        assertEq(h.addr(string.concat('{"a":"', vm.toLowercase(vm.toString(w)), '"}'), ".a"), w); // lower-case
+        string[7] memory bad = [
+            string('{"a":{"x":0,"y":1}}'), // an object: a 64-byte tuple whose first word is 0 (only the length check)
+            string('{"a":true}'), // a JSON bool: one word, 1
+            string('{"a":"0x7ea0000000000000000000000000000000007ea00"}'), // 41 hex digits (one extra)
+            string('{"a":"0x7ea0000000000000000000000000000000007ea"}'), // 39 hex digits (one missing)
+            string('{"a":"TBD"}'), // a placeholder string
+            string('{"a":1}'), // a JSON number
+            string('{"a":"7ea0000000000000000000000000000000007ea0aa"}') // no 0x prefix
+        ];
+        for (uint256 i; i < bad.length; ++i) {
+            (bool ok,) = address(h).call(abi.encodeCall(h.addr, (bad[i], ".a")));
+            assertFalse(ok, bad[i]);
+        }
     }
 
     /// @notice IA-R3c 3: a hot key is never null or the Safe.
