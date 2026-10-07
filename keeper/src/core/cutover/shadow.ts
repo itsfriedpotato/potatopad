@@ -16,6 +16,7 @@ import { decodeAbiParameters, decodeFunctionData, parseAbi, parseAbiParameters, 
 import type { Hex } from "viem";
 import { P6P7_EVENTS } from "../../modules/p6p7/actions.ts";
 import { ACTIONS as P8_ACTIONS } from "../../modules/p8/abi.ts";
+import { HEARTBEAT_MAX_MS } from "../api/status.ts";
 
 // ───────────────────────────── chain side
 
@@ -150,7 +151,8 @@ export async function walletTransactions(chain: ChainReader, wallets: string[], 
 
 // ───────────────────────────── classification
 
-export interface P6P7Launch { token: string; locker: string; splitter: string; creator: string; quarantined: boolean }
+/** `quarantines`: each H22a quarantine of the launch, [from, to) in ms (to null while active). */
+export interface P6P7Launch { token: string; locker: string; splitter: string; creator: string; quarantines: { from: number; to: number | null }[] }
 export interface P8Launch { token: string; escrow: string; burn: string; liquidity: string; lock: string }
 export interface Registry { p6p7: P6P7Launch[]; p8: P8Launch[] }
 
@@ -213,7 +215,8 @@ export function classifyTx(tx: OldTx, receipt: ChainReceipt, registry: Registry)
   const inner = tx.to ? multicallCalls(tx.input) : undefined;
   const calls = inner ?? [{ target: tx.to ?? "", callData: tx.input }];
   const used = new Set<number>(), duties: Duty[] = [], unclassified: Unclassified[] = [];
-  const reverted = receipt.status === 0;
+  const reverted = receipt.status === 0, atMs = tx.timestamp * 1000;
+  const quarantinedAt = (l: P6P7Launch) => l.quarantines.some((q) => q.from <= atMs && (q.to === null || q.to > atMs));
   for (const call of calls) {
     const sel = call.callData.slice(0, 10), to = call.target || null;
     const l6 = to ? (sel === SELECTORS.collect ? byLocker.get(to) : sel === SELECTORS.distribute || sel === SELECTORS.claim ? bySplitter.get(to) : undefined) : undefined;
@@ -224,7 +227,7 @@ export function classifyTx(tx: OldTx, receipt: ChainReceipt, registry: Registry)
         try { who = lc((decodeAbiParameters(parseAbiParameters("address"), ("0x" + call.callData.slice(10)) as Hex)[0])); } catch { who = undefined; }
         if (who !== lc(l6.creator)) { unclassified.push({ to, selector: sel, why: `claim(${who ?? "undecodable"}) on a P6/P7 splitter: the Global Keeper only plans claim(creator)` }); continue; }
       }
-      duties.push({ module: "p6p7", kind, token: lc(l6.token), to, proved: reverted ? null : p6p7Proved(kind, to, lc(l6.creator), receipt.logs, used), ...(l6.quarantined ? { quarantined: true } : {}) });
+      duties.push({ module: "p6p7", kind, token: lc(l6.token), to, proved: reverted ? null : p6p7Proved(kind, to, lc(l6.creator), receipt.logs, used), ...(quarantinedAt(l6) ? { quarantined: true } : {}) });
       continue;
     }
     if (to && (byEscrow.has(to) || p8Contracts.has(to))) {
@@ -260,8 +263,8 @@ export interface CompareInput {
   /** Window edges in ms (block timestamps of the first and last block). */
   fromMs: number;
   toMs: number;
-  /** The first moment the Global Keeper's history covers (migration 020 applied). */
-  coverageFromMs: number;
+  /** The crank's running intervals (crank_uptime, migration 020). A moment outside them is not covered. */
+  uptime: Uptime[];
   /** Clock and read-latency tolerance between the chain's timestamps and the keeper's clock. */
   skewMs: number;
 }
@@ -274,6 +277,25 @@ export interface Comparison {
   reverted: OldDuty[];
   notCompared: OldDuty[];
   unclassified: (Unclassified & { hash: string; block: number })[];
+}
+
+export interface Uptime { from_at: number; to_at: number }
+/** The crank was running at t: inside an interval of running heartbeats, the last one counting for HEARTBEAT_MAX_MS. */
+export const running = (uptime: Uptime[], t: number, skewMs: number) => uptime.some((u) => t >= u.from_at - skewMs && t <= u.to_at + HEARTBEAT_MAX_MS + skewMs);
+/** The parts of [fromMs, toMs] the crank was not running (same rule as running()). */
+export function uptimeGaps(uptime: Uptime[], fromMs: number, toMs: number, skewMs: number): { from: number; to: number }[] {
+  const spans = uptime.map((u) => [u.from_at - skewMs, u.to_at + HEARTBEAT_MAX_MS + skewMs] as const).sort((a, b) => a[0] - b[0]);
+  const gaps: { from: number; to: number }[] = [];
+  let at = fromMs;
+  for (const [a, b] of spans) {
+    if (b < at) continue;
+    if (a > toMs) break;
+    if (a > at) gaps.push({ from: at, to: Math.min(a, toMs) });
+    at = Math.max(at, b);
+    if (at >= toMs) break;
+  }
+  if (at < toMs) gaps.push({ from: at, to: toMs });
+  return gaps;
 }
 
 /** The overlap rule, in one place (mutation-checked). An episode e explains a duty at time t if it was open at t. */
@@ -298,9 +320,12 @@ export function compare(input: CompareInput): Comparison {
       const hit = (byKey.get(`${d.kind}:${d.token}`) ?? []).find((e) => covers(e, duty.atMs, input.skewMs));
       if (hit) served.add(hit.target_id);
       if (!d.proved) { out.noop.push(duty); continue; }
-      if (hit) out.matched.push({ ...duty, targetId: hit.target_id });
-      else if (duty.atMs < input.coverageFromMs + input.skewMs) out.uncovered.push(duty);
-      else out.missed.push({ ...duty, reason: d.quarantined ? "quarantined" : "no-episode" });
+      // H22a: the Global Keeper never sends for a quarantined launch, though its queued target stays open (review
+      // round 1, finding 1), so a duty on one is missed whatever the history shows.
+      if (d.quarantined) out.missed.push({ ...duty, reason: "quarantined" });
+      else if (!running(input.uptime, duty.atMs, input.skewMs)) out.uncovered.push(duty);
+      else if (hit) out.matched.push({ ...duty, targetId: hit.target_id });
+      else out.missed.push({ ...duty, reason: "no-episode" });
     }
   }
   // Extra: planned work inside the window that no old-keeper send served. The window's edges are trimmed by the
@@ -310,6 +335,8 @@ export function compare(input: CompareInput): Comparison {
       if (served.has(e.target_id)) continue;
       if (e.opened_at > input.toMs - input.skewMs) continue;
       if (e.closed_at !== null && e.closed_at < input.fromMs + input.skewMs) continue;
+      // Last read before the window and closed later: served before the window, closed at the next read (round 1, L8).
+      if (e.closed_at !== null && e.last_seen_at < input.fromMs + input.skewMs) continue;
       out.extra.push({ ...e, open: e.closed_at === null || e.closed_at > input.toMs });
     }
   return out;
@@ -332,6 +359,7 @@ export function gasPerDuty(rows: { module: string; kind: string; gasUsed: number
   return Object.fromEntries([...by].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, stat(v)]));
 }
 export function oldKeeperGas(txs: ClassifiedTx[]): Record<string, GasStat> {
-  return gasPerDuty(txs.filter((t) => t.status === 1 && t.duties.length && t.unclassified.length === 0 && new Set(t.duties.map((d) => `${d.module}:${d.kind}`)).size === 1)
+  // Only sends where every duty proved work: a no-op moves nothing and is cheaper, which would bias the baseline low.
+  return gasPerDuty(txs.filter((t) => t.status === 1 && t.duties.length && t.duties.every((d) => d.proved === true) && t.unclassified.length === 0 && new Set(t.duties.map((d) => `${d.module}:${d.kind}`)).size === 1)
     .map((t) => ({ module: t.duties[0]!.module, kind: t.duties[0]!.kind, gasUsed: Number(t.gasUsed), duties: t.duties.length })));
 }

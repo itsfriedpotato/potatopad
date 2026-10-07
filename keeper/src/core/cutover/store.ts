@@ -10,7 +10,7 @@ import { status } from "../api/status.ts";
 import type { PortalSnapshot } from "../api/status.ts";
 import { getRuntime } from "../api/observations.ts";
 import { PORTALS } from "../../modules/p6p7/discover.ts";
-import type { Episode, GasStat, Registry } from "./shadow.ts";
+import type { Episode, GasStat, Registry, Uptime } from "./shadow.ts";
 import { gasPerDuty } from "./shadow.ts";
 
 type Param = string | number | bigint | null;
@@ -37,10 +37,14 @@ export function historySince(store: Store): number | null {
 }
 
 export function loadRegistry(store: Store): Registry {
-  const quarantined = new Set(store.db.all<{ token: string }>("SELECT token FROM registry_quarantine WHERE module='p6p7' AND cleared_at IS NULL").map((r) => r.token.toLowerCase()));
+  const quarantines = new Map<string, { from: number; to: number | null }[]>();
+  for (const q of store.db.all<{ token: string; quarantined_at: number; cleared_at: number | null }>("SELECT token,quarantined_at,cleared_at FROM registry_quarantine WHERE module='p6p7'")) {
+    const t = q.token.toLowerCase();
+    quarantines.set(t, [...(quarantines.get(t) ?? []), { from: q.quarantined_at, to: q.cleared_at }]);
+  }
   const p6p7 = store.db.all<{ extra: string }>("SELECT extra FROM launches WHERE module='p6p7'").map((r) => {
     const l = JSON.parse(r.extra) as { token: string; locker: string; splitter: string; creator: string };
-    return { token: l.token.toLowerCase(), locker: l.locker.toLowerCase(), splitter: l.splitter.toLowerCase(), creator: l.creator.toLowerCase(), quarantined: quarantined.has(l.token.toLowerCase()) };
+    return { token: l.token.toLowerCase(), locker: l.locker.toLowerCase(), splitter: l.splitter.toLowerCase(), creator: l.creator.toLowerCase(), quarantines: quarantines.get(l.token.toLowerCase()) ?? [] };
   });
   const p8 = store.db.all<{ record: string }>("SELECT record FROM p8_launches").map((r) => {
     const l = JSON.parse(r.record) as { token: string; escrow: string; burn: string; liquidity: string; lock: string };
@@ -53,6 +57,11 @@ export function loadRegistry(store: Store): Registry {
 export function loadEpisodes(store: Store, fromMs: number, toMs: number, slackMs: number): Episode[] {
   return store.db.all<Episode>(`SELECT target_id,module,kind,lower(token) token,opened_at,last_seen_at,first_value_usd,max_value_usd,closed_at FROM target_history
     WHERE opened_at<=? AND (closed_at IS NULL OR closed_at>=?) ORDER BY opened_at,target_id`, toMs + slackMs, fromMs - slackMs);
+}
+
+export function loadUptime(store: Store): Uptime[] {
+  const has = store.db.get<{ n: number }>("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name='crank_uptime'")!.n;
+  return has ? store.db.all<Uptime>("SELECT from_at,to_at FROM crank_uptime ORDER BY from_at") : [];
 }
 
 /** The last /status snapshot's P6/P7 registry counts: the comparison is only complete when the registry is. */
@@ -93,21 +102,27 @@ export function acceptance(store: Store, o: AcceptanceOptions) {
     "SELECT hash,module,kind,verdict FROM tx_journal WHERE created_at>=? AND state='included' AND receipt_status=1 AND verdict IN ('no-proof','partial') ORDER BY id LIMIT 50", sinceMs);
   const reverted = store.db.all<{ hash: string; module: string; kind: string }>(
     "SELECT hash,module,kind FROM tx_journal WHERE created_at>=? AND state='included' AND verdict='reverted' ORDER BY id LIMIT 50", sinceMs);
-  // A duplicate: one target id carried by two or more separate send requests that were included. Fee-bump
-  // replacements share one action_id, so they never count.
-  const duplicates = store.db.all<{ target: string; actions: number; hashes: string }>(
-    `SELECT t.value target,count(DISTINCT j.action_id) actions,group_concat(j.hash) hashes FROM tx_journal j,json_each(j.targets) t
-     WHERE j.created_at>=? AND j.state='included' AND j.kind<>'cancel' GROUP BY t.value HAVING count(DISTINCT j.action_id)>1 LIMIT 50`, sinceMs);
+  // A duplicate: a later, separate send request (fee-bump replacements share one action_id, so never) carrying a
+  // target of an earlier included send, either created while the earlier one was still unsettled, or, for P6/P7,
+  // after the earlier one proved that target (a proved P6/P7 target is deleted; new work gets a new id). P8, P9,
+  // holder and top-up targets keep one id for every repeat, so a later send after settlement is normal (round 1, M3).
+  const duplicates = store.db.all<{ target: string; module: string; first: string; second: string }>(
+    `SELECT t.value target,a.module module,a.hash first,b.hash second FROM tx_journal a JOIN json_each(a.targets) t
+     JOIN tx_journal b ON b.id>a.id AND b.module=a.module AND b.action_id<>a.action_id AND b.state='included' AND b.kind<>'cancel'
+     JOIN json_each(b.targets) u ON CAST(u.value AS TEXT)=CAST(t.value AS TEXT)
+     WHERE a.state='included' AND a.kind<>'cancel' AND b.created_at>=?
+       AND (b.created_at<a.updated_at OR (a.module='p6p7' AND EXISTS (SELECT 1 FROM json_each(a.verify,'$.proved') p WHERE CAST(p.value AS TEXT)=CAST(t.value AS TEXT))))
+     ORDER BY b.id LIMIT 50`, sinceMs);
   // Wedged lanes: halted, a pending send older than 10 min, or a firing sender alert.
   const halted = getRuntime<{ halted: { wallet: string; why: unknown }[] }>(store, "crank:lanes")?.halted ?? [];
   const oldPending = store.db.all<{ wallet: string; nonce: number; created_at: number }>(
     "SELECT wallet,min(nonce) nonce,min(created_at) created_at FROM tx_journal WHERE state='pending' AND created_at<=? GROUP BY wallet", nowMs - PENDING_WEDGE_MS);
   const wedgeAlerts = s.alerts.filter((a) => WEDGE_ALERTS.test(a.key));
   // Alerts: every alert firing now, or first raised in the window (a re-fire after resolution resets first_at), apart
-  // from informational ones. A shadow-era condition that resolves after cutover (send-idle, which fires by design at
+  // from informational ones and the engine's own `condition:<key>` delay timers (round 1, M5). A shadow-era condition that resolves after cutover (send-idle, which fires by design at
   // KEEPER_SEND=0) began before the window and does not count.
   const windowAlerts = store.db.all<{ key: string; severity: string; state: string; first_at: number; last_at: number; count: number }>(
-    "SELECT key,severity,state,first_at,last_at,count FROM alerts WHERE state='firing' OR first_at>=? ORDER BY severity='critical' DESC,last_at DESC", sinceMs);
+    "SELECT key,severity,state,first_at,last_at,count FROM alerts WHERE key NOT LIKE 'condition:%' AND (state='firing' OR first_at>=?) ORDER BY severity='critical' DESC,last_at DESC", sinceMs);
   const loud = windowAlerts.filter((a) => !INFORMATIONAL_ALERTS.some((r) => r.test(a.key)));
   // Gas per duty from the receipts the keeper already recorded (gas-cost:<hash> = gasUsed × price; sends are type 0,
   // so the price is the signed gas_price and gasUsed = wei / gas_price).
@@ -121,17 +136,19 @@ export function acceptance(store: Store, o: AcceptanceOptions) {
   }));
   const included = store.db.get<{ n: number }>("SELECT count(*) n FROM tx_journal WHERE created_at>=? AND state='included' AND receipt_status=1 AND kind<>'cancel'", sinceMs)!.n;
   const uncosted = included - costed.length;
-  const gasChecks = o.baseline ? Object.entries(gas).map(([k, v]) => {
-    const base = o.baseline![k];
-    return { kind: k, median: v.median, baselineMedian: base?.median ?? null, ratio: base ? Math.round((v.median / base.median) * 1000) / 1000 : null, pass: base ? v.median <= base.median * GAS_RATIO_MAX : null };
+  // Only kinds the old keeper also sent are compared; the rest (hub top-ups, holder claims, P9) are listed, not judged (round 1, M4).
+  const gasChecks = o.baseline ? Object.entries(gas).filter(([k]) => o.baseline![k]).map(([k, v]) => {
+    const base = o.baseline![k]!;
+    return { kind: k, median: v.median, baselineMedian: base.median, ratio: Math.round((v.median / base.median) * 1000) / 1000, pass: v.median <= base.median * GAS_RATIO_MAX };
   }) : [];
+  const gasNotCompared = o.baseline ? Object.keys(gas).filter((k) => !o.baseline![k]) : [];
   const criteria: Criterion[] = [
     { name: "backlog-drained", pass: stale.length === 0 && backlogAlerts.length === 0, detail: { staleOverUsd1For1h: stale.length, examples: stale.slice(0, 10), firing: backlogAlerts.map((a) => a.key), queuedTargets: queued.n, queuedUsd: queued.usd ?? 0 } },
     { name: "no-duplicate-or-noop-sends", pass: noop.length === 0 && duplicates.length === 0, detail: { noop, duplicates, reverted } },
     { name: "no-wedged-lane", pass: halted.length === 0 && oldPending.length === 0 && wedgeAlerts.length === 0, detail: { halted, pendingOver10min: oldPending, firing: wedgeAlerts.map((a) => a.key) } },
     { name: "alerts-quiet", pass: loud.length === 0 && s.healthy, detail: { healthy: s.healthy, unhealthy: s.unhealthy, alerts: loud } },
-    { name: "gas-per-duty-in-range", pass: !o.baseline || gasChecks.length === 0 ? null : gasChecks.some((c) => c.pass === false) ? false : uncosted > 0 || gasChecks.some((c) => c.pass === null) ? null : true,
-      detail: { gas, baseline: o.baseline ?? null, checks: gasChecks, ratioMax: GAS_RATIO_MAX, includedSends: included, withoutRecordedCost: uncosted,
+    { name: "gas-per-duty-in-range", pass: !o.baseline || gasChecks.length === 0 ? null : gasChecks.some((c) => !c.pass) ? false : uncosted > 0 ? null : true,
+      detail: { gas, baseline: o.baseline ?? null, checks: gasChecks, notCompared: gasNotCompared, ratioMax: GAS_RATIO_MAX, includedSends: included, withoutRecordedCost: uncosted,
         ...(!o.baseline ? { note: "no --baseline: pass the shadow comparison's JSON to compare with the old keeper" } : uncosted > 0 ? { note: "some included sends have no gas-cost record yet (the crank records them within a minute); re-run" } : {}) } },
   ];
   // In flight now, any age (rollback step 1 waits for this to be empty): pending, or included but not yet settled.

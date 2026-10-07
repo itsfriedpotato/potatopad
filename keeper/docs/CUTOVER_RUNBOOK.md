@@ -22,8 +22,9 @@ differences or a failed criterion, **3** incomplete: the output is not evidence 
 
 1. **HANDOFF steps 0–4 done**, the GK running at `KEEPER_SEND=0` with `p6p7.yaml` `mode: MONITOR`, `send: false`,
    no keystore variables, the external monitor (step 4) live. P9 `OFF` (§E).
-2. **This build deployed.** It adds migration 020 (`target_history`, see "How the GK's plans are recorded"
-   below). The shadow record starts when 020 is applied: windows before that report `uncovered` and exit 3.
+2. **This build deployed.** It adds migration 020: `target_history` (what the GK planned) and `crank_uptime` (when
+   its crank was running), both described in §A.3. The shadow record starts when 020 is applied: any part of a
+   window before that, or while the crank was not running, reports `uncovered` and the run exits 3.
 3. **The P6/P7 registry is complete.** `/status` → `portals[]` for both P6/P7 portals
    (`0xa5628a11c412596e1f63b75a2c0284f843c549d6`, `0xb021be536808f551b31789422fd28a6c9c6e97da`):
    `registrySeen == registryExpected`, `censusAt` set (the first full census finished), `tailAt` under 5 min old,
@@ -34,14 +35,25 @@ differences or a failed criterion, **3** incomplete: the output is not evidence 
    ```sh
    OLD=0xOLD1,0xOLD2 node -e 'const o=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const old=new Set(process.env.OLD.toLowerCase().split(","));const both=o.wallets.filter(w=>old.has(w.address.toLowerCase()));console.log(both.length?"SHARED: "+both.map(w=>w.address).join(","):"disjoint");process.exitCode=both.length?1:0' /state/config/operations.json
    ```
-   Expect `disjoint`. `SHARED` is a stop: replace that GK key (H2). Why it matters is in §B.
+   Expect `disjoint`. `SHARED` is a stop: replace that GK key (H2). Why it matters is in §B. During the shadow
+   `wallets[]` may still be empty (the HANDOFF template has `[]`), and then this passes trivially. **Run it again at
+   §B step 3**, after the GK's keystores and `wallets[]` are in place.
 5. **Team answers that change what the GK must take over** (HANDOFF §2):
    - **H12, Portal 8.** The GK runs P8 as `MONITOR` today and plans no P8 sends at `KEEPER_SEND=0`, so the shadow
      can only **list** the old keeper's P8 duties (`notCompared`), not compare them. Stopping the old keeper stops
-     P8 cranking unless, at cutover, `p8.yaml` is `mode: CRANK`, `send: true`, with `params.failover.enabled: true`,
-     a non-empty `params.failover.teamDecision` and `params.failover.floors`, and `send.json` `modules.p8: true`
-     (`src/modules/p8/config.ts`, `p8LiveGate`). That is the team's decision (H12), and it has to be made before
-     §B step 1, or P8 needs another keeper.
+     P8 work unless both GK paths are configured at cutover:
+     - **crank duties** (`claimTreasury`, `buyAndBurn`, `buyAndAdd`, `buyAndLock`): `p8.yaml` `mode: CRANK`,
+       `send: true`, `params.failover.enabled: true`, a non-empty `params.failover.teamDecision` and
+       `params.failover.floors` (`src/modules/p8/config.ts`), and `send.json` `modules.p8: true`. The gate is
+       `p8LiveGate` in `src/modules/p8/operations.ts`.
+     - **dividend claims** (`claimDividendsFor`): the crank never sends these (it plans P8 with scope `crank`,
+       `src/processes/crank.ts`). They come from the **holder process** (`src/processes/holder.ts`), which needs
+       `operations.json` `holderFile` with a P8 entry, holder-role wallets in `wallets[]`, `KEEPER_HOLDER_KEYSTORES`
+       and `KEEPER_HOLDER_PASSWORD_FILE` (HANDOFF 1.3, 1.4), and `send.json` `modules.holders: true` as well as
+       `modules.p8: true`.
+
+     Both are the team's decision (H12), and it has to be made before §B step 1, or P8 needs another keeper. The
+     shadow's `notCompared[]` shows which of these kinds the old keeper actually sends.
    - **H11, Portal 7 conversion.** The GK's P6/P7 duties are `collect()` on the locker, `distribute()` and
      `claim(creator)` on the splitter. If the old keeper converts through another call (for example a keeper
      forwarder), those transactions show as `unclassified` in the shadow, and taking them over is a code change.
@@ -88,19 +100,22 @@ default 120.) Copy each report off the volume. The last passing one is the gas b
 | **Nothing outside P6/P7/P8 is lost** | every `unclassified[]` entry has an owner after cutover (another keeper, or a code change). Stopping the old keeper stops that work too | report `unclassified[]` (`to`, `selector`, `why`) |
 | **P8 is accounted for** | `notCompared[]` lists the P8 duties the GK must take over (§0 item 5) | report `notCompared[]` |
 | **No unexpected alerts** | over the window, nothing but the expected set below fired | `/status` `alerts`, `alertsFiring`; Telegram |
-| **The GK ran throughout** | exit is not 3. A crank heartbeat older than the window's end makes it 3 | report `incomplete[]`; `/healthz` 200 |
+| **The GK ran throughout** | `crankGaps` = `[]`, and exit is not 3. Every moment of the window must fall inside an interval of running crank heartbeats (`crank_uptime`, last beat valid for 120 s + skew). A gap makes the run incomplete, and an old-keeper duty inside it is `uncovered`, never `matched` | report `crankGaps[]`, `uncovered[]`, `incomplete[]` |
 
 **Expected alerts at `KEEPER_SEND=0`:** `send-idle` (warn: targets exist and nothing is sent, by design here; it
 must resolve after cutover), `oldest-target` (informational event), and during warm-up only `registry-gap:*` and
 `census-stale:*`. **Anything else is unexpected and fails the shadow until it is explained.** That includes
 `backlog:*`, `single-launch:*`, `old-target:*` (work the old keeper leaves over $100 for over 1 h),
 `heartbeat:*`, `keeper-unhealthy`, `observations-stale`, `tail-stale:*`, `targets-stale:*`, `registry-quarantine:*`,
-`rpc:*`, `alert-undeliverable:*` and `gas-price-skew:*`.
+`rpc:*`, `alert-undeliverable:*` and `gas-price-skew:*`. Also expected at this stage, and to be checked rather than
+treated as failures: `wallet-low:*`, if GK wallets are already listed in `wallets[]` but not yet funded; and the P8
+monitor conditions `p8:threshold:*`, `p8:stagnant:*` and `p8:read:*` (`MONITOR` reports them; while the old keeper
+cranks P8 they describe its work, and a persistent one is a question for it).
 
 **Reading the rest of the report.** `noop[]` and `reverted[]` are the old keeper's own wasted sends
 (informational, and a fair comparison for §C). `oldKeeperGas` is its gas per duty by kind (bundles split evenly).
 `wallets[]` gives each old wallet's nonce at the window's edges and the number of transactions found. These must
-agree, or the run is incomplete. `uncovered[]` lists duties from before the GK's history began.
+agree, or the run is incomplete. `uncovered[]` lists duties from before the GK's history began or from a crank gap (`crankGaps[]`).
 
 ### A.3 How the comparison works (and its limits)
 
@@ -119,9 +134,17 @@ agree, or the run is incomplete. `uncovered[]` lists duties from before the GK's
   the old keeper serves it, the GK's next read finds nothing and deletes the row. Migration 020 adds triggers that
   keep one history row per target (opened, last read, max value, closed). They add no planner, sender, journal or
   lease code. A duty is **matched** if the GK had that `(kind, token)` target open at the block's time ± skew.
-- **Not covered:** P8 (MONITOR at SEND=0, above) and P9 (§E). A GK restart in the window leaves existing targets
-  open, but a target that would have opened during the downtime opens late and can show as `missed`: check each
-  missed entry against `/status` history and the logs.
+- **GK side: `crank_uptime`.** A trigger on the crank's 30-s heartbeat (phase `running` only, not `boot`) keeps
+  its running intervals; a gap over 120 s starts a new one. During downtime the GK's targets stay open but nothing
+  reads or sends, so a duty there must not count as `matched`: it is `uncovered`, and the run exits 3.
+- **Quarantined launches** (H22a). A quarantined launch keeps its queued targets, but the GK never sends for it. An
+  old-keeper duty on a launch that was quarantined at that moment (`registry_quarantine` `quarantined_at`, until
+  `cleared_at`) is therefore always `missed` with reason `quarantined`, even though a target is open.
+- **Not covered:** P8 (MONITOR at SEND=0, above) and P9 (§E). Right after a GK restart, a target that accrued
+  during the downtime opens only at the next read, and can show as `missed` if the old keeper served it first:
+  check each missed entry against the logs. The GK stamps a target with the time it stored the read, not the read
+  block's time. A slow pass (the daily full census, with its price reads) can stamp it more than the 120-s skew
+  late, which also shows as `missed`. Re-run with a larger `--skew-sec` to tell these cases apart.
 
 ## B. Cutover sequence
 
@@ -157,7 +180,9 @@ transaction it already broadcast.
 3. **Switch the GK's sending on** exactly as HANDOFF step 3.5: keystore variables (`KEEPER_KEYSTORES`,
    `KEEPER_PASSWORD_FILE`, `KEEPER_MAX_GAS`, `KEEPER_MAX_GAS_PRICE_WEI`, `KEEPER_RPC_SEND_URLS`), funded wallets,
    `p6p7.yaml` `mode: CRANK` and `send: true`, `send.json` `"send": true` and `"p6p7": true` (and P8 per §0 item 5),
-   `KEEPER_SEND=1`, redeploy. Note the UTC time `ON` once the first `/status` shows the lanes (the start of §C).
+   `KEEPER_SEND=1`, redeploy. If hub top-ups are used, also `operations.json` `hubTopups.enabled: true` and
+   `send.json` `modules.ops: true`. Repeat the §0 item 4 disjointness check now, with `wallets[]` filled in.
+   Note the UTC time `ON` once the first `/status` shows the lanes (the start of §C).
 4. **First sends.** Within minutes: `/status` `sends[]` gains rows, `lastSuccessfulSendAt` is set,
    `successRate10m` ≥ 0.5, `/healthz` 200. At any sign of trouble, step 1 of §D (`"send": false`) is immediate.
 
@@ -177,13 +202,13 @@ gas criteria. The backlog criterion covers P6/P7 targets only; for P8 read the `
 | Criterion | Threshold | Command field | `/status` / `/healthz` | Alerts |
 |---|---|---|---|---|
 | **C.1 Backlog drained** | no P6/P7 target ≥ $1 older than 1 h; none of the backlog alerts firing | `backlog-drained` (`staleOverUsd1For1h`, `examples`, `queuedTargets`, `queuedUsd`) | `portals[].targets`, `collectable`, `unallocatedQuote`, `unallocatedToken`, `creatorCredit`, `largeLaunches` = `[]`, `oldestLargeTargetAt` = `null` | `backlog:<portal>`, `single-launch:<portal>:<token>`, `old-target:<portal>` |
-| **C.2 0 duplicate or no-op sends** | 0 included sends that proved nothing or only part (`no-proof`, `partial`); 0 targets carried by two separate send requests (fee-bump replacements share one request and do not count) | `no-duplicate-or-noop-sends` (`noop[]`, `duplicates[]`; `reverted[]` shown too, each one to be investigated) | `sends[]` (`attempts` vs `proved` per wallet), `successRate10m` | `silent-noop:<module>:<kind>`, `reverted:<module>:<kind>` (events: resolved on delivery, so read them from the command, not `/status`) |
+| **C.2 0 duplicate or no-op sends** | 0 included sends that proved nothing or only part (`no-proof`, `partial`); 0 duplicates: a later separate send request (fee-bump replacements share one and never count) carrying a target of an earlier included send, either sent while the earlier one was still unsettled, or, for P6/P7, after the earlier one proved that target. P8, P9, holder and top-up targets keep one id for every repeat, so a repeat after settlement is normal | `no-duplicate-or-noop-sends` (`noop[]`, `duplicates[]`; `reverted[]` shown too, each one to be investigated) | `sends[]` (`attempts` vs `proved` per wallet), `successRate10m` | `silent-noop:<module>:<kind>`, `reverted:<module>:<kind>` (events: resolved on delivery, so read them from the command, not `/status`) |
 | **C.3 No wedged lane** | no halted lane; no send pending over 10 min; none of the sender alerts firing | `no-wedged-lane` (`halted`, `pendingOver10min`, `firing`); `inFlight[]` (any age) | `/healthz` `unhealthy` has no `lane-halted:<wallet>` | `second-sender:*`, `lease-lost:*`, `nonce-gap:*`, `unsettled:*`, `stuck:*` |
-| **C.4 Alerts quiet** | `/healthz` healthy; no alert first raised in the window or still firing, except `oldest-target`, `legacy:balance:*`, `v3:balance:*`. `send-idle` from the shadow must have resolved | `alerts-quiet` (`healthy`, `unhealthy`, `alerts`) | `/healthz` 200; `alerts`, `alertsFiring` | all of HANDOFF §6 |
-| **C.5 Gas per action within range** | for each kind, the GK's median gas per duty ≤ 1.5 × the old keeper's median from the final shadow (`oldKeeperGas`). 1.5× allows the cold/warm storage mix, which moved means by +22–51 % in the soak (`AUDIT_STEP2_2026-10-06.md` §9) | `gas-per-duty-in-range` (`gas`, `checks[]` with `ratio`) | `dailyBurnUsd`; `wallets[].balanceUsd` | `wallet-low:*`, `hub-low:*`, `gas-price-skew:*` |
+| **C.4 Alerts quiet** | `/healthz` healthy; no alert first raised in the window or still firing, except `oldest-target`, `legacy:balance:*`, `v3:balance:*` (and the engine's internal `condition:*` delay timers, which are not alerts). `send-idle` from the shadow must have resolved | `alerts-quiet` (`healthy`, `unhealthy`, `alerts`) | `/healthz` 200; `alerts`, `alertsFiring` | all of HANDOFF §6 |
+| **C.5 Gas per action within range** | for each kind the old keeper also sent, the GK's median gas per duty ≤ 1.5 × the old keeper's median from the final shadow (`oldKeeperGas`, built from its sends where every duty proved work). Kinds it never sent (hub top-ups, holder claims, P9) are listed under `notCompared`, not judged. 1.5× allows the cold/warm storage mix, which moved means by +22–51 % in the soak (`AUDIT_STEP2_2026-10-06.md` §9) | `gas-per-duty-in-range` (`gas`, `checks[]` with `ratio`) | `dailyBurnUsd`; `wallets[].balanceUsd` | `wallet-low:*`, `hub-low:*`, `gas-price-skew:*` |
 
-`gas-per-duty-in-range` is `null` (exit 3) without `--baseline`, for a kind the old keeper never sent in the shadow,
-or while some included sends have no recorded gas cost yet. The crank records each one within about a minute
+`gas-per-duty-in-range` is `null` (exit 3) without `--baseline`, when no kind is in both, or while some included
+sends have no recorded gas cost yet. The crank records each one within about a minute
 (`gas-cost:<hash>`). Re-run.
 
 **After acceptance:** the old keeper stays stopped. Retire it: remove the service, and drain or keep its wallets'

@@ -21,7 +21,7 @@ import { RpcPool, READ_METHODS } from "../src/core/rpc/pool.ts";
 import { PORTALS } from "../src/modules/p6p7/discover.ts";
 import { ACTIONS as P8_ACTIONS } from "../src/modules/p8/abi.ts";
 import { P6P7_EVENTS } from "../src/modules/p6p7/actions.ts";
-import { IncompleteError, classifyTx, compare, covers, oldKeeperGas, poolChain, walletTransactions } from "../src/core/cutover/shadow.ts";
+import { IncompleteError, classifyTx, compare, covers, oldKeeperGas, poolChain, running, uptimeGaps, walletTransactions } from "../src/core/cutover/shadow.ts";
 import type { ChainBlock, ChainReader, ChainReceipt, Episode, OldTx, Registry } from "../src/core/cutover/shadow.ts";
 import { acceptance, openReadOnly } from "../src/core/cutover/store.ts";
 import { cutoverCompare } from "../scripts/cutover-compare.ts";
@@ -65,12 +65,12 @@ function fixtureChain(o: { blocks?: ChainBlock[]; baseNonce?: Record<string, num
 }
 
 const registry = (): Registry => ({
-  p6p7: F.registry.p6p7.map((l) => ({ token: lc(l.token), locker: lc(l.locker), splitter: lc(l.splitter), creator: lc(l.creator), quarantined: false })),
+  p6p7: F.registry.p6p7.map((l) => ({ token: lc(l.token), locker: lc(l.locker), splitter: lc(l.splitter), creator: lc(l.creator), quarantines: [] })),
   p8: F.registry.p8.map((l) => ({ token: lc(l.token), escrow: lc(l.escrow), burn: lc(l.burn), liquidity: lc(l.liquidity), lock: lc(l.lock) })),
 });
 
 /** A store as a shadow-running Global Keeper would leave it: registry, history, heartbeats, a complete snapshot. */
-function fixtureStore(dir: string, o: { now: number; episodes?: Episode[]; registryExpected?: number; crankAt?: number; noHistory?: boolean }): string {
+function fixtureStore(dir: string, o: { now: number; episodes?: Episode[]; registryExpected?: number; crankAt?: number; noHistory?: boolean; uptime?: [number, number][] }): string {
   const path = join(dir, "keeper.sqlite");
   let migrationsDir: string | undefined;
   if (o.noHistory) {
@@ -94,6 +94,8 @@ function fixtureStore(dir: string, o: { now: number; episodes?: Episode[]; regis
     const portal = (p: string, seen: number, exp: number | null) => ({ portal: p, collectable: 0, unallocatedQuote: 0, unallocatedToken: 0, creatorCredit: 0, holderReserve: 0, escrowLanes: {},
       registrySeen: seen, registryExpected: exp, followerLag: null, censusAt: null, tailAt: null, targets: 0, largeLaunches: [], oldestLargeTargetAt: null });
     recordSnapshot(store, { portals: [portal(PORTALS[0]!, F.registry.p6p7.length, expected), portal(PORTALS[1]!, 0, 0)], wallets: [], dailyBurnUsd: null }, o.now);
+    if (!o.noHistory)
+      for (const [a, b] of o.uptime ?? [[F.coverageFrom, o.crankAt ?? o.now]]) store.db.run("INSERT INTO crank_uptime(from_at,to_at) VALUES(?,?)", a, b);
     store.heartbeat("keeper-crank", 1, o.crankAt ?? o.now, { phase: "running" });
     store.heartbeat("keeper-api", 2, o.now);
   } finally { store.close(); }
@@ -269,6 +271,13 @@ test("classifyTx: claim for someone other than the creator, the older aggregate(
   assert.deepEqual(burn.duties.map((d) => [d.module, d.kind, d.token, d.proved]), [["p8", "buyAndBurn", D.token, false]]);
   const foreignEscrow = classifyTx(tx(D.burn, encodeFunctionData({ abi: P8_ACTIONS, functionName: "buyAndBurn", args: [("0x" + "7".repeat(40)) as Hex, key as never, 5n] })), ok, reg);
   assert.equal(foreignEscrow.duties.length, 0);
+  // Quarantine is judged at the send's time: [from, to) (round 1, M1).
+  const atQ = (q: { from: number; to: number | null }[]) => classifyTx(tx(A.locker, "0xe5225381"), ok, { ...reg, p6p7: reg.p6p7.map((l, i) => i === 0 ? { ...l, quarantines: q } : l) }).duties[0]!.quarantined === true;
+  assert.equal(atQ([{ from: 0, to: null }]), true);
+  assert.equal(atQ([{ from: 1000, to: null }]), true, "from = the send's time (timestamp 1 s)");
+  assert.equal(atQ([{ from: 1001, to: null }]), false, "quarantined only after the send");
+  assert.equal(atQ([{ from: 0, to: 1000 }]), false, "cleared at the send's time");
+  assert.equal(atQ([{ from: 0, to: 1001 }]), true);
   const junk = classifyTx(tx("0x" + "5".repeat(40), "0xdeadbeef"), ok, reg);
   assert.deepEqual(junk.unclassified.map((u) => u.why), ["not a recognised keeper call"]);
   const create = classifyTx({ ...tx("", "0x6000"), to: null }, ok, reg);
@@ -311,14 +320,19 @@ test("covers: an episode explains a send while it was open, within the skew at b
 test("compare: matched, missed (no episode, quarantined), uncovered, no-op, reverted, P8 not compared, and extra with trimmed edges", () => {
   const duty = (o: Record<string, unknown>) => ({ hash: "0xh", from: "0xw", nonce: 0, block: 1, timestamp: 10, status: 1 as const, gasUsed: "1", via: "direct" as const, unclassified: [],
     duties: [{ module: "p6p7" as const, kind: "collect", token: "0xt", to: "0xl", proved: true as boolean | null, ...o }] });
-  const base = { fromMs: 10_000, toMs: 100_000, coverageFromMs: 0, skewMs: 1_000 };
+  const base = { fromMs: 10_000, toMs: 100_000, uptime: [{ from_at: 0, to_at: 10 ** 12 }], skewMs: 1_000 };
   let r = compare({ ...base, txs: [duty({})], episodes: [ep({ opened_at: 9_000, closed_at: 11_000 })] });
   assert.equal(r.matched.length, 1); assert.equal(r.missed.length, 0); assert.equal(r.extra.length, 0);
   r = compare({ ...base, txs: [duty({})], episodes: [ep({ kind: "distribute", opened_at: 9_000, closed_at: 11_000 })] });
   assert.equal(r.missed.length, 1); assert.equal(r.missed[0]!.reason, "no-episode");
   r = compare({ ...base, txs: [duty({ quarantined: true })], episodes: [] });
   assert.equal(r.missed[0]!.reason, "quarantined");
-  r = compare({ ...base, coverageFromMs: 50_000, txs: [duty({})], episodes: [] });
+  // Round 1, M1: a quarantined launch's target stays open, but the Global Keeper never sends for it.
+  r = compare({ ...base, txs: [duty({ quarantined: true })], episodes: [ep({ opened_at: 9_000, closed_at: null })] });
+  assert.equal(r.matched.length, 0); assert.equal(r.missed[0]!.reason, "quarantined");
+  r = compare({ ...base, uptime: [{ from_at: 50_000, to_at: 10 ** 12 }], txs: [duty({})], episodes: [ep({ opened_at: 9_000, closed_at: 11_000 })] });
+  assert.equal(r.uncovered.length, 1); assert.equal(r.matched.length, 0, "not running: never matched");
+  r = compare({ ...base, uptime: [{ from_at: 50_000, to_at: 10 ** 12 }], txs: [duty({})], episodes: [] });
   assert.equal(r.uncovered.length, 1); assert.equal(r.missed.length, 0);
   r = compare({ ...base, txs: [duty({ proved: false })], episodes: [ep({ opened_at: 9_000, closed_at: 11_000 })] });
   assert.equal(r.noop.length, 1); assert.equal(r.matched.length, 0); assert.equal(r.extra.length, 0, "a no-op send on an open episode still served it");
@@ -331,16 +345,19 @@ test("compare: matched, missed (no episode, quarantined), uncovered, no-op, reve
   assert.equal(extras({ opened_at: 20_000, closed_at: null }), 1);
   assert.equal(extras({ opened_at: 99_000, closed_at: null }), 1);
   assert.equal(extras({ opened_at: 99_001, closed_at: null }), 0);
-  assert.equal(extras({ opened_at: 1_000, closed_at: 11_000 }), 1);
+  assert.equal(extras({ opened_at: 1_000, last_seen_at: 12_000, closed_at: 11_000 }), 1);
+  assert.equal(extras({ opened_at: 1_000, last_seen_at: 10_999, closed_at: 50_000 }), 0, "last read before the window, closed later: served before it");
+  assert.equal(extras({ opened_at: 1_000, last_seen_at: 1_000, closed_at: null }), 1, "still open at the end: extra");
   assert.equal(extras({ opened_at: 1_000, closed_at: 10_999 }), 0);
   assert.equal(extras({ module: "p9", opened_at: 20_000, closed_at: null }), 0);
-  assert.equal(compare({ ...base, txs: [], episodes: [ep({ opened_at: 20_000, closed_at: null })] }).extra[0]!.open, true);
-  assert.equal(compare({ ...base, txs: [], episodes: [ep({ opened_at: 20_000, closed_at: 50_000 })] }).extra[0]!.open, false);
+  assert.equal(compare({ ...base, txs: [], episodes: [ep({ opened_at: 20_000, last_seen_at: 30_000, closed_at: null })] }).extra[0]!.open, true);
+  assert.equal(compare({ ...base, txs: [], episodes: [ep({ opened_at: 20_000, last_seen_at: 30_000, closed_at: 50_000 })] }).extra[0]!.open, false);
 });
 
-test("oldKeeperGas: per duty by kind, bundles split evenly, reverted and mixed sends left out", async () => {
+test("oldKeeperGas: per duty by kind, bundles split evenly, reverted, no-op and mixed sends left out", async () => {
   const g = oldKeeperGas(await classified());
-  assert.deepEqual(g["p6p7:collect"], { n: 3, min: 60_000, median: 65_000, max: 65_000 });
+  // The 105 bundle carries a no-op duty: left out, so the baseline is not biased low (round 1, L7).
+  assert.deepEqual(g["p6p7:collect"], { n: 1, min: 60_000, median: 60_000, max: 60_000 });
   assert.deepEqual(g["p6p7:distribute"], { n: 1, min: 96_000, median: 96_000, max: 96_000 });
   assert.equal(g["p6p7:claim"]!.median, 40_000);
   assert.equal(g["p8:claimTreasury"]!.median, 45_000);
@@ -364,7 +381,7 @@ test("cutover-compare shadow on the fixture: exit 2 with exactly the expected ca
     assert.equal(report.summary.extraOverUsd1, 1);
     assert.equal(report.unclassified[0].block, 110);
     assert.deepEqual(report.wallets.map((w: { found: number }) => w.found), [4, 3]);
-    assert.equal(report.oldKeeperGas["p6p7:collect"].median, 65_000);
+    assert.equal(report.oldKeeperGas["p6p7:collect"].median, 60_000);
     assert.equal(hash(), before); assert.equal(statSync(path).mtimeMs, mtime);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
@@ -388,13 +405,65 @@ test("cutover-compare shadow: a clean window exits 0; a time window resolves to 
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
-test("cutover-compare shadow: a crank heartbeat within 120 s of the window's end counts as running", async () => {
+test("cutover-compare shadow: a crank heartbeat within 120 s (+ skew) of the window's end counts as running", async () => {
   const d = tmp();
   try {
-    const path = fixtureStore(d, { now: NOW, crankAt: (F.blocks.find((b) => b.number === 120)!.timestamp) * 1000 - 120_000 });
+    const path = fixtureStore(d, { now: NOW, crankAt: (F.blocks.find((b) => b.number === 120)!.timestamp) * 1000 - 240_000 });
     const r = await cutoverCompare(shadowArgs(), { KEEPER_DB_PATH: path }, { chain: fixtureChain(), now: NOW }) as { code: number; report: Record<string, any> };
     assert.equal(r.code, 2, JSON.stringify(r.report.incomplete));
   } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test("cutover-compare shadow: crank downtime inside the window is a gap: exit 3, and a duty in it is uncovered, never matched (round 1, M2)", async () => {
+  const d = tmp();
+  try {
+    const t = (b: number) => F.blocks.find((x) => x.number === b)!.timestamp * 1000;
+    const path = fixtureStore(d, { now: NOW, uptime: [[F.coverageFrom, t(100)], [t(112), NOW]] });
+    const r = await cutoverCompare(shadowArgs(), { KEEPER_DB_PATH: path }, { chain: fixtureChain(), now: NOW }) as { code: number; report: Record<string, any> };
+    assert.equal(r.code, 3);
+    assert.equal(r.report.crankGaps.length, 1);
+    assert.ok(r.report.incomplete.some((m: string) => /not running for part of the window/.test(m)));
+    assert.deepEqual(r.report.uncovered.map((u: { block: number }) => u.block), [105]);
+    assert.equal(r.report.summary.matched, 2);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test("020 crank_uptime: running crank heartbeats build intervals; boot beats and other processes do not; a gap over 120 s starts a new one", () => {
+  const store = Store.open(":memory:");
+  try {
+    const rows = () => store.db.all<{ from_at: number; to_at: number }>("SELECT from_at,to_at FROM crank_uptime ORDER BY id").map((r) => [r.from_at, r.to_at]);
+    store.heartbeat("keeper-crank", 1, 1_000, { phase: "boot" });
+    store.heartbeat("keeper-api", 2, 1_000);
+    store.heartbeat("keeper-holder", 3, 1_000, { phase: "running" });
+    store.heartbeat("keeper-holder", 3, 2_000, { phase: "running" });
+    assert.deepEqual(rows(), []);
+    for (const at of [10_000, 40_000, 70_000]) store.heartbeat("keeper-crank", 1, at, { phase: "running" });
+    assert.deepEqual(rows(), [[10_000, 70_000]]);
+    store.heartbeat("keeper-crank", 1, 190_000, { phase: "running" }); // exactly 120 s later: same interval
+    store.heartbeat("keeper-crank", 1, 310_001, { phase: "running" }); // over 120 s: a new one
+    store.heartbeat("keeper-crank", 1, 320_000, { phase: "boot" });
+    assert.deepEqual(rows(), [[10_000, 190_000], [310_001, 310_001]]);
+    const DAY = 86_400_000;
+    pruneJournal(store, { windowMs: 14 * DAY, now: 15 * DAY + 400_000 });
+    assert.deepEqual(rows(), [[310_001, 310_001]], "old intervals pruned, the newest kept");
+    pruneJournal(store, { windowMs: 14 * DAY, now: 100 * DAY });
+    assert.deepEqual(rows(), [[310_001, 310_001]], "never the newest");
+  } finally { store.close(); }
+});
+
+test("running / uptimeGaps: the last heartbeat counts for 120 s, plus the skew; gaps are the rest of the window", () => {
+  const u = [{ from_at: 1_000_000, to_at: 2_000_000 }, { from_at: 3_000_000, to_at: 4_000_000 }];
+  assert.equal(running(u, 2_120_000, 0), true);
+  assert.equal(running(u, 2_120_001, 0), false);
+  assert.equal(running(u, 2_130_000, 10_000), true);
+  assert.equal(running(u, 999_999, 0), false);
+  assert.equal(running(u, 990_000, 10_000), true);
+  assert.deepEqual(uptimeGaps(u, 1_500_000, 3_500_000, 0), [{ from: 2_120_000, to: 3_000_000 }]);
+  assert.deepEqual(uptimeGaps(u, 500_000, 4_200_000, 0), [{ from: 500_000, to: 1_000_000 }, { from: 2_120_000, to: 3_000_000 }, { from: 4_120_000, to: 4_200_000 }]);
+  assert.deepEqual(uptimeGaps(u, 1_100_000, 1_900_000, 0), []);
+  assert.deepEqual(uptimeGaps([], 1, 2, 0), [{ from: 1, to: 2 }]);
+  // A span inside an earlier, longer one does not shorten it.
+  assert.deepEqual(uptimeGaps([{ from_at: 0, to_at: 1_000_000 }, { from_at: 100_000, to_at: 200_000 }], 0, 1_100_000, 0), []);
 });
 
 test("cutover-compare shadow: a missed duty alone, or an unclassified call alone, is a difference (exit 2); a cleared quarantine is not a quarantine", async () => {
@@ -436,7 +505,7 @@ test("cutover-compare shadow: exit 3 when the result is not evidence (no history
   const cases: [string, Parameters<typeof fixtureStore>[1], ChainReader?][] = [
     ["no target_history", { now: NOW, noHistory: true }],
     ["registry incomplete", { now: NOW, registryExpected: 4 }],
-    ["crank not running", { now: NOW, crankAt: (F.blocks.find((b) => b.number === 120)!.timestamp) * 1000 - 120_001 }],
+    ["crank not running", { now: NOW, crankAt: (F.blocks.find((b) => b.number === 120)!.timestamp) * 1000 - 240_001 }],
   ];
   for (const [name, o] of cases) {
     const d = tmp();
@@ -445,7 +514,7 @@ test("cutover-compare shadow: exit 3 when the result is not evidence (no history
       const r = await cutoverCompare(shadowArgs(), { KEEPER_DB_PATH: path }, { chain: fixtureChain(), now: NOW }) as { code: number; report: Record<string, any> };
       assert.equal(r.code, 3, name);
       assert.equal(r.report.verdict, "incomplete", name);
-      assert.ok(r.report.incomplete.some((m: string) => (name === "no target_history" ? /no target_history/ : name === "registry incomplete" ? /registry is not complete/ : /last heartbeat/).test(m)), `${name}: ${r.report.incomplete}`);
+      assert.ok(r.report.incomplete.some((m: string) => (name === "no target_history" ? /no target_history/ : name === "registry incomplete" ? /registry is not complete/ : /not running for part of the window/).test(m)), `${name}: ${r.report.incomplete}`);
     } finally { rmSync(d, { recursive: true, force: true }); }
   }
   const d = tmp();
@@ -537,13 +606,13 @@ function acceptanceStore(): { path: string; dir: string; store: Store } {
   return { path, dir, store };
 }
 const T = 1_800_000_000_000;
-function journal(store: Store, o: { id: number; action: string; targets: number[]; kind?: string; verdict?: string | null; state?: string; status?: 0 | 1 | null; at?: number; nonce?: number; wallet?: string; gasPrice?: string; gasWei?: string }) {
+function journal(store: Store, o: { id: number; action: string; targets: (number | string)[]; kind?: string; verdict?: string | null; state?: string; status?: 0 | 1 | null; at?: number; settledAt?: number; nonce?: number; wallet?: string; gasPrice?: string; gasWei?: string; module?: string; proved?: (number | string)[] }) {
   const state = o.state ?? "included";
   const inc = state === "included";
   store.db.run(`INSERT INTO tx_journal(id,chain_id,wallet,nonce,hash,raw,targets,state,block,created_at,updated_at,module,kind,action_id,to_addr,calldata,gas,gas_price,out,send_status,receipt_status,verdict,verify,settled)
-    VALUES(?,5042,?,?,?,'0x',?,?,?,?,?,'p6p7',?,?,'0xto','0x',100000,?,?,'accepted',?,?,?,1)`,
-    o.id, o.wallet ?? "0xw1", o.nonce ?? o.id, "0xhash" + o.id, JSON.stringify(o.targets.map(String)), state, inc ? 10 : null, o.at ?? T + 1000, o.at ?? T + 1000,
-    o.kind ?? "collect", o.action, o.gasPrice ?? "25000000000", state === "dropped" ? 0 : 1, inc ? (o.status ?? 1) : null, inc ? (o.verdict ?? "proved") : null, inc ? '{"proved":[],"unproved":[]}' : null);
+    VALUES(?,5042,?,?,?,'0x',?,?,?,?,?,?,?,?,'0xto','0x',100000,?,?,'accepted',?,?,?,1)`,
+    o.id, o.wallet ?? "0xw1", o.nonce ?? o.id, "0xhash" + o.id, JSON.stringify(o.targets.map(String)), state, inc ? 10 : null, o.at ?? T + 1000, o.settledAt ?? o.at ?? T + 1000, o.module ?? "p6p7",
+    o.kind ?? "collect", o.action, o.gasPrice ?? "25000000000", state === "dropped" ? 0 : 1, inc ? (o.status ?? 1) : null, inc ? (o.verdict ?? "proved") : null, inc ? JSON.stringify({ proved: (o.proved ?? []).map(String), unproved: [] }) : null);
   if (o.gasWei) setRuntime(store, `gas-cost:0xhash${o.id}`, { wei: o.gasWei, at: o.at ?? T + 1000 }, o.at ?? T + 1000);
 }
 const crit = (r: ReturnType<typeof acceptance>, name: string) => r.criteria.find((c) => c.name === name)!;
@@ -558,6 +627,8 @@ test("acceptance: a clean window passes every criterion against a baseline; with
     const now = T + 3_600_000;
     journal(store, { id: 1, action: "a1", targets: [1], gasWei: String(60_000n * 25_000_000_000n) });
     journal(store, { id: 2, action: "a2", targets: [2, 3], kind: "bundle-collect", gasWei: String(130_000n * 25_000_000_000n) });
+    // A hub top-up the old keeper never sent: listed, not judged (round 1, M4).
+    journal(store, { id: 3, action: "a3", targets: ["0xw2"], module: "ops", kind: "native-topup", gasWei: String(21_000n * 25_000_000_000n) });
     healthy(store, now);
     store.close();
     const ro = openReadOnly(path);
@@ -565,6 +636,8 @@ test("acceptance: a clean window passes every criterion against a baseline; with
       const baseline = { "p6p7:collect": { n: 3, min: 60_000, median: 65_000, max: 65_000 } };
       let r = acceptance(ro.store, { sinceMs: T, nowMs: now, baseline });
       assert.equal(r.verdict, "pass", JSON.stringify(r.criteria.filter((c) => c.pass !== true)));
+      assert.deepEqual((crit(r, "gas-per-duty-in-range").detail as { notCompared: string[] }).notCompared, ["ops:native-topup"]);
+
       assert.deepEqual((crit(r, "gas-per-duty-in-range").detail as { gas: Record<string, unknown> }).gas["p6p7:collect"], { n: 3, min: 60_000, median: 65_000, max: 65_000 });
       r = acceptance(ro.store, { sinceMs: T, nowMs: now });
       assert.equal(r.verdict, "incomplete");
@@ -575,8 +648,17 @@ test("acceptance: a clean window passes every criterion against a baseline; with
       r = acceptance(ro.store, { sinceMs: T, nowMs: now, baseline: { "p6p7:collect": { n: 1, min: 1, median: 43_333, max: 1 } } });
       assert.equal(crit(r, "gas-per-duty-in-range").pass, false);
       r = acceptance(ro.store, { sinceMs: T, nowMs: now, baseline: { "p6p7:distribute": { n: 1, min: 1, median: 1, max: 1 } } });
-      assert.equal(crit(r, "gas-per-duty-in-range").pass, null, "a kind with no baseline is not evaluated");
+      assert.equal(crit(r, "gas-per-duty-in-range").pass, null, "no kind in common: not evaluated");
     } finally { ro.close(); }
+    // An included send without a recorded gas cost yet: not evaluable until the crank records it.
+    const w = Store.open(path);
+    journal(w, { id: 4, action: "a4", targets: [9] });
+    w.close();
+    const ro2 = openReadOnly(path);
+    try {
+      const r = acceptance(ro2.store, { sinceMs: T, nowMs: now, baseline: { "p6p7:collect": { n: 3, min: 60_000, median: 65_000, max: 65_000 } } });
+      assert.equal(crit(r, "gas-per-duty-in-range").pass, null);
+    } finally { ro2.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -600,7 +682,14 @@ test("acceptance: each failure is caught by its criterion (backlog, no-op, dupli
   assert.equal(crit(run((s) => s.db.run("INSERT INTO alerts(key,severity,state,first_at,last_at) VALUES('backlog:0xp','warn','firing',?,?)", now, now)), "backlog-drained").pass, false);
   assert.equal(crit(run((s) => journal(s, { id: 1, action: "a", targets: [1], verdict: "no-proof" })), "no-duplicate-or-noop-sends").pass, false);
   assert.equal(crit(run((s) => journal(s, { id: 1, action: "a", targets: [1], verdict: "partial" })), "no-duplicate-or-noop-sends").pass, false);
-  assert.equal(crit(run((s) => { journal(s, { id: 1, action: "a", targets: [7] }); journal(s, { id: 2, action: "b", targets: [7] }); }), "no-duplicate-or-noop-sends").pass, false);
+  // P6/P7: a target the first send proved, sent again (new work gets a new id), is a duplicate; an unproved one retried is not.
+  assert.equal(crit(run((s) => { journal(s, { id: 1, action: "a", targets: [7], proved: [7] }); journal(s, { id: 2, action: "b", targets: [7], at: T + 900_000 }); }), "no-duplicate-or-noop-sends").pass, false);
+  assert.equal(crit(run((s) => { journal(s, { id: 1, action: "a", targets: [7], verdict: "reverted", status: 0 }); journal(s, { id: 2, action: "b", targets: [7], at: T + 900_000 }); }), "no-duplicate-or-noop-sends").pass, true, "a retry after a revert");
+  assert.equal(crit(run((s) => { journal(s, { id: 1, action: "a", targets: [7], proved: [7], at: T - 60_000 }); journal(s, { id: 2, action: "b", targets: [7], at: T + 900_000 }); }), "no-duplicate-or-noop-sends").pass, false, "the first send before the window, the duplicate inside it");
+  assert.equal(crit(run((s) => { journal(s, { id: 1, action: "a", targets: [7], proved: [7], at: T - 120_000 }); journal(s, { id: 2, action: "b", targets: [7], at: T - 60_000 }); }), "no-duplicate-or-noop-sends").pass, true, "both before the window");
+  // Stable-id modules (P8, P9, holders, top-ups): a later repeat after the first settled is normal; one sent while the first was unsettled is not (round 1, M3).
+  assert.equal(crit(run((s) => { journal(s, { id: 1, action: "a", targets: ["p8:0xt:claimTreasury"], module: "p8", kind: "claimTreasury", proved: ["p8:0xt:claimTreasury"] }); journal(s, { id: 2, action: "b", targets: ["p8:0xt:claimTreasury"], module: "p8", kind: "claimTreasury", at: T + 3_600_000 - 10 }); }), "no-duplicate-or-noop-sends").pass, true);
+  assert.equal(crit(run((s) => { journal(s, { id: 1, action: "a", targets: ["0xw2"], module: "ops", kind: "native-topup", at: T + 1000, settledAt: T + 60_000 }); journal(s, { id: 2, action: "b", targets: ["0xw2"], module: "ops", kind: "native-topup", at: T + 30_000 }); }), "no-duplicate-or-noop-sends").pass, false, "overlapping in flight");
   // A fee-bump replacement shares the action id: not a duplicate.
   assert.equal(crit(run((s) => { journal(s, { id: 1, action: "a", targets: [7], state: "dropped" }); journal(s, { id: 2, action: "a", targets: [7], nonce: 1 }); }), "no-duplicate-or-noop-sends").pass, true);
   assert.equal(crit(run((s) => journal(s, { id: 1, action: "a", targets: [1], verdict: "no-proof", at: T - 1 })), "no-duplicate-or-noop-sends").pass, true, "before --since");
@@ -614,6 +703,8 @@ test("acceptance: each failure is caught by its criterion (backlog, no-op, dupli
   assert.equal(crit(run((s) => s.db.run("INSERT INTO alerts(key,severity,state,first_at,last_at) VALUES('reverted:p6p7:collect','warn','resolved',?,?)", T + 5, T + 5)), "alerts-quiet").pass, false);
   assert.equal(crit(run((s) => s.db.run("INSERT INTO alerts(key,severity,state,first_at,last_at) VALUES('reverted:p6p7:collect','warn','resolved',?,?)", T - 5, T - 5)), "alerts-quiet").pass, true);
   assert.equal(crit(run((s) => s.db.run("INSERT INTO alerts(key,severity,state,first_at,last_at) VALUES('oldest-target','warn','firing',?,?)", now, now)), "alerts-quiet").pass, true);
+  // The engine's own delay timer for a condition not yet due is not an alert (round 1, M5).
+  assert.equal(crit(run((s) => s.db.run("INSERT INTO alerts(key,severity,state,first_at,last_at) VALUES('condition:registry-gap:0xp','info','resolved',?,?)", now - 10, now - 10)), "alerts-quiet").pass, true);
   // send-idle fires by design during the SEND=0 shadow and resolves after the first proved sends: not this window's.
   assert.equal(crit(run((s) => s.db.run("INSERT INTO alerts(key,severity,state,first_at,last_at,resolved_at) VALUES('send-idle','warn','resolved',?,?,?)", T - 86_400_000, T + 60_000, T + 60_000)), "alerts-quiet").pass, true);
   assert.equal(crit(run((s) => s.db.run("INSERT INTO alerts(key,severity,state,first_at,last_at) VALUES('send-idle','warn','firing',?,?)", T - 86_400_000, now)), "alerts-quiet").pass, false, "still firing");

@@ -9,10 +9,10 @@ import { parseArgs } from "node:util";
 import { RpcPool } from "../src/core/rpc/pool.ts";
 import { createLogger } from "../src/core/log/index.ts";
 import { ARC_MAINNET_CHAIN_ID } from "../src/core/config/index.ts";
-import { HEARTBEAT_MAX_MS, status } from "../src/core/api/status.ts";
-import { IncompleteError, blockAtOrAfter, classifyTx, compare, oldKeeperGas, poolChain, walletTransactions } from "../src/core/cutover/shadow.ts";
+
+import { IncompleteError, blockAtOrAfter, classifyTx, compare, oldKeeperGas, poolChain, uptimeGaps, walletTransactions } from "../src/core/cutover/shadow.ts";
 import type { ChainBlock, ChainReader, GasStat } from "../src/core/cutover/shadow.ts";
-import { acceptance, historySince, loadEpisodes, loadRegistry, openReadOnly, registryCoverage } from "../src/core/cutover/store.ts";
+import { acceptance, historySince, loadEpisodes, loadRegistry, loadUptime, openReadOnly, registryCoverage } from "../src/core/cutover/store.ts";
 import { helpRequested } from "./help.ts";
 
 export const HELP = `Usage:
@@ -37,7 +37,8 @@ shadow      Lists every transaction the old keeper's wallets sent in the window 
                             line, or a launch missing from the Global Keeper's registry. Each needs an explanation.
               notCompared   P8 duties (the Global Keeper runs P8 as MONITOR and plans no P8 sends at SEND=0)
               noop/reverted old-keeper sends that proved nothing or reverted (informational)
-              uncovered     old-keeper duties before the Global Keeper's history began
+              uncovered     old-keeper duties at a moment the Global Keeper's crank was not running (crank_uptime,
+                            migration 020) or before its history began
             Also prints the old keeper's gas per duty by kind (oldKeeperGas), the baseline for acceptance.
   --wallets         the old keeper's sending addresses, comma separated (Potato supplies them; HANDOFF §D)
   --from, --to      window as ISO time or ms epoch (resolved to the first and last block inside it), or
@@ -65,7 +66,7 @@ Exit codes:
   1  usage or runtime error ("cutover-compare failed: <reason>" on stderr)
   2  shadow: at least one missed or unclassified entry; acceptance: at least one criterion failed
   3  incomplete, the result is not evidence: shadow: the store has no target_history (deploy this build), part of
-     the window precedes it, the crank was not running at the window's end, the P6/P7 registry is incomplete, or
+     the window precedes it, the crank was not running for part of the window, the P6/P7 registry is incomplete, or
      the endpoint's answers were inconsistent; acceptance: a criterion could not be evaluated (no --baseline, gas
      costs not yet recorded)
 `;
@@ -137,16 +138,19 @@ export async function shadow(argv: string[], env: NodeJS.ProcessEnv, deps?: Shad
     const registry = loadRegistry(ro.store), coverage = registryCoverage(ro.store);
     if (!coverage.length || coverage.some((p) => p.registryExpected === null || p.registrySeen < p.registryExpected))
       incomplete.push("the P6/P7 registry is not complete (registrySeen < registryExpected in /status): an unknown launch cannot be told from another product line");
-    const crank = status(ro.store, ["keeper-crank"], now).heartbeat[0]!;
-    // The crank heartbeats every 30 s; one within HEARTBEAT_MAX_MS of the window's end shows it was running then.
-    if (crank.at === null || crank.at < toMs - HEARTBEAT_MAX_MS) incomplete.push("the crank's last heartbeat is before the window's end: the Global Keeper was not shown running through the window");
+    // The crank's running intervals (crank_uptime): any part of the window it was not running makes the run incomplete,
+    // and an old-keeper duty in such a gap is `uncovered`, never matched (review round 1, finding 2).
+    // Clipped to when the history began: before migration 020 nothing recorded what the crank planned.
+    const uptime = since === null ? [] : loadUptime(ro.store).filter((u) => u.to_at >= since).map((u) => ({ from_at: Math.max(u.from_at, since), to_at: u.to_at }));
+    const gaps = uptimeGaps(uptime, fromMs, toMs, skewMs);
+    if (gaps.length) incomplete.push(`the crank was not running for part of the window: ${gaps.slice(0, 5).map((g) => `${new Date(g.from).toISOString()}..${new Date(g.to).toISOString()}`).join(", ")}${gaps.length > 5 ? ` and ${gaps.length - 5} more` : ""}`);
 
     const txs = await walletTransactions(cached, wallets, fromBlock, toBlock, cache);
     const classified = [];
     for (const tx of txs.txs) classified.push(classifyTx(tx, await chain.receipt(tx.hash), registry));
     const episodes = since === null ? [] : loadEpisodes(ro.store, fromMs, toMs, skewMs);
-    const result = compare({ txs: classified, episodes, fromMs, toMs, coverageFromMs: since ?? Number.POSITIVE_INFINITY, skewMs });
-    if (result.uncovered.length) incomplete.push(`${result.uncovered.length} old-keeper duties precede the Global Keeper's history (${since === null ? "none" : new Date(since).toISOString()})`);
+    const result = compare({ txs: classified, episodes, fromMs, toMs, uptime, skewMs });
+    if (result.uncovered.length) incomplete.push(`${result.uncovered.length} old-keeper duties fall where the Global Keeper was not running or had no history yet`);
     const differences = result.missed.length + result.unclassified.length;
     const verdict = incomplete.length ? "incomplete" : differences ? "differences" : "match";
     const cap = <T>(xs: T[]) => xs.slice(0, limit);
@@ -154,7 +158,8 @@ export async function shadow(argv: string[], env: NodeJS.ProcessEnv, deps?: Shad
     const report = {
       tool: "keeper/scripts/cutover-compare.ts shadow", at: new Date(now).toISOString(), verdict, incomplete,
       window: { fromBlock, toBlock, from: new Date(fromMs).toISOString(), to: new Date(toMs).toISOString(), skewSec },
-      historySince: since === null ? null : new Date(since).toISOString(), registry: coverage, wallets: txs.accounts,
+      historySince: since === null ? null : new Date(since).toISOString(), crankGaps: gaps.map((g) => ({ from: new Date(g.from).toISOString(), to: new Date(g.to).toISOString() })),
+      registry: coverage, wallets: txs.accounts,
       summary: { oldTxs: classified.length, oldDuties: classified.reduce((n, t) => n + t.duties.length, 0), matched: result.matched.length, missed: result.missed.length,
         extra: result.extra.length, extraOverUsd1: result.extra.filter((e) => e.max_value_usd >= 1).length, unclassified: result.unclassified.length,
         notCompared: result.notCompared.length, noop: result.noop.length, reverted: result.reverted.length, uncovered: result.uncovered.length, gkEpisodes: episodes.length },

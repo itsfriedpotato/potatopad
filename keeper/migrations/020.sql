@@ -42,3 +42,27 @@ CREATE TRIGGER target_history_delete AFTER DELETE ON targets BEGIN
  UPDATE target_history SET closed_at = CAST(round((julianday('now') - 2440587.5) * 86400000) AS INTEGER)
  WHERE target_id = OLD.id AND closed_at IS NULL;
 END;
+
+-- The crank's running intervals (review round 1, finding 2): the shadow comparison must know whether the Global
+-- Keeper was actually planning at each moment of a window, not only that it was up at the window's end. One row per
+-- interval of "running" crank heartbeats (every 30 s); a gap over 120 s (HEARTBEAT_MAX_MS) starts a new interval.
+-- Boot heartbeats do not count. Pruned with the journal retention window (never the newest row).
+CREATE TABLE crank_uptime (
+ id      INTEGER PRIMARY KEY,
+ from_at INTEGER NOT NULL,
+ to_at   INTEGER NOT NULL
+) STRICT;
+CREATE TRIGGER crank_uptime_insert AFTER INSERT ON heartbeats
+WHEN NEW.process = 'keeper-crank' AND json_valid(NEW.info) AND json_extract(NEW.info, '$.phase') = 'running' BEGIN
+ UPDATE crank_uptime SET to_at = max(to_at, NEW.at)
+ WHERE id = (SELECT max(id) FROM crank_uptime) AND NEW.at >= from_at AND NEW.at - to_at <= 120000;
+ INSERT INTO crank_uptime (from_at, to_at) SELECT NEW.at, NEW.at WHERE NOT EXISTS (SELECT 1 FROM crank_uptime
+  WHERE id = (SELECT max(id) FROM crank_uptime) AND NEW.at >= from_at AND NEW.at - to_at <= 120000);
+END;
+CREATE TRIGGER crank_uptime_update AFTER UPDATE ON heartbeats
+WHEN NEW.process = 'keeper-crank' AND json_valid(NEW.info) AND json_extract(NEW.info, '$.phase') = 'running' BEGIN
+ UPDATE crank_uptime SET to_at = max(to_at, NEW.at)
+ WHERE id = (SELECT max(id) FROM crank_uptime) AND NEW.at >= from_at AND NEW.at - to_at <= 120000;
+ INSERT INTO crank_uptime (from_at, to_at) SELECT NEW.at, NEW.at WHERE NOT EXISTS (SELECT 1 FROM crank_uptime
+  WHERE id = (SELECT max(id) FROM crank_uptime) AND NEW.at >= from_at AND NEW.at - to_at <= 120000);
+END;

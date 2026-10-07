@@ -16,7 +16,7 @@
  *    holder receipts, and the p6p7 planner's per-action cursors;
  *  - at most `batchActions` actions per transaction, so a write lock is never held long.
  * Resolved alerts older than ALERT_RETENTION_MS are pruned too (G-1's 30 days), and closed `target_history` rows
- * (migration 020, the cutover shadow record) older than the same window as the journal.
+ * and `crank_uptime` intervals (migration 020, the cutover shadow record) older than the same window as the journal.
  */
 import { appendFileSync, fsyncSync, mkdirSync, openSync, closeSync } from "node:fs";
 import { join } from "node:path";
@@ -105,6 +105,7 @@ export function pruneJournal(store: Store, o: RetentionOptions): RetentionResult
   }
   out.alerts = store.db.run("DELETE FROM alerts WHERE state = 'resolved' AND coalesce(resolved_at, last_at) < ?", now - ALERT_RETENTION_MS).changes;
   out.targetHistory = store.db.run("DELETE FROM target_history WHERE closed_at IS NOT NULL AND closed_at < ?", cutoff).changes;
+  store.db.run("DELETE FROM crank_uptime WHERE to_at < ? AND id < (SELECT max(id) FROM crank_uptime)", cutoff);
   return out;
 }
 
