@@ -15,7 +15,7 @@ export const ACTION_EVENTS = {
     crankBuy: { contract: 'LaneExecutor', events: ['Cranked', 'CrankSkipped'], groups: [0] },
     crankLiquidity: { contract: 'LaneExecutor', events: ['Cranked', 'CrankSkipped'], groups: [1] },
     retryLock: { contract: 'LaneExecutor', events: ['Locked', 'LockDeferred'], silent: 'lockPending == 0' },
-    pushTreasury: { contract: 'Escrow', events: ['TreasuryPushed'] },
+    pushTreasury: { contract: 'Escrow', events: ['TreasuryPushed', 'DividendSurplusPushed'] },
     claimDividendsFor: { contract: 'Escrow', events: ['DividendClaimed'] },
     claimCreator: { contract: 'Escrow', events: ['CreatorClaimed'] },
     claimCreatorEpoch: { contract: 'Escrow', events: ['CreatorClaimed'] },
@@ -88,7 +88,21 @@ export function proveAction(input: ProofInput, status: string, logs: readonly Lo
     }
     if (rule.groups)
         return rule.groups.every(g => matches.some(m => Number(m.args.group) === g)) ? 'proved' : 'no-proof';
-    if (!matches.length)
+    // Review round 2 (step 3b, R2-1): the pinned contracts emit these proving events with a ZERO amount when nothing
+    // was owed (work already done, or emptied by someone else between our read and our send). A zero-amount event
+    // proves nothing: the final-gas preflight refuses it, and an included one is not 'proved' (silent-noop alert).
+    const paid = (m: { name: string; args: Record<string, unknown> }) => {
+        const amt = (k: string) => (typeof m.args[k] === 'bigint' ? m.args[k] as bigint : 0n);
+        switch (m.name) {
+            case 'DividendClaimed': case 'CreatorClaimed': case 'Withdrawn': case 'Redeemed': case 'Distributed': case 'BasketUnwrapped': case 'DividendSurplusPushed':
+                return amt('amount') > 0n;
+            case 'TreasuryPushed':
+                return amt('amount') + amt('poolForfeit') > 0n;
+            default:
+                return true;
+        }
+    };
+    if (!matches.some(paid))
         return 'no-proof';
     if (matches.some(m => m.name === 'LockDeferred' || m.name === 'BasketUnwrapFailed'))
         return 'deferred';

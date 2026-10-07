@@ -105,7 +105,7 @@ describe("audit f: storage", () => {
         ["src/modules/holders/store.ts HOLDER_RECEIPTS_SQL", HOLDER_RECEIPTS_SQL, [top, top]],
         ["src/core/planner/index.ts RECONCILE_SQL", RECONCILE_SQL, [top, top]],
         ["IN_FLIGHT per target (crank, holders, status)", `SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE ${IN_FLIGHT("j")} AND t.value=? LIMIT 1`, ["123"]],
-        ["src/processes/crank.ts doneAfter (C-4)", "SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE j.state='included' AND j.block>? AND t.value=? LIMIT 1", [1_000 + N - 100, "123"]],
+        ["src/processes/crank.ts doneAfter (C-4)", "SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE j.state='included' AND j.receipt_status=1 AND j.verdict='proved' AND j.kind<>'cancel' AND j.block>? AND t.value=? LIMIT 1", [1_000 + N - 100, "123"]],
       ];
       const slow: string[] = [];
       for (const [where, sql, p] of hot) {

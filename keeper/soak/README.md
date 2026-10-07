@@ -110,6 +110,18 @@ self-signed certificate for 127.0.0.1 generated per run (`openssl`) and trusted 
 Step 3a's runs on the final code: `runs/step3a-final-chaos` (13 named scenarios) and `runs/step3a-final-soak30`. Results
 against the targets are in `AUDIT_STEP2_2026-10-06.md` §8.
 
+### Audit step 3b (2026-10-06g)
+
+- **Multicall3.** The keeper batches per-pass reads through Multicall3, which Arc has at the canonical address. The
+  harness places Arc's exact runtime code there (`artifacts/Multicall3.arc.json`, read-only `eth_getCode` from two Arc
+  endpoints, 3,808 bytes, sha256 `2756d7c5…`) and refuses to start if the code does not match (`report.multicall3`).
+- **`--retention-days D`** sets `KEEPER_RETENTION_DAYS` for the keeper (the anvil chain may go below the 7-day
+  production floor). The report then carries `resources.retention`: the state volume's growth fitted over samples
+  taken at least 5 min after the window, and the pruned row counts.
+- Runs on the final code (`runs/step3b-*`, gitignored; commands in `AUDIT_STEP2_2026-10-06.md` §9): scale at 5, 50
+  and 150 launches (0 ms), the same at 150 ms latency for 5 and 50, the two-endpoint scenarios, a full chaos pass and
+  a 60-minute soak with a 300-item burst and retention at 0.01 days.
+
 ## Chaos scenarios (in order)
 
 1. `kill9-crank-mid-send`: SIGKILL the crank child while the proxy holds its `eth_sendRawTransaction` reply (the tx

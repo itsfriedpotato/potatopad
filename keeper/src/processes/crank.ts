@@ -134,8 +134,8 @@ try {
     };
     /** A-1: a target whose work is pending, or included but not yet settled, is in flight. */
     const inFlight = (target: string) => store.db.get(`SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE ${IN_FLIGHT("j")} AND t.value=? LIMIT 1`, target) !== undefined;
-    /** C-4: work included at a block after the plan's read block was done after we read the state: never re-sent. */
-    const doneAfter = (target: string, block: bigint) => store.db.get(`SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE j.state='included' AND j.block>? AND t.value=? LIMIT 1`, Number(block), target) !== undefined;
+    /** C-4: work included (and proved: review round 2, R2-2) at a block after the plan's read block was done after we read the state: never re-sent. */
+    const doneAfter = (target: string, block: bigint) => store.db.get(`SELECT j.id FROM tx_journal j,json_each(j.targets) t WHERE j.state='included' AND j.receipt_status=1 AND j.verdict='proved' AND j.kind<>'cancel' AND j.block>? AND t.value=? LIMIT 1`, Number(block), target) !== undefined;
     const refused = (reason: "send-off" | "busy", detail: string): SubmitResult => ({ status: "refused", reason, detail });
     const submit = async (action: Action): Promise<SubmitResult> => {
         if (!control.allowed("p6p7") || action.module !== "p6p7")
