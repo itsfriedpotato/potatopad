@@ -136,6 +136,39 @@ describe("audit (a): sender, nonce and journal", () => {
     }
   });
 
+  test("A-1 (step 3b soak): a re-opened inclusion whose work no longer applies is cancelled, never re-sent as a no-op", async () => {
+    const { chain, clock, rig, action } = await setup();
+    try {
+      const lane = await rig.lane(0);
+      const w = lane.wallet.toLowerCase();
+      const r1 = await lane.submit(action(1));
+      const h1 = (r1 as { hash: string }).hash;
+      chain.mine();
+      await lane.tick();
+      assert.equal(rig.journal.byHash(h1)!.state, "included");
+      // The block is orphaned with the transaction, and on the canonical chain the work is already done (the reorg
+      // dropped what our transaction was owed for, or someone else did it): re-sending the same raw would be a no-op.
+      chain.mined.delete(h1);
+      chain.consumed.get(w)!.delete(0);
+      chain.nonces.set(w, 0);
+      chain.executions.delete(workId(1));
+      chain.done.set(workId(1), 1);
+      const r2 = await lane.submit(action(2));
+      assert.equal((r2 as { nonce: number }).nonce, 1);
+      for (let i = 0; i < 12; i++) {
+        clock.advance(lane.opts.dropMs);
+        await lane.tick();
+        chain.mine();
+      }
+      await lane.tick();
+      assert.ok(chain.nonceOf(w) >= 2, "the gap was filled");
+      assert.ok(!chain.mined.has(h1), "the same raw was re-sent and landed as a no-op");
+      assert.equal(rig.journal.atNonce(lane.wallet, 0).filter((r) => r.state === "included")[0]?.kind, "cancel", "a cancel filled the nonce");
+    } finally {
+      rig.close();
+    }
+  });
+
   test("A-3: a stale-low 'latest' from a lagging backend does not turn our own 'nonce too low' refusal into a second-sender halt", async () => {
     // The key has history (3 nonces consumed before this journal existed); endpoint A's backend is one block behind.
     const { chain, A, rig, action, clock } = await setup({ bSends: false, aFaults: { lag: 1 } });

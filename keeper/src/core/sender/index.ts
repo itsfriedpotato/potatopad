@@ -794,7 +794,15 @@ export class Lane {
     if (!this.#d.gate(newest.module) || this.#halted || !lease.held()) return;
     // A-6/E-2, A-1: work that is quarantined now, or that newer work for the same target superseded
     // (a re-opened inclusion whose work was planned again), is never sent again: a cancel fills the nonce.
-    const cancel = this.#mustCancel(newest);
+    let cancel = this.#mustCancel(newest);
+    // Step 3b (found by the reorg soak): a re-opened inclusion is re-sent only if its work still applies on the
+    // canonical chain. A reorg can orphan the work itself (the accrual it claimed), and its same raw would then land
+    // as a no-op. Work that no longer applies fills its nonce with a cancel instead (the gap must still be filled,
+    // and at most one transaction can land at the nonce).
+    if (!cancel && newest.kind !== "cancel" && (newest.note ?? "").startsWith("re-opened") && !(await this.#stillApplies(newest))) {
+      log.warn("a re-opened inclusion's work no longer applies; its nonce is filled with a cancel instead of the same raw", { nonce, hash: newest.hash });
+      cancel = true;
+    }
     if (cancel && group.every((r) => r.send_attempts === 0 && r.broadcasts === 0) && journal.writeOff(newest.id, "quarantined or superseded before any broadcast attempt", { unsent: true })) {
       // Review round 1 (H1): it never left the process, so no cancel (and no fee bump) is needed.
       this.stats.dropped++;
@@ -858,6 +866,21 @@ export class Lane {
       return "history";
     }
     return consumed <= Math.max(known + 1, journal.floor(this.wallet)) ? "history" : "no";
+  }
+
+  /** Does this row's work still execute and (for semantic modules) still prove? Unavailability rethrows (defer). */
+  async #stillApplies(row: JournalRow): Promise<boolean> {
+    const { gas } = this.#d;
+    const call = { from: this.wallet, to: row.to_addr, data: row.calldata, value: BigInt(row.value) };
+    try {
+      await gas.simulate(call);
+      await this.#preflight({ module: row.module, kind: row.kind, to: row.to_addr as `0x${string}`, data: row.calldata as `0x${string}`, value: BigInt(row.value),
+        targets: JSON.parse(row.targets) as string[], proof: JSON.parse(row.proof) as ProofRequirement[] }, BigInt(row.gas));
+      return true;
+    } catch (e) {
+      if (e instanceof GasRefusal && e.reason === "simulated-revert") return false;
+      throw e;
+    }
   }
 
   async #rebroadcast(row: JournalRow): Promise<void> {
