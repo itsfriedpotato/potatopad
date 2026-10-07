@@ -388,6 +388,12 @@ Holders, Portal 8, legacy and v3:
    - **The 300-item burst drains in 79.1 s.** The ≤ 60 s target was a stretch (step 1: 159 s).
    - **Steady RSS above 300 MiB in chaos runs** (322 and 342 MiB; 353 at 150 launches; peak 379). The production host
      has 24 GB.
+   - **Disk growth past the retention window: target ≤ 1 MiB/day not met.** The overnight soak `overnight-3b` (10.25 h,
+     `--retention-days 0.25`) measured **+3.48 MB/day** after the 6 h window (`soak/REPORT_2026-10-06.md:413`;
+     `report.json` `resources.retention.diskBytesPerDayAfterWindow` = 3,477,743 bytes/day, slope over 1,497 samples),
+     about 3.3 MiB/day and 1.2 GiB/year (`AUDIT_STEP2_2026-10-06.md` §9, row "Disk past the retention window"). M's
+     ruling (2026-10-07): missed, accepted for the handoff. Tightening retention (soak report item 10: archive or prune
+     old `included` journal rows) is Potato's call.
    - **Higher average gas per action at 50 launches** (+22–51 %): more first-time storage writes. **Per-call cost is
      unchanged:** every action kind's minimum over the 8 step-3b runs equals step 3a's within 12 gas (0.03 %)
      (`AUDIT_STEP2_2026-10-06.md` §9, row "Gas per action").
