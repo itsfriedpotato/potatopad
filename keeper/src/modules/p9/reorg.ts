@@ -81,9 +81,65 @@ export function settleRetiredReorgAlerts(store: Store, kind: ReorgKind, keep: (s
 }
 
 /** After the subject's next successful canonical scan: resolve its recovery alert once it has been
- * delivered (or has been visible long enough), so one benign reorg is not re-sent forever. */
+ * delivered (or has been visible long enough), so one benign reorg is not re-sent forever.
+ *
+ * H-2 (HANDOFF §B): the same scan also ends a `p9-reorg-loop:*` alert whose cause is GONE. Gone means
+ * both: (1) this scan read the subject's anchor as canonical and completed (it is only called then;
+ * a refused recovery throws before it), and (2) the guard is no longer refusing, i.e. fewer than
+ * REORG_RECOVERY_LIMIT admitted recoveries remain inside REORG_RECOVERY_WINDOW_MS, so a new reorg
+ * would be recovered, not refused. While (2) does not hold the guard is still armed and the alert
+ * stays: a flapping endpoint pair would otherwise resolve and re-announce it on every pass. Its
+ * lifetime after the cause is gone is therefore bounded by the window (≤ 60 min). It is held to the
+ * same delivered-or-visible rule, so a loop is never resolved before anyone could see it. The guard's
+ * own state (`p9:reorg:<id>`) is never changed here. */
 export function settleReorgAlert(store: Store, kind: ReorgKind, subject: string, now = Date.now()): void {
     // raiseAlert never clears sent_at, so a delivery only counts if it happened after the latest raise.
-    store.db.run("UPDATE alerts SET state='resolved' WHERE key=? AND state='firing' AND ((sent_at IS NOT NULL AND sent_at>last_at) OR last_at<=?)",
-        `p9-reorg:${subjectKey(kind, subject)}`, now - REORG_ALERT_MIN_MS);
+    const id = subjectKey(kind, subject), settled = "state='firing' AND ((sent_at IS NOT NULL AND sent_at>last_at) OR last_at<=?)";
+    store.db.run(`UPDATE alerts SET state='resolved', resolved_at=? WHERE key=? AND ${settled}`, now, `p9-reorg:${id}`, now - REORG_ALERT_MIN_MS);
+    if (!reorgRecoveryRefused(store, kind, subject, now))
+        store.db.run(`UPDATE alerts SET state='resolved', resolved_at=? WHERE key=? AND ${settled}`, now, `p9-reorg-loop:${id}`, now - REORG_ALERT_MIN_MS);
+}
+
+/** The guard's view of one `p9-reorg-loop:<kind>:<subject>` alert key, for the operator command. */
+export function reorgLoopGuard(store: Store, key: string, now = Date.now()): { kind: ReorgKind; subject: string; recoveriesInWindow: number; refusing: boolean; admitsAgainAt: number | null } {
+    const m = /^p9-reorg-loop:(discovery|holders|factory|monitor):(.+)$/.exec(key);
+    if (!m) throw Error('not a p9-reorg-loop alert key (p9-reorg-loop:<discovery|holders|factory|monitor>:<subject>)');
+    const kind = m[1] as ReorgKind, subject = m[2]!, times = recentRecoveries(store, subjectKey(kind, subject), now).sort((a, b) => a - b);
+    const refusing = times.length >= REORG_RECOVERY_LIMIT;
+    return { kind, subject, recoveriesInWindow: times.length, refusing, admitsAgainAt: refusing ? times[times.length - REORG_RECOVERY_LIMIT]! + REORG_RECOVERY_WINDOW_MS : null };
+}
+
+/**
+ * H-2 operator clear (scripts/reorg-alert-clear.ts): after review, resolve one firing
+ * `p9-reorg-loop:*` alert and append an `operator_audit` line, in one transaction. Only the alert
+ * row changes: the guard's recovery window is untouched, so a recovery the guard still refuses is
+ * refused again on the next pass and re-raises the alert at once (a new episode).
+ */
+export function clearReorgLoopAlert(store: Store, input: { key: string; operator: string; reason: string }, now = Date.now()) {
+    if (!input.operator.trim()) throw Error('--operator is required');
+    if (input.reason.trim().length < 8) throw Error('--reason must say what was reviewed (at least 8 characters)');
+    const guard = reorgLoopGuard(store, input.key, now);
+    return store.tx(db => {
+        const alert = db.get<{ severity: string; first_at: number; last_at: number; count: number; sent_at: number | null }>(
+            "SELECT severity,first_at,last_at,count,sent_at FROM alerts WHERE key=? AND state='firing'", input.key);
+        if (!alert) throw Error(`${input.key} is not firing; nothing to clear`);
+        const detail = { alert, guard: { recoveriesInWindow: guard.recoveriesInWindow, refusing: guard.refusing, admitsAgainAt: guard.admitsAgainAt } };
+        db.run("UPDATE alerts SET state='resolved', resolved_at=? WHERE key=? AND state='firing'", now, input.key);
+        const id = Number(db.run('INSERT INTO operator_audit(at,action,subject,operator,reason,detail) VALUES(?,?,?,?,?,?)',
+            now, 'reorg-loop-alert-clear', input.key, input.operator.trim(), input.reason.trim(), JSON.stringify(detail)).lastInsertRowid);
+        return { cleared: input.key, auditId: id, ...detail.guard,
+            note: guard.refusing ? 'the guard is still refusing recoveries of this subject until admitsAgainAt: if its anchor is still off the canonical chain, the next pass refuses again and the alert re-fires at once' : 'the guard admits recoveries again; the alert re-fires only on a new refusal' };
+    });
+}
+
+/** Firing loop alerts with the guard's state, for --list. */
+export function reorgLoopAlerts(store: Store, now = Date.now()) {
+    return store.db.all<{ key: string; first_at: number; last_at: number; count: number }>(
+        "SELECT key,first_at,last_at,count FROM alerts WHERE state='firing' AND substr(key,1,14)='p9-reorg-loop:' ORDER BY key")
+        .map(a => ({ ...a, ...reorgLoopGuard(store, a.key, now) }));
+}
+
+export function operatorAudit(store: Store, subject?: string) {
+    return store.db.all<{ id: number; at: number; action: string; subject: string; operator: string; reason: string; detail: string }>(
+        subject === undefined ? 'SELECT * FROM operator_audit ORDER BY id' : 'SELECT * FROM operator_audit WHERE subject=? ORDER BY id', ...(subject === undefined ? [] : [subject]));
 }

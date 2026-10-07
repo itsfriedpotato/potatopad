@@ -60,12 +60,56 @@ export function apiToken(config: OperationsConfig) {
     registerSecret(token);
     return token;
 }
+/** An operator configuration error whose message names no path, URL or secret: safe to print in full. */
+export class OperatorConfigError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "OperatorConfigError";
+    }
+}
+/** H-1: Telegram chat ids are integers (negative for groups and channels) or a public `@channelname`. */
+const TELEGRAM_CHAT_ID = /^(-?[1-9][0-9]{0,19}|@[A-Za-z][A-Za-z0-9_]{4,31})$/;
+/**
+ * Validate a parsed webhook file. H-1 (HANDOFF §B): every field delivery needs is checked here, at
+ * startup and in handoff-check, so a channel that could never deliver is refused before the keeper
+ * runs instead of passing with a green /healthz. Messages never contain the URL or token.
+ */
+export function validateWebhook(raw: unknown): Webhook {
+    const fail = (why: string): never => { throw new OperatorConfigError(`webhook file: ${why}`); };
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) fail("must be a JSON object");
+    const h = raw as Record<string, unknown>;
+    if (h.kind !== "telegram" && h.kind !== "discord") fail(`kind must be "telegram" or "discord"`);
+    const kind = h.kind as Webhook["kind"];
+    const allowed = kind === "telegram" ? ["kind", "url", "chatId"] : ["kind", "url"];
+    const extra = Object.keys(h).filter(k => !allowed.includes(k));
+    if (extra.length) fail(`unknown field(s) for ${kind}: ${extra.map(k => JSON.stringify(k.slice(0, 32))).join(", ")}${kind === "discord" && extra.includes("chatId") ? " (chatId is Telegram only)" : ""}`);
+    if (typeof h.url !== "string" || !h.url) fail("url is required");
+    let url: URL;
+    try { url = new URL(h.url as string); } catch { return fail("url is not a valid URL"); }
+    if (url.protocol !== "https:") fail("url must be https");
+    if (url.username || url.password) fail("url must not carry credentials before the host");
+    if (kind === "telegram") {
+        // The keeper POSTs {chat_id, text} to url as given: it must be the full sendMessage URL.
+        if (!/^\/bot[^/]+\/sendMessage$/.test(url.pathname)) fail("telegram url must be the full https://api.telegram.org/bot<BOT_TOKEN>/sendMessage URL");
+        let chatId = h.chatId;
+        if (chatId === undefined || chatId === null || chatId === "") fail("telegram requires chatId (a numeric chat id such as -1001234567890, or @channelname)");
+        if (typeof chatId === "number" && Number.isSafeInteger(chatId)) chatId = String(chatId);
+        if (typeof chatId !== "string" || !TELEGRAM_CHAT_ID.test(chatId)) fail("telegram chatId is malformed: use a numeric chat id such as -1001234567890, or @channelname");
+        return { kind, url: h.url as string, chatId: chatId as string };
+    }
+    if (!/^\/api\/webhooks\/[0-9]+\/[A-Za-z0-9_-]+$/.test(url.pathname)) fail("discord url must be the full https://discord.com/api/webhooks/<ID>/<TOKEN> URL");
+    return { kind, url: h.url as string };
+}
 export function webhook(config: OperationsConfig): Webhook | undefined {
     if (!config.webhookFile)
         return undefined;
-    const hook = JSON.parse(readFileSync(config.webhookFile, "utf8")) as Webhook;
-    if (!["discord", "telegram"].includes(hook.kind) || typeof hook.url !== "string" || new URL(hook.url).protocol !== "https:")
-        throw new Error("invalid webhook configuration");
-    registerSecret(hook.url);
-    return hook;
+    let raw: unknown;
+    // A JSON syntax error quotes the input, which holds the bot token: never pass it on.
+    try { raw = JSON.parse(readFileSync(config.webhookFile, "utf8")); } catch (error) {
+        if (error instanceof SyntaxError) throw new OperatorConfigError("webhook file is not valid JSON");
+        throw error;
+    }
+    const url = (raw as { url?: unknown } | null)?.url;
+    if (typeof url === "string" && url) registerSecret(url);
+    return validateWebhook(raw);
 }

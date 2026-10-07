@@ -9,6 +9,7 @@
  */
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
+import { helpRequested } from "./help.ts";
 
 const SAMPLES = Number(process.env.SAMPLES ?? 12), SPACING_MS = Number(process.env.SPACING_MS ?? 5000), TIMEOUT_MS = 10_000;
 const TAGS = ["latest", "safe", "finalized"] as const;
@@ -54,13 +55,39 @@ async function endpoint(url: string) {
   return { url, chainId: (exchanges[0]!.response as { body?: { result?: string } }).body?.result ?? null, samples, exchanges };
 }
 
-const [out, ...urls] = process.argv.slice(2);
-if (!out || !urls.length) throw Error("usage: finality-probe.ts OUT.json URL [URL …]");
-const startedAt = new Date().toISOString();
-const endpoints = await Promise.all(urls.map(endpoint));
-writeFileSync(out, JSON.stringify({ tool: "scripts/finality-probe.ts", startedAt, finishedAt: new Date().toISOString(), samples: SAMPLES, spacingMs: SPACING_MS,
-  note: "read-only; transactions arrays replaced by their length; sha256/bytes are of the raw body", endpoints }, null, 1) + "\n");
-for (const e of endpoints) {
-  const gaps = (k: "latestMinusSafe" | "latestMinusFinalized") => e.samples.map(s => s[k]).filter((x): x is number => x !== null);
-  process.stdout.write(`${e.url} chain=${e.chainId} safe-gaps=${JSON.stringify(gaps("latestMinusSafe"))} finalized-gaps=${JSON.stringify(gaps("latestMinusFinalized"))}\n`);
+export const HELP = `Usage:
+  node scripts/finality-probe.ts OUT.json URL [URL …]
+  node scripts/finality-probe.ts --help
+
+Read-only finality probe (HANDOFF step 2). For each URL: eth_chainId, then SAMPLES rounds SPACING_MS
+apart of eth_getBlockByNumber for latest, safe and finalized. No key, no state-changing method.
+Writes OUT.json (every request and response) and prints one line per URL:
+  <URL> chain=0x13b2 safe-gaps=[…] finalized-gaps=[…]
+BOTH THE LINE AND THE JSON CARRY THE FULL URL, TOKEN INCLUDED: keep the output and the file private.
+
+Environment:
+  SAMPLES     rounds per endpoint (default 12)
+  SPACING_MS  milliseconds between rounds (default 5000)
+
+Examples:
+  node /app/scripts/finality-probe.ts /state/finality-quicknode.json "\${KEEPER_RPC_URLS%%,*}"
+
+Exit codes:
+  0  OUT.json written (an endpoint that failed shows its errors inside it)
+  1  usage error (missing OUT.json or URL), or OUT.json could not be written
+`;
+
+async function main(): Promise<void> {
+  const [out, ...urls] = process.argv.slice(2);
+  if (!out || !urls.length) throw Error("usage: finality-probe.ts OUT.json URL [URL …]");
+  const startedAt = new Date().toISOString();
+  const endpoints = await Promise.all(urls.map(endpoint));
+  writeFileSync(out, JSON.stringify({ tool: "scripts/finality-probe.ts", startedAt, finishedAt: new Date().toISOString(), samples: SAMPLES, spacingMs: SPACING_MS,
+    note: "read-only; transactions arrays replaced by their length; sha256/bytes are of the raw body", endpoints }, null, 1) + "\n");
+  for (const e of endpoints) {
+    const gaps = (k: "latestMinusSafe" | "latestMinusFinalized") => e.samples.map(s => s[k]).filter((x): x is number => x !== null);
+    process.stdout.write(`${e.url} chain=${e.chainId} safe-gaps=${JSON.stringify(gaps("latestMinusSafe"))} finalized-gaps=${JSON.stringify(gaps("latestMinusFinalized"))}\n`);
+  }
 }
+
+if (!helpRequested(process.argv.slice(2), HELP)) await main();

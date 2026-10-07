@@ -114,6 +114,8 @@ const ENV_KEYS = new Set([
   // Audit B-3: set by the service wrapper (processes/service.ts) for its own children only; it strips inherited values.
   "KEEPER_LEASE_GENERATION",
   "KEEPER_LEASE_DEAD_GENERATIONS",
+  // Volume bootstrap (2026-10-07): read by processes/service.ts only. Set, it runs nothing; here it is a refusal.
+  "KEEPER_BOOTSTRAP",
 ]);
 
 function wei(problems: string[], name: string, raw: string | undefined): bigint | undefined {
@@ -272,6 +274,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
   const problems: string[] = [];
   for (const k of Object.keys(env)) if (k.startsWith("KEEPER_") && !ENV_KEYS.has(k)) problems.push(`unknown env ${k}`);
   for (const b of rawKeyProblems(env)) problems.push(`raw private key in the environment is refused (R-SND-5, R-SEC-2): ${b}`);
+  // Bootstrap mode: no keeper process (crank, holder, ledger) may start, whatever KEEPER_SEND says.
+  if (env["KEEPER_BOOTSTRAP"] !== undefined) problems.push("KEEPER_BOOTSTRAP is set: bootstrap mode runs no keeper process; delete the variable to leave it");
 
   const chainId = intIn(problems, "KEEPER_CHAIN_ID", env["KEEPER_CHAIN_ID"], ARC_MAINNET_CHAIN_ID, 1, 2 ** 32);
   const dbPath = env["KEEPER_DB_PATH"] ?? "";

@@ -30,6 +30,41 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Store } from "../src/core/store/index.ts";
 import { cancelQuarantineClear, clearRequests, P9_MODULE, quarantines, requestQuarantineClear, requestQuarantineClears } from "../src/core/registry/quarantine.ts";
+import { helpRequested } from "./help.ts";
+
+export const HELP = `Usage:
+  node scripts/registry-quarantine.ts [--module p9] --list
+  node scripts/registry-quarantine.ts [--module p9] --token 0x… --status
+  node scripts/registry-quarantine.ts [--module p9] --token 0x… --operator NAME --reason "…" [--index N]
+  node scripts/registry-quarantine.ts [--module p9] --token 0x… --token 0x… --operator NAME --reason "…"
+  node scripts/registry-quarantine.ts [--module p9] --all [--portal 0x…] --operator NAME --reason "…"
+  node scripts/registry-quarantine.ts [--module p9] --token 0x… --cancel ID --operator NAME
+  node scripts/registry-quarantine.ts --module p9 --token 0x… --operator NAME --reason "…" --ack-record-change
+  node scripts/registry-quarantine.ts --help
+
+Inspects launches quarantined by a reorg and files durable clear requests (HANDOFF step 5). The crank
+applies a request on its next pass only if the canonical chain shows the launch live at the index;
+otherwise it refuses it with what it observed. No RPC call, no key, no signing.
+  --module            p6p7 (default) or p9
+  --list              quarantines and pending clears
+  --status            one launch's quarantine and requests
+  --index N           clear at another index than the default
+  several --token     all-or-nothing, one verified request per launch; --all skips launches already pending
+  --ack-record-change P9 only, one launch: the record changed in place; bound to the new record's hash
+  --reason            at least 8 characters
+
+Environment:
+  KEEPER_DB_PATH  required; the keeper store (/state/keeper.sqlite on Railway)
+
+Examples:
+  node /app/scripts/registry-quarantine.ts --module p9 --list
+  node /app/scripts/registry-quarantine.ts --module p9 --token 0xTOKEN --operator potato --reason "launch live at its index again"
+
+Exit codes:
+  0  printed or filed (JSON on stdout)
+  1  refused: "registry-quarantine failed: <reason>" on stderr (a changed P9 record also prints both
+     records and hashes there); nothing filed
+`;
 
 const MODULES = ["p6p7", P9_MODULE];
 
@@ -75,7 +110,7 @@ export function registryQuarantine(argv: string[], env: NodeJS.ProcessEnv): unkn
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url) && !helpRequested(process.argv.slice(2), HELP)) {
   try {
     process.stdout.write(JSON.stringify(registryQuarantine(process.argv.slice(2), process.env), null, 2) + "\n");
   } catch (cause) {
