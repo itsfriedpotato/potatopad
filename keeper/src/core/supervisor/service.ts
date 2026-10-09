@@ -5,6 +5,22 @@ import { LEASE_DEAD_GENERATIONS_ENV, LEASE_GENERATION_ENV } from "../sender/leas
 /** B-3: how many observed-dead generations of one service a restarted child may take leases from. */
 export const DEAD_GENERATIONS_KEPT = 16;
 
+/** Day-one D1 item 10: Railway's default SIGTERM→SIGKILL grace, in seconds, when the variable is unset. */
+export const DEFAULT_DRAINING_SECONDS = 30;
+/** Margin kept so the supervisor SIGKILLs a hung child and exits BEFORE Railway SIGKILLs the supervisor. */
+export const DRAIN_MARGIN_MS = 5_000;
+
+/**
+ * Day-one D1 item 10: how long a child gets to drain (release its leases) after SIGTERM before the
+ * supervisor SIGKILLs it. Derived from RAILWAY_DEPLOYMENT_DRAINING_SECONDS (default 30) so children get
+ * most of Railway's window, less a margin so the supervisor force-kills and exits before Railway does.
+ */
+export function drainStopMs(env: NodeJS.ProcessEnv, marginMs = DRAIN_MARGIN_MS): number {
+  const raw = env.RAILWAY_DEPLOYMENT_DRAINING_SECONDS;
+  const seconds = raw !== undefined && /^[0-9]+$/.test(raw) && Number(raw) > 0 ? Number(raw) : DEFAULT_DRAINING_SECONDS;
+  return Math.max(marginMs, seconds * 1_000 - marginMs);
+}
+
 export interface ServiceChild {
   name: string;
   args: string[];

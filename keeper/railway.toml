@@ -2,9 +2,14 @@
 # Exactly one replica and one persistent volume mounted at /state are required.
 [build]
 builder = "DOCKERFILE"
+# Day-one D1 item 10: the Dockerfile path. Railway also accepts the RAILWAY_DOCKERFILE_PATH service
+# variable as an override; set it to the same deploy/Dockerfile.railway if you prefer a variable.
 dockerfilePath = "deploy/Dockerfile.railway"
 
 [deploy]
 startCommand = "node src/processes/service.ts"
 restartPolicyType = "ALWAYS"
+# Day-one D1 item 10: set the service variable RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30 (Railway dashboard
+# or `railway variables`) so the platform waits 30 s between SIGTERM and SIGKILL. The supervisor reads it
+# and derives its own child SIGTERM->SIGKILL grace, so a clean shutdown drains and releases wallet leases.
 # No healthcheckPath: the existing health endpoint requires bearer authentication.

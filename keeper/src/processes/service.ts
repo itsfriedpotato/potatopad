@@ -4,7 +4,7 @@ import { operationsConfig, webhook } from "../core/supervisor/config.ts";
 import { notifyDirect } from "../core/alerts/engine.ts";
 import { childEnvironment } from "../core/supervisor/environment.ts";
 import type { ServiceChild } from "../core/supervisor/service.ts";
-import { superviseServices } from "../core/supervisor/service.ts";
+import { superviseServices, drainStopMs } from "../core/supervisor/service.ts";
 import { onShutdownSignals } from "../core/supervisor/index.ts";
 import { bootstrapRequested, runBootstrap } from "../core/supervisor/bootstrap.ts";
 import { createLogger } from "../core/log/index.ts";
@@ -67,4 +67,6 @@ if (config.holderFile) {
 if (config.ledgerFile) {
   children.push({ name: "ledger", args: [fileURLToPath(new URL("./ledger.ts", import.meta.url))], env: childEnvironment("ledger", process.env) });
 }
-await superviseServices(children, { signal: controller.signal });
+// Day-one D1 item 10: on a clean SIGTERM, give each child most of Railway's draining window
+// (RAILWAY_DEPLOYMENT_DRAINING_SECONDS, default 30) to release its leases before being SIGKILLed.
+await superviseServices(children, { signal: controller.signal, stopMs: drainStopMs(process.env) });

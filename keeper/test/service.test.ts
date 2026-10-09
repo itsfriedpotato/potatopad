@@ -114,7 +114,8 @@ test("production argv is fixed to crank/API and optional holder/ledger entrypoin
   assert.equal(calls.length, 1);
   assert.equal(calls[0]!.arguments.length, 2);
   assert.equal(calls[0]!.arguments[0]!.getText(source), "children");
-  assert.equal(calls[0]!.arguments[1]!.getText(source), "{ signal: controller.signal }");
+  // Day-one D1 item 10: stopMs carries the Railway drain grace (derived from RAILWAY_DEPLOYMENT_DRAINING_SECONDS); no secrets.
+  assert.equal(calls[0]!.arguments[1]!.getText(source), "{ signal: controller.signal, stopMs: drainStopMs(process.env) }");
   assert.equal(declarations.length, 1);
   const initial = declarations[0]!.initializer!;
   assert.ok(ts.isArrayLiteralExpression(initial));
