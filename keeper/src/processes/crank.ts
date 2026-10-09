@@ -176,7 +176,9 @@ try {
         observe: async () => {
             // G-4: "last successful RPC" progress marker; observations themselves are recorded even with RPC down.
             await rpc.blockNumber().then(() => setRuntime(store, "crank:rpc-ok-at", Date.now()), () => undefined);
-            await refreshBalances(); recordSnapshot(store, { portals: [...(p6?.snapshots() ?? []), ...(p8 ? [p8Snapshot(p8)] : []), ...(p9 ? [p9Snapshot(store, p9.module)] : [])], wallets, dailyBurnUsd: await dailyBurn(store, rpc, cfg.chainId).catch(() => null) }); },
+            await refreshBalances(); recordSnapshot(store, { portals: [...(p6?.snapshots() ?? []), ...(p8 ? [p8Snapshot(p8)] : []), ...(p9 ? [p9Snapshot(store, p9.module)] : [])], wallets, dailyBurnUsd: await dailyBurn(store, rpc, cfg.chainId).catch(() => null),
+                // Day-one D1 item 5: cost of one send at the current gas ceiling, for the wallet-low alert.
+                oneSendWei: cfg.sender ? String(cfg.sender.gas.maxGas * cfg.sender.gas.maxGasPriceWei) : null }); },
         gas: async () => {
             if (gasManager && hub && ops.hubTopups?.enabled && cfg.sender) {
                 await refreshBalances();

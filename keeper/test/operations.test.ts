@@ -26,6 +26,8 @@ const snapshot = (): RuntimeSnapshot => ({
   portals: [{ portal: "p6", collectable: 1000, unallocatedQuote: 1200, unallocatedToken: null, creatorCredit: 0, holderReserve: 0,
     escrowLanes: {}, registrySeen: 323, registryExpected: 323, followerLag: null, censusAt: 1, tailAt: 1, targets: 1, largeLaunches: [], oldestLargeTargetAt: null }],
   wallets: [wallet("hub", "hub", 100), wallet("low", "crank", 2), wallet("holder", "holder", 19), wallet("missing", "crank", null)], dailyBurnUsd: 60,
+  // Day-one D1 item 5: one send costs 5 ether at the ceiling; the "low" crank (2 ether) is below it, the rest are not.
+  oneSendWei: String(5n * unit),
 });
 
 test("health requires every configured process; observations remain unknown before first snapshot", () => {

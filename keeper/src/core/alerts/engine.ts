@@ -47,10 +47,14 @@ export function evaluateAlerts(store: Store, log: Logger, s: KeeperStatus, now =
     }
     check(`old-target:${p.portal}`, p.oldestLargeTargetAt !== null && now - p.oldestLargeTargetAt > 3_600_000);
   }
-  for (const w of s.wallets) if (w.balanceUsd !== null) {
-    check(`wallet-low:${w.address}`, w.balanceUsd < 5, 0, { balanceUsd: w.balanceUsd });
+  for (const w of s.wallets) {
+    // Day-one D1 item 5: wallet-low fires when a lane wallet cannot afford one send at the current gas
+    // ceiling (maxGas × maxGasPriceWei, in native wei), not a fixed $5. Compared in wei so it is chain- and
+    // price-agnostic. When the keeper is not sending (oneSendWei null) there is no send to afford, so no alert.
+    if (w.balanceWei !== null && s.oneSendWei !== null)
+      check(`wallet-low:${w.address}`, BigInt(w.balanceWei) < BigInt(s.oneSendWei), 0, { balanceWei: w.balanceWei, oneSendWei: s.oneSendWei });
     // G-6: a hub below two days of burn is gas insolvency for every wallet it funds.
-    if (w.role === "hub" && s.dailyBurnUsd !== null) check(`hub-low:${w.address}`, w.balanceUsd < 2 * s.dailyBurnUsd, 0, { balanceUsd: w.balanceUsd, dailyBurnUsd: s.dailyBurnUsd }, "critical");
+    if (w.role === "hub" && w.balanceUsd !== null && s.dailyBurnUsd !== null) check(`hub-low:${w.address}`, w.balanceUsd < 2 * s.dailyBurnUsd, 0, { balanceUsd: w.balanceUsd, dailyBurnUsd: s.dailyBurnUsd }, "critical");
   }
 }
 

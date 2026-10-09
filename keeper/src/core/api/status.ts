@@ -35,6 +35,8 @@ export interface RuntimeSnapshot {
   portals: PortalSnapshot[];
   wallets: WalletSnapshot[];
   dailyBurnUsd: number | null;
+  /** Day-one D1 item 5: wei cost of one send at the current gas ceiling (maxGas × maxGasPriceWei); null when not sending. */
+  oneSendWei?: string | null;
 }
 type Beat = { process: string; pid: number; at: number; info: string };
 
@@ -102,6 +104,7 @@ export function status(store: Store, required = ["keeper-crank", "keeper-api"], 
     observationsAt: observations?.at ?? null,
     observationsStale,
     portals: snapshot?.portals ?? [], wallets: snapshot?.wallets ?? [], dailyBurnUsd: snapshot?.dailyBurnUsd ?? null,
+    oneSendWei: snapshot?.oneSendWei ?? null,
     ledger: { tick: getRuntime(store, "ledger:tick") ?? null, publication: getRuntime(store, "ledger:status") ?? null,
       feeCoverage: getRuntime(store, "ledger:coverage:fees") ?? null, transferCoverage: getRuntime(store, "ledger:coverage:treasury-transfers") ?? null },
     sends, successRate10m: recent.total ? recent.proved / recent.total : null,
