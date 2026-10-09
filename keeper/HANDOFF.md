@@ -5,6 +5,30 @@ and nothing is removed until it is filled, with who filled it and when.
 
 Format: one row per blank. *Source* is the run that created it. *Blocks* is what cannot happen until it is filled.
 
+## Day-one D1 (2026-10-09)
+
+Portal 9 day-one readiness (owner ruling 2026-10-08 "K1: fix all" + the 10-07 day-one keeper list). The keeper
+cutover is DECOUPLED from the Portal 9 launch: at launch the Global Keeper runs **Portal 9 only**; the old
+keepers keep Portals 6–8 and the treasury split. One commit per item, prefixed `Keeper D1:`. Each item below
+names its config switch and default; items with no switch are always on.
+
+| # | Change | Config switch | Default |
+|---|--------|---------------|---------|
+| 1 | `QuoteRegistry.refreshBondPrice(quote)` insurance duty for a non-USD quote whose launch is unbonded and near its bond level. | p9 module YAML `params.bondRefresh.enabled` (and `params.bondRefresh.cadenceBlocks`, 1–119) | **OFF** (absent or `enabled: false`); `cadenceBlocks` 100 when enabled. Turning it on is config only. |
+| 2 | A crank that fails simulation twice in a row alerts (`reverted:<token>:<group>`, token/group/revert data) and backs off instead of silently dropping. | none (always on) | n/a — backoff = `rateBlocks`. |
+| 3 | Every `LockDeferred`, and any `lockPending > 0`, alerts (`lock-deferred:<token>`, `lock-pending:<token>`). Opaque signals only (vault redesign). | none (always on) | n/a |
+| 4 | Dividend pushes follow the holder **policy** (`holderFile` → `policy.p9`), not the mere presence of a `holderFile`. | holder policy `p9` (existing) | crank pushes P9 dividends unless the holder service owns them (`p9: true`). |
+| 5 | `wallet-low` fires below the cost of one send at the gas ceiling (`maxGas × maxGasPriceWei`, in native wei), not a fixed $5. | none (always on) | n/a — threshold tracks the ceiling; no alert when not sending. |
+| 6 | `eth_simulateV1` unsupported → fall back to `eth_call` (spec §8.4) with a CRITICAL `rpc:simulate-fallback`; other simulateV1 errors raise `rpc:simulate-error` instead of per-launch warns. | none (automatic fallback) | fallback engages only when no endpoint serves `eth_simulateV1`. |
+| 7 | Silent stops made loud: bootstrap `SEND=0` alerts to Telegram at startup and each check; a misconfigured webhook raises `alert-channel-down` (critical, on /healthz) instead of crashing a monitor-only crank. | none (always on) | n/a — alerts go to the configured Telegram/Discord webhook. |
+| 8 | Gas price above the ceiling alerts after a bounded time (`gas-over-ceiling`), sampled every observe pass — not only via the 15-min send-idle. | none (always on) | `GAS_OVER_CEILING_MS` = 5 min sustained. |
+| 9 | RPC failover without the per-minute re-probe storm: a fully-measured endpoint that only lacks a method is re-probed at most every 10 min, not every 60 s. | none (always on) | `REPROBE_UNSUPPORTED_MS` = 10 min. |
+| 10 | Railway: honor `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` for the SIGTERM→SIGKILL grace so a clean shutdown releases leases; `RAILWAY_DOCKERFILE_PATH` documented. | env `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` (service variable) | **30** seconds (child grace = that less a 5 s margin). |
+| 11 | Probe `eth_createAccessList` at startup and degrade to a padded `eth_estimateGas` if unserved (`rpc:access-list-degraded`); scrub RPC URLs/tokens from all logs and alerts; alert on an unreadable/invalid config file (`config-invalid:<label>`). | none (automatic) | RPC URLs + token segments registered as scrub secrets; `config-invalid` wired for `p9MonitorFile`. |
+| 12 | KEEP-5/32/34/35/36/75 — only if `PORTAL9_AUDIT_FINDINGS.md` is in the worktree root. | — | **NOT DONE**: the file is not present in this worktree. |
+
+New config keys introduced by D1: **`params.bondRefresh`** (p9 module YAML; `{ enabled: bool = false, cadenceBlocks?: 1–119 = 100 }`) and the **`RAILWAY_DEPLOYMENT_DRAINING_SECONDS`** service variable (default 30). No new `KEEPER_*` environment keys. No existing default behaviour changed except where an item required it (wallet-low threshold, the simulateV1 fallback replacing the old `rpc:simulate-unsupported` halt).
+
 ## Potato checklist (2026-10-06h)
 
 > **Cutover from the old keeper: [`docs/CUTOVER_RUNBOOK.md`](docs/CUTOVER_RUNBOOK.md)** (2026-10-07). It starts
