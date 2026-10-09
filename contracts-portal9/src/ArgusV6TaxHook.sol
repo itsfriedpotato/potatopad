@@ -94,8 +94,11 @@ contract ArgusV6TaxHook is IArgusV6TaxHook {
     /// @notice I-16: the most gas one shared-bond-price call is given. The registry's own guard needs
     ///         `cap * 64/63 + 10,000` with `cap <= 500,000` (R-QR-3, v2.11), plus its own loads: ~535,000.
     uint256 public constant BOND_READ_GAS = 600_000;
-    /// @dev Kept back from a bond read so the swap always finishes after it (a few SSTOREs and an event).
-    uint256 internal constant BOND_READ_RESERVE = 60_000;
+    /// @dev Kept back from a bond read so the swap always finishes after it, even if the registry uses its whole stipend
+    ///      (I-16). Delta D1 (I14): 60,000 did not cover the tail (the hook's writes and events, the PoolManager, then the
+    ///      router's settle and take). Measured on the Arc fork through the Universal Router (BondLatchGasSweep): worst
+    ///      tail after a real read 154,884 (an EURC sell; a buy to a fresh holder 140,932); +20% = 185,861.
+    uint256 internal constant BOND_READ_RESERVE = 186_000;
     /// @dev Caps `b - refBlock` in the reference clamp; MAX_STEP * 2^20 already exceeds the whole tick range.
     uint256 internal constant MAX_REF_BLOCKS = 1 << 20;
 
