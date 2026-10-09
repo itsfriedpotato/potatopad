@@ -60,6 +60,25 @@ export function evaluateAlerts(store: Store, log: Logger, s: KeeperStatus, now =
 
 export interface Webhook { url: string; kind: "discord" | "telegram"; chatId?: string }
 
+/** The POST body for a channel: Discord content, or a Telegram {chat_id, text}. No mentions on Discord. */
+function channelBody(hook: Webhook, message: string): Record<string, unknown> {
+  return hook.kind === "discord" ? { content: message, allowed_mentions: { parse: [] } } : { chat_id: hook.chatId, text: message };
+}
+
+/**
+ * Day-one D1 item 7: send one message to a channel directly, without the alert store. Used where no store
+ * exists yet (bootstrap mode) so a silent stop is still loud on Telegram. Throws on any non-OK response; the
+ * caller logs that (the URL/token is never included). Alerts go to Telegram (or Discord) as configured.
+ */
+export async function notifyDirect(hook: Webhook, message: string, send: typeof fetch = fetch): Promise<void> {
+  if (new URL(hook.url).protocol !== "https:") throw new Error("alert webhook requires HTTPS");
+  if (hook.kind === "telegram" && !hook.chatId) throw new Error("Telegram chat id required");
+  const response = await send(hook.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(channelBody(hook, message.slice(0, 1900))), signal: AbortSignal.timeout(10_000), redirect: "error" });
+  const ok = response.ok && (hook.kind !== "telegram" || (await response.json().catch(() => ({})) as { ok?: boolean }).ok === true);
+  await response.body?.cancel().catch(() => undefined);
+  if (!ok) throw new Error(`alert delivery HTTP ${response.status}`);
+}
+
 /** Delivery state (G-7): when the channel last worked, and since when it has been failing. */
 export interface DeliveryState { okAt?: number; failingSince?: number | undefined; retryAt?: number | undefined; lastError?: string }
 export const DELIVERY_KEY = "alerts:delivery";
@@ -109,7 +128,7 @@ export async function deliverAlerts(store: Store, hook: Webhook, now = Date.now(
   let delivered = 0, refusedRows = 0;
   for (const row of rows) {
     const message = JSON.stringify({ service: "Argus Keeper", alert: row.key, severity: row.severity, ...(row.count > 1 ? { count: row.count } : {}), data: JSON.parse(row.payload) }).slice(0, 1900);
-    const body = hook.kind === "discord" ? { content: message, allowed_mentions: { parse: [] } } : { chat_id: hook.chatId, text: message };
+    const body = channelBody(hook, message);
     let response: Response;
     try {
       response = await send(hook.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000), redirect: "error" });

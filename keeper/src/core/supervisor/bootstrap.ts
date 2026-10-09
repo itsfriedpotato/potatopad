@@ -120,15 +120,22 @@ export const BOOTSTRAP_STEPS = [
   "then DELETE the KEEPER_BOOTSTRAP variable (setting it to 0 is not enough) and redeploy with KEEPER_SEND=0",
 ];
 
+/** Day-one D1 item 7: bootstrap forces SEND=0 and runs nothing — a silent stop. Said once, loud, for Telegram. */
+export const BOOTSTRAP_ALERT = "keeper is in BOOTSTRAP mode: KEEPER_SEND is forced to 0 and NOTHING is running (no crank, API, holder or ledger). It stays up only so files can be placed. Delete the KEEPER_BOOTSTRAP variable (setting it to 0 is not enough) and redeploy to leave this mode.";
+
 /**
  * Stay up with nothing running until `signal` aborts. Logs the steps once, then the report at start
- * and whenever it changes (checked every `intervalMs`).
+ * and whenever it changes (checked every `intervalMs`). Day-one D1 item 7: bootstrap also alerts through
+ * `notify` (a Telegram/Discord channel, when one is configured) at startup and on every check, because this
+ * SEND=0 stop is otherwise silent — no store is opened and no /healthz runs in bootstrap mode.
  */
-export async function runBootstrap(env: NodeJS.ProcessEnv, opts: { signal: AbortSignal; log: Logger; intervalMs?: number }): Promise<void> {
+export async function runBootstrap(env: NodeJS.ProcessEnv, opts: { signal: AbortSignal; log: Logger; intervalMs?: number; notify?: ((message: string) => void | Promise<void>) | undefined }): Promise<void> {
   const { signal, log } = opts;
   log.warn("keeper bootstrap mode", { steps: BOOTSTRAP_STEPS, ...(env.KEEPER_SEND === "1" ? { ignored: "KEEPER_SEND=1 has no effect in bootstrap mode" } : {}) });
+  const alert = () => { void (async () => { try { await opts.notify?.(BOOTSTRAP_ALERT); } catch (error) { log.warn("bootstrap alert could not be delivered", { error: safeError(error) }); } })(); };
   let last = "";
   const check = () => {
+    alert();
     let report: BootstrapReport;
     try { report = bootstrapReport(env); } catch (error) {
       report = { ready: false, items: [{ item: "bootstrap check", state: "invalid", note: safeError(error) }] };
