@@ -15,7 +15,7 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { safeUrl } from "../log/index.ts";
+import { safeUrl, registerSecret } from "../log/index.ts";
 import type { Level } from "../log/index.ts";
 import { rawKeyProblems } from "../signer/env.ts";
 
@@ -303,6 +303,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
   const capMap = caps(problems, env["KEEPER_RPC_CAPS"]);
   const hosts = new Set(readUrls.map((u) => new URL(u).host.toLowerCase()));
   for (const h of capMap.keys()) if (!hosts.has(h)) problems.push(`KEEPER_RPC_CAPS: host ${h} is not in KEEPER_RPC_URLS`);
+
+  // Day-one D1 item 11: RPC URLs carry provider API keys (in the path or query). Register the full URL and
+  // its token-bearing parts as secrets so scrub() removes them from EVERY log line and alert payload, not
+  // only the ones that already pass through safeUrl. registerSecret ignores values under 8 chars (e.g. "v2").
+  for (const url of readUrls) {
+    registerSecret(url);
+    try {
+      const u = new URL(url);
+      for (const segment of u.pathname.split("/")) registerSecret(segment);
+      if (u.search) registerSecret(u.search.slice(1));
+      if (u.username) registerSecret(u.username);
+      if (u.password) registerSecret(u.password);
+    } catch { /* urls() already validated these; a parse failure here cannot leak a token */ }
+  }
 
   const endpoints: EndpointConfig[] = readUrls.map((url, i) => {
     const c = capMap.get(new URL(url).host.toLowerCase()) ?? {};

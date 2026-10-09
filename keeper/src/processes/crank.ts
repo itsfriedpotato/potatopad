@@ -5,14 +5,13 @@ import { serviceHeartbeats } from "../core/supervisor/environment.ts";
 import { reconcileP9 } from "../modules/p9/reconcile.ts";
 import { HeadFollower } from "../core/follower/index.ts";
 import { p9Follower } from "../modules/p9/follower.ts";
-import { readFileSync } from "node:fs";
 import { createP9MonitorRuntime } from "../modules/p9/monitor-runtime.ts";
 import type { Address } from "viem";
 import { loadConfig } from "../core/config/index.ts";
 import { Store } from "../core/store/index.ts";
 import { RpcPool } from "../core/rpc/pool.ts";
 import { createLogger } from "../core/log/index.ts";
-import { operationsConfig, webhook } from "../core/supervisor/config.ts";
+import { operationsConfig, webhook, readConfigFile } from "../core/supervisor/config.ts";
 import { heartbeat, onShutdownSignals } from "../core/supervisor/index.ts";
 import { runCrank } from "../core/supervisor/crank.ts";
 import { SendControl } from "../core/supervisor/send-control.ts";
@@ -81,7 +80,8 @@ try {
     const p9 = cfg.modules.p9 && cfg.modules.p9.mode !== "OFF" ? createP9Runtime({ rpc, store, params: cfg.modules.p9.params, wallets: ops.wallets.map(w => w.address.toLowerCase() as Address), maxGas: cfg.sender?.gas.maxGas ?? 30000000n, multicall: cfg.rpc.multicall as Address | null, log }) : undefined;
     if (p9 && !ops.p9MonitorFile)
         throw new Error("P9 runtime requires explicit p9MonitorFile");
-    const monitors = p9 ? createP9MonitorRuntime(p9.module, JSON.parse(readFileSync(ops.p9MonitorFile!, "utf8"))) : undefined;
+    // Day-one D1 item 11: a missing or invalid p9 monitor config raises config-invalid:p9MonitorFile, not a silent crash.
+    const monitors = p9 ? createP9MonitorRuntime(p9.module, readConfigFile(store, log, "p9MonitorFile", ops.p9MonitorFile!, JSON.parse)) : undefined;
     const p9Head = p9 && monitors ? new HeadFollower(store, rpc, p9Follower(p9.module, monitors.monitor.policy.identityClaims, () => setRuntime(store, "p9:head-gap", Number(getRuntime(store, "p9:head-gap") ?? 0) + 1))) : undefined;
     let hook: ReturnType<typeof webhook>;
     try { hook = webhook(ops); }
@@ -112,7 +112,10 @@ try {
             const floor = effectiveFloor(wallet);
             const gate = (module: string) => control.allowed(module) && (wallet.role === "hub" ? module === "ops" && ops.hubTopups?.enabled === true : module === "p6p7" || module === "p9" || (module === "p8" && !!p8 && p8LiveGate(p8.config)));
             const lane = new Lane({ store, pool: rpc, signer, gas: new GasPlanner(rpc, { ...cfg.sender.gas, balanceFloorWei: floor }, { onSkew: (k) => raiseAlert(store, log, `gas-price-skew:${cfg.chainId}`, "warn",
-                    { market: String(k.market), baseFee: String(k.baseFee), second: k.second === undefined ? null : String(k.second), used: String(k.used), note: "eth_gasPrice is far above the head base fee: the lower cross-checked price was used (K-1)" }, Date.now(), { event: true }) }),
+                    { market: String(k.market), baseFee: String(k.baseFee), second: k.second === undefined ? null : String(k.second), used: String(k.used), note: "eth_gasPrice is far above the head base fee: the lower cross-checked price was used (K-1)" }, Date.now(), { event: true }),
+                    // Day-one D1 item 11: eth_createAccessList unsupported — gas bounds degraded to padded eth_estimateGas.
+                    onAccessListUnsupported: () => raiseAlert(store, log, `rpc:access-list-degraded:${cfg.chainId}`, "critical",
+                    { note: "no RPC endpoint serves eth_createAccessList; gas bounds now use a padded eth_estimateGas with no EIP-2930 warm-list correction. assertExecutable still re-checks at the final gas limit. Restore an endpoint that serves eth_createAccessList." }, Date.now()) }),
                 lease: new WalletLease(store, cfg.chainId, signer.address, { ttlMs: cfg.sender.leaseTtlMs }), journal: new Journal(store, cfg.chainId), gate, log,
                 options: { dropMs: cfg.sender.dropMs, confirmDepth: cfg.sender.confirmDepth }, semanticVerifiers: { ops: nativeTopupVerifier, ...(p8 ? { p8: p8.verifier } : {}), ...(p9 ? { p9: p9.verifier } : {}) } });
             // B-3: registered before open(), so a failed open is released on the way out.
@@ -120,6 +123,18 @@ try {
             roles.set(lane.wallet, wallet.role);
             await lane.open();
             lane.startLeaseRenewal();
+        }
+        // Day-one D1 item 11: probe eth_createAccessList once at startup (a self no-op from a crank wallet), so
+        // its absence is known and alerted before the first send — not only when a send degrades. The call
+        // populates the pool's per-endpoint unsupported set; supports() then tells whether any endpoint serves it.
+        const probeWallet = lanes.find(l => roles.get(l.wallet) === "crank")?.wallet;
+        if (probeWallet) {
+            await rpc.request("eth_createAccessList", [{ from: probeWallet, to: probeWallet, data: "0x", value: "0x0" }, "latest"]).catch(() => undefined);
+            if (!rpc.supports("eth_createAccessList"))
+                raiseAlert(store, log, `rpc:access-list-degraded:${cfg.chainId}`, "critical",
+                    { note: "no RPC endpoint serves eth_createAccessList (probed at startup); gas bounds will use a padded eth_estimateGas with no EIP-2930 warm-list correction. Restore an endpoint that serves eth_createAccessList." }, Date.now());
+            else
+                resolveAlert(store, `rpc:access-list-degraded:${cfg.chainId}`);
         }
     }
     let wallets: WalletSnapshot[] = ops.wallets.map(w => ({ ...w, balanceWei: null, balanceUsd: null }));

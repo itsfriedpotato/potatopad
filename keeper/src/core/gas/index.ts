@@ -26,12 +26,19 @@
  *
  * Every refusal here happens BEFORE signing, so nothing is journaled for it.
  */
-import { ExecutionRevert } from "../rpc/errors.ts";
+import { ExecutionRevert, DeterministicRpcError } from "../rpc/errors.ts";
 
 export interface GasReader {
   request<T = unknown>(method: string, params?: unknown[]): Promise<T>;
   /** Present on RpcPool: the same read on every endpoint (K-1's cross-check). */
   allAnswers?<T = unknown>(method: string, params: unknown[]): Promise<T[]>;
+  /** Day-one D1 item 11: present on RpcPool — does any live endpoint serve this method? */
+  supports?(method: string): boolean;
+}
+
+/** Day-one D1 item 11: an -32601 (method not found) everywhere, robust to fake rpcs in tests. */
+function unsupportedMethod(e: unknown): boolean {
+  return e instanceof DeterministicRpcError ? e.kind === "unsupported" : typeof e === "object" && e !== null && (e as { kind?: unknown }).kind === "unsupported";
 }
 
 /**
@@ -99,14 +106,19 @@ export class GasPlanner {
   readonly #rpc: GasReader;
   readonly limits: GasLimits;
   readonly #onSkew: ((s: GasSkew) => void) | undefined;
+  /** Day-one D1 item 11: reported once when eth_createAccessList is unsupported and the planner degrades. */
+  readonly #onAccessListUnsupported: (() => void) | undefined;
+  /** Once an endpoint has answered -32601 to eth_createAccessList, skip it and use eth_estimateGas directly. */
+  #accessListUnsupported = false;
 
-  constructor(rpc: GasReader, limits: GasLimits, o: { onSkew?: (s: GasSkew) => void } = {}) {
+  constructor(rpc: GasReader, limits: GasLimits, o: { onSkew?: (s: GasSkew) => void; onAccessListUnsupported?: () => void } = {}) {
     if (limits.maxGas <= 0n || limits.maxGasPriceWei <= 0n) throw new Error("explicit gas and gas-price ceilings are required");
     if (!(limits.marginPct >= 100) || !(limits.headroomPct >= 100)) throw new Error("gas margin and price headroom must be ≥ 100%");
     if ((limits.balanceFloorWei ?? 0n) < 0n) throw new Error("negative native floor");
     this.#rpc = rpc;
     this.limits = limits;
     this.#onSkew = o.onSkew;
+    this.#onAccessListUnsupported = o.onAccessListUnsupported;
   }
 
   /**
@@ -151,6 +163,11 @@ export class GasPlanner {
     const call = { from: c.from, to: c.to, data: c.data, value: "0x" + (c.value ?? 0n).toString(16) };
     try {
       await this.#rpc.request("eth_call", [call, "latest"]);
+      // Day-one D1 item 11: eth_createAccessList is needed for the warm-list-corrected legacy gross bound. If
+      // no endpoint serves it, degrade cleanly to eth_estimateGas instead of failing every send — padded
+      // generously (no EIP-2930 correction available), and assertExecutable re-checks at the final limit.
+      if (this.#accessListUnsupported || !(this.#rpc.supports?.("eth_createAccessList") ?? true))
+        return this.#estimateGasFallback(call);
       const r = await this.#rpc.request<{ gasUsed?: string; error?: string; accessList?: unknown }>("eth_createAccessList", [call, "latest"]);
       if (r && typeof r === "object" && r.error) throw new GasRefusal("simulated-revert", "simulation reverted (eth_createAccessList)");
       const net = big(r?.gasUsed, "eth_createAccessList gasUsed");
@@ -167,9 +184,28 @@ export class GasPlanner {
       }
       return { net, grossLegacyBound: (net * 5n + 3n) / 4n + entries * 200n };
     } catch (e) {
+      // Day-one D1 item 11: a -32601 everywhere (DeterministicRpcError "unsupported") is not a revert: degrade.
+      if (unsupportedMethod(e)) { this.#noteAccessListUnsupported(); return this.#estimateGasFallback(call); }
       if (e instanceof ExecutionRevert) throw new GasRefusal("simulated-revert", `simulation reverted (code ${e.code})`);
       throw e;
     }
+  }
+
+  /** Day-one D1 item 11: no access list to correct the legacy bound, so pad eth_estimateGas by 50 %. */
+  async #estimateGasFallback(call: Record<string, unknown>): Promise<{ net: bigint; grossLegacyBound: bigint }> {
+    this.#noteAccessListUnsupported();
+    try {
+      const est = big(await this.#rpc.request("eth_estimateGas", [call, "latest"]), "eth_estimateGas");
+      if (est <= 0n) throw new Error("invalid eth_estimateGas result");
+      return { net: est, grossLegacyBound: (est * 3n + 1n) / 2n };
+    } catch (e) {
+      if (e instanceof ExecutionRevert) throw new GasRefusal("simulated-revert", `simulation reverted (eth_estimateGas, code ${e.code})`);
+      throw e;
+    }
+  }
+
+  #noteAccessListUnsupported(): void {
+    if (!this.#accessListUnsupported) { this.#accessListUnsupported = true; this.#onAccessListUnsupported?.(); }
   }
 
   /** Corrected gross bound, suitable for gasFor (not a receipt gasUsed). */
