@@ -617,11 +617,12 @@ contract ArgusV6IdentityClaimsTest is P3Base {
 
     /// @notice R-ID-8 + FQ-B1: the migration moves (1) the old key's carry on a token it was REASSIGNED away from,
     ///         (2) its carry on a token CTO'd away, and (3) bound tokens (lane + carry, through `migrateTokens`,
-    ///         paginated). Each amount moves exactly; the old key is owed nothing anywhere afterwards.
+    ///         paginated). Each amount moves exactly; the old key is owed nothing anywhere afterwards. Delta D1 (I11):
+    ///         an IDENTITY launch cannot be taken over, so (2) is a token reassigned to WALLET, then CTO'd.
     function test_R_ID_8_FQ_B1_migrateMovesCarryExactly() public {
         bytes32 oldK = _key(X, SUBJ);
         bytes32 newK = _key(GITHUB, SUBJ2);
-        // [0] reassigned away, [1] CTO'd away, [2..4] still bound.
+        // [0] reassigned away, [1] reassigned to WALLET then CTO'd away (Delta D1, I11), [2..4] still bound.
         address[] memory t = new address[](5);
         uint256[5] memory exp = [uint256(140e6), 280e6, 420e6, 560e6, 700e6];
         L memory l;
@@ -629,7 +630,11 @@ contract ArgusV6IdentityClaimsTest is P3Base {
             l = _idLaunch(X, SUBJ);
             _book(l, (i + 1) * 1_000e6);
             t[i] = address(l.token);
-            if (i == 1) _cto(l, BOB);
+            if (i == 1) {
+                vm.prank(SAFE);
+                ic.reassign(t[i], _wallet(WALLET));
+                _cto(l, BOB);
+            }
         }
         vm.prank(SAFE);
         ic.reassign(t[0], _wallet(WALLET));
@@ -742,18 +747,24 @@ contract ArgusV6IdentityClaimsTest is P3Base {
         assertEq(l.escrow.identityOwed(k), 0);
         assertEq(l.escrow.identityOwed(_key(GITHUB, 5)), 0);
         assertEq(keccak256(abi.encode(registry.configOf(t))), keccak256(abi.encode(before)), "never changes config");
-        // A key this contract never saw (CTO'd away) is swept by name.
+        // A key whose token went WALLET is swept by name. Delta D1 (I11): an IDENTITY launch is never CTO'd directly,
+        // so the token leaves IDENTITY only through `reassign` (here, then a CTO), which records the carry: the key is
+        // one this contract has seen (before D1 a direct CTO left it unseen, reachable by name only).
         L memory c = _idLaunch(X, SUBJ2);
         _book(c, 1_000e6);
+        vm.prank(SAFE);
+        ic.reassign(address(c.token), _wallet(WALLET));
         _cto(c, ALICE);
         assertEq(c.escrow.identityCarry(_key(X, SUBJ2)), 140e6);
-        vm.prank(SAFE);
-        ic.emergencySweep(address(c.token), BOB); // finds nothing: the token is WALLET now
-        assertEq(quote.balanceOf(BOB), 420e6);
         vm.expectEmit(address(ic));
         emit IArgusV6IdentityClaims.IdentityEmergencySweep(address(c.token), BOB, 140e6);
         vm.prank(SAFE);
         ic.emergencySweepIdentity(address(c.token), _key(X, SUBJ2), BOB);
+        assertEq(quote.balanceOf(BOB), 560e6);
+        vm.expectEmit(address(ic));
+        emit IArgusV6IdentityClaims.IdentityEmergencySweep(address(c.token), BOB, 0);
+        vm.prank(SAFE);
+        ic.emergencySweep(address(c.token), BOB); // the recorded carry is already swept: nothing left
         assertEq(quote.balanceOf(BOB), 560e6);
     }
 

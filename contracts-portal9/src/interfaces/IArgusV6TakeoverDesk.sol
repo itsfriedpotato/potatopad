@@ -37,8 +37,10 @@ interface IArgusV6TakeoverDesk {
     // ---------------------------------------------------------------- applicant (R-CTO-3)
     /// @notice R-CTO-3 (v2.9 name): the token is a Portal 9 launch; the applicant is not reserved; pulls
     ///         `snap.holdBps x totalSupply / 10,000` tokens and `snap.fee` USDC using the parameters snapshotted into
-    ///         the application; emits `Applied`. Identity launches are eligible; several applications make the token
-    ///         contested.
+    ///         the application; emits `Applied`. Delta D1 (I11, owner ruling 2026-10-08; was "identity launches are
+    ///         eligible"): a launch whose CURRENT payout mode is IDENTITY is refused
+    ///         (`IdentityLaunchNotTakeoverEligible`); one reassigned to WALLET or SPLIT is eligible again. Several
+    ///         applications make the token contested.
     function applyForTakeover(address token, uint256 tweetId, string calldata contact) external returns (uint256 appId);
 
     // ---------------------------------------------------------------- Safe (R-CTO-4, R-CTO-5)
@@ -109,6 +111,8 @@ interface IArgusV6TakeoverDesk {
     error NotWired();
     error NotRegistry();
     error NotPortal9Launch(address token);
+    /// @notice Delta D1 (I11): the launch's CURRENT payout mode is IDENTITY; identity launches are never taken over.
+    error IdentityLaunchNotTakeoverEligible(address token);
     error ReservedApplicant(address applicant);
     error TooManyApplications(address token);
     error UnknownApplication(uint256 appId);
