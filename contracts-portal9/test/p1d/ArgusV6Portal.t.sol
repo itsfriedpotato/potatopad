@@ -25,6 +25,8 @@ import {
 } from "../../src/types/ArgusV6Types.sol";
 import {MockUniV3Pool} from "../p1a/mocks/PriceVenueMocks.sol";
 import {P1dBase} from "./P1dBase.sol";
+import {ArgusV6LineControl} from "../../src/ArgusV6LineControl.sol";
+import {ArgusV6SafeOwned} from "../../src/base/ArgusV6SafeOwned.sol";
 
 /// @notice The launch flow (§5 steps 0-13) through plain `launch(p)`, on the REAL P1a/P1b/P1c contracts deployed by the
 ///         REAL factories: every refusal in its stated order (R-POR-3), the terms hash (R-POR-4), the opening buy and
@@ -537,6 +539,27 @@ contract ArgusV6PortalTest is P1dBase {
         _assertOpeningBuyLog(vm.getRecordedLogs(), token, 100e18, out);
         (, uint256 seed,,,) = portal.previewTerms(p.quote, p.buyTaxBps, p.sellTaxBps, p.alloc);
         assertEq(before + 1e40 - IERC20(q).balanceOf(CREATOR), seed + 100e18, "paid exactly the seed + quoteIn");
+    }
+
+    /// @notice Delta D1 (I9, owner ruling 2026-10-08): a line built on a FRESH LineControl (factories, Portal, wiring,
+    ///         all as in setUp) refuses every launch with `LaunchesPaused` until the Safe unpauses; the pauser cannot
+    ///         open it; then the same params launch.
+    function test_DeltaD1_I9_freshLineLaunchesOnlyAfterSafeUnpause() public {
+        lineControl = new ArgusV6LineControl(SAFE, address(0xBA05E));
+        _deployLine(); // a new Portal wired to the fresh LineControl
+        assertTrue(portal.wired());
+        assertTrue(lineControl.launchesPaused());
+        LaunchParams memory p = _params(CREATOR, USDC);
+        _fund(USDC, CREATOR, 1e12);
+        _expectLaunchRevert(p, IArgusV6Portal.LaunchesPaused.selector);
+        vm.prank(address(0xBA05E));
+        vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
+        lineControl.unpause();
+        _expectLaunchRevert(p, IArgusV6Portal.LaunchesPaused.selector);
+        vm.prank(SAFE);
+        lineControl.unpause();
+        address token = _launch(p, CREATOR);
+        assertTrue(portal.isPortal9Launch(token));
     }
 
     function _assertOpeningBuyLog(Vm.Log[] memory logs, address token, uint256 quoteIn, uint256 out) internal view {

@@ -149,6 +149,9 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
         reg.setPricePools(EURC, specs, 25);
         vm.stopPrank();
         lineControl = new ArgusV6LineControl(SAFE, address(0));
+        // Delta D1 (I9): a new LineControl starts paused; the Safe opens launches (this fixture's §10 step 4).
+        vm.prank(SAFE);
+        lineControl.unpause();
         router = new ArgusV6FeeRouter(SAFE, PM, BUYBACK, TEAM);
         creatorRegistry = new MockP1dCreatorRegistry();
         desk = new MockP1dTakeoverDesk();

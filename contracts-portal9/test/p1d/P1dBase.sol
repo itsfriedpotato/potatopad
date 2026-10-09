@@ -141,6 +141,9 @@ abstract contract P1dBase is Test {
         );
         reg = new ArgusV6QuoteRegistry(SAFE, address(0));
         lineControl = new ArgusV6LineControl(SAFE, address(0));
+        // Delta D1 (I9): a new LineControl starts paused; the Safe opens launches (this fixture's §10 step 4).
+        vm.prank(SAFE);
+        lineControl.unpause();
         router = new ArgusV6FeeRouter(SAFE, IPoolManager(address(pm)), BUYBACK, TEAM);
         reader = new MockKindReader(MOCK_TWAP, false);
         creatorRegistry = new MockP1dCreatorRegistry();

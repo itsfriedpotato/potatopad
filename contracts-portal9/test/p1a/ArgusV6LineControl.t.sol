@@ -22,6 +22,38 @@ contract ArgusV6LineControlTest is Test {
 
     function setUp() public {
         lc = new ArgusV6LineControl(SAFE, PAUSER);
+        // Delta D1 (I9): it starts paused (test_DeltaD1_I9_constructorStartsPaused); the R-LC-1 cases below start from
+        // an open line, so the Safe unpauses first.
+        vm.prank(SAFE);
+        lc.unpause();
+    }
+
+    /// @notice Delta D1 (I9, owner ruling 2026-10-08): a fresh LineControl has launches PAUSED and says so in the
+    ///         constructor's `LaunchesPausedSet(false, true, deployer)` (the setters' old -> new semantics, R-LC-4). A
+    ///         Portal wired to it refuses every launch until the Safe unpauses (ArgusV6PortalTest.test_DeltaD1_I9_*);
+    ///         the pauser cannot unpause.
+    function test_DeltaD1_I9_constructorStartsPaused() public {
+        vm.recordLogs();
+        ArgusV6LineControl fresh = new ArgusV6LineControl(SAFE, PAUSER);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertTrue(fresh.launchesPaused(), "starts paused");
+        bool seen;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].topics[0] == IArgusV6LineControl.LaunchesPausedSet.selector) {
+                (bool o, bool n) = abi.decode(logs[i].data, (bool, bool));
+                assertFalse(o, "old: the zero default");
+                assertTrue(n, "new: paused");
+                assertEq(address(uint160(uint256(logs[i].topics[1]))), address(this), "by: the deployer");
+                seen = true;
+            }
+        }
+        assertTrue(seen, "the constructor emits LaunchesPausedSet");
+        vm.prank(PAUSER);
+        vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
+        fresh.unpause();
+        vm.prank(SAFE);
+        fresh.unpause();
+        assertFalse(fresh.launchesPaused());
     }
 
     function test_constructor_rejectsZeroSafe() public {

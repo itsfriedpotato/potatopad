@@ -28,10 +28,14 @@ contract ArgusV6LineControl is IArgusV6LineControl, ArgusV6SafeOwned {
     uint256 public launchFee; // R-LC-5 default 0
     mapping(address factory => DexFactory) internal _dexFactories;
 
+    /// @dev Delta D1 (I9): launches start PAUSED; only the Safe's `unpause` opens them. Every initial value is emitted
+    ///      as old -> new from the zero default, as the setters do (R-LC-4); `by` is the deploying address.
     constructor(address safe_, address pauser_) ArgusV6SafeOwned(safe_) {
         pauser = pauser_;
+        launchesPaused = true;
         emit PauserSet(address(0), pauser_);
         emit TreasuryBpsSet(0, 3_000);
+        emit LaunchesPausedSet(false, true, msg.sender);
     }
 
     // ---------------------------------------------------------------- R-LC-1

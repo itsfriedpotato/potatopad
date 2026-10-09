@@ -26,7 +26,8 @@ interface IArgusV6LineControl {
     error DexFactoryKindUnchanged(address factory, VenueKind kind);
 
     // ---------------------------------------------------------------- events (R-LC-4: old and new values)
-    /// @notice R-LC-1. Emitted by every `pause()` / `unpause()`, also when the value does not change.
+    /// @notice R-LC-1. Emitted by every `pause()` / `unpause()`, also when the value does not change, and once by the
+    ///         constructor (`false -> true`, `by` = the deployer; Delta D1, I9).
     event LaunchesPausedSet(bool oldPaused, bool newPaused, address indexed by);
     event PauserSet(address indexed oldPauser, address indexed newPauser);
     event TreasuryBpsSet(uint16 oldBps, uint16 newBps);
@@ -37,7 +38,7 @@ interface IArgusV6LineControl {
     event DexFactoryKindCorrected(address indexed factory, VenueKind oldKind, VenueKind newKind);
 
     // ---------------------------------------------------------------- R-LC-1
-    /// @notice Affects only `Portal.launch` (I-13).
+    /// @notice Affects only `Portal.launch` (I-13). Delta D1 (I9): true from construction until the Safe unpauses.
     function launchesPaused() external view returns (bool);
     /// @notice Safe or pauser.
     function pause() external;
