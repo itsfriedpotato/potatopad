@@ -38,6 +38,8 @@ export interface ReceiptLike {
   status: string; // "0x1" | "0x0"
   blockNumber: string;
   logs: { address: string; topics: string[]; data?: string }[];
+  /** Day-one D1 item 2: revert reason/data captured from a reverting simulation, for alert payloads. */
+  revert?: string;
 }
 
 export interface VerifyResult {

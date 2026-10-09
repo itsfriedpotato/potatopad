@@ -36,8 +36,18 @@ export class P9Simulator implements ActionSimulator {
             throw Error('missing simulation status');
         if (call.status === '0x1' && !Array.isArray(call.logs))
             throw Error('missing simulation logs');
-        return { status: call.status, blockNumber: block.number, logs: call.status === '0x1' ? call.logs! : [] };
+        // Day-one D1 item 2: keep the reverting call's error so a repeated crank failure can report revert data.
+        const revert = call.status === '0x0' && call.error !== undefined ? revertText(call.error) : undefined;
+        return { status: call.status, blockNumber: block.number, logs: call.status === '0x1' ? call.logs! : [], ...(revert !== undefined ? { revert } : {}) };
     }
+}
+
+/** Day-one D1 item 2: a compact, bounded string for a simulation revert (code/message/data), for alert payloads. */
+function revertText(error: unknown): string {
+    const e = error as { code?: unknown; message?: unknown; data?: unknown };
+    if (e && typeof e === 'object')
+        return JSON.stringify({ code: e.code, message: e.message, data: e.data }).slice(0, 512);
+    return String(error).slice(0, 512);
 }
 
 /** Production sender plugin. Re-checks actual execution at the final signed gas. */

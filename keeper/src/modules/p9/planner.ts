@@ -7,6 +7,8 @@ import type { Launch } from './read.ts';
 import { P9Store } from './persistence.ts';
 import { p9Action, verifyP9 } from './receipts.ts';
 import type { OutcomeDetail } from './receipts.ts';
+import { raiseAlert } from '../../core/alerts/index.ts';
+import { nullLogger } from '../../core/log/index.ts';
 export interface P9Addresses {
     executor: Address;
     router: Address;
@@ -117,12 +119,27 @@ export class P9Planner {
             const action = p9Action(kind, this.addresses.executor, [l.token], `${l.token}:${kind}`, { token: l.token });
             const simulation = await this.simulator.simulate(action, wallet, block);
             const verdict = verifyP9(simulation, action.proof, action.kind);
-            if (verdict.verdict === 'proved')
+            if (verdict.verdict === 'proved') {
                 out.push(action);
+                this.store.clearCrankSimFail(l.token, group);
+            }
             else {
                 const detail = (verdict.details as OutcomeDetail[] | undefined)?.find(d => d.status === 'skipped');
-                if (detail?.reason !== undefined)
+                if (detail?.reason !== undefined) {
+                    // A known skip reason is a durable explanation, not a failure: reschedule and clear the streak.
                     this.reschedule(l.token, group, detail.reason, block, last, levels[group], levels[group + 2]!);
+                    this.store.clearCrankSimFail(l.token, group);
+                }
+                else {
+                    // Day-one D1 item 2: a crank whose simulation reverts (or proves nothing) with NO skip reason
+                    // used to be dropped silently. Back it off instead of re-simulating every pass, and once it
+                    // has failed twice in a row raise an alert carrying the token, crank group and revert data.
+                    const fails = this.store.recordCrankSimFail(l.token, group, block);
+                    this.store.schedule(l.token, group, block + this.policy.rateBlocks, `SIM-FAIL x${fails} backoff`);
+                    if (fails >= 2)
+                        raiseAlert(this.store.store, nullLogger, `reverted:${l.token}:${group}`, 'warn',
+                            { token: l.token, group, fails, revert: simulation.revert ?? null, verdict: verdict.verdict, unproved: verdict.unproved }, Date.now());
+                }
             }
         }
         if (state.bucketState![4] > 0n) {

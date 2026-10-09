@@ -120,6 +120,17 @@ export class P9Store {
     schedule(token: Address, group: 0 | 1, next: bigint, reason: string): void {
         this.store.db.run('INSERT INTO p9_groups(token,group_id,next_block,reason) VALUES(?,?,?,?) ON CONFLICT(token,group_id) DO UPDATE SET next_block=excluded.next_block,reason=excluded.reason', token.toLowerCase(), group, number(next), reason);
     }
+    /** Day-one D1 item 2: consecutive crank simulation failures per (token, group). Returns the new count. */
+    recordCrankSimFail(token: Address, group: 0 | 1, block: bigint): number {
+        const key = `p9:crank-simfail:${token.toLowerCase()}:${group}`;
+        const prev = this.store.db.get<{ value: string }>('SELECT value FROM keeper_runtime WHERE key=?', key);
+        const count = (prev ? Number(JSON.parse(prev.value).count) : 0) + 1;
+        this.store.db.run('INSERT INTO keeper_runtime(key,value,at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,at=excluded.at', key, JSON.stringify({ count, block: number(block) }), Date.now());
+        return count;
+    }
+    clearCrankSimFail(token: Address, group: 0 | 1): void {
+        this.store.db.run('DELETE FROM keeper_runtime WHERE key=?', `p9:crank-simfail:${token.toLowerCase()}:${group}`);
+    }
     /** Day-one D1 item 1: per-quote re-emit floor for the refreshBondPrice insurance duty (keeper_runtime kv). */
     bondRefreshDue(quote: Address, block: bigint): boolean {
         const row = this.store.db.get<{ value: string }>('SELECT value FROM keeper_runtime WHERE key=?', `p9:bond-refresh:${quote.toLowerCase()}`);
