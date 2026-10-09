@@ -41,9 +41,15 @@ import { createP9Runtime } from "../modules/p9/runtime.ts";
 import { dispatchP9Plan } from "../modules/p9/dispatch.ts";
 import { bindCaller, p9Group, P9_GROUPS } from "../modules/p9/receipts.ts";
 import { pruneJournal } from "../core/store/retention.ts";
+import { holderPolicy } from "../modules/holders/runtime.ts";
+import { dividendPushedByHolder } from "../modules/holders/control.ts";
 const cfg = loadConfig(), ops = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? "");
 if (cfg.send && !ops.sendControlFile)
     throw new Error("sending requires a live sendControlFile");
+// Day-one D1 item 4: the crank yields P9 dividend pushes to the holder service only when the holder
+// POLICY actually owns them (policy.p9), not whenever a holderFile merely exists — a holderFile scoped
+// to P6/P7 (p9: false) must not silently strip P9 dividends that nothing else would then claim.
+const p9DividendsByHolder = ops.holderFile ? holderPolicy(ops.holderFile).p9 : false;
 const control = new SendControl(ops.sendControlFile ?? "");
 const log = createLogger({ level: cfg.logLevel });
 const store = Store.open(cfg.dbPath), controller = new AbortController();
@@ -293,7 +299,7 @@ try {
                 let unsent: string[] = [];
                 if (lanesNow.length > 0) {
                     const out = await dispatchP9Plan({
-                        actions: plan.actions.filter(a => !(ops.holderFile && a.kind === "claimDividendsFor")),
+                        actions: plan.actions.filter(a => !dividendPushedByHolder(p9DividendsByHolder, a.kind)),
                         lanes: lanesNow.map(l => ({ wallet: l.wallet, submit: (a: Action) => l.submit(a) })),
                         isPending: inFlight,
                         skip: a => doneAfter(a.targets[0]!, plan.block),
