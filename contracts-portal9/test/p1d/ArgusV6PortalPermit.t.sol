@@ -83,6 +83,30 @@ contract ArgusV6PortalPermitTest is P1dBase, PermitSigning {
         d.signature = _signPermit2(SIGNER_PK, address(portal), t, a, d.nonce, p.deadline, _witness(dg), WITNESS_TYPE_STRING);
     }
 
+    /// @notice Delta D1 (I8b): on both permit paths `openingBuyQuote = 2^256 - 10^21` never reaches the opening buy's
+    ///         cast. The signed total (`seed + openingBuyQuote + fee` on USDC, `maxSeedQuote + openingBuyQuote` on
+    ///         Permit2) fits in 256 bits, so a validly signed permit is accepted as a signature, but the authorization
+    ///         moves the WHOLE total into the Portal before any deploy or swap (R-POR-13), and no holder has it: USDC's
+    ///         `receiveWithAuthorization` reverts `ERC20InsufficientBalance`, Permit2's transfer `TRANSFER_FROM_FAILED`.
+    ///         Nothing moves. (The plain `launch` path reaches the cast: ArgusV6PortalTest.test_DeltaD1_I8b_*.)
+    function test_DeltaD1_I8b_hugeOpeningBuyRejectedBeforeTheCast() public {
+        address[2] memory qs = [USDC, quotes[4]];
+        for (uint256 i; i < 2; ++i) {
+            LaunchParams memory p = _sp(qs[i]);
+            p.openingBuyQuote = type(uint256).max - 1e21 + 1; // 2^256 - 10^21
+            _finalize(p, signer);
+            _fundSigner(qs[i]);
+            PermitData memory d = _permit(p);
+            (, uint256 total) = _digest(p, signer);
+            uint256 bal = IERC20(qs[i]).balanceOf(signer);
+            bytes memory err = qs[i] == USDC
+                ? abi.encodeWithSignature("ERC20InsufficientBalance(address,uint256,uint256)", signer, bal, total)
+                : abi.encodeWithSignature("Error(string)", "TRANSFER_FROM_FAILED");
+            _relay(p, d, err);
+            assertEq(IERC20(qs[i]).balanceOf(signer), bal, "nothing moved");
+        }
+    }
+
     function _sigError(address quote) internal pure returns (bytes memory) {
         return quote == USDC
             ? abi.encodeWithSelector(MockUsdc3009.InvalidSignature.selector)

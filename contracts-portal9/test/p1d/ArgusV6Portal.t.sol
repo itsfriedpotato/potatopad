@@ -18,6 +18,7 @@ import {ArgusV6TaxHook} from "../../src/ArgusV6TaxHook.sol";
 import {ArgusV6PriceMath} from "../../src/libraries/ArgusV6PriceMath.sol";
 import {ArgusV6Fees} from "../../src/libraries/ArgusV6Fees.sol";
 import {IArgusV6Portal} from "../../src/interfaces/IArgusV6Portal.sol";
+import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {IArgusV6TaxHook} from "../../src/interfaces/IArgusV6TaxHook.sol";
 import {
     LaunchParams, LaunchRecord, PayoutConfig, PayoutMode, SplitLeg, PricePoolSpec, Lane
@@ -499,6 +500,43 @@ contract ArgusV6PortalTest is P1dBase {
             assertEq(IERC20(token).balanceOf(RECIPIENT), out);
             _assertOpeningBuyLog(vm.getRecordedLogs(), token, 3_000e18, out);
         }
+    }
+
+    /// @notice Delta D1 (I8b, owner ruling 2026-10-08): the opening buy's `-amountIn` is a checked `SafeCast.toInt256`.
+    ///         On the plain `launch` path nothing rejects `openingBuyQuote = 2^256 - 10^21` before the cast (the launcher
+    ///         is funded, the seed buy runs): before D1 `-int256(q)` wrapped to +10^21, an exact-OUTPUT buy of 10^21
+    ///         token units with `OpeningBuy.quoteIn = q` (false). It now reverts at the cast,
+    ///         `SafeCastOverflowedUintToInt(q)`; the permit paths reject it earlier (ArgusV6PortalPermit). A normal
+    ///         opening buy still emits the exact `quoteIn`.
+    function test_DeltaD1_I8b_openingBuyAmountIsCheckedCast() public {
+        address q = quotes[4];
+        uint256 huge = type(uint256).max - 1e21 + 1; // 2^256 - 10^21
+        LaunchParams memory p = _params(CREATOR, q);
+        p.openingBuyQuote = huge;
+        p.openingBuyRecipient = RECIPIENT;
+        _finalize(p, CREATOR);
+        _fund(q, CREATOR, 1e40);
+        _fund(USDC, CREATOR, 1e12);
+        _expectLaunchRevert(p, abi.encodeWithSelector(SafeCast.SafeCastOverflowedUintToInt.selector, huge));
+        // The bound itself: 2^255 is the smallest amount that does not cast.
+        p.openingBuyQuote = uint256(type(int256).max) + 1;
+        _expectLaunchRevert(
+            p, abi.encodeWithSelector(SafeCast.SafeCastOverflowedUintToInt.selector, uint256(type(int256).max) + 1)
+        );
+
+        // A normal opening buy: the event carries exactly the quote paid in.
+        p = _params(CREATOR, q);
+        p.openingBuyQuote = 100e18;
+        p.openingBuyRecipient = RECIPIENT;
+        _finalize(p, CREATOR);
+        uint256 before = IERC20(q).balanceOf(CREATOR);
+        vm.recordLogs();
+        address token = _launch(p, CREATOR);
+        uint256 out = IERC20(token).balanceOf(RECIPIENT);
+        assertGt(out, 0);
+        _assertOpeningBuyLog(vm.getRecordedLogs(), token, 100e18, out);
+        (, uint256 seed,,,) = portal.previewTerms(p.quote, p.buyTaxBps, p.sellTaxBps, p.alloc);
+        assertEq(before + 1e40 - IERC20(q).balanceOf(CREATOR), seed + 100e18, "paid exactly the seed + quoteIn");
     }
 
     function _assertOpeningBuyLog(Vm.Log[] memory logs, address token, uint256 quoteIn, uint256 out) internal view {
