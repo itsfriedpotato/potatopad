@@ -76,6 +76,8 @@ interface IArgusV6Portal {
     error NotDeployer();
     error AlreadyWired();
     error WiringMismatch(address counterpart); // the cross-check failed on this contract
+    /// @notice Delta D1 (I8a): two of `wire`'s ten addresses are the same contract (all ten must be distinct).
+    error DuplicateWiredAddress(address addr);
 
     // ---------------------------------------------------------------- events (R-POR-9, PORTAL-06)
     /// @notice Every term of a launch, for indexers (R-POR-9; v2.5 adds the price used and the fee paid).

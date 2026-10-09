@@ -213,6 +213,59 @@ contract ArgusV6PortalWiringTest is P1dBase {
         _wireExpect(f, n, _mismatch(address(0xC0DE1E55)));
     }
 
+    /// @notice Delta D1 (I8a, owner ruling 2026-10-08): `wire` requires its ten addresses to be pairwise distinct and
+    ///         names the repeated one (`DuplicateWiredAddress`), before any cross-check. The ruling's case (the lock
+    ///         vault is the TakeoverDesk) and every one of the 45 pairs revert; a correct wiring still wires and launches.
+    function test_DeltaD1_I8a_wireRefusesDuplicateAddresses() public {
+        Fresh memory f = _fresh();
+        PortalWiring memory w = _w(f);
+        w.lockVault = w.takeoverDesk;
+        _wireExpect(f, w, abi.encodeWithSelector(IArgusV6Portal.DuplicateWiredAddress.selector, address(f.dk)));
+
+        for (uint256 i; i < 10; ++i) {
+            for (uint256 j = i + 1; j < 10; ++j) {
+                PortalWiring memory d = _w(f);
+                address a = _slot(d, i);
+                _setSlot(d, j, a);
+                _wireExpect(f, d, abi.encodeWithSelector(IArgusV6Portal.DuplicateWiredAddress.selector, a));
+            }
+        }
+        assertFalse(f.portal.wired(), "nothing wired by a refused call");
+
+        // The correct wiring (all ten distinct) wires; the base line (wired the same way in setUp) launches.
+        vm.prank(DEPLOYER);
+        f.portal.wire(_w(f));
+        assertTrue(f.portal.wired());
+        address token = _launch(_params(CREATOR, USDC), CREATOR);
+        assertTrue(portal.isPortal9Launch(token), "a correct wiring still launches");
+    }
+
+    function _slot(PortalWiring memory w, uint256 k) internal pure returns (address) {
+        if (k == 0) return w.tokenFactory;
+        if (k == 1) return w.partsFactory;
+        if (k == 2) return w.hookFactory;
+        if (k == 3) return w.laneExecutor;
+        if (k == 4) return w.creatorRegistry;
+        if (k == 5) return w.takeoverDesk;
+        if (k == 6) return w.identityClaims;
+        if (k == 7) return w.lockVault;
+        if (k == 8) return w.basketFactory;
+        return w.zap;
+    }
+
+    function _setSlot(PortalWiring memory w, uint256 k, address a) internal pure {
+        if (k == 0) w.tokenFactory = a;
+        if (k == 1) w.partsFactory = a;
+        if (k == 2) w.hookFactory = a;
+        if (k == 3) w.laneExecutor = a;
+        if (k == 4) w.creatorRegistry = a;
+        if (k == 5) w.takeoverDesk = a;
+        if (k == 6) w.identityClaims = a;
+        if (k == 7) w.lockVault = a;
+        if (k == 8) w.basketFactory = a;
+        if (k == 9) w.zap = a;
+    }
+
     /// @dev Builder addition (v2.13 Q-D2): the BasketFactory must answer `isBasket` - every `isReserved` calls it - and
     ///      `isBasket(0)` must be false.
     function _checkBasketFactory(Fresh memory f) internal {

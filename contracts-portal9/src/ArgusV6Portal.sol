@@ -219,6 +219,25 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
                 || w.identityClaims == address(0) || w.lockVault == address(0) || w.basketFactory == address(0)
                 || w.zap == address(0)
         ) revert ZeroAddress();
+        // Delta D1 (I8a): the ten wired addresses are pairwise distinct (e.g. a lock vault that is also the TakeoverDesk
+        // would merge two exclusions and two write surfaces into one contract).
+        address[10] memory all = [
+            w.tokenFactory,
+            w.partsFactory,
+            w.hookFactory,
+            w.laneExecutor,
+            w.creatorRegistry,
+            w.takeoverDesk,
+            w.identityClaims,
+            w.lockVault,
+            w.basketFactory,
+            w.zap
+        ];
+        for (uint256 i = 1; i < 10; ++i) {
+            for (uint256 j; j < i; ++j) {
+                if (all[i] == all[j]) revert DuplicateWiredAddress(all[i]);
+            }
+        }
         // v2.13 (Q-D3), the full cross-check: `portal()` on the factories, lane executor, CreatorRegistry, TakeoverDesk
         // and IdentityClaims.
         address[7] memory bound = [
