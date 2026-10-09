@@ -20,6 +20,12 @@ export interface P9Policy {
     rateBlocks: bigint;
     bucketWindow: bigint;
     creatorEpochPage: number;
+    /**
+     * Day-one D1 item 1: optional insurance duty. Present only when the operator turns it on
+     * (config `params.bondRefresh.enabled: true`); undefined means the duty never emits anything.
+     * `cadenceBlocks` is the per-quote re-emit floor and is validated < 120 blocks by config.
+     */
+    bondRefresh?: { cadenceBlocks: bigint } | undefined;
 }
 /** Mandatory execution simulation with logs. eth_call returning 0x alone cannot distinguish a skip. */
 export interface ActionSimulator {
@@ -157,6 +163,35 @@ export class P9Planner {
                 out.push(p9Action('claimDividendsFor', l.escrow, [holder], `${l.token}:dividend:${holder}`, { holder, caller: wallet }));
         });
         return out;
+    }
+    /**
+     * Day-one D1 item 1: QuoteRegistry.refreshBondPrice(quote) insurance duty. Emits at most one refresh
+     * per pass, and only when ALL hold: the duty is enabled (policy.bondRefresh set), the launch's quote is
+     * NOT a USD quote (a USD quote never needs a USD bond-price refresh), the launch has not bonded yet, its
+     * reference tick is within the hook's own BOND_NEAR_TICKS band of the bond tick, and the per-quote cadence
+     * floor (< 120 blocks) has elapsed. The simulation in plan() is still authoritative: a refresh that would
+     * not change the stored price simulates to (0,false), emits no BondPriceUpdated, and is refused there — so
+     * this never sends a no-op. Defaults OFF; turning it on is config only.
+     */
+    async bondRefresh(l: Launch, block: bigint): Promise<SendAction[]> {
+        const cfg = this.policy.bondRefresh;
+        if (!cfg || !this.store.bondRefreshDue(l.quote, block))
+            return [];
+        if (await this.reader.call<boolean>('QuoteRegistry', this.addresses.quoteRegistry, 'isUsd', [l.quote], block))
+            return [];
+        if (await this.reader.call<boolean>('TaxHook', l.hook, 'bonded', [], block))
+            return [];
+        const [live, refTick, near] = await Promise.all([
+            this.reader.call<readonly [number, bigint]>('TaxHook', l.hook, 'bondTickLive', [], block),
+            this.reader.call<number>('TaxHook', l.hook, 'effectiveRefTick', [], block),
+            this.reader.call<bigint>('TaxHook', l.hook, 'BOND_NEAR_TICKS', [], block),
+        ]);
+        const bondTick = live[0];
+        // Symmetric band around the bond tick; the hook publishes the exact width (BOND_NEAR_TICKS).
+        if (BigInt(Math.abs(bondTick - refTick)) > (near < 0n ? -near : near))
+            return [];
+        this.store.scheduleBondRefresh(l.quote, block + cfg.cadenceBlocks);
+        return [p9Action('refreshBondPrice', this.addresses.quoteRegistry, [l.quote], `registry:refreshBondPrice:${l.quote}`, { quote: l.quote })];
     }
     /** Bounded epoch pages; caller rotates the returned cursor forever so closed epochs remain claimable. */
     async creators(l: Launch, wallet: Address, block: bigint, startEpoch: bigint) {

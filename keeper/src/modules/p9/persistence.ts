@@ -120,4 +120,12 @@ export class P9Store {
     schedule(token: Address, group: 0 | 1, next: bigint, reason: string): void {
         this.store.db.run('INSERT INTO p9_groups(token,group_id,next_block,reason) VALUES(?,?,?,?) ON CONFLICT(token,group_id) DO UPDATE SET next_block=excluded.next_block,reason=excluded.reason', token.toLowerCase(), group, number(next), reason);
     }
+    /** Day-one D1 item 1: per-quote re-emit floor for the refreshBondPrice insurance duty (keeper_runtime kv). */
+    bondRefreshDue(quote: Address, block: bigint): boolean {
+        const row = this.store.db.get<{ value: string }>('SELECT value FROM keeper_runtime WHERE key=?', `p9:bond-refresh:${quote.toLowerCase()}`);
+        return !row || BigInt(JSON.parse(row.value).next_block) <= block;
+    }
+    scheduleBondRefresh(quote: Address, next: bigint): void {
+        this.store.db.run('INSERT INTO keeper_runtime(key,value,at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,at=excluded.at', `p9:bond-refresh:${quote.toLowerCase()}`, JSON.stringify({ next_block: number(next) }), Date.now());
+    }
 }

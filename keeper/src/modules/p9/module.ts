@@ -200,11 +200,11 @@ export class P9Module {
         }>('SELECT next_epoch FROM p9_epoch_cursors WHERE token=?', l.token.toLowerCase());
         // O-4 (step 3b): the duties read independently, so their reads go out together and are batched; the
         // candidate order is the same as when they ran one after another.
-        const [creators, cranks, dividends, treasury, desk, singletons, marks] = await Promise.all([
+        const [creators, cranks, dividends, treasury, desk, singletons, marks, bonds] = await Promise.all([
             p.creators(l, wallet, block, BigInt(row?.next_epoch ?? '0')), p.cranks(l, wallet, block), p.dividends(l, wallet, block, p.store.holders(l.token)),
-            p.treasury(l, block), p.desk(l, block, timestamp), p.singletonActions(block), p.markPools(pools, block),
+            p.treasury(l, block), p.desk(l, block, timestamp), p.singletonActions(block), p.markPools(pools, block), p.bondRefresh(l, block),
         ]);
-        const candidates = [...cranks, ...dividends, ...creators.actions, ...treasury, ...desk, ...singletons, ...marks];
+        const candidates = [...cranks, ...dividends, ...creators.actions, ...treasury, ...desk, ...singletons, ...marks, ...bonds];
         const actions: SendAction[] = [], refused: {
             target: string;
             reason: string;
