@@ -221,15 +221,25 @@ try {
                     error => raiseAlert(store, log, "registry-quarantine-clear:p9", "warn", { error: alertText(error) }));
                 // Factory discovery only feeds markPool candidates: a refused pair must not stop planning.
                 await scanP9Factories(store, log, p9.factories, block);
-                // Step 3b (D-3): every plan and every final-gas preflight needs eth_simulateV1. If no endpoint serves it,
-                // P9 stops planning and sending cleanly with one critical alert (not a per-launch storm, not a generic
-                // warn); discovery above keeps the census fresh, and the endpoints are re-probed every minute.
-                if (!rpc.supports("eth_simulateV1") && !(await rpc.recheckSimulate())) {
-                    raiseAlert(store, log, "rpc:simulate-unsupported", "critical", { endpoints: rpc.snapshot().map(e => ({ endpoint: e.endpoint, state: e.state, simulate: e.caps.simulate, unsupported: e.unsupported })),
-                        note: "no RPC endpoint serves eth_simulateV1 (method not found). P9 needs it for every plan and every final-gas preflight: P9 planning and sends are stopped until an endpoint serves it. Add or switch to an endpoint that supports it." });
-                    return;
-                }
-                resolveAlert(store, "rpc:simulate-unsupported");
+                // Day-one D1 item 6: eth_simulateV1 is needed for every plan and final-gas preflight. When no
+                // endpoint serves it (-32601 everywhere) P9 no longer halts: the P9 simulator falls back to
+                // eth_call per call (spec §8.4) and keeps planning/sending in degraded mode. Raise CRITICAL that
+                // the fallback is active (sends gated on a non-reverting eth_call, not proven logs); resolve it
+                // once a serving endpoint returns. Endpoints are re-probed every minute.
+                if (!rpc.supports("eth_simulateV1") && !(await rpc.recheckSimulate()))
+                    raiseAlert(store, log, "rpc:simulate-fallback", "critical", { endpoints: rpc.snapshot().map(e => ({ endpoint: e.endpoint, state: e.state, simulate: e.caps.simulate, unsupported: e.unsupported })),
+                        note: "no RPC endpoint serves eth_simulateV1 (method not found). P9 is running on the degraded eth_call fallback (spec §8.4): sends are gated on a non-reverting eth_call, not on proven semantic logs. Add or switch to an endpoint that serves eth_simulateV1." });
+                else
+                    resolveAlert(store, "rpc:simulate-fallback");
+                // Day-one D1 item 6: an endpoint that answers eth_simulateV1 with an error OTHER than -32601
+                // reports caps.simulate "unknown" and otherwise only produces per-launch plan errors. Surface it
+                // once as a top-level alert instead of a silent per-launch warn.
+                const simErr = rpc.snapshot().filter(e => e.state === "active" && e.caps.simulate === "unknown");
+                if (simErr.length)
+                    raiseAlert(store, log, "rpc:simulate-error", "warn", { endpoints: simErr.map(e => ({ endpoint: e.endpoint, state: e.state })),
+                        note: "an endpoint answered eth_simulateV1 with an error other than method-not-found; P9 simulations through it fail. Check its eth_simulateV1 support." });
+                else
+                    resolveAlert(store, "rpc:simulate-error");
                 const launches = p9.store.launches();
                 setRuntime(store, "p9:head", Number(block));
                 setRuntime(store, "p9:discovered-at", Date.now());

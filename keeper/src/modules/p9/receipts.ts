@@ -70,6 +70,11 @@ export function verifyP9(receipt: ReceiptLike, proof: ProofRequirement[], kind: 
         return { verdict: 'no-proof', proved: [], unproved: [] };
     if (receipt.status !== '0x1')
         return { verdict: 'reverted', proved: [], unproved: targets };
+    // Day-one D1 item 6: a non-reverting eth_call fallback receipt (no endpoint serves eth_simulateV1) has no
+    // logs to prove against. Spec §8.4 permits accepting it as proof; the crank raises a CRITICAL alert that the
+    // fallback is active. Only the P9 simulator ever sets this flag — chain receipts cannot reach this branch.
+    if (receipt.fallback === true)
+        return { verdict: 'proved', proved: [...targets], unproved: [], details: targets.map(t => ({ target: t, status: 'eth_call-fallback' })) };
     const proved: string[] = [], details: OutcomeDetail[] = [];
     const used = new Set<number>();
     for (const p of proof) {
