@@ -25,6 +25,9 @@ function executionRevert(e: unknown): boolean {
 export class P9Simulator implements ActionSimulator {
     readonly rpc: ReadRpc;
     readonly maxGas: bigint;
+    /** Day-one D1 follow-up: true once this simulator has had to use the eth_call fallback; cleared when a
+     * real eth_simulateV1 answers again. Read by the planner/module to guard against re-sending silent no-ops. */
+    fallbackActive = false;
     constructor(rpc: ReadRpc, maxGas: bigint) { if (maxGas <= 0n)
         throw Error('positive gas ceiling required'); this.rpc = rpc; this.maxGas = maxGas; }
     async simulate(action: Action, from: Address, parent: bigint): Promise<ReceiptLike> {
@@ -55,6 +58,7 @@ export class P9Simulator implements ActionSimulator {
             throw Error('missing simulation status');
         if (call.status === '0x1' && !Array.isArray(call.logs))
             throw Error('missing simulation logs');
+        this.fallbackActive = false; // a real eth_simulateV1 answered: no longer degraded.
         // Day-one D1 item 2: keep the reverting call's error so a repeated crank failure can report revert data.
         const revert = call.status === '0x0' && call.error !== undefined ? revertText(call.error) : undefined;
         return { status: call.status, blockNumber: block.number, logs: call.status === '0x1' ? call.logs! : [], ...(revert !== undefined ? { revert } : {}) };
@@ -66,6 +70,7 @@ export class P9Simulator implements ActionSimulator {
      * error (endpoint down, bad body) throws so the launch is isolated like a normal RPC failure.
      */
     async #viaCall(action: Action, from: Address, parent: bigint): Promise<ReceiptLike> {
+        this.fallbackActive = true; // degraded: eth_call cannot return proving logs (item 6 / no-op guard).
         const next = `0x${(parent + 1n).toString(16)}`;
         try {
             await this.rpc.request<unknown>('eth_call', [{ from, to: action.to, data: action.data, value: '0x0', gas: `0x${this.maxGas.toString(16)}` }, `0x${parent.toString(16)}`]);

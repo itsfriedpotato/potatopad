@@ -35,6 +35,8 @@ export interface P9Policy {
 /** Mandatory execution simulation with logs. eth_call returning 0x alone cannot distinguish a skip. */
 export interface ActionSimulator {
     simulate(action: SendAction, from: Address, block: bigint): Promise<ReceiptLike>;
+    /** Day-one D1 follow-up: true while this simulator is on the eth_call fallback (no proving logs available). */
+    fallbackActive?: boolean;
 }
 export interface PoolCandidate {
     token: Address;
@@ -119,6 +121,11 @@ export class P9Planner {
                 continue;
             }
             const kind = group === 0 ? 'crankBuy' : 'crankLiquidity';
+            // Day-one D1 follow-up: while the eth_call fallback is active, a target that returned a silent no-op
+            // on chain is held off until its backoff expires — the fallback cannot tell a skip from real work,
+            // so without this the same no-op crank would be re-sent every pass. Outside fallback this is a no-op.
+            if (this.simulator.fallbackActive && !this.store.noopBackoffDue(l.token, kind, block))
+                continue;
             const action = p9Action(kind, this.addresses.executor, [l.token], `${l.token}:${kind}`, { token: l.token });
             const simulation = await this.simulator.simulate(action, wallet, block);
             const verdict = verifyP9(simulation, action.proof, action.kind);
