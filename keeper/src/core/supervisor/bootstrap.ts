@@ -15,6 +15,7 @@ import { accessSync, constants, readdirSync, readFileSync, statSync } from "node
 import type { Logger } from "../log/index.ts";
 import { OperatorConfigError, operationsConfig, webhook } from "./config.ts";
 import type { OperationsConfig } from "./config.ts";
+import { notifyDirect } from "../alerts/engine.ts";
 import { rawKeyProblems } from "../signer/env.ts";
 
 export const BOOTSTRAP_ENV = "KEEPER_BOOTSTRAP";
@@ -123,6 +124,16 @@ export const BOOTSTRAP_STEPS = [
 /** Day-one D1 item 7: bootstrap forces SEND=0 and runs nothing — a silent stop. Said once, loud, for Telegram. */
 export const BOOTSTRAP_ALERT = "keeper is in BOOTSTRAP mode: KEEPER_SEND is forced to 0 and NOTHING is running (no crank, API, holder or ledger). It stays up only so files can be placed. Delete the KEEPER_BOOTSTRAP variable (setting it to 0 is not enough) and redeploy to leave this mode.";
 
+/** Day-one D1 item 7: build a direct Telegram/Discord notifier from the bootstrap env, or undefined if the
+ * webhook config is absent or not yet valid (then the log warning is the only channel). Reads config, which
+ * is bootstrap's own job (service.ts stays config-free before entering bootstrap, per H-1). */
+function defaultBootstrapNotify(env: NodeJS.ProcessEnv): ((message: string) => Promise<void>) | undefined {
+  try {
+    const hook = webhook(operationsConfig(env.KEEPER_OPERATIONS_FILE ?? ""));
+    return hook ? (message: string) => notifyDirect(hook, message) : undefined;
+  } catch { return undefined; }
+}
+
 /**
  * Stay up with nothing running until `signal` aborts. Logs the steps once, then the report at start
  * and whenever it changes (checked every `intervalMs`). Day-one D1 item 7: bootstrap also alerts through
@@ -132,7 +143,10 @@ export const BOOTSTRAP_ALERT = "keeper is in BOOTSTRAP mode: KEEPER_SEND is forc
 export async function runBootstrap(env: NodeJS.ProcessEnv, opts: { signal: AbortSignal; log: Logger; intervalMs?: number; notify?: ((message: string) => void | Promise<void>) | undefined }): Promise<void> {
   const { signal, log } = opts;
   log.warn("keeper bootstrap mode", { steps: BOOTSTRAP_STEPS, ...(env.KEEPER_SEND === "1" ? { ignored: "KEEPER_SEND=1 has no effect in bootstrap mode" } : {}) });
-  const alert = () => { void (async () => { try { await opts.notify?.(BOOTSTRAP_ALERT); } catch (error) { log.warn("bootstrap alert could not be delivered", { error: safeError(error) }); } })(); };
+  // Day-one D1 item 7: default the channel from the env bootstrap already reads (not from service.ts, which
+  // must enter bootstrap before reading any config). Best effort: a missing/invalid webhook leaves it silent.
+  const notify = opts.notify ?? defaultBootstrapNotify(env);
+  const alert = () => { void (async () => { try { await notify?.(BOOTSTRAP_ALERT); } catch (error) { log.warn("bootstrap alert could not be delivered", { error: safeError(error) }); } })(); };
   let last = "";
   const check = () => {
     alert();

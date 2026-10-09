@@ -1,7 +1,6 @@
 import { chownSync, lstatSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { operationsConfig, webhook } from "../core/supervisor/config.ts";
-import { notifyDirect } from "../core/alerts/engine.ts";
+import { operationsConfig } from "../core/supervisor/config.ts";
 import { childEnvironment } from "../core/supervisor/environment.ts";
 import type { ServiceChild } from "../core/supervisor/service.ts";
 import { superviseServices, drainStopMs } from "../core/supervisor/service.ts";
@@ -39,16 +38,9 @@ if (bootstrapRequested(process.env)) {
   process.env.KEEPER_SEND = "0";
   const stop = new AbortController();
   onShutdownSignals(() => stop.abort());
-  const bootLog = createLogger({ level: "info", base: { process: "keeper-service" } });
-  // Day-one D1 item 7: a silent SEND=0 stop must still be loud on Telegram. Best-effort only — if
-  // operations.json or the webhook file is not placed yet, bootstrap still logs the same notice.
-  let notify: ((message: string) => Promise<void>) | undefined;
-  try {
-    const ops = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? "");
-    const hook = webhook(ops);
-    if (hook) notify = (message: string) => notifyDirect(hook, message);
-  } catch { /* no/invalid webhook config yet: the log notice is the only channel until it is placed */ }
-  await runBootstrap(process.env, { signal: stop.signal, log: bootLog, notify });
+  // Day-one D1 item 7: runBootstrap itself builds a best-effort Telegram/Discord notifier from the env it
+  // already reads for its report, so this branch still reads no config before entering bootstrap (H-1 order).
+  await runBootstrap(process.env, { signal: stop.signal, log: createLogger({ level: "info", base: { process: "keeper-service" } }) });
   process.exit(0);
 }
 const config = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? "");

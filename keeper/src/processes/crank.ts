@@ -83,16 +83,10 @@ try {
     // Day-one D1 item 11: a missing or invalid p9 monitor config raises config-invalid:p9MonitorFile, not a silent crash.
     const monitors = p9 ? createP9MonitorRuntime(p9.module, readConfigFile(store, log, "p9MonitorFile", ops.p9MonitorFile!, JSON.parse)) : undefined;
     const p9Head = p9 && monitors ? new HeadFollower(store, rpc, p9Follower(p9.module, monitors.monitor.policy.identityClaims, () => setRuntime(store, "p9:head-gap", Number(getRuntime(store, "p9:head-gap") ?? 0) + 1))) : undefined;
-    let hook: ReturnType<typeof webhook>;
-    try { hook = webhook(ops); }
-    catch (error) {
-        // G-8: a sending crank must have a working alert channel; fail loud. For a monitor-only keeper,
-        // Day-one D1 item 7: do not crash on a misconfigured webhook. The channel is down, so the alert about
-        // it can only reach the remaining channel — the logs and /healthz — where it must stay visible.
-        if (cfg.send) throw error;
-        raiseAlert(store, log, "alert-channel-down", "critical", { note: "the webhook file is misconfigured; alerts cannot be delivered to Telegram. Visible only on /healthz and in the logs until the webhook file is corrected.", error: alertText(error) });
-        hook = undefined;
-    }
+    // Day-one D1 item 7: a misconfigured webhook is still refused at startup (H-1): webhook() throws and the
+    // crank crash-loops, which shows on /healthz (the remaining channel). A FAILING (but valid) channel is
+    // surfaced separately as alert-delivery-failing in the health check (status.ts).
+    const hook = webhook(ops);
     // G-8: a sending crank with no alert channel would sign with every critical alert going nowhere.
     if (cfg.send && !hook)
         throw new Error("sending requires an alert channel: set webhookFile in operations.json");
