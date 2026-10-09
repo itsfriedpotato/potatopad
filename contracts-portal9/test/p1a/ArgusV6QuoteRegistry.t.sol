@@ -328,12 +328,12 @@ contract ArgusV6QuoteRegistryTest is Test {
     }
 
     /// @notice R-QR-3 (v2.11, dev review C23; §7 row "Set the price-read gas cap"): default 150,000 + 10,000 overhead;
-    ///         `setPriceReadGasCap` is Safe-only, instant, bounded to [120,000, 500,000] inclusive, and emits the old
-    ///         and new values. A repeat of the current value is allowed and emits.
+    ///         `setPriceReadGasCap` is Safe-only, instant, bounded to [150,000, 500,000] inclusive (Delta D1, I5: the
+    ///         floor was 120,000), and emits the old and new values. A repeat of the current value is allowed and emits.
     function test_R_QR_3_priceReadGasCapSetter() public {
         assertEq(reg.priceReadGasCap(), 150_000);
         assertEq(reg.DEFAULT_PRICE_READ_GAS_CAP(), 150_000);
-        assertEq(reg.MIN_PRICE_READ_GAS_CAP(), 120_000);
+        assertEq(reg.MIN_PRICE_READ_GAS_CAP(), 150_000);
         assertEq(reg.MAX_PRICE_READ_GAS_CAP(), 500_000);
         assertEq(reg.PRICE_READ_GAS_OVERHEAD(), 10_000);
 
@@ -341,8 +341,8 @@ contract ArgusV6QuoteRegistryTest is Test {
         vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
         reg.setPriceReadGasCap(200_000);
 
-        uint256[4] memory bad = [uint256(0), 119_999, 500_001, type(uint256).max];
-        for (uint256 i; i < 4; ++i) {
+        uint256[5] memory bad = [uint256(0), 120_000, 149_999, 500_001, type(uint256).max];
+        for (uint256 i; i < 5; ++i) {
             vm.prank(SAFE);
             vm.expectRevert(abi.encodeWithSelector(IArgusV6QuoteRegistry.PriceReadGasCapOutOfRange.selector, bad[i]));
             reg.setPriceReadGasCap(bad[i]);
@@ -350,13 +350,13 @@ contract ArgusV6QuoteRegistryTest is Test {
         assertEq(reg.priceReadGasCap(), 150_000, "a refused value changes nothing");
 
         vm.expectEmit(address(reg));
-        emit IArgusV6QuoteRegistry.PriceReadGasCapSet(150_000, 120_000);
+        emit IArgusV6QuoteRegistry.PriceReadGasCapSet(150_000, 150_000);
         vm.prank(SAFE);
-        reg.setPriceReadGasCap(120_000);
-        assertEq(reg.priceReadGasCap(), 120_000);
+        reg.setPriceReadGasCap(150_000);
+        assertEq(reg.priceReadGasCap(), 150_000);
 
         vm.expectEmit(address(reg));
-        emit IArgusV6QuoteRegistry.PriceReadGasCapSet(120_000, 500_000);
+        emit IArgusV6QuoteRegistry.PriceReadGasCapSet(150_000, 500_000);
         vm.prank(SAFE);
         reg.setPriceReadGasCap(500_000);
         assertEq(reg.priceReadGasCap(), 500_000);
@@ -365,6 +365,23 @@ contract ArgusV6QuoteRegistryTest is Test {
         emit IArgusV6QuoteRegistry.PriceReadGasCapSet(500_000, 500_000);
         vm.prank(SAFE);
         reg.setPriceReadGasCap(500_000);
+    }
+
+    /// @notice Delta D1 (I5, owner ruling 2026-10-08): the floor is 150,000. 149,999 reverts, 150,000 passes, and the
+    ///         default (also the deploy config's `priceReadGasCap`, 150,000) is at or above the floor.
+    function test_DeltaD1_I5_priceReadGasCapFloor150k() public {
+        assertEq(reg.MIN_PRICE_READ_GAS_CAP(), 150_000);
+        assertGe(reg.DEFAULT_PRICE_READ_GAS_CAP(), reg.MIN_PRICE_READ_GAS_CAP(), "the default passes the floor");
+        vm.prank(SAFE);
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6QuoteRegistry.PriceReadGasCapOutOfRange.selector, 149_999));
+        reg.setPriceReadGasCap(149_999);
+        vm.prank(SAFE);
+        reg.setPriceReadGasCap(150_000);
+        assertEq(reg.priceReadGasCap(), 150_000);
+        uint256 dflt = reg.DEFAULT_PRICE_READ_GAS_CAP();
+        vm.prank(SAFE);
+        reg.setPriceReadGasCap(dflt);
+        assertEq(reg.priceReadGasCap(), dflt);
     }
 
     /// @notice R-QR-2 (v2.10): `setRevoked(quote, true)` stops new launches (the flag the Portal checks) and
@@ -1292,10 +1309,11 @@ contract ArgusV6QuoteRegistryGuardTest is Test {
     }
 
     /// @notice R-QR-3 (v2.11, C23): the `gasleft()` guard uses the CURRENT cap. After `setPriceReadGasCap`, the
-    ///         boundary sweep above holds exactly at the new cap, at the floor (120,000) and the ceiling (500,000).
+    ///         boundary sweep above holds exactly at the new cap, at the floor (150,000) and the ceiling (500,000).
     ///         Raised to 300,000: a caller with gas for the OLD default's threshold now reverts the Portal path, and a
-    ///         read that needs ~200,000 gas, left out under the default, now prices. Lowered back to the floor, a
-    ///         caller with gas between the floor's and the default's thresholds is no longer refused.
+    ///         read that needs ~200,000 gas, left out under the default, now prices. Lowered back to the floor, the
+    ///         guard follows it down. Delta D1 (I5): the floor is now the default (150,000), so "lowered to the floor"
+    ///         returns exactly to the default's threshold (it was 120,000, below the default, before D1).
     function test_R_QR_3_guardFollowsNewCap() public {
         uint256 oldThreshold = reg.DEFAULT_PRICE_READ_GAS_CAP() * 64 / 63 + reg.PRICE_READ_GAS_OVERHEAD();
         bytes memory call_ = abi.encodeCall(reg.priceUsd, (QHI));
@@ -1323,17 +1341,26 @@ contract ArgusV6QuoteRegistryGuardTest is Test {
         (, uint256 at) = reg.bondPrice(QHI);
         assertEq(at, 0, "a skipped bond read writes nothing");
 
-        // Lowered to the floor: a caller between the floor's and the default's thresholds is served.
+        // Raised, then lowered back to the floor (= the default since Delta D1): the guard follows it down. A caller
+        // refused under 300,000 but above the floor's threshold is served again.
         vm.revertToState(s0);
         vm.prank(SAFE);
-        reg.setPriceReadGasCap(120_000);
+        reg.setPriceReadGasCap(300_000);
         uint256 s1 = vm.snapshotState();
-        uint256 minOk = _minGasServed(call_, s1);
-        assertLt(minOk, oldThreshold, "the guard follows the lowered cap: served below the default's threshold");
-        assertGt(minOk, uint256(120_000) * 64 / 63 + reg.PRICE_READ_GAS_OVERHEAD(), "never below the floor's");
+        uint256 minRaised = _minGasServed(call_, s1);
+        vm.revertToState(s0);
+        vm.prank(SAFE);
+        reg.setPriceReadGasCap(300_000);
+        uint256 floor = reg.MIN_PRICE_READ_GAS_CAP();
+        vm.prank(SAFE);
+        reg.setPriceReadGasCap(floor);
+        uint256 s2 = vm.snapshotState();
+        uint256 minOk = _minGasServed(call_, s2);
+        assertLt(minOk, minRaised, "the guard follows the lowered cap: served below the raised cap's threshold");
+        assertGt(minOk, uint256(150_000) * 64 / 63 + reg.PRICE_READ_GAS_OVERHEAD(), "never below the floor's");
 
         // The exact boundary holds at the floor, a middle value and the ceiling.
-        uint256[3] memory caps = [uint256(120_000), 300_000, 500_000];
+        uint256[3] memory caps = [uint256(150_000), 300_000, 500_000];
         for (uint256 i; i < 3; ++i) {
             vm.revertToState(s0);
             vm.prank(SAFE);

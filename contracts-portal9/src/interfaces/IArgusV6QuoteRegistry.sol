@@ -74,7 +74,7 @@ interface IArgusV6QuoteRegistry {
     error DuplicatePool();
     /// @notice R-QR-3 gas-starvation guard on the Portal path: `gasleft() < cap * 64/63 + overhead` before a capped read.
     error InsufficientGasForPriceRead();
-    /// @notice R-QR-3 (v2.11): `setPriceReadGasCap` outside [120,000, 500,000].
+    /// @notice R-QR-3 (v2.11): `setPriceReadGasCap` outside [150,000, 500,000] (Delta D1, I5: floor was 120,000).
     error PriceReadGasCapOutOfRange(uint256 cap);
 
     // ---------------------------------------------------------------- events (R-QR-2: old and new values)
@@ -186,7 +186,8 @@ interface IArgusV6QuoteRegistry {
     /// @notice Safe-only, instant (DEC-8). 1-3 pools; `pools[0]` a TWAP venue (R-QR-7). Emits old/new and clears the
     ///         quote's shared bond price (R-QR-4, R-QR-7). Reaches existing launches via the live-USD bond (R-MCAP-7).
     function setPricePools(address quote, PricePoolSpec[] calldata pools, uint16 maxDeviationBps) external;
-    /// @notice R-QR-3 (v2.11, dev review C23): Safe-only, instant, `newCap` in [120,000, 500,000] (default 150,000).
+    /// @notice R-QR-3 (v2.11, dev review C23): Safe-only, instant, `newCap` in [150,000, 500,000] (default 150,000,
+    ///         which is also the floor since Delta D1, I5).
     ///         Emits `PriceReadGasCapSet(old, new)`. The `gasleft()` guard uses the current cap.
     function setPriceReadGasCap(uint256 newCap) external;
     /// @notice The current price-read gas cap per pool (R-QR-3, v2.11).
