@@ -339,6 +339,25 @@ contract ArgusV6TokenTest is P1bBase {
         token.accrueQuoteReward(2_000); // ... and has earned half of this
     }
 
+    /// @notice Delta D1 (I8d): a factory listed with the WRONG kind makes `markPool` through it revert (its stored kind
+    ///         fixes the lookup; here a tick-spacing pool looked up as fee-keyed), so it cannot have been used. After the
+    ///         Safe's one `correctDexFactoryKind`, `markPool` for that venue succeeds.
+    function test_DeltaD1_I8d_markPoolAfterKindCorrection() public {
+        MockDexFactory f = _listed(VenueKind.V3_FEE); // wrong: the venue is CL tick-spacing
+        MockDexPool p = _poolWithRewards(f, 0, 60);
+        vm.expectRevert(ArgusV6Token.PoolNotConfirmed.selector);
+        token.markPool(address(p));
+        assertFalse(token.isExcluded(address(p)));
+
+        vm.prank(SAFE);
+        lineControl.correctDexFactoryKind(address(f), VenueKind.CL_TICKSPACING);
+        uint256 pending = token.pendingOf(address(p));
+        vm.expectEmit(address(token));
+        emit ArgusV6Token.PoolMarked(address(p), address(f), pending);
+        token.markPool(address(p));
+        assertTrue(token.isExcluded(address(p)));
+    }
+
     /// @notice R-TOK-5: each of the four venue kinds confirms its pool by the lookup its stored kind fixes; the pool's
     ///         pending rewards move to `poolForfeitRaw` and it is excluded (I-8); later accruals skip it.
     function test_R_TOK_5_markPoolAllFourKinds() public {

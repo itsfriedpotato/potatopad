@@ -163,7 +163,8 @@ contract ArgusV6LineControlTest is Test {
         assertFalse(ok);
     }
 
-    /// @notice R-LC-3: add-only - a factory cannot be re-added (so its kind cannot be changed) and there is no remove.
+    /// @notice R-LC-3: add-only - a factory cannot be re-added (its kind changes only through the one Safe correction,
+    ///         Delta D1 I8d) and there is no remove.
     function test_R_LC_3_addOnly() public {
         vm.startPrank(SAFE);
         lc.addDexFactory(UNI_V3, VenueKind.V3_FEE);
@@ -184,6 +185,60 @@ contract ArgusV6LineControlTest is Test {
         vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
         vm.prank(PAUSER);
         lc.addDexFactory(UNI_V3, VenueKind.V3_FEE);
+    }
+
+    /// @notice Delta D1 (I8d, owner ruling 2026-10-08, option E): `correctDexFactoryKind` is Safe-only, for an added
+    ///         factory only, to a DIFFERENT kind only, and once per factory; it emits the old and new kind. Other
+    ///         factories keep their own one correction.
+    function test_DeltaD1_I8d_correctDexFactoryKindOnce() public {
+        vm.prank(SAFE);
+        lc.addDexFactory(AERO_LITE, VenueKind.V3_FEE); // the wrong kind
+        assertFalse(lc.dexFactoryCorrected(AERO_LITE));
+
+        // A non-Safe caller (the pauser too).
+        address[2] memory others = [PAUSER, EVE];
+        for (uint256 i; i < 2; ++i) {
+            vm.prank(others[i]);
+            vm.expectRevert(ArgusV6SafeOwned.NotSafe.selector);
+            lc.correctDexFactoryKind(AERO_LITE, VenueKind.CL_TICKSPACING);
+        }
+        vm.startPrank(SAFE);
+        // A factory that was never added.
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6LineControl.DexFactoryNotAdded.selector, UNI_V3));
+        lc.correctDexFactoryKind(UNI_V3, VenueKind.V3_FEE);
+        // The kind it already has.
+        vm.expectRevert(
+            abi.encodeWithSelector(IArgusV6LineControl.DexFactoryKindUnchanged.selector, AERO_LITE, VenueKind.V3_FEE)
+        );
+        lc.correctDexFactoryKind(AERO_LITE, VenueKind.V3_FEE);
+
+        // The correction: once, old and new in the event.
+        vm.expectEmit(address(lc));
+        emit IArgusV6LineControl.DexFactoryKindCorrected(AERO_LITE, VenueKind.V3_FEE, VenueKind.CL_TICKSPACING);
+        lc.correctDexFactoryKind(AERO_LITE, VenueKind.CL_TICKSPACING);
+        (bool ok, VenueKind k) = lc.dexFactories(AERO_LITE);
+        assertTrue(ok);
+        assertEq(uint8(k), uint8(VenueKind.CL_TICKSPACING));
+        assertTrue(lc.dexFactoryCorrected(AERO_LITE));
+
+        // A second correction reverts, to any kind (the original included).
+        VenueKind[4] memory all = [VenueKind.V2, VenueKind.V3_FEE, VenueKind.CL_TICKSPACING, VenueKind.ALGEBRA];
+        for (uint256 i; i < 4; ++i) {
+            vm.expectRevert(abi.encodeWithSelector(IArgusV6LineControl.DexFactoryAlreadyCorrected.selector, AERO_LITE));
+            lc.correctDexFactoryKind(AERO_LITE, all[i]);
+        }
+        (, k) = lc.dexFactories(AERO_LITE);
+        assertEq(uint8(k), uint8(VenueKind.CL_TICKSPACING), "unchanged by the refused calls");
+        // Still add-only: no re-add.
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6LineControl.DexFactoryAlreadyAdded.selector, AERO_LITE));
+        lc.addDexFactory(AERO_LITE, VenueKind.ALGEBRA);
+
+        // Another factory has its own one correction.
+        lc.addDexFactory(UNI_V2, VenueKind.ALGEBRA);
+        lc.correctDexFactoryKind(UNI_V2, VenueKind.V2);
+        (, k) = lc.dexFactories(UNI_V2);
+        assertEq(uint8(k), uint8(VenueKind.V2));
+        vm.stopPrank();
     }
 
     // ---------------------------------------------------------------- R-LC-5

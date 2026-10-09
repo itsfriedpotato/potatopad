@@ -18,6 +18,12 @@ interface IArgusV6LineControl {
     error LaunchFeeAboveCap(uint256 x);
     /// @notice R-LC-3: the set is add-only; a factory is approved once with one kind.
     error DexFactoryAlreadyAdded(address factory);
+    /// @notice Delta D1 (I8d): `correctDexFactoryKind` on a factory that was never added.
+    error DexFactoryNotAdded(address factory);
+    /// @notice Delta D1 (I8d): a factory's kind can be corrected once; this one already was.
+    error DexFactoryAlreadyCorrected(address factory);
+    /// @notice Delta D1 (I8d): the correction names the kind the factory already has.
+    error DexFactoryKindUnchanged(address factory, VenueKind kind);
 
     // ---------------------------------------------------------------- events (R-LC-4: old and new values)
     /// @notice R-LC-1. Emitted by every `pause()` / `unpause()`, also when the value does not change.
@@ -27,6 +33,8 @@ interface IArgusV6LineControl {
     event LaunchFeeSet(uint256 oldFee, uint256 newFee);
     /// @notice R-LC-3 (add-only): the old value is always "not listed", because a second add reverts.
     event DexFactoryAdded(address indexed factory, VenueKind kind);
+    /// @notice Delta D1 (I8d): the one correction of a listed factory's kind.
+    event DexFactoryKindCorrected(address indexed factory, VenueKind oldKind, VenueKind newKind);
 
     // ---------------------------------------------------------------- R-LC-1
     /// @notice Affects only `Portal.launch` (I-13).
@@ -57,4 +65,11 @@ interface IArgusV6LineControl {
     function dexFactories(address factory) external view returns (bool approved, VenueKind kind);
     /// @notice Safe-only, instant, add-only. Approve by address and store the kind; never probe for it.
     function addDexFactory(address factory, VenueKind kind) external;
+    /// @notice Delta D1 (I8d, owner ruling 2026-10-08): Safe-only, instant, ONCE per factory. Replaces the stored
+    ///         kind of an added factory with a different one; there is still no remove. A factory listed with the wrong
+    ///         kind makes every `markPool` through it revert (its kind fixes the factory lookup), so it can never have
+    ///         been used: the "unused" condition holds in the only case this correction exists for. No usage tracking.
+    function correctDexFactoryKind(address factory, VenueKind newKind) external;
+    /// @notice Delta D1 (I8d): whether `factory`'s kind has been corrected (it cannot be again).
+    function dexFactoryCorrected(address factory) external view returns (bool);
 }
