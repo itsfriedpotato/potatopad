@@ -185,9 +185,13 @@ try {
         observe: async () => {
             // G-4: "last successful RPC" progress marker; observations themselves are recorded even with RPC down.
             await rpc.blockNumber().then(() => setRuntime(store, "crank:rpc-ok-at", Date.now()), () => undefined);
+            // Day-one D1 item 8: read the live gas price every observe pass (independent of sends) so a price
+            // above the ceiling is seen even when nothing is sending; the alert then fires after a bounded time.
+            const gasPriceWei = cfg.sender ? await rpc.request<string>("eth_gasPrice", []).then(p => String(BigInt(p)), () => null) : null;
             await refreshBalances(); recordSnapshot(store, { portals: [...(p6?.snapshots() ?? []), ...(p8 ? [p8Snapshot(p8)] : []), ...(p9 ? [p9Snapshot(store, p9.module)] : [])], wallets, dailyBurnUsd: await dailyBurn(store, rpc, cfg.chainId).catch(() => null),
                 // Day-one D1 item 5: cost of one send at the current gas ceiling, for the wallet-low alert.
-                oneSendWei: cfg.sender ? String(cfg.sender.gas.maxGas * cfg.sender.gas.maxGasPriceWei) : null }); },
+                oneSendWei: cfg.sender ? String(cfg.sender.gas.maxGas * cfg.sender.gas.maxGasPriceWei) : null,
+                gasPriceWei, gasCeilingWei: cfg.sender ? String(cfg.sender.gas.maxGasPriceWei) : null }); },
         gas: async () => {
             if (gasManager && hub && ops.hubTopups?.enabled && cfg.sender) {
                 await refreshBalances();

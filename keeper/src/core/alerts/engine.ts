@@ -29,6 +29,10 @@ export function evaluateAlerts(store: Store, log: Logger, s: KeeperStatus, now =
   check("send-success", s.successRate10m !== null && s.successRate10m < .5, 0, { rate: s.successRate10m, samples: s.resolved10m });
   const targets = s.portals.reduce((n, p) => n + p.targets, 0);
   check("send-idle", targets > 0 && (s.lastSuccessfulSendAt === null || now - s.lastSuccessfulSendAt > 900_000), s.lastSuccessfulSendAt === null ? 900_000 : 0, { targets });
+  // Day-one D1 item 8: gas price above the ceiling is surfaced after a bounded time, regardless of send
+  // activity (the crank samples eth_gasPrice every observe pass). This no longer waits on send-idle's 15 min.
+  if (s.gasPriceWei !== null && s.gasPriceWei !== undefined && s.gasCeilingWei !== null && s.gasCeilingWei !== undefined)
+    check("gas-over-ceiling", BigInt(s.gasPriceWei) > BigInt(s.gasCeilingWei), GAS_OVER_CEILING_MS, { gasPriceWei: s.gasPriceWei, gasCeilingWei: s.gasCeilingWei });
   // Stale snapshots cannot clear balance/backlog alerts using old observations.
   if (s.observationsStale) return;
   for (const p of s.portals) {
@@ -84,6 +88,8 @@ export interface DeliveryState { okAt?: number; failingSince?: number | undefine
 export const DELIVERY_KEY = "alerts:delivery";
 /** G-7: a channel failing this long makes the keeper unhealthy (api/status.ts). */
 export const DELIVERY_FAILING_MS = 300_000;
+/** Day-one D1 item 8: gas price above the ceiling for this long alerts, well before send-idle's 15 min. */
+export const GAS_OVER_CEILING_MS = 300_000;
 /** A row a channel refuses this many times (a message it will never take) is parked, with its own critical alert. */
 export const POISON_FAILS = 5;
 const RANK: Record<string, number> = { info: 0, warn: 1, critical: 2 };
