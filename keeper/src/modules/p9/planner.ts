@@ -1,5 +1,6 @@
-import { decodeFunctionResult, encodeFunctionData, parseAbi, zeroAddress } from 'viem';
+import { decodeFunctionResult, encodeFunctionData, parseAbi, toEventSelector, zeroAddress } from 'viem';
 import type { Address, Hex, Abi } from 'viem';
+import { event } from './abi.ts';
 import type { Action as SendAction } from '../../core/sender/index.ts';
 import type { ReceiptLike } from '../../core/verify/index.ts';
 import { P9Reader } from './read.ts';
@@ -7,8 +8,10 @@ import type { Launch } from './read.ts';
 import { P9Store } from './persistence.ts';
 import { p9Action, verifyP9 } from './receipts.ts';
 import type { OutcomeDetail } from './receipts.ts';
-import { raiseAlert } from '../../core/alerts/index.ts';
+import { raiseAlert, resolveAlert } from '../../core/alerts/index.ts';
 import { nullLogger } from '../../core/log/index.ts';
+/** Day-one D1 item 3: LaneExecutor.LockDeferred topic0, precomputed once for opaque-signal detection. */
+const LOCK_DEFERRED_TOPIC = toEventSelector(event('LaneExecutor', 'LockDeferred')).toLowerCase();
 export interface P9Addresses {
     executor: Address;
     router: Address;
@@ -143,11 +146,20 @@ export class P9Planner {
             }
         }
         if (state.bucketState![4] > 0n) {
+            // Day-one D1 item 3: lockPending > 0 is an opaque stuck-lock signal (the vault is being
+            // redesigned; we read it, never interpret it). Always alert while it is nonzero.
+            raiseAlert(this.store.store, nullLogger, `lock-pending:${l.token}`, 'warn', { token: l.token, lockPending: state.bucketState![4].toString() }, Date.now());
             const retry = p9Action('retryLock', this.addresses.executor, [l.token], `${l.token}:retryLock`, { token: l.token });
+            const simulation = await this.simulator.simulate(retry, wallet, block);
+            // Day-one D1 item 3: any LockDeferred the retry would emit is likewise an opaque signal: alert.
+            if (simulation.logs.some(lg => (lg.topics[0] ?? '').toLowerCase() === LOCK_DEFERRED_TOPIC && lg.address.toLowerCase() === this.addresses.executor))
+                raiseAlert(this.store.store, nullLogger, `lock-deferred:${l.token}`, 'warn', { token: l.token }, Date.now(), { event: true });
             // A known still-failing vault is not sent merely because its transaction would succeed.
-            if (await this.verified(retry, wallet, block))
+            if (verifyP9(simulation, retry.proof, retry.kind).verdict === 'proved')
                 out.push(retry);
         }
+        else
+            resolveAlert(this.store.store, `lock-pending:${l.token}`);
         return out;
     }
     reschedule(token: Address, group: 0 | 1, reason: number, block: bigint, last: bigint, level: bigint, cap: bigint) {
