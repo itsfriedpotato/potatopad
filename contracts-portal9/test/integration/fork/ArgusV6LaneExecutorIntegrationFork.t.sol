@@ -96,6 +96,13 @@ contract ArgusV6LaneExecutorIntegrationForkTest is Test {
     P1dForkTrader trader;
     uint256 nonce;
 
+    /// @dev Delta D1 (I9): a new LineControl starts paused; the Safe opens launches (this fixture's §10 step 4). A
+    ///      separate function keeps `setUp` within the via-IR stack limit.
+    function _openLine() internal {
+        vm.prank(SAFE);
+        lineControl.unpause();
+    }
+
     function setUp() public {
         vm.createSelectFork(ArcForkRpc.url(), FORK_BLOCK);
         assertEq(block.chainid, 5042);
@@ -105,9 +112,7 @@ contract ArgusV6LaneExecutorIntegrationForkTest is Test {
 
         // §10 step 3, in order.
         lineControl = new ArgusV6LineControl(SAFE, address(0)); // 1
-        // Delta D1 (I9): a new LineControl starts paused; the Safe opens launches (this fixture's §10 step 4).
-        vm.prank(SAFE);
-        lineControl.unpause();
+        _openLine(); // Delta D1 (I9)
         reg = new ArgusV6QuoteRegistry(SAFE, address(0)); // 2
         router = new ArgusV6FeeRouter(SAFE, PM, BUYBACK, TEAM); // 3
         vault = new MockLockVault(); // 4
