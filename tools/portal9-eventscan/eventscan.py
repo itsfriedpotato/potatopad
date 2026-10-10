@@ -52,7 +52,7 @@ CLASSES = {
                       "PriceReadGasCapSet": REGISTRY, "BasketFactorySet": REGISTRY, "BasketAdmitted": REGISTRY,
                       "BondPriceUpdated": ACTIVITY},
     "LineControl": {"LaunchesPausedSet": REGISTRY, "PauserSet": REGISTRY, "TreasuryBpsSet": REGISTRY,
-                    "LaunchFeeSet": REGISTRY, "DexFactoryAdded": REGISTRY},
+                    "LaunchFeeSet": REGISTRY, "DexFactoryAdded": REGISTRY, "DexFactoryKindCorrected": REGISTRY},
     "BasketFactory": {"BasketCreated": REGISTRY},
     "Zap": {"PoolWhitelistSet": REGISTRY, "ZapBuy": ACTIVITY, "ZapSell": ACTIVITY},
     "FeeRouter": {"WalletsSet": REGISTRY, "BuybackBpsSet": REGISTRY, "BasketFactorySet": REGISTRY,
@@ -86,7 +86,7 @@ REGISTRY_OF = {
     "BasketAdmitted": "baskets", "BasketCreated": "baskets",
     "PricePoolsSet": "pricePools", "PriceVenueSet": "priceVenues", "PriceReaderSet": "priceReaders",
     "PriceReadGasCapSet": "registrySettings", "BasketFactorySet": "basketFactory",
-    "DexFactoryAdded": "dexFactories", "LaunchesPausedSet": "pause", "PauserSet": "lineSettings",
+    "DexFactoryAdded": "dexFactories", "DexFactoryKindCorrected": "dexFactories", "LaunchesPausedSet": "pause", "PauserSet": "lineSettings",
     "TreasuryBpsSet": "lineSettings", "LaunchFeeSet": "lineSettings", "PoolWhitelistSet": "zapPools",
     "WalletsSet": "routerSettings", "BuybackBpsSet": "routerSettings",
     "HoldBpsSet": "deskSettings", "BurnBpsSet": "deskSettings", "FeeSet": "deskSettings", "LapseSet": "deskSettings",
@@ -164,10 +164,16 @@ def source_defaults(src_dir=SRC):
         raise SolParseError("ArgusV6QuoteRegistry: DEFAULT_PRICE_READ_GAS_CAP not found")
     with open(os.path.join(src_dir, "ArgusV6LineControl.sol")) as f:
         lc = f.read()
-    if not re.search(r"\bbool public launchesPaused;", lc) or not re.search(r"\buint256 public launchFee;", lc):
-        raise SolParseError("ArgusV6LineControl: launchesPaused / launchFee are no longer zero-initialised")
+    # Delta D1 (I9): the constructor sets launchesPaused = true (and emits LaunchesPausedSet(false, true, deployer));
+    # launchFee stays zero-initialised.
+    ctor = re.search(r"constructor\s*\([^)]*\)[^{]*\{(.*?)\n    \}", lc, re.S)
+    if (not re.search(r"\bbool public launchesPaused;", lc) or not ctor
+            or not re.search(r"\blaunchesPaused\s*=\s*true\s*;", ctor.group(1))
+            or not re.search(r"\buint256 public launchFee;", lc) or re.search(r"\blaunchFee\s*=", ctor.group(1))):
+        raise SolParseError("ArgusV6LineControl: the constructor no longer pauses launches, or launchFee is no longer "
+                            "zero-initialised")
     return {"desk": desk_defaults, "priceReadGasCap": int(m.group(1).replace("_", "")),
-            "launchesPaused": False, "launchFee": 0}
+            "launchesPaused": True, "launchFee": 0}
 
 
 def print_table(table, out=None):
@@ -369,6 +375,10 @@ def replay(events, defaults):
         elif n == "DexFactoryAdded":
             st["dexFactories"][a["factory"]] = a["kind"]
             st["dexFactoryEvents"].append(dict(ref(e), factory=a["factory"], kind=a["kind"]))
+        elif n == "DexFactoryKindCorrected":  # Delta D1 (I8d): the Safe's one correction of a listed factory's kind
+            st["dexFactories"][a["factory"]] = a["newKind"]
+            st["dexFactoryEvents"].append(dict(ref(e), factory=a["factory"], kind=a["newKind"], oldKind=a["oldKind"],
+                                               corrected=True))
         elif n == "LaunchesPausedSet":
             st["launchesPaused"] = a["newPaused"]
             st["pauseEvents"].append(dict(ref(e), paused=a["newPaused"], by=a["by"]))
@@ -529,6 +539,10 @@ def compare(exp, st):
     for f, k in exp["dexFactories"].items():
         if f not in st["dexFactories"]:
             d("MISSING", "dexFactories", f, expected=k)
+    for x in st["dexFactoryEvents"]:  # no deploy step corrects a kind: each correction is reported for review
+        if x.get("corrected"):
+            d("EXTRA", "dexFactories", x["factory"], actual=x["kind"], at={k: x[k] for k in ("block", "tx", "logIndex")},
+              note=f"DexFactoryKindCorrected {x['oldKind']} -> {x['kind']}: no deploy step corrects a kind")
     for k, v in exp["lineSettings"].items():
         scalar("lineSettings", k, v, lo(st["lineSettings"][k]))
     scalar("pause", "launchesPaused", exp["launchesPaused"], st["launchesPaused"])

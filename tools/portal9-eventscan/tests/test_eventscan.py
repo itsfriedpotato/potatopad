@@ -37,6 +37,7 @@ def a(h):
 
 
 SAFE, PAUSER, BUYBACK, TEAM, LOCKVAULT = a("5a"), a("9a"), a("b0"), a("7e"), a("c1")
+DEPLOYER = a("de")
 USDC, EURC, XAUM, ARGUS = "0x3600000000000000000000000000000000000000", a("e0"), a("aa"), a("a9")
 F3, F2, PM = a("f3"), a("f2"), a("44")
 P1, P2 = a("a1"), a("a2")
@@ -75,6 +76,8 @@ def deploy_events():
     return [
         (100, "LineControl", "PauserSet", {"oldPauser": ZERO, "newPauser": PAUSER}),
         (100, "LineControl", "TreasuryBpsSet", {"oldBps": 0, "newBps": 3000}),
+        # Delta D1 (I9): LineControl's constructor pauses launches and says so
+        (100, "LineControl", "LaunchesPausedSet", {"oldPaused": False, "newPaused": True, "by": DEPLOYER}),
         (102, "FeeRouter", "WalletsSet", {"oldBuyback": ZERO, "oldTeam": ZERO, "newBuyback": BUYBACK,
                                           "newTeam": TEAM}),
         (102, "FeeRouter", "BuybackBpsSet", {"oldBps": 0, "newBps": 8000}),
@@ -346,6 +349,16 @@ class TestDifferences(unittest.TestCase):
         code, rep, _, _ = run(events=evs)
         self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "baskets"), ("EXTRA", "priceVenues")]))
 
+    def test_dex_factory_kind_corrected_is_extra(self):
+        """Tooling D1 (I9): DexFactoryKindCorrected is classified and replayed; no deploy step corrects a kind, so a
+        correction is reported even when it lands on the config's kind."""
+        fix = (500, "LineControl", "DexFactoryKindCorrected", {"factory": F3, "oldKind": 1, "newKind": 0})
+        code, rep, _, _ = run(events=all_events() + [fix])
+        self.assertEqual(code, 1)
+        self.assertIn(("EXTRA", "dexFactories"), kinds(rep))
+        self.assertTrue(any("DexFactoryKindCorrected 1 -> 0" in (x.get("note") or "") for x in rep["differences"]))
+        self.assertEqual(TABLE["LineControl"]["DexFactoryKindCorrected"]["class"], eventscan.REGISTRY)
+
     def test_launches_left_unpaused(self):
         evs = all_events() + [(600, "LineControl", "LaunchesPausedSet",
                                {"oldPaused": True, "newPaused": False, "by": SAFE})]
@@ -499,7 +512,7 @@ class TestTableAndCodec(unittest.TestCase):
 class TestRealConfig(unittest.TestCase):
     def test_mainnet_config_expected_set_matches_bundle1(self):
         """The committed mainnet config (addresses filled from the anvil config) implies exactly bundle 1's entries:
-        5 quotes, 4 setPricePools, 3 venues and readers, 3 DEX factories, 2 Zap pools, 2 baskets."""
+        5 quotes, 4 setPricePools (5 pools, Tooling D1 PRICE-1), 3 venues and readers, 3 DEX factories, 2 Zap pools, 2 baskets."""
         dep = os.path.join(REPO, "docs", "portal9", "deploy")
         with open(os.path.join(dep, "portal9-deploy-config.json")) as f:
             cfg = json.load(f)
@@ -512,7 +525,7 @@ class TestRealConfig(unittest.TestCase):
         exp = eventscan.expected_state(cfg, contracts, "final")
         self.assertEqual(sorted(q["name"] for q in exp["quotes"].values()), ["ARGUS", "EURC", "USDC", "WETH", "cirBTC"])
         self.assertEqual(len(exp["pricePools"]), 4)
-        self.assertEqual(sum(len(p["pools"]) for p in exp["pricePools"].values()), 7)
+        self.assertEqual(sum(len(p["pools"]) for p in exp["pricePools"].values()), 5)  # PRICE-1: no v4 pools
         self.assertEqual((len(exp["priceVenues"]), len(exp["priceReaders"])), (3, 3))
         self.assertEqual(len(exp["dexFactories"]), 3)
         self.assertEqual(len(exp["zapPools"]), 2)
@@ -524,6 +537,8 @@ class TestRealConfig(unittest.TestCase):
         self.assertEqual(d["desk"], {"holdBps": 1000, "burnBps": 500, "lapse": 1209600, "minAge": 0,
                                      "inactivityWindow": 259200, "fee": 250000000})
         self.assertEqual(d["priceReadGasCap"], 150000)
+        self.assertIs(d["launchesPaused"], True)  # Delta D1 (I9): paused at construction
+        self.assertEqual(d["launchFee"], 0)
 
 
 if __name__ == "__main__":

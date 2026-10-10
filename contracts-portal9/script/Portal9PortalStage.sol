@@ -116,6 +116,9 @@ abstract contract Portal9PortalStage is Portal9DeployBase {
         console2.log(
             "  one-shot setters + portal.wire: R-POR-11 cross-check passed. No quote is admitted yet, so no launch"
         );
-        console2.log("  can start; the Safe bundle pauses LineControl first and nothing unpauses (10 step 4)");
+        console2.log(
+            "  can start; LineControl is paused since its constructor (Delta D1), the Safe bundle re-pauses first (idempotent)"
+        );
+        console2.log("  and nothing unpauses (10 step 4)");
     }
 }
