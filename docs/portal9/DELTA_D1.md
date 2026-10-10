@@ -74,6 +74,8 @@ stand-in), Permit2 `TRANSFER_FROM_FAILED`. Nothing moves.
 | `p1a/ArgusV6QuoteRegistry.t.sol::test_R_QR_3_priceReadGasCapSetter` | I5: floor 150,000 (120,000 now refused) |
 | `p1a/ArgusV6QuoteRegistry.t.sol::test_R_QR_3_guardFollowsNewCap` | I5: "lowered to the floor" is now the default; lowered from 300,000 instead |
 | `p1a/ArgusV6LineControl.t.sol` `setUp` | I9: the Safe unpauses (the R-LC-1 cases start from an open line) |
+| `ia/IAR1LockerCredit.t.sol` `_readyLaunch` | the default salt's token sorted below USDC once the Portal's address moved; the salt is now chosen (`496d4605`) |
+| `p3/ArgusV6IdentityClaimsInvariant.t.sol` (handler) | I11: takeovers also target two WALLET launches (`ef12dc73`) |
 | `integration/LaneIntegrationBase.sol` (`openLineD1`, an external self-call) | I9: inline, the unpause put the setUp over the via-IR stack limit (`563d6bb4`) |
 | `p1d/P1dBase.sol`, `p1d/fork/ArgusV6P1dFork.t.sol`, `p2b/fork/ArgusV6P2bFork.t.sol`, `integration/LaneIntegrationBase.sol`, `integration/fork/ArgusV6LaneExecutorIntegrationFork.t.sol` (setUp) | I9: the Safe unpauses right after constructing LineControl |
 | `p2b/ArgusV6TakeoverDesk.t.sol::test_R_CTO_3_identityLaunchEligible` | I11: replaced by `test_DeltaD1_I11_identityLaunchNotTakeoverEligible` |
@@ -121,9 +123,36 @@ at once; `make ci` was not run). Fork suites ran against `ARC_RPC_URL` (set). Sw
 | integration | 30 / 30 | first sweep run: compile error ("stack too deep" in `ArgusV6LaneExecutorIntegration.t.sol`, caused by the I9 setup line); fixed in `563d6bb4`, then each of the 5 files green (7 + 9 + 11 + 1 + 2) |
 | arc, rehearsal | no tests | helper files only |
 | deploy/fork/ArgusV6DeployConfig.t.sol | 5 / 5 | fork |
-| deploy/fork/ArgusV6DeployScripts.t.sol | **not run** | the sweep was stopped by Claude Code's memory guard while compiling this file (heaviest; to run alone) |
-| deploy/fork/SafeProxyCodeFork, SafeSetupDelegatecallFork, SafeVersionsFork | **not run** | after the stop |
-| ia/*.t.sol (16 files), ia/fork (2 files) | **not run** | after the stop |
+| deploy/fork/ArgusV6DeployScripts.t.sol | **not run here** | M runs it outside Claude Code (the heaviest file; the first sweep was stopped by the memory guard while compiling it) |
+| ia/IA3DeployChecks.t.sol | **not run here** | M runs it outside Claude Code |
+
+Second sweep, 2026-10-10, one file at a time at `ef12dc73` (after the p3 invariant commit; the IAR1LockerCredit fix
+`496d4605` re-run at its own commit):
+
+| File | Result | Note |
+|---|---|---|
+| deploy/fork/SafeProxyCodeFork.t.sol | 3 / 3 | fork |
+| deploy/fork/SafeSetupDelegatecallFork.t.sol | 4 / 4 | fork |
+| deploy/fork/SafeVersionsFork.t.sol | 13 / 13 | fork |
+| ia/IA1Coverage.t.sol | 1 / 1 | |
+| ia/IA1Findings.t.sol | 1 / 1 | |
+| ia/IA1RegistryFindings.t.sol | 1 / 1 | |
+| ia/IA2Findings.t.sol | 4 / 4 | |
+| ia/IA2R2Gas.t.sol | 1 / 1 | |
+| ia/IA2R2Inflow.t.sol | 6 / 6 | |
+| ia/IA2R2Info.t.sol | 4 / 4 | |
+| ia/IA3Findings.t.sol | 2 / 2 | |
+| ia/IAR1DonationRefused.t.sol | 3 / 3 | |
+| ia/IAR1Gas.t.sol | 1 / 1 | |
+| ia/IAR1LockerCredit.t.sol | 7 / 7 (2 suites) | at `ef12dc73`: 1 / 7, six failed `quote = currency0`, not a 429: the fixture relied on the default salt's token sorting above USDC, and the token's CREATE2 address moves with the Portal's bytecode. Fixed in `496d4605` (the salt is chosen for the ordering) |
+| ia/IAR1Reserved.t.sol | 2 / 2 | |
+| ia/IAVAFindings.t.sol | 3 / 3 | |
+| ia/IAVAInflowGas.t.sol | 2 / 2 | |
+| ia/IAVAPosmSweep.t.sol | 3 / 3 | |
+| ia/fork/IA3FindingsFork.t.sol | 2 / 2 | fork |
+| ia/fork/IAVAFork.t.sol | 2 / 2 | fork |
+
+No HTTP 429 in the second sweep. The p3 invariant suite after `ef12dc73`: 4 / 4, 256 runs x 200 calls, 0 reverts.
 
 No compiler warnings in any run (contracts-only build with `-D warnings`; no warning lines in any test log).
 
