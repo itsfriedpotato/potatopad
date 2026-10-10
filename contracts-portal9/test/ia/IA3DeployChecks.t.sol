@@ -1285,7 +1285,7 @@ contract IA3DeployChecksTest is Test {
         string[23] memory from = [
             string('"address": "0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1"'),
             '"isUsd": false',
-            '"admitAtDeploy": false',
+            '"admitAtDeploy": true',
             '"flags": 2',
             '"maxDeviationBps": 25',
             '"quoteOrder": [\n    "USDC",\n    "EURC"',
@@ -1310,7 +1310,7 @@ contract IA3DeployChecksTest is Test {
         string[23] memory to = [
             string('"address": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c2"'),
             '"isUsd": true',
-            '"admitAtDeploy": true',
+            '"admitAtDeploy": false',
             '"flags": 0',
             '"maxDeviationBps": 2500',
             '"quoteOrder": [\n    "EURC",\n    "USDC"',
@@ -1335,7 +1335,7 @@ contract IA3DeployChecksTest is Test {
         string[23] memory at = [
             string(".quotes.EURC.address"),
             ".quotes.EURC.isUsd",
-            ".quotes.XAUM.admitAtDeploy",
+            ".quotes.USDC.admitAtDeploy",
             ".quotes.ARGUS.flags",
             ".quotes.cirBTC.maxDeviationBps",
             ".quoteOrder[0]",

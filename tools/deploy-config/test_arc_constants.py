@@ -224,6 +224,19 @@ class Configs(unittest.TestCase):
             self.assertEqual(ac.infra_problems(c), [], name)
 
 
+    def test_i2_all_seven_quotes_admitted_at_deploy(self):
+        """Tooling D1 I2 (M, 2026-10-07): every quote is admitAtDeploy, with no notAdmittedReason, in the generator,
+        the generated Solidity and both committed configs."""
+        self.assertEqual(measure.NOT_AT_DEPLOY, {})
+        self.assertTrue(all(ac.quote_fields(q)["admitAtDeploy"] for q in measure.QUOTE_ORDER))
+        with open(ac.SOL_PATH) as f:
+            self.assertEqual(f.read().count(", false, true, "), 6)  # six non-USD quotes, each admitted
+        for name in ("portal9-deploy-config.json", "portal9-deploy-config.anvil.json"):
+            c = load(name)
+            self.assertEqual([q for q in c["quoteOrder"] if c["quotes"][q]["admitAtDeploy"] is True], measure.QUOTE_ORDER)
+            self.assertFalse(any("notAdmittedReason" in q for q in c["quotes"].values()), name)
+
+
 class RoundOne(unittest.TestCase):
     """2026-10-06 (i) review round 1: M1, M2, L1, L2, I1, I2."""
 
@@ -308,7 +321,7 @@ class RoundTwo(unittest.TestCase):
         return ac.infra_problems(c)
 
     def test_R2_admission_fields_and_quote_order_are_pinned(self):
-        for sym, k, v in (("EURC", "isUsd", True), ("USDC", "isUsd", False), ("XAUM", "admitAtDeploy", True),
+        for sym, k, v in (("EURC", "isUsd", True), ("USDC", "isUsd", False), ("XAUM", "admitAtDeploy", False),
                           ("EURC", "admitAtDeploy", False), ("ARGUS", "flags", 0), ("EURC", "flags", 2),
                           ("EURC", "maxDeviationBps", 500), ("ARGUS", "maxDeviationBps", 25), ("EURC", "kind", "BASKET"),
                           ("EURC", "isUsd", 0)):

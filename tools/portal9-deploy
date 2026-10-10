@@ -40,7 +40,7 @@ Subcommands (run from anywhere; Python 3 standard library only):
                                     IA-F3b: first verifies the Safe's creation transaction (safe-creation, below);
                                     --safe-nonce N (required) is the number of Safe transactions executed by then, which
                                     the Safe's nonce() must equal (gate check 14, via PORTAL9_SAFE_NONCE): 3 at step 10,
-                                    12 at step 12.11, plus every rejection the Safe executed (runbook §5.3).
+                                    14 at step 12.11 (Tooling D1 I2: nine canaries), plus every rejection the Safe executed (runbook §5.3).
   tools/portal9-deploy safe-creation --rpc-url URL
                                     IA-F3b: verifies addresses.safeCreationTx OFF CHAIN (tools/deploy-config/
                                     safe_creation.py; read-only RPC, no forge): the Safe UI's createProxyWithNonce on

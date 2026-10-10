@@ -25,7 +25,7 @@ struct SafeTx {
 /// @title Portal9Bundles - §10 step 4 as Safe transactions, built from the deploy config (R17 step 3c)
 /// @notice Bundle 1 (configure): pause (idempotent: LineControl is paused since its constructor, Delta D1 I9; the step
 ///         is kept so the bundle re-pauses if the pauser unpaused in between, Tooling D1), the three price venues and readers, the price-read gas cap, the
-///         `admitAtDeploy` quotes (v2.18: USDC, EURC, cirBTC, WETH, ARGUS) with their routes, windows, floors and
+///         `admitAtDeploy` quotes (Tooling D1 I2: all seven) with their routes, windows, floors and
 ///         `minCrankRaw`, `launchFee`, `treasuryBps`, the DEX factories, the registry's and router's
 ///         `setBasketFactory`, the Zap whitelist, the router wallets.
 ///         Bundle 2 (baskets): per standard basket, the Safe approves each constituent's unit amount and calls

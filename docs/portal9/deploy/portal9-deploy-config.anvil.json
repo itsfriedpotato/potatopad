@@ -357,7 +357,7 @@
       "isUsd": false,
       "kind": "TOKEN",
       "flags": 0,
-      "admitAtDeploy": false,
+      "admitAtDeploy": true,
       "priceUsd1e18AtPin": "4141387731880407728128",
       "minCrankRaw": "241464954440754",
       "pricePools": [
@@ -404,8 +404,7 @@
           }
         }
       ],
-      "maxDeviationBps": 0,
-      "notAdmittedReason": "v2.18 Q2: not admitted at deploy. A 5% hold over the longest allowed window (960 s) costs ~$214 at the 7-day minimum L, ~$863 at the median; $10k needs ~16 h. The Safe admits it later (instant, DEC-8) once a re-measure passes the $10k test."
+      "maxDeviationBps": 0
     },
     "WETH": {
       "address": "0x128cC466B61f542da60c70e3aA11c10e19B84EDB",
@@ -523,7 +522,7 @@
       "isUsd": false,
       "kind": "TOKEN",
       "flags": 0,
-      "admitAtDeploy": false,
+      "admitAtDeploy": true,
       "priceUsd1e18AtPin": "1323640613792465408",
       "minCrankRaw": "755493",
       "pricePools": [
@@ -570,8 +569,7 @@
           }
         }
       ],
-      "maxDeviationBps": 0,
-      "notAdmittedReason": "v2.18 Q3: not admitted at deploy (thin trading, ~851 swap blocks a week; an 8.6 h drain in the measured week). Path: anyone raises the pool's cardinality to >= 2,161; once a re-measure with a 2,160 s window and the Q1 floor passes the $10k test, the Safe admits it."
+      "maxDeviationBps": 0
     }
   },
   "baskets": [

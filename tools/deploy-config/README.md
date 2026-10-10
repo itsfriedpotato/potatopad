@@ -104,10 +104,10 @@ python3 -m unittest discover -s tools/deploy-config -p 'test_*.py'    # offline;
    moved and restored inside one transaction, which is why it never prices alone). **Since Tooling D1 (PRICE-1, M,
    2026-10-08) no route has one:** EURC and ARGUS are TWAP-only (one pool, band 0). Never add a v4 route next to two
    TWAPs.
-4a. **Admission at deploy** (v2.18 Q2 / Q3): each quote carries `admitAtDeploy`. XAUM and GBPA are `false`, each with
-   its `notAdmittedReason`; their pools are still measured and their values kept in the file for a later Safe
-   admission once a re-measure passes the $10k test. The other five (USDC, EURC, cirBTC, WETH, ARGUS) are `true`. The
-   deploy scripts and the fork test admit only `admitAtDeploy` quotes.
+4a. **Admission at deploy**: each quote carries `admitAtDeploy`. **Tooling D1 I2 (M, 2026-10-07): all seven are
+   `true`.** The v2.18 Q2 / Q3 exclusions of XAUM and GBPA (the $10k window test, the trade-count test) no longer
+   gate admission; rule 2's $10k target still proposes windows and flags a pool whose ceiling misses it (advisory). The
+   deploy scripts and the fork test admit only `admitAtDeploy` quotes; the checker expects 7.
 5. **`minCrankRaw`** = `ceil($1 / price)` in raw units, at the price the registry computes from the proposed pools at
    the block (1 pool: its TWAP; two TWAPs: their mean; TWAP + v4: the TWAP). USDC = `1e6`.
 6. **Baskets** (v2.18 Q4): **USDC/EURC and USDC/ARGUS only**, $0.50 of each constituent per whole basket at the

@@ -175,25 +175,25 @@ This rule overrides §4 and §5.3 of the deploy-scripts report where they differ
 | 3 | M | `tools/portal9-deploy predict`, `bundle`, `etherscan --verify` (offline) | — | 0 | §4; every contract `recompiledEqual: true` |
 | 4 | M | `tools/portal9-deploy safe-creation --rpc-url "$ARC_RPC_URL"`, then stage A simulate, then broadcast (16 transactions; 36,372,511 gas in the dry run) | — | 0 | prints `Safe creation verified`; each of the 16 `line.*` addresses in the predicted file has code (`cast code`) |
 | 5 | M | Stage B simulate, then broadcast (9 transactions, 5,593,728 gas in the dry run; ends with `portal.wire`) | — | 0 | the Portal has code at `portal.address`; no quote admitted, so no launch can start |
-| 6 | Safe | **Bundle 1** `portal9-safe-bundle-configure.json` (27 calls, `pause()` first), checked against its `.md`; its `setPriceReadGasCap` call must be **≥ 150,000** ("Price-read gas cap" below) | 0 | 1 | `launchesPaused()` = `true`; `priceReadGasCap()` ≥ 150,000 |
+| 6 | Safe | **Bundle 1** `portal9-safe-bundle-configure.json` (31 calls since Tooling D1 I2: 7 `admitQuote` + 6 `setPricePools`; `pause()` first), checked against its `.md`; its `setPriceReadGasCap` call must be **≥ 150,000** ("Price-read gas cap" below) | 0 | 1 | `launchesPaused()` = `true`; `priceReadGasCap()` ≥ 150,000 |
 | 7 | treasury | Fund the Safe with bundle 2's amounts (`portal9-safe-bundle-baskets.md`) | — | 1 | Safe balances ≥ the approve amounts |
 | 8 | Safe | **Bundle 2** `portal9-safe-bundle-baskets.json` (6 calls) | 1 | 2 | the Safe's constituent balances are back (each test transfer returns) |
 | 9 | Safe | `IdentityClaims.setSignerSet(<line.identitySigners.signers>, 2)` (Safe UI contract interaction) | 2 | 3 | `cast call <IdentityClaims> "signers()(address[])"` = the config's 3 |
 | 10 | M | `tools/portal9-deploy check --rpc-url "$ARC_RPC_URL" --safe-nonce 3`, then the event scan `--stage configured` twice (two RPCs, same `--to-block`) | — | 3 | `Portal9 check passed` twice; both scans `CLEAN`, equal `logs.total`; commit both reports |
 | 11 | team | Verification by hand (§5) | — | 3 | each singleton verified |
 | 12.1 | treasury | Fund the Safe: seeds + the trader's buys. **Record every funding transaction hash** in the deploy session log (§6.1's return reads one) | — | 3 | — |
-| 12.2 | M | `tools/portal9-deploy bundle --rpc-url "$ARC_RPC_URL" --safe-nonce 3` (read-only) | — | 3 | 9 canary files + `.md` written |
-| 12.3 | Safe | Canary USDC, EURC, cirBTC, WETH, ARGUS, bUSDC-EURC, bUSDC-ARGUS (this order: admitted quotes in `quoteOrder`, then baskets) | 3…9 | 10 | after each: `launchesPaused()` = `true`; `allowance(Safe, Portal)` = 0 |
-| 12.4 | Safe | `portal9-safe-bundle-canary-fund.json` (5 transfers to the trader) | 10 | 11 | the trader received exactly the batch's amounts |
-| 12.5 | trader | `CanaryPortal9Trade` × 8 rounds, one block apart | — | 11 | each round broadcasts 7 buys |
-| 12.6 | anyone | `CanaryPortal9Status` until `PORTAL9_CANARY_CONVERGED 7/7` | — | 11 | every `PORTAL9_CANARY_TOKEN` line shows the Safe twice |
-| 12.7 | keeper | `CanaryPortal9Crank` (sender `addresses.keeper`) | — | 11 | `cranked <name>` × 7 |
-| 12.8 | Safe | `portal9-safe-bundle-canary-claims.json` (7 `claimCreator`) | 11 | 12 | the Safe's quote balances rose |
-| 12.9 | anyone | CTO and recovery dry-runs, `eth_call` only | — | 12 | no revert; `creatorOfRecord` still the Safe |
-| 12.10 | M, team | `tools/portal9-deploy etherscan-launch --rpc-url "$ARC_RPC_URL" --token <the 7 canary tokens> --verify` (read-only), then the per-launch seeds by hand (§5 item 4) | — | 12 | every part `recompiledEqual: true`; each seed page an exact match |
-| 12.11 | M, Safe | `check --safe-nonce 12`, event scan `--stage final` twice, then **`LineControl.unpause()`** | 12 | 13 | §6 |
-| 12.12 | trader | **Sell-back by hand** (v1 ruling, M 2026-10-06): sell every canary token, return every balance to the wallet that funded 12.1 (§6.1) | — | 13 | the trader holds 0 of each canary token, quote and basket |
-| 12.13 | Potato | **Post-deploy live acceptance** by hand (§6.2): the trade panel's sell path once | — | 13 | §6.2's pass column |
+| 12.2 | M | `tools/portal9-deploy bundle --rpc-url "$ARC_RPC_URL" --safe-nonce 3` (read-only) | — | 3 | 11 canary files + `.md` written (9 launches, fund, claims; Tooling D1 I2) |
+| 12.3 | Safe | Canary USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS (this order: admitted quotes in `quoteOrder`, then baskets; all seven quotes since Tooling D1 I2) | 3…11 | 12 | after each: `launchesPaused()` = `true`; `allowance(Safe, Portal)` = 0 |
+| 12.4 | Safe | `portal9-safe-bundle-canary-fund.json` (7 transfers to the trader) | 12 | 13 | the trader received exactly the batch's amounts |
+| 12.5 | trader | `CanaryPortal9Trade` × 8 rounds, one block apart | — | 13 | each round broadcasts 9 buys |
+| 12.6 | anyone | `CanaryPortal9Status` until `PORTAL9_CANARY_CONVERGED 9/9` | — | 13 | every `PORTAL9_CANARY_TOKEN` line shows the Safe twice |
+| 12.7 | keeper | `CanaryPortal9Crank` (sender `addresses.keeper`) | — | 13 | `cranked <name>` × 9 |
+| 12.8 | Safe | `portal9-safe-bundle-canary-claims.json` (9 `claimCreator`) | 13 | 14 | the Safe's quote balances rose |
+| 12.9 | anyone | CTO and recovery dry-runs, `eth_call` only | — | 14 | no revert; `creatorOfRecord` still the Safe |
+| 12.10 | M, team | `tools/portal9-deploy etherscan-launch --rpc-url "$ARC_RPC_URL" --token <the 9 canary tokens> --verify` (read-only), then the per-launch seeds by hand (§5 item 4) | — | 14 | every part `recompiledEqual: true`; each seed page an exact match |
+| 12.11 | M, Safe | `check --safe-nonce 14`, event scan `--stage final` twice, then **`LineControl.unpause()`** | 14 | 15 | §6 |
+| 12.12 | trader | **Sell-back by hand** (v1 ruling, M 2026-10-06): sell every canary token, return every balance to the wallet that funded 12.1 (§6.1) | — | 15 | the trader holds 0 of each canary token, quote and basket |
+| 12.13 | Potato | **Post-deploy live acceptance** by hand (§6.2): the trade panel's sell path once | — | 15 | §6.2's pass column |
 
 Exact commands for every row: §5.3 of the report (steps 1–12.11). Before every command that builds (every
 `tools/portal9-deploy` subcommand, every `forge script`, the checker), assert
@@ -256,8 +256,8 @@ tools change (not applied; `tools/` was frozen when this rule was written).
    ```bash
    # Machine: the deploy Mac, the clean clone at $AUDIT, repo root. No key. Read-only RPC.
    git diff --quiet "$AUDIT" -- ':/contracts-portal9/foundry.toml'
-   # PORTAL9_SAFE_NONCE: the Safe's nonce() at this step (12, after the claims; the gate refuses any other, IA-F3b)
-   TOKENS=$(cd contracts-portal9 && PORTAL9_SAFE_NONCE=12 \
+   # PORTAL9_SAFE_NONCE: the Safe's nonce() at this step (14 since Tooling D1 I2, after the claims; the gate refuses any other, IA-F3b)
+   TOKENS=$(cd contracts-portal9 && PORTAL9_SAFE_NONCE=14 \
      CANARY_CREATOR=$(jq -r .addresses.safe ../docs/portal9/deploy/portal9-deploy-config.json) forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$ARC_RPC_URL" | awk '/PORTAL9_CANARY_TOKEN/{print $3}')
    python3 tools/portal9-deploy etherscan-launch --rpc-url "$ARC_RPC_URL" --token $TOKENS --verify
    ```
@@ -293,12 +293,12 @@ tools change (not applied; `tools/` was frozen when this rule was written).
   (12.9), seeds (12.10).
 - **Final unpause (12.11), in this order, nothing between:**
   1. `git diff --quiet "$AUDIT" -- ':/contracts-portal9/foundry.toml'`, then `tools/portal9-deploy check --rpc-url "$ARC_RPC_URL"
-     --safe-nonce 12` prints `Safe creation verified` and `Portal9 check passed` twice.
+     --safe-nonce 14` prints `Safe creation verified` and `Portal9 check passed` twice.
   2. `TO=$(cast block-number --rpc-url "$ARC_RPC_URL")`, then the event scan `--stage final` against `$ARC_RPC_URL`
      and `$ARC_RPC_URL_2` with the same `--from-block` / `--to-block`; both `Portal9 eventscan CLEAN` (exactly one
      `Launched` per admitted quote and standard basket, the Safe the creator), equal `logs.total`. Commit both reports.
-  3. **No Safe transaction between the scan and the unpause.** The Safe executes `LineControl.unpause()` at nonce 12.
-  4. `cast call <lc> "launchesPaused()(bool)"` prints `false`; `nonce()` is 13.
+  3. **No Safe transaction between the scan and the unpause.** The Safe executes `LineControl.unpause()` at nonce 14.
+  4. `cast call <lc> "launchesPaused()(bool)"` prints `false`; `nonce()` is 15.
 - A failing checker or a scan difference means **no unpause**.
 
 ### 6.1 Trader sell-back (12.12): by hand in v1
@@ -389,7 +389,7 @@ for T in $(jq -r '.transactions[].to' "$FUND"; echo "$BASKETS"); do
 done
 ```
 
-The canary-fund batch names the 5 quotes the trader was funded in (USDC, EURC, cirBTC, WETH, ARGUS); the baskets are
+The canary-fund batch names the 7 quotes the trader was funded in (USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA; Tooling D1 I2); the baskets are
 the two basket quotes the basket launches sell into. Basket tokens may be returned as they are, or redeemed by the
 treasury later. The trader's native USDC kept for gas (`GAS_RESERVE`) is not part of this step: on Arc the USDC ERC-20 and the gas balance are one balance, so the loop leaves the reserve and prints it (PH-L7; the (g) fork run could not see this, its USDC was `ArcUsdcAnvilStandIn` with gas in anvil ETH). Return the reserve last, by hand, to the same `TREASURY`, leaving only that transfer's gas. **If 12.1 was funded from
 more than one wallet** (e.g. ARGUS from the dev wallet), the ruling names "the wallet" in the singular: stop and ask M
@@ -410,10 +410,10 @@ hash) in the deploy session log.
 panel sell path before deploy; item 1 is the one live confirmation of it. It is not a gate for the unpause (12.11 is
 already done).
 
-### 6.3 A canary batch reverts after a canary has launched (`nonce()` 4–9; M, 2026-10-07)
+### 6.3 A canary batch reverts after a canary has launched (`nonce()` 4–11 since Tooling D1 I2; M, 2026-10-07)
 
 M's ruling (2026-10-07, (n); spec v2.27 §0.19 answer 3): this case gets a written procedure. Before it, the only
-action was "stop and tell M". It applies when one of the seven 12.3 canary Safe transactions reverts **after at least
+action was "stop and tell M". It applies when one of the nine 12.3 canary Safe transactions (seven before Tooling D1 I2) reverts **after at least
 one earlier canary executed**. If the **first** canary (Safe tx nonce 3) reverts, `nonce()` is still 3: regenerate
 with 12.2 and re-sign (§6, §8); this section does not apply.
 
@@ -445,7 +445,7 @@ CFG=docs/portal9/deploy/portal9-deploy-config.json; P=docs/portal9/deploy/portal
 SAFE=$(jq -r .addresses.safe "$CFG"); PORTAL=$(jq -r .portal.address "$P"); LC=$(jq -r .line.LineControl "$P")
 cast call "$LC" "launchesPaused()(bool)" --rpc-url "$ARC_RPC_URL"   # must print true
 cast call "$SAFE" "nonce()(uint256)" --rpc-url "$ARC_RPC_URL"       # N
-for f in USDC EURC cirBTC WETH ARGUS bUSDC-EURC bUSDC-ARGUS; do      # 12.3's order
+for f in USDC EURC cirBTC XAUM WETH ARGUS GBPA bUSDC-EURC bUSDC-ARGUS; do      # 12.3's order
   T=$(grep -o 'token 0x[0-9a-fA-F]\{40\}' "docs/portal9/deploy/portal9-safe-bundle-canary-$f.md" | head -1 | cut -d' ' -f2)
   echo "$f $T $(cast call "$PORTAL" "isPortal9Launch(address)(bool)" "$T" --rpc-url "$ARC_RPC_URL")"
 done   # must print true for exactly the first N-3 names and false for the rest

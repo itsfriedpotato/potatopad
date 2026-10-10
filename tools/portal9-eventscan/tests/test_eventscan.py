@@ -512,7 +512,7 @@ class TestTableAndCodec(unittest.TestCase):
 class TestRealConfig(unittest.TestCase):
     def test_mainnet_config_expected_set_matches_bundle1(self):
         """The committed mainnet config (addresses filled from the anvil config) implies exactly bundle 1's entries:
-        5 quotes, 4 setPricePools (5 pools, Tooling D1 PRICE-1), 3 venues and readers, 3 DEX factories, 2 Zap pools, 2 baskets."""
+        7 quotes (Tooling D1 I2), 6 setPricePools (7 pools, PRICE-1), 3 venues and readers, 3 DEX factories, 2 Zap pools, 2 baskets."""
         dep = os.path.join(REPO, "docs", "portal9", "deploy")
         with open(os.path.join(dep, "portal9-deploy-config.json")) as f:
             cfg = json.load(f)
@@ -523,14 +523,14 @@ class TestRealConfig(unittest.TestCase):
         contracts = {r: pred["line"][r].lower() for r in pred["line"]}
         contracts["Portal"] = pred["portal"]["address"].lower()
         exp = eventscan.expected_state(cfg, contracts, "final")
-        self.assertEqual(sorted(q["name"] for q in exp["quotes"].values()), ["ARGUS", "EURC", "USDC", "WETH", "cirBTC"])
-        self.assertEqual(len(exp["pricePools"]), 4)
-        self.assertEqual(sum(len(p["pools"]) for p in exp["pricePools"].values()), 5)  # PRICE-1: no v4 pools
+        self.assertEqual(sorted(q["name"] for q in exp["quotes"].values()), ["ARGUS", "EURC", "GBPA", "USDC", "WETH", "XAUM", "cirBTC"])
+        self.assertEqual(len(exp["pricePools"]), 6)
+        self.assertEqual(sum(len(p["pools"]) for p in exp["pricePools"].values()), 7)  # PRICE-1: no v4 pools
         self.assertEqual((len(exp["priceVenues"]), len(exp["priceReaders"])), (3, 3))
         self.assertEqual(len(exp["dexFactories"]), 3)
         self.assertEqual(len(exp["zapPools"]), 2)
         self.assertEqual([b["symbol"] for b in exp["baskets"]], ["bUSDC-EURC", "bUSDC-ARGUS"])
-        self.assertEqual(sorted(exp["notAdmittedInConfig"].values()), ["GBPA", "XAUM"])
+        self.assertEqual(exp["notAdmittedInConfig"], {})
 
     def test_source_defaults(self):
         d = eventscan.source_defaults()
