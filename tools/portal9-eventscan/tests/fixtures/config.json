@@ -3,7 +3,7 @@
  "chainId": 5042,
  "rpc": {
   "endpoints": [
-   "https://fixture.invalid"
+   "https://rpc.mainnet.arc.io"
   ]
  },
  "addresses": {

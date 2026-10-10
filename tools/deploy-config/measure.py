@@ -14,9 +14,10 @@ Usage (from the repo root; Python 3 standard library only):
     python3 tools/deploy-config/measure.py --config <path> ...     # IA-R3d 2: read and write another config file
 
 A HAND-RUN TOOL (v2.24 §0.16, IA-0 Q2), like tools/p4b-crank-replay, tools/portal8-baseline and tools/v4-pin (v2.23
-§0.15 R16d Q4): CI and `make` never run it, and it KEEPS ITS RPC FALLBACKS (rpc.py: ARC_RPC_URL first if set, then
-https://5042.rpc.thirdweb.com, then https://arc.drpc.org, rotating on 429 / 5xx). The fork tests are different: they
-read ARC_RPC_URL only (test/arc/ArcForkRpc.sol) and fail without it.
+§0.15 R16d Q4): CI and `make` never run it. Its RPCs (Tooling D1 I9a, M 2026-10-08): ARC_RPC_URL first if set, then
+Arc's official https://rpc.mainnet.arc.io and https://rpc.drpc.mainnet.arc.io, nothing else (rpc.py refuses any other);
+a 429 backs off and retries the same endpoint, only a 5xx / network error moves on. The fork tests read ARC_RPC_URL
+only (test/arc/ArcForkRpc.sol) and fail without it.
 
 Env: ARC_RPC_URL (optional; tried first). Cache: $TMPDIR/portal9-deploy-config-cache (a re-run at the same block makes
 no requests). The method, every model assumption and its limits: tools/deploy-config/README.md.
@@ -30,7 +31,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from rpc import Rpc, keccak256, selector, topic  # noqa: E402
+from rpc import OFFICIAL_ENDPOINTS, Rpc, keccak256, selector, topic  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CONFIG_PATH = os.path.join(REPO, "docs", "portal9", "deploy", "portal9-deploy-config.json")
@@ -45,7 +46,7 @@ HEADROOM_FLAG = 1.5  # flag a pool whose current (or harmonic-over-window) L is 
 WINDOW_FLOOR_S = 600  # never propose a shorter window (the P1a-P2b tested value; ~ the bond's 1,200-block interval)
 WINDOW_STEP_S = 60  # windows are whole minutes
 HISTORY_DAYS = 7
-LOG_CHUNK = 1_000  # thirdweb's getLogs limit; chunks are aligned so the pin and head runs share the cache
+LOG_CHUNK = 1_000  # rpc.mainnet.arc.io serves 1,000-block getLogs (2026-10-10); aligned so pin and head share the cache
 MIN_CRANK_USD = 1  # §0 item 12 / R-QR-1: ~$1 of the quote
 BASKET_USD_EACH = 0.5  # standard baskets: $0.50 of each constituent per whole basket (a $1 basket at the pin)
 
@@ -1009,7 +1010,9 @@ def main():
     for fl in pin_flags:
         print("  -", fl)
     cfg = build_config(pin, pin_pools, pin_flags, head, head_check,
-                       {"endpoints": rpc.endpoints, "methods": "eth_call, eth_getLogs, eth_getBlockByNumber, "
+                       # Tooling D1 I9a / DEPLOY-9: the official endpoints only, never ARC_RPC_URL (it may carry a
+                       # paid key, and this file is committed).
+                       {"endpoints": list(OFFICIAL_ENDPOINTS), "methods": "eth_call, eth_getLogs, eth_getBlockByNumber, "
                         "eth_getStorageAt, eth_getCode, eth_chainId, eth_blockNumber (read-only)"},
                        measure_safe(rpc, args.block))
     print("\nquotes:")

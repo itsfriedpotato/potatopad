@@ -425,7 +425,11 @@ class KnownArc(Exits):
 
     def test_L12_production_rpc_must_be_remote_arc(self):
         c = self.cfg()
-        pd.require_arc_rpc("https://arc.example", c, lambda u: "", self.stub())  # control: passes
+        pd.require_arc_rpc("https://rpc.mainnet.arc.io", c, lambda u: "", self.stub())  # control: passes
+        # Tooling D1 I9a: a third-party endpoint is refused for the production config, host only in the message
+        msg = self.refused(pd.require_arc_rpc, "https://5042.rpc.thirdweb.com/KEY9", c, lambda u: "", self.stub(),
+                           want="is not ARC_RPC_URL or an official Arc endpoint")
+        self.assertNotIn("KEY9", msg)
         self.refused(pd.require_arc_rpc, "http://127.0.0.1:8545", c, lambda u: "", self.stub(), want="loopback")
         self.refused(pd.require_arc_rpc, "http://127.1:8545", c, lambda u: "", self.stub(), want="loopback")
         self.refused(pd.require_arc_rpc, "https://n.lan", c, lambda u: "anvil/v1.7.1", self.stub(), want="local node")

@@ -243,7 +243,7 @@ def run(events=None, stage="final", frm=1, to=1000, chunk=1000, chain=None, conf
     lines = []
     report = report or os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-eventscan-test-report.json")
     args = eventscan.parse_args(["--from-block", str(frm), "--to-block", str(to), "--stage", stage, "--config", config,
-                                 "--predicted", PREDICTED, "--rpc-url", "https://fixture.invalid", "--chunk",
+                                 "--predicted", PREDICTED, "--rpc-url", "https://rpc.mainnet.arc.io", "--chunk",
                                  str(chunk), "--report", report])
     code = eventscan.run(args, transport=chain, sleep=lambda s: None, log=lines.append)
     with open(report) as f:
@@ -413,7 +413,7 @@ class TestChunking(unittest.TestCase):
         self.assertEqual(ranges, [(1, 500), (501, 1000), (1001, 1001)])
 
     def test_range_refusal_splits(self):
-        """A chunk over the RPC's limit (thirdweb's message, measured) halves until it fits; nothing lost."""
+        """A chunk over the RPC's limit (a measured limit message) halves until it fits; nothing lost."""
         chain = FakeChain(to_logs(all_events()), max_range=300)
         code, rep, _, _ = run(chain=chain, frm=1, to=1000, chunk=1000)
         self.assertEqual((code, rep["differences"]), (0, []))
@@ -439,13 +439,38 @@ class TestChunking(unittest.TestCase):
         chain = FakeChain([], chain=hex(1))
         lines = []
         args = eventscan.parse_args(["--from-block", "1", "--to-block", "10", "--stage", "final", "--config", CONFIG,
-                                     "--predicted", PREDICTED, "--rpc-url", "https://fixture.invalid"])
+                                     "--predicted", PREDICTED, "--rpc-url", "https://rpc.mainnet.arc.io"])
         with self.assertRaises(scan.RpcError):
             eventscan.run(args, transport=chain, sleep=lambda s: None, log=lines.append)
         self.assertTrue(any("DROPPED" in ln for ln in lines))
 
+    def test_I9a_third_party_endpoint_refused(self):
+        """Tooling D1 I9a: the scan uses only ARC_RPC_URL and Arc's official endpoints; another is refused before any
+        request, host only in the message."""
+        chain = FakeChain([])
+        for u in ("https://5042.rpc.thirdweb.com", "https://arc.drpc.org/KEY5"):
+            args = eventscan.parse_args(["--from-block", "1", "--to-block", "10", "--stage", "final", "--config",
+                                         CONFIG, "--predicted", PREDICTED, "--rpc-url", u])
+            with self.assertRaises(eventscan.InputError) as cm:
+                eventscan.run(args, transport=chain, sleep=lambda s: None, log=lambda s: None)
+            self.assertIn("Tooling D1 I9a", str(cm.exception))
+            self.assertNotIn("KEY5", str(cm.exception))
+        self.assertEqual(chain.calls, [])
+
+    def test_I9a_rate_limit_retries_the_same_endpoint(self):
+        urls = []
+        chain = FakeChain([], rate_limit_first=2)
+
+        def transport(url, body, timeout):
+            urls.append(url)
+            return chain(url, body, timeout)
+        c = scan.Client(["https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io"], 5042, transport=transport,
+                        sleep=lambda s: None, log=lambda s: None)
+        c.head()
+        self.assertEqual(set(urls), {"https://rpc.mainnet.arc.io"}, urls)
+
     def test_non_read_method_refused(self):
-        c = scan.Client(["https://fixture.invalid"], 5042, transport=FakeChain([]), sleep=lambda s: None,
+        c = scan.Client(["https://rpc.mainnet.arc.io"], 5042, transport=FakeChain([]), sleep=lambda s: None,
                         log=lambda s: None)
         with self.assertRaises(scan.RpcError):
             c.call("eth_sendRawTransaction", ["0x00"])

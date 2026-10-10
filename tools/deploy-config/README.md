@@ -34,11 +34,15 @@ python3 tools/deploy-config/measure.py --safe-only --write
 cd contracts-portal9 && forge test --match-path test/deploy/fork/ArgusV6DeployConfig.t.sol -vv
 ```
 
-- `ARC_RPC_URL`, if set, is tried first; then thirdweb (getLogs range up to 1,000 blocks) and drpc (its free plan
-  refuses ranges much over ~500 blocks, so it is only a fallback).
+- **Official endpoints only (Tooling D1 I9a, M 2026-10-08):** `ARC_RPC_URL`, if set, is tried first; then
+  `https://rpc.mainnet.arc.io` (1,000-block getLogs, measured 2026-10-10) and `https://rpc.drpc.mainnet.arc.io` (its
+  free plan refuses 1,000-block ranges, so it is second). `rpc.py` refuses any other endpoint (a loopback fork is
+  allowed for the rehearsal) before a request; the preflight and `tools/portal9-deploy` refuse any other `--rpc-url`.
+  Messages print the host only.
 - Every response at a fixed block is cached under `$TMPDIR/portal9-deploy-config-cache`; a re-run at the same blocks
   makes one request (`eth_chainId`). Log chunks are aligned to 1,000-block boundaries, so a head run reuses the pin's.
-- 429s and 5xx back off exponentially (1 s doubling to 60 s). Two other windows share the free RPCs.
+- 429s and rate-limit errors back off exponentially (1 s doubling to 60 s) and retry the **same** endpoint (I9a); only
+  a 5xx / network error moves to the next official endpoint.
 - A full 7-day run is ~2,400 `eth_getLogs` calls at the pin and ~150 more at a head ~75k blocks later.
 - `--measurements <path>` keeps the raw per-pool numbers (default `$TMPDIR/portal9-deploy-measurements.json`).
 - `--history-days` shortens the history (smoke runs only; the proposal uses 7).

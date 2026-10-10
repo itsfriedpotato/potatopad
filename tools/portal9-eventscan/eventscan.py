@@ -26,7 +26,9 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
+sys.path.insert(1, os.path.join(REPO, "tools", "deploy-config"))
 import abi  # noqa: E402
+import rpc as deploy_rpc  # noqa: E402  (Tooling D1 I9a: the official-endpoint rule, one definition)
 import scan  # noqa: E402
 from solevents import Sources, SolParseError, keccak256  # noqa: E402
 
@@ -636,6 +638,10 @@ def run(args, transport=None, sleep=None, log=print):
     defaults = source_defaults(args.src)
     endpoints = args.rpc_url or ([os.environ["ARC_RPC_URL"]] if os.environ.get("ARC_RPC_URL") else []) + \
         [e for e in cfg.get("rpc", {}).get("endpoints", []) if e != os.environ.get("ARC_RPC_URL")]
+    bad = [deploy_rpc.host_of(e) for e in endpoints if not deploy_rpc.endpoint_allowed(e)]
+    if bad:  # Tooling D1 I9a: ARC_RPC_URL or Arc's official endpoints, nothing else (host only in the message)
+        raise InputError(f"refusing RPC host(s) {bad}: the scan uses only ARC_RPC_URL, "
+                         f"{' or '.join(deploy_rpc.OFFICIAL_ENDPOINTS)} (Tooling D1 I9a)")
     kw = {"log": log}
     if transport:
         kw["transport"] = transport
@@ -700,11 +706,14 @@ def parse_args(argv):
     p.add_argument("--stage", choices=["configured", "final"],
                    help="configured: after step 10, no launch expected; final: after the canary (step 12.11), exactly "
                         "one Safe-created canary per admitted quote and basket")
-    p.add_argument("--rpc-url", action="append", help="repeatable; default ARC_RPC_URL then the config's rpc.endpoints")
+    p.add_argument("--rpc-url", action="append",
+                   help="repeatable; default ARC_RPC_URL then the config's rpc.endpoints; only ARC_RPC_URL and Arc's "
+                        "official endpoints are accepted (Tooling D1 I9a)")
     p.add_argument("--config", default=DEFAULT_CONFIG)
     p.add_argument("--predicted", default=DEFAULT_PREDICTED)
     p.add_argument("--report", help="JSON report path (default $TMPDIR/portal9-eventscan-<from>-<to>.json)")
-    p.add_argument("--chunk", type=int, default=1000, help="blocks per eth_getLogs (thirdweb's limit, measured)")
+    p.add_argument("--chunk", type=int, default=1000,
+                   help="blocks per eth_getLogs (rpc.mainnet.arc.io serves 1,000, measured 2026-10-10)")
     p.add_argument("--src", default=SRC, help=argparse.SUPPRESS)
     a = p.parse_args(argv)
     if not a.dry_run and (a.from_block is None or a.to_block is None or a.stage is None):

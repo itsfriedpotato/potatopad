@@ -116,8 +116,8 @@
   },
   "rpc": {
     "endpoints": [
-      "https://5042.rpc.thirdweb.com",
-      "https://arc.drpc.org"
+      "https://rpc.mainnet.arc.io",
+      "https://rpc.drpc.mainnet.arc.io"
     ],
     "methods": "eth_call, eth_getLogs, eth_getBlockByNumber, eth_getStorageAt, eth_chainId, eth_blockNumber (read-only)"
   },

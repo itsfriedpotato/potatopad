@@ -175,7 +175,7 @@ class Live(unittest.TestCase):
         return c
 
     def test_wrong_chain(self):
-        p = pf.live_problems(filled(), StubRpc(chain=1), "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+        p = pf.live_problems(filled(), StubRpc(chain=1), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io", version=lambda u: "", rpc2=STUB2)
         self.assertTrue(has(p, "chain id is 1"))
 
     def test_local_node_and_same_rpc(self):
@@ -187,14 +187,14 @@ class Live(unittest.TestCase):
         self.assertTrue(has(p, "R-LV-1"))
 
     def test_not_a_safe_proxy(self):
-        p = pf.live_problems(filled(), StubRpc(code="0x6001"), "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+        p = pf.live_problems(filled(), StubRpc(code="0x6001"), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io", version=lambda u: "", rpc2=STUB2)
         self.assertTrue(has(p, "not a listed SafeProxy runtime"))
 
     def test_safe_shape(self):
         code = "0x60016002"
         c = self.cfg(code)
         calls = safe_calls([c["addresses"]["deployer"], addr("owner2")], threshold=1, nonce=2, version="1.3.0")
-        p = pf.live_problems(c, StubRpc(code=code, calls=calls), "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+        p = pf.live_problems(c, StubRpc(code=code, calls=calls), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io", version=lambda u: "", rpc2=STUB2)
         self.assertTrue(has(p, "VERSION() is '1.3.0'"))
         self.assertTrue(has(p, "threshold is 1"))
         self.assertTrue(has(p, "addresses.deployer"))
@@ -206,7 +206,7 @@ class Live(unittest.TestCase):
         code = "0x60016002"
         c = self.cfg(code)
         calls = safe_calls([addr("owner1"), addr("owner2")])
-        p = pf.live_problems(c, StubRpc(code=code, calls=calls), "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+        p = pf.live_problems(c, StubRpc(code=code, calls=calls), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io", version=lambda u: "", rpc2=STUB2)
         self.assertEqual(len(p), 1, p)
         self.assertTrue(has(p, "creation transaction"))
 
@@ -221,7 +221,7 @@ class PreHandoff(unittest.TestCase):
             self.assertTrue(has(pf.offline_problems(c), f"addresses.{k} is absent"), k)
         c = filled()
         del c["addresses"]["safe"]
-        p = pf.live_problems(c, StubRpc(), "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+        p = pf.live_problems(c, StubRpc(), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io", version=lambda u: "", rpc2=STUB2)
         self.assertTrue(has(p, "live Safe checks and the creation check did not run"), p)
         c = filled()
         del c["measuredAtBlock"]
@@ -261,7 +261,7 @@ class PreHandoff(unittest.TestCase):
         c = filled()
         c["safeChecks"]["proxyCodeHashes"] = ["0x" + keccak256(bytes.fromhex(code[2:])).hex()]
         calls = safe_calls([c["addresses"]["buybackWallet"], addr("owner2")])
-        p = pf.live_problems(c, StubRpc(code=code, calls=calls), "https://x", "https://y", version=lambda u: "",
+        p = pf.live_problems(c, StubRpc(code=code, calls=calls), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io", version=lambda u: "",
                              rpc2=STUB2)
         self.assertTrue(has(p, "addresses.buybackWallet"), p)
         self.assertTrue(has(p, "is a Safe owner"), p)
@@ -292,21 +292,50 @@ class PreHandoff(unittest.TestCase):
         p = pf.live_problems(filled(), StubRpc(), "https://RPC.example.io:443/", "https://rpc.example.io",
                              version=lambda u: "", rpc2=STUB2)
         self.assertTrue(has(p, "same endpoint"), p)
-        p = pf.live_problems(filled(), StubRpc(), "https://x", "http://localhost:8545", version=lambda u: "",
+        p = pf.live_problems(filled(), StubRpc(), "https://rpc.mainnet.arc.io", "http://localhost:8545", version=lambda u: "",
                              rpc2=STUB2)
         self.assertTrue(has(p, "is a loopback address"), p)
-        p = pf.live_problems(filled(), StubRpc(), "https://x", "http://192.168.1.20:8545", version=lambda u: "",
+        p = pf.live_problems(filled(), StubRpc(), "https://rpc.mainnet.arc.io", "http://192.168.1.20:8545", version=lambda u: "",
                              rpc2=STUB2)
-        self.assertFalse(has(p, "loopback"), p)  # M's own LAN node is allowed (§5.3 step 10)
+        self.assertFalse(has(p, "loopback"), p)  # a LAN node is not a loopback address, but (Tooling D1 I9a) it is
+        self.assertTrue(has(p, "--rpc-url-2 (host 192.168.1.20) is not ARC_RPC_URL or an official Arc endpoint"), p)
+
+    def test_I9a_official_endpoints_only(self):
+        """Tooling D1 I9a (M, 2026-10-08): --rpc-url and --rpc-url-2 are ARC_RPC_URL or an official Arc endpoint;
+        a third-party endpoint is refused (host only in the message) and main() sends it no request."""
+        for u in ("https://5042.rpc.thirdweb.com", "https://arc.drpc.org", "https://rpc.arc-scan.org"):
+            p = pf.live_problems(filled(), StubRpc(), u, "https://rpc.drpc.mainnet.arc.io", version=lambda u: "",
+                                 rpc2=STUB2)
+            self.assertTrue(has(p, "is not ARC_RPC_URL or an official Arc endpoint"), (u, p))
+        p = pf.live_problems(filled(), StubRpc(), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io",
+                             version=lambda u: "", rpc2=STUB2)
+        self.assertFalse(has(p, "official Arc endpoint"), p)
+        old = os.environ.get("ARC_RPC_URL")
+        os.environ["ARC_RPC_URL"] = "https://paid.example/v2/SECRETKEY"
+        try:
+            p = pf.live_problems(filled(), StubRpc(), "https://paid.example/v2/SECRETKEY", "https://rpc.mainnet.arc.io",
+                                 version=lambda u: "", rpc2=STUB2)
+            self.assertFalse(has(p, "official Arc endpoint"), p)  # ARC_RPC_URL itself is allowed
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(pf.main(["--rpc-url", "https://arc.drpc.org/SECRET3"]), 1)
+            self.assertIn("--rpc-url (host arc.drpc.org) is not ARC_RPC_URL", out.getvalue())
+            self.assertNotIn("SECRET3", out.getvalue())
+        finally:
+            if old is None:
+                os.environ.pop("ARC_RPC_URL", None)
+            else:
+                os.environ["ARC_RPC_URL"] = old
 
     def test_N6_every_loopback_spelling_is_refused(self):
         for u in ("http://2130706433:8545", "http://0x7f000001:8545", "http://[::ffff:127.0.0.1]:8545",
                   "http://localhost.:8545", "http://foo.localhost:8545", "http://0:8545", "http://[::1]:8545",
                   "http://127.0.0.2:8545", "http://0.0.0.0:8545"):
             self.assertTrue(pf.is_local_host(u), u)
-        for u in ("https://5042.rpc.thirdweb.com", "http://192.168.1.20:8545", "http://10.0.0.5:8545", "https://x"):
+        for u in ("https://rpc.drpc.mainnet.arc.io", "http://192.168.1.20:8545", "http://10.0.0.5:8545",
+                  "https://rpc.mainnet.arc.io"):
             self.assertFalse(pf.is_local_host(u), u)
-        p = pf.live_problems(filled(), StubRpc(), "https://x", "https://y", version=lambda u: "",
+        p = pf.live_problems(filled(), StubRpc(), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io", version=lambda u: "",
                              rpc2=lambda u: StubRpc(chain=1))
         self.assertTrue(has(p, "--rpc-url-2's chain id is 1"), p)
 
@@ -443,24 +472,24 @@ class PreHandoffI(unittest.TestCase):
 
     def test_L15_measured_at_block_above_the_head_is_refused(self):
         c = filled()
-        p = pf.live_problems(c, StubRpc(head=c["measuredAtBlock"] - 1), "https://x", "https://y",
+        p = pf.live_problems(c, StubRpc(head=c["measuredAtBlock"] - 1), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io",
                              version=lambda u: "", rpc2=STUB2)
         self.assertTrue(has(p, "is above the RPC's head"), p)
-        p = pf.live_problems(c, StubRpc(head=c["measuredAtBlock"]), "https://x", "https://y",
+        p = pf.live_problems(c, StubRpc(head=c["measuredAtBlock"]), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io",
                              version=lambda u: "", rpc2=STUB2)
         self.assertFalse(has(p, "above the RPC's head"), p)
-        p = pf.live_problems(c, StubRpc(head=None), "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+        p = pf.live_problems(c, StubRpc(head=None), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io", version=lambda u: "", rpc2=STUB2)
         self.assertTrue(has(p, "did not answer eth_blockNumber"), p)
         stub = StubRpc()
         real = stub.call
         stub.call = lambda m, params, cache=True: None if m == "eth_blockNumber" else real(m, params, cache)
-        p = pf.live_problems(c, stub, "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+        p = pf.live_problems(c, stub, "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io", version=lambda u: "", rpc2=STUB2)
         self.assertTrue(has(p, "did not answer eth_blockNumber"), p)  # round-1 L6: a null result, not a traceback
 
     def test_L20_short_and_octal_loopback_forms_are_refused(self):
         for u in ("http://127.1:8545", "http://0177.0.0.1:8545", "http://0x7f.1:8545", "http://127.0.1:8545"):
             self.assertTrue(pf.is_local_host(u), u)
-        for u in ("http://10.1:8545", "https://arc.drpc.org"):
+        for u in ("http://10.1:8545", "https://rpc.drpc.mainnet.arc.io"):
             self.assertFalse(pf.is_local_host(u), u)
 
 class RulingsJ(unittest.TestCase):
@@ -473,8 +502,8 @@ class RulingsJ(unittest.TestCase):
         self.assertEqual(pf.offline_problems(c), [])
         code = "0x60016002"
         c["safeChecks"]["proxyCodeHashes"] = ["0x" + keccak256(bytes.fromhex(code[2:])).hex()]
-        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), addr("owner2")])), "https://x",
-                             "https://y", version=lambda u: "", rpc2=STUB2)
+        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), addr("owner2")])), "https://rpc.mainnet.arc.io",
+                             "https://rpc.drpc.mainnet.arc.io", version=lambda u: "", rpc2=STUB2)
         self.assertEqual(len(p), 1, p)  # only the stub's unreadable creation transaction
         self.assertTrue(has(p, "creation transaction"))
 
@@ -483,7 +512,7 @@ class RulingsJ(unittest.TestCase):
         self.assertAlmostEqual(170_000 * 0.508 / 3600, 24.0, delta=0.05)
 
     def _live(self, c, head):
-        return pf.live_problems(c, StubRpc(head=head), "https://x", "https://y", version=lambda u: "", rpc2=STUB2)
+        return pf.live_problems(c, StubRpc(head=head), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io", version=lambda u: "", rpc2=STUB2)
 
     def test_ruling3_live_refuses_a_pin_older_than_the_limit(self):
         c = filled()
@@ -543,17 +572,17 @@ class RulingsJ(unittest.TestCase):
         c = filled()
         c["safeChecks"]["proxyCodeHashes"] = ["0x" + keccak256(bytes.fromhex(code[2:])).hex()]
         cold = c["addresses"][pf.COLD_SIGNER]
-        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), cold])), "https://x",
-                             "https://y", version=lambda u: "", rpc2=STUB2)
+        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), cold])), "https://rpc.mainnet.arc.io",
+                             "https://rpc.drpc.mainnet.arc.io", version=lambda u: "", rpc2=STUB2)
         self.assertTrue(has(p, f"addresses.{pf.COLD_SIGNER} {cold.lower()} is a Safe owner"), p)
         # round 1 L2: the config's EIP-55 (mixed-case) spelling of the same key is still caught
         c["addresses"][pf.COLD_SIGNER] = ac.eip55(cold)
         self.assertNotEqual(c["addresses"][pf.COLD_SIGNER], cold)
-        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), cold])), "https://x",
-                             "https://y", version=lambda u: "", rpc2=STUB2)
+        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), cold])), "https://rpc.mainnet.arc.io",
+                             "https://rpc.drpc.mainnet.arc.io", version=lambda u: "", rpc2=STUB2)
         self.assertTrue(has(p, f"addresses.{pf.COLD_SIGNER} {cold.lower()} is a Safe owner"), p)
-        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), addr("owner2")])), "https://x",
-                             "https://y", version=lambda u: "", rpc2=STUB2)
+        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), addr("owner2")])), "https://rpc.mainnet.arc.io",
+                             "https://rpc.drpc.mainnet.arc.io", version=lambda u: "", rpc2=STUB2)
         self.assertFalse(has(p, pf.COLD_SIGNER), p)
 
     def test_measure_write_keeps_the_cold_signer_and_a_lowered_limit(self):

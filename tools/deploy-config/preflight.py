@@ -37,6 +37,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from rpc import Rpc, RpcError, keccak256, selector  # noqa: E402
+import rpc as rpc_mod  # noqa: E402  (Tooling D1 I9a: the official-endpoint rule)
 import arc_constants  # noqa: E402
 import safe_creation  # noqa: E402
 
@@ -335,13 +336,17 @@ def max_measure_age(cfg):
 def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda u: Rpc(endpoints=[u])):
     p = []
     add = p.append
+    for flag, u in (("--rpc-url", url), ("--rpc-url-2", url2)):  # Tooling D1 I9a: official endpoints only
+        if u and not rpc_mod.endpoint_allowed(u):
+            add(f"{flag} (host {rpc_mod.host_of(u)}) is not ARC_RPC_URL or an official Arc endpoint "
+                f"({', '.join(rpc_mod.OFFICIAL_ENDPOINTS)}; Tooling D1 I9a)")
     for u in [url] + ([url2] if url2 else []):
         v = version(u)
         if v.lower().startswith(LOCAL_CLIENTS):
-            add(f"the RPC {u} is a local node ({v}), not Arc mainnet")
+            add(f"the RPC on host {rpc_mod.host_of(u)} is a local node ({v}), not Arc mainnet")
     for u in [url] + ([url2] if url2 else []):
         if is_local_host(u):
-            add(f"the RPC {u} is a loopback address (a local node), not Arc mainnet")
+            add(f"the RPC on host {rpc_mod.host_of(u)} is a loopback address (a local node), not Arc mainnet")
     if url2 and endpoint_key(url2) == endpoint_key(url):
         add("--rpc-url-2 is the same endpoint as --rpc-url (the event scans need two independent RPCs, §5.3 step 10)")
     try:
@@ -442,7 +447,10 @@ def main(argv=None):
         if os.environ.get(var):
             problems.append(f"{var} is set ({os.environ[var]}): unset it (runbook §5.3 step 1) so every tool reads the "
                             "committed files this preflight checked")
-    if a.rpc_url:
+    if a.rpc_url and not rpc_mod.endpoint_allowed(a.rpc_url):  # Tooling D1 I9a: refused before any request
+        problems.append(f"--rpc-url (host {rpc_mod.host_of(a.rpc_url)}) is not ARC_RPC_URL or an official Arc endpoint "
+                        f"({', '.join(rpc_mod.OFFICIAL_ENDPOINTS)}; Tooling D1 I9a): the live checks did not run")
+    elif a.rpc_url:
         try:
             problems += live_problems(cfg, Rpc(endpoints=[a.rpc_url]), a.rpc_url, a.rpc_url_2)
         except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:  # round 2: a refusal, not a traceback
