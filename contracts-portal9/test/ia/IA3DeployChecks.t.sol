@@ -332,6 +332,7 @@ contract IA3DeployChecksTest is Test {
 
     function setUp() public {
         vm.chainId(ArcK.CHAIN_ID); // (j): the gate pins Arc mainnet's chain id
+        vm.roll(23_926_200); // Tooling D1 I9b: the gate refuses a stale config; these offline tests sit at its measuredAtBlock
         h = new IA3DeployHarness();
         assertEq(
             keccak256(PROXY_141), 0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c, "v1.4.1 proxy"

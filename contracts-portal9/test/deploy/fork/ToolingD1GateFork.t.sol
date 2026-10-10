@@ -15,6 +15,10 @@ contract ToolingD1GateHarness is Portal9DeployBase {
     function requireMeasuredPins(Portal9Cfg memory c) external view {
         _requireMeasuredPins(c);
     }
+
+    function requireFresh(Portal9Cfg memory c) external view {
+        _requireFresh(c);
+    }
 }
 
 /// @notice Tooling D1 I9c: stage B's one-shot helpers, over mock targets.
@@ -134,5 +138,42 @@ contract ToolingD1GateForkTest is Test {
         assertTrue(st.portalHoldsWiring(address(ps), w), "wired as expected");
         w.zap = address(0x1b);
         assertFalse(st.portalHoldsWiring(address(ps), w), "a different zap");
+    }
+
+    // ================================================================ I9b
+    /// @notice The gate refuses a config whose measuredAtBlock is more than 170,000 blocks below the head (or above
+    ///         it), and honours a lower `measuredAtBlockMaxAge` (only 1 to 170,000).
+    function test_I9b_gateRefusesAStaleConfig() public {
+        Portal9Cfg memory c = _committed();
+        uint256 mab = vm.parseJsonUint(c.json, ".measuredAtBlock");
+        vm.roll(mab);
+        h.requireFresh(c);
+        vm.roll(mab + 170_000);
+        h.requireFresh(c); // the limit itself passes
+        vm.roll(mab + 170_001);
+        vm.expectRevert(
+            bytes(
+                "Portal9: config measuredAtBlock 23926200 is 170001 blocks below the head, more than 170000: re-measure at the head (Tooling D1 I9b)"
+            )
+        );
+        h.requireFresh(c);
+        vm.roll(mab - 1);
+        vm.expectRevert(bytes("Portal9: config measuredAtBlock is above the chain's head (Tooling D1 I9b)"));
+        h.requireFresh(c);
+        // a config may only lower the limit
+        string memory j = c.json;
+        c.json = vm.replace(j, '"measuredAtBlock": 23926200,', '"measuredAtBlock": 23926200,\n  "measuredAtBlockMaxAge": 1000,');
+        vm.roll(mab + 1_001);
+        vm.expectRevert(
+            bytes(
+                "Portal9: config measuredAtBlock 23926200 is 1001 blocks below the head, more than 1000: re-measure at the head (Tooling D1 I9b)"
+            )
+        );
+        h.requireFresh(c);
+        c.json = vm.replace(j, '"measuredAtBlock": 23926200,', '"measuredAtBlock": 23926200,\n  "measuredAtBlockMaxAge": 170001,');
+        vm.expectRevert(
+            bytes("Portal9: config measuredAtBlockMaxAge is not 1 to 170,000 (it may only lower the limit) (Tooling D1 I9b)")
+        );
+        h.requireFresh(c);
     }
 }

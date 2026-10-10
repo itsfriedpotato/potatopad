@@ -249,7 +249,37 @@ abstract contract Portal9DeployBase is Script {
         _hasCode(c.poolManager, "poolManager");
         _hasCode(c.positionManager, "positionManager");
         _requireSafe(c);
-        _requireArcPins(c); // last, so every earlier refusal keeps its message
+        _requireArcPins(c); // after the checks above, so every earlier refusal keeps its message
+        _requireFresh(c);
+    }
+
+    /// @notice Tooling D1 I9b ((j) M's ruling 3, in the gate): `measuredAtBlock` is not above the head and at most
+    ///         170,000 blocks (~24 h at ~0.508 s) below it, or below the config's own lower `measuredAtBlockMaxAge`
+    ///         (1 to 170,000; any other value refuses). The preflight checks the same against its RPC's head.
+    function _requireFresh(Portal9Cfg memory c) internal view {
+        uint256 mab = vm.parseJsonUint(c.json, ".measuredAtBlock");
+        uint256 limit = ArcK.MAX_MEASURE_AGE_BLOCKS;
+        if (vm.keyExistsJson(c.json, ".measuredAtBlockMaxAge")) {
+            uint256 own = vm.parseJsonUint(c.json, ".measuredAtBlockMaxAge");
+            require(
+                own >= 1 && own <= limit,
+                "Portal9: config measuredAtBlockMaxAge is not 1 to 170,000 (it may only lower the limit) (Tooling D1 I9b)"
+            );
+            limit = own;
+        }
+        require(mab <= block.number, "Portal9: config measuredAtBlock is above the chain's head (Tooling D1 I9b)");
+        require(
+            block.number - mab <= limit,
+            string.concat(
+                "Portal9: config measuredAtBlock ",
+                vm.toString(mab),
+                " is ",
+                vm.toString(block.number - mab),
+                " blocks below the head, more than ",
+                vm.toString(limit),
+                ": re-measure at the head (Tooling D1 I9b)"
+            )
+        );
     }
 
     // ================================================================ (j) Arc's known values

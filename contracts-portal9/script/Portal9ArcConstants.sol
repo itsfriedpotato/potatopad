@@ -15,6 +15,7 @@ library Portal9ArcConstants {
     uint256 internal constant TREASURY_BPS = 3000; // spec §10 step 4, R-LC-2 (SPEC_LINE)
     uint256 internal constant MIN_PRICE_READ_GAS_CAP = 150000; // Tooling D1 I5 / DEPLOY-17
     uint256 internal constant MIN_TWAP_WINDOW_S = 600; // Tooling D1 I5 / DEPLOY-17
+    uint256 internal constant MAX_MEASURE_AGE_BLOCKS = 170000; // (j) ruling 3, Tooling D1 I9b
     address internal constant POOL_MANAGER = 0x8366a39CC670B4001A1121B8F6A443A643e40951; // spec v2.26 header, row Chain
     address internal constant POSITION_MANAGER = 0x6049c9a0e26405C0985f9E3685C87d0aE917f82B; // spec v2.26 header, row Chain
     address internal constant UNIVERSAL_ROUTER = 0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1; // spec v2.26 header, row Chain

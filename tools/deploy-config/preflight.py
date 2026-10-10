@@ -50,7 +50,7 @@ SPEC_LINE = arc_constants.SPEC_LINE  # spec §10 step 4, R-FR-2; (j): one defini
 SIGNER_COUNT, SIGNER_THRESHOLD = 3, 2  # spec §10 step 4, R-ID-3
 # (j) M's ruling 3: measuredAtBlock may be at most ~24 hours old at the live preflight: 170,000 blocks at ~0.508 s
 # (86,360 s). The config may only LOWER it (`measuredAtBlockMaxAge`, optional; measure.py keeps it on --write).
-MAX_MEASURE_AGE_BLOCKS = 170_000
+MAX_MEASURE_AGE_BLOCKS = arc_constants.MAX_MEASURE_AGE_BLOCKS  # 170,000; one definition, also the forge gate's (I9b)
 MAX_AGE_KEY = "measuredAtBlockMaxAge"
 SAFE_OWNERS, SAFE_THRESHOLD = "safeOwners", "safeThreshold"  # Tooling D1 DEPLOY-1..4 (verify_batch.py)
 # (j) M's ruling 4 (identity signers option A): the cold third signer key, one of line.identitySigners.signers. It is

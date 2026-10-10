@@ -62,6 +62,9 @@ SPEC_LINE = {"launchFee": 0, "treasuryBps": 3000, "buybackBps": 8000}  # spec §
 # is a TWAP (UNI_V3_TWAP / AERO_LITE_TWAP) with a window of at least MIN_TWAP_WINDOW_S, and the price-read gas cap is at
 # least MIN_PRICE_READ_GAS_CAP. Checked here (preflight, tools/portal9-deploy) and, generated, by `_requireMeasuredPins`.
 MIN_PRICE_READ_GAS_CAP = 150_000
+# (j) M's ruling 3, Tooling D1 I9b: measuredAtBlock at most ~24 h below the head (170,000 blocks at ~0.508 s), checked
+# live by the preflight and, since I9b, by the forge gate (`_requireReady`) against block.number.
+MAX_MEASURE_AGE_BLOCKS = 170_000
 MIN_TWAP_WINDOW_S = 600
 TWAP_KINDS = ("UNI_V3_TWAP", "AERO_LITE_TWAP")
 
@@ -194,7 +197,8 @@ def solidity():
          f"    uint256 internal constant LAUNCH_FEE = {SPEC_LINE['launchFee']}; // spec §10 step 4 (arc_constants.py SPEC_LINE)",
          f"    uint256 internal constant TREASURY_BPS = {SPEC_LINE['treasuryBps']}; // spec §10 step 4, R-LC-2 (SPEC_LINE)",
          f"    uint256 internal constant MIN_PRICE_READ_GAS_CAP = {MIN_PRICE_READ_GAS_CAP}; // Tooling D1 I5 / DEPLOY-17",
-         f"    uint256 internal constant MIN_TWAP_WINDOW_S = {MIN_TWAP_WINDOW_S}; // Tooling D1 I5 / DEPLOY-17"]
+         f"    uint256 internal constant MIN_TWAP_WINDOW_S = {MIN_TWAP_WINDOW_S}; // Tooling D1 I5 / DEPLOY-17",
+         f"    uint256 internal constant MAX_MEASURE_AGE_BLOCKS = {MAX_MEASURE_AGE_BLOCKS}; // (j) ruling 3, Tooling D1 I9b"]
     for name, v, src in sol_pins():
         o.append(f"    address internal constant {name} = {eip55(v)}; // {src}")
     o += ["",
