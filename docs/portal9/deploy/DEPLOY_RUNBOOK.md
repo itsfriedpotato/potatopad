@@ -38,6 +38,7 @@
 | Safe creation verifier | `tools/deploy-config/safe_creation.py` (via `tools/portal9-deploy safe-creation`) | IA-F3b: the Safe's creation transaction is exactly the Safe UI's, nothing else | `test_safe_creation.py` |
 | **Preflight (new)** | `tools/deploy-config/preflight.py` | Lists every missing / stand-in / wrong input at once; read-only (§2) | `test_preflight.py`, 43 tests (25 through (h), 10 new in (i), 8 in (j)); `test_arc_constants.py`, 24 (6 in (j): the generated Solidity); `test_rpc.py`, 3 |
 | Known Arc values (new, (i)) | `tools/deploy-config/arc_constants.py` | Arc's PoolManager, PositionManager, Universal Router, Permit2 (spec v2.26 header), USDC (§3), the CREATE2 deployer (§10), and `measure.py`'s quotes, factories, pools and v4 pool keys, DEX kind ids, standard baskets and Zap whitelist; EIP-55; duplicated JSON keys refused. Used by the preflight and by `tools/portal9-deploy` before every subcommand | `test_arc_constants.py`, `test_portal9_deploy.py` KnownArc |
+| **Batch verifier (Tooling D1)** | `tools/deploy-config/verify_batch.py` | DEPLOY-1..4: decodes every call of a Safe batch, refuses a call to the Safe itself and any non-zero gas field, checks the owners and threshold on chain against `addresses.safeOwners` / `safeThreshold`, and the SafeTx hash against the out-of-band anchor sheet (§3.1) | `test_verify_batch.py` |
 | Deploy helper | `tools/portal9-deploy` | `launchmath`, `predict`, `bundle [--rpc-url --safe-nonce]`, `check`, `safe-creation`, `etherscan [--verify]`, `etherscan-launch` (§5 item 4, new in (g)). Refuses `--broadcast` and every wallet flag; refuses remapping overrides (IA-F3). Since (i): refuses a config whose infrastructure addresses are not Arc's known values or whose mixed-case addresses fail EIP-55, and (production config) an `--rpc-url` that is a loopback host, a local node or not chain 5042 | R17, IA-F3, (i) |
 | Gate | `contracts-portal9/script/Portal9DeployBase.sol` | `_requireNonNull` / `_requireReady` / `_requireSafe` (15 Safe checks) / `_requireCanaryReady`, at every forge entry point | IA3-005, IA-R3b–d, IA-F3b |
 | Stage A | `script/DeployPortal9Line.s.sol` | 16 CREATE2 deploys from the plain build; each address asserted equal to its prediction | R17 |
@@ -216,9 +217,34 @@ there were no reverts at 150,000 or 500,000. The rule applies wherever the Safe 
 - **Any later `setPriceReadGasCap`** (Safe-only, instant, range 120,000–500,000; spec §7 (admin powers), §8 "a wrong value set"):
   never sign a value below 150,000 while Q-28-1 is open.
 
-No tool enforces the floor: the preflight does not check `priceReadGasCap`, and the checker
-(`script/CheckPortal9.s.sol:255`) only compares the live value with the config. A preflight floor is proposed for the next
-tools change (not applied; `tools/` was frozen when this rule was written).
+Since Tooling D1 I5 the preflight, `tools/portal9-deploy` and the forge gate enforce the floor on the config (above);
+the checker (`script/CheckPortal9.s.sol`) compares the live value with the config. A later `setPriceReadGasCap` the Safe
+signs outside the bundles is still the signers' check (and `verify_batch.py` prints its decoded argument, §3.1).
+
+### 3.1 Signing any Safe batch (Tooling D1 DEPLOY-1..4, M 2026-10-08)
+
+Every Safe transaction of §3 (bundles 1 and 2, the signer set, each canary batch, the claims, the unpause, and any later
+batch) is signed only after these steps, in order:
+
+1. **Inputs.** `addresses.safeOwners` (the owner list) and `addresses.safeThreshold` are in the config; null today
+   (Potato supplies them). `tools/deploy-config/verify_batch.py` refuses to run while either is null.
+2. **Anchor sheet** (once per set of batches, by M, from the clean clone at `$AUDIT`):
+   `python3 tools/deploy-config/verify_batch.py anchors --bundle <b1.json> [--bundle <b2.json> ...] --nonce <first
+   nonce> --out portal9-safe-tx-anchors.json`. It decodes every call, refuses any call to the Safe itself, and writes
+   each batch's file sha256, nonce and **SafeTx hash** (EIP-712, all five gas fields 0). The committed
+   `docs/portal9/deploy/portal9-safe-tx-anchors.json` is a placeholder: **pending regeneration** (its hashes depend on
+   the predicted addresses, which change when the lock vault lands).
+3. **Out of band.** M sends the sheet's hashes to every signer over a channel that is not the one carrying the batch
+   files (e.g. read aloud on a call, or a signed message), and **confirms each signer out of band** (a call to the
+   person, not a reply to a message): this tool checks the owner set on chain, not who holds each key.
+4. **Each signer, before signing:** `python3 tools/deploy-config/verify_batch.py verify --bundle <b.json> --nonce <n>
+   --anchors <the sheet as received out of band> --safe-tx <the transaction the Safe UI proposes, exported as JSON>
+   --rpc-url "$ARC_RPC_URL"`. It refuses unless every call decodes, no call targets the Safe, the proposed transaction
+   equals the batch with **all five gas fields 0** (safeTxGas, baseGas, gasPrice, gasToken, refundReceiver), the
+   SafeTx hash equals the sheet's, and on chain the Safe's owners and threshold equal the config's and `nonce()` is
+   not past `<n>`. Then sign only if the **hardware wallet** shows the same SafeTx hash as the sheet.
+
+
 
 ## 4. Predicted addresses: the one source of every address
 

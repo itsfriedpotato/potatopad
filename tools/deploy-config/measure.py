@@ -194,6 +194,9 @@ COLD_SIGNER = "identityColdSigner"
 # limit; kept on --write when the file has it.
 MAX_AGE_KEY = "measuredAtBlockMaxAge"
 SAFE_CREATION_TX = "safeCreationTx"
+# Tooling D1 DEPLOY-1..4: the Safe's expected owners and threshold (Potato's to supply), which verify_batch.py checks on
+# chain before any batch is signed; null until supplied (verify_batch.py refuses to run while null); kept on --write.
+SAFE_OWNERS, SAFE_THRESHOLD = "safeOwners", "safeThreshold"
 
 # ---------------------------------------------------------------- ABI bits
 SEL = {k: selector(v) for k, v in {
@@ -866,6 +869,7 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note, safe_che
             "canaryTrader": None, "keeper": None,
             HOT_KEYS: [],
             COLD_SIGNER: None,
+            SAFE_OWNERS: None, SAFE_THRESHOLD: None,
         },
         "safeChecks": safe_checks,
         "priceVenues": [{"kind": "UNI_V3_TWAP", "factory": UNI_V3_FACTORY, "reader": "ArgusV6UniV3TwapReader"},
@@ -924,7 +928,7 @@ def keep_inputs(cfg, old_cfg):
     hot-key addresses, the Safe's creation transaction, (j) the cold identity signer and a lowered freshness limit.
     line.identitySigners.signers is NOT kept (runbook §1 row 15)."""
     old = old_cfg.get("addresses", {})
-    for k in INPUT_ADDRESSES + CANARY_ADDRESSES + [HOT_KEYS, SAFE_CREATION_TX, COLD_SIGNER]:
+    for k in INPUT_ADDRESSES + CANARY_ADDRESSES + [HOT_KEYS, SAFE_CREATION_TX, COLD_SIGNER, SAFE_OWNERS, SAFE_THRESHOLD]:
         if old.get(k):
             cfg["addresses"][k] = old[k]
     if MAX_AGE_KEY in old_cfg:  # (j): a lowered freshness limit survives a re-measure

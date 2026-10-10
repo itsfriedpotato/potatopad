@@ -36,6 +36,7 @@ def filled():
     c["measuredAtBlock"] = STUB_HEAD - 1000
     c["line"]["identitySigners"]["signers"] = sorted((addr(f"signer{i}") for i in range(3)), key=lambda s: int(s, 16))
     a[pf.COLD_SIGNER] = c["line"]["identitySigners"]["signers"][1]  # (j) ruling 4: the cold third key
+    a[pf.SAFE_OWNERS], a[pf.SAFE_THRESHOLD] = [addr("owner1"), addr("owner2")], 2  # Tooling D1 DEPLOY-1..4
     return c
 
 
@@ -57,7 +58,7 @@ class Offline(unittest.TestCase):
         # The v4 cross-check pools' measured nulls are by design, never reported.
         self.assertFalse(has(p, "pricePools[1].measured"))
         self.assertFalse(has(p, "headroomOfPinFloors"))
-        self.assertEqual(len(p), 12, p)  # (j): + addresses.identityColdSigner is null
+        self.assertEqual(len(p), 14, p)  # (j): + identityColdSigner; Tooling D1: + safeOwners, safeThreshold
 
     def test_filled_config_passes_offline(self):
         self.assertEqual(pf.offline_problems(filled()), [])
@@ -209,6 +210,36 @@ class Live(unittest.TestCase):
         p = pf.live_problems(c, StubRpc(code=code, calls=calls), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io", version=lambda u: "", rpc2=STUB2)
         self.assertEqual(len(p), 1, p)
         self.assertTrue(has(p, "creation transaction"))
+
+    def test_deploy1_4_live_owners_and_threshold_are_the_configs(self):
+        """Tooling D1 DEPLOY-1..4: the Safe on chain has exactly addresses.safeOwners and addresses.safeThreshold."""
+        code = "0x60016002"
+        c = self.cfg(code)
+        for owners, t in (([addr("owner1"), addr("owner3")], 2), ([addr("owner1"), addr("owner2"), addr("owner3")], 2)):
+            p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls(owners, threshold=t)),
+                                 "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io", version=lambda u: "",
+                                 rpc2=STUB2)
+            self.assertTrue(has(p, "are not addresses.safeOwners / safeThreshold"), p)
+        c["addresses"]["safeThreshold"] = 3
+        c["addresses"]["safeOwners"].append(addr("owner3"))
+        p = pf.live_problems(c, StubRpc(code=code, calls=safe_calls([addr("owner1"), addr("owner2"), addr("owner3")])),
+                             "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io", version=lambda u: "",
+                             rpc2=STUB2)
+        self.assertTrue(has(p, "are not addresses.safeOwners / safeThreshold"), p)  # threshold 2 on chain, 3 expected
+
+    def test_deploy1_4_offline_signer_set(self):
+        self.assertEqual(pf.offline_problems(filled()), [])
+        for owners, t in (([addr("owner1")], 2), ([addr("owner1"), addr("owner1")], 2), ([addr("owner1"), "0x12"], 2),
+                          ([addr("owner1"), addr("owner2")], 1), ([addr("owner1"), addr("owner2")], "2")):
+            c = filled()
+            c["addresses"]["safeOwners"], c["addresses"]["safeThreshold"] = owners, t
+            self.assertTrue(has(pf.offline_problems(c), "are not distinct addresses and an integer threshold"), owners)
+        c = filled()
+        c["addresses"]["safeOwners"][0] = c["addresses"]["deployer"]
+        self.assertTrue(has(pf.offline_problems(c), "an operational key"))
+        c = filled()
+        del c["addresses"]["safeThreshold"]
+        self.assertTrue(has(pf.offline_problems(c), "addresses.safeThreshold is absent"))
 
 
 class PreHandoff(unittest.TestCase):

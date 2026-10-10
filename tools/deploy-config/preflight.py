@@ -52,6 +52,7 @@ SIGNER_COUNT, SIGNER_THRESHOLD = 3, 2  # spec §10 step 4, R-ID-3
 # (86,360 s). The config may only LOWER it (`measuredAtBlockMaxAge`, optional; measure.py keeps it on --write).
 MAX_MEASURE_AGE_BLOCKS = 170_000
 MAX_AGE_KEY = "measuredAtBlockMaxAge"
+SAFE_OWNERS, SAFE_THRESHOLD = "safeOwners", "safeThreshold"  # Tooling D1 DEPLOY-1..4 (verify_batch.py)
 # (j) M's ruling 4 (identity signers option A): the cold third signer key, one of line.identitySigners.signers. It is
 # never any of these roles (nor a Safe owner, checked live); a Safe signer PERSON may hold it, as a separate key.
 COLD_SIGNER = "identityColdSigner"
@@ -241,6 +242,7 @@ def _offline_problems(cfg):
             if s.lower() in lo.values():
                 add(f"line.identitySigners signer {s} is also one of addresses.* (a signer key is never a role address)")
     cold_problems(a, signers, hot, add)
+    signer_set_problems(a, hot, add)
     # PH-7: the Safe facts every gate trusts are measure.py's canonical deployments, not just this file's say-so.
     p += safe_creation.canonical_problems(cfg.get("safeChecks", {}))
     # (i) Lows 11 and 13: infrastructure addresses pinned to Arc's known values; mixed-case addresses EIP-55 valid.
@@ -253,6 +255,36 @@ def cold_signer(a):
     """addresses.identityColdSigner in lower case, or None when it is not an address."""
     v = a.get(COLD_SIGNER)
     return v.lower() if is_address(v) else None
+
+
+def expected_safe_signers(a):
+    """Tooling D1 DEPLOY-1..4: (owners lowercased and sorted, threshold) when both are set and well formed, else None."""
+    owners, t = a.get(SAFE_OWNERS), a.get(SAFE_THRESHOLD)
+    if not (isinstance(owners, list) and owners and all(is_address(o) for o in owners)
+            and len({o.lower() for o in owners}) == len(owners) and type(t) is int and 2 <= t <= len(owners)):
+        return None
+    return sorted(o.lower() for o in owners), t
+
+
+def signer_set_problems(a, hot, add):
+    """Tooling D1 DEPLOY-1..4: the expected Safe owners and threshold (verify_batch.py and the live check compare the
+    Safe with them). Null: reported by the null walk; absent: refused here."""
+    for k in (SAFE_OWNERS, SAFE_THRESHOLD):
+        if k not in a:
+            add(f"addresses.{k} is absent (Tooling D1 DEPLOY-1..4: null until Potato supplies it)")
+    owners, t = a.get(SAFE_OWNERS), a.get(SAFE_THRESHOLD)
+    if owners is None or t is None:
+        return
+    if expected_safe_signers(a) is None:
+        add(f"addresses.{SAFE_OWNERS} / {SAFE_THRESHOLD} are not distinct addresses and an integer threshold in "
+            f"[2, owners] ({owners!r}, {t!r})")
+        return
+    ops = [a.get(k) for k in ("deployer", "pauser", "canaryTrader", "keeper", "buybackWallet", COLD_SIGNER)] + list(hot)
+    for o in owners:
+        if stand_in_reason(o):
+            add(f"addresses.{SAFE_OWNERS} entry {o} is {stand_in_reason(o)}")
+        if any(is_address(x) and x.lower() == o.lower() for x in ops):
+            add(f"addresses.{SAFE_OWNERS} lists {o}, an operational key (§5.1: no operational key owns the Safe)")
 
 
 def cold_problems(a, signers, hot, add):
@@ -408,6 +440,10 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
         return p + [f"the Safe did not answer getThreshold / getOwners / nonce: {e}"]
     if threshold is None or threshold < 2:
         add(f"the Safe's threshold is {threshold}, not >= 2")
+    want = expected_safe_signers(a)  # Tooling D1 DEPLOY-1..4: the Safe is the one Potato named
+    if want and (sorted(owners) != want[0] or threshold != want[1]):
+        add(f"the Safe's owners / threshold on chain ({sorted(owners)}, {threshold}) are not addresses.{SAFE_OWNERS} / "
+            f"{SAFE_THRESHOLD} ({want[0]}, {want[1]})")
     # PH-6: buybackWallet is the hot ARGUS dev wallet (R-FR-3), an operational key like the deployer (runbook §1 row 2).
     ops = {k: a[k].lower() for k in ("deployer", "pauser", "canaryTrader", "keeper", "buybackWallet")
            if is_address(a.get(k))}
