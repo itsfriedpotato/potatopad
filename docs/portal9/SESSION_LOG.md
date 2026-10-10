@@ -255,3 +255,21 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   §10 step 3, §13 DEC-4, §15) and §0.21 items 8–9; the lane text is not rewritten. Register DR-C-63 (accepted) and
   DR-C-64 (new); counts 169 / ★ 109. Requirements: R-MCAP-7 back to DECIDED; R-LV-1, R-EX-0, R-EX-5 noted.
   `check-reqs --strict` PASS.
+
+## 2026-10-10 (v) — Design: lock lane removal and dev-supply vesting vault (docs only)
+
+- **Branch:** `portal9/vault-design` from `portal9/spec-v2.29` (`b23ed4d`). One doc,
+  `docs/portal9/VAULT_AND_LANE_REMOVAL_DESIGN.md`: A lane-removal inventory (src, scripts, config, tools, tests, keeper,
+  site, spec rows), B the launch flow and signed payload today, C the vault (`ArgusV6VestingVault`), D integration
+  options, E twenty owner decisions, F the build plan. Owner decisions of 2026-10-10 taken as given.
+- **Measured** (contracts-only `forge build src --skip test --skip script --sizes`, throwaway local branch
+  `tmp/measure-lane-removal`, deleted; nothing from it committed): lane removal saves LaneExecutor 2,546, Escrow and
+  PartsFactory 62 each, Portal 48 (22,694 → 22,646). Option 1 variants on the Portal: +692 inline, +542 via
+  `ArgusV6LaunchMath`, **+397 via the library with no pre-check (recommended, 23,043)**; vault sketch 4,932 bytes.
+  R-POR-12's 1,500-byte margin is against 24,000 (already 1,306 since D1; 957 with the recommendation): owner decision.
+- **Keeper:** not on this branch; inventoried from `portal9/keeper-day1` (`b0e5c96`), possibly stale vs PR #145. Site:
+  no Portal 9 code on any local branch (PR #144 not checked out).
+- **Leftovers noted, not edited:** spec §4.1 lane-executor row and §13 E1g still say "shared anchor and bucket"
+  (superseded v2.14); rewritten with the lane removal.
+- **Scope:** no `src/`, `script/`, `tools/`, `keeper/`, `ark-web/` or spec change; no tests compiled; root
+  `SESSION_LOG.md` untouched.
