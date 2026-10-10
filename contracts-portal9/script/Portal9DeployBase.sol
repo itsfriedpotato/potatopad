@@ -30,7 +30,7 @@ struct Portal9Line {
     address lineControl;
     address quoteRegistry;
     address feeRouter;
-    address lockVault;
+    address lockVault; // the vesting vault's slot since the lane removal (2026-10-10); still an input until V5
     address laneExecutor;
     address identityClaims;
     address creatorRegistry;
@@ -56,7 +56,7 @@ struct Portal9Cfg {
     address deployer;
     address buybackWallet;
     address teamWallet;
-    address lockVault;
+    address lockVault; // the vesting vault's slot since the lane removal (2026-10-10); still an input until V5
     address create2Deployer;
     address poolManager;
     address positionManager;
@@ -1141,7 +1141,7 @@ abstract contract Portal9DeployBase is Script {
         cc[2] = type(ArgusV6FeeRouter).creationCode;
         args[2] = abi.encode(c.safe, IPoolManager(c.poolManager), c.buybackWallet, c.teamWallet);
         cc[3] = type(ArgusV6LaneExecutor).creationCode;
-        args[3] = abi.encode(IPoolManager(c.poolManager), IPositionManager(c.positionManager), c.lockVault, c.deployer);
+        args[3] = abi.encode(IPoolManager(c.poolManager), IPositionManager(c.positionManager), c.deployer);
         cc[4] = type(ArgusV6IdentityClaims).creationCode;
         args[4] = abi.encode(c.safe, c.deployer, IPoolManager(c.poolManager));
         cc[5] = type(ArgusV6CreatorRegistry).creationCode;

@@ -144,8 +144,10 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
             _eqA(_lineAt(p, i), _lineAt(e, i), string.concat(names[i], " prediction (this build) vs expected"));
             _ok(_lineAt(e, i).code.length > 0, string.concat(names[i], " has code"));
         }
-        _eqA(e.lockVault, c.lockVault, "lock vault = config");
-        _ok(c.lockVault.code.length > 0, "lock vault has code");
+        // Lane removal (2026-10-10): `lockVault` is the vesting vault's slot (Portal wiring slot 7, the token's
+        // `vault`); the vault commit (V5) replaces this input check with its code-hash, `sweeper()` and constant pins.
+        _eqA(e.lockVault, c.lockVault, "vault slot (lockVault) = config");
+        _ok(c.lockVault.code.length > 0, "vault slot (lockVault) has code");
         _ok(portal.code.length > 0, "Portal has code");
     }
 
@@ -180,7 +182,6 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
             _eqA(_portalOf(bound[i]), portal, string.concat(bn[i], ".portal() (one-shot, locked)"));
         }
         ArgusV6LaneExecutor ex = ArgusV6LaneExecutor(l.laneExecutor);
-        _eqA(ex.lockVault(), c.lockVault, "LaneExecutor.lockVault()");
         _eqA(ex.deployer(), c.deployer, "LaneExecutor.deployer()");
         ArgusV6PartsFactory pf = ArgusV6PartsFactory(l.partsFactory);
         _eqA(pf.laneExecutor(), l.laneExecutor, "PartsFactory.laneExecutor()");

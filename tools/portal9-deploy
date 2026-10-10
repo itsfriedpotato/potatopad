@@ -509,7 +509,7 @@ def cmd_predict(_):
     for i, (k, v) in enumerate(pred["line"].items()):
         print(f"{i + 1:>3} {k:20} {v}")
     print(f"{17:>3} {'Portal':20} {pred['portal']['address']}")
-    print(f"    {'(lock vault, input)':20} {pred['lockVault']}")
+    print(f"    {'(vault slot, input)':20} {pred['lockVault']}")  # lockVault: the vesting vault's slot (lane removal)
 
 
 def tx_builder_checksum(batch):

@@ -158,7 +158,7 @@ def canary_events():
         launched = {"token": tok, "creator": SAFE, "quote": q, "poolId": "0x" + "99" * 32, "hook": a("68"),
                     "escrow": a("e5"), "locker": a("10"), "positionId": 1 + i, "payoutMode": 0,
                     "payoutHash": "0x" + "88" * 32, "identityKey": Z32, "buyTax": 300, "sellTax": 300,
-                    "alloc": [2000, 2000, 2000, 2000, 2000], "treasuryBps": 3000, "tickStart": -887220,
+                    "alloc": [2000, 4000, 2000, 2000], "treasuryBps": 3000, "tickStart": -887220,
                     "tickBond": -600, "quotePriceUsd": 10 ** 18, "launchFee": 0}
         out += [
             (blk, "LineControl", "LaunchesPausedSet", {"oldPaused": True, "newPaused": False, "by": SAFE}),
@@ -500,8 +500,9 @@ class TestTableAndCodec(unittest.TestCase):
         """Values from `cast sig-event` (foundry 1.7.1), 2026-10-05."""
         self.assertEqual(TABLE["QuoteRegistry"]["PricePoolsSet"]["topic0"],
                          "0x6c093067471a1699bb58c6414fe20817489bd3331707e4ac93796bfbab79fe01")
+        # Lane removal (2026-10-10): `uint16[4] alloc`; `cast sig-event` (foundry 1.7.1), 2026-10-10.
         self.assertEqual(TABLE["Portal"]["Launched"]["topic0"],
-                         "0x46ecfa7c1e1499041f05d0f3320f4c371e983de519d59feff822c48815bde084")
+                         "0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c")
 
     def test_every_event_classified_and_registry_events_named(self):
         for role, evs in TABLE.items():

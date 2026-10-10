@@ -73,8 +73,9 @@ CLASSES = {
                         "PayoutMigrated": ADMIN, "CreatorOfRecordChanged": ACTIVITY, "PayoutBound": ACTIVITY,
                         "PayoutChangeRequested": ACTIVITY, "PayoutChangeCancelled": ACTIVITY,
                         "PayoutChangeCleared": ACTIVITY, "PayeeActive": ACTIVITY, "CreatorActivity": ACTIVITY},
-    "LaneExecutor": {"PortalSet": WIRING, "Cranked": ACTIVITY, "Burned": ACTIVITY, "Locked": ACTIVITY,
-                     "LiquidityAdded": ACTIVITY, "CrankSkipped": ACTIVITY, "LockDeferred": ACTIVITY},
+    # Lane removal (2026-10-10): the executor's Locked and LockDeferred are gone with the lock lane.
+    "LaneExecutor": {"PortalSet": WIRING, "Cranked": ACTIVITY, "Burned": ACTIVITY, "LiquidityAdded": ACTIVITY,
+                     "CrankSkipped": ACTIVITY},
     "TokenFactory": {"PortalSet": WIRING},
     "PartsFactory": {"PortalSet": WIRING},
     "HookFactory": {"PortalSet": WIRING},

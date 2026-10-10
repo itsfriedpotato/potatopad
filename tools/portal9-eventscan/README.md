@@ -100,7 +100,8 @@ event below in log order, then compares the final state.
 
 Activity events (users, keepers, launches) are counted in the report, not compared: QuoteRegistry.BondPriceUpdated;
 FeeRouter.Redeemed, Distributed, Withdrawn, NativeDustSwept, BasketUnwrapped, BasketUnwrapFailed; LaneExecutor.Cranked,
-Burned, Locked, LiquidityAdded, CrankSkipped, LockDeferred; IdentityClaims.Claimed; CreatorRegistry.CreatorActivity,
+Burned, LiquidityAdded, CrankSkipped (the executor's Locked and LockDeferred went with the lock lane, 2026-10-10);
+IdentityClaims.Claimed; CreatorRegistry.CreatorActivity,
 CreatorOfRecordChanged, PayeeActive, PayoutBound, PayoutChangeRequested, PayoutChangeCancelled, PayoutChangeCleared;
 TakeoverDesk.Applied, Cancelled, Expired, RefundCredited, RefundWithdrawn, RouterFeesWithdrawn; Zap.ZapBuy, ZapSell;
 Portal.OpeningBuy, SeedBurned.
@@ -168,7 +169,7 @@ emitted are OpenZeppelin's `EIP712DomainChanged` on IdentityClaims and CreatorRe
 | BasketFactory | `BasketCreated(address,address[],uint256[],bytes32,string,string)` | registry | baskets | `0x2dc52d0dc7dffc7a4250893f7fab35e8930a71f8952a44f125d0d10a567a8391` |
 | Zap | `PoolWhitelistSet(address,bool,bool)` | registry | zapPools | `0xeef74cf7dc8fda0b40d719f3d30c6b3b446cad6e8c12d7b52710d43cb363c16e` |
 | Portal | `Wired((address,address,address,address,address,address,address,address,address,address))` | wiring | wiring | `0xd844574aedbbdaab62002387fd2f3622c2c91446e051de4c445665c24a2f2e0a` |
-| Portal | `Launched(address,address,address,bytes32,address,address,address,uint256,uint8,bytes32,bytes32,uint16,uint16,uint16[5],uint16,int24,int24,uint256,uint256)` | launch | launches | `0x46ecfa7c1e1499041f05d0f3320f4c371e983de519d59feff822c48815bde084` |
+| Portal | `Launched(address,address,address,bytes32,address,address,address,uint256,uint8,bytes32,bytes32,uint16,uint16,uint16[4],uint16,int24,int24,uint256,uint256)` | launch | launches | `0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c` |
 
 ## Arc's USDC log rule
 

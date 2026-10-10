@@ -19,6 +19,30 @@ from rpc import selector  # noqa: E402
 
 with open(os.path.join(HERE, "fixtures", "launch-verify-usdc-canary.json")) as _f:
     FX = json.load(_f)
+
+
+def _four_lane(fx):
+    """Lane removal (2026-10-10): the fixture was captured before it (five-lane `Launched`, 20 data words) and is
+    PENDING REGENERATION with the next rehearsal (docs/portal9/LANE_REMOVAL.md). Until then its one recorded
+    `Launched` log is re-shaped to today's ABI: topic0 of the `uint16[4]` signature, and the old LOCK share (alloc[4])
+    folded into BURN (alloc[1]), the same rule the Solidity tests used. Every other recorded response is unchanged."""
+    keys = [k for k in fx["rpc"] if '"eth_getLogs"' in k]
+    assert len(keys) == 1, keys
+    old = keys[0]
+    logs = []
+    for log in fx["rpc"].pop(old):
+        w = lv.words(log["data"])
+        assert len(w) == 20, "the recorded fixture is already four-lane: delete _four_lane"
+        w[11] = lv.word(lv.as_uint(w[11]) + lv.as_uint(w[14]))
+        del w[14]
+        logs.append(dict(log, topics=[lv.LAUNCHED] + log["topics"][1:], data="0x" + b"".join(w).hex()))
+    q = json.loads(old)
+    q[1][0]["topics"][0] = lv.LAUNCHED
+    fx["rpc"][json.dumps(q, sort_keys=True)] = logs
+    return fx
+
+
+FX = _four_lane(FX)
 STUB_CODE = "0x6080"  # collect only requires code to exist; the runtime proof is tested on the real Locker below
 
 
@@ -161,6 +185,16 @@ class Collect(unittest.TestCase):
     def test_unrecorded_read_is_an_error(self):
         with self.assertRaises(KeyError):
             lv.collect(FakeRpc(FX["rpc"]), FX["portal"], FX["line"], FX["token"], FX["fromBlock"] + 1, FX["block"])
+
+    def test_decode_launched_four_lanes(self):
+        """Lane removal: `Launched` carries four alloc words (creator, burn, dividends, liquidity), 19 data words."""
+        self.assertIn("uint16[4]", lv.LAUNCHED_SIG)
+        self.assertNotIn("uint16[5]", lv.LAUNCHED_SIG)
+        log = next(v for k, v in FX["rpc"].items() if '"eth_getLogs"' in k)[0]
+        ev = lv.decode_launched(log)
+        self.assertEqual(len(ev["alloc"]), 4)
+        self.assertEqual(sum(ev["alloc"]), 10_000)
+        self.assertEqual(len(lv.words(log["data"])), 19)
 
     def test_decode_launched_refuses_other_shapes(self):
         log = json.loads(json.dumps(next(v for k, v in FX["rpc"].items() if '"eth_getLogs"' in k)[0]))

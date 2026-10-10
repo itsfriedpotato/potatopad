@@ -12,14 +12,14 @@
   {
    "id": "E1",
    "desc": "receipts omit holder dividends paid",
-   "find": "+ drawn[Lane.BURN] + drawn[Lane.LIQUIDITY] + drawn[Lane.LOCK] + dividendsPaid + token.totalReclassifiedRaw()",
-   "replace": "+ drawn[Lane.BURN] + drawn[Lane.LIQUIDITY] + drawn[Lane.LOCK] + token.totalReclassifiedRaw()"
+   "find": "+ drawn[Lane.LIQUIDITY] + dividendsPaid + token.totalReclassifiedRaw()",
+   "replace": "+ drawn[Lane.LIQUIDITY] + token.totalReclassifiedRaw()"
   },
   {
    "id": "E2",
    "desc": "receipts omit the dividend surplus paid",
-   "find": "            + poolForfeitPaid + dividendSurplusPaid;",
-   "replace": "            + poolForfeitPaid;"
+   "find": "+ token.totalReclassifiedRaw() + poolForfeitPaid\n            + dividendSurplusPaid;",
+   "replace": "+ token.totalReclassifiedRaw() + poolForfeitPaid;"
   },
   {
    "id": "E3",
