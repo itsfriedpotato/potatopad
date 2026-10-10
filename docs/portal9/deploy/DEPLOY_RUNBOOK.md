@@ -210,6 +210,9 @@ there were no reverts at 150,000 or 500,000. The rule applies wherever the Safe 
 - **Bundle 1 (step 6)** sets it from the config's `priceReadGasCap` (`docs/portal9/deploy/portal9-deploy-config.json:343`,
   committed 150000; `script/Portal9SafeBundle.s.sol:126-134`). Before generating the bundle, confirm the config value is
   ≥ 150,000, and confirm the bundle `.md`'s `QuoteRegistry.setPriceReadGasCap(...)` line shows the same value.
+  **Since Tooling D1 I5 / DEPLOY-17 the tools enforce it:** the preflight and `tools/portal9-deploy`
+  (`arc_constants.floor_problems`) and the forge gate's `_requireMeasuredPins` (run by `Portal9SafeBundle` and the
+  canary) refuse a `priceReadGasCap` below 150,000 and any price pool that is not a TWAP with `twapWindow` ≥ 600 s.
 - **Any later `setPriceReadGasCap`** (Safe-only, instant, range 120,000–500,000; spec §7 (admin powers), §8 "a wrong value set"):
   never sign a value below 150,000 while Q-28-1 is open.
 

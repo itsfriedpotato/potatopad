@@ -237,6 +237,33 @@ class Configs(unittest.TestCase):
             self.assertFalse(any("notAdmittedReason" in q for q in c["quotes"].values()), name)
 
 
+    def test_i5_gas_cap_and_twap_window_floors(self):
+        """Tooling D1 I5 / DEPLOY-17: priceReadGasCap >= 150,000; every price pool a TWAP with twapWindow >= 600 s."""
+        self.assertEqual((ac.MIN_PRICE_READ_GAS_CAP, ac.MIN_TWAP_WINDOW_S), (150_000, 600))
+        for name in ("portal9-deploy-config.json", "portal9-deploy-config.anvil.json"):
+            self.assertEqual(ac.floor_problems(load(name)), [], name)
+        c = load("portal9-deploy-config.json")
+        c["priceReadGasCap"] = 149_999
+        self.assertTrue(any(".priceReadGasCap is 149999, below the floor 150,000" in x for x in ac.infra_problems(c)))
+        c = load("portal9-deploy-config.json")
+        c["priceReadGasCap"] = "150000"  # a string is not the integer
+        self.assertTrue(any(".priceReadGasCap is '150000'" in x for x in ac.floor_problems(c)))
+        c = load("portal9-deploy-config.json")
+        c["quotes"]["GBPA"]["pricePools"][0]["twapWindow"] = 599
+        self.assertEqual(ac.floor_problems(c), [".quotes.GBPA.pricePools[0].twapWindow is 599, below the floor 600 s "
+                                                "(Tooling D1 I5 / DEPLOY-17)"])
+        c["quotes"]["GBPA"]["pricePools"][0]["twapWindow"] = 600  # the floor itself passes
+        self.assertEqual(ac.floor_problems(c), [])
+        c["quotes"]["EURC"]["pricePools"].append(dict(c["quotes"]["EURC"]["pricePools"][0], venue="UNI_V4_SPOT",
+                                                      twapWindow=0))
+        self.assertTrue(any(".quotes.EURC.pricePools[1].venue is 'UNI_V4_SPOT', not a TWAP" in x
+                            for x in ac.floor_problems(c)))
+        with open(ac.SOL_PATH) as f:
+            sol = f.read()
+        self.assertIn("uint256 internal constant MIN_PRICE_READ_GAS_CAP = 150000;", sol)
+        self.assertIn("uint256 internal constant MIN_TWAP_WINDOW_S = 600;", sol)
+
+
 class RoundOne(unittest.TestCase):
     """2026-10-06 (i) review round 1: M1, M2, L1, L2, I1, I2."""
 

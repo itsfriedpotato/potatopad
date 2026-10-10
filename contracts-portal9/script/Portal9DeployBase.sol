@@ -286,7 +286,8 @@ abstract contract Portal9DeployBase is Script {
     ///         arc_constants.py). Exact order, as measure.py writes the file. Before, only the Python tool checked them,
     ///         and a config edited after its check (or `forge script` run directly) reached the bundle unchecked. The
     ///         measured-at-block numbers (TWAP windows, liquidity floors, minCrankRaw, unit amounts, the price-read gas
-    ///         cap) are not pinned. Also run by the canary scripts (`_ctx`).
+    ///         cap) are not pinned, but (Tooling D1 I5 / DEPLOY-17) every pool must be a TWAP with a window >= 600 s
+    ///         and the gas cap >= 150,000. Also run by the canary scripts (`_ctx`).
     function _requireMeasuredPins(Portal9Cfg memory c) internal view {
         string memory j = c.json;
         ArcK.Quote[] memory q = ArcK.quotes();
@@ -329,6 +330,13 @@ abstract contract Portal9DeployBase is Script {
                         && vm.parseJsonInt(j, string.concat(p, ".v4Key.tickSpacing")) == e.tickSpacing
                         && vm.parseJsonAddress(j, string.concat(p, ".v4Key.hooks")) == address(0),
                     p
+                );
+                // Tooling D1 I5 / DEPLOY-17: every price pool is a TWAP with a window of at least 600 s.
+                string memory venue = vm.parseJsonString(j, string.concat(p, ".venue"));
+                require(
+                    (_strEq(venue, "UNI_V3_TWAP") || _strEq(venue, "AERO_LITE_TWAP"))
+                        && vm.parseJsonUint(j, string.concat(p, ".twapWindow")) >= ArcK.MIN_TWAP_WINDOW_S,
+                    string.concat("Portal9: config ", p, " is not a TWAP with twapWindow >= 600 s (Tooling D1 I5 / DEPLOY-17)")
                 );
             }
         }
@@ -373,6 +381,11 @@ abstract contract Portal9DeployBase is Script {
         // (j) r2 verify: the two spec §10 step 4 values the configure bundle sets
         _requireMeasured(vm.parseJsonUint(j, ".line.launchFee") == ArcK.LAUNCH_FEE, ".line.launchFee");
         _requireMeasured(vm.parseJsonUint(j, ".line.treasuryBps") == ArcK.TREASURY_BPS, ".line.treasuryBps");
+        // Tooling D1 I5 / DEPLOY-17: the price-read gas cap the configure bundle sets.
+        require(
+            vm.parseJsonUint(j, ".priceReadGasCap") >= ArcK.MIN_PRICE_READ_GAS_CAP,
+            "Portal9: config .priceReadGasCap is below 150,000 (Tooling D1 I5 / DEPLOY-17)"
+        );
     }
 
     /// @notice (j) r2 verify: the predicted file's line is exactly this config's CREATE2 predictions (plain build), so
