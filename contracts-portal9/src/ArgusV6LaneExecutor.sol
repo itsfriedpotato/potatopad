@@ -24,7 +24,6 @@ import {IArgusV6Token} from "./interfaces/IArgusV6Token.sol";
 import {IArgusV6TaxHook} from "./interfaces/IArgusV6TaxHook.sol";
 import {IArgusV6Escrow} from "./interfaces/IArgusV6Escrow.sol";
 import {IArgusV6Locker} from "./interfaces/IArgusV6Locker.sol";
-import {IArgusLockVault} from "./interfaces/IArgusLockVault.sol";
 import {ArgusV6Fees} from "./libraries/ArgusV6Fees.sol";
 import {Lane, CrankGroup, SkipReason, LaunchRecord} from "./types/ArgusV6Types.sol";
 
@@ -34,8 +33,8 @@ interface IArgusV6EscrowDrawn {
 }
 
 /// @title ArgusV6LaneExecutor - permissionless lane cranks with the buyback bucket (PRD §6.14, DEC-1 option C)
-/// @notice R-EX-0: one singleton, two groups per launch. BUY = the burn and lock lanes in ONE swap, the tokens split
-///         pro rata to the quote each lane put in (burn share to 0x…dEaD, lock share to the lock vault). LIQUIDITY =
+/// @notice R-EX-0: one singleton, two groups per launch. BUY = the burn lane: one swap, the tokens straight to 0x…dEaD
+///         (lane removal 2026-10-10: there is no lock lane and no buyback-and-lock). LIQUIDITY =
 ///         swap `1 − the position's quote share` of the budget, then grow the SAME position through the locker
 ///         (R-EX-4). Shared anchor per launch and one bucket level per group (v2.14, P4b F-1), in two slots.
 ///         R-EX-1: everything is authenticated from the Portal's launch record. R-EX-2: one-sided guard, the anchor,
@@ -55,10 +54,6 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
     address public constant DEAD = 0x000000000000000000000000000000000000dEaD;
     /// @notice Bucket fixed point: 1e-6 tick (R-EX-2 B1).
     uint256 public constant BUCKET_UNIT = 1e6;
-    /// @notice PLACEHOLDER (R-LV-1 q1): the gas the vault's deposit may use. Fixed with Redbullish's interface.
-    uint256 public constant LOCK_VAULT_GAS = 300_000;
-    /// @dev Gas kept back after the vault call so the crank can always finish (events and the pending write).
-    uint256 internal constant LOCK_VAULT_RESERVE = 40_000;
     uint256 internal constant BPS = 10_000;
     uint256 internal constant Q96 = 1 << 96;
     uint256 internal constant Q192 = 1 << 192;
@@ -67,8 +62,6 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
     // forge-lint: disable-start(screaming-snake-case-immutable)
     IPoolManager public immutable poolManager;
     IPositionManager public immutable positionManager;
-    /// @notice The lock vault singleton (R-LV-1, §10 step 3.4: deployed before the executor).
-    address public immutable lockVault;
     address public immutable deployer;
     /// @notice `getSqrtPriceAtTick(MAX_MOVE) − 1`: `1.0001^(MAX_MOVE/2)` in Q96, rounded down (R-EX-2 price bound).
     uint256 public immutable moveFactorX96;
@@ -86,26 +79,12 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
 
     /// @dev Slot 2 (R-EX-0, v2.14 P4b F-1): one level per group, sharing `bucketBlock`. `cap == 0` means "never
     ///      cranked": each level is then full at its `cap_g`. A level is at most `cap_g` ≤ CAP ≤ 1,053.5 ticks
-    ///      (θ/2 at 10%/10%, `MAX_FEE_BPS`) = 1.0535e9 units < 2^32. `lockPending` (P4a): the lock share a failed
-    ///      vault call left here (R-LV-1 q1); 2^96 > 1e27 supply.
+    ///      (θ/2 at 10%/10%, `MAX_FEE_BPS`) = 1.0535e9 units < 2^32. 160 bits (the lane removal dropped `lockPending`).
     struct Bucket {
         uint32 levelBuy;
         uint32 levelLiq;
         uint32 bucketBlock;
         uint64 cap;
-        uint96 lockPending;
-    }
-
-    /// @dev One BUY crank's quote and token legs.
-    struct BuyLegs {
-        uint256 drawBurn;
-        uint256 drawLock;
-        uint256 spent;
-        uint256 got;
-        uint256 quoteBurn;
-        uint256 quoteLock;
-        uint256 tokensBurn;
-        uint256 tokensLock;
     }
 
     mapping(address token => LaunchState) internal _state;
@@ -134,7 +113,6 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         uint256 capBuy; // cap_g = CAP × share_g at the start (v2.14, P4b F-1)
         uint256 capLiquidity;
         uint256 budgetBurn;
-        uint256 budgetLock;
         uint256 budgetLiquidity;
         uint160 sqrtPool;
         uint256 spotUp;
@@ -162,14 +140,12 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
 
     /// @param deployer_ the only address that may call `setPortal` (v2.13, Q-D1). Explicit, because deploys go through
     ///        the CREATE2 deployer, so `msg.sender` at construction is that contract and could never call it.
-    constructor(IPoolManager poolManager_, IPositionManager positionManager_, address lockVault_, address deployer_) {
-        if (
-            address(poolManager_) == address(0) || address(positionManager_) == address(0) || lockVault_ == address(0)
-                || deployer_ == address(0)
-        ) revert ZeroAddress();
+    constructor(IPoolManager poolManager_, IPositionManager positionManager_, address deployer_) {
+        if (address(poolManager_) == address(0) || address(positionManager_) == address(0) || deployer_ == address(0)) {
+            revert ZeroAddress();
+        }
         poolManager = poolManager_;
         positionManager = positionManager_;
-        lockVault = lockVault_;
         deployer = deployer_;
         moveFactorX96 = uint256(TickMath.getSqrtPriceAtTick(ArgusV6Fees.MAX_MOVE)) - 1;
     }
@@ -206,11 +182,6 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         _run(c, CrankGroup.LIQUIDITY);
     }
 
-    /// @inheritdoc IArgusV6LaneExecutor
-    function retryLock(address token) external nonReentrant {
-        _lock(token, 0, 0);
-    }
-
     // ================================================================ R-EX-1: authenticate everything
     function _auth(address token) internal view returns (Ctx memory c) {
         address p = portal;
@@ -218,9 +189,7 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         LaunchRecord memory r = IArgusV6Portal(p).launches(token);
         if (r.hook == address(0) || r.escrow == address(0) || r.locker == address(0)) revert NotALaunch(token);
         IArgusV6Token t = IArgusV6Token(token);
-        if (t.hook() != r.hook || t.escrow() != r.escrow || t.locker() != r.locker || t.vault() != lockVault) {
-            revert BindingMismatch(token);
-        }
+        if (t.hook() != r.hook || t.escrow() != r.escrow || t.locker() != r.locker) revert BindingMismatch(token);
         (PoolKey memory key,) = positionManager.getPoolAndPositionInfo(r.positionId);
         bytes32 id = keccak256(abi.encode(key));
         if (address(key.hooks) != r.hook || id != r.poolId || IArgusV6TaxHook(r.hook).poolId() != id) {
@@ -257,7 +226,6 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
     function _read(Ctx memory c) internal view {
         IArgusV6Escrow e = IArgusV6Escrow(c.escrow);
         c.budgetBurn = e.laneBudget(Lane.BURN);
-        c.budgetLock = e.laneBudget(Lane.LOCK);
         c.budgetLiquidity = e.laneBudget(Lane.LIQUIDITY);
         (c.sqrtPool,,,) = poolManager.getSlot0(PoolId.wrap(c.poolId));
         c.spotUp = _toUp(c.sqrtPool, c.q0);
@@ -280,7 +248,7 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
 
     function _evaluate(Ctx memory c, CrankGroup g) internal view returns (Plan memory p, bool skip, SkipReason why) {
         bool buy = g == CrankGroup.BUY;
-        p.budget = buy ? c.budgetBurn + c.budgetLock : c.budgetLiquidity;
+        p.budget = buy ? c.budgetBurn : c.budgetLiquidity;
 
         // 1. DUST: the GROUP budget under the floor (never the computed size, v2.5).
         if (p.budget < c.minCrankRaw || p.budget == 0) return (p, true, SkipReason.DUST);
@@ -329,8 +297,7 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         if (!c.started) {
             c.started = true;
             c.cap = b.cap != 0 ? b.cap : _capOf(c.hook);
-            (c.capBuy, c.capLiquidity) =
-                _groupCaps(c.cap, c.budgetBurn + c.budgetLock, c.budgetLiquidity, c.minCrankRaw);
+            (c.capBuy, c.capLiquidity) = _groupCaps(c.cap, c.budgetBurn, c.budgetLiquidity, c.minCrankRaw);
         }
         (p.levelBuy, p.levelLiquidity) = _levelsNow(b, c.capBuy, c.capLiquidity);
         p.level = buy ? p.levelBuy : p.levelLiquidity;
@@ -339,60 +306,17 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         p.fairQ = _bucketQuote(p.yRef, buy ? c.capBuy : c.capLiquidity);
     }
 
-    // ================================================================ BUY: burn + lock in one swap (R-EX-0)
+    // ================================================================ BUY: burn (R-EX-0)
+    /// @dev One draw from the BURN lane, one swap whose tokens go straight to 0x…dEaD (the executor never holds a
+    ///      BUY token), the unspent quote back to the BURN lane.
     function _executeBuy(Ctx memory c, Plan memory p) internal {
-        BuyLegs memory l;
-        l.drawBurn = FullMath.mulDiv(p.size, c.budgetBurn, c.budgetBurn + c.budgetLock);
-        l.drawLock = p.size - l.drawBurn;
         // R-EX-3: draw from the escrow BEFORE opening the executor's own unlock.
-        if (l.drawBurn != 0) IArgusV6Escrow(c.escrow).drawBudget(l.drawBurn, Lane.BURN);
-        if (l.drawLock != 0) IArgusV6Escrow(c.escrow).drawBudget(l.drawLock, Lane.LOCK);
-
-        // With no lock share the tokens go straight to 0x…dEaD.
-        (l.spent, l.got) = _swap(c, p.size, p.limitPool, l.drawLock == 0 ? DEAD : address(this));
-        // Unspent quote back, pro rata to the lanes drawn, through `refundBudget` (B8, R-ESC-7).
-        uint256 refundBurn = FullMath.mulDiv(p.size - l.spent, l.drawBurn, p.size);
-        _refund(c, Lane.BURN, refundBurn, Lane.LOCK, p.size - l.spent - refundBurn);
-        l.quoteBurn = l.drawBurn - refundBurn;
-        l.quoteLock = l.spent - l.quoteBurn;
-        // Tokens split pro rata to the quote each lane put in.
-        l.tokensLock = l.spent == 0 ? 0 : FullMath.mulDiv(l.got, l.quoteLock, l.spent);
-        l.tokensBurn = l.got - l.tokensLock;
-
-        _commit(c, p, CrankGroup.BUY, l.spent);
-        if (l.drawBurn != 0) {
-            if (l.drawLock != 0 && l.tokensBurn != 0) IERC20(c.token).safeTransfer(DEAD, l.tokensBurn);
-            emit Burned(c.token, l.quoteBurn, l.tokensBurn);
-        }
-        if (l.drawLock != 0) _lock(c.token, l.quoteLock, l.tokensLock);
-    }
-
-    /// @dev R-LV-1 q1: the vault call can never revert the crank. On any failure the lock share stays here
-    ///      (`lockPending`) for `retryLock(token)` or the next executed BUY crank; the burn share has already executed.
-    ///      `retryLock` calls this with `quoteSpent = tokens = 0`: it offers the pending share alone.
-    ///      PLACEHOLDER deposit shape: option B (`approve` + `deposit`, the vault pulls), so no token moves unless the
-    ///      vault's own call succeeds.
-    function _lock(address token, uint256 quoteSpent, uint256 tokens) internal {
-        Bucket storage b = _bucket[token];
-        uint256 amount = tokens + b.lockPending;
-        if (amount == 0) return;
-        // The caller controls the gas; starving the vault call on purpose is refused, not deferred.
-        if (gasleft() < (LOCK_VAULT_GAS * 64) / 63 + LOCK_VAULT_RESERVE) revert InsufficientGasForVault();
-        IERC20 t = IERC20(token);
-        uint256 before = t.balanceOf(address(this));
-        t.forceApprove(lockVault, amount);
-        bool ok;
-        try IArgusLockVault(lockVault).deposit{gas: LOCK_VAULT_GAS}(token, amount, "") {
-            ok = true;
-        } catch {}
-        t.forceApprove(lockVault, 0);
-        uint256 locked = before - t.balanceOf(address(this));
-        if (locked > amount) locked = amount;
-        // casting is safe: `amount - locked <= amount <= supply (1e27) < 2^96`.
-        // forge-lint: disable-next-line(unsafe-typecast)
-        b.lockPending = uint96(amount - locked);
-        if (locked != 0) emit Locked(token, quoteSpent, locked, lockVault);
-        if (!ok || locked < amount) emit LockDeferred(token, quoteSpent, tokens, amount - locked);
+        IArgusV6Escrow(c.escrow).drawBudget(p.size, Lane.BURN);
+        (uint256 spent, uint256 got) = _swap(c, p.size, p.limitPool, DEAD);
+        // Unspent quote back through `refundBudget` (B8, R-ESC-7).
+        _refund(c, Lane.BURN, p.size - spent);
+        _commit(c, p, CrankGroup.BUY, spent);
+        emit Burned(c.token, spent, got);
     }
 
     // ================================================================ LIQUIDITY: swap share + add (R-EX-4)
@@ -425,12 +349,12 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
                 amount = d;
             }
         }
-        _refund(c, Lane.LIQUIDITY, amount, Lane.LIQUIDITY, 0);
+        _refund(c, Lane.LIQUIDITY, amount);
     }
 
     /// @dev Both legs to the locker, then `increaseLiquidity` on the SAME position (R-LCK-1: the locker grants no
-    ///      approvals and returns the residue). The launch tokens held here (minus a pending lock share) are the
-    ///      tokens just bought plus any earlier residue: they are never sold (R-EX-3).
+    ///      approvals and returns the residue). Every launch token held here is LIQUIDITY's: the tokens just bought
+    ///      plus any earlier residue (R-EX-4 carry). They are never sold (R-EX-3).
     ///      `quoteBack` is all the quote that came back from the locker (the unpaired quote and any credit, v2.24), which
     ///      the caller refunds; `quoteHave` itself when there was nothing to add.
     function _addLiquidity(Ctx memory c, uint256 quoteHave)
@@ -439,7 +363,7 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
     {
         IERC20 q = IERC20(c.quote);
         IERC20 t = IERC20(c.token);
-        uint256 tokensHave = t.balanceOf(address(this)) - _bucket[c.token].lockPending;
+        uint256 tokensHave = t.balanceOf(address(this));
         uint128 liq = _liquidityFor(c, quoteHave, tokensHave);
         if (liq == 0) return (0, 0, 0, quoteHave);
         if (quoteHave != 0) q.safeTransfer(c.locker, quoteHave);
@@ -495,11 +419,10 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
     }
 
     /// @dev R-ESC-7: unspent quote goes back through `refundBudget` (which pulls it), never a plain transfer.
-    function _refund(Ctx memory c, Lane laneA, uint256 amountA, Lane laneB, uint256 amountB) internal {
-        if (amountA + amountB == 0) return;
-        IERC20(c.quote).forceApprove(c.escrow, amountA + amountB);
-        if (amountA != 0) IArgusV6Escrow(c.escrow).refundBudget(laneA, amountA);
-        if (amountB != 0) IArgusV6Escrow(c.escrow).refundBudget(laneB, amountB);
+    function _refund(Ctx memory c, Lane lane, uint256 amount) internal {
+        if (amount == 0) return;
+        IERC20(c.quote).forceApprove(c.escrow, amount);
+        IArgusV6Escrow(c.escrow).refundBudget(lane, amount);
     }
 
     /// @dev Exact-input BUY inside the executor's own unlock, stopped at `limit`. The tokens out go to `to`.
@@ -708,9 +631,9 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
     }
 
     /// @inheritdoc IArgusV6LaneExecutor
-    function bucketState(address token) external view returns (uint32, uint32, uint32, uint64, uint96) {
+    function bucketState(address token) external view returns (uint32, uint32, uint32, uint64) {
         Bucket memory b = _bucket[token];
-        return (b.levelBuy, b.levelLiq, b.bucketBlock, b.cap, b.lockPending);
+        return (b.levelBuy, b.levelLiq, b.bucketBlock, b.cap);
     }
 
     /// @inheritdoc IArgusV6LaneExecutor
@@ -724,7 +647,7 @@ contract ArgusV6LaneExecutor is IArgusV6LaneExecutor, IUnlockCallback, Reentranc
         IArgusV6Escrow e = IArgusV6Escrow(t.escrow());
         (capBuy, capLiq) = _groupCaps(
             b.cap != 0 ? b.cap : _capOf(t.hook()),
-            e.laneBudget(Lane.BURN) + e.laneBudget(Lane.LOCK),
+            e.laneBudget(Lane.BURN),
             e.laneBudget(Lane.LIQUIDITY),
             e.minCrankRaw()
         );

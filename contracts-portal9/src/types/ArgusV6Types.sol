@@ -15,17 +15,17 @@ enum PayoutMode {
     IDENTITY // a (provider, subject) social identity
 }
 
-/// @notice The five post-treasury lanes, in the order of `LaunchParams.alloc` (R-POR-2: creator, burn, dividends,
-///         liquidity, lock; §3 "Lanes"). The treasury share is taken off the top and is not a lane.
+/// @notice The four post-treasury lanes, in the order of `LaunchParams.alloc` (R-POR-2: creator, burn, dividends,
+///         liquidity; §3 "Lanes"). The treasury share is taken off the top and is not a lane. Lane removal (M,
+///         2026-10-10): the former fifth lane, LOCK (index 4, the last), is gone; indices 0-3 are unchanged.
 enum Lane {
     CREATOR,
     BURN,
     DIVIDENDS,
-    LIQUIDITY,
-    LOCK
+    LIQUIDITY
 }
 
-/// @notice Lane-executor crank groups (R-EX-0): BUY = burn + lock in one swap; LIQUIDITY = swap share + add.
+/// @notice Lane-executor crank groups (R-EX-0): BUY = burn (one swap, tokens to 0x…dEaD); LIQUIDITY = swap share + add.
 enum CrankGroup {
     BUY,
     LIQUIDITY
@@ -89,7 +89,7 @@ struct LaunchParams {
     bytes32 partsSalt; // escrow/locker CREATE2 (R-FAC-2, v2.5)
     uint16 buyTaxBps; // [100, 1,000] (R-HOOK-2, R-HOOK-2b)
     uint16 sellTaxBps; // [100, 1,000]
-    uint16[5] alloc; // creator, burn, dividends, liquidity, lock; sums to 10,000 (§5 step 3)
+    uint16[4] alloc; // creator, burn, dividends, liquidity; sums to 10,000 (§5 step 3)
     address quote;
     PayoutConfig payout;
     address[] snipeList; // <= 25, no duplicates, no reserved addresses (§5 step 3, R-HOOK-4)
@@ -199,7 +199,7 @@ struct EscrowBinding {
     address creatorRegistry;
     address identityClaims;
     uint16 treasuryBps;
-    uint16[5] alloc; // creator, burn, dividends, liquidity, lock (the `Lane` order); sums to 10,000
+    uint16[4] alloc; // creator, burn, dividends, liquidity (the `Lane` order); sums to 10,000
     uint256 minCrankRaw;
 }
 

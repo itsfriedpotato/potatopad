@@ -17,11 +17,11 @@ import {Lane, PayoutMode, PayoutConfig, EscrowBinding} from "./types/ArgusV6Type
 ///
 ///         RECEIPTS (R-ESC-1) are balance-derived:
 ///           receipts = ERC-20 balance + 6909 balance + treasuryPaid + creatorDrawn + drawn[BURN] + drawn[LIQUIDITY]
-///                      + drawn[LOCK] + dividendsPaid + token.totalReclassifiedRaw() + poolForfeitPaid
-///                      + dividendSurplusPaid
+///                      + dividendsPaid + token.totalReclassifiedRaw() + poolForfeitPaid + dividendSurplusPaid
+///         (lane removal 2026-10-10: the LOCK lane and its `drawn[LOCK]` term are gone)
 ///         `totalReclassifiedRaw` is an already-drawn term of the dividend lane: the hook books it to the router, not
 ///         here (ESCROW-01). Lane entitlements = share x receipts - drawn: the treasury takes `treasuryBps` off the
-///         top; the five lanes split the remainder by the launch's allocation. Donations and force-sent quote are
+///         top; the four lanes split the remainder by the launch's allocation. Donations and force-sent quote are
 ///         simply income (R-ESC-9). v2.11 (R-ESC-9, P1b Q-B7): the dividend lane's share of income the hook never
 ///         accrued (a donation, and the per-swap flooring of the slice) can never reach a holder's ledger, so it is
 ///         the `dividendSurplus`, paid to the router by `pushTreasury`. Invariant served: I-3 (solvency to flooring
@@ -68,8 +68,8 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
     IArgusV6CreatorRegistry public creatorRegistry;
     address public identityClaims;
     uint16 public treasuryBps;
-    /// @notice creator, burn, dividends, liquidity, lock - the `Lane` order (R-POR-2 `alloc`).
-    uint16[5] internal _alloc;
+    /// @notice creator, burn, dividends, liquidity - the `Lane` order (R-POR-2 `alloc`).
+    uint16[4] internal _alloc;
     uint256 public minCrankRaw;
 
     // ---------------------------------------------------------------- drawn / paid counters (R-ESC-1)
@@ -79,7 +79,7 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
     uint256 public poolForfeitPaid;
     /// @notice v2.11 R-ESC-9: the dividend lane's share of un-accrued income paid to the router (`pushTreasury`).
     uint256 public dividendSurplusPaid;
-    /// @notice Executor lanes only (BURN, LIQUIDITY, LOCK); `refundBudget` decrements it (R-ESC-7).
+    /// @notice Executor lanes only (BURN, LIQUIDITY); `refundBudget` decrements it (R-ESC-7).
     mapping(Lane lane => uint256) public drawn;
 
     // ---------------------------------------------------------------- creator epochs (R-ESC-4, R-ESC-5)
@@ -114,7 +114,7 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
         address creatorRegistry,
         address identityClaims,
         uint16 treasuryBps,
-        uint16[5] alloc,
+        uint16[4] alloc,
         uint256 minCrankRaw
     );
     event EpochClosed(
@@ -170,15 +170,14 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
         ) revert ZeroAddress();
         if (b.treasuryBps > BPS) revert SharesInvalid();
         uint256 sum;
-        for (uint256 i; i < 5; ++i) {
+        for (uint256 i; i < 4; ++i) {
             sum += b.alloc[i];
         }
         if (sum != BPS) revert SharesInvalid();
         if ((uint256(BPS - b.treasuryBps) * b.alloc[uint8(Lane.DIVIDENDS)]) % BPS != 0) revert DividendShareNotExact();
-        if (
-            b.laneExecutor == address(0)
-                && (b.alloc[uint8(Lane.BURN)] | b.alloc[uint8(Lane.LIQUIDITY)] | b.alloc[uint8(Lane.LOCK)]) != 0
-        ) revert ExecutorNotWired();
+        if (b.laneExecutor == address(0) && (b.alloc[uint8(Lane.BURN)] | b.alloc[uint8(Lane.LIQUIDITY)]) != 0) {
+            revert ExecutorNotWired();
+        }
 
         token = IArgusV6Token(b.token);
         quote = b.quote;
@@ -203,7 +202,7 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
     }
 
     // ================================================================ accounting views (R-ESC-1)
-    function alloc() external view returns (uint16[5] memory) {
+    function alloc() external view returns (uint16[4] memory) {
         return _alloc;
     }
 
@@ -230,12 +229,12 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
     /// @notice R-ESC-1: every quote-wei that ever arrived (including donations) and every one that left, with the
     ///         reclassified dividend amount as an already-drawn term.
     function receipts() public view returns (uint256) {
-        return IERC20(quote).balanceOf(address(this)) + claims6909() + treasuryPaid + creatorDrawn
-            + drawn[Lane.BURN] + drawn[Lane.LIQUIDITY] + drawn[Lane.LOCK] + dividendsPaid + token.totalReclassifiedRaw()
-            + poolForfeitPaid + dividendSurplusPaid;
+        return IERC20(quote).balanceOf(address(this)) + claims6909() + treasuryPaid + creatorDrawn + drawn[Lane.BURN]
+            + drawn[Lane.LIQUIDITY] + dividendsPaid + token.totalReclassifiedRaw() + poolForfeitPaid
+            + dividendSurplusPaid;
     }
 
-    /// @notice Receipts after the treasury's share, split across the five lanes.
+    /// @notice Receipts after the treasury's share, split across the four lanes.
     function remainder() public view returns (uint256) {
         uint256 r = receipts();
         return r - (r * treasuryBps) / BPS;
@@ -255,7 +254,7 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
         return token.poolForfeitRaw() - poolForfeitPaid;
     }
 
-    /// @notice An executor lane's undrawn budget (BURN, LIQUIDITY, LOCK) (R-ESC-7).
+    /// @notice An executor lane's undrawn budget (BURN, LIQUIDITY) (R-ESC-7).
     function laneBudget(Lane lane) public view returns (uint256) {
         if (lane == Lane.CREATOR || lane == Lane.DIVIDENDS) revert LaneNotDrawable(lane);
         return laneAccrued(lane) - drawn[lane];
@@ -515,7 +514,7 @@ contract ArgusV6Escrow is IArgusV6Escrow, IUnlockCallback, ReentrancyGuardTransi
     }
 
     // ================================================================ lane executor only (R-ESC-7)
-    /// @notice Routes by `lane` (BURN, LIQUIDITY, LOCK); only the snapshotted lane executor.
+    /// @notice Routes by `lane` (BURN, LIQUIDITY); only the snapshotted lane executor.
     function drawBudget(uint256 amount, Lane lane) external nonReentrant {
         if (msg.sender != laneExecutor || msg.sender == address(0)) revert NotLaneExecutor();
         uint256 budget = laneBudget(lane);
