@@ -18,6 +18,10 @@ contract ToolingD1GateHarness is Portal9DeployBase {
         _requireMeasuredPins(c);
     }
 
+    function requireNonNull(Portal9Cfg memory c) external pure {
+        _requireNonNull(c);
+    }
+
     function requireFresh(Portal9Cfg memory c) external view {
         _requireFresh(c);
     }
@@ -314,5 +318,24 @@ contract ToolingD1GateForkTest is Test {
         );
         // no factory log at all
         assertEq(g.safeCreationProblem(safe, bh, new Vm.EthGetLogs[](0), s), "not exactly one log from a canonical SafeProxyFactory");
+    }
+
+    // ================================================================ DEPLOY-5..8
+    /// @notice The gate refuses the Portal 8 treasury Safe as Portal 9's team or buyback wallet, at every entry point
+    ///         (`_requireNonNull`, the offline half).
+    function test_DEPLOY5_8_gateRefusesTheTreasurySafeAsTeamOrBuyback() public view {
+        Portal9Cfg memory c = _committed();
+        (c.safe, c.safeCreationTx, c.pauser, c.deployer) = (address(0x5afe), bytes32(uint256(1)), address(0x9a), address(0xde));
+        (c.buybackWallet, c.teamWallet, c.lockVault) = (address(0xb0b), address(0x7ea), address(0x10c));
+        h.requireNonNull(c); // control
+        string memory err = "Portal9: teamWallet / buybackWallet is the Portal 8 treasury Safe 0x1D79...767f (Tooling D1 DEPLOY-5..8)";
+        c.teamWallet = 0x1D79DF4e2e8BF1847e9a07bBAa9aEd67EA09767f;
+        (bool ok, bytes memory r) = address(h).staticcall(abi.encodeCall(h.requireNonNull, (c)));
+        assertFalse(ok);
+        assertEq(r, abi.encodeWithSignature("Error(string)", err));
+        (c.teamWallet, c.buybackWallet) = (address(0x7ea), 0x1D79DF4e2e8BF1847e9a07bBAa9aEd67EA09767f);
+        (ok, r) = address(h).staticcall(abi.encodeCall(h.requireNonNull, (c)));
+        assertFalse(ok);
+        assertEq(r, abi.encodeWithSignature("Error(string)", err));
     }
 }

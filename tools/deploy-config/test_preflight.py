@@ -242,6 +242,29 @@ class Live(unittest.TestCase):
         self.assertTrue(has(pf.offline_problems(c), "addresses.safeThreshold is absent"))
 
 
+class TreasuryD58(unittest.TestCase):
+    """Tooling D1 DEPLOY-5..8 (M, 2026-10-08)."""
+
+    def test_the_portal8_treasury_safe_is_never_team_or_buyback(self):
+        for k in ("teamWallet", "buybackWallet"):
+            for spelling in (pf.arc_constants.PORTAL8_TREASURY_SAFE, pf.arc_constants.PORTAL8_TREASURY_SAFE.lower()):
+                c = filled()
+                c["addresses"][k] = spelling
+                self.assertTrue(has(pf.offline_problems(c), f"addresses.{k} is the Portal 8 treasury Safe"), (k, spelling))
+        self.assertEqual(pf.arc_constants.PORTAL8_TREASURY_SAFE, "0x1D79DF4e2e8BF1847e9a07bBAa9aEd67EA09767f")
+
+    def test_the_treasury_add_on_field_is_null_and_pending(self):
+        committed = load("portal9-deploy-config.json")
+        self.assertIsNone(committed["addresses"]["treasuryAddOn"])
+        self.assertFalse(has(pf.offline_problems(committed), "treasuryAddOn"))  # null by design until supplied
+        c = filled()
+        del c["addresses"]["treasuryAddOn"]
+        self.assertTrue(has(pf.offline_problems(c), "addresses.treasuryAddOn is absent"))
+        c = filled()
+        c["addresses"]["treasuryAddOn"] = "0x2b02"
+        self.assertTrue(has(pf.offline_problems(c), "treasuryAddOn '0x2b02' is not a 20-byte hex address"))
+
+
 class PreHandoff(unittest.TestCase):
     """Pre-handoff review 2026-10-06 (h): PH-4 .. PH-7 and the preflight Lows. Offline stubs, no network."""
 

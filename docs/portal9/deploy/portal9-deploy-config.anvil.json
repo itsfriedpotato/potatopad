@@ -159,7 +159,8 @@
     "hotKeys": [],
     "identityColdSigner": null,
     "safeOwners": null,
-    "safeThreshold": null
+    "safeThreshold": null,
+    "treasuryAddOn": null
   },
   "priceVenues": [
     {

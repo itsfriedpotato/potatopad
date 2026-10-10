@@ -53,6 +53,7 @@ SIGNER_COUNT, SIGNER_THRESHOLD = 3, 2  # spec §10 step 4, R-ID-3
 MAX_MEASURE_AGE_BLOCKS = arc_constants.MAX_MEASURE_AGE_BLOCKS  # 170,000; one definition, also the forge gate's (I9b)
 MAX_AGE_KEY = "measuredAtBlockMaxAge"
 SAFE_OWNERS, SAFE_THRESHOLD = "safeOwners", "safeThreshold"  # Tooling D1 DEPLOY-1..4 (verify_batch.py)
+TREASURY_ADD_ON = "treasuryAddOn"  # Tooling D1 DEPLOY-5..8: null until Potato supplies it (the add-on check is pending)
 # (j) M's ruling 4 (identity signers option A): the cold third signer key, one of line.identitySigners.signers. It is
 # never any of these roles (nor a Safe owner, checked live); a Safe signer PERSON may hold it, as a separate key.
 COLD_SIGNER = "identityColdSigner"
@@ -91,6 +92,10 @@ def by_design_null(cfg, path):
     if m:  # a 32-byte key is a v4 pool id (v3 / Aero pools are keyed by their 20-byte address)
         return any(p.get("poolId") == m.group(1) and p.get("venue") == "UNI_V4_SPOT"
                    for q in cfg.get("quotes", {}).values() for p in q.get("pricePools", []))
+    # Tooling D1 DEPLOY-5..8: the treasury add-on's address is pending (Potato to supply it and its type); its null is
+    # not an input the deploy waits for, and no check uses it yet.
+    if path == f".addresses.{TREASURY_ADD_ON}":
+        return True
     # PH-5: `measure.py --block <head> --no-head --write` (runbook §1 row 15, §5.3 step 1) writes "headCheck": null by
     # design (the pin IS the head, so there is no separate head re-measurement). Only the whole object, exactly null.
     if path == ".headCheck":
@@ -180,6 +185,14 @@ def _offline_problems(cfg):
                 add(f"addresses.{k} is the Safe (§5.1: an operational key is never the Safe)")
     if "deployer" in lo and lo.get("buybackWallet") == lo["deployer"]:
         add("addresses.deployer is buybackWallet, the ARGUS dev wallet (spec §10 step 2: the deploy key is not the hot EOA)")
+    for k in ("teamWallet", "buybackWallet"):  # Tooling D1 DEPLOY-5..8
+        if lo.get(k) == arc_constants.PORTAL8_TREASURY_SAFE.lower():
+            add(f"addresses.{k} is the Portal 8 treasury Safe {arc_constants.PORTAL8_TREASURY_SAFE} (Tooling D1 "
+                "DEPLOY-5..8: never Portal 9's team or buyback wallet)")
+    if TREASURY_ADD_ON not in a:
+        add(f"addresses.{TREASURY_ADD_ON} is absent (Tooling D1 DEPLOY-5..8: null until Potato supplies it)")
+    elif a[TREASURY_ADD_ON] is not None and not is_address(a[TREASURY_ADD_ON]):
+        add(f"addresses.{TREASURY_ADD_ON} {a[TREASURY_ADD_ON]!r} is not a 20-byte hex address")
     if "buybackWallet" in lo and lo.get("teamWallet") == lo["buybackWallet"]:
         add("addresses.teamWallet equals buybackWallet (R-FR-3: the team wallet is a NEW team treasury)")
     if "deployer" in lo and lo.get("pauser") == lo["deployer"]:

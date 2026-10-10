@@ -867,6 +867,11 @@ abstract contract Portal9DeployBase is Script {
         _nonNull(c.argusFeeOnTransferException, "argusFeeOnTransferException");
         _nonNull(c.usdc, "deploy.usdc");
         require(c.deployer != c.safe && c.pauser != c.safe, "Portal9: deployer / pauser must not be the Safe");
+        // Tooling D1 DEPLOY-5..8 (M 2026-10-08): the Portal 8 treasury Safe is never Portal 9's team or buyback wallet.
+        require(
+            c.teamWallet != ArcK.PORTAL8_TREASURY_SAFE && c.buybackWallet != ArcK.PORTAL8_TREASURY_SAFE,
+            "Portal9: teamWallet / buybackWallet is the Portal 8 treasury Safe 0x1D79...767f (Tooling D1 DEPLOY-5..8)"
+        );
         require(c.safeSingletons.length > 0, "Portal9: config safeChecks.singletons is empty (IA3-005)");
         require(
             c.safeSingletonVersions.length == c.safeSingletons.length,

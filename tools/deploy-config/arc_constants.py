@@ -65,6 +65,9 @@ MIN_PRICE_READ_GAS_CAP = 150_000
 # (j) M's ruling 3, Tooling D1 I9b: measuredAtBlock at most ~24 h below the head (170,000 blocks at ~0.508 s), checked
 # live by the preflight and, since I9b, by the forge gate (`_requireReady`) against block.number.
 MAX_MEASURE_AGE_BLOCKS = 170_000
+# Tooling D1 DEPLOY-5..8 (M, 2026-10-08): the Portal 8 treasury Safe (runbook §7; PORTAL9_P0_REPORT.md:164,
+# ArgusV5Portal.treasury() live) is never Portal 9's team or buyback wallet (preflight and the forge gate refuse it).
+PORTAL8_TREASURY_SAFE = "0x1D79DF4e2e8BF1847e9a07bBAa9aEd67EA09767f"
 MIN_TWAP_WINDOW_S = 600
 TWAP_KINDS = ("UNI_V3_TWAP", "AERO_LITE_TWAP")
 
@@ -198,7 +201,8 @@ def solidity():
          f"    uint256 internal constant TREASURY_BPS = {SPEC_LINE['treasuryBps']}; // spec §10 step 4, R-LC-2 (SPEC_LINE)",
          f"    uint256 internal constant MIN_PRICE_READ_GAS_CAP = {MIN_PRICE_READ_GAS_CAP}; // Tooling D1 I5 / DEPLOY-17",
          f"    uint256 internal constant MIN_TWAP_WINDOW_S = {MIN_TWAP_WINDOW_S}; // Tooling D1 I5 / DEPLOY-17",
-         f"    uint256 internal constant MAX_MEASURE_AGE_BLOCKS = {MAX_MEASURE_AGE_BLOCKS}; // (j) ruling 3, Tooling D1 I9b"]
+         f"    uint256 internal constant MAX_MEASURE_AGE_BLOCKS = {MAX_MEASURE_AGE_BLOCKS}; // (j) ruling 3, Tooling D1 I9b",
+         f"    address internal constant PORTAL8_TREASURY_SAFE = {eip55(PORTAL8_TREASURY_SAFE)}; // Tooling D1 DEPLOY-5..8"]
     for name, v, src in sol_pins():
         o.append(f"    address internal constant {name} = {eip55(v)}; // {src}")
     o += ["",
