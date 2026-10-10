@@ -264,6 +264,7 @@ class TestClean(unittest.TestCase):
         self.assertEqual(rep["logs"]["total"], len(all_events()))
         self.assertEqual(rep["logs"]["unknown"], 0)
         self.assertIn("Portal9 eventscan CLEAN", lines)
+        self.assertEqual(rep["endpoints"], ["rpc.mainnet.arc.io"])  # Tooling D1 DEPLOY-9: hosts only, never a key
 
     def test_clean_configured(self):
         code, rep, lines, _ = run(stage="configured")

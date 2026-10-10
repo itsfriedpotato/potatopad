@@ -669,7 +669,8 @@ def run(args, transport=None, sleep=None, log=print):
                    "predicted": os.path.relpath(args.predicted, REPO), "predictedSha256": sha256_file(args.predicted),
                    "stage": args.stage},
         "chainId": int(cfg["chainId"]), "fromBlock": args.from_block, "toBlock": args.to_block, "head": head,
-        "endpoints": client.endpoints, "rpc": dict(stats, requests=client.requests, retries=client.retries),
+        "endpoints": [scan.host(e) for e in client.endpoints],  # DEPLOY-9: hosts only (the report is committed)
+        "rpc": dict(stats, requests=client.requests, retries=client.retries),
         "contracts": contracts,
         "logs": {"total": len(logs), "decoded": len(events), "unknown": len(unknown), "byClass": by_class},
         "expected": exp, "state": st, "differences": diffs, "result": "CLEAN" if not diffs else "DIFFERENCES",

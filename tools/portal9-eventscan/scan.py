@@ -14,6 +14,7 @@
 """
 import json
 import time
+import urllib.parse
 import urllib.error
 import urllib.request
 
@@ -27,6 +28,15 @@ RANGE_MARKERS = ("requested blocks", "block range", "blocks range", "range too",
 
 class RpcError(Exception):
     pass
+
+
+def host(url):
+    """Tooling D1 DEPLOY-9: the host only. An endpoint may carry a paid key in its path or query, and these lines go
+    to the terminal and the committed report."""
+    try:
+        return urllib.parse.urlsplit((url or "").strip()).hostname or "?"
+    except ValueError:
+        return "?"
 
 
 class RangeRefused(RpcError):
@@ -102,10 +112,10 @@ class Client:
         if kind != "ok":
             return kind, res
         got = int(res, 16)
-        self.log(f"  rpc {ep}: eth_chainId = {got}")
+        self.log(f"  rpc {host(ep)}: eth_chainId = {got}")
         if got != self.chain_id:
             self.endpoints.remove(ep)
-            self.log(f"  rpc {ep}: DROPPED, chain {got} is not {self.chain_id}")
+            self.log(f"  rpc {host(ep)}: DROPPED, chain {got} is not {self.chain_id}")
             if not self.endpoints:
                 raise RpcError(f"no endpoint serves chain {self.chain_id}")
             return "dropped", None
@@ -130,11 +140,11 @@ class Client:
             if kind == "ok":
                 return res
             if kind == "range":
-                raise RangeRefused(f"{ep}: {res}")
+                raise RangeRefused(f"{host(ep)}: {res}")
             if kind == "error":
-                raise RpcError(f"{method} {ep}: {res}")
+                raise RpcError(f"{method} {host(ep)}: {res}")
             self.retries += 1
-            self.log(f"  rpc {method} {ep}: {res[:160]} (retry in {delay:.0f}s)")
+            self.log(f"  rpc {method} {host(ep)}: {res[:160]} (retry in {delay:.0f}s)")
             self.sleep(delay)
             delay = min(delay * 2, 60)
             if kind != "rate":  # Tooling D1 I9a: a rate limit retries the same endpoint

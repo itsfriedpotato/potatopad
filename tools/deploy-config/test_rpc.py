@@ -2,6 +2,9 @@
 import io
 import json
 import os
+import re
+import subprocess
+import sys
 import shutil
 import tempfile
 import unittest
@@ -9,6 +12,8 @@ import urllib.error
 import urllib.request
 
 import rpc
+
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 class FakeNode:
@@ -115,6 +120,40 @@ class OfficialOnly(unittest.TestCase):
 
     def test_5xx_moves_to_the_next_official_endpoint(self):
         self.assertEqual(self._flaky(503), rpc.OFFICIAL_ENDPOINTS)
+
+
+class NoKeysCommitted(unittest.TestCase):
+    """Tooling D1 DEPLOY-9: no committed Portal 9 file (tools/, docs/portal9/, contracts-portal9/ outside lib/) holds an
+    RPC URL that carries a key (a long token in its path or query, or a key=/apikey= parameter). The paths are printed,
+    never the values."""
+    KEYED = re.compile(r"https?://[^\s\"'`<>)]+?(?:/[A-Za-z0-9_-]{24,}|[?&](?:api[-_]?key|apikey|key|token|dkey)=[^\s\"'&]+)")
+    PLACEHOLDERS = ("0123456789abcdef0123456789abcdef", "SECRET", "KEY", "<")
+
+    def test_no_rpc_url_with_a_key_is_committed(self):
+        repo = os.path.dirname(os.path.dirname(HERE))
+        files = subprocess.run(["git", "ls-files", "--", "tools", "docs/portal9", "contracts-portal9"], cwd=repo,
+                               capture_output=True, text=True, check=True).stdout.split("\n")
+        bad = []
+        for f in files:
+            if not f or "/lib/" in f or f.endswith((".png", ".jpg", ".pdf")):
+                continue
+            try:
+                with open(os.path.join(repo, f), encoding="utf-8") as fh:
+                    text = fh.read()
+            except (UnicodeDecodeError, OSError):
+                continue
+            for m in self.KEYED.finditer(text):
+                u = m.group(0)
+                if any(p in u for p in self.PLACEHOLDERS) or "/tx/" in u or "/address/" in u or "github.com" in u:
+                    continue
+                bad.append(f)
+                break
+        self.assertEqual(bad, [], "files with a keyed RPC URL (values not printed)")
+
+    def test_scan_and_report_print_hosts_only(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(HERE), "portal9-eventscan"))
+        import scan
+        self.assertEqual(scan.host("https://paid.example/v2/SECRET0123456789abcdefABCDEF?k=1"), "paid.example")
 
 
 if __name__ == "__main__":
