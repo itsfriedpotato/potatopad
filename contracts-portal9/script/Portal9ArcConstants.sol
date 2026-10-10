@@ -52,6 +52,28 @@ library Portal9ArcConstants {
         (v[1], h[1]) = ("1.5.0", 0x4e381985ca68b3e5d27b4425fa581c19cf33146d3f887a3cfca96f55528ea46f);
     }
 
+    /// @notice Tooling D1 I6: the canonical SafeProxyFactory of each version (measure.py SAFE_PROXY_FACTORIES).
+    function safeProxyFactories()
+        internal
+        pure
+        returns (address[] memory a, string[] memory v, bytes32[] memory h)
+    {
+        (a, v, h) = (new address[](2), new string[](2), new bytes32[](2));
+        (a[0], v[0], h[0]) = (0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67, "1.4.1", 0x50c3cdc4074750a7a974204a716c999edd37482f907608d960b2b025ee0b3317);
+        (a[1], v[1], h[1]) = (0x14F2982D601c9458F93bd70B218933A6f8165e7b, "1.5.0", 0x967dae4cda22b0c9ef7f31b010bdc1ceb0af9904b0c3dc060b5302e4c18a4529);
+    }
+
+    /// @notice Tooling D1 I6: the canonical SafeToL2Setup of each version (measure.py SAFE_TO_L2_SETUPS).
+    function safeToL2Setups()
+        internal
+        pure
+        returns (address[] memory a, string[] memory v, bytes32[] memory h)
+    {
+        (a, v, h) = (new address[](2), new string[](2), new bytes32[](2));
+        (a[0], v[0], h[0]) = (0xBD89A1CE4DDe368FFAB0eC35506eEcE0b1fFdc54, "1.4.1", 0x2f25df28caf984366ee584e13241707e85dcd5a6ea0c14267928dafc1fd6274b);
+        (a[1], v[1], h[1]) = (0x900C7589200010D6C6eCaaE5B06EBe653bc2D82a, "1.5.0", 0xf6034d841bcbff8912aa55526b0f1609212536aaf60bb16f5e8a269a4ab38f18);
+    }
+
     /// @notice (j) review round 2: what the Safe bundles send on chain, measured (measure.py; arc_constants.py
     ///         quote_fields / expected_pools / expected_zap), checked by `_requireMeasuredPins`.
     struct Quote {

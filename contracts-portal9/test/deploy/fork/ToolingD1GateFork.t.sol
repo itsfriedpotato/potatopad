@@ -2,6 +2,8 @@
 pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
+import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 import {Portal9DeployBase, Portal9Cfg} from "../../../script/Portal9DeployBase.sol";
 import {Portal9PortalStage} from "../../../script/Portal9PortalStage.sol";
 import {PortalWiring} from "../../../src/interfaces/IArgusV6Portal.sol";
@@ -18,6 +20,18 @@ contract ToolingD1GateHarness is Portal9DeployBase {
 
     function requireFresh(Portal9Cfg memory c) external view {
         _requireFresh(c);
+    }
+
+    function verifySafeCreation(Portal9Cfg memory c) external view {
+        _verifySafeCreation(c);
+    }
+
+    function safeCreationProblem(address safe, bytes32 bh, Vm.EthGetLogs[] memory f, Vm.EthGetLogs[] memory s)
+        external
+        view
+        returns (string memory)
+    {
+        return _safeCreationProblem(safe, bh, f, s);
     }
 }
 
@@ -175,5 +189,130 @@ contract ToolingD1GateForkTest is Test {
             bytes("Portal9: config measuredAtBlockMaxAge is not 1 to 170,000 (it may only lower the limit) (Tooling D1 I9b)")
         );
         h.requireFresh(c);
+    }
+
+    // ================================================================ I6
+    uint256 constant AFTER_SAMPLES = 24_430_000; // after every real creation below (measure.py SAFE_PROXY_SAMPLES)
+    address constant FACTORY_141 = 0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67;
+    address constant SAFE_L2_141 = 0x29fcB43b46531BcA003ddC8FCB67FFE91900C762;
+
+    function _forkWithCreation(address safe, bytes32 txHash) internal returns (ToolingD1GateHarness g, Portal9Cfg memory c) {
+        vm.createSelectFork(ArcForkRpc.url(), AFTER_SAMPLES);
+        g = new ToolingD1GateHarness();
+        c = g.load(string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.json"));
+        c.safe = safe;
+        c.safeCreationTx = txHash;
+    }
+
+    /// @notice The gate accepts both canonical setups, read from real Arc creations (tools/deploy-config/fixtures):
+    ///         setup.to = 0 (v1.4.1), and setup.to = the version's SafeToL2Setup (v1.4.1 and v1.5.0).
+    function test_I6_gateAcceptsBothCanonicalSetups() public {
+        address[3] memory safes = [
+            0x544ebF74B3C00B5DB21E365B5258a589451529E4, // v1.4.1, setup.to = 0
+            0x602b3617B56f43B99A53d164cC476f48376267E2, // v1.4.1, SafeToL2Setup
+            0x72bB8416EeFE38Fe76A4568ed826359AC5253db1 // v1.5.0, SafeToL2Setup
+        ];
+        bytes32[3] memory txs = [
+            bytes32(0x0e0ac580167208bdc227992c095e8875b3150e295f6a552fbd0697025f9cd9a7),
+            0x4c636e7cb8f3e30ecfaa578551a829d889791e0c21da6477c1524026e6ca9318,
+            0x6ef85003d278eb2a6a0e461c0e09659abfda7ecc9890dbf562a2a3b666da02be
+        ];
+        for (uint256 i; i < 3; ++i) {
+            (ToolingD1GateHarness g, Portal9Cfg memory c) = _forkWithCreation(safes[i], txs[i]);
+            g.verifySafeCreation(c);
+        }
+    }
+
+    /// @notice The gate refuses a creation transaction that did not create addresses.safe, and one the chain does not have.
+    function test_I6_gateRefusesAnotherSafeOrAnUnknownTransaction() public {
+        (ToolingD1GateHarness g, Portal9Cfg memory c) = _forkWithCreation(
+            0x602b3617B56f43B99A53d164cC476f48376267E2, // a real Safe, with another Safe's creation transaction
+            0x0e0ac580167208bdc227992c095e8875b3150e295f6a552fbd0697025f9cd9a7
+        );
+        vm.expectRevert(
+            bytes(
+                "Portal9: the Safe's creation transaction does not verify: the factory's log is not ProxyCreation(addresses.safe, singleton) in the receipt's block (Tooling D1 I6)"
+            )
+        );
+        g.verifySafeCreation(c);
+        c.safeCreationTx = keccak256("no such transaction");
+        vm.expectRevert(
+            bytes(
+                "Portal9: the Safe's creation receipt could not be read from the RPC (addresses.safeCreationTx on this chain?) (Tooling D1 I6)"
+            )
+        );
+        g.verifySafeCreation(c);
+    }
+
+    function _log(address emitter, bytes32 t0, bytes32 t1, bytes memory data, bytes32 bh)
+        internal
+        pure
+        returns (Vm.EthGetLogs memory l)
+    {
+        l.emitter = emitter;
+        l.topics = new bytes32[](t1 == bytes32(0) ? 1 : 2);
+        l.topics[0] = t0;
+        if (t1 != bytes32(0)) l.topics[1] = t1;
+        l.data = data;
+        l.blockHash = bh;
+    }
+
+    /// @notice The rule over the IA-F3b PoC (tools/deploy-config/fixtures/poc-hidden-module-v141.json: a real
+    ///         v1.4.1 proxy from the canonical factory whose setup delegatecalls a writer that plants an unlinked module;
+    ///         it passes every on-chain check of the gate): refused. Then the same logs with the variations.
+    function test_I6_ruleRefusesThePocHiddenModuleAndVariations() public {
+        vm.createSelectFork(ArcForkRpc.url(), AFTER_SAMPLES); // the factory's and SafeToL2Setup's code hashes
+        ToolingD1GateHarness g = new ToolingD1GateHarness();
+        address safe = 0x77d9cB997FB5aa646EBe7848E9CA0Eb8977Fa47A;
+        bytes32 bh = keccak256("block");
+        bytes32 tSetup = keccak256("SafeSetup(address,address[],uint256,address,address)");
+        bytes32 tProxy = keccak256("ProxyCreation(address,address)");
+        Vm.EthGetLogs[] memory f = new Vm.EthGetLogs[](1);
+        f[0] = _log(FACTORY_141, tProxy, bytes32(uint256(uint160(safe))), abi.encode(SAFE_L2_141), bh);
+        address[] memory owners = new address[](3);
+        (owners[0], owners[1], owners[2]) = (address(0xa11ce), address(0xb0b), address(0xc0c));
+        address handler = 0xfd0732Dc9E303f09fCEf3a7388Ad10A83459Ec99;
+        Vm.EthGetLogs[] memory s = new Vm.EthGetLogs[](1);
+        // the PoC: setup.to = the writer (0x...f3b0f3b0), as in the fixture's SafeSetup data
+        s[0] = _log(safe, tSetup, bytes32(uint256(uint160(FACTORY_141))), abi.encode(owners, 2, address(0xf3b0f3b0), handler), bh);
+        assertEq(
+            g.safeCreationProblem(safe, bh, f, s),
+            "setup's `to` is neither zero nor the version's canonical SafeToL2Setup (pinned address and code hash)"
+        );
+        // control: setup.to = 0 passes
+        s[0] = _log(safe, tSetup, bytes32(uint256(uint160(FACTORY_141))), abi.encode(owners, 2, address(0), handler), bh);
+        assertEq(g.safeCreationProblem(safe, bh, f, s), "");
+        // the v1.5.0 SafeToL2Setup on a v1.4.1 factory's Safe
+        s[0] = _log(
+            safe, tSetup, bytes32(uint256(uint160(FACTORY_141))),
+            abi.encode(owners, 2, 0x900C7589200010D6C6eCaaE5B06EBe653bc2D82a, handler), bh
+        );
+        assertEq(
+            g.safeCreationProblem(safe, bh, f, s),
+            "setup's `to` is neither zero nor the version's canonical SafeToL2Setup (pinned address and code hash)"
+        );
+        // the v1.4.1 SafeToL2Setup without its ChangedMasterCopy
+        s[0] = _log(
+            safe, tSetup, bytes32(uint256(uint160(FACTORY_141))),
+            abi.encode(owners, 2, 0xBD89A1CE4DDe368FFAB0eC35506eEcE0b1fFdc54, handler), bh
+        );
+        assertEq(
+            g.safeCreationProblem(safe, bh, f, s),
+            "SafeToL2Setup ran without exactly one ChangedMasterCopy to a canonical singleton"
+        );
+        // a factory that is not canonical
+        s[0] = _log(safe, tSetup, bytes32(uint256(uint160(FACTORY_141))), abi.encode(owners, 2, address(0), handler), bh);
+        f[0].emitter = address(0xFAC);
+        assertEq(g.safeCreationProblem(safe, bh, f, s), "the factory is not a canonical SafeProxyFactory with its pinned code hash");
+        f[0].emitter = FACTORY_141;
+        // an extra log from the Safe
+        Vm.EthGetLogs[] memory s2 = new Vm.EthGetLogs[](2);
+        (s2[0], s2[1]) = (s[0], _log(safe, keccak256("EnabledModule(address)"), bytes32(0), abi.encode(address(1)), bh));
+        assertEq(
+            g.safeCreationProblem(safe, bh, f, s2),
+            "the Safe emitted a log other than SafeSetup / ChangedMasterCopy in its creation"
+        );
+        // no factory log at all
+        assertEq(g.safeCreationProblem(safe, bh, new Vm.EthGetLogs[](0), s), "not exactly one log from a canonical SafeProxyFactory");
     }
 }

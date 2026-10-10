@@ -66,6 +66,10 @@ contract StandInSafe {
 /// @notice TEST-ONLY harness around the canary's Safe-bundle internals (script/CanaryPortal9.s.sol). It is also the
 ///         canary trader wallet in the fork test (it holds the quotes it buys with).
 contract Portal9CanaryHarness is Portal9Canary {
+    /// @dev TEST-ONLY (Tooling D1 I6): this suite's Safes are created in-process, so the RPC has no creation receipt
+    ///      for them; ToolingD1GateFork tests the creation check itself. No script overrides it.
+    function _verifySafeCreation(Portal9Cfg memory) internal view override {}
+
     function multiSend() external pure returns (address) {
         return MULTISEND_CALL_ONLY;
     }
@@ -132,6 +136,10 @@ contract Portal9CanaryHarness is Portal9Canary {
 ///         IntegrationBase technique). Production (`DeployPortal9Portal`) instead requires a `--libraries` build, whose
 ///         Portal differs only in the 53-byte CBOR tail (P1d-2 report §7).
 contract Portal9DeployHarness is Portal9Checker {
+    /// @dev TEST-ONLY (Tooling D1 I6): this suite's Safes are created in-process, so the RPC has no creation receipt
+    ///      for them; ToolingD1GateFork tests the creation check itself. No script overrides it.
+    function _verifySafeCreation(Portal9Cfg memory) internal view override {}
+
     /// @dev IA-F3b: the `nonce()` check 14 expects; 0 (the stages') unless a test sets it.
     uint256 public expectedSafeNonce;
 

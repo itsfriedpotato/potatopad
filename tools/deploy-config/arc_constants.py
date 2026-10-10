@@ -227,6 +227,28 @@ def solidity():
     for i, (v, h) in enumerate(proxies):
         o.append(f'        (v[{i}], h[{i}]) = ("{v}", {h.lower()});')
     o += ["    }"]
+    o += ["",
+          "    /// @notice Tooling D1 I6: the canonical SafeProxyFactory of each version (measure.py SAFE_PROXY_FACTORIES).",
+          "    function safeProxyFactories()",
+          "        internal",
+          "        pure",
+          "        returns (address[] memory a, string[] memory v, bytes32[] memory h)",
+          "    {",
+          f"        (a, v, h) = (new address[]({len(measure.SAFE_PROXY_FACTORIES)}), new string[]({len(measure.SAFE_PROXY_FACTORIES)}), new bytes32[]({len(measure.SAFE_PROXY_FACTORIES)}));"]
+    for i, (v, a, h) in enumerate(measure.SAFE_PROXY_FACTORIES):
+        o.append(f'        (a[{i}], v[{i}], h[{i}]) = ({eip55(a)}, "{v}", {h.lower()});')
+    o += ["    }",
+          "",
+          "    /// @notice Tooling D1 I6: the canonical SafeToL2Setup of each version (measure.py SAFE_TO_L2_SETUPS).",
+          "    function safeToL2Setups()",
+          "        internal",
+          "        pure",
+          "        returns (address[] memory a, string[] memory v, bytes32[] memory h)",
+          "    {",
+          f"        (a, v, h) = (new address[]({len(measure.SAFE_TO_L2_SETUPS)}), new string[]({len(measure.SAFE_TO_L2_SETUPS)}), new bytes32[]({len(measure.SAFE_TO_L2_SETUPS)}));"]
+    for i, (v, a, h) in enumerate(measure.SAFE_TO_L2_SETUPS):
+        o.append(f'        (a[{i}], v[{i}], h[{i}]) = ({eip55(a)}, "{v}", {h.lower()});')
+    o += ["    }"]
     o += _sol_measured()
     o += ["}", ""]
     return "\n".join(o)

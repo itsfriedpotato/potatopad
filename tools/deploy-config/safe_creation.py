@@ -22,7 +22,11 @@ Safe UI's creation and nothing else:
     exactly SafeSetup(factory, owners, threshold, to, fallbackHandler) as decoded, plus exactly one
     ChangedMasterCopy(SafeL2) when SafeToL2Setup ran, and nothing else; no log from any other contract.
 Then the deploy gate's check 15 (the Safe's nonce() is 0 at stages A and B) proves that nothing has executed since, so
-the Safe's storage is the creation's. Fails closed: a null or malformed safeCreationTx, a missing transaction or
+the Safe's storage is the creation's. Tooling D1 I6 (M 2026-10-08/10): the forge gate (`_verifySafeCreation`, last in
+`_requireReady`) now checks the same rule on the receipt's logs itself: one ProxyCreation(addresses.safe) from a canonical
+factory, one SafeSetup whose `to` is zero or the version's SafeToL2Setup (pinned address and code hash; then one
+ChangedMasterCopy), nothing else from the Safe. Its rows are generated (Portal9ArcConstants.safeProxyFactories /
+safeToL2Setups) from the same measure.py SAFE_PROXY_FACTORIES / SAFE_TO_L2_SETUPS this tool trusts. Fails closed: a null or malformed safeCreationTx, a missing transaction or
 receipt, or any failed point exits 1 (every failure printed).
 
 Usage (from the repo root):

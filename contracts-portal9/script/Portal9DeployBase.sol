@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {Script, console2} from "forge-std/Script.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
 import {IPositionManager} from "v4-periphery/src/interfaces/IPositionManager.sol";
 import {ArgusV6LineControl} from "../src/ArgusV6LineControl.sol";
@@ -251,6 +252,193 @@ abstract contract Portal9DeployBase is Script {
         _requireSafe(c);
         _requireArcPins(c); // after the checks above, so every earlier refusal keeps its message
         _requireFresh(c);
+        _verifySafeCreation(c); // Tooling D1 I6: reads the chain's receipt and logs, so last
+    }
+
+    // ================================================================ Tooling D1 I6: the Safe's creation, in the gate
+    bytes32 internal constant T_PROXY_CREATION = keccak256("ProxyCreation(address,address)");
+    bytes32 internal constant T_SAFE_SETUP = keccak256("SafeSetup(address,address[],uint256,address,address)");
+    bytes32 internal constant T_CHANGED_MASTER_COPY = keccak256("ChangedMasterCopy(address)");
+
+    /// @notice The head of an `eth_getTransactionReceipt` answer as `vm.rpc` returns it (the JSON object ABI-encoded
+    ///         as a tuple, keys in sorted order: `blockHash` is a bytes32, `blockNumber` a minimal big-endian byte
+    ///         string). Only these two are read; the logs' own blockHash must equal it, so a node that answers another
+    ///         shape fails closed.
+    struct Portal9ReceiptHead {
+        bytes32 blockHash;
+        bytes blockNumber;
+    }
+
+    /// @notice Tooling D1 I6 (M 2026-10-08/10): the gate verifies the Safe's creation itself. It reads the creation
+    ///         receipt (`vm.rpc`) and that block's logs (`vm.eth_getLogs`) from the fork's RPC, and refuses unless the
+    ///         transaction holds exactly one log from a canonical SafeProxyFactory (its pinned code hash), and that log
+    ///         is ProxyCreation(addresses.safe, a canonical singleton of the factory's version); and the Safe's own logs
+    ///         in it are exactly one SafeSetup (initiator the factory) whose `to` (setup's delegatecall target) is
+    ///         zero, or that version's canonical SafeToL2Setup at its pinned address with its pinned code hash (then
+    ///         exactly one ChangedMasterCopy to a canonical singleton of the version), and nothing else.
+    ///         safe_creation.py applies the same rule to the full transaction off chain.
+    ///         Virtual ONLY so test harnesses whose Safes are created in-process (no receipt on the RPC) can skip it;
+    ///         no script overrides it.
+    function _verifySafeCreation(Portal9Cfg memory c) internal view virtual {
+        (bytes32 bh, uint256 bn) = _creationReceiptHead(c.safeCreationTx);
+        Vm.EthGetLogs[] memory fl = _factoryLogsIn(bn, c.safeCreationTx);
+        Vm.EthGetLogs[] memory sl = _txLogs(vm.eth_getLogs(bn, bn, c.safe, new bytes32[](0)), c.safeCreationTx);
+        string memory problem = _safeCreationProblem(c.safe, bh, fl, sl);
+        require(
+            bytes(problem).length == 0,
+            string.concat("Portal9: the Safe's creation transaction does not verify: ", problem, " (Tooling D1 I6)")
+        );
+    }
+
+    /// @notice The rule itself, over the logs of the creation transaction (testable without an RPC). "" = verified.
+    function _safeCreationProblem(
+        address safe,
+        bytes32 blockHash,
+        Vm.EthGetLogs[] memory factoryLogs,
+        Vm.EthGetLogs[] memory safeLogs
+    ) internal view returns (string memory) {
+        if (factoryLogs.length != 1) return "not exactly one log from a canonical SafeProxyFactory";
+        (string memory problem, string memory version) = _factoryLogProblem(safe, blockHash, factoryLogs[0]);
+        if (bytes(problem).length != 0) return problem;
+        return _safeLogsProblem(blockHash, factoryLogs[0].emitter, version, safeLogs);
+    }
+
+    /// @dev The factory half: a canonical factory (pinned code hash) logged ProxyCreation(safe, a singleton of its
+    ///      version) in the receipt's block. Returns (problem, the factory's version).
+    function _factoryLogProblem(address safe, bytes32 blockHash, Vm.EthGetLogs memory f)
+        internal
+        view
+        returns (string memory, string memory version)
+    {
+        (address[] memory fs, string[] memory fv, bytes32[] memory fh) = ArcK.safeProxyFactories();
+        bool canonical;
+        for (uint256 i; i < fs.length; ++i) {
+            if (f.emitter == fs[i]) (canonical, version) = (f.emitter.codehash == fh[i], fv[i]);
+        }
+        if (!canonical) return ("the factory is not a canonical SafeProxyFactory with its pinned code hash", version);
+        if (
+            f.blockHash != blockHash || f.topics.length != 2 || f.topics[0] != T_PROXY_CREATION
+                || f.topics[1] != bytes32(uint256(uint160(safe))) || f.data.length != 32
+        ) return ("the factory's log is not ProxyCreation(addresses.safe, singleton) in the receipt's block", version);
+        if (!_isSingletonOf(abi.decode(f.data, (address)), version)) {
+            return ("ProxyCreation's singleton is not a canonical singleton of the factory's version", version);
+        }
+        return ("", version);
+    }
+
+    /// @dev The Safe half: exactly one SafeSetup (initiator the factory) whose `to` is zero (no ChangedMasterCopy) or
+    ///      the version's canonical SafeToL2Setup (then exactly one ChangedMasterCopy to a singleton of the version),
+    ///      and no other log.
+    function _safeLogsProblem(bytes32 blockHash, address factory, string memory version, Vm.EthGetLogs[] memory logs)
+        internal
+        view
+        returns (string memory)
+    {
+        uint256 setups;
+        uint256 cmcs;
+        address to;
+        address cmcTarget;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].blockHash != blockHash || logs[i].topics.length == 0) {
+                return "a log of the Safe is not in the receipt's block";
+            }
+            bytes32 t0 = logs[i].topics[0];
+            if (t0 == T_SAFE_SETUP && logs[i].topics.length == 2) {
+                ++setups;
+                if (logs[i].topics[1] != bytes32(uint256(uint160(factory)))) return "SafeSetup's initiator is not the factory";
+                (,, to,) = abi.decode(logs[i].data, (address[], uint256, address, address));
+            } else if (t0 == T_CHANGED_MASTER_COPY && logs[i].topics.length == 1 && logs[i].data.length == 32) {
+                ++cmcs;
+                cmcTarget = abi.decode(logs[i].data, (address));
+            } else {
+                return "the Safe emitted a log other than SafeSetup / ChangedMasterCopy in its creation";
+            }
+        }
+        if (setups != 1) return "not exactly one SafeSetup from the Safe";
+        if (to == address(0)) return cmcs == 0 ? "" : "a ChangedMasterCopy without SafeToL2Setup";
+        if (!_isToL2SetupOf(to, version)) {
+            return "setup's `to` is neither zero nor the version's canonical SafeToL2Setup (pinned address and code hash)";
+        }
+        if (cmcs != 1 || !_isSingletonOf(cmcTarget, version)) {
+            return "SafeToL2Setup ran without exactly one ChangedMasterCopy to a canonical singleton";
+        }
+        return "";
+    }
+
+    function _isToL2SetupOf(address to, string memory version) internal view returns (bool) {
+        (address[] memory ts, string[] memory tv, bytes32[] memory th) = ArcK.safeToL2Setups();
+        for (uint256 i; i < ts.length; ++i) {
+            if (to == ts[i] && _strEq(tv[i], version) && to.codehash == th[i]) return true;
+        }
+        return false;
+    }
+
+    function _isSingletonOf(address s, string memory version) internal pure returns (bool) {
+        (address[] memory a, string[] memory v,) = ArcK.safeSingletons();
+        for (uint256 i; i < a.length; ++i) {
+            if (a[i] == s && _strEq(v[i], version)) return true;
+        }
+        return false;
+    }
+
+    /// @dev Every log the canonical factories emitted in transaction `txHash` (block `bn`).
+    function _factoryLogsIn(uint256 bn, bytes32 txHash) internal view returns (Vm.EthGetLogs[] memory fl) {
+        (address[] memory fs,,) = ArcK.safeProxyFactories();
+        fl = new Vm.EthGetLogs[](4);
+        uint256 n;
+        for (uint256 i; i < fs.length; ++i) {
+            Vm.EthGetLogs[] memory mine = _txLogs(vm.eth_getLogs(bn, bn, fs[i], new bytes32[](0)), txHash);
+            for (uint256 j; j < mine.length; ++j) {
+                require(n < fl.length, "Portal9: the Safe's creation transaction has too many factory logs (Tooling D1 I6)");
+                fl[n++] = mine[j];
+            }
+        }
+        assembly ("memory-safe") {
+            mstore(fl, n)
+        }
+    }
+
+    function _txLogs(Vm.EthGetLogs[] memory all, bytes32 txHash) internal pure returns (Vm.EthGetLogs[] memory out) {
+        out = new Vm.EthGetLogs[](all.length);
+        uint256 n;
+        for (uint256 i; i < all.length; ++i) {
+            if (all[i].transactionHash == txHash) out[n++] = all[i];
+        }
+        assembly ("memory-safe") {
+            mstore(out, n)
+        }
+    }
+
+    /// @notice `eth_getTransactionReceipt` through `vm.rpc` (a staticcall, so the gate stays `view`): the block hash and
+    ///         number. A missing receipt (no such transaction on this chain) refuses.
+    function _creationReceiptHead(bytes32 txHash) internal view returns (bytes32 bh, uint256 bn) {
+        bytes memory r = _rpcView("eth_getTransactionReceipt", _hashParam(txHash));
+        // A receipt is an ABI-encoded tuple (first word: its offset, 0x20); a null receipt comes back as one zero word.
+        require(
+            r.length > 96 && uint256(bytes32(r)) == 0x20,
+            "Portal9: the Safe's creation receipt could not be read from the RPC (addresses.safeCreationTx on this chain?) (Tooling D1 I6)"
+        );
+        Portal9ReceiptHead memory h = abi.decode(r, (Portal9ReceiptHead));
+        require(
+            h.blockNumber.length > 0 && h.blockNumber.length <= 8,
+            "Portal9: the creation receipt's blockNumber is malformed (Tooling D1 I6)"
+        );
+        for (uint256 i; i < h.blockNumber.length; ++i) {
+            bn = (bn << 8) | uint8(h.blockNumber[i]);
+        }
+        bh = h.blockHash;
+    }
+
+    function _hashParam(bytes32 txHash) internal pure returns (string memory) {
+        return string.concat('["', vm.toString(txHash), '"]');
+    }
+
+    /// @dev `vm.rpc(method, params)` as a staticcall (the cheatcode reads only), so view functions can use it. A failed
+    ///      call returns empty bytes.
+    function _rpcView(string memory method, string memory params) internal view returns (bytes memory) {
+        (bool ok, bytes memory ret) = address(vm).staticcall(abi.encodeWithSignature("rpc(string,string)", method, params));
+        if (!ok || ret.length < 64) return "";
+        return abi.decode(ret, (bytes));
     }
 
     /// @notice Tooling D1 I9b ((j) M's ruling 3, in the gate): `measuredAtBlock` is not above the head and at most

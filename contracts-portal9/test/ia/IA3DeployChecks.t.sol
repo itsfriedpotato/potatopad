@@ -19,6 +19,10 @@ import {
 
 /// @notice Exposes the deploy scripts' fail-closed gate (`_requireReady`, v2.18 Q6; IA3-005) and its Safe checks.
 contract IA3DeployHarness is Portal9DeployBase {
+    /// @dev TEST-ONLY (Tooling D1 I6): this suite's Safes are created in-process, so the RPC has no creation receipt
+    ///      for them; ToolingD1GateFork tests the creation check itself. No script overrides it.
+    function _verifySafeCreation(Portal9Cfg memory) internal view override {}
+
     /// @dev IA-F3b: the `nonce()` check 14 expects; 0 (the stages') unless a test sets it.
     uint256 public expectedSafeNonce;
 
@@ -117,6 +121,10 @@ contract IA3DeployHarness is Portal9DeployBase {
 
 /// @notice IA-F3b: the gate's DEFAULT expected nonce (`PORTAL9_SAFE_NONCE`, the checker's and the canary's).
 contract IA3bEnvNonceHarness is Portal9DeployBase {
+    /// @dev TEST-ONLY (Tooling D1 I6): this suite's Safes are created in-process, so the RPC has no creation receipt
+    ///      for them; ToolingD1GateFork tests the creation check itself. No script overrides it.
+    function _verifySafeCreation(Portal9Cfg memory) internal view override {}
+
     function expected() external view returns (uint256) {
         return _expectedSafeNonce();
     }
@@ -129,12 +137,20 @@ contract IA3bEnvNonceHarness is Portal9DeployBase {
 
 /// @notice IA-F3b: stage A's and stage B's expected nonce (the production scripts' own override).
 contract IA3bStageANonce is DeployPortal9Line {
+    /// @dev TEST-ONLY (Tooling D1 I6): this suite's Safes are created in-process, so the RPC has no creation receipt
+    ///      for them; ToolingD1GateFork tests the creation check itself. No script overrides it.
+    function _verifySafeCreation(Portal9Cfg memory) internal view override {}
+
     function expected() external pure returns (uint256) {
         return _expectedSafeNonce();
     }
 }
 
 contract IA3bStageBNonce is DeployPortal9Portal {
+    /// @dev TEST-ONLY (Tooling D1 I6): this suite's Safes are created in-process, so the RPC has no creation receipt
+    ///      for them; ToolingD1GateFork tests the creation check itself. No script overrides it.
+    function _verifySafeCreation(Portal9Cfg memory) internal view override {}
+
     function expected() external pure returns (uint256) {
         return _expectedSafeNonce();
     }
@@ -142,6 +158,10 @@ contract IA3bStageBNonce is DeployPortal9Portal {
 
 /// @notice (j): reads the canary trade's compiled-in PERMIT2.
 contract IA3CanaryPermit2Probe is CanaryPortal9Trade {
+    /// @dev TEST-ONLY (Tooling D1 I6): this suite's Safes are created in-process, so the RPC has no creation receipt
+    ///      for them; ToolingD1GateFork tests the creation check itself. No script overrides it.
+    function _verifySafeCreation(Portal9Cfg memory) internal view override {}
+
     function permit2() external pure returns (address) {
         return PERMIT2;
     }

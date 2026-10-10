@@ -264,6 +264,17 @@ class Configs(unittest.TestCase):
         self.assertIn("uint256 internal constant MIN_TWAP_WINDOW_S = 600;", sol)
 
 
+    def test_i6_gate_and_safe_creation_trust_the_same_rows(self):
+        """Tooling D1 I6: the forge gate's factory and SafeToL2Setup rows (generated) are measure.py's, which
+        safe_creation.canonical_problems trusts too; the committed safeChecks rows are canonical."""
+        import safe_creation
+        with open(ac.SOL_PATH) as f:
+            sol = f.read()
+        for v, a, h in measure.SAFE_PROXY_FACTORIES + measure.SAFE_TO_L2_SETUPS:
+            self.assertIn(f'= ({ac.eip55(a)}, "{v}", {h.lower()});', sol)
+        self.assertEqual(safe_creation.canonical_problems(load("portal9-deploy-config.json")["safeChecks"]), [])
+
+
 class RoundOne(unittest.TestCase):
     """2026-10-06 (i) review round 1: M1, M2, L1, L2, I1, I2."""
 
