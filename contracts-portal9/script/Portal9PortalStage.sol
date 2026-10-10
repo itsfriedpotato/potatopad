@@ -8,9 +8,7 @@ import {ArgusV6LaneExecutor} from "../src/ArgusV6LaneExecutor.sol";
 import {ArgusV6IdentityClaims} from "../src/ArgusV6IdentityClaims.sol";
 import {ArgusV6CreatorRegistry} from "../src/ArgusV6CreatorRegistry.sol";
 import {ArgusV6TakeoverDesk} from "../src/ArgusV6TakeoverDesk.sol";
-import {ArgusV6TokenFactory} from "../src/factories/ArgusV6TokenFactory.sol";
-import {ArgusV6PartsFactory} from "../src/factories/ArgusV6PartsFactory.sol";
-import {ArgusV6HookFactory} from "../src/factories/ArgusV6HookFactory.sol";
+import {IArgusV6FactoryWiring} from "../src/interfaces/IArgusV6Factories.sol";
 import {IArgusV6LineControl} from "../src/interfaces/IArgusV6LineControl.sol";
 import {IArgusV6QuoteRegistry} from "../src/interfaces/IArgusV6QuoteRegistry.sol";
 import {PortalWiring} from "../src/interfaces/IArgusV6Portal.sol";
@@ -75,6 +73,51 @@ abstract contract Portal9PortalStage is Portal9DeployBase {
         _hasCode(l.lockVault, "lockVault");
     }
 
+    /// @notice Tooling D1 I9c: one one-shot setter. `isSet`: the chain already holds a value; `isExpected`: it is this
+    ///         config's. Set and expected: skipped (0 gas). Set and different: refused. Unset: sent by the deploy key.
+    function _setOnce(address target, bytes memory data, bool isSet, bool isExpected, string memory what)
+        internal
+        returns (uint256 gasUsed)
+    {
+        if (isSet) {
+            require(
+                isExpected,
+                string.concat("Portal9: ", what, " already holds a value that is not this config's - refusing (Tooling D1 I9c)")
+            );
+            console2.log("  already set, skipped:", what);
+            return 0;
+        }
+        uint256 g = gasleft();
+        (bool ok, bytes memory ret) = target.call(data);
+        gasUsed = g - gasleft();
+        if (!ok) {
+            assembly ("memory-safe") {
+                revert(add(ret, 0x20), mload(ret))
+            }
+        }
+    }
+
+    /// @notice Tooling D1 I9c: the Portal keeps its wiring in `_w` (storage slots 0-9, `PortalWiring`'s field order;
+    ///         `wired` is slot 10) with no getter, so a re-run reads the slots. ToolingD1GateFork checks the layout.
+    function _portalHoldsWiring(address portal, PortalWiring memory w) internal view returns (bool) {
+        address[10] memory want = [
+            w.tokenFactory,
+            w.partsFactory,
+            w.hookFactory,
+            w.laneExecutor,
+            w.creatorRegistry,
+            w.takeoverDesk,
+            w.identityClaims,
+            w.lockVault,
+            w.basketFactory,
+            w.zap
+        ];
+        for (uint256 i; i < 10; ++i) {
+            if (address(uint160(uint256(vm.load(portal, bytes32(i))))) != want[i]) return false;
+        }
+        return true;
+    }
+
     /// @notice Stage B. `gasUsed[0]` = the Portal deploy, `[1..7]` = the one-shot setters, `[8]` = `portal.wire`.
     ///         Must run with the deploy key as the sender (every setter is deployer-only).
     function _deployPortal(Portal9Cfg memory c, Portal9Line memory l)
@@ -87,31 +130,53 @@ abstract contract Portal9PortalStage is Portal9DeployBase {
         gasUsed[0] = _c2Deploy(c.create2Deployer, _salt(c, "Portal"), code, portal, "Portal");
         console2.log("  17. Portal", portal, gasUsed[0]);
 
-        // The one-shot setters (§10 step 2), all by the deploy key, then the cross-check.
-        uint256 g = gasleft();
-        ArgusV6LaneExecutor(l.laneExecutor).setPortal(portal);
-        gasUsed[1] = g - gasleft();
-        g = gasleft();
-        ArgusV6IdentityClaims(l.identityClaims).wire(l.creatorRegistry, portal);
-        gasUsed[2] = g - gasleft();
-        g = gasleft();
-        ArgusV6CreatorRegistry(l.creatorRegistry).wire(portal, l.takeoverDesk, l.identityClaims);
-        gasUsed[3] = g - gasleft();
-        g = gasleft();
-        ArgusV6TakeoverDesk(l.takeoverDesk).wire(portal);
-        gasUsed[4] = g - gasleft();
-        g = gasleft();
-        ArgusV6TokenFactory(l.tokenFactory).setPortal(portal);
-        gasUsed[5] = g - gasleft();
-        g = gasleft();
-        ArgusV6PartsFactory(l.partsFactory).setPortal(portal);
-        gasUsed[6] = g - gasleft();
-        g = gasleft();
-        ArgusV6HookFactory(l.hookFactory).setPortal(portal);
-        gasUsed[7] = g - gasleft();
-        g = gasleft();
-        IPortal9Wire(portal).wire(_wiring(l));
-        gasUsed[8] = g - gasleft();
+        // The one-shot setters (§10 step 2), all by the deploy key, then the cross-check. Tooling D1 I9c: stage B is
+        // re-runnable. Each setter is skipped when the chain already holds this config's value, and refused when it
+        // holds another (a one-shot cannot be corrected; stop and tell M).
+        address p = portal;
+        ArgusV6LaneExecutor ex = ArgusV6LaneExecutor(l.laneExecutor);
+        gasUsed[1] = _setOnce(
+            address(ex),
+            abi.encodeCall(ex.setPortal, (p)),
+            ex.portal() != address(0),
+            ex.portal() == p,
+            "LaneExecutor.setPortal"
+        );
+        ArgusV6IdentityClaims ic = ArgusV6IdentityClaims(l.identityClaims);
+        gasUsed[2] = _setOnce(
+            address(ic),
+            abi.encodeCall(ic.wire, (l.creatorRegistry, p)),
+            ic.registry() != address(0),
+            ic.registry() == l.creatorRegistry && ic.portal() == p,
+            "IdentityClaims.wire"
+        );
+        ArgusV6CreatorRegistry cr = ArgusV6CreatorRegistry(l.creatorRegistry);
+        gasUsed[3] = _setOnce(
+            address(cr),
+            abi.encodeCall(cr.wire, (p, l.takeoverDesk, l.identityClaims)),
+            cr.portal() != address(0),
+            cr.portal() == p && cr.takeoverDesk() == l.takeoverDesk && cr.identityClaims() == l.identityClaims,
+            "CreatorRegistry.wire"
+        );
+        ArgusV6TakeoverDesk td = ArgusV6TakeoverDesk(l.takeoverDesk);
+        gasUsed[4] = _setOnce(
+            address(td), abi.encodeCall(td.wire, (p)), td.portal() != address(0), td.portal() == p, "TakeoverDesk.wire"
+        );
+        address[3] memory fs = [l.tokenFactory, l.partsFactory, l.hookFactory];
+        string[3] memory fn = ["TokenFactory.setPortal", "PartsFactory.setPortal", "HookFactory.setPortal"];
+        for (uint256 i; i < 3; ++i) {
+            address fp = IArgusV6FactoryWiring(fs[i]).portal(); // ArgusV6FactoryBase, the same on all three
+            gasUsed[5 + i] = _setOnce(
+                fs[i], abi.encodeCall(IArgusV6FactoryWiring.setPortal, (p)), fp != address(0), fp == p, fn[i]
+            );
+        }
+        gasUsed[8] = _setOnce(
+            p,
+            abi.encodeCall(IPortal9Wire.wire, (_wiring(l))),
+            IPortal9Wire(p).wired(),
+            _portalHoldsWiring(p, _wiring(l)),
+            "Portal.wire"
+        );
         require(IPortal9Wire(portal).wired(), "Portal9: the R-POR-11 cross-check did not pass");
         console2.log(
             "  one-shot setters + portal.wire: R-POR-11 cross-check passed. No quote is admitted yet, so no launch"

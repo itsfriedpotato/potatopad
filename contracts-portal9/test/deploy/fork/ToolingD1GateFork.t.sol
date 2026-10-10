@@ -3,6 +3,8 @@ pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
 import {Portal9DeployBase, Portal9Cfg} from "../../../script/Portal9DeployBase.sol";
+import {Portal9PortalStage} from "../../../script/Portal9PortalStage.sol";
+import {PortalWiring} from "../../../src/interfaces/IArgusV6Portal.sol";
 
 /// @notice Tooling D1 (2026-10-10): the forge gate's owner-ruled checks, over the committed deploy config.
 contract ToolingD1GateHarness is Portal9DeployBase {
@@ -12,6 +14,47 @@ contract ToolingD1GateHarness is Portal9DeployBase {
 
     function requireMeasuredPins(Portal9Cfg memory c) external view {
         _requireMeasuredPins(c);
+    }
+}
+
+/// @notice Tooling D1 I9c: stage B's one-shot helpers, over mock targets.
+contract ToolingD1StageHarness is Portal9PortalStage {
+    function _portalCreationCode(address) internal pure override returns (bytes memory) {
+        return "";
+    }
+
+    function setOnce(address target, bytes memory data, bool isSet, bool isExpected, string memory what)
+        external
+        returns (uint256)
+    {
+        return _setOnce(target, data, isSet, isExpected, what);
+    }
+
+    function portalHoldsWiring(address portal, PortalWiring memory w) external view returns (bool) {
+        return _portalHoldsWiring(portal, w);
+    }
+}
+
+/// @notice A one-shot target: `setPortal` once, then `PortalAlreadySet`.
+contract ToolingD1OneShot {
+    address public portal;
+    uint256 public calls;
+
+    function setPortal(address p) external {
+        require(portal == address(0), "PortalAlreadySet");
+        portal = p;
+        ++calls;
+    }
+}
+
+/// @notice The Portal's storage prefix: `PortalWiring _w` (slots 0-9), then `bool wired` (slot 10).
+contract ToolingD1PortalStorage {
+    PortalWiring internal _w;
+    bool public wired;
+
+    function set(PortalWiring memory w) external {
+        _w = w;
+        wired = true;
     }
 }
 
@@ -49,5 +92,47 @@ contract ToolingD1GateForkTest is Test {
         );
         c.json = vm.replace(j, '"twapWindow": 840,', '"twapWindow": 600,');
         h.requireMeasuredPins(c); // the floor itself passes
+    }
+
+    // ================================================================ I9c
+    /// @notice A one-shot setter is sent when unset, skipped (no call, 0 gas) when the chain holds this config's value,
+    ///         and refused when it holds another; a reverting setter's reason is bubbled.
+    function test_I9c_setOnceSkipsTheExpectedValueAndRefusesAnother() public {
+        ToolingD1StageHarness st = new ToolingD1StageHarness();
+        ToolingD1OneShot t = new ToolingD1OneShot();
+        address p = address(0xB0B);
+        bytes memory data = abi.encodeCall(t.setPortal, (p));
+        assertGt(st.setOnce(address(t), data, t.portal() != address(0), t.portal() == p, "T.setPortal"), 0);
+        assertEq(t.portal(), p);
+        assertEq(t.calls(), 1);
+        // re-run: the chain holds p -> skipped, nothing sent
+        assertEq(st.setOnce(address(t), data, t.portal() != address(0), t.portal() == p, "T.setPortal"), 0);
+        assertEq(t.calls(), 1);
+        // the chain holds another value -> refused
+        bytes memory other = abi.encodeCall(t.setPortal, (address(0xBAD)));
+        bool holdsBad = t.portal() == address(0xBAD); // read before expectRevert (the getter would be the next call)
+        vm.expectRevert(
+            bytes("Portal9: T.setPortal already holds a value that is not this config's - refusing (Tooling D1 I9c)")
+        );
+        st.setOnce(address(t), other, true, holdsBad, "T.setPortal");
+        // a setter that reverts (here: called although set) bubbles its reason
+        vm.expectRevert(bytes("PortalAlreadySet"));
+        st.setOnce(address(t), data, false, false, "T.setPortal");
+    }
+
+    /// @notice A wired Portal's `_w` is read from slots 0-9 (the layout itself: test_portal9_deploy.py
+    ///         test_I9c_portal_storage_layout over the build's storageLayout).
+    function test_I9c_portalHoldsWiringReadsTheWiringSlots() public {
+        ToolingD1StageHarness st = new ToolingD1StageHarness();
+        ToolingD1PortalStorage ps = new ToolingD1PortalStorage();
+        PortalWiring memory w = PortalWiring(
+            address(0x11), address(0x12), address(0x13), address(0x14), address(0x15), address(0x16), address(0x17),
+            address(0x18), address(0x19), address(0x1a)
+        );
+        assertFalse(st.portalHoldsWiring(address(ps), w), "unwired");
+        ps.set(w);
+        assertTrue(st.portalHoldsWiring(address(ps), w), "wired as expected");
+        w.zap = address(0x1b);
+        assertFalse(st.portalHoldsWiring(address(ps), w), "a different zap");
     }
 }
