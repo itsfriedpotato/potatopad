@@ -18,6 +18,34 @@ contract ToolingD1GateHarness is Portal9DeployBase {
         _requireMeasuredPins(c);
     }
 
+    function gasLimitFrom(uint256 used, bytes memory data) external pure returns (uint256) {
+        return _gasLimitFrom(used, data);
+    }
+
+    /// @dev Broadcasts one `_send` as `sender` and returns the explicit limit it computed (and the state change).
+    function sendAs(address sender, address to, bytes memory data) external returns (uint256 limit) {
+        _startBroadcast(sender);
+        limit = _gasLimitFor(to, data);
+        _send(to, data);
+        _stopBroadcast();
+    }
+
+    function minOut(uint256 q) external pure returns (uint256) {
+        return _minOut(q);
+    }
+
+    function requireProductionRun(Portal9Cfg memory c) external view {
+        _requireProductionRun(c);
+    }
+
+    function requireApprovedConfig(Portal9Cfg memory c) external view {
+        _requireApprovedConfig(c);
+    }
+
+    function requireApproved(bytes32 approved, string memory json) external pure {
+        _requireApproved(approved, json);
+    }
+
     function requireNonNull(Portal9Cfg memory c) external pure {
         _requireNonNull(c);
     }
@@ -337,5 +365,81 @@ contract ToolingD1GateForkTest is Test {
         (ok, r) = address(h).staticcall(abi.encodeCall(h.requireNonNull, (c)));
         assertFalse(ok);
         assertEq(r, abi.encodeWithSignature("Error(string)", err));
+    }
+
+    // ================================================================ DEPLOY-10..15
+    /// @notice DEPLOY-10: the explicit limit is (dry-run execution + intrinsic upper bound) x 130% + 25,000; the dry
+    ///         run leaves no state; a reverting dry run refuses.
+    function test_DEPLOY10_explicitGasLimitFromADryRun() public {
+        assertEq(h.gasLimitFrom(0, ""), 21_000 * 130 / 100 + 25_000);
+        assertEq(h.gasLimitFrom(100_000, hex"00ff"), (100_000 + 21_000 + 10 + 40) * 130 / 100 + 25_000);
+        ToolingD1OneShot t = new ToolingD1OneShot();
+        bytes memory data = abi.encodeCall(t.setPortal, (address(0xB0B)));
+        uint256 limit = h.sendAs(address(0xD3), address(t), data);
+        assertEq(t.portal(), address(0xB0B), "sent once");
+        assertEq(t.calls(), 1, "the dry run left no state");
+        assertGt(limit, h.gasLimitFrom(0, data), "the limit covers execution and the intrinsic gas");
+        vm.expectRevert(bytes("Portal9: a broadcast call reverts in its gas dry run (Tooling D1 DEPLOY-10)"));
+        h.sendAs(address(0xD3), address(t), data); // already set: the dry run reverts, nothing is broadcast
+    }
+
+    /// @notice DEPLOY-11: the canary buy's minimum out is the quote less 1%, never zero.
+    function test_DEPLOY11_minOutIsTheQuoteLessOnePercent() public {
+        assertEq(h.minOut(1_000_000), 990_000);
+        assertEq(h.minOut(101), 99);
+        vm.expectRevert(
+            bytes("Portal9 canary: the buy quotes zero tokens out; refusing a zero minimum (Tooling D1 DEPLOY-11)")
+        );
+        h.minOut(1);
+    }
+
+    /// @notice DEPLOY-12: a production config refuses every CANARY_* override and a CANARY_CREATOR other than the
+    ///         Safe; a rehearsal config (`_standIns`) refuses a node that is not anvil (here: no fork, no node).
+    function test_DEPLOY12_productionRunRefusesOverridesAndStandIns() public {
+        Portal9Cfg memory c = _committed();
+        c.safe = address(0x5afe);
+        h.requireProductionRun(c); // control: nothing set
+        string[3] memory names = ["CANARY_SEED_TOLERANCE_BPS", "CANARY_BUY_USD", "CANARY_DEADLINE_SECONDS"];
+        for (uint256 i; i < 3; ++i) {
+            vm.setEnv(names[i], "1");
+            vm.expectRevert(
+                bytes(string.concat("Portal9: ", names[i], " is set: the production config takes no CANARY_* override (Tooling D1 DEPLOY-12)"))
+            );
+            h.requireProductionRun(c);
+            vm.setEnv(names[i], "");
+        }
+        vm.setEnv("CANARY_CREATOR", "0x000000000000000000000000000000000000bAdd");
+        vm.expectRevert(bytes("Portal9: CANARY_CREATOR is not addresses.safe (Tooling D1 DEPLOY-12)"));
+        h.requireProductionRun(c);
+        vm.setEnv("CANARY_CREATOR", "0x0000000000000000000000000000000000005afe");
+        h.requireProductionRun(c); // the Safe itself is fine
+        vm.setEnv("CANARY_CREATOR", "");
+        c.json = vm.replace(c.json, '"chainId": 5042,', '"_standIns": {},\n  "chainId": 5042,');
+        vm.expectRevert(
+            bytes("Portal9: a rehearsal config (_standIns) runs only on a local anvil fork, never on Arc (Tooling D1 DEPLOY-12)")
+        );
+        h.requireProductionRun(c);
+    }
+
+    /// @notice DEPLOY-15: a production config broadcasts only with its approved sha256 (committed: null, so refused);
+    ///         a changed config is refused; the rehearsal's `_standIns` config is exempt.
+    function test_DEPLOY15_approvedConfigHash() public {
+        Portal9Cfg memory c = _committed();
+        vm.expectRevert(
+            bytes(
+                "Portal9: no approved config hash (docs/portal9/deploy/portal9-deploy-config.approval.json sha256 is null): M approves the config, then its sha256 is recorded (Tooling D1 DEPLOY-15)"
+            )
+        );
+        h.requireApprovedConfig(c);
+        bytes32 ok = sha256(bytes(c.json));
+        h.requireApproved(ok, c.json);
+        vm.expectRevert(
+            bytes(
+                "Portal9: the config is not the approved one (its sha256 differs from portal9-deploy-config.approval.json): a changed config never broadcasts (Tooling D1 DEPLOY-15)"
+            )
+        );
+        h.requireApproved(ok, string.concat(c.json, " "));
+        c.json = vm.replace(c.json, '"chainId": 5042,', '"_standIns": {},\n  "chainId": 5042,');
+        h.requireApprovedConfig(c); // rehearsal: exempt
     }
 }

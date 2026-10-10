@@ -252,7 +252,133 @@ abstract contract Portal9DeployBase is Script {
         _requireSafe(c);
         _requireArcPins(c); // after the checks above, so every earlier refusal keeps its message
         _requireFresh(c);
-        _verifySafeCreation(c); // Tooling D1 I6: reads the chain's receipt and logs, so last
+        _verifySafeCreation(c); // Tooling D1 I6: reads the chain's receipt and logs
+        _requireProductionRun(c); // Tooling D1 DEPLOY-12
+    }
+
+    // ================================================================ Tooling D1 DEPLOY-10..15: broadcasting
+    /// @notice DEPLOY-10: every broadcast call carries an explicit gas limit (forge sends `{gas: N}` as the transaction's
+    ///         gas limit, measured 2026-10-10 on Foundry 1.7.1): the same call dry-run as the sender on the current state
+    ///         (execution, plus an upper bound of the intrinsic gas: 21,000 + 40 per non-zero and 10 per zero calldata
+    ///         byte, the EIP-7623 floor's rates) x 130% + 25,000. The dry run is reverted; a reverting dry run refuses.
+    uint256 internal constant GAS_HEADROOM_PCT = 130;
+    uint256 internal constant GAS_HEADROOM_FLAT = 25_000;
+    /// @notice DEPLOY-15: the approved config's sha256, recorded after M approves the config diff (null until then).
+    string internal constant APPROVAL_FILE = "/../docs/portal9/deploy/portal9-deploy-config.approval.json";
+    string internal constant APPROVAL_NULL =
+        "Portal9: no approved config hash (docs/portal9/deploy/portal9-deploy-config.approval.json sha256 is null): M approves the config, then its sha256 is recorded (Tooling D1 DEPLOY-15)";
+    string internal constant APPROVAL_DIFFERS =
+        "Portal9: the config is not the approved one (its sha256 differs from portal9-deploy-config.approval.json): a changed config never broadcasts (Tooling D1 DEPLOY-15)";
+
+    /// @dev The broadcasting sender while `_startBroadcast` is active, else zero (tests and read-only runs).
+    address internal _broadcaster;
+
+    function _startBroadcast(address sender) internal {
+        _broadcaster = sender;
+        vm.startBroadcast(sender);
+    }
+
+    function _stopBroadcast() internal {
+        vm.stopBroadcast();
+        _broadcaster = address(0);
+    }
+
+    /// @notice One call: while broadcasting, with its explicit gas limit (DEPLOY-10); otherwise a plain call.
+    function _send(address to, bytes memory data) internal returns (bool ok, bytes memory ret) {
+        if (_broadcaster == address(0)) return to.call(data);
+        uint256 limit = _gasLimitFor(to, data);
+        (ok, ret) = to.call{gas: limit}(data);
+    }
+
+    /// @notice `_send` that bubbles a revert.
+    function _sendOk(address to, bytes memory data) internal returns (bytes memory ret) {
+        bool ok;
+        (ok, ret) = _send(to, data);
+        if (!ok) {
+            assembly ("memory-safe") {
+                revert(add(ret, 0x20), mload(ret))
+            }
+        }
+    }
+
+    function _gasLimitFor(address to, bytes memory data) internal returns (uint256) {
+        address s = _broadcaster;
+        vm.stopBroadcast();
+        uint256 snap = vm.snapshotState();
+        vm.prank(s);
+        uint256 g = gasleft();
+        (bool ok,) = to.call(data);
+        uint256 used = g - gasleft();
+        vm.revertToState(snap);
+        vm.startBroadcast(s);
+        require(ok, "Portal9: a broadcast call reverts in its gas dry run (Tooling D1 DEPLOY-10)");
+        return _gasLimitFrom(used, data);
+    }
+
+    function _gasLimitFrom(uint256 used, bytes memory data) internal pure returns (uint256) {
+        uint256 intrinsic = 21_000;
+        for (uint256 i; i < data.length; ++i) {
+            intrinsic += data[i] == 0 ? 10 : 40;
+        }
+        return (used + intrinsic) * GAS_HEADROOM_PCT / 100 + GAS_HEADROOM_FLAT;
+    }
+
+    /// @notice DEPLOY-11: the canary buy's slippage bound, 1% (as the §6.1 sell-back's), applied to the buy's quote
+    ///         (`Portal9Canary._quoteBuy`: the same buy dry-run as the trader, reverted).
+    uint256 internal constant CANARY_SLIPPAGE_BPS = 100;
+
+    /// @notice DEPLOY-11: the minimum out from a quote, `CANARY_SLIPPAGE_BPS` below it; never zero.
+    function _minOut(uint256 quoted) internal pure returns (uint256 m) {
+        m = quoted * (10_000 - CANARY_SLIPPAGE_BPS) / 10_000;
+        require(m > 0, "Portal9 canary: the buy quotes zero tokens out; refusing a zero minimum (Tooling D1 DEPLOY-11)");
+    }
+
+    /// @notice DEPLOY-12: a production config (no `_standIns`) takes no `CANARY_*` override, and `CANARY_CREATOR`, when
+    ///         set, is the Safe; a rehearsal config (`_standIns`) runs only on a local anvil node (web3_clientVersion).
+    function _requireProductionRun(Portal9Cfg memory c) internal view {
+        if (vm.keyExistsJson(c.json, "._standIns")) {
+            bytes memory r = _rpcView("web3_clientVersion", "[]");
+            string memory v = r.length >= 64 ? abi.decode(r, (string)) : "";
+            require(
+                bytes(v).length >= 6 && keccak256(bytes(_prefix(v, 6))) == keccak256("anvil/"),
+                "Portal9: a rehearsal config (_standIns) runs only on a local anvil fork, never on Arc (Tooling D1 DEPLOY-12)"
+            );
+            return;
+        }
+        string[3] memory overrides = ["CANARY_SEED_TOLERANCE_BPS", "CANARY_BUY_USD", "CANARY_DEADLINE_SECONDS"];
+        for (uint256 i; i < 3; ++i) {
+            require(
+                bytes(vm.envOr(overrides[i], string(""))).length == 0, // set and non-empty
+                string.concat("Portal9: ", overrides[i], " is set: the production config takes no CANARY_* override (Tooling D1 DEPLOY-12)")
+            );
+        }
+        string memory creator = vm.envOr("CANARY_CREATOR", string(""));
+        require(
+            bytes(creator).length == 0 || vm.parseAddress(creator) == c.safe,
+            "Portal9: CANARY_CREATOR is not addresses.safe (Tooling D1 DEPLOY-12)"
+        );
+    }
+
+    function _prefix(string memory s, uint256 n) internal pure returns (string memory p) {
+        bytes memory b = bytes(s);
+        bytes memory o = new bytes(n);
+        for (uint256 i; i < n; ++i) {
+            o[i] = b[i];
+        }
+        p = string(o);
+    }
+
+    /// @notice DEPLOY-15: a production config broadcasts only when its sha256 is the approved one (the rehearsal's
+    ///         `_standIns` config is exempt). Called by every broadcasting entry point after `_requireReady`.
+    function _requireApprovedConfig(Portal9Cfg memory c) internal view {
+        if (vm.keyExistsJson(c.json, "._standIns")) return;
+        bytes32 approved = _hash(vm.readFile(string.concat(vm.projectRoot(), APPROVAL_FILE)), ".sha256");
+        _requireApproved(approved, c.json);
+    }
+
+    function _requireApproved(bytes32 approved, string memory json) internal pure {
+        require(approved != bytes32(0), APPROVAL_NULL);
+        require(sha256(bytes(json)) == approved, APPROVAL_DIFFERS);
     }
 
     // ================================================================ Tooling D1 I6: the Safe's creation, in the gate
@@ -966,7 +1092,7 @@ abstract contract Portal9DeployBase is Script {
             return 0;
         }
         uint256 g = gasleft();
-        (bool ok, bytes memory ret) = create2.call(abi.encodePacked(salt, initCode));
+        (bool ok, bytes memory ret) = _send(create2, abi.encodePacked(salt, initCode)); // DEPLOY-10: explicit gas
         gasUsed = g - gasleft();
         require(ok && ret.length == 20, string.concat("Portal9: CREATE2 deploy failed: ", name));
         // forge-lint: disable-next-line(unsafe-typecast)

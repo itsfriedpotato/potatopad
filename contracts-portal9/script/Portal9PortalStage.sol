@@ -88,7 +88,7 @@ abstract contract Portal9PortalStage is Portal9DeployBase {
             return 0;
         }
         uint256 g = gasleft();
-        (bool ok, bytes memory ret) = target.call(data);
+        (bool ok, bytes memory ret) = _send(target, data); // Tooling D1 DEPLOY-10: explicit gas limit
         gasUsed = g - gasleft();
         if (!ok) {
             assembly ("memory-safe") {

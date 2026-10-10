@@ -42,6 +42,7 @@ contract DeployPortal9Line is Portal9DeployBase {
     function run() external returns (Portal9Line memory l) {
         Portal9Cfg memory c = _loadConfig(_configPath());
         _requireReady(c);
+        _requireApprovedConfig(c); // Tooling D1 DEPLOY-15
         if (vm.isFile(_predictedPath())) {
             string memory pj = vm.readFile(_predictedPath());
             _requirePredictedMatches(c, pj);
@@ -52,10 +53,10 @@ contract DeployPortal9Line is Portal9DeployBase {
             }
         }
         console2.log("stage A: deploying the line as", c.deployer);
-        vm.startBroadcast(c.deployer);
+        _startBroadcast(c.deployer);
         uint256[N_LINE] memory g;
         (l, g) = _deployLine(c);
-        vm.stopBroadcast();
+        _stopBroadcast();
         uint256 total;
         for (uint256 i; i < N_LINE; ++i) {
             total += g[i];

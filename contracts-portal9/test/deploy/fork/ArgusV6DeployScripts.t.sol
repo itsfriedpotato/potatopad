@@ -125,7 +125,7 @@ contract Portal9CanaryHarness is Portal9Canary {
     function buy(Portal9Cfg memory c, ArgusV6Portal portal, address token, uint256 amount, bool basket) external {
         LaunchRecord memory r = portal.launches(token);
         if (basket) _mintFor(ArgusV6Basket(r.quote), address(this), amount);
-        _buy(c, r, token, amount);
+        _buy(c, r, token, amount, _minOut(_quoteBuy(c, r, token, amount, address(this)))); // Tooling D1 DEPLOY-11
     }
 }
 

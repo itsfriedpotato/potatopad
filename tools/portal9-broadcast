@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Tooling D1 DEPLOY-10..15: the ONLY way the deploy broadcasts (stages A and B, the canary trades, cranks, claims).
+
+tools/portal9-deploy never broadcasts and never sees a key; this wrapper runs the same forge scripts with --broadcast,
+and refuses unless every owner rule holds:
+
+  DEPLOY-13  hardware-wallet or keystore signing only: exactly one of --ledger, --trezor or --account NAME (a forge
+             keystore). Raw private keys are refused: there is no flag for them, and the run refuses while
+             ETH_PRIVATE_KEY / PRIVATE_KEY / ETH_MNEMONIC / MNEMONIC (or any other *PRIVATE_KEY* / *MNEMONIC* variable)
+             is set in the environment.
+  DEPLOY-15  the config is the approved one: sha256(portal9-deploy-config.json) equals
+             docs/portal9/deploy/portal9-deploy-config.approval.json "sha256" (null until M approves: refused). The forge
+             scripts check the same themselves (`_requireApprovedConfig`), so a direct `forge script` refuses too.
+  DEPLOY-12  production only: a rehearsal config (`_standIns`) is refused (the rehearsal has tools/portal9-rehearsal),
+             and no CANARY_* override is passed (CANARY_CREATOR is set here to addresses.safe; the forge gate refuses
+             the overrides and any other creator).
+  DEPLOY-10  every broadcast call carries an explicit gas limit, set by the scripts (`_send`: the call dry-run as the
+             sender, x130% + 25,000); forge sends it as the transaction's gas limit.
+  DEPLOY-14  `canary-crank` runs only with --keeper-stopped (the hosted keeper must be stopped during step 12.7).
+
+Before forge runs: the driver's checks (frozen build settings, the $AUDIT binding, Arc's known values, an official Arc
+RPC that is not a local node), and for the stages the Safe's creation (safe_creation.py).
+
+Usage (from anywhere; runbook §3 / §6):
+    tools/portal9-broadcast approve-hash                         # prints the config's sha256 for M's approval record
+    tools/portal9-broadcast {stage-a,stage-b,canary-trade,canary-crank,canary-claim} --rpc-url URL --sender ADDR
+        (--ledger | --trezor | --account NAME) [--safe-nonce N] [--keeper-stopped] [--simulate]
+--simulate runs the same script without --broadcast (nothing is sent).
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+_loader = SourceFileLoader("portal9_deploy", os.path.join(HERE, "portal9-deploy"))
+pd = module_from_spec(spec_from_loader("portal9_deploy", _loader))
+_loader.exec_module(pd)
+
+APPROVAL = os.path.join(pd.DEPLOY, "portal9-deploy-config.approval.json")
+STEPS = {
+    # step: (script:contract, the config role that must send it, linked build, needs --safe-nonce)
+    "stage-a": ("script/DeployPortal9Line.s.sol:DeployPortal9Line", "deployer", False, False),
+    "stage-b": ("script/DeployPortal9Portal.s.sol:DeployPortal9Portal", "deployer", True, False),
+    "canary-trade": ("script/CanaryPortal9.s.sol:CanaryPortal9Trade", "canaryTrader", False, True),
+    "canary-crank": ("script/CanaryPortal9.s.sol:CanaryPortal9Crank", "keeper", False, True),
+    "canary-claim": ("script/CanaryPortal9.s.sol:CanaryPortal9Claim", None, False, True),
+}
+RAW_KEY_ENV = re.compile(r"(PRIVATE_?KEY|MNEMONIC)", re.I)
+CANARY_OVERRIDES = ("CANARY_SEED_TOLERANCE_BPS", "CANARY_BUY_USD", "CANARY_DEADLINE_SECONDS")
+
+
+class Refused(Exception):
+    pass
+
+
+def config_sha256(path=None):
+    with open(path or pd.CONFIG, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def approved_sha256(path=APPROVAL):
+    with open(path) as f:
+        v = json.load(f).get("sha256")
+    return v.lower().removeprefix("0x") if isinstance(v, str) else None
+
+
+def require_approved(cfg_path=None, approval=APPROVAL):
+    want = approved_sha256(approval)
+    if not want:
+        raise Refused("no approved config hash: portal9-deploy-config.approval.json sha256 is null (M approves the "
+                      "config, then its sha256 is recorded; DEPLOY-15)")
+    got = config_sha256(cfg_path)
+    if got != want:
+        raise Refused(f"the config's sha256 {got} is not the approved {want}: a changed config never broadcasts "
+                      "(DEPLOY-15)")
+
+
+def require_no_raw_keys(env):
+    bad = sorted(k for k, v in env.items() if RAW_KEY_ENV.search(k) and v)
+    if bad:
+        raise Refused(f"raw key material in the environment ({', '.join(bad)}): unset it; sign with --ledger, "
+                      "--trezor or --account only (DEPLOY-13)")
+
+
+def wallet_flags(a):
+    chosen = [f for f, on in (("--ledger", a.ledger), ("--trezor", a.trezor), ("--account", bool(a.account))) if on]
+    if len(chosen) != 1:
+        raise Refused("exactly one of --ledger, --trezor or --account NAME (DEPLOY-13: hardware wallet or keystore)")
+    return ["--account", a.account] if a.account else chosen
+
+
+def build_command(a, cfg, env):
+    """The forge command and its environment, after every refusal that needs no chain."""
+    script, role, linked, needs_nonce = STEPS[a.step]
+    if pd.is_rehearsal(cfg):
+        raise Refused("a rehearsal config (_standIns): use tools/portal9-rehearsal (DEPLOY-12)")
+    require_no_raw_keys(env)
+    flags = wallet_flags(a)
+    if not re.fullmatch(r"0x[0-9a-fA-F]{40}", a.sender or ""):
+        raise Refused("--sender is not an address")
+    want = (cfg.get("addresses") or {}).get(role) if role else None
+    if role and (not want or want.lower() != a.sender.lower()):
+        raise Refused(f"--sender is not addresses.{role} ({want})")
+    if a.step == "canary-crank" and not a.keeper_stopped:
+        raise Refused("the hosted keeper must be stopped during the canary cranks (step 12.7): stop it, then pass "
+                      "--keeper-stopped (DEPLOY-14)")
+    over = [k for k in CANARY_OVERRIDES if env.get(k)]
+    if over:
+        raise Refused(f"{over} set: the production config takes no CANARY_* override (DEPLOY-12)")
+    run_env = {k: v for k, v in env.items() if not k.startswith("CANARY_") and k != "PORTAL9_SAFE_NONCE"}
+    if needs_nonce:
+        if a.safe_nonce is None:
+            raise Refused(f"{a.step} needs --safe-nonce N (the Safe's nonce() at this step)")
+        run_env["PORTAL9_SAFE_NONCE"] = str(a.safe_nonce)
+        run_env["CANARY_CREATOR"] = cfg["addresses"]["safe"]
+    cmd = ["forge", "script", script]
+    if linked:
+        with open(pd.PREDICTED) as f:  # stage A's committed prediction (the forge script re-checks the Portal's)
+            lib = json.load(f)["line"]["LaunchMath"]
+        cmd += ["--libraries", f"{pd.LIB_ID}:{lib}", "--out", "out/linked", "--cache-path", "cache/linked"]
+    cmd += ["--rpc-url", a.rpc_url, "--sender", a.sender]
+    if not a.simulate:
+        cmd += ["--broadcast", "--slow"] + flags
+    return cmd, run_env
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                 allow_abbrev=False)
+    sub = ap.add_subparsers(dest="step", required=True)
+    sub.add_parser("approve-hash")
+    for step in STEPS:
+        p = sub.add_parser(step, allow_abbrev=False)
+        p.add_argument("--rpc-url", required=True)
+        p.add_argument("--sender", required=True)
+        p.add_argument("--ledger", action="store_true")
+        p.add_argument("--trezor", action="store_true")
+        p.add_argument("--account")
+        p.add_argument("--safe-nonce", type=int)
+        p.add_argument("--keeper-stopped", action="store_true")
+        p.add_argument("--simulate", action="store_true")
+    a = ap.parse_args(argv)  # an unknown flag (--private-key, --mnemonic, --interactive, ...) exits 2 here
+    try:
+        if a.step == "approve-hash":
+            print(config_sha256())
+            return 0
+        with open(pd.CONFIG) as f:
+            cfg = json.load(f)
+        cmd, env = build_command(a, cfg, dict(os.environ))
+        require_approved()
+        pd.require_build_settings()
+        pd.require_audit_binding(cfg)
+        pd.require_known_arc(cfg)
+        pd.require_arc_rpc(a.rpc_url, cfg)
+        if a.step in ("stage-a", "stage-b"):
+            pd.require_safe_creation(a.rpc_url)
+    except Refused as e:
+        print(f"portal9-broadcast: REFUSED: {e}", file=sys.stderr)
+        return 1
+    print("portal9-broadcast: " + " ".join(pd.redact(x) if x == a.rpc_url else x for x in cmd), file=sys.stderr)
+    return subprocess.run(cmd, cwd=pd.PROJ, env=env).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -38,6 +38,7 @@
 | Safe creation verifier | `tools/deploy-config/safe_creation.py` (via `tools/portal9-deploy safe-creation`) | IA-F3b: the Safe's creation transaction is exactly the Safe UI's, nothing else | `test_safe_creation.py` |
 | **Preflight (new)** | `tools/deploy-config/preflight.py` | Lists every missing / stand-in / wrong input at once; read-only (§2) | `test_preflight.py`, 43 tests (25 through (h), 10 new in (i), 8 in (j)); `test_arc_constants.py`, 24 (6 in (j): the generated Solidity); `test_rpc.py`, 3 |
 | Known Arc values (new, (i)) | `tools/deploy-config/arc_constants.py` | Arc's PoolManager, PositionManager, Universal Router, Permit2 (spec v2.26 header), USDC (§3), the CREATE2 deployer (§10), and `measure.py`'s quotes, factories, pools and v4 pool keys, DEX kind ids, standard baskets and Zap whitelist; EIP-55; duplicated JSON keys refused. Used by the preflight and by `tools/portal9-deploy` before every subcommand | `test_arc_constants.py`, `test_portal9_deploy.py` KnownArc |
+| **Broadcast wrapper (Tooling D1)** | `tools/portal9-broadcast` | DEPLOY-10..15: the only way a key broadcasts (stages A/B, canary trade, crank, claim): hardware wallet or keystore only, the approved config hash, no `CANARY_*` override, the keeper stopped for 12.7; the scripts set explicit gas limits and the canary minimum out (§3.0) | `test_portal9_broadcast.py`, `ToolingD1GateFork` |
 | **Batch verifier (Tooling D1)** | `tools/deploy-config/verify_batch.py` | DEPLOY-1..4: decodes every call of a Safe batch, refuses a call to the Safe itself and any non-zero gas field, checks the owners and threshold on chain against `addresses.safeOwners` / `safeThreshold`, and the SafeTx hash against the out-of-band anchor sheet (§3.1) | `test_verify_batch.py` |
 | Deploy helper | `tools/portal9-deploy` | `launchmath`, `predict`, `bundle [--rpc-url --safe-nonce]`, `check`, `safe-creation`, `etherscan [--verify]`, `etherscan-launch` (§5 item 4, new in (g)). Refuses `--broadcast` and every wallet flag; refuses remapping overrides (IA-F3). Since (i): refuses a config whose infrastructure addresses are not Arc's known values or whose mixed-case addresses fail EIP-55, and (production config) an `--rpc-url` that is a loopback host, a local node or not chain 5042 | R17, IA-F3, (i) |
 | Gate | `contracts-portal9/script/Portal9DeployBase.sol` | `_requireNonNull` / `_requireReady` / `_requireSafe` (15 Safe checks) / `_requireCanaryReady`, at every forge entry point | IA3-005, IA-R3b–d, IA-F3b |
@@ -174,8 +175,8 @@ This rule overrides §4 and §5.3 of the deploy-scripts report where they differ
 | 1 | team, M | Fresh clone at `$AUDIT`, `forge clean` once; Safe created in the Safe UI; fill §1; re-measure; M approves; commit | — | 0 | §2 preflight; `git diff --quiet "$AUDIT" -- ':/contracts-portal9/foundry.toml'` |
 | 2 | optional | Rehearse the filled config (`.anvil.json` copy, `tools/portal9-rehearsal all`). **The copy must keep the anvil file's `_standIns` block:** without it the tool treats the file as the production config and, since (i), refuses the rehearsal's loopback `--rpc-url` | — | — | §9 |
 | 3 | M | `tools/portal9-deploy predict`, `bundle`, `etherscan --verify` (offline) | — | 0 | §4; every contract `recompiledEqual: true` |
-| 4 | M | `tools/portal9-deploy safe-creation --rpc-url "$ARC_RPC_URL"`, then stage A simulate, then broadcast (16 transactions; 36,372,511 gas in the dry run) | — | 0 | prints `Safe creation verified`; each of the 16 `line.*` addresses in the predicted file has code (`cast code`) |
-| 5 | M | Stage B simulate, then broadcast (9 transactions, 5,593,728 gas in the dry run; ends with `portal.wire`) | — | 0 | the Portal has code at `portal.address`; no quote admitted, so no launch can start |
+| 4 | M | `tools/portal9-deploy safe-creation --rpc-url "$ARC_RPC_URL"`, then stage A simulate, then broadcast (both via `tools/portal9-broadcast stage-a [--simulate]`, §3.0; 16 transactions; 36,372,511 gas in the dry run) | — | 0 | prints `Safe creation verified`; each of the 16 `line.*` addresses in the predicted file has code (`cast code`) |
+| 5 | M | Stage B simulate, then broadcast (`tools/portal9-broadcast stage-b [--simulate]`, §3.0; 9 transactions, 5,593,728 gas in the dry run; ends with `portal.wire`) | — | 0 | the Portal has code at `portal.address`; no quote admitted, so no launch can start |
 | 6 | Safe | **Bundle 1** `portal9-safe-bundle-configure.json` (31 calls since Tooling D1 I2: 7 `admitQuote` + 6 `setPricePools`; `pause()` first), checked against its `.md`; its `setPriceReadGasCap` call must be **≥ 150,000** ("Price-read gas cap" below) | 0 | 1 | `launchesPaused()` = `true`; `priceReadGasCap()` ≥ 150,000 |
 | 7 | treasury | Fund the Safe with bundle 2's amounts (`portal9-safe-bundle-baskets.md`) | — | 1 | Safe balances ≥ the approve amounts |
 | 8 | Safe | **Bundle 2** `portal9-safe-bundle-baskets.json` (6 calls) | 1 | 2 | the Safe's constituent balances are back (each test transfer returns) |
@@ -186,9 +187,9 @@ This rule overrides §4 and §5.3 of the deploy-scripts report where they differ
 | 12.2 | M | `tools/portal9-deploy bundle --rpc-url "$ARC_RPC_URL" --safe-nonce 3` (read-only) | — | 3 | 11 canary files + `.md` written (9 launches, fund, claims; Tooling D1 I2) |
 | 12.3 | Safe | Canary USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA, bUSDC-EURC, bUSDC-ARGUS (this order: admitted quotes in `quoteOrder`, then baskets; all seven quotes since Tooling D1 I2) | 3…11 | 12 | after each: `launchesPaused()` = `true`; `allowance(Safe, Portal)` = 0 |
 | 12.4 | Safe | `portal9-safe-bundle-canary-fund.json` (7 transfers to the trader) | 12 | 13 | the trader received exactly the batch's amounts |
-| 12.5 | trader | `CanaryPortal9Trade` × 8 rounds, one block apart | — | 13 | each round broadcasts 9 buys |
+| 12.5 | trader | `tools/portal9-broadcast canary-trade` (`CanaryPortal9Trade`) × 8 rounds, one block apart; each buy's minimum out is its quote less 1% (Tooling D1 DEPLOY-11) | — | 13 | each round broadcasts 9 buys |
 | 12.6 | anyone | `CanaryPortal9Status` until `PORTAL9_CANARY_CONVERGED 9/9` | — | 13 | every `PORTAL9_CANARY_TOKEN` line shows the Safe twice |
-| 12.7 | keeper | `CanaryPortal9Crank` (sender `addresses.keeper`) | — | 13 | `cranked <name>` × 9 |
+| 12.7 | keeper | **Stop the hosted keeper first** (Tooling D1 DEPLOY-14; restart it after 12.7), then `tools/portal9-broadcast canary-crank --keeper-stopped` (`CanaryPortal9Crank`, sender `addresses.keeper`) | — | 13 | `cranked <name>` × 9 |
 | 12.8 | Safe | `portal9-safe-bundle-canary-claims.json` (9 `claimCreator`) | 13 | 14 | the Safe's quote balances rose |
 | 12.9 | anyone | CTO and recovery dry-runs, `eth_call` only | — | 14 | no revert; `creatorOfRecord` still the Safe |
 | 12.10 | M, team | `tools/portal9-deploy etherscan-launch --rpc-url "$ARC_RPC_URL" --token <the 9 canary tokens> --verify` (read-only), then the per-launch seeds by hand (§5 item 4) | — | 14 | every part `recompiledEqual: true`; each seed page an exact match |
@@ -220,6 +221,29 @@ there were no reverts at 150,000 or 500,000. The rule applies wherever the Safe 
 Since Tooling D1 I5 the preflight, `tools/portal9-deploy` and the forge gate enforce the floor on the config (above);
 the checker (`script/CheckPortal9.s.sol`) compares the live value with the config. A later `setPriceReadGasCap` the Safe
 signs outside the bundles is still the signers' check (and `verify_batch.py` prints its decoded argument, §3.1).
+
+### 3.0 Broadcasting from a key (Tooling D1 DEPLOY-10..15, M 2026-10-08)
+
+Every transaction a key sends (stage A and B by the deploy key, the canary trades, cranks and claims) goes through
+**`tools/portal9-broadcast <step>`** (`stage-a`, `stage-b`, `canary-trade`, `canary-crank`, `canary-claim`), never a
+hand-typed `forge script --broadcast`. It runs the same checks as `tools/portal9-deploy` first, then forge:
+
+1. **Hardware wallet or keystore only (DEPLOY-13).** Exactly one of `--ledger`, `--trezor` or `--account <keystore>`.
+   There is no private-key flag, and it refuses while any `*PRIVATE_KEY*` / `*MNEMONIC*` variable is set.
+2. **The approved config only (DEPLOY-15).** After M approves the config diff (§5.3 step 1), record
+   `tools/portal9-broadcast approve-hash` (the config's sha256) in `docs/portal9/deploy/portal9-deploy-config.approval.json`
+   (`sha256`, `approvedBy`, `approvedAt`) and commit it. The wrapper and every broadcasting forge entry point
+   (`_requireApprovedConfig`) refuse while it is null or differs: **a changed config never broadcasts.** Any later
+   config change needs a new approval.
+3. **Explicit gas limits (DEPLOY-10).** Each broadcast call carries its own gas limit, set in the scripts (`_send`): the
+   call dry-run as the sender, plus an upper bound of its intrinsic gas, × 130% + 25,000. A call whose dry run reverts
+   is refused before anything is sent.
+4. **No overrides in production (DEPLOY-12).** The production config refuses every `CANARY_*` override
+   (`CANARY_SEED_TOLERANCE_BPS`, `CANARY_BUY_USD`, `CANARY_DEADLINE_SECONDS`) and a `CANARY_CREATOR` other than the Safe
+   (the wrapper sets it); a rehearsal config (`_standIns`) runs only on a local anvil fork.
+5. **Canary buys have a minimum out (DEPLOY-11):** the buy's quote (the same buy run as the trader on the current
+   state, reverted) less 1%; a zero quote refuses.
+6. **Stop the hosted keeper during step 12.7 (DEPLOY-14)**; `canary-crank` refuses without `--keeper-stopped`.
 
 ### 3.1 Signing any Safe batch (Tooling D1 DEPLOY-1..4, M 2026-10-08)
 
