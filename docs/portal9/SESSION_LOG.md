@@ -233,3 +233,18 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   (frozen; owner at the next settings sign-off).
 - **Environment:** `ARC_RPC_URL` used, never printed. Official RPCs probed once (public URLs).
 - **Scope:** no `src/`, vault, PRD, identity-signer, keeper/ or ark-web/ change; root `SESSION_LOG.md` untouched.
+
+## 2026-10-10 (u) — Spec v2.29: owner rulings through 2026-10-10 (docs only)
+
+- **Branch:** `portal9/spec-v2.29` from `portal9/deploy-tooling-d1` (`23686c8`). Docs only; no forge, no compile.
+- **Spec:** new `ARGUS_PORTAL9_PRD_FINAL_v2.29_2026-10-10.md` (copy of v2.28, then edited): §0.21 records Delta D1
+  (I5, I14, I8a, I8b, I8d option E, I9, I11) and Tooling D1 (I2, PRICE-1, I9a/b/c, I6, DEPLOY-1..15, DEPLOY-17), I3
+  accepted, Etherscan-team verification (Sourcify dropped), FEES-7/FEES-4 skipped, the keeper cutover decoupled and
+  ID-2, and the I13 corrections. F1 / Q-28-1 closed. Superseded text struck, not deleted.
+- **OPEN (owner) notes, not decided:** identity signers / GOV-02 / `identityColdSigner` / R-ID-11 scope; the lock vault;
+  I7 / I-15 latch timing; the keeper's `eth_call` fallback.
+- **Register:** DR-C-54…63, DR-D-25…30, DR-K-13, DR-OPS-33 new; 20 entries updated; DR-C-53 closed. Counts 168 / ★ 108.
+  `SPEC:` line numbers left at v2.28 (stated in the register's citation note).
+- **Requirements:** 22 rows annotated "v2.29"; R-MCAP-7 status OPEN (I7). Source line → v2.29.
+- **Checks:** `make session-log` ok; `tools/check-reqs --strict` PASS against v2.29 (115 R-IDs, 107/107 on-chain MUSTs cited).
+- **Scope:** no `contracts-portal9/`, `tools/`, `keeper/` or `ark-web/` change; root `SESSION_LOG.md` untouched.
