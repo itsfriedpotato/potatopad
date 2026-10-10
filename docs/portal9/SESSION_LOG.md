@@ -248,3 +248,10 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
 - **Requirements:** 22 rows annotated "v2.29"; R-MCAP-7 status OPEN (I7). Source line → v2.29.
 - **Checks:** `make session-log` ok; `tools/check-reqs --strict` PASS against v2.29 (115 R-IDs, 107/107 on-chain MUSTs cited).
 - **Scope:** no `contracts-portal9/`, `tools/`, `keeper/` or `ark-web/` change; root `SESSION_LOG.md` untouched.
+- **Second commit, same session (M's two 2026-10-10 rulings):** I7 / I-15 **accepted risk, no `confirmBond()`**:
+  I-15, R-MCAP-7, §13 I7 and §15 "Live-USD bond" restated (the read runs only at a gas limit of ~525k or more;
+  node-estimate wallets and bots no longer latch; flag and event only). **Lock lane removal PENDING REDESIGN**: a
+  marked note at the top of each lock-lane / R-LV-1 / DEC-4 section (§0 item 1, §1, §3, §4.1, §6.13, §6.14, §7,
+  §10 step 3, §13 DEC-4, §15) and §0.21 items 8–9; the lane text is not rewritten. Register DR-C-63 (accepted) and
+  DR-C-64 (new); counts 169 / ★ 109. Requirements: R-MCAP-7 back to DECIDED; R-LV-1, R-EX-0, R-EX-5 noted.
+  `check-reqs --strict` PASS.

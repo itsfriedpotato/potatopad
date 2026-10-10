@@ -14,7 +14,7 @@
   answers" 1–10): DR-C-50, DR-D-01, DR-D-21, DR-K-12, DR-OPS-01, DR-OPS-03, DR-OPS-20, DR-OPS-21 and DR-OPS-31 are
   updated, and DR-S-29 and DR-OPS-32 are new; and **M's 2026-10-07 basket-cap rulings recorded in session (o)** (spec
   v2.28 §0.20): DR-C-51 (the cap stays 3) and DR-C-52 (a griefed route is a worst-case launch) are new, DR-C-53 (F1)
-  is new and open for Potato, and DR-C-08 and DR-C-46 are updated; and **M's 2026-10-07 confirmation recorded in session (p)**: runbook §6.3's rebuild is a tool-first exception (DR-D-01, DR-D-21 updated); and **M's rulings of 2026-10-07…10 recorded in session (u)** (spec v2.29 §0.21; code in `docs/portal9/DELTA_D1.md` and `docs/portal9/TOOLING_D1.md`): DR-C-54…DR-C-63, DR-D-25…DR-D-30, DR-K-13 and DR-OPS-33 are new; DR-C-08, DR-C-10, DR-C-29, DR-C-35, DR-C-36, DR-C-38, DR-C-40, DR-C-48, DR-C-53 (closed), DR-D-02, DR-D-06, DR-D-11, DR-D-20, DR-K-02, DR-OPS-01, DR-OPS-04, DR-OPS-10, DR-OPS-11, DR-OPS-13 and DR-OPS-20 are updated. Entries marked **OPEN (owner)** are decisions not yet taken.
+  is new and open for Potato, and DR-C-08 and DR-C-46 are updated; and **M's 2026-10-07 confirmation recorded in session (p)**: runbook §6.3's rebuild is a tool-first exception (DR-D-01, DR-D-21 updated); and **M's rulings of 2026-10-07…10 recorded in session (u)** (spec v2.29 §0.21; code in `docs/portal9/DELTA_D1.md` and `docs/portal9/TOOLING_D1.md`): DR-C-54…DR-C-64, DR-D-25…DR-D-30, DR-K-13 and DR-OPS-33 are new (DR-C-63, I7 accepted, and DR-C-64, the lock lane's removal pending redesign, are M's 2026-10-10 rulings recorded in (u)'s second commit); DR-C-08, DR-C-10, DR-C-29, DR-C-35, DR-C-36, DR-C-38, DR-C-40, DR-C-48, DR-C-53 (closed), DR-D-02, DR-D-06, DR-D-11, DR-D-20, DR-K-02, DR-OPS-01, DR-OPS-04, DR-OPS-10, DR-OPS-11, DR-OPS-13 and DR-OPS-20 are updated. Entries marked **OPEN (owner)** are decisions not yet taken.
 
 ## How to read an entry
 
@@ -67,15 +67,15 @@ Counted from this file's entry headings (`grep -c '^#### DR-'` per area) and led
 
 | Area | Entries | ★ worth review |
 |---|---|---|
-| contracts | 63 | 34 |
+| contracts | 64 | 35 |
 | deploy tooling | 30 | 18 |
 | site | 29 | 20 |
 | keeper | 13 | 10 |
 | ops | 33 | 26 |
-| **total** | **168** | **108** |
+| **total** | **169** | **109** |
 
 Plus 22 contract confirmation ledger rows (L-C-01…L-C-22), each grouping one or more confirmed answers.
-By who decided (the index's Who column, after (u)): M 129, B 21, M / B 8, M✓B 4, OPEN 3, P 2, M✓B / M 1.
+By who decided (the index's Who column, after (u)): M 131, B 21, M / B 8, M✓B 4, OPEN 2, P 2, M✓B / M 1.
 
 Sources swept, and what each gave (each answered question counts once, under the first place it was recorded):
 - spec §0.1–§0.18 (v2.13–v2.26 answer tables, v2.28 lines 40–452), plus the v2.9–v2.12 answers, which exist only as inline
@@ -487,6 +487,8 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Recorded.** `SPEC:124` (Q-5), `SPEC:126` (Q-7). **Risk accepted.** A vault bug cannot be fixed by the Safe.
 - **OPEN (owner), (u):** the lock vault is being redesigned as an in-house vesting vault (schedule and redirect rules
   pending); this entry is not re-decided (spec v2.29 §0.21).
+- **PENDING REDESIGN (owner, 2026-10-10):** superseded: the lock lane is being removed and the vault re-scoped to an
+  optional dev-supply lock at launch (DR-C-64).
 - **Lives in.** `src/ArgusV6LaneExecutor.sol:210`.
 
 #### DR-C-36 · Audit proceeds on the placeholder vault interface; the vault is a scoped delta review
@@ -499,6 +501,8 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
   DR-OPS-04. **Risk accepted.** The lock leg is unaudited against the real vault until that review.
 - **OPEN (owner), (u):** the vault is being redesigned in house; "Redbullish builds the vault" is not current, and
   the interface questions are not re-decided (spec v2.29 §0.21).
+- **PENDING REDESIGN (owner, 2026-10-10):** superseded: the lock lane is being removed and the vault re-scoped to an
+  optional dev-supply lock at launch (DR-C-64).
 
 ### Takeover desk (CTO) and creator registry
 
@@ -722,10 +726,24 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 **M** · —
 - **Decision.** M, 2026-10-07: no change. **Recorded.** Spec v2.29 §0.21 item 5, §15.
 
-#### DR-C-63 · I7: bond-latch timing and `confirmBond()` (open)
-**OPEN** (owner) · REDEPLOY · ★
-- **Open.** Whether to add `confirmBond()`; I-15's latch-timing clause depends on it. Since DR-C-54 a swap below about
-  525,000 gas skips the bond read and cannot latch. Spec v2.29 §0.21, R-MCAP-7, §9.1 I-15, §13 I7.
+#### DR-C-63 · I7: bond-latch timing accepted as a risk; no `confirmBond()`
+**M** (2026-10-10; was OPEN) · SPEC · ★
+- **Decision.** M, 2026-10-10: accepted risk, no `confirmBond()`. After DR-C-54 the bond read only runs on swaps sent
+  with a gas limit of about 525,000 or more; node-estimate wallets and bots no longer latch, so on launches traded
+  mostly outside the Argus site the bonded badge can lag well beyond one refresh interval. The Argus site's swaps
+  carry enough gas to latch.
+- **Risk accepted.** The badge lags; the bond is a flag and an event only, no funds move.
+- **Alternatives.** Add `confirmBond()` (a REDEPLOY). **Recorded.** Spec v2.29 §0.21 item 8, R-MCAP-7, §9.1 I-15,
+  §13 I7, §15 "Live-USD bond".
+
+#### DR-C-64 · The lock lane is being removed; the vault becomes an optional dev-supply lock (pending redesign)
+**M** (2026-10-10; design pending) · REDEPLOY · ★
+- **Decision.** M, 2026-10-10: the lock lane is removed from Portal 9 (buyback-and-lock dropped; burn, LP and holder /
+  creator distributions stay). The lock vault is re-scoped to an **optional dev-supply lock at launch** (per-launch
+  schedule within limits; beneficiary fixed forever per lock). A design doc follows on another branch.
+- **Recorded.** Spec v2.29 §0.21 item 9; a "PENDING REDESIGN (owner, 2026-10-10)" note at the top of each lock-lane /
+  R-LV-1 / DEC-4 section. The lane sections are not rewritten yet. Supersedes the "in-house vesting vault" note in
+  DR-C-35, DR-C-36 and DR-OPS-04.
 
 ### Contracts: confirmations ledger
 
@@ -1473,6 +1491,8 @@ keeper fills or departs from.
 - **Recorded.** `SPEC:44`; `RB:68`. See DR-C-35, DR-C-36.
 - **OPEN (owner), (u):** the vault is being redesigned as an in-house vesting vault; the vault-dependent pins
   (DEPLOY-16, the canary's `Locked` assertion, eventscan's `LockDeferred`) are pending (`TOOLING_D1` "Pending").
+- **PENDING REDESIGN (owner, 2026-10-10):** superseded: the lock lane is being removed and the vault re-scoped to an
+  optional dev-supply lock at launch (DR-C-64).
 
 #### DR-OPS-05 · Treasury key holders are Potato inputs
 **B** · — · ★
@@ -1774,7 +1794,8 @@ keeper fills or departs from.
 | DR-C-60 | contracts | EURC and ARGUS TWAP-only; never a v4 route next to two TWAPs (PRICE-1) | M | CFG / SAFE | ★ |
 | DR-C-61 | contracts | The non-payee creator-of-record dead end is accepted (I3) | M | SPEC | ★ |
 | DR-C-62 | contracts | FEES-7 and FEES-4 accepted as Low / Info and skipped | M | — |  |
-| DR-C-63 | contracts | I7: bond-latch timing and `confirmBond()` (open) | OPEN | REDEPLOY | ★ |
+| DR-C-63 | contracts | I7: bond-latch timing accepted as a risk; no `confirmBond()` | M | SPEC | ★ |
+| DR-C-64 | contracts | The lock lane is being removed; the vault becomes an optional dev-supply lock (pending redesign) | M | REDEPLOY | ★ |
 | DR-D-01 | deploy tooling | The deploy tooling is the only supported path (tool-first rule) | M | DOC | ★ |
 | DR-D-02 | deploy tooling | J-R2-SC accepted: forge never verifies `safeCreationTx` (superseded (u): I6, the forge gate verifies it) | M | SCRIPT | ★ |
 | DR-D-03 | deploy tooling | Canary path trusts the predicted line on a direct forge run | M | SCRIPT | ★ |
