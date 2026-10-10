@@ -101,7 +101,9 @@ python3 -m unittest discover -s tools/deploy-config -p 'test_*.py'    # offline;
      harmonic-mean L over the window / floor, at the pin and at the head. A pool whose smaller ratio is under **1.5×**
      is flagged.
 4. **v4 cross-check pools**: `twapWindow = 0` (R-QR-3); `minLiquidity` by rule 3; no cost estimate (a v4 pool can be
-   moved and restored inside one transaction, which is why it never prices alone).
+   moved and restored inside one transaction, which is why it never prices alone). **Since Tooling D1 (PRICE-1, M,
+   2026-10-08) no route has one:** EURC and ARGUS are TWAP-only (one pool, band 0). Never add a v4 route next to two
+   TWAPs.
 4a. **Admission at deploy** (v2.18 Q2 / Q3): each quote carries `admitAtDeploy`. XAUM and GBPA are `false`, each with
    its `notAdmittedReason`; their pools are still measured and their values kept in the file for a later Safe
    admission once a re-measure passes the $10k test. The other five (USDC, EURC, cirBTC, WETH, ARGUS) are `true`. The

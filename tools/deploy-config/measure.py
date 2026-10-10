@@ -153,16 +153,19 @@ NOT_AT_DEPLOY = {
             "week). Path: anyone raises the pool's cardinality to >= 2,161; once a re-measure with a 2,160 s window and "
             "the Q1 floor passes the $10k test, the Safe admits it.",
 }
-# R-QR-4 routes. Two-pool bands: R-QR-3 "0.25% for EURC and cirBTC, 5% for ARGUS".
+# R-QR-4 routes. Two-pool band: R-QR-3 "0.25% for cirBTC". Tooling D1 (PRICE-1, M's ruling 2026-10-08): EURC and ARGUS
+# are TWAP-only (one pool, band 0, as setPricePools requires for one pool); their v4 spot cross-checks (SPEC_V4_IDS) are
+# no longer routes. Runbook rule: never add a v4 route next to two TWAPs.
 ROUTES = {
     "WETH": {"pools": [("AERO", "0x6F302dECb49fB30B2D2c609BDD16e04e7Dd096FC")], "maxDeviationBps": 0},
-    "EURC": {"pools": [("AERO", "0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa"), ("V4", (500, 10))], "maxDeviationBps": 25},
+    "EURC": {"pools": [("AERO", "0xbe080aC37ad1305DFCc9521F5e6F68CFDc41B7fa")], "maxDeviationBps": 0},
     "cirBTC": {"pools": [("V3", "0x82916bee18fCEF517B26C72d7Cb5F13694E1dB41"),
                          ("AERO", "0xd945cAEe4635BcD7FB8A9fA74dC1D0c4C1472782")], "maxDeviationBps": 25},
-    "ARGUS": {"pools": [("V3", "0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02"), ("V4", (9_850, 99))], "maxDeviationBps": 500},
+    "ARGUS": {"pools": [("V3", "0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02")], "maxDeviationBps": 0},
     "XAUM": {"pools": [("V3", "0x5E82892d361A6C680027A97da2280064B8FC8A52")], "maxDeviationBps": 0},
     "GBPA": {"pools": [("AERO", "0x5e9331bf2731887556F7064CEBCA00BA6d0b02AE")], "maxDeviationBps": 0},
 }
+# The spec's v4 pool ids (R-QR-3 cross-checks). Since PRICE-1 no route uses them; kept for a v4 route's id check.
 SPEC_V4_IDS = {"EURC": "0xeb0fd02fb8044d5514fb6e165ee134fd547eff0378bb33b76f4b81d8b03bd1ae",
                "ARGUS": "0xb3f441e8871840ecfcb284e5cbb5b9c21a50e961e1c50109bdced25e429f00cc"}
 VENUE = {"V3": ("UNI_V3_TWAP", UNI_V3_FACTORY), "AERO": ("AERO_LITE_TWAP", AERO_LITE_FACTORY),

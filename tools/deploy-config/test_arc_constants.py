@@ -184,13 +184,13 @@ class Configs(unittest.TestCase):
     def test_an_unknown_quote_a_missing_pool_or_venue_is_refused(self):
         c = load("portal9-deploy-config.json")
         c["quotes"]["DOGE"] = {"address": "0x" + "1" * 40}
-        c["quotes"]["EURC"]["pricePools"].pop()
+        c["quotes"]["cirBTC"]["pricePools"].pop()
         c["priceVenues"].pop()
         c["line"]["dexFactories"].pop()
-        c["quotes"]["ARGUS"]["pricePools"][1]["poolId"] = "0x" + "2" * 64
+        c["quotes"]["ARGUS"]["pricePools"].append(dict(c["quotes"]["ARGUS"]["pricePools"][0], poolId="0x" + "2" * 64))
         p = ac.infra_problems(c)
-        for want in ("quotes.DOGE is not a quote", ".quotes.EURC.pricePools has 1 pool(s)", "priceVenues does not list",
-                     "line.dexFactories does not list", ".quotes.ARGUS.pricePools[1].poolId is"):
+        for want in ("quotes.DOGE is not a quote", ".quotes.cirBTC.pricePools has 1 pool(s)", "priceVenues does not list",
+                     "line.dexFactories does not list", ".quotes.ARGUS.pricePools has 2 pool(s)"):
             self.assertTrue(any(want in x for x in p), (want, p))
         c = load("portal9-deploy-config.json")
         del c["addresses"]["universalRouter"]
@@ -205,6 +205,25 @@ class Configs(unittest.TestCase):
         self.assertNotIn(".deploy.usdc", notes)  # no letters: nothing to checksum
 
 
+    def test_price1_eurc_and_argus_are_twap_only(self):
+        """Tooling D1 PRICE-1 (M, 2026-10-08): EURC and ARGUS have one TWAP pool each and band 0; no route anywhere
+        puts a v4 spot pool next to two TWAPs; the committed configs agree."""
+        for sym in ("EURC", "ARGUS"):
+            self.assertEqual([v for v, _ in measure.ROUTES[sym]["pools"]], [measure.ROUTES[sym]["pools"][0][0]])
+            self.assertIn(measure.ROUTES[sym]["pools"][0][0], ("V3", "AERO"))
+            self.assertEqual(measure.ROUTES[sym]["maxDeviationBps"], 0)
+        for sym, r in measure.ROUTES.items():
+            venues = [v for v, _ in r["pools"]]
+            self.assertFalse("V4" in venues and venues.count("V3") + venues.count("AERO") >= 2, sym)
+        for name in ("portal9-deploy-config.json", "portal9-deploy-config.anvil.json"):
+            c = load(name)
+            for sym in ("EURC", "ARGUS"):
+                self.assertEqual(c["quotes"][sym]["maxDeviationBps"], 0, (name, sym))
+                self.assertEqual([p["venue"] for p in c["quotes"][sym]["pricePools"]],
+                                 [ac.expected_pools(sym)[0]["kind"]], (name, sym))
+            self.assertEqual(ac.infra_problems(c), [], name)
+
+
 class RoundOne(unittest.TestCase):
     """2026-10-06 (i) review round 1: M1, M2, L1, L2, I1, I2."""
 
@@ -214,19 +233,18 @@ class RoundOne(unittest.TestCase):
         return ac.infra_problems(c) + ac.eip55_problems(c)[0]
 
     def test_M1_each_v4_key_field_is_pinned(self):
-        for sym in ("EURC", "ARGUS"):
+        # Tooling D1 (PRICE-1): no route has a v4 pool any more, so every price pool's v4Key is pinned to zero.
+        for sym in ("EURC", "ARGUS", "cirBTC"):
             for k, v in (("fee", 3000), ("tickSpacing", 60), ("hooks", "0x" + "11" * 20),
                          ("currency0", "0x" + "22" * 20), ("currency1", "0x" + "33" * 20)):
-                p = self.problems(lambda c: c["quotes"][sym]["pricePools"][1]["v4Key"].__setitem__(k, v))
-                self.assertTrue(any(f".quotes.{sym}.pricePools[1].v4Key.{k} is" in x for x in p), (sym, k, p))
-        p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][1]["v4Key"].__setitem__("fee", "500"))
-        self.assertTrue(any("v4Key.fee is '500'" in x for x in p), p)  # a string is not the integer fee
+                p = self.problems(lambda c: c["quotes"][sym]["pricePools"][0]["v4Key"].__setitem__(k, v))
+                self.assertTrue(any(f".quotes.{sym}.pricePools[0].v4Key.{k} is" in x for x in p), (sym, k, p))
         p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][0]["v4Key"].__setitem__("fee", False))
         self.assertTrue(any("v4Key.fee is False" in x for x in p), p)  # pymutate I33: a bool is not the integer 0
         p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][0]["v4Key"].__setitem__("fee", 500))
         self.assertTrue(any(".quotes.EURC.pricePools[0].v4Key.fee is 500" in x for x in p), p)  # TWAP: zero key
-        p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][1].__setitem__("pool", "0x" + "44" * 20))
-        self.assertTrue(any(".quotes.EURC.pricePools[1].pool is" in x for x in p), p)
+        p = self.problems(lambda c: c["quotes"]["EURC"]["pricePools"][0].__setitem__("pool", "0x" + "44" * 20))
+        self.assertTrue(any(".quotes.EURC.pricePools[0].pool is" in x for x in p), p)
 
     def test_M2_dex_kind_ids_baskets_and_zap_whitelist_are_pinned(self):
         p = self.problems(lambda c: c["line"]["dexFactories"][0].__setitem__("kindId", 99))

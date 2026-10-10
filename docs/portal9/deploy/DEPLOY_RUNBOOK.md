@@ -105,10 +105,16 @@ refusal is a stop:** the fix is never an edit of the config to match; if an Arc 
 an `arc_constants.py` / `measure.py` change (and, since (j), a regenerated `script/Portal9ArcConstants.sol`), an
 audited path, so it goes to M (spec ruling, then a new `$AUDIT`).
 
-**By-design nulls (not inputs).** The v4 cross-check pools have no TWAP, so `measure.py` writes `null` for their
-observation and window fields (`quotes.EURC.pricePools[1].measured.*`, `quotes.ARGUS.pricePools[1].measured.*`, 11
-each) and for `headCheck.headroomOfPinFloors.<v4 pool id>.harmonic*` (2 pool ids × 2). The preflight skips exactly
-these (`BY_DESIGN_NULL` in `preflight.py`) and reports any other null.
+**By-design nulls (not inputs).** A v4 spot pool has no TWAP, so `measure.py` writes `null` for its observation and
+window fields (`quotes.<Q>.pricePools[i].measured.*`) and for `headCheck.headroomOfPinFloors.<v4 pool id>.harmonic*`.
+The preflight skips exactly these (`BY_DESIGN_NULL` in `preflight.py`) and reports any other null. Since Tooling D1
+(PRICE-1) no route has a v4 pool, so the committed config has none of them.
+
+**Price sources (Tooling D1 PRICE-1, M's ruling 2026-10-08).** EURC and ARGUS are **TWAP-only**: one pool each (EURC the
+Aero TWAP, ARGUS the v3 TWAP), band (`maxDeviationBps`) 0, as `setPricePools` requires for one pool. Their former v4
+spot cross-checks are not routes. **Rule: never add a v4 route next to two TWAPs** (a three-pool route whose median
+can sit on the v4 spot price). Any later route change is a Safe `setPricePools` M rules on first, and the tooling's
+`measure.py` `ROUTES` (and the regenerated `script/Portal9ArcConstants.sol`) change with it.
 
 ## 2. Preflight (read-only; run before step 1 is committed, and again before stage A)
 

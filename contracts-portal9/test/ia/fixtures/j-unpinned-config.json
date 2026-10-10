@@ -73,24 +73,6 @@
         "lNowOverFloor": 3.9999,
         "harmonicOverFloor": 3.9999,
         "min": 3.9999
-      },
-      "0xeb0fd02fb8044d5514fb6e165ee134fd547eff0378bb33b76f4b81d8b03bd1ae": {
-        "quote": "EURC",
-        "venue": "UNI_V4_SPOT",
-        "liquidityNow": "4941191611209",
-        "harmonicLAtWindow": null,
-        "lNowOverFloor": 1.9222,
-        "harmonicOverFloor": null,
-        "min": 1.9222
-      },
-      "0xb3f441e8871840ecfcb284e5cbb5b9c21a50e961e1c50109bdced25e429f00cc": {
-        "quote": "ARGUS",
-        "venue": "UNI_V4_SPOT",
-        "liquidityNow": "12385952594144449532",
-        "harmonicLAtWindow": null,
-        "lNowOverFloor": 3.7008,
-        "harmonicOverFloor": null,
-        "min": 3.7008
       }
     },
     "headProposalWouldBe": {
@@ -414,51 +396,9 @@
             "tickSpacing": 0,
             "hooks": "0x0000000000000000000000000000000000000000"
           }
-        },
-        {
-          "venue": "UNI_V4_SPOT",
-          "factory": "0x8366a39CC670B4001A1121B8F6A443A643e40951",
-          "twapWindow": 0,
-          "minLiquidity": "2570616157231",
-          "measured": {
-            "cardinality": null,
-            "cardinalityNext": null,
-            "oldestObservationAgeS": null,
-            "liquidityNow": "4889015729619",
-            "liquidity7dMin": "2368229912305",
-            "liquidity7dP5": "4600000217001",
-            "liquidity7dMedian": "10282464628924",
-            "liquidity7dMax": "12671412795987",
-            "harmonicLAtWindow": null,
-            "harmonicMinAtWindow7d": null,
-            "swapBlocks7d": 10292,
-            "poolTvlUsd": null,
-            "costAtWindowUsd": null,
-            "costAtFloorUsd": null,
-            "costAtMedianLUsd": null,
-            "feasible": null,
-            "blocksBelow10pctOfMedian7d": 0,
-            "altMinLiquidity25pctP5": "1150000054250",
-            "altMinLiquidity25pctMin": "592057478076",
-            "headroomAtPin": {
-              "lNowOverFloor": 1.9019,
-              "harmonicOverFloor": null,
-              "min": 1.9019
-            },
-            "reason": "v4 cross-check: window 0 (R-QR-3); minLiquidity = 25% of the 7-day median"
-          },
-          "pool": "0x0000000000000000000000000000000000000000",
-          "poolId": "0xeb0fd02fb8044d5514fb6e165ee134fd547eff0378bb33b76f4b81d8b03bd1ae",
-          "v4Key": {
-            "currency0": "0x3600000000000000000000000000000000000000",
-            "currency1": "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1",
-            "fee": 500,
-            "tickSpacing": 10,
-            "hooks": "0x0000000000000000000000000000000000000000"
-          }
         }
       ],
-      "maxDeviationBps": 25
+      "maxDeviationBps": 0
     },
     "cirBTC": {
       "address": "0x171A4217b86A807A64eB94757Db6849fb4bDbAA0",
@@ -719,51 +659,9 @@
             "tickSpacing": 0,
             "hooks": "0x0000000000000000000000000000000000000000"
           }
-        },
-        {
-          "venue": "UNI_V4_SPOT",
-          "factory": "0x8366a39CC670B4001A1121B8F6A443A643e40951",
-          "twapWindow": 0,
-          "minLiquidity": "3346795568928216576",
-          "measured": {
-            "cardinality": null,
-            "cardinalityNext": null,
-            "oldestObservationAgeS": null,
-            "liquidityNow": "13371929929101825037",
-            "liquidity7dMin": "6529232727358763217",
-            "liquidity7dP5": "11003325684861750453",
-            "liquidity7dMedian": "13387182275712866776",
-            "liquidity7dMax": "25982795189128581068",
-            "harmonicLAtWindow": null,
-            "harmonicMinAtWindow7d": null,
-            "swapBlocks7d": 17195,
-            "poolTvlUsd": null,
-            "costAtWindowUsd": null,
-            "costAtFloorUsd": null,
-            "costAtMedianLUsd": null,
-            "feasible": null,
-            "blocksBelow10pctOfMedian7d": 0,
-            "altMinLiquidity25pctP5": "2750831421215437824",
-            "altMinLiquidity25pctMin": "1632308181839690752",
-            "headroomAtPin": {
-              "lNowOverFloor": 3.9954,
-              "harmonicOverFloor": null,
-              "min": 3.9954
-            },
-            "reason": "v4 cross-check: window 0 (R-QR-3); minLiquidity = 25% of the 7-day median"
-          },
-          "pool": "0x0000000000000000000000000000000000000000",
-          "poolId": "0xb3f441e8871840ecfcb284e5cbb5b9c21a50e961e1c50109bdced25e429f00cc",
-          "v4Key": {
-            "currency0": "0x3600000000000000000000000000000000000000",
-            "currency1": "0xece5ca8bf9220718e5727754026757512212cb3c",
-            "fee": 9850,
-            "tickSpacing": 99,
-            "hooks": "0x0000000000000000000000000000000000000000"
-          }
         }
       ],
-      "maxDeviationBps": 500
+      "maxDeviationBps": 0
     },
     "GBPA": {
       "address": "0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b",
