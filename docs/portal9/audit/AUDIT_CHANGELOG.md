@@ -62,7 +62,8 @@ the Portal 8 audit's own, as the map gives them; they were not re-graded under �
 
 **Counts.** Portal 8: **55** rows (`MAP` §1: 52 open + 3 accepted whole; High 2, Medium 9, Low 31, Info 13; IDs the audit
 folded into another are named in the absorbing row's title, `MAP` §4). Internal: **20** rows for **21** findings
-(IA1-001 = IA3-001; IA-1 4, IA-2 9, IA-3 8; §0.16). Internal status today: **19 Fixed, 1 Carried (IA3-008), 0 Open**
+(IA1-001 = IA3-001; IA-1 4, IA-2 9, IA-3 8; §0.16). Internal status today: **19 Fixed, 1 Fixed-pending-verify (IA3-008,
+closed by the lane removal, 2026-10-10: `_lock` no longer exists; was Carried), 0 Open**
 (Fixed = verified by [IA-V-C2](IA_V_C2_REPORT.md), recorded in the IA-V-C3 entry, 2026-10-06). IA-V (IA-V-A, IA-V-B,
 2026-10-05) found two of them not fixed as claimed (IA2-003 through V-A-01, IA3-005 through V-A-02), fixed again in the
 IA-F round. **IA-V and IA-F: 19 rows** (V-A-01 … V-A-10, N1 … N8, IA-F3-Q1): 1 High, 2 Medium, 1 Low, 15 Info; 15 Fixed
@@ -71,7 +72,8 @@ IA-F round. **IA-V and IA-F: 19 rows** (V-A-01 … V-A-10, N1 … N8, IA-F3-Q1):
 2026-10-07 (spec v2.28 §0.20 item 4, Q-28-1) but had no row here, so the "0 Open" above never counted it; graded and
 added by Delta D1, now **Fixed-pending-verify** (I5). **Delta D1 (2026-10-09): 7 owner rulings** implemented
 ([below](#delta-d1)), all Fixed-pending-verify. **Tooling D1 (2026-10-10): 12 owner-ruled deploy-tooling items**
-([below](#tooling-d1)), all Fixed-pending-verify; the treasury add-on check (part of DEPLOY-5..8) is Open.
+([below](#tooling-d1)), all Fixed-pending-verify; the treasury add-on check (part of DEPLOY-5..8) is Open. **Lane removal
+(2026-10-10): 1 owner ruling** implemented ([below](#lane-removal)), Fixed-pending-verify; it closes IA3-008.
 
 ### Internal audit (IA-1, IA-2, IA-3 of `portal9/ia-base` `4f507edc`, 2026-10-04)
 
@@ -96,7 +98,7 @@ added by Delta D1, now **Fixed-pending-verify** (I5). **Delta D1 (2026-10-09): 7
 | IA2-009 | IA-2 | Info | `migrateIdentity` does not check the old identity | **Fixed** ([IA-V-C2](IA_V_C2_REPORT.md); was Fixed-pending-verify: IA_R2) | `41fdb4ee` `portal9/ia-fix-2` | [1 test](AUDIT_TEST_INDEX.md#ia2-009) | §0.16; R-ID-8, §15.5 |
 | IA3-004 | IA-3 | Info | The `fork` CI job is skipped, not failed, without `ARC_RPC_URL`, and a skipped job satisfies a required check | **Fixed** (1 of 3 paths hosted) ([IA-V-C2](IA_V_C2_REPORT.md): the three branch conditions verified locally; first GitHub run [37443409889](https://github.com/iRedFox/ArgusPad/actions/runs/37443409889) job `112202355894`, a same-repository PR with the secret empty, failed in 4 s with the IA3-004 error, as designed; the secret-set and fork-PR paths have not run on GitHub; was Fixed-pending-verify (IA_R3)) | `a7eebf74` `portal9/ia-fix-3` | no test (workflow; question 4) | §0.16; §9.2 |
 | IA3-006 | IA-3 | Info | The checker does not re-derive the Portal or read its immutables, nor check the signer set, desk settings and some price-pool fields | **Fixed** ([IA-V-C2](IA_V_C2_REPORT.md); was Fixed-pending-verify: IA_R3) | `2ef04d74` `portal9/ia-fix-3` | [2 tests](AUDIT_TEST_INDEX.md#ia3-006) | §0.16; R17 step 3d |
-| IA3-008 | IA-3 | Info | `_lock` measures the deposit by balance difference and reverts if the vault's call raises the executor's balance | **Carried** (to the lock-vault review, G5; §0.16) | none | no test (carried) | §0.16; R-LV-1, IA_SCOPE §8.2 |
+| IA3-008 | IA-3 | Info | `_lock` measures the deposit by balance difference and reverts if the vault's call raises the executor's balance | **Fixed-pending-verify** (closed by removal: the lock lane and `_lock` are deleted, [lane removal](#lane-removal); was ~~Carried (to the lock-vault review, G5; §0.16)~~) | lane removal, `portal9/lane-removal` | no test (the code path is gone; `test_LaneRemoval_noFunctionRoutesQuoteIntoALock` shows no lock surface remains) | §0.16; §0.21 item 10; R-LV-1, IA_SCOPE §8.2 |
 
 ### <a id="ia-v-and-ia-f"></a>IA-V verification (IA-V-A, IA-V-B, 2026-10-05) and the IA-F fix round
 
@@ -233,6 +235,16 @@ per item. Detail, bundle changes, open items and test runs: [`TOOLING_D1.md`](..
 
 **Pending:** DEPLOY-16 and the other vault-dependent pins, prediction / rehearsal-fixture / anchor-sheet regeneration,
 `ArgusV6DeployScripts.t.sol` and `IA3DeployChecks.t.sol` on a larger machine (both updated, not run).
+
+### <a id="lane-removal"></a>Lane removal (2026-10-10)
+
+M's ruling of 2026-10-10: **no buyback-and-lock in Portal 9**; burn, LP (LIQUIDITY) and holder / creator distributions
+stay. Built on `portal9/lane-removal` from `8002ff1` to the design's §A / §F.1 (lane part only). Detail, bytes, tests
+and what is pending: [`LANE_REMOVAL.md`](../LANE_REMOVAL.md). The vesting vault is the next window.
+
+| ID | Source audit | Severity | Title | Status | Fix commit(s) + branch | Regression tests | Spec ref |
+|---|---|---|---|---|---|---|---|
+| LR-1 | M's ruling 2026-10-10 | (ruling) | `Lane.LOCK` deleted (last member: no index shift); `alloc` `uint16[4]`; the executor's BUY group burn-only (every token bought straight to `0x…dEaD`); `_lock`, `retryLock`, `lockPending`, `LOCK_VAULT_GAS` / `_RESERVE`, `InsufficientGasForVault`, `Locked`, `LockDeferred`, the executor's `lockVault` and the Portal's executor-vault wiring check deleted; `bucketState` a 4-tuple; the Portal's tenth slot and the token's `vault` kept for the vesting vault | **Fixed-pending-verify** | `077f682` (contracts), `db8905e` (scripts, tools) `portal9/lane-removal`; `6163ef3` (tests) | [4 tests](AUDIT_TEST_INDEX.md#lane-removal) | §0.21 item 10; R-EX-0, R-EX-5, R-POR-2, R-ESC-1; IA3-008 |
 
 ### Portal 8 external audit (2026-09-27), as dispositioned on V6
 
