@@ -28,7 +28,7 @@ import {IArgusV6Token} from "../../src/interfaces/IArgusV6Token.sol";
 import {EscrowBinding, TaxHookConfig, QuoteKind, PricePoolSpec} from "../../src/types/ArgusV6Types.sol";
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
 import {MockKindReader, MockUniV3Pool} from "../p1a/mocks/PriceVenueMocks.sol";
-import {MockLockVault} from "../mocks/MockLockVault.sol";
+import {MockVestingVault} from "../mocks/MockVestingVault.sol";
 import {MockTokenFactory, MockCreatorRegistry, MockIdentityClaims} from "../p1b/mocks/P1bMocks.sol";
 
 /// @notice A stateless swap router: any caller swaps for `payer` (who approved THIS address) and `recipient`.
@@ -150,7 +150,7 @@ abstract contract P1cBase is Test, IUnlockCallback {
     MockTokenFactory factory;
     MockCreatorRegistry creatorRegistry;
     MockIdentityClaims identity;
-    MockLockVault vault;
+    MockVestingVault vault;
     SwapHelper trader; // the public's router
     SwapHelper executor; // the lane executor (FULL-exempt, R-HOOK-4; exempt from PartialFill, R-HOOK-11)
     uint256 launches;
@@ -185,10 +185,10 @@ abstract contract P1cBase is Test, IUnlockCallback {
         bool seed;
         bool blocklist; // deploy the quote as a blocklistable token (6 decimals only)
         // R15b (HOOK-11): a per-test escrow split. Unset (`split == false`) keeps the default: treasuryBps 3,000 and
-        // 20% to each of the five lanes.
+        // creator/burn/dividends/liquidity 20/40/20/20% (the four-lane default).
         bool split;
         uint16 treasuryBps;
-        uint16[5] alloc; // creator, burn, dividends, liquidity, lock
+        uint16[4] alloc; // creator, burn, dividends, liquidity
     }
 
     function setUp() public virtual {
@@ -200,7 +200,7 @@ abstract contract P1cBase is Test, IUnlockCallback {
         factory = new MockTokenFactory(address(this));
         creatorRegistry = new MockCreatorRegistry();
         identity = new MockIdentityClaims(IPoolManager(address(pm)));
-        vault = new MockLockVault();
+        vault = new MockVestingVault();
         trader = new SwapHelper(IPoolManager(address(pm)));
         executor = new SwapHelper(IPoolManager(address(pm)));
         deployCodeTo("MockTokens.sol:MockERC20D", abi.encode("USD Coin", "USDC", uint8(6)), USDC);
@@ -271,7 +271,7 @@ abstract contract P1cBase is Test, IUnlockCallback {
         b.creatorRegistry = address(creatorRegistry);
         b.identityClaims = address(identity);
         b.treasuryBps = c.split ? c.treasuryBps : 3_000;
-        b.alloc = c.split ? c.alloc : [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+        b.alloc = c.split ? c.alloc : [uint16(2_000), 4_000, 2_000, 2_000];
         b.minCrankRaw = 1;
         l.escrow.bind(b);
         creatorRegistry.setWallet(address(l.token), address(0xC0FFEE));

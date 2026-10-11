@@ -46,7 +46,7 @@ import {IArgusV6TaxHook} from "../../../src/interfaces/IArgusV6TaxHook.sol";
 import {IArgusV6QuoteRegistry} from "../../../src/interfaces/IArgusV6QuoteRegistry.sol";
 import {PortalWiring} from "../../../src/interfaces/IArgusV6Portal.sol";
 import {HookSaltMiner, HookLine} from "../../../script/HookSaltMiner.sol";
-import {MockLockVault} from "../../mocks/MockLockVault.sol";
+import {MockVestingVault} from "../../mocks/MockVestingVault.sol";
 import {P1dForkTrader} from "../../p1d/fork/ArgusV6P1dFork.t.sol";
 import {
     MockP1dCreatorRegistry,
@@ -60,7 +60,7 @@ import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 ///         and the REAL `ArgusV6LaneExecutor` (through Arc's CREATE2 deployer `0x4e59…956c`, explicit `deployer`) on
 ///         Arc's PoolManager `0x8366…0951` and PositionManager `0x6049…f82b`, with EURC priced by the real QuoteRegistry
 ///         from Arc's pools (the P1d fork route). Mocks: CreatorRegistry, TakeoverDesk, IdentityClaims, BasketFactory,
-///         lock vault. A real Portal launch on EURC (3%/5%), public trades, then a BUY and a LIQUIDITY crank:
+///         the vesting-vault slot. A real Portal launch on EURC (3%/5%), public trades, then a BUY and a LIQUIDITY crank:
 ///         - each from the same post-trade state, gas logged beside R10b's (P4a fork, the Portal stood in for);
 ///         - then in sequence (BUY, K blocks, LIQUIDITY, trades, `crank`), both orderings.
 contract ArgusV6LaneExecutorIntegrationForkTest is Test {
@@ -91,7 +91,7 @@ contract ArgusV6LaneExecutorIntegrationForkTest is Test {
     ArgusV6HookFactory hookFactory;
     ArgusV6Portal portal;
     ArgusV6LaneExecutor ex;
-    MockLockVault vault;
+    MockVestingVault vault;
     MockP1dCreatorRegistry creatorRegistry;
     P1dForkTrader trader;
     uint256 nonce;
@@ -115,9 +115,8 @@ contract ArgusV6LaneExecutorIntegrationForkTest is Test {
         _openLine(); // Delta D1 (I9)
         reg = new ArgusV6QuoteRegistry(SAFE, address(0)); // 2
         router = new ArgusV6FeeRouter(SAFE, PM, BUYBACK, TEAM); // 3
-        vault = new MockLockVault(); // 4
-        bytes memory init =
-            abi.encodePacked(type(ArgusV6LaneExecutor).creationCode, abi.encode(PM, POSM, vault, DEPLOYER));
+        vault = new MockVestingVault(); // 4
+        bytes memory init = abi.encodePacked(type(ArgusV6LaneExecutor).creationCode, abi.encode(PM, POSM, DEPLOYER));
         bytes32 salt = keccak256("argus.v6.laneExecutor");
         ex = ArgusV6LaneExecutor(Create2Deployer.deploy(salt, init)); // 5
         assertEq(address(ex), Create2Deployer.predict(salt, init));
@@ -189,42 +188,48 @@ contract ArgusV6LaneExecutorIntegrationForkTest is Test {
     }
 
     // ================================================================ the tests
-    /// @notice R-EX-0 / R-EX-1 / R-EX-3 / R-EX-4 / R-EX-5 on Arc through the real Portal: BUY (one swap, burn to dEaD,
-    ///         lock to the vault) and LIQUIDITY (the Portal's position, grown in place), each from the same post-trade
+    /// @notice R-EX-0 / R-EX-1 / R-EX-3 / R-EX-4 / R-EX-5 on Arc through the real Portal: BUY (one swap, every token
+    ///         bought to dEaD) and LIQUIDITY (the Portal's position, grown in place), each from the same post-trade
     ///         state; gas per crank and per warm skip logged (via-IR, the frozen compiler).
     function test_fork_realPortalLaunch_buyAndLiquidityCrank_EURC() public {
-        for (uint256 o; o < 2; ++o) {
-            address token = _launch(EURC, o == 0);
-            _trade(token, 8, 300e6);
-            uint256 snap = vm.snapshotState();
-            _buy(token, true);
-            vm.revertToState(snap);
-            _liquidity(token, true);
-        }
+        _buyAndLiquidityFromOneState(_launch(EURC, true));
+        _buyAndLiquidityFromOneState(_launch(EURC, false));
+    }
+
+    /// @dev One ordering (its own frame, the orderings unrolled: with the loop, via-IR ran out of stack after the lane removal).
+    function _buyAndLiquidityFromOneState(address token) internal {
+        _trade(token, 8, 300e6);
+        uint256 snap = vm.snapshotState();
+        _buy(token, true);
+        vm.revertToState(snap);
+        _liquidity(token, true);
     }
 
     /// @notice The keeper's sequence on Arc: BUY, K blocks, LIQUIDITY, more trades, then `crank` (both groups).
     function test_fork_realPortalLaunch_keeperSequence_EURC() public {
-        for (uint256 o; o < 2; ++o) {
-            address token = _launch(EURC, o == 0);
-            _trade(token, 8, 300e6);
-            _buy(token, false);
-            _next(ArgusV6Fees.K);
-            _liquidity(token, false);
-            _trade(token, 4, 300e6);
-            vm.recordLogs();
-            vm.prank(KEEPER, KEEPER);
-            ex.crank(token);
-            Vm.Log[] memory logs = vm.getRecordedLogs();
-            uint256 ran;
-            for (uint256 i; i < logs.length; ++i) {
-                if (logs[i].emitter == address(ex) && logs[i].topics[0] == IArgusV6LaneExecutor.Cranked.selector) {
-                    ++ran;
-                }
+        _keeperSequence(_launch(EURC, true));
+        _keeperSequence(_launch(EURC, false));
+    }
+
+    /// @dev One ordering (the orderings unrolled, as above).
+    function _keeperSequence(address token) internal {
+        _trade(token, 8, 300e6);
+        _buy(token, false);
+        _next(ArgusV6Fees.K);
+        _liquidity(token, false);
+        _trade(token, 4, 300e6);
+        vm.recordLogs();
+        vm.prank(KEEPER, KEEPER);
+        ex.crank(token);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 ran;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == address(ex) && logs[i].topics[0] == IArgusV6LaneExecutor.Cranked.selector) {
+                ++ran;
             }
-            assertGt(ran, 0, "the keeper's crank executes a group");
-            emit log_named_uint("R10C fork crank(token): groups executed", ran);
         }
+        assertGt(ran, 0, "the keeper's crank executes a group");
+        emit log_named_uint("R10C fork crank(token): groups executed", ran);
     }
 
     // ================================================================ BUY and LIQUIDITY
@@ -232,8 +237,7 @@ contract ArgusV6LaneExecutorIntegrationForkTest is Test {
         LaunchRecord memory r = portal.launches(token);
         IArgusV6Escrow e = IArgusV6Escrow(r.escrow);
         uint256 bBurn = e.laneBudget(Lane.BURN);
-        uint256 bLock = e.laneBudget(Lane.LOCK);
-        assertGe(bBurn + bLock, e.minCrankRaw(), "trading funded BUY");
+        assertGe(bBurn, e.minCrankRaw(), "trading funded BUY");
         uint256 dead0 = IERC20(token).balanceOf(DEAD);
         vm.recordLogs();
         vm.prank(KEEPER, KEEPER);
@@ -243,15 +247,13 @@ contract ArgusV6LaneExecutorIntegrationForkTest is Test {
         Vm.Log[] memory logs = vm.getRecordedLogs();
         (bool ran,) = _has(logs, IArgusV6LaneExecutor.Cranked.selector);
         assertTrue(ran, "BUY executed");
-        assertEq(_swapsBy(logs, address(ex)), 1, "ONE swap for burn + lock");
+        assertEq(_swapsBy(logs, address(ex)), 1, "ONE swap");
         (, bytes memory bd) = _has(logs, IArgusV6LaneExecutor.Burned.selector);
-        (, bytes memory ld) = _has(logs, IArgusV6LaneExecutor.Locked.selector);
         (uint256 qb, uint256 tb) = abi.decode(bd, (uint256, uint256));
-        (uint256 ql, uint256 tl,) = abi.decode(ld, (uint256, uint256, address));
-        assertEq(IERC20(token).balanceOf(DEAD) - dead0, tb, "burn share to dEaD");
-        assertEq(vault.lockedOf(token), tl, "lock share to the vault");
+        assertGt(tb, 0);
+        assertEq(IERC20(token).balanceOf(DEAD) - dead0, tb, "every token bought to dEaD");
+        assertEq(IERC20(token).balanceOf(address(vault)), 0, "nothing to the vault slot");
         assertEq(e.laneBudget(Lane.BURN), bBurn - qb);
-        assertEq(e.laneBudget(Lane.LOCK), bLock - ql);
         assertEq(IERC20(r.quote).balanceOf(address(ex)), 0);
         assertEq(IERC20(token).balanceOf(address(ex)), 0);
         if (!logGas) return;
@@ -300,15 +302,26 @@ contract ArgusV6LaneExecutorIntegrationForkTest is Test {
 
     // ================================================================ launch and trades
     /// @dev A real Portal launch on `quote` at 3%/5% (the P4a fork's taxes), the token on the requested side.
+    ///      Params and salts in their own frames since the lane removal (`uint16[4]`: via-IR ran out of stack).
     function _launch(address quote, bool quoteLow) internal returns (address token) {
+        LaunchParams memory p = _launchParams(quote, quoteLow);
+        p.hookSalt = _hookSalt(p);
+        deal(quote, CREATOR, 10_000e6);
+        vm.prank(CREATOR);
+        IERC20(quote).approve(address(portal), type(uint256).max);
+        vm.prank(CREATOR, CREATOR);
+        token = portal.launch(p);
+        assertEq(quote < token, quoteLow);
+    }
+
+    function _launchParams(address quote, bool quoteLow) internal returns (LaunchParams memory p) {
         ++nonce;
-        LaunchParams memory p;
         p.name = "Fork Launch";
         p.symbol = "FRKL";
         p.partsSalt = keccak256(abi.encode("parts", nonce));
         p.buyTaxBps = 300;
         p.sellTaxBps = 500;
-        p.alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+        p.alloc = [uint16(2_000), 4_000, 2_000, 2_000];
         p.quote = quote;
         p.payout.mode = PayoutMode.WALLET;
         p.payout.wallet = address(0xC0FFEE);
@@ -323,6 +336,9 @@ contract ArgusV6LaneExecutorIntegrationForkTest is Test {
             }
         }
         (p.expectedTermsHash,,,,) = portal.previewTerms(quote, p.buyTaxBps, p.sellTaxBps, p.alloc);
+    }
+
+    function _hookSalt(LaunchParams memory p) internal view returns (bytes32 salt) {
         HookLine memory line = HookLine({
             portal: address(portal),
             hookFactory: address(hookFactory),
@@ -334,13 +350,7 @@ contract ArgusV6LaneExecutorIntegrationForkTest is Test {
             quoteRegistry: address(reg)
         });
         bytes32 h = HookSaltMiner.hookInitCodeHash(line, CREATOR, p.partsSalt, p.quote, p.buyTaxBps, p.sellTaxBps);
-        (p.hookSalt,) = HookSaltMiner.mine(address(hookFactory), h, 0);
-        deal(quote, CREATOR, 10_000e6);
-        vm.prank(CREATOR);
-        IERC20(quote).approve(address(portal), type(uint256).max);
-        vm.prank(CREATOR, CREATOR);
-        token = portal.launch(p);
-        assertEq(quote < token, quoteLow);
+        (salt,) = HookSaltMiner.mine(address(hookFactory), h, 0);
     }
 
     /// @dev `buys` public buys of `each` quote one block apart, past the 3-second window, then quiet blocks until the

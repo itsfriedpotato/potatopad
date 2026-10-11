@@ -170,18 +170,13 @@ contract MockP1dTakeoverDesk {
     }
 }
 
-/// @notice P1d mock of the lane executor (P4): only the `portal()` and `lockVault()` getters (R-POR-11 v2.13 Q-D3; P4a's
-///         names; R-EX-1 reads `launches`).
+/// @notice P1d mock of the lane executor (P4): only the `portal()` getter (R-POR-11 v2.13 Q-D3; P4a's names; R-EX-1
+///         reads `launches`). Lane removal (2026-10-10): the executor has no vault, so the `lockVault()` getter is gone.
 contract MockP1dLaneExecutor {
     address public portal;
-    address public lockVault;
 
     function setPortal(address p) external {
         portal = p;
-    }
-
-    function setLockVault(address v) external {
-        lockVault = v;
     }
 }
 

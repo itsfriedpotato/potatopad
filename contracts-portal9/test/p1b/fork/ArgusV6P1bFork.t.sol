@@ -27,7 +27,7 @@ import {IArgusV6Escrow} from "../../../src/interfaces/IArgusV6Escrow.sol";
 import {IArgusV6Token} from "../../../src/interfaces/IArgusV6Token.sol";
 import {IArgusV6Locker} from "../../../src/interfaces/IArgusV6Locker.sol";
 import {EscrowBinding} from "../../../src/types/ArgusV6Types.sol";
-import {MockLockVault} from "../../mocks/MockLockVault.sol";
+import {MockVestingVault} from "../../mocks/MockVestingVault.sol";
 import {
     MockTokenFactory,
     MockTaxHook,
@@ -113,7 +113,7 @@ contract ArgusV6P1bForkTest is Test {
     MockTakeoverDesk desk;
     MockIdentityClaims identity;
     MockLaneExecutor executor;
-    MockLockVault vault;
+    MockVestingVault vault;
     ArgusV6LineControl lineControl;
     MockTokenFactory factory;
 
@@ -132,7 +132,7 @@ contract ArgusV6P1bForkTest is Test {
         registry.setDesk(address(desk));
         identity = new MockIdentityClaims(PM);
         executor = new MockLaneExecutor();
-        vault = new MockLockVault();
+        vault = new MockVestingVault();
         lineControl = new ArgusV6LineControl(SAFE, address(0));
         factory = new MockTokenFactory(address(this));
     }
@@ -158,7 +158,7 @@ contract ArgusV6P1bForkTest is Test {
         b.creatorRegistry = address(registry);
         b.identityClaims = address(identity);
         b.treasuryBps = 3_000;
-        b.alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+        b.alloc = [uint16(2_000), 4_000, 2_000, 2_000];
         b.minCrankRaw = 1e6;
         l.escrow.bind(b);
         l.hook.wire(IArgusV6Token(address(l.token)), IArgusV6Escrow(address(l.escrow)), ROUTER, quote);

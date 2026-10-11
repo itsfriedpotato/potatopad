@@ -23,14 +23,15 @@ import {
 } from "../../src/types/ArgusV6Types.sol";
 import {FullLineUnitBase} from "./FullLineUnitBase.sol";
 
-/// @notice R14 (P5a): the full line end to end, unit environment. Every contract is real except the lock vault.
+/// @notice R14 (P5a): the full line end to end, unit environment. Every contract is real except the vesting-vault
+///         slot (a stand-in until the vault commit).
 /// forge-config: default.isolate = true
 contract ArgusV6FullLineTest is FullLineUnitBase {
     // ================================================================ R-POR-11 on the full line
     /// @notice §10 step 2-4 on the real line: every address is its CREATE2 prediction (asserted in `_c2`), the Portal is
     ///         wired, and every counterpart answers the cross-check. The REAL BasketFactory answers `isBasket(0) = false`
     ///         and knows the line's basket; the QuoteRegistry and the FeeRouter name it (one-shot, locked); the Zap is
-    ///         bound to it; the executor names the deploy key, the Portal and the vault.
+    ///         bound to it; the executor names the deploy key and the Portal.
     function test_fullLine_R_POR_11_wiredAgainstTheRealLine() public {
         assertTrue(portal.wired());
         ArgusV6BasketFactory bf = ArgusV6BasketFactory(basketFactory);
@@ -49,7 +50,6 @@ contract ArgusV6FullLineTest is FullLineUnitBase {
         );
         assertEq(_ex().deployer(), DEPLOYER);
         assertEq(_ex().portal(), address(portal));
-        assertEq(_ex().lockVault(), address(vault));
         assertEq(partsFactory.laneExecutor(), executor);
         // One-shot setters are locked.
         vm.startPrank(SAFE);
@@ -101,7 +101,7 @@ contract ArgusV6FullLineTest is FullLineUnitBase {
     ///         basket's composition is impossible (immutable), so this is the only test that sees that field non-zero.
     function test_fullLine_R_POR_4_termsHashCoversTheBasketComposition() public view {
         address q = address(basket);
-        uint16[5] memory alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+        uint16[4] memory alloc = [uint16(2_000), 4_000, 2_000, 2_000];
         (bytes32 h,,,,) = portal.previewTerms(q, 200, 300, alloc);
         bytes32 composition = keccak256(abi.encode(basket.constituents(), basket.unitAmounts()));
         assertTrue(composition != bytes32(0));

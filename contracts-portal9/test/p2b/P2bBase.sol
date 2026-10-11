@@ -16,7 +16,7 @@ import {IArgusV6Escrow} from "../../src/interfaces/IArgusV6Escrow.sol";
 import {IArgusV6Token} from "../../src/interfaces/IArgusV6Token.sol";
 import {EscrowBinding, PayoutConfig, PayoutMode, SplitLeg} from "../../src/types/ArgusV6Types.sol";
 import {MockERC20D, MockBlocklistToken} from "../p1a/mocks/MockTokens.sol";
-import {MockLockVault} from "../mocks/MockLockVault.sol";
+import {MockVestingVault} from "../mocks/MockVestingVault.sol";
 import {MockTokenFactory, MockTaxHook, MockLaneExecutor} from "../p1b/mocks/P1bMocks.sol";
 import {MockIdentityP2a} from "../p2a/mocks/P2aMocks.sol";
 import {MockPortalP2b} from "./mocks/P2bMocks.sol";
@@ -50,7 +50,7 @@ abstract contract P2bBase is Test {
     MockBlocklistToken usdc;
     MockTokenFactory factory;
     MockLaneExecutor executor;
-    MockLockVault vault;
+    MockVestingVault vault;
     ArgusV6LineControl lineControl;
     ArgusV6CreatorRegistry registry;
     ArgusV6TakeoverDesk desk;
@@ -64,7 +64,7 @@ abstract contract P2bBase is Test {
     }
 
     uint16 treasuryBps = 3_000;
-    uint16[5] alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+    uint16[4] alloc = [uint16(2_000), 4_000, 2_000, 2_000];
 
     function setUp() public virtual {
         vm.warp(1_800_000_000);
@@ -73,7 +73,7 @@ abstract contract P2bBase is Test {
         usdc = new MockBlocklistToken();
         factory = new MockTokenFactory(address(this));
         executor = new MockLaneExecutor();
-        vault = new MockLockVault();
+        vault = new MockVestingVault();
         lineControl = new ArgusV6LineControl(SAFE, address(0));
         registry = new ArgusV6CreatorRegistry(SAFE, address(this));
         desk = new ArgusV6TakeoverDesk(SAFE, address(this), address(usdc), address(registry), ROUTER);

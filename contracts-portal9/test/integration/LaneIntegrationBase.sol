@@ -16,7 +16,7 @@ import {ArgusV6FeeRouter} from "../../src/ArgusV6FeeRouter.sol";
 import {PortalWiring} from "../../src/interfaces/IArgusV6Portal.sol";
 import {IArgusV6QuoteRegistry} from "../../src/interfaces/IArgusV6QuoteRegistry.sol";
 import {LaunchParams, LaunchRecord, Lane, CrankGroup, SkipReason, QuoteKind} from "../../src/types/ArgusV6Types.sol";
-import {MockLockVault} from "../mocks/MockLockVault.sol";
+import {MockVestingVault} from "../mocks/MockVestingVault.sol";
 import {
     MockP1dBasketFactory,
     MockP1dCreatorRegistry,
@@ -71,9 +71,9 @@ library Create2Deployer {
 ///         - The executor goes through the CREATE2 deployer with an explicit `deployer` (v2.13 Q-D1): `msg.sender` at
 ///           construction is the CREATE2 deployer, which could never call `setPortal`.
 ///         - Then the one-shot setters (§10 step 2) and the Portal's R-POR-11 cross-check, which reads the real
-///           executor's `portal()` and `lockVault()` and the PartsFactory's `laneExecutor()`.
+///           executor's `portal()` and the PartsFactory's `laneExecutor()`.
 ///         - Mocks (they live on other windows' branches): CreatorRegistry, TakeoverDesk, IdentityClaims, BasketFactory
-///           (P2/P3, as in P1d); the lock vault (`MockLockVault`, R-LV-1 is Redbullish's). Quotes and pricing are P1d's.
+///           (P2/P3, as in P1d); the vesting-vault slot (`MockVestingVault`, a stand-in). Quotes and pricing are P1d's.
 ///         Everything else (params, salt mining, swaps, `_key`) is P1d's fixture unchanged.
 abstract contract LaneIntegrationBase is P1dBase {
     using StateLibrary for IPoolManager;
@@ -110,8 +110,8 @@ abstract contract LaneIntegrationBase is P1dBase {
         this.openLineD1(); // Delta D1 (I9)
         reg = new ArgusV6QuoteRegistry(SAFE, address(0)); // 2
         router = new ArgusV6FeeRouter(SAFE, IPoolManager(address(pm)), BUYBACK, TEAM); // 3
-        vault = new MockLockVault(); // 4
-        ex = _deployExecutor(EXECUTOR_SALT, address(vault)); // 5
+        vault = new MockVestingVault(); // 4
+        ex = _deployExecutor(EXECUTOR_SALT); // 5
         identity = new MockP1dIdentityClaims(); // 6
         // forge-lint: disable-next-line(unsafe-typecast)
         identity.addProvider(bytes32("x"));
@@ -168,10 +168,10 @@ abstract contract LaneIntegrationBase is P1dBase {
         _next(1);
     }
 
-    function _deployExecutor(bytes32 salt, address vault_) internal returns (ArgusV6LaneExecutor) {
+    function _deployExecutor(bytes32 salt) internal returns (ArgusV6LaneExecutor) {
         bytes memory init = abi.encodePacked(
             type(ArgusV6LaneExecutor).creationCode,
-            abi.encode(IPoolManager(address(pm)), IPositionManager(address(posm)), vault_, DEPLOYER)
+            abi.encode(IPoolManager(address(pm)), IPositionManager(address(posm)), DEPLOYER)
         );
         address a = Create2Deployer.deploy(salt, init);
         assertEq(a, Create2Deployer.predict(salt, init), "the executor sits at its CREATE2 address");
@@ -274,8 +274,7 @@ abstract contract LaneIntegrationBase is P1dBase {
     }
 
     function _budgetBuy(address token) internal view returns (uint256) {
-        IArgusV6Escrow e = _escrow(token);
-        return e.laneBudget(Lane.BURN) + e.laneBudget(Lane.LOCK);
+        return _escrow(token).laneBudget(Lane.BURN);
     }
 
     function _budgetLiq(address token) internal view returns (uint256) {
@@ -291,10 +290,6 @@ abstract contract LaneIntegrationBase is P1dBase {
         SkipReason liqWhy;
         uint256 burnQuote;
         uint256 burnTokens;
-        uint256 lockQuote;
-        uint256 lockTokens;
-        bool lockDeferred;
-        uint256 lockPendingAfter;
         uint256 liqQuoteSwapped;
         uint256 liqQuoteAdded;
         uint128 liqAdded;
@@ -312,27 +307,60 @@ abstract contract LaneIntegrationBase is P1dBase {
         o.gas = g - gasleft();
         Vm.Log[] memory logs = vm.getRecordedLogs();
         for (uint256 i; i < logs.length; ++i) {
-            if (logs[i].emitter != address(ex)) continue;
-            bytes32 t0 = logs[i].topics[0];
-            if (t0 == IArgusV6LaneExecutor.Cranked.selector) {
-                if (uint256(logs[i].topics[2]) == uint256(CrankGroup.BUY)) o.buyRan = true;
-                else o.liqRan = true;
-            } else if (t0 == IArgusV6LaneExecutor.CrankSkipped.selector) {
-                SkipReason why = abi.decode(logs[i].data, (SkipReason));
-                if (uint256(logs[i].topics[2]) == uint256(CrankGroup.BUY)) (o.buySkipped, o.buyWhy) = (true, why);
-                else (o.liqSkipped, o.liqWhy) = (true, why);
-            } else if (t0 == IArgusV6LaneExecutor.Burned.selector) {
-                (o.burnQuote, o.burnTokens) = abi.decode(logs[i].data, (uint256, uint256));
-            } else if (t0 == IArgusV6LaneExecutor.Locked.selector) {
-                (o.lockQuote, o.lockTokens,) = abi.decode(logs[i].data, (uint256, uint256, address));
-            } else if (t0 == IArgusV6LaneExecutor.LockDeferred.selector) {
-                o.lockDeferred = true;
-                (,, o.lockPendingAfter) = abi.decode(logs[i].data, (uint256, uint256, uint256));
-            } else if (t0 == IArgusV6LaneExecutor.LiquidityAdded.selector) {
-                (o.liqQuoteSwapped,, o.liqQuoteAdded,, o.liqAdded) =
-                    abi.decode(logs[i].data, (uint256, uint256, uint256, uint256, uint128));
-            }
+            if (logs[i].emitter == address(ex)) _parseLog(o, logs[i]);
         }
+    }
+
+    /// @dev One executor log into `o`.
+    function _parseLog(Out memory o, Vm.Log memory lg) internal pure {
+        bytes32 t0 = lg.topics[0];
+        if (t0 == IArgusV6LaneExecutor.Cranked.selector) {
+            if (_isBuy(lg)) o.buyRan = true;
+            else o.liqRan = true;
+        } else if (t0 == IArgusV6LaneExecutor.CrankSkipped.selector) {
+            _parseSkip(o, lg);
+        } else if (t0 == IArgusV6LaneExecutor.Burned.selector) {
+            _parseBurned(o, lg.data);
+        } else if (t0 == IArgusV6LaneExecutor.LiquidityAdded.selector) {
+            _parseLiquidity(o, lg.data);
+        }
+    }
+
+    function _isBuy(Vm.Log memory lg) private pure returns (bool) {
+        return uint256(lg.topics[2]) == uint256(CrankGroup.BUY);
+    }
+
+    function _parseSkip(Out memory o, Vm.Log memory lg) private pure {
+        SkipReason why = abi.decode(lg.data, (SkipReason));
+        if (_isBuy(lg)) (o.buySkipped, o.buyWhy) = (true, why);
+        else (o.liqSkipped, o.liqWhy) = (true, why);
+    }
+
+    /// @dev `Burned`'s and `LiquidityAdded`'s data words, decoded into memory (a pointer, not 2 / 5 stack slots).
+    struct BurnedData {
+        uint256 spent;
+        uint256 got;
+    }
+
+    struct LiquidityData {
+        uint256 swapped;
+        uint256 tokensBought;
+        uint256 added;
+        uint256 tokensAdded;
+        uint128 liquidity;
+    }
+
+    function _parseBurned(Out memory o, bytes memory data) private pure {
+        BurnedData memory d = abi.decode(data, (BurnedData));
+        o.burnQuote = d.spent;
+        o.burnTokens = d.got;
+    }
+
+    function _parseLiquidity(Out memory o, bytes memory data) private pure {
+        LiquidityData memory d = abi.decode(data, (LiquidityData));
+        o.liqQuoteSwapped = d.swapped;
+        o.liqQuoteAdded = d.added;
+        o.liqAdded = d.liquidity;
     }
 
     /// @dev R-EX-1 as the executor sees it: the Portal's record, the locker's position, the PositionManager's owner.
@@ -347,8 +375,8 @@ abstract contract LaneIntegrationBase is P1dBase {
 
     function _stateOf(address token) internal view returns (bytes32 a, bytes32 b) {
         (uint160 s, uint32 ab, uint32 lb, uint32 ll) = ex.launchState(token);
-        (uint32 lvB, uint32 lvL, uint32 bb, uint64 cap, uint96 pend) = ex.bucketState(token);
+        (uint32 lvB, uint32 lvL, uint32 bb, uint64 cap) = ex.bucketState(token);
         a = keccak256(abi.encode(s, ab, lb, ll));
-        b = keccak256(abi.encode(lvB, lvL, bb, cap, pend));
+        b = keccak256(abi.encode(lvB, lvL, bb, cap));
     }
 }

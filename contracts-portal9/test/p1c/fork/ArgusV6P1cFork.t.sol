@@ -39,7 +39,7 @@ import {IArgusV6QuoteRegistry} from "../../../src/interfaces/IArgusV6QuoteRegist
 import {
     EscrowBinding, TaxHookConfig, QuoteKind, PricePoolSpec, RouterLeg
 } from "../../../src/types/ArgusV6Types.sol";
-import {MockLockVault} from "../../mocks/MockLockVault.sol";
+import {MockVestingVault} from "../../mocks/MockVestingVault.sol";
 import {
     MockTokenFactory, MockCreatorRegistry, MockIdentityClaims, MockLaneExecutor
 } from "../../p1b/mocks/P1bMocks.sol";
@@ -95,7 +95,7 @@ contract ArgusV6P1cForkTest is Test {
     MockCreatorRegistry creatorRegistry;
     MockIdentityClaims identity;
     MockLaneExecutor executor;
-    MockLockVault vault;
+    MockVestingVault vault;
     SwapHelper trader;
     uint256 n;
 
@@ -146,7 +146,7 @@ contract ArgusV6P1cForkTest is Test {
         creatorRegistry = new MockCreatorRegistry();
         identity = new MockIdentityClaims(PM);
         executor = new MockLaneExecutor();
-        vault = new MockLockVault();
+        vault = new MockVestingVault();
         trader = new SwapHelper(PM);
     }
 
@@ -201,7 +201,7 @@ contract ArgusV6P1cForkTest is Test {
         b.creatorRegistry = address(creatorRegistry);
         b.identityClaims = address(identity);
         b.treasuryBps = 3_000;
-        b.alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+        b.alloc = [uint16(2_000), 4_000, 2_000, 2_000];
         b.minCrankRaw = 1e6;
         l.escrow.bind(b);
         creatorRegistry.setWallet(address(l.token), address(0xC0FFEE));

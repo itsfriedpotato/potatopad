@@ -54,7 +54,7 @@ contract IA3Donor is IUnlockCallback {
 /// @title IA3Findings - IA-3 PoCs (IA_SCOPE §9.2), flipped into regression tests by IA-R1: each asserts the FIXED
 ///        behaviour and fails on ia-base.
 /// @notice Real full line, unit environment (`FullLineUnitBase`): every contract is real except the lock vault
-///         (`MockLockVault`, R-LV-1 placeholder; not on any path these tests exercise).
+///         (`MockVestingVault`, the vesting-vault slot stand-in; not on any path these tests exercise).
 contract IA3FindingsTest is FullLineUnitBase {
     IA3Donor internal donor;
 

@@ -2,34 +2,22 @@
 pragma solidity 0.8.26;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {ArgusV6Portal} from "../../src/ArgusV6Portal.sol";
-import {ArgusV6TokenFactory} from "../../src/factories/ArgusV6TokenFactory.sol";
-import {ArgusV6PartsFactory} from "../../src/factories/ArgusV6PartsFactory.sol";
-import {ArgusV6HookFactory} from "../../src/factories/ArgusV6HookFactory.sol";
-import {ArgusV6LaneExecutor} from "../../src/ArgusV6LaneExecutor.sol";
 import {ArgusV6LaunchMath} from "../../src/libraries/ArgusV6LaunchMath.sol";
 import {IArgusV6LaneExecutor} from "../../src/interfaces/IArgusV6LaneExecutor.sol";
-import {IArgusV6Portal} from "../../src/interfaces/IArgusV6Portal.sol";
-import {IArgusV6QuoteRegistry} from "../../src/interfaces/IArgusV6QuoteRegistry.sol";
-import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
-import {IPositionManager} from "v4-periphery/src/interfaces/IPositionManager.sol";
 import {LaunchParams, LaunchRecord, PermitData, SkipReason} from "../../src/types/ArgusV6Types.sol";
 import {ArgusV6Fees} from "../../src/libraries/ArgusV6Fees.sol";
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
-import {MockLockVault} from "../mocks/MockLockVault.sol";
 import {PermitSigning} from "../p1d/PermitSigning.sol";
-import {MockP1dCreatorRegistry, MockP1dTakeoverDesk, MockP1dIdentityClaims} from "../p1d/mocks/P1dMocks.sol";
 import {LaneIntegrationBase, Create2Deployer} from "./LaneIntegrationBase.sol";
 
 /// @notice R10c: the REAL lane executor behind the REAL Portal (R-EX-0…R-EX-5, R-POR-9, R-POR-11, R-POR-13).
 ///         - WIRING: the executor deployed through the CREATE2 deployer with an explicit `deployer` (Q-D1) passes the
-///           Portal's cross-check (`portal()`, `lockVault()`, the PartsFactory's `laneExecutor()`); a wrong vault is
-///           refused with `WiringMismatch(executor)`.
+///           Portal's cross-check (`portal()`, the PartsFactory's `laneExecutor()`).
 ///         - END TO END, both token orderings: a plain `launch` and a one-signature `launchWithPermit` (USDC,
 ///           EIP-3009), public trades, then `crankBuy` / `crankLiquidity` / `crank` by a keeper. The executor finds the
-///           launch through `launches(token)` with the Portal's real `positionId`, burns to dEaD and locks in the vault
-///           (one swap), adds to the SAME position through the real locker, skips (DUST, RATE, ROOM) without touching
-///           state, and `retryLock` delivers a lock the vault refused.
+///           launch through `launches(token)` with the Portal's real `positionId`, burns to dEaD (the BUY group is
+///           burn-only since the lane removal, 2026-10-10), adds to the SAME position through the real locker, and
+///           skips (DUST, RATE, ROOM) without touching state.
 contract ArgusV6LaneExecutorIntegrationTest is LaneIntegrationBase, PermitSigning {
     uint256 constant SIGNER_PK = 0xA11CE5161;
     address constant RELAYER = address(0x4E1A7E4);
@@ -42,7 +30,6 @@ contract ArgusV6LaneExecutorIntegrationTest is LaneIntegrationBase, PermitSignin
         assertEq(ex.deployer(), DEPLOYER, "explicit deployer, not the CREATE2 deployer");
         assertTrue(ex.deployer() != Create2Deployer.ADDR);
         assertEq(ex.portal(), address(portal));
-        assertEq(ex.lockVault(), address(vault));
         assertEq(partsFactory.laneExecutor(), address(ex));
         assertEq(address(ex.poolManager()), address(pm));
         assertEq(address(ex.positionManager()), address(posm));
@@ -53,45 +40,6 @@ contract ArgusV6LaneExecutorIntegrationTest is LaneIntegrationBase, PermitSignin
         vm.prank(Create2Deployer.ADDR);
         vm.expectRevert(IArgusV6LaneExecutor.NotDeployer.selector);
         ex.setPortal(address(0xBAD));
-    }
-
-    /// @notice R-POR-11 negative: a second line whose executor was built with one vault, wired with another. The
-    ///         Portal names the executor (`WiringMismatch(executor)`) and stays unwired; the same line with the right
-    ///         vault then wires, so the vault was the only difference.
-    function test_R_POR_11_wrongVaultRefused() public {
-        MockLockVault other = new MockLockVault();
-        ArgusV6LaneExecutor ex2 = _deployExecutor(keccak256("argus.v6.laneExecutor.2"), address(vault));
-        tokenFactory = new ArgusV6TokenFactory(DEPLOYER);
-        partsFactory = new ArgusV6PartsFactory(DEPLOYER, address(pm), address(posm), address(ex2));
-        hookFactory = new ArgusV6HookFactory(DEPLOYER);
-        ArgusV6Portal p2 = new ArgusV6Portal(
-            DEPLOYER,
-            IPoolManager(address(pm)),
-            IPositionManager(address(posm)),
-            UNIVERSAL_ROUTER,
-            lineControl,
-            IArgusV6QuoteRegistry(address(reg)),
-            address(router)
-        );
-        vm.startPrank(DEPLOYER);
-        ex2.setPortal(address(p2));
-        tokenFactory.setPortal(address(p2));
-        partsFactory.setPortal(address(p2));
-        hookFactory.setPortal(address(p2));
-        vm.stopPrank();
-        // Fresh P2/P3 mocks for the second Portal (`_realWiring` reads them from storage).
-        creatorRegistry = new MockP1dCreatorRegistry();
-        desk = new MockP1dTakeoverDesk();
-        identity = new MockP1dIdentityClaims();
-        _pointMocks(address(p2), creatorRegistry, desk, identity);
-
-        vm.prank(DEPLOYER);
-        vm.expectRevert(abi.encodeWithSelector(IArgusV6Portal.WiringMismatch.selector, address(ex2)));
-        p2.wire(_realWiring(address(ex2), address(other)));
-        assertFalse(p2.wired());
-        vm.prank(DEPLOYER);
-        p2.wire(_realWiring(address(ex2), address(vault)));
-        assertTrue(p2.wired());
     }
 
     // ================================================================ end to end, plain `launch`
@@ -117,18 +65,27 @@ contract ArgusV6LaneExecutorIntegrationTest is LaneIntegrationBase, PermitSignin
     function test_e2e_launchWithPermit_USDC_bothOrderings() public {
         address signer = vm.addr(SIGNER_PK);
         for (uint256 o; o < 2; ++o) {
-            MockERC20D(USDC).mint(signer, 1e12);
-            LaunchParams memory p = _paramsOrdered(signer, USDC, o == 0, 300, 500);
-            (, uint256 seed,, uint256 fee,) = portal.previewTerms(p.quote, p.buyTaxBps, p.sellTaxBps, p.alloc);
-            (bytes32 dg, uint256 total) = ArgusV6LaunchMath.launchDigest(p, address(portal), signer, seed, fee);
-            PermitData memory d =
-                PermitData(signer, 0, _sign3009(SIGNER_PK, USDC, address(portal), total, p.deadline, dg));
-            vm.prank(RELAYER, RELAYER);
-            address token = portal.launchWithPermit(p, d);
+            address token = _permitLaunch(signer, o == 0);
             assertEq(creatorRegistry.creatorOfRecord(token), signer);
             assertEq(USDC < token, o == 0, "the requested ordering");
             _e2e(token);
         }
+    }
+
+    /// @dev The relayed one-signature USDC launch.
+    function _permitLaunch(address signer, bool quoteLow) internal returns (address token) {
+        MockERC20D(USDC).mint(signer, 1e12);
+        LaunchParams memory p = _paramsOrdered(signer, USDC, quoteLow, 300, 500);
+        (bytes32 dg, uint256 total) = _permitDigest(p, signer);
+        PermitData memory d = PermitData(signer, 0, _sign3009(SIGNER_PK, USDC, address(portal), total, p.deadline, dg));
+        vm.prank(RELAYER, RELAYER);
+        token = portal.launchWithPermit(p, d);
+    }
+
+    /// @dev The terms the launcher signs (`previewTerms`, then the digest).
+    function _permitDigest(LaunchParams memory p, address signer) internal view returns (bytes32 dg, uint256 total) {
+        (, uint256 seed,, uint256 fee,) = portal.previewTerms(p.quote, p.buyTaxBps, p.sellTaxBps, p.alloc);
+        (dg, total) = ArgusV6LaunchMath.launchDigest(p, address(portal), signer, seed, fee);
     }
 
     // ================================================================ skips
@@ -139,33 +96,44 @@ contract ArgusV6LaneExecutorIntegrationTest is LaneIntegrationBase, PermitSignin
     function test_e2e_skips_bothOrderings() public {
         for (uint256 o; o < 2; ++o) {
             address token = _launchOrdered(quotes[o], o == 0, 300, 500);
-            _next(ArgusV6Fees.K);
-            (bytes32 a0, bytes32 b0) = _stateOf(token);
-            Out memory s = _crank(token, 0);
-            assertTrue(s.buySkipped && s.buyWhy == SkipReason.DUST, "no income: BUY DUST");
-            assertTrue(s.liqSkipped && s.liqWhy == SkipReason.DUST, "no income: LIQUIDITY DUST");
-            _assertUnchanged(token, a0, b0);
-
-            _trade(token, 8, 300e6);
-            _next(ArgusV6Fees.K);
-            Out memory b = _crank(token, 1);
-            assertTrue(b.buyRan, "BUY executes");
-            (a0, b0) = _stateOf(token);
-            Out memory again = _crank(token, 1);
-            assertTrue(again.buySkipped, "a second BUY in the block skips");
-            assertTrue(again.buyWhy == SkipReason.RATE || again.buyWhy == SkipReason.DUST);
-            _assertUnchanged(token, a0, b0);
-
-            // ROOM: the anchor is this block's; a public buy lifts spot ~120 ticks, past bound = anchor x 1.0001^50.
-            int24 t0 = _tick(token);
-            _pumpTicks(token, 120);
-            int24 moved = _tick(token) - t0;
-            assertGe(o == 0 ? -moved : moved, 100, "spot moved up in the buy direction");
-            (a0, b0) = _stateOf(token);
-            Out memory r = _crank(token, 2);
-            assertTrue(r.liqSkipped && r.liqWhy == SkipReason.ROOM, "spot above the bound: LIQUIDITY has no room");
-            _assertUnchanged(token, a0, b0);
+            _skipsNoIncome(token);
+            _skipsSecondBuy(token);
+            _skipsRoom(token, o == 0);
         }
+    }
+
+    /// @dev The skip cases, one helper each.
+    function _skipsNoIncome(address token) internal {
+        _next(ArgusV6Fees.K);
+        (bytes32 a0, bytes32 b0) = _stateOf(token);
+        Out memory s = _crank(token, 0);
+        assertTrue(s.buySkipped && s.buyWhy == SkipReason.DUST, "no income: BUY DUST");
+        assertTrue(s.liqSkipped && s.liqWhy == SkipReason.DUST, "no income: LIQUIDITY DUST");
+        _assertUnchanged(token, a0, b0);
+    }
+
+    function _skipsSecondBuy(address token) internal {
+        _trade(token, 8, 300e6);
+        _next(ArgusV6Fees.K);
+        Out memory b = _crank(token, 1);
+        assertTrue(b.buyRan, "BUY executes");
+        (bytes32 a0, bytes32 b0) = _stateOf(token);
+        Out memory again = _crank(token, 1);
+        assertTrue(again.buySkipped, "a second BUY in the block skips");
+        assertTrue(again.buyWhy == SkipReason.RATE || again.buyWhy == SkipReason.DUST);
+        _assertUnchanged(token, a0, b0);
+    }
+
+    /// @dev ROOM: the anchor is this block's; a public buy lifts spot ~120 ticks, past bound = anchor x 1.0001^50.
+    function _skipsRoom(address token, bool quoteLow) internal {
+        int24 t0 = _tick(token);
+        _pumpTicks(token, 120);
+        int24 moved = _tick(token) - t0;
+        assertGe(quoteLow ? -moved : moved, 100, "spot moved up in the buy direction");
+        (bytes32 a0, bytes32 b0) = _stateOf(token);
+        Out memory r = _crank(token, 2);
+        assertTrue(r.liqSkipped && r.liqWhy == SkipReason.ROOM, "spot above the bound: LIQUIDITY has no room");
+        _assertUnchanged(token, a0, b0);
     }
 
     /// @notice R-EX-2 shared anchor (v1.9): BUY and LIQUIDITY in separate calls in ONE block share one anchor and
@@ -173,55 +141,24 @@ contract ArgusV6LaneExecutorIntegrationTest is LaneIntegrationBase, PermitSignin
     ///         K blocks later, once the reference has followed, it executes. Both orderings.
     function test_e2e_sameBlockSharesTheAnchor_bothOrderings() public {
         for (uint256 o; o < 2; ++o) {
-            address token = _launchOrdered(quotes[o], o == 0, 300, 500);
-            _trade(token, 8, 300e6);
-            _next(ArgusV6Fees.K);
-            assertTrue(_crank(token, 1).buyRan);
-            (uint160 anchor,,,) = ex.launchState(token);
-            (bytes32 a0, bytes32 b0) = _stateOf(token);
-            Out memory q = _crank(token, 2);
-            assertTrue(q.liqSkipped && q.liqWhy == SkipReason.ROOM, "same block: the bound is BUY's, already reached");
-            _assertUnchanged(token, a0, b0);
-            (uint160 anchor2,,,) = ex.launchState(token);
-            assertEq(anchor2, anchor, "one anchor per block");
-            _next(ArgusV6Fees.K);
-            assertTrue(_crank(token, 2).liqRan, "K blocks later LIQUIDITY executes");
+            _sameBlockSharesTheAnchor(_launchOrdered(quotes[o], o == 0, 300, 500));
         }
     }
 
-    // ================================================================ lock vault failure and retryLock (R-LV-1, Q-5)
-    /// @notice A vault that reverts never reverts the crank: the burn share still goes to dEaD, the lock share stays
-    ///         in the executor as `lockPending` (`LockDeferred`); once the vault accepts, anyone's `retryLock` delivers
-    ///         exactly the pending amount (`Locked`) and clears it. Both orderings.
-    function test_e2e_retryLockAfterFailingVault_bothOrderings() public {
-        for (uint256 o; o < 2; ++o) {
-            address token = _launchOrdered(quotes[o], o == 0, 300, 500);
-            _trade(token, 8, 300e6);
-            _next(ArgusV6Fees.K);
-            vault.setFailMode(MockLockVault.FailMode.REVERT);
-            uint256 dead0 = IERC20(token).balanceOf(DEAD);
-            Out memory b = _crank(token, 1);
-            assertTrue(b.buyRan, "the crank still executes");
-            assertGt(b.burnTokens, 0);
-            assertEq(IERC20(token).balanceOf(DEAD) - dead0, b.burnTokens, "burn share delivered");
-            assertTrue(b.lockDeferred, "LockDeferred");
-            assertEq(b.lockTokens, 0, "nothing reported as locked");
-            (,,,, uint96 pending) = ex.bucketState(token);
-            assertGt(pending, 0);
-            assertEq(b.lockPendingAfter, pending);
-            assertEq(IERC20(token).balanceOf(address(ex)), pending, "the executor holds exactly the pending lock");
-            assertEq(vault.lockedOf(token), 0);
-
-            vault.setFailMode(MockLockVault.FailMode.NONE);
-            vm.expectEmit(true, false, false, true, address(ex));
-            emit IArgusV6LaneExecutor.Locked(token, 0, pending, address(vault));
-            vm.prank(TRADER, TRADER); // permissionless
-            ex.retryLock(token);
-            (,,,, uint96 after_) = ex.bucketState(token);
-            assertEq(after_, 0, "pending cleared");
-            assertEq(vault.lockedOf(token), pending, "the vault holds exactly what was pending");
-            assertEq(IERC20(token).balanceOf(address(ex)), 0);
-        }
+    /// @dev One ordering.
+    function _sameBlockSharesTheAnchor(address token) internal {
+        _trade(token, 8, 300e6);
+        _next(ArgusV6Fees.K);
+        assertTrue(_crank(token, 1).buyRan);
+        (uint160 anchor,,,) = ex.launchState(token);
+        (bytes32 a0, bytes32 b0) = _stateOf(token);
+        Out memory q = _crank(token, 2);
+        assertTrue(q.liqSkipped && q.liqWhy == SkipReason.ROOM, "same block: the bound is BUY's, already reached");
+        _assertUnchanged(token, a0, b0);
+        (uint160 anchor2,,,) = ex.launchState(token);
+        assertEq(anchor2, anchor, "one anchor per block");
+        _next(ArgusV6Fees.K);
+        assertTrue(_crank(token, 2).liqRan, "K blocks later LIQUIDITY executes");
     }
 
     // ================================================================ authentication through the real Portal
@@ -254,8 +191,8 @@ contract ArgusV6LaneExecutorIntegrationTest is LaneIntegrationBase, PermitSignin
         assertTrue(s.buySkipped && s.liqSkipped, "the genuine escrow authenticates (no income yet: DUST)");
     }
 
-    // ================================================================ the flow
-    /// @dev Trades, then `crankBuy` (burn + lock in one swap), `crankLiquidity` (same position) K blocks later, then
+    // ================================================================ the flow @dev Trades, then `crankBuy` (burn:
+    /// every token bought to dEaD), `crankLiquidity` (same position) K blocks later, then
     ///      more trades and `crank` K blocks after that. Every crank is checked against balances and the escrow.
     function _e2e(address token) internal {
         _assertOwnPosition(token);
@@ -264,18 +201,18 @@ contract ArgusV6LaneExecutorIntegrationTest is LaneIntegrationBase, PermitSignin
         _trade(token, 8, 300 * 10 ** MockERC20D(r.quote).decimals());
         _next(ArgusV6Fees.K);
 
-        // BUY: one swap for both lanes, burn share to dEaD, lock share to the vault, budgets down by the quote spent.
+        // BUY: one swap, every token bought to dEaD, the BURN budget down by the quote spent.
         uint256 bBuy = _budgetBuy(token);
         assertGe(bBuy, _escrow(token).minCrankRaw(), "trading funded the BUY group");
         uint256 dead0 = IERC20(token).balanceOf(DEAD);
-        uint256 locked0 = vault.lockedOf(token);
+        uint256 vault0 = IERC20(token).balanceOf(address(vault));
         Out memory b = _crank(token, 1);
         assertTrue(b.buyRan, "BUY executed");
         assertGt(b.burnTokens, 0);
-        assertGt(b.lockTokens, 0);
-        assertEq(IERC20(token).balanceOf(DEAD) - dead0, b.burnTokens, "burn share to dEaD");
-        assertEq(vault.lockedOf(token) - locked0, b.lockTokens, "lock share to the vault");
-        assertEq(bBuy - _budgetBuy(token), b.burnQuote + b.lockQuote, "BUY budget falls by the quote spent");
+        assertEq(IERC20(token).balanceOf(DEAD) - dead0, b.burnTokens, "every token bought to dEaD");
+        assertEq(IERC20(token).balanceOf(address(ex)), 0, "the executor keeps no BUY token");
+        assertEq(IERC20(token).balanceOf(address(vault)), vault0, "nothing reaches the vault slot");
+        assertEq(bBuy - _budgetBuy(token), b.burnQuote, "BUY budget falls by the quote spent");
         assertEq(IERC20(r.quote).balanceOf(address(ex)), 0, "no quote left in the executor");
 
         // LIQUIDITY, K blocks later: the SAME position grows; no new NFT. (In BUY's block it would skip ROOM: the anchor

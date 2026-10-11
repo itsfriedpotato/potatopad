@@ -111,13 +111,13 @@ contract P1bHandler is Test {
     }
 
     function draw(uint8 laneSeed, uint256 amount) external {
-        Lane lane = laneSeed % 3 == 0 ? Lane.BURN : laneSeed % 3 == 1 ? Lane.LIQUIDITY : Lane.LOCK;
+        Lane lane = laneSeed % 2 == 0 ? Lane.BURN : Lane.LIQUIDITY;
         amount = bound(amount, 0, escrow.laneBudget(lane));
         executor.draw(IArgusV6Escrow(address(escrow)), amount, lane);
     }
 
     function refund(uint8 laneSeed, uint256 amount) external {
-        Lane lane = laneSeed % 3 == 0 ? Lane.BURN : laneSeed % 3 == 1 ? Lane.LIQUIDITY : Lane.LOCK;
+        Lane lane = laneSeed % 2 == 0 ? Lane.BURN : Lane.LIQUIDITY;
         uint256 have = quote.balanceOf(address(executor));
         uint256 d = escrow.drawn(lane);
         amount = bound(amount, 0, have < d ? have : d);
@@ -181,7 +181,7 @@ contract ArgusV6EscrowInvariantTest is P1bBase {
         uint256 holdings = quote.balanceOf(address(escrow)) + _claims(address(escrow));
         uint256 owed = escrow.owedTreasury() + escrow.poolForfeitOwed() + escrow.dividendSurplusOwed()
             + (escrow.creatorAccrued() - escrow.creatorDrawn()) + escrow.laneBudget(Lane.BURN)
-            + escrow.laneBudget(Lane.LIQUIDITY) + escrow.laneBudget(Lane.LOCK) + token.rawLiability();
+            + escrow.laneBudget(Lane.LIQUIDITY) + token.rawLiability();
         assertGe(holdings, owed);
     }
 
@@ -192,7 +192,6 @@ contract ArgusV6EscrowInvariantTest is P1bBase {
         assertLe(escrow.creatorDrawn() + escrow.identityCarryTotal(), escrow.creatorAccrued());
         assertLe(escrow.drawn(Lane.BURN), escrow.laneAccrued(Lane.BURN));
         assertLe(escrow.drawn(Lane.LIQUIDITY), escrow.laneAccrued(Lane.LIQUIDITY));
-        assertLe(escrow.drawn(Lane.LOCK), escrow.laneAccrued(Lane.LOCK));
         assertLe(escrow.dividendSpent() + token.rawLiability(), escrow.laneAccrued(Lane.DIVIDENDS));
         // v2.11 R-ESC-9: the dividend surplus paid never exceeds the floored dividend share of receipts minus every
         // slice the hook accrued, i.e. it never takes a holder's quote (checked without the view's saturation).

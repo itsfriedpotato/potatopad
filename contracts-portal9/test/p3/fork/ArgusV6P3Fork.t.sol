@@ -14,7 +14,7 @@ import {IArgusV6Escrow} from "../../../src/interfaces/IArgusV6Escrow.sol";
 import {IArgusV6IdentityClaims} from "../../../src/interfaces/IArgusV6IdentityClaims.sol";
 import {IArgusV6Token} from "../../../src/interfaces/IArgusV6Token.sol";
 import {Claim, EscrowBinding, PayoutConfig, PayoutMode} from "../../../src/types/ArgusV6Types.sol";
-import {MockLockVault} from "../../mocks/MockLockVault.sol";
+import {MockVestingVault} from "../../mocks/MockVestingVault.sol";
 import {MockTokenFactory, MockTaxHook, MockLaneExecutor} from "../../p1b/mocks/P1bMocks.sol";
 import {MockPortalP2b} from "../../p2b/mocks/P2bMocks.sol";
 import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
@@ -41,7 +41,7 @@ contract ArgusV6P3ForkTest is Test {
     ArgusV6IdentityClaims ic;
     MockPortalP2b portal;
     MockLaneExecutor executor;
-    MockLockVault vault;
+    MockVestingVault vault;
     ArgusV6LineControl lineControl;
     MockTokenFactory factory;
     uint256[3] pk;
@@ -52,7 +52,7 @@ contract ArgusV6P3ForkTest is Test {
         assertEq(vm.getChainId(), 5042);
         ArcUsdc.install();
         executor = new MockLaneExecutor();
-        vault = new MockLockVault();
+        vault = new MockVestingVault();
         lineControl = new ArgusV6LineControl(SAFE, address(0));
         factory = new MockTokenFactory(address(this));
         ic = new ArgusV6IdentityClaims(SAFE, address(this), PM);
@@ -100,7 +100,7 @@ contract ArgusV6P3ForkTest is Test {
         b.creatorRegistry = address(registry);
         b.identityClaims = address(ic);
         b.treasuryBps = 3_000;
-        b.alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+        b.alloc = [uint16(2_000), 4_000, 2_000, 2_000];
         b.minCrankRaw = 1e6;
         escrow.bind(b);
         hook.wire(IArgusV6Token(address(token)), IArgusV6Escrow(address(escrow)), ROUTER, quote);

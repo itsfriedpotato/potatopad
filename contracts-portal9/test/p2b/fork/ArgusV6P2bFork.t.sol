@@ -38,7 +38,7 @@ import {IArgusV6Zap, IArgusV6BasketFactory} from "../../../src/interfaces/IArgus
 import {IArgusV6TaxHook} from "../../../src/interfaces/IArgusV6TaxHook.sol";
 import {LaunchParams, LaunchRecord, PayoutMode, QuoteKind, PricePoolSpec, RouterLeg} from "../../../src/types/ArgusV6Types.sol";
 import {HookSaltMiner, HookLine} from "../../../script/HookSaltMiner.sol";
-import {MockLockVault} from "../../mocks/MockLockVault.sol";
+import {MockVestingVault} from "../../mocks/MockVestingVault.sol";
 import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
 import {
     MockP1dCreatorRegistry,
@@ -189,7 +189,7 @@ contract ArgusV6P2bForkTest is Test {
         MockP1dTakeoverDesk desk = new MockP1dTakeoverDesk();
         executor = new MockP1dLaneExecutor();
         MockP1dIdentityClaims identity = new MockP1dIdentityClaims();
-        MockLockVault vault = new MockLockVault();
+        MockVestingVault vault = new MockVestingVault();
         tokenFactory = new ArgusV6TokenFactory(DEPLOYER);
         partsFactory = new ArgusV6PartsFactory(DEPLOYER, address(PM), address(POSM), address(executor));
         hookFactory = new ArgusV6HookFactory(DEPLOYER);
@@ -206,7 +206,6 @@ contract ArgusV6P2bForkTest is Test {
         desk.setPortal(address(portal));
         desk.setRegistry(address(creatorRegistry));
         executor.setPortal(address(portal));
-        executor.setLockVault(address(vault));
         identity.setPortal(address(portal));
         PortalWiring memory w = PortalWiring({
             tokenFactory: address(tokenFactory),
@@ -299,7 +298,7 @@ contract ArgusV6P2bForkTest is Test {
         p.partsSalt = keccak256(abi.encode("parts", nonce));
         p.buyTaxBps = 300;
         p.sellTaxBps = 500;
-        p.alloc = [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+        p.alloc = [uint16(2_000), 4_000, 2_000, 2_000];
         p.quote = quote;
         p.payout.mode = PayoutMode.WALLET;
         p.payout.wallet = address(0xC0FFEE);
@@ -911,8 +910,8 @@ contract ArgusV6P2bForkTest is Test {
     }
 
     // ================================================================ helpers
-    function _alloc() internal pure returns (uint16[5] memory) {
-        return [uint16(2_000), 2_000, 2_000, 2_000, 2_000];
+    function _alloc() internal pure returns (uint16[4] memory) {
+        return [uint16(2_000), 4_000, 2_000, 2_000];
     }
 
     function _feeBooked(Vm.Log[] memory logs, address hook) internal pure returns (uint256 fee, uint256 surcharge) {

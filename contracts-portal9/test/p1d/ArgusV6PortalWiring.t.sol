@@ -95,9 +95,10 @@ contract ArgusV6PortalWiringTest is P1dBase {
     ///         - `portal()` on the three factories, the lane executor, CreatorRegistry, TakeoverDesk and IdentityClaims;
     ///         - the PartsFactory's lane executor, PoolManager and PositionManager;
     ///         - `creatorRegistry.takeoverDesk()` and `.identityClaims()`; `takeoverDesk.registry()`;
-    ///         - `laneExecutor.lockVault()` equals the wired vault;
     ///         - (builder addition) the BasketFactory answers `isBasket`, and `isBasket(0)` is false.
     ///         Launches stay paused until it passes; R-POR-1: after it, nothing on the Portal can be set again.
+    ///         Lane removal (2026-10-10): the former `laneExecutor.lockVault()` cross-check is gone with the executor's
+    ///         vault; slot 7 (`lockVault`, the vesting vault's) is still checked non-zero here and distinct in I8a.
     function test_R_POR_11_wireCrossChecksAndLaunchesPausedUntilWired() public {
         Fresh memory f = _fresh();
         assertFalse(f.portal.wired());
@@ -150,7 +151,7 @@ contract ArgusV6PortalWiringTest is P1dBase {
             _wireExpect(f, m, _mismatch(other[i]));
         }
         _checkPartsFactory(f);
-        _checkTriangleAndVault(f);
+        _checkTriangle(f);
         _checkBasketFactory(f);
 
         // The cross-check passes: Wired(w), and then it is locked.
@@ -169,7 +170,6 @@ contract ArgusV6PortalWiringTest is P1dBase {
         PortalWiring memory m = _w(f);
         MockP1dLaneExecutor ex2 = new MockP1dLaneExecutor();
         ex2.setPortal(address(f.portal));
-        ex2.setLockVault(address(vault));
         m.laneExecutor = address(ex2);
         _wireExpect(f, m, _mismatch(address(f.pf)));
         ArgusV6PartsFactory pfBadPm = new ArgusV6PartsFactory(DEPLOYER, address(0xBAD), address(posm), address(f.ex));
@@ -185,9 +185,9 @@ contract ArgusV6PortalWiringTest is P1dBase {
         _wireExpect(f, m, _mismatch(address(pfBadPosm)));
     }
 
-    /// @dev v2.13 Q-D3: the CreatorRegistry <-> TakeoverDesk <-> IdentityClaims triangle and the executor's vault, one
-    ///      broken link at a time (everything else, `portal()` included, is right).
-    function _checkTriangleAndVault(Fresh memory f) internal {
+    /// @dev v2.13 Q-D3: the CreatorRegistry <-> TakeoverDesk <-> IdentityClaims triangle, one broken link at a time
+    ///      (everything else, `portal()` included, is right).
+    function _checkTriangle(Fresh memory f) internal {
         PortalWiring memory w = _w(f);
         // creatorRegistry.takeoverDesk() names another desk.
         f.cr.setWiring(address(0xD35C), address(f.ic));
@@ -200,13 +200,6 @@ contract ArgusV6PortalWiringTest is P1dBase {
         f.dk.setRegistry(address(0x4E6));
         _wireExpect(f, w, _mismatch(address(f.dk)));
         f.dk.setRegistry(address(f.cr));
-        // laneExecutor.lockVault() differs from the wired vault: both directions.
-        f.ex.setLockVault(address(0x7A17));
-        _wireExpect(f, w, _mismatch(address(f.ex)));
-        f.ex.setLockVault(address(vault));
-        PortalWiring memory v = _w(f);
-        v.lockVault = address(0x7A17);
-        _wireExpect(f, v, _mismatch(address(f.ex)));
         // A counterpart without the getter at all (no code) is a mismatch too, never a bubbled revert.
         PortalWiring memory n = _w(f);
         n.identityClaims = address(0xC0DE1E55);

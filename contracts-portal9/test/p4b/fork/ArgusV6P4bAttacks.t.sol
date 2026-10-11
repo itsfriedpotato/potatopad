@@ -287,7 +287,7 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
 
     function _pumpAndHoldRun(L memory l, PH memory r) internal {
         r.y = _Y(l);
-        // Lane budgets (burn + liquidity + lock = 42% of income at the default allocation) of B = byBps of Y.
+        // Lane budgets (burn + liquidity = 42% of income at the default allocation) of B = byBps of Y.
         _income(l, (r.y * r.byBps * 100) / (10_000 * 42));
         _next(1);
         r.x = (r.y * r.pumpBps) / 10_000;
