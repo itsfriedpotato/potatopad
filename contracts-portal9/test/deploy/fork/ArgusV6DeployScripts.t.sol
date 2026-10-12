@@ -170,7 +170,9 @@ contract Portal9DeployHarness is Portal9Checker {
             ++hits;
             i += 19;
         }
-        require(hits == 3, "the Portal links ArgusV6LaunchMath at 3 sites (P1d-2 report 7)");
+        // 3 sites at P1d-2 (report 7); 8 since Vesting vault V0 / V2 (checkWiring, validatePayout, emitLaunched,
+        // devLock moved into or added to the library), = the build's `linkReferences` for the Portal.
+        require(hits == 8, "the Portal links ArgusV6LaunchMath at 8 sites (P1d-2 report 7; Vesting vault V0/V2)");
     }
 
     function load() external view returns (Portal9Cfg memory) {
