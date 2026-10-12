@@ -1,0 +1,120 @@
+{
+ "contract": "ArgusV6Portal + ArgusV6LaunchMath dev lock (V4: BadDevLock, DevLockWithoutBuy, the floor split, the exact approval, the beneficiary, the vault's refusal)",
+ "file": "src/ArgusV6Portal.sol",
+ "tests": [
+  "test/p1d/ArgusV6Portal.t.sol",
+  "test/p1d/ArgusV6PortalPermit.t.sol",
+  "test/ia/IAR1Reserved.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "PD1",
+   "desc": "BadDevLock: firstUnlockAfter of a no-lock not checked",
+   "find": "(l.lockBps | l.firstUnlockAfter | l.interval) != 0",
+   "replace": "(l.lockBps | l.interval) != 0"
+  },
+  {
+   "id": "PD2",
+   "desc": "BadDevLock: lockBps of a no-lock not checked",
+   "find": "(l.lockBps | l.firstUnlockAfter | l.interval) != 0",
+   "replace": "(l.firstUnlockAfter | l.interval) != 0"
+  },
+  {
+   "id": "PD3",
+   "desc": "BadDevLock: interval of a no-lock not checked",
+   "find": "(l.lockBps | l.firstUnlockAfter | l.interval) != 0",
+   "replace": "(l.lockBps | l.firstUnlockAfter) != 0"
+  },
+  {
+   "id": "PD4",
+   "desc": "BadDevLock: a lock with lockBps 0 admitted",
+   "find": "(l.lockBps == 0 || l.lockBps > BPS)",
+   "replace": "(l.lockBps > BPS)"
+  },
+  {
+   "id": "PD5",
+   "desc": "BadDevLock: lockBps 10,001 admitted",
+   "find": "(l.lockBps == 0 || l.lockBps > BPS)",
+   "replace": "(l.lockBps == 0 || l.lockBps > BPS + 1)"
+  },
+  {
+   "id": "PD6",
+   "desc": "BadDevLock: lockBps 10,000 (a 100% lock) refused",
+   "find": "(l.lockBps == 0 || l.lockBps > BPS)",
+   "replace": "(l.lockBps == 0 || l.lockBps >= BPS)"
+  },
+  {
+   "id": "PD7",
+   "desc": "DevLockWithoutBuy removed",
+   "find": "        if (l.count != 0 && p.openingBuyQuote == 0) revert DevLockWithoutBuy();\n",
+   "replace": ""
+  },
+  {
+   "id": "PD8",
+   "desc": "step 12: the opening buy goes to the recipient even with a lock",
+   "find": "_swap(c, OPENING, q, locking ? address(this) : p.openingBuyRecipient)",
+   "replace": "_swap(c, OPENING, q, p.openingBuyRecipient)"
+  },
+  {
+   "id": "PD9",
+   "desc": "step 12: the beneficiary is the creator, not openingBuyRecipient",
+   "find": "ArgusV6LaunchMath.devLock(c.token, _w.vestingVault, out, p.openingBuyRecipient, p.devLock)",
+   "replace": "ArgusV6LaunchMath.devLock(c.token, _w.vestingVault, out, c.creator, p.devLock)"
+  },
+  {
+   "id": "PD10",
+   "desc": "devLock: the locked share rounds up (ceil), not floor",
+   "find": "uint256 locked = out * l.lockBps / 10_000;",
+   "replace": "uint256 locked = (out * l.lockBps + 9_999) / 10_000;",
+   "file": "src/libraries/ArgusV6LaunchMath.sol"
+  },
+  {
+   "id": "PD11",
+   "desc": "devLock: the liquid share is not sent (stays in the Portal)",
+   "find": "        if (liquid != 0 && !IERC20(token).transfer(beneficiary, liquid)) revert DevLockTransferFailed();\n",
+   "replace": "",
+   "file": "src/libraries/ArgusV6LaunchMath.sol"
+  },
+  {
+   "id": "PD12",
+   "desc": "devLock: the liquid share is one wei short",
+   "find": "!IERC20(token).transfer(beneficiary, liquid)",
+   "replace": "!IERC20(token).transfer(beneficiary, liquid - 1)",
+   "file": "src/libraries/ArgusV6LaunchMath.sol"
+  },
+  {
+   "id": "PD13",
+   "desc": "devLock: approves the full output, not exactly `locked` (allowance left over)",
+   "find": "IERC20(token).approve(vault, locked)",
+   "replace": "IERC20(token).approve(vault, out)",
+   "file": "src/libraries/ArgusV6LaunchMath.sol"
+  },
+  {
+   "id": "PD14",
+   "desc": "devLock: approves type(uint256).max (allowance never back to 0)",
+   "find": "IERC20(token).approve(vault, locked)",
+   "replace": "IERC20(token).approve(vault, type(uint256).max)",
+   "file": "src/libraries/ArgusV6LaunchMath.sol"
+  },
+  {
+   "id": "PD15",
+   "desc": "devLock: beneficiary 0 passed to the vault (it defaults to the Portal)",
+   "find": "IArgusV6VestingVault(vault).lock(token, locked, beneficiary, l.firstUnlockAfter, l.interval, l.count);",
+   "replace": "IArgusV6VestingVault(vault).lock(token, locked, address(0), l.firstUnlockAfter, l.interval, l.count);",
+   "file": "src/libraries/ArgusV6LaunchMath.sol"
+  },
+  {
+   "id": "PD16",
+   "desc": "devLock: a vault refusal is swallowed instead of reverting the launch",
+   "find": "IArgusV6VestingVault(vault).lock(token, locked, beneficiary, l.firstUnlockAfter, l.interval, l.count);",
+   "replace": "try IArgusV6VestingVault(vault).lock(token, locked, beneficiary, l.firstUnlockAfter, l.interval, l.count) {} catch {}",
+   "file": "src/libraries/ArgusV6LaunchMath.sol"
+  },
+  {
+   "id": "P23r",
+   "desc": "R-POR-8: the Zap is not reserved (portal.json P23, re-anchored after V2 renamed lockVault -> vestingVault)",
+   "find": "|| addr == w.vestingVault || addr == w.basketFactory || addr == w.zap",
+   "replace": "|| addr == w.vestingVault || addr == w.basketFactory"
+  }
+ ]
+}

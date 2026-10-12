@@ -2,7 +2,9 @@
 pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import {ArgusV6VestingVault} from "../../src/ArgusV6VestingVault.sol";
 import {IArgusV6VestingVault} from "../../src/interfaces/IArgusV6VestingVault.sol";
 import {MockERC20D, MockBlocklistToken} from "../p1a/mocks/MockTokens.sol";
@@ -202,6 +204,13 @@ contract ArgusV6VestingVaultTest is Test {
             abi.encodeWithSelector(IArgusV6VestingVault.EndTooFar.selector, 1825 * DAY + 1, 1825 * DAY)
         );
         vault.checkSchedule(1825 * DAY + 1, 0, 1);
+        // V4 (mutant VV53): the END rule itself at one second past 5 years, with tranches (for type (a) the
+        // `firstUnlockAfter` pre-check answers first, with the same data), and exactly 5 years with tranches.
+        vm.expectRevert(
+            abi.encodeWithSelector(IArgusV6VestingVault.EndTooFar.selector, 1825 * DAY + 1, 1825 * DAY)
+        );
+        vault.checkSchedule(1824 * DAY + 1, DAY, 2);
+        vault.checkSchedule(1824 * DAY, DAY, 2);
         vm.expectRevert(
             abi.encodeWithSelector(
                 IArgusV6VestingVault.EndTooFar.selector, 1800 * DAY + 259 * 365 days, 1825 * DAY
@@ -213,6 +222,12 @@ contract ArgusV6VestingVaultTest is Test {
             abi.encodeWithSelector(IArgusV6VestingVault.EndTooFar.selector, type(uint256).max, 1825 * DAY)
         );
         vault.checkSchedule(type(uint256).max, 0, 1);
+        // V4 (mutant VV48): with tranches, `firstUnlockAfter + (count - 1) * interval` would overflow; the pre-check
+        // refuses first, with the argument itself, not a Panic.
+        vm.expectRevert(
+            abi.encodeWithSelector(IArgusV6VestingVault.EndTooFar.selector, type(uint256).max, 1825 * DAY)
+        );
+        vault.checkSchedule(type(uint256).max, DAY, 2);
     }
 
     function test_limits_amountAtLeastCount() public {
@@ -322,6 +337,11 @@ contract ArgusV6VestingVaultTest is Test {
         assertEq(vault.lockedTotal(address(token)), 400);
         // An all-empty batch returns 0 and does not revert.
         assertEq(vault.releaseMany(ids), 0);
+        // V4 (mutant VV18): and a skipped id is truly skipped: no zero transfer, no `Released(0)` for indexers.
+        vm.recordLogs();
+        assertEq(vault.releaseMany(ids), 0);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(logs.length, 0, "an empty batch emits nothing");
     }
 
     // ================================================================ sweep (the Safe only, surplus only, re-read)
@@ -429,6 +449,7 @@ contract ArgusV6VestingVaultTest is Test {
         // The inner call was attempted and REFUSED by the guard; exactly one lock exists, credited once.
         assertTrue(rnt.attempted());
         assertFalse(rnt.innerOk());
+        _assertGuardRefused(rnt);
         assertEq(vault.lockCount(), 1);
         assertEq(vault.getLock(id).amount, 1_000);
         assertEq(vault.lockedTotal(address(rnt)), 1_000);
@@ -447,8 +468,82 @@ contract ArgusV6VestingVaultTest is Test {
         vault.release(id);
         assertTrue(rnt.attempted());
         assertFalse(rnt.innerOk(), "the guard refused the nested release");
+        _assertGuardRefused(rnt);
         assertEq(rnt.balanceOf(BOB), 1_000, "paid exactly once");
         assertEq(vault.lockedTotal(address(rnt)), 0);
+    }
+
+    /// @dev V4 (mutants VV55-VV58): the nested call was refused BY THE GUARD. `innerOk == false` alone is not enough:
+    ///      without `nonReentrant` a nested `release` still fails (`NothingToRelease`, `released` is already written)
+    ///      and a nested `lock` fails on the token's own allowance.
+    function _assertGuardRefused(MockReentrantToken rnt) internal view {
+        assertEq(
+            rnt.innerRevert(),
+            abi.encodeWithSelector(ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector),
+            "refused by nonReentrant"
+        );
+    }
+
+    /// @dev A reentrant token with ALICE's 1,000-unit type (a) lock for BOB, vested.
+    function _reentrantVested() internal returns (MockReentrantToken rnt, uint256 id) {
+        rnt = new MockReentrantToken();
+        rnt.mint(ALICE, 10_000);
+        vm.startPrank(ALICE);
+        rnt.approve(address(vault), type(uint256).max);
+        id = vault.lock(address(rnt), 1_000, BOB, uint32(10 * DAY), 0, 1);
+        vm.stopPrank();
+        vm.warp(block.timestamp + 10 * DAY);
+    }
+
+    /// @notice V4 (VV57): `releaseMany` re-entered from inside its own transfer is refused by the guard (unguarded, the
+    ///         nested batch would succeed and return 0).
+    function test_reentrantToken_releaseManyInsideReleaseManyIsRefused() public {
+        (MockReentrantToken rnt, uint256 id) = _reentrantVested();
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = id;
+        rnt.setReenter(address(vault), abi.encodeCall(IArgusV6VestingVault.releaseMany, (ids)));
+        assertEq(vault.releaseMany(ids), 1_000);
+        assertTrue(rnt.attempted());
+        assertFalse(rnt.innerOk());
+        _assertGuardRefused(rnt);
+        assertEq(rnt.balanceOf(BOB), 1_000, "paid exactly once");
+    }
+
+    /// @notice V4 (VV58): `sweep` re-entered from inside its own transfer is refused by the guard, before the sweeper
+    ///         check (unguarded, the nested call would fail `NotSweeper` instead).
+    function test_reentrantToken_sweepInsideSweepIsRefused() public {
+        (MockReentrantToken rnt,) = _reentrantVested();
+        rnt.mint(address(vault), 500); // surplus
+        rnt.setReenter(address(vault), abi.encodeCall(IArgusV6VestingVault.sweep, (address(rnt), SAFE, 1)));
+        vm.prank(SAFE);
+        vault.sweep(address(rnt), SAFE, 100);
+        assertTrue(rnt.attempted());
+        assertFalse(rnt.innerOk());
+        _assertGuardRefused(rnt);
+        assertEq(rnt.balanceOf(SAFE), 100);
+        assertEq(vault.sweepable(address(rnt)), 400);
+    }
+
+    /// @notice V4 (VV11): checks-effects-interactions in `release`, observed from inside the transfer: by the time the
+    ///         token moves, `released` and `lockedTotal` are already written (views are not guarded, so a token hook
+    ///         sees exactly what is stored).
+    function test_release_effectsAreWrittenBeforeTheTransfer() public {
+        MockReentrantToken rnt = new MockReentrantToken();
+        rnt.mint(ALICE, 10_000);
+        vm.startPrank(ALICE);
+        rnt.approve(address(vault), type(uint256).max);
+        uint256 id = vault.lock(address(rnt), 1_000, BOB, uint32(DAY), uint32(DAY), 7); // 7 daily tranches
+        vm.stopPrank();
+        vm.warp(T0 + DAY); // the first tranche: 142
+        rnt.setReenter(address(vault), abi.encodeCall(IArgusV6VestingVault.releasable, (id)));
+        assertEq(vault.release(id), 142);
+        assertTrue(rnt.innerOk());
+        assertEq(abi.decode(rnt.innerRevert(), (uint256)), 0, "released was written before the transfer");
+        vm.warp(T0 + 7 * DAY); // the rest
+        rnt.setReenter(address(vault), abi.encodeCall(vault.lockedTotal, (address(rnt))));
+        assertEq(vault.release(id), 858);
+        assertTrue(rnt.innerOk());
+        assertEq(abi.decode(rnt.innerRevert(), (uint256)), 0, "lockedTotal was written before the transfer");
     }
 
     function test_blocklistingToken_releaseBlocksAndRecovers() public {

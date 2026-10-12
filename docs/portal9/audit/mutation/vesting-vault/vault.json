@@ -1,0 +1,360 @@
+{
+ "contract": "ArgusV6VestingVault (V4: release math, the re-read, beneficiary, measured delta, lockedTotal, sweep, every checkSchedule edge, nonReentrant)",
+ "file": "src/ArgusV6VestingVault.sol",
+ "tests": [
+  "test/vault/ArgusV6VestingVault.t.sol",
+  "test/vault/ArgusV6VestingVaultFuzz.t.sol",
+  "test/vault/ArgusV6VestingVaultInvariant.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "VV1",
+   "desc": "vested: the first tranche vests one second late (t <= firstUnlock is still 0)",
+   "find": "if (t < first) return 0;",
+   "replace": "if (t <= first) return 0;"
+  },
+  {
+   "id": "VV2",
+   "desc": "vested: tranche count off by one (n = (t - first) / interval, no `1 +`)",
+   "find": "uint256 n = count == 1 ? 1 : 1 + (t - first) / l.interval;",
+   "replace": "uint256 n = count == 1 ? 1 : (t - first) / l.interval;"
+  },
+  {
+   "id": "VV3",
+   "desc": "vested: type (a) never vests (n = 0 for count 1)",
+   "find": "uint256 n = count == 1 ? 1 : 1 + (t - first) / l.interval;",
+   "replace": "uint256 n = count == 1 ? 0 : 1 + (t - first) / l.interval;"
+  },
+  {
+   "id": "VV4",
+   "desc": "vested: the last tranche pays the floored share, not the exact remainder (dust stranded)",
+   "find": "if (n >= count) return amount;",
+   "replace": "if (n >= count) return amount * (count - 1) / count + amount / count;"
+  },
+  {
+   "id": "VV5",
+   "desc": "vested: past the last tranche no cap (amount * n / count grows beyond amount)",
+   "find": "if (n >= count) return amount;\n",
+   "replace": "if (n == count) return amount;\n"
+  },
+  {
+   "id": "VV6",
+   "desc": "vested: the cap at n == count only from n > count",
+   "find": "if (n >= count) return amount;",
+   "replace": "if (n > count) return amount;",
+   "equivalent": "at n == count the fall-through returns amount * count / count, which is exactly amount (amount * count is a multiple of count, no rounding), so both branches agree on every n."
+  },
+  {
+   "id": "VV7",
+   "desc": "vested: tranches round up (ceil) instead of floor",
+   "find": "return amount * n / count; // amount < 2^128",
+   "replace": "return (amount * n + count - 1) / count; // amount < 2^128"
+  },
+  {
+   "id": "VV8",
+   "desc": "releasable: does not subtract what was released",
+   "find": "        return _vested(l, block.timestamp) - l.released;\n    }\n\n    /// @inheritdoc IArgusV6VestingVault\n    function vestedAt",
+   "replace": "        return _vested(l, block.timestamp);\n    }\n\n    /// @inheritdoc IArgusV6VestingVault\n    function vestedAt"
+  },
+  {
+   "id": "VV9",
+   "desc": "vestedAt: ignores t (answers at block.timestamp)",
+   "find": "        return _vested(l, t);\n",
+   "replace": "        return _vested(l, block.timestamp);\n"
+  },
+  {
+   "id": "VV10",
+   "desc": "releasable: the unknown-id guard removed (panics on an unknown id instead of answering 0)",
+   "find": "        if (l.beneficiary == address(0)) return 0;\n        return _vested(l, block.timestamp) - l.released;",
+   "replace": "        return _vested(l, block.timestamp) - l.released;"
+  },
+  {
+   "id": "VV11",
+   "desc": "release: `released` written AFTER the transfer (checks-effects-interactions broken)",
+   "find": "        l.released = releasedTotal;\n        uint256 newTotal = lockedTotal[token] - amt;\n        lockedTotal[token] = newTotal;\n\n        IERC20(token).safeTransfer(b, amt);\n",
+   "replace": "        uint256 newTotal = lockedTotal[token] - amt;\n        lockedTotal[token] = newTotal;\n\n        IERC20(token).safeTransfer(b, amt);\n        l.released = releasedTotal;\n"
+  },
+  {
+   "id": "VV12",
+   "desc": "release: `released` never written (a lock pays again and again)",
+   "find": "        l.released = releasedTotal;\n",
+   "replace": ""
+  },
+  {
+   "id": "VV13",
+   "desc": "release: lockedTotal not decreased",
+   "find": "uint256 newTotal = lockedTotal[token] - amt;",
+   "replace": "uint256 newTotal = lockedTotal[token];"
+  },
+  {
+   "id": "VV14",
+   "desc": "release: lockedTotal decreased by one wei less than paid",
+   "find": "uint256 newTotal = lockedTotal[token] - amt;",
+   "replace": "uint256 newTotal = lockedTotal[token] - amt + 1;"
+  },
+  {
+   "id": "VV15",
+   "desc": "release: the post-transfer re-read removed",
+   "find": "        if (bal < newTotal) revert BalanceBelowLocked(bal, newTotal);\n",
+   "replace": ""
+  },
+  {
+   "id": "VV16",
+   "desc": "release: pays the caller instead of the beneficiary",
+   "find": "IERC20(token).safeTransfer(b, amt);",
+   "replace": "IERC20(token).safeTransfer(msg.sender, amt);"
+  },
+  {
+   "id": "VV17",
+   "desc": "release: the unknown-id skip removed (releaseMany with an unknown id panics)",
+   "find": "        if (b == address(0)) return 0;\n",
+   "replace": ""
+  },
+  {
+   "id": "VV18",
+   "desc": "release: a zero release is not skipped (transfer of 0 and a Released(0) event)",
+   "find": "        if (amt == 0) return 0;\n",
+   "replace": ""
+  },
+  {
+   "id": "VV19",
+   "desc": "release(): NothingToRelease removed (a no-op release succeeds)",
+   "find": "        if (amount == 0) revert NothingToRelease(id);\n",
+   "replace": ""
+  },
+  {
+   "id": "VV20",
+   "desc": "lock: beneficiary 0 is kept as 0 (no default to msg.sender)",
+   "find": "address b = beneficiary == address(0) ? msg.sender : beneficiary;",
+   "replace": "address b = beneficiary;"
+  },
+  {
+   "id": "VV21",
+   "desc": "lock: beneficiary 0 defaults to tx.origin instead of msg.sender",
+   "find": "address b = beneficiary == address(0) ? msg.sender : beneficiary;",
+   "replace": "address b = beneficiary == address(0) ? tx.origin : beneficiary;"
+  },
+  {
+   "id": "VV22",
+   "desc": "lock: the vault itself accepted as beneficiary",
+   "find": "        if (b == address(this)) revert BeneficiaryIsVault();\n",
+   "replace": ""
+  },
+  {
+   "id": "VV23",
+   "desc": "lock: credits the amount argument, not the measured delta",
+   "find": "uint256 received = real - before;",
+   "replace": "uint256 received = amount;"
+  },
+  {
+   "id": "VV24",
+   "desc": "lock: NothingReceived removed",
+   "find": "        if (real <= before) revert NothingReceived();\n",
+   "replace": ""
+  },
+  {
+   "id": "VV25",
+   "desc": "lock: AmountTooLarge also refuses exactly type(uint128).max",
+   "find": "if (received > type(uint128).max) revert AmountTooLarge(received);",
+   "replace": "if (received >= type(uint128).max) revert AmountTooLarge(received);"
+  },
+  {
+   "id": "VV26",
+   "desc": "lock: AmountTooLarge removed (the uint128 cast truncates)",
+   "find": "        if (received > type(uint128).max) revert AmountTooLarge(received);\n",
+   "replace": ""
+  },
+  {
+   "id": "VV27",
+   "desc": "lock: AmountBelowCount also refuses received == count",
+   "find": "if (received < count) revert AmountBelowCount(received, count);",
+   "replace": "if (received <= count) revert AmountBelowCount(received, count);"
+  },
+  {
+   "id": "VV28",
+   "desc": "lock: lockedTotal credited with the amount argument (fee-on-transfer overstates it)",
+   "find": "lockedTotal[token] += received;",
+   "replace": "lockedTotal[token] += amount;"
+  },
+  {
+   "id": "VV29",
+   "desc": "lock: lockedTotal not credited",
+   "find": "        lockedTotal[token] += received;\n",
+   "replace": ""
+  },
+  {
+   "id": "VV30",
+   "desc": "lock: firstUnlock absolute = firstUnlockAfter (not relative to block.timestamp)",
+   "find": "uint64 firstUnlock = uint64(block.timestamp + firstUnlockAfter);",
+   "replace": "uint64 firstUnlock = uint64(firstUnlockAfter);"
+  },
+  {
+   "id": "VV31",
+   "desc": "lock: indexed under the depositor instead of the beneficiary",
+   "find": "_byBeneficiary[b].add(id);",
+   "replace": "_byBeneficiary[msg.sender].add(id);"
+  },
+  {
+   "id": "VV32",
+   "desc": "sweep: the sweepable bound removed",
+   "find": "        if (amount > free) revert ExceedsSweepable(amount, free);\n",
+   "replace": ""
+  },
+  {
+   "id": "VV33",
+   "desc": "sweep: the bound admits one wei of the locks",
+   "find": "if (amount > free) revert ExceedsSweepable(amount, free);",
+   "replace": "if (amount > free + 1) revert ExceedsSweepable(amount, free);"
+  },
+  {
+   "id": "VV34",
+   "desc": "sweep: the post-transfer re-read removed",
+   "find": "        if (after_ < floor_) revert BalanceBelowLocked(after_, floor_);\n",
+   "replace": ""
+  },
+  {
+   "id": "VV35",
+   "desc": "sweep: the re-read is stale (balance before the transfer)",
+   "find": "        uint256 floor_ = lockedTotal[token];\n        IERC20(token).safeTransfer(to, amount);\n        uint256 after_ = IERC20(token).balanceOf(address(this));\n",
+   "replace": "        uint256 floor_ = lockedTotal[token];\n        uint256 after_ = IERC20(token).balanceOf(address(this)) - amount;\n        IERC20(token).safeTransfer(to, amount);\n"
+  },
+  {
+   "id": "VV36",
+   "desc": "sweep: anyone may sweep",
+   "find": "        if (msg.sender != sweeper) revert NotSweeper(msg.sender);\n",
+   "replace": ""
+  },
+  {
+   "id": "VV37",
+   "desc": "sweepable: the whole balance, locks included",
+   "find": "return bal > floor_ ? bal - floor_ : 0;",
+   "replace": "return bal;"
+  },
+  {
+   "id": "VV38",
+   "desc": "checkSchedule: count 0 admitted",
+   "find": "if (count == 0 || count > MAX_COUNT) revert CountOutOfRange(count);",
+   "replace": "if (count > MAX_COUNT) revert CountOutOfRange(count);"
+  },
+  {
+   "id": "VV39",
+   "desc": "checkSchedule: count == MAX_COUNT (260) refused",
+   "find": "count > MAX_COUNT) revert",
+   "replace": "count >= MAX_COUNT) revert"
+  },
+  {
+   "id": "VV40",
+   "desc": "checkSchedule: count MAX_COUNT + 1 (261) admitted",
+   "find": "count > MAX_COUNT) revert",
+   "replace": "count > MAX_COUNT + 1) revert"
+  },
+  {
+   "id": "VV41",
+   "desc": "checkSchedule: count 1 with an interval admitted",
+   "find": "            if (interval != 0) revert IntervalOutOfRange(interval);\n",
+   "replace": ""
+  },
+  {
+   "id": "VV42",
+   "desc": "checkSchedule: interval == MIN_INTERVAL (1 day) refused",
+   "find": "interval < MIN_INTERVAL ||",
+   "replace": "interval <= MIN_INTERVAL ||"
+  },
+  {
+   "id": "VV43",
+   "desc": "checkSchedule: interval MIN_INTERVAL - 1 admitted",
+   "find": "interval < MIN_INTERVAL ||",
+   "replace": "interval < MIN_INTERVAL - 1 ||"
+  },
+  {
+   "id": "VV44",
+   "desc": "checkSchedule: interval == MAX_INTERVAL (365 days) refused",
+   "find": "interval > MAX_INTERVAL) revert",
+   "replace": "interval >= MAX_INTERVAL) revert"
+  },
+  {
+   "id": "VV45",
+   "desc": "checkSchedule: interval MAX_INTERVAL + 1 admitted",
+   "find": "interval > MAX_INTERVAL) revert",
+   "replace": "interval > MAX_INTERVAL + 1) revert"
+  },
+  {
+   "id": "VV46",
+   "desc": "checkSchedule: firstUnlockAfter == MIN_FIRST_UNLOCK (1 day) refused",
+   "find": "if (firstUnlockAfter < MIN_FIRST_UNLOCK)",
+   "replace": "if (firstUnlockAfter <= MIN_FIRST_UNLOCK)"
+  },
+  {
+   "id": "VV47",
+   "desc": "checkSchedule: firstUnlockAfter MIN_FIRST_UNLOCK - 1 admitted",
+   "find": "if (firstUnlockAfter < MIN_FIRST_UNLOCK)",
+   "replace": "if (firstUnlockAfter < MIN_FIRST_UNLOCK - 1)"
+  },
+  {
+   "id": "VV48",
+   "desc": "checkSchedule: the pre-check firstUnlockAfter > MAX_END removed (an absurd argument overflows instead of EndTooFar)",
+   "find": "        if (firstUnlockAfter > MAX_END) revert EndTooFar(firstUnlockAfter, MAX_END);\n",
+   "replace": ""
+  },
+  {
+   "id": "VV49",
+   "desc": "checkSchedule: firstUnlockAfter == MAX_END refused by the pre-check",
+   "find": "if (firstUnlockAfter > MAX_END)",
+   "replace": "if (firstUnlockAfter >= MAX_END)"
+  },
+  {
+   "id": "VV50",
+   "desc": "checkSchedule: end == MIN_END (7 days) refused",
+   "find": "if (end < MIN_END)",
+   "replace": "if (end <= MIN_END)"
+  },
+  {
+   "id": "VV51",
+   "desc": "checkSchedule: end MIN_END - 1 admitted",
+   "find": "if (end < MIN_END)",
+   "replace": "if (end < MIN_END - 1)"
+  },
+  {
+   "id": "VV52",
+   "desc": "checkSchedule: end == MAX_END (1,825 days) refused",
+   "find": "if (end > MAX_END)",
+   "replace": "if (end >= MAX_END)"
+  },
+  {
+   "id": "VV53",
+   "desc": "checkSchedule: end MAX_END + 1 admitted",
+   "find": "if (end > MAX_END)",
+   "replace": "if (end > MAX_END + 1)"
+  },
+  {
+   "id": "VV54",
+   "desc": "checkSchedule: end counts count tranches after the first, not count - 1",
+   "find": "uint256 end = firstUnlockAfter + (count - 1) * interval;",
+   "replace": "uint256 end = firstUnlockAfter + count * interval;"
+  },
+  {
+   "id": "VV55",
+   "desc": "lock: nonReentrant removed",
+   "find": "        external\n        nonReentrant\n        returns (uint256 id)\n",
+   "replace": "        external\n        returns (uint256 id)\n"
+  },
+  {
+   "id": "VV56",
+   "desc": "release: nonReentrant removed",
+   "find": "function release(uint256 id) external nonReentrant returns",
+   "replace": "function release(uint256 id) external returns"
+  },
+  {
+   "id": "VV57",
+   "desc": "releaseMany: nonReentrant removed",
+   "find": "function releaseMany(uint256[] calldata ids) external nonReentrant returns",
+   "replace": "function releaseMany(uint256[] calldata ids) external returns"
+  },
+  {
+   "id": "VV58",
+   "desc": "sweep: nonReentrant removed",
+   "find": "function sweep(address token, address to, uint256 amount) external nonReentrant {",
+   "replace": "function sweep(address token, address to, uint256 amount) external {"
+  }
+ ]
+}
