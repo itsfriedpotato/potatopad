@@ -25,14 +25,16 @@ and the source is cited next to it:
 
 Anything no source decides is marked **OPEN**, with its owner. Draft UI copy is marked **draft**.
 
-**Two values are being re-measured right now (C10, another window).** They are named values here. Read today's figure
-as **pending C10**:
+**C10 ruled 2026-10-12, commit `3339d39f`** (`portal9/vesting-vault`, "Vesting vault: bond-read reserve 187,000
+(C10)"; spec v2.30 §0.22 A row C10 and register DR-C-90 on that branch). The re-measure landed after this branch was cut,
+so `src/ArgusV6TaxHook.sol:101` **at this commit (`dfbe2b19`) still reads 186,000**. The figures below are the ruled
+ones, from `3339d39f:contracts-portal9/src/ArgusV6TaxHook.sol:103`. Keep them as named values:
 
 | Name | Today's figure | Where it comes from | Status |
 |---|---|---|---|
-| `BOND_READ_RESERVE` | **186,000** gas | `src/ArgusV6TaxHook.sol:101` (Delta D1 I14) | **pending C10**: `test_fork_BondLatchGasSweep_tailCost` fails at 19.83% margin (worst tail 155,214; 186,257 needed for 20%). Re-measured at the audited commit (spec §0.22 D, C10) |
-| `PORTAL9_BOND_READ_HEADROOM` (the site's) | **786,000** gas = `BOND_READ_GAS` 600,000 (`src/ArgusV6TaxHook.sol:96`) + `BOND_READ_RESERVE` | spec §6.15 (R-MCAP-7 text, "v2.29 (Delta D1 I14)"); spec §0.20 table note; register DR-C-54 ("Follow-up") | **pending C10** (derived from `BOND_READ_RESERVE`) |
-| The latch threshold (a swap below it skips the bond read) | about **522,500** (buy) / **525,000** (sell) gas | spec §6.15, §15 "Live-USD bond" | **pending C10** (derived) |
+| `BOND_READ_RESERVE` | **187,000** gas (was 186,000, Delta D1 I14) | `3339d39f:contracts-portal9/src/ArgusV6TaxHook.sol:103` | **C10 ruled 2026-10-12, commit `3339d39f`**: worst tail over 24 CREATE2 layouts, both token orderings, 155,214 (token = currency1; 154,884 as currency0) × 1.2 = 186,257, rounded up to the next 1,000 (commit message; register DR-C-90 on `portal9/vesting-vault`) |
+| `PORTAL9_BOND_READ_HEADROOM` (the site's) | **787,000** gas = `BOND_READ_GAS` 600,000 (`3339d39f:contracts-portal9/src/ArgusV6TaxHook.sol:96`) + `BOND_READ_RESERVE` 187,000 | register DR-C-90 ("Consequences": "The site headroom … = **787,000** (was 786,000; site port)") and spec v2.30 §0.22 A row C10, both on `portal9/vesting-vault`; formula spec §6.15 | **C10 ruled 2026-10-12, commit `3339d39f`** (derived) |
+| The latch threshold (a swap below it skips the bond read) | about **525,000** gas, buy and sell (was ~522,500 buy / 525,000 sell at 186,000, spec §6.15) | register DR-C-90 on `portal9/vesting-vault`: "A swap below ~525,000 gas (buy and sell) skips the read" | **C10 ruled 2026-10-12, commit `3339d39f`** (derived) |
 
 ## 1. What changed in the contracts the site talks to since PR #144
 
@@ -229,17 +231,17 @@ because a vault refusal bubbles up through the launch (Appendix A, "Where the re
 - **Site rule:** read `identityKeyOf(token)` on every render of the token page. While it is non-zero, **hide "apply for
   takeover"** (`DELTA_D1.md` "Follow-ups", I11; spec §0.21 "Not done by this branch").
 
-### 1.7 The bond headroom (pending C10)
+### 1.7 The bond headroom (C10 ruled 2026-10-12, commit `3339d39f`)
 
 - The site's trade gas limit is `estimate × 12/10 + PORTAL9_BOND_READ_HEADROOM` (`[SITE]
   ark-web/lib/portal9Trade.ts:393`, as cited in spec §6.15).
-- `PORTAL9_BOND_READ_HEADROOM = BOND_READ_GAS + BOND_READ_RESERVE` = 600,000 + 186,000 = **786,000 (pending C10)**.
-  PR #144 still has 660,000, the old reserve (`DELTA_D1.md` "Follow-ups", I14).
+- `PORTAL9_BOND_READ_HEADROOM = BOND_READ_GAS + BOND_READ_RESERVE` = 600,000 + 187,000 = **787,000 (C10 ruled 2026-10-12, commit
+  `3339d39f`; register DR-C-90)**. PR #144 still has 660,000, the pre-D1 reserve (`DELTA_D1.md` "Follow-ups", I14).
 - PR #144 adds the headroom only where the hook can read the oracle: an unbonded launch on a non-USD quote, which
   includes every basket (`[SITE] ark-web/lib/portal9Trade.ts:395-398`). Keep that rule.
-- **Make it a named value, derived from the two contract constants, and never a literal.** C10 may change
-  `BOND_READ_RESERVE` (§0).
-- Why it matters: a swap sent with less than about 522,500 / 525,000 gas (pending C10) skips the bond read, so the
+- **Make it a named value, derived from the two contract constants, and never a literal.** C10 changed
+  `BOND_READ_RESERVE` once already (186,000 → 187,000, §0); the regeneration window re-measures at the audited commit.
+- Why it matters: a swap sent with less than about 525,000 gas, buy or sell (C10 ruled 2026-10-12, commit `3339d39f`; DR-C-90), skips the bond read, so the
   bonded badge can lag. That lag is an accepted risk (I7, no `confirmBond()`; spec §15 "Live-USD bond"). "The Argus
   site's swaps carry enough gas to latch" (§15) holds only with the headroom above.
 - "Bonded" is shown only while it is true (spec §8.1).
@@ -547,19 +549,36 @@ otherwise the indexes can stop silently (the DR-OPS-27 risk).
   note).
 
 **The disclosure.** §15 said "Monitor it, and disclose it if it is ever enabled on Arc", and it is now enabled. M ruled
-on 2026-10-12 (C9) that the site discloses it. **The final text is in `docs/portal9/DISCLOSURES.md`**, being written in
-another window. It is not at this commit. Do not write your own wording.
+on 2026-10-12 (C9) that the site discloses it ("disclose and monitor"). **The wording below is final**: D-1 of
+`docs/portal9/DISCLOSURES.md` on `portal9/vesting-vault` (added in `7a047eeb`, read at `256b3821` with `git -C
+~/argus/p9-vesting show portal9/vesting-vault:docs/portal9/DISCLOSURES.md`). It is not at this commit. Quoted verbatim;
+DISCLOSURES.md lets the site shorten a text but it "must keep its facts". Do not write your own wording.
+
+**D-1. Uniswap's protocol fee is switched on for Arc** (final text, verbatim):
+
+> Portal 9 pools run on Uniswap v4. Uniswap v4 has its own "protocol fee", which Argus does not control and cannot
+> turn off. On Arc it is switched on: since 5 October 2026 a fee controller can charge up to 0.1% of each swap, per
+> direction, on any Uniswap v4 pool on Arc, including Argus pools. It has already set fees between 0.0125% and 0.1% on
+> some Arc pools. If it sets one on a Portal 9 pool:
+> - **when you buy**, the protocol fee is charged on top of the token's buy tax: you receive slightly fewer tokens
+>   (about 0.1% fewer at the maximum), and the creator's tax is unchanged;
+> - **when you sell**, the protocol fee is taken from the tokens you sell before the swap, so you receive slightly
+>   less, and the tax paid to the creator and holders is slightly smaller.
+>
+> The protocol fee is collected by that fee controller, not by Argus, the creator or holders. Argus monitors Arc for
+> protocol-fee changes on Portal 9 and Portal 8 pools.
 
 **Where the site shows it** (each place is tied to the spec item it extends). The final placement is set with the text
-in DISCLOSURES.md (**OPEN: M** until then):
+in DISCLOSURES.md, which gives the text for "the site and the launch docs" but names no page. The places below are
+this spec's proposal (**OPEN: M / Potato**):
 
-| Place | Why there | Content (final text: DISCLOSURES.md) |
+| Place | Why there | Content (final text: D-1 above) |
 |---|---|---|
 | **Trade panel, buy and sell** | Spec §8.1 "Trading UI": the panel "shows the trade's tax and the surcharge schedule". The protocol fee is part of a trade's cost | buy: may be charged on top of the tax; sell: may reduce what the seller receives and the creator's tax |
 | **Launch form, at the tax settings** | The creator sets the taxes (spec §8.1 "Launch UI"), and a sell-side protocol fee shrinks the creator's tax base | the creator-side effect |
 | **Token page fee details** | Where the taxes are shown to holders | the same two lines |
 
-**Optional live read** (**OPEN: M**, who owns the monitoring under C9). The site could read the pool's current fee
+**Optional live read** (**OPEN: Potato / M**). The monitoring itself is the keeper's: DISCLOSURES.md D-1 "Monitoring (owner: the keeper)", an alert on every `ProtocolFeeUpdated` for a Portal 9 or Portal 8 pool. The site could read the pool's current fee
 with `PoolManager.getSlot0(poolId)`, which returns `protocolFee` packed as `oneForZero << 12 | zeroForOne` in pips, and
 `protocolFeeController()`. The fork test reads both
 (`contracts-portal9/test/p1d/fork/ArgusV6P1dFork.t.sol:708`, `:714`, `:726`). The disclosure must not depend on that
@@ -639,8 +658,8 @@ Token page and vault:
 - [ ] "Apply for takeover" hidden while `identityKeyOf(token) != 0` (§1.6, §2.5).
 
 Trading and disclosures:
-- [ ] `PORTAL9_BOND_READ_HEADROOM` = `BOND_READ_GAS + BOND_READ_RESERVE`, a named value, 786,000 pending C10 (§1.7).
-- [ ] The protocol-fee disclosure in the trade panel, launch form and token page, with the text from DISCLOSURES.md
+- [ ] `PORTAL9_BOND_READ_HEADROOM` = `BOND_READ_GAS + BOND_READ_RESERVE`, a named value, 787,000 (C10 ruled 2026-10-12, commit `3339d39f`) (§1.7).
+- [ ] The protocol-fee disclosure in the trade panel, launch form and token page, with the final D-1 text
   (§4).
 - [ ] Every error in Appendix A decoded to a message.
 
@@ -661,9 +680,9 @@ Each item is open at this commit. Nothing here is decided.
 |---|---|---|---|
 | O1 | Record the G5 ruling (the site becomes a spec for Potato). Its text is not in the repo | M | this window's brief; `POTATO_HANDOFF.md` (0.5) row 13 |
 | O2 | The texts of SITE-30/31 and SITE-50/51/53, or a confirmation of the mapping in §3.2 / §3.3 | M | `POTATO_HANDOFF.md` (0.5) row 13 |
-| O3 | **C10**: `BOND_READ_RESERVE` (186,000 today) and everything derived from it: the site headroom 786,000 and the ~522,500 / 525,000 latch threshold | M; re-measured in the regeneration window | spec §0.22 D, C10 |
+| ~~O3~~ | ~~**C10**: `BOND_READ_RESERVE` and everything derived from it~~ **CLOSED: C10 ruled 2026-10-12, commit `3339d39f`**: reserve 187,000, headroom 787,000, latch threshold ~525,000 (§0, §1.7) | M (ruled) | `portal9/vesting-vault` `3339d39f`; register DR-C-90 there |
 | O4 | **C1**: the regenerated ABIs, predicted addresses and manifest (`.line.VestingVault`, `.line.LaunchMath`, …); M approves the config hash (DEPLOY-15) | the dev team, then M | spec §0.22 D, C1; `docs/portal9/V5.md` §8 |
-| O5 | **C9**: the protocol-fee disclosure text and its final placement (`docs/portal9/DISCLOSURES.md`, another window); whether the site reads the live fee; who monitors | M | spec §0.22 D, C9; §15 |
+| O5 | **C9**: ~~the disclosure text~~ (final: D-1, §4) and ~~who monitors~~ (the keeper, D-1); still open: the placement (§4 proposes three places) and whether the site reads the live fee | M / Potato | spec §0.22 D, C9; DISCLOSURES.md D-1 on `portal9/vesting-vault` |
 | O6 | The E19 details no ruling covers: the share slider's default; date or duration input for type (a); requiring a real `minTokensOut` with a dev lock; whether the badge shows `lockedTotal`; the fully-released badge wording; Release on the token page for any visitor; spam-lock filtering beyond pagination | Potato (the badge items with M) | §2.1–§2.3 |
 | O7 | The wording of the "fixed forever" warning, and of every message in Appendix A (all draft) | Potato; M where it is a disclosure (E4) | §2.1; Appendix A |
 | O8 | **G4**: the identity signer arrangement. It conflicts with DR-OPS-01's option A, and it blocks signer-log reconciliation and the cold-key rule | Potato | spec §0.22 D, C8; `POTATO_HANDOFF.md` (0.5) row 6 |
@@ -689,8 +708,8 @@ something the port must **not** inherit.
 | X5 | Reads `laneBudget(4)` ("Lock") on the token page | No fifth lane (`src/types/ArgusV6Types.sol:21-26`) | `ark-web/lib/portal9LaneBudgets.ts:4` |
 | X6 | `Launched` and the escrow's `Bound` with `uint16[5]`: wrong topic0s | `Launched` `0xbeab4017…4a4c`; `Bound` changed too (`LANE_REMOVAL.md` §6) | `ark-web/lib/portal9EventCatalog.ts:61`, `:181`; `ark-web/lib/portal9Indexer.ts:6`; `ark-web/lib/portal9LaunchCompanions.ts:7` |
 | X7 | The catalogue is "106 pairs over 18 contracts" and has no vault; its test pins it to the ref's pre-lane-removal `contracts-portal9/src` | The vault's three events are new; the count changes (§1.8, §3.5) | `ark-web/lib/portal9EventIndexer.ts:10`; `ark-web/lib/portal9EventCatalog.test.ts:21` |
-| X8 | `PORTAL9_BOND_READ_HEADROOM = 660_000n` (the comment says reserve 60k) | 786,000 = 600,000 + 186,000, **pending C10** (§1.7) | `ark-web/lib/portal9Trade.ts:389-393` |
-| X9 | The protocol-fee line is shown **only when the pool's live `protocolFee` ≠ 0**, with the pre-C9 text | Enabled on Arc since block 24,430,314, and settable on any pool at any time; M ruled a disclosure, final text in DISCLOSURES.md (§4) | `ark-web/lib/portal9TradeCopy.ts:31-39`; `ark-web/app/portal9/token/[address]/TradeControls.tsx:244` |
+| X8 | `PORTAL9_BOND_READ_HEADROOM = 660_000n` (the comment says reserve 60k) | 787,000 = 600,000 + 187,000 (**C10 ruled 2026-10-12, commit `3339d39f`**; §1.7) | `ark-web/lib/portal9Trade.ts:389-393` |
+| X9 | The protocol-fee line is shown **only when the pool's live `protocolFee` ≠ 0**, with the pre-C9 text | Enabled on Arc since block 24,430,314, and settable on any pool at any time; M ruled a disclosure, final text D-1 (§4) | `ark-web/lib/portal9TradeCopy.ts:31-39`; `ark-web/app/portal9/token/[address]/TradeControls.tsx:244` |
 | X10 | The trade copy says the allocation is "creator / burn / dividends / liquidity / lock" | Four shares | `ark-web/lib/portal9TradeCopy.ts:15-16` |
 | X11 | The DefiLlama adapter and integrator notes assume five lanes and buy-and-lock (`uint16[5]`, `FEES_TO_LAUNCHED_TOKEN_LOCK`) | Four shares; the BUY group only burns | `ark-web/integrations/defillama/portal9Fees.ts`; `ark-web/integrations/defillama/upstream/dimension-adapters/fees/arguspad/index.ts:74`, `:328`, `:676`; `ark-web/integrations/INTEGRATOR_NOTES.md:76` |
 | X12 | No dev-lock UI: no toggle, schedule, beneficiary warning or `checkSchedule` preview; no badge, locks view, Release or "lock tokens" | E19 / DR-S-30 (§2) | `ark-web/app/create/portal9/Portal9LaunchForm.tsx` (absent) |
@@ -703,15 +722,22 @@ Not a contradiction, but noted: #144's launch gas ceiling `min(15,000,000, block
 
 ## 8. Link check
 
-Run in this window (2026-10-12) over every path cited in the three files of `docs/portal9/site/`.
+Re-run 2026-10-12 (s2) over every path cited in the four files of `docs/portal9/site/` (the three spec files and
+`SESSION_LOG_SITE.md`).
 
 **Method.** Each backticked or linked path, minus its `:line` suffix, was resolved with `git cat-file -e`:
 - at `HEAD` (`dfbe2b19`), as written or under `contracts-portal9/`, `docs/portal9/` or `docs/portal9/site/`;
 - for `[SITE]` paths, at `origin/codex/argus-portal9-site` (`b3fdee41`), as written or under `ark-web/`;
-- the three new files, in the working tree.
+- the new files, in the working tree.
 
-**Result: 83 paths, 81 found.** The two not found are expected:
-- `docs/portal9/DISCLOSURES.md` is being written in another window (§4). Its text is final there, not here.
+Citations to `portal9/vesting-vault` were checked in `~/argus/p9-vesting`:
+- `3339d39f:contracts-portal9/src/ArgusV6TaxHook.sol:96`, `:103` (`BOND_READ_GAS`, `BOND_READ_RESERVE = 187_000`);
+- `docs/portal9/DISCLOSURES.md`, present at `256b3821`;
+- register DR-C-90 and spec v2.30 §0.22 A row C10, both present.
+
+**Result: 89 paths, 87 found.** The two not found are expected:
+- `docs/portal9/DISCLOSURES.md` is not at this commit; it exists on `portal9/vesting-vault` (`7a047eeb`, read at
+  `256b3821`), and its D-1 is quoted in §4.
 - `portal9-predicted-addresses.json`, the regenerated or mainnet manifest, does not exist until the regeneration
   window and the deploy (§5). The committed `.anvil` file exists and is stale.
 
