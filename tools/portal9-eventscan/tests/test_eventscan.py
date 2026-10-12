@@ -36,7 +36,7 @@ def a(h):
     return "0x" + h * 20
 
 
-SAFE, PAUSER, BUYBACK, TEAM, LOCKVAULT = a("5a"), a("9a"), a("b0"), a("7e"), a("c1")
+SAFE, PAUSER, BUYBACK, TEAM = a("5a"), a("9a"), a("b0"), a("7e")
 DEPLOYER = a("de")
 USDC, EURC, XAUM, ARGUS = "0x3600000000000000000000000000000000000000", a("e0"), a("aa"), a("a9")
 F3, F2, PM = a("f3"), a("f2"), a("44")
@@ -71,7 +71,7 @@ def deploy_events():
     """Stage A and B: constructor events, then the deployer's one-shot wiring (Portal9PortalStage.sol)."""
     w = {"tokenFactory": C["TokenFactory"], "partsFactory": C["PartsFactory"], "hookFactory": C["HookFactory"],
          "laneExecutor": C["LaneExecutor"], "creatorRegistry": C["CreatorRegistry"],
-         "takeoverDesk": C["TakeoverDesk"], "identityClaims": C["IdentityClaims"], "lockVault": LOCKVAULT,
+         "takeoverDesk": C["TakeoverDesk"], "identityClaims": C["IdentityClaims"], "vestingVault": C["VestingVault"],
          "basketFactory": C["BasketFactory"], "zap": C["Zap"]}
     return [
         (100, "LineControl", "PauserSet", {"oldPauser": ZERO, "newPauser": PAUSER}),
@@ -151,6 +151,20 @@ def bundle2_and_signers():
     ]
 
 
+# Vesting vault V5: the EURC canary's dev lock (script/CanaryPortal9.s.sol DEV_LOCK_*): the opening buy's output, half
+# locked in the vault for the Safe (7 daily tranches, the first 1 day after inclusion), half liquid to the Safe.
+DEV_OUT, DEV_AT = 4_000_000 * 10 ** 18 + 1, 1_760_000_000
+
+
+def dev_lock_events(blk, tok, lock_id=1, amount=DEV_OUT // 2, beneficiary=SAFE):
+    return [
+        (blk, "VestingVault", "Locked", {"id": lock_id, "token": tok, "beneficiary": beneficiary,
+                                         "depositor": C["Portal"], "amount": amount, "firstUnlock": DEV_AT + 86400,
+                                         "interval": 86400, "count": 7}),
+        (blk, "Portal", "OpeningBuy", {"token": tok, "recipient": SAFE, "quoteIn": 52_000_000, "tokensOut": DEV_OUT}),
+    ]
+
+
 def canary_events():
     out, blk = [], 400
     for i, q in enumerate([USDC, EURC, ARGUS, BASKET]):
@@ -165,6 +179,7 @@ def canary_events():
             (blk, "QuoteRegistry", "BondPriceUpdated", {"quote": q, "price": 10 ** 18, "updatedAt": blk}),
             (blk, "Portal", "Launched", launched),
             (blk, "Portal", "SeedBurned", {"token": tok, "quoteIn": 10000, "tokensBurned": 5}),
+        ] + (dev_lock_events(blk, tok) if q == EURC else []) + [
             (blk, "LineControl", "LaunchesPausedSet", {"oldPaused": False, "newPaused": True, "by": SAFE}),
         ]
         blk += 1
@@ -273,7 +288,8 @@ class TestClean(unittest.TestCase):
     def test_canary_launch_at_configured_stage_is_extra(self):
         code, rep, _, _ = run(events=all_events("final"), stage="configured")
         self.assertEqual(code, 1)
-        self.assertEqual(kinds(rep), [("EXTRA", "launches")] * 4)
+        # V5: the EURC canary's dev lock is a vault lock before the canary stage too
+        self.assertEqual(kinds(rep), [("EXTRA", "devLocks")] + [("EXTRA", "launches")] * 4)
 
     def test_frozen_fixture_logs(self):
         """The committed encoded logs equal a fresh encoding (catches drift in the encoder or the event table)."""
@@ -484,6 +500,92 @@ class TestChunking(unittest.TestCase):
         self.assertEqual(scan.classify('{"message": "Too Many Requests"}'), "rate")
 
 
+EURC_TOKEN = "0x" + "71" * 20  # canary_events' EURC canary token (i == 1)
+
+
+class TestDevLock(unittest.TestCase):
+    """Vesting vault V5: at --stage final the vault holds exactly the EURC canary's dev lock, and nothing before."""
+
+    def without_dev_lock(self):
+        return [e for e in all_events() if e[2] not in ("Locked", "OpeningBuy")]
+
+    def test_the_canary_dev_lock_is_clean(self):
+        code, rep, lines, _ = run()
+        self.assertEqual((code, rep["differences"]), (0, []), "\n".join(lines))
+        self.assertEqual(len(rep["state"]["devLocks"]), 1)
+        self.assertEqual(rep["expected"]["devLock"]["quote"], "EURC")
+        self.assertIn("  devLocks           ok", lines)
+
+    def test_missing_dev_lock(self):
+        code, rep, _, _ = run(events=self.without_dev_lock())
+        self.assertEqual((code, kinds(rep)), (1, [("MISSING", "devLocks")]))
+
+    def test_a_lock_without_its_opening_buy(self):
+        evs = [e for e in all_events() if e[2] != "OpeningBuy"]
+        code, rep, _, _ = run(events=evs)
+        self.assertEqual((code, kinds(rep)), (1, [("MISSING", "devLocks")]))
+        self.assertIn("no single OpeningBuy", rep["differences"][0]["note"])
+
+    def test_wrong_amount_beneficiary_or_schedule(self):
+        for change, want in ((dict(amount=DEV_OUT // 2 + 1), "amount"), (dict(beneficiary=a("66")), "beneficiary")):
+            evs = self.without_dev_lock() + dev_lock_events(401, EURC_TOKEN, **change)
+            code, rep, _, _ = run(events=evs)
+            self.assertEqual((code, kinds(rep)), (1, [("CHANGED", "devLocks")]), change)
+            d = rep["differences"][0]
+            self.assertNotEqual(d["expected"][want], d["actual"][want])
+        ev = dev_lock_events(401, EURC_TOKEN)
+        ev[0][3]["count"] = 6
+        code, rep, _, _ = run(events=self.without_dev_lock() + ev)
+        self.assertEqual((code, kinds(rep)), (1, [("CHANGED", "devLocks")]))
+
+    def test_another_lock_before_the_final_unpause_is_extra(self):
+        evs = all_events() + dev_lock_events(600, "0x" + "70" * 20, lock_id=2)[:1]  # a lock of the USDC canary token
+        code, rep, _, _ = run(events=evs)
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "devLocks")]))
+        evs = all_events() + dev_lock_events(600, EURC_TOKEN, lock_id=2)[:1]  # a second lock of the EURC canary
+        code, rep, _, _ = run(events=evs)
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "devLocks")]))
+
+    def test_release_is_activity_and_a_sweep_is_an_admin_action(self):
+        rel = (600, "VestingVault", "Released", {"id": 1, "token": EURC_TOKEN, "beneficiary": SAFE,
+                                                  "amount": 1, "releasedTotal": 1})
+        code, rep, _, _ = run(events=all_events() + [rel])
+        self.assertEqual((code, rep["differences"]), (0, []))
+        self.assertEqual(rep["state"]["activity"]["VestingVault.Released"], 1)
+        sw = (601, "VestingVault", "SurplusSwept", {"token": EURC_TOKEN, "to": SAFE, "amount": 1, "lockedTotal": 0})
+        code, rep, _, _ = run(events=all_events() + [sw])
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "adminActions")]))
+
+    def test_a_lock_vault_input_is_refused(self):
+        import tempfile
+        with open(CONFIG) as f:
+            c = json.load(f)
+        c["addresses"]["lockVault"] = a("c1")
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(c, f)
+        try:
+            with self.assertRaises(eventscan.InputError):
+                eventscan.load_inputs(f.name, PREDICTED)
+        finally:
+            os.remove(f.name)
+
+    def test_canary_dev_lock_is_read_from_the_canary_script(self):
+        self.assertEqual(eventscan.canary_dev_lock(), {"quote": "EURC", "lockBps": 5000, "firstUnlockAfter": 86400,
+                                                      "interval": 86400, "count": 7})
+
+    def test_launch_math_delegates_launched_to_the_portal(self):
+        """V0: `Launched` is logged by ArgusV6LaunchMath (assembly log4, `IArgusV6Portal.Launched.selector`) inside the
+        Portal's DELEGATECALL, so it is the Portal's event; the library's own address emits nothing."""
+        self.assertEqual(TABLE["LaunchMath"], {})
+        self.assertEqual(TABLE["Portal"]["Launched"]["class"], eventscan.LAUNCH)
+        from solevents import Sources, SolParseError
+        srcs = Sources(eventscan.SRC)
+        self.assertIn("Launched", srcs.contract_events("ArgusV6LaunchMath"))  # resolved through the qualified name
+        self.assertNotIn("Launched", srcs.contract_events("ArgusV6Portal"))  # not without its delegate
+        with self.assertRaises(SolParseError):
+            srcs.contract_events("ArgusV6Portal", ["ArgusV6Token"])  # a delegate must be a library
+
+
 class TestTableAndCodec(unittest.TestCase):
     def test_dry_run_table(self):
         import io
@@ -545,10 +647,10 @@ class TestRealConfig(unittest.TestCase):
             cfg = json.load(f)
         with open(os.path.join(dep, "portal9-deploy-config.anvil.json")) as f:
             cfg["addresses"] = json.load(f)["addresses"]
-        with open(os.path.join(dep, "portal9-predicted-addresses.anvil.json")) as f:
-            pred = json.load(f)
-        contracts = {r: pred["line"][r].lower() for r in pred["line"]}
-        contracts["Portal"] = pred["portal"]["address"].lower()
+        # The synthetic predicted fixture, not portal9-predicted-addresses.anvil.json: every assertion here is about the
+        # config's entries, none about an address, and the anvil file predates V5 (no VestingVault in its line; it is
+        # regenerated with the rehearsal, design F.3).
+        contracts = {r: v.lower() for r, v in C.items()}
         exp = eventscan.expected_state(cfg, contracts, "final")
         self.assertEqual(sorted(q["name"] for q in exp["quotes"].values()), ["ARGUS", "EURC", "GBPA", "USDC", "WETH", "XAUM", "cirBTC"])
         self.assertEqual(len(exp["pricePools"]), 6)

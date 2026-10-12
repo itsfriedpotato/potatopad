@@ -33,21 +33,31 @@ import scan  # noqa: E402
 from solevents import Sources, SolParseError, keccak256  # noqa: E402
 
 SRC = os.path.join(REPO, "contracts-portal9", "src")
+# Vesting vault V5: the canary's dev-lock terms, read from the canary script (`canary_dev_lock`), one definition.
+CANARY_SCRIPT = os.path.join(REPO, "contracts-portal9", "script", "CanaryPortal9.s.sol")
 DEPLOY = os.path.join(REPO, "docs", "portal9", "deploy")
 DEFAULT_CONFIG = os.path.join(DEPLOY, "portal9-deploy-config.json")
 DEFAULT_PREDICTED = os.path.join(DEPLOY, "portal9-predicted-addresses.json")
 
 # Every contract the deploy creates (predicted.line + predicted.portal), and its source unit.
-ROLES = ["LineControl", "QuoteRegistry", "FeeRouter", "LaneExecutor", "IdentityClaims", "CreatorRegistry",
-         "TakeoverDesk", "TokenFactory", "PartsFactory", "HookFactory", "UniV3TwapReader", "AeroLiteTwapReader",
-         "UniV4SpotReader", "BasketFactory", "Zap", "LaunchMath", "Portal"]
+ROLES = ["LineControl", "QuoteRegistry", "FeeRouter", "VestingVault", "LaneExecutor", "IdentityClaims",
+         "CreatorRegistry", "TakeoverDesk", "TokenFactory", "PartsFactory", "HookFactory", "UniV3TwapReader",
+         "AeroLiteTwapReader", "UniV4SpotReader", "BasketFactory", "Zap", "LaunchMath", "Portal"]
+
+# Linked libraries a role runs by DELEGATECALL: their logs carry the role's address, so their events are the role's.
+# Since the V0 size pass ArgusV6LaunchMath emits the Portal's `Launched` (`emitLaunched`). The library itself emits
+# nothing at its own address: its non-view public functions refuse a direct CALL (Solidity's library call guard).
+DELEGATES = {"Portal": ["LaunchMath"]}
+DELEGATE_ONLY = {lib for libs in DELEGATES.values() for lib in libs}
 
 # Class of every event each contract can emit. REGISTRY: adds, removes or changes a Safe-held entry or setting, compared
 # with the config. WIRING: one-shot deploy wiring, compared with the predicted addresses. ADMIN: a Safe action on a
 # launch; none is expected before the final unpause. LAUNCH: Portal.Launched, compared per --stage. ACTIVITY: users,
 # keepers and launches; counted, not compared. An event in src that is not classified here is an error, so a new event
 # cannot be skipped silently.
-REGISTRY, WIRING, ADMIN, LAUNCH, ACTIVITY = "registry", "wiring", "admin", "launch", "activity"
+# DEVLOCK (Vesting vault V5): ArgusV6VestingVault.Locked, compared per --stage (none before the canary; then exactly
+# the dev-lock canary's, `canary_dev_lock`).
+REGISTRY, WIRING, ADMIN, LAUNCH, ACTIVITY, DEVLOCK = "registry", "wiring", "admin", "launch", "activity", "devlock"
 CLASSES = {
     "QuoteRegistry": {"QuoteAdmitted": REGISTRY, "QuoteRevokedSet": REGISTRY, "MinCrankRawSet": REGISTRY,
                       "PriceVenueSet": REGISTRY, "PriceReaderSet": REGISTRY, "PricePoolsSet": REGISTRY,
@@ -80,6 +90,9 @@ CLASSES = {
     "PartsFactory": {"PortalSet": WIRING},
     "HookFactory": {"PortalSet": WIRING},
     "Portal": {"Wired": WIRING, "Launched": LAUNCH, "OpeningBuy": ACTIVITY, "SeedBurned": ACTIVITY},
+    # Vesting vault V5: anyone may lock or release (permissionless); the sweeper (the Safe) sweeping surplus is a Safe
+    # action, none expected before the final unpause.
+    "VestingVault": {"Locked": DEVLOCK, "Released": ACTIVITY, "SurplusSwept": ADMIN},
     "UniV3TwapReader": {}, "AeroLiteTwapReader": {}, "UniV4SpotReader": {}, "LaunchMath": {},
 }
 
@@ -95,7 +108,7 @@ REGISTRY_OF = {
     "HoldBpsSet": "deskSettings", "BurnBpsSet": "deskSettings", "FeeSet": "deskSettings", "LapseSet": "deskSettings",
     "MinAgeSet": "deskSettings", "InactivityWindowSet": "deskSettings",
     "SignerSetChanged": "identitySigners", "SignerPaused": "identitySigners", "ProviderAdded": "identityProviders",
-    "Wired": "wiring", "PortalSet": "wiring", "Launched": "launches",
+    "Wired": "wiring", "PortalSet": "wiring", "Launched": "launches", "Locked": "devLocks",
 }
 
 ZERO32 = "0x" + "00" * 32
@@ -131,7 +144,11 @@ def event_table(src_dir=SRC):
     srcs = Sources(src_dir)
     table = {}
     for role in ROLES:
-        evs = srcs.contract_events("ArgusV6" + role)
+        if role in DELEGATE_ONLY:  # its code runs only in its callers' frames: its events are theirs (DELEGATES)
+            srcs.contract_events("ArgusV6" + role)  # still parsed (fail closed on what it cannot resolve)
+            evs = {}
+        else:
+            evs = srcs.contract_events("ArgusV6" + role, ["ArgusV6" + d for d in DELEGATES.get(role, [])])
         cls = CLASSES[role]
         unclassified = sorted(set(evs) - set(cls))
         if unclassified:
@@ -179,10 +196,30 @@ def source_defaults(src_dir=SRC):
             "launchesPaused": True, "launchFee": 0}
 
 
+def canary_dev_lock(path=CANARY_SCRIPT):
+    """Vesting vault V5: the canary's dev-lock terms, read from script/CanaryPortal9.s.sol (fail closed if moved)."""
+    import re
+    with open(path) as f:
+        src = f.read()
+    units = {"days": 86400, "hours": 3600, "minutes": 60, "seconds": 1}
+    out = {}
+    m = re.search(r'string internal constant DEV_LOCK_QUOTE = "(\w+)";', src)
+    if not m:
+        raise SolParseError("CanaryPortal9.s.sol: DEV_LOCK_QUOTE not found")
+    out["quote"] = m.group(1)
+    for key, name in (("lockBps", "DEV_LOCK_BPS"), ("firstUnlockAfter", "DEV_LOCK_FIRST_UNLOCK_AFTER"),
+                      ("interval", "DEV_LOCK_INTERVAL"), ("count", "DEV_LOCK_COUNT")):
+        m = re.search(r"uint\d+ internal constant " + name + r" = ([\d_]+)(?: (days|hours|minutes|seconds))?;", src)
+        if not m:
+            raise SolParseError(f"CanaryPortal9.s.sol: {name} not found")
+        out[key] = int(m.group(1).replace("_", "")) * (units[m.group(2)] if m.group(2) else 1)
+    return out
+
+
 def print_table(table, out=None):
     out = out or sys.stdout
     out.write("| Contract | Event | Class | Registry | topic0 |\n|---|---|---|---|---|\n")
-    order = {REGISTRY: 0, WIRING: 1, ADMIN: 2, LAUNCH: 3, ACTIVITY: 4}
+    order = {REGISTRY: 0, WIRING: 1, ADMIN: 2, LAUNCH: 3, DEVLOCK: 4, ACTIVITY: 5}
     for role in ROLES:
         for name, ev in sorted(table[role].items(), key=lambda kv: (order[kv[1]["class"]], kv[0])):
             out.write(f"| {role} | `{ev['signature']}` | {ev['class']} | {REGISTRY_OF.get(name, '-')} | "
@@ -198,12 +235,14 @@ def load_inputs(config_path, predicted_path):
     if pred.get("chainId") != cfg.get("chainId"):
         raise InputError(f"chainId: config {cfg.get('chainId')}, predicted {pred.get('chainId')}")
     addrs = cfg["addresses"]
-    for k in ("safe", "pauser", "buybackWallet", "teamWallet", "lockVault"):
+    for k in ("safe", "pauser", "buybackWallet", "teamWallet"):
         if not addrs.get(k):
             raise InputError(f"config addresses.{k} is null (fill it before the scan, runbook §5.3 step 1)")
-    for k in ("safe", "lockVault"):
-        if lo(pred.get(k)) != lo(addrs[k]):
-            raise InputError(f"{k}: config {addrs[k]}, predicted {pred.get(k)} (re-run predict)")
+    if "lockVault" in addrs or "lockVault" in pred:  # Vesting vault V5: the vault is a stage-A contract (line)
+        raise InputError("the config or the predicted file names a lockVault input: both predate Vesting vault V5 "
+                         "(re-run measure.py --write and predict)")
+    if lo(pred.get("safe")) != lo(addrs["safe"]):
+        raise InputError(f"safe: config {addrs['safe']}, predicted {pred.get('safe')} (re-run predict)")
     contracts = {}
     for role in ROLES:
         a = pred["portal"]["address"] if role == "Portal" else pred["line"].get(role)
@@ -215,8 +254,9 @@ def load_inputs(config_path, predicted_path):
     return cfg, pred, contracts
 
 
-def expected_state(cfg, contracts, stage):
+def expected_state(cfg, contracts, stage, dev_lock=None):
     """The registries' final state the config implies at the given stage."""
+    dev_lock = dev_lock or canary_dev_lock()
     a = cfg["addresses"]
     line = cfg["line"]
     kind_reader = {"ArgusV6UniV3TwapReader": "UniV3TwapReader", "ArgusV6AeroLiteTwapReader": "AeroLiteTwapReader",
@@ -250,9 +290,13 @@ def expected_state(cfg, contracts, stage):
     signers = sorted(lo(s) for s in line["identitySigners"]["signers"])
     desk = line["takeoverDesk"]
     portal = contracts["Portal"]
+    if dev_lock["quote"] not in cfg["quotes"]:
+        raise InputError(f"the canary's dev-lock quote {dev_lock['quote']} is not a config quote")
     return {
         "stage": stage,
         "safe": lo(a["safe"]),
+        # V5: the dev-lock canary: its quote's address (the canary token is the Safe's launch on it) and its terms
+        "devLock": dict(dev_lock, quoteAddress=lo(cfg["quotes"][dev_lock["quote"]]["address"]), portal=portal),
         "quotes": quotes, "notAdmittedInConfig": not_admitted, "pricePools": pools,
         "priceVenues": venues, "priceReaders": readers, "priceReadGasCap": int(cfg["priceReadGasCap"]),
         "basketFactory": contracts["BasketFactory"], "baskets": baskets,
@@ -278,7 +322,8 @@ def expected_state(cfg, contracts, stage):
                                    "hookFactory": contracts["HookFactory"], "laneExecutor": contracts["LaneExecutor"],
                                    "creatorRegistry": contracts["CreatorRegistry"],
                                    "takeoverDesk": contracts["TakeoverDesk"],
-                                   "identityClaims": contracts["IdentityClaims"], "lockVault": lo(a["lockVault"]),
+                                   "identityClaims": contracts["IdentityClaims"],
+                                   "vestingVault": contracts["VestingVault"],
                                    "basketFactory": contracts["BasketFactory"], "zap": contracts["Zap"]}},
         },
     }
@@ -327,7 +372,7 @@ def replay(events, defaults):
         "zapPools": {}, "routerSettings": {"buybackWallet": None, "teamWallet": None, "buybackBps": None},
         "deskSettings": dict(defaults["desk"]), "identityProviders": [],
         "identitySigners": {"signers": [], "threshold": 0, "paused": False},
-        "wiring": {}, "admin": [], "launches": [], "activity": {},
+        "wiring": {}, "admin": [], "launches": [], "activity": {}, "devLocks": [], "openingBuys": [],
     }
 
     def ref(e):
@@ -337,6 +382,13 @@ def replay(events, defaults):
         n, a, c = e["event"], e["args"], e["contract"]
         if e["cls"] == ACTIVITY:
             st["activity"][f"{c}.{n}"] = st["activity"].get(f"{c}.{n}", 0) + 1
+            if n == "OpeningBuy":  # V5: the dev-lock canary's amount is checked against its opening buy
+                st["openingBuys"].append(dict(ref(e), token=a["token"], recipient=a["recipient"],
+                                              tokensOut=a["tokensOut"]))
+        elif e["cls"] == DEVLOCK:
+            st["devLocks"].append(dict(ref(e), id=a["id"], token=a["token"], beneficiary=a["beneficiary"],
+                                       depositor=a["depositor"], amount=a["amount"], firstUnlock=a["firstUnlock"],
+                                       interval=a["interval"], count=a["count"]))
         elif e["cls"] == ADMIN:
             st["admin"].append(dict(ref(e), event=f"{c}.{n}", args=a))
         elif e["cls"] == LAUNCH:
@@ -616,6 +668,41 @@ def compare(exp, st):
                 seen[q] = x["token"]
         for q in sorted(want - set(seen)):
             d("MISSING", "launches", want_quotes[q]["name"], note="no canary launch on this quote")
+
+    # --- dev locks (Vesting vault V5), per stage: none before the canary; then exactly the dev-lock canary's
+    dl = exp["devLock"]
+    at = lambda x: {k: x[k] for k in ("block", "tx", "logIndex")}  # noqa: E731
+    if exp["stage"] == "configured":
+        for x in st["devLocks"]:
+            d("EXTRA", "devLocks", str(x["id"]), actual={"token": x["token"], "beneficiary": x["beneficiary"]},
+              at=at(x), note="--stage configured expects no lock in the vesting vault yet")
+    else:
+        token = lo(seen.get(dl["quoteAddress"])) if seen.get(dl["quoteAddress"]) else None
+        mine = [x for x in st["devLocks"] if token and lo(x["token"]) == token]
+        for x in st["devLocks"]:
+            if x not in mine:
+                d("EXTRA", "devLocks", str(x["id"]), actual={"token": x["token"], "beneficiary": x["beneficiary"],
+                                                             "depositor": x["depositor"]}, at=at(x),
+                  note=f"a lock other than the {dl['quote']} canary's dev lock before the final unpause")
+        if token and not mine:
+            d("MISSING", "devLocks", dl["quote"], note=f"the {dl['quote']} canary has no dev lock (Locked)")
+        for x in mine[1:]:
+            d("EXTRA", "devLocks", str(x["id"]), at=at(x), note=f"a second lock of the {dl['quote']} canary token")
+        if mine:
+            x = mine[0]
+            buys = [b for b in st["openingBuys"] if lo(b["token"]) == token and b["tx"] == x["tx"]]
+            want_lock = {"beneficiary": exp["safe"], "depositor": dl["portal"], "interval": dl["interval"],
+                         "count": dl["count"]}
+            got_lock = {"beneficiary": lo(x["beneficiary"]), "depositor": lo(x["depositor"]),
+                        "interval": x["interval"], "count": x["count"]}
+            if len(buys) != 1:
+                d("MISSING", "devLocks", f"{dl['quote']}.OpeningBuy", at=at(x),
+                  note="the dev lock's launch transaction has no single OpeningBuy of the token")
+            else:
+                want_lock["amount"] = buys[0]["tokensOut"] * dl["lockBps"] // 10_000  # the Portal's floor split
+                got_lock["amount"] = x["amount"]
+                scalar("devLocks", f"{dl['quote']}.openingBuyRecipient", exp["safe"], lo(buys[0]["recipient"]), at(x))
+            scalar("devLocks", f"{dl['quote']}", want_lock, got_lock, at(x))
     return diffs
 
 
@@ -686,7 +773,7 @@ def run(args, transport=None, sleep=None, log=print):
         f"{stats['chunks']} chunks, {stats['splits']} splits, {stats['duplicatesDropped']} duplicates dropped")
     regs = ["quotes", "baskets", "pricePools", "priceVenues", "priceReaders", "registrySettings", "basketFactory",
             "dexFactories", "lineSettings", "pause", "zapPools", "routerSettings", "deskSettings",
-            "identityProviders", "identitySigners", "wiring", "adminActions", "launches", "events"]
+            "identityProviders", "identitySigners", "wiring", "adminActions", "launches", "devLocks", "events"]
     for r in regs:
         n = [x for x in diffs if x["registry"] == r]
         log(f"  {r:18} {'ok' if not n else f'{len(n)} difference(s)'}")
@@ -706,8 +793,9 @@ def parse_args(argv):
     p.add_argument("--from-block", type=int, help="the deploy's first block (stage A's first transaction)")
     p.add_argument("--to-block", type=int, help="the checker's block (the head when the checker passed)")
     p.add_argument("--stage", choices=["configured", "final"],
-                   help="configured: after step 10, no launch expected; final: after the canary (step 12.11), exactly "
-                        "one Safe-created canary per admitted quote and basket")
+                   help="configured: after step 10, no launch and no vault lock expected; final: after the canary "
+                        "(step 12.11), exactly one Safe-created canary per admitted quote and basket, and exactly one "
+                        "lock in the vesting vault, the dev-lock canary's (Vesting vault V5)")
     p.add_argument("--rpc-url", action="append",
                    help="repeatable; default ARC_RPC_URL then the config's rpc.endpoints; only ARC_RPC_URL and Arc's "
                         "official endpoints are accepted (Tooling D1 I9a)")
