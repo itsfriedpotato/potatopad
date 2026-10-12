@@ -50,7 +50,7 @@ def has(problems, text):
 class Offline(unittest.TestCase):
     def test_committed_config_refuses_every_null_input(self):
         p = pf.offline_problems(load("portal9-deploy-config.json"))
-        for k in ["safe", "safeCreationTx", "pauser", "deployer", "buybackWallet", "teamWallet", "lockVault",
+        for k in ["safe", "safeCreationTx", "pauser", "deployer", "buybackWallet", "teamWallet",
                   "canaryTrader", "keeper", pf.COLD_SIGNER]:
             self.assertTrue(has(p, f".addresses.{k} is null"), k)
         self.assertTrue(has(p, "identitySigners.signers has 0"))
@@ -58,13 +58,15 @@ class Offline(unittest.TestCase):
         # The v4 cross-check pools' measured nulls are by design, never reported.
         self.assertFalse(has(p, "pricePools[1].measured"))
         self.assertFalse(has(p, "headroomOfPinFloors"))
-        self.assertEqual(len(p), 14, p)  # (j): + identityColdSigner; Tooling D1: + safeOwners, safeThreshold
+        # (j): + identityColdSigner; Tooling D1: + safeOwners, safeThreshold; Vesting vault V5: - lockVault (no input)
+        self.assertEqual(len(p), 13, p)
+        self.assertFalse(has(p, "lockVault"), p)
 
     def test_filled_config_passes_offline(self):
         self.assertEqual(pf.offline_problems(filled()), [])
 
     def test_anvil_config_refuses(self):
-        # tools/portal9-rehearsal rewrites safe / lockVault / signers in this file while it runs; every assertion
+        # tools/portal9-rehearsal rewrites safe / signers in this file while it runs; every assertion
         # below holds both for the committed file and mid-rehearsal.
         p = pf.offline_problems(load("portal9-deploy-config.anvil.json"))
         self.assertTrue(has(p, "_standIns block"))
@@ -74,10 +76,8 @@ class Offline(unittest.TestCase):
         for k in ["buybackWallet", "teamWallet", "deployer", "pauser", "canaryTrader"]:
             self.assertTrue(has(p, f"addresses.{k} 0x"), k)
         c = load("portal9-deploy-config.anvil.json")
-        c["addresses"].update(safe="0x0000000000000000000000000000000000000001",
-                              lockVault="0x0000000000000000000000000000000000000000")  # the committed values
+        c["addresses"].update(safe="0x0000000000000000000000000000000000000001")  # the committed value
         p = pf.offline_problems(c)
-        self.assertTrue(has(p, "addresses.lockVault 0x0000000000000000000000000000000000000000 is the zero address"))
         self.assertTrue(has(p, "addresses.safe 0x0000000000000000000000000000000000000001 is a low placeholder"))
 
     def test_placeholder_patterns(self):
@@ -184,8 +184,8 @@ class Live(unittest.TestCase):
                              version=lambda u: "anvil/v1.7.1", rpc2=STUB2)
         self.assertTrue(has(p, "is a local node (anvil/v1.7.1)"))
         self.assertTrue(has(p, "same endpoint"))
-        self.assertTrue(has(p, "addresses.lockVault"))
-        self.assertTrue(has(p, "R-LV-1"))
+        self.assertTrue(has(p, "has no code on chain"))  # V5: the Safe is the only input that must have code
+        self.assertFalse(has(p, "lockVault"), p)
 
     def test_not_a_safe_proxy(self):
         p = pf.live_problems(filled(), StubRpc(code="0x6001"), "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io", version=lambda u: "", rpc2=STUB2)
@@ -283,7 +283,7 @@ class PreHandoff(unittest.TestCase):
 
     def test_PH4_main_refuses_a_deleted_safe(self):
         c = filled()
-        for k in ("safe", "safeCreationTx", "lockVault"):
+        for k in ("safe", "safeCreationTx"):
             del c["addresses"][k]
         path = os.path.join(os.environ.get("TMPDIR", "/tmp"), "ph4-preflight-config.json")
         with open(path, "w") as f:
@@ -292,7 +292,7 @@ class PreHandoff(unittest.TestCase):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 self.assertEqual(pf.main(["--config", path]), 1)
-            for k in ("safe", "safeCreationTx", "lockVault"):
+            for k in ("safe", "safeCreationTx"):
                 self.assertIn(f"REFUSED: addresses.{k} is absent", out.getvalue())
         finally:
             os.remove(path)
@@ -321,7 +321,9 @@ class PreHandoff(unittest.TestCase):
         self.assertTrue(has(p, "is a Safe owner"), p)
 
     def test_PH6_buyback_wallet_or_lock_vault_as_the_safe_is_refused(self):
-        for k in ("buybackWallet", "lockVault"):
+        # V5: the lockVault input is gone (the vault is a stage-A contract whose sweeper IS the Safe), so only the
+        # buyback wallet is left of this pair; the name is the audit index's (PH-6).
+        for k in ("buybackWallet",):
             c = filled()
             c["addresses"][k] = c["addresses"]["safe"]
             self.assertTrue(has(pf.offline_problems(c), f"addresses.{k} is the Safe"), k)
@@ -655,6 +657,56 @@ class RulingsJ(unittest.TestCase):
         self.assertEqual(out["line"]["identitySigners"]["signers"], [])
         self.assertNotIn(pf.MAX_AGE_KEY, measure.keep_inputs(copy.deepcopy(fresh), load("portal9-deploy-config.json")))
         self.assertEqual((pf.COLD_SIGNER, pf.MAX_AGE_KEY), (measure.COLD_SIGNER, measure.MAX_AGE_KEY))
+
+
+class VestingVaultV5(unittest.TestCase):
+    """Vesting vault V5 (design E15): the vault is a stage-A CREATE2 contract with constructor (Safe); the lockVault
+    input is gone from the config, measure.py and the preflight."""
+
+    def test_committed_configs_carry_the_vault_in_stage_a_and_no_input(self):
+        import measure
+        self.assertEqual(measure.DEPLOY_ORDER[:5], ["LineControl", "QuoteRegistry", "FeeRouter", "VestingVault",
+                                                    "LaneExecutor"])  # spec §10 step 3: the vault is item 4
+        self.assertNotIn("lockVault", measure.INPUT_ADDRESSES + pf.REQUIRED_ADDRESSES)
+        for name in ("portal9-deploy-config.json", "portal9-deploy-config.anvil.json"):
+            c = load(name)
+            self.assertNotIn("lockVault", c["addresses"], name)
+            d = c["deploy"]
+            self.assertEqual(d["order"], measure.DEPLOY_ORDER, name)
+            self.assertEqual(list(d["salts"]), measure.DEPLOY_ORDER, name)
+            for n in d["order"]:  # salt = keccak256(saltNamespace ':' name), the vault's included
+                self.assertEqual(d["salts"][n], "0x" + keccak256(f"{d['saltNamespace']}:{n}".encode()).hex(), n)
+            self.assertEqual(d["requiredCode"], ["safe"], name)
+            self.assertNotIn("lockVault", d["requiredAddresses"], name)
+            self.assertNotIn("lockVault", json.dumps(d["_comment"]).replace("no lockVault input", ""), name)
+
+    def test_a_leftover_lock_vault_input_is_refused(self):
+        c = filled()
+        c["addresses"]["lockVault"] = addr("old-vault")
+        self.assertTrue(has(pf.offline_problems(c), "addresses.lockVault is present"))
+        c["addresses"]["lockVault"] = None  # null too: the key itself is stale
+        self.assertTrue(has(pf.offline_problems(c), "addresses.lockVault is present"))
+
+    def test_the_vault_salt_is_required(self):
+        for change in ("order", "salt", "namespace"):
+            c = filled()
+            d = c["deploy"]
+            if change == "order":
+                d["order"].remove("VestingVault")
+            elif change == "salt":
+                d["salts"]["VestingVault"] = d["salts"]["FeeRouter"]
+            else:
+                d["saltNamespace"] = "argus.portal9.v0"
+            self.assertTrue(has(pf.offline_problems(c), "no VestingVault with salt"), change)
+        self.assertEqual(pf.offline_problems(filled()), [])
+
+    def test_measure_writes_no_lock_vault_input(self):
+        import measure
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "measure.py")) as f:
+            src = f.read()
+        self.assertNotIn('"lockVault": None', src)
+        self.assertEqual(measure.DEPLOY_COMMENT, load("portal9-deploy-config.json")["deploy"]["_comment"])
+
 
 if __name__ == "__main__":
     unittest.main()

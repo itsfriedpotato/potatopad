@@ -139,6 +139,7 @@ CONTRACTS = [
     ("LineControl", "src/ArgusV6LineControl.sol", "ArgusV6LineControl"),
     ("QuoteRegistry", "src/ArgusV6QuoteRegistry.sol", "ArgusV6QuoteRegistry"),
     ("FeeRouter", "src/ArgusV6FeeRouter.sol", "ArgusV6FeeRouter"),
+    ("VestingVault", "src/ArgusV6VestingVault.sol", "ArgusV6VestingVault"),  # V5: a stage-A contract
     ("LaneExecutor", "src/ArgusV6LaneExecutor.sol", "ArgusV6LaneExecutor"),
     ("IdentityClaims", "src/ArgusV6IdentityClaims.sol", "ArgusV6IdentityClaims"),
     ("CreatorRegistry", "src/ArgusV6CreatorRegistry.sol", "ArgusV6CreatorRegistry"),
@@ -508,8 +509,7 @@ def cmd_predict(_):
     print(f"\n{'#':>3} {'contract':20} address")
     for i, (k, v) in enumerate(pred["line"].items()):
         print(f"{i + 1:>3} {k:20} {v}")
-    print(f"{17:>3} {'Portal':20} {pred['portal']['address']}")
-    print(f"    {'(vault slot, input)':20} {pred['lockVault']}")  # lockVault: the vesting vault's slot (lane removal)
+    print(f"{len(pred['line']) + 1:>3} {'Portal':20} {pred['portal']['address']}")  # 18 since V5 (the vault is in line)
 
 
 def tx_builder_checksum(batch):

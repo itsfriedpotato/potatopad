@@ -58,19 +58,19 @@ abstract contract Portal9PortalStage is Portal9DeployBase {
         w.creatorRegistry = l.creatorRegistry;
         w.takeoverDesk = l.takeoverDesk;
         w.identityClaims = l.identityClaims;
-        w.vestingVault = l.lockVault;
+        w.vestingVault = l.vestingVault; // V5: the stage-A vault
         w.basketFactory = l.basketFactory;
         w.zap = l.zap;
     }
 
-    /// @notice Every stage-A contract and the lock vault must already have code (stage A ran on this chain).
+    /// @notice Every stage-A contract (the vesting vault among them since V5) must already have code (stage A ran on
+    ///         this chain).
     function _requireLineDeployed(Portal9Line memory l) internal view {
         for (uint256 i; i < N_LINE; ++i) {
             require(
                 _lineAt(l, i).code.length > 0, "Portal9: a stage-A contract has no code - run DeployPortal9Line first"
             );
         }
-        _hasCode(l.lockVault, "lockVault");
     }
 
     /// @notice Tooling D1 I9c: one one-shot setter. `isSet`: the chain already holds a value; `isExpected`: it is this
@@ -128,7 +128,7 @@ abstract contract Portal9PortalStage is Portal9DeployBase {
         bytes memory code = _portalInitCode(c, l);
         portal = _c2Address(c.create2Deployer, _salt(c, "Portal"), code);
         gasUsed[0] = _c2Deploy(c.create2Deployer, _salt(c, "Portal"), code, portal, "Portal");
-        console2.log("  17. Portal", portal, gasUsed[0]);
+        console2.log("  18. Portal", portal, gasUsed[0]); // after the 17 stage-A contracts (V5)
 
         // The one-shot setters (§10 step 2), all by the deploy key, then the cross-check. Tooling D1 I9c: stage B is
         // re-runnable. Each setter is skipped when the chain already holds this config's value, and refused when it

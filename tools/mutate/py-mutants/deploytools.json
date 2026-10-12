@@ -49,9 +49,9 @@
   {
    "id": "F6",
    "file": "tools/deploy-config/preflight.py",
-   "find": "\"canaryTrader\", \"keeper\", \"buybackWallet\", \"lockVault\"):",
+   "find": "\"canaryTrader\", \"keeper\", \"buybackWallet\"):",
    "replace": "\"canaryTrader\", \"keeper\"):",
-   "desc": "PH-6: buybackWallet / lockVault equal to the Safe admitted"
+   "desc": "PH-6: buybackWallet equal to the Safe admitted (V5: the lockVault input is gone)"
   },
   {
    "id": "F7",

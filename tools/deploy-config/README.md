@@ -159,10 +159,11 @@ The samples are 4 v1.4.1 and 9 v1.5.0 proxies.
 
 **Deploy block (R17).** The file also carries `deploy`: the CREATE2 order (§10 step 3), one salt per contract
 (`keccak256("argus.portal9.v1:<name>")`), USDC, and which addresses must be non-null / have code. The deploy scripts
-(`contracts-portal9/script/`, `tools/portal9-deploy`) read only this file. The six input addresses (`safe`, `pauser`,
-`deployer`, `buybackWallet`, `teamWallet`, `lockVault`; since the lane removal, 2026-10-10, `lockVault` is the vesting
-vault's slot, an input until the vault commit makes it a stage-A output) are filled by M or the team; `--write` **keeps** whatever the
-file already holds for them, so a P7 re-measure does not erase them.
+(`contracts-portal9/script/`, `tools/portal9-deploy`) read only this file. The five input addresses (`safe`, `pauser`,
+`deployer`, `buybackWallet`, `teamWallet`) are filled by M or the team; `--write` **keeps** whatever the file already
+holds for them, so a P7 re-measure does not erase them. Since Vesting vault V5 (2026-10-12) there is no `lockVault`
+input: the vesting vault is a stage-A contract (`deploy.order` item 4, salt `VestingVault`, constructor
+`(addresses.safe)`), and the preflight and the forge loader refuse a config that still names `addresses.lockVault`.
 
 ## Cost model (and its limits)
 

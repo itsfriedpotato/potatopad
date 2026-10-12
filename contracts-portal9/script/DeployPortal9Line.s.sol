@@ -21,15 +21,14 @@ contract PredictPortal9Line is Portal9DeployBase {
         for (uint256 i; i < N_LINE; ++i) {
             console2.log(string.concat("  ", vm.toString(i + 1), ". ", names[i]), _lineAt(l, i));
         }
-        console2.log("  (vault slot lockVault, input)", c.lockVault);
         console2.log(string.concat("PORTAL9_PREDICTED_LINE ", _lineJson(c)));
     }
 }
 
 /// @title DeployPortal9Line - R17 step 3b, stage A: §10 step 3 items 1-11a through the CREATE2 deployer, PLAIN build.
-/// @notice LineControl, QuoteRegistry, FeeRouter, [lock vault: input, must have code], lane executor, IdentityClaims,
-///         CreatorRegistry, TakeoverDesk, Token/Parts/Hook factories, the three readers, BasketFactory, Zap,
-///         ArgusV6LaunchMath. Every address is asserted equal to its prediction; when the predicted file exists it must
+/// @notice LineControl, QuoteRegistry, FeeRouter, ArgusV6VestingVault (V5: constructor (Safe), the sweeper), lane
+///         executor, IdentityClaims, CreatorRegistry, TakeoverDesk, Token/Parts/Hook factories, the three readers,
+///         BasketFactory, Zap, ArgusV6LaunchMath. Every address is asserted equal to its prediction; when the predicted file exists it must
 ///         agree too. Simulation (no `--broadcast`, no key):
 ///         forge script script/DeployPortal9Line.s.sol:DeployPortal9Line --fork-url $ARC_RPC_URL --sender <deployer>
 contract DeployPortal9Line is Portal9DeployBase {

@@ -19,7 +19,8 @@ import {ArgusV6Basket} from "../src/ArgusV6Basket.sol";
 import {ArgusV6BasketFactory} from "../src/factories/ArgusV6BasketFactory.sol";
 import {IArgusV6Escrow} from "../src/interfaces/IArgusV6Escrow.sol";
 import {IArgusV6TaxHook} from "../src/interfaces/IArgusV6TaxHook.sol";
-import {LaunchParams, LaunchRecord, PayoutMode, Lane} from "../src/types/ArgusV6Types.sol";
+import {IArgusV6VestingVault} from "../src/interfaces/IArgusV6VestingVault.sol";
+import {LaunchParams, LaunchRecord, PayoutMode, Lane, DevLock} from "../src/types/ArgusV6Types.sol";
 import {IV4Router} from "v4-periphery/src/interfaces/IV4Router.sol";
 import {HookSaltMiner} from "./HookSaltMiner.sol";
 import {Portal9ArcConstants} from "./Portal9ArcConstants.sol";
@@ -45,7 +46,8 @@ interface IUniversalRouterV4 {
 /// @title Portal9Canary - §10 step 6 (the canary, spec v2.22 R18 Q1 / R17c) as Safe transactions and forge scripts:
 ///        one launch per admitted quote and per standard basket, each ONE Safe transaction `approve(Portal, maxSeedQuote)`
 ///        -> `unpause` -> `launch` (the Safe is the creator; payout WALLET = the Safe) -> `pause` -> `approve(Portal, 0)`,
-///        so launches are never publicly open before the canary passes and the Safe keeps no allowance to the Portal;
+///        so launches are never publicly open before the canary passes and the Safe keeps no allowance to the Portal.
+///        V5: ONE of them (`DEV_LOCK_QUOTE`) also makes an opening buy with a partial dev lock (`_isDevLockCanary`);
 ///        then, still paused (only `launch` is paused, I-13): the Safe funds the canary trader (its own Safe
 ///        transaction), public buys through Arc's UniversalRouter by that trader, one `crank` per launch by the keeper,
 ///        the Safe's creator claim, and the CTO and recovery dry-runs as `eth_call`s.
@@ -70,6 +72,55 @@ abstract contract Portal9Canary is Portal9Bundles {
     bytes1 internal constant V4_SWAP = 0x10;
     /// @notice Buys per canary launch (§10 step 6, R18 Q3: 8 x $50); the funding batch sends exactly what they need.
     uint256 internal constant CANARY_BUYS = 8;
+    /// @notice Vesting vault V5 (design F.2 V5): ONE canary launch carries a PARTIAL dev lock (ruling E10 overridden,
+    ///         2026-10-11): an opening buy of one canary buy's worth (`_buyUsd()` dollars at the live price), its output
+    ///         `DEV_LOCK_BPS` locked in the vesting vault for the opening-buy recipient (the Safe, which is also the
+    ///         creator and payout wallet), the rest sent to it liquid. Every other canary launch is unchanged (no opening
+    ///         buy). The opening buy's minimum out follows DEPLOY-11 unchanged: its quote (`_quoteOpeningBuy`: the same
+    ///         launch dry-run as the Safe, reverted) less `CANARY_SLIPPAGE_BPS`, never zero. EURC, not USDC: on Arc a
+    ///         forge simulation cannot move USDC (its 0x1800 native-balance precompile is a marker revm does not run,
+    ///         test/arc/ArcUsdcPrecompiles.sol), so a USDC dry run would stop the bundle step (runbook 12.2). The
+    ///         schedule is type (b) at E8's minimums: the first of 7 daily tranches 1 day after inclusion, the last at 7
+    ///         days. tools/portal9-eventscan reads these five constants (`canary_dev_lock`).
+    string internal constant DEV_LOCK_QUOTE = "EURC";
+    uint16 internal constant DEV_LOCK_BPS = 5_000;
+    uint32 internal constant DEV_LOCK_FIRST_UNLOCK_AFTER = 1 days;
+    uint32 internal constant DEV_LOCK_INTERVAL = 1 days;
+    uint16 internal constant DEV_LOCK_COUNT = 7;
+
+    /// @notice Whether the canary launch on the quote named `name` (its config symbol) is the dev-lock canary.
+    function _isDevLockCanary(string memory name) internal pure returns (bool) {
+        return keccak256(bytes(name)) == keccak256(bytes(DEV_LOCK_QUOTE));
+    }
+
+    /// @notice The dev-lock canary's lock (V5): the vault holds exactly ONE lock of `token` for `beneficiary` (the Safe),
+    ///         with the canary's schedule (`firstUnlock` = `lockedAt` + 1 day, 7 daily tranches). Refuses otherwise.
+    function _devLockOf(Portal9Line memory l, address beneficiary, address token)
+        internal
+        view
+        returns (uint256 id, IArgusV6VestingVault.Lock memory k)
+    {
+        IArgusV6VestingVault v = IArgusV6VestingVault(l.vestingVault);
+        (uint256[] memory ids, IArgusV6VestingVault.Lock[] memory r,) =
+            v.locksOf(beneficiary, 0, v.lockCountOf(beneficiary));
+        uint256 n;
+        for (uint256 i; i < ids.length; ++i) {
+            if (r[i].token != token) continue;
+            (id, k) = (ids[i], r[i]);
+            ++n;
+        }
+        require(n == 1, "Portal9 canary: the vault does not hold exactly one dev lock of the dev-lock canary for the Safe");
+        require(
+            k.beneficiary == beneficiary && k.interval == DEV_LOCK_INTERVAL && k.count == DEV_LOCK_COUNT
+                && k.firstUnlock == k.lockedAt + DEV_LOCK_FIRST_UNLOCK_AFTER,
+            "Portal9 canary: the dev-lock canary's lock is not the canary's schedule"
+        );
+    }
+
+    /// @notice The dev-lock canary's opening buy in raw quote units (0 for every other canary launch).
+    function _canaryOpeningBuy(Portal9Line memory l, address quote, string memory name) internal view returns (uint256) {
+        return _isDevLockCanary(name) ? _buyRaw(l, quote, _buyUsd()) : 0;
+    }
 
     /// @notice v2.22 R17c Q1: `maxSeedQuote` = the seed read at generation + this many bps (default 500 = 5%); the
     ///         canary-fund batch adds the same tolerance to the trader's buys.
@@ -206,7 +257,8 @@ abstract contract Portal9Canary is Portal9Bundles {
         (p.hookSalt,) = HookSaltMiner.mine(l.hookFactory, hh, 0);
     }
 
-    /// @notice One canary launch as ONE Safe transaction (v2.22 §10 step 6): `quote.approve(Portal, maxSeedQuote)` ->
+    /// @notice One canary launch as ONE Safe transaction (v2.22 §10 step 6): `quote.approve(Portal, maxSeedQuote)`
+    ///         (V5: plus the opening buy on the dev-lock canary) ->
     ///         `LineControl.unpause()` -> `Portal.launch` (the Safe is the creator) -> `LineControl.pause()` ->
     ///         `quote.approve(Portal, 0)` (R17c Q2: the Safe keeps no allowance to the Portal), 5 calls. A basket quote
     ///         first mints exactly the seed's basket units for the Safe (each constituent approved for exactly
@@ -221,10 +273,11 @@ abstract contract Portal9Canary is Portal9Bundles {
         address quote,
         string memory name,
         uint256 deadline
-    ) internal view returns (SafeTx[] memory t, address token, uint256 seed) {
+    ) internal returns (SafeTx[] memory t, address token, uint256 seed) {
         LaunchParams memory p;
         (p, seed) = _canaryParams(l, portal, safe, quote, deadline);
         token = _token(portal, safe, quote);
+        string memory buyNote = _isDevLockCanary(name) ? _devLockParams(l, portal, safe, name, p) : "no opening buy";
         uint256 nc = ArgusV6BasketFactory(l.basketFactory).isBasket(quote)
             ? ArgusV6Basket(quote).constituents().length
             : 0;
@@ -234,15 +287,8 @@ abstract contract Portal9Canary is Portal9Bundles {
             t,
             n,
             quote,
-            abi.encodeCall(IERC20.approve, (address(portal), p.maxSeedQuote)),
-            string.concat(
-                name,
-                " canary: approve(Portal, ",
-                vm.toString(p.maxSeedQuote),
-                ") (exactly maxSeedQuote: the seed read now, ",
-                vm.toString(seed),
-                " plus the tolerance; the launch pulls the live seed, R-POR-6)"
-            )
+            abi.encodeCall(IERC20.approve, (address(portal), p.maxSeedQuote + p.openingBuyQuote)),
+            _approveNote(name, p, seed)
         );
         n = _push(
             t,
@@ -260,8 +306,10 @@ abstract contract Portal9Canary is Portal9Bundles {
                 name,
                 " canary: Portal.launch (creator and payout WALLET = the Safe; token ",
                 vm.toString(token),
-                "; taxes 300/500; alloc 2000/4000/2000/2000; no opening buy; deadline ",
-                vm.toString(deadline),
+                "; taxes 300/500; alloc 2000/4000/2000/2000; ",
+                buyNote,
+                "; deadline ",
+                vm.toString(p.deadline),
                 ")"
             )
         );
@@ -446,6 +494,74 @@ abstract contract Portal9Canary is Portal9Bundles {
         if (b != address(0)) _startBroadcast(b);
     }
 
+    function _approveNote(string memory name, LaunchParams memory p, uint256 seed) internal pure returns (string memory) {
+        return string.concat(
+            name,
+            " canary: approve(Portal, ",
+            vm.toString(p.maxSeedQuote + p.openingBuyQuote),
+            ") (exactly maxSeedQuote: the seed read now, ",
+            vm.toString(seed),
+            " plus the tolerance; the launch pulls the live seed, R-POR-6",
+            p.openingBuyQuote == 0 ? "" : string.concat("; plus the opening buy ", vm.toString(p.openingBuyQuote)),
+            ")"
+        );
+    }
+
+    /// @notice The dev-lock canary's launch (V5): `p` gets the opening buy (one canary buy's worth), the Safe as its
+    ///         recipient (the lock's beneficiary, design D.1), the partial lock, and DEPLOY-11's minimum out (the dry-run
+    ///         quote less 1%, never zero). Returns the launch note's text.
+    function _devLockParams(
+        Portal9Line memory l,
+        ArgusV6Portal portal,
+        address safe,
+        string memory name,
+        LaunchParams memory p
+    ) internal returns (string memory) {
+        p.openingBuyQuote = _canaryOpeningBuy(l, p.quote, name);
+        p.openingBuyRecipient = safe;
+        p.devLock = DevLock(DEV_LOCK_BPS, DEV_LOCK_FIRST_UNLOCK_AFTER, DEV_LOCK_INTERVAL, DEV_LOCK_COUNT);
+        uint256 quoted = _quoteOpeningBuy(l, portal, safe, p);
+        p.minTokensOut = _minOut(quoted); // DEPLOY-11, unchanged: the quote less 1%, never zero
+        return string.concat(
+            "opening buy ",
+            vm.toString(p.openingBuyQuote),
+            " raw (quoted ",
+            vm.toString(quoted),
+            " tokens, minTokensOut ",
+            vm.toString(p.minTokensOut),
+            "), recipient the Safe; dev lock 5000 bps in the vesting vault ",
+            vm.toString(l.vestingVault),
+            " for the Safe (7 daily tranches, the first 1 day after inclusion), the rest liquid to the Safe"
+        );
+    }
+
+    /// @notice DEPLOY-11 for the dev-lock canary's opening buy (V5): the same launch run as the Safe on the current
+    ///         state (approve, unpause, `launch` with no minimum), its full output measured (the vault's new lock for
+    ///         the token plus the Safe's liquid share), then reverted. Nothing is broadcast by the quote. The Safe must
+    ///         already hold the seed and the opening buy (runbook 12.1), or the dry run refuses.
+    function _quoteOpeningBuy(Portal9Line memory l, ArgusV6Portal portal, address safe, LaunchParams memory p)
+        internal
+        returns (uint256 out)
+    {
+        address b = _broadcaster;
+        if (b != address(0)) _stopBroadcast();
+        uint256 snap = vm.snapshotState();
+        address token = _token(portal, safe, p.quote);
+        ArgusV6LineControl lc = ArgusV6LineControl(l.lineControl);
+        vm.startPrank(safe);
+        IERC20(p.quote).approve(address(portal), p.maxSeedQuote + p.openingBuyQuote);
+        if (lc.launchesPaused()) lc.unpause();
+        (bool ok,) = address(portal).call(abi.encodeCall(ArgusV6Portal.launch, (p)));
+        vm.stopPrank();
+        require(
+            ok,
+            "Portal9 canary: the dev-lock canary's launch fails its dry run (does the Safe hold its seed and opening buy? runbook 12.1)"
+        );
+        out = IERC20(token).balanceOf(safe) + IArgusV6VestingVault(l.vestingVault).lockedTotal(token);
+        vm.revertToState(snap);
+        if (b != address(0)) _startBroadcast(b);
+    }
+
     function _buy(Portal9Cfg memory c, LaunchRecord memory r, address token, uint256 amount, uint256 minOut) internal {
         require(amount <= type(uint128).max, "Portal9 canary: amount");
         _sendOk(r.quote, abi.encodeCall(IERC20.approve, (PERMIT2, amount))); // Tooling D1 DEPLOY-10: explicit gas
@@ -482,7 +598,8 @@ abstract contract Portal9Canary is Portal9Bundles {
 ///        `tools/portal9-deploy bundle --rpc-url <url>` writes the files; `CANARY_DEADLINE_SECONDS` (default 7 days) is
 ///        each launch's deadline from the read block.
 contract CanaryPortal9SafeBundles is Portal9Canary {
-    function run() external view {
+    /// @dev Not `view` since V5: the dev-lock canary's opening buy is quoted by a reverted dry run (`_quoteOpeningBuy`).
+    function run() external {
         (Portal9Cfg memory c, Portal9Line memory l, ArgusV6Portal portal) = _ctx();
         (address[] memory q, string[] memory names) = _quotes(c, l);
         uint256 deadline = block.timestamp + vm.envOr("CANARY_DEADLINE_SECONDS", uint256(7 days));
@@ -536,7 +653,13 @@ contract CanaryPortal9SafeBundles is Portal9Canary {
             vm.toString(t.length),
             " calls: approve the Portal for exactly maxSeedQuote (the seed + ",
             vm.toString(_tolBps()),
-            " bps), unpause, launch (the Safe is the creator and payout wallet), pause, approve(Portal, 0). Launches are",
+            " bps",
+            _isDevLockCanary(name) ? ", plus the opening buy" : "",
+            "), unpause, launch (the Safe is the creator and payout wallet",
+            _isDevLockCanary(name)
+                ? "; V5: an opening buy for the Safe, 50% of it locked in the vesting vault for the Safe, 7 daily tranches"
+                : "",
+            "), pause, approve(Portal, 0). Launches are",
             " paused before and after it. Execute only while LineControl is paused, after the configure and baskets",
             " bundles and the checker. Per-transaction notes: the .md file beside this bundle."
         );
@@ -606,6 +729,9 @@ contract CanaryPortal9Trade is Portal9Canary {
 /// @title CanaryPortal9Status - READ-ONLY: per canary launch, the hook's effective reference tick against the pool's
 ///        tick and the lane budgets, and `PORTAL9_CANARY_TOKEN <name> <token> <creator of record> <payee>` (the dry-runs
 ///        read the tokens from it). Prints `PORTAL9_CANARY_CONVERGED <n>/<total>`. `CANARY_CREATOR` = the Safe.
+///        V5: for the dev-lock canary, `PORTAL9_CANARY_DEVLOCK <name> <token> <lock id> <amount> <released>
+///        <firstUnlock>` after checking the vault holds exactly one lock of that token for the Safe, with the canary's
+///        schedule (`_devLockOf`; refuses otherwise).
 contract CanaryPortal9Status is Portal9Canary {
     function run() external view {
         (Portal9Cfg memory c, Portal9Line memory l, ArgusV6Portal portal) = _ctx();
@@ -629,6 +755,7 @@ contract CanaryPortal9Status is Portal9Canary {
                     vm.toString(reg.payeesOf(token)[0])
                 )
             );
+            if (_isDevLockCanary(names[i])) _logDevLock(l, creator, names[i], token);
             (bool ok, int24 ref, int24 tick) = _converged(c, portal, token);
             if (ok) ++n;
             IArgusV6Escrow e = IArgusV6Escrow(portal.launches(token).escrow);
@@ -650,6 +777,26 @@ contract CanaryPortal9Status is Portal9Canary {
             );
         }
         console2.log(string.concat("PORTAL9_CANARY_CONVERGED ", vm.toString(n), "/", vm.toString(q.length)));
+    }
+
+    function _logDevLock(Portal9Line memory l, address creator, string memory name, address token) internal view {
+        (uint256 id, IArgusV6VestingVault.Lock memory k) = _devLockOf(l, creator, token);
+        console2.log(
+            string.concat(
+                "PORTAL9_CANARY_DEVLOCK ",
+                name,
+                " ",
+                vm.toString(token),
+                " ",
+                vm.toString(id),
+                " ",
+                vm.toString(uint256(k.amount)),
+                " ",
+                vm.toString(uint256(k.released)),
+                " ",
+                vm.toString(uint256(k.firstUnlock))
+            )
+        );
     }
 }
 

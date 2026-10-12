@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ArgusV6Portal} from "../../../src/ArgusV6Portal.sol";
 import {ArgusV6LineControl} from "../../../src/ArgusV6LineControl.sol";
@@ -29,7 +30,8 @@ import {PredictPortal9Line, DeployPortal9Line} from "../../../script/DeployPorta
 import {PredictPortal9Portal, DeployPortal9Portal} from "../../../script/DeployPortal9Portal.s.sol";
 import {Portal9SafeBundle} from "../../../script/Portal9SafeBundle.s.sol";
 import {CheckPortal9} from "../../../script/CheckPortal9.s.sol";
-import {MockVestingVault} from "../../mocks/MockVestingVault.sol";
+import {ArgusV6VestingVault} from "../../../src/ArgusV6VestingVault.sol";
+import {IArgusV6VestingVault} from "../../../src/interfaces/IArgusV6VestingVault.sol";
 import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
 import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 import {SafeV141Fixture, ISafeV141} from "./SafeV141.sol";
@@ -89,8 +91,25 @@ contract Portal9CanaryHarness is Portal9Canary {
         address quote,
         string memory name,
         uint256 deadline
-    ) external view returns (SafeTx[] memory t, address token, uint256 seed) {
+    ) external returns (SafeTx[] memory t, address token, uint256 seed) {
         return _canaryTxs(l, portal, safe, quote, name, deadline);
+    }
+
+    /// @dev V5: the dev-lock canary's opening buy (0 on every other canary launch) and its quote.
+    function openingBuy(Portal9Line memory l, address quote, string memory name) external view returns (uint256) {
+        return _canaryOpeningBuy(l, quote, name);
+    }
+
+    function isDevLockCanary(string memory name) external pure returns (bool) {
+        return _isDevLockCanary(name);
+    }
+
+    function devLockOf(Portal9Line memory l, address beneficiary, address token)
+        external
+        view
+        returns (uint256 id, IArgusV6VestingVault.Lock memory k)
+    {
+        return _devLockOf(l, beneficiary, token);
     }
 
     function claimTxs(ArgusV6Portal portal, address safe, address[] memory q, string[] memory names)
@@ -199,7 +218,7 @@ contract Portal9DeployHarness is Portal9Checker {
         return _predictPortal(c, l);
     }
 
-    function deployLine(Portal9Cfg memory c) external returns (Portal9Line memory l, uint256[16] memory g) {
+    function deployLine(Portal9Cfg memory c) external returns (Portal9Line memory l, uint256[17] memory g) {
         _requireReady(c);
         (l, g) = _deployLine(c);
     }
@@ -246,7 +265,7 @@ contract Portal9DeployHarness is Portal9Checker {
 
 /// @notice R17 step 4 (spec v2.18 §10 steps 2-4): the deploy scripts on an Arc mainnet fork at 23,926,200, with
 ///         CLEARLY LABELLED TEST-ONLY stand-ins for the addresses the config leaves null (Safe, pauser, deploy key,
-///         buyback / team wallets, a MockVestingVault). Prediction == deployment through Arc's real CREATE2 deployer; the
+///         buyback / team wallets; V5: the vesting vault is a stage-A contract). Prediction == deployment through Arc's real CREATE2 deployer; the
 ///         Safe bundles applied by pranking the Safe; the checker passes, then fails on one tampered value; after the
 ///         Safe sets a stand-in signer set and unpauses, one launch on each of the seven quotes and on each standard
 ///         basket (Tooling D1 I2: XAUM and GBPA admitted); every script refuses to run on the committed (null-address) config.
@@ -285,7 +304,6 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         cfg.deployer = TEST_DEPLOYER;
         cfg.buybackWallet = TEST_BUYBACK;
         cfg.teamWallet = TEST_TEAM;
-        cfg.lockVault = address(new MockVestingVault());
         cfg.canaryTrader = address(0xC4EA7); // the canary test replaces it with its harness (which buys)
         cfg.keeper = TEST_KEEPER;
         cfg.identitySigners = _signers(); // IA3-006: the checker asserts the signer set against the config's
@@ -301,11 +319,11 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
 
     // ================================================================ helpers
     function _deployAll() internal returns (Portal9Line memory l, address portal, uint256 total) {
-        uint256[16] memory ga;
+        uint256[17] memory ga;
         uint256[9] memory gb;
         (l, ga) = h.deployLine(cfg);
         (portal, gb) = h.deployPortal(cfg, l);
-        for (uint256 i; i < 16; ++i) {
+        for (uint256 i; i < 17; ++i) {
             total += ga[i];
         }
         for (uint256 i; i < 9; ++i) {
@@ -401,7 +419,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         Portal9Line memory p = h.predictLine(cfg);
         address pp = h.predictPortal(cfg, p);
         assertEq(p.launchMath.code.length, 0, "nothing deployed yet");
-        uint256[16] memory ga;
+        uint256[17] memory ga;
         uint256[9] memory gb;
         Portal9Line memory l;
         (l, ga) = h.deployLine(cfg);
@@ -411,10 +429,11 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         assertEq(portal, pp, "stage B: Portal deployed == predicted");
         assertTrue(ArgusV6Portal(portal).wired(), "R-POR-11 cross-check passed");
         assertEq(ArgusV6Portal(portal).deployer(), TEST_DEPLOYER);
-        string[16] memory names = [
+        string[17] memory names = [
             "1 LineControl",
             "2 QuoteRegistry",
             "3 FeeRouter",
+            "4 VestingVault",
             "5 LaneExecutor",
             "6 IdentityClaims",
             "7 CreatorRegistry",
@@ -430,7 +449,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
             "11 ArgusV6LaunchMath"
         ];
         uint256 total;
-        for (uint256 i; i < 16; ++i) {
+        for (uint256 i; i < 17; ++i) {
             assertGt(ga[i], 0);
             total += ga[i];
             emit log_named_uint(string.concat("gas ", names[i]), ga[i]);
@@ -451,7 +470,10 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
             emit log_named_uint(string.concat("gas ", bn[i]), gb[i]);
         }
         emit log_named_uint("gas TOTAL deploy (stages A+B, execution)", total);
-        assertLt(ga[15] + gb[0], 30_000_000, "each deploy fits Arc's 30M block");
+        assertLt(ga[16] + gb[0], 30_000_000, "each deploy fits Arc's 30M block"); // LaunchMath (16 since V5) + Portal
+        // V5: the vault is the stage-A CREATE2 contract with constructor (Safe), wired into the Portal's slot 7.
+        assertEq(ArgusV6VestingVault(l.vestingVault).sweeper(), testSafe, "the vault's sweeper is the Safe");
+        assertEq(address(uint160(uint256(vm.load(portal, bytes32(uint256(7)))))), l.vestingVault, "wiring slot 7");
     }
 
     /// @notice R17 3c/3d: bundle 1 (and bundle 2) applied by pranking the Safe; the checker passes; one tampered value
@@ -633,6 +655,51 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         assertEq(h.check(cfg, l, portal), 0, "every tamper undone: passes again");
     }
 
+    /// @notice Vesting vault V5 (design C.13 / E14, Tooling D1 DEPLOY-16): the checker pins the stage-A vault. It passes
+    ///         on the deployed line, then reports each case alone: the Portal's wiring slot 7 holding another vault
+    ///         (one with the same code and sweeper: only the slot check can see it); an expected line that names
+    ///         another vault; the vault's code replaced by a vault of another sweeper (code hash and `sweeper()`); each
+    ///         E8 limit changed.
+    function test_deployScripts_checkerPinsTheVestingVault() public {
+        (Portal9Line memory l, address portal) = _deployConfigured();
+        vm.prank(testSafe);
+        ArgusV6IdentityClaims(l.identityClaims).setSignerSet(_signers(), 2);
+        assertEq(h.check(cfg, l, portal), 0, "passes on the deployed line");
+        // 1. A wrong vault in slot 7: an identical vault (same Safe, so same runtime and sweeper) at another address.
+        address twin = address(new ArgusV6VestingVault(testSafe));
+        assertEq(twin.codehash, l.vestingVault.codehash, "the twin has the same runtime");
+        bytes32 slot7 = vm.load(portal, bytes32(uint256(7)));
+        assertEq(address(uint160(uint256(slot7))), l.vestingVault, "slot 7 is PortalWiring.vestingVault");
+        vm.store(portal, bytes32(uint256(7)), bytes32(uint256(uint160(twin))));
+        assertEq(h.check(cfg, l, portal), 1, "the Portal is wired to another vault (slot 7)");
+        vm.store(portal, bytes32(uint256(7)), slot7);
+        // 2. An expected (predicted) line that names that other vault: its prediction and the slot both differ.
+        Portal9Line memory l2 = abi.decode(abi.encode(l), (Portal9Line)); // a copy (`= l` would alias it)
+        l2.vestingVault = twin;
+        assertGt(h.check(cfg, l2, portal), 0, "a predicted file naming another vault");
+        // 3. The vault's runtime is a vault of another sweeper: the code hash (DEPLOY-16) and sweeper() both fail.
+        bytes memory code = l.vestingVault.code;
+        vm.etch(l.vestingVault, address(new ArgusV6VestingVault(address(0xBAD5))).code);
+        assertEq(h.check(cfg, l, portal), 2, "code hash (DEPLOY-16) and sweeper()");
+        vm.etch(l.vestingVault, code);
+        // 4. Each E8 limit, one at a time (the build's own value + 1).
+        bytes4[6] memory limits = [
+            IArgusV6VestingVault.MIN_FIRST_UNLOCK.selector,
+            IArgusV6VestingVault.MIN_END.selector,
+            IArgusV6VestingVault.MAX_END.selector,
+            IArgusV6VestingVault.MIN_INTERVAL.selector,
+            IArgusV6VestingVault.MAX_INTERVAL.selector,
+            IArgusV6VestingVault.MAX_COUNT.selector
+        ];
+        for (uint256 i; i < 6; ++i) {
+            (, bytes memory v) = l.vestingVault.staticcall(abi.encodePacked(limits[i]));
+            vm.mockCall(l.vestingVault, abi.encodePacked(limits[i]), abi.encode(abi.decode(v, (uint256)) + 1));
+            assertEq(h.check(cfg, l, portal), 1, vm.toString(i));
+            vm.clearMockedCalls();
+        }
+        assertEq(h.check(cfg, l, portal), 0, "every tamper undone: passes again");
+    }
+
     /// @notice R17 4: after the Safe sets a stand-in 2-of-3 signer set and unpauses, one launch on each of the seven
     ///         quotes and on each standard basket.
     function test_deployScripts_launchEveryQuoteAndBasket() public {
@@ -684,6 +751,10 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
     ///         (I-13): the canary-fund batch (one Safe transaction) pays the trader exactly what its buys need, 8 buys
     ///         per launch from that funding alone, a crank per launch by the keeper that spends lane budget, and the
     ///         Safe's claims batch.
+    ///         Vesting vault V5: the EURC canary (`DEV_LOCK_QUOTE`) also makes an opening buy (one canary buy's worth)
+    ///         whose output is half locked in the vesting vault for the Safe and half sent to it liquid; its minimum out
+    ///         is DEPLOY-11's (the dry-run quote less 1%); `_assertDevLock` checks the `Locked` event, `getLock` and
+    ///         the balances. Every other canary launch has no opening buy and no lock.
     function test_deployScripts_canaryAsSafeTransactions() public {
         (Portal9Line memory l, address portal) = _deployConfigured();
         ArgusV6LineControl lc = ArgusV6LineControl(l.lineControl);
@@ -700,6 +771,13 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         uint256 deadline = vm.getBlockTimestamp() + 7 days;
         for (uint256 i; i < q.length; ++i) {
             isBasket[i] = ArgusV6BasketFactory(l.basketFactory).isBasket(q[i]);
+            // V5: the dev-lock canary's bundle quotes its opening buy by a dry run of the launch as the Safe, so the
+            // Safe holds that launch's funds when the bundle is built (runbook 12.1 funds the Safe before 12.2).
+            uint256 ob = k.openingBuy(l, q[i], names[i]);
+            if (ob != 0) {
+                (, uint256 s0,,,) = ArgusV6Portal(portal).previewTerms(q[i], 300, 500, [uint16(2_000), 4_000, 2_000, 2_000]);
+                _give(q[i], testSafe, s0 + ob);
+            }
             (SafeTx[] memory t, address token, uint256 seed) =
                 k.canaryTxs(l, ArgusV6Portal(portal), testSafe, q[i], names[i], deadline);
             assertEq(
@@ -719,7 +797,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
                     (, uint256 amount) = abi.decode(_args(t[j].data), (address, uint256));
                     _give(t[j].to, testSafe, amount);
                 }
-            } else {
+            } else if (ob == 0) {
                 _give(q[i], testSafe, seed);
             }
             assertTrue(lc.launchesPaused(), "paused before the canary transaction");
@@ -729,9 +807,11 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
             // forge-lint: disable-next-line(unsafe-typecast) -- the revert selector: the first 4 bytes, by design
             assertEq(bytes4(ret), IArgusV6Portal.LaunchesPaused.selector);
             bytes memory batch = k.multiSendCall(t);
+            vm.recordLogs();
             uint256 g = gasleft();
             _safeExec(testSafe, multiSend, 0, batch, 1); // ONE Safe transaction, 2-of-3 approvals (IA3-005)
             g -= gasleft();
+            _assertDevLock(k, l, portal, _decodeLaunch(t[t.length - 3].data), token, names[i], vm.getRecordedLogs());
             emit log_named_uint(
                 string.concat("canary Safe transaction gas, ", names[i], " (", vm.toString(t.length), " calls)"), g
             );
@@ -749,7 +829,9 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
             }
             tokens[i] = token;
         }
-        assertEq(ArgusV6Portal(portal).launchCount(), 7);
+        // Tooling D1 I2 (434e12d) admitted XAUM and GBPA: nine canary launches, seven quotes + two baskets (`q.length`
+        // above). This literal was 7 since then (stale, pre-existing at 57a308e); V5 adds no launch.
+        assertEq(ArgusV6Portal(portal).launchCount(), 9, "seven quotes + two baskets");
 
         // R17c Q5: the canary-fund batch, ONE Safe transaction from the treasury (the Safe is given the totals here,
         // as the treasury stand-in), pays the trader exactly the batch's amounts.
@@ -765,7 +847,9 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
             _give(fund[i].to, testSafe, amount);
             sent[i] = IERC20(fund[i].to).balanceOf(address(k));
         }
-        assertEq(fund.length, 5, "USDC, EURC, cirBTC, WETH, ARGUS (the baskets' constituents are among them)");
+        // Tooling D1 I2: seven quotes, so seven tokens to fund (one transfer per token; the baskets' constituents
+        // USDC, EURC and ARGUS are among them). This literal was 5 since then (stale, pre-existing at 57a308e).
+        assertEq(fund.length, 7, "USDC, EURC, cirBTC, XAUM, WETH, ARGUS, GBPA (the baskets' constituents are among them)");
         {
             bytes memory fundBatch = k.multiSendCall(fund);
             uint256 gf = gasleft();
@@ -827,6 +911,97 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
             assertGt(IERC20(q[i]).balanceOf(testSafe), held[i], string.concat("the Safe's claim pays: ", names[i]));
         }
         assertTrue(lc.launchesPaused(), "still paused after trades, cranks and claims");
+    }
+
+    /// @dev V5: one canary transaction's dev-lock evidence. The dev-lock canary (EURC): its launch's params carry the
+    ///      opening buy, the Safe as recipient, the partial lock and minTokensOut = DEPLOY-11's `_minOut` of the full
+    ///      output; exactly one `Locked` from the vault (the Portal the depositor, the Safe the beneficiary, half the
+    ///      `OpeningBuy` output, the canary's schedule from inclusion); `getLock` and `_devLockOf` agree; the vault holds
+    ///      the locked half, the Safe the liquid half. Any other canary: no opening buy and no `Locked`.
+    function _assertDevLock(
+        Portal9CanaryHarness k,
+        Portal9Line memory l,
+        address portal,
+        LaunchParams memory p,
+        address token,
+        string memory name,
+        Vm.Log[] memory logs
+    ) internal view {
+        (uint256 out, uint256 nLocked, uint256 id) = _scanDevLockLogs(l, portal, token, logs);
+        if (!k.isDevLockCanary(name)) {
+            assertEq(p.openingBuyQuote, 0, "no opening buy");
+            assertEq(p.devLock.count, 0, "no dev lock");
+            assertEq(nLocked, 0, "no Locked");
+            return;
+        }
+        assertEq(nLocked, 1, "exactly one Locked: the dev-lock canary's");
+        assertEq(p.openingBuyQuote, k.openingBuy(l, p.quote, name), "the opening buy: one canary buy's worth");
+        assertEq(p.openingBuyRecipient, testSafe, "the opening buy's recipient (the lock's beneficiary): the Safe");
+        assertEq(p.devLock.lockBps, 5_000, "a PARTIAL dev lock: 50%");
+        assertEq(p.devLock.firstUnlockAfter, 1 days, "the first tranche 1 day after inclusion");
+        assertEq(p.devLock.interval, 1 days, "daily tranches");
+        assertEq(p.devLock.count, 7, "7 tranches");
+        assertEq(p.minTokensOut, out * 9_900 / 10_000, "DEPLOY-11: the dry-run quote less 1% (the quote is exact)");
+        _assertDevLockHoldings(k, l, token, id, out);
+    }
+
+    /// @dev The canary batch's `Portal.launch` call, decoded.
+    function _decodeLaunch(bytes memory data) internal pure returns (LaunchParams memory) {
+        return abi.decode(_args(data), (LaunchParams));
+    }
+
+    /// @dev The launch transaction's `OpeningBuy.tokensOut` and its `Locked` events, each checked (from the vault, the
+    ///      canary token, the Safe the beneficiary, the Portal the depositor, the canary's schedule, = `getLock`).
+    function _scanDevLockLogs(Portal9Line memory l, address portal, address token, Vm.Log[] memory logs)
+        internal
+        view
+        returns (uint256 out, uint256 nLocked, uint256 id)
+    {
+        for (uint256 j; j < logs.length; ++j) {
+            if (logs[j].emitter == portal && logs[j].topics[0] == IArgusV6Portal.OpeningBuy.selector) {
+                (, out) = abi.decode(logs[j].data, (uint256, uint256));
+            }
+            if (logs[j].topics[0] != IArgusV6VestingVault.Locked.selector) continue;
+            ++nLocked;
+            id = this.checkLockedLog(l.vestingVault, portal, token, logs[j]); // external: its own stack frame (via-IR)
+        }
+    }
+
+    /// @dev Not a test (no `test` prefix): one `Locked` log of the dev-lock canary, checked. External only so via-IR
+    ///      compiles it in its own frame (inlined into the canary test it is too deep for the stack).
+    function checkLockedLog(address vault, address portal, address token, Vm.Log calldata lg)
+        external
+        view
+        returns (uint256 id)
+    {
+        assertEq(lg.emitter, vault, "Locked comes from the vault");
+        id = uint256(lg.topics[1]);
+        assertEq(address(uint160(uint256(lg.topics[2]))), token, "Locked: the canary token");
+        assertEq(address(uint160(uint256(lg.topics[3]))), testSafe, "Locked: beneficiary the Safe");
+        (address depositor, uint256 amount, uint64 first, uint32 interval, uint16 count) =
+            abi.decode(lg.data, (address, uint256, uint64, uint32, uint16));
+        assertEq(depositor, portal, "Locked: the Portal deposits");
+        assertEq(first, vm.getBlockTimestamp() + 1 days, "Locked: first tranche 1 day after inclusion");
+        assertEq(interval, 1 days, "Locked: daily tranches");
+        assertEq(count, 7, "Locked: 7 tranches");
+        assertEq(amount, IArgusV6VestingVault(vault).getLock(id).amount, "Locked amount = getLock");
+    }
+
+    /// @dev `getLock` and the balances: locked = floor(out x 5,000 / 10,000) in the vault, the rest liquid to the Safe.
+    function _assertDevLockHoldings(Portal9CanaryHarness k, Portal9Line memory l, address token, uint256 id, uint256 out)
+        internal
+        view
+    {
+        IArgusV6VestingVault.Lock memory r = IArgusV6VestingVault(l.vestingVault).getLock(id);
+        assertEq(uint256(r.amount), out * 5_000 / 10_000, "locked = floor(out x lockBps / 10,000)");
+        assertEq(r.token, token, "getLock: the canary token");
+        assertEq(r.beneficiary, testSafe, "getLock: beneficiary the Safe");
+        assertEq(uint256(r.released), 0, "getLock: nothing released yet");
+        assertEq(IERC20(token).balanceOf(testSafe), out - r.amount, "the rest liquid to the Safe");
+        assertEq(IERC20(token).balanceOf(l.vestingVault), r.amount, "the vault holds the locked half");
+        assertEq(IArgusV6VestingVault(l.vestingVault).lockedTotal(token), r.amount);
+        (uint256 id2,) = k.devLockOf(l, testSafe, token); // the status script's check passes
+        assertEq(id2, id);
     }
 
     /// @dev IA3-005 on Arc's real Safe v1.4.1 contracts (the offline one-per-refusal tests: test/ia/IA3DeployChecks).
@@ -894,7 +1069,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         "Portal9: config addresses.safeCreationTx is null - record the Safe's creation transaction and verify it (tools/portal9-deploy safe-creation) before running (IA-F3b)";
 
     /// @notice R17 3f / v2.18 Q6: every script refuses to run on the committed config (null addresses), and the
-    ///         internals refuse each null, a lock vault or Safe without code, a wrong chain, a deploy key that owns the
+    ///         internals refuse each null, a Safe without code, a wrong chain, a deploy key that owns the
     ///         Safe, and stage B before stage A.
     function test_deployScripts_refuseNullOrCodeless() public {
         string memory nullSafe = "Portal9: config address safe is null - fill it before running";
@@ -917,15 +1092,15 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         vm.expectRevert(bytes(nullSafe));
         s6.run();
 
-        string[6] memory fields = ["safe", "pauser", "deployer", "buybackWallet", "teamWallet", "lockVault"];
-        for (uint256 i; i < 6; ++i) {
+        // V5: five inputs (the lockVault input is gone; the vault is a stage-A contract)
+        string[5] memory fields = ["safe", "pauser", "deployer", "buybackWallet", "teamWallet"];
+        for (uint256 i; i < 5; ++i) {
             Portal9Cfg memory c = cfg;
             if (i == 0) c.safe = address(0);
             if (i == 1) c.pauser = address(0);
             if (i == 2) c.deployer = address(0);
             if (i == 3) c.buybackWallet = address(0);
             if (i == 4) c.teamWallet = address(0);
-            if (i == 5) c.lockVault = address(0);
             vm.expectRevert(
                 bytes(string.concat("Portal9: config address ", fields[i], " is null - fill it before running"))
             );
@@ -936,10 +1111,6 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
             h.deployLine(c);
         }
         Portal9Cfg memory d = cfg;
-        d.lockVault = address(0x10C4);
-        vm.expectRevert(bytes("Portal9: config address lockVault has no code on this chain"));
-        h.deployLine(d);
-        d = cfg;
         d.safe = address(0x5AFE2);
         vm.expectRevert(bytes("Portal9: config address safe has no code on this chain"));
         h.requireReady(d);

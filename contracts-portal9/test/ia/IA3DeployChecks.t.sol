@@ -4,6 +4,7 @@ pragma solidity 0.8.26;
 import {Test} from "forge-std/Test.sol";
 import {Portal9DeployBase, Portal9Cfg, Portal9Line, Portal9SafeCanon} from "../../script/Portal9DeployBase.sol";
 import {Portal9ArcConstants as ArcK} from "../../script/Portal9ArcConstants.sol";
+import {ArgusV6VestingVault} from "../../src/ArgusV6VestingVault.sol";
 import {DeployPortal9Line, PredictPortal9Line} from "../../script/DeployPortal9Line.s.sol";
 import {DeployPortal9Portal, PredictPortal9Portal} from "../../script/DeployPortal9Portal.s.sol";
 import {Portal9SafeBundle} from "../../script/Portal9SafeBundle.s.sol";
@@ -106,6 +107,11 @@ contract IA3DeployHarness is Portal9DeployBase {
 
     function load(string memory path) external view returns (Portal9Cfg memory) {
         return _loadConfig(path);
+    }
+
+    /// @dev Vesting vault V5: the predicted file's ownership check.
+    function requirePredictedMatches(Portal9Cfg memory c, string memory pj) external view {
+        _requirePredictedMatches(c, pj);
     }
 
     /// @dev Dynamic arrays, so the tests do not hard-code N_SAFE_CHECKS.
@@ -412,7 +418,6 @@ contract IA3DeployChecksTest is Test {
         c.deployer = DEPLOYER;
         c.buybackWallet = address(0xB0B0);
         c.teamWallet = address(0x7EA0);
-        c.lockVault = code;
         c.create2Deployer = ArcK.CREATE2_DEPLOYER;
         c.poolManager = ArcK.POOL_MANAGER;
         c.positionManager = ArcK.POSITION_MANAGER;
@@ -1415,6 +1420,38 @@ contract IA3DeployChecksTest is Test {
         l.zap = address(0x2A9); // a predicted file edited by hand
         vm.expectRevert(err);
         h.requireLineIsPredicted(k, l);
+    }
+
+    /// @notice Vesting vault V5 (design E15): the vault is a stage-A contract, so the loader refuses a config that
+    ///         still names the old `addresses.lockVault` input (even null: the key itself is stale), and the committed
+    ///         config (no such key) loads. The stage-A line spec puts the vault fourth, built from `(Safe)`.
+    function test_V5_loaderRefusesALockVaultInput() public {
+        vm.expectRevert(
+            bytes(
+                "Portal9: config addresses.lockVault is gone since Vesting vault V5 (the vault is deployed at stage A, constructor (Safe)): remove the key"
+            )
+        );
+        h.load(_fixture("v5-lockvault-config.json"));
+        Portal9Cfg memory k = h.load(_fixture("j-unmeasured-config.json")); // control: filled inputs, no lockVault
+        Portal9Line memory l = h.lineSpec(k);
+        bytes memory init = bytes.concat(type(ArgusV6VestingVault).creationCode, abi.encode(k.safe));
+        bytes32 salt = vm.parseJsonBytes32(k.json, ".deploy.salts.VestingVault");
+        assertEq(
+            l.vestingVault,
+            address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), k.create2Deployer, salt, keccak256(init)))))),
+            "the vault: CREATE2 of ArgusV6VestingVault(Safe) with deploy.salts.VestingVault"
+        );
+    }
+
+    /// @notice Vesting vault V5: a predicted file that names a `lockVault` input predates V5 and is refused.
+    function test_V5_predictedFileWithALockVaultInputIsRefused() public {
+        Portal9Cfg memory k = h.load(_fixture("j-unmeasured-config.json"));
+        string memory head = string.concat(
+            '{"chainId":5042,"deployer":"', vm.toString(k.deployer), '","safe":"', vm.toString(k.safe), '"'
+        );
+        h.requirePredictedMatches(k, string.concat(head, "}")); // control
+        vm.expectRevert(bytes("Portal9: the predicted file names a lockVault input: it predates Vesting vault V5 (re-run predict)"));
+        h.requirePredictedMatches(k, string.concat(head, ',"lockVault":"0x000000000000000000000000000000000000a005"}'));
     }
 
     string internal constant SAFE_CREATION_TX_NULL =

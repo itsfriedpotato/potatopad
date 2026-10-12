@@ -354,7 +354,7 @@ contract ToolingD1GateForkTest is Test {
     function test_DEPLOY5_8_gateRefusesTheTreasurySafeAsTeamOrBuyback() public view {
         Portal9Cfg memory c = _committed();
         (c.safe, c.safeCreationTx, c.pauser, c.deployer) = (address(0x5afe), bytes32(uint256(1)), address(0x9a), address(0xde));
-        (c.buybackWallet, c.teamWallet, c.lockVault) = (address(0xb0b), address(0x7ea), address(0x10c));
+        (c.buybackWallet, c.teamWallet) = (address(0xb0b), address(0x7ea));
         h.requireNonNull(c); // control
         string memory err = "Portal9: teamWallet / buybackWallet is the Portal 8 treasury Safe 0x1D79...767f (Tooling D1 DEPLOY-5..8)";
         c.teamWallet = 0x1D79DF4e2e8BF1847e9a07bBAa9aEd67EA09767f;

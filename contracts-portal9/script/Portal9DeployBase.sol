@@ -8,6 +8,7 @@ import {IPositionManager} from "v4-periphery/src/interfaces/IPositionManager.sol
 import {ArgusV6LineControl} from "../src/ArgusV6LineControl.sol";
 import {ArgusV6QuoteRegistry} from "../src/ArgusV6QuoteRegistry.sol";
 import {ArgusV6FeeRouter} from "../src/ArgusV6FeeRouter.sol";
+import {ArgusV6VestingVault} from "../src/ArgusV6VestingVault.sol";
 import {ArgusV6LaneExecutor} from "../src/ArgusV6LaneExecutor.sol";
 import {ArgusV6IdentityClaims} from "../src/ArgusV6IdentityClaims.sol";
 import {ArgusV6CreatorRegistry} from "../src/ArgusV6CreatorRegistry.sol";
@@ -25,12 +26,14 @@ import {IArgusV6QuoteRegistry} from "../src/interfaces/IArgusV6QuoteRegistry.sol
 import {IArgusV6BasketFactory} from "../src/interfaces/IArgusV6Baskets.sol";
 import {Portal9ArcConstants as ArcK} from "./Portal9ArcConstants.sol";
 
-/// @notice The deployed singletons except the Portal, in §10 step 3's order (the lock vault, step 4, is an input).
+/// @notice The deployed singletons except the Portal, in §10 step 3's order. Vesting vault V5 (design E15): the vault
+///         is deployed at stage A like the rest (CREATE2, constructor `(Safe)`), in the place the lock vault input
+///         had (§10 step 3 item 4); it fills the Portal's wiring slot 7.
 struct Portal9Line {
     address lineControl;
     address quoteRegistry;
     address feeRouter;
-    address lockVault; // the vesting vault's slot since the lane removal (2026-10-10); still an input until V5
+    address vestingVault; // ArgusV6VestingVault: PortalWiring.vestingVault (slot 7), the tokens' excluded `vault`
     address laneExecutor;
     address identityClaims;
     address creatorRegistry;
@@ -56,7 +59,6 @@ struct Portal9Cfg {
     address deployer;
     address buybackWallet;
     address teamWallet;
-    address lockVault; // the vesting vault's slot since the lane removal (2026-10-10); still an input until V5
     address create2Deployer;
     address poolManager;
     address positionManager;
@@ -113,7 +115,7 @@ interface ISafe141 {
 ///         FAIL CLOSED (v2.18 Q6): every entry point that reads the chain calls `_requireReady`; the offline ones (both
 ///         predictions, Portal9SafeBundle) call `_requireNonNull` and, since (j), `_requireArcPins`. `_requireReady`
 ///         reverts while any required address is
-///         null, or has no code where code is required (the Safe, the lock vault), or the chain id differs, or (IA3-005,
+///         null, or has no code where code is required (the Safe), or the chain id differs, or (IA3-005,
 ///         v2.24 §0.16; IA-R3b; IA-R3c) the Safe is not a Safe v1.4.1 or v1.5.0 proxy with the §7 shape, its
 ///         singleton's (or non-zero fallback handler's) code is not the recorded code, or the pauser or a hot key
 ///         (`hotKeys` ∪ a non-null `canaryTrader` / `keeper`, IA-R3d) is one of its owners, or (IA-F3, V-A-02) the
@@ -131,7 +133,7 @@ interface ISafe141 {
 abstract contract Portal9DeployBase is Script {
     string internal constant DEFAULT_CONFIG = "/../docs/portal9/deploy/portal9-deploy-config.json";
     string internal constant DEFAULT_PREDICTED = "/../docs/portal9/deploy/portal9-predicted-addresses.json";
-    uint256 internal constant N_LINE = 16; // CREATE2 deploys in stage A (the lock vault is an input, not deployed)
+    uint256 internal constant N_LINE = 17; // CREATE2 deploys in stage A (V5: the vesting vault is the 4th)
 
     // IA3-005 (v2.24 §0.16, GOV-04): the Safe that binds every §7 power must be a Safe proxy, threshold >= 2, no module,
     // no guard, the deploy key not an owner. IA-R3b (M's Q1 answer): Safe v1.4.1 AND v1.5.0, plain and L2, and nothing
@@ -168,6 +170,8 @@ abstract contract Portal9DeployBase is Script {
     ///      fails. Stages A and B override `_expectedSafeNonce` with 0 and do not read it.
     string internal constant SAFE_NONCE_ENV = "PORTAL9_SAFE_NONCE";
     uint256 internal constant SAFE_NONCE_UNSET = type(uint256).max;
+    string internal constant LOCK_VAULT_INPUT_GONE =
+        "Portal9: config addresses.lockVault is gone since Vesting vault V5 (the vault is deployed at stage A, constructor (Safe)): remove the key";
     string internal constant SAFE_CREATION_TX_NULL =
         "Portal9: config addresses.safeCreationTx is null - record the Safe's creation transaction and verify it (tools/portal9-deploy safe-creation) before running (IA-F3b)";
 
@@ -218,7 +222,9 @@ abstract contract Portal9DeployBase is Script {
         c.deployer = _addr(c.json, ".addresses.deployer");
         c.buybackWallet = _addr(c.json, ".addresses.buybackWallet");
         c.teamWallet = _addr(c.json, ".addresses.teamWallet");
-        c.lockVault = _addr(c.json, ".addresses.lockVault");
+        // V5: the vault is deployed at stage A; a config that still carries the old input is stale (a reader of it
+        // could take that address for the line's vault), so it is refused rather than ignored.
+        require(!vm.keyExistsJson(c.json, ".addresses.lockVault"), LOCK_VAULT_INPUT_GONE);
         c.create2Deployer = _addr(c.json, ".addresses.create2Deployer");
         c.poolManager = _addr(c.json, ".addresses.poolManager");
         c.positionManager = _addr(c.json, ".addresses.positionManager");
@@ -245,7 +251,6 @@ abstract contract Portal9DeployBase is Script {
         _requireNonNull(c);
         require(block.chainid == c.chainId, "Portal9: block.chainid differs from the config's chainId");
         _hasCode(c.safe, "safe");
-        _hasCode(c.lockVault, "lockVault");
         _hasCode(c.create2Deployer, "create2Deployer");
         _hasCode(c.poolManager, "poolManager");
         _hasCode(c.positionManager, "positionManager");
@@ -985,7 +990,6 @@ abstract contract Portal9DeployBase is Script {
         _nonNull(c.deployer, "deployer");
         _nonNull(c.buybackWallet, "buybackWallet");
         _nonNull(c.teamWallet, "teamWallet");
-        _nonNull(c.lockVault, "lockVault");
         _nonNull(c.create2Deployer, "create2Deployer");
         _nonNull(c.poolManager, "poolManager");
         _nonNull(c.positionManager, "positionManager");
@@ -1118,6 +1122,7 @@ abstract contract Portal9DeployBase is Script {
             "LineControl",
             "QuoteRegistry",
             "FeeRouter",
+            "VestingVault",
             "LaneExecutor",
             "IdentityClaims",
             "CreatorRegistry",
@@ -1140,37 +1145,40 @@ abstract contract Portal9DeployBase is Script {
         args[1] = abi.encode(c.safe, c.argusFeeOnTransferException);
         cc[2] = type(ArgusV6FeeRouter).creationCode;
         args[2] = abi.encode(c.safe, IPoolManager(c.poolManager), c.buybackWallet, c.teamWallet);
-        cc[3] = type(ArgusV6LaneExecutor).creationCode;
-        args[3] = abi.encode(IPoolManager(c.poolManager), IPositionManager(c.positionManager), c.deployer);
-        cc[4] = type(ArgusV6IdentityClaims).creationCode;
-        args[4] = abi.encode(c.safe, c.deployer, IPoolManager(c.poolManager));
-        cc[5] = type(ArgusV6CreatorRegistry).creationCode;
-        args[5] = abi.encode(c.safe, c.deployer);
-        for (uint256 i; i < 6; ++i) {
+        // V5 (design E15): the sweeper is the Safe, immutable; the vault takes no Portal address (§C.11).
+        cc[3] = type(ArgusV6VestingVault).creationCode;
+        args[3] = abi.encode(c.safe);
+        cc[4] = type(ArgusV6LaneExecutor).creationCode;
+        args[4] = abi.encode(IPoolManager(c.poolManager), IPositionManager(c.positionManager), c.deployer);
+        cc[5] = type(ArgusV6IdentityClaims).creationCode;
+        args[5] = abi.encode(c.safe, c.deployer, IPoolManager(c.poolManager));
+        cc[6] = type(ArgusV6CreatorRegistry).creationCode;
+        args[6] = abi.encode(c.safe, c.deployer);
+        for (uint256 i; i < 7; ++i) {
             codes[i] = bytes.concat(cc[i], args[i]);
             a[i] = _c2Address(c.create2Deployer, _salt(c, names[i]), codes[i]);
         }
-        cc[6] = type(ArgusV6TakeoverDesk).creationCode;
-        args[6] = abi.encode(c.safe, c.deployer, c.usdc, a[5], a[2]); // registry = CreatorRegistry, router = FeeRouter
-        cc[7] = type(ArgusV6TokenFactory).creationCode;
-        args[7] = abi.encode(c.deployer);
-        cc[8] = type(ArgusV6PartsFactory).creationCode;
-        args[8] = abi.encode(c.deployer, c.poolManager, c.positionManager, a[3]);
-        cc[9] = type(ArgusV6HookFactory).creationCode;
-        args[9] = abi.encode(c.deployer);
-        cc[10] = type(ArgusV6UniV3TwapReader).creationCode;
-        cc[11] = type(ArgusV6AeroLiteTwapReader).creationCode;
-        cc[12] = type(ArgusV6UniV4SpotReader).creationCode;
-        cc[13] = type(ArgusV6BasketFactory).creationCode;
-        args[13] = abi.encode(c.safe, IArgusV6QuoteRegistry(a[1]));
-        for (uint256 i = 6; i < 14; ++i) {
+        cc[7] = type(ArgusV6TakeoverDesk).creationCode;
+        args[7] = abi.encode(c.safe, c.deployer, c.usdc, a[6], a[2]); // registry = CreatorRegistry, router = FeeRouter
+        cc[8] = type(ArgusV6TokenFactory).creationCode;
+        args[8] = abi.encode(c.deployer);
+        cc[9] = type(ArgusV6PartsFactory).creationCode;
+        args[9] = abi.encode(c.deployer, c.poolManager, c.positionManager, a[4]); // the lane executor
+        cc[10] = type(ArgusV6HookFactory).creationCode;
+        args[10] = abi.encode(c.deployer);
+        cc[11] = type(ArgusV6UniV3TwapReader).creationCode;
+        cc[12] = type(ArgusV6AeroLiteTwapReader).creationCode;
+        cc[13] = type(ArgusV6UniV4SpotReader).creationCode;
+        cc[14] = type(ArgusV6BasketFactory).creationCode;
+        args[14] = abi.encode(c.safe, IArgusV6QuoteRegistry(a[1]));
+        for (uint256 i = 7; i < 15; ++i) {
             codes[i] = bytes.concat(cc[i], args[i]);
             a[i] = _c2Address(c.create2Deployer, _salt(c, names[i]), codes[i]);
         }
-        cc[14] = type(ArgusV6Zap).creationCode;
-        args[14] = abi.encode(c.safe, IPoolManager(c.poolManager), IArgusV6BasketFactory(a[13]));
-        cc[15] = type(ArgusV6LaunchMath).creationCode; // no constructor, no links: the plain build's bytecode
-        for (uint256 i = 14; i < N_LINE; ++i) {
+        cc[15] = type(ArgusV6Zap).creationCode;
+        args[15] = abi.encode(c.safe, IPoolManager(c.poolManager), IArgusV6BasketFactory(a[14]));
+        cc[16] = type(ArgusV6LaunchMath).creationCode; // no constructor, no links: the plain build's bytecode
+        for (uint256 i = 15; i < N_LINE; ++i) {
             codes[i] = bytes.concat(cc[i], args[i]);
             a[i] = _c2Address(c.create2Deployer, _salt(c, names[i]), codes[i]);
         }
@@ -1178,20 +1186,20 @@ abstract contract Portal9DeployBase is Script {
             lineControl: a[0],
             quoteRegistry: a[1],
             feeRouter: a[2],
-            lockVault: c.lockVault,
-            laneExecutor: a[3],
-            identityClaims: a[4],
-            creatorRegistry: a[5],
-            takeoverDesk: a[6],
-            tokenFactory: a[7],
-            partsFactory: a[8],
-            hookFactory: a[9],
-            v3Reader: a[10],
-            aeroReader: a[11],
-            v4Reader: a[12],
-            basketFactory: a[13],
-            zap: a[14],
-            launchMath: a[15]
+            vestingVault: a[3],
+            laneExecutor: a[4],
+            identityClaims: a[5],
+            creatorRegistry: a[6],
+            takeoverDesk: a[7],
+            tokenFactory: a[8],
+            partsFactory: a[9],
+            hookFactory: a[10],
+            v3Reader: a[11],
+            aeroReader: a[12],
+            v4Reader: a[13],
+            basketFactory: a[14],
+            zap: a[15],
+            launchMath: a[16]
         });
     }
 
@@ -1200,6 +1208,7 @@ abstract contract Portal9DeployBase is Script {
             l.lineControl,
             l.quoteRegistry,
             l.feeRouter,
+            l.vestingVault,
             l.laneExecutor,
             l.identityClaims,
             l.creatorRegistry,
@@ -1217,7 +1226,7 @@ abstract contract Portal9DeployBase is Script {
         return a[i];
     }
 
-    /// @notice Stage A: the 16 CREATE2 deploys, in order, each asserted equal to its prediction. Returns the line and
+    /// @notice Stage A: the 17 CREATE2 deploys, in order, each asserted equal to its prediction. Returns the line and
     ///         the gas of each deploy (0 if it was already there).
     function _deployLine(Portal9Cfg memory c) internal returns (Portal9Line memory l, uint256[N_LINE] memory gasUsed) {
         string[N_LINE] memory names;
@@ -1235,7 +1244,7 @@ abstract contract Portal9DeployBase is Script {
         l.lineControl = _addr(json, ".line.LineControl");
         l.quoteRegistry = _addr(json, ".line.QuoteRegistry");
         l.feeRouter = _addr(json, ".line.FeeRouter");
-        l.lockVault = _addr(json, ".lockVault");
+        l.vestingVault = _addr(json, ".line.VestingVault");
         l.laneExecutor = _addr(json, ".line.LaneExecutor");
         l.identityClaims = _addr(json, ".line.IdentityClaims");
         l.creatorRegistry = _addr(json, ".line.CreatorRegistry");
@@ -1251,12 +1260,17 @@ abstract contract Portal9DeployBase is Script {
         l.launchMath = _addr(json, ".line.LaunchMath");
     }
 
-    /// @notice The predicted file must belong to this config: same chain, deployer, Safe and lock vault.
-    function _requirePredictedMatches(Portal9Cfg memory c, string memory pj) internal pure {
+    /// @notice The predicted file must belong to this config: same chain, deployer and Safe. (V5: the vault is a line
+    ///         contract, re-predicted with the rest; a predicted file that still names the old `lockVault` input is
+    ///         from before V5 and is refused.)
+    function _requirePredictedMatches(Portal9Cfg memory c, string memory pj) internal view {
         require(vm.parseJsonUint(pj, ".chainId") == c.chainId, "Portal9: predicted file is for another chain");
         require(_addr(pj, ".deployer") == c.deployer, "Portal9: predicted file is for another deployer");
         require(_addr(pj, ".safe") == c.safe, "Portal9: predicted file is for another Safe");
-        require(_addr(pj, ".lockVault") == c.lockVault, "Portal9: predicted file is for another lock vault");
+        require(
+            !vm.keyExistsJson(pj, ".lockVault"),
+            "Portal9: the predicted file names a lockVault input: it predates Vesting vault V5 (re-run predict)"
+        );
     }
 
     /// @notice A line JSON object for the predicted file: name -> address, plus each contract's constructor args (the
@@ -1273,7 +1287,6 @@ abstract contract Portal9DeployBase is Script {
         vm.serializeAddress("p9pred", "create2Deployer", c.create2Deployer);
         vm.serializeAddress("p9pred", "deployer", c.deployer);
         vm.serializeAddress("p9pred", "safe", c.safe);
-        vm.serializeAddress("p9pred", "lockVault", c.lockVault);
         vm.serializeString("p9pred", "line", lineObj);
         out = vm.serializeString("p9pred", "constructorArgs", argsObj);
     }

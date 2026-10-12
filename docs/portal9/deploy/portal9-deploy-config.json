@@ -143,7 +143,6 @@
     "positionManager": "0x6049c9a0e26405C0985f9E3685C87d0aE917f82B",
     "universalRouter": "0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1",
     "argusFeeOnTransferException": "0xeCe5cA8bf9220718E5727754026757512212cb3c",
-    "lockVault": null,
     "canaryTrader": null,
     "keeper": null,
     "hotKeys": [],
@@ -804,12 +803,13 @@
     "0x6A3bAcAa6493734c1Ac221EBF42CF530A96C1e02"
   ],
   "deploy": {
-    "_comment": "R17 deploy scripts: every contract through addresses.create2Deployer, in this order (the lock vault is the input addresses.lockVault and must have code). salt = keccak256(saltNamespace ':' name).",
+    "_comment": "R17 deploy scripts: every contract through addresses.create2Deployer, in this order (since Vesting vault V5 the vesting vault is deployed here too, constructor (addresses.safe); there is no lockVault input). salt = keccak256(saltNamespace ':' name).",
     "saltNamespace": "argus.portal9.v1",
     "order": [
       "LineControl",
       "QuoteRegistry",
       "FeeRouter",
+      "VestingVault",
       "LaneExecutor",
       "IdentityClaims",
       "CreatorRegistry",
@@ -829,6 +829,7 @@
       "LineControl": "0xf0035a0f6dde256103e5392fe4bd3f2f329157a85892abfaf40d28b246b3e5a1",
       "QuoteRegistry": "0x4de3bc64eed554764c7d2824ce705d4ae4013a95f7a24cdb7b98a1defbbae890",
       "FeeRouter": "0x605263dd1d6c2d8a16a4e8881324e142c1156c8558c2076a292309cf7cf4198c",
+      "VestingVault": "0xeb6fe444a546b08c048fa9870fae9a8dab0796980b8e20bbbb585ea7d8710604",
       "LaneExecutor": "0x37ab38182cafdf0cf8c40adcb82afb3d4dd8db5626ef26d0c1eb380349730efd",
       "IdentityClaims": "0x6a9d24c5f77f7fd69b18663ac89b1fbe9498f1b0d582f1bf0fca22b930ab6fc3",
       "CreatorRegistry": "0xd7a01cbdccf6e4e5d8da2efd3ed89914691c548e16c573996110b6fd2e4f681c",
@@ -850,12 +851,10 @@
       "pauser",
       "deployer",
       "buybackWallet",
-      "teamWallet",
-      "lockVault"
+      "teamWallet"
     ],
     "requiredCode": [
-      "safe",
-      "lockVault"
+      "safe"
     ]
   },
   "flags": [

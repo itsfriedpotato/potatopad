@@ -172,14 +172,19 @@ STANDARD_BASKETS = [("USDC/EURC 50/50", "bUSDC-EURC", ["USDC", "EURC"]),
                     ("USDC/ARGUS 50/50", "bUSDC-ARGUS", ["USDC", "ARGUS"])]
 
 # ---------------------------------------------------------------- deploy (R17, §10 steps 2-3)
-# Every contract deployed through the CREATE2 deployer, in §10 step 3's order (the lock vault, step 4, is an input
-# address). Salt = keccak256("<SALT_NAMESPACE>:<name>"). The deploy scripts (contracts-portal9/script/) read them here.
+# Every contract deployed through the CREATE2 deployer, in §10 step 3's order. Vesting vault V5 (design E15): the vesting
+# vault is deployed at stage A (step 3 item 4, constructor (addresses.safe)); there is no lock-vault input any more.
+# Salt = keccak256("<SALT_NAMESPACE>:<name>"). The deploy scripts (contracts-portal9/script/) read them here.
 SALT_NAMESPACE = "argus.portal9.v1"
-DEPLOY_ORDER = ["LineControl", "QuoteRegistry", "FeeRouter", "LaneExecutor", "IdentityClaims", "CreatorRegistry",
+DEPLOY_ORDER = ["LineControl", "QuoteRegistry", "FeeRouter", "VestingVault", "LaneExecutor", "IdentityClaims",
+                "CreatorRegistry",
                 "TakeoverDesk", "TokenFactory", "PartsFactory", "HookFactory", "UniV3TwapReader", "AeroLiteTwapReader",
                 "UniV4SpotReader", "BasketFactory", "Zap", "LaunchMath", "Portal"]
+DEPLOY_COMMENT = ("R17 deploy scripts: every contract through addresses.create2Deployer, in this order (since Vesting "
+                  "vault V5 the vesting vault is deployed here too, constructor (addresses.safe); there is no lockVault "
+                  "input). salt = keccak256(saltNamespace ':' name).")
 # Filled by M or the team (v2.18 Q6); a re-run keeps whatever the file already holds for these.
-INPUT_ADDRESSES = ["safe", "pauser", "deployer", "buybackWallet", "teamWallet", "lockVault"]
+INPUT_ADDRESSES = ["safe", "pauser", "deployer", "buybackWallet", "teamWallet"]
 # v2.22 R17c Q5: kept from the existing file on --write, like INPUT_ADDRESSES; required by the canary only
 CANARY_ADDRESSES = ["canaryTrader", "keeper"]
 # IA-R3c 3: addresses.hotKeys, every EOA that signs operationally (canary trader, keeper or crank keys, desk ops). The
@@ -866,7 +871,6 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note, safe_che
             "poolManager": POOL_MANAGER, "positionManager": "0x6049c9a0e26405C0985f9E3685C87d0aE917f82B",
             "universalRouter": "0x4fcA4a51Ab4F23A7447b3284fBd7D73289A89Fb1",
             "argusFeeOnTransferException": ARGUS_TOKEN,
-            "lockVault": None,
             # v2.22 R17c Q5: the canary's trader (a team wallet M names) and keeper (the production keeper wallet);
             # null refuses at the canary (its scripts and Safe bundles), not at the deploy stages.
             "canaryTrader": None, "keeper": None,
@@ -898,15 +902,13 @@ def build_config(pin, pin_pools, pin_flags, head, head_check, rpc_note, safe_che
         },
         "zapPoolWhitelist": zap,
         "deploy": {
-            "_comment": "R17 deploy scripts: every contract through addresses.create2Deployer, in this order (the lock "
-                        "vault is the input addresses.lockVault and must have code). salt = keccak256(saltNamespace "
-                        "':' name).",
+            "_comment": DEPLOY_COMMENT,
             "saltNamespace": SALT_NAMESPACE,
             "order": DEPLOY_ORDER,
             "salts": {n: "0x" + keccak256(f"{SALT_NAMESPACE}:{n}".encode()).hex() for n in DEPLOY_ORDER},
             "usdc": USDC,
             "requiredAddresses": INPUT_ADDRESSES,
-            "requiredCode": ["safe", "lockVault"],
+            "requiredCode": ["safe"],
         },
         "flags": pin_flags,
     }

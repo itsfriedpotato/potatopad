@@ -18,7 +18,7 @@ PORTAL9_DEPLOY_SCRIPTS_REPORT.md §5.1, an infrastructure address that is not Ar
 the spec header's PoolManager / PositionManager / Universal Router / Permit2, USDC, the quotes, factories and pools),
 a mixed-case address that fails its EIP-55 checksum, and a headCheck whose proposedValuesHold is not true; it notes
 every all-lowercase input address (no checksum). With --rpc-url it also refuses: an RPC that is not chain 5042 or is a local
-node (anvil, hardhat, ganache), no code at the Safe or the lock vault, a Safe whose own code is not a listed SafeProxy
+node (anvil, hardhat, ganache), no code at the Safe, a Safe whose own code is not a listed SafeProxy
 runtime, whose VERSION() is not 1.4.1 / 1.5.0, whose threshold is < 2, which an operational key owns, whose nonce() is
 not 0, or whose creation transaction does not verify (safe_creation.py, IA-F3b), a measuredAtBlock above the
 RPC's head or more than MAX_MEASURE_AGE_BLOCKS (~24 h) below it ((j), M's ruling 3), and an identity cold signer that
@@ -60,7 +60,8 @@ COLD_SIGNER = "identityColdSigner"
 COLD_SIGNER_NOT = ("deployer", "pauser", "keeper", "canaryTrader", "buybackWallet", "teamWallet")
 
 # Every address the preflight requires, with the input it is (DEPLOY_RUNBOOK.md §1).
-REQUIRED_ADDRESSES = ["safe", "pauser", "deployer", "buybackWallet", "teamWallet", "lockVault", "canaryTrader", "keeper"]
+# Vesting vault V5 (design E15): no lockVault input; the vault is a stage-A contract (CREATE2, constructor (Safe)).
+REQUIRED_ADDRESSES = ["safe", "pauser", "deployer", "buybackWallet", "teamWallet", "canaryTrader", "keeper"]
 
 # Anvil's ten default accounts (the public test mnemonic) and every stand-in this repo uses (the anvil config, the
 # rehearsal, test/deploy/ArgusV6DeployScripts.t.sol). Lower-case.
@@ -166,6 +167,16 @@ def _offline_problems(cfg):
     for k in ("chainId", "measuredAtBlock", "line", "safeChecks"):
         if k not in cfg:
             add(f"{k} is absent")
+    # Vesting vault V5: a config that still names the old input is stale (the forge loader refuses it too), and stage A
+    # needs the vault's salt (`_lineSpec` reads deploy.salts.VestingVault).
+    if "lockVault" in a:
+        add("addresses.lockVault is present: since Vesting vault V5 the vesting vault is deployed at stage A "
+            "(constructor (addresses.safe)), not an input; remove the key")
+    dep = cfg.get("deploy", {})
+    want_salt = "0x" + keccak256(f"{dep.get('saltNamespace')}:VestingVault".encode()).hex()
+    if "VestingVault" not in dep.get("order", []) or dep.get("salts", {}).get("VestingVault") != want_salt:
+        add("deploy.order / deploy.salts have no VestingVault with salt keccak256(saltNamespace ':VestingVault') "
+            "(Vesting vault V5: re-run measure.py --write)")
     for k in REQUIRED_ADDRESSES:
         v = a.get(k)
         if v is None:
@@ -180,7 +191,7 @@ def _offline_problems(cfg):
     # Address roles (PORTAL9_DEPLOY_SCRIPTS_REPORT.md §5.1; spec §10 steps 1-2, R-FR-3).
     lo = {k: a[k].lower() for k in REQUIRED_ADDRESSES if is_address(a.get(k))}
     if "safe" in lo:
-        for k in ("deployer", "pauser", "canaryTrader", "keeper", "buybackWallet", "lockVault"):
+        for k in ("deployer", "pauser", "canaryTrader", "keeper", "buybackWallet"):
             if lo.get(k) == lo["safe"]:
                 add(f"addresses.{k} is the Safe (§5.1: an operational key is never the Safe)")
     if "deployer" in lo and lo.get("buybackWallet") == lo["deployer"]:
@@ -420,10 +431,8 @@ def live_problems(cfg, rpc, url, url2=None, version=client_version, rpc2=lambda 
         add(f"the RPC did not answer eth_blockNumber: {e}")
     a = cfg.get("addresses", {})
     block = "latest"
-    for k in ("safe", "lockVault"):
-        if is_address(a.get(k)) and rpc.call("eth_getCode", [a[k], block], cache=False) in ("0x", "", None):
-            add(f"addresses.{k} {a[k]} has no code on chain {cid}"
-                + (" (R-LV-1: the lock vault is deployed and verified before Portal 9)" if k == "lockVault" else ""))
+    if is_address(a.get("safe")) and rpc.call("eth_getCode", [a["safe"], block], cache=False) in ("0x", "", None):
+        add(f"addresses.safe {a['safe']} has no code on chain {cid}")
     safe = a.get("safe")
     if not is_address(safe):  # PH-4: never a silent skip of every Safe check
         return p + [f"addresses.safe {safe!r} is not an address: the live Safe checks and the creation check did not run"]
@@ -505,7 +514,7 @@ def main(argv=None):
         except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:  # round 2: a refusal, not a traceback
             problems.append(f"the live checks could not read the config's shape ({type(e).__name__}: {e})")
     else:
-        problems.append("no --rpc-url: the live checks (chain, code at the Safe and the lock vault, the Safe's shape, "
+        problems.append("no --rpc-url: the live checks (chain, code at the Safe, the Safe's shape, "
                         "nonce and creation transaction) did not run")
     if a.rpc_url and not a.rpc_url_2:
         problems.append("no --rpc-url-2: the event scans need a second, independent RPC (runbook §5.3 steps 10, 12.11)")

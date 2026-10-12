@@ -152,9 +152,11 @@ class BuildSettings(Exits):
         self.assertEqual((st["wired"]["slot"], st["wired"]["offset"]), ("10", 0))
         with open(os.path.join(pd.PROJ, "src", "interfaces", "IArgusV6Portal.sol")) as f:
             body = re.search(r"struct PortalWiring \{(.*?)\}", f.read(), re.S).group(1)
+        # Slot 7 is `vestingVault` since V2 (81ff841 renamed `lockVault`; this literal was stale until V5), the slot
+        # CheckPortal9 `_checkVault` reads to pin the stage-A vault.
         self.assertEqual(re.findall(r"address (\w+);", body),
                          ["tokenFactory", "partsFactory", "hookFactory", "laneExecutor", "creatorRegistry",
-                          "takeoverDesk", "identityClaims", "lockVault", "basketFactory", "zap"])
+                          "takeoverDesk", "identityClaims", "vestingVault", "basketFactory", "zap"])
 
     def test_PH1_the_committed_build_artifacts_are_frozen(self):
         art = os.path.join(pd.PROJ, "out", "ArgusV6FeeRouter.sol", "ArgusV6FeeRouter.json")

@@ -13,6 +13,7 @@ import {ArgusV6PartsFactory} from "../src/factories/ArgusV6PartsFactory.sol";
 import {ArgusV6BasketFactory} from "../src/factories/ArgusV6BasketFactory.sol";
 import {ArgusV6Basket} from "../src/ArgusV6Basket.sol";
 import {ArgusV6Zap} from "../src/ArgusV6Zap.sol";
+import {ArgusV6VestingVault} from "../src/ArgusV6VestingVault.sol";
 import {IArgusV6TakeoverDesk} from "../src/interfaces/IArgusV6TakeoverDesk.sol";
 import {IArgusV6BasketFactory} from "../src/interfaces/IArgusV6Baskets.sol";
 import {ArgusV6PriceVenueKinds as Kinds} from "../src/libraries/ArgusV6PriceVenueKinds.sol";
@@ -95,7 +96,7 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
         return _checkParts(c, expected, portal, true, true);
     }
 
-    /// @param linePart   the checks that need the PLAIN build (the 16 line addresses re-predicted) and the config.
+    /// @param linePart   the checks that need the PLAIN build (the 17 line addresses re-predicted) and the config.
     /// @param portalPart the Portal's CREATE2 address re-derived (IA3-006), which needs the LINKED build.
     ///        Both parts read the Portal's immutables, the Safe and the pause.
     function _checkParts(
@@ -116,6 +117,7 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
         _checkSafe(c);
         _checkPortal(c, expected, portal);
         if (linePart) {
+            _checkVault(c, expected, portal);
             _checkWiring(c, expected, portal);
             _checkConfig(c, expected);
             _checkBaskets(c, expected);
@@ -144,11 +146,39 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
             _eqA(_lineAt(p, i), _lineAt(e, i), string.concat(names[i], " prediction (this build) vs expected"));
             _ok(_lineAt(e, i).code.length > 0, string.concat(names[i], " has code"));
         }
-        // Lane removal (2026-10-10): `lockVault` is the vesting vault's slot (Portal wiring slot 7, the token's
-        // `vault`); the vault commit (V5) replaces this input check with its code-hash, `sweeper()` and constant pins.
-        _eqA(e.lockVault, c.lockVault, "vault slot (lockVault) = config");
-        _ok(c.lockVault.code.length > 0, "vault slot (lockVault) has code");
+        // V5: the vesting vault is one of the 17 above (re-predicted from (Safe), has code); its pins: `_checkVault`.
         _ok(portal.code.length > 0, "Portal has code");
+    }
+
+    /// @notice Vesting vault V5 (design C.13, E14; Tooling D1 DEPLOY-16): the Portal does not check the vault on chain
+    ///         (it cannot know the Safe), so the checker pins it:
+    ///         - DEPLOY-16, its runtime code hash: `extcodehash` of the deployed vault equals the runtime this build's
+    ///           `ArgusV6VestingVault` creation code produces with `(Safe)` (deployed in a reverted snapshot: the
+    ///           runtime embeds the immutable sweeper, so no Safe-independent constant exists);
+    ///         - `sweeper() == addresses.safe` (the only privileged address, §C.11);
+    ///         - the E8 limits, as the owner ruled them (literals, not read from the build: a build with other limits
+    ///           fails here): first tranche >= 1 day, last tranche 7 days to 5 years, interval 1 to 365 days, count <= 260;
+    ///         - the Portal's wiring slot 7 (`PortalWiring.vestingVault`, storage slot 7 of `_w`; ToolingD1GateFork
+    ///           checks the layout) holds exactly this vault, so a Portal wired to any other vault fails the check.
+    function _checkVault(Portal9Cfg memory c, Portal9Line memory l, address portal) internal {
+        address v = l.vestingVault;
+        uint256 snap = vm.snapshotState();
+        bytes32 want = address(new ArgusV6VestingVault(c.safe)).codehash;
+        vm.revertToState(snap);
+        _ok(v.codehash == want, "VestingVault runtime code hash = this build's ArgusV6VestingVault(Safe) (DEPLOY-16)");
+        ArgusV6VestingVault vv = ArgusV6VestingVault(v);
+        _eqA(vv.sweeper(), c.safe, "VestingVault.sweeper() = addresses.safe");
+        _eqU(vv.MIN_FIRST_UNLOCK(), 1 days, "VestingVault.MIN_FIRST_UNLOCK = 1 day (E8)");
+        _eqU(vv.MIN_END(), 7 days, "VestingVault.MIN_END = 7 days (E8)");
+        _eqU(vv.MAX_END(), 1825 days, "VestingVault.MAX_END = 5 years, 1,825 days (E8)");
+        _eqU(vv.MIN_INTERVAL(), 1 days, "VestingVault.MIN_INTERVAL = 1 day (E8)");
+        _eqU(vv.MAX_INTERVAL(), 365 days, "VestingVault.MAX_INTERVAL = 365 days (E8)");
+        _eqU(vv.MAX_COUNT(), 260, "VestingVault.MAX_COUNT = 260 (E8)");
+        _eqA(
+            address(uint160(uint256(vm.load(portal, bytes32(uint256(7)))))),
+            v,
+            "Portal wiring slot 7 (vestingVault) = the stage-A VestingVault"
+        );
     }
 
     /// @notice IA3-005: each of `_safeChecks` (the deploy gate's) as one logged check.
