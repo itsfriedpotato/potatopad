@@ -431,6 +431,11 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
             assertEq(IERC20(cs[k]).balanceOf(zap), 0, "I-14: the zap holds a constituent");
         }
         assertEq(basket.balanceOf(zap), 0, "I-14: the zap holds basket");
+        // Since the 10-08 backlog window (item 2) the campaign zaps (buy and sell of L2): the Zap ended every zap empty,
+        // and every well-formed zap went through.
+        assertEq(h.zapBad(), 0, h.zapBadWhy());
+        (address l2,,,,,) = h.lsOf(2);
+        assertEq(IERC20(l2).balanceOf(zap), 0, "I-14: the zap holds the basket launch's token");
     }
 
     /// forge-config: default.invariant.runs = 32
@@ -549,6 +554,9 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
         emit log_named_uint("handler calls past the A5 inflow boundary", h.inflowChecks());
         emit log_named_uint("factory pokes", h.factoryPokes());
         emit log_named_uint("sandwiches", h.sandwiches());
+        emit log_named_uint("zap buys (L2)", h.zapBuys());
+        emit log_named_uint("zap sells (L2)", h.zapSells());
+        emit log_named_uint("zap dust sells refused (R-HOOK-11, exact reason)", h.zapDustRefused());
         emit log_named_uint("dev-lock release calls", h.devReleaseCalls());
         emit log_named_uint("of which releaseMany (each with an unknown id)", h.devBatches());
         emit log_named_uint("L0 dev lock (50%): releases that paid", h.devReleases(0));

@@ -56,6 +56,9 @@ import {
 } from "../../src/types/ArgusV6Types.sol";
 import {MockBlocklistToken, MockERC20D} from "../p1a/mocks/MockTokens.sol";
 import {MockUniV3Pool} from "../p1a/mocks/PriceVenueMocks.sol";
+import {IArgusV6Zap} from "../../src/interfaces/IArgusV6Baskets.sol";
+import {ArgusV6Zap} from "../../src/ArgusV6Zap.sol";
+import {FixedRateV3Pool} from "./FixedRateV3Pool.sol";
 import {P1dTrader} from "../p1d/P1dBase.sol";
 
 /// @notice One launch of the campaign (L0…L4): its token, quote, escrow, hook and taxes.
@@ -372,6 +375,14 @@ contract FullLineHandler is Test {
     uint256 public sandwiches;
     uint256 public sandwichProfit;
     uint256 public basketBad;
+    // I-14 with the Zap in the campaign (10-08 implementation review, item 2): the Zap's buys and sells of the basket
+    // launch (L2), through a fixed-rate v3-style Q18 / USDC pool the Safe whitelists in the constructor.
+    FixedRateV3Pool public zapPool;
+    uint256 public zapBuys;
+    uint256 public zapSells;
+    uint256 public zapDustRefused;
+    uint256 public zapBad;
+    string public zapBadWhy;
     uint256 public routerBad;
     uint256 public otherBad;
     string public otherBadWhy;
@@ -418,6 +429,9 @@ contract FullLineHandler is Test {
         outsider = new OutsiderLiquidity(pm);
         donor = new DonationProbe(pm);
         creditor = new CreditProbe(pm, posm, portal, address(basket));
+        zapPool = new FixedRateV3Pool(Q18, USDC, 2e6, 1e18); // Q18 at $2 (FullLineUnitBase), USDC at $1
+        vm.prank(SAFE);
+        ArgusV6Zap(zap).setPoolWhitelisted(address(zapPool), true);
     }
 
     /// @notice Every address constant above, in a fixed order, for the fixture to compare with its own.
@@ -1315,6 +1329,127 @@ contract FullLineHandler is Test {
         if (IERC20(l.quote).balanceOf(ATTACKER) - q0b > a) ++sandwichProfit; // proceeds above what it paid
     }
 
+    /// @notice I-14 through the Zap (10-08 implementation review, item 2): a BUY of the basket launch (L2) paid in USDC.
+    ///         The Zap buys the Q18 leg on the whitelisted pool (rounded up, so a Q18 refund is always due), mints
+    ///         `a` basket units, swaps them on L2 and delivers the launch tokens to the buyer. After it the Zap holds no
+    ///         constituent, basket or L2 token, the buyer received exactly `tokensOut`, and the leftovers came back.
+    ///         A revert counts as bad: nothing in the campaign may stop a well-formed zap (I-16 keeps swaps open).
+    function actZapBuy(uint256 amt, uint256 actor) internal action(true) {
+        address who = actors[actor % 3];
+        uint256 a = bound(amt, 1e15, 100e18);
+        LL memory l = ls[2];
+        address[] memory cs = basket.constituents();
+        uint256[] memory need = basket.amountsFor(a, true);
+        IArgusV6Zap.BuyParams memory p;
+        (p.launchKey,) = _key(l.token);
+        p.payToken = USDC;
+        p.basketAmount = a;
+        p.recipient = who;
+        p.deadline = vm.getBlockTimestamp();
+        p.legs = new IArgusV6Zap.Leg[](cs.length);
+        for (uint256 k; k < cs.length; ++k) {
+            if (cs[k] == USDC) {
+                p.payAmount += need[k];
+                continue;
+            }
+            uint256 usdcIn = need[k] / 5e11 + 1; // Q18 at 2 USDC: 1e18 Q18 per 2e6 USDC, rounded up
+            p.legs[k] = IArgusV6Zap.Leg({pool: address(zapPool), amountIn: usdcIn, minOut: need[k]});
+            p.payAmount += usdcIn;
+        }
+        _give(USDC, who, p.payAmount);
+        uint256 t0 = IERC20(l.token).balanceOf(who);
+        uint256 q0 = IERC20(Q18).balanceOf(who);
+        vm.startPrank(who, who);
+        IERC20(USDC).approve(zap, p.payAmount);
+        (bool ok, bytes memory ret) = zap.call(abi.encodeCall(IArgusV6Zap.buy, (p)));
+        vm.stopPrank();
+        if (!ok) return _zapFail("zap buy reverted", ret);
+        uint256 out = abi.decode(ret, (uint256));
+        ++zapBuys;
+        if (IERC20(l.token).balanceOf(who) - t0 != out) _zapFail("zap buy: the buyer did not get tokensOut", "");
+        if (IERC20(Q18).balanceOf(who) <= q0) _zapFail("zap buy: the Q18 leg's leftover was not refunded", "");
+        _zapEmpty(l.token);
+    }
+
+    /// @notice I-14 through the Zap: a SELL of L2 tokens the actor holds, ending in the constituents themselves or
+    ///         in USDC (the Q18 leg sold on the whitelisted pool). The seller's tokens go to the PoolManager straight
+    ///         from the seller (IA2-004). After it the Zap holds nothing, and the recipient received exactly the
+    ///         redeemed constituents (`amountsFor(basketOut, false)`) or exactly `out` USDC.
+    function actZapSell(uint256 amt, uint256 actor, bool toUsdc) internal action(true) {
+        address who = actors[actor % 3];
+        LL memory l = ls[2];
+        uint256 bal = IERC20(l.token).balanceOf(who);
+        if (bal == 0) return;
+        address[] memory cs = basket.constituents();
+        IArgusV6Zap.SellParams memory p;
+        (p.launchKey,) = _key(l.token);
+        p.tokensIn = bound(amt, 1, bal);
+        p.recipient = who;
+        p.deadline = vm.getBlockTimestamp();
+        if (toUsdc) {
+            p.outToken = USDC;
+            p.legs = new IArgusV6Zap.Leg[](cs.length);
+            for (uint256 k; k < cs.length; ++k) {
+                if (cs[k] != USDC) p.legs[k].pool = address(zapPool);
+            }
+        }
+        uint256[] memory c0 = new uint256[](cs.length);
+        for (uint256 k; k < cs.length; ++k) {
+            c0[k] = IERC20(cs[k]).balanceOf(who);
+        }
+        vm.startPrank(who, who);
+        IERC20(l.token).approve(zap, p.tokensIn);
+        (bool ok, bytes memory ret) = zap.call(abi.encodeCall(IArgusV6Zap.sell, (p)));
+        IERC20(l.token).approve(zap, 0);
+        vm.stopPrank();
+        if (!ok) {
+            // R-HOOK-11: a dust sell that cannot pay its own fee is refused by the hook (`InvalidAmount`, wrapped by
+            // the PoolManager's hook call). Exactly that refusal is expected; any other revert is bad.
+            if (keccak256(ret) == keccak256(_dustRefusal(p.launchKey.hooks))) {
+                ++zapDustRefused;
+                return;
+            }
+            return _zapFail("zap sell reverted", ret);
+        }
+        uint256 out = abi.decode(ret, (uint256));
+        ++zapSells;
+        if (toUsdc) {
+            uint256 k0 = cs[0] == USDC ? 0 : 1;
+            if (IERC20(USDC).balanceOf(who) - c0[k0] != out) _zapFail("zap sell: the seller did not get out", "");
+        } else {
+            uint256[] memory want = basket.amountsFor(out, false);
+            for (uint256 k; k < cs.length; ++k) {
+                if (IERC20(cs[k]).balanceOf(who) - c0[k] != want[k]) _zapFail("zap sell: constituents not exact", "");
+            }
+        }
+        _zapEmpty(l.token);
+    }
+
+    /// @dev The PoolManager's `WrappedError(hook, afterSwap.selector, InvalidAmount(), HookCallFailed())`.
+    function _dustRefusal(IHooks hook) internal pure returns (bytes memory) {
+        return abi.encodeWithSelector(
+            CustomRevert.WrappedError.selector,
+            address(hook),
+            IHooks.afterSwap.selector,
+            abi.encodeWithSelector(IArgusV6TaxHook.InvalidAmount.selector),
+            abi.encodeWithSelector(Hooks.HookCallFailed.selector)
+        );
+    }
+
+    function _zapEmpty(address token) internal {
+        address[] memory cs = basket.constituents();
+        for (uint256 k; k < cs.length; ++k) {
+            if (IERC20(cs[k]).balanceOf(zap) != 0) _zapFail("the zap holds a constituent after a zap", "");
+        }
+        if (basket.balanceOf(zap) != 0) _zapFail("the zap holds basket after a zap", "");
+        if (IERC20(token).balanceOf(zap) != 0) _zapFail("the zap holds the launch token after a zap", "");
+    }
+
+    function _zapFail(string memory why, bytes memory err) internal {
+        ++zapBad;
+        zapBadWhy = err.length == 0 ? why : string.concat(why, ": ", vm.toString(err));
+    }
+
     /// @notice I-14: mint pulls exactly `amountsFor(amount, true)`; redeem returns exactly `amountsFor(amount, false)`.
     function actBasket(bool mint, uint256 amt, uint256 actor) internal action(false) {
         address who = actors[actor % 3];
@@ -1509,6 +1644,14 @@ contract FullLineHandler is Test {
         actBasket(mint, amt, actor);
     }
 
+    function zapBuy(uint256 amt, uint256 actor) external {
+        actZapBuy(amt, actor);
+    }
+
+    function zapSell(uint256 amt, uint256 actor, bool toUsdc) external {
+        actZapSell(amt, actor, toUsdc);
+    }
+
     function devRelease(uint256 k, uint256 mode, address caller) external {
         actDevRelease(k, mode, caller);
     }
@@ -1521,9 +1664,9 @@ contract FullLineHandler is Test {
         actDevWarp(secs);
     }
 
-    /// @notice The 26 fuzz entry points above, for the fixture's `targetSelector` (nothing else here is fuzzed).
+    /// @notice The 28 fuzz entry points above, for the fixture's `targetSelector` (nothing else here is fuzzed).
     function selectors() external pure returns (bytes4[] memory s) {
-        s = new bytes4[](26);
+        s = new bytes4[](28);
         (s[0], s[1], s[2], s[3]) = (this.swap.selector, this.swapAgain.selector, this.crank.selector, this.roll.selector);
         (s[4], s[5], s[6], s[7]) =
             (this.warp.selector, this.claimDividends.selector, this.claimCreator.selector, this.identity.selector);
@@ -1535,6 +1678,7 @@ contract FullLineHandler is Test {
             (this.oracle.selector, this.pause.selector, this.tryLaunch.selector, this.outsiderLiquidity.selector);
         (s[20], s[21], s[22]) = (this.factoryPoke.selector, this.sandwich.selector, this.basketOp.selector);
         (s[23], s[24], s[25]) = (this.devRelease.selector, this.devReleaseAgain.selector, this.devWarp.selector);
+        (s[26], s[27]) = (this.zapBuy.selector, this.zapSell.selector); // 10-08 backlog item 2
     }
 }
 

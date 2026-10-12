@@ -19,7 +19,8 @@ import {P4bForkBase} from "../P4bForkBase.sol";
 ///           too. With the gate OFF (simulated: the attacker's add goes through Arc's PositionManager with the LOCKER
 ///           as its `msgSender()`, the one thing the gate checks; removals are not gated) the attacker buys, parks the
 ///           tokens as a single-sided range just above spot, lets the keeper's cranks buy through it, and exits with
-///           no sell tax. That run DOCUMENTS why the gate is a deployment condition; it asserts nothing about profit.
+///           no sell tax. That run DOCUMENTS why the gate is a deployment condition; since the 10-08 backlog window it
+///           also asserts the recorded profit shape (a profit within 3,000 blocks; after 1,200 blocks except at 1%/10%).
 ///         - PUMP AND HOLD (`test_pumpAndHold_*`): B/Y 1-30%, pump 25% / 100% of Y, keeper `crank()` every K blocks,
 ///           "exit now" every round for 3,000 blocks. No profit before BUCKET_WINDOW (1,200) blocks: the acceptance
 ///           line is "first profit ≥ BUCKET_WINDOW with the gate on" (v2.15 Q-C2), not a comparison with R10.
@@ -75,20 +76,26 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
     }
 
     // ================================================================ JIT, gate off (documents why the gate is required)
+    /// 10-08 implementation review, item 5: the gate-off runs now ASSERT what P4B §3.2 / P4C §5 record, per tax
+    /// setting over its four runs (2% / 10% of Y, width 1 / 2): every run cranked with the JIT position in place; the
+    /// attack profits within 3,000 blocks (the gate is what stops it); and the first profit comes after
+    /// BUCKET_WINDOW (1,200) blocks at 1/1, 2/2 and 10/10, but before it at 1%/10%: the documented reason the liquidity
+    /// gate is a deployment condition (R-HOOK-12). Re-measured at this head (2026-10-12): earliest first profit 1,270
+    /// (1/1), 1,530 (2/2), 1,320 (10/10), 70 (1/10) blocks, as recorded.
     function test_jit_gateOffDocumentsProfit_1_1() public {
-        _jitOff(100, 100);
+        _jitOff(100, 100, false);
     }
 
     function test_jit_gateOffDocumentsProfit_2_2() public {
-        _jitOff(200, 200);
+        _jitOff(200, 200, false);
     }
 
     function test_jit_gateOffDocumentsProfit_10_10() public {
-        _jitOff(1_000, 1_000);
+        _jitOff(1_000, 1_000, false);
     }
 
     function test_jit_gateOffDocumentsProfit_1_10() public {
-        _jitOff(100, 1_000);
+        _jitOff(100, 1_000, true);
     }
 
     struct Jit {
@@ -105,12 +112,15 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
         uint256 executed;
     }
 
-    function _jitOff(uint16 b, uint16 s) internal {
+    /// @param earlyProfit true where a gate-off profit before BUCKET_WINDOW is the recorded result (1%/10% only).
+    function _jitOff(uint16 b, uint16 s, bool earlyProfit) internal {
         L memory l = _launchTraded(_cfg(b, s, 0), 20, 200);
         _income(l, (_Y(l) * 10_000) / 2_800 * 5 / 10); // a deep backlog (BUY ≈ 50% of Y)
         _next(1);
         uint256 base = vm.snapshotState();
         uint256[2] memory xs = [uint256(200), 1_000];
+        int256 best = type(int256).min;
+        uint256 firstProfit = type(uint256).max; // the earliest over the four runs
         for (uint256 xi; xi < 2; ++xi) {
             for (uint256 w = 1; w <= 2; ++w) {
                 vm.revertToState(base);
@@ -118,7 +128,16 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
                 j.xbps = xs[xi];
                 j.width = w;
                 _jitRun(l, j);
+                assertGt(j.executed, 0, "gate off: the keeper's cranks ran with the JIT position in place");
+                if (j.best > best) best = j.best;
+                if (j.firstProfit != 0 && j.firstProfit < firstProfit) firstProfit = j.firstProfit;
             }
+        }
+        assertGt(best, 0, "gate off: the JIT attack profits within 3,000 blocks (what the gate prevents)");
+        if (earlyProfit) {
+            assertLe(firstProfit, ArgusV6Fees.BUCKET_WINDOW, "gate off at 1%/10%: profit before BUCKET_WINDOW (recorded)");
+        } else {
+            assertGt(firstProfit, ArgusV6Fees.BUCKET_WINDOW, "gate off: no profit before BUCKET_WINDOW at this tax");
         }
     }
 
@@ -271,9 +290,31 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
         uint256 executed;
     }
 
+    // ---------------------------------------------------------------- EXEC-01 at other BUY:LIQUIDITY splits
+    /// 10-08 implementation review, items 3-4: the EXEC-01 cross-block PoC (pump, hold, let the cranks lift, sell;
+    /// P4B §127) at BUY:LIQUIDITY 60:40, 70:30 and 90:10 (creator and dividends 20% each, as the default; the burn and
+    /// liquidity lanes still take 60% of the shares, so the run's budget sizing holds), at 1%/1% with the 100% pump.
+    /// The same assertion as the default allocation's: no profit before 1,200 blocks, at every B/Y.
+    function test_pumpAndHold_buyLiq_60_40_pump100() public {
+        _pumpAndHoldCfg(_cfgSplit(100, 100, 3_600, 2_400), 10_000);
+    }
+
+    function test_pumpAndHold_buyLiq_70_30_pump100() public {
+        _pumpAndHoldCfg(_cfgSplit(100, 100, 4_200, 1_800), 10_000);
+    }
+
+    function test_pumpAndHold_buyLiq_90_10_pump100() public {
+        _pumpAndHoldCfg(_cfgSplit(100, 100, 5_400, 600), 10_000);
+    }
+
     /// @dev One pump size per test (each test stays well under Foundry's per-test gas ceiling).
     function _pumpAndHold(uint16 b, uint16 s, uint256 pumpBps) internal {
-        L memory l = _launchTraded(_cfg(b, s, 0), 20, 200);
+        _pumpAndHoldCfg(_cfg(b, s, 0), pumpBps);
+    }
+
+    function _pumpAndHoldCfg(Cfg memory c, uint256 pumpBps) internal {
+        _logAlloc(c);
+        L memory l = _launchTraded(c, 20, 200);
         uint256 base = vm.snapshotState();
         uint256[4] memory bys = [uint256(100), 500, 1_611, 3_000];
         for (uint256 bi; bi < 4; ++bi) {
@@ -529,13 +570,68 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
         _fairness(100, 1_000, 2);
     }
 
+    /// 10-08 implementation review, item 3: fairness and liveness at BUY:LIQUIDITY 60:40, 70:30 and 90:10 (the default
+    /// is 40:20, i.e. 2:1; creator and dividends stay 20% each), at 1%/1% in every room regime: the same acceptance as
+    /// v2.14 Q-B2 (both groups execute under the keeper's `crank()` and under forced `crankBuy`-first, and BUY-first
+    /// never spends LIQUIDITY's level).
+    function test_fairness_buyLiq_60_40_quiet() public {
+        _fairnessCfg(_cfgSplit(100, 100, 3_600, 2_400), 0);
+    }
+
+    function test_fairness_buyLiq_60_40_lightSeller() public {
+        _fairnessCfg(_cfgSplit(100, 100, 3_600, 2_400), 1);
+    }
+
+    function test_fairness_buyLiq_60_40_heavySeller() public {
+        _fairnessCfg(_cfgSplit(100, 100, 3_600, 2_400), 2);
+    }
+
+    function test_fairness_buyLiq_70_30_quiet() public {
+        _fairnessCfg(_cfgSplit(100, 100, 4_200, 1_800), 0);
+    }
+
+    function test_fairness_buyLiq_70_30_lightSeller() public {
+        _fairnessCfg(_cfgSplit(100, 100, 4_200, 1_800), 1);
+    }
+
+    function test_fairness_buyLiq_70_30_heavySeller() public {
+        _fairnessCfg(_cfgSplit(100, 100, 4_200, 1_800), 2);
+    }
+
+    function test_fairness_buyLiq_90_10_quiet() public {
+        _fairnessCfg(_cfgSplit(100, 100, 5_400, 600), 0);
+    }
+
+    function test_fairness_buyLiq_90_10_lightSeller() public {
+        _fairnessCfg(_cfgSplit(100, 100, 5_400, 600), 1);
+    }
+
+    function test_fairness_buyLiq_90_10_heavySeller() public {
+        _fairnessCfg(_cfgSplit(100, 100, 5_400, 600), 2);
+    }
+
+    /// @dev `_cfg(b, s, 0)` with the burn (BUY) and liquidity shares replaced; creator and dividends stay 2,000 each.
+    function _cfgSplit(uint16 b, uint16 s, uint16 burn, uint16 liq) internal pure returns (Cfg memory c) {
+        c = _cfg(b, s, 0);
+        c.alloc = [uint16(2_000), burn, 2_000, liq];
+    }
+
+    function _logAlloc(Cfg memory c) internal pure {
+        _log(string.concat("P4B|alloc|buy=", vm.toString(uint256(c.alloc[1])), "|liq=", vm.toString(uint256(c.alloc[3]))));
+    }
+
     /// @dev Room regimes: 0 = quiet (no other trading; the reference catches up K·MAX_STEP = MAX_MOVE between keeper
     ///      cranks), 1 = a light seller (1/1,500 of a holder's bag per round), 2 = a heavy seller (1/150 per round).
     ///      v2.14 (P4b F-1, Q-B2) acceptance: with a deep backlog (the bucket binds) and the default allocation, BOTH
     ///      groups execute at 1/1, 2/2, 10/10 and 1/10, under the keeper's `crank()` AND under forced `crankBuy`-first,
     ///      in every room regime. (v2.13's shared level ran LIQUIDITY at 1%/1% only: PORTAL9_P4B_REPORT.md §8.)
     function _fairness(uint16 b, uint16 s, uint8 room) internal {
-        L memory l = _launchTraded(_cfg(b, s, 0), 20, 200);
+        _fairnessCfg(_cfg(b, s, 0), room);
+    }
+
+    function _fairnessCfg(Cfg memory c, uint8 room) internal {
+        _logAlloc(c);
+        L memory l = _launchTraded(c, 20, 200);
         _income(l, _Y(l) * 2); // a deep backlog for 6,000 blocks: the bucket binds
         _next(1);
         uint256 base = vm.snapshotState();

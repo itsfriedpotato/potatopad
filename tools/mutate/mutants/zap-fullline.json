@@ -1,0 +1,15 @@
+{
+ "contract": "ArgusV6Zap in the full-line campaign (I-14 'the zap holds nothing after a tx'; 10-08 backlog item 2: the handler's zapBuy / zapSell). Its own list because its test set is the full-line invariant suite, not zap.json's p2b files",
+ "file": "src/ArgusV6Zap.sol",
+ "tests": [
+  "test/fullline/ArgusV6FullLineInvariant.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "ZF1",
+   "desc": "buy no longer refunds the bought constituents' leftovers: the Q18 leg's rounding stays in the Zap after the transaction",
+   "find": "if (cs[i] != pay) _refund(cs[i], msg.sender);",
+   "replace": "if (false) _refund(cs[i], msg.sender);"
+  }
+ ]
+}
