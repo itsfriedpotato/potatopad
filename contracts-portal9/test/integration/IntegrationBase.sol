@@ -36,7 +36,7 @@ import {
     SplitLeg
 } from "../../src/types/ArgusV6Types.sol";
 import {HookSaltMiner} from "../../script/HookSaltMiner.sol";
-import {MockVestingVault} from "../mocks/MockVestingVault.sol";
+import {ArgusV6VestingVault} from "../../src/ArgusV6VestingVault.sol";
 import {MockCreate2Deployer} from "../mocks/MockCreate2Deployer.sol";
 import {MockP1dLaneExecutor, MockP1dBasketFactory} from "../p1d/mocks/P1dMocks.sol";
 import {P1dTrader} from "../p1d/P1dBase.sol";
@@ -44,9 +44,9 @@ import {PermitSigning} from "../p1d/PermitSigning.sol";
 
 /// @notice R11c (Portal 9 P2/P3 integration) fixture: the REAL line, deployed in §10 step 3's dependency order and
 ///         wired by every one-shot setter, then the Portal's R-POR-11 cross-check against the REAL CreatorRegistry
-///         (P2a), TakeoverDesk (P2b) and IdentityClaims (P3). Only the lane executor and the vesting-vault slot are
-///         mocks (the executor lived on W3's branch; the vault is a stand-in until the vault commit), plus the
-///         BasketFactory / Zap stand-ins the Portal requires since v2.13 (Q-D2; P2b-baskets).
+///         (P2a), TakeoverDesk (P2b) and IdentityClaims (P3), and the REAL `ArgusV6VestingVault` in slot 7. Only the
+///         lane executor is a mock (it lived on W3's branch), plus the BasketFactory / Zap stand-ins the Portal
+///         requires since v2.13 (Q-D2; P2b-baskets).
 ///         - Every contract with a one-shot setter takes the deploy key `DEPLOYER` as its explicit constructor argument
 ///           (v2.13 Q-D1). IdentityClaims, the CreatorRegistry, the TakeoverDesk, `ArgusV6LaunchMath` and the Portal
 ///           are deployed THROUGH the CREATE2 deployer at `0x4e59…956c` (§10 step 2): the real one on the Arc fork,
@@ -88,7 +88,7 @@ abstract contract IntegrationBase is Test, PermitSigning {
         ArgusV6LineControl lineControl;
         ArgusV6QuoteRegistry reg;
         ArgusV6FeeRouter router;
-        MockVestingVault vault;
+        ArgusV6VestingVault vault;
         address executor; // R11c: MockP1dLaneExecutor; the full line (P5a): the real ArgusV6LaneExecutor
         ArgusV6IdentityClaims ic;
         ArgusV6CreatorRegistry registry;
@@ -110,7 +110,7 @@ abstract contract IntegrationBase is Test, PermitSigning {
     ArgusV6LineControl lineControl;
     ArgusV6QuoteRegistry reg;
     ArgusV6FeeRouter router;
-    MockVestingVault vault;
+    ArgusV6VestingVault vault;
     address executor;
     ArgusV6IdentityClaims ic;
     ArgusV6CreatorRegistry registry;
@@ -202,8 +202,9 @@ abstract contract IntegrationBase is Test, PermitSigning {
                     abi.encodePacked(type(ArgusV6FeeRouter).creationCode, abi.encode(SAFE, pm, BUYBACK, TEAM))
                 ))
         );
-        // 4-5: the vesting-vault slot (a stand-in until the vault commit) and the lane executor (`_deployExecutor`).
-        l.vault = new MockVestingVault();
+        // 4-5: the REAL vesting vault (sweeper: the Safe; a plain CREATE here, the stage-A CREATE2 is V5's) and the
+        // lane executor (`_deployExecutor`).
+        l.vault = new ArgusV6VestingVault(SAFE);
         l.executor = _deployExecutor(l, ns);
         // 6-8, through the CREATE2 deployer, the deploy key as an explicit argument (Q-D1).
         l.ic = ArgusV6IdentityClaims(

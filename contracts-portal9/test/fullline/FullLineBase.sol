@@ -18,12 +18,12 @@ import {IArgusV6BasketFactory} from "../../src/interfaces/IArgusV6Baskets.sol";
 import {LaunchParams, PermitData} from "../../src/types/ArgusV6Types.sol";
 import {IntegrationBase} from "../integration/IntegrationBase.sol";
 
-/// @notice R14 (P5a, the full line): the WHOLE line, real everywhere except the vesting-vault slot (a stand-in until
-///         the vault commit; lane removal, 2026-10-10).
+/// @notice R14 (P5a, the full line): the WHOLE line, real everywhere, the `ArgusV6VestingVault` included (Vesting
+///         vault V3; a plain CREATE until the stage-A CREATE2 of V5).
 ///         Built on R11c's `IntegrationBase` (its §10 deploy, cross-check, launch, permit and identity-claim helpers),
 ///         with its deployment hooks overridden:
 ///         - every contract goes through the CREATE2 deployer `0x4e59…956c` (§10 step 2), in §10 step 3 order: LineControl,
-///           QuoteRegistry, FeeRouter, [vault stand-in], the REAL `ArgusV6LaneExecutor` (explicit `deployer`, Q-D1),
+///           QuoteRegistry, FeeRouter, [the REAL vesting vault, plain CREATE], the REAL `ArgusV6LaneExecutor` (explicit `deployer`, Q-D1),
 ///           IdentityClaims, CreatorRegistry, TakeoverDesk, the three factories, the REAL price reader(s), the REAL
 ///           `ArgusV6BasketFactory` and `ArgusV6Zap`, `ArgusV6LaunchMath`, then the Portal linked to it;
 ///         - the one-shot setters by the deploy key, the executor's `setPortal` included, then `portal.wire` (R-POR-11)

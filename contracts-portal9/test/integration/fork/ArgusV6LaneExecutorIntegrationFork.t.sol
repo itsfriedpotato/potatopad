@@ -46,7 +46,7 @@ import {IArgusV6TaxHook} from "../../../src/interfaces/IArgusV6TaxHook.sol";
 import {IArgusV6QuoteRegistry} from "../../../src/interfaces/IArgusV6QuoteRegistry.sol";
 import {PortalWiring} from "../../../src/interfaces/IArgusV6Portal.sol";
 import {HookSaltMiner, HookLine} from "../../../script/HookSaltMiner.sol";
-import {MockVestingVault} from "../../mocks/MockVestingVault.sol";
+import {ArgusV6VestingVault} from "../../../src/ArgusV6VestingVault.sol";
 import {P1dForkTrader} from "../../p1d/fork/ArgusV6P1dFork.t.sol";
 import {
     MockP1dCreatorRegistry,
@@ -59,8 +59,9 @@ import {ArcForkRpc} from "../../arc/ArcForkRpc.sol";
 /// @notice R10c on Arc mainnet fork block 23,926,200 (the P1a-P4 pin): the REAL Portal, factories, per-launch contracts
 ///         and the REAL `ArgusV6LaneExecutor` (through Arc's CREATE2 deployer `0x4e59…956c`, explicit `deployer`) on
 ///         Arc's PoolManager `0x8366…0951` and PositionManager `0x6049…f82b`, with EURC priced by the real QuoteRegistry
-///         from Arc's pools (the P1d fork route). Mocks: CreatorRegistry, TakeoverDesk, IdentityClaims, BasketFactory,
-///         the vesting-vault slot. A real Portal launch on EURC (3%/5%), public trades, then a BUY and a LIQUIDITY crank:
+///         from Arc's pools (the P1d fork route), and the REAL `ArgusV6VestingVault` in slot 7. Mocks:
+///         CreatorRegistry, TakeoverDesk, IdentityClaims, BasketFactory. A real Portal launch on EURC (3%/5%), public
+///         trades, then a BUY and a LIQUIDITY crank:
 ///         - each from the same post-trade state, gas logged beside R10b's (P4a fork, the Portal stood in for);
 ///         - then in sequence (BUY, K blocks, LIQUIDITY, trades, `crank`), both orderings.
 contract ArgusV6LaneExecutorIntegrationForkTest is Test {
@@ -91,7 +92,7 @@ contract ArgusV6LaneExecutorIntegrationForkTest is Test {
     ArgusV6HookFactory hookFactory;
     ArgusV6Portal portal;
     ArgusV6LaneExecutor ex;
-    MockVestingVault vault;
+    ArgusV6VestingVault vault;
     MockP1dCreatorRegistry creatorRegistry;
     P1dForkTrader trader;
     uint256 nonce;
@@ -115,7 +116,7 @@ contract ArgusV6LaneExecutorIntegrationForkTest is Test {
         _openLine(); // Delta D1 (I9)
         reg = new ArgusV6QuoteRegistry(SAFE, address(0)); // 2
         router = new ArgusV6FeeRouter(SAFE, PM, BUYBACK, TEAM); // 3
-        vault = new MockVestingVault(); // 4
+        vault = new ArgusV6VestingVault(SAFE); // 4
         bytes memory init = abi.encodePacked(type(ArgusV6LaneExecutor).creationCode, abi.encode(PM, POSM, DEPLOYER));
         bytes32 salt = keccak256("argus.v6.laneExecutor");
         ex = ArgusV6LaneExecutor(Create2Deployer.deploy(salt, init)); // 5

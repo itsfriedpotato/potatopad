@@ -23,8 +23,8 @@ import {
 } from "../../src/types/ArgusV6Types.sol";
 import {FullLineUnitBase} from "./FullLineUnitBase.sol";
 
-/// @notice R14 (P5a): the full line end to end, unit environment. Every contract is real except the vesting-vault
-///         slot (a stand-in until the vault commit).
+/// @notice R14 (P5a): the full line end to end, unit environment. Every contract is real, the `ArgusV6VestingVault`
+///         in wiring slot 7 included (Vesting vault V3; its dev lock: `ArgusV6FullLineDevLockInvariant.t.sol`).
 /// forge-config: default.isolate = true
 contract ArgusV6FullLineTest is FullLineUnitBase {
     // ================================================================ R-POR-11 on the full line

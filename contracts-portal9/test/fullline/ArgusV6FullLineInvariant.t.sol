@@ -300,8 +300,9 @@ contract FullLineHandler {
     }
 }
 
-/// @notice R14 Part C: the §9.1 invariants I-1…I-18 as Foundry invariant tests on the FULL LINE (every contract real
-///         except the vesting-vault slot, a stand-in until the vault commit). Five launches cover both token orderings
+/// @notice R14 Part C: the §9.1 invariants I-1…I-18 as Foundry invariant tests on the FULL LINE (every contract real,
+///         the `ArgusV6VestingVault` in slot 7 included; its dev-lock invariants are a separate suite,
+///         `ArgusV6FullLineDevLockInvariant.t.sol`, because this contract is at a via-IR size edge). Five launches cover both token orderings
 ///         and 6- and 18-decimal quotes, every payout mode, a basket quote and a blocklistable 6-decimal quote:
 ///         - L0: USDC (6, USD), quote = currency0, WALLET(W), 3%/5%
 ///         - L1: USDC, quote = currency1, SPLIT(3), 1%/10%
