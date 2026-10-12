@@ -592,7 +592,7 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
     }
 
     /// @notice I3, the permanent non-payee block (10-08 implementation review D2 and §5 "the permanent non-payee block
-    ///         (I3)"; ACCEPTED risk: spec v2.29 §0.21 item 3, R-CR-1b's v2.29 correction, §15, register DR-C-61). A
+    ///         (I3)"; ACCEPTED risk: spec v2.29 §0.21 item 3, R-CR-1b's v2.29 correction, §15). A
     ///         creator of record that is NOT a payee (the launcher handed the fees to another wallet) keeps the launch
     ///         CTO-proof by claiming once per inactivity window: a zero claim counts (R-ESC-4, R-CR-7), so every
     ///         `desk.approve` reverts `PayeeStillActive` while the payee is gone. No Safe action clears it:
