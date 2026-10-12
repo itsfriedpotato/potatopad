@@ -28,6 +28,8 @@ export class P9MonitorRunner {
                 raiseAlert(m.store, m.log, `p9:monitor-error:${target}`, 'warn', { error: alertText(error) }, now);
             }
         };
+        // C9: Uniswap v4 protocol-fee updates on any Portal 9 / Portal 8 pool the keeper knows (critical).
+        await run('v4-protocol-fee', () => m.protocolFees(block, now));
         for (const l of launches) {
             let buysCanonical = false;
             await run(`buys:${l.token}`, async () => {

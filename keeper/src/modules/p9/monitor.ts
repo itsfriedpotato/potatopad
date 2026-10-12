@@ -40,6 +40,27 @@ const num = (n: bigint) => { const x = Number(n); if (!Number.isSafeInteger(x) |
 export const poolIdentity = (p: PricePool) => `${p.reader.toLowerCase()}:${p.pool.toLowerCase()}:${p.poolId.toLowerCase()}`;
 /** H22b: committed scan ends kept per stream; the walk for a canonical ancestor after a reorg. */
 export const MONITOR_CHECKPOINTS = 32;
+/** C9: Uniswap v4 `IProtocolFees.ProtocolFeeUpdated(PoolId indexed id, uint24 protocolFee)`, emitted by the PoolManager. */
+export const PROTOCOL_FEE_UPDATED = parseAbiItem('event ProtocolFeeUpdated(bytes32 indexed id, uint24 protocolFee)');
+export const PROTOCOL_FEE_STREAM = 'v4-protocol-fee';
+/** v4 packs two directions in the uint24: low 12 bits zeroForOne, high 12 bits oneForZero, in pips (1,000 = 0.1%). */
+export function splitProtocolFee(fee: number) {
+    return { zeroForOnePips: fee & 0xfff, oneForZeroPips: fee >> 12 };
+}
+/** Every v4 pool id the keeper knows: recorded and quarantined Portal 9 launches, and Portal 8 launches (P8 store). */
+export function knownPools(store: Store): Map<string, { portal: 'p9' | 'p8'; token: string }> {
+    const out = new Map<string, { portal: 'p9' | 'p8'; token: string }>();
+    const add = (portal: 'p9' | 'p8', rows: { record: string }[]) => {
+        for (const r of rows) {
+            const rec = JSON.parse(r.record) as { poolId?: string; token?: string };
+            if (typeof rec.poolId === 'string' && /^0x[0-9a-fA-F]{64}$/.test(rec.poolId)) out.set(rec.poolId.toLowerCase(), { portal, token: String(rec.token ?? '').toLowerCase() });
+        }
+    };
+    add('p8', store.db.all<{ record: string }>('SELECT record FROM p8_launches'));
+    add('p9', store.db.all<{ record: string }>('SELECT record FROM p9_quarantine'));
+    add('p9', store.db.all<{ record: string }>('SELECT record FROM p9_launches'));
+    return out;
+}
 /** Streams that share derived state roll back together: both identity streams feed one claim set. */
 export const monitorGroup = (stream: string) => stream.startsWith('identity:')
     ? { name: 'identity', streams: ['identity:head', 'identity:history'] }
@@ -177,7 +198,10 @@ export class P9Monitor {
     }
     private rollback(group: { name: string; streams: string[] }, to: Point | undefined, now: number) {
         const db = this.store.db, last = to?.block ?? -1;
-        if (group.name === 'identity') {
+        if (group.name === PROTOCOL_FEE_STREAM) {
+            // C9: nothing is derived from this stream; its alerts are one-off announcements (an orphaned one stays
+            // announced, a re-included one is announced again). Only the cursor rewinds, below.
+        } else if (group.name === 'identity') {
             for (const e of db.all<{ key: string }>("SELECT key FROM p9_monitor_evidence WHERE grp='identity' AND block>?", last))
                 db.run("UPDATE alerts SET state='resolved',payload=json_set(payload,'$.orphanedAt',?) WHERE key=?", now, `p9:identity:${e.key}`);
             db.run("DELETE FROM p9_monitor_evidence WHERE grp='identity' AND block>?", last);
@@ -386,6 +410,30 @@ export class P9Monitor {
         for (const group of [0, 1]) this.condition(`p9:bucket-empty:${l.token}:${group}`, levels[group] === 0n && levels[group + 2]! > 0n, 1800000, now);
         // There is deliberately no ROOM-skip alarm: same-block LIQUIDITY ROOM is normal.
         this.put(`lanes:${l.token}`, { block, buy, liquidity: state.budgets.liquidity, levels, depth, threshold }, now);
+    }
+    /**
+     * C9 (M, 2026-10-12: disclose + monitor). Arc's Uniswap v4 PoolManager has had a protocol-fee controller since
+     * block 24,430,314 that can set up to 0.1% per direction on any pool. Every `ProtocolFeeUpdated` for a pool the
+     * keeper knows (a recorded or quarantined Portal 9 launch, or a Portal 8 launch in the P8 store) raises a
+     * CRITICAL one-off alert `v4-protocol-fee:<poolId>`, including an update back to 0. The PoolManager is the one
+     * the lane executor uses; Portal 8 shares it. Reorg-checked like every monitor stream (scan/recover).
+     */
+    async protocolFees(to: bigint, now = Date.now()) {
+        const p = this.module.planner;
+        const manager = await p.reader.call<Address>('LaneExecutor', p.addresses.executor, 'poolManager', [], to);
+        return this.scan(PROTOCOL_FEE_STREAM, manager, [toEventSelector(PROTOCOL_FEE_UPDATED)], to, async logs => {
+            const known = knownPools(this.store);
+            const hits = logs.flatMap(l => {
+                const { id, protocolFee } = decodeEventLog({ abi: [PROTOCOL_FEE_UPDATED], topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true }).args;
+                const pool = known.get(id.toLowerCase());
+                return pool ? [{ l, id: id.toLowerCase(), protocolFee, pool }] : [];
+            });
+            return () => {
+                for (const { l, id, protocolFee, pool } of hits)
+                    raiseAlert(this.store, this.log, `v4-protocol-fee:${id}`, 'critical', { poolId: id, portal: pool.portal, token: pool.token, poolManager: manager.toLowerCase(),
+                        protocolFee, ...splitProtocolFee(protocolFee), block: BigInt(l.blockNumber!).toString(), tx: l.transactionHash }, now, { event: true });
+            };
+        }, 1000n, this.policy.deploymentBlock, now);
     }
     async router(assets: readonly Address[], block: bigint, now = Date.now()) {
         const p = this.module.planner;
