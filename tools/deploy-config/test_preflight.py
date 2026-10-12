@@ -320,9 +320,9 @@ class PreHandoff(unittest.TestCase):
         self.assertTrue(has(p, "addresses.buybackWallet"), p)
         self.assertTrue(has(p, "is a Safe owner"), p)
 
-    def test_PH6_buyback_wallet_or_lock_vault_as_the_safe_is_refused(self):
+    def test_PH6_buyback_wallet_as_the_safe_is_refused(self):
         # V5: the lockVault input is gone (the vault is a stage-A contract whose sweeper IS the Safe), so only the
-        # buyback wallet is left of this pair; the name is the audit index's (PH-6).
+        # buyback wallet is left of this pair (renamed in V6 from ..._buyback_wallet_or_lock_vault_...; index PH-6).
         for k in ("buybackWallet",):
             c = filled()
             c["addresses"][k] = c["addresses"]["safe"]
