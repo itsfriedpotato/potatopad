@@ -53,7 +53,7 @@
  */
 import { randomUUID } from "node:crypto";
 import type { RpcPool } from "../rpc/pool.ts";
-import { AllEndpointsFailed } from "../rpc/errors.ts";
+import { AllEndpointsFailed, EndpointFailure } from "../rpc/errors.ts";
 import type { Logger } from "../log/index.ts";
 import { nullLogger } from "../log/index.ts";
 import type { Store } from "../store/index.ts";
@@ -67,7 +67,7 @@ import { Journal } from "../journal/index.ts";
 import type { JournalRow, SendStatus } from "../journal/index.ts";
 import { verifyReceipt } from "../verify/index.ts";
 import type { ProofRequirement, ReceiptLike, Verdict, VerifyResult } from "../verify/index.ts";
-import { raiseAlert } from "../alerts/index.ts";
+import { alertText, raiseAlert } from "../alerts/index.ts";
 import { WalletLease } from "./lease.ts";
 import { nonceGapKey } from "./resume.ts";
 
@@ -961,6 +961,10 @@ export class Lane {
         await this.#preflight({ module: newest.module, kind, to, data, value,
           targets: JSON.parse(newest.targets), proof: JSON.parse(proof) }, g);
       } catch (e) {
+        // KEEP-32: a re-check that cannot run (an eth_simulateV1 or other RPC outage, not a revert) must not freeze this
+        // lane, which every module shares: raise `stuck` and rebroadcast the same signed raw, which needs no new check.
+        if (e instanceof AllEndpointsFailed || e instanceof EndpointFailure)
+          return stuck(`final-gas re-check unavailable (${alertText(e)}); the same signed transaction is rebroadcast meanwhile`);
         if (!(e instanceof GasRefusal)) throw e;
         if (e.reason !== "simulated-revert") return stuck(e.message);
         // The work no longer applies (done by someone else, or the state moved). Fill the nonce instead.

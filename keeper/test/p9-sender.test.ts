@@ -162,3 +162,25 @@ test('H22c: a fee-bumped replacement of work for a launch quarantined since sign
         } finally { rig.close(); }
     }
 });
+test('KEEP-32: a P9 fee bump whose final-gas re-check cannot run (simulateV1 outage) raises stuck and rebroadcasts the same raw; the lane is not frozen', async () => {
+    const { rig, chain, clock } = await sim();
+    try {
+        const { AllEndpointsFailed } = await import('../src/core/rpc/errors.ts');
+        let calls = 0;
+        const lane = await rig.lane(0, { options: { dropMs: 1, maxRebroadcasts: 0 }, semanticVerifiers: { p9: {
+            ...p9Verifier, async preflight() { if (++calls > 1) throw new AllEndpointsFailed('eth_simulateV1', [], 'every endpoint timed out'); },
+        } } });
+        const sent = await lane.submit(p9Action('crankBuy', A, [T], 'buy', { token: T }));
+        if (sent.status !== 'submitted') throw Error('submit');
+        chain.mempool.clear();
+        clock.advance(1000);
+        await lane.tick(); // previously: the replacement threw, reconcile deferred, and the lane stayed frozen with no alert
+        const rows = rig.journal.byAction(sent.actionId);
+        assert.equal(rows.length, 1, 'nothing new was signed: no replacement without its final-gas check');
+        assert.ok(rows[0]!.broadcasts >= 2, 'the same signed raw was rebroadcast');
+        assert.equal(calls, 2);
+        const stuck = rig.store.db.get<{ severity: string; payload: string }>("SELECT severity,payload FROM alerts WHERE key LIKE 'stuck:%' AND state='firing'");
+        assert.ok(stuck, 'stuck alert raised');
+        assert.match(JSON.parse(stuck!.payload).why, /re-check unavailable/);
+    } finally { rig.close(); }
+});

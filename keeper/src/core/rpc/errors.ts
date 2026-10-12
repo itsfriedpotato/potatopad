@@ -52,7 +52,9 @@ export class EndpointFailure extends Error {
   readonly rpcCode: number | undefined;
   /** The JSON-RPC error text (≤ 160 chars). Read ONLY by the send classifier (pool.ts sendReply). */
   readonly rpcMessage: string | undefined;
-  constructor(cls: FailureClass, endpoint: string, detail: string, extra: { httpStatus?: number; rpcCode?: number; rpcMessage?: string } = {}) {
+  /** KEEP-34: the call was pinned to a block above this endpoint's last known head (it may simply lag). */
+  readonly behind: boolean;
+  constructor(cls: FailureClass, endpoint: string, detail: string, extra: { httpStatus?: number; rpcCode?: number; rpcMessage?: string; behind?: boolean } = {}) {
     super(`${cls} from ${endpoint}: ${detail}`);
     this.name = "EndpointFailure";
     this.cls = cls;
@@ -60,6 +62,7 @@ export class EndpointFailure extends Error {
     this.httpStatus = extra.httpStatus;
     this.rpcCode = extra.rpcCode;
     this.rpcMessage = extra.rpcMessage;
+    this.behind = extra.behind === true;
   }
   get rangeSuspect(): boolean {
     return this.cls === "http-4xx" || (this.rpcCode !== undefined && RANGE_SUSPECT_CODES.has(this.rpcCode));
@@ -95,6 +98,8 @@ export class AllEndpointsFailed extends Error {
  *  - "unsupported": -32601 method not found. Remembered per endpoint and method until the next probe.
  *  - "invalid": -32602 / -32600 on a call that is not eth_getLogs (there they mean "range too large").
  *  - "revert": a data-less -32000 from an execution method (geth answers a revert with no reason this way).
+ *    KEEP-34: NOT when the call was pinned above that endpoint's known head (`behind`): a lagging node's "header not
+ *    found" is the same data-less -32000, and it is the endpoint's state, so it fails over like any failure.
  */
 export type DeterministicKind = "unsupported" | "invalid" | "revert";
 export const EXECUTION_METHODS: ReadonlySet<string> = new Set(["eth_call", "eth_estimateGas", "eth_createAccessList", "eth_simulateV1"]);
@@ -103,7 +108,7 @@ export function deterministicKind(method: string, f: EndpointFailure): Determini
   if (f.cls !== "rpc-error" || f.rpcCode === undefined || method === "eth_getLogs" || method === "batch") return undefined;
   if (f.rpcCode === -32601) return "unsupported";
   if (f.rpcCode === -32602 || f.rpcCode === -32600) return "invalid";
-  if (f.rpcCode === -32000 && EXECUTION_METHODS.has(method)) return "revert";
+  if (f.rpcCode === -32000 && EXECUTION_METHODS.has(method)) return f.behind ? undefined : "revert";
   return undefined;
 }
 
@@ -143,4 +148,11 @@ export function isExecutionAnswer(e: JsonRpcError | undefined): boolean {
   if (!e) return false;
   if (e.code === 3) return true;
   return typeof e.data === "string" && /^0x([0-9a-fA-F]{2})*$/.test(e.data) && e.data.length >= 2;
+}
+
+/** KEEP-34: the block an execution call is pinned to (its second parameter, a hex quantity), else undefined. */
+export function pinnedBlock(method: string, params: readonly unknown[]): number | undefined {
+  if (!EXECUTION_METHODS.has(method)) return undefined;
+  const b = params[1];
+  return typeof b === "string" && /^0x[0-9a-fA-F]{1,15}$/.test(b) ? Number.parseInt(b, 16) : undefined;
 }

@@ -59,8 +59,10 @@ import {
   RATE_LIMIT_CLASSES,
   deterministicKind,
   isExecutionAnswer,
+  pinnedBlock,
 } from "./errors.ts";
 import type { DeterministicKind, FailureClass, JsonRpcError } from "./errors.ts";
+import { simulateV1Params } from "./simulate.ts";
 import { Health, BENCH_MS, HANG_BENCH_AFTER, MIN_SAMPLES } from "./health.ts";
 import { TransportError, fetchTransport } from "./transport.ts";
 import type { Transport } from "./transport.ts";
@@ -369,11 +371,22 @@ export class RpcPool {
     }
   }
 
-  #fromRpcError(ep: Endpoint, err: JsonRpcError): Error {
+  /**
+   * KEEP-35: the probe's eth_simulateV1 is the production request (same fields, explicit number and time). It is a
+   * no-op call, so its time only has to follow the head: wall clock + 60 s, with no extra header read that could
+   * itself fail and be mistaken for the method's support.
+   */
+  #probeSimulation(head: number): unknown[] {
+    return simulateV1Params({ from: PROBE_ADDRESS, to: PROBE_ADDRESS, data: "0x", gas: 100_000n }, head, BigInt(Math.floor(this.#now() / 1000) + 60));
+  }
+
+  #fromRpcError(ep: Endpoint, err: JsonRpcError, pinned?: number): Error {
     if (isExecutionAnswer(err)) return new ExecutionRevert(ep.label, err.code, String(err.message ?? ""), err.data as string | undefined);
     const cls: FailureClass = err.code === -32005 ? "rate-limit" : "rpc-error";
     const text = String(err.message ?? "").slice(0, 160);
-    return new EndpointFailure(cls, ep.label, `${err.code} ${text}`, { rpcCode: err.code, rpcMessage: text });
+    // KEEP-34: structural, no text read: pinned above this endpoint's known head means it may lag ("header not found").
+    const behind = pinned !== undefined && ep.head > 0 && pinned > ep.head;
+    return new EndpointFailure(cls, ep.label, `${err.code} ${text}`, { rpcCode: err.code, rpcMessage: text, behind });
   }
 
   /** The endpoint answered (a result, a revert or a deterministic error): its hang streak ends. */
@@ -393,7 +406,7 @@ export class RpcPool {
         error?: JsonRpcError;
       };
       if (msg === null || typeof msg !== "object" || Array.isArray(msg)) throw new EndpointFailure("bad-body", ep.label, "not a JSON-RPC object");
-      if (msg.error) throw this.#fromRpcError(ep, msg.error);
+      if (msg.error) throw this.#fromRpcError(ep, msg.error, pinnedBlock(method, params));
       if (msg.id !== id) throw new EndpointFailure("bad-body", ep.label, `id mismatch: sent ${id}, got ${JSON.stringify(msg.id)}`);
       if (!("result" in msg)) throw new EndpointFailure("bad-body", ep.label, "no result and no error");
       this.#answered(ep, method, t0);
@@ -638,7 +651,7 @@ export class RpcPool {
       if (now - ep.simulateCheckedAt < SIMULATE_RECHECK_MS) continue;
       ep.simulateCheckedAt = now;
       try {
-        await this.#once(ep, "eth_simulateV1", [{ blockStateCalls: [{ calls: [{ from: PROBE_ADDRESS, to: PROBE_ADDRESS, data: "0x" }] }] }, "latest"]);
+        await this.#once(ep, "eth_simulateV1", this.#probeSimulation(ep.head));
         ep.unsupported.delete("eth_simulateV1");
         ep.caps.simulate = "supported";
         this.#log.info("rpc endpoint serves eth_simulateV1 again", { endpoint: ep.label });
@@ -1135,8 +1148,8 @@ export class RpcPool {
     }
     // eth_simulateV1 (P9's mandatory preflight) and the `finalized` tag: measured, never assumed.
     ep.unsupported.clear();
-    const sim = await rung(() => this.#once(ep, "eth_simulateV1", [{ blockStateCalls: [{ calls: [{ from: PROBE_ADDRESS, to: PROBE_ADDRESS, data: "0x" }] }] }, hex(head)]),
-      (f) => !transient(f));
+    // KEEP-35: probe with the production request shape (core/rpc/simulate.ts), timestamp included.
+    const sim = await rung(() => this.#once(ep, "eth_simulateV1", this.#probeSimulation(head)), (f) => !transient(f));
     if (sim === "ok") caps.simulate = "supported";
     else if (ep.unsupported.has("eth_simulateV1")) caps.simulate = "unsupported";
     else if (sim === "inconclusive") incomplete.push("simulate");

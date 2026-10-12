@@ -2,6 +2,7 @@ import type { SemanticVerifier } from '../../core/sender/index.ts';
 import { GasRefusal } from '../../core/gas/index.ts';
 import { p9Verifier, verifyP9 } from './receipts.ts';
 import { revertName } from './abi.ts';
+import { headerTimestamp, simulateV1Params } from '../../core/rpc/simulate.ts';
 import type { Address } from 'viem';
 import type { Action } from '../../core/sender/index.ts';
 import type { ReceiptLike } from '../../core/verify/index.ts';
@@ -69,8 +70,10 @@ export class P9Simulator implements ActionSimulator {
         if (parent < 0n || (action.value ?? 0n) !== 0n)
             throw Error('invalid P9 simulation');
         let response: unknown;
+        // KEEP-35: the shared request shape (core/rpc/simulate.ts) with an explicit timestamp, parent + 1 s.
+        const params = simulateV1Params({ from, to: action.to, data: action.data, gas: this.maxGas }, parent, await this.#parentTime(parent));
         try {
-            response = await this.rpc.request<unknown>('eth_simulateV1', [{ blockStateCalls: [{ blockOverrides: { number: `0x${(parent + 1n).toString(16)}` }, calls: [{ from, to: action.to, data: action.data, value: '0x0', gas: `0x${this.maxGas.toString(16)}` }] }], validation: false, traceTransfers: false }, `0x${parent.toString(16)}`]);
+            response = await this.rpc.request<unknown>('eth_simulateV1', params);
         } catch (error) {
             if (unsupported(error) && this.onFallback)
                 return this.#viaCall(action, from, parent);
@@ -97,6 +100,16 @@ export class P9Simulator implements ActionSimulator {
         // Day-one D1 item 2: keep the reverting call's error so a repeated crank failure can report revert data.
         const revert = call.status === '0x0' && call.error !== undefined ? revertText(call.error) : undefined;
         return { status: call.status, blockNumber: block.number, logs: call.status === '0x1' ? call.logs! : [], ...(revert !== undefined ? { revert } : {}) };
+    }
+    readonly #times = new Map<bigint, bigint>();
+    /** KEEP-35: the pinned parent's timestamp (one header read per parent block, a few kept). */
+    async #parentTime(parent: bigint): Promise<bigint> {
+        const known = this.#times.get(parent);
+        if (known !== undefined) return known;
+        const t = headerTimestamp(await this.rpc.request<unknown>('eth_getBlockByNumber', [`0x${parent.toString(16)}`, false]));
+        if (this.#times.size >= 8) this.#times.delete(this.#times.keys().next().value!);
+        this.#times.set(parent, t);
+        return t;
     }
     /**
      * Day-one D1 item 6: degraded fallback (spec §8.4). eth_call at the pinned parent block tells revert vs

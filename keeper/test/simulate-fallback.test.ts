@@ -17,7 +17,7 @@ const hook = (a: { kind: string }) => { hooked.push(a.kind); };
 test('unsupported eth_simulateV1 falls back to a non-reverting eth_call, marked fallback and accepted as proof', async () => {
     const methods: string[] = [];
     hooked = [];
-    const rpc = { async request<T>(m: string) { methods.push(m === 'eth_call' ? `eth_call(after ${hooked.length} alert)` : m); if (m === 'eth_simulateV1') throw unsupported(); return '0x' as T; } };
+    const rpc = { async request<T>(m: string) { if (m === 'eth_getBlockByNumber') return { timestamp: '0x64' } as T; methods.push(m === 'eth_call' ? `eth_call(after ${hooked.length} alert)` : m); if (m === 'eth_simulateV1') throw unsupported(); return '0x' as T; } };
     const receipt = await new P9Simulator(rpc, 1_000_000n, hook).simulate(action, W, 10n);
     assert.deepEqual(methods, ['eth_simulateV1', 'eth_call(after 1 alert)'], 'tried simulateV1, raised the degraded alert, then fell back to eth_call');
     assert.deepEqual(hooked, ['crankBuy']);
@@ -32,7 +32,7 @@ test('unsupported eth_simulateV1 falls back to a non-reverting eth_call, marked 
 });
 
 test('a reverting eth_call fallback is status 0x0 with revert data and is NOT proved', async () => {
-    const rpc = { async request<T>(m: string): Promise<T> { if (m === 'eth_simulateV1') throw unsupported(); throw new ExecutionRevert('ep', 3, 'reverted: BUCKET', '0x08c379a0'); } };
+    const rpc = { async request<T>(m: string): Promise<T> { if (m === 'eth_getBlockByNumber') return { timestamp: '0x64' } as T; if (m === 'eth_simulateV1') throw unsupported(); throw new ExecutionRevert('ep', 3, 'reverted: BUCKET', '0x08c379a0'); } };
     const receipt = await new P9Simulator(rpc, 1_000_000n, hook).simulate(action, W, 10n);
     assert.equal(receipt.status, '0x0');
     assert.equal(receipt.fallback, true);
@@ -41,11 +41,11 @@ test('a reverting eth_call fallback is status 0x0 with revert data and is NOT pr
 });
 
 test('a simulateV1 error that is NOT method-not-found still throws (no fallback, launch isolated as usual)', async () => {
-    const rpc = { async request<T>(m: string): Promise<T> { if (m === 'eth_simulateV1') throw new EndpointFailure('timeout', 'ep', 'slow'); return '0x' as T; } };
+    const rpc = { async request<T>(m: string): Promise<T> { if (m === 'eth_getBlockByNumber') return { timestamp: '0x64' } as T; if (m === 'eth_simulateV1') throw new EndpointFailure('timeout', 'ep', 'slow'); return '0x' as T; } };
     await assert.rejects(new P9Simulator(rpc, 1_000_000n, hook).simulate(action, W, 10n), /timeout/);
 });
 
 test('an eth_call fallback that fails for a non-revert reason throws rather than faking success', async () => {
-    const rpc = { async request<T>(m: string): Promise<T> { if (m === 'eth_simulateV1') throw unsupported(); throw new EndpointFailure('network', 'ep', 'down'); } };
+    const rpc = { async request<T>(m: string): Promise<T> { if (m === 'eth_getBlockByNumber') return { timestamp: '0x64' } as T; if (m === 'eth_simulateV1') throw unsupported(); throw new EndpointFailure('network', 'ep', 'down'); } };
     await assert.rejects(new P9Simulator(rpc, 1_000_000n, hook).simulate(action, W, 10n), /network/);
 });

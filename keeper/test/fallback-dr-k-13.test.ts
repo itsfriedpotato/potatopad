@@ -16,14 +16,14 @@ import { DeterministicRpcError } from '../src/core/rpc/errors.ts';
 const a = (n: number) => ('0x' + n.toString(16).padStart(40, '0')) as Address;
 const W = a(99), TOKEN = a(1), EX = a(3);
 const action = p9Action('crankBuy', EX, [TOKEN], 'buy', { token: TOKEN });
-const noSimulate = { async request<T>(m: string): Promise<T> { if (m === 'eth_simulateV1') throw new DeterministicRpcError('eth_simulateV1', 'unsupported', -32601, []); return (m === 'eth_blockNumber' ? '0xa' : '0x') as T; } };
+const noSimulate = { async request<T>(m: string): Promise<T> { if (m === 'eth_getBlockByNumber') return { timestamp: '0x64' } as T; if (m === 'eth_simulateV1') throw new DeterministicRpcError('eth_simulateV1', 'unsupported', -32601, []); return (m === 'eth_blockNumber' ? '0xa' : '0x') as T; } };
 const row = (s: Store, key = DEGRADED_SIMULATE_ALERT) => s.db.get<{ severity: string; state: string; kind: string; payload: string }>('SELECT severity,state,kind,payload FROM alerts WHERE key=?', key);
 
 test('without a degraded-mode alert sink the fallback is refused: the unsupported error is thrown, nothing is sent on eth_call', async () => {
     const methods: string[] = [];
     const rpc = { async request<T>(m: string): Promise<T> { methods.push(m); return noSimulate.request<T>(m); } };
     await assert.rejects(new P9Simulator(rpc, 1_000_000n).simulate(action, W, 10n), /eth_simulateV1/);
-    assert.deepEqual(methods, ['eth_simulateV1'], 'no eth_call: an un-alerted fallback never happens');
+    assert.deepEqual(methods, ['eth_getBlockByNumber', 'eth_simulateV1'], 'no eth_call: an un-alerted fallback never happens');
 });
 
 test('the first fallback use raises the CRITICAL degraded alert in that same call, before any send (planning)', async () => {
