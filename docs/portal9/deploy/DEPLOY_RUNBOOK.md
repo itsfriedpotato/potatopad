@@ -10,7 +10,7 @@
 - **Who does what.** Potato and the Safe signers do the real deploy. **M (or Potato) runs every broadcast with the
   deploy key's wallet flag; an agent never does.** Nothing here signs, holds or reads a key.
 - **Evidence it matches the scripts:** the dry run on a local anvil fork, §9.
-- **v2.30 (2026-10-12, session (aa); spec v2.30 §0.22, `docs/portal9/V5.md`):** the vesting vault is deployed **in stage A** with the line (17 line contracts; no external input: §1 row 10 is removed); the **EURC canary carries a partial dev lock** (12.1 funds its opening buy before 12.2; 12.2's EURC batch carries the lock; 12.6 prints and checks `PORTAL9_CANARY_DEVLOCK`; 12.11's event scan expects exactly one `Locked`); the Safe's canary dev-lock tokens follow the sell-back rule (12.12, §6.1; **a gap OPEN**); and the USDC canary buy at 12.5 cannot be quoted by forge against the real chain (**OPEN**, pre-existing). The §9 rehearsal record predates V5; the regeneration window (predicted addresses, `.anvil` bundles, anchor sheet, rehearsal fixture and log) has not run.
+- **v2.30 (2026-10-12, session (aa); spec v2.30 §0.22, `docs/portal9/V5.md`):** the vesting vault is deployed **in stage A** with the line (17 line contracts; no external input: §1 row 10 is removed); the **EURC canary carries a partial dev lock** (12.1 funds its opening buy before 12.2; 12.2's EURC batch carries the lock; 12.6 prints and checks `PORTAL9_CANARY_DEVLOCK`; 12.11's event scan expects exactly one `Locked`); ~~the Safe's canary dev-lock tokens follow the sell-back rule (12.12, §6.1; **a gap OPEN**)~~ **the Safe holds its canary dev-lock tokens** (M, 2026-10-12, final; §6.1, last part; no sell-back, no step); and the USDC canary buy at 12.5 cannot be quoted by forge against the real chain (**OPEN**, pre-existing). The §9 rehearsal record predates V5; the regeneration window (predicted addresses, `.anvil` bundles, anchor sheet, rehearsal fixture and log) has not run.
 
 > 🔴 **RULE (M, 2026-10-07): never run the forge deploy, bundle or canary scripts directly. Always go through
 > `tools/portal9-deploy`**, whose subcommands run their gates first (`safe-creation` and `check` verify the Safe's
@@ -195,7 +195,7 @@ This rule overrides §4 and §5.3 of the deploy-scripts report where they differ
 | 12.9 | anyone | CTO and recovery dry-runs, `eth_call` only | — | 14 | no revert; `creatorOfRecord` still the Safe |
 | 12.10 | M, team | `tools/portal9-deploy etherscan-launch --rpc-url "$ARC_RPC_URL" --token <the 9 canary tokens> --verify` (read-only), then the per-launch seeds by hand (§5 item 4) | — | 14 | every part `recompiledEqual: true`; each seed page an exact match |
 | 12.11 | M, Safe | `check --safe-nonce 14`, event scan `--stage final` twice (**v2.30:** expects exactly one vesting-vault `Locked`, the EURC canary's), then **`LineControl.unpause()`** | 14 | 15 | §6 |
-| 12.12 | trader | **Sell-back by hand** (v1 ruling, M 2026-10-06): sell every canary token, return every balance to the wallet that funded 12.1 (§6.1). **v2.30 (M, 2026-10-12):** the Safe's EURC canary dev-lock tokens follow this rule (the liquid half when it runs, each tranche as it vests and is released to the Safe); **how is OPEN** (§6.1, last part) | — | 15 | the trader holds 0 of each canary token, quote and basket |
+| 12.12 | trader | **Sell-back by hand** (v1 ruling, M 2026-10-06): sell every canary token, return every balance to the wallet that funded 12.1 (§6.1). **v2.30 (M, 2026-10-12, final):** the Safe's EURC canary dev-lock tokens are **not** part of this step: **the Safe holds them** (§6.1, last part) | — | 15 | the trader holds 0 of each canary token, quote and basket |
 | 12.13 | Potato | **Post-deploy live acceptance** by hand (§6.2): the trade panel's sell path once | — | 15 | §6.2's pass column |
 
 Exact commands for every row: §5.3 of the report (steps 1–12.11). Before every command that builds (every
@@ -454,31 +454,15 @@ which wallet receives each token before sending anything (the loop already stops
 transfer that reaches the Safe through a router or disperse contract, or as native value with no Transfer log, also
 reads as the wrong funder and stops; resolve it by hand.
 
-**The Safe's canary dev-lock tokens (v2.30; ruling M, 2026-10-12).** The EURC canary's opening buy leaves the Safe
+**The Safe's canary dev-lock tokens (v2.30; ruling M, 2026-10-12, final).** The EURC canary's opening buy leaves the Safe
 holding half of its output liquid, and the vesting vault holding the other half for the Safe in 7 daily tranches, the
-first one day after the canary launch (`DevLock(5,000, 1 day, 1 day, 7)`; spec §10 step 6). **Ruling:** these tokens
-follow the canary sell-back rule above: the liquid half when that rule runs, and each tranche as it vests and is released
-to the Safe. Anyone may release a vested tranche (`release(id)` on the vault, the id from 12.6's `PORTAL9_CANARY_DEVLOCK`
-line); it always pays the Safe.
-
-**What the rule covers, as written.** The rule above is one by-hand step (12.12), after 12.11, signed from the canary
-trader's own wallet (A: the site's trade panel; B: `cast` with `"${W[@]}"`, the trader's wallet flag), followed by one
-return of every balance to the wallet that funded 12.1. Applied to the Safe's EURC canary tokens it says **what** is sold
-(the liquid half; each tranche once released to the Safe), not **how**.
-
-**OPEN (owner M; code the dev team), not invented here:**
-1. **The seller is the Safe.** The Safe signs only Safe transactions; neither A nor B can sign for it, and any Safe batch
-   must pass `verify_batch.py` against the anchor sheet (§3.1, DEPLOY-1..4). No tool builds that batch.
-2. **Timing.** The rule runs once, at 12.12; the 7 tranches vest daily from one day after the canary launch, so most (or
-   all) vest after 12.12. No step repeats per tranche.
-3. **Destination.** The return names the wallet that funded 12.1, a rule written for the trader's balances. Where the Safe's
-   sale proceeds go is not written.
-
-**Code a later window would need:** a Safe-batch builder for the Safe's EURC canary-token sell (the token's approval to
-Permit2, Permit2's to the Universal Router, the swap with a DEPLOY-11 minimum from a quote, then `approve(…, 0)`), its
-anchor rows and `verify_batch` coverage; a release step (`release(id)` / `releaseMany`, permissionless; `CanaryPortal9Status`
-already prints `released`) and a runbook step repeated per tranche; and M's ruling on the proceeds' destination. Until
-then: **stop and tell M** before any sale of the Safe's EURC canary tokens.
+first one day after the canary launch (`DevLock(5,000, 1 day, 1 day, 7)`; spec §10 step 6). **Ruling: the Safe HOLDS
+these tokens**: the liquid half, and every tranche as it is released to it. Anyone may release a vested tranche
+(`release(id)` on the vault, the id from 12.6's `PORTAL9_CANARY_DEVLOCK` line); it always pays the Safe. There is **no
+sell-back for them and no step in this runbook**: they are not part of 12.12, and what the treasury does with them later
+is outside the runbook. The canary trader's sell-back above is unchanged. (This replaces M's earlier ruling of the same
+day, that they follow the sell-back rule, and closes the gap it left: no Safe-batch builder, anchor rows, per-tranche
+step or proceeds destination is needed. Spec v2.30 §0.22 N1, C3; register DR-OPS-34.)
 
 ### 6.2 Post-deploy live acceptance (by hand; step 12.13)
 

@@ -1,6 +1,6 @@
 # Argus Portal 9: decisions tree
 
-- **Date:** 2026-10-12 (session (aa)). **Branch:** `portal9/vesting-vault`. **Spec:** v2.30
+- **Date:** 2026-10-12 (session (aa); updated the same day in the 10-08 backlog window). **Branch:** `portal9/vesting-vault`. **Spec:** v2.30
   (`ARGUS_PORTAL9_PRD_FINAL_v2.30_2026-10-12.md`).
 - **What this is.** Every decision recorded in [`DECISIONS_REGISTER.md`](DECISIONS_REGISTER.md) (all 198 entries), grouped by
   area and by the register's own sub-headings, with its status today; then the open items the register does not carry
@@ -11,19 +11,25 @@
   not reviewed by M; P = Potato; OPEN = no decision yet). *Date*: the first date the entry states (its tag line, else
   "M, <date>", else any date in it); "not stated" when it gives none. *Recorded*: the entry's own "Recorded." line
   (shortened) and the register ID. *Status*: decided, superseded / closed, or **OPEN** with its owner.
-- **G2, G3, G3b, G3c, G4, G6, G7, G8 / SITE-3, P1, K2, S1–S4:** M named these; their texts are not in the repo, so they
-  appear as IDs with "M to supply" (DR-C-68…DR-C-71; §6).
+- **G2, G3, G3b, G3c, G4, G6, G7, G8 / SITE-3, P1, K2, S1–S4:** M named these in (aa) without their texts. **Updated
+  2026-10-12 (the 10-08 backlog window):** the texts of G1–G3c, G4–G10, G11, P1, K2 and S1 are from M's Yoga → Mac Mini
+  handoff of 2026-10-11 (§4–§5), supplied by M in chat (the Yoga originals did not reach `docs/portal9/inbox/`); G2–G3c
+  are decided (DR-C-68…DR-C-71), the rest open in §6. S2, S3, S4 and K3 still have no text: "M to supply".
 
 ## Counts
 
 | Area | Entries | Decided | Superseded / closed | Open, by owner |
 |---|---|---|---|---|
-| Contracts | 89 | 81 | 3 | M 5 |
+| Contracts | 89 | 85 | 3 | M 1 |
 | Deploy tooling | 31 | 30 | 0 | Potato 1 |
 | Keeper | 13 | 11 | 0 | M 2 |
 | Site | 30 | 29 | 0 | dev team 1 |
-| Ops | 35 | 28 | 1 | M 1, M + dev team 1, Potato 3, dev team 1 |
-| **total** | **198** | **179** | **4** | M 8, M + dev team 1, Potato 4, dev team 2 |
+| Ops | 35 | 29 | 1 | M 1, Potato 3, dev team 1 |
+| **total** | **198** | **184** | **4** | M 4, Potato 4, dev team 2 |
+
+Recounted 2026-10-12 (10-08 backlog window) from the Status column: G2–G3c decided (DR-C-68…DR-C-71, their texts
+supplied); DR-OPS-34 decided (the Safe holds its canary tokens; was M + dev team). Before: 179 decided, M 8, M + dev
+team 1.
 
 "Decided" includes entries whose decision stands while an input or build item it names is pending; those say so in their status.
 
@@ -144,11 +150,11 @@
 |---|---|---|---|---|---|
 | DR-C-65 | Vault scope: an optional dev-supply lock at launch, and a general-purpose vesting vault | M | 2026-10-10 | Spec v2.30 §0.22 A2; §6.13 (R-VV-1…R-VV-13); `VAULT_AND_LANE_REMOVAL_DESIGN.md` header; register DR-C-65 | decided |
 | DR-C-66 | A lock's beneficiary is fixed forever at lock time | M | 2026-10-10 | Spec v2.30 §0.22 A3; R-VV-2; §15 "Fixed beneficiary"; register DR-C-66 | decided |
-| DR-C-67 | G1: this line builds the vault; Redbullish out | M | 2026-10-12 | Spec v2.30 §0.22 A (G1); §0.1 item 1; §6.13; §12; §13 DEC-4. Supersedes DR-C-35's and DR-C-36's "Redbullish builds the vault" and DR-OPS-04's …; register DR-C-67 | decided |
-| DR-C-68 | G2 (ruled by M; text not in the repo) | M | not stated | Spec v2.30 §0.22 A, D (C5); register DR-C-68 | **OPEN: ruling text** (M) |
-| DR-C-69 | G3 (ruled by M; text not in the repo) | M | not stated | Spec v2.30 §0.22 A, D (C5); register DR-C-69 | **OPEN: ruling text** (M) |
-| DR-C-70 | G3b (ruled by M; text not in the repo) | M | not stated | Spec v2.30 §0.22 A, D (C5); register DR-C-70 | **OPEN: ruling text** (M) |
-| DR-C-71 | G3c (ruled by M; text not in the repo) | M | not stated | Spec v2.30 §0.22 A, D (C5); register DR-C-71 | **OPEN: ruling text** (M) |
+| DR-C-67 | G1: this line builds the vault; Redbullish out | M | 2026-10-09 | Spec v2.30 §0.22 A (G1); §0.1 item 1; §6.13; §12; §13 DEC-4. Supersedes DR-C-35's and DR-C-36's "Redbullish builds the vault" and DR-OPS-04's …; register DR-C-67 | decided |
+| DR-C-68 | G2: the beneficiary is named at lock time; default the wallet that locked | M | 2026-10-09 | Spec v2.30 §0.22 A (G2); M's 2026-10-11 handoff §4–§5 (in chat, 2026-10-12); register DR-C-68 | decided |
+| DR-C-69 | G3: locks are tied to the wallet that locked them, never re-resolved to the creator | M | 2026-10-09 | Spec v2.30 §0.22 A (G3); M's 2026-10-11 handoff §4–§5 (in chat, 2026-10-12); register DR-C-69 | decided |
+| DR-C-70 | G3b: the schedule is chosen per launch, within limits | M | 2026-10-10 | Spec v2.30 §0.22 A (G3b); M's 2026-10-11 handoff §4–§5 (in chat, 2026-10-12); register DR-C-70 | decided |
+| DR-C-71 | G3c: each lock's beneficiary is fixed forever; a later lock can name a different wallet | M | 2026-10-10 | Spec v2.30 §0.22 A (G3c); M's 2026-10-11 handoff §4–§5 (in chat, 2026-10-12); register DR-C-71 | decided |
 | DR-C-72 | E1: a Portal size pass first, measured (R-POR-12's margin) | M | 2026-10-11 | Spec v2.30 §0.22 A (E1), R-POR-12; `SESSION_LOG.md` (x); `4181b9f`; register DR-C-72 | decided |
 | DR-C-73 | E2: no dividends while locked; the vault is in every launch's exclusion set | M | 2026-10-11 | Spec v2.30 §0.22 A (E2), R-VV-12, R-TOK-4; register DR-C-73 | decided |
 | DR-C-74 | E3: the dev lock's beneficiary is `openingBuyRecipient`; in the vault's own `lock`, zero = `msg.sender` | M | 2026-10-11 | Spec v2.30 §0.22 A (E3), R-VV-2, R-VV-13; register DR-C-74 | decided |
@@ -164,7 +170,7 @@
 | DR-C-84 | E13: no on-chain per-token lock index; a paginated per-beneficiary index | M | 2026-10-11 | Spec v2.30 §0.22 A (E13), R-VV-9; register DR-C-84 | decided |
 | DR-C-85 | E14: no on-chain identity check of the vault in `wire`; the checker pins it | M | 2026-10-11 | Spec v2.30 §0.22 A (E14), R-POR-11; `V5.md` §2.4; `b10654b`; register DR-C-85 | decided |
 | DR-C-86 | E16: `bucketState` returns a 4-tuple | M | 2026-10-11 | Spec v2.30 §0.22 A (E16); `LANE_REMOVAL.md` §1; `077f682`; register DR-C-86 | decided |
-| DR-C-87 | E17: DELTA_D1's I1 is moot; I8c is OPEN | M | 2026-10-12 | Spec v2.30 §0.22 A (E17) and "E17: I1 and I8c"; `DELTA_D1.md` "NOT in this delta"; register DR-C-87 | **decided (I1 moot); OPEN: I8c** (M) |
+| DR-C-87 | E17: DELTA_D1's I1 is moot; I8c is OPEN | M | 2026-10-12 | Spec v2.30 §0.22 A (E17) and "E17: I1 and I8c"; `DELTA_D1.md` "NOT in this delta"; I1 moot confirmed by M, 2026-10-12; register DR-C-87 | **decided (I1 moot, confirmed by M); OPEN: I8c** (M) |
 | DR-C-88 | E18: `PortalWiring.lockVault` renamed `vestingVault`, same position (slot 7) | M | 2026-10-11 | Spec v2.30 §0.22 A (E18), R-POR-11; `81ff841`; register DR-C-88 | decided |
 | DR-C-89 | E20: the vault's name is `ArgusV6VestingVault` | M | 2026-10-11 | Spec v2.30 §0.22 A (E20); register DR-C-89 | decided |
 
@@ -332,8 +338,8 @@
 | DR-OPS-31 | The existing `argus-keeper` Railway service's start command | OPEN | 2026-10-07 | `PR144k:173`; `[SITE]` `ark-web/tools/portal9-service/start.sh:10-18`; `POTATO_HANDOFF.md` (b) item 5; register DR-OPS-31 | **OPEN: a Potato input** (Potato) |
 | DR-OPS-32 | PR #143 is merged with a merge commit, not a squash | M | 2026-10-07 | `POTATO_HANDOFF.md` (a) "Merge method"; spec v2.27 §0.19 answer 1; register DR-OPS-32 | decided |
 | DR-OPS-33 | ID-2: rotate the identity signer set before any unpause after an incident | M | not stated | Spec v2.29 §0.21 item 6, R-ID-3, §8.2. The runbook text is to follow in the next runbook edit (not changed in (u)); register DR-OPS-33 | **decided; OPEN: the runbook text (not yet written)** (the dev team (docs)) |
-| DR-OPS-34 | The EURC canary's dev-lock tokens follow the canary sell-back rule (a gap OPEN) | M | 2026-10-12 | Spec v2.30 §0.22 A (N1), D (C3); spec §10 step 6; runbook §6.1, 12.12; register DR-OPS-34 | **decided; OPEN: the sell-back mechanics for the Safe's tokens** (M (ruling), the dev team (code)) |
-| DR-OPS-35 | The EURC canary carries the dev lock; 12.1 funds its opening buy before 12.2 | B | not stated | Spec v2.30 §0.22 B (V5), §10 step 6; `V5.md` §2.6; runbook 12.1, 12.2, 12.6, 12.11; `b10654b`; register DR-OPS-35 | decided |
+| DR-OPS-34 | The Safe holds its EURC canary dev-lock tokens (no sell-back, no code) | M | 2026-10-12 | Spec v2.30 §0.22 A (N1), D (C3); spec §10 step 6; runbook §6.1, 12.12; replaces M's earlier same-day sell-back ruling; register DR-OPS-34 | decided |
+| DR-OPS-35 | The EURC canary carries the dev lock; 12.1 funds its opening buy before 12.2 | M✓B | 2026-10-12 | Spec v2.30 §0.22 B (V5), §10 step 6; `V5.md` §2.6; runbook 12.1, 12.2, 12.6, 12.11; `b10654b`; register DR-OPS-35 | decided |
 
 ## 6. Open items the register does not carry
 
@@ -350,13 +356,17 @@
 | `foundry.toml [rpc_endpoints]` names non-official endpoints | deploy tooling | OPEN | M (frozen file; next settings sign-off) | no tool reads it | `TOOLING_D1.md` "Open items" |
 | `pymutate.py --check` lists J8, J20, F1 as stale | deploy tooling | OPEN (pre-existing) | the dev team | the Python mutant lists cannot run those three | spec v2.30 §0.22 D (C7) |
 | Keeper re-inventory against PR #145 (lane removal; optional release job) | keeper | OPEN | the dev team | the keeper still speaks the pre-removal ABI | `LANE_REMOVAL.md` §6; spec v2.30 §0.22 D (C6) |
-| G4 | — | OPEN: text not in the repo | M to supply, then Potato | not recorded | `POTATO_HANDOFF.md` (0.5) 6 |
-| G6 | — | OPEN: text not in the repo | M to supply, then Potato | not recorded | (0.5) 7 |
-| G7 | — | OPEN: text not in the repo | M to supply, then Potato | not recorded | (0.5) 8 |
-| G8 / SITE-3 | site | OPEN: text not in the repo | M to supply, then Potato | not recorded | (0.5) 9 |
-| P1 | — | OPEN: text not in the repo | M to supply, then Potato | not recorded | (0.5) 10 |
-| K2 | — | OPEN: text not in the repo | M to supply, then Potato | not recorded | (0.5) 11 |
-| S1, S2, S3, S4 | — | OPEN: text not in the repo | M to supply, then Potato | not recorded | (0.5) 12 |
-| G11 / I7 "option B" | contracts | decided (I7 accepted, no `confirmBond()`); the label's meaning to confirm | M | — | DR-C-63; spec v2.30 §0.22 A |
+| G4: the identity signer arrangement (M's I4 ruling of 2026-10-08, "signers held separately, independent 2-of-3", vs Potato's 2026-10-09 "the add-on auto-verifies (signs the 2 of 3)"); not in the repo, which records option A (DR-OPS-01) | ops | OPEN | Potato | the signer docs, `identityColdSigner`, the GOV-02 note, the unpause criteria, the ID-2 expiry | M's 2026-10-11 handoff §4–§5; `POTATO_HANDOFF.md` (0.5) 6; DR-OPS-01 |
+| G5: the site scope now that Potato owns the site in `arguspad` (recommendation on record: freeze the ark-web UI, ship the portable logic and the lane-removal / dev-lock changes as a spec) | site | OPEN | M | what this line still builds for the site | M's 2026-10-11 handoff §4–§5; (0.5) 13 |
+| G6: the deployer wallet as the hot keeper key (swapBack / bond / dispatch) | keeper | OPEN (deferred to the keeper cutover) | Potato | unsafe if that wallet holds any admin role | M's 2026-10-11 handoff §4–§5; (0.5) 7 |
+| G7: the Portal 9 team Safe's address and who creates it (its own Safe, never `0x1D79`) | ops | OPEN | Potato | `addresses.safe` and every Safe-owned contract | M's 2026-10-11 handoff §4–§5; (0.5) 8 |
+| G8 / SITE-3: are the `argus-keeper` writes on (`SERVICE_ROLE=keeper` in the production logs)? | site | OPEN | Potato | the same service as DR-OPS-31 | M's 2026-10-11 handoff §4–§5; (0.5) 9 |
+| G9: who "the dev team" is, per item (testnet row 18; DR-D-05, DR-D-20, DR-D-24, DR-S-06, DR-S-27, DR-OPS-05, DR-OPS-27; K3; S1–S4) | ops | OPEN | M | every "the dev team" owner here | M's 2026-10-11 handoff §4–§5; (0.5) 14 |
+| G10: the heads-up to Potato (lock lane gone; Delta D1, lane removal, vesting vault) | ops | OPEN (pending send) | M | Potato reviews stale contracts until sent | M's 2026-10-11 handoff §4–§5; (0.5) 15 |
+| P1: Redbullish's admin keys on Portals 1–8 (rotate any); the immutable sweeper of `0xf616…` (the Portal 8 lock vault) | ops | OPEN | Potato | Redbullish is out (G1) | M's 2026-10-11 handoff §4–§5; (0.5) 10 |
+| K2: the Portal 8 failover before the old keeper stops | keeper | OPEN | Potato | Portal 8's cranks and claims (DR-OPS-20) | M's 2026-10-11 handoff §4–§5; (0.5) 11 |
+| S1: the three off-chain monitors | ops | OPEN | owner per G9 (M to name) | — | M's 2026-10-11 handoff §4–§5; (0.5) 12 |
+| S2, S3, S4, K3 | — | OPEN: no text anywhere | M to supply | not recorded | (0.5) 12a, 14 |
+| G11 / I7 "option B" = accept the bond-latch lag; no `confirmBond()` | contracts | decided (M, 2026-10-10; mapping confirmed by M's own text) | M | — | DR-C-63; spec v2.30 §0.22 A; M's 2026-10-11 handoff §4–§5 |
 
-**§6 counts:** 19 rows, 18 open: M 3 (the branch chain, the config-hash approval, `[rpc_endpoints]`); M + the dev team 1 (the USDC canary buy); the dev team 3 (the regeneration window, then M approves; `pymutate`; the keeper); Potato 4 (Safe owners and threshold, CI billing, the QuickNode probe, the external auditor); M to supply the text, then Potato 7 (G4, G6, G7, G8 / SITE-3, P1, K2, S1–S4). One decided (G11 / I7). With the register's 15 open entries: **33 open in all** (M 11, M + the dev team 2, the dev team 5, Potato 8, M then Potato 7).
+**§6 counts** (recounted 2026-10-12, 10-08 backlog window): 23 rows, 22 open: M 6 (the branch chain, the config-hash approval, `[rpc_endpoints]`, G5, G9, G10); M + the dev team 1 (the USDC canary buy); the dev team 3 (the regeneration window, then M approves; `pymutate`; the keeper); Potato 10 (Safe owners and threshold, CI billing, the QuickNode probe, the external auditor, G4, G6, G7, G8 / SITE-3, P1, K2); owner per G9 1 (S1); M to supply the text 1 (S2–S4, K3). One decided (G11 / I7). With the register's 10 open entries: **32 open in all** (M 10, M + the dev team 1, the dev team 5, Potato 14, owner per G9 1, M to supply 1). (After (aa): 19 rows, 18 open; with the register's 15, 33.)

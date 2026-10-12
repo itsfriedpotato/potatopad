@@ -76,8 +76,10 @@ are local and not pushed. **Bringing the chain into #143 is M's step (OPEN, M).*
 - **The EURC canary carries a partial dev lock** (half of a $50 opening buy locked for the Safe in 7 daily tranches, half
   liquid to the Safe). **12.1 must fund that opening buy before 12.2**, whose dry run refuses otherwise; 12.6 prints
   `PORTAL9_CANARY_DEVLOCK`; 12.11's event scan expects exactly one `Locked`.
-- **The Safe's canary dev-lock tokens (M, 2026-10-12)** follow the canary sell-back rule. The rule's mechanics do not
-  cover a Safe-held balance or tranches that vest after 12.12: **OPEN** (runbook §6.1, last part; register DR-OPS-34).
+- **The Safe holds its canary dev-lock tokens (M, 2026-10-12, final)**: the liquid half and every tranche as it is
+  released to it; no sell-back for them, no code; what the treasury does with them later is outside the runbook
+  (runbook §6.1, last part; register DR-OPS-34). This replaces M's earlier same-day ruling (they follow the sell-back
+  rule), whose gap is now closed. The EURC canary carrying the dev lock is M's ruling too (M✓B, DR-OPS-35).
 
 ### (0.4) Done, and open
 
@@ -91,20 +93,22 @@ deploy changes, the heavy suites (`ArgusV6DeployScripts.t.sol` 8 / 8, `IA3Deploy
 | Owner | Item | Why it matters |
 |---|---|---|
 | M | Bring the branch chain into #143 and push | nothing here is on a PR |
-| M | I8c (Delta D1's deferred item; its text is not in the repo) | it cannot be checked against the vault until stated |
-| M | The texts of G2, G3, G3b, G3c (ruled; not in the repo) | the register and the tree carry them as IDs only |
-| M | The Safe's canary dev-lock tokens: how they are sold and where the proceeds go | runbook 12.12 cannot be run for them as written |
+| M | I8c (Delta D1's deferred item; its text is not in the repo; the 10-08 review did not reach the repo either) | it cannot be checked against the vault until stated |
+| M | G5: the site scope now that Potato owns the site in `arguspad` ((0.5) 13) | what this line still builds for the site |
+| M | G9: who "the dev team" is, per item ((0.5) 14) | every "dev team" owner in this file and the tree |
+| M | G10: the heads-up to Potato that the lock lane is gone and the contracts changed again (pending send) | Potato reviews against stale contracts until sent |
+| M | The texts of S2, S3, S4 and K3 (no text anywhere) | carried as IDs only |
 | M | How the USDC canary buys at 12.5 are quoted and sent (pre-existing: forge cannot simulate an Arc USDC transfer) | 12.5 on the real chain |
 | M | Approve the regenerated config hash (DEPLOY-15) | stage A refuses an unapproved config |
 | dev team | The regeneration window: predicted addresses, `.anvil` bundles, anchor sheet, rehearsal fixture and log | every address, bundle and anchor is stale until then |
-| dev team | The Safe-batch builder, anchors and per-tranche step for the Safe's canary tokens, once M rules | as above |
 | dev team | Keeper (re-inventory against PR #145) and site (PR #144: the dev-lock UI, E19; the ABIs and selectors) | the keeper and site still speak the pre-vault ABIs |
 | Potato | The items in (0.5) | each blocks a step named there |
 
 ### (0.5) What Potato must do, and what each blocks
 
-Several of the IDs M listed for Potato are not defined anywhere in the repo; they are given as IDs, with "M to supply"
-(nothing is guessed). The rest are in the repo, with their source.
+Rows 6–15: the texts are from M's 2026-10-11 handoff §4–§5 (supplied by M in chat on 2026-10-12; the Yoga originals did not reach
+`docs/portal9/inbox/`). Before that they were IDs with "M to supply". S2, S3, S4 (and K3) still have no text anywhere:
+"M to supply" (nothing is guessed). Rows 1–5 are in the repo, with their source.
 
 | # | Item | What to do | Why it blocks what | Source |
 |---|---|---|---|---|
@@ -113,13 +117,20 @@ Several of the IDs M listed for Potato are not defined anywhere in the repo; the
 | 3 | **Treasury add-on: full address and type** (module or guard) | Supply the add-on's full address (partial `0x2b02…500D`) and whether it is a module or a guard | `addresses.treasuryAddOn` is null and no check reads it: the DEPLOY-5..8 rule that a wallet with the add-on enabled is refused as the team or buyback wallet stays **Open** until then (the code check follows, dev team) | `TOOLING_D1.md` "Open items"; runbook §7 item 5; register DR-D-26 |
 | 4 | **QuickNode probe** | Run `keeper/scripts/probe.ts` (read-only) and `finality-probe.ts` ((b) item 3) | `caps.simulate` must be `"supported"`: `eth_simulateV1` is Portal 9's mandatory keeper preflight; without it Portal 9 cranking does not run | (b) item 3; register DR-OPS-18, DR-K-02 |
 | 5 | **The external auditor** | Commission the audit ((d) item 5; spec §0 item 2) | The P6 gate (§9.3) needs it, and `$AUDIT` (runbook §1 row 16) is its commit: no deploy without it. **Scope now includes the vesting vault and the dev lock** (spec v2.30 §12 P6); the package carries the GOV-02 note ((d) item 5) | spec §0 item 2, §9.3, §12; runbook §1 row 16 |
-| 6 | **G4** | Text not in the repo: M to supply | Not recorded | — |
-| 7 | **G6** | Text not in the repo: M to supply | Not recorded | — |
-| 8 | **G7** | Text not in the repo: M to supply | Not recorded | — |
-| 9 | **G8 / SITE-3** | Text not in the repo: M to supply | Not recorded | — |
-| 10 | **P1** | Text not in the repo: M to supply | Not recorded | — |
-| 11 | **K2** | Text not in the repo: M to supply | Not recorded | — |
-| 12 | **S1, S2, S3, S4** | Text not in the repo: M to supply | Not recorded | — |
+| 6 | **G4** (OPEN, Potato) | The identity signer arrangement. M ruled I4 on 2026-10-08 "signers held separately, independent 2-of-3"; Potato answered on 2026-10-09 that the identity add-on "auto-verifies (signs the 2 of 3)", which conflicts. Answer: one process / host or two? Does the add-on sign blindly or check? Who holds each key (P4)? | Blocks the signer docs, `identityColdSigner`, the GOV-02 note, the unpause criteria (split keys or the R-ID-11 monitor live), the ID-2 expiry. **The repo records option A** (one service holds 2 of 3; register DR-OPS-01, under review since v2.29); the 2026-10-08 I4 ruling is not in the repo | M's 2026-10-11 handoff §4–§5; DR-OPS-01 |
+| 7 | **G6** (OPEN, Potato; deferred to the keeper cutover) | The deployer wallet as the hot keeper key for swapBack / bond / dispatch (Potato, 2026-10-09 Q5: the owner after cutover = the deployer wallet of all contracts) | Unsafe if that wallet holds any admin role | M's 2026-10-11 handoff §4–§5 |
+| 8 | **G7** (OPEN, Potato) | The Portal 9 team Safe's address and who creates it (Potato, 2026-10-09 Q6, agreed: Portal 9 gets its own team Safe, never `0x1D79`) | Every Safe-owned contract and the config's `addresses.safe` | M's 2026-10-11 handoff §4–§5 |
+| 9 | **G8 / SITE-3** (OPEN, Potato) | Are the `argus-keeper` writes on? Check `railway logs --service argus-keeper --environment production` for `SERVICE_ROLE=keeper` (Potato, 2026-10-09 Q3: unsure, will check) | The same service as register DR-OPS-31 (its start command) | M's 2026-10-11 handoff §4–§5; DR-OPS-31 |
+| 10 | **P1** (OPEN, Potato) | Does Redbullish hold any admin key on Portals 1–8? Rotate any he holds. Who is the immutable sweeper of `0xf616…` (the Portal 8 lock vault)? | Redbullish is out (G1) | M's 2026-10-11 handoff §4–§5 |
+| 11 | **K2** (OPEN, Potato) | The Portal 8 failover before the old keeper stops | Stopping the old keeper stops Portal 8's cranks and claims (register DR-OPS-20, Top 10 #9) | M's 2026-10-11 handoff §4–§5 |
+| 12 | **S1** (OPEN, owner per G9) | The three off-chain monitors | — | M's 2026-10-11 handoff §4–§5 |
+| 12a | **S2, S3, S4** | No text anywhere: M to supply | Not recorded | — |
+| 13 | **G5** (OPEN, M) | The site scope now that Potato owns the site in `arguspad` (Potato, 2026-10-09 Q1: port into arguspad, "I will manage the site"). Recommendation on record: freeze the ark-web UI; ship only the portable logic (launch authorization, the getLogs split SITE-30/31, the claim-monitor rules SITE-50/51/53, signer-log reconciliation) plus the lane-removal / dev-lock changes as a spec for Potato | PR #144's future | M's 2026-10-11 handoff §4–§5 |
+| 14 | **G9** (OPEN, M) | Who "the dev team" is, per item: testnet row 18, the seven builder defaults (DR-D-05, DR-D-20, DR-D-24, DR-S-06, DR-S-27, DR-OPS-05, DR-OPS-27; each "B" in the register), K3, S1–S4 | Every "dev team" owner | M's 2026-10-11 handoff §4–§5 |
+| 15 | **G10** (M, pending send) | The heads-up to Potato that the lock lane is gone and the contracts changed again (Delta D1, lane removal, vesting vault) | — | M's 2026-10-11 handoff §4–§5 |
+
+Also open for Potato in the same handoff, already rows 2–5 or (b): the treasury add-on's full address and type, the Safe
+owners and threshold, the QuickNode probe, the GitHub Actions billing fix, the independent external auditor.
 
 (Spec §2's goals G4, G6 and G7, "no key can redirect an existing creator stream except…", "platform revenue lands
 80/20…" and "everything a keeper needs is permissionless…", share the labels but are product goals, not open items; the
