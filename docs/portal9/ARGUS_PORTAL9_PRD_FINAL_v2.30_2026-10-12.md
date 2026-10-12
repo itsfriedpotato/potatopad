@@ -733,7 +733,7 @@ E1, E2–E9, E10 (overridden), E11, E12 (amended), E13, E14, E16, E18 and E20 as
 | E14 | No on-chain identity check of the vault in `wire`; `CheckPortal9` pins the code hash, `sweeper` and the limits | M, (x) | DEPLOY-16 | R-POR-11 | (x); `V5.md` §2.4 |
 | E15 | **The vault in stage A**, CREATE2 singleton, constructor `(Safe)`; the external `lockVault` input and its has-code checks go | M (final; not listed in (x); recorded 2026-10-12) | Built in V5 | §10 step 3 item 4 | `V5.md` §2.1–§2.3; `b10654b` |
 | E16 | `bucketState` a 4-tuple | M, (x) | Done in the lane removal | R-EX-1 | `LANE_REMOVAL.md` §1 |
-| E17 | DELTA_D1's "I1 vault guards" and "I8c": moot, or restated against the vault | M (final; not listed in (x)) | **I1: MOOT (confirmed by M, 2026-10-12). I8c: OPEN.** See "E17" below | — | this section |
+| E17 | DELTA_D1's "I1 vault guards" and "I8c": moot, or restated against the vault | M (final; not listed in (x)) | **I1: MOOT (confirmed by M, 2026-10-12). I8c: MOOT (confirmed by M, 2026-10-12).** See "E17" below | — | this section |
 | E18 | `PortalWiring.lockVault` → `vestingVault`, same position (slot 7) | M, (x) | | R-POR-11, R-VV-12 | (x); `81ff841` |
 | E19 | What the site shows: (a) the launch form's dev-lock toggle, schedule, beneficiary (with the "fixed forever" warning) and live preview; (b) the token page's "Dev supply locked" badge (amount, % of supply, next unlock, schedule; never called a burn); (c) the beneficiary's locks and a Release button; (d) "lock tokens" for any token with the `exclusionStatus` warning | M (final; not listed in (x)) | The site (PR #144); not built on this branch | §8 | design E19 |
 | E20 | Name `ArgusV6VestingVault` | M, (x) | | §4.1, §6.13 | (x) |
@@ -758,7 +758,7 @@ vault): I1 vault guards, I8c, lock terms", and the design notes that their defin
   ruling's own text is not in the repo, M confirms on reading that I1 meant these guards.~~ **M confirmed, 2026-10-12
   (final): I1 is MOOT; I1 = the lane executor's vault guards, all deleted with the lane in `077f682`** (`DELTA_D1.md`;
   register DR-C-87).
-- **I8c: OPEN (owner: M).** Nothing in the repo records what I8c asks. Its siblings are Portal / LineControl hardening
+- **I8c: MOOT (M confirmed, 2026-10-12, final: the reading by elimination below; register DR-C-87).** ~~OPEN (owner: M).~~ Nothing in the repo records what I8c asks. Its siblings are Portal / LineControl hardening
   (I8a `wire` distinctness, I8b the checked cast, I8d the factory-kind correction; `DELTA_D1.md` rows 3–5), and I8c was
   deferred as "blocked on the lock vault". With no text, the repo cannot show that the lane removal or the vault makes
   it moot. M supplies the text; the dev team then checks it against the vault and the dev lock. (2026-10-12: the 10-08
@@ -779,7 +779,7 @@ vault): I1 vault guards, I8c, lock terms", and the design notes that their defin
 | Item | What | Commits | Record |
 |---|---|---|---|
 | Lane removal | Done (v2.29 §0.21 item 10): 675 tests passed, 0 failed (163 fork) at `6163ef3` | `077f682`, `db8905e`, `6163ef3`, `57a308e` (`portal9/lane-removal`) | `LANE_REMOVAL.md` §4 |
-| Delta D1 | Seven contract changes; status in the audit change log unchanged (Fixed-pending-verify). Its "not in this delta" list: lock terms settled, I1 moot, I8c OPEN (E17) | `b35efce1` … `f5a8913a` (`portal9/delta-decided`) | `DELTA_D1.md` |
+| Delta D1 | Seven contract changes; status in the audit change log unchanged (Fixed-pending-verify). Its "not in this delta" list: lock terms settled, I1 moot, I8c moot (E17; both confirmed by M, 2026-10-12) | `b35efce1` … `f5a8913a` (`portal9/delta-decided`) | `DELTA_D1.md` |
 | Tooling D1 | Its "Pending: vault-dependent pins" are done: **DEPLOY-16** is the vault's code-hash pin (`_checkVault`), the canary's `Locked` check is the dev-lock canary's, eventscan's `LockDeferred` went with the lane. Still open: the treasury add-on and the Safe owners / threshold (Potato), the approved config hash (M), `foundry.toml [rpc_endpoints]` (owner, frozen file) | `b10654b`, `163fabf`; `db8905e` | `TOOLING_D1.md` "Open items"; `V5.md` §2.4–§2.5 |
 | V0 | Portal size pass, zero behavior change: Portal 22,646 → 20,592 (wiring −1,428, payout −461, emit −17 alone); launch gas +6,104 typical, +30,256 / +30,264 worst (plain / permit) | `4181b9f` | (x) |
 | V1 | `ArgusV6VestingVault` + interface, `test/vault/` (unit, fuzz, invariants V-1…V-4); 5,460 bytes | `6d553f4` | (x) |
@@ -820,7 +820,7 @@ vault): I1 vault guards, I8c, lock terms", and the design notes that their defin
 - **C3, the Safe's canary dev-lock tokens (N1): CLOSED by M's ruling (2026-10-12), not by code.** The Safe holds them
   (the liquid half and every released tranche); nothing is sold, so no Safe batch, anchor rows, per-tranche step or
   proceeds destination is needed. ~~The sell-back rule covers the canary trader's tokens: one by-hand step at 12.12 (runbook §6.1), after the final unpause, signed from the trader's own wallet (way A the site's panel, way B `cast` with the trader's wallet flag), then a return of every balance to the wallet that funded 12.1. Applied to the Safe's EURC canary tokens it covers **what is sold** (the liquid half, and each tranche once released to the Safe) but not **how**: (1) the seller is the Safe, which signs only Safe transactions, and §6.1 has no Safe path (any Safe batch must also pass `verify_batch.py` and the anchor sheet, DEPLOY-1..4); (2) the rule runs once at 12.12, while the 7 tranches vest daily from one day after the canary launch; (3) the return names the 12.1 funder, a rule written for the trader's balances; where the Safe's proceeds go is not written. Code a later window would need: a Safe-batch builder for the Safe's EURC canary-token sell (approvals to Permit2 and the Universal Router, the swap with a DEPLOY-11 minimum from a quote, `approve(…, 0)` after), with its anchor rows and `verify_batch` coverage; a release step (`release(id)` or `releaseMany`, permissionless; the status script already prints `released`) and a repeatable runbook step per tranche; and M's ruling on the proceeds' destination.~~
-- **C4, I8c (M)** (E17). ~~**C5, the text of G2, G3, G3b, G3c (M).**~~ **C5 closed (2026-10-12):** their texts are in
+- ~~**C4, I8c (M)** (E17).~~ **C4 closed (2026-10-12):** M confirmed I8c MOOT (E17; DR-C-87). ~~**C5, the text of G2, G3, G3b, G3c (M).**~~ **C5 closed (2026-10-12):** their texts are in
   table A (from M's 2026-10-11 handoff).
 - **C6, the keeper and the site (the dev team; Potato reviews).** The keeper re-inventory against PR #145 (the lane
   removal's list, `LANE_REMOVAL.md` §6; an optional release job, design §F.3); the site on PR #144 (E19's dev-lock UI,

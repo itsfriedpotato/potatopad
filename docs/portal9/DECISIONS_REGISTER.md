@@ -885,8 +885,8 @@ M's rulings on the vault: the 2026-10-10 design decisions, G1–G3c, and E1–E2
 - **Decision.** `(levelBuy, levelLiq, bucketBlock, cap)`, `lockPending` dropped; the keeper's p9 ABI is regenerated anyway. Done in the lane removal.
 - **Recorded.** Spec v2.30 §0.22 A (E16); `LANE_REMOVAL.md` §1; `077f682`.
 
-#### DR-C-87 · E17: DELTA_D1's I1 is moot; I8c is OPEN
-**M** (ruling final; verdict recorded 2026-10-12; I1 moot confirmed by M, 2026-10-12) · — · ★
+#### DR-C-87 · E17: DELTA_D1's I1 is moot; I8c is moot
+**M** (ruling final; verdict recorded 2026-10-12; I1 moot confirmed by M, 2026-10-12; I8c moot confirmed by M, 2026-10-12) · — · ★
 - **Decision.** I1 ("vault guards"): moot on the repo's evidence. The only vault guards the line had were the executor's lock-path guards (`LOCK_VAULT_GAS`, `LOCK_VAULT_RESERVE`, `InsufficientGasForVault`, the gas-capped `try deposit`, `lockPending` / `retryLock`, `_auth`'s vault clause), all deleted in `077f682`; no executor → vault call remains. I8c: **OPEN (M)**: the repo holds only its name, so it cannot be shown moot; M supplies the text, the dev team checks it against the vault.
 - **I1 confirmed (M, 2026-10-12, final).** M: I1 is MOOT; I1 = the lane executor's vault guards, all deleted with the
   lane in `077f682` (the evidence above). No longer "M confirms on reading".
@@ -899,6 +899,9 @@ M's rulings on the vault: the 2026-10-10 design decisions, G1–G3c, and E1–E2
   reading by elimination. On that reading it is **moot**: the executor's lock path is deleted (`077f682`), the vault has no
   external input or has-code check (E14, E15; DEPLOY-16 pins it), and the one vault call is inside the launch, which a
   failure reverts (R-VV-13). Still **OPEN (M) only to confirm the reading** (`audit/RECONCILE_1008.md` §4).
+- **I8c confirmed (M, 2026-10-12, final): MOOT.** M confirmed the reading by elimination: I8c = the 10-08 review §3
+  vault rewrite's guards, moot because the executor's lock path is deleted (`077f682`). Nothing is built; no test
+  changes. DR-C-87 has no open part left.
 - **Recorded.** Spec v2.30 §0.22 A (E17) and "E17: I1 and I8c"; `DELTA_D1.md` "NOT in this delta".
 
 #### DR-C-88 · E18: `PortalWiring.lockVault` renamed `vestingVault`, same position (slot 7)
@@ -2057,7 +2060,7 @@ keeper fills or departs from.
 | DR-C-84 | contracts | E13: no on-chain per-token lock index; a paginated per-beneficiary index | M | REDEPLOY |  |
 | DR-C-85 | contracts | E14: no on-chain identity check of the vault in `wire`; the checker pins it | M | SCRIPT |  |
 | DR-C-86 | contracts | E16: `bucketState` returns a 4-tuple | M | REDEPLOY |  |
-| DR-C-87 | contracts | E17: DELTA_D1's I1 is moot; I8c is OPEN | M | — | ★ |
+| DR-C-87 | contracts | E17: DELTA_D1's I1 is moot; I8c is moot | M | — | ★ |
 | DR-C-88 | contracts | E18: `PortalWiring.lockVault` renamed `vestingVault`, same position (slot 7) | M | REDEPLOY |  |
 | DR-C-89 | contracts | E20: the vault's name is `ArgusV6VestingVault` | M | REDEPLOY |  |
 | DR-C-90 | contracts | C10: the hook's bond-read reserve 187,000 (re-measured over address layouts) | M | REDEPLOY | ★ |

@@ -1,0 +1,21 @@
+{
+ "contract": "B1008-9 reserved-address sweep (M 2026-10-12): ArgusV6Portal's reserved guards",
+ "file": "src/ArgusV6Portal.sol",
+ "tests": [
+  "test/fullline/ArgusV6ReservedSweep.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "RS1",
+   "desc": "the snipe list's reserved check removed: a reserved address can sit in the snipe list",
+   "find": "            if (isReserved(c.token, a)) revert ReservedAddress(a);",
+   "replace": "            if (false && isReserved(c.token, a)) revert ReservedAddress(a);"
+  },
+  {
+   "id": "RS2",
+   "desc": "the opening-buy recipient's (= the dev-lock beneficiary's) reserved check removed (zero check kept)",
+   "find": "        if (isReserved(token, a)) revert ReservedAddress(a);",
+   "replace": "        if (false && isReserved(token, a)) revert ReservedAddress(a);"
+  }
+ ]
+}

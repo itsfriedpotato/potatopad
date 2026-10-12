@@ -5,9 +5,13 @@ cited by at least one test").
   check-reqs --report   (P0 default) print coverage; exit 0 unless the index itself is inconsistent with the spec
   check-reqs --strict   exit 1 if any MUST R-ID is cited by no test
 
-A test "cites" an R-ID when the ID appears in a `*.t.sol` file under the scanned test dirs, written either as
-`R-HOOK-2b` or `R_HOOK_2b` (so it can sit in a test function name). Matching is exact: `R-HOOK-2` does not match
-`R-HOOK-2b`. Mocks and helpers (non-`.t.sol`) never count.
+A test "cites" an R-ID when the ID appears, in a `*.t.sol` file under the scanned test dirs, in a TEST FUNCTION's
+name (`function test...` / `function invariant...`) or in the comment block immediately above that function (the
+consecutive `//`, `///`, `/*`, `*` lines directly above it, no blank line between). Written either as `R-HOOK-2b` or
+`R_HOOK_2b` (so it can sit in a test function name). Matching is exact: `R-HOOK-2` does not match `R-HOOK-2b`. A
+mention anywhere else (a function body, a contract header, a comment above a helper, a comment a blank line away) does
+not count (M, 2026-10-12: the 10-08 review's "check-reqs counts any text mention"). Mocks and helpers (non-`.t.sol`)
+never count.
 
 Before measuring coverage it re-derives the R-ID set from the spec and fails (in both modes) if
 docs/portal9/REQUIREMENTS.md is missing an R-ID, lists one the spec does not define, or disagrees on its level.
@@ -65,13 +69,41 @@ def index_rows():
     return rows
 
 
+CITE = re.compile(r"R[-_]([A-Z]+)[-_]([0-9]+[a-z]?)(?![0-9a-z])")
+TEST_FN = re.compile(r"^\s*function\s+((?:test|invariant)\w*)\s*\(")
+
+
+def _is_comment(line):
+    return line.strip().startswith(("//", "/*", "*"))
+
+
+def citing_text(src):
+    """The only text of a test file that may cite (M, 2026-10-12): each test function's name and the comment block
+    immediately above it (consecutive comment lines, no blank line between)."""
+    lines = src.splitlines()
+    out = []
+    for i, line in enumerate(lines):
+        m = TEST_FN.match(line)
+        if not m:
+            continue
+        out.append(m.group(1))
+        j = i - 1
+        while j >= 0 and _is_comment(lines[j]):
+            out.append(lines[j])
+            j -= 1
+    return out
+
+
+def file_citations(src):
+    return {f"R-{m.group(1)}-{m.group(2)}" for t in citing_text(src) for m in CITE.finditer(t)}
+
+
 def citations(test_dirs):
     cited = {}
     for d in test_dirs:
         for f in glob.glob(os.path.join(d, "**", "*.t.sol"), recursive=True):
-            src = open(f, encoding="utf-8").read()
-            for m in re.finditer(r"R[-_]([A-Z]+)[-_]([0-9]+[a-z]?)(?![0-9a-z])", src):
-                cited.setdefault(f"R-{m.group(1)}-{m.group(2)}", set()).add(os.path.relpath(f, ROOT))
+            for rid in file_citations(open(f, encoding="utf-8").read()):
+                cited.setdefault(rid, set()).add(os.path.relpath(f, ROOT))
     return cited
 
 

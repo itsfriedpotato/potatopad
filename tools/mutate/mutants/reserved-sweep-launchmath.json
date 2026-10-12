@@ -1,0 +1,15 @@
+{
+ "contract": "B1008-9 reserved-address sweep (M 2026-10-12): ArgusV6LaunchMath's reserved guards",
+ "file": "src/libraries/ArgusV6LaunchMath.sol",
+ "tests": [
+  "test/fullline/ArgusV6ReservedSweep.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "RS3",
+   "desc": "validatePayout's reserved check removed: a reserved WALLET payee or SPLIT leg is accepted at launch",
+   "find": "        if (IPortalReserved(address(this)).isReserved(token, a)) revert ReservedAddress(a);",
+   "replace": "        if (false && IPortalReserved(address(this)).isReserved(token, a)) revert ReservedAddress(a);"
+  }
+ ]
+}

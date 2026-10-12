@@ -20,14 +20,15 @@
 
 | Area | Entries | Decided | Superseded / closed | Open, by owner |
 |---|---|---|---|---|
-| Contracts | 90 | 86 | 3 | M 1 |
+| Contracts | 90 | 87 | 3 | — |
 | Deploy tooling | 31 | 30 | 0 | Potato 1 |
 | Keeper | 13 | 13 | 0 | — |
 | Site | 31 | 30 | 0 | dev team 1 |
 | Ops | 36 | 30 | 1 | M 1, Potato 3, dev team 1 |
-| **total** | **201** | **189** | **4** | M 2, Potato 4, dev team 2 |
+| **total** | **201** | **190** | **4** | M 1, Potato 4, dev team 2 |
 
-Recounted 2026-10-12 (session (ac)) from the Status column: DR-C-90, DR-S-31, DR-OPS-36 new and decided; DR-K-13
+Recounted 2026-10-12 (regeneration window): DR-C-87 decided (M confirmed I8c moot); before: 189 decided, M 2.
+Earlier, recounted 2026-10-12 (session (ac)) from the Status column: DR-C-90, DR-S-31, DR-OPS-36 new and decided; DR-K-13
 decided, and with it DR-K-02's open part. Before: 198 entries, 184 decided, M 4. Earlier, (10-08 backlog window): G2–G3c decided (DR-C-68…DR-C-71, their texts
 supplied); DR-OPS-34 decided (the Safe holds its canary tokens; was M + dev team). Before: 179 decided, M 8, M + dev
 team 1.
@@ -171,7 +172,7 @@ team 1.
 | DR-C-84 | E13: no on-chain per-token lock index; a paginated per-beneficiary index | M | 2026-10-11 | Spec v2.30 §0.22 A (E13), R-VV-9; register DR-C-84 | decided |
 | DR-C-85 | E14: no on-chain identity check of the vault in `wire`; the checker pins it | M | 2026-10-11 | Spec v2.30 §0.22 A (E14), R-POR-11; `V5.md` §2.4; `b10654b`; register DR-C-85 | decided |
 | DR-C-86 | E16: `bucketState` returns a 4-tuple | M | 2026-10-11 | Spec v2.30 §0.22 A (E16); `LANE_REMOVAL.md` §1; `077f682`; register DR-C-86 | decided |
-| DR-C-87 | E17: DELTA_D1's I1 is moot; I8c is OPEN | M | 2026-10-12 | Spec v2.30 §0.22 A (E17) and "E17: I1 and I8c"; `DELTA_D1.md` "NOT in this delta"; I1 moot confirmed by M, 2026-10-12; register DR-C-87 | **decided (I1 moot, confirmed by M); OPEN: I8c** (M: confirm the reading by elimination, the vault-rewrite guards of the 10-08 review §3; moot if so, `audit/RECONCILE_1008.md` §4) |
+| DR-C-87 | E17: DELTA_D1's I1 is moot; I8c is moot | M | 2026-10-12 | Spec v2.30 §0.22 A (E17) and "E17: I1 and I8c"; `DELTA_D1.md` "NOT in this delta"; I1 moot confirmed by M, 2026-10-12; register DR-C-87 | **decided** (I1 moot and I8c moot, both confirmed by M, 2026-10-12; I8c = the vault-rewrite guards of the 10-08 review §3, `audit/RECONCILE_1008.md` §4) |
 | DR-C-88 | E18: `PortalWiring.lockVault` renamed `vestingVault`, same position (slot 7) | M | 2026-10-11 | Spec v2.30 §0.22 A (E18), R-POR-11; `81ff841`; register DR-C-88 | decided |
 | DR-C-89 | E20: the vault's name is `ArgusV6VestingVault` | M | 2026-10-11 | Spec v2.30 §0.22 A (E20); register DR-C-89 | decided |
 | DR-C-90 | C10: the hook's bond-read reserve 187,000 (re-measured over address layouts) | M | 2026-10-12 | Spec v2.30 §0.22 A / D (C10); `3339d39f`; register DR-C-90 | decided (regeneration: the hook's init code hash) |
@@ -374,8 +375,8 @@ team 1.
 | The Uniswap v4 protocol fee is live on Arc (a controller since block 24,430,314; fees up to 0.1% set on Arc pools); it can reach Portal 9 pools | contracts | **decided (M, 2026-10-12): disclose + monitor** (DR-OPS-36) | M | on a buy the fee is paid on top of the creator's tax; on a sell it shrinks the tax base (measured) | spec v2.30 §0.22 D (C9); `SESSION_LOG.md` (ab) |
 | The bond-read reserve is 19.83% above the measured tail (186,000 vs 155,214), not ≥ 20%: `test_fork_BondLatchGasSweep_tailCost` fails since (aa)'s metadata change | contracts | **decided and done (M, 2026-10-12): 187,000** (DR-C-90, `3339d39f`) | M | the I14 ruling's margin; no swap reverts | spec v2.30 §0.22 D (C10); `SESSION_LOG.md` (ab) |
 | The keeper's `ProtocolFeeUpdated` alert for Portal 9 and Portal 8 pools; its scan of 24,730,314 → head (unverified: both official RPCs refused the range) | keeper | OPEN | the dev team (keeper window) | C9's monitoring | DR-OPS-36; spec v2.30 §8.4b |
-| The 10-08 review's "reserved-address sweep" test: the review lists it without a definition | contracts | OPEN: the text | M | B1008-9's last part | `audit/RECONCILE_1008.md` §2 |
-| The 10-08 review: `check-reqs` counts any text mention, comments included (kept: M's 2026-10-12 comment-only R-VV citations rely on it) | deploy tooling | OPEN | M | requirement coverage evidence | `audit/RECONCILE_1008.md` §3 |
+| The 10-08 review's "reserved-address sweep" test: the review lists it without a definition | contracts | ~~OPEN: the text~~ **closed 2026-10-12** (M: build it, tests only; built as the B1008-9 sweep, `test/fullline/ArgusV6ReservedSweep.t.sol`, mutants RS1–RS7) | M | B1008-9's last part | `audit/RECONCILE_1008.md` §2 |
+| The 10-08 review: `check-reqs` counts any text mention, comments included (kept: M's 2026-10-12 comment-only R-VV citations rely on it) | deploy tooling | ~~OPEN~~ **closed 2026-10-12** (M: tighten; a citation is a test function's name or its adjacent comment block; `--strict` still PASS) | M | requirement coverage evidence | `audit/RECONCILE_1008.md` §3 |
 | G11 / I7 "option B" = accept the bond-latch lag; no `confirmBond()` | contracts | decided (M, 2026-10-10; mapping confirmed by M's own text) | M | — | DR-C-63; spec v2.30 §0.22 A; M's 2026-10-11 handoff §4–§5 |
 
 **§6 counts** (recounted 2026-10-12, session (ac)): 28 rows, 24 open: M 7 (the branch chain, the config-hash approval, `[rpc_endpoints]`, G9, G10, the reserved-address sweep's text, `check-reqs`' comment rule); M + the dev team 1 (the USDC canary buy); the dev team 4 (the regeneration window, then M approves; `pymutate`'s baseline; the keeper re-inventory; the keeper's protocol-fee alert and scan); Potato 10; owner per G9 1 (S1); M to supply the text 1 (S2–S4, K3). Decided in (ac): G5, the live v4 protocol fee, the bond-read margin; one decided before (G11 / I7). With the register's 8 open entries (M 2, Potato 4, the dev team 2): **32 open in all** (M 9, M + the dev team 1, the dev team 6, Potato 14, owner per G9 1, M to supply 1). Before (ac), **§6 counts** (recounted 2026-10-12, 10-08 backlog window): 25 rows, 24 open: M 8 (the branch chain, the config-hash approval, `[rpc_endpoints]`, G5, G9, G10, the live v4 protocol fee, the bond-read margin); M + the dev team 1 (the USDC canary buy); the dev team 3 (the regeneration window, then M approves; `pymutate` (its stale entries closed 2026-10-12, its baseline still red until the regeneration window); the keeper); Potato 10 (Safe owners and threshold, CI billing, the QuickNode probe, the external auditor, G4, G6, G7, G8 / SITE-3, P1, K2); owner per G9 1 (S1); M to supply the text 1 (S2–S4, K3). One decided (G11 / I7). With the register's 10 open entries: **34 open in all** (M 12, M + the dev team 1, the dev team 5, Potato 14, owner per G9 1, M to supply 1). (After (aa): 19 rows, 18 open; with the register's 15, 33.)

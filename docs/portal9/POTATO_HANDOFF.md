@@ -95,7 +95,7 @@ deploy changes, the heavy suites (`ArgusV6DeployScripts.t.sol` 8 / 8, `IA3Deploy
 | Owner | Item | Why it matters |
 |---|---|---|
 | M | Bring the branch chain into #143 and push | nothing here is on a PR |
-| M | I8c (Delta D1's deferred item). The 10-08 review (now in `audit/yoga-sources/`) never names it; by elimination it is its vault-rewrite guards (`audit/RECONCILE_1008.md` §4) | confirm the reading; on it, I8c is moot (the executor's lock path is gone) |
+| ~~M~~ closed | ~~I8c (Delta D1's deferred item).~~ **MOOT (M confirmed, 2026-10-12; DR-C-87).** The 10-08 review (now in `audit/yoga-sources/`) never names it; by elimination it is its vault-rewrite guards (`audit/RECONCILE_1008.md` §4) | confirm the reading; on it, I8c is moot (the executor's lock path is gone) |
 | M | G9: who "the dev team" is, per item ((0.5) 14) | every "dev team" owner in this file and the tree |
 | M | G10: the heads-up to Potato that the lock lane is gone and the contracts changed again (pending send) | Potato reviews against stale contracts until sent |
 | M | The texts of S2, S3, S4 and K3 (no text anywhere) | carried as IDs only |

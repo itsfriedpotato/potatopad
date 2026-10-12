@@ -33,7 +33,7 @@ mapping below is by content. Where the review and (ab) differ, the review wins.
 | the permanent non-payee block (I3) | **built here**: `test/p2b/ArgusV6TakeoverDesk.t.sol::test_I3_nonPayeeCreatorOfRecordBlocksTakeover`. Defined by the review's D2: "A launcher who is no longer a payee can claim (even 0) every ~2.9 days and make every `desk.approve` revert `PayeeStillActive`, forever. No Safe action clears it (`recoverLeg` moves the payee, not the creator of record)." It is an **accepted** risk (DR-C-61, spec v2.29 §0.21 item 3), so the test documents it: seven windows blocked, `recoverLeg` leaves the creator of record, only the launcher stopping opens the window. No `src/` bug. Mutants I3A (creator-of-record claims stop counting) and I3B (a leg move always moves the creator of record) killed |
 | end-to-end compromised-signer recovery (I4) | **built by (ab)** (`test_R_ID_3_compromisedServiceRecovery`) |
 | cross-token and cross-chain `heartbeatBySig` | **built by (ab)** (`test_R_CR_7_heartbeatBySigCrossTokenAndCrossChain`) |
-| the reserved-address sweep | **still undefined**: the review lists the four words and nothing more; no other original or repo file defines it. Not built; **OPEN (M)**. Closest existing: `p1d/ArgusV6Portal.t.sol::test_R_POR_8_isReservedEveryClassAndInFlight` (every reserved class) and `test_R_ID_9_emergencySweep` |
+| the reserved-address sweep | **Built and closed (M, 2026-10-12: "BUILD it, tests only"; the B1008-9 sweep)**: `test/fullline/ArgusV6ReservedSweep.t.sol`, 3 tests on the full line (every contract real): the 29 classes of R-POR-8 / `isReserved` (21 line-wide: dEaD, the Portal, Permit2, the Universal Router, PoolManager, PositionManager, LineControl, QuoteRegistry, FeeRouter, the three factories, LaneExecutor, CreatorRegistry, TakeoverDesk, IdentityClaims, VestingVault, BasketFactory, the Zap, a registered price reader, a basket; another launch's token / hook / escrow / locker; this launch's four, predicted in flight) × every user-supplied address (WALLET payee, each SPLIT leg, the opening-buy recipient alone and as the dev-lock beneficiary, the snipe list; `requestPayoutChange` on the WALLET leg and each SPLIT leg, `recoverLeg`, `reassign` WALLET and each SPLIT leg; the TakeoverDesk applicant), each refused with its exact error, with a non-reserved control per entry point. Mutants RS1–RS7 (`tools/mutate/mutants/reserved-sweep-*.json`; D9 already covered the desk). ~~**still undefined**: the review lists the four words and nothing more; no other original or repo file defines it. Not built; **OPEN (M)**. Closest existing: `p1d/ArgusV6Portal.t.sol::test_R_POR_8_isReservedEveryClassAndInFlight` (every reserved class) and `test_R_ID_9_emergencySweep` |
 
 ## 3. The review's §5 items (ab)'s list does not carry
 
@@ -41,7 +41,7 @@ mapping below is by content. Where the review and (ab) differ, the review wins.
 |---|---|
 | "No CI check has passed at any current head" (billing; OOM on 8 GB; the 16 GB runner variable); "Get one green hosted run per job before deploy" | Not buildable here (CI cannot run: billing, `AUDIT_CHANGELOG.md` B1008-1). Stays a pre-deploy gate |
 | "The fork lane passes green with nothing run when `ARC_RPC_URL` is missing" | **Fixed before**: IA-R3 / IA3-004 (`.github/workflows/portal9.yml` header and the `fork` job's first step): it fails without the secret, except on a pull request from a fork (accepted, V-A-08) |
-| "`check-reqs` counts any text mention, comments included" | **Still true** (`tools/check-reqs` docstring), and since M's 2026-10-12 ruling the R-VV rows rely on comment-only citations (session log (aa)). Not changed; **OPEN (M)** whether to keep it |
+| "`check-reqs` counts any text mention, comments included" | **Closed (M, 2026-10-12: TIGHTEN)**: a requirement is cited only in a test function's name or the comment block immediately above it (no blank line between); `tools/check-reqs-tests/` (13 tests, in `make pytests`). `--strict` still PASS: 61 (R-ID, file) mentions stopped counting, none was a MUST row's only citation. ~~**Still true** (`tools/check-reqs` docstring), and since M's 2026-10-12 ruling the R-VV rows rely on comment-only citations (session log (aa)). Not changed; **OPEN (M)** whether to keep it |
 | Uncited: R-ID-11, R-QR-4b, R-CTO-7, R-BSK-8, R-BSK-9 | R-BSK-9 is now cited; the other four are OFF-CHAIN MUSTs, excluded from `--strict` (v2.9 §12) (`tools/check-reqs --strict`, this window) |
 | "`AUDIT_TEST_INDEX.md` cites only 5 of 115 R-IDs" | **Still true**: 5 distinct R-IDs in the index (`grep`, this window); coverage lives in the test names (`check-reqs`). Not changed |
 | "The Portal's bytecode is a second build with the library linked" | Observation; B1008-10's `standard_json` writes the library entry (`test_item10_the_library_entry_takes_the_standard_json_form`) |
@@ -62,8 +62,8 @@ E14: no on-chain identity check in `wire`, `CheckPortal9` pins its code hash, `s
 low-level call and the saturating subtraction guarded the executor's lock path (`ArgusV6LaneExecutor.sol:380-389` at
 `0105ca95`), deleted in `077f682`; `src/` at this head has no `lockVault`, `LOCK_VAULT_*`, `lockPending` or
 `retryLock`. The one call into the vault, `ArgusV6LaunchMath.sol:466`, is inside the launch, and a failure reverts the
-whole launch by design (R-VV-13), so nothing is deferred or stranded. **Status: OPEN (M) only to confirm that I8c means
-these guards**; on that confirmation it is moot.
+whole launch by design (R-VV-13), so nothing is deferred or stranded. ~~**Status: OPEN (M) only to confirm that I8c means
+these guards**; on that confirmation it is moot.~~ **Status: MOOT (M confirmed the reading, 2026-10-12, final; DR-C-87).**
 
 ## 5. OPEN_GATES and the keeper findings
 
