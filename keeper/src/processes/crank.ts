@@ -19,6 +19,7 @@ import { status, recordSnapshot } from "../core/api/status.ts";
 import type { WalletSnapshot } from "../core/api/status.ts";
 import { evaluateAlerts, deliverAlerts } from "../core/alerts/engine.ts";
 import { scanP9Factories } from "../modules/p9/factories.ts";
+import { settleSimulateFallback } from "../modules/p9/simulation.ts";
 import { isP9Quarantined } from "../modules/p9/quarantine.ts";
 import { alertText, raiseAlert, resolveAlert } from "../core/alerts/index.ts";
 import { GasPlanner } from "../core/gas/index.ts";
@@ -248,11 +249,14 @@ try {
                 // eth_call per call (spec §8.4) and keeps planning/sending in degraded mode. Raise CRITICAL that
                 // the fallback is active (sends gated on a non-reverting eth_call, not proven logs); resolve it
                 // once a serving endpoint returns. Endpoints are re-probed every minute.
+                // DR-K-13 (M, 2026-10-12, final): the fallback is a degraded mode only, never normal operation. The
+                // simulator raises this alert at each use (any process); this pass re-raises it while no endpoint serves
+                // the method, and settles it (announcing the return to normal) once served and unused for 5 min.
                 if (!rpc.supports("eth_simulateV1") && !(await rpc.recheckSimulate()))
-                    raiseAlert(store, log, "rpc:simulate-fallback", "critical", { endpoints: rpc.snapshot().map(e => ({ endpoint: e.endpoint, state: e.state, simulate: e.caps.simulate, unsupported: e.unsupported })),
-                        note: "no RPC endpoint serves eth_simulateV1 (method not found). P9 is running on the degraded eth_call fallback (spec §8.4): sends are gated on a non-reverting eth_call, not on proven semantic logs. Add or switch to an endpoint that serves eth_simulateV1." });
+                    raiseAlert(store, log, "rpc:simulate-fallback", "critical", { degraded: true, endpoints: rpc.snapshot().map(e => ({ endpoint: e.endpoint, state: e.state, simulate: e.caps.simulate, unsupported: e.unsupported })),
+                        note: "DEGRADED: no RPC endpoint serves eth_simulateV1 (method not found). P9 is running on the eth_call fallback (spec §8.4, DR-K-13): sends are gated on a non-reverting eth_call, not on proven semantic logs. Add or switch to an endpoint that serves eth_simulateV1." });
                 else
-                    resolveAlert(store, "rpc:simulate-fallback");
+                    settleSimulateFallback(store, log);
                 // Day-one D1 item 6: an endpoint that answers eth_simulateV1 with an error OTHER than -32601
                 // reports caps.simulate "unknown" and otherwise only produces per-launch plan errors. Surface it
                 // once as a top-level alert instead of a silent per-launch warn.
