@@ -458,3 +458,46 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
     canary EURC-token holdings (M to rule); spec §10 / §7; the audit index rows for the new tests.
   - Regeneration: predictions, `.anvil` bundles, anchors, rehearsal log; then M approves the changed config hash.
   - Open (pre-existing): forge cannot quote the USDC canary buy (12.5) on real Arc.
+
+## 2026-10-12 (aa) — Vesting vault V6: spec v2.30, register, records, runbook, audit index, hand-off docs
+
+- **Branch:** `portal9/vesting-vault` from `b435a2e6` (V0–V5 done), not pushed. Docs plus M's code exceptions. Commits:
+  `37fa8810` IArgusV6Token NatSpec, `c5a116a9` R-VV citations (comment-only), `7b9a93b8` PH6 rename, `66f046f9` spec
+  v2.30, `ecfa00bb` register / records / runbook, `1d4c8caa` audit index and change log, `c5725ce6` hand-off docs, then
+  this log. Foundry 1.7.1, Mac Mini 16 GB; contracts-only builds only.
+- **Step 0:** tree clean at `b435a2e6`. `check-reqs --strict` PASS (v2.29: 115 R-IDs, 107 / 107); `make audit-index`
+  **4 misses** (the four LR-1 rows: SHA `6163ef3` is 7 hex digits, the checker wants 8-40); `make mutate-check` 20 lists,
+  382 mutants, valid; no link checker exists in the repo.
+- **Two questions to M, answered in session:** (1) R-VV MUST rows vs `--strict` with test/ off-limits → a fourth
+  exception, comment-only R-VV citations in the tests; (2) G2, G3, G3b, G3c, G4, G6, G7, G8 / SITE-3, P1, K2, S1–S4 and
+  G11's "option B" are defined nowhere in the repo → recorded as IDs, text OPEN (M to supply).
+- **Part A (spec v2.30):** §0.22 (every ruling: the design decisions, G1, E1–E20 with E10 overridden and E12 amended,
+  N1 the EURC canary's dev-lock tokens; what changed since v2.29; numbers with sources; open items C1–C7); §6.13
+  rewritten (R-LV-1 removed, R-VV-1…R-VV-13); §5 steps 3, 6, 7, 12; R-POR-2/3/4/8/9/11/12/13; §7; §9.1 (V-1…V-4, VV,
+  I-13); §10 steps 3 and 6; §12; §13 DEC-4; §15. Selectors read from the build: `launch` 0x5c093a86, `launchWithPermit`
+  0x4ec8cc7f, `previewTerms` 0x78a639da; topic0s by `cast keccak`. REQUIREMENTS: 128 R-IDs (124 MUST, 3 REMOVED).
+- **E17:** I1 moot on the repo's evidence (the executor's vault guards at `8002ff1` all deleted in `077f682`; no
+  executor → vault call remains); I8c OPEN (M): only its name is in the repo.
+- **Canary token ruling:** recorded in the spec (§10 step 6, §0.22 N1 / C3), the register (DR-OPS-34) and the runbook
+  (12.12, §6.1). Gap OPEN: the sell-back rule is one by-hand step at 12.12 from the trader's wallet returning to the
+  12.1 funder; no Safe path, no per-tranche step, no destination for the Safe's proceeds. Code listed for a later window.
+- **Part B:** register DR-C-65…DR-C-89, DR-D-31, DR-S-30, DR-OPS-34, DR-OPS-35 new; DR-C-35/36/63/64, DR-OPS-04 updated;
+  counts 169 → 198, ★ 109 → 123. DELTA_D1 (lock terms closed, I1 moot, I8c open); LANE_REMOVAL §5a. Runbook: §1 row 10
+  removed, row 2 corrected (owners / threshold are in the config since Tooling D1), 12.1 / 12.2 / 12.3 / 12.5 / 12.6 /
+  12.11 / 12.12, §6, §6.1; deploy-scripts report §5 noted in place.
+- **Part C:** index §15, 75 rows; the four LR-1 SHAs fixed (`6163ef3f`); change log rows VV-0…VV-5, VV-H and entry (aa).
+- **Part D:** POTATO_HANDOFF section (0); new `DECISIONS_TREE.md` (198 register entries + 19 others; 33 open: M 11,
+  M + dev team 2, dev team 5, Potato 8, M-then-Potato 7).
+- **Code exceptions:** (1) NatSpec only; `forge build --skip test --skip script --sizes` before / after and a fresh build
+  into a scratch out/cache: every size unchanged (Portal 21,234, LaunchMath 13,041, VestingVault 5,460, PartsFactory
+  22,930); 45 artifacts differ, each only in CBOR metadata (10 `src/`: CreatorRegistry, Escrow, HookFactory,
+  IdentityClaims, LaneExecutor, PartsFactory, Portal, TaxHook, Token, TokenFactory; 35 test helpers). (2) PH6 renamed;
+  preflight suite 52 OK. (3) 52 comment lines in 7 test files (not compiled here).
+- **Final checks:** `check-reqs --strict` PASS (128 R-IDs, 119 / 119); `make audit-index` 569 rows, 0 misses;
+  `make mutate-check` valid; audit-log unittest 11 OK; preflight 52 OK; deploy-config 214 run, 211 pass (the 3
+  verify_batch tests of `V5.md` §7); `make session-log` ok; `pymutate --check` still J8, J20, F1 (pre-existing).
+- **For later windows:** regeneration (predictions, `.anvil` bundles, anchors, rehearsal; the 10 init-code hashes
+  above); M approves the config hash; the Safe's canary-token sell (M's ruling, then code); the USDC canary buy at 12.5;
+  I8c and the G-item texts (M); keeper (PR #145) and site (PR #144); compile the 7 cited test files in the next test run.
+- **Scope:** no other `src/`, `script/`, `test/`, `tools/`, keeper, site, Makefile or workflow change; nothing
+  regenerated; not pushed; root `SESSION_LOG.md` untouched.
