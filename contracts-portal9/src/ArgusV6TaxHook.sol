@@ -97,8 +97,10 @@ contract ArgusV6TaxHook is IArgusV6TaxHook {
     /// @dev Kept back from a bond read so the swap always finishes after it, even if the registry uses its whole stipend
     ///      (I-16). Delta D1 (I14): 60,000 did not cover the tail (the hook's writes and events, the PoolManager, then the
     ///      router's settle and take). Measured on the Arc fork through the Universal Router (BondLatchGasSweep): worst
-    ///      tail after a real read 154,884 (an EURC sell; a buy to a fresh holder 140,932); +20% = 185,861.
-    uint256 internal constant BOND_READ_RESERVE = 186_000;
+    ///      tail after a real read 154,884 (an EURC sell; a buy to a fresh holder 140,932); +20% = 185,861 → 186,000.
+    ///      C10 (M, 2026-10-12): over 24 CREATE2 layouts the worst is 155,214 (the token as currency1; 154,884 as
+    ///      currency0), +20% = 186,257 → 187,000.
+    uint256 internal constant BOND_READ_RESERVE = 187_000;
     /// @dev Caps `b - refBlock` in the reference clamp; MAX_STEP * 2^20 already exceeds the whole tick range.
     uint256 internal constant MAX_REF_BLOCKS = 1 << 20;
 
