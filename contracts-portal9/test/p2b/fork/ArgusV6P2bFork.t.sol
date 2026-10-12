@@ -215,7 +215,7 @@ contract ArgusV6P2bForkTest is Test {
             creatorRegistry: address(creatorRegistry),
             takeoverDesk: address(desk),
             identityClaims: address(identity),
-            lockVault: address(vault),
+            vestingVault: address(vault),
             basketFactory: address(basketFactory), // the REAL BasketFactory (P2b)
             zap: address(zap) // the REAL Zap (P2b)
         });

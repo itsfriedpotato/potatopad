@@ -36,12 +36,13 @@ import {IArgusV6FactoryWiring} from "../../../src/interfaces/IArgusV6Factories.s
 import {IArgusV6QuoteRegistry} from "../../../src/interfaces/IArgusV6QuoteRegistry.sol";
 import {IArgusV6TaxHook} from "../../../src/interfaces/IArgusV6TaxHook.sol";
 import {
-    LaunchParams, LaunchRecord, PayoutMode, QuoteKind, PricePoolSpec, PermitData, SplitLeg
+    LaunchParams, LaunchRecord, PayoutMode, QuoteKind, PricePoolSpec, PermitData, SplitLeg, DevLock
 } from "../../../src/types/ArgusV6Types.sol";
+import {IArgusV6VestingVault} from "../../../src/interfaces/IArgusV6VestingVault.sol";
 import {ArgusV6LaunchMath} from "../../../src/libraries/ArgusV6LaunchMath.sol";
 import {HookSaltMiner, HookLine} from "../../../script/HookSaltMiner.sol";
 import {PermitSigning} from "../PermitSigning.sol";
-import {MockVestingVault} from "../../mocks/MockVestingVault.sol";
+import {ArgusV6VestingVault} from "../../../src/ArgusV6VestingVault.sol";
 import {ArcUsdc} from "../../arc/ArcUsdcPrecompiles.sol";
 import {
     MockP1dCreatorRegistry, MockP1dTakeoverDesk, MockP1dLaneExecutor, MockP1dIdentityClaims,
@@ -85,7 +86,7 @@ contract P1dForkTrader is IUnlockCallback {
 /// @notice Arc mainnet fork, block 23,926,200 (the P1a/P1b/P1c pin): the REAL Portal, factories and launch contracts on
 ///         Arc's REAL PoolManager `0x8366…0951` and PositionManager `0x6049…f82b`, with the real QuoteRegistry pricing
 ///         EURC from Arc's real pools (Aero Lite TWAP + v4 cross-check, the R-QR-4 route). USDC runs through the P1b
-///         Arc precompile mocks. CreatorRegistry / TakeoverDesk / IdentityClaims / lane executor / lock vault are mocks.
+///         Arc precompile mocks. CreatorRegistry / TakeoverDesk / IdentityClaims / lane executor are mocks; the vesting vault is the real one.
 ///         Full launches on USDC and EURC: the launch fee to the router, the 1-cent seed, the opening buy, the first
 ///         public swaps (surcharge in the window, exact tax after it), USD anchoring at the real EURC price, and a
 ///         squatted CREATE2 target refused.
@@ -120,7 +121,7 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
     MockP1dTakeoverDesk desk;
     MockP1dLaneExecutor executor;
     MockP1dIdentityClaims identity;
-    MockVestingVault vault;
+    ArgusV6VestingVault vault;
     P1dForkTrader trader;
     uint256 nonce;
 
@@ -157,7 +158,7 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
         desk = new MockP1dTakeoverDesk();
         executor = new MockP1dLaneExecutor();
         identity = new MockP1dIdentityClaims();
-        vault = new MockVestingVault();
+        vault = new ArgusV6VestingVault(SAFE);
         trader = new P1dForkTrader(PM);
 
         // §10 steps 9-11 and step 2.
@@ -186,7 +187,7 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
             creatorRegistry: address(creatorRegistry),
             takeoverDesk: address(desk),
             identityClaims: address(identity),
-            lockVault: address(vault),
+            vestingVault: address(vault),
             basketFactory: address(new MockP1dBasketFactory()),
             zap: address(0x2A9)
         });
@@ -438,6 +439,93 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
         g -= gasleft();
         emit log_named_uint("fork worst-case launch gas (launchWithPermit, Permit2 batch)", g);
         assertLe(g, ceiling);
+    }
+
+    /// @notice Vesting vault V2 on Arc: the dev lock through every path against the REAL tokens and the REAL Permit2,
+    ///         with the real `ArgusV6VestingVault` in slot 7 - plain `launch` (EURC, 50%), EIP-3009 (USDC, 100%,
+    ///         type a), Permit2 batch (EURC, lockBps 1). Each: the exact floor split between the vault and the
+    ///         recipient, the vault's `Locked` naming the Portal and the recipient, the Portal left with no token and no
+    ///         allowance. Then the worst case (`_worst`) with a 100% lock through `launchWithPermit`: <= the ceiling.
+    function test_fork_devLock_allPathsAndWorstCaseGas() public {
+        vm.prank(SAFE);
+        lineControl.setLaunchFee(2e6);
+        // Plain launch, EURC, 50%.
+        LaunchParams memory p = _params(EURC, true);
+        p.openingBuyQuote = 100e6;
+        p.openingBuyRecipient = RECIPIENT;
+        p.devLock = DevLock(5_000, 30 days, 7 days, 10);
+        _fund(EURC, CREATOR, 10_000e6);
+        _fund(USDC, CREATOR, 10e6);
+        vm.recordLogs();
+        vm.prank(CREATOR, CREATOR);
+        address token = portal.launch(p);
+        _assertForkLock(token, p, vm.getRecordedLogs());
+
+        address signer = vm.addr(SIGNER_PK);
+        // EIP-3009, USDC, 100%, type (a).
+        ArcUsdc.deal6(signer, 1_000e6);
+        LaunchParams memory u = _forkPermitParams(signer, USDC, false);
+        u.devLock = DevLock(10_000, 90 days, 0, 1);
+        (bytes32 dg, uint256 total) = _forkDigest(u, signer);
+        PermitData memory du = PermitData(signer, 0, _sign3009(SIGNER_PK, USDC, address(portal), total, u.deadline, dg));
+        vm.recordLogs();
+        vm.prank(RELAYER, RELAYER);
+        token = portal.launchWithPermit(u, du);
+        _assertForkLock(token, u, vm.getRecordedLogs());
+
+        // Permit2 batch, EURC, lockBps 1.
+        deal(EURC, signer, 1_000e6);
+        vm.startPrank(signer);
+        IERC20(EURC).approve(PERMIT2_ADDR, type(uint256).max);
+        IERC20(USDC).approve(PERMIT2_ADDR, type(uint256).max);
+        vm.stopPrank();
+        LaunchParams memory e = _forkPermitParams(signer, EURC, true);
+        e.devLock = DevLock(1, 1 days, 1 days, 7);
+        PermitData memory de = _forkPermit2(e, signer, 300);
+        vm.recordLogs();
+        vm.prank(RELAYER, RELAYER);
+        token = portal.launchWithPermit(e, de);
+        _assertForkLock(token, e, vm.getRecordedLogs());
+
+        // The worst case with a 100% lock (260 weekly tranches), Permit2 batch.
+        uint256 ceiling = block.gaslimit / 2 < 15_000_000 ? block.gaslimit / 2 : 15_000_000;
+        LaunchParams memory w = _worst(_forkPermitParams(signer, EURC, false));
+        w.devLock = DevLock(10_000, 1 days, 7 days, 260);
+        PermitData memory dw = _forkPermit2(w, signer, 301);
+        vm.prank(RELAYER, RELAYER);
+        uint256 g = gasleft();
+        portal.launchWithPermit(w, dw);
+        g -= gasleft();
+        emit log_named_uint("fork worst-case launch gas + 100% dev lock (launchWithPermit, Permit2 batch)", g);
+        assertLe(g, ceiling);
+    }
+
+    function _assertForkLock(address token, LaunchParams memory p, Vm.Log[] memory logs) internal view {
+        uint256 out;
+        uint256 id;
+        address depositor;
+        uint256 amount;
+        for (uint256 k; k < logs.length; ++k) {
+            if (logs[k].emitter == address(portal) && logs[k].topics[0] == IArgusV6Portal.OpeningBuy.selector) {
+                assertEq(address(uint160(uint256(logs[k].topics[2]))), RECIPIENT, "OpeningBuy.recipient unchanged");
+                (, out) = abi.decode(logs[k].data, (uint256, uint256));
+            }
+            if (logs[k].emitter == address(vault) && logs[k].topics[0] == IArgusV6VestingVault.Locked.selector) {
+                id = uint256(logs[k].topics[1]);
+                assertEq(address(uint160(uint256(logs[k].topics[2]))), token);
+                assertEq(address(uint160(uint256(logs[k].topics[3]))), RECIPIENT, "beneficiary");
+                (depositor, amount,,,) = abi.decode(logs[k].data, (address, uint256, uint64, uint32, uint16));
+            }
+        }
+        uint256 locked = out * p.devLock.lockBps / 10_000;
+        assertGt(id, 0, "Locked logged");
+        assertEq(depositor, address(portal));
+        assertEq(amount, locked);
+        assertEq(IERC20(token).balanceOf(address(vault)), locked);
+        assertEq(IERC20(token).balanceOf(RECIPIENT), out - locked);
+        assertEq(IERC20(token).balanceOf(address(portal)), 0);
+        assertEq(IERC20(token).allowance(address(portal), address(vault)), 0);
+        assertEq(vault.getLock(id).count, p.devLock.count);
     }
 
     /// @dev The worst case §5 step 3 allows (the name and symbol change the token address, not the hook's init code).

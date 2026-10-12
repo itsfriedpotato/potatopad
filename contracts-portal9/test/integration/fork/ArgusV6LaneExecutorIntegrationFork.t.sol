@@ -178,7 +178,7 @@ contract ArgusV6LaneExecutorIntegrationForkTest is Test {
             creatorRegistry: address(creatorRegistry),
             takeoverDesk: address(desk),
             identityClaims: address(identity),
-            lockVault: address(vault),
+            vestingVault: address(vault),
             basketFactory: address(basketFactory),
             zap: address(0x2A9)
         });

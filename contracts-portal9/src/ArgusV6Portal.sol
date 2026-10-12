@@ -34,7 +34,7 @@ import {IArgusV6BasketFactory} from "./interfaces/IArgusV6Baskets.sol";
 import {ArgusV6Fees} from "./libraries/ArgusV6Fees.sol";
 import {ArgusV6LaunchMath} from "./libraries/ArgusV6LaunchMath.sol";
 import {
-    LaunchParams, PermitData, LaunchRecord, EscrowBinding, TaxHookConfig, Lane
+    LaunchParams, PermitData, LaunchRecord, EscrowBinding, TaxHookConfig, Lane, DevLock
 } from "./types/ArgusV6Types.sol";
 
 // R-POR-11 (v2.13 Q-D3): the getters the wiring cross-check reads (IPortalBound, IRegistryWiring, IDeskWiring) moved
@@ -371,6 +371,13 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         ArgusV6LaunchMath.validatePayout(p.payout, c.token, _w.identityClaims);
         // The opening-buy recipient.
         if (p.openingBuyQuote != 0) _checkPayee(c.token, p.openingBuyRecipient);
+        // The dev lock (step 12): no lock = all four fields 0; a lock = `count != 0` and `lockBps` in [1, 10,000], with
+        // an opening buy to lock. The schedule is the vault's alone to judge, inside the launch (variant 1c, ruling E9).
+        DevLock calldata l = p.devLock;
+        if (l.count == 0 ? (l.lockBps | l.firstUnlockAfter | l.interval) != 0 : (l.lockBps == 0 || l.lockBps > BPS)) {
+            revert BadDevLock();
+        }
+        if (l.count != 0 && p.openingBuyQuote == 0) revert DevLockWithoutBuy();
         // The predicted token, escrow and locker are empty (the factories refuse too, PORTAL-11).
         if (c.token.code.length != 0) revert TokenSaltUsed();
         if (c.escrow.code.length != 0 || c.locker.code.length != 0) revert PartsSaltUsed();
@@ -406,7 +413,7 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
             c.locker,
             c.hook,
             w.laneExecutor,
-            w.lockVault, // the vesting vault's slot since the lane removal (2026-10-10): locked supply earns nothing
+            w.vestingVault, // ruling E2: locked supply earns no dividends, and leaves `eligibleSupply`
             w.takeoverDesk,
             w.identityClaims,
             feeRouter
@@ -415,7 +422,7 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
             token.exclude(ex[i]);
         }
         // Step 7: the token, the snipe list, the escrow (snapshots), and the shares check.
-        token.bindHook(c.hook, c.escrow, c.locker, w.lockVault, address(lineControl));
+        token.bindHook(c.hook, c.escrow, c.locker, w.vestingVault, address(lineControl));
         IArgusV6TaxHook(c.hook).bindSnipeList(p.snipeList);
         IArgusV6Escrow(c.escrow).bind(
             EscrowBinding({
@@ -483,13 +490,19 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         // Step 11: the seed buy, SEED (fully exempt), tokens to dEaD (R-POR-6, PORTAL-06).
         uint256 burned = _swap(c, SEED, t.seed, DEAD);
         emit SeedBurned(c.token, t.seed, burned);
-        // Step 12: the optional opening buy, OPENING (taxed, surcharge-exempt), one recipient (R-POR-5).
+        // Step 12: the optional opening buy, OPENING (taxed, surcharge-exempt), one recipient (R-POR-5). With a dev
+        // lock the output comes to the Portal first (excluded, so no dividend effect) and the checks below run on the
+        // FULL output; then the linked library (DELEGATECALL) locks `lockBps` of it in the vesting vault for the
+        // recipient and sends the rest to the recipient liquid. A vault refusal reverts the whole launch.
         uint256 q = p.openingBuyQuote;
         if (q == 0) return;
-        uint256 out = _swap(c, OPENING, q, p.openingBuyRecipient);
+        bool locking = p.devLock.count != 0;
+        uint256 out = _swap(c, OPENING, q, locking ? address(this) : p.openingBuyRecipient);
         (, int24 tick,,) = poolManager.getSlot0(c.key.toId());
         if (c.q0 ? tick <= c.tickBond : tick >= c.tickBond) revert BundleCrossedTheBond();
         if (out < p.minTokensOut) revert Slippage();
+        if (locking) ArgusV6LaunchMath.devLock(c.token, _w.vestingVault, out, p.openingBuyRecipient, p.devLock);
+        // Unchanged by a dev lock (ruling E12, amended): the recipient and the FULL output.
         emit OpeningBuy(c.token, p.openingBuyRecipient, q, out);
     }
 
@@ -584,7 +597,7 @@ contract ArgusV6Portal is IArgusV6Portal, IUnlockCallback, ReentrancyGuardTransi
         if (
             addr == w.tokenFactory || addr == w.partsFactory || addr == w.hookFactory || addr == w.laneExecutor
                 || addr == w.creatorRegistry || addr == w.takeoverDesk || addr == w.identityClaims
-                || addr == w.lockVault || addr == w.basketFactory || addr == w.zap
+                || addr == w.vestingVault || addr == w.basketFactory || addr == w.zap
         ) return true;
         // (v2.5) every registered price reader, kept forever (v2.13 Q-D12), and every basket the BasketFactory ever
         // created, admitted or not (v2.13 Q-D2).

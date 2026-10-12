@@ -39,7 +39,8 @@ import {
 } from "../../src/types/ArgusV6Types.sol";
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
 import {MockKindReader, MockUniV3Pool} from "../p1a/mocks/PriceVenueMocks.sol";
-import {MockVestingVault} from "../mocks/MockVestingVault.sol";
+import {ArgusV6VestingVault} from "../../src/ArgusV6VestingVault.sol";
+import {IArgusV6VestingVault} from "../../src/interfaces/IArgusV6VestingVault.sol";
 import {DeployPermit2} from "permit2/test/utils/DeployPermit2.sol";
 import {HookSaltMiner} from "../../script/HookSaltMiner.sol";
 import {
@@ -86,10 +87,11 @@ contract P1dTrader is IUnlockCallback {
 
 /// @notice Unit fixture for P1d: a fresh v4-core PoolManager and v4-periphery PositionManager, the REAL P1a contracts
 ///         (LineControl, QuoteRegistry, FeeRouter), the REAL P1b/P1c per-launch contracts deployed by the REAL P1d
-///         factories, and the REAL Portal, wired by its one-shot setter (§10 step 2, R-POR-11). Mocks: CreatorRegistry,
-///         TakeoverDesk, IdentityClaims, lane executor, the vesting-vault slot. USDC is a 6-decimal mock at
-///         `0x3600…0000` (the Portal's launch-fee asset, R-LC-5); the other quotes are 6/8/18-decimal mocks priced by a
-///         mock TWAP reader, placed below (quote = currency0) or above (quote = currency1) any token address.
+///         factories, and the REAL Portal, wired by its one-shot setter (§10 step 2, R-POR-11), with the REAL
+///         `ArgusV6VestingVault` (sweeper: the Safe) in wiring slot 7. Mocks: CreatorRegistry, TakeoverDesk,
+///         IdentityClaims, lane executor. USDC is a 6-decimal mock at `0x3600…0000` (the Portal's launch-fee asset,
+///         R-LC-5); the other quotes are 6/8/18-decimal mocks priced by a mock TWAP reader, placed below (quote =
+///         currency0) or above (quote = currency1) any token address.
 abstract contract P1dBase is Test {
     using StateLibrary for IPoolManager;
 
@@ -125,7 +127,7 @@ abstract contract P1dBase is Test {
     MockP1dIdentityClaims identity;
     MockP1dBasketFactory basketFactory;
     address constant ZAP = address(0x2A9);
-    MockVestingVault vault;
+    ArgusV6VestingVault vault;
     P1dTrader trader;
     uint256 nonce;
     mapping(address quote => address) quotePool;
@@ -152,7 +154,7 @@ abstract contract P1dBase is Test {
         identity = new MockP1dIdentityClaims();
         // forge-lint: disable-next-line(unsafe-typecast)
         identity.addProvider(bytes32("x"));
-        vault = new MockVestingVault();
+        vault = new ArgusV6VestingVault(SAFE);
         basketFactory = new MockP1dBasketFactory();
         trader = new P1dTrader(IPoolManager(address(pm)));
 
@@ -229,7 +231,7 @@ abstract contract P1dBase is Test {
         w.creatorRegistry = address(creatorRegistry);
         w.takeoverDesk = address(desk);
         w.identityClaims = address(identity);
-        w.lockVault = address(vault);
+        w.vestingVault = address(vault);
         w.basketFactory = address(basketFactory);
         w.zap = ZAP;
     }
@@ -351,5 +353,49 @@ abstract contract P1dBase is Test {
 
     function _tick(address token) internal view returns (int24 t) {
         (, t,,) = IPoolManager(address(pm)).getSlot0(PoolId.wrap(portal.launches(token).poolId));
+    }
+
+    // ================================================================ the dev lock's logs (Vesting vault V2)
+    /// @dev The `OpeningBuy` log's (recipient, quoteIn, tokensOut), and the vault's `Locked` log (id, beneficiary,
+    ///      depositor, amount, firstUnlock, interval, count). `found` is false when the vault logged nothing.
+    struct LockedLog_ {
+        bool found;
+        uint256 id;
+        address token;
+        address beneficiary;
+        address depositor;
+        uint256 amount;
+        uint64 firstUnlock;
+        uint32 interval;
+        uint16 count;
+    }
+
+    function _openingBuyLog(Vm.Log[] memory logs, address token)
+        internal
+        view
+        returns (address recipient, uint256 quoteIn, uint256 out)
+    {
+        for (uint256 k; k < logs.length; ++k) {
+            if (logs[k].emitter == address(portal) && logs[k].topics[0] == IArgusV6Portal.OpeningBuy.selector) {
+                assertEq(address(uint160(uint256(logs[k].topics[1]))), token);
+                recipient = address(uint160(uint256(logs[k].topics[2])));
+                (quoteIn, out) = abi.decode(logs[k].data, (uint256, uint256));
+                return (recipient, quoteIn, out);
+            }
+        }
+        revert("no OpeningBuy");
+    }
+
+    function _lockedLog(Vm.Log[] memory logs) internal view returns (LockedLog_ memory e) {
+        for (uint256 k; k < logs.length; ++k) {
+            if (logs[k].emitter == address(vault) && logs[k].topics[0] == IArgusV6VestingVault.Locked.selector) {
+                e.found = true;
+                e.id = uint256(logs[k].topics[1]);
+                e.token = address(uint160(uint256(logs[k].topics[2])));
+                e.beneficiary = address(uint160(uint256(logs[k].topics[3])));
+                (e.depositor, e.amount, e.firstUnlock, e.interval, e.count) =
+                    abi.decode(logs[k].data, (address, uint256, uint64, uint32, uint16));
+            }
+        }
     }
 }

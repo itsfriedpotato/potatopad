@@ -58,7 +58,7 @@ abstract contract Portal9PortalStage is Portal9DeployBase {
         w.creatorRegistry = l.creatorRegistry;
         w.takeoverDesk = l.takeoverDesk;
         w.identityClaims = l.identityClaims;
-        w.lockVault = l.lockVault;
+        w.vestingVault = l.lockVault;
         w.basketFactory = l.basketFactory;
         w.zap = l.zap;
     }
@@ -108,7 +108,7 @@ abstract contract Portal9PortalStage is Portal9DeployBase {
             w.creatorRegistry,
             w.takeoverDesk,
             w.identityClaims,
-            w.lockVault,
+            w.vestingVault,
             w.basketFactory,
             w.zap
         ];

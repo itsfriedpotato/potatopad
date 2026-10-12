@@ -16,7 +16,7 @@ import {ArgusV6FeeRouter} from "../../src/ArgusV6FeeRouter.sol";
 import {PortalWiring} from "../../src/interfaces/IArgusV6Portal.sol";
 import {IArgusV6QuoteRegistry} from "../../src/interfaces/IArgusV6QuoteRegistry.sol";
 import {LaunchParams, LaunchRecord, Lane, CrankGroup, SkipReason, QuoteKind} from "../../src/types/ArgusV6Types.sol";
-import {MockVestingVault} from "../mocks/MockVestingVault.sol";
+import {ArgusV6VestingVault} from "../../src/ArgusV6VestingVault.sol";
 import {
     MockP1dBasketFactory,
     MockP1dCreatorRegistry,
@@ -73,7 +73,8 @@ library Create2Deployer {
 ///         - Then the one-shot setters (§10 step 2) and the Portal's R-POR-11 cross-check, which reads the real
 ///           executor's `portal()` and the PartsFactory's `laneExecutor()`.
 ///         - Mocks (they live on other windows' branches): CreatorRegistry, TakeoverDesk, IdentityClaims, BasketFactory
-///           (P2/P3, as in P1d); the vesting-vault slot (`MockVestingVault`, a stand-in). Quotes and pricing are P1d's.
+///           (P2/P3, as in P1d). The REAL `ArgusV6VestingVault` is in slot 7 (sweeper: the Safe). Quotes and pricing
+///           are P1d's.
 ///         Everything else (params, salt mining, swaps, `_key`) is P1d's fixture unchanged.
 abstract contract LaneIntegrationBase is P1dBase {
     using StateLibrary for IPoolManager;
@@ -110,7 +111,7 @@ abstract contract LaneIntegrationBase is P1dBase {
         this.openLineD1(); // Delta D1 (I9)
         reg = new ArgusV6QuoteRegistry(SAFE, address(0)); // 2
         router = new ArgusV6FeeRouter(SAFE, IPoolManager(address(pm)), BUYBACK, TEAM); // 3
-        vault = new MockVestingVault(); // 4
+        vault = new ArgusV6VestingVault(SAFE); // 4
         ex = _deployExecutor(EXECUTOR_SALT); // 5
         identity = new MockP1dIdentityClaims(); // 6
         // forge-lint: disable-next-line(unsafe-typecast)
@@ -197,7 +198,7 @@ abstract contract LaneIntegrationBase is P1dBase {
         w.creatorRegistry = address(creatorRegistry);
         w.takeoverDesk = address(desk);
         w.identityClaims = address(identity);
-        w.lockVault = vault_;
+        w.vestingVault = vault_;
         w.basketFactory = address(basketFactory);
         w.zap = ZAP;
     }

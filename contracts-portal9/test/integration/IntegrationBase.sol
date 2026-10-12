@@ -329,7 +329,7 @@ abstract contract IntegrationBase is Test, PermitSigning {
         w.creatorRegistry = address(l.registry);
         w.takeoverDesk = address(l.desk);
         w.identityClaims = address(l.ic);
-        w.lockVault = address(l.vault);
+        w.vestingVault = address(l.vault);
         w.basketFactory = address(l.basketFactory);
         w.zap = l.zap;
     }

@@ -6,7 +6,9 @@ import {TickMath} from "v4-core/libraries/TickMath.sol";
 import {FullMath} from "v4-core/libraries/FullMath.sol";
 import {LiquidityAmounts} from "v4-periphery/src/libraries/LiquidityAmounts.sol";
 import {ISignatureTransfer} from "permit2/src/interfaces/ISignatureTransfer.sol";
-import {LaunchParams, PermitData, PayoutConfig, PayoutMode} from "../types/ArgusV6Types.sol";
+import {LaunchParams, PermitData, PayoutConfig, PayoutMode, DevLock} from "../types/ArgusV6Types.sol";
+import {IArgusV6VestingVault} from "../interfaces/IArgusV6VestingVault.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IArgusV6IdentityClaims} from "../interfaces/IArgusV6IdentityClaims.sol";
 import {IArgusV6Portal, PortalWiring} from "../interfaces/IArgusV6Portal.sol";
 import {IArgusV6PartsFactory} from "../interfaces/IArgusV6Factories.sol";
@@ -88,6 +90,8 @@ library ArgusV6LaunchMath {
     error ZeroSubject();
     error ZeroAddress();
     error ReservedAddress(address addr);
+    /// @dev §5 step 12: the token refused the Portal's approval or transfer (an `ArgusV6Token` never does).
+    error DevLockTransferFailed();
 
     address internal constant USDC = 0x3600000000000000000000000000000000000000;
     address internal constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
@@ -315,7 +319,7 @@ library ArgusV6LaunchMath {
         if (
             w.tokenFactory == address(0) || w.partsFactory == address(0) || w.hookFactory == address(0)
                 || w.laneExecutor == address(0) || w.creatorRegistry == address(0) || w.takeoverDesk == address(0)
-                || w.identityClaims == address(0) || w.lockVault == address(0) || w.basketFactory == address(0)
+                || w.identityClaims == address(0) || w.vestingVault == address(0) || w.basketFactory == address(0)
                 || w.zap == address(0)
         ) revert ZeroAddress();
         // Delta D1 (I8a): the ten wired addresses are pairwise distinct (e.g. a vault that is also the TakeoverDesk
@@ -328,7 +332,7 @@ library ArgusV6LaunchMath {
             w.creatorRegistry,
             w.takeoverDesk,
             w.identityClaims,
-            w.lockVault,
+            w.vestingVault,
             w.basketFactory,
             w.zap
         ];
@@ -356,8 +360,8 @@ library ArgusV6LaunchMath {
         _expect(w.partsFactory, IArgusV6PartsFactory.poolManager.selector, poolManager);
         _expect(w.partsFactory, IArgusV6PartsFactory.positionManager.selector, positionManager);
         // The CreatorRegistry <-> TakeoverDesk <-> IdentityClaims triangle. (Lane removal, 2026-10-10: the executor has
-        // no vault, so the former `laneExecutor.lockVault()` cross-check is gone; slot `lockVault` is the vesting
-        // vault's, checked non-zero and distinct above.)
+        // no vault, so the former `laneExecutor.lockVault()` cross-check is gone; slot 7, `vestingVault`, is checked
+        // non-zero and distinct above, with no identity probe: owner ruling E14, CheckPortal9 pins it off chain.)
         _expect(w.creatorRegistry, IRegistryWiring.takeoverDesk.selector, w.takeoverDesk);
         _expect(w.creatorRegistry, IRegistryWiring.identityClaims.selector, w.identityClaims);
         _expect(w.takeoverDesk, IDeskWiring.registry.selector, w.creatorRegistry);
@@ -447,5 +451,20 @@ library ArgusV6LaunchMath {
         assembly ("memory-safe") {
             log4(add(data, 0x20), mload(data), sig, token, creator, quote)
         }
+    }
+
+    // ================================================================ §5 step 12: the dev lock (variant 1c)
+    /// @notice Run by the Portal (DELEGATECALL, like `collect`), so the approval, the deposit and the transfer are the
+    ///         PORTAL's. `out` is the opening buy's FULL output, already in the Portal and already past the bond and
+    ///         `minTokensOut` checks. `locked = out * lockBps / 10,000` (floor) goes into `vault` for `beneficiary`
+    ///         (the opening-buy recipient) under the launcher's schedule; `out - locked`, if any, goes to `beneficiary`
+    ///         liquid. The approval is exactly `locked` and the vault pulls exactly that, so it ends at 0. Any vault
+    ///         refusal (a bad schedule, `locked` below `count`, `locked == 0`) reverts the whole launch.
+    function devLock(address token, address vault, uint256 out, address beneficiary, DevLock calldata l) public {
+        uint256 locked = out * l.lockBps / 10_000;
+        if (!IERC20(token).approve(vault, locked)) revert DevLockTransferFailed();
+        IArgusV6VestingVault(vault).lock(token, locked, beneficiary, l.firstUnlockAfter, l.interval, l.count);
+        uint256 liquid = out - locked;
+        if (liquid != 0 && !IERC20(token).transfer(beneficiary, liquid)) revert DevLockTransferFailed();
     }
 }
