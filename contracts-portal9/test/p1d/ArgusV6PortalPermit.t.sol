@@ -607,6 +607,7 @@ contract ArgusV6PortalPermitTest is P1dBase, PermitSigning {
     ///         beneficiary is the signed `openingBuyRecipient`, the Portal ends with no token and no allowance to the
     ///         vault, `OpeningBuy` is unchanged and the vault's `Locked` names the Portal as depositor. The signer
     ///         pays exactly what it signed: a lock moves tokens the opening buy already bought (no new amount).
+    ///         Cites R-VV-13 (spec v2.30 §6.13).
     function test_VestingVault_devLockBothPermitPaths() public {
         _setFee(2e6);
         uint16[3] memory bpsCases = [uint16(1), 5_000, 10_000];
@@ -652,6 +653,7 @@ contract ArgusV6PortalPermitTest is P1dBase, PermitSigning {
     /// @notice R-POR-13 relayer, the dev lock (Vesting vault V2): `devLock` is part of the signed `p`, so a relayer can
     ///         neither ADD a lock to an unlocked launch nor change ANY field of a signed lock (lockBps included) nor
     ///         REMOVE it; both paths refuse with the signature error, and the signed launch still goes through.
+    ///         Cites R-VV-13 (spec v2.30 §6.13).
     function test_R_POR_13_relayerChangesDevLock() public {
         // Adding a lock to a signed launch without one.
         _eachPath(_chDevLockAdd, 2);
@@ -696,6 +698,7 @@ contract ArgusV6PortalPermitTest is P1dBase, PermitSigning {
     /// @notice Vesting vault V2 gas through `launchWithPermit` (§9.2 Q-D7 ceiling 15,000,000): the worst case of
     ///         `test_launchGasWithPermit` (64/16-byte name/symbol, 25 snipes, a 10-leg split, an opening buy, a launch
     ///         fee, the Permit2 batch) with a 100% and a 50% dev lock (type b, 260 tranches). Logged for the report.
+    ///         Cites R-VV-13 (spec v2.30 §6.13).
     function test_VestingVault_devLockLaunchGasWithPermit() public {
         _setFee(5e6);
         _fundSigner(quotes[5]);

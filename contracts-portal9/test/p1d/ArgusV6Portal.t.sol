@@ -1318,6 +1318,7 @@ contract ArgusV6PortalTest is P1dBase {
     ///         liquid; the Portal keeps nothing and its allowance to the vault ends at 0; `OpeningBuy` is unchanged
     ///         (recipient = openingBuyRecipient, tokensOut = the full output); the vault's `Locked` carries the locked
     ///         amount, names the Portal as depositor and the absolute first unlock; the lock is the vault's record.
+    ///         Cites R-VV-13 (spec v2.30 §6.13).
     function test_VestingVault_devLockPlainLaunchSplitsAtLockBps() public {
         uint16[3] memory bpsCases = [uint16(1), 5_000, 10_000];
         for (uint256 i; i < 3; ++i) {
@@ -1372,6 +1373,7 @@ contract ArgusV6PortalTest is P1dBase {
     /// @notice Vesting vault V2: the `devLock` shape is refused at step 3, before any deploy: with `count == 0` every
     ///         other field must be 0; with `count != 0`, `lockBps` must be in [1, 10,000]; and a lock needs an opening
     ///         buy (`DevLockWithoutBuy`). Each refusal leaves the predicted token undeployed.
+    ///         Cites R-VV-13 (spec v2.30 §6.13).
     function test_VestingVault_devLockShapeRefusedBeforeAnyDeploy() public {
         address q = quotes[0];
         _fund(q, CREATOR, 1e40);
@@ -1405,6 +1407,7 @@ contract ArgusV6PortalTest is P1dBase {
     ///         launch and its refusal reverts the WHOLE launch (nothing deployed, nothing paid): a first tranche under
     ///         1 day, an interval out of range, a count above 260, an end beyond 5 years, and a locked amount below
     ///         `count` (lockBps 1 of a 3-wei opening buy).
+    ///         Cites R-VV-13 (spec v2.30 §6.13).
     function test_VestingVault_devLockVaultRefusalRevertsTheWholeLaunch() public {
         address q = quotes[0];
         _fund(q, CREATOR, 1e40);
@@ -1454,6 +1457,7 @@ contract ArgusV6PortalTest is P1dBase {
     /// @notice Vesting vault V2 gas (§9.2 Q-D7 ceiling 15,000,000): the no-lock launch, and the worst case this phase
     ///         allows (25 snipes, a 10-leg split, an opening buy) with a 100% and a 50% dev lock (type b, 260
     ///         tranches; the vault's cost is O(1) in `count`). Logged for the report.
+    ///         Cites R-VV-13 (spec v2.30 §6.13).
     function test_VestingVault_devLockLaunchGas() public {
         uint16[2] memory bpsCases = [uint16(10_000), 5_000];
         for (uint256 i; i < 2; ++i) {

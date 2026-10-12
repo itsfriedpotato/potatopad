@@ -473,6 +473,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     // ================================================================ the dev locks (VV)
     /// @notice VV, excluded from dividends (ruling E2): the vault is excluded on each locked token, is owed nothing, and
     ///         its balance sits outside `eligibleSupply` (locked supply raises every other holder's share).
+    ///         Cites R-VV-12 (spec v2.30 §6.13).
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
@@ -491,6 +492,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
 
     /// @notice VV, untaxed in and out: the vault holds exactly the unreleased part (its `lockedTotal`), the beneficiary
     ///         exactly its liquid share plus every release, and no release touched the fee accounting (`vvBad`).
+    ///         Cites R-VV-12 (spec v2.30 §6.13).
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true
@@ -510,6 +512,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
 
     /// @notice VV, released only to its beneficiary (decision 3, ruling E7): RECIPIENT forever; `released` is exactly
     ///         what RECIPIENT was paid; never more than vested.
+    ///         Cites R-VV-12 (spec v2.30 §6.13).
     /// forge-config: default.invariant.runs = 32
     /// forge-config: default.invariant.depth = 100
     /// forge-config: default.invariant.fail-on-revert = true

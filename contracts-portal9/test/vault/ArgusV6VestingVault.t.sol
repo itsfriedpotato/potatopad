@@ -49,6 +49,7 @@ contract ArgusV6VestingVaultTest is Test {
     }
 
     // ================================================================ constructor
+    /// @notice Cites R-VV-1 (spec v2.30 §6.13).
     function test_constructorRefusesZeroSweeper() public {
         vm.expectRevert(IArgusV6VestingVault.ZeroAddress.selector);
         new ArgusV6VestingVault(address(0));
@@ -56,6 +57,7 @@ contract ArgusV6VestingVaultTest is Test {
     }
 
     // ================================================================ type (a): everything at one unlock time
+    /// @notice Cites R-VV-4, R-VV-5, R-VV-10 (spec v2.30 §6.13).
     function test_typeA_allAtOneUnlock() public {
         uint256 t0 = T0;
         vm.expectEmit(true, true, true, true);
@@ -98,6 +100,7 @@ contract ArgusV6VestingVaultTest is Test {
     }
 
     // ================================================================ type (b): equal tranches, remainder rounding
+    /// @notice Cites R-VV-4 (spec v2.30 §6.13).
     function test_typeB_tranchesAndExactRemainder() public {
         // 1,005 units over 10 weekly tranches after a 30-day first unlock: floor steps of 100.5.
         uint256 t0 = T0;
@@ -127,6 +130,7 @@ contract ArgusV6VestingVaultTest is Test {
         assertEq(vault.releasable(id), 0);
     }
 
+    /// @notice Cites R-VV-4, R-VV-5 (spec v2.30 §6.13).
     function test_typeB_skippedTranchesPaidInOneRelease() public {
         uint256 t0 = T0;
         uint256 id = _lock(900, BOB, uint32(30 * DAY), uint32(10 * DAY), 9);
@@ -139,6 +143,7 @@ contract ArgusV6VestingVaultTest is Test {
         assertEq(token.balanceOf(BOB), 900);
     }
 
+    /// @notice Cites R-VV-4 (spec v2.30 §6.13).
     function test_remainderRounding_indivisibleAmount() public {
         // amount 7, count 3: tranches pay 2, 2, 3 (floors 2, 4, then the exact remainder).
         uint256 t0 = T0;
@@ -153,6 +158,7 @@ contract ArgusV6VestingVaultTest is Test {
     }
 
     // ================================================================ §C.5 limit edges (checkSchedule and lock)
+    /// @notice Cites R-VV-3 (spec v2.30 §6.13).
     function test_limits_count() public {
         vm.expectRevert(abi.encodeWithSelector(IArgusV6VestingVault.CountOutOfRange.selector, 0));
         vault.checkSchedule(30 * DAY, 0, 0);
@@ -163,6 +169,7 @@ contract ArgusV6VestingVaultTest is Test {
         _lock(1_000e18, BOB, uint32(DAY), uint32(7 * DAY), 260);
     }
 
+    /// @notice Cites R-VV-3 (spec v2.30 §6.13).
     function test_limits_intervalShapeRule() public {
         // count == 1 <=> interval == 0 (§C.5): no ambiguous "1 tranche with an interval".
         vm.expectRevert(abi.encodeWithSelector(IArgusV6VestingVault.IntervalOutOfRange.selector, DAY));
@@ -171,6 +178,7 @@ contract ArgusV6VestingVaultTest is Test {
         vault.checkSchedule(30 * DAY, 0, 2);
     }
 
+    /// @notice Cites R-VV-3 (spec v2.30 §6.13).
     function test_limits_intervalBounds() public {
         vm.expectRevert(abi.encodeWithSelector(IArgusV6VestingVault.IntervalOutOfRange.selector, DAY - 1));
         vault.checkSchedule(30 * DAY, DAY - 1, 2);
@@ -180,6 +188,7 @@ contract ArgusV6VestingVaultTest is Test {
         vault.checkSchedule(30 * DAY, 365 * DAY, 2); // 365 days: the coarsest
     }
 
+    /// @notice Cites R-VV-3 (spec v2.30 §6.13).
     function test_limits_firstUnlock() public {
         vm.expectRevert(abi.encodeWithSelector(IArgusV6VestingVault.FirstUnlockTooSoon.selector, DAY - 1, DAY));
         vault.checkSchedule(DAY - 1, 0, 1);
@@ -189,6 +198,7 @@ contract ArgusV6VestingVaultTest is Test {
         vault.checkSchedule(DAY, 6 * DAY, 2); // end = 1 + 6 = 7 days: ok
     }
 
+    /// @notice Cites R-VV-3 (spec v2.30 §6.13).
     function test_limits_end() public {
         // Last tranche < 7 days from lock time is refused (type a: the one unlock IS the end).
         vm.expectRevert(abi.encodeWithSelector(IArgusV6VestingVault.EndTooSoon.selector, 7 * DAY - 1, 7 * DAY));
@@ -230,6 +240,7 @@ contract ArgusV6VestingVaultTest is Test {
         vault.checkSchedule(type(uint256).max, DAY, 2);
     }
 
+    /// @notice Cites R-VV-3 (spec v2.30 §6.13).
     function test_limits_amountAtLeastCount() public {
         vm.expectRevert(abi.encodeWithSelector(IArgusV6VestingVault.AmountBelowCount.selector, 9, 10));
         _lock(9, BOB, uint32(30 * DAY), uint32(DAY), 10);
@@ -239,6 +250,7 @@ contract ArgusV6VestingVaultTest is Test {
         assertEq(vault.release(id), 10);
     }
 
+    /// @notice Cites R-VV-2 (spec v2.30 §6.13).
     function test_lock_zeroAndOversizeAmounts() public {
         vm.expectRevert(IArgusV6VestingVault.NothingReceived.selector);
         _lock(0, BOB, uint32(30 * DAY), 0, 1);
@@ -253,6 +265,7 @@ contract ArgusV6VestingVaultTest is Test {
         _lock(uint256(type(uint128).max) + 1, BOB, uint32(30 * DAY), 0, 1);
     }
 
+    /// @notice Cites R-VV-2, R-VV-3 (spec v2.30 §6.13).
     function test_lock_refusesABadScheduleBeforeAnyPull() public {
         // `lock` runs `checkSchedule` itself (the vault is the judge, variant 1c): each refusal reverts whole, nothing
         // is pulled, no id is used.
@@ -281,6 +294,7 @@ contract ArgusV6VestingVaultTest is Test {
         assertEq(vault.lockCount(), 3);
     }
 
+    /// @notice Cites R-VV-2 (spec v2.30 §6.13).
     function test_lock_uint128MaxIsAccepted() public {
         uint256 max = type(uint128).max;
         token.mint(ALICE, max);
@@ -291,12 +305,14 @@ contract ArgusV6VestingVaultTest is Test {
     }
 
     // ================================================================ beneficiary rules (§C.2, decisions 3 and 7)
+    /// @notice Cites R-VV-2 (spec v2.30 §6.13).
     function test_beneficiary_zeroDefaultsToSender() public {
         uint256 id = _lock(100, address(0), uint32(30 * DAY), 0, 1);
         assertEq(vault.getLock(id).beneficiary, ALICE);
         assertEq(vault.lockCountOf(ALICE), 1);
     }
 
+    /// @notice Cites R-VV-2 (spec v2.30 §6.13).
     function test_beneficiary_explicitIsFixed() public {
         uint256 id = _lock(100, CAROL, uint32(30 * DAY), 0, 1);
         assertEq(vault.getLock(id).beneficiary, CAROL);
@@ -304,11 +320,13 @@ contract ArgusV6VestingVaultTest is Test {
         assertEq(vault.lockCountOf(ALICE), 0);
     }
 
+    /// @notice Cites R-VV-2 (spec v2.30 §6.13).
     function test_beneficiary_vaultItselfRefused() public {
         vm.expectRevert(IArgusV6VestingVault.BeneficiaryIsVault.selector);
         _lock(100, address(vault), uint32(30 * DAY), 0, 1);
     }
 
+    /// @notice Cites R-VV-5 (spec v2.30 §6.13).
     function test_release_permissionlessAlwaysPaysTheBeneficiary() public {
         uint256 id = _lock(500, BOB, uint32(30 * DAY), 0, 1);
         vm.warp(block.timestamp + 30 * DAY);
@@ -321,6 +339,7 @@ contract ArgusV6VestingVaultTest is Test {
     }
 
     // ================================================================ releaseMany (skips, never reverts on empties)
+    /// @notice Cites R-VV-6 (spec v2.30 §6.13).
     function test_releaseMany_skipsEmptiesAndUnknownIds() public {
         uint256 t0 = T0;
         uint256 a = _lock(300, BOB, uint32(10 * DAY), 0, 1); // vested at t0+10d
@@ -345,6 +364,7 @@ contract ArgusV6VestingVaultTest is Test {
     }
 
     // ================================================================ sweep (the Safe only, surplus only, re-read)
+    /// @notice Cites R-VV-7, R-VV-10 (spec v2.30 §6.13).
     function test_sweep_boundsAndAccess() public {
         _lock(1_000, BOB, uint32(30 * DAY), 0, 1);
         token.mint(address(vault), 250); // surplus: pushed dividends / stray transfer
@@ -377,6 +397,7 @@ contract ArgusV6VestingVaultTest is Test {
         vault.sweep(address(token), CAROL, 1);
     }
 
+    /// @notice Cites R-VV-7 (spec v2.30 §6.13).
     function test_sweep_reReadCatchesASenderTaxingToken() public {
         // The token taxes the SENDER on top of `amount`: the §C.6 re-read refuses the sweep that would cross the
         // locks, where the pre-transfer bound alone would have let it through.
@@ -393,6 +414,7 @@ contract ArgusV6VestingVaultTest is Test {
         vault.sweep(address(stx), CAROL, 100);
     }
 
+    /// @notice Cites R-VV-5 (spec v2.30 §6.13).
     function test_release_reReadProtectsOtherLocks() public {
         // Two locks of the same sender-taxing token: releasing one would debit the vault twice the amount and eat
         // the other lock's tokens; the re-read reverts the release whole instead (§C.6).
@@ -413,6 +435,7 @@ contract ArgusV6VestingVaultTest is Test {
     }
 
     // ================================================================ token classes (§C.6)
+    /// @notice Cites R-VV-2 (spec v2.30 §6.13).
     function test_feeOnTransfer_creditsTheMeasuredDelta() public {
         MockFeeOnTransferToken fot = new MockFeeOnTransferToken(1_000); // 10% fee, burned
         fot.mint(ALICE, 10_000);
@@ -434,6 +457,7 @@ contract ArgusV6VestingVaultTest is Test {
         assertEq(vault.lockedTotal(address(fot)), 0);
     }
 
+    /// @notice Cites R-VV-8 (spec v2.30 §6.13).
     function test_reentrantToken_lockInsideLockIsRefused() public {
         MockReentrantToken rnt = new MockReentrantToken();
         rnt.mint(ALICE, 10_000);
@@ -456,6 +480,7 @@ contract ArgusV6VestingVaultTest is Test {
         assertLe(vault.lockedTotal(address(rnt)), rnt.balanceOf(address(vault)), "V-2 held");
     }
 
+    /// @notice Cites R-VV-8 (spec v2.30 §6.13).
     function test_reentrantToken_releaseInsideReleaseIsRefused() public {
         MockReentrantToken rnt = new MockReentrantToken();
         rnt.mint(ALICE, 10_000);
@@ -497,6 +522,7 @@ contract ArgusV6VestingVaultTest is Test {
 
     /// @notice V4 (VV57): `releaseMany` re-entered from inside its own transfer is refused by the guard (unguarded, the
     ///         nested batch would succeed and return 0).
+    ///         Cites R-VV-8 (spec v2.30 §6.13).
     function test_reentrantToken_releaseManyInsideReleaseManyIsRefused() public {
         (MockReentrantToken rnt, uint256 id) = _reentrantVested();
         uint256[] memory ids = new uint256[](1);
@@ -511,6 +537,7 @@ contract ArgusV6VestingVaultTest is Test {
 
     /// @notice V4 (VV58): `sweep` re-entered from inside its own transfer is refused by the guard, before the sweeper
     ///         check (unguarded, the nested call would fail `NotSweeper` instead).
+    ///         Cites R-VV-8 (spec v2.30 §6.13).
     function test_reentrantToken_sweepInsideSweepIsRefused() public {
         (MockReentrantToken rnt,) = _reentrantVested();
         rnt.mint(address(vault), 500); // surplus
@@ -527,6 +554,7 @@ contract ArgusV6VestingVaultTest is Test {
     /// @notice V4 (VV11): checks-effects-interactions in `release`, observed from inside the transfer: by the time the
     ///         token moves, `released` and `lockedTotal` are already written (views are not guarded, so a token hook
     ///         sees exactly what is stored).
+    ///         Cites R-VV-5 (spec v2.30 §6.13).
     function test_release_effectsAreWrittenBeforeTheTransfer() public {
         MockReentrantToken rnt = new MockReentrantToken();
         rnt.mint(ALICE, 10_000);
@@ -546,6 +574,7 @@ contract ArgusV6VestingVaultTest is Test {
         assertEq(abi.decode(rnt.innerRevert(), (uint256)), 0, "lockedTotal was written before the transfer");
     }
 
+    /// @notice Cites R-VV-5 (spec v2.30 §6.13).
     function test_blocklistingToken_releaseBlocksAndRecovers() public {
         // A fixed beneficiary a token blocklists can never be paid while blocked (the accepted price of decision 3).
         MockBlocklistToken blk = new MockBlocklistToken();
@@ -572,6 +601,7 @@ contract ArgusV6VestingVaultTest is Test {
     }
 
     // ================================================================ views
+    /// @notice Cites R-VV-9 (spec v2.30 §6.13).
     function test_locksOf_paginates() public {
         for (uint256 i = 1; i <= 5; ++i) {
             _lock(i * 100, BOB, uint32(30 * DAY), 0, 1);
@@ -590,12 +620,14 @@ contract ArgusV6VestingVaultTest is Test {
         assertEq(vault.lockCountOf(CAROL), 0);
     }
 
+    /// @notice Cites R-VV-9 (spec v2.30 §6.13).
     function test_views_unknownIdAnswersZeroNotRevert() public view {
         assertEq(vault.releasable(42), 0);
         assertEq(vault.vestedAt(42, block.timestamp + 1_000 * DAY), 0);
         assertEq(vault.getLock(42).beneficiary, address(0));
     }
 
+    /// @notice Cites R-VV-9 (spec v2.30 §6.13).
     function test_exclusionStatus() public {
         (bool excluded, bool known) = vault.exclusionStatus(address(token));
         assertFalse(excluded);
@@ -614,6 +646,7 @@ contract ArgusV6VestingVaultTest is Test {
         assertFalse(known);
     }
 
+    /// @notice Cites R-VV-3, R-VV-9 (spec v2.30 §6.13).
     function test_constants() public view {
         assertEq(vault.MIN_FIRST_UNLOCK(), 1 days);
         assertEq(vault.MIN_END(), 7 days);
@@ -624,6 +657,7 @@ contract ArgusV6VestingVaultTest is Test {
     }
 
     // ================================================================ isolation
+    /// @notice Cites R-VV-7 (spec v2.30 §6.13).
     function test_surplusNeverDisturbsTheLocks() public {
         uint256 id = _lock(1_000, BOB, uint32(10 * DAY), 0, 1);
         token.mint(address(vault), 123_456); // direct transfer: surplus, owned by no lock
@@ -632,6 +666,7 @@ contract ArgusV6VestingVaultTest is Test {
         assertEq(vault.sweepable(address(token)), 123_456);
     }
 
+    /// @notice Cites R-VV-9 (spec v2.30 §6.13).
     function test_twoTokensAreIsolated() public {
         MockERC20D other = new MockERC20D("Other", "OTH", 6);
         other.mint(ALICE, 1e12);

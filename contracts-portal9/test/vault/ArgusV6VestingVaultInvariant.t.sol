@@ -161,6 +161,7 @@ contract ArgusV6VestingVaultInvariantTest is Test {
     ///         V-4 (immutability): beneficiary, token, amount and the schedule never change after `lock`, and what
     ///         the releases paid is exactly `released` (every outbound lock transfer went to the beneficiary,
     ///         asserted per call in the handler).
+    ///         Cites R-VV-11 (spec v2.30 §6.13).
     function invariant_V1_V3_V4_locksAndTotalsAgree() public {
         uint256 n = vault.lockCount();
         uint256[2] memory sums;
@@ -194,6 +195,7 @@ contract ArgusV6VestingVaultInvariantTest is Test {
 
     /// @notice V-2: `lockedTotal[token] <= token.balanceOf(vault)` for a well-behaved token, whatever mix of locks,
     ///         releases, donations and sweeps ran.
+    ///         Cites R-VV-11 (spec v2.30 §6.13).
     function invariant_V2_lockedNeverExceedsBalance() public view {
         for (uint256 i; i < 2; ++i) {
             address t = handler.tokenAt(i);

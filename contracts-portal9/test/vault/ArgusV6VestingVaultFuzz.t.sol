@@ -59,6 +59,7 @@ contract ArgusV6VestingVaultFuzzTest is Test {
         }
     }
 
+    /// @notice Cites R-VV-4 (spec v2.30 §6.13).
     function testFuzz_vestedMatchesTheTrancheReference(
         uint256 amountSeed,
         uint256 countSeed,
@@ -84,6 +85,7 @@ contract ArgusV6VestingVaultFuzzTest is Test {
         assertEq(vault.vestedAt(id, firstUnlock + uint256(count - 1) * interval), amount, "the end pays everything");
     }
 
+    /// @notice Cites R-VV-4 (spec v2.30 §6.13).
     function testFuzz_vestedIsMonotone(
         uint256 amountSeed,
         uint256 countSeed,
@@ -105,6 +107,7 @@ contract ArgusV6VestingVaultFuzzTest is Test {
 
     /// @dev Any release pattern pays exactly `amount` in total, every payment to the beneficiary, and `released`
     ///      never outruns `vested` (V-3 shape, single lock).
+    ///         Cites R-VV-4, R-VV-5 (spec v2.30 §6.13).
     function testFuzz_releaseSequencePaysExactlyTheAmount(
         uint256 amountSeed,
         uint256 countSeed,
@@ -141,6 +144,7 @@ contract ArgusV6VestingVaultFuzzTest is Test {
         assertEq(uint256(vault.getLock(id).released), amount);
     }
 
+    /// @notice Cites R-VV-3 (spec v2.30 §6.13).
     function testFuzz_checkScheduleAcceptsExactlyTheLimits(uint256 firstSeed, uint256 intervalSeed, uint256 countSeed)
         public
         view

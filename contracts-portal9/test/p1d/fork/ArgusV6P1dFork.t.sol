@@ -446,6 +446,7 @@ contract ArgusV6P1dForkTest is Test, PermitSigning {
     ///         type a), Permit2 batch (EURC, lockBps 1). Each: the exact floor split between the vault and the
     ///         recipient, the vault's `Locked` naming the Portal and the recipient, the Portal left with no token and no
     ///         allowance. Then the worst case (`_worst`) with a 100% lock through `launchWithPermit`: <= the ceiling.
+    ///         Cites R-VV-13 (spec v2.30 §6.13).
     function test_fork_devLock_allPathsAndWorstCaseGas() public {
         vm.prank(SAFE);
         lineControl.setLaunchFee(2e6);
