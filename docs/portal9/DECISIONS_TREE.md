@@ -170,7 +170,7 @@ team 1.
 | DR-C-84 | E13: no on-chain per-token lock index; a paginated per-beneficiary index | M | 2026-10-11 | Spec v2.30 §0.22 A (E13), R-VV-9; register DR-C-84 | decided |
 | DR-C-85 | E14: no on-chain identity check of the vault in `wire`; the checker pins it | M | 2026-10-11 | Spec v2.30 §0.22 A (E14), R-POR-11; `V5.md` §2.4; `b10654b`; register DR-C-85 | decided |
 | DR-C-86 | E16: `bucketState` returns a 4-tuple | M | 2026-10-11 | Spec v2.30 §0.22 A (E16); `LANE_REMOVAL.md` §1; `077f682`; register DR-C-86 | decided |
-| DR-C-87 | E17: DELTA_D1's I1 is moot; I8c is OPEN | M | 2026-10-12 | Spec v2.30 §0.22 A (E17) and "E17: I1 and I8c"; `DELTA_D1.md` "NOT in this delta"; I1 moot confirmed by M, 2026-10-12; register DR-C-87 | **decided (I1 moot, confirmed by M); OPEN: I8c** (M) |
+| DR-C-87 | E17: DELTA_D1's I1 is moot; I8c is OPEN | M | 2026-10-12 | Spec v2.30 §0.22 A (E17) and "E17: I1 and I8c"; `DELTA_D1.md` "NOT in this delta"; I1 moot confirmed by M, 2026-10-12; register DR-C-87 | **decided (I1 moot, confirmed by M); OPEN: I8c** (M: confirm the reading by elimination, the vault-rewrite guards of the 10-08 review §3; moot if so, `audit/RECONCILE_1008.md` §4) |
 | DR-C-88 | E18: `PortalWiring.lockVault` renamed `vestingVault`, same position (slot 7) | M | 2026-10-11 | Spec v2.30 §0.22 A (E18), R-POR-11; `81ff841`; register DR-C-88 | decided |
 | DR-C-89 | E20: the vault's name is `ArgusV6VestingVault` | M | 2026-10-11 | Spec v2.30 §0.22 A (E20); register DR-C-89 | decided |
 

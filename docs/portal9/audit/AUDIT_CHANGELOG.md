@@ -73,7 +73,7 @@ IA-F round. **IA-V and IA-F: 19 rows** (V-A-01 … V-A-10, N1 … N8, IA-F3-Q1):
 added by Delta D1, now **Fixed-pending-verify** (I5). **Delta D1 (2026-10-09): 7 owner rulings** implemented
 ([below](#delta-d1)), all Fixed-pending-verify. **Tooling D1 (2026-10-10): 12 owner-ruled deploy-tooling items**
 ([below](#tooling-d1)), all Fixed-pending-verify; the treasury add-on check (part of DEPLOY-5..8) is Open. **Lane removal
-(2026-10-10): 1 owner ruling** implemented ([below](#lane-removal)), Fixed-pending-verify; it closes IA3-008. **Vesting vault V0–V5 (2026-10-11 … 2026-10-12): 7 rows** (VV-0 … VV-5, VV-H), owner-ruled, all Fixed-pending-verify ([below](#vesting-vault)); with them DEPLOY-16, pending in Tooling D1, is built. **The 10-08 review's test / CI backlog (2026-10-12): 10 rows** (B1008-1 … B1008-11; items 3 and 4 share B1008-3), all Fixed-pending-verify, plus two parts of B1008-9 Open for their definitions ([below](#backlog-1008)).
+(2026-10-10): 1 owner ruling** implemented ([below](#lane-removal)), Fixed-pending-verify; it closes IA3-008. **Vesting vault V0–V5 (2026-10-11 … 2026-10-12): 7 rows** (VV-0 … VV-5, VV-H), owner-ruled, all Fixed-pending-verify ([below](#vesting-vault)); with them DEPLOY-16, pending in Tooling D1, is built. **The 10-08 review's test / CI backlog (2026-10-12): 10 rows** (B1008-1 … B1008-11; items 3 and 4 share B1008-3), all Fixed-pending-verify, plus one part of B1008-9 Open for its definition (the reserved-address sweep; I3 built in (ac)) ([below](#backlog-1008)); reconciled with the original review in (ac) ([`RECONCILE_1008.md`](RECONCILE_1008.md)).
 
 ### Internal audit (IA-1, IA-2, IA-3 of `portal9/ia-base` `4f507edc`, 2026-10-04)
 
@@ -271,12 +271,12 @@ summary in the 2026-10-12 prompt. Detail: `docs/portal9/SESSION_LOG.md` entry (a
 |---|---|---|---|---|---|---|---|
 | B1008-1 | 10-08 review item 1 | (test / CI) | `make ci` gates on `check-reqs --strict` (was `--report`); the workflow's gate step runs it | **Fixed-pending-verify** (CI cannot run: billing) | `c2add53a` `portal9/vesting-vault` | `make reqs-strict` PASS locally (119 / 119) | §12 |
 | B1008-2 | item 2 | (test) | Zap actions in the full-line campaign (`zapBuy`, `zapSell` on the basket launch L2 through a Safe-whitelisted fixed-rate v3-style pool), so I-14's "the zap holds nothing" is exercised; a dust sell's R-HOOK-11 `InvalidAmount` is the one accepted refusal (exact data) | **Fixed-pending-verify** | `10bd48ee` | [2 handler actions + I-14](AUDIT_TEST_INDEX.md#b1008-2); mutant ZF1 killed | §9.1 I-14, R-BSK-5 |
-| B1008-3 | items 3, 4 | (test) | Fairness (Q-B2) and the EXEC-01 pump-and-hold PoC at BUY:LIQUIDITY 60:40, 70:30, 90:10 (1%/1%) | **Fixed-pending-verify** | `10bd48ee` | [12 fork tests](AUDIT_TEST_INDEX.md#b1008-3) | R-EX-2, §6.14 |
+| B1008-3 | items 3, 4 | (test) | Fairness (Q-B2) and the EXEC-01 pump-and-hold PoC at BUY:LIQUIDITY 60:40, 70:30, 90:10 (1%/1%). **(ac), from the original review** ("only as 'LIQUIDITY ran at least once'"): every fairness run (21) now checks `cap_g = CAP × share_g` per crank, the per-group charge bound and the starting split; (ab)'s version passed mutant FS1 (shares ignored) | **Fixed-pending-verify** | `10bd48ee`, `e2e957f6` | [24 fork tests](AUDIT_TEST_INDEX.md#b1008-3); mutants FS1, FS2 killed | R-EX-2, §6.14 |
 | B1008-5 | item 5 | (test) | The gate-off JIT runs assert the recorded shape (cranks ran; a profit within 3,000 blocks; first profit after 1,200 blocks except at 1%/10%) | **Fixed-pending-verify** | `10bd48ee` | [4 fork tests](AUDIT_TEST_INDEX.md#b1008-5) | R-HOOK-12 |
 | B1008-6 | item 6 | (tooling) | The Portal 8 crank replay exits 1 when the `--sim` skip ceiling FAILs (was always 0); its tests join `make pytests` | **Fixed-pending-verify** | `c2add53a` | [6 python tests](AUDIT_TEST_INDEX.md#b1008-6); py-mutant RX1 killed | §6.14 (Q-B3, Q-C3) |
 | B1008-7 | item 7 | (test) | I-12 with two cranks in every block (fuzz) | **Fixed-pending-verify** | `7a89ecc2` | [1 fuzz](AUDIT_TEST_INDEX.md#b1008-7); mutant X37 killed | §9.1 I-12, R-EX-2 |
-| B1008-8 | item 8 | (test) | A Permit2 nonce the signer cancelled is refused (`InvalidNonce`); the used-nonce case was already covered (`aadf9129`) | **Fixed-pending-verify** | `7a89ecc2` | [1 test](AUDIT_TEST_INDEX.md#b1008-8) | R-POR-13 |
-| B1008-9 | item 9 | (test) | The I4 compromised-signer recovery (option A: two keys in one service), cross-token / cross-chain `heartbeatBySig`, and the v4 protocol fee on a Portal 9 pool (0 at the pinned block; measured with a fee set). **Not built:** "I3 non-payee block" and "reserved-address sweep" (no definition in the repo or the summary; existing coverage listed in the entry) | **Fixed-pending-verify** (built parts); **Open** (I3, reserved-address sweep: definitions, M) | `7a89ecc2`, `db5d7f09` | [3 tests](AUDIT_TEST_INDEX.md#b1008-9); mutants IC1, IC2, CR1 killed | R-ID-3, R-CR-7, §15 "Uniswap v4 protocol fee" |
+| B1008-8 | item 8 | (test) | A Permit2 nonce the signer cancelled is refused (`InvalidNonce`); the used-nonce case over new params was already covered. **(ac), from the original review:** the assertion it names ("the nonce is spent", satisfied by `TokenSaltUsed` first) now reads Permit2's `nonceBitmap` | **Fixed-pending-verify** | `7a89ecc2`, `e2e957f6` | [2 tests](AUDIT_TEST_INDEX.md#b1008-8) | R-POR-13 |
+| B1008-9 | item 9 | (test) | The I4 compromised-signer recovery (option A: two keys in one service), cross-token / cross-chain `heartbeatBySig`, and the v4 protocol fee on a Portal 9 pool (0 at the pinned block; measured with a fee set). **(ac):** "I3 non-payee block" built from the original review's D2 (an accepted risk, DR-C-61; the test documents it). **Not built:** "reserved-address sweep" (the original lists it without a definition) | **Fixed-pending-verify** (built parts); **Open** (reserved-address sweep: definition, M) | `7a89ecc2`, `db5d7f09`, `e2e957f6` | [4 tests](AUDIT_TEST_INDEX.md#b1008-9); mutants IC1, IC2, CR1, I3A, I3B killed | R-ID-3, R-CR-7, §15 "Uniswap v4 protocol fee" |
 | B1008-10 | item 10 | (tooling) | `make stdjson` runs `tools/portal9-deploy etherscan --verify` (was an `ls` of build-info); `standard_json` / `cmd_etherscan` unit-tested; the final inputs are NOT generated (audited commit, regeneration window) | **Fixed-pending-verify** | `c2add53a` | [6 python tests](AUDIT_TEST_INDEX.md#b1008-10); py-mutants ST1, ST2 killed | DEC-6, §10 step 5 |
 | B1008-11 | item 11 | (tooling) | `pymutate` J8 (now `arc_constants.py`), J20, F1 re-anchored: `--check` valid (4 lists, 130 mutants); each KILLED alone. `pymutate` itself still cannot run (its deploy-config baseline is red: the 3 stale verify_batch tests) | **Fixed-pending-verify** | `c2add53a` | the deploy-config suite | §9.2 |
 
@@ -344,6 +344,23 @@ the map records no fix commit for most rows (question 6); the commits given are 
 | GOV-09 | Portal 8 ext. 2026-09-27 | Info | Decimals guard; hot deployer | Fixed. Map verdict: PROVEN [MAP §2.4]. Touched by IA-3: hot-deployer check holds only partly, IA3-005 (IA3_FINDINGS regression check) | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#gov-09) | §5 step 1, §7 |
 
 ## Entries
+
+### 2026-10-12 (ac) — the 10-08 review reconciled with its original (tests, docs)
+
+- **What ran.** Branch `portal9/vesting-vault` from `dfbe2b19`, not pushed. `948e4efc`: the original review and the
+  2026-10-07 findings list copied from the Yoga (`yoga-sources/`); `PORTAL9_OPEN_GATES_2026-10-09.md` not found.
+  `e2e957f6`: three tests from the original. Item-by-item comparison: [`RECONCILE_1008.md`](RECONCILE_1008.md).
+- **Differences found (the original wins).** B1008-3: the axis is the allocation, as (ab) read it, but (ab) kept the
+  assertion the review names as weak; mutant FS1 (cap_g ignores the shares) passed all 21 of (ab)'s fairness tests.
+  B1008-8: the named assertion still passed on `TokenSaltUsed`. B1008-9: I3 is defined (D2), built. B1008-11 is not in
+  the review. The review's "vault" tests are moot (no executor → vault call). G4's "I4 ruling of 2026-10-08" is not in
+  the review (D3 is a recommendation, "M's call" empty).
+- **Rows.** B1008-3, B1008-8, B1008-9 updated. Index §16: 14 rows added (49).
+- **Mutants** (each alone): I3A, I3B (`takeoverdesk.json`, the runner), FS1, FS2 (new `p4b-fairness.json`, a fork
+  suite: by hand in a scratch clone, `--match-test '^test_fairness_' --threads 1`): all KILLED. FS1 against (ab)'s
+  version of the file: 21 / 21 pass (survives).
+- **I8c.** Not named in the review; by elimination the vault-rewrite guards of its §3; moot on that reading; OPEN (M) to
+  confirm (spec v2.30 §0.22 E17; DR-C-87).
 
 ### 2026-10-12 (ab) — the 10-08 review's test / CI backlog; item texts and three rulings (docs, tests, tooling)
 

@@ -758,6 +758,15 @@ vault): I1 vault guards, I8c, lock terms", and the design notes that their defin
   deferred as "blocked on the lock vault". With no text, the repo cannot show that the lane removal or the vault makes
   it moot. M supplies the text; the dev team then checks it against the vault and the dev lock. (2026-10-12: the 10-08
   implementation review, a possible source of its text, did not reach the repo; I8c stays OPEN.)
+  **Session (ac), 2026-10-12:** the review reached the repo (`docs/portal9/audit/yoga-sources/`). It never writes
+  "I8c". Its §3 has four rows sourced "I8"; Delta D1 lettered three (I8a, I8b, I8d). The only unlettered one is the
+  vault rewrite's guards: a has-code check on the executor's `lockVault_`, a low-level call ("a missing contract is a
+  deferral, not a revert") and a saturating subtraction for `locked`. Read by elimination, I8c is those guards, and
+  against the vault and E14 they are **moot**: the executor's lock path they guarded (`ArgusV6LaneExecutor.sol:380-389`
+  at `0105ca95`) was deleted in `077f682`; the vault has no external input or has-code check (E15) and `wire` has no
+  identity check by design (E14), `CheckPortal9` pinning it instead (DEPLOY-16); the one vault call
+  (`ArgusV6LaunchMath.sol:466`) is inside the launch, which a failure reverts (R-VV-13). **Still OPEN (M), only to
+  confirm the reading** (`audit/RECONCILE_1008.md` §4).
 - **"Lock terms"** (the third deferred item) are settled: R-VV-1…R-VV-13 and §5 step 12.
 
 **B. What changed since v2.29** (commits on `portal9/vesting-vault` unless named).

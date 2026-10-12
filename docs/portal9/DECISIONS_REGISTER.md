@@ -889,6 +889,13 @@ M's rulings on the vault: the 2026-10-10 design decisions, G1–G3c, and E1–E2
   lane in `077f682` (the evidence above). No longer "M confirms on reading".
 - **I8c, this window.** Still OPEN (M): the 10-08 implementation review, which M named as a possible source of its text,
   did not reach the repo (`docs/portal9/inbox/` was empty on 2026-10-12), and no other file defines it.
+- **I8c, session (ac) (2026-10-12).** The review is now in the repo (`audit/yoga-sources/`). It never writes "I8c": its
+  §3 has four "I8" rows, three of which Delta D1 lettered (I8a `wire` distinctness, I8b the checked cast, I8d the
+  factory-kind correction). The only unlettered I8 content is the vault rewrite's guards (a has-code check on the
+  executor's `lockVault_`, a low-level call, a saturating subtraction for `locked`), so I8c is most likely those: a
+  reading by elimination. On that reading it is **moot**: the executor's lock path is deleted (`077f682`), the vault has no
+  external input or has-code check (E14, E15; DEPLOY-16 pins it), and the one vault call is inside the launch, which a
+  failure reverts (R-VV-13). Still **OPEN (M) only to confirm the reading** (`audit/RECONCILE_1008.md` §4).
 - **Recorded.** Spec v2.30 §0.22 A (E17) and "E17: I1 and I8c"; `DELTA_D1.md` "NOT in this delta".
 
 #### DR-C-88 · E18: `PortalWiring.lockVault` renamed `vestingVault`, same position (slot 7)
@@ -1625,7 +1632,9 @@ keeper fills or departs from.
 - **G4 (OPEN, Potato; 10-08 backlog window, 2026-10-12).** M's 2026-10-11 handoff (§4–§5, supplied in chat) records
   that M ruled I4 on 2026-10-08 "signers held separately, independent 2-of-3", and that Potato answered on 2026-10-09
   that the identity add-on "auto-verifies (signs the 2 of 3)", which conflicts. **That 2026-10-08 ruling is not in the
-  repo**; this entry still records option A (one service, 2 of 3) as written, under review since v2.29. Questions for
+  repo** (session (ac): nor in the original 10-08 review, now in `audit/yoga-sources/`, whose D3 (I4) is a recommendation,
+  "Potato either splits the keys across independent services, or the monitor ships. Don't unpause with neither", with
+  "M's call" empty); this entry still records option A (one service, 2 of 3) as written, under review since v2.29. Questions for
   Potato: one process / host or two; does the add-on sign blindly or check; who holds each key (P4). Blocks: the signer
   docs, `identityColdSigner`, the GOV-02 note, the unpause criteria (split keys or the R-ID-11 monitor live), the ID-2
   expiry. Not changed here: M's I4 text and its effect on this entry are M's to record.
