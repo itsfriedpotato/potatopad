@@ -1,6 +1,7 @@
 import type { SemanticVerifier } from '../../core/sender/index.ts';
 import { GasRefusal } from '../../core/gas/index.ts';
 import { p9Verifier, verifyP9 } from './receipts.ts';
+import { revertName } from './abi.ts';
 import type { Address } from 'viem';
 import type { Action } from '../../core/sender/index.ts';
 import type { ReceiptLike } from '../../core/verify/index.ts';
@@ -83,11 +84,16 @@ export class P9Simulator implements ActionSimulator {
     }
 }
 
-/** Day-one D1 item 2: a compact, bounded string for a simulation revert (code/message/data), for alert payloads. */
-function revertText(error: unknown): string {
+/**
+ * Day-one D1 item 2: a compact, bounded string for a simulation revert (code/message/data), for alert payloads.
+ * Keeper follow-up Part B: `error` names the line's custom error when the data decodes (abi.ts `revertName`).
+ */
+export function revertText(error: unknown): string {
     const e = error as { code?: unknown; message?: unknown; data?: unknown };
-    if (e && typeof e === 'object')
-        return JSON.stringify({ code: e.code, message: e.message, data: e.data }).slice(0, 512);
+    if (e && typeof e === 'object') {
+        const name = revertName(e.data);
+        return JSON.stringify({ ...(name !== undefined ? { error: name } : {}), code: e.code, message: e.message, data: e.data }).slice(0, 512);
+    }
     return String(error).slice(0, 512);
 }
 

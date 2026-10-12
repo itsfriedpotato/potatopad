@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { toFunctionSelector, toEventSelector, encodeFunctionResult, decodeFunctionData, encodeEventTopics, encodeAbiParameters, parseAbiParameters } from 'viem';
 import { formatAbiItem } from 'viem/utils';
 import type { Hex, Address, AbiEvent } from 'viem';
-import { abis, vendored, CONTRACTS, event } from '../src/modules/p9/abi.ts';
+import { abis, vendored, VENDORED, event } from '../src/modules/p9/abi.ts';
 import { P9Reader, poolMap, dirtyToken } from '../src/modules/p9/read.ts';
 import type { Launch, Log } from '../src/modules/p9/read.ts';
 import { ACTION_EVENTS, proveAction } from '../src/modules/p9/events.ts';
@@ -22,7 +22,7 @@ test('all vendored ABI bytes and 464 selectors/topics remain source-pinned (the 
     const sources = JSON.parse(load('SOURCES.json')), pins = JSON.parse(load('PINS.json'));
     let n = 0;
     assert.equal(sources.commit, '3dab81aca0862be8262bc2c61ba117fe8b81d718');
-    for (const c of CONTRACTS) {
+    for (const c of VENDORED) {
         const name = `ArgusV6${c}`;
         assert.equal(createHash('sha256').update(load(`${name}.json`)).digest('hex'), sources.files[`${name}.json`].sha256);
         const actual: Record<string, string> = {};
