@@ -394,3 +394,67 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
 - **Noted, not changed:** `actTryLaunch`'s paused launch carries the set-up's 1-hour deadline, so after the first warp
   a refusal may be the deadline's, not the pause's (I-13 holds either way; pre-existing).
 - **Scope:** not pushed; no predictions, pins or ABIs regenerated; root `SESSION_LOG.md` untouched.
+
+## 2026-10-12 (z) — Vesting vault V5: the vault in the deploy; IA3DeployChecks fixed; mutant lists; I-13 probes and CI scope
+
+- **Branch:** `portal9/vesting-vault` from `897ef827`, not pushed. Foundry 1.7.1, Mac Mini 16 GB, Python 3.14.6 (unittest).
+  Commits: `a08bab1` IA3DeployChecks (Part B), `1a06624` mutant lists (C), `650198f` I-13 probe and CI scope (D),
+  `b10654b` V5 stage A / wiring / checker pins / dev-lock canary, `163fabf` V5 eventscan, `51f1b44` V5 rehearsal,
+  `7845fc7` minimal lockVault fixture, then this log and `docs/portal9/V5.md` (the record: every file, every literal).
+  `src/`, the spec, keeper/ and ark-web/ untouched; root `SESSION_LOG.md` untouched.
+- **Step 0:** `hw.memsize` 17,179,869,184; forge 1.7.1 (`4072e487`); `ARC_RPC_URL` set (never printed); tree clean at
+  `897ef827`. Tooling at the base: deploy-config 210 run, 2 fail + 2 errors (`test_I9c_portal_storage_layout`'s stale
+  `lockVault`; verify_batch on the stale `.anvil` bundles); eventscan not importable (V0's `emitLaunched`); audit-log 11.
+- **Part A (V5):**
+  - Stage A deploys `ArgusV6VestingVault` by CREATE2 with constructor `(addresses.safe)`, the field every Safe-owned
+    stage-A contract takes. It is 4th (§10 step 3 item 4), salt `VestingVault`. `N_LINE` 16 → 17 (V5.md §2.2 lists every
+    site); wiring slot 7 = the stage-A vault.
+  - The `lockVault` input is gone from config, preflight, measure, the loader and the predicted file; a stale key or file
+    is refused.
+  - `CheckPortal9._checkVault`: DEPLOY-16 runtime code hash (= this build's vault with the Safe, from a reverted
+    snapshot), `sweeper() == Safe`, the six E8 limits as literals, and Portal slot 7.
+    `test_deployScripts_checkerPinsTheVestingVault` shows each check fails alone, including an identical vault wired in
+    slot 7.
+  - Eventscan: vault role; `Locked` compared per stage (none, then exactly the EURC canary's, its amount from the
+    `OpeningBuy`); `Unit.Event.selector` and DELEGATECALLed libraries in solevents (the suite imports again); 45 tests.
+  - Canary: the EURC launch carries a partial dev lock: a $50 opening buy, 50% locked for the Safe (7 daily tranches
+    from day 1), 50% liquid. `minTokensOut` keeps DEPLOY-11's rule: a reverted dry run, less 1%. EURC because forge cannot
+    simulate an Arc USDC transfer at 12.2.
+  - Stale canary literals fixed (since Tooling D1 I2, `434e12d`): `launchCount` 7 → 9, the fund batch 5 → 7. The
+    rehearsal's: 7 rows → 9, nonces 10–13 → 12–15.
+  - Regenerated only test fixtures (eventscan `clean_logs.json`, the IA `j-*` and eventscan configs).
+- **Part B:** root cause `c.json == ""` in `_cfg`'s in-memory configs. `d6027722` (I9b) ended `_requireReady` with
+  `_requireFresh` (parses `.measuredAtBlock`) and `fb2f5515` added `_requireProductionRun` (reads `._standIns`); the file
+  was never run then. Fix in setUp only: the committed config's JSON, and a roll to its `measuredAtBlock`. 57 / 57 (was
+  41); 59 / 59 with V5's two tests.
+- **Part C:** `vault.json` / `devlock.json` → `tools/mutate/mutants/`; P23 → P23r (out of devlock, now 16); G37
+  re-anchored. `make mutate-check`: 20 lists, 382 mutants, valid. G37 alone: baseline 57 / 57, KILLED by 12 tests.
+  `pymutate --check` still lists J8, J20, F1 (pre-existing).
+- **Part D:** I-13's paused-launch probe gets a fresh deadline and must revert exactly `LaunchesPaused`. Same exact-reason
+  rule (DonationProbe's) for I-17 outsider adds (`OutsideLiquidity`), I-9 factory pokes (`NotPortal`) and I-10's
+  replay / one-signature / paused claims. The VV invariants stay out of the gate (R16d Q1, time); `make
+  fullline-invariants` (the `invariants` job) now fails unless all three VV invariants ran and passed. Documented in the
+  Makefile and the workflow.
+- **Final run** (one group or file at a time; fork files `--threads 1`):
+
+  | Group / file | Result | Note |
+  |---|---|---|
+  | p1a, p1b, p1c, p1d | 99, 58, 44, 67 | ≤ 3.6 GB |
+  | p2a, p2b, p3 | 41, 90, 39 | |
+  | p4a, p4b, p4c | 41, 36, 8 | |
+  | p8diff, fullline, integration, vault | 18, 35, 28, 41 | fullline: the new probe ghosts, 0 reverts |
+  | `test/ia`, 17 files | 45 / 45 | |
+  | `test/deploy`, 5 files | 37 / 37 | ToolingD1GateFork 12 / 12 with `--threads 1`; in a parallel dev run its I6 test twice got no receipt from `vm.rpc` (curl has all three), alone it passed |
+  | **heavy** `ia/IA3DeployChecks.t.sol` (alone) | **59 / 59** | 6.5 GB compiling; was 41 / 57 |
+  | **heavy** `deploy/fork/ArgusV6DeployScripts.t.sol` (alone) | **8 / 8** | 6.2 GB compiling; was 6 / 7 (`canaryAsSafeTransactions` now passes against the real flow) |
+  | tooling: deploy-config | 211 / 214 | the 3 verify_batch tests on the committed `.anvil` canary bundle (pre-lane-removal `launch` selector `0x59a8d3e5`) need the regeneration window |
+  | tooling: eventscan, audit-log | 45, 11 | |
+
+  Total forge: **794 passed, 0 failed**.
+- **Sizes:** fresh contracts-only builds of `src/` at HEAD and of `897ef827` (`git archive`): all 78 `src/` artifacts
+  byte-identical (init and runtime); Portal 21,234, LaunchMath 13,041, VestingVault 5,460, PartsFactory 22,930.
+- **For the next windows** (V5.md §8):
+  - V6 / docs: runbook §1 row 10 goes; 12.1 funds the EURC opening buy before 12.2; `PORTAL9_CANARY_DEVLOCK`; the Safe's
+    canary EURC-token holdings (M to rule); spec §10 / §7; the audit index rows for the new tests.
+  - Regeneration: predictions, `.anvil` bundles, anchors, rehearsal log; then M approves the changed config hash.
+  - Open (pre-existing): forge cannot quote the USDC canary buy (12.5) on real Arc.
