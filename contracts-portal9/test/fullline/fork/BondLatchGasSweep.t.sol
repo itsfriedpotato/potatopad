@@ -60,8 +60,9 @@ contract BondReadTailProbe {
 contract BondLatchGasSweep is FullLineForkBase {
     address constant UR_BUYER = address(0x5EE9);
     address constant UR_SELLER = address(0x5E11);
-    /// @dev Mirrors `ArgusV6TaxHook.BOND_READ_RESERVE` (internal). Delta D1, I14: measured tail + >= 20%.
-    uint256 constant BOND_READ_RESERVE = 186_000;
+    /// @dev Mirrors `ArgusV6TaxHook.BOND_READ_RESERVE` (internal). Delta D1, I14: measured tail + >= 20% (186,000);
+    ///      C10 (2026-10-12): 187,000, the worst tail over 24 layouts (155,214) + 20% rounded up to 1,000.
+    uint256 constant BOND_READ_RESERVE = 187_000;
     /// @dev The pre-D1 reserve, patched back in for the tail measurement only.
     uint256 constant OLD_RESERVE = 60_000;
     uint256 constant SWEEP_MAX = 700_000;
@@ -211,7 +212,8 @@ contract BondLatchGasSweep is FullLineForkBase {
     ///         the tail always fits (that is the fix), so the measurement runs the SAME hook bytecode with only the
     ///         reserve's PUSH patched back to the old 60,000 (where the read runs from ~390k). Buy and sell, at trader
     ///         gas limits 450k-1M (the outer frames' retained 1/64 shrink at low limits, so the tail is largest there);
-    ///         the D1 reserve must cover the worst one by >= 20%. Result (2026-10-09): worst 154,884, a sell at 450k.
+    ///         the D1 reserve must cover the worst one by >= 20%. Result (2026-10-09): worst 154,884, a sell at 450k; since
+    ///         (aa)'s metadata change the default launch's token is currency1 and the worst is 155,214 (C10).
     function test_fork_BondLatchGasSweep_tailCost() public {
         _arm();
         _patchReserve(BOND_READ_RESERVE, OLD_RESERVE);
