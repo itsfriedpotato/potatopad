@@ -348,7 +348,7 @@ export class P9Monitor {
         if (prior && now - prior.at < 86400000) return;
         const names = ['owedTreasury', 'creatorAccrued', 'creatorDrawn', 'poolForfeitOwed', 'dividendSurplusOwed', 'claims6909'] as const;
         const v = await Promise.all(names.map(name => p.reader.call<bigint>('Escrow', l.escrow, name, [], block)));
-        const budgets = await Promise.all([1, 3, 4].map(lane => p.reader.call<bigint>('Escrow', l.escrow, 'laneBudget', [lane], block)));
+        const budgets = await Promise.all([1, 3].map(lane => p.reader.call<bigint>('Escrow', l.escrow, 'laneBudget', [lane], block)));
         const raw = await p.reader.call<bigint>('Token', l.token, 'rawLiability', [], block);
         const erc20 = await p.external<bigint>(l.quote, 'function balanceOf(address) view returns (uint256)', 'balanceOf', [l.escrow], block);
         if (v[1]! < v[2]!) throw Error('creator drawn exceeds accrued');
@@ -381,7 +381,7 @@ export class P9Monitor {
             cap = theta * 1000000n / 2n;
         }
         const threshold = bucketQuote(depth, cap);
-        const buy = state.budgets.burn! + state.budgets.lock!;
+        const buy = state.budgets.burn!; // lane removal: BUY = burn only
         this.condition(`p9:buy-backlog:${l.token}`, buy > threshold, 0, now, { budgetRaw: buy.toString(), capEquivalentRaw: threshold.toString() });
         for (const group of [0, 1]) this.condition(`p9:bucket-empty:${l.token}:${group}`, levels[group] === 0n && levels[group + 2]! > 0n, 1800000, now);
         // There is deliberately no ROOM-skip alarm: same-block LIQUIDITY ROOM is normal.

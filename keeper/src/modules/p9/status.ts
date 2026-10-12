@@ -4,7 +4,7 @@ import type { PortalSnapshot } from '../../core/api/status.ts';
 import { getRuntime, setRuntime } from '../../core/api/observations.ts';
 import type { P9Module } from './module.ts';
 import type { Launch } from './read.ts';
-const names = ['creator', 'burn', 'dividends', 'liquidity', 'lock', 'treasury'] as const;
+const names = ['creator', 'burn', 'dividends', 'liquidity', 'treasury'] as const;
 interface Observation {
     block: string;
     at: number;
@@ -14,11 +14,12 @@ interface Observation {
 /** All amounts stay exact raw quote units. Different assets are never added together. */
 export async function observeP9Lanes(module: P9Module, launch: Launch, block: bigint, now = Date.now()) {
     const read = (name: string, args: readonly unknown[] = []) => module.planner.reader.call<bigint>('Escrow', launch.escrow, name, args, block);
-    const [creator, drawn, dividends, spent, burn, liquidity, lock, treasury] = await Promise.all([
+    // Lane removal (2026-10-10): four lanes (creator, burn, dividends, liquidity); no lock lane to read.
+    const [creator, drawn, dividends, spent, burn, liquidity, treasury] = await Promise.all([
         read('creatorAccrued'), read('creatorDrawn'), read('laneAccrued', [2]), read('dividendSpent'),
-        read('laneBudget', [1]), read('laneBudget', [3]), read('laneBudget', [4]), read('owedTreasury'),
+        read('laneBudget', [1]), read('laneBudget', [3]), read('owedTreasury'),
     ]);
-    const values = [creator! - drawn!, burn!, dividends! - spent!, liquidity!, lock!, treasury!];
+    const values = [creator! - drawn!, burn!, dividends! - spent!, liquidity!, treasury!];
     if (values.some(x => x < 0n))
         throw Error('negative P9 lane accounting');
     const key = `p9:lanes:${launch.token.toLowerCase()}`, store = module.planner.store.store;

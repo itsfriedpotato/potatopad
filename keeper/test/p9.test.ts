@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { toFunctionSelector, toEventSelector, encodeFunctionResult, decodeFunctionData, encodeEventTopics, encodeAbiParameters, parseAbiParameters } from 'viem';
 import { formatAbiItem } from 'viem/utils';
 import type { Hex, Address, AbiEvent } from 'viem';
-import { abis, CONTRACTS, event } from '../src/modules/p9/abi.ts';
+import { abis, vendored, CONTRACTS, event } from '../src/modules/p9/abi.ts';
 import { P9Reader, poolMap, dirtyToken } from '../src/modules/p9/read.ts';
 import type { Launch, Log } from '../src/modules/p9/read.ts';
 import { ACTION_EVENTS, proveAction } from '../src/modules/p9/events.ts';
@@ -18,7 +18,7 @@ const P = ('0x' + '44'.repeat(32)) as Hex;
 const launch: Launch = { token: A, hook: B, escrow: C, locker: B, quote: C, poolId: P, positionId: 1n, tickStart: -100, tickBond: 100, tokenIsToken0: true };
 const load = (f: string) => readFileSync(fileURLToPath(new URL(`../abi/p9/${f}`, import.meta.url)), 'utf8');
 console.log('GK12 population: 11 real production ABIs / 464 function-event pins from source-verified 3dab81ac artifacts; live P9 deployment population unavailable (not deployed per handoff). Tests below are synthetic mechanisms, not live acceptance.');
-test('all ABI bytes and 464 selectors/topics remain source-pinned', () => {
+test('all vendored ABI bytes and 464 selectors/topics remain source-pinned (the deltas are pinned in abi-delta.test.ts)', () => {
     const sources = JSON.parse(load('SOURCES.json')), pins = JSON.parse(load('PINS.json'));
     let n = 0;
     assert.equal(sources.commit, '3dab81aca0862be8262bc2c61ba117fe8b81d718');
@@ -26,7 +26,7 @@ test('all ABI bytes and 464 selectors/topics remain source-pinned', () => {
         const name = `ArgusV6${c}`;
         assert.equal(createHash('sha256').update(load(`${name}.json`)).digest('hex'), sources.files[`${name}.json`].sha256);
         const actual: Record<string, string> = {};
-        for (const item of abis[c])
+        for (const item of vendored[c])
             if (item.type === 'function' || item.type === 'event') {
                 actual[formatAbiItem(item)] = item.type === 'function' ? toFunctionSelector(item) : toEventSelector(item);
                 n++;
@@ -35,7 +35,8 @@ test('all ABI bytes and 464 selectors/topics remain source-pinned', () => {
     }
     assert.equal(n, 464);
     assert.equal(toFunctionSelector('launchCount()'), '0x27cca59f');
-    assert.equal(toEventSelector(event('Portal', 'Launched')), '0x46ecfa7c1e1499041f05d0f3320f4c371e983de519d59feff822c48815bde084');
+    // Lane removal: the keeper decodes the current (uint16[4]) Launched, LANE_REMOVAL.md §6.
+    assert.equal(toEventSelector(event('Portal', 'Launched')), '0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c');
 });
 test('discovery preserves Portal9 struct, pagination and one snapshot; failed reads never become zero', async () => {
     const seen: unknown[][] = [];
@@ -64,7 +65,7 @@ test('discovery preserves Portal9 struct, pagination and one snapshot; failed re
 test('literal ABI launch vector decodes signed ticks and rejects foreign/removed logs', () => {
     const reader = new P9Reader({ async request<T>() { throw Error('unused'); } }, B);
     const topics = [toEventSelector(event('Portal', 'Launched')), ('0x' + A.slice(2).padStart(64, '0')), ('0x' + C.slice(2).padStart(64, '0')), ('0x' + C.slice(2).padStart(64, '0'))] as Hex[];
-    const data = encodeAbiParameters(parseAbiParameters('bytes32,address,address,address,uint256,uint8,bytes32,bytes32,uint16,uint16,uint16[5],uint16,int24,int24,uint256,uint256'), [P, B, C, B, 1n, 0, P, P, 100, 200, [1000, 2000, 3000, 2000, 2000], 3000, -100, 100, 100000000n, 10n]);
+    const data = encodeAbiParameters(parseAbiParameters('bytes32,address,address,address,uint256,uint8,bytes32,bytes32,uint16,uint16,uint16[4],uint16,int24,int24,uint256,uint256'), [P, B, C, B, 1n, 0, P, P, 100, 200, [1000, 3000, 3000, 3000], 3000, -100, 100, 100000000n, 10n]);
     const log = { address: B, topics, data };
     const d = reader.decodeLaunch(log);
     assert.equal(d.token, A);
@@ -85,21 +86,19 @@ test('crank proof requires both groups and exact token/emitter, accepts skips, m
     assert.equal(proveAction(input, '0x0', [mk(0), mk(1)]), 'reverted');
     assert.equal(proveAction(input, '0x1', [{ ...mk(0), data: '0x' }, mk(1)]), 'no-proof');
 });
-test('retry deferred is distinct; creator keeper must never count as activity; silent no-op has no proof', () => {
-    const log = makeLog(event('LaneExecutor', 'LockDeferred'), { token: A, quoteSpent: 0n, tokensDeferred: 0n, tokensPending: 10n });
-    assert.equal(proveAction({ action: 'retryLock', emitter: B, match: { token: A } }, '0x1', [log]), 'deferred');
+test('creator keeper must never count as activity; silent no-op has no proof', () => {
     const args = { token: A, leg: 1n, payee: C, caller: B, amount: 100n, selfActive: false, byCreatorOfRecord: false };
     const input = { action: 'claimCreatorLeg' as const, emitter: B, match: { token: A, leg: 1n, payee: C, caller: B } };
     assert.equal(proveAction(input, '0x1', [makeLog(event('Escrow', 'CreatorClaimed'), args)]), 'proved');
     assert.equal(proveAction(input, '0x1', [makeLog(event('Escrow', 'CreatorClaimed'), { ...args, selfActive: true })]), 'no-proof');
     assert.equal(proveAction({ action: 'markPool', emitter: A, match: { pool: B } }, '0x1', []), 'no-proof');
 });
-const actionArgs: Record<Action, readonly unknown[]> = { crank: [A], crankBuy: [A], crankLiquidity: [A], retryLock: [A], pushTreasury: [], claimDividendsFor: [A], claimCreator: [], claimCreatorEpoch: [1n], claimCreatorLeg: [1n, 0n], redeem: [A], distribute: [A], withdraw: [0, A], sweepNativeDust: [], expire: [1n], withdrawRouterFees: [], markPool: [A], refreshBond: [], refreshBondPrice: [A] };
-test('all 18 real action kinds map to ABI events and per-action GK2 gas simulation; revert/ceilings refuse', async () => {
+const actionArgs: Record<Action, readonly unknown[]> = { crank: [A], crankBuy: [A], crankLiquidity: [A], pushTreasury: [], claimDividendsFor: [A], claimCreator: [], claimCreatorEpoch: [1n], claimCreatorLeg: [1n, 0n], redeem: [A], distribute: [A], withdraw: [0, A], sweepNativeDust: [], expire: [1n], withdrawRouterFees: [], markPool: [A], refreshBond: [], refreshBondPrice: [A] };
+test('all 17 real action kinds map to ABI events and per-action GK2 gas simulation; revert/ceilings refuse', async () => {
     const calls: string[] = [];
     const rpc = { async request<T>(m: string, p: unknown[] = []): Promise<T> { calls.push(m); return (m === 'eth_call' ? '0x' : m === 'eth_createAccessList' ? { accessList: [], gasUsed: '0x186a0' } : m === 'eth_gasPrice' ? '0x1' : '0xffffffffff') as T; } };
     const planner = new GasPlanner(rpc, { maxGas: 1000000n, maxGasPriceWei: 10n, marginPct: 120, headroomPct: 110 });
-    assert.equal(Object.keys(ACTION_EVENTS).length, 18);
+    assert.equal(Object.keys(ACTION_EVENTS).length, 17);
     for (const action of Object.keys(actionArgs) as Action[]) {
         for (const e of ACTION_EVENTS[action].events)
             assert.ok(event(ACTION_EVENTS[action].contract, e));
@@ -108,12 +107,12 @@ test('all 18 real action kinds map to ABI events and per-action GK2 gas simulati
         assert.equal(p.gas, 150000n);
         assert.equal(p.maxCost, 150000n);
     }
-    assert.equal(calls.filter(m => m === 'eth_createAccessList').length, 18);
+    assert.equal(calls.filter(m => m === 'eth_createAccessList').length, 17);
     await assert.rejects(estimateAction(new GasPlanner(rpc, { ...planner.limits, maxGas: 119999n }), 'crank', B, C, [A]), /ceiling/);
     const revert = { async request<T>(m: string): Promise<T> { return (m === 'eth_call' ? '0x' : { error: 'execution reverted' }) as T; } };
     await assert.rejects(estimateAction(new GasPlanner(revert, planner.limits), 'crank', B, C, [A]), /reverted/);
 });
-test('state only reads drawable lanes 1/3/4 at the pinned block', async () => {
+test('state only reads drawable lanes 1/3 (lane removal: no lane 4) at the pinned block', async () => {
     const lanes: number[] = [];
     const blocks: unknown[] = [];
     const rpc = { async request<T>(m: string, p: unknown[] = []): Promise<T> {
@@ -135,16 +134,17 @@ test('state only reads drawable lanes 1/3/4 at the pinned block', async () => {
             else if (d.functionName === 'launchState')
                 result = [100n, 1, 2, 3];
             else if (d.functionName === 'bucketState')
-                result = [1, 2, 3, 4n, 5n];
+                result = [1, 2, 3, 4n];
             else
                 result = [1n, 2n, 3n, 4n];
             return encodeFunctionResult({ abi, functionName: d.functionName, result }) as T;
         } };
     const s = await new P9Reader(rpc).state(B, launch, 99n);
-    assert.deepEqual(lanes, [1, 3, 4]);
+    assert.deepEqual(lanes, [1, 3]);
     assert.ok(blocks.every(b => b === '0x63'));
     assert.equal(s.minCrankRaw, 10n);
-    assert.deepEqual(s.budgets, { burn: 30n, liquidity: 30n, lock: 30n });
+    assert.deepEqual(s.budgets, { burn: 30n, liquidity: 30n });
+    assert.deepEqual(s.bucketState, [1, 2, 3, 4n]);
 });
 test('proof cannot omit token identity to accept unrelated executor receipt', () => {
     assert.throws(() => proveAction({ action: 'crank', emitter: B, match: {} }, '0x1', []), /identity/);

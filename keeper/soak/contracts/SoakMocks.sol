@@ -126,7 +126,7 @@ contract SoakEscrow {
     // Keeper
     function consume(uint8 group) external returns (uint256 raw) {
         require(msg.sender == executor);
-        if (group == 0) { raw = laneBudget[1] + laneBudget[4]; laneBudget[1] = 0; laneBudget[4] = 0; }
+        if (group == 0) { raw = laneBudget[1]; laneBudget[1] = 0; } // lane removal: BUY = burn only
         else { raw = laneBudget[3]; laneBudget[3] = 0; }
         settled += raw;
     }
@@ -162,15 +162,14 @@ contract SoakExecutor {
     constructor(address manager) { poolManager = manager; positionManager = manager; portal = msg.sender; }
     function bind(address token, address escrow) external { require(msg.sender == portal); escrowOf[token] = escrow; }
     function launchState(address token) external view returns (uint160, uint32, uint32, uint32) { return (0, 0, last[token][0], last[token][1]); }
-    function bucketState(address) external pure returns (uint32, uint32, uint32, uint64, uint96) { return (0, 0, 0, 0, 0); }
+    function bucketState(address) external pure returns (uint32, uint32, uint32, uint64) { return (0, 0, 0, 0); }
     function bucketLevelsNow(address) external pure returns (uint256 levelBuy, uint256 levelLiq, uint256 capBuy, uint256 capLiq) { return (type(uint128).max, type(uint128).max, type(uint128).max, type(uint128).max); }
     function theta(uint16, uint16) external pure returns (uint256) { return 0; }
     function crankBuy(address token) external { _crank(token, 0); }
     function crankLiquidity(address token) external { _crank(token, 1); }
-    function retryLock(address) external pure {}
     function _crank(address token, uint8 group) internal {
         SoakEscrow e = SoakEscrow(escrowOf[token]);
-        uint256 budget = group == 0 ? e.laneBudget(1) + e.laneBudget(4) : e.laneBudget(3);
+        uint256 budget = group == 0 ? e.laneBudget(1) : e.laneBudget(3);
         // Source-pinned K = 10 blocks between cranks of one group (reason 1 RATE); dust is reason 0.
         if (block.number < uint256(last[token][group]) + 10) { e.countNoop(); emit CrankSkipped(token, group, 1); return; }
         if (budget == 0 || budget < e.minCrankRaw()) { e.countNoop(); emit CrankSkipped(token, group, 0); return; }
@@ -242,7 +241,7 @@ contract SoakDesk {
 }
 
 contract SoakPortal {
-    event Launched(address indexed token, address indexed creator, address indexed quote, bytes32 poolId, address hook, address escrow, address locker, uint256 positionId, uint8 payoutMode, bytes32 payoutHash, bytes32 identityKey, uint16 buyTax, uint16 sellTax, uint16[5] alloc, uint16 treasuryBps, int24 tickStart, int24 tickBond, uint256 quotePriceUsd, uint256 launchFee);
+    event Launched(address indexed token, address indexed creator, address indexed quote, bytes32 poolId, address hook, address escrow, address locker, uint256 positionId, uint8 payoutMode, bytes32 payoutHash, bytes32 identityKey, uint16 buyTax, uint16 sellTax, uint16[4] alloc, uint16 treasuryBps, int24 tickStart, int24 tickBond, uint256 quotePriceUsd, uint256 launchFee);
     struct Launch { address hook; address escrow; address locker; address quote; bytes32 poolId; uint256 positionId; int24 tickStart; int24 tickBond; bool tokenIsToken0; }
     address[] internal tokens;
     mapping(address => Launch) internal records;
@@ -268,7 +267,7 @@ contract SoakPortal {
         bytes32 poolId = keccak256(abi.encode(token));
         records[token] = Launch(hook, address(e), address(0x10c4), quote, poolId, positionId, -1, 1, true);
         tokens.push(token);
-        uint16[5] memory alloc;
+        uint16[4] memory alloc;
         emit Launched(token, msg.sender, quote, poolId, hook, address(e), address(0x10c4), positionId, 0, bytes32(0), bytes32(0), 100, 100, alloc, 0, -1, 1, 1e18, 0);
     }
 }

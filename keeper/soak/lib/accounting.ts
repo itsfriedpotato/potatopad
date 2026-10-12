@@ -17,7 +17,7 @@ import type { Workload } from "./chain.ts";
 
 export interface LaunchOwed {
   token: Address; escrow: Address; owed: string; legsMatch: boolean;
-  legs: { lane1: string; lane3: string; lane4: string; creator: string; treasury: string; dividends: string };
+  legs: { lane1: string; lane3: string; creator: string; treasury: string; dividends: string };
   orphanedDividends: { holder: Address; pending: string }[];
   class: "active" | "quarantined";
 }
@@ -39,7 +39,7 @@ export async function owedReport(w: Workload, quarantined: ReadonlySet<string>):
     const owed = created! - settled!;
     owedNow += owed;
     if (owed === 0n) continue;
-    const [lane1, lane3, lane4] = await Promise.all([1, 3, 4].map(n => rd<bigint>(escrow, "SoakEscrow", "laneBudget", [n])));
+    const [lane1, lane3] = await Promise.all([1, 3].map(n => rd<bigint>(escrow, "SoakEscrow", "laneBudget", [n]))); // lane removal: no lane 4
     const epoch = await rd<bigint>(escrow, "SoakEscrow", "currentEpoch");
     let creator = 0n;
     for (let e = 0n; e <= epoch; e++) creator += await rd<bigint>(escrow, "SoakEscrow", "legOwedRaw", [e]);
@@ -51,13 +51,13 @@ export async function owedReport(w: Workload, quarantined: ReadonlySet<string>):
       if (pending > 0n && await rd<bigint>(token, "SoakToken", "balanceOf", [holder]) === 0n) orphanedDividends.push({ holder, pending: String(pending) });
     }
     const orphaned = orphanedDividends.reduce((a, o) => a + BigInt(o.pending), 0n);
-    const legsSum = lane1! + lane3! + lane4! + creator + treasury! + surplus! + forfeit! + dividends;
+    const legsSum = lane1! + lane3! + creator + treasury! + surplus! + forfeit! + dividends;
     const isParked = quarantined.has(token);
     if (isParked) parked += owed - orphaned; else active += owed - orphaned;
     harness += orphaned;
     byLaunch.push({
       token, escrow, owed: String(owed), legsMatch: legsSum === owed,
-      legs: { lane1: String(lane1), lane3: String(lane3), lane4: String(lane4), creator: String(creator), treasury: String(treasury! + surplus! + forfeit!), dividends: String(dividends) },
+      legs: { lane1: String(lane1), lane3: String(lane3), creator: String(creator), treasury: String(treasury! + surplus! + forfeit!), dividends: String(dividends) },
       orphanedDividends, class: isParked ? "quarantined" : "active",
     });
   }

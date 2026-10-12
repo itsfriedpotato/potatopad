@@ -88,7 +88,14 @@ export function deploymentBindings(config: any, predicted: any, deploymentBlock:
     if (config.chainId !== 5042 || predicted.chainId !== 5042 || !/^(0|[1-9][0-9]*)$/.test(deploymentBlock))
         throw Error('invalid rehearsal chain/block');
     const safe = addr(config.addresses?.safe);
-    if (safe === REHEARSAL_KEEPER || addr(config.addresses?.keeper) !== REHEARSAL_KEEPER || addr(predicted.safe) !== safe || addr(predicted.lockVault) !== addr(config.addresses?.lockVault))
+    if (safe === REHEARSAL_KEEPER || addr(config.addresses?.keeper) !== REHEARSAL_KEEPER || addr(predicted.safe) !== safe)
+        throw Error('stale predicted artifacts or wrong rehearsal actors');
+    // Lane removal + vesting vault V5 (contracts dfbe2b19): there is no lockVault input; the vesting vault is a line
+    // contract (`line.VestingVault`). A config or predicted file that still names `lockVault` predates V5: refuse it.
+    if (config.addresses?.lockVault !== undefined || predicted.lockVault !== undefined)
+        throw Error('stale predicted artifacts: lockVault is pre-V5 (the vesting vault is line.VestingVault)');
+    const vault = addr(predicted.line?.VestingVault);
+    if (vault === safe || vault === REHEARSAL_KEEPER)
         throw Error('stale predicted artifacts or wrong rehearsal actors');
     const quoteNames = config.quoteOrder.filter((q: string) => config.quotes[q]?.admitAtDeploy);
     if (quoteNames.length !== 5 || config.baskets?.length !== 2 || new Set(quoteNames).size !== 5)

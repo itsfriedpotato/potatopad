@@ -48,7 +48,7 @@ function rig(n: number, hook: (name: string, args: readonly unknown[], to: Addre
         if (name === 'epochInfo') return [0, 10n, [a(20)], [10000]] as T;
         return ({ creatorOfRecord: a(22), payeesOf: [a(20)], currentEpoch: 2n, isExcluded: false, pendingOf: 10n,
             // A launch with nothing else owed: zero budgets, no desk applications, a plain (kind 0) quote.
-            launchState: [0n, 0, 0, 0], bucketState: [0, 0, 0, 0n, 0n], bucketLevelsNow: [0n, 0n, 0n, 0n], laneBudget: 0n, minCrankRaw: 1n,
+            launchState: [0n, 0, 0, 0], bucketState: [0, 0, 0, 0n], bucketLevelsNow: [0n, 0n, 0n, 0n], laneBudget: 0n, minCrankRaw: 1n,
             owedTreasury: 0n, poolForfeitOwed: 0n, dividendSurplusOwed: 0n, poolManager: a(15), allocated: 0n, kind: 0, pending: 0n,
             routerFeesOwed: 0n } as Record<string, unknown>)[name] as T;
     };

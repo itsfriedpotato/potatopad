@@ -1,6 +1,7 @@
 /**
- * SOAK HARNESS ONLY. Every function and event of the committed Portal 9 ABI (keeper/abi/p9) that a soak
- * mock implements must have the same selector, inputs and outputs. A mock that drifted from the ABI
+ * SOAK HARNESS ONLY. Every function and event of the Portal 9 ABI the keeper speaks (the committed keeper/abi/p9
+ * plus the hand-written deltas of src/modules/p9/abi-delta.ts, until the regeneration window re-vendors abi/p9)
+ * that a soak mock implements must have the same selector, inputs and outputs. A mock that drifted from the ABI
  * would make the soak measure a keeper talking to a contract that does not exist.
  */
 import { readFileSync } from "node:fs";
@@ -8,10 +9,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { toFunctionSelector, toEventSelector } from "viem";
 import type { Abi, AbiFunction, AbiEvent, AbiParameter } from "viem";
+import { abis } from "../../src/modules/p9/abi.ts";
+import type { Contract } from "../../src/modules/p9/abi.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const ARTIFACT = JSON.parse(readFileSync(join(here, "../artifacts/SoakMocks.json"), "utf8")) as { contracts: Record<string, { abi: Abi; bytecode: `0x${string}` }> };
-const p9 = (name: string) => JSON.parse(readFileSync(join(here, `../../abi/p9/ArgusV6${name}.json`), "utf8")) as Abi;
+const p9 = (name: string) => abis[name as Contract];
 
 /** mock contract -> the ArgusV6 contracts whose surface it stands in for. */
 export const STANDS_IN_FOR: Record<string, string[]> = {

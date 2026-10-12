@@ -14,7 +14,6 @@ export const ACTION_EVENTS = {
     crank: { contract: 'LaneExecutor', events: ['Cranked', 'CrankSkipped'], groups: [0, 1] },
     crankBuy: { contract: 'LaneExecutor', events: ['Cranked', 'CrankSkipped'], groups: [0] },
     crankLiquidity: { contract: 'LaneExecutor', events: ['Cranked', 'CrankSkipped'], groups: [1] },
-    retryLock: { contract: 'LaneExecutor', events: ['Locked', 'LockDeferred'], silent: 'lockPending == 0' },
     pushTreasury: { contract: 'Escrow', events: ['TreasuryPushed', 'DividendSurplusPushed'] },
     claimDividendsFor: { contract: 'Escrow', events: ['DividendClaimed'] },
     claimCreator: { contract: 'Escrow', events: ['CreatorClaimed'] },
@@ -44,7 +43,6 @@ export function proveAction(input: ProofInput, status: string, logs: readonly Lo
         crank: ['token'],
         crankBuy: ['token'],
         crankLiquidity: ['token'],
-        retryLock: ['token'],
         claimDividendsFor: ['holder', 'caller'],
         claimCreator: ['token', 'payee', 'caller', 'leg'],
         claimCreatorEpoch: ['token', 'payee', 'caller', 'leg'],
@@ -104,7 +102,7 @@ export function proveAction(input: ProofInput, status: string, logs: readonly Lo
     };
     if (!matches.some(paid))
         return 'no-proof';
-    if (matches.some(m => m.name === 'LockDeferred' || m.name === 'BasketUnwrapFailed'))
+    if (matches.some(m => m.name === 'BasketUnwrapFailed'))
         return 'deferred';
     // Native sends deliberately do not revert; the booleans, not the presence of a log, prove payment.
     if (matches.some(m => m.name === 'NativeDustSwept' && (m.args.buybackPaid !== true || m.args.teamPaid !== true)))

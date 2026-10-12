@@ -15,9 +15,9 @@ console.log('GK15 driver population: seven existing quote/basket configuration t
 const a = (n: number) => ('0x' + (n + 65536).toString(16).padStart(40, '0')) as Address;
 function config() {
     const quotes = Object.fromEntries([1, 2, 3, 4, 5].map(i => [String(i), { address: a(i), admitAtDeploy: true }]));
-    return { chainId: 5042, addresses: { safe: a(10), keeper: REHEARSAL_KEEPER, lockVault: a(11) }, quoteOrder: Object.keys(quotes), quotes, baskets: [{ constituentAddresses: [a(1), a(2)] }, { constituentAddresses: [a(1), a(5)] }] };
+    return { chainId: 5042, addresses: { safe: a(10), keeper: REHEARSAL_KEEPER }, quoteOrder: Object.keys(quotes), quotes, baskets: [{ constituentAddresses: [a(1), a(2)] }, { constituentAddresses: [a(1), a(5)] }] };
 }
-function predicted() { return { chainId: 5042, safe: a(10), lockVault: a(11), portal: { address: a(12) }, line: Object.fromEntries(['LaneExecutor', 'FeeRouter', 'CreatorRegistry', 'TakeoverDesk', 'LineControl', 'QuoteRegistry'].map((n, i) => [n, a(20 + i)])) }; }
+function predicted() { return { chainId: 5042, safe: a(10), portal: { address: a(12) }, line: Object.fromEntries(['LaneExecutor', 'FeeRouter', 'CreatorRegistry', 'TakeoverDesk', 'LineControl', 'QuoteRegistry', 'VestingVault'].map((n, i) => [n, a(20 + i)])) }; }
 test('loopback binding and fresh seven-quote deployment artifacts fail closed', () => {
     for (const u of ['https://arc.drpc.org', 'http://localhost:8545', 'http://127.0.0.1:8545@evil.test', 'http://127.0.0.1:8545/?x=1', 'http://2130706433:8545', 'http://127.0.0.1:8545/path'])
         assert.throws(() => localUrl(u));
@@ -25,6 +25,11 @@ test('loopback binding and fresh seven-quote deployment artifacts fail closed', 
     assert.equal(deploymentBindings(config(), predicted(), '100').quotes.length, 5);
     assert.throws(() => deploymentBindings({ ...config(), addresses: { ...config().addresses, safe: REHEARSAL_KEEPER } }, predicted(), '100'));
     assert.throws(() => deploymentBindings(config(), { ...predicted(), safe: a(99) }, '100'));
+    // Lane removal / vault V5: a pre-V5 lockVault (config input or predicted) is refused; the vault must be a line contract.
+    assert.throws(() => deploymentBindings({ ...config(), addresses: { ...config().addresses, lockVault: a(11) } }, predicted(), '100'), /pre-V5/);
+    assert.throws(() => deploymentBindings(config(), { ...predicted(), lockVault: a(11) }, '100'), /pre-V5/);
+    assert.throws(() => deploymentBindings(config(), { ...predicted(), line: { ...predicted().line, VestingVault: undefined } }, '100'), /missing rehearsal address/);
+    assert.throws(() => deploymentBindings(config(), { ...predicted(), line: { ...predicted().line, VestingVault: a(10) } }, '100'), /wrong rehearsal actors/);
     assert.throws(() => deploymentBindings({ ...config(), baskets: [] }, predicted(), '100'));
 });
 test('identity is rechecked on every broadcast; wrong chain/client and mutable RPCs refuse', async () => {

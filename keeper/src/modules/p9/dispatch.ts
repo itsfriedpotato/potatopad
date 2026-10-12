@@ -17,7 +17,7 @@
  * Review round 1 (step 3b):
  *  - R1: a claim's proof names its caller (the planning wallet). `bind` rebinds an action to the lane that sends it
  *    (the lane's own final-gas preflight simulates it from that wallet), so claims spread over every idle lane.
- *  - R2 (design 8): actions that move the same pool or budget (`group`: a launch's cranks, lock retry and treasury
+ *  - R2 (design 8): actions that move the same pool or budget (`group`: a launch's cranks and treasury
  *    push; the router; the desk) go out one at a time: at most one per group in a pass, and none while one of the
  *    group is in flight in the journal (`groupPending`). Claims pay distinct holders or legs and are not grouped.
  *
