@@ -552,7 +552,7 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   | p8diff, integration, vault | 18 (+11 fork), 28, 41 | p8diff 3.70 GB, the largest |
   | fullline | 34 / 35 | `test_fork_BondLatchGasSweep_tailCost` FAILS (C10; deterministic, pre-existing since `37fa8810`); the invariant file 21 / 21 |
   | `test/ia`, 17 files | 45 / 45 | ≤ 2.22 GB |
-  | `test/deploy`, 5 files | 36 / 36 | `ToolingD1GateFork`: 1 fail in the run (the Safe's receipt not read from the RPC, as in (x)–(z)), 12 / 12 alone |
+  | `test/deploy`, 5 files | 37 / 37 | `ToolingD1GateFork`: 1 fail in the run (the Safe's receipt not read from the RPC, as in (x)–(z)), 12 / 12 alone |
   | **heavy** `ia/IA3DeployChecks.t.sol` (alone) | 59 / 59 | max RSS 6.47 GB, footprint 2.40 GB |
   | **heavy** `deploy/fork/ArgusV6DeployScripts.t.sol` (alone) | 8 / 8 | first run 7 / 8 (HTTP 429), 60 s, retry 8 / 8; max RSS 5.50 GB |
   | tooling: deploy-config, eventscan, replay, audit-log | 217 / 220, 45, 6, 11 | the 3 stale verify_batch tests (regeneration window) |
