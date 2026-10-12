@@ -350,3 +350,47 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   contract unchanged (PartsFactory 22,930).
 - **Scope:** not pushed; no predictions, pins, ABIs, deploy scripts (but the wiring rename in `Portal9PortalStage.sol`),
   tools, keeper, site or spec changed; root `SESSION_LOG.md` untouched.
+
+## 2026-10-12 (y) — Vesting vault: test hardening (fee-constant guard proven, full-line split with the dev lock) and V4 mutants
+
+- **Branch:** `portal9/vesting-vault` from `14be5a68`, not pushed. Test files and mutation records only: `src/`,
+  `script/`, `tools/`, keeper, site and spec untouched. Commits: `05299dc` full-line split, `e742707` V4 mutants, this
+  log. Foundry 1.7.1, Mac Mini 16 GB.
+- **Part A (no commit, nothing to change):** `test_R_HOOK_2b_noOtherFeeConstantInSrc` (`62700e5`, byte loop → `vm.split`)
+  is not weakened. The file walk is unchanged; the old `_count` counted overlapping matches, the new one non-overlapping
+  ones, which agree for every needle that cannot overlap itself (none of the four can; measured equal on all 51 `src/`
+  files). Six plants, each run alone, each FAILED and passed again once removed (`src/` clean after): `BASE_FEE_BPS`
+  and `MIN_FEE_PIPS` constants and a `FEE_PIPS` comment in `ArgusV6Fees.sol`; a second `constant MIN_FEE_BPS` / `MAX_FEE_BPS`
+  in a new `src/libraries/plant/` file; a second `MAX_FEE_BPS` comment in `ArgusV6VestingVault.sol`; the one
+  `MIN_FEE_BPS` definition no longer matching (defs 1 != 2).
+- **Part B (`05299dc`):** the full-line invariant fixture is split: `FullLineHandler` (new
+  `test/fullline/FullLineInvariantHandler.sol`, 55,121 bytes runtime, with the three probes) holds every action and
+  ghost; `ArgusV6FullLineInvariantTest` keeps `setUp` and every invariant (313,194 bytes, was 357,122) and deploys the
+  handler by artifact (`deployCode`), so neither embeds the other. No internal compiler error (42 s, 2.3 GB). Actions
+  moved verbatim (`external` → `internal`; fuzz entries `router` / `basket` renamed `routerOp` / `basketOp`, they now
+  clash with state names); every I-1…I-18 assertion is the same statement reading `h.`; the fixture checks the
+  handler's 19 copied address constants against its own. L0 carries a 50% dev lock (30 daily tranches after 1 day),
+  L4 100% (one unlock after 7 days); new actions: `release` / `releaseMany` (with an unknown id, or both locks) by any
+  fuzzed caller, twice weighted, and a 1-7 day warp. The three VV invariants run in the same campaign;
+  `ArgusV6FullLineDevLockInvariant.t.sol` is folded in (deleted). 32 × 100 (ci 512 × 500 unchanged),
+  fail-on-revert: 21 / 21, 0 reverts. Releases over all 32 runs (temporary counter, not committed): seed 0x1, L0 75
+  paying releases (295.9M tokens), L4 28 (each the full 69.78M); seed 0x2a, L0 84 (346.4M), L4 32.
+- **Part C (`e742707`):** X35 / X36 (lane removal) killed. New lists in `docs/portal9/audit/mutation/vesting-vault/`
+  (this window could not change `tools/`; run by the unmodified runner pointed there, `README.md`): `vault.json` 58
+  mutants, 57 killed, 1 equivalent (VV6); `devlock.json` 17 (Portal / LaunchMath dev lock + P23 re-anchored as P23r),
+  17 killed. The first vault pass left 8 survivors, all test gaps (no `src/` bug), each killed after new or stronger
+  tests in `test/vault/ArgusV6VestingVault.t.sol`: the reentrancy tests assert `ReentrancyGuardReentrantCall` (VV55-58;
+  new nested `releaseMany` and `sweep` tests), effects before the transfer seen from the token hook (VV11), an empty
+  `releaseMany` emits nothing (VV18), `checkSchedule`'s overflow pre-check and END rule with tranches (VV48, VV53).
+  `RESULTS.md` in the summary format. `make mutate-check` still fails on G37 (stale since the lane-removal base) and
+  `portal` P23 (stale since `81ff841`'s rename): both in `tools/`, left for a window that may change it.
+- **Final run** (one group or file at a time, default profile, fork suites on `ARC_RPC_URL`): p1a 99, p1b 58, p1c 44,
+  p1d 67, p2a 41, p2b 90, p3 39, p4a 41, p4b 36, p4c 8, p8diff 18, fullline 35, integration 28, vault 41 (+3),
+  `test/ia` 17 files 45, `test/deploy` 5 files 37: **727 passed, 0 failed**. `ToolingD1GateFork`: first run 2 fails
+  (the RPC could not return the Safe's creation receipt, as in (x)), 12 / 12 on one retry (12 s later, not 60). Not run
+  (heavy, window 3): `ArgusV6DeployScripts.t.sol`, `IA3DeployChecks.t.sol`.
+- **Sizes:** a fresh contracts-only build at HEAD and one of `14be5a68`'s `src/` (`git archive`): all 79 `src/`
+  artifacts byte-identical (runtime and init); Portal 21,234, LaunchMath 13,041, VestingVault 5,460, PartsFactory 22,930.
+- **Noted, not changed:** `actTryLaunch`'s paused launch carries the set-up's 1-hour deadline, so after the first warp
+  a refusal may be the deadline's, not the pause's (I-13 holds either way; pre-existing).
+- **Scope:** not pushed; no predictions, pins or ABIs regenerated; root `SESSION_LOG.md` untouched.
