@@ -11,8 +11,10 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 ///      `accrueQuoteReward` (the hook's accrual entry, R-HOOK-6; Portal 8's name kept), `bindHook`'s fifth parameter
 ///      `lineControl` (R-TOK-5 reads `LineControl.dexFactories`), `locker`, `vault`, `lineControl`, `isExcluded`,
 ///      `eligibleSupply`. `consumeClaim` keeps the Portal 8 parameter (holder).
-///      `vault` (lane removal, 2026-10-10): the dev-supply vesting vault's slot (the design's §C, PENDING); excluded at
-///      launch, so locked tokens earn no dividends and leave `eligibleSupply`.
+///      `vault`: the line's `ArgusV6VestingVault` (`PortalWiring.vestingVault`, wiring slot 7; deployed in stage A by
+///      CREATE2 with the Safe as its only privileged address, the surplus sweeper). It holds the optional partial dev
+///      lock of the opening buy (§5 step 12) and any later lock of this token. Excluded at launch (§5 step 6, ruling
+///      E2), so locked tokens earn no dividends and leave `eligibleSupply`; transfers in and out are untaxed.
 interface IArgusV6Token is IERC20 {
     // ---------------------------------------------------------------- bindings (R-TOK-6, §5 step 7)
     function hook() external view returns (address); // read by the lane executor (R-EX-1)
