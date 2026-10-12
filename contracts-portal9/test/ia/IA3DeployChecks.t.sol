@@ -349,10 +349,18 @@ contract IA3DeployChecksTest is Test {
         "Portal9: the Safe's own code is not the config proxyCodeHashes entry of its singleton's version - not a SafeProxy (V-A-02)";
     bytes internal singletonCode; // IA3MockSafeSingleton's runtime, etched at every stand-in singleton address
     uint256 internal nProxies;
+    /// @dev The committed config's JSON: every `_cfg` config carries it as `c.json`, as `_loadConfig` would. The gate
+    ///      reads the JSON itself after the address checks (Tooling D1 I9b `_requireFresh`: `.measuredAtBlock`;
+    ///      DEPLOY-12 `_requireProductionRun`: `._standIns`), so an in-memory config without it reverted in
+    ///      `vm.parseJsonUint("")` before any Safe check could pass (16 tests, since d6027722).
+    string internal committedJson;
 
     function setUp() public {
         vm.chainId(ArcK.CHAIN_ID); // (j): the gate pins Arc mainnet's chain id
-        vm.roll(23_926_200); // Tooling D1 I9b: the gate refuses a stale config; these offline tests sit at its measuredAtBlock
+        committedJson = vm.readFile(string.concat(vm.projectRoot(), DEPLOY_DIR, "portal9-deploy-config.json"));
+        // Tooling D1 I9b: the gate refuses a stale config; these offline tests sit at its measuredAtBlock (read, so a
+        // re-measured config needs no edit here).
+        vm.roll(vm.parseJsonUint(committedJson, ".measuredAtBlock"));
         h = new IA3DeployHarness();
         assertEq(
             keccak256(PROXY_141), 0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c, "v1.4.1 proxy"
@@ -393,6 +401,7 @@ contract IA3DeployChecksTest is Test {
     ///      infrastructure addresses are Arc's (`Portal9ArcConstants`), with stand-in code etched where code is wanted.
     function _cfg(address safe) internal returns (Portal9Cfg memory c) {
         address code = address(new IA3NotASafe());
+        c.json = committedJson; // the gate's JSON reads (setUp); every address below overrides the file's nulls
         vm.etch(ArcK.CREATE2_DEPLOYER, code.code);
         vm.etch(ArcK.POOL_MANAGER, code.code);
         vm.etch(ArcK.POSITION_MANAGER, code.code);
