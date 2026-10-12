@@ -829,11 +829,19 @@ export class RpcPool {
     const active = this.#eps.filter((e) => e.state === "active" && now >= e.rateLimitedUntil);
     const weak = new Map(active.map((ep) => [ep, this.#weak(ep, method, now)]));
     const eps = [...active].sort((a, b) => Number(weak.get(a)) - Number(weak.get(b)) || a.priority - b.priority);
+    // KEEP-36: the whole call honours the RPC deadline; each endpoint gets at most what is left of it. An endpoint not
+    // asked before the deadline has not answered (so a requireAll negative stays inconclusive).
+    const deadline = now + this.#deadlineMs;
     for (const ep of eps) {
       if (!o.requireAll && weak.get(ep) && healthyAnswered > 0 && now - (ep.weakProbeAt.get(method) ?? 0) < WEAK_PROBE_MS) continue;
+      const left = deadline - this.#now();
+      if (left <= 0) {
+        attempts.push({ endpoint: ep.label, cls: "timeout", message: "not asked: the call deadline passed" });
+        continue;
+      }
       if (weak.get(ep)) ep.weakProbeAt.set(method, now);
       try {
-        const r = await this.#once(ep, method, params);
+        const r = await this.#once(ep, method, params, { timeoutMs: Math.max(1, Math.min(this.#timeoutMs, left)) });
         if (r !== null && r !== undefined && o.accept && !o.accept(r)) {
           attempts.push({ endpoint: ep.label, cls: "bad-body", message: `malformed ${method} answer` });
           this.#log.warn("rpc malformed answer", { method, endpoint: ep.label });

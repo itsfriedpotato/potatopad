@@ -112,6 +112,8 @@ try {
                     onAccessListUnsupported: () => raiseAlert(store, log, `rpc:access-list-degraded:${cfg.chainId}`, "critical",
                     { note: "no RPC endpoint serves eth_createAccessList; gas bounds now use a padded eth_estimateGas with no EIP-2930 warm-list correction. assertExecutable still re-checks at the final gas limit. Restore an endpoint that serves eth_createAccessList." }, Date.now()) }),
                 lease: new WalletLease(store, cfg.chainId, signer.address, { ttlMs: cfg.sender.leaseTtlMs }), journal: new Journal(store, cfg.chainId), gate, log,
+                // KEEP-75: a cancel of a switched-off module's nonce needs only the global switch (send.json send:true, SEND=1).
+                cancelGate: signGate,
                 options: { dropMs: cfg.sender.dropMs, confirmDepth: cfg.sender.confirmDepth }, semanticVerifiers: { ops: nativeTopupVerifier, ...(p8 ? { p8: p8.verifier } : {}), ...(p9 ? { p9: p9.verifier } : {}) } });
             // B-3: registered before open(), so a failed open is released on the way out.
             lanes.push(lane);

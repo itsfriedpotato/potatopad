@@ -1,5 +1,6 @@
 import { decodeFunctionResult, encodeFunctionData, parseAbi } from "viem";
 import type { Address, Hex } from "viem";
+import { AllEndpointsFailed } from "./errors.ts";
 export interface ReadRpc {
     request(method: string, params: unknown[]): Promise<unknown>;
 }
@@ -43,6 +44,10 @@ export class MulticallReader {
                     break;
                 }
                 catch (e) {
+                    // KEEP-36: the request's own failover already spent the RPC deadline; retrying would multiply
+                    // it. Only a quick malformed or partial answer is retried.
+                    if (e instanceof AllEndpointsFailed)
+                        throw e;
                     last = e;
                 }
             }

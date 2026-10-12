@@ -184,3 +184,42 @@ test('KEEP-32: a P9 fee bump whose final-gas re-check cannot run (simulateV1 out
         assert.match(JSON.parse(stuck!.payload).why, /re-check unavailable/);
     } finally { rig.close(); }
 });
+test('KEEP-75: a module switched off in send.json does not wedge the shared lane: its pending row becomes a cancel, the lane then serves other modules', async () => {
+    const { rig, chain, clock } = await sim();
+    try {
+        let p9On = true;
+        const verifier = { ...p9Verifier, async preflight() { /* proves */ } };
+        const lane = await rig.lane(0, { options: { dropMs: 1, maxRebroadcasts: 0 }, semanticVerifiers: { p9: verifier, ops: nativeTopupVerifier },
+            gate: (m: string) => m !== 'p9' || p9On, cancelGate: () => true });
+        const sent = await lane.submit(p9Action('crankBuy', A, [T], 'buy', { token: T }));
+        if (sent.status !== 'submitted') throw Error('submit');
+        chain.mempool.clear();
+        p9On = false; // the runbook's Portal 9 rollback
+        clock.advance(1000);
+        await lane.tick();
+        const rows = rig.journal.byAction(sent.actionId);
+        assert.equal(rows.length, 2, 'the switched-off work was not re-signed: its nonce got a cancel');
+        assert.equal(rows[1]!.kind, 'cancel');
+        assert.ok(rig.store.db.get("SELECT 1 FROM alerts WHERE key LIKE 'module-off-cancel:%'"), 'announced');
+        chain.mine();
+        clock.advance(1000);
+        await lane.tick();
+        const next = await lane.submit(nativeTopup(('0x' + '55'.repeat(20)) as Address, 1n));
+        assert.equal(next.status, 'submitted', 'the lane serves the other modules again');
+    } finally { rig.close(); }
+});
+
+test('KEEP-75: with no cancelGate (or global SEND off) a switched-off module\'s row still waits: nothing is signed', async () => {
+    const { rig, chain, clock } = await sim();
+    try {
+        let p9On = true;
+        const lane = await rig.lane(0, { options: { dropMs: 1, maxRebroadcasts: 0 }, semanticVerifiers: { p9: { ...p9Verifier, async preflight() {} } }, gate: (m: string) => m !== 'p9' || p9On });
+        const sent = await lane.submit(p9Action('crankBuy', A, [T], 'buy', { token: T }));
+        if (sent.status !== 'submitted') throw Error('submit');
+        chain.mempool.clear();
+        p9On = false;
+        clock.advance(1000);
+        await lane.tick();
+        assert.equal(rig.journal.byAction(sent.actionId).length, 1);
+    } finally { rig.close(); }
+});

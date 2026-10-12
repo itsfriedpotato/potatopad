@@ -167,6 +167,12 @@ export interface LaneDeps {
   lease: WalletLease;
   /** The kill switch, read live (maySend). */
   gate: (module: string) => boolean;
+  /**
+   * KEEP-75: may this lane sign and send a CANCEL at all (global SEND on, the lane's own service allowed)? A pending row
+   * of a module switched off in send.json is then filled with a cancel instead of wedging the lane every module shares.
+   * Absent: such a row waits (the pre-KEEP-75 behaviour).
+   */
+  cancelGate?: () => boolean;
   log?: Logger;
   now?: () => number;
   options?: Partial<LaneOptions>;
@@ -424,7 +430,7 @@ export class Lane {
   async #broadcast(id: number): Promise<JournalRow> {
     const { journal, pool, log } = this.#d;
     const row = journal.get(id)!;
-    if(!this.#d.gate(row.module) || !this.#d.lease.held())return row;
+    if(!this.#sendGate(row) || !this.#d.lease.held())return row;
     // A-2: recorded BEFORE the raw leaves the process. A crash between the send and the record below
     // leaves an attempt with no recorded broadcast, and that row can never be written off as dropped.
     const priorAttempts = journal.noteSendAttempt(id);
@@ -791,10 +797,17 @@ export class Lane {
         return;
       }
     }
-    if (!this.#d.gate(newest.module) || this.#halted || !lease.held()) return;
+    // KEEP-75: a module switched off in send.json does not wedge the lane: its pending work is not re-sent (that would
+    // defeat the switch), its nonce is filled with a cancel when sending is otherwise on (cancelGate).
+    const switchedOff = !this.#d.gate(newest.module);
+    if (this.#halted || !lease.held() || (switchedOff && !(this.#d.cancelGate?.() ?? false))) return;
     // A-6/E-2, A-1: work that is quarantined now, or that newer work for the same target superseded
     // (a re-opened inclusion whose work was planned again), is never sent again: a cancel fills the nonce.
-    let cancel = this.#mustCancel(newest);
+    let cancel = switchedOff || this.#mustCancel(newest);
+    if (switchedOff && newest.kind !== "cancel")
+      raiseAlert(this.#d.store, log, `module-off-cancel:${journal.chainId}:${this.wallet}:${nonce}`, "warn",
+        { nonce, module: newest.module, kind: newest.kind, hash: newest.hash, note: "this module is switched off in send.json; its pending transaction is not re-sent, the nonce is filled with a cancel so the lane serves the other modules" },
+        now, { event: true });
     // Step 3b (found by the reorg soak): a re-opened inclusion is re-sent only if its work still applies on the
     // canonical chain. A reorg can orphan the work itself (the accrual it claimed), and its same raw would then land
     // as a no-op. Work that no longer applies fills its nonce with a cancel instead (the gap must still be filled,
@@ -803,7 +816,7 @@ export class Lane {
       log.warn("a re-opened inclusion's work no longer applies; its nonce is filled with a cancel instead of the same raw", { nonce, hash: newest.hash });
       cancel = true;
     }
-    if (cancel && group.every((r) => r.send_attempts === 0 && r.broadcasts === 0) && journal.writeOff(newest.id, "quarantined or superseded before any broadcast attempt", { unsent: true })) {
+    if (cancel && group.every((r) => r.send_attempts === 0 && r.broadcasts === 0) && journal.writeOff(newest.id, switchedOff ? "module switched off before any broadcast attempt" : "quarantined or superseded before any broadcast attempt", { unsent: true })) {
       // Review round 1 (H1): it never left the process, so no cancel (and no fee bump) is needed.
       this.stats.dropped++;
       log.warn("quarantined or superseded work discarded before it was ever sent", { nonce, hash: newest.hash });
@@ -887,6 +900,12 @@ export class Lane {
     this.stats.rebroadcasts++;
     this.#d.log.info("rebroadcast same raw", { nonce: row.nonce, hash: row.hash, broadcasts: row.broadcasts });
     await this.#broadcast(row.id);
+  }
+
+  /** KEEP-75: the gate for one row: the module's, except a cancel of a switched-off module's nonce (cancelGate). */
+  #sendGate(row: { module: string; kind: string }): boolean {
+    if (this.#d.gate(row.module)) return true;
+    return row.kind === "cancel" && (this.#d.cancelGate?.() ?? false);
   }
 
   async #preflight(action: Action, gas: bigint): Promise<void> {
@@ -982,7 +1001,7 @@ export class Lane {
       throw e;
     }
     if (!this.#renewLease()) return;
-    const signed = await signer.sign({ nonce, to, data, value, gas: g, gasPrice: bumped },()=>this.#d.gate(newest.module));
+    const signed = await signer.sign({ nonce, to, data, value, gas: g, gasPrice: bumped },()=>this.#sendGate({ module: newest.module, kind }));
     if (!this.#d.lease.held()) return;
     const id = journal.insert({
       wallet: this.wallet, nonce, hash: signed.hash, raw: signed.raw, targets: JSON.parse(newest.targets) as string[],
