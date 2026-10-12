@@ -1,0 +1,362 @@
+# Argus Portal 9: decisions tree
+
+- **Date:** 2026-10-12 (session (aa)). **Branch:** `portal9/vesting-vault`. **Spec:** v2.30
+  (`ARGUS_PORTAL9_PRD_FINAL_v2.30_2026-10-12.md`).
+- **What this is.** Every decision recorded in [`DECISIONS_REGISTER.md`](DECISIONS_REGISTER.md) (all 198 entries), grouped by
+  area and by the register's own sub-headings, with its status today; then the open items the register does not carry
+  (§6). Generated from the register's entry headings, tag lines and "Recorded." lines: **where this file and the register
+  differ, the register wins** (and the register yields to the file it cites). Ruling IDs (E1…E20, G1…, I1, I8c, N1) are
+  in the titles; spec v2.30 §0.22 A maps them.
+- **Columns.** *Decider*: the register's "who" (M = owner; M✓B = M confirmed the builder's choice; B = builder default,
+  not reviewed by M; P = Potato; OPEN = no decision yet). *Date*: the first date the entry states (its tag line, else
+  "M, <date>", else any date in it); "not stated" when it gives none. *Recorded*: the entry's own "Recorded." line
+  (shortened) and the register ID. *Status*: decided, superseded / closed, or **OPEN** with its owner.
+- **G2, G3, G3b, G3c, G4, G6, G7, G8 / SITE-3, P1, K2, S1–S4:** M named these; their texts are not in the repo, so they
+  appear as IDs with "M to supply" (DR-C-68…DR-C-71; §6).
+
+## Counts
+
+| Area | Entries | Decided | Superseded / closed | Open, by owner |
+|---|---|---|---|---|
+| Contracts | 89 | 81 | 3 | M 5 |
+| Deploy tooling | 31 | 30 | 0 | Potato 1 |
+| Keeper | 13 | 11 | 0 | M 2 |
+| Site | 30 | 29 | 0 | dev team 1 |
+| Ops | 35 | 28 | 1 | M 1, M + dev team 1, Potato 3, dev team 1 |
+| **total** | **198** | **179** | **4** | M 8, M + dev team 1, Potato 4, dev team 2 |
+
+"Decided" includes entries whose decision stands while an input or build item it names is pending; those say so in their status.
+
+## 1. Contracts
+
+### Fees, revenue and Safe economics
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-C-01 | 80/20 FeeRouter split, Safe-adjustable 0–100% | M | not stated | `SPEC:649` (§1 item 10); R-FR-2 / R-FR-3 `SPEC:1620-1628`; `SPEC:58` (§0 item 10, v2.10); deploy value pinned at 8,000 (`RB:72`); register DR-C-01 | decided |
+| DR-C-02 | buybackWallet is the existing ARGUS dev wallet, a hot EOA | M | not stated | `SPEC:1629`; `RB:64`; `ACL:141` (PH-6); register DR-C-02 | decided |
+| DR-C-03 | Platform (treasury) share 30%, Safe-adjustable 0–70%, new launches only | M | not stated | `SPEC:645` (§1 item 6); R-LC-2 `SPEC:1189`; deploy value pinned at 3,000 (`RB:72`); register DR-C-03 | decided |
+| DR-C-04 | Launch fee 0 at deploy | M | not stated | `RB:72`; spec §10 step 4; register DR-C-04 | decided |
+| DR-C-05 | V6 surcharge cap omits Portal 8's base fee | M✓B | not stated | `SPEC:258` (§0.11 Q9(a)); register DR-C-05 | decided |
+
+### Pricing and quotes
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-C-06 | Price venue kinds are open; the Safe registers a kind with its reader | M | not stated | `SPEC:1228-1234` (v2.10); register DR-C-06 | decided |
+| DR-C-07 | Quote symbol check is exact bytes; lookalikes allowed | M | not stated | `SPEC:788` (v2.10); register DR-C-07 | decided |
+| DR-C-08 | Price-read gas cap 150,000 per pool, Safe-settable 150,000–500,000 (floor 120,000 until Delta D1) | M | 2026-10-08 | `SPEC:1262-1271` (v2.11, dev review C23); register DR-C-08 | decided |
+| DR-C-09 | Two-pool pricing rule; USDC-paired pools only; v4 per-read liquidity check | M | not stated | `SPEC:1246-1252` (v2.10), `SPEC:1241`, `:1196-1197` (v2.9). IA1 Q3: the two-pool band is a sanity check, not a manipulation defence (`SPEC:381`); register DR-C-09 | decided |
+| DR-C-10 | A route holds at most one current-price pool | M | not stated | `SPEC:364` (IA1-002, Low, fixed); register DR-C-10 | decided |
+| DR-C-11 | Withdrawn venue stops new registrations only; revocation is reversible | M | not stated | `SPEC:1220-1222`, `:1145-1147` (v2.10); register DR-C-11 | decided |
+| DR-C-12 | Instant price-pool changes and one shared bond price per quote (DEC-7, DEC-8) | M | not stated | `SPEC:2269-2270` (decided v2.6, before the build; listed because §0.10 Q2–Q3 rely on instant admission); register DR-C-12 | decided |
+
+### Launch, Portal and build
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-C-13 | One-signature launch: EIP-3009 for USDC, Permit2 witness for others; Permit2 ships in v1 | M | 2026-10-06 | `SPEC:56` (§0 item 8), `SPEC:886-904` (v2.11, dev review C22), `SPEC:429` (§0.18 item 3, M, 2026-10-06). Deadline, maximum and witness details: …; register DR-C-13 | decided |
+| DR-C-14 | Deployer is an explicit constructor argument | M | not stated | `SPEC:88` (Q-D1); register DR-C-14 | decided |
+| DR-C-15 | Compiler and build settings frozen line-wide | M | not stated | `SPEC:89` (§0.5 "Compiler"), `SPEC:2157-2158` (§10 step 5), `SPEC:365` (IA3-003); register DR-C-15 | decided |
+| DR-C-16 | Launch gas: target ≤ 12M typical, hard limits 12.5M typical and 15M worst | M | not stated | `SPEC:90` (Q-D7), `SPEC:215` (R11c Q2), `SPEC:412` (§0.17: IA-M2 typical 12,016,053, 16,053 over the target and 483,947 under the hard limit; …; register DR-C-16 | decided |
+| DR-C-17 | ArgusV6LaunchMath stays a deployed, linked library; PartsFactory not split | M | not stated | `SPEC:91-92` (Q-D8, PartsFactory), `SPEC:53` (§0 item 5). Deploy procedure: DR-D-16; register DR-C-17 | decided |
+| DR-C-18 | Launch parts are reserved line-wide; wiring cross-check widened | M | not stated | `SPEC:99` (Q-D10), `SPEC:93` (Q-D2), `SPEC:94` (Q-D3), `SPEC:143` (Q-R8-7); register DR-C-18 | decided |
+| DR-C-19 | Builder-named functions, events and errors become spec once merged | M | not stated | `SPEC:19-21` (v2.9). The lists: `docs/portal9/PORTAL9_P0_REPORT.md` §5 (line 177), `PORTAL9_P1A_REPORT.md` §8 (384), `PORTAL9_P1A_FIXES.md` §2 …; register DR-C-19 | decided |
+| DR-C-20 | Off-chain MUSTs are excluded from the contract requirement check | M | not stated | `SPEC:2215-2217` (v2.9); register DR-C-20 | decided |
+
+### Tokens, escrow and dividends
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-C-21 | ESCROW-03 fixed: the token excludes its own address from dividends | M | not stated | `SPEC:251` (§0.11 Q2); register DR-C-21 | decided |
+| DR-C-22 | Flash-loan dividend fix: inflow from excluded addresses is deny-by-default | M | not stated | `SPEC:359` (IA2-003, High), `SPEC:413` (§0.17); register DR-C-22 | decided |
+| DR-C-23 | Storage change on `ArgusV6Token.isExcluded` (bool → uint8), flagged for Potato | M | not stated | `docs/portal9/audit/IA_R2_REPORT.md` §10 Q6 and M's answers (`:292-296`). Not in spec v2.26 or v2.27; register DR-C-23 | decided |
+| DR-C-24 | Identity carry per identity; donation share to the router; zero claims succeed | M | not stated | `SPEC:1129-1131` (Q-B4), `:1059-1063` (Q-B7, FQ-B4), `:876-877` (Q-B6), `:1051-1052` (Q-B9), `:1009-1010` (Q-B10); all v2.11–v2.12; register DR-C-24 | decided |
+| DR-C-25 | Closed-epoch payee is Safe-recoverable | M | not stated | `SPEC:1132-1136`, `:1294-1295` (v2.11 Q-B5, Q-B3); register DR-C-25 | decided |
+| DR-C-26 | HOOK-11 clamp edge accepted | M | not stated | `SPEC:277` (R15b Q4); spec §15; register DR-C-26 | decided |
+
+### Hook, lanes, crank and lock
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-C-27 | Donations refused by the hook; the locker settles both signs | M | not stated | `SPEC:358` (IA1-001 = IA3-001, Critical), `SPEC:414` (§0.17); register DR-C-27 | decided |
+| DR-C-28 | Crank numbers final | M | not stated | `SPEC:61` (§0 item 12), `SPEC:177`, `SPEC:194` (Q-C9), `SPEC:2263` (DEC-1); register DR-C-28 | decided |
+| DR-C-29 | One bucket level per group; the griefer property stated as measured | M | not stated | `SPEC:173` (Q-B2 / F-1), `SPEC:186` (Q-C1); supersedes Q-1 (`SPEC:120`); Q-2 stands, extended by Q-B1; register DR-C-29 | decided |
+| DR-C-30 | Attack acceptance thresholds | M | not stated | `SPEC:174` (Q-B3), `SPEC:187-188` (Q-C2, Q-C3). Pacing of ~1 BUY crank per 545–600 blocks at 1%/1% with a deep backlog is accepted (`SPEC:175`, …; register DR-C-30 | decided |
+| DR-C-31 | The liquidity gate is the only JIT defence | M | not stated | `SPEC:176` (Q-B6); register DR-C-31 | decided |
+| DR-C-32 | Liquidity swap share computed at the planned post-swap price | M | not stated | `SPEC:123` (Q-4); register DR-C-32 | decided |
+| DR-C-33 | Blocklisted escrow: cranks revert, no executor change | M | not stated | `SPEC:268` (R14 Q1), `SPEC:304` (R18 Q2); spec §15 (AR-5); register DR-C-33 | decided |
+| DR-C-34 | Opening-buy recipient is inflow for the rest of the launch transaction | M | not stated | `docs/portal9/audit/IA_R2_REPORT.md` §10 Q7 (answer at `:295`). **Not found** in spec v2.25 / v2.26 (inconsistency 6); covered generically by …; register DR-C-34 | decided |
+| DR-C-35 | Permissionless `retryLock`; one lock vault for Portal 9's life | M | 2026-10-10 | `SPEC:124` (Q-5), `SPEC:126` (Q-7); register DR-C-35 | superseded (DR-C-67, DR-D-31) |
+| DR-C-36 | Audit proceeds on the placeholder vault interface; the vault is a scoped delta review | M | 2026-10-10 | `SPEC:44` (§0 item 1, DEC-4 `SPEC:2266`), `SPEC:255` (§0.11 Q6), `SPEC:373` (IA3-008). Deploy gate: DR-OPS-04; register DR-C-36 | superseded (DR-C-67) |
+
+### Takeover desk (CTO) and creator registry
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-C-37 | Desk bounds: 10 pending applications per token; setter bounds | M | not stated | `SPEC:109` (Q-P2B-1), `SPEC:111` (Q-P2B-3), `SPEC:161` (Q-P3-9); register DR-C-37 | decided |
+| DR-C-38 | A 10% holder can block a CTO by re-applying | M | not stated | `SPEC:378` (IA2 Q4); register DR-C-38 | decided |
+| DR-C-39 | A callable creator-of-record contract keeps its launch safe from takeover | M | not stated | `SPEC:377` (IA2 U-2, Q5); register DR-C-39 | decided |
+| DR-C-40 | DEC-2 sub-defaults built as written | M | not stated | `SPEC:69` (§0 item 15), `SPEC:2264` (DEC-2); register DR-C-40 | decided |
+| DR-C-41 | Payout request binds the expected wallet | M | not stated | `SPEC:361` (IA2-001, Medium). A request is valid through `requestedAt + 7 days` inclusive (`SPEC:1351`, v2.12 Q-P2A-9); register DR-C-41 | decided |
+
+### Identity claims
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-C-42 | Signer set empty at deploy; 2 ≤ threshold ≤ n ≤ 7; required before the final unpause | M | not stated | `SPEC:158` (Q-P3-6), `SPEC:157` (Q-P3-5), `SPEC:372` (IA3-006), `SPEC:1476`. Who holds the keys: DR-OPS-01; register DR-C-42 | decided |
+| DR-C-43 | Carry moves by claim right; `migrateTokens` Safe-only; `bind` refuses a migrated key | M | not stated | `SPEC:153-155` (Q-P3-1…3), `SPEC:163`. Supersedes v2.12 FQ-B1's escrow entry (`SPEC:1522-1526`); register DR-C-43 | decided |
+| DR-C-44 | No Portal pre-check for a migrated-away identity key | M | not stated | `SPEC:214` (R11c Q1); spec §15; register DR-C-44 | decided |
+| DR-C-45 | `MAX_TOKENS_PER_CLAIM` 50 | M | not stated | `SPEC:162` (Q-P3-10), `SPEC:217` (R11c Q4); register DR-C-45 | decided |
+
+### Baskets and the Zap
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-C-46 | Baskets are fixed-quantity; at most 3 constituents | M | not stated | `SPEC:68` (§0 item 14, v2.14), `SPEC:208`, `SPEC:540` (§0.20, v2.28). **Reason (measured, v2.28, DR-C-51).** A griefed one-call basket bond …; register DR-C-46 | decided |
+| DR-C-47 | `setBasketFactory` is Safe-only and one-shot; only the FeeRouter's is validated | M✓B | not stated | `SPEC:200` (R12 Q1), `SPEC:362` (IA2-002); register DR-C-47 | decided |
+| DR-C-48 | No v4 constituent legs in v1; USDC/ARGUS Zap sells deliver constituents; Zap buys not limited | M | not stated | `SPEC:205` (R12 Q6), `SPEC:376` (IA2 U-1), `SPEC:430` and `SPEC:452` (§0.18 item 4, Q-26-1). Stale text at `SPEC:1939` until v2.27 (inconsistency …; register DR-C-48 | decided |
+| DR-C-49 | Zap trust and stray tokens; no fallback for a blocklisted router | M | not stated | `SPEC:206` (R12 Q7), `SPEC:320` (R16a Q6), `SPEC:204` (R12 Q5), `SPEC:360` (IA2-004); register DR-C-49 | decided |
+| DR-C-50 | Built but not in the spec: escrow binds IdentityClaims; transient callback flag | M✓B | 2026-10-07 | `docs/portal9/PORTAL9_P1B_REPORT.md:279-297`; no spec text until v2.27, which records both as built (§5 step 7, R-ESC-2; §0.19 item 16; …; register DR-C-50 | decided |
+| DR-C-51 | The basket cap stays 3 (measured griefed); the path to 4 is written down | M | 2026-10-07 | `SPEC:540` (§0.20 item 1, the measured table and "Path to 4"), `SPEC:208` (§0.8 cap row); `docs/portal9/reports/BASKET_CAP_MEASUREMENT_2026-10-07.md`; register DR-C-51 | decided |
+| DR-C-52 | A griefed price route counts as a worst-case launch, live routes as typical | M | 2026-10-07 | `SPEC:562` (§0.20 item 3), `SPEC:598`, `SPEC:2083` (§9.2). Measured at 3 constituents: griefed typical shape 12,924,710; griefed worst case …; register DR-C-52 | decided |
+| DR-C-53 | F1: the price-read guard reserves no gas for the bond write (closed (u): on-chain 150,000 floor) | M | 2026-10-08 | `SPEC:563` (§0.20 item 4), `SPEC:603`, `SPEC:623` (Q-28-1), `SPEC:1321` (R-QR-7), `SPEC:2296` (§13); the report §0 F1; register DR-C-53 | closed (I5, DR-C-08) |
+
+### Delta D1 and owner rulings through 2026-10-10 (session (u), spec v2.29 §0.21)
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-C-54 | Hook bond-read reserve 186,000 (I14) | M | 2026-10-08 | `DELTA_D1` row 2 and "I14" (`7c1b5a3c`); spec v2.29 §0.21 item 1b, R-MCAP-7, I-16; register DR-C-54 | decided |
+| DR-C-55 | `wire` requires its ten addresses to be distinct (I8a) | M | not stated | `DELTA_D1` row 3 (`a4348c84`); spec v2.29 §0.21 items 1c, 7; register DR-C-55 | decided |
+| DR-C-56 | Checked cast on the seed and opening buy (I8b) | M | 2026-10-09 | `DELTA_D1` row 4, "I8b detail" (`c47c17b7`); spec v2.29 R-POR-5; register DR-C-56 | decided |
+| DR-C-57 | One Safe correction of a DEX factory's venue kind (I8d, option E) | M | 2026-10-09 | `DELTA_D1` row 5 (`e0bfeecb`); spec v2.29 R-LC-3, §7; register DR-C-57 | decided |
+| DR-C-58 | LineControl paused at construction (I9) | M | not stated | `DELTA_D1` row 6 (`2903b1d8`); `TOOLING_D1` item 6; spec v2.29 R-LC-1, §5 step 0, §10 step 3; register DR-C-58 | decided |
+| DR-C-59 | IDENTITY launches cannot be taken over, by the current payout mode (I11) | M | 2026-10-08 | `DELTA_D1` row 7 (`f5a8913a`); spec v2.29 §3, R-CTO-3. **Follow-up.** The site should not offer "apply for takeover" on an IDENTITY launch (site …; register DR-C-59 | decided |
+| DR-C-60 | EURC and ARGUS TWAP-only; never a v4 route next to two TWAPs (PRICE-1) | M | 2026-10-08 | `TOOLING_D1` item 8 (`adcd894`); `RB` §1 "Price sources"; spec v2.29 R-QR-3, R-QR-4; register DR-C-60 | decided |
+| DR-C-61 | The non-payee creator-of-record dead end is accepted (I3) | M | not stated | Spec v2.29 §0.21 item 3, R-CR-1b, §15. Related: DR-C-40; register DR-C-61 | decided |
+| DR-C-62 | FEES-7 and FEES-4 accepted as Low / Info and skipped | M | 2026-10-07 | Spec v2.29 §0.21 item 5, §15; register DR-C-62 | decided |
+| DR-C-63 | I7: bond-latch timing accepted as a risk; no `confirmBond()` | M | 2026-10-10 | Spec v2.29 §0.21 item 8, R-MCAP-7, §9.1 I-15, §13 I7, §15 "Live-USD bond"; register DR-C-63 | decided |
+| DR-C-64 | The lock lane is removed; the vault becomes an optional dev-supply lock (done: v2.29 lane, v2.30 vault) | M | 2026-10-10 | Spec v2.29 §0.21 item 9; a "PENDING REDESIGN (owner, 2026-10-10)" note at the top of each lock-lane / R-LV-1 / DEC-4 section. The lane sections …; register DR-C-64 | decided |
+
+### Vesting vault and the dev lock (session (aa), spec v2.30 §0.22)
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-C-65 | Vault scope: an optional dev-supply lock at launch, and a general-purpose vesting vault | M | 2026-10-10 | Spec v2.30 §0.22 A2; §6.13 (R-VV-1…R-VV-13); `VAULT_AND_LANE_REMOVAL_DESIGN.md` header; register DR-C-65 | decided |
+| DR-C-66 | A lock's beneficiary is fixed forever at lock time | M | 2026-10-10 | Spec v2.30 §0.22 A3; R-VV-2; §15 "Fixed beneficiary"; register DR-C-66 | decided |
+| DR-C-67 | G1: this line builds the vault; Redbullish out | M | 2026-10-12 | Spec v2.30 §0.22 A (G1); §0.1 item 1; §6.13; §12; §13 DEC-4. Supersedes DR-C-35's and DR-C-36's "Redbullish builds the vault" and DR-OPS-04's …; register DR-C-67 | decided |
+| DR-C-68 | G2 (ruled by M; text not in the repo) | M | not stated | Spec v2.30 §0.22 A, D (C5); register DR-C-68 | **OPEN: ruling text** (M) |
+| DR-C-69 | G3 (ruled by M; text not in the repo) | M | not stated | Spec v2.30 §0.22 A, D (C5); register DR-C-69 | **OPEN: ruling text** (M) |
+| DR-C-70 | G3b (ruled by M; text not in the repo) | M | not stated | Spec v2.30 §0.22 A, D (C5); register DR-C-70 | **OPEN: ruling text** (M) |
+| DR-C-71 | G3c (ruled by M; text not in the repo) | M | not stated | Spec v2.30 §0.22 A, D (C5); register DR-C-71 | **OPEN: ruling text** (M) |
+| DR-C-72 | E1: a Portal size pass first, measured (R-POR-12's margin) | M | 2026-10-11 | Spec v2.30 §0.22 A (E1), R-POR-12; `SESSION_LOG.md` (x); `4181b9f`; register DR-C-72 | decided |
+| DR-C-73 | E2: no dividends while locked; the vault is in every launch's exclusion set | M | 2026-10-11 | Spec v2.30 §0.22 A (E2), R-VV-12, R-TOK-4; register DR-C-73 | decided |
+| DR-C-74 | E3: the dev lock's beneficiary is `openingBuyRecipient`; in the vault's own `lock`, zero = `msg.sender` | M | 2026-10-11 | Spec v2.30 §0.22 A (E3), R-VV-2, R-VV-13; register DR-C-74 | decided |
+| DR-C-75 | E4: a fixed beneficiary that becomes unusable is accepted, and disclosed | M | 2026-10-11 | Spec v2.30 §0.22 A (E4); §15 "Fixed beneficiary"; register DR-C-75 | decided |
+| DR-C-76 | E5: no top-up; every lock is a new id | M | 2026-10-11 | Spec v2.30 §0.22 A (E5), R-VV-2; register DR-C-76 | decided |
+| DR-C-77 | E6: no extend | M | 2026-10-11 | Spec v2.30 §0.22 A (E6), R-VV-2; register DR-C-77 | decided |
+| DR-C-78 | E7: anyone may release; it always pays the fixed beneficiary | M | 2026-10-11 | Spec v2.30 §0.22 A (E7), R-VV-5, R-VV-6, §15; register DR-C-78 | decided |
+| DR-C-79 | E8: the schedule limits | M | 2026-10-11 | Spec v2.30 §0.22 A (E8), R-VV-3; `V5.md` §2.4; register DR-C-79 | decided |
+| DR-C-80 | E9: no schedule pre-check in the Portal (variant 1c) | M | 2026-10-11 | Spec v2.30 §0.22 A (E9), §5 step 3, §15 "Late schedule refusal"; register DR-C-80 | decided |
+| DR-C-81 | E10 OVERRIDDEN: a partial dev lock | M | 2026-10-11 | Spec v2.30 §0.22 A (E10), §5 step 12, R-POR-2, R-VV-13; (x); `81ff841`; register DR-C-81 | decided |
+| DR-C-82 | E11: the schedule is relative to inclusion, recorded as absolute | M | 2026-10-11 | Spec v2.30 §0.22 A (E11), R-VV-2; register DR-C-82 | decided |
+| DR-C-83 | E12 AMENDED: `OpeningBuy` unchanged by a dev lock | M | 2026-10-11 | Spec v2.30 §0.22 A (E12), R-POR-9, R-VV-10, R-VV-13; register DR-C-83 | decided |
+| DR-C-84 | E13: no on-chain per-token lock index; a paginated per-beneficiary index | M | 2026-10-11 | Spec v2.30 §0.22 A (E13), R-VV-9; register DR-C-84 | decided |
+| DR-C-85 | E14: no on-chain identity check of the vault in `wire`; the checker pins it | M | 2026-10-11 | Spec v2.30 §0.22 A (E14), R-POR-11; `V5.md` §2.4; `b10654b`; register DR-C-85 | decided |
+| DR-C-86 | E16: `bucketState` returns a 4-tuple | M | 2026-10-11 | Spec v2.30 §0.22 A (E16); `LANE_REMOVAL.md` §1; `077f682`; register DR-C-86 | decided |
+| DR-C-87 | E17: DELTA_D1's I1 is moot; I8c is OPEN | M | 2026-10-12 | Spec v2.30 §0.22 A (E17) and "E17: I1 and I8c"; `DELTA_D1.md` "NOT in this delta"; register DR-C-87 | **decided (I1 moot); OPEN: I8c** (M) |
+| DR-C-88 | E18: `PortalWiring.lockVault` renamed `vestingVault`, same position (slot 7) | M | 2026-10-11 | Spec v2.30 §0.22 A (E18), R-POR-11; `81ff841`; register DR-C-88 | decided |
+| DR-C-89 | E20: the vault's name is `ArgusV6VestingVault` | M | 2026-10-11 | Spec v2.30 §0.22 A (E20); register DR-C-89 | decided |
+
+## 2. Deploy tooling
+
+### Deploy tooling
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-D-01 | The deploy tooling is the only supported path (tool-first rule) | M | 2026-10-07 | M, 2026-10-07: `RB:14-29` and §3 (`RB:133-163`); `ACL:246-254` (entry (k)); commit `9cf4d29d`. **This reading confirmed by M, 2026-10-07 (n)** …; register DR-D-01 | decided |
+| DR-D-02 | J-R2-SC accepted: forge never verifies `safeCreationTx` (superseded (u): the forge gate verifies it, I6) | M | 2026-10-08 | `ACL:176` (row J-R2-SC), `ACL:246-248`; `RB:23-25`. M, 2026-10-07; register DR-D-02 | decided |
+| DR-D-03 | Canary path trusts the predicted line on a direct forge run | M | not stated | `ACL:256-259` (entry (k), correcting (j)'s wording); `RB:26-29`; register DR-D-03 | decided |
+| DR-D-04 | The forge gate pins Arc's known values from one source | M | 2026-10-06 | M, 2026-10-06 (j) ruling 1: `ACL:169`, `:173`, `:175`, `:270-275`; `RB:87-106`; commits `50f0ccbe`, `77e8f3b3`, `f39d6f95`, `dd6e3509`, `0d9884a9`; register DR-D-04 | decided |
+| DR-D-05 | Measured values are not pinned; M's diff review is the control | B | not stated | `RB:95-97`; register DR-D-05 | decided |
+| DR-D-06 | Config freshness: `measuredAtBlock` at most 170,000 blocks old | M | 2026-10-06 | M, 2026-10-06 (j) ruling 3: `RB:73`; `ACL:170`, `:276-277`; register DR-D-06 | decided |
+| DR-D-07 | teamWallet may equal the Safe | M | 2026-10-06 | M, 2026-10-06 (j) ruling 2: `RB:65`; `ACL:170`, `:276`; register DR-D-07 | decided |
+| DR-D-08 | The cold identity key is checked; the two hot keys are not compared to the Safe owners | M | 2026-10-06 | M, 2026-10-06 (j) ruling 4: `RB:67`; `ACL:170`, `:278`. Hot keys: `RB:67` ("The two hot signer keys are not compared to the Safe's owners"); register DR-D-08 | decided |
+| DR-D-09 | Role separation for keeper, canary trader and deployer | M | not stated | `RB:60`, `RB:69-70`; `ACL:310` ((i) Low 14); `docs/portal9/audit/IA_R3_REPORT.md:294`, `:468`, `:668` (M's IA-R3b/c answers); register DR-D-09 | decided |
+| DR-D-10 | Audit binding: the tool runs only at the audited commit | B | 2026-10-06 | `RB:74`; `docs/portal9/audit/PRE_HANDOFF_DELTA_2026-10-06.md` (PH-2); register DR-D-10 | decided |
+| DR-D-11 | RPC rules for the deploy | M | 2026-10-08 | `RB:66`; register DR-D-11 | decided |
+| DR-D-12 | Safe checks fail closed; IA3-005 accepted without a measured pre-fix red | M | not stated | `SPEC:363` (IA3-005), `SPEC:432` (§0.18 item 6), `SPEC:416` (§0.17: creation verification, nonce, two RPC scans mandatory); v1.5.0 and the …; register DR-D-12 | decided |
+| DR-D-13 | Null addresses refuse; canary roles refuse only at the canary | M | not stated | `SPEC:238` (R12b Q6), `SPEC:342` (R17d Q3); register DR-D-13 | decided |
+| DR-D-14 | Every off-chain consumer takes addresses from the predicted file | M | 2026-10-06 | `SPEC:433` (§0.18 item 7, M, 2026-10-06); runbook extension `RB:222-223`; register DR-D-14 | decided |
+| DR-D-15 | Bundle structure | M | not stated | `SPEC:284-288`, `:288` (R17 Q1–Q4, Q6, Q8); register DR-D-15 | decided |
+| DR-D-16 | Linked Portal build; Etherscan inputs generated, not committed | M | not stated | `SPEC:144` (Q-R8-10), `SPEC:287` (R17 Q5), `SPEC:292` (R17 Q12); register DR-D-16 | decided |
+| DR-D-17 | Canary order: one Safe transaction per canary launch | M | not stated | `SPEC:303` (R18 Q1); register DR-D-17 | decided |
+| DR-D-18 | Canary seed tolerance 5% and allowance reset | M | not stated | `SPEC:323-325` (R17c Q1–Q3); register DR-D-18 | decided |
+| DR-D-19 | Canary roles and funding | M | not stated | `SPEC:305` (R18 Q3), `SPEC:327` (R17c Q5), `SPEC:340-341` (R17d Q1–Q2); register DR-D-19 | decided |
+| DR-D-20 | Canary buys use `amountOutMinimum` 0 (superseded (u): quote less 1%) | B | 2026-10-08 | `docs/portal9/audit/PRE_HANDOFF_DELTA_2026-10-06.md` §3 (Low 10); register DR-D-20 | decided |
+| DR-D-21 | A reverted canary batch: 12.2 while `nonce()` is 3; after a launch, the runbook §6.3 procedure | M | 2026-10-07 | `RB` §6.3, §6 and §8 ("A canary batch reverts"); `ACL:253-254` (the earlier rule). **Confirmed by M, 2026-10-07 (p):** the rebuild (step 3), a …; register DR-D-21 | decided |
+| DR-D-22 | Change control during the deploy | M | not stated | `RB:148-158`; `ACL:251-252`; register DR-D-22 | decided |
+| DR-D-23 | Rehearsal on a local Arc fork, re-run before mainnet, with the real keeper | M | not stated | `SPEC:289`, `:289`, `:306`, `:326-327`; `RB:702-725`; `ACL:293-296`; register DR-D-23 | decided |
+| DR-D-24 | Logged deploy-tooling Lows | B | 2026-10-06 | `docs/portal9/audit/PRE_HANDOFF_DELTA_2026-10-06.md` §3; `ACL:282-285`, `:313-317`; register DR-D-24 | decided |
+| DR-D-25 | Verify-batch tool and anchor sheet; owners and threshold from the config (DEPLOY-1..4) | M | 2026-10-08 | `TOOLING_D1` item 9 (`029fcd6`); spec v2.29 §10 step 4; register DR-D-25 | decided |
+| DR-D-26 | The Portal 8 treasury Safe is never team or buyback (DEPLOY-5..8); the add-on check is open | M | not stated | `TOOLING_D1` item 10 (`f489e1a`), "Open items"; spec v2.29 R-FR-3, §10 step 4; register DR-D-26 | **decided; OPEN: the add-on check** (Potato (address and type), then the dev team) |
+| DR-D-27 | Broadcasting through `tools/portal9-broadcast` (DEPLOY-10..15) | M | 2026-10-08 | `TOOLING_D1` item 12 (`fb2f551`); spec v2.29 §10 steps 5–6; register DR-D-27 | decided |
+| DR-D-28 | Stage B is re-runnable (I9c) | M | not stated | `TOOLING_D1` item 5 (`a029de8`); spec v2.29 §10 step 2; register DR-D-28 | decided |
+| DR-D-29 | The price-read cap and TWAP windows are pinned (DEPLOY-17) | M | not stated | `TOOLING_D1` item 7 (`0304971`); spec v2.29 R-QR-3, §10 step 4; register DR-D-29 | decided |
+| DR-D-30 | No paid RPC key in committed reports or config (DEPLOY-9) | M | not stated | `TOOLING_D1` item 11 (`af82179`); register DR-D-30 | decided |
+| DR-D-31 | E15: the vault is deployed in stage A by CREATE2 with the Safe; `N_LINE` 17; the `lockVault` input removed | M | not stated | Spec v2.30 §0.22 A (E15), §10 step 3 item 4; `V5.md` §2.1–§2.3; `b10654b`; register DR-D-31 | decided |
+
+## 3. Keeper
+
+### Keeper
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-K-01 | O-15: sign every Portal 9 send at `KEEPER_MAX_GAS` | M | 2026-10-06 | M, 2026-10-06 (h): `HO:371-379` (§A item 1); `AS2:398` (O-15 is the audit's optimisation ID, not a Global Keeper PRD open item), `AS2:696`; register DR-K-01 | decided |
+| DR-K-02 | `eth_simulateV1` at the exact signed gas is the mandatory P9 preflight | B | not stated | `HO:176-189`; `[KFIX]` `keeper/src/core/rpc/pool.ts:1126-1132`; audit fix D-3 (`AS2`); register DR-K-02 | **decided; OPEN: the `eth_call` fallback rule (DR-K-13)** (M (owner)) |
+| DR-K-03 | The 4th reorg recovery of one subject within 60 min is refused | M | 2026-10-06 | M, 2026-10-06 (h): `HO:387-389`, `HO:278`; `AS2:700`. The alert-outlives-cause gap (H-2) was fixed by the builder on 2026-10-07 …; register DR-K-03 | decided |
+| DR-K-04 | Reorg quarantine (H22a, H22c) and how it is cleared | M | 2026-10-06 | M, 2026-10-06 (b), (c), (d): `HO:575-578`, `:587-597`, `:602-612`; L-R2-1 and bulk behaviour `HO:838`; register DR-K-04 | decided |
+| DR-K-05 | H14: the mempool-conflict check is best-effort | M | 2026-10-06 | M, 2026-10-06: `HO:579-581`; register DR-K-05 | decided |
+| DR-K-06 | Finalized-block pin deferred until the paid endpoint is measured | M | 2026-10-06 | M, 2026-10-06 (c): `HO:594`; `AS2:637`; register DR-K-06 | decided |
+| DR-K-07 | Gas price ceiling and fee bump | B | not stated | `HO:120`; audit K-1 (`HO:639-641`); register DR-K-07 | decided |
+| DR-K-08 | Step-3b results accepted as they are | M | 2026-10-06 | M, 2026-10-06 (h): `HO:380-386` (§A item 2); `AS2:697-699`; register DR-K-08 | decided |
+| DR-K-09 | Keeper behaviour the spec relies on | M | not stated | `SPEC:268` (R14 Q1), `SPEC:175` (Q-B4), `SPEC:222` (R10c Q3); register DR-K-09 | decided |
+| DR-K-10 | Portal 8 failover crank off; optional P9 bond refresh off | B | not stated | `HO:534` (H12), `:864`; `GKPRD:478` (O5); register DR-K-10 | decided |
+| DR-K-11 | Logged keeper Lows | B | not stated | `AS2` §9 (`:629-638`); `HO` §B.1; A-4: `AS2:547`, `:671`; register DR-K-11 | decided |
+| DR-K-12 | Which document governs the keeper | M | 2026-10-07 | `GKPRD` line 384 (§7.4: it replaces §8.4); spec v2.27 §0.19 answer 5 and the note at §8.4's head (session (n)). Inconsistency 8, resolved; register DR-K-12 | decided |
+| DR-K-13 | The keeper's `eth_call` fallback versus spec §8.4 (open) | OPEN | not stated | register DR-K-13 | **OPEN** (M (owner)) |
+
+## 4. Site
+
+### Indexes
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-S-01 | Q1: a halted index is cleared only by the halt-clear tool | M | 2026-10-06 | M, 2026-10-06 (d): `PR144k:613-628`; `SL:439-443`; register DR-S-01 | decided |
+| DR-S-02 | Q2: optional second endpoint before an index halts | M | 2026-10-06 | M, 2026-10-06 (d): `PR144k:630-637`; `ark-web/tools/portal9-indexer/endpoints.ts`; register DR-S-02 | decided |
+| DR-S-03 | Q3: the events API stays public, with caps | M | 2026-10-06 | M, 2026-10-06 (d): `PR144k:639-662`. Whether M set the default numbers or the builder did: not recorded; register DR-S-03 | decided |
+| DR-S-04 | Readers refuse a stale index | B | not stated | `ark-web/lib/portal9IndexHalt.ts:51-53`; register DR-S-04 | decided |
+| DR-S-05 | A reorg behind the checkpoint halts the index; no rewind | B | 2026-10-06 | Site PR body (c) (`outputs/argus/PR144_BODY_2026-10-06c.md:45-46`); register DR-S-05 | decided |
+| DR-S-06 | "Every Portal 9 event" = the 106 events the Portal 9 contracts emit | B | 2026-10-06 | Site PR body (c) (`outputs/argus/PR144_BODY_2026-10-06c.md:19`, `:40-42`, `:95`); register DR-S-06 | decided |
+
+### Identity claims and the claim monitor
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-S-07 | Claim states; Claimable is the live `owedTo` | M | 2026-10-06 | M, 2026-10-06 (e): `SL:499-500`; `PR144k:534-549` (three states; "Dust claim" was added in (g), DR-S-14); batching …; register DR-S-07 | decided |
+| DR-S-08 | Signer services are out of scope for #144; signer-log reconciliation disabled | M | 2026-10-06 | M, 2026-10-06 (e): `SL:498`; `PR144k:532`; `ark-web/lib/portal9SignerLogs.ts:9`, `:34-35`; register DR-S-08 | decided |
+| DR-S-09 | The claim monitor is event-only and sends no alerts | M | 2026-10-06 | M, 2026-10-06 (e): `SL:501-504`; `PR144k:561-580`; `ark-web/lib/portal9ClaimMonitor.ts:168-178`; register DR-S-09 | decided |
+| DR-S-10 | Large-claim threshold keyed by quote token, off unless set | M | 2026-10-06 | M, 2026-10-06 (f): `CLM:34`; `ark-web/lib/portal9ClaimMonitor.ts:205-206`; `PR144k:471-474`; register DR-S-10 | decided |
+| DR-S-11 | Change-near-claim window 600,000 blocks | M | 2026-10-06 | M, 2026-10-06 (f): `ark-web/lib/portal9ClaimMonitor.ts:203-204`; `CLM:35`; `PR144k:476-481`; register DR-S-11 | decided |
+| DR-S-12 | Monitor access: bearer token; JSON is bearer-only | M | 2026-10-06 | M, 2026-10-06 (f) and (h): `CLM:33`, `:61-63`; `ark-web/integrations/README.md:26`; `PR144k:482-489`; register DR-S-12 | decided |
+| DR-S-13 | Operator login: httpOnly cookie; limiter never locks out; page off by default | M | 2026-10-06 | M, 2026-10-06 (g) cookie, (h) limiter, (e) page flag: `CLM:40-75`; `PR144k:303-317`; `ark-web/DEPLOYING.md:180`; register DR-S-13 | decided |
+| DR-S-14 | "Claimed" = the contract's `claimedFrom` | M | 2026-10-06 | M, 2026-10-06 (g): `CLM:85-114`; `ark-web/lib/portal9ClaimMonitor.ts:126-131`, `:156-160`; `PR144k:330-345`; register DR-S-14 | decided |
+
+### Trading and launch UI
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-S-15 | No relayer in v1 | M | 2026-10-06 | `SPEC:428` and `SPEC:435-446` (§0.18 item 2, M, 2026-10-06); site PR body (b) (`outputs/argus/PR144_BODY_2026-10-06b.md:51-52`); register DR-S-15 | decided |
+| DR-S-16 | Gas figures are estimates; estimate after the typed-data signature | M | 2026-10-06 | `SPEC:427` (§0.18 item 1); site PR body (b) (`outputs/argus/PR144_BODY_2026-10-06b.md:50`); register DR-S-16 | decided |
+| DR-S-17 | Trading UI: slippage 0.1–10% (default 1%), 60 s quote life | M✓B | 2026-10-06 | `SPEC:431` (§0.18 item 5); builder choice in (b), kept by M in (c) (`outputs/argus/PR144_BODY_2026-10-06c.md:58`); …; register DR-S-17 | decided |
+| DR-S-18 | Zap address from configuration pinned to the manifest | M | 2026-10-06 | M, 2026-10-06 (c): `PR144k:666-669`; `ark-web/DEPLOYING.md:176`; register DR-S-18 | decided |
+| DR-S-19 | Trading builder defaults | B | 2026-10-06 | Site PR body (b) (`outputs/argus/PR144_BODY_2026-10-06b.md:16`, `:30-31`) and (f) (`PR144k:441-455`); `ark-web/lib/portal9Trade.ts:388`; register DR-S-19 | decided |
+| DR-S-20 | Feature flags default off | B | not stated | `PR144k:675-686`; `ark-web/DEPLOYING.md:160-180`; register DR-S-20 | decided |
+| DR-S-21 | The site shows the decoded launch details before a permit signature | M | 2026-10-06 | `SPEC:382` (IA1 Q4); register DR-S-21 | decided |
+
+### CTO monitor
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-S-22 | CTO monitor deferred to a follow-up PR | M | 2026-10-06 | M, 2026-10-06 (h) "DEFERRED" (`ark-web/tools/portal9-cto-monitor/README.md:3`); M, 2026-10-07 follow-up PR (`ACL:255`); register DR-S-22 | decided |
+| DR-S-23 | CTO monitor design decided; "buy monitor" dropped | M | 2026-10-06 | M, 2026-10-06 (h): `ark-web/tools/portal9-cto-monitor/README.md:5-11`; register DR-S-23 | decided |
+
+### Integrations
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-S-24 | DefiLlama: forfeits stay under holder dividends | M | 2026-10-06 | M, 2026-10-06: `ark-web/integrations/README.md:23`; register DR-S-24 | decided |
+| DR-S-25 | DefiLlama: the 80% buyback leg is ProtocolRevenue | M | 2026-10-06 | M, 2026-10-06: `ark-web/integrations/README.md:24`; register DR-S-25 | decided |
+| DR-S-26 | Integrations: basket valuation; local only; GeckoTerminal unverified | M | not stated | `ark-web/integrations/README.md:5`, `:27`, `:58-60`; register DR-S-26 | decided |
+
+### Site risks accepted or open
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-S-27 | Residual site Lows logged, not fixed | B | 2026-10-06 | `ark-web/PORTAL9_SITE_PRE_HANDOFF_AUDIT_2026-10-06.md` §4. Not shown to M one by one (as far as the record shows); register DR-S-27 | decided |
+| DR-S-28 | No server log line or error response carries a secret | M | not stated | `PR144k:12-58` ("New in this push (k, part 2)"), `PR144k:101-103`; register DR-S-28 | decided |
+| DR-S-29 | A claim signed with the cold identity key is an anomaly; the claim monitor must flag it | M | 2026-10-07 | register DR-S-29 | **decided; OPEN: the monitor's cold-key flag (follow-up PR)** (the dev team (site follow-up PR)) |
+
+### Vesting vault UI (session (aa))
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-S-30 | E19: what the site shows for the vault | M | not stated | Spec v2.30 §0.22 A (E19); design E19; register DR-S-30 | decided; not built (PR #144) |
+
+## 5. Ops
+
+### Ops
+
+| ID | Decision | Decider | Date | Recorded | Status |
+|---|---|---|---|---|---|
+| DR-OPS-01 | Identity signers, option A: one service holds 2 of 3 keys; the third is cold | M | 2026-10-06 | M, 2026-10-06: `RB:67` (§1 row 9); `decisions.md:81`; `docs/portal9/SESSION_LOG.md` (i); cold-key checks: (j) ruling 4 (DR-D-08); register DR-OPS-01 | **decided as written (option A); OPEN: under the owner's review (v2.29)** (M) |
+| DR-OPS-02 | The X / GitHub verification in front of the signing service is Potato's | M | 2026-10-06 | M, 2026-10-06: `RB:78-80`; `decisions.md:81`; register DR-OPS-02 | **decided (Potato's); OPEN: details pending** (Potato) |
+| DR-OPS-03 | Portal 1–8 treasury forwarding is post-deploy | M✓B | 2026-10-07 | `RB:567-573`, `RB:620-646`; `ACL:366-367`; register DR-OPS-03 | decided |
+| DR-OPS-04 | No deploy without the lock vault | M | 2026-10-10 | `SPEC:44`; `RB:68`. See DR-C-35, DR-C-36; register DR-OPS-04 | superseded (DR-D-31) |
+| DR-OPS-05 | Treasury key holders are Potato inputs | B | not stated | `RB:76` (§1 row 18); register DR-OPS-05 | **decided; OPEN: the inputs** (Potato) |
+| DR-OPS-06 | Canary sell-back by hand, to the 12.1 funder | M | 2026-10-06 | `SPEC:343` (R17d Q4); M, 2026-10-06 (g) by hand and (i) the funder: `RB:300-302`, `:341-378`; `decisions.md:82`; register DR-OPS-06 | decided |
+| DR-OPS-07 | Sell-back parameters | B | not stated | `RB:325-388`; register DR-OPS-07 | decided |
+| DR-OPS-08 | The trade panel's sell path is driven once by hand after deploy | M | 2026-10-06 | M, 2026-10-06: `RB:401-405` (§6.2); `decisions.md:82`. **Spec v2.27** §10 step 6 (§0.19 item 10); register DR-OPS-08 | decided |
+| DR-OPS-09 | Liquidity floors: 25% of the 7-day median L for every pool | M | not stated | `SPEC:233` (R12b Q1); register DR-OPS-09 | decided |
+| DR-OPS-10 | ~~Five quotes at deploy; XAUM and GBPA not admitted~~ Seven quotes at deploy (u) | M | 2026-10-07 | `SPEC:234-235`, `SPEC:242`; register DR-OPS-10 | decided |
+| DR-OPS-11 | TWAP windows, `minCrankRaw` and the window test | M | not stated | `SPEC:237`, `SPEC:239`; `SPEC:59` (§0 item 10b); register DR-OPS-11 | decided |
+| DR-OPS-12 | Standard baskets USDC/EURC and USDC/ARGUS, $1 unit | M | not stated | `SPEC:236` (R12b Q4); register DR-OPS-12 | decided |
+| DR-OPS-13 | No verification service; Etherscan by hand (DEC-6) | M | not stated | `SPEC:67` (§0 item 13, v2.12), `SPEC:2268`; register DR-OPS-13 | decided |
+| DR-OPS-14 | X and GitHub at launch; other providers later (DEC-5) | M | not stated | `SPEC:70`, `SPEC:2267`; register DR-OPS-14 | decided |
+| DR-OPS-15 | Portal 8's attest module must be disabled now | M | not stated | `SPEC:76` (§0 item 17); register DR-OPS-15 | decided |
+| DR-OPS-16 | The root `SESSION_LOG.md` is frozen | M | 2026-10-06 | M, 2026-10-06: `CLAUDE.md`, `AGENTS.md`; `decisions.md:83`; `[SITE]` `ark-web/integrations/README.md:25`; register DR-OPS-16 | decided |
+| DR-OPS-17 | CI shape | M | not stated | `SPEC:278` (R15b Q5), `SPEC:281` (R15b Q8), `SPEC:336` (R16d Q1), `SPEC:344` (R17d Q5), `SPEC:371` (IA3-004); runner …; register DR-OPS-17 | decided |
+| DR-OPS-18 | QuickNode Enterprise is the production RPC | P | 2026-10-06 | Potato, recorded by M, 2026-10-06: `HO:14-15`; register DR-OPS-18 | decided |
+| DR-OPS-19 | Railway with 24 GB as the keeper host | P | 2026-10-06 | Potato, recorded by M, 2026-10-06: `HO:14-15`; register DR-OPS-19 | decided |
+| DR-OPS-20 | Keeper cutover: shadow first, then Global-only | M | 2026-10-07 | `[KFIX]` `keeper/docs/CUTOVER_RUNBOOK.md` at `c683d1e3` (committed on `codex/argus-gk5-handoff-fixes`, 6 commits ahead of `3d9ed679`; on GitHub …; register DR-OPS-20 | decided |
+| DR-OPS-21 | 72 h `KEEPER_SEND=0` run before `KEEPER_SEND=1` | M | 2026-10-07 | `HO:234`, `:722`; `GKPRD:441`; `[KFIX]` `keeper/docs/CUTOVER_RUNBOOK.md` §A.1–§A.2 at `c683d1e3` (what each window must show: the comparison …; register DR-OPS-21 | decided |
+| DR-OPS-22 | Keeper volume bootstrap mode | B | not stated | `HO:20-62`; register DR-OPS-22 | decided |
+| DR-OPS-23 | Keeper signing lanes: 16 keys, not one | M | not stated | `HO:744` (row H2). **Departs from** spec §8.4 "one signing key per service" (`SPEC:1992`); register DR-OPS-23 | decided |
+| DR-OPS-24 | Keeper alerting: webhook required, kill switch, dead-man monitor | B | not stated | `HO:240-264`, `:750`; register DR-OPS-24 | decided |
+| DR-OPS-25 | Keeper operator scripts in the image; the Docker check in CI | M | 2026-10-07 | `HO:598-599`, `:613-615`, `:445-447`; required checks `HO:138-139`; register DR-OPS-25 | decided |
+| DR-OPS-26 | OPS-M2: the four index runners run inside `argus-web` | M | 2026-10-06 | M, 2026-10-06 (j): `[SITE]` `ark-web/DEPLOYING.md:188-217`; `ark-web/railway.json:5`; `ark-web/tools/portal9-service/start.sh`; register DR-OPS-26 | decided |
+| DR-OPS-27 | Supervisor and Railway defaults for the site | B | not stated | `[SITE]` `ark-web/tools/portal9-service/config.ts`; `ark-web/DEPLOYING.md:208-276`; register DR-OPS-27 | decided |
+| DR-OPS-28 | Site sizing and the index RPC | B | 2026-10-07 | `[SITE]` `ark-web/DEPLOYING.md:284-319` ((k), measured 2026-10-07); register DR-OPS-28 | decided |
+| DR-OPS-29 | Proxy hops for the per-caller limiter | M | not stated | `[SITE]` `ark-web/lib/apiGuard.ts:77-91`; `ark-web/DEPLOYING.md:324-385`; `PR144k:142-145`; register DR-OPS-29 | decided |
+| DR-OPS-30 | R3-M4 accepted: several IPv4 addresses can fill the global page cap | B | 2026-10-06 | `[SITE]` `ark-web/PORTAL9_SITE_PRE_HANDOFF_AUDIT_2026-10-06.md:77`; `ark-web/lib/portal9PageGuard.ts`; register DR-OPS-30 | decided |
+| DR-OPS-31 | The existing `argus-keeper` Railway service's start command | OPEN | 2026-10-07 | `PR144k:173`; `[SITE]` `ark-web/tools/portal9-service/start.sh:10-18`; `POTATO_HANDOFF.md` (b) item 5; register DR-OPS-31 | **OPEN: a Potato input** (Potato) |
+| DR-OPS-32 | PR #143 is merged with a merge commit, not a squash | M | 2026-10-07 | `POTATO_HANDOFF.md` (a) "Merge method"; spec v2.27 §0.19 answer 1; register DR-OPS-32 | decided |
+| DR-OPS-33 | ID-2: rotate the identity signer set before any unpause after an incident | M | not stated | Spec v2.29 §0.21 item 6, R-ID-3, §8.2. The runbook text is to follow in the next runbook edit (not changed in (u)); register DR-OPS-33 | **decided; OPEN: the runbook text (not yet written)** (the dev team (docs)) |
+| DR-OPS-34 | The EURC canary's dev-lock tokens follow the canary sell-back rule (a gap OPEN) | M | 2026-10-12 | Spec v2.30 §0.22 A (N1), D (C3); spec §10 step 6; runbook §6.1, 12.12; register DR-OPS-34 | **decided; OPEN: the sell-back mechanics for the Safe's tokens** (M (ruling), the dev team (code)) |
+| DR-OPS-35 | The EURC canary carries the dev lock; 12.1 funds its opening buy before 12.2 | B | not stated | Spec v2.30 §0.22 B (V5), §10 step 6; `V5.md` §2.6; runbook 12.1, 12.2, 12.6, 12.11; `b10654b`; register DR-OPS-35 | decided |
+
+## 6. Open items the register does not carry
+
+| Item | Area | Status | Owner | Why it matters | Where recorded |
+|---|---|---|---|---|---|
+| Bring the branch chain (`portal9/delta-decided` … `portal9/vesting-vault`) into PR #143 and push this window's commits | ops | OPEN | M | none of D1, the lane removal or the vault is on a PR | `POTATO_HANDOFF.md` (0) |
+| The regeneration window: predicted addresses (17 line + Portal), `.anvil` bundles and sidecars, the SafeTx anchor sheet, the rehearsal fixture and log; the init-code hashes the v2.30 NatSpec edit moved | deploy tooling | OPEN | the dev team, then M (DEPLOY-15 approval) | every address, bundle and anchor is stale until then; verify_batch's 3 stale tests | spec v2.30 §0.22 D (C1); `V5.md` §8 |
+| Approve the regenerated config hash | deploy tooling | OPEN | M | stage A refuses an unapproved config (DEPLOY-15) | `TOOLING_D1.md` "Open items" |
+| How the USDC canary buys at 12.5 are quoted and sent (forge cannot simulate an Arc USDC transfer) | deploy tooling | OPEN (pre-existing) | M; code the dev team | 12.5 on the real chain | spec v2.30 §0.22 D (C2); runbook 12.5 |
+| Safe owners and threshold (`addresses.safeOwners`, `safeThreshold`) | ops | OPEN: an input | Potato | `verify_batch.py` refuses while null: no Safe batch can be verified | DR-D-25; `TOOLING_D1.md`; `POTATO_HANDOFF.md` (0.5) 2 |
+| GitHub Actions billing | ops | OPEN | Potato | no required check can pass on any PR | `POTATO_HANDOFF.md` (b) 1, (0.5) 1 |
+| The QuickNode probe (`caps.simulate` = `"supported"`) | keeper | OPEN: an action | Potato | `eth_simulateV1` is the keeper's mandatory preflight | DR-OPS-18, DR-K-02; `POTATO_HANDOFF.md` (b) 3 |
+| The external auditor (scope now includes the vault and the dev lock) | ops | OPEN: an action | Potato | the P6 gate and `$AUDIT`: no deploy without it | spec §0 item 2, §9.3, §12; `POTATO_HANDOFF.md` (0.5) 5 |
+| `foundry.toml [rpc_endpoints]` names non-official endpoints | deploy tooling | OPEN | M (frozen file; next settings sign-off) | no tool reads it | `TOOLING_D1.md` "Open items" |
+| `pymutate.py --check` lists J8, J20, F1 as stale | deploy tooling | OPEN (pre-existing) | the dev team | the Python mutant lists cannot run those three | spec v2.30 §0.22 D (C7) |
+| Keeper re-inventory against PR #145 (lane removal; optional release job) | keeper | OPEN | the dev team | the keeper still speaks the pre-removal ABI | `LANE_REMOVAL.md` §6; spec v2.30 §0.22 D (C6) |
+| G4 | — | OPEN: text not in the repo | M to supply, then Potato | not recorded | `POTATO_HANDOFF.md` (0.5) 6 |
+| G6 | — | OPEN: text not in the repo | M to supply, then Potato | not recorded | (0.5) 7 |
+| G7 | — | OPEN: text not in the repo | M to supply, then Potato | not recorded | (0.5) 8 |
+| G8 / SITE-3 | site | OPEN: text not in the repo | M to supply, then Potato | not recorded | (0.5) 9 |
+| P1 | — | OPEN: text not in the repo | M to supply, then Potato | not recorded | (0.5) 10 |
+| K2 | — | OPEN: text not in the repo | M to supply, then Potato | not recorded | (0.5) 11 |
+| S1, S2, S3, S4 | — | OPEN: text not in the repo | M to supply, then Potato | not recorded | (0.5) 12 |
+| G11 / I7 "option B" | contracts | decided (I7 accepted, no `confirmBond()`); the label's meaning to confirm | M | — | DR-C-63; spec v2.30 §0.22 A |
+
+**§6 counts:** 19 rows, 18 open: M 3 (the branch chain, the config-hash approval, `[rpc_endpoints]`); M + the dev team 1 (the USDC canary buy); the dev team 3 (the regeneration window, then M approves; `pymutate`; the keeper); Potato 4 (Safe owners and threshold, CI billing, the QuickNode probe, the external auditor); M to supply the text, then Potato 7 (G4, G6, G7, G8 / SITE-3, P1, K2, S1–S4). One decided (G11 / I7). With the register's 15 open entries: **33 open in all** (M 11, M + the dev team 2, the dev team 5, Potato 8, M then Potato 7).
