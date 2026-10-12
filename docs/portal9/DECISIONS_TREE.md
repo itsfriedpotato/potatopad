@@ -1,8 +1,8 @@
 # Argus Portal 9: decisions tree
 
-- **Date:** 2026-10-12 (session (aa); updated the same day in the 10-08 backlog window). **Branch:** `portal9/vesting-vault`. **Spec:** v2.30
+- **Date:** 2026-10-12 (session (aa); updated the same day in the 10-08 backlog window and in session (ac)). **Branch:** `portal9/vesting-vault`. **Spec:** v2.30
   (`ARGUS_PORTAL9_PRD_FINAL_v2.30_2026-10-12.md`).
-- **What this is.** Every decision recorded in [`DECISIONS_REGISTER.md`](DECISIONS_REGISTER.md) (all 198 entries), grouped by
+- **What this is.** Every decision recorded in [`DECISIONS_REGISTER.md`](DECISIONS_REGISTER.md) (all 201 entries), grouped by
   area and by the register's own sub-headings, with its status today; then the open items the register does not carry
   (§6). Generated from the register's entry headings, tag lines and "Recorded." lines: **where this file and the register
   differ, the register wins** (and the register yields to the file it cites). Ruling IDs (E1…E20, G1…, I1, I8c, N1) are
@@ -20,14 +20,15 @@
 
 | Area | Entries | Decided | Superseded / closed | Open, by owner |
 |---|---|---|---|---|
-| Contracts | 89 | 85 | 3 | M 1 |
+| Contracts | 90 | 86 | 3 | M 1 |
 | Deploy tooling | 31 | 30 | 0 | Potato 1 |
-| Keeper | 13 | 11 | 0 | M 2 |
-| Site | 30 | 29 | 0 | dev team 1 |
-| Ops | 35 | 29 | 1 | M 1, Potato 3, dev team 1 |
-| **total** | **198** | **184** | **4** | M 4, Potato 4, dev team 2 |
+| Keeper | 13 | 13 | 0 | — |
+| Site | 31 | 30 | 0 | dev team 1 |
+| Ops | 36 | 30 | 1 | M 1, Potato 3, dev team 1 |
+| **total** | **201** | **189** | **4** | M 2, Potato 4, dev team 2 |
 
-Recounted 2026-10-12 (10-08 backlog window) from the Status column: G2–G3c decided (DR-C-68…DR-C-71, their texts
+Recounted 2026-10-12 (session (ac)) from the Status column: DR-C-90, DR-S-31, DR-OPS-36 new and decided; DR-K-13
+decided, and with it DR-K-02's open part. Before: 198 entries, 184 decided, M 4. Earlier, (10-08 backlog window): G2–G3c decided (DR-C-68…DR-C-71, their texts
 supplied); DR-OPS-34 decided (the Safe holds its canary tokens; was M + dev team). Before: 179 decided, M 8, M + dev
 team 1.
 
@@ -173,6 +174,7 @@ team 1.
 | DR-C-87 | E17: DELTA_D1's I1 is moot; I8c is OPEN | M | 2026-10-12 | Spec v2.30 §0.22 A (E17) and "E17: I1 and I8c"; `DELTA_D1.md` "NOT in this delta"; I1 moot confirmed by M, 2026-10-12; register DR-C-87 | **decided (I1 moot, confirmed by M); OPEN: I8c** (M: confirm the reading by elimination, the vault-rewrite guards of the 10-08 review §3; moot if so, `audit/RECONCILE_1008.md` §4) |
 | DR-C-88 | E18: `PortalWiring.lockVault` renamed `vestingVault`, same position (slot 7) | M | 2026-10-11 | Spec v2.30 §0.22 A (E18), R-POR-11; `81ff841`; register DR-C-88 | decided |
 | DR-C-89 | E20: the vault's name is `ArgusV6VestingVault` | M | 2026-10-11 | Spec v2.30 §0.22 A (E20); register DR-C-89 | decided |
+| DR-C-90 | C10: the hook's bond-read reserve 187,000 (re-measured over address layouts) | M | 2026-10-12 | Spec v2.30 §0.22 A / D (C10); `3339d39f`; register DR-C-90 | decided (regeneration: the hook's init code hash) |
 
 ## 2. Deploy tooling
 
@@ -219,7 +221,7 @@ team 1.
 | ID | Decision | Decider | Date | Recorded | Status |
 |---|---|---|---|---|---|
 | DR-K-01 | O-15: sign every Portal 9 send at `KEEPER_MAX_GAS` | M | 2026-10-06 | M, 2026-10-06 (h): `HO:371-379` (§A item 1); `AS2:398` (O-15 is the audit's optimisation ID, not a Global Keeper PRD open item), `AS2:696`; register DR-K-01 | decided |
-| DR-K-02 | `eth_simulateV1` at the exact signed gas is the mandatory P9 preflight | B | not stated | `HO:176-189`; `[KFIX]` `keeper/src/core/rpc/pool.ts:1126-1132`; audit fix D-3 (`AS2`); register DR-K-02 | **decided; OPEN: the `eth_call` fallback rule (DR-K-13)** (M (owner)) |
+| DR-K-02 | `eth_simulateV1` at the exact signed gas is the mandatory P9 preflight | B | not stated | `HO:176-189`; `[KFIX]` `keeper/src/core/rpc/pool.ts:1126-1132`; audit fix D-3 (`AS2`); register DR-K-02 | decided (the `eth_call` fallback rule: DR-K-13, decided 2026-10-12) |
 | DR-K-03 | The 4th reorg recovery of one subject within 60 min is refused | M | 2026-10-06 | M, 2026-10-06 (h): `HO:387-389`, `HO:278`; `AS2:700`. The alert-outlives-cause gap (H-2) was fixed by the builder on 2026-10-07 …; register DR-K-03 | decided |
 | DR-K-04 | Reorg quarantine (H22a, H22c) and how it is cleared | M | 2026-10-06 | M, 2026-10-06 (b), (c), (d): `HO:575-578`, `:587-597`, `:602-612`; L-R2-1 and bulk behaviour `HO:838`; register DR-K-04 | decided |
 | DR-K-05 | H14: the mempool-conflict check is best-effort | M | 2026-10-06 | M, 2026-10-06: `HO:579-581`; register DR-K-05 | decided |
@@ -230,7 +232,7 @@ team 1.
 | DR-K-10 | Portal 8 failover crank off; optional P9 bond refresh off | B | not stated | `HO:534` (H12), `:864`; `GKPRD:478` (O5); register DR-K-10 | decided |
 | DR-K-11 | Logged keeper Lows | B | not stated | `AS2` §9 (`:629-638`); `HO` §B.1; A-4: `AS2:547`, `:671`; register DR-K-11 | decided |
 | DR-K-12 | Which document governs the keeper | M | 2026-10-07 | `GKPRD` line 384 (§7.4: it replaces §8.4); spec v2.27 §0.19 answer 5 and the note at §8.4's head (session (n)). Inconsistency 8, resolved; register DR-K-12 | decided |
-| DR-K-13 | The keeper's `eth_call` fallback versus spec §8.4 (open) | OPEN | not stated | register DR-K-13 | **OPEN** (M (owner)) |
+| DR-K-13 | The keeper's `eth_call` fallback versus spec §8.4: degraded mode only | M | 2026-10-12 | Spec v2.30 §0.22 A (K13), §8.4, §13 K-FB; PR #145 `1000dcd2`, `b0e5c962`; register DR-K-13 | decided |
 
 ## 4. Site
 
@@ -298,6 +300,7 @@ team 1.
 | ID | Decision | Decider | Date | Recorded | Status |
 |---|---|---|---|---|---|
 | DR-S-30 | E19: what the site shows for the vault | M | not stated | Spec v2.30 §0.22 A (E19); design E19; register DR-S-30 | decided; not built (PR #144) |
+| DR-S-31 | G5: the site is a spec for Potato | M | 2026-10-12 | Spec v2.30 §0.22 A (G5); `POTATO_HANDOFF.md` (0.5) 13; register DR-S-31 | decided (the spec: site window, `portal9/site-spec`) |
 
 ## 5. Ops
 
@@ -340,6 +343,7 @@ team 1.
 | DR-OPS-33 | ID-2: rotate the identity signer set before any unpause after an incident | M | not stated | Spec v2.29 §0.21 item 6, R-ID-3, §8.2. The runbook text is to follow in the next runbook edit (not changed in (u)); register DR-OPS-33 | **decided; OPEN: the runbook text (not yet written)** (the dev team (docs)) |
 | DR-OPS-34 | The Safe holds its EURC canary dev-lock tokens (no sell-back, no code) | M | 2026-10-12 | Spec v2.30 §0.22 A (N1), D (C3); spec §10 step 6; runbook §6.1, 12.12; replaces M's earlier same-day sell-back ruling; register DR-OPS-34 | decided |
 | DR-OPS-35 | The EURC canary carries the dev lock; 12.1 funds its opening buy before 12.2 | M✓B | 2026-10-12 | Spec v2.30 §0.22 B (V5), §10 step 6; `V5.md` §2.6; runbook 12.1, 12.2, 12.6, 12.11; `b10654b`; register DR-OPS-35 | decided |
+| DR-OPS-36 | C9: the live Uniswap v4 protocol fee is disclosed and monitored | M | 2026-10-12 | Spec v2.30 §0.22 A / D (C9), §8.4b, §15; `DISCLOSURES.md` D-1; runbook §6.2 row 2; register DR-OPS-36 | decided (the alert: keeper window, §6) |
 
 ## 6. Open items the register does not carry
 
@@ -357,7 +361,7 @@ team 1.
 | `pymutate.py --check` lists J8, J20, F1 as stale | deploy tooling | ~~OPEN (pre-existing)~~ **closed 2026-10-12** (re-anchored, `--check` valid, each killed alone; `c2add53a`). Still open: `pymutate` runs need a green deploy-config baseline (the 3 stale verify_batch tests: the regeneration window) | the dev team | — | spec v2.30 §0.22 D (C7); `SESSION_LOG.md` (ab) |
 | Keeper re-inventory against PR #145 (lane removal; optional release job) | keeper | OPEN | the dev team | the keeper still speaks the pre-removal ABI | `LANE_REMOVAL.md` §6; spec v2.30 §0.22 D (C6) |
 | G4: the identity signer arrangement (M's I4 ruling of 2026-10-08, "signers held separately, independent 2-of-3", vs Potato's 2026-10-09 "the add-on auto-verifies (signs the 2 of 3)"); not in the repo, which records option A (DR-OPS-01) | ops | OPEN | Potato | the signer docs, `identityColdSigner`, the GOV-02 note, the unpause criteria, the ID-2 expiry | M's 2026-10-11 handoff §4–§5; `POTATO_HANDOFF.md` (0.5) 6; DR-OPS-01 |
-| G5: the site scope now that Potato owns the site in `arguspad` (recommendation on record: freeze the ark-web UI, ship the portable logic and the lane-removal / dev-lock changes as a spec) | site | OPEN | M | what this line still builds for the site | M's 2026-10-11 handoff §4–§5; (0.5) 13 |
+| G5: the site scope now that Potato owns the site in `arguspad` (recommendation on record: freeze the ark-web UI, ship the portable logic and the lane-removal / dev-lock changes as a spec) | site | **decided (M, 2026-10-12): the site is a spec for Potato** (DR-S-31; written in the site window, `portal9/site-spec`) | M | what this line still builds for the site | M's 2026-10-11 handoff §4–§5; (0.5) 13 |
 | G6: the deployer wallet as the hot keeper key (swapBack / bond / dispatch) | keeper | OPEN (deferred to the keeper cutover) | Potato | unsafe if that wallet holds any admin role | M's 2026-10-11 handoff §4–§5; (0.5) 7 |
 | G7: the Portal 9 team Safe's address and who creates it (its own Safe, never `0x1D79`) | ops | OPEN | Potato | `addresses.safe` and every Safe-owned contract | M's 2026-10-11 handoff §4–§5; (0.5) 8 |
 | G8 / SITE-3: are the `argus-keeper` writes on (`SERVICE_ROLE=keeper` in the production logs)? | site | OPEN | Potato | the same service as DR-OPS-31 | M's 2026-10-11 handoff §4–§5; (0.5) 9 |
@@ -367,8 +371,11 @@ team 1.
 | K2: the Portal 8 failover before the old keeper stops | keeper | OPEN | Potato | Portal 8's cranks and claims (DR-OPS-20) | M's 2026-10-11 handoff §4–§5; (0.5) 11 |
 | S1: the three off-chain monitors | ops | OPEN | owner per G9 (M to name) | — | M's 2026-10-11 handoff §4–§5; (0.5) 12 |
 | S2, S3, S4, K3 | — | OPEN: no text anywhere | M to supply | not recorded | (0.5) 12a, 14 |
-| The Uniswap v4 protocol fee is live on Arc (a controller since block 24,430,314; fees up to 0.1% set on Arc pools); it can reach Portal 9 pools | contracts | OPEN (found 2026-10-12) | M (disclosure, monitoring) | on a buy the fee is paid on top of the creator's tax; on a sell it shrinks the tax base (measured) | spec v2.30 §0.22 D (C9); `SESSION_LOG.md` (ab) |
-| The bond-read reserve is 19.83% above the measured tail (186,000 vs 155,214), not ≥ 20%: `test_fork_BondLatchGasSweep_tailCost` fails since (aa)'s metadata change | contracts | OPEN (found 2026-10-12) | M; re-measure in the regeneration window | the I14 ruling's margin; no swap reverts | spec v2.30 §0.22 D (C10); `SESSION_LOG.md` (ab) |
+| The Uniswap v4 protocol fee is live on Arc (a controller since block 24,430,314; fees up to 0.1% set on Arc pools); it can reach Portal 9 pools | contracts | **decided (M, 2026-10-12): disclose + monitor** (DR-OPS-36) | M | on a buy the fee is paid on top of the creator's tax; on a sell it shrinks the tax base (measured) | spec v2.30 §0.22 D (C9); `SESSION_LOG.md` (ab) |
+| The bond-read reserve is 19.83% above the measured tail (186,000 vs 155,214), not ≥ 20%: `test_fork_BondLatchGasSweep_tailCost` fails since (aa)'s metadata change | contracts | **decided and done (M, 2026-10-12): 187,000** (DR-C-90, `3339d39f`) | M | the I14 ruling's margin; no swap reverts | spec v2.30 §0.22 D (C10); `SESSION_LOG.md` (ab) |
+| The keeper's `ProtocolFeeUpdated` alert for Portal 9 and Portal 8 pools; its scan of 24,730,314 → head (unverified: both official RPCs refused the range) | keeper | OPEN | the dev team (keeper window) | C9's monitoring | DR-OPS-36; spec v2.30 §8.4b |
+| The 10-08 review's "reserved-address sweep" test: the review lists it without a definition | contracts | OPEN: the text | M | B1008-9's last part | `audit/RECONCILE_1008.md` §2 |
+| The 10-08 review: `check-reqs` counts any text mention, comments included (kept: M's 2026-10-12 comment-only R-VV citations rely on it) | deploy tooling | OPEN | M | requirement coverage evidence | `audit/RECONCILE_1008.md` §3 |
 | G11 / I7 "option B" = accept the bond-latch lag; no `confirmBond()` | contracts | decided (M, 2026-10-10; mapping confirmed by M's own text) | M | — | DR-C-63; spec v2.30 §0.22 A; M's 2026-10-11 handoff §4–§5 |
 
-**§6 counts** (recounted 2026-10-12, 10-08 backlog window): 25 rows, 24 open: M 8 (the branch chain, the config-hash approval, `[rpc_endpoints]`, G5, G9, G10, the live v4 protocol fee, the bond-read margin); M + the dev team 1 (the USDC canary buy); the dev team 3 (the regeneration window, then M approves; `pymutate` (its stale entries closed 2026-10-12, its baseline still red until the regeneration window); the keeper); Potato 10 (Safe owners and threshold, CI billing, the QuickNode probe, the external auditor, G4, G6, G7, G8 / SITE-3, P1, K2); owner per G9 1 (S1); M to supply the text 1 (S2–S4, K3). One decided (G11 / I7). With the register's 10 open entries: **34 open in all** (M 12, M + the dev team 1, the dev team 5, Potato 14, owner per G9 1, M to supply 1). (After (aa): 19 rows, 18 open; with the register's 15, 33.)
+**§6 counts** (recounted 2026-10-12, session (ac)): 28 rows, 24 open: M 7 (the branch chain, the config-hash approval, `[rpc_endpoints]`, G9, G10, the reserved-address sweep's text, `check-reqs`' comment rule); M + the dev team 1 (the USDC canary buy); the dev team 4 (the regeneration window, then M approves; `pymutate`'s baseline; the keeper re-inventory; the keeper's protocol-fee alert and scan); Potato 10; owner per G9 1 (S1); M to supply the text 1 (S2–S4, K3). Decided in (ac): G5, the live v4 protocol fee, the bond-read margin; one decided before (G11 / I7). With the register's 8 open entries (M 2, Potato 4, the dev team 2): **32 open in all** (M 9, M + the dev team 1, the dev team 6, Potato 14, owner per G9 1, M to supply 1). Before (ac), **§6 counts** (recounted 2026-10-12, 10-08 backlog window): 25 rows, 24 open: M 8 (the branch chain, the config-hash approval, `[rpc_endpoints]`, G5, G9, G10, the live v4 protocol fee, the bond-read margin); M + the dev team 1 (the USDC canary buy); the dev team 3 (the regeneration window, then M approves; `pymutate` (its stale entries closed 2026-10-12, its baseline still red until the regeneration window); the keeper); Potato 10 (Safe owners and threshold, CI billing, the QuickNode probe, the external auditor, G4, G6, G7, G8 / SITE-3, P1, K2); owner per G9 1 (S1); M to supply the text 1 (S2–S4, K3). One decided (G11 / I7). With the register's 10 open entries: **34 open in all** (M 12, M + the dev team 1, the dev team 5, Potato 14, owner per G9 1, M to supply 1). (After (aa): 19 rows, 18 open; with the register's 15, 33.)

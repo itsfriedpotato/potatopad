@@ -681,9 +681,10 @@ with an "OPEN (owner)" marker; nothing below is decided.
   **Resolved the same day (row 8): accepted as a risk, no `confirmBond()`.** Note:
   the D1 reserve change (item 1b) moved the gas threshold below which a swap skips the bond read, and so cannot latch,
   to about **525,000** gas (was ~390,000). Marked at R-MCAP-7 and §9.1 I-15.
-- **OPEN (owner): the keeper's `eth_call` fallback acceptance rule versus §8.4.** §8.4 says "simulate every crank
+- ~~**OPEN (owner): the keeper's `eth_call` fallback acceptance rule versus §8.4.** §8.4 says "simulate every crank
   with `eth_call` first"; the keeper's mandatory preflight is `eth_simulateV1` (DR-K-02); whether an `eth_call`
-  fallback is acceptable, and on what rule, is not decided. Marked at §8.4 and §13.
+  fallback is acceptable, and on what rule, is not decided. Marked at §8.4 and §13.~~ **Decided (M, 2026-10-12,
+  final; v2.30 §0.22 A, DR-K-13):** degraded mode only, with a critical alert; never normal operation.
 
 **Not done by this branch (pending, from the D1 records):** every CREATE2 prediction and pin, the committed `.anvil`
 bundles and sidecars, the rehearsal log and the SafeTx anchor sheet are address-dependent and **pending regeneration**
@@ -738,6 +739,10 @@ E1, E2–E9, E10 (overridden), E11, E12 (amended), E13, E14, E16, E18 and E20 as
 | E20 | Name `ArgusV6VestingVault` | M, (x) | | §4.1, §6.13 | (x) |
 | N1 | **The Safe HOLDS its EURC canary dev-lock tokens**: the liquid half, and every tranche as it is released to it (anyone may release; it always pays the Safe). No sell-back for them, no code; what the treasury does with them later is outside the runbook. ~~The EURC canary's dev-lock tokens follow the existing canary sell-back rule: the liquid half when that rule runs, and each tranche as it vests and is released to the Safe~~ (M's earlier ruling of the same day, replaced) | M, 2026-10-12 (final) | **The gap is closed by this ruling, not by code** (C3 below) ~~Applied as far as the rule's mechanics go; the gap is OPEN~~ | §10 step 6; runbook 12.12, §6.1 | this section; register DR-OPS-34 |
 | N2 | **The EURC canary carries the dev lock** (EURC because forge cannot simulate an Arc USDC transfer) | M, 2026-10-12 (M✓B: M's ruling on the V5 builder choice) | Register DR-OPS-35 was "B, not separately ruled by M" | §10 step 6 | register DR-OPS-35; `V5.md` §2.6 |
+| C9 | **The live Uniswap v4 protocol fee: DISCLOSE and MONITOR.** §15 says it is enabled on Arc, with the facts; a plain-language disclosure for the site and the launch docs (`DISCLOSURES.md` D-1); the keeper alerts on any `ProtocolFeeUpdated` for a Portal 9 or Portal 8 pool (built in the keeper window). One try of the second official RPC for the unscanned range | M, 2026-10-12 (final) | The rescan (`rpc.drpc.mainnet.arc.io`, once): refused, HTTP 400 "ranges over 10000 blocks are not supported on free plan"; **24,730,314 → 25,633,073 stays unverified** | §15, §8.4b | this section (D, C9); register DR-OPS-36; `DISCLOSURES.md` |
+| C10 | **The bond-read reserve: re-measure and bump** | M, 2026-10-12 (final) | **187,000** (`3339d39f`): worst tail over 24 CREATE2 layouts × both orderings 155,214 + 20% = 186,257, rounded up to 1,000; headroom 787,000 | §6.15 R-MCAP-7 text, I-16, §0.21 item 1b | this section (D, C10); register DR-C-90 |
+| K13 | **§8.4: the keeper's `eth_call` fallback is allowed only as a degraded mode with a critical alert, never normal operation** (as built in PR #145, `1000dcd2`, `b0e5c962`) | M, 2026-10-12 (final) | DR-K-13 decided | §8.4, §8.4b, §13 K-FB | register DR-K-13 |
+| G5 | **The site is a SPEC for Potato:** freeze the `ark-web` UI; the portable logic and the dev-lock / lane-removal changes go into a spec that Potato ports into `arguspad` (written in the site window, branch `portal9/site-spec`; not on this branch) | M, 2026-10-12 (final) | E19's site items and C6's site part are delivered as that spec | §8, E19 | register DR-S-31; `POTATO_HANDOFF.md` (0.5) row 13 |
 
 **E17: I1 and I8c.** The repo holds only their names: `DELTA_D1.md` closes with "NOT in this delta (blocked on the lock
 vault): I1 vault guards, I8c, lock terms", and the design notes that their definitions are not in the repo (§A.7, E17).
@@ -821,11 +826,11 @@ vault): I1 vault guards, I8c, lock terms", and the design notes that their defin
   removal's list, `LANE_REMOVAL.md` §6; an optional release job, design §F.3); the site on PR #144 (E19's dev-lock UI,
   the regenerated ABIs and the selectors above).
 - **C7, `tools/mutate/pymutate.py --check`** ~~still lists J8, J20 and F1 as stale (pre-existing; the dev team)~~ **2026-10-12: re-anchored; `--check` valid; each killed alone** (`SESSION_LOG.md` (ab)). A `pymutate` run still needs a green deploy-config baseline (the 3 stale verify_batch tests, C1).
-- **C9, the Uniswap v4 protocol fee is live on Arc (2026-10-12; owner M).** Read live: Arc's PoolManager (`0x8366…0951`) had no protocol-fee controller at the fork pin 23,926,200, but its owner (`0xbCA3…5a75`) set one at block 24,430,314 (2026-10-05 18:10 UTC): `0x2f2bd3F43880b9644211f16d861b0672aaB23782` (a contract, 3,481 bytes). Between 24,430,314 and 24,730,313 it emitted 19 `ProtocolFeeUpdated` on Arc pools (values 125 to 1,000 pips per direction, 1,000 = 0.1%, the v4 maximum); the rest of the range to 25,618,870 was not verified (the RPC returned HTTP 403 to `eth_getLogs`). Which pools (Portal 8's included) is not established. It can set a fee on any pool, a Portal 9 pool included, at any time. Measured on a Portal 9 pool (`test_fork_v4ProtocolFee`): on a buy the fee comes on top of the creator's tax; on a sell it shrinks the creator's tax base. §15 says "monitor it, and disclose it if it is ever enabled on Arc": it is now enabled on Arc. M decides the disclosure and the monitoring.
-- **C10, the bond-read reserve's 20% margin (2026-10-12; owner M).** `test_fork_BondLatchGasSweep_tailCost` now fails: the worst measured tail is 155,214 (Delta D1 recorded 154,884), so 186,000 is 19.83% above it, not ≥ 20% (186,257 needed). The swap sweeps still pass (no revert at any gas limit). It passed in (z)'s final run (`7845fc74`); the only `src/` change since is (aa)'s `IArgusV6Token` NatSpec (`37fa8810`), which moved ten contracts' CBOR metadata and so their CREATE2 addresses; no `src/` change here. The tail moves with the deployed addresses, so it is re-measured at the audited commit (regeneration window).
+- **C9, the Uniswap v4 protocol fee is live on Arc (2026-10-12; owner M).** Read live: Arc's PoolManager (`0x8366…0951`) had no protocol-fee controller at the fork pin 23,926,200, but its owner (`0xbCA3…5a75`) set one at block 24,430,314 (2026-10-05 18:10 UTC): `0x2f2bd3F43880b9644211f16d861b0672aaB23782` (a contract, 3,481 bytes). Between 24,430,314 and 24,730,313 it emitted 19 `ProtocolFeeUpdated` on Arc pools (values 125 to 1,000 pips per direction, 1,000 = 0.1%, the v4 maximum); the rest of the range to 25,618,870 was not verified (the RPC returned HTTP 403 to `eth_getLogs`). Which pools (Portal 8's included) is not established. It can set a fee on any pool, a Portal 9 pool included, at any time. Measured on a Portal 9 pool (`test_fork_v4ProtocolFee`): on a buy the fee comes on top of the creator's tax; on a sell it shrinks the creator's tax base. §15 says "monitor it, and disclose it if it is ever enabled on Arc": it is now enabled on Arc. ~~M decides the disclosure and the monitoring.~~ **DECIDED (M, 2026-10-12, final): DISCLOSE + MONITOR** (table A, C9): §15 states it with the facts; `DISCLOSURES.md` D-1; the keeper's `ProtocolFeeUpdated` alert (keeper window). The second official RPC refused the unscanned range once (HTTP 400, ranges over 10,000 blocks), so 24,730,314 → 25,633,073 stays unverified until the keeper scans it.
+- **C10, the bond-read reserve's 20% margin (2026-10-12; owner M).** `test_fork_BondLatchGasSweep_tailCost` now fails: the worst measured tail is 155,214 (Delta D1 recorded 154,884), so 186,000 is 19.83% above it, not ≥ 20% (186,257 needed). The swap sweeps still pass (no revert at any gas limit). It passed in (z)'s final run (`7845fc74`); the only `src/` change since is (aa)'s `IArgusV6Token` NatSpec (`37fa8810`), which moved ten contracts' CBOR metadata and so their CREATE2 addresses; no `src/` change here. The tail moves with the deployed addresses, so it is re-measured at the audited commit (regeneration window). **DECIDED and DONE (M, 2026-10-12: re-measure and bump; table A, C10):** over 24 CREATE2 layouts the tail depends only on the token's side of the quote (154,884 as currency0, 155,214 as currency1, identical in every layout); the reserve is **187,000** (`3339d39f`), headroom 787,000; every `BondLatchGasSweep` test passes (session log (ac)).
 - **C8, the hand-off's open items (2026-10-12; text from M's 2026-10-11 handoff §4–§5, supplied in chat; recorded in
   `POTATO_HANDOFF.md` (0.5) and `DECISIONS_TREE.md` §6).** G4 the identity signer arrangement (Potato; conflicts with
-  register DR-OPS-01's option A, see there); G5 the site scope now that Potato owns the site in `arguspad` (M); G6 the
+  register DR-OPS-01's option A, see there); ~~G5 the site scope now that Potato owns the site in `arguspad` (M);~~ G5 **decided** (M, 2026-10-12; table A): the site is a spec for Potato (`portal9/site-spec`, site window); G6 the
   deployer wallet as the hot keeper key (Potato; deferred to the keeper cutover; unsafe if that wallet holds any admin
   role); G7 the Portal 9 team Safe's address and who creates it (Potato; never `0x1D79`); G8 / SITE-3 whether the
   `argus-keeper` writes are on (Potato); G9 who "the dev team" is, per item (M); G10 the heads-up to Potato (M, pending
@@ -2405,8 +2410,10 @@ and with a stated threshold (e.g. 2-of-3 or 3-of-5). The **pauser** is a separat
   - does **not** alert on a LIQUIDITY ROOM skip in the same block as a room-bound BUY (one anchor and one bound per
     block, R-EX-2): LIQUIDITY runs in a later block (v2.17, R10c Q3);
   - **simulate every crank with `eth_call` first and send only the ones that would execute**, so skips cost no gas
-    (v1.8); **OPEN (owner), v2.29 (§0.21):** the keeper's preflight is `eth_simulateV1` (DR-K-02); the acceptance rule
-    for an `eth_call` fallback, against this line, is not decided;
+    (v1.8); ~~**OPEN (owner), v2.29 (§0.21):** the keeper's preflight is `eth_simulateV1` (DR-K-02); the acceptance rule
+    for an `eth_call` fallback, against this line, is not decided;~~ **v2.30 (M, 2026-10-12, final; DR-K-13):** the
+    preflight is `eth_simulateV1` (DR-K-02); an `eth_call` fallback is allowed **only as a degraded mode with a
+    critical alert, never as normal operation** (as built in PR #145, `1000dcd2` and `b0e5c962`);
   - **dip timing (v1.8):** when a lane has a backlog, prefer cranking in the first block after sell pressure
     (spot ≤ `eff`), where the price bound leaves the most room. Bucket refill is time-based, so waiting for a dip
     costs nothing.
@@ -2418,7 +2425,10 @@ and with a stated threshold (e.g. 2-of-3 or 3-of-5). The **pauser** is a separat
   - the router's pending balances;
   - price-pool liquidity (R-QR-4b);
   - a daily escrow solvency sweep;
-  - the identity claim monitor (R-ID-11).
+  - the identity claim monitor (R-ID-11);
+  - **v2.30 C9 (M, 2026-10-12):** every `ProtocolFeeUpdated` from Arc's PoolManager for a Portal 9 or a Portal 8 pool,
+    and any `ProtocolFeeControllerUpdated` (owner: the keeper; built in the keeper window; `DISCLOSURES.md` D-1);
+  - **v2.30 (DR-K-13):** a critical alert whenever the keeper runs on the `eth_call` fallback (degraded mode).
 - **8.4c Contract verification (v2.12, DEC-6 decided).** The team submits the Portal 9 contracts' sources to Etherscan
   (arc.etherscan.io) by hand at deploy: the singletons, and one launch's token, hook, escrow and locker. Etherscan's
   automatic similarity verification then covers every later launch's contracts. **No verification service and no
@@ -2739,7 +2749,7 @@ Nothing in the crank system is finalised with certainty yet. **DEC-1…DEC-8 are
 | X3 | Deterministic deployer to use on Arc | **ANSWERED:** the canonical CREATE2 deployer `0x4e59b44847b379578588920ca78fbf26c0b4956c` is present (§10) |
 | Q-28-1 | F1: the R-QR-3 guard reserves no gas for the R-QR-7 bond write after a read (§0.20 item 4) | **CLOSED (v2.29, M, Delta D1 I5):** `MIN_PRICE_READ_GAS_CAP` = 150,000 is enforced on chain. Was: ~~**OPEN (Potato decides).** Interim: the Safe keeps `priceReadGasCap` ≥ 150,000. Proposed fix, not applied: reserve the write in the `_read` guard, or check `gasleft()` before the `SSTORE` and return `ok = false`~~ |
 | I7 | Bond-latch timing (I-15): add `confirmBond()`? | **ACCEPTED RISK (M, 2026-10-10; §0.21 item 8): no `confirmBond()`.** ~~OPEN (owner), v2.29 (§0.21). Pending a ruling.~~ The Delta D1 reserve (186,000) moved the latching-swap gas threshold to about 525,000; §15 "Live-USD bond" |
-| K-FB | The keeper's `eth_call` fallback versus §8.4 | **OPEN (owner), v2.29 (§0.21).** The keeper's mandatory preflight is `eth_simulateV1` (DR-K-02); the acceptance rule for an `eth_call` fallback is not decided |
+| K-FB | The keeper's `eth_call` fallback versus §8.4 | **DECIDED (M, 2026-10-12, final; DR-K-13):** an `eth_call` fallback to the mandatory `eth_simulateV1` preflight (DR-K-02) is allowed **only as a degraded mode with a critical alert, never as normal operation** (as built in PR #145, `1000dcd2`, `b0e5c962`). ~~OPEN (owner), v2.29 (§0.21).~~ |
 
 ## 14. Traceability — Portal 8 audit → Portal 9
 | Finding | Disposition | Where |
@@ -2815,6 +2825,15 @@ Nothing in the crank system is finalised with certainty yet. **DEC-1…DEC-8 are
   0.1% on a swap's input currency — the launch token on sells. Argus cannot prevent it. Monitor it, and disclose it if
   it is ever enabled on Arc. **v2.29 (§0.21 item 7):** it is outside the hook's control: the hook overrides only the
   LP fee (to 0, R-HOOK-1), so a protocol fee would be charged on top of the creator's tax (G1).
+  **v2.30 C9 (M, 2026-10-12, final): it is ENABLED ON ARC; DISCLOSE and MONITOR.** Arc's PoolManager
+  (`0x8366a39CC670B4001A1121B8F6A443A643e40951`) has had a protocol-fee controller,
+  `0x2f2bd3F43880b9644211f16d861b0672aaB23782`, since block **24,430,314** (2026-10-05); it set fees of **125 to 1,000
+  pips per direction** (up to 0.1%) on Arc pools (19 `ProtocolFeeUpdated` in 24,430,314–24,730,313; 24,730,314 → head
+  unverified: both official RPCs refused the range, session log (ab) and (ac)). Measured on a Portal 9 pool at 0.1% /
+  0.1% (`test_fork_v4ProtocolFee`, EURC, both orderings): a buy's tax is unchanged and the buyer receives ~0.096% fewer
+  tokens; a sell's tax falls 2,476,288 → 2,471,340 raw and the seller receives 147,049,466 → 146,955,454 raw. The
+  disclosure for the site and the launch docs is `docs/portal9/DISCLOSURES.md` D-1; the monitor is the keeper's alert
+  on any `ProtocolFeeUpdated` for a Portal 9 or Portal 8 pool (§8.4b).
 
 - **No launch-price limit (v2.5, M):** the protocol sets no limit on the launch price beyond R-QR-3's rules. A held or
   stale price on a single-pool quote, and a thin quote moved by the launchpad's own demand, are not checked on-chain.

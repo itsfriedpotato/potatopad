@@ -37,8 +37,8 @@ names `c683d1e3` (the cutover runbook).
 Everything below (a)–(f) was written on 2026-10-07 and is kept; where it is stale, a "v2.30" note says so. **Read this
 section first.** The current spec is **v2.30**, `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.30_2026-10-12.md`; its §0.21
 (v2.29) and §0.22 (v2.30) record every owner ruling since this file was written. Decisions by area, each with its status
-and owner: [`DECISIONS_TREE.md`](DECISIONS_TREE.md). The register: DR-C-54…DR-C-89, DR-D-25…DR-D-31, DR-S-30, DR-K-13,
-DR-OPS-33…DR-OPS-35 are new since (o).
+and owner: [`DECISIONS_TREE.md`](DECISIONS_TREE.md). The register: DR-C-54…DR-C-90, DR-D-25…DR-D-31, DR-S-30, DR-S-31, DR-K-13,
+DR-OPS-33…DR-OPS-36 are new since (o).
 
 **Where the work is (git, read 2026-10-12).** None of it is on PR #143 yet. Each branch is cut from the one before:
 `codex/argus-portal9-integration` (#143) at `0105ca95` → `portal9/delta-decided` (Delta D1) → `portal9/deploy-tooling-d1`
@@ -88,22 +88,24 @@ dev lock (unit, fuzz, invariant and mutation evidence: vault 57 / 57 killed with
 deploy changes, the heavy suites (`ArgusV6DeployScripts.t.sol` 8 / 8, `IA3DeployChecks.t.sol` 59 / 59); last full run
 794 forge tests passed, 0 failed (`V5.md` §7).
 
+**Decided 2026-10-12 (M, final; session (ac)):** C9, the live Uniswap v4 protocol fee: **disclose and monitor** (spec §15; the text for the site and the launch docs is [`DISCLOSURES.md`](DISCLOSURES.md) D-1; the keeper alerts; DR-OPS-36). C10: the bond-read reserve is **187,000** (`3339d39f`; the site headroom **787,000**; DR-C-90). §8.4: the keeper's `eth_call` fallback is a degraded mode with a critical alert only, never normal operation (DR-K-13). G5: the site is a **spec for Potato** (row 13; DR-S-31).
+
 **Open, by owner** (spec v2.30 §0.22 D; `DECISIONS_TREE.md` for all of them):
 
 | Owner | Item | Why it matters |
 |---|---|---|
 | M | Bring the branch chain into #143 and push | nothing here is on a PR |
 | M | I8c (Delta D1's deferred item). The 10-08 review (now in `audit/yoga-sources/`) never names it; by elimination it is its vault-rewrite guards (`audit/RECONCILE_1008.md` §4) | confirm the reading; on it, I8c is moot (the executor's lock path is gone) |
-| M | G5: the site scope now that Potato owns the site in `arguspad` ((0.5) 13) | what this line still builds for the site |
 | M | G9: who "the dev team" is, per item ((0.5) 14) | every "dev team" owner in this file and the tree |
 | M | G10: the heads-up to Potato that the lock lane is gone and the contracts changed again (pending send) | Potato reviews against stale contracts until sent |
 | M | The texts of S2, S3, S4 and K3 (no text anywhere) | carried as IDs only |
-| M | The Uniswap v4 protocol fee is live on Arc (a controller since block 24,430,314; fees up to 0.1% on Arc pools): disclosure and monitoring (spec §0.22 C9) | it can reach Portal 9 pools: on top of the tax on buys, a smaller tax base on sells |
-| M | The bond-read reserve margin: 19.83%, not ≥ 20%, since (aa)'s metadata change (spec §0.22 C10) | `test_fork_BondLatchGasSweep_tailCost` fails; re-measure at the audited commit |
 | M | How the USDC canary buys at 12.5 are quoted and sent (pre-existing: forge cannot simulate an Arc USDC transfer) | 12.5 on the real chain |
 | M | Approve the regenerated config hash (DEPLOY-15) | stage A refuses an unapproved config |
 | dev team | The regeneration window: predicted addresses, `.anvil` bundles, anchor sheet, rehearsal fixture and log | every address, bundle and anchor is stale until then |
 | dev team | Keeper (re-inventory against PR #145) and site (PR #144: the dev-lock UI, E19; the ABIs and selectors) | the keeper and site still speak the pre-vault ABIs |
+| dev team (keeper window) | The keeper's alert on any `ProtocolFeeUpdated` for a Portal 9 or Portal 8 pool, and its scan of 24,730,314 → head (unverified) (C9, DR-OPS-36) | the protocol fee is live on Arc |
+| dev team (site window) | The site spec for Potato on `portal9/site-spec` (G5, DR-S-31): the portable logic and the dev-lock / lane-removal changes, the C9 disclosure (`DISCLOSURES.md` D-1), the headroom 787,000 | Potato ports it into `arguspad` |
+| M | The 10-08 review's "reserved-address sweep" (no definition in the review) and whether `check-reqs` keeps counting comments (`audit/RECONCILE_1008.md` §2–§3) | B1008-9's last part; coverage evidence |
 | Potato | The items in (0.5) | each blocks a step named there |
 
 ### (0.5) What Potato must do, and what each blocks
@@ -127,7 +129,7 @@ Rows 6–15: the texts are from M's 2026-10-11 handoff §4–§5 (supplied by M 
 | 11 | **K2** (OPEN, Potato) | The Portal 8 failover before the old keeper stops | Stopping the old keeper stops Portal 8's cranks and claims (register DR-OPS-20, Top 10 #9) | M's 2026-10-11 handoff §4–§5 |
 | 12 | **S1** (OPEN, owner per G9) | The three off-chain monitors | — | M's 2026-10-11 handoff §4–§5 |
 | 12a | **S2, S3, S4** | No text anywhere: M to supply | Not recorded | — |
-| 13 | **G5** (OPEN, M) | The site scope now that Potato owns the site in `arguspad` (Potato, 2026-10-09 Q1: port into arguspad, "I will manage the site"). Recommendation on record: freeze the ark-web UI; ship only the portable logic (launch authorization, the getLogs split SITE-30/31, the claim-monitor rules SITE-50/51/53, signer-log reconciliation) plus the lane-removal / dev-lock changes as a spec for Potato | PR #144's future | M's 2026-10-11 handoff §4–§5 |
+| 13 | **G5** (**decided**, M, 2026-10-12: the site is a SPEC for Potato: the `ark-web` UI is frozen; the portable logic and the dev-lock / lane-removal changes go into a spec Potato ports into `arguspad`, written in the site window on `portal9/site-spec`; DR-S-31) ~~(OPEN, M)~~ | The site scope now that Potato owns the site in `arguspad` (Potato, 2026-10-09 Q1: port into arguspad, "I will manage the site"). Recommendation on record: freeze the ark-web UI; ship only the portable logic (launch authorization, the getLogs split SITE-30/31, the claim-monitor rules SITE-50/51/53, signer-log reconciliation) plus the lane-removal / dev-lock changes as a spec for Potato | PR #144's future | M's 2026-10-11 handoff §4–§5 |
 | 14 | **G9** (OPEN, M) | Who "the dev team" is, per item: testnet row 18, the seven builder defaults (DR-D-05, DR-D-20, DR-D-24, DR-S-06, DR-S-27, DR-OPS-05, DR-OPS-27; each "B" in the register), K3, S1–S4 | Every "dev team" owner | M's 2026-10-11 handoff §4–§5 |
 | 15 | **G10** (M, pending send) | The heads-up to Potato that the lock lane is gone and the contracts changed again (Delta D1, lane removal, vesting vault) | — | M's 2026-10-11 handoff §4–§5 |
 

@@ -472,10 +472,12 @@ hash) in the deploy session log.
 | # | Check | Who | Pass |
 |---|---|---|---|
 | 1 | **Drive the trade panel's sell path once by hand** on the live site. **Preferred, inside 12.12:** the trader sells at least one canary token through the panel (§6.1 A); that sell is this check, recorded as such. **If 12.12 used only way B** (the trader then holds no canary token): with a team wallet Potato controls (never the Safe, the deploy key or the treasury), buy about $5 of one canary token in the panel, then sell the whole balance in the panel, reading the preview and its minimum received and signing the Permit2 approval and the swap; return what is left to the 12.1 funder (§6.1's ruling) | Potato, or the trader when the 12.12 sell counts | receipt status 1; the received amount is at least the preview's minimum; that wallet's balance of the token is 0 |
+| 2 | **C9, the live Uniswap v4 protocol fee (M, 2026-10-12: disclose and monitor; DR-OPS-36).** The site and the launch docs show `docs/portal9/DISCLOSURES.md` D-1; the keeper's alert on `ProtocolFeeUpdated` from Arc's PoolManager covers every canary pool (Portal 9) and Portal 8's pools; read each canary pool's `protocolFee` (`getSlot0`) and record it | Potato (site, docs); the keeper's operator (alert) | the text is live; the alert names the canary pools; each canary pool's `protocolFee` recorded (0 or not) |
 
 **Ruling (M, 2026-10-06):** the site e2e tests (E2E-ROUTER, E2E-ZAP; §6.1 A) are accepted as the evidence for the
 panel sell path before deploy; item 1 is the one live confirmation of it. It is not a gate for the unpause (12.11 is
 already done).
+Row 2 (C9) is not a gate either: M's ruling is to disclose and monitor; no ruling makes it an unpause condition.
 
 ### 6.3 A canary batch reverts after a canary has launched (`nonce()` 4–11 since Tooling D1 I2; M, 2026-10-07)
 

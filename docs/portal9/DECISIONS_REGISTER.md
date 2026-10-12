@@ -68,15 +68,15 @@ Counted from this file's entry headings (`grep -c '^#### DR-'` per area) and led
 
 | Area | Entries | ★ worth review |
 |---|---|---|
-| contracts | 89 | 46 |
+| contracts | 90 | 47 |
 | deploy tooling | 31 | 19 |
-| site | 30 | 21 |
+| site | 31 | 22 |
 | keeper | 13 | 10 |
-| ops | 35 | 27 |
-| **total** | **198** | **123** |
+| ops | 36 | 28 |
+| **total** | **201** | **126** |
 
 Plus 22 contract confirmation ledger rows (L-C-01…L-C-22), each grouping one or more confirmed answers.
-By who decided (the index's Who column, after the 10-08 backlog window, 2026-10-12): M 159, B 21, M / B 8, M✓B 5, OPEN 2, P 2, M✓B / M 1 (G2–G3c's texts supplied: 4 "M (text OPEN)" → M; DR-OPS-35 B → M✓B). After (aa): M 155, B 22, M / B 8, M✓B 4, M (text OPEN) 4, OPEN 2, P 2, M✓B / M 1 (after (u): M 131, B 21, M / B 8, M✓B 4, OPEN 2, P 2, M✓B / M 1).
+By who decided (the index's Who column, after session (ac), 2026-10-12): M 163, B 21, M / B 8, M✓B 5, OPEN 1, P 2, M✓B / M 1 (DR-C-90, DR-S-31, DR-OPS-36 new, M; DR-K-13 OPEN → M). After the 10-08 backlog window: M 159, B 21, M / B 8, M✓B 5, OPEN 2, P 2, M✓B / M 1 (G2–G3c's texts supplied: 4 "M (text OPEN)" → M; DR-OPS-35 B → M✓B). After (aa): M 155, B 22, M / B 8, M✓B 4, M (text OPEN) 4, OPEN 2, P 2, M✓B / M 1 (after (u): M 131, B 21, M / B 8, M✓B 4, OPEN 2, P 2, M✓B / M 1).
 
 Sources swept, and what each gave (each answered question counts once, under the first place it was recorded):
 - spec §0.1–§0.18 (v2.13–v2.26 answer tables, v2.28 lines 40–452), plus the v2.9–v2.12 answers, which exist only as inline
@@ -911,6 +911,17 @@ M's rulings on the vault: the 2026-10-10 design decisions, G1–G3c, and E1–E2
 - **Decision.** This line's naming; its event topic0s differ from Portal 8's sink by design (R-VV-10).
 - **Recorded.** Spec v2.30 §0.22 A (E20).
 
+#### DR-C-90 · C10: the hook's bond-read reserve 187,000 (re-measured over address layouts)
+**M** (2026-10-12, final: "re-measure and bump") · REDEPLOY · ★
+- **Decision.** `ArgusV6TaxHook.BOND_READ_RESERVE` 186,000 → **187,000** (`3339d39f`). The tail after a real bond read
+  moves with the deployed addresses: measured over 24 CREATE2 layouts with the token on each side of the quote
+  (`BondLatchGasSweep` `tailLayouts_*`), it is 154,884 with the token as currency0 and 155,214 as currency1, the same in
+  every layout (nothing else in the address moves it). 155,214 × 1.2 = 186,257, rounded up to the next 1,000.
+- **Consequences.** Runtime sizes unchanged; the hook's and HookFactory's bytecode change (new hook init code hash:
+  regeneration window). The site headroom `BOND_READ_GAS + BOND_READ_RESERVE` = **787,000** (was 786,000; site port).
+  A swap below ~525,000 gas (buy and sell) skips the read. The 20% rule in the test is unchanged.
+- **Recorded.** Spec v2.30 §0.22 A (C10) and D (C10); DR-C-54; `DELTA_D1.md` I14; change log row C10.
+
 ### Contracts: confirmations ledger
 
 Rows where M confirmed the builder's as-built behaviour ("Confirmed", "Accepted as built"). For each: **who M✓B**,
@@ -1501,6 +1512,14 @@ Paths are `[SITE]` at `306a0c6b` unless marked. `PR144k:N` is the site PR body (
 **M** (final; not listed in (x)) · CODE · ★
 - **Decision.** (a) The launch form: a "Lock my opening buy" toggle, type (a) date or type (b) cliff + interval + count, the beneficiary field (pre-filled, with the "fixed forever" warning) and a live preview from `checkSchedule` / `vestedAt`. (b) The token page: a **"Dev supply locked"** badge (amount, % of supply, next unlock, schedule) from the launch's `Locked` and `getLock` / `releasable`; never called a burn. (c) The beneficiary's locks (`locksOf`) and a Release button. (d) "Lock tokens" for any token, with the `exclusionStatus` warning for non-Portal-9 tokens.
 - **Status.** Not built: the site is PR #144. **Recorded.** Spec v2.30 §0.22 A (E19); design E19.
+  **G5 (2026-10-12):** delivered as part of the site spec for Potato (DR-S-31).
+
+#### DR-S-31 · G5: the site is a spec for Potato
+**M** (2026-10-12, final) · DOC · ★
+- **Decision.** The site is a SPEC for Potato: the `ark-web` UI is frozen; the portable logic and the dev-lock /
+  lane-removal changes go into a spec that Potato ports into `arguspad` (Potato owns the site there: Potato,
+  2026-10-09 Q1). The spec is written in the site window on branch `portal9/site-spec`, not on this branch.
+- **Recorded.** Spec v2.30 §0.22 A (G5); `POTATO_HANDOFF.md` (0.5) row 13; tree §6.
 
 ## Keeper (PR #142, `keeper/`)
 
@@ -1608,10 +1627,14 @@ keeper fills or departs from.
 - **Recorded.** `GKPRD` line 384 (§7.4: it replaces §8.4); spec v2.27 §0.19 answer 5 and the note at §8.4's head
   (session (n)). Inconsistency 8, resolved.
 
-#### DR-K-13 · The keeper's `eth_call` fallback versus spec §8.4 (open)
-**OPEN** (owner) · CODE · ★
-- **Open.** The acceptance rule for an `eth_call` fallback to the mandatory `eth_simulateV1` preflight (DR-K-02),
-  against §8.4's "simulate every crank with `eth_call`". Spec v2.29 §0.21, §8.4, §13 K-FB.
+#### DR-K-13 · The keeper's `eth_call` fallback versus spec §8.4: degraded mode only
+**M** (2026-10-12, final) · CODE · ★
+- **Decision.** The `eth_call` fallback to the mandatory `eth_simulateV1` preflight (DR-K-02) is allowed **only as a
+  degraded mode with a critical alert, never as normal operation**, as built in PR #145 (`1000dcd2` "Keeper D1:
+  eth_call fallback for unsupported eth_simulateV1 + alerts", `b0e5c962` "back off silent no-ops while the eth_call
+  fallback is active").
+- **Was.** OPEN (owner): the acceptance rule against §8.4's "simulate every crank with `eth_call`" (spec v2.29 §0.21).
+- **Recorded.** Spec v2.30 §0.22 A (K13), §0.21, §8.4, §8.4b, §13 K-FB.
 
 ## Ops (deploy operations, infrastructure, process)
 
@@ -1933,6 +1956,17 @@ keeper fills or departs from.
 - **Decision.** One canary (EURC, the second) makes a $50 opening buy at the live price with `DevLock(5,000, 1 day, 1 day, 7)`; its DEPLOY-11 minimum comes from a reverted dry run, so the Safe must hold the EURC seed and the opening buy when 12.2 generates the bundles. The final event scan expects exactly one `Locked`; 12.6 prints `PORTAL9_CANARY_DEVLOCK`.
 - **Recorded.** Spec v2.30 §0.22 B (V5), §10 step 6; `V5.md` §2.6; runbook 12.1, 12.2, 12.6, 12.11; `b10654b`.
 
+#### DR-OPS-36 · C9: the live Uniswap v4 protocol fee is disclosed and monitored
+**M** (2026-10-12, final) · DOC · ★
+- **Decision.** DISCLOSE + MONITOR. Spec §15 states that the protocol fee is enabled on Arc, with the facts (controller
+  `0x2f2bd3F43880b9644211f16d861b0672aaB23782` since block 24,430,314; fees up to 1,000 pips per direction on Arc
+  pools; the measured effect on a Portal 9 pool). The plain-language text for the site and the launch docs is
+  `DISCLOSURES.md` D-1. Monitoring owner: the keeper (an alert on any `ProtocolFeeUpdated` for a Portal 9 or Portal 8
+  pool; built in the keeper window).
+- **Rescan.** One try of `rpc.drpc.mainnet.arc.io` for 24,730,314 → head (2026-10-12, session (ac)): refused, HTTP 400
+  "ranges over 10000 blocks are not supported on free plan" (head 25,633,073). That range stays **unverified**.
+- **Recorded.** Spec v2.30 §0.22 A (C9) and D (C9), §8.4b, §15; runbook §6.2 row 2; `POTATO_HANDOFF.md`.
+
 ## Index
 
 | ID | Area | Decision | Who | Change | Review |
@@ -2026,6 +2060,7 @@ keeper fills or departs from.
 | DR-C-87 | contracts | E17: DELTA_D1's I1 is moot; I8c is OPEN | M | — | ★ |
 | DR-C-88 | contracts | E18: `PortalWiring.lockVault` renamed `vestingVault`, same position (slot 7) | M | REDEPLOY |  |
 | DR-C-89 | contracts | E20: the vault's name is `ArgusV6VestingVault` | M | REDEPLOY |  |
+| DR-C-90 | contracts | C10: the hook's bond-read reserve 187,000 (re-measured over address layouts) | M | REDEPLOY | ★ |
 | DR-D-01 | deploy tooling | The deploy tooling is the only supported path (tool-first rule) | M | DOC | ★ |
 | DR-D-02 | deploy tooling | J-R2-SC accepted: forge never verifies `safeCreationTx` (superseded (u): I6, the forge gate verifies it) | M | SCRIPT | ★ |
 | DR-D-03 | deploy tooling | Canary path trusts the predicted line on a direct forge run | M | SCRIPT | ★ |
@@ -2087,6 +2122,7 @@ keeper fills or departs from.
 | DR-S-28 | site | No server log line or error response carries a secret | M | CODE | ★ |
 | DR-S-29 | site | A claim signed with the cold identity key is an anomaly; the claim monitor must flag it (deferred build item) | M | CODE | ★ |
 | DR-S-30 | site | E19: what the site shows for the vault | M | CODE | ★ |
+| DR-S-31 | site | G5: the site is a spec for Potato | M | DOC | ★ |
 | DR-K-01 | keeper | O-15: sign every Portal 9 send at `KEEPER_MAX_GAS` | M | CODE (behaviour) / CFG (value) | ★ |
 | DR-K-02 | keeper | `eth_simulateV1` at the exact signed gas is the mandatory P9 preflight | B | CODE | ★ |
 | DR-K-03 | keeper | The 4th reorg recovery of one subject within 60 min is refused | M | CODE | ★ |
@@ -2099,7 +2135,7 @@ keeper fills or departs from.
 | DR-K-10 | keeper | Portal 8 failover crank off; optional P9 bond refresh off | B | CFG | ★ |
 | DR-K-11 | keeper | Logged keeper Lows | B | CODE |  |
 | DR-K-12 | keeper | Which document governs the keeper: the Global Keeper PRD (Q-27-1) | M | SPEC | ★ |
-| DR-K-13 | keeper | The keeper's `eth_call` fallback versus spec §8.4 (open) | OPEN | CODE | ★ |
+| DR-K-13 | keeper | The keeper's `eth_call` fallback versus spec §8.4: degraded mode only | M | CODE | ★ |
 | DR-OPS-01 | ops | Identity signers, option A: one service holds 2 of 3 keys; the third is cold | M | SAFE (`setSignerSet`, no redeploy) | ★ |
 | DR-OPS-02 | ops | The X / GitHub verification in front of the signing service is Potato's | M | — | ★ |
 | DR-OPS-03 | ops | Portal 1–8 treasury forwarding is post-deploy (confirmed, Q-27-2) | M✓B | DOC | ★ |
@@ -2135,5 +2171,6 @@ keeper fills or departs from.
 | DR-OPS-33 | ops | ID-2: rotate the identity signer set before any unpause after an incident | M | DOC | ★ |
 | DR-OPS-34 | ops | The Safe holds its EURC canary dev-lock tokens (no sell-back, no code) | M | DOC | ★ |
 | DR-OPS-35 | ops | The EURC canary carries the dev lock; 12.1 funds its opening buy before 12.2 | M✓B | DOC |  |
+| DR-OPS-36 | ops | C9: the live Uniswap v4 protocol fee is disclosed and monitored | M | DOC | ★ |
 
 Ledger rows L-C-01…L-C-22: see "Contracts: confirmations ledger" (who M✓B, change REDEPLOY, review no).
