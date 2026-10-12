@@ -296,3 +296,57 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   `tools/check-reqs --strict` PASS. Mutants X35 / X36 not run.
 - **Scope:** not pushed; no predictions, pins or ABIs regenerated; vesting vault not started; root `SESSION_LOG.md`
   untouched.
+
+## 2026-10-11 (x) — Vesting vault V0–V3: Portal size pass, ArgusV6VestingVault, partial dev lock, real vault in fixtures
+
+- **Branch:** `portal9/vesting-vault` from `portal9/lane-removal` (`57a308e`), no upstream, not pushed. Restored an
+  uncommitted, uncompiled draft from another machine (V0 size pass, V1 vault + `test/vault/`) and reviewed it against
+  design §C and M's rulings before coding. Commits: `4181b9f` V0 size pass, `6d553f4` V1 vault, `81ff841` V2 dev lock,
+  `3757dcb` V3 fixtures, `62700e5` two test pins after the size pass, then this log. V4 (mutants), V5 (deploy / stage A / tooling) and V6 (spec) are next.
+- **Rulings (M, final):** E1 size pass first, Portal ≤ 22,500 after V2; **E10 overridden: a PARTIAL dev lock**
+  (`DevLock {lockBps, firstUnlockAfter, interval, count}`; locked = floor(out × lockBps / 10,000), the rest liquid);
+  **E12 amended:** `OpeningBuy` unchanged (recipient = `openingBuyRecipient`, tokensOut = the full output); E2–E9, E11,
+  E13, E14, E16, E18, E20 as recommended.
+- **V0** (zero behavior change): `checkWiring` (+ `_expect`, three getter interfaces), `validatePayout`, `emitLaunched`
+  moved into `ArgusV6LaunchMath` (DELEGATECALL). Portal 22,646 → 20,592: wiring −1,428, payout −461, emit −17 alone
+  (−165 on top). Launch gas +6,104 typical, +30,256 / +30,264 worst (plain / permit).
+- **V1:** draft fixes — `exclusionStatus` by raw staticcall (a `try` with a decoded return reverted on a no-code
+  address); invariant handler interval bound (could exceed 365 days) and a `releaseMany` index overflow (the 330
+  "reverts" of the draft's run); V-3 end check added; fail-on-revert; unit tests pinned to a constant start time (via-IR
+  re-reads `block.timestamp` after `vm.warp`); new tests: refusal through `lock` itself, uint128 max, blocklisted
+  `releaseMany`. Vault 5,460 bytes.
+- **V2:** step 3 refuses a malformed `devLock` (`BadDevLock`) or a lock without an opening buy (`DevLockWithoutBuy`);
+  step 12 swaps to the Portal, checks the full output, then `ArgusV6LaunchMath.devLock` approves exactly `locked`,
+  calls `vault.lock(..., openingBuyRecipient, schedule)` and sends the rest; the vault alone judges the schedule.
+  `PortalWiring.lockVault` → `vestingVault`. Selectors: `launch` 0xe4bb3709 → 0x5c093a86, `launchWithPermit` 0xad996317
+  → 0x4ec8cc7f. Portal 21,234 (2,766 under 24,000). p1d fixtures wire the real vault.
+- **V3:** the real vault in the integration / full-line fixtures; new suite `ArgusV6FullLineDevLockInvariant.t.sol`
+  (excluded from dividends, untaxed in and out, released only to the beneficiary; 256 × 500, 0 reverts).
+  `ArgusV6FullLineInvariantTest` (~370 KB runtime) trips a via-IR internal compiler error ("Assembly exception for
+  bytecode") when a dev-lock action is added to it or to its handler (reproduced 4 times; not a plain size threshold:
+  removing the vault's embedded creation code did not clear it; root cause not found). That file is unchanged but for
+  its NatSpec.
+- **Gas (p1d unit):** no lock 11,484,457 typical / 12,935,879 worst; worst + 100% lock 13,144,669, + 50% 13,124,891;
+  permit worst + 100% 13,277,446, + 50% 12,851,259; Arc fork worst + 100% (Permit2 batch) 13,098,528. All ≤ 15,000,000.
+- **Final run** (one group or file at a time, Foundry 1.7.1, default profile, fork suites on `ARC_RPC_URL`):
+
+  | Group / file | Result | Note |
+  |---|---|---|
+  | p1a | 99 / 99 | first run: 1 OOG, `test_R_HOOK_2b_noOtherFeeConstantInSrc` (its EVM byte scan of `src/` outgrew the gas limit); `_count` now the `split` cheatcode (`62700e5`); the sweep's 429 retried once |
+  | p1b, p1c, p1d | 58, 44, 67 | p1d +8 (dev lock) |
+  | p2a, p2b, p3 | 41, 90, 39 | |
+  | p4a, p4b, p4c | 41, 36, 8 | |
+  | p8diff | 18 | |
+  | fullline | 35 | +3 (`ArgusV6FullLineDevLockInvariant.t.sol`) |
+  | integration | 28 | |
+  | vault | 38 | new (unit 32, fuzz 4, invariants 2) |
+  | `test/ia`, 17 files (heavy one excluded) | 45 / 45 | |
+  | `test/deploy`, 5 files (heavy one excluded) | 37 / 37 | `ToolingD1GateFork`: first run 2 fails (the RPC could not return the Safe's creation receipt), 12 / 12 alone on retry |
+  | **heavy** `deploy/fork/ArgusV6DeployScripts.t.sol` (alone, 5.6 GB) | 6 / 7 | link-site pin 3 → 8 (`62700e5`, caused by V0/V2). Remaining fail `canaryAsSafeTransactions` (`launchCount` 9 != 7, then fund batch 7 != 5) is **pre-existing**: fails identically at `57a308e` (stale Tooling D1 I2 literals); not fixed (tooling, V5) |
+  | **heavy** `ia/IA3DeployChecks.t.sol` (alone, 5.1 GB) | 41 / 57 | 16 fail `vm.parseJsonUint` on an empty string; **pre-existing**: the same 16 with the same errors at `57a308e`; not investigated further here |
+
+  Total outside the two heavy files: 724 passed, 0 failed (after the two fixes / retry). Sizes (contracts-only, fresh):
+  Portal 22,646 → **21,234** (2,766 under 24,000), LaunchMath 8,267 → 13,041, VestingVault 5,460 (new); every other
+  contract unchanged (PartsFactory 22,930).
+- **Scope:** not pushed; no predictions, pins, ABIs, deploy scripts (but the wiring rename in `Portal9PortalStage.sol`),
+  tools, keeper, site or spec changed; root `SESSION_LOG.md` untouched.
