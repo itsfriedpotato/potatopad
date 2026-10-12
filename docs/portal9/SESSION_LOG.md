@@ -566,3 +566,86 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   standard JSON there with `make stdjson`, from a clean checkout, after `predict`. **For the keeper window:** the keeper
   findings file never reached the repo, so nothing here covers KEEP-5/32/34/35/36/75; check which Arc pools carry a v4
   protocol fee (Portal 8's included; C9); G6 and K2 are Potato's.
+
+## 2026-10-12 (ac) — Yoga sources; the 10-08 review reconciled; C10 reserve 187,000; C9, C10, §8.4 and G5 rulings
+
+- **Branch:** `portal9/vesting-vault` from `dfbe2b19`, not pushed. Foundry 1.7.1, Mac Mini 16 GB, Python 3.14.6.
+  Commits: `948e4efc` Yoga sources, `e2e957f6` 10-08 tests, `f1e1f261` 10-08 records, `7cfea54b` C10 layout
+  measurement, `3339d39f` **the one `src/` change** (reserve 187,000), `29514cd0` test mirror, `2f75b2c6` C10 records,
+  `8292b512` I3 test comment, `7a047eeb` rulings, then this log. `script/`, keeper, site, deploy configs untouched;
+  nothing regenerated; root `SESSION_LOG.md` untouched.
+- **Step 0:** `hw.memsize` 17,179,869,184; forge 1.7.1 (`4072e487`); `ARC_RPC_URL` set (official host; path never
+  printed); tree clean at `dfbe2b19`.
+- **Part 0 (`948e4efc`):** found in `~/Downloads` by name, confirmed by content: `PORTAL9_IMPL_REVIEW_DECISIONS_2026-10-08.md`
+  (the 10-08 review) and `PORTAL9_AUDIT_FINDINGS.md` (2026-10-07 findings list; the only candidate defining KEEP-5, 32,
+  34, 35, 36, 75). **`PORTAL9_OPEN_GATES_2026-10-09.md` not found** (no `*10-09*` name; the `*PROXY_GATES*` files are
+  2026-09-08 proxy notes). Secret scan: none (two public official RPC URLs, two site domains, one env-var name).
+  Copied (not moved) to `docs/portal9/inbox/` and committed unchanged (SHA-256 equal) under `audit/yoga-sources/` with a
+  README.
+- **Part A (`e2e957f6`, `f1e1f261`; `audit/RECONCILE_1008.md`).** The review has no numbered list; its §5 is the
+  backlog. Same: B1008-1, 2, 4 (EXEC-01), 5, 6, 7, 10. **Different:** B1008-3: the axis is the allocation (the review:
+  "only at the default allocation"), but (ab) kept the assertion the review names ("only as 'LIQUIDITY ran at least
+  once'"); every fairness run (21) now checks Q-B2's `cap_g = CAP × share_g` per crank call, a per-group charge bound
+  and the starting split (6,000 / 7,000 / 9,000 bps; charged 60.2 / 70.2 / 90.1%); mutant FS1 (shares ignored) **passed
+  all 21 of (ab)'s tests** and fails all 21 now; FS2 too. B1008-8: the named assertion ("the nonce is spent") still
+  passed on `TokenSaltUsed`; now reads Permit2's `nonceBitmap`. B1008-9: "I3 non-payee block" is defined (D2) and
+  accepted (DR-C-61): `test_I3_nonPayeeCreatorOfRecordBlocksTakeover` documents it (no `src/` bug); mutants I3A, I3B
+  killed. "Reserved-address sweep": listed in the review without a definition: OPEN (M). B1008-11 is not in the review.
+  Review items (ab) did not carry: the vault tests (moot: no executor → vault call), F1 (closed by D1 I5 under other
+  names), the fork lane (fixed by IA3-004), `check-reqs` counting comments (still true; OPEN, M), the index's 5 R-IDs
+  (still 5). **I8c:** not named in the review; by elimination its §3 vault-rewrite guards; moot on that reading
+  (executor lock path deleted `077f682`; E14, E15); OPEN (M) only to confirm. **G4:** the review's D3 is a
+  recommendation with "M's call" empty, so the "I4 ruling of 2026-10-08" is not in it (noted in the register and
+  hand-off). Keeper findings file: recorded, not worked (keeper window).
+- **Part B (C10).** `BondLatchGasSweep`: `_tailAt` factored out; `tailLayouts_*` (12 tests, 2 layouts each: a layout
+  costs ~350M gas, a test's ceiling is 2^30) bring up a second line under 23 CREATE2 namespaces plus `setUp`'s, the
+  token on each side of EURC. **48 measurements: 154,884 (token = currency0) and 155,214 (currency1), identical in every
+  layout; min 154,884, max 155,214, spread 330; only the token's side of the quote moves it** (the hook's own address
+  moved with the bump and the tail did not). Worst always the sell at a 450k limit. Reserve: 155,214 × 1.2 = 186,257
+  → **187,000** (`3339d39f`, `ArgusV6TaxHook`). Sizes before / after identical (TaxHook 15,429, Portal 21,234,
+  PartsFactory 22,930, LaunchMath 13,041, VestingVault 5,460, HookFactory 18,354); artifacts that differ from
+  `dfbe2b19`: `ArgusV6TaxHook` and `ArgusV6HookFactory` (embeds the hook's creation code), init and runtime; the other
+  77 identical. Derived: headroom 600,000 + 187,000 = **787,000**; latching threshold (2,500 grid) buy 522,500 →
+  525,000, sell 525,000; lowest passing 268,041 / 283,275; test mirror 187,000; spec, REQUIREMENTS R-MCAP-7, register
+  DR-C-54, DELTA_D1, change log row C10, index §17. No mutant pins the reserve. HTTP 429 twice on layouts 16–23 / 18–23:
+  60 s, one retry each, both passed.
+- **Part C (`7a047eeb`).** C9 disclose + monitor: §15 "enabled on Arc" with the facts, `DISCLOSURES.md` D-1, §8.4b the
+  keeper's `ProtocolFeeUpdated` alert, runbook §6.2 row 2 (not a gate), DR-OPS-36. **Rescan, one try of
+  `rpc.drpc.mainnet.arc.io`, 24,730,314 → 25,633,073: refused (HTTP 400, "ranges over 10000 blocks are not supported on
+  free plan"); unverified.** C10: DR-C-90. §8.4 / DR-K-13 decided (degraded mode with a critical alert; PR #145
+  `1000dcd2`, `b0e5c962`). G5: the site is a spec for Potato (`portal9/site-spec`, site window), DR-S-31. Register 201
+  entries, ★ 126, M 163, OPEN 1; tree 189 decided, §6 28 rows / 24 open, 32 open in all.
+- **Slips (reported):** one `forge build --skip script` (compiled the tests too) while setting up Part B, finished
+  without trouble; a mutant log written for a moment to `~/argus/p9-vesting-i3b.tmp` (outside the worktree, not in the
+  other windows' folders), moved to the scratchpad at once.
+- **Final run** (one forge command at a time; each group's non-fork files, then each fork file with `--threads 1`):
+
+  | Group / file | Result | Note |
+  |---|---|---|
+  | p1a, p1b, p1c, p1d | 99, 58, 44, 69 | p1d 3.15 GB |
+  | p2a, p2b, p3 | 42, 91, 40 | p2b +1 (I3) |
+  | p4a, p4b, p4c | 41, 48, 9 | p4b: the 21 fairness runs carry the Q-B2 share checks |
+  | p8diff, fullline, integration, vault | 18, 47, 28, 41 | fullline: 27 + full-line fork 4 + `BondLatchGasSweep` 16 (+12 layouts; `tailCost` passes again) |
+  | `test/ia`, 17 files | 45 / 45 | ≤ 3.69 GB (`IAVAFork`) |
+  | `test/deploy`, 5 files | 36 / 37 | `ToolingD1GateFork` 10 / 12, then after 60 s one retry **11 / 12**: `test_I6_gateAcceptsBothCanonicalSetups` "the Safe's creation receipt could not be read from the RPC" (the transient `vm.rpc` read of (x)–(ab)); not retried again |
+  | **heavy** `ia/IA3DeployChecks.t.sol` (alone) | **59 / 59** | max RSS 6.33 GB, peak footprint 2.40 GB |
+  | **heavy** `deploy/fork/ArgusV6DeployScripts.t.sol` (alone) | **8 / 8** | max RSS 6.27 GB, peak footprint 2.47 GB |
+  | tooling: deploy-config, eventscan, replay, audit-log | 217 / 220, 45, 6, 11 | the 3 stale verify_batch tests (regeneration window) |
+
+  Total forge: **823 passed, 1 failed** (the RPC read above).
+- **Checks:** `tools/check-reqs --strict` PASS (128 R-IDs, 119 / 119); `make audit-index` 630 rows, 0 misses;
+  `make mutate-check` 24 lists, 391 mutants, valid; `pymutate --check` 4 lists, 130 mutants, valid; `make session-log`
+  ok. Fresh contracts-only build of `src/` at HEAD (`git archive`) vs `dfbe2b19`: 77 of 79 artifacts byte-identical;
+  `ArgusV6TaxHook` and `ArgusV6HookFactory` differ (C10); every runtime size unchanged.
+- **For the regeneration window:** the reserve is **187,000**: the hook's and HookFactory's bytecode changed, so the hook
+  init code hash, salt mining, predictions, `.anvil` bundles, anchors and rehearsal are regenerated after `3339d39f`
+  (as well as after (aa)'s metadata change); then the 3 verify_batch tests and `pymutate`; `make stdjson` at the audited
+  commit. `BondLatchGasSweep` re-runs there (the tail depends only on the token's side of the quote; 20% rule kept).
+- **For the keeper window:** the keeper findings file is `audit/yoga-sources/PORTAL9_AUDIT_FINDINGS.md` (KEEP-1…5,
+  30…37, 50…58, 70…77; the original stays in `~/Downloads`). C9: build the alert on any `ProtocolFeeUpdated` (topic0
+  `0xe9c42593…96f9`) from Arc's PoolManager for a Portal 9 or Portal 8 pool, and scan 24,730,314 → head in ≤ 10,000-block
+  ranges (both official RPCs refused the full range). DR-K-13 is decided as PR #145 built it (degraded mode, critical
+  alert). G6 and K2 stay Potato's.
+- **For the site window:** G5: the site is a spec for Potato on `portal9/site-spec` (the `ark-web` UI frozen): it
+  carries the C9 disclosure (`DISCLOSURES.md` D-1) and `PORTAL9_BOND_READ_HEADROOM` = **787,000** (600,000 + 187,000;
+  was 786,000).
