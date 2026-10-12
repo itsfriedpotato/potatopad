@@ -676,6 +676,9 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
   (sell) gas skips the bond read (was ~390,000); a registry handing back only the reserve never reverts the swap.
 - **Recorded.** `DELTA_D1` row 2 and "I14" (`7c1b5a3c`); spec v2.29 §0.21 item 1b, R-MCAP-7, I-16.
 - **Follow-up.** The site's `PORTAL9_BOND_READ_HEADROOM` becomes 786,000 (site branch). Latch timing: DR-C-63.
+- **C10 (M, 2026-10-12): 187,000.** Re-measured over 24 CREATE2 layouts × both token orderings: worst tail 155,214
+  (token = currency1; 154,884 as currency0) + 20% = 186,257 → 187,000 (`3339d39f`); headroom 787,000; the latching
+  threshold ~525,000 for buy and sell.
 - **Lives in.** `src/ArgusV6TaxHook.sol:97-101`.
 
 #### DR-C-55 · `wire` requires its ten addresses to be distinct (I8a)

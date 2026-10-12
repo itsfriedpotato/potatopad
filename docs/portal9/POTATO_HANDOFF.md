@@ -50,7 +50,7 @@ are local and not pushed. **Bringing the chain into #143 is M's step (OPEN, M).*
 
 | What | In one line | Record |
 |---|---|---|
-| **Delta D1** (2026-10-09) | Seven owner-ruled contract changes: price-read gas floor 150,000 on chain (closes F1), bond-read reserve 186,000, ten distinct wired addresses, the checked cast, one DEX-factory kind correction, LineControl paused at construction, IDENTITY launches not takeover-eligible | `DELTA_D1.md`; spec §0.21 item 1 |
+| **Delta D1** (2026-10-09) | Seven owner-ruled contract changes: price-read gas floor 150,000 on chain (closes F1), bond-read reserve 186,000 (187,000 since C10, 2026-10-12; site headroom 787,000), ten distinct wired addresses, the checked cast, one DEX-factory kind correction, LineControl paused at construction, IDENTITY launches not takeover-eligible | `DELTA_D1.md`; spec §0.21 item 1 |
 | **Tooling D1** (2026-10-10) | Twelve deploy-tooling items: all seven quotes at deploy, EURC and ARGUS TWAP-only, official RPCs only, freshness in the gate, stage B re-runnable, the Safe's creation verified in forge, `verify_batch.py` + anchor sheet, the Portal 8 treasury Safe refused as team / buyback, `tools/portal9-broadcast` | `TOOLING_D1.md`; spec §0.21 item 2 |
 | **Lane removal** (2026-10-10) | No buyback-and-lock: `Lane.LOCK` deleted, `alloc` four shares, the BUY group burns only; IA3-008 closed by removal | `LANE_REMOVAL.md`; spec §0.21 item 10 |
 | **Vesting vault V0–V5** (2026-10-11/12) | The Portal size pass (21,234 bytes, 2,766 under 24,000); `ArgusV6VestingVault` (built in house: G1, Redbullish out); the optional **partial** dev lock of the opening buy; the vault in stage A; the EURC canary carries a dev lock | `SESSION_LOG.md` (x), (y), (z); `V5.md`; spec §0.22 |

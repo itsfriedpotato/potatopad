@@ -53,6 +53,10 @@ stand-in), Permit2 `TRANSFER_FROM_FAILED`. Nothing moves.
   | Buy (fresh holder) | 140,932 | 139,430 | 136,427 | 133,424 | 111,122 |
   | Sell | **154,884** | 153,383 | 150,380 | 147,377 | 125,075 |
 
+- **C10 (2026-10-12, M: re-measure and bump): 187,000** (`3339d39f`). The tail depends on the token's side of the
+  quote, nothing else in the address: 154,884 as currency0 (this measurement), 155,214 as currency1, identical over 24
+  CREATE2 layouts (`tailLayouts_*`). 155,214 × 1.2 = 186,257 → 187,000; buy and sell latch from ~525,000; headroom
+  787,000. Spec v2.30 §0.22 C10.
 - **Reserve.** 154,884 × 1.2 = 185,861 → **186,000** (expected ~100,000 in the ruling; the measured tail is larger:
   after the read the hook writes and emits, then the PoolManager, then the router's Permit2 settle of EURC (a
   FiatToken proxy) and its take).

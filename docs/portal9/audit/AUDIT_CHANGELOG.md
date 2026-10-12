@@ -204,6 +204,7 @@ follow-ups: [`DELTA_D1.md`](../DELTA_D1.md). Paths relative to `contracts-portal
 |---|---|---|---|---|---|---|---|
 | I5 | M's ruling 2026-10-08 | (ruling) | `MIN_PRICE_READ_GAS_CAP` 120,000 → 150,000; the setter refuses below it (`src/ArgusV6QuoteRegistry.sol:37-40`, `:375-378`) | **Fixed-pending-verify** | `b35efce1` `portal9/delta-decided` | [3 tests](AUDIT_TEST_INDEX.md#delta-d1) | R-QR-3; F1 |
 | I14 | M's ruling 2026-10-08 | (ruling) | `BOND_READ_RESERVE` 60,000 → 186,000: measured tail after a real bond read 154,884 (EURC sell through the Universal Router, Arc fork) + 20% (`src/ArgusV6TaxHook.sol:97-101`) | **Fixed-pending-verify** | `7c1b5a3c` | [4 fork tests](AUDIT_TEST_INDEX.md#delta-d1) | I-16, R-MCAP-7, R-HOOK-7 |
+| C10 | M's ruling 2026-10-12 (re-measure and bump) | (ruling) | `BOND_READ_RESERVE` 186,000 → **187,000**: the tail moves with the deployed addresses (since `37fa8810`'s metadata change 155,214, so 186,000 was 19.83% above it); re-measured over 24 CREATE2 layouts × both token orderings: 154,884 as currency0, 155,214 as currency1, identical in every layout; 155,214 × 1.2 = 186,257 → 187,000. Runtime sizes unchanged; artifacts changed: TaxHook, HookFactory. Latch threshold ~525,000 (buy and sell); site headroom 787,000 | **Fixed-pending-verify** | `3339d39f` (src), `7cfea54b`, `29514cd0` (tests) | [12 fork tests](AUDIT_TEST_INDEX.md#c10); `tailCost` passes again | R-MCAP-7, I-16 |
 | I8a | M's ruling 2026-10-08 | (ruling) | `Portal.wire`'s ten addresses must be pairwise distinct: `DuplicateWiredAddress(addr)` (`src/ArgusV6Portal.sol:222-242`) | **Fixed-pending-verify** | `a4348c84` | [1 test](AUDIT_TEST_INDEX.md#delta-d1) | R-POR-11 |
 | I8b | M's ruling 2026-10-08 | (ruling) | The opening buy's `-int256(amountIn)` → `-SafeCast.toInt256(amountIn)`; before D1, `openingBuyQuote = 2^256 − 10^21` on plain `launch` became an exact-output buy with a false `OpeningBuy.quoteIn` (`src/ArgusV6Portal.sol:648-651`) | **Fixed-pending-verify** | `c47c17b7` | [2 tests](AUDIT_TEST_INDEX.md#delta-d1) | R-POR-5 |
 | I8d | M's rulings 2026-10-08 / -09 (option E) | (ruling) | `LineControl.correctDexFactoryKind`: Safe-only, an added factory, a different kind, once per factory; `DexFactoryKindCorrected(factory, old, new)` (`src/ArgusV6LineControl.sol:85-99`) | **Fixed-pending-verify** | `e0bfeecb` | [2 tests](AUDIT_TEST_INDEX.md#delta-d1) | R-LC-3, R-TOK-5 |
@@ -361,6 +362,8 @@ the map records no fix commit for most rows (question 6); the commits given are 
   version of the file: 21 / 21 pass (survives).
 - **I8c.** Not named in the review; by elimination the vault-rewrite guards of its §3; moot on that reading; OPEN (M) to
   confirm (spec v2.30 §0.22 E17; DR-C-87).
+- **C10 (Part B).** `3339d39f`: the reserve 187,000 (the one `src/` change); `7cfea54b` / `29514cd0` the layout
+  measurement and the test mirror. Row C10; index §17, 12 rows.
 
 ### 2026-10-12 (ab) — the 10-08 review's test / CI backlog; item texts and three rulings (docs, tests, tooling)
 
