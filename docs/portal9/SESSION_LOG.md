@@ -501,3 +501,68 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   I8c and the G-item texts (M); keeper (PR #145) and site (PR #144); compile the 7 cited test files in the next test run.
 - **Scope:** no other `src/`, `script/`, `test/`, `tools/`, keeper, site, Makefile or workflow change; nothing
   regenerated; not pushed; root `SESSION_LOG.md` untouched.
+
+## 2026-10-12 (ab) — Item texts and three rulings; the 10-08 review's test / CI backlog; records
+
+- **Branch:** `portal9/vesting-vault` from `76d0ef5d` (V0–V6 done), not pushed. Foundry 1.7.1, Mac Mini 16 GB, Python
+  3.14.6. Commits: `01cc949d` Part 0, `c2add53a` CI / tooling, `7a89ecc2` unit tests, `10bd48ee` full-line Zap and p4b
+  fork tests, `db5d7f09` v4 protocol fee fork test, `a4e8f791` records, then this log. `src/`, `script/`, keeper, site
+  and deploy configs untouched; nothing regenerated; root `SESSION_LOG.md` untouched.
+- **Step 0:** `hw.memsize` 17,179,869,184; forge 1.7.1 (`4072e487`); `ARC_RPC_URL` set (never printed); tree clean at
+  `76d0ef5d`. **`docs/portal9/inbox/` exists and is empty**: none of the Yoga files (the 10-08 implementation review,
+  `PORTAL9_OPEN_GATES_2026-10-09.md`, the keeper findings file) reached the repo, so nothing was committed under
+  `audit/yoga-sources/`, and every item below is from M's summary in the prompt. (`git log --all` warns that the main
+  checkout's commit `bc76ca5d` is in the commit graph but not the object store.)
+- **Part 0 (`01cc949d`):** texts from M's 2026-10-11 handoff §4–§5 (supplied in chat): G1's date (10-09) and unlock
+  sentence; G2, G3 (10-09), G3b, G3c (10-10) as DR-C-68…DR-C-71 (each matches R-VV-2 / R-VV-3 as built); G11 = option B
+  (DR-C-63, mapping confirmed); G4…G10, P1, K2, S1 as open items (hand-off (0.5) rows 6–15, tree §6, spec §0.22 C8).
+  S2–S4 and K3 stay "M to supply". Difference with the repo: G4 records an I4 ruling of 2026-10-08 ("signers held
+  separately, independent 2-of-3") that the repo does not have; DR-OPS-01 still records option A (noted there, not
+  changed). Rulings (M, 2026-10-12): (1) the Safe HOLDS its EURC canary dev-lock tokens, no sell-back, no code (spec
+  §0.22 N1 / C3, §10 step 6, Appendix A; DR-OPS-34; runbook header, 12.12, §6.1 with the "stop and tell M" line removed;
+  hand-off; tree); (2) DR-OPS-35 is M✓B; (3) I1 moot, M's confirmation (DR-C-87, spec E17, DELTA_D1). I8c stays OPEN (M).
+  Register Who counts M 159, B 21, M✓B 5; tree 184 decided.
+- **Part A (inventory, then build).** Done before: item 4 at the default allocation (EXEC-01 = `test_pumpAndHold_*`),
+  item 8's used nonce (`aadf9129`), item 10's generator (no tests; `make stdjson` did not call it), item 7 in part.
+  Built: 1 `make ci` → `reqs-strict` (workflow step renamed; local PASS); 2 `zapBuy` / `zapSell` in the full-line
+  handler (fixed-rate v3-style pool, `test/fullline/FixedRateV3Pool.sol`), I-14 asserts `zapBad == 0` (a dust sell's
+  R-HOOK-11 `InvalidAmount` accepted by exact data); 3–4 fairness ×9 and pump-and-hold ×3 at BUY:LIQUIDITY 60:40,
+  70:30, 90:10 (my reading of the item: the default is 40:20; at 1%/1% every split executed 10 / 10 per group, as the
+  default does); 5 gate-off JIT assertions (re-measured first: first profit 1,270 / 1,530 / 1,320 / 70 blocks, as
+  recorded); 6 the replay exits 1 on a FAILed ceiling (6 tests, in `make pytests`); 7 `testFuzz_I_12_twoCranksPerBlock`;
+  8 the cancelled Permit2 nonce; 9 the I4 recovery (option A), cross-token / cross-chain `heartbeatBySig`,
+  `test_fork_v4ProtocolFee`; 10 `test_stdjson.py` (6), `make stdjson` = `python3 ../tools/portal9-deploy etherscan
+  --verify`; 11 J8 (→ `arc_constants.py`), J20, F1 re-anchored. Not built: item 9's "I3 non-payee block" and
+  "reserved-address sweep" (undefined). Mutants, each alone: X37, IC1, IC2, CR1, ZF1, ST1, ST2, RX1, J8, J20, F1 all
+  KILLED (the python ones by a scratch runner: `pymutate`'s baseline is red, see below).
+- **Found:** (C9) the Uniswap v4 protocol fee is live on Arc: a controller (`0x2f2b…3782`) since block 24,430,314
+  (2026-10-05), 19 `ProtocolFeeUpdated` in 24,430,314–24,730,313 (125–1,000 pips per direction); the rest to 25,618,870
+  unverified (the RPC answered `eth_getLogs` with HTTP 403). Measured on a Portal 9 pool at 0.1%: buy tax unchanged (fee
+  on top), sell tax 2,476,288 → 2,471,340. (C10) `test_fork_BondLatchGasSweep_tailCost` fails: worst tail 155,214,
+  reserve 186,000 = 19.83% (needs 186,257); passed at `7845fc74`; the only `src/` change since is `37fa8810`'s NatSpec
+  (metadata → CREATE2 addresses). Both OPEN for M; no `src/` change.
+- **Final run** (one forge command at a time; the `test/<g>/*.t.sol` glob also matched `fork/`, so each group line is the
+  whole group; fork files then again with `--threads 1`; the p3 file carried `a4e8f791`'s comment edit):
+
+  | Group / file | Result | Note |
+  |---|---|---|
+  | p1a, p1b, p1c, p1d | 99, 58, 44, 69 | p1d +2 (cancelled nonce, protocol fee) |
+  | p2a, p2b, p3 | 42, 90, 40 | +1, +0, +1 |
+  | p4a, p4b, p4c | 41, 48, 9 | p4b +12; p4c +1 |
+  | p8diff, integration, vault | 18 (+11 fork), 28, 41 | p8diff 3.70 GB, the largest |
+  | fullline | 34 / 35 | `test_fork_BondLatchGasSweep_tailCost` FAILS (C10; deterministic, pre-existing since `37fa8810`); the invariant file 21 / 21 |
+  | `test/ia`, 17 files | 45 / 45 | ≤ 2.22 GB |
+  | `test/deploy`, 5 files | 36 / 36 | `ToolingD1GateFork`: 1 fail in the run (the Safe's receipt not read from the RPC, as in (x)–(z)), 12 / 12 alone |
+  | **heavy** `ia/IA3DeployChecks.t.sol` (alone) | 59 / 59 | max RSS 6.47 GB, footprint 2.40 GB |
+  | **heavy** `deploy/fork/ArgusV6DeployScripts.t.sol` (alone) | 8 / 8 | first run 7 / 8 (HTTP 429), 60 s, retry 8 / 8; max RSS 5.50 GB |
+  | tooling: deploy-config, eventscan, replay, audit-log | 217 / 220, 45, 6, 11 | the 3 stale verify_batch tests (regeneration window) |
+
+- **Checks:** `check-reqs --strict` PASS; `make audit-index` 604 rows, 0 misses; `make mutate-check` 23 lists, 387
+  mutants, valid; `pymutate --check` 4 lists, 130 mutants, valid (a `pymutate` run needs a green deploy-config baseline);
+  fresh contracts-only builds of `src/` at HEAD and at `76d0ef5d`: all 79 artifacts byte-identical; Portal 21,234,
+  LaunchMath 13,041, VestingVault 5,460, PartsFactory 22,930.
+- **For the regeneration window (6a):** regenerate the predictions, `.anvil` bundles, anchors and rehearsal (then the 3
+  verify_batch tests and `pymutate` can run); re-measure the bond-read tail at the audited commit (C10); generate the
+  standard JSON there with `make stdjson`, from a clean checkout, after `predict`. **For the keeper window:** the keeper
+  findings file never reached the repo, so nothing here covers KEEP-5/32/34/35/36/75; check which Arc pools carry a v4
+  protocol fee (Portal 8's included; C9); G6 and K2 are Potato's.
