@@ -42,10 +42,13 @@ import {IArgusV6LaneExecutor} from "../../src/interfaces/IArgusV6LaneExecutor.so
 import {IArgusV6TakeoverDesk} from "../../src/interfaces/IArgusV6TakeoverDesk.sol";
 import {IArgusV6Portal} from "../../src/interfaces/IArgusV6Portal.sol";
 import {IArgusV6Basket} from "../../src/interfaces/IArgusV6Baskets.sol";
+import {IArgusV6FactoryWiring} from "../../src/interfaces/IArgusV6Factories.sol";
+import {IArgusV6IdentityClaims} from "../../src/interfaces/IArgusV6IdentityClaims.sol";
 import {
     Claim,
     CrankGroup,
     Lane,
+    LaunchParams,
     LaunchRecord,
     PayoutMode,
     RouterLeg,
@@ -311,7 +314,7 @@ contract FullLineHandler is Test {
     OutsiderLiquidity outsider;
     DonationProbe public donor;
     CreditProbe public creditor;
-    bytes pausedLaunchCall; // `portal.launch(p)` for the launch kept ready for the paused-launch probe (I-13)
+    bytes pausedLaunch; // `abi.encode(p)`: the launch kept ready for the paused-launch probe (I-13)
 
     // ---------------------------------------------------------------- ghosts
     uint256 public i1Checked;
@@ -327,8 +330,10 @@ contract FullLineHandler is Test {
     bytes32[5] public exclHash;
     uint256 public factoryAccepted;
     uint256 public factoryPokes;
+    uint256 public factoryRefusedOther; // I-9: a poke refused by anything but the factory's NotPortal
     uint256 public idPaid;
     uint256 public idBad;
+    uint256 public idRefusedOther; // I-10: a replay / under-signed / paused claim refused for another reason
     uint256 public ctoApprovals;
     uint256 public ctoMismatch;
     uint256 public expireRefused;
@@ -355,6 +360,7 @@ contract FullLineHandler is Test {
     bool public paused;
     uint256 public pausedLaunchAttempts;
     uint256 public pausedLaunchAccepted;
+    uint256 public pausedLaunchRefusedOther; // I-13: refused by anything but LaunchesPaused
     bool public oracleBroken;
     uint256[5] openBlock;
     int24[5] openTick;
@@ -362,6 +368,7 @@ contract FullLineHandler is Test {
     uint256 public bondFalse;
     uint256 public outsiderAttempts;
     uint256 public outsiderAdded;
+    uint256 public outsiderRefusedOther; // I-17: refused by anything but the hook's wrapped OutsideLiquidity
     uint256 public sandwiches;
     uint256 public sandwichProfit;
     uint256 public basketBad;
@@ -388,7 +395,7 @@ contract FullLineHandler is Test {
     constructor(
         FullLineEnv memory e,
         LL[5] memory ls_,
-        bytes memory pausedLaunchCall_,
+        bytes memory pausedLaunch_,
         uint256[2] memory devId_,
         uint256[2] memory devLiquid_
     ) {
@@ -399,7 +406,7 @@ contract FullLineHandler is Test {
         for (uint256 i; i < N; ++i) {
             ls[i] = ls_[i];
         }
-        (pausedLaunchCall, devId, devLiquid) = (pausedLaunchCall_, devId_, devLiquid_);
+        (pausedLaunch, devId, devLiquid) = (pausedLaunch_, devId_, devLiquid_);
         actors = [ALICE, BOB, CAROL];
         for (uint256 i; i < N; ++i) {
             cfgHash[i] = _cfg(i);
@@ -1009,7 +1016,7 @@ contract FullLineHandler is Test {
             ic.setPaused(true);
         }
         vm.prank(RELAYER);
-        (bool ok,) = address(ic).call(abi.encodeCall(ic.claim, (c, sigs)));
+        (bool ok, bytes memory err) = address(ic).call(abi.encodeCall(ic.claim, (c, sigs)));
         uint256 got = IERC20(q).balanceOf(to) - b0;
         if (kind == 3) {
             vm.prank(SAFE);
@@ -1017,7 +1024,17 @@ contract FullLineHandler is Test {
         }
         if (kind == 2 || kind == 3) {
             if (got != 0) ++idBad; // under-signed or paused: nothing paid
-            if (ok && kind == 2) ++idBad;
+            if (ok) ++idBad; // V5 (the I-13 probe review): a paused claim must be refused too, not only pay nothing
+            // ... and refused for THAT reason (the IA-F1 rule of `DonationProbe`): one signature of a 2-of-3 set, or
+            // the signer set paused. The claim is otherwise valid (fresh expiry and nonce), so nothing else may refuse.
+            else if (
+                keccak256(err)
+                    != keccak256(
+                        kind == 2
+                            ? abi.encodeWithSelector(IArgusV6IdentityClaims.WrongSignatureCount.selector, 1, 2)
+                            : abi.encodeWithSelector(IArgusV6IdentityClaims.SigningPaused.selector)
+                    )
+            ) ++idRefusedOther;
             return;
         }
         if (ok) {
@@ -1026,8 +1043,14 @@ contract FullLineHandler is Test {
             if (_esc(2).identityOwed(key) != 0) ++idBad;
             if (kind == 1) {
                 vm.prank(RELAYER);
-                (bool again,) = address(ic).call(abi.encodeCall(ic.claim, (c, sigs)));
+                (bool again, bytes memory againErr) = address(ic).call(abi.encodeCall(ic.claim, (c, sigs)));
                 if (again) ++idBad; // a nonce cannot be replayed
+                else if (
+                    keccak256(againErr)
+                        != keccak256(
+                            abi.encodeWithSelector(IArgusV6IdentityClaims.BadNonce.selector, c.nonce + 1, c.nonce)
+                        )
+                ) ++idRefusedOther; // ... and the replay is refused for its spent nonce, not anything else
             }
         }
     }
@@ -1195,19 +1218,32 @@ contract FullLineHandler is Test {
         paused = on;
     }
 
-    /// @notice I-13: while paused, a fully valid launch is refused.
+    /// @notice I-13: while paused, a fully valid launch is refused, and refused BECAUSE launches are paused. The
+    ///         probe's deadline is renewed at each attempt: set-up's was 1 hour, and the campaign warps hours to days
+    ///         (`actWarp`, `actDevWarp`), so a fixed one could be refused for `LaunchExpired` (V5; the Portal checks the
+    ///         pause first today, but nothing asserted it, so dropping the pause check would have passed I-13 on the
+    ///         expiry alone). Any refusal other than exactly `LaunchesPaused` is `pausedLaunchRefusedOther`, which I-13
+    ///         requires to stay 0 (the IA-F1 rule of `DonationProbe`).
     function actTryLaunch() internal action(false) {
         if (!paused) return;
         ++pausedLaunchAttempts;
         _give(USDC, CREATOR, 10_000e6);
+        LaunchParams memory p = abi.decode(pausedLaunch, (LaunchParams));
+        p.deadline = vm.getBlockTimestamp() + 1 hours;
         vm.startPrank(CREATOR, CREATOR);
         IERC20(USDC).approve(address(portal), type(uint256).max);
-        (bool ok,) = address(portal).call(pausedLaunchCall);
+        (bool ok, bytes memory err) = address(portal).call(abi.encodeCall(portal.launch, (p)));
         vm.stopPrank();
         if (ok) ++pausedLaunchAccepted;
+        else if (keccak256(err) != keccak256(abi.encodeWithSelector(IArgusV6Portal.LaunchesPaused.selector))) {
+            ++pausedLaunchRefusedOther;
+        }
     }
 
-    /// @notice I-17: an outsider's full-range add through the PoolManager is always refused.
+    /// @notice I-17: an outsider's full-range add through the PoolManager is always refused, by the launch's hook
+    ///         (`beforeAddLiquidity`: `OutsideLiquidity(outsider, 0)`, wrapped by the PoolManager). V5: any other revert
+    ///         (a wrong key would give `PoolNotInitialized`, say) is `outsiderRefusedOther`, which I-17 requires to stay
+    ///         0, so `outsiderAdded == 0` cannot hold vacuously (the IA-F1 rule of `DonationProbe`).
     function actOutsider(uint256 i) internal action(false) {
         (PoolKey memory key,) = _key(ls[i % N].token);
         ++outsiderAttempts;
@@ -1216,7 +1252,19 @@ contract FullLineHandler is Test {
         } catch (bytes memory err) {
             // forge-lint: disable-next-line(unsafe-typecast) -- the selector is the first four bytes by definition
             if (bytes4(err) == OutsiderLiquidity.Added.selector) ++outsiderAdded;
+            else if (keccak256(err) != keccak256(_outsideRefused(address(key.hooks)))) ++outsiderRefusedOther;
         }
+    }
+
+    /// @dev The exact revert a refused outside add carries: the PoolManager wraps the hook's `OutsideLiquidity`.
+    function _outsideRefused(address hook) internal view returns (bytes memory) {
+        return abi.encodeWithSelector(
+            CustomRevert.WrappedError.selector,
+            hook,
+            IHooks.beforeAddLiquidity.selector,
+            abi.encodeWithSelector(IArgusV6TaxHook.OutsideLiquidity.selector, address(outsider), address(0)),
+            abi.encodeWithSelector(Hooks.HookCallFailed.selector)
+        );
     }
 
     /// @notice I-9: the factories are Portal-only, whoever calls.
@@ -1224,20 +1272,25 @@ contract FullLineHandler is Test {
         address who = kind % 7 == 6 ? DEPLOYER : actors[actor % 3];
         bytes32 salt = keccak256(abi.encode("poke", kind, actor));
         bool ok;
+        bytes memory err;
         TaxHookConfig memory hc;
         vm.startPrank(who, who);
         if (kind % 4 == 0) {
-            (ok,) = address(tokenFactory).call(abi.encodeCall(tokenFactory.deployToken, (who, salt, "x", "x")));
+            (ok, err) = address(tokenFactory).call(abi.encodeCall(tokenFactory.deployToken, (who, salt, "x", "x")));
         } else if (kind % 4 == 1) {
-            (ok,) = address(partsFactory).call(abi.encodeCall(partsFactory.deployEscrow, (who, salt)));
+            (ok, err) = address(partsFactory).call(abi.encodeCall(partsFactory.deployEscrow, (who, salt)));
         } else if (kind % 4 == 2) {
-            (ok,) = address(partsFactory).call(abi.encodeCall(partsFactory.deployLocker, (who, salt)));
+            (ok, err) = address(partsFactory).call(abi.encodeCall(partsFactory.deployLocker, (who, salt)));
         } else {
-            (ok,) = address(hookFactory).call(abi.encodeCall(hookFactory.deployHook, (salt, hc)));
+            (ok, err) = address(hookFactory).call(abi.encodeCall(hookFactory.deployHook, (salt, hc)));
         }
         vm.stopPrank();
         ++factoryPokes;
         if (ok) ++factoryAccepted;
+        // V5: refused by `onlyPortal` itself (the IA-F1 rule of `DonationProbe`), not by anything after it.
+        else if (keccak256(err) != keccak256(abi.encodeWithSelector(IArgusV6FactoryWiring.NotPortal.selector))) {
+            ++factoryRefusedOther;
+        }
     }
 
     // ================================================================ actions: I-18, I-14

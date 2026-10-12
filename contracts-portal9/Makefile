@@ -49,7 +49,14 @@ FORK_TESTS := test/*/fork/*
 # The full-line invariant suite (I-1...I-18 on the all-real fixture; 512 x 500 under the `ci` profile, ~30 min).
 # v2.23 §0.15 R16d Q1: the GitHub gate runs `make ci TEST_EXCLUDE=$(FULLLINE_INVARIANTS)` and a separate `invariants`
 # job runs `make fullline-invariants`, in parallel. Locally `make ci` still runs it (TEST_EXCLUDE is empty).
+# Since the vesting-vault test hardening (2026-10-12 (y)) this file also holds the dev-lock invariants (VV, below; they
+# were ArgusV6FullLineDevLockInvariant.t.sol, which the gate ran) and the dev-lock actions (the handler's `devRelease`,
+# `devReleaseAgain`, `devWarp`, in every campaign of the file). The gate still excludes the file for time, so on
+# GitHub the VV invariants run in the `invariants` job only: `fullline-invariants` fails unless each of them ran and
+# passed (a renamed or dropped VV invariant cannot leave CI silently).
 FULLLINE_INVARIANTS := test/fullline/ArgusV6FullLineInvariant.t.sol
+FULLLINE_VV := invariant_VV_lockedDevSupplyExcludedFromDividends invariant_VV_lockedDevSupplyUntaxedInAndOut \
+	invariant_VV_lockedDevSupplyReleasedOnlyToBeneficiary
 
 # TEST_ARGS: extra `forge test` arguments for `test` and `test-fork` (empty by default).
 # TEST_EXCLUDE: one more path glob `test` skips beside the fork suites (empty by default).
@@ -61,7 +68,12 @@ test:
 	forge test --no-match-path '$(TEST_SKIP)' $(TEST_ARGS)
 
 fullline-invariants: build
-	forge test --match-path '$(FULLLINE_INVARIANTS)' $(TEST_ARGS)
+	set -o pipefail; forge test --match-path '$(FULLLINE_INVARIANTS)' $(TEST_ARGS) | tee out/.fullline-invariants.txt
+	@for t in $(FULLLINE_VV); do \
+		grep -q "^\[PASS\] $$t() (runs: " out/.fullline-invariants.txt || { \
+			echo "fullline-invariants: $$t did not run and pass (the dev-lock invariants run only here on GitHub)" >&2; \
+			exit 1; }; \
+	done; echo "fullline-invariants: the $(words $(FULLLINE_VV)) dev-lock (VV) invariants ran and passed"
 
 ci-fork: fork-env build test-fork
 

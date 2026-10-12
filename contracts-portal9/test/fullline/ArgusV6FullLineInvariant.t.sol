@@ -115,7 +115,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
         h = FullLineHandler(
             deployCode(
                 "FullLineInvariantHandler.sol:FullLineHandler",
-                abi.encode(_env(), ls, abi.encodeCall(portal.launch, (pausedLaunch)), devId, devLiquid)
+                abi.encode(_env(), ls, abi.encode(pausedLaunch), devId, devLiquid)
             )
         );
         _checkNames();
@@ -344,6 +344,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: ci.invariant.depth = 500
     function invariant_I_9_factoriesPortalOnly() public view {
         assertEq(h.factoryAccepted(), 0, "I-9: a factory deployed for a non-Portal caller");
+        assertEq(h.factoryRefusedOther(), 0, "I-9: a poke was refused for a reason other than NotPortal");
     }
 
     /// forge-config: default.invariant.runs = 32
@@ -353,6 +354,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: ci.invariant.depth = 500
     function invariant_I_10_identityClaims() public view {
         assertEq(h.idBad(), 0, "I-10");
+        assertEq(h.idRefusedOther(), 0, "I-10: a replay / under-signed / paused claim refused for another reason");
     }
 
     /// forge-config: default.invariant.runs = 32
@@ -410,6 +412,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: ci.invariant.depth = 500
     function invariant_I_13_pauseAffectsOnlyLaunch() public view {
         assertEq(h.pausedLaunchAccepted(), 0, "I-13: a launch went through while paused");
+        assertEq(h.pausedLaunchRefusedOther(), 0, "I-13: a paused launch was refused for a reason other than LaunchesPaused");
         assertEq(lineControl.launchesPaused(), h.paused());
     }
 
@@ -455,6 +458,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     /// forge-config: ci.invariant.depth = 500
     function invariant_I_17_onlyOwnPositionAddsLiquidity() public view {
         assertEq(h.outsiderAdded(), 0, "I-17: an outsider added liquidity");
+        assertEq(h.outsiderRefusedOther(), 0, "I-17: an outside add was refused for a reason other than OutsideLiquidity");
     }
 
     /// forge-config: default.invariant.runs = 32

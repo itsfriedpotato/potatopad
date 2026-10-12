@@ -29,7 +29,10 @@
 #               Q3) and IA-0 (v2.23 R17d Q5) every fork test reads ARC_RPC_URL only, through test/arc/ArcForkRpc.sol,
 #               and lives under a fork/ directory: unset, a fork test fails at setUp, and `make ci` opens no fork.
 #   invariants  `FOUNDRY_PROFILE=ci make fullline-invariants`: test/fullline/ArgusV6FullLineInvariant.t.sol alone
-#               under ci (512 x 500), in parallel with the gate (v2.23 §0.15 R16d Q1).
+#               under ci (512 x 500), in parallel with the gate (v2.23 §0.15 R16d Q1). Since 2026-10-12 (y) the file also
+#               holds the dev-lock (vesting vault) invariants VV and the dev-lock actions (release / releaseMany by any
+#               caller, the 1-7 day warp), so THIS job is where they run on GitHub (the gate excludes the file for time);
+#               the target fails unless the three VV invariants ran and passed (contracts-portal9/Makefile FULLLINE_VV).
 #   fork        `make ci-fork`: the test/*/fork/* suites against ARC_RPC_URL (read-only eth_call / storage reads at a
 #               pinned block; nothing broadcasts); the target refuses to run without ARC_RPC_URL. The job always runs
 #               (a skipped job would satisfy a required check, IA3-004); its first step decides:
@@ -167,7 +170,7 @@ jobs:
             contracts-portal9/out
             contracts-portal9/cache
           key: portal9-forge-v1.7.1-${{ runner.os }}-${{ github.job }}-${{ hashFiles('contracts-portal9/foundry.toml') }}-${{ github.sha }}
-      - name: make fullline-invariants (build -D warnings, test/fullline/ArgusV6FullLineInvariant.t.sol under ci)
+      - name: make fullline-invariants (build -D warnings, test/fullline/ArgusV6FullLineInvariant.t.sol under ci, incl. the dev-lock VV invariants)
         run: make fullline-invariants
       - name: Diagnostics (memory, disk, kernel log)
         if: failure()
