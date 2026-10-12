@@ -24,7 +24,8 @@
 # Lanes:
 #   gate        `FOUNDRY_PROFILE=ci make ci` WITHOUT the full-line invariant suite (TEST_EXCLUDE, spec v2.23 §0.15
 #               R16d Q1): build with -D warnings, the < 24,000-byte size gate (tools/check-sizes), every other non-fork
-#               test (ci profile: 5,000 fuzz runs, invariants 512 x 500) and tools/check-reqs. Since R16a (v2.20 §0.12
+#               test (ci profile: 5,000 fuzz runs, invariants 512 x 500) and tools/check-reqs --strict (since the
+#               10-08 backlog window, 2026-10-12: `make ci` runs `reqs-strict`; before, --report). Since R16a (v2.20 §0.12
 #               R15b Q5) `make ci` itself excludes the fork suites (deterministic, no network). Since R16d (v2.22 R16a
 #               Q3) and IA-0 (v2.23 R17d Q5) every fork test reads ARC_RPC_URL only, through test/arc/ArcForkRpc.sol,
 #               and lives under a fork/ directory: unset, a fork test fails at setUp, and `make ci` opens no fork.
@@ -115,12 +116,12 @@ jobs:
             contracts-portal9/out
             contracts-portal9/cache
           key: portal9-forge-v1.7.1-${{ runner.os }}-${{ github.job }}-${{ hashFiles('contracts-portal9/foundry.toml') }}-${{ github.sha }}
-      - name: make ci without the full-line invariants (build -D warnings, sizes, tests without fork suites, reqs)
+      - name: make ci without the full-line invariants (build -D warnings, sizes, tests without fork suites, reqs-strict)
         run: make ci TEST_EXCLUDE='$(FULLLINE_INVARIANTS)'
       - name: Sizes (runtime bytes, limit 24,000)
         if: always()
         run: python3 ../tools/check-sizes out/.sizes.json 24000
-      - name: Requirement coverage (report)
+      - name: Requirement coverage (report; the gate is `make ci`'s reqs-strict)
         if: always()
         run: python3 ../tools/check-reqs --report
       - name: Diagnostics (memory, disk, kernel log)

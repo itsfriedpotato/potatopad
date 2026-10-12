@@ -1,5 +1,5 @@
 # Portal 9 CI gates (P0 Step 5). Every target is read-only on chain; nothing broadcasts.
-#   make ci      -> session-log + build (no warnings) + sizes + test (no fork suites) + reqs + audit-index + pytests.
+#   make ci      -> session-log + build (no warnings) + sizes + test (no fork suites) + reqs-strict + audit-index + pytests.
 #                   Deterministic, no network (v2.20 R15b Q5).
 #   make ci-fork -> build (no warnings) + the fork suites only (test/*/fork/*); refuses to run without ARC_RPC_URL.
 #                   One test thread by default (FORK_THREADS=<n> overrides it).
@@ -10,7 +10,7 @@ MAX_RUNTIME_BYTES ?= 24000   # PRD R-POR-12 / §9.2: every contract < 24,000 byt
 
 .PHONY: session-log ci ci-fork fork-env build sizes test test-fork fullline-invariants reqs reqs-strict audit-index pytests stdjson fmt-check clean mutate mutate-check
 
-ci: session-log build sizes test reqs audit-index pytests
+ci: session-log build sizes test reqs-strict audit-index pytests
 
 # M, 2026-10-06 (i): the root SESSION_LOG.md is frozen at its content in 975360975f3c (blob below). Every edit to it
 # made PR #144 conflict, and GitHub then runs no CI there. Sessions log in docs/portal9/SESSION_LOG.md. Round-1 review
@@ -93,8 +93,10 @@ FORK_THREADS ?= 1
 test-fork: fork-env
 	forge test --match-path '$(FORK_TESTS)' --threads $(FORK_THREADS) $(TEST_ARGS)
 
-# Requirement coverage. Report only for now (P1a): strict fails on every later-phase row until those contracts exist.
-# OFF-CHAIN rows are excluded from both (PRD v2.9 §12).
+# Requirement coverage. OFF-CHAIN rows are excluded from both (PRD v2.9 §12). `reqs` only reports (it was the gate
+# from P1a, when strict failed on every later-phase row). Since the 10-08 backlog window (2026-10-12; implementation
+# review of 2026-10-08, item 1) `make ci` gates on `reqs-strict`: every on-chain MUST row cited by at least one test
+# (PASS since (aa): 119 / 119).
 reqs:
 	python3 ../tools/check-reqs --report
 
@@ -110,7 +112,8 @@ audit-index:
 # IA-F3b Q2 (M's answer, IA-M2): the off-chain tools' unit tests (stdlib only, offline, < 1 s). Each directory is a
 # `unittest discover` root (test_*.py); a directory that runs 0 tests fails, so a moved or renamed file cannot pass
 # silently. measure.py has no unit tests of its own; any test_*.py added beside it is picked up.
-PYTEST_DIRS := ../tools/deploy-config ../tools/portal9-eventscan/tests
+# ../tools/p4b-crank-replay since the 10-08 backlog window (item 6: the replay's exit status).
+PYTEST_DIRS := ../tools/deploy-config ../tools/portal9-eventscan/tests ../tools/p4b-crank-replay
 pytests:
 	@set -e; for d in $(PYTEST_DIRS); do \
 		out=$$(python3 -m unittest discover -s "$$d" -p 'test_*.py' 2>&1) || { echo "$$out"; echo "pytests: $$d FAILED" >&2; exit 1; }; \
@@ -119,9 +122,15 @@ pytests:
 		echo "pytests: $$d: $$n passed"; \
 	done
 
-# DEC-6: publish standard-JSON inputs (from build-info) for every source unit.
-stdjson: build
-	@ls out/build-info/*.json
+# DEC-6 / R17 3e (10-08 implementation review, item 10: publish the standard JSON for the audited commit): the Etherscan
+# standard-JSON input of every published line contract (tools/portal9-deploy CONTRACTS: the 17 line contracts and the
+# Portal, whose input comes from the build linked to LaunchMath), each recompiled by solc 0.8.26 and required to
+# reproduce the build's creation bytecode, into ../docs/portal9/deploy/etherscan/ (git-ignored: not committed). Run it
+# ONLY at the audited commit (and again at P7), from a clean checkout, after `predict` (runbook §3 step 3), so the
+# constructor args are filled. It was `ls out/build-info/*.json`, which published nothing. Tests:
+# ../tools/deploy-config/test_stdjson.py (offline; `make pytests`).
+stdjson:
+	python3 ../tools/portal9-deploy etherscan --verify
 
 # Mutation testing (spec v2.19 §9.2, §0.11 Q7). NOT part of `make ci` (hours, not minutes). The runner clones this
 # project into $$TMPDIR/argus-mutate/<run>/ and never edits src/ here. Lists: ../tools/mutate/mutants/*.json.

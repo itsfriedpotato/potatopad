@@ -62,10 +62,10 @@
   },
   {
    "id": "J8",
-   "file": "tools/deploy-config/preflight.py",
+   "file": "tools/deploy-config/arc_constants.py",
    "find": "MAX_MEASURE_AGE_BLOCKS = 170_000",
    "replace": "MAX_MEASURE_AGE_BLOCKS = 170_001",
-   "desc": "ruling 3: the ruled limit is 170,001"
+   "desc": "ruling 3: the ruled limit is 170,001 (re-anchored 2026-10-12, 10-08 backlog item 11: the constant moved to arc_constants.py in Tooling D1 I9b, d6027722; preflight.py imports it)"
   },
   {
    "id": "J9",
@@ -147,9 +147,9 @@
   {
    "id": "J20",
    "file": "tools/deploy-config/measure.py",
-   "find": "[HOT_KEYS, SAFE_CREATION_TX, COLD_SIGNER]:",
-   "replace": "[HOT_KEYS, SAFE_CREATION_TX]:",
-   "desc": "round 1 L3: --write drops the cold identity signer"
+   "find": "[HOT_KEYS, SAFE_CREATION_TX, COLD_SIGNER, SAFE_OWNERS, SAFE_THRESHOLD,",
+   "replace": "[HOT_KEYS, SAFE_CREATION_TX, SAFE_OWNERS, SAFE_THRESHOLD,",
+   "desc": "round 1 L3: --write drops the cold identity signer (re-anchored 2026-10-12, 10-08 backlog item 11: Tooling D1 extended the kept list with SAFE_OWNERS, SAFE_THRESHOLD and TREASURY_ADD_ON)"
   },
   {
    "id": "J21",
