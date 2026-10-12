@@ -103,6 +103,20 @@
    "desc": "withdrawRouterFees does not zero the owed fees",
    "find": "        routerFeesOwed = 0;\n",
    "replace": ""
+  },
+  {
+   "id": "I3A",
+   "file": "src/ArgusV6Escrow.sol",
+   "desc": "I3 (10-08 review D2): a creator-of-record claim no longer counts as activity, so a non-payee creator of record cannot keep the launch CTO-proof (the accepted behaviour test_I3_nonPayeeCreatorOfRecordBlocksTakeover documents)",
+   "find": "if (selfActive || byCreatorOfRecord) creatorRegistry.markActive(address(token));",
+   "replace": "if (selfActive) creatorRegistry.markActive(address(token));"
+  },
+  {
+   "id": "I3B",
+   "file": "src/ArgusV6CreatorRegistry.sol",
+   "desc": "I3: a leg move (recoverLeg, approved request) always moves the creator of record, even when it did not name the old address (R-CR-1b follows only the wallet it names; the Safe would then clear the non-payee block)",
+   "find": "if (l.creatorOfRecord == old) _setCreatorOfRecord(token, newAddress);",
+   "replace": "_setCreatorOfRecord(token, newAddress);"
   }
  ]
 }

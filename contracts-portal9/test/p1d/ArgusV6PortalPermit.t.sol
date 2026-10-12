@@ -214,6 +214,8 @@ contract ArgusV6PortalPermitTest is P1dBase, PermitSigning {
             uint256 qBefore = IERC20(quote).balanceOf(signer);
             uint256 uBefore = IERC20(USDC).balanceOf(signer);
             uint256 rBefore = IERC20(USDC).balanceOf(address(router));
+            uint256 bit = uint256(1) << (d.nonce & 0xff);
+            assertEq(ISignatureTransfer(PERMIT2).nonceBitmap(signer, d.nonce >> 8) & bit, 0, "the nonce is unused before");
             vm.prank(RELAYER, RELAYER);
             address token = portal.launchWithPermit(p, d);
             assertEq(creatorRegistry.creatorOfRecord(token), signer);
@@ -222,7 +224,11 @@ contract ArgusV6PortalPermitTest is P1dBase, PermitSigning {
             assertEq(IERC20(USDC).balanceOf(address(router)) - rBefore, fee);
             assertEq(IERC20(quote).balanceOf(address(portal)), 0, "the Portal holds nothing");
             assertEq(IERC20(quote).allowance(signer, address(portal)), 0, "no Portal allowance");
-            // The Permit2 nonce is spent: the same signature cannot move funds again.
+            // The Permit2 nonce is spent (Permit2's own bitmap: the 10-08 review noted that the replay below is refused
+            // by `TokenSaltUsed` first, so it never reached Permit2). A spent nonce over NEW params is refused exactly
+            // `InvalidNonce` in `test_R_POR_13_permit2UsedNonceWrongSpenderWrongTypeExpired`.
+            assertEq(ISignatureTransfer(PERMIT2).nonceBitmap(signer, d.nonce >> 8) & bit, bit, "the nonce is spent");
+            // The same params and signature again: the token salt is used, so the Portal refuses before Permit2.
             vm.prank(RELAYER, RELAYER);
             vm.expectRevert(IArgusV6Portal.TokenSaltUsed.selector);
             portal.launchWithPermit(p, d);

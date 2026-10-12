@@ -30,7 +30,9 @@ import {P4bForkBase} from "../P4bForkBase.sol";
 ///         - FAIRNESS AND LIVENESS (`test_fairness_*`): 6,000 blocks, deep backlog, the default allocation, a seller
 ///           giving room. (a) keeper `crank()` every K blocks; (b) an attacker forcing `crankBuy` first every K blocks.
 ///           Executions per group logged (the Q-3 re-measure); both groups must execute under (a); under (b) BUY must
-///           never exceed its share.
+///           never exceed its share. Since the 10-08 review's reconciliation (it names "only as 'LIQUIDITY ran at least
+///           once'" as the weakness) every crank call also checks Q-B2's `cap_g = CAP × share_g` exactly, each group's
+///           charges stay within its own level's refill, and the starting `cap_g` split is the allocation's.
 ///         Every crank is checked by the fixture: charge ≤ level, Σ charges ≤ CAP + CAP·h/1,200 (I-12), and the hook's
 ///         reference moves at most MAX_STEP per block (R-HOOK-8).
 contract ArgusV6P4bAttacksTest is P4bForkBase {
@@ -520,6 +522,10 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
         uint256 maxGapBuy;
         uint256 lastBuy;
         uint256 t0;
+        uint256 sumB; // Σ BUY charges (1e-6 ticks)
+        uint256 sumL; // Σ LIQUIDITY charges
+        uint256 maxCapB; // the largest cap_BUY seen at a crank call's start
+        uint256 maxCapL;
     }
 
     function test_fairness_1_1_quiet() public {
@@ -635,11 +641,48 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
         _income(l, _Y(l) * 2); // a deep backlog for 6,000 blocks: the bucket binds
         _next(1);
         uint256 base = vm.snapshotState();
+        _assertStartShare(l, c);
         Fair memory k = _fairRun(l, room, 0);
         vm.revertToState(base);
         Fair memory f = _fairRun(l, room, 1);
         assertGt(k.nq, 0, "Q-B2: LIQUIDITY executes under the keeper's crank()");
         assertGt(f.nq, 0, "Q-B2: LIQUIDITY executes under forced crankBuy-first");
+    }
+
+    /// @dev Q-B2 (spec v2.30 §0.6): `cap_g = CAP × share_g` from the start-of-call budget shares. Before any crank the
+    ///      lane budgets hold the launch's income split by allocation, so BUY's share of CAP is the allocation's
+    ///      BUY / (BUY + LIQUIDITY) (6,000 / 7,000 / 9,000 bps at 60:40 / 70:30 / 90:10; 6,666 at the default 40:20),
+    ///      to rounding (±1 bp). This is what tells the splits apart: the crank COUNTS do not (at 1%/1% every split ran
+    ///      10 / 10 per group, session log (ab)), because each level refills at its own `cap_g` (the 10-08 review's
+    ///      "only as 'LIQUIDITY ran at least once'").
+    function _assertStartShare(L memory l, Cfg memory c) internal {
+        (,, uint256 cB, uint256 cL) = ex.bucketLevelsNow(address(l.token));
+        uint256 want = (uint256(c.alloc[1]) * 10_000) / (uint256(c.alloc[1]) + c.alloc[3]);
+        uint256 got = (cB * 10_000) / (cB + cL);
+        _log(string.concat("P4B|fairShare|", _taxTag(l), "|wantBuyBps=", vm.toString(want), "|capBuyBps=", vm.toString(got)));
+        assertApproxEqAbs(got, want, 1, "Q-B2: cap_BUY / CAP = the allocation's BUY share");
+    }
+
+    /// @dev Q-B2, at a crank call's start: each `cap_g` is exactly `CAP × budget_g / (budget_BUY + budget_LIQ)`, rounded
+    ///      down, a budget under `minCrankRaw` counting 0 (`_groupCaps`). Records the largest of each for the
+    ///      per-group bound at the run's end.
+    function _checkCapShares(L memory l, Fair memory f) internal view {
+        (,, uint256 cB, uint256 cL) = ex.bucketLevelsNow(address(l.token));
+        uint256 floor_ = l.escrow.minCrankRaw();
+        uint256 bB = _budgetBuy(l);
+        uint256 bL = _budgetLiq(l);
+        if (bB < floor_) bB = 0;
+        if (bL < floor_) bL = 0;
+        uint256 total = bB + bL;
+        assertEq(cB, total == 0 ? 0 : FullMath.mulDiv(l.cap, bB, total), "Q-B2: cap_BUY = CAP x BUY's budget share");
+        assertEq(cL, total == 0 ? 0 : FullMath.mulDiv(l.cap, bL, total), "Q-B2: cap_LIQ = CAP x LIQUIDITY's budget share");
+        if (cB > f.maxCapB) f.maxCapB = cB;
+        if (cL > f.maxCapL) f.maxCapL = cL;
+    }
+
+    function _addCharges(Fair memory f, CrankOut memory o) internal pure {
+        f.sumB += o.chargeBuy;
+        f.sumL += o.chargeLiq;
     }
 
     function _fairRun(L memory l, uint8 room, uint8 mode) internal returns (Fair memory f) {
@@ -652,14 +695,18 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
             _next(ArgusV6Fees.K);
             if (mode == 1) {
                 (, uint256 lvL,,) = ex.bucketLevelsNow(address(l.token));
+                _checkCapShares(l, f);
                 CrankOut memory a = _crankM(l, m, 1); // an attacker forces crankBuy first (own-level check inside)
+                _addCharges(f, a);
                 if (a.buyRan) {
                     (, uint256 lvL2,,) = ex.bucketLevelsNow(address(l.token));
                     assertEq(lvL2, lvL, "BUY first never spends LIQUIDITY's level");
                     _tally(f, true);
                 }
             }
+            _checkCapShares(l, f);
             CrankOut memory o = _crankM(l, m, 0); // the keeper
+            _addCharges(f, o);
             if (o.buyRan) _tally(f, true);
             if (o.liqRan) _tally(f, false);
         }
@@ -681,10 +728,20 @@ contract ArgusV6P4bAttacksTest is P4bForkBase {
                 "|firstLiqBlock=",
                 vm.toString(f.firstLiq == 0 ? 0 : f.firstLiq - f.t0),
                 "|maxBuyGapBlocks=",
-                vm.toString(f.maxGapBuy)
+                vm.toString(f.maxGapBuy),
+                "|chargedBuy=",
+                vm.toString(f.sumB),
+                "|chargedLiq=",
+                vm.toString(f.sumL)
             )
         );
         assertGt(f.nb, 0, "BUY executes");
+        // Q-B2: a group's charge comes off its OWN level, which refills at its own cap_g per BUCKET_WINDOW and never
+        // holds more than cap_g, so over h blocks each group is charged at most cap_g,max · (1 + h / 1,200): BUY never
+        // takes LIQUIDITY's share, even when an attacker forces crankBuy first (the header's "(b)").
+        uint256 h = vm.getBlockNumber() - f.t0;
+        assertLe(f.sumB, f.maxCapB + (f.maxCapB * h) / ArgusV6Fees.BUCKET_WINDOW, "Q-B2: BUY charged within its own share");
+        assertLe(f.sumL, f.maxCapL + (f.maxCapL * h) / ArgusV6Fees.BUCKET_WINDOW, "Q-B2: LIQUIDITY charged within its own share");
     }
 
     function _tally(Fair memory f, bool buy) internal view {
