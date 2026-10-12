@@ -109,12 +109,6 @@
    "find": "IArgusV6VestingVault(vault).lock(token, locked, beneficiary, l.firstUnlockAfter, l.interval, l.count);",
    "replace": "try IArgusV6VestingVault(vault).lock(token, locked, beneficiary, l.firstUnlockAfter, l.interval, l.count) {} catch {}",
    "file": "src/libraries/ArgusV6LaunchMath.sol"
-  },
-  {
-   "id": "P23r",
-   "desc": "R-POR-8: the Zap is not reserved (portal.json P23, re-anchored after V2 renamed lockVault -> vestingVault)",
-   "find": "|| addr == w.vestingVault || addr == w.basketFactory || addr == w.zap",
-   "replace": "|| addr == w.vestingVault || addr == w.basketFactory"
   }
  ]
 }

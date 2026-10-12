@@ -225,7 +225,7 @@
   {
    "id": "G37",
    "desc": "(j) _requireReady never calls the Arc pins",
-   "find": "        _requireArcPins(c); // last, so every earlier refusal keeps its message\n",
+   "find": "        _requireArcPins(c); // after the checks above, so every earlier refusal keeps its message\n",
    "replace": "\n"
   },
   {
