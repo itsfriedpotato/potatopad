@@ -3,10 +3,11 @@
 # two impersonated owners and approved-hash signatures; no authority key bytes.
 # REHEARSAL_RPC defaults to http://127.0.0.1:8545 and refuses non-loopback URLs.
 # Start a fresh Anvil fork of Arc block23926200, chain5042, with auto-impersonation
-# and accounts0. Keep the fork's USDC runtime stand-in and MockVestingVault limits
-# explicit: neither certifies production Arc native-USDC or the coming vesting vault.
-# Lane removal (2026-10-10): the vault slot (config addresses.lockVault) belongs to the vesting vault; until the vault
-# commit it is a local stand-in that only has to exist (MockVestingVault replaced MockLockVault, same CREATE address).
+# and accounts0. Keep the fork's USDC runtime stand-in limit explicit: it does not certify production Arc native-USDC.
+# Vesting vault V5 (2026-10-12): the vault is a stage-A contract (CREATE2, constructor (Safe)), deployed with the rest
+# of the line (DeployPortal9Line); the local MockVestingVault stand-in and the addresses.lockVault input are gone.
+# The canary's EURC launch carries the dev lock (script/CanaryPortal9.s.sol DEV_LOCK_*): the Safe's EURC funding
+# (step_fundcanary) covers its opening buy.
 # Machine: local Mac, repository root. tools/portal9-rehearsal all (or one step).
 # Generated deployment addresses and Safe nonce state belong to this local run.
 set -euo pipefail
@@ -24,7 +25,7 @@ SAFE_HELPER="$ROOT/tools/deploy-config/rehearsal_safe.py"
 LIB_ID=src/libraries/ArgusV6LaunchMath.sol:ArgusV6LaunchMath
 
 # ---- stand-ins (no keys) -------------------------------------------------------------------------------------------
-OPERATOR=0x1818000000000000000000000000000000001818 # creates canonical Safe and local lock-vault fixture
+OPERATOR=0x1818000000000000000000000000000000001818 # creates the canonical Safe
 OWNER=0x00000000000000000000000000000000000A11CE    # a stand-in Safe owner: sends the Safe's one-transaction batches
 MULTISEND=0x9641d764fc13c8B624c04430C7356C1C7C8102e2 # Safe v1.4.1 MultiSendCallOnly (on Arc)
 CTO_TO=0x0000000000000000000000000000000000C70C70   # dry-run only: the CTO applicant's payout (never written)
@@ -47,7 +48,6 @@ cfg() { python3 -c "import json,sys;c=json.load(open('$PORTAL9_CONFIG'));print(e
 pred() { python3 -c "import json,sys;c=json.load(open('$PORTAL9_PREDICTED'));print(eval(sys.argv[1]))" "$1"; }
 SAFE=$(cfg "c['addresses']['safe']")
 DEPLOYER=$(cfg "c['addresses']['deployer']")
-VAULT=$(cfg "c['addresses']['lockVault']")
 # v2.22 R17c Q5: the canary trader (buys; the Safe is the creator) and the keeper (cranks) are config fields; the anvil
 # config uses a trader stand-in and public Anvil account0 as keeper. Null refuses.
 TRADER=$(cfg "c['addresses']['canaryTrader']")
@@ -61,7 +61,7 @@ refresh_nonce() {
   fi
 }
 refresh_nonce
-expect_nonce() { # config 3, launches 10, trader 11, claims 12, unpause 13
+expect_nonce() { # config 3, launches 12, trader 13, claims 14, unpause 15 (runbook 12.3-12.11: nine canary launches since Tooling D1 I2)
   local got
   got=$(cast call "$SAFE" 'nonce()(uint256)' --rpc-url "$RPC" | cut -d' ' -f1)
   [[ "${PORTAL9_SAFE_NONCE:-}" == "$1" && "$got" == "$1" ]] ||
@@ -164,19 +164,10 @@ step_gas() { # native gas from a real holder to every stand-in that sends a tran
   log "gas\tlocal anvil_setBalance keeper $KEEPER = $(cast balance "$KEEPER" --rpc-url "$RPC") wei (REHEARSAL-ONLY)"
 }
 
-step_standins() { # Canonical Safe1.4.1; the vault slot remains a local fixture.
+step_standins() { # Canonical Safe1.4.1 (V5: no vault stand-in; stage A deploys the vesting vault)
   guard
-  local r vault
-  r=$(cd "$PROJ" && forge create "test/mocks/MockVestingVault.sol:MockVestingVault" --rpc-url "$RPC" --unlocked --from "$OPERATOR" --broadcast --json)
-  vault=$(jq -r .deployedTo <<<"$r")
-  python3 - "$PORTAL9_CONFIG" "$vault" <<'PYCFG'
-import json,sys
-p=sys.argv[1];c=json.load(open(p));c['addresses']['lockVault']=sys.argv[2]
-open(p,'w').write(json.dumps(c,indent=2)+'\n')
-PYCFG
   python3 "$SAFE_HELPER" --rpc "$RPC" --state "$SAFE_STATE" create "$PORTAL9_CONFIG" | tee -a "$LOG"
   SAFE=$(cfg "c['addresses']['safe']")
-  VAULT=$vault
   refresh_nonce
   python3 "$ROOT/tools/portal9-deploy" safe-creation --rpc-url "$RPC"
   send gas "$H_USDC" "$SAFE" --value 5ether
@@ -265,7 +256,8 @@ fund() { # step to: "holder token amount" ... (skipped when already held)
 
 step_fundcanary() { # the Safe (stand-in for the treasury), from real holders: the canary seeds (1 cent each), the
   guard            # baskets' constituents for theirs, and the trader's buys, which the Safe passes on in its canary-fund
-  #                  batch (R17d). Generous: the batches approve and send exactly what they need.
+  #                  batch (R17d). Generous: the batches approve and send exactly what they need. V5: the EURC
+  #                  canary's opening buy ($50, the dev lock's) comes from the same EURC funding.
   fund fundCanary "$SAFE" "$H_USDC $USDC 2002000000" "$H_EURC $EURC 2002000000" "$H_CIRBTC $CIRBTC 2010000" \
     "$H_WETH $WETH 501000000000000000" "$H_ARGUS $ARGUS 150100000000000000000000"
 }
@@ -348,10 +340,13 @@ step_canary() { # each canary batch as ONE Safe transaction; paused before and a
 import sys
 safe = sys.argv[1].lower()
 rows = [l.split() for l in sys.stdin if "PORTAL9_CANARY_TOKEN" in l]
-assert len(rows) == 7, rows
+assert len(rows) == 9, rows  # seven quotes + two baskets (Tooling D1 I2)
 assert all(r[3].lower() == safe and r[4].lower() == safe for r in rows), rows
-' "$SAFE" <<<"$out" || { echo "a canary launch is missing, or its creator of record or payee is not the Safe"; exit 1; }
-  expect_nonce 10 canary
+locks = [l.split() for l in sys.argv[2].splitlines() if "PORTAL9_CANARY_DEVLOCK" in l]
+assert len(locks) == 1 and locks[0][1] == "EURC", locks  # V5: the EURC canary dev lock (CanaryPortal9Status checks it)
+' "$SAFE" "$out" <<<"$out" || { echo "a canary launch is missing, its creator of record or payee is not the Safe, or the EURC canary has no dev lock"; exit 1; }
+  grep PORTAL9_CANARY_DEVLOCK <<<"$out" | sed 's/^ */canary	/' | tee -a "$LOG" >/dev/null
+  expect_nonce 12 canary
 }
 
 trader_balances() { # tag: the trader's balance of each canary-fund token, logged; prints "token=balance" per line
@@ -387,7 +382,7 @@ step_fundtrader() { # R17d (v2.22 R17c Q5): the Safe funds the canary trader wit
     log "fundTrader	$t: trader received $want (= the batch's amount)"
   done
   paused true fundTrader
-  expect_nonce 11 fundTrader
+  expect_nonce 13 fundTrader
 }
 
 step_trade() { # 8 buys per launch by the trader, one block apart, after the hook's 3-second window; still paused
@@ -448,7 +443,7 @@ step_claim() { # the Safe's creator claim on every canary launch: ONE Safe trans
   exec_batch claim "$DEPLOY/portal9-safe-bundle-canary-claims.anvil.json"
   after=$(cast call $USDC 'balanceOf(address)(uint256)' "$SAFE" --rpc-url "$RPC" | cut -d' ' -f1)
   log "claim	the Safe's USDC: $before -> $after"
-  expect_nonce 12 claim
+  expect_nonce 14 claim
 }
 
 step_dryrun() { # §10 step 6's CTO and recovery dry-runs: eth_call only (no transaction), from the desk and the Safe
@@ -474,7 +469,7 @@ step_unpause() { # the Safe unpauses for good, after the canary passed (§10 ste
   paused true unpause
   send unpause "$SAFE" "$(pred "c['line']['LineControl']")" "unpause()"
   paused false unpause
-  expect_nonce 13 unpause
+  expect_nonce 15 unpause
 }
 
 STEPS=(node usdc gas standins predict stageA stageB bundle1 fundsafe bundle2 signers check fundcanary canarybundle
