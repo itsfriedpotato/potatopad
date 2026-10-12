@@ -1423,8 +1423,8 @@ contract IA3DeployChecksTest is Test {
     }
 
     /// @notice Vesting vault V5 (design E15): the vault is a stage-A contract, so the loader refuses a config that
-    ///         still names the old `addresses.lockVault` input (even null: the key itself is stale), and the committed
-    ///         config (no such key) loads. The stage-A line spec puts the vault fourth, built from `(Safe)`.
+    ///         still names the old `addresses.lockVault` input (even null: the key itself is stale; the fixture is a
+    ///         pre-V5 config's head, all the loader reads before the key), and a V5 config (no such key) loads. The stage-A line spec puts the vault fourth, built from `(Safe)`.
     function test_V5_loaderRefusesALockVaultInput() public {
         vm.expectRevert(
             bytes(
