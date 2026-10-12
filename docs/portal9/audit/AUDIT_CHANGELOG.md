@@ -73,7 +73,7 @@ IA-F round. **IA-V and IA-F: 19 rows** (V-A-01 … V-A-10, N1 … N8, IA-F3-Q1):
 added by Delta D1, now **Fixed-pending-verify** (I5). **Delta D1 (2026-10-09): 7 owner rulings** implemented
 ([below](#delta-d1)), all Fixed-pending-verify. **Tooling D1 (2026-10-10): 12 owner-ruled deploy-tooling items**
 ([below](#tooling-d1)), all Fixed-pending-verify; the treasury add-on check (part of DEPLOY-5..8) is Open. **Lane removal
-(2026-10-10): 1 owner ruling** implemented ([below](#lane-removal)), Fixed-pending-verify; it closes IA3-008.
+(2026-10-10): 1 owner ruling** implemented ([below](#lane-removal)), Fixed-pending-verify; it closes IA3-008. **Vesting vault V0–V5 (2026-10-11 … 2026-10-12): 7 rows** (VV-0 … VV-5, VV-H), owner-ruled, all Fixed-pending-verify ([below](#vesting-vault)); with them DEPLOY-16, pending in Tooling D1, is built.
 
 ### Internal audit (IA-1, IA-2, IA-3 of `portal9/ia-base` `4f507edc`, 2026-10-04)
 
@@ -233,8 +233,8 @@ per item. Detail, bundle changes, open items and test runs: [`TOOLING_D1.md`](..
 | DEPLOY-9 | M's ruling 2026-10-08 | (ruling) | No keyed RPC URL committed (search: none in scope); scan logs and report print hosts only; guard test | **Fixed-pending-verify** | `af82179` | `test_rpc.py` `NoKeysCommitted` | — |
 | DEPLOY-10..15 | M's rulings 2026-10-08 | (ruling) | Explicit gas limits; canary min-out (quote − 1%); no CANARY_* / `_standIns` in production; `tools/portal9-broadcast` (HW wallet / keystore only, keeper stopped in 12.7); approved config hash | **Fixed-pending-verify** | `fb2f551` | `ToolingD1GateFork` `test_DEPLOY10/11/12/15_*`; `test_portal9_broadcast.py` (7) | §10 |
 
-**Pending:** DEPLOY-16 and the other vault-dependent pins, prediction / rehearsal-fixture / anchor-sheet regeneration,
-`ArgusV6DeployScripts.t.sol` and `IA3DeployChecks.t.sol` on a larger machine (both updated, not run).
+**Pending:** ~~DEPLOY-16 and the other vault-dependent pins~~ (built in V5: [vesting vault](#vesting-vault), row VV-5), prediction / rehearsal-fixture / anchor-sheet regeneration,
+~~`ArgusV6DeployScripts.t.sol` and `IA3DeployChecks.t.sol` on a larger machine (both updated, not run)~~ (run in V5: 8 / 8 and 59 / 59, `V5.md` §7).
 
 ### <a id="lane-removal"></a>Lane removal (2026-10-10)
 
@@ -245,6 +245,20 @@ and what is pending: [`LANE_REMOVAL.md`](../LANE_REMOVAL.md). The vesting vault 
 | ID | Source audit | Severity | Title | Status | Fix commit(s) + branch | Regression tests | Spec ref |
 |---|---|---|---|---|---|---|---|
 | LR-1 | M's ruling 2026-10-10 | (ruling) | `Lane.LOCK` deleted (last member: no index shift); `alloc` `uint16[4]`; the executor's BUY group burn-only (every token bought straight to `0x…dEaD`); `_lock`, `retryLock`, `lockPending`, `LOCK_VAULT_GAS` / `_RESERVE`, `InsufficientGasForVault`, `Locked`, `LockDeferred`, the executor's `lockVault` and the Portal's executor-vault wiring check deleted; `bucketState` a 4-tuple; the Portal's tenth slot and the token's `vault` kept for the vesting vault | **Fixed-pending-verify** | `077f682` (contracts), `db8905e` (scripts, tools) `portal9/lane-removal`; `6163ef3` (tests) | [4 tests](AUDIT_TEST_INDEX.md#lane-removal) | §0.21 item 10; R-EX-0, R-EX-5, R-POR-2, R-ESC-1; IA3-008 |
+
+### <a id="vesting-vault"></a>Vesting vault V0–V5 (2026-10-11 … 2026-10-12)
+
+M's rulings on the vault (spec v2.30 §0.22: the 2026-10-10 design decisions, G1, E1–E20 with E10 overridden and E12 amended), built on `portal9/vesting-vault` from `57a308e`. Detail: `docs/portal9/SESSION_LOG.md` (x), (y), (z) and [`V5.md`](../V5.md); tests: [`AUDIT_TEST_INDEX.md` §15](AUDIT_TEST_INDEX.md#vesting-vault). Not pushed; the regeneration window (predictions, `.anvil` bundles, anchor sheet, rehearsal) has not run.
+
+| ID | Source audit | Severity | Title | Status | Fix commit(s) + branch | Regression tests | Spec ref |
+|---|---|---|---|---|---|---|---|
+| VV-0 | M's ruling E1 ((x), 2026-10-11) | (ruling) | Portal size pass, zero behavior change: `checkWiring`, `validatePayout`, `emitLaunched` into `ArgusV6LaunchMath` (DELEGATECALL); Portal 22,646 → 20,592; launch gas +6,104 typical, +30,256 / +30,264 worst | **Fixed-pending-verify** | `4181b9fc` `portal9/vesting-vault` | the p1d, integration and full-line groups ((x)); no new test | R-POR-12, R-POR-11 |
+| VV-1 | M's rulings (2026-10-10 design decisions; E2–E9, E11, E13, E20 in (x)) | (ruling) | `ArgusV6VestingVault` + `IArgusV6VestingVault`: per-lock vesting (types (a) / (b)), measured delta, fixed beneficiary, permissionless release, `releaseMany`, Safe-only surplus sweep with the re-read, `nonReentrant`; 5,460 bytes | **Fixed-pending-verify** | `6d553f48` | [38 tests](AUDIT_TEST_INDEX.md#vv-1) (unit 32, fuzz 4, invariants V-1…V-4 2) | §6.13 R-VV-1…R-VV-11 |
+| VV-2 | M's rulings E10 (overridden: partial), E12 (amended), E18 ((x)) | (ruling) | The partial dev lock: `DevLock`, `BadDevLock`, `DevLockWithoutBuy`, `ArgusV6LaunchMath.devLock` (locked = floor(out × lockBps / 10,000), the rest liquid), `OpeningBuy` unchanged; `lockVault` → `vestingVault`; selectors `launch` 0x5c093a86, `launchWithPermit` 0x4ec8cc7f; Portal 21,234 | **Fixed-pending-verify** | `81ff8416` | [8 tests](AUDIT_TEST_INDEX.md#vv-2) (p1d 7 incl. R-POR-13, fork 1) | §5 steps 3, 12; R-VV-13; R-POR-2, R-POR-13 |
+| VV-3 | (x) | (test / record) | The real vault in the integration and full-line fixtures; a V3 dev-lock invariant file (folded into the full line in (y)); two test pins after the size pass | **Fixed-pending-verify** | `3757dcb3`, `62700e58` | the integration and full-line groups ((x)); the VV invariants: row VV-H | R-VV-12 |
+| VV-H | (y) test hardening | (test / record) | The fee-constant guard proven by six plants (no change); the full-line fixture split (handler 55,121 bytes; test 313,194, was 357,122); the dev lock in the full campaign (L0 50%, L4 100%) with the three VV invariants | **Fixed-pending-verify** | `05299dc1` | [3 invariants + 2 handler actions](AUDIT_TEST_INDEX.md#vv-h) | §9.1 VV, R-VV-12 |
+| VV-4 | (y) V4 mutants | (test / record) | Mutant lists `vault.json` (58: 57 killed, 1 equivalent, VV6) and `devlock.json` (17: 17 killed); 8 survivors of the first vault pass killed by new or stronger tests; X35 / X36 (lane removal) killed | **Fixed-pending-verify** | `e7427079` | [3 tests](AUDIT_TEST_INDEX.md#vv-4); `mutation/vesting-vault/RESULTS.md` | §9.2 |
+| VV-5 | M's ruling E15 (final; recorded in (aa)), E14 ((x)); Tooling D1 DEPLOY-16 | (ruling) | The vault in stage A by CREATE2 with the Safe, `N_LINE` 17, wiring slot 7, the `lockVault` input removed (stale key refused), `CheckPortal9._checkVault` (DEPLOY-16), eventscan's vault events, the EURC dev-lock canary, the stale I2 canary literals; IA3DeployChecks' 16 failures fixed (setUp); mutant lists into `tools/mutate`; the I-13 exact-reason probes and the CI scope | **Fixed-pending-verify** | `a08bab1e`, `1a066244`, `650198fd`, `b10654bc`, `163fabf4`, `51f1b445`, `7845fc74` | [DEPLOY-16 1, VV-5 16, I-13 probes 4](AUDIT_TEST_INDEX.md#vv-5) | §10 steps 3, 6; R-POR-11; §9.1 I-13 |
 
 ### Portal 8 external audit (2026-09-27), as dispositioned on V6
 
@@ -310,6 +324,27 @@ the map records no fix commit for most rows (question 6); the commits given are 
 | GOV-09 | Portal 8 ext. 2026-09-27 | Info | Decimals guard; hot deployer | Fixed. Map verdict: PROVEN [MAP §2.4]. Touched by IA-3: hot-deployer check holds only partly, IA3-005 (IA3_FINDINGS regression check) | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#gov-09) | §5 step 1, §7 |
 
 ## Entries
+
+### 2026-10-12 (aa) — Vesting vault V6: spec v2.30, the register, the runbook and this record (docs, three code exceptions)
+
+- **What ran.** Branch `portal9/vesting-vault` from `b435a2e6` (V0–V5 done), not pushed. Docs plus M's three code
+  exceptions: `37fa8810` the `IArgusV6Token` NatSpec (comments only; a contracts-only `--sizes` build: every size
+  unchanged; 45 artifacts differ only in their CBOR metadata, 10 of them `src/` contracts); `c5a116a9` R-VV citations in
+  the vault and dev-lock tests (comments only, M's 2026-10-12 ruling so `check-reqs --strict` can cover the R-VV rows);
+  `7b9a93b8` `test_PH6_buyback_wallet_or_lock_vault_as_the_safe_is_refused` → `test_PH6_buyback_wallet_as_the_safe_is_refused`
+  (PH-6 row updated). Then spec v2.30 (`66f046f9`), the register / records / runbook (`ecfa00bb`) and this entry.
+- **Rows.** Master table: [vesting vault](#vesting-vault) VV-0 … VV-5, VV-H (the work of (x), (y), (z), recorded here);
+  Tooling D1's "Pending" DEPLOY-16 marked built. Index: §15, 75 rows (every test added since the lane removal, the updated
+  canary test and the handler probes); §14's four LR-1 rows fixed (their 7-hex SHA was below the checker's 8-40, so
+  `make audit-index` reported 4 misses; now `6163ef3f`) and X35 marked killed.
+- **Findings.** None opened or closed by an audit. Owner items left open (spec v2.30 §0.22 D): I8c (M); the texts of G2,
+  G3, G3b, G3c (M); the Safe's canary dev-lock tokens under the sell-back rule (a gap: no Safe path, no per-tranche step,
+  no destination; M and the dev team); the USDC canary buy quote at 12.5 (pre-existing; M and the dev team); the
+  regeneration window.
+- **Checks.** `tools/check-reqs --strict` PASS (128 R-IDs, 119 / 119 on-chain MUSTs cited); `make audit-index`
+  (`check.py --strict`) 0 misses; `make mutate-check` 20 lists, 382 mutants, valid; the preflight suite 52 OK (the
+  deploy-config suite 214 run, 211 pass: the 3 verify_batch failures of `V5.md` §7). Counts as the session log (aa)
+  states them.
 
 ### 2026-10-10 — Tooling D1: twelve owner-ruled deploy-tooling items
 
