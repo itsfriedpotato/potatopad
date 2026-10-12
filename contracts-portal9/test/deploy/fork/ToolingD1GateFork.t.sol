@@ -276,9 +276,47 @@ contract ToolingD1GateForkTest is Test {
             0x6ef85003d278eb2a6a0e461c0e09659abfda7ecc9890dbf562a2a3b666da02be
         ];
         for (uint256 i; i < 3; ++i) {
-            (ToolingD1GateHarness g, Portal9Cfg memory c) = _forkWithCreation(safes[i], txs[i]);
-            g.verifySafeCreation(c);
+            _verifyCreation(safes[i], txs[i]);
         }
+    }
+
+    /// @dev The regeneration window (2026-10-12), the I6 flake of (x)-(ac): rpc.mainnet.arc.io rate-limits a burst of
+    ///      fork reads (Cloudflare HTTP 429 "rate limit exceeded", -32005, after forge's own retries; seen on
+    ///      `vm.eth_getLogs`), and on the receipt read `vm.rpc`'s failure reaches the gate as an empty answer ("could not
+    ///      be read"). A transient RPC failure waits the full 60 s and retries ONCE on a fresh fork (the 429 rule); any
+    ///      other revert, i.e. a real refusal, fails the test at once. The gate's rule and its inputs are unchanged.
+    function _verifyCreation(address safe, bytes32 txHash) internal {
+        for (uint256 attempt;; ++attempt) {
+            (ToolingD1GateHarness g, Portal9Cfg memory c) = _forkWithCreation(safe, txHash);
+            try g.verifySafeCreation(c) {
+                return;
+            } catch (bytes memory err) {
+                if (attempt != 0 || !_transientRpc(err)) {
+                    assembly ("memory-safe") {
+                        revert(add(err, 0x20), mload(err))
+                    }
+                }
+                emit log_named_bytes("transient RPC failure; waiting 60 s, then one retry", err);
+                vm.sleep(60_000);
+            }
+        }
+    }
+
+    function _transientRpc(bytes memory err) internal pure returns (bool) {
+        return _contains(err, "HTTP error 429") || _contains(err, "vm.eth_getLogs: failed to get logs")
+            || _contains(err, "creation receipt could not be read from the RPC");
+    }
+
+    function _contains(bytes memory hay, bytes memory needle) internal pure returns (bool) {
+        if (needle.length > hay.length) return false;
+        for (uint256 i; i + needle.length <= hay.length; ++i) {
+            uint256 j;
+            while (j < needle.length && hay[i + j] == needle[j]) {
+                ++j;
+            }
+            if (j == needle.length) return true;
+        }
+        return false;
     }
 
     /// @notice V5 regeneration (2026-10-12): `_receiptHead` reads the block hash and number whatever EIP-4844 keys sort

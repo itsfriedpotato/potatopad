@@ -537,14 +537,31 @@ abstract contract Portal9DeployBase is Script {
     ///         byte string. Only these two are read; the logs' own blockHash must equal it, so a node that answers
     ///         another shape fails closed.
     function _creationReceiptHead(bytes32 txHash) internal view returns (bytes32 bh, uint256 bn) {
-        return _receiptHead(_rpcView("eth_getTransactionReceipt", _hashParam(txHash)));
+        // Regeneration window (2026-10-12), ToolingD1GateFork's I6 flake: rpc.mainnet.arc.io rate-limits bursts of fork
+        // reads (Cloudflare HTTP 429, "rate limit exceeded"), and once answered an existing receipt with HTTP 200 and
+        // `"result": null` (1 in 435 reads); `_rpcView` turns either into "no receipt". Re-read up to RECEIPT_READS
+        // times while the answer is not a receipt; the first receipt is decoded exactly as before, and a transaction
+        // the chain does not have still refuses (null every time).
+        bytes memory r;
+        for (uint256 i; i < RECEIPT_READS && !_isReceipt(r); ++i) {
+            r = _rpcView("eth_getTransactionReceipt", _hashParam(txHash));
+        }
+        return _receiptHead(r);
+    }
+
+    /// @dev How many times `_creationReceiptHead` reads before it treats "no receipt" as the chain's answer.
+    uint256 internal constant RECEIPT_READS = 5;
+
+    /// @dev `vm.rpc`'s answer is a receipt (an ABI tuple, first word its offset 0x20), not null / empty / an error.
+    function _isReceipt(bytes memory r) internal pure returns (bool) {
+        return r.length > 96 && uint256(bytes32(r)) == 0x20;
     }
 
     /// @dev `_creationReceiptHead`'s decode of the `vm.rpc` answer `r` (pure, so tests can feed it any node's shape).
     function _receiptHead(bytes memory r) internal pure returns (bytes32 bh, uint256 bn) {
         // A receipt is an ABI-encoded tuple (first word: its offset, 0x20); a null receipt comes back as one zero word.
         require(
-            r.length > 96 && uint256(bytes32(r)) == 0x20,
+            _isReceipt(r),
             "Portal9: the Safe's creation receipt could not be read from the RPC (addresses.safeCreationTx on this chain?) (Tooling D1 I6)"
         );
         // V5 regeneration (2026-10-12): the only receipt keys that sort before `blockHash` are EIP-4844's
