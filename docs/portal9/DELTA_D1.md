@@ -185,3 +185,16 @@ No compiler warnings in any run (contracts-only build with `-D warnings`; no war
 ## NOT in this delta (blocked on the lock vault)
 
 I1 vault guards, I8c, lock terms.
+
+**Status after the vault work (2026-10-12; spec v2.30 §0.22 "E17"; register DR-C-87).** This file records only the
+three names; their texts are not in the repo.
+
+| Item | Status | Evidence |
+|---|---|---|
+| **Lock terms** | **Closed** (settled by the vault): the schedule, the limits, the beneficiary and the dev-lock flow are spec v2.30 R-VV-1…R-VV-13 and §5 step 12 | V1 `6d553f4`, V2 `81ff841` |
+| **I1 vault guards** | **Closed as moot** (on the repo's evidence; M confirms on reading that I1 meant these guards). The only vault guards the line had were the executor's lock-path guards (`LOCK_VAULT_GAS`, `LOCK_VAULT_RESERVE`, `InsufficientGasForVault`, the gas-capped `try deposit`, `lockPending` / `retryLock`, `_auth`'s vault clause); all were deleted with the lane and no executor → vault call remains. The one call into the vault (`ArgusV6LaunchMath.devLock` → `vault.lock`) reverts the whole launch on failure by design (R-VV-13) | `077f682`; `src/` at `8002ff1` `ArgusV6LaneExecutor.sol:59, 61, 380, 385` |
+| **I8c** | **OPEN (owner: M)**: nothing in the repo records what it asks, so it cannot be shown moot. M supplies the text; the dev team checks it against the vault and the dev lock | spec v2.30 §0.22 D (C4) |
+
+The follow-ups above (predictions and pins, the site's headroom, the new errors in the site and keeper ABIs) are
+unchanged by the vault work: the CREATE2 predictions are regenerated once, in the regeneration window after V5
+(`V5.md` §8; owner the dev team, then M approves the config hash).

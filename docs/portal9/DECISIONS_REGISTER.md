@@ -1,11 +1,11 @@
 # Argus Portal 9: decisions register
 
-- **Date:** 2026-10-07 (session (l); spec citations repointed to v2.27 in session (m); M's 2026-10-07 answers recorded in session (n); the basket cap measurement, spec v2.28, and the site's (l) resolutions recorded in session (o); M's confirmation of the runbook §6.3 rebuild as a tool-first exception recorded in session (p): DR-D-01, DR-D-21; **2026-10-10, session (u): M's rulings through 2026-10-10 (Delta D1, Tooling D1), spec v2.29 §0.21**). **Written on:** `codex/argus-portal9-integration` (PR #143); session (u) on `portal9/spec-v2.29`. Docs only.
+- **Date:** 2026-10-07 (session (l); spec citations repointed to v2.27 in session (m); M's 2026-10-07 answers recorded in session (n); the basket cap measurement, spec v2.28, and the site's (l) resolutions recorded in session (o); M's confirmation of the runbook §6.3 rebuild as a tool-first exception recorded in session (p): DR-D-01, DR-D-21; **2026-10-10, session (u): M's rulings through 2026-10-10 (Delta D1, Tooling D1), spec v2.29 §0.21**; **2026-10-12, session (aa): the vesting vault and the partial dev lock, spec v2.30 §0.22**). **Written on:** `codex/argus-portal9-integration` (PR #143); session (u) on `portal9/spec-v2.29`; session (aa) on `portal9/vesting-vault`. Docs only.
 - **What this is.** Every decision taken during the build that changes, adds to, or fills a gap in the PRD (spec
   v2.26, `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md`; since (m) the spec was v2.27, whose §0.19 writes
   the recorded decisions below into the requirement body; since (o) it is v2.28,
   `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.28_2026-10-07.md`, which adds §0.20, the basket cap measurement; since (u) it is v2.29,
-  `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.29_2026-10-10.md`, which adds §0.21, the owner rulings through 2026-10-10), across PR #143 (contracts, deploy tooling,
+  `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.29_2026-10-10.md`, which adds §0.21, the owner rulings through 2026-10-10; since (aa) it is v2.30, `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.30_2026-10-12.md`, which adds §0.22, the vesting vault), across PR #143 (contracts, deploy tooling,
   audit), PR #144 (site, indexers, claim monitor, integrations) and PR #142 (Global Keeper). It exists so **Potato can
   review what was decided and change anything he disagrees with**. Each entry says how to change it.
 - **Where this file and a cited file differ, the cited file wins.** Report the difference.
@@ -14,7 +14,7 @@
   answers" 1–10): DR-C-50, DR-D-01, DR-D-21, DR-K-12, DR-OPS-01, DR-OPS-03, DR-OPS-20, DR-OPS-21 and DR-OPS-31 are
   updated, and DR-S-29 and DR-OPS-32 are new; and **M's 2026-10-07 basket-cap rulings recorded in session (o)** (spec
   v2.28 §0.20): DR-C-51 (the cap stays 3) and DR-C-52 (a griefed route is a worst-case launch) are new, DR-C-53 (F1)
-  is new and open for Potato, and DR-C-08 and DR-C-46 are updated; and **M's 2026-10-07 confirmation recorded in session (p)**: runbook §6.3's rebuild is a tool-first exception (DR-D-01, DR-D-21 updated); and **M's rulings of 2026-10-07…10 recorded in session (u)** (spec v2.29 §0.21; code in `docs/portal9/DELTA_D1.md` and `docs/portal9/TOOLING_D1.md`): DR-C-54…DR-C-64, DR-D-25…DR-D-30, DR-K-13 and DR-OPS-33 are new (DR-C-63, I7 accepted, and DR-C-64, the lock lane's removal pending redesign, are M's 2026-10-10 rulings recorded in (u)'s second commit); DR-C-08, DR-C-10, DR-C-29, DR-C-35, DR-C-36, DR-C-38, DR-C-40, DR-C-48, DR-C-53 (closed), DR-D-02, DR-D-06, DR-D-11, DR-D-20, DR-K-02, DR-OPS-01, DR-OPS-04, DR-OPS-10, DR-OPS-11, DR-OPS-13 and DR-OPS-20 are updated. Entries marked **OPEN (owner)** are decisions not yet taken.
+  is new and open for Potato, and DR-C-08 and DR-C-46 are updated; and **M's 2026-10-07 confirmation recorded in session (p)**: runbook §6.3's rebuild is a tool-first exception (DR-D-01, DR-D-21 updated); and **M's rulings of 2026-10-07…10 recorded in session (u)** (spec v2.29 §0.21; code in `docs/portal9/DELTA_D1.md` and `docs/portal9/TOOLING_D1.md`): DR-C-54…DR-C-64, DR-D-25…DR-D-30, DR-K-13 and DR-OPS-33 are new (DR-C-63, I7 accepted, and DR-C-64, the lock lane's removal pending redesign, are M's 2026-10-10 rulings recorded in (u)'s second commit); DR-C-08, DR-C-10, DR-C-29, DR-C-35, DR-C-36, DR-C-38, DR-C-40, DR-C-48, DR-C-53 (closed), DR-D-02, DR-D-06, DR-D-11, DR-D-20, DR-K-02, DR-OPS-01, DR-OPS-04, DR-OPS-10, DR-OPS-11, DR-OPS-13 and DR-OPS-20 are updated; and **M's rulings on the vesting vault recorded in session (aa)** (spec v2.30 §0.22: the 2026-10-10 design decisions, G1–G3c, E1–E20 as recorded in session (x) on 2026-10-11, and the 2026-10-12 canary token ruling): DR-C-65…DR-C-89, DR-D-31, DR-S-30, DR-OPS-34 and DR-OPS-35 are new (DR-OPS-35 is a builder choice, **B**); DR-C-35, DR-C-36, DR-C-63, DR-C-64 and DR-OPS-04 are updated; Top 10 row 10 is replaced. DR-C-68…DR-C-71 (G2, G3, G3b, G3c) have no text in the repo: M supplies it. Entries marked **OPEN (owner)** are decisions not yet taken.
 
 ## How to read an entry
 
@@ -48,6 +48,7 @@ record, alternatives, reason, risk accepted, and where it lives.
   **Session (u):** `SPEC:` line numbers were **not** remapped to v2.29; every `SPEC:NNN` still points into the v2.28
   file, which stays in the repository unchanged. Entries added or updated in (u) cite v2.29 by section (`§0.21` and
   the requirement names), and `DELTA_D1` / `TOOLING_D1` = `docs/portal9/DELTA_D1.md` / `docs/portal9/TOOLING_D1.md`.
+  **Session (aa):** entries added or updated cite v2.30 by section (`§0.22` and the requirement names); `V5.md` = `docs/portal9/V5.md`; "(x)", "(y)", "(z)" = `docs/portal9/SESSION_LOG.md` entries.
   All on `codex/argus-portal9-integration` at `9cf4d29d`, except `SPEC:` and `RB:` line numbers, which session (n)
   remapped by a line diff to its own commit (the one that adds runbook §6.3 and M's answers to spec §0.19), and `SPEC:`
   numbers, which session (o) remapped to v2.28.
@@ -67,15 +68,15 @@ Counted from this file's entry headings (`grep -c '^#### DR-'` per area) and led
 
 | Area | Entries | ★ worth review |
 |---|---|---|
-| contracts | 64 | 35 |
-| deploy tooling | 30 | 18 |
-| site | 29 | 20 |
+| contracts | 89 | 46 |
+| deploy tooling | 31 | 19 |
+| site | 30 | 21 |
 | keeper | 13 | 10 |
-| ops | 33 | 26 |
-| **total** | **169** | **109** |
+| ops | 35 | 27 |
+| **total** | **198** | **123** |
 
 Plus 22 contract confirmation ledger rows (L-C-01…L-C-22), each grouping one or more confirmed answers.
-By who decided (the index's Who column, after (u)): M 131, B 21, M / B 8, M✓B 4, OPEN 2, P 2, M✓B / M 1.
+By who decided (the index's Who column, after (aa)): M 155, B 22, M / B 8, M✓B 4, M (text OPEN) 4, OPEN 2, P 2, M✓B / M 1 (after (u): M 131, B 21, M / B 8, M✓B 4, OPEN 2, P 2, M✓B / M 1).
 
 Sources swept, and what each gave (each answered question counts once, under the first place it was recorded):
 - spec §0.1–§0.18 (v2.13–v2.26 answer tables, v2.28 lines 40–452), plus the v2.9–v2.12 answers, which exist only as inline
@@ -166,7 +167,7 @@ Chosen as the most consequential, or the cheapest to change now (a Safe call or 
 | 7 | DR-OPS-18, DR-K-02 | **QuickNode Enterprise** as the RPC, and `eth_simulateV1` as the keeper's mandatory preflight | If QuickNode does not serve `eth_simulateV1`, Portal 9 cranking does not run | Enable the method or add an endpoint (CFG); a fallback is keeper code |
 | 8 | DR-OPS-09, DR-OPS-10, DR-OPS-11 | **Deploy config**: liquidity floors at 25% of the 7-day median L; five quotes (XAUM, GBPA left out); TWAP windows; `minCrankRaw` $1 | Decides which quotes can launch and when launches pause on a drained pool | CFG before deploy; Safe calls after |
 | 9 | DR-OPS-20, DR-OPS-21 | **Keeper cutover**: shadow first, then Global-only; the shadow is 72 h as three 24 h windows with at least one restart; Portal 8 enabled in the Global Keeper's crank and holder paths before the old keeper stops (M, 2026-10-07) | The runbook (`keeper/docs/CUTOVER_RUNBOOK.md`, `[KFIX]` `c683d1e3`) is on #142 since `2da61d50` (read (o)); if the Portal 8 step is skipped, stopping the old keeper stops Portal 8's cranks and dividend claims | DOC |
-| 10 | DR-C-35, DR-OPS-04 | **One lock vault for Portal 9's life**; no deploy without it | The only way to replace the vault is a new executor and a new Portal | REDEPLOY |
+| 10 | DR-C-81, DR-C-66, DR-OPS-34 | **(aa) The partial dev lock and its fixed beneficiary**; the Safe's canary dev-lock tokens under the sell-back rule (a gap open). Was: DR-C-35, DR-OPS-04 ("one lock vault", superseded) | What launchers can lock and for whom, forever; the one canary step the runbook cannot yet run as written | REDEPLOY (the lock); DOC / CODE (the canary step) |
 
 Next in line: DR-S-22, DR-S-23 (CTO monitor deferred and "buy monitor" dropped; in the Top 10 until (o), moved down
 when DR-C-53 joined, because the follow-up PR already owns them and nothing changes before deploy), DR-D-07 (teamWallet may be the Safe; the native-dust stipend is unmeasured), DR-D-06 (config freshness
@@ -490,6 +491,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **PENDING REDESIGN (owner, 2026-10-10):** superseded: the lock lane is being removed and the vault re-scoped to an
   optional dev-supply lock at launch (DR-C-64).
 - **Lives in.** `src/ArgusV6LaneExecutor.sol:210`.
+- **(aa) Superseded.** `retryLock` and the executor's vault are gone (lane removal, `077f682`); the vesting vault is a stage-A singleton the Portal wires (DR-D-31). "One vault for the line's life" still holds in effect: the vault is immutable and wired once, but no executor depends on it.
 
 #### DR-C-36 · Audit proceeds on the placeholder vault interface; the vault is a scoped delta review
 **M** · REDEPLOY · ★
@@ -503,6 +505,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
   the interface questions are not re-decided (spec v2.29 §0.21).
 - **PENDING REDESIGN (owner, 2026-10-10):** superseded: the lock lane is being removed and the vault re-scoped to an
   optional dev-supply lock at launch (DR-C-64).
+- **(aa) Superseded.** No placeholder or external interface remains (G1, DR-C-67); the vault is in the line's audit scope; IA3-008 was closed by removal (v2.29).
 
 ### Takeover desk (CTO) and creator registry
 
@@ -735,8 +738,9 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Risk accepted.** The badge lags; the bond is a flag and an event only, no funds move.
 - **Alternatives.** Add `confirmBond()` (a REDEPLOY). **Recorded.** Spec v2.29 §0.21 item 8, R-MCAP-7, §9.1 I-15,
   §13 I7, §15 "Live-USD bond".
+- **(aa) G11 / I7 "option B" (M, final).** Recorded against this ruling; what "option B" names is not defined in the repo, so M confirms the mapping (spec v2.30 §0.22 A).
 
-#### DR-C-64 · The lock lane is being removed; the vault becomes an optional dev-supply lock (pending redesign)
+#### DR-C-64 · The lock lane is removed; the vault becomes an optional dev-supply lock (done: v2.29 lane, v2.30 vault)
 **M** (2026-10-10; design pending) · REDEPLOY · ★
 - **Decision.** M, 2026-10-10: the lock lane is removed from Portal 9 (buyback-and-lock dropped; burn, LP and holder /
   creator distributions stay). The lock vault is re-scoped to an **optional dev-supply lock at launch** (per-launch
@@ -744,6 +748,140 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Recorded.** Spec v2.29 §0.21 item 9; a "PENDING REDESIGN (owner, 2026-10-10)" note at the top of each lock-lane /
   R-LV-1 / DEC-4 section. The lane sections are not rewritten yet. Supersedes the "in-house vesting vault" note in
   DR-C-35, DR-C-36 and DR-OPS-04.
+- **(aa) Done.** The lane removal landed in v2.29 (§0.21 item 10; `LANE_REMOVAL.md`) and the vault in v2.30 (§0.22): `ArgusV6VestingVault` with the optional partial dev lock (DR-C-65…DR-C-89, DR-D-31). No longer pending.
+
+### Vesting vault and the dev lock (session (aa), spec v2.30 §0.22)
+
+M's rulings on the vault: the 2026-10-10 design decisions, G1–G3c, and E1–E20 as recorded in session (x) (2026-10-11; E15, E17 and E19 recorded here). E15 is DR-D-31, E19 DR-S-30; the canary token ruling is DR-OPS-34.
+
+#### DR-C-65 · Vault scope: an optional dev-supply lock at launch, and a general-purpose vesting vault
+**M** (2026-10-10, design decisions 2 and 4) · REDEPLOY · ★
+- **Decision.** The vault locks dev supply at launch, optionally, inside the one-signature launch, the launcher picking the schedule within limits (type (a) one unlock, type (b) equal tranches, optionally after a cliff). Anyone can lock any ERC-20 later under the same rules; the launch-time dev lock is one user of it.
+- **Recorded.** Spec v2.30 §0.22 A2; §6.13 (R-VV-1…R-VV-13); `VAULT_AND_LANE_REMOVAL_DESIGN.md` header. **Lives in.** `src/ArgusV6VestingVault.sol` (`6d553f4`).
+
+#### DR-C-66 · A lock's beneficiary is fixed forever at lock time
+**M** (2026-10-10, design decision 3) · REDEPLOY · ★
+- **Decision.** The beneficiary defaults to the locker; the locker may name another wallet at lock time; after that it never changes: no transfer, no redirect, no admin override. A later, separate lock may name anyone.
+- **Risk accepted.** A lost or blocklisted beneficiary strands its lock (DR-C-75).
+- **Recorded.** Spec v2.30 §0.22 A3; R-VV-2; §15 "Fixed beneficiary".
+
+#### DR-C-67 · G1: this line builds the vault; Redbullish out
+**M** (ruling date not in the repo's records; recorded 2026-10-12) · REDEPLOY · ★
+- **Decision.** No external vault and no external interface: the vault is `ArgusV6VestingVault`, built, tested and audited with the line. R-LV-1 is removed.
+- **Recorded.** Spec v2.30 §0.22 A (G1); §0.1 item 1; §6.13; §12; §13 DEC-4. Supersedes DR-C-35's and DR-C-36's "Redbullish builds the vault" and DR-OPS-04's external input.
+
+#### DR-C-68 · G2 (ruled by M; text not in the repo)
+**M** (text OPEN) · —
+- **Decision.** Ruled final by M. **Its text is not in the repo** (no branch defines G2): M to supply it; this entry is completed then.
+- **Recorded.** Spec v2.30 §0.22 A, D (C5).
+
+#### DR-C-69 · G3 (ruled by M; text not in the repo)
+**M** (text OPEN) · —
+- **Decision.** Ruled final by M. **Its text is not in the repo**: M to supply it.
+- **Recorded.** Spec v2.30 §0.22 A, D (C5).
+
+#### DR-C-70 · G3b (ruled by M; text not in the repo)
+**M** (text OPEN) · —
+- **Decision.** Ruled final by M. **Its text is not in the repo**: M to supply it.
+- **Recorded.** Spec v2.30 §0.22 A, D (C5).
+
+#### DR-C-71 · G3c (ruled by M; text not in the repo)
+**M** (text OPEN) · —
+- **Decision.** Ruled final by M. **Its text is not in the repo**: M to supply it.
+- **Recorded.** Spec v2.30 §0.22 A, D (C5).
+
+#### DR-C-72 · E1: a Portal size pass first, measured (R-POR-12's margin)
+**M** (2026-10-11, (x)) · REDEPLOY · ★
+- **Decision.** Win the bytes back before the dev lock rather than accept a smaller audit-fix margin. V0 moved `checkWiring`, `validatePayout` and `emitLaunched` into `ArgusV6LaunchMath` (DELEGATECALL, zero behavior change): Portal 22,646 → 20,592; after V2's dev lock 21,234, **2,766 under the 24,000 gate** (≥ 1,500 again). Launch gas +6,104 typical, +30,256 / +30,264 worst (plain / permit).
+- **Recorded.** Spec v2.30 §0.22 A (E1), R-POR-12; `SESSION_LOG.md` (x); `4181b9f`.
+
+#### DR-C-73 · E2: no dividends while locked; the vault is in every launch's exclusion set
+**M** (2026-10-11, (x)) · REDEPLOY
+- **Decision.** The vault takes the tenth wiring slot, so it is excluded at §5 step 6, bound as the token's `vault` and reserved. Locked tokens earn nothing and leave `eligibleSupply`, raising every other holder's share. No code change.
+- **Recorded.** Spec v2.30 §0.22 A (E2), R-VV-12, R-TOK-4.
+
+#### DR-C-74 · E3: the dev lock's beneficiary is `openingBuyRecipient`; in the vault's own `lock`, zero = `msg.sender`
+**M** (2026-10-11, (x)) · REDEPLOY
+- **Decision.** The beneficiary is the already-validated, already-signed opening-buy recipient; the site pre-fills the launcher's wallet, editable before signing.
+- **Recorded.** Spec v2.30 §0.22 A (E3), R-VV-2, R-VV-13.
+
+#### DR-C-75 · E4: a fixed beneficiary that becomes unusable is accepted, and disclosed
+**M** (2026-10-11, (x)) · SPEC · ★
+- **Decision.** Lost keys, or a token that blocklists the beneficiary (e.g. a USDC lock): the tokens can never be released to anyone. No redirect (decision 3). The site discloses it before signing.
+- **Risk accepted.** Stranded locks.
+- **Recorded.** Spec v2.30 §0.22 A (E4); §15 "Fixed beneficiary".
+
+#### DR-C-76 · E5: no top-up; every lock is a new id
+**M** (2026-10-11, (x)) · REDEPLOY
+- **Decision.** Each `lock` creates a new id with its own amount and schedule; the per-lock rounding stays exact.
+- **Recorded.** Spec v2.30 §0.22 A (E5), R-VV-2.
+
+#### DR-C-77 · E6: no extend
+**M** (2026-10-11, (x)) · REDEPLOY
+- **Decision.** A schedule never moves. Extend-only could be added later only by a new vault.
+- **Recorded.** Spec v2.30 §0.22 A (E6), R-VV-2.
+
+#### DR-C-78 · E7: anyone may release; it always pays the fixed beneficiary
+**M** (2026-10-11, (x)) · REDEPLOY · ★
+- **Decision.** `release` and `releaseMany` are permissionless; the caller chooses only when.
+- **Risk accepted.** A beneficiary can receive a tranche at a time it did not choose.
+- **Recorded.** Spec v2.30 §0.22 A (E7), R-VV-5, R-VV-6, §15.
+
+#### DR-C-79 · E8: the schedule limits
+**M** (2026-10-11, (x)) · REDEPLOY · ★
+- **Decision.** First tranche ≥ 1 day; last tranche 7 days…1,825 days; type (b) interval 1–365 days; count 1–260; `count == 1` ⇔ `interval == 0`; amount ≥ count. Constants of the immutable vault, one set for every user; `CheckPortal9` pins them as literals (DEPLOY-16).
+- **Recorded.** Spec v2.30 §0.22 A (E8), R-VV-3; `V5.md` §2.4.
+
+#### DR-C-80 · E9: no schedule pre-check in the Portal (variant 1c)
+**M** (2026-10-11, (x)) · REDEPLOY · ★
+- **Decision.** The vault alone judges the schedule, inside the launch; the site pre-checks with `checkSchedule`. Saves Portal bytes (design §D.1).
+- **Risk accepted.** A malformed schedule reverts the launch after the deploys and swaps (gas, never funds).
+- **Recorded.** Spec v2.30 §0.22 A (E9), §5 step 3, §15 "Late schedule refusal".
+
+#### DR-C-81 · E10 OVERRIDDEN: a partial dev lock
+**M** (2026-10-11, (x)) · REDEPLOY · ★
+- **Decision.** Not "all of the opening-buy output" (the recommendation): `DevLock {lockBps, firstUnlockAfter, interval, count}`; locked = floor(out × lockBps / 10,000) goes into the vault for `openingBuyRecipient`; the rest goes to that recipient liquid. `count == 0` = no lock; `BadDevLock`, `DevLockWithoutBuy`.
+- **Recorded.** Spec v2.30 §0.22 A (E10), §5 step 12, R-POR-2, R-VV-13; (x); `81ff841`. **Lives in.** `src/types/ArgusV6Types.sol` (`DevLock`), `src/libraries/ArgusV6LaunchMath.sol` (`devLock`).
+
+#### DR-C-82 · E11: the schedule is relative to inclusion, recorded as absolute
+**M** (2026-10-11, (x)) · REDEPLOY
+- **Decision.** `firstUnlockAfter` counts from `block.timestamp`, so a launch mined late keeps its full lock; `Locked` carries the absolute `firstUnlock`.
+- **Recorded.** Spec v2.30 §0.22 A (E11), R-VV-2.
+
+#### DR-C-83 · E12 AMENDED: `OpeningBuy` unchanged by a dev lock
+**M** (2026-10-11, (x)) · REDEPLOY · ★
+- **Decision.** Not "recipient = the vault" (the recommendation): `OpeningBuy` keeps recipient = `openingBuyRecipient` and tokensOut = the full output; the vault's `Locked` (depositor the Portal) carries the locked part. Indexers read both.
+- **Recorded.** Spec v2.30 §0.22 A (E12), R-POR-9, R-VV-10, R-VV-13.
+
+#### DR-C-84 · E13: no on-chain per-token lock index; a paginated per-beneficiary index
+**M** (2026-10-11, (x)) · REDEPLOY
+- **Decision.** A launch's dev lock is found from its transaction's `Locked`; `lockedTotal(token)` gives the aggregate; `locksOf` is paginated (spam-safe).
+- **Recorded.** Spec v2.30 §0.22 A (E13), R-VV-9.
+
+#### DR-C-85 · E14: no on-chain identity check of the vault in `wire`; the checker pins it
+**M** (2026-10-11, (x)) · SCRIPT
+- **Decision.** `wire` checks slot 7 as non-zero and distinct only. `CheckPortal9._checkVault` (DEPLOY-16) pins the runtime code hash (this build's vault with the Safe), `sweeper() == Safe`, the six limits and the Portal's slot 7; each check fails alone in `test_deployScripts_checkerPinsTheVestingVault`.
+- **Recorded.** Spec v2.30 §0.22 A (E14), R-POR-11; `V5.md` §2.4; `b10654b`.
+
+#### DR-C-86 · E16: `bucketState` returns a 4-tuple
+**M** (2026-10-11, (x)) · REDEPLOY
+- **Decision.** `(levelBuy, levelLiq, bucketBlock, cap)`, `lockPending` dropped; the keeper's p9 ABI is regenerated anyway. Done in the lane removal.
+- **Recorded.** Spec v2.30 §0.22 A (E16); `LANE_REMOVAL.md` §1; `077f682`.
+
+#### DR-C-87 · E17: DELTA_D1's I1 is moot; I8c is OPEN
+**M** (ruling final; verdict recorded 2026-10-12) · — · ★
+- **Decision.** I1 ("vault guards"): moot on the repo's evidence. The only vault guards the line had were the executor's lock-path guards (`LOCK_VAULT_GAS`, `LOCK_VAULT_RESERVE`, `InsufficientGasForVault`, the gas-capped `try deposit`, `lockPending` / `retryLock`, `_auth`'s vault clause), all deleted in `077f682`; no executor → vault call remains. I8c: **OPEN (M)**: the repo holds only its name, so it cannot be shown moot; M supplies the text, the dev team checks it against the vault.
+- **Recorded.** Spec v2.30 §0.22 A (E17) and "E17: I1 and I8c"; `DELTA_D1.md` "NOT in this delta".
+
+#### DR-C-88 · E18: `PortalWiring.lockVault` renamed `vestingVault`, same position (slot 7)
+**M** (2026-10-11, (x)) · REDEPLOY
+- **Decision.** Keeps the ten-address wiring, `DuplicateWiredAddress`, the exclusion list and `isReserved` unchanged in shape.
+- **Recorded.** Spec v2.30 §0.22 A (E18), R-POR-11; `81ff841`.
+
+#### DR-C-89 · E20: the vault's name is `ArgusV6VestingVault`
+**M** (2026-10-11, (x)) · REDEPLOY
+- **Decision.** This line's naming; its event topic0s differ from Portal 8's sink by design (R-VV-10).
+- **Recorded.** Spec v2.30 §0.22 A (E20).
 
 ### Contracts: confirmations ledger
 
@@ -1054,6 +1192,12 @@ unless marked ★.
 **M** · CODE
 - **Decision.** Logs and the committed report print hosts only. **Recorded.** `TOOLING_D1` item 11 (`af82179`).
 
+#### DR-D-31 · E15: the vault is deployed in stage A by CREATE2 with the Safe; `N_LINE` 17; the `lockVault` input removed
+**M** (final; not listed in (x); built in V5) · SCRIPT · ★
+- **Decision.** Stage A deploys `ArgusV6VestingVault` 4th, constructor `(addresses.safe)`, salt `keccak256("argus.portal9.v1:VestingVault")`; `N_LINE` 16 → 17 (every site in `V5.md` §2.2); the Portal's wiring slot 7 is the stage-A vault. The external `lockVault` input is gone from the config, preflight, measure, the loader and the predicted file; a stale key or file is refused. DEPLOY-16 is the vault's code-hash pin (DR-C-85).
+- **Risk accepted.** The committed `.anvil` predicted file still names `lockVault` and is refused until the regeneration window.
+- **Recorded.** Spec v2.30 §0.22 A (E15), §10 step 3 item 4; `V5.md` §2.1–§2.3; `b10654b`.
+
 ## Site (PR #144, `ark-web/`)
 
 Paths are `[SITE]` at `306a0c6b` unless marked. `PR144k:N` is the site PR body (k), line N; `SL` =
@@ -1323,6 +1467,13 @@ Paths are `[SITE]` at `306a0c6b` unless marked. `PR144k:N` is the site PR body (
 - **Risk accepted until then.** Nothing flags a cold-key claim; its other anomaly rules still run. Who runs the
   monitor is still open (spec §13 ID1).
 - **How to change.** CODE in the follow-up PR.
+### Vesting vault UI (session (aa))
+
+#### DR-S-30 · E19: what the site shows for the vault
+**M** (final; not listed in (x)) · CODE · ★
+- **Decision.** (a) The launch form: a "Lock my opening buy" toggle, type (a) date or type (b) cliff + interval + count, the beneficiary field (pre-filled, with the "fixed forever" warning) and a live preview from `checkSchedule` / `vestedAt`. (b) The token page: a **"Dev supply locked"** badge (amount, % of supply, next unlock, schedule) from the launch's `Locked` and `getLock` / `releasable`; never called a burn. (c) The beneficiary's locks (`locksOf`) and a Release button. (d) "Lock tokens" for any token, with the `exclusionStatus` warning for non-Portal-9 tokens.
+- **Status.** Not built: the site is PR #144. **Recorded.** Spec v2.30 §0.22 A (E19); design E19.
+
 ## Keeper (PR #142, `keeper/`)
 
 `HO` and `AS2` are at `[KFIX]` `b821d65c`. Spec §8.4 (the interim keeper, `SPEC:1969-2003`) is the PRD text the
@@ -1493,6 +1644,7 @@ keeper fills or departs from.
   (DEPLOY-16, the canary's `Locked` assertion, eventscan's `LockDeferred`) are pending (`TOOLING_D1` "Pending").
 - **PENDING REDESIGN (owner, 2026-10-10):** superseded: the lock lane is being removed and the vault re-scoped to an
   optional dev-supply lock at launch (DR-C-64).
+- **(aa) Superseded.** The vault is deployed in stage A with the line (DR-D-31); runbook §1 row 10 is removed; the vault-dependent pins are done (DEPLOY-16, the dev-lock canary, `LockDeferred` gone).
 
 #### DR-OPS-05 · Treasury key holders are Potato inputs
 **B** · — · ★
@@ -1728,6 +1880,17 @@ keeper fills or departs from.
 - **Recorded.** Spec v2.29 §0.21 item 6, R-ID-3, §8.2. The runbook text is to follow in the next runbook edit (not
   changed in (u)).
 
+#### DR-OPS-34 · The EURC canary's dev-lock tokens follow the canary sell-back rule (a gap OPEN)
+**M** (2026-10-12) · DOC / CODE · ★
+- **Decision.** The Safe's EURC canary tokens (the canary dev lock: half liquid to the Safe, half locked for the Safe in 7 daily tranches) follow the existing canary sell-back rule: the liquid half when that rule runs, and each tranche as it vests and is released to the Safe (anyone may release; it always pays the Safe).
+- **OPEN (owner M; code the dev team).** The rule as written (runbook §6.1) is one by-hand step at 12.12 from the canary trader's own wallet, returning to the 12.1 funder. It has no Safe path (a Safe batch must also pass `verify_batch.py` and the anchor sheet), no step for tranches that vest after 12.12, and does not say where the Safe's proceeds go. Code needed later: a Safe-batch builder for the sell (Permit2 / Universal Router approvals, a DEPLOY-11 minimum from a quote, `approve(…, 0)`), anchors and `verify_batch` coverage, a per-tranche release step; and M's ruling on the proceeds.
+- **Recorded.** Spec v2.30 §0.22 A (N1), D (C3); spec §10 step 6; runbook §6.1, 12.12.
+
+#### DR-OPS-35 · The EURC canary carries the dev lock; 12.1 funds its opening buy before 12.2
+**B** (V5, design §F.2 V5; EURC because forge cannot move Arc USDC; not separately ruled by M) · DOC
+- **Decision.** One canary (EURC, the second) makes a $50 opening buy at the live price with `DevLock(5,000, 1 day, 1 day, 7)`; its DEPLOY-11 minimum comes from a reverted dry run, so the Safe must hold the EURC seed and the opening buy when 12.2 generates the bundles. The final event scan expects exactly one `Locked`; 12.6 prints `PORTAL9_CANARY_DEVLOCK`.
+- **Recorded.** Spec v2.30 §0.22 B (V5), §10 step 6; `V5.md` §2.6; runbook 12.1, 12.2, 12.6, 12.11; `b10654b`.
+
 ## Index
 
 | ID | Area | Decision | Who | Change | Review |
@@ -1795,7 +1958,32 @@ keeper fills or departs from.
 | DR-C-61 | contracts | The non-payee creator-of-record dead end is accepted (I3) | M | SPEC | ★ |
 | DR-C-62 | contracts | FEES-7 and FEES-4 accepted as Low / Info and skipped | M | — |  |
 | DR-C-63 | contracts | I7: bond-latch timing accepted as a risk; no `confirmBond()` | M | SPEC | ★ |
-| DR-C-64 | contracts | The lock lane is being removed; the vault becomes an optional dev-supply lock (pending redesign) | M | REDEPLOY | ★ |
+| DR-C-64 | contracts | The lock lane is removed; the vault becomes an optional dev-supply lock (done: v2.29 lane, v2.30 vault) | M | REDEPLOY | ★ |
+| DR-C-65 | contracts | Vault scope: an optional dev-supply lock at launch, and a general-purpose vesting vault | M | REDEPLOY | ★ |
+| DR-C-66 | contracts | A lock's beneficiary is fixed forever at lock time | M | REDEPLOY | ★ |
+| DR-C-67 | contracts | G1: this line builds the vault; Redbullish out | M | REDEPLOY | ★ |
+| DR-C-68 | contracts | G2 (ruled by M; text not in the repo) | M (text OPEN) | — |  |
+| DR-C-69 | contracts | G3 (ruled by M; text not in the repo) | M (text OPEN) | — |  |
+| DR-C-70 | contracts | G3b (ruled by M; text not in the repo) | M (text OPEN) | — |  |
+| DR-C-71 | contracts | G3c (ruled by M; text not in the repo) | M (text OPEN) | — |  |
+| DR-C-72 | contracts | E1: a Portal size pass first, measured (R-POR-12's margin) | M | REDEPLOY | ★ |
+| DR-C-73 | contracts | E2: no dividends while locked; the vault is in every launch's exclusion set | M | REDEPLOY |  |
+| DR-C-74 | contracts | E3: the dev lock's beneficiary is `openingBuyRecipient`; in the vault's own `lock`, zero = `msg.sender` | M | REDEPLOY |  |
+| DR-C-75 | contracts | E4: a fixed beneficiary that becomes unusable is accepted, and disclosed | M | SPEC | ★ |
+| DR-C-76 | contracts | E5: no top-up; every lock is a new id | M | REDEPLOY |  |
+| DR-C-77 | contracts | E6: no extend | M | REDEPLOY |  |
+| DR-C-78 | contracts | E7: anyone may release; it always pays the fixed beneficiary | M | REDEPLOY | ★ |
+| DR-C-79 | contracts | E8: the schedule limits | M | REDEPLOY | ★ |
+| DR-C-80 | contracts | E9: no schedule pre-check in the Portal (variant 1c) | M | REDEPLOY | ★ |
+| DR-C-81 | contracts | E10 OVERRIDDEN: a partial dev lock | M | REDEPLOY | ★ |
+| DR-C-82 | contracts | E11: the schedule is relative to inclusion, recorded as absolute | M | REDEPLOY |  |
+| DR-C-83 | contracts | E12 AMENDED: `OpeningBuy` unchanged by a dev lock | M | REDEPLOY | ★ |
+| DR-C-84 | contracts | E13: no on-chain per-token lock index; a paginated per-beneficiary index | M | REDEPLOY |  |
+| DR-C-85 | contracts | E14: no on-chain identity check of the vault in `wire`; the checker pins it | M | SCRIPT |  |
+| DR-C-86 | contracts | E16: `bucketState` returns a 4-tuple | M | REDEPLOY |  |
+| DR-C-87 | contracts | E17: DELTA_D1's I1 is moot; I8c is OPEN | M | — | ★ |
+| DR-C-88 | contracts | E18: `PortalWiring.lockVault` renamed `vestingVault`, same position (slot 7) | M | REDEPLOY |  |
+| DR-C-89 | contracts | E20: the vault's name is `ArgusV6VestingVault` | M | REDEPLOY |  |
 | DR-D-01 | deploy tooling | The deploy tooling is the only supported path (tool-first rule) | M | DOC | ★ |
 | DR-D-02 | deploy tooling | J-R2-SC accepted: forge never verifies `safeCreationTx` (superseded (u): I6, the forge gate verifies it) | M | SCRIPT | ★ |
 | DR-D-03 | deploy tooling | Canary path trusts the predicted line on a direct forge run | M | SCRIPT | ★ |
@@ -1826,6 +2014,7 @@ keeper fills or departs from.
 | DR-D-28 | deploy tooling | Stage B is re-runnable (I9c) | M | SCRIPT |  |
 | DR-D-29 | deploy tooling | The price-read cap and TWAP windows are pinned (DEPLOY-17) | M | SCRIPT / CODE |  |
 | DR-D-30 | deploy tooling | No paid RPC key in committed reports or config (DEPLOY-9) | M | CODE |  |
+| DR-D-31 | deploy tooling | E15: the vault is deployed in stage A by CREATE2 with the Safe; `N_LINE` 17; the `lockVault` input removed | M | SCRIPT | ★ |
 | DR-S-01 | site | Q1: a halted index is cleared only by the halt-clear tool | M | CODE | ★ |
 | DR-S-02 | site | Q2: optional second endpoint before an index halts | M | CFG | ★ |
 | DR-S-03 | site | Q3: the events API stays public, with caps | M | CFG | ★ |
@@ -1855,6 +2044,7 @@ keeper fills or departs from.
 | DR-S-27 | site | Residual site Lows logged, not fixed | B | CODE | ★ |
 | DR-S-28 | site | No server log line or error response carries a secret | M | CODE | ★ |
 | DR-S-29 | site | A claim signed with the cold identity key is an anomaly; the claim monitor must flag it (deferred build item) | M | CODE | ★ |
+| DR-S-30 | site | E19: what the site shows for the vault | M | CODE | ★ |
 | DR-K-01 | keeper | O-15: sign every Portal 9 send at `KEEPER_MAX_GAS` | M | CODE (behaviour) / CFG (value) | ★ |
 | DR-K-02 | keeper | `eth_simulateV1` at the exact signed gas is the mandatory P9 preflight | B | CODE | ★ |
 | DR-K-03 | keeper | The 4th reorg recovery of one subject within 60 min is refused | M | CODE | ★ |
@@ -1901,5 +2091,7 @@ keeper fills or departs from.
 | DR-OPS-31 | ops | The existing `argus-keeper` Railway service's start command (a Potato input) | OPEN | CFG | ★ |
 | DR-OPS-32 | ops | PR #143 is merged with a merge commit, not a squash (recommendation) | M | DOC | ★ |
 | DR-OPS-33 | ops | ID-2: rotate the identity signer set before any unpause after an incident | M | DOC | ★ |
+| DR-OPS-34 | ops | The EURC canary's dev-lock tokens follow the canary sell-back rule (a gap OPEN) | M | DOC / CODE | ★ |
+| DR-OPS-35 | ops | The EURC canary carries the dev lock; 12.1 funds its opening buy before 12.2 | B | DOC |  |
 
 Ledger rows L-C-01…L-C-22: see "Contracts: confirmations ledger" (who M✓B, change REDEPLOY, review no).
