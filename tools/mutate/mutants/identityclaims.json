@@ -1,0 +1,21 @@
+{
+ "contract": "ArgusV6IdentityClaims (R-ID-3: the signer set and the pause; 10-08 backlog item 9, I4 compromised-signer recovery)",
+ "file": "src/ArgusV6IdentityClaims.sol",
+ "tests": [
+  "test/p3/ArgusV6IdentityClaims.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "IC1",
+   "desc": "setSignerSet leaves the old signers valid (the clearing loop's write dropped): a rotated-out, compromised key still signs",
+   "find": "isSigner[_signers[i]] = false;",
+   "replace": "isSigner[_signers[i]] = true;"
+  },
+  {
+   "id": "IC2",
+   "desc": "claim ignores the pause: the Safe cannot stop a compromised signer set while it rotates",
+   "find": "if (paused) revert SigningPaused();",
+   "replace": "if (false) revert SigningPaused();"
+  }
+ ]
+}

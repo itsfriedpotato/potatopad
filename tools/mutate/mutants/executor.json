@@ -188,6 +188,12 @@
    "desc": "lane removal: BUY's unspent quote is not refunded to the BURN lane",
    "find": "        _refund(c, Lane.BURN, p.size - spent);\n",
    "replace": ""
+  },
+  {
+   "id": "X37",
+   "desc": "per-group bucket: a crank in the same block as the last one still refills one block's worth (blocks counted +1 from the shared bucketBlock) [10-08 backlog item 7: I-12 with two cranks per block]",
+   "find": "uint256 blocks = block.number - b.bucketBlock;",
+   "replace": "uint256 blocks = block.number - b.bucketBlock + 1;"
   }
  ]
 }

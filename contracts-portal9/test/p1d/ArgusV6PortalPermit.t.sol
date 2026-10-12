@@ -3,6 +3,7 @@ pragma solidity 0.8.26;
 
 import {Vm} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {ISignatureTransfer} from "permit2/src/interfaces/ISignatureTransfer.sol";
 import {ArgusV6LaunchMath} from "../../src/libraries/ArgusV6LaunchMath.sol";
 import {IArgusV6Portal} from "../../src/interfaces/IArgusV6Portal.sol";
 import {LaunchParams, PermitData, PayoutMode, SplitLeg, DevLock} from "../../src/types/ArgusV6Types.sol";
@@ -492,6 +493,36 @@ contract ArgusV6PortalPermitTest is P1dBase, PermitSigning {
         PermitData memory de = _permit(n);
         vm.warp(n.deadline + 1);
         _relay(n, de, abi.encodeWithSelector(IArgusV6Portal.LaunchExpired.selector));
+    }
+
+    // ================================================================ Permit2: a nonce the signer cancelled
+    /// @notice R-POR-13, the Permit2 counterpart of the USDC path's cancelled authorization (10-08 implementation
+    ///         review, item 8): the signer cancels a signed, unused Permit2 nonce with Permit2's own
+    ///         `invalidateUnorderedNonces` (its word and bit); relayed afterwards, that launch is refused `InvalidNonce`
+    ///         and nothing moves. The cancel is exact: a fresh nonce in the SAME 256-nonce word, signed over the same
+    ///         params, still launches.
+    function test_R_POR_13_permit2CancelledNonceRefused() public {
+        address quote = quotes[0];
+        _fundSigner(quote);
+        LaunchParams memory p = _sp(quote);
+        PermitData memory d = _permit(p);
+        assertEq(d.nonce >> 8, (d.nonce + 1) >> 8, "the next nonce shares the word (test premise)");
+        vm.prank(signer);
+        ISignatureTransfer(PERMIT2).invalidateUnorderedNonces(d.nonce >> 8, uint256(1) << (d.nonce & 0xff));
+        uint256 balQ = IERC20(quote).balanceOf(signer);
+        uint256 balU = IERC20(USDC).balanceOf(signer);
+        uint256 launchesBefore = portal.launchCount();
+        _relay(p, d, abi.encodeWithSelector(P2_INVALID_NONCE));
+        assertEq(IERC20(quote).balanceOf(signer), balQ, "nothing moved (quote)");
+        assertEq(IERC20(USDC).balanceOf(signer), balU, "nothing moved (USDC)");
+        assertEq(IERC20(quote).balanceOf(address(portal)), 0);
+        assertEq(portal.launchCount(), launchesBefore, "no launch");
+        // The same launch under the next nonce of the same word: only the cancelled bit is spent.
+        PermitData memory d2 = _permit(p);
+        assertEq(d2.nonce, d.nonce + 1);
+        vm.prank(RELAYER, RELAYER);
+        portal.launchWithPermit(p, d2);
+        assertEq(portal.launchCount(), launchesBefore + 1, "the next nonce launches");
     }
 
     // ================================================================ no fallback, no `permit`

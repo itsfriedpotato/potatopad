@@ -222,6 +222,92 @@ contract ArgusV6P4cBucketSplitTest is P4aBase {
         return b.charge + q.charge;
     }
 
+    // ================================================================ I-12 with two cranks in every block
+    /// I-12 with TWO cranks in every block (10-08 implementation review, item 7). `testFuzz_I_12_perGroupLevels` lets
+    /// cranks share a block only when its random gap is 0 (1 in 200 per step); here every step is two cranks in the
+    /// same block, the first from a random entry point, the second aimed at the other group when the first was a
+    /// single-group entry (`crankBuy` then `crankLiquidity`, or the reverse), else random; the budgets (so the shares)
+    /// are optionally shifted between them; then a gap of 1-199 blocks. Per step: each crank's charge comes off its own group's level (`_stepCharges`); a group
+    /// executes at most once in the block (RATE: one crank per group per K blocks); between the two cranks the levels
+    /// read now are exactly the stored ones, cut to the current `cap_g` and never raised (no refill inside a block,
+    /// because the refill counts blocks since the shared `bucketBlock`); and Σ charges ≤ CAP + CAP·h/1,200 from the
+    /// first crank. Four tax settings, both orderings, 12 steps (24 cranks).
+    function testFuzz_I_12_twoCranksPerBlock(uint256 seed) public {
+        uint16[2][4] memory t = [[uint16(100), 100], [uint16(200), 200], [uint16(1_000), 1_000], [uint16(100), 1_000]];
+        uint256 ti = seed % 4;
+        L memory l =
+            _launch(_cfgTax(6, (seed >> 2) & 1 == 0, t[ti][0], t[ti][1], [uint16(2_000), 4_000, 2_000, 2_000]));
+        uint256 cap = (ex.theta(t[ti][0], t[ti][1]) * UNIT) / 2;
+        _pumpTicks(l, ALICE, 3_000);
+        _fund(l, 1e15);
+        _next(1_300);
+        uint256 start = vm.getBlockNumber();
+        uint256 sum;
+        uint256 sameBlockPairs;
+        uint256 e1;
+        uint256 e2;
+        for (uint256 i; i < 12; ++i) {
+            uint256 r = uint256(keccak256(abi.encode(seed, i)));
+            _mockBudgets(l, r);
+            uint256 w1 = (r >> 200) % 3;
+            (uint256 c1B, uint256 c1L, bool b1, bool q1) = _stepChargesByGroup(l, cap, w1);
+            (uint256 sB, uint256 sL, uint256 blk,) = _bucketTuple(l);
+            if (r >> 230 & 1 == 1) {
+                vm.clearMockedCalls();
+                _mockBudgets(l, uint256(keccak256(abi.encode(r)))); // a share shift inside the block
+            }
+            if (blk == vm.getBlockNumber()) {
+                (uint256 nB, uint256 nL, uint256 capB, uint256 capL) = _levels(l);
+                assertEq(nB, Math.min(sB, capB), "no BUY refill inside a block (cut to cap_g only)");
+                assertEq(nL, Math.min(sL, capL), "no LIQUIDITY refill inside a block (cut to cap_g only)");
+            }
+            uint256 w2 = w1 == 1 ? 2 : w1 == 2 ? 1 : (r >> 240) % 3; // the other group, after a single-group entry
+            (uint256 c2B, uint256 c2L, bool b2, bool q2) = _stepChargesByGroup(l, cap, w2);
+            vm.clearMockedCalls();
+            assertFalse(b1 && b2, "BUY executes at most once per block (RATE)");
+            assertFalse(q1 && q2, "LIQUIDITY executes at most once per block (RATE)");
+            if ((b1 || q1) && (b2 || q2)) ++sameBlockPairs;
+            if (b1 || q1) ++e1;
+            if (b2 || q2) ++e2;
+            sum += c1B + c1L + c2B + c2L;
+            assertLe(sum, cap + (cap * (vm.getBlockNumber() - start)) / ArgusV6Fees.BUCKET_WINDOW, "I-12");
+            if ((r >> 210) & 1 == 0) _swap(l, ALICE, false, l.token.balanceOf(ALICE) / 50); // room
+            _next(1 + (r >> 220) % 199);
+        }
+        assertGt(sum, 0, "the run cranked");
+        // How often each crank executed is fuzz-dependent: logged, not asserted. Measured over 32 seeds (12 steps
+        // each, 2026-10-12): the first crank executed in 171 steps, the second in 69, both in 16. After a single-group
+        // crank executes, the other group mostly skips in the same block; the no-refill check runs after every
+        // executed first crank.
+        emit log_named_uint("P4C|twoCranksPerBlock|first crank executed", e1);
+        emit log_named_uint("P4C|twoCranksPerBlock|second crank executed", e2);
+        emit log_named_uint("P4C|twoCranksPerBlock|both executed", sameBlockPairs);
+    }
+
+    /// `_stepCharges` for entry point `which` (0 `crank`, 1 `crankBuy`, 2 `crankLiquidity`), with each group's charge
+    /// and whether it executed.
+    function _stepChargesByGroup(L memory l, uint256 cap, uint256 which)
+        internal
+        returns (uint256 chargeB, uint256 chargeL, bool ranB, bool ranL)
+    {
+        (uint256 lvB, uint256 lvL, uint256 cB, uint256 cL) = _levels(l);
+        assertLe(cB + cL, cap, "sum of cap_g <= CAP");
+        assertLe(lvB, cB, "BUY level <= its cap_g");
+        assertLe(lvL, cL, "LIQUIDITY level <= its cap_g");
+        vm.recordLogs();
+        if (which == 0) ex.crank(address(l.token));
+        else if (which == 1) ex.crankBuy(address(l.token));
+        else ex.crankLiquidity(address(l.token));
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        CrankLog memory b = _parse(logs, CrankGroup.BUY);
+        CrankLog memory q = _parse(logs, CrankGroup.LIQUIDITY);
+        assertLe(b.charge, lvB, "BUY charged off its own level");
+        assertLe(q.charge, lvL, "LIQUIDITY charged off its own level");
+        if (b.cranked) assertEq(b.levelAfter, lvB - b.charge);
+        if (q.cranked) assertEq(q.levelAfter, lvL - q.charge);
+        return (b.charge, q.charge, b.cranked, q.cranked);
+    }
+
     /// Budgets the executor reads: per lane 0, just under the floor, the floor, or up to ~1M USD.
     function _mockBudgets(L memory l, uint256 r) internal {
         Lane[2] memory lanes = [Lane.BURN, Lane.LIQUIDITY];

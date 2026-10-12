@@ -382,6 +382,90 @@ contract ArgusV6IdentityClaimsTest is P3Base {
         assertEq(quote.balanceOf(ALICE), 140e6);
     }
 
+    /// @notice R-ID-3 / ID-2, the compromised-signer recovery (10-08 implementation review, item 9, "I4"), in the shape
+    ///         register DR-OPS-01's option A leaves open: ONE service holds two of the three keys (signers 0 and 1), the
+    ///         third (2) is cold. The service is compromised: its two keys sign a claim of the identity's whole owed
+    ///         balance to the attacker. Recovery by the runbook rule (spec v2.29 §0.21 item 6, DR-OPS-33): the Safe
+    ///         pauses, rotates the WHOLE set (the cold key plus two new keys) while paused, then unpauses.
+    ///         - paused: the attacker's claim is `SigningPaused`; so is it after the rotation, until the unpause;
+    ///         - after the unpause, the attacker's pre-signed claim, a fresh one by the same two keys, and one key of
+    ///           theirs paired with a new honest key are each `BadSignature` (the old keys are no longer signers);
+    ///         - nothing moved meanwhile, and a claim by the cold key and a new key pays the identity's recipient the
+    ///           whole owed balance; the attacker holds nothing.
+    function test_R_ID_3_compromisedServiceRecovery() public {
+        address eve = address(0xE7E);
+        L memory l = _idLaunch(X, SUBJ);
+        _book(l, 1_000e6);
+        address[] memory t = _one(address(l.token));
+        bytes32 key = _key(X, SUBJ);
+        assertEq(ic.owedTo(key, t[0]), 140e6);
+        // The attacker's claim, signed by the two hot keys (signers 0 and 1, ascending).
+        Claim memory evil = _claimStruct(X, SUBJ, eve, t);
+        uint256[] memory hot = new uint256[](2);
+        (hot[0], hot[1]) = (0, 1);
+        bytes[] memory evilSigs = _sigs(evil, hot);
+        // Detection: the Safe pauses.
+        vm.prank(SAFE);
+        ic.setPaused(true);
+        vm.prank(eve);
+        vm.expectRevert(IArgusV6IdentityClaims.SigningPaused.selector);
+        ic.claim(evil, evilSigs);
+        // Rotation while paused: the cold key (signer 2) and two new keys, threshold 2.
+        uint256[3] memory nk = [signerKeys[2], uint256(0xC0FFEE01), uint256(0xC0FFEE02)];
+        for (uint256 i = 1; i < 3; ++i) {
+            for (uint256 j = i; j > 0 && vm.addr(nk[j]) < vm.addr(nk[j - 1]); --j) {
+                (nk[j], nk[j - 1]) = (nk[j - 1], nk[j]);
+            }
+        }
+        address[] memory s = new address[](3);
+        for (uint256 i; i < 3; ++i) {
+            s[i] = vm.addr(nk[i]);
+        }
+        vm.prank(SAFE);
+        ic.setSignerSet(s, 2);
+        assertFalse(ic.isSigner(signerAddrs[0]), "hot key 0 removed");
+        assertFalse(ic.isSigner(signerAddrs[1]), "hot key 1 removed");
+        assertTrue(ic.isSigner(signerAddrs[2]), "the cold key stays");
+        assertEq(keccak256(abi.encode(ic.signers())), keccak256(abi.encode(s)));
+        vm.prank(eve);
+        vm.expectRevert(IArgusV6IdentityClaims.SigningPaused.selector);
+        ic.claim(evil, evilSigs); // still paused until the Safe unpauses
+        vm.prank(SAFE);
+        ic.setPaused(false);
+        // The old keys no longer count: the pre-signed claim, a fresh one, and an old key beside a new one.
+        vm.prank(eve);
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6IdentityClaims.BadSignature.selector, uint256(0)));
+        ic.claim(evil, evilSigs);
+        vm.warp(vm.getBlockTimestamp() + 1);
+        Claim memory evil2 = _claimStruct(X, SUBJ, eve, t);
+        bytes[] memory evil2Sigs = _sigs(evil2, hot);
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6IdentityClaims.BadSignature.selector, uint256(0)));
+        ic.claim(evil2, evil2Sigs);
+        uint256 newKey = nk[0] == signerKeys[2] ? nk[1] : nk[0];
+        (uint256 k0, uint256 k1) = vm.addr(signerKeys[0]) < vm.addr(newKey) ? (signerKeys[0], newKey) : (newKey, signerKeys[0]);
+        bytes32 d2 = ic.claimDigest(evil2);
+        bytes[] memory mixed = new bytes[](2);
+        (mixed[0], mixed[1]) = (_sign(k0, d2), _sign(k1, d2));
+        vm.expectRevert(
+            abi.encodeWithSelector(IArgusV6IdentityClaims.BadSignature.selector, k0 == signerKeys[0] ? 0 : 1)
+        );
+        ic.claim(evil2, mixed);
+        assertEq(ic.owedTo(key, t[0]), 140e6, "nothing moved");
+        assertEq(quote.balanceOf(eve), 0);
+        // The honest claim under the new set: the cold key and a new key, ascending.
+        Claim memory c = _claimStruct(X, SUBJ, ALICE, t);
+        bytes32 d = ic.claimDigest(c);
+        (uint256 h0, uint256 h1) =
+            vm.addr(signerKeys[2]) < vm.addr(newKey) ? (signerKeys[2], newKey) : (newKey, signerKeys[2]);
+        bytes[] memory good = new bytes[](2);
+        (good[0], good[1]) = (_sign(h0, d), _sign(h1, d));
+        vm.prank(RELAYER);
+        ic.claim(c, good);
+        assertEq(quote.balanceOf(ALICE), 140e6, "the identity's recipient is paid the whole owed balance");
+        assertEq(quote.balanceOf(eve), 0, "the attacker holds nothing");
+        assertEq(ic.owedTo(key, t[0]), 0);
+    }
+
     // ================================================================ R-ID-4 claim
     /// @notice R-ID-4: the WHOLE owed balance per token, to the SIGNED recipient, in the same tx; relayed by anyone;
     ///         `claimedFrom` set at >= minCrankRaw; activity recorded; `Claimed` per token.

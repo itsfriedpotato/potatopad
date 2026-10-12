@@ -766,6 +766,71 @@ contract ArgusV6CreatorRegistryTest is P2aBase {
         registry.heartbeatBySig(t, 0, vm.getBlockTimestamp() + 1, stale);
     }
 
+    /// @notice R-CR-7 / CTO-C (10-08 implementation review, item 9): a payee's `heartbeatBySig` signature counts only
+    ///         for the token and the chain it was signed for.
+    ///         - Cross-token: the same payee is the WALLET payee of two launches A and B. A signature for A (nonce 0)
+    ///           relayed for B is `BadSignature` (the struct hash binds `token`) and spends nothing; it then still
+    ///           works on A. B's own signature at the next nonce works on B.
+    ///         - Cross-chain: a signature made under the EIP-712 domain of another chain id (same name, version and
+    ///           verifying contract) is `BadSignature` here; and a valid signature for this chain is `BadSignature`
+    ///           once the chain id changes (OpenZeppelin `EIP712` rebuilds the separator), then works again on this
+    ///           chain. `lastActive` and the payee's nonce move only on the accepted heartbeats.
+    function test_R_CR_7_heartbeatBySigCrossTokenAndCrossChain() public {
+        uint256 pk = 0xB0B;
+        address payee = vm.addr(pk);
+        address a = address(_launch(_wallet(payee)).token);
+        address b = address(_launch(_wallet(payee)).token);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
+        uint256 dl = vm.getBlockTimestamp() + 1 hours;
+        uint64 laB = registry.lastActive(b);
+
+        // Cross-token.
+        bytes memory sigA = _sigFor(pk, a, 0, payee, dl, 0);
+        vm.expectRevert(ArgusV6CreatorRegistry.BadSignature.selector);
+        registry.heartbeatBySig(b, 0, dl, sigA);
+        assertEq(registry.nonces(payee), 0, "a refused signature spends no nonce");
+        assertEq(registry.lastActive(b), laB, "B's activity unchanged");
+        vm.prank(KEEPER);
+        registry.heartbeatBySig(a, 0, dl, sigA);
+        assertEq(registry.lastActive(a), vm.getBlockTimestamp());
+        vm.expectRevert(ArgusV6CreatorRegistry.BadSignature.selector);
+        registry.heartbeatBySig(b, 0, dl, sigA); // and never for B afterwards (nonce 0 is spent anyway)
+        registry.heartbeatBySig(b, 0, dl, _sigFor(pk, b, 0, payee, dl, 1));
+        assertEq(registry.nonces(payee), 2);
+
+        // Cross-chain: signed under another chain's domain.
+        vm.warp(vm.getBlockTimestamp() + 1 days);
+        dl = vm.getBlockTimestamp() + 1 hours;
+        uint64 laA = registry.lastActive(a);
+        uint256 here = vm.getChainId(); // not `block.chainid`: via-IR re-reads it after `vm.chainId` (measured)
+        uint256 other = here == 5042 ? 1 : 5042;
+        (, string memory name, string memory version,, address vc,,) = registry.eip712Domain();
+        bytes32 otherDomain = keccak256(
+            abi.encode(
+                keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+                keccak256(bytes(name)),
+                keccak256(bytes(version)),
+                other,
+                vc
+            )
+        );
+        bytes32 structHash = keccak256(abi.encode(registry.HEARTBEAT_TYPEHASH(), a, uint8(0), payee, dl, uint256(2)));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, keccak256(abi.encodePacked("\x19\x01", otherDomain, structHash)));
+        vm.expectRevert(ArgusV6CreatorRegistry.BadSignature.selector);
+        registry.heartbeatBySig(a, 0, dl, abi.encodePacked(r, s, v));
+        // Signed for this chain, relayed after a chain-id change (a fork of the chain): refused there, valid here.
+        bytes memory sigHere = _sigFor(pk, a, 0, payee, dl, 2);
+        vm.chainId(other);
+        vm.expectRevert(ArgusV6CreatorRegistry.BadSignature.selector);
+        registry.heartbeatBySig(a, 0, dl, sigHere);
+        vm.chainId(here);
+        assertEq(registry.nonces(payee), 2, "no cross-chain attempt spent a nonce");
+        assertEq(registry.lastActive(a), laA, "no cross-chain attempt counted");
+        registry.heartbeatBySig(a, 0, dl, sigHere);
+        assertEq(registry.lastActive(a), vm.getBlockTimestamp());
+        assertEq(registry.nonces(payee), 3);
+    }
+
     function test_R_CR_7_heartbeatBySigErc1271() public {
         uint256 ownerPk = 0xA11CE;
         MockERC1271Signer signer = new MockERC1271Signer(vm.addr(ownerPk));
