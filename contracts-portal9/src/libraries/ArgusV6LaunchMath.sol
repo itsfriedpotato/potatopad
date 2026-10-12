@@ -6,7 +6,43 @@ import {TickMath} from "v4-core/libraries/TickMath.sol";
 import {FullMath} from "v4-core/libraries/FullMath.sol";
 import {LiquidityAmounts} from "v4-periphery/src/libraries/LiquidityAmounts.sol";
 import {ISignatureTransfer} from "permit2/src/interfaces/ISignatureTransfer.sol";
-import {LaunchParams, PermitData} from "../types/ArgusV6Types.sol";
+import {LaunchParams, PermitData, PayoutConfig, PayoutMode} from "../types/ArgusV6Types.sol";
+import {IArgusV6IdentityClaims} from "../interfaces/IArgusV6IdentityClaims.sol";
+import {IArgusV6Portal, PortalWiring} from "../interfaces/IArgusV6Portal.sol";
+import {IArgusV6PartsFactory} from "../interfaces/IArgusV6Factories.sol";
+import {IArgusV6BasketFactory} from "../interfaces/IArgusV6Baskets.sol";
+
+/// @dev The Portal itself (`address(this)` under DELEGATECALL): the reserved-address oracle (R-POR-8) the payout
+///      validation reads back.
+interface IPortalReserved {
+    function isReserved(address token, address addr) external view returns (bool);
+}
+
+/// @dev The CreatorRegistry getter `emitLaunched` reads for an IDENTITY launch (R-POR-9).
+interface IRegistryIdentityKey {
+    function identityKeyOf(address token) external view returns (bytes32);
+}
+
+// R-POR-11 (v2.13 Q-D3): the getters the wiring cross-check reads (moved here with `checkWiring`, R-POR-12 size pass).
+// Declared at file level because the contracts that expose them belong to other phases (P2a CreatorRegistry, P2b
+// TakeoverDesk, P3 IdentityClaims, P4a lane executor) and their interface files are not the Portal's to edit. The
+// names are the ones those contracts already expose.
+
+/// @dev `portal()`: the factories, the lane executor, CreatorRegistry, TakeoverDesk and IdentityClaims.
+interface IPortalBound {
+    function portal() external view returns (address);
+}
+
+/// @dev CreatorRegistry: its one-shot wiring to the desk and IdentityClaims.
+interface IRegistryWiring {
+    function takeoverDesk() external view returns (address);
+    function identityClaims() external view returns (address);
+}
+
+/// @dev TakeoverDesk: its CreatorRegistry.
+interface IDeskWiring {
+    function registry() external view returns (address);
+}
 
 /// @dev R-POR-13: Arc USDC's EIP-3009 entry (FiatTokenV2_2, `version() = "2"`), the `bytes` signature form: an EOA's
 ///      65-byte signature or an ERC-1271 wallet's. Measured on Arc mainnet (both overloads are deployed).
@@ -39,6 +75,19 @@ library ArgusV6LaunchMath {
     error PriceUnavailable();
     /// @dev The Portal's own error (same selector): the launch fee could not be paid on to the FeeRouter.
     error LaunchFeeUnpaid();
+    // The Portal's own §10 step 2 wiring errors (same selectors, R-POR-12: `checkWiring` runs here by DELEGATECALL).
+    error WiringMismatch(address counterpart);
+    error DuplicateWiredAddress(address addr);
+    // The Portal's own §5 step 3 payout errors (same selectors, R-POR-12: `validatePayout` runs here by DELEGATECALL).
+    error PayoutFieldOfOtherMode();
+    error BadSplitLength(uint256 legs);
+    error ZeroBps(uint8 leg);
+    error BpsSumNot10000(uint256 sum);
+    error DuplicatePayee(address payee);
+    error ProviderNotAllowed(bytes32 provider);
+    error ZeroSubject();
+    error ZeroAddress();
+    error ReservedAddress(address addr);
 
     address internal constant USDC = 0x3600000000000000000000000000000000000000;
     address internal constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
@@ -52,6 +101,8 @@ library ArgusV6LaunchMath {
 
     int24 internal constant TICK_SPACING = 200;
     uint256 internal constant TOKEN_SUPPLY = 1e27;
+    uint256 internal constant BPS = 10_000;
+    uint256 internal constant MAX_SPLIT = 10;
 
     /// @notice R-MCAP-2: the pool ticks of `startMcapUsd` and `bondMcapUsd` at `priceUsd` (USD per whole quote, 1e18)
     ///         for a quote of `decimals`, snapped to spacing 200. The start never opens BELOW `startMcapUsd` (it rounds
@@ -208,5 +259,193 @@ library ArgusV6LaunchMath {
         return keccak256(
             abi.encode(LAUNCH_TYPEHASH, block.chainid, portal, keccak256(abi.encode(p)), signer, total, p.deadline)
         );
+    }
+
+    // ================================================================ §5 step 3: the payout config (R-POR-12 size pass)
+    /// @notice §6.9 / R-CR-1, checked by the Portal before any deploy (the registry checks again at step 9). v2.12 (P2a
+    ///         Q-P2A-7): a field of another mode is refused, so `Launched`'s payout hash equals the hash of `configOf`.
+    /// @dev Runs in the Portal's context by DELEGATECALL (R-POR-12), so `address(this)` is the Portal and the reserved
+    ///      check is the Portal's own `isReserved` (a view, read back by STATICCALL). Behavior and revert data are the
+    ///      Portal's, unchanged; only the bytes moved.
+    function validatePayout(PayoutConfig calldata c, address token, address identityClaims) public view {
+        uint256 legs = c.split.length;
+        if (c.mode == PayoutMode.WALLET) {
+            if (legs != 0 || c.provider != bytes32(0) || c.subject != 0) revert PayoutFieldOfOtherMode();
+            _checkPayee(token, c.wallet);
+        } else if (c.mode == PayoutMode.SPLIT) {
+            if (c.wallet != address(0) || c.provider != bytes32(0) || c.subject != 0) revert PayoutFieldOfOtherMode();
+            if (legs < 2 || legs > MAX_SPLIT) revert BadSplitLength(legs);
+            uint256 sum;
+            for (uint256 i; i < legs; ++i) {
+                address a = c.split[i].wallet;
+                uint16 bps = c.split[i].bps;
+                // casting is safe: i < MAX_SPLIT = 10.
+                // forge-lint: disable-next-line(unsafe-typecast)
+                if (bps == 0) revert ZeroBps(uint8(i));
+                sum += bps;
+                for (uint256 j; j < i; ++j) {
+                    if (c.split[j].wallet == a) revert DuplicatePayee(a);
+                }
+                _checkPayee(token, a);
+            }
+            if (sum != BPS) revert BpsSumNot10000(sum);
+        } else {
+            if (c.wallet != address(0) || legs != 0) revert PayoutFieldOfOtherMode();
+            if (!IArgusV6IdentityClaims(identityClaims).isProvider(c.provider)) {
+                revert ProviderNotAllowed(c.provider);
+            }
+            if (c.subject == 0) revert ZeroSubject();
+        }
+    }
+
+    function _checkPayee(address token, address a) private view {
+        if (a == address(0)) revert ZeroAddress();
+        if (IPortalReserved(address(this)).isReserved(token, a)) revert ReservedAddress(a);
+    }
+
+    // ================================================================ §10 step 2: the wiring cross-check (R-POR-11)
+    /// @notice R-POR-11, run by the Portal (DELEGATECALL, R-POR-12 size pass) inside its one-shot `wire`: every slot
+    ///         non-zero, the ten addresses pairwise distinct (Delta D1 I8a), `portal()` on the factories, lane
+    ///         executor, CreatorRegistry, TakeoverDesk and IdentityClaims (v2.13 Q-D3; `address(this)` is the Portal
+    ///         under DELEGATECALL), the PartsFactory's executor / PoolManager / PositionManager, the
+    ///         CreatorRegistry <-> TakeoverDesk <-> IdentityClaims triangle, and the BasketFactory answering
+    ///         `isBasket`. Same checks, same order, same revert data as the Portal's own; only the bytes moved.
+    function checkWiring(PortalWiring calldata w, address poolManager, address positionManager) public view {
+        // v2.13 (Q-D2): the BasketFactory and the Zap are required too (mocks until P2b).
+        if (
+            w.tokenFactory == address(0) || w.partsFactory == address(0) || w.hookFactory == address(0)
+                || w.laneExecutor == address(0) || w.creatorRegistry == address(0) || w.takeoverDesk == address(0)
+                || w.identityClaims == address(0) || w.lockVault == address(0) || w.basketFactory == address(0)
+                || w.zap == address(0)
+        ) revert ZeroAddress();
+        // Delta D1 (I8a): the ten wired addresses are pairwise distinct (e.g. a vault that is also the TakeoverDesk
+        // would merge two exclusions and two write surfaces into one contract).
+        address[10] memory all = [
+            w.tokenFactory,
+            w.partsFactory,
+            w.hookFactory,
+            w.laneExecutor,
+            w.creatorRegistry,
+            w.takeoverDesk,
+            w.identityClaims,
+            w.lockVault,
+            w.basketFactory,
+            w.zap
+        ];
+        for (uint256 i = 1; i < 10; ++i) {
+            for (uint256 j; j < i; ++j) {
+                if (all[i] == all[j]) revert DuplicateWiredAddress(all[i]);
+            }
+        }
+        // v2.13 (Q-D3), the full cross-check: `portal()` on the factories, lane executor, CreatorRegistry, TakeoverDesk
+        // and IdentityClaims.
+        address[7] memory bound = [
+            w.tokenFactory,
+            w.partsFactory,
+            w.hookFactory,
+            w.laneExecutor,
+            w.creatorRegistry,
+            w.takeoverDesk,
+            w.identityClaims
+        ];
+        for (uint256 i; i < 7; ++i) {
+            _expect(bound[i], IPortalBound.portal.selector, address(this));
+        }
+        // The PartsFactory's lane executor, PoolManager and PositionManager.
+        _expect(w.partsFactory, IArgusV6PartsFactory.laneExecutor.selector, w.laneExecutor);
+        _expect(w.partsFactory, IArgusV6PartsFactory.poolManager.selector, poolManager);
+        _expect(w.partsFactory, IArgusV6PartsFactory.positionManager.selector, positionManager);
+        // The CreatorRegistry <-> TakeoverDesk <-> IdentityClaims triangle. (Lane removal, 2026-10-10: the executor has
+        // no vault, so the former `laneExecutor.lockVault()` cross-check is gone; slot `lockVault` is the vesting
+        // vault's, checked non-zero and distinct above.)
+        _expect(w.creatorRegistry, IRegistryWiring.takeoverDesk.selector, w.takeoverDesk);
+        _expect(w.creatorRegistry, IRegistryWiring.identityClaims.selector, w.identityClaims);
+        _expect(w.takeoverDesk, IDeskWiring.registry.selector, w.creatorRegistry);
+        // Builder addition: the BasketFactory must ANSWER `isBasket` (every `isReserved` calls it, so a BasketFactory
+        // without it would refuse every launch of this immutable Portal). `_expect` sends one zero argument word, so
+        // this asks `isBasket(address(0))` and requires `false`.
+        _expect(w.basketFactory, IArgusV6BasketFactory.isBasket.selector, address(0));
+    }
+
+    /// @dev R-POR-11: `target.sel(0)` must answer exactly one word equal to `want`; anything else (a revert, no code,
+    ///      other data) names `target`. One zero argument word is always sent: a getter with no parameter ignores it.
+    function _expect(address target, bytes4 sel, address want) private view {
+        bool ok;
+        assembly ("memory-safe") {
+            mstore(0x00, sel)
+            mstore(0x04, 0)
+            ok := staticcall(gas(), target, 0x00, 0x24, 0x00, 0x20)
+            ok := and(ok, and(eq(returndatasize(), 0x20), eq(mload(0x00), shr(96, shl(96, want)))))
+        }
+        if (!ok) revert WiringMismatch(target);
+    }
+
+    // ================================================================ §5 step 13: `Launched` (R-POR-12 size pass)
+    /// @dev `Launched`'s non-indexed fields, in order (all static: its ABI encoding is the event's data).
+    struct LaunchedData {
+        bytes32 poolId;
+        address hook;
+        address escrow;
+        address locker;
+        uint256 positionId;
+        PayoutMode payoutMode;
+        bytes32 payoutHash;
+        bytes32 identityKey;
+        uint16 buyTax;
+        uint16 sellTax;
+        uint16[4] alloc;
+        uint16 treasuryBps;
+        int24 tickStart;
+        int24 tickBond;
+        uint256 quotePriceUsd;
+        uint256 launchFee;
+    }
+
+    /// @notice R-POR-9, run by the Portal (DELEGATECALL, R-POR-12 size pass), so the log carries the PORTAL's address.
+    ///         `Launched` has 16 non-indexed fields, beyond the legacy pipeline's stack; its data is exactly the ABI
+    ///         encoding of the all-static `LaunchedData` struct, its topic0 the interface event's selector. Same
+    ///         encoding, same topics as the Portal's own emit; only the bytes moved.
+    function emitLaunched(
+        LaunchParams calldata p,
+        address token,
+        address creator,
+        address creatorRegistry,
+        bytes32 poolId,
+        address hook,
+        address escrow,
+        address locker,
+        uint256 positionId,
+        uint16 treasuryBps,
+        int24 tickStart,
+        int24 tickBond,
+        uint256 quotePriceUsd,
+        uint256 launchFee
+    ) public {
+        LaunchedData memory e = LaunchedData({
+            poolId: poolId,
+            hook: hook,
+            escrow: escrow,
+            locker: locker,
+            positionId: positionId,
+            payoutMode: p.payout.mode,
+            payoutHash: keccak256(abi.encode(p.payout)),
+            identityKey: p.payout.mode == PayoutMode.IDENTITY
+                ? IRegistryIdentityKey(creatorRegistry).identityKeyOf(token)
+                : bytes32(0),
+            buyTax: p.buyTaxBps,
+            sellTax: p.sellTaxBps,
+            alloc: p.alloc,
+            treasuryBps: treasuryBps,
+            tickStart: tickStart,
+            tickBond: tickBond,
+            quotePriceUsd: quotePriceUsd,
+            launchFee: launchFee
+        });
+        bytes memory data = abi.encode(e);
+        bytes32 sig = IArgusV6Portal.Launched.selector;
+        address quote = p.quote;
+        assembly ("memory-safe") {
+            log4(add(data, 0x20), mload(data), sig, token, creator, quote)
+        }
     }
 }
