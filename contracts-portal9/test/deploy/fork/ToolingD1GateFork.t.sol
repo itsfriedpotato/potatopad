@@ -65,6 +65,32 @@ contract ToolingD1GateHarness is Portal9DeployBase {
     {
         return _safeCreationProblem(safe, bh, f, s);
     }
+
+    function receiptHead(bytes memory r) external pure returns (bytes32 bh, uint256 bn) {
+        return _receiptHead(r);
+    }
+}
+
+/// @dev Receipt shapes as `vm.rpc` encodes them: the JSON object's keys sorted, a hex quantity as `bytes`.
+struct ArcReceiptShape {
+    bytes32 blockHash;
+    bytes blockNumber;
+    bytes contractAddress;
+    bytes cumulativeGasUsed;
+}
+
+struct AnvilReceiptShape {
+    bytes blobGasPrice;
+    bytes32 blockHash;
+    bytes blockNumber;
+    bytes blockTimestamp;
+}
+
+struct BlobReceiptShape {
+    bytes blobGasPrice;
+    bytes blobGasUsed;
+    bytes32 blockHash;
+    bytes blockNumber;
 }
 
 /// @notice Tooling D1 I9c: stage B's one-shot helpers, over mock targets.
@@ -253,6 +279,33 @@ contract ToolingD1GateForkTest is Test {
             (ToolingD1GateHarness g, Portal9Cfg memory c) = _forkWithCreation(safes[i], txs[i]);
             g.verifySafeCreation(c);
         }
+    }
+
+    /// @notice V5 regeneration (2026-10-12): `_receiptHead` reads the block hash and number whatever EIP-4844 keys sort
+    ///         before `blockHash`: Arc's official RPCs send none, anvil 1.7.1 under Prague sends `blobGasPrice` (the
+    ///         fixed decode read an offset as the block hash and refused the rehearsal's stage A), a node may send both.
+    ///         A null receipt (one zero word) still refuses.
+    function test_I6_receiptHeadReadsEveryReceiptShape() public view {
+        bytes32 bh = keccak256("block");
+        bytes memory bn = hex"016d15bf";
+        (bytes32 a, uint256 n) = h.receiptHead(abi.encode(ArcReceiptShape(bh, bn, "", hex"03f5f0")));
+        assertEq(a, bh, "Arc: blockHash first");
+        assertEq(n, 0x016d15bf);
+        (a, n) = h.receiptHead(abi.encode(AnvilReceiptShape(hex"01", bh, bn, hex"6ac00032")));
+        assertEq(a, bh, "anvil: blobGasPrice first");
+        assertEq(n, 0x016d15bf);
+        (a, n) = h.receiptHead(abi.encode(BlobReceiptShape(hex"01", hex"020000", bh, bn)));
+        assertEq(a, bh, "both blob keys first");
+        assertEq(n, 0x016d15bf);
+        (bool ok, bytes memory r) = address(h).staticcall(abi.encodeCall(h.receiptHead, (abi.encode(uint256(0)))));
+        assertFalse(ok);
+        assertEq(
+            r,
+            abi.encodeWithSignature(
+                "Error(string)",
+                "Portal9: the Safe's creation receipt could not be read from the RPC (addresses.safeCreationTx on this chain?) (Tooling D1 I6)"
+            )
+        );
     }
 
     /// @notice The gate refuses a creation transaction that did not create addresses.safe, and one the chain does not have.

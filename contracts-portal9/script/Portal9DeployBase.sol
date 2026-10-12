@@ -391,15 +391,6 @@ abstract contract Portal9DeployBase is Script {
     bytes32 internal constant T_SAFE_SETUP = keccak256("SafeSetup(address,address[],uint256,address,address)");
     bytes32 internal constant T_CHANGED_MASTER_COPY = keccak256("ChangedMasterCopy(address)");
 
-    /// @notice The head of an `eth_getTransactionReceipt` answer as `vm.rpc` returns it (the JSON object ABI-encoded
-    ///         as a tuple, keys in sorted order: `blockHash` is a bytes32, `blockNumber` a minimal big-endian byte
-    ///         string). Only these two are read; the logs' own blockHash must equal it, so a node that answers another
-    ///         shape fails closed.
-    struct Portal9ReceiptHead {
-        bytes32 blockHash;
-        bytes blockNumber;
-    }
-
     /// @notice Tooling D1 I6 (M 2026-10-08/10): the gate verifies the Safe's creation itself. It reads the creation
     ///         receipt (`vm.rpc`) and that block's logs (`vm.eth_getLogs`) from the fork's RPC, and refuses unless the
     ///         transaction holds exactly one log from a canonical SafeProxyFactory (its pinned code hash), and that log
@@ -541,23 +532,60 @@ abstract contract Portal9DeployBase is Script {
     }
 
     /// @notice `eth_getTransactionReceipt` through `vm.rpc` (a staticcall, so the gate stays `view`): the block hash and
-    ///         number. A missing receipt (no such transaction on this chain) refuses.
+    ///         number. A missing receipt (no such transaction on this chain) refuses. `vm.rpc` returns the JSON object
+    ///         ABI-encoded as a tuple, keys in sorted order: `blockHash` a bytes32, `blockNumber` a minimal big-endian
+    ///         byte string. Only these two are read; the logs' own blockHash must equal it, so a node that answers
+    ///         another shape fails closed.
     function _creationReceiptHead(bytes32 txHash) internal view returns (bytes32 bh, uint256 bn) {
-        bytes memory r = _rpcView("eth_getTransactionReceipt", _hashParam(txHash));
+        return _receiptHead(_rpcView("eth_getTransactionReceipt", _hashParam(txHash)));
+    }
+
+    /// @dev `_creationReceiptHead`'s decode of the `vm.rpc` answer `r` (pure, so tests can feed it any node's shape).
+    function _receiptHead(bytes memory r) internal pure returns (bytes32 bh, uint256 bn) {
         // A receipt is an ABI-encoded tuple (first word: its offset, 0x20); a null receipt comes back as one zero word.
         require(
             r.length > 96 && uint256(bytes32(r)) == 0x20,
             "Portal9: the Safe's creation receipt could not be read from the RPC (addresses.safeCreationTx on this chain?) (Tooling D1 I6)"
         );
-        Portal9ReceiptHead memory h = abi.decode(r, (Portal9ReceiptHead));
+        // V5 regeneration (2026-10-12): the only receipt keys that sort before `blockHash` are EIP-4844's
+        // `blobGasPrice` / `blobGasUsed`, each a hex quantity, so a dynamic field (its head word an offset into the
+        // tuple). Arc's official RPCs send neither (measured 2026-10-12); anvil 1.7.1 under Prague sends
+        // `blobGasPrice`, which made a fixed (blockHash, blockNumber) decode read an offset as the block hash and
+        // refuse the rehearsal. Skip at most two such leading words; a wrong pick still fails closed (the logs'
+        // blockHash must equal `bh`, in block `bn`).
+        uint256 tupleLen = r.length - 32;
+        uint256 k;
+        while (k < 2 && _isTupleOffset(_wordAt(r, 32 + 32 * k), tupleLen)) {
+            ++k;
+        }
+        require(r.length >= 32 + 32 * (k + 2), "Portal9: the creation receipt is malformed (Tooling D1 I6)");
+        bh = bytes32(_wordAt(r, 32 + 32 * k));
+        uint256 off = _wordAt(r, 32 + 32 * (k + 1));
         require(
-            h.blockNumber.length > 0 && h.blockNumber.length <= 8,
+            _isTupleOffset(off, tupleLen) && off + 64 <= tupleLen,
             "Portal9: the creation receipt's blockNumber is malformed (Tooling D1 I6)"
         );
-        for (uint256 i; i < h.blockNumber.length; ++i) {
-            bn = (bn << 8) | uint8(h.blockNumber[i]);
+        uint256 n = _wordAt(r, 32 + off);
+        require(
+            n > 0 && n <= 8 && off + 32 + n <= tupleLen,
+            "Portal9: the creation receipt's blockNumber is malformed (Tooling D1 I6)"
+        );
+        for (uint256 i; i < n; ++i) {
+            bn = (bn << 8) | uint8(r[64 + off + i]);
         }
-        bh = h.blockHash;
+    }
+
+    /// @dev The 32-byte word of `b` at byte `pos` (the caller checked the bounds).
+    function _wordAt(bytes memory b, uint256 pos) internal pure returns (uint256 w) {
+        assembly ("memory-safe") {
+            w := mload(add(add(b, 0x20), pos))
+        }
+    }
+
+    /// @dev A head word that is an offset into an ABI tuple of `len` bytes: word-aligned, past a two-word head, inside.
+    ///      A block hash is one with probability ~len / 2^256.
+    function _isTupleOffset(uint256 w, uint256 len) internal pure returns (bool) {
+        return w % 32 == 0 && w >= 64 && w < len;
     }
 
     function _hashParam(bytes32 txHash) internal pure returns (string memory) {

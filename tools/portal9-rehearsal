@@ -9,6 +9,8 @@
 # The canary's EURC launch carries the dev lock (script/CanaryPortal9.s.sol DEV_LOCK_*): the Safe's EURC funding
 # (step_fundcanary) covers its opening buy.
 # Machine: local Mac, repository root. tools/portal9-rehearsal all (or one step).
+# REHEARSAL_CRANK=canary: step_crank runs runbook 12.7's CanaryPortal9Crank instead of the keeper's driver (V5 regeneration:
+# the driver at portal9/keeper-followup fcb07c49 still expects five quotes).
 # Generated deployment addresses and Safe nonce state belong to this local run.
 set -euo pipefail
 
@@ -37,12 +39,17 @@ H_EURC=0x7b79fd67c7bbc938340f0769bf8a64ab9b43e1d5   # 1,605,156 EURC
 H_CIRBTC=0x04c43c42b7a39604e40859b6f5de46c25cb2b49c # 0.45 cirBTC
 H_WETH=0x15ddce897d76ac39c188ade4d353711a60395315   # 1.43 WETH
 H_ARGUS=0x79c2e3c38893924643b383489c96303988532e3c  # 560,286 ARGUS
+# Since Tooling D1 I2 (XAUM and GBPA admitted; found 2026-10-12, the same way, at the fork block):
+H_XAUM=0xa854ec2b611e79c5de3e1e96733a5489c1d11444   # 3.94 XAUM
+H_GBPA=0x811b9026a7638538b29766dd61730950389990c8   # 280,007 GBPA
 USDC=0x3600000000000000000000000000000000000000
 USDC_IMPL=0xC6AD664ac6679F4Ce74e10E91449C93Ec1ae3cA6
 EURC=0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1
 CIRBTC=0x171A4217b86A807A64eB94757Db6849fb4bDbAA0
 WETH=0x128cC466B61f542da60c70e3aA11c10e19B84EDB
 ARGUS=0xeCe5cA8bf9220718E5727754026757512212cb3c
+XAUM=0x178b01f61CBeA1D2a5581Fe1621Be607835EC349
+GBPA=0xbBe6aAB0Ed76e90AeA0d1cd978EC231c8AdCDF8b
 
 cfg() { python3 -c "import json,sys;c=json.load(open('$PORTAL9_CONFIG'));print(eval(sys.argv[1]))" "$1"; }
 pred() { python3 -c "import json,sys;c=json.load(open('$PORTAL9_PREDICTED'));print(eval(sys.argv[1]))" "$1"; }
@@ -249,6 +256,10 @@ fund() { # step to: "holder token amount" ... (skipped when already held)
     if python3 -c "import sys;sys.exit(0 if int('$(cast call "$2" 'balanceOf(address)(uint256)' "$to" --rpc-url "$RPC" | cut -d' ' -f1)') >= $3 else 1)"; then
       log "$step	$2: already held, skipped"
     else
+      if [[ $(cast balance "$1" --rpc-url "$RPC") == 0 ]]; then # the XAUM holder has no native USDC for gas
+        cast rpc anvil_setBalance "$1" 0xde0b6b3a7640000 --rpc-url "$RPC" >/dev/null
+        log "$step	local anvil_setBalance holder $1 = $(cast balance "$1" --rpc-url "$RPC") wei for gas (REHEARSAL-ONLY)"
+      fi
       send "$step" "$1" "$2" "transfer(address,uint256)" "$to" "$3"
     fi
   done
@@ -257,9 +268,12 @@ fund() { # step to: "holder token amount" ... (skipped when already held)
 step_fundcanary() { # the Safe (stand-in for the treasury), from real holders: the canary seeds (1 cent each), the
   guard            # baskets' constituents for theirs, and the trader's buys, which the Safe passes on in its canary-fund
   #                  batch (R17d). Generous: the batches approve and send exactly what they need. V5: the EURC
-  #                  canary's opening buy ($50, the dev lock's) comes from the same EURC funding.
+  #                  canary's opening buy ($50, the dev lock's) comes from the same EURC funding. All seven quotes
+  #                  (Tooling D1 I2 admitted XAUM and GBPA; their funding was missing until the V5 regeneration, when
+  #                  the XAUM canary batch reverted for want of the seed): ~$2,000 of each.
   fund fundCanary "$SAFE" "$H_USDC $USDC 2002000000" "$H_EURC $EURC 2002000000" "$H_CIRBTC $CIRBTC 2010000" \
-    "$H_WETH $WETH 501000000000000000" "$H_ARGUS $ARGUS 150100000000000000000000"
+    "$H_XAUM $XAUM 501000000000000000" "$H_WETH $WETH 501000000000000000" "$H_ARGUS $ARGUS 150100000000000000000000" \
+    "$H_GBPA $GBPA 2002000000"
 }
 
 step_canarybundle() { # read-only against the local node: the seven canary batches, the canary-fund and claims batches
@@ -419,6 +433,11 @@ step_crank() {
   guard
   need_canary
   paused true crank
+  if [[ "${REHEARSAL_CRANK:-}" == canary ]]; then # runbook 12.7's production command (the (f) fallback): no keeper driver
+    log "crank	REHEARSAL_CRANK=canary: CanaryPortal9Crank from addresses.keeper (runbook 12.7), not the keeper's driver"
+    CANARY_CREATOR=$SAFE fscript crank "$KEEPER" script/CanaryPortal9.s.sol:CanaryPortal9Crank
+    return
+  fi
   local keeper_root=${REHEARSAL_KEEPER_ROOT:-"$ROOT/keeper"} block
   [[ -f "$keeper_root/scripts/rehearse-p9.ts" ]] || { echo "keeper rehearsal driver missing: $keeper_root"; exit 1; }
   # Earliest confirmed stage-B receipt is a conservative explicit deployment scan start.

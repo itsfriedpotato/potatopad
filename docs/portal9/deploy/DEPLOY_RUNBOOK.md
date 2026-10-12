@@ -176,8 +176,8 @@ This rule overrides §4 and §5.3 of the deploy-scripts report where they differ
 | 1 | team, M | Fresh clone at `$AUDIT`, `forge clean` once; Safe created in the Safe UI; fill §1; re-measure; M approves; commit | — | 0 | §2 preflight; `git diff --quiet "$AUDIT" -- ':/contracts-portal9/foundry.toml'` |
 | 2 | optional | Rehearse the filled config (`.anvil.json` copy, `tools/portal9-rehearsal all`). **The copy must keep the anvil file's `_standIns` block:** without it the tool treats the file as the production config and, since (i), refuses the rehearsal's loopback `--rpc-url` | — | — | §9 |
 | 3 | M | `tools/portal9-deploy predict`, `bundle`, `etherscan --verify` (offline) | — | 0 | §4; every contract `recompiledEqual: true` |
-| 4 | M | `tools/portal9-deploy safe-creation --rpc-url "$ARC_RPC_URL"`, then stage A simulate, then broadcast (both via `tools/portal9-broadcast stage-a [--simulate]`, §3.0; 16 transactions; 36,372,511 gas in the dry run) | — | 0 | prints `Safe creation verified`; each of the 16 `line.*` addresses in the predicted file has code (`cast code`) |
-| 5 | M | Stage B simulate, then broadcast (`tools/portal9-broadcast stage-b [--simulate]`, §3.0; 9 transactions, 5,593,728 gas in the dry run; ends with `portal.wire`) | — | 0 | the Portal has code at `portal.address`; no quote admitted, so no launch can start |
+| 4 | M | `tools/portal9-deploy safe-creation --rpc-url "$ARC_RPC_URL"`, then stage A simulate, then broadcast (both via `tools/portal9-broadcast stage-a [--simulate]`, §3.0; **17 transactions, 38,214,353 gas in the V5 rehearsal** (§9 (V5); 16 and 36,372,511 before the vault)) | — | 0 | prints `Safe creation verified`; each of the 17 `line.*` addresses in the predicted file has code (`cast code`) |
+| 5 | M | Stage B simulate, then broadcast (`tools/portal9-broadcast stage-b [--simulate]`, §3.0; 9 transactions, **5,382,528 gas in the V5 rehearsal** (5,593,728 before); ends with `portal.wire`) | — | 0 | the Portal has code at `portal.address`; no quote admitted, so no launch can start |
 | 6 | Safe | **Bundle 1** `portal9-safe-bundle-configure.json` (31 calls since Tooling D1 I2: 7 `admitQuote` + 6 `setPricePools`; `pause()` first), checked against its `.md`; its `setPriceReadGasCap` call must be **≥ 150,000** ("Price-read gas cap" below) | 0 | 1 | `launchesPaused()` = `true`; `priceReadGasCap()` ≥ 150,000 |
 | 7 | treasury | Fund the Safe with bundle 2's amounts (`portal9-safe-bundle-baskets.md`) | — | 1 | Safe balances ≥ the approve amounts |
 | 8 | Safe | **Bundle 2** `portal9-safe-bundle-baskets.json` (6 calls) | 1 | 2 | the Safe's constituent balances are back (each test transfer returns) |
@@ -755,7 +755,50 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 | A canary misbehaves after it executed | paused; the canary launch exists | Do not unpause. Canary launches are internal (the Safe is creator); they stay on chain |
 | After 12.11 | open | The pauser or the Safe calls `LineControl.pause()`: stops **new launches only**; existing launches keep trading (§7, I-13). There is no other rollback |
 
-## 9. Dry-run evidence (2026-10-06, local anvil fork; (g) added below)
+## 9. Dry-run evidence (2026-10-06, local anvil fork; (g) added below; the V5 line rehearsed 2026-10-12, first below)
+
+### (V5) Full rehearsal of the V5 line (2026-10-12, the regeneration window)
+
+`tools/portal9-rehearsal` step by step on one fresh loopback anvil fork of Arc at **23,926,200** (`127.0.0.1:8571`,
+anvil 1.7.1, forking from `ARC_RPC_URL` (official host), `--chain-id 5042 --auto-impersonate --accounts 0 --hardfork
+prague --compute-units-per-second 100 --retries 20 --fork-retry-backoff 2000`), `src/` at `256b3821` (the vesting vault
+in stage A, C10's reserve 187,000), plus the production read-only commands the script does not run: `tools/portal9-deploy
+check` (both builds) at nonces 3 and 14, and the event scan `--stage configured` / `--stage final` on the local node.
+Log: `portal9-rehearsal-log.anvil.txt` (section "V5 regeneration"); generated files: commit "Vesting vault: regenerated
+local deploy artifacts". Builds used `FOUNDRY_SKIP` for every `test/` directory but `test/rehearsal` (16 GB machine; not a
+compiler setting); the `usdc` step's `forge inspect` compiles only its stand-in.
+
+| Runbook step | Result |
+|---|---|
+| 1 | canonical Safe 1.4.1 proxy `0xA9BF19e9…95c5` created (tx `0x73a66869…aa19`, block 23,926,207); `Safe creation verified` |
+| 3 | `predict` + `bundle`: 17 line contracts (`line.VestingVault`, no `lockVault`) + the Portal `0x92C9A0Eb…142b`; bundle 1 31 calls, bundle 2 6 |
+| 4–5 | stage A **17 transactions, 38,214,353 gas**; stage B **9, 5,382,528**; all status 1 |
+| 6, 8, 9 | bundle 1, bundle 2, `setSignerSet`: `nonce()` 1, 2, 3 |
+| 10 | `CheckPortal9` (DEPLOY-16 vault pins included) and `tools/portal9-deploy check --safe-nonce 3`: **264 checks, 0 mismatches** (plain), **26, 0** (linked); event scan `--stage configured`, blocks 23,926,209–23,926,246: 53 logs, 0 unknown, no `Locked`, **CLEAN** |
+| 12.1–12.3 | all seven quotes funded; 11 canary files (9 launches, fund, claims); 9 canary Safe transactions, `nonce()` 4…12 (11.2–11.8M gas each); before and after each `launchesPaused` true, a trader `launch` reverts `LaunchesPaused`, every allowance to the Portal (and to the basket) 0; 9 `PORTAL9_CANARY_TOKEN` lines, the Safe as creator and payee |
+| 12.2 / 12.6 dev lock | the EURC canary's lock: `PORTAL9_CANARY_DEVLOCK EURC 0x3f3FF62F…9a1A 1 9418116364651245638144806 0 1791054389` (vault lock id 1, 9,418,116.36 tokens locked for the Safe, none released, first unlock one day after the launch) |
+| 12.4 | canary-fund: `nonce()` 13; the trader received exactly each of the 7 amounts |
+| 12.5–12.6 | 8 rounds × 33 transactions, all status 1 (3.27–4.44M gas a round); `PORTAL9_CANARY_CONVERGED 9/9` after 50 mined blocks |
+| 12.7 | `CanaryPortal9Crank` from the keeper (`REHEARSAL_CRANK=canary`): 9 transactions, 7,621,559 gas, all status 1 |
+| 12.8 | claims: `nonce()` 14; the Safe's USDC 1,167,905,904 → 1,169,585,904 |
+| 12.9 | CTO and recovery `eth_call` dry-runs on all 9: ok; creator of record still the Safe |
+| 12.11 | `check --safe-nonce 14`: 264/0 and 26/0; event scan `--stage final`, blocks 23,926,209–23,926,627: 154 logs (9 `Launched`, **exactly one vesting-vault `Locked`**, the EURC canary's), 0 unknown, **CLEAN**; `unpause` → `launchesPaused` false, `nonce()` **15** |
+
+316 logged sends, all status 1; 15 Safe executions, each with 2 `approveHash`. **Fixed in this run (tooling, not
+`src/`):** (1) the gate's `_creationReceiptHead` read a fixed `(blockHash, blockNumber)` head, and anvil 1.7.1's receipt
+carries `blobGasPrice`, which sorts first: stage A's simulation reverted in that decode; the decode now skips
+up to two leading EIP-4844 keys and still fails closed (Arc's official RPCs send neither key; `test_I6_receiptHeadReads
+EveryReceiptShape`); (2) `step_fundcanary` funded five quotes since Tooling D1 I2 admitted XAUM and GBPA: the XAUM canary
+batch reverted for want of its seed; both are now funded from real holders (`H_XAUM`, `H_GBPA`), and a holder without
+native gas gets local gas (`anvil_setBalance`, REHEARSAL-ONLY, logged); (3) the keeper's rehearsal driver
+(`portal9/keeper-followup` `fcb07c49`, read from a `git archive` copy) refuses a nine-launch line ("expected five quotes
+plus two baskets"), so `step_crank` gained `REHEARSAL_CRANK=canary`, which runs step 12.7's production command
+(`CanaryPortal9Crank`) instead. The run was resumed on the same node after (2) (at `fundcanary`, already-held tokens
+skipped) and after (3) (at `crank`); both resumptions are in the log. The keeper fixture
+`portal9-keeper-rehearsal.anvil.json` is from the earlier keeper run (not regenerated: keeper code is outside this
+window; the driver needs its nine-launch update). The committed anvil config keeps its placeholder Safe; the run's
+filled copy (Safe, creation tx, signers) is not committed, as in (f) and (j).
+
 
 Raw files: `~/Desktop/"Agent Mac"/outputs/argus/R18_RUNBOOK_DRYRUN_2026-10-06f/` (`deploy/` the generated config,
 predictions, bundles and log; `run/` the checker, event-scan and crank outputs; `driver/` the exact driver scripts,
@@ -856,9 +899,9 @@ refusal: the R12b pin is 747,409 blocks below the head), anvil config 20. Raw: `
 | 4–5 broadcast with a wallet flag | `--unlocked` stand-in sender | no key exists on the node |
 | 7 / 12.1 treasury funding | transfers from real holders, impersonated | — |
 | 10 / 12.11 `tools/portal9-deploy check` | `step_check` runs only the plain-build `CheckPortal9`; the dry run added `portal9-deploy check` (both builds) | covered in §9 |
-| 10 / 12.11 event scans, two RPCs | not run by the rehearsal; the dry run ran each once on the local node | two RPCs only exist on Arc |
-| 12.7 `CanaryPortal9Crank` | the keeper's production driver (`argus-portal9/keeper/scripts/rehearse-p9.ts` at `c5adaba8`, 30 passes; it passed in (j)); the (f) dry run ran `CanaryPortal9Crank` when that driver failed | the driver exercises the keeper that will run in production; `CanaryPortal9Crank` stays step 12.7's command |
+| 10 / 12.11 event scans, two RPCs | not run by the rehearsal script; the (f) dry run and the V5 rehearsal ran each once on the local node | two RPCs only exist on Arc |
+| 12.7 `CanaryPortal9Crank` | the keeper's production driver (`argus-portal9/keeper/scripts/rehearse-p9.ts` at `c5adaba8`, 30 passes; it passed in (j)); the (f) dry run ran `CanaryPortal9Crank` when that driver failed | the driver exercises the keeper that will run in production; `CanaryPortal9Crank` stays step 12.7's command; V5 (2026-10-12): `CanaryPortal9Crank` (`REHEARSAL_CRANK=canary`), the driver at `fcb07c49` predating the nine launches |
 | v2.23 trader sell-back | not done by the rehearsal; proven separately in (g) on a fork (§9 (g)) | by hand in v1 (§6.1, 12.12) |
 | `usdc` step | Arc's USDC precompile replaced by `ArcUsdcAnvilStandIn` | anvil cannot run it; REHEARSAL-ONLY |
-| lock vault | `MockLockVault` | the real vault is R-LV-1 (historical: since V5 the rehearsal script deploys the real vesting vault in stage A with no stand-in, `51f1b44`; the rehearsal has not been re-run since) |
+| lock vault | `MockLockVault` until V5 | since V5 the real vesting vault is a stage-A contract, no stand-in; rehearsed in §9 (V5) with the EURC dev lock |
 | The report's §5.2 / `PORTAL9_R18_REHEARSAL.md` list `check` before `signers` | the script runs `signers` then `check`, as §5.3 steps 9–10 do | the old report text is stale; the script and §5.3 agree |
