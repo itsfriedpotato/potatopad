@@ -9,6 +9,7 @@ import {Actions} from "v4-periphery/src/libraries/Actions.sol";
 import {IV4Router} from "v4-periphery/src/interfaces/IV4Router.sol";
 import {ArgusV6TaxHook} from "../../../src/ArgusV6TaxHook.sol";
 import {IArgusV6QuoteRegistry} from "../../../src/interfaces/IArgusV6QuoteRegistry.sol";
+import {LaunchParams} from "../../../src/types/ArgusV6Types.sol";
 import {FullLineForkBase} from "./FullLineForkBase.sol";
 
 interface IUniversalRouterLike {
@@ -78,6 +79,21 @@ contract BondLatchGasSweep is FullLineForkBase {
     ///      Permit2 and the router up front, so the measured transaction is the swap alone.
     function _arm() internal {
         token = _launchOne(EURC, _wallet(CREATOR));
+        _armToken();
+    }
+
+    /// @dev `_arm` with the token on a chosen side of EURC: `tokenFirst` = the token is currency0 (address below
+    ///      EURC's). Only the token salt changes; the hook salt is mined from the parts salt, as in `_params`.
+    function _armOrdered(bool tokenFirst) internal {
+        LaunchParams memory p = _params(CREATOR, EURC, _wallet(CREATOR));
+        for (uint256 k; (portal.predictToken(CREATOR, p.tokenSalt, p.name, p.symbol) < EURC) != tokenFirst; ++k) {
+            p.tokenSalt = keccak256(abi.encode("argus.p9.bondtail.order", p.tokenSalt, k));
+        }
+        (token,) = _launch(p, CREATOR);
+        _armToken();
+    }
+
+    function _armToken() internal {
         hook = ArgusV6TaxHook(portal.launches(token).hook);
         _next(10);
         _swap(TRADER, token, true, 30_000e6);
@@ -207,23 +223,7 @@ contract BondLatchGasSweep is FullLineForkBase {
         for (uint256 d; d < 2; ++d) {
             bool isBuy = d == 0;
             for (uint256 i; i < limits.length; ++i) {
-                uint256 lo = 0;
-                uint256 hi = 300_000;
-                (bool okHi, bool readHi) = _probe(snap, impl, hi, isBuy, limits[i]);
-                assertTrue(okHi && readHi, "passes behind a real read with a generous keep");
-                // `keep` below the probe's own return cost makes the probe fail (no read, the swap passes): bisect on
-                // "passes behind a real read".
-                while (hi - lo > 50) {
-                    uint256 mid = (lo + hi) / 2;
-                    (bool ok, bool read) = _probe(snap, impl, mid, isBuy, limits[i]);
-                    if (ok && read) hi = mid;
-                    else lo = mid;
-                }
-                (bool okLo,) = _probe(snap, impl, lo, isBuy, limits[i]);
-                assertFalse(okLo && lo > 1_000, "below the bound the swap runs out of gas behind the read");
-                // The hook kept OLD_RESERVE; the probe's own return costs make this an over-estimate by a few hundred
-                // gas (conservative).
-                uint256 tail = OLD_RESERVE + hi;
+                uint256 tail = _tailAt(snap, impl, isBuy, limits[i]);
                 console2.log(isBuy ? "BUY  gas limit" : "SELL gas limit", limits[i], "tail (reserve + min keep)", tail);
                 if (tail > worst) worst = tail;
             }
@@ -231,6 +231,153 @@ contract BondLatchGasSweep is FullLineForkBase {
         console2.log("worst tail", worst);
         assertGt(worst, OLD_RESERVE, "the old reserve did not cover the tail (the I14 finding)");
         assertGe(BOND_READ_RESERVE * 10, worst * 12, "reserve >= measured tail + 20%");
+    }
+
+    /// @dev The tail at one gas limit: bisect the smallest `keep` (to 50 gas) at which the swap still passes behind a
+    ///      REAL read; tail = OLD_RESERVE + that keep. Needs the hook patched to OLD_RESERVE and `impl` holding the
+    ///      registry's code.
+    function _tailAt(uint256 snap, address impl, bool isBuy, uint256 limit) internal returns (uint256) {
+        uint256 lo = 0;
+        uint256 hi = 300_000;
+        (bool okHi, bool readHi) = _probe(snap, impl, hi, isBuy, limit);
+        assertTrue(okHi && readHi, "passes behind a real read with a generous keep");
+        // `keep` below the probe's own return cost makes the probe fail (no read, the swap passes): bisect on
+        // "passes behind a real read".
+        while (hi - lo > 50) {
+            uint256 mid = (lo + hi) / 2;
+            (bool ok, bool read) = _probe(snap, impl, mid, isBuy, limit);
+            if (ok && read) hi = mid;
+            else lo = mid;
+        }
+        (bool okLo,) = _probe(snap, impl, lo, isBuy, limit);
+        assertFalse(okLo && lo > 1_000, "below the bound the swap runs out of gas behind the read");
+        // The hook kept OLD_RESERVE; the probe's own return costs make this an over-estimate by a few hundred gas
+        // (conservative).
+        return OLD_RESERVE + hi;
+    }
+
+    // ---------------------------------------------------------------- C10: the tail over address layouts
+    /// @dev C10 (M, 2026-10-12: re-measure and bump). The tail moves with the deployed addresses: (aa)'s NatSpec-only
+    ///      edit moved the CREATE2 addresses and the worst tail went 154,884 → 155,214. Each layout is a whole second
+    ///      line brought up on the fork under its own CREATE2 salt namespace (every line address moves: Portal, hook
+    ///      factory, registry, readers, ... and so every launch's token and hook), measured with the token on each side
+    ///      of EURC; layout 0 is `setUp`'s line (namespace 0). Same measurement as `tailCost` (5 gas limits × buy and
+    ///      sell), same 20% rule, over every layout. Two layouts per test: a layout costs ~350M gas (a line, a launch,
+    ///      ~280 probe swaps) and a test's ceiling is 2^30.
+
+    function test_fork_BondLatchGasSweep_tailLayouts_00_01() public {
+        _tailLayouts(0, 2);
+    }
+
+    function test_fork_BondLatchGasSweep_tailLayouts_02_03() public {
+        _tailLayouts(2, 4);
+    }
+
+    function test_fork_BondLatchGasSweep_tailLayouts_04_05() public {
+        _tailLayouts(4, 6);
+    }
+
+    function test_fork_BondLatchGasSweep_tailLayouts_06_07() public {
+        _tailLayouts(6, 8);
+    }
+
+    function test_fork_BondLatchGasSweep_tailLayouts_08_09() public {
+        _tailLayouts(8, 10);
+    }
+
+    function test_fork_BondLatchGasSweep_tailLayouts_10_11() public {
+        _tailLayouts(10, 12);
+    }
+
+    function test_fork_BondLatchGasSweep_tailLayouts_12_13() public {
+        _tailLayouts(12, 14);
+    }
+
+    function test_fork_BondLatchGasSweep_tailLayouts_14_15() public {
+        _tailLayouts(14, 16);
+    }
+
+    function test_fork_BondLatchGasSweep_tailLayouts_16_17() public {
+        _tailLayouts(16, 18);
+    }
+
+    function test_fork_BondLatchGasSweep_tailLayouts_18_19() public {
+        _tailLayouts(18, 20);
+    }
+
+    function test_fork_BondLatchGasSweep_tailLayouts_20_21() public {
+        _tailLayouts(20, 22);
+    }
+
+    function test_fork_BondLatchGasSweep_tailLayouts_22_23() public {
+        _tailLayouts(22, 24);
+    }
+
+    function _tailLayouts(uint256 from, uint256 to) internal {
+        uint256 worst;
+        for (uint256 i = from; i < to; ++i) {
+            for (uint256 o; o < 2; ++o) {
+                uint256 w = _tailLayout(i, o == 0);
+                if (w > worst) worst = w;
+            }
+        }
+        console2.log("worst tail over layouts", from, to - 1, worst);
+        assertGe(BOND_READ_RESERVE * 10, worst * 12, "reserve >= the worst tail over every layout + 20%");
+    }
+
+    function _bringUpAt(bytes32 ns) internal {
+        Line memory l = _deployLine(Miswire.NONE, ns);
+        vm.prank(DEPLOYER);
+        l.portal.wire(_wiringOf(l));
+        _useLine(l);
+        _configureQuotes();
+        _makeSigners(3);
+        vm.startPrank(SAFE);
+        ic.setSignerSet(signerAddrs, 2);
+        lineControl.unpause();
+        vm.stopPrank();
+    }
+
+    function _tailLayout(uint256 i, bool tokenFirst) internal returns (uint256 worst) {
+        uint256 base = vm.snapshotState();
+        bytes32 ns = i == 0 ? bytes32(0) : keccak256(abi.encode("argus.p9.bondtail.layout", i));
+        if (i != 0) _bringUpAt(ns);
+        _armOrdered(tokenFirst);
+        _patchReserve(BOND_READ_RESERVE, OLD_RESERVE);
+        address impl = makeAddr("registry code copy");
+        vm.etch(impl, address(reg).code);
+        uint256 snap = vm.snapshotState();
+        uint256 at;
+        uint256[5] memory limits = [uint256(450_000), 500_000, 600_000, 700_000, 1_000_000];
+        for (uint256 d; d < 2; ++d) {
+            for (uint256 k; k < limits.length; ++k) {
+                uint256 tail = _tailAt(snap, impl, d == 0, limits[k]);
+                if (tail > worst) (worst, at) = (tail, d * 10 + k);
+            }
+        }
+        console2.log(
+            string.concat(
+                "TAIL|layout=",
+                vm.toString(i),
+                "|tokenFirst=",
+                tokenFirst ? "1" : "0",
+                "|token=",
+                vm.toString(token),
+                "|hook=",
+                vm.toString(address(hook)),
+                "|portal=",
+                vm.toString(address(portal)),
+                "|reg=",
+                vm.toString(address(reg)),
+                "|worst=",
+                vm.toString(worst),
+                "|at=",
+                at / 10 == 0 ? "BUY@" : "SELL@",
+                vm.toString(limits[at % 10])
+            )
+        );
+        vm.deleteStateSnapshot(snap);
+        vm.revertToStateAndDelete(base);
     }
 
     /// @notice I-16 with the D1 reserve (the real hook bytecode): behind a REAL read, a registry that hands back only
