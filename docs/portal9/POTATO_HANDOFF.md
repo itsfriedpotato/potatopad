@@ -98,6 +98,8 @@ deploy changes, the heavy suites (`ArgusV6DeployScripts.t.sol` 8 / 8, `IA3Deploy
 | M | G9: who "the dev team" is, per item ((0.5) 14) | every "dev team" owner in this file and the tree |
 | M | G10: the heads-up to Potato that the lock lane is gone and the contracts changed again (pending send) | Potato reviews against stale contracts until sent |
 | M | The texts of S2, S3, S4 and K3 (no text anywhere) | carried as IDs only |
+| M | The Uniswap v4 protocol fee is live on Arc (a controller since block 24,430,314; fees up to 0.1% on Arc pools): disclosure and monitoring (spec §0.22 C9) | it can reach Portal 9 pools: on top of the tax on buys, a smaller tax base on sells |
+| M | The bond-read reserve margin: 19.83%, not ≥ 20%, since (aa)'s metadata change (spec §0.22 C10) | `test_fork_BondLatchGasSweep_tailCost` fails; re-measure at the audited commit |
 | M | How the USDC canary buys at 12.5 are quoted and sent (pre-existing: forge cannot simulate an Arc USDC transfer) | 12.5 on the real chain |
 | M | Approve the regenerated config hash (DEPLOY-15) | stage A refuses an unapproved config |
 | dev team | The regeneration window: predicted addresses, `.anvil` bundles, anchor sheet, rehearsal fixture and log | every address, bundle and anchor is stale until then |

@@ -383,9 +383,9 @@ contract ArgusV6IdentityClaimsTest is P3Base {
     }
 
     /// @notice R-ID-3 / ID-2, the compromised-signer recovery (10-08 implementation review, item 9, "I4"), in the shape
-    ///         register DR-OPS-01's option A leaves open: ONE service holds two of the three keys (signers 0 and 1), the
+    ///         the decisions register's option A (identity signers) leaves open: ONE service holds two of the three keys (signers 0 and 1), the
     ///         third (2) is cold. The service is compromised: its two keys sign a claim of the identity's whole owed
-    ///         balance to the attacker. Recovery by the runbook rule (spec v2.29 §0.21 item 6, DR-OPS-33): the Safe
+    ///         balance to the attacker. Recovery by the runbook rule (spec v2.29 §0.21 item 6; the register's ID-2 entry): the Safe
     ///         pauses, rotates the WHOLE set (the cold key plus two new keys) while paused, then unpauses.
     ///         - paused: the attacker's claim is `SigningPaused`; so is it after the rotation, until the unpause;
     ///         - after the unpause, the attacker's pre-signed claim, a fresh one by the same two keys, and one key of

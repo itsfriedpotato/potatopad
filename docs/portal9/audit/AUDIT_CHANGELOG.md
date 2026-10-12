@@ -73,7 +73,7 @@ IA-F round. **IA-V and IA-F: 19 rows** (V-A-01 … V-A-10, N1 … N8, IA-F3-Q1):
 added by Delta D1, now **Fixed-pending-verify** (I5). **Delta D1 (2026-10-09): 7 owner rulings** implemented
 ([below](#delta-d1)), all Fixed-pending-verify. **Tooling D1 (2026-10-10): 12 owner-ruled deploy-tooling items**
 ([below](#tooling-d1)), all Fixed-pending-verify; the treasury add-on check (part of DEPLOY-5..8) is Open. **Lane removal
-(2026-10-10): 1 owner ruling** implemented ([below](#lane-removal)), Fixed-pending-verify; it closes IA3-008. **Vesting vault V0–V5 (2026-10-11 … 2026-10-12): 7 rows** (VV-0 … VV-5, VV-H), owner-ruled, all Fixed-pending-verify ([below](#vesting-vault)); with them DEPLOY-16, pending in Tooling D1, is built.
+(2026-10-10): 1 owner ruling** implemented ([below](#lane-removal)), Fixed-pending-verify; it closes IA3-008. **Vesting vault V0–V5 (2026-10-11 … 2026-10-12): 7 rows** (VV-0 … VV-5, VV-H), owner-ruled, all Fixed-pending-verify ([below](#vesting-vault)); with them DEPLOY-16, pending in Tooling D1, is built. **The 10-08 review's test / CI backlog (2026-10-12): 10 rows** (B1008-1 … B1008-11; items 3 and 4 share B1008-3), all Fixed-pending-verify, plus two parts of B1008-9 Open for their definitions ([below](#backlog-1008)).
 
 ### Internal audit (IA-1, IA-2, IA-3 of `portal9/ia-base` `4f507edc`, 2026-10-04)
 
@@ -260,6 +260,26 @@ M's rulings on the vault (spec v2.30 §0.22: the 2026-10-10 design decisions, G1
 | VV-4 | (y) V4 mutants | (test / record) | Mutant lists `vault.json` (58: 57 killed, 1 equivalent, VV6) and `devlock.json` (17: 17 killed); 8 survivors of the first vault pass killed by new or stronger tests; X35 / X36 (lane removal) killed | **Fixed-pending-verify** | `e7427079` | [3 tests](AUDIT_TEST_INDEX.md#vv-4); `mutation/vesting-vault/RESULTS.md` | §9.2 |
 | VV-5 | M's ruling E15 (final; recorded in (aa)), E14 ((x)); Tooling D1 DEPLOY-16 | (ruling) | The vault in stage A by CREATE2 with the Safe, `N_LINE` 17, wiring slot 7, the `lockVault` input removed (stale key refused), `CheckPortal9._checkVault` (DEPLOY-16), eventscan's vault events, the EURC dev-lock canary, the stale I2 canary literals; IA3DeployChecks' 16 failures fixed (setUp); mutant lists into `tools/mutate`; the I-13 exact-reason probes and the CI scope | **Fixed-pending-verify** | `a08bab1e`, `1a066244`, `650198fd`, `b10654bc`, `163fabf4`, `51f1b445`, `7845fc74` | [DEPLOY-16 1, VV-5 16, I-13 probes 4](AUDIT_TEST_INDEX.md#vv-5) | §10 steps 3, 6; R-POR-11; §9.1 I-13 |
 
+### <a id="backlog-1008"></a>The 10-08 implementation review's test / CI backlog (2026-10-12)
+
+The test and CI items of the 10-08 implementation review, worked on `portal9/vesting-vault` from `76d0ef5d`. **The
+review itself is not in the repo** (M's Yoga originals did not reach `docs/portal9/inbox/`): the item list is M's
+summary in the 2026-10-12 prompt. Detail: `docs/portal9/SESSION_LOG.md` entry (ab); tests:
+[`AUDIT_TEST_INDEX.md` §16](AUDIT_TEST_INDEX.md#backlog-1008). Tests and tooling only: no `src/` change. Not pushed.
+
+| ID | Source audit | Severity | Title | Status | Fix commit(s) + branch | Regression tests | Spec ref |
+|---|---|---|---|---|---|---|---|
+| B1008-1 | 10-08 review item 1 | (test / CI) | `make ci` gates on `check-reqs --strict` (was `--report`); the workflow's gate step runs it | **Fixed-pending-verify** (CI cannot run: billing) | `c2add53a` `portal9/vesting-vault` | `make reqs-strict` PASS locally (119 / 119) | §12 |
+| B1008-2 | item 2 | (test) | Zap actions in the full-line campaign (`zapBuy`, `zapSell` on the basket launch L2 through a Safe-whitelisted fixed-rate v3-style pool), so I-14's "the zap holds nothing" is exercised; a dust sell's R-HOOK-11 `InvalidAmount` is the one accepted refusal (exact data) | **Fixed-pending-verify** | `10bd48ee` | [2 handler actions + I-14](AUDIT_TEST_INDEX.md#b1008-2); mutant ZF1 killed | §9.1 I-14, R-BSK-5 |
+| B1008-3 | items 3, 4 | (test) | Fairness (Q-B2) and the EXEC-01 pump-and-hold PoC at BUY:LIQUIDITY 60:40, 70:30, 90:10 (1%/1%) | **Fixed-pending-verify** | `10bd48ee` | [12 fork tests](AUDIT_TEST_INDEX.md#b1008-3) | R-EX-2, §6.14 |
+| B1008-5 | item 5 | (test) | The gate-off JIT runs assert the recorded shape (cranks ran; a profit within 3,000 blocks; first profit after 1,200 blocks except at 1%/10%) | **Fixed-pending-verify** | `10bd48ee` | [4 fork tests](AUDIT_TEST_INDEX.md#b1008-5) | R-HOOK-12 |
+| B1008-6 | item 6 | (tooling) | The Portal 8 crank replay exits 1 when the `--sim` skip ceiling FAILs (was always 0); its tests join `make pytests` | **Fixed-pending-verify** | `c2add53a` | [6 python tests](AUDIT_TEST_INDEX.md#b1008-6); py-mutant RX1 killed | §6.14 (Q-B3, Q-C3) |
+| B1008-7 | item 7 | (test) | I-12 with two cranks in every block (fuzz) | **Fixed-pending-verify** | `7a89ecc2` | [1 fuzz](AUDIT_TEST_INDEX.md#b1008-7); mutant X37 killed | §9.1 I-12, R-EX-2 |
+| B1008-8 | item 8 | (test) | A Permit2 nonce the signer cancelled is refused (`InvalidNonce`); the used-nonce case was already covered (`aadf9129`) | **Fixed-pending-verify** | `7a89ecc2` | [1 test](AUDIT_TEST_INDEX.md#b1008-8) | R-POR-13 |
+| B1008-9 | item 9 | (test) | The I4 compromised-signer recovery (option A: two keys in one service), cross-token / cross-chain `heartbeatBySig`, and the v4 protocol fee on a Portal 9 pool (0 at the pinned block; measured with a fee set). **Not built:** "I3 non-payee block" and "reserved-address sweep" (no definition in the repo or the summary; existing coverage listed in the entry) | **Fixed-pending-verify** (built parts); **Open** (I3, reserved-address sweep: definitions, M) | `7a89ecc2`, `db5d7f09` | [3 tests](AUDIT_TEST_INDEX.md#b1008-9); mutants IC1, IC2, CR1 killed | R-ID-3, R-CR-7, §15 "Uniswap v4 protocol fee" |
+| B1008-10 | item 10 | (tooling) | `make stdjson` runs `tools/portal9-deploy etherscan --verify` (was an `ls` of build-info); `standard_json` / `cmd_etherscan` unit-tested; the final inputs are NOT generated (audited commit, regeneration window) | **Fixed-pending-verify** | `c2add53a` | [6 python tests](AUDIT_TEST_INDEX.md#b1008-10); py-mutants ST1, ST2 killed | DEC-6, §10 step 5 |
+| B1008-11 | item 11 | (tooling) | `pymutate` J8 (now `arc_constants.py`), J20, F1 re-anchored: `--check` valid (4 lists, 130 mutants); each KILLED alone. `pymutate` itself still cannot run (its deploy-config baseline is red: the 3 stale verify_batch tests) | **Fixed-pending-verify** | `c2add53a` | the deploy-config suite | §9.2 |
+
 ### Portal 8 external audit (2026-09-27), as dispositioned on V6
 
 Status and verdict from `MAP` §2 (R15a, updated R15b, R16a, R16b). "Fix commit": V6 was written to its requirements, so
@@ -324,6 +344,33 @@ the map records no fix commit for most rows (question 6); the commits given are 
 | GOV-09 | Portal 8 ext. 2026-09-27 | Info | Decimals guard; hot deployer | Fixed. Map verdict: PROVEN [MAP §2.4]. Touched by IA-3: hot-deployer check holds only partly, IA3-005 (IA3_FINDINGS regression check) | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#gov-09) | §5 step 1, §7 |
 
 ## Entries
+
+### 2026-10-12 (ab) — the 10-08 review's test / CI backlog; item texts and three rulings (docs, tests, tooling)
+
+- **What ran.** Branch `portal9/vesting-vault` from `76d0ef5d`, not pushed. Part 0 (`01cc949d`): the item texts from
+  M's 2026-10-11 handoff (§4–§5, supplied in chat; `docs/portal9/inbox/` was empty, so no Yoga original is in the repo)
+  and M's three rulings (the Safe holds its canary dev-lock tokens; DR-OPS-35 is M's; I1 moot). Part A: `c2add53a` CI and
+  tooling (items 1, 6, 10, 11), `7a89ecc2` unit tests (7, 8, 9), `10bd48ee` the full-line Zap and p4b fork tests (2–5),
+  `db5d7f09` the v4 protocol fee fork test (9). No `src/` change: a fresh contracts-only build of `src/` at HEAD and of
+  `76d0ef5d` (`git archive`): all 79 artifacts byte-identical.
+- **Rows.** Master table: [the 10-08 backlog](#backlog-1008) B1008-1 … B1008-11. Index: §16, 35 rows.
+- **Inventory (before building).** Done before: item 4's EXEC-01 PoC at the default allocation (`test_pumpAndHold_*`,
+  asserts no profit before 1,200 blocks; extended here to three splits); item 8's used Permit2 nonce (`aadf9129`);
+  item 10's generator (`tools/portal9-deploy etherscan`, R17 3e; it had no tests and `make stdjson` did not call it);
+  item 7 in part (the existing I-12 fuzz lets cranks share a block only by chance). Not built: item 9's "I3 non-payee
+  block" and "reserved-address sweep": neither the repo nor M's summary defines them (closest existing coverage:
+  `test_R_CR_7_heartbeat`, `test_R_CR_3b_*`, the R-CR-7 invariant; `test_R_ID_9_emergencySweep`, the vault's sweep tests).
+- **Mutants** (each run alone): X37, IC1, IC2, CR1, ZF1 (forge; `make mutate-check` 23 lists, 387 mutants) and ST1, ST2,
+  RX1, J8, J20, F1 (python; `pymutate --check` 4 lists, 130): all KILLED. `pymutate` itself cannot run here: its
+  deploy-config baseline is red (the 3 stale verify_batch tests, regeneration window), so the python mutants were run by
+  a scratch runner counting only failures beyond those 3.
+- **Findings.** Two new, both OPEN for M (spec v2.30 §0.22 D): **C9**, the Uniswap v4 protocol fee is live on Arc (a
+  controller since block 24,430,314; fees up to 0.1% set on Arc pools), and can reach Portal 9 pools: measured, a buy
+  pays it on top of the creator's tax and a sell's tax base shrinks; **C10**, `test_fork_BondLatchGasSweep_tailCost`
+  fails since (aa)'s metadata change: the reserve 186,000 is 19.83% above the worst tail 155,214, not ≥ 20% (the swap
+  sweeps still pass).
+- **Checks.** `tools/check-reqs --strict` PASS; `make audit-index` 0 misses; `make mutate-check` valid; `pymutate --check`
+  valid. Test counts: `SESSION_LOG.md` (ab).
 
 ### 2026-10-12 (aa) — Vesting vault V6: spec v2.30, the register, the runbook and this record (docs, three code exceptions)
 
