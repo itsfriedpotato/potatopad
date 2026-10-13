@@ -33,24 +33,27 @@ R2-K-14); scratch tests ran on the in-process `SimChain` and were deleted.
 | R2-K-12 | Info | KEEP-35 residual: simulation runs up to 1 s ahead on Arc | `keeper/src/core/rpc/simulate.ts:22` | DOC | yes | **Accepted** (M, 2026-10-13); HANDOFF line |
 | R2-K-13 | Info | Suite leaves `gk2-*` dirs in `$TMPDIR` (cause: `Rig.close()` never removes them) | `keeper/test/fakes/rig.ts:32`, `:74`, `:126-137` | TEST | yes | **Fixed** `32030582`: dirs removed at exit; 9,031 stale `gk2-*` removed |
 | R2-K-14 | Info | The test suite itself spawns loopback anvil | `keeper/test/fakes/anvil.ts:52-55` | DOC | yes | **Fixed** `32030582`: private anvil HOME; `~/.foundry/anvil/tmp` 40 → 40 around a full run |
-| R2-S-1 | Medium | Badge "still locked = `amount − released`" counts vested, releasable tokens as locked | spec `:324`, `:336-337` | SPEC | yes (file:line) | (site spec, below) |
-| R2-S-2 | Medium | Wrong selector for `IdentityLaunchNotTakeoverEligible(address)`: `0xda817e19` → `0x6500431a` | `APPENDIX_A_ERRORS.md:62` | SPEC | yes (hash) | (site spec, below) |
-| R2-S-3 | Medium | §7 misses PR #144's always-shown "No base or pool fee" copy, false with D-1 | `[SITE] ark-web/lib/portal9TradeCopy.ts:11-12` | SPEC | yes (file:line) | (site spec, below) |
-| R2-S-4 | Medium | §7 misses PR #144's token page showing the full opening-buy output as the recipient's | `[SITE] ark-web/app/portal9/token/[address]/page.tsx:268-271` | SPEC | yes (file:line) | (site spec, below) |
-| R2-S-5 | Medium | D-1 promises "Argus monitors … Portal 9 and Portal 8 pools"; the keeper does not fully (R2-K-1..3) | spec §4 quote; keeper | KEEPER, SPEC | yes (tests) | (site spec, below) |
-| R2-S-6 | Low | §4/§5 tell the site to call `PoolManager.getSlot0`, which does not exist (StateView / extsload) | spec `:582`, `:622` | SPEC | yes | (site spec, below) |
-| R2-S-7 | Low | `checkSchedule` said to apply "exactly the limits below", which include amount ≥ count | spec `:129`, `:158` | SPEC | yes | (site spec, below) |
-| R2-S-8 | Low | Vault errors miscounted (14 vs 15/17); `SafeERC20FailedOperation(address)` `0x5274afe7` missing | spec `:220`; Appendix A.2 | SPEC | yes | (site spec, below) |
-| R2-S-9 | Low | Appendix B.1's "plain tuple selector" `0xd757df6e` is the old struct's; now `0xada931b5` | `APPENDIX_B_PR144_LOGIC.md:14` | SPEC | yes (hash) | (site spec, below) |
-| R2-S-10 | Low | §4's facts are stale (C9 history scan of 2026-10-12); the D-1 quote itself is still verbatim | spec `:538-539` | SPEC | yes | (site spec, below) |
-| R2-S-11 | Info | Statements overtaken by later commits (anvil predicted file, G5 text, line cites) | spec `:8-9`, `:194-195`, `:596-598`, `:681` | SPEC | yes | (site spec, below) |
-| R2-S-12 | Info | §7 citations incomplete (X1, X5 effect, `DexFactoryKindCorrected`) | spec §7 | SPEC | yes | (site spec, below) |
-| R2-S-13 | Info | "Next unlock" copy does not say a vested tranche stays in the vault until someone calls `release` | spec §2.2 | SPEC | no (wording) | (site spec, below) |
+| R2-S-1 | Medium | Badge "still locked = `amount − released`" counts vested, releasable tokens as locked | spec `:324`, `:336-337` | SPEC | yes (file:line) | **Fixed** (site `420759d7`): "still vesting" = `amount − vestedAt(now)` is the only locked figure; `releasable` shown apart as "available to release now"; `lockedTotal` never "locked" (spec §1.3, §2.2) |
+| R2-S-2 | Medium | Wrong selector for `IdentityLaunchNotTakeoverEligible(address)`: `0xda817e19` → `0x6500431a` | `APPENDIX_A_ERRORS.md:62` | SPEC | yes (hash) | **Fixed** (site `420759d7`): `0x6500431a`; all 52 values recomputed with viem from the vendored ABIs (2 wrong, 1 missing, fixed); method and "PINS.json pins no errors" in spec §5 |
+| R2-S-3 | Medium | §7 misses PR #144's always-shown "No base or pool fee" copy, false with D-1 | `[SITE] ark-web/lib/portal9TradeCopy.ts:11-12` | SPEC | yes (file:line) | **Fixed** (site `420759d7`): §7 X16 with the fix |
+| R2-S-4 | Medium | §7 misses PR #144's token page showing the full opening-buy output as the recipient's | `[SITE] ark-web/app/portal9/token/[address]/page.tsx:268-271` | SPEC | yes (file:line) | **Fixed** (site `420759d7`): §7 X17 with the fix |
+| R2-S-5 | Medium | D-1 promises "Argus monitors … Portal 9 and Portal 8 pools"; the keeper does not fully (R2-K-1..3) | spec §4 quote; keeper | KEEPER, SPEC | yes (tests) | **Fixed**: keeper `fd0ed239` (R2-K-1..3); spec §4 states what the claim rests on and gates D-1 on that keeper build (site `420759d7`) |
+| R2-S-6 | Low | §4/§5 tell the site to call `PoolManager.getSlot0`, which does not exist (StateView / extsload) | spec `:582`, `:622` | SPEC | yes | **Fixed** (site `420759d7`): `StateView.getSlot0` or `extsload`; no `PoolManager.getSlot0` (§4, §5) |
+| R2-S-7 | Low | `checkSchedule` said to apply "exactly the limits below", which include amount ≥ count | spec `:129`, `:158` | SPEC | yes | **Fixed** (site `420759d7`): `checkSchedule` takes no amount; `lock` checks the measured amount (§1.3) |
+| R2-S-8 | Low | Vault errors miscounted (14 vs 15/17); `SafeERC20FailedOperation(address)` `0x5274afe7` missing | spec `:220`; Appendix A.2 | SPEC | yes | **Fixed** (site `420759d7`): 15 declared / 17 in the ABI; `SafeERC20FailedOperation` `0x5274afe7` added (§1.5, A.2) |
+| R2-S-9 | Low | Appendix B.1's "plain tuple selector" `0xd757df6e` is the old struct's; now `0xada931b5` | `APPENDIX_B_PR144_LOGIC.md:14` | SPEC | yes (hash) | **Fixed** (site `420759d7`): `0xada931b5` for the current struct (B.1) |
+| R2-S-10 | Low | §4's facts are stale (C9 history scan of 2026-10-12); the D-1 quote itself is still verbatim | spec `:538-539` | SPEC | yes | **Fixed** (site `420759d7`): §4 facts and §3.2 caveat as of 2026-10-12 session (ad) and the P8 read; D-1 quote re-checked verbatim |
+| R2-S-11 | Info | Statements overtaken by later commits (anvil predicted file, G5 text, line cites) | spec `:8-9`, `:194-195`, `:596-598`, `:681` | SPEC | yes | **Fixed** (site `420759d7`): `.anvil` file regenerated, G5 recorded (O1 closed), `:1292`, config `:808-827` |
+| R2-S-12 | Info | §7 citations incomplete (X1, X5 effect, `DexFactoryKindCorrected`) | spec §7 | SPEC | yes | **Fixed** (site `420759d7`): X1, X5, X7 citations and X5's effect |
+| R2-S-13 | Info | "Next unlock" copy does not say a vested tranche stays in the vault until someone calls `release` | spec §2.2 | SPEC | no (wording) | **Fixed** (site `420759d7`): "an unlock is not a payment" next to Next unlock (§2.2) |
 
 **Counts:** Critical 0, High 0, Medium 8 (keeper 3, site 5), Low 11 (keeper 6, site 5), Info 8 (keeper 5, site 3).
 
 **Disposition** (added 2026-10-13 by the fix window, per M's triage of 2026-10-13; this file's findings text is
-unchanged). Keeper detail: `keeper/docs/FOLLOWUP_2026-10-12.md` "Audit round 2 fixes"; site spec: PR #153.
+unchanged). Keeper detail: `keeper/docs/FOLLOWUP_2026-10-12.md` "Audit round 2 fixes"; site spec: PR #153
+(`portal9/site-spec` `420759d7`), its §6.3 maps each finding to where it landed. The "Stale in the site spec" list
+below (§5 items 1–7 and the "elsewhere" lines) is fixed in the same site commit (spec §5, §4, §3.2, header, §6.2, §8,
+Appendix B.1). The contracts audit's R2-C-1 / R2-C-4 (M, decision 3) are in the site spec too (§2.2, §2.3).
 
 ## Part 1: the keeper (PR #152)
 
