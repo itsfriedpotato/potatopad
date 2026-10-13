@@ -649,3 +649,109 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
 - **For the site window:** G5: the site is a spec for Potato on `portal9/site-spec` (the `ark-web` UI frozen): it
   carries the C9 disclosure (`DISCLOSURES.md` D-1) and `PORTAL9_BOND_READ_HEADROOM` = **787,000** (600,000 + 187,000;
   was 786,000).
+
+## 2026-10-12 (ad) — The regeneration window: local deploy artifacts, the V5 rehearsal, rulings, the I6 flake
+
+- **Branch:** `portal9/vesting-vault` from `256b3821`, not pushed. Foundry 1.7.1 (`4072e487`), anvil 1.7.1, Mac Mini
+  16 GB, Python 3.14.6, node 26.10.0. Commits: `91e262cc` artifacts (A), `e53a1f68` rehearsal (B), `5643d847` I8c /
+  sweep / check-reqs (D), `906d0f8b` Part E, `a480e556` the I5 test (C), `308429d2` records, then this log. `src/` untouched (byte-identical, below); root
+  `SESSION_LOG.md` untouched; keeper, site, production config untouched; nothing broadcast beyond the local anvil.
+- **Step 0:** `hw.memsize` 17,179,869,184; forge / anvil 1.7.1; `ARC_RPC_URL` set (official host; path never printed);
+  tree clean at `256b3821`.
+- **Part A (`91e262cc`):** through the tools only (`tools/portal9-rehearsal` predict / bundle / canarybundle, hook salts
+  re-mined for the new hook init code hash; `verify_batch.py anchors`). `.anvil` predictions: 17 line contracts
+  (`line.VestingVault`, no `lockVault`) + the Portal `0x92C9A0Eb…142b`, Safe `0xA9BF19e9…95c5`; bundles 1–2 (31 + 6
+  calls) and 11 canary files (9 launches incl. XAUM and GBPA, new; fund; claims) with sidecars; SafeTx anchors as two
+  `.anvil` sheets (nonces 0–1 and 3–13; stand-in owners 0xa11ce / 0xb0b01, threshold 2). The production sheet stays the
+  pending placeholder (deploy-day bundles and Safe). Old → new hashes in the window's report. Not regenerated:
+  `portal9-keeper-rehearsal.anvil.json` (the keeper driver predates nine launches). test_verify_batch's 27 → 31 (stale
+  since I2). deploy-config **220 / 220** (was 217 / 220).
+- **Part B (`e53a1f68`):** fresh anvil fork of Arc at 23,926,200 (official `ARC_RPC_URL`, chain 5042, auto-impersonate,
+  accounts 0, harness-tracked, stopped at the end and confirmed gone). Every step passed: stage A 17 tx / 38,214,353 gas;
+  stage B 9 / 5,382,528; nonces 1, 2, 3; `check` 264 / 0 and 26 / 0 (DEPLOY-16 pins) at nonce 3 and 14; scan configured
+  CLEAN (53 logs, no `Locked`); 9 canary launches (11.2–11.8M gas each), EURC dev lock = vault lock id 1, 9,418,116.36
+  tokens for the Safe, none released; fund 7 / 7 exact; 8 × 33 trades; converged 9 / 9 after 50 blocks; 9 cranks,
+  7,621,559 gas; claims USDC 1,167,905,904 → 1,169,585,904; dry-runs 9 / 9; scan final CLEAN (154 logs, 9 `Launched`,
+  exactly one `Locked`); unpause, nonce 15. 316 sends, 0 failures. Three tooling bugs fixed on the way (no `src/`):
+  (1) the gate's receipt decode vs anvil's `blobGasPrice` (stage A refused); (2) the rehearsal never funded XAUM / GBPA
+  (stale since I2; the XAUM canary batch reverted) and the XAUM holder had no gas; (3) the keeper driver at `fcb07c49`
+  refuses nine launches → `REHEARSAL_CRANK=canary` (runbook 12.7's command). Resumed twice on the same node (in the log).
+  A first attempt (before the fixes) was discarded with its node; its outputs are in the scratchpad.
+- **Part D (`5643d847`), M's rulings 2026-10-12:** (1) I8c MOOT recorded (DR-C-87, spec E17 / C4, DELTA_D1, RECONCILE §4,
+  tree, hand-off). (2) The B1008-9 reserved-address sweep, built and closed: `test/fullline/ArgusV6ReservedSweep.t.sol`
+  (3 tests): 29 classes (R-POR-8 / `isReserved`: 21 line-wide incl. the vault, Zap, dEaD, a reader, a basket; another
+  launch's 4 parts; this launch's 4, in flight) × WALLET payee, 3 SPLIT legs, opening-buy recipient, dev-lock
+  beneficiary, snipe list (Portal / LaunchMath `ReservedAddress`); `requestPayoutChange` (WALLET, 3 legs), `recoverLeg`
+  (WALLET, 3 legs), `reassign` (WALLET, 3 legs) (the registry's `ReservedAddress`); the desk applicant
+  (`ReservedApplicant`). Controls per entry point. Mutants RS1–RS7 (one per guard; D9 already covered the desk), each
+  alone: 7 / 7 KILLED (~38 s each, ≤ 2.0 GB). (3) `tools/check-reqs`: a citation only in a test function's name or its
+  directly-adjacent comment block; `tools/check-reqs-tests` (13, in `make pytests`; 4 checker mutants killed);
+  `--strict` PASS 119 / 119; 61 (R-ID, file) mentions stopped counting, none a MUST row's only one (no test change
+  needed).
+- **Part E (`906d0f8b`):** root cause of `test_I6_gateAcceptsBothCanonicalSetups`' flake: `rpc.mainnet.arc.io` rate-limits
+  bursts of fork reads (Cloudflare HTTP 429, -32005 "rate limit exceeded", after forge's own retries), caught on
+  `vm.eth_getLogs` (run 7 of the first series, runs 4 and 9 of the final one); on the receipt read the same failure
+  reaches the gate as an empty answer (`_rpcView` turns a `vm.rpc` revert into ""), hence "the Safe's creation receipt
+  could not be read". Also seen once by curl: HTTP 200 `"result": null` for an existing receipt (1 in 435 reads; drpc 0
+  in 390); 360 receipt reads inside forge, 0 failures. Fix: the test waits the full 60 s and retries once on a transient
+  RPC failure (any other revert fails at once); the production gate re-reads the receipt up to 5 times while the answer
+  is not a receipt (decode and checks unchanged; an unknown transaction still refuses). The gate's `vm.eth_getLogs`
+  reads still read once (a 429 there reverts the run loudly; reported, not changed). **10 consecutive runs of the file
+  alone, `--threads 1`: 13 / 13 each, ~1.5 GB; runs 4 and 9 absorbed one 429 each.**
+- **Part C, mutation** (time box ~2.5 h from 17:12; one forge mutation at a time, `--jobs 1`). Estimated first from one
+  probe per list: hook 86 s / mutant, identityclaims 24, creatorregistry 19, zap-fullline 70, vault 14, devlock 68,
+  portal 139, executor 111; deploygates not probed (each mutant recompiles and runs the heavy `IA3DeployChecks`
+  alone). Ran in full: hook 3 / 3 KILLED, identityclaims 2 / 2, creatorregistry 1 / 1, zap-fullline 1 / 1, vault 57
+  KILLED + 1 equivalent (as listed), devlock 16 / 16, portal 26 / 26, the sweep's RS1–RS7 7 / 7. **Not run (time box):
+  executor (30 of 31; only the probe X1 ran, KILLED), deploygates (63) and its sub-lists (4).** No survivor in any list run. `pymutate` (full, its baseline
+  green now): 130 generated, 127 KILLED, 2 EQUIVALENT (D13, F21, as listed), 1 SURVIVED → test
+  `test_a_v4_route_pins_its_pool_id` (`a480e556`; I5 alone then KILLED).
+- **Part C, standard JSON (dry run):** `tools/portal9-deploy etherscan --verify` against the regenerated `.anvil`
+  predictions (anvil config, test dirs skipped from the build): **18 / 18 inputs recompile to the build's creation
+  bytecode** (17 line contracts + the Portal from the linked build), all 18 with constructor args; 4.36 GB. Outputs moved
+  to the scratchpad, not committed (the final inputs are generated at the audited commit).
+- **Part C, C9 history** (read-only, last): `ProtocolFeeUpdated` (topic0 `0xe9c42593…96f9`) on Arc's PoolManager,
+  24,730,314 → 25,673,989, `rpc.mainnet.arc.io` in 944 ranges of 1,000 blocks (976 requests, 31 waits of 60 s on HTTP
+  429; drpc refuses any `eth_getLogs` range on its free plan): **3 events**: 24,744,811 pool `0xa04f…9917` 500 / 500
+  pips (native USDC / `$TABL`, 0.30%, no hook); 25,078,395 `0xca93…d0ea` 400 / 400 (native USDC / `STOCK`, 0.25%, no
+  hook); 25,622,238 `0xae7b…b05b` 400 / 400 (native USDC / `HPCANARY`, 0.25%, no hook). Keys read from the
+  PositionManager's `poolKeys`, each re-hashed to its id. **None is a Portal 9 or Portal 8 pool** (Portal 8 pools carry
+  `ArgusV5TaxHook`; Portal 9's their hook and the dynamic-fee flag; `ArgusV4Portal`'s are 1% / spacing 200). New facts
+  recorded: `DISCLOSURES.md` D-1, spec §15. The 19 events of 24,430,314–24,730,313 still have unidentified pools.
+- **Slips / notes (reported):** the tools' internal bare `forge build` ran with `FOUNDRY_SKIP` set to every `test/`
+  directory but `test/rehearsal` (16 GB rule; not a compiler setting, PH-1 unaffected); a first rehearsal attempt
+  (before the fixes) was abandoned with its node, its outputs kept in the scratchpad and the deploy files restored per
+  file from HEAD; the first 4 timing probes did not start (a zsh word-splitting slip), rerun; drpc refuses even
+  1,000-block `eth_getLogs` ("ranges over 10000 blocks", code 35), so C9 ran on the official host only.
+- **Final run** (one forge command at a time; each group's non-fork files, then each fork file `--threads 1`; `test/ia`
+  and `test/deploy` one file at a time; the heavy files alone, nothing else running):
+
+  | Group / file | Result | Note |
+  |---|---|---|
+  | p1a, p1b, p1c, p1d | 99, 58, 44, 69 | ≤ 2.16 GB |
+  | p2a, p2b, p3 | 42, 91, 40 | |
+  | p4a, p4b, p4c | 41, 48, 9 | |
+  | p8diff, fullline, integration, vault | 18, 50, 28, 41 | fullline +3 (the sweep) |
+  | `test/ia`, 17 files | 45 / 45 | ≤ 2.23 GB |
+  | `test/deploy`, 5 files | 38 / 38 | `ToolingD1GateFork` 13 / 13 (+1, the receipt shapes) |
+  | **heavy** `deploy/fork/ArgusV6DeployScripts.t.sol` (alone) | **8 / 8** | max RSS 5.93 GB, peak footprint 2.31 GB |
+  | **heavy** `ia/IA3DeployChecks.t.sol` (alone) | **59 / 59** | max RSS 6.02 GB, peak footprint 2.52 GB, 271 s |
+  | tooling: deploy-config, eventscan, replay, check-reqs, audit-log | 221, 45, 6, 13, 11 | `make pytests` green; deploy-config was 217 / 220 |
+
+  Total forge: **828 passed, 0 failed, 0 skipped**.
+- **Checks:** `tools/check-reqs --strict` (tightened) PASS 119 / 119; `make audit-index` (`--strict`) 647 rows, 0 misses;
+  `make mutate-check` 27 lists, 398 mutants, valid; `pymutate --check` 4 lists, 130, valid; `make session-log` ok.
+  Fresh contracts-only builds (`git archive` of HEAD and of `256b3821`, clean out / cache): **all 78 `src/` artifacts
+  byte-identical** (init and runtime); sizes unchanged (Portal 21,234, LaunchMath 13,041, VestingVault 5,460,
+  PartsFactory 22,930, TaxHook 15,429, HookFactory 18,354).
+- **For the keeper window (ABI / PINS):** vendor from `contracts-portal9/out/<C>.sol/<C>.json` of a contracts-only build
+  (`forge build --skip test --skip script`) at **`256b3821`** (`src/` unchanged through this window's HEAD; HEAD works
+  equally). The keeper's `abi/p9` is pre-lane-removal (`launch` `0x59a8d3e5` → now `0x5c093a86`; no
+  `ArgusV6VestingVault`); its rehearsal driver (`scripts/rehearse-p9.ts`) still expects five quotes and seven launches;
+  `portal9-keeper-rehearsal.anvil.json` is regenerated once that driver is updated.
+- **For audit round 2:** the two gate fixes in `script/Portal9DeployBase.sol` (`e53a1f68` the receipt decode, `906d0f8b`
+  the bounded receipt re-read) are deploy-tooling changes since (ac); the gate's `vm.eth_getLogs` reads are still
+  single reads (a 429 fails loudly, never passes). `src/` is unchanged. Mutation not run here: executor (30 of 31),
+  deploygates (63, ~4.7 h: each mutant recompiles and runs the heavy IA3DeployChecks) and its 3 sub-lists.
+  The production deploy-day items stay open: the production predictions / bundles / anchors, M's DEPLOY-15 approval,
+  the USDC canary buy at 12.5.

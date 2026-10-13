@@ -2828,8 +2828,9 @@ Nothing in the crank system is finalised with certainty yet. **DEC-1…DEC-8 are
   **v2.30 C9 (M, 2026-10-12, final): it is ENABLED ON ARC; DISCLOSE and MONITOR.** Arc's PoolManager
   (`0x8366a39CC670B4001A1121B8F6A443A643e40951`) has had a protocol-fee controller,
   `0x2f2bd3F43880b9644211f16d861b0672aaB23782`, since block **24,430,314** (2026-10-05); it set fees of **125 to 1,000
-  pips per direction** (up to 0.1%) on Arc pools (19 `ProtocolFeeUpdated` in 24,430,314–24,730,313; 24,730,314 → head
-  unverified: both official RPCs refused the range, session log (ab) and (ac)). Measured on a Portal 9 pool at 0.1% /
+  pips per direction** (up to 0.1%) on Arc pools (19 `ProtocolFeeUpdated` in 24,430,314–24,730,313; then 3 more to block
+  25,673,989, 400–500 pips, on three hookless static-fee pools, none a Portal 9 or Portal 8 pool: session log (ad),
+  `DISCLOSURES.md` D-1). Measured on a Portal 9 pool at 0.1% /
   0.1% (`test_fork_v4ProtocolFee`, EURC, both orderings): a buy's tax is unchanged and the buyer receives ~0.096% fewer
   tokens; a sell's tax falls 2,476,288 → 2,471,340 raw and the seller receives 147,049,466 → 146,955,454 raw. The
   disclosure for the site and the launch docs is `docs/portal9/DISCLOSURES.md` D-1; the monitor is the keeper's alert
