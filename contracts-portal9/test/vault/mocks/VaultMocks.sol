@@ -89,3 +89,20 @@ contract MockExcludingToken is MockERC20D {
         isExcluded[a] = e;
     }
 }
+
+/// @notice Audit round 2 R2-C-3: a token whose every transfer reverts while `frozen` (a paused or blocklisting token:
+///         a class the vault admits, §C.6, but cannot pay out of while it refuses). Minting still works.
+contract MockFreezableToken is MockERC20D {
+    bool public frozen;
+
+    constructor() MockERC20D("Freezable", "FRZ", 18) {}
+
+    function setFrozen(bool f) external {
+        frozen = f;
+    }
+
+    function _update(address from, address to, uint256 value) internal override {
+        require(!frozen || from == address(0), "frozen");
+        super._update(from, to, value);
+    }
+}

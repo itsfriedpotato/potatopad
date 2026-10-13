@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {ArgusV6VestingVault} from "../../src/ArgusV6VestingVault.sol";
 import {IArgusV6VestingVault} from "../../src/interfaces/IArgusV6VestingVault.sol";
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
+import {MockFeeOnTransferToken, MockFreezableToken} from "./mocks/VaultMocks.sol";
 
 /// @notice The invariant handler: locks with fuzzed valid schedules over two well-behaved tokens and three
 ///         beneficiaries, releases (singly and in batches, from arbitrary callers), donates surplus, sweeps as the
@@ -200,6 +201,230 @@ contract ArgusV6VestingVaultInvariantTest is Test {
         for (uint256 i; i < 2; ++i) {
             address t = handler.tokenAt(i);
             assertLe(vault.lockedTotal(t), MockERC20D(t).balanceOf(address(vault)), "V-2");
+        }
+    }
+}
+
+/// @notice Audit round 2 R2-C-3: the adversarial-token handler. The same operations as `VaultHandler`, over three tokens
+///         the vault's design admits (§C.6): a plain one; a fee-on-transfer one (1%: the receiver gets amount - fee,
+///         so `lock` credits the measured delta and a release debits the vault exactly `amount` while the beneficiary
+///         receives amount - fee); and a freezable one that can be switched to revert every transfer (a paused or
+///         blocklisting token): while frozen its lock, release and sweep revert, and so does any `releaseMany` that
+///         holds one of its payable locks (R2-C-1, accepted), and nothing changes. Ghosts as in `VaultHandler`.
+contract AdversarialVaultHandler is Test {
+    ArgusV6VestingVault public vault;
+    MockERC20D[3] public tokens; // plain, fee-on-transfer, freezable
+    address[3] public beneficiaries;
+    address constant SAFE = address(0x5AFE);
+    address constant DEPOSITOR = address(0xDE90518);
+    address constant SINK = address(0x5148A);
+    uint256 constant FEE_BPS = 100;
+
+    struct Snap {
+        address token;
+        address beneficiary;
+        uint128 amount;
+        uint64 firstUnlock;
+        uint32 interval;
+        uint16 count;
+    }
+
+    mapping(uint256 id => Snap) public snaps;
+    mapping(uint256 id => uint256) public paid; // what the vault paid out for the lock (its own debit)
+    mapping(uint256 id => uint256) public lastReleased;
+    uint256 public frozenRefusals; // releases / batches / sweeps the freezable token refused (the class is exercised)
+
+    constructor() {
+        vault = new ArgusV6VestingVault(SAFE);
+        tokens[0] = new MockERC20D("Plain", "PLN", 18);
+        tokens[1] = new MockFeeOnTransferToken(FEE_BPS);
+        tokens[2] = new MockFreezableToken();
+        beneficiaries = [address(0xB101), address(0xB102), address(0xB103)];
+        for (uint256 i; i < 3; ++i) {
+            tokens[i].mint(DEPOSITOR, 1e30);
+            vm.prank(DEPOSITOR);
+            tokens[i].approve(address(vault), type(uint256).max);
+        }
+        vm.warp(1_000_000);
+    }
+
+    function _frozen(address t) internal view returns (bool) {
+        return t == address(tokens[2]) && MockFreezableToken(t).frozen();
+    }
+
+    function _received(address t, uint256 sent) internal view returns (uint256) {
+        return t == address(tokens[1]) ? sent - sent * FEE_BPS / 10_000 : sent;
+    }
+
+    function lock(uint256 tokenSeed, uint256 benSeed, uint256 amountSeed, uint256 firstSeed, uint256 intervalSeed, uint256 countSeed)
+        external
+    {
+        MockERC20D t = tokens[tokenSeed % 3];
+        address b = beneficiaries[benSeed % 3];
+        uint16 count = uint16(bound(countSeed, 1, 260));
+        uint256 maxInterval = count == 1 ? 0 : 1824 days / (count - 1);
+        if (maxInterval > 365 days) maxInterval = 365 days;
+        uint32 interval = count == 1 ? 0 : uint32(bound(intervalSeed, 1 days, maxInterval));
+        uint256 span = uint256(count - 1) * interval;
+        uint32 firstAfter = uint32(bound(firstSeed, span + 1 days >= 7 days ? 1 days : 7 days - span, 1825 days - span));
+        uint256 amount = bound(amountSeed, 2 * uint256(count) + 200, 1e24); // the fee-on-transfer delta stays >= count
+        uint256 n = vault.lockCount();
+        vm.prank(DEPOSITOR);
+        try vault.lock(address(t), amount, b, firstAfter, interval, count) returns (uint256 id) {
+            assertFalse(_frozen(address(t)), "a frozen token cannot be pulled");
+            IArgusV6VestingVault.Lock memory l = vault.getLock(id);
+            assertEq(l.amount, _received(address(t), amount), "the measured delta is credited");
+            snaps[id] = Snap(l.token, l.beneficiary, l.amount, l.firstUnlock, l.interval, l.count);
+        } catch {
+            assertTrue(_frozen(address(t)), "only a frozen token's lock reverts");
+            assertEq(vault.lockCount(), n, "nothing locked");
+        }
+    }
+
+    function release(uint256 idSeed) external {
+        uint256 n = vault.lockCount();
+        if (n == 0) return;
+        uint256 id = 1 + (idSeed % n);
+        IArgusV6VestingVault.Lock memory l = vault.getLock(id);
+        uint256 want = vault.releasable(id);
+        if (want == 0) {
+            vm.expectRevert(abi.encodeWithSelector(IArgusV6VestingVault.NothingToRelease.selector, id));
+            vault.release(id);
+            return;
+        }
+        uint256 vaultBefore = IERC20Like(l.token).balanceOf(address(vault));
+        uint256 benBefore = IERC20Like(l.token).balanceOf(l.beneficiary);
+        if (_frozen(l.token)) {
+            vm.expectRevert(bytes("frozen"));
+            vault.release(id);
+            assertEq(vault.getLock(id).released, l.released, "a refused release changes nothing");
+            ++frozenRefusals;
+            return;
+        }
+        uint256 got = vault.release(id);
+        assertEq(got, want, "release pays exactly releasable");
+        assertEq(vaultBefore - IERC20Like(l.token).balanceOf(address(vault)), got, "the vault is debited exactly got");
+        assertEq(IERC20Like(l.token).balanceOf(l.beneficiary) - benBefore, _received(l.token, got),
+            "V-4: the fixed beneficiary received got (less a fee-on-transfer token's fee)");
+        paid[id] += got;
+        lastReleased[id] = vault.getLock(id).released;
+    }
+
+    function releaseMany(uint256 idSeed, uint256 lenSeed) external {
+        uint256 n = vault.lockCount();
+        if (n == 0) return;
+        uint256 len = bound(lenSeed, 1, 5);
+        uint256[] memory ids = new uint256[](len);
+        uint256[] memory wants = new uint256[](len);
+        uint256 total;
+        bool poisoned;
+        for (uint256 i; i < len; ++i) {
+            ids[i] = 1 + ((idSeed % (n + 2) + i) % (n + 2));
+            wants[i] = ids[i] <= n ? vault.releasable(ids[i]) : 0;
+            for (uint256 j; j < i; ++j) {
+                if (ids[j] == ids[i]) wants[i] = 0;
+            }
+            if (wants[i] != 0 && _frozen(vault.getLock(ids[i]).token)) poisoned = true;
+            total += wants[i];
+        }
+        if (poisoned) {
+            // R2-C-1 (accepted): one payable lock of a refusing token reverts the whole batch; nothing changes.
+            uint256 r0 = vault.getLock(ids[0]).released;
+            vm.expectRevert(bytes("frozen"));
+            vault.releaseMany(ids);
+            assertEq(vault.getLock(ids[0]).released, r0);
+            ++frozenRefusals;
+            return;
+        }
+        uint256 got = vault.releaseMany(ids);
+        assertEq(got, total, "releaseMany pays the sum and skips the rest");
+        for (uint256 i; i < len; ++i) {
+            if (wants[i] != 0) {
+                paid[ids[i]] += wants[i];
+                lastReleased[ids[i]] = vault.getLock(ids[i]).released;
+            }
+        }
+    }
+
+    function donate(uint256 tokenSeed, uint256 amountSeed) external {
+        tokens[tokenSeed % 3].mint(address(vault), bound(amountSeed, 1, 1e24));
+    }
+
+    function sweepSome(uint256 tokenSeed, uint256 amountSeed) external {
+        MockERC20D t = tokens[tokenSeed % 3];
+        uint256 free = vault.sweepable(address(t));
+        if (free == 0) return;
+        uint256 amt = bound(amountSeed, 1, free);
+        bool frozen = _frozen(address(t)); // read before the prank (a call would consume it)
+        if (frozen) vm.expectRevert(bytes("frozen"));
+        vm.prank(SAFE);
+        vault.sweep(address(t), SINK, amt);
+        if (frozen) ++frozenRefusals;
+    }
+
+    function toggleFreeze() external {
+        MockFreezableToken f = MockFreezableToken(address(tokens[2]));
+        f.setFrozen(!f.frozen());
+    }
+
+    function warp(uint256 secondsSeed) external {
+        vm.warp(block.timestamp + bound(secondsSeed, 1 hours, 200 days));
+    }
+
+    function tokenAt(uint256 i) external view returns (address) {
+        return address(tokens[i]);
+    }
+}
+
+interface IERC20Like {
+    function balanceOf(address) external view returns (uint256);
+}
+
+/// @notice Audit round 2 R2-C-3: V-1..V-4 over `AdversarialVaultHandler` (a fee-on-transfer and a freezable token beside
+///         a plain one), per token: what the design admits never breaks an invariant, and a token that refuses to
+///         transfer refuses only its own locks.
+/// forge-config: default.invariant.fail-on-revert = true
+/// forge-config: ci.invariant.fail-on-revert = true
+contract ArgusV6VestingVaultAdversarialInvariantTest is Test {
+    AdversarialVaultHandler handler;
+    ArgusV6VestingVault vault;
+
+    function setUp() public {
+        handler = new AdversarialVaultHandler();
+        vault = handler.vault();
+        targetContract(address(handler));
+    }
+
+    /// @notice V-1..V-4 with adversarial tokens (fee-on-transfer, freezable): frozen fields, released <= vested <=
+    ///         amount, released only increases, the vault's payments equal `released`, `lockedTotal` per token is the
+    ///         sum of what is still locked and never above the vault's balance.
+    ///         Cites R-VV-11 (spec v2.30 §6.13).
+    function invariant_R2_C_3_adversarialTokensKeepV1toV4() public {
+        uint256 n = vault.lockCount();
+        uint256[3] memory sums;
+        for (uint256 id = 1; id <= n; ++id) {
+            IArgusV6VestingVault.Lock memory l = vault.getLock(id);
+            (address sToken, address sBen, uint128 sAmount, uint64 sFirst, uint32 sInterval, uint16 sCount) =
+                handler.snaps(id);
+            assertEq(l.token, sToken, "V-4 token");
+            assertEq(l.beneficiary, sBen, "V-4 beneficiary");
+            assertEq(l.amount, sAmount, "V-4 amount");
+            assertEq(l.firstUnlock, sFirst, "V-4 firstUnlock");
+            assertEq(l.interval, sInterval, "V-4 interval");
+            assertEq(l.count, sCount, "V-4 count");
+            uint256 vested = vault.vestedAt(id, block.timestamp);
+            assertLe(l.released, vested, "V-3 released <= vested");
+            assertLe(vested, l.amount, "V-3 vested <= amount");
+            assertGe(l.released, handler.lastReleased(id), "V-3 released only increases");
+            assertEq(handler.paid(id), l.released, "V-4 the vault paid exactly released");
+            for (uint256 i; i < 3; ++i) {
+                if (l.token == handler.tokenAt(i)) sums[i] += uint256(l.amount) - l.released;
+            }
+        }
+        for (uint256 i; i < 3; ++i) {
+            address t = handler.tokenAt(i);
+            assertEq(vault.lockedTotal(t), sums[i], "V-1");
+            assertLe(vault.lockedTotal(t), IERC20Like(t).balanceOf(address(vault)), "V-2");
         }
     }
 }

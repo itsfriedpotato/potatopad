@@ -48,6 +48,36 @@ contract ArgusV6VestingVaultTest is Test {
         id = vault.lock(address(token), amount, beneficiary, firstAfter, interval, count);
     }
 
+    // ================================================================ audit round 2 R2-C-3
+    /// @notice Audit round 2 R2-C-3: `Released.releasedTotal` is the CUMULATIVE amount paid on the lock, after every
+    ///         partial release (one tranche, two skipped tranches at once, a `releaseMany`) and the last one, where it
+    ///         equals `amount` (the exact remainder). Before, only one full release asserted it (`amt == releasedTotal`).
+    ///         Cites R-VV-6 (spec v2.30 §6.13).
+    function test_R2_C_3_releasedTotalAcrossPartialReleases() public {
+        uint256 amt = 7_000_003; // not divisible by 7: the last tranche carries the remainder
+        uint256 id = _lock(amt, BOB, uint32(DAY), uint32(DAY), 7);
+        uint256[4] memory at = [T0 + DAY, T0 + 3 * DAY, T0 + 4 * DAY, T0 + 7 * DAY];
+        uint256 total;
+        for (uint256 i; i < at.length; ++i) {
+            vm.warp(at[i]);
+            uint256 want = vault.releasable(id);
+            assertGt(want, 0);
+            total += want;
+            vm.expectEmit(true, true, true, true, address(vault));
+            emit IArgusV6VestingVault.Released(id, address(token), BOB, want, total);
+            if (i == 2) {
+                uint256[] memory ids = new uint256[](1);
+                ids[0] = id;
+                assertEq(vault.releaseMany(ids), want);
+            } else {
+                assertEq(vault.release(id), want);
+            }
+            assertEq(vault.getLock(id).released, total, "released = the running total");
+        }
+        assertEq(total, amt, "the last releasedTotal is the amount");
+        assertEq(token.balanceOf(BOB), amt);
+    }
+
     // ================================================================ constructor
     /// @notice Cites R-VV-1 (spec v2.30 §6.13).
     function test_constructorRefusesZeroSweeper() public {
