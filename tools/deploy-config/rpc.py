@@ -9,7 +9,8 @@
   never answers another (2026-10-06 (i), Low 8). A fully cached re-run therefore still makes that one request.
 - Tooling D1 I9a (M, 2026-10-08): official endpoints only. An endpoint is ARC_RPC_URL, https://rpc.mainnet.arc.io or
   https://rpc.drpc.mainnet.arc.io (or a loopback node: a local anvil fork for the rehearsal, itself forked from one of
-  those); anything else raises before a request is made. A 429 or a JSON-RPC rate-limit error backs off exponentially
+  those; audit round 2 R2-T-4: only an IP literal in 127.0.0.0/8 or ::1, never a host name); anything else raises
+  before a request is made. The official endpoints match exactly (scheme, host, path; case and a trailing slash aside). A 429 or a JSON-RPC rate-limit error backs off exponentially
   and retries the SAME endpoint; only a 5xx / network error moves to the next allowed endpoint. Measured 2026-10-10:
   rpc.mainnet.arc.io serves 1,000-block eth_getLogs ranges, rpc.drpc.mainnet.arc.io's free plan refuses them, so it is
   second.
@@ -47,8 +48,17 @@ def host_of(url):
 
 
 def is_loopback(url):
-    h = host_of(url)
-    return h == "localhost" or h == "::1" or h.startswith("127.")
+    """Audit round 2 R2-T-4: a real IP literal in 127.0.0.0/8, or ::1; nothing else. Never a name (`localhost`,
+    `127.evil.example`, `127.0.0.1.nip.io` resolve wherever DNS says), and never a short, octal, hex or IPv4-mapped
+    spelling (`127.1`, `0x7f.1`, `::ffff:127.0.0.1`): only what `ipaddress` reads as written."""
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(host_of(url))
+    except ValueError:
+        return False
+    if ip.version == 4:
+        return ip in ipaddress.ip_network("127.0.0.0/8")
+    return ip == ipaddress.ip_address("::1")
 
 
 def endpoint_allowed(url):

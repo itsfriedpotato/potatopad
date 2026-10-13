@@ -94,6 +94,21 @@ class OfficialOnly(unittest.TestCase):
         for u in ("https://rpc.mainnet.arc.io/", "https://RPC.DRPC.MAINNET.ARC.IO", "http://127.0.0.1:8545"):
             rpc.Rpc(endpoints=[u], cache_dir=self.dir)  # allowed
 
+    def test_R2_T_4_loopback_is_a_real_ip_literal_only(self):
+        """Audit round 2 R2-T-4: a host that merely starts with 127. (a DNS name) was allowed as loopback."""
+        urllib.request.urlopen = lambda *a, **k: self.fail("no request may be made")
+        for u in ("http://127.evil.example/k", "https://127.0.0.1.nip.io/", "http://localhost:8545",
+                  "http://127.1:8545", "http://0x7f.0.0.1:8545", "http://0177.0.0.1:8545", "http://[::ffff:127.0.0.1]:8545",
+                  "http://127.0.0.1.evil.example:8545", "http://[::2]:8545", "http://128.0.0.1:8545",
+                  "https://rpc.mainnet.arc.io.evil.example", "https://rpc.mainnet.arc.io@evil.example",
+                  "https://evil.example/https://rpc.mainnet.arc.io", "https://rpc.mainnet.arc.io/x"):
+            self.assertFalse(rpc.endpoint_allowed(u), u)
+            with self.assertRaises(rpc.RpcError):
+                rpc.Rpc(endpoints=[u], cache_dir=self.dir)
+        for u in ("http://127.0.0.1:8545", "http://127.255.0.9:1/", "http://[::1]:8545"):
+            self.assertTrue(rpc.is_loopback(u), u)
+            self.assertTrue(rpc.endpoint_allowed(u), u)
+
     def _flaky(self, first):
         """Answers `first` once (an HTTP error code, or a JSON-RPC error message), then eth_chainId / eth_call."""
         seen = []

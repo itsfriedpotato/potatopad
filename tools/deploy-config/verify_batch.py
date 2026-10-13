@@ -21,15 +21,26 @@ batch, computes its EIP-712 SafeTx hash (domain: chain id and the Safe), and ref
      the hardware wallet shows equals the sheet's, which a compromised UI or a swapped file cannot change;
   7. with `--rpc-url` (ARC_RPC_URL or an official Arc endpoint, Tooling D1 I9a): the chain is 5042, the Safe's
      `getOwners()` equals the config's owners (as a set), `getThreshold()` its threshold, and `nonce()` is at most
-     `--nonce` (a queued batch signs ahead; the Safe executes nonces in order).
+     `--nonce` (a queued batch signs ahead; the Safe executes nonces in order);
+  8. audit round 2 R2-T-7: every call's `to` is a KNOWN address: the predicted line and Portal, the config's quotes,
+     basket constituents and pinned infrastructure (create2Deployer, poolManager, positionManager, universalRouter,
+     argusFeeOnTransferException), or, read on chain, a basket of the line's BasketFactory (`isBasket`) or a Portal 9
+     launch's escrow (`Portal.launches(escrow.token()).escrow`); every call's `value` is 0 (no deploy, canary or
+     claims batch sends value); the MultiSendCallOnly is the canonical `MULTISEND_CALL_ONLY` (no override) and, on
+     chain, its runtime code hash is `MULTISEND_CODE_HASH` and every target has code.
+     DECISION (R2-T-7, recorded in the register): `verify` REFUSES without `--rpc-url` (the owners, the threshold,
+     the nonce, the targets' code and the MultiSend's code are read on chain, or nothing counts as verified).
+     `anchors` runs offline for a batch whose every target is static, and needs `--rpc-url` for one with a basket or
+     escrow target; its sheet is only an expected hash, which a signer's `verify` (always on chain) must reproduce.
 
 Signers are confirmed out of band (runbook §3.1): this tool checks the owner SET on chain; that each owner key is held
 by the person it should be is a phone call, not a tool.
 
 Usage (from the repo root; the forge build must exist for the ABIs: `cd contracts-portal9 && forge build script`):
     python3 tools/deploy-config/verify_batch.py anchors --bundle B.json [--bundle B2.json ...] --nonce N --out SHEET
-    python3 tools/deploy-config/verify_batch.py verify --bundle B.json --nonce N --anchors SHEET [--safe-tx TX.json]
-                                                [--rpc-url URL] [--config PATH] [--predicted PATH]
+                                                [--rpc-url URL]
+    python3 tools/deploy-config/verify_batch.py verify --bundle B.json --nonce N --anchors SHEET --rpc-url URL
+                                                [--safe-tx TX.json] [--config PATH] [--predicted PATH]
 Exit 0 only when every check passed (the decoded calls are printed either way).
 """
 import argparse
@@ -58,6 +69,11 @@ GAS_FIELDS = ("safeTxGas", "baseGas", "gasPrice", "gasToken", "refundReceiver")
 SAFE_TX_TYPEHASH = keccak256(b"SafeTx(address to,uint256 value,bytes data,uint8 operation,uint256 safeTxGas,"
                              b"uint256 baseGas,uint256 gasPrice,address gasToken,address refundReceiver,uint256 nonce)")
 DOMAIN_TYPEHASH = keccak256(b"EIP712Domain(uint256 chainId,address verifyingContract)")  # Safe >= 1.3.0
+# R2-T-7: Safe v1.4.1 MultiSendCallOnly's runtime code hash on Arc (410 bytes; read 2026-10-13 from
+# rpc.mainnet.arc.io at 0x9641d764fc13c8B624c04430C7356C1C7C8102e2, two reads equal).
+MULTISEND_CODE_HASH = "0xecd5bd14a08c5d2122379900b2f272bdf107a7e92423c10dd5fe3254386c9939"
+# R2-T-7: the config's pinned infrastructure a deploy batch may call (with the predicted line, the Portal and the quotes).
+PINNED_TARGETS = ("create2Deployer", "poolManager", "positionManager", "universalRouter", "argusFeeOnTransferException")
 ERC20_ABI = [{"type": "function", "name": n, "inputs": [{"name": a, "type": "address"}, {"name": "amount",
                                                                                         "type": "uint256"}]}
              for n, a in (("approve", "spender"), ("transfer", "to"))]
@@ -213,6 +229,80 @@ def expected_signers(cfg):
     return sorted(lo(o) for o in owners), threshold
 
 
+def static_targets(cfg, predicted):
+    """R2-T-7: the addresses a batch may call without an on-chain lookup (lower case)."""
+    t = {lo(v) for v in (predicted.get("line") or {}).values() if isinstance(v, str)}
+    if isinstance(predicted.get("portal"), dict) and predicted["portal"].get("address"):
+        t.add(lo(predicted["portal"]["address"]))
+    for q in (cfg.get("quotes") or {}).values():
+        t.add(lo(q.get("address")))
+    for b in cfg.get("baskets") or []:
+        t.update(lo(x) for x in b.get("constituentAddresses") or [])
+    a = cfg.get("addresses") or {}
+    t.update(lo(a.get(k)) for k in PINNED_TARGETS if isinstance(a.get(k), str))
+    t.discard("")
+    t.discard(lo(a.get("safe")))
+    return t
+
+
+def dynamic_target(rpc, predicted, to):
+    """R2-T-7, on chain: `to` is a basket of the line's BasketFactory, or a Portal 9 launch's escrow; else None."""
+    line, portal = predicted.get("line") or {}, (predicted.get("portal") or {}).get("address")
+
+    def call(target, data):
+        try:
+            return bytes.fromhex((rpc.call("eth_call", [{"to": target, "data": data}, "latest"], cache=False) or "0x")[2:])
+        except RpcError:
+            return b""
+    bf = line.get("BasketFactory")
+    if bf:
+        r = call(bf, selector("isBasket(address)") + word(to).hex())
+        if len(r) == 32 and int.from_bytes(r, "big") == 1:
+            return "basket"
+    r = call(to, selector("token()"))
+    if portal and len(r) == 32 and not int.from_bytes(r[:12], "big"):
+        token = "0x" + r[12:].hex()
+        rec = call(portal, selector("launches(address)") + word(token).hex())  # LaunchRecord: hook, escrow, ...
+        if len(rec) >= 64 and lo("0x" + rec[44:64].hex()) == lo(to) and not int.from_bytes(rec[32:44], "big"):
+            return "escrow"
+    return None
+
+
+def check_targets(batch, cfg, predicted, rpc=None):
+    """R2-T-7: every call's `to` is known (static, or with `rpc` a basket / escrow on chain) and its `value` is 0;
+    with `rpc`, every target has code."""
+    static = static_targets(cfg, predicted)
+    for i, t in enumerate(batch["transactions"]):
+        if str(t.get("value")) != "0":
+            raise Refused(f"transactions[{i}] sends value {t.get('value')}: no deploy, canary or claims batch sends "
+                          "value (R2-T-7)")
+        to = lo(t["to"])
+        if to not in static:
+            if rpc is None:
+                raise Refused(f"transactions[{i}] calls {t['to']}, which is not in the predicted file or the config: "
+                              "a basket or escrow target is identified on chain only (pass --rpc-url; R2-T-7)")
+            if dynamic_target(rpc, predicted, to) is None:
+                raise Refused(f"transactions[{i}] calls {t['to']}, which is not the predicted line, the config, a basket "
+                              "of the line's BasketFactory or a Portal 9 launch's escrow (R2-T-7)")
+        if rpc is not None and len(rpc.call("eth_getCode", [t["to"], "latest"], cache=False) or "0x") <= 2:
+            raise Refused(f"transactions[{i}] calls {t['to']}, which has no code on chain (R2-T-7)")
+
+
+def check_multisend(multisend, rpc=None):
+    """R2-T-7: the canonical MultiSendCallOnly only, and with `rpc` its pinned runtime code hash."""
+    if lo(multisend) != lo(multisend_call_only()):
+        raise Refused(f"--multisend {multisend} is not the canonical MultiSendCallOnly {multisend_call_only()} (R2-T-7)")
+    if rpc is not None:
+        code = rpc.call("eth_getCode", [multisend, "latest"], cache=False) or "0x"
+        got = "0x" + keccak256(bytes.fromhex(code[2:])).hex()
+        if got != MULTISEND_CODE_HASH:
+            raise Refused(f"the MultiSendCallOnly's code hash on chain is {got}, not {MULTISEND_CODE_HASH} (R2-T-7)")
+
+
+def make_rpc(url):
+    return Rpc(endpoints=[require_allowed(url, "--rpc-url")])
+
+
 def check_batch(batch, cfg, idx, labels, multisend):
     """The offline checks (2-4) and the decoded calls. Returns (lines, the Safe transaction)."""
     safe, chain = cfg["addresses"]["safe"], int(cfg["chainId"])
@@ -282,10 +372,15 @@ def anchors(a):
     expected_signers(cfg)
     if not cfg.get("addresses", {}).get("safe"):
         raise Refused("addresses.safe is null")
-    idx, labels, ms = abi_index(), names(cfg, load(a.predicted) if os.path.exists(a.predicted) else {}), a.multisend
+    predicted = load(a.predicted) if os.path.exists(a.predicted) else {}
+    idx, labels, ms = abi_index(), names(cfg, predicted), a.multisend
+    rpc = make_rpc(a.rpc_url) if a.rpc_url else None
+    check_multisend(ms, rpc)
     rows = []
     for i, path in enumerate(a.bundle):
-        _, tx = check_batch(load(path), cfg, idx, labels, ms)
+        b = load(path)
+        check_targets(b, cfg, predicted, rpc)
+        _, tx = check_batch(b, cfg, idx, labels, ms)
         n = a.nonce + i
         rows.append({"bundle": os.path.basename(path), "bundleSha256": file_sha256(path), "nonce": n,
                      "to": tx["to"], "operation": tx["operation"],
@@ -309,8 +404,16 @@ def verify(a):
     if not cfg.get("addresses", {}).get("safe"):
         raise Refused("addresses.safe is null")
     safe, chain = cfg["addresses"]["safe"], int(cfg["chainId"])
+    if not a.rpc_url:  # R2-T-7 (decision): no verification without the chain
+        raise Refused("verify needs --rpc-url: the owners, threshold, nonce, the targets' code and the MultiSend's code "
+                      "are read on chain, or nothing counts as verified (R2-T-7)")
+    rpc = make_rpc(a.rpc_url)
+    n = check_chain(rpc, cfg, a.nonce, owners, threshold)  # the chain first: every later read is from it
     batch = load(a.bundle[0])
-    idx, labels = abi_index(), names(cfg, load(a.predicted) if os.path.exists(a.predicted) else {})
+    predicted = load(a.predicted) if os.path.exists(a.predicted) else {}
+    idx, labels = abi_index(), names(cfg, predicted)
+    check_multisend(a.multisend, rpc)
+    check_targets(batch, cfg, predicted, rpc)
     lines, tx = check_batch(batch, cfg, idx, labels, a.multisend)
     print(f"{os.path.basename(a.bundle[0])}: {len(batch['transactions'])} call(s), every argument decoded")
     print("\n".join(lines))
@@ -333,11 +436,8 @@ def verify(a):
     if lo(rows[0].get("safeTxHash")) != h:
         raise Refused(f"the anchor sheet's SafeTx hash {rows[0].get('safeTxHash')} is not {h}")
     print(f"anchor sheet: matches ({h})")
-    if a.rpc_url:
-        n = check_chain(Rpc(endpoints=[require_allowed(a.rpc_url, "--rpc-url")]), cfg, a.nonce, owners, threshold)
-        print(f"chain: owners and threshold ({threshold} of {len(owners)}) are the config's; nonce() {n} <= {a.nonce}")
-    else:
-        print("NOTE: no --rpc-url: the owners, threshold and nonce were not read on chain")
+    print(f"chain: owners and threshold ({threshold} of {len(owners)}) are the config's; nonce() {n} <= {a.nonce}; "
+          "every target known and with code, every value 0, the MultiSend canonical (R2-T-7)")
     print("Portal9 verify-batch PASSED. Signers: compare the hardware wallet's SafeTx hash with the out-of-band sheet.")
     return 0
 
@@ -353,13 +453,13 @@ def main(argv=None):
         p.add_argument("--config", default=CONFIG)
         p.add_argument("--predicted", default=PREDICTED)
         p.add_argument("--multisend", default=None, help=argparse.SUPPRESS)
+        p.add_argument("--rpc-url", help="verify: required (R2-T-7); anchors: needed for a basket or escrow target")
         if name == "anchors":
             p.add_argument("--out", required=True)
         else:
             p.add_argument("--anchors", required=True)
             p.add_argument("--safe-tx", help="the Safe transaction the UI proposes (JSON: to, value, data, operation, "
                                              "the five gas fields, nonce, safeTxHash)")
-            p.add_argument("--rpc-url")
     a = ap.parse_args(argv)
     try:
         if a.nonce < 0:
