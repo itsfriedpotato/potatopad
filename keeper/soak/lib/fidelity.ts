@@ -1,6 +1,6 @@
 /**
- * SOAK HARNESS ONLY. Every function and event of the Portal 9 ABI the keeper speaks (the committed keeper/abi/p9
- * plus the hand-written deltas of src/modules/p9/abi-delta.ts, until the regeneration window re-vendors abi/p9)
+ * SOAK HARNESS ONLY. Every function and event of the Portal 9 ABI the keeper speaks (the committed keeper/abi/p9,
+ * vendored by scripts/vendor-p9.ts; no hand-written deltas since the post-regeneration step)
  * that a soak mock implements must have the same selector, inputs and outputs. A mock that drifted from the ABI
  * would make the soak measure a keeper talking to a contract that does not exist.
  */

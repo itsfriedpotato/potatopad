@@ -1,28 +1,24 @@
 /**
- * Keeper follow-up Part B: the vesting vault's events, the Portal's dev-lock errors and new launch selectors, written by
- * hand against contracts dfbe2b19 (abi-delta.ts). The selectors are checked against the values the contracts' own
- * docs give (V5.md §7: launch 0x5c093a86; the brief: launchWithPermit 0x4ec8cc7f), which pins every LaunchParams type.
+ * Keeper follow-up Part B: the vesting vault's events, the Portal's dev-lock errors and new launch selectors. First
+ * written by hand against contracts dfbe2b19; since the post-regeneration step they are the vendored ABIs (contracts at
+ * 96fb5094). The selectors stay pinned to the values the contracts' own docs give (V5.md §7: launch 0x5c093a86; the
+ * brief: launchWithPermit 0x4ec8cc7f), which pins every LaunchParams type.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { decodeEventLog, encodeAbiParameters, encodeErrorResult, encodeEventTopics, keccak256, toEventSelector, toFunctionSelector, toHex } from 'viem';
-import type { Abi, AbiEvent, AbiFunction, Address, Hex } from 'viem';
-import { abis, vendored, event, revertName } from '../src/modules/p9/abi.ts';
-import { DELTA_COMMIT } from '../src/modules/p9/abi-delta.ts';
+import type { Abi, AbiFunction, Address, Hex } from 'viem';
+import { abis, event, revertName } from '../src/modules/p9/abi.ts';
 import { revertText } from '../src/modules/p9/simulation.ts';
 
 const a = (n: number) => ('0x' + n.toString(16).padStart(40, '0')) as Address;
 const fn = (abi: Abi, name: string) => abi.find(i => i.type === 'function' && i.name === name) as AbiFunction;
 const sig = (s: string) => keccak256(toHex(s));
 
-test('Portal launch / launchWithPermit selectors are the dfbe2b19 ones (uint16[4] alloc + DevLock devLock)', () => {
-    assert.equal(DELTA_COMMIT, 'dfbe2b195f029de429901126b3b3ee377afa46d5');
+test('Portal launch / launchWithPermit selectors are the lane-removal + vault ones (uint16[4] alloc + DevLock devLock)', () => {
     assert.equal(toFunctionSelector(fn(abis.Portal, 'launch')), '0x5c093a86');
     assert.equal(toFunctionSelector(fn(abis.Portal, 'launchWithPermit')), '0x4ec8cc7f');
-    assert.equal(toFunctionSelector(fn(vendored.Portal, 'launch')), '0x59a8d3e5', 'the vendored ABI is the pre-lane-removal one');
     // wire / Wired: slot 7 renamed lockVault -> vestingVault, same types, so the same selector and topic.
-    assert.equal(toFunctionSelector(fn(abis.Portal, 'wire')), toFunctionSelector(fn(vendored.Portal, 'wire')));
-    assert.equal(toEventSelector(event('Portal', 'Wired')), toEventSelector(vendored.Portal.find(i => i.type === 'event' && i.name === 'Wired') as AbiEvent));
     const w = (event('Portal', 'Wired').inputs[0] as unknown as { components: readonly { name: string }[] }).components.map(c => c.name);
     assert.equal(w[7], 'vestingVault');
 });
@@ -53,7 +49,7 @@ test('vault Locked / Released / SurplusSwept decode, with topic0s distinct from 
     assert.equal(toEventSelector(event('VestingVault', 'Locked')), sig('Locked(uint256,address,address,address,uint256,uint64,uint32,uint16)'));
     assert.equal(toEventSelector(event('VestingVault', 'Released')), sig('Released(uint256,address,address,uint256,uint256)'));
     assert.equal(toEventSelector(event('VestingVault', 'SurplusSwept')), sig('SurplusSwept(address,address,uint256,uint256)'));
-    const oldExecutor = toEventSelector(vendored.LaneExecutor.find(i => i.type === 'event' && i.name === 'Locked') as AbiEvent);
+    const oldExecutor = sig('Locked(address,uint256,uint256,address)'); // the removed LaneExecutor Locked (contracts 3dab81ac)
     assert.notEqual(toEventSelector(event('VestingVault', 'Locked')), oldExecutor);
     assert.notEqual(toEventSelector(event('VestingVault', 'Locked')), sig('Locked(address,address,uint256,uint256)'), 'Portal 8 ArgusV5LockVault');
     const cases: [string, Record<string, unknown>][] = [

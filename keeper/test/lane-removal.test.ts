@@ -13,8 +13,7 @@ import { P9Store } from '../src/modules/p9/persistence.ts';
 import { P9Reader } from '../src/modules/p9/read.ts';
 import type { Launch } from '../src/modules/p9/read.ts';
 import { P9Planner } from '../src/modules/p9/planner.ts';
-import { abis, vendored, event } from '../src/modules/p9/abi.ts';
-import { applyDelta } from '../src/modules/p9/abi-delta.ts';
+import { abis, event } from '../src/modules/p9/abi.ts';
 import { ACTION_EVENTS } from '../src/modules/p9/events.ts';
 import { P9_GROUPS } from '../src/modules/p9/receipts.ts';
 import type { ReceiptLike } from '../src/core/verify/index.ts';
@@ -28,7 +27,6 @@ const names = (abi: Abi) => abi.map(i => `${i.type}:${'name' in i ? i.name : ''}
 
 test('the keeper ABI has no lock lane: retryLock, lockVault, LOCK_VAULT_GAS, Locked, LockDeferred, InsufficientGasForVault are gone', () => {
     for (const gone of ['function:retryLock', 'function:lockVault', 'function:LOCK_VAULT_GAS', 'event:Locked', 'event:LockDeferred', 'error:InsufficientGasForVault']) {
-        assert.ok(names(vendored.LaneExecutor).includes(gone), `vendored still has ${gone} (the delta removes something real)`);
         assert.ok(!names(abis.LaneExecutor).includes(gone), `keeper ABI drops ${gone}`);
     }
     assert.throws(() => event('LaneExecutor', 'LockDeferred'), /unknown event/);
@@ -37,19 +35,15 @@ test('the keeper ABI has no lock lane: retryLock, lockVault, LOCK_VAULT_GAS, Loc
     assert.equal(fn(abis.LaneExecutor, 'bucketState')!.outputs.map(o => o.type).join(), 'uint32,uint32,uint32,uint64');
     assert.equal(fn(abis.Escrow, 'alloc')!.outputs[0]!.type, 'uint16[4]');
     // alloc() and bucketState keep their selectors; only the returned tuples are shorter (LANE_REMOVAL.md §6).
-    for (const [c, n] of [['LaneExecutor', 'bucketState'], ['Escrow', 'alloc']] as const)
-        assert.equal(toFunctionSelector(fn(abis[c], n)!), toFunctionSelector(fn(vendored[c], n)!));
+    assert.equal(toFunctionSelector(fn(abis.LaneExecutor, 'bucketState')!), toFunctionSelector('bucketState(address)'));
+    assert.equal(toFunctionSelector(fn(abis.Escrow, 'alloc')!), toFunctionSelector('alloc()'));
 });
 
-test('lane-removal selectors and topics equal LANE_REMOVAL.md §6 (written by hand, checked against the doc)', () => {
+test('lane-removal selectors and topics equal LANE_REMOVAL.md §6 (the vendored ABIs, checked against the doc)', () => {
     assert.equal(toEventSelector(event('Portal', 'Launched')), '0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c');
     assert.equal(toEventSelector(event('Escrow', 'Bound')), '0x4e3e21a314cd47ce8f9b195ddaa43f8c014292650ad828504ddab09f639bb02e');
     assert.equal(toFunctionSelector(fn(abis.Portal, 'previewTerms')!), '0x78a639da');
     assert.equal(toFunctionSelector(fn(abis.Escrow, 'bind')!), '0x81fdf1fe');
-});
-
-test('a delta that removes an item the vendored ABI lacks is refused (no silent drift)', () => {
-    assert.throws(() => applyDelta(vendored.Token, { remove: ['function:retryLock'], put: [] }), /does not have/);
 });
 
 test('retryLock is not an action, and the launch group holds only the cranks and the treasury push', () => {

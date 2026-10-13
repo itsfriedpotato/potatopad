@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { toFunctionSelector, toEventSelector, encodeFunctionResult, decodeFunctionData, encodeEventTopics, encodeAbiParameters, parseAbiParameters } from 'viem';
 import { formatAbiItem } from 'viem/utils';
 import type { Hex, Address, AbiEvent } from 'viem';
-import { abis, vendored, VENDORED, event } from '../src/modules/p9/abi.ts';
+import { abis, VENDORED, event } from '../src/modules/p9/abi.ts';
 import { P9Reader, poolMap, dirtyToken } from '../src/modules/p9/read.ts';
 import type { Launch, Log } from '../src/modules/p9/read.ts';
 import { ACTION_EVENTS, proveAction } from '../src/modules/p9/events.ts';
@@ -17,23 +17,27 @@ const A = ('0x' + '11'.repeat(20)) as Address, B = ('0x' + '22'.repeat(20)) as A
 const P = ('0x' + '44'.repeat(32)) as Hex;
 const launch: Launch = { token: A, hook: B, escrow: C, locker: B, quote: C, poolId: P, positionId: 1n, tickStart: -100, tickBond: 100, tokenIsToken0: true };
 const load = (f: string) => readFileSync(fileURLToPath(new URL(`../abi/p9/${f}`, import.meta.url)), 'utf8');
-console.log('GK12 population: 11 real production ABIs / 464 function-event pins from source-verified 3dab81ac artifacts; live P9 deployment population unavailable (not deployed per handoff). Tests below are synthetic mechanisms, not live acceptance.');
-test('all vendored ABI bytes and 464 selectors/topics remain source-pinned (the deltas are pinned in abi-delta.test.ts)', () => {
+console.log('GK12 population: 12 real production ABIs / 486 function-event pins from source-verified 96fb5094 artifacts; live P9 deployment population unavailable (not deployed per handoff). Tests below are synthetic mechanisms, not live acceptance.');
+test('all vendored ABI bytes and 486 selectors/topics remain source-pinned (the post-regeneration vendoring, no deltas)', () => {
     const sources = JSON.parse(load('SOURCES.json')), pins = JSON.parse(load('PINS.json'));
     let n = 0;
-    assert.equal(sources.commit, '3dab81aca0862be8262bc2c61ba117fe8b81d718');
+    assert.equal(sources.commit, '96fb5094332cd765c99181beb6fe8e4e8c6467db');
+    // Every vendored file is a contract the keeper speaks, and the vesting vault is one of them (no hand-written ABI left).
+    assert.ok(VENDORED.includes('VestingVault'));
+    assert.deepEqual(Object.keys(sources.files).sort(), VENDORED.map(c => `ArgusV6${c}.json`).sort());
+    assert.deepEqual(Object.keys(pins).sort(), VENDORED.map(c => `ArgusV6${c}`).sort());
     for (const c of VENDORED) {
         const name = `ArgusV6${c}`;
         assert.equal(createHash('sha256').update(load(`${name}.json`)).digest('hex'), sources.files[`${name}.json`].sha256);
         const actual: Record<string, string> = {};
-        for (const item of vendored[c])
+        for (const item of abis[c])
             if (item.type === 'function' || item.type === 'event') {
                 actual[formatAbiItem(item)] = item.type === 'function' ? toFunctionSelector(item) : toEventSelector(item);
                 n++;
             }
         assert.deepEqual(actual, pins[name]);
     }
-    assert.equal(n, 464);
+    assert.equal(n, 486);
     assert.equal(toFunctionSelector('launchCount()'), '0x27cca59f');
     // Lane removal: the keeper decodes the current (uint16[4]) Launched, LANE_REMOVAL.md §6.
     assert.equal(toEventSelector(event('Portal', 'Launched')), '0xbeab4017325c44f2a1b045bfaae7f7b9beb9852acc7ebbe0a1620cb79dc24a4c');

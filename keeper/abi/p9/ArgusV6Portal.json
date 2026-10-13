@@ -348,8 +348,8 @@
           },
           {
             "name": "alloc",
-            "type": "uint16[5]",
-            "internalType": "uint16[5]"
+            "type": "uint16[4]",
+            "internalType": "uint16[4]"
           },
           {
             "name": "quote",
@@ -419,6 +419,33 @@
             "name": "minTokensOut",
             "type": "uint256",
             "internalType": "uint256"
+          },
+          {
+            "name": "devLock",
+            "type": "tuple",
+            "internalType": "struct DevLock",
+            "components": [
+              {
+                "name": "lockBps",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "firstUnlockAfter",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "interval",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "count",
+                "type": "uint16",
+                "internalType": "uint16"
+              }
+            ]
           },
           {
             "name": "maxSeedQuote",
@@ -511,8 +538,8 @@
           },
           {
             "name": "alloc",
-            "type": "uint16[5]",
-            "internalType": "uint16[5]"
+            "type": "uint16[4]",
+            "internalType": "uint16[4]"
           },
           {
             "name": "quote",
@@ -582,6 +609,33 @@
             "name": "minTokensOut",
             "type": "uint256",
             "internalType": "uint256"
+          },
+          {
+            "name": "devLock",
+            "type": "tuple",
+            "internalType": "struct DevLock",
+            "components": [
+              {
+                "name": "lockBps",
+                "type": "uint16",
+                "internalType": "uint16"
+              },
+              {
+                "name": "firstUnlockAfter",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "interval",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "count",
+                "type": "uint16",
+                "internalType": "uint16"
+              }
+            ]
           },
           {
             "name": "maxSeedQuote",
@@ -821,8 +875,8 @@
       },
       {
         "name": "alloc",
-        "type": "uint16[5]",
-        "internalType": "uint16[5]"
+        "type": "uint16[4]",
+        "internalType": "uint16[4]"
       }
     ],
     "outputs": [
@@ -963,7 +1017,7 @@
             "internalType": "address"
           },
           {
-            "name": "lockVault",
+            "name": "vestingVault",
             "type": "address",
             "internalType": "address"
           },
@@ -1080,9 +1134,9 @@
       },
       {
         "name": "alloc",
-        "type": "uint16[5]",
+        "type": "uint16[4]",
         "indexed": false,
-        "internalType": "uint16[5]"
+        "internalType": "uint16[4]"
       },
       {
         "name": "treasuryBps",
@@ -1219,7 +1273,7 @@
             "internalType": "address"
           },
           {
-            "name": "lockVault",
+            "name": "vestingVault",
             "type": "address",
             "internalType": "address"
           },
@@ -1256,6 +1310,11 @@
   },
   {
     "type": "error",
+    "name": "BadDevLock",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "BadSplitLength",
     "inputs": [
       {
@@ -1288,6 +1347,11 @@
   },
   {
     "type": "error",
+    "name": "DevLockWithoutBuy",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "DividendShareNotExact",
     "inputs": []
   },
@@ -1308,6 +1372,17 @@
     "inputs": [
       {
         "name": "origin",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "DuplicateWiredAddress",
+    "inputs": [
+      {
+        "name": "addr",
         "type": "address",
         "internalType": "address"
       }
@@ -1407,6 +1482,17 @@
         "name": "addr",
         "type": "address",
         "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "SafeCastOverflowedUintToInt",
+    "inputs": [
+      {
+        "name": "value",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ]
   },

@@ -22,8 +22,8 @@
     "outputs": [
       {
         "name": "",
-        "type": "uint16[5]",
-        "internalType": "uint16[5]"
+        "type": "uint16[4]",
+        "internalType": "uint16[4]"
       }
     ],
     "stateMutability": "view"
@@ -74,8 +74,8 @@
           },
           {
             "name": "alloc",
-            "type": "uint16[5]",
-            "internalType": "uint16[5]"
+            "type": "uint16[4]",
+            "internalType": "uint16[4]"
           },
           {
             "name": "minCrankRaw",
@@ -953,9 +953,9 @@
       },
       {
         "name": "alloc",
-        "type": "uint16[5]",
+        "type": "uint16[4]",
         "indexed": false,
-        "internalType": "uint16[5]"
+        "internalType": "uint16[4]"
       },
       {
         "name": "minCrankRaw",
