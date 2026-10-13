@@ -68,7 +68,9 @@ regenerated. Not pushed; no PR.
   treatment of `LockDeferred` (the vault is being redesigned).
 - **Prediction regeneration:** the predicted addresses, the committed `.anvil` bundles and `.md` sidecars
   (`docs/portal9/deploy/portal9-safe-bundle-*.anvil.*`), the rehearsal log and the SafeTx anchor sheet are
-  address-dependent and are **pending regeneration** (they still show the pre-D1 bundle: 27 calls, 5 quotes).
+  address-dependent and are **pending regeneration** (they still show the pre-D1 bundle: 27 calls, 5 quotes). **Done for
+  the local `.anvil` set on 2026-10-12, session (ad)** (`91e262cc`: 31 calls, 7 quotes, 9 canary launches; the anvil
+  anchor sheets `portal9-safe-tx-anchors{,-canary}.anvil.json`); the production files are deploy-day work.
 - **ArgusV6DeployScripts.t.sol and IA3DeployChecks.t.sol on a larger machine:** both were updated for I2, PRICE-1, I6,
   I9b and DEPLOY-11 (seven quotes, nine launches, the new measured-pin cases, the TEST-ONLY creation overrides, the
   offline roll to `measuredAtBlock`, the quoted canary buy) but not run here (memory).

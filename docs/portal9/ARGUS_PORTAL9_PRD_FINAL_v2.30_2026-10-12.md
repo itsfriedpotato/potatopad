@@ -808,7 +808,7 @@ vault): I1 vault guards, I8c, lock terms", and the design notes that their defin
 | Tests | vault 41 (+3 in V4); p1d 67 (+8 dev lock); full line 35; IA3DeployChecks 59 / 59; ArgusV6DeployScripts 8 / 8; eventscan 45; total forge **794 passed, 0 failed** | (y), (z) |
 
 **D. Open after v2.30** (each with its owner; nothing here is decided).
-- **C1, regeneration (the dev team, then M).** The predicted addresses (17 line contracts + the Portal; the committed
+- **C1, regeneration (the dev team, then M).** **Local half done (2026-10-12, session (ad)):** the `.anvil` predictions, bundles, anchor sheets and the full local rehearsal (`91e262cc`, `e53a1f68`; runbook §9 (V5)); the production files and M's config-hash approval (DEPLOY-15) remain. The predicted addresses (17 line contracts + the Portal; the committed
   `.anvil` predicted file still names `lockVault` and is refused until regenerated), the `.anvil` bundles and
   sidecars, the SafeTx anchor sheet, the rehearsal fixture and log; then verify_batch's three stale tests pass; M
   approves the changed config hash (DEPLOY-15). The v2.30 NatSpec edit moved the CBOR metadata, so the init-code hashes
