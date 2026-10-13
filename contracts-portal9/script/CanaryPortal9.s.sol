@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {console2} from "forge-std/Script.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IPoolManager} from "v4-core/interfaces/IPoolManager.sol";
 import {IHooks} from "v4-core/interfaces/IHooks.sol";
@@ -26,6 +27,13 @@ import {HookSaltMiner} from "./HookSaltMiner.sol";
 import {Portal9ArcConstants} from "./Portal9ArcConstants.sol";
 import {Portal9Cfg, Portal9Line} from "./Portal9DeployBase.sol";
 import {Portal9Bundles, SafeTx} from "./Portal9SafeBundle.s.sol";
+
+/// @dev Audit round 2 R2-T-2: the launch's block and time, as the launch's hook recorded them (`beforeInitialize`, inside
+///      the launch transaction).
+interface IHookLaunchView {
+    function launchedAt() external view returns (uint40);
+    function checkpoint() external view returns (int24 openTick, int24 refTick, uint256 tickBlock, uint256 launchBlock);
+}
 
 interface IPermit2Allowance {
     function approve(address token, address spender, uint160 amount, uint48 expiration) external;
@@ -93,28 +101,73 @@ abstract contract Portal9Canary is Portal9Bundles {
         return keccak256(bytes(name)) == keccak256(bytes(DEV_LOCK_QUOTE));
     }
 
-    /// @notice The dev-lock canary's lock (V5): the vault holds exactly ONE lock of `token` for `beneficiary` (the Safe),
-    ///         with the canary's schedule (`firstUnlock` = `lockedAt` + 1 day, 7 daily tranches). Refuses otherwise.
-    function _devLockOf(Portal9Line memory l, address beneficiary, address token)
+    /// @notice The dev-lock canary's lock (V5; audit round 2 R2-T-2). The vault is permissionless (R-VV-2): anyone who holds
+    ///         1 raw unit of the canary token can lock it for the Safe, so neither a lock of the token for the Safe nor
+    ///         their number proves anything. The canary's lock is the one the PORTAL deposited, in the launch's own
+    ///         block: the vault's `Locked` logs in the hook's `launchBlock` (`vm.eth_getLogs`, the fork's RPC) with
+    ///         depositor = the Portal, the token and the beneficiary. Exactly one must exist (`_devLockIn`); every other
+    ///         lock of the token for the Safe changes nothing (`_otherLocksOf` counts them for the status line).
+    function _devLockOf(Portal9Line memory l, ArgusV6Portal portal, address beneficiary, address token)
         internal
         view
         returns (uint256 id, IArgusV6VestingVault.Lock memory k)
     {
-        IArgusV6VestingVault v = IArgusV6VestingVault(l.vestingVault);
-        (uint256[] memory ids, IArgusV6VestingVault.Lock[] memory r,) =
-            v.locksOf(beneficiary, 0, v.lockCountOf(beneficiary));
+        IHookLaunchView h = IHookLaunchView(portal.launches(token).hook);
+        (,,, uint256 launchBlock) = h.checkpoint();
+        Vm.EthGetLogs[] memory logs = vm.eth_getLogs(launchBlock, launchBlock, l.vestingVault, new bytes32[](0));
+        return _devLockIn(l.vestingVault, address(portal), beneficiary, token, h.launchedAt(), logs);
+    }
+
+    /// @notice R2-T-2, the rule over the launch block's vault logs (testable without an RPC): exactly one `Locked` of
+    ///         `token` for `beneficiary` whose depositor is `portal`, and its `getLock` carries the canary's schedule
+    ///         from the launch (`lockedAt` = the launch's time, `firstUnlock` = `lockedAt` + 1 day, 7 daily tranches).
+    ///         Refuses otherwise; two Portal-deposited locks are a refusal too (the Portal makes one per launch).
+    function _devLockIn(
+        address vault,
+        address portal,
+        address beneficiary,
+        address token,
+        uint256 launchedAt,
+        Vm.EthGetLogs[] memory logs
+    ) internal view returns (uint256 id, IArgusV6VestingVault.Lock memory k) {
         uint256 n;
-        for (uint256 i; i < ids.length; ++i) {
-            if (r[i].token != token) continue;
-            (id, k) = (ids[i], r[i]);
+        for (uint256 i; i < logs.length; ++i) {
+            Vm.EthGetLogs memory lg = logs[i];
+            if (lg.removed || lg.emitter != vault || lg.topics.length != 4) continue;
+            if (lg.topics[0] != IArgusV6VestingVault.Locked.selector) continue;
+            if (lg.topics[2] != bytes32(uint256(uint160(token))) || lg.topics[3] != bytes32(uint256(uint160(beneficiary)))) {
+                continue;
+            }
+            if (abi.decode(lg.data, (address)) != portal) continue; // a third party's lock: not the dev lock
+            id = uint256(lg.topics[1]);
             ++n;
         }
-        require(n == 1, "Portal9 canary: the vault does not hold exactly one dev lock of the dev-lock canary for the Safe");
         require(
-            k.beneficiary == beneficiary && k.interval == DEV_LOCK_INTERVAL && k.count == DEV_LOCK_COUNT
-                && k.firstUnlock == k.lockedAt + DEV_LOCK_FIRST_UNLOCK_AFTER,
+            n == 1,
+            "Portal9 canary: the launch block does not hold exactly one Portal-deposited lock of the dev-lock canary for the Safe"
+        );
+        k = IArgusV6VestingVault(vault).getLock(id);
+        require(
+            k.token == token && k.beneficiary == beneficiary && k.lockedAt == launchedAt && k.interval == DEV_LOCK_INTERVAL
+                && k.count == DEV_LOCK_COUNT && k.firstUnlock == k.lockedAt + DEV_LOCK_FIRST_UNLOCK_AFTER,
             "Portal9 canary: the dev-lock canary's lock is not the canary's schedule"
         );
+    }
+
+    /// @notice R2-T-2: the other locks of `token` for `beneficiary` (third parties'; ignored, counted for the status line).
+    function _otherLocksOf(address vault, address beneficiary, address token, uint256 devLockId)
+        internal
+        view
+        returns (uint256 n)
+    {
+        IArgusV6VestingVault v = IArgusV6VestingVault(vault);
+        uint256 total = v.lockCountOf(beneficiary);
+        for (uint256 off; off < total; off += 200) {
+            (uint256[] memory ids, IArgusV6VestingVault.Lock[] memory r,) = v.locksOf(beneficiary, off, 200);
+            for (uint256 i; i < ids.length; ++i) {
+                if (r[i].token == token && ids[i] != devLockId) ++n;
+            }
+        }
     }
 
     /// @notice The dev-lock canary's opening buy in raw quote units (0 for every other canary launch).
@@ -730,8 +783,9 @@ contract CanaryPortal9Trade is Portal9Canary {
 ///        tick and the lane budgets, and `PORTAL9_CANARY_TOKEN <name> <token> <creator of record> <payee>` (the dry-runs
 ///        read the tokens from it). Prints `PORTAL9_CANARY_CONVERGED <n>/<total>`. `CANARY_CREATOR` = the Safe.
 ///        V5: for the dev-lock canary, `PORTAL9_CANARY_DEVLOCK <name> <token> <lock id> <amount> <released>
-///        <firstUnlock>` after checking the vault holds exactly one lock of that token for the Safe, with the canary's
-///        schedule (`_devLockOf`; refuses otherwise).
+///        <firstUnlock>` after checking that the launch block holds exactly one Portal-deposited lock of that token for
+///        the Safe, with the canary's schedule (`_devLockOf`, audit round 2 R2-T-2; refuses otherwise), then
+///        `PORTAL9_CANARY_OTHER_LOCKS <name> <n>`: other locks of the token for the Safe (third parties'; ignored).
 contract CanaryPortal9Status is Portal9Canary {
     function run() external view {
         (Portal9Cfg memory c, Portal9Line memory l, ArgusV6Portal portal) = _ctx();
@@ -755,7 +809,7 @@ contract CanaryPortal9Status is Portal9Canary {
                     vm.toString(reg.payeesOf(token)[0])
                 )
             );
-            if (_isDevLockCanary(names[i])) _logDevLock(l, creator, names[i], token);
+            if (_isDevLockCanary(names[i])) _logDevLock(l, portal, creator, names[i], token);
             (bool ok, int24 ref, int24 tick) = _converged(c, portal, token);
             if (ok) ++n;
             IArgusV6Escrow e = IArgusV6Escrow(portal.launches(token).escrow);
@@ -779,8 +833,11 @@ contract CanaryPortal9Status is Portal9Canary {
         console2.log(string.concat("PORTAL9_CANARY_CONVERGED ", vm.toString(n), "/", vm.toString(q.length)));
     }
 
-    function _logDevLock(Portal9Line memory l, address creator, string memory name, address token) internal view {
-        (uint256 id, IArgusV6VestingVault.Lock memory k) = _devLockOf(l, creator, token);
+    function _logDevLock(Portal9Line memory l, ArgusV6Portal portal, address creator, string memory name, address token)
+        internal
+        view
+    {
+        (uint256 id, IArgusV6VestingVault.Lock memory k) = _devLockOf(l, portal, creator, token);
         console2.log(
             string.concat(
                 "PORTAL9_CANARY_DEVLOCK ",
@@ -795,6 +852,14 @@ contract CanaryPortal9Status is Portal9Canary {
                 vm.toString(uint256(k.released)),
                 " ",
                 vm.toString(uint256(k.firstUnlock))
+            )
+        );
+        console2.log(
+            string.concat(
+                "PORTAL9_CANARY_OTHER_LOCKS ",
+                name,
+                " ",
+                vm.toString(_otherLocksOf(l.vestingVault, creator, token, id))
             )
         );
     }

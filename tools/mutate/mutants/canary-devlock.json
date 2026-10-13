@@ -1,0 +1,81 @@
+{
+ "contract": "Audit round 2 R2-T-2 (2026-10-13): CanaryPortal9Status's dev-lock rule (script/CanaryPortal9.s.sol `_devLockIn`): the EURC canary's lock is the one the Portal deposited in the launch block, with the canary's schedule. One mutant per guard.",
+ "file": "script/CanaryPortal9.s.sol",
+ "tests": [
+  "test/deploy/CanaryDevLock.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "CD1",
+   "desc": "R2-T-2: the depositor is not read (a stranger's lock of the canary token for the Safe counts)",
+   "find": "            if (abi.decode(lg.data, (address)) != portal) continue; // a third party's lock: not the dev lock\n",
+   "replace": "\n"
+  },
+  {
+   "id": "CD2",
+   "desc": "R2-T-2: two Portal-deposited locks admitted (the last one is taken)",
+   "find": "            n == 1,\n            \"Portal9 canary: the launch block does not hold exactly one",
+   "replace": "            n >= 1,\n            \"Portal9 canary: the launch block does not hold exactly one"
+  },
+  {
+   "id": "CD3",
+   "desc": "R2-T-2: a Locked log from another emitter than the vault counts",
+   "find": "            if (lg.removed || lg.emitter != vault || lg.topics.length != 4) continue;",
+   "replace": "            if (lg.removed || lg.topics.length != 4) continue;"
+  },
+  {
+   "id": "CD4",
+   "desc": "R2-T-2: a removed (reorged-out) log counts",
+   "find": "            if (lg.removed || lg.emitter != vault || lg.topics.length != 4) continue;",
+   "replace": "            if (lg.emitter != vault || lg.topics.length != 4) continue;"
+  },
+  {
+   "id": "CD5",
+   "desc": "R2-T-2: a log with too few topics is not skipped",
+   "find": "            if (lg.removed || lg.emitter != vault || lg.topics.length != 4) continue;",
+   "replace": "            if (lg.removed || lg.emitter != vault) continue;"
+  },
+  {
+   "id": "CD6",
+   "desc": "R2-T-2: another vault event (not Locked) counts",
+   "find": "            if (lg.topics[0] != IArgusV6VestingVault.Locked.selector) continue;\n",
+   "replace": "\n"
+  },
+  {
+   "id": "CD7",
+   "desc": "R2-T-2: a Portal-deposited lock of another token counts",
+   "find": "            if (lg.topics[2] != bytes32(uint256(uint160(token))) || lg.topics[3] != bytes32(uint256(uint160(beneficiary)))) {",
+   "replace": "            if (lg.topics[3] != bytes32(uint256(uint160(beneficiary)))) {"
+  },
+  {
+   "id": "CD8",
+   "desc": "R2-T-2: a Portal-deposited lock for another beneficiary counts",
+   "find": "            if (lg.topics[2] != bytes32(uint256(uint160(token))) || lg.topics[3] != bytes32(uint256(uint160(beneficiary)))) {",
+   "replace": "            if (lg.topics[2] != bytes32(uint256(uint160(token)))) {"
+  },
+  {
+   "id": "CD9",
+   "desc": "R2-T-2: the lock's lockedAt is not the launch's time",
+   "find": "k.beneficiary == beneficiary && k.lockedAt == launchedAt && k.interval == DEV_LOCK_INTERVAL",
+   "replace": "k.beneficiary == beneficiary && k.interval == DEV_LOCK_INTERVAL"
+  },
+  {
+   "id": "CD10",
+   "desc": "R2-T-2: the first tranche (firstUnlock = lockedAt + 1 day) is not checked",
+   "find": "                && k.count == DEV_LOCK_COUNT && k.firstUnlock == k.lockedAt + DEV_LOCK_FIRST_UNLOCK_AFTER,",
+   "replace": "                && k.count == DEV_LOCK_COUNT,"
+  },
+  {
+   "id": "CD11",
+   "desc": "R2-T-2: the interval is not checked",
+   "find": "k.lockedAt == launchedAt && k.interval == DEV_LOCK_INTERVAL",
+   "replace": "k.lockedAt == launchedAt"
+  },
+  {
+   "id": "CD12",
+   "desc": "R2-T-2: the tranche count is not checked",
+   "find": "                && k.count == DEV_LOCK_COUNT && k.firstUnlock",
+   "replace": "                && k.firstUnlock"
+  }
+ ]
+}

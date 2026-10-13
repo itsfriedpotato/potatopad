@@ -2,7 +2,7 @@
 pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
-import {Vm} from "forge-std/Vm.sol";
+import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ArgusV6Portal} from "../../../src/ArgusV6Portal.sol";
 import {ArgusV6LineControl} from "../../../src/ArgusV6LineControl.sol";
@@ -20,7 +20,7 @@ import {ArgusV6LaneExecutor} from "../../../src/ArgusV6LaneExecutor.sol";
 import {ArgusV6CreatorRegistry} from "../../../src/ArgusV6CreatorRegistry.sol";
 import {IArgusV6Escrow} from "../../../src/interfaces/IArgusV6Escrow.sol";
 import {LaunchParams, LaunchRecord, PayoutMode, Lane} from "../../../src/types/ArgusV6Types.sol";
-import {Portal9Canary} from "../../../script/CanaryPortal9.s.sol";
+import {Portal9Canary, IHookLaunchView} from "../../../script/CanaryPortal9.s.sol";
 import {HookSaltMiner} from "../../../script/HookSaltMiner.sol";
 import {Portal9Cfg, Portal9Line} from "../../../script/Portal9DeployBase.sol";
 import {Portal9PortalStage} from "../../../script/Portal9PortalStage.sol";
@@ -104,12 +104,20 @@ contract Portal9CanaryHarness is Portal9Canary {
         return _isDevLockCanary(name);
     }
 
-    function devLockOf(Portal9Line memory l, address beneficiary, address token)
+    /// @dev Audit round 2 R2-T-2: the status script's rule (`_devLockIn`) over the launch transaction's recorded logs.
+    ///      This suite's launches run in-process, so the fork's RPC has no `Locked` log for `_devLockOf`'s
+    ///      `vm.eth_getLogs` of the launch block; the rehearsal runs `_devLockOf` itself against its anvil.
+    function devLockIn(Portal9Line memory l, address portal, address beneficiary, address token, Vm.Log[] memory got)
         external
         view
         returns (uint256 id, IArgusV6VestingVault.Lock memory k)
     {
-        return _devLockOf(l, beneficiary, token);
+        Vm.EthGetLogs[] memory logs = new Vm.EthGetLogs[](got.length);
+        for (uint256 i; i < got.length; ++i) {
+            logs[i] = VmSafe.EthGetLogs(got[i].emitter, got[i].topics, got[i].data, 0, uint64(block.number), 0, 0, i, false);
+        }
+        uint256 at = IHookLaunchView(ArgusV6Portal(portal).launches(token).hook).launchedAt();
+        return _devLockIn(l.vestingVault, portal, beneficiary, token, at, logs);
     }
 
     function claimTxs(ArgusV6Portal portal, address safe, address[] memory q, string[] memory names)
@@ -916,7 +924,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
     /// @dev V5: one canary transaction's dev-lock evidence. The dev-lock canary (EURC): its launch's params carry the
     ///      opening buy, the Safe as recipient, the partial lock and minTokensOut = DEPLOY-11's `_minOut` of the full
     ///      output; exactly one `Locked` from the vault (the Portal the depositor, the Safe the beneficiary, half the
-    ///      `OpeningBuy` output, the canary's schedule from inclusion); `getLock` and `_devLockOf` agree; the vault holds
+    ///      `OpeningBuy` output, the canary's schedule from inclusion); `getLock` and `_devLockIn` agree; the vault holds
     ///      the locked half, the Safe the liquid half. Any other canary: no opening buy and no `Locked`.
     function _assertDevLock(
         Portal9CanaryHarness k,
@@ -942,7 +950,9 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         assertEq(p.devLock.interval, 1 days, "daily tranches");
         assertEq(p.devLock.count, 7, "7 tranches");
         assertEq(p.minTokensOut, out * 9_900 / 10_000, "DEPLOY-11: the dry-run quote less 1% (the quote is exact)");
-        _assertDevLockHoldings(k, l, token, id, out);
+        _assertDevLockHoldings(l, token, id, out);
+        (uint256 id2,) = k.devLockIn(l, portal, testSafe, token, logs); // the status script's rule (R2-T-2) agrees
+        assertEq(id2, id, "the status script's dev lock");
     }
 
     /// @dev The canary batch's `Portal.launch` call, decoded.
@@ -988,7 +998,7 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
     }
 
     /// @dev `getLock` and the balances: locked = floor(out x 5,000 / 10,000) in the vault, the rest liquid to the Safe.
-    function _assertDevLockHoldings(Portal9CanaryHarness k, Portal9Line memory l, address token, uint256 id, uint256 out)
+    function _assertDevLockHoldings(Portal9Line memory l, address token, uint256 id, uint256 out)
         internal
         view
     {
@@ -1000,8 +1010,6 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
         assertEq(IERC20(token).balanceOf(testSafe), out - r.amount, "the rest liquid to the Safe");
         assertEq(IERC20(token).balanceOf(l.vestingVault), r.amount, "the vault holds the locked half");
         assertEq(IArgusV6VestingVault(l.vestingVault).lockedTotal(token), r.amount);
-        (uint256 id2,) = k.devLockOf(l, testSafe, token); // the status script's check passes
-        assertEq(id2, id);
     }
 
     /// @dev IA3-005 on Arc's real Safe v1.4.1 contracts (the offline one-per-refusal tests: test/ia/IA3DeployChecks).
