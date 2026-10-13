@@ -202,7 +202,7 @@ def encode_log(block, role, name, args, log_index, tx_index=0):
             data.append(p)
     blob = abi.encode([p["tree"] for p in data], [args[p["name"]] for p in data])
     return {"address": C[role], "topics": topics, "data": "0x" + blob.hex(), "blockNumber": hex(block),
-            "blockHash": "0x" + keccak256(str(block).encode()).hex(),
+            "blockHash": block_hash(block),
             "transactionHash": "0x" + keccak256(f"{block}:{tx_index}".encode()).hex(),
             "transactionIndex": hex(tx_index), "logIndex": hex(log_index), "removed": False}
 
@@ -216,13 +216,24 @@ def to_logs(events):
     return out
 
 
-class FakeChain:
-    """A transport serving eth_chainId / eth_blockNumber / eth_getLogs from fixture logs."""
+def block_hash(block):
+    return "0x" + keccak256(str(block).encode()).hex()
 
-    def __init__(self, logs, head=10_000, max_range=1000, chain=CHAIN_HEX, rate_limit_first=0, duplicate=False):
+
+def block_time(block):
+    """The fixture chain's block timestamps: the EURC canary's dev lock (block 401) is at DEV_AT."""
+    return DEV_AT + (block - 401)
+
+
+class FakeChain:
+    """A transport serving eth_chainId / eth_blockNumber / eth_getLogs / eth_getBlockByNumber from fixture logs."""
+
+    def __init__(self, logs, head=10_000, max_range=1000, chain=CHAIN_HEX, rate_limit_first=0, duplicate=False,
+                 drop=None):
         self.logs, self.head, self.max_range, self.chain = logs, head, max_range, chain
         self.rate_limit_left = rate_limit_first
         self.duplicate = duplicate
+        self.drop = drop  # R2-T-9: a callable (from, to, n) -> logs to leave out of the n-th eth_getLogs answer
         self.calls = []
 
     def __call__(self, url, body, timeout):
@@ -245,9 +256,17 @@ class FakeChain:
                                                f"blocks is {self.max_range}"}}).encode()
             addrs = {x.lower() for x in q["address"]}
             got = [lg for lg in self.logs if frm <= int(lg["blockNumber"], 16) <= to and lg["address"] in addrs]
+            if self.drop:
+                n = sum(1 for c in self.calls if c[0] == "eth_getLogs")
+                gone = self.drop(frm, to, n)
+                got = [lg for lg in got if lg not in gone]
             if self.duplicate:
                 got = got + got
             return 200, json.dumps({"jsonrpc": "2.0", "id": 1, "result": got}).encode()
+        if m == "eth_getBlockByNumber":
+            n = int(params[0], 16)
+            return 200, json.dumps({"jsonrpc": "2.0", "id": 1, "result": {
+                "number": hex(n), "hash": block_hash(n), "timestamp": hex(block_time(n))}}).encode()
         return 200, json.dumps({"jsonrpc": "2.0", "id": 1, "error": {"code": -32601, "message": "nope"}}).encode()
 
 
@@ -584,6 +603,216 @@ class TestDevLock(unittest.TestCase):
         self.assertNotIn("Launched", srcs.contract_events("ArgusV6Portal"))  # not without its delegate
         with self.assertRaises(SolParseError):
             srcs.contract_events("ArgusV6Portal", ["ArgusV6Token"])  # a delegate must be a library
+
+
+STRANGER, JUNK = a("ba"), a("cc")  # audit round 2: any wallet, and a token it deployed itself
+
+
+def stranger_lock(blk, tok, amount, lock_id=2, beneficiary=None):
+    return (blk, "VestingVault", "Locked", {"id": lock_id, "token": tok, "beneficiary": beneficiary or STRANGER,
+                                            "depositor": STRANGER, "amount": amount, "firstUnlock": 10 ** 9,
+                                            "interval": 0, "count": 1})
+
+
+def run_multi(chains, events=None, stage="final", frm=1, to=1000, chunk=1000):
+    """eventscan.run against several official endpoints, each served by its own FakeChain (url -> chain)."""
+    logs = to_logs(events if events is not None else all_events(stage))
+    for c in chains.values():
+        c.logs = logs if c.logs is None else c.logs
+    lines = []
+    report = os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-eventscan-test-report.json")
+    argv = ["--from-block", str(frm), "--to-block", str(to), "--stage", stage, "--config", CONFIG, "--predicted",
+            PREDICTED, "--chunk", str(chunk), "--report", report]
+    for u in chains:
+        argv += ["--rpc-url", u]
+    code = eventscan.run(eventscan.parse_args(argv), transport=lambda u, b, t: chains[u](u, b, t),
+                         sleep=lambda s: None, log=lines.append)
+    with open(report) as f:
+        return code, json.load(f), lines
+
+
+OFFICIAL_1, OFFICIAL_2 = "https://rpc.mainnet.arc.io", "https://rpc.drpc.mainnet.arc.io"
+
+
+class TestR2ThirdPartyLocks(unittest.TestCase):
+    """Audit round 2 R2-T-1: the vault is permissionless, so only a Portal-deposited Locked is compared; any other is
+    third-party activity, reported and never a difference, at --stage configured and final."""
+
+    def test_R2_T_1_stranger_lock_of_an_unrelated_token_is_activity(self):
+        for stage in ("final", "configured"):
+            code, rep, lines, _ = run(events=all_events(stage) + [stranger_lock(650, JUNK, 1)], stage=stage)
+            self.assertEqual((code, rep["differences"]), (0, []), (stage, lines))
+            self.assertEqual([(x["token"], x["depositor"], x["amount"]) for x in rep["thirdPartyLocks"]],
+                             [(JUNK, STRANGER, 1)])
+            self.assertTrue(any(ln.startswith("third-party lock (activity, not compared): id 2 token " + JUNK)
+                                for ln in lines), lines)
+            self.assertIn("Portal9 eventscan CLEAN", lines)
+
+    def test_R2_T_1_stranger_lock_of_the_canary_token_for_the_safe_is_activity(self):
+        for stage in ("final", "configured"):
+            ev = stranger_lock(650, EURC_TOKEN, 1, beneficiary=SAFE)  # 1 raw unit of the EURC canary, for the Safe
+            code, rep, lines, _ = run(events=all_events(stage) + [ev], stage=stage)
+            self.assertEqual((code, rep["differences"]), (0, []), (stage, lines))
+            self.assertEqual(len(rep["thirdPartyLocks"]), 1)
+            self.assertEqual(rep["thirdPartyLocks"][0]["beneficiary"], SAFE)
+
+    def test_R2_T_1_a_portal_lock_that_differs_still_fails(self):
+        changed = [e for e in all_events() if e[2] not in ("Locked", "OpeningBuy")] + \
+            dev_lock_events(401, EURC_TOKEN, amount=DEV_OUT // 2 - 1)
+        code, rep, _, _ = run(events=changed)
+        self.assertEqual((code, kinds(rep)), (1, [("CHANGED", "devLocks")]))
+        self.assertEqual(rep["thirdPartyLocks"], [])
+        code, rep, _, _ = run(events=all_events() + dev_lock_events(650, JUNK, lock_id=2)[:1])  # the Portal, junk
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "devLocks")]))
+        self.assertIn("Portal-deposited lock other than", rep["differences"][0]["note"])
+        code, rep, _, _ = run(events=all_events("configured") + dev_lock_events(650, JUNK)[:1], stage="configured")
+        self.assertEqual((code, kinds(rep)), (1, [("EXTRA", "devLocks")]))
+        self.assertIn("no Portal-deposited lock", rep["differences"][0]["note"])
+
+    def test_R2_T_1_the_audit_proof_shape_is_now_clean(self):
+        """The finding's proof (a stranger's 1-wei lock of a self-deployed token), at final and configured."""
+        junk = (650, "VestingVault", "Locked", {"id": 2, "token": JUNK, "beneficiary": STRANGER,
+                                                "depositor": STRANGER, "amount": 1, "firstUnlock": 10 ** 9,
+                                                "interval": 0, "count": 1})
+        for stage, base in (("final", all_events()), ("configured", all_events("configured"))):
+            code, rep, lines, _ = run(events=base + [junk], stage=stage)
+            self.assertEqual((code, kinds(rep)), (0, []), (stage, lines[-1]))
+
+    def test_R2_T_1_the_canary_lock_and_a_planted_one_in_the_same_block(self):
+        """A stranger's lock of the canary token for the Safe, in the dev lock's own block, with the canary's
+        schedule and amount: still third-party (depositor), the dev lock still matches."""
+        ev = (401, "VestingVault", "Locked", {"id": 2, "token": EURC_TOKEN, "beneficiary": SAFE, "depositor": STRANGER,
+                                              "amount": DEV_OUT // 2, "firstUnlock": DEV_AT + 86400,
+                                              "interval": 86400, "count": 7})
+        code, rep, lines, _ = run(events=all_events() + [ev])
+        self.assertEqual((code, rep["differences"]), (0, []), lines)
+        self.assertEqual([x["id"] for x in rep["thirdPartyLocks"]], [2])
+
+
+class TestR2EndpointsAndSchedule(unittest.TestCase):
+    """Audit round 2 R2-T-9: a lagging or short endpoint is refused; the canary lock's firstUnlock is checked."""
+
+    def test_R2_T_9_first_unlock_is_checked(self):
+        for delta in (1, -1, 86400):
+            ev = dev_lock_events(401, EURC_TOKEN)
+            ev[0][3]["firstUnlock"] += delta
+            code, rep, _, _ = run(events=[e for e in all_events() if e[2] not in ("Locked", "OpeningBuy")] + ev)
+            self.assertEqual((code, kinds(rep)), (1, [("CHANGED", "devLocks")]), delta)
+            d = rep["differences"][0]
+            self.assertEqual(d["expected"]["firstUnlock"], DEV_AT + 86400)
+            self.assertEqual(d["actual"]["firstUnlock"], DEV_AT + 86400 + delta)
+        code, rep, _, chain = run()
+        self.assertEqual(rep["state"]["devLocks"][0]["blockTimestamp"], DEV_AT)
+        self.assertEqual([p for m, p in chain.calls if m == "eth_getBlockByNumber"], [[hex(401), False]])
+
+    def test_R2_T_9_single_field_changes(self):
+        base = [e for e in all_events() if e[2] not in ("Locked", "OpeningBuy")]
+        for field, value in (("interval", 2 * 86400), ("count", 6)):
+            ev = dev_lock_events(401, EURC_TOKEN)
+            ev[0][3][field] = value
+            code, rep, _, _ = run(events=base + ev)
+            self.assertEqual((code, kinds(rep)), (1, [("CHANGED", "devLocks")]), field)
+            d = rep["differences"][0]
+            self.assertEqual([k for k in d["expected"] if d["expected"][k] != d["actual"].get(k)], [field])
+        ev = dev_lock_events(401, EURC_TOKEN)
+        ev[1][3]["recipient"] = a("66")  # the opening buy's recipient alone
+        code, rep, _, _ = run(events=base + ev)
+        self.assertEqual((code, kinds(rep)), (1, [("CHANGED", "devLocks")]))
+        self.assertEqual(rep["differences"][0]["key"], "EURC.openingBuyRecipient")
+        ev = dev_lock_events(401, EURC_TOKEN)
+        ev[0][3]["depositor"] = STRANGER  # the depositor alone: no Portal dev lock, and a third-party lock
+        code, rep, _, _ = run(events=base + ev)
+        self.assertEqual((code, kinds(rep)), (1, [("MISSING", "devLocks")]))
+        self.assertEqual(len(rep["thirdPartyLocks"]), 1)
+
+    def test_R2_T_9_block_hash_must_match(self):
+        chain = FakeChain(to_logs(all_events()))
+        orig = chain.__call__
+
+        class Forked(FakeChain):
+            def __call__(self, url, body, timeout):
+                st, raw = orig(url, body, timeout)
+                if json.loads(body)["method"] == "eth_getBlockByNumber":
+                    r = json.loads(raw)
+                    r["result"]["hash"] = "0x" + "ee" * 32
+                    raw = json.dumps(r).encode()
+                return st, raw
+        with self.assertRaises(scan.RpcError):
+            run(chain=Forked(chain.logs))
+
+    def test_R2_T_9_lagging_endpoint_refused(self):
+        with self.assertRaises(scan.RpcError) as cm:
+            run(chain=FakeChain(to_logs(all_events()), head=999), to=1000)
+        self.assertIn("below --to-block 1000", str(cm.exception))
+        lagging = FakeChain(None, head=999)
+        code, rep, lines = run_multi({OFFICIAL_1: lagging, OFFICIAL_2: FakeChain(None)})
+        self.assertEqual((code, rep["differences"]), (0, []), lines)
+        self.assertEqual(rep["endpoints"], ["rpc.drpc.mainnet.arc.io"])
+        self.assertTrue(any("DROPPED, its head 999 is below --to-block 1000" in ln for ln in lines), lines)
+        self.assertEqual([m for m, _ in lagging.calls if m == "eth_getLogs"], [])
+
+    def test_R2_T_9_short_answer_refused_against_the_second_endpoint(self):
+        logs = to_logs(all_events())
+        locked = [lg for lg in logs if lg["address"] == C["VestingVault"]]
+        short = FakeChain(None, drop=lambda frm, to, n: locked)  # a capped answer: the dev lock is missing
+        code, rep, lines = run_multi({OFFICIAL_1: short, OFFICIAL_2: FakeChain(None)})
+        self.assertEqual((code, rep["differences"]), (0, []), lines)
+        self.assertEqual(rep["logs"]["total"], len(all_events()))
+        self.assertEqual(rep["endpoints"], ["rpc.drpc.mainnet.arc.io"])
+        self.assertEqual(rep["rpc"]["crossChecked"], 1)
+        self.assertTrue(any("DROPPED, it answered 1..1000 with" in ln for ln in lines), lines)
+        # neither answer contains the other: an error (exit 2), never a guess
+        other = [lg for lg in logs if lg["address"] == C["Zap"]]
+        with self.assertRaises(scan.RpcError):
+            run_multi({OFFICIAL_1: FakeChain(None, drop=lambda f, t, n: locked),
+                       OFFICIAL_2: FakeChain(None, drop=lambda f, t, n: other)})
+
+    def test_R2_T_9_an_endpoint_that_serves_no_logs_is_reported_not_trusted(self):
+        class NoLogs(FakeChain):
+            def __call__(self, url, body, timeout):
+                if json.loads(body)["method"] == "eth_getLogs":
+                    return 200, json.dumps({"jsonrpc": "2.0", "id": 1, "error": {
+                        "code": 35, "message": "ranges over 10000 blocks are not supported on free plan"}}).encode()
+                return super().__call__(url, body, timeout)
+        code, rep, lines = run_multi({OFFICIAL_1: FakeChain(None), OFFICIAL_2: NoLogs(None)}, frm=1, to=1001,
+                                     chunk=500)
+        self.assertEqual((code, rep["differences"]), (0, []), lines)
+        self.assertEqual(sum(1 for ln in lines if "not cross-checked by it" in ln), 1)  # asked once, then skipped
+
+    def test_R2_T_9_one_endpoint_rereads_an_empty_chunk(self):
+        evs = all_events()
+        code, rep, lines, chain = run(events=evs, frm=1, to=3000, chunk=1000)  # 1001..3000 have no log
+        self.assertEqual((code, rep["differences"]), (0, []), lines)
+        self.assertEqual(rep["rpc"]["emptyRereads"], 2)
+        ranges = [(int(p[0]["fromBlock"], 16), int(p[0]["toBlock"], 16)) for m, p in chain.calls
+                  if m == "eth_getLogs"]
+        self.assertEqual(ranges, [(1, 1000), (1001, 2000), (1001, 2000), (2001, 3000), (2001, 3000)])
+        # an empty first answer that the re-read contradicts is an error
+        chain = FakeChain(to_logs(evs), drop=lambda frm, to, n: to_logs(evs) if n == 1 else [])
+        with self.assertRaises(scan.RpcError) as cm:
+            run(chain=chain)
+        self.assertIn("answered 1..1000 with no log, then with", str(cm.exception))
+
+    def test_R2_T_9_a_head_that_falls_back_on_the_reread_is_refused(self):
+        """One URL, a load-balanced pool behind it: the node that answers the re-read of an empty chunk is behind."""
+        class Rotating(FakeChain):
+            def __call__(self, url, body, timeout):
+                if json.loads(body)["method"] == "eth_blockNumber":
+                    self.heads = getattr(self, "heads", 0) + 1
+                    self.head = 10_000 if self.heads <= 2 else 1_500
+                return super().__call__(url, body, timeout)
+        with self.assertRaises(scan.RpcError) as cm:
+            run(chain=Rotating(to_logs(all_events())), frm=1, to=3000)
+        self.assertIn("head 1500 is below 2000 on the re-read", str(cm.exception))
+
+    def test_R2_T_10_a_non_list_answer_is_an_rpc_failure(self):
+        class Null(FakeChain):
+            def __call__(self, url, body, timeout):
+                if json.loads(body)["method"] == "eth_getLogs":
+                    return 200, b'{"jsonrpc": "2.0", "id": 1, "result": null}'
+                return super().__call__(url, body, timeout)
+        with self.assertRaises(scan.RpcError):
+            run(chain=Null([]))
 
 
 class TestTableAndCodec(unittest.TestCase):

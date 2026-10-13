@@ -6,7 +6,8 @@ nothing ELSE was added: quotes, venues, readers, DEX factories, baskets and Zap 
 enumerated. Only events show them. This tool replays every log the deployed line emitted over the deploy's block range,
 rebuilds each registry's final state, and compares it with the set the deploy config implies.
 
-READ-ONLY: `eth_chainId`, `eth_blockNumber` and `eth_getLogs` only; no key, no signing, nothing sent.
+READ-ONLY: `eth_chainId`, `eth_blockNumber`, `eth_getLogs` and `eth_getBlockByNumber` (the dev lock's block
+timestamp, R2-T-9) only; no key, no signing, nothing sent.
 Python 3 standard library only.
 
   tools/portal9-eventscan/eventscan.py --dry-run
@@ -55,8 +56,10 @@ DELEGATE_ONLY = {lib for libs in DELEGATES.values() for lib in libs}
 # launch; none is expected before the final unpause. LAUNCH: Portal.Launched, compared per --stage. ACTIVITY: users,
 # keepers and launches; counted, not compared. An event in src that is not classified here is an error, so a new event
 # cannot be skipped silently.
-# DEVLOCK (Vesting vault V5): ArgusV6VestingVault.Locked, compared per --stage (none before the canary; then exactly
-# the dev-lock canary's, `canary_dev_lock`).
+# DEVLOCK (Vesting vault V5): ArgusV6VestingVault.Locked. Audit round 2 R2-T-1: the vault is permissionless (R-VV-2),
+# so only a lock whose depositor is the Portal is compared per --stage (none before the canary; then exactly the
+# dev-lock canary's, `canary_dev_lock`). Every other Locked is a third-party lock: activity, listed in the report and
+# printed, never a difference (anyone can lock any token for anyone; it cannot concern the line).
 REGISTRY, WIRING, ADMIN, LAUNCH, ACTIVITY, DEVLOCK = "registry", "wiring", "admin", "launch", "activity", "devlock"
 CLASSES = {
     "QuoteRegistry": {"QuoteAdmitted": REGISTRY, "QuoteRevokedSet": REGISTRY, "MinCrankRawSet": REGISTRY,
@@ -90,8 +93,9 @@ CLASSES = {
     "PartsFactory": {"PortalSet": WIRING},
     "HookFactory": {"PortalSet": WIRING},
     "Portal": {"Wired": WIRING, "Launched": LAUNCH, "OpeningBuy": ACTIVITY, "SeedBurned": ACTIVITY},
-    # Vesting vault V5: anyone may lock or release (permissionless); the sweeper (the Safe) sweeping surplus is a Safe
-    # action, none expected before the final unpause.
+    # Vesting vault V5: anyone may lock or release (permissionless); a Locked is compared only when the Portal deposited
+    # it (R2-T-1, `compare`); the sweeper (the Safe) sweeping surplus is a Safe action, none expected before the final
+    # unpause.
     "VestingVault": {"Locked": DEVLOCK, "Released": ACTIVITY, "SurplusSwept": ADMIN},
     "UniV3TwapReader": {}, "AeroLiteTwapReader": {}, "UniV4SpotReader": {}, "LaunchMath": {},
 }
@@ -339,6 +343,8 @@ def decode_logs(logs, table, contracts):
         role = by_addr[lg["address"].lower()]
         where = {"contract": role, "address": lg["address"].lower(), "block": int(lg["blockNumber"], 16),
                  "tx": lg["transactionHash"], "logIndex": int(lg["logIndex"], 16)}
+        if lg.get("blockHash"):
+            where["blockHash"] = lg["blockHash"]
         topics = lg.get("topics") or []
         hit = by_topic[role].get(topics[0].lower()) if topics else None
         if not hit:
@@ -386,7 +392,8 @@ def replay(events, defaults):
                 st["openingBuys"].append(dict(ref(e), token=a["token"], recipient=a["recipient"],
                                               tokensOut=a["tokensOut"]))
         elif e["cls"] == DEVLOCK:
-            st["devLocks"].append(dict(ref(e), id=a["id"], token=a["token"], beneficiary=a["beneficiary"],
+            st["devLocks"].append(dict(ref(e), blockHash=e.get("blockHash"), id=a["id"], token=a["token"],
+                                       beneficiary=a["beneficiary"],
                                        depositor=a["depositor"], amount=a["amount"], firstUnlock=a["firstUnlock"],
                                        interval=a["interval"], count=a["count"]))
         elif e["cls"] == ADMIN:
@@ -669,32 +676,37 @@ def compare(exp, st):
         for q in sorted(want - set(seen)):
             d("MISSING", "launches", want_quotes[q]["name"], note="no canary launch on this quote")
 
-    # --- dev locks (Vesting vault V5), per stage: none before the canary; then exactly the dev-lock canary's
+    # --- dev locks (Vesting vault V5), per stage: no Portal-deposited lock before the canary; then exactly the dev-lock
+    # canary's. R2-T-1: only a lock whose depositor is the Portal is compared (`third_party_locks` lists the others).
     dl = exp["devLock"]
     at = lambda x: {k: x[k] for k in ("block", "tx", "logIndex")}  # noqa: E731
+    portal_locks = [x for x in st["devLocks"] if lo(x["depositor"]) == dl["portal"]]
     if exp["stage"] == "configured":
-        for x in st["devLocks"]:
+        for x in portal_locks:
             d("EXTRA", "devLocks", str(x["id"]), actual={"token": x["token"], "beneficiary": x["beneficiary"]},
-              at=at(x), note="--stage configured expects no lock in the vesting vault yet")
+              at=at(x), note="--stage configured expects no Portal-deposited lock in the vesting vault yet")
     else:
         token = lo(seen.get(dl["quoteAddress"])) if seen.get(dl["quoteAddress"]) else None
-        mine = [x for x in st["devLocks"] if token and lo(x["token"]) == token]
-        for x in st["devLocks"]:
+        mine = [x for x in portal_locks if token and lo(x["token"]) == token]
+        for x in portal_locks:
             if x not in mine:
                 d("EXTRA", "devLocks", str(x["id"]), actual={"token": x["token"], "beneficiary": x["beneficiary"],
                                                              "depositor": x["depositor"]}, at=at(x),
-                  note=f"a lock other than the {dl['quote']} canary's dev lock before the final unpause")
+                  note=f"a Portal-deposited lock other than the {dl['quote']} canary's dev lock before the final unpause")
         if token and not mine:
             d("MISSING", "devLocks", dl["quote"], note=f"the {dl['quote']} canary has no dev lock (Locked)")
         for x in mine[1:]:
-            d("EXTRA", "devLocks", str(x["id"]), at=at(x), note=f"a second lock of the {dl['quote']} canary token")
+            d("EXTRA", "devLocks", str(x["id"]), at=at(x),
+              note=f"a second Portal-deposited lock of the {dl['quote']} canary token")
         if mine:
             x = mine[0]
             buys = [b for b in st["openingBuys"] if lo(b["token"]) == token and b["tx"] == x["tx"]]
+            # R2-T-9: the first tranche, `firstUnlock`, is the lock's block timestamp + DEV_LOCK_FIRST_UNLOCK_AFTER
+            ts = x.get("blockTimestamp")
             want_lock = {"beneficiary": exp["safe"], "depositor": dl["portal"], "interval": dl["interval"],
-                         "count": dl["count"]}
+                         "count": dl["count"], "firstUnlock": None if ts is None else ts + dl["firstUnlockAfter"]}
             got_lock = {"beneficiary": lo(x["beneficiary"]), "depositor": lo(x["depositor"]),
-                        "interval": x["interval"], "count": x["count"]}
+                        "interval": x["interval"], "count": x["count"], "firstUnlock": x["firstUnlock"]}
             if len(buys) != 1:
                 d("MISSING", "devLocks", f"{dl['quote']}.OpeningBuy", at=at(x),
                   note="the dev lock's launch transaction has no single OpeningBuy of the token")
@@ -704,6 +716,20 @@ def compare(exp, st):
                 scalar("devLocks", f"{dl['quote']}.openingBuyRecipient", exp["safe"], lo(buys[0]["recipient"]), at(x))
             scalar("devLocks", f"{dl['quote']}", want_lock, got_lock, at(x))
     return diffs
+
+
+def third_party_locks(exp, st):
+    """R2-T-1: every vault Locked the Portal did not deposit (activity: reported for a human, never a difference)."""
+    return [{k: x[k] for k in ("id", "token", "beneficiary", "depositor", "amount", "firstUnlock", "interval", "count",
+                               "block", "tx", "logIndex")}
+            for x in st["devLocks"] if lo(x["depositor"]) != exp["devLock"]["portal"]]
+
+
+def stamp_portal_locks(client, exp, st):
+    """R2-T-9: each Portal-deposited lock's block timestamp (its `firstUnlock` is checked against it)."""
+    for x in st["devLocks"]:
+        if lo(x["depositor"]) == exp["devLock"]["portal"]:
+            x["blockTimestamp"] = client.block_timestamp(x["block"], x.get("blockHash"))
 
 
 # ==================================================================== main
@@ -736,6 +762,7 @@ def run(args, transport=None, sleep=None, log=print):
     if sleep:
         kw["sleep"] = sleep
     client = scan.Client(endpoints, int(cfg["chainId"]), **kw)
+    client.min_head = args.to_block  # R2-T-9: an endpoint whose own head is below --to-block is refused
     head = client.head()
     if args.to_block > head:
         raise InputError(f"--to-block {args.to_block} is past the head {head}")
@@ -744,6 +771,8 @@ def run(args, transport=None, sleep=None, log=print):
     logs, stats = scan.scan(client, list(contracts.values()), args.from_block, args.to_block, args.chunk, log=log)
     events, unknown = decode_logs(logs, table, contracts)
     st = replay(events, defaults)
+    stamp_portal_locks(client, exp, st)
+    third = third_party_locks(exp, st)
     diffs = compare(exp, st)
     for u in unknown:
         diffs.append({"kind": "UNKNOWN", "registry": "events", "key": u["topic0"], "at": u, "note": u["why"]})
@@ -761,7 +790,8 @@ def run(args, transport=None, sleep=None, log=print):
         "rpc": dict(stats, requests=client.requests, retries=client.retries),
         "contracts": contracts,
         "logs": {"total": len(logs), "decoded": len(events), "unknown": len(unknown), "byClass": by_class},
-        "expected": exp, "state": st, "differences": diffs, "result": "CLEAN" if not diffs else "DIFFERENCES",
+        "expected": exp, "state": st, "thirdPartyLocks": third, "differences": diffs,
+        "result": "CLEAN" if not diffs else "DIFFERENCES",
     }
     report_path = args.report or os.path.join(tempfile.gettempdir(),
                                               f"portal9-eventscan-{args.from_block}-{args.to_block}.json")
@@ -777,6 +807,9 @@ def run(args, transport=None, sleep=None, log=print):
     for r in regs:
         n = [x for x in diffs if x["registry"] == r]
         log(f"  {r:18} {'ok' if not n else f'{len(n)} difference(s)'}")
+    for x in third:  # R2-T-1: activity, for a human to look at; never a difference
+        log(f"third-party lock (activity, not compared): id {x['id']} token {x['token']} beneficiary "
+            f"{x['beneficiary']} depositor {x['depositor']} amount {x['amount']} (block {x['block']} tx {x['tx']})")
     for x in diffs:
         at = x.get("at") or {}
         where = f" (block {at['block']} tx {at['tx']})" if isinstance(at, dict) and "block" in at else ""
@@ -793,9 +826,10 @@ def parse_args(argv):
     p.add_argument("--from-block", type=int, help="the deploy's first block (stage A's first transaction)")
     p.add_argument("--to-block", type=int, help="the checker's block (the head when the checker passed)")
     p.add_argument("--stage", choices=["configured", "final"],
-                   help="configured: after step 10, no launch and no vault lock expected; final: after the canary "
+                   help="configured: after step 10, no launch and no Portal-deposited vault lock expected; final: after the canary "
                         "(step 12.11), exactly one Safe-created canary per admitted quote and basket, and exactly one "
-                        "lock in the vesting vault, the dev-lock canary's (Vesting vault V5)")
+                        "Portal-deposited lock in the vesting vault, the dev-lock canary's (Vesting vault V5); other "
+                        "depositors' locks are third-party activity (R2-T-1)")
     p.add_argument("--rpc-url", action="append",
                    help="repeatable; default ARC_RPC_URL then the config's rpc.endpoints; only ARC_RPC_URL and Arc's "
                         "official endpoints are accepted (Tooling D1 I9a)")

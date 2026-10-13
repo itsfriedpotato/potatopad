@@ -1,7 +1,11 @@
 """Read-only, chunked `eth_getLogs` over a fixed block range (standard library only).
 
-- Only `eth_chainId`, `eth_blockNumber` and `eth_getLogs` are sent; any other method raises before a request.
-- Every endpoint is asked `eth_chainId` before its first `eth_getLogs`; a different chain drops it (printed).
+- Only `eth_chainId`, `eth_blockNumber`, `eth_getLogs` and `eth_getBlockByNumber` (a dev lock's block timestamp) are
+  sent; any other method raises before a request.
+- Every endpoint is asked `eth_chainId` before its first `eth_getLogs`; a different chain drops it (printed). Audit
+  round 2 R2-T-9: with `min_head` set (eventscan.py sets it to `--to-block`), the endpoint's own `eth_blockNumber` is
+  read too, and an endpoint whose head is below it is dropped (refused): a lagging node answers an empty list for
+  blocks it does not have yet.
 - 429, 5xx, network errors and rate-limit messages back off exponentially (1 s doubling to 60 s). A 429 / rate limit
   retries the SAME endpoint; only a 5xx / network error rotates (Tooling D1 I9a: the endpoints are ARC_RPC_URL and
   Arc's official ones only, eventscan.py refuses any other).
@@ -10,7 +14,14 @@
   plan answers "ranges over 10000 blocks are not supported on free plan" (code 35) for 1,000 blocks, which halving
   absorbs.
 - Logs are de-duplicated by (blockHash, transactionHash, logIndex), so an overlap or a retried chunk never counts a log
-  twice; `removed: true` logs are dropped; a log outside the asked range or address set is an error.
+  twice; `removed: true` logs are dropped; a log outside the asked range or address set is an error, and so is an
+  answer that is not a list (R2-T-10: exit 2, not 1).
+- R2-T-9, a short answer: with two or more endpoints every chunk is read from each of them, and an endpoint that answers
+  a chunk with a strict subset of another's logs is refused (dropped) and the fuller answer kept; two answers that
+  are not subsets of each other are an error. An endpoint that cannot serve the chunk at all (it refuses even one
+  block, or gives up) is only reported. A chunk that only one endpoint answered, empty, is read again after the
+  endpoint's head is re-checked; a different second answer is an error. A capped, non-empty answer from a single
+  endpoint is not detectable here: the runbook's two runs against two RPCs (equal `logs.total`) cover it.
 """
 import json
 import time
@@ -18,7 +29,7 @@ import urllib.parse
 import urllib.error
 import urllib.request
 
-READ_METHODS = {"eth_chainId", "eth_blockNumber", "eth_getLogs"}
+READ_METHODS = {"eth_chainId", "eth_blockNumber", "eth_getLogs", "eth_getBlockByNumber"}
 RATE_MARKERS = ("too many requests", "rate limit", "rate-limit", "ratelimit", "exceeded the rate", "throttl",
                 "capacity", "temporar", "timeout", "timed out", "try again")
 RANGE_MARKERS = ("requested blocks", "block range", "blocks range", "range too", "ranges over", "range is too",
@@ -75,6 +86,7 @@ class Client:
         self.timeout = timeout
         self.log = log
         self.verified = set()
+        self.min_head = None  # R2-T-9: an endpoint whose own head is below this is refused (eventscan: --to-block)
         self._ep = 0
         self.requests = 0
         self.retries = 0
@@ -114,22 +126,39 @@ class Client:
         got = int(res, 16)
         self.log(f"  rpc {host(ep)}: eth_chainId = {got}")
         if got != self.chain_id:
-            self.endpoints.remove(ep)
-            self.log(f"  rpc {host(ep)}: DROPPED, chain {got} is not {self.chain_id}")
-            if not self.endpoints:
-                raise RpcError(f"no endpoint serves chain {self.chain_id}")
-            return "dropped", None
+            return self.drop(ep, f"chain {got} is not {self.chain_id}")
+        if self.min_head is not None:  # R2-T-9: a lagging endpoint is refused before its first eth_getLogs
+            kind, res = self._post(ep, "eth_blockNumber", [])
+            if kind != "ok":
+                return kind, res
+            h = int(res, 16)
+            if h < self.min_head:
+                return self.drop(ep, f"its head {h} is below --to-block {self.min_head}")
         self.verified.add(ep)
         return "ok", None
 
-    def call(self, method, params):
+    def drop(self, ep, why):
+        """Refuse an endpoint for the rest of the run (printed, host only)."""
+        if ep in self.endpoints:
+            self.endpoints.remove(ep)
+        self.verified.discard(ep)
+        self.log(f"  rpc {host(ep)}: DROPPED, {why}")
+        if not self.endpoints:
+            raise RpcError(f"no endpoint left ({host(ep)}: {why})")
+        return "dropped", None
+
+    def call(self, method, params, ep=None):
+        """`ep` pins one endpoint (R2-T-9's cross-check): it is retried, never rotated away from."""
+        pinned = ep
         delay = 1.0
         for _ in range(self.max_attempts):
-            ep = self._endpoint()
+            ep = pinned or self._endpoint()
             try:
                 if ep not in self.verified:
                     kind, res = self._verify(ep)
                     if kind == "dropped":
+                        if pinned:
+                            raise RpcError(f"{method} {host(ep)}: the endpoint was dropped")
                         continue
                     if kind == "ok":
                         kind, res = self._post(ep, method, params)
@@ -147,15 +176,28 @@ class Client:
             self.log(f"  rpc {method} {host(ep)}: {res[:160]} (retry in {delay:.0f}s)")
             self.sleep(delay)
             delay = min(delay * 2, 60)
-            if kind != "rate":  # Tooling D1 I9a: a rate limit retries the same endpoint
+            if kind != "rate" and not pinned:  # Tooling D1 I9a: a rate limit retries the same endpoint
                 self._rotate()
         raise RpcError(f"{method}: gave up after {self.max_attempts} attempts")
 
-    def head(self):
-        return int(self.call("eth_blockNumber", []), 16)
+    def head(self, ep=None):
+        return int(self.call("eth_blockNumber", [], ep=ep), 16)
 
-    def logs(self, addresses, frm, to):
-        return self.call("eth_getLogs", [{"address": addresses, "fromBlock": hex(frm), "toBlock": hex(to)}])
+    def logs(self, addresses, frm, to, ep=None):
+        got = self.call("eth_getLogs", [{"address": addresses, "fromBlock": hex(frm), "toBlock": hex(to)}], ep=ep)
+        if not isinstance(got, list):  # R2-T-10: a null / non-list answer is an RPC failure (exit 2), not a difference
+            raise RpcError(f"eth_getLogs {frm}..{to}: the answer is not a list ({type(got).__name__})")
+        return got
+
+    def block_timestamp(self, number, block_hash=None):
+        """R2-T-9: a block's timestamp (the canary dev lock's `firstUnlock` is checked against it); the block's hash
+        must be the log's, so a node on another fork or behind answers an error, not a wrong time."""
+        b = self.call("eth_getBlockByNumber", [hex(number), False])
+        if not isinstance(b, dict) or "timestamp" not in b or int(b.get("number", "0x0"), 16) != number:
+            raise RpcError(f"eth_getBlockByNumber {number}: no such block in the answer")
+        if block_hash and (b.get("hash") or "").lower() != block_hash.lower():
+            raise RpcError(f"eth_getBlockByNumber {number}: hash {b.get('hash')} is not the log's {block_hash}")
+        return int(b["timestamp"], 16)
 
 
 def scan(client, addresses, frm, to, chunk, log=print):
@@ -167,21 +209,23 @@ def scan(client, addresses, frm, to, chunk, log=print):
     addrs = [a.lower() for a in addresses]
     want = set(addrs)
     seen, out = set(), []
-    stats = {"chunks": 0, "splits": 0, "duplicatesDropped": 0, "removedDropped": 0}
+    stats = {"chunks": 0, "splits": 0, "duplicatesDropped": 0, "removedDropped": 0, "crossChecked": 0,
+             "emptyRereads": 0}
+    no_logs = set()  # endpoints that refused even one block (drpc's free plan): not asked for logs again
 
-    def fetch(lo, hi):
+    def read(lo, hi, ep):
+        """[(key, log)] of one endpoint's answer for lo..hi (halving on a range refusal), checked and de-duplicated."""
         try:
-            got = client.logs(addrs, lo, hi)
+            got = client.logs(addrs, lo, hi, ep=ep)
         except RangeRefused as e:
             if lo == hi:
                 raise RpcError(f"one-block range {lo} refused: {e}")
             mid = (lo + hi) // 2
             stats["splits"] += 1
             log(f"  range {lo}..{hi} refused, splitting at {mid}")
-            fetch(lo, mid)
-            fetch(mid + 1, hi)
-            return
+            return read(lo, mid, ep) + read(mid + 1, hi, ep)
         stats["chunks"] += 1
+        res, keys = [], set()
         for lg in got:
             bn = int(lg["blockNumber"], 16)
             if not lo <= bn <= hi:
@@ -192,16 +236,62 @@ def scan(client, addresses, frm, to, chunk, log=print):
                 stats["removedDropped"] += 1
                 continue
             key = (lg.get("blockHash") or bn, lg["transactionHash"], int(lg["logIndex"], 16))
+            if key in keys:
+                stats["duplicatesDropped"] += 1
+                continue
+            keys.add(key)
+            res.append((key, lg))
+        return res
+
+    def chunk_logs(lo, hi):
+        """R2-T-9: one chunk, cross-checked across the endpoints, or (one answer) an empty answer read twice."""
+        eps = list(client.endpoints)
+        if len(eps) == 1:
+            answers = {eps[0]: read(lo, hi, None)}
+        else:
+            answers = {}
+            for ep in eps:
+                if ep in no_logs:
+                    continue
+                try:
+                    answers[ep] = read(lo, hi, ep)
+                except RpcError as e:
+                    if str(e).startswith("one-block range"):
+                        no_logs.add(ep)
+                    log(f"  rpc {host(ep)}: cannot serve {lo}..{hi} ({str(e)[:160]}); not cross-checked by it")
+            if not answers:
+                raise RpcError(f"no endpoint served {lo}..{hi}")
+        if len(answers) > 1:
+            stats["crossChecked"] += 1
+            sets = {ep: {k for k, _ in a} for ep, a in answers.items()}
+            best = max(sets, key=lambda ep: len(sets[ep]))
+            for ep, ks in sets.items():
+                if ks == sets[best]:
+                    continue
+                if not ks < sets[best]:
+                    raise RpcError(f"{host(ep)} and {host(best)} answer {lo}..{hi} with different logs")
+                client.drop(ep, f"it answered {lo}..{hi} with {len(ks)} logs, {host(best)} with {len(sets[best])}")
+            return answers[best]
+        (ep, got), = answers.items()
+        if not got:  # a suspicious empty chunk: the endpoint's head again, then the same range again
+            stats["emptyRereads"] += 1
+            h = client.head(ep=ep if len(eps) > 1 else None)
+            if h < hi:
+                raise RpcError(f"{host(ep)}: head {h} is below {hi} on the re-read of an empty chunk")
+            again = read(lo, hi, ep if len(eps) > 1 else None)
+            if again:
+                raise RpcError(f"{host(ep)} answered {lo}..{hi} with no log, then with {len(again)}")
+        return got
+
+    start = frm
+    while start <= to:
+        end = min(start + chunk - 1, to)
+        for key, lg in chunk_logs(start, end):
             if key in seen:
                 stats["duplicatesDropped"] += 1
                 continue
             seen.add(key)
             out.append(lg)
-
-    start = frm
-    while start <= to:
-        end = min(start + chunk - 1, to)
-        fetch(start, end)
         start = end + 1
     out.sort(key=lambda lg: (int(lg["blockNumber"], 16), int(lg.get("transactionIndex", "0x0"), 16),
                              int(lg["logIndex"], 16)))
