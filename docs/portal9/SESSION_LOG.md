@@ -939,3 +939,130 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   Portal-9-last routes); the deploy-day items of (ad) stand (production predictions / bundles / anchors, DEPLOY-15's
   approval, the USDC canary buy at 12.5). The `tools/portal9-deploy` audit binding now includes `tools/portal9-broadcast`:
   `$AUDIT` must be a commit at or after `45b8eae6`.
+
+## 2026-10-13 (ah) — R2-C-2: the bond-read reserve 204,000 (M's ruling, option A), proved and carried through
+
+- **Branch:** `portal9/vesting-vault` from `51c8f6f3`, not pushed. Foundry / anvil 1.7.1 (`4072e487`), Mac Mini 16 GB
+  (`hw.memsize` 17,179,869,184), Python 3.14.6, node 24.21 for the keeper driver. Commits: `b41aa913` **the one `src/`
+  change** (reserve 204,000), `7aad7604` two-hop regression tests / C10 re-measured, `47d9c98a` mutants, `7735dfd6` local
+  artifacts, `80ea5128` rehearsal, `cb8dd67b` records, then this entry. Root `SESSION_LOG.md` untouched; keeper, site,
+  `ark-web/`, production config untouched; nothing broadcast beyond the local anvil; no key used; `~/argus/p9-keeper` and
+  `~/argus/p9-site` not touched (other branches read through git refs only).
+- **M's ruling (2026-10-13, final):** R2-C-2 option A. `BOND_READ_RESERVE` 187,000 → 204,000 (169,752 × 1.2 = 203,703,
+  rounded up to the thousand). I-16's guarantee (the reserve covers the tail after the hook by ≥ 20%) covers single-hop and
+  two-hop Universal Router routes through a Portal 9 pool, the pool first or last, both token orderings; three or more hops
+  are an accepted limit (a revert of that swap, no loss of funds). DR-C-94 decided.
+- **Step 0:** `hw.memsize` 17,179,869,184; forge 1.7.1; 114 GiB free; `pgrep -x anvil` empty; tree clean at `51c8f6f3`.
+  Hits for 187,000 / 787,000 / 525,000 / 522,500 / 186,257 / `PORTAL9_BOND_READ_HEADROOM` (all spellings; `ark-web`'s
+  `1_787_000…` timestamps, a contracts-ark spike and a p8diff fixture are false positives): `src/ArgusV6TaxHook.sol`
+  102–103; `BondLatchGasSweep.t.sol` 64–65, 396; spec v2.30 (19 lines), v2.29 / v2.28 (the frozen predecessors); register
+  (15), tree (2), DELTA_D1 (7), POTATO_HANDOFF (3), REQUIREMENTS 164, runbook 810, change log (6), test index (2), the
+  findings file (7), the measurement patch, the 2026-10-07 basket-cap report, this log's earlier entries. Corrected where
+  they state today's value (below); the frozen spec versions, the basket-cap report, the patch and earlier log entries are
+  history and stay. **Other branches (read-only, for the follow-up window):** `origin/portal9/keeper-followup` `9f4a20c0`:
+  `docs/portal9/audit/round2/KEEPER_SITE_FINDINGS.md:479,480,517`, `keeper/docs/FOLLOWUP_2026-10-12.md:88` (and `:85`'s
+  186,000 history). `origin/portal9/site-spec` `420759d7`: `docs/portal9/site/SITE_SPEC_FOR_POTATO.md:32,39,40,41,245,247,
+  252,253,744,769,820,845` and `docs/portal9/site/SESSION_LOG_SITE.md:10,11` (the site's own: the headroom 787,000 →
+  **804,000**, the threshold ~525,000 → **~542,500**, the 187,000 references, the multi-hop route rule); its copies of the
+  shared docs (spec v2.30 :582,597,642,664,683,816,2454,2732,2801,2963,2968,2969, register :675,678,735, DELTA_D1
+  :60,61,175,177, REQUIREMENTS :164, change log :425,426, `BondLatchGasSweep.t.sol:247`) predate (ac) and take this
+  branch's text on merge.
+- **Part 1 (`b41aa913`):** the constant and its NatSpec only (the `src/` diff is 4 + / 2 − lines in
+  `ArgusV6TaxHook.sol`). Contracts-only builds (scratch, `git archive`): runtime sizes unchanged (TaxHook 15,429,
+  HookFactory 18,354, Portal 21,234, PartsFactory 22,930, LaunchMath 13,041, VestingVault 5,460); of the 78 `src/`
+  artifacts only `ArgusV6TaxHook` and `ArgusV6HookFactory` differ (init and runtime), as at `3339d39f`. The build also
+  compiles 13 non-`src/` helpers that differ: `ArgusV6TaxHookNoRef`, `ArgusV6TaxHookNoCheckpoint` (`test/p1c/P1cHarness.sol`)
+  and `P8DiffSurchargeProbe` inherit the hook (code), the other 10 (`script/HookSaltMiner.sol`, test bases) only in their
+  CBOR metadata hash (they import the hook's source). The test mirror 187,000 → 204,000 (`tailCost` green, worst 155,214).
+- **Part 2 (`7aad7604`; fork, pinned block, `--threads 1`):** `BondLatchGasSweep`'s helpers moved into an abstract
+  `BondTailFixture`; `BondReadReserveView` (inherits the hook, never deployed: its runtime etched, a pure getter) gives the
+  tests `BOND_READ_RESERVE` from the contract; `tailCost` / `tailLayouts` check the pin 204,000 against it.
+  `test/fullline/fork/BondReadMultiHop.t.sol`: the R2-C-2 patch as 4 regressions (Portal 9 pool first / last × both
+  orderings; limits 450k, 500k, 550k, 600k, 700k, 800k, 1M, 1.2M; every limit must read; margin ≥ 20% against the contract's
+  reserve) and one three-hop measurement (logged, not asserted). **At 204,000:** two-hop worst **169,752** (P9 first,
+  token = currency1, 450k; margin **20.17%**), 169,423 (currency0, 20.41%); P9 last 146,644 / 146,351 (39.1% / 39.4%).
+  **C10 re-run:** 48 measurements (24 layouts × 2 orderings), 154,884 / 155,214 in every layout, unchanged; worst 155,214 ×
+  1.2 = 186,257 ≤ 204,000 (margin 31.4%). **Three-hop** (token → EURC → USDC → ARGUS on Arc's USDC/ARGUS v4 pool, fee
+  9,850, spacing 99; P9 first, currency1): worst **223,732** at 500k (450k: no swap completes behind a read even with a
+  300k keep), 19,732 above the reserve; 1M / 1.2M: 195,387 / 189,381. **Skip threshold:** `urEurcBuy` / `urEurcSell`
+  (every limit from the lowest passing one to 700,000 on the 2,500 grid; first limit that refreshes and latches):
+  **542,500 buy and sell** (was 525,000 / 525,000; lowest passing 268,041 / 283,275, unchanged); `registryKeepsEverything`
+  now starts there. **Headroom** = `BOND_READ_GAS` (600,000, `src/ArgusV6TaxHook.sol:96`) + `BOND_READ_RESERVE` =
+  **804,000**, from the constants. HTTP 429 once (layouts 20–23): 60 s, one retry, passed.
+- **Part 3 (`47d9c98a`; each list alone, `--jobs 1`, `FOUNDRY_THREADS=1` for the two fork lists):** new list
+  `bondreserve` (test set `BondReadMultiHop`): BR1 the reserve at 187,000, BR2 at 203,000 (my reading of "drops the
+  margin check's two-hop case": the largest thousand that fails only the two-hop margin, still above every single-hop
+  one) — **both KILLED alone**, each by the two Portal-9-first tests. The taxhook list and every list whose test set
+  covers the bond-read gas path (a test file exercising `_sharedBondPrice`): hook 3 / 3, quoteregistry 20 / 20, token 3 / 3,
+  feemath 16 / 16 + F6, F15, F19 equivalent (as listed), basket 16 / 16, zap 16 / 16, devlock 16 / 16, portal 26 / 26.
+  **121 mutants: 118 KILLED, 3 EQUIVALENT, 0 survivors** (no new test). 17:53–20:26 UTC; max RSS ≤ 5.10 GB (portal);
+  record `docs/portal9/audit/mutation/vesting-vault/RESULTS_BOND_RESERVE.md`; run directories deleted after copying
+  their logs to the window's scratchpad.
+- **Part 4 (`7735dfd6`):** a fresh anvil fork (as Part 5's), `tools/portal9-rehearsal` node … canary (predict, bundle,
+  canarybundle; hook salts re-mined), then `verify_batch.py anchors` (the run's anvil config with the Safe's on-chain
+  owners 0xa11ce / 0xb0b01, threshold 2, as `test_verify_batch`'s fixture; `--rpc-url` the local node). **Predicted:
+  HookFactory `0xDcf6C08e8ce3524fC3509234d7881Fc3DEA0C6d9` → `0xc20d79601Cd03cE00d5e09EF01C1B1FD44915066`**; the other 16
+  and the Portal unchanged. Changed files (sha256 old → new, first 12): predicted `ca522bf4f680` → `f8e1943c6c64`; canary
+  bundles .json / .md: USDC `775f5d8f7b62` → `45a98301db59` / `1ed2129fe04a` → `c310ee71db01`, EURC `4ccb41bd114d` →
+  `56858a19be94` / `0f9257a5196d` → `891911e3086c`, cirBTC `1d06f0a5cf86` → `bdeb4fb32ad9` / `ddf4f21206a4` → `cf264852403f`,
+  XAUM `c0a3012112e3` → `8f6a661196bb` / `bba90bd9001a` → `3a89615a97ce`, WETH `a502b3b2fd2f` → `6e48616051ca` /
+  `1240e2692551` → `f347ff2cba79`, ARGUS `d5bd8d575445` → `6271e50e33f9` / `5840800e0427` → `ae87070892d2`, GBPA
+  `fabd034c5c72` → `0c0e278cb428` / `9cf59631e2e3` → `5e9fa3945703`, bUSDC-EURC `390eaa6b04ab` → `4947e9e3286d` /
+  `a8988f8cd134` → `bf34209ea1ae`, bUSDC-ARGUS `5dba73744c87` → `a59b875ae9fb` / `ed25c43ebebf` → `22d1478d8e3f`, fund
+  `356f29b0128f` → `5d10ebeba405` / `b80af5a02000` → `a0fb60542170`; `portal9-safe-tx-anchors-canary.anvil.json`
+  `cc810a6d0d22` → `c43e7694f1d2`. Byte-identical: bundles 1–2, the claims bundle, `portal9-safe-tx-anchors.anvil.json`.
+  The run's log section is in the scratchpad (the anvil config and log restored); the production placeholders stand.
+  deploy-config 235 / 235 (`test_verify_batch` 16 / 16).
+- **Part 5 (`80ea5128`; runbook §9 (ah)):** fresh anvil 1.7.1 fork of Arc at 23,926,200 (`127.0.0.1:8571`, official
+  `ARC_RPC_URL`, chain 5042, auto-impersonate, accounts 0, harness-tracked), `tools/portal9-rehearsal` step by step at
+  `7735dfd6`, `FOUNDRY_SKIP` (every `test/` directory but `test/rehearsal`), the keeper's driver from a `git archive` of
+  `portal9/keeper-followup` `9f4a20c0` in the scratchpad (`npm ci`, node 24.21). 20:53–21:07 UTC, no step resumed, no fix
+  needed: predictions and bundles 1–2 byte-identical to `7735dfd6`; stage A 17 / 38,214,365 gas (+12 vs (ag): the
+  HookFactory's bytes), prewire 36 / 0, stage B 9 / 5,382,528; nonces 1–3; `CheckPortal9` and check3 264 / 0, 26 / 0;
+  scan configured 23,926,209–23,926,246, 53 logs CLEAN; 9 canaries (11.21–11.75M gas), EURC dev lock id 1
+  (9,418,116.36 tokens); fund 13; 8 × 33 trades; **planted locks** (`lockCount` 3, `lockCountOf(Safe)` 2,
+  `PORTAL9_CANARY_OTHER_LOCKS EURC 1`); converged 9 / 9 after 50 blocks; **12.7 the keeper's driver: 9 / 9 launches, 30
+  passes, 0 refusals, 80 sends all proved (status 1), 17,551,640 gas** (`crankBuy` 9 / 3,555,048, `crankLiquidity` 9 /
+  5,906,223, `pushTreasury` 9, `claimDividendsFor` 10, `claimCreatorLeg` 9, `distribute` 9, `redeem` 9, `withdraw` 16);
+  claims nonce 14 (nothing left); dry-runs 9 / 9; check14 264 / 0, 26 / 0; scan final 23,926,209–23,926,994, 194 logs
+  (3 `Locked`), CLEAN, and CLEAN cross-checked; unpause, nonce 15. 313 logged sends + 80, all status 1; 15 Safe
+  executions. Restored: the anvil config, the canary bundles (timing only: deadlines and amounts; the hook salts equal
+  `7735dfd6`'s), the keeper fixture (blocks, action ids, finish time only); Safe state and sqlite to the scratchpad.
+  anvil stopped, `pgrep -x anvil` empty, `~/.foundry/anvil/tmp` (795 MB, 1 entry) removed: 116 → 117 GiB free.
+- **Part 6 (`cb8dd67b`):** register DR-C-94 decided, DR-C-90 superseded value, DR-C-54 / DR-C-63 thresholds, counts M 171 /
+  OPEN 1; spec v2.30 §0.22 A / D (C10), I-15, I-16, R-MCAP-7, the headroom line, §0.21's note, the I7 row, §15's new
+  "routes of three or more hops"; change log R2-C-2 → Fixed-pending-verify with the commits, entry (ah); the findings
+  file's disposition; test index §20 (5 rows) and §17 / I14 notes; DELTA_D1, REQUIREMENTS R-MCAP-7, POTATO_HANDOFF, V5.md.
+  The tree lacked (ag)'s ten register entries (DR-C-91…94, DR-D-32…37): added, recounted 211.
+- **Final run** (one forge command at a time; non-fork files of a group together with `--no-match-path 'test/*/fork/*'`,
+  each fork file alone `--threads 1`; each `test/ia` and `test/deploy` file alone; the heavy files alone, last):
+
+  | Group / file | Result | Note |
+  |---|---|---|
+  | p1a, p1b, p1c, p1d | 84 + 15, 50 + 8, 36 + 8, 60 + 9 | non-fork + fork; (ag)'s group figures counted the fork files twice (its glob matched them) |
+  | p2a, p2b, p3 | 42, 83 + 8, 38 + 2 | |
+  | p4a, p4b, p4c | 33 + 8, 0 + 40 + 8, 9 | |
+  | p8diff, fullline, integration, vault | 7 + 11, **30 + 4 + 16 + 5**, 25 + 3, 43 | fullline: `BondLatchGasSweep` 16, `BondReadMultiHop` 5 (new) |
+  | `test/ia`, 17 files (heavy aside) | 45 / 45 | ≤ 3.69 GB (`IAVAFork`) |
+  | `test/deploy`, 7 files (heavy aside) | 50 / 50 | `ToolingD1GateFork` 13 / 13 first try |
+  | **heavy** `deploy/fork/ArgusV6DeployScripts.t.sol` (alone) | **9 / 9** | max RSS 6.49 GB, peak footprint 2.37 GB, 235 s |
+  | **heavy** `ia/IA3DeployChecks.t.sol` (alone) | **59 / 59** | max RSS 6.74 GB, peak footprint 2.60 GB, 284 s |
+  | tooling (`make pytests`) + audit-log | deploy-config 235, eventscan 59, replay 6, check-reqs 13; audit-log 11 | |
+
+  Forge: **848 passed, 0 failed, 0 skipped** (57 runs; (ag)'s 843 + the 5 new). No HTTP 429 in the final run.
+- **Checks:** `tools/check-reqs --strict` PASS; `make audit-index` (`--strict`) 698 rows, 0 misses; `make mutate-check` 33
+  lists, 432 mutants, valid; `pymutate --check` 6 lists, 162, valid; `make session-log` ok. Fresh contracts-only builds
+  (`git archive` of `51c8f6f3` and of HEAD `cb8dd67b`, scratch out / cache, deleted after): the `src/` diff is exactly
+  the constant and its NatSpec; of 78 `src/` artifacts only `ArgusV6TaxHook` and `ArgusV6HookFactory` differ (Part 1's
+  two); size tables identical. Free space 114 GiB at the start, 115 GiB at the end.
+- **Slips (reported):** `forge lint` on the two test files rewrote their artifacts in `out/` without bytecode, so the next
+  `forge test` found no tests: `out/` and `cache/` (gitignored, 1.1 GB) deleted and rebuilt; the first check3 ran without
+  `PORTAL9_CONFIG` (read-only; refused for want of `AUDIT` on the production config), re-run on the anvil config; several
+  `tail -F | grep` waits overran (the tail lingered after grep matched; `|` in a basic-regex pattern) until the waiter
+  killed its tail by PID; a scratch `rm -rf` with an unguarded variable was refused by the safety check and re-issued
+  with literal paths. `check-reqs` read "DR-C-94" in the new test's NatSpec as an R-ID: reworded (comments only).
+- **For the follow-up window (keeper, site-spec):** the headroom `PORTAL9_BOND_READ_HEADROOM` = **804,000**; the read
+  threshold ~**542,500** buy and sell; the reserve 204,000 at `b41aa913:contracts-portal9/src/ArgusV6TaxHook.sol:105`;
+  multi-hop: two hops are covered, three or more are not (spec §15): a site route of 3+ hops through a Portal 9 pool can
+  revert at the node estimate + headroom (measured three-hop tail 223,732), so the site sends at most two hops or adds
+  the extra gas. The hits are listed under Step 0. The production deploy-day items of (ad) stand.
