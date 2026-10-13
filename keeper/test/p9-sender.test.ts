@@ -10,6 +10,10 @@ import { event } from '../src/modules/p9/abi.ts';
 import { p9Action, p9Verifier } from '../src/modules/p9/receipts.ts';
 import { GasRefusal } from '../src/core/gas/index.ts';
 import { nativeTopup, nativeTopupVerifier } from '../src/core/topup/index.ts';
+import { SendControl } from '../src/core/supervisor/send-control.ts';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 const A = ('0x' + '11'.repeat(20)) as Address, T = ('0x' + '22'.repeat(20)) as Address;
 function skip() { const e = event('LaneExecutor', 'CrankSkipped'); return { address: A, topics: encodeEventTopics({ abi: [e], eventName: e.name, args: { token: T, group: 0, reason: 1 } }) as string[], data: encodeAbiParameters(e.inputs.filter(i => !i.indexed), [1]) }; }
 async function sim() { const chain = new SimChain(), ep = new SimEndpoint('https://p9.sim', chain), clock = new FakeClock(); const rig = await Rig.open({ chainId: SIM_CHAIN_ID, transport: simNet(ep), urls: [{ url: ep.url, canSend: true }], now: clock.now, sleep: clock.sleep }); return { chain, rig, clock, ep }; }
@@ -190,7 +194,7 @@ test('KEEP-75: a module switched off in send.json does not wedge the shared lane
         let p9On = true;
         const verifier = { ...p9Verifier, async preflight() { /* proves */ } };
         const lane = await rig.lane(0, { options: { dropMs: 1, maxRebroadcasts: 0 }, semanticVerifiers: { p9: verifier, ops: nativeTopupVerifier },
-            gate: (m: string) => m !== 'p9' || p9On, cancelGate: () => true });
+            gate: (m: string) => m !== 'p9' || p9On, cancelGate: () => true, switchedOff: (m: string) => m === 'p9' && !p9On });
         const sent = await lane.submit(p9Action('crankBuy', A, [T], 'buy', { token: T }));
         if (sent.status !== 'submitted') throw Error('submit');
         chain.mempool.clear();
@@ -222,4 +226,95 @@ test('KEEP-75: with no cancelGate (or global SEND off) a switched-off module\'s 
         await lane.tick();
         assert.equal(rig.journal.byAction(sent.actionId).length, 1);
     } finally { rig.close(); }
+});
+
+// ---- Audit round 2: R2-K-4, R2-K-5 (and R2-K-9: each KEEP-75 property, not just its path) ----
+async function simCapped(maxGasPriceWei?: bigint) { const chain = new SimChain(), ep = new SimEndpoint('https://p9.sim', chain), clock = new FakeClock(); const rig = await Rig.open({ chainId: SIM_CHAIN_ID, transport: simNet(ep), urls: [{ url: ep.url, canSend: true }], now: clock.now, sleep: clock.sleep, ...(maxGasPriceWei ? { gas: { maxGasPriceWei } } : {}) }); return { chain, rig, clock }; }
+
+test('R2-K-4 (audit proof inverted): a switched-off module\'s cancel, visible and fairly priced, is signed once; one bump only when stale, on the normal schedule', async () => {
+    const { rig, chain, clock } = await simCapped();
+    try {
+        let p9On = true;
+        const lane = await rig.lane(0, { options: { dropMs: 1000, maxRebroadcasts: 3 }, semanticVerifiers: { p9: { ...p9Verifier, async preflight() {} } },
+            gate: (m: string) => m !== 'p9' || p9On, cancelGate: () => true, switchedOff: (m: string) => m === 'p9' && !p9On });
+        const sent = await lane.submit(p9Action('crankBuy', A, [T], 'buy', { token: T }));
+        if (sent.status !== 'submitted') throw Error('submit');
+        p9On = false; // the crank tx is still in the mempool (visible, fairly priced)
+        const cancels = () => rig.journal.byAction(sent.actionId).filter(r => r.kind === 'cancel');
+        clock.advance(1100); await lane.tick();
+        assert.equal(cancels().length, 1, 'one cancel for the switched-off nonce');
+        const first = cancels()[0]!;
+        // The cancel's own stale window is dropMs * (maxRebroadcasts + 2) = 5 s from its signing: nothing more inside it.
+        for (let i = 0; i < 4; i++) { clock.advance(1100); await lane.tick(); }
+        assert.equal(cancels().length, 1, 'no re-replacement every dropMs while it sits in the mempool fairly priced (was 3 in the audit)');
+        // Past its stale window it follows the rule every transaction follows: bumps, each priced above the last.
+        for (let i = 0; i < 3; i++) { clock.advance(1100); await lane.tick(); }
+        const after = cancels();
+        assert.ok(after.length >= 2, 'bumped once the cancel itself is stale');
+        assert.ok(after[1]!.created_at - first.created_at >= 5000, 'the first bump comes only after the cancel\'s own stale window');
+        for (let i = 1; i < after.length; i++) assert.ok(BigInt(after[i]!.gas_price) > BigInt(after[i - 1]!.gas_price));
+        assert.equal(chain.mempool.size, 1, 'one transaction at the nonce');
+        assert.equal(rig.store.db.get<{ n: number }>("SELECT count(*) n FROM alerts WHERE key LIKE 'module-off-cancel:%'")!.n, 1, 'announced once');
+    } finally { rig.close(); }
+});
+
+test('R2-K-4: a switched-off module\'s cancel never bumps above the fee ceiling: it is stuck and the same raw rebroadcast', async () => {
+    const { rig, clock } = await simCapped(35_000_000_000n); // the cancel (~31.6 gwei) fits; a +15% bump (~36.4 gwei) does not
+    try {
+        let p9On = true;
+        const lane = await rig.lane(0, { options: { dropMs: 1000, maxRebroadcasts: 3 }, semanticVerifiers: { p9: { ...p9Verifier, async preflight() {} } },
+            gate: (m: string) => m !== 'p9' || p9On, cancelGate: () => true, switchedOff: (m: string) => m === 'p9' && !p9On });
+        const sent = await lane.submit(p9Action('crankBuy', A, [T], 'buy', { token: T }));
+        if (sent.status !== 'submitted') throw Error('submit');
+        p9On = false;
+        for (let i = 0; i < 12; i++) { clock.advance(1100); await lane.tick(); }
+        const cancels = rig.journal.byAction(sent.actionId).filter(r => r.kind === 'cancel');
+        assert.equal(cancels.length, 1);
+        assert.ok(cancels.every(r => BigInt(r.gas_price) <= 35_000_000_000n), 'nothing signed above the ceiling');
+        assert.ok(rig.store.db.get("SELECT 1 FROM alerts WHERE key LIKE 'stuck:%' AND state='firing'"), 'stuck is raised instead of a bump over the ceiling');
+    } finally { rig.close(); }
+});
+
+test('R2-K-5: a gate closed by anything but the operator\'s explicit OFF never cancels; an unreadable send.json alerts and leaves the row alone', async () => {
+    const { rig, chain, clock } = await simCapped();
+    try {
+        let gateOpen = true, setting: boolean | null = false; // derived gate (e.g. p8LiveGate) vs the operator's switch
+        const lane = await rig.lane(0, { options: { dropMs: 1, maxRebroadcasts: 0 }, semanticVerifiers: { p9: { ...p9Verifier, async preflight() {} } },
+            gate: (m: string) => m !== 'p9' || gateOpen, cancelGate: () => true, switchedOff: (m: string) => m === 'p9' ? setting : false });
+        const sent = await lane.submit(p9Action('crankBuy', A, [T], 'buy', { token: T }));
+        if (sent.status !== 'submitted') throw Error('submit');
+        chain.mempool.clear();
+        gateOpen = false; // closed, but send.json does not say OFF (a derived gate: config fingerprint changed, a read failed)
+        for (let i = 0; i < 5; i++) { clock.advance(1000); await lane.tick(); }
+        assert.equal(rig.journal.byAction(sent.actionId).length, 1, 'derived gate: waits, as before KEEP-75');
+        setting = null; // send.json unreadable (mid-edit, timeout)
+        for (let i = 0; i < 5; i++) { clock.advance(1000); await lane.tick(); }
+        assert.equal(rig.journal.byAction(sent.actionId).length, 1, 'a failed read is never a switch');
+        const key = `module-switch-unread:${SIM_CHAIN_ID}:${lane.wallet}`;
+        assert.equal(rig.store.db.get<{ severity: string; state: string }>('SELECT severity,state FROM alerts WHERE key=?', key)?.state, 'firing');
+        assert.equal(rig.store.db.get("SELECT 1 FROM alerts WHERE key LIKE 'module-off-cancel:%'"), undefined);
+        setting = true; // the operator's explicit OFF
+        clock.advance(1000); await lane.tick();
+        const rows = rig.journal.byAction(sent.actionId);
+        assert.deepEqual(rows.map(r => r.kind), ['crankBuy', 'cancel'], 'only the explicit OFF cancels');
+        assert.equal(rig.store.db.get<{ state: string }>('SELECT state FROM alerts WHERE key=?', key)!.state, 'resolved', 'a clean read settles the unread alert');
+    } finally { rig.close(); }
+});
+
+test('R2-K-5: SendControl.switchedOff is true only for a literal false in a cleanly read send.json; a failed read is null', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'keeper-r2k5-')), file = join(dir, 'send.json');
+    try {
+        const c = new SendControl(file);
+        assert.equal(c.switchedOff('p9'), null, 'missing file');
+        writeFileSync(file, '{"send":true,"modules":{"p9":fal');
+        assert.equal(c.switchedOff('p9'), null, 'partial write (mid-edit)');
+        writeFileSync(file, '{"send":true}');
+        assert.equal(c.switchedOff('p9'), null, 'no modules map');
+        writeFileSync(file, JSON.stringify({ send: true, modules: { p9: false, p8: true, holders: true } }));
+        assert.equal(c.switchedOff('p9'), true);
+        assert.equal(c.switchedOff('p8'), false);
+        assert.equal(c.switchedOff('p6p7'), false, 'absent is not an explicit OFF');
+        assert.equal(c.switchedOff('holders', 'p9'), true, 'holder lane: the holders switch or the row\'s source module');
+        assert.equal(c.switchedOff('holders', 'p8'), false);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
 });

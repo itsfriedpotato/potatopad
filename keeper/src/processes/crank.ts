@@ -19,7 +19,7 @@ import { status, recordSnapshot } from "../core/api/status.ts";
 import type { WalletSnapshot } from "../core/api/status.ts";
 import { evaluateAlerts, deliverAlerts } from "../core/alerts/engine.ts";
 import { scanP9Factories } from "../modules/p9/factories.ts";
-import { settleSimulateFallback } from "../modules/p9/simulation.ts";
+import { settleSimulateFallbackIfServed } from "../modules/p9/simulation.ts";
 import { c9P8Source, stateC9Watch } from "../modules/p9/c9.ts";
 import { isP9Quarantined } from "../modules/p9/quarantine.ts";
 import { alertText, raiseAlert, resolveAlert } from "../core/alerts/index.ts";
@@ -120,6 +120,8 @@ try {
                 lease: new WalletLease(store, cfg.chainId, signer.address, { ttlMs: cfg.sender.leaseTtlMs }), journal: new Journal(store, cfg.chainId), gate, log,
                 // KEEP-75: a cancel of a switched-off module's nonce needs only the global switch (send.json send:true, SEND=1).
                 cancelGate: signGate,
+                // R2-K-5: only send.json's own `false` for the row's module cancels (never a derived gate or a failed read).
+                switchedOff: (module: string) => control.switchedOff(module),
                 options: { dropMs: cfg.sender.dropMs, confirmDepth: cfg.sender.confirmDepth }, semanticVerifiers: { ops: nativeTopupVerifier, ...(p8 ? { p8: p8.verifier } : {}), ...(p9 ? { p9: p9.verifier } : {}) } });
             // B-3: registered before open(), so a failed open is released on the way out.
             lanes.push(lane);
@@ -217,6 +219,8 @@ try {
             }
         },
         alerts: async () => {
+            // R2-K-6: the fallback's recovery notice in every process setup (a holder-only P9 deployment has no crank P9 pass).
+            await settleSimulateFallbackIfServed(store, log, rpc).catch(error => log.warn("simulate-fallback settle failed", { error: alertText(error) }));
             evaluateAlerts(store, log, status(store, serviceHeartbeats(Boolean(ops.holderFile), Boolean(ops.ledgerFile))));
             if (hook)
                 await deliverAlerts(store, hook);
@@ -254,19 +258,12 @@ try {
                     error => raiseAlert(store, log, "registry-quarantine-clear:p9", "warn", { error: alertText(error) }));
                 // Factory discovery only feeds markPool candidates: a refused pair must not stop planning.
                 await scanP9Factories(store, log, p9.factories, block);
-                // Day-one D1 item 6: eth_simulateV1 is needed for every plan and final-gas preflight. When no
-                // endpoint serves it (-32601 everywhere) P9 no longer halts: the P9 simulator falls back to
-                // eth_call per call (spec §8.4) and keeps planning/sending in degraded mode. Raise CRITICAL that
-                // the fallback is active (sends gated on a non-reverting eth_call, not proven logs); resolve it
-                // once a serving endpoint returns. Endpoints are re-probed every minute.
-                // DR-K-13 (M, 2026-10-12, final): the fallback is a degraded mode only, never normal operation. The
-                // simulator raises this alert at each use (any process); this pass re-raises it while no endpoint serves
-                // the method, and settles it (announcing the return to normal) once served and unused for 5 min.
-                if (!rpc.supports("eth_simulateV1") && !(await rpc.recheckSimulate()))
-                    raiseAlert(store, log, "rpc:simulate-fallback", "critical", { degraded: true, endpoints: rpc.snapshot().map(e => ({ endpoint: e.endpoint, state: e.state, simulate: e.caps.simulate, unsupported: e.unsupported })),
-                        note: "DEGRADED: no RPC endpoint serves eth_simulateV1 (method not found). P9 is running on the eth_call fallback (spec §8.4, DR-K-13): sends are gated on a non-reverting eth_call, not on proven semantic logs. Add or switch to an endpoint that serves eth_simulateV1." });
-                else
-                    settleSimulateFallback(store, log);
+                // Day-one D1 item 6: eth_simulateV1 is needed for every plan and final-gas preflight. When no endpoint serves
+                // it (-32601 everywhere) P9 does not halt: the P9 simulator falls back to eth_call per call (spec §8.4).
+                // DR-K-13 / R2-K-6 (M, 2026-10-13, decision 2): each fallback USE raises the critical rpc:simulate-fallback
+                // (P9Simulator → markSimulateFallback), paged at the first use and hourly while uses continue; nothing is
+                // raised here without a use. The way back (served again, unused for 5 min) is settled in the alerts job.
+                await settleSimulateFallbackIfServed(store, log, rpc);
                 // Day-one D1 item 6: an endpoint that answers eth_simulateV1 with an error OTHER than -32601
                 // reports caps.simulate "unknown" and otherwise only produces per-launch plan errors. Surface it
                 // once as a top-level alert instead of a silent per-launch warn.

@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { fetchTransport, TransportError } from "../../src/core/rpc/transport.ts";
+import { anvilHome } from "../../soak/lib/anvil-home.ts";
 import type { Transport, TransportResponse } from "../../src/core/rpc/transport.ts";
 
 export const ANVIL_CHAIN_ID = 31337;
@@ -52,7 +53,10 @@ export class Anvil {
   static async start(extra: string[] = []): Promise<Anvil> {
     for (let attempt = 0; attempt < 3; attempt++) {
       const port = await freePort();
-      const proc = spawn("anvil", ["--port", String(port), "--silent", ...extra], { stdio: "ignore" });
+      // R2-K-14: a per-instance HOME, removed when anvil exits: the suite never writes to ~/.foundry/anvil/tmp.
+      const home = anvilHome();
+      const proc = spawn("anvil", ["--port", String(port), "--silent", ...extra], { stdio: "ignore", env: home.env });
+      home.own(proc);
       const a = new Anvil(`http://127.0.0.1:${port}`, proc);
       for (let i = 0; i < 100; i++) {
         try {

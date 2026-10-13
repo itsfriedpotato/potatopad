@@ -173,6 +173,12 @@ export interface LaneDeps {
    * Absent: such a row waits (the pre-KEEP-75 behaviour).
    */
   cancelGate?: () => boolean;
+  /**
+   * R2-K-5: is `module` switched off by the operator's own setting (send.json)? Only `true` lets KEEP-75 cancel; a gate
+   * that is false for any other reason (a derived gate, a config read that failed) leaves the row waiting, and `null`
+   * (the setting could not be read) also raises `module-switch-unread:<chain>:<wallet>`. Absent: never cancels.
+   */
+  switchedOff?: (module: string) => boolean | null;
   log?: Logger;
   now?: () => number;
   options?: Partial<LaneOptions>;
@@ -799,11 +805,25 @@ export class Lane {
     }
     // KEEP-75: a module switched off in send.json does not wedge the lane: its pending work is not re-sent (that would
     // defeat the switch), its nonce is filled with a cancel when sending is otherwise on (cancelGate).
-    const switchedOff = !this.#d.gate(newest.module);
+    // R2-K-5: only the operator's explicit OFF cancels; a gate closed for any other reason (a derived gate, a config read
+    // that failed or timed out) leaves the row waiting, as before KEEP-75, and an unreadable setting is alerted.
+    let switchedOff = false;
+    if (!this.#d.gate(newest.module)) {
+      const off = this.#d.switchedOff?.(newest.module);
+      const unread = `module-switch-unread:${journal.chainId}:${this.wallet}`;
+      if (off === null)
+        raiseAlert(this.#d.store, log, unread, "warn", { nonce, module: newest.module, hash: newest.hash,
+          note: "the module's gate is closed but send.json could not be read; its pending transaction is left alone (never cancelled on a failed read)" }, now);
+      else if (off !== undefined) resolveAlert(this.#d.store, unread, now);
+      if (off !== true) return;
+      switchedOff = true;
+    }
     if (this.#halted || !lease.held() || (switchedOff && !(this.#d.cancelGate?.() ?? false))) return;
     // A-6/E-2, A-1: work that is quarantined now, or that newer work for the same target superseded
     // (a re-opened inclusion whose work was planned again), is never sent again: a cancel fills the nonce.
-    let cancel = switchedOff || this.#mustCancel(newest);
+    // R2-K-4: a switched-off module's nonce gets ONE cancel; that cancel then follows the normal rebroadcast rules
+    // (wait while visible and fairly priced, bump only when outpriced or stale, never above the fee ceiling).
+    let cancel = (switchedOff && newest.kind !== "cancel") || this.#mustCancel(newest);
     if (switchedOff && newest.kind !== "cancel")
       raiseAlert(this.#d.store, log, `module-off-cancel:${journal.chainId}:${this.wallet}:${nonce}`, "warn",
         { nonce, module: newest.module, kind: newest.kind, hash: newest.hash, note: "this module is switched off in send.json; its pending transaction is not re-sent, the nonce is filled with a cancel so the lane serves the other modules" },
@@ -838,7 +858,9 @@ export class Lane {
     }
     const ourPrice = BigInt(newest.gas_price);
     const visible = await this.#visible(newest.hash);
-    const age = now - group[0]!.created_at;
+    // R2-K-4: a cancel is a new transaction; its staleness counts from the first cancel at this nonce, not from the work it
+    // replaced (else a switched-off module's cancel is re-replaced every dropMs once the old row is stale).
+    const age = now - (newest.kind === "cancel" ? group.find((r) => r.kind === "cancel")! : group[0]!).created_at;
     const stale = age > this.opts.dropMs * (this.opts.maxRebroadcasts + 2);
     if (market > ourPrice || (visible && stale) || (!visible && newest.broadcasts > this.opts.maxRebroadcasts)) {
       await this.#replace(nonce, group, newest, market);

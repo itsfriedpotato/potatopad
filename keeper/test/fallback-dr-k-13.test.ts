@@ -1,15 +1,16 @@
 /**
  * Keeper follow-up Part D (DR-K-13, M 2026-10-12, final): the eth_call fallback is allowed ONLY as a degraded mode with
- * a CRITICAL alert, never normal operation. Critical; raised at the moment of use from any process; repeats hourly while
- * degraded; resolves only once eth_simulateV1 is served and unused-fallback for 5 min, and the return is announced.
+ * a CRITICAL alert, never normal operation. Critical; each use refreshes the row at the moment of use from any process; paged
+ * at the first use, then hourly while uses continue (M, 2026-10-13, decision 2); resolves only once eth_simulateV1 is served
+ * and the fallback unused for 5 min, from any process setup, and the return is announced.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Address } from 'viem';
 import { Store } from '../src/core/store/index.ts';
 import { nullLogger } from '../src/core/log/index.ts';
-import { DEGRADED_REPEAT_MS, DEGRADED_SIMULATE_ALERT, due } from '../src/core/alerts/engine.ts';
-import { P9Simulator, createP9Verifier, markSimulateFallback, settleSimulateFallback, FALLBACK_SETTLE_MS } from '../src/modules/p9/simulation.ts';
+import { DEGRADED_REPEAT_MS, DEGRADED_SIMULATE_ALERT, deliverAlerts, due } from '../src/core/alerts/engine.ts';
+import { P9Simulator, createP9Verifier, markSimulateFallback, settleSimulateFallback, settleSimulateFallbackIfServed, FALLBACK_SETTLE_MS } from '../src/modules/p9/simulation.ts';
 import { p9Action } from '../src/modules/p9/receipts.ts';
 import { DeterministicRpcError } from '../src/core/rpc/errors.ts';
 
@@ -66,11 +67,63 @@ test('the way back: served again but used < 5 min ago stays degraded; then it re
     s.close();
 });
 
-test('while degraded the critical alert repeats at least hourly (other conditions keep the daily backoff)', () => {
-    const base = { kind: 'condition', severity: 'critical', sent_severity: 'critical', sends: 9, sent_at: 0 };
-    const DEDUP = 900_000;
-    assert.equal(due({ ...base, key: DEGRADED_SIMULATE_ALERT }, DEGRADED_REPEAT_MS - 1, DEDUP), false);
-    assert.equal(due({ ...base, key: DEGRADED_SIMULATE_ALERT }, DEGRADED_REPEAT_MS, DEDUP), true);
-    assert.equal(due({ ...base, key: 'second-sender:5042:0xabc' }, DEGRADED_REPEAT_MS, DEDUP), false, 'unchanged for others: daily');
-    assert.equal(due({ ...base, key: DEGRADED_SIMULATE_ALERT, sends: 1 }, DEDUP, DEDUP), true, 'the first repeat is still 15 min');
+test('R2-K-6 (M decision 2): paged at the first use, then hourly only while uses continue; other conditions keep their backoff', () => {
+    const base = { kind: 'condition', severity: 'critical', sent_severity: 'critical', sends: 1, sent_at: 0 };
+    const DEDUP = 900_000, used = (at: number) => JSON.stringify({ lastUsedAt: at });
+    assert.equal(due({ ...base, key: DEGRADED_SIMULATE_ALERT, sent_at: null, payload: used(5) }, 5, DEDUP), true, 'first use: paged at once');
+    assert.equal(due({ ...base, key: DEGRADED_SIMULATE_ALERT, payload: used(DEDUP) }, DEDUP, DEDUP), false, 'no 15-min repeat');
+    assert.equal(due({ ...base, key: DEGRADED_SIMULATE_ALERT, payload: used(10) }, DEGRADED_REPEAT_MS - 1, DEDUP), false);
+    assert.equal(due({ ...base, key: DEGRADED_SIMULATE_ALERT, payload: used(10) }, DEGRADED_REPEAT_MS, DEDUP), true, 'hourly while used since the last page');
+    assert.equal(due({ ...base, key: DEGRADED_SIMULATE_ALERT, sends: 9, payload: used(10) }, DEGRADED_REPEAT_MS, DEDUP), true, 'still hourly, never daily');
+    assert.equal(due({ ...base, key: DEGRADED_SIMULATE_ALERT, payload: used(0) }, 5 * DEGRADED_REPEAT_MS, DEDUP), false, 'no use since the last page: no page');
+    assert.equal(due({ ...base, key: 'second-sender:5042:0xabc', sends: 9 }, DEGRADED_REPEAT_MS, DEDUP), false, 'unchanged for others: daily');
+    assert.equal(due({ ...base, key: 'second-sender:5042:0xabc' }, DEDUP, DEDUP), true, 'others: 15 min first repeat');
+});
+
+test('R2-K-6 / R2-K-9: delivered over two hours through deliverAlerts: one page at the first use, hourly while used, none after uses stop; the recovery notice clears it', async () => {
+    const s = Store.open(':memory:');
+    const hook = { kind: 'discord' as const, url: 'https://discord.com/api/webhooks/1/x' };
+    const pages: { alert: string; at: number; lastUsedAt?: number }[] = [];
+    let clock = 0;
+    const send = (async (_u: string, init: { body: string }) => {
+        const m = JSON.parse(JSON.parse(init.body).content) as { alert: string; data: { lastUsedAt?: number } };
+        pages.push({ alert: m.alert, at: clock, ...(m.data.lastUsedAt !== undefined ? { lastUsedAt: m.data.lastUsedAt } : {}) });
+        return new Response(null, { status: 204 });
+    }) as unknown as typeof fetch;
+    const MIN = 60_000;
+    // a use every 5 minutes for 2 h 10 min; the alert loop runs every 30 s, as the crank's does
+    for (clock = 0; clock <= 130 * MIN; clock += 30_000) {
+        if (clock % (5 * MIN) === 0) markSimulateFallback(s, nullLogger, 'crankBuy', clock);
+        await deliverAlerts(s, hook, clock, send);
+    }
+    const fallbackPages = pages.filter(p => p.alert === DEGRADED_SIMULATE_ALERT).map(p => p.at);
+    assert.deepEqual(fallbackPages, [0, 60 * MIN, 120 * MIN], 'first use, then hourly');
+    assert.equal(s.db.get<{ count: number }>('SELECT count FROM alerts WHERE key=?', DEGRADED_SIMULATE_ALERT)!.count, 27, 'every use refreshed the row');
+    // uses stop (last at 130 min); eth_simulateV1 still unserved: the uses after the 120-min page are paged at 180 min,
+    // then nothing for hours
+    for (; clock <= 300 * MIN; clock += 30_000) await deliverAlerts(s, hook, clock, send);
+    assert.deepEqual(pages.filter(p => p.alert === DEGRADED_SIMULATE_ALERT).map(p => [p.at, p.lastUsedAt]),
+        [[0, 0], [60 * MIN, 60 * MIN], [120 * MIN, 120 * MIN], [180 * MIN, 130 * MIN]], 'the last uses are reported once; no page while nothing uses it');
+    // served again: the recovery notice resolves it (any process: the holder-only setup is the next test)
+    assert.equal(await settleSimulateFallbackIfServed(s, nullLogger, { supports: () => true, recheckSimulate: async () => true }, clock), true);
+    await deliverAlerts(s, hook, clock, send);
+    assert.equal(row(s)!.state, 'resolved');
+    assert.equal(pages.at(-1)!.alert, 'rpc:simulate-restored');
+    s.close();
+});
+
+test('R2-K-6: holder-only P9 (no crank P9 pass): the shared settle clears the alert once served and unused for 5 min; unserved keeps it', async () => {
+    const s = Store.open(':memory:');
+    markSimulateFallback(s, nullLogger, 'claimDividendsFor', 1000); // the holder service used it
+    let served = false, rechecks = 0;
+    const rpc = { supports: () => served, recheckSimulate: async () => { rechecks++; return served; } };
+    assert.equal(await settleSimulateFallbackIfServed(s, nullLogger, rpc, 1000 + FALLBACK_SETTLE_MS), false, 'still unserved');
+    assert.equal(rechecks, 1, 're-probed');
+    assert.equal(row(s)!.state, 'firing');
+    served = true;
+    assert.equal(await settleSimulateFallbackIfServed(s, nullLogger, rpc, 1000 + FALLBACK_SETTLE_MS), true);
+    assert.equal(row(s)!.state, 'resolved');
+    assert.equal(row(s, 'rpc:simulate-restored')!.state, 'firing');
+    assert.equal(await settleSimulateFallbackIfServed(s, nullLogger, { supports: () => { throw Error('not asked'); }, recheckSimulate: async () => { throw Error('not asked'); } }, 9e9), true, 'nothing firing: no probe');
+    s.close();
 });

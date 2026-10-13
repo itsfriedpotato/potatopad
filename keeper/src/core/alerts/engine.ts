@@ -95,21 +95,27 @@ export const POISON_FAILS = 5;
 const RANK: Record<string, number> = { info: 0, warn: 1, critical: 2 };
 /** DR-K-13: P9 on the eth_call fallback (degraded mode, never normal operation). */
 export const DEGRADED_SIMULATE_ALERT = "rpc:simulate-fallback";
-/** Conditions that name a degraded mode repeat at least this often while they fire (no daily backoff). */
+/** R2-K-6 (M, 2026-10-13, decision 2): a degraded mode pages at its first use, then hourly while its use continues. */
 export const DEGRADED_REPEAT_MS = 3_600_000;
 const DEGRADED: ReadonlySet<string> = new Set([DEGRADED_SIMULATE_ALERT]);
 
 /**
  * G-1: when a firing row is due again. Never sent, or escalated: now. An event:
  * once per dedup window while it keeps being raised (it resolves at delivery).
- * A condition: 15 min, 1 h, 4 h, then daily, while it fires; a degraded mode (DEGRADED) at least hourly.
+ * A condition: 15 min, 1 h, 4 h, then daily, while it fires.
+ * R2-K-6: a degraded mode (DEGRADED) is paged at its first use (never sent: now), then every DEGRADED_REPEAT_MS (hourly)
+ * as long as it was used again since the last page (`payload.lastUsedAt`); every use refreshes the row, none pages early.
  */
-export function due(r: { key?: string; kind: string; sends: number; sent_at: number | null; severity: string; sent_severity: string | null }, now: number, dedupMs: number): boolean {
+export function due(r: { key?: string; kind: string; sends: number; sent_at: number | null; severity: string; sent_severity: string | null; payload?: string }, now: number, dedupMs: number): boolean {
   if (r.sent_at === null) return true;
   if ((RANK[r.severity] ?? 0) > (RANK[r.sent_severity ?? r.severity] ?? 0)) return true;
   if (r.kind === "event") return now - r.sent_at >= dedupMs;
-  const backoff = dedupMs * [1, 4, 16, 96][Math.min(Math.max(r.sends, 1), 4) - 1]!;
-  return now - r.sent_at >= (r.key !== undefined && DEGRADED.has(r.key) ? Math.min(backoff, DEGRADED_REPEAT_MS) : backoff);
+  if (r.key !== undefined && DEGRADED.has(r.key)) {
+    let used: unknown;
+    try { used = (JSON.parse(r.payload ?? "{}") as { lastUsedAt?: unknown }).lastUsedAt; } catch { used = undefined; }
+    return now - r.sent_at >= DEGRADED_REPEAT_MS && (typeof used !== "number" || used > r.sent_at);
+  }
+  return now - r.sent_at >= dedupMs * [1, 4, 16, 96][Math.min(Math.max(r.sends, 1), 4) - 1]!;
 }
 
 /**

@@ -25,4 +25,17 @@ export class SendControl {
             return false;
         }
     }
+    /**
+     * R2-K-5: the operator's explicit switch, which alone lets KEEP-75 cancel a module's pending nonce. `true` only when
+     * send.json reads and parses cleanly and sets one of `modules` to `false`; `false` when it reads cleanly and none is
+     * `false`; `null` when it cannot be read or parsed (a failed or partial read is never a switch).
+     */
+    switchedOff(...modules: string[]): boolean | null {
+        let raw: unknown;
+        try { raw = JSON.parse(readFileSync(this.file, "utf8")); }
+        catch { return null; }
+        const m = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as { modules?: unknown }).modules : undefined;
+        if (!m || typeof m !== "object" || Array.isArray(m)) return null;
+        return modules.some(k => (m as Record<string, unknown>)[k] === false);
+    }
 }

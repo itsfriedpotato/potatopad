@@ -389,6 +389,15 @@ export class RpcPool {
     return new EndpointFailure(cls, ep.label, `${err.code} ${text}`, { rpcCode: err.code, rpcMessage: text, behind });
   }
 
+  /** R2-K-7: one eth_blockNumber on `ep` to refresh its recorded head; a failure leaves it as it was (still "behind"). */
+  async #refreshHead(ep: Endpoint, timeoutMs?: number): Promise<void> {
+    try {
+      const msg = (await this.#post(ep, "eth_blockNumber", JSON.stringify({ jsonrpc: "2.0", id: this.#id++, method: "eth_blockNumber", params: [] }), timeoutMs)) as { result?: unknown } | null;
+      const n = msg && typeof msg === "object" ? parseQuantity(msg.result) : null;
+      if (n !== null && n > ep.head) ep.head = n;
+    } catch { /* unknown: the error stays classified behind, which fails over */ }
+  }
+
   /** The endpoint answered (a result, a revert or a deterministic error): its hang streak ends. */
   #answered(ep: Endpoint, method: string, t0: number): void {
     ep.health.hangs = 0;
@@ -406,7 +415,13 @@ export class RpcPool {
         error?: JsonRpcError;
       };
       if (msg === null || typeof msg !== "object" || Array.isArray(msg)) throw new EndpointFailure("bad-body", ep.label, "not a JSON-RPC object");
-      if (msg.error) throw this.#fromRpcError(ep, msg.error, pinnedBlock(method, params));
+      if (msg.error) {
+        const pinned = pinnedBlock(method, params);
+        // R2-K-7: "behind" must rest on a fresh head. A recorded head only moves on this endpoint's own eth_blockNumber,
+        // so it can be stale while the node has the block: read it once before a data-less error is called behind.
+        if (pinned !== undefined && !isExecutionAnswer(msg.error) && ep.head > 0 && pinned > ep.head) await this.#refreshHead(ep, opts.timeoutMs);
+        throw this.#fromRpcError(ep, msg.error, pinned);
+      }
       if (msg.id !== id) throw new EndpointFailure("bad-body", ep.label, `id mismatch: sent ${id}, got ${JSON.stringify(msg.id)}`);
       if (!("result" in msg)) throw new EndpointFailure("bad-body", ep.label, "no result and no error");
       this.#answered(ep, method, t0);

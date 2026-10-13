@@ -16,11 +16,13 @@ import { DEGRADED_SIMULATE_ALERT } from '../../core/alerts/engine.ts';
 import { getRuntime, setRuntime } from '../../core/api/observations.ts';
 
 /**
- * DR-K-13 (M, 2026-10-12, final): the eth_call fallback is allowed ONLY as a degraded mode with a CRITICAL alert, never
- * as normal operation. Every fallback use raises the critical alert at that moment, from whichever process used it
- * (crank planning, a lane's final-gas preflight, the holder service), before the eth_call is made. The alert repeats
- * hourly while it fires (engine.ts). It resolves only when eth_simulateV1 is served again AND no process has used the
- * fallback for FALLBACK_SETTLE_MS; the return to normal is announced (`rpc:simulate-restored`, info).
+ * DR-K-13 (M, 2026-10-12, final; delivery per M 2026-10-13, decision 2, R2-K-6): the eth_call fallback is allowed ONLY as
+ * a degraded mode with a CRITICAL alert, never as normal operation. Every fallback use refreshes the critical alert row at
+ * that moment (`lastUsedAt`, count), from whichever process used it (crank planning, a lane's final-gas preflight, the
+ * holder service), before the eth_call is made. Delivery (engine.ts `due`): a page at the FIRST use of an episode, then
+ * hourly while uses continue; no page while nothing uses it. It resolves only when eth_simulateV1 is served again AND no
+ * process has used the fallback for FALLBACK_SETTLE_MS; the return to normal is announced (`rpc:simulate-restored`,
+ * info). The crank's alert job settles it in every process setup (holder-only P9 included); the holder settles it too.
  */
 export const FALLBACK_SETTLE_MS = 5 * 60_000;
 const FALLBACK_AT = 'rpc:simulate-fallback-at';
@@ -40,6 +42,13 @@ export function settleSimulateFallback(store: Store, log: Logger, now = Date.now
     raiseAlert(store, log, 'rpc:simulate-restored', 'info', { degradedSince: row.first_at, degradedMs: now - row.first_at, lastFallbackAt: last ?? null,
         note: 'eth_simulateV1 is served again and no process has used the eth_call fallback for 5 min: P9 is back to normal operation.' }, now, { event: true });
     return true;
+}
+
+/** R2-K-6: settle from any process that can probe eth_simulateV1 (served now, or served again on a re-probe). */
+export async function settleSimulateFallbackIfServed(store: Store, log: Logger, rpc: { supports(method: string): boolean; recheckSimulate(): Promise<boolean> }, now = Date.now()): Promise<boolean> {
+    if (!store.db.get("SELECT 1 FROM alerts WHERE key=? AND state='firing'", DEGRADED_SIMULATE_ALERT)) return true;
+    if (!rpc.supports('eth_simulateV1') && !(await rpc.recheckSimulate())) return false;
+    return settleSimulateFallback(store, log, now);
 }
 
 /** Day-one D1 item 6: classify the two errors that drive the eth_call fallback (robust to fake rpcs in tests). */
