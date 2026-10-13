@@ -61,8 +61,9 @@ contract BondLatchGasSweep is FullLineForkBase {
     address constant UR_BUYER = address(0x5EE9);
     address constant UR_SELLER = address(0x5E11);
     /// @dev Mirrors `ArgusV6TaxHook.BOND_READ_RESERVE` (internal). Delta D1, I14: measured tail + >= 20% (186,000);
-    ///      C10 (2026-10-12): 187,000, the worst tail over 24 layouts (155,214) + 20% rounded up to 1,000.
-    uint256 constant BOND_READ_RESERVE = 187_000;
+    ///      C10 (2026-10-12): 187,000, the worst tail over 24 layouts (155,214) + 20% rounded up to 1,000. R2-C-2
+    ///      (M, 2026-10-13): 204,000, the worst two-hop tail (169,752) + 20% rounded up to 1,000.
+    uint256 constant BOND_READ_RESERVE = 204_000;
     /// @dev The pre-D1 reserve, patched back in for the tail measurement only.
     uint256 constant OLD_RESERVE = 60_000;
     uint256 constant SWEEP_MAX = 700_000;

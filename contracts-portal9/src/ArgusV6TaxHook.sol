@@ -99,8 +99,10 @@ contract ArgusV6TaxHook is IArgusV6TaxHook {
     ///      router's settle and take). Measured on the Arc fork through the Universal Router (BondLatchGasSweep): worst
     ///      tail after a real read 154,884 (an EURC sell; a buy to a fresh holder 140,932); +20% = 185,861 → 186,000.
     ///      C10 (M, 2026-10-12): over 24 CREATE2 layouts the worst is 155,214 (the token as currency1; 154,884 as
-    ///      currency0), +20% = 186,257 → 187,000.
-    uint256 internal constant BOND_READ_RESERVE = 187_000;
+    ///      currency0), +20% = 186,257 → 187,000. R2-C-2 (M, 2026-10-13): covers single-hop and two-hop Universal
+    ///      Router routes through a Portal 9 pool (it first or last, both token orderings); worst two-hop tail 169,752
+    ///      (it first, a sell), +20% = 203,703 → 204,000. Three or more hops are not covered (accepted limit).
+    uint256 internal constant BOND_READ_RESERVE = 204_000;
     /// @dev Caps `b - refBlock` in the reference clamp; MAX_STEP * 2^20 already exceeds the whole tick range.
     uint256 internal constant MAX_REF_BLOCKS = 1 << 20;
 
