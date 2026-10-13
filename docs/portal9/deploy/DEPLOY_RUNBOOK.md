@@ -795,8 +795,8 @@ native gas gets local gas (`anvil_setBalance`, REHEARSAL-ONLY, logged); (3) the 
 plus two baskets"), so `step_crank` gained `REHEARSAL_CRANK=canary`, which runs step 12.7's production command
 (`CanaryPortal9Crank`) instead. The run was resumed on the same node after (2) (at `fundcanary`, already-held tokens
 skipped) and after (3) (at `crank`); both resumptions are in the log. The keeper fixture
-`portal9-keeper-rehearsal.anvil.json` is from the earlier keeper run (not regenerated: keeper code is outside this
-window; the driver needs its nine-launch update). The committed anvil config keeps its placeholder Safe; the run's
+`portal9-keeper-rehearsal.anvil.json` was regenerated on 2026-10-13 (`37d41ef4`) by a second full rehearsal with the
+keeper's own driver at 12.7 (`994ddf95`, nine launches from the config): 9 / 9 cranked (row 12.7). The committed anvil config keeps its placeholder Safe; the run's
 filled copy (Safe, creation tx, signers) is not committed, as in (f) and (j).
 
 
