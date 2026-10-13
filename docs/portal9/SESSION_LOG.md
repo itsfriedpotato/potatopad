@@ -833,3 +833,109 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   LaneExecutor 17,465, VestingVault 5,460.
 - **Left:** the deploy-day items in (ad) stand. `$TMPDIR` holds 3,645 `argus-fills-*` directories (135 not empty) from other
   tooling, dated before this window; not touched.
+
+## 2026-10-13 (ag) — Audit round 2: the contracts and tooling findings fixed per M's triage; the deploy re-proved
+
+- **Branch:** `portal9/vesting-vault`, fast-forwarded to the findings commit `c8def38f` (`portal9/audit-r2` deleted), not
+  pushed. Foundry / anvil 1.7.1, Mac Mini 16 GB, Python 3.14.6, node 24.21 for the keeper driver. Commits: `d1722963`
+  (R2-T-1, R2-T-9), `3bd6362a` (R2-T-2), `15297222` (R2-T-4, R2-T-7), `45b8eae6` (R2-T-3, R2-T-5, R2-T-6, R2-T-8),
+  `1b8ae73f` (R2-C-3), `4efc9024` (records), `1ba39e3f` (mutants), `759996ef` (rehearsal), then this entry. **No `src/`
+  change** (byte-identical, below); root `SESSION_LOG.md` untouched; keeper, site, production config untouched; nothing
+  broadcast beyond the local anvil; no key used.
+- **Step 0:** tree clean; HEAD `c8def38f` after the fast-forward; 111 GiB free; `pgrep -x anvil` empty.
+- **Part 1, the Mediums.** R2-T-1: the event scan compares only a vault `Locked` whose depositor is the Portal (none at
+  `configured`; at `final` exactly the EURC canary's: token, beneficiary the Safe, amount, interval, count and now
+  `firstUnlock`); every other `Locked` is third-party activity, printed and listed in the report (`thirdPartyLocks`),
+  never a difference. R2-T-2: `CanaryPortal9Status`'s `_devLockOf` reads the vault's `Locked` logs in the launch block
+  (the hook's `launchBlock`, `vm.eth_getLogs`) and takes the one the Portal deposited, with the canary's schedule from the
+  launch (`lockedAt` = the hook's `launchedAt`); two Portal-deposited locks refuse; other locks of the token for the Safe
+  are counted (`PORTAL9_CANARY_OTHER_LOCKS`). Tests: eventscan 45 → 59 (the stranger's 1-wei lock, the stranger's lock of
+  the canary token for the Safe, a differing Portal lock, each at both stages; the audit's proof shape now exits 0);
+  `test/deploy/CanaryDevLock.t.sol` 8 (the proof shape on the real vault, a same-block forgery, 205 planted locks, two
+  Portal locks, schedule and lockedAt, emitter / removed / topic0 / topics, token / beneficiary). Mutants each alone:
+  `py-mutants/eventscan-r2.json` R2E1–R2E10 10 / 10, `mutants/canary-devlock.json` CD1–CD12 12 / 12 KILLED.
+- **Part 2, the Lows.** R2-T-3: `tools/portal9-deploy prewire` (the predictions recomputed, then `CheckPortal9PreWire`,
+  plain build: every line address = this build's re-prediction, with code; the vault's DEPLOY-16 code hash and sweeper),
+  run by `portal9-broadcast stage-b` and the rehearsal's stage B; stage B's own vault check (code, `sweeper()`, its
+  runtime but for the CBOR tail) before `wire`; every canary step through the broadcaster recomputes the predictions.
+  R2-T-4: loopback = an IP literal in 127.0.0.0/8 or ::1 only. R2-T-5: every URL in `portal9-deploy`'s error paths and
+  in `portal9-broadcast`'s streamed forge output redacted. R2-T-6 (M, decision 1): the approval stays a hash file approved
+  by M's commit (procedural; DR-D-34); `tools/portal9-broadcast` in `AUDITED_PATHS`. R2-T-7: `verify_batch` binds every
+  target (predicted line / Portal, config quotes, constituents and pinned infrastructure; on chain a BasketFactory basket
+  or a launch's escrow), every value 0, every target with code, the canonical MultiSendCallOnly with code hash
+  `0xecd5bd14…9939` (read from Arc today); **the choice: `verify` refuses without `--rpc-url`** (DR-D-35). R2-T-8: a
+  `_standIns` config skips DEPLOY-15 / DEPLOY-12 only when `REHEARSAL_RPC` is `http://127.0.0.1:<port>`, that node is
+  anvil, and its `blockhash(block.number − 1)` (an `eth_call` probe) equals the fork's (DR-D-36). R2-T-9: endpoint head
+  ≥ `--to-block`, per-chunk cross-check (strict subset refused), empty-chunk re-read, `firstUnlock` against the block.
+  R2-C-3: `releasedTotal` across partial releases; `ArgusV6VestingVaultAdversarialInvariantTest` (plain, 1%
+  fee-on-transfer, freezable tokens). R2-C-1 (M, decision 3), R2-C-4, R2-C-5: accepted, register DR-C-91…93, spec R-VV-6
+  note (no `src/` change; C-5's NatSpec is `src/`, unchanged). R2-T-10: the scan's non-list answer exits 2; the stale
+  statements corrected (V5.md, TOOLING_D1.md, the runbook's J-R2-SC and §4, the change log's VV-4 and check 14 / 15, the
+  register, the rehearsal header, the eventscan README); the other notes accepted (DR-D-37).
+- **R2-C-2: STOPPED (a `src/` change).** The C10 method on the pinned fork over two-hop Universal Router routes through the
+  Portal 9 pool and Arc's USDC/EURC v4 pool, both token orderings, limits 450k–1.2M. Worst **169,752** (Portal 9 pool
+  FIRST, a sell token → EURC → USDC, token = currency1, at 450k; 169,423 as currency0); Portal 9 pool LAST (a buy USDC →
+  EURC → token): 146,644; the single-hop worst stays 155,214. 187,000 covers 169,752 by **10.2%**, below the 20% rule (≥
+  203,703 → 204,000). Not built; the measurement is `docs/portal9/audit/round2/R2-C-2_multihop_tail_measurement.patch`;
+  register DR-C-94 (OPEN, M).
+- **Part 3, records (`4efc9024`):** the findings file's Disposition column and closing note; change log rows R2-T-1…10,
+  R2-C-1…5 and its (ag) entry; register DR-C-91…94, DR-D-32…37, counts 211 / 133; test index §19 (46 rows; 693 in all).
+- **Part 4, mutation (each mutant alone; one forge list at a time, `--jobs 1`):** new forge lists
+  `deploygates-r2-rehearsal` RG1–RG10 10 / 10, `deploygates-r2-standins` SI1–SI2 2 / 2, `prewire-check` PW1–PW5 5 / 5,
+  `prewire-stageb` VB1–VB3 3 / 3 (VB3 killed by a new case: the same vault runtime with another CBOR tail passes stage B's
+  guard and fails the exact pre-wire hash), with `canary-devlock` 12 / 12 above. No existing `deploygates*` mutant sits in
+  a function this window changed (`_requireProductionRun` / `_requireApprovedConfig` / `DeployPortal9Portal.run` have
+  none); `deploygates-predictportal` E2 was re-run anyway (its file changed): KILLED. Python: `deploytools-r2` R2D1–R2D22
+  22 / 22; then the **full `pymutate` run: 162 generated, 160 KILLED, 2 EQUIVALENT (D13, F21, as listed), 0 survivors**.
+  `make mutate-check` 32 lists, 430 mutants; `pymutate --check` 6 lists, 162. **Slip (fixed, tests only):** the first
+  `deploygates-r2-standins` baseline was red because `test_DEPLOY12_*` and `test_DEPLOY15_*` both set the process-wide
+  `REHEARSAL_RPC` and `mutate.py` runs the file in parallel; only `test_DEPLOY12_*` sets it now (`1ba39e3f`), then 2 / 2.
+- **Part 5, the rehearsal (`759996ef`; runbook §9 (ag)):** a fresh anvil 1.7.1 fork of Arc at 23,926,200 (`127.0.0.1:8571`,
+  official `ARC_RPC_URL`, chain 5042, auto-impersonate, accounts 0, harness-tracked, PID 72766), `tools/portal9-rehearsal`
+  step by step at `1ba39e3f` with `FOUNDRY_SKIP` (every `test/` directory but `test/rehearsal`, as a JSON array) and the
+  keeper's driver from a `git archive` of `portal9/keeper-followup` `b99a2b04` in the scratchpad (its 17 pinned packages by
+  `npm ci`; `REHEARSAL_KEEPER_ROOT` there; `~/argus/p9-keeper` not used). 15:54–16:05 UTC, no step resumed, no fix needed:
+  stage A 17 / 38,214,353 gas; prewire 36 / 0; stage B 9 / 5,382,528 (to the gas); nonces 1–3; `CheckPortal9` and `check
+  --safe-nonce 3` 264 / 0 and 26 / 0; scan configured 53 logs CLEAN; 9 canaries (11.21–11.75M gas), the EURC dev lock
+  (lock id 1, 9,419,964.55 tokens) found from the launch block's logs; fund 13; 8 × 33 trades. **REHEARSAL-ONLY `plant`:**
+  a stranger locks 1 wei of WETH for itself and 1 raw unit of the EURC canary token for the Safe (`lockCount` 3,
+  `lockCountOf(Safe)` 2); `CanaryPortal9Status` still finds lock id 1 (`PORTAL9_CANARY_OTHER_LOCKS EURC 1`); converged 9 / 9
+  after 50 blocks; 12.7 the keeper's driver: 9 / 9 launches, 30 passes, 0 refusals, 80 sends all proved, 17,574,159 gas;
+  claims nonce 14 (nothing left); dry-runs 9 / 9; `check --safe-nonce 14` 264 / 0 and 26 / 0; scan final 23,926,209–
+  23,926,994, 194 logs (3 `Locked`: the dev lock compared, the two planted ones third-party), 0 unknown, **CLEAN**, and
+  CLEAN again with the endpoint given twice (cross-checked); unpause, nonce 15. 313 logged sends + the keeper's 80, 15
+  Safe executions, 0 failures. Committed: the log section and §9 (ag). Restored (timing only): the anvil config, the 10
+  timing-dependent canary bundles with their sidecars (the claims bundle regenerated identical), the keeper fixture
+  (blocks shifted by the planted transactions, random action ids; same launches and duty evidence). The Safe state and the
+  keeper sqlite moved to the scratchpad. anvil stopped; `pgrep -x anvil` then empty, so `~/.foundry/anvil/tmp` (3.4 GB, 17
+  entries) was removed.
+- **Final run** (one forge command at a time; fork files `--threads 1`; each `test/ia` and `test/deploy` file alone; the
+  heavy files alone, nothing else running):
+
+  | Group / file | Result | Note |
+  |---|---|---|
+  | p1a, p1b, p1c, p1d (non-fork) | 99, 58, 44, 69 | ≤ 2.4 GB; fork files 15, 8, 8, 9 |
+  | p2a, p2b, p3 (non-fork) | 42, 91, 40 | fork files p2b 8, p3 2 |
+  | p4a, p4b, p4c | 41, 0 + fork 48, 9 | p4a fork 8 |
+  | p8diff, fullline, integration, vault (non-fork) | 18, 50, 28, **43** | vault +2 (R2-C-3); fork files 11, 20, 3 |
+  | `test/ia`, 17 files (heavy aside) | 45 / 45 | ≤ 2.37 GB |
+  | `test/deploy`, 7 files (heavy aside) | **50 / 50** | +12: CanaryDevLock 8, RehearsalGuard 4; ToolingD1GateFork 13 / 13 on the retry (below) |
+  | **heavy** `deploy/fork/ArgusV6DeployScripts.t.sol` (alone) | **9 / 9** | +1 (the pre-wire test); max RSS 6.66 GB, peak footprint 2.38 GB, 221 s |
+  | **heavy** `ia/IA3DeployChecks.t.sol` (alone) | **59 / 59** | max RSS 6.96 GB, peak footprint 2.59 GB, 287 s |
+  | tooling (`make pytests`) + audit-log | deploy-config **235**, eventscan **59**, replay 6, check-reqs 13; audit-log 11 | deploy-config was 221 |
+
+  Forge: 632 non-fork group tests + 140 fork-file tests + 45 + 50 + 68 = **935 passed, 0 failed**. ToolingD1GateFork's
+  first run in the series failed `test_I6_gateAcceptsBothCanonicalSetups` ("the Safe's creation receipt could not be
+  read", after its own 60 s wait and retry, right after the Safe fork suites' burst of reads: the (ad) Part E transient);
+  re-run alone after > 60 s: 13 / 13. The same happened once earlier in the window (re-run: pass). Batch 1's first pass
+  did not print the fork files' counts (a summary-regex slip), so every batch-1 fork file was re-run alone and its count
+  read from its own log.
+- **Checks:** `tools/check-reqs --strict` PASS 119 / 119; `make audit-index` (`--strict`) 693 rows, 0 misses; `make
+  mutate-check` 32 lists, 430 mutants, valid; `pymutate --check` 6 lists, 162, valid; `make session-log` ok. Fresh
+  contracts-only builds (`forge build --skip test --skip script`, `git archive` of `59143672` and of HEAD, scratch out /
+  cache, deleted afterwards): **all 78 `src/` artifacts byte-identical** (init and runtime); Portal 21,234, LaunchMath
+  13,041, VestingVault 5,460, LaneExecutor 17,465. Free space 111 GiB at the start, 114 GiB at the end.
+- **Left for M:** R2-C-2 (DR-C-94: raise the reserve to ≥ 204,000, a redeploy, or narrow I-16 to single-hop and
+  Portal-9-last routes); the deploy-day items of (ad) stand (production predictions / bundles / anchors, DEPLOY-15's
+  approval, the USDC canary buy at 12.5). The `tools/portal9-deploy` audit binding now includes `tools/portal9-broadcast`:
+  `$AUDIT` must be a commit at or after `45b8eae6`.
