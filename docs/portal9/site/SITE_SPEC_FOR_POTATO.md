@@ -1,14 +1,16 @@
 # Portal 9 site spec for Potato (the `arguspad` port)
 
 - **Date:** 2026-10-12. **Written on:** `portal9/site-spec`, cut from `dfbe2b19` (the vault line). Not pushed.
+  **Corrected 2026-10-13** for audit round 2 (R2-S-1 … R2-S-13, and the contracts audit's R2-C-1 / R2-C-4): §6.3.
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
   ports into his own `arguspad` site. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
   §0.22 D, C8). The recommendation on record there is what this file carries out: ship the portable logic (launch
   authorization, the getLogs split SITE-30/31, the claim-monitor rules SITE-50/51/53, signer-log reconciliation) and
-  the lane-removal and dev-lock changes as a spec. **The G5 ruling text is not in the repo at this commit.** It was
-  given in this window's brief; M records it.
-- **What it is not.** It is not code, an ABI or an address list. Every ABI and address comes from the regeneration
-  window (§5).
+  the lane-removal and dev-lock changes as a spec. **The G5 ruling is recorded** in the PRD v2.30 on
+  `portal9/vesting-vault` (table A row G5, line 745, and §0.22, line 833; since `7a047eeb`). It is not at this
+  branch's base `dfbe2b19`, which predates it (R2-S-11).
+- **What it is not.** It is not code, an ABI or an address list. The ABIs are the ones vendored at `96fb5094`
+  (`keeper/abi/p9/` on `portal9/keeper-followup`); production addresses come from the mainnet manifest (§5).
 - **Appendices.** [`APPENDIX_A_ERRORS.md`](APPENDIX_A_ERRORS.md) lists every new error with its selector and a draft
   message. [`APPENDIX_B_PR144_LOGIC.md`](APPENDIX_B_PR144_LOGIC.md) gives the PR #144 locations for §3, file by file.
 
@@ -18,7 +20,9 @@
 and the source is cited next to it:
 - **Spec**: `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.30_2026-10-12.md`, cited by section (§5, §6.13, §8, §15, §0.22).
 - **Register**: `docs/portal9/DECISIONS_REGISTER.md`, cited by ID (DR-S-nn, DR-OPS-nn, DR-C-nn).
-- **Source**: `contracts-portal9/src/` at `dfbe2b19`, cited as `src/<file>:<line>`.
+- **Source**: `contracts-portal9/src/` at `dfbe2b19`, cited as `src/<file>:<line>`. The 2026-10-13 corrections cite
+  `origin/portal9/vesting-vault` at `59143672` (its `contracts-portal9/` is identical to `96fb5094`, where the keeper's
+  ABIs were vendored) as `59143672:src/<file>:<line>`; line numbers can differ from `dfbe2b19`.
 - **[SITE]**: PR #144's branch `origin/codex/argus-portal9-site` at `b3fdee41` (2026-10-07), cited as
   `[SITE] <path>:<line>`. Read it with `git show origin/codex/argus-portal9-site:<path>`. Its head **predates** Delta
   D1 (2026-10-09), the lane removal (2026-10-10) and the vault (2026-10-11/12). Everything in §1 is new to it.
@@ -125,17 +129,17 @@ figures are ≤ 15,000,000 (spec §0.22 C; R-VV-13). Every figure the UI shows b
 |---|---|---|
 | `lock(address token, uint256 amount, address beneficiary, uint32 firstUnlockAfter, uint32 interval, uint16 count) → uint256 id` | `0x657f2413` | **Permissionless** (R-VV-2). It checks the token (non-zero) and the schedule **before** pulling anything. It pulls with `safeTransferFrom`, so approve first, and credits the **measured** balance delta (fee-on-transfer tokens are credited what arrived). Beneficiary 0 = `msg.sender`, and the vault itself is refused. **Every call is a new id: no top-up (E5), no extend (E6)** |
 | `release(uint256 id) → uint256 amount` | `0x37bdc99b` | **Anyone** (E7). It pays everything vested and unpaid to **the lock's beneficiary, never the caller**. If that is 0 (an unknown id included), it reverts `NothingToRelease(id)` (R-VV-5) |
-| `releaseMany(uint256[] ids) → uint256 total` | `0x0715139b` | Anyone. It **skips** an id with nothing to release, an unknown id, or an id already paid in the batch. A batch that pays nothing transfers and emits nothing (R-VV-6) |
-| `checkSchedule(uint256 firstUnlockAfter, uint256 interval, uint256 count)` | `0xcbf22138` | `pure`. It applies exactly the limits below and reverts with the vault's error. `lock` calls it, and **the site calls it before signing** (R-VV-3, E9) |
+| `releaseMany(uint256[] ids) → uint256 total` | `0x0715139b` | Anyone. It **skips** an id with nothing to release, an unknown id, or an id already paid in the batch. A batch that pays nothing transfers and emits nothing (R-VV-6). **It is all-or-nothing against a token that reverts on transfer out:** such a lock is not skipped, so one of them reverts the whole batch, and anyone can plant one naming any beneficiary (R-VV-2; contracts audit round 2, R2-C-1, proven; `59143672:src/ArgusV6VestingVault.sol:143-147`). **The site does not use it** (§2.3) |
+| `checkSchedule(uint256 firstUnlockAfter, uint256 interval, uint256 count)` | `0xcbf22138` | `pure`. It applies the **schedule** limits below (count, interval, first unlock, end) and reverts with the vault's error. It takes no amount, so it does **not** check amount ≥ count: `lock` checks the **measured** `received ≥ count` after the pull (`59143672:src/ArgusV6VestingVault.sol:111`; `checkSchedule` `:196-210`). A passing `checkSchedule` therefore does not mean `lock` succeeds (a fee-on-transfer token can deliver less); the amount is §2.1 item 4's separate pre-check (R2-S-7). `lock` calls it, and **the site calls it before signing** (R-VV-3, E9) |
 
 **Views** (R-VV-9). None of them reverts for an unknown id.
 
 | View | Selector | Returns |
 |---|---|---|
 | `getLock(uint256 id)` | `0xd68f4dd1` | `Lock {token, firstUnlock (uint64, absolute), interval, beneficiary, lockedAt, count, amount (uint128), released (uint128)}` (`src/interfaces/IArgusV6VestingVault.sol:16-28`); zeros for an unknown id |
-| `releasable(uint256 id)` | `0xe4bf01a8` | `vested(now) − released`; 0 if unknown |
+| `releasable(uint256 id)` | `0xe4bf01a8` | `vested(now) − released`; 0 if unknown. These tokens have vested: they are **not locked**, only not yet sent; any `release(id)` pays them to the beneficiary (`59143672:src/ArgusV6VestingVault.sol:236-240`, `:137-140`) |
 | `vestedAt(uint256 id, uint256 t)` | `0xccc42e26` | `vested(t)` (for a chart); 0 if unknown |
-| `lockedTotal(address token)` | `0x0e4ac0b8` | Σ (amount − released) over that token's locks |
+| `lockedTotal(address token)` | `0x0e4ac0b8` | Σ (amount − released) over that token's locks, **every depositor's, vested-but-unreleased included** (`59143672:src/ArgusV6VestingVault.sol:84`, `:129`, `:164`). It is "held by the vault", never "locked" (§2.2, R2-S-1) |
 | `locksOf(address beneficiary, uint256 offset, uint256 limit)` | `0xe991d21d` | `(ids, records, total)`, paginated; it includes fully released locks (`src/ArgusV6VestingVault.sol`, `_byBeneficiary` NatSpec) |
 | `lockCountOf(address)` / `lockCount()` | `0x15e7c79d` / `0x9b10b6f5` | counts; ids run 1…`lockCount`, and id 0 never exists |
 | `sweepable(address token)` | `0xf62c6cc3` | balance − `lockedTotal`, saturating at 0 |
@@ -155,7 +159,7 @@ event (R-VV-9; §2.2).
 | `MAX_END` | 1,825 days (5 years) | `firstUnlockAfter ≤` it and the last tranche `≤` it |
 | `MIN_INTERVAL` / `MAX_INTERVAL` | 1 day / 365 days | type (b) only |
 | `MAX_COUNT` | 260 | `count` in 1…260 |
-| (shape) | | `count == 1` ⇔ `interval == 0`; amount ≥ count (each tranche ≥ 1 raw unit) |
+| (shape) | | `count == 1` ⇔ `interval == 0`; amount ≥ count (each tranche ≥ 1 raw unit), checked by `lock` on the measured amount, not by `checkSchedule` (R2-S-7) |
 
 **The vesting math** (R-VV-4; `_vested` in `src/ArgusV6VestingVault.sol`). The site needs it for previews and for
 "next unlock":
@@ -190,14 +194,17 @@ permanent sink (R-VV-10).
   says that this is "worth one line in the site's copy".
 
 **Address.** The vault is a CREATE2 singleton deployed in stage A, with constructor `(Safe)` (E15). Its salt is
-`keccak256("argus.portal9.v1:VestingVault")` = `0xeb6fe444…0604` (spec §0.22 C). The address comes from the regenerated
-predicted file, `.line.VestingVault` (`contracts-portal9/script/Portal9DeployBase.sol:1247`). **The committed
-`docs/portal9/deploy/portal9-predicted-addresses.anvil.json` is stale.** It still names `lockVault` and has no `VestingVault` (§5).
+`keccak256("argus.portal9.v1:VestingVault")` = `0xeb6fe444…0604` (spec §0.22 C). The address comes from the manifest's
+`.line.VestingVault`, where the deploy script also reads it (`59143672:contracts-portal9/script/Portal9DeployBase.sol:1292`; it was `:1247` at
+`dfbe2b19`). The committed `docs/portal9/deploy/portal9-predicted-addresses.anvil.json` was regenerated (`91e262cc`): at
+`59143672` it names `VestingVault` (lines 19, 40) and no `lockVault`. It is the local rehearsal's; the production
+address comes from the mainnet manifest, which exists only after deploy (§5; R2-S-11).
 
 ### 1.4 Selectors
 
 Verified in this window with `cast sig` over the canonical signatures built from `src/types/ArgusV6Types.sol` (enum
-`PayoutMode` = `uint8`). That is a hash; no build was run.
+`PayoutMode` = `uint8`). That is a hash; no build was run. **Re-verified 2026-10-13 with viem against the vendored ABIs
+(§5, "How the selectors were computed"): all current and historical values in this table are right.**
 
 ```
 LaunchParams = (string,string,bytes32,bytes32,bytes32,uint16,uint16,uint16[4],address,
@@ -217,7 +224,9 @@ PR #144 was written before both changes, so it uses the oldest of these values (
 ### 1.5 New errors
 
 There are new errors in the Portal (`BadDevLock`, `DevLockWithoutBuy`), in `ArgusV6LaunchMath`
-(`DevLockTransferFailed`), in the vault (14 errors) and from Delta D1 (`IdentityLaunchNotTakeoverEligible`,
+(`DevLockTransferFailed`), in the vault (15 declared in `59143672:src/interfaces/IArgusV6VestingVault.sol:53-72`; the
+vendored ABI has 17, adding OpenZeppelin's `ReentrancyGuardReentrantCall()` and `SafeERC20FailedOperation(address)`;
+R2-S-8) and from Delta D1 (`IdentityLaunchNotTakeoverEligible`,
 `DuplicateWiredAddress`, `SafeCastOverflowedUintToInt`). Each is listed **in Appendix A** with its selector, its
 condition and a draft message. The launch decoder needs the Portal's, `ArgusV6LaunchMath`'s and the vault's error ABIs,
 because a vault refusal bubbles up through the launch (Appendix A, "Where the revert surfaces").
@@ -311,19 +320,28 @@ Show the lock id and link to §2.3.
    `depositor` = the Portal. Its `id` is the dev lock.
 3. No such log means no dev lock, so show no badge.
 4. Cache the id: it never changes (V-4).
+5. **Only that lock is the dev lock** (contracts audit round 2, R2-C-4). Anyone can lock any amount of any token for any
+   beneficiary, the launch's creator included (R-VV-2), and `depositor` (in the event only, not in the record) is the one
+   field that tells the Portal's lock apart. So: never key the badge on `locksOf(creator)` or `lockedTotal(token)`; any
+   other lock of this token (depositor ≠ the Portal, or not in the launch transaction) is a **third-party lock**. If the
+   page lists such locks, label each one "third-party lock: not the launch's dev lock; anyone can create one" (draft,
+   OPEN: Potato) and keep them out of every dev-lock figure.
 
 **Reads.**
 - `getLock(id)`: `amount`, `released`, `firstUnlock`, `interval`, `count`, `beneficiary`.
 - `releasable(id)`.
-- `vestedAt(id, t)` for the chart.
+- `vestedAt(id, now)`, with `now` = the latest block's timestamp, for "still vesting"; `vestedAt(id, t)` for the chart.
 
 **What the badge shows** (E19):
 
 | Item | How |
 |---|---|
-| **Amount** | `amount` (locked at launch) and still locked = `amount − released`. Label which one is which |
-| **% of supply** | divide by the fixed supply 1,000,000,000 × 10^18 (spec §5 step 4; `src/types/ArgusV6Types.sol:95` "fixed 1B") |
-| **Next unlock** | From the record: before `firstUnlock` it is `firstUnlock`. Otherwise, for `count ≥ 2`, `k = 1 + (now − firstUnlock) / interval`; while `k < count`, the next is `firstUnlock + k × interval`. Otherwise none (fully vested). Tranche `n` pays `floor(amount·n/count) − floor(amount·(n−1)/count)`, and the last one pays the remainder (R-VV-4) |
+| **Locked at launch** | `amount` |
+| **Still vesting** (the only figure called "locked") | `amount − vestedAt(id, now)`. Every "locked" figure and every "% locked" uses this one (R2-S-1) |
+| **Available to release now** | `releasable(id)` = vested − released. These tokens have **vested and are not locked**: they wait in the vault only until someone sends `release(id)`, and then they reach the beneficiary at once, liquid (`59143672:src/ArgusV6VestingVault.sol:236-240`, `:137-140`). Shown separately, never counted as locked |
+| **Released so far** | `released` |
+| **% of supply** | still vesting ÷ the fixed supply 1,000,000,000 × 10^18 (spec §5 step 4; `src/types/ArgusV6Types.sol:95` "fixed 1B"); label it "% of supply still vesting". Never `amount − released`: that includes the releasable part (R2-S-1) |
+| **Next unlock** | From the record: before `firstUnlock` it is `firstUnlock`. Otherwise, for `count ≥ 2`, `k = 1 + (now − firstUnlock) / interval`; while `k < count`, the next is `firstUnlock + k × interval`. Otherwise none (fully vested). Tranche `n` pays `floor(amount·n/count) − floor(amount·(n−1)/count)`, and the last one pays the remainder (R-VV-4). **Next to it, say that an unlock is not a payment** (R2-S-13): an unlocked tranche stays in the vault, shown as "available to release now", until someone sends a `release` transaction; anyone may send it (permissionless), and the tokens always go to the beneficiary. Draft copy (OPEN: Potato): "Unlocked tokens stay in the vault until a release transaction is sent. Anyone can send it; the tokens always go to {beneficiary}." |
 | **Schedule** | type (a): one unlock at `firstUnlock`. Type (b): `count` tranches every `interval` from `firstUnlock` to `firstUnlock + (count − 1) × interval` |
 | Beneficiary | `beneficiary`, marked "fixed forever" |
 
@@ -331,10 +349,14 @@ Show the lock id and link to §2.3.
 - **Never call it a burn** (E19). These tokens are locked and then released to a wallet. The seed burn to
   `0x…dEaD` (spec §5 step 11) is a separate item.
 - Released tokens are liquid in the beneficiary's wallet. They earn dividends from the next transaction (§1.3).
+- **Release is a transaction, never automatic.** Nothing pays a tranche when it unlocks; a `release(id)` that someone
+  sends does (E7, R-VV-5). "Available to release now" tokens can therefore become liquid at any moment.
 
 **OPEN (M):**
 - Whether the badge also shows `lockedTotal(token)`, which includes other people's later locks of the same token. The
-  design suggests it for "X% of supply locked" (design §C.10), but E19 names the dev lock only.
+  design suggests it for "X% of supply locked" (design §C.10), but E19 names the dev lock only. **If it is ever shown,
+  it is labelled "held by the vault for this token (vested or not, every depositor)", never "locked"**: it is
+  Σ(amount − released), vested-but-unreleased and third-party locks included (R2-S-1, R2-C-4).
 - What the badge says once the lock is fully released.
 - Whether the token page offers Release to any visitor. Anyone may release (E7); E19 places the button with the
   beneficiary (§2.3).
@@ -347,15 +369,21 @@ Show the lock id and link to §2.3.
 - The default wallet is the connected one. Any address can be viewed read-only, since the data is public.
 
 **Per lock, show:**
-- token, amount, released, releasable now;
+- token, amount, released, still vesting (`amount − vestedAt(id, now)`), and "available to release now"
+  (`releasable(id)`), as in §2.2;
 - the schedule and next unlock (§2.2);
 - the beneficiary ("fixed forever");
-- whether it is a launch dev lock: `depositor` = the Portal in its `Locked` event. `depositor` is in the event only,
-  not in the record (R-VV-2).
+- whether it is a launch dev lock: `depositor` = the Portal in its `Locked` event, emitted in that launch's transaction
+  (§2.2). `depositor` is in the event only, not in the record (R-VV-2). Every other lock is labelled **third-party lock**
+  (R2-C-4): anyone can create locks naming this wallet, with any token.
 
 **Release.**
-- **Release** sends `release(id)`. It is enabled only when `releasable(id) > 0`, because 0 reverts `NothingToRelease`.
-- **Release all** sends `releaseMany(ids)` over the ids with `releasable > 0`; the vault skips the rest (R-VV-6).
+- **The site releases lock by lock.** **Release** sends `release(id)` for one lock. It is enabled only when
+  `releasable(id) > 0`, because 0 reverts `NothingToRelease`.
+- **There is no `releaseMany` over a beneficiary's locks** (contracts audit round 2, R2-C-1; M, 2026-10-13, decision 3).
+  A stranger can plant a lock naming this wallet with a token that reverts on transfer out; `releaseMany` does not skip
+  it, so the whole batch reverts, every time. A "Release all" control, if offered, sends one `release(id)` per lock with
+  `releasable > 0`, each simulated, and a lock whose simulation fails is shown as failed without stopping the others.
 - Simulate each first (spec §8.1); the gas shown is an estimate (DR-S-16).
 - The receipt's `Released` events give the amounts.
 
@@ -449,8 +477,10 @@ What it must do (spec §8.5: the official RPC's limits are 10,000 blocks and 20,
 - **The halt rules.** DR-S-01 (halt-clear tool only), DR-S-02 (optional second endpoint, which Potato should set), DR-S-04
   (readers refuse an index older than 900 s) and DR-S-05 (a reorg behind the checkpoint halts; no rewind).
 - **Arc USDC logs `Transfer` twice** (from `0x3600…` and `0xffff…fffe`): read both and de-duplicate (spec §8.5).
-- **An index-RPC caveat.** The live read of 2026-10-12 got HTTP 403 from the RPC for `eth_getLogs` over part
-  of the range (spec §0.22 D, C9). `PORTAL9_INDEX_RPC_URL` must be a paid or keyed endpoint (DR-OPS-28).
+- **An index-RPC caveat.** The first live read of 2026-10-12 (session (ab)) got HTTP 403 from `rpc.mainnet.arc.io` for
+  `eth_getLogs`; the later read (session (ad), the same day) covered blocks 24,730,314 → 25,673,989 on the same endpoint
+  in 944 ranges of 1,000 blocks, with 31 waits of 60 s on HTTP 429 (DISCLOSURES D-1 facts at `59143672`). The free
+  endpoints work only slowly. `PORTAL9_INDEX_RPC_URL` must be a paid or keyed endpoint (DR-OPS-28).
 
 ### 3.3 The claim-monitor rules (Appendix B.3; reading of SITE-50/51/53, OPEN: M)
 
@@ -527,16 +557,20 @@ otherwise the indexes can stop silently (the DR-OPS-27 risk).
 
 ## 4. The Uniswap v4 protocol fee disclosure (C9; spec §15)
 
-**The facts** (spec §0.22 D, C9; read live 2026-10-12; owner M):
+**The facts** (spec §0.22 D, C9; DISCLOSURES D-1's facts table at `59143672`; read live 2026-10-12; owner M):
 - Arc's PoolManager is `0x8366a39CC670B4001A1121B8F6A443A643e40951`
   (`docs/portal9/deploy/portal9-deploy-config.json:142`).
 - It had no protocol-fee controller at the fork pin 23,926,200. Its owner set one at block **24,430,314**
   (2026-10-05 18:10 UTC): **`0x2f2bd3F43880b9644211f16d861b0672aaB23782`**, a contract of 3,481 bytes.
 - **That controller is not Argus's**, and Argus cannot prevent it (spec §15 "Uniswap v4 protocol fee").
 - Between blocks 24,430,314 and 24,730,313 it emitted 19 `ProtocolFeeUpdated` on Arc pools, at 125 to 1,000 pips per
-  direction (1,000 = 0.1%, the v4 maximum).
-- The rest of the range was not verified (the RPC answered `eth_getLogs` with HTTP 403). Which pools were affected,
-  Portal 8's included, is not established.
+  direction (1,000 = 0.1%, the v4 maximum). Which pools those 19 were is not established.
+- Blocks 24,730,314 → 25,673,989 were **verified on 2026-10-12** (session (ad)): 3 more `ProtocolFeeUpdated`, 22 in
+  all, at 400–500 pips, **none on a Portal 9 or Portal 8 pool** (all three are hookless static-fee pools; Portal 9 is
+  not deployed). The keeper's read of 2026-10-12 found **all 6,227 Portal 8 pools at protocol fee 0**, and among all
+  221,828 v4 pools on Arc 22 with a non-zero fee, all unhooked (keeper `docs/p8-protocol-fee-2026-10-12.json` and
+  `docs/FOLLOWUP_2026-10-12.md` Part C, on `portal9/keeper-followup`). (D-1's own line 38, "the range 24,730,314 → head
+  is unverified", predates that row; R2-S-10.)
 - It can set a fee on any pool, a Portal 9 pool included, at any time.
 
 **What it does to a Portal 9 trade.** This was measured on a Portal 9 EURC pool with a 1,000 / 1,000 fee
@@ -550,8 +584,9 @@ otherwise the indexes can stop silently (the DR-OPS-27 risk).
 
 **The disclosure.** §15 said "Monitor it, and disclose it if it is ever enabled on Arc", and it is now enabled. M ruled
 on 2026-10-12 (C9) that the site discloses it ("disclose and monitor"). **The wording below is final**: D-1 of
-`docs/portal9/DISCLOSURES.md` on `portal9/vesting-vault` (added in `7a047eeb`, read at `256b3821` with `git -C
-~/argus/p9-vesting show portal9/vesting-vault:docs/portal9/DISCLOSURES.md`). It is not at this commit. Quoted verbatim;
+`docs/portal9/DISCLOSURES.md` on `portal9/vesting-vault` (added in `7a047eeb`, read at `256b3821`; re-read 2026-10-13 at
+`59143672`: the 11 quoted lines are byte-identical, the 2026-10-12 update `96fb5094` changed only the facts table). It is
+not at this commit. Quoted verbatim;
 DISCLOSURES.md lets the site shorten a text but it "must keep its facts". Do not write your own wording.
 
 **D-1. Uniswap's protocol fee is switched on for Arc** (final text, verbatim):
@@ -568,6 +603,21 @@ DISCLOSURES.md lets the site shorten a text but it "must keep its facts". Do not
 > The protocol fee is collected by that fee controller, not by Argus, the creator or holders. Argus monitors Arc for
 > protocol-fee changes on Portal 9 and Portal 8 pools.
 
+**What the last sentence rests on** (R2-S-5): the keeper's C9 watch as fixed after audit round 2 (PR #152,
+`portal9/keeper-followup`, commit `fd0ed239`; `keeper/HANDOFF.md` row C and the alert catalogue). It:
+- watches **Portal 9 pools** (every recorded or quarantined launch) **and Portal 8 pools whatever the P8 crank mode**:
+  with the P8 module OFF a read-only watcher discovers the Portal 8 launches from `p8.yaml`'s `portal` / `fromBlock`;
+  without those the critical `c9:p8-unwatched` fires. It runs before the first Portal 9 launch exists;
+- **checks every pool when the keeper first learns it**: the pool's current protocol fee is read from the PoolManager's
+  slot0 and a non-zero fee is a critical alert; an update seen before its pool was recorded is kept and announced once
+  the pool is recorded;
+- raises a critical alert on every `ProtocolFeeUpdated` for those pools (a reset to 0 included) and on every
+  `ProtocolFeeControllerUpdated` (D-1's monitoring line);
+- states at startup and on its `/status` (`c9`) which pool sets it watches and how many pools.
+
+It runs inside the keeper's Portal 9 monitor, so it watches only while the keeper runs with the P9 module on. **The site
+publishes D-1 only once that keeper build is the one running** (audit R2-S-5).
+
 **Where the site shows it** (each place is tied to the spec item it extends). The final placement is set with the text
 in DISCLOSURES.md, which gives the text for "the site and the launch docs" but names no page. The places below are
 this spec's proposal (**OPEN: M / Potato**):
@@ -578,28 +628,33 @@ this spec's proposal (**OPEN: M / Potato**):
 | **Launch form, at the tax settings** | The creator sets the taxes (spec §8.1 "Launch UI"), and a sell-side protocol fee shrinks the creator's tax base | the creator-side effect |
 | **Token page fee details** | Where the taxes are shown to holders | the same two lines |
 
-**Optional live read** (**OPEN: Potato / M**). The monitoring itself is the keeper's: DISCLOSURES.md D-1 "Monitoring (owner: the keeper)", an alert on every `ProtocolFeeUpdated` for a Portal 9 or Portal 8 pool. The site could read the pool's current fee
-with `PoolManager.getSlot0(poolId)`, which returns `protocolFee` packed as `oneForZero << 12 | zeroForOne` in pips, and
-`protocolFeeController()`. The fork test reads both
-(`contracts-portal9/test/p1d/fork/ArgusV6P1dFork.t.sol:708`, `:714`, `:726`). The disclosure must not depend on that
-read: a fee can be set at any time.
+**Optional live read** (**OPEN: Potato / M**). The monitoring itself is the keeper's (above; DISCLOSURES.md D-1
+"Monitoring (owner: the keeper)"). The site could read the pool's current fee with the periphery
+**`StateView.getSlot0(poolId)`** (Arc `0xF3334192D15450CdD385c8B70e03f9A6bD9E673b`, as PR #144 already does: `[SITE]
+ark-web/lib/v4.ts:52`, `ark-web/lib/portal9Trade.ts:135`, `:362`), which returns `(sqrtPriceX96, tick, protocolFee,
+lpFee)` with `protocolFee` packed as `oneForZero << 12 | zeroForOne` in pips; or with
+`PoolManager.extsload(keccak256(abi.encode(poolId, 6)))`, protocolFee = bits 184..207 of the word (as the keeper does:
+`keeper/src/modules/p9/monitor.ts` `slot0Slot` / `protocolFeeOfSlot0`). **There is no `PoolManager.getSlot0`**:
+v4-core's `getSlot0` is the `StateLibrary` over `extsload`, and the fork test uses it through `using StateLibrary for
+IPoolManager` (`contracts-portal9/test/p1d/fork/ArgusV6P1dFork.t.sol:12`, `:95`, `:714`); a call to the PoolManager
+reverts (R2-S-6). `PoolManager.protocolFeeController()` is a real view (`:708`, `:726`). The disclosure must not depend
+on the read: a fee can be set at any time.
 
 ## 5. ABIs and addresses
 
-**None is generated here.** Every ABI and address comes from the **regeneration window**, C1 (spec §0.22 D, owner: the
-dev team, then M), which regenerates:
-- the predicted addresses: 17 line contracts and the Portal, with the vault in stage A;
-- the `.anvil` bundles and sidecars;
-- the SafeTx anchor sheet;
-- the rehearsal fixture and log (`docs/portal9/V5.md` §8 "Regeneration window").
-
-The v2.30 NatSpec edit moved the CBOR metadata of ten `src/` contracts, so their CREATE2 addresses move too (C1).
-**Every address in the committed `docs/portal9/deploy/portal9-predicted-addresses.anvil.json` is stale.** It still
-names `lockVault`, and the scripts and eventscan refuse it (`docs/portal9/V5.md` §2.3).
+**The regeneration window (C1) has run** (stale-list items 1–2 of audit round 2):
+- **ABIs: vendored.** The 12 ABIs the keeper speaks (Portal, LaneExecutor, Escrow, Token, FeeRouter, TakeoverDesk,
+  TaxHook, QuoteRegistry, CreatorRegistry, IdentityClaims, LineControl, VestingVault) are vendored at `96fb5094` in
+  `keeper/abi/p9/` on `portal9/keeper-followup`, with `PINS.json` (486 pins: 386 function selectors and 100 event
+  topics, **no errors**) and `SOURCES.json` (per-file sha256 and first-party source hashes). `59143672` has the same
+  `contracts-portal9/`. Take them from there, not from PR #144.
+- **Predicted addresses:** the local `.anvil` file is regenerated (`91e262cc`): at `59143672` it names `VestingVault`
+  (lines 19, 40) and no `lockVault`. It serves the local rehearsal only.
+- **Production addresses** come from the mainnet manifest, which exists only after deploy. That is what remains.
 
 **Addresses.**
-- Take each one from the regenerated `portal9-predicted-addresses.json`, `.line.<Name>`, with the names of
-  `deploy.order` (`docs/portal9/deploy/portal9-deploy-config.json:805-827`): LineControl, QuoteRegistry, FeeRouter,
+- Take each one from the manifest, `.line.<Name>`, with the names of `deploy.order`
+  (`59143672:docs/portal9/deploy/portal9-deploy-config.json:808-827`): LineControl, QuoteRegistry, FeeRouter,
   **VestingVault**, LaneExecutor, IdentityClaims, CreatorRegistry, TakeoverDesk, TokenFactory, PartsFactory,
   HookFactory, the three readers, BasketFactory, Zap, **LaunchMath**, and Portal (`.portal`).
 - The Zap's address is taken only from `.line.Zap` (spec §0.18 item 7; DR-S-18). Treat every line address the same
@@ -610,31 +665,54 @@ names `lockVault`, and the scripts and eventscan refuse it (`docs/portal9/V5.md`
 
 | Contract | Why | New since PR #144 |
 |---|---|---|
-| `ArgusV6Portal` | `launch`, `launchWithPermit`, `previewTerms`, `isReserved`, `launches`, `isPortal9Launch`, `Launched`, `OpeningBuy`, `Wired`, errors | new selectors, `DevLock`, `uint16[4]`, new errors |
-| `ArgusV6LaunchMath` | `launchDigest` (view), `DevLockTransferFailed` | the error; `launchDigest` over the new `p` |
+| `ArgusV6Portal` | `launch`, `launchWithPermit`, `previewTerms`, `isReserved`, `launches`, `isPortal9Launch`, `Launched`, `OpeningBuy`, `Wired`, errors | new selectors, `DevLock`, `uint16[4]`, new errors. **The Portal ABI carries no `DevLockTransferFailed` and no vault error**: the launch decoder merges the Portal ABI, the vault ABI and LaunchMath's error (Appendix A) |
+| `ArgusV6LaunchMath` | `launchDigest` (view), `DevLockTransferFailed` (`0x5f0c9684`) | the error; `launchDigest` over the new `p`. **Not vendored**: from the contracts build |
 | **`ArgusV6VestingVault`** | §1.3 in full | **new** |
 | `ArgusV6LineControl` | `launchesPaused`, `launchFee`, events | `DexFactoryKindCorrected` |
-| `ArgusV6CreatorRegistry` | `identityKeyOf`, `payeesOf`, `configOf` | (regenerate) |
+| `ArgusV6CreatorRegistry` | `identityKeyOf`, `payeesOf`, `configOf` | vendored |
 | `ArgusV6TakeoverDesk` | `IdentityLaunchNotTakeoverEligible` | the error |
-| `ArgusV6TaxHook` | `bonded`, the bond events, `BOND_READ_GAS` | (regenerate; `BOND_READ_RESERVE` is `internal`, so it is not in the ABI: use the named value, §0) |
-| `ArgusV6LaneExecutor` | the index | `bucketState` 4-tuple; lock-lane items removed |
-| `ArgusV6Escrow`, `ArgusV6IdentityClaims`, `ArgusV6QuoteRegistry`, `ArgusV6FeeRouter`, `ArgusV6Zap`, `ArgusV6Basket(Factory)`, `ArgusV6Token` | as PR #144 uses them (§3, Appendix B) | regenerate all: `alloc` arity, CBOR-moved addresses |
-| Uniswap v4 `PoolManager` | `getSlot0`, `protocolFeeController` (§4, optional) | — |
+| `ArgusV6TaxHook` | `bonded`, the bond events, `BOND_READ_GAS` | vendored (`BOND_READ_RESERVE` is `internal`, so it is not in the ABI: use the named value, §0) |
+| `ArgusV6LaneExecutor` | the index | vendored; lock-lane items removed. `bucketState`'s outputs are **unnamed** in the vendored ABI (`(uint32,uint32,uint32,uint64)`, the implementation's `returns`); the names `(levelBuy, levelLiq, bucketBlock, cap)` come from `IArgusV6LaneExecutor`: read by position. `laneBudget` is on the **Escrow** ABI, not the executor's |
+| `ArgusV6Escrow`, `ArgusV6IdentityClaims`, `ArgusV6QuoteRegistry`, `ArgusV6FeeRouter`, `ArgusV6Token` | as PR #144 uses them (§3, Appendix B) | vendored: `alloc` arity, `Bound` topic |
+| `ArgusV6Zap`, `ArgusV6Basket`, `ArgusV6BasketFactory`, the token / parts / hook factories, the three readers | as PR #144 uses them | **not vendored**: from the contracts build at the deployed commit |
+| Uniswap v4 periphery `StateView` | `getSlot0` (§4, optional) | — |
+| Uniswap v4 `PoolManager` | `protocolFeeController`, `extsload` (§4, optional). It has **no** `getSlot0` (R2-S-6) | — |
 
 **Pin them.** The site must refuse to start when an ABI's selectors or topics do not match the pins in §1.4 and §1.3.
+Every §1.3 / §1.4 value matches `keeper/abi/p9/PINS.json`. **`PINS.json` pins no errors**, so Appendix A's selectors are
+pinned nowhere upstream: the site pins them itself, computed from the vendored ABIs (below), never typed by hand.
 PR #144's own pinning is in §3 and Appendix B.
+
+**How the selectors were computed** (audit round 2, R2-S-2; 2026-10-13). Every selector and topic in this file and in
+Appendices A and B (52 distinct values, the historical "was" values included; 54 checks, since `0xd757df6e` was
+tested against both struct shapes and the Portal's `ZeroAddress` against the vault's) was recomputed with viem 2.56.0
+(`toFunctionSelector`, `toEventSelector`, `keccak256`):
+- ABI items from the vendored ABIs at `origin/portal9/keeper-followup` (`keeper/abi/p9/*.json`, read with `git show`);
+- items that are not vendored from the Solidity text at `origin/portal9/vesting-vault` `59143672`: LaunchMath's
+  `DevLockTransferFailed()` (`src/libraries/ArgusV6LaunchMath.sol:94`) and library `launchDigest` (`:189`; library
+  selectors name a file-level struct by its name, `LaunchParams`), the tuple shapes of `LaunchParams` before the dev
+  lock and before the lane removal, and the vault salt string.
+
+Script: [`recompute-selectors.mjs`](recompute-selectors.mjs) (prints one line per value; nothing is built).
+**Result: 52 values checked, 2 wrong, 1 missing, all fixed here**: Appendix A.3 `IdentityLaunchNotTakeoverEligible(address)` is
+`0x6500431a` (`0xda817e19` was the no-argument form); Appendix B.1's plain-tuple `launchDigest` selector for the current
+struct is `0xada931b5` (`0xd757df6e` was the pre-lane-removal struct's); Appendix A.2 lacked
+`SafeERC20FailedOperation(address)` `0x5274afe7`. The other 50 were right.
 
 ## 6. Checklist for Potato, and the OPEN items that touch the site
 
 ### 6.1 Checklist
 
 Contracts and ABIs:
-- [ ] ABIs taken from the regeneration window (C1), not from PR #144 or this commit's stale `.anvil` files (§5).
+- [ ] ABIs taken from the vendored set at `96fb5094` (`keeper/abi/p9/`) or the contracts build at the deployed commit,
+  not from PR #144 or this commit's stale `.anvil` files (§5).
 - [ ] Selectors pinned: `launch` `0x5c093a86`, `launchWithPermit` `0x4ec8cc7f`, `previewTerms` `0x78a639da` (§1.4).
 - [ ] `Launched` topic0 `0xbeab4017…4a4c`; vault `Locked` / `Released` / `SurplusSwept` topic0s (§1.1, §1.3).
 - [ ] The event catalogue regenerated: executor `Locked`/`LockDeferred` out, vault events and
   `DexFactoryKindCorrected` in; DR-S-06's count recomputed (§1.8, §3.5).
-- [ ] Every address from `.line.<Name>` of the regenerated manifest, `VestingVault` and `LaunchMath` included (§5).
+- [ ] Every address from `.line.<Name>` of the mainnet manifest, `VestingVault` and `LaunchMath` included (§5).
+- [ ] Appendix A's error selectors pinned by the site itself, computed from the vendored ABIs (`PINS.json` has no
+  errors; §5 "How the selectors were computed").
 
 Launch form:
 - [ ] Four-share allocation with the exact dividend rule (§1.1).
@@ -650,9 +728,14 @@ Launch form:
 - [ ] A `launchesPaused()` banner (§1.8).
 
 Token page and vault:
-- [ ] "Dev supply locked" badge from the launch receipt's `Locked` (depositor = Portal) + `getLock` / `releasable`;
-  amount, % of 1B, next unlock, schedule; never "burn" (§2.2).
-- [ ] The beneficiary's locks view: `locksOf` paginated, `release` / `releaseMany`, simulate first (§2.3).
+- [ ] "Dev supply locked" badge from the launch receipt's `Locked` (depositor = Portal) + `getLock` / `releasable` /
+  `vestedAt`: locked at launch, **still vesting = `amount − vestedAt(id, now)`** (the only "locked" figure, and the
+  % of 1B), **"available to release now" = `releasable`** shown apart, released; next unlock with the line that a
+  release is a transaction anyone may send, never automatic; schedule; never "burn" (§2.2; R2-S-1, R2-S-13).
+- [ ] Only the Portal-deposited lock of the launch transaction is the "dev lock"; any other lock of the token is
+  labelled "third-party lock" and kept out of the badge (§2.2, §2.3; R2-C-4).
+- [ ] The beneficiary's locks view: `locksOf` paginated; **release lock by lock** (`release(id)`), never `releaseMany`
+  over a beneficiary's locks; simulate first (§2.3; R2-C-1).
 - [ ] "Lock tokens" for any token: exact approve, `lock`, the `exclusionStatus` warning, the credited amount shown
   from `Locked.amount` (§2.4).
 - [ ] "Apply for takeover" hidden while `identityKeyOf(token) != 0` (§1.6, §2.5).
@@ -660,7 +743,10 @@ Token page and vault:
 Trading and disclosures:
 - [ ] `PORTAL9_BOND_READ_HEADROOM` = `BOND_READ_GAS + BOND_READ_RESERVE`, a named value, 787,000 (C10 ruled 2026-10-12, commit `3339d39f`) (§1.7).
 - [ ] The protocol-fee disclosure in the trade panel, launch form and token page, with the final D-1 text
-  (§4).
+  (§4), published only once the keeper build that backs its last sentence runs (§4, R2-S-5).
+- [ ] No "no base or pool fee" claim (X16) and no full opening-buy output shown as the recipient's (X17) (§7).
+- [ ] A live protocol-fee read, if any, through `StateView.getSlot0` or `PoolManager.extsload`, never
+  `PoolManager.getSlot0` (§4).
 - [ ] Every error in Appendix A decoded to a message.
 
 Portable logic (§3):
@@ -678,11 +764,11 @@ Each item is open at this commit. Nothing here is decided.
 
 | # | Item | Owner | Source |
 |---|---|---|---|
-| O1 | Record the G5 ruling (the site becomes a spec for Potato). Its text is not in the repo | M | this window's brief; `POTATO_HANDOFF.md` (0.5) row 13 |
+| ~~O1~~ | ~~Record the G5 ruling (the site becomes a spec for Potato). Its text is not in the repo~~ **CLOSED: recorded** in the PRD v2.30 table A row G5 (line 745) and §0.22 (line 833) on `portal9/vesting-vault` (`7a047eeb`; R2-S-11) | M (recorded) | this window's brief; `POTATO_HANDOFF.md` (0.5) row 13 |
 | O2 | The texts of SITE-30/31 and SITE-50/51/53, or a confirmation of the mapping in §3.2 / §3.3 | M | `POTATO_HANDOFF.md` (0.5) row 13 |
 | ~~O3~~ | ~~**C10**: `BOND_READ_RESERVE` and everything derived from it~~ **CLOSED: C10 ruled 2026-10-12, commit `3339d39f`**: reserve 187,000, headroom 787,000, latch threshold ~525,000 (§0, §1.7) | M (ruled) | `portal9/vesting-vault` `3339d39f`; register DR-C-90 there |
-| O4 | **C1**: the regenerated ABIs, predicted addresses and manifest (`.line.VestingVault`, `.line.LaunchMath`, …); M approves the config hash (DEPLOY-15) | the dev team, then M | spec §0.22 D, C1; `docs/portal9/V5.md` §8 |
-| O5 | **C9**: ~~the disclosure text~~ (final: D-1, §4) and ~~who monitors~~ (the keeper, D-1); still open: the placement (§4 proposes three places) and whether the site reads the live fee | M / Potato | spec §0.22 D, C9; DISCLOSURES.md D-1 on `portal9/vesting-vault` |
+| O4 | **C1**: ~~the regenerated ABIs and predicted addresses~~ (done: vendored at `96fb5094`, `.anvil` regenerated `91e262cc`, §5); still open: the mainnet manifest (`.line.VestingVault`, `.line.LaunchMath`, …) and M's approval of the config hash (DEPLOY-15) | the dev team, then M | spec §0.22 D, C1; `docs/portal9/V5.md` §8 |
+| O5 | **C9**: ~~the disclosure text~~ (final: D-1, §4) and ~~who monitors~~ (the keeper, D-1; fixed after audit round 2, §4); still open: the placement (§4 proposes three places) and whether the site reads the live fee | M / Potato | spec §0.22 D, C9; DISCLOSURES.md D-1 on `portal9/vesting-vault` |
 | O6 | The E19 details no ruling covers: the share slider's default; date or duration input for type (a); requiring a real `minTokensOut` with a dev lock; whether the badge shows `lockedTotal`; the fully-released badge wording; Release on the token page for any visitor; spam-lock filtering beyond pagination | Potato (the badge items with M) | §2.1–§2.3 |
 | O7 | The wording of the "fixed forever" warning, and of every message in Appendix A (all draft) | Potato; M where it is a disclosure (E4) | §2.1; Appendix A |
 | O8 | **G4**: the identity signer arrangement. It conflicts with DR-OPS-01's option A, and it blocks signer-log reconciliation and the cold-key rule | Potato | spec §0.22 D, C8; `POTATO_HANDOFF.md` (0.5) row 6 |
@@ -694,6 +780,29 @@ Each item is open at this commit. Nothing here is decided.
 | O14 | `arguspad`'s triage of DR-S-27's Lows | Potato | §3.6 |
 | O15 | The repo record `LANE_REMOVAL.md` §6 says `ark-web` has "no Portal 9 code on any local branch". That is stale against PR #144 (§7). It is not fixed here: this window adds files only | the dev team | `docs/portal9/LANE_REMOVAL.md` §6 |
 
+### 6.3 Audit round 2 (2026-10-13)
+
+Audit round 2 audited this spec at `ab08ddde`: `docs/portal9/audit/round2/KEEPER_SITE_FINDINGS.md` on
+`portal9/keeper-followup` (13 site findings, R2-S-1 … R2-S-13, and a "stale in the site spec" list). **Its Disposition
+column records what was done with each one**; M's triage of 2026-10-13 is final. The contracts audit's R2-C-1 and R2-C-4
+(`CONTRACTS_TOOLING_FINDINGS.md`, commit `c8def38f`) bear on the site (M, decision 3). Where each landed in this file:
+
+| Finding | Where |
+|---|---|
+| R2-S-1 still vesting vs releasable; R2-S-13 release is a transaction | §1.3 (`releasable`, `lockedTotal`), §2.2 badge and copy rules, §2.3, §6.1 |
+| R2-S-2 selectors; the stale list items 6–7 | §1.4, §5 "How the selectors were computed", Appendix A.3, B.1 |
+| R2-S-3, R2-S-4 | §7 X16, X17 |
+| R2-S-5 monitoring | §4 "What the last sentence rests on" |
+| R2-S-6 `getSlot0` | §4 "Optional live read", §5 table |
+| R2-S-7 `checkSchedule` | §1.3 table and limits |
+| R2-S-8 vault errors | §1.5, Appendix A.2 |
+| R2-S-9 tuple selector | Appendix B.1 |
+| R2-S-10 C9 facts | §3.2 caveat, §4 facts and D-1 source line |
+| R2-S-11 overtaken statements | header, §1.3 address, §5, §6.2 O1, §8 |
+| R2-S-12 §7 citations | §7 X1, X5, X7 note |
+| Stale list items 1–5 | §5 |
+| R2-C-1 lock-by-lock release; R2-C-4 dev lock vs third-party lock | §1.3 `releaseMany`, §2.2 step 5, §2.3, §6.1 |
+
 ## 7. Where PR #144 contradicts the current spec (listed, not fixed)
 
 These are read from `[SITE]` at `b3fdee41`. They are listed, not fixed (the ark-web UI is frozen, G5). Each is
@@ -701,13 +810,13 @@ something the port must **not** inherit.
 
 | # | PR #144 does | The spec / source now says | Where in #144 |
 |---|---|---|---|
-| X1 | A **five-share allocation** with a "Lock" lane (state, defaults 20 × 5, labels, validation message "…liquidity and lock allocations must sum to 100%") | Four shares, with no lock lane (§1.1; spec §0.22 A1) | `ark-web/lib/portal9Draft.ts:17`; `ark-web/app/create/portal9/Portal9LaunchForm.tsx:70`; `ark-web/lib/portal9LaunchReview.ts:42` |
+| X1 | A **five-share allocation** with a "Lock" lane (state, defaults 20 × 5, labels, validation message "…liquidity and lock allocations must sum to 100%") | Four shares, with no lock lane (§1.1; spec §0.22 A1) | `ark-web/lib/portal9Draft.ts:17`, `:90` (the message); `ark-web/app/create/portal9/Portal9LaunchForm.tsx:70`, `:301`, `:452` (the "Lock" labels); `ark-web/lib/portal9LaunchReview.ts:42` |
 | X2 | The Portal ABI has `uint16[5] alloc` and **no `devLock`**, so `launch` = `0x59a8d3e5`, `launchWithPermit` = `0xe1616dda`, `previewTerms` = `0x81c219cc` | `0x5c093a86`, `0x4ec8cc7f`, `0x78a639da`; `DevLock` at field 15 (§1.4) | `ark-web/lib/fixtures/ArgusV6Portal.site.abi.json` |
 | X3 | The manifest parser **requires `.lockVault`**; the deployment check reads `LaneExecutor.lockVault()`; the deployment identity hashes `lockVault=`; `Wired` is decoded with a `lockVault` field | The executor has no `lockVault` (lane removal); slot 7 is `vestingVault` (E18); the manifest has `.line.VestingVault`, and a manifest naming `lockVault` is refused (`docs/portal9/V5.md` §2.3). The `Wired` topic0 is the same (same types), but its field name changed | `ark-web/lib/portal9EventIndexer.ts:59`, `:87-88`; `ark-web/lib/portal9EventIndexStore.ts:48`; `ark-web/lib/portal9EventCatalog.ts:64` |
 | X4 | Catalogues and decodes the executor's `Locked(address,uint256,uint256,address)` and `LockDeferred`; the buybacks page shows "lane activity" from them | Both are deleted (§1.1). `Locked` now belongs to the vault, with a different signature (§1.3) | `ark-web/lib/portal9EventCatalog.ts:101-102`; `ark-web/lib/portal9ExecutorIndexer.ts:9`, `:12`, `:34`; `ark-web/app/portal9/buybacks/page.tsx:32` |
-| X5 | Reads `laneBudget(4)` ("Lock") on the token page | No fifth lane (`src/types/ArgusV6Types.sol:21-26`) | `ark-web/lib/portal9LaneBudgets.ts:4` |
+| X5 | Reads `laneBudget(4)` ("Lock") on the token page. All five lanes are read in one `Promise.all`, so `laneBudget(4)` reverting (the new escrow's enum decode) fails the **whole** lane panel, not only the Lock row; the page's `allSettled` hides it | No fifth lane (`src/types/ArgusV6Types.sol:21-26`) | `ark-web/lib/portal9LaneBudgets.ts:4`, `:14-16`; `ark-web/app/portal9/token/[address]/page.tsx:55`, `:67` |
 | X6 | `Launched` and the escrow's `Bound` with `uint16[5]`: wrong topic0s | `Launched` `0xbeab4017…4a4c`; `Bound` changed too (`LANE_REMOVAL.md` §6) | `ark-web/lib/portal9EventCatalog.ts:61`, `:181`; `ark-web/lib/portal9Indexer.ts:6`; `ark-web/lib/portal9LaunchCompanions.ts:7` |
-| X7 | The catalogue is "106 pairs over 18 contracts" and has no vault; its test pins it to the ref's pre-lane-removal `contracts-portal9/src` | The vault's three events are new; the count changes (§1.8, §3.5) | `ark-web/lib/portal9EventIndexer.ts:10`; `ark-web/lib/portal9EventCatalog.test.ts:21` |
+| X7 | The catalogue is "106 pairs over 18 contracts" and has no vault, and no `DexFactoryKindCorrected` (its LineControl list); its test pins it to the ref's pre-lane-removal `contracts-portal9/src` | The vault's three events and `DexFactoryKindCorrected` are new; the count changes (§1.8, §3.5) | `ark-web/lib/portal9EventIndexer.ts:10`; `ark-web/lib/portal9EventCatalog.test.ts:21`; `ark-web/lib/portal9EventCatalog.ts:66-72` |
 | X8 | `PORTAL9_BOND_READ_HEADROOM = 660_000n` (the comment says reserve 60k) | 787,000 = 600,000 + 187,000 (**C10 ruled 2026-10-12, commit `3339d39f`**; §1.7) | `ark-web/lib/portal9Trade.ts:389-393` |
 | X9 | The protocol-fee line is shown **only when the pool's live `protocolFee` ≠ 0**, with the pre-C9 text | Enabled on Arc since block 24,430,314, and settable on any pool at any time; M ruled a disclosure, final text D-1 (§4) | `ark-web/lib/portal9TradeCopy.ts:31-39`; `ark-web/app/portal9/token/[address]/TradeControls.tsx:244` |
 | X10 | The trade copy says the allocation is "creator / burn / dividends / liquidity / lock" | Four shares | `ark-web/lib/portal9TradeCopy.ts:15-16` |
@@ -716,6 +825,8 @@ something the port must **not** inherit.
 | X13 | Does not decode the new errors (`BadDevLock`, `DevLockWithoutBuy`, the vault's errors, `IdentityLaunchNotTakeoverEligible`, …) | Appendix A | grep over `ark-web` at the ref: none found |
 | X14 | The read-only "CTO desk" panel shows on every launch, IDENTITY launches included. There is no "apply" action, so this does not break the I11 rule, but the panel describes a desk the launch cannot use | IDENTITY launches cannot be taken over (§1.6) | `ark-web/app/portal9/token/[address]/page.tsx:86-93`, `:250-261` |
 | X15 | No address variable for the vault | The vault is a line contract the site calls (§1.3, §5) | `ark-web/DEPLOYING.md:171-199` |
+| X16 | An **always-shown** trade line: "A trader pays exactly the configured tax, 1–10% per leg, in the quote asset, plus only the documented 3-second anti-snipe surcharge. **No base or pool fee.**" (`when: "always"`). Fixing X9 alone leaves this line contradicting D-1 on the same panel | With Uniswap's protocol fee on (D-1, §4) a trade may also pay up to 0.1% per direction to the fee controller, taken in the launch token on a sell. **Fix:** the line defers to D-1, e.g. "…plus only the documented 3-second anti-snipe surcharge. Argus charges no base or pool fee; Uniswap's protocol fee, which Argus does not control, may apply (see the disclosure)" (draft; D-1's facts are final). Related, lower risk (Argus's own fees): `ark-web/integrations/defillama/portal9Fees.ts:14`, `ark-web/integrations/defillama/upstream/dimension-adapters/fees/arguspad/index.ts:649` (R2-S-3) | `ark-web/lib/portal9TradeCopy.ts:11-12` |
+| X17 | The token page's "Launch transactions" panel shows "Opening buy recipient" and "**Opening tokens out**" = `OpeningBuy.tokensOut`, i.e. the full output as received by the recipient | With a dev lock, `tokensOut` is the **full** output and the locked part went to the vault (`src/interfaces/IArgusV6Portal.sol:112-115`; `src/ArgusV6Portal.sol:504-506`). **Fix:** show "tokens out (total)", "locked in the vault: `Locked.amount` (lock #id)" and "received liquid by the recipient: `tokensOut − Locked.amount`" (§1.2, §2.1 "After inclusion") (R2-S-4) | `ark-web/app/portal9/token/[address]/page.tsx:269-271` |
 
 Not a contradiction, but noted: #144's launch gas ceiling `min(15,000,000, block gas limit / 2)`
 (`ark-web/lib/portal9Execution.ts:8-14`) still covers the dev-lock launch (≤ 13,277,446; spec §0.22 C).
@@ -738,11 +849,16 @@ Citations to `portal9/vesting-vault` were checked in `~/argus/p9-vesting`:
 **Result: 89 paths, 87 found.** The two not found are expected:
 - `docs/portal9/DISCLOSURES.md` is not at this commit; it exists on `portal9/vesting-vault` (`7a047eeb`, read at
   `256b3821`), and its D-1 is quoted in §4.
-- `portal9-predicted-addresses.json`, the regenerated or mainnet manifest, does not exist until the regeneration
-  window and the deploy (§5). The committed `.anvil` file exists and is stale.
+- `portal9-predicted-addresses.json`, the mainnet manifest, does not exist until the deploy (§5). (At `dfbe2b19` the
+  committed `.anvil` file was stale; it was regenerated in `91e262cc`, §5.)
 
 **Line numbers** are not checked by the script. Each `src/`, test, script and config line was re-read in this window.
 Each `[SITE]` line in §7 and Appendix B was read on the ref with `git show`.
 
 **Selectors and topics** (§1.3, §1.4, Appendix A) were recomputed with `cast sig` / `cast keccak` (hashes of the
-signature text; no build).
+signature text; no build). **2026-10-13:** all of them, and Appendix B's, recomputed again with viem from the vendored
+ABIs (§5, "How the selectors were computed"); three corrections.
+
+**2026-10-13 corrections (§6.3).** The link check was not re-run over the whole file. Each citation added or changed for
+audit round 2 was read at its ref: `59143672` (`origin/portal9/vesting-vault`), `origin/portal9/keeper-followup`, and
+`[SITE]` `b3fdee41`.

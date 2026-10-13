@@ -15,3 +15,11 @@ shared `docs/portal9/SESSION_LOG.md` included. The root `SESSION_LOG.md` stays f
     and the live read stay open.
   - Link check re-run.
   - No forge. Not pushed.
+- **(s3) 2026-10-13, audit round 2 fixes** (M's triage of 2026-10-13, final). Findings:
+  `docs/portal9/audit/round2/KEEPER_SITE_FINDINGS.md` on `portal9/keeper-followup` (Disposition column there).
+  - R2-S-1 … R2-S-13, the "stale in the site spec" list, and the contracts audit's R2-C-1 / R2-C-4 (M, decision 3)
+    corrected; where each landed: spec §6.3.
+  - Every selector / topic recomputed with viem from the vendored ABIs (`recompute-selectors.mjs`): 52 values, 2 wrong,
+    1 missing, fixed (Appendix A.3, B.1, A.2).
+  - §4's monitoring statement matches the keeper after its audit round 2 fixes (`fd0ed239`).
+  - No forge, no anvil. Not pushed.

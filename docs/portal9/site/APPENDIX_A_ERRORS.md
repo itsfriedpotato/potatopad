@@ -1,11 +1,15 @@
 # Appendix A: the errors the site must decode, with the message to show
 
 Part of [`SITE_SPEC_FOR_POTATO.md`](SITE_SPEC_FOR_POTATO.md). Written 2026-10-12 at `dfbe2b19`
-(`portal9/site-spec`).
+(`portal9/site-spec`). **Corrected 2026-10-13** (audit round 2: R2-S-2, R2-S-8): every selector below recomputed with
+viem from the vendored ABIs (main file §5, "How the selectors were computed"); A.3's `IdentityLaunchNotTakeoverEligible`
+fixed, A.2's `SafeERC20FailedOperation` added.
 
 **How to read it.**
-- **Selector** = the first 4 bytes of the revert data: `cast sig "<signature>"` of the signature as declared in
-  `contracts-portal9/src/` at this commit. That is a hash of the text and builds nothing. The spec's own figures agree
+- **Selector** = the first 4 bytes of the revert data: the keccak of the canonical signature. Computed 2026-10-13 with
+  viem from the vendored ABIs at `origin/portal9/keeper-followup` (`keeper/abi/p9/`; LaunchMath's error from its source
+  at `59143672`, it is not vendored); a hash, nothing built. **`keeper/abi/p9/PINS.json` pins functions and events only,
+  no errors: the site pins these itself, computed from the ABIs, never typed by hand.** The spec's own figures agree
   where it gives them (spec v2.30 §0.22 C: `BadDevLock` `0x7c13a140`, `DevLockWithoutBuy` `0xdcefb266`).
 - **Raised by / when** is the contract condition, cited to the source. It is the only part of this table that is
   normative.
@@ -28,11 +32,15 @@ Part of [`SITE_SPEC_FOR_POTATO.md`](SITE_SPEC_FOR_POTATO.md). Written 2026-10-12
 | `DevLockTransferFailed()` | `0x5f0c9684` | `ArgusV6LaunchMath.devLock`: the launch token's `approve` to the vault, or the liquid `transfer` to the recipient, returned false (`src/libraries/ArgusV6LaunchMath.sol:94`, `:465`, `:468`; spec §5 step 12) | "The launch could not hand the locked tokens to the vesting vault. Nothing was launched and no funds moved, apart from gas." |
 | `SafeCastOverflowedUintToInt(uint256)` | `0x24775e06` | OpenZeppelin `SafeCast`, raised by the Portal on the seed or opening-buy amount (Delta D1 I8b; spec §5 step 12) | "The seed or opening-buy amount is too large." |
 
-## A.2 The vesting vault (`src/interfaces/IArgusV6VestingVault.sol:53-72`)
+## A.2 The vesting vault (`59143672:src/interfaces/IArgusV6VestingVault.sol:53-72`)
+
+The interface declares 15 errors; the vendored ABI has **17**: those 15 plus OpenZeppelin's
+`ReentrancyGuardReentrantCall()` and `SafeERC20FailedOperation(address)`. All 17 are below (R2-S-8).
 
 Inside a launch only the schedule and amount errors can occur. The beneficiary is the opening-buy recipient, which the
 Portal has already checked against the reserved list (`src/ArgusV6Portal.sol:373`), and the vault is reserved
-(`:600`). In the vault's own `lock`, `release` and `releaseMany` (main file §2.3, §2.4), any of them can occur.
+(`:600`). In the vault's own `lock` and `release` (main file §2.3, §2.4; the site releases lock by lock and does not send
+`releaseMany`, R2-C-1), any of them can occur.
 
 | Error | Selector | When | Message (draft, OPEN: Potato) |
 |---|---|---|---|
@@ -49,6 +57,7 @@ Portal has already checked against the reserved list (`src/ArgusV6Portal.sol:373
 | `NothingToRelease(uint256 id)` | `0xd79fffd8` | `release(id)`: nothing vested and unpaid, or an unknown id (`releaseMany` skips instead, R-VV-6) | "Nothing is unlocked yet on this lock. Next unlock: {next}." |
 | `BalanceBelowLocked(uint256 balance, uint256 lockedTotal)` | `0x184b4bb3` | `release` / `sweep`: after the transfer the vault holds less of the token than its locks (a token that charges the sender extra, or a rebasing token, R-VV-5) | "This token behaves unusually (it took more than the amount released). The release was refused to protect the other locks." |
 | `ReentrancyGuardReentrantCall()` | `0x3ee5aeb5` | a token hook re-entered the vault (R-VV-8) | "This token tried to call back into the vault. The transaction was refused." |
+| `SafeERC20FailedOperation(address token)` | `0x5274afe7` | OpenZeppelin `SafeERC20`, in `lock` (`safeTransferFrom`), `release` / `releaseMany` and `sweep` (`safeTransfer`): the token returned `false` (or no data where data was expected) (`59143672:src/ArgusV6VestingVault.sol:107`, `:166`, `:187`). Reachable from "lock tokens" for any token (main file §2.4). It is also what a planted lock's token can raise inside a batch (main file §2.3, R2-C-1) | "This token refused the transfer. Nothing was locked or released." (draft) |
 | `NotSweeper(address)`, `ExceedsSweepable(uint256,uint256)`, `ZeroAmount()` | `0xb560aa7b`, `0x6747bc74`, `0x1f2a2005` | `sweep` only (the Safe) | Not shown: the site does not offer `sweep` |
 
 A token that blocklists the beneficiary makes `release` revert inside the token, with the token's own error (R-VV-5,
@@ -59,8 +68,8 @@ The lock's beneficiary cannot be changed; the release can be tried again later."
 
 | Error | Selector | Raised by / when | Site use |
 |---|---|---|---|
-| `IdentityLaunchNotTakeoverEligible(address token)` | `0xda817e19` | `TakeoverDesk.applyForTakeover` when `CreatorRegistry.identityKeyOf(token) != 0` (`src/ArgusV6TakeoverDesk.sol:161-166`; spec §0.21 item 1g, R-CTO-3) | Hide "apply for takeover" (main file §1.6, §2.5). If it is still hit (a race with a reassign), message (draft, OPEN: Potato): "Launches paid to a social identity cannot be taken over." |
+| `IdentityLaunchNotTakeoverEligible(address token)` | **`0x6500431a`** (was given as `0xda817e19`, the no-argument form's selector; corrected 2026-10-13, R2-S-2) | `TakeoverDesk.applyForTakeover` when `CreatorRegistry.identityKeyOf(token) != 0` (`src/ArgusV6TakeoverDesk.sol:161-166`; spec §0.21 item 1g, R-CTO-3) | Hide "apply for takeover" (main file §1.6, §2.5). If it is still hit (a race with a reassign), message (draft, OPEN: Potato): "Launches paid to a social identity cannot be taken over." |
 | `DuplicateWiredAddress(address)` | `0x65f93275` | Portal `wire` only (Delta D1 I8a) | Decode only (the index's `Wired` checks); never user-facing |
 
-Every other error PR #144 decodes is taken again from the regenerated ABIs (main file §5); this appendix does not
+Every other error PR #144 decodes is taken again from the vendored ABIs (main file §5); this appendix does not
 re-verify them.
