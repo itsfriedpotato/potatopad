@@ -18,23 +18,23 @@
 
 ## Summary
 
-| ID | Severity | Title | Location (at 59143672) | Fix class | Proven |
-|---|---|---|---|---|---|
-| R2-T-1 | **Medium** | Any third party can make the go-live event scan fail (`--stage configured` and `final`) by locking 1 wei of any token in the permissionless vault, so "no unpause" | `tools/portal9-eventscan/eventscan.py:95`, `:673-690` | TOOLING | yes |
-| R2-T-2 | **Medium** | Any holder of 1 raw unit of the EURC canary token can make `CanaryPortal9Status` (runbook 12.6 / 12.10) revert forever by locking it for the Safe | `contracts-portal9/script/CanaryPortal9.s.sol:98-118` (`:112`), used at `:758` | SCRIPT | yes |
-| R2-T-3 | Low | Stage B wires `Portal.wire` slot 7 (`vestingVault`) and the one-shot setters from a predicted file that nothing re-derives; the config binding of the vault slot that existed before V5 was removed | `script/Portal9DeployBase.sol:1311-1319`, `script/DeployPortal9Portal.s.sol:27-32,62-71`, `tools/portal9-broadcast:155-162` | SCRIPT + TOOLING | no (sequence given) |
-| R2-T-4 | Low | `rpc.is_loopback` treats any host that starts with `127.` as local, so a DNS name such as `127.evil.example` passes the I9a official-endpoint allowlist | `tools/deploy-config/rpc.py:49-51,54-58` | TOOLING | yes |
-| R2-T-5 | Low | The keyed `ARC_RPC_URL` is printed in full when any forge step of `portal9-deploy` fails | `tools/portal9-deploy:404,415-417` | TOOLING | yes (code) |
-| R2-T-6 | Low | The DEPLOY-15 approval is an unauthenticated hash file next to the config; `tools/portal9-broadcast` and `docs/portal9/deploy/` are outside `AUDITED_PATHS` | `tools/portal9-deploy:239-241`, `tools/portal9-broadcast:73-82`, `script/Portal9DeployBase.sol:378-387` | TOOLING | no (design) |
-| R2-T-7 | Low | `verify_batch` does not bind a call's target or value; `verify` reports PASSED without the on-chain check; the hidden `--multisend` override is unpinned | `tools/deploy-config/verify_batch.py:216-234,336-340,355` | TOOLING | no (design) |
-| R2-T-8 | Low | A config with `_standIns` skips DEPLOY-15 in forge on the strength of the RPC's own `web3_clientVersion` (`anvil/…`) | `script/Portal9DeployBase.sol:343-351,379` | SCRIPT | no |
-| R2-T-9 | Low | The eventscan accepts an empty or truncated `eth_getLogs` answer from a rotated or lagging endpoint, and never checks the canary lock's `firstUnlock` | `tools/portal9-eventscan/scan.py:142-151,184-199`; `eventscan.py:694-705` | TOOLING + TEST | no |
-| R2-C-1 | Low | `releaseMany` is all-or-nothing: a stranger plants a lock naming a victim with a token that reverts on transfer out, and `releaseMany(locksOf(victim))` reverts | `src/ArgusV6VestingVault.sol:143-147` | DOC (or REDEPLOY) | yes |
-| R2-C-2 | Low | The I-16 bond-read reserve (187,000) is measured only for a single-hop Universal Router swap; a multi-hop route's tail after the hook can exceed it | `src/ArgusV6TaxHook.sol:96-103,420-424` | TEST / DOC | no |
-| R2-C-3 | Low | Test gaps: `Released.releasedTotal` is never asserted after a partial release; the vault invariant suite runs only plain tokens | `test/vault/*` | TEST | n/a |
-| R2-C-4 | Info | Locks naming a launch's creator can be forged by anyone (`depositor` is the only distinguishing field); the per-beneficiary index can be spammed | `src/ArgusV6VestingVault.sol:96-133` | DOC | n/a |
-| R2-C-5 | Info | `correctDexFactoryKind`'s premise ("a wrong kind makes every `markPool` through it revert") holds only for factories that implement one lookup shape | `src/interfaces/IArgusV6LineControl.sol:69-73`, `src/ArgusV6Token.sol:284-293` | DOC | n/a |
-| R2-T-10 | Info | Tooling notes: `safe_creation` treats a missing receipt `transactionHash` / tx `chainId` as OK; the RPC cache in `$TMPDIR` is trusted on read; preflight contacts a refused `--rpc-url-2`; no head-timestamp staleness check; the rehearsal and production broadcast records share a path; no codehash pin on the CREATE2 factory; stale runbook text (J-R2-SC, `_requirePredictedMatches`); eventscan README counts | see the finding | TOOLING / DOC | n/a |
+| ID | Severity | Title | Location (at 59143672) | Fix class | Proven | Disposition (M's triage 2026-10-13; session (ag)) |
+|---|---|---|---|---|---|---|
+| R2-T-1 | **Medium** | Any third party can make the go-live event scan fail (`--stage configured` and `final`) by locking 1 wei of any token in the permissionless vault, so "no unpause" | `tools/portal9-eventscan/eventscan.py:95`, `:673-690` | TOOLING | yes | Fixed `d1722963` |
+| R2-T-2 | **Medium** | Any holder of 1 raw unit of the EURC canary token can make `CanaryPortal9Status` (runbook 12.6 / 12.10) revert forever by locking it for the Safe | `contracts-portal9/script/CanaryPortal9.s.sol:98-118` (`:112`), used at `:758` | SCRIPT | yes | Fixed `3bd6362a` |
+| R2-T-3 | Low | Stage B wires `Portal.wire` slot 7 (`vestingVault`) and the one-shot setters from a predicted file that nothing re-derives; the config binding of the vault slot that existed before V5 was removed | `script/Portal9DeployBase.sol:1311-1319`, `script/DeployPortal9Portal.s.sol:27-32,62-71`, `tools/portal9-broadcast:155-162` | SCRIPT + TOOLING | no (sequence given) | Fixed `45b8eae6` |
+| R2-T-4 | Low | `rpc.is_loopback` treats any host that starts with `127.` as local, so a DNS name such as `127.evil.example` passes the I9a official-endpoint allowlist | `tools/deploy-config/rpc.py:49-51,54-58` | TOOLING | yes | Fixed `15297222` |
+| R2-T-5 | Low | The keyed `ARC_RPC_URL` is printed in full when any forge step of `portal9-deploy` fails | `tools/portal9-deploy:404,415-417` | TOOLING | yes (code) | Fixed `45b8eae6` |
+| R2-T-6 | Low | The DEPLOY-15 approval is an unauthenticated hash file next to the config; `tools/portal9-broadcast` and `docs/portal9/deploy/` are outside `AUDITED_PATHS` | `tools/portal9-deploy:239-241`, `tools/portal9-broadcast:73-82`, `script/Portal9DeployBase.sol:378-387` | TOOLING | no (design) | Fixed `45b8eae6` (the broadcaster audit-bound); Accepted (M, 2026-10-13) (the approval stays procedural, decision 1) |
+| R2-T-7 | Low | `verify_batch` does not bind a call's target or value; `verify` reports PASSED without the on-chain check; the hidden `--multisend` override is unpinned | `tools/deploy-config/verify_batch.py:216-234,336-340,355` | TOOLING | no (design) | Fixed `15297222` |
+| R2-T-8 | Low | A config with `_standIns` skips DEPLOY-15 in forge on the strength of the RPC's own `web3_clientVersion` (`anvil/…`) | `script/Portal9DeployBase.sol:343-351,379` | SCRIPT | no | Fixed `45b8eae6` |
+| R2-T-9 | Low | The eventscan accepts an empty or truncated `eth_getLogs` answer from a rotated or lagging endpoint, and never checks the canary lock's `firstUnlock` | `tools/portal9-eventscan/scan.py:142-151,184-199`; `eventscan.py:694-705` | TOOLING + TEST | no | Fixed `d1722963` |
+| R2-C-1 | Low | `releaseMany` is all-or-nothing: a stranger plants a lock naming a victim with a token that reverts on transfer out, and `releaseMany(locksOf(victim))` reverts | `src/ArgusV6VestingVault.sol:143-147` | DOC (or REDEPLOY) | yes | Accepted (M, 2026-10-13) (decision 3, in the contract; spec R-VV-6 note) |
+| R2-C-2 | Low | The I-16 bond-read reserve (187,000) is measured only for a single-hop Universal Router swap; a multi-hop route's tail after the hook can exceed it | `src/ArgusV6TaxHook.sol:96-103,420-424` | TEST / DOC | no | Measured: **STOPPED** (two-hop worst 169,752; 187,000 covers it by 10.2% < 20%: a `src/` change for M, DR-C-94) |
+| R2-C-3 | Low | Test gaps: `Released.releasedTotal` is never asserted after a partial release; the vault invariant suite runs only plain tokens | `test/vault/*` | TEST | n/a | Fixed `1b8ae73f` |
+| R2-C-4 | Info | Locks naming a launch's creator can be forged by anyone (`depositor` is the only distinguishing field); the per-beneficiary index can be spammed | `src/ArgusV6VestingVault.sol:96-133` | DOC | n/a | Accepted (M, 2026-10-13) (Info) |
+| R2-C-5 | Info | `correctDexFactoryKind`'s premise ("a wrong kind makes every `markPool` through it revert") holds only for factories that implement one lookup shape | `src/interfaces/IArgusV6LineControl.sol:69-73`, `src/ArgusV6Token.sol:284-293` | DOC | n/a | Accepted (M, 2026-10-13) (Info; the NatSpec is `src/`, unchanged) |
+| R2-T-10 | Info | Tooling notes: `safe_creation` treats a missing receipt `transactionHash` / tx `chainId` as OK; the RPC cache in `$TMPDIR` is trusted on read; preflight contacts a refused `--rpc-url-2`; no head-timestamp staleness check; the rehearsal and production broadcast records share a path; no codehash pin on the CREATE2 factory; stale runbook text (J-R2-SC, `_requirePredictedMatches`); eventscan README counts | see the finding | TOOLING / DOC | n/a | Fixed `d1722963` (the scan's non-list answer) and the records commit (the stale docs); Accepted (M, 2026-10-13) (the other notes) |
 
 **Counts:** Critical 0, High 0, Medium 2 (both proven), Low 10, Info 3.
 
@@ -659,3 +659,29 @@ Every change-log item marked Fixed or Fixed-pending-verify whose fix lives in a 
   v4-periphery, OpenZeppelin, permit2) are taken as pinned.
 - **Python test suites.** I ran only the eventscan fixtures (my proof) and `tools/deploy-config` (221 tests, OK, run by a
   reader agent). I did not re-run `check-reqs`, replay or the py-mutants.
+
+## Disposition (session (ag), 2026-10-13)
+
+M's triage of this file (2026-10-13, final) was carried out on `portal9/vesting-vault` (session log (ag)), with no
+change to `src/` (every `src/` artifact byte-identical to `59143672`'s, (ag)). Per finding: the Disposition column
+above; the tests in `AUDIT_TEST_INDEX.md` §19; the change log rows R2-T-1…R2-T-10, R2-C-1…R2-C-5; the register
+DR-C-91…DR-C-94 and DR-D-32…DR-D-37.
+
+- **Fixed (13):** R2-T-1…R2-T-9, R2-C-3, and the fixable part of R2-T-10 (the scan's exit code for a non-list answer, and
+  every stale statement in "Doc claims not borne out" and R2-T-10's list: V5.md, TOOLING_D1.md, the runbook (J-R2-SC,
+  §4's stage-B claim), the change log (VV-4's 16 mutants; "check 14 / 15" = `ok[13]` / `ok[14]`), the register
+  (DR-C-18, DR-C-34, DR-C-35's citation, DR-D-03, DR-D-05, DR-D-23, DR-D-31), `tools/portal9-rehearsal`'s header
+  (`MockLockVault`), the eventscan README's counts and topic0 note). Line anchors that moved are left as they are (each
+  is correct at its own commit, as this file says). Each new guard has a mutant, killed alone (session log (ag) Part 4).
+- **Accepted (M, 2026-10-13):** R2-C-1 (decision 3), R2-C-4, R2-C-5, R2-T-6's approval (decision 1, procedural), and
+  R2-T-10's other notes (DR-D-37).
+- **Stopped (1): R2-C-2.** Measured as asked, like the C10 layout sweep, on the pinned fork: two-hop Universal Router
+  routes through the Portal 9 pool and Arc's USDC/EURC v4 pool, both token orderings, gas limits 450k–1.2M. Worst tail
+  **169,752** (the Portal 9 pool first: a sell token → EURC → USDC, token = currency1, at 450k; 169,423 as currency0);
+  the Portal 9 pool last (a buy USDC → EURC → token): worst 146,644. 187,000 covers 169,752 by 10.2%, below the 20% rule
+  (it needs ≥ 203,703, i.e. 204,000 rounded up to 1,000). That is a `src/` change (a redeploy): not built; the
+  measurement is kept as `R2-C-2_multihop_tail_measurement.patch` beside this file, for M's decision (DR-C-94).
+- **The rehearsal (session (ag) Part 5)** re-proved the deploy end to end with every changed gate, including this
+  file's two attacks (a stranger's 1-wei lock of an unrelated token, a stranger's lock of 1 raw unit of the EURC canary
+  token for the Safe) planted after the canary launched: see the session log and runbook §9.
+

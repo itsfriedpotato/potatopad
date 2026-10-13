@@ -1973,6 +1973,12 @@ Runtime 5,460 bytes (contracts-only build; `SESSION_LOG.md` (x), re-measured unc
 - **R-VV-6 MUST. `releaseMany(ids)`.** Permissionless batch of `release`; an id with nothing to release, an unknown id
   and an id already paid in the same batch are **skipped**, not reverted. A batch that pays nothing transfers nothing
   and emits nothing.
+  *Note (audit round 2 R2-C-1, accepted in the contract: M, 2026-10-13, decision 3; DR-C-91).* A lock whose token
+  reverts on transfer out is **not** skipped: it reverts the whole batch. Anyone may lock any token for any beneficiary
+  (R-VV-2; DR-C-78), so a stranger can plant such a lock in `locksOf(b)`, and `releaseMany(locksOf(b))` then reverts for
+  `b`; `release(id)` per lock still pays, and no locked wei is at risk. Consumers (site, keeper) therefore release lock
+  by lock, or batch only locks they recognise, and show as a dev lock only the launch transaction's `Locked` whose
+  depositor is the Portal (E13), never every entry of `locksOf(creator)`.
 - **R-VV-7 MUST. `sweep(token, to, amount)`, the sweeper only.** `NotSweeper(caller)` for anyone else; zero token or
   `to` refused, zero amount refused. Only the surplus above `lockedTotal[token]`: above `sweepable(token)` it is
   **refused** (`ExceedsSweepable(requested, available)`), not clamped. After the transfer it re-reads the balance and

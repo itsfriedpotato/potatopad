@@ -1,0 +1,128 @@
+diff --git a/contracts-portal9/test/fullline/fork/BondLatchGasSweep.t.sol b/contracts-portal9/test/fullline/fork/BondLatchGasSweep.t.sol
+index 4141cbf6..706b8fd4 100644
+--- a/contracts-portal9/test/fullline/fork/BondLatchGasSweep.t.sol
++++ b/contracts-portal9/test/fullline/fork/BondLatchGasSweep.t.sol
+@@ -7,6 +7,8 @@ import {PoolKey} from "v4-core/types/PoolKey.sol";
+ import {Currency} from "v4-core/types/Currency.sol";
+ import {Actions} from "v4-periphery/src/libraries/Actions.sol";
+ import {IV4Router} from "v4-periphery/src/interfaces/IV4Router.sol";
++import {PathKey} from "v4-periphery/src/libraries/PathKey.sol";
++import {IHooks} from "v4-core/interfaces/IHooks.sol";
+ import {ArgusV6TaxHook} from "../../../src/ArgusV6TaxHook.sol";
+ import {IArgusV6QuoteRegistry} from "../../../src/interfaces/IArgusV6QuoteRegistry.sol";
+ import {LaunchParams} from "../../../src/types/ArgusV6Types.sol";
+@@ -73,6 +75,8 @@ contract BondLatchGasSweep is FullLineForkBase {
+     ArgusV6TaxHook hook;
+     bytes buyCall;
+     bytes sellCall;
++    /// @dev What a sell pays out (EURC single-hop; USDC on R2-C-2's two-hop route).
++    address sellOut = EURC;
+ 
+     /// @dev A WALLET launch on EURC, pumped past the $45,000 bond level by the stateless trader (which also buys the
+     ///      seller's tokens), then 1,300 quiet blocks: the next public swap is the block's first, its open tick is past
+@@ -143,7 +147,7 @@ contract BondLatchGasSweep is FullLineForkBase {
+ 
+     /// @dev One public UR swap at transaction gas limit `g` (isolated: its own transaction, cold state).
+     function _try(bool isBuy, uint256 g) internal returns (bool ok, bool refreshed, bool latched) {
+-        (address who, address out) = isBuy ? (UR_BUYER, token) : (UR_SELLER, EURC);
++        (address who, address out) = isBuy ? (UR_BUYER, token) : (UR_SELLER, sellOut);
+         uint256 before = IERC20(out).balanceOf(who);
+         vm.prank(who, who);
+         (ok,) = UNIVERSAL_ROUTER.call{gas: g}(isBuy ? buyCall : sellCall);
+@@ -382,6 +386,96 @@ contract BondLatchGasSweep is FullLineForkBase {
+         vm.revertToStateAndDelete(base);
+     }
+ 
++    // ---------------------------------------------------------------- audit round 2 R2-C-2: two-hop routes
++    /// @dev R2-C-2: the tail after the hook returns on a TWO-HOP Universal Router route through the Portal 9 pool, the
++    ///      second hop Arc's real USDC/EURC v4 pool (fee 500, spacing 10, no hook: the R14 price pool). The Portal 9
++    ///      pool LAST: a buy, USDC -> EURC -> token (`SWAP_EXACT_IN`, settle-all USDC, take-all the token); FIRST: a
++    ///      sell, token -> EURC -> USDC (the whole second hop runs after the hook returns). Both token orderings, the
++    ///      same measurement as `tailCost` (`_tailAt`: a REAL read, the registry handing back reserve + keep), at
++    ///      gas limits 550k-1.2M; a limit at which no read happens even with a generous keep is logged and skipped.
++    ///      The D1 reserve (187,000) must cover the worst by >= 20% (else: a src change, STOP).
++    function test_fork_BondLatchGasSweep_multiHopTail_tokenIsCurrency1() public {
++        _multiHop(false);
++    }
++
++    function test_fork_BondLatchGasSweep_multiHopTail_tokenIsCurrency0() public {
++        _multiHop(true);
++    }
++
++    function _multiHop(bool tokenFirst) internal {
++        _armOrdered(tokenFirst);
++        _give(USDC, UR_BUYER, 100e6);
++        _approveUr(UR_BUYER, USDC);
++        buyCall = _urPath(USDC, EURC, token, 10e6);
++        sellCall = _urPath(token, EURC, USDC, IERC20(token).balanceOf(UR_SELLER) / 2);
++        sellOut = USDC;
++        _patchReserve(BOND_READ_RESERVE, OLD_RESERVE);
++        address impl = makeAddr("registry code copy");
++        vm.etch(impl, address(reg).code);
++        uint256 snap = vm.snapshotState();
++        uint256 worst;
++        uint256 measured;
++        uint256[8] memory limits = [uint256(450_000), 500_000, 550_000, 600_000, 700_000, 800_000, 1_000_000, 1_200_000];
++        for (uint256 d; d < 2; ++d) {
++            for (uint256 k; k < limits.length; ++k) {
++                uint256 tail = _tailOrZero(snap, impl, d == 0, limits[k]);
++                console2.log(
++                    string.concat(
++                        "MULTIHOP|tokenFirst=",
++                        tokenFirst ? "1" : "0",
++                        d == 0 ? "|route=USDC>EURC>token (P9 last, buy)" : "|route=token>EURC>USDC (P9 first, sell)",
++                        "|limit=",
++                        vm.toString(limits[k]),
++                        "|tail=",
++                        tail == 0 ? "no read" : vm.toString(tail)
++                    )
++                );
++                if (tail != 0) ++measured;
++                if (tail > worst) worst = tail;
++            }
++        }
++        console2.log("worst two-hop tail", worst, "reserve", BOND_READ_RESERVE);
++        assertGe(measured, 8, "most limits sat behind a real read");
++        assertGe(BOND_READ_RESERVE * 10, worst * 12, "reserve >= the worst two-hop tail + 20% (R2-C-2)");
++    }
++
++    /// @dev `_tailAt`, or 0 when even a generous keep finds no read at this limit (the read never starts there).
++    function _tailOrZero(uint256 snap, address impl, bool isBuy, uint256 limit) internal returns (uint256) {
++        (bool okHi, bool readHi) = _probe(snap, impl, 300_000, isBuy, limit);
++        if (!(okHi && readHi)) return 0;
++        return _tailAt(snap, impl, isBuy, limit);
++    }
++
++    /// @dev `execute(V4_SWAP)`: SWAP_EXACT_IN over `tin -> mid -> tout` (the Portal 9 pool and Arc's USDC/EURC pool, in
++    ///      the path's order), SETTLE_ALL `tin` (Permit2), TAKE_ALL `tout`. No per-hop price floor.
++    function _urPath(address tin, address mid, address tout, uint256 amountIn) internal view returns (bytes memory) {
++        PathKey[] memory path = new PathKey[](2);
++        path[0] = _hop(tin, mid);
++        path[1] = _hop(mid, tout);
++        bytes memory actions =
++            abi.encodePacked(uint8(Actions.SWAP_EXACT_IN), uint8(Actions.SETTLE_ALL), uint8(Actions.TAKE_ALL));
++        bytes[] memory params = new bytes[](3);
++        // casting is safe: test amounts are far below 2^128.
++        // forge-lint: disable-next-line(unsafe-typecast)
++        params[0] = abi.encode(IV4Router.ExactInputParams(Currency.wrap(tin), path, new uint256[](0), uint128(amountIn), 0));
++        params[1] = abi.encode(Currency.wrap(tin), amountIn);
++        params[2] = abi.encode(Currency.wrap(tout), uint256(0));
++        bytes[] memory inputs = new bytes[](1);
++        inputs[0] = abi.encode(actions, params);
++        return abi.encodeCall(
++            IUniversalRouterLike.execute, (abi.encodePacked(uint8(0x10)), inputs, vm.getBlockTimestamp() + 60)
++        );
++    }
++
++    /// @dev The pool between `a` and `b` as a path hop: the launch's Portal 9 pool, or Arc's USDC/EURC pool.
++    function _hop(address a, address b) internal view returns (PathKey memory k) {
++        if (a == token || b == token) {
++            (PoolKey memory key,) = _key(token);
++            return PathKey(Currency.wrap(b), key.fee, key.tickSpacing, key.hooks, bytes(""));
++        }
++        return PathKey(Currency.wrap(b), 500, 10, IHooks(address(0)), bytes(""));
++    }
++
+     /// @notice I-16 with the D1 reserve (the real hook bytecode): behind a REAL read, a registry that hands back only
+     ///         the reserve (the probe keeps 0-3,000 gas) never makes the swap revert, at every gas limit from the read's
+     ///         threshold up, buy and sell.

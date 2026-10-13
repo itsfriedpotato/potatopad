@@ -1,6 +1,6 @@
 # Argus Portal 9: decisions register
 
-- **Date:** 2026-10-07 (session (l); spec citations repointed to v2.27 in session (m); M's 2026-10-07 answers recorded in session (n); the basket cap measurement, spec v2.28, and the site's (l) resolutions recorded in session (o); M's confirmation of the runbook §6.3 rebuild as a tool-first exception recorded in session (p): DR-D-01, DR-D-21; **2026-10-10, session (u): M's rulings through 2026-10-10 (Delta D1, Tooling D1), spec v2.29 §0.21**; **2026-10-12, session (aa): the vesting vault and the partial dev lock, spec v2.30 §0.22**). **Written on:** `codex/argus-portal9-integration` (PR #143); session (u) on `portal9/spec-v2.29`; session (aa) on `portal9/vesting-vault`. Docs only.
+- **Date:** 2026-10-07 (session (l); spec citations repointed to v2.27 in session (m); M's 2026-10-07 answers recorded in session (n); the basket cap measurement, spec v2.28, and the site's (l) resolutions recorded in session (o); M's confirmation of the runbook §6.3 rebuild as a tool-first exception recorded in session (p): DR-D-01, DR-D-21; **2026-10-10, session (u): M's rulings through 2026-10-10 (Delta D1, Tooling D1), spec v2.29 §0.21**; **2026-10-12, session (aa): the vesting vault and the partial dev lock, spec v2.30 §0.22**; **2026-10-13, session (ag): audit round 2's contracts and tooling findings, M's triage**). **Written on:** `codex/argus-portal9-integration` (PR #143); session (u) on `portal9/spec-v2.29`; session (aa) on `portal9/vesting-vault`. Docs only.
 - **What this is.** Every decision taken during the build that changes, adds to, or fills a gap in the PRD (spec
   v2.26, `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md`; since (m) the spec was v2.27, whose §0.19 writes
   the recorded decisions below into the requirement body; since (o) it is v2.28,
@@ -14,7 +14,7 @@
   answers" 1–10): DR-C-50, DR-D-01, DR-D-21, DR-K-12, DR-OPS-01, DR-OPS-03, DR-OPS-20, DR-OPS-21 and DR-OPS-31 are
   updated, and DR-S-29 and DR-OPS-32 are new; and **M's 2026-10-07 basket-cap rulings recorded in session (o)** (spec
   v2.28 §0.20): DR-C-51 (the cap stays 3) and DR-C-52 (a griefed route is a worst-case launch) are new, DR-C-53 (F1)
-  is new and open for Potato, and DR-C-08 and DR-C-46 are updated; and **M's 2026-10-07 confirmation recorded in session (p)**: runbook §6.3's rebuild is a tool-first exception (DR-D-01, DR-D-21 updated); and **M's rulings of 2026-10-07…10 recorded in session (u)** (spec v2.29 §0.21; code in `docs/portal9/DELTA_D1.md` and `docs/portal9/TOOLING_D1.md`): DR-C-54…DR-C-64, DR-D-25…DR-D-30, DR-K-13 and DR-OPS-33 are new (DR-C-63, I7 accepted, and DR-C-64, the lock lane's removal pending redesign, are M's 2026-10-10 rulings recorded in (u)'s second commit); DR-C-08, DR-C-10, DR-C-29, DR-C-35, DR-C-36, DR-C-38, DR-C-40, DR-C-48, DR-C-53 (closed), DR-D-02, DR-D-06, DR-D-11, DR-D-20, DR-K-02, DR-OPS-01, DR-OPS-04, DR-OPS-10, DR-OPS-11, DR-OPS-13 and DR-OPS-20 are updated; and **M's rulings on the vesting vault recorded in session (aa)** (spec v2.30 §0.22: the 2026-10-10 design decisions, G1–G3c, E1–E20 as recorded in session (x) on 2026-10-11, and the 2026-10-12 canary token ruling): DR-C-65…DR-C-89, DR-D-31, DR-S-30, DR-OPS-34 and DR-OPS-35 are new (DR-OPS-35 is a builder choice, **B**); DR-C-35, DR-C-36, DR-C-63, DR-C-64 and DR-OPS-04 are updated; Top 10 row 10 is replaced. DR-C-68…DR-C-71 (G2, G3, G3b, G3c) have no text in the repo: M supplies it. Entries marked **OPEN (owner)** are decisions not yet taken.
+  is new and open for Potato, and DR-C-08 and DR-C-46 are updated; and **M's 2026-10-07 confirmation recorded in session (p)**: runbook §6.3's rebuild is a tool-first exception (DR-D-01, DR-D-21 updated); and **M's rulings of 2026-10-07…10 recorded in session (u)** (spec v2.29 §0.21; code in `docs/portal9/DELTA_D1.md` and `docs/portal9/TOOLING_D1.md`): DR-C-54…DR-C-64, DR-D-25…DR-D-30, DR-K-13 and DR-OPS-33 are new (DR-C-63, I7 accepted, and DR-C-64, the lock lane's removal pending redesign, are M's 2026-10-10 rulings recorded in (u)'s second commit); DR-C-08, DR-C-10, DR-C-29, DR-C-35, DR-C-36, DR-C-38, DR-C-40, DR-C-48, DR-C-53 (closed), DR-D-02, DR-D-06, DR-D-11, DR-D-20, DR-K-02, DR-OPS-01, DR-OPS-04, DR-OPS-10, DR-OPS-11, DR-OPS-13 and DR-OPS-20 are updated; and **M's rulings on the vesting vault recorded in session (aa)** (spec v2.30 §0.22: the 2026-10-10 design decisions, G1–G3c, E1–E20 as recorded in session (x) on 2026-10-11, and the 2026-10-12 canary token ruling): DR-C-65…DR-C-89, DR-D-31, DR-S-30, DR-OPS-34 and DR-OPS-35 are new (DR-OPS-35 is a builder choice, **B**); DR-C-35, DR-C-36, DR-C-63, DR-C-64 and DR-OPS-04 are updated; Top 10 row 10 is replaced. DR-C-68…DR-C-71 (G2, G3, G3b, G3c) have no text in the repo: M supplies it; and **M's triage of audit round 2 (2026-10-13, final) recorded in session (ag)** (`docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md`): DR-C-91…DR-C-94 and DR-D-32…DR-D-37 are new (DR-C-94, R2-C-2, is OPEN: measured below the 20% rule, a `src/` change, stopped); DR-C-18, DR-C-34, DR-C-35, DR-D-03, DR-D-05, DR-D-23 and DR-D-31 carry a dated stale-text note. Entries marked **OPEN (owner)** are decisions not yet taken.
 
 ## How to read an entry
 
@@ -68,15 +68,17 @@ Counted from this file's entry headings (`grep -c '^#### DR-'` per area) and led
 
 | Area | Entries | ★ worth review |
 |---|---|---|
-| contracts | 90 | 47 |
-| deploy tooling | 31 | 19 |
+| contracts | 94 | 49 |
+| deploy tooling | 37 | 24 |
 | site | 31 | 22 |
 | keeper | 13 | 10 |
 | ops | 36 | 28 |
-| **total** | **201** | **126** |
+| **total** | **211** | **133** |
 
 Plus 22 contract confirmation ledger rows (L-C-01…L-C-22), each grouping one or more confirmed answers.
-By who decided (the index's Who column, after session (ac), 2026-10-12): M 163, B 21, M / B 8, M✓B 5, OPEN 1, P 2, M✓B / M 1 (DR-C-90, DR-S-31, DR-OPS-36 new, M; DR-K-13 OPEN → M). After the 10-08 backlog window: M 159, B 21, M / B 8, M✓B 5, OPEN 2, P 2, M✓B / M 1 (G2–G3c's texts supplied: 4 "M (text OPEN)" → M; DR-OPS-35 B → M✓B). After (aa): M 155, B 22, M / B 8, M✓B 4, M (text OPEN) 4, OPEN 2, P 2, M✓B / M 1 (after (u): M 131, B 21, M / B 8, M✓B 4, OPEN 2, P 2, M✓B / M 1).
+By who decided (the index's Who column, after audit round 2's fixes, session (ag), 2026-10-13): M 170, B 21, M / B 10,
+M✓B 5, OPEN 2, P 2, M✓B / M 1 (DR-C-91…DR-C-93 and DR-D-32…DR-D-34, DR-D-37 new, M; DR-D-35, DR-D-36 new, M / B;
+DR-C-94 new, OPEN). After session (ac), 2026-10-12: M 163, B 21, M / B 8, M✓B 5, OPEN 1, P 2, M✓B / M 1 (DR-C-90, DR-S-31, DR-OPS-36 new, M; DR-K-13 OPEN → M). After the 10-08 backlog window: M 159, B 21, M / B 8, M✓B 5, OPEN 2, P 2, M✓B / M 1 (G2–G3c's texts supplied: 4 "M (text OPEN)" → M; DR-OPS-35 B → M✓B). After (aa): M 155, B 22, M / B 8, M✓B 4, M (text OPEN) 4, OPEN 2, P 2, M✓B / M 1 (after (u): M 131, B 21, M / B 8, M✓B 4, OPEN 2, P 2, M✓B / M 1).
 
 Sources swept, and what each gave (each answered question counts once, under the first place it was recorded):
 - spec §0.1–§0.18 (v2.13–v2.26 answer tables, v2.28 lines 40–452), plus the v2.9–v2.12 answers, which exist only as inline
@@ -343,6 +345,9 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
   launch A's escrow can never be launch B's payee, snipe entry, opening-buy recipient or CTO applicant. "Every basket" =
   `basketFactory.isBasket(addr)` for every basket ever created. `wire` cross-checks the P2–P4 getters,
   `laneExecutor.lockVault()`, non-zero BasketFactory and Zap, and `isBasket(address(0)) == false`.
+- **(Audit round 2, 2026-10-13) Stale.** Since the lane removal `wire` reads no `laneExecutor.lockVault()` (removed);
+  slot 7 is `vestingVault`, checked non-zero and distinct (E14), pinned by DEPLOY-16 after the wire and by the
+  pre-wire check before it (DR-D-33).
 - **Recorded.** `SPEC:99` (Q-D10), `SPEC:93` (Q-D2), `SPEC:94` (Q-D3), `SPEC:143` (Q-R8-7).
 - **Lives in.** `src/ArgusV6Portal.sol:140` (`isLaunchPart`).
 
@@ -479,6 +484,8 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **Recorded.** `docs/portal9/audit/IA_R2_REPORT.md` §10 Q7 (answer at `:295`). **Not found** in spec v2.25 / v2.26
   (inconsistency 6); covered generically by `SPEC:2412-2414`. **Written in v2.27** §15 (§0.19 item 15). **Risk accepted.** Today nothing runs after the opening swap; a future same-transaction swap would
   not pay that recipient.
+- **(Audit round 2, 2026-10-13) Stale wording.** Since V5 `devLock` runs after the opening swap; it only moves tokens
+  from the excluded Portal to the vault, so the risk is unchanged.
 
 #### DR-C-35 · Permissionless `retryLock`; one lock vault for Portal 9's life
 **M** · REDEPLOY · ★
@@ -490,7 +497,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
   pending); this entry is not re-decided (spec v2.29 §0.21).
 - **PENDING REDESIGN (owner, 2026-10-10):** superseded: the lock lane is being removed and the vault re-scoped to an
   optional dev-supply lock at launch (DR-C-64).
-- **Lives in.** `src/ArgusV6LaneExecutor.sol:210`.
+- **Lives in.** `src/ArgusV6LaneExecutor.sol:210`. (Audit round 2, 2026-10-13: removed code; the lock lane went with `077f682`.)
 - **(aa) Superseded.** `retryLock` and the executor's vault are gone (lane removal, `077f682`); the vesting vault is a stage-A singleton the Portal wires (DR-D-31). "One vault for the line's life" still holds in effect: the vault is immutable and wired once, but no executor depends on it.
 
 #### DR-C-36 · Audit proceeds on the placeholder vault interface; the vault is a scoped delta review
@@ -925,6 +932,51 @@ M's rulings on the vault: the 2026-10-10 design decisions, G1–G3c, and E1–E2
   A swap below ~525,000 gas (buy and sell) skips the read. The 20% rule in the test is unchanged.
 - **Recorded.** Spec v2.30 §0.22 A (C10) and D (C10); DR-C-54; `DELTA_D1.md` I14; change log row C10.
 
+#### DR-C-91 · R2-C-1: `releaseMany` is all-or-nothing against planted locks (accepted in the contract)
+**M** (2026-10-13, audit round 2 triage, decision 3: accepted in the contract) · REDEPLOY (to change) · ★
+- **Decision.** No `src/` change. A stranger can lock a token that reverts on transfer out for any beneficiary
+  (R-VV-2), and `releaseMany(locksOf(beneficiary))` then reverts for that beneficiary; `release(id)` per lock still
+  pays, and no locked wei is at risk.
+- **Reason.** The vault is permissionless by design (DR-C-78: anyone may lock and release); consumers (site, keeper)
+  release lock by lock, or batch only locks they recognise, and show only Portal-deposited locks (the launch
+  transaction's `Locked` with depositor = the Portal) as dev locks.
+- **Alternatives.** A per-id `try this.releaseOne(id)` in `releaseMany` (bytes and complexity; a redeploy).
+- **Recorded.** `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` R2-C-1 (Accepted); spec v2.30 §6.13 R-VV-6 note (audit round 2); `AUDIT_CHANGELOG.md` R2-C-1;
+  tested as accepted by `ArgusV6VestingVaultAdversarialInvariantTest` (a frozen token's payable lock reverts the batch).
+
+#### DR-C-92 · R2-C-4: a lock naming a launch's creator can be forged; the per-beneficiary index can be spammed (Info)
+**M** (2026-10-13, audit round 2 triage: accepted Info) · REDEPLOY (to change)
+- **Decision.** No change. `Locked.depositor` is the only field that marks the Portal's dev lock, and it is not
+  stored in `Lock`; `locksOf` pagination keeps spam harmless on chain (R-VV-9). The site and keeper key the dev-lock
+  badge on the launch transaction's `Locked` with depositor = the Portal (E13), never on `locksOf(creator)`; the
+  deploy tooling does the same since R2-T-1 / R2-T-2 (DR-D-32).
+- **Recorded.** `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` R2-C-4 (Accepted); `AUDIT_CHANGELOG.md` R2-C-4.
+
+#### DR-C-93 · R2-C-5: `correctDexFactoryKind`'s premise holds for single-shape factories only (Info)
+**M** (2026-10-13, audit round 2 triage: accepted Info) · REDEPLOY (the NatSpec)
+- **Decision.** No change (the NatSpec is `src/`, frozen for the audited line). `IArgusV6LineControl.sol:69-73` says a
+  wrong kind "makes every `markPool` through it revert"; that holds for a factory implementing one lookup shape. A
+  factory answering two shapes (`getPair` and `getPool`) could have marked pools under the wrong kind. The Safe can
+  already add any factory, so this grants no new power.
+- **Recorded.** `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` R2-C-5 (Accepted); `AUDIT_CHANGELOG.md` R2-C-5.
+
+#### DR-C-94 · R2-C-2: the bond-read reserve on two-hop routes: measured, below the 20% rule (STOPPED: a `src/` change)
+**OPEN (M)** · REDEPLOY · ★
+- **Measured (2026-10-13, audit round 2).** The C10 method (`BondLatchGasSweep._tailAt`: a REAL read, the registry
+  handing back reserve + keep, the hook's reserve patched to 60,000 for the measurement) on two-hop Universal Router
+  routes through the Portal 9 pool and Arc's USDC/EURC v4 pool (fee 500, spacing 10), both token orderings, gas limits
+  450k–1.2M, on the pinned fork (23,926,200). **Worst: 169,752** (the Portal 9 pool FIRST: a sell token → EURC → USDC,
+  token = currency1, at 450k; 169,423 with token = currency0). The Portal 9 pool LAST (a buy USDC → EURC → token):
+  worst 146,644. The single-hop worst (C10) is 155,214.
+- **Result.** 187,000 covers 169,752 by 10.2%: **below the 20% rule** (≥ 203,703, so 204,000 rounded up to 1,000). Per
+  M's triage this is a `src/` change: **STOPPED**, not built, nothing committed in `src/` or the suite.
+- **Options for M.** (1) Raise `ArgusV6TaxHook.BOND_READ_RESERVE` to ≥ 204,000 (a REDEPLOY: new hook init code hash,
+  regeneration window; the site headroom becomes 804,000), and add the two-hop sweep as the regression test; (2) keep
+  187,000 and narrow I-16 to single-hop and Portal-9-last routes, with the site sending a Portal-9-first route only with
+  the extra headroom.
+- **Recorded.** `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` R2-C-2 (STOPPED); the measurement patch `docs/portal9/audit/round2/R2-C-2_multihop_tail_measurement.patch`
+  (applies to `test/fullline/fork/BondLatchGasSweep.t.sol` at `1b8ae73f`); session log (ag); DR-C-90.
+
 ### Contracts: confirmations ledger
 
 Rows where M confirmed the builder's as-built behaviour ("Confirmed", "Accepted as built"). For each: **who M✓B**,
@@ -995,6 +1047,9 @@ unless marked ★.
 **M** · SCRIPT · ★
 - **Decision.** Logged, not fixed. `_requirePredictedMatches` checks chain, deployer, Safe and lock vault, but not the
   Portal.
+- **(Audit round 2, 2026-10-13) Stale wording; extended.** Since V5 `_requirePredictedMatches` checks chain, deployer,
+  Safe and that no `.lockVault` key exists. R2-T-3 (DR-D-33): before stage B the predictions are recomputed and the
+  line and vault checked on chain, and every canary step through `portal9-broadcast` recomputes the predictions.
 - **Recorded.** `ACL:256-259` (entry (k), correcting (j)'s wording); `RB:26-29`.
 - **Risk accepted.** On the Safe path: the seed approvals and canary-fund amounts, bounded by what the Safe holds. On a
   direct `CanaryPortal9Trade`: the trader's balances of the canary quotes, USDC gas included. `bundle` re-predicts first.
@@ -1021,6 +1076,8 @@ unless marked ★.
 - **Decision.** TWAP windows, liquidity floors, `minCrankRaw` and basket unit amounts change with each re-measure and
   are pinned nowhere (the price-read gas cap, a fixed 150,000 default written by `measure.py`, is also unpinned); M approves them in the re-measure diff.
 - **Recorded.** `RB:95-97`. **Risk accepted.** A wrong value M approves goes on chain unchecked by code.
+- **(Audit round 2, 2026-10-13) Partly stale.** DEPLOY-17 pins the TWAP window minimum (600 s) and the price-read gas
+  cap floor (150,000) (DR-D-29).
 - **Lives in.** `docs/portal9/deploy/portal9-deploy-config.json`, written by `tools/deploy-config/measure.py`.
 
 #### DR-D-06 · Config freshness: `measuredAtBlock` at most 170,000 blocks old
@@ -1189,6 +1246,8 @@ unless marked ★.
 - **Recorded.** `SPEC:289`, `:289`, `:306`, `:326-327`; `RB:702-725`; `ACL:293-296`.
 - **Risk accepted.** The keeper's identity recovery, CTO lifecycle, hosted restart and 7-day operation were not
   demonstrated.
+- **(Audit round 2, 2026-10-13) Stale.** No mock lock vault since V5: the rehearsal deploys the real vault in stage A,
+  and 12.7 runs the keeper's own driver ((ae), (ag)).
 
 #### DR-D-24 · Logged deploy-tooling Lows
 **B** · SCRIPT / CODE · ★ (skim)
@@ -1239,6 +1298,72 @@ unless marked ★.
 - **Decision.** Stage A deploys `ArgusV6VestingVault` 4th, constructor `(addresses.safe)`, salt `keccak256("argus.portal9.v1:VestingVault")`; `N_LINE` 16 → 17 (every site in `V5.md` §2.2); the Portal's wiring slot 7 is the stage-A vault. The external `lockVault` input is gone from the config, preflight, measure, the loader and the predicted file; a stale key or file is refused. DEPLOY-16 is the vault's code-hash pin (DR-C-85).
 - **Risk accepted.** The committed `.anvil` predicted file still names `lockVault` and is refused until the regeneration window.
 - **Recorded.** Spec v2.30 §0.22 A (E15), §10 step 3 item 4; `V5.md` §2.1–§2.3; `b10654b`.
+- **(Audit round 2, 2026-10-13) Done.** The `.anvil` predicted file has had no `lockVault` key since `91e262cc`.
+
+#### DR-D-32 · R2-T-1 / R2-T-2: only a Portal-deposited lock is the canary's dev lock (eventscan, CanaryPortal9Status)
+**M** (2026-10-13, audit round 2 triage) · CODE / SCRIPT · ★
+- **Decision.** The vault is permissionless, so a lock proves nothing by its token or beneficiary. The event scan
+  compares only a `Locked` whose depositor is the Portal (none before the canary; then exactly the EURC canary's: token,
+  beneficiary = the Safe, amount, interval, count and `firstUnlock` = its block's timestamp + 1 day); every other
+  `Locked` is third-party activity, listed and printed, never a difference. `CanaryPortal9Status` reads the vault's
+  `Locked` logs in the launch block (the hook's `launchBlock`) and takes the one the Portal deposited, with the canary's
+  schedule from the launch; two Portal-deposited locks refuse; other locks of the token for the Safe are counted
+  (`PORTAL9_CANARY_OTHER_LOCKS`).
+- **Risk accepted.** The status script's `vm.eth_getLogs` of the launch block is a single read (a 429 reverts it; rerun).
+- **Recorded.** `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` R2-T-1, R2-T-2; `d1722963`, `3bd6362a`; runbook 12.6, 12.11.2.
+
+#### DR-D-33 · R2-T-3: the line and the vault are checked before stage B's irreversible wire
+**M** (2026-10-13, audit round 2 triage) · SCRIPT / CODE · ★
+- **Decision.** `tools/portal9-deploy prewire --rpc-url` (run by `portal9-broadcast stage-b` and the rehearsal's stage
+  B): the predicted file equals the predictions recomputed now (line and Portal, as `bundle`), and
+  `CheckPortal9PreWire` (plain build, read-only) requires each of the 17 line addresses to equal this build's
+  re-prediction from the config, with code, and the vault to be this build's `ArgusV6VestingVault(Safe)` (DEPLOY-16's
+  code hash and sweeper). Stage B itself checks the vault slot (code, `sweeper() == Safe`, runtime equal to its build's
+  vault but for the CBOR tail). Every canary step through `portal9-broadcast` recomputes the predictions.
+- **Risk accepted.** A hand-typed stage B runs only its own vault check (the linked build cannot re-predict the line).
+- **Recorded.** `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` R2-T-3; `45b8eae6`; runbook §4 and step 3b; DR-D-03.
+
+#### DR-D-34 · R2-T-6: the DEPLOY-15 approval stays a hash file approved by M's commit; the broadcaster is audit-bound
+**M** (2026-10-13, audit round 2 triage, decision 1) · CODE (the binding) / procedural (the approval) · ★
+- **Decision.** `portal9-deploy-config.approval.json` stays an unsigned hash file beside the config; what makes it M's
+  approval is **procedural**: the file's sha256 lands only in a commit M makes or approves, and the operator deploys a
+  checkout equal to that commit. `tools/portal9-broadcast` (the only tool that sends or signs) joins `AUDITED_PATHS`.
+- **Risk accepted.** Someone with write access to the operator's checkout who edits both the config and the approval
+  file passes every gate; the clean-clone rule (runbook §5.3 step 1) and M's commit are the control.
+- **Recorded.** `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` R2-T-6; `45b8eae6`; DR-D-27.
+
+#### DR-D-35 · R2-T-7: `verify_batch` binds every call's target and value and the MultiSend; `verify` needs the chain
+**M** (2026-10-13, audit round 2 triage) / **B** (the offline choice) · CODE · ★
+- **Decision.** Every call's `to` is the predicted line or Portal, a config quote, a basket constituent or pinned
+  infrastructure (create2Deployer, poolManager, positionManager, universalRouter, argusFeeOnTransferException), or, read
+  on chain, a basket of the line's BasketFactory or a Portal 9 launch's escrow; every `value` is 0 (no batch kind sends
+  value); the MultiSendCallOnly is the canonical `0x9641d764…` (the hidden override is refused) with runtime code hash
+  `0xecd5bd14…9939` (read from Arc 2026-10-13); every target has code. **The choice (B): `verify` refuses without
+  `--rpc-url`**; `anchors` runs offline only for batches whose every target is static.
+- **Recorded.** `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` R2-T-7; `15297222`; runbook §3.1 step 4.
+
+#### DR-D-36 · R2-T-8: `_standIns` skips DEPLOY-15 only on a verified local anvil tied to the run
+**M** (2026-10-13, audit round 2 triage) / **B** (the tie) · SCRIPT · ★
+- **Decision.** A rehearsal config skips DEPLOY-15 and DEPLOY-12's production rules only when `REHEARSAL_RPC` is
+  `http://127.0.0.1:<port>[/]` (tools/portal9-rehearsal's own rule), that node answers `web3_clientVersion` `anvil/…`,
+  and its `blockhash(block.number − 1)` (an `eth_call` probe) equals the fork's: the node forge runs against. The RPC's
+  own `anvil/` answer no longer suffices. `tools/portal9-rehearsal` exports `REHEARSAL_RPC`.
+- **Risk accepted.** A deliberately built proxy that relays reads to a freshly forked local anvil and sends to Arc.
+- **Recorded.** `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` R2-T-8; `45b8eae6`; DR-D-27.
+
+#### DR-D-37 · R2-T-4, R2-T-5, R2-T-9, R2-T-10: endpoint, redaction and event-scan hardening; the Info notes
+**M** (2026-10-13, audit round 2 triage) · CODE
+- **Decision.** R2-T-4: loopback is a real IP literal in 127.0.0.0/8 or ::1 (no DNS name, no `localhost`, no short or
+  mapped form); official endpoints match exactly. R2-T-5: every URL in every error path of `portal9-deploy` and in
+  `portal9-broadcast`'s forge output is reduced to scheme://host[:port]/…. R2-T-9: the scan refuses an endpoint whose
+  head is below `--to-block`, cross-checks each chunk across endpoints (a strict-subset answer is refused), re-reads an
+  empty chunk after re-checking the head, and checks the canary lock's `firstUnlock` against its block. R2-T-10: a
+  non-list `eth_getLogs` answer exits 2 (fixed); the other notes are accepted Info: `safe_creation` treats a missing
+  receipt `transactionHash` / tx `chainId` as OK (only a field-omitting RPC exploits it); the `$TMPDIR` RPC cache is
+  trusted on read; preflight calls `client_version` on a refused `--rpc-url-2`; no head-timestamp staleness check; the
+  rehearsal and production broadcast records share `broadcast/*/5042/`; no code-hash pin on the CREATE2 factory
+  (harmless by CREATE2 semantics).
+- **Recorded.** `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` R2-T-4, R2-T-5, R2-T-9, R2-T-10; `15297222`, `45b8eae6`, `d1722963`.
 
 ## Site (PR #144, `ark-web/`)
 
@@ -2064,6 +2189,10 @@ keeper fills or departs from.
 | DR-C-88 | contracts | E18: `PortalWiring.lockVault` renamed `vestingVault`, same position (slot 7) | M | REDEPLOY |  |
 | DR-C-89 | contracts | E20: the vault's name is `ArgusV6VestingVault` | M | REDEPLOY |  |
 | DR-C-90 | contracts | C10: the hook's bond-read reserve 187,000 (re-measured over address layouts) | M | REDEPLOY | ★ |
+| DR-C-91 | contracts | R2-C-1: `releaseMany` is all-or-nothing against planted locks (accepted in the contract) | M | REDEPLOY | ★ |
+| DR-C-92 | contracts | R2-C-4: forgeable creator locks; spammable per-beneficiary index (Info, accepted) | M | REDEPLOY |  |
+| DR-C-93 | contracts | R2-C-5: `correctDexFactoryKind`'s premise holds for single-shape factories (Info, accepted) | M | REDEPLOY |  |
+| DR-C-94 | contracts | R2-C-2: two-hop bond-read tail 169,752 vs reserve 187,000, below the 20% rule (STOPPED) | OPEN | REDEPLOY | ★ |
 | DR-D-01 | deploy tooling | The deploy tooling is the only supported path (tool-first rule) | M | DOC | ★ |
 | DR-D-02 | deploy tooling | J-R2-SC accepted: forge never verifies `safeCreationTx` (superseded (u): I6, the forge gate verifies it) | M | SCRIPT | ★ |
 | DR-D-03 | deploy tooling | Canary path trusts the predicted line on a direct forge run | M | SCRIPT | ★ |
@@ -2095,6 +2224,12 @@ keeper fills or departs from.
 | DR-D-29 | deploy tooling | The price-read cap and TWAP windows are pinned (DEPLOY-17) | M | SCRIPT / CODE |  |
 | DR-D-30 | deploy tooling | No paid RPC key in committed reports or config (DEPLOY-9) | M | CODE |  |
 | DR-D-31 | deploy tooling | E15: the vault is deployed in stage A by CREATE2 with the Safe; `N_LINE` 17; the `lockVault` input removed | M | SCRIPT | ★ |
+| DR-D-32 | deploy tooling | R2-T-1 / R2-T-2: only a Portal-deposited lock is the canary's dev lock | M | CODE / SCRIPT | ★ |
+| DR-D-33 | deploy tooling | R2-T-3: the line and the vault checked before stage B's wire (`prewire`) | M | SCRIPT / CODE | ★ |
+| DR-D-34 | deploy tooling | R2-T-6: the DEPLOY-15 approval stays a hash file approved by M's commit; broadcaster audit-bound | M | CODE | ★ |
+| DR-D-35 | deploy tooling | R2-T-7: `verify_batch` binds targets, values and the MultiSend; `verify` needs `--rpc-url` | M / B | CODE | ★ |
+| DR-D-36 | deploy tooling | R2-T-8: `_standIns` skips DEPLOY-15 only on a verified local anvil tied to the run | M / B | SCRIPT | ★ |
+| DR-D-37 | deploy tooling | R2-T-4, R2-T-5, R2-T-9, R2-T-10: endpoint, redaction and scan hardening; Info notes | M | CODE |  |
 | DR-S-01 | site | Q1: a halted index is cleared only by the halt-clear tool | M | CODE | ★ |
 | DR-S-02 | site | Q2: optional second endpoint before an index halts | M | CFG | ★ |
 | DR-S-03 | site | Q3: the events API stays public, with caps | M | CFG | ★ |

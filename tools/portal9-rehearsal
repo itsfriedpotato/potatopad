@@ -5,7 +5,7 @@
 # Start a fresh Anvil fork of Arc block23926200, chain5042, with auto-impersonation
 # and accounts0. Keep the fork's USDC runtime stand-in limit explicit: it does not certify production Arc native-USDC.
 # Vesting vault V5 (2026-10-12): the vault is a stage-A contract (CREATE2, constructor (Safe)), deployed with the rest
-# of the line (DeployPortal9Line); the local MockVestingVault stand-in and the addresses.lockVault input are gone.
+# of the line (DeployPortal9Line); the local MockLockVault stand-in and the addresses.lockVault input are gone.
 # The canary's EURC launch carries the dev lock (script/CanaryPortal9.s.sol DEV_LOCK_*): the Safe's EURC funding
 # (step_fundcanary) covers its opening buy.
 # Machine: local Mac, repository root. tools/portal9-rehearsal all (or one step).
