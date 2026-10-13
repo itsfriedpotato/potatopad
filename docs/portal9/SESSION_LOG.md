@@ -791,3 +791,45 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   superseded by the 12.7 row (this window may change only that row and the "differs" row).
 - **Checks:** `make pytests` deploy-config 221 / 221, eventscan 45, replay 6, check-reqs 13; `make session-log` ok.
   Fixture sha256 `870e6d30…` → `82374bd0…`.
+
+## 2026-10-13 (af) — Executor and deploygates mutation (the lists (ad) could not fit); runbook §9 (V5) sentence
+
+- **Branch:** `portal9/vesting-vault` from `37d41ef4`, not pushed; unattended overnight window. Foundry 1.7.1
+  (`4072e487`), Mac Mini 16 GB (`hw.memsize` 17,179,869,184). Commits: `f23cfd8b` the runbook sentence, then this one
+  (records). `src/` and `script/` untouched (byte-identical, below); tests untouched (no survivor); root `SESSION_LOG.md`
+  untouched; no anvil started (`pgrep -x anvil` empty at the start); no fork suite in any list run (no RPC read).
+- **Step 0:** tree clean at `37d41ef4`; 121 GiB free on `/System/Volumes/Data`; `make mutate-check` 27 lists, 398 mutants,
+  valid. Plan from (ad)'s probes: executor 31 × ~111 s, deploygates 63 × ~271 s and its 3 sub-lists (4 mutants, each
+  list with its own baseline), about 6.3 h.
+- **Part 0 (`f23cfd8b`):** runbook §9 (V5): the paragraph's sentence "the keeper fixture … is from the earlier keeper
+  run" (stale since (ae)) now says the fixture was regenerated on 2026-10-13 (`37d41ef4`) by a second full rehearsal
+  with the keeper's own driver at 12.7 (`994ddf95`, nine launches from the config), 9 / 9 cranked. Nothing else in §9.
+- **Mutation** (each list alone through the unmodified runner, `mutate.py --target <list> --jobs 1`, invariant runs 32 /
+  depth 100; nothing else running; free space checked before each list; after each list its log copied to the
+  window's scratchpad and its run directory under `$TMPDIR/argus-mutate/` deleted):
+
+  | List | Run dir | UTC | Generated | Killed | Equivalent | Survived | Per mutant | Max RSS | Free before / after |
+  |---|---|---|---|---|---|---|---|---|---|
+  | executor | `20261012-224706` | 03:47–04:45 | 31 | 31 | 0 | 0 | 106–111 s | 4.45 GB | 121 / 120 GiB |
+  | deploygates | `20261012-234858` | 04:49–09:36 | 63 | 62 | 1 (G19) | 0 | 257–277 s | 7.21 GB | 120 / 112 GiB |
+  | deploygates-bundle | `20261013-043627` | 09:36–09:50 | 2 | 2 | 0 | 0 | 260–263 s | 7.46 GB | 112 / 112 GiB |
+  | deploygates-predictline | `20261013-044945` | 09:50–09:59 | 1 | 1 | 0 | 0 | 266 s | 7.39 GB | 112 / 112 GiB |
+  | deploygates-predictportal | `20261013-045844` | 09:59–10:08 | 1 | 1 | 0 | 0 | 265 s | 7.46 GB | 112 / 112 GiB |
+
+  **98 mutants: 97 KILLED, 1 EQUIVALENT, 0 survivors, 0 stillborn, 0 timeouts; no finding.** G19 is the list's own
+  equivalence (PH-3: every value reaching `_addr`'s check already passed `raw.length == 32` and decoded non-zero, so no
+  input separates `== 42 && 0x` from `>= 40 && parseAddress == a`; (h)). X20 (per-group bucket: BUY refills at the CAP
+  rate) was killed by fuzz tests only (`testFuzz_I_12_perGroupLevels`, `testFuzz_I_12_twoCranksPerBlock`, seed
+  `0x5c7082c8…681abe7a`, in the record). No HTTP 429 / transient RPC error (no list reads Arc). Free space dropped
+  121 → 112 GiB over the window, not from the run directories (each 2.7 GB of APFS clones, deleted). Total 6 h 20 min
+  (03:47–10:08 UTC). Record: `docs/portal9/audit/mutation/vesting-vault/RESULTS_EXECUTOR_DEPLOYGATES.md` (the runner's
+  own `write_summary` over the five results files; the header names the five run directories) and its README row. No
+  new test, so no audit-index or change-log row. With (ad), every forge list touched by the vesting-vault work has now
+  run in full.
+- **Checks:** `make mutate-check` 27 lists, 398 mutants, valid; `make audit-index` (`--strict`) 647 rows, 0 misses;
+  `tools/check-reqs --strict` PASS 119 / 119; `make session-log` ok. No test file touched (none to run). Fresh
+  contracts-only builds (`forge build --skip test --skip script`, `git archive` of `37d41ef4` and of HEAD, scratch
+  out / cache, deleted afterwards): **all 78 `src/` artifacts byte-identical** (init and runtime); Portal 21,234,
+  LaneExecutor 17,465, VestingVault 5,460.
+- **Left:** the deploy-day items in (ad) stand. `$TMPDIR` holds 3,645 `argus-fills-*` directories (135 not empty) from other
+  tooling, dated before this window; not touched.
