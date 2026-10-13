@@ -111,6 +111,8 @@ export function status(store: Store, required = ["keeper-crank", "keeper-api"], 
     gasPriceWei: snapshot?.gasPriceWei ?? null, gasCeilingWei: snapshot?.gasCeilingWei ?? null,
     ledger: { tick: getRuntime(store, "ledger:tick") ?? null, publication: getRuntime(store, "ledger:status") ?? null,
       feeCoverage: getRuntime(store, "ledger:coverage:fees") ?? null, transferCoverage: getRuntime(store, "ledger:coverage:treasury-transfers") ?? null },
+    // R2-K-3: which pools the C9 protocol-fee watch covers (Portal 9, Portal 8 and its source) and how many.
+    c9: getRuntime(store, "c9:watch") ?? null,
     sends, successRate10m: recent.total ? recent.proved / recent.total : null,
     resolved10m: recent.total, lastSuccessfulSendAt: last,
     // G-1: critical first, capped; `alertsFiring` is the full count.

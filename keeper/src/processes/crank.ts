@@ -20,6 +20,7 @@ import type { WalletSnapshot } from "../core/api/status.ts";
 import { evaluateAlerts, deliverAlerts } from "../core/alerts/engine.ts";
 import { scanP9Factories } from "../modules/p9/factories.ts";
 import { settleSimulateFallback } from "../modules/p9/simulation.ts";
+import { c9P8Source, stateC9Watch } from "../modules/p9/c9.ts";
 import { isP9Quarantined } from "../modules/p9/quarantine.ts";
 import { alertText, raiseAlert, resolveAlert } from "../core/alerts/index.ts";
 import { GasPlanner } from "../core/gas/index.ts";
@@ -83,6 +84,11 @@ try {
         throw new Error("P9 runtime requires explicit p9MonitorFile");
     // Day-one D1 item 11: a missing or invalid p9 monitor config raises config-invalid:p9MonitorFile, not a silent crash.
     const monitors = p9 ? createP9MonitorRuntime(p9.module, readConfigFile(store, log, "p9MonitorFile", ops.p9MonitorFile!, JSON.parse)) : undefined;
+    // R2-K-3: the C9 watch covers Portal 8 pools whatever the P8 crank mode: with P8 OFF a read-only watcher
+    // discovers its launches from the same p8.yaml params. Stated at startup and on /status (`c9`).
+    const c9 = c9P8Source(cfg.modules.p8, p8, params => new P8Runtime(store, rpc, params, log));
+    const p8Watch = monitors ? c9.watcher : undefined;
+    stateC9Watch(store, log, Boolean(monitors), c9.source);
     const p9Head = p9 && monitors ? new HeadFollower(store, rpc, p9Follower(p9.module, monitors.monitor.policy.identityClaims, () => setRuntime(store, "p9:head-gap", Number(getRuntime(store, "p9:head-gap") ?? 0) + 1))) : undefined;
     // Day-one D1 item 7: a misconfigured webhook is still refused at startup (H-1): webhook() throws and the
     // crank crash-loops, which shows on /healthz (the remaining channel). A FAILING (but valid) channel is
@@ -234,6 +240,8 @@ try {
                 }
             },
         } : {}),
+        // R2-K-3: read-only Portal 8 discovery for the C9 watch (P8 module OFF): no escrow reads, plans or sends.
+        ...(p8Watch ? { p8: async () => { await p8Watch.discover(await rpc.blockNumber()); } } : {}),
         ...(p9 && p9Head ? { p9Reconcile: async () => { await reconcileP9(p9.module, p9Head, BigInt(await rpc.blockNumber())); } } : {}),
         ...(monitors ? { p9Identity: { intervalMs: monitors.identityPollMs, run: async () => { await monitors.runner.identity(BigInt(await rpc.blockNumber())); } }, p9Monitor: async () => { await monitors.runner.pass(BigInt(await rpc.blockNumber())); } } : {}),
         ...(p9 ? { p9: async () => {

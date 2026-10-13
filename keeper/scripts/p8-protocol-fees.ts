@@ -16,7 +16,7 @@ import { writeFileSync } from 'node:fs';
 import { decodeFunctionResult, encodeAbiParameters, encodeFunctionData, keccak256, parseAbi, parseAbiParameters } from 'viem';
 import type { Address, Hex } from 'viem';
 import { AGGREGATE3, MULTICALL3 } from '../src/core/rpc/multicall.ts';
-import { splitProtocolFee } from '../src/modules/p9/monitor.ts';
+import { protocolFeeOfSlot0, slot0Slot, splitProtocolFee } from '../src/modules/p9/monitor.ts';
 import { helpRequested } from './help.ts';
 
 export const HELP = `Usage:
@@ -52,13 +52,8 @@ export function officialRpc(url: string): string {
 export function poolIdOf(k: Key): Hex {
     return keccak256(encodeAbiParameters(parseAbiParameters('address,address,uint24,int24,address'), [k.currency0, k.currency1, k.fee, k.tickSpacing, k.hooks]));
 }
-/** The pool's Slot0 word in PoolManager storage: `_pools[id]` at mapping slot 6, Slot0 first. */
-export function slot0Slot(poolId: Hex): Hex {
-    return keccak256(encodeAbiParameters(parseAbiParameters('bytes32,uint256'), [poolId, 6n]));
-}
-export function protocolFeeOfSlot0(word: Hex): number {
-    return Number((BigInt(word) >> 184n) & 0xffffffn);
-}
+/** slot0 location and decoder: the keeper's own (C9 monitor, R2-K-1). */
+export { protocolFeeOfSlot0, slot0Slot };
 /** PositionInfo packs the pool id's first 25 bytes in its top 200 bits; 0 is a burned / unminted position. */
 export function poolIdPrefixOf(info: bigint): Hex | undefined {
     return info === 0n ? undefined : `0x${(info >> 56n).toString(16).padStart(50, '0')}` as Hex;

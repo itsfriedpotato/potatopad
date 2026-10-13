@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { encodeAbiParameters, encodeEventTopics, keccak256, toHex } from 'viem';
+import { decodeFunctionData, encodeAbiParameters, encodeEventTopics, encodeFunctionResult, keccak256, parseAbi, toHex } from 'viem';
 import type { Address, Hex } from 'viem';
 import { Store } from '../src/core/store/index.ts';
 import { P9Store } from '../src/modules/p9/persistence.ts';
@@ -12,7 +12,13 @@ import { P9Reader } from '../src/modules/p9/read.ts';
 import type { Launch } from '../src/modules/p9/read.ts';
 import { P9Planner } from '../src/modules/p9/planner.ts';
 import { P9Module } from '../src/modules/p9/module.ts';
-import { P9Monitor, PROTOCOL_FEE_UPDATED, PROTOCOL_FEE_STREAM, knownPools, splitProtocolFee } from '../src/modules/p9/monitor.ts';
+import { P9Monitor, PROTOCOL_FEE_UPDATED, PROTOCOL_FEE_CONTROLLER_UPDATED, PROTOCOL_FEE_STREAM, FEE_CHECKED, FEE_UNKNOWN, knownPools, slot0Slot, splitProtocolFee } from '../src/modules/p9/monitor.ts';
+import { c9P8Source, stateC9Watch } from '../src/modules/p9/c9.ts';
+import { getRuntime } from '../src/core/api/observations.ts';
+import { status } from '../src/core/api/status.ts';
+import { nullLogger } from '../src/core/log/index.ts';
+import { P8Runtime } from '../src/modules/p8/runtime.ts';
+import type { Launch as P8Launch } from '../src/modules/p8/store.ts';
 import type { MonitorLog } from '../src/modules/p9/monitor.ts';
 import { P9MonitorRunner } from '../src/modules/p9/monitor-runner.ts';
 
@@ -27,14 +33,33 @@ function feeLog(pool: Hex, protocolFee: number, block: bigint, index: number, ad
     return { address, topics: encodeEventTopics({ abi: [PROTOCOL_FEE_UPDATED], eventName: 'ProtocolFeeUpdated', args: { id: pool } }) as Hex[],
         data: encodeAbiParameters([{ type: 'uint24' }], [protocolFee]), transactionHash: ('0x' + '22'.repeat(32)) as Hex, blockNumber: toHex(block), logIndex: toHex(index) };
 }
-function fixture(logs: MonitorLog[]) {
+const byslot: Record<string, string> = {};
+for (let n = 0; n < 0x100; n++) byslot[slot0Slot(id(n))] = id(n);
+const EXTSLOAD = parseAbi(['function extsload(bytes32[] slots) view returns (bytes32[])']);
+/** A slot0 word carrying `protocolFee` (bits 184..207) over a non-zero price, tick and lpFee. */
+const slot0 = (protocolFee: number) => toHex((1n << 96n) | (5n << 160n) | (BigInt(protocolFee) << 184n) | (3000n << 208n), { size: 32 });
+function controllerLog(controller: Address, block: bigint, index: number): MonitorLog {
+    return { address: MANAGER, topics: encodeEventTopics({ abi: [PROTOCOL_FEE_CONTROLLER_UPDATED], eventName: 'ProtocolFeeControllerUpdated', args: { protocolFeeController: controller } }) as Hex[],
+        data: '0x', transactionHash: ('0x' + '44'.repeat(32)) as Hex, blockNumber: toHex(block), logIndex: toHex(index) };
+}
+function fixture(logs: MonitorLog[], fees: Record<string, number> = {}) {
     const store = Store.open(':memory:'), ps = new P9Store(store);
     store.tx(db => ps.insertLaunch(db, a(30), 0, launch, 10n));
     store.db.run("INSERT INTO p8_launches(portal,token,record,block) VALUES(?,?,?,?)", a(31), a(40), JSON.stringify({ token: a(40), poolId: P8_POOL }), 5);
     store.db.run("INSERT INTO p9_quarantine(portal,idx,token,cause,block,block_hash,record,detail,quarantined_at) VALUES(?,?,?,?,?,?,?,?,?)",
         a(30), 1, a(41), 'removed', 12, H, JSON.stringify({ token: a(41), poolId: Q_POOL }), '{}', 1);
     const queries: { address: string; topics: unknown[]; fromBlock: string; toBlock: string }[] = [];
+    const slotReads: { block: string; pools: string[] }[] = [];
     const reader = new P9Reader({ async request<T>(method: string, params: unknown[] = []): Promise<T> {
+        if (method === 'eth_call') {
+            // R2-K-1: the current fee of a newly known pool, read from the PoolManager's slot0 (extsload).
+            const [call, block] = params as [{ to: string; data: Hex }, string];
+            assert.equal(call.to, MANAGER);
+            const slots = decodeFunctionData({ abi: EXTSLOAD, data: call.data }).args[0] as Hex[];
+            const pools = slots.map(sl => { assert.ok(byslot[sl], 'a slot0 slot of a test pool'); return byslot[sl]!; });
+            slotReads.push({ block, pools });
+            return encodeFunctionResult({ abi: EXTSLOAD, functionName: 'extsload', result: pools.map(pool => fees[pool] === undefined ? toHex(0n, { size: 32 }) : slot0(fees[pool]!)) }) as T;
+        }
         assert.equal(method, 'eth_getLogs');
         const q = params[0] as { address: string; topics: unknown[]; fromBlock: string; toBlock: string };
         queries.push(q);
@@ -51,7 +76,7 @@ function fixture(logs: MonitorLog[]) {
     module.header = async () => ({ hash, timestamp: toHex(300000n) });
     const policy = { identityClaims: a(20), deploymentBlock: 10n, identityLargeRaw: {}, routerPendingRaw: {}, maxTxAgeMs: 1000, maxPassAgeMs: 2000, identityPollMs: 10000, identityHeadLookbackBlocks: 10n,
         liquidity: { async measure() { return 5n; }, async alternatives() { return []; } } };
-    return { store, queries, monitor: new P9Monitor(module, policy), setHash: (h: Hex) => { hash = h; } };
+    return { store, queries, slotReads, monitor: new P9Monitor(module, policy), setHash: (h: Hex) => { hash = h; } };
 }
 const alert = (s: Store, pool: Hex) => s.db.get<{ severity: string; state: string; kind: string; count: number; payload: string }>('SELECT severity,state,kind,count,payload FROM alerts WHERE key=?', `v4-protocol-fee:${pool}`);
 
@@ -75,13 +100,13 @@ test('a ProtocolFeeUpdated on a known P9 or P8 pool is a critical alert (a reset
     assert.equal(await f.monitor.protocolFees(20n, 5000), true);
     const q = f.queries[0]!;
     assert.equal(q.address, MANAGER);
-    assert.deepEqual(q.topics, [keccak256(toHex('ProtocolFeeUpdated(bytes32,uint24)'))]);
+    assert.deepEqual(q.topics, [[keccak256(toHex('ProtocolFeeUpdated(bytes32,uint24)')), keccak256(toHex('ProtocolFeeControllerUpdated(address)'))]], 'R2-K-2: the controller topic too');
     assert.deepEqual([q.fromBlock, q.toBlock], [toHex(10n), toHex(20n)], 'from the P9 deployment block');
     const p9 = alert(f.store, P9_POOL)!;
     assert.equal(p9.severity, 'critical');
     assert.equal(p9.state, 'firing');
     assert.equal(p9.kind, 'event', 'each update is announced; nothing resolves it by hand');
-    assert.deepEqual(JSON.parse(p9.payload), { poolId: P9_POOL, portal: 'p9', token: a(1), poolManager: MANAGER, protocolFee: 1000 | (500 << 12), zeroForOnePips: 1000, oneForZeroPips: 500, block: '12', tx: '0x' + '22'.repeat(32) });
+    assert.deepEqual(JSON.parse(p9.payload), { poolId: P9_POOL, portal: 'p9', token: a(1), poolManager: MANAGER, protocolFee: 1000 | (500 << 12), zeroForOnePips: 1000, oneForZeroPips: 500, block: '12', tx: '0x' + '22'.repeat(32), source: 'event' });
     const p8 = JSON.parse(alert(f.store, P8_POOL)!.payload);
     assert.equal(alert(f.store, P8_POOL)!.severity, 'critical');
     assert.deepEqual([p8.portal, p8.protocolFee], ['p8', 0]);
@@ -121,4 +146,142 @@ test('the monitor pass runs the step, and a failing step raises p9:monitor-error
     assert.ok(r.errors.some(e => e.target === 'v4-protocol-fee'));
     assert.ok(f.store.db.get("SELECT 1 FROM alerts WHERE key='p9:monitor-error:v4-protocol-fee' AND state='firing'"));
     f.store.close();
+});
+
+// ---- Audit round 2 (R2-K-1, R2-K-2, R2-K-3, R2-K-9) ----
+const NEW_POOL = id(0x55);
+
+test('R2-K-1 (audit proof inverted): a ProtocolFeeUpdated on a pool recorded AFTER the scan is announced once discovery records it', async () => {
+    const f = fixture([feeLog(NEW_POOL, 1000 | (1000 << 12), 15n, 0)]);
+    assert.equal(await f.monitor.protocolFees(20n, 5000), true);
+    assert.equal(alert(f.store, NEW_POOL), undefined, 'not known yet at scan time');
+    assert.equal(f.store.db.get<{ n: number }>('SELECT count(*) n FROM p9_monitor_evidence WHERE grp=?', FEE_UNKNOWN)!.n, 1, 'kept, not discarded');
+    // discovery catches up: the launch of NEW_POOL (created at block 14) is recorded now
+    const ps = new P9Store(f.store);
+    f.store.tx(db => ps.insertLaunch(db, a(30), 1, { ...launch, token: a(50), poolId: NEW_POOL }, 14n));
+    await f.monitor.protocolFees(30n, 6000);
+    const row = alert(f.store, NEW_POOL)!;
+    assert.equal(row.severity, 'critical');
+    const p = JSON.parse(row.payload);
+    assert.deepEqual([p.portal, p.token, p.protocolFee, p.zeroForOnePips, p.oneForZeroPips, p.block, p.source], ['p9', a(50), 1000 | (1000 << 12), 1000, 1000, '15', 'event before the pool was recorded']);
+    assert.equal(f.store.db.get<{ n: number }>('SELECT count(*) n FROM p9_monitor_evidence WHERE grp=?', FEE_UNKNOWN)!.n, 0, 'announced once, then dropped');
+    for (let i = 0; i < 3; i++) await f.monitor.protocolFees(30n, 7000 + i);
+    assert.equal(alert(f.store, NEW_POOL)!.count, 1, 'never announced twice');
+    f.store.close();
+});
+
+test('R2-K-1: a newly known pool has its current fee read from slot0 (extsload) once, and a non-zero fee is critical', async () => {
+    const f = fixture([], { [NEW_POOL]: 400 | (400 << 12) });
+    await f.monitor.protocolFees(20n, 5000);
+    assert.deepEqual(f.slotReads.map(r => r.pools.sort()), [[P9_POOL, P8_POOL, Q_POOL].sort()], 'every known pool read once, at the scanned head');
+    assert.equal(f.slotReads[0]!.block, toHex(20n));
+    assert.equal(alert(f.store, P9_POOL), undefined, 'a zero fee is no alert');
+    // the pool is recorded with no event in any scanned range (e.g. the fee was set before the stream's floor)
+    f.store.db.run("INSERT INTO p8_launches(portal,token,record,block) VALUES(?,?,?,?)", a(31), a(42), JSON.stringify({ token: a(42), poolId: NEW_POOL }), 5);
+    await f.monitor.protocolFees(25n, 6000);
+    assert.deepEqual(f.slotReads[1]!.pools, [NEW_POOL], 'only the new pool is read');
+    const row = alert(f.store, NEW_POOL)!;
+    assert.equal(row.severity, 'critical');
+    assert.deepEqual((({ portal, protocolFee, zeroForOnePips, oneForZeroPips, block, source }) => ({ portal, protocolFee, zeroForOnePips, oneForZeroPips, block, source }))(JSON.parse(row.payload)),
+        { portal: 'p8', protocolFee: 400 | (400 << 12), zeroForOnePips: 400, oneForZeroPips: 400, block: '25', source: 'slot0 read when the pool became known' });
+    await f.monitor.protocolFees(26n, 7000);
+    assert.equal(f.slotReads.length, 2, 'a read pool is not read again (later changes come from the event stream)');
+    assert.equal(f.store.db.get<{ n: number }>('SELECT count(*) n FROM p9_monitor_evidence WHERE grp=?', FEE_CHECKED)!.n, 4);
+    f.store.close();
+});
+
+test('R2-K-1: a reorg drops kept updates of the orphaned range; the rescan keeps the canonical one again', async () => {
+    const f = fixture([feeLog(NEW_POOL, 250, 15n, 0)]);
+    await f.monitor.protocolFees(20n, 5000);
+    f.setHash(H2);
+    await f.monitor.protocolFees(20n, 6000);
+    assert.equal(f.store.db.get<{ n: number }>('SELECT count(*) n FROM p9_monitor_evidence WHERE grp=?', FEE_UNKNOWN)!.n, 1, 'one kept update, not two');
+    f.store.close();
+});
+
+test('R2-K-2: every ProtocolFeeControllerUpdated is a critical alert (D-1)', async () => {
+    const f = fixture([controllerLog(a(0x2f), 12n, 0)]);
+    await f.monitor.protocolFees(20n, 5000);
+    const row = f.store.db.get<{ severity: string; state: string; kind: string; payload: string }>("SELECT severity,state,kind,payload FROM alerts WHERE key='v4-protocol-fee-controller'")!;
+    assert.deepEqual([row.severity, row.state, row.kind], ['critical', 'firing', 'event']);
+    const p = JSON.parse(row.payload);
+    assert.deepEqual([p.protocolFeeController, p.poolManager, p.block, p.tx], [a(0x2f), MANAGER, '12', '0x' + '44'.repeat(32)]);
+    f.store.close();
+});
+
+test('R2-K-3: with zero Portal 9 launches the C9 step still runs, and a fee on a Portal 8 pool is alerted', async () => {
+    const f = fixture([feeLog(P8_POOL, 1000, 12n, 0)], { [P8_POOL]: 1000 });
+    f.store.db.run('DELETE FROM p9_launches');
+    f.store.db.run('DELETE FROM p9_quarantine');
+    await assert.rejects(new P9MonitorRunner(f.monitor).pass(20n, 5000), /empty P9 population/, 'the pass itself is still not a completed pass');
+    assert.equal(alert(f.store, P8_POOL)!.severity, 'critical');
+    assert.equal(f.monitor.cursor(PROTOCOL_FEE_STREAM)!.block, 20, 'the stream advanced');
+    const watch = getRuntime<{ p9: { pools: number }; p8: { pools: number } }>(f.store, 'c9:watch')!;
+    assert.deepEqual([watch.p9.pools, watch.p8.pools], [0, 1]);
+    f.store.close();
+});
+
+const P8_PORTAL = '0xeed7559b8a6abf64427dc41cb5cc6400109c5d93' as Address;
+const p8Mod = (mode: 'OFF' | 'MONITOR' | 'CRANK', params: Record<string, unknown>) => ({ name: 'p8' as const, mode, send: false, params });
+
+test('R2-K-3: with the P8 module OFF a read-only watcher discovers Portal 8 launches, whose pools are then watched', async () => {
+    const f = fixture([], { [NEW_POOL]: 125 | (125 << 12) });
+    const rpc = { async request<T>(): Promise<T> { throw Error('the watcher only discovers'); }, async getLogs() { return []; } };
+    const made: P8Runtime[] = [];
+    const c9 = c9P8Source(p8Mod('OFF', { portal: P8_PORTAL, fromBlock: 1 }), undefined, params => { const r = new P8Runtime(f.store, rpc, params); made.push(r); return r; });
+    assert.deepEqual(c9.source, { source: 'p8-read-only-discovery', mode: 'OFF', portal: P8_PORTAL });
+    assert.equal(c9.watcher, made[0]);
+    // discovery (stubbed at the reader) records one Portal 8 launch
+    c9.watcher!.reader.discover = async () => {
+        c9.watcher!.db.save({ token: a(60), poolId: NEW_POOL } as unknown as P8Launch, 7);
+        return { seen: 1, expected: '1', complete: true };
+    };
+    await c9.watcher!.discover(100);
+    stateC9Watch(f.store, nullLogger, true, c9.source, 4000);
+    await f.monitor.protocolFees(20n, 5000);
+    assert.equal(JSON.parse(alert(f.store, NEW_POOL)!.payload).portal, 'p8');
+    const watch = status(f.store).c9 as { p8: { source: string; mode: string; pools: number; census: { complete: boolean } } };
+    assert.deepEqual([watch.p8.source, watch.p8.mode, watch.p8.pools, watch.p8.census.complete], ['p8-read-only-discovery', 'OFF', 2, true], '/status states the set and its size');
+    assert.equal(f.store.db.get("SELECT 1 FROM alerts WHERE key='c9:p8-unwatched' AND state='firing'"), undefined);
+    // a running P8 module is the source itself; nothing extra is built
+    const running = c9P8Source(p8Mod('MONITOR', { portal: P8_PORTAL, fromBlock: 1 }), made[0], () => { throw Error('not built'); });
+    assert.deepEqual([running.source.source, running.watcher], ['p8-module', undefined]);
+    f.store.close();
+});
+
+test('R2-K-3: no Portal 8 source (no p8.yaml, or params without a portal) is stated and critical, never silent', async () => {
+    for (const module of [undefined, p8Mod('OFF', {})]) {
+        const f = fixture([]);
+        const c9 = c9P8Source(module, undefined, params => new P8Runtime(f.store, { async request<T>(): Promise<T> { throw Error('x'); }, async getLogs() { return []; } }, params));
+        assert.equal(c9.source.source, 'none');
+        assert.equal(c9.watcher, undefined);
+        const lines: unknown[] = [];
+        const log = { ...nullLogger, error: (...x: unknown[]) => { lines.push(x); } } as typeof nullLogger;
+        stateC9Watch(f.store, log, true, c9.source, 4000);
+        assert.equal(lines.length, 1, 'stated at startup as an error line');
+        await f.monitor.protocolFees(20n, 5000);
+        assert.equal(f.store.db.get<{ severity: string }>("SELECT severity FROM alerts WHERE key='c9:p8-unwatched' AND state='firing'")!.severity, 'critical');
+        f.store.close();
+    }
+});
+
+test('R2-K-3: an incomplete Portal 8 census warns after an hour; a complete one clears it', async () => {
+    const f = fixture([]);
+    stateC9Watch(f.store, nullLogger, true, { source: 'p8-module', mode: 'MONITOR', portal: P8_PORTAL }, 0);
+    f.store.db.run("INSERT INTO keeper_runtime(key,value,at) VALUES('p8:registry',?,0)", JSON.stringify({ seen: 10, expected: '6227', complete: false }));
+    f.monitor.c9Coverage(undefined, 20n, 1000);
+    f.monitor.c9Coverage(undefined, 20n, 1000 + 3600000);
+    assert.ok(f.store.db.get("SELECT 1 FROM alerts WHERE key='c9:p8-census-incomplete' AND state='firing'"));
+    f.store.db.run("UPDATE keeper_runtime SET value=? WHERE key='p8:registry'", JSON.stringify({ seen: 6227, expected: '6227', complete: true }));
+    f.monitor.c9Coverage(undefined, 21n, 2000 + 3600000);
+    assert.equal(f.store.db.get("SELECT 1 FROM alerts WHERE key='c9:p8-census-incomplete' AND state='firing'"), undefined);
+    f.store.close();
+});
+
+test('R2-K-3: with the P9 module OFF the startup statement says C9 is not watching, and why', () => {
+    const store = Store.open(':memory:');
+    const w = stateC9Watch(store, nullLogger, false, { source: 'p8-module', mode: 'CRANK', portal: P8_PORTAL }, 1);
+    assert.equal(w.watching, false);
+    assert.match(String((getRuntime<{ reason: string }>(store, 'c9:watch'))!.reason), /P9 module is OFF/);
+    store.close();
 });

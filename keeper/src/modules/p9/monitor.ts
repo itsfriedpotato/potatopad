@@ -1,7 +1,8 @@
 import { decodeEventLog, encodeAbiParameters, keccak256, isAddress, zeroAddress, parseAbiItem, parseAbiParameters, toEventSelector } from 'viem';
 import type { Address, Hex } from 'viem';
 import type { Store } from '../../core/store/index.ts';
-import { raiseAlert } from '../../core/alerts/index.ts';
+import { raiseAlert, resolveAlert } from '../../core/alerts/index.ts';
+import { getRuntime, setRuntime } from '../../core/api/observations.ts';
 import { nullLogger } from '../../core/log/index.ts';
 import type { Logger } from '../../core/log/index.ts';
 import type { P9Module } from './module.ts';
@@ -42,7 +43,24 @@ export const poolIdentity = (p: PricePool) => `${p.reader.toLowerCase()}:${p.poo
 export const MONITOR_CHECKPOINTS = 32;
 /** C9: Uniswap v4 `IProtocolFees.ProtocolFeeUpdated(PoolId indexed id, uint24 protocolFee)`, emitted by the PoolManager. */
 export const PROTOCOL_FEE_UPDATED = parseAbiItem('event ProtocolFeeUpdated(bytes32 indexed id, uint24 protocolFee)');
+/** C9 / D-1: v4 `IProtocolFees.ProtocolFeeControllerUpdated(address indexed protocolFeeController)`; any emission is critical. */
+export const PROTOCOL_FEE_CONTROLLER_UPDATED = parseAbiItem('event ProtocolFeeControllerUpdated(address indexed protocolFeeController)');
 export const PROTOCOL_FEE_STREAM = 'v4-protocol-fee';
+/** R2-K-1: evidence groups of the C9 stream. A pool whose current fee was read once it became known; an update seen
+ * on a pool not known yet, kept until discovery records the pool. */
+export const FEE_CHECKED = 'v4-fee-checked', FEE_UNKNOWN = 'v4-fee-unknown';
+/** R2-K-1: newly known pools whose slot0 is read per pass (one `extsload(bytes32[])` per 100). */
+export const FEE_READS_PER_PASS = 1000;
+/** R2-K-3: how the Portal 8 pool set is sourced; written by the crank at startup (`c9:p8-source`). */
+export interface C9P8Source { source: 'p8-module' | 'p8-read-only-discovery' | 'none'; mode: string | null; portal: string | null; reason?: string }
+/** The pool's Slot0 word in PoolManager storage: `_pools[id]` at mapping slot 6, Slot0 first (v4 StateLibrary). */
+export function slot0Slot(poolId: Hex): Hex {
+    return keccak256(encodeAbiParameters(parseAbiParameters('bytes32,uint256'), [poolId, 6n]));
+}
+/** Slot0: sqrtPriceX96 160 | tick 24 | protocolFee 24 | lpFee 24. */
+export function protocolFeeOfSlot0(word: Hex): number {
+    return Number((BigInt(word) >> 184n) & 0xffffffn);
+}
 /** v4 packs two directions in the uint24: low 12 bits zeroForOne, high 12 bits oneForZero, in pips (1,000 = 0.1%). */
 export function splitProtocolFee(fee: number) {
     return { zeroForOnePips: fee & 0xfff, oneForZeroPips: fee >> 12 };
@@ -199,8 +217,10 @@ export class P9Monitor {
     private rollback(group: { name: string; streams: string[] }, to: Point | undefined, now: number) {
         const db = this.store.db, last = to?.block ?? -1;
         if (group.name === PROTOCOL_FEE_STREAM) {
-            // C9: nothing is derived from this stream; its alerts are one-off announcements (an orphaned one stays
-            // announced, a re-included one is announced again). Only the cursor rewinds, below.
+            // C9: its alerts are one-off announcements (an orphaned one stays announced, a re-included one is announced
+            // again). The only derived state is the kept updates on pools not known yet (R2-K-1): those of the orphaned
+            // range go; the rescan keeps them again. Slot0 reads of newly known pools are state, not stream: kept.
+            db.run('DELETE FROM p9_monitor_evidence WHERE grp=? AND block>?', FEE_UNKNOWN, last);
         } else if (group.name === 'identity') {
             for (const e of db.all<{ key: string }>("SELECT key FROM p9_monitor_evidence WHERE grp='identity' AND block>?", last))
                 db.run("UPDATE alerts SET state='resolved',payload=json_set(payload,'$.orphanedAt',?) WHERE key=?", now, `p9:identity:${e.key}`);
@@ -412,28 +432,100 @@ export class P9Monitor {
         this.put(`lanes:${l.token}`, { block, buy, liquidity: state.budgets.liquidity, levels, depth, threshold }, now);
     }
     /**
-     * C9 (M, 2026-10-12: disclose + monitor). Arc's Uniswap v4 PoolManager has had a protocol-fee controller since
-     * block 24,430,314 that can set up to 0.1% per direction on any pool. Every `ProtocolFeeUpdated` for a pool the
-     * keeper knows (a recorded or quarantined Portal 9 launch, or a Portal 8 launch in the P8 store) raises a
-     * CRITICAL one-off alert `v4-protocol-fee:<poolId>`, including an update back to 0. The PoolManager is the one
+     * C9 (M, 2026-10-12: disclose + monitor; DISCLOSURES D-1). Arc's Uniswap v4 PoolManager has had a protocol-fee
+     * controller since block 24,430,314 that can set up to 0.1% per direction on any pool. The PoolManager is the one
      * the lane executor uses; Portal 8 shares it. Reorg-checked like every monitor stream (scan/recover).
+     * - Every `ProtocolFeeUpdated` for a pool the keeper knows (a recorded or quarantined Portal 9 launch, or a Portal 8
+     *   launch in the P8 store) raises a CRITICAL one-off alert `v4-protocol-fee:<poolId>`, including an update to 0.
+     * - R2-K-1: an update on a pool not known yet is kept (`v4-fee-unknown`) and announced once discovery records the
+     *   pool; and every pool, when it first becomes known, has its current protocol fee read from slot0 (extsload, the
+     *   contracts' own source of truth) and announced if non-zero. Discovery order can no longer lose a fee.
+     * - R2-K-2: every `ProtocolFeeControllerUpdated` raises the CRITICAL `v4-protocol-fee-controller` (D-1).
+     * - R2-K-3: the watched pool sets and their counts are written to `c9:watch` (/status `c9`); a Portal 8 pool set
+     *   with no source is the critical `c9:p8-unwatched`, an incomplete Portal 8 census for 1 h the warn
+     *   `c9:p8-census-incomplete`.
      */
     async protocolFees(to: bigint, now = Date.now()) {
         const p = this.module.planner;
         const manager = await p.reader.call<Address>('LaneExecutor', p.addresses.executor, 'poolManager', [], to);
-        return this.scan(PROTOCOL_FEE_STREAM, manager, [toEventSelector(PROTOCOL_FEE_UPDATED)], to, async logs => {
+        const feeTopic = toEventSelector(PROTOCOL_FEE_UPDATED), controllerTopic = toEventSelector(PROTOCOL_FEE_CONTROLLER_UPDATED);
+        const scanned = await this.scan(PROTOCOL_FEE_STREAM, manager, [[feeTopic, controllerTopic]], to, async logs => {
             const known = knownPools(this.store);
-            const hits = logs.flatMap(l => {
-                const { id, protocolFee } = decodeEventLog({ abi: [PROTOCOL_FEE_UPDATED], topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true }).args;
-                const pool = known.get(id.toLowerCase());
-                return pool ? [{ l, id: id.toLowerCase(), protocolFee, pool }] : [];
-            });
+            const controllers: { l: MonitorLog; controller: string }[] = [], hits: { l: MonitorLog; id: string; protocolFee: number; pool: { portal: 'p9' | 'p8'; token: string } }[] = [];
+            const unknown: { l: MonitorLog; id: string; protocolFee: number }[] = [];
+            for (const l of logs) {
+                const d = decodeEventLog({ abi: [PROTOCOL_FEE_UPDATED, PROTOCOL_FEE_CONTROLLER_UPDATED], topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true });
+                if (d.eventName === 'ProtocolFeeControllerUpdated') { controllers.push({ l, controller: d.args.protocolFeeController.toLowerCase() }); continue; }
+                const id = d.args.id.toLowerCase(), pool = known.get(id);
+                if (pool) hits.push({ l, id, protocolFee: d.args.protocolFee, pool });
+                else unknown.push({ l, id, protocolFee: d.args.protocolFee });
+            }
             return () => {
+                for (const { l, controller } of controllers)
+                    raiseAlert(this.store, this.log, 'v4-protocol-fee-controller', 'critical', { poolManager: manager.toLowerCase(), protocolFeeController: controller,
+                        block: BigInt(l.blockNumber!).toString(), tx: l.transactionHash,
+                        note: 'the Uniswap v4 protocol-fee controller of the PoolManager changed: it can set up to 0.1% per direction on every pool, Argus pools included (DISCLOSURES D-1)' }, now, { event: true });
                 for (const { l, id, protocolFee, pool } of hits)
-                    raiseAlert(this.store, this.log, `v4-protocol-fee:${id}`, 'critical', { poolId: id, portal: pool.portal, token: pool.token, poolManager: manager.toLowerCase(),
-                        protocolFee, ...splitProtocolFee(protocolFee), block: BigInt(l.blockNumber!).toString(), tx: l.transactionHash }, now, { event: true });
+                    this.announceFee(id, pool, manager, protocolFee, { block: BigInt(l.blockNumber!).toString(), tx: l.transactionHash, source: 'event' }, now);
+                for (const { l, id, protocolFee } of unknown)
+                    this.store.db.run('INSERT INTO p9_monitor_evidence(grp,key,block,subject,value) VALUES(?,?,?,?,?) ON CONFLICT(grp,key) DO NOTHING',
+                        FEE_UNKNOWN, `${l.transactionHash.toLowerCase()}:${l.logIndex}`, num(BigInt(l.blockNumber!)), id, stringify({ protocolFee, block: BigInt(l.blockNumber!).toString(), tx: l.transactionHash }));
             };
         }, 1000n, this.policy.deploymentBlock, now);
+        await this.feeCatchUp(manager, to, now);
+        return scanned;
+    }
+    private announceFee(id: string, pool: { portal: 'p9' | 'p8'; token: string }, manager: Address, protocolFee: number, at: Record<string, unknown>, now: number) {
+        raiseAlert(this.store, this.log, `v4-protocol-fee:${id}`, 'critical', { poolId: id, portal: pool.portal, token: pool.token, poolManager: manager.toLowerCase(),
+            protocolFee, ...splitProtocolFee(protocolFee), ...at }, now, { event: true });
+    }
+    /** R2-K-1 / R2-K-3: announce kept updates whose pool is now known; read the fee of pools not read yet; state coverage. */
+    private async feeCatchUp(manager: Address, to: bigint, now: number) {
+        const known = knownPools(this.store);
+        const kept = this.store.db.all<{ key: string; subject: string; value: string }>('SELECT key,subject,value FROM p9_monitor_evidence WHERE grp=? ORDER BY block,key', FEE_UNKNOWN);
+        this.store.tx(db => {
+            for (const k of kept) {
+                const pool = known.get(k.subject);
+                if (!pool) continue;
+                const v = JSON.parse(k.value) as { protocolFee: number; block: string; tx: string };
+                this.announceFee(k.subject, pool, manager, v.protocolFee, { block: v.block, tx: v.tx, source: 'event before the pool was recorded' }, now);
+                db.run('DELETE FROM p9_monitor_evidence WHERE grp=? AND key=?', FEE_UNKNOWN, k.key);
+            }
+        });
+        const checked = new Set(this.store.db.all<{ key: string }>('SELECT key FROM p9_monitor_evidence WHERE grp=?', FEE_CHECKED).map(r => r.key));
+        const unread = [...known].filter(([id]) => !checked.has(id)).slice(0, FEE_READS_PER_PASS);
+        for (let i = 0; i < unread.length; i += 100) {
+            const chunk = unread.slice(i, i + 100);
+            const words = await this.module.planner.external<readonly Hex[]>(manager, 'function extsload(bytes32[] slots) view returns (bytes32[])', 'extsload', [chunk.map(([id]) => slot0Slot(id as Hex))], to);
+            if (words.length !== chunk.length) throw Error('partial slot0 read');
+            this.store.tx(db => chunk.forEach(([id, pool], j) => {
+                const protocolFee = protocolFeeOfSlot0(words[j]!);
+                if (protocolFee !== 0) this.announceFee(id, pool, manager, protocolFee, { block: to.toString(), source: 'slot0 read when the pool became known' }, now);
+                db.run('INSERT INTO p9_monitor_evidence(grp,key,block,subject,value) VALUES(?,?,?,?,?) ON CONFLICT(grp,key) DO UPDATE SET block=excluded.block,value=excluded.value',
+                    FEE_CHECKED, id, num(to), id, stringify({ protocolFee }));
+            }));
+        }
+        this.c9Coverage(known, to, now);
+    }
+    /** R2-K-3: which pool sets are watched, and how many pools; a missing Portal 8 source is never silent. */
+    c9Coverage(known = knownPools(this.store), block: bigint | null = null, now = Date.now()) {
+        const p8 = getRuntime<C9P8Source>(this.store, 'c9:p8-source') ?? { source: 'none', mode: null, portal: null, reason: 'not stated by the crank' };
+        const census = getRuntime<{ seen: number; expected: string; complete: boolean }>(this.store, 'p8:registry') ?? null;
+        const pools = { p9: 0, p8: 0 };
+        for (const v of known.values()) pools[v.portal]++;
+        const checked = this.store.db.get<{ n: number }>('SELECT count(*) n FROM p9_monitor_evidence WHERE grp=?', FEE_CHECKED)!.n;
+        const pending = this.store.db.get<{ n: number }>('SELECT count(*) n FROM p9_monitor_evidence WHERE grp=?', FEE_UNKNOWN)!.n;
+        const watch = { at: now, block: block === null ? null : block.toString(), watching: true,
+            p9: { set: 'recorded and quarantined Portal 9 launches', pools: pools.p9 },
+            p8: { ...p8, pools: pools.p8, census: census ? { seen: census.seen, expected: census.expected, complete: census.complete } : null },
+            feeRead: { pools: checked, pending: Math.max(0, known.size - checked) }, updatesOnUnknownPools: pending,
+            controllerAlert: true };
+        setRuntime(this.store, 'c9:watch', watch, now);
+        if (p8.source === 'none') raiseAlert(this.store, this.log, 'c9:p8-unwatched', 'critical', { reason: p8.reason ?? 'no Portal 8 source',
+            note: 'DISCLOSURES D-1 says Argus monitors protocol fees on Portal 8 pools: give the keeper a p8.yaml with params.portal and params.fromBlock (any mode, OFF included) so it can discover them' }, now);
+        else resolveAlert(this.store, 'c9:p8-unwatched', now);
+        this.condition('c9:p8-census-incomplete', p8.source === 'none' ? false : !(census?.complete ?? false), 3600000, now, { p8: watch.p8 });
+        return watch;
     }
     async router(assets: readonly Address[], block: bigint, now = Date.now()) {
         const p = this.module.planner;
