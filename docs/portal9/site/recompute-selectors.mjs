@@ -5,6 +5,7 @@
 //
 //   ARGUS_REPO=<any checkout of iRedFox/ArgusPad> VIEM=<path to viem's _esm/index.js, e.g. keeper/node_modules/viem/_esm/index.js
 //   after `npm ci` in keeper/ on portal9/keeper-followup> node docs/portal9/site/recompute-selectors.mjs
+//   KEEPER_REF=<commit> reads the vendored ABIs at that keeper commit instead (default origin/portal9/keeper-followup).
 //
 // Each line: ok / WRONG, where the value appears, the item, the value in the docs, the computed value, the source.
 // The "doc" column holds the values as corrected on 2026-10-13; before, A.3 read 0xda817e19, B.1's tuple selector
@@ -14,7 +15,7 @@ const viem = await import(process.env.VIEM ?? 'viem');
 const { toFunctionSelector, toEventSelector, keccak256, toHex } = viem;
 const typeOf = (p) => p.type.startsWith('tuple') ? '(' + p.components.map(typeOf).join(',') + ')' + p.type.slice(5) : p.type;
 const formatAbiItem = (x) => `${x.type} ${x.name}(${x.inputs.map(typeOf).join(',')})`;
-const REPO = process.env.ARGUS_REPO ?? '.', REF = 'origin/portal9/keeper-followup';
+const REPO = process.env.ARGUS_REPO ?? '.', REF = process.env.KEEPER_REF ?? 'origin/portal9/keeper-followup';
 const abiOf = (c) => { const j = JSON.parse(execFileSync('git', ['-C', REPO, 'show', `${REF}:keeper/abi/p9/${c}.json`], { encoding: 'utf8' })); return Array.isArray(j) ? j : j.abi; };
 const cache = {};
 const item = (c, type, name, sig) => {

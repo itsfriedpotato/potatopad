@@ -9,8 +9,9 @@
   the lane-removal and dev-lock changes as a spec. **The G5 ruling is recorded** in the PRD v2.30 on
   `portal9/vesting-vault` (table A row G5, line 745, and §0.22, line 833; since `7a047eeb`). It is not at this
   branch's base `dfbe2b19`, which predates it (R2-S-11).
-- **What it is not.** It is not code, an ABI or an address list. The ABIs are the ones vendored at `96fb5094`
-  (`keeper/abi/p9/` on `portal9/keeper-followup`); production addresses come from the mainnet manifest (§5).
+- **What it is not.** It is not code, an ABI or an address list. The ABIs are the ones vendored at `e8faa2af`
+  (`keeper/abi/p9/` on `portal9/keeper-followup`; first vendored at `96fb5094`, re-vendored at `e8faa2af` on
+  2026-10-13 with every ABI byte-identical); production addresses come from the mainnet manifest (§5).
 - **Appendices.** [`APPENDIX_A_ERRORS.md`](APPENDIX_A_ERRORS.md) lists every new error with its selector and a draft
   message. [`APPENDIX_B_PR144_LOGIC.md`](APPENDIX_B_PR144_LOGIC.md) gives the PR #144 locations for §3, file by file.
 
@@ -29,16 +30,19 @@ and the source is cited next to it:
 
 Anything no source decides is marked **OPEN**, with its owner. Draft UI copy is marked **draft**.
 
-**C10 ruled 2026-10-12, commit `3339d39f`** (`portal9/vesting-vault`, "Vesting vault: bond-read reserve 187,000
-(C10)"; spec v2.30 §0.22 A row C10 and register DR-C-90 on that branch). The re-measure landed after this branch was cut,
-so `src/ArgusV6TaxHook.sol:101` **at this commit (`dfbe2b19`) still reads 186,000**. The figures below are the ruled
-ones, from `3339d39f:contracts-portal9/src/ArgusV6TaxHook.sol:103`. Keep them as named values:
+**R2-C-2 ruled 2026-10-13 (M, final), commit `b41aa913`** (`portal9/vesting-vault`, "Vesting vault: bond-read
+reserve 204,000 (R2-C-2, M 2026-10-13)"; register DR-C-94 and spec v2.30 §0.22 A / D (C10), I-16, §15 on that branch,
+read at `e8faa2af`). History: C10 (2026-10-12, `3339d39f`, DR-C-90) had set 187,000 (headroom 787,000, threshold
+~525,000); R2-C-2 superseded it. The re-measures landed after this branch was cut, so `src/ArgusV6TaxHook.sol:101`
+**at this commit (`dfbe2b19`) still reads 186,000**. The figures below are the ruled ones, from
+`e8faa2af:contracts-portal9/src/ArgusV6TaxHook.sol:105`. Keep them as named values:
 
 | Name | Today's figure | Where it comes from | Status |
 |---|---|---|---|
-| `BOND_READ_RESERVE` | **187,000** gas (was 186,000, Delta D1 I14) | `3339d39f:contracts-portal9/src/ArgusV6TaxHook.sol:103` | **C10 ruled 2026-10-12, commit `3339d39f`**: worst tail over 24 CREATE2 layouts, both token orderings, 155,214 (token = currency1; 154,884 as currency0) × 1.2 = 186,257, rounded up to the next 1,000 (commit message; register DR-C-90 on `portal9/vesting-vault`) |
-| `PORTAL9_BOND_READ_HEADROOM` (the site's) | **787,000** gas = `BOND_READ_GAS` 600,000 (`3339d39f:contracts-portal9/src/ArgusV6TaxHook.sol:96`) + `BOND_READ_RESERVE` 187,000 | register DR-C-90 ("Consequences": "The site headroom … = **787,000** (was 786,000; site port)") and spec v2.30 §0.22 A row C10, both on `portal9/vesting-vault`; formula spec §6.15 | **C10 ruled 2026-10-12, commit `3339d39f`** (derived) |
-| The latch threshold (a swap below it skips the bond read) | about **525,000** gas, buy and sell (was ~522,500 buy / 525,000 sell at 186,000, spec §6.15) | register DR-C-90 on `portal9/vesting-vault`: "A swap below ~525,000 gas (buy and sell) skips the read" | **C10 ruled 2026-10-12, commit `3339d39f`** (derived) |
+| `BOND_READ_RESERVE` | **204,000** gas (was 187,000 at C10, 186,000 at Delta D1 I14) | `e8faa2af:contracts-portal9/src/ArgusV6TaxHook.sol:105` | **R2-C-2 ruled 2026-10-13, commit `b41aa913`**: worst two-hop tail 169,752 (the Portal 9 pool first, a sell, token = currency1) × 1.2 = 203,703, rounded up to the next 1,000; the single-hop worst over C10's 24 layouts stays 155,214 (register DR-C-94 on `portal9/vesting-vault`) |
+| `PORTAL9_BOND_READ_HEADROOM` (the site's) | **804,000** gas = `BOND_READ_GAS` 600,000 (`e8faa2af:contracts-portal9/src/ArgusV6TaxHook.sol:96`) + `BOND_READ_RESERVE` 204,000 | register DR-C-94 ("headroom `BOND_READ_GAS + BOND_READ_RESERVE` = **804,000** (was 787,000)") on `portal9/vesting-vault`; formula spec §6.15 | **R2-C-2 ruled 2026-10-13, commit `b41aa913`** (derived) |
+| The latch threshold (a swap below it skips the bond read) | about **542,500** gas, buy and sell (was ~525,000 at 187,000) | register DR-C-94 on `portal9/vesting-vault`: "Read threshold (2,500 grid) ~542,500 buy and sell (was ~525,000)" | **R2-C-2 ruled 2026-10-13, commit `b41aa913`** (derived) |
+| The route rule | Portal 9 swaps go over **at most two hops** (the Portal 9 pool first or last) | register DR-C-94: the ≥ 20% margin (I-16) covers single-hop and two-hop routes; three or more hops are an accepted limit (measured three-hop tail 223,732, above the reserve) | **R2-C-2 ruled 2026-10-13** (§1.7) |
 
 ## 1. What changed in the contracts the site talks to since PR #144
 
@@ -240,19 +244,25 @@ because a vault refusal bubbles up through the launch (Appendix A, "Where the re
 - **Site rule:** read `identityKeyOf(token)` on every render of the token page. While it is non-zero, **hide "apply for
   takeover"** (`DELTA_D1.md` "Follow-ups", I11; spec §0.21 "Not done by this branch").
 
-### 1.7 The bond headroom (C10 ruled 2026-10-12, commit `3339d39f`)
+### 1.7 The bond headroom and the route rule (R2-C-2 ruled 2026-10-13, commit `b41aa913`)
 
 - The site's trade gas limit is `estimate × 12/10 + PORTAL9_BOND_READ_HEADROOM` (`[SITE]
   ark-web/lib/portal9Trade.ts:393`, as cited in spec §6.15).
-- `PORTAL9_BOND_READ_HEADROOM = BOND_READ_GAS + BOND_READ_RESERVE` = 600,000 + 187,000 = **787,000 (C10 ruled 2026-10-12, commit
-  `3339d39f`; register DR-C-90)**. PR #144 still has 660,000, the pre-D1 reserve (`DELTA_D1.md` "Follow-ups", I14).
+- `PORTAL9_BOND_READ_HEADROOM = BOND_READ_GAS + BOND_READ_RESERVE` = 600,000 + 204,000 = **804,000 (R2-C-2 ruled 2026-10-13,
+  commit `b41aa913`; register DR-C-94; was 787,000 under C10, DR-C-90)**. PR #144 still has 660,000, the pre-D1 reserve (`DELTA_D1.md` "Follow-ups", I14).
 - PR #144 adds the headroom only where the hook can read the oracle: an unbonded launch on a non-USD quote, which
   includes every basket (`[SITE] ark-web/lib/portal9Trade.ts:395-398`). Keep that rule.
 - **Make it a named value, derived from the two contract constants, and never a literal.** C10 changed
-  `BOND_READ_RESERVE` once already (186,000 → 187,000, §0); the regeneration window re-measures at the audited commit.
-- Why it matters: a swap sent with less than about 525,000 gas, buy or sell (C10 ruled 2026-10-12, commit `3339d39f`; DR-C-90), skips the bond read, so the
+  `BOND_READ_RESERVE` twice already (186,000 → 187,000 at C10, 187,000 → 204,000 at R2-C-2, §0); the contracts at the
+  deployed commit decide.
+- Why it matters: a swap sent with less than about 542,500 gas, buy or sell (R2-C-2 ruled 2026-10-13, commit `b41aa913`; DR-C-94), skips the bond read, so the
   bonded badge can lag. That lag is an accepted risk (I7, no `confirmBond()`; spec §15 "Live-USD bond"). "The Argus
   site's swaps carry enough gas to latch" (§15) holds only with the headroom above.
+- **Route rule (R2-C-2, DR-C-94).** The site, and any router it uses, sends a Portal 9 swap over **at most two hops**,
+  the Portal 9 pool first or last. The reserve covers the tail after the bond read by ≥ 20% (I-16) only for single-hop
+  and two-hop routes (two-hop worst 169,752, margin 20.17%). A route of three or more hops is an accepted limit: unless
+  it carries extra gas above the estimate, it may revert for gas when the registry uses its whole stipend (no funds
+  lost; measured three-hop tail 223,732, 19,732 above the reserve). Spec §15 "routes of three or more hops".
 - "Bonded" is shown only while it is true (spec §8.1).
 
 ### 1.8 Other Delta D1 changes the site sees
@@ -644,12 +654,15 @@ on the read: a fee can be set at any time.
 
 **The regeneration window (C1) has run** (stale-list items 1–2 of audit round 2):
 - **ABIs: vendored.** The 12 ABIs the keeper speaks (Portal, LaneExecutor, Escrow, Token, FeeRouter, TakeoverDesk,
-  TaxHook, QuoteRegistry, CreatorRegistry, IdentityClaims, LineControl, VestingVault) are vendored at `96fb5094` in
-  `keeper/abi/p9/` on `portal9/keeper-followup`, with `PINS.json` (486 pins: 386 function selectors and 100 event
+  TaxHook, QuoteRegistry, CreatorRegistry, IdentityClaims, LineControl, VestingVault) are vendored at `e8faa2af` in
+  `keeper/abi/p9/` on `portal9/keeper-followup` (first at `96fb5094`; re-vendored at `e8faa2af`, the R2-C-2 reserve,
+  every ABI and `PINS.json` byte-identical), with `PINS.json` (486 pins: 386 function selectors and 100 event
   topics, **no errors**) and `SOURCES.json` (per-file sha256 and first-party source hashes). `59143672` has the same
-  `contracts-portal9/`. Take them from there, not from PR #144.
+  `contracts-portal9/` as `96fb5094`; `e8faa2af`'s `src/` differs from both only in the TaxHook's reserve constant. Take them
+  from there, not from PR #144.
 - **Predicted addresses:** the local `.anvil` file is regenerated (`91e262cc`): at `59143672` it names `VestingVault`
-  (lines 19, 40) and no `lockVault`. It serves the local rehearsal only.
+  (lines 19, 40) and no `lockVault`. It was regenerated again for the 204,000 reserve (`7735dfd6` on
+  `portal9/vesting-vault`: the HookFactory's predicted address moved). It serves the local rehearsal only.
 - **Production addresses** come from the mainnet manifest, which exists only after deploy. That is what remains.
 
 **Addresses.**
@@ -704,7 +717,7 @@ struct is `0xada931b5` (`0xd757df6e` was the pre-lane-removal struct's); Appendi
 ### 6.1 Checklist
 
 Contracts and ABIs:
-- [ ] ABIs taken from the vendored set at `96fb5094` (`keeper/abi/p9/`) or the contracts build at the deployed commit,
+- [ ] ABIs taken from the vendored set at `e8faa2af` (`keeper/abi/p9/`) or the contracts build at the deployed commit,
   not from PR #144 or this commit's stale `.anvil` files (§5).
 - [ ] Selectors pinned: `launch` `0x5c093a86`, `launchWithPermit` `0x4ec8cc7f`, `previewTerms` `0x78a639da` (§1.4).
 - [ ] `Launched` topic0 `0xbeab4017…4a4c`; vault `Locked` / `Released` / `SurplusSwept` topic0s (§1.1, §1.3).
@@ -741,7 +754,9 @@ Token page and vault:
 - [ ] "Apply for takeover" hidden while `identityKeyOf(token) != 0` (§1.6, §2.5).
 
 Trading and disclosures:
-- [ ] `PORTAL9_BOND_READ_HEADROOM` = `BOND_READ_GAS + BOND_READ_RESERVE`, a named value, 787,000 (C10 ruled 2026-10-12, commit `3339d39f`) (§1.7).
+- [ ] `PORTAL9_BOND_READ_HEADROOM` = `BOND_READ_GAS + BOND_READ_RESERVE`, a named value, 804,000 (R2-C-2 ruled 2026-10-13, commit `b41aa913`) (§1.7).
+- [ ] Portal 9 swaps routed over at most two hops (the Portal 9 pool first or last); a longer route carries extra gas
+  above the estimate or may revert, no loss (R2-C-2, §1.7).
 - [ ] The protocol-fee disclosure in the trade panel, launch form and token page, with the final D-1 text
   (§4), published only once the keeper build that backs its last sentence runs (§4, R2-S-5).
 - [ ] No "no base or pool fee" claim (X16) and no full opening-buy output shown as the recipient's (X17) (§7).
@@ -766,8 +781,8 @@ Each item is open at this commit. Nothing here is decided.
 |---|---|---|---|
 | ~~O1~~ | ~~Record the G5 ruling (the site becomes a spec for Potato). Its text is not in the repo~~ **CLOSED: recorded** in the PRD v2.30 table A row G5 (line 745) and §0.22 (line 833) on `portal9/vesting-vault` (`7a047eeb`; R2-S-11) | M (recorded) | this window's brief; `POTATO_HANDOFF.md` (0.5) row 13 |
 | O2 | The texts of SITE-30/31 and SITE-50/51/53, or a confirmation of the mapping in §3.2 / §3.3 | M | `POTATO_HANDOFF.md` (0.5) row 13 |
-| ~~O3~~ | ~~**C10**: `BOND_READ_RESERVE` and everything derived from it~~ **CLOSED: C10 ruled 2026-10-12, commit `3339d39f`**: reserve 187,000, headroom 787,000, latch threshold ~525,000 (§0, §1.7) | M (ruled) | `portal9/vesting-vault` `3339d39f`; register DR-C-90 there |
-| O4 | **C1**: ~~the regenerated ABIs and predicted addresses~~ (done: vendored at `96fb5094`, `.anvil` regenerated `91e262cc`, §5); still open: the mainnet manifest (`.line.VestingVault`, `.line.LaunchMath`, …) and M's approval of the config hash (DEPLOY-15) | the dev team, then M | spec §0.22 D, C1; `docs/portal9/V5.md` §8 |
+| ~~O3~~ | ~~**C10**: `BOND_READ_RESERVE` and everything derived from it~~ **CLOSED: C10 ruled 2026-10-12, commit `3339d39f`** (reserve 187,000, history); **R2-C-2 ruled 2026-10-13, commit `b41aa913`**: reserve 204,000, headroom 804,000, latch threshold ~542,500, at most two hops (§0, §1.7) | M (ruled) | `portal9/vesting-vault` `b41aa913`; register DR-C-94 (and DR-C-90) there |
+| O4 | **C1**: ~~the regenerated ABIs and predicted addresses~~ (done: vendored at `e8faa2af` (first `96fb5094`), `.anvil` regenerated `91e262cc`, again `7735dfd6`, §5); still open: the mainnet manifest (`.line.VestingVault`, `.line.LaunchMath`, …) and M's approval of the config hash (DEPLOY-15) | the dev team, then M | spec §0.22 D, C1; `docs/portal9/V5.md` §8 |
 | O5 | **C9**: ~~the disclosure text~~ (final: D-1, §4) and ~~who monitors~~ (the keeper, D-1; fixed after audit round 2, §4); still open: the placement (§4 proposes three places) and whether the site reads the live fee | M / Potato | spec §0.22 D, C9; DISCLOSURES.md D-1 on `portal9/vesting-vault` |
 | O6 | The E19 details no ruling covers: the share slider's default; date or duration input for type (a); requiring a real `minTokensOut` with a dev lock; whether the badge shows `lockedTotal`; the fully-released badge wording; Release on the token page for any visitor; spam-lock filtering beyond pagination | Potato (the badge items with M) | §2.1–§2.3 |
 | O7 | The wording of the "fixed forever" warning, and of every message in Appendix A (all draft) | Potato; M where it is a disclosure (E4) | §2.1; Appendix A |
@@ -817,7 +832,7 @@ something the port must **not** inherit.
 | X5 | Reads `laneBudget(4)` ("Lock") on the token page. All five lanes are read in one `Promise.all`, so `laneBudget(4)` reverting (the new escrow's enum decode) fails the **whole** lane panel, not only the Lock row; the page's `allSettled` hides it | No fifth lane (`src/types/ArgusV6Types.sol:21-26`) | `ark-web/lib/portal9LaneBudgets.ts:4`, `:14-16`; `ark-web/app/portal9/token/[address]/page.tsx:55`, `:67` |
 | X6 | `Launched` and the escrow's `Bound` with `uint16[5]`: wrong topic0s | `Launched` `0xbeab4017…4a4c`; `Bound` changed too (`LANE_REMOVAL.md` §6) | `ark-web/lib/portal9EventCatalog.ts:61`, `:181`; `ark-web/lib/portal9Indexer.ts:6`; `ark-web/lib/portal9LaunchCompanions.ts:7` |
 | X7 | The catalogue is "106 pairs over 18 contracts" and has no vault, and no `DexFactoryKindCorrected` (its LineControl list); its test pins it to the ref's pre-lane-removal `contracts-portal9/src` | The vault's three events and `DexFactoryKindCorrected` are new; the count changes (§1.8, §3.5) | `ark-web/lib/portal9EventIndexer.ts:10`; `ark-web/lib/portal9EventCatalog.test.ts:21`; `ark-web/lib/portal9EventCatalog.ts:66-72` |
-| X8 | `PORTAL9_BOND_READ_HEADROOM = 660_000n` (the comment says reserve 60k) | 787,000 = 600,000 + 187,000 (**C10 ruled 2026-10-12, commit `3339d39f`**; §1.7) | `ark-web/lib/portal9Trade.ts:389-393` |
+| X8 | `PORTAL9_BOND_READ_HEADROOM = 660_000n` (the comment says reserve 60k) | 804,000 = 600,000 + 204,000 (**R2-C-2 ruled 2026-10-13, commit `b41aa913`**; §1.7) | `ark-web/lib/portal9Trade.ts:389-393` |
 | X9 | The protocol-fee line is shown **only when the pool's live `protocolFee` ≠ 0**, with the pre-C9 text | Enabled on Arc since block 24,430,314, and settable on any pool at any time; M ruled a disclosure, final text D-1 (§4) | `ark-web/lib/portal9TradeCopy.ts:31-39`; `ark-web/app/portal9/token/[address]/TradeControls.tsx:244` |
 | X10 | The trade copy says the allocation is "creator / burn / dividends / liquidity / lock" | Four shares | `ark-web/lib/portal9TradeCopy.ts:15-16` |
 | X11 | The DefiLlama adapter and integrator notes assume five lanes and buy-and-lock (`uint16[5]`, `FEES_TO_LAUNCHED_TOKEN_LOCK`) | Four shares; the BUY group only burns | `ark-web/integrations/defillama/portal9Fees.ts`; `ark-web/integrations/defillama/upstream/dimension-adapters/fees/arguspad/index.ts:74`, `:328`, `:676`; `ark-web/integrations/INTEGRATOR_NOTES.md:76` |
@@ -842,9 +857,10 @@ Re-run 2026-10-12 (s2) over every path cited in the four files of `docs/portal9/
 - the new files, in the working tree.
 
 Citations to `portal9/vesting-vault` were checked in `~/argus/p9-vesting`:
-- `3339d39f:contracts-portal9/src/ArgusV6TaxHook.sol:96`, `:103` (`BOND_READ_GAS`, `BOND_READ_RESERVE = 187_000`);
+- `e8faa2af:contracts-portal9/src/ArgusV6TaxHook.sol:96`, `:105` (`BOND_READ_GAS`, `BOND_READ_RESERVE = 204_000`;
+  2026-10-13; at `3339d39f` `:103` read `187_000`, history);
 - `docs/portal9/DISCLOSURES.md`, present at `256b3821`;
-- register DR-C-90 and spec v2.30 §0.22 A row C10, both present.
+- register DR-C-90, DR-C-94 and spec v2.30 §0.22 A row C10, all present (DR-C-94 at `e8faa2af`).
 
 **Result: 89 paths, 87 found.** The two not found are expected:
 - `docs/portal9/DISCLOSURES.md` is not at this commit; it exists on `portal9/vesting-vault` (`7a047eeb`, read at

@@ -8,7 +8,8 @@ shared `docs/portal9/SESSION_LOG.md` included. The root `SESSION_LOG.md` stays f
   `cast keccak`. Not pushed. The shared session log was not edited, per the brief.
 - **2026-10-12 (s2), this commit.**
   - C10 ruled (`3339d39f` on `portal9/vesting-vault`): `BOND_READ_RESERVE` 187,000, `PORTAL9_BOND_READ_HEADROOM`
-    787,000, latch threshold ~525,000 for buy and sell (register DR-C-90 there). §0, §1.7, the checklist, §7 X8 and
+    787,000, latch threshold ~525,000 for buy and sell (register DR-C-90 there; history: now 204,000 / 804,000 /
+    ~542,500, R2-C-2, entry (s4)). §0, §1.7, the checklist, §7 X8 and
     O3 (closed) are updated.
   - `docs/portal9/DISCLOSURES.md` D-1, read from `portal9/vesting-vault` at `256b3821` (added in `7a047eeb`), is quoted verbatim in
     §4 as the final wording. O5 is narrowed: the text is final, and the monitoring is the keeper's (D-1); the placement
@@ -23,3 +24,14 @@ shared `docs/portal9/SESSION_LOG.md` included. The root `SESSION_LOG.md` stays f
     1 missing, fixed (Appendix A.3, B.1, A.2).
   - §4's monitoring statement matches the keeper after its audit round 2 fixes (`fd0ed239`).
   - No forge, no anvil. Not pushed.
+- **(s4) 2026-10-13, R2-C-2: reserve 204,000** (M's ruling, 2026-10-13, final; register DR-C-94 on
+  `portal9/vesting-vault`, `b41aa913`, read at `e8faa2af`).
+  - §0's table, §1.7, the checklist, O3, X8 and the method's citations: `BOND_READ_RESERVE` **204,000**,
+    `PORTAL9_BOND_READ_HEADROOM` **804,000** (600,000 + 204,000), the threshold below which a swap skips the bond read
+    **~542,500** buy and sell; the C10 figures kept as history.
+  - New route rule (§0, §1.7, checklist): the site, and any router it uses, sends Portal 9 swaps over at most two hops
+    (the Portal 9 pool first or last); a longer route must carry extra gas above the estimate or may revert (no loss).
+  - The ABIs' source is now `e8faa2af` (§ header, §5, checklist, O4): re-vendored on `portal9/keeper-followup`
+    `86d03f21`, every ABI and `PINS.json` byte-identical to `96fb5094`'s.
+  - `recompute-selectors.mjs` takes `KEEPER_REF`; run against `86d03f21`: 55 checked, **0 wrong**, 0 missing.
+  - No forge, no anvil in this worktree. Not pushed.
