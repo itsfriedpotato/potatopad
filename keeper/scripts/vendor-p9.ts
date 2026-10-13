@@ -7,7 +7,7 @@ import { formatAbiItem } from 'viem/utils';
 const [repo, out] = process.argv.slice(2);
 if (!repo || !out)
     throw Error('usage: node scripts/vendor-p9.ts SOURCE_REPO COMPILED_OUT');
-const commit = execFileSync('git', ['--no-optional-locks', '-C', repo, 'rev-parse', '96fb5094332cd765c99181beb6fe8e4e8c6467db']).toString().trim();
+const commit = execFileSync('git', ['--no-optional-locks', '-C', repo, 'rev-parse', 'e8faa2af1c2522964573bb6d38031b1c22c8c9b6']).toString().trim();
 const names = ['Portal', 'LaneExecutor', 'Escrow', 'Token', 'FeeRouter', 'TakeoverDesk', 'TaxHook', 'QuoteRegistry', 'CreatorRegistry', 'IdentityClaims', 'LineControl', 'VestingVault'];
 const files: Record<string, unknown> = {};
 const pins: Record<string, Record<string, string>> = {};

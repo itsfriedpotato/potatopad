@@ -476,9 +476,10 @@ error selectors in A.1 / A.2 (except R2-S-2), gas figure 13,277,446.
 amount ≥ count only in `lock` (`:111`, see R2-S-7). Note for the form: with `count = 1` the 7-day `MIN_END` dominates,
 so a type (a) lock is 7–1,825 days (the spec says so, §2.1).
 
-**Bond numbers**: `BOND_READ_GAS = 600_000` (`ArgusV6TaxHook.sol:96`), `BOND_READ_RESERVE = 187_000` (`:103`, internal,
-used at `:421-424`); headroom 787,000 = 600,000 + 187,000, correct. The "~525,000" latch threshold matches DR-C-90; it
-is a measurement, not derivable from code (not re-verified).
+**Bond numbers**: `BOND_READ_GAS = 600_000` (`ArgusV6TaxHook.sol:96`), `BOND_READ_RESERVE = 204_000` (`e8faa2af:…:105`, internal,
+used at `:424-426`); headroom 804,000 = 600,000 + 204,000. The "~542,500" latch threshold matches DR-C-94; it is a
+measurement, not derivable from code (not re-verified). *History: at audit time (`3339d39f`, C10 / DR-C-90) the reserve
+was 187,000 (`:103`), the headroom 787,000 and the threshold ~525,000; R2-C-2 (M, 2026-10-13, `b41aa913`) superseded them.*
 
 **PR #144 X1–X15**: all real (above).
 
@@ -514,6 +515,6 @@ config line citations (R2-S-11); Appendix B.1 `:14` (`0xd757df6e`, R2-S-9).
 - **The soak** (`soak/`) changes were read for the lane removal only; the soak was not run (it needs anvil).
 - **P8 / P6-P7 modules** outside the diff were read only where the diff calls into them (`p8LiveGate`, `holderGate`,
   the P6/P7 bundler).
-- **The "~525,000" latch figure** (DR-C-90) is a measurement; not reproducible without forge.
+- **The "~542,500" latch figure** (DR-C-94; ~525,000 under DR-C-90 at audit time) is a measurement; not reproducible without forge.
 - **PR #144 beyond §7 and the fee / opening-buy paths**: Appendix B's B.2–B.5 logic was spot-checked, not audited line by line.
 - **`SESSION_LOG_SITE.md`** was read for claims only; nothing in it contradicted the code beyond what is listed.

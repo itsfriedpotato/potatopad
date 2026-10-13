@@ -17,11 +17,11 @@ const A = ('0x' + '11'.repeat(20)) as Address, B = ('0x' + '22'.repeat(20)) as A
 const P = ('0x' + '44'.repeat(32)) as Hex;
 const launch: Launch = { token: A, hook: B, escrow: C, locker: B, quote: C, poolId: P, positionId: 1n, tickStart: -100, tickBond: 100, tokenIsToken0: true };
 const load = (f: string) => readFileSync(fileURLToPath(new URL(`../abi/p9/${f}`, import.meta.url)), 'utf8');
-console.log('GK12 population: 12 real production ABIs / 486 function-event pins from source-verified 96fb5094 artifacts; live P9 deployment population unavailable (not deployed per handoff). Tests below are synthetic mechanisms, not live acceptance.');
+console.log('GK12 population: 12 real production ABIs / 486 function-event pins from source-verified e8faa2af artifacts; live P9 deployment population unavailable (not deployed per handoff). Tests below are synthetic mechanisms, not live acceptance.');
 test('all vendored ABI bytes and 486 selectors/topics remain source-pinned (the post-regeneration vendoring, no deltas)', () => {
     const sources = JSON.parse(load('SOURCES.json')), pins = JSON.parse(load('PINS.json'));
     let n = 0;
-    assert.equal(sources.commit, '96fb5094332cd765c99181beb6fe8e4e8c6467db');
+    assert.equal(sources.commit, 'e8faa2af1c2522964573bb6d38031b1c22c8c9b6');
     // Every vendored file is a contract the keeper speaks, and the vesting vault is one of them (no hand-written ABI left).
     assert.ok(VENDORED.includes('VestingVault'));
     assert.deepEqual(Object.keys(sources.files).sort(), VENDORED.map(c => `ArgusV6${c}.json`).sort());

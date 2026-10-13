@@ -1,5 +1,5 @@
 {
-  "commit": "96fb5094332cd765c99181beb6fe8e4e8c6467db",
+  "commit": "e8faa2af1c2522964573bb6d38031b1c22c8c9b6",
   "artifactProvenance": "contracts-portal9, contracts-only build (forge build --skip test --skip script, scratch out); every first-party compiler input matched pinned git source keccak256",
   "files": {
     "ArgusV6Portal.json": {
@@ -89,7 +89,7 @@
       "sha256": "59d55a4c07598d08e122f1685ab7edf710fd668d4bfb51065c6d819ec100411e",
       "compiler": "0.8.26+commit.8a97fa7a",
       "sources": {
-        "src/ArgusV6TaxHook.sol": "085058b3df57f0525e0de1f1d960a7a17ac69f3a444086629805a5c61e42a673",
+        "src/ArgusV6TaxHook.sol": "dfc809e6c5b8a72a58f0bc2bda85e08063ecf4bff4e0e13f41a5a3dab9ea9080",
         "src/interfaces/IArgusV6Escrow.sol": "e2596b26fd2a27d3857d11c652ccfa2d38112d339f8d520e9e221a562a4a9d2a",
         "src/interfaces/IArgusV6Portal.sol": "049618df1901943a227ef327dbce90aa6ca5d3f90cb45fe5c0dbdef3d917a104",
         "src/interfaces/IArgusV6QuoteRegistry.sol": "ac5925f51f03a65837e3112a8bc2f59f2eb384869bc825e6f70db589157e65b8",
