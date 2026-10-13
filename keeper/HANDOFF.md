@@ -49,7 +49,9 @@ New alert keys: `v4-protocol-fee:<poolId>` (critical, event), `p9:monitor-error:
 
 ### The post-regeneration step (a short final step, after the contracts' regeneration window)
 
-Not done here, by instruction. It regenerates, from the regenerated `contracts-portal9/out` (the frozen build, 0.8.26,
+**DONE 2026-10-13** at VCOMMIT `96fb5094332cd765c99181beb6fe8e4e8c6467db` (`0af3de4f`: 12 vendored ABIs, 486 pins, `abi-delta.ts` deleted; the one delta difference, `bucketState`'s output names, ruled cosmetic: the vendored ABI wins). Then `994ddf95`: the rehearsal driver takes its launch count from the deploy config (nine canary launches), and the keeper rehearsal fixture was regenerated with it on `portal9/vesting-vault` (`37d41ef4`; 9 / 9 cranked, every duty proved). Record: [`docs/FOLLOWUP_2026-10-12.md`](docs/FOLLOWUP_2026-10-12.md) "Post-regeneration window". The steps as they were specified:
+
+It regenerates, from the regenerated `contracts-portal9/out` (the frozen build, 0.8.26,
 via-IR, 200 runs) at the regeneration commit:
 
 1. `keeper/scripts/vendor-p9.ts`: change the hard-coded source commit `3dab81ac` to the regeneration commit, and add
