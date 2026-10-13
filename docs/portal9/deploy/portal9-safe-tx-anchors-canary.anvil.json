@@ -5,93 +5,93 @@
   "anchors": [
     {
       "bundle": "portal9-safe-bundle-canary-USDC.anvil.json",
-      "bundleSha256": "775f5d8f7b62c1bee8171176121254775e1bded144db352d5136dd18ce1c352f",
+      "bundleSha256": "45a98301db5941079f30b420608f04ff8323286fecc9c79b846d7fbc73e39902",
       "nonce": 3,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0xe5ea92d74209f707c7c152d292174f0c788c664863d82febdb34bafcc3be8bc8",
-      "safeTxHash": "0x54bae06041c443a54494b4c6af8602d2e9a736637153c06fd97d379e41f5c6a3"
+      "dataKeccak": "0x22cbbec8ab92ebf2ed5d6d5ba691771ab501987f46b3b7b74805e777c0e88004",
+      "safeTxHash": "0xfcaadf950971fb6e9a986788886e08e2e0d2d30072f795940971674def9734bc"
     },
     {
       "bundle": "portal9-safe-bundle-canary-EURC.anvil.json",
-      "bundleSha256": "4ccb41bd114d01f7c39ff94436eaf17da41710367cfeeb95f88e5a0db73c799f",
+      "bundleSha256": "56858a19be945d8dcee7b865ef7ae3ff89c04f714f60327a5ddcb183a1a0318c",
       "nonce": 4,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0x0648f95aba0630a81f6bc8c95b7cb1de9eda7d66c1f028bac3c950906ae15d5e",
-      "safeTxHash": "0x58f19ae0e94e0c28a4d9a855d61bdfb3a9c60cf8eba573d524a64caee4b53a24"
+      "dataKeccak": "0x506ec7523230ce1b6199a9c1dcaeacf421cff525a8a5655723ceec32c64f083e",
+      "safeTxHash": "0x94d46bc5e3b0b180c92bbfc627b126841e0fbdbf4c549a1d3da2220566615a40"
     },
     {
       "bundle": "portal9-safe-bundle-canary-cirBTC.anvil.json",
-      "bundleSha256": "1d06f0a5cf86d219cdc6136a7818fbfd02d8c71ccf43f648eeac9fcbb5c46f15",
+      "bundleSha256": "bdeb4fb32ad9b0eab40d4f861b398264a09b03e5e318391e7337a2f4d846cc29",
       "nonce": 5,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0xe32f75df6a53aff90c85b4d3f5baf85bbe9ae8e2205e4954b88739dcd1b1fbc0",
-      "safeTxHash": "0xcde0c9bf5e126a47b5ac07dbf6c3d67c403377c45dc580998f40f9ed323f177c"
+      "dataKeccak": "0xec135e8fc5fbef793e8b7911a3856b2925f9da27cf91f2cdede62d23fea2ec7c",
+      "safeTxHash": "0x7f6974af42e4321d79605cb8e540c66e62adc9896bc5791f0ccbc18de7bc62ab"
     },
     {
       "bundle": "portal9-safe-bundle-canary-XAUM.anvil.json",
-      "bundleSha256": "c0a3012112e30872da7ba6a5ceef76d8a893a1b1e0b79e6c57acd8c66c14b7f9",
+      "bundleSha256": "8f6a661196bbb1d1661d2ea9d3b5d7c75a5d853e009a2ec24edcad12f3169cc7",
       "nonce": 6,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0x1476d0df92968c1612e73ebbfb762b2fbc8ab379bdfaccdfd9b0f360bbbdeeb7",
-      "safeTxHash": "0x7b09652e0cd74e2f36488d378561268a6abbf29fb87036aaa62f2705963fb218"
+      "dataKeccak": "0x785ad36bafd88d1f942b5d71d58111de09f29dedf3d96675939700c44959365a",
+      "safeTxHash": "0xbd08320c3b3f54eccc87502ca57a3e259a79c35fadfae6b20899dc292e43ee71"
     },
     {
       "bundle": "portal9-safe-bundle-canary-WETH.anvil.json",
-      "bundleSha256": "a502b3b2fd2ff1e37b1f8eecdc6688ef62a0b379ed6fbe9b1686014f0242a542",
+      "bundleSha256": "6e48616051caa3110f0fdeab4b2b37b8d86850aeecdd406daae77bc1c40dd8ec",
       "nonce": 7,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0x71b45bfb8f960739bd11192f0a94e1aee96b4d746c888cc4e7e317d55083b0ff",
-      "safeTxHash": "0xd44267a346669bc7f938366af41cc02e00a6b96874e2fc512b68b748289910e0"
+      "dataKeccak": "0x175957168f4f7b82378e4dd847a96c0609eeb0aaed38862c866d9b91a0bd5b14",
+      "safeTxHash": "0xc8c95b09cd7cf115bd8ad181581263655bc62f3332f0a5bbf9c1f1afdfd6e3a4"
     },
     {
       "bundle": "portal9-safe-bundle-canary-ARGUS.anvil.json",
-      "bundleSha256": "d5bd8d575445c67c32737b4a131e84e55609bac8cd93ce51b34115ef0c8a783b",
+      "bundleSha256": "6271e50e33f99b07bb5dda77b871834df318ac64a1d40fd8b614520529131e94",
       "nonce": 8,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0x0f58eb1e1a85de587ed82e49fd39ff0e2162bce211ff655d5c9fd116487847d9",
-      "safeTxHash": "0xaf97ef2920696aec18159663bc91302c92afed8e5348e394ca56c1b1d7449ed4"
+      "dataKeccak": "0x00817690e71660016493eaeb4acb8fb483bc15147c0e4ec2576cfaabf233c0e0",
+      "safeTxHash": "0xb8d81430fc6cc4d75b8022088ef43b30ca39c36f35af293187201459a3823b59"
     },
     {
       "bundle": "portal9-safe-bundle-canary-GBPA.anvil.json",
-      "bundleSha256": "fabd034c5c723e1fe294eec367c5bb565c9dbdf07f525dd927ee45ee4c227242",
+      "bundleSha256": "0c0e278cb42889ae1723e80326db1423e5cfd2f53c6849a8a23854c31dd8e904",
       "nonce": 9,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0x590a4f78fa96721a4f181c37c205e5e4aa4e15b0d58b75b53dcd86b81bf63c33",
-      "safeTxHash": "0xcf226e0480916fc7419ec44ff3160b02245164920e0f208cd0142770d9074cf3"
+      "dataKeccak": "0x21414c24bd8100650f43819d60728f72730deac05982917e502bf0cba944978f",
+      "safeTxHash": "0xb1603d2a06f4e1a0d1d75d261991948ec78f47243324bf9585458e8601dbaab5"
     },
     {
       "bundle": "portal9-safe-bundle-canary-bUSDC-EURC.anvil.json",
-      "bundleSha256": "390eaa6b04ab03702ebe2487072f0bd6238d6dabe718c10c63202f261833883e",
+      "bundleSha256": "4947e9e3286d518bbb56faa6708858e09b80c1625840dbf6e9ec1ecbade04430",
       "nonce": 10,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0x555b7e83ea57d97901e22024fb605f8a0eb3c1ef440fa4880291f9a0faad303a",
-      "safeTxHash": "0x87af7a5457755c02a4312f5bd9ab9fbad557ce31ed6e05b33b5467a4e00a6ef6"
+      "dataKeccak": "0x483c309f6b75d7172280d2f8d22e439e7586235efb8f405df180dc22b9db5273",
+      "safeTxHash": "0x0676128aeae42301ad6744cd632cda0177aaa0648fe39aa71e6f23a58c6d6b12"
     },
     {
       "bundle": "portal9-safe-bundle-canary-bUSDC-ARGUS.anvil.json",
-      "bundleSha256": "5dba73744c8709f7362dd60c5fce3ce24f04aa9b431c748d5c359e2d99c5e06e",
+      "bundleSha256": "a59b875ae9fb6c21802db6ca480a100c1ea28bb6e4a61faa6fa6ca189b284ffc",
       "nonce": 11,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0x6524af5162aa376ee8c76dc0f9306586850917e4fd7d6ae8f56116d66a68f792",
-      "safeTxHash": "0x8826f91ff71b95774ecae3c1adb4d7da13ee8e59445f6b9138103650c44b12c0"
+      "dataKeccak": "0x94b4ca9b2c8a9ec3366b3ccec58be647aed8d19a11b56ff823b0a1c51799d4af",
+      "safeTxHash": "0x9ac9e968944cdb70e018e2dc18975222b6de65ea642df1c83d0ac69388a77107"
     },
     {
       "bundle": "portal9-safe-bundle-canary-fund.anvil.json",
-      "bundleSha256": "356f29b0128f2ab525bd2a6c77599df22f948e23565ec83097bfc531f6916e7b",
+      "bundleSha256": "5d10ebeba40584ffd543d20f6ad6d1b1494822240da0db559b1ba6254f2c4553",
       "nonce": 12,
       "to": "0x9641d764fc13c8B624c04430C7356C1C7C8102e2",
       "operation": 1,
-      "dataKeccak": "0xbbca2ac2cc18c20b12a2285c398098907aaa9e449d2637531bfe4460e26ee0f2",
-      "safeTxHash": "0x2e5bc7badbc578f0cc1a4d9404a54f6878e06614d4c496529ccf0d4c955a9fd3"
+      "dataKeccak": "0x601d5248e8baab63baf761b65314d3ebf4e2761d4dabd7fda4425845d4ad9ec9",
+      "safeTxHash": "0x97fae582d2790957734cb27e74f8e7d04ec96caf19c9891d118cb073e22880bf"
     },
     {
       "bundle": "portal9-safe-bundle-canary-claims.anvil.json",
