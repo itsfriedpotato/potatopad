@@ -16,7 +16,7 @@ import {BondTailFixture} from "./BondLatchGasSweep.t.sol";
 ///         against `BOND_READ_RESERVE` read from the contract (`_reserveFromHook`), never a literal. Three or more hops
 ///         are NOT guaranteed (an accepted limit: such a swap can revert, no funds lost); one three-hop route is
 ///         measured and logged here, not asserted. Measured 2026-10-13 at reserve 204,000 (session (ah)): see the
-///         spec's §0.22 C10 / I-16 and register DR-C-94.
+///         spec's §0.22 C10 / I-16 and the decisions register (R2-C-2).
 /// forge-config: default.isolate = true
 contract BondReadMultiHop is BondTailFixture {
     uint256[8] internal LIMITS = [uint256(450_000), 500_000, 550_000, 600_000, 700_000, 800_000, 1_000_000, 1_200_000];
@@ -44,7 +44,8 @@ contract BondReadMultiHop is BondTailFixture {
 
     /// @notice R2-C-2's accepted limit, MEASURED ONLY (no margin assertion): a three-hop route with the Portal 9 pool
     ///         first, token -> EURC -> USDC -> ARGUS (Arc's USDC/ARGUS v4 pool, fee 9,850, spacing 99, no hook), the
-    ///         token as currency1. The worst tail is logged for the record (register DR-C-94, spec §15).
+    ///         token as currency1. The worst tail is logged for the record (the decisions register's R2-C-2 entry,
+    ///         spec §15).
     function test_fork_BondReadMultiHop_threeHop_p9First_measureOnly() public {
         _armOrdered(false);
         address[] memory route = new address[](4);

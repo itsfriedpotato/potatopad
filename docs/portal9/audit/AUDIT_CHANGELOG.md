@@ -204,7 +204,7 @@ follow-ups: [`DELTA_D1.md`](../DELTA_D1.md). Paths relative to `contracts-portal
 |---|---|---|---|---|---|---|---|
 | I5 | M's ruling 2026-10-08 | (ruling) | `MIN_PRICE_READ_GAS_CAP` 120,000 → 150,000; the setter refuses below it (`src/ArgusV6QuoteRegistry.sol:37-40`, `:375-378`) | **Fixed-pending-verify** | `b35efce1` `portal9/delta-decided` | [3 tests](AUDIT_TEST_INDEX.md#delta-d1) | R-QR-3; F1 |
 | I14 | M's ruling 2026-10-08 | (ruling) | `BOND_READ_RESERVE` 60,000 → 186,000: measured tail after a real bond read 154,884 (EURC sell through the Universal Router, Arc fork) + 20% (`src/ArgusV6TaxHook.sol:97-101`) | **Fixed-pending-verify** | `7c1b5a3c` | [4 fork tests](AUDIT_TEST_INDEX.md#delta-d1) | I-16, R-MCAP-7, R-HOOK-7 |
-| C10 | M's ruling 2026-10-12 (re-measure and bump) | (ruling) | `BOND_READ_RESERVE` 186,000 → **187,000**: the tail moves with the deployed addresses (since `37fa8810`'s metadata change 155,214, so 186,000 was 19.83% above it); re-measured over 24 CREATE2 layouts × both token orderings: 154,884 as currency0, 155,214 as currency1, identical in every layout; 155,214 × 1.2 = 186,257 → 187,000. Runtime sizes unchanged; artifacts changed: TaxHook, HookFactory. Latch threshold ~525,000 (buy and sell); site headroom 787,000 | **Fixed-pending-verify** | `3339d39f` (src), `7cfea54b`, `29514cd0` (tests) | [12 fork tests](AUDIT_TEST_INDEX.md#c10); `tailCost` passes again | R-MCAP-7, I-16 |
+| C10 | M's ruling 2026-10-12 (re-measure and bump) | (ruling) | `BOND_READ_RESERVE` 186,000 → **187,000**: the tail moves with the deployed addresses (since `37fa8810`'s metadata change 155,214, so 186,000 was 19.83% above it); re-measured over 24 CREATE2 layouts × both token orderings: 154,884 as currency0, 155,214 as currency1, identical in every layout; 155,214 × 1.2 = 186,257 → 187,000. Runtime sizes unchanged; artifacts changed: TaxHook, HookFactory. Latch threshold ~525,000 (buy and sell); site headroom 787,000. **Value superseded by R2-C-2 (204,000, 2026-10-13)**; the layout measurement re-run there, unchanged | **Fixed-pending-verify** | `3339d39f` (src), `7cfea54b`, `29514cd0` (tests) | [12 fork tests](AUDIT_TEST_INDEX.md#c10); `tailCost` passes again | R-MCAP-7, I-16 |
 | I8a | M's ruling 2026-10-08 | (ruling) | `Portal.wire`'s ten addresses must be pairwise distinct: `DuplicateWiredAddress(addr)` (`src/ArgusV6Portal.sol:222-242`) | **Fixed-pending-verify** | `a4348c84` | [1 test](AUDIT_TEST_INDEX.md#delta-d1) | R-POR-11 |
 | I8b | M's ruling 2026-10-08 | (ruling) | The opening buy's `-int256(amountIn)` → `-SafeCast.toInt256(amountIn)`; before D1, `openingBuyQuote = 2^256 − 10^21` on plain `launch` became an exact-output buy with a false `OpeningBuy.quoteIn` (`src/ArgusV6Portal.sol:648-651`) | **Fixed-pending-verify** | `c47c17b7` | [2 tests](AUDIT_TEST_INDEX.md#delta-d1) | R-POR-5 |
 | I8d | M's rulings 2026-10-08 / -09 (option E) | (ruling) | `LineControl.correctDexFactoryKind`: Safe-only, an added factory, a different kind, once per factory; `DexFactoryKindCorrected(factory, old, new)` (`src/ArgusV6LineControl.sol:85-99`) | **Fixed-pending-verify** | `e0bfeecb` | [2 tests](AUDIT_TEST_INDEX.md#delta-d1) | R-LC-3, R-TOK-5 |
@@ -295,7 +295,7 @@ summary in the 2026-10-12 prompt. Detail: `docs/portal9/SESSION_LOG.md` entry (a
 | R2-T-9 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Low | The scan trusted a lagging or short endpoint and never checked the canary lock's `firstUnlock` | **Fixed-pending-verify** | `d1722963` | [8 tests](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13); R2E2–R2E8, R2E10 | §10 step 6 |
 | R2-T-10 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Info | Tooling notes and stale docs | **Fixed-pending-verify** (the scan's non-list answer, the stale docs); **Accepted (M ruling, no §15 entry)** (the other notes; DR-D-37) | `d1722963`; docs (ag) | [1 test](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13) | — |
 | R2-C-1 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Low | `releaseMany` is all-or-nothing against planted locks | **Accepted (M ruling, no §15 entry)** (M, 2026-10-13, decision 3; DR-C-91; spec R-VV-6 note) | — (no `src/` change) | [1 invariant](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13) (the accepted behaviour) | R-VV-2, R-VV-6 |
-| R2-C-2 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Low | The I-16 reserve (187,000) was measured for single-hop routes only | **Open** (STOPPED: measured two-hop worst 169,752, covered by 10.2% < the 20% rule; a `src/` change for M; DR-C-94) | — | — (the measurement patch `round2/R2-C-2_multihop_tail_measurement.patch`) | I-16; R-MCAP-7 |
+| R2-C-2 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Low | The I-16 reserve (187,000) was measured for single-hop routes only | **Fixed-pending-verify** (M, 2026-10-13, option A: `BOND_READ_RESERVE` 204,000; I-16 covers single- and two-hop routes, 3+ hops accepted, spec §15; DR-C-94). Was: Open, STOPPED in (ag) (two-hop worst 169,752 covered by 10.2%) | `b41aa913` (src), `7aad7604` (tests), `47d9c98a` (mutants), `7735dfd6` (local artifacts), `80ea5128` (rehearsal) | [5 tests](AUDIT_TEST_INDEX.md#20-r2-c-2-the-bond-read-reserve-204000-over-two-hop-routes-2026-10-13) | I-16; R-MCAP-7 |
 | R2-C-3 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Low | `releasedTotal` never asserted after a partial release; the invariant suite ran plain tokens only | **Fixed-pending-verify** | `1b8ae73f` | [2 tests](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13) | R-VV-6, R-VV-11 |
 | R2-C-4 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Info | Locks naming a creator can be forged; the per-beneficiary index can be spammed | **Accepted (M ruling, no §15 entry)** (DR-C-92) | — | — | R-VV-9; E13 |
 | R2-C-5 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Info | `correctDexFactoryKind`'s premise holds for single-shape factories only | **Accepted (M ruling, no §15 entry)** (DR-C-93; the NatSpec is `src/`, unchanged) | — | — | I8d |
@@ -365,6 +365,25 @@ the map records no fix commit for most rows (question 6); the commits given are 
 
 ## Entries
 
+### 2026-10-13 (ah) — R2-C-2: the bond-read reserve 204,000 (M's ruling, option A)
+
+Source: M's ruling 2026-10-13 (final) on DR-C-94. **The one `src/` change:** `ArgusV6TaxHook.BOND_READ_RESERVE` 187,000 →
+**204,000** and its NatSpec (`b41aa913`): the worst two-hop Universal Router tail 169,752 × 1.2 = 203,703, rounded up to
+the thousand. Of the 78 `src/` artifacts only `ArgusV6TaxHook` and `ArgusV6HookFactory` changed (init and runtime);
+runtime sizes unchanged (15,429 / 18,354).
+- **I-16's guarantee** (the reserve covers the tail after the hook by ≥ 20%) now covers single-hop and two-hop routes
+  through a Portal 9 pool, the pool first or last, both token orderings. **Three or more hops are an accepted limit**
+  (spec §15): a three-hop route measured 223,732 (token → EURC → USDC → ARGUS, the Portal 9 pool first).
+- **Tests (`7aad7604`):** `BondReadMultiHop` (4 two-hop regressions, the margin read from the contract; the three-hop
+  measurement, logged only); `BondLatchGasSweep`'s helpers moved into `BondTailFixture`, the pin 204,000 checked against
+  the contract. At 204,000: two-hop worst 169,752 (20.17%), P9 last 146,644; C10's 48 layout measurements unchanged
+  (155,214, 31.4%); the read threshold ~542,500 buy and sell (was ~525,000); headroom 804,000 (was 787,000).
+- **Mutants (`47d9c98a`):** new list `bondreserve` (BR1: 187,000; BR2: 203,000), each killed alone; the hook list and every
+  list whose tests cover the bond-read path re-run alone (session log (ah)).
+- **Regenerated (`7735dfd6`), rehearsed (`80ea5128`):** the hook init code hash changed: hook salts, the `.anvil`
+  predictions, bundles, sidecars and anchor sheets regenerated through the tools; the full local rehearsal re-run
+  (runbook §9 (ah)). The production placeholders are unchanged (deploy-day work).
+
 ### 2026-10-13 (ag) — audit round 2: the contracts and tooling findings fixed per M's triage
 
 Source: `round2/CONTRACTS_TOOLING_FINDINGS.md` (head `59143672`, PR #151), M's triage 2026-10-13 (final). No `src/`
@@ -375,7 +394,7 @@ planted-lock step), `1b8ae73f` (R2-C-3), then the records and the rehearsal (ses
   the runbook, this log's VV-4 row, the register, `tools/portal9-rehearsal`'s header, the eventscan README).
 - **Accepted (M, 2026-10-13):** R2-C-1 (decision 3, in the contract; DR-C-91), R2-C-4 (DR-C-92), R2-C-5 (DR-C-93),
   R2-T-6's approval (decision 1, procedural; DR-D-34), R2-T-10's other notes (DR-D-37).
-- **Open:** R2-C-2, STOPPED. The two-hop measurement (the C10 method, the pinned fork): worst 169,752 (the Portal 9
+- **Open:** R2-C-2, STOPPED (**fixed in (ah)**, the entry above: 204,000). The two-hop measurement (the C10 method, the pinned fork): worst 169,752 (the Portal 9
   pool first, a sell token → EURC → USDC at 450k), so 187,000 covers it by 10.2% (the rule needs ≥ 203,703, i.e.
   204,000). A `src/` change, for M (DR-C-94). The Portal 9 pool last (a buy): 146,644 (27.5%).
 - **Naming note (the findings file's stale-doc list):** the change log's "check 14 / 15" for V-A-02 and the nonce check

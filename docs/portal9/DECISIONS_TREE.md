@@ -1,8 +1,8 @@
 # Argus Portal 9: decisions tree
 
-- **Date:** 2026-10-12 (session (aa); updated the same day in the 10-08 backlog window and in session (ac)). **Branch:** `portal9/vesting-vault`. **Spec:** v2.30
+- **Date:** 2026-10-12 (session (aa); updated the same day in the 10-08 backlog window and in session (ac); 2026-10-13 in session (ah)). **Branch:** `portal9/vesting-vault`. **Spec:** v2.30
   (`ARGUS_PORTAL9_PRD_FINAL_v2.30_2026-10-12.md`).
-- **What this is.** Every decision recorded in [`DECISIONS_REGISTER.md`](DECISIONS_REGISTER.md) (all 201 entries), grouped by
+- **What this is.** Every decision recorded in [`DECISIONS_REGISTER.md`](DECISIONS_REGISTER.md) (all 211 entries), grouped by
   area and by the register's own sub-headings, with its status today; then the open items the register does not carry
   (§6). Generated from the register's entry headings, tag lines and "Recorded." lines: **where this file and the register
   differ, the register wins** (and the register yields to the file it cites). Ruling IDs (E1…E20, G1…, I1, I8c, N1) are
@@ -20,13 +20,15 @@
 
 | Area | Entries | Decided | Superseded / closed | Open, by owner |
 |---|---|---|---|---|
-| Contracts | 90 | 87 | 3 | — |
-| Deploy tooling | 31 | 30 | 0 | Potato 1 |
+| Contracts | 94 | 90 | 4 | — |
+| Deploy tooling | 37 | 36 | 0 | Potato 1 |
 | Keeper | 13 | 13 | 0 | — |
 | Site | 31 | 30 | 0 | dev team 1 |
 | Ops | 36 | 30 | 1 | M 1, Potato 3, dev team 1 |
-| **total** | **201** | **190** | **4** | M 1, Potato 4, dev team 2 |
+| **total** | **211** | **199** | **5** | M 1, Potato 4, dev team 2 |
 
+Recounted 2026-10-13 (session (ah)): audit round 2's ten entries added (DR-C-91…DR-C-94, DR-D-32…DR-D-37; (ag) had not
+carried them here), DR-C-94 decided (M, 2026-10-13: 204,000) and DR-C-90's value superseded by it; before: 201 entries.
 Recounted 2026-10-12 (regeneration window): DR-C-87 decided (M confirmed I8c moot); before: 189 decided, M 2.
 Earlier, recounted 2026-10-12 (session (ac)) from the Status column: DR-C-90, DR-S-31, DR-OPS-36 new and decided; DR-K-13
 decided, and with it DR-K-02's open part. Before: 198 entries, 184 decided, M 4. Earlier, (10-08 backlog window): G2–G3c decided (DR-C-68…DR-C-71, their texts
@@ -175,7 +177,11 @@ team 1.
 | DR-C-87 | E17: DELTA_D1's I1 is moot; I8c is moot | M | 2026-10-12 | Spec v2.30 §0.22 A (E17) and "E17: I1 and I8c"; `DELTA_D1.md` "NOT in this delta"; I1 moot confirmed by M, 2026-10-12; register DR-C-87 | **decided** (I1 moot and I8c moot, both confirmed by M, 2026-10-12; I8c = the vault-rewrite guards of the 10-08 review §3, `audit/RECONCILE_1008.md` §4) |
 | DR-C-88 | E18: `PortalWiring.lockVault` renamed `vestingVault`, same position (slot 7) | M | 2026-10-11 | Spec v2.30 §0.22 A (E18), R-POR-11; `81ff841`; register DR-C-88 | decided |
 | DR-C-89 | E20: the vault's name is `ArgusV6VestingVault` | M | 2026-10-11 | Spec v2.30 §0.22 A (E20); register DR-C-89 | decided |
-| DR-C-90 | C10: the hook's bond-read reserve 187,000 (re-measured over address layouts) | M | 2026-10-12 | Spec v2.30 §0.22 A / D (C10); `3339d39f`; register DR-C-90 | decided (regeneration: the hook's init code hash) |
+| DR-C-90 | C10: the hook's bond-read reserve 187,000 (re-measured over address layouts; 204,000 since DR-C-94) | M | 2026-10-12 | Spec v2.30 §0.22 A / D (C10); `3339d39f`; register DR-C-90 | superseded (value) by DR-C-94; the layout measurement stays |
+| DR-C-91 | R2-C-1: `releaseMany` is all-or-nothing against planted locks (accepted in the contract) | M | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-C-1; spec v2.30 §6.13 R-VV-6 note; register DR-C-91 | decided |
+| DR-C-92 | R2-C-4: a lock naming a launch's creator can be forged; the per-beneficiary index can be spammed (Info) | M | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-C-4; register DR-C-92 | decided |
+| DR-C-93 | R2-C-5: `correctDexFactoryKind`'s premise holds for single-shape factories only (Info) | M | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-C-5; register DR-C-93 | decided |
+| DR-C-94 | R2-C-2: the bond-read reserve 204,000; I-16 covers single- and two-hop routes; 3+ hops accepted | M | 2026-10-13 | Spec v2.30 §0.22 A / D (C10), I-16, §15; `b41aa913`, `7aad7604`; register DR-C-94 | decided (regeneration: the hook's init code hash, session (ah)) |
 
 ## 2. Deploy tooling
 
@@ -214,6 +220,12 @@ team 1.
 | DR-D-29 | The price-read cap and TWAP windows are pinned (DEPLOY-17) | M | not stated | `TOOLING_D1` item 7 (`0304971`); spec v2.29 R-QR-3, §10 step 4; register DR-D-29 | decided |
 | DR-D-30 | No paid RPC key in committed reports or config (DEPLOY-9) | M | not stated | `TOOLING_D1` item 11 (`af82179`); register DR-D-30 | decided |
 | DR-D-31 | E15: the vault is deployed in stage A by CREATE2 with the Safe; `N_LINE` 17; the `lockVault` input removed | M | not stated | Spec v2.30 §0.22 A (E15), §10 step 3 item 4; `V5.md` §2.1–§2.3; `b10654b`; register DR-D-31 | decided |
+| DR-D-32 | R2-T-1 / R2-T-2: only a Portal-deposited lock is the canary's dev lock (eventscan, CanaryPortal9Status) | M | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-T-1, R2-T-2; `d1722963`, `3bd6362a`; register DR-D-32 | decided |
+| DR-D-33 | R2-T-3: the line and the vault are checked before stage B's irreversible wire | M | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-T-3; `45b8eae6`; register DR-D-33 | decided |
+| DR-D-34 | R2-T-6: the DEPLOY-15 approval stays a hash file approved by M's commit; the broadcaster is audit-bound | M | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-T-6; `45b8eae6`; register DR-D-34 | decided |
+| DR-D-35 | R2-T-7: `verify_batch` binds every call's target and value and the MultiSend; `verify` needs the chain | M / B | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-T-7; `15297222`; register DR-D-35 | decided |
+| DR-D-36 | R2-T-8: `_standIns` skips DEPLOY-15 only on a verified local anvil tied to the run | M / B | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-T-8; `45b8eae6`; register DR-D-36 | decided |
+| DR-D-37 | R2-T-4, R2-T-5, R2-T-9, R2-T-10: endpoint, redaction and event-scan hardening; the Info notes | M | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-T-4/5/9/10; `15297222`, `45b8eae6`, `d1722963`; register DR-D-37 | decided |
 
 ## 3. Keeper
 
@@ -373,7 +385,7 @@ team 1.
 | S1: the three off-chain monitors | ops | OPEN | owner per G9 (M to name) | — | M's 2026-10-11 handoff §4–§5; (0.5) 12 |
 | S2, S3, S4, K3 | — | OPEN: no text anywhere | M to supply | not recorded | (0.5) 12a, 14 |
 | The Uniswap v4 protocol fee is live on Arc (a controller since block 24,430,314; fees up to 0.1% set on Arc pools); it can reach Portal 9 pools | contracts | **decided (M, 2026-10-12): disclose + monitor** (DR-OPS-36) | M | on a buy the fee is paid on top of the creator's tax; on a sell it shrinks the tax base (measured) | spec v2.30 §0.22 D (C9); `SESSION_LOG.md` (ab) |
-| The bond-read reserve is 19.83% above the measured tail (186,000 vs 155,214), not ≥ 20%: `test_fork_BondLatchGasSweep_tailCost` fails since (aa)'s metadata change | contracts | **decided and done (M, 2026-10-12): 187,000** (DR-C-90, `3339d39f`) | M | the I14 ruling's margin; no swap reverts | spec v2.30 §0.22 D (C10); `SESSION_LOG.md` (ab) |
+| The bond-read reserve is 19.83% above the measured tail (186,000 vs 155,214), not ≥ 20%: `test_fork_BondLatchGasSweep_tailCost` fails since (aa)'s metadata change | contracts | **decided and done (M, 2026-10-12): 187,000** (DR-C-90, `3339d39f`); **204,000 since R2-C-2** (M, 2026-10-13; DR-C-94, `b41aa913`: two-hop routes) | M | the I14 ruling's margin; no swap reverts | spec v2.30 §0.22 D (C10); `SESSION_LOG.md` (ab) |
 | The keeper's `ProtocolFeeUpdated` alert for Portal 9 and Portal 8 pools; its scan of 24,730,314 → head (unverified: both official RPCs refused the range) | keeper | OPEN | the dev team (keeper window) | C9's monitoring | DR-OPS-36; spec v2.30 §8.4b |
 | The 10-08 review's "reserved-address sweep" test: the review lists it without a definition | contracts | ~~OPEN: the text~~ **closed 2026-10-12** (M: build it, tests only; built as the B1008-9 sweep, `test/fullline/ArgusV6ReservedSweep.t.sol`, mutants RS1–RS7) | M | B1008-9's last part | `audit/RECONCILE_1008.md` §2 |
 | The 10-08 review: `check-reqs` counts any text mention, comments included (kept: M's 2026-10-12 comment-only R-VV citations rely on it) | deploy tooling | ~~OPEN~~ **closed 2026-10-12** (M: tighten; a citation is a test function's name or its adjacent comment block; `--strict` still PASS) | M | requirement coverage evidence | `audit/RECONCILE_1008.md` §3 |

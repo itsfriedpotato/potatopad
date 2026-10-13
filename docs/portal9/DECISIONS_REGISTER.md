@@ -76,7 +76,8 @@ Counted from this file's entry headings (`grep -c '^#### DR-'` per area) and led
 | **total** | **211** | **133** |
 
 Plus 22 contract confirmation ledger rows (L-C-01…L-C-22), each grouping one or more confirmed answers.
-By who decided (the index's Who column, after audit round 2's fixes, session (ag), 2026-10-13): M 170, B 21, M / B 10,
+By who decided (the index's Who column, after the R2-C-2 window, session (ah), 2026-10-13): M 171, B 21, M / B 10,
+M✓B 5, OPEN 1, P 2, M✓B / M 1 (DR-C-94 OPEN → M: 204,000; DR-C-90 updated). After audit round 2's fixes, session (ag), 2026-10-13: M 170, B 21, M / B 10,
 M✓B 5, OPEN 2, P 2, M✓B / M 1 (DR-C-91…DR-C-93 and DR-D-32…DR-D-34, DR-D-37 new, M; DR-D-35, DR-D-36 new, M / B;
 DR-C-94 new, OPEN). After session (ac), 2026-10-12: M 163, B 21, M / B 8, M✓B 5, OPEN 1, P 2, M✓B / M 1 (DR-C-90, DR-S-31, DR-OPS-36 new, M; DR-K-13 OPEN → M). After the 10-08 backlog window: M 159, B 21, M / B 8, M✓B 5, OPEN 2, P 2, M✓B / M 1 (G2–G3c's texts supplied: 4 "M (text OPEN)" → M; DR-OPS-35 B → M✓B). After (aa): M 155, B 22, M / B 8, M✓B 4, M (text OPEN) 4, OPEN 2, P 2, M✓B / M 1 (after (u): M 131, B 21, M / B 8, M✓B 4, OPEN 2, P 2, M✓B / M 1).
 
@@ -686,7 +687,9 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 - **C10 (M, 2026-10-12): 187,000.** Re-measured over 24 CREATE2 layouts × both token orderings: worst tail 155,214
   (token = currency1; 154,884 as currency0) + 20% = 186,257 → 187,000 (`3339d39f`); headroom 787,000; the latching
   threshold ~525,000 for buy and sell.
-- **Lives in.** `src/ArgusV6TaxHook.sol:97-101`.
+- **R2-C-2 (M, 2026-10-13): 204,000** (DR-C-94, `b41aa913`): the worst two-hop tail 169,752 + 20% = 203,703 →
+  204,000; headroom 804,000; the latching threshold ~542,500 for buy and sell.
+- **Lives in.** `src/ArgusV6TaxHook.sol:97-105`.
 
 #### DR-C-55 · `wire` requires its ten addresses to be distinct (I8a)
 **M** · REDEPLOY
@@ -742,7 +745,7 @@ Potato), and every **B** entry in the index (builder defaults M never reviewed).
 #### DR-C-63 · I7: bond-latch timing accepted as a risk; no `confirmBond()`
 **M** (2026-10-10; was OPEN) · SPEC · ★
 - **Decision.** M, 2026-10-10: accepted risk, no `confirmBond()`. After DR-C-54 the bond read only runs on swaps sent
-  with a gas limit of about 525,000 or more; node-estimate wallets and bots no longer latch, so on launches traded
+  with a gas limit of about 525,000 or more (about 542,500 since DR-C-94's 204,000 reserve); node-estimate wallets and bots no longer latch, so on launches traded
   mostly outside the Argus site the bonded badge can lag well beyond one refresh interval. The Argus site's swaps
   carry enough gas to latch.
 - **Risk accepted.** The badge lags; the bond is a flag and an event only, no funds move.
@@ -923,6 +926,9 @@ M's rulings on the vault: the 2026-10-10 design decisions, G1–G3c, and E1–E2
 
 #### DR-C-90 · C10: the hook's bond-read reserve 187,000 (re-measured over address layouts)
 **M** (2026-10-12, final: "re-measure and bump") · REDEPLOY · ★
+- **Superseded value (2026-10-13).** The value is **204,000** since DR-C-94 (R2-C-2, M, 2026-10-13: `b41aa913`); the
+  headroom 804,000, the read threshold ~542,500. C10's layout measurement (below) was re-run at 204,000 (session (ah)):
+  unchanged, 154,884 / 155,214 in every layout; it stays the single-hop regression, the 20% rule unchanged.
 - **Decision.** `ArgusV6TaxHook.BOND_READ_RESERVE` 186,000 → **187,000** (`3339d39f`). The tail after a real bond read
   moves with the deployed addresses: measured over 24 CREATE2 layouts with the token on each side of the quote
   (`BondLatchGasSweep` `tailLayouts_*`), it is 154,884 with the token as currency0 and 155,214 as currency1, the same in
@@ -960,22 +966,34 @@ M's rulings on the vault: the 2026-10-10 design decisions, G1–G3c, and E1–E2
   already add any factory, so this grants no new power.
 - **Recorded.** `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` R2-C-5 (Accepted); `AUDIT_CHANGELOG.md` R2-C-5.
 
-#### DR-C-94 · R2-C-2: the bond-read reserve on two-hop routes: measured, below the 20% rule (STOPPED: a `src/` change)
-**OPEN (M)** · REDEPLOY · ★
+#### DR-C-94 · R2-C-2: the bond-read reserve 204,000; I-16 covers single-hop and two-hop routes; 3+ hops accepted
+**M** (2026-10-13, final: option A; was OPEN) · REDEPLOY · ★
 - **Measured (2026-10-13, audit round 2).** The C10 method (`BondLatchGasSweep._tailAt`: a REAL read, the registry
   handing back reserve + keep, the hook's reserve patched to 60,000 for the measurement) on two-hop Universal Router
   routes through the Portal 9 pool and Arc's USDC/EURC v4 pool (fee 500, spacing 10), both token orderings, gas limits
   450k–1.2M, on the pinned fork (23,926,200). **Worst: 169,752** (the Portal 9 pool FIRST: a sell token → EURC → USDC,
   token = currency1, at 450k; 169,423 with token = currency0). The Portal 9 pool LAST (a buy USDC → EURC → token):
-  worst 146,644. The single-hop worst (C10) is 155,214.
-- **Result.** 187,000 covers 169,752 by 10.2%: **below the 20% rule** (≥ 203,703, so 204,000 rounded up to 1,000). Per
-  M's triage this is a `src/` change: **STOPPED**, not built, nothing committed in `src/` or the suite.
-- **Options for M.** (1) Raise `ArgusV6TaxHook.BOND_READ_RESERVE` to ≥ 204,000 (a REDEPLOY: new hook init code hash,
-  regeneration window; the site headroom becomes 804,000), and add the two-hop sweep as the regression test; (2) keep
-  187,000 and narrow I-16 to single-hop and Portal-9-last routes, with the site sending a Portal-9-first route only with
-  the extra headroom.
-- **Recorded.** `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` R2-C-2 (STOPPED); the measurement patch `docs/portal9/audit/round2/R2-C-2_multihop_tail_measurement.patch`
-  (applies to `test/fullline/fork/BondLatchGasSweep.t.sol` at `1b8ae73f`); session log (ag); DR-C-90.
+  worst 146,644. The single-hop worst (C10) is 155,214. 187,000 covered 169,752 by 10.2%, below the 20% rule.
+- **Decision.** M, 2026-10-13 (final): option A. `ArgusV6TaxHook.BOND_READ_RESERVE` 187,000 → **204,000** (`b41aa913`;
+  169,752 × 1.2 = 203,703, rounded up to the thousand). The I-16 guarantee (the reserve covers the tail after the hook
+  by ≥ 20%) covers **single-hop and two-hop** Universal Router routes through a Portal 9 pool, the Portal 9 pool first
+  or last, both token orderings. **Three or more hops are NOT guaranteed:** an accepted limit (such a swap can revert
+  when the registry uses its whole stipend; no loss of funds).
+- **Measured at 204,000 (session (ah)).** Two-hop regression tests `BondReadMultiHop` (`7aad7604`; the margin read from
+  the contract): worst 169,752, margin 20.17%; Portal 9 pool last 146,644 (39.1%). C10's 24 layouts × both orderings
+  re-run: 155,214, unchanged (31.4%). **Three-hop** (token → EURC → USDC → ARGUS on Arc's USDC/ARGUS v4 pool, fee 9,850,
+  spacing 99; the Portal 9 pool first, token = currency1; logged, not asserted): worst **223,732** at 500k (no measurable
+  read at 450k), 19,732 above the reserve. Read threshold (2,500 grid) ~542,500 buy and sell (was ~525,000); headroom
+  `BOND_READ_GAS + BOND_READ_RESERVE` = **804,000** (was 787,000). Mutants `bondreserve` BR1 (187,000) and BR2 (203,000)
+  each killed alone.
+- **Consequences.** A REDEPLOY: the hook's and HookFactory's bytecode change (runtime sizes unchanged), so the hook init
+  code hash, hook salts, `.anvil` predictions, bundles and anchors were regenerated (session (ah)). The site's
+  `PORTAL9_BOND_READ_HEADROOM` becomes 804,000 and the keeper / site-spec texts follow (a later window; the hits are
+  listed in session log (ah)).
+- **Alternatives.** Keep 187,000 and narrow I-16 to single-hop and Portal-9-last routes (option B, not chosen).
+- **Recorded.** `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` R2-C-2; spec v2.30 §0.22 A / D (C10), I-16,
+  R-MCAP-7, §15; `AUDIT_CHANGELOG.md` R2-C-2; the measurement patch `docs/portal9/audit/round2/R2-C-2_multihop_tail_measurement.patch`
+  (now the committed `BondReadMultiHop`); session logs (ag), (ah); DR-C-90.
 
 ### Contracts: confirmations ledger
 
@@ -2188,11 +2206,11 @@ keeper fills or departs from.
 | DR-C-87 | contracts | E17: DELTA_D1's I1 is moot; I8c is moot | M | — | ★ |
 | DR-C-88 | contracts | E18: `PortalWiring.lockVault` renamed `vestingVault`, same position (slot 7) | M | REDEPLOY |  |
 | DR-C-89 | contracts | E20: the vault's name is `ArgusV6VestingVault` | M | REDEPLOY |  |
-| DR-C-90 | contracts | C10: the hook's bond-read reserve 187,000 (re-measured over address layouts) | M | REDEPLOY | ★ |
+| DR-C-90 | contracts | C10: the hook's bond-read reserve 187,000 (re-measured over address layouts; 204,000 since DR-C-94) | M | REDEPLOY | ★ |
 | DR-C-91 | contracts | R2-C-1: `releaseMany` is all-or-nothing against planted locks (accepted in the contract) | M | REDEPLOY | ★ |
 | DR-C-92 | contracts | R2-C-4: forgeable creator locks; spammable per-beneficiary index (Info, accepted) | M | REDEPLOY |  |
 | DR-C-93 | contracts | R2-C-5: `correctDexFactoryKind`'s premise holds for single-shape factories (Info, accepted) | M | REDEPLOY |  |
-| DR-C-94 | contracts | R2-C-2: two-hop bond-read tail 169,752 vs reserve 187,000, below the 20% rule (STOPPED) | OPEN | REDEPLOY | ★ |
+| DR-C-94 | contracts | R2-C-2: the bond-read reserve 204,000; I-16 covers single- and two-hop routes; 3+ hops accepted | M | REDEPLOY | ★ |
 | DR-D-01 | deploy tooling | The deploy tooling is the only supported path (tool-first rule) | M | DOC | ★ |
 | DR-D-02 | deploy tooling | J-R2-SC accepted: forge never verifies `safeCreationTx` (superseded (u): I6, the forge gate verifies it) | M | SCRIPT | ★ |
 | DR-D-03 | deploy tooling | Canary path trusts the predicted line on a direct forge run | M | SCRIPT | ★ |

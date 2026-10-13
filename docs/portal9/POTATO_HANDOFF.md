@@ -50,7 +50,7 @@ are local and not pushed. **Bringing the chain into #143 is M's step (OPEN, M).*
 
 | What | In one line | Record |
 |---|---|---|
-| **Delta D1** (2026-10-09) | Seven owner-ruled contract changes: price-read gas floor 150,000 on chain (closes F1), bond-read reserve 186,000 (187,000 since C10, 2026-10-12; site headroom 787,000), ten distinct wired addresses, the checked cast, one DEX-factory kind correction, LineControl paused at construction, IDENTITY launches not takeover-eligible | `DELTA_D1.md`; spec §0.21 item 1 |
+| **Delta D1** (2026-10-09) | Seven owner-ruled contract changes: price-read gas floor 150,000 on chain (closes F1), bond-read reserve 186,000 (187,000 since C10, 2026-10-12; **204,000 since R2-C-2, 2026-10-13** (DR-C-94): single- and two-hop routes, 3+ hops an accepted limit; site headroom 804,000), ten distinct wired addresses, the checked cast, one DEX-factory kind correction, LineControl paused at construction, IDENTITY launches not takeover-eligible | `DELTA_D1.md`; spec §0.21 item 1 |
 | **Tooling D1** (2026-10-10) | Twelve deploy-tooling items: all seven quotes at deploy, EURC and ARGUS TWAP-only, official RPCs only, freshness in the gate, stage B re-runnable, the Safe's creation verified in forge, `verify_batch.py` + anchor sheet, the Portal 8 treasury Safe refused as team / buyback, `tools/portal9-broadcast` | `TOOLING_D1.md`; spec §0.21 item 2 |
 | **Lane removal** (2026-10-10) | No buyback-and-lock: `Lane.LOCK` deleted, `alloc` four shares, the BUY group burns only; IA3-008 closed by removal | `LANE_REMOVAL.md`; spec §0.21 item 10 |
 | **Vesting vault V0–V5** (2026-10-11/12) | The Portal size pass (21,234 bytes, 2,766 under 24,000); `ArgusV6VestingVault` (built in house: G1, Redbullish out); the optional **partial** dev lock of the opening buy; the vault in stage A; the EURC canary carries a dev lock | `SESSION_LOG.md` (x), (y), (z); `V5.md`; spec §0.22 |
@@ -90,6 +90,12 @@ deploy changes, the heavy suites (`ArgusV6DeployScripts.t.sol` 8 / 8, `IA3Deploy
 
 **Decided 2026-10-12 (M, final; session (ac)):** C9, the live Uniswap v4 protocol fee: **disclose and monitor** (spec §15; the text for the site and the launch docs is [`DISCLOSURES.md`](DISCLOSURES.md) D-1; the keeper alerts; DR-OPS-36). C10: the bond-read reserve is **187,000** (`3339d39f`; the site headroom **787,000**; DR-C-90). §8.4: the keeper's `eth_call` fallback is a degraded mode with a critical alert only, never normal operation (DR-K-13). G5: the site is a **spec for Potato** (row 13; DR-S-31).
 
+**Decided 2026-10-13 (M, final; session (ah)):** R2-C-2 (audit round 2), option A: the bond-read reserve is
+**204,000** (`b41aa913`; DR-C-94). I-16 covers single-hop and two-hop Universal Router routes through a Portal 9 pool
+(the pool first or last, both token orderings; worst two-hop tail 169,752, margin 20.17%); routes of three or more hops
+are an accepted limit (spec §15; such a swap can revert, no loss of funds). The site headroom becomes **804,000**; a swap
+below ~542,500 gas skips the read. The local `.anvil` artifacts were regenerated for the new hook init code hash.
+
 **Open, by owner** (spec v2.30 §0.22 D; `DECISIONS_TREE.md` for all of them):
 
 | Owner | Item | Why it matters |
@@ -104,7 +110,7 @@ deploy changes, the heavy suites (`ArgusV6DeployScripts.t.sol` 8 / 8, `IA3Deploy
 | dev team | The regeneration window: predicted addresses, `.anvil` bundles, anchor sheet, rehearsal fixture and log | every address, bundle and anchor is stale until then |
 | dev team | Keeper (re-inventory against PR #145) and site (PR #144: the dev-lock UI, E19; the ABIs and selectors) | the keeper and site still speak the pre-vault ABIs |
 | dev team (keeper window) | The keeper's alert on any `ProtocolFeeUpdated` for a Portal 9 or Portal 8 pool, and its scan of 24,730,314 → head (unverified) (C9, DR-OPS-36) | the protocol fee is live on Arc |
-| dev team (site window) | The site spec for Potato on `portal9/site-spec` (G5, DR-S-31): the portable logic and the dev-lock / lane-removal changes, the C9 disclosure (`DISCLOSURES.md` D-1), the headroom 787,000 | Potato ports it into `arguspad` |
+| dev team (site window) | The site spec for Potato on `portal9/site-spec` (G5, DR-S-31): the portable logic and the dev-lock / lane-removal changes, the C9 disclosure (`DISCLOSURES.md` D-1), the headroom ~~787,000~~ **804,000** (R2-C-2, 2026-10-13) | Potato ports it into `arguspad` |
 | M | The 10-08 review's "reserved-address sweep" (no definition in the review) and whether `check-reqs` keeps counting comments (`audit/RECONCILE_1008.md` §2–§3) | B1008-9's last part; coverage evidence |
 | Potato | The items in (0.5) | each blocks a step named there |
 

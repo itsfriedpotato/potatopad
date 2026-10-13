@@ -57,6 +57,11 @@ stand-in), Permit2 `TRANSFER_FROM_FAILED`. Nothing moves.
   quote, nothing else in the address: 154,884 as currency0 (this measurement), 155,214 as currency1, identical over 24
   CREATE2 layouts (`tailLayouts_*`). 155,214 × 1.2 = 186,257 → 187,000; buy and sell latch from ~525,000; headroom
   787,000. Spec v2.30 §0.22 C10.
+- **R2-C-2 (2026-10-13, M: option A): 204,000** (`b41aa913`; register DR-C-94). Audit round 2 measured two-hop
+  Universal Router routes through the Portal 9 pool: worst 169,752 (the pool first, a sell token → EURC → USDC), ×
+  1.2 = 203,703 → 204,000. I-16 covers single-hop and two-hop routes (the pool first or last, both token orderings;
+  `BondReadMultiHop`); three or more hops are an accepted limit (a three-hop route measured 223,732). The layouts above
+  re-run at 204,000: unchanged. Buy and sell latch from ~542,500; headroom 804,000. Spec v2.30 §0.22 C10, §15.
 - **Reserve.** 154,884 × 1.2 = 185,861 → **186,000** (expected ~100,000 in the ruling; the measured tail is larger:
   after the read the hook writes and emits, then the PoolManager, then the router's Permit2 settle of EURC (a
   FiatToken proxy) and its take).
@@ -178,7 +183,8 @@ No compiler warnings in any run (contracts-only build with `-D warnings`; no war
   `DexFactoryAdded` would be stale after a correction).
 - **I14:** the site's `PORTAL9_BOND_READ_HEADROOM` (660,000 = `BOND_READ_GAS` + the old reserve, per
   `reports/BASKET_CAP_MEASUREMENT_2026-10-07.md:50`, `ark-web/lib/portal9Trade.ts:398-409` on the site branch) becomes
-  786,000. A swap below ~522,500 gas now skips the bond read (it was ~390,000).
+  786,000. A swap below ~522,500 gas now skips the bond read (it was ~390,000). (Since C10: 787,000 / ~525,000; since
+  R2-C-2, 2026-10-13: **804,000** / ~542,500.)
 - **I8a, I8b, I11:** new errors `DuplicateWiredAddress`, `IdentityLaunchNotTakeoverEligible` (and OpenZeppelin's
   `SafeCastOverflowedUintToInt`) in the site / keeper ABIs; the site should not offer "apply for takeover" on an
   IDENTITY launch.

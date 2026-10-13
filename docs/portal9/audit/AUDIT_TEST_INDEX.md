@@ -1030,7 +1030,9 @@ The handler rows are actions, not tests: the check finds the function; the run i
 The tail behind `BOND_READ_RESERVE` measured over 24 CREATE2 layouts (layout 0 = `setUp`'s line, 1–23 = a second line
 under namespace `keccak256(abi.encode("argus.p9.bondtail.layout", i))`), the token on each side of EURC, with
 `tailCost`'s measurement and its 20% rule. Evidence: **[AC-c10]**: green on the Arc fork at `29514cd0` (the reserve
-187,000, `3339d39f`), `--threads 1`, session (ac) (layouts 18–23 after one 60 s wait for an HTTP 429). **12 rows.**
+187,000, `3339d39f`), `--threads 1`, session (ac) (layouts 18–23 after one 60 s wait for an HTTP 429). Re-run at the
+204,000 reserve (R2-C-2, `b41aa913`) in session (ah): every layout unchanged (154,884 / 155,214); layouts 20–23 after one
+60 s wait for an HTTP 429. **12 rows.**
 
 | ID | Test | Kind | Run (from `contracts-portal9/`) | Fails on | Passes on | Source |
 |---|---|---|---|---|---|---|
@@ -1079,7 +1081,8 @@ tests 3 / 3, mutants RS1–RS7 each run alone, all KILLED; **[AD-reqs]** 13 / 13
 M's triage of `round2/CONTRACTS_TOOLING_FINDINGS.md` (2026-10-13, final), session (ag). Evidence: **[AG-r2]** green at
 the commit named (the final run of (ag)); the eventscan's R2E1–R2E10 (`pymutate`, `py-mutants/eventscan-r2.json`) and
 the canary rule's CD1–CD12 (`tools/mutate`, `mutants/canary-devlock.json`) each run alone, all KILLED; the other new
-guards' mutants are in (ag)'s Part 4. R2-C-2 has no row: STOPPED (a `src/` change; DR-C-94). **46 rows.**
+guards' mutants are in (ag)'s Part 4. R2-C-2 has no row here: STOPPED in (ag) (a `src/` change; DR-C-94); its rows are §20
+(session (ah)). **46 rows.**
 
 | ID | Test | Kind | Run (from `contracts-portal9/`) | Fails on | Passes on | Source |
 |---|---|---|---|---|---|---|
@@ -1129,3 +1132,21 @@ guards' mutants are in (ag)'s Part 4. R2-C-2 has no row: STOPPED (a `src/` chang
 | R2-T-8 | `test/deploy/fork/ToolingD1GateFork.t.sol::test_DEPLOY15_approvedConfigHash` | fork | `forge test --match-path test/deploy/fork/ToolingD1GateFork.t.sol --match-test '^test_DEPLOY15_approvedConfigHash\(' --threads 1` | c8def38f (`_standIns` alone exempt) | 45b8eae6 [AG-r2] | DEPLOY-15's production checks; `_standIns`'s refusal of the approval on the Arc fork is asserted in `test_DEPLOY12_*` (the one test that sets REHEARSAL_RPC: `vm.setEnv` is process-wide) |
 | R2-C-3 | `test/vault/ArgusV6VestingVault.t.sol::test_R2_C_3_releasedTotalAcrossPartialReleases` | unit | `forge test --match-path test/vault/ArgusV6VestingVault.t.sol --match-test '^test_R2_C_3_releasedTotalAcrossPartialReleases\('` | not measured (test gap) | 1b8ae73f [AG-r2] | Released.releasedTotal after one tranche, two skipped at once, a releaseMany and the last (= amount) |
 | R2-C-3 | `test/vault/ArgusV6VestingVaultInvariant.t.sol::invariant_R2_C_3_adversarialTokensKeepV1toV4` | invariant | `forge test --match-path test/vault/ArgusV6VestingVaultInvariant.t.sol --match-test '^invariant_R2_C_3_adversarialTokensKeepV1toV4\('` | not measured (test gap) | 1b8ae73f [AG-r2] | V-1..V-4 over a plain, a fee-on-transfer and a freezable token; a frozen token's payable lock reverts the batch (R2-C-1, accepted) |
+
+## 20. R2-C-2: the bond-read reserve 204,000 over two-hop routes (2026-10-13)
+
+M's ruling 2026-10-13 (option A, final): `BOND_READ_RESERVE` 204,000 (`b41aa913`); I-16 covers single-hop and two-hop
+Universal Router routes through a Portal 9 pool, the pool first or last, both token orderings; three or more hops are an
+accepted limit. The two-hop routes run through Arc's USDC/EURC v4 pool; each test measures the tail behind a real read at
+gas limits 450k–1.2M (`_tailAt`, the hook's reserve patched to 60,000 for the measurement) and asserts every limit read and
+reserve ≥ the worst tail + 20%, the reserve read from the contract (`BondReadReserveView`), never a literal. Evidence:
+**[AH-r2c2]**: green on the Arc fork at `7aad7604`, `--threads 1`, session (ah); mutants `bondreserve` BR1, BR2 each run
+alone, KILLED by the two Portal-9-first tests. **5 rows.**
+
+| ID | Test | Kind | Run (from `contracts-portal9/`) | Fails on | Passes on | Source |
+|---|---|---|---|---|---|---|
+| R2-C-2 | `test/fullline/fork/BondReadMultiHop.t.sol::test_fork_BondReadMultiHop_p9First_tokenIsCurrency1` | fork measurement + regression | `ARC_RPC_URL=… forge test --match-path test/fullline/fork/BondReadMultiHop.t.sol --match-test '^test_fork_BondReadMultiHop_p9First_tokenIsCurrency1\(' --threads 1` | mutants BR1 (187,000) and BR2 (203,000), each killed alone | 7aad7604 [AH-r2c2] | the Portal 9 pool first (a sell token → EURC → USDC), token = currency1: worst 169,752 at 450k (the worst two-hop case), 20.17% under 204,000; the margin read from the contract (DR-C-94) |
+| R2-C-2 | `test/fullline/fork/BondReadMultiHop.t.sol::test_fork_BondReadMultiHop_p9First_tokenIsCurrency0` | fork measurement + regression | `ARC_RPC_URL=… forge test --match-path test/fullline/fork/BondReadMultiHop.t.sol --match-test '^test_fork_BondReadMultiHop_p9First_tokenIsCurrency0\(' --threads 1` | mutants BR1 (187,000) and BR2 (203,000), each killed alone | 7aad7604 [AH-r2c2] | the Portal 9 pool first, token = currency0: worst 169,423, 20.4% (DR-C-94) |
+| R2-C-2 | `test/fullline/fork/BondReadMultiHop.t.sol::test_fork_BondReadMultiHop_p9Last_tokenIsCurrency1` | fork measurement + regression | `ARC_RPC_URL=… forge test --match-path test/fullline/fork/BondReadMultiHop.t.sol --match-test '^test_fork_BondReadMultiHop_p9Last_tokenIsCurrency1\(' --threads 1` | not measured (covered by 39%; the reserve at 187,000 still covers it by 27.5%) | 7aad7604 [AH-r2c2] | the Portal 9 pool last (a buy USDC → EURC → token), token = currency1: worst 146,644, 39.1% (DR-C-94) |
+| R2-C-2 | `test/fullline/fork/BondReadMultiHop.t.sol::test_fork_BondReadMultiHop_p9Last_tokenIsCurrency0` | fork measurement + regression | `ARC_RPC_URL=… forge test --match-path test/fullline/fork/BondReadMultiHop.t.sol --match-test '^test_fork_BondReadMultiHop_p9Last_tokenIsCurrency0\(' --threads 1` | not measured (covered by 39%; the reserve at 187,000 still covers it by 27.5%) | 7aad7604 [AH-r2c2] | the Portal 9 pool last, token = currency0: worst 146,351, 39.4% (DR-C-94) |
+| R2-C-2 | `test/fullline/fork/BondReadMultiHop.t.sol::test_fork_BondReadMultiHop_threeHop_p9First_measureOnly` | fork measurement (logged, no margin assertion) | `ARC_RPC_URL=… forge test --match-path test/fullline/fork/BondReadMultiHop.t.sol --match-test '^test_fork_BondReadMultiHop_threeHop_p9First_measureOnly\(' --threads 1` | n/a (records the accepted limit) | 7aad7604 [AH-r2c2] | three hops, token → EURC → USDC → ARGUS (Portal 9 pool first, currency1): worst 223,732 at 500k, 19,732 above 204,000; the accepted 3+ hop limit (spec §15, DR-C-94) |

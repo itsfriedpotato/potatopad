@@ -30,7 +30,7 @@
 | R2-T-8 | Low | A config with `_standIns` skips DEPLOY-15 in forge on the strength of the RPC's own `web3_clientVersion` (`anvil/…`) | `script/Portal9DeployBase.sol:343-351,379` | SCRIPT | no | Fixed `45b8eae6` |
 | R2-T-9 | Low | The eventscan accepts an empty or truncated `eth_getLogs` answer from a rotated or lagging endpoint, and never checks the canary lock's `firstUnlock` | `tools/portal9-eventscan/scan.py:142-151,184-199`; `eventscan.py:694-705` | TOOLING + TEST | no | Fixed `d1722963` |
 | R2-C-1 | Low | `releaseMany` is all-or-nothing: a stranger plants a lock naming a victim with a token that reverts on transfer out, and `releaseMany(locksOf(victim))` reverts | `src/ArgusV6VestingVault.sol:143-147` | DOC (or REDEPLOY) | yes | Accepted (M, 2026-10-13) (decision 3, in the contract; spec R-VV-6 note) |
-| R2-C-2 | Low | The I-16 bond-read reserve (187,000) is measured only for a single-hop Universal Router swap; a multi-hop route's tail after the hook can exceed it | `src/ArgusV6TaxHook.sol:96-103,420-424` | TEST / DOC | no | Measured: **STOPPED** (two-hop worst 169,752; 187,000 covers it by 10.2% < 20%: a `src/` change for M, DR-C-94) |
+| R2-C-2 | Low | The I-16 bond-read reserve (187,000) is measured only for a single-hop Universal Router swap; a multi-hop route's tail after the hook can exceed it | `src/ArgusV6TaxHook.sol:96-103,420-424` | TEST / DOC | no | **Fixed-pending-verify** (M, 2026-10-13, option A: `BOND_READ_RESERVE` 204,000, `b41aa913`; two-hop regressions `7aad7604`; 3+ hops accepted, spec §15; DR-C-94). Was: STOPPED (two-hop worst 169,752; 187,000 covered it by 10.2%) |
 | R2-C-3 | Low | Test gaps: `Released.releasedTotal` is never asserted after a partial release; the vault invariant suite runs only plain tokens | `test/vault/*` | TEST | n/a | Fixed `1b8ae73f` |
 | R2-C-4 | Info | Locks naming a launch's creator can be forged by anyone (`depositor` is the only distinguishing field); the per-beneficiary index can be spammed | `src/ArgusV6VestingVault.sol:96-133` | DOC | n/a | Accepted (M, 2026-10-13) (Info) |
 | R2-C-5 | Info | `correctDexFactoryKind`'s premise ("a wrong kind makes every `markPool` through it revert") holds only for factories that implement one lookup shape | `src/interfaces/IArgusV6LineControl.sol:69-73`, `src/ArgusV6Token.sol:284-293` | DOC | n/a | Accepted (M, 2026-10-13) (Info; the NatSpec is `src/`, unchanged) |
@@ -398,6 +398,10 @@ Suite result: ok. 1 passed; 0 failed; 0 skipped   (max RSS 2.59 GB)
 - Narrow I-16's wording to single-hop routes, or measure a two-hop route in `BondLatchGasSweep`.
 - Tell the site that its multi-hop routes need the 787,000 headroom plus the extra hops.
 
+**Disposition (M, 2026-10-13, option A).** The reserve is 204,000 (`b41aa913`); a two-hop sweep is the regression test
+(`test/fullline/fork/BondReadMultiHop.t.sol`, `7aad7604`); I-16 is narrowed to single-hop and two-hop routes, three or more
+hops accepted (spec §15). The site's headroom becomes 804,000 (600,000 + 204,000). Fixed-pending-verify.
+
 ### R2-C-3 (Low): test-quality gaps on security-relevant vault properties
 
 - `Released.releasedTotal` (`ArgusV6VestingVault.sol:170`) is asserted only by one `expectEmit` on a single full release,
@@ -606,7 +610,7 @@ Every change-log item marked Fixed or Fixed-pending-verify whose fix lives in a 
 - IA1-001 (`TaxHook:261-266`, `LaneExecutor:344-353`).
 - IA3-002, EXEC-01/02/03/05, ESCROW-01.
 - IA2-005 (NatSpec), IA2-007 / CREATOR-07, CREATOR-02.
-- I5 (`QuoteRegistry:40`), I14 / C10 (`TaxHook:103` = 187,000).
+- I5 (`QuoteRegistry:40`), I14 / C10 (`TaxHook:103` = 187,000; 204,000 at `TaxHook:105` since R2-C-2, `b41aa913`).
 - I8d, I9, I11, CREATOR-06 / 09.
 - VV-1.
 
@@ -681,6 +685,12 @@ DR-C-91…DR-C-94 and DR-D-32…DR-D-37.
   the Portal 9 pool last (a buy USDC → EURC → token): worst 146,644. 187,000 covers 169,752 by 10.2%, below the 20% rule
   (it needs ≥ 203,703, i.e. 204,000 rounded up to 1,000). That is a `src/` change (a redeploy): not built; the
   measurement is kept as `R2-C-2_multihop_tail_measurement.patch` beside this file, for M's decision (DR-C-94).
+  **Disposition (M, 2026-10-13, final: option A; session (ah)):** `BOND_READ_RESERVE` 187,000 → **204,000**
+  (`b41aa913`). I-16's guarantee covers single-hop and two-hop Universal Router routes through a Portal 9 pool (the pool
+  first or last, both token orderings); three or more hops are an accepted limit (spec §15; a three-hop route measured
+  223,732, a revert of that swap with no loss of funds). The patch is now the committed `BondReadMultiHop` (`7aad7604`):
+  at 204,000 the worst two-hop tail is 169,752, margin 20.17%, the margin read from the contract; mutants BR1 (187,000)
+  and BR2 (203,000) are each killed alone. **Fixed-pending-verify.**
 - **The rehearsal (session (ag) Part 5)** re-proved the deploy end to end with every changed gate, including this
   file's two attacks (a stranger's 1-wei lock of an unrelated token, a stranger's lock of 1 raw unit of the EURC canary
   token for the Safe) planted after the canary launched: see the session log and runbook §9.
