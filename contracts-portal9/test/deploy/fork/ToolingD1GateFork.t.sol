@@ -514,7 +514,9 @@ contract ToolingD1GateForkTest is Test {
         "Portal9: a rehearsal config (_standIns) runs only on a local anvil fork, never on Arc (Tooling D1 DEPLOY-12; R2-T-8: ";
 
     /// @dev Both rehearsal skips (DEPLOY-12's and DEPLOY-15's) refuse `c` with `why`, for REHEARSAL_RPC unset, the
-    ///      fork's own (keyed, remote) URL, a DNS name, and a loopback port where no node answers.
+    ///      fork's own (keyed, remote) URL, a DNS name, and a loopback port where no node answers. Only
+    ///      `test_DEPLOY12_*` calls it: `vm.setEnv` is process-wide and this suite's tests run in parallel, so one test
+    ///      owns REHEARSAL_RPC.
     function _refusedAsRehearsal(Portal9Cfg memory c, string memory why) internal {
         string[4] memory urls = [
             string(""), vm.envString("ARC_RPC_URL"), "http://127.evil.example:8545", "http://127.0.0.1:1"
@@ -532,7 +534,8 @@ contract ToolingD1GateForkTest is Test {
 
     /// @notice DEPLOY-15: a production config broadcasts only with its approved sha256 (committed: null, so refused);
     ///         a changed config is refused; the rehearsal's `_standIns` config is exempt on a verified local anvil only
-    ///         (audit round 2 R2-T-8: on this Arc fork, `_standIns` alone no longer skips the approval).
+    ///         (audit round 2 R2-T-8: on this Arc fork `_standIns` alone no longer skips the approval; asserted in
+    ///         `test_DEPLOY12_*`, which owns REHEARSAL_RPC).
     function test_DEPLOY15_approvedConfigHash() public {
         Portal9Cfg memory c = _committed();
         vm.expectRevert(
@@ -549,7 +552,7 @@ contract ToolingD1GateForkTest is Test {
             )
         );
         h.requireApproved(ok, string.concat(c.json, " "));
-        c.json = vm.replace(c.json, '"chainId": 5042,', '"_standIns": {},\n  "chainId": 5042,');
-        _refusedAsRehearsal(c, "REHEARSAL_RPC is not http://127.0.0.1:<port>"); // R2-T-8: never exempt on Arc
+        // R2-T-8: `_standIns` is no longer exempt on Arc: `test_DEPLOY12_*` (`_refusedAsRehearsal`) asserts the
+        // approval's refusal too, as the one test that sets REHEARSAL_RPC.
     }
 }

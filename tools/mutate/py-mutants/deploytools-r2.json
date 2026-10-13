@@ -1,0 +1,169 @@
+{
+ "_comment": "Audit round 2 (2026-10-13): one mutant per new deploy-tool guard (R2-T-3 prewire and broadcast gating, R2-T-4 loopback, R2-T-5 redaction, R2-T-6 the audited broadcaster, R2-T-7 verify_batch). Killed by tools/deploy-config/test_*.py.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/deploy-config",
+  "-p",
+  "test_*.py"
+ ],
+ "mutants": [
+  {
+   "id": "R2D1",
+   "file": "tools/deploy-config/rpc.py",
+   "find": "        return ip in ipaddress.ip_network(\"127.0.0.0/8\")",
+   "replace": "        return True",
+   "desc": "R2-T-4: any IPv4 literal is loopback"
+  },
+  {
+   "id": "R2D2",
+   "file": "tools/deploy-config/rpc.py",
+   "find": "    return ip == ipaddress.ip_address(\"::1\")",
+   "replace": "    return True",
+   "desc": "R2-T-4: any IPv6 literal is loopback"
+  },
+  {
+   "id": "R2D3",
+   "file": "tools/deploy-config/rpc.py",
+   "find": "    except ValueError:\n        return False\n    if ip.version == 4:",
+   "replace": "    except ValueError:\n        return host_of(url).startswith(\"127.\")\n    if ip.version == 4:",
+   "desc": "R2-T-4: a host name starting with 127. is loopback again"
+  },
+  {
+   "id": "R2D4",
+   "file": "tools/portal9-deploy",
+   "find": "    return URL_RE.sub(lambda m: redact(m.group(0)), text or \"\")",
+   "replace": "    return text or \"\"",
+   "desc": "R2-T-5: scrub redacts nothing"
+  },
+  {
+   "id": "R2D5",
+   "file": "tools/portal9-deploy",
+   "find": "        sys.stderr.write(scrub(p.stdout[-4000:] + p.stderr[-4000:]))",
+   "replace": "        sys.stderr.write(p.stdout[-4000:] + p.stderr[-4000:])",
+   "desc": "R2-T-5: forge's echoed output keeps the keyed URL"
+  },
+  {
+   "id": "R2D6",
+   "file": "tools/portal9-deploy",
+   "find": "        sys.exit(f\"portal9-deploy: `{scrub(' '.join(cmd))}` failed (exit {p.returncode})\")",
+   "replace": "        sys.exit(f\"portal9-deploy: `{' '.join(cmd)}` failed (exit {p.returncode})\")",
+   "desc": "R2-T-5: the failed command line keeps the keyed URL"
+  },
+  {
+   "id": "R2D7",
+   "file": "tools/portal9-deploy",
+   "find": "            raise SystemExit(scrub(e.code)) from None",
+   "replace": "            raise SystemExit(e.code) from None",
+   "desc": "R2-T-5: an exit message keeps a keyed URL"
+  },
+  {
+   "id": "R2D8",
+   "file": "tools/portal9-broadcast",
+   "find": "            out.write(pd.scrub(line))",
+   "replace": "            out.write(line)",
+   "desc": "R2-T-5: the broadcaster streams forge's output unredacted"
+  },
+  {
+   "id": "R2D9",
+   "file": "tools/portal9-deploy",
+   "find": "                 \"tools/portal9-broadcast\", \"tools/deploy-config\"]",
+   "replace": "                 \"tools/deploy-config\"]",
+   "desc": "R2-T-6: the broadcaster is not an audited path"
+  },
+  {
+   "id": "R2D10",
+   "file": "tools/portal9-deploy",
+   "find": "    build, read-only).\"\"\"\n    require_predictions_current()\n",
+   "replace": "    build, read-only).\"\"\"\n",
+   "desc": "R2-T-3: prewire does not recompute the predictions"
+  },
+  {
+   "id": "R2D11",
+   "file": "tools/portal9-deploy",
+   "find": "    if \"Portal9 pre-wire check passed\" not in out:",
+   "replace": "    if False:",
+   "desc": "R2-T-3: prewire passes without the forge check's pass line"
+  },
+  {
+   "id": "R2D12",
+   "file": "tools/portal9-broadcast",
+   "find": "            pd.require_prewire(a.rpc_url)",
+   "replace": "            pass",
+   "desc": "R2-T-3: stage-b broadcasts without the pre-wire check"
+  },
+  {
+   "id": "R2D13",
+   "file": "tools/portal9-broadcast",
+   "find": "        elif a.step != \"stage-a\":  # R2-T-3: every canary step reads the line from the predicted file too\n            pd.require_predictions_current()",
+   "replace": "        elif a.step != \"stage-a\":  # R2-T-3: every canary step reads the line from the predicted file too\n            pass",
+   "desc": "R2-T-3: a canary step runs on an unchecked predicted file"
+  },
+  {
+   "id": "R2D14",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if str(t.get(\"value\")) != \"0\":",
+   "replace": "        if False:",
+   "desc": "R2-T-7: a call with value passes"
+  },
+  {
+   "id": "R2D15",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if to not in static:",
+   "replace": "        if False:",
+   "desc": "R2-T-7: an unknown target passes"
+  },
+  {
+   "id": "R2D16",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "            if dynamic_target(rpc, predicted, to) is None:",
+   "replace": "            if False:",
+   "desc": "R2-T-7: an unknown target passes on chain"
+  },
+  {
+   "id": "R2D17",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if len(r) == 32 and int.from_bytes(r, \"big\") == 1:",
+   "replace": "        if len(r) == 32:",
+   "desc": "R2-T-7: isBasket false is read as a basket"
+  },
+  {
+   "id": "R2D18",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if len(rec) >= 64 and lo(\"0x\" + rec[44:64].hex()) == lo(to) and not int.from_bytes(rec[32:44], \"big\"):",
+   "replace": "        if len(rec) >= 64:",
+   "desc": "R2-T-7: an escrow is accepted without the Portal's record naming it"
+  },
+  {
+   "id": "R2D19",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if rpc is not None and len(rpc.call(\"eth_getCode\", [t[\"to\"], \"latest\"], cache=False) or \"0x\") <= 2:",
+   "replace": "        if False:",
+   "desc": "R2-T-7: a target without code passes"
+  },
+  {
+   "id": "R2D20",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    if lo(multisend) != lo(multisend_call_only()):",
+   "replace": "    if False:",
+   "desc": "R2-T-7: another MultiSend is accepted"
+  },
+  {
+   "id": "R2D21",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "        if got != MULTISEND_CODE_HASH:",
+   "replace": "        if False:",
+   "desc": "R2-T-7: the MultiSend's code hash is not checked"
+  },
+  {
+   "id": "R2D22",
+   "file": "tools/deploy-config/verify_batch.py",
+   "find": "    if not a.rpc_url:  # R2-T-7 (decision): no verification without the chain",
+   "replace": "    if False:  # R2-T-7 (decision): no verification without the chain",
+   "desc": "R2-T-7: verify runs (and could pass) offline"
+  }
+ ]
+}

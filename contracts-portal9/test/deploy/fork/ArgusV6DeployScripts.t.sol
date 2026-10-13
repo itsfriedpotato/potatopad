@@ -764,6 +764,13 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
             bytes("Portal9: the predicted vesting vault is not a vault of the Safe (no code, or sweeper() is not addresses.safe; R2-T-3)")
         );
         h.requireVaultBeforeWire(cfg, l);
+        // 6. The same runtime with another CBOR metadata tail (what the linked build's vault looks like to stage B):
+        //    stage B's guard compares without the tail and accepts it; the plain build's exact code hash does not.
+        bytes memory other = bytes.concat(code);
+        other[other.length - 3] = other[other.length - 3] ^ 0x01; // inside the tail (the solc version / ipfs bytes)
+        vm.etch(l.vestingVault, other);
+        h.requireVaultBeforeWire(cfg, l);
+        assertEq(h.preWire(cfg, l), 1, "the exact code hash still tells the tails apart");
         vm.etch(l.vestingVault, code);
         assertEq(h.preWire(cfg, l), 0, "every tamper undone: passes again");
     }

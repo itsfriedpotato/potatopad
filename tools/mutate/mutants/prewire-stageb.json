@@ -1,0 +1,27 @@
+{
+ "contract": "Audit round 2 R2-T-3 (2026-10-13): stage B's own vault check before the wire (script/Portal9PortalStage.sol `_requireVaultBeforeWire`, `_withoutMetadata`). Killed by the heavy deploy-scripts fork file.",
+ "file": "script/Portal9PortalStage.sol",
+ "tests": [
+  "test/deploy/fork/ArgusV6DeployScripts.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "VB1",
+   "desc": "R2-T-3: a vault slot without code or with another sweeper passes stage B's first check",
+   "find": "            v.code.length > 0 && ok && r.length == 32 && abi.decode(r, (address)) == c.safe,",
+   "replace": "            true,"
+  },
+  {
+   "id": "VB2",
+   "desc": "R2-T-3: the vault's runtime is not compared in stage B",
+   "find": "            keccak256(_withoutMetadata(v.code)) == keccak256(_withoutMetadata(want)),",
+   "replace": "            true,"
+  },
+  {
+   "id": "VB3",
+   "desc": "R2-T-3: the CBOR tail is not stripped (the linked build's vault would be refused)",
+   "find": "        out = new bytes(code.length - n - 2);",
+   "replace": "        out = new bytes(code.length);"
+  }
+ ]
+}
