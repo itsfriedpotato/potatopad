@@ -17,37 +17,40 @@ R2-K-14); scratch tests ran on the in-process `SimChain` and were deleted.
 
 ## Summary
 
-| ID | Severity | Title | Location | Fix class | Proven |
-|---|---|---|---|---|---|
-| R2-K-1 | Medium | C9 drops a `ProtocolFeeUpdated` on a pool recorded after the scan, for good | `keeper/src/modules/p9/monitor.ts:425-431` | KEEPER, TEST | yes (test) |
-| R2-K-2 | Medium | No alert on `ProtocolFeeControllerUpdated`, which D-1 requires; the record says "not asked" | `monitor.ts:44`, `:424`; `DISCLOSURES.md:36-37` | KEEPER, DOC | yes (file:line) |
-| R2-K-3 | Medium | With P8 OFF, or before the first P9 launch, no Portal 8 pool is watched, silently | `monitor.ts:59`; `crank.ts:80`; `monitor-runner.ts:22` | KEEPER, DOC | yes (test + file:line) |
-| R2-K-4 | Low | KEEP-75 re-replaces a switched-off module's cancel every `dropMs` (3 needless bumps) | `keeper/src/core/sender/index.ts:806`, `:832-837` | KEEPER, TEST | yes (test) |
-| R2-K-5 | Low | KEEP-75 cancels on any `false` gate, incl. `p8LiveGate`'s config-read failure | `keeper/src/modules/p8/operations.ts:11-17`; `sender/index.ts:802` | KEEPER | no (reading) |
-| R2-K-6 | Low | DR-K-13 "alert at every use" is a store refresh, not a page; holder-only never settles | `simulation.ts:28-32`; `crank.ts:261`; HANDOFF | DOC, KEEPER | yes (file:line) |
-| R2-K-7 | Low | KEEP-34 `behind` uses a per-endpoint head that can be stale; a real revert can end as `AllEndpointsFailed` | `keeper/src/core/rpc/pool.ts:388`, `:413-416` | KEEPER, TEST | no |
-| R2-K-8 | Low | HANDOFF row B still describes the deleted `abi-delta.ts` as current | `keeper/HANDOFF.md` follow-up table | DOC | yes |
-| R2-K-9 | Low | Tests that would not catch a broken C9 / KEEP-75 / DR-K-13 property | `test/c9-protocol-fee.test.ts`, `test/p9-sender.test.ts`, `test/fallback-dr-k-13.test.ts` | TEST | yes |
-| R2-K-10 | Info | Rehearsal guard is loopback-anvil only; its raws are valid chain-5042 transactions | `keeper/scripts/rehearse-p9.ts:24-62` | DOC | yes |
-| R2-K-11 | Info | Secrets: nothing logs, persists or sends a key or keyed URL | `scripts/p8-protocol-fees.ts:44-50` | — | yes |
-| R2-K-12 | Info | KEEP-35 residual: simulation runs up to 1 s ahead on Arc | `keeper/src/core/rpc/simulate.ts:22` | DOC | yes |
-| R2-K-13 | Info | Suite leaves `gk2-*` dirs in `$TMPDIR` (cause: `Rig.close()` never removes them) | `keeper/test/fakes/rig.ts:32`, `:74`, `:126-137` | TEST | yes |
-| R2-K-14 | Info | The test suite itself spawns loopback anvil | `keeper/test/fakes/anvil.ts:52-55` | DOC | yes |
-| R2-S-1 | Medium | Badge "still locked = `amount − released`" counts vested, releasable tokens as locked | spec `:324`, `:336-337` | SPEC | yes (file:line) |
-| R2-S-2 | Medium | Wrong selector for `IdentityLaunchNotTakeoverEligible(address)`: `0xda817e19` → `0x6500431a` | `APPENDIX_A_ERRORS.md:62` | SPEC | yes (hash) |
-| R2-S-3 | Medium | §7 misses PR #144's always-shown "No base or pool fee" copy, false with D-1 | `[SITE] ark-web/lib/portal9TradeCopy.ts:11-12` | SPEC | yes (file:line) |
-| R2-S-4 | Medium | §7 misses PR #144's token page showing the full opening-buy output as the recipient's | `[SITE] ark-web/app/portal9/token/[address]/page.tsx:268-271` | SPEC | yes (file:line) |
-| R2-S-5 | Medium | D-1 promises "Argus monitors … Portal 9 and Portal 8 pools"; the keeper does not fully (R2-K-1..3) | spec §4 quote; keeper | KEEPER, SPEC | yes (tests) |
-| R2-S-6 | Low | §4/§5 tell the site to call `PoolManager.getSlot0`, which does not exist (StateView / extsload) | spec `:582`, `:622` | SPEC | yes |
-| R2-S-7 | Low | `checkSchedule` said to apply "exactly the limits below", which include amount ≥ count | spec `:129`, `:158` | SPEC | yes |
-| R2-S-8 | Low | Vault errors miscounted (14 vs 15/17); `SafeERC20FailedOperation(address)` `0x5274afe7` missing | spec `:220`; Appendix A.2 | SPEC | yes |
-| R2-S-9 | Low | Appendix B.1's "plain tuple selector" `0xd757df6e` is the old struct's; now `0xada931b5` | `APPENDIX_B_PR144_LOGIC.md:14` | SPEC | yes (hash) |
-| R2-S-10 | Low | §4's facts are stale (C9 history scan of 2026-10-12); the D-1 quote itself is still verbatim | spec `:538-539` | SPEC | yes |
-| R2-S-11 | Info | Statements overtaken by later commits (anvil predicted file, G5 text, line cites) | spec `:8-9`, `:194-195`, `:596-598`, `:681` | SPEC | yes |
-| R2-S-12 | Info | §7 citations incomplete (X1, X5 effect, `DexFactoryKindCorrected`) | spec §7 | SPEC | yes |
-| R2-S-13 | Info | "Next unlock" copy does not say a vested tranche stays in the vault until someone calls `release` | spec §2.2 | SPEC | no (wording) |
+| ID | Severity | Title | Location | Fix class | Proven | Disposition |
+|---|---|---|---|---|---|---|
+| R2-K-1 | Medium | C9 drops a `ProtocolFeeUpdated` on a pool recorded after the scan, for good | `keeper/src/modules/p9/monitor.ts:425-431` | KEEPER, TEST | yes (test) | **Fixed** `fd0ed239`: kept unknown-pool updates announced on discovery; slot0 fee read at discovery (test: the proof inverted) |
+| R2-K-2 | Medium | No alert on `ProtocolFeeControllerUpdated`, which D-1 requires; the record says "not asked" | `monitor.ts:44`, `:424`; `DISCLOSURES.md:36-37` | KEEPER, DOC | yes (file:line) | **Fixed** `fd0ed239`: critical `v4-protocol-fee-controller`; FOLLOWUP corrected |
+| R2-K-3 | Medium | With P8 OFF, or before the first P9 launch, no Portal 8 pool is watched, silently | `monitor.ts:59`; `crank.ts:80`; `monitor-runner.ts:22` | KEEPER, DOC | yes (test + file:line) | **Fixed** `fd0ed239`: C9 before the population check; read-only P8 discovery when P8 is OFF; `c9-watch` / `/status c9`; `c9:p8-unwatched` |
+| R2-K-4 | Low | KEEP-75 re-replaces a switched-off module's cancel every `dropMs` (3 needless bumps) | `keeper/src/core/sender/index.ts:806`, `:832-837` | KEEPER, TEST | yes (test) | **Fixed** `32030582`: one cancel per nonce, normal schedule, ceiling honoured (test: the proof inverted) |
+| R2-K-5 | Low | KEEP-75 cancels on any `false` gate, incl. `p8LiveGate`'s config-read failure | `keeper/src/modules/p8/operations.ts:11-17`; `sender/index.ts:802` | KEEPER | no (reading) | **Fixed** `32030582`: cancel only on send.json's own `false`; failed read alerts, row left alone |
+| R2-K-6 | Low | DR-K-13 "alert at every use" is a store refresh, not a page; holder-only never settles | `simulation.ts:28-32`; `crank.ts:261`; HANDOFF | DOC, KEEPER | yes (file:line) | **Fixed** `32030582` (M, decision 2): page at first use, hourly while used; recovery in every setup |
+| R2-K-7 | Low | KEEP-34 `behind` uses a per-endpoint head that can be stale; a real revert can end as `AllEndpointsFailed` | `keeper/src/core/rpc/pool.ts:388`, `:413-416` | KEEPER, TEST | no | **Fixed** `32030582`: fresh head read before `behind` (test) |
+| R2-K-8 | Low | HANDOFF row B still describes the deleted `abi-delta.ts` as current | `keeper/HANDOFF.md` follow-up table | DOC | yes | **Fixed** (HANDOFF row B; this commit) |
+| R2-K-9 | Low | Tests that would not catch a broken C9 / KEEP-75 / DR-K-13 property | `test/c9-protocol-fee.test.ts`, `test/p9-sender.test.ts`, `test/fallback-dr-k-13.test.ts` | TEST | yes | **Fixed** `fd0ed239`, `32030582`: property tests, mutation-checked |
+| R2-K-10 | Info | Rehearsal guard is loopback-anvil only; its raws are valid chain-5042 transactions | `keeper/scripts/rehearse-p9.ts:24-62` | DOC | yes | **Accepted** (M, 2026-10-13); HANDOFF note |
+| R2-K-11 | Info | Secrets: nothing logs, persists or sends a key or keyed URL | `scripts/p8-protocol-fees.ts:44-50` | — | yes | **Accepted** (M, 2026-10-13) |
+| R2-K-12 | Info | KEEP-35 residual: simulation runs up to 1 s ahead on Arc | `keeper/src/core/rpc/simulate.ts:22` | DOC | yes | **Accepted** (M, 2026-10-13); HANDOFF line |
+| R2-K-13 | Info | Suite leaves `gk2-*` dirs in `$TMPDIR` (cause: `Rig.close()` never removes them) | `keeper/test/fakes/rig.ts:32`, `:74`, `:126-137` | TEST | yes | **Fixed** `32030582`: dirs removed at exit; 9,031 stale `gk2-*` removed |
+| R2-K-14 | Info | The test suite itself spawns loopback anvil | `keeper/test/fakes/anvil.ts:52-55` | DOC | yes | **Fixed** `32030582`: private anvil HOME; `~/.foundry/anvil/tmp` 40 → 40 around a full run |
+| R2-S-1 | Medium | Badge "still locked = `amount − released`" counts vested, releasable tokens as locked | spec `:324`, `:336-337` | SPEC | yes (file:line) | (site spec, below) |
+| R2-S-2 | Medium | Wrong selector for `IdentityLaunchNotTakeoverEligible(address)`: `0xda817e19` → `0x6500431a` | `APPENDIX_A_ERRORS.md:62` | SPEC | yes (hash) | (site spec, below) |
+| R2-S-3 | Medium | §7 misses PR #144's always-shown "No base or pool fee" copy, false with D-1 | `[SITE] ark-web/lib/portal9TradeCopy.ts:11-12` | SPEC | yes (file:line) | (site spec, below) |
+| R2-S-4 | Medium | §7 misses PR #144's token page showing the full opening-buy output as the recipient's | `[SITE] ark-web/app/portal9/token/[address]/page.tsx:268-271` | SPEC | yes (file:line) | (site spec, below) |
+| R2-S-5 | Medium | D-1 promises "Argus monitors … Portal 9 and Portal 8 pools"; the keeper does not fully (R2-K-1..3) | spec §4 quote; keeper | KEEPER, SPEC | yes (tests) | (site spec, below) |
+| R2-S-6 | Low | §4/§5 tell the site to call `PoolManager.getSlot0`, which does not exist (StateView / extsload) | spec `:582`, `:622` | SPEC | yes | (site spec, below) |
+| R2-S-7 | Low | `checkSchedule` said to apply "exactly the limits below", which include amount ≥ count | spec `:129`, `:158` | SPEC | yes | (site spec, below) |
+| R2-S-8 | Low | Vault errors miscounted (14 vs 15/17); `SafeERC20FailedOperation(address)` `0x5274afe7` missing | spec `:220`; Appendix A.2 | SPEC | yes | (site spec, below) |
+| R2-S-9 | Low | Appendix B.1's "plain tuple selector" `0xd757df6e` is the old struct's; now `0xada931b5` | `APPENDIX_B_PR144_LOGIC.md:14` | SPEC | yes (hash) | (site spec, below) |
+| R2-S-10 | Low | §4's facts are stale (C9 history scan of 2026-10-12); the D-1 quote itself is still verbatim | spec `:538-539` | SPEC | yes | (site spec, below) |
+| R2-S-11 | Info | Statements overtaken by later commits (anvil predicted file, G5 text, line cites) | spec `:8-9`, `:194-195`, `:596-598`, `:681` | SPEC | yes | (site spec, below) |
+| R2-S-12 | Info | §7 citations incomplete (X1, X5 effect, `DexFactoryKindCorrected`) | spec §7 | SPEC | yes | (site spec, below) |
+| R2-S-13 | Info | "Next unlock" copy does not say a vested tranche stays in the vault until someone calls `release` | spec §2.2 | SPEC | no (wording) | (site spec, below) |
 
 **Counts:** Critical 0, High 0, Medium 8 (keeper 3, site 5), Low 11 (keeper 6, site 5), Info 8 (keeper 5, site 3).
+
+**Disposition** (added 2026-10-13 by the fix window, per M's triage of 2026-10-13; this file's findings text is
+unchanged). Keeper detail: `keeper/docs/FOLLOWUP_2026-10-12.md` "Audit round 2 fixes"; site spec: PR #153.
 
 ## Part 1: the keeper (PR #152)
 

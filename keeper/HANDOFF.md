@@ -19,7 +19,7 @@ names its config switch and default; items with no switch are always on.
 | 3 | ~~Every `LockDeferred`, and any `lockPending > 0`, alerts (`lock-deferred:<token>`, `lock-pending:<token>`).~~ **RETIRED 2026-10-12 (Keeper follow-up Part A):** the LOCK lane is gone from Portal 9 (LANE_REMOVAL.md); there is no `lockPending`, `LockDeferred` or `retryLock`. A `lock-*` alert left firing by an older build is resolved at startup. | — | — |
 | 4 | Dividend pushes follow the holder **policy** (`holderFile` → `policy.p9`), not the mere presence of a `holderFile`. | holder policy `p9` (existing) | crank pushes P9 dividends unless the holder service owns them (`p9: true`). |
 | 5 | `wallet-low` fires below the cost of one send at the gas ceiling (`maxGas × maxGasPriceWei`, in native wei), not a fixed $5. | none (always on) | n/a — threshold tracks the ceiling; no alert when not sending. |
-| 6 | `eth_simulateV1` unsupported → fall back to `eth_call` (spec §8.4) with a CRITICAL `rpc:simulate-fallback`; other simulateV1 errors raise `rpc:simulate-error` instead of per-launch warns. **Tightened 2026-10-12 (follow-up Part D, DR-K-13):** alerted at each use before the call, hourly repeat, announced return. | none (automatic fallback) | fallback engages only when no endpoint serves `eth_simulateV1`. |
+| 6 | `eth_simulateV1` unsupported → fall back to `eth_call` (spec §8.4) with a CRITICAL `rpc:simulate-fallback`; other simulateV1 errors raise `rpc:simulate-error` instead of per-launch warns. **Tightened 2026-10-12 (follow-up Part D, DR-K-13); delivery per M 2026-10-13 (decision 2, R2-K-6):** each use refreshes the alert before the call; paged at the first use, then hourly while uses continue; the return is announced from any process setup. | none (automatic fallback) | fallback engages only when no endpoint serves `eth_simulateV1`. |
 | 7 | Silent stops made loud: bootstrap `SEND=0` alerts to Telegram at startup and each check; a misconfigured webhook raises `alert-channel-down` (critical, on /healthz) instead of crashing a monitor-only crank. | none (always on) | n/a — alerts go to the configured Telegram/Discord webhook. |
 | 8 | Gas price above the ceiling alerts after a bounded time (`gas-over-ceiling`), sampled every observe pass — not only via the 15-min send-idle. | none (always on) | `GAS_OVER_CEILING_MS` = 5 min sustained. |
 | 9 | RPC failover without the per-minute re-probe storm: a fully-measured endpoint that only lacks a method is re-probed at most every 10 min, not every 60 s. | none (always on) | `REPROBE_UNSUPPORTED_MS` = 10 min. |
@@ -38,18 +38,40 @@ file and every KEEP item: [`docs/FOLLOWUP_2026-10-12.md`](docs/FOLLOWUP_2026-10-
 | Part | What changed | Config / defaults |
 |---|---|---|
 | A | **LOCK lane removed** (LANE_REMOVAL.md §6): BUY budget = `laneBudget(BURN)`; `bucketState` 4-tuple; lane 4 never read; `retryLock`, `lockPending`, `LockDeferred` and the `lock-pending:*` / `lock-deferred:*` alerts gone (D1 item 3 retired; a leftover `lock-*` alert is resolved at startup); status lanes are creator, burn, dividends, liquidity, treasury; soak mocks follow. `rehearse-p9.ts` refuses a pre-V5 `lockVault`; the vault is `line.VestingVault`. | none |
-| B | **Contract surface at `dfbe2b19`** as hand-written ABI deltas (`src/modules/p9/abi-delta.ts`) over the untouched vendored JSON: Portal `launch` 0x5c093a86 / `launchWithPermit` 0x4ec8cc7f (`DevLock` in `LaunchParams`), `Launched`/`previewTerms` with `uint16[4]`, `wire`/`Wired` (`vestingVault`), `BadDevLock`, `DevLockWithoutBuy`, `DuplicateWiredAddress`; Escrow `alloc`/`bind`/`Bound`; LaneExecutor; LineControl kind correction; TakeoverDesk `IdentityLaunchNotTakeoverEligible`; new **VestingVault** ABI (`Locked`, `Released`, `SurplusSwept`, errors, views). Simulation revert text now names the custom error. **No vault release job** (design §F.3: later, opt-in). | none |
-| C | **C9 monitoring:** critical `v4-protocol-fee:<poolId>` on any `ProtocolFeeUpdated` for a Portal 9 or Portal 8 pool the keeper knows (monitor stream on the PoolManager, reorg-checked). Read-only report `scripts/p8-protocol-fees.ts`; 2026-10-12: **6,227 Portal 8 pools, all protocol fee 0** (`docs/p8-protocol-fee-2026-10-12.json`). | none |
-| D | **§8.4 / DR-K-13:** the `eth_call` fallback only as an alerted degraded mode: critical `rpc:simulate-fallback` raised at each use by any process before the call (no alert sink = no fallback), repeated at least hourly, resolved only when served and unused for 5 min, return announced (`rpc:simulate-restored`). | none |
-| E | **KEEP-5, 32, 34, 35, 36, 75 fixed** (`PORTAL9_AUDIT_FINDINGS.md`): aggregate3 inner failures refused at the final gas; a bump whose re-check cannot run rebroadcasts the same raw with `stuck`; a lagging endpoint's data-less -32000 fails over; one `eth_simulateV1` request shape with an explicit timestamp; `findFirst` and multicall honour the RPC deadline; a switched-off module's pending row is cancelled (`module-off-cancel:*`) instead of wedging the lane. | new Lane dep `cancelGate` (wired in crank and holder; no config) |
+| B | **Contract surface: vendored at `96fb5094`** (`abi/p9/`, 12 ABIs, `PINS.json` 486 pins; `59143672` has the same `contracts-portal9/`). Until 2026-10-13 it was hand-written deltas over the older vendored JSON; `abi-delta.ts` was deleted in `0af3de4f` (R2-K-8). It covers: Portal `launch` 0x5c093a86 / `launchWithPermit` 0x4ec8cc7f (`DevLock` in `LaunchParams`), `Launched`/`previewTerms` with `uint16[4]`, `wire`/`Wired` (`vestingVault`), `BadDevLock`, `DevLockWithoutBuy`, `DuplicateWiredAddress`; Escrow `alloc`/`bind`/`Bound`; LaneExecutor; LineControl kind correction; TakeoverDesk `IdentityLaunchNotTakeoverEligible`; new **VestingVault** ABI (`Locked`, `Released`, `SurplusSwept`, errors, views). Simulation revert text now names the custom error. **No vault release job** (design §F.3: later, opt-in). | none |
+| C | **C9 monitoring:** critical `v4-protocol-fee:<poolId>` on any `ProtocolFeeUpdated` for a Portal 9 or Portal 8 pool the keeper knows (monitor stream on the PoolManager, reorg-checked). **Audit round 2 (2026-10-13):** an update on a pool not known yet is kept and announced once the pool is recorded, and every newly known pool's current fee is read from slot0 (`extsload`) and alerted if non-zero (R2-K-1); critical `v4-protocol-fee-controller` on `ProtocolFeeControllerUpdated` (R2-K-2); the step runs before any Portal 9 launch exists and Portal 8 pools are discovered read-only when the P8 module is OFF (from `p8.yaml` params), the watched sets and counts are logged at startup (`c9-watch`) and shown on `/status` (`c9`), a missing Portal 8 source is the critical `c9:p8-unwatched` (R2-K-3). Read-only report `scripts/p8-protocol-fees.ts`; 2026-10-12: **6,227 Portal 8 pools, all protocol fee 0** (`docs/p8-protocol-fee-2026-10-12.json`). | none |
+| D | **§8.4 / DR-K-13:** the `eth_call` fallback only as an alerted degraded mode: every use by any process refreshes the critical `rpc:simulate-fallback` before the call (no alert sink = no fallback). **Delivery (M, 2026-10-13, decision 2; R2-K-6):** paged at the first use, then hourly while uses continue (no page while nothing uses it); resolved only when served and unused for 5 min, by the crank's alert job in every setup (holder-only P9 included) and by the holder; return announced (`rpc:simulate-restored`). | none |
+| E | **KEEP-5, 32, 34, 35, 36, 75 fixed** (`PORTAL9_AUDIT_FINDINGS.md`): aggregate3 inner failures refused at the final gas; a bump whose re-check cannot run rebroadcasts the same raw with `stuck`; a lagging endpoint's data-less -32000 fails over; one `eth_simulateV1` request shape with an explicit timestamp; `findFirst` and multicall honour the RPC deadline; a switched-off module's pending row is cancelled (`module-off-cancel:*`) instead of wedging the lane. **Audit round 2:** one cancel per nonce, which then follows the normal rebroadcast rules within the fee ceiling (R2-K-4); only send.json's own `false` for the module cancels, a closed derived gate or an unreadable send.json leaves the row alone (`module-switch-unread:*`) (R2-K-5); KEEP-34's "behind" rests on a fresh head (R2-K-7). | new Lane deps `cancelGate`, `switchedOff` (wired in crank and holder; no config) |
 
 New alert keys: `v4-protocol-fee:<poolId>` (critical, event), `p9:monitor-error:v4-protocol-fee` (warn),
-`rpc:simulate-restored` (info, event), `module-off-cancel:<chain>:<wallet>:<nonce>` (warn, event); retired:
-`lock-pending:*`, `lock-deferred:*`. No new config keys or environment variables.
+`rpc:simulate-restored` (info, event), `module-off-cancel:<chain>:<wallet>:<nonce>` (warn, event); audit round 2:
+`v4-protocol-fee-controller` (critical, event), `c9:p8-unwatched` (critical), `c9:p8-census-incomplete` (warn, after
+1 h), `module-switch-unread:<chain>:<wallet>` (warn); retired: `lock-pending:*`, `lock-deferred:*`. No new config keys
+or environment variables; `/status` gains `c9`.
+
+### Audit round 2 fixes (2026-10-13)
+
+Findings: `docs/portal9/audit/round2/KEEPER_SITE_FINDINGS.md` (its Disposition column); record:
+[`docs/FOLLOWUP_2026-10-12.md`](docs/FOLLOWUP_2026-10-12.md) "Audit round 2 fixes". Operator-facing changes:
+
+- **Portal 8 in the C9 watch needs `p8.yaml` with `params.portal` and `params.fromBlock`, in any mode.** With
+  `mode: OFF` the crank runs read-only Portal 8 discovery (no escrow reads, plans or sends) only to know the pools;
+  without those params the critical `c9:p8-unwatched` fires and the startup line `c9-watch` is an error line. The first
+  read-only census reads every Portal 8 launch once (the same reads as the P8 module's discovery).
+- C9 runs inside the P9 monitor: with the P9 module OFF nothing is watched, and the startup line and `/status` `c9`
+  say so (`watching: false`).
+- Newly known pools are fee-read 1,000 per monitor pass (`extsload(bytes32[])`, 100 slots per call); `/status`
+  `c9.feeRead.pending` shows how many are left.
+- KEEP-35 residual (R2-K-12, accepted): P9 simulations run with the block time = parent + 1 s, the minimum geth
+  accepts; Arc's ~0.5 s blocks mean time-based logic (bucket refill, vesting) can prove up to 1 s early and skip on chain.
+- The rehearsal (R2-K-10, accepted) signs with anvil's public account 0 under chain id 5042: keep rehearsal databases
+  private (their raws are valid Arc transactions should that address ever hold gas there).
+- The test suite starts its own loopback anvils (R2-K-14), each with a private temporary HOME removed on exit, and
+  removes its temp directories at exit (R2-K-13).
 
 ### The post-regeneration step (a short final step, after the contracts' regeneration window)
 
-**DONE 2026-10-13** at VCOMMIT `96fb5094332cd765c99181beb6fe8e4e8c6467db` (`0af3de4f`: 12 vendored ABIs, 486 pins, `abi-delta.ts` deleted; the one delta difference, `bucketState`'s output names, ruled cosmetic: the vendored ABI wins). Then `994ddf95`: the rehearsal driver takes its launch count from the deploy config (nine canary launches), and the keeper rehearsal fixture was regenerated with it on `portal9/vesting-vault` (`37d41ef4`; 9 / 9 cranked, every duty proved). Record: [`docs/FOLLOWUP_2026-10-12.md`](docs/FOLLOWUP_2026-10-12.md) "Post-regeneration window". The steps as they were specified:
+**DONE 2026-10-13** at VCOMMIT `96fb5094332cd765c99181beb6fe8e4e8c6467db` (`0af3de4f`: 12 vendored ABIs, 486 pins, `abi-delta.ts` deleted; the one delta difference, `bucketState`'s output names, ruled cosmetic: the vendored ABI wins). Then `994ddf95`: the rehearsal driver takes its launch count from the deploy config (nine canary launches), and the keeper rehearsal fixture was regenerated with it on `portal9/vesting-vault` (`37d41ef4`; 9 / 9 cranked, every duty proved). Record: [`docs/FOLLOWUP_2026-10-12.md`](docs/FOLLOWUP_2026-10-12.md) "Post-regeneration window". The steps as they were specified (**historical, all done**: `abi-delta.ts` no longer exists and the pin count is 486, not 464; R2-K-8):
 
 It regenerates, from the regenerated `contracts-portal9/out` (the frozen build, 0.8.26,
 via-IR, 200 runs) at the regeneration commit:
@@ -255,7 +277,8 @@ shared; the URL with its token is never printed. Exit 1 with `error.name: "AllEn
 
 With neither, P9 runs in **degraded mode** on the `eth_call` fallback (D1 item 6; DR-K-13, M 2026-10-12: allowed ONLY
 as a degraded mode with a critical alert, never normal operation): the critical `rpc:simulate-fallback` is raised at
-the first fallback use, before the call, by whichever process uses it, and repeats at least hourly while it fires.
+the first fallback use, before the call, by whichever process uses it, and paged then; every later use refreshes it, and
+it is paged again hourly while uses continue (M, 2026-10-13, decision 2), not while nothing uses it.
 Sends are then gated on a non-reverting `eth_call`, not on proven logs. It resolves by itself once an endpoint serves
 the method and no process has used the fallback for 5 min, and `rpc:simulate-restored` (info) announces the return.
 (Before D1, P9 stopped here with `rpc:simulate-unsupported`; that alert no longer exists.)
@@ -388,10 +411,11 @@ Sending:
 | `wallet-low:<address>` | warn | Wallet under $5 | Fund it. Each P9 send needs `KEEPER_MAX_GAS` × price available (O-15). |
 | `hub-low:<address>` | critical | Hub under 2 days of burn | Fund the hub. |
 | `journal-consumer-stale:<name>` | warn | A journal consumer has not moved for a whole retention window | Retention stops waiting for it; check that consumer. |
-| `rpc:simulate-fallback` | critical; repeats at least hourly while firing | **Degraded mode (DR-K-13, 2026-10-12):** P9 is on the `eth_call` fallback (no endpoint served `eth_simulateV1`); sends are gated on a non-reverting `eth_call`, not on proven logs. Raised at the moment of each fallback use, by any process (crank planning, a lane's final-gas preflight, the holder service), before the call. Replaces D1's halt (`rpc:simulate-unsupported`, gone). | Step 2, the simulate fix. It resolves itself once an endpoint serves `eth_simulateV1` and no process has used the fallback for 5 min. |
+| `rpc:simulate-fallback` | critical; paged at the first use, then hourly while uses continue | **Degraded mode (DR-K-13, 2026-10-12; delivery M 2026-10-13, decision 2):** P9 is on the `eth_call` fallback (no endpoint served `eth_simulateV1`); sends are gated on a non-reverting `eth_call`, not on proven logs. Each fallback use, by any process (crank planning, a lane's final-gas preflight, the holder service), refreshes the alert before the call (`lastUsedAt`, count); the first use of an episode pages at once, then a page every hour in which it was used again. Replaces D1's halt (`rpc:simulate-unsupported`, gone). | Step 2, the simulate fix. It resolves itself once an endpoint serves `eth_simulateV1` and no process has used the fallback for 5 min (settled by the crank's alert job in every setup, holder-only P9 included, and by the holder). |
 | `rpc:simulate-restored` | info, event | The way back: the fallback alert resolved (payload: `degradedSince`, `degradedMs`) | None. |
 | `rpc:simulate-error` | warn | An endpoint answers `eth_simulateV1` with an error other than -32601 | Check that endpoint's `eth_simulateV1`. |
-| `module-off-cancel:<chain>:<wallet>:<nonce>` | warn, event | KEEP-75: a module switched off in `send.json` had pending work on this lane; it is not re-sent, the nonce is filled with a cancel so the lane serves the other modules | None if the switch-off was intended (e.g. the Portal 9 rollback). |
+| `module-off-cancel:<chain>:<wallet>:<nonce>` | warn, event | KEEP-75: a module switched off in `send.json` (its own `false`, nothing else, R2-K-5) had pending work on this lane; it is not re-sent, the nonce is filled with ONE cancel (bumped only on the normal schedule, within the fee ceiling, R2-K-4) so the lane serves the other modules | None if the switch-off was intended (e.g. the Portal 9 rollback). |
+| `module-switch-unread:<chain>:<wallet>` | warn | R2-K-5: a module's gate is closed but `send.json` could not be read (missing, partial, malformed): the pending transaction is left alone, never cancelled on a failed read | Fix `send.json`; it resolves on the next clean read. |
 
 Portal 6/7 (`<portal>` is the portal address):
 
@@ -429,6 +453,9 @@ Portal 9:
 | `p9:buy-backlog:<token>` | warn | Buy budget (the burn lane; no lock lane since 2026-10-10) over the cap-equivalent threshold | Sending and funding. |
 | `v4-protocol-fee:<poolId>` | **critical**, event | C9 (M, 2026-10-12): Arc's Uniswap v4 PoolManager emitted `ProtocolFeeUpdated` for a Portal 9 or Portal 8 pool the keeper knows (payload: portal, token, both directions in pips, 1,000 = 0.1%; an update back to 0 too) | M decides the disclosure. Check the pool with `node scripts/p8-protocol-fees.ts` (Portal 8) or the payload. |
 | `p9:monitor-error:v4-protocol-fee` | warn | The protocol-fee scan failed this pass (e.g. `eth_getLogs` refused) | Check RPC; it retries next pass. |
+| `v4-protocol-fee-controller` | **critical**, event | C9 / D-1 (R2-K-2): the PoolManager emitted `ProtocolFeeControllerUpdated`: the actor that can set protocol fees on every pool changed (payload: new controller, block, tx) | M decides; check the new controller. |
+| `c9:p8-unwatched` | **critical** | R2-K-3: the C9 watch has no Portal 8 source (no `p8.yaml`, or its params lack `portal` / `fromBlock`), so D-1's "monitors Portal 8 pools" does not hold | Add `p8.yaml` with `params.portal` and `params.fromBlock` (`mode: OFF` is enough) and restart. |
+| `c9:p8-census-incomplete` | warn (after 1 h) | R2-K-3: Portal 8 discovery has not completed its census (seen < `launchCount`) for an hour | Check RPC `eth_getLogs`; `/status` `c9.p8.census`. |
 | `p9:bucket-empty:<token>:<group>` | warn (after 30 min) | A bucket level is empty while its pair is not | Informational. |
 | `p9:router-threshold-missing:<asset>`, `p9:router-pending:<asset>:<leg>` | warn | Monitor policy lacks a threshold; router balance over it | Fix `p9MonitorFile`; router fee withdrawals. |
 | `p9:price-liquidity:<quote>:<pool>`, `p9:deeper-pool:<quote>:<pool>` | warn | A registered price pool below its minimum liquidity; a deeper unregistered pool exists | Team: quote registry. |
@@ -679,7 +706,7 @@ against a local anvil started with `--chain-id 5042`. Full transcript: `docs/HAN
 | H9 | none (procedure): no legacy key in `KEEPER_KEYSTORES`; stop the legacy key, then start the lane | open (M) |
 | H10 | `KEEPER_SEND=0` and `send.json` `"send": false` for 72 h | open |
 | H11 | none: the p6p7 module takes no params (`src/processes/crank.ts:71-72` refuses any). A converter other than the implemented one is a code change. | open (team answer) |
-| H12 | `KEEPER_MODULES_DIR/p8.yaml` (`mode`, `send`, `params.portal`, `params.fromBlock`, `params.thresholds`, `params.failover.{enabled,teamDecision,floors}`) and `send.json` `modules.p8` | open (team answer) |
+| H12 | `KEEPER_MODULES_DIR/p8.yaml` (`mode`, `send`, `params.portal`, `params.fromBlock`, `params.thresholds`, `params.failover.{enabled,teamDecision,floors}`) and `send.json` `modules.p8`. **Needed even with `mode: OFF`** (2026-10-13, R2-K-3): `params.portal` and `params.fromBlock` let the C9 watch discover Portal 8 pools; without them `c9:p8-unwatched` (critical) | open (team answer) |
 | H13 | none (measured): `eth_createAccessList` on the send/read endpoints; only the first send answers it (SEND=0 never calls it, nor does the probe) | open (measurement) |
 | H14 | none (measured): the `pending` tag on the endpoints; only the first send answers it | open (measurement) |
 | H15 | none (code): legacy type-0 transactions | open (measurement) |
