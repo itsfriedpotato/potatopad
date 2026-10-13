@@ -485,7 +485,8 @@ contract ToolingD1GateForkTest is Test {
     }
 
     /// @notice DEPLOY-12: a production config refuses every CANARY_* override and a CANARY_CREATOR other than the
-    ///         Safe; a rehearsal config (`_standIns`) refuses a node that is not anvil (here: no fork, no node).
+    ///         Safe; a rehearsal config (`_standIns`) refuses unless REHEARSAL_RPC is a loopback anvil that is the node
+    ///         forge runs against (audit round 2 R2-T-8; here the fork is Arc: refused however REHEARSAL_RPC is set).
     function test_DEPLOY12_productionRunRefusesOverridesAndStandIns() public {
         Portal9Cfg memory c = _committed();
         c.safe = address(0x5afe);
@@ -506,14 +507,32 @@ contract ToolingD1GateForkTest is Test {
         h.requireProductionRun(c); // the Safe itself is fine
         vm.setEnv("CANARY_CREATOR", "");
         c.json = vm.replace(c.json, '"chainId": 5042,', '"_standIns": {},\n  "chainId": 5042,');
-        vm.expectRevert(
-            bytes("Portal9: a rehearsal config (_standIns) runs only on a local anvil fork, never on Arc (Tooling D1 DEPLOY-12)")
-        );
-        h.requireProductionRun(c);
+        _refusedAsRehearsal(c, "REHEARSAL_RPC is not http://127.0.0.1:<port>");
+    }
+
+    string internal constant NOT_LOCAL =
+        "Portal9: a rehearsal config (_standIns) runs only on a local anvil fork, never on Arc (Tooling D1 DEPLOY-12; R2-T-8: ";
+
+    /// @dev Both rehearsal skips (DEPLOY-12's and DEPLOY-15's) refuse `c` with `why`, for REHEARSAL_RPC unset, the
+    ///      fork's own (keyed, remote) URL, a DNS name, and a loopback port where no node answers.
+    function _refusedAsRehearsal(Portal9Cfg memory c, string memory why) internal {
+        string[4] memory urls = [
+            string(""), vm.envString("ARC_RPC_URL"), "http://127.evil.example:8545", "http://127.0.0.1:1"
+        ];
+        for (uint256 i; i < urls.length; ++i) {
+            vm.setEnv("REHEARSAL_RPC", urls[i]);
+            string memory want = i < 3 ? why : "the REHEARSAL_RPC node is not anvil";
+            vm.expectRevert(bytes(string.concat(NOT_LOCAL, want, ")")));
+            h.requireProductionRun(c);
+            vm.expectRevert(bytes(string.concat(NOT_LOCAL, want, ")")));
+            h.requireApprovedConfig(c);
+        }
+        vm.setEnv("REHEARSAL_RPC", "");
     }
 
     /// @notice DEPLOY-15: a production config broadcasts only with its approved sha256 (committed: null, so refused);
-    ///         a changed config is refused; the rehearsal's `_standIns` config is exempt.
+    ///         a changed config is refused; the rehearsal's `_standIns` config is exempt on a verified local anvil only
+    ///         (audit round 2 R2-T-8: on this Arc fork, `_standIns` alone no longer skips the approval).
     function test_DEPLOY15_approvedConfigHash() public {
         Portal9Cfg memory c = _committed();
         vm.expectRevert(
@@ -531,6 +550,6 @@ contract ToolingD1GateForkTest is Test {
         );
         h.requireApproved(ok, string.concat(c.json, " "));
         c.json = vm.replace(c.json, '"chainId": 5042,', '"_standIns": {},\n  "chainId": 5042,');
-        h.requireApprovedConfig(c); // rehearsal: exempt
+        _refusedAsRehearsal(c, "REHEARSAL_RPC is not http://127.0.0.1:<port>"); // R2-T-8: never exempt on Arc
     }
 }

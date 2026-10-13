@@ -339,15 +339,11 @@ abstract contract Portal9DeployBase is Script {
     }
 
     /// @notice DEPLOY-12: a production config (no `_standIns`) takes no `CANARY_*` override, and `CANARY_CREATOR`, when
-    ///         set, is the Safe; a rehearsal config (`_standIns`) runs only on a local anvil node (web3_clientVersion).
+    ///         set, is the Safe; a rehearsal config (`_standIns`) runs only on a verified local anvil node
+    ///         (`_requireLocalRehearsal`, audit round 2 R2-T-8).
     function _requireProductionRun(Portal9Cfg memory c) internal view {
         if (vm.keyExistsJson(c.json, "._standIns")) {
-            bytes memory r = _rpcView("web3_clientVersion", "[]");
-            string memory v = r.length >= 64 ? abi.decode(r, (string)) : "";
-            require(
-                bytes(v).length >= 6 && keccak256(bytes(_prefix(v, 6))) == keccak256("anvil/"),
-                "Portal9: a rehearsal config (_standIns) runs only on a local anvil fork, never on Arc (Tooling D1 DEPLOY-12)"
-            );
+            _requireLocalRehearsal();
             return;
         }
         string[3] memory overrides = ["CANARY_SEED_TOLERANCE_BPS", "CANARY_BUY_USD", "CANARY_DEADLINE_SECONDS"];
@@ -364,6 +360,81 @@ abstract contract Portal9DeployBase is Script {
         );
     }
 
+    string internal constant NOT_LOCAL_REHEARSAL =
+        "Portal9: a rehearsal config (_standIns) runs only on a local anvil fork, never on Arc (Tooling D1 DEPLOY-12; R2-T-8: ";
+
+    /// @notice Audit round 2 R2-T-8: a rehearsal config (`_standIns`) skips DEPLOY-15 and DEPLOY-12's production rules
+    ///         only on a local anvil node verified as tools/portal9-rehearsal's guard verifies it, and tied to this run:
+    ///         `REHEARSAL_RPC` is `http://127.0.0.1:<port>[/]` (no DNS name, no `localhost`); that node answers
+    ///         `web3_clientVersion` `anvil/...`; and it IS the node forge runs against: the hash of `block.number - 1`
+    ///         read through the fork equals the one that node computes (`_blockhashProbe`, an `eth_call`). An RPC that
+    ///         answers `anvil/` itself proves nothing (a proxy relaying to Arc can), and Arc's block hashes are not a
+    ///         local fork's. Without `REHEARSAL_RPC` no `--rpc-url` reaches the skip.
+    function _requireLocalRehearsal() internal view {
+        string memory url = vm.envOr("REHEARSAL_RPC", string(""));
+        string memory version;
+        bytes32 nodeHash;
+        bytes32 forkHash = block.number > 1 ? blockhash(block.number - 1) : bytes32(0);
+        if (_isLoopbackRpc(url) && block.number > 1) {
+            bytes memory v = _rpcAt(url, "web3_clientVersion", "[]");
+            version = v.length >= 64 ? abi.decode(v, (string)) : "";
+            bytes memory h = _rpcAt(
+                url,
+                "eth_call",
+                string.concat('[{"data":"', vm.toString(_blockhashProbe(block.number - 1)), '"},"latest"]')
+            );
+            if (h.length == 32) nodeHash = bytes32(h);
+        }
+        string memory problem = _rehearsalNodeProblem(url, version, nodeHash, forkHash);
+        require(bytes(problem).length == 0, string.concat(NOT_LOCAL_REHEARSAL, problem, ")"));
+    }
+
+    /// @notice R2-T-8, the rule (testable without a node). "" = a verified local rehearsal node.
+    function _rehearsalNodeProblem(string memory url, string memory version, bytes32 nodeHash, bytes32 forkHash)
+        internal
+        pure
+        returns (string memory)
+    {
+        if (!_isLoopbackRpc(url)) return "REHEARSAL_RPC is not http://127.0.0.1:<port>";
+        if (bytes(version).length < 6 || keccak256(bytes(_prefix(version, 6))) != keccak256("anvil/")) {
+            return "the REHEARSAL_RPC node is not anvil";
+        }
+        if (forkHash == bytes32(0) || nodeHash != forkHash) {
+            return "the REHEARSAL_RPC node is not the node this script runs against";
+        }
+        return "";
+    }
+
+    /// @notice tools/portal9-rehearsal's rule, `^http://127\.0\.0\.1:[0-9]+/?$`.
+    function _isLoopbackRpc(string memory url) internal pure returns (bool) {
+        bytes memory b = bytes(url);
+        bytes memory p = bytes("http://127.0.0.1:");
+        if (b.length <= p.length) return false;
+        for (uint256 i; i < p.length; ++i) {
+            if (b[i] != p[i]) return false;
+        }
+        uint256 end = b[b.length - 1] == "/" ? b.length - 1 : b.length;
+        if (end == p.length) return false;
+        for (uint256 i = p.length; i < end; ++i) {
+            if (b[i] < "0" || b[i] > "9") return false;
+        }
+        return true;
+    }
+
+    /// @notice R2-T-8: init code that returns `blockhash(n)` when run by `eth_call` (no `to`): PUSH32 n, BLOCKHASH,
+    ///         PUSH0, MSTORE, PUSH1 32, PUSH0, RETURN.
+    function _blockhashProbe(uint256 n) internal pure returns (bytes memory) {
+        return abi.encodePacked(hex"7f", n, hex"405f5260205ff3");
+    }
+
+    /// @dev `vm.rpc(url, method, params)` as a view (as `_rpcView`); "" on any failure (a refusal, never a skip).
+    function _rpcAt(string memory url, string memory method, string memory params) internal view returns (bytes memory) {
+        (bool ok, bytes memory ret) =
+            address(vm).staticcall(abi.encodeWithSignature("rpc(string,string,string)", url, method, params));
+        if (!ok || ret.length < 64) return "";
+        return abi.decode(ret, (bytes));
+    }
+
     function _prefix(string memory s, uint256 n) internal pure returns (string memory p) {
         bytes memory b = bytes(s);
         bytes memory o = new bytes(n);
@@ -374,9 +445,13 @@ abstract contract Portal9DeployBase is Script {
     }
 
     /// @notice DEPLOY-15: a production config broadcasts only when its sha256 is the approved one (the rehearsal's
-    ///         `_standIns` config is exempt). Called by every broadcasting entry point after `_requireReady`.
+    ///         `_standIns` config is exempt, on a verified local anvil node only: audit round 2 R2-T-8). Called by every
+    ///         broadcasting entry point after `_requireReady`.
     function _requireApprovedConfig(Portal9Cfg memory c) internal view {
-        if (vm.keyExistsJson(c.json, "._standIns")) return;
+        if (vm.keyExistsJson(c.json, "._standIns")) {
+            _requireLocalRehearsal(); // R2-T-8: `_standIns` alone never skips the approval
+            return;
+        }
         bytes32 approved = _hash(vm.readFile(string.concat(vm.projectRoot(), APPROVAL_FILE)), ".sha256");
         _requireApproved(approved, c.json);
     }

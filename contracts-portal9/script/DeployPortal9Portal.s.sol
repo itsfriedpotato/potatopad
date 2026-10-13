@@ -69,6 +69,7 @@ contract DeployPortal9Portal is Portal9LinkedBuild {
             predicted != address(0), "Portal9: the predicted file has no Portal - run `tools/portal9-deploy predict`"
         );
         require(_predictPortal(c, l) == predicted, "Portal9: this build's Portal prediction differs from the file");
+        _requireVaultBeforeWire(c, l); // audit round 2 R2-T-3: slot 7 before the irreversible wire
         console2.log("stage B: deploying the Portal and wiring as", c.deployer);
         _startBroadcast(c.deployer);
         uint256[N_SETTERS + 2] memory g;

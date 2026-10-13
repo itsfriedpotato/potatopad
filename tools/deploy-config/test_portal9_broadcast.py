@@ -118,5 +118,60 @@ class Broadcast(unittest.TestCase):
         self.assertIn("out/linked", cmd)
 
 
+class R2Gates(unittest.TestCase):
+    """Audit round 2: R2-T-3 (stage B runs the pre-wire check, every canary step the predictions check, before forge)
+    and R2-T-5 (forge's output reaches the terminal with every URL redacted)."""
+
+    def run_main(self, argv):
+        calls = []
+        names = ("require_approved", "require_build_settings", "require_audit_binding", "require_known_arc",
+                 "require_arc_rpc", "require_safe_creation", "require_prewire", "require_predictions_current")
+        saved = {n: getattr(pb.pd, n) for n in names if n != "require_approved"}
+        saved_pb = (pb.require_approved, pb.build_command, pb.stream)
+        for n in saved:
+            setattr(pb.pd, n, lambda *a, n=n, **k: calls.append(n))
+        pb.require_approved = lambda *a, **k: calls.append("require_approved")
+        pb.build_command = lambda a, c, e: (["forge", "script", "x", "--rpc-url", a.rpc_url], {})
+        pb.stream = lambda cmd, env, out=None: calls.append("forge") or 0
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                code = pb.main(argv)
+        finally:
+            for n, f in saved.items():
+                setattr(pb.pd, n, f)
+            pb.require_approved, pb.build_command, pb.stream = saved_pb
+        return code, calls
+
+    def test_R2_T_3_stage_b_runs_the_prewire_check_before_forge(self):
+        code, calls = self.run_main(["stage-b", "--rpc-url", "https://rpc.mainnet.arc.io", "--sender", A["deployer"],
+                                     "--ledger"])
+        self.assertEqual(code, 0)
+        self.assertIn("require_prewire", calls)
+        self.assertLess(calls.index("require_prewire"), calls.index("forge"))
+        self.assertLess(calls.index("require_safe_creation"), calls.index("require_prewire"))
+
+    def test_R2_T_3_every_canary_step_recomputes_the_predictions(self):
+        for step, sender in (("canary-trade", A["canaryTrader"]), ("canary-claim", A["deployer"])):
+            code, calls = self.run_main([step, "--rpc-url", "https://rpc.mainnet.arc.io", "--sender", sender,
+                                         "--ledger", "--safe-nonce", "13"])
+            self.assertEqual(code, 0)
+            self.assertLess(calls.index("require_predictions_current"), calls.index("forge"), step)
+            self.assertNotIn("require_prewire", calls)
+        code, calls = self.run_main(["stage-a", "--rpc-url", "https://rpc.mainnet.arc.io", "--sender", A["deployer"],
+                                     "--ledger"])
+        self.assertNotIn("require_prewire", calls)  # stage A predates the line: nothing to re-derive yet
+        self.assertNotIn("require_predictions_current", calls)
+
+    def test_R2_T_5_forge_output_is_scrubbed(self):
+        key = "https://paid.example/v2/SECRETKEY?apikey=SECRET2"
+        out = io.StringIO()
+        code = pb.stream(["/bin/sh", "-c", f"echo 'Error: failed to get chain id from {key}'; echo '{key}' >&2; "
+                                           "exit 3"], dict(os.environ), out)
+        self.assertEqual(code, 3)
+        for secret in ("SECRETKEY", "SECRET2", "/v2"):
+            self.assertNotIn(secret, out.getvalue())
+        self.assertIn("https://paid.example/…", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

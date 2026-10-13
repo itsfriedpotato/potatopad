@@ -19,7 +19,10 @@ and refuses unless every owner rule holds:
   DEPLOY-14  `canary-crank` runs only with --keeper-stopped (the hosted keeper must be stopped during step 12.7).
 
 Before forge runs: the driver's checks (frozen build settings, the $AUDIT binding, Arc's known values, an official Arc
-RPC that is not a local node), and for the stages the Safe's creation (safe_creation.py).
+RPC that is not a local node), and for the stages the Safe's creation (safe_creation.py). Audit round 2 R2-T-3: before
+stage B, `tools/portal9-deploy prewire` (the predicted file equals the predictions recomputed now, and the vault is
+this build's ArgusV6VestingVault(Safe)); before every canary step, the predictions recomputed. R2-T-5: forge's output is
+passed through with every URL redacted.
 
 Usage (from anywhere; runbook §3 / §6):
     tools/portal9-broadcast approve-hash                         # prints the config's sha256 for M's approval record
@@ -160,12 +163,28 @@ def main(argv=None):
         pd.require_arc_rpc(a.rpc_url, cfg)
         if a.step in ("stage-a", "stage-b"):
             pd.require_safe_creation(a.rpc_url)
+        if a.step == "stage-b":  # R2-T-3: the predictions recomputed and the vault pinned before the irreversible wire
+            pd.require_prewire(a.rpc_url)
+        elif a.step != "stage-a":  # R2-T-3: every canary step reads the line from the predicted file too
+            pd.require_predictions_current()
     except Refused as e:
         print(f"portal9-broadcast: REFUSED: {e}", file=sys.stderr)
         return 1
-    print("portal9-broadcast: " + " ".join(pd.redact(x) if x == a.rpc_url else x for x in cmd), file=sys.stderr)
-    return subprocess.run(cmd, cwd=pd.PROJ, env=env).returncode
+    print("portal9-broadcast: " + pd.scrub(" ".join(cmd)), file=sys.stderr)
+    return stream(cmd, env)
+
+
+def stream(cmd, env, out=None):
+    """Audit round 2 R2-T-5: run forge with its output passed through line by line, every URL redacted (`pd.scrub`):
+    forge's own errors name the RPC URL, and a keyed one must never reach the terminal or a log in full."""
+    out = out or sys.stdout
+    with subprocess.Popen(cmd, cwd=pd.PROJ, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          bufsize=1) as p:
+        for line in p.stdout:
+            out.write(pd.scrub(line))
+            out.flush()
+        return p.wait()
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(pd.guarded(main))

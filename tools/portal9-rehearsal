@@ -16,6 +16,9 @@ set -euo pipefail
 
 RPC=${REHEARSAL_RPC:-http://127.0.0.1:8545}
 [[ "$RPC" =~ ^http://127\.0\.0\.1:[0-9]+/?$ ]] || { echo "local loopback RPC required"; exit 1; }
+# Audit round 2 R2-T-8: the forge gate skips DEPLOY-15 for this `_standIns` config only when REHEARSAL_RPC names a
+# loopback anvil that is the node forge runs against (Portal9DeployBase._requireLocalRehearsal).
+export REHEARSAL_RPC="$RPC"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROJ="$ROOT/contracts-portal9"
 DEPLOY="$ROOT/docs/portal9/deploy"
@@ -194,7 +197,12 @@ step_stageA() {
 
 step_stageB() {
   guard
-  local lib
+  local lib out
+  # Audit round 2 R2-T-3: the predictions recomputed and the line and vault checked on chain before the irreversible wire
+  log "stageB	tools/portal9-deploy prewire --rpc-url $RPC"
+  out=$(python3 "$ROOT/tools/portal9-deploy" prewire --rpc-url "$RPC" 2>&1) ||
+    { echo "$out" | tail -30; echo "the pre-wire check failed: no stage B"; exit 1; }
+  grep -E "checks:|MISMATCH|pre-wire|equals the recomputed" <<<"$out" | sed 's/^/    /' | tee -a "$LOG" >/dev/null
   lib=$(pred "c['line']['LaunchMath']")
   fscript stageB "$DEPLOYER" script/DeployPortal9Portal.s.sol:DeployPortal9Portal \
     --libraries "$LIB_ID:$lib" --out out/linked --cache-path cache/linked
@@ -410,6 +418,35 @@ step_trade() { # 8 buys per launch by the trader, one block apart, after the hoo
   done
 }
 
+# REHEARSAL-ONLY (audit round 2 R2-T-1 / R2-T-2), never in production: the audit's two planted-lock attacks after the
+# canary launched, by a stranger this local node impersonates. (1) A 1-wei lock of an unrelated token (WETH) for the
+# stranger itself; (2) a lock of 1 raw unit of the EURC canary token (from the canary trader's buys) FOR THE SAFE. The
+# vault takes both (it is permissionless). From here on CanaryPortal9Status (converge, 12.10), both event scans and the
+# unpause must still pass: neither lock is the Portal's.
+STRANGER=0x000000000000000000000000000000000000BAD1
+step_plant() {
+  guard
+  local vault out tok
+  vault=$(pred "c['line']['VestingVault']")
+  out=$(cd "$PROJ" && CANARY_CREATOR=$SAFE forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$RPC" 2>&1) ||
+    { echo "$out" | tail -20; exit 1; }
+  tok=$(grep -m1 "PORTAL9_CANARY_TOKEN EURC " <<<"$out" | awk '{print $3}')
+  [[ "$tok" =~ ^0x[0-9a-fA-F]{40}$ ]] || { echo "no EURC canary token in the status output"; exit 1; }
+  cast rpc anvil_setBalance "$STRANGER" 0x8ac7230489e80000 --rpc-url "$RPC" >/dev/null
+  log "plant	REHEARSAL-ONLY (R2-T-1 / R2-T-2): anvil_setBalance stranger $STRANGER (gas); vault $vault; EURC canary token $tok"
+  send plant "$H_WETH" "$WETH" "transfer(address,uint256)" "$STRANGER" 1
+  send plant "$STRANGER" "$WETH" "approve(address,uint256)" "$vault" 1
+  send plant "$STRANGER" "$vault" "lock(address,uint256,address,uint32,uint32,uint16)" "$WETH" 1 "$STRANGER" 604800 0 1
+  send plant "$TRADER" "$tok" "transfer(address,uint256)" "$STRANGER" 1
+  send plant "$STRANGER" "$tok" "approve(address,uint256)" "$vault" 1
+  send plant "$STRANGER" "$vault" "lock(address,uint256,address,uint32,uint32,uint16)" "$tok" 1 "$SAFE" 604800 0 1
+  log "plant	REHEARSAL-ONLY: vault lockCount $(cast call "$vault" 'lockCount()(uint256)' --rpc-url "$RPC"), lockCountOf(Safe) $(cast call "$vault" 'lockCountOf(address)(uint256)' "$SAFE" --rpc-url "$RPC")"
+  out=$(cd "$PROJ" && CANARY_CREATOR=$SAFE forge script script/CanaryPortal9.s.sol:CanaryPortal9Status --rpc-url "$RPC" 2>&1) ||
+    { echo "$out" | tail -20; echo "CanaryPortal9Status refused after the planted locks"; exit 1; }
+  grep -E "PORTAL9_CANARY_DEVLOCK|PORTAL9_CANARY_OTHER_LOCKS" <<<"$out" | sed 's/^ */plant	/' | tee -a "$LOG" >/dev/null
+  grep -q "PORTAL9_CANARY_OTHER_LOCKS EURC 1$" <<<"$out" || { echo "the planted lock for the Safe is not counted"; exit 1; }
+}
+
 step_converge() { # mine until every launch's reference tick equals its pool tick (read-only status between)
   guard
   local i out
@@ -492,7 +529,7 @@ step_unpause() { # the Safe unpauses for good, after the canary passed (§10 ste
 }
 
 STEPS=(node usdc gas standins predict stageA stageB bundle1 fundsafe bundle2 signers check fundcanary canarybundle
-  canary fundtrader trade converge crank claim dryrun unpause)
+  canary fundtrader trade plant converge crank claim dryrun unpause)
 if [[ "${1:-}" == all ]]; then
   for s in "${STEPS[@]}"; do echo "== $s"; "step_$s"; done
 elif [[ -n "${1:-}" ]] && declare -F "step_$1" >/dev/null; then

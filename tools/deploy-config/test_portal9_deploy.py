@@ -211,6 +211,37 @@ class AuditBinding(Exits):
         self.assertEqual(out, "contracts-portal9/foundry.toml")
 
 
+class AuditedBroadcaster(Exits):
+    """Audit round 2 R2-T-6: tools/portal9-broadcast (it sends and signs) is bound to $AUDIT like the rest."""
+
+    def test_R2_T_6_the_broadcaster_is_an_audited_path(self):
+        self.assertIn("tools/portal9-broadcast", pd.AUDITED_PATHS)
+        out = pd.git("ls-files", "--", "tools/portal9-broadcast").stdout.strip()
+        self.assertEqual(out, "tools/portal9-broadcast")  # the path names the tracked file, from the repo root
+
+    def test_R2_T_6_an_edited_broadcaster_is_refused(self):
+        import shutil
+        import tempfile
+        top = tempfile.mkdtemp(prefix="r2-t6-")
+        try:
+            sh(top, "git", "init", "-q")
+            os.makedirs(os.path.join(top, "tools"))
+            os.makedirs(os.path.join(top, "contracts-portal9", "src"))
+            put(os.path.join(top, "contracts-portal9", "src", "A.sol"), "// a\n")
+            put(os.path.join(top, "tools", "portal9-broadcast"), "#!/usr/bin/env python3\n")
+            sh(top, "git", "add", "-A")
+            sh(top, "git", "commit", "-qm", "top")
+            commit = sh(top, "git", "rev-parse", "HEAD")
+            clean = pd.audit_problems(commit, repo=top)  # (no lib/ submodule in this scratch repo: that line only)
+            self.assertFalse(any("differs from AUDIT" in b or "untracked or modified" in b for b in clean), clean)
+            put(os.path.join(top, "tools", "portal9-broadcast"), "#!/usr/bin/env python3\nprint('edited')\n")
+            bad = pd.audit_problems(commit, repo=top)
+            self.assertTrue(any("differs from AUDIT" in b for b in bad), bad)
+            self.assertTrue(any("tools/portal9-broadcast" in b for b in bad), bad)
+        finally:
+            shutil.rmtree(top, ignore_errors=True)
+
+
 def load_json(path):
     with open(path) as f:
         return json.load(f)
@@ -528,6 +559,61 @@ class PredictionsCurrent(Exits):
         finally:
             pd.require_predictions_current, pd.run = saved
         self.assertEqual(calls, ["check"])
+
+    def test_R2_T_3_prewire_recomputes_the_predictions_then_runs_the_plain_build_check(self):
+        calls = []
+        saved = (pd.require_predictions_current, pd.run)
+        pd.require_predictions_current = lambda: calls.append("predictions")
+        pd.run = lambda cmd, rpc=None: calls.append((cmd[-1], rpc)) or "Portal9 pre-wire check passed (plain build)"
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                pd.require_prewire("https://rpc.mainnet.arc.io")
+            self.assertEqual(calls, ["predictions", ("build", None),
+                                     ("script/CheckPortal9.s.sol:CheckPortal9PreWire", "https://rpc.mainnet.arc.io")])
+            pd.run = lambda cmd, rpc=None: "  MISMATCH: VestingVault: predicted file vs this build's prediction"
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.refused(pd.require_prewire, "https://rpc.mainnet.arc.io", want="the pre-wire check did not pass")
+            # a tampered predicted file stops it before any forge script (the line, then the Portal)
+            pd.require_predictions_current, pd.run = saved
+            self.refused(PredictionsCurrent.run_with, PredictionsCurrent("test_R2_the_recomputed_file_passes"),
+                         dict(PredictionsCurrent.LINE, line=dict(PredictionsCurrent.LINE["line"],
+                                                                 VestingVault="0x" + "e" * 40),
+                              portal=PredictionsCurrent.PORTAL), want="in ['line']")
+        finally:
+            pd.require_predictions_current, pd.run = saved
+
+    def test_R2_T_5_a_failed_forge_step_never_prints_the_rpc_path_or_query(self):
+        """Audit round 2 R2-T-5: `run` printed the whole command (and forge's output) with the keyed --rpc-url."""
+        key = "https://paid.example/v2/SECRETKEY?apikey=SECRET2"
+        fake = subprocess.CompletedProcess([], 1, stdout=f"Error: failed to fetch from {key} (HTTP 401)\n",
+                                           stderr=f"  url: {key}\n")
+        saved = subprocess.run
+        subprocess.run = lambda *a, **k: fake
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                pd.run(["forge", "script", "script/CheckPortal9.s.sol:CheckPortal9"], rpc=key)
+        finally:
+            subprocess.run = saved
+        shown = str(cm.exception.code) + err.getvalue()
+        for secret in ("SECRETKEY", "SECRET2", "/v2", "apikey"):
+            self.assertNotIn(secret, shown)
+        self.assertIn("https://paid.example/…", shown)
+        self.assertIn("failed (exit 1)", shown)
+
+    def test_R2_T_5_every_exit_and_error_is_scrubbed(self):
+        key = "https://u:p@paid.example:8443/v2/SECRETKEY?k=SECRET2"
+        for exc in (SystemExit(f"portal9-deploy: refused {key}"), RuntimeError(f"boom at {key}")):
+            def boom(e=exc):
+                raise e
+            with self.assertRaises(SystemExit) as cm:
+                pd.guarded(boom)
+            for secret in ("SECRETKEY", "SECRET2", "u:p"):
+                self.assertNotIn(secret, str(cm.exception.code))
+        self.assertEqual(pd.scrub(f"a {key}, b http://127.0.0.1:8545/x"), "a https://paid.example:8443/…, b http://127.0.0.1:8545/…")
+        with self.assertRaises(SystemExit) as cm:
+            pd.guarded(lambda: sys.exit(3))
+        self.assertEqual(cm.exception.code, 3)
 
     def test_R2_redact_never_shows_userinfo_path_or_query(self):
         for url in ("https://user:pa/ss@host.example/x", "https://u:p@host.example:8443/v2/KEY?k=KEY2#f"):

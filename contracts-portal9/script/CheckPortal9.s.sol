@@ -162,12 +162,8 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
     ///           checks the layout) holds exactly this vault, so a Portal wired to any other vault fails the check.
     function _checkVault(Portal9Cfg memory c, Portal9Line memory l, address portal) internal {
         address v = l.vestingVault;
-        uint256 snap = vm.snapshotState();
-        bytes32 want = address(new ArgusV6VestingVault(c.safe)).codehash;
-        vm.revertToState(snap);
-        _ok(v.codehash == want, "VestingVault runtime code hash = this build's ArgusV6VestingVault(Safe) (DEPLOY-16)");
+        _checkVaultCode(c, v);
         ArgusV6VestingVault vv = ArgusV6VestingVault(v);
-        _eqA(vv.sweeper(), c.safe, "VestingVault.sweeper() = addresses.safe");
         _eqU(vv.MIN_FIRST_UNLOCK(), 1 days, "VestingVault.MIN_FIRST_UNLOCK = 1 day (E8)");
         _eqU(vv.MIN_END(), 7 days, "VestingVault.MIN_END = 7 days (E8)");
         _eqU(vv.MAX_END(), 1825 days, "VestingVault.MAX_END = 5 years, 1,825 days (E8)");
@@ -179,6 +175,35 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
             v,
             "Portal wiring slot 7 (vestingVault) = the stage-A VestingVault"
         );
+    }
+
+    /// @notice DEPLOY-16's two pins, shared by `_checkVault` (after the wire) and `_preWire` (before it, audit round 2
+    ///         R2-T-3): the runtime code hash, and `sweeper() == addresses.safe` (a staticcall: no code is a mismatch).
+    function _checkVaultCode(Portal9Cfg memory c, address v) internal {
+        uint256 snap = vm.snapshotState();
+        bytes32 want = address(new ArgusV6VestingVault(c.safe)).codehash;
+        vm.revertToState(snap);
+        _ok(v.codehash == want, "VestingVault runtime code hash = this build's ArgusV6VestingVault(Safe) (DEPLOY-16)");
+        (bool ok, bytes memory r) = v.staticcall(abi.encodeWithSignature("sweeper()"));
+        _eqA(ok && r.length == 32 ? abi.decode(r, (address)) : address(0), c.safe, "VestingVault.sweeper() = addresses.safe");
+    }
+
+    /// @notice Audit round 2 R2-T-3, PLAIN build, after stage A and before stage B: stage B's `Portal.wire` binds every
+    ///         wiring slot (slot 7, the vesting vault, included) and spends the one-shot setters irreversibly, from the
+    ///         predicted file, and stage B cannot re-derive the line (its linked build's init code differs, R17 Q5). So
+    ///         before it: each of the 17 line addresses the file names equals this build's prediction from the config
+    ///         and has code, and the vault is this build's `ArgusV6VestingVault(Safe)` (DEPLOY-16's code hash and
+    ///         sweeper, before the wire as well as after it). Returns the mismatches (logged).
+    function _preWire(Portal9Cfg memory c, Portal9Line memory file) internal returns (uint256) {
+        _fails = 0;
+        _checks = 0;
+        (string[N_LINE] memory names,,, Portal9Line memory p) = _lineSpec(c);
+        for (uint256 i; i < N_LINE; ++i) {
+            _eqA(_lineAt(file, i), _lineAt(p, i), string.concat(names[i], ": predicted file vs this build's prediction"));
+            _ok(_lineAt(file, i).code.length > 0, string.concat(names[i], " has code"));
+        }
+        _checkVaultCode(c, file.vestingVault);
+        return _fails;
     }
 
     /// @notice IA3-005: each of `_safeChecks` (the deploy gate's) as one logged check.
@@ -467,5 +492,36 @@ contract CheckPortal9 is Portal9Checker {
         uint256 f = _checkParts(c, _readLine(pj), _addr(pj, ".portal.address"), true, false);
         require(f == 0, string.concat("Portal9 check FAILED: ", vm.toString(f), " mismatch(es) (logged above)"));
         console2.log("Portal9 check passed (plain build: the line, the config, the Safe)");
+    }
+}
+
+/// @title CheckPortal9PreWire - audit round 2 R2-T-3, PLAIN build. READ-ONLY: view calls only; no sender, no key.
+/// @notice After stage A, BEFORE stage B (`_preWire`). `tools/portal9-deploy prewire --rpc-url` runs it, and
+///         `tools/portal9-broadcast stage-b` and tools/portal9-rehearsal's stage B run that first. Non-zero exit on a
+///         mismatch.
+contract CheckPortal9PreWire is Portal9Checker {
+    /// @dev As `CheckPortal9`: the plain build never re-derives the Portal.
+    function _portalCreationCode(address lib) internal pure override returns (bytes memory) {
+        if (lib != address(0)) {
+            revert("Portal9: the plain build cannot re-derive the Portal - run CheckPortal9Portal (linked build)");
+        }
+        return "";
+    }
+
+    /// @dev Before stage B the Safe has executed nothing (as for stage B itself).
+    function _expectedSafeNonce() internal pure override returns (uint256) {
+        return 0;
+    }
+
+    function run() external {
+        Portal9Cfg memory c = _loadConfig(_configPath());
+        _requireReady(c);
+        require(vm.isFile(_predictedPath()), "Portal9: no predicted file");
+        string memory pj = vm.readFile(_predictedPath());
+        _requirePredictedMatches(c, pj);
+        uint256 f = _preWire(c, _readLine(pj));
+        console2.log("checks:", _checks, "mismatches:", f);
+        require(f == 0, string.concat("Portal9 pre-wire check FAILED: ", vm.toString(f), " mismatch(es) (logged above)"));
+        console2.log("Portal9 pre-wire check passed (plain build: the predicted line and the vault, before stage B)");
     }
 }

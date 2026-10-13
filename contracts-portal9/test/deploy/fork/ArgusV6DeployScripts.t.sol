@@ -156,6 +156,15 @@ contract Portal9CanaryHarness is Portal9Canary {
     }
 }
 
+/// @dev R2-T-3: code that answers `sweeper()` with the Safe but is not the vesting vault.
+contract SweeperOnly {
+    address public immutable sweeper;
+
+    constructor(address s) {
+        sweeper = s;
+    }
+}
+
 /// @notice TEST-ONLY harness around the deploy scripts' internals, so the fork test runs the same code with stand-in
 ///         addresses (the committed config holds nulls, and forge scripts cannot write files).
 ///         The ONE difference from production: forge links this test build's Portal to its own auto-deployed copy of
@@ -224,6 +233,15 @@ contract Portal9DeployHarness is Portal9Checker {
 
     function predictPortal(Portal9Cfg memory c, Portal9Line memory l) external view returns (address) {
         return _predictPortal(c, l);
+    }
+
+    /// @dev Audit round 2 R2-T-3: the plain build's pre-wire check (CheckPortal9PreWire) and stage B's own vault guard.
+    function preWire(Portal9Cfg memory c, Portal9Line memory file) external returns (uint256) {
+        return _preWire(c, file);
+    }
+
+    function requireVaultBeforeWire(Portal9Cfg memory c, Portal9Line memory l) external {
+        _requireVaultBeforeWire(c, l);
     }
 
     function deployLine(Portal9Cfg memory c) external returns (Portal9Line memory l, uint256[17] memory g) {
@@ -706,6 +724,48 @@ contract ArgusV6DeployScriptsTest is SafeV141Fixture {
             vm.clearMockedCalls();
         }
         assertEq(h.check(cfg, l, portal), 0, "every tamper undone: passes again");
+    }
+
+    /// @notice Audit round 2 R2-T-3: after stage A and BEFORE stage B's irreversible wire, a predicted file naming
+    ///         another contract in any line slot (the vesting vault, slot 7 of the wiring, included) is refused by the
+    ///         plain build's pre-wire check (`_preWire`, CheckPortal9PreWire), and a vault that is not this build's
+    ///         `ArgusV6VestingVault(Safe)` by it and by stage B's own guard (`_requireVaultBeforeWire`).
+    function test_deployScripts_preWireRefusesATamperedPredictedLine() public {
+        (Portal9Line memory l,) = h.deployLine(cfg);
+        assertEq(h.preWire(cfg, l), 0, "the deployed line passes before stage B");
+        h.requireVaultBeforeWire(cfg, l);
+        // 1. The vault slot names an identical vault (same Safe: same runtime, same sweeper) at another address: only
+        //    the re-prediction tells them apart. Stage B's guard alone would accept it (it cannot re-predict).
+        address twin = address(new ArgusV6VestingVault(testSafe));
+        Portal9Line memory t = abi.decode(abi.encode(l), (Portal9Line));
+        t.vestingVault = twin;
+        assertEq(h.preWire(cfg, t), 1, "a predicted file naming another vault");
+        // 2. Any other slot: the Zap names another contract with code.
+        t = abi.decode(abi.encode(l), (Portal9Line));
+        t.zap = l.feeRouter;
+        assertEq(h.preWire(cfg, t), 1, "a predicted file naming another Zap");
+        // 3. The vault's runtime is a vault of another sweeper: code hash and sweeper (DEPLOY-16, before the wire).
+        bytes memory code = l.vestingVault.code;
+        vm.etch(l.vestingVault, address(new ArgusV6VestingVault(address(0xBAD5))).code);
+        assertEq(h.preWire(cfg, l), 2, "code hash (DEPLOY-16) and sweeper() before the wire");
+        vm.expectRevert(
+            bytes("Portal9: the predicted vesting vault is not a vault of the Safe (no code, or sweeper() is not addresses.safe; R2-T-3)")
+        );
+        h.requireVaultBeforeWire(cfg, l);
+        // 4. Other code that answers sweeper() = the Safe: the code hash, and stage B's runtime comparison.
+        vm.etch(l.vestingVault, address(new SweeperOnly(testSafe)).code);
+        assertEq(h.preWire(cfg, l), 1, "code hash only");
+        vm.expectRevert(bytes("Portal9: the predicted vesting vault's runtime is not this build's ArgusV6VestingVault(Safe) (R2-T-3)"));
+        h.requireVaultBeforeWire(cfg, l);
+        // 5. No code at the vault slot.
+        vm.etch(l.vestingVault, "");
+        assertEq(h.preWire(cfg, l), 3, "no code: the slot's code check, the code hash and sweeper()");
+        vm.expectRevert(
+            bytes("Portal9: the predicted vesting vault is not a vault of the Safe (no code, or sweeper() is not addresses.safe; R2-T-3)")
+        );
+        h.requireVaultBeforeWire(cfg, l);
+        vm.etch(l.vestingVault, code);
+        assertEq(h.preWire(cfg, l), 0, "every tamper undone: passes again");
     }
 
     /// @notice R17 4: after the Safe sets a stand-in 2-of-3 signer set and unpauses, one launch on each of the seven
