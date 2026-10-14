@@ -59,7 +59,7 @@ Findings: `docs/portal9/audit/round2/KEEPER_SITE_FINDINGS.md` (its Disposition c
   without those params the critical `c9:p8-unwatched` fires and the startup line `c9-watch` is an error line. The first
   read-only census reads every Portal 8 launch once (the same reads as the P8 module's discovery).
 - C9 runs inside the P9 monitor: with the P9 module OFF nothing is watched, and the startup line and `/status` `c9`
-  say so (`watching: false`).
+  say so (`watching: false`). Re-audit RA-K-2: this is now also the critical alert `c9:not-watching`.
 - Newly known pools are fee-read 1,000 per monitor pass (`extsload(bytes32[])`, 100 slots per call); `/status`
   `c9.feeRead.pending` shows how many are left.
 - KEEP-35 residual (R2-K-12, accepted): P9 simulations run with the block time = parent + 1 s, the minimum geth
@@ -68,6 +68,51 @@ Findings: `docs/portal9/audit/round2/KEEPER_SITE_FINDINGS.md` (its Disposition c
   private (their raws are valid Arc transactions should that address ever hold gas there).
 - The test suite starts its own loopback anvils (R2-K-14), each with a private temporary HOME removed on exit, and
   removes its temp directories at exit (R2-K-13).
+
+### Re-audit fixes (2026-10-13)
+
+Findings: `docs/portal9/audit/round2/REAUDIT_KEEPER_SITE.md` (its Disposition column); M's rulings of 2026-10-13
+(final); record: [`docs/FOLLOWUP_2026-10-12.md`](docs/FOLLOWUP_2026-10-12.md) "Re-audit fixes". Operator-facing changes:
+
+- **A pending nonce whose module gate is closed is never silent (RA-K-1).** Only `"<module>": false` in `send.json`
+  cancels a module's pending nonce (R2-K-5, kept). Every other way of closing the gate leaves the nonce **waiting**, and
+  while it waits the lane (a wallet's whole queue, shared by every module it serves) takes no new work. Each such nonce
+  now raises `module-gated:<chain>:<wallet>:<nonce>`: warn on the first tick it waits, **critical** once it has waited
+  the lane's stale window (2 min at the defaults), naming the module and the reason; it resolves when the nonce
+  resolves. A cancel the lane has already decided on (a quarantined, superseded or switched-off nonce) is never held
+  by the module gate: it needs only the global switch.
+
+  | Change | The nonce | What the operator sees |
+  |---|---|---|
+  | `"<m>": false` in `modules` | cancelled (one cancel, KEEP-75) | `module-off-cancel:…` (warn, event) |
+  | the `<m>` key **removed** from `modules` | waits | `module-gated:…`, reason "send.json modules has no <m> key" |
+  | a non-boolean value (`"false"`), an unknown module or an extra top-level key | waits (the whole file is invalid, so **every** module's gate is closed) | `module-gated:…` for each waiting nonce, reason "send.json is invalid: …" or "… only the keys send and modules" |
+  | `send.json` missing, partial or unparsable | waits (never cancelled on a failed read) | `module-switch-unread:…` (warn) and `module-gated:…`, reason "send.json cannot be read or parsed" |
+  | `"send": false`, or `KEEPER_SEND=0` | waits; a decided cancel waits too (nothing signs) | `module-gated:…`, reason "send.json send is not true" / "KEEPER_SEND is off" |
+  | `p9.yaml` / `p6p7.yaml` / `p8.yaml` `mode` not `CRANK`, or `send: false` | waits | `module-gated:…`, reason "the <m> module's config does not allow sending …" |
+  | P8: `mode` CRANK → MONITOR, failover not allowed, or `p8.yaml` params changed since start | waits | `module-gated:…`, reason "the P8 live gate is closed …" |
+  | hub: `operations.json` `hubTopups.enabled` not true | the hub's pending top-up waits | `module-gated:…`, reason "hub top-ups are disabled …" |
+  | holder lane: `holders` or the row's source module closed, or the holder policy no longer owns P9 / P8 | waits | `module-gated:…`, reason names which |
+
+  What to do: undo the change the reason names, and the same transaction is re-sent; or, to drop the work, set
+  `"<m>": false` in `send.json` (for a removed key: add it back as `false`) and the nonce is filled with one cancel.
+- **The C9 watch off is critical (RA-K-2).** With the P9 module OFF nothing is watched; that is now the critical
+  condition `c9:not-watching` (the startup line `c9-watch` is an error line, `/status` `c9.watching: false` with
+  `c9.alert`), resolved by a start with the P9 module on.
+- **Wrong Portal 8 params are critical (RA-K-5).** `c9:p8-unwatched` also fires when `p8.yaml` params parse but
+  `params.portal` has no code, or when the census has scanned to the head and found no launch (a wrong portal, a
+  `fromBlock` past every launch). A census still under way stays the warn `c9:p8-census-incomplete`.
+- **Kept updates on unknown pools are pruned (RA-K-3).** Older than 1,209,600 blocks (~7 days) behind the scanned head
+  once the Portal 8 census is complete, and never more than the newest 10,000; `/status` `c9.updatesOnUnknownPools`
+  (kept) and `c9.unknownPoolUpdatesPruned` (`age`, `cap`, the limits). A pool that becomes known later still has its
+  current fee read from slot0.
+- **The head refresh is throttled (RA-K-4).** Before a pinned call's data-less error is called "behind", an endpoint's
+  head is re-read at most once per second per endpoint (concurrent calls share one read) and never on a `-32005`
+  rate-limit answer.
+
+New alert keys: `module-gated:<chain>:<wallet>:<nonce>` (warn, then critical), `c9:not-watching` (critical); more
+causes for `c9:p8-unwatched`. New Lane dep `gateReason` (wired in crank and holder). No new config keys or environment
+variables. `/status` `c9` gains `alert` (P9 OFF) and `unknownPoolUpdatesPruned`.
 
 ### The post-regeneration step (a short final step, after the contracts' regeneration window)
 
@@ -416,6 +461,7 @@ Sending:
 | `rpc:simulate-error` | warn | An endpoint answers `eth_simulateV1` with an error other than -32601 | Check that endpoint's `eth_simulateV1`. |
 | `module-off-cancel:<chain>:<wallet>:<nonce>` | warn, event | KEEP-75: a module switched off in `send.json` (its own `false`, nothing else, R2-K-5) had pending work on this lane; it is not re-sent, the nonce is filled with ONE cancel (bumped only on the normal schedule, within the fee ceiling, R2-K-4) so the lane serves the other modules | None if the switch-off was intended (e.g. the Portal 9 rollback). |
 | `module-switch-unread:<chain>:<wallet>` | warn | R2-K-5: a module's gate is closed but `send.json` could not be read (missing, partial, malformed): the pending transaction is left alone, never cancelled on a failed read | Fix `send.json`; it resolves on the next clean read. |
+| `module-gated:<chain>:<wallet>:<nonce>` | warn on the first tick; **critical** once it has waited the lane's stale window (`dropMs` × (`maxRebroadcasts` + 2), 2 min at the defaults) | RA-K-1 (M, 2026-10-13): that nonce's work waits because its module's gate is closed for a reason other than `send.json`'s explicit `false` (only that cancels, R2-K-5). It is neither re-sent nor cancelled, and **the lane takes no new work for any module** until it resolves. Payload: chain, wallet, nonce, module, kind, hash, `reason` (why the gate is closed, e.g. "send.json modules has no p9 key", "the P8 live gate is closed …", "hub top-ups are disabled …"), `waitingMs`. Resolved when the nonce resolves | Re-open the gate (undo the change the `reason` names), or set `"<module>": false` in `send.json` to have the nonce cancelled. See "Re-audit fixes" (top) for which changes do this. |
 
 Portal 6/7 (`<portal>` is the portal address):
 
@@ -454,7 +500,8 @@ Portal 9:
 | `v4-protocol-fee:<poolId>` | **critical**, event | C9 (M, 2026-10-12): Arc's Uniswap v4 PoolManager emitted `ProtocolFeeUpdated` for a Portal 9 or Portal 8 pool the keeper knows (payload: portal, token, both directions in pips, 1,000 = 0.1%; an update back to 0 too) | M decides the disclosure. Check the pool with `node scripts/p8-protocol-fees.ts` (Portal 8) or the payload. |
 | `p9:monitor-error:v4-protocol-fee` | warn | The protocol-fee scan failed this pass (e.g. `eth_getLogs` refused) | Check RPC; it retries next pass. |
 | `v4-protocol-fee-controller` | **critical**, event | C9 / D-1 (R2-K-2): the PoolManager emitted `ProtocolFeeControllerUpdated`: the actor that can set protocol fees on every pool changed (payload: new controller, block, tx) | M decides; check the new controller. |
-| `c9:p8-unwatched` | **critical** | R2-K-3: the C9 watch has no Portal 8 source (no `p8.yaml`, or its params lack `portal` / `fromBlock`), so D-1's "monitors Portal 8 pools" does not hold | Add `p8.yaml` with `params.portal` and `params.fromBlock` (`mode: OFF` is enough) and restart. |
+| `c9:not-watching` | **critical** | RA-K-2 (M, 2026-10-13): the keeper runs with the P9 module OFF, so the C9 watch (Portal 9 and Portal 8 pools, the controller) is off; also `/status` `c9.watching: false`, `c9.alert` | Run with `p9.yaml` `mode: MONITOR` or `CRANK` (D-1 is not true meanwhile); resolved at the next start with the P9 module on. |
+| `c9:p8-unwatched` | **critical** | R2-K-3 / RA-K-5: the C9 watch has no Portal 8 source (no `p8.yaml`, or its params lack `portal` / `fromBlock`), or its params parse but are wrong: `params.portal` has no code, or the census scanned to the head and found no launch (wrong portal, `fromBlock` past every launch); `reason` says which, so D-1's "monitors Portal 8 pools" does not hold | Add `p8.yaml` with `params.portal` and `params.fromBlock` (`mode: OFF` is enough) and restart. |
 | `c9:p8-census-incomplete` | warn (after 1 h) | R2-K-3: Portal 8 discovery has not completed its census (seen < `launchCount`) for an hour | Check RPC `eth_getLogs`; `/status` `c9.p8.census`. |
 | `p9:bucket-empty:<token>:<group>` | warn (after 30 min) | A bucket level is empty while its pair is not | Informational. |
 | `p9:router-threshold-missing:<asset>`, `p9:router-pending:<asset>:<leg>` | warn | Monitor policy lacks a threshold; router balance over it | Fix `p9MonitorFile`; router fee withdrawals. |
