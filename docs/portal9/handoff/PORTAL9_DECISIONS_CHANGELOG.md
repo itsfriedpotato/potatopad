@@ -6,9 +6,10 @@ the 22 confirmation-ledger rows) in plain words, and adds the audit dispositions
 register entry. The register stays the record: where this file and the register (or a file the register cites)
 differ, the register and its cited file win.
 
-Repository state: branch `portal9/vesting-vault`, HEAD `787c1e40` (PR #151). The git tag `portal9-audit-2026-10-14`
-marks the commit that adds this file. Keeper facts are read at keeper ref `f2c99fbc` (`origin/portal9/keeper-followup`,
-PR #152); site-spec facts at `7c226ee8` (branch `portal9/site-spec`, one commit on top of PR #153's head `d5ea6a6d`).
+Repository state: the audited code is the tag `portal9-audit-2026-10-14` = `e1fac943` (branch `portal9/vesting-vault`, PR #151;
+pushed). This file was written at `2e350dd8`, cleaned at `e1fac943`, and corrected after the tag in a docs-only commit
+(session log (aj-3)); `src/`, `script/`, `tools/` and the tests are unchanged by it. Keeper facts are read at keeper ref `f2c99fbc` (`origin/portal9/keeper-followup`,
+PR #152; pushed); site-spec facts at `7c226ee8` (`origin/portal9/site-spec`, PR #153's head; pushed).
 
 Sources: `docs/portal9/DECISIONS_REGISTER.md` (header, "How to read an entry", "Counts", "Top 10", the full register
 and its index); `docs/portal9/audit/AUDIT_CHANGELOG.md` (master findings table and dated entries);
@@ -1863,8 +1864,8 @@ Sources: register "Keeper (PR #142, `keeper/`)", DR-K-01 to DR-K-16; at keeper r
   when sending resumes.
 - **Other options:** exempt the global switch from `module-gated`, staying silent while stopped (not recorded at the time).
 - Source: DR-K-15; keeper ref `f2c99fbc`: `keeper/HANDOFF.md` "Re-audit fixes" (the `"send": false` / `KEEPER_SEND=0`
-  row). The register also cites Argus (M)'s ruling of 2026-10-14 in a session-log entry that is not in
-  `docs/portal9/SESSION_LOG.md` at HEAD.
+  row). The register also cites Argus (M)'s ruling of 2026-10-14, recorded in `docs/portal9/SESSION_LOG.md` entry
+  (aj), "M's rulings (2026-10-14, final)", ruling 3.
 
 <a id="ops"></a>
 ## 7. Ops

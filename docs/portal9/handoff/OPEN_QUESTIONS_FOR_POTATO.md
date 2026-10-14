@@ -6,10 +6,11 @@ This file lists the questions that are still open in the Portal 9 repository **a
 answer from Potato's team. It covers the site port into `arguspad`, Potato's indexer, the integration points with
 off-chain services, the configuration values the code reads where a technical choice is involved, and the keeper.
 
-It was written for the commit that carries the tag `portal9-audit-2026-10-14` (branch `portal9/vesting-vault`, HEAD
-`787c1e40` before this file was added). It also reads two pinned refs through git:
+The audited code is the tag `portal9-audit-2026-10-14` = `e1fac943` (branch `portal9/vesting-vault`, PR #151;
+pushed). This file was written at `2e350dd8`, cleaned at `e1fac943`, and corrected after the tag in a docs-only commit
+(session log (aj-3)); `src/`, `script/`, `tools/` and the tests are unchanged by it. It also reads two pinned refs through git, both pushed:
 - the keeper at `f2c99fbc` (branch `portal9/keeper-followup`, PR #152);
-- the site spec at `7c226ee8` (branch `portal9/site-spec`, one commit on top of PR #153's head `d5ea6a6d`).
+- the site spec at `7c226ee8` (branch `portal9/site-spec`, PR #153's head; one commit on top of `d5ea6a6d`).
 
 What is **not** here:
 - open items the repository already answers (a later decision, or work already done);

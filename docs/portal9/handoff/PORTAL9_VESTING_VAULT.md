@@ -2,8 +2,11 @@
 
 This document describes `ArgusV6VestingVault`, the contract that holds Portal 9's optional "dev lock", and how a launch
 creates that lock. It is written for readers who have never seen this project. Every statement points at the file it
-rests on. Line numbers are at commit `787c1e40` (the head of branch `portal9/vesting-vault`, PR #151). The git tag
-`portal9-audit-2026-10-14` goes on the commit that adds this document, on top of `787c1e40`. All paths are relative to the repository root unless they start with
+rests on. The audited code is the tag `portal9-audit-2026-10-14` = `e1fac943` (branch `portal9/vesting-vault`, PR #151;
+pushed). This file was written at `2e350dd8`, cleaned at `e1fac943`, and corrected after the tag in a docs-only commit
+(session log (aj-3)); `src/`, `script/`, `tools/` and the tests are unchanged by it. Line numbers are at commit
+`787c1e40`; `src/`, `script/`, `test/` and the root `tools/` are identical at the tag (`git diff 787c1e40 e1fac943`
+over them is empty). All paths are relative to the repository root unless they start with
 `src/`, `test/`, `script/` or `out/`, which are under `contracts-portal9/`.
 
 Nothing here changes code. The vault, its interface, the Portal and LaunchMath are unchanged since the audit round 2
@@ -728,7 +731,10 @@ forge test --match-path 'test/vault/*.t.sol' --no-match-path '*fork*' --gas-repo
 | `releaseMany` | 1,592 | 30,043 | 26,504 | 174,074 | 59,940 |
 | `sweep` | 3,401 | 17,122 | 16,229 | 120,792 | 58,446 |
 
-Deployment cost in the same report: 1,235,715 (size 5,646 bytes). How to read these: forge's gas report measures the
+Deployment cost in the same report: 1,235,715; its "size", 5,646 bytes, is the length of the creation transaction's
+data (init code 5,614 + the 32-byte `sweeper_` argument; forge v1.7.1 `crates/forge/src/gas_report.rs` line 96,
+`contract_info.size = trace.data.len()`; init code length from `out/ArgusV6VestingVault.sol/ArgusV6VestingVault.json`
+`bytecode.object`), not the 5,460-byte runtime code (`deployedBytecode.object`, same artifact). How to read these: forge's gas report measures the
 call to the vault only (no 21,000 base cost, no calldata), over every call the tests make, reverting calls included; most
 calls come from the invariant handlers, so the median is that mix (`release`'s median, 1,738, is below the cost of any token transfer, so at least half
 the calls paid nothing or reverted early), not a typical user transaction. The min and max bound what the suites exercised; neither is a worst case proved for

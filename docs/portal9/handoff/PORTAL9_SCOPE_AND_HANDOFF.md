@@ -1,10 +1,11 @@
 # Portal 9: final scope and hand-off
 
-- **Date:** 2026-10-14. **Repository:** `iRedFox/ArgusPad`. **Written on:** branch `portal9/vesting-vault` at `787c1e40`
-  (the head of PR #151). Read-only references: keeper `f2c99fbc` (PR #152) and site spec `7c226ee8` (one local commit on
-  top of PR #153's head `d5ea6a6d`).
-- **Tag:** the git tag `portal9-audit-2026-10-14` is to be placed on the commit that adds this file and its three
-  siblings. Use that tag to name the audited state.
+- **Date:** 2026-10-14. **Repository:** `iRedFox/ArgusPad`. **Audited code:** the tag `portal9-audit-2026-10-14` =
+  `e1fac943` (branch `portal9/vesting-vault`, PR #151; pushed). This file and its three siblings were written at
+  `2e350dd8`, cleaned at `e1fac943`, and corrected after the tag in a docs-only commit (session log (aj-3)); `src/`,
+  `script/`, `tools/` and the tests are unchanged by it. Read-only references, both pushed: keeper `f2c99fbc` (PR #152)
+  and site spec `7c226ee8` (PR #153's head).
+- **Tag:** use `portal9-audit-2026-10-14` to name the audited state.
 - **For:** Potato's development team and their external auditor. No earlier knowledge of the project is assumed.
 - **Rule used throughout:** every number, address, name and behaviour below comes from the repository at `787c1e40` or
   from the two pinned references. Each section ends with a `Sources:` line. Where the repository is silent, the text
@@ -172,17 +173,18 @@ The repository is `iRedFox/ArgusPad`; the main branch is `arc-chain`. Foundry ro
 | #148 | `portal9/spec-v2.29` (base #147) | "Portal 9 spec v2.29: M's rulings of 2026-10-07…10 (stack 3/6)": 2 commits, `125b0a6d` (owner rulings through 2026-10-10), `b23ed4d5` (I7 accepted; lock lane removal pending) | GitHub; `git log` of the range |
 | #149 | `portal9/vault-design` (base #148) | "Portal 9 vesting vault design (stack 4/6)": 1 commit, `8002ff1d` (the lock lane removal and dev-supply vesting vault design) | GitHub; `git log` of the range |
 | #150 | `portal9/lane-removal` (base #149) | "Portal 9: lock lane removed, BUY = burn only (stack 5/6)": 4 commits, `077f682f` (contracts: `Lane.LOCK`, `alloc[4]`, burn-only BUY group) … `57a308e8` (docs and spec) | GitHub; `git log` of the range |
-| #151 | **`portal9/vesting-vault`** (base #150) | "Portal 9: ArgusV6VestingVault, partial dev lock, V5 deploy line, regeneration and rehearsal (stack 6/6)": 77 commits on GitHub, `4181b9fc` … `6981aef7` (session log (ai)); this branch's hand-off commits after `6981aef7` are local | GitHub; `git log` of the range |
+| #151 | **`portal9/vesting-vault`** (base #150) | "Portal 9: ArgusV6VestingVault, partial dev lock, V5 deploy line, regeneration and rehearsal (stack 6/6)": 82 commits, `4181b9fc` … `e1fac943`: 77 to `6981aef7` (session log (ai)), then the five hand-off commits `da133857` … `e1fac943`; head **`e1fac943`** (the tag), pushed | GitHub; `git log` of the range; `gh pr view 151 --json commits`; `git ls-remote origin` (2026-10-14) |
 | #152 | `portal9/keeper-followup` (base `portal9/keeper-day1`, #145) | "Global Keeper: Portal 9 follow-up (lane removal, vendored ABIs, C9 monitor, DR-K-13, KEEP items)": 24 commits, `da94e3cb` … `f2c99fbc`; with both keeper audit rounds' fixes; pinned here at **`f2c99fbc`** | GitHub; `git log` of the range; runbook §9 "(final)"; `KEEPER_SITE_FINDINGS.md` Part 1 (at `f2c99fbc`) |
-| #153 | `portal9/site-spec` (base `portal9/vesting-vault`, #151) | "Portal 9 site spec for Potato (G5)": 5 commits, `05518943` … PR head **`d5ea6a6d`**; the local branch has one more commit, **`7c226ee8`**, which only extends the 2,300,000 Zap gas floor to Zap buys | GitHub; `git log` of the range; register DR-S-32, DR-S-33; `KEEPER_SITE_FINDINGS.md` Part 2 (at `f2c99fbc`) |
+| #153 | `portal9/site-spec` (base `portal9/vesting-vault`, #151) | "Portal 9 site spec for Potato (G5)": 6 commits, `05518943` … `d5ea6a6d`, then **`7c226ee8`**, which only extends the 2,300,000 Zap gas floor to Zap buys; PR head **`7c226ee8`**, pushed | GitHub; `git log` of the range; register DR-S-32, DR-S-33; `KEEPER_SITE_FINDINGS.md` Part 2 (at `f2c99fbc`) |
 
 Notes:
 - `POTATO_HANDOFF.md` (0), written 2026-10-12, says "None of it is on PR #143 yet" and that bringing the chain into
   #143 is Argus (M)'s step. The round 2 findings file (2026-10-13) names PRs #146–#151 for that chain; it is the later
   record. Its scope (base `0105ca95`, head `59143672`) "covers Delta D1, Tooling D1, the lane removal, the vesting vault
   V0–V6 and the regeneration window" (`docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` lines 3–5).
-- In git at the time of writing, `origin/portal9/vesting-vault` is `6981aef7`; the hand-off commits from `da133857` on
-  are local.
+- All hand-off commits are pushed: `origin/portal9/vesting-vault` is `e1fac943`, `origin/portal9/site-spec` `7c226ee8`,
+  `origin/portal9/keeper-followup` `f2c99fbc` (`git ls-remote origin`, 2026-10-14; `gh pr view` heads of #151 and #153
+  the same). The docs-only correction commit after the tag (session log (aj-3)) is local.
 - The PR rows (number, title, head and base branch) were read with `gh pr view <n> --json
   number,title,headRefName,baseRefName,state` on 2026-10-14 (all nine open); commit counts and ends with `git log --oneline
   origin/<base>..origin/<head>` after a fetch the same day.
@@ -197,7 +199,8 @@ Notes:
 
 - Contracts: `contracts-portal9/src/` is byte-identical at `e8faa2af`, `da133857` and `787c1e40` (no `src/` change since
   the bond-read reserve became 204,000 at `b41aa913`).
-- Tag: `portal9-audit-2026-10-14` (to be placed on the commit adding this hand-off set).
+- Tag: `portal9-audit-2026-10-14` = `e1fac943` (annotated, pushed). `contracts-portal9/src/`, `script/` and `test/`, and the
+  root `tools/`, are identical at `6981aef7`, `787c1e40` and `e1fac943` (`git diff` over them is empty).
 
 ### 2.3 Build settings (frozen)
 
@@ -894,7 +897,10 @@ From the last recorded full run (session log entry dated 2026-10-13, "Re-audit�
 - **Checks:** `tools/check-reqs --strict` PASS; `make audit-index` **730 rows**, 0 misses; `make session-log` ok; all 78
   `src/` artifacts byte-identical between fresh builds of `e8faa2af` and HEAD.
 - **Keeper:** 655 tests, 654 pass, 0 fail, 1 skipped (§9.1).
-- No later full forge run is recorded; the two hand-off commits after it change no `src/` (runbook §9 "(final)").
+- No later full forge run is recorded. One later partial run: the vault suites with `--gas-report` at `4b44a5da`,
+  44 passed, 0 failed (session log (aj-2); `PORTAL9_VESTING_VAULT.md` §8.2). The hand-off commits after the full run
+  change no `src/`, `script/`, `tools/` or test file (`git diff 6981aef7 e1fac943` over them is empty;
+  session log (aj), (aj-2)).
 
 ### 10.3 Mutation
 
@@ -907,9 +913,10 @@ From the last recorded full run (session log entry dated 2026-10-13, "Re-audit�
 | Re-audit tooling fixes, 2026-10-13 | `mutation/vesting-vault/RESULTS_REAUDIT.md` | forge 49 / 49 killed; Python (`pymutate`) final 216 killed, 2 equivalent, 0 survivors |
 | List integrity | session log, 2026-10-13 "Re-audit…" Checks | `make mutate-check`: 40 lists, 448 mutants; `pymutate --check`: 8 lists, 218 |
 
-How mutation works: `docs/portal9/audit/MUTATION_COVERAGE.md` (`tools/mutate/`). **Disagreement noted:** the dev-lock
-list is "17 of 17" in `RESULTS.md` and spec §15, but the change log (row VV-4) says the file has 16 mutants, as the
-later `RESULTS_BOND_RESERVE.md` run shows (16 / 16).
+How mutation works: `docs/portal9/audit/MUTATION_COVERAGE.md` (`tools/mutate/`). **Dev-lock list count:** the list holds 16
+(`tools/mutate/mutants/devlock.json`), as the change log (row VV-4) and the later `RESULTS_BOND_RESERVE.md` run show
+(16 / 16); spec v2.30 §15 says 16 of 16 (fixed in session log (aj-2)). `RESULTS.md` keeps 17 as its first run (P23r
+included, moved to `portal.json` in V5), with a dated note (2026-10-14, (aj-2)) above its unchanged table.
 
 ### 10.4 The last rehearsal (runbook §9 "(final)", 2026-10-14)
 

@@ -1346,3 +1346,24 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
 - **Checks:** `tools/check-reqs --strict` PASS; `make audit-index` (`check.py --strict`) 730 rows, 0 misses (at
   `4b44a5da` and at this commit); `make session-log` ok.
 - **Free space:** 113 GiB at the start, 113 GiB at the end.
+
+## 2026-10-14 (aj-3) — The hand-off documents' "where things are" text corrected after the tag (docs only)
+
+- **Branch:** `portal9/vesting-vault` (PR #151), from `e1fac943` (= the pushed annotated tag `portal9-audit-2026-10-14`,
+  object `eb47c11f`); not pushed. The tag is not moved. Keeper `f2c99fbc` and site spec `7c226ee8` read as pushed
+  (`git ls-remote origin`; `gh pr view` heads of #151 / #153: `e1fac943` / `7c226ee8`).
+- **Commit:** this entry's commit. Only `docs/portal9/handoff/` (four files) and this log. No `src/`, `script/`,
+  `tools/`, test or deploy-config change; no forge build or test; no anvil, no broadcast, no key. Untouched: the root
+  `SESSION_LOG.md`.
+- **Corrected:** all four documents' opening lines (the tag = `e1fac943`, pushed; written at `2e350dd8`, cleaned at
+  `e1fac943`, corrected here; keeper and site spec pushed); Doc 1 §2.1 rows #151 (82 commits, head `e1fac943`) and #153
+  (6 commits, head `7c226ee8`) and the "local" note, §2.2 Tag line, §10.2 (the (aj-2) vault gas-report run, 44 / 0),
+  §10.3 (spec §15 says 16 of 16; `RESULTS.md` keeps 17 as its first run, with its dated note); the changelog's DR-K-15
+  source (session log (aj), ruling 3); Doc 2 §8.2's "size 5,646".
+- **Doc 2 §8.2, the gas report's size:** forge v1.7.1 `crates/forge/src/gas_report.rs:96` sets the size to
+  `trace.data.len()`, the creation call's data. Read from the existing artifact `out/ArgusV6VestingVault.sol/
+  ArgusV6VestingVault.json` (no build): `bytecode.object` 5,614 bytes + the 32-byte `sweeper_` argument = 5,646;
+  `deployedBytecode.object` 5,460 (the runtime size used everywhere else). Both stated, with sources.
+- **Checks:** `git diff 6981aef7 e1fac943` over `contracts-portal9/src`, `script`, `test` and `tools/` empty;
+  `tools/check-reqs --strict` PASS; `make audit-index` 730 rows, 0 misses; `make session-log` ok.
+- **Free space:** 113 GiB at the start, 113 GiB at the end.
