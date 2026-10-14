@@ -752,10 +752,12 @@ def run(args, transport=None, sleep=None, log=print):
     defaults = source_defaults(args.src)
     endpoints = args.rpc_url or ([os.environ["ARC_RPC_URL"]] if os.environ.get("ARC_RPC_URL") else []) + \
         [e for e in cfg.get("rpc", {}).get("endpoints", []) if e != os.environ.get("ARC_RPC_URL")]
-    bad = [deploy_rpc.host_of(e) for e in endpoints if not deploy_rpc.endpoint_allowed(e)]
+    rehearsal = "_standIns" in cfg  # RA-T-3: a loopback node (a local fork) only for a rehearsal config
+    bad = [deploy_rpc.host_of(e) for e in endpoints if not deploy_rpc.endpoint_allowed(e, rehearsal)]
     if bad:  # Tooling D1 I9a: ARC_RPC_URL or Arc's official endpoints, nothing else (host only in the message)
         raise InputError(f"refusing RPC host(s) {bad}: the scan uses only ARC_RPC_URL, "
-                         f"{' or '.join(deploy_rpc.OFFICIAL_ENDPOINTS)} (Tooling D1 I9a)")
+                         f"{' or '.join(deploy_rpc.OFFICIAL_ENDPOINTS)} (Tooling D1 I9a); a loopback node only with "
+                         "a rehearsal config (_standIns, RA-T-3)")
     kw = {"log": log}
     if transport:
         kw["transport"] = transport

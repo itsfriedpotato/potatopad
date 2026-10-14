@@ -70,15 +70,15 @@
   {
    "id": "R2D9",
    "file": "tools/portal9-deploy",
-   "find": "                 \"tools/portal9-broadcast\", \"tools/deploy-config\"]",
-   "replace": "                 \"tools/deploy-config\"]",
+   "find": "                 \"tools/portal9-broadcast\", \"tools/deploy-config\", \"tools/portal9-eventscan\"]",
+   "replace": "                 \"tools/deploy-config\", \"tools/portal9-eventscan\"]",
    "desc": "R2-T-6: the broadcaster is not an audited path"
   },
   {
    "id": "R2D10",
    "file": "tools/portal9-deploy",
-   "find": "    build, read-only).\"\"\"\n    require_predictions_current()\n",
-   "replace": "    build, read-only).\"\"\"\n",
+   "find": "    nonce(), passed to the check as PORTAL9_SAFE_NONCE as `check` does (a rejection the Safe executed counts).\"\"\"\n    require_predictions_current()\n",
+   "replace": "    nonce(), passed to the check as PORTAL9_SAFE_NONCE as `check` does (a rejection the Safe executed counts).\"\"\"\n",
    "desc": "R2-T-3: prewire does not recompute the predictions"
   },
   {
@@ -91,7 +91,7 @@
   {
    "id": "R2D12",
    "file": "tools/portal9-broadcast",
-   "find": "            pd.require_prewire(a.rpc_url)",
+   "find": "            pd.require_prewire(a.rpc_url, 0 if a.safe_nonce is None else a.safe_nonce)  # RA-T-11",
    "replace": "            pass",
    "desc": "R2-T-3: stage-b broadcasts without the pre-wire check"
   },

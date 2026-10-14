@@ -247,7 +247,8 @@ abstract contract Portal9DeployBase is Script {
     }
 
     /// @notice v2.18 Q6: refuse to run while any required address is null or has no code where code is required.
-    function _requireReady(Portal9Cfg memory c) internal view {
+    /// @dev Virtual for the pre-wire run's tests only (re-audit RA-T-5); no script overrides it.
+    function _requireReady(Portal9Cfg memory c) internal view virtual {
         _requireNonNull(c);
         require(block.chainid == c.chainId, "Portal9: block.chainid differs from the config's chainId");
         _hasCode(c.safe, "safe");
@@ -364,14 +365,23 @@ abstract contract Portal9DeployBase is Script {
         "Portal9: a rehearsal config (_standIns) runs only on a local anvil fork, never on Arc (Tooling D1 DEPLOY-12; R2-T-8: ";
 
     /// @notice Audit round 2 R2-T-8: a rehearsal config (`_standIns`) skips DEPLOY-15 and DEPLOY-12's production rules
-    ///         only on a local anvil node verified as tools/portal9-rehearsal's guard verifies it, and tied to this run:
-    ///         `REHEARSAL_RPC` is `http://127.0.0.1:<port>[/]` (no DNS name, no `localhost`); that node answers
-    ///         `web3_clientVersion` `anvil/...`; and it IS the node forge runs against: the hash of `block.number - 1`
-    ///         read through the fork equals the one that node computes (`_blockhashProbe`, an `eth_call`). An RPC that
-    ///         answers `anvil/` itself proves nothing (a proxy relaying to Arc can), and Arc's block hashes are not a
-    ///         local fork's. Without `REHEARSAL_RPC` no `--rpc-url` reaches the skip.
+    ///         only when `REHEARSAL_RPC` is `http://127.0.0.1:<port>[/]` (no DNS name, no `localhost`), that endpoint
+    ///         answers `web3_clientVersion` `anvil/...`, and the hash of `block.number - 1` read through the fork equals
+    ///         the one that endpoint computes (`_blockhashProbe`, an `eth_call`). The block-hash tie proves only that
+    ///         both endpoints see the SAME CHAIN, not that the chain is a local fork (re-audit RA-T-1): a loopback proxy
+    ///         that answers `anvil/` and relays everything else to Arc passes all three (Arc's hashes on both sides),
+    ///         and so does an anvil fork with no local blocks. ACCEPTED (M, 2026-10-13): that proxy needs an attacker
+    ///         already on the deploying machine, where any local proxy can fake any check; `tools/portal9-broadcast`
+    ///         refuses `_standIns` configs and `_requireArcPins` still forces Arc's addresses. Without `REHEARSAL_RPC`
+    ///         no `--rpc-url` reaches the skip.
     function _requireLocalRehearsal() internal view {
-        string memory url = vm.envOr("REHEARSAL_RPC", string(""));
+        string memory problem = _localRehearsalProblem(vm.envOr("REHEARSAL_RPC", string("")));
+        require(bytes(problem).length == 0, string.concat(NOT_LOCAL_REHEARSAL, problem, ")"));
+    }
+
+    /// @notice R2-T-8's fetch through `url` (the version, then the block-hash probe) and the rule on what it read; ""
+    ///         = accepted. Split from `_requireLocalRehearsal` for re-audit RA-T-5's tests (no environment variable).
+    function _localRehearsalProblem(string memory url) internal view returns (string memory) {
         string memory version;
         bytes32 nodeHash;
         bytes32 forkHash = block.number > 1 ? blockhash(block.number - 1) : bytes32(0);
@@ -385,8 +395,7 @@ abstract contract Portal9DeployBase is Script {
             );
             if (h.length == 32) nodeHash = bytes32(h);
         }
-        string memory problem = _rehearsalNodeProblem(url, version, nodeHash, forkHash);
-        require(bytes(problem).length == 0, string.concat(NOT_LOCAL_REHEARSAL, problem, ")"));
+        return _rehearsalNodeProblem(url, version, nodeHash, forkHash);
     }
 
     /// @notice R2-T-8, the rule (testable without a node). "" = a verified local rehearsal node.
@@ -400,7 +409,7 @@ abstract contract Portal9DeployBase is Script {
             return "the REHEARSAL_RPC node is not anvil";
         }
         if (forkHash == bytes32(0) || nodeHash != forkHash) {
-            return "the REHEARSAL_RPC node is not the node this script runs against";
+            return "the REHEARSAL_RPC endpoint does not see the chain this script runs against";
         }
         return "";
     }
@@ -428,7 +437,13 @@ abstract contract Portal9DeployBase is Script {
     }
 
     /// @dev `vm.rpc(url, method, params)` as a view (as `_rpcView`); "" on any failure (a refusal, never a skip).
-    function _rpcAt(string memory url, string memory method, string memory params) internal view returns (bytes memory) {
+    ///      Virtual for the fetch path's tests (re-audit RA-T-5: a harness answers in place of a node).
+    function _rpcAt(string memory url, string memory method, string memory params)
+        internal
+        view
+        virtual
+        returns (bytes memory)
+    {
         (bool ok, bytes memory ret) =
             address(vm).staticcall(abi.encodeWithSignature("rpc(string,string,string)", url, method, params));
         if (!ok || ret.length < 64) return "";

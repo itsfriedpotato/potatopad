@@ -242,6 +242,40 @@ class AuditedBroadcaster(Exits):
             shutil.rmtree(top, ignore_errors=True)
 
 
+class AuditedEventscan(Exits):
+    """Re-audit RA-T-9: tools/portal9-eventscan (its CLEAN gates the final unpause) is bound to $AUDIT like the rest."""
+
+    def test_RA_T_9_the_eventscan_is_an_audited_path(self):
+        self.assertIn("tools/portal9-eventscan", pd.AUDITED_PATHS)
+        out = pd.git("ls-files", "--", "tools/portal9-eventscan/eventscan.py").stdout.strip()
+        self.assertEqual(out, "tools/portal9-eventscan/eventscan.py")  # tracked, from the repo root
+
+    def test_RA_T_9_an_edited_eventscan_is_refused(self):
+        import shutil
+        import tempfile
+        top = tempfile.mkdtemp(prefix="ra-t9-")
+        try:
+            sh(top, "git", "init", "-q")
+            os.makedirs(os.path.join(top, "tools", "portal9-eventscan"))
+            os.makedirs(os.path.join(top, "contracts-portal9", "src"))
+            put(os.path.join(top, "contracts-portal9", "src", "A.sol"), "// a\n")
+            put(os.path.join(top, "tools", "portal9-eventscan", "scan.py"), "# scan\n")
+            sh(top, "git", "add", "-A")
+            sh(top, "git", "commit", "-qm", "top")
+            commit = sh(top, "git", "rev-parse", "HEAD")
+            clean = pd.audit_problems(commit, repo=top)
+            self.assertFalse(any("differs from AUDIT" in b or "untracked or modified" in b for b in clean), clean)
+            put(os.path.join(top, "tools", "portal9-eventscan", "scan.py"), "# scan, edited\n")
+            bad = pd.audit_problems(commit, repo=top)
+            self.assertTrue(any("differs from AUDIT" in b and "tools/portal9-eventscan" in b for b in bad), bad)
+            sh(top, "git", "checkout", "--", ".")
+            put(os.path.join(top, "tools", "portal9-eventscan", "planted.py"), "# new\n")
+            bad = pd.audit_problems(commit, repo=top)
+            self.assertTrue(any("untracked or modified" in b and "planted.py" in b for b in bad), bad)
+        finally:
+            shutil.rmtree(top, ignore_errors=True)
+
+
 def load_json(path):
     with open(path) as f:
         return json.load(f)
@@ -488,6 +522,26 @@ class KnownArc(Exits):
         self.refused(pd.require_arc_rpc, "https://n.lan", c, lambda u: "", self.stub(fail=True),
                      want="did not answer eth_chainId")
 
+    def test_RA_T_3_production_refuses_loopback_even_as_arc_rpc_url(self):
+        """Re-audit RA-T-3: rpc.endpoint_allowed no longer admits a loopback node, so require_arc_rpc refuses it for the
+        production config on that rule too (also when ARC_RPC_URL itself names the loopback node), and the tool's own
+        RPC clients (etherscan-launch, safe-creation) refuse one unless the config is a rehearsal's."""
+        c = self.cfg()
+        old = os.environ.get("ARC_RPC_URL")
+        os.environ["ARC_RPC_URL"] = "http://127.0.0.1:8545"
+        try:
+            msg = self.refused(pd.require_arc_rpc, "http://127.0.0.1:8545", c, lambda u: "", self.stub(),
+                               want="is not ARC_RPC_URL or an official Arc endpoint")
+            self.assertIn("loopback", msg)
+        finally:
+            if old is None:
+                os.environ.pop("ARC_RPC_URL", None)
+            else:
+                os.environ["ARC_RPC_URL"] = old
+        with self.assertRaisesRegex(pd.rpc_mod.RpcError, "_standIns"):
+            pd.Rpc(endpoints=["http://127.0.0.1:8545"], rehearsal=pd.is_rehearsal(c))
+        pd.Rpc(endpoints=["http://127.0.0.1:8545"], rehearsal=pd.is_rehearsal(self.cfg("portal9-deploy-config.anvil.json")))
+
     def test_L12_messages_never_show_the_endpoints_path_or_key(self):
         msg = self.refused(pd.require_arc_rpc, "https://user:pw@n.example/v2/SECRETKEY?k=SECRET2", self.cfg(),
                            lambda u: "", self.stub(chain=1), want="chain id 1")
@@ -581,6 +635,42 @@ class PredictionsCurrent(Exits):
                               portal=PredictionsCurrent.PORTAL), want="in ['line']")
         finally:
             pd.require_predictions_current, pd.run = saved
+
+    def test_RA_T_11_prewire_takes_the_expected_safe_nonce(self):
+        """Re-audit RA-T-11: the pre-wire check's expected Safe nonce comes from --safe-nonce (default 0), passed to forge
+        as PORTAL9_SAFE_NONCE like `check`; the global is restored after the run."""
+        seen = []
+        saved = (pd.require_predictions_current, subprocess.run, pd.SAFE_NONCE)
+        pd.require_predictions_current = lambda: None
+
+        def fake(cmd, **k):
+            seen.append((cmd[-1] if "--rpc-url" not in cmd else cmd[2], (k.get("env") or {}).get("PORTAL9_SAFE_NONCE")))
+            return subprocess.CompletedProcess(cmd, 0, stdout="Portal9 pre-wire check passed (plain build)\n", stderr="")
+        subprocess.run = fake
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                pd.require_prewire("https://rpc.mainnet.arc.io")
+                pd.require_prewire("https://rpc.mainnet.arc.io", 2)
+                pd.cmd_prewire(type("A", (), {"rpc_url": "https://rpc.mainnet.arc.io", "safe_nonce": None})())
+        finally:
+            pd.require_predictions_current, subprocess.run, pd.SAFE_NONCE = saved
+        script = [x for x in seen if x[0] == "script/CheckPortal9.s.sol:CheckPortal9PreWire"]
+        self.assertEqual([n for _, n in script], ["0", "2", "0"], seen)
+        self.assertIsNone(pd.SAFE_NONCE)
+        with open(os.path.join(pd.PROJ, "script", "CheckPortal9.s.sol")) as f:
+            src = f.read()
+        pre = src[src.index("contract CheckPortal9PreWire"):]
+        self.assertIn("vm.envOr(SAFE_NONCE_ENV, uint256(0))", pre[:pre.index("function run()")])
+
+    def test_RA_T_6_bracketed_ipv6_urls_are_redacted(self):
+        for raw, shown in (("rpc http://[::1]:8545/SECRETKEY123 failed", "rpc http://[::1]:8545/… failed"),
+                           ("x https://[2001:db8::1]:443/v2/K?apikey=SECRET9 y", "x https://[2001:db8::1]:443/… y"),
+                           ("(http://[::1]/KEY)", "(http://[::1]/…)"),
+                           ("url=https://arc.example.com/KEY", "url=https://arc.example.com/…")):
+            self.assertEqual(pd.scrub(raw), shown)
+            for secret in ("SECRETKEY123", "KEY", "apikey", "/v2"):
+                if secret in raw.split("://")[1].split("/", 1)[-1]:
+                    self.assertNotIn(secret, pd.scrub(raw))
 
     def test_R2_T_5_a_failed_forge_step_never_prints_the_rpc_path_or_query(self):
         """Audit round 2 R2-T-5: `run` printed the whole command (and forge's output) with the keyed --rpc-url."""

@@ -164,7 +164,7 @@ def main(argv=None):
         if a.step in ("stage-a", "stage-b"):
             pd.require_safe_creation(a.rpc_url)
         if a.step == "stage-b":  # R2-T-3: the predictions recomputed and the vault pinned before the irreversible wire
-            pd.require_prewire(a.rpc_url)
+            pd.require_prewire(a.rpc_url, 0 if a.safe_nonce is None else a.safe_nonce)  # RA-T-11
         elif a.step != "stage-a":  # R2-T-3: every canary step reads the line from the predicted file too
             pd.require_predictions_current()
     except Refused as e:
@@ -178,8 +178,10 @@ def stream(cmd, env, out=None):
     """Audit round 2 R2-T-5: run forge with its output passed through line by line, every URL redacted (`pd.scrub`):
     forge's own errors name the RPC URL, and a keyed one must never reach the terminal or a log in full."""
     out = out or sys.stdout
+    # Re-audit RA-T-10: decoded with replacement, so no byte forge prints can raise inside this loop and close the pipe
+    # under a running broadcast.
     with subprocess.Popen(cmd, cwd=pd.PROJ, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                          bufsize=1) as p:
+                          encoding="utf-8", errors="replace", bufsize=1) as p:
         for line in p.stdout:
             out.write(pd.scrub(line))
             out.flush()

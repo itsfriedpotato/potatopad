@@ -19,7 +19,7 @@
   },
   {
    "id": "RG3",
-   "desc": "R2-T-8: the block-hash tie (the node forge runs against) is not checked",
+   "desc": "R2-T-8: the block-hash tie (both endpoints see the same chain) is not checked",
    "find": "        if (forkHash == bytes32(0) || nodeHash != forkHash) {",
    "replace": "        if (forkHash == bytes32(0)) {"
   },

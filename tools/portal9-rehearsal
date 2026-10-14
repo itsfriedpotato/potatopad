@@ -17,7 +17,8 @@ set -euo pipefail
 RPC=${REHEARSAL_RPC:-http://127.0.0.1:8545}
 [[ "$RPC" =~ ^http://127\.0\.0\.1:[0-9]+/?$ ]] || { echo "local loopback RPC required"; exit 1; }
 # Audit round 2 R2-T-8: the forge gate skips DEPLOY-15 for this `_standIns` config only when REHEARSAL_RPC names a
-# loopback anvil that is the node forge runs against (Portal9DeployBase._requireLocalRehearsal).
+# loopback anvil that sees the same chain as forge's RPC (Portal9DeployBase._requireLocalRehearsal; re-audit RA-T-1:
+# the tie does not prove that chain is a local fork, accepted).
 export REHEARSAL_RPC="$RPC"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROJ="$ROOT/contracts-portal9"

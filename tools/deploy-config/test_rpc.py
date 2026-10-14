@@ -40,7 +40,7 @@ class Cache(unittest.TestCase):
 
     def read(self, node, endpoint="https://rpc.mainnet.arc.io"):
         urllib.request.urlopen = node
-        r = rpc.Rpc(endpoints=[endpoint], cache_dir=self.dir, min_interval=0)
+        r = rpc.Rpc(endpoints=[endpoint], cache_dir=self.dir, min_interval=0, rehearsal=rpc.is_loopback(endpoint))
         return r.call("eth_call", [{"to": "0x" + "11" * 20, "data": "0x"}, hex(100)])
 
     def test_L8_one_cache_never_answers_another_chain(self):
@@ -91,8 +91,9 @@ class OfficialOnly(unittest.TestCase):
                 rpc.Rpc(endpoints=[u], cache_dir=self.dir)
             self.assertIn("Tooling D1 I9a", str(cm.exception))
             self.assertNotIn("KEY7", str(cm.exception))
-        for u in ("https://rpc.mainnet.arc.io/", "https://RPC.DRPC.MAINNET.ARC.IO", "http://127.0.0.1:8545"):
+        for u in ("https://rpc.mainnet.arc.io/", "https://RPC.DRPC.MAINNET.ARC.IO"):
             rpc.Rpc(endpoints=[u], cache_dir=self.dir)  # allowed
+        rpc.Rpc(endpoints=["http://127.0.0.1:8545"], cache_dir=self.dir, rehearsal=True)  # a rehearsal's fork
 
     def test_R2_T_4_loopback_is_a_real_ip_literal_only(self):
         """Audit round 2 R2-T-4: a host that merely starts with 127. (a DNS name) was allowed as loopback."""
@@ -107,7 +108,29 @@ class OfficialOnly(unittest.TestCase):
                 rpc.Rpc(endpoints=[u], cache_dir=self.dir)
         for u in ("http://127.0.0.1:8545", "http://127.255.0.9:1/", "http://[::1]:8545"):
             self.assertTrue(rpc.is_loopback(u), u)
-            self.assertTrue(rpc.endpoint_allowed(u), u)
+            self.assertTrue(rpc.endpoint_allowed(u, rehearsal=True), u)
+
+    def test_RA_T_3_loopback_only_for_a_rehearsal(self):
+        """Re-audit RA-T-3: a loopback node (`verify --rpc-url http://127.0.0.1:8545`, a go-live scan against a local
+        fork) is refused unless the caller is running a rehearsal config (`_standIns`); so is a loopback ARC_RPC_URL."""
+        urllib.request.urlopen = lambda *a, **k: self.fail("no request may be made")
+        for u in ("http://127.0.0.1:8545", "http://127.0.0.1:8545/", "http://127.255.0.9:1/", "http://[::1]:8545"):
+            self.assertFalse(rpc.endpoint_allowed(u), u)
+            self.assertFalse(rpc.endpoint_allowed(u, rehearsal=False), u)
+            with self.assertRaises(rpc.RpcError) as cm:
+                rpc.require_allowed(u, "--rpc-url")
+            self.assertIn("_standIns", str(cm.exception))
+            with self.assertRaises(rpc.RpcError):
+                rpc.Rpc(endpoints=[u], cache_dir=self.dir)
+            self.assertEqual(rpc.require_allowed(u, "--rpc-url", rehearsal=True), u)
+        os.environ["ARC_RPC_URL"] = "http://127.0.0.1:8545"
+        try:
+            self.assertFalse(rpc.endpoint_allowed("http://127.0.0.1:8545"))
+            with self.assertRaises(rpc.RpcError):
+                rpc.Rpc(cache_dir=self.dir)  # the default endpoints start with a loopback ARC_RPC_URL
+        finally:
+            del os.environ["ARC_RPC_URL"]
+        self.assertTrue(rpc.endpoint_allowed("https://rpc.mainnet.arc.io", rehearsal=True))  # official stays official
 
     def _flaky(self, first):
         """Answers `first` once (an HTTP error code, or a JSON-RPC error message), then eth_chainId / eth_call."""

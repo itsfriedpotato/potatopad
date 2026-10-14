@@ -395,6 +395,25 @@ class PreHandoff(unittest.TestCase):
                              rpc2=lambda u: StubRpc(chain=1))
         self.assertTrue(has(p, "--rpc-url-2's chain id is 1"), p)
 
+    def test_RA_T_3_main_refuses_a_loopback_rpc_before_any_request(self):
+        """Re-audit RA-T-3: the preflight runs only on the production config, so a loopback --rpc-url is refused before
+        any request (rpc.endpoint_allowed, no `_standIns`), and the live checks name it as well."""
+        import urllib.request
+        real = urllib.request.urlopen
+        urllib.request.urlopen = lambda *a, **k: self.fail("no request may be made")
+        try:
+            for u in ("http://127.0.0.1:8545", "http://[::1]:8545/"):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(pf.main(["--rpc-url", u]), 1)
+                self.assertIn("is not ARC_RPC_URL or an official Arc endpoint", out.getvalue())
+                self.assertIn("the live checks did not run", out.getvalue())
+        finally:
+            urllib.request.urlopen = real
+        p = pf.live_problems(filled(), StubRpc(), "http://127.0.0.1:8545", "https://rpc.drpc.mainnet.arc.io",
+                             version=lambda u: "", rpc2=STUB2)
+        self.assertTrue(has(p, "--rpc-url (host 127.0.0.1) is not ARC_RPC_URL"), p)
+
     def test_PHL10_main_refuses_while_portal9_config_is_set(self):
         old = os.environ.get("PORTAL9_CONFIG")
         os.environ["PORTAL9_CONFIG"] = os.path.join(DEPLOY, "portal9-deploy-config.anvil.json")

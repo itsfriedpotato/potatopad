@@ -64,12 +64,7 @@ contract DeployPortal9Portal is Portal9LinkedBuild {
         _requireReady(c);
         _requireApprovedConfig(c); // Tooling D1 DEPLOY-15
         (Portal9Line memory l, string memory pj) = _loadLine(c);
-        address predicted = _addr(pj, ".portal.address");
-        require(
-            predicted != address(0), "Portal9: the predicted file has no Portal - run `tools/portal9-deploy predict`"
-        );
-        require(_predictPortal(c, l) == predicted, "Portal9: this build's Portal prediction differs from the file");
-        _requireVaultBeforeWire(c, l); // audit round 2 R2-T-3: slot 7 before the irreversible wire
+        _beforeBroadcast(c, l, _addr(pj, ".portal.address"));
         console2.log("stage B: deploying the Portal and wiring as", c.deployer);
         _startBroadcast(c.deployer);
         uint256[N_SETTERS + 2] memory g;
@@ -80,5 +75,15 @@ contract DeployPortal9Portal is Portal9LinkedBuild {
             total += g[i];
         }
         console2.log("stage B gas (execution, simulated):", total);
+    }
+
+    /// @dev Stage B's last checks before anything is sent (re-audit RA-T-5: its call site of the vault check, tested):
+    ///      the predicted file names a Portal, this build predicts the same one, and slot 7's vault is the Safe's.
+    function _beforeBroadcast(Portal9Cfg memory c, Portal9Line memory l, address predicted) internal {
+        require(
+            predicted != address(0), "Portal9: the predicted file has no Portal - run `tools/portal9-deploy predict`"
+        );
+        require(_predictPortal(c, l) == predicted, "Portal9: this build's Portal prediction differs from the file");
+        _requireVaultBeforeWire(c, l); // audit round 2 R2-T-3: slot 7 before the irreversible wire
     }
 }

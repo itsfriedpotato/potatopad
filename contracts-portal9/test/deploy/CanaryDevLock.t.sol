@@ -6,7 +6,24 @@ import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {ArgusV6VestingVault} from "../../src/ArgusV6VestingVault.sol";
 import {IArgusV6VestingVault} from "../../src/interfaces/IArgusV6VestingVault.sol";
 import {Portal9Canary} from "../../script/CanaryPortal9.s.sol";
+import {Portal9Line} from "../../script/Portal9DeployBase.sol";
+import {ArgusV6Portal} from "../../src/ArgusV6Portal.sol";
+import {LaunchRecord} from "../../src/types/ArgusV6Types.sol";
 import {MockERC20D} from "../p1a/mocks/MockTokens.sol";
+
+/// @dev Re-audit RA-T-5: the launch's hook as `_devLockOf` reads it (its `checkpoint().launchBlock` and `launchedAt()`).
+contract DevLockHookView {
+    uint256 public immutable launchBlock;
+    uint40 public immutable launchedAt;
+
+    constructor(uint256 b, uint40 at) {
+        (launchBlock, launchedAt) = (b, at);
+    }
+
+    function checkpoint() external view returns (int24, int24, uint256, uint256) {
+        return (0, 0, 0, launchBlock);
+    }
+}
 
 /// @dev The canary script's dev-lock rule, exposed (audit round 2 R2-T-2).
 contract CanaryDevLockHarness is Portal9Canary {
@@ -27,6 +44,33 @@ contract CanaryDevLockHarness is Portal9Canary {
         returns (uint256)
     {
         return _otherLocksOf(vault, beneficiary, token, devLockId);
+    }
+
+    // ---- re-audit RA-T-5: `_devLockOf`'s RPC half, with the launch block's logs answered from a recording ----
+    Vm.EthGetLogs[] internal _answer;
+    uint256 internal _block;
+    address internal _emitter;
+
+    function answerLogs(uint256 b, address emitter, Vm.EthGetLogs[] memory logs) external {
+        (_block, _emitter) = (b, emitter);
+        delete _answer;
+        for (uint256 i; i < logs.length; ++i) {
+            _answer.push(logs[i]);
+        }
+    }
+
+    /// @dev What `eth_getLogs(b, b, emitter)` returns: the recording for the launch block and the vault, nothing else.
+    function _blockLogs(uint256 b, address emitter) internal view override returns (Vm.EthGetLogs[] memory none) {
+        if (b == _block && emitter == _emitter) return _answer;
+        return none;
+    }
+
+    function devLockOf(Portal9Line memory l, ArgusV6Portal portal, address beneficiary, address token)
+        external
+        view
+        returns (uint256 id, IArgusV6VestingVault.Lock memory k)
+    {
+        return _devLockOf(l, portal, beneficiary, token);
     }
 }
 
@@ -199,6 +243,49 @@ contract CanaryDevLockTest is Test {
         launchLogs[0].topics[0] = IArgusV6VestingVault.Locked.selector;
         vm.expectRevert(bytes(NOT_ONE));
         h.devLockIn(address(vault), PORTAL, SAFE, address(canary), LAUNCH_AT, launchLogs);
+    }
+
+    /// @notice Re-audit RA-T-5: `_devLockOf`'s RPC half. The Portal names the launch's hook; the hook's `launchBlock` is
+    ///         the block whose vault logs are read (`_blockLogs` answers only for that block and the vault, as the RPC
+    ///         would), and its `launchedAt` is the time the lock's schedule is checked against: a later call (here a day
+    ///         on) still finds the dev lock.
+    function test_RA_T_5_devLockOfReadsTheHooksLaunchBlockAndTime() public {
+        uint256 launchBlock = block.number;
+        uint256 dev = _devLock();
+        _lock(STRANGER, 1, 7 days, 0, 1); // a stranger's lock in the same block: ignored by depositor
+        DevLockHookView hookView = new DevLockHookView(launchBlock, uint40(LAUNCH_AT));
+        LaunchRecord memory r;
+        r.hook = address(hookView);
+        vm.mockCall(PORTAL, abi.encodeCall(ArgusV6Portal.launches, (address(canary))), abi.encode(r));
+        Portal9Line memory l;
+        l.vestingVault = address(vault);
+        h.answerLogs(launchBlock, address(vault), launchLogs);
+        vm.roll(launchBlock + 7_200);
+        vm.warp(LAUNCH_AT + 1 days);
+        (uint256 id, IArgusV6VestingVault.Lock memory k) = h.devLockOf(l, ArgusV6Portal(PORTAL), SAFE, address(canary));
+        assertEq(id, dev, "the dev lock, from the launch block's vault logs");
+        assertEq(uint256(k.lockedAt), LAUNCH_AT, "its schedule checked against the hook's launchedAt");
+        h.answerLogs(launchBlock + 1, address(vault), launchLogs); // the logs are not the launch block's
+        vm.expectRevert(bytes(NOT_ONE));
+        h.devLockOf(l, ArgusV6Portal(PORTAL), SAFE, address(canary));
+    }
+
+    /// @notice Re-audit RA-T-5: `_otherLocksOf` counts only the canary token's locks for the Safe: the Safe's locks of
+    ///         another token (and the dev lock itself) are not "other locks of the token".
+    function test_RA_T_5_otherLocksOfCountsOnlyTheCanaryToken() public {
+        uint256 dev = _devLock();
+        MockERC20D other = new MockERC20D("other", "OTH", 18);
+        other.mint(STRANGER, 1e24);
+        vm.startPrank(STRANGER);
+        other.approve(address(vault), type(uint256).max);
+        vault.lock(address(other), 1, SAFE, 7 days, 0, 1);
+        vault.lock(address(other), 2, SAFE, 7 days, 0, 1);
+        vault.lock(address(canary), 1, SAFE, 7 days, 0, 1);
+        vm.stopPrank();
+        (,, uint256 total) = vault.locksOf(SAFE, 0, 10);
+        assertEq(total, 4, "the Safe holds four locks");
+        assertEq(h.otherLocksOf(address(vault), SAFE, address(canary), dev), 1, "one other lock of the canary token");
+        assertEq(h.otherLocksOf(address(vault), SAFE, address(other), 0), 2, "and two of the other token");
     }
 
     /// @dev A Portal-deposited lock of another token, or for another beneficiary, is not the canary's dev lock.

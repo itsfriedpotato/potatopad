@@ -114,8 +114,14 @@ abstract contract Portal9Canary is Portal9Bundles {
     {
         IHookLaunchView h = IHookLaunchView(portal.launches(token).hook);
         (,,, uint256 launchBlock) = h.checkpoint();
-        Vm.EthGetLogs[] memory logs = vm.eth_getLogs(launchBlock, launchBlock, l.vestingVault, new bytes32[](0));
+        Vm.EthGetLogs[] memory logs = _blockLogs(launchBlock, l.vestingVault);
         return _devLockIn(l.vestingVault, address(portal), beneficiary, token, h.launchedAt(), logs);
+    }
+
+    /// @dev Every log `emitter` left in block `b`, from the fork's RPC (virtual for re-audit RA-T-5's tests: a harness
+    ///      answers with recorded logs in place of a node).
+    function _blockLogs(uint256 b, address emitter) internal view virtual returns (Vm.EthGetLogs[] memory) {
+        return vm.eth_getLogs(b, b, emitter, new bytes32[](0));
     }
 
     /// @notice R2-T-2, the rule over the launch block's vault logs (testable without an RPC): exactly one `Locked` of

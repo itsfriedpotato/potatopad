@@ -44,7 +44,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from rpc import Rpc, keccak256, selector, topic  # noqa: E402
+from rpc import Rpc, RpcError, keccak256, selector, topic  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(HERE))
 CONFIG_PATH = os.path.join(REPO, "docs", "portal9", "deploy", "portal9-deploy-config.json")
@@ -398,7 +398,18 @@ def main(argv=None):
     a = ap.parse_args(argv)
     with open(a.config) as f:
         cfg = json.load(f)
-    rpc = Rpc(endpoints=[a.rpc_url] if a.rpc_url else None)
+    try:
+        if not a.samples:
+            config_inputs(cfg)  # a null safeCreationTx refuses before any RPC is opened
+        rpc = Rpc(endpoints=[a.rpc_url] if a.rpc_url else None, rehearsal="_standIns" in cfg)  # RA-T-3
+    except Refused as e:
+        print("Safe creation REFUSED (IA-F3b):", file=sys.stderr)
+        for m in e.failures:
+            print(f"  - {m}", file=sys.stderr)
+        return 1
+    except RpcError as e:
+        print(f"Safe creation REFUSED (IA-F3b): {e}", file=sys.stderr)
+        return 1
     if a.samples:
         samples(cfg, rpc)
         return 0

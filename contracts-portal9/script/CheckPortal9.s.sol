@@ -194,7 +194,7 @@ abstract contract Portal9Checker is Portal9Bundles, Portal9PortalStage {
     ///         before it: each of the 17 line addresses the file names equals this build's prediction from the config
     ///         and has code, and the vault is this build's `ArgusV6VestingVault(Safe)` (DEPLOY-16's code hash and
     ///         sweeper, before the wire as well as after it). Returns the mismatches (logged).
-    function _preWire(Portal9Cfg memory c, Portal9Line memory file) internal returns (uint256) {
+    function _preWire(Portal9Cfg memory c, Portal9Line memory file) internal virtual returns (uint256) {
         _fails = 0;
         _checks = 0;
         (string[N_LINE] memory names,,, Portal9Line memory p) = _lineSpec(c);
@@ -508,20 +508,26 @@ contract CheckPortal9PreWire is Portal9Checker {
         return "";
     }
 
-    /// @dev Before stage B the Safe has executed nothing (as for stage B itself).
-    function _expectedSafeNonce() internal pure override returns (uint256) {
-        return 0;
+    /// @dev Before stage B the Safe has executed nothing (as for stage B itself): 0, unless `tools/portal9-deploy prewire
+    ///      --safe-nonce N` passes another expected nonce (re-audit RA-T-11, as `check` does: `PORTAL9_SAFE_NONCE`).
+    function _expectedSafeNonce() internal view override returns (uint256) {
+        return vm.envOr(SAFE_NONCE_ENV, uint256(0));
     }
 
     function run() external {
         Portal9Cfg memory c = _loadConfig(_configPath());
-        _requireReady(c);
         require(vm.isFile(_predictedPath()), "Portal9: no predicted file");
-        string memory pj = vm.readFile(_predictedPath());
-        _requirePredictedMatches(c, pj);
-        uint256 f = _preWire(c, _readLine(pj));
+        uint256 f = _runPreWire(c, vm.readFile(_predictedPath()));
         console2.log("checks:", _checks, "mismatches:", f);
         require(f == 0, string.concat("Portal9 pre-wire check FAILED: ", vm.toString(f), " mismatch(es) (logged above)"));
         console2.log("Portal9 pre-wire check passed (plain build: the predicted line and the vault, before stage B)");
+    }
+
+    /// @dev `run`'s checks on a loaded config and predicted file (re-audit RA-T-5: tested without the files): the
+    ///      config ready (the chain, the Safe, its creation), the predicted file this config's, then the pre-wire check.
+    function _runPreWire(Portal9Cfg memory c, string memory pj) internal returns (uint256) {
+        _requireReady(c);
+        _requirePredictedMatches(c, pj);
+        return _preWire(c, _readLine(pj));
     }
 }

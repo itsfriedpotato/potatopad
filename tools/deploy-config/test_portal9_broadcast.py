@@ -6,6 +6,7 @@ import io
 import json
 import os
 import tempfile
+import sys
 import unittest
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -161,6 +162,105 @@ class R2Gates(unittest.TestCase):
                                      "--ledger"])
         self.assertNotIn("require_prewire", calls)  # stage A predates the line: nothing to re-derive yet
         self.assertNotIn("require_predictions_current", calls)
+
+    def test_RA_T_3_a_loopback_rpc_is_refused_before_forge(self):
+        """Re-audit RA-T-3: the broadcaster takes the production config only, and its RPC check (portal9-deploy's
+        require_arc_rpc, the real one; the node's version and chain id stubbed as Arc's) refuses a loopback node:
+        forge never starts."""
+        calls = []
+        real = pb.pd.require_arc_rpc
+        saved = (pb.require_approved, pb.build_command, pb.pd.require_build_settings, pb.pd.require_audit_binding,
+                 pb.pd.require_known_arc, pb.pd.require_arc_rpc, pb.stream)
+        pb.require_approved = lambda *a, **k: None
+        pb.build_command = lambda a, c, e: (["forge", "script", "x", "--rpc-url", a.rpc_url], {})
+        pb.pd.require_build_settings = pb.pd.require_audit_binding = pb.pd.require_known_arc = lambda *a, **k: None
+        pb.pd.require_arc_rpc = lambda u, c: real(u, c, lambda x: "", lambda x: 5042)
+        pb.stream = lambda cmd, env, out=None: calls.append("forge") or 0
+        try:
+            for u in ("http://127.0.0.1:8545", "http://[::1]:8545"):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                    pb.main(["stage-a", "--rpc-url", u, "--sender", A["deployer"], "--ledger"])
+                self.assertIn("is not ARC_RPC_URL or an official Arc endpoint", str(cm.exception.code))
+                self.assertIn("loopback", str(cm.exception.code))
+        finally:
+            (pb.require_approved, pb.build_command, pb.pd.require_build_settings, pb.pd.require_audit_binding,
+             pb.pd.require_known_arc, pb.pd.require_arc_rpc, pb.stream) = saved
+        self.assertEqual(calls, [])
+
+    def test_RA_T_5_uncaught_errors_and_the_command_echo_are_scrubbed(self):
+        """Re-audit RA-T-5: the broadcaster runs under `pd.guarded` (an uncaught error's message reaches the terminal
+        with every URL redacted) and echoes its forge command scrubbed. The CLI is run for real: a config path that
+        holds a keyed URL makes `open` fail uncaught."""
+        import subprocess
+        import tempfile
+        tool = os.path.join(pb.pd.REPO, "tools", "portal9-broadcast")
+        d = tempfile.mkdtemp()
+        missing = d + "/https://paid.example/v2/SECRETKEY123/portal9-deploy-config.json"  # a keyed URL inside the path
+        env = dict(os.environ, PORTAL9_CONFIG=missing)
+        p = subprocess.run([sys.executable, tool, "stage-a", "--rpc-url", "https://paid.example/v2/SECRETKEY456",
+                            "--sender", A["deployer"], "--ledger"], capture_output=True, text=True, env=env, timeout=60)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertIn("https://paid.example/…", p.stderr)
+        for secret in ("SECRETKEY123", "SECRETKEY456"):
+            self.assertNotIn(secret, p.stdout + p.stderr)
+        echo = []
+        saved = (pb.require_approved, pb.build_command, pb.stream)
+        names = ("require_build_settings", "require_audit_binding", "require_known_arc", "require_arc_rpc",
+                 "require_safe_creation")
+        saved_pd = {n: getattr(pb.pd, n) for n in names}
+        for n in names:
+            setattr(pb.pd, n, lambda *a, **k: None)
+        pb.require_approved = lambda *a, **k: None
+        pb.build_command = lambda a, c, e: (["forge", "script", "x", "--rpc-url", a.rpc_url], {})
+        pb.stream = lambda cmd, env, out=None: echo.append(cmd) or 0
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                pb.main(["stage-a", "--rpc-url", "https://paid.example/v2/SECRETKEY789", "--sender", A["deployer"],
+                         "--ledger"])
+        finally:
+            pb.require_approved, pb.build_command, pb.stream = saved
+            for n, f in saved_pd.items():
+                setattr(pb.pd, n, f)
+        self.assertIn("portal9-broadcast: forge script x --rpc-url https://paid.example/…", err.getvalue())
+        self.assertNotIn("SECRETKEY789", err.getvalue())
+
+    def test_RA_T_10_undecodable_output_never_closes_the_pipe(self):
+        """Re-audit RA-T-10: forge output that is not UTF-8 is passed through with replacement characters; the loop never
+        raises, so the child keeps its stdout to the end and its exit code comes back (a raise would close the pipe
+        under a running broadcast)."""
+        out = io.StringIO()
+        script = ("printf 'ok \\377\\376 bad bytes\\n'; printf '\\200\\201\\n'; sleep 0.2; "
+                  "echo 'still running https://paid.example/v2/SECRETKEY'; exit 7")
+        code = pb.stream(["/bin/sh", "-c", script], dict(os.environ), out)
+        self.assertEqual(code, 7)
+        self.assertIn("ok \ufffd\ufffd bad bytes", out.getvalue())
+        self.assertIn("still running https://paid.example/…", out.getvalue())
+        self.assertNotIn("SECRETKEY", out.getvalue())
+
+    def test_RA_T_11_stage_b_passes_the_safe_nonce_to_the_prewire_check(self):
+        nonces = []
+        names = ("require_build_settings", "require_audit_binding", "require_known_arc", "require_arc_rpc",
+                 "require_safe_creation", "require_predictions_current")
+        saved = {n: getattr(pb.pd, n) for n in names + ("require_prewire",)}
+        saved_pb = (pb.require_approved, pb.build_command, pb.stream)
+        for n in names:
+            setattr(pb.pd, n, lambda *a, **k: None)
+        pb.pd.require_prewire = lambda url, nonce=None: nonces.append(nonce)
+        pb.require_approved = lambda *a, **k: None
+        pb.build_command = lambda a, c, e: (["forge"], {})
+        pb.stream = lambda cmd, env, out=None: 0
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                pb.main(["stage-b", "--rpc-url", "https://rpc.mainnet.arc.io", "--sender", A["deployer"], "--ledger"])
+                pb.main(["stage-b", "--rpc-url", "https://rpc.mainnet.arc.io", "--sender", A["deployer"], "--ledger",
+                         "--safe-nonce", "1"])
+        finally:
+            for n, f in saved.items():
+                setattr(pb.pd, n, f)
+            pb.require_approved, pb.build_command, pb.stream = saved_pb
+        self.assertEqual(nonces, [0, 1])
 
     def test_R2_T_5_forge_output_is_scrubbed(self):
         key = "https://paid.example/v2/SECRETKEY?apikey=SECRET2"

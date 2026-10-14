@@ -336,14 +336,52 @@ contract AdversarialVaultHandler is Test {
             ++frozenRefusals;
             return;
         }
+        uint256[12] memory before = _balances();
         uint256 got = vault.releaseMany(ids);
         assertEq(got, total, "releaseMany pays the sum and skips the rest");
+        // Re-audit RA-T-5: V-4 for a batch from MEASURED balances (not `releasable`, which is the vault's own account):
+        // per token, the vault is debited exactly what the batch's locks release, and each beneficiary receives its
+        // locks' payments (less a fee-on-transfer token's fee, per transfer).
+        uint256[12] memory want;
+        for (uint256 i; i < len; ++i) {
+            if (wants[i] == 0) continue;
+            IArgusV6VestingVault.Lock memory l = vault.getLock(ids[i]);
+            uint256 t = _tokenIndex(l.token);
+            want[t] += wants[i];
+            want[3 + 3 * t + _benIndex(l.beneficiary)] += _received(l.token, wants[i]);
+        }
+        uint256[12] memory afterB = _balances();
+        for (uint256 t; t < 3; ++t) {
+            assertEq(before[t] - afterB[t], want[t], "V-4 (batch): the vault is debited exactly what its locks release");
+            for (uint256 b; b < 3; ++b) {
+                uint256 k = 3 + 3 * t + b;
+                assertEq(afterB[k] - before[k], want[k], "V-4 (batch): each beneficiary receives its locks' payments");
+            }
+        }
         for (uint256 i; i < len; ++i) {
             if (wants[i] != 0) {
                 paid[ids[i]] += wants[i];
                 lastReleased[ids[i]] = vault.getLock(ids[i]).released;
             }
         }
+    }
+
+    /// @dev The vault's balance of each token, then each beneficiary's (index 3 + 3 * token + beneficiary).
+    function _balances() internal view returns (uint256[12] memory b) {
+        for (uint256 t; t < 3; ++t) {
+            b[t] = tokens[t].balanceOf(address(vault));
+            for (uint256 j; j < 3; ++j) {
+                b[3 + 3 * t + j] = tokens[t].balanceOf(beneficiaries[j]);
+            }
+        }
+    }
+
+    function _tokenIndex(address t) internal view returns (uint256 i) {
+        while (address(tokens[i]) != t) ++i;
+    }
+
+    function _benIndex(address b) internal view returns (uint256 i) {
+        while (beneficiaries[i] != b) ++i;
     }
 
     function donate(uint256 tokenSeed, uint256 amountSeed) external {
@@ -393,6 +431,34 @@ contract ArgusV6VestingVaultAdversarialInvariantTest is Test {
         handler = new AdversarialVaultHandler();
         vault = handler.vault();
         targetContract(address(handler));
+    }
+
+    /// @notice Re-audit RA-T-5: the campaign's adversarial classes are not left to chance. A fixed run through the same
+    ///         handler: locks of all three tokens, the freezable one frozen while payable (a release, a batch and a sweep
+    ///         each refused: `frozenRefusals` == 3), then thawed and every lock paid (single and batched, with the batch's
+    ///         measured deltas); the fee-on-transfer lock credited its measured delta; V-1..V-4 hold at the end.
+    function test_RA_T_5_theAdversarialPathsRun() public {
+        for (uint256 t; t < 3; ++t) {
+            handler.lock(t, t, 1e21, 0, 1 days, 4); // four daily tranches from the earliest first unlock
+        }
+        assertEq(vault.lockCount(), 3);
+        (, , uint128 feeAmount,,,) = handler.snaps(2);
+        assertEq(uint256(feeAmount), 1e21 - 1e21 * 100 / 10_000, "the fee-on-transfer lock is its measured delta");
+        handler.donate(2, 5e20); // a surplus of the freezable token, so a sweep is possible
+        handler.warp(type(uint256).max); // the maximum step: 200 days, every tranche vested
+        handler.toggleFreeze();
+        handler.release(2); // id 3: the freezable token's lock (1 + 2 % 3)
+        handler.releaseMany(0, 3); // ids 1, 2, 3: poisoned by id 3
+        handler.sweepSome(2, 1);
+        assertEq(handler.frozenRefusals(), 3, "a frozen release, batch and sweep were each refused");
+        handler.toggleFreeze();
+        handler.releaseMany(0, 2); // ids 1 and 2 (plain, fee-on-transfer): measured per token and beneficiary
+        handler.release(2);
+        for (uint256 id = 1; id <= 3; ++id) {
+            IArgusV6VestingVault.Lock memory l = vault.getLock(id);
+            assertEq(l.released, l.amount, "every lock paid in full");
+        }
+        invariant_R2_C_3_adversarialTokensKeepV1toV4();
     }
 
     /// @notice V-1..V-4 with adversarial tokens (fee-on-transfer, freezable): frozen fields, released <= vested <=

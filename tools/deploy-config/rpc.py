@@ -8,9 +8,11 @@
   uncached eth_chainId per instance) and the endpoint list, so a cache written for one chain, or for a local fork,
   never answers another (2026-10-06 (i), Low 8). A fully cached re-run therefore still makes that one request.
 - Tooling D1 I9a (M, 2026-10-08): official endpoints only. An endpoint is ARC_RPC_URL, https://rpc.mainnet.arc.io or
-  https://rpc.drpc.mainnet.arc.io (or a loopback node: a local anvil fork for the rehearsal, itself forked from one of
-  those; audit round 2 R2-T-4: only an IP literal in 127.0.0.0/8 or ::1, never a host name); anything else raises
-  before a request is made. The official endpoints match exactly (scheme, host, path; case and a trailing slash aside). A 429 or a JSON-RPC rate-limit error backs off exponentially
+  https://rpc.drpc.mainnet.arc.io; anything else raises before a request is made. A loopback node (a local anvil fork,
+  itself forked from one of those; audit round 2 R2-T-4: only an IP literal in 127.0.0.0/8 or ::1, never a host name)
+  is accepted ONLY for a rehearsal (`rehearsal=True`, which a tool passes only for a config with `_standIns`;
+  re-audit RA-T-3): with the production config every tool refuses it, so no "on-chain" fact is read from a node the
+  operator or an attacker runs. The official endpoints match exactly (scheme, host, path; case and a trailing slash aside). A 429 or a JSON-RPC rate-limit error backs off exponentially
   and retries the SAME endpoint; only a 5xx / network error moves to the next allowed endpoint. Measured 2026-10-10:
   rpc.mainnet.arc.io serves 1,000-block eth_getLogs ranges, rpc.drpc.mainnet.arc.io's free plan refuses them, so it is
   second.
@@ -61,26 +63,31 @@ def is_loopback(url):
     return ip == ipaddress.ip_address("::1")
 
 
-def endpoint_allowed(url):
-    """Tooling D1 I9a: ARC_RPC_URL, an official Arc endpoint, or a loopback node (a local fork); nothing else."""
+def endpoint_allowed(url, rehearsal=False):
+    """Tooling D1 I9a: ARC_RPC_URL or an official Arc endpoint; a loopback node (a local fork) only with `rehearsal`
+    (re-audit RA-T-3: a config with `_standIns`). Nothing else. A loopback ARC_RPC_URL is a loopback node too."""
+    if not url:
+        return False
+    if is_loopback(url):
+        return bool(rehearsal)
     env = os.environ.get("ARC_RPC_URL")
-    return bool(url) and ((bool(env) and _norm(url) == _norm(env)) or _norm(url) in map(_norm, OFFICIAL_ENDPOINTS)
-                          or is_loopback(url))
+    return (bool(env) and _norm(url) == _norm(env)) or _norm(url) in map(_norm, OFFICIAL_ENDPOINTS)
 
 
-def require_allowed(url, what="endpoint"):
-    if not endpoint_allowed(url):
+def require_allowed(url, what="endpoint", rehearsal=False):
+    if not endpoint_allowed(url, rehearsal):
+        loop = " (a loopback node is accepted only for a rehearsal config with _standIns, RA-T-3)" if is_loopback(url) else ""
         raise RpcError(f"refusing {what} on host {host_of(url)}: tooling uses only ARC_RPC_URL, "
-                       f"{' or '.join(OFFICIAL_ENDPOINTS)} (Tooling D1 I9a)")
+                       f"{' or '.join(OFFICIAL_ENDPOINTS)} (Tooling D1 I9a){loop}")
     return url
 
 
 class Rpc:
-    def __init__(self, endpoints=None, cache_dir=None, min_interval=0.15, verbose=False):
+    def __init__(self, endpoints=None, cache_dir=None, min_interval=0.15, verbose=False, rehearsal=False):
         env = os.environ.get("ARC_RPC_URL")
         self.endpoints = endpoints or ([env] if env else []) + [e for e in DEFAULT_ENDPOINTS if _norm(e) != _norm(env)]
         for e in self.endpoints:
-            require_allowed(e)
+            require_allowed(e, rehearsal=rehearsal)  # RA-T-3: a loopback node only for a rehearsal config
         self.cache_dir = cache_dir or os.path.join(os.environ.get("TMPDIR", "/tmp"), "portal9-deploy-config-cache")
         os.makedirs(self.cache_dir, exist_ok=True)
         self.min_interval = min_interval

@@ -493,6 +493,54 @@ class TestChunking(unittest.TestCase):
             self.assertNotIn("KEY5", str(cm.exception))
         self.assertEqual(chain.calls, [])
 
+    def test_RA_T_5_block_timestamp_must_be_the_asked_block(self):
+        """Re-audit RA-T-5: `block_timestamp` refuses an answer for another block number (a node behind or confused),
+        not only another hash."""
+        def transport(url, body, timeout):
+            req = json.loads(body)
+            if req["method"] == "eth_chainId":
+                return 200, json.dumps({"jsonrpc": "2.0", "id": 1, "result": CHAIN_HEX}).encode()
+            asked = int(req["params"][0], 16)
+            got = asked + 1 if asked == 50 else asked
+            return 200, json.dumps({"jsonrpc": "2.0", "id": 1, "result": {
+                "number": hex(got), "timestamp": hex(1_000 + got), "hash": "0x" + "%064x" % got}}).encode()
+        client = scan.Client(["https://rpc.mainnet.arc.io"], int(CHAIN_HEX, 16), transport=transport, sleep=lambda s: None,
+                             log=lambda s: None)
+        self.assertEqual(client.block_timestamp(49), 1_049)  # control
+        with self.assertRaisesRegex(scan.RpcError, "no such block in the answer"):
+            client.block_timestamp(50)
+
+    def test_RA_T_3_loopback_only_with_a_rehearsal_config(self):
+        """Re-audit RA-T-3: with the production config (no `_standIns`) a loopback node is refused before any request,
+        like any other non-official endpoint; the rehearsal's config (`_standIns`) reads its local fork."""
+        import tempfile
+        with open(CONFIG) as f:
+            c = json.load(f)
+        prod, rehearsal = dict(c), dict(c, _standIns={"safe": "0x" + "5a" * 20})
+        prod.pop("_standIns", None)
+        d = tempfile.mkdtemp()
+        for name, cfg, refused in (("prod.json", prod, True), ("rehearsal.json", rehearsal, False)):
+            path = os.path.join(d, name)
+            with open(path, "w") as f:
+                json.dump(cfg, f)
+            for u in ("http://127.0.0.1:8545", "http://[::1]:8545"):
+                chain = FakeChain([])
+                args = eventscan.parse_args(["--from-block", "1", "--to-block", "10", "--stage", "final", "--config",
+                                             path, "--predicted", PREDICTED, "--rpc-url", u])
+                if refused:
+                    with self.assertRaises(eventscan.InputError) as cm:
+                        eventscan.run(args, transport=chain, sleep=lambda s: None, log=lambda s: None)
+                    self.assertIn("_standIns", str(cm.exception))
+                    self.assertEqual(chain.calls, [], u)
+                else:
+                    try:
+                        eventscan.run(args, transport=chain, sleep=lambda s: None, log=lambda s: None)
+                    except eventscan.InputError as e:
+                        self.assertNotIn("refusing RPC host", str(e))
+                    except Exception:  # noqa: BLE001  (the empty fake chain may fail later; the host was accepted)
+                        pass
+                    self.assertTrue(chain.calls, u)
+
     def test_I9a_rate_limit_retries_the_same_endpoint(self):
         urls = []
         chain = FakeChain([], rate_limit_first=2)

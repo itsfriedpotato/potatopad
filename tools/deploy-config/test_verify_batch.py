@@ -151,26 +151,33 @@ class Checks(unittest.TestCase):
 
     def setUp_rpc(self, **kw):
         saved = vb.make_rpc
-        vb.make_rpc = lambda url: StubRpc(portal=load(PREDICTED)["portal"]["address"],
+        vb.make_rpc = lambda url, rehearsal=False: StubRpc(portal=load(PREDICTED)["portal"]["address"],
                                           basket_factory=load(PREDICTED)["line"]["BasketFactory"], **kw)
         self.addCleanup(setattr, vb, "make_rpc", saved)
 
     def test_anchors_then_verify_end_to_end(self):
-        self.setUp_rpc()
+        saved = vb.make_rpc
+        chain = ChainStub()
+        vb.make_rpc = lambda url, rehearsal=False: chain  # RA-T-2: a canary bundle's arguments are read on chain
+        self.addCleanup(setattr, vb, "make_rpc", saved)
         d = tempfile.mkdtemp()
         cp, sheet = os.path.join(d, "config.json"), os.path.join(d, "anchors.json")
         with open(cp, "w") as f:
             json.dump(cfg(), f)
-        code, out = self.run_main("anchors", "--bundle", CONFIGURE, "--bundle", CANARY, "--nonce", "0", "--config", cp,
-                                  "--predicted", PREDICTED, "--out", sheet)
+        canary = os.path.join(d, os.path.basename(CANARY))
+        with open(canary, "w") as f:
+            json.dump(with_fixture_salt(load(CANARY)), f)
+        CANARY_ = canary
+        code, out = self.run_main("anchors", "--bundle", CONFIGURE, "--bundle", CANARY_, "--nonce", "0", "--config", cp,
+                                  "--predicted", PREDICTED, "--out", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
         self.assertEqual(code, 0, out)
         rows = load(sheet)["anchors"]
         self.assertEqual([r["nonce"] for r in rows], [0, 1])
-        code, out = self.run_main("verify", "--bundle", CANARY, "--nonce", "1", "--config", cp, "--predicted",
+        code, out = self.run_main("verify", "--bundle", CANARY_, "--nonce", "1", "--config", cp, "--predicted",
                                   PREDICTED, "--anchors", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
         self.assertEqual(code, 0, out)
         self.assertIn("Portal9 verify-batch PASSED", out)
-        code, out = self.run_main("verify", "--bundle", CANARY, "--nonce", "2", "--config", cp, "--predicted",
+        code, out = self.run_main("verify", "--bundle", CANARY_, "--nonce", "2", "--config", cp, "--predicted",
                                   PREDICTED, "--anchors", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")  # no anchor
         self.assertEqual(code, 1)
         self.assertIn("0 entries", out)
@@ -178,7 +185,7 @@ class Checks(unittest.TestCase):
         tampered["anchors"][1]["safeTxHash"] = "0x" + "00" * 32
         with open(sheet, "w") as f:
             json.dump(tampered, f)
-        code, out = self.run_main("verify", "--bundle", CANARY, "--nonce", "1", "--config", cp, "--predicted",
+        code, out = self.run_main("verify", "--bundle", CANARY_, "--nonce", "1", "--config", cp, "--predicted",
                                   PREDICTED, "--anchors", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
         self.assertEqual(code, 1)
         self.assertIn("anchor sheet's SafeTx hash", out)
@@ -189,9 +196,9 @@ class Checks(unittest.TestCase):
         cp, sheet = os.path.join(d, "config.json"), os.path.join(d, "anchors.json")
         with open(cp, "w") as f:
             json.dump(cfg(), f)
-        self.assertEqual(self.run_main("anchors", "--bundle", CANARY, "--nonce", "0", "--config", cp, "--predicted",
+        self.assertEqual(self.run_main("anchors", "--bundle", CONFIGURE, "--nonce", "0", "--config", cp, "--predicted",
                                        PREDICTED, "--out", sheet)[0], 0)
-        code, out = self.run_main("verify", "--bundle", CANARY, "--nonce", "0", "--config", cp, "--predicted",
+        code, out = self.run_main("verify", "--bundle", CONFIGURE, "--nonce", "0", "--config", cp, "--predicted",
                                   PREDICTED, "--anchors", sheet)
         self.assertEqual(code, 1)
         self.assertIn("verify needs --rpc-url", out)
@@ -238,6 +245,41 @@ class Checks(unittest.TestCase):
         with self.assertRaisesRegex(vb.Refused, "not the predicted line"):
             vb.check_targets(claims, c, pred, rpc)
 
+    def test_RA_T_5_escrow_identity_is_exact(self):
+        """Re-audit RA-T-5: `dynamic_target`'s escrow rule. A contract whose token() names a real launch is an escrow only
+        when the Portal's record for that token names IT (not another escrow), and both answers are clean addresses
+        (no dirty upper bits in token() or in the record's escrow word)."""
+        c, pred = cfg(), load(PREDICTED)
+        kw = dict(portal=pred["portal"]["address"], basket_factory=pred["line"]["BasketFactory"])
+        claims = load(os.path.join(DEPLOY, "portal9-safe-bundle-canary-claims.anvil.json"))
+        e0 = vb.lo(claims["transactions"][0]["to"])
+        token = "0x" + "77" * 20
+        rpc = StubRpc(escrows={e0: token}, **kw)
+        self.assertEqual(vb.dynamic_target(rpc, pred, e0), "escrow")  # control
+        real = rpc.call
+
+        def answer(record=None, tok=None):
+            def call(method, params, cache=True):
+                if method == "eth_call" and record and params[0]["data"].startswith(vb.selector("launches(address)")):
+                    return "0x" + record.hex()
+                if method == "eth_call" and tok and params[0]["data"] == vb.selector("token()"):
+                    return "0x" + tok.hex()
+                return real(method, params, cache)
+            rpc.call = call
+        other = "0x" + "e5" * 20  # the record names ANOTHER non-zero escrow: the attack shape
+        answer(record=vb.word(0) + vb.word(other) + vb.word(0) * 7)
+        self.assertIsNone(vb.dynamic_target(rpc, pred, e0))
+        dirty = bytearray(vb.word(e0))
+        dirty[0] = 1  # the record's escrow word with dirty upper bits
+        answer(record=vb.word(0) + bytes(dirty) + vb.word(0) * 7)
+        self.assertIsNone(vb.dynamic_target(rpc, pred, e0))
+        dirty_tok = bytearray(vb.word(token))
+        dirty_tok[11] = 1  # token() with dirty upper bits
+        answer(tok=bytes(dirty_tok))
+        self.assertIsNone(vb.dynamic_target(rpc, pred, e0))
+        answer()
+        self.assertEqual(vb.dynamic_target(rpc, pred, e0), "escrow")
+
     def test_R2_T_7_value_must_be_zero_and_targets_need_code(self):
         c, pred = cfg(), load(PREDICTED)
         b = load(CANARY)
@@ -272,6 +314,317 @@ class Checks(unittest.TestCase):
                 vb.check_proposed(dict(good, **{k: v}), tx, 4)
         with self.assertRaisesRegex(vb.Refused, "nonce"):
             vb.check_proposed(good, tx, 5)
+
+
+# ---------------------------------------------------------------- re-audit RA-T-2: every argument bound
+FIX_INIT_HASH = "0x8376fcdf4922bc13dc3830cd61ea020d53aa964cfc79d9444b7c667d3b4b5c56"  # its first hook salt is 101
+ATTACKER = "0x" + "a7" * 20
+
+
+def bundle(name):
+    return load(os.path.join(DEPLOY, f"portal9-safe-bundle-{name}.anvil.json"))
+
+
+class ChainStub(StubRpc):
+    """StubRpc plus the chain RA-T-2 reads, consistent with the committed anvil bundles and config: the two standard
+    baskets (their addresses from the basket canaries), prices at the config's pin, the Portal's predictEscrow (the
+    committed claims bundle's escrows), previewTerms (the bundles' terms hash; the seed = maxSeedQuote / 1.05),
+    hookInitCodeHash (FIX_INIT_HASH) and the latest block (an hour before the canaries' deadline)."""
+
+    def __init__(self, **kw):
+        pred, c = load(PREDICTED), cfg()
+        super().__init__(portal=pred["portal"]["address"], basket_factory=pred["line"]["BasketFactory"], **kw)
+        self.c, self.pred, self.idx = c, pred, vb.abi_index()
+        self.basket_list, self.units = [], {}
+        for b in c["baskets"]:
+            t = next(t["to"] for t in bundle(f"canary-{b['symbol']}")["transactions"]
+                     if t["data"].startswith(vb.selector("mint(uint256,address)")))
+            self.basket_list.append((vb.lo(t), b["symbol"]))
+            self.units[vb.lo(t)] = ([vb.lo(x) for x in b["constituentAddresses"]], [int(u) for u in b["unitAmounts"]])
+        self.baskets = {a for a, _ in self.basket_list}
+        self.launch = {}
+        for n in c["quoteOrder"] + [sym for _, sym in self.basket_list]:
+            if n in c["quotes"] and not c["quotes"][n]["admitAtDeploy"]:
+                continue
+            p = self.launch_args(bundle(f"canary-{n}"))
+            self.launch[vb.lo(p["quote"])] = p
+        claims = bundle("canary-claims")["transactions"]
+        self.escrow = {vb.canary_salt("parts", q): vb.lo(claims[i]["to"]) for i, q in enumerate(self.launch)}
+
+    def launch_args(self, b):
+        t = next(t for t in b["transactions"] if vb.lo(t["to"]) == vb.lo(self.pred["portal"]["address"]))
+        return vb.decode_call(t["data"], self.idx)[1]["p"]
+
+    def call(self, method, params, cache=True):
+        if method == "eth_getBlockByNumber":
+            return {"timestamp": hex(next(iter(self.launch.values()))["deadline"] - 3_600)}
+        if method != "eth_call":
+            return super().call(method, params, cache)
+        to, data = vb.lo(params[0]["to"]), params[0]["data"]
+        sel, arg = data[:10], bytes.fromhex(data[10:])
+        enc = lambda types, vals: "0x" + vb.abicodec.encode(types, vals).hex()  # noqa: E731
+        A, U, B = ("elem", "address"), ("elem", "uint256"), ("elem", "bytes32")
+        if sel == vb.selector("basketCount()"):
+            return enc([U], [len(self.basket_list)])
+        if sel == vb.selector("basketAt(uint256)"):
+            return enc([A], [self.basket_list[int.from_bytes(arg[:32], "big")][0]])
+        if sel == vb.selector("symbol()"):
+            return enc([("elem", "string")], [dict(self.basket_list)[to]])
+        if sel == vb.selector("constituents()"):
+            return enc([("array", A, None)], [self.units[to][0]])
+        if sel == vb.selector("amountsFor(uint256,bool)"):
+            x = int.from_bytes(arg[:32], "big")
+            return enc([("array", U, None)], [[-(-x * u // 10 ** 18) for u in self.units[to][1]]])
+        if sel in (vb.selector("priceUsd(address)"), vb.selector("decimals(address)")):
+            q = "0x" + arg[12:32].hex()
+            if q in self.units:
+                price, dec = 10 ** 18, 18
+            else:
+                info = next(v for v in self.c["quotes"].values() if vb.lo(v["address"]) == q)
+                price, dec = int(info["priceUsd1e18AtPin"]), int(info["decimals"])
+            if sel == vb.selector("decimals(address)"):
+                return enc([U], [dec])
+            return enc([U, U, ("elem", "bool")], [price, 0, True])
+        if sel == vb.selector("previewTerms(address,uint16,uint16,uint16[4])"):
+            p = self.launch["0x" + arg[12:32].hex()]
+            return enc([B, U, U, U, U], [p["expectedTermsHash"], p["maxSeedQuote"] * 100 // 105, 3_000, 0, 1])
+        if sel == vb.selector("hookInitCodeHash(address,bytes32,address,uint16,uint16)"):
+            return enc([B], [FIX_INIT_HASH])
+        if sel == vb.selector("predictEscrow(address,bytes32)"):
+            return enc([A], [self.escrow.get("0x" + arg[32:64].hex(), "0x" + "00" * 20)])
+        return super().call(method, params, cache)
+
+
+def with_fixture_salt(b, idx=None):
+    """`b` with its launch's hookSalt replaced by the first salt for FIX_INIT_HASH (the stub's init code hash)."""
+    idx = idx or vb.abi_index()
+    b = copy.deepcopy(b)
+    pred = load(PREDICTED)
+    salt = vb.first_hook_salt(pred["line"]["HookFactory"], FIX_INIT_HASH, 200)
+    for t in b["transactions"]:
+        if vb.lo(t["to"]) == vb.lo(pred["portal"]["address"]):
+            sig, args = vb.decode_call(t["data"], idx)
+            args["p"]["hookSalt"] = "0x" + salt.to_bytes(32, "big").hex()
+            t["data"] = vb.calldata(vb.sig_index(idx), sig, [args["p"]])
+    return b
+
+
+def with_launch(b, idx, **changes):
+    """`b` with LaunchParams fields changed (nested: payout.wallet as ('payout', 'wallet'))."""
+    b = copy.deepcopy(b)
+    portal = vb.lo(load(PREDICTED)["portal"]["address"])
+    for t in b["transactions"]:
+        if vb.lo(t["to"]) == portal:
+            sig, args = vb.decode_call(t["data"], idx)
+            for k, v in changes.items():
+                if "__" in k:
+                    a, f = k.split("__")
+                    args["p"][a][f] = v
+                else:
+                    args["p"][k] = v
+            t["data"] = vb.calldata(vb.sig_index(idx), sig, [args["p"]])
+    return b
+
+
+@unittest.skipUnless(HAS_BUILD, "no build in contracts-portal9/out (forge build script)")
+class ArgumentsBound(unittest.TestCase):
+    """Re-audit RA-T-2: R2-T-7 bound every call's target and value, not its arguments, so a swapped bundle calling a
+    known quote with `transfer(attacker, X)` got an anchor and `verify` PASSED."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.idx = vb.abi_index()
+        cls.chain = ChainStub()
+
+    def args_ok(self, b, rpc="chain"):
+        return vb.check_arguments(b, cfg(), load(PREDICTED), self.idx, self.chain if rpc == "chain" else rpc)
+
+    def refused(self, b, want="RA-T-2", rpc="chain"):
+        with self.assertRaisesRegex(vb.Refused, want):
+            self.args_ok(b, rpc)
+
+    def test_configure_and_baskets_are_re_derived_byte_for_byte(self):
+        self.assertEqual(self.args_ok(load(CONFIGURE), rpc=None), "configure")
+        self.assertEqual(self.args_ok(bundle("baskets"), rpc=None), "baskets")
+        sigs = vb.sig_index(self.idx)
+        b = load(CONFIGURE)  # one argument changed: minCrankRaw of the 10th call (EURC's admitQuote) + 1
+        sig, a = vb.decode_call(b["transactions"][9]["data"], self.idx)
+        b["transactions"][9]["data"] = vb.calldata(sigs, sig, [a["quote"], a["kind_"], a["isUsd_"], a["minCrankRaw_"] + 1,
+                                                               a["flags_"]])
+        self.refused(b, "transactions\\[9\\] is not the re-derived call", rpc=None)
+        b = load(CONFIGURE)  # a reader swapped
+        b["transactions"][1]["data"] = b["transactions"][1]["data"][:-40] + ATTACKER[2:]
+        self.refused(b, "transactions\\[1\\]", rpc=None)
+        b = load(CONFIGURE)  # two calls swapped
+        b["transactions"][1], b["transactions"][3] = b["transactions"][3], b["transactions"][1]
+        self.refused(b, rpc=None)
+        b = bundle("baskets")  # the factory's approve to another spender
+        b["transactions"][0]["data"] = vb.calldata(sigs, "approve(address,uint256)", [ATTACKER, 500_000])
+        self.refused(b, "transactions\\[0\\]", rpc=None)
+        b = bundle("baskets")
+        b["transactions"].append(dict(b["transactions"][0]))
+        self.refused(b, "7 calls, the re-derived bundle has 6", rpc=None)
+
+    def test_the_reaudits_attack_an_extra_usdc_transfer_is_refused(self):
+        """RA-T-2's proof shape: the canary bundle plus USDC.transfer(attacker, 1,000,000 USDC)."""
+        b = with_fixture_salt(load(CANARY), self.idx)
+        self.assertEqual(self.args_ok(b), "canary")  # control
+        usdc = cfg()["quotes"]["USDC"]["address"]
+        b["transactions"].append({"to": usdc, "value": "0",
+                                  "data": vb.calldata(vb.sig_index(self.idx), "transfer(address,uint256)",
+                                                      [ATTACKER, 10 ** 12])})
+        self.refused(b, "canary USDC: 6 calls, the re-derived bundle has 5")
+        for c in (bundle("canary-fund"), bundle("canary-claims")):  # nor in the claims or the fund bundle
+            c["transactions"].append(b["transactions"][-1])
+            self.refused(c)
+
+    def test_canary_launch_arguments_each_bound(self):
+        base = with_fixture_salt(load(CANARY), self.idx)
+        safe = vb.lo(cfg()["addresses"]["safe"])
+        p = self.chain.launch_args(base)
+        for changes, want in (
+                (dict(payout__wallet=ATTACKER), "payout is WALLET = the Safe"),
+                (dict(openingBuyRecipient=ATTACKER), "no opening buy"),
+                (dict(openingBuyQuote=1), "no opening buy"),
+                (dict(name="Other"), "name / symbol"),
+                (dict(tokenSalt="0x" + "11" * 32), "tokenSalt / partsSalt"),
+                (dict(buyTaxBps=301), "taxes and alloc"),
+                (dict(snipeList=[ATTACKER]), "no snipe list"),
+                (dict(maxLaunchFee=1), "maxLaunchFee 0"),
+                (dict(expectedTermsHash="0x" + "22" * 32), "expectedTermsHash"),
+                (dict(maxSeedQuote=p["maxSeedQuote"] * 3), "maxSeedQuote in"),
+                (dict(maxSeedQuote=0), "maxSeedQuote in"),
+                (dict(deadline=p["deadline"] + 8 * 86_400), "the deadline in"),
+                (dict(deadline=p["deadline"] - 7_200), "the deadline in"),
+                (dict(hookSalt="0x" + (102).to_bytes(32, "big").hex()), "hookSalt is the first salt"),
+                (dict(devLock={"lockBps": 1, "firstUnlockAfter": 0, "interval": 0, "count": 1}), "no dev lock")):
+            self.refused(with_launch(base, self.idx, **changes), want)
+        self.assertEqual(vb.lo(p["payout"]["wallet"]), safe)
+        sigs = vb.sig_index(self.idx)
+        for i, data in ((0, vb.calldata(sigs, "approve(address,uint256)", [ATTACKER, p["maxSeedQuote"]])),
+                        (0, vb.calldata(sigs, "approve(address,uint256)", [load(PREDICTED)["portal"]["address"],
+                                                                           p["maxSeedQuote"] + 1])),
+                        (4, vb.calldata(sigs, "approve(address,uint256)", [load(PREDICTED)["portal"]["address"], 1]))):
+            b = copy.deepcopy(base)
+            b["transactions"][i]["data"] = data
+            self.refused(b, f"transactions\\[{i}\\] is not the re-derived call")
+        b = copy.deepcopy(base)  # unpause and pause swapped
+        b["transactions"][1], b["transactions"][3] = b["transactions"][3], b["transactions"][1]
+        self.refused(b)
+
+    def test_the_dev_lock_canary_and_a_basket_canary(self):
+        eurc = with_fixture_salt(bundle("canary-EURC"), self.idx)
+        self.assertEqual(self.args_ok(eurc), "canary")
+        for changes, want in ((dict(devLock__count=8), "the dev lock is the canary's terms"),
+                              (dict(devLock__lockBps=10_000), "the dev lock is the canary's terms"),
+                              (dict(openingBuyRecipient=ATTACKER), "the opening-buy recipient is the Safe"),
+                              (dict(minTokensOut=0), "minTokensOut > 0"),
+                              (dict(openingBuyQuote=10 ** 12), "the opening buy in")):
+            self.refused(with_launch(eurc, self.idx, **changes), want)
+        bb = with_fixture_salt(bundle("canary-bUSDC-EURC"), self.idx)
+        self.assertEqual(self.args_ok(bb), "canary")
+        b = copy.deepcopy(bb)  # a constituent approved for more than the mint pulls
+        sig, a = vb.decode_call(b["transactions"][0]["data"], self.idx)
+        spender, amount = a.values()
+        b["transactions"][0]["data"] = vb.calldata(vb.sig_index(self.idx), sig, [spender, amount + 1])
+        self.refused(b, "transactions\\[0\\]")
+        b = copy.deepcopy(bb)  # the mint to another recipient
+        sig, a = vb.decode_call(b["transactions"][2]["data"], self.idx)
+        b["transactions"][2]["data"] = vb.calldata(vb.sig_index(self.idx), sig, [a["amount"], ATTACKER])
+        self.refused(b, "transactions\\[2\\]")
+
+    def test_claims_and_fund(self):
+        self.assertEqual(self.args_ok(bundle("canary-claims")), "claims")
+        self.assertEqual(self.args_ok(bundle("canary-fund")), "fund")
+        c = bundle("canary-claims")
+        c["transactions"][0]["to"], c["transactions"][1]["to"] = c["transactions"][1]["to"], c["transactions"][0]["to"]
+        self.refused(c, "claims: transactions\\[0\\]")
+        sigs = vb.sig_index(self.idx)
+        trader = cfg()["addresses"]["canaryTrader"]
+        f = bundle("canary-fund")
+        f["transactions"][0]["data"] = vb.calldata(sigs, "transfer(address,uint256)", [ATTACKER, 1])
+        self.refused(f, "is not transfer\\(addresses.canaryTrader")
+        f = bundle("canary-fund")
+        sig, a = vb.decode_call(f["transactions"][2]["data"], self.idx)
+        f["transactions"][2]["data"] = vb.calldata(sigs, sig, [trader, list(a.values())[1] * 2])
+        self.refused(f, "outside \\(0, ")
+        f = bundle("canary-fund")
+        f["transactions"][0], f["transactions"][1] = f["transactions"][1], f["transactions"][0]
+        self.refused(f, "in order")
+        f = bundle("canary-fund")
+        f["transactions"][0]["data"] = vb.calldata(sigs, "approve(address,uint256)", [trader, 1])
+        self.refused(f, "is not transfer")
+
+    def test_unknown_bundle_name_and_offline_reads_refused(self):
+        b = load(CONFIGURE)
+        b["meta"]["name"] = "Portal 9 something else"
+        self.refused(b, "is not a bundle this deploy generates", rpc=None)
+        for n in ("canary-USDC", "canary-fund", "canary-claims"):
+            self.refused(bundle(n), "pass --rpc-url", rpc=None)
+
+    def test_anchors_and_verify_refuse_the_attack_end_to_end(self):
+        """The re-audit's run: anchors and verify on the swapped canary bundle both exit 1 now."""
+        saved = vb.make_rpc
+        vb.make_rpc = lambda url, rehearsal=False: self.chain
+        self.addCleanup(setattr, vb, "make_rpc", saved)
+        d = tempfile.mkdtemp()
+        cp, sheet, good, bad = (os.path.join(d, n) for n in ("config.json", "anchors.json", "good.json", "bad.json"))
+        with open(cp, "w") as f:
+            json.dump(cfg(), f)
+        b = with_fixture_salt(load(CANARY), self.idx)
+        with open(good, "w") as f:
+            json.dump(b, f)
+        b["transactions"].append({"to": cfg()["quotes"]["USDC"]["address"], "value": "0",
+                                  "data": vb.calldata(vb.sig_index(self.idx), "transfer(address,uint256)",
+                                                      [ATTACKER, 10 ** 12])})
+        with open(bad, "w") as f:
+            json.dump(b, f)
+        run = Checks.run_main
+        code, out = run(self, "anchors", "--bundle", bad, "--nonce", "0", "--config", cp, "--predicted", PREDICTED,
+                        "--out", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+        self.assertEqual(code, 1, out)
+        self.assertIn("RA-T-2", out)
+        code, out = run(self, "anchors", "--bundle", good, "--nonce", "0", "--config", cp, "--predicted", PREDICTED,
+                        "--out", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+        self.assertEqual(code, 0, out)
+        sha = vb.file_sha256(bad)  # an attacker's sheet entry for the swapped file does not help either
+        sh = load(sheet)
+        sh["anchors"].append(dict(sh["anchors"][0], bundleSha256=sha))
+        with open(sheet, "w") as f:
+            json.dump(sh, f)
+        code, out = run(self, "verify", "--bundle", bad, "--nonce", "0", "--config", cp, "--predicted", PREDICTED,
+                        "--anchors", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+        self.assertEqual(code, 1, out)
+        self.assertIn("RA-T-2", out)
+        self.assertNotIn("PASSED", out)
+        code, out = run(self, "verify", "--bundle", good, "--nonce", "0", "--config", cp, "--predicted", PREDICTED,
+                        "--anchors", sheet, "--rpc-url", "https://rpc.mainnet.arc.io")
+        self.assertEqual(code, 0, out)
+        self.assertIn("every argument of the canary bundle re-derived or inside its allowed set (RA-T-2)", out)
+
+
+class Loopback(unittest.TestCase):
+    """Re-audit RA-T-3: verify_batch reads the chain from a loopback node only with a rehearsal config."""
+
+    def test_RA_T_3_loopback_only_with_standins(self):
+        with self.assertRaisesRegex(vb.RpcError, "_standIns"):
+            vb.make_rpc("http://127.0.0.1:8545")
+        prod = cfg()
+        del prod["_standIns"]
+        with self.assertRaisesRegex(vb.RpcError, "_standIns"):
+            vb.make_rpc("http://127.0.0.1:8545", vb.is_rehearsal(prod))
+        self.assertTrue(vb.is_rehearsal(cfg()))
+        vb.make_rpc("http://127.0.0.1:8545", vb.is_rehearsal(cfg()))  # the rehearsal reads its fork
+        d = tempfile.mkdtemp()
+        cp = os.path.join(d, "config.json")
+        with open(cp, "w") as f:
+            json.dump(prod, f)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = vb.main(["verify", "--bundle", CANARY, "--nonce", "0", "--config", cp, "--predicted", PREDICTED,
+                            "--anchors", CANARY, "--rpc-url", "http://127.0.0.1:8545"])
+        self.assertEqual(code, 1)
+        self.assertIn("_standIns", out.getvalue())
 
 
 class Signers(unittest.TestCase):
