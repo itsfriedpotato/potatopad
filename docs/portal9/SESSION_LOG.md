@@ -1309,3 +1309,40 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   deploys (§3, §4, §9: 17); runbook §3 line 223 still refers to Q-28-1 as open; the dev-lock mutant list is 17 in
   `RESULTS.md` / spec §15 but 16 in the change log and `RESULTS_BOND_RESERVE.md`; the deploy config's `.spec` /
   `.status` say v2.18; `POTATO_HANDOFF.md` (0.4) lists items since closed.
+
+## 2026-10-14 (aj-2) — The tagged commit cleaned up (docs only): the stale texts (aj) listed, the PR table, the vault gas report; the tag moved
+
+- **Branch:** `portal9/vesting-vault` (PR #151), from `4b44a5da`; not pushed. Foundry 1.7.1, Mac Mini 16 GB.
+- **Commit:** this entry's commit; the local tag `portal9-audit-2026-10-14` (never pushed) deleted from `4b44a5da` and
+  re-created, annotated, on it.
+- **No `src/`, `script/`, `tools/` or test change; no deploy-config change** (`portal9-deploy-config.json` and the
+  `.anvil.json` files untouched). Untouched: the root `SESSION_LOG.md`. No anvil, no broadcast, no key.
+- **Stale texts (from (aj)'s list), corrected where they stand; history kept:**
+  - `docs/portal9/README.md`: the current spec v2.28 → v2.30 (header from the spec's Status / Supersedes; size 392,780,
+    SHA-256 `8db9272a…c7d3` after this commit's §15 edit, `e13d8b3c…9768` before); v2.28 and v2.29 added to the history
+    table;
+  - `docs/portal9/audit/REVIEW_GUIDE.md`: spec link v2.25 → v2.30 (written against v2.25; §0.21 / §0.22 named); "Spec
+    sections are v2.30", the numbering checked unchanged from v2.25 except §6.13 (now `ArgusV6VestingVault`); the
+    placeholder lock vault marked superseded (v2.29 §0.21, v2.30 §6.13 / §0.22);
+  - `DEPLOY_RUNBOOK.md` §0: stage A "16 CREATE2 deploys" → 17 (16 before V5); §3: the price-read cap ≥ 150,000 is
+    enforced on chain (`MIN_PRICE_READ_GAS_CAP`, `src/ArgusV6QuoteRegistry.sol:40`; Q-28-1 closed, spec §13, §0.21 Delta
+    D1 I5); the 2026-10-07 interim rule kept as history; the setter range 150,000–500,000;
+  - the dev-lock mutant list is 16 (`tools/mutate/mutants/devlock.json`; P23r moved to `portal.json` in V5, `V5.md`):
+    spec v2.30 §15, Doc 2 §8.1 and Doc 1 §10.3 say 16 now and 17 only as the first run; `RESULTS.md` gains a dated note
+    above its (unchanged) table;
+  - Doc 1: one sentence where it describes the deploy config: `.spec` / `.status` are informational and still read v2.18
+    (left as they are: the config's sha256 is part of the deploy gate); its own stale-text notes updated.
+- **Left as written (dated history):** the spec's §0.22 V4 row and `RESULTS.md`'s table (17, the first run);
+  `POTATO_HANDOFF.md` (0.4); `REVIEW_GUIDE.md`'s reading-order table (its "burn + lock" BUY row; Doc 1 §1 says so).
+- **PR table (Doc 1 §2.1):** `gh pr view <n> --json number,title,headRefName,baseRefName,state` for 145–153 (signed in;
+  all nine open), commit ranges from `git log --oneline origin/<base>..origin/<head>` after a fetch. #145 is
+  `portal9/keeper-day1` (base `codex/argus-gk5`, head `b0e5c962`); #146–#151 are the stack 1/6…6/6.
+- **Vault gas (Doc 2 §8.2):** `forge test --match-path 'test/vault/*.t.sol' --no-match-path '*fork*' --gas-report` at
+  `4b44a5da` (default profile, plain build; harness-tracked, one forge command): 4 suites, 44 passed, 0 failed (192.7 s).
+  `ArgusV6VestingVault` (min / avg / median / max, calls): `lock` 12,143 / 149,251 / 152,279 / 308,651, 62,149;
+  `release` 1,267 / 12,141 / 1,738 / 131,712, 62,796; `releaseMany` 1,592 / 30,043 / 26,504 / 174,074, 59,940; `sweep`
+  3,401 / 17,122 / 16,229 / 120,792, 58,446; deployment 1,235,715. The "no gas snapshot" note replaced; the two
+  planted-lock receipts kept as the real-chain data points.
+- **Checks:** `tools/check-reqs --strict` PASS; `make audit-index` (`check.py --strict`) 730 rows, 0 misses (at
+  `4b44a5da` and at this commit); `make session-log` ok.
+- **Free space:** 113 GiB at the start, 113 GiB at the end.

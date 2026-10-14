@@ -702,15 +702,39 @@ On the full line (the real vault with real launches; spec §9.1 row "VV", R-VV-1
 That file is outside the `make ci` gate for time; it runs in the `invariants` job and through `make fullline-invariants`
 (spec §9.1 row VV). The full test map is `docs/portal9/audit/AUDIT_TEST_INDEX.md` §15 (rows VV-1…VV-5, V-1…V-4, VV-H) and
 §19 (R2-C-3). `docs/portal9/audit/INVARIANT_COVERAGE.md` covers the system invariants I-1…I-18 and predates the vault; it
-has no vault rows. Mutation evidence: the vault mutant list 57 of 57 killed with 1 equivalent, the dev-lock list 17 of 17
-(spec §15 line 2912; `docs/portal9/audit/mutation/vesting-vault/RESULTS.md`).
+has no vault rows. Mutation evidence: the vault mutant list 57 of 57 killed with 1 equivalent, the dev-lock list 16 of 16
+(`tools/mutate/mutants/devlock.json`; last run `RESULTS_BOND_RESERVE.md`, 2026-10-13; spec §15). Its first run, 17 of 17
+(`docs/portal9/audit/mutation/vesting-vault/RESULTS.md`, 2026-10-12), included P23r, which moved to `portal.json` in V5
+(`docs/portal9/V5.md`).
 
 ### 8.2 Gas
 
-The repository has **no gas figure for a single `release` or `releaseMany` call**: no gas snapshot file exists in
-`contracts-portal9/`, and no test, report, runbook or rehearsal line records one. Not measured here.
+**Forge gas report (2026-10-14, session (aj-2)).** No gas snapshot file exists in `contracts-portal9/`; this report was
+run for this document at commit `4b44a5da` (the vault's `src/` is unchanged since; the commit that adds this section
+changes docs only), Foundry 1.7.1, default profile (plain build; fuzz 512 runs, invariant 256 × 500), from
+`contracts-portal9/`:
 
-What the repository does record:
+```
+forge test --match-path 'test/vault/*.t.sol' --no-match-path '*fork*' --gas-report
+```
+
+4 suites (`ArgusV6VestingVault.t.sol` 36, `ArgusV6VestingVaultFuzz.t.sol` 4, `ArgusV6VestingVaultInvariant.t.sol` 2 + 2):
+44 passed, 0 failed. The `ArgusV6VestingVault` rows:
+
+| Function | Min | Avg | Median | Max | Calls |
+|---|---|---|---|---|---|
+| `lock` | 12,143 | 149,251 | 152,279 | 308,651 | 62,149 |
+| `release` | 1,267 | 12,141 | 1,738 | 131,712 | 62,796 |
+| `releaseMany` | 1,592 | 30,043 | 26,504 | 174,074 | 59,940 |
+| `sweep` | 3,401 | 17,122 | 16,229 | 120,792 | 58,446 |
+
+Deployment cost in the same report: 1,235,715 (size 5,646 bytes). How to read these: forge's gas report measures the
+call to the vault only (no 21,000 base cost, no calldata), over every call the tests make, reverting calls included; most
+calls come from the invariant handlers, so the median is that mix (`release`'s median, 1,738, is below the cost of any token transfer, so at least half
+the calls paid nothing or reverted early), not a typical user transaction. The min and max bound what the suites exercised; neither is a worst case proved for
+arbitrary inputs.
+
+What the repository records besides (real-chain data points: the two planted-lock receipts):
 
 | What | Gas | Kind of figure | Source |
 |---|---|---|---|

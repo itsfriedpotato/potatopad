@@ -142,11 +142,11 @@ do it before Portal 9. At launch the Global Keeper runs Portal 9 only; the old k
 `split()`.
 
 **Spec version.** The current spec is **v2.30** (`docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.30_2026-10-12.md`). Its §0
-lists open items and records every owner ruling (§0.21 for v2.29, §0.22 for v2.30). **Disagreement noted:**
-`docs/portal9/README.md` still names v2.28 as the spec; `POTATO_HANDOFF.md` (0) and the register both name v2.30, which
-is the later record. Older spec files in the folder are history. `docs/portal9/audit/REVIEW_GUIDE.md` (written 2026-10-05) is
-useful for its reading order, but it still cites spec v2.25 and describes the placeholder lock vault and the "burn +
-lock" BUY group, both gone since the lane removal and the vault build. `POTATO_HANDOFF.md` (0.4)'s "last full run 794
+lists open items and records every owner ruling (§0.21 for v2.29, §0.22 for v2.30). `docs/portal9/README.md`,
+`POTATO_HANDOFF.md` (0) and the register all name v2.30 (README corrected from v2.28 on 2026-10-14, session (aj-2)). Older
+spec files in the folder are history. `docs/portal9/audit/REVIEW_GUIDE.md` (written 2026-10-05) is useful for its reading
+order; since (aj-2) it points at v2.30 and marks the placeholder lock vault as superseded, but its reading-order table
+still describes the "burn + lock" BUY group, gone since the lane removal. `POTATO_HANDOFF.md` (0.4)'s "last full run 794
 forge tests" is superseded by the 856 of §10.2.
 
 Sources: spec v2.30 §1, §2, §3, §4.1, §4.2, §11, §14; `docs/portal9/README.md`; `docs/portal9/POTATO_HANDOFF.md` (0);
@@ -161,22 +161,31 @@ Sources: spec v2.30 §1, §2, §3, §4.1, §4.2, §11, §14; `docs/portal9/READM
 The repository is `iRedFox/ArgusPad`; the main branch is `arc-chain`. Foundry root: `contracts-portal9/`. Documents:
 `docs/portal9/`. Tools: `tools/`.
 
-| PR | Branch | What it holds (only as the repository states it) | Where stated |
+| PR | Branch | What it holds (as GitHub and the repository state it) | Where stated |
 |---|---|---|---|
 | #142 | `codex/argus-gk5` (base `arc-chain`) | The Global Keeper (`keeper/`: the service, its Railway image, `keeper/HANDOFF.md`, the soak harness and audit reports) | `POTATO_HANDOFF.md` (a) |
 | #143 | `codex/argus-portal9-integration` (base `arc-chain`) | The Portal 9 contract line, deploy scripts, deploy tools (`tools/portal9-deploy`, `tools/deploy-config/`, `tools/portal9-eventscan/`, `tools/portal9-rehearsal`), the internal audit, the runbook. Head read 2026-10-07: `d2e7467e`; the later work is cut from `0105ca95` on it | `POTATO_HANDOFF.md` (a), (0) |
 | #144 | `codex/argus-portal9-site` (stacked on #143) | Site pages, APIs, indexers, claim monitor and integrations under `ark-web/`. Its UI is frozen: the site is now a spec Potato ports into `arguspad` (Argus (M), 2026-10-12, DR-S-31) | `POTATO_HANDOFF.md` (a), (0.5) row 13 |
-| #145 | not named in the repository | The keeper's "Day-one D1" commits (`1000dcd2`, `b0e5c962`), including the `eth_call` fallback ruled a degraded mode (DR-K-13); the keeper follow-up is "on top of PR #145 (`b0e5c96`)" | spec §0.22 K13; keeper `f2c99fbc` `keeper/HANDOFF.md` "Keeper follow-up" |
-| #146–#151 | a stack whose top is **#151 = `portal9/vesting-vault`** | The repository says only that #151 is "the top of the stack #146–#151" and that the audit round 2 scope (base `0105ca95`, head `59143672`) "covers Delta D1, Tooling D1, the lane removal, the vesting vault V0–V6 and the regeneration window". **It does not say which of #146–#150 holds what.** It names the branch chain, each cut from the one before: `codex/argus-portal9-integration` (#143) at `0105ca95` → `portal9/delta-decided` → `portal9/deploy-tooling-d1` → `portal9/spec-v2.29` → `portal9/vault-design` → `portal9/lane-removal` → `portal9/vesting-vault` | `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` lines 3–5; `POTATO_HANDOFF.md` (0) |
-| #152 | `portal9/keeper-followup` | The keeper follow-up and both keeper audit rounds' fixes; pinned here at **`f2c99fbc`** | runbook §9 "(final)"; `KEEPER_SITE_FINDINGS.md` Part 1 (at `f2c99fbc`) |
-| #153 | `portal9/site-spec` | The site spec for Potato; PR head **`d5ea6a6d`**; the local branch has one more commit, **`7c226ee8`**, which only extends the 2,300,000 Zap gas floor to Zap buys | register DR-S-32, DR-S-33; `KEEPER_SITE_FINDINGS.md` Part 2 (at `f2c99fbc`) |
+| #145 | `portal9/keeper-day1` (base `codex/argus-gk5`, #142) | "Global Keeper D1: Portal 9 day-one readiness": the keeper's "Day-one D1" commits, 14 over its base, head `b0e5c962` (`1000dcd2` among them), including the `eth_call` fallback ruled a degraded mode (DR-K-13); the keeper follow-up (#152) is cut from it | GitHub (`gh pr view`); `git log origin/codex/argus-gk5..origin/portal9/keeper-day1`; spec §0.22 K13 |
+| #146 | `portal9/delta-decided` (base `codex/argus-portal9-integration`, #143, at `0105ca95`) | "Portal 9 Delta D1: the decided contract changes (stack 1/6)": 12 commits, `b35efce1` (I5, `MIN_PRICE_READ_GAS_CAP` 150,000) … `6d543084` (test sweep results); head `6d543084` | GitHub; `git log` of the range |
+| #147 | `portal9/deploy-tooling-d1` (base #146) | "Portal 9 Tooling D1: deploy gates, seven quotes, Safe-creation check (stack 2/6)": 13 commits, `adcd8948` (PRICE-1, EURC and ARGUS TWAP-only) … `23686c8b` (`TOOLING_D1.md`, change log, session log) | GitHub; `git log` of the range |
+| #148 | `portal9/spec-v2.29` (base #147) | "Portal 9 spec v2.29: M's rulings of 2026-10-07…10 (stack 3/6)": 2 commits, `125b0a6d` (owner rulings through 2026-10-10), `b23ed4d5` (I7 accepted; lock lane removal pending) | GitHub; `git log` of the range |
+| #149 | `portal9/vault-design` (base #148) | "Portal 9 vesting vault design (stack 4/6)": 1 commit, `8002ff1d` (the lock lane removal and dev-supply vesting vault design) | GitHub; `git log` of the range |
+| #150 | `portal9/lane-removal` (base #149) | "Portal 9: lock lane removed, BUY = burn only (stack 5/6)": 4 commits, `077f682f` (contracts: `Lane.LOCK`, `alloc[4]`, burn-only BUY group) … `57a308e8` (docs and spec) | GitHub; `git log` of the range |
+| #151 | **`portal9/vesting-vault`** (base #150) | "Portal 9: ArgusV6VestingVault, partial dev lock, V5 deploy line, regeneration and rehearsal (stack 6/6)": 77 commits on GitHub, `4181b9fc` … `6981aef7` (session log (ai)); this branch's hand-off commits after `6981aef7` are local | GitHub; `git log` of the range |
+| #152 | `portal9/keeper-followup` (base `portal9/keeper-day1`, #145) | "Global Keeper: Portal 9 follow-up (lane removal, vendored ABIs, C9 monitor, DR-K-13, KEEP items)": 24 commits, `da94e3cb` … `f2c99fbc`; with both keeper audit rounds' fixes; pinned here at **`f2c99fbc`** | GitHub; `git log` of the range; runbook §9 "(final)"; `KEEPER_SITE_FINDINGS.md` Part 1 (at `f2c99fbc`) |
+| #153 | `portal9/site-spec` (base `portal9/vesting-vault`, #151) | "Portal 9 site spec for Potato (G5)": 5 commits, `05518943` … PR head **`d5ea6a6d`**; the local branch has one more commit, **`7c226ee8`**, which only extends the 2,300,000 Zap gas floor to Zap buys | GitHub; `git log` of the range; register DR-S-32, DR-S-33; `KEEPER_SITE_FINDINGS.md` Part 2 (at `f2c99fbc`) |
 
 Notes:
 - `POTATO_HANDOFF.md` (0), written 2026-10-12, says "None of it is on PR #143 yet" and that bringing the chain into
   #143 is Argus (M)'s step. The round 2 findings file (2026-10-13) names PRs #146–#151 for that chain; it is the later
-  record.
-- In git at the time of writing, `origin/portal9/vesting-vault` is `6981aef7`; the two hand-off commits `da133857` and
-  `787c1e40` are local.
+  record. Its scope (base `0105ca95`, head `59143672`) "covers Delta D1, Tooling D1, the lane removal, the vesting vault
+  V0–V6 and the regeneration window" (`docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` lines 3–5).
+- In git at the time of writing, `origin/portal9/vesting-vault` is `6981aef7`; the hand-off commits from `da133857` on
+  are local.
+- The PR rows (number, title, head and base branch) were read with `gh pr view <n> --json
+  number,title,headRefName,baseRefName,state` on 2026-10-14 (all nine open); commit counts and ends with `git log --oneline
+  origin/<base>..origin/<head>` after a fetch the same day.
 - `POTATO_HANDOFF.md` (a) recorded Argus (M)'s 2026-10-07 recommendation: merge #143 into `arc-chain` with a merge
   commit, not a squash (register DR-OPS-32). It predates PRs #146–#153.
 - **CI:** `POTATO_HANDOFF.md` (f) (written 2026-10-07) records that no GitHub Actions check had passed at any current
@@ -782,12 +791,16 @@ Portal-deposited `Locked`.
 - a re-measured config (`measuredAtBlock` is still 23,926,200; must be within 170,000 blocks of the head), approved by
   Argus (M), with its sha256 in `portal9-deploy-config.approval.json` (`sha256`, `approvedBy`, `approvedAt` are null)
 
+The config's `.spec` and `.status` fields are informational and still read v2.18 (`.spec`
+`ARGUS_PORTAL9_PRD_FINAL_v2.18_2026-10-03.md`, `.status` "APPROVED (v2.18 §0.10) …"; `portal9-deploy-config.anvil.json`'s
+`.spec` is the same); they are left as they are, since the config's sha256 is part of the deploy gate.
+
 **Runbook §1 rows not in the config:** row 8 (a paid `ARC_RPC_URL` and a second official RPC, `ARC_RPC_URL_2`), row 16
 (the audited commit `$AUDIT`, after the external audit), row 17 (funding), row 18 (confirm the Portal 1–7 treasury EOA and
 the Portal 8 treasury Safe, and who holds their keys). Row 10 (the old lock vault) is removed. Potato's questions about
 these inputs are in [`OPEN_QUESTIONS_FOR_POTATO.md`](OPEN_QUESTIONS_FOR_POTATO.md).
 
-**Stale text noted:** runbook §0 still says stage A is "16 CREATE2 deploys"; §3, §4 and §9 say 17 (the vault added).
+Runbook §0, §3, §4 and §9 all say stage A is 17 CREATE2 deploys (§0 read 16 until session (aj-2), 2026-10-14).
 
 Sources: `docs/portal9/deploy/DEPLOY_RUNBOOK.md` top, §0–§4, §6, §9; `docs/portal9/deploy/portal9-deploy-config.json`
 and `portal9-deploy-config.approval.json` (null fields read with `jq`); `docs/portal9/DECISIONS_REGISTER.md` DR-OPS-34;
@@ -888,7 +901,7 @@ From the last recorded full run (session log entry dated 2026-10-13, "Re-audit�
 | Run | Where | Result |
 |---|---|---|
 | Full run, 14 lists, 2026-10-06 | `docs/portal9/audit/mutation/SUMMARY.md` | 245 generated, 236 killed, 9 equivalent, 0 survived (sums computed from its table) |
-| Vault, dev lock, executor (lane removal), 2026-10-12 | `mutation/vesting-vault/RESULTS.md` | vault 57 / 57 killed + 1 equivalent; dev lock 17 / 17; executor 2 / 2 |
+| Vault, dev lock, executor (lane removal), 2026-10-12 | `mutation/vesting-vault/RESULTS.md` | vault 57 / 57 killed + 1 equivalent; dev lock 17 / 17 at this first run (P23r included; the list is 16 since V5, `docs/portal9/V5.md`); executor 2 / 2 |
 | Executor and deploy gates, 2026-10-13 | `mutation/vesting-vault/RESULTS_EXECUTOR_DEPLOYGATES.md` | executor 31 / 31; deploygates 62 killed + 1 equivalent; three small deploygates lists 4 / 4 |
 | The 204,000 reserve and affected lists, 2026-10-13 | `mutation/vesting-vault/RESULTS_BOND_RESERVE.md` | bondreserve 2 / 2 (BR1 = 187,000, BR2 = 203,000); hook, quoteregistry, token, feemath, basket, zap, devlock, portal re-run: no survivor |
 | Re-audit tooling fixes, 2026-10-13 | `mutation/vesting-vault/RESULTS_REAUDIT.md` | forge 49 / 49 killed; Python (`pymutate`) final 216 killed, 2 equivalent, 0 survivors |

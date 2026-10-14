@@ -19,8 +19,8 @@ admin is one Safe with the powers listed in spec §7 and no others.
 
 ## 2. The spec and the scope
 
-- **Spec:** [`docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.25_2026-10-06.md`](../ARGUS_PORTAL9_PRD_FINAL_v2.25_2026-10-06.md)
-  (v2.25; [`docs/portal9/README.md`](../README.md) gives its size and SHA-256). §0 is the open-items list; **§0.17 reconciles the post-audit fixes into the body; §0.16 preserves the original triage**. §4.1 is the contract inventory, §5 the
+- **Spec:** [`docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.30_2026-10-12.md`](../ARGUS_PORTAL9_PRD_FINAL_v2.30_2026-10-12.md)
+  (v2.30; [`docs/portal9/README.md`](../README.md) gives its size and SHA-256; this guide was written against v2.25). §0 is the open-items list; **§0.17 reconciles the post-audit fixes into the body; §0.16 preserves the original triage**; §0.21 (Delta D1, the lock lane removed) and §0.22 (the vesting vault) record the changes since this guide was written. §4.1 is the contract inventory, §5 the
   launch flow, §6 the per-contract requirements (R-IDs), §7 the complete admin powers, §9.1 the invariants I-1…I-18,
   §15 the accepted risks.
 - **Requirements index:** [`docs/portal9/REQUIREMENTS.md`](../REQUIREMENTS.md) (every R-ID, its level and status;
@@ -31,7 +31,7 @@ admin is one Safe with the powers listed in spec §7 and no others.
 
 ## 3. Reading order of `src/`
 
-Core launch path first, then the money after a swap, then the singletons around it. Spec sections are v2.25.
+Core launch path first, then the money after a swap, then the singletons around it. Spec sections are v2.30; the numbering is unchanged from v2.25 (headings compared 2026-10-14), except that §6.13 is now `ArgusV6VestingVault`. The table below is as written in IA-M.
 
 | # | Contract (`src/…`) | Role | Spec |
 |---|---|---|---|
@@ -100,7 +100,7 @@ default) avoids most of it. Two mutation lists (`portal`, `zap`) include a fork 
 
 - **Accepted risks:** spec §15 (AR-2…AR-5 and the unnumbered entries, cited as §15.n in IA_SCOPE §8.1, one line each).
   They are not findings unless the code goes beyond what is written.
-- **The lock vault is a placeholder.** `src/interfaces/IArgusLockVault.sol` is a placeholder interface and tests use
+- **The lock vault is a placeholder** (as of IA-M; superseded: the lock lane was removed in v2.29, §0.21, and the real vault, `src/ArgusV6VestingVault.sol`, is specified in v2.30 §6.13 and §0.22; see `docs/portal9/handoff/PORTAL9_VESTING_VAULT.md`). `src/interfaces/IArgusLockVault.sol` is a placeholder interface and tests use
   `test/mocks/MockLockVault.sol`. The real vault follows its own interface, still to come (spec §0 item 1, DEC-4,
   R-LV-1, R13); it and the executor's lock leg get a scoped delta review before G5 (IA_SCOPE §8.2).
 - **The Portal 8 harness port is pending.** Spec §9.2 asks for the Portal 8 audit's 270-test fork harness to be ported;

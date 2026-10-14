@@ -45,7 +45,7 @@
 | **Batch verifier (Tooling D1)** | `tools/deploy-config/verify_batch.py` | DEPLOY-1..4: decodes every call of a Safe batch, refuses a call to the Safe itself and any non-zero gas field, checks the owners and threshold on chain against `addresses.safeOwners` / `safeThreshold`, and the SafeTx hash against the out-of-band anchor sheet (§3.1) | `test_verify_batch.py` |
 | Deploy helper | `tools/portal9-deploy` | `launchmath`, `predict`, `bundle [--rpc-url --safe-nonce]`, `check`, `safe-creation`, `etherscan [--verify]`, `etherscan-launch` (§5 item 4, new in (g)). Refuses `--broadcast` and every wallet flag; refuses remapping overrides (IA-F3). Since (i): refuses a config whose infrastructure addresses are not Arc's known values or whose mixed-case addresses fail EIP-55, and (production config) an `--rpc-url` that is a loopback host, a local node or not chain 5042 | R17, IA-F3, (i) |
 | Gate | `contracts-portal9/script/Portal9DeployBase.sol` | `_requireNonNull` / `_requireReady` / `_requireSafe` (15 Safe checks) / `_requireCanaryReady`, at every forge entry point | IA3-005, IA-R3b–d, IA-F3b |
-| Stage A | `script/DeployPortal9Line.s.sol` | 16 CREATE2 deploys from the plain build; each address asserted equal to its prediction | R17 |
+| Stage A | `script/DeployPortal9Line.s.sol` | 17 CREATE2 deploys from the plain build (16 before V5 added the vesting vault); each address asserted equal to its prediction | R17 |
 | Stage B | `script/DeployPortal9Portal.s.sol`, `Portal9PortalStage.sol` | The Portal from the linked build, the one-shot setters, `portal.wire` | R17 |
 | Safe bundles | `script/Portal9SafeBundle.s.sol`, `script/CanaryPortal9.s.sol` (`CanaryPortal9SafeBundles`) | Transaction Builder JSON + `.md` notes, checksummed | R17, R17c, R17d |
 | Checker | `script/CheckPortal9.s.sol`, `CheckPortal9Portal.s.sol` | Read-only; both builds | IA3-006 |
@@ -209,22 +209,25 @@ and always exited 0). `export AUDIT=<the audited commit>` in the deploy shell: w
 `tools/portal9-deploy` refuses without it, and refuses a checkout that differs from it (PH-2) or a shell whose forge
 resolves any other compiler setting (PH-1).
 
-**Price-read gas cap: the Safe keeps it ≥ 150,000** (interim operational rule, M 2026-10-07; spec v2.28 §0.20 item 4,
-F1, open question Q-28-1 for Potato; register DR-C-53). At `priceReadGasCap` = 120,000 (the contract's floor) a griefed
-pool read can leave too little gas for the bond-price write, so `bondPriceUsd` reverts and loses that call's progress;
-there were no reverts at 150,000 or 500,000. The rule applies wherever the Safe sets or changes the cap:
+**Price-read gas cap: ≥ 150,000, enforced on chain** (closed: Q-28-1 / F1, spec v2.30 §13 and §0.20 item 4, closed in
+v2.29 by Delta D1 I5, §0.21; `MIN_PRICE_READ_GAS_CAP = 150_000`, `src/ArgusV6QuoteRegistry.sol:40`; register DR-C-53).
+History: M's interim rule of 2026-10-07 (spec v2.28 §0.20 item 4) had the Safe keep the cap ≥ 150,000 because at the
+then floor of 120,000 a griefed pool read could leave too little gas for the bond-price write, so `bondPriceUsd`
+reverted and lost that call's progress; there were no reverts at 150,000 or 500,000.
+Where the Safe sets or changes the cap:
 - **Bundle 1 (step 6)** sets it from the config's `priceReadGasCap` (`docs/portal9/deploy/portal9-deploy-config.json:343`,
   committed 150000; `script/Portal9SafeBundle.s.sol:126-134`). Before generating the bundle, confirm the config value is
   ≥ 150,000, and confirm the bundle `.md`'s `QuoteRegistry.setPriceReadGasCap(...)` line shows the same value.
   **Since Tooling D1 I5 / DEPLOY-17 the tools enforce it:** the preflight and `tools/portal9-deploy`
   (`arc_constants.floor_problems`) and the forge gate's `_requireMeasuredPins` (run by `Portal9SafeBundle` and the
   canary) refuse a `priceReadGasCap` below 150,000 and any price pool that is not a TWAP with `twapWindow` ≥ 600 s.
-- **Any later `setPriceReadGasCap`** (Safe-only, instant, range 120,000–500,000; spec §7 (admin powers), §8 "a wrong value set"):
-  never sign a value below 150,000 while Q-28-1 is open.
+- **Any later `setPriceReadGasCap`** (Safe-only, instant, range 150,000–500,000 since Delta D1 I5; spec §7 (admin powers),
+  §8 "a wrong value set"): the contract refuses a value below 150,000.
 
 Since Tooling D1 I5 the preflight, `tools/portal9-deploy` and the forge gate enforce the floor on the config (above);
 the checker (`script/CheckPortal9.s.sol`) compares the live value with the config. A later `setPriceReadGasCap` the Safe
-signs outside the bundles is still the signers' check (and `verify_batch.py` prints its decoded argument, §3.1).
+signs outside the bundles cannot go below 150,000 (the contract refuses it); any value above that is the signers' check
+(and `verify_batch.py` prints its decoded argument, §3.1).
 
 ### 3.0 Broadcasting from a key (Tooling D1 DEPLOY-10..15, M 2026-10-08)
 
