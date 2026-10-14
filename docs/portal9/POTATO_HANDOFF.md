@@ -26,6 +26,21 @@
 - **Nothing here is approved for production.** All three PRs are drafts. Nothing has been deployed, signed or
   broadcast by these branches. Owner decisions are written as "M".
 
+## Start here (2026-10-14): the four hand-off documents
+
+The final hand-off is four documents in [`docs/portal9/handoff/`](handoff/), written for Potato's dev team and the
+external auditor, at the commit tagged `portal9-audit-2026-10-14` (keeper `f2c99fbc`, PR #152; site spec `7c226ee8` on
+top of `d5ea6a6d`, PR #153). Read them first; everything below this section is kept as history.
+- [`PORTAL9_SCOPE_AND_HANDOFF.md`](handoff/PORTAL9_SCOPE_AND_HANDOFF.md): the final scope (contracts, mechanics,
+  invariants, accepted limits, deploy outline, keeper and site, audit history and evidence).
+- [`PORTAL9_VESTING_VAULT.md`](handoff/PORTAL9_VESTING_VAULT.md): the vesting vault and the dev lock.
+- [`OPEN_QUESTIONS_FOR_POTATO.md`](handoff/OPEN_QUESTIONS_FOR_POTATO.md): the technical questions only Potato's team
+  can answer, each with our default.
+- [`PORTAL9_DECISIONS_CHANGELOG.md`](handoff/PORTAL9_DECISIONS_CHANGELOG.md): every decision so far, by area.
+
+The open-items text below ((0.4), (0.5), (b), (f)) stays as it was written; where it and the four documents differ,
+the documents (and the files they cite) are current.
+
 **How to read the citations.** `[P9]` = `codex/argus-portal9-integration` (PR #143), `[SITE]` =
 `codex/argus-portal9-site` (PR #144), `[KEEP]` = `codex/argus-gk5` (PR #142), `[KFIX]` =
 `codex/argus-gk5-handoff-fixes` (the keeper's latest hand-off fixes; see the warning in (a)). Paths are from the
