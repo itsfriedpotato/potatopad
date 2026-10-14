@@ -775,7 +775,37 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 | A canary misbehaves after it executed | paused; the canary launch exists | Do not unpause. Canary launches are internal (the Safe is creator); they stay on chain |
 | After 12.11 | open | The pauser or the Safe calls `LineControl.pause()`: stops **new launches only**; existing launches keep trading (§7, I-13). There is no other rollback |
 
-## 9. Dry-run evidence (2026-10-06, local anvil fork; (g) added below; the V5 line rehearsed 2026-10-12, below; audit round 2's gates rehearsed 2026-10-13; R2-C-2's reserve 204,000 rehearsed 2026-10-13, first below)
+## 9. Dry-run evidence (2026-10-06, local anvil fork; (g) added below; the V5 line rehearsed 2026-10-12, below; audit round 2's gates rehearsed 2026-10-13; R2-C-2's reserve 204,000 rehearsed 2026-10-13; the final keeper rehearsed 2026-10-14, first below)
+
+### (final) The hand-off rehearsal: the final keeper `f2c99fbc` at step 12.7 (2026-10-14)
+
+The same procedure as (ai): one fresh anvil 1.7.1 fork of Arc at **23,926,200** (`127.0.0.1:8571`, the same flags), with
+`FOUNDRY_SKIP` for every `test/` directory but `test/rehearsal`.
+- **Contracts:** `da133857`, `src/` byte-identical to `e8faa2af` (the reserve 204,000; DR-C-95 decided, option D: no
+  `src/` change).
+- **Tooling:** as (ai). `verify_batch anchors` + `verify --rpc-url` the node before every Safe execution.
+- **Step 12.7:** the keeper's own driver from a pinned `git archive` of **`f2c99fbc`** (`portal9/keeper-followup`, PR
+  #152, the re-audit fixes RA-K-1…RA-K-5; node 24.21).
+- Log section "Hand-off final (aj)", with the manual commands' results appended; 05:15–05:26 UTC; no step resumed, no
+  fix needed.
+
+| Runbook step | Result |
+|---|---|
+| 1, 3 | Safe `0xA9BF19e9…95c5` verified; `predict` / `bundle`: the predictions and bundles 1–2 byte-identical (predicted `f8e1943c6c64`, as (ai)) |
+| 4, 5 | stage A **17 transactions, 38,214,365 gas**; `prewire` 36 checks, 0 mismatches; stage B **9, 5,382,528 gas** (all as (ai)) |
+| 6–8 | before each Safe execution: `verify_batch anchors` + `verify --rpc-url` the node.<br>Bundle 1 at nonce 0 (SafeTx `0x05e301ac…fbdd`) and bundle 2 at nonce 1 (`0x37fddf96…1a94`): **PASSED, every argument re-derived** (the same hashes as (ai)).<br>`nonce()` 1, 2, 3 |
+| 10 | `CheckPortal9` and `check --safe-nonce 3`: **264 / 0** and **26 / 0**; scan `--stage configured`, 23,926,209–23,926,246: 53 logs, 0 unknown, **CLEAN** |
+| 12.1–12.4 | the nine canary bundles (nonces 3–11) and the fund bundle (12), anchored in one sheet: each `verify` **PASSED**.<br>9 canary Safe transactions (`nonce()` 4…12, 11.21–11.75M gas); `PORTAL9_CANARY_DEVLOCK EURC 0x3f3FF62F…9a1A 1 9418116356338815469488573 0 1791054548` (the amount as (ai)); fund `nonce()` 13, exact |
+| 12.5 | 8 rounds × 33 transactions, all status 1 (3.27–4.44M gas a round) |
+| **REHEARSAL-ONLY: the planted locks** | as (ai): `lockCount` 3, `lockCountOf(Safe)` 2; `CanaryPortal9Status` still finds lock id 1, `PORTAL9_CANARY_OTHER_LOCKS EURC 1` |
+| 12.6 | `PORTAL9_CANARY_CONVERGED 9/9` after 50 mined blocks |
+| 12.7 | the keeper's driver at **`f2c99fbc`**: 9 / 9 launches, 30 passes, 0 refusals, **80 sends, all proved, status 1** (its journal: 80 included), 17,571,947 gas (`crankBuy` 9, 3,553,266; `crankLiquidity` 9, 5,907,313) |
+| 12.8–12.9 | the claims bundle at nonce 13 (byte-identical to the committed one): `verify` **PASSED, re-derived** (SafeTx `0x041f5621…82ac`).<br>Claims `nonce()` 14 (nothing left: the keeper's `claimCreatorLeg` paid first); dry-runs 9 / 9 |
+| 12.11 | `check --safe-nonce 14`: 264 / 0 and 26 / 0.<br>Scan `--stage final`, 23,926,209–23,926,994, with two spellings of the node (with and without the trailing slash): **194 logs** (9 `Launched`, 3 `Locked`: the dev lock compared, the two planted ones third-party), 0 unknown, **CLEAN**, `crossChecked` 1.<br>`unpause` → `launchesPaused` false, `nonce()` **15** |
+
+313 logged sends + the keeper's 80, all status 1; 15 Safe executions. Restored as (ai): the anvil config, the canary
+bundles and the fund (timing only), the keeper fixture. The Safe state and the keeper's sqlite moved out. anvil
+stopped; `~/.foundry/anvil/tmp` (795 MB, 1 entry) removed.
 
 ### (ai) The re-audit's tooling fixes: the deploy re-proved with every argument bound (2026-10-13)
 
