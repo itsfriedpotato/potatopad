@@ -180,12 +180,12 @@ This rule overrides §4 and §5.3 of the deploy-scripts report where they differ
 | 2 | optional | Rehearse the filled config (`.anvil.json` copy, `tools/portal9-rehearsal all`). **The copy must keep the anvil file's `_standIns` block:** without it the tool treats the file as the production config and, since (i), refuses the rehearsal's loopback `--rpc-url` | — | — | §9 |
 | 3 | M | `tools/portal9-deploy predict`, `bundle`, `etherscan --verify` (offline) | — | 0 | §4; every contract `recompiledEqual: true` |
 | 4 | M | `tools/portal9-deploy safe-creation --rpc-url "$ARC_RPC_URL"`, then stage A simulate, then broadcast (both via `tools/portal9-broadcast stage-a [--simulate]`, §3.0; **17 transactions, 38,214,353 gas in the V5 rehearsal** (§9 (V5); 16 and 36,372,511 before the vault)) | — | 0 | prints `Safe creation verified`; each of the 17 `line.*` addresses in the predicted file has code (`cast code`) |
-| 5 | M | `tools/portal9-deploy prewire --rpc-url "$ARC_RPC_URL"` (audit round 2 R2-T-3, read-only; `portal9-broadcast stage-b` runs it again itself), then stage B simulate, then broadcast (`tools/portal9-broadcast stage-b [--simulate]`, §3.0; 9 transactions, **5,382,528 gas in the V5 rehearsal** (5,593,728 before); ends with `portal.wire`) | — | 0 | prewire prints `Portal9 pre-wire check passed`; the Portal has code at `portal.address`; no quote admitted, so no launch can start |
+| 5 | M | `tools/portal9-deploy prewire --rpc-url "$ARC_RPC_URL"` (audit round 2 R2-T-3, read-only; `portal9-broadcast stage-b` runs it again itself; re-audit RA-T-11: `--safe-nonce N`, default 0, is the Safe's expected `nonce()` as for `check`; stage B itself still expects 0, IA-F3b, so a rejection executed before stage B stops the deploy there: re-plan with M), then stage B simulate, then broadcast (`tools/portal9-broadcast stage-b [--simulate]`, §3.0; 9 transactions, **5,382,528 gas in the V5 rehearsal** (5,593,728 before); ends with `portal.wire`) | — | 0 | prewire prints `Portal9 pre-wire check passed`; the Portal has code at `portal.address`; no quote admitted, so no launch can start |
 | 6 | Safe | **Bundle 1** `portal9-safe-bundle-configure.json` (31 calls since Tooling D1 I2: 7 `admitQuote` + 6 `setPricePools`; `pause()` first), checked against its `.md`; its `setPriceReadGasCap` call must be **≥ 150,000** ("Price-read gas cap" below) | 0 | 1 | `launchesPaused()` = `true`; `priceReadGasCap()` ≥ 150,000 |
 | 7 | treasury | Fund the Safe with bundle 2's amounts (`portal9-safe-bundle-baskets.md`) | — | 1 | Safe balances ≥ the approve amounts |
 | 8 | Safe | **Bundle 2** `portal9-safe-bundle-baskets.json` (6 calls) | 1 | 2 | the Safe's constituent balances are back (each test transfer returns) |
 | 9 | Safe | `IdentityClaims.setSignerSet(<line.identitySigners.signers>, 2)` (Safe UI contract interaction) | 2 | 3 | `cast call <IdentityClaims> "signers()(address[])"` = the config's 3 |
-| 10 | M | `tools/portal9-deploy check --rpc-url "$ARC_RPC_URL" --safe-nonce 3`, then the event scan `--stage configured` twice (two RPCs, same `--to-block`) | — | 3 | `Portal9 check passed` twice; both scans `CLEAN`, equal `logs.total`; commit both reports |
+| 10 | M | `tools/portal9-deploy check --rpc-url "$ARC_RPC_URL" --safe-nonce 3`, then the event scan `--stage configured` twice (two RPCs, same `--to-block`; re-audit RA-T-8: read `rpc.crossChecked` against `rpc.chunks` in each report, and re-run when a rate limit left chunks on one answer; RA-T-3: never a loopback node; RA-T-9: the scan is bound to `$AUDIT` like the deploy tools) | — | 3 | `Portal9 check passed` twice; both scans `CLEAN`, equal `logs.total`; commit both reports |
 | 11 | team | Verification by hand (§5) | — | 3 | each singleton verified |
 | 12.1 | treasury | Fund the Safe: seeds + the trader's buys **+ the EURC canary's opening buy** (v2.30: one canary buy's worth of EURC, $50 at the live price, which the EURC launch spends itself; `V5.md` §2.6). **All of it before 12.2:** 12.2's dry run of the EURC launch (DEPLOY-11's minimum) refuses, with a message saying so, while the Safe lacks the EURC seed and the opening buy. **Record every funding transaction hash** in the deploy session log (§6.1's return reads one) | — | 3 | the Safe's EURC balance ≥ the EURC seed + one $50 buy at the live price |
 | 12.2 | M | `tools/portal9-deploy bundle --rpc-url "$ARC_RPC_URL" --safe-nonce 3` (read-only) | — | 3 | 11 canary files + `.md` written (9 launches, fund, claims; Tooling D1 I2). **v2.30:** the EURC file's `launch` carries the opening buy to the Safe, `DevLock(5,000, 1 day, 1 day, 7)` and `minTokensOut` = the dry run's full output less 1%; its `.md` describes the lock |
@@ -258,9 +258,11 @@ batch) is signed only after these steps, in order:
    (Potato supplies them). `tools/deploy-config/verify_batch.py` refuses to run while either is null.
 2. **Anchor sheet** (once per set of batches, by M, from the clean clone at `$AUDIT`):
    `python3 tools/deploy-config/verify_batch.py anchors --bundle <b1.json> [--bundle <b2.json> ...] --nonce <first
-   nonce> --out portal9-safe-tx-anchors.json` (add `--rpc-url "$ARC_RPC_URL"` for the canary batches: a basket or escrow
-   target is identified on chain only, R2-T-7). It decodes every call, refuses any call to the Safe itself or to an
-   unknown target, and any non-zero value, and writes
+   nonce> --out portal9-safe-tx-anchors.json` (add `--rpc-url "$ARC_RPC_URL"` for the canary, fund and claims batches: a
+   basket or escrow target is identified on chain only, R2-T-7, and so are their arguments, RA-T-2). It decodes every
+   call, refuses any call to the Safe itself or to an unknown target, any non-zero value, and (re-audit RA-T-2) any
+   argument that is not re-derived or inside its allowed set (configure, baskets and claims byte for byte; a canary's
+   launch parameters and amounts, the fund's recipient and bounded amounts: register DR-D-39), and writes
    each batch's file sha256, nonce and **SafeTx hash** (EIP-712, all five gas fields 0). The committed
    `docs/portal9/deploy/portal9-safe-tx-anchors.json` is a placeholder: **pending regeneration** (its hashes depend on
    the predicted addresses, which changed with the lane removal and the stage-A vault, V5; it is regenerated in the regeneration window).
@@ -276,6 +278,9 @@ batch) is signed only after these steps, in order:
    offline); every call's `to` must be the predicted line or Portal, a config quote, basket constituent or pinned
    infrastructure address, or (read on chain) a basket of the line's BasketFactory or a canary launch's escrow; every
    `value` 0; every target with code; the MultiSendCallOnly the canonical `0x9641d764…` with its pinned code hash.
+   **Re-audit RA-T-2:** every call's ARGUMENTS too, as at step 2 (an extra transfer, another spender, recipient, amount
+   or launch parameter is refused); the PASSED line names the bundle kind it bound. **RA-T-3:** `--rpc-url` is
+   `$ARC_RPC_URL` or an official endpoint; a loopback node (`http://127.0.0.1:…`) is refused for the production config.
    Then sign only if the **hardware wallet** shows the same SafeTx hash as the sheet.
 
 
@@ -771,6 +776,43 @@ no quote is admitted) until 12.11; abandoning means "do not continue", not "undo
 | After 12.11 | open | The pauser or the Safe calls `LineControl.pause()`: stops **new launches only**; existing launches keep trading (§7, I-13). There is no other rollback |
 
 ## 9. Dry-run evidence (2026-10-06, local anvil fork; (g) added below; the V5 line rehearsed 2026-10-12, below; audit round 2's gates rehearsed 2026-10-13; R2-C-2's reserve 204,000 rehearsed 2026-10-13, first below)
+
+### (ai) The re-audit's tooling fixes: the deploy re-proved with every argument bound (2026-10-13)
+
+The same procedure as (ah): one fresh anvil 1.7.1 fork of Arc at **23,926,200** (`127.0.0.1:8571`, the same flags), with
+`FOUNDRY_SKIP` for every `test/` directory but `test/rehearsal`.
+- **Contracts:** `e72d721f`, `src/` byte-identical to `e8faa2af` (RA-C-1 STOPPED: the reserve stays 204,000).
+- **Tooling:** the re-audit's fixes (`618640bb`).
+  - **`verify_batch` (RA-T-2)** anchored and verified every bundle against the node before its Safe execution: every
+    argument re-derived (configure, baskets, claims) or inside its allowed set (the canaries and the fund).
+  - Loopback reads accepted only for this `_standIns` config (RA-T-3); `prewire` with its default `--safe-nonce 0`
+    (RA-T-11).
+- **Step 12.7:** the keeper's own driver from a pinned `git archive` of **`86d03f21`** (node 24.21).
+- Log section "Re-audit (ai)", with the manual commands' results appended; 04:07–04:18 UTC; no step resumed, no fix
+  needed.
+
+| Runbook step | Result |
+|---|---|
+| 1, 3 | Safe `0xA9BF19e9…95c5` verified; `predict` / `bundle`: the predictions and bundles 1–2 byte-identical (predicted `f8e1943c6c64`, as (ah)) |
+| 4, 5 | stage A **17 transactions, 38,214,365 gas** (as (ah)); `prewire` 36 checks, 0 mismatches; stage B **9, 5,382,528 gas** |
+| 6–8, **RA-T-2** | before each Safe execution: `verify_batch anchors` + `verify --rpc-url` the node.<br>Bundle 1 at nonce 0 (SafeTx `0x05e301ac…fbdd`) and bundle 2 at nonce 1 (`0x37fddf96…1a94`): **PASSED, every argument re-derived**.<br>`nonce()` 1, 2, 3 |
+| 10 | `CheckPortal9` and `check --safe-nonce 3`: **264 / 0** and **26 / 0**; scan `--stage configured`, 23,926,209–23,926,246: 53 logs, 0 unknown, **CLEAN** |
+| 12.1–12.4, **RA-T-2** | the nine canary bundles (nonces 3–11) and the fund bundle (12), anchored in one sheet: each `verify` **PASSED**.<br>On the node: the hook salts re-mined, the terms hashes from `previewTerms`, the seed bounds, the deadlines, the fund caps at the live prices.<br>9 canary Safe transactions (`nonce()` 4…12); `PORTAL9_CANARY_DEVLOCK EURC 0x3f3FF62F…9a1A 1 9418116356338815469488573 0 1791054646`; fund `nonce()` 13, exact |
+| 12.5 | 8 rounds × 33 transactions, all status 1 (3.27–4.44M gas a round) |
+| **REHEARSAL-ONLY: the planted locks** | as (ah): `lockCount` 3, `lockCountOf(Safe)` 2; `CanaryPortal9Status` still finds lock id 1, `PORTAL9_CANARY_OTHER_LOCKS EURC 1` |
+| 12.6 | `PORTAL9_CANARY_CONVERGED 9/9` after 50 mined blocks |
+| 12.7 | the keeper's driver at `86d03f21`: 9 / 9 launches, 30 passes, 0 refusals, **80 sends, all proved, status 1**, 17,573,129 gas (`crankBuy` 9, 3,554,579; `crankLiquidity` 9, 5,907,182) |
+| 12.8–12.9, **RA-T-2** | the claims bundle at nonce 13, after the launches (its escrows on chain): `verify` **PASSED, re-derived** (SafeTx `0x041f5621…82ac`).<br>Claims `nonce()` 14 (nothing left: the keeper's `claimCreatorLeg` paid first); dry-runs 9 / 9 |
+| 12.11 | `check --safe-nonce 14`: 264 / 0 and 26 / 0.<br>Scan `--stage final`, 23,926,209–23,926,994: **194 logs** (9 `Launched`, 3 `Locked`: the dev lock compared, the two planted ones third-party), 0 unknown, **CLEAN**.<br>The endpoint given twice: CLEAN, but `crossChecked` 0: answers are keyed by URL, so the same URL is one endpoint. Two spellings of it (with and without the trailing slash): CLEAN, `crossChecked` 1.<br>`unpause` → `launchesPaused` false, `nonce()` **15** |
+
+313 logged sends + the keeper's 80, all status 1; 15 Safe executions. Restored as before:
+- the anvil config;
+- the canary bundles and the fund (timing only: deadlines, seed and opening-buy amounts, `minTokensOut`, fund amounts,
+  and the basket canaries' terms hashes, whose `minCrankRaw` comes from the live price at admission). The hook salts
+  equal `7735dfd6`'s, and the claims bundle came out byte-identical;
+- the keeper fixture.
+
+The Safe state and the keeper's sqlite moved out. anvil stopped; `~/.foundry/anvil/tmp` (794 MB) removed.
 
 ### (ah) R2-C-2: the line at the bond-read reserve 204,000 (2026-10-13)
 
