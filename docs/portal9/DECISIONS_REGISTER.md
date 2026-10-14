@@ -14,7 +14,7 @@
   answers" 1–10): DR-C-50, DR-D-01, DR-D-21, DR-K-12, DR-OPS-01, DR-OPS-03, DR-OPS-20, DR-OPS-21 and DR-OPS-31 are
   updated, and DR-S-29 and DR-OPS-32 are new; and **M's 2026-10-07 basket-cap rulings recorded in session (o)** (spec
   v2.28 §0.20): DR-C-51 (the cap stays 3) and DR-C-52 (a griefed route is a worst-case launch) are new, DR-C-53 (F1)
-  is new and open for Potato, and DR-C-08 and DR-C-46 are updated; and **M's 2026-10-07 confirmation recorded in session (p)**: runbook §6.3's rebuild is a tool-first exception (DR-D-01, DR-D-21 updated); and **M's rulings of 2026-10-07…10 recorded in session (u)** (spec v2.29 §0.21; code in `docs/portal9/DELTA_D1.md` and `docs/portal9/TOOLING_D1.md`): DR-C-54…DR-C-64, DR-D-25…DR-D-30, DR-K-13 and DR-OPS-33 are new (DR-C-63, I7 accepted, and DR-C-64, the lock lane's removal pending redesign, are M's 2026-10-10 rulings recorded in (u)'s second commit); DR-C-08, DR-C-10, DR-C-29, DR-C-35, DR-C-36, DR-C-38, DR-C-40, DR-C-48, DR-C-53 (closed), DR-D-02, DR-D-06, DR-D-11, DR-D-20, DR-K-02, DR-OPS-01, DR-OPS-04, DR-OPS-10, DR-OPS-11, DR-OPS-13 and DR-OPS-20 are updated; and **M's rulings on the vesting vault recorded in session (aa)** (spec v2.30 §0.22: the 2026-10-10 design decisions, G1–G3c, E1–E20 as recorded in session (x) on 2026-10-11, and the 2026-10-12 canary token ruling): DR-C-65…DR-C-89, DR-D-31, DR-S-30, DR-OPS-34 and DR-OPS-35 are new (DR-OPS-35 is a builder choice, **B**); DR-C-35, DR-C-36, DR-C-63, DR-C-64 and DR-OPS-04 are updated; Top 10 row 10 is replaced. DR-C-68…DR-C-71 (G2, G3, G3b, G3c) have no text in the repo: M supplies it; and **M's triage of audit round 2 (2026-10-13, final) recorded in session (ag)** (`docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md`): DR-C-91…DR-C-94 and DR-D-32…DR-D-37 are new (DR-C-94, R2-C-2, is OPEN: measured below the 20% rule, a `src/` change, stopped); DR-C-18, DR-C-34, DR-C-35, DR-D-03, DR-D-05, DR-D-23 and DR-D-31 carry a dated stale-text note. Entries marked **OPEN (owner)** are decisions not yet taken.
+  is new and open for Potato, and DR-C-08 and DR-C-46 are updated; and **M's 2026-10-07 confirmation recorded in session (p)**: runbook §6.3's rebuild is a tool-first exception (DR-D-01, DR-D-21 updated); and **M's rulings of 2026-10-07…10 recorded in session (u)** (spec v2.29 §0.21; code in `docs/portal9/DELTA_D1.md` and `docs/portal9/TOOLING_D1.md`): DR-C-54…DR-C-64, DR-D-25…DR-D-30, DR-K-13 and DR-OPS-33 are new (DR-C-63, I7 accepted, and DR-C-64, the lock lane's removal pending redesign, are M's 2026-10-10 rulings recorded in (u)'s second commit); DR-C-08, DR-C-10, DR-C-29, DR-C-35, DR-C-36, DR-C-38, DR-C-40, DR-C-48, DR-C-53 (closed), DR-D-02, DR-D-06, DR-D-11, DR-D-20, DR-K-02, DR-OPS-01, DR-OPS-04, DR-OPS-10, DR-OPS-11, DR-OPS-13 and DR-OPS-20 are updated; and **M's rulings on the vesting vault recorded in session (aa)** (spec v2.30 §0.22: the 2026-10-10 design decisions, G1–G3c, E1–E20 as recorded in session (x) on 2026-10-11, and the 2026-10-12 canary token ruling): DR-C-65…DR-C-89, DR-D-31, DR-S-30, DR-OPS-34 and DR-OPS-35 are new (DR-OPS-35 is a builder choice, **B**); DR-C-35, DR-C-36, DR-C-63, DR-C-64 and DR-OPS-04 are updated; Top 10 row 10 is replaced. DR-C-68…DR-C-71 (G2, G3, G3b, G3c) have no text in the repo: M supplies it; and **M's triage of audit round 2 (2026-10-13, final) recorded in session (ag)** (`docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md`): DR-C-91…DR-C-94 and DR-D-32…DR-D-37 are new (DR-C-94, R2-C-2, is OPEN: measured below the 20% rule, a `src/` change, stopped); DR-C-18, DR-C-34, DR-C-35, DR-D-03, DR-D-05, DR-D-23 and DR-D-31 carry a dated stale-text note; and **M's rulings on the re-audit (2026-10-13, final) recorded in session (ai)** (`docs/portal9/audit/round2/REAUDIT_CONTRACTS_TOOLING.md`): DR-C-95 and DR-D-38…DR-D-41 are new (DR-C-95, RA-C-1, is OPEN: the ruled reserve computed 1,010,000, above the 350,000 stop, no `src/` change); DR-C-94, DR-D-35 and DR-D-36 carry a dated stale-text note. Entries marked **OPEN (owner)** are decisions not yet taken.
 
 ## How to read an entry
 
@@ -68,15 +68,17 @@ Counted from this file's entry headings (`grep -c '^#### DR-'` per area) and led
 
 | Area | Entries | ★ worth review |
 |---|---|---|
-| contracts | 94 | 49 |
-| deploy tooling | 37 | 24 |
+| contracts | 95 | 50 |
+| deploy tooling | 41 | 26 |
 | site | 31 | 22 |
 | keeper | 13 | 10 |
 | ops | 36 | 28 |
-| **total** | **211** | **133** |
+| **total** | **216** | **136** |
 
 Plus 22 contract confirmation ledger rows (L-C-01…L-C-22), each grouping one or more confirmed answers.
-By who decided (the index's Who column, after the R2-C-2 window, session (ah), 2026-10-13): M 171, B 21, M / B 10,
+By who decided (the index's Who column, after the re-audit window, session (ai), 2026-10-13): M 174, B 21, M / B 11,
+M✓B 5, OPEN 2, P 2, M✓B / M 1 (DR-D-38, DR-D-40, DR-D-41 new, M; DR-D-39 new, M / B; DR-C-95 new, OPEN). After the
+R2-C-2 window, session (ah), 2026-10-13: M 171, B 21, M / B 10,
 M✓B 5, OPEN 1, P 2, M✓B / M 1 (DR-C-94 OPEN → M: 204,000; DR-C-90 updated). After audit round 2's fixes, session (ag), 2026-10-13: M 170, B 21, M / B 10,
 M✓B 5, OPEN 2, P 2, M✓B / M 1 (DR-C-91…DR-C-93 and DR-D-32…DR-D-34, DR-D-37 new, M; DR-D-35, DR-D-36 new, M / B;
 DR-C-94 new, OPEN). After session (ac), 2026-10-12: M 163, B 21, M / B 8, M✓B 5, OPEN 1, P 2, M✓B / M 1 (DR-C-90, DR-S-31, DR-OPS-36 new, M; DR-K-13 OPEN → M). After the 10-08 backlog window: M 159, B 21, M / B 8, M✓B 5, OPEN 2, P 2, M✓B / M 1 (G2–G3c's texts supplied: 4 "M (text OPEN)" → M; DR-OPS-35 B → M✓B). After (aa): M 155, B 22, M / B 8, M✓B 4, M (text OPEN) 4, OPEN 2, P 2, M✓B / M 1 (after (u): M 131, B 21, M / B 8, M✓B 4, OPEN 2, P 2, M✓B / M 1).
@@ -994,6 +996,44 @@ M's rulings on the vault: the 2026-10-10 design decisions, G1–G3c, and E1–E2
 - **Recorded.** `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` R2-C-2; spec v2.30 §0.22 A / D (C10), I-16,
   R-MCAP-7, §15; `AUDIT_CHANGELOG.md` R2-C-2; the measurement patch `docs/portal9/audit/round2/R2-C-2_multihop_tail_measurement.patch`
   (now the committed `BondReadMultiHop`); session logs (ag), (ah); DR-C-90.
+- **Stale-text note (2026-10-13, re-audit RA-C-1, session (ai)).** The Zap's sells are NOT covered at 204,000. They were
+  measured with every other first-party path, and the ruled extension computed 1,010,000 and STOPPED. DR-C-95 is OPEN;
+  204,000 stands meanwhile.
+
+#### DR-C-95 · RA-C-1: the bond-read reserve for every first-party path: measured; STOPPED (computed 1,010,000 > 350,000)
+**OPEN** (M) · REDEPLOY · ★
+- **M's ruling (2026-10-13, option A) and its stop conditions.**
+  - The ruling: `BOND_READ_RESERVE` = ceil(worst tail × 1.2), rounded up to the next 1,000, covering every first-party
+    swap path and Universal Router routes up to three hops; four or more hops are an accepted limit.
+  - Stop if the value is above 350,000, if a keeper send at its real gas limit would no longer read, or if a first-party
+    path would fail at a limit someone would send.
+- **Measured (session (ai), 2026-10-13; pinned fork 23,926,200).** Record: `docs/portal9/audit/round2/
+  RA-C-1_first_party_tail_measurement.md`; tests: `RA-C-1_first_party_tail_measurement.patch` (measure-only, not in
+  the tree).
+  - Which paths read: only public-class swaps (the Zap, Universal Router routes). The Portal's seed and opening buy, the
+    executor, the escrow and the FeeRouter never read.
+  - Method: per gas limit, the smallest reserve at which the call completes while the registry uses everything it is
+    given, both when the read fails (out of gas, so EIP-2929 warm-ups roll back) and behind a real read. The committed
+    keep-bisection under-measures the Zap: the failed read leaves the legs cold, and the capped stipend leaves the hook
+    holding more than the reserve.
+  - **Worst: 841,554**, the Zap's sell paying USDC through three real Arc legs [EURC, WETH, ARGUS], the read failing, at
+    1,250,000 (wallet estimate 1,245,155).
+  - The other paths: 1-leg Zap sell 442,841; the Zap's sell delivering the constituents 236,029; 3-leg Zap buy 198,995;
+    UR three hops 213,906; two hops 160,038; one hop 147,052; basket routes 129,257.
+- **Computed value: 1,010,000.** Stop 1 holds, so there is no `src/` change: `BOND_READ_RESERVE` stays 204,000 (DR-C-94).
+- **The other stop conditions do not hold at 1,010,000.**
+  - Keeper `86d03f21`'s sends at `KEEPER_MAX_GAS` 3,000,000: the cranks complete and never read; `refreshBond` passes
+    the full 600,000 stipend and reads.
+  - The worst Zap sell completes at all 71 limits from its estimate to 3M against a burning registry. At 204,000 it
+    fails at 40 of them.
+  - Launches (opening buy, with and without the dev lock) complete at 1.0–2.5 × their estimate and never read.
+- **M to decide:**
+  - (a) accept a value above 350,000 (the read threshold and the site's headroom rise to ~1.4M / 1.61M);
+  - (b) cover UR routes up to three hops plus the Zap's constituent sells and buys (236,029 → 284,000), and accept the
+    Zap's sells with legs as a limit with their own site headroom;
+  - (c) a design change beyond the constant.
+- **Recorded.** `docs/portal9/audit/round2/REAUDIT_CONTRACTS_TOOLING.md` RA-C-1 (Disposition); `8de7c67a`;
+  `AUDIT_CHANGELOG.md` RA-C-1.
 
 ### Contracts: confirmations ledger
 
@@ -1359,6 +1399,8 @@ unless marked ★.
   `0xecd5bd14…9939` (read from Arc 2026-10-13); every target has code. **The choice (B): `verify` refuses without
   `--rpc-url`**; `anchors` runs offline only for batches whose every target is static.
 - **Recorded.** `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` R2-T-7; `15297222`; runbook §3.1 step 4.
+- **Stale-text note (2026-10-13, re-audit RA-T-2).** Targets and values only: arguments were not bound. Since
+  `618640bb` every argument is (DR-D-39), and the canary, fund and claims bundles' `anchors` need `--rpc-url`.
 
 #### DR-D-36 · R2-T-8: `_standIns` skips DEPLOY-15 only on a verified local anvil tied to the run
 **M** (2026-10-13, audit round 2 triage) / **B** (the tie) · SCRIPT · ★
@@ -1368,6 +1410,8 @@ unless marked ★.
   own `anvil/` answer no longer suffices. `tools/portal9-rehearsal` exports `REHEARSAL_RPC`.
 - **Risk accepted.** A deliberately built proxy that relays reads to a freshly forked local anvil and sends to Arc.
 - **Recorded.** `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` R2-T-8; `45b8eae6`; DR-D-27.
+- **Stale-text note (2026-10-13, re-audit RA-T-1).** The tie proves that both endpoints see the same chain, not that the
+  chain is a local fork ("the node forge runs against" above is wrong): DR-D-38 (accepted).
 
 #### DR-D-37 · R2-T-4, R2-T-5, R2-T-9, R2-T-10: endpoint, redaction and event-scan hardening; the Info notes
 **M** (2026-10-13, audit round 2 triage) · CODE
@@ -1382,6 +1426,70 @@ unless marked ★.
   rehearsal and production broadcast records share `broadcast/*/5042/`; no code-hash pin on the CREATE2 factory
   (harmless by CREATE2 semantics).
 - **Recorded.** `docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md` R2-T-4, R2-T-5, R2-T-9, R2-T-10; `15297222`, `45b8eae6`, `d1722963`.
+
+#### DR-D-38 · RA-T-1: the rehearsal guard's block-hash tie proves the same chain, not a local fork (accepted)
+**M** (2026-10-13, re-audit ruling 2) · SCRIPT · ★
+- **Decision.** Accepted.
+  - A loopback proxy that answers `anvil/` and relays everything else to Arc passes `_requireLocalRehearsal`: both
+    block hashes are Arc's. The attacker must already be on the deploying machine, where any local proxy can fake any
+    check.
+  - `tools/portal9-broadcast` refuses `_standIns` configs, and `_requireArcPins` still forces Arc's addresses.
+  - The NatSpec, the refusal ("the REHEARSAL_RPC endpoint does not see the chain this script runs against"), the test
+    and the rehearsal's comment now say what the tie proves. DR-D-36's "the node forge runs against" was wrong.
+- **Recorded.** `docs/portal9/audit/round2/REAUDIT_CONTRACTS_TOOLING.md` RA-T-1; `618640bb`; DR-D-36.
+
+#### DR-D-39 · RA-T-2: `verify_batch` binds every call's arguments
+**M** (2026-10-13, re-audit ruling 3: fixed) / **B** (the allowed sets) · CODE · ★
+- **Decision.** In `anchors` and in `verify`, after the target / value checks, every argument is either re-derived or
+  inside a stated set:
+  - **configure, baskets:** re-derived from the config and the predicted file (`Portal9Bundles`' rules in Python), byte
+    for byte.
+  - **claims:** each canary's escrow `Portal.predictEscrow(Safe, the canary parts salt)` on chain, byte for byte.
+  - **a canary:** the exact call sequence (basket prelude from `amountsFor(maxSeedQuote)`, approve(Portal, maxSeedQuote
+    + opening buy), unpause, launch, pause, approve(Portal, 0)).
+    - Exact: the script's constants (name, symbol, taxes, alloc, dev-lock terms); the salts; the Safe as payout,
+      creator and opening-buy recipient; no snipe list; launch fee 0; the terms hash (`Portal.previewTerms`); the hook
+      salt (the first mined for `Portal.hookInitCodeHash`).
+    - **(B) the timing-dependent fields:** `maxSeedQuote` in (0, 2 × the live seed]; the dev-lock canary's opening buy
+      in (0, 1.5 × $50 at the live price] and `minTokensOut` > 0 (0 / 0 / 0 on the others); the deadline in (now, now
+      + 7 days].
+  - **fund:** the tokens in the generator's first-use order, each `transfer(addresses.canaryTrader, x)`, with **(B)**
+    x in (0, 1.5 × the canary buys' need at the live price]: the amounts follow the price at generation, so they are
+    bounded, not re-derived.
+  - An unknown bundle name is refused, and the canary, fund and claims bundles need `--rpc-url` (`anchors` too).
+- **Recorded.** `docs/portal9/audit/round2/REAUDIT_CONTRACTS_TOOLING.md` RA-T-2; `618640bb`; DR-D-35; runbook §3.1.
+
+#### DR-D-40 · RA-T-3, RA-T-5, RA-T-6, RA-T-9, RA-T-10, RA-T-11: loopback, guard tests, redaction, audit binding, the pre-wire nonce
+**M** (2026-10-13, re-audit ruling 3: fixed) · CODE
+- **RA-T-3.** A loopback RPC is accepted only for a config with `_standIns`: `rpc.endpoint_allowed(url, rehearsal)`,
+  and every tool passes the flag from its config (`verify_batch`, the eventscan, `safe_creation`, `portal9-deploy`'s
+  clients). The preflight and `portal9-broadcast` take the production config only, so they always refuse it.
+- **RA-T-5.** Each listed gap has a test and a mutant killed alone:
+  - stage B's call of the vault check (`_beforeBroadcast`);
+  - the pre-wire run (`_runPreWire`);
+  - the rehearsal fetch path (`_localRehearsalProblem`);
+  - `_devLockOf`'s RPC half (`_blockLogs`) and `_otherLocksOf`'s token filter;
+  - `dynamic_target`'s escrow identity and dirty bits;
+  - the vault invariant's adversarial coverage and measured `releaseMany` deltas;
+  - `block_timestamp`'s number check;
+  - the broadcaster's guarded run and scrubbed echo;
+  - `_withoutMetadata`'s tail check.
+- **RA-T-6.** A bracketed IPv6 URL is redacted.
+- **RA-T-9.** `tools/portal9-eventscan` is in `AUDITED_PATHS`.
+- **RA-T-10.** The broadcaster decodes forge's output with replacement.
+- **RA-T-11.** `prewire --safe-nonce N` (default 0) as `check` does, and `stage-b`'s `--safe-nonce` reaches it. Stage B
+  itself (`DeployPortal9Portal`) still expects 0 (IA-F3b).
+- **Recorded.** `docs/portal9/audit/round2/REAUDIT_CONTRACTS_TOOLING.md`; `618640bb`; runbook §5.3.
+
+#### DR-D-41 · RA-T-7, RA-T-8: the status line's lock walk and the scan's cross-check coverage (accepted Info)
+**M** (2026-10-13, re-audit ruling 3: accepted, docs) · DOC
+- **RA-T-7.** `_otherLocksOf` walks every lock of the Safe (pages of 200) for an informational count. Spam locks (~198k
+  gas each) make `CanaryPortal9Status` slower, never wrong; accepted.
+- **RA-T-8.** With drpc refusing 1,000-block `eth_getLogs`, each chunk is halved for it until served (more requests),
+  and an endpoint that gives up on a chunk leaves that chunk on one answer, with a log line. No correct scan is refused;
+  the cross-check's coverage can shrink under rate limits; accepted. The runbook asks to read `crossChecked` / `chunks`
+  in the report.
+- **Recorded.** `docs/portal9/audit/round2/REAUDIT_CONTRACTS_TOOLING.md` RA-T-7, RA-T-8; runbook §5.3.
 
 ## Site (PR #144, `ark-web/`)
 
@@ -2211,6 +2319,7 @@ keeper fills or departs from.
 | DR-C-92 | contracts | R2-C-4: forgeable creator locks; spammable per-beneficiary index (Info, accepted) | M | REDEPLOY |  |
 | DR-C-93 | contracts | R2-C-5: `correctDexFactoryKind`'s premise holds for single-shape factories (Info, accepted) | M | REDEPLOY |  |
 | DR-C-94 | contracts | R2-C-2: the bond-read reserve 204,000; I-16 covers single- and two-hop routes; 3+ hops accepted | M | REDEPLOY | ★ |
+| DR-C-95 | contracts | RA-C-1: every first-party path measured; the computed reserve 1,010,000 > 350,000: STOPPED | OPEN | REDEPLOY | ★ |
 | DR-D-01 | deploy tooling | The deploy tooling is the only supported path (tool-first rule) | M | DOC | ★ |
 | DR-D-02 | deploy tooling | J-R2-SC accepted: forge never verifies `safeCreationTx` (superseded (u): I6, the forge gate verifies it) | M | SCRIPT | ★ |
 | DR-D-03 | deploy tooling | Canary path trusts the predicted line on a direct forge run | M | SCRIPT | ★ |
@@ -2248,6 +2357,10 @@ keeper fills or departs from.
 | DR-D-35 | deploy tooling | R2-T-7: `verify_batch` binds targets, values and the MultiSend; `verify` needs `--rpc-url` | M / B | CODE | ★ |
 | DR-D-36 | deploy tooling | R2-T-8: `_standIns` skips DEPLOY-15 only on a verified local anvil tied to the run | M / B | SCRIPT | ★ |
 | DR-D-37 | deploy tooling | R2-T-4, R2-T-5, R2-T-9, R2-T-10: endpoint, redaction and scan hardening; Info notes | M | CODE |  |
+| DR-D-38 | deploy tooling | RA-T-1: the block-hash tie proves the same chain, not a local fork (accepted) | M | SCRIPT | ★ |
+| DR-D-39 | deploy tooling | RA-T-2: `verify_batch` binds every argument (re-derived, or bounded where timing-dependent) | M / B | CODE | ★ |
+| DR-D-40 | deploy tooling | RA-T-3, 5, 6, 9, 10, 11: loopback, guard tests, IPv6 redaction, eventscan audit-bound, decode, pre-wire nonce | M | CODE |  |
+| DR-D-41 | deploy tooling | RA-T-7, RA-T-8: the status lock walk and the scan's cross-check coverage (accepted Info) | M | DOC |  |
 | DR-S-01 | site | Q1: a halted index is cleared only by the halt-clear tool | M | CODE | ★ |
 | DR-S-02 | site | Q2: optional second endpoint before an index halts | M | CFG | ★ |
 | DR-S-03 | site | Q3: the events API stays public, with caps | M | CFG | ★ |

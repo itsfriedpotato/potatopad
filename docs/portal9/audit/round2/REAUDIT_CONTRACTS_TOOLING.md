@@ -18,20 +18,20 @@
 
 ## Summary
 
-| ID | Severity | Title | Location (at e8faa2af) | Fix class | Proven |
-|---|---|---|---|---|---|
-| RA-C-1 | **Medium** | The line's own Zap `sell` puts the hook's bond read before a tail of 235k–248k gas. With the registry using its whole stipend (I-16's model), a Zap sell reverts at 650k–1M gas, where the same sell with a working registry completes | `src/ArgusV6TaxHook.sol:105` (`BOND_READ_RESERVE`), `:422`; `src/ArgusV6Zap.sol:140-170` | REDEPLOY (or DOC: narrow I-16) | yes |
-| RA-T-1 | Low | R2-T-8 is not closed: a loopback proxy that answers `anvil/` and relays to Arc passes `_requireLocalRehearsal`, so a `_standIns` config still skips DEPLOY-15 on Arc. The NatSpec says the block-hash tie stops exactly this | `script/Portal9DeployBase.sol:363-406` (claim at `:369-372`) | SCRIPT | yes |
-| RA-T-2 | Low | R2-T-7 binds each call's target and value, not its arguments: a swapped bundle with `USDC.transfer(attacker, 1,000,000 USDC)` from the Safe gets an anchor and `verify` PASSED | `tools/deploy-config/verify_batch.py:232-288`, `:301-330` | TOOLING | yes |
-| RA-T-3 | Low | R2-T-4's second recommendation ("refuse loopback in every production path") was not done: `verify_batch` and the eventscan still accept `http://127.0.0.1:*` with the production config | `tools/deploy-config/rpc.py:64-68`; `verify_batch.py:303`; `tools/portal9-eventscan/eventscan.py:755` | TOOLING | yes |
-| RA-T-4 | Low | The two-hop regression has 248 gas of slack (worst 169,752 vs the 170,000 the 20% rule allows at 204,000), measured at one CREATE2 layout. C10 measured +330 gas from a NatSpec-only layout change | `test/fullline/fork/BondReadMultiHop.t.sol:82` | TEST / DOC | yes (measured) |
-| RA-T-5 | Low | Several parts of the new guards have no test and no mutant, contrary to "each new guard has a mutant, killed alone": stage B's call site of `_requireVaultBeforeWire`, `_requireLocalRehearsal`'s fetch path, `_devLockOf`'s RPC half, `_otherLocksOf`'s token filter, the escrow equality in `dynamic_target`, the invariant's `frozenRefusals` | see the finding | TEST | yes (by reading; mutants listed) |
-| RA-T-6 | Info | `scrub` does not redact a bracketed IPv6 URL (`http://[::1]:8545/KEY`) | `tools/portal9-deploy:363` | TOOLING | yes |
-| RA-T-7 | Info | `_otherLocksOf` walks every lock of the Safe through the fork (one page of 200 per call). Spam costs ~198k gas per lock and makes the status script slower, not refused | `script/CanaryPortal9.s.sol:158-171` | SCRIPT | no |
-| RA-T-8 | Info | The eventscan cross-check: drpc answers a 1,000-block `eth_getLogs` with HTTP 400 (measured today), so every chunk is split for it. An endpoint that gives up on a chunk only drops the cross-check for that chunk, with a log line | `tools/portal9-eventscan/scan.py:246-293` | TOOLING / DOC | yes (measured) |
-| RA-T-9 | Info | `tools/portal9-eventscan` (the go-live gate's tool) is outside `AUDITED_PATHS` | `tools/portal9-deploy:247-249` | TOOLING | n/a |
-| RA-T-10 | Info | `portal9-broadcast stream()` decodes forge's output as text inside the broadcast. A decode error would close the pipe on a running forge broadcast | `tools/portal9-broadcast:177-187` | TOOLING | no |
-| RA-T-11 | Info | `CheckPortal9PreWire` pins the Safe's nonce at 0 (`_expectedSafeNonce`), while the runbook allows rejections the Safe executed | `script/CheckPortal9.s.sol:512-514` | SCRIPT / DOC | no |
+| ID | Severity | Title | Location (at e8faa2af) | Fix class | Proven | Disposition (session (ai), 2026-10-13) |
+|---|---|---|---|---|---|---|
+| RA-C-1 | **Medium** | The line's own Zap `sell` puts the hook's bond read before a tail of 235k–248k gas. With the registry using its whole stipend (I-16's model), a Zap sell reverts at 650k–1M gas, where the same sell with a working registry completes | `src/ArgusV6TaxHook.sol:105` (`BOND_READ_RESERVE`), `:422`; `src/ArgusV6Zap.sol:140-170` | REDEPLOY (or DOC: narrow I-16) | yes | **STOPPED, OPEN (M)**: ruling 1 (option A) measured on every first-party path; the computed reserve 1,010,000 > the 350,000 stop; no `src/` change; 204,000 stands (DR-C-95; `RA-C-1_first_party_tail_measurement.md`; `8de7c67a`) |
+| RA-T-1 | Low | R2-T-8 is not closed: a loopback proxy that answers `anvil/` and relays to Arc passes `_requireLocalRehearsal`, so a `_standIns` config still skips DEPLOY-15 on Arc. The NatSpec says the block-hash tie stops exactly this | `script/Portal9DeployBase.sol:363-406` (claim at `:369-372`) | SCRIPT | yes | **Accepted** (M ruling 2): the NatSpec, the refusal and the docs now say the tie proves the same chain only (DR-D-38; `618640bb`) |
+| RA-T-2 | Low | R2-T-7 binds each call's target and value, not its arguments: a swapped bundle with `USDC.transfer(attacker, 1,000,000 USDC)` from the Safe gets an anchor and `verify` PASSED | `tools/deploy-config/verify_batch.py:232-288`, `:301-330` | TOOLING | yes | **Fixed-pending-verify**: every argument re-derived or inside its allowed set (DR-D-39; `618640bb`) |
+| RA-T-3 | Low | R2-T-4's second recommendation ("refuse loopback in every production path") was not done: `verify_batch` and the eventscan still accept `http://127.0.0.1:*` with the production config | `tools/deploy-config/rpc.py:64-68`; `verify_batch.py:303`; `tools/portal9-eventscan/eventscan.py:755` | TOOLING | yes | **Fixed-pending-verify**: loopback only with `_standIns`, in every tool (DR-D-40; `618640bb`) |
+| RA-T-4 | Low | The two-hop regression has 248 gas of slack (worst 169,752 vs the 170,000 the 20% rule allows at 204,000), measured at one CREATE2 layout. C10 measured +330 gas from a NatSpec-only layout change | `test/fullline/fork/BondReadMultiHop.t.sol:82` | TEST / DOC | yes (measured) | **Folded into RA-C-1, open with it**: the reserve was not re-decided (STOPPED), and the two-hop route was not re-measured over layouts; the layout spread of RA-C-1's worst-class Zap sell was (layouts 0, 1, 2: identical per ordering, the orderings 3,161 apart) |
+| RA-T-5 | Low | Several parts of the new guards have no test and no mutant, contrary to "each new guard has a mutant, killed alone": stage B's call site of `_requireVaultBeforeWire`, `_requireLocalRehearsal`'s fetch path, `_devLockOf`'s RPC half, `_otherLocksOf`'s token filter, the escrow equality in `dynamic_target`, the invariant's `frozenRefusals` | see the finding | TEST | yes (by reading; mutants listed) | **Fixed-pending-verify**: a test and a mutant (killed alone) per gap (DR-D-40; `618640bb`) |
+| RA-T-6 | Info | `scrub` does not redact a bracketed IPv6 URL (`http://[::1]:8545/KEY`) | `tools/portal9-deploy:363` | TOOLING | yes | **Fixed-pending-verify** (DR-D-40; `618640bb`) |
+| RA-T-7 | Info | `_otherLocksOf` walks every lock of the Safe through the fork (one page of 200 per call). Spam costs ~198k gas per lock and makes the status script slower, not refused | `script/CanaryPortal9.s.sol:158-171` | SCRIPT | no | **Accepted** (M ruling 3; DR-D-41) |
+| RA-T-8 | Info | The eventscan cross-check: drpc answers a 1,000-block `eth_getLogs` with HTTP 400 (measured today), so every chunk is split for it. An endpoint that gives up on a chunk only drops the cross-check for that chunk, with a log line | `tools/portal9-eventscan/scan.py:246-293` | TOOLING / DOC | yes (measured) | **Accepted** (M ruling 3; DR-D-41; runbook: read `crossChecked` / `chunks`) |
+| RA-T-9 | Info | `tools/portal9-eventscan` (the go-live gate's tool) is outside `AUDITED_PATHS` | `tools/portal9-deploy:247-249` | TOOLING | n/a | **Fixed-pending-verify**: in `AUDITED_PATHS` (DR-D-40; `618640bb`) |
+| RA-T-10 | Info | `portal9-broadcast stream()` decodes forge's output as text inside the broadcast. A decode error would close the pipe on a running forge broadcast | `tools/portal9-broadcast:177-187` | TOOLING | no | **Fixed-pending-verify**: decoded with replacement (DR-D-40; `618640bb`) |
+| RA-T-11 | Info | `CheckPortal9PreWire` pins the Safe's nonce at 0 (`_expectedSafeNonce`), while the runbook allows rejections the Safe executed | `script/CheckPortal9.s.sol:512-514` | SCRIPT / DOC | no | **Fixed-pending-verify**: `prewire --safe-nonce` (default 0); stage B itself still expects 0 (DR-D-40; `618640bb`) |
 
 **Counts:** Critical 0, High 0, Medium 1 (proven), Low 5, Info 6.
 
@@ -43,6 +43,11 @@ reasons:
 - it is on a first-party contract that I-16's narrowed wording ("Universal Router routes") leaves out without saying so.
 
 M may reasonably rank it Low on R2-C-2's precedent.
+
+**Disposition (session (ai), 2026-10-13, M's rulings of 2026-10-13):** RA-C-1 STOPPED (DR-C-95, OPEN for M); RA-T-1, RA-T-7,
+RA-T-8 accepted; RA-T-2, RA-T-3, RA-T-5, RA-T-6, RA-T-9, RA-T-10, RA-T-11 fixed (`618640bb`); RA-T-4 folded into RA-C-1
+(open with it).
+The RA-C-1 record: `RA-C-1_first_party_tail_measurement.md`.
 
 ---
 

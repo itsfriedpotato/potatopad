@@ -1,8 +1,8 @@
 # Argus Portal 9: decisions tree
 
-- **Date:** 2026-10-12 (session (aa); updated the same day in the 10-08 backlog window and in session (ac); 2026-10-13 in session (ah)). **Branch:** `portal9/vesting-vault`. **Spec:** v2.30
+- **Date:** 2026-10-12 (session (aa); updated the same day in the 10-08 backlog window and in session (ac); 2026-10-13 in sessions (ah) and (ai)). **Branch:** `portal9/vesting-vault`. **Spec:** v2.30
   (`ARGUS_PORTAL9_PRD_FINAL_v2.30_2026-10-12.md`).
-- **What this is.** Every decision recorded in [`DECISIONS_REGISTER.md`](DECISIONS_REGISTER.md) (all 211 entries), grouped by
+- **What this is.** Every decision recorded in [`DECISIONS_REGISTER.md`](DECISIONS_REGISTER.md) (all 216 entries), grouped by
   area and by the register's own sub-headings, with its status today; then the open items the register does not carry
   (§6). Generated from the register's entry headings, tag lines and "Recorded." lines: **where this file and the register
   differ, the register wins** (and the register yields to the file it cites). Ruling IDs (E1…E20, G1…, I1, I8c, N1) are
@@ -20,13 +20,15 @@
 
 | Area | Entries | Decided | Superseded / closed | Open, by owner |
 |---|---|---|---|---|
-| Contracts | 94 | 90 | 4 | — |
-| Deploy tooling | 37 | 36 | 0 | Potato 1 |
+| Contracts | 95 | 90 | 4 | M 1 |
+| Deploy tooling | 41 | 40 | 0 | Potato 1 |
 | Keeper | 13 | 13 | 0 | — |
 | Site | 31 | 30 | 0 | dev team 1 |
 | Ops | 36 | 30 | 1 | M 1, Potato 3, dev team 1 |
-| **total** | **211** | **199** | **5** | M 1, Potato 4, dev team 2 |
+| **total** | **216** | **203** | **5** | M 2, Potato 4, dev team 2 |
 
+Recounted 2026-10-13 (session (ai)): the re-audit's five entries added: DR-C-95 (RA-C-1, **OPEN**, M: the ruled reserve
+computed 1,010,000, above the 350,000 stop) and DR-D-38…DR-D-41 (decided); before: 211 entries, 199 decided, M 1.
 Recounted 2026-10-13 (session (ah)): audit round 2's ten entries added (DR-C-91…DR-C-94, DR-D-32…DR-D-37; (ag) had not
 carried them here), DR-C-94 decided (M, 2026-10-13: 204,000) and DR-C-90's value superseded by it; before: 201 entries.
 Recounted 2026-10-12 (regeneration window): DR-C-87 decided (M confirmed I8c moot); before: 189 decided, M 2.
@@ -181,7 +183,8 @@ team 1.
 | DR-C-91 | R2-C-1: `releaseMany` is all-or-nothing against planted locks (accepted in the contract) | M | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-C-1; spec v2.30 §6.13 R-VV-6 note; register DR-C-91 | decided |
 | DR-C-92 | R2-C-4: a lock naming a launch's creator can be forged; the per-beneficiary index can be spammed (Info) | M | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-C-4; register DR-C-92 | decided |
 | DR-C-93 | R2-C-5: `correctDexFactoryKind`'s premise holds for single-shape factories only (Info) | M | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-C-5; register DR-C-93 | decided |
-| DR-C-94 | R2-C-2: the bond-read reserve 204,000; I-16 covers single- and two-hop routes; 3+ hops accepted | M | 2026-10-13 | Spec v2.30 §0.22 A / D (C10), I-16, §15; `b41aa913`, `7aad7604`; register DR-C-94 | decided (regeneration: the hook's init code hash, session (ah)) |
+| DR-C-94 | R2-C-2: the bond-read reserve 204,000; I-16 covers single- and two-hop routes; 3+ hops accepted | M | 2026-10-13 | Spec v2.30 §0.22 A / D (C10), I-16, §15; `b41aa913`, `7aad7604`; register DR-C-94 | decided (regeneration: the hook's init code hash, session (ah)); stands while DR-C-95 is open |
+| DR-C-95 | RA-C-1: every first-party path measured; the computed reserve 1,010,000 > 350,000: STOPPED | OPEN | 2026-10-13 | `REAUDIT_CONTRACTS_TOOLING.md` RA-C-1; `RA-C-1_first_party_tail_measurement.md`; `8de7c67a`; register DR-C-95 | **OPEN: (a) a value above 350,000, (b) a narrower coverage, or (c) a design change** (M) |
 
 ## 2. Deploy tooling
 
@@ -226,6 +229,10 @@ team 1.
 | DR-D-35 | R2-T-7: `verify_batch` binds every call's target and value and the MultiSend; `verify` needs the chain | M / B | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-T-7; `15297222`; register DR-D-35 | decided |
 | DR-D-36 | R2-T-8: `_standIns` skips DEPLOY-15 only on a verified local anvil tied to the run | M / B | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-T-8; `45b8eae6`; register DR-D-36 | decided |
 | DR-D-37 | R2-T-4, R2-T-5, R2-T-9, R2-T-10: endpoint, redaction and event-scan hardening; the Info notes | M | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-T-4/5/9/10; `15297222`, `45b8eae6`, `d1722963`; register DR-D-37 | decided |
+| DR-D-38 | RA-T-1: the rehearsal guard's block-hash tie proves the same chain, not a local fork (accepted) | M | 2026-10-13 | `REAUDIT_CONTRACTS_TOOLING.md` RA-T-1; `618640bb`; register DR-D-38 | decided (accepted) |
+| DR-D-39 | RA-T-2: `verify_batch` binds every call's arguments | M / B | 2026-10-13 | `REAUDIT_CONTRACTS_TOOLING.md` RA-T-2; `618640bb`; register DR-D-39 | decided |
+| DR-D-40 | RA-T-3, RA-T-5, RA-T-6, RA-T-9, RA-T-10, RA-T-11: loopback, guard tests, redaction, audit binding, the pre-wire nonce | M | 2026-10-13 | `REAUDIT_CONTRACTS_TOOLING.md`; `618640bb`; register DR-D-40 | decided |
+| DR-D-41 | RA-T-7, RA-T-8: the status line's lock walk and the scan's cross-check coverage (accepted Info) | M | 2026-10-13 | `REAUDIT_CONTRACTS_TOOLING.md` RA-T-7, RA-T-8; register DR-D-41 | decided (accepted) |
 
 ## 3. Keeper
 
