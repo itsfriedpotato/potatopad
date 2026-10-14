@@ -1245,3 +1245,67 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
       that burns its stipend, the three-leg sell completes only from a 2,250,000 gas limit (it failed up to 2,225,000).
     - The headroom rule (estimate + 804,000) does not cover it. Until M decides, send Zap sells with legs at ≥
       2,300,000 gas, or deliver the constituents (needs 236,029).
+
+## 2026-10-14 (aj) — The hand-off window: M's last rulings recorded, the deploy re-proved with the final keeper, the four hand-off documents, the audit tag
+
+- **Branch:** `portal9/vesting-vault` (PR #151), from `6981aef7`; not pushed. Foundry / anvil 1.7.1, Mac Mini 16 GB,
+  node 24.21 (Homebrew `node@24`). Read-only refs: keeper `origin/portal9/keeper-followup` `f2c99fbc` (PR #152), site
+  spec `origin/portal9/site-spec` `d5ea6a6d` (PR #153).
+- **Commits:**
+  - site spec (`~/argus/p9-site`, `portal9/site-spec`, the one change outside this worktree): `7c226ee8`;
+  - `da133857`: records;
+  - `787c1e40`: the rehearsal;
+  - `2e350dd8`: the four hand-off documents and the POTATO_HANDOFF pointer;
+  - then this entry, tagged `portal9-audit-2026-10-14`.
+- **No `src/`, `script/`, `tools/` or test change.** Untouched: the root `SESSION_LOG.md`, `keeper/`, `ark-web/`, the
+  production config. Nothing broadcast beyond the local anvil; no key used.
+- **M's rulings (2026-10-14, final):**
+  - 1: DR-C-95, option D (ruled 2026-10-13): `BOND_READ_RESERVE` stays 204,000; guaranteed by ≥ 20%: UR routes of one
+    and two hops through a Portal 9 pool; accepted limits (a revert when the registry uses its whole stipend, never a
+    loss of funds): three or more hops and every Zap sell; site rule: every Zap call ≥ 2,300,000 gas, UR routes ≤ 2 hops.
+  - 2: Zap buys (198,995) covered at 204,000 without the 20% margin: a thin-margin case; the floor applies to every Zap
+    call, buys included.
+  - 3: the keeper's `module-gated` alert also goes critical when all sending is stopped: accepted as built (DR-K-15).
+  - 4: RA-T-4 closed: the two-hop route needs 160,038 by the direct method (27% at 204,000).
+- **Step 0:** tree clean; fetch ok; keeper-followup = `f2c99fbc`, site-spec = `d5ea6a6d`; 113 GiB free; no anvil.
+- **Part 1, records (`da133857`; site `7c226ee8`):**
+  - the register: DR-C-95 decided (option D; Zap buys a thin-margin case; RA-T-4 closed); DR-K-14 (RA-K-1), DR-K-15
+    (ruling 3), DR-K-16 (RA-K-2…5), DR-S-32 (RA-S-1…5), DR-S-33 (the site's Zap floor and route rule); 221 entries /
+    139 starred; Who: M 180, B 21, M / B 11, M✓B 5, OPEN 1 (DR-OPS-31), P 2, M✓B / M 1; the tree recounted (209
+    decided, 5 superseded / closed, open M 1, Potato 4, dev team 2);
+  - spec v2.30 C10 row, I-16 (the final coverage) and §15 (the Zap's swaps accepted; three-hop routes kept);
+  - `REAUDIT_CONTRACTS_TOOLING.md` and `AUDIT_CHANGELOG.md`: RA-C-1 accepted, RA-T-4 closed; the change log's (aj)
+    entry; a dated note in the test index §21;
+  - the site spec (`~/argus/p9-site`, prefix "Site spec:"): the 2,300,000 floor applies to every Zap call, buys
+    included, in §0, §1.7, §5, §6.1, §6.2 O3, §6.4, §7 X8 and Appendix B; `PORTAL9_ZAP_SELL_MIN_GAS` renamed
+    `PORTAL9_ZAP_MIN_GAS`; `recompute-selectors.mjs` at `KEEPER_REF=f2c99fbc`: 55 checked, 0 wrong, 0 missing; its own
+    log entry (s6).
+- **Part 2, the rehearsal (`787c1e40`; runbook §9 (final)):** the (ai) procedure on a fresh anvil 1.7.1 fork of Arc at
+  23,926,200 (`127.0.0.1:8571`, official `ARC_RPC_URL`, harness-tracked), 05:15–05:26 UTC, no step resumed, no fix.
+  - predictions and bundles 1–2 byte-identical (`f8e1943c6c64`); stage A 17 / 38,214,365; prewire 36 / 0; stage B 9 /
+    5,382,528;
+  - `verify_batch anchors` + `verify` on the node before every Safe execution: 13 / 13 PASSED; the configure, baskets
+    and claims SafeTx hashes equal (ai)'s; the claims bundle byte-identical;
+  - check3 / check14 264 / 0 and 26 / 0; scan configured 53 logs CLEAN; 9 canaries (11.21–11.75M gas); the EURC dev
+    lock id 1, 9418116356338815469488573 raw (as (ai)); fund 13 exact; 8 × 33 trades; planted locks; converged 9 / 9;
+  - 12.7, the keeper's driver from a `git archive` of `f2c99fbc` (`npm ci`, 17 packages, in the scratchpad): 9 / 9,
+    30 passes, 0 refusals, 80 sends all proved (journal: 80 included), 17,571,947 gas;
+  - claims nonce 14 (nothing left); dry-runs 9 / 9; scan final 194 logs CLEAN, `crossChecked` 1 (two spellings of the
+    node); unpause, nonce 15; 313 + 80 sends, all status 1; 15 Safe executions;
+  - restored the anvil config, the canary and fund bundles (timing only), the keeper fixture; the Safe state and the
+    sqlite moved to the scratchpad; anvil stopped; `~/.foundry/anvil/tmp` (795 MB) removed.
+- **Part 3, the four hand-off documents (`2e350dd8`)** in `docs/portal9/handoff/`, each section naming its sources:
+  `PORTAL9_SCOPE_AND_HANDOFF.md` (89.6 KB), `PORTAL9_VESTING_VAULT.md` (62.6 KB; selectors from the build artifact),
+  `OPEN_QUESTIONS_FOR_POTATO.md` (30.7 KB; 21 questions), `PORTAL9_DECISIONS_CHANGELOG.md` (172 KB; 221 / 221 register
+  entries, 22 / 22 ledger rows, 16 audit dispositions not in the register). Drafted by four read-only subagents, then
+  checked here: the vault selectors and the worked example recomputed independently, the changelog's coverage counted
+  by script. `POTATO_HANDOFF.md` gains a "Start here (2026-10-14)" pointer; its old open-items text stays as history.
+- **Checks:** `tools/check-reqs --strict` PASS; `make audit-index` 730 rows, 0 misses; `make session-log` ok. No forge
+  test run (no `src/` or test change); the only forge commands were the rehearsal's own builds and scripts
+  (`FOUNDRY_SKIP`).
+- **Free space:** 113 GiB at the start, 113 GiB at the end.
+- **Stale texts the writers found (reported, not fixed: docs outside this window's scope):** `docs/portal9/README.md`
+  names spec v2.28; `REVIEW_GUIDE.md` cites v2.25 and the placeholder lock vault; runbook §0 says stage A is 16 CREATE2
+  deploys (§3, §4, §9: 17); runbook §3 line 223 still refers to Q-28-1 as open; the dev-lock mutant list is 17 in
+  `RESULTS.md` / spec §15 but 16 in the change log and `RESULTS_BOND_RESERVE.md`; the deploy config's `.spec` /
+  `.status` say v2.18; `POTATO_HANDOFF.md` (0.4) lists items since closed.
