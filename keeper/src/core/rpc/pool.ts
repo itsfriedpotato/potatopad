@@ -156,6 +156,8 @@ export const DEPTH_LADDER = [1_000, 10_000, 100_000, 1_000_000];
 export const PROBE_ADDRESS = "0x0000000000000000000000000000000000000001";
 export const PROBE_TRIES = 3;
 export const PROBE_RETRY_MS = 1_500;
+/** RA-K-4: an endpoint's head is re-read for a "behind" verdict (R2-K-7) at most once per this window, one read at a time. */
+export const HEAD_REFRESH_MIN_MS = 1_000;
 const TRANSIENT_CLASSES: ReadonlySet<FailureClass> = new Set(["http-429", "rate-limit", "http-5xx", "timeout", "network", "bad-body", "empty-batch"]);
 
 export interface Capabilities {
@@ -238,6 +240,9 @@ class Endpoint {
   simulateCheckedAt = 0;
   /** Day-one D1 item 9: when the full probe ladder last ran on this endpoint (to rate-limit unsupported re-probes). */
   lastFullProbeAt = 0;
+  /** RA-K-4: the R2-K-7 head refresh in flight (shared by concurrent calls) and when the last one started. */
+  headRefresh: Promise<void> | undefined;
+  headRefreshAt = Number.NEGATIVE_INFINITY;
   constructor(c: EndpointConfig, label: string) {
     this.url = c.url;
     this.label = label;
@@ -389,13 +394,25 @@ export class RpcPool {
     return new EndpointFailure(cls, ep.label, `${err.code} ${text}`, { rpcCode: err.code, rpcMessage: text, behind });
   }
 
-  /** R2-K-7: one eth_blockNumber on `ep` to refresh its recorded head; a failure leaves it as it was (still "behind"). */
-  async #refreshHead(ep: Endpoint, timeoutMs?: number): Promise<void> {
-    try {
-      const msg = (await this.#post(ep, "eth_blockNumber", JSON.stringify({ jsonrpc: "2.0", id: this.#id++, method: "eth_blockNumber", params: [] }), timeoutMs)) as { result?: unknown } | null;
-      const n = msg && typeof msg === "object" ? parseQuantity(msg.result) : null;
-      if (n !== null && n > ep.head) ep.head = n;
-    } catch { /* unknown: the error stays classified behind, which fails over */ }
+  /**
+   * R2-K-7: one eth_blockNumber on `ep` to refresh its recorded head; a failure leaves it as it was (still "behind").
+   * RA-K-4: single-flight per endpoint (concurrent calls share the read) and at most one per HEAD_REFRESH_MIN_MS; a
+   * throttled call keeps the head it has (the verdict then rests on a head at most that old).
+   */
+  #refreshHead(ep: Endpoint, timeoutMs?: number): Promise<void> {
+    if (ep.headRefresh) return ep.headRefresh;
+    if (this.#now() - ep.headRefreshAt < HEAD_REFRESH_MIN_MS) return Promise.resolve();
+    ep.headRefreshAt = this.#now();
+    const read = (async () => {
+      try {
+        const msg = (await this.#post(ep, "eth_blockNumber", JSON.stringify({ jsonrpc: "2.0", id: this.#id++, method: "eth_blockNumber", params: [] }), timeoutMs)) as { result?: unknown } | null;
+        const n = msg && typeof msg === "object" ? parseQuantity(msg.result) : null;
+        if (n !== null && n > ep.head) ep.head = n;
+      } catch { /* unknown: the error stays classified behind, which fails over */ }
+    })();
+    ep.headRefresh = read;
+    void read.finally(() => { if (ep.headRefresh === read) ep.headRefresh = undefined; });
+    return read;
   }
 
   /** The endpoint answered (a result, a revert or a deterministic error): its hang streak ends. */
@@ -419,7 +436,8 @@ export class RpcPool {
         const pinned = pinnedBlock(method, params);
         // R2-K-7: "behind" must rest on a fresh head. A recorded head only moves on this endpoint's own eth_blockNumber,
         // so it can be stale while the node has the block: read it once before a data-less error is called behind.
-        if (pinned !== undefined && !isExecutionAnswer(msg.error) && ep.head > 0 && pinned > ep.head) await this.#refreshHead(ep, opts.timeoutMs);
+        // RA-K-4: never on a rate-limit answer (-32005): that endpoint gets no extra request.
+        if (pinned !== undefined && !isExecutionAnswer(msg.error) && msg.error.code !== -32005 && ep.head > 0 && pinned > ep.head) await this.#refreshHead(ep, opts.timeoutMs);
         throw this.#fromRpcError(ep, msg.error, pinned);
       }
       if (msg.id !== id) throw new EndpointFailure("bad-body", ep.label, `id mismatch: sent ${id}, got ${JSON.stringify(msg.id)}`);

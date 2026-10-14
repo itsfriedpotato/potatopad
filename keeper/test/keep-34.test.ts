@@ -91,3 +91,48 @@ test('R2-K-7: a node truly behind the pinned block still fails over after the fr
     await p.start();
     assert.equal(await p.request('eth_call', [{ to: '0x' + '11'.repeat(20), data: '0x' }, hex(HEAD)]), '0x' + '00'.repeat(31) + '2a', 'failed over until a node had the block');
 });
+
+// ---- Re-audit RA-K-4 (M, 2026-10-13): the R2-K-7 head refresh is throttled per endpoint, never on a rate limit ----
+function counting(nodes: Record<string, (r: Rpc) => unknown>) {
+    const n: Record<string, number> = {};
+    const wrapped = Object.fromEntries(Object.entries(nodes).map(([url, f]) => [url, (r: Rpc) => { if (r.method === 'eth_blockNumber') n[url] = (n[url] ?? 0) + 1; return f(r); }]));
+    return { wrapped, blockNumbers: (url: string) => n[url] ?? 0 };
+}
+
+test('RA-K-4: a rate-limit answer (-32005) to a pinned call above the recorded head never triggers a head refresh', async () => {
+    const clock = new FakeClock();
+    const limited = (r: Rpc) => r.method === 'eth_call' ? { error: { code: -32005, message: 'rate limited' } } : node(() => HEAD - 5)(r);
+    const c = counting({ [A]: limited, [B]: node(() => HEAD) });
+    const p = pool(clock, c.wrapped);
+    await p.start();
+    const before = c.blockNumbers(A);
+    assert.equal(await p.request('eth_call', [{ to: '0x' + '11'.repeat(20), data: '0x' }, hex(HEAD)]), '0x' + '00'.repeat(31) + '2a', 'answered by B');
+    assert.equal(c.blockNumbers(A) - before, 0, 'no extra eth_blockNumber to the rate-limited endpoint');
+});
+
+test('RA-K-4: the head refresh is single-flight and throttled per endpoint (one read for many calls within a second)', async () => {
+    const call = (p: RpcPool) => p.request('eth_call', [{ to: '0x' + '11'.repeat(20), data: '0x' }, hex(HEAD)]);
+    const ok = '0x' + '00'.repeat(31) + '2a';
+    {   // concurrent: one shared read, even when that read takes longer than the throttle window (single-flight)
+        const clock = new FakeClock();
+        let slow = false;
+        const c = counting({ [A]: (r: Rpc) => { if (slow && r.method === 'eth_blockNumber') clock.advance(1_500); return node(() => HEAD - 5)(r); }, [B]: node(() => HEAD) });
+        const p = pool(clock, c.wrapped);
+        await p.start();
+        slow = true;
+        const before = c.blockNumbers(A);
+        const out = await Promise.all(Array.from({ length: 6 }, () => call(p)));
+        assert.ok(out.every(x => x === ok), 'every call fails over to B (A truly behind: KEEP-34 kept)');
+        assert.equal(c.blockNumbers(A) - before, 1, 'six concurrent calls share one head read');
+    }
+    {   // sequential: one read per window per endpoint, and again once the window has passed
+        const clock = new FakeClock(), c = counting({ [A]: node(() => HEAD - 5), [B]: node(() => HEAD) }), p = pool(clock, c.wrapped);
+        await p.start();
+        const before = c.blockNumbers(A);
+        assert.equal(await call(p), ok); assert.equal(await call(p), ok);
+        assert.equal(c.blockNumbers(A) - before, 1, 'the second call within the window reads no head');
+        clock.advance(1_100);
+        assert.equal(await call(p), ok);
+        assert.equal(c.blockNumbers(A) - before, 2, 'past the window the head is read again');
+    }
+});
