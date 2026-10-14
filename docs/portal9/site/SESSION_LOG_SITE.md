@@ -52,3 +52,13 @@ shared `docs/portal9/SESSION_LOG.md` included. The root `SESSION_LOG.md` stays f
     **0 wrong**, 0 missing.
   - RA-S-5: §1.7 and §0: the ~542,500 threshold is for a single hop; the headroom rule covers two hops.
   - No forge, no anvil in this worktree. Not pushed.
+- **(s6) 2026-10-14, DR-C-95 ruling on Zap buys** (M's rulings, 2026-10-14, final; recorded in register DR-C-95 on
+  `portal9/vesting-vault`, the hand-off window). Edited from that window, the one change it makes outside its own
+  worktree.
+  - Zap buys (measured need 198,995) are covered at 204,000 but without the 20% margin, a thin-margin case. The
+    2,300,000 floor now applies to **every Zap call, buys included**, wherever the spec states it: §0 (paragraph and
+    table), §1.7 (heading and the floor bullet), §5 (the Zap), §6.1 checklist, §6.2 O3 (Zap buys closed), §6.4 (a new
+    row), §7 X8, Appendix B (B.1 and B.6). The named value is renamed `PORTAL9_ZAP_MIN_GAS` (was
+    `PORTAL9_ZAP_SELL_MIN_GAS`).
+  - `recompute-selectors.mjs` with `KEEPER_REF=f2c99fbc`: 55 checked, **0 wrong**, 0 missing.
+  - No forge, no anvil in this worktree. Not pushed.

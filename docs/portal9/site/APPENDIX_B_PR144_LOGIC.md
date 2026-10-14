@@ -16,7 +16,7 @@ the current contracts (spec §1 of the main file).
 | `lib/portal9Authorization.ts:105-120` | USDC: EIP-3009 `ReceiveWithAuthorization`, domain `{name "USDC", version "2", chainId 5042, verifyingContract 0x3600…0000}`, `to` = the Portal, `validAfter` 0, `validBefore` = the deadline, `nonce` = the digest | Port (matches `src/libraries/ArgusV6LaunchMath.sol:210-213`) |
 | `lib/portal9Permit2.ts:24`, `:33-75` | Other quotes: a Permit2 `PermitWitnessTransferFrom` (the batch form with a USDC fee leg), witness `ArgusV6LaunchWitness(bytes32 launchDigest)`; checks the domain separator and the nonce bitmap | Port (matches `src/libraries/ArgusV6LaunchMath.sol:102-104`, `:221-252`) |
 | `lib/portal9Preflight.ts:22-92` | Reads `wired()`, `quoteRegistry()`, `IdentityClaims.portal()`, `LineControl.launchesPaused()`, `previewTerms`, `predictToken`, `isReserved`, and for IDENTITY payouts `isProvider` and `migratedTo` (spec §8.1), and `isQuoteSymbol` | Port; add the dev-lock checks of main §2.1 |
-| `lib/portal9Execution.ts:8-14` | Gas ceiling `min(15,000,000, block gas limit / 2)` | Port. It still covers the dev-lock launch (≤ 13,277,446; spec §0.22 C), and the Zap sell floor of 2,300,000 (DR-C-95; spec §1.7) sits under it |
+| `lib/portal9Execution.ts:8-14` | Gas ceiling `min(15,000,000, block gas limit / 2)` | Port. It still covers the dev-lock launch (≤ 13,277,446; spec §0.22 C), and the Zap floor of 2,300,000 for every Zap call, buys included (DR-C-95; spec §1.7), sits under it |
 | `lib/portal9Execution.ts:20-44` | Simulates the **signed** `launchWithPermit` from the sending wallet (`relayer` = the user's `sender`, `lib/portal9LaunchSubmit.ts:156`): estimate under the ceiling, then `eth_call`, which must return the predicted token | Port (DR-S-15: the user's own wallet sends; no Argus relayer) |
 | `lib/portal9LaunchReview.ts:32`, `:72`, `:285`, `:302` | The decoded launch preview (DR-S-21): `LAUNCH_TUPLE` from the ABI, `encodePortal9LaunchParams`, compare alloc and `minTokensOut` | Port; **add the four `devLock` fields** to the decoded preview and the comparison |
 | `lib/portal9LaunchSubmit.ts:59-64`, `:160-173` | Sends `launchWithPermit` from the connected wallet; `PORTAL9_LAUNCH_ENABLED` | Port; new selector |
@@ -67,7 +67,7 @@ the current contracts (spec §1 of the main file).
 - Per-request environment (`DEPLOYING.md:171-199`): `NEXT_PUBLIC_PORTAL9_ADDRESS`, `_TOKEN_FACTORY`, `_HOOK_FACTORY`,
   `_IDENTITY_CLAIMS`, `_QUOTE_REGISTRY`, `_LAUNCH_MATH` (unset = signing off), `_CREATOR_REGISTRY_ADDRESS`,
   `_EXECUTOR_ADDRESS`, `_TAKEOVER_DESK_ADDRESS`, `_ZAP_ADDRESS`. **There is no vault variable**, so one must be added.
-  (The Zap: every Zap sell is sent with at least 2,300,000 gas, `PORTAL9_ZAP_SELL_MIN_GAS`, DR-C-95; spec §1.7.)
+  (The Zap: every Zap call, buys included, is sent with at least 2,300,000 gas, `PORTAL9_ZAP_MIN_GAS`, DR-C-95; spec §1.7.)
 - The indexer manifest (`PORTAL9_DEPLOYMENT_MANIFEST_JSON` or `PORTAL9_DEPLOYMENT_MANIFEST`) is parsed in
   `lib/portal9EventIndexer.ts:46-60`: `.portal.address`, `.line.<Name>`, and a **required `.lockVault`** (`:59`). The
   regenerated manifest has `.line.VestingVault` and no `lockVault`, which the line's tools refuse (`docs/portal9/V5.md`
