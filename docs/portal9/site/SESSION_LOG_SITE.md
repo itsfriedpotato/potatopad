@@ -35,3 +35,20 @@ shared `docs/portal9/SESSION_LOG.md` included. The root `SESSION_LOG.md` stays f
     `86d03f21`, every ABI and `PINS.json` byte-identical to `96fb5094`'s.
   - `recompute-selectors.mjs` takes `KEEPER_REF`; run against `86d03f21`: 55 checked, **0 wrong**, 0 missing.
   - No forge, no anvil in this worktree. Not pushed.
+- **(s5) 2026-10-13, the re-audit (RA-S-1 … RA-S-5) and DR-C-95** (M's rulings, 2026-10-13, final; findings
+  `docs/portal9/audit/round2/REAUDIT_KEEPER_SITE.md` on `portal9/keeper-followup`, its Disposition column; DR-C-95 and
+  the RA-C-1 measurement at `6981aef7` on `portal9/vesting-vault`).
+  - DR-C-95, option D (§0 paragraph and table, §1.7, §5, §6.1, O3, §6.4, X8, Appendix B): `BOND_READ_RESERVE` stays
+    204,000; guaranteed: Universal Router routes of one and two hops through a Portal 9 pool; accepted limits (a revert,
+    no loss): three or more hops and every Zap sell; the site sends every Zap sell with at least 2,300,000 gas
+    (`PORTAL9_ZAP_SELL_MIN_GAS`) and keeps UR routes to at most two hops. Zap buys: not named by the ruling (OPEN: M).
+  - RA-S-1: X17's Where and Fix name the launch companion indexer (`portal9LaunchCompanions.ts:9-12`, `:93-94`), which
+    must read the vault's `Locked` log from the launch receipt.
+  - RA-S-2: §4: D-1's last sentence is published only while the keeper's `/status` `c9` shows `watching: true`, a
+    Portal 8 source and a complete census (keeper `0aa8924c`), re-checked on each keeper P9 / P8 config change.
+  - RA-S-3: Appendix A.2 `NothingToRelease` branches on `getLock` (fully released / already released / nothing yet /
+    unknown id).
+  - RA-S-4: §5: 54 distinct values, 55 checks; re-run against `portal9/keeper-followup` `13e75aa9`: 55 checked,
+    **0 wrong**, 0 missing.
+  - RA-S-5: §1.7 and §0: the ~542,500 threshold is for a single hop; the headroom rule covers two hops.
+  - No forge, no anvil in this worktree. Not pushed.

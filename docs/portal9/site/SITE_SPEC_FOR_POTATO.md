@@ -2,6 +2,8 @@
 
 - **Date:** 2026-10-12. **Written on:** `portal9/site-spec`, cut from `dfbe2b19` (the vault line). Not pushed.
   **Corrected 2026-10-13** for audit round 2 (R2-S-1 … R2-S-13, and the contracts audit's R2-C-1 / R2-C-4): §6.3.
+  **Corrected again 2026-10-13** for the re-audit (RA-S-1 … RA-S-5) and M's ruling DR-C-95 (option D: the reserve stays
+  204,000; every Zap sell sent with at least 2,300,000 gas; Universal Router routes at most two hops): §6.4.
 - **Why it exists.** M's ruling **G5** (2026-10-12): the ark-web UI is frozen, and the site becomes a spec that Potato
   ports into his own `arguspad` site. G5 was OPEN with M until then (`POTATO_HANDOFF.md` (0.5) row 13; spec v2.30
   §0.22 D, C8). The recommendation on record there is what this file carries out: ship the portable logic (launch
@@ -37,12 +39,27 @@ read at `e8faa2af`). History: C10 (2026-10-12, `3339d39f`, DR-C-90) had set 187,
 **at this commit (`dfbe2b19`) still reads 186,000**. The figures below are the ruled ones, from
 `e8faa2af:contracts-portal9/src/ArgusV6TaxHook.sol:105`. Keep them as named values:
 
+**DR-C-95 ruled 2026-10-13 (M, final), option D** (re-audit RA-C-1; the measurement is
+`6981aef7:docs/portal9/audit/round2/RA-C-1_first_party_tail_measurement.md` on `portal9/vesting-vault`, the register
+entry DR-C-95 at that commit; the vesting branch's own records of the ruling are written in a later window).
+`BOND_READ_RESERVE` **stays 204,000**. What it guarantees and what it does not:
+- **Guaranteed** (the reserve covers the tail after the bond read by ≥ 20%, I-16): Universal Router routes of **one and
+  two hops** through a Portal 9 pool.
+- **Accepted limits** (when the price registry uses its whole stipend, that swap reverts; never a loss of funds):
+  Universal Router routes of **three or more hops**, and **every Zap sell** (the worst, a three-leg sell paying USDC,
+  needs 841,554 of reserve when the read fails; at 204,000 it fails at 40 of the 71 gas limits measured from its
+  estimate, 1,250,000–2,225,000).
+- **The site's rule:** every Zap sell is sent with a gas limit of **at least 2,300,000** (the measured level at which the
+  worst Zap sell, three legs, completes against a registry that burns everything), and Universal Router routes through
+  a Portal 9 pool use **at most two hops** (§1.7).
+
 | Name | Today's figure | Where it comes from | Status |
 |---|---|---|---|
 | `BOND_READ_RESERVE` | **204,000** gas (was 187,000 at C10, 186,000 at Delta D1 I14) | `e8faa2af:contracts-portal9/src/ArgusV6TaxHook.sol:105` | **R2-C-2 ruled 2026-10-13, commit `b41aa913`**: worst two-hop tail 169,752 (the Portal 9 pool first, a sell, token = currency1) × 1.2 = 203,703, rounded up to the next 1,000; the single-hop worst over C10's 24 layouts stays 155,214 (register DR-C-94 on `portal9/vesting-vault`) |
 | `PORTAL9_BOND_READ_HEADROOM` (the site's) | **804,000** gas = `BOND_READ_GAS` 600,000 (`e8faa2af:contracts-portal9/src/ArgusV6TaxHook.sol:96`) + `BOND_READ_RESERVE` 204,000 | register DR-C-94 ("headroom `BOND_READ_GAS + BOND_READ_RESERVE` = **804,000** (was 787,000)") on `portal9/vesting-vault`; formula spec §6.15 | **R2-C-2 ruled 2026-10-13, commit `b41aa913`** (derived) |
-| The latch threshold (a swap below it skips the bond read) | about **542,500** gas, buy and sell (was ~525,000 at 187,000) | register DR-C-94 on `portal9/vesting-vault`: "Read threshold (2,500 grid) ~542,500 buy and sell (was ~525,000)" | **R2-C-2 ruled 2026-10-13, commit `b41aa913`** (derived) |
-| The route rule | Portal 9 swaps go over **at most two hops** (the Portal 9 pool first or last) | register DR-C-94: the ≥ 20% margin (I-16) covers single-hop and two-hop routes; three or more hops are an accepted limit (measured three-hop tail 223,732, above the reserve) | **R2-C-2 ruled 2026-10-13** (§1.7) |
+| The latch threshold (a swap below it skips the bond read) | about **542,500** gas, buy and sell, for a single hop (was ~525,000 at 187,000); a two-hop route's threshold is higher by the first hop's gas, which the headroom rule covers (RA-S-5) | register DR-C-94 on `portal9/vesting-vault`: "Read threshold (2,500 grid) ~542,500 buy and sell (was ~525,000)" | **R2-C-2 ruled 2026-10-13, commit `b41aa913`** (derived) |
+| The route rule | Universal Router routes through a Portal 9 pool go over **at most two hops** (the Portal 9 pool first or last) | register DR-C-94: the ≥ 20% margin (I-16) covers single-hop and two-hop routes; three or more hops are an accepted limit (measured three-hop tail 223,732, above the reserve); DR-C-95 (M, 2026-10-13, option D) keeps it | **R2-C-2 ruled 2026-10-13**; **DR-C-95 ruled 2026-10-13** (§1.7) |
+| `PORTAL9_ZAP_SELL_MIN_GAS` (the site's) | **2,300,000** gas: the floor of every Zap sell's gas limit | DR-C-95, option D (M, 2026-10-13): the level at which the worst Zap sell (three legs, paying USDC) completes against a registry that burns its whole stipend; RA-C-1 measurement at `6981aef7` | **DR-C-95 ruled 2026-10-13** (§1.7). Every Zap sell is otherwise an accepted limit (a revert, no loss) |
 
 ## 1. What changed in the contracts the site talks to since PR #144
 
@@ -244,7 +261,7 @@ because a vault refusal bubbles up through the launch (Appendix A, "Where the re
 - **Site rule:** read `identityKeyOf(token)` on every render of the token page. While it is non-zero, **hide "apply for
   takeover"** (`DELTA_D1.md` "Follow-ups", I11; spec §0.21 "Not done by this branch").
 
-### 1.7 The bond headroom and the route rule (R2-C-2 ruled 2026-10-13, commit `b41aa913`)
+### 1.7 The bond headroom, the route rule and the Zap sell floor (R2-C-2 ruled 2026-10-13, commit `b41aa913`; DR-C-95 ruled 2026-10-13)
 
 - The site's trade gas limit is `estimate × 12/10 + PORTAL9_BOND_READ_HEADROOM` (`[SITE]
   ark-web/lib/portal9Trade.ts:393`, as cited in spec §6.15).
@@ -255,14 +272,28 @@ because a vault refusal bubbles up through the launch (Appendix A, "Where the re
 - **Make it a named value, derived from the two contract constants, and never a literal.** C10 changed
   `BOND_READ_RESERVE` twice already (186,000 → 187,000 at C10, 187,000 → 204,000 at R2-C-2, §0); the contracts at the
   deployed commit decide.
-- Why it matters: a swap sent with less than about 542,500 gas, buy or sell (R2-C-2 ruled 2026-10-13, commit `b41aa913`; DR-C-94), skips the bond read, so the
+- Why it matters: a swap sent with less than about 542,500 gas, buy or sell (single hop; the route rule's headroom covers the two-hop case, whose estimate includes the first hop's gas; RA-S-5) (R2-C-2 ruled 2026-10-13, commit `b41aa913`; DR-C-94), skips the bond read, so the
   bonded badge can lag. That lag is an accepted risk (I7, no `confirmBond()`; spec §15 "Live-USD bond"). "The Argus
   site's swaps carry enough gas to latch" (§15) holds only with the headroom above.
-- **Route rule (R2-C-2, DR-C-94).** The site, and any router it uses, sends a Portal 9 swap over **at most two hops**,
-  the Portal 9 pool first or last. The reserve covers the tail after the bond read by ≥ 20% (I-16) only for single-hop
-  and two-hop routes (two-hop worst 169,752, margin 20.17%). A route of three or more hops is an accepted limit: unless
-  it carries extra gas above the estimate, it may revert for gas when the registry uses its whole stipend (no funds
-  lost; measured three-hop tail 223,732, 19,732 above the reserve). Spec §15 "routes of three or more hops".
+- **Route rule (R2-C-2, DR-C-94; kept by DR-C-95, M 2026-10-13, option D).** The site, and any router it uses, sends a
+  Universal Router route through a Portal 9 pool over **at most two hops**, the Portal 9 pool first or last. The reserve
+  covers the tail after the bond read by ≥ 20% (I-16) only for single-hop and two-hop routes (two-hop worst 169,752,
+  margin 20.17%; RA-C-1 re-measured 160,038 with the completion method). A route of three or more hops is an accepted
+  limit: when the registry uses its whole stipend it may revert for gas unless it carries extra gas above the estimate
+  (no funds lost; measured three-hop tail 223,732, 19,732 above the reserve). Spec §15 "routes of three or more hops".
+  PR #144 already sends single-hop swaps only (`SWAP_EXACT_IN_SINGLE`, `[SITE] ark-web/lib/portal9Trade.ts:18`).
+- **Zap sells: a gas floor of 2,300,000 (DR-C-95, M 2026-10-13, option D).** Every Zap sell is an accepted limit of the
+  204,000 reserve: the Zap's legs run after the hook's bond read, on cold pools when the read fails, so the worst sell
+  (three legs, paying USDC) needs 841,554 of reserve, and at 204,000 it reverts at 40 of the 71 gas limits measured
+  between its estimate (1,245,155) and 3,000,000 (1,250,000–2,225,000) when the registry burns its stipend (a revert,
+  never a loss of funds; RA-C-1 at `6981aef7`). The site therefore sends **every Zap sell** (to USDC, to a constituent,
+  or to the constituents themselves) with gas = `max(estimate × 12/10 + headroom, PORTAL9_ZAP_SELL_MIN_GAS)`,
+  `PORTAL9_ZAP_SELL_MIN_GAS` = **2,300,000**, the measured level at which that worst sell completes against a registry
+  that burns everything. Keep it a named value. If the launch gas ceiling (`min(15,000,000, block gas limit / 2)`,
+  Appendix B) were ever below it, refuse the sell rather than send it lower. PR #144 sets the Zap's limit with the
+  ordinary formula (`[SITE] ark-web/lib/portal9Zap.ts:455`, `portal9GasLimit(…, portal9BondGasHeadroom(market))`): the
+  port adds the floor for sells. Zap **buys** are not named by the ruling: their measured need (198,995) is under the
+  reserve but without the 20% margin, and they keep the ordinary formula (**OPEN: M** whether to floor them too).
 - "Bonded" is shown only while it is true (spec §8.1).
 
 ### 1.8 Other Delta D1 changes the site sees
@@ -625,8 +656,19 @@ DISCLOSURES.md lets the site shorten a text but it "must keep its facts". Do not
   `ProtocolFeeControllerUpdated` (D-1's monitoring line);
 - states at startup and on its `/status` (`c9`) which pool sets it watches and how many pools.
 
-It runs inside the keeper's Portal 9 monitor, so it watches only while the keeper runs with the P9 module on. **The site
-publishes D-1 only once that keeper build is the one running** (audit R2-S-5).
+It runs inside the keeper's Portal 9 monitor, so it watches only while the keeper runs with the P9 module on, and its
+Portal 8 half holds only with a `p8.yaml` whose params find the Portal 8 launches. **The site publishes D-1's last
+sentence only while the keeper's `/status` `c9` shows all three of** (re-audit RA-S-2, M 2026-10-13; audit R2-S-5):
+- `c9.watching: true` (the P9 module is on; with it off the keeper raises the critical `c9:not-watching`, re-audit
+  RA-K-2);
+- a Portal 8 source: `c9.p8.source` is `p8-module` or `p8-read-only-discovery`, not `none` (otherwise the critical
+  `c9:p8-unwatched`, which since re-audit RA-K-5 also fires when the params name no Portal 8 contract or find no
+  launch);
+- a complete census: `c9.p8.census.complete: true` (seen = `launchCount`).
+
+Check it before publishing, and again whenever the keeper's P9 or P8 configuration changes (a redeploy, a module
+mode switch, a `p8.yaml` edit). The keeper build that has these states is `portal9/keeper-followup` from `0aa8924c`
+(PR #152).
 
 **Where the site shows it** (each place is tied to the spec item it extends). The final placement is set with the text
 in DISCLOSURES.md, which gives the text for "the site and the launch docs" but names no page. The places below are
@@ -671,7 +713,8 @@ on the read: a fee can be set at any time.
   **VestingVault**, LaneExecutor, IdentityClaims, CreatorRegistry, TakeoverDesk, TokenFactory, PartsFactory,
   HookFactory, the three readers, BasketFactory, Zap, **LaunchMath**, and Portal (`.portal`).
 - The Zap's address is taken only from `.line.Zap` (spec §0.18 item 7; DR-S-18). Treat every line address the same
-  way: a copy of the manifest, checked against the Portal's wiring.
+  way: a copy of the manifest, checked against the Portal's wiring. Every Zap sell carries a gas limit of at least
+  `PORTAL9_ZAP_SELL_MIN_GAS` = 2,300,000 (DR-C-95, §1.7).
 - The mainnet manifest exists only after deploy (`POTATO_HANDOFF.md`, "Mainnet deployment manifest").
 
 **ABIs the site needs** (contract-side: what §1–§4 call or decode):
@@ -697,8 +740,9 @@ pinned nowhere upstream: the site pins them itself, computed from the vendored A
 PR #144's own pinning is in §3 and Appendix B.
 
 **How the selectors were computed** (audit round 2, R2-S-2; 2026-10-13). Every selector and topic in this file and in
-Appendices A and B (52 distinct values, the historical "was" values included; 54 checks, since `0xd757df6e` was
-tested against both struct shapes and the Portal's `ZeroAddress` against the vault's) was recomputed with viem 2.56.0
+Appendices A and B (54 distinct values, the historical "was" values included; 55 checks, since the Portal's
+`ZeroAddress` and the vault's share `0xd92e233d`; corrected by re-audit RA-S-4, the earlier "52 values, 54 checks" was
+wrong) was recomputed with viem 2.56.0
 (`toFunctionSelector`, `toEventSelector`, `keccak256`):
 - ABI items from the vendored ABIs at `origin/portal9/keeper-followup` (`keeper/abi/p9/*.json`, read with `git show`);
 - items that are not vendored from the Solidity text at `origin/portal9/vesting-vault` `59143672`: LaunchMath's
@@ -711,6 +755,12 @@ Script: [`recompute-selectors.mjs`](recompute-selectors.mjs) (prints one line pe
 `0x6500431a` (`0xda817e19` was the no-argument form); Appendix B.1's plain-tuple `launchDigest` selector for the current
 struct is `0xada931b5` (`0xd757df6e` was the pre-lane-removal struct's); Appendix A.2 lacked
 `SafeERC20FailedOperation(address)` `0x5274afe7`. The other 50 were right.
+
+**Re-run 2026-10-13 (re-audit window)**, against the local `portal9/keeper-followup` at `13e75aa9` (vendored ABIs
+unchanged since `e8faa2af`): `{"checked":55,"wrong":0,"missing":[],"vaultErrorsInVendoredAbi":17,"pins":{"functions":386,"events":100,"other":0}}`.
+Command: `ARGUS_REPO=. KEEPER_REF=portal9/keeper-followup VIEM=$PWD/keeper/node_modules/viem/_esm/index.js node
+<path>/recompute-selectors.mjs` from a checkout of the repository (`VIEM` must be an absolute path: it is loaded with
+a dynamic `import`). Ruling DR-C-95 adds a gas figure, not a selector: nothing new to recompute.
 
 ## 6. Checklist for Potato, and the OPEN items that touch the site
 
@@ -755,11 +805,17 @@ Token page and vault:
 
 Trading and disclosures:
 - [ ] `PORTAL9_BOND_READ_HEADROOM` = `BOND_READ_GAS + BOND_READ_RESERVE`, a named value, 804,000 (R2-C-2 ruled 2026-10-13, commit `b41aa913`) (§1.7).
-- [ ] Portal 9 swaps routed over at most two hops (the Portal 9 pool first or last); a longer route carries extra gas
-  above the estimate or may revert, no loss (R2-C-2, §1.7).
+- [ ] Universal Router routes through a Portal 9 pool use at most two hops (the Portal 9 pool first or last); a longer
+  route is an accepted limit: it carries extra gas above the estimate or may revert, no loss (R2-C-2; DR-C-95, §1.7).
+- [ ] Every Zap sell sent with gas = `max(estimate × 12/10 + headroom, PORTAL9_ZAP_SELL_MIN_GAS)`, a named value,
+  2,300,000 (DR-C-95, M 2026-10-13, option D; §1.7); refused, never sent lower, if the launch gas ceiling is below it.
 - [ ] The protocol-fee disclosure in the trade panel, launch form and token page, with the final D-1 text
-  (§4), published only once the keeper build that backs its last sentence runs (§4, R2-S-5).
-- [ ] No "no base or pool fee" claim (X16) and no full opening-buy output shown as the recipient's (X17) (§7).
+  (§4), published only while the keeper's `/status` `c9` shows `watching: true`, a Portal 8 source and a complete
+  census, re-checked on every keeper P9 / P8 config change (§4; R2-S-5, RA-S-2).
+- [ ] No "no base or pool fee" claim (X16) and no full opening-buy output shown as the recipient's (X17), the launch
+  companion indexer reading the vault's `Locked` log from the launch receipt (X17, RA-S-1) (§7).
+- [ ] `NothingToRelease` worded from `getLock` (fully released, or nothing more until the next unlock) (Appendix A.2,
+  RA-S-3).
 - [ ] A live protocol-fee read, if any, through `StateView.getSlot0` or `PoolManager.extsload`, never
   `PoolManager.getSlot0` (§4).
 - [ ] Every error in Appendix A decoded to a message.
@@ -781,7 +837,7 @@ Each item is open at this commit. Nothing here is decided.
 |---|---|---|---|
 | ~~O1~~ | ~~Record the G5 ruling (the site becomes a spec for Potato). Its text is not in the repo~~ **CLOSED: recorded** in the PRD v2.30 table A row G5 (line 745) and §0.22 (line 833) on `portal9/vesting-vault` (`7a047eeb`; R2-S-11) | M (recorded) | this window's brief; `POTATO_HANDOFF.md` (0.5) row 13 |
 | O2 | The texts of SITE-30/31 and SITE-50/51/53, or a confirmation of the mapping in §3.2 / §3.3 | M | `POTATO_HANDOFF.md` (0.5) row 13 |
-| ~~O3~~ | ~~**C10**: `BOND_READ_RESERVE` and everything derived from it~~ **CLOSED: C10 ruled 2026-10-12, commit `3339d39f`** (reserve 187,000, history); **R2-C-2 ruled 2026-10-13, commit `b41aa913`**: reserve 204,000, headroom 804,000, latch threshold ~542,500, at most two hops (§0, §1.7) | M (ruled) | `portal9/vesting-vault` `b41aa913`; register DR-C-94 (and DR-C-90) there |
+| ~~O3~~ | ~~**C10**: `BOND_READ_RESERVE` and everything derived from it~~ **CLOSED: C10 ruled 2026-10-12, commit `3339d39f`** (reserve 187,000, history); **R2-C-2 ruled 2026-10-13, commit `b41aa913`**: reserve 204,000, headroom 804,000, latch threshold ~542,500, at most two hops (§0, §1.7); **DR-C-95 ruled 2026-10-13 (option D)**: reserve stays 204,000; UR one and two hops guaranteed; three or more hops and every Zap sell accepted limits; Zap sells sent with ≥ 2,300,000 gas (§0, §1.7). Still open: whether Zap buys get a floor (§1.7) | M (ruled; Zap buys open) | `portal9/vesting-vault` `b41aa913`; register DR-C-94 (and DR-C-90) there; DR-C-95 and the RA-C-1 measurement at `6981aef7` |
 | O4 | **C1**: ~~the regenerated ABIs and predicted addresses~~ (done: vendored at `e8faa2af` (first `96fb5094`), `.anvil` regenerated `91e262cc`, again `7735dfd6`, §5); still open: the mainnet manifest (`.line.VestingVault`, `.line.LaunchMath`, …) and M's approval of the config hash (DEPLOY-15) | the dev team, then M | spec §0.22 D, C1; `docs/portal9/V5.md` §8 |
 | O5 | **C9**: ~~the disclosure text~~ (final: D-1, §4) and ~~who monitors~~ (the keeper, D-1; fixed after audit round 2, §4); still open: the placement (§4 proposes three places) and whether the site reads the live fee | M / Potato | spec §0.22 D, C9; DISCLOSURES.md D-1 on `portal9/vesting-vault` |
 | O6 | The E19 details no ruling covers: the share slider's default; date or duration input for type (a); requiring a real `minTokensOut` with a dev lock; whether the badge shows `lockedTotal`; the fully-released badge wording; Release on the token page for any visitor; spam-lock filtering beyond pagination | Potato (the badge items with M) | §2.1–§2.3 |
@@ -818,6 +874,21 @@ column records what was done with each one**; M's triage of 2026-10-13 is final.
 | Stale list items 1–5 | §5 |
 | R2-C-1 lock-by-lock release; R2-C-4 dev lock vs third-party lock | §1.3 `releaseMany`, §2.2 step 5, §2.3, §6.1 |
 
+### 6.4 Re-audit (2026-10-13)
+
+The re-audit of round 2's fixes (`docs/portal9/audit/round2/REAUDIT_KEEPER_SITE.md` on `portal9/keeper-followup`,
+RA-S-1 … RA-S-5; **its Disposition column records each one**) and M's rulings of 2026-10-13 (final), including
+DR-C-95 option D (re-audit RA-C-1, contracts). Where each landed in this file:
+
+| Finding / ruling | Where |
+|---|---|
+| RA-S-1 X17 needs the companion indexer | §7 X17 (Where and Fix), §6.1 |
+| RA-S-2 the D-1 publication gate | §4 "What the last sentence rests on", §6.1 |
+| RA-S-3 `NothingToRelease` wording | Appendix A.2, §6.1 |
+| RA-S-4 the check count | §5 "How the selectors were computed" (and the re-run) |
+| RA-S-5 the ~542,500 sentence and two hops | §1.7 "Why it matters" |
+| DR-C-95 (M, option D): reserve stays 204,000; guaranteed UR one and two hops; accepted UR three or more hops and every Zap sell; Zap sells ≥ 2,300,000 gas; UR routes ≤ 2 hops | §0 (paragraph and table), §1.7, §5 (the Zap), §6.1, §6.2 O3, §7 X8, Appendix B (the Zap address) |
+
 ## 7. Where PR #144 contradicts the current spec (listed, not fixed)
 
 These are read from `[SITE]` at `b3fdee41`. They are listed, not fixed (the ark-web UI is frozen, G5). Each is
@@ -832,7 +903,7 @@ something the port must **not** inherit.
 | X5 | Reads `laneBudget(4)` ("Lock") on the token page. All five lanes are read in one `Promise.all`, so `laneBudget(4)` reverting (the new escrow's enum decode) fails the **whole** lane panel, not only the Lock row; the page's `allSettled` hides it | No fifth lane (`src/types/ArgusV6Types.sol:21-26`) | `ark-web/lib/portal9LaneBudgets.ts:4`, `:14-16`; `ark-web/app/portal9/token/[address]/page.tsx:55`, `:67` |
 | X6 | `Launched` and the escrow's `Bound` with `uint16[5]`: wrong topic0s | `Launched` `0xbeab4017…4a4c`; `Bound` changed too (`LANE_REMOVAL.md` §6) | `ark-web/lib/portal9EventCatalog.ts:61`, `:181`; `ark-web/lib/portal9Indexer.ts:6`; `ark-web/lib/portal9LaunchCompanions.ts:7` |
 | X7 | The catalogue is "106 pairs over 18 contracts" and has no vault, and no `DexFactoryKindCorrected` (its LineControl list); its test pins it to the ref's pre-lane-removal `contracts-portal9/src` | The vault's three events and `DexFactoryKindCorrected` are new; the count changes (§1.8, §3.5) | `ark-web/lib/portal9EventIndexer.ts:10`; `ark-web/lib/portal9EventCatalog.test.ts:21`; `ark-web/lib/portal9EventCatalog.ts:66-72` |
-| X8 | `PORTAL9_BOND_READ_HEADROOM = 660_000n` (the comment says reserve 60k) | 804,000 = 600,000 + 204,000 (**R2-C-2 ruled 2026-10-13, commit `b41aa913`**; §1.7) | `ark-web/lib/portal9Trade.ts:389-393` |
+| X8 | `PORTAL9_BOND_READ_HEADROOM = 660_000n` (the comment says reserve 60k); the Zap's sends use the same formula with no floor | 804,000 = 600,000 + 204,000 (**R2-C-2 ruled 2026-10-13, commit `b41aa913`**; §1.7). **Every Zap sell** additionally carries at least 2,300,000 gas (`PORTAL9_ZAP_SELL_MIN_GAS`, **DR-C-95 ruled 2026-10-13**, option D; §1.7) | `ark-web/lib/portal9Trade.ts:389-393`; the Zap's limit `ark-web/lib/portal9Zap.ts:455` |
 | X9 | The protocol-fee line is shown **only when the pool's live `protocolFee` ≠ 0**, with the pre-C9 text | Enabled on Arc since block 24,430,314, and settable on any pool at any time; M ruled a disclosure, final text D-1 (§4) | `ark-web/lib/portal9TradeCopy.ts:31-39`; `ark-web/app/portal9/token/[address]/TradeControls.tsx:244` |
 | X10 | The trade copy says the allocation is "creator / burn / dividends / liquidity / lock" | Four shares | `ark-web/lib/portal9TradeCopy.ts:15-16` |
 | X11 | The DefiLlama adapter and integrator notes assume five lanes and buy-and-lock (`uint16[5]`, `FEES_TO_LAUNCHED_TOKEN_LOCK`) | Four shares; the BUY group only burns | `ark-web/integrations/defillama/portal9Fees.ts`; `ark-web/integrations/defillama/upstream/dimension-adapters/fees/arguspad/index.ts:74`, `:328`, `:676`; `ark-web/integrations/INTEGRATOR_NOTES.md:76` |
@@ -841,7 +912,7 @@ something the port must **not** inherit.
 | X14 | The read-only "CTO desk" panel shows on every launch, IDENTITY launches included. There is no "apply" action, so this does not break the I11 rule, but the panel describes a desk the launch cannot use | IDENTITY launches cannot be taken over (§1.6) | `ark-web/app/portal9/token/[address]/page.tsx:86-93`, `:250-261` |
 | X15 | No address variable for the vault | The vault is a line contract the site calls (§1.3, §5) | `ark-web/DEPLOYING.md:171-199` |
 | X16 | An **always-shown** trade line: "A trader pays exactly the configured tax, 1–10% per leg, in the quote asset, plus only the documented 3-second anti-snipe surcharge. **No base or pool fee.**" (`when: "always"`). Fixing X9 alone leaves this line contradicting D-1 on the same panel | With Uniswap's protocol fee on (D-1, §4) a trade may also pay up to 0.1% per direction to the fee controller, taken in the launch token on a sell. **Fix:** the line defers to D-1, e.g. "…plus only the documented 3-second anti-snipe surcharge. Argus charges no base or pool fee; Uniswap's protocol fee, which Argus does not control, may apply (see the disclosure)" (draft; D-1's facts are final). Related, lower risk (Argus's own fees): `ark-web/integrations/defillama/portal9Fees.ts:14`, `ark-web/integrations/defillama/upstream/dimension-adapters/fees/arguspad/index.ts:649` (R2-S-3) | `ark-web/lib/portal9TradeCopy.ts:11-12` |
-| X17 | The token page's "Launch transactions" panel shows "Opening buy recipient" and "**Opening tokens out**" = `OpeningBuy.tokensOut`, i.e. the full output as received by the recipient | With a dev lock, `tokensOut` is the **full** output and the locked part went to the vault (`src/interfaces/IArgusV6Portal.sol:112-115`; `src/ArgusV6Portal.sol:504-506`). **Fix:** show "tokens out (total)", "locked in the vault: `Locked.amount` (lock #id)" and "received liquid by the recipient: `tokensOut − Locked.amount`" (§1.2, §2.1 "After inclusion") (R2-S-4) | `ark-web/app/portal9/token/[address]/page.tsx:269-271` |
+| X17 | The token page's "Launch transactions" panel shows "Opening buy recipient" and "**Opening tokens out**" = `OpeningBuy.tokensOut`, i.e. the full output as received by the recipient | With a dev lock, `tokensOut` is the **full** output and the locked part went to the vault (`src/interfaces/IArgusV6Portal.sol:112-115`; `src/ArgusV6Portal.sol:504-506`). **Fix:** show "tokens out (total)", "locked in the vault: `Locked.amount` (lock #id)" and "received liquid by the recipient: `tokensOut − Locked.amount`" (§1.2, §2.1 "After inclusion") (R2-S-4). **The data must be indexed first (RA-S-1):** the panel's `companion.record.opening` comes from the launch companion indexer, which decodes only the Portal's launch events and skips every receipt log whose address is not the Portal, so `Locked` is never seen. The companion must also take, from the same launch receipt, the log with address = the vault (`.line.VestingVault`), topic0 = `Locked` (`0x0f3475a9…`, §1.3), topic2 = the launched token and `depositor` = the Portal (§2.2 steps 1-5), and store its `id` and `amount` with the opening buy | `ark-web/app/portal9/token/[address]/page.tsx:269-271`; the companion indexer `ark-web/lib/portal9LaunchCompanions.ts:9-12` (`PORTAL_LAUNCH_EVENTS`), `:93-94` (the Portal-only log filter) |
 
 Not a contradiction, but noted: #144's launch gas ceiling `min(15,000,000, block gas limit / 2)`
 (`ark-web/lib/portal9Execution.ts:8-14`) still covers the dev-lock launch (≤ 13,277,446; spec §0.22 C).
