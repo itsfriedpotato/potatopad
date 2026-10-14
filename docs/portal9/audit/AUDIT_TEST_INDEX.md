@@ -1156,7 +1156,9 @@ alone, KILLED by the two Portal-9-first tests. **5 rows.**
 `round2/REAUDIT_CONTRACTS_TOOLING.md`, M's rulings 2026-10-13 (final), session (ai). RA-C-1 has no row here: STOPPED (the
 ruled reserve computed 1,010,000, above the 350,000 stop; no `src/` change; DR-C-95); its measurement is a measure-only
 patch (`round2/RA-C-1_first_party_tail_measurement.patch`), not in the tree. RA-T-1, RA-T-7, RA-T-8 accepted (docs);
-RA-T-4 open with RA-C-1. Evidence: **[AI-ra]** green at `618640bb` (the final run of (ai)); each listed mutant run alone
+RA-T-4 open with RA-C-1. **Update 2026-10-14 (session (aj)):** RA-C-1 accepted (DR-C-95, M, option D: 204,000 stays;
+UR one and two hops guaranteed; three or more hops and every Zap sell accepted) and RA-T-4 closed by the measurement
+(two hops need 160,038, 27%); neither adds a row (no new test). Evidence: **[AI-ra]** green at `618640bb` (the final run of (ai)); each listed mutant run alone
 and KILLED (`tools/mutate` lists `ra-t5-*`, `pymutate` lists `deploytools-ra`, `eventscan-ra`; session log (ai)).
 **32 rows.**
 

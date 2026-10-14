@@ -299,11 +299,11 @@ summary in the 2026-10-12 prompt. Detail: `docs/portal9/SESSION_LOG.md` entry (a
 | R2-C-3 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Low | `releasedTotal` never asserted after a partial release; the invariant suite ran plain tokens only | **Fixed-pending-verify** | `1b8ae73f` | [2 tests](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13) | R-VV-6, R-VV-11 |
 | R2-C-4 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Info | Locks naming a creator can be forged; the per-beneficiary index can be spammed | **Accepted (M ruling, no §15 entry)** (DR-C-92) | — | — | R-VV-9; E13 |
 | R2-C-5 | audit round 2 [round2](round2/CONTRACTS_TOOLING_FINDINGS.md) | Info | `correctDexFactoryKind`'s premise holds for single-shape factories only | **Accepted (M ruling, no §15 entry)** (DR-C-93; the NatSpec is `src/`, unchanged) | — | — | I8d |
-| RA-C-1 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | **Medium** | The Zap's sell has a tail after the bond read longer than the 204,000 reserve | **Open (M)**: M's ruling 1 (option A) measured on every first-party path, the computed reserve 1,010,000 > the 350,000 stop: STOPPED, no `src/` change; 204,000 stands (DR-C-95) | `8de7c67a` (the measurement, a patch) | measure-only patch `round2/RA-C-1_first_party_tail_measurement.patch` (not in the tree) | I-16; §15 |
+| RA-C-1 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | **Medium** | The Zap's sell has a tail after the bond read longer than the 204,000 reserve | **Accepted (M ruling, §15 entry)** (M, 2026-10-13, final: option D; DR-C-95): 204,000 stays; UR one and two hops guaranteed by ≥ 20%; three or more hops and every Zap sell accepted (§15 "The Zap's swaps"); the site sends every Zap call with ≥ 2,300,000 gas, UR routes ≤ 2 hops; Zap buys (198,995) covered without the 20% margin (2026-10-14). Was: Open, STOPPED in (ai) (ruling 1 computed 1,010,000 > 350,000) | `8de7c67a` (the measurement, a patch) | measure-only patch `round2/RA-C-1_first_party_tail_measurement.patch` (not in the tree) | I-16; §15 |
 | RA-T-1 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Low | A relaying loopback proxy passes the rehearsal guard's block-hash tie | **Accepted (M ruling, no §15 entry)** (ruling 2; DR-D-38): the NatSpec, the refusal and the docs say the tie proves the same chain only | `618640bb` (docs, NatSpec) | [1 test](AUDIT_TEST_INDEX.md#19-audit-round-2-contracts-and-tooling-findings-2026-10-13) (the rule's message, RehearsalGuard) | DEPLOY-12, DEPLOY-15 |
 | RA-T-2 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Low | `verify_batch` bound targets and values, not arguments | **Fixed-pending-verify** (DR-D-39) | `618640bb` | [7 tests](AUDIT_TEST_INDEX.md#21-re-audit-of-round-2s-fixes-contracts-and-tooling-2026-10-13); RA1–RA12, RC1–RC20, RF1–RF4; the (ai) rehearsal | DEPLOY-1..4 |
 | RA-T-3 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Low | Loopback endpoints accepted on production paths | **Fixed-pending-verify** (DR-D-40) | `618640bb` | [7 tests](AUDIT_TEST_INDEX.md#21-re-audit-of-round-2s-fixes-contracts-and-tooling-2026-10-13); RL1–RL6, RE1 | Tooling D1 I9a |
-| RA-T-4 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Low | The two-hop regression's margin had 248 gas of slack at one layout | **Open (M)** with RA-C-1 (the reserve not re-decided; the two-hop route not re-measured over layouts) | — | — | I-16 |
+| RA-T-4 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Low | The two-hop regression's margin had 248 gas of slack at one layout | **Closed (M, 2026-10-14; DR-C-95)** by RA-C-1's measurement: the two-hop route needs 160,038 by the direct method, 27% margin at 204,000. Was: Open with RA-C-1 | `8de7c67a` (the measurement) | measure-only patch `round2/RA-C-1_first_party_tail_measurement.patch` | I-16 |
 | RA-T-5 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Low | Guard parts with no test and no mutant | **Fixed-pending-verify** (DR-D-40) | `618640bb` | [11 tests](AUDIT_TEST_INDEX.md#21-re-audit-of-round-2s-fixes-contracts-and-tooling-2026-10-13); SB1, WM1, PR1–PR3, RF1–RF4, DL1–DL3, OL1, RM1, FZ1, RT1–RT3, RE2, RG1, RG2 | — |
 | RA-T-6 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Info | `scrub` missed bracketed IPv6 URLs | **Fixed-pending-verify** (DR-D-40) | `618640bb` | [1 test](AUDIT_TEST_INDEX.md#21-re-audit-of-round-2s-fixes-contracts-and-tooling-2026-10-13); RU1 | DEPLOY-9 |
 | RA-T-7 | re-audit [re-audit](round2/REAUDIT_CONTRACTS_TOOLING.md) | Info | `_otherLocksOf` walks every lock of the Safe | **Accepted (M ruling, no §15 entry)** (ruling 3; DR-D-41) | — | — | — |
@@ -376,6 +376,18 @@ the map records no fix commit for most rows (question 6); the commits given are 
 | GOV-09 | Portal 8 ext. 2026-09-27 | Info | Decimals guard; hot deployer | Fixed. Map verdict: PROVEN [MAP §2.4]. Touched by IA-3: hot-deployer check holds only partly, IA3-005 (IA3_FINDINGS regression check) | — (V6 built to the requirement; the map records no fix commit) | [1 test](AUDIT_TEST_INDEX.md#gov-09) | §5 step 1, §7 |
 
 ## Entries
+
+### 2026-10-14 (aj) — the hand-off window: DR-C-95 decided (option D); RA-T-4 closed
+
+Source: M's rulings of 2026-10-13 (DR-C-95, option D) and 2026-10-14 (final); register DR-C-95. **No `src/` change.**
+- **RA-C-1, accepted (DR-C-95, option D).** `BOND_READ_RESERVE` stays 204,000. Guaranteed by ≥ 20% (I-16): Universal
+  Router routes of one and two hops through a Portal 9 pool. Accepted limits (a revert when the registry uses its whole
+  stipend; never a loss of funds): routes of three or more hops, and every Zap sell (spec §15). Site rule: every Zap
+  call is sent with a gas limit of at least 2,300,000; UR routes through a Portal 9 pool use at most two hops.
+- **Zap buys:** the measured need 198,995 is covered at 204,000 without the 20% margin: a thin-margin case; the site's
+  floor applies to every Zap call, buys included (site spec `7c226ee8`).
+- **RA-T-4, closed:** the two-hop route needs 160,038 by the direct method (RA-C-1's record), a 27% margin at 204,000.
+- **The re-audit's findings are now all dispositioned:** 7 fixed-pending-verify, 4 accepted, 1 closed by measurement.
 
 ### 2026-10-13 (ai) — the re-audit of round 2's fixes: RA-C-1 stopped, the tooling findings fixed
 

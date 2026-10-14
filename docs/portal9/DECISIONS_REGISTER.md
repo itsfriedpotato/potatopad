@@ -1,6 +1,6 @@
 # Argus Portal 9: decisions register
 
-- **Date:** 2026-10-07 (session (l); spec citations repointed to v2.27 in session (m); M's 2026-10-07 answers recorded in session (n); the basket cap measurement, spec v2.28, and the site's (l) resolutions recorded in session (o); M's confirmation of the runbook §6.3 rebuild as a tool-first exception recorded in session (p): DR-D-01, DR-D-21; **2026-10-10, session (u): M's rulings through 2026-10-10 (Delta D1, Tooling D1), spec v2.29 §0.21**; **2026-10-12, session (aa): the vesting vault and the partial dev lock, spec v2.30 §0.22**; **2026-10-13, session (ag): audit round 2's contracts and tooling findings, M's triage**). **Written on:** `codex/argus-portal9-integration` (PR #143); session (u) on `portal9/spec-v2.29`; session (aa) on `portal9/vesting-vault`. Docs only.
+- **Date:** 2026-10-07 (session (l); spec citations repointed to v2.27 in session (m); M's 2026-10-07 answers recorded in session (n); the basket cap measurement, spec v2.28, and the site's (l) resolutions recorded in session (o); M's confirmation of the runbook §6.3 rebuild as a tool-first exception recorded in session (p): DR-D-01, DR-D-21; **2026-10-10, session (u): M's rulings through 2026-10-10 (Delta D1, Tooling D1), spec v2.29 §0.21**; **2026-10-12, session (aa): the vesting vault and the partial dev lock, spec v2.30 §0.22**; **2026-10-13, session (ag): audit round 2's contracts and tooling findings, M's triage**; **2026-10-14, session (aj): M's final rulings (DR-C-95, the keeper and site re-audits), the hand-off window**). **Written on:** `codex/argus-portal9-integration` (PR #143); session (u) on `portal9/spec-v2.29`; session (aa) on `portal9/vesting-vault`. Docs only.
 - **What this is.** Every decision taken during the build that changes, adds to, or fills a gap in the PRD (spec
   v2.26, `docs/portal9/ARGUS_PORTAL9_PRD_FINAL_v2.26_2026-10-06.md`; since (m) the spec was v2.27, whose §0.19 writes
   the recorded decisions below into the requirement body; since (o) it is v2.28,
@@ -14,7 +14,7 @@
   answers" 1–10): DR-C-50, DR-D-01, DR-D-21, DR-K-12, DR-OPS-01, DR-OPS-03, DR-OPS-20, DR-OPS-21 and DR-OPS-31 are
   updated, and DR-S-29 and DR-OPS-32 are new; and **M's 2026-10-07 basket-cap rulings recorded in session (o)** (spec
   v2.28 §0.20): DR-C-51 (the cap stays 3) and DR-C-52 (a griefed route is a worst-case launch) are new, DR-C-53 (F1)
-  is new and open for Potato, and DR-C-08 and DR-C-46 are updated; and **M's 2026-10-07 confirmation recorded in session (p)**: runbook §6.3's rebuild is a tool-first exception (DR-D-01, DR-D-21 updated); and **M's rulings of 2026-10-07…10 recorded in session (u)** (spec v2.29 §0.21; code in `docs/portal9/DELTA_D1.md` and `docs/portal9/TOOLING_D1.md`): DR-C-54…DR-C-64, DR-D-25…DR-D-30, DR-K-13 and DR-OPS-33 are new (DR-C-63, I7 accepted, and DR-C-64, the lock lane's removal pending redesign, are M's 2026-10-10 rulings recorded in (u)'s second commit); DR-C-08, DR-C-10, DR-C-29, DR-C-35, DR-C-36, DR-C-38, DR-C-40, DR-C-48, DR-C-53 (closed), DR-D-02, DR-D-06, DR-D-11, DR-D-20, DR-K-02, DR-OPS-01, DR-OPS-04, DR-OPS-10, DR-OPS-11, DR-OPS-13 and DR-OPS-20 are updated; and **M's rulings on the vesting vault recorded in session (aa)** (spec v2.30 §0.22: the 2026-10-10 design decisions, G1–G3c, E1–E20 as recorded in session (x) on 2026-10-11, and the 2026-10-12 canary token ruling): DR-C-65…DR-C-89, DR-D-31, DR-S-30, DR-OPS-34 and DR-OPS-35 are new (DR-OPS-35 is a builder choice, **B**); DR-C-35, DR-C-36, DR-C-63, DR-C-64 and DR-OPS-04 are updated; Top 10 row 10 is replaced. DR-C-68…DR-C-71 (G2, G3, G3b, G3c) have no text in the repo: M supplies it; and **M's triage of audit round 2 (2026-10-13, final) recorded in session (ag)** (`docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md`): DR-C-91…DR-C-94 and DR-D-32…DR-D-37 are new (DR-C-94, R2-C-2, is OPEN: measured below the 20% rule, a `src/` change, stopped); DR-C-18, DR-C-34, DR-C-35, DR-D-03, DR-D-05, DR-D-23 and DR-D-31 carry a dated stale-text note; and **M's rulings on the re-audit (2026-10-13, final) recorded in session (ai)** (`docs/portal9/audit/round2/REAUDIT_CONTRACTS_TOOLING.md`): DR-C-95 and DR-D-38…DR-D-41 are new (DR-C-95, RA-C-1, is OPEN: the ruled reserve computed 1,010,000, above the 350,000 stop, no `src/` change); DR-C-94, DR-D-35 and DR-D-36 carry a dated stale-text note. Entries marked **OPEN (owner)** are decisions not yet taken.
+  is new and open for Potato, and DR-C-08 and DR-C-46 are updated; and **M's 2026-10-07 confirmation recorded in session (p)**: runbook §6.3's rebuild is a tool-first exception (DR-D-01, DR-D-21 updated); and **M's rulings of 2026-10-07…10 recorded in session (u)** (spec v2.29 §0.21; code in `docs/portal9/DELTA_D1.md` and `docs/portal9/TOOLING_D1.md`): DR-C-54…DR-C-64, DR-D-25…DR-D-30, DR-K-13 and DR-OPS-33 are new (DR-C-63, I7 accepted, and DR-C-64, the lock lane's removal pending redesign, are M's 2026-10-10 rulings recorded in (u)'s second commit); DR-C-08, DR-C-10, DR-C-29, DR-C-35, DR-C-36, DR-C-38, DR-C-40, DR-C-48, DR-C-53 (closed), DR-D-02, DR-D-06, DR-D-11, DR-D-20, DR-K-02, DR-OPS-01, DR-OPS-04, DR-OPS-10, DR-OPS-11, DR-OPS-13 and DR-OPS-20 are updated; and **M's rulings on the vesting vault recorded in session (aa)** (spec v2.30 §0.22: the 2026-10-10 design decisions, G1–G3c, E1–E20 as recorded in session (x) on 2026-10-11, and the 2026-10-12 canary token ruling): DR-C-65…DR-C-89, DR-D-31, DR-S-30, DR-OPS-34 and DR-OPS-35 are new (DR-OPS-35 is a builder choice, **B**); DR-C-35, DR-C-36, DR-C-63, DR-C-64 and DR-OPS-04 are updated; Top 10 row 10 is replaced. DR-C-68…DR-C-71 (G2, G3, G3b, G3c) have no text in the repo: M supplies it; and **M's triage of audit round 2 (2026-10-13, final) recorded in session (ag)** (`docs/portal9/audit/round2/CONTRACTS_TOOLING_FINDINGS.md`): DR-C-91…DR-C-94 and DR-D-32…DR-D-37 are new (DR-C-94, R2-C-2, is OPEN: measured below the 20% rule, a `src/` change, stopped); DR-C-18, DR-C-34, DR-C-35, DR-D-03, DR-D-05, DR-D-23 and DR-D-31 carry a dated stale-text note; and **M's rulings on the re-audit (2026-10-13, final) recorded in session (ai)** (`docs/portal9/audit/round2/REAUDIT_CONTRACTS_TOOLING.md`): DR-C-95 and DR-D-38…DR-D-41 are new (DR-C-95, RA-C-1, is OPEN: the ruled reserve computed 1,010,000, above the 350,000 stop, no `src/` change); DR-C-94, DR-D-35 and DR-D-36 carry a dated stale-text note; and **M's final rulings of 2026-10-13 / 14 recorded in session (aj)** (the hand-off window): DR-C-95 is decided (option D, ruled 2026-10-13; Zap buys and RA-T-4, 2026-10-14); DR-K-14…DR-K-16, DR-S-32 and DR-S-33 are new (the keeper re-audit fixes at keeper `f2c99fbc`, M's acceptance of the `module-gated` behaviour with all sending stopped, and the site spec's re-audit fixes at `d5ea6a6d` / `7c226ee8`). Entries marked **OPEN (owner)** are decisions not yet taken.
 
 ## How to read an entry
 
@@ -70,13 +70,14 @@ Counted from this file's entry headings (`grep -c '^#### DR-'` per area) and led
 |---|---|---|
 | contracts | 95 | 50 |
 | deploy tooling | 41 | 26 |
-| site | 31 | 22 |
-| keeper | 13 | 10 |
+| site | 33 | 23 |
+| keeper | 16 | 12 |
 | ops | 36 | 28 |
-| **total** | **216** | **136** |
+| **total** | **221** | **139** |
 
 Plus 22 contract confirmation ledger rows (L-C-01…L-C-22), each grouping one or more confirmed answers.
-By who decided (the index's Who column, after the re-audit window, session (ai), 2026-10-13): M 174, B 21, M / B 11,
+By who decided (the index's Who column, after the hand-off window, session (aj), 2026-10-14): M 180, B 21, M / B 11,
+M✓B 5, OPEN 1, P 2, M✓B / M 1 (DR-C-95 OPEN → M; DR-K-14…DR-K-16, DR-S-32, DR-S-33 new, M). After the re-audit window, session (ai), 2026-10-13: M 174, B 21, M / B 11,
 M✓B 5, OPEN 2, P 2, M✓B / M 1 (DR-D-38, DR-D-40, DR-D-41 new, M; DR-D-39 new, M / B; DR-C-95 new, OPEN). After the
 R2-C-2 window, session (ah), 2026-10-13: M 171, B 21, M / B 10,
 M✓B 5, OPEN 1, P 2, M✓B / M 1 (DR-C-94 OPEN → M: 204,000; DR-C-90 updated). After audit round 2's fixes, session (ag), 2026-10-13: M 170, B 21, M / B 10,
@@ -998,10 +999,30 @@ M's rulings on the vault: the 2026-10-10 design decisions, G1–G3c, and E1–E2
   (now the committed `BondReadMultiHop`); session logs (ag), (ah); DR-C-90.
 - **Stale-text note (2026-10-13, re-audit RA-C-1, session (ai)).** The Zap's sells are NOT covered at 204,000. They were
   measured with every other first-party path, and the ruled extension computed 1,010,000 and STOPPED. DR-C-95 is OPEN;
-  204,000 stands meanwhile.
+  204,000 stands meanwhile. **Update (2026-10-14, session (aj)):** DR-C-95 decided (M, 2026-10-13, option D): 204,000
+  stays; this entry's coverage (one and two hops) is the guarantee; every Zap sell is an accepted limit.
 
-#### DR-C-95 · RA-C-1: the bond-read reserve for every first-party path: measured; STOPPED (computed 1,010,000 > 350,000)
-**OPEN** (M) · REDEPLOY · ★
+#### DR-C-95 · RA-C-1: the reserve stays 204,000 (option D): UR one and two hops guaranteed; 3+ hops and every Zap sell accepted; every Zap call ≥ 2,300,000 gas
+**M** (2026-10-13, final: option D; Zap buys and RA-T-4 2026-10-14, final; was OPEN) · REDEPLOY (to change; nothing changed) · ★
+- **Decision (M, 2026-10-13, final: option D).** `ArgusV6TaxHook.BOND_READ_RESERVE` **stays 204,000** (no `src/`
+  change; DR-C-94 stands).
+  - **Guaranteed by ≥ 20% (I-16):** Universal Router routes of one and two hops through a Portal 9 pool.
+  - **Accepted limits** (that swap may revert when the price registry uses its whole stipend; never a loss of funds):
+    Universal Router routes of three or more hops, and every Zap sell.
+  - **Site rule:** every Zap call is sent with a gas limit of at least **2,300,000**; Universal Router routes through a
+    Portal 9 pool use at most two hops (site spec §0, §1.7; DR-S-33).
+- **Zap buys (M, 2026-10-14, final).** The measured need, 198,995 (three legs), is covered at 204,000 but **without**
+  the 20% margin (204,000 / 198,995 = 1.025): recorded as a **thin-margin case**. The site's 2,300,000 floor applies to
+  every Zap call, buys included (site spec `7c226ee8`).
+- **RA-T-4 (M, 2026-10-14, final): closed by the measurement below.** The two-hop route needs **160,038** by the
+  direct (completion) method, a **27%** margin at 204,000 (204,000 / 160,038 = 1.275).
+- **Why option D.** Covering every Zap sell by the 20% rule computes 1,010,000, above M's own 350,000 stop (below).
+  The Zap's sells are made safe off chain, by the gas floor, instead.
+- **Options (recorded, session log (ai) "For M"):** (a) a reserve above 350,000 (1,010,000); (b) cover UR routes up
+  to three hops plus the Zap's constituent sells and buys (284,000) and accept the Zap's sells with legs; (c) a design
+  change beyond the constant; **D (chosen)**: keep 204,000, accept the Zap's sells and 3+ hop routes, and floor the gas
+  of every Zap call on the site.
+
 - **M's ruling (2026-10-13, option A) and its stop conditions.**
   - The ruling: `BOND_READ_RESERVE` = ceil(worst tail × 1.2), rounded up to the next 1,000, covering every first-party
     swap path and Universal Router routes up to three hops; four or more hops are an accepted limit.
@@ -1027,13 +1048,14 @@ M's rulings on the vault: the 2026-10-10 design decisions, G1–G3c, and E1–E2
   - The worst Zap sell completes at all 71 limits from its estimate to 3M against a burning registry. At 204,000 it
     fails at 40 of them.
   - Launches (opening buy, with and without the dev lock) complete at 1.0–2.5 × their estimate and never read.
-- **M to decide:**
+- **What M had to decide (session (ai), before the ruling):**
   - (a) accept a value above 350,000 (the read threshold and the site's headroom rise to ~1.4M / 1.61M);
   - (b) cover UR routes up to three hops plus the Zap's constituent sells and buys (236,029 → 284,000), and accept the
     Zap's sells with legs as a limit with their own site headroom;
   - (c) a design change beyond the constant.
-- **Recorded.** `docs/portal9/audit/round2/REAUDIT_CONTRACTS_TOOLING.md` RA-C-1 (Disposition); `8de7c67a`;
-  `AUDIT_CHANGELOG.md` RA-C-1.
+- **Recorded.** `docs/portal9/audit/round2/REAUDIT_CONTRACTS_TOOLING.md` RA-C-1 and RA-T-4 (Disposition); `8de7c67a`;
+  `AUDIT_CHANGELOG.md` RA-C-1, RA-T-4; spec v2.30 §0.22 D (C10), I-16, §15; M's rulings of 2026-10-14 (session log
+  (aj)); the site's side: DR-S-33.
 
 ### Contracts: confirmations ledger
 
@@ -1775,6 +1797,32 @@ Paths are `[SITE]` at `306a0c6b` unless marked. `PR144k:N` is the site PR body (
   2026-10-09 Q1). The spec is written in the site window on branch `portal9/site-spec`, not on this branch.
 - **Recorded.** Spec v2.30 §0.22 A (G5); `POTATO_HANDOFF.md` (0.5) row 13; tree §6.
 
+#### DR-S-32 · RA-S-1…RA-S-5: the site spec's re-audit corrections
+**M** (2026-10-13, keeper / site re-audit ruling 4) · DOC
+- **Decision.** All five fixed in the site spec:
+  - RA-S-1: X17's fix names the launch companion indexer, which must read the vault's `Locked` log from the launch
+    receipt (address = vault, topic0 = `Locked`, topic2 = token, `depositor` = the Portal).
+  - RA-S-2: D-1's last sentence is published only while the keeper's `/status` `c9` shows `watching: true`, a Portal 8
+    source and a complete census, re-checked on each keeper P9 / P8 config change.
+  - RA-S-3: Appendix A's `NothingToRelease` message branches on `getLock`.
+  - RA-S-4: §5 states 54 distinct values, 55 checks.
+  - RA-S-5: the ~542,500 latch threshold is for a single hop; the headroom rule covers two hops.
+- **Recorded.** `origin/portal9/keeper-followup` @ `f2c99fbc`: `REAUDIT_KEEPER_SITE.md` RA-S-1…RA-S-5 (Disposition); `origin/portal9/site-spec` @ `d5ea6a6d` (the Zap-buy wording `7c226ee8`): `docs/portal9/site/SITE_SPEC_FOR_POTATO.md`
+  §1.7, §4, §5, §6.1, §6.4, §7 X17; `APPENDIX_A_ERRORS.md` A.2.
+
+#### DR-S-33 · DR-C-95 on the site: every Zap call ≥ 2,300,000 gas (buys included); Universal Router routes ≤ 2 hops
+**M** (2026-10-13, option D; Zap buys 2026-10-14, final) · CODE (the port) / CFG (the value) · ★
+- **Decision.** The site sends every Zap call, sells and buys, with gas = `max(estimate × 12/10 + headroom,
+  PORTAL9_ZAP_MIN_GAS)`, `PORTAL9_ZAP_MIN_GAS` = **2,300,000** (a named value; refused, never sent lower, if the launch
+  gas ceiling is below it). Universal Router routes through a Portal 9 pool use at most two hops (the pool first or
+  last). The contract side is DR-C-95.
+- **Why.** At 204,000 the worst Zap sell (three legs, paying USDC) reverts at 40 of 71 gas limits between its estimate
+  and 3,000,000 when the registry burns its stipend; 2,300,000 is where it completes. Buys (198,995) are covered
+  without the 20% margin, so the floor covers them too (M, 2026-10-14).
+- **Alternatives.** Not recorded at the time: floor sells only (the site spec's wording until `7c226ee8`).
+- **Recorded.** `origin/portal9/site-spec` @ `d5ea6a6d` (the Zap-buy wording `7c226ee8`): `SITE_SPEC_FOR_POTATO.md` §0, §1.7, §5, §6.1, §6.2 O3, §6.4, §7 X8; `APPENDIX_B_PR144_LOGIC.md`
+  B.1, B.6; register DR-C-95.
+
 ## Keeper (PR #142, `keeper/`)
 
 `HO` and `AS2` are at `[KFIX]` `b821d65c`. Spec §8.4 (the interim keeper, `SPEC:1969-2003`) is the PRD text the
@@ -1889,6 +1937,45 @@ keeper fills or departs from.
   fallback is active").
 - **Was.** OPEN (owner): the acceptance rule against §8.4's "simulate every crank with `eth_call`" (spec v2.29 §0.21).
 - **Recorded.** Spec v2.30 §0.22 A (K13), §0.21, §8.4, §8.4b, §13 K-FB.
+
+#### DR-K-14 · RA-K-1: a nonce waiting behind a closed module gate raises `module-gated` per nonce; only an explicit `false` cancels
+**M** (2026-10-13, keeper re-audit ruling 2) · CODE · ★
+- **Decision.** Only `"<module>": false` in `send.json` cancels a module's pending nonce (R2-K-5, kept). Every nonce
+  waiting behind a gate closed any other way (the key removed, an invalid file, a module config not `CRANK`, the P8
+  live gate, hub top-ups off, the holder policy) raises `module-gated:<chain>:<wallet>:<nonce>`: warn on the first tick,
+  **critical** once it has waited the lane's stale window (`dropMs` × (`maxRebroadcasts` + 2), 2 min at the defaults),
+  naming the module and the reason; resolved when the nonce resolves. A cancel the lane has already decided on
+  (quarantined, superseded, switched off) follows the global switch only.
+- **Why.** RA-K-1 (Medium): such a nonce waited forever and the lane took no new work for any module, with no alert.
+- **Alternatives.** Not recorded at the time: cancel on every closed gate (rejected by R2-K-5's "explicit OFF only").
+- **Recorded.** `origin/portal9/keeper-followup` @ `f2c99fbc`: `docs/portal9/audit/round2/REAUDIT_KEEPER_SITE.md` RA-K-1 (Disposition); `keeper/HANDOFF.md`
+  "Re-audit fixes" (the table of changes that leave a lane waiting) and the alert catalogue row `module-gated`;
+  `9b63da7a`; `keeper/test/reaudit-ra-k.test.ts`.
+
+#### DR-K-15 · `module-gated` also goes critical when ALL sending is stopped (`"send": false` or `KEEPER_SEND=0`): accepted as built
+**M** (2026-10-14, final) · CODE · ★
+- **Decision.** Accepted as built and documented. With `"send": false` in `send.json`, or `KEEPER_SEND=0`, a nonce
+  already pending waits (a decided cancel waits too: nothing signs) and raises `module-gated:…` with the reason
+  "send.json send is not true" / "KEEPER_SEND is off", critical after the stale window.
+- **Consequence.** An operator who stops all sending while nonces are pending gets one critical alert per pending
+  nonce after ~2 minutes. It is expected, not a fault; it resolves when sending resumes and the nonce resolves.
+- **Alternatives.** Not recorded at the time: exempt the global switch from `module-gated` (silence while stopped).
+- **Recorded.** `origin/portal9/keeper-followup` @ `f2c99fbc`: `keeper/HANDOFF.md` "Re-audit fixes", the row `"send": false`, or `KEEPER_SEND=0`; M's ruling
+  3 of 2026-10-14 (session log (aj)).
+
+#### DR-K-16 · RA-K-2…RA-K-5: C9 watch off is critical; wrong Portal 8 params are critical; unknown-pool updates pruned; the head refresh throttled
+**M** (2026-10-13, keeper re-audit ruling 3) · CODE
+- **Decision.**
+  - RA-K-2: with the P9 module OFF the C9 watch is off; that is the critical condition `c9:not-watching` (`/status`
+    `c9.alert`).
+  - RA-K-5: `c9:p8-unwatched` (critical) also when `p8.yaml`'s portal has no code, or when the census scanned to the
+    head and found no launch.
+  - RA-K-3: kept updates on unknown pools are pruned by age (1,209,600 blocks, once the Portal 8 census is complete)
+    and a hard cap (10,000, newest kept); counts on `/status` `c9.unknownPoolUpdatesPruned`.
+  - RA-K-4: the head refresh never runs on a `-32005` answer, is single-flight per endpoint and runs at most once per
+    second per endpoint.
+- **Recorded.** `origin/portal9/keeper-followup` @ `f2c99fbc`: `REAUDIT_KEEPER_SITE.md` RA-K-2…RA-K-5 (Disposition); `keeper/HANDOFF.md` "Re-audit fixes";
+  `0aa8924c` (RA-K-2, -3, -5), `4d9bb5af` (RA-K-4); `keeper/test/c9-protocol-fee.test.ts`, `keeper/test/keep-34.test.ts`.
 
 ## Ops (deploy operations, infrastructure, process)
 
@@ -2319,7 +2406,7 @@ keeper fills or departs from.
 | DR-C-92 | contracts | R2-C-4: forgeable creator locks; spammable per-beneficiary index (Info, accepted) | M | REDEPLOY |  |
 | DR-C-93 | contracts | R2-C-5: `correctDexFactoryKind`'s premise holds for single-shape factories (Info, accepted) | M | REDEPLOY |  |
 | DR-C-94 | contracts | R2-C-2: the bond-read reserve 204,000; I-16 covers single- and two-hop routes; 3+ hops accepted | M | REDEPLOY | ★ |
-| DR-C-95 | contracts | RA-C-1: every first-party path measured; the computed reserve 1,010,000 > 350,000: STOPPED | OPEN | REDEPLOY | ★ |
+| DR-C-95 | contracts | RA-C-1: the reserve stays 204,000 (option D): UR one and two hops guaranteed; 3+ hops and every Zap sell accepted; every Zap call ≥ 2,300,000 gas (Zap buys thin-margin; RA-T-4 closed) | M | REDEPLOY | ★ |
 | DR-D-01 | deploy tooling | The deploy tooling is the only supported path (tool-first rule) | M | DOC | ★ |
 | DR-D-02 | deploy tooling | J-R2-SC accepted: forge never verifies `safeCreationTx` (superseded (u): I6, the forge gate verifies it) | M | SCRIPT | ★ |
 | DR-D-03 | deploy tooling | Canary path trusts the predicted line on a direct forge run | M | SCRIPT | ★ |
@@ -2392,6 +2479,8 @@ keeper fills or departs from.
 | DR-S-29 | site | A claim signed with the cold identity key is an anomaly; the claim monitor must flag it (deferred build item) | M | CODE | ★ |
 | DR-S-30 | site | E19: what the site shows for the vault | M | CODE | ★ |
 | DR-S-31 | site | G5: the site is a spec for Potato | M | DOC | ★ |
+| DR-S-32 | site | RA-S-1…RA-S-5: the site spec's re-audit corrections | M | DOC |  |
+| DR-S-33 | site | DR-C-95 on the site: every Zap call ≥ 2,300,000 gas (buys included); UR routes ≤ 2 hops | M | CODE / CFG | ★ |
 | DR-K-01 | keeper | O-15: sign every Portal 9 send at `KEEPER_MAX_GAS` | M | CODE (behaviour) / CFG (value) | ★ |
 | DR-K-02 | keeper | `eth_simulateV1` at the exact signed gas is the mandatory P9 preflight | B | CODE | ★ |
 | DR-K-03 | keeper | The 4th reorg recovery of one subject within 60 min is refused | M | CODE | ★ |
@@ -2405,6 +2494,9 @@ keeper fills or departs from.
 | DR-K-11 | keeper | Logged keeper Lows | B | CODE |  |
 | DR-K-12 | keeper | Which document governs the keeper: the Global Keeper PRD (Q-27-1) | M | SPEC | ★ |
 | DR-K-13 | keeper | The keeper's `eth_call` fallback versus spec §8.4: degraded mode only | M | CODE | ★ |
+| DR-K-14 | keeper | RA-K-1: a nonce waiting behind a closed module gate raises `module-gated` per nonce; only an explicit `false` cancels | M | CODE | ★ |
+| DR-K-15 | keeper | `module-gated` also goes critical when all sending is stopped: accepted as built | M | CODE | ★ |
+| DR-K-16 | keeper | RA-K-2…RA-K-5: C9 off critical; wrong P8 params critical; unknown-pool updates pruned; head refresh throttled | M | CODE |  |
 | DR-OPS-01 | ops | Identity signers, option A: one service holds 2 of 3 keys; the third is cold | M | SAFE (`setSignerSet`, no redeploy) | ★ |
 | DR-OPS-02 | ops | The X / GitHub verification in front of the signing service is Potato's | M | — | ★ |
 | DR-OPS-03 | ops | Portal 1–8 treasury forwarding is post-deploy (confirmed, Q-27-2) | M✓B | DOC | ★ |

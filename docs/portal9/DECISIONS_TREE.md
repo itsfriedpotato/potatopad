@@ -1,8 +1,8 @@
 # Argus Portal 9: decisions tree
 
-- **Date:** 2026-10-12 (session (aa); updated the same day in the 10-08 backlog window and in session (ac); 2026-10-13 in sessions (ah) and (ai)). **Branch:** `portal9/vesting-vault`. **Spec:** v2.30
+- **Date:** 2026-10-12 (session (aa); updated the same day in the 10-08 backlog window and in session (ac); 2026-10-13 in sessions (ah) and (ai); 2026-10-14 in session (aj), the hand-off window). **Branch:** `portal9/vesting-vault`. **Spec:** v2.30
   (`ARGUS_PORTAL9_PRD_FINAL_v2.30_2026-10-12.md`).
-- **What this is.** Every decision recorded in [`DECISIONS_REGISTER.md`](DECISIONS_REGISTER.md) (all 216 entries), grouped by
+- **What this is.** Every decision recorded in [`DECISIONS_REGISTER.md`](DECISIONS_REGISTER.md) (all 221 entries), grouped by
   area and by the register's own sub-headings, with its status today; then the open items the register does not carry
   (§6). Generated from the register's entry headings, tag lines and "Recorded." lines: **where this file and the register
   differ, the register wins** (and the register yields to the file it cites). Ruling IDs (E1…E20, G1…, I1, I8c, N1) are
@@ -20,12 +20,17 @@
 
 | Area | Entries | Decided | Superseded / closed | Open, by owner |
 |---|---|---|---|---|
-| Contracts | 95 | 90 | 4 | M 1 |
+| Contracts | 95 | 91 | 4 | — |
 | Deploy tooling | 41 | 40 | 0 | Potato 1 |
-| Keeper | 13 | 13 | 0 | — |
-| Site | 31 | 30 | 0 | dev team 1 |
+| Keeper | 16 | 16 | 0 | — |
+| Site | 33 | 32 | 0 | dev team 1 |
 | Ops | 36 | 30 | 1 | M 1, Potato 3, dev team 1 |
-| **total** | **216** | **203** | **5** | M 2, Potato 4, dev team 2 |
+| **total** | **221** | **209** | **5** | M 1, Potato 4, dev team 2 |
+
+Recounted 2026-10-14 (session (aj), the hand-off window): DR-C-95 decided (M, 2026-10-13, option D; Zap buys and
+RA-T-4, 2026-10-14); DR-K-14…DR-K-16 (the keeper re-audit fixes, keeper `f2c99fbc`, and M's acceptance of
+`module-gated` with all sending stopped) and DR-S-32, DR-S-33 (the site spec's re-audit fixes and DR-C-95's site rule)
+added, decided; before: 216 entries, 203 decided, M 2.
 
 Recounted 2026-10-13 (session (ai)): the re-audit's five entries added: DR-C-95 (RA-C-1, **OPEN**, M: the ruled reserve
 computed 1,010,000, above the 350,000 stop) and DR-D-38…DR-D-41 (decided); before: 211 entries, 199 decided, M 1.
@@ -183,8 +188,8 @@ team 1.
 | DR-C-91 | R2-C-1: `releaseMany` is all-or-nothing against planted locks (accepted in the contract) | M | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-C-1; spec v2.30 §6.13 R-VV-6 note; register DR-C-91 | decided |
 | DR-C-92 | R2-C-4: a lock naming a launch's creator can be forged; the per-beneficiary index can be spammed (Info) | M | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-C-4; register DR-C-92 | decided |
 | DR-C-93 | R2-C-5: `correctDexFactoryKind`'s premise holds for single-shape factories only (Info) | M | 2026-10-13 | `CONTRACTS_TOOLING_FINDINGS.md` R2-C-5; register DR-C-93 | decided |
-| DR-C-94 | R2-C-2: the bond-read reserve 204,000; I-16 covers single- and two-hop routes; 3+ hops accepted | M | 2026-10-13 | Spec v2.30 §0.22 A / D (C10), I-16, §15; `b41aa913`, `7aad7604`; register DR-C-94 | decided (regeneration: the hook's init code hash, session (ah)); stands while DR-C-95 is open |
-| DR-C-95 | RA-C-1: every first-party path measured; the computed reserve 1,010,000 > 350,000: STOPPED | OPEN | 2026-10-13 | `REAUDIT_CONTRACTS_TOOLING.md` RA-C-1; `RA-C-1_first_party_tail_measurement.md`; `8de7c67a`; register DR-C-95 | **OPEN: (a) a value above 350,000, (b) a narrower coverage, or (c) a design change** (M) |
+| DR-C-94 | R2-C-2: the bond-read reserve 204,000; I-16 covers single- and two-hop routes; 3+ hops accepted | M | 2026-10-13 | Spec v2.30 §0.22 A / D (C10), I-16, §15; `b41aa913`, `7aad7604`; register DR-C-94 | decided (regeneration: the hook's init code hash, session (ah)); its coverage is DR-C-95's guarantee (option D) |
+| DR-C-95 | RA-C-1: the reserve stays 204,000 (option D): UR one and two hops guaranteed; 3+ hops and every Zap sell accepted; every Zap call ≥ 2,300,000 gas | M | 2026-10-13 | `REAUDIT_CONTRACTS_TOOLING.md` RA-C-1, RA-T-4; `RA-C-1_first_party_tail_measurement.md`; `8de7c67a`; spec v2.30 I-16, §15; register DR-C-95 | decided (option D, 2026-10-13; Zap buys a thin-margin case and RA-T-4 closed, 2026-10-14; no `src/` change) |
 
 ## 2. Deploy tooling
 
@@ -253,6 +258,9 @@ team 1.
 | DR-K-11 | Logged keeper Lows | B | not stated | `AS2` §9 (`:629-638`); `HO` §B.1; A-4: `AS2:547`, `:671`; register DR-K-11 | decided |
 | DR-K-12 | Which document governs the keeper | M | 2026-10-07 | `GKPRD` line 384 (§7.4: it replaces §8.4); spec v2.27 §0.19 answer 5 and the note at §8.4's head (session (n)). Inconsistency 8, resolved; register DR-K-12 | decided |
 | DR-K-13 | The keeper's `eth_call` fallback versus spec §8.4: degraded mode only | M | 2026-10-12 | Spec v2.30 §0.22 A (K13), §8.4, §13 K-FB; PR #145 `1000dcd2`, `b0e5c962`; register DR-K-13 | decided |
+| DR-K-14 | RA-K-1: a nonce waiting behind a closed module gate raises `module-gated` per nonce; only an explicit `false` cancels | M | 2026-10-13 | keeper `f2c99fbc`: `REAUDIT_KEEPER_SITE.md` RA-K-1; `keeper/HANDOFF.md` "Re-audit fixes"; `9b63da7a`; register DR-K-14 | decided |
+| DR-K-15 | `module-gated` also goes critical when all sending is stopped (`"send": false` or `KEEPER_SEND=0`): accepted as built | M | 2026-10-14 | keeper `f2c99fbc`: `keeper/HANDOFF.md` "Re-audit fixes"; register DR-K-15 | decided |
+| DR-K-16 | RA-K-2…RA-K-5: C9 off critical; wrong P8 params critical; unknown-pool updates pruned; head refresh throttled | M | 2026-10-13 | keeper `f2c99fbc`: `REAUDIT_KEEPER_SITE.md` RA-K-2…5; `0aa8924c`, `4d9bb5af`; register DR-K-16 | decided |
 
 ## 4. Site
 
@@ -321,6 +329,8 @@ team 1.
 |---|---|---|---|---|---|
 | DR-S-30 | E19: what the site shows for the vault | M | not stated | Spec v2.30 §0.22 A (E19); design E19; register DR-S-30 | decided; not built (PR #144) |
 | DR-S-31 | G5: the site is a spec for Potato | M | 2026-10-12 | Spec v2.30 §0.22 A (G5); `POTATO_HANDOFF.md` (0.5) 13; register DR-S-31 | decided (the spec: site window, `portal9/site-spec`) |
+| DR-S-32 | RA-S-1…RA-S-5: the site spec's re-audit corrections | M | 2026-10-13 | `REAUDIT_KEEPER_SITE.md` RA-S-1…5 (keeper `f2c99fbc`); site spec `d5ea6a6d`; register DR-S-32 | decided |
+| DR-S-33 | DR-C-95 on the site: every Zap call ≥ 2,300,000 gas (buys included); UR routes ≤ 2 hops | M | 2026-10-13 | site spec `d5ea6a6d` §1.7, `7c226ee8` (buys); register DR-S-33 | decided (the port: Potato's site team) |
 
 ## 5. Ops
 
