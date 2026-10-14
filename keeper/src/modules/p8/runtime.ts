@@ -38,7 +38,14 @@ export class P8Runtime {
             this.db.store.db.run("UPDATE alerts SET state='resolved' WHERE key=?", key);
     }
     async discover(block: number, span = 1000, now = Date.now()) {
-        const result = await this.reader.discover(block, span);
+        let result;
+        try { result = await this.reader.discover(block, span); }
+        catch (e) {
+            // RA-K-5: a configured portal with no code is a wrong p8.yaml, not a transient error: the C9 watch reads this.
+            if (e instanceof Error && e.message === 'P8 portal has no code') setRuntime(this.db.store, 'p8:portal-no-code', { portal: this.config.portal, block, at: now }, now);
+            throw e;
+        }
+        this.db.store.db.run("DELETE FROM keeper_runtime WHERE key='p8:portal-no-code'");
         setRuntime(this.db.store, 'p8:registry', { ...result, block, at: now }, now);
         const key = 'p8:registry-gap-since';
         if (BigInt(result.seen) !== BigInt(result.expected)) {

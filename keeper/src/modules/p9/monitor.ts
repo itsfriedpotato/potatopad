@@ -51,6 +51,14 @@ export const PROTOCOL_FEE_STREAM = 'v4-protocol-fee';
 export const FEE_CHECKED = 'v4-fee-checked', FEE_UNKNOWN = 'v4-fee-unknown';
 /** R2-K-1: newly known pools whose slot0 is read per pass (one `extsload(bytes32[])` per 100). */
 export const FEE_READS_PER_PASS = 1000;
+/**
+ * RA-K-3: kept updates on unknown pools (every non-Argus v4 pool on Arc) are pruned. By age: older than this many
+ * blocks behind the scanned head (about 7 days at Arc's ~0.5 s blocks), once no pool source is still catching up (the
+ * Portal 8 census complete, or no Portal 8 source); a pool known by then would already have been recorded. Hard cap:
+ * at most this many are kept, the newest first. A pruned update's pool, should it ever become known, still has its
+ * current fee read from slot0 (R2-K-1), so only a fee set and reset before the pool was known can be missed.
+ */
+export const FEE_UNKNOWN_MAX_AGE_BLOCKS = 1_209_600n, FEE_UNKNOWN_CAP = 10_000;
 /** R2-K-3: how the Portal 8 pool set is sourced; written by the crank at startup (`c9:p8-source`). */
 export interface C9P8Source { source: 'p8-module' | 'p8-read-only-discovery' | 'none'; mode: string | null; portal: string | null; reason?: string }
 /** The pool's Slot0 word in PoolManager storage: `_pools[id]` at mapping slot 6, Slot0 first (v4 StateLibrary). */
@@ -492,6 +500,7 @@ export class P9Monitor {
                 db.run('DELETE FROM p9_monitor_evidence WHERE grp=? AND key=?', FEE_UNKNOWN, k.key);
             }
         });
+        this.pruneUnknown(to, now);
         const checked = new Set(this.store.db.all<{ key: string }>('SELECT key FROM p9_monitor_evidence WHERE grp=?', FEE_CHECKED).map(r => r.key));
         const unread = [...known].filter(([id]) => !checked.has(id)).slice(0, FEE_READS_PER_PASS);
         for (let i = 0; i < unread.length; i += 100) {
@@ -507,10 +516,28 @@ export class P9Monitor {
         }
         this.c9Coverage(known, to, now);
     }
+    /** RA-K-3: prune kept updates on unknown pools by age (once no source is catching up) and to a hard cap; counted. */
+    pruneUnknown(to: bigint, now = Date.now()) {
+        const p8 = getRuntime<C9P8Source>(this.store, 'c9:p8-source');
+        const census = getRuntime<{ complete: boolean }>(this.store, 'p8:registry');
+        const settled = p8?.source === 'none' || census?.complete === true;
+        const pruned = getRuntime<{ age: number; cap: number }>(this.store, 'c9:fee-unknown-pruned') ?? { age: 0, cap: 0 };
+        let age = 0, cap = 0;
+        this.store.tx(db => {
+            if (settled && to > FEE_UNKNOWN_MAX_AGE_BLOCKS)
+                age = db.run('DELETE FROM p9_monitor_evidence WHERE grp=? AND block<?', FEE_UNKNOWN, num(to - FEE_UNKNOWN_MAX_AGE_BLOCKS)).changes;
+            cap = db.run('DELETE FROM p9_monitor_evidence WHERE grp=? AND key IN (SELECT key FROM p9_monitor_evidence WHERE grp=? ORDER BY block DESC, key DESC LIMIT -1 OFFSET ?)',
+                FEE_UNKNOWN, FEE_UNKNOWN, FEE_UNKNOWN_CAP).changes;
+        });
+        if (age + cap > 0) {
+            setRuntime(this.store, 'c9:fee-unknown-pruned', { age: pruned.age + age, cap: pruned.cap + cap }, now);
+            this.log.info('c9: kept updates on unknown pools pruned', { age, cap, block: to.toString() });
+        }
+    }
     /** R2-K-3: which pool sets are watched, and how many pools; a missing Portal 8 source is never silent. */
     c9Coverage(known = knownPools(this.store), block: bigint | null = null, now = Date.now()) {
         const p8 = getRuntime<C9P8Source>(this.store, 'c9:p8-source') ?? { source: 'none', mode: null, portal: null, reason: 'not stated by the crank' };
-        const census = getRuntime<{ seen: number; expected: string; complete: boolean }>(this.store, 'p8:registry') ?? null;
+        const census = getRuntime<{ seen: number; expected: string; complete: boolean; scanned?: boolean }>(this.store, 'p8:registry') ?? null;
         const pools = { p9: 0, p8: 0 };
         for (const v of known.values()) pools[v.portal]++;
         const checked = this.store.db.get<{ n: number }>('SELECT count(*) n FROM p9_monitor_evidence WHERE grp=?', FEE_CHECKED)!.n;
@@ -519,12 +546,21 @@ export class P9Monitor {
             p9: { set: 'recorded and quarantined Portal 9 launches', pools: pools.p9 },
             p8: { ...p8, pools: pools.p8, census: census ? { seen: census.seen, expected: census.expected, complete: census.complete } : null },
             feeRead: { pools: checked, pending: Math.max(0, known.size - checked) }, updatesOnUnknownPools: pending,
+            unknownPoolUpdatesPruned: { ...(getRuntime<{ age: number; cap: number }>(this.store, 'c9:fee-unknown-pruned') ?? { age: 0, cap: 0 }),
+                maxAgeBlocks: Number(FEE_UNKNOWN_MAX_AGE_BLOCKS), maxKept: FEE_UNKNOWN_CAP },
             controllerAlert: true };
         setRuntime(this.store, 'c9:watch', watch, now);
-        if (p8.source === 'none') raiseAlert(this.store, this.log, 'c9:p8-unwatched', 'critical', { reason: p8.reason ?? 'no Portal 8 source',
-            note: 'DISCLOSURES D-1 says Argus monitors protocol fees on Portal 8 pools: give the keeper a p8.yaml with params.portal and params.fromBlock (any mode, OFF included) so it can discover them' }, now);
+        // RA-K-5: params that parse but find no Portal 8 contract, or no launch once the census has scanned to the head
+        // (a wrong portal, a fromBlock past every launch), leave D-1's Portal 8 claim as unwatched as no source at all.
+        const noCode = getRuntime<{ portal: string; block: number }>(this.store, 'p8:portal-no-code');
+        const unwatched = p8.source === 'none' ? p8.reason ?? 'no Portal 8 source'
+            : noCode ? `p8.yaml params.portal ${noCode.portal} has no code at block ${noCode.block}: not a Portal 8 contract`
+            : census && census.seen === 0 && (census.complete || census.scanned === true) ? `the Portal 8 census scanned to the head and found no launch (launchCount ${census.expected}): check p8.yaml params.portal and params.fromBlock`
+            : null;
+        if (unwatched !== null) raiseAlert(this.store, this.log, 'c9:p8-unwatched', 'critical', { reason: unwatched, source: p8.source, portal: p8.portal,
+            note: 'DISCLOSURES D-1 says Argus monitors protocol fees on Portal 8 pools: give the keeper a p8.yaml with the right params.portal and params.fromBlock (any mode, OFF included) so it can discover them' }, now);
         else resolveAlert(this.store, 'c9:p8-unwatched', now);
-        this.condition('c9:p8-census-incomplete', p8.source === 'none' ? false : !(census?.complete ?? false), 3600000, now, { p8: watch.p8 });
+        this.condition('c9:p8-census-incomplete', unwatched !== null ? false : !(census?.complete ?? false), 3600000, now, { p8: watch.p8 });
         return watch;
     }
     async router(assets: readonly Address[], block: bigint, now = Date.now()) {

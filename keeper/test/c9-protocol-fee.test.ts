@@ -12,7 +12,7 @@ import { P9Reader } from '../src/modules/p9/read.ts';
 import type { Launch } from '../src/modules/p9/read.ts';
 import { P9Planner } from '../src/modules/p9/planner.ts';
 import { P9Module } from '../src/modules/p9/module.ts';
-import { P9Monitor, PROTOCOL_FEE_UPDATED, PROTOCOL_FEE_CONTROLLER_UPDATED, PROTOCOL_FEE_STREAM, FEE_CHECKED, FEE_UNKNOWN, knownPools, slot0Slot, splitProtocolFee } from '../src/modules/p9/monitor.ts';
+import { P9Monitor, PROTOCOL_FEE_UPDATED, PROTOCOL_FEE_CONTROLLER_UPDATED, PROTOCOL_FEE_STREAM, FEE_CHECKED, FEE_UNKNOWN, FEE_UNKNOWN_CAP, FEE_UNKNOWN_MAX_AGE_BLOCKS, knownPools, slot0Slot, splitProtocolFee } from '../src/modules/p9/monitor.ts';
 import { c9P8Source, stateC9Watch } from '../src/modules/p9/c9.ts';
 import { getRuntime } from '../src/core/api/observations.ts';
 import { status } from '../src/core/api/status.ts';
@@ -234,7 +234,7 @@ test('R2-K-3: with the P8 module OFF a read-only watcher discovers Portal 8 laun
     // discovery (stubbed at the reader) records one Portal 8 launch
     c9.watcher!.reader.discover = async () => {
         c9.watcher!.db.save({ token: a(60), poolId: NEW_POOL } as unknown as P8Launch, 7);
-        return { seen: 1, expected: '1', complete: true };
+        return { seen: 1, expected: '1', complete: true, scanned: true };
     };
     await c9.watcher!.discover(100);
     stateC9Watch(f.store, nullLogger, true, c9.source, 4000);
@@ -284,4 +284,95 @@ test('R2-K-3: with the P9 module OFF the startup statement says C9 is not watchi
     assert.equal(w.watching, false);
     assert.match(String((getRuntime<{ reason: string }>(store, 'c9:watch'))!.reason), /P9 module is OFF/);
     store.close();
+});
+
+// ---- Re-audit (REAUDIT_KEEPER_SITE.md), M's rulings of 2026-10-13: RA-K-2, RA-K-3, RA-K-5 ----
+
+test('RA-K-2: with the P9 module OFF the C9 watch is off: a critical condition (c9:not-watching), on /status too; a start with P9 on resolves it', () => {
+    const store = Store.open(':memory:');
+    const lines: unknown[][] = [];
+    const log = { ...nullLogger, error: (...x: unknown[]) => { lines.push(x); } } as typeof nullLogger;
+    stateC9Watch(store, log, false, { source: 'p8-module', mode: 'CRANK', portal: P8_PORTAL }, 1);
+    const row = store.db.get<{ severity: string; state: string; kind: string }>("SELECT severity,state,kind FROM alerts WHERE key='c9:not-watching'");
+    assert.deepEqual(row && [row.severity, row.state, row.kind], ['critical', 'firing', 'condition'], 'not a warn line: a critical alert');
+    assert.ok(lines.some(l => l[0] === 'c9-watch'), 'the startup line is an error line');
+    const s = status(store) as unknown as { c9: { watching: boolean; alert: { key: string; severity: string } }; alerts: { key: string; severity: string }[] };
+    assert.deepEqual([s.c9.watching, s.c9.alert.key, s.c9.alert.severity], [false, 'c9:not-watching', 'critical']);
+    assert.ok(s.alerts.some(a => a.key === 'c9:not-watching' && a.severity === 'critical'), '/status lists it among the firing alerts');
+    stateC9Watch(store, nullLogger, true, { source: 'p8-module', mode: 'CRANK', portal: P8_PORTAL }, 2);
+    assert.equal(store.db.get<{ state: string }>("SELECT state FROM alerts WHERE key='c9:not-watching'")!.state, 'resolved');
+    store.close();
+});
+
+const keptCount = (s: Store) => s.db.get<{ n: number }>('SELECT count(*) n FROM p9_monitor_evidence WHERE grp=?', FEE_UNKNOWN)!.n;
+const keep = (s: Store, n: number, block: number) => s.db.run('INSERT INTO p9_monitor_evidence(grp,key,block,subject,value) VALUES(?,?,?,?,?)', FEE_UNKNOWN, `0x${n.toString(16).padStart(64, '0')}:0`, block, id(0x1000 + n), JSON.stringify({ protocolFee: 1, block: String(block), tx: '0x' }));
+
+test('RA-K-3: kept updates on unknown pools are capped (newest kept) by every pass, and the count is on /status', async () => {
+    const f = fixture([]);
+    stateC9Watch(f.store, nullLogger, true, { source: 'p8-module', mode: 'MONITOR', portal: P8_PORTAL }, 0);
+    f.store.tx(() => { for (let n = 0; n < FEE_UNKNOWN_CAP + 5; n++) keep(f.store, n, 11 + (n % 9)); });
+    await f.monitor.protocolFees(20n, 5000);
+    assert.equal(keptCount(f.store), FEE_UNKNOWN_CAP, 'the hard cap holds');
+    assert.equal(f.store.db.get<{ n: number }>('SELECT count(*) n FROM p9_monitor_evidence WHERE grp=? AND block=11', FEE_UNKNOWN)!.n, Math.ceil((FEE_UNKNOWN_CAP + 5) / 9) - 5, 'the oldest go first');
+    const watch = status(f.store).c9 as { updatesOnUnknownPools: number; unknownPoolUpdatesPruned: { age: number; cap: number; maxAgeBlocks: number } };
+    assert.deepEqual([watch.updatesOnUnknownPools, watch.unknownPoolUpdatesPruned.cap, watch.unknownPoolUpdatesPruned.age, watch.unknownPoolUpdatesPruned.maxAgeBlocks],
+        [FEE_UNKNOWN_CAP, 5, 0, Number(FEE_UNKNOWN_MAX_AGE_BLOCKS)]);
+    f.store.close();
+});
+
+test('RA-K-3: kept updates are pruned by age in blocks only once no pool source is catching up (Portal 8 census complete)', () => {
+    const f = fixture([]);
+    stateC9Watch(f.store, nullLogger, true, { source: 'p8-module', mode: 'MONITOR', portal: P8_PORTAL }, 0);
+    const head = FEE_UNKNOWN_MAX_AGE_BLOCKS + 1000n;
+    keep(f.store, 1, 500); keep(f.store, 2, 999); keep(f.store, 3, 1000); keep(f.store, 4, Number(head));
+    f.store.db.run("INSERT INTO keeper_runtime(key,value,at) VALUES('p8:registry',?,0)", JSON.stringify({ seen: 10, expected: '6227', complete: false }));
+    f.monitor.pruneUnknown(head, 1);
+    assert.equal(keptCount(f.store), 4, 'the census is still running: a Portal 8 pool may yet be recorded');
+    f.store.db.run("UPDATE keeper_runtime SET value=? WHERE key='p8:registry'", JSON.stringify({ seen: 6227, expected: '6227', complete: true }));
+    f.monitor.pruneUnknown(head, 2);
+    assert.deepEqual(f.store.db.all<{ block: number }>('SELECT block FROM p9_monitor_evidence WHERE grp=? ORDER BY block', FEE_UNKNOWN).map(r => r.block), [1000, Number(head)], 'older than the horizon dropped');
+    assert.deepEqual(getRuntime(f.store, 'c9:fee-unknown-pruned'), { age: 2, cap: 0 });
+    f.store.close();
+});
+
+/** A P8 reader over a fake chain: one header, the portal's code, launchCount, and no Launched logs. */
+function p8Chain(code: Hex, launchCount: bigint) {
+    return { async request<T>(method: string): Promise<T> {
+        if (method === 'eth_getBlockByNumber') return { hash: H, timestamp: '0x1' } as T;
+        if (method === 'eth_getCode') return code as T;
+        if (method === 'eth_call') return encodeAbiParameters([{ type: 'uint256' }], [launchCount]) as T;
+        throw Error(`unexpected ${method}`);
+    }, async getLogs() { return []; } };
+}
+const unwatchedReason = (s: Store) => { const r = s.db.get<{ severity: string; payload: string }>("SELECT severity,payload FROM alerts WHERE key='c9:p8-unwatched' AND state='firing'"); return r && [r.severity, JSON.parse(r.payload).reason as string] as const; };
+
+test('RA-K-5: p8.yaml params that parse but name no Portal 8 contract raise the critical c9:p8-unwatched (not only warns)', async () => {
+    const f = fixture([]);
+    const c9 = c9P8Source(p8Mod('OFF', { portal: P8_PORTAL, fromBlock: 1 }), undefined, params => new P8Runtime(f.store, p8Chain('0x', 0n), params));
+    stateC9Watch(f.store, nullLogger, true, c9.source, 0);
+    await assert.rejects(c9.watcher!.discover(100, 1000, 10), /has no code/);
+    f.monitor.c9Coverage(undefined, 20n, 20);
+    const r = unwatchedReason(f.store);
+    assert.equal(r?.[0], 'critical');
+    assert.match(r![1], /has no code at block 100: not a Portal 8 contract/);
+    assert.equal(f.store.db.get("SELECT 1 FROM alerts WHERE key='c9:p8-census-incomplete' AND state='firing'"), undefined, 'the census warn does not double it');
+    f.store.close();
+});
+
+test('RA-K-5: a census that scanned to the head and found no launch (wrong portal, fromBlock past every launch) is c9:p8-unwatched; a real census clears it', async () => {
+    for (const launchCount of [6227n, 0n]) {
+        const f = fixture([]);
+        const c9 = c9P8Source(p8Mod('OFF', { portal: P8_PORTAL, fromBlock: 50 }), undefined, params => new P8Runtime(f.store, p8Chain('0x6080', launchCount), params));
+        stateC9Watch(f.store, nullLogger, true, c9.source, 0);
+        const result = await c9.watcher!.discover(100, 1000, 10);
+        assert.deepEqual([result.seen, result.scanned, result.complete], [0, true, launchCount === 0n], 'the reader says it scanned to the head');
+        f.monitor.c9Coverage(undefined, 20n, 20);
+        const r = unwatchedReason(f.store);
+        assert.equal(r?.[0], 'critical', `launchCount ${launchCount}`);
+        assert.match(r![1], /found no launch/);
+        f.store.db.run("UPDATE keeper_runtime SET value=? WHERE key='p8:registry'", JSON.stringify({ seen: 6227, expected: '6227', complete: true, scanned: true }));
+        f.monitor.c9Coverage(undefined, 21n, 30);
+        assert.equal(unwatchedReason(f.store), undefined, 'resolved by a census that finds the launches');
+        f.store.close();
+    }
 });

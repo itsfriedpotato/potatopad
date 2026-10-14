@@ -2,7 +2,7 @@ import type { ModuleConfig } from '../../core/config/index.ts';
 import type { Store } from '../../core/store/index.ts';
 import type { Logger } from '../../core/log/index.ts';
 import { setRuntime } from '../../core/api/observations.ts';
-import { alertText } from '../../core/alerts/index.ts';
+import { alertText, raiseAlert, resolveAlert } from '../../core/alerts/index.ts';
 import { knownPools } from './monitor.ts';
 import type { C9P8Source } from './monitor.ts';
 
@@ -25,18 +25,26 @@ export function c9P8Source<R extends P8Discovery>(module: ModuleConfig | undefin
         return { source: { source: 'none', mode: module.mode, portal: null, reason: `p8.yaml params unusable for discovery: ${alertText(error)}` }, watcher: undefined };
     }
 }
-/** R2-K-3: stated once at startup (log line `c9-watch`) and kept in `c9:p8-source` / `c9:watch` for /status. */
+/**
+ * R2-K-3: stated once at startup (log line `c9-watch`) and kept in `c9:p8-source` / `c9:watch` for /status.
+ * RA-K-2: with the P9 module OFF nothing is watched (C9 runs in the P9 monitor): that is the critical condition
+ * `c9:not-watching` (on /status `c9.alert` and in its firing alerts), resolved by a start with the P9 module on.
+ */
 export function stateC9Watch(store: Store, log: Logger, p9Monitored: boolean, p8: C9P8Source, now = Date.now()) {
     const known = knownPools(store);
     const pools = { p9: 0, p8: 0 };
     for (const v of known.values()) pools[v.portal]++;
     setRuntime(store, 'c9:p8-source', p8, now);
     if (!p9Monitored) {
-        const watch = { at: now, watching: false, reason: 'the P9 module is OFF: the C9 protocol-fee watch runs in the P9 monitor', p9: null, p8: { ...p8, pools: pools.p8 } };
+        const reason = 'the P9 module is OFF: the C9 protocol-fee watch runs in the P9 monitor';
+        const watch = { at: now, watching: false, reason, alert: { key: 'c9:not-watching', severity: 'critical' }, p9: null, p8: { ...p8, pools: pools.p8 } };
         setRuntime(store, 'c9:watch', watch, now);
-        log.warn('c9-watch', watch);
+        log.error('c9-watch', watch);
+        raiseAlert(store, log, 'c9:not-watching', 'critical', { reason,
+            note: 'DISCLOSURES D-1 says Argus monitors protocol fees on Portal 9 and Portal 8 pools: no pool is watched until the keeper runs with the P9 module on (p9.yaml mode MONITOR or CRANK)' }, now);
         return watch;
     }
+    resolveAlert(store, 'c9:not-watching', now);
     const watch = { at: now, watching: true, p9: { set: 'recorded and quarantined Portal 9 launches', pools: pools.p9 }, p8: { ...p8, pools: pools.p8 }, controllerAlert: true };
     setRuntime(store, 'c9:watch', watch, now);
     log[p8.source === 'none' ? 'error' : 'info']('c9-watch', watch);
