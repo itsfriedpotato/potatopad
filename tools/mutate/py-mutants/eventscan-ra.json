@@ -1,0 +1,29 @@
+{
+ "_comment": "Re-audit (2026-10-13, session (ai)): RA-T-3 in the event scan and RA-T-5's block-number check. Killed by tools/portal9-eventscan/tests.",
+ "tests": [
+  "python3",
+  "-m",
+  "unittest",
+  "discover",
+  "-s",
+  "tools/portal9-eventscan/tests",
+  "-p",
+  "test_*.py"
+ ],
+ "mutants": [
+  {
+   "id": "RE1",
+   "file": "tools/portal9-eventscan/eventscan.py",
+   "find": "    rehearsal = \"_standIns\" in cfg  # RA-T-3",
+   "replace": "    rehearsal = True  # RA-T-3",
+   "desc": "RA-T-3: the scan takes a loopback node for any config"
+  },
+  {
+   "id": "RE2",
+   "file": "tools/portal9-eventscan/scan.py",
+   "find": "        if not isinstance(b, dict) or \"timestamp\" not in b or int(b.get(\"number\", \"0x0\"), 16) != number:",
+   "replace": "        if not isinstance(b, dict) or \"timestamp\" not in b:",
+   "desc": "RA-T-5: a block answer for another number is accepted"
+  }
+ ]
+}

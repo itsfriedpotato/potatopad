@@ -1,0 +1,15 @@
+{
+ "contract": "Re-audit RA-T-5 (2026-10-13): `_withoutMetadata`'s malformed-tail refusal. Killed by StageBPreWireGates.",
+ "file": "script/Portal9PortalStage.sol",
+ "tests": [
+  "test/deploy/StageBPreWireGates.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "WM1",
+   "desc": "RA-T-5: a CBOR length word longer than the code is not refused",
+   "find": "        require(n + 2 <= code.length, \"Portal9: malformed metadata tail (R2-T-3)\");\n",
+   "replace": "\n"
+  }
+ ]
+}

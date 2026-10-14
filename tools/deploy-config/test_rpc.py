@@ -103,9 +103,11 @@ class OfficialOnly(unittest.TestCase):
                   "http://127.0.0.1.evil.example:8545", "http://[::2]:8545", "http://128.0.0.1:8545",
                   "https://rpc.mainnet.arc.io.evil.example", "https://rpc.mainnet.arc.io@evil.example",
                   "https://evil.example/https://rpc.mainnet.arc.io", "https://rpc.mainnet.arc.io/x"):
+            self.assertFalse(rpc.is_loopback(u), u)
             self.assertFalse(rpc.endpoint_allowed(u), u)
+            self.assertFalse(rpc.endpoint_allowed(u, rehearsal=True), u)  # RA-T-3: not even for a rehearsal
             with self.assertRaises(rpc.RpcError):
-                rpc.Rpc(endpoints=[u], cache_dir=self.dir)
+                rpc.Rpc(endpoints=[u], cache_dir=self.dir, rehearsal=True)
         for u in ("http://127.0.0.1:8545", "http://127.255.0.9:1/", "http://[::1]:8545"):
             self.assertTrue(rpc.is_loopback(u), u)
             self.assertTrue(rpc.endpoint_allowed(u, rehearsal=True), u)

@@ -285,5 +285,29 @@ class ConfigInputs(unittest.TestCase):
             os.unlink(t.name)
 
 
+    def test_RA_T_3_main_refuses_a_loopback_rpc_for_the_production_config(self):
+        """Re-audit RA-T-3: with a production config (no `_standIns`) the CLI refuses a loopback --rpc-url before any
+        request; a rehearsal config (`_standIns`) may read its local fork."""
+        cfg = copy.deepcopy(CONFIG)
+        cfg["addresses"]["safe"], cfg["addresses"]["safeCreationTx"] = PLAIN["safe"], "0x" + "12" * 32
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as t:
+            json.dump(cfg, t)
+        try:
+            import urllib.error
+            import rpc as rpc_mod
+            saved = (rpc_mod.urllib.request.urlopen, rpc_mod.time.sleep)
+            rpc_mod.urllib.request.urlopen = lambda *a, **k: (_ for _ in ()).throw(urllib.error.URLError("no network"))
+            rpc_mod.time.sleep = lambda s: None
+            err = io.StringIO()
+            try:
+                with redirect_stderr(err):
+                    rc = sc_mod.main(["--config", t.name, "--rpc-url", "http://127.0.0.1:9"])
+            finally:
+                rpc_mod.urllib.request.urlopen, rpc_mod.time.sleep = saved
+            self.assertEqual(rc, 1)
+            self.assertIn("_standIns", err.getvalue())
+        finally:
+            os.unlink(t.name)
+
 if __name__ == "__main__":
     unittest.main()

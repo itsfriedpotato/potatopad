@@ -1,0 +1,33 @@
+{
+ "contract": "Re-audit RA-T-5 (2026-10-13): `_localRehearsalProblem`'s fetch path (the version decode, the probe's eth_call, the node hash). Killed by RehearsalGuard's fetch harness.",
+ "file": "script/Portal9DeployBase.sol",
+ "tests": [
+  "test/deploy/RehearsalGuard.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "RF1",
+   "desc": "RA-T-5: the node's hash is taken to be the fork's (the tie never fails)",
+   "find": "            if (h.length == 32) nodeHash = bytes32(h);",
+   "replace": "            nodeHash = forkHash;"
+  },
+  {
+   "id": "RF2",
+   "desc": "RA-T-5: any 32-plus-byte answer ties (a long answer's first word is read)",
+   "find": "            if (h.length == 32) nodeHash = bytes32(h);",
+   "replace": "            if (h.length >= 32) nodeHash = bytes32(h);"
+  },
+  {
+   "id": "RF3",
+   "desc": "RA-T-5: the node's version is not decoded (always anvil)",
+   "find": "            version = v.length >= 64 ? abi.decode(v, (string)) : \"\";",
+   "replace": "            version = \"anvil/\";"
+  },
+  {
+   "id": "RF4",
+   "desc": "RA-T-5: the probe is run at the pending block, not the latest",
+   "find": "vm.toString(_blockhashProbe(block.number - 1)), '\"},\"latest\"]')",
+   "replace": "vm.toString(_blockhashProbe(block.number - 1)), '\"},\"pending\"]')"
+  }
+ ]
+}

@@ -541,6 +541,26 @@ class KnownArc(Exits):
         with self.assertRaisesRegex(pd.rpc_mod.RpcError, "_standIns"):
             pd.Rpc(endpoints=["http://127.0.0.1:8545"], rehearsal=pd.is_rehearsal(c))
         pd.Rpc(endpoints=["http://127.0.0.1:8545"], rehearsal=pd.is_rehearsal(self.cfg("portal9-deploy-config.anvil.json")))
+        # the two call sites, with the production config (pd.CONFIG): refused when the client is built
+        saved = (pd.safe_creation.verify_config, pd.run, pd.PREDICTED)
+        reached = []
+        pd.safe_creation.verify_config = lambda cfg, rpc: reached.append("verify") or {}
+        pd.run = lambda *a, **k: ""
+        pd.PREDICTED = os.path.join(pd.DEPLOY, "portal9-predicted-addresses.anvil.json")
+        import urllib.error
+        net = (pd.rpc_mod.urllib.request.urlopen, pd.rpc_mod.time.sleep)
+        pd.rpc_mod.urllib.request.urlopen = lambda *a, **k: (_ for _ in ()).throw(urllib.error.URLError("no network"))
+        pd.rpc_mod.time.sleep = lambda s: None
+        try:
+            with self.assertRaisesRegex(pd.rpc_mod.RpcError, "_standIns"):
+                pd.require_safe_creation("http://127.0.0.1:8545")
+            with self.assertRaisesRegex(pd.rpc_mod.RpcError, "_standIns"):
+                pd.cmd_etherscan_launch(type("A", (), {"rpc_url": "http://127.0.0.1:8545", "token": [], "from_block": 1,
+                                                       "verify": False})())
+        finally:
+            pd.safe_creation.verify_config, pd.run, pd.PREDICTED = saved
+            pd.rpc_mod.urllib.request.urlopen, pd.rpc_mod.time.sleep = net
+        self.assertEqual(reached, [])
 
     def test_L12_messages_never_show_the_endpoints_path_or_key(self):
         msg = self.refused(pd.require_arc_rpc, "https://user:pw@n.example/v2/SECRETKEY?k=SECRET2", self.cfg(),
@@ -652,10 +672,11 @@ class PredictionsCurrent(Exits):
                 pd.require_prewire("https://rpc.mainnet.arc.io")
                 pd.require_prewire("https://rpc.mainnet.arc.io", 2)
                 pd.cmd_prewire(type("A", (), {"rpc_url": "https://rpc.mainnet.arc.io", "safe_nonce": None})())
+                pd.cmd_prewire(type("A", (), {"rpc_url": "https://rpc.mainnet.arc.io", "safe_nonce": 3})())
         finally:
             pd.require_predictions_current, subprocess.run, pd.SAFE_NONCE = saved
         script = [x for x in seen if x[0] == "script/CheckPortal9.s.sol:CheckPortal9PreWire"]
-        self.assertEqual([n for _, n in script], ["0", "2", "0"], seen)
+        self.assertEqual([n for _, n in script], ["0", "2", "0", "3"], seen)
         self.assertIsNone(pd.SAFE_NONCE)
         with open(os.path.join(pd.PROJ, "script", "CheckPortal9.s.sol")) as f:
             src = f.read()

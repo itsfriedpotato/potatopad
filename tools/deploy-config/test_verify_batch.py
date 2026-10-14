@@ -316,6 +316,23 @@ class Checks(unittest.TestCase):
             vb.check_proposed(good, tx, 5)
 
 
+@contextlib.contextmanager
+def no_network():
+    """Every request fails at once (no retry wait): a test that must refuse before any request fails fast, not by a
+    timeout, when a mutant lets the request through."""
+    import urllib.error
+    import rpc as rpc_mod
+    saved = (rpc_mod.urllib.request.urlopen, rpc_mod.time.sleep)
+
+    def refuse(*a, **k):
+        raise urllib.error.URLError("no network in this test")
+    rpc_mod.urllib.request.urlopen, rpc_mod.time.sleep = refuse, lambda s: None
+    try:
+        yield
+    finally:
+        rpc_mod.urllib.request.urlopen, rpc_mod.time.sleep = saved
+
+
 # ---------------------------------------------------------------- re-audit RA-T-2: every argument bound
 FIX_INIT_HASH = "0x8376fcdf4922bc13dc3830cd61ea020d53aa964cfc79d9444b7c667d3b4b5c56"  # its first hook salt is 101
 ATTACKER = "0x" + "a7" * 20
@@ -497,7 +514,8 @@ class ArgumentsBound(unittest.TestCase):
                 (dict(deadline=p["deadline"] + 8 * 86_400), "the deadline in"),
                 (dict(deadline=p["deadline"] - 7_200), "the deadline in"),
                 (dict(hookSalt="0x" + (102).to_bytes(32, "big").hex()), "hookSalt is the first salt"),
-                (dict(devLock={"lockBps": 1, "firstUnlockAfter": 0, "interval": 0, "count": 1}), "no dev lock")):
+                (dict(devLock={"lockBps": 1, "firstUnlockAfter": 0, "interval": 0, "count": 1}), "no dev lock"),
+                (dict(quote=vb.lo(cfg()["quotes"]["EURC"]["address"])), "the quote is this canary's")):
             self.refused(with_launch(base, self.idx, **changes), want)
         self.assertEqual(vb.lo(p["payout"]["wallet"]), safe)
         sigs = vb.sig_index(self.idx)
@@ -511,6 +529,20 @@ class ArgumentsBound(unittest.TestCase):
         b = copy.deepcopy(base)  # unpause and pause swapped
         b["transactions"][1], b["transactions"][3] = b["transactions"][3], b["transactions"][1]
         self.refused(b)
+        sigs = vb.sig_index(self.idx)
+        portal = load(PREDICTED)["portal"]["address"]
+        launch_tx = next(t for t in base["transactions"] if vb.lo(t["to"]) == vb.lo(portal))
+        lsig, la = vb.decode_call(launch_tx["data"], self.idx)
+        b = copy.deepcopy(base)  # the same parameters through launchWithPermit (a relayer's entry point), not launch
+        psig = next(s for s in sigs if s.startswith("launchWithPermit("))
+        for t in b["transactions"]:
+            if t is not None and vb.lo(t["to"]) == vb.lo(portal):
+                t["data"] = vb.calldata(sigs, psig, [la["p"], {"signer": vb.lo(cfg()["addresses"]["safe"]), "nonce": 0,
+                                                             "signature": "0x"}])
+        self.refused(b, "not Portal.launch")
+        b = copy.deepcopy(base)  # a second Portal call (the launch twice)
+        b["transactions"].insert(3, copy.deepcopy(launch_tx))
+        self.refused(b, "2 calls to the Portal, not one launch")
 
     def test_the_dev_lock_canary_and_a_basket_canary(self):
         eurc = with_fixture_salt(bundle("canary-EURC"), self.idx)
@@ -620,7 +652,7 @@ class Loopback(unittest.TestCase):
         with open(cp, "w") as f:
             json.dump(prod, f)
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), no_network():
             code = vb.main(["verify", "--bundle", CANARY, "--nonce", "0", "--config", cp, "--predicted", PREDICTED,
                             "--anchors", CANARY, "--rpc-url", "http://127.0.0.1:8545"])
         self.assertEqual(code, 1)

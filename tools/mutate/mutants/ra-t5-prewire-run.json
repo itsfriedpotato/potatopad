@@ -1,0 +1,33 @@
+{
+ "contract": "Re-audit RA-T-5 / RA-T-11 (2026-10-13): `CheckPortal9PreWire.run()`'s checks (`_runPreWire`) and its expected Safe nonce. Killed by StageBPreWireGates.",
+ "file": "script/CheckPortal9.s.sol",
+ "tests": [
+  "test/deploy/StageBPreWireGates.t.sol"
+ ],
+ "mutants": [
+  {
+   "id": "PR1",
+   "desc": "RA-T-5: the pre-wire run does not check the config's readiness",
+   "find": "        _requireReady(c);\n        _requirePredictedMatches(c, pj);\n        return _preWire(c, _readLine(pj));",
+   "replace": "        _requirePredictedMatches(c, pj);\n        return _preWire(c, _readLine(pj));"
+  },
+  {
+   "id": "PR2",
+   "desc": "RA-T-5: the pre-wire run does not check the predicted file is this config's",
+   "find": "        _requireReady(c);\n        _requirePredictedMatches(c, pj);\n        return _preWire(c, _readLine(pj));",
+   "replace": "        _requireReady(c);\n        return _preWire(c, _readLine(pj));"
+  },
+  {
+   "id": "PR3",
+   "desc": "RA-T-5: the pre-wire run reports no mismatch whatever the check found",
+   "find": "        return _preWire(c, _readLine(pj));",
+   "replace": "        _preWire(c, _readLine(pj));\n        return 0;"
+  },
+  {
+   "id": "PR4",
+   "desc": "RA-T-11: the pre-wire check ignores PORTAL9_SAFE_NONCE (pinned to 0)",
+   "find": "        return vm.envOr(SAFE_NONCE_ENV, uint256(0));",
+   "replace": "        return 0;"
+  }
+ ]
+}
