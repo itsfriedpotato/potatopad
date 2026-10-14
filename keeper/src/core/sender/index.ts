@@ -67,7 +67,7 @@ import { Journal } from "../journal/index.ts";
 import type { JournalRow, SendStatus } from "../journal/index.ts";
 import { verifyReceipt } from "../verify/index.ts";
 import type { ProofRequirement, ReceiptLike, Verdict, VerifyResult } from "../verify/index.ts";
-import { alertText, raiseAlert } from "../alerts/index.ts";
+import { alertText, firing, raiseAlert } from "../alerts/index.ts";
 import { WalletLease } from "./lease.ts";
 import { nonceGapKey } from "./resume.ts";
 
@@ -179,6 +179,11 @@ export interface LaneDeps {
    * (the setting could not be read) also raises `module-switch-unread:<chain>:<wallet>`. Absent: never cancels.
    */
   switchedOff?: (module: string) => boolean | null;
+  /**
+   * RA-K-1: why `gate(module)` is closed, in the operator's terms, for the `module-gated:<chain>:<wallet>:<nonce>` alert.
+   * Absent: the alert says only that the module's gate is closed.
+   */
+  gateReason?: (module: string) => string;
   log?: Logger;
   now?: () => number;
   options?: Partial<LaneOptions>;
@@ -660,6 +665,10 @@ export class Lane {
     for (const r of rows) byNonce.set(r.nonce, [...(byNonce.get(r.nonce) ?? []), r]);
     try {
       for (const [nonce, group] of [...byNonce].sort((a, b) => a[0] - b[0])) await this.#resolveNonce(nonce, group);
+      // RA-K-1: a module-gated alert ends when its nonce resolves (included, written off, filled by a cancel).
+      const open = new Set(journal.pending(this.wallet).map((r) => r.nonce));
+      for (const a of firing(this.#d.store, this.#gatedKey(0).slice(0, -1)))
+        if (!open.has(Number(a.key.slice(a.key.lastIndexOf(":") + 1)))) resolveAlert(this.#d.store, a.key, this.#d.now());
       const unsettled = journal.unsettled(this.wallet);
       if (unsettled.length > 0) await this.#settle(unsettled);
       if (journal.pending(this.wallet).length > 0 || unsettled.length > 0) await this.#checkGap();
@@ -807,15 +816,23 @@ export class Lane {
     // defeat the switch), its nonce is filled with a cancel when sending is otherwise on (cancelGate).
     // R2-K-5: only the operator's explicit OFF cancels; a gate closed for any other reason (a derived gate, a config read
     // that failed or timed out) leaves the row waiting, as before KEEP-75, and an unreadable setting is alerted.
+    // RA-K-1: a cancel the lane has already decided on (quarantined, superseded or switched-off work) is never blocked by
+    // the module gate: it follows cancelGate only (#sendGate, the same rule as at broadcast time).
+    // A work row whose gate is closed without an explicit OFF waits, and is alerted per nonce (`module-gated`).
     let switchedOff = false;
-    if (!this.#d.gate(newest.module)) {
+    if (newest.kind === "cancel") {
+      if (!this.#sendGate(newest)) return;
+    } else if (!this.#d.gate(newest.module)) {
       const off = this.#d.switchedOff?.(newest.module);
       const unread = `module-switch-unread:${journal.chainId}:${this.wallet}`;
       if (off === null)
         raiseAlert(this.#d.store, log, unread, "warn", { nonce, module: newest.module, hash: newest.hash,
           note: "the module's gate is closed but send.json could not be read; its pending transaction is left alone (never cancelled on a failed read)" }, now);
       else if (off !== undefined) resolveAlert(this.#d.store, unread, now);
-      if (off !== true) return;
+      if (off !== true) {
+        this.#gated(nonce, newest, off === null ? "send.json cannot be read or parsed" : undefined, now);
+        return;
+      }
       switchedOff = true;
     }
     if (this.#halted || !lease.held() || (switchedOff && !(this.#d.cancelGate?.() ?? false))) return;
@@ -922,6 +939,29 @@ export class Lane {
     this.stats.rebroadcasts++;
     this.#d.log.info("rebroadcast same raw", { nonce: row.nonce, hash: row.hash, broadcasts: row.broadcasts });
     await this.#broadcast(row.id);
+  }
+
+  #gatedKey(nonce: number): string {
+    return `module-gated:${this.#d.journal.chainId}:${this.wallet}:${nonce}`;
+  }
+
+  /**
+   * RA-K-1: this nonce waits because its module's gate is closed for a reason other than send.json's explicit `false`
+   * (R2-K-5: only that cancels). It is neither re-sent nor cancelled, and the lane takes no new work until it resolves,
+   * so it is alerted: warn from the first tick it waits, critical once it has waited the lane's stale window. Resolved
+   * when the nonce resolves (#reconcile).
+   */
+  #gated(nonce: number, row: JournalRow, why: string | undefined, now: number): void {
+    const { store, log, journal } = this.#d;
+    const key = this.#gatedKey(nonce);
+    const since = store.db.get<{ first_at: number }>("SELECT first_at FROM alerts WHERE key = ? AND state = 'firing'", key)?.first_at ?? now;
+    const window = this.opts.dropMs * (this.opts.maxRebroadcasts + 2);
+    const reason = why ?? this.#d.gateReason?.(row.module) ?? "the module's gate is closed";
+    raiseAlert(store, log, key, now - since >= window ? "critical" : "warn", {
+      chain: journal.chainId, wallet: this.wallet, nonce, module: row.module, kind: row.kind, hash: row.hash, reason,
+      waitingMs: now - since, staleWindowMs: window,
+      note: `this nonce waits: the ${row.module} gate is closed but send.json does not set modules.${row.module} to false, so the transaction is neither re-sent nor cancelled and this lane takes no new work for any module until it resolves. Re-open the gate (fix the reason), or set modules.${row.module}: false in send.json to cancel it.`,
+    }, now);
   }
 
   /** KEEP-75: the gate for one row: the module's, except a cancel of a switched-off module's nonce (cancelGate). */

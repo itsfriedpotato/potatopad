@@ -18,7 +18,7 @@ import { raiseAlert } from '../core/alerts/index.ts';
 import { setRuntime } from '../core/api/observations.ts';
 import { createP9Runtime } from '../modules/p9/runtime.ts';
 import { settleSimulateFallbackIfServed } from '../modules/p9/simulation.ts';
-import { holderGate } from '../modules/holders/control.ts';
+import { holderGate, holderGateReason } from '../modules/holders/control.ts';
 import { HolderRuntime, holderPolicy } from '../modules/holders/runtime.ts';
 const cfg = loadConfig(), ops = operationsConfig(process.env.KEEPER_OPERATIONS_FILE ?? '');
 if (!ops.holderFile)
@@ -58,7 +58,9 @@ try {
             const floor = BigInt(wallet.gasFloorWei) > cfg.sender.gas.balanceFloorWei ? BigInt(wallet.gasFloorWei) : cfg.sender.gas.balanceFloorWei;
             const lane = new Lane({ store, pool: rpc, signer, gas: new GasPlanner(rpc, { ...cfg.sender.gas, balanceFloorWei: floor }), lease: new WalletLease(store, cfg.chainId, signer.address, { ttlMs: cfg.sender.leaseTtlMs }), journal: new Journal(store, cfg.chainId), gate: moduleGate, cancelGate: () => control.allowed('holders'),
                 // R2-K-5: only send.json's own `false` (holders, or the row's source module: p6p7 for holder pushes) cancels.
-                switchedOff: (module: string) => control.switchedOff('holders', module === 'holders' ? 'p6p7' : module), log, options: { dropMs: cfg.sender.dropMs, confirmDepth: cfg.sender.confirmDepth }, semanticVerifiers: { ...(p9 ? { p9: p9.verifier } : {}), ...(p8 ? { p8: p8.verifier } : {}) } });
+                switchedOff: (module: string) => control.switchedOff('holders', module === 'holders' ? 'p6p7' : module),
+                // RA-K-1: why the gate is closed, named in the per-nonce `module-gated` alert.
+                gateReason: (module: string) => holderGateReason(control, policy.p9, () => p8 ? p8LiveGate(p8.config) : undefined, module), log, options: { dropMs: cfg.sender.dropMs, confirmDepth: cfg.sender.confirmDepth }, semanticVerifiers: { ...(p9 ? { p9: p9.verifier } : {}), ...(p8 ? { p8: p8.verifier } : {}) } });
             lanes.push(lane); // B-3: registered before open(), so a failed open is released on the way out
             await lane.open();
             lane.startLeaseRenewal();
