@@ -1367,3 +1367,15 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
 - **Checks:** `git diff 6981aef7 e1fac943` over `contracts-portal9/src`, `script`, `test` and `tools/` empty;
   `tools/check-reqs --strict` PASS; `make audit-index` 730 rows, 0 misses; `make session-log` ok.
 - **Free space:** 113 GiB at the start, 113 GiB at the end.
+
+## 2026-10-15 (ak) — P9 audit final changes started (docs only)
+
+- **Branch:** `portal9/audit-final-changes`, from `cfd928f6` (`portal9/vesting-vault`). The tag
+  `portal9-audit-2026-10-14` (`e1fac943`) is not moved.
+- **Commit:** this entry's commit. Only `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` (new) and this log. No `src/`,
+  `script/`, `tools/`, test or deploy-config change; no build, no broadcast, no key. Untouched: the root `SESSION_LOG.md`.
+- **What:** the file every remaining change runs through, from the hand-off to the deploy. Sources: Andrew's review
+  round 2 (`R2`, items J1–J9, read from its claude.ai page on 2026-10-15) and M's rulings of 2026-10-15 (as recorded on
+  that page, plus "no `src/` changes unless needed"). Rows AF-01…AF-98, each with a status (RULED, PROPOSED, OPEN,
+  INPUT, WAITING). D-1 (keeper bond refresh at deploy) is OPEN at M's request.
+- **Not done here:** every row. A later code run implements the RULED and CONFIRMED rows (the file's §7).
