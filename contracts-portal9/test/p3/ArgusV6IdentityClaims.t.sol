@@ -383,7 +383,9 @@ contract ArgusV6IdentityClaimsTest is P3Base {
     }
 
     /// @notice R-ID-3 / ID-2, the compromised-signer recovery (10-08 implementation review, item 9, "I4"), in the shape
-    ///         the decisions register's option A (identity signers) leaves open: ONE service holds two of the three keys (signers 0 and 1), the
+    ///         the decisions register's option A (identity signers; withdrawn in spec v2.31: with independent services
+    ///         this is two breached services) leaves open: ONE service holds two of the three keys (signers 0 and
+    ///         1), the
     ///         third (2) is cold. The service is compromised: its two keys sign a claim of the identity's whole owed
     ///         balance to the attacker. Recovery by the runbook rule (spec v2.29 §0.21 item 6; the register's ID-2 entry): the Safe
     ///         pauses, rotates the WHOLE set (the cold key plus two new keys) while paused, then unpauses.
@@ -464,6 +466,63 @@ contract ArgusV6IdentityClaimsTest is P3Base {
         assertEq(quote.balanceOf(ALICE), 140e6, "the identity's recipient is paid the whole owed balance");
         assertEq(quote.balanceOf(eve), 0, "the attacker holds nothing");
         assertEq(ic.owedTo(key, t[0]), 0);
+    }
+
+    /// @notice R-ID-3 as amended in spec v2.31 (AF-01, AF-70; M's I4 ruling, RULED 2026-10-15): the three keys are held
+    ///         by three INDEPENDENT signing services, one key each, so ONE breached service cannot sign a claim. The
+    ///         breached service (signer 0) signs the identity's whole owed balance to the attacker: alone it is one
+    ///         signature (`WrongSignatureCount(1, 2)`), and with a key it does not hold it cannot complete a pair (a
+    ///         stand-in key is `BadSignature`). Recovery replaces that one service's key (`setSignerSet`, no
+    ///         redeploy) without stopping the other two: their pair still pays the identity's recipient, and the old key
+    ///         no longer counts. (`test_R_ID_3_compromisedServiceRecovery` keeps the withdrawn option-A shape: two keys in one
+    ///         breached service, i.e. two breaches here.)
+    function test_R_ID_3_oneIndependentServiceCannotSignAlone() public {
+        address eve = address(0xE7E);
+        L memory l = _idLaunch(X, SUBJ);
+        _book(l, 1_000e6);
+        address[] memory t = _one(address(l.token));
+        Claim memory evil = _claimStruct(X, SUBJ, eve, t);
+        bytes32 d = ic.claimDigest(evil);
+        bytes[] memory one = new bytes[](1);
+        one[0] = _sign(signerKeys[0], d);
+        vm.prank(eve);
+        vm.expectRevert(
+            abi.encodeWithSelector(IArgusV6IdentityClaims.WrongSignatureCount.selector, uint256(1), uint256(2))
+        );
+        ic.claim(evil, one);
+        uint256 standIn = 0xE7E5;
+        bytes[] memory forged = new bytes[](2);
+        (uint256 a0, uint256 a1) =
+            vm.addr(signerKeys[0]) < vm.addr(standIn) ? (signerKeys[0], standIn) : (standIn, signerKeys[0]);
+        (forged[0], forged[1]) = (_sign(a0, d), _sign(a1, d));
+        vm.prank(eve);
+        vm.expectRevert(abi.encodeWithSelector(IArgusV6IdentityClaims.BadSignature.selector, a0 == standIn ? 0 : 1));
+        ic.claim(evil, forged);
+        // Recovery: the Safe replaces the breached service's key; the other two services' keys stay.
+        uint256[3] memory nk = [uint256(0xC0FFEE11), signerKeys[1], signerKeys[2]];
+        for (uint256 i = 1; i < 3; ++i) {
+            for (uint256 j = i; j > 0 && vm.addr(nk[j]) < vm.addr(nk[j - 1]); --j) {
+                (nk[j], nk[j - 1]) = (nk[j - 1], nk[j]);
+            }
+        }
+        address[] memory s = new address[](3);
+        for (uint256 i; i < 3; ++i) {
+            s[i] = vm.addr(nk[i]);
+        }
+        vm.prank(SAFE);
+        ic.setSignerSet(s, 2);
+        assertFalse(ic.isSigner(signerAddrs[0]), "the breached service's key is out");
+        assertTrue(ic.isSigner(signerAddrs[1]) && ic.isSigner(signerAddrs[2]), "the other two services' keys stay");
+        Claim memory c = _claimStruct(X, SUBJ, ALICE, t);
+        bytes32 dc = ic.claimDigest(c);
+        (uint256 h0, uint256 h1) = vm.addr(signerKeys[1]) < vm.addr(signerKeys[2])
+            ? (signerKeys[1], signerKeys[2])
+            : (signerKeys[2], signerKeys[1]);
+        bytes[] memory good = new bytes[](2);
+        (good[0], good[1]) = (_sign(h0, dc), _sign(h1, dc));
+        ic.claim(c, good);
+        assertEq(quote.balanceOf(ALICE), 140e6, "two independent services pay the identity's recipient");
+        assertEq(quote.balanceOf(eve), 0, "the attacker holds nothing");
     }
 
     // ================================================================ R-ID-4 claim

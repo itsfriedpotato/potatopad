@@ -598,6 +598,8 @@ contract ArgusV6TakeoverDeskTest is P2bBase {
     ///         `desk.approve` reverts `PayeeStillActive` while the payee is gone. No Safe action clears it:
     ///         `recoverLeg` moves the payee (who starts fresh) and never this creator of record, and there is no
     ///         setter. Only the launcher stopping opens the window. This test documents the accepted behaviour.
+    ///         Cites R-CR-1b as amended in spec v2.31 (AF-72: the accepted risk in the ruling's words; the remedy for
+    ///         the payee is the Safe's `recoverLeg`, which this test shows moves the payee and never this record).
     function test_I3_nonPayeeCreatorOfRecordBlocksTakeover() public {
         L memory l = _walletLaunch();
         address t = address(l.token);

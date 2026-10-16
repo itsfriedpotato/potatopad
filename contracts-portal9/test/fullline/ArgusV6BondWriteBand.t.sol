@@ -62,7 +62,7 @@ contract ArgusV6BondWriteBandTest is FullLineUnitBase {
     bytes buyCall;
 
     /// @notice F1 with the real registry: no revert band between "passes without the read" and "reads and latches".
-    ///         Cites R-MCAP-7 and I-16 (spec v2.30 §9.1).
+    ///         Cites R-MCAP-7 and I-16 (spec v2.31 §9.1, R-MCAP-7 as restated by AF-73).
     function test_F1_bondWriteNeverRevertsAnyStipend() public {
         _arm();
         _band();
@@ -70,7 +70,7 @@ contract ArgusV6BondWriteBandTest is FullLineUnitBase {
 
     /// @notice F1 with a registry that uses its whole stipend after a real read (keeps 1,000 gas to return): the hook
     ///         gets back only its reserve, and the level write and the rest of the swap still fit at every gas limit.
-    ///         Cites R-MCAP-7 and I-16 (spec v2.30 §9.1).
+    ///         Cites R-MCAP-7 and I-16 (spec v2.31 §9.1, R-MCAP-7 as restated by AF-73).
     function test_F1_bondWriteNeverRevertsAnyStipend_registryUsesItAll() public {
         _arm();
         address impl = makeAddr("registry code");

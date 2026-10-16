@@ -553,6 +553,7 @@ contract ArgusV6FullLineInvariantTest is FullLineUnitBase {
     ///         than the confirming read's 119-block maxAge, so neither the pump nor the Zap's own swap can confirm the
     ///         bond (I-16: the read fails closed and the swap goes through): the first latch is the handler's swap.
     ///         `isolate`: every call is its own transaction, as in the invariant campaign (A5: inflow is transient).
+    ///         Cites R-MCAP-7 as amended in spec v2.31 (AF-73: the latch on the block-opening price).
     /// forge-config: default.isolate = true
     function test_I15_zapBeforeSwapInBlock_AF41() public {
         LL memory l = ls[2];
