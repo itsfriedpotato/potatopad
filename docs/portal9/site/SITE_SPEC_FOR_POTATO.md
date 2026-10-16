@@ -483,6 +483,23 @@ below is draft (**OPEN: Potato**):
 | `(false, true)` | The token has dividends and does **not** exclude the vault (for example a Portal 8 token) | **Warn before signing**: dividends this token pays on the locked amount accrue to the vault as surplus. Only the Argus Safe can sweep that surplus; it never reaches the beneficiary (§15) |
 | `(false, false)` | Unknown: the token has no `isExcluded`, or the address has no code | Advisory: the vault cannot tell. Add the §15 "Outside the vault's isolation guarantee" note: for rebasing, fee-on-transfer-out and blocklisting tokens, a release can revert. Argus launch tokens have none of these |
 
+**Two more warnings, shown for every token other than a Portal 9 launch token** (AF-62, AF-63; `R2 J8`; accepted as
+Info and documented, CONFIRMED by M 2026-10-16). Both are true of any third-party token, and the vault cannot detect
+either, so they do not depend on `exclusionStatus`. Wording is draft (**OPEN: Potato**; M where it counts as a
+disclosure):
+- **Double-entry-point tokens (AF-62).** The vault counts what is locked per token *address*
+  (`lockedTotal`, `e1fac943:src/ArgusV6VestingVault.sol:84`), but a token with two entry points has one balance behind
+  both. The Safe's `sweep` through the second address sees that whole balance as surplus (`:183-189`), so it can take
+  locked tokens. Draft: "If this token can be moved through a second contract address (a 'double-entry-point' token),
+  the Argus Safe can sweep the locked amount through that address. Only the Safe can do this. Argus launch tokens have
+  one address."
+- **Rebase and reflection yield (AF-63).** Tokens the vault receives on top of the locked amount (a rebase, a
+  reflection or any other yield paid to holders) are surplus: they never reach the beneficiary, and only the Safe can
+  sweep them. Draft: "If this token rebases or pays reflections, what the locked amount earns goes to the vault as
+  surplus, not to {beneficiary}. Only the Argus Safe can sweep it."
+- Launch tokens are Portal 9 ERC-20s with one entry point, which the vault excludes from dividends (`(true, true)`
+  above), so neither warning applies to them.
+
 ### 2.5 "Apply for takeover"
 
 Hide it while `CreatorRegistry.identityKeyOf(token) != 0` (§1.6). Applications are made at `cto.argus.world` (spec
