@@ -54,6 +54,8 @@ export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (it
 }
 /** O-4 (step 3b): simulations in flight at once per plan (reads are batched separately). */
 export const SIMULATE_CONCURRENCY = 8;
+/** `QuoteKind.BASKET` (ArgusV6Types.sol: `enum QuoteKind { TOKEN, BASKET }`). */
+export const QUOTE_KIND_BASKET = 1;
 export class P9Planner {
     readonly reader: P9Reader;
     readonly store: P9Store;
@@ -214,8 +216,19 @@ export class P9Planner {
         // Symmetric band around the bond tick; the hook publishes the exact width (BOND_NEAR_TICKS).
         if (BigInt(Math.abs(bondTick - refTick)) > (near < 0n ? -near : near))
             return [];
+        // AF-20: a basket's refresh emits one BondPriceUpdated per non-USD constituent and none for the basket, so
+        // its proof names every one of them. A basket of USD constituents only has nothing to refresh.
+        const match: Record<string, string> = { quote: l.quote };
+        if (Number(await this.reader.call<number>('QuoteRegistry', this.addresses.quoteRegistry, 'kind', [l.quote], block)) === QUOTE_KIND_BASKET) {
+            const [constituents] = await this.reader.call<readonly [readonly Address[], readonly bigint[]]>('QuoteRegistry', this.addresses.quoteRegistry, 'basketParts', [l.quote], block);
+            const usd = await Promise.all(constituents.map(c => this.reader.call<boolean>('QuoteRegistry', this.addresses.quoteRegistry, 'isUsd', [c], block)));
+            const priced = [...new Set(constituents.filter((_, i) => !usd[i]).map(c => c.toLowerCase()))];
+            if (priced.length === 0)
+                return [];
+            match.constituents = priced.join(',');
+        }
         this.store.scheduleBondRefresh(l.quote, block + cfg.cadenceBlocks);
-        return [p9Action('refreshBondPrice', this.addresses.quoteRegistry, [l.quote], `registry:refreshBondPrice:${l.quote}`, { quote: l.quote })];
+        return [p9Action('refreshBondPrice', this.addresses.quoteRegistry, [l.quote], `registry:refreshBondPrice:${l.quote}`, match)];
     }
     /** Bounded epoch pages; caller rotates the returned cursor forever so closed epochs remain claimable. */
     async creators(l: Launch, wallet: Address, block: bigint, startEpoch: bigint) {

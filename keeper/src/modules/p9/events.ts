@@ -56,6 +56,8 @@ export function proveAction(input: ProofInput, status: string, logs: readonly Lo
     };
     if ((required[input.action] ?? []).some(k => input.match[k] === undefined))
         throw Error('missing action proof identity');
+    if (input.action === 'refreshBondPrice' && input.match.constituents !== undefined)
+        return proveBasketRefresh(input, logs);
     const rule: Rule = ACTION_EVENTS[input.action];
     const matches: {
         name: string;
@@ -108,6 +110,32 @@ export function proveAction(input: ProofInput, status: string, logs: readonly Lo
     if (matches.some(m => m.name === 'NativeDustSwept' && (m.args.buybackPaid !== true || m.args.teamPaid !== true)))
         return 'deferred';
     return 'proved';
+}
+/**
+ * AF-20 (R2 J5 M-1): `refreshBondPrice(basket)` emits no event naming the basket. It refreshes each non-USD constituent
+ * in turn and emits one `BondPriceUpdated(constituent, …)` per constituent, stopping at the first that fails (the ones
+ * before it keep their new price). So a basket refresh is proved only by an event for EVERY non-USD constituent the
+ * planner read (`match.constituents`, comma-separated); a partial run is 'no-proof'.
+ */
+export function basketConstituents(match: Record<string, unknown>): string[] {
+    const list = typeof match.constituents === 'string' ? match.constituents.split(',').map(c => c.trim().toLowerCase()).filter(Boolean) : [];
+    if (list.length === 0 || list.some(c => !/^0x[0-9a-f]{40}$/.test(c)))
+        throw Error('basket bond refresh proof needs its non-USD constituents');
+    return [...new Set(list)];
+}
+function proveBasketRefresh(input: ProofInput, logs: readonly Log[]): 'proved' | 'no-proof' {
+    const want = basketConstituents(input.match);
+    const seen = new Set<string>();
+    for (const l of logs) {
+        if (l.removed || l.address.toLowerCase() !== input.emitter.toLowerCase())
+            continue;
+        try {
+            const d = decodeEventLog({ abi: [event('QuoteRegistry', 'BondPriceUpdated')], topics: l.topics as [Hex, ...Hex[]], data: l.data, strict: true });
+            seen.add(String((d.args as unknown as { quote: string }).quote).toLowerCase());
+        }
+        catch { /* different topic or malformed log */ }
+    }
+    return want.every(c => seen.has(c)) ? 'proved' : 'no-proof';
 }
 function equal(a: unknown, b: unknown): boolean {
     return typeof a === 'string' && typeof b === 'string'

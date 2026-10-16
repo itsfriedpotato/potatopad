@@ -92,6 +92,14 @@ export function verifyP9(receipt: ReceiptLike, proof: ProofRequirement[], kind: 
         }
         const match = decodeMatch(descriptor);
         const logs = receipt.logs.map((l, i) => ({ l, i })).filter(x => !used.has(x.i) && x.l.data !== undefined);
+        if (descriptor.action === 'refreshBondPrice' && match.constituents !== undefined) {
+            // AF-20: a basket refresh is proved by the receipt's events together, one per constituent, not by one log.
+            const status = proveAction({ action: descriptor.action, emitter: p.address, match }, '0x1', logs.map(({ l }) => ({ address: l.address, topics: l.topics as Hex[], data: l.data as Hex })));
+            details.push({ target: p.target, status });
+            if (status === 'proved')
+                proved.push(p.target);
+            continue;
+        }
         let completed = false;
         for (const { l, i } of logs) {
             const log: Log = { address: l.address, topics: l.topics as Hex[], data: l.data as Hex };
