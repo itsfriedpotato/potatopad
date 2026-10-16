@@ -256,13 +256,17 @@ export class P9Module {
         // from real work, so a silent no-op (included, succeeded, no proving event and no skip reason) would be
         // re-sent every pass. Back off that exact (token, kind) target — at least the group rate window, doubling
         // per repeat up to 1200 blocks — and alert with the target and count. A proved receipt clears the streak.
+        // AF-21 (R2 J5): a receipt carrying a skip reason (CrankSkipped: BUCKET, ROOM, …) is a paid no-op too. The
+        // fallback simulation cannot see the skip either, and ROOM reschedules to the next block, so without this
+        // the same skipped crank was re-sent and paid for every pass.
         if (this.planner.simulator.fallbackActive === true) {
             if (result.verdict === 'proved')
                 this.planner.store.clearNoopBackoff(l.token, action.kind);
-            else if (receipt.status === '0x1' && !hasSkipReason) {
+            else if (receipt.status === '0x1') {
+                const skipReason = hasSkipReason ? (result.details as OutcomeDetail[]).find(x => x.status === 'skipped')!.reason! : null;
                 const count = this.planner.store.recordNoopBackoff(l.token, action.kind, block, this.planner.policy.rateBlocks);
                 raiseAlert(this.planner.store.store, nullLogger, `silent-noop:p9-fallback:${l.token}:${action.kind}`, 'warn',
-                    { token: l.token, kind: action.kind, count, note: 'eth_call fallback active: this target returned a silent no-op on chain; backed off to avoid re-sending it every pass' }, Date.now());
+                    { token: l.token, kind: action.kind, count, skipReason, note: skipReason === null ? 'eth_call fallback active: this target returned a silent no-op on chain; backed off to avoid re-sending it every pass' : 'eth_call fallback active: the executor skipped this crank on chain (CrankSkipped); counted as a no-op and backed off to avoid re-sending it every pass' }, Date.now());
             }
         }
         return result;
