@@ -577,7 +577,11 @@ the port must do:
 ### 3.2 The getLogs split (Appendix B.2; reading of SITE-30/31, OPEN: M)
 
 What it must do (spec §8.5: the official RPC's limits are 10,000 blocks and 20,000 results per call):
-- **Pages** of at most 9,000 blocks (default 2,000), up to the finalized head, with a 32-block reorg margin.
+- **Pages** of at most 9,000 blocks (default 2,000), up to **latest − 32**: the head is the `latest` block number,
+  less a 32-block reorg margin (AF-39, `R2 J6`, `J9`; ruled, a fix). It is not a "finalized" head: PR #144 reads
+  `getBlockNumber()` and stops at `head − REORG_MARGIN`, `REORG_MARGIN = 32n` (`[SITE]
+  ark-web/lib/portal9EventIndexer.ts:30`, `:171-174`), and no `finalized` tag is read. The port keeps latest − 32;
+  call it that in its own docs and status output.
 - **Two queries per page:**
   1. the singletons by address, the **vault included** (it is a singleton, §1.3);
   2. the per-launch parts and baskets **by topic only**.
@@ -659,8 +663,20 @@ independent signing services** (AF-34 (c)). The signer arrangement is settled: t
 
 ### 3.5 DR-S-06: "every Portal 9 event" (Appendix B.5)
 
-- Builder reading, not confirmed by M: spec §8.5's "every Portal 9 event" = the contracts' own events. ERC-20
-  Transfer / Approval and PoolManager Swap / Initialize are not indexed. The CTO monitor reads those itself (DR-S-23).
+- Builder reading, not confirmed by M: spec §8.5's "every Portal 9 event" = the contracts' own events.
+- **Change: index ERC-20 `Transfer` and PoolManager `Swap` for launch tokens and pools** (AF-39 and AF-94, CONFIRMED by
+  M 2026-10-16; DR-S-06 amended). The CTO payee-buy rule (R-CTO-7: a buy delivered to a payee proves the launch is not
+  abandoned, spec v2.30 §3) needs them, and PR #144 does not index them: today the CTO monitor reads them itself
+  (DR-S-23's two array filters). In the port:
+  - `Transfer(address,address,uint256)` from every Portal 9 launch token (the launch's `token`, known from
+    `Launched`), in the per-launch query by topic with the address-chunk fallback (§3.2);
+  - `Swap` from Arc's PoolManager (`0x8366a39CC670B4001A1121B8F6A443A643e40951`, §4), keyed on topic1 = the launch's
+    pool id, for every Portal 9 pool. The PoolManager is one address, so this goes in the singleton query, filtered by
+    the launches' pool ids in chunks;
+  - both under the same page, cap and halt rules as the rest of the index (§3.2), and the CTO monitor reads the index
+    instead of its own filters.
+  - ERC-20 `Approval` and PoolManager `Initialize` stay unindexed.
+  - Arc USDC's double `Transfer` (§3.2) concerns USDC, not launch tokens; it is unaffected.
 - **Change:** the catalogue is "106 pairs over 18 contracts" at a pre-lane-removal source. Regenerate it from the new
   ABIs:
   - the vault's `Locked`, `Released` and `SurplusSwept` in;
