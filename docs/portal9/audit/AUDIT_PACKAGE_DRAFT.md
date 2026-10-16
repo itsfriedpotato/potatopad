@@ -278,3 +278,37 @@ No deploy profile, script or `--libraries` invocation is committed yet (open ite
 - Portal 8 harness port: `HARNESS_PORT_PLAN.md` (the harness is not on this machine).
 - Differential vs Portal 8: `DIFFERENTIAL_PLAN.md` (none written yet).
 - Fork attack suite and Portal 8 replay: P4b/P4c reports on `portal9/p4c-bucket-split`.
+
+## 10. Static analysis: Slither's reentrancy detectors (AF-49, 2026-10-16)
+
+**The gap `R2` reported.** `R2`'s Slither 0.11.6 run (2026-10-15) over the whole build (533 contracts: `src/`, the
+tests, the scripts and the libraries) could not run the reentrancy detectors: their analysis exceeded Python's recursion
+limit. Its curated run of the 28 other detectors gave 125 results, none a real defect (`P9_AUDIT_FINAL_CHANGES.md` §6).
+Row AF-49 (CONFIRMED by M, 2026-10-16): run them alone, with a raised recursion limit or per contract on `src/`.
+
+**Run (session (al), on `portal9/audit-final-1`; `src/` byte-identical to the audit tag `portal9-audit-2026-10-14`).**
+Slither 0.11.6 (Python 3.12 venv), crytic-compile on a scratch Foundry project holding only `src/` and `lib/` (symlinks),
+with the line's compiler settings (solc 0.8.26, via-IR, optimizer 200, cancun, the eight remappings of
+`contracts-portal9/foundry.toml`). The `src/` build alone takes 16 s and 0.44 GB: the full build's 31.5 GB comes from the
+tests. Command (from the scratch project, after `forge build`):
+
+```bash
+slither . --foundry-ignore-compile --exclude-dependencies \
+  --detect reentrancy-eth,reentrancy-no-eth,reentrancy-benign,reentrancy-events,reentrancy-unlimited-gas,reentrancy-balance
+```
+
+**Result: the detectors run to completion at Python's DEFAULT recursion limit** once the test tree is out of the build
+(154 contracts, 6 detectors, 4.7 s, 0.62 GB). The recursion problem is in the test contracts, which are out of the audit
+scope; no raised limit was needed. 27 results, 0 real defects:
+
+| Detector | Impact | n | Where | Why none is a defect |
+|---|---|---|---|---|
+| `reentrancy-no-eth` | Medium | 5 | `FeeRouter._unwrap`, `LaneExecutor.crank`, `CreatorRegistry.ctoApply`, `CreatorRegistry.reassignIdentity`, `Portal.launchWithPermit` | Three sit under `nonReentrant` (`_unwrap` is reached only from `FeeRouter.redeem` / `distribute`; `crank`; `launchWithPermit`). `ctoApply` is callable only by the TakeoverDesk inside its `onlySafe nonReentrant` `approve`; `reassignIdentity` only by IdentityClaims (the Safe's `reassign`). Every external callee is a line contract (the line's basket, escrow, locker, PoolManager, factories, vault), and the escrow's fund movers are themselves `nonReentrant` (R-ESC-8) |
+| `reentrancy-benign` | Low | 10 | `Portal._execute` / `launch`, `FeeRouter._unwrap`, `IdentityClaims.reassign` / `_payAll`, `TaxHook.afterSwap`, `LaneExecutor._executeBuy` / `_executeLiquidity`, `CreatorRegistry.ctoApply`, `Escrow._claimDividends` | State written after a call to a line contract (or, in `launch`, after pulling USDC from the launcher), inside the guarded or single-caller paths above |
+| `reentrancy-events` | Low | 12 | `CreatorRegistry` (seven paths), `IdentityClaims._payAll`, `BasketFactory.create`, `Locker.increaseLiquidity`, `TaxHook._book` / `afterSwap` | An event emitted after a call to a line contract; ordering only |
+
+**For the external auditor.** Reentrancy is the one class the static pass had skipped; it is now covered on `src/`. The
+dynamic evidence stays as before: the vault's guard is exercised by `R2`'s vault adversarial test ("re-entrant deposit
+stopped only by the guard") and by `test/vault/ArgusV6VestingVault.t.sol::test_reentrantToken_lockInsideLockIsRefused`.
+The JSON output is not committed (it embeds local paths); the command above regenerates it. A run over the whole build
+(tests included) with a raised limit was not attempted here: this machine has 16 GB, and the full build-info is 1.8 GB.

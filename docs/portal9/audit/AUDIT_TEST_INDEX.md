@@ -1196,3 +1196,44 @@ and KILLED (`tools/mutate` lists `ra-t5-*`, `pymutate` lists `deploytools-ra`, `
 | RA-T-5 | `test/deploy/CanaryDevLock.t.sol::test_RA_T_5_otherLocksOfCountsOnlyTheCanaryToken` | unit (no fork) | `forge test --match-path test/deploy/CanaryDevLock.t.sol --match-test '^test_RA_T_5_otherLocksOfCountsOnlyTheCanaryToken\('` | mutant OL1 (killed alone) | 618640bb [AI-ra] | _otherLocksOf counts only the canary token's locks for the Safe |
 | RA-T-5 | `test/vault/ArgusV6VestingVaultInvariant.t.sol::test_RA_T_5_theAdversarialPathsRun` | unit (no fork) | `forge test --match-path test/vault/ArgusV6VestingVaultInvariant.t.sol --match-test '^test_RA_T_5_theAdversarialPathsRun\('` | mutant FZ1 (killed alone) | 618640bb [AI-ra] | a fixed run: a frozen release, batch and sweep each refused (frozenRefusals 3), the fee-on-transfer delta credited, every lock paid, V-1..V-4 hold |
 | RA-T-5 | `test/vault/ArgusV6VestingVaultInvariant.t.sol::invariant_R2_C_3_adversarialTokensKeepV1toV4` | invariant | `forge test --match-path test/vault/ArgusV6VestingVaultInvariant.t.sol --match-test '^invariant_R2_C_3_adversarialTokensKeepV1toV4\('` | mutant RM1 (killed alone) | 618640bb [AI-ra] | V-4 for releaseMany from measured per-token debits and per-beneficiary credits (was releasable, the vault's own account) |
+
+## 22. P9 audit final changes, run A: build and tests (2026-10-16)
+
+<a id="af-run-a"></a>Rows AF-41…AF-44 of [`P9_AUDIT_FINAL_CHANGES.md`](P9_AUDIT_FINAL_CHANGES.md) (`R2 J7`, `R2 runs`),
+on `portal9/audit-final-1` (session (al)). No `src/` change. Evidence: **[AL-u]** green alone at `963890e6`; **[AL]** `make test`
+at `963890e6`: 69 suites, 663 / 663; **[AL-ci]** `FOUNDRY_PROFILE=ci`, `invariant_I_15_bondNeverFalse` alone: 512 × 500,
+256,000 calls, 0 reverts, every run's AF-42 check held; **[AL-red]** the AF-41 regression run with the handler's new
+`_recordOpenTicks` calls commented out: `[FAIL: I-15: the correct latch is not counted as false: 1 != 0]`; **[AL-py]**
+`make pytests` at `963890e6` (check-reqs-tests 18). The 10:90 rows are fork tests: compiled, **not run** in (al) (no
+`ARC_RPC_URL` on that machine). **10 rows.**
+
+| ID | Test | Kind | Run (from `contracts-portal9/`) | Fails on | Passes on | Source |
+|---|---|---|---|---|---|---|
+| AF-41 | `test/fullline/ArgusV6FullLineInvariant.t.sol::test_I15_zapBeforeSwapInBlock_AF41` | regression (`isolate`) | `forge test --match-path test/fullline/ArgusV6FullLineInvariant.t.sol --match-test '^test_I15_zapBeforeSwapInBlock_AF41\('` | the handler before the fix [AL-red] | 963890e6 [AL-u]; 963890e6 [AL] | `R2 runs`: I-15 failed at 512 × 500, a harness artefact; rebuilt from its description |
+| AF-42 | `test/fullline/ArgusV6FullLineInvariant.t.sol::afterInvariant` | invariant hook (every run) | `FOUNDRY_PROFILE=ci forge test --match-path test/fullline/ArgusV6FullLineInvariant.t.sol` | not run on a pre-fix commit (no `zapCalls`) | 963890e6 [AL-ci] | `R2 J7`: "nothing asserts it ran"; a run of >= 450 calls must call the Zap |
+| AF-43 | `test/fullline/ArgusV6BondWriteBand.t.sol::test_F1_bondWriteNeverRevertsAnyStipend` | regression (gas band, `isolate`) | `forge test --match-path test/fullline/ArgusV6BondWriteBand.t.sol --match-test '^test_F1_bondWriteNeverRevertsAnyStipend\('` | not run on a pre-fix commit (written for the 204,000 reserve) | 963890e6 [AL-u]; 963890e6 [AL] | RV1 §5 "Missing tests": F1; lowest passing 235,005, level written and bond latched from 537,505, 321 limits |
+| AF-43 | `test/fullline/ArgusV6BondWriteBand.t.sol::test_F1_bondWriteNeverRevertsAnyStipend_registryUsesItAll` | regression (gas band, `isolate`) | `forge test --match-path test/fullline/ArgusV6BondWriteBand.t.sol --match-test '^test_F1_bondWriteNeverRevertsAnyStipend_registryUsesItAll\('` | not run on a pre-fix commit | 963890e6 [AL-u]; 963890e6 [AL] | the registry burns its stipend after a real read: level written from 545,005, latch from 997,505, no revert at any limit |
+| AF-43 | `test/p4b/fork/ArgusV6P4bAttacks.t.sol::test_fairness_buyLiq_10_90_quiet` | fork regression | `ARC_RPC_URL=… forge test --match-path test/p4b/fork/ArgusV6P4bAttacks.t.sol --match-test '^test_fairness_buyLiq_10_90_quiet\(' --threads 1` | not run (new) | 963890e6 (compiled; not run in (al)) | the round-1 review's 10:90 fairness case |
+| AF-43 | `test/p4b/fork/ArgusV6P4bAttacks.t.sol::test_fairness_buyLiq_10_90_lightSeller` | fork regression | `ARC_RPC_URL=… forge test --match-path test/p4b/fork/ArgusV6P4bAttacks.t.sol --match-test '^test_fairness_buyLiq_10_90_lightSeller\(' --threads 1` | not run (new) | 963890e6 (compiled; not run in (al)) | as above |
+| AF-43 | `test/p4b/fork/ArgusV6P4bAttacks.t.sol::test_fairness_buyLiq_10_90_heavySeller` | fork regression | `ARC_RPC_URL=… forge test --match-path test/p4b/fork/ArgusV6P4bAttacks.t.sol --match-test '^test_fairness_buyLiq_10_90_heavySeller\(' --threads 1` | not run (new) | 963890e6 (compiled; not run in (al)) | as above |
+| AF-44 | `../tools/check-reqs-tests/test_check_reqs.py::AmendedNeedsADatedTest.test_a_text_change_from_v2_29_on_is_an_amendment` | python unit | `python3 -m unittest discover -s ../tools/check-reqs-tests -p 'test_*.py'` | not run on a pre-fix commit (no `amendments`) | 963890e6 [AL-py] | `R2 J7` (CONFIRMED 2026-10-16) |
+| AF-44 | `../tools/check-reqs-tests/test_check_reqs.py::AmendedNeedsADatedTest.test_a_citation_is_dated_by_the_highest_version_its_block_names` | python unit | as above | not run on a pre-fix commit | 963890e6 [AL-py] | as above |
+| AF-44 | `../tools/check-reqs-tests/test_check_reqs.py::AmendedNeedsADatedTest.test_only_a_test_dated_at_or_after_the_amendment_passes` | python unit | as above | not run on a pre-fix commit | 963890e6 [AL-py] | as above |
+
+**The round-1 review's tests, mapped (AF-43; RV1 §5, [`RECONCILE_1008.md`](RECONCILE_1008.md) §2).** `R2 J7` counts
+three moot and four with equivalents; the full mapping, by RV1's own bullets:
+
+| RV1 §5 bullet | Status | Test |
+|---|---|---|
+| vaults with no code | **moot** (the executor's lock-vault call was deleted with the lock lane, `077f682`) | — |
+| vaults with a wrong ABI | **moot** (same) | — |
+| vaults that return tokens | **moot** (same) | — |
+| F1 `test_F1_bondWriteNeverRevertsAnyStipend` | **added** (this section) | `test/fullline/ArgusV6BondWriteBand.t.sol` (2) |
+| fairness at other allocations ("only at the default allocation") | 60:40, 70:30, 90:10 built by (ab); **10:90 added** (this section) | `test/p4b/fork/ArgusV6P4bAttacks.t.sol::test_fairness_buyLiq_*` |
+| a gas-limit sweep of a refresh-due swap | **equivalent** | `test/fullline/fork/BondLatchGasSweep.t.sol::test_fork_BondLatchGasSweep_urEurcBuy` / `_urEurcSell` |
+| v4 band denial | **equivalent** (closest; the denial itself is an accepted risk) | `test/p1a/fork/ArgusV6PricingFork.t.sol::test_fork_R_QR_3_twoPoolsOutOfBandRefused` |
+| end-to-end compromised-signer recovery (I4) | **equivalent** | `test/p3/ArgusV6IdentityClaims.t.sol::test_R_ID_3_compromisedServiceRecovery` |
+| cross-token and cross-chain `heartbeatBySig` | **equivalent** | `test/p2a/ArgusV6CreatorRegistry.t.sol::test_R_CR_7_heartbeatBySigCrossTokenAndCrossChain` |
+| Arc's v4 protocol fee = 0 | built (`test_fork_v4ProtocolFee`); the premise no longer holds (the fee is live, C9) | `test/p1d/fork/ArgusV6P1dFork.t.sol::test_fork_v4ProtocolFee` |
+| the permanent non-payee block (I3) | built | `test/p2b/ArgusV6TakeoverDesk.t.sol::test_I3_nonPayeeCreatorOfRecordBlocksTakeover` |
+| the reserved-address sweep | built | `test/fullline/ArgusV6ReservedSweep.t.sol` (3) |
