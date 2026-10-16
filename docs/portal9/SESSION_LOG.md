@@ -1379,3 +1379,12 @@ Earlier entries are in the root `SESSION_LOG.md` (frozen after `97536097`; never
   that page, plus "no `src/` changes unless needed"). Rows AF-01…AF-98, each with a status (RULED, PROPOSED, OPEN,
   INPUT, WAITING). D-1 (keeper bond refresh at deploy) is OPEN at M's request.
 - **Not done here:** every row. A later code run implements the RULED and CONFIRMED rows (the file's §7).
+
+## 2026-10-16 (ak-2) — P9 audit final changes: scope final (docs only)
+
+- **Branch:** `portal9/audit-final-changes` (from `cfd928f6`). The tag is not moved.
+- **Commits:** `R2`'s completed runs folded in (§6; AF-45 closed; AF-17, AF-49 added), then this entry's commit: M's
+  2026-10-16 rulings — the scope is final (`R2` as updated 2026-10-15 22:22 UTC is the last input), bond refresh off
+  (D-1), every PROPOSED row CONFIRMED as written, deploy inputs come last, the external audit follows the code. Only
+  `docs/portal9/audit/P9_AUDIT_FINAL_CHANGES.md` and this log. No `src/`, `script/`, `tools/`, test or deploy-config
+  change. Untouched: the root `SESSION_LOG.md`.

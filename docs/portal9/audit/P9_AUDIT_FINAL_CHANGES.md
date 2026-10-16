@@ -6,18 +6,19 @@ line. Read it as the final spec with the new and changed parts pulled to the fro
 everything that does not change. The per-run audit history stays in [`AUDIT_CHANGELOG.md`](AUDIT_CHANGELOG.md), and
 this file does not replace it.
 
-**Started:** 2026-10-15, by Argus (M). **Status:** open. `R2`'s test runs are complete (2026-10-15 22:22 UTC, §6); the external audit is still
-to come, and the last update happens once it reports.
+**Started:** 2026-10-15, by Argus (M). **Status: scope final** (M, 2026-10-16). `R2` as updated 2026-10-15 22:22 UTC is
+the last input, every decision is settled (§2), and the code runs start. The external audit follows the code; M
+manages it (§6).
 
 ## Contents
 
 - [0. Baseline and sources](#0-baseline-and-sources)
 - [1. The finished line, in one page](#1-the-finished-line-in-one-page)
-- [2. Decisions waiting on M](#2-decisions-waiting-on-m)
+- [2. Decisions (settled 2026-10-16)](#2-decisions-settled-2026-10-16)
 - [3. Rulings ledger](#3-rulings-ledger)
 - [4. Changes from current to final, by area](#4-changes-from-current-to-final-by-area)
-- [5. The builder defaults and the dev team's open items: proposed decisions](#5-the-builder-defaults-and-the-dev-teams-open-items-proposed-decisions)
-- [6. Waiting on the full audit](#6-waiting-on-the-full-audit)
+- [5. The builder defaults and the dev team's open items: decisions](#5-the-builder-defaults-and-the-dev-teams-open-items-decisions)
+- [6. Test results and the external audit](#6-test-results-and-the-external-audit)
 - [7. How a code run uses this file](#7-how-a-code-run-uses-this-file)
 - [8. Change log of this file](#8-change-log-of-this-file)
 
@@ -51,9 +52,10 @@ to come, and the last update happens once it reports.
 
 **Standing rules.**
 
-1. **No `src/` changes unless the audit shows they are needed** (M, 2026-10-15). Every row below is tests, scripts,
-   tooling, keeper, site spec, config or docs. If the full audit requires a contract change, it gets its own row in §6
-   with the reason, and the audit tag stops matching from that commit on.
+1. **No `src/` changes** (M, 2026-10-15: "no changes unless needed"). Every row below is tests, scripts, tooling,
+   keeper, site spec, config or docs. If a row can't be done without a contract change, the run stops that row and
+   reports it; a contract change gets its own row with the reason, and the audit tag stops matching from that commit
+   on.
 2. **Official Arc endpoints only, and the product name is "Argus"** (standing rules restated in `R2 J1`, S1–S4).
 3. **Never edit the root `SESSION_LOG.md`.** Log runs in `docs/portal9/SESSION_LOG.md` (`CLAUDE.md`).
 
@@ -64,9 +66,9 @@ to come, and the last update happens once it reports.
 | **RULED** | M ruled it, with the date | Yes |
 | **CONFIRMED** | Was PROPOSED; M confirmed it, with the date | Yes |
 | **PROPOSED** | The dev team's proposed decision and reason, for M to confirm | No. It is skipped until CONFIRMED |
-| **OPEN** | Needs M's decision; both sides are in §2 | No |
-| **INPUT** | Needs a value from Potato, M or Andrew (an address, a file) | Only the parts that don't need the value |
-| **WAITING** | Waiting on the full audit (§6) | No |
+| **OPEN** | Needs M's decision (none left since 2026-10-16) | No |
+| **INPUT** | Needs a value from Potato, M or Andrew (an address, a file); added last, at deploy prep (M, 2026-10-16) | Only the parts that don't need the value |
+| **WAITING** | Waiting on the external audit, which follows the code (§6) | No |
 | **DONE** | Done, with the commit | — |
 | **CLOSED** | No change needed, with the evidence | — |
 
@@ -85,7 +87,8 @@ hand-off.
 - **Day-1 price routes.** EURC and ARGUS each price from one TWAP pool, with no v4 cross-check (PRICE-1). This is now
   recorded as M's ruling of 2026-10-15, and the single-source risk is in §15 with its figures (AF-02).
 - **Bond badge.** It latches on the next read-capable swap. With the 204,000 reserve, about 11.4% of swaps can read.
-  Whether the keeper's bond refresh is on at deploy is **OPEN** (§2, D-1).
+  The keeper's bond refresh stays **off** at deploy (M, 2026-10-16; §2 D-1); it can be switched on later with no
+  redeploy.
 - **Deploy day.**
   - The USDC canary trade and canary crank run from the keeper's driver, not forge.
   - A freshness-extension procedure covers a deploy that runs past 170,000 blocks.
@@ -130,9 +133,15 @@ hand-off.
 
 ---
 
-## 2. Decisions waiting on M
+## 2. Decisions (settled 2026-10-16)
 
-### D-1 · Keeper bond refresh at deploy: on or off? (OPEN)
+M, 2026-10-16: "the most recent handoff and artifact is going to be the final answer." So `R2`'s rulings stand as
+written (D-1, D-2), and every PROPOSED row is CONFIRMED as written (D-3).
+
+### D-1 · Keeper bond refresh at deploy: off (RULED, M, 2026-10-16)
+
+**Ruling: off.** `R2 J3`'s ruling stands: the longer lag is accepted. The analysis below is kept for the record;
+the switch can be turned on later with no redeploy.
 
 **Background (`R2 J3`).**
 
@@ -174,7 +183,7 @@ with `cadenceBlocks` from 1 to 119 (default 100); keeper `HANDOFF.md` Day-one D1
 | Spec text | I-15 and §15 restated with the lag numbers (AF-73) | I-15 and §15 restated: latches on the first swap while the keeper runs, otherwise as "off" |
 | Reversible? | Yes: the switch is config, so it can go on any time, no redeploy | Yes: it can go off any time |
 
-**Recommendation: on, at 100 blocks.**
+**The dev team's recommendation (2026-10-15, not taken): on, at 100 blocks.**
 
 - The round-1 acceptance (I7) rested on 75.6% of swaps reading, and that number no longer holds.
 - The bonded badge is the moment creators and traders watch for. Minutes of lag on most pools at launch is a visible
@@ -182,24 +191,23 @@ with `cadenceBlocks` from 1 to 119 (default 100); keeper `HANDOFF.md` Day-one D1
 - No funds are at risk either way, so if you value the smaller deploy-day surface more, keeping it off is defensible
   and can be reversed later.
 
-**Your call:** on (cadence 100) or off.
+**M's ruling (2026-10-16): off**, per `R2 J3`.
 
-### D-2 · Confirm the four rulings recorded on `R2`'s page (RULED as written; reasons for review)
+### D-2 · The four rulings recorded on `R2`'s page (RULED; confirmed by M, 2026-10-16)
 
-`R2` records these as your rulings of 2026-10-15. This file treats them as RULED. If any isn't yours, change its row
-before the next code run.
+`R2` records these as M's rulings of 2026-10-15; M confirmed all four on 2026-10-16.
 
 | # | Ruling | Why keep it | What it costs, or what would make you change it |
 |---|---|---|---|
 | 1 | **Identity signers held independently** (2-of-3, separate services), not option A (`R2 J1` I4) | Under option A, one compromised service holds two keys and can sign a claim for every identity to any recipient. Claims are immediate and unlimited (up to 50 tokens per claim), and no monitor ships at launch (RV1 D3). Independent services make 2-of-3 mean two breaches, not one. It needs no redeploy (`setSignerSet`). | Running three services instead of two, and a slower claim path. Potato must name the services and supply the keys (AF-01 is INPUT for the addresses). |
-| 2 | **PRICE-1 confirmed:** EURC and ARGUS each price from one TWAP, no v4 cross-check (`R2 J2`) | The cross-check let anyone block EURC and ARGUS launches for a while by pushing the v4 pool off the TWAP (RV1 §6). That griefing is free and repeatable. Config only, no bytecode; the Safe can restore a two-pool route later (`setPricePools`). | Each quote has one price source. EURC's pool sits at 1.32× its liquidity floor; moving the ARGUS pool 5% costs about $3,289 at the floor (`R2 J2`). A manipulated TWAP sets start caps and bond levels for every launch on that quote, and nothing on chain catches it. The proposed off-chain guard is AF-29: the keeper alerts on TWAP-versus-spot deviation, with no bytecode change. |
+| 2 | **PRICE-1 confirmed:** EURC and ARGUS each price from one TWAP, no v4 cross-check (`R2 J2`) | The cross-check let anyone block EURC and ARGUS launches for a while by pushing the v4 pool off the TWAP (RV1 §6). That griefing is free and repeatable. Config only, no bytecode; the Safe can restore a two-pool route later (`setPricePools`). | Each quote has one price source. EURC's pool sits at 1.32× its liquidity floor; moving the ARGUS pool 5% costs about $3,289 at the floor (`R2 J2`). A manipulated TWAP sets start caps and bond levels for every launch on that quote, and nothing on chain catches it. The off-chain guard is AF-29 (CONFIRMED): the keeper alerts on TWAP-versus-spot deviation, with no bytecode change. |
 | 3 | **Fix all four deploy-day steps, plus the two stale lines, before deploy** (`R2 J4`) | As written, those steps cannot run (`R2`'s `Review2DeployFreshness` test reproduced two of them). | None. This is a fix, not a trade-off. |
-| 4 | **Bond lag accepted, refresh off** (`R2 J3`) | See D-1 | See D-1. This is the one I'd change. |
+| 4 | **Bond lag accepted, refresh off** (`R2 J3`) | See D-1 | See D-1. Ruled off (M, 2026-10-16). |
 
-### D-3 · Proposed decisions for the dev team's items
+### D-3 · The dev team's decisions (CONFIRMED, M, 2026-10-16)
 
-Every **PROPOSED** row in §4 and §5 needs your yes or no. Each row carries its reason. The fastest path is a
-one-line answer per row ID ("AF-29 yes, AF-36 no").
+M confirmed every row that was PROPOSED in §4 and §5 as written: AF-16, AF-24, AF-25, AF-27, AF-29, AF-34, the
+AF-35 defaults, AF-36, the AF-39 indexing, AF-44, AF-49, AF-60…AF-63 and AF-90…AF-98. Each keeps its reason.
 
 ---
 
@@ -241,18 +249,19 @@ Notes:
 - **S2–S4 and K3** have "no text anywhere (M to supply)" (spec v2.30 §0.22 C8). This file takes `R2 J5` and `R2 J6`
   as their content, and S1 is "the three off-chain monitors" (§0.22 C8).
 
-### 3.2 M's rulings of 2026-10-15
+### 3.2 M's rulings of 2026-10-15 and 2026-10-16
 
 | # | Ruling | Source | Status | Rows |
 |---|---|---|---|---|
 | 1 | Identity signers are independent; every missing 2026-10-08 ruling goes into the repo (§3.1) | `R2 J1` | RULED | AF-01, AF-70…AF-78 |
 | 2 | PRICE-1 confirmed; record it with this date; add the single-source risk and both figures to §15 | `R2 J2` | RULED | AF-02 |
-| 3 | Accept the longer bond lag; the keeper's refresh stays off; restate I-15 and §15; the basket refresh bug is fixed regardless | `R2 J3` | **OPEN** again (M asked for both cases on 2026-10-15; §2 D-1) | D-1, AF-20, AF-73 |
+| 3 | Accept the longer bond lag; the keeper's refresh stays off; restate I-15 and §15; the basket refresh bug is fixed regardless | `R2 J3` | RULED (reopened 2026-10-15; reaffirmed by M, 2026-10-16: off) | D-1, AF-03, AF-20, AF-73 |
 | 4 | Fix all four deploy-day steps plus the two stale lines before the deploy | `R2 J4` | RULED | AF-10…AF-15, AF-71 |
-| 5 | The four contract Lows go to the dev team: decide each and record the reason | `R2 J8` | RULED (how they're handled); each Low is PROPOSED | AF-60…AF-63 |
-| 6 | Keeper, site spec, audit record and CI items go to the dev team (owner informed) | `R2 J5`–`J7` | RULED (who); each item PROPOSED unless it is a plain fix | §4 |
+| 5 | The four contract Lows go to the dev team: decide each and record the reason | `R2 J8` | RULED; each Low's decision CONFIRMED 2026-10-16 | AF-60…AF-63 |
+| 6 | Keeper, site spec, audit record and CI items go to the dev team (owner informed) | `R2 J5`–`J7` | RULED; each decision CONFIRMED 2026-10-16 | §4 |
 | 7 | Spec and hand-off text corrections: apply at the next spec bump | `R2 J9` | RULED | AF-70…AF-82 |
-| 8 | No `src/` changes unless the audit shows they are needed | M, in chat, 2026-10-15 | RULED | §0 rule 1 |
+| 8 | No `src/` changes unless needed | M, in chat, 2026-10-15 | RULED | §0 rule 1 |
+| 9 | Scope final: `R2` (as updated 2026-10-15 22:22 UTC) is the last input; bond refresh off; every PROPOSED row CONFIRMED as written; signer addresses and the other deploy inputs come last (plug and play); the external audit follows the code and M manages it | M, in chat, 2026-10-16 | RULED | §2, §6, §7 |
 
 ---
 
@@ -265,9 +274,9 @@ plain corrections with no decision in them; they are RULED under 2026-10-15 ruli
 
 | ID | Current → final | Files | Source | Status |
 |---|---|---|---|---|
-| AF-01 | **Identity signers.** Option A (one service holds 2 of 3 keys; the third is cold) → **three independent signing services, 2-of-3**. Register: DR-OPS-01 rewritten; DR-D-08 updated, so the check that the hot keys are not Safe owners now covers all three; a new DR-OPS entry records the 2026-10-15 ruling. Fill `identityColdSigner` (now `null`) and `identitySigners` in the deploy config (the anvil config takes test keys). | `docs/portal9/deploy/portal9-deploy-config.json` (`:149`, `:785`), `portal9-deploy-config.anvil.json` (`:158`, `:638`), register | `R2 J1` I4 | RULED · **INPUT** (Potato: the three service addresses) |
+| AF-01 | **Identity signers.** Option A (one service holds 2 of 3 keys; the third is cold) → **three independent signing services, 2-of-3**. Register: DR-OPS-01 rewritten; DR-D-08 updated, so the check that the hot keys are not Safe owners now covers all three; a new DR-OPS entry records the 2026-10-15 ruling. Fill `identityColdSigner` (now `null`) and `identitySigners` in the deploy config (the anvil config takes test keys). | `docs/portal9/deploy/portal9-deploy-config.json` (`:149`, `:785`), `portal9-deploy-config.anvil.json` (`:158`, `:638`), register | `R2 J1` I4 | RULED · **INPUT** (Potato: the three service addresses, added last; the preflight refuses until `line.identitySigners.signers` holds three addresses and `identityColdSigner` is one of them, `tools/deploy-config/preflight.py:249-326`) |
 | AF-02 | **PRICE-1.** DR-C-60 cites "M, 2026-10-08", which `R2 J2` says was never ruled that day → **DR-C-60 records M's ruling of 2026-10-15**. Spec §15 gains "Single price source for EURC and ARGUS" with the figures (EURC pool at 1.32× its liquidity floor; moving ARGUS's pool 5% costs about $3,289 at the floor) and AF-29's off-chain guard if confirmed. No config change: both already price from one TWAP with band 0 (`R2` cites `script/Portal9ArcConstants.sol:122`, `:125`; DR-C-60: price pools 9 → 7). | register DR-C-60, spec §15, §0.23 | `R2 J2` | RULED |
-| AF-03 | **Bond refresh at deploy.** Off (DR-K-10, Q-19) → per §2 D-1. If on: p9 module YAML `params.bondRefresh: { enabled: true, cadenceBlocks: 100 }` in the deploy's keeper config, DR-K-10 updated, Q-19 answered. | keeper config, register DR-K-10, `handoff/OPEN_QUESTIONS_FOR_POTATO.md` Q-19 | `R2 J3` | **OPEN** |
+| AF-03 | **Bond refresh at deploy.** Off as a builder default (DR-K-10, Q-19 "our default") → **off by M's ruling (2026-10-16)**: DR-K-10 records the ruling and the accepted lag; Q-19 answered "Off (M, 2026-10-16)"; the deploy's p9 module YAML leaves `params.bondRefresh` absent or `enabled: false`. | register DR-K-10, `handoff/OPEN_QUESTIONS_FOR_POTATO.md` Q-19 | `R2 J3`; §2 D-1 | RULED |
 
 ### 4.2 Deploy day: runbook, scripts and tooling (`R2 J4`; ruled "fix all")
 
@@ -279,8 +288,7 @@ plain corrections with no decision in them; they are RULED under 2026-10-15 ruli
 | AF-13 | **Paid RPC URL in argv** in both tools and every runbook command → **the `arc` alias** (`contracts-portal9/foundry.toml:88`: `arc = "${ARC_RPC_URL}"`) everywhere; no URL is ever printed. **Also:** `ARC_RPC_URL` is trusted whatever its host → it must be an official Arc host or the paid node's host pinned in the config, otherwise the tool refuses. Remove the thirdweb and drpc comment lines at `foundry.toml:84-87`. | `tools/portal9-deploy`, `tools/portal9-broadcast`, `tools/deploy-config/rpc.py`, runbook commands, `foundry.toml` | `R2 J4`; standing rule | RULED |
 | AF-14 | **Runbook §8.** The "After stage B, before bundle 1" row says `launchesPaused = false` → launches are **paused from construction**; the row and its recovery are restated. | runbook §8 | `R2 J4`, `R2 J9` | RULED |
 | AF-15 | **The deploy's own tests** for AF-10…AF-14: the freshness gate refuses at 170,001 blocks and passes after an extension; no runbook command contains `http`. | `tools/deploy-config/test_*.py`, `test/` | from AF-10…AF-14 | RULED |
-| AF-16 | **Substituted Safe bundle (DR-D-39).** `verify_batch` accepts timing-dependent fields within (0, 2 × live seed] for `maxSeedQuote` and (0, 1.5 × $50 at the live price] for the dev-lock opening buy, so a substituted bundle inside those ranges passes → **proposed: tighten both to 1.10× the live value**, print the live values on the anchor sheet for the signers to compare out of band, and keep the 7-day deadline bound. Reason: the ranges exist for price movement between building and signing, and a few minutes of drift rarely exceeds 10%; if it does, AF-12's rebuild covers it. | `tools/deploy-config/verify_batch.py`, DR-D-39 | `R2 J7` | PROPOSED |
-
+| AF-16 | **Substituted Safe bundle (DR-D-39).** `verify_batch` accepts timing-dependent fields within (0, 2 × live seed] for `maxSeedQuote` and (0, 1.5 × $50 at the live price] for the dev-lock opening buy, so a substituted bundle inside those ranges passes → **proposed: tighten both to 1.10× the live value**, print the live values on the anchor sheet for the signers to compare out of band, and keep the 7-day deadline bound. Reason: the ranges exist for price movement between building and signing, and a few minutes of drift rarely exceeds 10%; if it does, AF-12's rebuild covers it. | `tools/deploy-config/verify_batch.py`, DR-D-39 | `R2 J7` | CONFIRMED (2026-10-16) |
 | AF-17 | **Rehearsal script on Linux.** `tools/portal9-rehearsal` assumes macOS's `TMPDIR` (unset on Linux, so `R2`'s first run stopped at stage A), and a second run in the same checkout refuses until the previous Safe-state file is removed → **default `TMPDIR` when unset, and a `--fresh` flag (or a clear refusal message naming the file)** so a re-run works. | `tools/portal9-rehearsal` | `R2 runs` (2026-10-15) | RULED (fix; I9 tooling) |
 
 ### 4.3 Keeper (`R2 J5`; `f2c99fbc`)
@@ -291,12 +299,12 @@ plain corrections with no decision in them; they are RULED under 2026-10-15 ruli
 | AF-21 | **Degraded mode pays for skipped cranks.** On `eth_call`, a crank the executor would skip (BUCKET or ROOM) is sent anyway, because the no-op backoff ignores receipts that carry a skip reason → **receipts with a skip reason count as no-ops for the backoff.** | keeper crank backoff | `R2 J5` | RULED (fix) |
 | AF-22 | **Silent holder-gate stop.** With the holder policy's `p9` true and `send.json` holders off, no Portal 9 dividend push is sent and nothing alerts → **the keeper refuses that combination at startup** (and on a config reload), with a critical alert. | keeper holder policy, `send.json` validation | `R2 J5` | RULED (fix) |
 | AF-23 | **Under-funded lane band.** A lane funded between one send and floor-plus-one-send stays under-funded with no alert → **a warning in that band**, repeated like wallet-low. | keeper funding monitor | `R2 J5` | RULED (fix) |
-| AF-24 | **Monitor-only keeper without a webhook.** It runs, and its alerts go nowhere; D-1's last sentence ("Argus monitors…") holds only under five operating conditions the code does not require together → **every mode refuses to start without a valid webhook** (a sending crank already does, G-8), and the five conditions go into the handoff check, which fails if any is missing. | keeper startup, `scripts/handoff-check.ts`, `DISCLOSURES.md` D-1 | `R2 J5` | PROPOSED — reason: the disclosure promises monitoring, so the code should guarantee its preconditions rather than the text hedging them |
-| AF-25 | **K2: Portal 8 failover at cutover.** "Team decision" in the runbook, the hand-off and DR-K-10, with no preflight → **proposed: the new keeper's Portal 8 failover crank is on at cutover, and a cutover preflight refuses to mark the old keeper stoppable until the new keeper reports the P8 module live (not `module-gated`) for a full pass.** Reason: stopping the old keeper with the failover off leaves Portal 8 launches uncranked with no alert (RV1 §4, I10 cutover). | keeper cutover preflight, runbook, DR-K-10 | `R2 J5`; K2 | PROPOSED |
+| AF-24 | **Monitor-only keeper without a webhook.** It runs, and its alerts go nowhere; disclosure D-1's last sentence ("Argus monitors…") holds only under five operating conditions the code does not require together → **every mode refuses to start without a valid webhook** (a sending crank already does, G-8), and the five conditions go into the handoff check, which fails if any is missing. | keeper startup, `scripts/handoff-check.ts`, `DISCLOSURES.md` D-1 | `R2 J5` | CONFIRMED (2026-10-16) — reason: the disclosure promises monitoring, so the code should guarantee its preconditions rather than the text hedging them |
+| AF-25 | **K2: Portal 8 failover at cutover.** "Team decision" in the runbook, the hand-off and DR-K-10, with no preflight → **proposed: the new keeper's Portal 8 failover crank is on at cutover, and a cutover preflight refuses to mark the old keeper stoppable until the new keeper reports the P8 module live (not `module-gated`) for a full pass.** Reason: stopping the old keeper with the failover off leaves Portal 8 launches uncranked with no alert (RV1 §4, I10 cutover). | keeper cutover preflight, runbook, DR-K-10 | `R2 J5`; K2 | CONFIRMED (2026-10-16) |
 | AF-26 | **K3: keeper endpoints.** `keeper.env.example`, `probe.ts` and `finality-probe.ts` are byte-identical to round 1 (thirdweb, arc-scan.org, arc.drpc.org; URLs in argv and printed) → **official Arc endpoints only; URLs read from env, never argv, never printed.** | `keeper/config/keeper.env.example`, `probe.ts`, `finality-probe.ts` | `R2 J5`; K3; standing rule | RULED (standing rule) |
-| AF-27 | **K3: one launch per pass.** → **proposed: accept for day 1 and record it as a builder default with the bound** (at most one launch's crank per pass; the pass interval sets the worst-case catch-up), and revisit once there are N concurrent launches. Reason: it's a throughput limit, not a correctness one, and it would be a keeper change late in the cycle. | register (new DR-K) | `R2 J5`; K3 | PROPOSED · the dev team supplies the bound from the keeper's pass interval |
+| AF-27 | **K3: one launch per pass.** → **proposed: accept for day 1 and record it as a builder default with the bound** (at most one launch's crank per pass; the pass interval sets the worst-case catch-up), and revisit once there are N concurrent launches. Reason: it's a throughput limit, not a correctness one, and it would be a keeper change late in the cycle. | register (new DR-K) | `R2 J5`; K3 | CONFIRMED (2026-10-16) · the dev team supplies the bound from the keeper's pass interval |
 | AF-28 | **Keeper CI.** No run since the billing block → one green hosted run of the keeper suite at the deploy head. | keeper CI | `R2 J5` | RULED (I12) |
-| AF-29 | **PRICE-1 guard (new).** → **proposed: the keeper alerts (warning, then critical) when an EURC or ARGUS TWAP read differs from that quote's spot price on a second venue by more than a set band.** Off chain only; no bytecode. Reason: PRICE-1 removed the on-chain cross-check, and this catches a manipulated TWAP before more launches price from it. The pauser can then `pause()` new launches. | keeper p9 monitor | from AF-02 | PROPOSED · the band is to be set from the deploy measurements |
+| AF-29 | **PRICE-1 guard (new).** → **proposed: the keeper alerts (warning, then critical) when an EURC or ARGUS TWAP read differs from that quote's spot price on a second venue by more than a set band.** Off chain only; no bytecode. Reason: PRICE-1 removed the on-chain cross-check, and this catches a manipulated TWAP before more launches price from it. The pauser can then `pause()` new launches. | keeper p9 monitor | from AF-02 | CONFIRMED (2026-10-16) · the band is to be set from the deploy measurements |
 
 ### 4.4 Site spec (`R2 J6`; `7c226ee8`; S1–S4)
 
@@ -306,36 +314,36 @@ plain corrections with no decision in them; they are RULED under 2026-10-15 ruli
 | AF-31 | **Portal address.** An environment copy is checked only against the Portal's own wiring → **pinned by the manifest address plus the Portal's code hash**, checked at startup. | site spec §5 | `R2 J6` | RULED (fix) |
 | AF-32 | **Endpoints (S2).** No official RPC or explorer is pinned; the index RPC is "paid or keyed"; PR #144 files carry `arc-scan.org` and `arc.drpc.org` → **pin the official Arc RPC and explorer; the index RPC is the paid node; drop `rpc.arc-scan.org` and `arc.drpc.org` everywhere.** | site spec §5, §6, DR-OPS-28 | `R2 J1`, `J6`; standing rule | RULED (standing rule) |
 | AF-33 | **Name (S3).** "ArgusPad" remains in the staged DefiLlama and GeckoTerminal texts → **"Argus"**. | site integrations texts | `R2 J6`; standing rule | RULED (standing rule) |
-| AF-34 | **Monitors (S1, the three off-chain monitors).** The spec omits what the keeper already alerts on (low pool liquidity, CTO inactivity, every claim); the claim monitor sends no alerts; the cold-key flag and signer-log reconciliation have no owner; a first claim to a fresh recipient is rated "info" → **proposed:** (a) the spec lists the keeper's alerts as the alerting path; (b) the claim monitor alerts through the keeper's webhook; (c) the owner of the cold-key flag and of signer-log reconciliation is whoever runs the three independent signing services (AF-01); (d) a first claim to a fresh recipient is a **warning**, and several in one hour (from several identities) is **critical**. Reason: an identity drain looks exactly like a burst of first claims to fresh recipients (RV1 D3). | site spec §3.3, §3.4, keeper claim alert | `R2 J6` | PROPOSED |
-| AF-35 | **Steps missing from the port (S4):** the Permit2 approval step and the "zap first" step for basket seeds; defaults for `maxSeedQuote` and `maxLaunchFee`; the trade path, mapped in Appendix B → **written into the spec.** Proposed defaults: `maxSeedQuote` = live seed × 1.02 (2% headroom for price movement between signing and sending); `maxLaunchFee` = the on-chain launch fee at signing, exactly. | site spec §3, Appendix B | `R2 J6` | Text: RULED (fix) · defaults: PROPOSED |
-| AF-36 | **`minTokensOut`.** It is still 0 even with a dev lock (DR-S-27 Funds L2) → **the opening buy's `minTokensOut` is its quote less the site's slippage**, with or without a dev lock. Reason: a zero minimum on a creator's own opening buy is a free sandwich. | site spec, DR-S-27 | `R2 J6`, `R2 J1` I11 | PROPOSED |
+| AF-34 | **Monitors (S1, the three off-chain monitors).** The spec omits what the keeper already alerts on (low pool liquidity, CTO inactivity, every claim); the claim monitor sends no alerts; the cold-key flag and signer-log reconciliation have no owner; a first claim to a fresh recipient is rated "info" → **proposed:** (a) the spec lists the keeper's alerts as the alerting path; (b) the claim monitor alerts through the keeper's webhook; (c) the owner of the cold-key flag and of signer-log reconciliation is whoever runs the three independent signing services (AF-01); (d) a first claim to a fresh recipient is a **warning**, and several in one hour (from several identities) is **critical**. Reason: an identity drain looks exactly like a burst of first claims to fresh recipients (RV1 D3). | site spec §3.3, §3.4, keeper claim alert | `R2 J6` | CONFIRMED (2026-10-16) |
+| AF-35 | **Steps missing from the port (S4):** the Permit2 approval step and the "zap first" step for basket seeds; defaults for `maxSeedQuote` and `maxLaunchFee`; the trade path, mapped in Appendix B → **written into the spec.** Proposed defaults: `maxSeedQuote` = live seed × 1.02 (2% headroom for price movement between signing and sending); `maxLaunchFee` = the on-chain launch fee at signing, exactly. | site spec §3, Appendix B | `R2 J6` | Text: RULED (fix) · defaults: CONFIRMED (2026-10-16) |
+| AF-36 | **`minTokensOut`.** It is still 0 even with a dev lock (DR-S-27 Funds L2) → **the opening buy's `minTokensOut` is its quote less the site's slippage**, with or without a dev lock. Reason: a zero minimum on a creator's own opening buy is a free sandwich. | site spec, DR-S-27 | `R2 J6`, `R2 J1` I11 | CONFIRMED (2026-10-16) |
 | AF-37 | **Two hops on aggregators.** The two-hop guarantee (DR-C-95) can't be enforced on aggregator routes → **the spec says so, and the site routes trades on launch pools itself** (one or two hops, `PORTAL9_ZAP_MIN_GAS` 2,300,000 on every Zap call). | site spec §1.7 | `R2 J6` | RULED (fix) |
-| AF-38 | **Disclosures.** D-1's publication gate dropped `pending == 0`, and `DISCLOSURES.md:38` contradicts line 30 (`:30` says the protocol-fee range is verified through 25,673,989; `:38` says everything from 24,730,314 to head is unverified) → **the `pending == 0` condition is restored, and `:38` restates the unverified range as 25,673,990 → head.** | `docs/portal9/DISCLOSURES.md`, site spec | `R2 J6` | RULED (fix) |
-| AF-39 | **Head and indexing.** The spec says "finalized head", but the code reads latest − 32. Transfer and Swap are not indexed (DR-S-06), so the CTO payee-buy evidence (R-CTO-7) is missing, and the spec doesn't say so → **the spec states latest − 32**, and **proposed: index ERC-20 Transfer and PoolManager Swap for launch tokens and pools.** Reason: the CTO monitor needs them (DR-S-23 reads them itself today). | site spec, DR-S-06 | `R2 J6`, `J9`; I11 default | Text: RULED (fix) · indexing: PROPOSED |
+| AF-38 | **Disclosures.** Disclosure D-1's publication gate dropped `pending == 0`, and `DISCLOSURES.md:38` contradicts line 30 (`:30` says the protocol-fee range is verified through 25,673,989; `:38` says everything from 24,730,314 to head is unverified) → **the `pending == 0` condition is restored, and `:38` restates the unverified range as 25,673,990 → head.** | `docs/portal9/DISCLOSURES.md`, site spec | `R2 J6` | RULED (fix) |
+| AF-39 | **Head and indexing.** The spec says "finalized head", but the code reads latest − 32. Transfer and Swap are not indexed (DR-S-06), so the CTO payee-buy evidence (R-CTO-7) is missing, and the spec doesn't say so → **the spec states latest − 32**, and **proposed: index ERC-20 Transfer and PoolManager Swap for launch tokens and pools.** Reason: the CTO monitor needs them (DR-S-23 reads them itself today). | site spec, DR-S-06 | `R2 J6`, `J9`; I11 default | Text: RULED (fix) · indexing: CONFIRMED (2026-10-16) |
 
 ### 4.5 Build, tests, CI and the audit record (`R2 J7`, `R2 runs`)
 
 | ID | Current → final | Files | Source | Status |
 |---|---|---|---|---|
 | AF-40 | **`make build` fails at the tag.** The Makefile builds with `-D warnings`, and two test functions could be `view` → **mark both `view`**, so `make ci`, `make ci-fork` and `make fullline-invariants` pass their first step. | `contracts-portal9/test/p4b/fork/ArgusV6P4bAttacks.t.sol:658` (`_assertStartShare`), `test/vault/ArgusV6VestingVaultInvariant.t.sol:166` (`invariant_V1_V3_V4_locksAndTotalsAgree`) | `R2 J7`, `R2 runs` | RULED (fix) |
-| AF-41 | **I-15 harness defect.** `invariant_I_15_bondNeverFalse` fails at the ci profile (512 × 500). The handler records the block-opening tick only inside its own swap action, not in the Zap action, so it counts a correct latch as false. `R2` replayed it, and the contract behaved per R-MCAP-7 → **record the opening tick in every handler action that swaps a launch's pool**, and commit `R2`'s counterexample as a regression (`Review2I15Replay`, needs AF-47). | full-line invariant handler | `R2 runs` | RULED (fix) |
+| AF-41 | **I-15 harness defect.** `invariant_I_15_bondNeverFalse` fails at the ci profile (512 × 500). The handler records the block-opening tick only inside its own swap action, not in the Zap action, so it counts a correct latch as false. `R2` replayed it, and the contract behaved per R-MCAP-7 → **record the opening tick in every handler action that swaps a launch's pool**, and commit a regression that reproduces `R2`'s counterexample, written from `R2 runs`' description (Andrew's `Review2I15Replay` replaces it if AF-47 brings it). | full-line invariant handler | `R2 runs` | RULED (fix) |
 | AF-42 | **Zap handler.** It's real, but nothing asserts it ran → **assert a non-zero Zap call count** at the end of each invariant run. | full-line invariant suite | `R2 J7` | RULED (fix; I12) |
 | AF-43 | **Round-1 review tests.** The F1 band test is missing, and so is the 10:90 fairness case → **add both.** Three are moot after the lane removal and four have equivalents; record that mapping in `AUDIT_TEST_INDEX.md`. | `test/`, `docs/portal9/audit/AUDIT_TEST_INDEX.md` | `R2 J7` | RULED (I12) |
-| AF-44 | **Requirement coverage.** `check-reqs --strict` passes 119/119, but one citation per requirement is enough, so amended rows pass on old tests, and the `correctDexFactoryKind` tests don't cite R-LC-3 → **proposed: a requirement amended in v2.29 or later must be cited by at least one test dated at or after its amendment**, and the `correctDexFactoryKind` tests cite R-LC-3. Reason: this closes the "amended row passes on an old test" gap without re-citing every test. | `tools/check-reqs`, tests | `R2 J7` | PROPOSED |
+| AF-44 | **Requirement coverage.** `check-reqs --strict` passes 119/119, but one citation per requirement is enough, so amended rows pass on old tests, and the `correctDexFactoryKind` tests don't cite R-LC-3 → **proposed: a requirement amended in v2.29 or later must be cited by at least one test dated at or after its amendment**, and the `correctDexFactoryKind` tests cite R-LC-3. Reason: this closes the "amended row passes on an old test" gap without re-citing every test. | `tools/check-reqs`, tests | `R2 J7` | CONFIRMED (2026-10-16) |
 | AF-45 | **Vault gas.** `R2 J7` called the "worst" figures in `PORTAL9_VESTING_VAULT.md` §8.2 warm. **`R2`'s cold run (2026-10-15) measured every call isolated: worst case 13,144,669 (100% lock) and 13,124,891 (50% lock), "the hand-off's figures exactly"; the caveat is withdrawn.** → **No change**; §8.2 stands. | — | `R2 J7`, `R2 runs` | **CLOSED** (no change needed; `R2`, 2026-10-15) |
 | AF-46 | **CI and reproducibility.** There's been no green hosted run since 2026-10-06; the 856-test figure is a local per-file run (which doesn't deny warnings); standard JSON is unpublished. The build needs 31.5 GB resident plus about 19 GB swap and 1 h 45 min single-threaded (round 1: 53 min, 23.5 GB), so no hosted 16 GB runner can build it → **one green hosted run per job at the deploy head; standard JSON for the deploy commit published with the release.** The runner is **M's decision** (a spend): a self-hosted runner or a large hosted runner of at least 64 GB. | `.github/workflows`, `contracts-portal9/Makefile` (`stdjson`) | `R2 J7`; RV1 I12 | RULED (I12) · runner: **INPUT** (M) |
 | AF-47 | **`R2`'s targeted tests.** Seven named in `R2 runs` (vault adversarial, dev-lock portal, wire vault slot, deploy freshness, two-hop gas sweep, Zap sell band, I-15 replay); the updated page says **"the eight review tests"** are in `Portal 9/impl/review2/tests/`, so one is unnamed → **ask Andrew for all eight, and commit them as regressions** (each with the outcome `R2` reports). Ask for the evidence files R2-1…R2-6, the run logs and the Slither report too. | `test/review2/` (new) | `R2 runs` | **INPUT** (Andrew) |
-| AF-48 | **Audit record.** 64 round-2 and re-audit findings are all "Fixed-pending-verify" (all fixed except RA-C-1, accepted), and the re-audit's own fix commit `618640bb` was never reviewed → **WAITING:** the full audit verifies or reopens each, and reviews `618640bb`; the statuses then move in `AUDIT_CHANGELOG.md`. | `docs/portal9/audit/AUDIT_CHANGELOG.md` | `R2 J7` | WAITING |
-| AF-49 | **Slither reentrancy coverage.** Slither 0.11.6's reentrancy analysis exceeds Python's recursion limit on this code base, so its reentrancy detectors did not run; `R2`'s curated run (28 other detectors, 533 contracts) gave 125 results, none a real defect (`R2 runs`) → **proposed: run the reentrancy detectors alone with a raised recursion limit (or per contract on `src/`), and if they still can't run, state the gap in `AUDIT_PACKAGE_DRAFT.md` for the external auditor.** Reason: reentrancy is the one class the static pass skipped; the vault's guard is covered by tests (`R2`'s vault adversarial test: "re-entrant deposit stopped only by the guard"). | `docs/portal9/audit/AUDIT_PACKAGE_DRAFT.md` | `R2 runs` | PROPOSED |
+| AF-48 | **Audit record.** 64 round-2 and re-audit findings are all "Fixed-pending-verify" (all fixed except RA-C-1, accepted), and the re-audit's own fix commit `618640bb` was never reviewed → **WAITING:** the external audit (after the code; M manages it) verifies or reopens each, and reviews `618640bb`; the statuses then move in `AUDIT_CHANGELOG.md`. | `docs/portal9/audit/AUDIT_CHANGELOG.md` | `R2 J7` | WAITING |
+| AF-49 | **Slither reentrancy coverage.** Slither 0.11.6's reentrancy analysis exceeds Python's recursion limit on this code base, so its reentrancy detectors did not run; `R2`'s curated run (28 other detectors, 533 contracts) gave 125 results, none a real defect (`R2 runs`) → **proposed: run the reentrancy detectors alone with a raised recursion limit (or per contract on `src/`), and if they still can't run, state the gap in `AUDIT_PACKAGE_DRAFT.md` for the external auditor.** Reason: reentrancy is the one class the static pass skipped; the vault's guard is covered by tests (`R2`'s vault adversarial test: "re-entrant deposit stopped only by the guard"). | `docs/portal9/audit/AUDIT_PACKAGE_DRAFT.md` | `R2 runs` | CONFIRMED (2026-10-16) |
 
 ### 4.6 Contract Lows (`R2 J8`; each is the dev team's decision, recorded with a reason; no `src/` change)
 
-| ID | Low | Proposed decision | Reason | Status |
+| ID | Low | Decision | Reason | Status |
 |---|---|---|---|---|
-| AF-60 | **Zap sell revert band (RA-C-1).** A Zap sell on a refresh-due launch reverts when its gas limit is within about one read's cost below its full cost, even with a working registry. §15 and I-16 say it reverts only when the registry uses its whole stipend. | **Accept (as already ruled, DR-C-95); correct §15 and I-16 to the real condition.** | The site's 2,300,000-gas floor covers every first-party Zap call. `R2`'s `Review2ZapSellBand` did not reproduce the band with a working registry over 241 limits, one-leg and three-leg. The text, not the risk, is what's wrong. | PROPOSED |
-| AF-61 | **`wire` vault slot.** `wire` doesn't check the vault against the PoolManager, PositionManager, FeeRouter or the Portal (`src/libraries/ArgusV6LaunchMath.sol:325-343`). A match makes every launch fail and needs a redeploy; only the off-chain checker catches it. | **Accept on chain; enforce off chain.** The forge gate and the pre-wire check refuse a vault address equal to any of the four. Add a deploy test with the vault at each excluded address. | No `src/` change (rule 1). The vault is deployed in stage A by CREATE2 at a predicted address, so a collision can only come from a wrong config, which the gate refuses before `wire`. | PROPOSED |
-| AF-62 | **Double-entry-point token in the vault.** `lockedTotal` is keyed per address, but the balance is shared, so the Safe could sweep locked tokens through the second address (`src/ArgusV6VestingVault.sol:84`, `:183-189`). | **Accept as Info (Safe-gated, by the owner's rule); document it** in vault doc §5.2 and spec §15, and in the "Lock tokens for any token" UI copy. | Only the Safe can sweep. Launch tokens are Portal 9 ERC-20s with one entry point; the case is third-party tokens locked through "Lock tokens" (site spec §2.4). | PROPOSED |
-| AF-63 | **Rebase and reflection yield on a locked token** becomes surplus the Safe can sweep; no document says so. | **Accept; document it** in the vault doc's surplus list, §15, and the "Lock tokens" UI copy. | Same reach as AF-62: only third-party tokens, and only the Safe can move it. | PROPOSED |
+| AF-60 | **Zap sell revert band (RA-C-1).** A Zap sell on a refresh-due launch reverts when its gas limit is within about one read's cost below its full cost, even with a working registry. §15 and I-16 say it reverts only when the registry uses its whole stipend. | **Accept (as already ruled, DR-C-95); correct §15 and I-16 to the real condition.** | The site's 2,300,000-gas floor covers every first-party Zap call. `R2`'s `Review2ZapSellBand` did not reproduce the band with a working registry over 241 limits, one-leg and three-leg. The text, not the risk, is what's wrong. | CONFIRMED (2026-10-16) |
+| AF-61 | **`wire` vault slot.** `wire` doesn't check the vault against the PoolManager, PositionManager, FeeRouter or the Portal (`src/libraries/ArgusV6LaunchMath.sol:325-343`). A match makes every launch fail and needs a redeploy; only the off-chain checker catches it. | **Accept on chain; enforce off chain.** The forge gate and the pre-wire check refuse a vault address equal to any of the four. Add a deploy test with the vault at each excluded address. | No `src/` change (rule 1). The vault is deployed in stage A by CREATE2 at a predicted address, so a collision can only come from a wrong config, which the gate refuses before `wire`. | CONFIRMED (2026-10-16) |
+| AF-62 | **Double-entry-point token in the vault.** `lockedTotal` is keyed per address, but the balance is shared, so the Safe could sweep locked tokens through the second address (`src/ArgusV6VestingVault.sol:84`, `:183-189`). | **Accept as Info (Safe-gated, by the owner's rule); document it** in vault doc §5.2 and spec §15, and in the "Lock tokens for any token" UI copy. | Only the Safe can sweep. Launch tokens are Portal 9 ERC-20s with one entry point; the case is third-party tokens locked through "Lock tokens" (site spec §2.4). | CONFIRMED (2026-10-16) |
+| AF-63 | **Rebase and reflection yield on a locked token** becomes surplus the Safe can sweep; no document says so. | **Accept; document it** in the vault doc's surplus list, §15, and the "Lock tokens" UI copy. | Same reach as AF-62: only third-party tokens, and only the Safe can move it. | CONFIRMED (2026-10-16) |
 
 The first review's I1 guards are now moot: the vault path has no external call that can fail silently (`R2 J8`).
 Nothing to do.
@@ -344,10 +352,10 @@ Nothing to do.
 
 | ID | Current → final | Files | Status |
 |---|---|---|---|
-| AF-70 | **Option-A passages → independent services** in: spec §0, §0.19 item 11, §1 item 11, R-ID-3, §8.2, §13 ID1, §14 GOV-02, §15; register DR-OPS-01, DR-D-08 and the Top 10 list; runbook §1 row 9; `POTATO_HANDOFF.md` item 7; `handoff/PORTAL9_SCOPE_AND_HANDOFF.md` lines 121, 526, 672, 723; `handoff/PORTAL9_DECISIONS_CHANGELOG.md` top-ten item 3; `handoff/OPEN_QUESTIONS_FOR_POTATO.md` Q-14 (its default becomes "independent services"). **Withdraw the GOV-02 note from `audit/AUDIT_PACKAGE_DRAFT.md`**: GOV-02 stays "reduced and accepted" on an independent 2-of-3 set. `R2` counts about thirty places; the run finds them all (grep "option A", "2 of 3", "two of the three"). | spec v2.31 and every file named | RULED |
+| AF-70 | **Option-A passages → independent services** in: spec §0, §0.19 item 11, §1 item 11, R-ID-3, §8.2, §13 ID1, §14 GOV-02, §15; register DR-OPS-01, DR-D-08 and the Top 10 list; runbook §1 row 9; `POTATO_HANDOFF.md` item 7; `handoff/PORTAL9_SCOPE_AND_HANDOFF.md` lines 121, 526, 672, 723; `handoff/PORTAL9_DECISIONS_CHANGELOG.md` top-ten item 3; `handoff/OPEN_QUESTIONS_FOR_POTATO.md` Q-14 (its default becomes "independent services"). **Withdraw the GOV-02 note from `audit/AUDIT_PACKAGE_DRAFT.md`**: GOV-02 stays "reduced and accepted" on an independent 2-of-3 set. `R2` counts about thirty places; the run finds them all (grep "option A", "2 of 3", "two of the three"), including comments and refusal messages in `tools/deploy-config/preflight.py` and `measure.py` (text only: the cold-key check itself stays). | spec v2.31 and every file named | RULED |
 | AF-71 | **"Five quotes" → seven quotes:** `DECISIONS_REGISTER.md:174` and `PORTAL9_DEPLOY_SCRIPTS_REPORT.md:17`. Historical spec copies (v2.24, v2.28) stay as written. | register, deploy-scripts report | RULED |
 | AF-72 | **R-CR-1b** states the accepted risk: a hacked launcher asks the team, and the Safe moves the payee with `recoverLeg` (already in §0.21 item 3 and DR-C-61; check the requirement's own text). | spec v2.31 R-CR-1b | RULED |
-| AF-73 | **I-15 and §15 restated.** They say swaps under about 542,500 gas never latch; in the code they latch whenever the shared price is fresh → the latch condition, the D-1 outcome and its numbers (11.4%; 35 s median gap on an active pool, 266 s in the worst tenth; latching on the next read-capable swap, including every Argus-site trade, or on the first swap while the keeper refreshes). | spec v2.31 I-15, §15, R-MCAP-7 | RULED (text) · numbers wait on D-1 |
+| AF-73 | **I-15 and §15 restated.** They say swaps under about 542,500 gas never latch; in the code they latch whenever the shared price is fresh → the latch condition (any swap latches while the shared price is fresh; otherwise only a read-capable swap of about 542,500 gas or more) and the accepted lag with refresh off (11.4% of swaps read-capable; 35 s median gap on an active pool, 266 s in the worst tenth; latching on the next read-capable swap, including every Argus-site trade). | spec v2.31 I-15, §15, R-MCAP-7 | RULED |
 | AF-74 | **I8:** `correctDexFactoryKind` recorded as option E; "unused" is not checked on chain; accepted. | register (new DR-C), spec §0.23 | RULED |
 | AF-75 | **I11 verification:** DR-OPS-13 records that the Etherscan team takes over verification after a one-time handover; close C21 (the round-1 item, quoted from `R2`); drop Sourcify from §10 step 5. | register DR-OPS-13, spec §10 | RULED |
 | AF-76 | **I11 takeovers:** spec R-CTO-3 and §3 say identity launches cannot be taken over. | spec v2.31 | RULED |
@@ -360,12 +368,13 @@ Nothing to do.
 
 ---
 
-## 5. The builder defaults and the dev team's open items: proposed decisions
+## 5. The builder defaults and the dev team's open items: decisions
 
 The I11 ruling: "The dev team decides the testnet question and each of the seven builder defaults, each with a written
-reason." Each becomes a register entry once CONFIRMED.
+reason." **All rows below are CONFIRMED (M, 2026-10-16)** except AF-96, which stays INPUT; each becomes a register
+entry (AF-82).
 
-| ID | Item (register) | Current | Proposed decision | Reason |
+| ID | Item (register) | Current | Decision | Reason |
 |---|---|---|---|---|
 | AF-90 | **Testnet first** (DR-D-23) | The anvil-fork rehearsal stands in for a testnet; the scripts refuse any chain except 5042 | **No public testnet run; confirm DR-D-23.** The full anvil rehearsal at the deploy head, with the real keeper, is the gate. | The rehearsal runs against forked mainnet state (the real pools, PoolManager and quotes), which a testnet cannot reproduce. A testnet would also need the scripts to allow another chain ID. `R2`'s full anvil rehearsal is in §6. |
 | AF-91 | **Unpinned deploy values** (DR-D-05) | Windows, floors, `minCrankRaw` and basket units are pinned nowhere; M's diff review is the control; DEPLOY-17 pins the TWAP minimum (600 s) and the 150,000 floor | **Pin bounds, not values:** every measured value must fall within a stated band of its last approved value, or the preflight refuses and M approves the change explicitly. | Values must move with each re-measure (AF-11), but a gross error (a decimal slip) should fail in code, not depend on review. |
@@ -379,9 +388,10 @@ reason." Each becomes a register entry once CONFIRMED.
 
 ---
 
-## 6. Waiting on the full audit
+## 6. Test results and the external audit
 
-The rows here change only when Potato's team (Andrew) and the external audit report.
+`R2`'s runs are complete. The external audit runs after these code changes, and M manages it (2026-10-16); if it
+needs changes, they get rows here.
 
 **`R2`'s remaining runs, completed 2026-10-15 22:22 UTC** (`R2 runs`):
 
@@ -394,7 +404,7 @@ The rows here change only when Potato's team (Andrew) and the external audit rep
 | Full deploy rehearsal, local Arc fork at block 23,926,200 (`tools/portal9-rehearsal all`, canary crank via the forge script) | All 23 steps pass. USDC stand-in; stand-in Safe created and verified (canonical factory, no setup delegatecall, 2 owners, threshold 2); stage A 16 transactions, 35,569,391 gas; stage B 9 transactions, 5,589,369 gas; bundles 1 and 2; signer set; checker; nine canary launches, 76,575,723 gas, including the EURC dev lock (lock id 1, about 9.418 million tokens, first unlock one day later); five trade rounds; the planted-lock check; convergence 9 of 9; cranks 9 of 9, 7,621,646 gas; claims; dry-runs; the final unpause. Safe nonce 15 at the end, as the hand-off records | AF-17 (two script fixes); supports AF-90. It used the USDC stand-in, so it does not test AF-10's mainnet case |
 | Slither 0.11.6 | Reentrancy detectors could not run (recursion limit). Curated run of 28 detectors over 533 contracts: 125 results, none a real defect. The four "High" items: three mappings reported as uninitialised (mappings never are) and the Zap's `transferFrom` from payer (the Zap itself or the caller; verified in round 1). Mediums: intentional strict equalities, the two tick-spacing floor/ceiling helpers, and the `tx.origin` snipe list already in the risk list. The rest are Lows and Informational (timestamps, shadowed locals, unchecked returns on view probes) | AF-49 |
 
-**From the full audit:**
+**From the external audit (after the code):**
 
 | Item | Result | Rows it changes |
 |---|---|---|
@@ -422,12 +432,11 @@ submodules):
 
 ## 7. How a code run uses this file
 
-**No code run until the full scope is in** (M, 2026-10-15): the full audit and its test results land here first, and
-the code runs follow once this file holds the whole scope.
+**The scope is final and the code runs start** (M, 2026-10-16). The 2026-10-15 hold is lifted.
 
 1. Work on a new branch off the latest `portal9/vesting-vault` (never on the tag).
 2. Implement every row whose status is **RULED** or **CONFIRMED**, and the parts of **INPUT** rows that don't need the
-   value. Skip **PROPOSED**, **OPEN** and **WAITING**.
+   value. Skip **WAITING** and the value-dependent parts of **INPUT** (none is PROPOSED or OPEN any more).
 3. Before editing at a cited line, re-read it. Line numbers are at `e1fac943`.
 4. When a row is finished, set its status to **DONE (`<commit>`)**. Don't delete rows or rewrite their history; add to
    them.
@@ -444,3 +453,4 @@ the code runs follow once this file holds the whole scope.
 | 2026-10-15 | Started from `R2` (Andrew's round-2 review) and M's rulings of 2026-10-15; M's request: "take everything that he suggested (within reason)", "no changes [to src/] unless needed". D-1 (bond refresh) reopened at M's request. |
 | 2026-10-15 | M: hold the code runs until the full audit is in and this file holds the whole scope (§7). |
 | 2026-10-16 | `R2` updated with its remaining six runs (2026-10-15 22:22 UTC): §6 filled; AF-45 closed (cold gas matches the hand-off); AF-79 narrowed; AF-17 (rehearsal script) and AF-49 (Slither reentrancy gap) added; AF-47 now eight tests plus logs and the Slither report. No new findings or rulings on the page; J3 there still reads "refresh off" (D-1 stays OPEN). |
+| 2026-10-16 | Scope final (M): `R2` is the last input; D-1 RULED off; every PROPOSED row CONFIRMED as written; the hold on code runs lifted; deploy inputs (signer addresses, treasury key holders) come last; the external audit follows the code. AF-01 notes the preflight's refusal; AF-41's regression no longer waits on AF-47; AF-70 includes the tools' option-A text. |
